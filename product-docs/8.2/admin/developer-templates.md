@@ -157,7 +157,10 @@ The **Content types** section lists each associated content type with **name** a
 Browse is available without a lock. After **Lock**:
 
 1. Enter a content type **name** (for example `percImage`) or a GUID (`0-6-311`) and choose
-   **Add content type**.
+   **Add content type**. Pressing **Enter** in the name field stages the same way
+   as the button. Pressing **Escape** clears the typed name without staging
+   (and clears any duplicate-name error) and keeps focus on the name field so
+   a replacement can be typed immediately.
 2. Choose **Remove** on a row to drop an association.
 3. **Save template** replaces the full set (the SPA always sends the remaining
    `associatedContentTypes` list, including an empty list after the last **Remove**).
@@ -176,7 +179,9 @@ Integrators read and write the same list on `GET` / `PUT /services/templates/{id
 (content type → templates) remains on [Developer Content Types](id:admin-developer-content-types).
 
 Automated H2 surface coverage lives in
-`modules/perc-qa-automation/frontend/tests/developer-template-content-type-assoc.spec.js`.
+`modules/perc-qa-automation/frontend/tests/developer-template-content-type-assoc.spec.js`
+and the add-input keyboard path in
+`modules/perc-qa-automation/frontend/tests/developer-template-ct-add-keyboard.spec.js`.
 
 ### Contained slots
 

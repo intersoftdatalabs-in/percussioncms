@@ -874,6 +874,111 @@ describe("TemplateDetailPanel", () => {
     expect(body.associatedContentTypes).toEqual([{ guid: { stringValue: "0-6-312" } }]);
   });
 
+  it("Escape clears the content-type add draft without staging (#7391)", async () => {
+    getTemplateDetailMock.mockResolvedValue({
+      ...sampleDetail,
+      associatedContentTypes: [],
+    });
+    render(<TemplateDetailPanel idOrName="perc.page" onBack={() => undefined} />);
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-tpl-ct-assoc")).toBeTruthy();
+    });
+    fireEvent.click(screen.getByTestId("developer-tpl-lock"));
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-tpl-lock-status").textContent).toMatch(/Locked by you/i);
+    });
+    fireEvent.change(screen.getByTestId("developer-tpl-ct-input"), {
+      target: { value: "stale-draft" },
+    });
+    expect((screen.getByTestId("developer-tpl-ct-input") as HTMLInputElement).value).toBe(
+      "stale-draft",
+    );
+    fireEvent.keyDown(screen.getByTestId("developer-tpl-ct-input"), {
+      key: "Escape",
+    });
+    expect((screen.getByTestId("developer-tpl-ct-input") as HTMLInputElement).value).toBe("");
+    expect(screen.queryByTestId("developer-tpl-ct-table")).toBeNull();
+    expect(updateTemplateDetailMock).not.toHaveBeenCalled();
+  });
+
+  it("Escape clears a duplicate content-type error without staging (#7391)", async () => {
+    getTemplateDetailMock.mockResolvedValue({
+      ...sampleDetail,
+      associatedContentTypes: [
+        { name: "percPage", label: "Page", guid: { stringValue: "0-6-311", uuid: 311 } },
+      ],
+    });
+    render(<TemplateDetailPanel idOrName="perc.page" onBack={() => undefined} />);
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-tpl-ct-assoc")).toBeTruthy();
+    });
+    fireEvent.click(screen.getByTestId("developer-tpl-lock"));
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-tpl-lock-status").textContent).toMatch(/Locked by you/i);
+    });
+    fireEvent.change(screen.getByTestId("developer-tpl-ct-input"), {
+      target: { value: "percPage" },
+    });
+    fireEvent.click(screen.getByTestId("developer-tpl-ct-add"));
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-tpl-ct-error")).toBeTruthy();
+    });
+    fireEvent.keyDown(screen.getByTestId("developer-tpl-ct-input"), {
+      key: "Escape",
+    });
+    expect((screen.getByTestId("developer-tpl-ct-input") as HTMLInputElement).value).toBe("");
+    expect(screen.queryByTestId("developer-tpl-ct-error")).toBeNull();
+    expect(screen.getByTestId("developer-tpl-ct-name-0").textContent).toContain("percPage");
+    expect(screen.queryByTestId("developer-tpl-ct-name-1")).toBeNull();
+    expect(updateTemplateDetailMock).not.toHaveBeenCalled();
+  });
+
+  it("Escape returns focus to the content-type add input (#7391)", async () => {
+    getTemplateDetailMock.mockResolvedValue({
+      ...sampleDetail,
+      associatedContentTypes: [],
+    });
+    render(<TemplateDetailPanel idOrName="perc.page" onBack={() => undefined} />);
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-tpl-ct-assoc")).toBeTruthy();
+    });
+    fireEvent.click(screen.getByTestId("developer-tpl-lock"));
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-tpl-lock-status").textContent).toMatch(/Locked by you/i);
+    });
+    const input = screen.getByTestId("developer-tpl-ct-input");
+    (input as HTMLInputElement).focus();
+    fireEvent.change(input, { target: { value: "stale-draft" } });
+    fireEvent.keyDown(input, { key: "Escape" });
+    expect((input as HTMLInputElement).value).toBe("");
+    expect(input).toHaveFocus();
+  });
+
+  it("Enter still stages the content-type draft (#7391)", async () => {
+    getTemplateDetailMock.mockResolvedValue({
+      ...sampleDetail,
+      associatedContentTypes: [],
+    });
+    render(<TemplateDetailPanel idOrName="perc.page" onBack={() => undefined} />);
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-tpl-ct-assoc")).toBeTruthy();
+    });
+    fireEvent.click(screen.getByTestId("developer-tpl-lock"));
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-tpl-lock-status").textContent).toMatch(/Locked by you/i);
+    });
+    fireEvent.change(screen.getByTestId("developer-tpl-ct-input"), {
+      target: { value: "percImage" },
+    });
+    fireEvent.keyDown(screen.getByTestId("developer-tpl-ct-input"), {
+      key: "Enter",
+    });
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-tpl-ct-name-0").textContent).toContain("percImage");
+    });
+    expect((screen.getByTestId("developer-tpl-ct-input") as HTMLInputElement).value).toBe("");
+  });
+
   it("sets the description only after success and leaves label, source, bindings, slots, and content types", async () => {
     const userDetail = {
       ...sampleDetail,
