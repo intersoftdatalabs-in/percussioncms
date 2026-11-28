@@ -44,13 +44,23 @@ function loadDist(relativePath) {
 }
 
 beforeAll(() => {
-  // Production order on published pages: core, then migrate (restores
-  // $.isFunction on jquery 4, which the timeago dist calls), then timeago.
-  loadDist("node_modules/jquery-migrate/dist/jquery-migrate.js");
+  // timeago loads first WITHOUT migrate: the negative-control test below
+  // proves the dist genuinely needs the migrate edge that every published
+  // common_js widget entry declares (see widgetCommonJsMigrateEdges.test.js
+  // and projects/sitemanage .../rxconfig/Resources/percSystem.xml).
   loadDist("node_modules/timeago/jquery.timeago.js");
 });
 
 describe("timeago npm dist fuzzy-timestamp parity (issue #7379)", () => {
+  it("fails fast without jquery-migrate on the shipped jQuery 4", () => {
+    // The 1.6.7 dist calls the removed $.isFunction/$.trim APIs; the
+    // vendored 1.6.3 never did, so this throw is the upgrade delta that
+    // the widget-XML migrate edges exist to prevent on published pages.
+    expect(() => $.timeago(new Date())).toThrow(TypeError);
+    // Production loads migrate before the bundle from here on — mirror it.
+    loadDist("node_modules/jquery-migrate/dist/jquery-migrate.js");
+  });
+
   it("registers the plugin from the npm dist", () => {
     expect(typeof $.timeago, "$.timeago missing from the npm dist").toBe(
       "function",
