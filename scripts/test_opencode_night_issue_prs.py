@@ -1249,7 +1249,18 @@ def test_ensure_worktree_recovers_with_stale_registration(tmp_path):
         ["git", "-C", str(seed), "worktree", "list", "--porcelain"],
         check=True, shell=False, timeout=30, capture_output=True, text=True,
     ).stdout
-    assert str(wt) in listed, "pre-condition: stale registration must still exist"
+    listed_paths = [
+        # Git C-quotes paths containing spaces/bytes: "C:/a b/..." — strip it.
+        line[len("worktree "):].strip().strip('"')
+        for line in listed.splitlines()
+        if line.startswith("worktree ")
+    ]
+    # Compare via real paths: git prints forward slashes (and possibly long
+    # names) where os gives backslashes/short names on Windows.
+    assert any(
+        os.path.normcase(os.path.realpath(p)) == os.path.normcase(os.path.realpath(wt))
+        for p in listed_paths
+    ), "pre-condition: stale registration must still exist"
 
     mod.ensure_worktree(wt, "main", seed, sync_from_local=True)
 
