@@ -91,10 +91,7 @@
       "allowedContentTypes": [
         "percSimpleAutoList"
       ],
-      "layout": {
-        "maxlength": "0",
-        "layout": ""
-      },
+      "layout": {},
       "styles": {
         "rootclass": ""
       }

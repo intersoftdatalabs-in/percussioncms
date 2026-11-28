@@ -154,6 +154,30 @@ done, run the fleet-wide binding-order sweep over **every** `pages/` +
    `RECORDED_SHADOWING` entry for that template only. Never delete a
    record to green the build.
 
+Then run the fleet-wide slot `slot_layout` / `slot_styles` sweep over the
+same manifests
+(`Java code: PSFleetSlotLayoutStylesConformance`,
+`Java code: PSFleetSlotLayoutStylesConformanceTest` in
+`modules/perc-packages`):
+
+1. `scan(packagesRoot)` reads and validates each
+   `component-package.json` and checks every `slots[]` declaration with
+   `Java code: PSSlotLayoutStylesConformance` — 77 manifests / 105 slots
+   at the last audit, zero non-scalar `styles` values.
+2. **Hard defects must be fixed in the manifest in place:** unreadable or
+   invalid manifests, unknown `slot_layout` keys, non-scalar `styles`
+   values. The sweep fails until they are gone. Empty `layout` / `styles`
+   maps stay informational — a slot that lost its layout in the region
+   mapping is surfaced, not failed.
+3. **Raw widget-pref keys in `slot_layout` are residue, not data:** the
+   Widget XML converter once copied `layout` / `maxlength` pref names
+   verbatim into slot `layout` maps (seven slots at the last audit). The
+   runtime maps those pref names onto canonical keys (`orientation`,
+   `maxItems`), and the prefs themselves stay declared in each manifest's
+   `userPreferences` (consumed through widget item properties) — so delete
+   the slot-map copies in place. Never add the raw names to the known-key
+   set to green the build.
+
 ## Related
 
 - [Product page packages](id:developer-page-packages)

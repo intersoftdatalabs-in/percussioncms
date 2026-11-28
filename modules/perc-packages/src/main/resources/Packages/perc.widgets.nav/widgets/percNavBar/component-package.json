@@ -151,9 +151,7 @@
     {
       "name": "percNavBarChrome",
       "allowedContentTypes": [],
-      "layout": {
-        "layout": "sf-menu perc-navbar-sfhorizontal"
-      },
+      "layout": {},
       "styles": {
         "rootclass": ""
       }

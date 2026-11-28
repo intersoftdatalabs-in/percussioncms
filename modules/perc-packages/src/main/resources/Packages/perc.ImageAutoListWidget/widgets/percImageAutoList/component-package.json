@@ -269,10 +269,7 @@
       "allowedContentTypes": [
         "percImageAutoList"
       ],
-      "layout": {
-        "maxlength": "",
-        "layout": "perc-list-vertical"
-      },
+      "layout": {},
       "styles": {
         "rootclass": "",
         "listclass": "",

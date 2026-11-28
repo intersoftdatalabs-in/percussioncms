@@ -327,9 +327,7 @@
       "allowedContentTypes": [
         "percArchiveList"
       ],
-      "layout": {
-        "layout": "perc-list-hierarchical"
-      },
+      "layout": {},
       "styles": {
         "rootclass": "",
         "summaryclass": ""
