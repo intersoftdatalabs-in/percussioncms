@@ -21,13 +21,15 @@
  * tab stop (roving tabindex), WAI-APG Left/Right/Home/End movement that
  * skips disabled controls, a labelled link dialog with focus-in on open and
  * focus-return on Escape, and native table cell traversal (Tab/Shift+Tab
- * via the bundled Table extension keymap). The axe gate pins zero
+ * via the bundled Table extension keymap, #7394: the landed cell carries
+ * the `selectedCell` visible-selection hook). The axe gate pins zero
  * serious/critical violations on the toolbar and the full widget surface;
  * Playwright ({@code editor-host-tiptap-a11y.spec.js}) carries the same bar
  * against the live H2 CMS.</p>
  */
 
 import { Editor } from "@tiptap/core";
+import { CellSelection } from "prosemirror-tables";
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import React from "react";
 import { afterEach, describe, expect, it } from "vitest";
@@ -300,6 +302,64 @@ describe("TipTapToolbar a11y evidence (#6588)", () => {
     } finally {
       editor.destroy();
     }
+  });
+
+  it("marks keyboard cell-range selections with the visible-selection hook (#7394)", () => {
+    const editor = makeEditor(
+      "<table><tbody><tr><td><p>A1</p></td><td><p>A2</p></td></tr></tbody></table>",
+    );
+    try {
+      render(<TipTapToolbar editor={editor} name="text" />);
+      const cellPos = (nth: number): number => {
+        const found: number[] = [];
+        editor.state.doc.descendants((node, pos) => {
+          if (node.type.name === "tableCell" || node.type.name === "tableHeader") {
+            found.push(pos);
+          }
+          return true;
+        });
+        expect(found.length).toBeGreaterThan(nth);
+        return found[nth];
+      };
+      // A keyboard cell-range selection (Shift+Arrow at the cell edge, or
+      // the select-row/column commands) is a CellSelection; prosemirror-
+      // tables decorates every spanned cell with `selectedCell` — the hook
+      // the #7394 `.tiptap .selectedCell` overlay keys off. Without the
+      // hook the keyboard position inside the table would be caret-only.
+      // (The Shift+Arrow key path itself needs layout and is proven live
+      // in `editor-host-tiptap-table-keyboard-a11y.spec.js`; headlessly the
+      // same selection object renders the same hook.)
+      editor.view.dispatch(
+        editor.state.tr.setSelection(
+          CellSelection.create(editor.state.doc, cellPos(0), cellPos(1)),
+        ),
+      );
+      const spanned = Array.from(
+        editor.view.dom.querySelectorAll(".selectedCell"),
+      );
+      expect(spanned.length).toBe(2);
+      expect(spanned[0].textContent).toContain("A1");
+      expect(spanned[1].textContent).toContain("A2");
+    } finally {
+      editor.destroy();
+    }
+  });
+
+  it("passes the axe gate on a table-bearing widget surface (#7394)", async () => {
+    // Screen-reader cell position announcements come from the toolkit's
+    // native table semantics: the parity insert builds a header row of
+    // <th> cells, so SRs announce row/column position without extra ARIA.
+    const { container } = render(
+      <TipTapFieldWidget
+        name="text"
+        value="<table><tbody><tr><th><p>Name</p></th><th><p>Value</p></th></tr><tr><td><p>Alpha</p></td><td><p>One</p></td></tr></tbody></table>"
+        readOnly={false}
+        onChange={() => undefined}
+      />,
+    );
+    await renderA11yGate(container);
+    expect(container.querySelectorAll("th")).toHaveLength(2);
+    expect(container.querySelector("table")).not.toBeNull();
   });
 
   it("exposes the tabbable surface for the Playwright keyboard contract", () => {

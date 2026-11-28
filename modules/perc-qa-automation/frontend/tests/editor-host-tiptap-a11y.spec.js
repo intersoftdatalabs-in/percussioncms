@@ -25,7 +25,10 @@
  * traverse table cells. The axe gate pins zero serious/critical violations
  * on the full widget surface; Vitest
  * ({@code TipTapToolbar.a11y.test.tsx}) carries the same contract
- * headlessly.</p>
+ * headlessly, extended by #7394 for the full table keyboard path: the
+ * Tab-selected cell carries the `selectedCell` visible-selection hook, and
+ * a table-bearing widget surface (header-row `<th>` semantics included)
+ * passes the same gate.</p>
  *
  * <p>Tags: {@code @explorer-content-editor} {@code @editor} {@code @html} {@code @tiptap} {@code @a11y}</p>
  *
