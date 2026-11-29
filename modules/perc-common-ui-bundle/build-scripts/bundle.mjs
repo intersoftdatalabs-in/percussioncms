@@ -88,12 +88,13 @@ async function minify(source, outFile) {
 // PercServiceUtils.js is prepended to services as a shared utility.
 // ---------------------------------------------------------------------------
 const FULL_BUNDLE = [
-  // Vendor libraries (not on npm — kept as committed source)
+  // Committed vendor source with no npm distribution (Tim Down
+  // simpledateformat.js is timdown.co.uk-hosted; #5665 precedent retains it)
   "src/main/js/vendor/simpledateformat.js",
-  "src/main/js/vendor/jquery.timeago.js",
 
   // Vendor libraries pulled from npm devDependencies (use unminified UMD builds
   // so esbuild controls the final minification consistently across all sources)
+  "node_modules/timeago/jquery.timeago.js",
   "node_modules/moment/min/moment-with-locales.js",
   "node_modules/moment-jdateformatparser/moment-jdateformatparser.js",
 

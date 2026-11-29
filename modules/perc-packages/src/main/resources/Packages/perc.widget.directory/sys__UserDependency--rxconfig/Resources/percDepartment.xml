@@ -4,6 +4,10 @@
 <Resources>
 	<file id="common_js"
 		path="/web_resources/cm/common/js/perc_common_ui.js" type="javascript">
+		<!-- The npm timeago 1.6.7 dist in perc_common_ui.js (issue #7379)
+			calls the removed $.trim/$.isFunction APIs via jquery-migrate;
+			without this edge comment-date rendering throws on the shipped jQuery 4. -->
+		<dependency refid="percSystem.jquery-migrate" />
 		<dependency refid="percSystem.common_slim_js" />
 	</file>
 	<file type="css"
