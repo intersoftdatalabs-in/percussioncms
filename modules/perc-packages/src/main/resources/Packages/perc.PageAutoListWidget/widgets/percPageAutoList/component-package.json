@@ -609,10 +609,7 @@
       "allowedContentTypes": [
         "percPageAutoList"
       ],
-      "layout": {
-        "layout": "perc-list-vertical",
-        "maxlength": "10"
-      },
+      "layout": {},
       "styles": {
         "rootclass": "",
         "summaryclass": ""
