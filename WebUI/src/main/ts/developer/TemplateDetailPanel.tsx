@@ -340,6 +340,8 @@ export function TemplateDetailPanel({
   const descriptionEditButtonRef = useRef<HTMLButtonElement | null>(null);
   const labelWasEditingRef = useRef(false);
   const descriptionWasEditingRef = useRef(false);
+  /** Content-type add input (stays mounted; Escape clears the draft in place). */
+  const ctInputRef = useRef<HTMLInputElement | null>(null);
   /** Row indices with expanded long binding expressions (UI-SRC-02). */
   const [expandedExprRows, setExpandedExprRows] = useState<Set<number>>(
     () => new Set(),
@@ -565,6 +567,22 @@ export function TemplateDetailPanel({
         : { name: trimmed },
     ]);
     setNewCtName("");
+  }
+
+  // #7391: Escape clears the content-type add draft (no staging, no error
+  // left showing) and returns focus to the add input so a replacement name
+  // can be typed immediately. The input stays mounted, so focus is restored
+  // directly instead of via an unmount layout effect (cf. #7390 editors).
+  function handleCtInputKeyDown(e: React.KeyboardEvent<HTMLInputElement>): void {
+    if (e.key === "Enter") {
+      e.preventDefault();
+      addContentType();
+    } else if (e.key === "Escape") {
+      setNewCtName("");
+      setCtError(null);
+      setNotice(null);
+      ctInputRef.current?.focus();
+    }
   }
 
   function removeContentType(index: number) {
@@ -1783,6 +1801,7 @@ export function TemplateDetailPanel({
                 </span>
                 <input
                   data-testid="developer-tpl-ct-input"
+                  ref={ctInputRef}
                   style={inputStyle}
                   value={newCtName}
                   disabled={busy || !heldLock}
@@ -1791,12 +1810,7 @@ export function TemplateDetailPanel({
                     setNewCtName(e.target.value);
                     setCtError(null);
                   }}
-                  onKeyDown={(e) => {
-                    if (e.key === "Enter") {
-                      e.preventDefault();
-                      addContentType();
-                    }
-                  }}
+                  onKeyDown={handleCtInputKeyDown}
                 />
               </label>
               <button
