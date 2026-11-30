@@ -35,11 +35,11 @@
  *   zero <em>unexplained</em> passes or gaps.</li>
  * </ul>
  *
- * <p>Forms evidence (#6482, now closed): the index counts the forms
- * interaction row, the {@code percForm} static case, and the forms deep
- * matrix ({@code tests/forms-confirmation-matrix.spec.js}) together —
- * the deep matrix is cited by registry path, never imported, so the
- * matrices stay decoupled.</p>
+ * <p>Forms evidence: the index counts the forms interaction row, the
+ * {@code percForm} static case, and the forms deep matrix
+ * ({@code tests/forms-confirmation-matrix.spec.js}) together — the deep
+ * matrix is cited by registry path, never imported, so the matrices stay
+ * decoupled.</p>
  *
  * <p>Pure inventory logic — no live CMS calls — so the node unit suite
  * covers it without a cell.</p>
@@ -146,7 +146,7 @@ function serviceCoverage() {
     if (entry.name === "forms") {
       note =
         "forms evidence is the interaction row plus the percForm static " +
-        "case plus the forms deep matrix (#6482, closed — cited, not imported)";
+        "case plus the forms deep matrix (cited by registry path, not imported)";
     }
     if (entry.name === "membership") {
       note =

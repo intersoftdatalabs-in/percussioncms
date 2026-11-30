@@ -29,8 +29,8 @@
  * operator docs page ({@code product-docs/8.2/admin/qa-coverage-matrices.md})
  * drifts from the pinned suites and counts. The one named exception
  * (membership with no surface row) is recorded in the helper — never
- * unexplained; forms counts its deep matrix as evidence since #6482
- * closed.</p>
+ * unexplained; forms counts its deep matrix as evidence alongside the
+ * interaction row and the percForm static case.</p>
  *
  * <p>Run (QA mode after {@code perc-devctl qa-up}):
  * {@code npm run test:surface -- --path tests/coverage-matrix-index.spec.js}
