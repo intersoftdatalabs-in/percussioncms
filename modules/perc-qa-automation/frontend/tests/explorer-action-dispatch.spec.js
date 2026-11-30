@@ -574,6 +574,47 @@ test.describe("modern React Content Explorer — action dispatch", () => {
           }),
         });
       });
+      // Benign lookups so the mocked row id never hits the real server
+      // (a lookup for a fake id logs a server ERROR): nothing is checked
+      // out, no menus merge, no transitions.
+      await page.route("**/rest/explorer/identity/batch", async (route) => {
+        await route.fulfill({
+          status: 200,
+          contentType: "application/json",
+          body: "{}",
+        });
+      });
+      await page.route("**/actions/find/templates/**", async (route) => {
+        await route.fulfill({
+          status: 200,
+          contentType: "application/json",
+          body: "{}",
+        });
+      });
+      await page.route("**/rest/editor/items/**/checkout-owner", async (route) => {
+        await route.fulfill({
+          status: 200,
+          contentType: "application/json",
+          body: JSON.stringify({
+            EditorItemLockInfo: {
+              itemName: "Home",
+              checkOutUser: "",
+              currentUser: "Admin",
+              assignmentType: "Reader",
+            },
+          }),
+        });
+      });
+      // Mock the workflow-transitions lookup so the mocked row ids never hit
+      // the real server (a lookup for a fake id logs a server ERROR). Benign
+      // empty triggers: the workflow menu group stays hidden.
+      await page.route("**/itemmanagement/workflow/getTransitions/**", async (route) => {
+        await route.fulfill({
+          status: 200,
+          contentType: "application/json",
+          body: "{}",
+        });
+      });
       await page.route("**/itemmanagement/item/setitemdates**", async (route) => {
         await route.fulfill({
           status: 200,
@@ -612,7 +653,9 @@ test.describe("modern React Content Explorer — action dispatch", () => {
       await expect(page.locator('[data-testid="explorer-schedule-dialog"]')).toBeVisible({
         timeout: 10_000,
       });
-      await page.locator('[data-testid="explorer-schedule-clear"]').click();
+      // Blank saves are refused on the dialog (#7436); set a start date so
+      // the save posts and the application-level FORBIDDEN surfaces.
+      await page.locator('[data-testid="explorer-schedule-start"]').fill("2026-09-20T09:00");
       await page.locator('[data-testid="explorer-schedule-save"]').click();
       await expect(
         page.locator('[data-testid="explorer-server-actions-error"]'),
@@ -693,6 +736,47 @@ test.describe("modern React Content Explorer — action dispatch", () => {
           }),
         });
       });
+      // Benign lookups so the mocked row ids never hit the real server
+      // (a lookup for a fake id logs a server ERROR): nothing is checked
+      // out, no menus merge.
+      await page.route("**/rest/explorer/identity/batch", async (route) => {
+        await route.fulfill({
+          status: 200,
+          contentType: "application/json",
+          body: "{}",
+        });
+      });
+      await page.route("**/actions/find/templates/**", async (route) => {
+        await route.fulfill({
+          status: 200,
+          contentType: "application/json",
+          body: "{}",
+        });
+      });
+      await page.route("**/rest/editor/items/**/checkout-owner", async (route) => {
+        await route.fulfill({
+          status: 200,
+          contentType: "application/json",
+          body: JSON.stringify({
+            EditorItemLockInfo: {
+              itemName: "Home",
+              checkOutUser: "",
+              currentUser: "Admin",
+              assignmentType: "Reader",
+            },
+          }),
+        });
+      });
+      // Mock the workflow-transitions lookup so the mocked row ids never hit
+      // the real server (a lookup for a fake id logs a server ERROR). Benign
+      // empty triggers: the workflow menu group stays hidden.
+      await page.route("**/itemmanagement/workflow/getTransitions/**", async (route) => {
+        await route.fulfill({
+          status: 200,
+          contentType: "application/json",
+          body: "{}",
+        });
+      });
       await page.route("**/itemmanagement/item/setitemdates**", async (route) => {
         const body = route.request().postDataJSON();
         const id = body?.ItemDates?.itemId;
@@ -737,6 +821,9 @@ test.describe("modern React Content Explorer — action dispatch", () => {
       expect(posted).toEqual([]);
       await schedule.click();
       await expect(page.locator('[data-testid="explorer-schedule-dialog"]')).toBeVisible();
+      // Blank saves are refused on the dialog (#7436); set a start date so
+      // the multi-select save posts and the partial failure surfaces.
+      await page.locator('[data-testid="explorer-schedule-start"]').fill("2026-09-20T09:00");
       await page.locator('[data-testid="explorer-schedule-save"]').click();
       await expect(
         page.locator('[data-testid="explorer-server-actions-error"]'),
@@ -943,6 +1030,44 @@ test.describe("modern React Content Explorer — action dispatch", () => {
           }),
         });
       });
+      // Benign lookups so the mocked row ids never hit the real server
+      // (a lookup for a fake id logs a server ERROR): nothing is checked
+      // out, no menus merge, no transitions.
+      await page.route("**/rest/explorer/identity/batch", async (route) => {
+        await route.fulfill({
+          status: 200,
+          contentType: "application/json",
+          body: "{}",
+        });
+      });
+      await page.route("**/actions/find/templates/**", async (route) => {
+        await route.fulfill({
+          status: 200,
+          contentType: "application/json",
+          body: "{}",
+        });
+      });
+      await page.route("**/rest/editor/items/**/checkout-owner", async (route) => {
+        await route.fulfill({
+          status: 200,
+          contentType: "application/json",
+          body: JSON.stringify({
+            EditorItemLockInfo: {
+              itemName: "Home",
+              checkOutUser: "",
+              currentUser: "Admin",
+              assignmentType: "Reader",
+            },
+          }),
+        });
+      });
+      await page.route("**/itemmanagement/workflow/getTransitions/**", async (route) => {
+        await route.fulfill({
+          status: 200,
+          contentType: "application/json",
+          body: "{}",
+        });
+      });
       await page.route("**/itemmanagement/item/setitemdates**", async (route) => {
         const body = route.request().postDataJSON();
         posted.push(body);
@@ -1056,6 +1181,44 @@ test.describe("modern React Content Explorer — action dispatch", () => {
           }),
         });
       });
+      // Benign lookups so the mocked row ids never hit the real server
+      // (a lookup for a fake id logs a server ERROR): nothing is checked
+      // out, no menus merge, no transitions.
+      await page.route("**/rest/explorer/identity/batch", async (route) => {
+        await route.fulfill({
+          status: 200,
+          contentType: "application/json",
+          body: "{}",
+        });
+      });
+      await page.route("**/actions/find/templates/**", async (route) => {
+        await route.fulfill({
+          status: 200,
+          contentType: "application/json",
+          body: "{}",
+        });
+      });
+      await page.route("**/rest/editor/items/**/checkout-owner", async (route) => {
+        await route.fulfill({
+          status: 200,
+          contentType: "application/json",
+          body: JSON.stringify({
+            EditorItemLockInfo: {
+              itemName: "Home",
+              checkOutUser: "",
+              currentUser: "Admin",
+              assignmentType: "Reader",
+            },
+          }),
+        });
+      });
+      await page.route("**/itemmanagement/workflow/getTransitions/**", async (route) => {
+        await route.fulfill({
+          status: 200,
+          contentType: "application/json",
+          body: "{}",
+        });
+      });
       await page.route("**/itemmanagement/item/setitemdates**", async (route) => {
         const body = route.request().postDataJSON();
         const id = body?.ItemDates?.itemId;
@@ -1151,6 +1314,44 @@ test.describe("modern React Content Explorer — action dispatch", () => {
               endDate: "09/19/2026 10:00 am",
             },
           }),
+        });
+      });
+      // Benign lookups so the mocked row ids never hit the real server
+      // (a lookup for a fake id logs a server ERROR): nothing is checked
+      // out, no menus merge, no transitions.
+      await page.route("**/rest/explorer/identity/batch", async (route) => {
+        await route.fulfill({
+          status: 200,
+          contentType: "application/json",
+          body: "{}",
+        });
+      });
+      await page.route("**/actions/find/templates/**", async (route) => {
+        await route.fulfill({
+          status: 200,
+          contentType: "application/json",
+          body: "{}",
+        });
+      });
+      await page.route("**/rest/editor/items/**/checkout-owner", async (route) => {
+        await route.fulfill({
+          status: 200,
+          contentType: "application/json",
+          body: JSON.stringify({
+            EditorItemLockInfo: {
+              itemName: "Home",
+              checkOutUser: "",
+              currentUser: "Admin",
+              assignmentType: "Reader",
+            },
+          }),
+        });
+      });
+      await page.route("**/itemmanagement/workflow/getTransitions/**", async (route) => {
+        await route.fulfill({
+          status: 200,
+          contentType: "application/json",
+          body: "{}",
         });
       });
       await page.route("**/itemmanagement/item/setitemdates**", async (route) => {

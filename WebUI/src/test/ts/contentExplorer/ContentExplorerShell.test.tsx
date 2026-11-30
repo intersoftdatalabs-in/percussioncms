@@ -997,6 +997,11 @@ describe("ContentExplorerShell product composition (#2400)", () => {
     await waitFor(() => {
       expect(screen.getByTestId("explorer-schedule-dialog")).toBeInTheDocument();
     });
+    // Blank saves are refused on the dialog (#7436); set a start date so
+    // the save posts and the application-level FORBIDDEN surfaces.
+    fireEvent.change(screen.getByTestId("explorer-schedule-start"), {
+      target: { value: "2026-09-20T09:00" },
+    });
     fireEvent.click(screen.getByTestId("explorer-schedule-save"));
 
     await waitFor(() => {

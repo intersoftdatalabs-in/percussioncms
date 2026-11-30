@@ -89,6 +89,7 @@ import {
   getItemScheduleDates,
   isClearScheduledDatesActionName,
   isScheduleActionName,
+  isScheduleSaveBlank,
   publishableScheduleTargets,
   scheduleFailureMessage,
   scheduleSelectedItems,
@@ -2789,6 +2790,35 @@ async function runSingleUnstageItem(
   }
 }
 
+/**
+ * Refuse picked dates that must not reach confirm/POST: an invalid range
+ * (#5632) or a blank save whose clearing stays on Clear scheduled dates
+ * (#7436). The list does not refresh, so prior dates stay intact.
+ */
+function refuseUnpostableSchedule(
+  picked: ItemScheduleDates,
+): ActionDispatchResult | undefined {
+  const rangeKey = validateScheduleDateRange(
+    picked.startDate ?? "",
+    picked.endDate ?? "",
+  );
+  if (rangeKey) {
+    return {
+      kind: "rest",
+      messageKey: rangeKey,
+      messageText: message(rangeKey),
+    };
+  }
+  if (isScheduleSaveBlank(picked.startDate ?? "", picked.endDate ?? "")) {
+    return {
+      kind: "rest",
+      messageKey: EXPLORER_MSG.SCHEDULE_DATES_BLANK,
+      messageText: message(EXPLORER_MSG.SCHEDULE_DATES_BLANK),
+    };
+  }
+  return undefined;
+}
+
 /** Schedule dates (single + multi-select). */
 async function handleScheduleAction(
   action: MenuAction,
@@ -2816,18 +2846,11 @@ async function handleScheduleAction(
     }
   }
   // Invalid range is refused before POST even when the picker hook hands
-  // back dates the dialog would have rejected (#5632). The list does not
-  // refresh, so prior dates stay intact.
-  const rangeKey = validateScheduleDateRange(
-    picked.startDate ?? "",
-    picked.endDate ?? "",
-  );
-  if (rangeKey) {
-    return {
-      kind: "rest",
-      messageKey: rangeKey,
-      messageText: message(rangeKey),
-    };
+  // back dates the dialog would have rejected (#5632), and a blank save
+  // is refused because clearing stays on Clear scheduled dates (#7436).
+  const refused = refuseUnpostableSchedule(picked);
+  if (refused) {
+    return refused;
   }
   const confirmKey =
     targets.length > 1

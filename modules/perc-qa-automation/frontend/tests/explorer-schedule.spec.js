@@ -259,6 +259,40 @@ test.describe("Explorer single-item Schedule publish dates", () => {
   );
 
   test(
+    "blank save stays on the dialog and posts nothing (#7436)",
+    {
+      tag: ["@explorer", "@explorer-schedule", "@explorer-single-schedule"],
+    },
+    async ({ page }) => {
+      const pageErrors = [];
+      page.on("pageerror", (err) => pageErrors.push(String(err)));
+      const posted = await installScheduleRoutes(page);
+      await openListing(page);
+      await openScheduleDialog(page);
+      // Empty both dates (Clear dates), then save: refused with a pointer
+      // at the separate Clear scheduled dates action; nothing posts.
+      await page.locator('[data-testid="explorer-schedule-clear"]').click();
+      await page.locator('[data-testid="explorer-schedule-save"]').click();
+      await expect(
+        page.locator('[data-testid="explorer-schedule-dialog-error"]'),
+      ).toBeVisible({ timeout: 10_000 });
+      await expect(
+        page.locator('[data-testid="explorer-schedule-dialog-error"]'),
+      ).toContainText(/Clear scheduled dates/i);
+      await expect(page.locator('[data-testid="explorer-schedule-dialog"]')).toBeVisible();
+      expect(posted).toEqual([]);
+      await expect(page.locator('[data-testid="explorer-nav"]')).toHaveAttribute(
+        "data-list-epoch",
+        "0",
+      );
+      await expect(
+        page.locator('[data-testid="explorer-server-actions-error"]'),
+      ).toHaveCount(0);
+      expect(pageErrors, pageErrors.join(" | ")).toEqual([]);
+    },
+  );
+
+  test(
     "cancel changes nothing",
     {
       tag: ["@explorer", "@explorer-schedule", "@explorer-single-schedule"],

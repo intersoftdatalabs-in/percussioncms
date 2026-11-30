@@ -3439,7 +3439,7 @@ describe("actionDispatch", () => {
     const confirm = vi.fn().mockReturnValue(true);
     const pickScheduleDates = vi.fn().mockResolvedValue({
       itemId: "42",
-      startDate: "",
+      startDate: "09/20/2026 09:00 am",
       endDate: "",
       comments: "",
     });
@@ -3512,7 +3512,7 @@ describe("actionDispatch", () => {
       onSchedule,
       pickScheduleDates: async () => ({
         itemId: "42",
-        startDate: "",
+        startDate: "09/20/2026 09:00 am",
         endDate: "",
         comments: "",
       }),
@@ -3538,13 +3538,40 @@ describe("actionDispatch", () => {
       onSchedule,
       pickScheduleDates: async () => ({
         itemId: "42",
-        startDate: "",
+        startDate: "09/20/2026 09:00 am",
         endDate: "",
         comments: "",
       }),
       confirm: () => false,
     });
     expect(onSchedule).not.toHaveBeenCalled();
+    expect(result.refresh).toBeUndefined();
+  });
+
+  it("Schedule blank dates are refused before POST (#7436)", async () => {
+    const onSchedule = vi.fn();
+    const fetchSpy = vi.spyOn(global, "fetch").mockResolvedValue(
+      new Response(JSON.stringify({ ItemDates: { itemId: "42" } }), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      }),
+    );
+    const result = await dispatchAction(action({ name: "Schedule" }), {
+      item: item({ id: "42", name: "Home" }),
+      onSchedule,
+      pickScheduleDates: async () => ({
+        itemId: "42",
+        startDate: "",
+        endDate: "",
+        comments: "",
+      }),
+      confirm: () => true,
+    });
+    expect(onSchedule).not.toHaveBeenCalled();
+    // Only the getitemdates read; no setitemdates write.
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
+    expect(result.messageKey).toBe(EXPLORER_MSG.SCHEDULE_DATES_BLANK);
+    expect(result.messageText).toMatch(/Clear scheduled dates/);
     expect(result.refresh).toBeUndefined();
   });
 

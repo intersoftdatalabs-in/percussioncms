@@ -52,7 +52,7 @@ describe("ScheduleDatesDialog", () => {
     });
   });
 
-  it("clears dates before save", () => {
+  it("refuses a blank save and points at Clear scheduled dates (#7436)", () => {
     const onSave = vi.fn();
     render(
       <ScheduleDatesDialog
@@ -63,12 +63,14 @@ describe("ScheduleDatesDialog", () => {
     );
     fireEvent.click(screen.getByTestId("explorer-schedule-clear"));
     fireEvent.click(screen.getByTestId("explorer-schedule-save"));
-    expect(onSave).toHaveBeenCalledWith({
-      itemId: "42",
-      startDate: "",
-      endDate: "",
-      comments: "",
-    });
+    expect(onSave).not.toHaveBeenCalled();
+    expect(screen.getByTestId("explorer-schedule-dialog-error")).toHaveTextContent(
+      /Clear scheduled dates/i,
+    );
+    // Dialog stays open with the emptied fields intact.
+    expect(screen.getByTestId("explorer-schedule-dialog")).toBeVisible();
+    expect(screen.getByTestId("explorer-schedule-start")).toHaveValue("");
+    expect(screen.getByTestId("explorer-schedule-end")).toHaveValue("");
   });
 
   it("refuses a NUL comment and still saves a normal comment within the cap", async () => {
