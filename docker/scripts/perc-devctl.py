@@ -507,6 +507,74 @@ def latest_qa_up_log_dts_host_port(repo_root: Path) -> Optional[int]:
     return parse_qa_up_log_dts_host_port(text)
 
 
+_QA_UP_LOG_DTS_HTTPS_PORT_RE = re.compile(
+    r"QA_DTS_HTTPS_HOST_PORT\s*[=:]?\s*(\d+)",
+    re.IGNORECASE,
+)
+
+
+def parse_qa_up_log_dts_https_host_port(text: str) -> Optional[int]:
+    """Parse DTS HTTPS host publish port from a ``qa-up --with-dts`` log body."""
+    if not text:
+        return None
+    last: Optional[int] = None
+    for m in _QA_UP_LOG_DTS_HTTPS_PORT_RE.finditer(text):
+        try:
+            port = int(m.group(1))
+        except ValueError:
+            continue
+        if 1 <= port <= 65535:
+            last = port
+    return last
+
+
+def latest_qa_up_log_dts_https_host_port(repo_root: Path) -> Optional[int]:
+    """DTS HTTPS host port from the newest ``docker/logs/qa-up-*.log``, if any."""
+    log_dir = repo_root / "docker" / "logs"
+    if not log_dir.is_dir():
+        return None
+    candidates = sorted(log_dir.glob("qa-up-*.log"))
+    if not candidates:
+        return None
+    try:
+        text = candidates[-1].read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return None
+    return parse_qa_up_log_dts_https_host_port(text)
+
+
+def resolve_qa_dts_https_base(
+    repo_root: Path,
+    container: Optional[str] = None,
+) -> str:
+    """Host-visible DTS HTTPS origin for host-side CONFIDENTIAL seeds (#7420).
+
+    Order:
+
+    1. ``DTS_HTTPS_URL`` env (explicit operator override, e.g. the
+       ``qa-up --with-dts`` banner value)
+    2. ``docker port`` on the QA DTS cell for the in-cell HTTPS port
+       (the running cell's real publish mapping, suffix-aware)
+    3. Newest ``qa-up-*.log`` ``QA_DTS_HTTPS_HOST_PORT`` line
+    4. :func:`resolve_qa_dts_https_host_port` (``DTS_HTTPS_HOST_PORT`` /
+       ``DTS_HTTPS_PORT`` env, else preferred-when-free / freeport)
+    """
+    raw = os.environ.get("DTS_HTTPS_URL", "").strip()
+    if raw:
+        return raw.rstrip("/")
+    if container is None:
+        container = qa_dts_container()
+    published = published_qa_dts_host_port(
+        container, container_port=QA_DTS_CONTAINER_HTTPS_PORT
+    )
+    if published is not None:
+        return qa_dts_https_base_url(published)
+    logged = latest_qa_up_log_dts_https_host_port(repo_root)
+    if logged is not None:
+        return qa_dts_https_base_url(logged)
+    return qa_dts_https_base_url(resolve_qa_dts_https_host_port())
+
+
 def resolve_qa_dts_health_host_port(
     repo_root: Path,
     container: Optional[str] = None,
@@ -1352,6 +1420,19 @@ def _build_arg_parser() -> argparse.ArgumentParser:
             "Host-visible DTS base URL for the feed verify GET (default: "
             "DTS_HOST_PORT / DTS_PORT env, else docker port on the DTS "
             "cell, else last qa-up log, else preferred 9983 when free)."
+        ),
+    )
+    pqsf.add_argument(
+        "--membership-password",
+        default=None,
+        help=(
+            "Membership fixture account password to provision "
+            "(default: fresh random value per seed; override with "
+            "DTS_MEMBERSHIP_PASSWORD env when the aggregate membership "
+            "case must replay it via DTS_FIXTURE_PASSWORD — use a "
+            "probe-style Qa-<digits>!x9 value, the only shape the "
+            "service honors at login (#7420) — never commit "
+            "a real secret)."
         ),
     )
     pqsf.add_argument(
@@ -4768,13 +4849,16 @@ def _qa_seed_widget_fixtures_plan(
         if getattr(args, "staging_dir", None)
         else repo_root / "tmp" / "qa-seed-widget-fixtures"
     )
+    container = getattr(args, "container", None) or qa_dts_container()
     return qswf.SeedPlan(
-        container=getattr(args, "container", None) or qa_dts_container(),
+        container=container,
         install_root=str(getattr(args, "install_root", None) or QA_INSTALL_ROOT),
         https_port=int(getattr(args, "https_port", None) or 8443),
         delivery_user=str(getattr(args, "delivery_user", None) or qswf.DELIVERY_USER_DEFAULT),
         delivery_password=getattr(args, "delivery_password", None),
+        membership_password=getattr(args, "membership_password", None),
         dts_http_base=dts_base,
+        dts_https_base=resolve_qa_dts_https_base(repo_root, container),
         staging_dir=staging,
         auth_poll_total=float(getattr(args, "timeout_seconds", None) or 240),
     )
@@ -4865,6 +4949,7 @@ def cmd_qa_seed_widget_fixtures(
     if bool(args.dry_run):
         plan = _qa_seed_widget_fixtures_plan(args, repo_root)
         print(f"QA_DETAIL:qa-seed-widget-fixtures plan {qswf.describe_plan(plan)}")
+        print(f"QA_DETAIL:qa-seed-widget-fixtures interaction {qswf.describe_interaction_plan(plan)}")
         print(
             "QA_DETAIL:qa-seed-widget-fixtures opens the feed entries "
             "assertion: run the feed surface spec with DTS_URL against "
@@ -4887,6 +4972,11 @@ def cmd_qa_seed_widget_fixtures(
         )
         return EXIT_SUBPROCESS_FAILED
 
+    # Resolve the delivery credential once for both flows: each flow
+    # falls back to a fresh random value when the plan carries none, so
+    # resolving twice would provision one password and seed with another
+    # (#7420). Never printed — only the plan object holds it.
+    plan.delivery_password = qswf.resolve_delivery_password(plan.delivery_password)
     result = qswf.run_seed_feed_flow(plan)
     if not result.ok:
         print(
@@ -4897,6 +4987,23 @@ def cmd_qa_seed_widget_fixtures(
     print(
         f"QA_DETAIL:seeded {qswf.FEED_SITE}/{qswf.FEED_NAME} "
         f"attempts={result.attempts} restarted_tomcat={result.restarted_tomcat}"
+    )
+    interaction = qswf.run_seed_interaction_flow(plan)
+    if not interaction.ok:
+        print(
+            f"RESULT:FAIL STEP:{qswf.STEP_QA_SEED_WIDGET_FIXTURES} "
+            f"DETAIL:{interaction.detail}"
+        )
+        return EXIT_SUBPROCESS_FAILED
+    print(
+        f"QA_DETAIL:seeded interaction {qswf.describe_interaction_plan(plan)}"
+    )
+    print(
+        "QA_DETAIL:interaction assertion: DTS_URL=<banner> "
+        "DTS_FIXTURE_USER=<member from the interaction plan line above> "
+        # mkd-code-review[secrets.heuristic]: adjudicated FP (issue #7420, precedent #6568/#6341) - key name plus redacted placeholder, no credential value.
+        "DTS_FIXTURE_PASSWORD=<membership-password> "
+        "npm run test:surface -- --path tests/dts-interaction-matrix.spec.js"
     )
     print(
         f"QA_DETAIL:feed entries assertion: DTS_URL=<banner> "

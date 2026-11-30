@@ -520,5 +520,292 @@ class FeedFixtureParityTest(unittest.TestCase):
                          "the spec must not carry seed credentials (#6341)")
 
 
+MEMBER_SECRET = "test-only-member-7420"
+# mkd-code-review[secrets.heuristic]: adjudicated false positive (issue #7420) —
+# test-only placeholder password for the fake HTTP runner; never a live credential.
+
+
+class FakeInteractionHttp:
+    """Scripted host-side HTTP: maps URL fragment to canned answers."""
+
+    def __init__(self, posts=None, gets=None, https_gets=None):
+        self.posts = dict(posts or {})
+        self.gets = dict(gets or {})
+        self.https_gets = dict(https_gets or {})
+        self.post_bodies: List[Tuple[str, object]] = []
+        self.https_users: List[str] = []
+        self.https_urls: List[str] = []
+
+    def _pick(self, table, url, default):
+        for fragment, answer in table.items():
+            if fragment in url:
+                return answer
+        return default
+
+    def http_post(self, url, *, json_body=None, form_body=None,
+                  headers=None, timeout=60):  # noqa: A002 — fake matches impl
+        self.post_bodies.append((url, json_body if json_body is not None else form_body))
+        return self._pick(self.posts, url, (404, "{}", {}))
+
+    def http_get(self, url, timeout=30, headers=None):
+        return self._pick(self.gets, url, (404, ""))
+
+    def https_get_basic(self, url, user, password, timeout=60):
+        self.https_users.append(user)
+        self.https_urls.append(url)
+        # mkd-code-review[secrets.heuristic]: adjudicated FP (issue #7420, precedent #6341) — test-only placeholder assertion against the redacted SECRET constant, never a live credential.
+        assert password == SECRET, "summaries are deliverymanager-gated (delivery password)"
+        return self._pick(self.https_gets, url, (401, ""))
+
+
+def _interaction_plan(staging, **over):
+    kw = dict(container="c", install_root="/opt/Percussion", https_port=8443,
+              delivery_user="ps_manager", delivery_password=SECRET,
+              membership_password=MEMBER_SECRET,
+              dts_http_base="http://127.0.0.1:19983")
+    kw.update(over)
+    return qswf.SeedPlan(staging_dir=staging, **kw)
+
+
+POLL_OK = (200, '{"status":"SUCCESS","result":{"pollName":"qamatrix-poll",'
+                '"pollResults":{"Yes":1},"totalVotes":1}}', {})
+COLLECT_OK = (302, "", {"Location": "http://127.0.0.1:19983/success.html"})
+REGISTER_OK = (200, '{"status":"SUCCESS","sessionId":"sess-1"}', {})
+LOGIN_OK = (200, '{"status":"SUCCESS","sessionId":"sess-9"}', {})
+
+
+def _green_posts():
+    return {
+        "/polls/save": POLL_OK,
+        "/form/collect": COLLECT_OK,
+        "/membership/user": REGISTER_OK,
+        "/membership/login": LOGIN_OK,
+        "/membership/session": (200, '{"email":"qamatrix-fixture@example.com"}', {}),
+        "/membership/logout": (200, "{}", {}),
+        "/metadata/get": (200, '{"results":[{"pagepath":"/x"}]}', {}),
+    }
+
+
+def _green_gets():
+    return {
+        "/polls/qamatrix-poll": (200, '{"status":"SUCCESS","result":{}}'),
+        "/rss/EnterpriseInvestments/qamatrix-feed/localhost":
+            (200, "<rss><channel><item><title>x</title></item></channel></rss>"),
+    }
+
+
+class ResolveMembershipPasswordTest(unittest.TestCase):
+    def test_explicit_wins(self):
+        self.assertEqual(qswf.resolve_membership_password("Ab-explicit-1!x9"),
+                         "Ab-explicit-1!x9")
+
+    def test_env_fallback(self):
+        with unittest.mock.patch.dict("os.environ", {qswf.MEMBERSHIP_PASSWORD_ENV: "Ee-env-1!x9"}):
+            self.assertEqual(qswf.resolve_membership_password(None), "Ee-env-1!x9")
+
+    def test_random_default_shape(self):
+        with unittest.mock.patch.dict("os.environ", {}, clear=True):
+            first = qswf.resolve_membership_password(None)
+            second = qswf.resolve_membership_password(None)
+        self.assertRegex(first, r"^Qa-\d{10}!x9$")
+        self.assertNotEqual(first, second)
+
+
+class InteractionSeedFlowTest(unittest.TestCase):
+    def setUp(self):
+        self.td = tempfile.TemporaryDirectory()
+        self.addCleanup(self.td.cleanup)
+        self.staging = Path(self.td.name)
+
+    def _run(self, codes, posts=None, gets=None, https_gets=None, **over):
+        clock = FakeClock()
+        fake = FakeDocker(codes)
+        web = FakeInteractionHttp(posts, gets, https_gets)
+        plan = _interaction_plan(self.staging, **over)
+        result = qswf.run_seed_interaction_flow(
+            plan, run=fake.run, http_post=web.http_post,
+            http_get=web.http_get, https_get_basic=web.https_get_basic,
+            sleep=clock.sleep, now=clock.now)
+        return result, fake, web
+
+    def _green(self, **over):
+        codes = {("PUT", "/descriptors"): [200],
+                 ("POST", "/entry"): [204],
+                 ("DELETE", "/entry"): [204],
+                 ("DELETE", "/admin/account"): [204]}
+        https = {"/form/cms/qamatrix-form": (200, "summaries qamatrix-form totals")}
+        return self._run(codes, posts=_green_posts(), gets=_green_gets(),
+                         https_gets=https, **over)
+
+    def test_both_flows_share_one_delivery_credential(self):
+        """The feed flow provisions the delivery password the interaction
+        flow seeds with: with an operator-chosen value both flows must
+        present the identical BASIC credential cell-side (#7420)."""
+        clock = FakeClock()
+        fake = FakeDocker({("PUT", "/descriptors"): [200],
+                           ("POST", "/entry"): [204]})
+        plan = _interaction_plan(self.staging)
+        feed_result = qswf.run_seed_feed_flow(
+            plan, run=fake.run,
+            http_get=lambda url: (200, FEED_XML),
+            sleep=clock.sleep, now=clock.now)
+        self.assertTrue(feed_result.ok, feed_result.detail)
+        web = FakeInteractionHttp(posts=_green_posts(), gets=_green_gets(),
+                                  https_gets={"/form/cms/qamatrix-form":
+                                              (200, "qamatrix-form")})
+        interaction_result = qswf.run_seed_interaction_flow(
+            plan, run=fake.run, http_post=web.http_post,
+            http_get=web.http_get, https_get_basic=web.https_get_basic,
+            sleep=clock.sleep, now=clock.now)
+        self.assertTrue(interaction_result.ok, interaction_result.detail)
+        creds = sorted({line.strip() for blob in fake.inputs
+                        for line in (blob or b"").decode("utf-8", "replace").splitlines()
+                        if line.strip().startswith("user =")})
+        self.assertEqual(len(creds), 1)
+        self.assertIn("ps_manager:", creds[0])
+
+    def test_https_base_override_honored(self):
+        """A published HTTPS origin (non-default host port) must reach the
+        forms verify instead of the container-local default (#7420)."""
+        web = FakeInteractionHttp(posts=_green_posts(), gets=_green_gets(),
+                                  https_gets={"/form/cms/qamatrix-form":
+                                              (200, "qamatrix-form")})
+        clock = FakeClock()
+        fake = FakeDocker({("PUT", "/descriptors"): [200],
+                           ("POST", "/entry"): [204],
+                           ("DELETE", "/admin/account"): [204]})
+        plan = _interaction_plan(self.staging,
+                                 dts_https_base="https://127.0.0.1:19443")
+        result = qswf.run_seed_interaction_flow(
+            plan, run=fake.run, http_post=web.http_post,
+            http_get=web.http_get, https_get_basic=web.https_get_basic,
+            sleep=clock.sleep, now=clock.now)
+        self.assertTrue(result.ok, result.detail)
+        self.assertTrue(web.https_urls, "forms verify must ride host-side HTTPS")
+        for url in web.https_urls:
+            self.assertTrue(url.startswith("https://127.0.0.1:19443/"), url)
+
+    def test_admin_delete_rides_incell_https(self):
+        _result, fake, _web = self._green()
+        deletes = [a for a in fake.argvs
+                   if "curl" in a and "-X" in a and "DELETE" in " ".join(a)
+                   and "admin/account" in " ".join(a)]
+        self.assertTrue(deletes, "fixture account gets a best-effort admin delete")
+        for argv in deletes:
+            blob = " ".join(argv)
+            self.assertIn("https://localhost:8443", blob,
+                          "admin delete must ride in-cell HTTPS (plain HTTP 302s)")
+            self.assertNotIn("http://127.0.0.1", blob)
+
+    def test_full_success(self):
+        result, fake, web = self._green()
+        self.assertTrue(result.ok, result.detail)
+        self.assertIn("qamatrix-fixture@example.com", result.detail)
+        self.assertIn("qamatrix-feed", result.feed_url)
+        self.assertNotIn(MEMBER_SECRET, fake.argv_blob())
+        for _url, body in web.post_bodies:
+            self.assertNotIn(SECRET, json.dumps(body))
+        self.assertIn("ps_manager", web.https_users)
+
+    def test_member_exists_tolerated(self):
+        posts = _green_posts()
+        posts["/membership/user"] = (200, '{"status":"MEMBER_EXISTS"}', {})
+        result, _fake, _web = self._run(
+            {("PUT", "/descriptors"): [200],
+             ("POST", "/entry"): [204], ("DELETE", "/entry"): [204]},
+            posts=posts, gets=_green_gets(),
+            https_gets={"/form/cms/qamatrix-form": (200, "qamatrix-form")})
+        self.assertTrue(result.ok, result.detail)
+
+    def test_poll_save_error_aborts(self):
+        posts = _green_posts()
+        posts["/polls/save"] = (200, '{"status":"ERROR"}', {})
+        result, _fake, _web = self._run(
+            {("PUT", "/descriptors"): [200]}, posts=posts)
+        self.assertFalse(result.ok)
+        self.assertIn("qamatrix-poll", result.detail)
+
+    def test_forms_collect_must_302_to_success(self):
+        posts = _green_posts()
+        posts["/form/collect"] = (200, "ok", {})
+        result, _fake, _web = self._run(
+            {("PUT", "/descriptors"): [200]}, posts=posts)
+        self.assertFalse(result.ok)
+        self.assertIn("qamatrix-form", result.detail)
+
+    def test_descriptor_put_retry_then_abort(self):
+        result, _fake, _web = self._run({("PUT", "/descriptors"): [500]},
+                                        posts=_green_posts())
+        self.assertFalse(result.ok)
+        self.assertIn("descriptor PUT", result.detail)
+
+    def test_metadata_empty_rows_fail(self):
+        posts = _green_posts()
+        posts["/metadata/get"] = (200, '{"results":[]}', {})
+        result, _fake, _web = self._run(
+            {("PUT", "/descriptors"): [200],
+             ("POST", "/entry"): [204], ("DELETE", "/entry"): [204]},
+            posts=posts, gets=_green_gets(),
+            https_gets={"/form/cms/qamatrix-form": (200, "qamatrix-form")})
+        self.assertFalse(result.ok)
+        self.assertIn("metadata", result.detail)
+
+    def test_forms_error_page_with_name_fails(self):
+        """An error page echoing the form name must not verify: the HTTP
+        status gates before the body match (#7420 Codex review)."""
+        result, _fake, _web = self._run(
+            {("PUT", "/descriptors"): [200],
+             ("POST", "/entry"): [204], ("DELETE", "/entry"): [204]},
+            posts=_green_posts(), gets=_green_gets(),
+            https_gets={"/form/cms/qamatrix-form":
+                        (404, "The requested resource "
+                              "[/forms/form/cms/qamatrix-form] is not available")})
+        self.assertFalse(result.ok)
+        self.assertIn("qamatrix-form", result.detail)
+
+    def test_login_failure_fails(self):
+        posts = _green_posts()
+        posts["/membership/login"] = (200, '{"status":"ERROR"}', {})
+        result, _fake, _web = self._run(
+            {("PUT", "/descriptors"): [200],
+             ("POST", "/entry"): [204], ("DELETE", "/entry"): [204]},
+            posts=posts, gets=_green_gets(),
+            https_gets={"/form/cms/qamatrix-form": (200, "qamatrix-form")})
+        self.assertFalse(result.ok)
+        self.assertIn("login", result.detail)
+
+    def test_plan_summary_redacts_passwords(self):
+        plan = _interaction_plan(self.staging)
+        text = qswf.describe_interaction_plan(plan)
+        self.assertNotIn(MEMBER_SECRET, text)
+        self.assertNotIn(SECRET, text)
+        self.assertIn("qamatrix-poll", text)
+        self.assertIn("qamatrix-fixture@example.com", text)
+
+
+class InteractionFixtureParityTest(unittest.TestCase):
+    """Drift guard: seeder interaction contract mirrors the aggregate helper."""
+
+    def _services_block(self) -> str:
+        helper = (SCRIPTS.parent.parent / "modules" / "perc-qa-automation"
+                  / "frontend" / "tests" / "helpers" / "dts-interaction-matrix.js")
+        if not helper.is_file():
+            self.skipTest(f"helper not checked out: {helper}")
+        return helper.read_text(encoding="utf-8")
+
+    def test_pinned_defaults_match(self):
+        block = self._services_block()
+        self.assertIn(f'fixtureDefault: "{qswf.INTERACTION_POLL_NAME}"', block)
+        self.assertIn(f'fixtureDefault: "{qswf.INTERACTION_FORM_NAME}"', block)
+        feed_default = (f"{qswf.INTERACTION_FEED_SITE}/"
+                        f"{qswf.INTERACTION_FEED_NAME}/localhost")
+        self.assertIn(f'fixtureDefault: "{feed_default}"', block)
+        self.assertIn(f'fixtureDefault: "{qswf.INTERACTION_FEED_SITE}"', block)
+        for entry in qswf.INTERACTION_FEED_ENTRIES:
+            self.assertTrue(
+                entry["path"].startswith(f"/{qswf.INTERACTION_FEED_SITE}/"),
+                f"interaction entry path must live under the feed site: {entry['path']}")
+
+
 if __name__ == "__main__":
     unittest.main()

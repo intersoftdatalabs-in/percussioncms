@@ -39,6 +39,9 @@ const {
   skipNoDts,
   skipServiceDown,
   skipNoFixture,
+  skipNoRetrieval,
+  deliveryAuthHeader,
+  SKIP_NO_DTS_HTTPS,
   DTS_SERVICES,
   tagForService,
   dtsBaseUrl,
@@ -140,6 +143,32 @@ describe("dts-interaction-matrix helpers (#6241)", () => {
       skipNoFixture(DTS_SERVICES[0], "fixture poll 'x' is not seeded").includes("not seeded"),
       "fixture skip names the gap",
     );
+    assert.ok(
+      skipNoRetrieval(DTS_SERVICES[2], "summaries answered HTTP 401").includes("DTS_DELIVERY_PASSWORD"),
+      "retrieval skip names the credential gap",
+    );
+    assert.ok(
+      SKIP_NO_DTS_HTTPS.includes("DTS_HTTPS_URL"),
+      "https skip names the missing origin env",
+    );
+    withEnv("DTS_DELIVERY_USER", undefined, () => {
+      withEnv("DTS_DELIVERY_PASSWORD", undefined, () => {
+        assert.equal(
+          deliveryAuthHeader().Authorization,
+          `Basic ${Buffer.from("ps_manager:f2c57870308dc87f432e5912d4de6f8e322721ba").toString("base64")}`,
+          "delivery auth defaults to the cell-provisioned login",
+        );
+      });
+    });
+    withEnv("DTS_DELIVERY_USER", "qa_mgr", () => {
+      withEnv("DTS_DELIVERY_PASSWORD", "qa_pw", () => {
+        assert.equal(
+          deliveryAuthHeader().Authorization,
+          `Basic ${Buffer.from("qa_mgr:qa_pw").toString("base64")}`,
+          "delivery auth honors the provisioned credential env",
+        );
+      });
+    });
     assert.equal(fixtureValue(DTS_SERVICES[0]), "qamatrix-poll", "fixture default");
   });
 

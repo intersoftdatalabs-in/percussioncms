@@ -44,16 +44,23 @@
  * DTS_FIXTURE_POLL=qamatrix-poll DTS_FIXTURE_FORM=qamatrix-form
  * DTS_FIXTURE_SITE=EnterpriseInvestments DTS_FIXTURE_PAGE=/qamatrix
  * DTS_FIXTURE_FEED=EnterpriseInvestments/qamatrix-feed/localhost
- * DTS_FIXTURE_USER=qa-matrix@example.com DTS_FIXTURE_PASSWORD=<secret>
+ * DTS_FIXTURE_USER=qamatrix-fixture@example.com DTS_FIXTURE_PASSWORD=<secret>
+ * DTS_HTTPS_URL=https://<dts-cell-host>:<https-port>
+ * DTS_DELIVERY_USER=<deliverymanager-user>
+ * DTS_DELIVERY_PASSWORD=<from-seed-step>
  * npm run test:surface -- --path tests/dts-interaction-matrix.spec.js}
  * from {@code modules/perc-qa-automation/frontend}. Without
  * {@code DTS_BASE_URL} (or its {@code DTS_URL} alias) every case skips
- * with the named reason.</p>
+ * with the named reason. The forms summaries leg additionally needs the
+ * published DTS HTTPS origin plus the provisioned deliverymanager
+ * credential and skips by name without them (same contract as the deep
+ * forms-confirmation retrieval cases, #6375).</p>
  */
 
 const fs = require("node:fs");
 const path = require("node:path");
-const { test, expect } = require("@playwright/test");
+const { test, expect, request: baseRequest } = require("@playwright/test");
+const { openDtsHttpsContext } = require("./helpers/dts-cell");
 const {
   DTS_SERVICES,
   MATRIX_SPEC,
@@ -61,6 +68,8 @@ const {
   skipNoDts,
   skipServiceDown,
   skipNoFixture,
+  skipNoRetrieval,
+  deliveryAuthHeader,
   tagForService,
   dtsBaseUrl,
   dtsContextUrl,
@@ -133,13 +142,13 @@ async function interactPolls(request, base, entry) {
   );
   const choice = choiceNames[0];
   const before = result.totalVotes;
-  const voted = { ...(choices || {}) };
-  voted[choice] = (voted[choice] || 0) + 1;
+  // The vote rides pollSubmits (a per-choice boolean map): saving a
+  // pollResults object answers status ERROR on the live service (#7420).
   const save = await request.post(`${svc}/save`, {
     data: {
       pollName: result.pollName || pollName,
       pollQuestion: result.pollQuestion,
-      pollResults: voted,
+      pollSubmits: { [choice]: true },
       restrictBySession: false,
     },
   });
@@ -191,45 +200,83 @@ async function interactFeeds(request, base, entry) {
 async function interactForms(request, base, entry) {
   const svc = dtsServiceUrl(base, entry);
   const formName = fixtureValue(entry);
-  const cmsUrl = `${svc}/form/cms/${encodeURIComponent(formName)}`;
-  // An unseeded form redirects to the service error page, which bounces
-  // to the cell's unreachable https port — that redirect loop is the
-  // missing-fixture signal, not a product failure.
-  let read = null;
-  try {
-    read = await request.get(cmsUrl);
-  } catch (error) {
-    test.skip(
-      true,
-      skipNoFixture(entry, `fixture form '${formName}' is not seeded (probe unreachable or redirected: ${String((error && error.message) || error).slice(0, 120)})`),
-    );
-  }
-  test.skip(
-    read.status() !== 200,
-    skipNoFixture(entry, `GET /forms/form/cms/${formName} answered HTTP ${read.status()}`),
-  );
+  // The submit rides the openly served widget path (trailing-slash
+  // collect with perc_formName + perc_hostUrl): the bare formName shape
+  // answers 302 to error.html, and maxRedirects: 0 keeps the success
+  // redirect observable as a 302 to /success.html (#7420).
   const marker = `qamatrix-${Date.now()}`;
-  const collect = await request.post(`${svc}/form/collect`, {
+  const collect = await request.post(`${svc}/form/collect/`, {
+    maxRedirects: 0,
     form: {
       action: "submit",
-      formName,
+      perc_formName: formName,
+      perc_hostUrl: base.origin,
       qamatrix: marker,
     },
   });
+  test.skip(
+    collect.status() === 404,
+    skipNoFixture(entry, `fixture form '${formName}' is not seeded (collect 404)`),
+  );
   expect(
-    collect.ok(),
-    `forms: submit to fixture form '${formName}' must confirm (HTTP ${collect.status()})`,
-  ).toBe(true);
-  const reread = await request.get(cmsUrl);
+    collect.status(),
+    `forms: submit to fixture form '${formName}' must take the success redirect (HTTP ${collect.status()})`,
+  ).toBe(302);
+  const location = String(collect.headers().location || "");
   expect(
-    reread.status(),
-    `forms: fixture form '${formName}' must stay retrievable after submit`,
+    location,
+    `forms: submit to '${formName}' must redirect at the success page`,
+  ).toMatch(/\/success\.html$/);
+  const landingUrl = location.startsWith("http")
+    ? location
+    : `${base.origin.replace(/\/$/, "")}${location.startsWith("/") ? "" : "/"}${location}`;
+  const landing = await request.get(landingUrl);
+  expect(
+    landing.status(),
+    `forms: success page for fixture form '${formName}' must be servable (HTTP ${landing.status()})`,
   ).toBe(200);
-  const payload = await reread.text();
-  expect(
-    payload.length > 0,
-    `forms: fixture form '${formName}' retrieval must return content`,
-  ).toBe(true);
+  // The summaries read rides the published DTS HTTPS origin with the
+  // provisioned deliverymanager credential: the summaries surface is
+  // BASIC + CONFIDENTIAL, so plain-HTTP callers only see its 302 (#6375).
+  let httpsRequest = null;
+  let httpsBase = null;
+  try {
+    ({ httpsBase, httpsRequest } = await openDtsHttpsContext(test, baseRequest, {
+      label: `dts dynamic interaction matrix (${entry.name})`,
+    }));
+  } catch (error) {
+    test.skip(
+      true,
+      skipNoRetrieval(entry, `DTS HTTPS origin unreachable (${String((error && error.message) || error).slice(0, 120)})`),
+    );
+  }
+  try {
+    const read = await httpsRequest.get(
+      `${httpsBase.origin}/${entry.context}${entry.root}/form/cms/${encodeURIComponent(formName)}`,
+      { maxRedirects: 0, headers: deliveryAuthHeader() },
+    );
+    test.skip(
+      !read.ok() && [401, 403, 302].includes(read.status()),
+      skipNoRetrieval(
+        entry,
+        `GET /forms/form/cms/${formName} answered HTTP ${read.status()} ` +
+          `(deliverymanager-gated retrieval needs DTS_DELIVERY_USER / DTS_DELIVERY_PASSWORD)`,
+      ),
+    );
+    expect(
+      read.ok(),
+      `forms: fixture form '${formName}' must stay retrievable after submit (HTTP ${read.status()})`,
+    ).toBe(true);
+    const payload = await read.text();
+    expect(
+      payload.includes(formName),
+      `forms: fixture form '${formName}' retrieval must return its summaries`,
+    ).toBe(true);
+  } finally {
+    if (httpsRequest) {
+      await httpsRequest.dispose();
+    }
+  }
   recordCase(entry);
 }
 
@@ -292,7 +339,9 @@ async function interactMetadata(request, base, entry) {
   let query = null;
   try {
     query = await request.post(`${svc}/get`, {
-      data: { criteria: [`site:${site}`], maxResults: 5, startIndex: 0 },
+      // The extractor query language binds site equality as
+      // ``site = '<site>'`` — the colon form answers 302 (#7420).
+      data: { criteria: [`site = '${site}'`], maxResults: 5, startIndex: 0 },
     });
   } catch (error) {
     test.skip(
