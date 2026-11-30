@@ -29,6 +29,7 @@ import com.percussion.rest.pipelines.PipelineResultPage;
 import com.percussion.rest.pipelines.PipelineHttpBackendTank;
 import com.percussion.rest.pipelines.PipelineMapper;
 import com.percussion.rest.pipelines.PipelineTracingSettings;
+import com.percussion.rest.pipelines.PipelineUpdater;
 import com.percussion.rest.pipelines.PipelineWebhookHooks;
 import com.percussion.services.pipeline.model.PipelineBinaryPayload;
 import com.percussion.services.pipeline.model.PipelineExecuteRequest;
@@ -194,6 +195,22 @@ public class TestPipelinesAdaptor implements IPipelinesAdaptor {
     PipelineMapper out = body != null ? body : new PipelineMapper();
     if (out.getAllowEmptyDocReturn() == null) {
       out.setAllowEmptyDocReturn(Boolean.FALSE);
+    }
+    return out;
+  }
+
+  @Override
+  public PipelineUpdater putUpdater(
+      URI baseUri, String appName, String resourceName, PipelineUpdater body) {
+    PipelineUpdater out = body != null ? body : new PipelineUpdater();
+    if (out.getAllowInsert() == null) {
+      out.setAllowInsert(Boolean.FALSE);
+    }
+    if (out.getAllowUpdate() == null) {
+      out.setAllowUpdate(Boolean.FALSE);
+    }
+    if (out.getAllowDelete() == null) {
+      out.setAllowDelete(Boolean.FALSE);
     }
     return out;
   }

@@ -1299,6 +1299,18 @@ export const DEV_MSG_KEYS = {
     "perc.ui.developer@Each mapping row needs a document field and a backend field.",
   PIPE_MAPPER_RESOURCE_REQUIRED:
     "perc.ui.developer@Enter a resource name before saving field mappings.",
+  PIPE_UPDATER: "perc.ui.developer@Update policy",
+  PIPE_UPDATER_HINT:
+    "perc.ui.developer@Allow insert, update, and delete independently on this native update resource. All three off locks the resource: Test invoke with a mutation operation then fails closed. Classic XML Applications are not rewritten.",
+  PIPE_UPDATER_ALLOW_INSERT: "perc.ui.developer@Allow inserts",
+  PIPE_UPDATER_ALLOW_UPDATE: "perc.ui.developer@Allow updates",
+  PIPE_UPDATER_ALLOW_DELETE: "perc.ui.developer@Allow deletes",
+  PIPE_UPDATER_SAVE: "perc.ui.developer@Save update policy",
+  PIPE_UPDATER_SAVING: "perc.ui.developer@Saving…",
+  PIPE_UPDATER_SAVED: "perc.ui.developer@Update policy saved.",
+  PIPE_UPDATER_SAVE_ERROR: "perc.ui.developer@Could not save update policy.",
+  PIPE_UPDATER_RESOURCE_REQUIRED:
+    "perc.ui.developer@Enter a resource name before saving the update policy.",
   PIPE_FILTER_RESOURCE_REQUIRED:
     "perc.ui.developer@Enter a resource name before saving filter groups.",
   PIPE_FILTER_INVALID: "perc.ui.developer@Filter group is invalid.",

@@ -34,6 +34,7 @@ import type {
   PipelineMapper,
   PipelineRequestTrace,
   PipelineTracingSettings,
+  PipelineUpdater,
   PipelineWebhookHooks,
 } from "./types";
 
@@ -529,6 +530,45 @@ export async function putMapper(
     wrapPipelineMapperForWire(body),
   );
   return unwrapPipelineMapper(payload);
+}
+
+/** Jackson WRAP/UNWRAP_ROOT_VALUE root for {@link PipelineUpdater}. */
+export const PIPELINE_UPDATER_ROOT = "PipelineUpdater";
+
+export function wrapPipelineUpdaterForWire(body: PipelineUpdater): {
+  PipelineUpdater: PipelineUpdater;
+} {
+  return { [PIPELINE_UPDATER_ROOT]: body ?? {} };
+}
+
+export function unwrapPipelineUpdater(payload: unknown): PipelineUpdater {
+  if (payload == null || typeof payload !== "object" || Array.isArray(payload)) {
+    throw new Error("Updater policy not found or empty response");
+  }
+  const root = payload as Record<string, unknown>;
+  const nested = root.PipelineUpdater ?? root.pipelineUpdater;
+  if (nested != null && typeof nested === "object" && !Array.isArray(nested)) {
+    return nested as PipelineUpdater;
+  }
+  return root as PipelineUpdater;
+}
+
+/**
+ * PUT /services/pipelines/{app}/resources/{resource}/updater — Admin write policy.
+ * All-false locks the resource (execute rejects every mutation per UPD-04).
+ */
+export async function putUpdater(
+  app: string,
+  resource: string,
+  body: PipelineUpdater,
+): Promise<PipelineUpdater> {
+  const appKey = encodeURIComponent(app);
+  const resourceKey = encodeURIComponent(resource);
+  const payload = await put<unknown>(
+    `${PATHS.PIPELINES}/${appKey}/resources/${resourceKey}/updater`,
+    wrapPipelineUpdaterForWire(body),
+  );
+  return unwrapPipelineUpdater(payload);
 }
 
 /** Jackson WRAP/UNWRAP_ROOT_VALUE root for {@link PipelineBinaryResource}. */
