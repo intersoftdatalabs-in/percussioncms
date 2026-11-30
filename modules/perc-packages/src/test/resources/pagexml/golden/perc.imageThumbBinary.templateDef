@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>  <assembly-template id="1">
+    <bindings>
+      <binding variable="$sys.binary" expression="$sys.item.getProperty(&apos;rx:img2&apos;)"/>
+      <binding variable="$sys.mimetype" expression="$sys.item.getProperty(&apos;rx:img2_type&apos;)"/>
+    </bindings>
+    <template-slot-ids/>
+    <guid>0-4-620</guid>
+    <active-assembly-type>Normal</active-assembly-type>
+    <assembler>Java/global/percussion/assembly/binaryAssembler</assembler>
+    <assembly-url>../assembler/render</assembly-url>
+    <charset/>
+    <description>Image Widget</description>
+    <global-template/>
+    <global-template-usage>None</global-template-usage>
+    <label>perc.imageThumbnailBinary</label>
+    <location-prefix/>
+    <location-suffix/>
+    <mime-type/>
+    <name>perc.imageThumbBinary</name>
+    <output-format>Binary</output-format>
+    <publish-when>Default</publish-when>
+    <style-sheet-path/>
+    <template></template>
+    <template-type>Local</template-type>
+    <type>TEMPLATE</type>
+    <variant>false</variant>
+  </assembly-template>

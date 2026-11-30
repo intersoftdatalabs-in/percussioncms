@@ -47,6 +47,12 @@ import org.junit.jupiter.api.io.TempDir;
 class PSPageXmlDualShipTest {
 
   private static final String FIXTURE_PLAIN = "/pagexml/perc.base.plain.templateDef";
+  private static final String FIXTURE_IMAGE_THUMB_BINARY =
+      "/pagexml/perc.imageThumbBinary.templateDef";
+  private static final String GOLDEN_PLAIN_TEMPLATE_DEF =
+      "/pagexml/golden/perc.base.plain.templateDef";
+  private static final String GOLDEN_IMAGE_THUMB_BINARY_TEMPLATE_DEF =
+      "/pagexml/golden/perc.imageThumbBinary.templateDef";
 
   @TempDir Path tempDir;
 
@@ -669,6 +675,54 @@ class PSPageXmlDualShipTest {
                 "Java/global/percussion/assembly/siteAssembler"));
   }
 
+  /**
+   * Emitter drift guard (issue #7454 / parent #2626): the dual-ship {@code *.templateDef} XML for
+   * the plain page shape must match the golden byte-for-byte (modulo line endings) so a future
+   * emitter change trips tests instead of drifting install output silently.
+   */
+  @Test
+  void emitPlain_matchesGoldenTemplateDef() throws Exception {
+    PSPageXmlModel original = PSPageXmlParser.parse(readClasspath(FIXTURE_PLAIN));
+    original.setSourceFileName("perc.base.plain.templateDef");
+    PSPageXmlCompileResult compiled =
+        PSPageXmlCompiler.compile(original, baseTemplatesLikeContext());
+
+    String xml =
+        PSPageXmlTemplateDefEmitter.emit(
+            compiled.getManifest(),
+            compiled.getTextArtifacts().get("templates/perc.base.plain.vm"),
+            "0-4-591");
+
+    assertEquals(
+        normalizeNewlines(readClasspath(GOLDEN_PLAIN_TEMPLATE_DEF)),
+        normalizeNewlines(xml),
+        "dual-ship templateDef emit must match golden for perc.base.plain");
+  }
+
+  /**
+   * Emitter drift guard for the binary page shape (empty mime/charset, {@code Local} template
+   * type, {@code $sys.binary}/{@code $sys.mimetype} bindings): byte parity against the golden
+   * pins the second emitter output family beyond the plain page shape.
+   */
+  @Test
+  void emitImageThumbBinary_matchesGoldenTemplateDef() throws Exception {
+    PSPageXmlModel original = PSPageXmlParser.parse(readClasspath(FIXTURE_IMAGE_THUMB_BINARY));
+    original.setSourceFileName("perc.imageThumbBinary.templateDef");
+    PSPageXmlCompileResult compiled =
+        PSPageXmlCompiler.compile(original, imageWidgetLikeContext());
+
+    String xml =
+        PSPageXmlTemplateDefEmitter.emit(
+            compiled.getManifest(),
+            compiled.getTextArtifacts().get("templates/perc.imageThumbBinary.vm"),
+            "0-4-620");
+
+    assertEquals(
+        normalizeNewlines(readClasspath(GOLDEN_IMAGE_THUMB_BINARY_TEMPLATE_DEF)),
+        normalizeNewlines(xml),
+        "dual-ship templateDef emit must match golden for perc.imageThumbBinary");
+  }
+
   private static PSPageXmlPackageContext baseTemplatesLikeContext() {
     PSPageXmlPackageContext ctx = new PSPageXmlPackageContext();
     ctx.setPackageId("perc.baseTemplates");
@@ -678,6 +732,19 @@ class PSPageXmlDualShipTest {
     ctx.setPublisherName("Percussion Software Inc.");
     ctx.setPublisherUrl("http://www.percussion.com");
     ctx.setCmsMin("1.0.0");
+    ctx.setCmsMax("9.0.0");
+    return ctx;
+  }
+
+  private static PSPageXmlPackageContext imageWidgetLikeContext() {
+    PSPageXmlPackageContext ctx = new PSPageXmlPackageContext();
+    ctx.setPackageId("perc.widgets.image");
+    ctx.setPackageName("perc.widgets.image");
+    ctx.setVersion("1.1.8");
+    ctx.setDescription("Image Widget");
+    ctx.setPublisherName("Percussion Software");
+    ctx.setPublisherUrl("http://www.percussion.com");
+    ctx.setCmsMin("1.0.1");
     ctx.setCmsMax("9.0.0");
     return ctx;
   }
