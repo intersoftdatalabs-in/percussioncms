@@ -271,8 +271,9 @@ public final class PSPipelineSqlPlanner {
    * Plan UPDATE statements when updater allows update.
    *
    * <p>Each row produces {@code UPDATE table SET col=? ... WHERE key=? AND ...}. Key columns come
-   * from {@code request.keyColumns}, or — when empty — from {@code request.params} keys that map to
-   * columns (params supply shared WHERE values applied to every row). SET columns are mapped
+   * from {@code request.keyColumns} first, then the resource's persisted {@code updater.keyColumns},
+   * then — when neither supplies keys — from {@code request.params} keys that map to columns
+   * (params supply shared WHERE values applied to every row). SET columns are mapped
    * columns present on the row that are not keys.
    */
   public static List<PSPipelineSqlPlan> planUpdates(
@@ -298,7 +299,7 @@ public final class PSPipelineSqlPlanner {
           "UPDATE resource has no COLUMN mappings for update: " + resource.getName());
     }
 
-    KeySpec keys = resolveKeySpec(mappings, request, "Update");
+    KeySpec keys = resolveKeySpec(mappings, request, persistedUpdaterKeys(updater), "Update");
     List<Map<String, Object>> rows = mutationRows(request, "Update");
 
     List<PSPipelineSqlPlan> plans = new ArrayList<>();
@@ -360,8 +361,9 @@ public final class PSPipelineSqlPlanner {
   /**
    * Plan DELETE statements when updater allows delete.
    *
-   * <p>WHERE is built from {@code keyColumns} (preferred) or mapped columns present on each row /
-   * shared {@code params}. Unrestricted deletes (empty WHERE) are rejected.
+   * <p>WHERE is built from {@code request.keyColumns} first, then persisted
+   * {@code updater.keyColumns}, then mapped columns present on each row / shared
+   * {@code params}. Unrestricted deletes (empty WHERE) are rejected.
    */
   public static List<PSPipelineSqlPlan> planDeletes(
       PipelineResourceIr resource, PipelineExecuteRequest request) throws PSPipelineIrException {
@@ -386,10 +388,11 @@ public final class PSPipelineSqlPlanner {
           "UPDATE resource has no COLUMN mappings for delete: " + resource.getName());
     }
 
-    boolean keysExplicit = hasExplicitKeys(request);
+    List<String> persistedKeys = persistedUpdaterKeys(updater);
+    boolean keysExplicit = hasExplicitKeys(request, persistedKeys);
     KeySpec keys =
         keysExplicit
-            ? resolveKeySpec(mappings, request, "Delete")
+            ? resolveKeySpec(mappings, request, persistedKeys, "Delete")
             : new KeySpec(List.of(), Set.of(), Map.of());
     List<Map<String, Object>> rows = mutationRows(request, "Delete");
 
@@ -438,9 +441,23 @@ public final class PSPipelineSqlPlanner {
     return plans;
   }
 
-  private static boolean hasExplicitKeys(PipelineExecuteRequest request) {
+  private static boolean hasExplicitKeys(
+      PipelineExecuteRequest request, List<String> persistedKeys) {
     return (request.getKeyColumns() != null && !request.getKeyColumns().isEmpty())
+        || (persistedKeys != null && !persistedKeys.isEmpty())
         || (request.getParams() != null && !request.getParams().isEmpty());
+  }
+
+  /**
+   * Persisted updater key columns for row identity (UPD-02), never {@code null}. Empty means the
+   * writer supplied no keys; execute then falls back to request-supplied keys or mapped params.
+   */
+  private static List<String> persistedUpdaterKeys(UpdaterStageIr updater) {
+    if (updater == null) {
+      return List.of();
+    }
+    List<String> keys = updater.getKeyColumns();
+    return keys != null ? keys : List.of();
   }
 
   private static List<Map<String, Object>> mutationRows(
@@ -456,8 +473,19 @@ public final class PSPipelineSqlPlanner {
     return rows;
   }
 
+  /**
+   * Resolve the ordered WHERE key columns for a mutation.
+   *
+   * <p>Precedence: {@code request.keyColumns} &gt; persisted updater {@code keyColumns} &gt;
+   * mapped {@code request.params}. Request and persisted entries must each match a mapped column;
+   * unknown entries fail closed. When none resolve, the mutation is rejected (unrestricted
+   * mutation guard).
+   */
   private static KeySpec resolveKeySpec(
-      List<ColumnMapping> mappings, PipelineExecuteRequest request, String label)
+      List<ColumnMapping> mappings,
+      PipelineExecuteRequest request,
+      List<String> persistedKeys,
+      String label)
       throws PSPipelineIrException {
     List<String> ordered = new ArrayList<>();
     Set<String> upper = new HashSet<>();
@@ -465,20 +493,23 @@ public final class PSPipelineSqlPlanner {
         request.getParams() != null ? request.getParams() : Map.of();
 
     if (request.getKeyColumns() != null && !request.getKeyColumns().isEmpty()) {
-      for (String raw : request.getKeyColumns()) {
-        if (raw == null || raw.isBlank()) {
-          continue;
-        }
-        ColumnMapping match = findMappingForParam(mappings, raw.trim());
-        if (match == null) {
-          throw new PSPipelineIrException(
-              label + " keyColumns entry does not match a mapped column: " + raw);
-        }
-        String colKey = match.column.toUpperCase(Locale.ROOT);
-        if (upper.add(colKey)) {
-          ordered.add(match.column);
-        }
+      collectKeyColumns(
+          request.getKeyColumns(), mappings, label + " keyColumns", ordered, upper);
+    } else if (persistedKeys != null && !persistedKeys.isEmpty()) {
+      // Persisted updater keys (UPD-02): execute falls back to the configured identity when the
+      // request supplies no keys. Entries must match current mappings — fail closed on drift.
+      // Stored entries may be qualified (ALIAS.COLUMN, the classic-import shape); match on the
+      // bare column name, mirroring save-time requireValidKeyColumns.
+      List<String> bare = new ArrayList<>(persistedKeys.size());
+      for (String key : persistedKeys) {
+        bare.add(bareKeyName(key));
       }
+      collectKeyColumns(
+          bare,
+          mappings,
+          label + " persisted updater keyColumns",
+          ordered,
+          upper);
     } else if (!shared.isEmpty()) {
       // Shared params keys that map to columns become WHERE keys
       for (Map.Entry<String, Object> e : shared.entrySet()) {
@@ -497,9 +528,50 @@ public final class PSPipelineSqlPlanner {
       throw new PSPipelineIrException(
           label
               + " requires keyColumns or mapped params for WHERE (unrestricted mutation rejected): "
-              + "provide request.keyColumns or request.params matching mapped columns");
+              + "provide request.keyColumns, persisted updater keyColumns,"
+              + " or request.params matching mapped columns");
     }
     return new KeySpec(ordered, upper, shared);
+  }
+
+  /**
+   * Collect validated key columns from a raw key list (request or persisted), matching each entry
+   * to a mapped column case-insensitively and deduplicating. Unknown entries fail closed.
+   */
+  private static void collectKeyColumns(
+      List<String> rawKeys,
+      List<ColumnMapping> mappings,
+      String errorPrefix,
+      List<String> ordered,
+      Set<String> upper)
+      throws PSPipelineIrException {
+    for (String raw : rawKeys) {
+      if (raw == null || raw.isBlank()) {
+        continue;
+      }
+      ColumnMapping match = findMappingForParam(mappings, raw.trim());
+      if (match == null) {
+        throw new PSPipelineIrException(
+            errorPrefix + " entry does not match a mapped column: " + raw);
+      }
+      String colKey = match.column.toUpperCase(Locale.ROOT);
+      if (upper.add(colKey)) {
+        ordered.add(match.column);
+      }
+    }
+  }
+
+  /**
+   * Bare column name for persisted-key comparison: the segment after the last {@code '.'}
+   * (classic-imported keys are stored qualified as {@code ALIAS.COLUMN}; native keys are usually
+   * bare). Mirrors save-time {@code PipelinesAdaptor.bareColumnName} and the planner's {@code
+   * parseBackendColumn} last-segment rule; never {@code null} for non-null input.
+   */
+  private static String bareKeyName(String backend) {
+    String trimmed = backend != null ? backend.trim() : "";
+    int dot = trimmed.lastIndexOf('.');
+    String bare = dot >= 0 ? trimmed.substring(dot + 1).trim() : trimmed;
+    return bare.isEmpty() ? trimmed : bare;
   }
 
   private static Object resolveKeyValue(

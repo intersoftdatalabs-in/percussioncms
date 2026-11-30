@@ -818,6 +818,195 @@ class PSPipelineRuntimeServiceTest {
   }
 
   @Test
+  @DisplayName("update: falls back to persisted updater keyColumns when request supplies none")
+  void executeUpdate_fallsBackToPersistedKeys() throws Exception {
+    PipelineIrDocument doc =
+        nativeUpdateDocFlags("updPersist", "Upd", false, true, false);
+    doc.findResource("Upd").getStages().getUpdater().setKeyColumns(List.of("TYPE", "NAME"));
+    IPSPipelineRuntimeService runtime = new PSPipelineRuntimeService(irService, sqlAdapter);
+
+    Map<String, Object> row = new LinkedHashMap<>();
+    row.put("TYPE", "workflow");
+    row.put("NAME", "wf1");
+    row.put("LOOKUPVALUE", "42");
+    PipelineExecuteRequest req = new PipelineExecuteRequest();
+    req.setRows(List.of(row));
+
+    // Planner proof: WHERE uses both persisted keys with no request keys.
+    List<PSPipelineSqlPlan> plans =
+        PSPipelineSqlPlanner.planUpdates(doc.findResource("Upd"), req);
+    assertEquals(1, plans.size());
+    String sql = plans.get(0).getSql();
+    assertTrue(sql.contains("\"TYPE\" = ?"), () -> "WHERE must use persisted TYPE: " + sql);
+    assertTrue(sql.contains("\"NAME\" = ?"), () -> "WHERE must use persisted NAME: " + sql);
+
+    // Live proof: execute without request keys updates exactly the keyed row.
+    PipelineExecuteResult result = runtime.execute(doc, doc.findResource("Upd"), req);
+    assertEquals("update", result.getOperation());
+    assertEquals(1, result.getAffectedRows());
+
+    PipelineIrDocument qdoc = nativeQueryDoc("qUpdPersist", "Q");
+    PipelineExecuteResult q =
+        runtime.execute(
+            qdoc,
+            qdoc.findResource("Q"),
+            PipelineExecuteRequest.ofParams(Map.of("TYPE", "workflow", "NAME", "wf1")));
+    assertEquals(1, q.getRowCount());
+    assertEquals("42", String.valueOf(q.getRows().get(0).get("Value")));
+  }
+
+  @Test
+  @DisplayName("update: request keyColumns win over persisted updater keys")
+  void planUpdates_requestKeysBeatPersistedKeys() throws Exception {
+    PipelineIrDocument doc =
+        nativeUpdateDocFlags("updPrecedence", "Upd", false, true, false);
+    doc.findResource("Upd").getStages().getUpdater().setKeyColumns(List.of("TYPE", "NAME"));
+
+    Map<String, Object> row = new LinkedHashMap<>();
+    row.put("TYPE", "workflow");
+    row.put("NAME", "wf1");
+    row.put("LOOKUPVALUE", "7");
+    PipelineExecuteRequest req = new PipelineExecuteRequest();
+    req.setKeyColumns(List.of("TYPE"));
+    req.setRows(List.of(row));
+
+    List<PSPipelineSqlPlan> plans =
+        PSPipelineSqlPlanner.planUpdates(doc.findResource("Upd"), req);
+    assertEquals(1, plans.size());
+    String sql = plans.get(0).getSql();
+    String where = sql.substring(sql.indexOf(" WHERE ") + 7);
+    assertTrue(where.contains("\"TYPE\" = ?"), () -> "WHERE must use request TYPE: " + sql);
+    assertFalse(where.contains("\"NAME\" = ?"), () -> "WHERE must not use persisted NAME: " + sql);
+  }
+
+  @Test
+  @DisplayName("update: persisted updater keys win over mapped request params")
+  void planUpdates_persistedKeysBeatMappedParams() throws Exception {
+    PipelineIrDocument doc =
+        nativeUpdateDocFlags("updPersistParams", "Upd", false, true, false);
+    doc.findResource("Upd").getStages().getUpdater().setKeyColumns(List.of("NAME"));
+
+    Map<String, Object> row = new LinkedHashMap<>();
+    row.put("NAME", "wf1");
+    row.put("LOOKUPVALUE", "9");
+    PipelineExecuteRequest req = new PipelineExecuteRequest();
+    req.setParams(new LinkedHashMap<>(Map.of("TYPE", "workflow")));
+    req.setRows(List.of(row));
+
+    List<PSPipelineSqlPlan> plans =
+        PSPipelineSqlPlanner.planUpdates(doc.findResource("Upd"), req);
+    assertEquals(1, plans.size());
+    String sql = plans.get(0).getSql();
+    assertTrue(sql.contains("\"NAME\" = ?"), () -> "WHERE must use persisted NAME: " + sql);
+    assertFalse(sql.contains("\"TYPE\" = ?"), () -> "WHERE must not use mapped param TYPE: " + sql);
+  }
+
+  @Test
+  @DisplayName("update: persisted updater key unknown to mappings fails closed")
+  void planUpdates_persistedUnknownKeyFailsClosed() {
+    PipelineIrDocument doc =
+        nativeUpdateDocFlags("updPersistBad", "Upd", false, true, false);
+    doc.findResource("Upd").getStages().getUpdater().setKeyColumns(List.of("NOPE"));
+
+    Map<String, Object> row = new LinkedHashMap<>();
+    row.put("TYPE", "workflow");
+    row.put("NAME", "wf1");
+    row.put("LOOKUPVALUE", "1");
+    PipelineExecuteRequest req = new PipelineExecuteRequest();
+    req.setRows(List.of(row));
+
+    PSPipelineIrException ex =
+        assertThrows(
+            PSPipelineIrException.class,
+            () -> PSPipelineSqlPlanner.planUpdates(doc.findResource("Upd"), req));
+    assertTrue(
+        ex.getMessage().contains("persisted updater keyColumns"),
+        () -> "message should name persisted keys: " + ex.getMessage());
+  }
+
+  @Test
+  @DisplayName("update: qualified persisted keys (classic ALIAS.COLUMN shape) resolve to bare columns")
+  void planUpdates_qualifiedPersistedKeysResolve() throws Exception {
+    PipelineIrDocument doc =
+        nativeUpdateDocFlags("updPersistQual", "Upd", false, true, false);
+    doc.findResource("Upd")
+        .getStages()
+        .getUpdater()
+        .setKeyColumns(List.of("PSX_ADMINLOOKUP.TYPE", "PSX_ADMINLOOKUP.NAME"));
+
+    Map<String, Object> row = new LinkedHashMap<>();
+    row.put("TYPE", "workflow");
+    row.put("NAME", "wf1");
+    row.put("LOOKUPVALUE", "11");
+    PipelineExecuteRequest req = new PipelineExecuteRequest();
+    req.setRows(List.of(row));
+
+    List<PSPipelineSqlPlan> plans =
+        PSPipelineSqlPlanner.planUpdates(doc.findResource("Upd"), req);
+    assertEquals(1, plans.size());
+    String sql = plans.get(0).getSql();
+    assertTrue(sql.contains("\"TYPE\" = ?"), () -> "WHERE must use bare TYPE: " + sql);
+    assertTrue(sql.contains("\"NAME\" = ?"), () -> "WHERE must use bare NAME: " + sql);
+  }
+
+  @Test
+  @DisplayName("update: still rejected when no request, persisted, or mapped-param keys resolve")
+  void planUpdates_rejectedWhenNoKeysAnywhere() {
+    PipelineIrDocument doc =
+        nativeUpdateDocFlags("updNoKeys", "Upd", false, true, false);
+
+    Map<String, Object> row = new LinkedHashMap<>();
+    row.put("ZZZ", "1");
+    PipelineExecuteRequest req = new PipelineExecuteRequest();
+    req.setRows(List.of(row));
+
+    PSPipelineIrException ex =
+        assertThrows(
+            PSPipelineIrException.class,
+            () -> PSPipelineSqlPlanner.planUpdates(doc.findResource("Upd"), req));
+    assertTrue(
+        ex.getMessage().contains("unrestricted mutation rejected"),
+        () -> "message should name the unrestricted guard: " + ex.getMessage());
+  }
+
+  @Test
+  @DisplayName("delete: falls back to persisted updater keyColumns when request supplies none")
+  void executeDelete_fallsBackToPersistedKeys() throws Exception {
+    PipelineIrDocument doc =
+        nativeUpdateDocFlags("delPersist", "Del", false, false, true);
+    doc.findResource("Del").getStages().getUpdater().setKeyColumns(List.of("TYPE", "NAME"));
+    IPSPipelineRuntimeService runtime = new PSPipelineRuntimeService(irService, sqlAdapter);
+
+    Map<String, Object> row = new LinkedHashMap<>();
+    row.put("TYPE", "locale");
+    row.put("NAME", "en-us");
+    PipelineExecuteRequest req = new PipelineExecuteRequest();
+    req.setRows(List.of(row));
+
+    // Planner proof: DELETE WHERE uses both persisted keys with no request keys.
+    List<PSPipelineSqlPlan> plans =
+        PSPipelineSqlPlanner.planDeletes(doc.findResource("Del"), req);
+    assertEquals(1, plans.size());
+    String sql = plans.get(0).getSql();
+    assertTrue(sql.startsWith("DELETE FROM"), () -> "must plan a delete: " + sql);
+    assertTrue(sql.contains("\"TYPE\" = ?"), () -> "WHERE must use persisted TYPE: " + sql);
+    assertTrue(sql.contains("\"NAME\" = ?"), () -> "WHERE must use persisted NAME: " + sql);
+
+    // Live proof: execute without request keys deletes exactly the keyed row.
+    PipelineExecuteResult result = runtime.execute(doc, doc.findResource("Del"), req);
+    assertEquals("delete", result.getOperation());
+    assertEquals(1, result.getAffectedRows());
+
+    PipelineIrDocument qdoc = nativeQueryDoc("qDelPersist", "Q");
+    PipelineExecuteResult q =
+        runtime.execute(
+            qdoc,
+            qdoc.findResource("Q"),
+            PipelineExecuteRequest.ofParams(Map.of("TYPE", "locale")));
+    assertEquals(0, q.getRowCount());
+  }
+
+  @Test
   @DisplayName("update: reject UPDATE when allowUpdate=false with clear API error")
   void executeUpdate_rejectedWhenNotAllowed() {
     PipelineIrDocument doc = nativeUpdateDoc("noUpd", "InsOnly");

@@ -130,7 +130,10 @@ resources. It does not publish to an external registry.
   blank, duplicate, or unknown entries are **400**. Persist mapper field
   mappings before keys when the resource has no mapped backend columns. Keys
   are echoed back on save and shown in the Pipe IR summary (`keys …`); classic
-  synchronizer keys import automatically.
+  synchronizer keys import automatically. At execute time the saved keys are
+  the mutation identity when the request supplies no `keyColumns` (request
+  keys win when present, otherwise mapped `params`); mutations without any
+  resolvable keys still fail closed.
 - **Transaction scope** saves the atomicity mode for multi-plan update
   mutations on the selected native **update** resource via
   `PUT /services/pipelines/{app}/resources/{resource}/transactionMode`

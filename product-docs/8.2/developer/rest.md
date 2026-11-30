@@ -2546,7 +2546,9 @@ loopback/local fixture and returns mapped JSON `rows` (document fields such as
 is not `none`, and the request asks for HTML (`.html` / `text/html`), execute also
 returns merged HTML in `html`. JSON (`.json` / `application/json`) and XML
 (`.xml`) skip XSL even if a result page remains. Cloud URLs, credentials, and
-redirects off loopback are **400**.
+redirects off loopback are **400**. When the request omits `keyColumns`,
+update mutations fall back to the resource's saved updater key columns; mutations
+without any resolvable keys are **400** (unrestricted mutations are rejected).
 Unknown app or resource names are **404**; unsupported resource kinds, malformed
 nested filter groups, or invalid bodies are **400**. **Developer →
 Pipelines** detail exposes Admin **HTTP datasource**, **nested filter groups**, **HTTP webhook hooks**, **binary resource**, **result page (HTML or raw JSON/XML)**, **request tracing**, and **Test invoke**.
