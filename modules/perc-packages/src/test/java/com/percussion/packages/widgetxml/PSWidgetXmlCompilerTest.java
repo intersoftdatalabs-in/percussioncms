@@ -26,6 +26,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import com.percussion.packages.manifest.PSComponentPackageManifest;
 import com.percussion.packages.manifest.PSComponentPackageManifestIo;
 import com.percussion.packages.manifest.PSComponentPackageManifestValidator;
+import com.percussion.packages.pagexml.PSSlotLayoutStylesConformance;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -353,7 +354,36 @@ class PSWidgetXmlCompilerTest {
         "list widget must emit declared CSS Resource");
     assertEquals(
         "0",
-        String.valueOf(result.getManifest().getSlots().get(0).getLayout().get("maxlength")));
+        String.valueOf(result.getManifest().getSlots().get(0).getLayout().get("maxItems")));
+    assertTrue(
+        PSSlotLayoutStylesConformance.check(
+                result.getManifest().getSlots().get(0).getName(),
+                result.getManifest().getSlots().get(0).getLayout(),
+                result.getManifest().getSlots().get(0).getStyles())
+            .isConformant(),
+        "converted list-widget slot layout must pass PSSlotLayoutStylesConformance");
+  }
+
+  @Test
+  void compileAutoListWidgets_slotLayoutsUseCanonicalKeys_andPassConformance() throws Exception {
+    for (String fixture : List.of(FIXTURE_LIST, FIXTURE_IMAGE_AUTO_LIST)) {
+      String fileName = Path.of(fixture).getFileName().toString();
+      PSWidgetXmlModel model = parseClasspath(fixture, fileName);
+      PSWidgetXmlCompileResult result = PSWidgetXmlCompiler.compile(model, null);
+      for (PSComponentPackageManifest.SlotRef slot : result.getManifest().getSlots()) {
+        assertNotNull(slot.getLayout(), "slot layout map must exist for " + fileName);
+        assertFalse(
+            slot.getLayout().containsKey("layout") || slot.getLayout().containsKey("maxlength"),
+            () -> "raw widget-pref keys must not leak into slot layout for " + fileName
+                + ": " + slot.getLayout().keySet());
+        PSSlotLayoutStylesConformance.Result check =
+            PSSlotLayoutStylesConformance.check(slot.getName(), slot.getLayout(), slot.getStyles());
+        assertTrue(
+            check.isConformant(),
+            () -> "regenerated slot layout must pass conformance for " + fileName + ": "
+                + check.summarize());
+      }
+    }
   }
 
   @Test
