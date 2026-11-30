@@ -22,7 +22,9 @@
  * the {@code ?engine=tinymce} escape hatch) matches the
  * {@code rx_default_config.json} toolbar contract — lists, link, code,
  * tables (plus undo/redo, inline styles, alignment) — and reduces Word
- * pastes to the {@code paste_word_valid_elements} contract. Toolbar edits
+ * pastes to the {@code paste_word_valid_elements} contract. Word and
+ * spreadsheet table pastes land as real tables (header rows kept, merged
+ * cells kept, nested tables flattened behind a named marker — #7395). Toolbar edits
  * persist through the existing
  * {@code PUT /services/itemmanagement/item/fields/{id}} path; the
  * Percussion-bar source view does too (source edit applies through the
@@ -210,6 +212,12 @@ test.describe("React Content Editor TipTap editor", () => {
     expect(
       caps?.lists,
       "served SPA bundle predates the Word-list rebuild: redeploy fresh " +
+        "WebUI cm/modern assets into the QA cell " +
+        "(perc-devctl qa-up --then-qa-deploy-webui) and re-run",
+    ).toBe(true);
+    expect(
+      caps?.tables,
+      "served SPA bundle predates the #7395 table-paste parity: redeploy fresh " +
         "WebUI cm/modern assets into the QA cell " +
         "(perc-devctl qa-up --then-qa-deploy-webui) and re-run",
     ).toBe(true);
@@ -772,6 +780,80 @@ test.describe("React Content Editor TipTap editor", () => {
       expect(saved).toContain("<ol>");
       expect(saved).toContain("Nested");
       expect(saved).not.toContain("mso-");
+      await expect(page.getByText(/^Saved$/)).toBeVisible();
+      expect(pageErrors, `console/page errors: ${pageErrors.join(" | ")}`).toEqual([]);
+    },
+  );
+
+  test(
+    "tiptap paste Word and spreadsheet tables become real tables (#7395)",
+    { tag: ["@explorer-content-editor", "@editor", "@html", "@tiptap"] },
+    async ({ page }) => {
+      const puts = [];
+      const pageErrors = watchErrors(page);
+      await stubEditorApis(page, {
+        onPut: (req) => puts.push(req),
+      });
+
+      await page.goto(editorSpaUrl(BASE_URL, "contentId=42&mode=edit"));
+      await expect(page.locator(`[data-testid="${TEST_IDS.host}"]`)).toBeVisible({
+        timeout: 20_000,
+      });
+      const editable = page.locator(`[data-testid="${TEST_IDS.fieldText}"]`);
+      await expect(editable).toContainText("Hi");
+      await expectWordPasteCapable(page);
+
+      // Word table (MsoTable, header row, merged cell, nested table) plus
+      // a clean spreadsheet table in one clipboard: both must land as real
+      // TipTap tables, headers as th, merged spans intact, the nested table
+      // flattened behind its named marker instead of dropped silently.
+      await editable.click();
+      await page.keyboard.press("ControlOrMeta+a");
+      await editable.evaluate((el) => {
+        const word =
+          '<p class="MsoNormal">Lead<o:p></o:p></p>' +
+          '<table class="MsoTable" border="1">' +
+          "<tbody><tr><th>Product</th><th>Price</th></tr>" +
+          '<tr><td>Apple<o:p></o:p></td><td colspan="2">Bulk</td></tr>' +
+          "<tr><td>Outer<table><tbody><tr><td>Inner</td></tr></tbody></table></td>" +
+          "<td>Side</td></tr></tbody></table>" +
+          "<table><thead><tr><th>City</th></tr></thead>" +
+          "<tbody><tr><td>Paris</td></tr></tbody></table>";
+        const dt = new DataTransfer();
+        dt.setData("text/html", word);
+        const event = new Event("paste", { bubbles: true, cancelable: true });
+        event.clipboardData = dt;
+        el.dispatchEvent(event);
+      });
+      await expect(editable.locator("table")).toHaveCount(2);
+      await expect(editable.locator("th").first()).toContainText("Product");
+      await expect(editable.locator('td[colspan="2"]')).toContainText("Bulk");
+      await expect(editable).toContainText("[Nested table]");
+      await expect(editable).toContainText("Inner");
+      await expect(editable).toContainText("Paris");
+      const pastedHtml = await editable.innerHTML();
+      expect(pastedHtml).not.toContain("Mso");
+      expect(pastedHtml).not.toContain("mso-");
+      expect(pastedHtml).not.toContain("o:p");
+
+      await page.screenshot({ path: `test-results/live-proof-7395-table-paste.png` });
+
+      await page.locator(`[data-testid="${TEST_IDS.save}"]`).click();
+      await expect.poll(() => puts.length).toBeGreaterThan(0);
+      const putReq = puts.find((r) => isItemFieldsPutUrl(r.url()));
+      expect(putReq).toBeTruthy();
+      const body = JSON.parse(putReq.postData() || "{}");
+      const payload = body.ItemEditorFields || body;
+      const text = (payload.fields || []).find((f) => f.name === "text");
+      const saved = (text && text.value) || "";
+      expect(saved).toContain("<table");
+      expect(saved).toContain("<th>");
+      expect(saved).toContain("Product");
+      expect(saved).toContain('colspan="2"');
+      expect(saved).toContain("[Nested table]");
+      expect(saved).toContain("Paris");
+      expect(saved).not.toContain("mso-");
+      expect(saved).not.toContain("o:p");
       await expect(page.getByText(/^Saved$/)).toBeVisible();
       expect(pageErrors, `console/page errors: ${pageErrors.join(" | ")}`).toEqual([]);
     },

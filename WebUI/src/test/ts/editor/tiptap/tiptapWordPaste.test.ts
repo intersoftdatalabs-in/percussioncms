@@ -68,12 +68,12 @@ describe("tiptapWordPaste", () => {
     expect(out).not.toMatch(/<a[^>]*href="javascript/);
   });
 
-  it("keeps contracted tables with header cells as td", () => {
+  it("keeps contracted tables with header cells as th (#7395)", () => {
     const out = sanitizeWordPastedHtml(WORD_DOC);
     expect(out).toContain("<table>");
-    expect(out).toContain("<td>Head</td>");
+    expect(out).toContain("<th>Head</th>");
     expect(out).toContain("<td>Cell</td>");
-    expect(out).not.toContain("<th");
+    expect(out).not.toContain("<td>Head</td>");
     expect(out).not.toContain("border=");
   });
 
@@ -160,16 +160,16 @@ describe("tiptapWordPaste", () => {
 
   it("publishes the Word-paste capability marker on module load (#5945)", () => {
     // Live Playwright specs read this marker fail-fast so a stale SPA
-    // bundle (pre-#5933 rebuild) is reported as stale, not as a
-    // paste-path regression.
+    // bundle (pre-#5933 rebuild, pre-#7395 table parity) is reported as
+    // stale, not as a paste-path regression.
     const scope = (globalThis as unknown as Record<string, unknown>);
-    expect(scope[TIPTAP_WORD_PASTE_WINDOW_KEY]).toEqual({ lists: true });
+    expect(scope[TIPTAP_WORD_PASTE_WINDOW_KEY]).toEqual({ lists: true, tables: true });
   });
 
   it("marks an explicit scope and refuses unusable scopes", () => {
     const scope: Record<string, unknown> = {};
     expect(markTipTapWordPasteCapable(scope)).toBe(true);
-    expect(scope[TIPTAP_WORD_PASTE_WINDOW_KEY]).toEqual({ lists: true });
+    expect(scope[TIPTAP_WORD_PASTE_WINDOW_KEY]).toEqual({ lists: true, tables: true });
     expect(markTipTapWordPasteCapable(null)).toBe(false);
     expect(markTipTapWordPasteCapable(undefined)).toBe(true);
   });
