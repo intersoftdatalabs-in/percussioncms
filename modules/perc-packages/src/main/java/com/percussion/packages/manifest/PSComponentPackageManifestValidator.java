@@ -79,6 +79,23 @@ public final class PSComponentPackageManifestValidator {
     Objects.requireNonNull(manifest, "manifest");
     List<String> errors = new ArrayList<>();
 
+    validateSchemaVersion(errors, manifest);
+    validateIdentity(errors, manifest);
+    validatePublisher(errors, manifest);
+    validateDependencies(errors, manifest);
+    boolean isGadgetKind = validateCatalog(errors, manifest);
+    validateContentTypes(errors, manifest);
+    validateTemplates(errors, manifest);
+    validateSlots(errors, manifest);
+    validateResources(errors, manifest);
+    validatePreferences(errors, manifest);
+    validateInstallableMaterial(errors, manifest, isGadgetKind);
+
+    return errors;
+  }
+
+  private static void validateSchemaVersion(
+      List<String> errors, PSComponentPackageManifest manifest) {
     requireText(errors, "schemaVersion", manifest.getSchemaVersion());
     if (manifest.getSchemaVersion() != null
         && !manifest.getSchemaVersion().isBlank()
@@ -95,11 +112,15 @@ public final class PSComponentPackageManifestValidator {
               + PSComponentPackageManifest.SUPPORTED_SCHEMA_VERSION
               + ")");
     }
+  }
 
+  private static void validateIdentity(List<String> errors, PSComponentPackageManifest manifest) {
     requireText(errors, "id", manifest.getId());
     requireText(errors, "name", manifest.getName());
     requireText(errors, "version", manifest.getVersion());
+  }
 
+  private static void validatePublisher(List<String> errors, PSComponentPackageManifest manifest) {
     if (manifest.getPublisher() != null) {
       // Publisher name optional but if present must be non-blank when set
       if (manifest.getPublisher().getName() != null
@@ -116,7 +137,10 @@ public final class PSComponentPackageManifestValidator {
         }
       }
     }
+  }
 
+  private static void validateDependencies(
+      List<String> errors, PSComponentPackageManifest manifest) {
     if (manifest.getDependencies() != null) {
       int i = 0;
       for (PSComponentPackageManifest.Dependency dep : manifest.getDependencies()) {
@@ -128,7 +152,9 @@ public final class PSComponentPackageManifestValidator {
         i++;
       }
     }
+  }
 
+  private static boolean validateCatalog(List<String> errors, PSComponentPackageManifest manifest) {
     boolean isGadgetKind = false;
     if (manifest.getCatalog() != null) {
       PSComponentPackageManifest.Catalog cat = manifest.getCatalog();
@@ -146,7 +172,11 @@ public final class PSComponentPackageManifestValidator {
         requireText(errors, "catalog.title", cat.getTitle());
       }
     }
+    return isGadgetKind;
+  }
 
+  private static void validateContentTypes(
+      List<String> errors, PSComponentPackageManifest manifest) {
     int ctIndex = 0;
     if (manifest.getContentTypes() != null) {
       for (PSComponentPackageManifest.ContentTypeRef ct : manifest.getContentTypes()) {
@@ -161,7 +191,9 @@ public final class PSComponentPackageManifestValidator {
         ctIndex++;
       }
     }
+  }
 
+  private static void validateTemplates(List<String> errors, PSComponentPackageManifest manifest) {
     int tIndex = 0;
     if (manifest.getTemplates() != null) {
       for (PSComponentPackageManifest.TemplateRef t : manifest.getTemplates()) {
@@ -172,23 +204,30 @@ public final class PSComponentPackageManifestValidator {
           if (t.getSourceRef() != null && !t.getSourceRef().isBlank()) {
             requireRelativePath(errors, "templates[" + tIndex + "].sourceRef", t.getSourceRef());
           }
-          if (t.getBindings() != null) {
-            int b = 0;
-            for (PSComponentPackageManifest.Binding binding : t.getBindings()) {
-              if (binding == null) {
-                errors.add("templates[" + tIndex + "].bindings[" + b + "] is null");
-              } else {
-                requireText(
-                    errors, "templates[" + tIndex + "].bindings[" + b + "].variable", binding.getVariable());
-              }
-              b++;
-            }
-          }
+          validateTemplateBindings(errors, t, tIndex);
         }
         tIndex++;
       }
     }
+  }
 
+  private static void validateTemplateBindings(
+      List<String> errors, PSComponentPackageManifest.TemplateRef t, int tIndex) {
+    if (t.getBindings() != null) {
+      int b = 0;
+      for (PSComponentPackageManifest.Binding binding : t.getBindings()) {
+        if (binding == null) {
+          errors.add("templates[" + tIndex + "].bindings[" + b + "] is null");
+        } else {
+          requireText(
+              errors, "templates[" + tIndex + "].bindings[" + b + "].variable", binding.getVariable());
+        }
+        b++;
+      }
+    }
+  }
+
+  private static void validateSlots(List<String> errors, PSComponentPackageManifest manifest) {
     int sIndex = 0;
     if (manifest.getSlots() != null) {
       for (PSComponentPackageManifest.SlotRef slot : manifest.getSlots()) {
@@ -196,63 +235,86 @@ public final class PSComponentPackageManifestValidator {
           errors.add("slots[" + sIndex + "] is null");
         } else {
           requireText(errors, "slots[" + sIndex + "].name", slot.getName());
-          if (slot.getAssociations() != null) {
-            int a = 0;
-            for (PSComponentPackageManifest.SlotAssociation assoc : slot.getAssociations()) {
-              if (assoc == null) {
-                errors.add("slots[" + sIndex + "].associations[" + a + "] is null");
-              } else {
-                if (assoc.getSlotId() <= 0) {
-                  errors.add(
-                      "slots["
-                          + sIndex
-                          + "].associations["
-                          + a
-                          + "].slotId must be positive (deployer wire ID)");
-                }
-                if (assoc.getTemplateId() <= 0) {
-                  errors.add(
-                      "slots["
-                          + sIndex
-                          + "].associations["
-                          + a
-                          + "].templateId must be positive (deployer wire ID)");
-                }
-                if (assoc.getContentTypeId() <= 0) {
-                  errors.add(
-                      "slots["
-                          + sIndex
-                          + "].associations["
-                          + a
-                          + "].contentTypeId must be positive (deployer wire ID)");
-                }
-              }
-              a++;
-            }
-          }
+          validateSlotAssociations(errors, slot, sIndex);
         }
         sIndex++;
       }
     }
+  }
 
+  private static void validateSlotAssociations(
+      List<String> errors, PSComponentPackageManifest.SlotRef slot, int sIndex) {
+    if (slot.getAssociations() != null) {
+      int a = 0;
+      for (PSComponentPackageManifest.SlotAssociation assoc : slot.getAssociations()) {
+        validateSingleSlotAssociation(errors, sIndex, assoc, a);
+        a++;
+      }
+    }
+  }
+
+  private static void validateSingleSlotAssociation(
+      List<String> errors,
+      int sIndex,
+      PSComponentPackageManifest.SlotAssociation assoc,
+      int a) {
+    if (assoc == null) {
+      errors.add("slots[" + sIndex + "].associations[" + a + "] is null");
+      return;
+    }
+    if (assoc.getSlotId() <= 0) {
+      errors.add(
+          "slots["
+              + sIndex
+              + "].associations["
+              + a
+              + "].slotId must be positive (deployer wire ID)");
+    }
+    if (assoc.getTemplateId() <= 0) {
+      errors.add(
+          "slots["
+              + sIndex
+              + "].associations["
+              + a
+              + "].templateId must be positive (deployer wire ID)");
+    }
+    if (assoc.getContentTypeId() <= 0) {
+      errors.add(
+          "slots["
+              + sIndex
+              + "].associations["
+              + a
+              + "].contentTypeId must be positive (deployer wire ID)");
+    }
+  }
+
+  private static void validateResources(List<String> errors, PSComponentPackageManifest manifest) {
     int rIndex = 0;
     if (manifest.getResources() != null) {
       for (PSComponentPackageManifest.ResourceRef res : manifest.getResources()) {
-        if (res == null) {
-          errors.add("resources[" + rIndex + "] is null");
-        } else {
-          requireText(errors, "resources[" + rIndex + "].path", res.getPath());
-          if (res.getPath() != null && !res.getPath().isBlank()) {
-            requireRelativePath(errors, "resources[" + rIndex + "].path", res.getPath());
-          }
-          if (res.getTarget() != null && !res.getTarget().isBlank()) {
-            requireRelativePath(errors, "resources[" + rIndex + "].target", res.getTarget());
-          }
-        }
+        validateSingleResource(errors, res, rIndex);
         rIndex++;
       }
     }
+  }
 
+  private static void validateSingleResource(
+      List<String> errors, PSComponentPackageManifest.ResourceRef res, int rIndex) {
+    if (res == null) {
+      errors.add("resources[" + rIndex + "] is null");
+      return;
+    }
+    requireText(errors, "resources[" + rIndex + "].path", res.getPath());
+    if (res.getPath() != null && !res.getPath().isBlank()) {
+      requireRelativePath(errors, "resources[" + rIndex + "].path", res.getPath());
+    }
+    if (res.getTarget() != null && !res.getTarget().isBlank()) {
+      requireRelativePath(errors, "resources[" + rIndex + "].target", res.getTarget());
+    }
+  }
+
+  private static void validatePreferences(
+      List<String> errors, PSComponentPackageManifest manifest) {
     if (manifest.getUserPreferences() != null) {
       int u = 0;
       for (PSComponentPackageManifest.UserPreference pref : manifest.getUserPreferences()) {
@@ -276,7 +338,10 @@ public final class PSComponentPackageManifestValidator {
         c++;
       }
     }
+  }
 
+  private static void validateInstallableMaterial(
+      List<String> errors, PSComponentPackageManifest manifest, boolean isGadgetKind) {
     boolean hasCt =
         manifest.getContentTypes() != null
             && manifest.getContentTypes().stream().anyMatch(Objects::nonNull);
@@ -291,8 +356,6 @@ public final class PSComponentPackageManifestValidator {
     if (!isGadgetKind && !hasCt && !hasTpl && !hasSlots) {
       errors.add("manifest must declare at least one contentTypes[], templates[], or slots[] entry");
     }
-
-    return errors;
   }
 
   private static void requireText(List<String> errors, String field, String value) {
