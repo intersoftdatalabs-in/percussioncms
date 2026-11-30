@@ -57,6 +57,13 @@ import org.junit.jupiter.api.Test;
  * InstallerPayloadCdnGuardTest}), the perc-packages widget payloads (#6319, plus the 4C
  * packages guard {@code WidgetPayloadCdnGuardTest}), and the war/api stays-deleted set
  * (slice 3, #7167/#7280).
+ *
+ * <p>5C re-sweep (issue #7377, tip {@code ffdc1e4a6a}): re-ran all four tests in this
+ * class plus the installer guards ({@code InstallerPayloadCdnGuardTest} 4/4, {@code
+ * InstallerPayloadVendoredJsAuditTest} 8/8) — all green, assembly still stitches only
+ * npm-built trees, {@code war/api} stays deleted, no new checked-in {@code .js},
+ * no {@code org.webjars} in the module pom. Zero unaccounted assets; no migration
+ * issue filed.
  */
 @Tag("UnitTest")
 class BuildCopiedZeroCdnWebjarGuardTest {
