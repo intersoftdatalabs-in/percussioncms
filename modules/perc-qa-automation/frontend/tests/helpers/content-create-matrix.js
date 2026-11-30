@@ -24,7 +24,12 @@
  * ({@code GET /Rhythmyx/services/contenttypes} plus per-type
  * {@code GET /services/contenttypes/{name}} field details). Types the New-item
  * flow cannot create are not pinned; they live in {@link SYSTEM_EXCLUSIONS}
- * with a reason each.</p>
+ * with a reason each. The live leg
+ * ({@code tests/content-create-live-matrix.spec.js}, #7419) re-reads every
+ * pinned type's detail on the cell and fails when the server no longer
+ * carries the pinned round-trip/negative fields as required
+ * {@code sys_EditBox} controls, so these pins cannot drift silently behind
+ * the UI stubs.</p>
  *
  * <p>Logical CMS URL paths use {@code /} (not OS file separators). File paths
  * below are joined with {@code node:path} so the suite stays portable.</p>
@@ -86,7 +91,7 @@ const SYSTEM_EXCLUSIONS = Object.freeze([
  */
 const BUILT_IN_TYPES = Object.freeze([
   Object.freeze({ name: "percArchiveList", label: "Archives", folder: SITE_FOLDER, roundTripField: "sys_title", negativeField: "sys_title" }),
-  Object.freeze({ name: "percBlogIndexAsset", label: "percBlogIndexAsset", folder: SITE_FOLDER, roundTripField: "feed_title", negativeField: "feed_title" }),
+  Object.freeze({ name: "percBlogIndexAsset", label: "percBlogIndexAsset", folder: SITE_FOLDER, roundTripField: "sys_title", negativeField: "sys_title" }),
   Object.freeze({ name: "percBlogPostAsset", label: "Blog Post", folder: SITE_FOLDER, roundTripField: "displaytitle", negativeField: "displaytitle" }),
   Object.freeze({ name: "percCalendarAsset", label: "Calendar", folder: SITE_FOLDER, roundTripField: "calendar_title", negativeField: "calendar_title" }),
   Object.freeze({ name: "percCategoryList", label: "Categories", folder: SITE_FOLDER, roundTripField: "sys_title", negativeField: "sys_title" }),
@@ -104,9 +109,9 @@ const BUILT_IN_TYPES = Object.freeze([
   Object.freeze({ name: "percImageSlider", label: "percImageSlider", folder: SITE_FOLDER, roundTripField: "sliderName", negativeField: "sliderName" }),
   Object.freeze({ name: "percLocalLanguage", label: "percLocalLanguage", folder: SITE_FOLDER, roundTripField: "configurationName", negativeField: "configurationName" }),
   Object.freeze({ name: "percLoginAsset", label: "Login", folder: SITE_FOLDER, roundTripField: "email_label", negativeField: "email_label" }),
-  Object.freeze({ name: "percNavImage", label: "Nav Image", folder: ASSET_FOLDER, roundTripField: "displaytitle", negativeField: "displaytitle", note: "binary nav image required on the cell; negative blanks the required title" }),
-  Object.freeze({ name: "percNavon", label: "Navon", folder: SITE_FOLDER, roundTripField: "displaytitle", negativeField: "displaytitle" }),
-  Object.freeze({ name: "percNavTree", label: "NavTree", folder: SITE_FOLDER, roundTripField: "displaytitle", negativeField: "displaytitle" }),
+  Object.freeze({ name: "percNavImage", label: "Nav Image", folder: ASSET_FOLDER, roundTripField: "sys_title", negativeField: "sys_title", note: "binary nav image required on the cell; negative blanks the required title" }),
+  Object.freeze({ name: "percNavon", label: "Navon", folder: SITE_FOLDER, roundTripField: "sys_title", negativeField: "sys_title" }),
+  Object.freeze({ name: "percNavTree", label: "NavTree", folder: SITE_FOLDER, roundTripField: "sys_title", negativeField: "sys_title" }),
   Object.freeze({ name: "percOpenGraph", label: "Open Graph", folder: SITE_FOLDER, roundTripField: "sys_title", negativeField: "sys_title" }),
   Object.freeze({ name: "percOrganization", label: "percOrganization", folder: SITE_FOLDER, roundTripField: "orgName", negativeField: "orgName" }),
   Object.freeze({ name: "percPage", label: "page", folder: SITE_FOLDER, roundTripField: "sys_title", negativeField: "sys_title", note: "page_title lives in the collapsed SEO metadata group; sys_title is always rendered" }),
@@ -124,21 +129,21 @@ const BUILT_IN_TYPES = Object.freeze([
   Object.freeze({ name: "percTitleAsset", label: "percTitleAsset", folder: SITE_FOLDER, roundTripField: "text", negativeField: "text" }),
   Object.freeze({ name: "percTwitterCards", label: "Twitter Cards", folder: SITE_FOLDER, roundTripField: "sys_title", negativeField: "sys_title" }),
   Object.freeze({ name: "percUserProfile", label: "percUserProfile", folder: SITE_FOLDER, roundTripField: "sys_title", negativeField: "sys_title" }),
-  Object.freeze({ name: "rffAutoIndex", label: "Auto Index", folder: SITE_FOLDER, roundTripField: "displaytitle", negativeField: "displaytitle" }),
-  Object.freeze({ name: "rffBrief", label: "Brief", folder: SITE_FOLDER, roundTripField: "displaytitle", negativeField: "displaytitle" }),
-  Object.freeze({ name: "rffCalendar", label: "Calendar", folder: SITE_FOLDER, roundTripField: "displaytitle", negativeField: "displaytitle" }),
-  Object.freeze({ name: "rffContacts", label: "Contacts", folder: SITE_FOLDER, roundTripField: "displaytitle", negativeField: "displaytitle" }),
-  Object.freeze({ name: "rffEvent", label: "Event", folder: SITE_FOLDER, roundTripField: "displaytitle", negativeField: "displaytitle" }),
-  Object.freeze({ name: "rffExternalLink", label: "External Link", folder: SITE_FOLDER, roundTripField: "displaytitle", negativeField: "displaytitle" }),
-  Object.freeze({ name: "rffFile", label: "File", folder: ASSET_FOLDER, roundTripField: "displaytitle", negativeField: "displaytitle" }),
-  Object.freeze({ name: "rffGeneric", label: "Generic", folder: SITE_FOLDER, roundTripField: "displaytitle", negativeField: "displaytitle" }),
+  Object.freeze({ name: "rffAutoIndex", label: "Auto Index", folder: SITE_FOLDER, roundTripField: "sys_title", negativeField: "sys_title" }),
+  Object.freeze({ name: "rffBrief", label: "Brief", folder: SITE_FOLDER, roundTripField: "sys_title", negativeField: "sys_title" }),
+  Object.freeze({ name: "rffCalendar", label: "Calendar", folder: SITE_FOLDER, roundTripField: "sys_title", negativeField: "sys_title" }),
+  Object.freeze({ name: "rffContacts", label: "Contacts", folder: SITE_FOLDER, roundTripField: "sys_title", negativeField: "sys_title" }),
+  Object.freeze({ name: "rffEvent", label: "Event", folder: SITE_FOLDER, roundTripField: "sys_title", negativeField: "sys_title" }),
+  Object.freeze({ name: "rffExternalLink", label: "External Link", folder: SITE_FOLDER, roundTripField: "sys_title", negativeField: "sys_title" }),
+  Object.freeze({ name: "rffFile", label: "File", folder: ASSET_FOLDER, roundTripField: "sys_title", negativeField: "sys_title" }),
+  Object.freeze({ name: "rffGeneric", label: "Generic", folder: SITE_FOLDER, roundTripField: "sys_title", negativeField: "sys_title" }),
   Object.freeze({ name: "rffGenericWord", label: "Generic Word", folder: SITE_FOLDER, roundTripField: "sys_title", negativeField: "sys_title" }),
-  Object.freeze({ name: "rffHome", label: "Home", folder: SITE_FOLDER, roundTripField: "displaytitle", negativeField: "displaytitle" }),
-  Object.freeze({ name: "rffImage", label: "Image", folder: ASSET_FOLDER, roundTripField: "displaytitle", negativeField: "displaytitle", note: "binary image required on the cell; negative blanks the required title" }),
-  Object.freeze({ name: "rffNavImage", label: "Nav Image", folder: ASSET_FOLDER, roundTripField: "displaytitle", negativeField: "displaytitle", note: "binary nav image required on the cell; negative blanks the required title" }),
-  Object.freeze({ name: "rffNavon", label: "Navon", folder: SITE_FOLDER, roundTripField: "displaytitle", negativeField: "displaytitle" }),
-  Object.freeze({ name: "rffNavTree", label: "NavTree", folder: SITE_FOLDER, roundTripField: "displaytitle", negativeField: "displaytitle" }),
-  Object.freeze({ name: "rffPressRelease", label: "Press Release", folder: SITE_FOLDER, roundTripField: "displaytitle", negativeField: "displaytitle" }),
+  Object.freeze({ name: "rffHome", label: "Home", folder: SITE_FOLDER, roundTripField: "sys_title", negativeField: "sys_title" }),
+  Object.freeze({ name: "rffImage", label: "Image", folder: ASSET_FOLDER, roundTripField: "sys_title", negativeField: "sys_title", note: "binary image required on the cell; negative blanks the required title" }),
+  Object.freeze({ name: "rffNavImage", label: "Nav Image", folder: ASSET_FOLDER, roundTripField: "sys_title", negativeField: "sys_title", note: "binary nav image required on the cell; negative blanks the required title" }),
+  Object.freeze({ name: "rffNavon", label: "Navon", folder: SITE_FOLDER, roundTripField: "sys_title", negativeField: "sys_title" }),
+  Object.freeze({ name: "rffNavTree", label: "NavTree", folder: SITE_FOLDER, roundTripField: "sys_title", negativeField: "sys_title" }),
+  Object.freeze({ name: "rffPressRelease", label: "Press Release", folder: SITE_FOLDER, roundTripField: "sys_title", negativeField: "sys_title" }),
 ]);
 
 /**

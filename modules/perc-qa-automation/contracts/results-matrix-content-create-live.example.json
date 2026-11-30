@@ -1,0 +1,26 @@
+[
+  {
+    "suite": "content-create-live-matrix",
+    "spec": "tests/content-create-live-matrix.spec.js",
+    "contentType": "percPage",
+    "label": "page",
+    "cell": "cms-only",
+    "cases": {
+      "liveDetail": "pass"
+    },
+    "status": "pass",
+    "updated": "2026-11-30"
+  },
+  {
+    "suite": "content-create-live-matrix",
+    "spec": "tests/content-create-live-matrix.spec.js",
+    "contentType": "percFileAsset",
+    "label": "File",
+    "cell": "cms-only",
+    "cases": {
+      "liveDetail": "skip"
+    },
+    "status": "skip",
+    "updated": "2026-11-30"
+  }
+]
