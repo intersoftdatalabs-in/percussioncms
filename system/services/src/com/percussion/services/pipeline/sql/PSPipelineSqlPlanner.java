@@ -323,9 +323,11 @@ public final class PSPipelineSqlPlanner {
 
       List<Object> whereValues = new ArrayList<>();
       List<String> whereCols = new ArrayList<>();
-      for (String keyCol : keys.orderedKeyColumns) {
-        Object kv = resolveKeyValue(row, keyCol, keys.sharedParams, mappings);
-        if (kv == null && !hasKeyPresent(row, keyCol, keys.sharedParams, mappings)) {
+      for (int i = 0; i < keys.orderedKeyColumns.size(); i++) {
+        String keyCol = keys.orderedKeyColumns.get(i);
+        ColumnMapping keyMapping = keys.orderedKeyMappings.get(i);
+        Object kv = resolveKeyValue(row, keyCol, keyMapping, keys.sharedParams);
+        if (kv == null && !hasKeyPresent(row, keyCol, keyMapping, keys.sharedParams)) {
           throw new PSPipelineIrException(
               "Update row missing key column value for WHERE: " + keyCol);
         }
@@ -393,7 +395,7 @@ public final class PSPipelineSqlPlanner {
     KeySpec keys =
         keysExplicit
             ? resolveKeySpec(mappings, request, persistedKeys, "Delete")
-            : new KeySpec(List.of(), Set.of(), Map.of());
+            : new KeySpec(List.of(), List.of(), Set.of(), Map.of());
     List<Map<String, Object>> rows = mutationRows(request, "Delete");
 
     List<PSPipelineSqlPlan> plans = new ArrayList<>();
@@ -401,9 +403,11 @@ public final class PSPipelineSqlPlanner {
       List<String> whereCols = new ArrayList<>();
       List<Object> whereValues = new ArrayList<>();
       if (keysExplicit) {
-        for (String keyCol : keys.orderedKeyColumns) {
-          Object kv = resolveKeyValue(row, keyCol, keys.sharedParams, mappings);
-          if (kv == null && !hasKeyPresent(row, keyCol, keys.sharedParams, mappings)) {
+        for (int i = 0; i < keys.orderedKeyColumns.size(); i++) {
+          String keyCol = keys.orderedKeyColumns.get(i);
+          ColumnMapping keyMapping = keys.orderedKeyMappings.get(i);
+          Object kv = resolveKeyValue(row, keyCol, keyMapping, keys.sharedParams);
+          if (kv == null && !hasKeyPresent(row, keyCol, keyMapping, keys.sharedParams)) {
             throw new PSPipelineIrException(
                 "Delete row missing key column value for WHERE: " + keyCol);
           }
@@ -489,12 +493,19 @@ public final class PSPipelineSqlPlanner {
       throws PSPipelineIrException {
     List<String> ordered = new ArrayList<>();
     Set<String> upper = new HashSet<>();
+    List<ColumnMapping> keyMappings = new ArrayList<>();
     Map<String, Object> shared =
         request.getParams() != null ? request.getParams() : Map.of();
 
     if (request.getKeyColumns() != null && !request.getKeyColumns().isEmpty()) {
       collectKeyColumns(
-          request.getKeyColumns(), mappings, label + " keyColumns", ordered, upper, false);
+          request.getKeyColumns(),
+          mappings,
+          label + " keyColumns",
+          ordered,
+          upper,
+          keyMappings,
+          false);
     } else if (persistedKeys != null && !persistedKeys.isEmpty()) {
       // Persisted updater keys (UPD-02): execute falls back to the configured identity when the
       // request supplies no keys. Entries must match current mappings — fail closed on drift.
@@ -512,6 +523,7 @@ public final class PSPipelineSqlPlanner {
           label + " persisted updater keyColumns",
           ordered,
           upper,
+          keyMappings,
           true);
     } else if (!shared.isEmpty()) {
       // Shared params keys that map to columns become WHERE keys
@@ -523,6 +535,7 @@ public final class PSPipelineSqlPlanner {
         String colKey = match.column.toUpperCase(Locale.ROOT);
         if (upper.add(colKey)) {
           ordered.add(match.column);
+          keyMappings.add(match);
         }
       }
     }
@@ -534,7 +547,7 @@ public final class PSPipelineSqlPlanner {
               + "provide request.keyColumns, persisted updater keyColumns,"
               + " or request.params matching mapped columns");
     }
-    return new KeySpec(ordered, upper, shared);
+    return new KeySpec(ordered, keyMappings, upper, shared);
   }
 
   /**
@@ -551,6 +564,7 @@ public final class PSPipelineSqlPlanner {
       String errorPrefix,
       List<String> ordered,
       Set<String> upper,
+      List<ColumnMapping> orderedMappings,
       boolean backendColumnsOnly)
       throws PSPipelineIrException {
     for (String raw : rawKeys) {
@@ -569,6 +583,7 @@ public final class PSPipelineSqlPlanner {
       String colKey = match.column.toUpperCase(Locale.ROOT);
       if (upper.add(colKey)) {
         ordered.add(match.column);
+        orderedMappings.add(match);
       }
     }
   }
@@ -606,15 +621,21 @@ public final class PSPipelineSqlPlanner {
     return bare.isEmpty() ? trimmed : bare;
   }
 
+  /**
+   * Resolve the WHERE bind value for a key column through the key's owning mapping (the mapping
+   * that supplied the column at key-resolution time). Row lookup uses the owning mapping's
+   * backend column / json alias only — never a fresh 3-namespace re-resolution of the key name,
+   * which can select an unrelated mapping whose document/json alias collides with the key.
+   * Shared params fall back by backend column name, then the owning mapping's json alias.
+   */
   private static Object resolveKeyValue(
       Map<String, Object> row,
       String keyCol,
-      Map<String, Object> sharedParams,
-      List<ColumnMapping> mappings) {
-    ColumnMapping m = findMappingForParam(mappings, keyCol);
-    if (m != null) {
-      Object fromRow = findValue(row, m);
-      if (fromRow != null || containsKeyForMapping(row, m)) {
+      ColumnMapping keyMapping,
+      Map<String, Object> sharedParams) {
+    if (keyMapping != null) {
+      Object fromRow = findValue(row, keyMapping);
+      if (fromRow != null || containsKeyForMapping(row, keyMapping)) {
         return fromRow;
       }
     }
@@ -623,28 +644,32 @@ public final class PSPipelineSqlPlanner {
     if (fromShared != null || containsKeyIgnoreCase(sharedParams, keyCol)) {
       return fromShared;
     }
-    if (m != null) {
-      Object byJson = findParamIgnoreCase(sharedParams, m.jsonField);
-      if (byJson != null || containsKeyIgnoreCase(sharedParams, m.jsonField)) {
+    if (keyMapping != null) {
+      Object byJson = findParamIgnoreCase(sharedParams, keyMapping.jsonField);
+      if (byJson != null || containsKeyIgnoreCase(sharedParams, keyMapping.jsonField)) {
         return byJson;
       }
     }
     return null;
   }
 
+  /**
+   * Presence twin of {@link #resolveKeyValue(Map, String, ColumnMapping, Map)}: same owning
+   * mapping for the row check so a colliding alias owner's row key cannot satisfy presence for
+   * the wrong value.
+   */
   private static boolean hasKeyPresent(
       Map<String, Object> row,
       String keyCol,
-      Map<String, Object> sharedParams,
-      List<ColumnMapping> mappings) {
-    ColumnMapping m = findMappingForParam(mappings, keyCol);
-    if (m != null && containsKeyForMapping(row, m)) {
+      ColumnMapping keyMapping,
+      Map<String, Object> sharedParams) {
+    if (keyMapping != null && containsKeyForMapping(row, keyMapping)) {
       return true;
     }
     if (containsKeyIgnoreCase(sharedParams, keyCol)) {
       return true;
     }
-    return m != null && containsKeyIgnoreCase(sharedParams, m.jsonField);
+    return keyMapping != null && containsKeyIgnoreCase(sharedParams, keyMapping.jsonField);
   }
 
   private static boolean containsKeyForMapping(Map<String, Object> row, ColumnMapping m) {
@@ -662,14 +687,19 @@ public final class PSPipelineSqlPlanner {
 
   private static final class KeySpec {
     final List<String> orderedKeyColumns;
+    /** Owning mapping per ordered key column (parallel to {@link #orderedKeyColumns}). */
+    final List<ColumnMapping> orderedKeyMappings;
     final Set<String> keyColumnNames;
     final Map<String, Object> sharedParams;
 
     KeySpec(
         List<String> orderedKeyColumns,
+        List<ColumnMapping> orderedKeyMappings,
         Set<String> keyColumnNames,
         Map<String, Object> sharedParams) {
       this.orderedKeyColumns = orderedKeyColumns;
+      this.orderedKeyMappings =
+          orderedKeyMappings != null ? orderedKeyMappings : List.of();
       this.keyColumnNames = keyColumnNames;
       this.sharedParams = sharedParams != null ? sharedParams : Map.of();
     }

@@ -966,7 +966,11 @@ class PSPipelineRuntimeServiceTest {
                 mapping("Properties/@Value", "T.LOOKUPVALUE")));
     doc.findResource("Upd").getStages().getUpdater().setKeyColumns(List.of("NAME"));
 
+    // Decoy STATUS (m1's backend column) must not leak into the WHERE bind: the row carries
+    // m1's column value "active" alongside the key's own NAME value "wf1", so a value
+    // resolution that re-selects the alias owner binds 'active' instead of 'wf1'.
     Map<String, Object> row = new LinkedHashMap<>();
+    row.put("STATUS", "active");
     row.put("NAME", "wf1");
     row.put("LOOKUPVALUE", "42");
     PipelineExecuteRequest req = new PipelineExecuteRequest();
@@ -983,6 +987,11 @@ class PSPipelineRuntimeServiceTest {
     assertFalse(
         where.contains("\"STATUS\" = ?"),
         () -> "WHERE must not bind the alias owner's STATUS: " + sql);
+    assertEquals(
+        List.of("active", "42", "wf1"),
+        plans.get(0).getParameters(),
+        () -> "SET binds (STATUS, LOOKUPVALUE) then WHERE bind (NAME) must follow the owning mapping: "
+            + plans.get(0).getParameters());
   }
 
   @Test
@@ -1058,7 +1067,10 @@ class PSPipelineRuntimeServiceTest {
                 mapping("Properties/@Value", "T.LOOKUPVALUE")));
     doc.findResource("Del").getStages().getUpdater().setKeyColumns(List.of("NAME"));
 
+    // Same decoy shape as the update path: m1's STATUS value "active" must not become the
+    // WHERE bind for the key's own NAME column.
     Map<String, Object> row = new LinkedHashMap<>();
+    row.put("STATUS", "active");
     row.put("NAME", "wf1");
     PipelineExecuteRequest req = new PipelineExecuteRequest();
     req.setRows(List.of(row));
@@ -1075,6 +1087,11 @@ class PSPipelineRuntimeServiceTest {
     assertFalse(
         where.contains("\"STATUS\" = ?"),
         () -> "WHERE must not bind the alias owner's STATUS: " + sql);
+    assertEquals(
+        List.of("wf1"),
+        plans.get(0).getParameters(),
+        () -> "WHERE bind must be the key's own value, not the alias owner's: "
+            + plans.get(0).getParameters());
   }
 
   @Test
