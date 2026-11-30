@@ -396,6 +396,10 @@ public final class PSPackageBuilder {
             @Override
             public FileVisitResult visitFile(Path file, BasicFileAttributes attrs)
                 throws IOException {
+              // ZIP entry names use '/' per the ZIP spec (java.util.zip.ZipEntry), never an OS path.
+              // mkd-code-review[paths.hardcoded_sep]: adjudicated intentional (issue #7421,
+              // same as #7387/#7388/#5898/#5910/#5927) — replace('\\', '/') portably
+              // normalizes Windows separators into ZIP-form entry names.
               var entryName = sourceDir.relativize(file).toString().replace('\\', '/');
               zos.putNextEntry(new ZipEntry(entryName));
               Files.copy(file, zos);
@@ -407,6 +411,10 @@ public final class PSPackageBuilder {
             public FileVisitResult preVisitDirectory(Path dir, BasicFileAttributes attrs)
                 throws IOException {
               if (!dir.equals(sourceDir)) {
+                // ZIP directory entries require a trailing '/' per the ZIP spec, never an OS path.
+                // mkd-code-review[paths.hardcoded_sep]: adjudicated intentional (issue #7421,
+                // same as #7387/#7388/#5898/#5910/#5927) — replace('\\', '/') portably
+                // normalizes Windows separators; the trailing '/' marks a ZIP directory entry.
                 var entryName = sourceDir.relativize(dir).toString().replace('\\', '/') + "/";
                 zos.putNextEntry(new ZipEntry(entryName));
                 zos.closeEntry();
