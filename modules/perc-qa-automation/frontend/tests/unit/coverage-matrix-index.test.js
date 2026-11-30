@@ -106,6 +106,33 @@ describe("coverage-matrix-index helper", () => {
     }
   });
 
+  it("pins every deep-matrix registry path to a spec file on disk", () => {
+    // SC-004 drift guard (#7415): renaming or moving a deep spec must fail
+    // the unit suite by name. Paths resolve with path.resolve (never string
+    // concatenation) and the helper itself never imports the specs.
+    // Registry paths are frontend-relative ("tests/..."), so resolve from
+    // the frontend dir (two levels above this tests/unit file — the local
+    // FRONTEND_DIR constant points at tests/, not frontend/).
+    const frontendDir = path.resolve(__dirname, "..", "..");
+    const entries = Object.entries(SERVICE_MATRICES);
+    assert.strictEqual(entries.length, 6, "expected one registry path per DTS service");
+    for (const [service, spec] of entries) {
+      assert.ok(
+        spec.endsWith(".spec.js"),
+        `${service}: expected a spec path, got ${spec}`,
+      );
+      const absolute = path.resolve(frontendDir, spec);
+      assert.ok(
+        fs.existsSync(absolute),
+        `${service}: registry path ${spec} does not exist on disk`,
+      );
+      assert.ok(
+        fs.statSync(absolute).isFile(),
+        `${service}: registry path ${spec} is not a file`,
+      );
+    }
+  });
+
   it("resolves the operator docs page under the repo root", () => {
     const repoRoot = repoRootFromHelper(HELPERS_DIR);
     assert.ok(
