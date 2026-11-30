@@ -3,6 +3,51 @@
  *
  * @author https://github.com/tnwinc
  * @see https://github.com/tnwinc/htmldiff.js
+ *
+ * Provenance (issue #7378, parent audit #5627): RETAINED vendored cut.
+ * Lineage is tnwinc htmldiff.js (CoffeeScript port of myobie/htmldiff),
+ * pinned at the npm `htmldiff@0.0.4` release (2012-08-14, MIT) — the only
+ * published npm artifact of this lineage. The vendored cut is behaviorally
+ * identical to that release's `src/htmldiff.coffee` (same export surface:
+ * html_to_tokens, find_matching_blocks, calculate_operations,
+ * render_operations; 6/6 output-identical diff corpus — see
+ * `htmldiffRetainParity.test.js`). npm-track was rejected with evidence:
+ * the 0.0.4 tarball ships NO compiled JS (`main: htmldiff.js` points at a
+ * file absent from the package) and depends on `coffee-script: *`, so
+ * consuming it would be vendoring by another name on a dead artifact; the
+ * upstream repo was archived 2026-04 and has since been deleted
+ * (github.com/tnwinc/htmldiff.js now 404s), so no newer release can ever
+ * appear and Dependabot visibility would gain nothing. The alternate
+ * lineage on npm (`htmldiff-js`, a C# HtmlDiff port) is a different API
+ * and is not a drop-in. Do not re-vendor or "upgrade" without a new
+ * migration issue: this file is stay-pinned (see jslibVendoredAudit).
+ *
+ * License: MIT (SPDX: MIT).
+ * Copyright (c) 2012 The Network Inc. and contributors (per npm 0.0.4 LICENSE).
+ *
+ * Permission is hereby granted, free of charge, to any person obtaining a copy
+ * of this software and associated documentation files (the "Software"), to deal
+ * in the Software without restriction, including without limitation the rights
+ * to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+ * copies of the Software, and to permit persons to whom the Software is
+ * furnished to do so, subject to the following conditions:
+ *
+ * The above copyright notice and this permission notice shall be included in all
+ * copies or substantial portions of the Software.
+ *
+ * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+ * IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+ * FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+ * AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+ * LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+ * OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+ * SOFTWARE.
+ *
+ * Live consumers (stable URLs, do not move): cm/app/compare.jsp +
+ * cm/pages/app/compare.jsp (`/cm/widgets/htmldiff.js` script tag),
+ * cm/app/includes/common_js.jsp + cm/pages/app/includes/common_js.jsp
+ * twins, static-bundles.json (`jslibMin/perc_webmgt.packed.js` entry),
+ * PercCompareService.js twins (`htmldiff(page1, page2)` global).
  */
 !(function () {
   var e, n, t, r, i, f, _, a, o, s, u, h, l, c, d, b, p;
