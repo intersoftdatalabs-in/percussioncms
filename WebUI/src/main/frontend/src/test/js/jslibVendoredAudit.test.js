@@ -81,7 +81,7 @@
  *
  * | path | version | license | consumer | npm | migration |
  * |------|---------|---------|----------|-----|-----------|
- * | widgets/htmldiff.js (+ war twin, byte-drifted older cut) | UNKNOWN (tnwinc, no banner) | UNKNOWN (author URL only; MIT upstream) | LIVE: compare.jsp twins + common_js.jsp twins + static-bundles.json | htmldiff@0.0.4 (same lineage, stale source-only, broken main) | #7378 (identify cut + npm-track or retain-with-provenance) |
+ * | widgets/htmldiff.js (+ war twin, reconciled byte-identical #7378) | htmldiff@0.0.4 lineage (2012-08-14 tnwinc cut; upstream repo deleted post-2026-04-archive) | MIT (SPDX: MIT; (c) 2012 The Network Inc., banner + full text in file) | LIVE: compare.jsp twins + common_js.jsp twins + static-bundles.json (perc_webmgt bundle) + PercCompareService.js global | htmldiff@0.0.4 REJECTED (source-only coffee, broken main, dead upstream) | #7378 RETAINED (provenance banner + parity lock, stay-pinned guard) |
  * | css/superfish.css + app/css/legacy/superfish.css (identical orphans, older cut than npm 1.7.10) | pre-1.7.10 superfish | MIT (upstream) | NONE (live pages use npm-backed jslib copies) | superfish@1.7.10 (#6430) | #7380 RETIRED: orphans + war twin deleted, PercDropdown consumers retargeted to jslib |
  * | {gadgets,widgets}/repository/common/lib/uploadify/ (v2.1.0 css+swf+fla dupes) + uploadify feature.xml twins | Uploadify 2.1.0 (2009 Garcia/Nickels) | MIT-style grant in css header | NONE (feature.xml points at swfobject.js + jquery.uploadify.v2.1.0.min.js which do not exist; Flash dead 2020) | n/a (dead upstream) | #7380 RETIRED: dirs + feature entries (src twins + war mirror) deleted |
  * | themes/smoothness/jquery-ui-1.8.9.custom.css | MIGRATED #7381: npm jquery-ui 1.14 dist theme at corrected URL themes/smoothness/jquery-ui.css (stock 1.12.1 bundle, not a custom cut) | MIT (dist banner + pkg) | same smoothness theme, npm-backed | jquery-ui | #7381 DONE |
@@ -851,15 +851,17 @@ describe("jslib vendored-JS slice-1 audit (issue #7165)", () => {
     }
   });
 
-  it("slice-5A: live htmldiff.js pinned (tnwinc, UNKNOWN provenance) until #7378 decides", () => {
-    // The revision-compare surface (compare.jsp twins) loads
-    // cm/widgets/htmldiff.js directly; the file carries no version banner
-    // and no license marker (author URL only) and is invisible to
-    // Dependabot. This pin fails loudly on banner, provenance, or
-    // consumer drift so the #7378 decision (npm-track vs retain with
-    // provenance) is revisited consciously instead of rotting. The
-    // WebUI/war twin is a byte-drifted older cut (triple-tree reality is
-    // owned by #7378, not asserted here).
+  it("slice-5A-F1: htmldiff.js RETAINED with provenance (#7378, stay-pinned)", () => {
+    // Retain-with-provenance decision (issue #7378, parent audit #5627):
+    // the revision-compare surface (compare.jsp twins) loads
+    // cm/widgets/htmldiff.js directly. The cut is the tnwinc lineage
+    // pinned at npm htmldiff@0.0.4 (2012-08-14, MIT); npm-track was
+    // rejected with evidence (0.0.4 tarball ships no compiled JS, broken
+    // main, coffee-script dep; upstream repo deleted after the 2026-04
+    // archive, so no newer release can appear). This pin fails loudly on
+    // banner, license, tree-divergence, or consumer drift so any silent
+    // re-vendor or "upgrade" is revisited consciously. The behavioral
+    // parity contract lives in htmldiffRetainParity.test.js.
     const live = path.join(WEBAPP_CM, "widgets/htmldiff.js");
     const warTwin = path.join(WAR_ROOT, "widgets/htmldiff.js");
     for (const abs of [live, warTwin]) {
@@ -868,14 +870,29 @@ describe("jslib vendored-JS slice-1 audit (issue #7165)", () => {
         /tnwinc\/htmldiff\.js/,
       );
     }
+    // #7378 reconciled the byte-drifted war twin: both trees ship the
+    // same bannered cut (dual-ship lockstep per root AGENTS.md).
     expect(
-      readHead(live),
-      "htmldiff gained an unrecorded version/license marker",
-    ).not.toMatch(/@version|\bversion\s*[:=]\s*["'\d]/i);
-    expect(
-      readHead(live),
-      "htmldiff gained an unrecorded license marker",
-    ).not.toMatch(/licen[sc]e|\bmit\b|gpl|apache|public domain/i);
+      fs.readFileSync(live).equals(fs.readFileSync(warTwin)),
+      "htmldiff live + war copies diverged (re-run the #7378 sync)",
+    ).toBe(true);
+    // Provenance banner pins (all recorded in the file head):
+    // version lineage, SPDX license, copyright holder, retain issue, and
+    // the archived-then-deleted upstream note.
+    const head = readHead(live, 8192);
+    for (const [label, re] of [
+      ["version lineage", /htmldiff@0\.0\.4/],
+      ["SPDX license", /SPDX:\s*MIT/],
+      ["copyright holder", /The Network Inc/],
+      ["retain issue", /#7378/],
+      ["upstream deletion", /deleted/i],
+      ["stay-pinned guard", /stay-pinned/i],
+    ]) {
+      expect(head, `retained htmldiff lost its ${label}: ${live}`).toMatch(re);
+    }
+    expect(head, "retained htmldiff lost its MIT grant").toMatch(
+      /Permission is hereby granted/,
+    );
     for (const tree of ["app", "pages/app"]) {
       for (const jspRel of ["compare.jsp", "includes/common_js.jsp"]) {
         const content = fs.readFileSync(
