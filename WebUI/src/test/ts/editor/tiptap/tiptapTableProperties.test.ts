@@ -30,6 +30,7 @@
 import { Editor } from "@tiptap/core";
 import { describe, expect, it } from "vitest";
 import {
+  getTablePos,
   getTablePropertiesState,
   TABLE_SCOPE_COL,
   TABLE_SCOPE_ROW,
@@ -520,6 +521,89 @@ describe("TipTap table properties (#7450)", () => {
       const html = editor.getHTML();
       expect(html).toContain('aria-label="Outer name"');
       expect(html).toContain(`<th scope="${TABLE_SCOPE_COL}"><p>Outer</p></th>`);
+    } finally {
+      editor.destroy();
+    }
+  });
+
+  it("pins a pinned apply to the opener table when the selection moved (#7479)", () => {
+    const editor = makeEditor(
+      "<table><tr><td>Alpha</td></tr></table>" +
+        "<p>Between</p>" +
+        "<table><tr><td>Beta</td></tr></table>",
+    );
+    try {
+      // Snapshot the opener (table A) position, then move the caret into
+      // table B the way an author clicking across tables would.
+      caretInto(editor, "Alpha");
+      const openerPos = getTablePos(editor);
+      expect(openerPos).not.toBeNull();
+      caretInto(editor, "Beta");
+      expect(
+        editor.commands.applyTableProperties({
+          headerRow: null,
+          headerColumn: null,
+          summary: "Opener name",
+          tablePos: openerPos,
+        }),
+      ).toBe(true);
+      const html = editor.getHTML();
+      // Table A took the name; table B is untouched (still a body cell,
+      // no accessible name of its own).
+      expect(html).toContain('aria-label="Opener name"');
+      expect(html.match(/aria-label/g)).toHaveLength(1);
+      expect(html).toContain("<td><p>Beta</p></td>");
+      expect(html).not.toContain("<th");
+    } finally {
+      editor.destroy();
+    }
+  });
+
+  it("refuses a pinned apply when the opener table is gone (#7479)", () => {
+    const editor = makeEditor("<table><tr><td>Alpha</td></tr></table>");
+    try {
+      caretInto(editor, "Alpha");
+      const openerPos = getTablePos(editor);
+      expect(openerPos).not.toBeNull();
+      // A pin past the end of the document (or onto a deleted table)
+      // refuses instead of wandering onto the live selection's table.
+      expect(
+        editor.commands.applyTableProperties({
+          headerRow: true,
+          headerColumn: null,
+          summary: "Nowhere",
+          tablePos: (openerPos ?? 0) + 10_000,
+        }),
+      ).toBe(false);
+      const html = editor.getHTML();
+      expect(html).not.toContain("Nowhere");
+      expect(html).not.toContain("<th");
+    } finally {
+      editor.destroy();
+    }
+  });
+
+  it("keeps the live-selection apply when no pin is passed (#7479)", () => {
+    const editor = makeEditor(
+      "<table><tr><td>Alpha</td></tr></table>" +
+        "<p>Between</p>" +
+        "<table><tr><td>Beta</td></tr></table>",
+    );
+    try {
+      // Direct command callers omit tablePos: the write follows the live
+      // selection (table B), exactly the pre-pin contract.
+      caretInto(editor, "Beta");
+      expect(
+        editor.commands.applyTableProperties({
+          headerRow: null,
+          headerColumn: null,
+          summary: "Live name",
+        }),
+      ).toBe(true);
+      const html = editor.getHTML();
+      expect(html).toContain('aria-label="Live name"');
+      expect(html.match(/aria-label/g)).toHaveLength(1);
+      expect(html).toContain("<td><p>Alpha</p></td>");
     } finally {
       editor.destroy();
     }

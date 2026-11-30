@@ -81,6 +81,15 @@ export interface TablePropertiesInput {
   headerColumn: boolean | null;
   /** Accessible name; empty removes it. */
   summary: string;
+  /**
+   * Opener-table document position captured when the properties dialog
+   * opened (#7479). When a number, Apply resolves against that table
+   * instead of the live selection, so moving the caret into another table
+   * while the dialog is open cannot redirect the snapshot-delta Apply onto
+   * the wrong table. Null/omitted keeps the live-selection behavior for
+   * direct command callers.
+   */
+  tablePos?: number | null;
 }
 
 /** Live properties of the table enclosing the selection (always boolean). */
@@ -97,9 +106,10 @@ declare module "@tiptap/core" {
   interface Commands<ReturnType> {
     tableProperties: {
       /**
-       * Apply header-row/header-column/summary to the table enclosing the
+       * Apply header-row/header-column/summary to the opener table (when
+       * {@code tablePos} pins it, #7479) or the table enclosing the
        * selection in a single transaction (single undo step). Returns
-       * false outside a table or when nothing changes.
+       * false outside a table, on a stale pin, or when nothing changes.
        */
       applyTableProperties: (props: TablePropertiesInput) => ReturnType;
     };
@@ -408,6 +418,47 @@ export function getTablePropertiesState(
 }
 
 /**
+ * Document position of the table enclosing the selection (#7479: the
+ * properties dialog captures this at open alongside the toggle snapshot so
+ * Apply can pin to the opener table). Null outside a table.
+ */
+export function getTablePos(editor: Editor): number | null {
+  const found = findTable(editor.state);
+  return found ? found.pos : null;
+}
+
+/**
+ * Opener-table pin for the properties dialog (#7479): resolve the table at
+ * the captured open position. Null when the position no longer holds a
+ * table (deleted or replaced while the dialog was open) — the Apply then
+ * refuses instead of wandering onto the live selection's table.
+ */
+function resolvePinnedTable(
+  state: EditorState,
+  tablePos: number,
+): { pos: number; node: PMNode } | null {
+  // Out-of-range pins (deleted table, shifted document) refuse: nodeAt
+  // throws past the fragment end instead of returning null.
+  if (
+    !Number.isInteger(tablePos) ||
+    tablePos < 0 ||
+    tablePos > state.doc.content.size
+  ) {
+    return null;
+  }
+  let node: PMNode | null | undefined;
+  try {
+    node = state.doc.nodeAt(tablePos);
+  } catch {
+    return null;
+  }
+  if (!node || node.type.name !== "table") {
+    return null;
+  }
+  return { pos: tablePos, node };
+}
+
+/**
  * Current dialog scope value of a cell (null when unset or unexpected).
  */
 function currentCellScope(cell: PositionedCell): string | null {
@@ -493,16 +544,23 @@ function applyCellToggle(
 }
 
 /**
- * Apply header toggles + summary to the selected table in one transaction.
- * Header conversions keep colspan/rowspan/alignment; only the type and the
- * {@code scope} change. Cells outside the first row/column are untouched.
+ * Apply header toggles + summary to the opener table in one transaction.
+ * Without a {@code tablePos} pin the table enclosing the selection is used
+ * (direct command callers); with a pin the captured opener table is used
+ * even when the selection has since moved, and a stale pin (opener gone)
+ * refuses instead of hitting another table. Header conversions keep
+ * colspan/rowspan/alignment; only the type and the {@code scope} change.
+ * Cells outside the first row/column are untouched.
  */
 function applyProperties(
   state: EditorState,
   dispatch: ((tr: Transaction) => void) | undefined,
   props: TablePropertiesInput,
 ): boolean {
-  const found = findTable(state);
+  const found =
+    typeof props.tablePos === "number"
+      ? resolvePinnedTable(state, props.tablePos)
+      : findTable(state);
   if (!found) {
     return false;
   }
