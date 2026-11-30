@@ -405,20 +405,25 @@
   padding: 4px 8px;
 }
 
-/* Table cell keyboard position (#7394): the bundled Table extension marks
-   keyboard cell-range selections (Shift+Arrow at the cell edge) with the
-   prosemirror-tables global `selectedCell` hook class — without an overlay
-   the spanned cells would be caret-only. (Plain Tab/Shift+Tab traversal
-   moves a TextSelection, so the caret itself marks those stops, as in the
-   classic editor.) Matched with :global under the hashed
-   editor scope (same pattern as the Percussion marker badges below); the
-   upstream tables.css file itself is not imported because its
-   table-layout/width rules would change stored-table rendering. */
-.tiptap :global(.selectedCell) {
+/* Table cell keyboard position (#7394, active-cell #7403): the bundled Table
+   extension marks keyboard cell-range selections (Shift+Arrow at the cell
+   edge) with the prosemirror-tables global `selectedCell` hook class —
+   without an overlay the spanned cells would be caret-only. Plain
+   Tab/Shift+Tab traversal moves a TextSelection, so the #7403 caret-cell
+   plugin decorates the caret's own cell with the `caretCell` hook class and
+   both hooks share this overlay: every Tab stop paints the landed cell
+   alongside the caret, as do spanned Shift+Arrow ranges. Matched with
+   :global under the hashed editor scope (same pattern as the Percussion
+   marker badges below); the upstream tables.css file itself is not imported
+   because its table-layout/width rules would change stored-table
+   rendering. */
+.tiptap :global(.selectedCell),
+.tiptap :global(.caretCell) {
   position: relative;
 }
 
-.tiptap :global(.selectedCell)::after {
+.tiptap :global(.selectedCell)::after,
+.tiptap :global(.caretCell)::after {
   content: "";
   position: absolute;
   inset: 0;

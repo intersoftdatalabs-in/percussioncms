@@ -27,7 +27,8 @@
  * <ul>
  *   <li>Tab walks a 3x3 parity table in row-major order (all 9 stops) and
  *   Shift+Tab walks back — focus never leaves the ProseMirror surface
- *   mid-table (the caret marks each stop, as in the classic editor).</li>
+ *   mid-table — and every stop paints the landed cell with the #7403
+ *   active-cell highlight, so no stop is caret-only.</li>
  *   <li>A keyboard cell-range selection (Shift+Arrow at the cell edge)
  *   carries the {@code selectedCell} hook with the #7394 visible overlay
  *   (relative positioning + blue tint), so spanning cells is never
@@ -208,7 +209,38 @@ async function selectedCellHighlight(page, expectedCount) {
   }, expectedCount);
 }
 
-test.describe("TipTap table keyboard-a11y (#7394)", () => {
+/** Caret-cell highlight proof for Tab-traversal stops (#7403). */
+async function caretCellHighlight(page) {
+  return page.evaluate(() => {
+    const cells = Array.from(
+      document.querySelectorAll(
+        '[data-testid="editor-field-text"] .caretCell',
+      ),
+    );
+    if (cells.length !== 1) {
+      return { present: false, count: cells.length };
+    }
+    const style = window.getComputedStyle(cells[0]);
+    const after = window.getComputedStyle(cells[0], "::after");
+    return {
+      present: true,
+      count: cells.length,
+      tag: cells[0].tagName,
+      position: style.position,
+      afterBackground: after.backgroundColor,
+    };
+  });
+}
+
+/** Every Tab/Shift+Tab stop must paint the landed cell, not just the caret. */
+async function expectCaretCellStop(page, step) {
+  const caret = await caretCellHighlight(page);
+  expect(caret.present, `caret-cell highlight missing at stop ${step}`).toBe(true);
+  expect(caret.position).toBe("relative");
+  expect(caret.afterBackground).toContain("37, 99, 235");
+}
+
+test.describe("TipTap table keyboard-a11y (#7394, active-cell #7403)", () => {
   test.beforeEach(async ({ page }) => {
     test.setTimeout(90_000);
     await loginAsAdmin(page);
@@ -231,7 +263,7 @@ test.describe("TipTap table keyboard-a11y (#7394)", () => {
   }
 
   test(
-    "Tab walks the full 3x3 table in row-major order; keyboard cell-range selection shows the visible highlight",
+    "Tab walks the full 3x3 table in row-major order with an active-cell highlight per stop; keyboard cell-range selection shows the visible highlight",
     { tag: ["@explorer-content-editor", "@editor", "@html", "@tiptap", "@a11y"] },
     async ({ page }) => {
       const pageErrors = watchErrors(page);
@@ -259,6 +291,9 @@ test.describe("TipTap table keyboard-a11y (#7394)", () => {
           await activeElementInsideEditable(page),
           `focus left the editor at stop ${step}`,
         ).toBe(true);
+        // #7403: the landed cell carries the active-cell highlight
+        // alongside the caret — no stop is caret-only.
+        await expectCaretCellStop(page, step);
         if (step < expected.length - 1) {
           await page.keyboard.press("Tab");
         }
@@ -269,6 +304,7 @@ test.describe("TipTap table keyboard-a11y (#7394)", () => {
         await page.keyboard.press("Shift+Tab");
         expect(await selectedCellPosition(page)).toEqual(expected[step - 1]);
         expect(await activeElementInsideEditable(page)).toBe(true);
+        await expectCaretCellStop(page, step - 1);
       }
 
       // Keyboard cell-range selection last, on the still-empty (0,0) cell:
