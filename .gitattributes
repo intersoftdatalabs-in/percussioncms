@@ -6,6 +6,9 @@
 # slotDef install files (force LF so the deployer and byte-parity tests see
 # identical bytes on Windows and Linux; legacy exports are LF-only).
 *.slotDef       text eol=lf
+# templateDef golden files (force LF so the dual-ship emitter byte-parity tests see
+# identical bytes on Windows and Linux; the emitter writes LF-only).
+*.templateDef   text eol=lf
 # .githooks scripts (no .sh extension by convention; force LF so bash shebang parses on Linux/WSL)
 .githooks/*     text eol=lf
 # Java sources

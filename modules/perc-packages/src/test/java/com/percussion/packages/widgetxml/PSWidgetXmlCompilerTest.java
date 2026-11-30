@@ -31,6 +31,7 @@ import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.stream.Collectors;
@@ -44,8 +45,13 @@ import org.junit.jupiter.api.io.TempDir;
  */
 class PSWidgetXmlCompilerTest {
 
-  private static final String FIXTURE_SIMPLE = "/widgetxml/percSimpleText.xml";
-  private static final String GOLDEN_SIMPLE_MANIFEST =
+  private static final String FIXTURE_RAW_HTML = "/widgetxml/percRawHtml.xml";
+  private static final String GOLDEN_RAW_HTML_MANIFEST =
+      "/widgetxml/golden/percRawHtml.component-package.json";
+  private static final String GOLDEN_RAW_HTML_TEMPLATE =
+      "/widgetxml/golden/percRawHtmlSnippet.vm";
+
+  private static final String FIXTURE_SIMPLE = "/widgetxml/percSimpleText.xml";  private static final String GOLDEN_SIMPLE_MANIFEST =
       "/widgetxml/golden/percSimpleText.component-package.json";
   private static final String GOLDEN_SIMPLE_TEMPLATE =
       "/widgetxml/golden/percSimpleTextSnippet.vm";
@@ -201,6 +207,25 @@ class PSWidgetXmlCompilerTest {
     assertEquals(
         normalizeNewlines(result.getTextArtifacts().get("templates/percSimpleTextSnippet.vm")),
         normalizeNewlines(Files.readString(template, StandardCharsets.UTF_8)));
+  }
+
+  @Test
+  void compileRawHtml_matchesGoldenManifestAndTemplate() throws Exception {
+    PSWidgetXmlCompileResult result =
+        assertGoldenParity(
+            FIXTURE_RAW_HTML,
+            "percRawHtml.xml",
+            "perc.baseWidgets",
+            GOLDEN_RAW_HTML_MANIFEST,
+            GOLDEN_RAW_HTML_TEMPLATE,
+            "templates/percRawHtmlSnippet.vm");
+    assertEquals("percRawHtmlAsset", result.getManifest().getContentTypes().get(0).getName());
+    assertEquals("percRawHtmlContent", result.getManifest().getSlots().get(0).getName());
+    assertTrue(
+        result.getManifest().getTemplates().get(0).getBindings().isEmpty(),
+        "raw HTML widget has no Code body so it must emit no bindings");
+    assertSlotLayoutsCanonicalAndConformant(
+        result.getManifest().getSlots(), "percRawHtml.xml");
   }
 
   @Test
@@ -370,19 +395,61 @@ class PSWidgetXmlCompilerTest {
       String fileName = Path.of(fixture).getFileName().toString();
       PSWidgetXmlModel model = parseClasspath(fixture, fileName);
       PSWidgetXmlCompileResult result = PSWidgetXmlCompiler.compile(model, null);
-      for (PSComponentPackageManifest.SlotRef slot : result.getManifest().getSlots()) {
-        assertNotNull(slot.getLayout(), "slot layout map must exist for " + fileName);
-        assertFalse(
-            slot.getLayout().containsKey("layout") || slot.getLayout().containsKey("maxlength"),
-            () -> "raw widget-pref keys must not leak into slot layout for " + fileName
-                + ": " + slot.getLayout().keySet());
-        PSSlotLayoutStylesConformance.Result check =
-            PSSlotLayoutStylesConformance.check(slot.getName(), slot.getLayout(), slot.getStyles());
-        assertTrue(
-            check.isConformant(),
-            () -> "regenerated slot layout must pass conformance for " + fileName + ": "
-                + check.summarize());
-      }
+      assertSlotLayoutsCanonicalAndConformant(result.getManifest().getSlots(), fileName);
+    }
+  }
+
+  /**
+   * Canonical-key drift guard over every remaining converter output (issue #7454 / parent #2626):
+   * all batch-compiled product widgets (baseWidgets, high-traffic, residual, remaining, perc.Test)
+   * must emit slot {@code layout} maps free of raw widget-pref keys and passing {@link
+   * PSSlotLayoutStylesConformance}, so a future emitter change that reintroduces a raw key trips
+   * tests instead of passing silently.
+   */
+  @Test
+  void compileAllBatchWidgets_slotLayoutsUseCanonicalKeys_andPassConformance() throws Exception {
+    Path packagesRoot = locatePackagesRoot();
+    if (packagesRoot == null) {
+      System.err.println("WARN: Packages root not found; skipping batch slot-layout sweep");
+      return;
+    }
+
+    List<PSWidgetXmlCompileResult> results = new ArrayList<>();
+    Path baseWidgets = locatePackage("perc.baseWidgets");
+    if (baseWidgets != null) {
+      results.addAll(PSWidgetXmlPackageCompiler.compilePackage(baseWidgets));
+    }
+    results.addAll(PSWidgetXmlPackageCompiler.compileHighTrafficPackages(packagesRoot));
+    results.addAll(PSWidgetXmlPackageCompiler.compileResidualProductPackages(packagesRoot));
+    results.addAll(PSWidgetXmlPackageCompiler.compileRemainingProductPackages(packagesRoot));
+    results.addAll(PSWidgetXmlPackageCompiler.compileTestProductPackages(packagesRoot));
+    assertFalse(results.isEmpty(), "batch sweep must compile at least one widget");
+
+    for (PSWidgetXmlCompileResult result : results) {
+      assertSlotLayoutsCanonicalAndConformant(
+          result.getManifest().getSlots(), result.getManifest().getId());
+    }
+  }
+
+  /**
+   * Asserts every slot layout map is free of raw widget-pref keys (post-#7407 canonical form) and
+   * passes {@link PSSlotLayoutStylesConformance}.
+   */
+  private static void assertSlotLayoutsCanonicalAndConformant(
+      List<PSComponentPackageManifest.SlotRef> slots, String origin) {
+    assertNotNull(slots, "slot list must exist for " + origin);
+    for (PSComponentPackageManifest.SlotRef slot : slots) {
+      assertNotNull(slot.getLayout(), "slot layout map must exist for " + origin);
+      assertFalse(
+          slot.getLayout().containsKey("layout") || slot.getLayout().containsKey("maxlength"),
+          () -> "raw widget-pref keys must not leak into slot layout for " + origin
+              + ": " + slot.getLayout().keySet());
+      PSSlotLayoutStylesConformance.Result check =
+          PSSlotLayoutStylesConformance.check(slot.getName(), slot.getLayout(), slot.getStyles());
+      assertTrue(
+          check.isConformant(),
+          () -> "regenerated slot layout must pass conformance for " + origin + ": "
+              + check.summarize());
     }
   }
 
