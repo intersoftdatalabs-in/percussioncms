@@ -225,7 +225,12 @@ skipped, so there are no unexplained passes.
 ## Fixture rebuild
 
 The fixture site is rebuildable from the cell tooling alone — no manual
-publishing, no tribal fixtures:
+publishing, no tribal fixtures. Both fixture commands below work against
+the **DTS cell**, so boot it first (`qa-up --with-dts` in step 1): on a
+CMS-only cell they fail fast with `dts_container_missing` — the publisher
+has nowhere to deploy and the seeder has no Tomcat to seed. (With
+`--with-apache` the Apache leg auto-deploys the same fixture tree, so no
+separate `qa-publish-fixture` call is needed — see step 4.)
 
 - `python docker/scripts/perc-devctl.py qa-publish-fixture` copies the
   publish-time `web_resources` tree from the CMS cell and stages the
