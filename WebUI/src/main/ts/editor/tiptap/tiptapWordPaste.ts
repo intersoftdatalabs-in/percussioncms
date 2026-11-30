@@ -12,14 +12,15 @@
  */
 
 /**
- * Paste-from-Word sanitation for the #5622 toolbar-parity slice (#5651).
+ * Paste-from-Word/spreadsheet sanitation for the #5622 table-paste slice
+ * (#7395; list rebuild #5831).
  *
  * <p>Ports the {@code paste_word_valid_elements} contract from
  * {@code rx_default_config.json}
- * ({@code b,strong,i,em,h1,h2,u,p,ol,ul,li,a[href],table,tr,td,style}, plus
+ * ({@code b,strong,i,em,h1,h2,u,p,ol,ul,li,a[href],table,tr,td,th,style}, plus
  * {@code paste_data_images}): pasted Microsoft Word/Office HTML is reduced
  * to content the editor schema persists, and everything Word-specific
- * (namespaced {@code o:}/{@code w:}/{@code m:}/{@code v:} markup,
+ * (namespaced {@code o:}/{@code w:}/{@code m:}/{@code v:}/{@code x:} markup,
  * {@code mso-*} classes and styles, conditional comments, {@code <style>} /
  * {@code <xml>} metadata blocks) is dropped. Word list paragraphs
  * ({@code MsoListParagraph}, the {@code mso-list} style) are rebuilt into
@@ -27,14 +28,26 @@
  * with {@code mso-list} levels nested and ordered markers ({@code 1.},
  * {@code a)}) landing in {@code <ol>}.</p>
  *
+ * <p>Tables paste as real TipTap tables: {@code table}/{@code tr} structure
+ * is kept, header cells ({@code th}, including {@code thead} data cells the
+ * source marks as header rows) stay {@code th} so the header row survives,
+ * and {@code colspan}/{@code rowspan} survive when they are positive
+ * integers (anything else is dropped, never trusted). Section wrappers
+ * ({@code thead}/{@code tbody}/{@code tfoot}), column groups, and captions
+ * carry no stored attributes: sections/column groups unwrap in place while
+ * caption text is hoisted to a paragraph ahead of the table so it is not
+ * silently dropped by table parsing. Nested tables cannot be represented in
+ * the TipTap table schema, so each one is flattened to its cell texts
+ * behind an explicit {@code [Nested table]} marker paragraph — a named
+ * fallback, never silent data loss.</p>
+ *
  * <p>The sanitizer only rewrites HTML that smells like a Word/Office paste
  * (Office namespace, {@code mso-} markers, or {@code Mso*} classes).
- * Ordinary clipboard HTML — including copy/paste inside the editor itself —
- * passes through byte-identical so intra-editor fidelity never regresses.</p>
- *
- * <p>Known limit (same as the TinyMCE paste filter): table header
- * cells ({@code th}) are kept as {@code td}: the paste contract has no
- * {@code th}, and content is preserved.</p>
+ * Ordinary clipboard HTML — including copy/paste inside the editor itself
+ * and clean spreadsheet (Google Sheets-style {@code <table>}) markup —
+ * passes through byte-identical so intra-editor fidelity never regresses;
+ * spreadsheet tables still land as real TipTap tables because the editor
+ * schema parses plain {@code table}/{@code th}/{@code td} natively.</p>
  */
 
 /**
@@ -51,10 +64,14 @@ export const TIPTAP_WORD_PASTE_WINDOW_KEY = "__PERC_TIPTAP_WORD_PASTE__";
  * Capability payload for {@link TIPTAP_WORD_PASTE_WINDOW_KEY}.
  * {@code lists} is true when pasted Word list paragraphs
  * ({@code MsoListParagraph} / {@code mso-list}) are rebuilt into real
- * {@code <ul>}/{@code <ol>} items by {@link sanitizeWordPastedHtml}.
+ * {@code <ul>}/{@code <ol>} items by {@link sanitizeWordPastedHtml}, and
+ * {@code tables} is true when pasted Word/spreadsheet tables land as real
+ * TipTap tables (header rows kept, merged cells kept, nested tables
+ * flattened behind a named marker) by the same entry point.
  */
 export interface TipTapWordPasteCapability {
   lists: boolean;
+  tables: boolean;
 }
 
 /**
@@ -76,7 +93,7 @@ export function markTipTapWordPasteCapable(scope: unknown = globalThis): boolean
     ) {
       return false;
     }
-    const capability: TipTapWordPasteCapability = { lists: true };
+    const capability: TipTapWordPasteCapability = { lists: true, tables: true };
     target[TIPTAP_WORD_PASTE_WINDOW_KEY] = capability;
     return true;
   } catch {
@@ -116,8 +133,8 @@ const KEPT_TAGS = new Set([
  */
 const DROPPED_SUBTREE_TAGS = new Set(["style", "xml", "script", "meta", "link"]);
 
-/** Office/metadata namespace prefixes Word emits (local name kept or dropped). */
-const OFFICE_PREFIXES = new Set(["o", "w", "m", "v", "st1", "st2"]);
+/** Office/metadata namespace prefixes Word and Excel emit (local name kept or dropped). */
+const OFFICE_PREFIXES = new Set(["o", "w", "m", "v", "x", "st1", "st2"]);
 
 function localName(tag: string): string {
   const lower = tag.toLowerCase();
@@ -168,7 +185,13 @@ export function sanitizeWordPastedHtml(html: string): string {
     return "";
   }
   rebuildWordLists(body);
+  preparePasteTables(body);
   sanitizeNode(body);
+  // Flatten after the allowlist pass: wrappers the sanitizer unwraps
+  // (div, span, sections) are already gone, so per-cell paragraph grouping
+  // below cannot be merged away by a later unwrap.
+  flattenNestedTables(body);
+  wrapMixedCellText(body);
   return body.innerHTML;
 }
 
@@ -373,6 +396,233 @@ function buildWordListLevel(
   return { fragment, next: i };
 }
 
+/** Named fallback marker for nested tables the TipTap schema cannot represent. */
+export const NESTED_TABLE_FALLBACK_MARKER = "[Nested table]";
+
+/**
+ * Prepare pasted tables before the allowlist pass so they land as real
+ * TipTap tables: {@code thead} data cells promote to {@code th} (the
+ * source marks that section as the header row) and captions hoist to a
+ * paragraph ahead of their table (stray text inside {@code table} would
+ * otherwise be dropped silently by table parsing). Nested-table flattening
+ * runs after the allowlist pass (see the {@code sanitizeWordPastedHtml}
+ * pipeline): wrappers the sanitizer unwraps are already gone, so grouping
+ * each nested cell into its own blocks cannot be merged away.
+ */
+function preparePasteTables(body: HTMLElement): void {
+  promoteTheadCells(body);
+  hoistTableCaptions(body);
+}
+
+/**
+ * The {@code thead} section marks the header row: rename its data cells to
+ * {@code th} so the header survives the paste as a real header row.
+ */
+function promoteTheadCells(body: HTMLElement): void {
+  for (const head of Array.from(body.querySelectorAll("thead"))) {
+    for (const cell of Array.from(head.querySelectorAll("td"))) {
+      const header = head.ownerDocument.createElement("th");
+      for (const attr of Array.from(cell.attributes)) {
+        header.setAttribute(attr.name, attr.value);
+      }
+      while (cell.firstChild) {
+        header.appendChild(cell.firstChild);
+      }
+      cell.replaceWith(header);
+    }
+  }
+}
+
+/**
+ * Hoist {@code caption} text to a paragraph ahead of its table. Captions
+ * carry no stored attributes, and unwrapping one in place would leave stray
+ * text directly inside {@code table} — which table parsing drops silently.
+ */
+function hoistTableCaptions(body: HTMLElement): void {
+  for (const caption of Array.from(body.querySelectorAll("table caption"))) {
+    const table = caption.closest("table");
+    const paragraph = caption.ownerDocument.createElement("p");
+    while (caption.firstChild) {
+      paragraph.appendChild(caption.firstChild);
+    }
+    if (table && table.parentNode) {
+      table.parentNode.insertBefore(paragraph, table);
+    } else if (caption.parentNode) {
+      caption.parentNode.insertBefore(paragraph, caption);
+    }
+    caption.remove();
+  }
+}
+
+/**
+ * Flatten every table nested inside another table to its cell texts behind
+ * an explicit marker paragraph. Innermost tables flatten first so
+ * multiply-nested markup terminates with no table left inside a cell.
+ * Each nested cell is grouped into its own blocks before moving, so
+ * flattened cells keep their boundaries in the host cell.
+ */
+function flattenNestedTables(body: HTMLElement): void {
+  let nested = findNestedTable(body);
+  while (nested !== null) {
+    flattenNestedTable(nested);
+    nested = findNestedTable(body);
+  }
+}
+
+function findNestedTable(body: HTMLElement): HTMLElement | null {
+  for (const table of Array.from(body.querySelectorAll("table"))) {
+    if (
+      table.parentElement?.closest("table") !== null &&
+      table.querySelector("table") === null
+    ) {
+      return table as HTMLElement;
+    }
+  }
+  return null;
+}
+
+function flattenNestedTable(table: HTMLElement): void {
+  const doc = table.ownerDocument;
+  const fragment = doc.createDocumentFragment();
+  const marker = doc.createElement("p");
+  marker.textContent = NESTED_TABLE_FALLBACK_MARKER;
+  fragment.append(marker);
+  for (const cell of Array.from(table.querySelectorAll<HTMLElement>("th, td"))) {
+    if (cell.closest("table") !== table) {
+      continue;
+    }
+    // Group each cell's content into blocks up front so flattened cells
+    // keep their boundaries (one cell never merges into its neighbor).
+    paragraphizeInlineRuns(doc, cell);
+    for (const child of Array.from(cell.childNodes)) {
+      fragment.append(child);
+    }
+  }
+  table.replaceWith(fragment);
+}
+
+/** Block-level tags split inline runs when grouping cell text into paragraphs. */
+const CELL_BLOCK_TAGS = new Set([
+  "p",
+  "div",
+  "ul",
+  "ol",
+  "li",
+  "table",
+  "thead",
+  "tbody",
+  "tfoot",
+  "tr",
+  "td",
+  "th",
+  "caption",
+  "blockquote",
+  "pre",
+  "h1",
+  "h2",
+  "h3",
+  "h4",
+  "h5",
+  "h6",
+  "hr",
+  "figure",
+  "figcaption",
+]);
+
+/**
+ * Group a container's contiguous inline content (non-blank text runs and
+ * inline elements) into paragraphs, splitting only at block boundaries;
+ * blank text nodes are dropped and block children are left in place. Keeps
+ * a formatted sentence ({@code Hello <b>world</b>!}) in one paragraph
+ * instead of shattering it around each text node.
+ */
+function paragraphizeInlineRuns(doc: Document, container: HTMLElement): void {
+  let run: ChildNode[] = [];
+  const flush = (before: ChildNode | null): void => {
+    // Whitespace separates blocks, not words: drop it only at run edges
+    // (beside block content), never between two inline nodes.
+    trimRunEdges(run);
+    if (run.length === 0) {
+      return;
+    }
+    const paragraph = doc.createElement("p");
+    if (before) {
+      container.insertBefore(paragraph, before);
+    } else {
+      container.append(paragraph);
+    }
+    for (const node of run) {
+      paragraph.append(node);
+    }
+    run = [];
+  };
+  for (const child of Array.from(container.childNodes)) {
+    if (isInlineRunNode(child)) {
+      run.push(child);
+      continue;
+    }
+    flush(child);
+  }
+  flush(null);
+}
+
+/** Drop whitespace-only text at both ends of an inline run (block edges). */
+function trimRunEdges(run: ChildNode[]): void {
+  let first = run[0];
+  while (first !== undefined && isBlankTextNode(first)) {
+    first.remove();
+    run.shift();
+    first = run[0];
+  }
+  let last = run[run.length - 1];
+  while (last !== undefined && isBlankTextNode(last)) {
+    last.remove();
+    run.pop();
+    last = run[run.length - 1];
+  }
+}
+
+/** True for whitespace-only text nodes (dropped between blocks). */
+function isBlankTextNode(node: ChildNode): boolean {
+  return (
+    node.nodeType === Node.TEXT_NODE && (node.textContent ?? "").trim() === ""
+  );
+}
+
+/** True for text runs and inline elements that belong in a paragraph run. */
+function isInlineRunNode(node: ChildNode): boolean {
+  if (node.nodeType === Node.TEXT_NODE) {
+    return true;
+  }
+  return (
+    node.nodeType === Node.ELEMENT_NODE &&
+    !CELL_BLOCK_TAGS.has((node as HTMLElement).tagName.toLowerCase())
+  );
+}
+
+/**
+ * Wrap bare text in cells that also hold element children. Runs after the
+ * allowlist pass so Word metadata (already dropped) cannot force spurious
+ * wrapping. The editor serializes every cell text run inside a paragraph,
+ * so a mixed cell (flattened nested-table text beside its marker
+ * paragraph, for example) is wrapped up front and the sanitized output
+ * matches the stored form. Single-text cells stay bare: the round-trip
+ * normalizer already treats {@code <td>text</td>} and
+ * {@code <td><p>text</p></td>} as identical.
+ */
+function wrapMixedCellText(body: HTMLElement): void {
+  const doc = body.ownerDocument;
+  for (const cell of Array.from(body.querySelectorAll<HTMLElement>("th, td"))) {
+    const hasElement = Array.from(cell.childNodes).some(
+      (child) => child.nodeType === Node.ELEMENT_NODE,
+    );
+    if (!hasElement) {
+      continue;
+    }
+    paragraphizeInlineRuns(doc, cell);
+  }
+}
+
 function sanitizeNode(parent: ParentNode): void {
   for (const child of Array.from(parent.childNodes)) {
     // A restructured subtree rescans the parent: stop the stale snapshot.
@@ -463,40 +713,25 @@ function unwrapElement(el: HTMLElement): void {
 }
 
 /**
- * Canonicalize one kept element: map {@code th} to {@code td}, drop
- * disallowed attributes, keep only the {@code text-align} style.
+ * Canonicalize one kept element: drop disallowed attributes, keep only the
+ * {@code text-align} style. Header cells ({@code th}, including promoted
+ * {@code thead} cells) stay {@code th} so pasted header rows survive.
  */
 function sanitizeElement(el: HTMLElement, local: string): void {
-  let target = el;
-  if (local === "th") {
-    target = renameElement(el, "td");
-  }
   const kept: Array<[string, string]> = [];
-  for (const attr of Array.from(target.attributes)) {
+  for (const attr of Array.from(el.attributes)) {
     const name = attr.name.toLowerCase();
     const value = keepAttribute(local, name, attr.value);
     if (value !== null) {
       kept.push([name, value]);
     }
   }
-  for (const attr of Array.from(target.attributes)) {
-    target.removeAttribute(attr.name);
+  for (const attr of Array.from(el.attributes)) {
+    el.removeAttribute(attr.name);
   }
   for (const [name, value] of kept) {
-    target.setAttribute(name, value);
+    el.setAttribute(name, value);
   }
-}
-
-function renameElement(el: HTMLElement, tag: string): HTMLElement {
-  const replacement = el.ownerDocument.createElement(tag);
-  for (const attr of Array.from(el.attributes)) {
-    replacement.setAttribute(attr.name, attr.value);
-  }
-  while (el.firstChild) {
-    replacement.appendChild(el.firstChild);
-  }
-  el.replaceWith(replacement);
-  return replacement;
 }
 
 /**
@@ -525,7 +760,9 @@ function keepAttribute(
     return name === "src" || name === "alt" ? value : null;
   }
   if (local === "td" || local === "th") {
-    return name === "colspan" || name === "rowspan" ? value : null;
+    return name === "colspan" || name === "rowspan"
+      ? normalizeSpanSize(value)
+      : null;
   }
   if (local === "p") {
     return keepParagraphAttribute(name, value);
@@ -549,6 +786,17 @@ function keepParagraphAttribute(name: string, value: string): string | null {
     return `text-align: ${align}`;
   }
   return null;
+}
+
+/**
+ * Keep only positive-integer merged-cell spans. Word and spreadsheet
+ * markup occasionally carries {@code colspan="0"}, empty, or non-numeric
+ * spans that table parsing cannot honor: the cells survive, the bogus span
+ * does not.
+ */
+function normalizeSpanSize(value: string): string | null {
+  const size = Number.parseInt((value ?? "").trim(), 10);
+  return Number.isInteger(size) && size >= 1 ? String(size) : null;
 }
 
 function keepTextAlign(style: string): string | null {
