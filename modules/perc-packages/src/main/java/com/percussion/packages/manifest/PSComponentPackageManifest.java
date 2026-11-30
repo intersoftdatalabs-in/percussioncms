@@ -944,14 +944,26 @@ public final class PSComponentPackageManifest {
       if (!(o instanceof SlotRef that)) {
         return false;
       }
+      return hasSameCoreFields(that)
+          && hasSameLabelFields(that)
+          && hasSameLegacyInstallFields(that);
+    }
+
+    private boolean hasSameCoreFields(SlotRef that) {
       return Objects.equals(name, that.name)
           && Objects.equals(allowedContentTypes, that.allowedContentTypes)
           && Objects.equals(layout, that.layout)
-          && Objects.equals(styles, that.styles)
-          && Objects.equals(label, that.label)
+          && Objects.equals(styles, that.styles);
+    }
+
+    private boolean hasSameLabelFields(SlotRef that) {
+      return Objects.equals(label, that.label)
           && Objects.equals(description, that.description)
-          && Objects.equals(guid, that.guid)
-          && Objects.equals(finderName, that.finderName)
+          && Objects.equals(guid, that.guid);
+    }
+
+    private boolean hasSameLegacyInstallFields(SlotRef that) {
+      return Objects.equals(finderName, that.finderName)
           && Objects.equals(finderArguments, that.finderArguments)
           && Objects.equals(relationshipName, that.relationshipName)
           && Objects.equals(slotType, that.slotType)
