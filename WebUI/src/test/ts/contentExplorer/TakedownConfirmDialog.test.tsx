@@ -32,7 +32,7 @@ function item(overrides: Partial<PSPathItem> = {}): PSPathItem {
 }
 
 describe("TakedownConfirmDialog (#6996, parent #4530)", () => {
-  it("single item renders the confirm body with linked pages and safe initial focus", async () => {
+  it("single item names the row with linked pages and a stay-published note", async () => {
     const onConfirm = vi.fn();
     const onCancel = vi.fn();
     const { container } = render(
@@ -46,17 +46,43 @@ describe("TakedownConfirmDialog (#6996, parent #4530)", () => {
     const dialog = screen.getByTestId("explorer-takedown-confirm");
     expect(dialog).toHaveAttribute("role", "alertdialog");
     expect(dialog).toHaveAttribute("aria-modal", "true");
+    // #7434: the single-item confirm names the row being taken down.
     expect(screen.getByTestId("explorer-takedown-confirm")).toHaveTextContent(
-      /Take down \(unpublish\) this item/,
+      /Take down \(unpublish\) Home from its site\?/,
     );
     expect(
       screen.getByTestId("explorer-takedown-confirm-linked"),
     ).toHaveTextContent(/\/Sites\/Demo\/Landing/);
+    // #7434: linked pages are listed with a stay-published warning.
+    expect(
+      screen.getByTestId("explorer-takedown-confirm-linked-note"),
+    ).toHaveTextContent(/Linked pages stay published/);
     // Destructive confirm: initial focus lands on Cancel, not Take down.
     expect(screen.getByTestId("explorer-takedown-cancel")).toHaveFocus();
     fireEvent.click(screen.getByTestId("explorer-takedown-confirm-ok"));
     expect(onConfirm).toHaveBeenCalledTimes(1);
     expect(onCancel).not.toHaveBeenCalled();
+    await renderA11yGate(container);
+  });
+
+  it("single item without linked pages names the row and omits the linked section (#7434)", async () => {
+    const { container } = render(
+      <TakedownConfirmDialog
+        items={[item()]}
+        linkedPaths={[]}
+        onConfirm={vi.fn()}
+        onCancel={vi.fn()}
+      />,
+    );
+    expect(screen.getByTestId("explorer-takedown-confirm")).toHaveTextContent(
+      /Take down \(unpublish\) Home from its site\?/,
+    );
+    expect(
+      screen.queryByTestId("explorer-takedown-confirm-linked"),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByTestId("explorer-takedown-confirm-linked-note"),
+    ).not.toBeInTheDocument();
     await renderA11yGate(container);
   });
 

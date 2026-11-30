@@ -22,7 +22,8 @@
  * (#6996: alertdialog chrome, focus starts on Cancel, Escape cancels with
  * focus return), unpublishes that item, and refreshes the row. Cancel takes
  * nothing down. HTTP 400/403/404/409 names the item and leaves the
- * selection intact.</p>
+ * selection intact. The single-item confirm names the selected row and
+ * warns that linked pages stay published (#7434).</p>
  *
  * <p>Run (QA mode after {@code perc-devctl qa-up}):
  * {@code npm run test:surface -- --path tests/explorer-takedown.spec.js}
@@ -63,10 +64,11 @@ const LISTING = {
 
 /**
  * @param {import('@playwright/test').Page} page
- * @param {{ homeStatus?: number }} [opts]
+ * @param {{ homeStatus?: number, linkedPaths?: string[] }} [opts]
  */
 async function installTakedownRoutes(page, opts = {}) {
   const homeStatus = opts.homeStatus ?? 200;
+  const linkedPaths = opts.linkedPaths ?? [];
   /** @type {string[]} */
   const takenDown = [];
   await page.route("**/pathmanagement/path/paginatedFolder**", async (route) => {
@@ -80,7 +82,13 @@ async function installTakedownRoutes(page, opts = {}) {
     await route.fulfill({
       status: 200,
       contentType: "application/json",
-      body: JSON.stringify({ ArrayList: [] }),
+      body: JSON.stringify({
+        ArrayList: linkedPaths.map((pagePath, index) => ({
+          id: String(100 + index),
+          pagePath,
+          relationshipId: String(200 + index),
+        })),
+      }),
     });
   });
   // Mock the checkout-owner lookup so the mocked row ids never hit the
@@ -164,7 +172,8 @@ test.describe("Explorer single-item Take Down", () => {
       const dialog = page.locator('[data-testid="explorer-takedown-confirm"]');
       await expect(dialog).toBeVisible({ timeout: 10_000 });
       await expect(dialog).toHaveAttribute("role", "alertdialog");
-      await expect(dialog).toContainText(/Take down \(unpublish\) this item/i);
+      // #7434: the single-item confirm names the row being taken down.
+      await expect(dialog).toContainText(/Take down \(unpublish\) Home from its site\?/i);
       // Destructive confirm: focus starts on Cancel, not Take down.
       await expect(page.locator('[data-testid="explorer-takedown-cancel"]')).toBeFocused();
       await expectNoSeriousA11yViolations(page, {
@@ -183,6 +192,42 @@ test.describe("Explorer single-item Take Down", () => {
       await expectNoSeriousA11yViolations(page, {
         scope: '[data-testid="content-explorer-shell"]',
       });
+      expect(pageErrors, pageErrors.join(" | ")).toEqual([]);
+    },
+  );
+
+  test(
+    "linked pages render with a stay-published warning and the item name",
+    {
+      tag: ["@explorer", "@explorer-takedown", "@explorer-single-takedown"],
+    },
+    async ({ page }) => {
+      const pageErrors = [];
+      page.on("pageerror", (err) => pageErrors.push(String(err)));
+      const takenDown = await installTakedownRoutes(page, {
+        linkedPaths: ["/Sites/Demo/Landing", "/Sites/Demo/News"],
+      });
+      await openListing(page);
+      await page.locator('[data-testid="action-toolbar-item-Take_Down"]').click();
+      const dialog = page.locator('[data-testid="explorer-takedown-confirm"]');
+      await expect(dialog).toBeVisible({ timeout: 10_000 });
+      // #7434: confirm names the selected row and warns linked pages stay published.
+      await expect(dialog).toContainText(/Take down \(unpublish\) Home from its site\?/i);
+      await expect(
+        page.locator('[data-testid="explorer-takedown-confirm-linked"]'),
+      ).toContainText(/\/Sites\/Demo\/Landing/);
+      await expect(
+        page.locator('[data-testid="explorer-takedown-confirm-linked"]'),
+      ).toContainText(/\/Sites\/Demo\/News/);
+      await expect(
+        page.locator('[data-testid="explorer-takedown-confirm-linked-note"]'),
+      ).toContainText(/Linked pages stay published/i);
+      await expectNoSeriousA11yViolations(page, {
+        scope: '[data-testid="explorer-takedown-confirm"]',
+      });
+      await page.locator('[data-testid="explorer-takedown-cancel"]').click();
+      await expect(dialog).toBeHidden({ timeout: 10_000 });
+      expect(takenDown).toEqual([]);
       expect(pageErrors, pageErrors.join(" | ")).toEqual([]);
     },
   );

@@ -53,8 +53,10 @@ function itemLabel(item: PSPathItem): string {
  * returns focus to the invoking toolbar control on close.
  *
  * <p>Initial focus lands on Cancel (not the destructive confirm) so an
- * accidental Enter does not unpublish. Multi-select lists every eligible
- * row; linked pages (single-item only) render under the linked heading.</p>
+ * accidental Enter does not unpublish. Single-item names the row in the
+ * body (#7434); multi-select lists every eligible row; linked pages
+ * (single-item only) render under the linked heading with a
+ * stay-published note.</p>
  */
 export function TakedownConfirmDialog({
   items,
@@ -65,6 +67,7 @@ export function TakedownConfirmDialog({
   const rootRef = useRef<HTMLDivElement>(null);
   const cancelRef = useRef<HTMLButtonElement>(null);
   const multi = items.length > 1;
+  const singleLabel = !multi && items.length > 0 ? itemLabel(items[0]) : "";
 
   useDialogEscape(true, false, onCancel);
 
@@ -74,7 +77,9 @@ export function TakedownConfirmDialog({
     ? message(EXPLORER_MSG.CONFIRM_TAKEDOWN_MULTI)
         .split("{count}")
         .join(String(items.length))
-    : message(EXPLORER_MSG.CONFIRM_TAKEDOWN);
+    : message(EXPLORER_MSG.CONFIRM_TAKEDOWN_SINGLE)
+        .split("{name}")
+        .join(singleLabel || "item");
 
   return (
     <div
@@ -150,12 +155,18 @@ export function TakedownConfirmDialog({
             </p>
             <ul
               data-testid="explorer-takedown-confirm-linked"
-              style={{ margin: 0, paddingLeft: 20 }}
+              style={{ margin: "0 0 8px", paddingLeft: 20 }}
             >
               {linkedPaths.map((path) => (
                 <li key={path}>{path}</li>
               ))}
             </ul>
+            <p
+              data-testid="explorer-takedown-confirm-linked-note"
+              style={{ margin: 0 }}
+            >
+              {message(EXPLORER_MSG.CONFIRM_TAKEDOWN_LINKED_NOTE)}
+            </p>
           </div>
         ) : null}
         <div style={{ display: "flex", gap: 8, justifyContent: "flex-end" }}>

@@ -1068,8 +1068,22 @@ export const EXPLORER_MSG = {
     "perc.ui.explorer@Nothing in the selection can be checked in. Folders are not checked in.",
   CONFIRM_TAKEDOWN:
     "perc.ui.explorer@Take down (unpublish) this item from its site?",
+  /**
+   * Single-item Take Down confirm names the row (#7434, parent #4530) so
+   * the operator sees which page or asset the confirm covers. Legacy
+   * {@code window.confirm} fallback and the site-workspace panel keep the
+   * generic {@link CONFIRM_TAKEDOWN} copy.
+   */
+  CONFIRM_TAKEDOWN_SINGLE:
+    "perc.ui.explorer@Take down (unpublish) {name} from its site?",
   CONFIRM_TAKEDOWN_LINKED:
     "perc.ui.explorer@These pages link to this item:",
+  /**
+   * Stay-published warning under the linked-page list (#7434, parent
+   * #4530): takedown unpublishes only the selected item.
+   */
+  CONFIRM_TAKEDOWN_LINKED_NOTE:
+    "perc.ui.explorer@Linked pages stay published.",
   CONFIRM_TAKEDOWN_MULTI:
     "perc.ui.explorer@Take down {count} selected items from their sites? Folders in the selection are not taken down.",
   TAKEDOWN_SKIPPED_FOLDERS:
