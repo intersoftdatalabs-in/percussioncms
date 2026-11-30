@@ -56,6 +56,7 @@ describe("TipTapToolbar", () => {
         "table-remove-col",
         "table-delete",
         "table-caption",
+        "table-properties",
       ]) {
         expect(screen.getByTestId(`tiptap-${action}-text`)).toBeTruthy();
       }
@@ -484,6 +485,134 @@ describe("TipTapToolbar", () => {
     }
   });
 
+  it("disables the table-properties control outside a table (#7450)", () => {
+    const editor = makeEditor();
+    try {
+      render(<TipTapToolbar editor={editor} name="text" />);
+      expect(
+        (screen.getByTestId("tiptap-table-properties-text") as HTMLButtonElement)
+          .disabled,
+      ).toBe(true);
+    } finally {
+      editor.destroy();
+    }
+  });
+
+  it("edits header scope and summary through the properties dialog (#7450)", () => {
+    const editor = makeEditor("<table><tr><td>Name</td><td>1</td></tr></table>");
+    try {
+      let pos = -1;
+      editor.state.doc.descendants((node, p) => {
+        if (pos === -1 && node.isText && (node.text ?? "").includes("Name")) {
+          pos = p + 1;
+        }
+      });
+      editor.commands.setTextSelection(pos);
+      const { rerender } = render(<TipTapToolbar editor={editor} name="text" />);
+      rerender(<TipTapToolbar editor={editor} name="text" />);
+      // The properties control arms once the selection is in the table.
+      expect(
+        (screen.getByTestId("tiptap-table-properties-text") as HTMLButtonElement)
+          .disabled,
+      ).toBe(false);
+      fireEvent.click(screen.getByTestId("tiptap-table-properties-text"));
+      // Prefill: plain table means unchecked toggles and an empty summary
+      // with no remove hint and no dangling describedby.
+      const rowToggle = screen.getByTestId(
+        "tiptap-table-props-header-row-text",
+      ) as HTMLInputElement;
+      const colToggle = screen.getByTestId(
+        "tiptap-table-props-header-col-text",
+      ) as HTMLInputElement;
+      const summary = screen.getByTestId(
+        "tiptap-table-props-summary-text",
+      ) as HTMLInputElement;
+      expect(rowToggle.checked).toBe(false);
+      expect(colToggle.checked).toBe(false);
+      expect(summary.value).toBe("");
+      expect(
+        screen.queryByText("Leave the summary empty to remove it."),
+      ).toBeNull();
+      expect(summary.getAttribute("aria-describedby")).toBeNull();
+      fireEvent.click(rowToggle);
+      fireEvent.click(colToggle);
+      fireEvent.change(summary, { target: { value: "Sales" } });
+      fireEvent.click(screen.getByTestId("tiptap-table-props-apply-text"));
+      const html = editor.getHTML();
+      expect(html).toContain('aria-label="Sales"');
+      expect(html).toContain('<th scope="col"><p>Name</p></th>');
+      // A leftover range here would let a fast follow-up Enter run against
+      // a stale selection (link-dialog parity, #5932).
+      expect(editor.state.selection.empty).toBe(true);
+    } finally {
+      editor.destroy();
+    }
+  });
+
+  it("prefills the properties dialog and removes the summary on empty apply (#7450)", () => {
+    const editor = makeEditor(
+      '<table aria-label="Sales">' +
+        '<tr><th scope="col">Name</th><th scope="col">Value</th></tr>' +
+        "<tr><td>Alpha</td></tr></table>",
+    );
+    try {
+      let pos = -1;
+      editor.state.doc.descendants((node, p) => {
+        if (pos === -1 && node.isText && (node.text ?? "").includes("Alpha")) {
+          pos = p + 1;
+        }
+      });
+      editor.commands.setTextSelection(pos);
+      const { rerender } = render(<TipTapToolbar editor={editor} name="text" />);
+      rerender(<TipTapToolbar editor={editor} name="text" />);
+      fireEvent.click(screen.getByTestId("tiptap-table-properties-text"));
+      const rowToggle = screen.getByTestId(
+        "tiptap-table-props-header-row-text",
+      ) as HTMLInputElement;
+      const summary = screen.getByTestId(
+        "tiptap-table-props-summary-text",
+      ) as HTMLInputElement;
+      expect(rowToggle.checked).toBe(true);
+      expect(summary.value).toBe("Sales");
+      // Editing an existing summary names the empty-removes contract.
+      expect(
+        screen.getByText("Leave the summary empty to remove it."),
+      ).toBeTruthy();
+      expect(summary.getAttribute("aria-describedby")).toBeTruthy();
+      fireEvent.change(summary, { target: { value: "  " } });
+      fireEvent.click(screen.getByTestId("tiptap-table-props-apply-text"));
+      expect(editor.getHTML()).not.toContain("aria-label");
+      // Untouched header row survives the summary-only apply.
+      expect(editor.getHTML()).toContain('scope="col"');
+    } finally {
+      editor.destroy();
+    }
+  });
+
+  it("closes the properties dialog on Escape and refocuses the button (#7450)", () => {
+    const editor = makeEditor("<table><tr><td>Alpha</td></tr></table>");
+    try {
+      let pos = -1;
+      editor.state.doc.descendants((node, p) => {
+        if (pos === -1 && node.isText && (node.text ?? "").includes("Alpha")) {
+          pos = p + 1;
+        }
+      });
+      editor.commands.setTextSelection(pos);
+      render(<TipTapToolbar editor={editor} name="text" />);
+      fireEvent.click(screen.getByTestId("tiptap-table-properties-text"));
+      expect(screen.getByTestId("tiptap-table-props-summary-text")).toBeTruthy();
+      fireEvent.keyDown(screen.getByTestId("tiptap-table-props-summary-text"), {
+        key: "Escape",
+      });
+      expect(screen.queryByTestId("tiptap-table-props-summary-text")).toBeNull();
+      expect(document.activeElement?.getAttribute("data-testid")).toBe(
+        "tiptap-table-properties-text",
+      );
+    } finally {
+      editor.destroy();
+    }
+  });
   it("closes the caption dialog on Escape and refocuses the button (#7448)", () => {
     const editor = makeEditor("<table><tr><td>Alpha</td></tr></table>");
     try {

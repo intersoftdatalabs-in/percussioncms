@@ -362,6 +362,80 @@ describe("TipTapToolbar a11y evidence (#6588)", () => {
     expect(container.querySelector("table")).not.toBeNull();
   });
 
+  it("passes the axe gate on a scope/summary table surface (#7450)", async () => {
+    // Header scope plus the summary accessible name: the dialog output
+    // carries scope="col"/"row" on headers and aria-label on the table.
+    const { container } = render(
+      <TipTapFieldWidget
+        name="text"
+        value='<table aria-label="Sales by quarter"><tbody><tr><th scope="col"><p>Name</p></th><th scope="col"><p>Value</p></th></tr><tr><th scope="row"><p>Alpha</p></th><td><p>One</p></td></tr></tbody></table>'
+        readOnly={false}
+        onChange={() => undefined}
+      />,
+    );
+    await renderA11yGate(container);
+    expect(container.querySelector("table")?.getAttribute("aria-label")).toBe(
+      "Sales by quarter",
+    );
+    expect(
+      container.querySelectorAll('th[scope="col"]'),
+    ).toHaveLength(2);
+    expect(
+      container.querySelectorAll('th[scope="row"]'),
+    ).toHaveLength(1);
+  });
+
+  it("toggles the header checkboxes inside the widget host guard (#7450)", () => {
+    // The editable host cancels click defaults against label forwarding
+    // (#5650): without the dialog row's stopPropagation the checkbox
+    // toggle default dies and check()/Space never flip the box live.
+    const { container } = render(
+      <TipTapFieldWidget
+        name="text"
+        value="<table><tbody><tr><td><p>Alpha</p></td></tr></tbody></table>"
+        readOnly={false}
+        onChange={() => undefined}
+      />,
+    );
+    const propsButton = container.querySelector(
+      '[data-testid="tiptap-table-properties-text"]',
+    ) as HTMLButtonElement;
+    expect(propsButton.disabled).toBe(false);
+    fireEvent.click(propsButton);
+    const colToggle = container.querySelector(
+      '[data-testid="tiptap-table-props-header-col-text"]',
+    ) as HTMLInputElement;
+    expect(colToggle.checked).toBe(false);
+    fireEvent.click(colToggle);
+    expect(colToggle.checked).toBe(true);
+  });
+
+  it("passes the axe gate with the table-properties dialog open (#7450)", async () => {
+    const editor = makeEditor(
+      "<table><tr><td><p>Alpha</p></td></tr></table>",
+    );
+    try {
+      let pos = -1;
+      editor.state.doc.descendants((node, p) => {
+        if (pos === -1 && node.isText && (node.text ?? "").includes("Alpha")) {
+          pos = p + 1;
+        }
+      });
+      editor.commands.setTextSelection(pos);
+      const { container, rerender } = render(
+        <TipTapToolbar editor={editor} name="text" />,
+      );
+      rerender(<TipTapToolbar editor={editor} name="text" />);
+      fireEvent.click(screen.getByTestId("tiptap-table-properties-text"));
+      expect(
+        container.querySelector('[role="dialog"]'),
+      ).not.toBeNull();
+      await renderA11yGate(container);
+    } finally {
+      editor.destroy();
+    }
+  });
+
   it("exposes the tabbable surface for the Playwright keyboard contract", () => {
     const editor = makeEditor();
     try {

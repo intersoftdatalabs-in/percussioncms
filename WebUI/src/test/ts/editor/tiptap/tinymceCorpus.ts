@@ -99,6 +99,13 @@ export const TINYMCE_CORPUS: readonly TinymceCorpusEntry[] = [
       "<tbody><tr><td>Alpha</td><td>1</td></tr></tbody></table>",
   },
   {
+    name: "table with header scope and summary",
+    tinymce:
+      '<table aria-label="Sales by quarter">' +
+      '<thead><tr><th scope="col">Name</th><th scope="col">Value</th></tr></thead>' +
+      '<tbody><tr><th scope="row">Alpha</th><td>1</td></tr></tbody></table>',
+  },
+  {
     name: "legacy presentational table attributes",
     tinymce:
       '<table border="1" cellpadding="2" cellspacing="0"><tr><td>Cell</td></tr></table>',
