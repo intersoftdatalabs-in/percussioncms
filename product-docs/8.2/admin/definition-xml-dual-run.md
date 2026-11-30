@@ -235,6 +235,14 @@ The `-Dexec.args` value is a relative path from `modules/perc-packages`. Forward
 Page and gadget siblings: `PSPageDefinitionXmlInventory`, `PSGadgetDefinitionXmlInventory`.
 A **zero** product ship-path count does **not** mean your **customer** XML is gone.
 
+The three per-kind gates are composed into one fleet recount,
+`com.percussion.packages.fleet.PSFleetDefinitionXmlGuard`
+(`PSFleetDefinitionXmlGuardTest`): it asserts **zero** non-waived Widget/Page/Gadget
+definition XML **and** that the fleet still holds the audited modern-manifest floor
+(**77** `pages/` + `widgets/` `component-package.json`, same scope as the slot sweep),
+so the `mvnw clean install` build fails both when XML reappears and when the fleet
+shrinks. Waiver sets stay empty — do not re-add package dirs without an ADR.
+
 ## What this page does not do
 
 - Reintroduce the retired dual-run fallback or the retired gadget XML fallback
