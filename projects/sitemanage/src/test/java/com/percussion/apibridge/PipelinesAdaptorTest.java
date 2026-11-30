@@ -50,6 +50,7 @@ import com.percussion.rest.pipelines.PipelineHttpBackendTank;
 import com.percussion.rest.pipelines.PipelineMapper;
 import com.percussion.rest.pipelines.PipelineMapperEntry;
 import com.percussion.rest.pipelines.PipelineTracingSettings;
+import com.percussion.rest.pipelines.PipelineUpdater;
 import com.percussion.rest.pipelines.PipelineWebhookHooks;
 import com.percussion.security.PSSecurityToken;
 import com.percussion.server.PSRequest;
@@ -68,6 +69,7 @@ import com.percussion.services.pipeline.model.PipelineRequestTrace;
 import com.percussion.services.pipeline.model.PipelineResourceIr;
 import com.percussion.services.pipeline.model.PipelineResultPageIr;
 import com.percussion.services.pipeline.model.PipelineStagesIr;
+import com.percussion.services.pipeline.model.UpdaterStageIr;
 import com.percussion.services.pipeline.IPSPipelineIrService;
 import com.percussion.services.pipeline.PSPipelineIrException;
 import com.percussion.services.pipeline.model.PipelineExecuteRequest;
@@ -1584,6 +1586,156 @@ class PipelinesAdaptorTest {
           cap.getValue().findResource("items").getStages().getMapper();
       assertTrue(cleared.isPresent());
       assertTrue(cleared.getMappings().isEmpty());
+    }
+  }
+
+  @Test
+  void putUpdater_requiresAdmin() {
+    PSApplicationSummary sum = summary(7, "sys_cmpDocuments", "docs", true, "r", false, false);
+    PipelinesAdaptor adaptor =
+        new PipelinesAdaptor(
+            tok -> new PSApplicationSummary[] {sum},
+            () -> mock(IPSPipelineRuntimeService.class),
+            () -> mock(IPSPipelineIrService.class),
+            (name, tok) -> mock(PSApplication.class),
+            () -> false,
+            noopLifecycle(),
+            (name, tok) -> detailNamed(name, true),
+            null);
+
+    try (MockedStatic<PSSecurityFilter> security = mockStatic(PSSecurityFilter.class)) {
+      stubCurrentRequest(security);
+      PipelineUpdater body = new PipelineUpdater();
+      body.setAllowInsert(Boolean.TRUE);
+      WebApplicationException ex =
+          assertThrows(
+              WebApplicationException.class,
+              () ->
+                  adaptor.putUpdater(
+                      URI.create("http://localhost/"), "sys_cmpDocuments", "orders", body));
+      assertEquals(403, ex.getResponse().getStatus());
+    }
+  }
+
+  @Test
+  void putUpdater_rejectsBlankNames() {
+    PSApplicationSummary sum = summary(7, "sys_cmpDocuments", "docs", true, "r", false, false);
+    PipelinesAdaptor adaptor =
+        new PipelinesAdaptor(
+            tok -> new PSApplicationSummary[] {sum},
+            () -> mock(IPSPipelineRuntimeService.class),
+            () -> mock(IPSPipelineIrService.class),
+            (name, tok) -> mock(PSApplication.class),
+            () -> true,
+            noopLifecycle(),
+            (name, tok) -> detailNamed(name, true),
+            null);
+
+    try (MockedStatic<PSSecurityFilter> security = mockStatic(PSSecurityFilter.class)) {
+      stubCurrentRequest(security);
+      PipelineUpdater body = new PipelineUpdater();
+      body.setAllowInsert(Boolean.TRUE);
+      WebApplicationException ex =
+          assertThrows(
+              WebApplicationException.class,
+              () -> adaptor.putUpdater(URI.create("http://localhost/"), "  ", "orders", body));
+      assertEquals(400, ex.getResponse().getStatus());
+      WebApplicationException resEx =
+          assertThrows(
+              WebApplicationException.class,
+              () ->
+                  adaptor.putUpdater(
+                      URI.create("http://localhost/"), "sys_cmpDocuments", "  ", body));
+      assertEquals(400, resEx.getResponse().getStatus());
+    }
+  }
+
+  @Test
+  void putUpdater_savesNativeIrWithoutClassicXmlWrite() throws Exception {
+    PSApplicationSummary sum = summary(7, "sys_cmpDocuments", "docs", true, "r", false, false);
+    IPSPipelineIrService ir = mock(IPSPipelineIrService.class);
+    when(ir.load("sys_cmpDocuments")).thenReturn(Optional.empty());
+    PipelineIrDocument imported = new PipelineIrDocument();
+    imported.setSource(PipelineIrDocument.SOURCE_CLASSIC_IMPORT);
+    imported.getApp().setName("sys_cmpDocuments");
+    PSApplication app = mock(PSApplication.class);
+    when(ir.importClassicApplication(app)).thenReturn(imported);
+
+    PipelinesAdaptor adaptor =
+        new PipelinesAdaptor(
+            tok -> new PSApplicationSummary[] {sum},
+            () -> mock(IPSPipelineRuntimeService.class),
+            () -> ir,
+            (name, tok) -> app,
+            () -> true,
+            noopLifecycle(),
+            (name, tok) -> detailNamed(name, true),
+            null);
+
+    try (MockedStatic<PSSecurityFilter> security = mockStatic(PSSecurityFilter.class)) {
+      stubCurrentRequest(security);
+      PipelineUpdater body = new PipelineUpdater();
+      body.setAllowInsert(Boolean.TRUE);
+      body.setAllowUpdate(Boolean.TRUE);
+      PipelineUpdater saved =
+          adaptor.putUpdater(URI.create("http://localhost/"), "sys_cmpDocuments", "orders", body);
+      assertEquals(Boolean.TRUE, saved.getAllowInsert());
+      assertEquals(Boolean.TRUE, saved.getAllowUpdate());
+      assertEquals(Boolean.FALSE, saved.getAllowDelete());
+      ArgumentCaptor<PipelineIrDocument> cap = ArgumentCaptor.forClass(PipelineIrDocument.class);
+      verify(ir).save(cap.capture());
+      PipelineIrDocument persisted = cap.getValue();
+      assertEquals(PipelineIrDocument.SOURCE_NATIVE, persisted.getSource());
+      PipelineResourceIr persistedResource = persisted.findResource("orders");
+      assertEquals(PipelineResourceIr.KIND_UPDATE, persistedResource.getKind());
+      UpdaterStageIr stage = persistedResource.getStages().getUpdater();
+      assertTrue(stage.isPresent());
+      assertTrue(stage.isAllowInsert());
+      assertTrue(stage.isAllowUpdate());
+      assertFalse(stage.isAllowDelete());
+      verify(app, never()).setName(any());
+    }
+  }
+
+  @Test
+  void putUpdater_allFalseLocksResource() throws Exception {
+    PSApplicationSummary sum = summary(7, "sys_cmpDocuments", "docs", true, "r", false, false);
+    IPSPipelineIrService ir = mock(IPSPipelineIrService.class);
+    PipelineIrDocument nativeDoc = new PipelineIrDocument();
+    nativeDoc.setSource(PipelineIrDocument.SOURCE_NATIVE);
+    nativeDoc.getApp().setName("sys_cmpDocuments");
+    when(ir.load("sys_cmpDocuments")).thenReturn(Optional.of(nativeDoc));
+
+    PipelinesAdaptor adaptor =
+        new PipelinesAdaptor(
+            tok -> new PSApplicationSummary[] {sum},
+            () -> mock(IPSPipelineRuntimeService.class),
+            () -> ir,
+            (name, tok) -> mock(PSApplication.class),
+            () -> true,
+            noopLifecycle(),
+            (name, tok) -> detailNamed(name, true),
+            null);
+
+    try (MockedStatic<PSSecurityFilter> security = mockStatic(PSSecurityFilter.class)) {
+      stubCurrentRequest(security);
+      PipelineUpdater saved =
+          adaptor.putUpdater(
+              URI.create("http://localhost/"),
+              "sys_cmpDocuments",
+              "orders",
+              new PipelineUpdater());
+      assertEquals(Boolean.FALSE, saved.getAllowInsert());
+      assertEquals(Boolean.FALSE, saved.getAllowUpdate());
+      assertEquals(Boolean.FALSE, saved.getAllowDelete());
+      ArgumentCaptor<PipelineIrDocument> cap = ArgumentCaptor.forClass(PipelineIrDocument.class);
+      verify(ir).save(cap.capture());
+      UpdaterStageIr locked =
+          cap.getValue().findResource("orders").getStages().getUpdater();
+      assertTrue(locked.isPresent());
+      assertFalse(locked.isAllowInsert());
+      assertFalse(locked.isAllowUpdate());
+      assertFalse(locked.isAllowDelete());
     }
   }
 

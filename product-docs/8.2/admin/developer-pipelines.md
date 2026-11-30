@@ -115,6 +115,14 @@ resources. It does not publish to an external registry.
   Applications, and Test invoke projects HTTP fixture rows through the saved
   mappings (for example `itemSku` / `itemName` keys instead of the raw `sku` /
   `name` fixture keys).
+- **Update policy** saves insert/update/delete allow flags on the selected
+  native **update** resource via
+  `PUT /services/pipelines/{app}/resources/{resource}/updater`. Each flag is
+  independent; all three off **locks** the resource. Saving never touches
+  classic XML Applications, and Test invoke with a disallowed mutation
+  operation fails closed (for example `{"operation":"delete"}` against an
+  insert-only policy returns **400** naming the blocked operation) before any
+  backend write.
 - **Request tracing** turns last-trace capture on or off for the application
   via `PUT /services/pipelines/{idOrName}/tracing`. After **Test invoke**,
   **Last trace** loads `GET …/lastTrace` and shows stages with timings.
@@ -454,6 +462,7 @@ The chrome calls:
 | Webhook hooks | `PUT /services/pipelines/{app}/resources/{resource}/webhookHooks` (**Admin**) |
 | Filter groups | `PUT /services/pipelines/{app}/resources/{resource}/filterGroup` (**Admin**) |
 | Field mappings | `PUT /services/pipelines/{app}/resources/{resource}/mapper` (**Admin**) |
+| Update policy | `PUT /services/pipelines/{app}/resources/{resource}/updater` (**Admin**) |
 | Binary resource | `PUT /services/pipelines/{app}/resources/{resource}/binaryResource` (**Admin**) |
 | Retrieve binary | `GET /services/pipelines/{app}/resources/{resource}/binary` |
 | Result page | `PUT /services/pipelines/{app}/resources/{resource}/resultPage` (**Admin**) |

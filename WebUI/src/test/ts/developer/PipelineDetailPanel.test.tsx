@@ -45,6 +45,7 @@ vi.mock("../../../main/ts/api/developer/pipelinesApi", async (importOriginal) =>
   putWebhookHooks: vi.fn(),
   putFilterGroup: vi.fn(),
   putMapper: vi.fn(),
+  putUpdater: vi.fn(),
   putBinaryResource: vi.fn(),
   retrieveBinaryResource: vi.fn(),
   putResultPage: vi.fn(),
@@ -74,6 +75,7 @@ const testDatasourceBackendConnection =
 const putWebhookHooks = pipelinesApi.putWebhookHooks as ReturnType<typeof vi.fn>;
 const putFilterGroup = pipelinesApi.putFilterGroup as ReturnType<typeof vi.fn>;
 const putMapper = pipelinesApi.putMapper as ReturnType<typeof vi.fn>;
+const putUpdater = pipelinesApi.putUpdater as ReturnType<typeof vi.fn>;
 const putBinaryResource = pipelinesApi.putBinaryResource as ReturnType<typeof vi.fn>;
 const retrieveBinaryResource = pipelinesApi.retrieveBinaryResource as ReturnType<
   typeof vi.fn
@@ -166,6 +168,7 @@ describe("PipelineDetailPanel", () => {
     putWebhookHooks.mockReset();
     putFilterGroup.mockReset();
     putMapper.mockReset();
+    putUpdater.mockReset();
     putBinaryResource.mockReset();
     retrieveBinaryResource.mockReset();
     putResultPage.mockReset();
@@ -268,6 +271,11 @@ describe("PipelineDetailPanel", () => {
     putMapper.mockResolvedValue({
       mappings: [{ documentField: "itemSku", backend: "sku", backendKind: "COLUMN" }],
       allowEmptyDocReturn: false,
+    });
+    putUpdater.mockResolvedValue({
+      allowInsert: true,
+      allowUpdate: false,
+      allowDelete: false,
     });
   });
 
@@ -1081,6 +1089,66 @@ describe("PipelineDetailPanel", () => {
       );
     });
     expect(putMapper).not.toHaveBeenCalled();
+  });
+
+  it("Admin saves updater policy for the selected resource", async () => {
+    getApplicationDetail.mockResolvedValue(sampleDetail);
+    renderDetail(true);
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-pipe-updater")).toBeTruthy();
+    });
+    fireEvent.click(screen.getByTestId("developer-pipe-updater-allow-insert"));
+    fireEvent.click(screen.getByTestId("developer-pipe-updater-allow-delete"));
+    fireEvent.click(screen.getByTestId("developer-pipe-updater-save"));
+    await waitFor(() => {
+      expect(putUpdater).toHaveBeenCalledWith("sys_cmpDocuments", "contenteditor", {
+        allowInsert: true,
+        allowUpdate: false,
+        allowDelete: true,
+      });
+    });
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-pipe-updater-notice").textContent).toBe(
+        DEV_MSG.PIPE_UPDATER_SAVED,
+      );
+    });
+  });
+
+  it("Admin updater flags prefill from stored IR", async () => {
+    getApplicationDetail.mockResolvedValue(sampleDetail);
+    getPipelineIr.mockResolvedValue({
+      irVersion: "1.0",
+      source: "NATIVE",
+      resources: [
+        {
+          name: "contenteditor",
+          kind: "update",
+          stages: {
+            updater: {
+              present: true,
+              allowInsert: false,
+              allowUpdate: true,
+              allowDelete: false,
+            },
+          },
+        },
+      ],
+    });
+    renderDetail(true);
+    await waitFor(() => {
+      expect(
+        (screen.getByTestId("developer-pipe-updater-allow-update") as HTMLInputElement)
+          .checked,
+      ).toBe(true);
+    });
+    expect(
+      (screen.getByTestId("developer-pipe-updater-allow-insert") as HTMLInputElement)
+        .checked,
+    ).toBe(false);
+    expect(
+      (screen.getByTestId("developer-pipe-updater-allow-delete") as HTMLInputElement)
+        .checked,
+    ).toBe(false);
   });
 
   it("Admin saves binary resource and retrieves fixture bytes", async () => {

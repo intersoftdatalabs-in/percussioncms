@@ -37,6 +37,9 @@ import {
   wrapPipelineMapperForWire,
   unwrapPipelineMapper,
   putMapper,
+  wrapPipelineUpdaterForWire,
+  unwrapPipelineUpdater,
+  putUpdater,
   wrapPipelineBinaryResourceForWire,
   unwrapPipelineBinaryResource,
   putBinaryResource,
@@ -557,6 +560,44 @@ describe("pipelinesApi mapper mappings persist (#6714)", () => {
     expect(out.mappings).toEqual([
       { documentField: "itemSku", backend: "sku", backendKind: "COLUMN" },
     ]);
+  });
+
+  it("wraps and unwraps PipelineUpdater", () => {
+    expect(
+      wrapPipelineUpdaterForWire({
+        allowInsert: true,
+        allowUpdate: false,
+        allowDelete: true,
+      }),
+    ).toEqual({
+      PipelineUpdater: { allowInsert: true, allowUpdate: false, allowDelete: true },
+    });
+    expect(
+      unwrapPipelineUpdater({
+        PipelineUpdater: { allowInsert: true, allowUpdate: true },
+      }),
+    ).toEqual({ allowInsert: true, allowUpdate: true });
+  });
+
+  it("putUpdater PUTs encoded path with WRAP_ROOT body", async () => {
+    const spy = vi.spyOn(client, "put").mockResolvedValue({
+      allowInsert: true,
+      allowUpdate: false,
+      allowDelete: false,
+    });
+    const out = await putUpdater("app with spaces", "res/one", {
+      allowInsert: true,
+      allowUpdate: false,
+      allowDelete: false,
+    });
+    expect(String(spy.mock.calls[0][0])).toContain(
+      `/pipelines/${encodeURIComponent("app with spaces")}/resources/${encodeURIComponent("res/one")}/updater`,
+    );
+    expect(spy.mock.calls[0][1]).toEqual({
+      PipelineUpdater: { allowInsert: true, allowUpdate: false, allowDelete: false },
+    });
+    expect(out.allowInsert).toBe(true);
+    expect(out.allowDelete).toBe(false);
   });
 });
 

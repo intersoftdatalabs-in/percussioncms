@@ -47,6 +47,7 @@ import com.percussion.rest.pipelines.PipelineMapper;
 import com.percussion.rest.pipelines.PipelineMapperEntry;
 import com.percussion.rest.pipelines.PipelineOpenApiGenerator;
 import com.percussion.rest.pipelines.PipelineTracingSettings;
+import com.percussion.rest.pipelines.PipelineUpdater;
 import com.percussion.rest.pipelines.PipelineWebhookHooks;
 import com.percussion.security.PSAuthorizationException;
 import com.percussion.security.PSSecurityToken;
@@ -85,6 +86,7 @@ import com.percussion.services.pipeline.model.PipelineResultPageIr;
 import com.percussion.services.pipeline.model.PipelineStagesIr;
 import com.percussion.services.pipeline.model.PipelineWebhookHooksIr;
 import com.percussion.services.pipeline.model.SelectorStageIr;
+import com.percussion.services.pipeline.model.UpdaterStageIr;
 import com.percussion.services.pipeline.model.WhereClauseIr;
 import com.percussion.servlets.PSSecurityFilter;
 import com.percussion.system.utils.PSSiteManageBean;
@@ -1140,6 +1142,98 @@ public class PipelinesAdaptor implements IPipelinesAdaptor {
       }
     }
     out.setMappings(rows);
+    return out;
+  }
+
+  @Override
+  public PipelineUpdater putUpdater(
+      URI baseUri, String appName, String resourceName, PipelineUpdater body) {
+    requireAdmin();
+    String trimmedApp = requireValidApplicationName(appName);
+    String safeResource = requireValidResourceName(resourceName);
+    requireUpdaterBody(body);
+    UpdaterStageIr stage = toUpdaterStageIr(body);
+    PSSecurityToken tok = currentUpdaterToken();
+    String name = resolveApplicationName(trimmedApp, summaryLoader.apply(tok));
+    if (name == null) {
+      throw new WebApplicationException("Application not found", 404);
+    }
+    try {
+      IPSPipelineIrService ir = irSupplier.get();
+      PipelineIrDocument doc = loadOrImportPipelineDocument(ir, name, tok);
+      PipelineResourceIr resource = findOrCreateUpdateResource(doc, safeResource);
+      attachUpdaterStage(resource, stage);
+      ir.save(doc);
+      return fromUpdaterStageIr(stage);
+    } catch (PSPipelineIrException e) {
+      String msg = e.getMessage() != null ? e.getMessage() : "Failed to persist updater policy";
+      if (isNotFoundMessage(msg)) {
+        throw new WebApplicationException("Pipeline application or resource not found", 404);
+      }
+      throw new WebApplicationException(msg, 400);
+    }
+  }
+
+  /** Guard: a missing updater body fails closed with 400. */
+  private static void requireUpdaterBody(PipelineUpdater body) {
+    if (body == null) {
+      throw new WebApplicationException("Updater body is required", 400);
+    }
+  }
+
+  /** Guard: updater persist requires a current request security token. */
+  private static PSSecurityToken currentUpdaterToken() {
+    PSRequest req = PSSecurityFilter.getCurrentRequest();
+    if (req == null) {
+      throw new IllegalStateException("No current request for pipeline updater persist");
+    }
+    return req.getSecurityToken();
+  }
+
+  /** Finds the update-kind resource backing updater persist, creating it when absent. */
+  private static PipelineResourceIr findOrCreateUpdateResource(
+      PipelineIrDocument doc, String safeResource) {
+    PipelineResourceIr resource = doc.findResource(safeResource);
+    if (resource == null) {
+      resource = new PipelineResourceIr();
+      resource.setName(safeResource);
+      resource.setKind(PipelineResourceIr.KIND_UPDATE);
+      doc.getResources().add(resource);
+    }
+    if (resource.getKind() == null
+        || PipelineResourceIr.KIND_UNKNOWN.equals(resource.getKind())) {
+      resource.setKind(PipelineResourceIr.KIND_UPDATE);
+    }
+    return resource;
+  }
+
+  /** Attaches the updater stage to the resource, creating the stages holder when absent. */
+  private static void attachUpdaterStage(PipelineResourceIr resource, UpdaterStageIr stage) {
+    PipelineStagesIr stages =
+        resource.getStages() != null ? resource.getStages() : new PipelineStagesIr();
+    stages.setUpdater(stage);
+    resource.setStages(stages);
+  }
+
+  /**
+   * Normalize REST updater flags into an IR updater stage. Omitted flags default to {@code
+   * false}; all-false persists a fully locked resource (present, no operations allowed).
+   */
+  static UpdaterStageIr toUpdaterStageIr(PipelineUpdater body) {
+    UpdaterStageIr stage = new UpdaterStageIr();
+    stage.setPresent(true);
+    stage.setAllowInsert(Boolean.TRUE.equals(body.getAllowInsert()));
+    stage.setAllowUpdate(Boolean.TRUE.equals(body.getAllowUpdate()));
+    stage.setAllowDelete(Boolean.TRUE.equals(body.getAllowDelete()));
+    return stage;
+  }
+
+  /** Convert a persisted IR updater stage back to the REST echo shape. */
+  static PipelineUpdater fromUpdaterStageIr(UpdaterStageIr stage) {
+    PipelineUpdater out = new PipelineUpdater();
+    out.setAllowInsert(stage != null && stage.isAllowInsert());
+    out.setAllowUpdate(stage != null && stage.isAllowUpdate());
+    out.setAllowDelete(stage != null && stage.isAllowDelete());
     return out;
   }
 

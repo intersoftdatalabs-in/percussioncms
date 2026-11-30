@@ -494,6 +494,16 @@ export interface PipelineMapper {
   allowEmptyDocReturn?: boolean;
 }
 
+/** Body for PUT /services/pipelines/{app}/resources/{resource}/updater. */
+export interface PipelineUpdater {
+  /** Inserts permitted (UPD-01). */
+  allowInsert?: boolean;
+  /** Updates permitted (UPD-01). */
+  allowUpdate?: boolean;
+  /** Deletes permitted (UPD-01). All-false locks the resource. */
+  allowDelete?: boolean;
+}
+
 /** Stage presence / inventory flags shared by IR stages. */
 export interface PipelineIrStagePresence {
   present?: boolean;

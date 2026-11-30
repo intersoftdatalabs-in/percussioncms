@@ -509,6 +509,40 @@ public class PipelinesResourceTest {
   }
 
   @Test
+  public void putUpdaterDelegatesToAdaptor() {
+    PipelineUpdater body = new PipelineUpdater();
+    body.setAllowInsert(Boolean.TRUE);
+    body.setAllowUpdate(Boolean.FALSE);
+    body.setAllowDelete(Boolean.FALSE);
+    when(adaptor.putUpdater(any(), eq("lookupApp"), eq("DatasetU"), eq(body))).thenReturn(body);
+
+    PipelineUpdater out = resource.putUpdater("lookupApp", "DatasetU", body);
+    assertEquals(Boolean.TRUE, out.getAllowInsert());
+    assertEquals(Boolean.FALSE, out.getAllowUpdate());
+    assertEquals(Boolean.FALSE, out.getAllowDelete());
+    verify(adaptor).putUpdater(any(), eq("lookupApp"), eq("DatasetU"), eq(body));
+  }
+
+  @Test
+  public void putUpdaterMapsIllegalArgumentTo400() {
+    when(adaptor.putUpdater(any(), eq("app"), eq("res"), any()))
+        .thenThrow(new IllegalArgumentException("bad flags"));
+
+    PipelineUpdater body = new PipelineUpdater();
+    WebApplicationException ex =
+        assertThrows(WebApplicationException.class, () -> resource.putUpdater("app", "res", body));
+    assertEquals(400, ex.getResponse().getStatus());
+    assertEquals("bad flags", ex.getMessage());
+  }
+
+  @Test
+  public void putUpdaterRejectsNullBodyWith400() {
+    WebApplicationException ex =
+        assertThrows(WebApplicationException.class, () -> resource.putUpdater("app", "res", null));
+    assertEquals(400, ex.getResponse().getStatus());
+  }
+
+  @Test
   public void putBinaryResourceDelegatesToAdaptor() {
     PipelineBinaryResource body = new PipelineBinaryResource();
     body.setPath("pipeline-binary-fixture");

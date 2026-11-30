@@ -36,6 +36,7 @@ import {
   putResultPage,
   putHttpBackendTank,
   putTracing,
+  putUpdater,
   putWebhookHooks,
   retrieveBinaryResource,
   setApplicationEnabled,
@@ -62,6 +63,7 @@ import type {
   PipelineMapperEntry,
   PipelineRequestTrace,
   PipelineResultPage,
+  PipelineUpdater,
 } from "../api/developer/types";
 import {
   clientFilterGroupError,
@@ -714,6 +716,12 @@ export function PipelineDetailPanel({
   const [mapperBusy, setMapperBusy] = useState(false);
   const [mapperError, setMapperError] = useState<string | null>(null);
   const [mapperNotice, setMapperNotice] = useState<string | null>(null);
+  const [updaterInsert, setUpdaterInsert] = useState(false);
+  const [updaterUpdate, setUpdaterUpdate] = useState(false);
+  const [updaterDelete, setUpdaterDelete] = useState(false);
+  const [updaterBusy, setUpdaterBusy] = useState(false);
+  const [updaterError, setUpdaterError] = useState<string | null>(null);
+  const [updaterNotice, setUpdaterNotice] = useState<string | null>(null);
   const [binaryPath, setBinaryPath] = useState("pipeline-binary-fixture");
   const [binaryContentType, setBinaryContentType] = useState("text/plain");
   const [binaryBusy, setBinaryBusy] = useState(false);
@@ -748,6 +756,7 @@ export function PipelineDetailPanel({
   const webhookInflight = useRef(false);
   const filterInflight = useRef(false);
   const mapperInflight = useRef(false);
+  const updaterInflight = useRef(false);
   const binaryInflight = useRef(false);
   const resultPageInflight = useRef(false);
   const tracingInflight = useRef(false);
@@ -798,6 +807,12 @@ export function PipelineDetailPanel({
     setMapperBusy(false);
     setMapperError(null);
     setMapperNotice(null);
+    setUpdaterInsert(false);
+    setUpdaterUpdate(false);
+    setUpdaterDelete(false);
+    setUpdaterBusy(false);
+    setUpdaterError(null);
+    setUpdaterNotice(null);
     setBinaryPath("pipeline-binary-fixture");
     setBinaryContentType("text/plain");
     setBinaryBusy(false);
@@ -925,6 +940,20 @@ export function PipelineDetailPanel({
     });
     const storedAllow = match.stages?.mapper?.allowEmptyDocReturn === true;
     setMapperAllowEmpty((current) => (current === storedAllow ? current : storedAllow));
+  }, [ir, resourceName]);
+
+  useEffect(() => {
+    const key = resourceName.trim();
+    if (!ir || !key) return;
+    const match = (ir.resources || []).find((r) => (r.name || "").trim() === key);
+    if (!match) return;
+    const stored = match.stages?.updater;
+    const insert = stored?.allowInsert === true;
+    const update = stored?.allowUpdate === true;
+    const remove = stored?.allowDelete === true;
+    setUpdaterInsert((current) => (current === insert ? current : insert));
+    setUpdaterUpdate((current) => (current === update ? current : update));
+    setUpdaterDelete((current) => (current === remove ? current : remove));
   }, [ir, resourceName]);
 
   useEffect(() => {
@@ -1473,6 +1502,39 @@ export function PipelineDetailPanel({
     } finally {
       mapperInflight.current = false;
       if (mountedRef.current) setMapperBusy(false);
+    }
+  }
+
+  async function onSaveUpdater(): Promise<void> {
+    if (!detail || updaterInflight.current) return;
+    const resource = resourceName.trim();
+    if (!resource) {
+      setUpdaterError(DEV_MSG.PIPE_UPDATER_RESOURCE_REQUIRED);
+      setUpdaterNotice(null);
+      return;
+    }
+    updaterInflight.current = true;
+    setUpdaterBusy(true);
+    setUpdaterError(null);
+    setUpdaterNotice(null);
+    try {
+      const saved: PipelineUpdater = await putUpdater(idOrName, resource, {
+        allowInsert: updaterInsert,
+        allowUpdate: updaterUpdate,
+        allowDelete: updaterDelete,
+      });
+      if (!mountedRef.current) return;
+      setUpdaterInsert(saved.allowInsert === true);
+      setUpdaterUpdate(saved.allowUpdate === true);
+      setUpdaterDelete(saved.allowDelete === true);
+      setUpdaterNotice(DEV_MSG.PIPE_UPDATER_SAVED);
+      await refreshIrSilently();
+    } catch (err: unknown) {
+      if (!mountedRef.current) return;
+      setUpdaterError(lifecycleErrMsg(err, DEV_MSG.PIPE_UPDATER_SAVE_ERROR));
+    } finally {
+      updaterInflight.current = false;
+      if (mountedRef.current) setUpdaterBusy(false);
     }
   }
 
@@ -2852,6 +2914,104 @@ export function PipelineDetailPanel({
                   style={{ ...errorAlert, marginTop: "12px" }}
                 >
                   {mapperError}
+                </div>
+              ) : null}
+            </section>
+          ) : null}
+
+          {isAdmin ? (
+            <section style={{ marginBottom: "16px" }} data-testid="developer-pipe-updater">
+              <h3 style={{ fontSize: "1rem" }}>{DEV_MSG.PIPE_UPDATER}</h3>
+              <p style={{ color: catalogColors.muted, fontSize: "0.9rem" }}>
+                {DEV_MSG.PIPE_UPDATER_HINT}
+              </p>
+              <div style={{ marginBottom: "12px" }}>
+                <label
+                  htmlFor="developer-pipe-updater-allow-insert"
+                  style={{
+                    display: "flex",
+                    alignItems: "center",
+                    gap: "8px",
+                    fontSize: "0.9rem",
+                    marginBottom: "8px",
+                  }}
+                >
+                  <input
+                    id="developer-pipe-updater-allow-insert"
+                    data-testid="developer-pipe-updater-allow-insert"
+                    type="checkbox"
+                    checked={updaterInsert}
+                    onChange={(e) => setUpdaterInsert(e.target.checked)}
+                    disabled={updaterBusy}
+                  />
+                  {DEV_MSG.PIPE_UPDATER_ALLOW_INSERT}
+                </label>
+                <label
+                  htmlFor="developer-pipe-updater-allow-update"
+                  style={{
+                    display: "flex",
+                    alignItems: "center",
+                    gap: "8px",
+                    fontSize: "0.9rem",
+                    marginBottom: "8px",
+                  }}
+                >
+                  <input
+                    id="developer-pipe-updater-allow-update"
+                    data-testid="developer-pipe-updater-allow-update"
+                    type="checkbox"
+                    checked={updaterUpdate}
+                    onChange={(e) => setUpdaterUpdate(e.target.checked)}
+                    disabled={updaterBusy}
+                  />
+                  {DEV_MSG.PIPE_UPDATER_ALLOW_UPDATE}
+                </label>
+                <label
+                  htmlFor="developer-pipe-updater-allow-delete"
+                  style={{
+                    display: "flex",
+                    alignItems: "center",
+                    gap: "8px",
+                    fontSize: "0.9rem",
+                  }}
+                >
+                  <input
+                    id="developer-pipe-updater-allow-delete"
+                    data-testid="developer-pipe-updater-allow-delete"
+                    type="checkbox"
+                    checked={updaterDelete}
+                    onChange={(e) => setUpdaterDelete(e.target.checked)}
+                    disabled={updaterBusy}
+                  />
+                  {DEV_MSG.PIPE_UPDATER_ALLOW_DELETE}
+                </label>
+              </div>
+              <button
+                type="button"
+                data-testid="developer-pipe-updater-save"
+                aria-label={DEV_MSG.PIPE_UPDATER_SAVE}
+                disabled={updaterBusy}
+                onClick={() => void onSaveUpdater()}
+                style={updaterBusy ? disabledPrimary : primaryButton}
+              >
+                {updaterBusy ? DEV_MSG.PIPE_UPDATER_SAVING : DEV_MSG.PIPE_UPDATER_SAVE}
+              </button>
+              {updaterNotice ? (
+                <div
+                  role="status"
+                  data-testid="developer-pipe-updater-notice"
+                  style={{ ...successNotice, marginTop: "12px" }}
+                >
+                  {updaterNotice}
+                </div>
+              ) : null}
+              {updaterError ? (
+                <div
+                  role="alert"
+                  data-testid="developer-pipe-updater-error"
+                  style={{ ...errorAlert, marginTop: "12px" }}
+                >
+                  {updaterError}
                 </div>
               ) : null}
             </section>
