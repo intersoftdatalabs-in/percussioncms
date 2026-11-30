@@ -47,8 +47,12 @@ import { DEV_MSG } from "./messages";
 import { ObjectAclSection } from "./ObjectAclSection";
 import {
   EXPRESSION_CLAMP_MAX_WIDTH_PX,
+  bindingExpressionAriaExpanded,
   bindingExpressionEditorStyle,
+  bindingExpressionMinHeightPx,
+  bindingExpressionRows,
   isLongBindingExpression,
+  resolveBindingExpressionExpanded,
 } from "./bindingExpressionPreview";
 import {
   SnippetLibraryDialog,
@@ -226,6 +230,94 @@ export function shouldReportLabelLockError(
   return !s.heldLock && s.labelEditing && !s.labelBusy && !s.descriptionEditing;
 }
 
+// #7428: expression textarea split out of BindingExpressionCell so the cell
+// stays flat (was cognitive 18: per-branch ternaries for rows, height,
+// aria-expanded, and the expand toggle). Renders from precomputed display
+// values; no branching of its own.
+function BindingExpressionField({
+  index,
+  value,
+  busy,
+  long,
+  expanded,
+  effectiveExpanded,
+  onChange,
+  onKeyDown,
+}: {
+  index: number;
+  value: string;
+  busy: boolean;
+  long: boolean;
+  expanded: boolean;
+  effectiveExpanded: boolean;
+  onChange: (next: string) => void;
+  /** #7425: Escape in the expression reverts the row to stored values. */
+  onKeyDown: (e: React.KeyboardEvent<HTMLElement>) => void;
+}): React.ReactElement {
+  return (
+    <textarea
+      data-testid={`developer-tpl-binding-expr-${index}`}
+      aria-expanded={bindingExpressionAriaExpanded(long, expanded)}
+      rows={bindingExpressionRows(long, expanded)}
+      style={{
+        ...inputStyle,
+        fontFamily: "monospace",
+        width: "100%",
+        minHeight: bindingExpressionMinHeightPx(long, expanded),
+        ...bindingExpressionEditorStyle(effectiveExpanded),
+      }}
+      value={value}
+      disabled={busy}
+      spellCheck={false}
+      onChange={(e) => onChange(e.target.value)}
+      onKeyDown={onKeyDown}
+    />
+  );
+}
+
+// #7428: Show more / Show less toggle split out of BindingExpressionCell.
+// Guard clause (not a nested conditional) for short expressions, which have
+// no expand chrome.
+function BindingExpressionExpandToggle({
+  index,
+  long,
+  expanded,
+  busy,
+  onToggleExpand,
+}: {
+  index: number;
+  long: boolean;
+  expanded: boolean;
+  busy: boolean;
+  onToggleExpand: () => void;
+}): React.ReactElement | null {
+  if (!long) {
+    return null;
+  }
+  return (
+    <button
+      type="button"
+      data-testid={`developer-tpl-binding-expr-expand-${index}`}
+      aria-expanded={expanded}
+      disabled={busy}
+      onClick={onToggleExpand}
+      style={{
+        marginTop: 4,
+        background: "transparent",
+        border: "none",
+        padding: 0,
+        color: catalogColors.accent,
+        cursor: busy ? "not-allowed" : "pointer",
+        font: "inherit",
+        fontSize: "0.85rem",
+        textDecoration: "underline",
+      }}
+    >
+      {expanded ? DEV_MSG.TPL_EXPRESSION_SHOW_LESS : DEV_MSG.TPL_EXPRESSION_SHOW_MORE}
+    </button>
+  );
+}
+
 function BindingExpressionCell({
   index,
   value,
@@ -245,8 +337,7 @@ function BindingExpressionCell({
   onKeyDown: (e: React.KeyboardEvent<HTMLElement>) => void;
 }): React.ReactElement {
   const long = isLongBindingExpression(value);
-  const effectiveExpanded = long ? expanded : true;
-  const exprStyle = bindingExpressionEditorStyle(effectiveExpanded);
+  const effectiveExpanded = resolveBindingExpressionExpanded(long, expanded);
   return (
     <td
       style={{
@@ -255,45 +346,23 @@ function BindingExpressionCell({
         verticalAlign: "top",
       }}
     >
-      <textarea
-        data-testid={`developer-tpl-binding-expr-${index}`}
-        aria-expanded={long ? expanded : undefined}
-        rows={long && !expanded ? 2 : 3}
-        style={{
-          ...inputStyle,
-          fontFamily: "monospace",
-          width: "100%",
-          minHeight: long && !expanded ? 40 : 56,
-          ...exprStyle,
-        }}
+      <BindingExpressionField
+        index={index}
         value={value}
-        disabled={busy}
-        spellCheck={false}
-        onChange={(e) => onChange(e.target.value)}
+        busy={busy}
+        long={long}
+        expanded={expanded}
+        effectiveExpanded={effectiveExpanded}
+        onChange={onChange}
         onKeyDown={onKeyDown}
       />
-      {long ? (
-        <button
-          type="button"
-          data-testid={`developer-tpl-binding-expr-expand-${index}`}
-          aria-expanded={expanded}
-          disabled={busy}
-          onClick={onToggleExpand}
-          style={{
-            marginTop: 4,
-            background: "transparent",
-            border: "none",
-            padding: 0,
-            color: catalogColors.accent,
-            cursor: busy ? "not-allowed" : "pointer",
-            font: "inherit",
-            fontSize: "0.85rem",
-            textDecoration: "underline",
-          }}
-        >
-          {expanded ? DEV_MSG.TPL_EXPRESSION_SHOW_LESS : DEV_MSG.TPL_EXPRESSION_SHOW_MORE}
-        </button>
-      ) : null}
+      <BindingExpressionExpandToggle
+        index={index}
+        long={long}
+        expanded={expanded}
+        busy={busy}
+        onToggleExpand={onToggleExpand}
+      />
     </td>
   );
 }

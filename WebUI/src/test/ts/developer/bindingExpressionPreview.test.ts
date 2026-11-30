@@ -9,10 +9,14 @@ import {
   EXPRESSION_EXPANDED_MAX_HEIGHT_PX,
   EXPRESSION_LONG_CHAR_THRESHOLD,
   EXPRESSION_LONG_LINE_THRESHOLD,
+  bindingExpressionAriaExpanded,
   bindingExpressionEditorStyle,
   bindingExpressionLineCount,
+  bindingExpressionMinHeightPx,
+  bindingExpressionRows,
   isLongBindingExpression,
   normalizeBindingExpression,
+  resolveBindingExpressionExpanded,
 } from "../../../main/ts/developer/bindingExpressionPreview";
 
 describe("normalizeBindingExpression", () => {
@@ -83,5 +87,52 @@ describe("bindingExpressionEditorStyle", () => {
     expect(s.maxHeight).toBe(EXPRESSION_EXPANDED_MAX_HEIGHT_PX);
     expect(s.overflow).toBe("auto");
     expect(s.resize).toBe("vertical");
+  });
+});
+
+describe("resolveBindingExpressionExpanded", () => {
+  it("always renders short expressions expanded", () => {
+    expect(resolveBindingExpressionExpanded(false, false)).toBe(true);
+    expect(resolveBindingExpressionExpanded(false, true)).toBe(true);
+  });
+
+  it("follows the toggle for long expressions", () => {
+    expect(resolveBindingExpressionExpanded(true, false)).toBe(false);
+    expect(resolveBindingExpressionExpanded(true, true)).toBe(true);
+  });
+});
+
+describe("bindingExpressionRows", () => {
+  it("collapses long unexpanded expressions to two rows", () => {
+    expect(bindingExpressionRows(true, false)).toBe(2);
+  });
+
+  it("uses three rows otherwise", () => {
+    expect(bindingExpressionRows(true, true)).toBe(3);
+    expect(bindingExpressionRows(false, false)).toBe(3);
+    expect(bindingExpressionRows(false, true)).toBe(3);
+  });
+});
+
+describe("bindingExpressionMinHeightPx", () => {
+  it("is shorter for collapsed long expressions", () => {
+    expect(bindingExpressionMinHeightPx(true, false)).toBe(40);
+  });
+
+  it("is taller otherwise", () => {
+    expect(bindingExpressionMinHeightPx(true, true)).toBe(56);
+    expect(bindingExpressionMinHeightPx(false, false)).toBe(56);
+  });
+});
+
+describe("bindingExpressionAriaExpanded", () => {
+  it("omits aria-expanded for short expressions", () => {
+    expect(bindingExpressionAriaExpanded(false, false)).toBeUndefined();
+    expect(bindingExpressionAriaExpanded(false, true)).toBeUndefined();
+  });
+
+  it("mirrors the toggle for long expressions", () => {
+    expect(bindingExpressionAriaExpanded(true, false)).toBe(false);
+    expect(bindingExpressionAriaExpanded(true, true)).toBe(true);
   });
 });

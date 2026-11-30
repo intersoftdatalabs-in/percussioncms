@@ -92,6 +92,46 @@ export function isLongBindingExpression(
 }
 
 /**
+ * Resolved expanded state for a binding-expression cell (#7428).
+ *
+ * Short expressions have no toggle chrome and always render expanded.
+ */
+export function resolveBindingExpressionExpanded(
+  long: boolean,
+  expanded: boolean,
+): boolean {
+  return long ? expanded : true;
+}
+
+/**
+ * Textarea row count for a binding-expression cell (#7428).
+ */
+export function bindingExpressionRows(long: boolean, expanded: boolean): number {
+  return long && !expanded ? 2 : 3;
+}
+
+/**
+ * Textarea min height (px) for a binding-expression cell (#7428).
+ */
+export function bindingExpressionMinHeightPx(
+  long: boolean,
+  expanded: boolean,
+): number {
+  return long && !expanded ? 40 : 56;
+}
+
+/**
+ * `aria-expanded` for a binding-expression cell (#7428). Short expressions
+ * have no expand control, so the attribute is omitted.
+ */
+export function bindingExpressionAriaExpanded(
+  long: boolean,
+  expanded: boolean,
+): boolean | undefined {
+  return long ? expanded : undefined;
+}
+
+/**
  * CSS style for the expression editor surface (textarea).
  * Collapsed: clamped height + hidden overflow. Expanded: taller with scroll.
  */
