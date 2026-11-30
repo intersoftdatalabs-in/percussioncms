@@ -23,6 +23,7 @@ import {
 import { message } from "../i18n/message";
 import {
   datetimeLocalToServerDate,
+  isScheduleSaveBlank,
   scheduleCommentContainsNul,
   serverDateToDatetimeLocal,
   validateScheduleDateRange,
@@ -69,6 +70,10 @@ export function ScheduleDatesDialog({
   function submit(): void {
     const startDate = datetimeLocalToServerDate(startLocal);
     const endDate = datetimeLocalToServerDate(endLocal);
+    if (isScheduleSaveBlank(startDate, endDate)) {
+      setError(message(EXPLORER_MSG.SCHEDULE_DATES_BLANK));
+      return;
+    }
     const rangeError = validateScheduleDateRange(startDate, endDate);
     if (rangeError) {
       setError(message(rangeError));

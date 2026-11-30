@@ -249,6 +249,16 @@ export function scheduleCommentContainsNul(
   return (comment ?? "").includes("\u0000");
 }
 
+/**
+ * True when a Schedule save carries neither date. A blank save is refused
+ * (#7436) — removing both dates stays on Clear scheduled dates, so the
+ * shared {@link validateScheduleDateRange} intentionally still treats
+ * both-blank as a valid range for the publishing panels.
+ */
+export function isScheduleSaveBlank(startDate: string, endDate: string): boolean {
+  return startDate.trim() === "" && endDate.trim() === "";
+}
+
 export function validateScheduleDateRange(
   startDate: string,
   endDate: string,

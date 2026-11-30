@@ -1207,6 +1207,9 @@ export const EXPLORER_MSG = {
     "perc.ui.explorer@Enter a valid date range. Removal must be after publish.",
   SCHEDULE_COMMENT_NUL:
     "perc.ui.explorer@That schedule comment contains a character that cannot be saved.",
+  /** Blank Schedule save refusal (#7436): clearing stays on Clear scheduled dates. */
+  SCHEDULE_DATES_BLANK:
+    "perc.ui.explorer@Enter a publish date, a removal date, or both. To remove both dates, use Clear scheduled dates.",
   CLEAR_SCHEDULE_TITLE: "perc.ui.explorer@Clear scheduled dates",
   CLEAR_SCHEDULE_BODY:
     "perc.ui.explorer@Clear publish and removal dates for this item?",

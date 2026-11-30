@@ -35,6 +35,7 @@ import {
   scheduleSelectedItem,
   scheduleSelectedItems,
   scheduleCommentContainsNul,
+  isScheduleSaveBlank,
   serverDateToDatetimeLocal,
   setItemScheduleDates,
   validateScheduleDateRange,
@@ -98,6 +99,18 @@ describe("parseItemScheduleDates", () => {
       endDate: "",
       comments: "",
     });
+  });
+});
+
+describe("isScheduleSaveBlank", () => {
+  it("refuses only the both-blank save (#7436)", () => {
+    expect(isScheduleSaveBlank("", "")).toBe(true);
+    expect(isScheduleSaveBlank("   ", "  ")).toBe(true);
+    expect(isScheduleSaveBlank("09/18/2026 09:00 am", "")).toBe(false);
+    expect(isScheduleSaveBlank("", "09/19/2026 09:00 am")).toBe(false);
+    expect(
+      isScheduleSaveBlank("09/18/2026 09:00 am", "09/19/2026 09:00 am"),
+    ).toBe(false);
   });
 });
 
