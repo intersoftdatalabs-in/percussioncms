@@ -770,6 +770,58 @@ public final class PSComponentPackageManifest {
     private List<String> allowedContentTypes = new ArrayList<>();
     private Map<String, Object> layout = new LinkedHashMap<>();
     private Map<String, Object> styles = new LinkedHashMap<>();
+    /**
+     * Human label from legacy {@code template-slot} install XML (e.g. {@code Nav Image}). Optional;
+     * modern widget/page slots may omit it.
+     */
+    private String label;
+    /**
+     * Human description from legacy {@code template-slot} install XML. Optional; preserved so
+     * manifest-authored slots reinstall byte-identically (issue #7389).
+     */
+    private String description;
+    /**
+     * Deployer slot GUID in {@code 0-5-N} wire form (e.g. {@code 0-5-513}). Optional; when present
+     * the install emitter writes it verbatim instead of deriving it.
+     */
+    private String guid;
+    /**
+     * Slot content finder extension name from legacy install XML (e.g. {@code
+     * Java/global/percussion/slotcontentfinder/sys_RelationshipContentFinder}). Optional; nav slots
+     * require it, widget/page region slots omit it.
+     */
+    private String finderName;
+    /**
+     * Raw text content of legacy {@code finder-arguments}. Optional; empty serializes as a
+     * self-closed element.
+     */
+    private String finderArguments;
+    /**
+     * Assembly relationship name from legacy install XML (e.g. {@code ActiveAssembly}). Optional.
+     */
+    private String relationshipName;
+    /**
+     * Legacy {@code slottype} discriminator (nav slots carry {@code 0}). Optional; when null the
+     * install emitter defaults to {@code 0}.
+     */
+    private Integer slotType;
+    /**
+     * Legacy {@code system-slot} flag. Optional; when null the install emitter defaults to {@code
+     * false}.
+     */
+    private Boolean systemSlot;
+    /**
+     * Legacy {@code version} element. Optional; when null the install emitter defaults to {@code
+     * 2}.
+     */
+    private Integer version;
+    /**
+     * Legacy {@code slot-type-association} rows: allowed (slot, template, content-type) triples in
+     * deployer wire IDs. Optional; empty serializes as a self-closed {@code
+     * slot-type-associations} element. Row {@code id} sequencing is an emitter concern (starts at
+     * {@code 2}, matching legacy export order).
+     */
+    private List<SlotAssociation> associations = new ArrayList<>();
 
     public String getName() {
       return name;
@@ -804,6 +856,86 @@ public final class PSComponentPackageManifest {
       this.styles = styles != null ? styles : new LinkedHashMap<>();
     }
 
+    public String getLabel() {
+      return label;
+    }
+
+    public void setLabel(String label) {
+      this.label = label;
+    }
+
+    public String getDescription() {
+      return description;
+    }
+
+    public void setDescription(String description) {
+      this.description = description;
+    }
+
+    public String getGuid() {
+      return guid;
+    }
+
+    public void setGuid(String guid) {
+      this.guid = guid;
+    }
+
+    public String getFinderName() {
+      return finderName;
+    }
+
+    public void setFinderName(String finderName) {
+      this.finderName = finderName;
+    }
+
+    public String getFinderArguments() {
+      return finderArguments;
+    }
+
+    public void setFinderArguments(String finderArguments) {
+      this.finderArguments = finderArguments;
+    }
+
+    public String getRelationshipName() {
+      return relationshipName;
+    }
+
+    public void setRelationshipName(String relationshipName) {
+      this.relationshipName = relationshipName;
+    }
+
+    public Integer getSlotType() {
+      return slotType;
+    }
+
+    public void setSlotType(Integer slotType) {
+      this.slotType = slotType;
+    }
+
+    public Boolean getSystemSlot() {
+      return systemSlot;
+    }
+
+    public void setSystemSlot(Boolean systemSlot) {
+      this.systemSlot = systemSlot;
+    }
+
+    public Integer getVersion() {
+      return version;
+    }
+
+    public void setVersion(Integer version) {
+      this.version = version;
+    }
+
+    public List<SlotAssociation> getAssociations() {
+      return associations;
+    }
+
+    public void setAssociations(List<SlotAssociation> associations) {
+      this.associations = associations != null ? associations : new ArrayList<>();
+    }
+
     @Override
     public boolean equals(Object o) {
       if (this == o) {
@@ -815,12 +947,89 @@ public final class PSComponentPackageManifest {
       return Objects.equals(name, that.name)
           && Objects.equals(allowedContentTypes, that.allowedContentTypes)
           && Objects.equals(layout, that.layout)
-          && Objects.equals(styles, that.styles);
+          && Objects.equals(styles, that.styles)
+          && Objects.equals(label, that.label)
+          && Objects.equals(description, that.description)
+          && Objects.equals(guid, that.guid)
+          && Objects.equals(finderName, that.finderName)
+          && Objects.equals(finderArguments, that.finderArguments)
+          && Objects.equals(relationshipName, that.relationshipName)
+          && Objects.equals(slotType, that.slotType)
+          && Objects.equals(systemSlot, that.systemSlot)
+          && Objects.equals(version, that.version)
+          && Objects.equals(associations, that.associations);
     }
 
     @Override
     public int hashCode() {
-      return Objects.hash(name, allowedContentTypes, layout, styles);
+      return Objects.hash(
+          name,
+          allowedContentTypes,
+          layout,
+          styles,
+          label,
+          description,
+          guid,
+          finderName,
+          finderArguments,
+          relationshipName,
+          slotType,
+          systemSlot,
+          version,
+          associations);
+    }
+  }
+
+  /**
+   * One legacy {@code slot-type-association} row: an allowed (slot, template, content-type) triple
+   * in deployer wire IDs. Kept numeric-verbatim so manifest-authored slots reinstall identically
+   * (issue #7389); do not invent name-based resolution without a design review.
+   */
+  public static final class SlotAssociation {
+    private int slotId;
+    private int templateId;
+    private int contentTypeId;
+
+    public int getSlotId() {
+      return slotId;
+    }
+
+    public void setSlotId(int slotId) {
+      this.slotId = slotId;
+    }
+
+    public int getTemplateId() {
+      return templateId;
+    }
+
+    public void setTemplateId(int templateId) {
+      this.templateId = templateId;
+    }
+
+    public int getContentTypeId() {
+      return contentTypeId;
+    }
+
+    public void setContentTypeId(int contentTypeId) {
+      this.contentTypeId = contentTypeId;
+    }
+
+    @Override
+    public boolean equals(Object o) {
+      if (this == o) {
+        return true;
+      }
+      if (!(o instanceof SlotAssociation that)) {
+        return false;
+      }
+      return slotId == that.slotId
+          && templateId == that.templateId
+          && contentTypeId == that.contentTypeId;
+    }
+
+    @Override
+    public int hashCode() {
+      return Objects.hash(slotId, templateId, contentTypeId);
     }
   }
 

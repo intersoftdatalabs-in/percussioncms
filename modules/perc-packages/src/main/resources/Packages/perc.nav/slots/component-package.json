@@ -1,0 +1,155 @@
+{
+  "schemaVersion": "1.0",
+  "id": "perc.nav.slots",
+  "name": "perc.nav slots",
+  "version": "8.2.0",
+  "description": "Manifest-native authoring for the four perc.nav assembly slots (issue #7389, parent #2626). Replaces the retired perc.nav.slot.slotDef, perc.nav.image.slotDef, perc.nav.landingPage.slotDef and perc.nav.subMenu.slotDef install XML. PSSlotDefInstallEmitter materializes byte-identical install files at package-build time, so the untouched perc.nav.mapping.properties (SlotDef-N archive folders) and the deployer slot install path keep working. Association triples stay numeric-verbatim deployer wire IDs; allowedContentTypes names are populated only where the package mapping proves them (ContentType-313/314/315).",
+  "publisher": {
+    "name": "Intersoft Data Labs, Inc.",
+    "url": "https://www.percussion.com"
+  },
+  "cmsVersion": {
+    "min": "8.2.0",
+    "max": "9.0.0"
+  },
+  "dependencies": [],
+  "contentTypes": [],
+  "templates": [],
+  "slots": [
+    {
+      "name": "perc.nav.slot",
+      "allowedContentTypes": [],
+      "layout": {},
+      "styles": {},
+      "label": "Managed Nav Slot",
+      "description": "Managed navigation slot, which is used to render all navs",
+      "guid": "0-5-511",
+      "finderName": "Java/global/percussion/slotcontentfinder/sys_ManagedNavContentFinder",
+      "finderArguments": "",
+      "relationshipName": "ActiveAssembly",
+      "slotType": 0,
+      "systemSlot": false,
+      "version": 2,
+      "associations": []
+    },
+    {
+      "name": "perc.nav.image",
+      "allowedContentTypes": [
+        "percNavImage"
+      ],
+      "layout": {},
+      "styles": {},
+      "label": "Nav Image",
+      "description": "navigation image for rollovers",
+      "guid": "0-5-513",
+      "finderName": "Java/global/percussion/slotcontentfinder/sys_RelationshipContentFinder",
+      "finderArguments": "",
+      "relationshipName": "ActiveAssembly",
+      "slotType": 0,
+      "systemSlot": false,
+      "version": 2,
+      "associations": [
+        {
+          "slotId": 513,
+          "templateId": 550,
+          "contentTypeId": 313
+        }
+      ]
+    },
+    {
+      "name": "perc.nav.landingPage",
+      "allowedContentTypes": [],
+      "layout": {},
+      "styles": {},
+      "label": "Nav Landing Page",
+      "description": "landing page for nav",
+      "guid": "0-5-510",
+      "finderName": "Java/global/percussion/slotcontentfinder/sys_RelationshipContentFinder",
+      "finderArguments": "",
+      "relationshipName": "ActiveAssembly",
+      "slotType": 0,
+      "systemSlot": false,
+      "version": 2,
+      "associations": [
+        {
+          "slotId": 510,
+          "templateId": 504,
+          "contentTypeId": 310
+        },
+        {
+          "slotId": 510,
+          "templateId": 504,
+          "contentTypeId": 311
+        },
+        {
+          "slotId": 510,
+          "templateId": 504,
+          "contentTypeId": 306
+        },
+        {
+          "slotId": 510,
+          "templateId": 504,
+          "contentTypeId": 316
+        },
+        {
+          "slotId": 510,
+          "templateId": 504,
+          "contentTypeId": 303
+        },
+        {
+          "slotId": 510,
+          "templateId": 526,
+          "contentTypeId": 308
+        },
+        {
+          "slotId": 510,
+          "templateId": 504,
+          "contentTypeId": 312
+        },
+        {
+          "slotId": 510,
+          "templateId": 504,
+          "contentTypeId": 309
+        }
+      ]
+    },
+    {
+      "name": "perc.nav.subMenu",
+      "allowedContentTypes": [
+        "percNavon",
+        "percNavTree"
+      ],
+      "layout": {},
+      "styles": {},
+      "label": "Nav Submenu",
+      "description": "submenu slot for managed nav",
+      "guid": "0-5-516",
+      "finderName": "Java/global/percussion/slotcontentfinder/sys_RelationshipContentFinder",
+      "finderArguments": "",
+      "relationshipName": "ActiveAssembly",
+      "slotType": 0,
+      "systemSlot": false,
+      "version": 2,
+      "associations": [
+        {
+          "slotId": 516,
+          "templateId": 544,
+          "contentTypeId": 314
+        },
+        {
+          "slotId": 516,
+          "templateId": 526,
+          "contentTypeId": 308
+        },
+        {
+          "slotId": 516,
+          "templateId": 544,
+          "contentTypeId": 315
+        }
+      ]
+    }
+  ],
+  "resources": [],
+  "userPreferences": [],
+  "cssPreferences": []
+}
