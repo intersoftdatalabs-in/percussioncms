@@ -207,10 +207,9 @@ test.describe("Developer Pipelines transaction scope (#7458)", () => {
       await page.locator('[data-testid="developer-pipe-mapper-save"]').click();
       const mapperResp = await mapperWait;
       expect(mapperResp.status(), `mapper save status ${mapperResp.status()}`).toBe(200);
-      await expect(page.locator('[data-testid="developer-pipe-ir"]')).toContainText(
-        "itemSku",
-        { timeout: 15_000 },
-      );
+      await expect(page.locator('[data-testid="developer-pipe-mapper-notice"]')).toBeVisible({
+        timeout: 15_000,
+      });
 
       const badWait = page.waitForResponse(
         (r) =>

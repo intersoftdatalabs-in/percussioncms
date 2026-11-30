@@ -544,6 +544,16 @@ describe("pipelinesApi mapper mappings persist (#6714)", () => {
     ).toEqual([{ documentField: "itemSku", backend: "sku" }]);
   });
 
+  it("unwraps singular mapper mappings object into a one-row list", () => {
+    expect(
+      unwrapPipelineMapper({
+        PipelineMapper: {
+          mappings: { documentField: "itemSku", backend: "sku", backendKind: "COLUMN" },
+        },
+      }).mappings,
+    ).toEqual([{ documentField: "itemSku", backend: "sku", backendKind: "COLUMN" }]);
+  });
+
   it("putMapper PUTs encoded path with WRAP_ROOT body", async () => {
     const spy = vi.spyOn(client, "put").mockResolvedValue({
       mappings: [{ documentField: "itemSku", backend: "sku", backendKind: "COLUMN" }],

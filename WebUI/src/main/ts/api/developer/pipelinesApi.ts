@@ -509,10 +509,13 @@ export function unwrapPipelineMapper(payload: unknown): PipelineMapper {
   }
   const root = payload as Record<string, unknown>;
   const nested = root.PipelineMapper ?? root.pipelineMapper;
-  if (nested != null && typeof nested === "object" && !Array.isArray(nested)) {
-    return nested as PipelineMapper;
-  }
-  return root as PipelineMapper;
+  const out =
+    nested != null && typeof nested === "object" && !Array.isArray(nested)
+      ? (nested as PipelineMapper)
+      : (root as PipelineMapper);
+  // Single-row echoes arrive as a bare object (Jackson WRITE_SINGLE_ELEM
+  // unwrapping, peer #4384): normalize so row code can always `.map`.
+  return { ...out, mappings: jacksonSingularAsList(out.mappings) };
 }
 
 /**
