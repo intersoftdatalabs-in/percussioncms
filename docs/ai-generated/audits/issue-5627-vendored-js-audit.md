@@ -380,3 +380,60 @@ first-party plugin *names*, no plugin code.
 - **No code changes; no vendored copies added** (issue #7471 acceptance).
   Open tracks stay open: #5622 (TinyMCE→TipTap epic), #7472 (slice 2),
   #7473 (slice 3).
+
+## Slice 19 refresh (Nov 2026 — DTS/installer slice 2, issue #7472)
+
+Re-verified on `origin/main` (`0f54704654`): fresh inventory of the slice-2
+scope — every third-party JS/TS asset in DTS service web resources
+(`deliverytiersuite/**`: comments, feeds, forms, membership, metadata,
+polls, p13n-ds, register, secure-membership widgets) and installer payload
+scripts (`system/release/installer/**`, `modules/perc-toolkit`
+`InstallDir/**`, `modules/perc-distribution-tree/**`) that is **not**
+resolved from `package.json` at build time. Method: `find` sweeps for
+`*.js`/`*.ts`/`*.tsx`/`*.min.js` across all four trees + header reads +
+`package.json`/`package-lock.json` pin checks + CDN `<script src>` sweep +
+existing guard re-run (`no_vendored_legacy_libs_test.js` 4/4 green on tip).
+Full table was posted on #5627 (issue #7472 comment); this section is the
+merge record.
+
+### Table — DTS/installer vendored inventory (tip 0f54704654)
+
+| Path | What / version | SPDX license | How it loads | Consuming surfaces | npm availability | Apache-2.0 compat |
+|------|---------------|--------------|--------------|--------------------|------------------|-------------------|
+| `deliverytiersuite/.../p13n-ds/src-js/p13n/p13nMain.js` | First-party profile-editor boot (splitter init already removed with vendored jquery-splitter, #5668) | Apache-2.0 (first-party) | `<script>` in `solution/jsp` profile-editor pages | Legacy p13n profile editor | n/a (first-party) | n/a |
+| `deliverytiersuite/.../p13n-ds/src-js/p13n/perc_p13n_delivery.js` | First-party delivery rule-item rendering | Apache-2.0 (first-party) | `<script>` in delivery/test pages (jQuery global supplied by host page) | Site-visitor delivery surfaces, `pages/testDelivery.jsp` | n/a (first-party) | n/a |
+| `deliverytiersuite/.../p13n-ds/src-js/p13n/perc_p13n_profile.js` | First-party profile-editor model (retains a dead log4javascript call from before the #5668 removal — not a vendored asset) | Apache-2.0 (first-party) | `<script>` in `solution/jsp/scripts.jsp` | Legacy p13n profile editor | n/a (first-party) | n/a |
+| `deliverytiersuite/.../p13n-ds/src-js/p13n/perc_p13n_track.js` | First-party tracking-pixel client | Apache-2.0 (first-party) | `<script>` in tracking test pages | `pages/testTrack.jsp` + taglib variants | n/a (first-party) | n/a |
+| `deliverytiersuite/.../register/rootContent/resources/js/perc_constants.js` | First-party delivery-server domain/URL constants | Apache-2.0 (first-party) | `<script>` in register resources (jQuery global supplied by host page) | DTS register service | n/a (first-party) | n/a |
+| `InstallDir/rx_resources/js/jquery.Jcrop.min.js` | Jcrop **0.9.12** (2013-02-02, Tapmodo, upstream dead since 2013) — only `.min.js` allowed in scope | MIT | `FileDescriptor type="script"` in `rx_ImageCroppingControl.xsl` | Image-crop control UI | ✔ tracked (`jcrop-0.9.12@0.9.12` in `modules/perc-toolkit/package.json` + lockfile, byte-identical #6273) | ✔ |
+| `InstallDir/rx_resources/js/jquery.color.js` | jQuery Color Animations **3.0.0** (OpenJS) | MIT | `FileDescriptor type="script"` in `rx_ImageCroppingControl.xsl` | Animated crop-region shading for the Jcrop UI | ✔ tracked (`jquery-color@3.0.0`, `npm run sync` #6273) | ✔ |
+| `InstallDir/.../psoimageeditor/js/form.js` | jQuery Form Plugin **4.5.0** (Kevin Morris / M. Alsup) | LGPL-2.1+ OR MIT, MIT option taken | Loaded by the PSO image-editor host page (`ajaxSubmit` async submit path) | PSO image editor add-in | ✔ tracked (`jquery-form@4.5.0`, `npm run sync` #6274) | ✔ (MIT option) |
+| `InstallDir/rx_resources/js/cropper_custom.js` | First-party Percussion glue (Jcrop selection contract, x/y/w/h JSON postback) | Apache-2.0 (first-party) | `FileDescriptor type="script"` in `rx_ImageCroppingControl.xsl` | Image-crop control UI | n/a (first-party) | n/a |
+| `InstallDir/.../psoimageeditor/js/image_editor_general.js` | First-party PSO glue (crop-box on jQuery UI resizable + draggable since #6274) | Apache-2.0 (first-party) | Loaded by the PSO image-editor host page | PSO image editor add-in | n/a (first-party; peer dep `jquery-ui` npm-tracked per #5660) | n/a |
+| `InstallDir/.../psoimageeditor/js/psoimageeditor.js` | First-party PSO glue (dirty-flag / close-confirm helpers) | Apache-2.0 (first-party) | Loaded by the PSO image-editor host page | PSO image editor add-in | n/a (first-party) | n/a |
+
+Non-rows (checked, no action): `system/release/installer/**` holds **zero**
+`.js`/`.ts` (40 files: shell scripts, `.so`, `.bat`, config — no script
+payload); `modules/perc-distribution-tree/**` holds **zero** `.js`/`.ts`
+(Java + Python only); comments/feeds/forms/membership/metadata/polls/
+secure-membership services ship **no** JS web resources (only static
+`forms/.../WEB-INF/error.html` + `success.html` with no `<script>`);
+zero `.ts`/`.tsx` anywhere in slice scope; zero `lib-js/` trees
+suite-wide (guard 4/4); zero CDN `<script src>` loads in the payload
+(post-#7369/#7371, pinned by `InstallerPayloadCdnGuardTest`) and in DTS
+webapp JSPs; Interface Elements (`iutil.js`/`iresizable.js`, dead since
+2006, no npm artifact) stay deleted per #6274.
+
+### Disposition
+
+- **No new third-party rows** beyond the already-pinned set (3
+  npm-tracked installer rows, all Dependabot-visible via
+  `modules/perc-toolkit/package.json` + committed `package-lock.json`);
+  **no GPL-only code**; zero unknown-version/unknown-license rows.
+- **No new migration issues filed by this slice** — filing/ranking is slice 3
+  (#7473) scope, which now has both inputs (slice-1 #7471 + this slice).
+  The 3 installer third-party rows need no new migration (already
+  npm-tracked); the dead-upstream Jcrop 0.9.12 row (MIT, byte-identical to
+  its npm tarball, no live upstream) is recorded here for #7473 to rank.
+- **No code changes; no vendored copies added** (issue #7472 acceptance).
+  Open tracks stay open: #5622 (TinyMCE→TipTap epic), #7473 (slice 3).
