@@ -43,6 +43,7 @@ import {
   PercLink,
   PercMoreLink,
 } from "./tiptapPercussionNodes";
+import { PercCaretCell } from "./tiptapCaretCell";
 
 /**
  * Build the toolbar-parity extension set.
@@ -79,6 +80,9 @@ export function createTipTapEditorExtensions(): AnyExtension[] {
     TableRow,
     TableHeader,
     TableCell,
+    // Active-cell highlight (#7403): a view-only caret-cell decoration so
+    // Tab/Shift+Tab stops paint the landed cell, not just the caret.
+    PercCaretCell,
     TextAlign.configure({ types: ["heading", "paragraph"] }),
     // Percussion plugin ports (#5652): marker nodes with no parity-slice
     // equivalent. They serialize to the same stored markup the TinyMCE
