@@ -26128,6 +26128,13 @@ Osparade ändringar av '{1}' kan gå förlorade.</seg></tuv></tu>
     <tu tuid="perc.ui.explorer@Take down">
       <tuv xml:lang="en-us"><seg>Take down</seg></tuv>
     </tu>
+    <!-- #7434: Explorer single-item Take Down names the row + stay-published note (parent #4530). en-us only. -->
+    <tu tuid="perc.ui.explorer@Take down (unpublish) {name} from its site?">
+      <tuv xml:lang="en-us"><seg>Take down (unpublish) {name} from its site?</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.explorer@Linked pages stay published.">
+      <tuv xml:lang="en-us"><seg>Linked pages stay published.</seg></tuv>
+    </tu>
     <!-- #6998: Explorer Schedule / Clear-scheduled-dates dialog chrome (parent #4530). en-us only. -->
     <tu tuid="perc.ui.explorer@Schedule">
       <tuv xml:lang="en-us"><seg>Schedule</seg></tuv>
