@@ -27,6 +27,8 @@ import java.io.Writer;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.Objects;
 
 /**
@@ -150,58 +152,81 @@ public final class PSComponentPackageManifestIo {
   }
 
   private static void normalizeCollections(PSComponentPackageManifest manifest) {
+    ensureTopLevelCollections(manifest);
+    normalizeTemplateBindings(manifest);
+    normalizeSlotCollections(manifest);
+    normalizeUserPreferenceEnums(manifest);
+  }
+
+  private static void ensureTopLevelCollections(PSComponentPackageManifest manifest) {
     if (manifest.getDependencies() == null) {
-      manifest.setDependencies(new java.util.ArrayList<>());
+      manifest.setDependencies(new ArrayList<>());
     }
     if (manifest.getContentTypes() == null) {
-      manifest.setContentTypes(new java.util.ArrayList<>());
+      manifest.setContentTypes(new ArrayList<>());
     }
     if (manifest.getTemplates() == null) {
-      manifest.setTemplates(new java.util.ArrayList<>());
+      manifest.setTemplates(new ArrayList<>());
     }
     if (manifest.getSlots() == null) {
-      manifest.setSlots(new java.util.ArrayList<>());
+      manifest.setSlots(new ArrayList<>());
     }
     if (manifest.getResources() == null) {
-      manifest.setResources(new java.util.ArrayList<>());
+      manifest.setResources(new ArrayList<>());
     }
     if (manifest.getUserPreferences() == null) {
-      manifest.setUserPreferences(new java.util.ArrayList<>());
+      manifest.setUserPreferences(new ArrayList<>());
     }
     if (manifest.getCssPreferences() == null) {
-      manifest.setCssPreferences(new java.util.ArrayList<>());
+      manifest.setCssPreferences(new ArrayList<>());
     }
-    if (manifest.getTemplates() != null) {
-      for (PSComponentPackageManifest.TemplateRef t : manifest.getTemplates()) {
-        if (t != null && t.getBindings() == null) {
-          t.setBindings(new java.util.ArrayList<>());
-        }
+  }
+
+  private static void normalizeTemplateBindings(PSComponentPackageManifest manifest) {
+    if (manifest.getTemplates() == null) {
+      return;
+    }
+    for (PSComponentPackageManifest.TemplateRef t : manifest.getTemplates()) {
+      if (t != null && t.getBindings() == null) {
+        t.setBindings(new ArrayList<>());
       }
     }
-    if (manifest.getSlots() != null) {
-      for (PSComponentPackageManifest.SlotRef s : manifest.getSlots()) {
-        if (s == null) {
-          continue;
-        }
-        if (s.getAllowedContentTypes() == null) {
-          s.setAllowedContentTypes(new java.util.ArrayList<>());
-        }
-        if (s.getLayout() == null) {
-          s.setLayout(new java.util.LinkedHashMap<>());
-        }
-        if (s.getStyles() == null) {
-          s.setStyles(new java.util.LinkedHashMap<>());
-        }
-        if (s.getAssociations() == null) {
-          s.setAssociations(new java.util.ArrayList<>());
-        }
-      }
+  }
+
+  private static void normalizeSlotCollections(PSComponentPackageManifest manifest) {
+    if (manifest.getSlots() == null) {
+      return;
     }
-    if (manifest.getUserPreferences() != null) {
-      for (PSComponentPackageManifest.UserPreference p : manifest.getUserPreferences()) {
-        if (p != null && p.getEnumValues() == null) {
-          p.setEnumValues(new java.util.ArrayList<>());
-        }
+    for (PSComponentPackageManifest.SlotRef s : manifest.getSlots()) {
+      normalizeSlot(s);
+    }
+  }
+
+  private static void normalizeSlot(PSComponentPackageManifest.SlotRef s) {
+    if (s == null) {
+      return;
+    }
+    if (s.getAllowedContentTypes() == null) {
+      s.setAllowedContentTypes(new ArrayList<>());
+    }
+    if (s.getLayout() == null) {
+      s.setLayout(new LinkedHashMap<>());
+    }
+    if (s.getStyles() == null) {
+      s.setStyles(new LinkedHashMap<>());
+    }
+    if (s.getAssociations() == null) {
+      s.setAssociations(new ArrayList<>());
+    }
+  }
+
+  private static void normalizeUserPreferenceEnums(PSComponentPackageManifest manifest) {
+    if (manifest.getUserPreferences() == null) {
+      return;
+    }
+    for (PSComponentPackageManifest.UserPreference p : manifest.getUserPreferences()) {
+      if (p != null && p.getEnumValues() == null) {
+        p.setEnumValues(new ArrayList<>());
       }
     }
   }

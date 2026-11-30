@@ -1,0 +1,14 @@
+{
+  "templates": [
+    {"name": "t", "bindings": null},
+    null
+  ],
+  "slots": [
+    {"name": "s"},
+    null
+  ],
+  "userPreferences": [
+    {"name": "p"},
+    null
+  ]
+}
