@@ -30,8 +30,9 @@ import java.util.regex.Pattern;
  * presence of installable material:
  *
  * <ul>
- *   <li>Default components / pages: at least one {@code contentTypes[]} or {@code templates[]}
- *       entry
+ *   <li>Default components / pages: at least one {@code contentTypes[]}, {@code templates[]}, or
+ *       {@code slots[]} entry (slot packages such as {@code perc.nav/slots} carry installable
+ *       slots and no templates — issue #7389)
  *   <li>Gadget packages ({@code catalog.kind = "gadget"}): catalog title required; content types /
  *       templates optional (dashboard gadgets are SPA hosts, not assembly templates) — issue #2771
  * </ul>
@@ -195,6 +196,40 @@ public final class PSComponentPackageManifestValidator {
           errors.add("slots[" + sIndex + "] is null");
         } else {
           requireText(errors, "slots[" + sIndex + "].name", slot.getName());
+          if (slot.getAssociations() != null) {
+            int a = 0;
+            for (PSComponentPackageManifest.SlotAssociation assoc : slot.getAssociations()) {
+              if (assoc == null) {
+                errors.add("slots[" + sIndex + "].associations[" + a + "] is null");
+              } else {
+                if (assoc.getSlotId() <= 0) {
+                  errors.add(
+                      "slots["
+                          + sIndex
+                          + "].associations["
+                          + a
+                          + "].slotId must be positive (deployer wire ID)");
+                }
+                if (assoc.getTemplateId() <= 0) {
+                  errors.add(
+                      "slots["
+                          + sIndex
+                          + "].associations["
+                          + a
+                          + "].templateId must be positive (deployer wire ID)");
+                }
+                if (assoc.getContentTypeId() <= 0) {
+                  errors.add(
+                      "slots["
+                          + sIndex
+                          + "].associations["
+                          + a
+                          + "].contentTypeId must be positive (deployer wire ID)");
+                }
+              }
+              a++;
+            }
+          }
         }
         sIndex++;
       }
@@ -248,10 +283,13 @@ public final class PSComponentPackageManifestValidator {
     boolean hasTpl =
         manifest.getTemplates() != null
             && manifest.getTemplates().stream().anyMatch(Objects::nonNull);
+    boolean hasSlots =
+        manifest.getSlots() != null && manifest.getSlots().stream().anyMatch(Objects::nonNull);
     // Gadget packages are SPA/dashboard hosts — catalog.kind=gadget + title is sufficient.
-    // Components and pages still require content types or templates.
-    if (!isGadgetKind && !hasCt && !hasTpl) {
-      errors.add("manifest must declare at least one contentTypes[] or templates[] entry");
+    // Components and pages still require content types or templates. Slot packages (issue #7389)
+    // carry installable slots[] with no templates.
+    if (!isGadgetKind && !hasCt && !hasTpl && !hasSlots) {
+      errors.add("manifest must declare at least one contentTypes[], templates[], or slots[] entry");
     }
 
     return errors;

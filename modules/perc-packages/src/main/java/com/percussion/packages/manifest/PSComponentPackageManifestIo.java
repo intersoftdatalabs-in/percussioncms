@@ -192,6 +192,9 @@ public final class PSComponentPackageManifestIo {
         if (s.getStyles() == null) {
           s.setStyles(new java.util.LinkedHashMap<>());
         }
+        if (s.getAssociations() == null) {
+          s.setAssociations(new java.util.ArrayList<>());
+        }
       }
     }
     if (manifest.getUserPreferences() != null) {

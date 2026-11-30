@@ -23,6 +23,8 @@ import com.percussion.packages.pagexml.PSPageXmlException;
 import com.percussion.packages.pagexml.PSPageXmlInstallMode;
 import com.percussion.packages.pagexml.PSPageXmlInstallPolicy;
 import com.percussion.packages.pagexml.PSPageXmlNativeInstall;
+import com.percussion.packages.slotxml.PSSlotDefException;
+import com.percussion.packages.slotxml.PSSlotDefInstallEmitter;
 import com.percussion.packages.widgetxml.PSWidgetXmlDualShip;
 import com.percussion.packages.widgetxml.PSWidgetXmlException;
 import java.io.File;
@@ -62,6 +64,12 @@ import java.util.zip.ZipOutputStream;
  * PSWidgetDao} still receive the legacy install wire format. Source archive descriptors no longer
  * author those Widget XML paths (#3582); install emit re-injects them on the staging copy.
  * Dual-ship packages that still commit Widget XML are left unchanged.
+ *
+ * <p>Slot packages that author modern {@code slots/component-package.json} without committed {@code
+ * *.slotDef} install XML (issue #7389; {@code perc.nav} carries the last four) materialize {@code
+ * <name>.slotDef} onto the staging copy before reorganize, so the untouched {@code
+ * *.mapping.properties} ({@code <name>.slotDef=SlotDef-N}) and the deployer slot install path keep
+ * working byte-identically.
  *
  * <p>Usage: {@code PSPackageBuilder <packagesDir> <outputDir> <tempDir>}
  */
@@ -165,6 +173,9 @@ public final class PSPackageBuilder {
       // Step 1a: Modern-only widget packages → install Widget XML (#2883/#2884/#2885 batch A+B+C)
       stageModernWidgetInstallArtifacts(temp1, dirName);
 
+      // Step 1b: Modern-only slot packages → install *.slotDef XML (issue #7389, e.g. perc.nav)
+      stageModernSlotInstallArtifacts(temp1, dirName);
+
       // Step 2: Read mapping properties
       var propsFile = packageDir.resolve(dirName + MAPPING_EXT);
       var props = new Properties();
@@ -208,6 +219,27 @@ public final class PSPackageBuilder {
     } catch (PSWidgetXmlException e) {
       throw new IOException(
           "Widget install staging failed for package " + packageName + ": " + e.getMessage(), e);
+    }
+  }
+
+  /**
+   * Stage install {@code *.slotDef} XML from modern {@code slots/} when the package no longer
+   * commits legacy slot definition XML (issue #7389; {@code perc.nav} carries the last four).
+   */
+  private static void stageModernSlotInstallArtifacts(Path stagingPackageDir, String packageName)
+      throws IOException {
+    try {
+      if (!PSSlotDefInstallEmitter.hasModernSlotSources(stagingPackageDir)) {
+        return;
+      }
+      int n = PSSlotDefInstallEmitter.materializeInstallSlotDefs(stagingPackageDir);
+      if (n > 0) {
+        System.out.println(
+            "  install slotDef XML from modern for " + packageName + ": " + n + " written");
+      }
+    } catch (PSSlotDefException e) {
+      throw new IOException(
+          "Slot install staging failed for package " + packageName + ": " + e.getMessage(), e);
     }
   }
 
