@@ -92,8 +92,8 @@
         "percSimpleAutoList"
       ],
       "layout": {
-        "maxlength": "0",
-        "layout": ""
+        "maxItems": "0",
+        "orientation": ""
       },
       "styles": {
         "rootclass": ""

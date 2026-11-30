@@ -407,7 +407,14 @@ public final class PSWidgetXmlCompiler {
 
   /**
    * Map layout-ish UserPrefs ({@code layout}, {@code maxlength}) into the slot {@code layout} map
-   * (region-slot mapping guidance for list widgets).
+   * using canonical {@code slot_layout} keys ({@code orientation}, {@code maxItems}).
+   *
+   * <p>Mirrors {@code PSWidgetPrefToSlotMapper.mapLayoutKey} semantics (sitemanage): the runtime
+   * maps those pref names onto the same canonical keys, and {@link
+   * com.percussion.packages.pagexml.PSSlotLayoutStylesConformance} rejects the raw pref names as
+   * unknown layout keys. Kept local (not a sitemanage dependency) per the rest → sitemanage
+   * dependency direction — perc-packages must not depend on sitemanage. Values stay verbatim
+   * converter output; the prefs themselves remain declared in {@code userPreferences}.
    */
   static Map<String, Object> layoutFromUserPrefs(PSWidgetXmlModel model) {
     Map<String, Object> layout = new LinkedHashMap<>();
@@ -415,12 +422,29 @@ public final class PSWidgetXmlCompiler {
       if (up == null || up.getName() == null || up.getName().isBlank()) {
         continue;
       }
-      String name = up.getName().trim();
-      if ("layout".equalsIgnoreCase(name) || "maxlength".equalsIgnoreCase(name)) {
-        layout.put(name, up.getDefaultValue() != null ? up.getDefaultValue() : "");
+      String canonical = mapLayoutUserPrefKey(up.getName());
+      if (canonical == null) {
+        continue;
       }
+      layout.put(canonical, up.getDefaultValue() != null ? up.getDefaultValue() : "");
     }
     return layout;
+  }
+
+  /**
+   * Map a layout-ish widget UserPref name onto its canonical {@code slot_layout} key ({@code
+   * PSWidgetPrefToSlotMapper.mapLayoutKey} semantics for the two prefs the converter copies).
+   *
+   * @param prefName raw pref name (never blank)
+   * @return canonical layout key, or {@code null} when the pref is not layout-ish
+   */
+  static String mapLayoutUserPrefKey(String prefName) {
+    String n = prefName.trim().toLowerCase(Locale.ROOT);
+    return switch (n) {
+      case "layout" -> "orientation";
+      case "maxlength" -> "maxItems";
+      default -> null;
+    };
   }
 
   static String mapAssembler(String contentType) {
