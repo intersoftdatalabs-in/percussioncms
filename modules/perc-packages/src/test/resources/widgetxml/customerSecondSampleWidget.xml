@@ -1,0 +1,54 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<Widget>
+	<WidgetPrefs title="Second Sample Survey"
+		contenttype_name="customerSecondSampleSurveyAsset" category="content,social"
+		description="Second-sample customer widget proving the upgrade-shim runbook generalizes beyond the #6077 sample"
+		author="Customer Sample Inc"
+		thumbnail="/rx_resources/widgets/customerSecondSampleWidget/images/widgetIconSurvey.png"
+		preferred_editor_width="720" preferred_editor_height="560"
+		is_responsive="true" />
+	<UserPref name="answerType"
+		display_name="Answer type" required="true"
+		default_value="single" datatype="enum">
+		<EnumValue value="single" display_value="Single choice" />
+		<EnumValue value="multi" display_value="Multiple choice" />
+	</UserPref>
+	<UserPref name="showProgress"
+		display_name="Show progress bar" required="false"
+		default_value="true" datatype="bool" />
+	<UserPref name="introText"
+		display_name="Intro text" required="false"
+		default_value="Please answer:" datatype="string" />
+	<UserPref name="completeText" display_name="Completion text"
+		required="false" default_value="Thanks for answering!"
+		datatype="string" />
+	<CssPref name="rootclass" display_name="CSS Root Class"
+		datatype="string" />
+	<CssPref name="themeclass" display_name="CSS Theme Class"
+		datatype="string" />
+	<Code type="jexl"><![CDATA[
+			$rootclass = $perc.widget.item.cssProperties.get('rootclass');
+			$themeclass = $perc.widget.item.cssProperties.get('themeclass');
+			$props = $perc.widget.item.properties;
+			$answerType = $props.get("answerType");
+			$showProgress = $props.get("showProgress");
+			$introText = $props.get("introText");
+			$completeText = $props.get("completeText");
+			$inputType = "radio";
+			if($answerType.equals("multi"))
+				$inputType = "checkbox";
+		]]></Code>
+	<Content type="velocity"><![CDATA[
+		#if( ! $perc.widgetContents.isEmpty())
+			<div class="customer-survey $!{rootclass} $!{themeclass}">
+				<div class="customer-survey-intro">$!{introText}</div>
+				#if($showProgress)
+					<div class="customer-survey-progress"></div>
+				#end
+				<div class="customer-survey-answer"><input type="$inputType" name="customer-survey-answer"/><span class="customer-survey-complete">$completeText</span></div>
+			</div>
+		#elseif ($perc.isEditMode())
+			#createEmptyWidgetContent("second-sample-survey-content", "This second-sample survey widget is showing sample content.")
+		#end
+	]]></Content>
+</Widget>

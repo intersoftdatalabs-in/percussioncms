@@ -176,7 +176,14 @@ The convert → modern-selection round trip is pinned by automated regression co
 Page templateDef, and Gadget registry fixtures compile through the normalized path to
 `component-package.json`, the retired shim then selects `MODERN` for each converted id
 (even with the legacy XML still on disk), and an unconverted legacy-only id fails with
-the retired-legacy error naming the compiler upgrade path.
+the retired-legacy error naming the compiler upgrade path. A structurally different
+second sample proves the runbook generalizes
+(`PSCustomerLegacyXmlSecondSampleUpgradePathTest`, #7453): a multi-pref widget
+(enum + bool + string `UserPref`s, two `CssPref`s vs the first sample's zero-pref
+shape), a three-region page templateDef (vs the first sample's single region), and a
+`Deprecated`-group gadget entry (vs the first sample's Welcome entry) compile to
+`component-package.json` and resolve `MODERN` with legacy XML still on disk, while a
+never-converted second-sample id still fails with the retired-legacy error.
 
 Archive the page templateDef dry-run before you convert: `PSPageXmlMigrationDryRun`
 (simulate parse → compile → manifest readback → install-XML parity, writing nothing)
