@@ -179,6 +179,10 @@ test.describe("Explorer single-item Take Down", () => {
       await expectNoSeriousA11yViolations(page, {
         scope: '[data-testid="explorer-takedown-confirm"]',
       });
+      // Live proof capture (#7434 C5): named single-item confirm + stay-published note.
+      await page.screenshot({
+        path: "test-results/live-proof-7434-explorer-takedown.png",
+      });
       await page.locator('[data-testid="explorer-takedown-confirm-ok"]').click();
       await expect.poll(() => takenDown.length).toBe(1);
       expect(takenDown.some((url) => url.includes("/takedown/page/42"))).toBe(true);
@@ -224,6 +228,10 @@ test.describe("Explorer single-item Take Down", () => {
       ).toContainText(/Linked pages stay published/i);
       await expectNoSeriousA11yViolations(page, {
         scope: '[data-testid="explorer-takedown-confirm"]',
+      });
+      // Live proof capture (#7434 C5): linked list + stay-published note.
+      await page.screenshot({
+        path: "test-results/live-proof-7434-explorer-takedown-linked.png",
       });
       await page.locator('[data-testid="explorer-takedown-cancel"]').click();
       await expect(dialog).toBeHidden({ timeout: 10_000 });
