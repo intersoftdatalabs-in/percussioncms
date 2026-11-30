@@ -33,10 +33,12 @@
  * source marks as header rows) stay {@code th} so the header row survives,
  * and {@code colspan}/{@code rowspan} survive when they are positive
  * integers (anything else is dropped, never trusted). Section wrappers
- * ({@code thead}/{@code tbody}/{@code tfoot}), column groups, and captions
- * carry no stored attributes: sections/column groups unwrap in place while
- * caption text is hoisted to a paragraph ahead of the table so it is not
- * silently dropped by table parsing. Nested tables cannot be represented in
+ * ({@code thead}/{@code tbody}/{@code tfoot}) and column groups
+ * carry no stored attributes and unwrap in place, while top-level captions
+ * normalize to a single leading {@code <caption>} so they parse as real
+ * table captions (#7448); nested-table captions hoist to a paragraph ahead
+ * of their table so the nested flattening below cannot drop them. Nested
+ * tables cannot be represented in
  * the TipTap table schema, so each one is flattened to its cell texts
  * behind an explicit {@code [Nested table]} marker paragraph — a named
  * fallback, never silent data loss.</p>
@@ -118,6 +120,7 @@ const KEPT_TAGS = new Set([
   "li",
   "a",
   "table",
+  "caption",
   "tr",
   "td",
   "th",
@@ -402,16 +405,17 @@ export const NESTED_TABLE_FALLBACK_MARKER = "[Nested table]";
 /**
  * Prepare pasted tables before the allowlist pass so they land as real
  * TipTap tables: {@code thead} data cells promote to {@code th} (the
- * source marks that section as the header row) and captions hoist to a
- * paragraph ahead of their table (stray text inside {@code table} would
- * otherwise be dropped silently by table parsing). Nested-table flattening
- * runs after the allowlist pass (see the {@code sanitizeWordPastedHtml}
+ * source marks that section as the header row) and captions normalize to a
+ * single leading {@code <caption>} (stray text inside {@code table} would
+ * otherwise be dropped silently by table parsing, and the schema only
+ * accepts the caption as the first child). Nested-table flattening runs
+ * after the allowlist pass (see the {@code sanitizeWordPastedHtml}
  * pipeline): wrappers the sanitizer unwraps are already gone, so grouping
  * each nested cell into its own blocks cannot be merged away.
  */
 function preparePasteTables(body: HTMLElement): void {
   promoteTheadCells(body);
-  hoistTableCaptions(body);
+  keepTableCaptions(body);
 }
 
 /**
@@ -434,23 +438,104 @@ function promoteTheadCells(body: HTMLElement): void {
 }
 
 /**
- * Hoist {@code caption} text to a paragraph ahead of its table. Captions
- * carry no stored attributes, and unwrapping one in place would leave stray
- * text directly inside {@code table} — which table parsing drops silently.
+ * Normalize {@code caption} elements to a single leading caption per
+ * top-level table (#7448). The caption slot only accepts plain text as the
+ * first child of {@code table}: block wrappers inside the caption unwrap
+ * in place, whitespace-only captions drop, and extra captions merge into
+ * the first (Word emits at most one, but the merge keeps the path total).
+ * Kept in place so the table schema parses them as real captions.
+ *
+ * <p>Nested-table captions hoist to a paragraph ahead of their table
+ * instead: the nested flattening below copies only cell texts, so an
+ * in-place nested caption would be silently lost. The hoisted paragraph
+ * survives the flattening like any other cell-external text.</p>
  */
-function hoistTableCaptions(body: HTMLElement): void {
-  for (const caption of Array.from(body.querySelectorAll("table caption"))) {
-    const table = caption.closest("table");
-    const paragraph = caption.ownerDocument.createElement("p");
-    while (caption.firstChild) {
-      paragraph.appendChild(caption.firstChild);
+function keepTableCaptions(body: HTMLElement): void {
+  for (const table of Array.from(body.querySelectorAll("table"))) {
+    if (isNestedTable(table)) {
+      hoistNestedCaption(table);
+      continue;
     }
-    if (table && table.parentNode) {
-      table.parentNode.insertBefore(paragraph, table);
-    } else if (caption.parentNode) {
-      caption.parentNode.insertBefore(paragraph, caption);
+    const direct = Array.from(table.children).filter(
+      (child): child is HTMLElement =>
+        child instanceof HTMLElement &&
+        child.tagName.toLowerCase() === "caption",
+    );
+    if (direct.length === 0) {
+      continue;
     }
+    const [first, ...rest] = direct;
+    for (const extra of rest) {
+      while (extra.firstChild) {
+        first.appendChild(extra.firstChild);
+      }
+      extra.remove();
+    }
+    unwrapCaptionBlocks(first);
+    if ((first.textContent ?? "").trim().length === 0) {
+      first.remove();
+      continue;
+    }
+    if (table.firstChild !== first) {
+      table.insertBefore(first, table.firstChild);
+    }
+  }
+}
+
+/** True when the table sits inside another table's cell. */
+function isNestedTable(table: HTMLElement): boolean {
+  let ancestor = table.parentElement;
+  while (ancestor) {
+    if (ancestor.tagName.toLowerCase() === "table") {
+      return true;
+    }
+    ancestor = ancestor.parentElement;
+  }
+  return false;
+}
+
+/**
+ * Hoist a nested table's caption text to a paragraph ahead of it, so the
+ * cell-text flattening below cannot drop it silently.
+ */
+function hoistNestedCaption(table: HTMLElement): void {
+  const caption = Array.from(table.children).find(
+    (child): child is HTMLElement =>
+      child instanceof HTMLElement && child.tagName.toLowerCase() === "caption",
+  );
+  if (!caption) {
+    return;
+  }
+  unwrapCaptionBlocks(caption);
+  if ((caption.textContent ?? "").trim().length === 0) {
     caption.remove();
+    return;
+  }
+  const paragraph = caption.ownerDocument.createElement("p");
+  while (caption.firstChild) {
+    paragraph.appendChild(caption.firstChild);
+  }
+  table.parentNode?.insertBefore(paragraph, table);
+  caption.remove();
+}
+
+/**
+ * Unwrap block wrappers inside a pasted caption: the caption slot keeps
+ * inline content only, and dropping a block node would take its text with
+ * it.
+ */
+function unwrapCaptionBlocks(caption: HTMLElement): void {
+  for (const child of Array.from(caption.childNodes)) {
+    if (
+      child.nodeType === Node.ELEMENT_NODE &&
+      CELL_BLOCK_TAGS.has((child as HTMLElement).tagName.toLowerCase())
+    ) {
+      const el = child as HTMLElement;
+      while (el.firstChild) {
+        caption.insertBefore(el.firstChild, el);
+      }
+      el.remove();
+    }
   }
 }
 

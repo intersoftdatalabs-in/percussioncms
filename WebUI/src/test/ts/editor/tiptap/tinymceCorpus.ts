@@ -92,6 +92,13 @@ export const TINYMCE_CORPUS: readonly TinymceCorpusEntry[] = [
       "<tbody><tr><td>Alpha</td><td>1</td></tr><tr><td>Beta</td><td>2</td></tr></tbody></table>",
   },
   {
+    name: "table with caption",
+    tinymce:
+      "<table><caption>Quarterly results</caption>" +
+      "<thead><tr><th>Name</th><th>Value</th></tr></thead>" +
+      "<tbody><tr><td>Alpha</td><td>1</td></tr></tbody></table>",
+  },
+  {
     name: "legacy presentational table attributes",
     tinymce:
       '<table border="1" cellpadding="2" cellspacing="0"><tr><td>Cell</td></tr></table>',

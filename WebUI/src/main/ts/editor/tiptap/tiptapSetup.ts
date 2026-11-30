@@ -28,7 +28,6 @@
  */
 
 import type { AnyExtension } from "@tiptap/core";
-import { Table } from "@tiptap/extension-table";
 import { TableCell } from "@tiptap/extension-table-cell";
 import { TableHeader } from "@tiptap/extension-table-header";
 import { TableRow } from "@tiptap/extension-table-row";
@@ -44,6 +43,7 @@ import {
   PercMoreLink,
 } from "./tiptapPercussionNodes";
 import { PercCaretCell } from "./tiptapCaretCell";
+import { CaptionableTable } from "./tiptapTableCaption";
 
 /**
  * Build the toolbar-parity extension set.
@@ -76,7 +76,11 @@ export function createTipTapEditorExtensions(): AnyExtension[] {
     // Inline images match TinyMCE's stored form (images inside paragraphs);
     // block images would otherwise split paragraphs on parse.
     PercImage.configure({ inline: true }),
-    Table.configure({ resizable: false }),
+    // Captions ride as a plain-text table attribute (#7448): a caption
+    // child node would break the prosemirror-tables row model and serialize
+    // inside <tbody>, so the attribute keeps every structure command intact
+    // while parsing/serializing real <caption> markup.
+    CaptionableTable,
     TableRow,
     TableHeader,
     TableCell,

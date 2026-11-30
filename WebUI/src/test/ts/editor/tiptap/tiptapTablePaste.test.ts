@@ -124,14 +124,29 @@ describe("TipTap table paste parity (#7395 corpus)", () => {
     expect(doc).toContain("Outer");
   });
 
-  it("hoists captions ahead of their table so no text is lost", () => {
+  it("keeps a pasted caption as a real leading caption, not a paragraph", () => {
     const entry = TABLE_PASTE_CORPUS.find(
-      (e) => e.name === "word captioned table hoists the caption ahead of the table",
+      (e) => e.name === "word captioned table keeps a real leading caption",
     );
     const sanitized = sanitizeWordPastedHtml(entry.html);
-    expect(sanitized.indexOf("Quarterly")).toBeLessThan(sanitized.indexOf("<table>"));
+    // The caption stays inside the table, ahead of the rows.
+    expect(sanitized.indexOf("<caption>")).toBeLessThan(sanitized.indexOf("<tr>"));
+    expect(sanitized).toContain("<caption>Quarterly sales</caption>");
     const doc = parseAsEditorDocument(sanitized);
-    expect(doc).toContain("Quarterly");
+    expect(doc).toContain("<caption>Quarterly sales</caption>");
+    expect(tableCount(doc)).toBe(1);
+  });
+
+  it("hoists a nested-table caption ahead of the flattening so no text is lost", () => {
+    const entry = TABLE_PASTE_CORPUS.find(
+      (e) => e.name === "word nested captioned table hoists the nested caption",
+    );
+    const sanitized = sanitizeWordPastedHtml(entry.html);
+    expect(sanitized).toContain("<p>Inner caption</p>");
+    expect(sanitized).not.toContain("<caption>");
+    const doc = parseAsEditorDocument(sanitized);
+    expect(doc).toContain("Inner caption");
+    expect(doc).toContain(NESTED_TABLE_FALLBACK_MARKER);
     expect(tableCount(doc)).toBe(1);
   });
 

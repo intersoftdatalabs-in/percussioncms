@@ -109,14 +109,26 @@ export const TABLE_PASTE_CORPUS: readonly TablePasteCorpusEntry[] = [
     mustNotContain: ["mso-"],
   },
   {
-    name: "word captioned table hoists the caption ahead of the table",
+    name: "word captioned table keeps a real leading caption",
     html:
       WORD_HEAD +
-      '<table class="MsoTable"><caption>Quarterly <b>sales</b></caption>' +
+      '<table class="MsoTable"><caption>Quarterly sales</caption>' +
       "<tbody><tr><td>Q1</td></tr></tbody></table>" +
       WORD_TAIL,
-    mustContain: ["<table>", "Quarterly", "<td>Q1</td>"],
-    mustNotContain: ["<caption", "mso-"],
+    mustContain: ["<table>", "<caption>Quarterly sales</caption>", "<td>Q1</td>"],
+    mustNotContain: ["mso-", 'class="MsoTable"'],
+  },
+  {
+    name: "word nested captioned table hoists the nested caption",
+    html:
+      WORD_HEAD +
+      '<table class="MsoTable"><tbody><tr><td>Outer' +
+      "<table><caption>Inner caption</caption><tbody>" +
+      "<tr><td>Inner one</td></tr></tbody></table>" +
+      "</td></tr></tbody></table>" +
+      WORD_TAIL,
+    mustContain: ["<table>", "<p>Inner caption</p>", "[Nested table]", "Inner one", "Outer"],
+    mustNotContain: ["<caption>", "mso-"],
   },
   {
     name: "excel table with office namespaces and string cells",

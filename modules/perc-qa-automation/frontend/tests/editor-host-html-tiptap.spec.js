@@ -24,7 +24,8 @@
  * tables (plus undo/redo, inline styles, alignment) — and reduces Word
  * pastes to the {@code paste_word_valid_elements} contract. Word and
  * spreadsheet table pastes land as real tables (header rows kept, merged
- * cells kept, nested tables flattened behind a named marker — #7395). Toolbar edits
+ * cells kept, captions kept as real captions — #7448, nested tables
+ * flattened behind a named marker — #7395). Toolbar edits
  * persist through the existing
  * {@code PUT /services/itemmanagement/item/fields/{id}} path; the
  * Percussion-bar source view does too (source edit applies through the
