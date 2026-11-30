@@ -24,8 +24,8 @@
  * tables (plus undo/redo, inline styles, alignment) — and reduces Word
  * pastes to the {@code paste_word_valid_elements} contract. Word and
  * spreadsheet table pastes land as real tables (header rows kept, merged
- * cells kept, captions kept as real captions — #7448, nested tables
- * flattened behind a named marker — #7395). Toolbar edits
+ * cells kept, captions kept as real captions — #7448, nested tables kept
+ * as real nested tables — #7449). Toolbar edits
  * persist through the existing
  * {@code PUT /services/itemmanagement/item/fields/{id}} path; the
  * Percussion-bar source view does too (source edit applies through the
@@ -787,7 +787,7 @@ test.describe("React Content Editor TipTap editor", () => {
   );
 
   test(
-    "tiptap paste Word and spreadsheet tables become real tables (#7395)",
+    "tiptap paste Word and spreadsheet tables become real tables (#7395, nested kept real #7449)",
     { tag: ["@explorer-content-editor", "@editor", "@html", "@tiptap"] },
     async ({ page }) => {
       const puts = [];
@@ -805,9 +805,9 @@ test.describe("React Content Editor TipTap editor", () => {
       await expectWordPasteCapable(page);
 
       // Word table (MsoTable, header row, merged cell, nested table) plus
-      // a clean spreadsheet table in one clipboard: both must land as real
+      // a clean spreadsheet table in one clipboard: all must land as real
       // TipTap tables, headers as th, merged spans intact, the nested table
-      // flattened behind its named marker instead of dropped silently.
+      // kept as a real nested table (#7449) instead of dropped silently.
       await editable.click();
       await page.keyboard.press("ControlOrMeta+a");
       await editable.evaluate((el) => {
@@ -826,10 +826,12 @@ test.describe("React Content Editor TipTap editor", () => {
         event.clipboardData = dt;
         el.dispatchEvent(event);
       });
-      await expect(editable.locator("table")).toHaveCount(2);
+      // Outer Word table + its nested table + the spreadsheet table.
+      await expect(editable.locator("table")).toHaveCount(3);
+      await expect(editable.locator("table table").first()).toBeVisible();
       await expect(editable.locator("th").first()).toContainText("Product");
       await expect(editable.locator('td[colspan="2"]')).toContainText("Bulk");
-      await expect(editable).toContainText("[Nested table]");
+      await expect(editable).not.toContainText("[Nested table]");
       await expect(editable).toContainText("Inner");
       await expect(editable).toContainText("Paris");
       const pastedHtml = await editable.innerHTML();
@@ -848,10 +850,12 @@ test.describe("React Content Editor TipTap editor", () => {
       const text = (payload.fields || []).find((f) => f.name === "text");
       const saved = (text && text.value) || "";
       expect(saved).toContain("<table");
+      expect(saved.match(/<table[\s>]/g)?.length ?? 0).toBe(3);
       expect(saved).toContain("<th>");
       expect(saved).toContain("Product");
       expect(saved).toContain('colspan="2"');
-      expect(saved).toContain("[Nested table]");
+      expect(saved).toContain("Inner");
+      expect(saved).not.toContain("[Nested table]");
       expect(saved).toContain("Paris");
       expect(saved).not.toContain("mso-");
       expect(saved).not.toContain("o:p");

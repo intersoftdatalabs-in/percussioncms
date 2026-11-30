@@ -17,10 +17,7 @@
 
 import { describe, expect, it } from "vitest";
 import { Editor } from "@tiptap/core";
-import {
-  NESTED_TABLE_FALLBACK_MARKER,
-  sanitizeWordPastedHtml,
-} from "../../../../main/ts/editor/tiptap/tiptapWordPaste";
+import { sanitizeWordPastedHtml } from "../../../../main/ts/editor/tiptap/tiptapWordPaste";
 import { createTipTapEditorExtensions } from "../../../../main/ts/editor/tiptap/tiptapSetup";
 import {
   normalizeHtmlForRoundTrip,
@@ -110,18 +107,24 @@ describe("TipTap table paste parity (#7395 corpus)", () => {
     expect(doc).toContain("Paris");
   });
 
-  it("flattens nested tables to a single table behind the named marker", () => {
+  it("keeps pasted nested tables as real nested tables (#7449)", () => {
     const entry = TABLE_PASTE_CORPUS.find(
-      (e) => e.name === "word nested table flattens behind a named marker",
+      (e) => e.name === "word nested table stays a real nested table",
     );
     const sanitized = sanitizeWordPastedHtml(entry.html);
-    expect(tableCount(sanitized)).toBe(1);
+    expect(tableCount(sanitized)).toBe(2);
+    expect(sanitized).not.toContain("[Nested table]");
     const doc = parseAsEditorDocument(sanitized);
-    expect(tableCount(doc)).toBe(1);
-    expect(doc).toContain(NESTED_TABLE_FALLBACK_MARKER);
+    expect(tableCount(doc)).toBe(2);
     expect(doc).toContain("Inner one");
     expect(doc).toContain("Inner two");
     expect(doc).toContain("Outer");
+    // The nested table sits inside the outer cell — still a table, not
+    // flattened text.
+    const parsed = new DOMParser().parseFromString(doc, "text/html");
+    const tables = parsed.querySelectorAll("table");
+    expect(tables.length).toBe(2);
+    expect(tables[0].querySelector("td table")).not.toBeNull();
   });
 
   it("keeps a pasted caption as a real leading caption, not a paragraph", () => {
@@ -137,17 +140,28 @@ describe("TipTap table paste parity (#7395 corpus)", () => {
     expect(tableCount(doc)).toBe(1);
   });
 
-  it("hoists a nested-table caption ahead of the flattening so no text is lost", () => {
+  it("keeps a nested-table caption as the nested table's own caption (#7449)", () => {
     const entry = TABLE_PASTE_CORPUS.find(
-      (e) => e.name === "word nested captioned table hoists the nested caption",
+      (e) => e.name === "word nested captioned table keeps a real nested caption",
     );
     const sanitized = sanitizeWordPastedHtml(entry.html);
-    expect(sanitized).toContain("<p>Inner caption</p>");
-    expect(sanitized).not.toContain("<caption>");
+    expect(sanitized).toContain("<caption>Inner caption</caption>");
+    expect(sanitized).not.toContain("<p>Inner caption</p>");
     const doc = parseAsEditorDocument(sanitized);
+    expect(tableCount(doc)).toBe(2);
     expect(doc).toContain("Inner caption");
-    expect(doc).toContain(NESTED_TABLE_FALLBACK_MARKER);
-    expect(tableCount(doc)).toBe(1);
+    expect(doc).toContain("Inner one");
+    // The caption belongs to the nested table — the outer table stays
+    // caption-free, so each table keeps its own caption attribute.
+    const parsed = new DOMParser().parseFromString(doc, "text/html");
+    const tables = parsed.querySelectorAll("table");
+    expect(tables.length).toBe(2);
+    const directCaption = (table: Element): Element | null =>
+      Array.from(table.children).find(
+        (child) => child.tagName.toLowerCase() === "caption",
+      ) ?? null;
+    expect(directCaption(tables[0])).toBeNull();
+    expect(directCaption(tables[1])?.textContent).toBe("Inner caption");
   });
 
   it("keeps a formatted cell sentence in one paragraph (Codex P2)", () => {
@@ -162,7 +176,7 @@ describe("TipTap table paste parity (#7395 corpus)", () => {
     expect(doc).toContain("world");
   });
 
-  it("keeps flattened nested-cell boundaries apart (Codex P2)", () => {
+  it("keeps nested-cell boundaries apart as real nested cells (Codex P2)", () => {
     const word =
       '<html xmlns:o="urn:schemas-microsoft-com:office:office"><body>' +
       "<table><tbody><tr><td>Outer<table><tbody>" +
@@ -170,10 +184,12 @@ describe("TipTap table paste parity (#7395 corpus)", () => {
       "</tbody></table></td></tr></tbody></table>" +
       "</body></html>";
     const sanitized = sanitizeWordPastedHtml(word);
-    expect(tableCount(sanitized)).toBe(1);
+    // Both tables survive: the boundary is structure, not grouping.
+    expect(tableCount(sanitized)).toBe(2);
     expect(sanitized).toContain("<p><b>First</b></p>");
     expect(sanitized).toContain("<p><b>Second</b></p>");
     const doc = parseAsEditorDocument(sanitized);
+    expect(tableCount(doc)).toBe(2);
     expect(doc).not.toMatch(/First\s*Second/);
     expect(doc).toContain("First");
     expect(doc).toContain("Second");
@@ -192,7 +208,7 @@ describe("TipTap table paste parity (#7395 corpus)", () => {
     expect(doc).not.toContain("Helloworld");
   });
 
-  it("keeps div-wrapped nested-cell boundaries apart (Codex P2)", () => {
+  it("keeps div-wrapped nested-cell boundaries apart as real cells (Codex P2)", () => {
     const word =
       '<html xmlns:o="urn:schemas-microsoft-com:office:office"><body>' +
       "<table><tbody><tr><td>Outer<table><tbody>" +
@@ -200,12 +216,72 @@ describe("TipTap table paste parity (#7395 corpus)", () => {
       "</tbody></table></td></tr></tbody></table>" +
       "</body></html>";
     const sanitized = sanitizeWordPastedHtml(word);
-    expect(tableCount(sanitized)).toBe(1);
+    expect(tableCount(sanitized)).toBe(2);
     expect(sanitized).not.toContain("FirstSecond");
     const doc = parseAsEditorDocument(sanitized);
-    expect(doc).toContain(NESTED_TABLE_FALLBACK_MARKER);
+    expect(tableCount(doc)).toBe(2);
     expect(doc).toContain("First");
     expect(doc).toContain("Second");
     expect(doc).not.toContain("FirstSecond");
+  });
+
+  it("inserts a nested table when insertTable runs inside a cell (#7449)", () => {
+    const editor = new Editor({
+      extensions: createTipTapEditorExtensions(),
+      content: "<table><tbody><tr><td><p>Cell</p></td></tr></tbody></table>",
+    });
+    try {
+      // The toolbar Insert-table button probes exactly this: enabled inside
+      // a cell, and the command nests the new table in that cell.
+      editor.commands.focus("end");
+      expect(editor.can().insertTable({ rows: 2, cols: 2, withHeaderRow: false })).toBe(
+        true,
+      );
+      editor.chain().insertTable({ rows: 2, cols: 2, withHeaderRow: false }).run();
+      const doc = editor.getHTML();
+      expect(tableCount(doc)).toBe(2);
+      const parsed = new DOMParser().parseFromString(doc, "text/html");
+      const tables = parsed.querySelectorAll("table");
+      expect(tables.length).toBe(2);
+      expect(tables[0].querySelector("td table")).not.toBeNull();
+      // The nested table is editable content: its cells hold paragraphs.
+      expect(tables[1].querySelectorAll("td").length).toBe(4);
+    } finally {
+      editor.destroy();
+    }
+  });
+
+  it("structure commands and captions apply to the innermost table (#7449)", () => {
+    const editor = new Editor({
+      extensions: createTipTapEditorExtensions(),
+      content:
+        "<table><tbody><tr><td><p>Outer</p>" +
+        "<table><tbody><tr><td><p>Inner</p></td></tr></tbody></table>" +
+        "</td></tr></tbody></table>",
+    });
+    try {
+      editor.commands.focus("end");
+      expect(editor.can().addRowAfter()).toBe(true);
+      editor.chain().addRowAfter().run();
+      editor.chain().setTableCaption("Inner caption").run();
+      const doc = editor.getHTML();
+      expect(tableCount(doc)).toBe(2);
+      expect(doc).toContain("<caption>Inner caption</caption>");
+      const parsed = new DOMParser().parseFromString(doc, "text/html");
+      const tables = parsed.querySelectorAll("table");
+      expect(tables.length).toBe(2);
+      const directCaption = (table: Element): Element | null =>
+        Array.from(table.children).find(
+          (child) => child.tagName.toLowerCase() === "caption",
+        ) ?? null;
+      // The row landed in the nested table; the outer table still has one
+      // row and no caption.
+      expect(tables[1].querySelectorAll("tr").length).toBe(2);
+      expect(tables[0].querySelectorAll(":scope > tbody > tr").length).toBe(1);
+      expect(directCaption(tables[0])).toBeNull();
+      expect(directCaption(tables[1])?.textContent).toBe("Inner caption");
+    } finally {
+      editor.destroy();
+    }
   });
 });

@@ -34,14 +34,15 @@
  * and {@code colspan}/{@code rowspan} survive when they are positive
  * integers (anything else is dropped, never trusted). Section wrappers
  * ({@code thead}/{@code tbody}/{@code tfoot}) and column groups
- * carry no stored attributes and unwrap in place, while top-level captions
- * normalize to a single leading {@code <caption>} so they parse as real
- * table captions (#7448); nested-table captions hoist to a paragraph ahead
- * of their table so the nested flattening below cannot drop them. Nested
- * tables cannot be represented in
- * the TipTap table schema, so each one is flattened to its cell texts
- * behind an explicit {@code [Nested table]} marker paragraph — a named
- * fallback, never silent data loss.</p>
+ * carry no stored attributes and unwrap in place, while captions
+ * normalize to a single leading {@code <caption>} per table so they parse
+ * as real table captions (#7448) — nested tables included. Nested tables
+ * stay real nested tables (#7449): the editor schema takes {@code table}
+ * as a block inside table cells, so a table inside a cell parses,
+ * serializes, and round-trips as itself. Structure commands apply to the
+ * innermost table holding the caret, and each table keeps its own caption
+ * attribute — pasting or inserting a table inside a cell is genuine
+ * nested-table editing, never silent data loss.</p>
  *
  * <p>The sanitizer only rewrites HTML that smells like a Word/Office paste
  * (Office namespace, {@code mso-} markers, or {@code Mso*} classes).
@@ -68,8 +69,8 @@ export const TIPTAP_WORD_PASTE_WINDOW_KEY = "__PERC_TIPTAP_WORD_PASTE__";
  * ({@code MsoListParagraph} / {@code mso-list}) are rebuilt into real
  * {@code <ul>}/{@code <ol>} items by {@link sanitizeWordPastedHtml}, and
  * {@code tables} is true when pasted Word/spreadsheet tables land as real
- * TipTap tables (header rows kept, merged cells kept, nested tables
- * flattened behind a named marker) by the same entry point.
+ * TipTap tables (header rows kept, merged cells kept, nested tables kept
+ * as real nested tables) by the same entry point.
  */
 export interface TipTapWordPasteCapability {
   lists: boolean;
@@ -190,10 +191,9 @@ export function sanitizeWordPastedHtml(html: string): string {
   rebuildWordLists(body);
   preparePasteTables(body);
   sanitizeNode(body);
-  // Flatten after the allowlist pass: wrappers the sanitizer unwraps
-  // (div, span, sections) are already gone, so per-cell paragraph grouping
-  // below cannot be merged away by a later unwrap.
-  flattenNestedTables(body);
+  // Wrappers the sanitizer unwraps (div, span, sections) are already gone,
+  // so per-cell paragraph grouping below cannot be merged away by a later
+  // unwrap.
   wrapMixedCellText(body);
   return body.innerHTML;
 }
@@ -399,19 +399,15 @@ function buildWordListLevel(
   return { fragment, next: i };
 }
 
-/** Named fallback marker for nested tables the TipTap schema cannot represent. */
-export const NESTED_TABLE_FALLBACK_MARKER = "[Nested table]";
-
 /**
  * Prepare pasted tables before the allowlist pass so they land as real
  * TipTap tables: {@code thead} data cells promote to {@code th} (the
- * source marks that section as the header row) and captions normalize to a
- * single leading {@code <caption>} (stray text inside {@code table} would
- * otherwise be dropped silently by table parsing, and the schema only
- * accepts the caption as the first child). Nested-table flattening runs
- * after the allowlist pass (see the {@code sanitizeWordPastedHtml}
- * pipeline): wrappers the sanitizer unwraps are already gone, so grouping
- * each nested cell into its own blocks cannot be merged away.
+ * source marks that section as the header row) and every table's captions
+ * normalize to a single leading {@code <caption>} — nested tables included,
+ * so each nested table parses with its own real caption (#7449). The
+ * editor schema keeps a table inside a cell as a real nested table, and
+ * the table-caption extension reads the first direct {@code <caption>}
+ * child of each table into that table's own caption attribute.
  */
 function preparePasteTables(body: HTMLElement): void {
   promoteTheadCells(body);
@@ -439,23 +435,16 @@ function promoteTheadCells(body: HTMLElement): void {
 
 /**
  * Normalize {@code caption} elements to a single leading caption per
- * top-level table (#7448). The caption slot only accepts plain text as the
- * first child of {@code table}: block wrappers inside the caption unwrap
- * in place, whitespace-only captions drop, and extra captions merge into
- * the first (Word emits at most one, but the merge keeps the path total).
- * Kept in place so the table schema parses them as real captions.
- *
- * <p>Nested-table captions hoist to a paragraph ahead of their table
- * instead: the nested flattening below copies only cell texts, so an
- * in-place nested caption would be silently lost. The hoisted paragraph
- * survives the flattening like any other cell-external text.</p>
+ * table (#7448, extended to nested tables by #7449). The caption slot only
+ * accepts plain text as the first child of {@code table}: block wrappers
+ * inside the caption unwrap in place, whitespace-only captions drop, and
+ * extra captions merge into the first (Word emits at most one, but the
+ * merge keeps the path total). Kept in place so the table schema parses
+ * them as real captions — each nested table keeps its own caption, which
+ * the caption extension reads into that table's own caption attribute.
  */
 function keepTableCaptions(body: HTMLElement): void {
   for (const table of Array.from(body.querySelectorAll("table"))) {
-    if (isNestedTable(table)) {
-      hoistNestedCaption(table);
-      continue;
-    }
     const direct = Array.from(table.children).filter(
       (child): child is HTMLElement =>
         child instanceof HTMLElement &&
@@ -482,43 +471,6 @@ function keepTableCaptions(body: HTMLElement): void {
   }
 }
 
-/** True when the table sits inside another table's cell. */
-function isNestedTable(table: HTMLElement): boolean {
-  let ancestor = table.parentElement;
-  while (ancestor) {
-    if (ancestor.tagName.toLowerCase() === "table") {
-      return true;
-    }
-    ancestor = ancestor.parentElement;
-  }
-  return false;
-}
-
-/**
- * Hoist a nested table's caption text to a paragraph ahead of it, so the
- * cell-text flattening below cannot drop it silently.
- */
-function hoistNestedCaption(table: HTMLElement): void {
-  const caption = Array.from(table.children).find(
-    (child): child is HTMLElement =>
-      child instanceof HTMLElement && child.tagName.toLowerCase() === "caption",
-  );
-  if (!caption) {
-    return;
-  }
-  unwrapCaptionBlocks(caption);
-  if ((caption.textContent ?? "").trim().length === 0) {
-    caption.remove();
-    return;
-  }
-  const paragraph = caption.ownerDocument.createElement("p");
-  while (caption.firstChild) {
-    paragraph.appendChild(caption.firstChild);
-  }
-  table.parentNode?.insertBefore(paragraph, table);
-  caption.remove();
-}
-
 /**
  * Unwrap block wrappers inside a pasted caption: the caption slot keeps
  * inline content only, and dropping a block node would take its text with
@@ -537,53 +489,6 @@ function unwrapCaptionBlocks(caption: HTMLElement): void {
       el.remove();
     }
   }
-}
-
-/**
- * Flatten every table nested inside another table to its cell texts behind
- * an explicit marker paragraph. Innermost tables flatten first so
- * multiply-nested markup terminates with no table left inside a cell.
- * Each nested cell is grouped into its own blocks before moving, so
- * flattened cells keep their boundaries in the host cell.
- */
-function flattenNestedTables(body: HTMLElement): void {
-  let nested = findNestedTable(body);
-  while (nested !== null) {
-    flattenNestedTable(nested);
-    nested = findNestedTable(body);
-  }
-}
-
-function findNestedTable(body: HTMLElement): HTMLElement | null {
-  for (const table of Array.from(body.querySelectorAll("table"))) {
-    if (
-      table.parentElement?.closest("table") !== null &&
-      table.querySelector("table") === null
-    ) {
-      return table as HTMLElement;
-    }
-  }
-  return null;
-}
-
-function flattenNestedTable(table: HTMLElement): void {
-  const doc = table.ownerDocument;
-  const fragment = doc.createDocumentFragment();
-  const marker = doc.createElement("p");
-  marker.textContent = NESTED_TABLE_FALLBACK_MARKER;
-  fragment.append(marker);
-  for (const cell of Array.from(table.querySelectorAll<HTMLElement>("th, td"))) {
-    if (cell.closest("table") !== table) {
-      continue;
-    }
-    // Group each cell's content into blocks up front so flattened cells
-    // keep their boundaries (one cell never merges into its neighbor).
-    paragraphizeInlineRuns(doc, cell);
-    for (const child of Array.from(cell.childNodes)) {
-      fragment.append(child);
-    }
-  }
-  table.replaceWith(fragment);
 }
 
 /** Block-level tags split inline runs when grouping cell text into paragraphs. */
@@ -689,11 +594,10 @@ function isInlineRunNode(node: ChildNode): boolean {
  * Wrap bare text in cells that also hold element children. Runs after the
  * allowlist pass so Word metadata (already dropped) cannot force spurious
  * wrapping. The editor serializes every cell text run inside a paragraph,
- * so a mixed cell (flattened nested-table text beside its marker
- * paragraph, for example) is wrapped up front and the sanitized output
- * matches the stored form. Single-text cells stay bare: the round-trip
- * normalizer already treats {@code <td>text</td>} and
- * {@code <td><p>text</p></td>} as identical.
+ * so a mixed cell (bare text beside an element child, such as a nested
+ * table) is wrapped up front and the sanitized output matches the stored
+ * form. Single-text cells stay bare: the round-trip normalizer already
+ * treats {@code <td>text</td>} and {@code <td><p>text</p></td>} as identical.
  */
 function wrapMixedCellText(body: HTMLElement): void {
   const doc = body.ownerDocument;
