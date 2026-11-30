@@ -15,6 +15,7 @@ import { PipelineDetailPanel } from "../../../main/ts/developer/PipelineDetailPa
 import {
   clientMapperRowError,
   emptyMapperRow,
+  resolveUpdaterKeyColumns,
   savedMapperRows,
 } from "../../../main/ts/developer/PipelineDetailPanel";
 
@@ -1169,7 +1170,7 @@ describe("PipelineDetailPanel", () => {
       expect(screen.getByTestId("developer-pipe-updater")).toBeTruthy();
     });
     fireEvent.change(screen.getByTestId("developer-pipe-updater-key-columns"), {
-      target: { value: "TYPE,  NAME ," },
+      target: { value: "TYPE,  NAME" },
     });
     fireEvent.click(screen.getByTestId("developer-pipe-updater-allow-update"));
     fireEvent.click(screen.getByTestId("developer-pipe-updater-save"));
@@ -1243,6 +1244,89 @@ describe("PipelineDetailPanel", () => {
       expect(screen.getByTestId("developer-pipe-updater-error").textContent).toContain(
         "nope_col",
       );
+    });
+  });
+
+  it("resolveUpdaterKeyColumns clears on empty input, rejects blank entries", () => {
+    expect(resolveUpdaterKeyColumns("")).toEqual({ ok: true, keyColumns: [] });
+    expect(resolveUpdaterKeyColumns("   ")).toEqual({ ok: true, keyColumns: [] });
+    expect(resolveUpdaterKeyColumns("TYPE,  NAME ")).toEqual({
+      ok: true,
+      keyColumns: ["TYPE", "NAME"],
+    });
+    expect(resolveUpdaterKeyColumns("sku,,name")).toEqual({
+      ok: false,
+      error: DEV_MSG.PIPE_UPDATER_KEY_COLUMNS_BLANK,
+    });
+    expect(resolveUpdaterKeyColumns(",")).toEqual({
+      ok: false,
+      error: DEV_MSG.PIPE_UPDATER_KEY_COLUMNS_BLANK,
+    });
+    expect(resolveUpdaterKeyColumns("sku, ")).toEqual({
+      ok: false,
+      error: DEV_MSG.PIPE_UPDATER_KEY_COLUMNS_BLANK,
+    });
+  });
+
+  it("Admin blank key entry blocks the updater PUT with a named error (#7481)", async () => {
+    getApplicationDetail.mockResolvedValue(sampleDetail);
+    renderDetail(true);
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-pipe-updater")).toBeTruthy();
+    });
+    fireEvent.change(screen.getByTestId("developer-pipe-updater-key-columns"), {
+      target: { value: "sku,,name" },
+    });
+    fireEvent.click(screen.getByTestId("developer-pipe-updater-save"));
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-pipe-updater-error").textContent).toBe(
+        DEV_MSG.PIPE_UPDATER_KEY_COLUMNS_BLANK,
+      );
+    });
+    expect(putUpdater).not.toHaveBeenCalled();
+  });
+
+  it("Admin lone-comma key entry blocks the updater PUT (#7481)", async () => {
+    getApplicationDetail.mockResolvedValue(sampleDetail);
+    renderDetail(true);
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-pipe-updater")).toBeTruthy();
+    });
+    fireEvent.change(screen.getByTestId("developer-pipe-updater-key-columns"), {
+      target: { value: "," },
+    });
+    fireEvent.click(screen.getByTestId("developer-pipe-updater-save"));
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-pipe-updater-error").textContent).toBe(
+        DEV_MSG.PIPE_UPDATER_KEY_COLUMNS_BLANK,
+      );
+    });
+    expect(putUpdater).not.toHaveBeenCalled();
+  });
+
+  it("Admin whitespace-only key field still clears persisted keys (#7481)", async () => {
+    getApplicationDetail.mockResolvedValue(sampleDetail);
+    putUpdater.mockResolvedValue({
+      allowInsert: false,
+      allowUpdate: true,
+      allowDelete: false,
+      keyColumns: [],
+    });
+    renderDetail(true);
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-pipe-updater")).toBeTruthy();
+    });
+    fireEvent.change(screen.getByTestId("developer-pipe-updater-key-columns"), {
+      target: { value: "   " },
+    });
+    fireEvent.click(screen.getByTestId("developer-pipe-updater-save"));
+    await waitFor(() => {
+      expect(putUpdater).toHaveBeenCalledWith("sys_cmpDocuments", "contenteditor", {
+        allowInsert: false,
+        allowUpdate: false,
+        allowDelete: false,
+        keyColumns: [],
+      });
     });
   });
 

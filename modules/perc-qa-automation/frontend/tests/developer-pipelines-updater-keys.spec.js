@@ -253,6 +253,34 @@ test.describe("Developer Pipelines updater key columns (#7457)", () => {
         /nope_col/,
       );
 
+      // Blank entries never reach the server (#7481): the editor rejects
+      // `sku,,name` client-side with a named error and fires no updater PUT.
+      await page.locator('[data-testid="developer-pipe-updater-key-columns"]').fill(
+        "sku,,name",
+      );
+      let blankPutFired = false;
+      const blankPutListener = (req) => {
+        if (
+          /\/services\/pipelines\/[^/?#]+\/resources\/[^/?#]+\/updater(?:\?|$)/i.test(
+            req.url(),
+          ) &&
+          req.method() === "PUT"
+        ) {
+          blankPutFired = true;
+        }
+      };
+      page.on("request", blankPutListener);
+      await page.locator('[data-testid="developer-pipe-updater-save"]').click();
+      await expect(page.locator('[data-testid="developer-pipe-updater-error"]')).toBeVisible({
+        timeout: 15_000,
+      });
+      await expect(page.locator('[data-testid="developer-pipe-updater-error"]')).toContainText(
+        /blank/i,
+      );
+      await page.waitForTimeout(2_000);
+      page.off("request", blankPutListener);
+      expect(blankPutFired, "blank key entry must not fire an updater PUT").toBe(false);
+
       await page.screenshot({ path: "test-results/live-proof-7457-updater-keys.png" });
 
       assertConsoleClean(pageErrors, consoleErrors);

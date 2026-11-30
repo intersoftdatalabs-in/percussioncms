@@ -340,6 +340,30 @@ export function clientMapperRowError(rows: PipelineMapperEntry[]): string | null
 }
 
 /**
+ * Client-side key-column shaping for `onSaveUpdater` (issue #7481): an
+ * entirely empty field is an explicit clear (empty list, always allowed),
+ * but a blank entry inside nonempty comma-separated input is rejected here
+ * so the client surfaces the same UPD-03 400 the server already returns
+ * instead of silently stripping the blank token before the PUT.
+ */
+export type UpdaterKeyColumnsInputs =
+  | { ok: true; keyColumns: string[] }
+  | { ok: false; error: string };
+
+export function resolveUpdaterKeyColumns(raw: string): UpdaterKeyColumnsInputs {
+  if (!raw.trim()) {
+    return { ok: true, keyColumns: [] };
+  }
+  const parts = raw.split(",");
+  for (const part of parts) {
+    if (!part.trim()) {
+      return { ok: false, error: DEV_MSG.PIPE_UPDATER_KEY_COLUMNS_BLANK };
+    }
+  }
+  return { ok: true, keyColumns: parts.map((part) => part.trim()) };
+}
+
+/**
  * Normalize a saved mapper echo into editor rows (single empty row when the
  * stage has no mappings so the form never renders row-less after a clear).
  */
@@ -1546,15 +1570,18 @@ export function PipelineDetailPanel({
       setUpdaterNotice(null);
       return;
     }
+    const parsedKeys = resolveUpdaterKeyColumns(updaterKeyColumns);
+    if (!parsedKeys.ok) {
+      setUpdaterError(parsedKeys.error);
+      setUpdaterNotice(null);
+      return;
+    }
     updaterInflight.current = true;
     setUpdaterBusy(true);
     setUpdaterError(null);
     setUpdaterNotice(null);
     try {
-      const keyColumns = updaterKeyColumns
-        .split(",")
-        .map((entry) => entry.trim())
-        .filter((entry) => entry.length > 0);
+      const keyColumns = parsedKeys.keyColumns;
       const saved: PipelineUpdater = await putUpdater(idOrName, resource, {
         allowInsert: updaterInsert,
         allowUpdate: updaterUpdate,
