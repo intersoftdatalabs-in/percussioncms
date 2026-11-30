@@ -98,6 +98,31 @@ CMS-only cell.
    later, append one entry to `BUILT_IN_TYPES` in
    `tests/helpers/content-create-matrix.js` (two cases, no other edits).
 
+   Live-detail leg (no stubs — binds the pins to the server): the stubbed
+   matrix above fills stubbed fields, so a server-side field rename would
+   stay green. `tests/content-create-live-matrix.spec.js` (#7419) closes that
+   gap: for every pinned type it reads the REAL
+   `GET /Rhythmyx/services/contenttypes/{name}` detail on the CMS-only cell
+   and asserts the pinned round-trip/negative fields are present, use the
+   `sys_EditBox` control the matrix fills, and are marked required — one
+   `liveDetail` results row per type in
+   `test-results/content-create-live-matrix.json`:
+
+   ```bash
+   TEST_CMS_URL=<from-qa-up-banner> \
+     ADMIN_USERNAME=Admin ADMIN_PASSWORD=<from-qa-up-banner> \
+     TEST_DB_TYPE=h2 TEST_PRODUCT=cms \
+     npm run test:surface -- --path tests/content-create-live-matrix.spec.js
+   # Single type:
+   npm run test:surface -- --path tests/content-create-live-matrix.spec.js --grep percPage
+   ```
+
+   Same provisioning-aware skip contract (named skips, exit 0) when the cell
+   is absent. Bare server-side creates stay stubbed on purpose: creation
+   without per-type payloads is payload-gated server-side (pages need a
+   template, binary assets need an attachment), so a live create-all spec
+   cannot stay green without per-type payload research (parent #6238).
+
 3. Run the index (works on the CMS-only cell too; no publish path needed):
 
    ```bash
@@ -194,6 +219,7 @@ commands exist. Latest first:
 
 | Date (UTC) | Cell | Base | Matrix | Result |
 |------------|------|------|--------|--------|
+| 2026-11-30 | CMS-only H2 (`qa-up`, no DTS; `rest` rebuilt from checkout after preflight flagged a branch-built jar, preflight FRESH) | `ffdc1e4a6a` (origin/main) | content-create-matrix + live-detail (new, #7419) + inventory + index | 108/108 cases pass (54/54 rows `pass`); live-detail 54/54 `pass` after re-pinning 18 drifted fields to `sys_title` (`displaytitle`/`feed_title` absent live); inventory 2/2; index 4/4; unit 787/787; `server.log` 0 ERROR/FATAL during the spec runs (29 probe-window ERROR lines at 10:45 UTC only, from the throwaway bare-create probe that documented per-type payload gating — pages need a template, binary assets need an attachment); 0 JS console errors in-run |
 | 2026-11-27 | Apache-fronted H2 (`qa-up --with-dts --with-apache`, fixture auto-deployed by the Apache leg, preflight FRESH) | `72df55f460` (origin/main) | published-widget-matrix (static) | 44/44 cases pass (44/44 rows `pass`, 0 fail, 0 skip); CMS `server.log` 0 ERROR/FATAL; 0 JS console errors in-run (`assertQuiet`); frontend `Server: Apache/2.4.71` static on :80 |
 | 2026-11-25 | CMS-only H2 (`qa-up`, no DTS; chain rebuilt from checkout incl. `system` clean install + `perc-distribution-tree` package, preflight FRESH) | `51b18b30b7` (origin/main) | content-create-matrix + inventory + index | 108/108 cases pass on two consecutive runs (54/54 rows `pass`, 0 fail, 0 skip); inventory 2/2; index 4/4; unit 15/15; `server.log` 1 transient ERROR + 0 FATAL (single `PSItemWorkflowService` design-object miss during the first run only — the clean re-run added zero; 0 serious JS console errors both runs) |
 | 2026-11-24 | DTS H2 (`qa-up --with-dts`, chain rebuilt from checkout + `system` clean install, preflight FRESH) | `706a05b811` (origin/main) | retrieval family: polls-vote + feeds-entries + metadata-index + comments-moderation + membership-registration + forms-confirmation | 18/18 cases pass (6/6 rows `pass`, 0 fail, 0 skip); CMS `server.log` 0 ERROR/FATAL; DTS service logs 0 except 2 feeds ERROR lines from the asserted unseeded-name 404→redirect probe (`unseededRedirects` case); 4 boot-time Tomcat security-constraint warnings pre-run |
