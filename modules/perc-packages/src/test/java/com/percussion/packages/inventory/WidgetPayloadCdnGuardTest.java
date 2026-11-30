@@ -60,6 +60,15 @@ import org.junit.jupiter.api.Test;
  * web resources + installer payloads (slice 2, #7166, plus the 4C installer guard {@code
  * InstallerPayloadCdnGuardTest}), and the dist-tree assembly copies (4C guard {@code
  * BuildCopiedZeroCdnWebjarGuardTest}).
+ *
+ * <p>5C re-sweep (issue #7377, tip {@code ffdc1e4a6a}): re-ran this guard plus
+ * {@code WidgetPayloadVendoredJsAuditTest}, {@code PSDefinitionXmlShipPathInventoryTest},
+ * {@code PSFleetDefinitionXmlGuardTest} (the #7455 fleet gate the prior
+ * verified_no_change verdict at {@code 804426bd3d} never audited), and {@code
+ * WidgetPayloadUpstreamNoticeGuardTest} — all green, inventory unchanged (single
+ * reCAPTCHA allowlist row). The only payload addition since 4C is the npm-dist
+ * jQuery-UI 1.14.2 smoothness {@code .css} theme (#7383, CSS not JS, no new
+ * third-party script surface). Zero unaccounted assets; no migration issue filed.
  */
 public class WidgetPayloadCdnGuardTest {
 
