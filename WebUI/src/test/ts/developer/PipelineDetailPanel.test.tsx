@@ -46,6 +46,7 @@ vi.mock("../../../main/ts/api/developer/pipelinesApi", async (importOriginal) =>
   putFilterGroup: vi.fn(),
   putMapper: vi.fn(),
   putUpdater: vi.fn(),
+  putTransactionMode: vi.fn(),
   putBinaryResource: vi.fn(),
   retrieveBinaryResource: vi.fn(),
   putResultPage: vi.fn(),
@@ -76,6 +77,7 @@ const putWebhookHooks = pipelinesApi.putWebhookHooks as ReturnType<typeof vi.fn>
 const putFilterGroup = pipelinesApi.putFilterGroup as ReturnType<typeof vi.fn>;
 const putMapper = pipelinesApi.putMapper as ReturnType<typeof vi.fn>;
 const putUpdater = pipelinesApi.putUpdater as ReturnType<typeof vi.fn>;
+const putTransactionMode = pipelinesApi.putTransactionMode as ReturnType<typeof vi.fn>;
 const putBinaryResource = pipelinesApi.putBinaryResource as ReturnType<typeof vi.fn>;
 const retrieveBinaryResource = pipelinesApi.retrieveBinaryResource as ReturnType<
   typeof vi.fn
@@ -169,6 +171,7 @@ describe("PipelineDetailPanel", () => {
     putFilterGroup.mockReset();
     putMapper.mockReset();
     putUpdater.mockReset();
+    putTransactionMode.mockReset();
     putBinaryResource.mockReset();
     retrieveBinaryResource.mockReset();
     putResultPage.mockReset();
@@ -277,6 +280,7 @@ describe("PipelineDetailPanel", () => {
       allowUpdate: false,
       allowDelete: false,
     });
+    putTransactionMode.mockResolvedValue({ mode: "row" });
   });
 
   afterEach(() => {
@@ -1238,6 +1242,71 @@ describe("PipelineDetailPanel", () => {
     await waitFor(() => {
       expect(screen.getByTestId("developer-pipe-updater-error").textContent).toContain(
         "nope_col",
+      );
+    });
+  });
+
+  it("Admin saves transaction scope for the selected resource", async () => {
+    getApplicationDetail.mockResolvedValue(sampleDetail);
+    putTransactionMode.mockResolvedValue({ mode: "all" });
+    renderDetail(true);
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-pipe-tx-scope")).toBeTruthy();
+    });
+    fireEvent.change(screen.getByTestId("developer-pipe-tx-scope-mode"), {
+      target: { value: "all" },
+    });
+    fireEvent.click(screen.getByTestId("developer-pipe-tx-scope-save"));
+    await waitFor(() => {
+      expect(putTransactionMode).toHaveBeenCalledWith("sys_cmpDocuments", "contenteditor", {
+        mode: "all",
+      });
+    });
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-pipe-tx-scope-notice").textContent).toBe(
+        DEV_MSG.PIPE_TX_SCOPE_SAVED,
+      );
+    });
+  });
+
+  it("Admin transaction scope prefills from stored IR", async () => {
+    getApplicationDetail.mockResolvedValue(sampleDetail);
+    getPipelineIr.mockResolvedValue({
+      irVersion: "1.0",
+      source: "NATIVE",
+      resources: [
+        {
+          name: "contenteditor",
+          kind: "update",
+          transactionMode: "all",
+          stages: {},
+        },
+      ],
+    });
+    renderDetail(true);
+    await waitFor(() => {
+      expect(
+        (screen.getByTestId("developer-pipe-tx-scope-mode") as HTMLSelectElement)
+          .value,
+      ).toBe("all");
+    });
+  });
+
+  it("Admin sees transaction scope errors inline", async () => {
+    getApplicationDetail.mockResolvedValue(sampleDetail);
+    putTransactionMode.mockRejectedValue({
+      status: 400,
+      statusText: "Bad Request",
+      body: "Transaction mode applies to update-kind resources only",
+    });
+    renderDetail(true);
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-pipe-tx-scope")).toBeTruthy();
+    });
+    fireEvent.click(screen.getByTestId("developer-pipe-tx-scope-save"));
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-pipe-tx-scope-error").textContent).toContain(
+        "update-kind",
       );
     });
   });

@@ -47,6 +47,7 @@ import com.percussion.rest.pipelines.PipelineMapper;
 import com.percussion.rest.pipelines.PipelineMapperEntry;
 import com.percussion.rest.pipelines.PipelineOpenApiGenerator;
 import com.percussion.rest.pipelines.PipelineTracingSettings;
+import com.percussion.rest.pipelines.PipelineTransactionMode;
 import com.percussion.rest.pipelines.PipelineUpdater;
 import com.percussion.rest.pipelines.PipelineWebhookHooks;
 import com.percussion.security.PSAuthorizationException;
@@ -1335,6 +1336,76 @@ public class PipelinesAdaptor implements IPipelinesAdaptor {
             ? stage.getKeyColumns()
             : List.of());
     return out;
+  }
+
+  @Override
+  public PipelineTransactionMode putTransactionMode(
+      URI baseUri, String appName, String resourceName, PipelineTransactionMode body) {
+    requireAdmin();
+    String trimmedApp = requireValidApplicationName(appName);
+    String safeResource = requireValidResourceName(resourceName);
+    String mode = requireKnownTransactionMode(body);
+    PSSecurityToken tok = currentTransactionModeToken();
+    String name = resolveApplicationName(trimmedApp, summaryLoader.apply(tok));
+    if (name == null) {
+      throw new WebApplicationException("Application not found", 404);
+    }
+    try {
+      IPSPipelineIrService ir = irSupplier.get();
+      PipelineIrDocument doc = loadOrImportPipelineDocument(ir, name, tok);
+      PipelineResourceIr resource = findOrCreateUpdateResource(doc, safeResource);
+      requireUpdateKindForTransactionMode(resource);
+      resource.setTransactionMode(mode);
+      ir.save(doc);
+      PipelineTransactionMode saved = new PipelineTransactionMode();
+      saved.setMode(mode);
+      return saved;
+    } catch (PSPipelineIrException e) {
+      String msg = e.getMessage() != null ? e.getMessage() : "Failed to persist transaction mode";
+      if (isNotFoundMessage(msg)) {
+        throw new WebApplicationException("Pipeline application or resource not found", 404);
+      }
+      throw new WebApplicationException(msg, 400);
+    }
+  }
+
+  /** Guard: a missing transaction-mode body fails closed with 400. */
+  private static String requireKnownTransactionMode(PipelineTransactionMode body) {
+    if (body == null) {
+      throw new WebApplicationException("Transaction mode body is required", 400);
+    }
+    String normalized = PipelineTransactionMode.normalizeMode(body.getMode());
+    if (normalized == null || normalized.isEmpty()) {
+      throw new WebApplicationException(
+          "Transaction mode is required (none, row, or all)", 400);
+    }
+    if (!PipelineTransactionMode.MODES.contains(normalized)) {
+      throw new WebApplicationException(
+          "Unknown transaction mode: " + body.getMode().trim() + " (allowed: none, row, all)",
+          400);
+    }
+    return normalized;
+  }
+
+  /** Guard: transaction-mode persist requires a current request security token. */
+  private static PSSecurityToken currentTransactionModeToken() {
+    PSRequest req = PSSecurityFilter.getCurrentRequest();
+    if (req == null) {
+      throw new IllegalStateException("No current request for pipeline transaction mode persist");
+    }
+    return req.getSecurityToken();
+  }
+
+  /**
+   * Guard: transaction scope only applies to update-kind resources (TXN-01/TXN-02) — the runtime
+   * reads the mode solely on the update mutation path. Query, binary, content-editor, and other
+   * kinds fail closed with 400 instead of persisting dead scope data.
+   */
+  private static void requireUpdateKindForTransactionMode(PipelineResourceIr resource) {
+    if (resource == null || !PipelineResourceIr.KIND_UPDATE.equals(resource.getKind())) {
+      throw new WebApplicationException(
+          "Transaction mode applies to update-kind resources only", 400);
+    }
   }
 
   @Override

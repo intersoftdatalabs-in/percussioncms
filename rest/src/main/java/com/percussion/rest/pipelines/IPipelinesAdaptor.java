@@ -144,6 +144,18 @@ public interface IPipelinesAdaptor {
       URI baseUri, String appName, String resourceName, PipelineUpdater body);
 
   /**
+   * Admin: persist the native IR transaction scope (TXN-01 per-row vs all-rows-together
+   * atomicity, TXN-02 multi-table writes in one transaction when configured) on one update-kind
+   * resource. The mode vocabulary is closed ({@code none}, {@code row}, {@code all}): blank or
+   * unknown modes are 400, and non-update resources are 400. Classic XML Applications are not
+   * mutated.
+   *
+   * @return saved transaction scope (normalized mode), never {@code null}
+   */
+  PipelineTransactionMode putTransactionMode(
+      URI baseUri, String appName, String resourceName, PipelineTransactionMode body);
+
+  /**
    * Admin: persist a native IR result-page binding (request extension + stylesheet URI), or
    * {@code presentation=none} to disable/omit XSL. Cloud URLs, credentials, and path traversal
    * are rejected. Classic XML Applications are not mutated.

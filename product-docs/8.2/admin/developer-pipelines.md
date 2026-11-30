@@ -131,6 +131,16 @@ resources. It does not publish to an external registry.
   mappings before keys when the resource has no mapped backend columns. Keys
   are echoed back on save and shown in the Pipe IR summary (`keys …`); classic
   synchronizer keys import automatically.
+- **Transaction scope** saves the atomicity mode for multi-plan update
+  mutations on the selected native **update** resource via
+  `PUT /services/pipelines/{app}/resources/{resource}/transactionMode`
+  (`{mode: "none" | "row" | "all"}`). `none` auto-commits each plan, `row`
+  commits each plan in its own transaction, and `all` shares one
+  transaction so any failure rolls back every plan. Blank or unknown modes
+  are **400**, and non-update resources are **400** (scope on a query
+  resource would be dead data). The saved mode shows in the Pipe IR summary
+  and drives execute-time batching. Saving never touches
+  classic XML Applications.
 - **Request tracing** turns last-trace capture on or off for the application
   via `PUT /services/pipelines/{idOrName}/tracing`. After **Test invoke**,
   **Last trace** loads `GET …/lastTrace` and shows stages with timings.
@@ -471,6 +481,7 @@ The chrome calls:
 | Filter groups | `PUT /services/pipelines/{app}/resources/{resource}/filterGroup` (**Admin**) |
 | Field mappings | `PUT /services/pipelines/{app}/resources/{resource}/mapper` (**Admin**) |
 | Update policy | `PUT /services/pipelines/{app}/resources/{resource}/updater` (**Admin**) |
+| Transaction scope | `PUT /services/pipelines/{app}/resources/{resource}/transactionMode` (**Admin**; `{mode: none\|row\|all}`; update-kind resources only) |
 | Binary resource | `PUT /services/pipelines/{app}/resources/{resource}/binaryResource` (**Admin**) |
 | Retrieve binary | `GET /services/pipelines/{app}/resources/{resource}/binary` |
 | Result page | `PUT /services/pipelines/{app}/resources/{resource}/resultPage` (**Admin**) |

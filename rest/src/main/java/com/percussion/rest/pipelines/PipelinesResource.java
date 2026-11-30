@@ -68,7 +68,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 @Tag(
     name = "Pipelines",
     description =
-        "Data pipeline / XML application design catalog, Admin start/stop, Admin enable/disable, Admin delete, validation, Pipeline IR, OpenAPI from resources, HTTP backend tank persist, JDBC datasource backend persist/test, nested filter groups, mapper mappings persist, updater write-policy persist, binary resource persist/retrieve, HTML result-page persist, request tracing, and IR execute")
+        "Data pipeline / XML application design catalog, Admin start/stop, Admin enable/disable, Admin delete, validation, Pipeline IR, OpenAPI from resources, HTTP backend tank persist, JDBC datasource backend persist/test, nested filter groups, mapper mappings persist, updater write-policy persist, transaction scope persist, binary resource persist/retrieve, HTML result-page persist, request tracing, and IR execute")
 public class PipelinesResource {
 
   private final IPipelinesAdaptor adaptor;
@@ -803,6 +803,45 @@ public class PipelinesResource {
       }
       body.requireWriteFields();
       return requireAdaptor().putUpdater(uriInfo.getBaseUri(), app, resource, body);
+    } catch (WebApplicationException e) {
+      throw e;
+    } catch (IllegalArgumentException e) {
+      throw new WebApplicationException(e.getMessage(), 400);
+    } catch (Exception e) {
+      throw new WebApplicationException(e, 500);
+    }
+  }
+
+  @PUT
+  @Path("/{app}/resources/{resource}/transactionMode")
+  @Consumes({MediaType.APPLICATION_JSON})
+  @Produces({MediaType.APPLICATION_JSON})
+  @Operation(
+      summary = "Persist native pipeline transaction scope on a resource",
+      description =
+          "Admin only. Saves the transaction scope mode (none, row, or all) on a"
+              + " native IR update-kind resource. Blank or unknown modes are 400;"
+              + " non-update resources are 400. Classic XML Applications stay read-only.",
+      responses = {
+        @ApiResponse(
+            responseCode = "200",
+            description = "Saved",
+            content = @Content(schema = @Schema(implementation = PipelineTransactionMode.class))),
+        @ApiResponse(responseCode = "400", description = "Invalid mode, kind, or name"),
+        @ApiResponse(responseCode = "403", description = "Admin role required"),
+        @ApiResponse(responseCode = "404", description = "Application not found"),
+        @ApiResponse(responseCode = "500", description = "Error")
+      })
+  public PipelineTransactionMode putTransactionMode(
+      @PathParam("app") String app,
+      @PathParam("resource") String resource,
+      PipelineTransactionMode body) {
+    try {
+      if (body == null) {
+        throw new IllegalArgumentException("Transaction mode body is required");
+      }
+      body.requireWriteFields();
+      return requireAdaptor().putTransactionMode(uriInfo.getBaseUri(), app, resource, body);
     } catch (WebApplicationException e) {
       throw e;
     } catch (IllegalArgumentException e) {

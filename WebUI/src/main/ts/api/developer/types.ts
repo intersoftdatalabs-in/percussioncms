@@ -510,6 +510,20 @@ export interface PipelineUpdater {
   keyColumns?: string[];
 }
 
+/** Body for PUT /services/pipelines/{app}/resources/{resource}/transactionMode. */
+export interface PipelineTransactionMode {
+  /**
+   * Transaction scope (TXN-01/TXN-02): `none` (each plan auto-commits),
+   * `row` (each plan commits in its own transaction), `all` (one shared
+   * transaction; any failure rolls back all). Blank or unknown values fail
+   * closed with 400.
+   */
+  mode?: string;
+}
+
+/** Closed transaction-scope vocabulary in display order (TXN-01/TXN-02). */
+export const PIPELINE_TRANSACTION_MODES = ["none", "row", "all"] as const;
+
 /** Stage presence / inventory flags shared by IR stages. */
 export interface PipelineIrStagePresence {
   present?: boolean;

@@ -543,6 +543,50 @@ public class PipelinesResourceTest {
   }
 
   @Test
+  public void putTransactionModeDelegatesToAdaptor() {
+    PipelineTransactionMode body = new PipelineTransactionMode();
+    body.setMode(PipelineTransactionMode.MODE_ALL);
+    when(adaptor.putTransactionMode(any(), eq("lookupApp"), eq("DatasetU"), eq(body)))
+        .thenReturn(body);
+
+    PipelineTransactionMode out = resource.putTransactionMode("lookupApp", "DatasetU", body);
+    assertEquals(PipelineTransactionMode.MODE_ALL, out.getMode());
+    verify(adaptor).putTransactionMode(any(), eq("lookupApp"), eq("DatasetU"), eq(body));
+  }
+
+  @Test
+  public void putTransactionModeMapsIllegalArgumentTo400() {
+    when(adaptor.putTransactionMode(any(), eq("app"), eq("res"), any()))
+        .thenThrow(new IllegalArgumentException("bad mode"));
+
+    PipelineTransactionMode body = new PipelineTransactionMode();
+    body.setMode(PipelineTransactionMode.MODE_ROW);
+    WebApplicationException ex =
+        assertThrows(
+            WebApplicationException.class, () -> resource.putTransactionMode("app", "res", body));
+    assertEquals(400, ex.getResponse().getStatus());
+    assertEquals("bad mode", ex.getMessage());
+  }
+
+  @Test
+  public void putTransactionModeRejectsNullBodyWith400() {
+    WebApplicationException ex =
+        assertThrows(
+            WebApplicationException.class, () -> resource.putTransactionMode("app", "res", null));
+    assertEquals(400, ex.getResponse().getStatus());
+  }
+
+  @Test
+  public void putTransactionModeRejectsUnknownModeWith400() {
+    PipelineTransactionMode body = new PipelineTransactionMode();
+    body.setMode("batch");
+    WebApplicationException ex =
+        assertThrows(
+            WebApplicationException.class, () -> resource.putTransactionMode("app", "res", body));
+    assertEquals(400, ex.getResponse().getStatus());
+  }
+
+  @Test
   public void putBinaryResourceDelegatesToAdaptor() {
     PipelineBinaryResource body = new PipelineBinaryResource();
     body.setPath("pipeline-binary-fixture");

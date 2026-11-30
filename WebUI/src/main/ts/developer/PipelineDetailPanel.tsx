@@ -36,6 +36,7 @@ import {
   putResultPage,
   putHttpBackendTank,
   putTracing,
+  putTransactionMode,
   putUpdater,
   putWebhookHooks,
   retrieveBinaryResource,
@@ -63,8 +64,10 @@ import type {
   PipelineMapperEntry,
   PipelineRequestTrace,
   PipelineResultPage,
+  PipelineTransactionMode,
   PipelineUpdater,
 } from "../api/developer/types";
+import { PIPELINE_TRANSACTION_MODES } from "../api/developer/types";
 import {
   clientFilterGroupError,
   defaultNestedFilterGroup,
@@ -726,6 +729,10 @@ export function PipelineDetailPanel({
   const [updaterBusy, setUpdaterBusy] = useState(false);
   const [updaterError, setUpdaterError] = useState<string | null>(null);
   const [updaterNotice, setUpdaterNotice] = useState<string | null>(null);
+  const [txMode, setTxMode] = useState("none");
+  const [txBusy, setTxBusy] = useState(false);
+  const [txError, setTxError] = useState<string | null>(null);
+  const [txNotice, setTxNotice] = useState<string | null>(null);
   const [binaryPath, setBinaryPath] = useState("pipeline-binary-fixture");
   const [binaryContentType, setBinaryContentType] = useState("text/plain");
   const [binaryBusy, setBinaryBusy] = useState(false);
@@ -761,6 +768,7 @@ export function PipelineDetailPanel({
   const filterInflight = useRef(false);
   const mapperInflight = useRef(false);
   const updaterInflight = useRef(false);
+  const txInflight = useRef(false);
   const binaryInflight = useRef(false);
   const resultPageInflight = useRef(false);
   const tracingInflight = useRef(false);
@@ -818,6 +826,10 @@ export function PipelineDetailPanel({
     setUpdaterBusy(false);
     setUpdaterError(null);
     setUpdaterNotice(null);
+    setTxMode("none");
+    setTxBusy(false);
+    setTxError(null);
+    setTxNotice(null);
     setBinaryPath("pipeline-binary-fixture");
     setBinaryContentType("text/plain");
     setBinaryBusy(false);
@@ -963,6 +975,18 @@ export function PipelineDetailPanel({
       ? stored.keyColumns.filter((k) => typeof k === "string" && k.trim() !== "").join(", ")
       : "";
     setUpdaterKeyColumns((current) => (current === keys ? current : keys));
+  }, [ir, resourceName]);
+
+  useEffect(() => {
+    const key = resourceName.trim();
+    if (!ir || !key) return;
+    const match = (ir.resources || []).find((r) => (r.name || "").trim() === key);
+    if (!match) return;
+    const raw = (match.transactionMode || "").trim().toLowerCase();
+    const stored = (PIPELINE_TRANSACTION_MODES as readonly string[]).includes(raw)
+      ? raw
+      : "none";
+    setTxMode((current) => (current === stored ? current : stored));
   }, [ir, resourceName]);
 
   useEffect(() => {
@@ -1550,6 +1574,37 @@ export function PipelineDetailPanel({
     } finally {
       updaterInflight.current = false;
       if (mountedRef.current) setUpdaterBusy(false);
+    }
+  }
+
+  async function onSaveTransactionMode(): Promise<void> {
+    if (!detail || txInflight.current) return;
+    const resource = resourceName.trim();
+    if (!resource) {
+      setTxError(DEV_MSG.PIPE_TX_SCOPE_RESOURCE_REQUIRED);
+      setTxNotice(null);
+      return;
+    }
+    txInflight.current = true;
+    setTxBusy(true);
+    setTxError(null);
+    setTxNotice(null);
+    try {
+      const saved: PipelineTransactionMode = await putTransactionMode(idOrName, resource, {
+        mode: txMode,
+      });
+      if (!mountedRef.current) return;
+      if (typeof saved.mode === "string" && saved.mode.trim() !== "") {
+        setTxMode(saved.mode.trim().toLowerCase());
+      }
+      setTxNotice(DEV_MSG.PIPE_TX_SCOPE_SAVED);
+      await refreshIrSilently();
+    } catch (err: unknown) {
+      if (!mountedRef.current) return;
+      setTxError(lifecycleErrMsg(err, DEV_MSG.PIPE_TX_SCOPE_SAVE_ERROR));
+    } finally {
+      txInflight.current = false;
+      if (mountedRef.current) setTxBusy(false);
     }
   }
 
@@ -3052,6 +3107,63 @@ export function PipelineDetailPanel({
                   style={{ ...errorAlert, marginTop: "12px" }}
                 >
                   {updaterError}
+                </div>
+              ) : null}
+            </section>
+          ) : null}
+
+          {isAdmin ? (
+            <section style={{ marginBottom: "16px" }} data-testid="developer-pipe-tx-scope">
+              <h3 style={{ fontSize: "1rem" }}>{DEV_MSG.PIPE_TX_SCOPE}</h3>
+              <p style={{ color: catalogColors.muted, fontSize: "0.9rem" }}>
+                {DEV_MSG.PIPE_TX_SCOPE_HINT}
+              </p>
+              <div style={{ marginBottom: "12px" }}>
+                <label
+                  htmlFor="developer-pipe-tx-scope-mode"
+                  style={{ display: "block", marginBottom: "4px", fontSize: "0.9rem" }}
+                >
+                  {DEV_MSG.PIPE_TX_SCOPE_MODE}
+                </label>
+                <select
+                  id="developer-pipe-tx-scope-mode"
+                  data-testid="developer-pipe-tx-scope-mode"
+                  value={txMode}
+                  onChange={(e) => setTxMode(e.target.value)}
+                  disabled={txBusy}
+                  style={{ maxWidth: "28rem" }}
+                >
+                  <option value="none">{DEV_MSG.PIPE_TX_SCOPE_MODE_NONE}</option>
+                  <option value="row">{DEV_MSG.PIPE_TX_SCOPE_MODE_ROW}</option>
+                  <option value="all">{DEV_MSG.PIPE_TX_SCOPE_MODE_ALL}</option>
+                </select>
+              </div>
+              <button
+                type="button"
+                data-testid="developer-pipe-tx-scope-save"
+                aria-label={DEV_MSG.PIPE_TX_SCOPE_SAVE}
+                disabled={txBusy}
+                onClick={() => void onSaveTransactionMode()}
+                style={txBusy ? disabledPrimary : primaryButton}
+              >
+                {txBusy ? DEV_MSG.PIPE_TX_SCOPE_SAVING : DEV_MSG.PIPE_TX_SCOPE_SAVE}
+              </button>
+              {txNotice ? (
+                <div
+                  role="status"
+                  data-testid="developer-pipe-tx-scope-notice"
+                  style={{ ...successNotice, marginTop: "12px" }}
+                >
+                  {txNotice}
+                </div>
+              ) : null}
+              {txError ? (
+                <div
+                  role="alert"
+                  data-testid="developer-pipe-tx-scope-error"
+                  style={{ ...errorAlert, marginTop: "12px" }}
+                >
+                  {txError}
                 </div>
               ) : null}
             </section>
