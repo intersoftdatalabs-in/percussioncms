@@ -494,12 +494,14 @@ public final class PSPipelineSqlPlanner {
 
     if (request.getKeyColumns() != null && !request.getKeyColumns().isEmpty()) {
       collectKeyColumns(
-          request.getKeyColumns(), mappings, label + " keyColumns", ordered, upper);
+          request.getKeyColumns(), mappings, label + " keyColumns", ordered, upper, false);
     } else if (persistedKeys != null && !persistedKeys.isEmpty()) {
       // Persisted updater keys (UPD-02): execute falls back to the configured identity when the
       // request supplies no keys. Entries must match current mappings — fail closed on drift.
       // Stored entries may be qualified (ALIAS.COLUMN, the classic-import shape); match on the
-      // bare column name, mirroring save-time requireValidKeyColumns.
+      // bare column name, mirroring save-time requireValidKeyColumns. Persisted keys are backend
+      // identifiers, so they bind backend-column-only: a key colliding with another mapping's
+      // document/json alias must resolve to its own column, never the alias owner.
       List<String> bare = new ArrayList<>(persistedKeys.size());
       for (String key : persistedKeys) {
         bare.add(bareKeyName(key));
@@ -509,7 +511,8 @@ public final class PSPipelineSqlPlanner {
           mappings,
           label + " persisted updater keyColumns",
           ordered,
-          upper);
+          upper,
+          true);
     } else if (!shared.isEmpty()) {
       // Shared params keys that map to columns become WHERE keys
       for (Map.Entry<String, Object> e : shared.entrySet()) {
@@ -537,19 +540,28 @@ public final class PSPipelineSqlPlanner {
   /**
    * Collect validated key columns from a raw key list (request or persisted), matching each entry
    * to a mapped column case-insensitively and deduplicating. Unknown entries fail closed.
+   *
+   * <p>When {@code backendColumnsOnly} is set (persisted updater keys), entries match backend
+   * columns only — never document/json aliases — so a persisted key colliding with another
+   * mapping's alias still binds its own column. Request keys keep the full 3-namespace match.
    */
   private static void collectKeyColumns(
       List<String> rawKeys,
       List<ColumnMapping> mappings,
       String errorPrefix,
       List<String> ordered,
-      Set<String> upper)
+      Set<String> upper,
+      boolean backendColumnsOnly)
       throws PSPipelineIrException {
     for (String raw : rawKeys) {
       if (raw == null || raw.isBlank()) {
         continue;
       }
-      ColumnMapping match = findMappingForParam(mappings, raw.trim());
+      String key = raw.trim();
+      ColumnMapping match =
+          backendColumnsOnly
+              ? findMappingForBackendColumn(mappings, key)
+              : findMappingForParam(mappings, key);
       if (match == null) {
         throw new PSPipelineIrException(
             errorPrefix + " entry does not match a mapped column: " + raw);
@@ -559,6 +571,26 @@ public final class PSPipelineSqlPlanner {
         ordered.add(match.column);
       }
     }
+  }
+
+  /**
+   * Backend-column-only mapping lookup for persisted updater keys. Persisted keys are backend
+   * identifiers (save-time {@code requireValidKeyColumns} validates them against the
+   * backend-column universe only), so they must bind the mapping that owns the column — never a
+   * sibling mapping whose document/json alias happens to collide with the key. Case-insensitive,
+   * mirroring the request-key matcher.
+   */
+  private static ColumnMapping findMappingForBackendColumn(
+      List<ColumnMapping> mappings, String backendColumn) {
+    if (backendColumn == null) {
+      return null;
+    }
+    for (ColumnMapping m : mappings) {
+      if (backendColumn.equalsIgnoreCase(m.column)) {
+        return m;
+      }
+    }
+    return null;
   }
 
   /**

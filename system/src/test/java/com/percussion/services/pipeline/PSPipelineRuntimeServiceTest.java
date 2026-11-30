@@ -950,6 +950,42 @@ class PSPipelineRuntimeServiceTest {
   }
 
   @Test
+  @DisplayName("update: persisted key colliding with another mapping's alias binds its own column")
+  void planUpdates_persistedKeyCollisionBindsBackendColumn() throws Exception {
+    PipelineIrDocument doc =
+        nativeUpdateDocFlags("updPersistCollide", "Upd", false, true, false);
+    // m1's document alias "NAME" collides with the persisted backend key; the key must bind m2's
+    // NAME column (backend-column-only match), never m1's STATUS via the alias.
+    doc.findResource("Upd")
+        .getStages()
+        .getMapper()
+        .setMappings(
+            List.of(
+                mapping("NAME", "T.STATUS"),
+                mapping("Properties/@Name", "T.NAME"),
+                mapping("Properties/@Value", "T.LOOKUPVALUE")));
+    doc.findResource("Upd").getStages().getUpdater().setKeyColumns(List.of("NAME"));
+
+    Map<String, Object> row = new LinkedHashMap<>();
+    row.put("NAME", "wf1");
+    row.put("LOOKUPVALUE", "42");
+    PipelineExecuteRequest req = new PipelineExecuteRequest();
+    req.setRows(List.of(row));
+
+    List<PSPipelineSqlPlan> plans =
+        PSPipelineSqlPlanner.planUpdates(doc.findResource("Upd"), req);
+    assertEquals(1, plans.size());
+    String sql = plans.get(0).getSql();
+    String where = sql.substring(sql.indexOf(" WHERE ") + 7);
+    assertTrue(
+        where.contains("\"NAME\" = ?"),
+        () -> "WHERE must use the key's own column NAME: " + sql);
+    assertFalse(
+        where.contains("\"STATUS\" = ?"),
+        () -> "WHERE must not bind the alias owner's STATUS: " + sql);
+  }
+
+  @Test
   @DisplayName("update: still rejected when no request, persisted, or mapped-param keys resolve")
   void planUpdates_rejectedWhenNoKeysAnywhere() {
     PipelineIrDocument doc =
@@ -1004,6 +1040,62 @@ class PSPipelineRuntimeServiceTest {
             qdoc.findResource("Q"),
             PipelineExecuteRequest.ofParams(Map.of("TYPE", "locale")));
     assertEquals(0, q.getRowCount());
+  }
+
+  @Test
+  @DisplayName("delete: persisted key colliding with another mapping's alias binds its own column")
+  void planDeletes_persistedKeyCollisionBindsBackendColumn() throws Exception {
+    PipelineIrDocument doc =
+        nativeUpdateDocFlags("delPersistCollide", "Del", false, false, true);
+    // Same collision shape as the update path: the persisted key must bind m2's NAME column.
+    doc.findResource("Del")
+        .getStages()
+        .getMapper()
+        .setMappings(
+            List.of(
+                mapping("NAME", "T.STATUS"),
+                mapping("Properties/@Name", "T.NAME"),
+                mapping("Properties/@Value", "T.LOOKUPVALUE")));
+    doc.findResource("Del").getStages().getUpdater().setKeyColumns(List.of("NAME"));
+
+    Map<String, Object> row = new LinkedHashMap<>();
+    row.put("NAME", "wf1");
+    PipelineExecuteRequest req = new PipelineExecuteRequest();
+    req.setRows(List.of(row));
+
+    List<PSPipelineSqlPlan> plans =
+        PSPipelineSqlPlanner.planDeletes(doc.findResource("Del"), req);
+    assertEquals(1, plans.size());
+    String sql = plans.get(0).getSql();
+    assertTrue(sql.startsWith("DELETE FROM"), () -> "must plan a delete: " + sql);
+    String where = sql.substring(sql.indexOf(" WHERE ") + 7);
+    assertTrue(
+        where.contains("\"NAME\" = ?"),
+        () -> "WHERE must use the key's own column NAME: " + sql);
+    assertFalse(
+        where.contains("\"STATUS\" = ?"),
+        () -> "WHERE must not bind the alias owner's STATUS: " + sql);
+  }
+
+  @Test
+  @DisplayName("delete: persisted updater key unknown to mappings fails closed")
+  void planDeletes_persistedUnknownKeyFailsClosed() {
+    PipelineIrDocument doc =
+        nativeUpdateDocFlags("delPersistBad", "Del", false, false, true);
+    doc.findResource("Del").getStages().getUpdater().setKeyColumns(List.of("NOPE"));
+
+    Map<String, Object> row = new LinkedHashMap<>();
+    row.put("NAME", "wf1");
+    PipelineExecuteRequest req = new PipelineExecuteRequest();
+    req.setRows(List.of(row));
+
+    PSPipelineIrException ex =
+        assertThrows(
+            PSPipelineIrException.class,
+            () -> PSPipelineSqlPlanner.planDeletes(doc.findResource("Del"), req));
+    assertTrue(
+        ex.getMessage().contains("persisted updater keyColumns"),
+        () -> "message should name persisted keys: " + ex.getMessage());
   }
 
   @Test
