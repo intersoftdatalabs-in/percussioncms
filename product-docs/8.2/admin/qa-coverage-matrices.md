@@ -178,23 +178,36 @@ CMS-only cell.
 5. Seed the DTS fixtures, then run the interaction matrix:
 
    ```bash
-   python docker/scripts/perc-devctl.py qa-seed-widget-fixtures
+   python docker/scripts/perc-devctl.py qa-seed-widget-fixtures \
+     --delivery-password <secret> --membership-password <probe-style-secret>
    DTS_URL=<from-qa-up-banner> \
+     DTS_HTTPS_URL=https://<dts-cell-host>:<https-port> \
+     DTS_DELIVERY_USER=<deliverymanager-user> \
+     DTS_DELIVERY_PASSWORD=<secret> \
+     DTS_FIXTURE_USER=qamatrix-fixture@example.com \
+     DTS_FIXTURE_PASSWORD=<probe-style-secret> \
      npm run test:surface -- --path tests/dts-interaction-matrix.spec.js
    ```
 
-   `DTS_BASE_URL` works anywhere `DTS_URL` does. The membership case
-   additionally needs `DTS_FIXTURE_USER` + `DTS_FIXTURE_PASSWORD`
-   naming a registered account, and skips by name without them; the
-   comments case probes the live service directly. The polls, forms, and
-   feeds interaction cases assert the pinned static fixtures
-   (`qamatrix-poll`, `qamatrix-form`,
-   `EnterpriseInvestments/qamatrix-feed/localhost`) and keep their named
-   skips until those fixtures are provisioned — the deep per-service
-   matrices (`polls-vote`, `feeds-entries`, `forms-confirmation`,
-   `comments-moderation`, `membership-registration`, `metadata-index`)
-   self-seed a unique probe per run instead, so they go green with no
-   pre-provisioned fixtures.
+   `DTS_BASE_URL` works anywhere `DTS_URL` does. The seeder provisions
+   the pinned interaction fixtures on the DTS cell — `qamatrix-poll`
+   (vote-created), `qamatrix-form` (submit-created),
+   `EnterpriseInvestments/qamatrix-feed/localhost` (descriptor + index
+   rows), the matching `EnterpriseInvestments` metadata rows, and the
+   `qamatrix-fixture@example.com` membership account — then verifies
+   each one, so the aggregate goes 6/6 green with no extra setup. The
+   two passwords are operator-chosen (never printed): the delivery one
+   unlocks the CONFIDENTIAL writer paths, the membership one replays
+   into `DTS_FIXTURE_PASSWORD` and must use the probe-style
+   `Qa-<digits>!x9` shape (the only shape the service honors at login).
+   The membership case skips by name when `DTS_FIXTURE_PASSWORD` is
+   unset; the forms summaries leg skips by name without the DTS HTTPS
+   origin or the delivery credential. The comments case probes the live
+   service directly. The deep per-service matrices (`polls-vote`,
+   `feeds-entries`, `forms-confirmation`, `comments-moderation`,
+   `membership-registration`, `metadata-index`) self-seed a unique
+   probe per run instead, so they stay green with no pre-provisioned
+   fixtures either way.
 
    Retrieval round-trip family (US6, beyond forms) — one block per matrix,
    same env for all six:
@@ -219,6 +232,7 @@ commands exist. Latest first:
 
 | Date (UTC) | Cell | Base | Matrix | Result |
 |------------|------|------|--------|--------|
+| 2026-11-30 | DTS H2 (`qa-up --with-dts`, tip-built rebuild chain, `--cell-suffix 7420`, preflight FRESH) | `901f2047a7` (origin/main) | dts-interaction-matrix (aggregate) + retrieval family re-run | 6/6 cases pass (6/6 rows `pass`, 0 fail, 0 skip); deep family 18/18 pass on the same cell (no regressions from the new fixtures); CMS `server.log` 0 ERROR/FATAL; 0 new DTS ERROR in the green window (feeds unseeded-probe + membership `MEMBER_EXISTS` lines pre-date the final pass — both asserted negative paths); API-only specs, no page context, so no JS console surface |
 | 2026-11-30 | CMS-only H2 (`qa-up`, no DTS; `rest` rebuilt from checkout after preflight flagged a branch-built jar, preflight FRESH) | `ffdc1e4a6a` (origin/main) | content-create-matrix + live-detail (new, #7419) + inventory + index | 108/108 cases pass (54/54 rows `pass`); live-detail 54/54 `pass` after re-pinning 18 drifted fields to `sys_title` (`displaytitle`/`feed_title` absent live); inventory 2/2; index 4/4; unit 787/787; `server.log` 0 ERROR/FATAL during the spec runs (29 probe-window ERROR lines at 10:45 UTC only, from the throwaway bare-create probe that documented per-type payload gating — pages need a template, binary assets need an attachment); 0 JS console errors in-run |
 | 2026-11-27 | Apache-fronted H2 (`qa-up --with-dts --with-apache`, fixture auto-deployed by the Apache leg, preflight FRESH) | `72df55f460` (origin/main) | published-widget-matrix (static) | 44/44 cases pass (44/44 rows `pass`, 0 fail, 0 skip); CMS `server.log` 0 ERROR/FATAL; 0 JS console errors in-run (`assertQuiet`); frontend `Server: Apache/2.4.71` static on :80 |
 | 2026-11-25 | CMS-only H2 (`qa-up`, no DTS; chain rebuilt from checkout incl. `system` clean install + `perc-distribution-tree` package, preflight FRESH) | `51b18b30b7` (origin/main) | content-create-matrix + inventory + index | 108/108 cases pass on two consecutive runs (54/54 rows `pass`, 0 fail, 0 skip); inventory 2/2; index 4/4; unit 15/15; `server.log` 1 transient ERROR + 0 FATAL (single `PSItemWorkflowService` design-object miss during the first run only — the clean re-run added zero; 0 serious JS console errors both runs) |
@@ -240,9 +254,10 @@ instead of failing.
 - No `PUBLISHED_SITE_URL` → static cases skip naming the missing publish path.
 - No `DTS_BASE_URL` (or its `DTS_URL` alias) → interaction cases skip naming the service.
 - Unseeded fixtures skip with their own named reason — the seeder provisions
-  the feed-surface fixture and the delivery credential; the pinned static
-  interaction fixtures (poll, form, feed, membership account) stay skipped
-  by name until they are provisioned.
+  the feed-surface fixture, the delivery credential, and the pinned
+  interaction fixtures (poll, form, feed + metadata rows, membership
+  account); only an explicitly withheld `DTS_FIXTURE_PASSWORD` keeps the
+  membership case skipped by name.
 
 A full run with skips is still a passing run; the results JSON
 (`test-results/coverage-matrix-index.json`) records which services were proven and which
@@ -266,18 +281,25 @@ separate `qa-publish-fixture` call is needed — see step 4.)
 - `python docker/scripts/perc-devctl.py qa-seed-widget-fixtures`
   provisions the deliverymanager password, the feed-surface fixture
   (`qacell/qasurface-fixture` plus its metadata index rows, consumed by
-  the published feed surface), and the metadata extractor credential.
-  Pass `--delivery-password` (or set `DTS_DELIVERY_PASSWORD`) when the
-  password must be reproducible by hand; otherwise a fresh random value
-  is provisioned per seed and never printed.
+  the published feed surface), the metadata extractor credential, and
+  the US3 interaction fixtures (`qamatrix-poll`, `qamatrix-form`,
+  `EnterpriseInvestments/qamatrix-feed/localhost` plus its metadata
+  index rows, and the `qamatrix-fixture@example.com` membership
+  account). Pass `--delivery-password` (or set `DTS_DELIVERY_PASSWORD`)
+  when the password must be reproducible by hand; otherwise a fresh
+  random value is provisioned per seed and never printed. Pass
+  `--membership-password` (or set `DTS_MEMBERSHIP_PASSWORD`, probe-style
+  `Qa-<digits>!x9`) to replay the account into the aggregate run via
+  `DTS_FIXTURE_PASSWORD`; otherwise the membership case keeps its named
+  skip.
 
-What stays skipped after a rebuild is a contract, not a gap: the polls,
-forms, and feeds interaction cases skip until their static fixtures are
-provisioned, membership skips without `DTS_FIXTURE_USER` /
-`DTS_FIXTURE_PASSWORD`, and the index spec still verifies the whole
-family — every dynamic widget names a service with an interaction case,
-every service has a proving artifact, and this page still pins the same
-suites and counts.
+What stays skipped after a rebuild is a contract, not a gap: the
+membership interaction case skips without `DTS_FIXTURE_PASSWORD`, the
+forms summaries leg skips without the DTS HTTPS origin or the delivery
+credential, and the index spec still verifies the whole family — every
+dynamic widget names a service with an interaction case, every service
+has a proving artifact, and this page still pins the same suites and
+counts.
 
 If a fixture step stops reproducing the matrices, file it against the
 coverage epic so the rebuild path stays honest.

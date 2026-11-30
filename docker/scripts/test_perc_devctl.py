@@ -3125,6 +3125,74 @@ class TestQaWithApache(unittest.TestCase):
             _clear_port_env()
 
 
+class ResolveDtsHttpsBaseTests(unittest.TestCase):
+    """Host-visible DTS HTTPS origin resolution order (#7420)."""
+
+    def setUp(self):
+        self.td = tempfile.TemporaryDirectory()
+        self.addCleanup(self.td.cleanup)
+        self.repo_root = Path(self.td.name)
+
+    def test_env_wins(self):
+        with unittest.mock.patch.dict(
+            os.environ, {"DTS_HTTPS_URL": "https://127.0.0.1:19443/"}
+        ):
+            self.assertEqual(
+                pdc.resolve_qa_dts_https_base(self.repo_root, "c"),
+                "https://127.0.0.1:19443",
+            )
+
+    def test_docker_publish_port(self):
+        with unittest.mock.patch.dict(os.environ, {}, clear=True), \
+             unittest.mock.patch.object(
+                 pdc, "published_qa_dts_host_port", return_value=18443
+             ), unittest.mock.patch.object(
+                 pdc, "qa_dts_container", return_value="c"
+             ):
+            self.assertEqual(
+                pdc.resolve_qa_dts_https_base(self.repo_root, "c"),
+                "https://127.0.0.1:18443",
+            )
+
+    def test_qa_up_log_port(self):
+        logs = self.repo_root / "docker" / "logs"
+        logs.mkdir(parents=True)
+        (logs / "qa-up-20261130-000000.log").write_text(
+            "QA_DTS_HTTPS_HOST_PORT=17443\n", encoding="utf-8"
+        )
+        with unittest.mock.patch.dict(os.environ, {}, clear=True), \
+             unittest.mock.patch.object(
+                 pdc, "published_qa_dts_host_port", return_value=None
+             ):
+            self.assertEqual(
+                pdc.resolve_qa_dts_https_base(self.repo_root, "c"),
+                "https://127.0.0.1:17443",
+            )
+
+    def test_fallback_preferred(self):
+        with unittest.mock.patch.dict(os.environ, {}, clear=True), \
+             unittest.mock.patch.object(
+                 pdc, "published_qa_dts_host_port", return_value=None
+             ), unittest.mock.patch.object(
+                 pdc, "resolve_qa_dts_https_host_port", return_value=8443
+             ):
+            self.assertEqual(
+                pdc.resolve_qa_dts_https_base(self.repo_root, "c"),
+                "https://127.0.0.1:8443",
+            )
+
+    def test_log_parser_takes_last_valid(self):
+        self.assertEqual(
+            pdc.parse_qa_up_log_dts_https_host_port(
+                "QA_DTS_HTTPS_HOST_PORT=8443\nQA_DTS_HTTPS_HOST_PORT=99999\n"
+                "QA_DTS_HTTPS_HOST_PORT=17443\n"
+            ),
+            17443,
+        )
+        self.assertIsNone(pdc.parse_qa_up_log_dts_https_host_port(""))
+        self.assertIsNone(pdc.parse_qa_up_log_dts_https_host_port("no ports here"))
+
+
 if __name__ == "__main__":
     logging.getLogger("perc-devctl").setLevel(logging.CRITICAL)
     unittest.main()

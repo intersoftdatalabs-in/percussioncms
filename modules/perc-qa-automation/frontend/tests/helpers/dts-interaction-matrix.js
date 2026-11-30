@@ -35,7 +35,10 @@
  * cell); with a base URL the case probes liveness, then the seeded fixture
  * (poll, feed, form, site/page, query, account) — an unseeded fixture skips
  * with its own named reason instead of failing, so the #6237 cell can turn
- * cases green one fixture at a time.</p>
+ * cases green one fixture at a time. The forms summaries leg adds a third
+ * level: without the published DTS HTTPS origin or the provisioned
+ * deliverymanager credential it skips naming the retrieval gap (the
+ * summaries surface is BASIC + CONFIDENTIAL, #6375).</p>
  *
  * <p>URL paths below use {@code /} (web origins, not OS file paths). File
  * paths are joined with {@code node:path} so the suite stays portable.</p>
@@ -63,6 +66,14 @@ const DATE_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
 
 /** Skip reason when no DTS-providing cell is configured (shared cell contract). */
 const SKIP_NO_DTS_BASE = dtsCell.SKIP_NO_DTS_BASE;
+
+/**
+ * Skip reason when the cell serves no DTS HTTPS origin (default H2 QA
+ * cell and pre-#6375 cells). The forms summaries retrieval rides the
+ * published DTS HTTPS origin from the {@code qa-up --with-dts} banner
+ * ({@code DTS_HTTPS_URL}); plain-HTTP callers only see its 302 redirect.
+ */
+const SKIP_NO_DTS_HTTPS = dtsCell.SKIP_NO_DTS_HTTPS;
 
 /**
  * Skip reason when the cell serves no DTS-providing origin at all.
@@ -110,6 +121,44 @@ function skipNoFixture(entry, detail) {
     "seed the US3 interaction fixture on the DTS cell (parent #6238) " +
     "to turn this case green"
   );
+}
+
+/**
+ * Skip reason when the forms summaries retrieval cannot run: no HTTPS
+ * origin published, or the deliverymanager-gated endpoint answers
+ * 401/403/302. Same shape as the deep forms-confirmation retrieval
+ * contract — the summaries surface is BASIC + CONFIDENTIAL, so the
+ * credential gap is a cell limitation, not a product failure.
+ *
+ * @param {{ name: string, label: string }} entry service entry
+ * @param {string} detail what was probed and what is missing
+ * @returns {string}
+ */
+function skipNoRetrieval(entry, detail) {
+  return (
+    `service ${entry.name} (${entry.label}): ${detail}; ` +
+    "the cell must publish the DTS HTTPS origin (DTS_HTTPS_URL) with the " +
+    "provisioned deliverymanager credential (DTS_DELIVERY_USER / " +
+    "DTS_DELIVERY_PASSWORD) to turn this case green (parent #6238)"
+  );
+}
+
+/**
+ * BASIC credential for the deliverymanager-gated retrieval surfaces.
+ * Same shape as
+ * {@code tests/helpers/forms-confirmation-matrix.js#deliveryAuthHeader}:
+ * explicit env wins, else the cell-provisioned default the seeder
+ * overwrites per run.
+ *
+ * @returns {{ Authorization: string }} BASIC auth header
+ */
+function deliveryAuthHeader() {
+  const user = process.env.DTS_DELIVERY_USER || "ps_manager";
+  const password =
+    process.env.DTS_DELIVERY_PASSWORD || "f2c57870308dc87f432e5912d4de6f8e322721ba";
+  return {
+    Authorization: `Basic ${Buffer.from(`${user}:${password}`).toString("base64")}`,
+  };
 }
 
 /**
@@ -162,7 +211,7 @@ const DTS_SERVICES = Object.freeze([
     fixtureEnv: "DTS_FIXTURE_FORM",
     fixtureDefault: "qamatrix-form",
     widget: "percForm",
-    interaction: "submit confirms and is retrievable: POST /forms/form/collect 2xx, GET /forms/form/cms/{form} 200",
+    interaction: "submit confirms and is retrievable: POST /forms/form/collect/ 302 to success.html, GET /forms/form/cms/{form} 200 over DTS HTTPS",
   }),
   Object.freeze({
     name: "comments",
@@ -381,6 +430,9 @@ module.exports = {
   skipNoDts,
   skipServiceDown,
   skipNoFixture,
+  skipNoRetrieval,
+  deliveryAuthHeader,
+  SKIP_NO_DTS_HTTPS,
   DTS_SERVICES,
   tagForService,
   dtsBaseUrl,
