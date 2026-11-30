@@ -412,7 +412,11 @@ A comment that contains a NUL character is refused before
 `POST /rest/editor/items/{id}/checkin`. The item stays checked out, and the host
 shows **That check-in comment contains a character that cannot be saved.**
 HTTP **400**, **403**, and **409** from that check-in are not success: the item
-stays checked out to you.
+stays checked out to you. The comment prompt does not lock the form, so
+confirming re-checks required fields first: emptying a required field after
+the prompt opens still blocks the check-in (no request is sent, that field
+shows **This field is required.**, and focus moves to its row), and the typed
+comment is kept for the next confirm.
 When the item is **not** checked out to you, the host is **view-only** (fields
 read-only; Save and Check In hidden). Use **Check Out** to take the lock. HTTP
 **403** (not allowed) and **409** (checked out to someone else) are shown as

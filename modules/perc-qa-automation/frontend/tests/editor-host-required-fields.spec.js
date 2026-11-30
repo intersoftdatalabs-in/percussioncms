@@ -290,4 +290,68 @@ test.describe("React Content Editor required field save errors", () => {
       expect(checkins).toEqual([]);
     },
   );
+
+  test(
+    "check-in confirm is blocked when a required field is emptied after the prompt opens",
+    { tag: ["@explorer-content-editor", "@editor", "@validation"] },
+    async ({ page }) => {
+      const checkins = [];
+      const pageErrors = [];
+      page.on("pageerror", (err) => pageErrors.push(String(err)));
+      page.on("console", (msg) => {
+        if (msg.type() === "error") {
+          pageErrors.push(msg.text());
+        }
+      });
+      page.on("request", (req) => {
+        const url = req.url();
+        if (/\/rest\/editor\/items\//.test(url) && /checkin/.test(url)) {
+          checkins.push(url);
+        }
+        if (isWorkflowCheckinUrl(url)) {
+          checkins.push(url);
+        }
+      });
+      await stubEditorApis(page, { putBody: FIELDS });
+      await page.goto(editorSpaUrl(BASE_URL, "contentId=42&mode=edit"));
+      await expect(page.locator(`[data-testid="${TEST_IDS.checkin}"]`)).toBeVisible({
+        timeout: 20_000,
+      });
+      // Fill the required field so the prompt opens, then empty it while the
+      // (non-modal) prompt is open — the confirm must re-validate (#7433).
+      await page.locator(`[data-testid="${TEST_IDS.fieldDisplayTitle}"]`).fill("Welcome");
+      await page.locator(`[data-testid="${TEST_IDS.checkin}"]`).click();
+      await expect(
+        page.locator(`[data-testid="${TEST_IDS.checkinComment}"]`),
+      ).toBeVisible();
+      await page
+        .locator(`[data-testid="${TEST_IDS.checkinCommentInput}"]`)
+        .fill("ship it");
+      await page.locator(`[data-testid="${TEST_IDS.fieldDisplayTitle}"]`).fill("");
+      await page.locator(`[data-testid="${TEST_IDS.checkinConfirm}"]`).click();
+      await expect(
+        page.locator(`[data-testid="${TEST_IDS.fieldErrorDisplayTitle}"]`),
+      ).toBeVisible();
+      await expect(page.locator(`[data-testid="${TEST_IDS.saveError}"]`)).toContainText(
+        /required fields before checking in/i,
+      );
+      await expect(
+        page.locator(`[data-testid="${TEST_IDS.fieldDisplayTitle}"]`),
+      ).toBeFocused();
+      await expect(page.locator(`[data-testid="${TEST_IDS.form}"]`)).toBeVisible();
+      // The prompt stays open with the typed comment: nothing was written and
+      // nothing was lost.
+      await expect(
+        page.locator(`[data-testid="${TEST_IDS.checkinComment}"]`),
+      ).toBeVisible();
+      await expect(
+        page.locator(`[data-testid="${TEST_IDS.checkinCommentInput}"]`),
+      ).toHaveValue("ship it");
+      expect(checkins).toEqual([]);
+      expect(pageErrors, `console/page errors: ${pageErrors.join(" | ")}`).toEqual([]);
+      await page.screenshot({
+        path: "test-results/live-proof-7433-checkin-confirm-block.png",
+      });
+    },
+  );
 });
