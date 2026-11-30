@@ -29,7 +29,8 @@
  * <p>The parity test ({@code tiptapTablePaste.test.ts}) asserts each entry
  * sanitizes to the listed fragments — and that the sanitized output parses
  * through a real TipTap editor into real tables (header rows as
- * {@code th}, merged cells kept, nested-table fallback named).</p>
+ * {@code th}, merged cells kept, nested tables kept as real nested
+ * tables with their own captions).</p>
  */
 
 export interface TablePasteCorpusEntry {
@@ -98,15 +99,15 @@ export const TABLE_PASTE_CORPUS: readonly TablePasteCorpusEntry[] = [
     mustNotContain: ["colspan=", "rowspan=", "mso-"],
   },
   {
-    name: "word nested table flattens behind a named marker",
+    name: "word nested table stays a real nested table",
     html:
       WORD_HEAD +
       '<table class="MsoTable"><tbody><tr><td>Outer' +
       "<table><tbody><tr><td>Inner one</td><td>Inner two</td></tr></tbody></table>" +
       "</td></tr></tbody></table>" +
       WORD_TAIL,
-    mustContain: ["<table>", "[Nested table]", "<p>Inner one</p>", "Outer"],
-    mustNotContain: ["mso-"],
+    mustContain: ["<table>", "<td><p>Outer</p><table>", "<td>Inner one</td>", "Outer"],
+    mustNotContain: ["mso-", "[Nested table]"],
   },
   {
     name: "word captioned table keeps a real leading caption",
@@ -119,7 +120,7 @@ export const TABLE_PASTE_CORPUS: readonly TablePasteCorpusEntry[] = [
     mustNotContain: ["mso-", 'class="MsoTable"'],
   },
   {
-    name: "word nested captioned table hoists the nested caption",
+    name: "word nested captioned table keeps a real nested caption",
     html:
       WORD_HEAD +
       '<table class="MsoTable"><tbody><tr><td>Outer' +
@@ -127,8 +128,8 @@ export const TABLE_PASTE_CORPUS: readonly TablePasteCorpusEntry[] = [
       "<tr><td>Inner one</td></tr></tbody></table>" +
       "</td></tr></tbody></table>" +
       WORD_TAIL,
-    mustContain: ["<table>", "<p>Inner caption</p>", "[Nested table]", "Inner one", "Outer"],
-    mustNotContain: ["<caption>", "mso-"],
+    mustContain: ["<table>", "<caption>Inner caption</caption>", "Inner one", "Outer"],
+    mustNotContain: ["<p>Inner caption</p>", "mso-", "[Nested table]"],
   },
   {
     name: "excel table with office namespaces and string cells",
