@@ -326,3 +326,57 @@ All third-party clusters are MIT, BSD, Apache-2.0, Public Domain, or dual
 MIT/GPL (MIT option selectable) — compatible. Two flags: (1) FontAwesome Free
 (CC-BY-4.0 fonts) — needs legal confirmation for redistribution; (2) never
 upgrade TinyMCE past 6.8.x without legal review (GPL-2.0). No GPL-only code found.
+
+## Slice 18 refresh (Nov 2026 — WebUI/CM1 slice 1, issue #7471)
+
+Re-verified on `origin/main` (`d156617276`): fresh inventory of the slice-1
+scope — `WebUI/src/main/webapp/cm/jslib/**`, the TinyMCE bundle +
+emoticons/theme assets, CodeMirror WebJar/Ant-unpacked output, and
+`modules/perc-tinymce/**/plugins` (first-party vs third-party). Method: file
+listing + header reads + byte-identity diffs across the three trees
+(`cm/jslib`, `cm/vendor/js/legacy`, `WebUI/war/jslib`) + repo-wide banner
+sweep + npm-registry availability checks. Full table was posted on #5627
+(issue #7471 comment); this section is the merge record.
+
+### Table — WebUI/CM1 vendored inventory (tip d156617276)
+
+| Path | What / version | SPDX license | How it loads | Consuming surfaces | npm availability | Apache-2.0 compat |
+|------|---------------|--------------|--------------|--------------------|------------------|-------------------|
+| `cm/jslib/profiles/3x/jquery/plugins/jquery-perc-retiredjs/jquery.deparam.js` | First-party BBQ-replacement shim (#5663; parse/merge derived from jQuery BBQ v1.1 MIT lineage, upstream notice retained #6734) | Apache-2.0 (file) + MIT notice | `<script>` in `common_js.jsp` twins + minify bundles | Classic schedule/asset surfaces via `$.deparam` | n/a (first-party) | n/a |
+| `cm/jslib/.../jquery-perc-retiredjs/timepicker.js` | Milesich jQuery UI Timepicker **0.2.1** (2009-08-11, dead upstream) — recorded fork, #7179 | **UNSTATED** (copyright, no grant) | `<script>` in `common_js.jsp` twins + `common-bundles.json` / `common-minuet-bundles.json` | sys_CalendarSimple control, PercScheduleDialog, PercFinderView, PercPageView | **none same-lineage** (`jquery-ui-timepicker-addon@1.6.3` verified incompatible lineage, itself stale since 2016) | n/a — dead upstream, keep-vendored decision stands |
+| `cm/jslib/.../jquery-percutils/jquery.percscrollable.js` | First-party scrollable shim, same `$.fn.scrollable` API (#7181) | Apache-2.0 | `<script>` in `common_js.jsp` twins (`DIRECT_LOADS` pin) | Classic template dialogs | n/a (first-party) | n/a |
+| `cm/jslib/.../jquery-percutils/jquery.percutils.js` | First-party classic-UI utils | Apache-2.0 | `<script>` in `common_js.jsp` twins | Classic CM1 UI | n/a (first-party) | n/a |
+| `cm/jslib/.../jquery-percutils/jquery.percxmldom.js` | First-party xmlDOM shim, same `$.xmlDOM` API (#7180) | Apache-2.0 | Packs + JSP tags (byte-identical in all three trees) | webmgt/editTemplate packs, JSP tags | n/a (first-party) | n/a |
+| `cm/jslib/.../momentjs/plugins/moment-jdateformatparser/simpledateformat.js` | Tim Down **2007-06-02** | Apache-2.0 | minify `common-ui-bundle.json` | Classic date-format consumers | **none usable** (npm `simpledateformat@0.0.0` is a 2012 README-less stub, not the Tim Down lib) | ✔ Apache-2.0 |
+| `cm/jslib/.../perc-retiredjs/simpledateformat.js` | Tim Down twin, **byte-identical** to the row above | Apache-2.0 | same bundle | same | same | ✔ Apache-2.0 |
+| `cm/vendor/js/legacy/...` (7-file mirror) | Mirror of the jslib set | same | mirror includes | same | same | same — **except** its `jquery.deparam.js` is the pre-#6734-notice cut (drift recorded in closed #7181; persists on tip) |
+| `WebUI/war/jslib/...` (8-file mirror) | Stale mirror (never packaged — #7167) | same | none (dead tree) | none | same | same — formatting/banner drift vs live (recorded #7181) |
+| `modules/perc-tinymce/**` (bundle + emoticons/theme + `plugins/percadvimage`, `percadvlink`, `percglobalvariables`, `percmorelink`, `rxinline`, `rxinserthtml`) | TinyMCE **6.8.6** bundle + first-party plugins — **REMOVED** (#5734, merged via #6638: 91 files, +409/−10128) | was MIT-only ≤ 6.8.x | gone (no loads) | none — editor is now TipTap (below) | n/a | n/a |
+| Editor replacement | **TipTap 3.33.0** (`@tiptap/*` in `WebUI/package.json` + `frontend/package.json`, lockfile-pinned, Dependabot-visible) | MIT (upstream) | npm graph | React editor host | ✔ tracked | ✔ |
+| CodeMirror WebJar/Ant-unpacked output | **none remains** — npm `codemirror@5.65.21` via `modules/perc-common-ui-bundle` esbuild (lockfile-pinned) | MIT (upstream) | npm bundle | delivery + editor surfaces | ✔ tracked | ✔ (#5626 CLOSED) |
+| `cm/widgets/htmldiff.js` (+ war twin, byte-identical) | tnwinc lineage pinned at `htmldiff@0.0.4` (2012-08-14, upstream repo deleted post-2026-04-archive) — RETAINED #7378 | MIT (banner + full text in file) | direct `<script>` (compare.jsp twins, common_js.jsp twins, static-bundles.json) | Revision-compare surface, PercCompareService | **REJECTED with evidence** (`htmldiff@0.0.4` verified still latest; source-only tarball, broken main) | ✔ |
+| `cm/WEB-INF/Owasp.CsrfGuard.js` | OWASP CSRFGuard client (©2011 Sheridan) — version-locked to server filter, recorded human gate (#5667 precedent) | BSD | 60+ classic JSPs | classic app | n/a (version-locked) | ✔ |
+| `WebUI/vendor/mkd-language/dist/index.js` | `@mkd/language@0.4.0` **file:-vendored** build dep (`file:./vendor/mkd-language`, MIT, `private: true`, "Do not edit dist") | MIT | build-time (both frontend package.jsons + vite.config.ts) | WebUI frontend build tooling (HTTP submission client), not shipped classic UI | **not registry-tracked** (`file:` dep — invisible to Dependabot version tracking) | ✔ — **new row for #7473 to adjudicate** (first-party-adjacent tooling; refresh-from-build provenance recorded in its package.json) |
+
+Non-rows (checked, no action): zero `*.min.js` under `cm/`; repo-wide
+third-party banner sweep under `cm/` returns only the files above (no
+unclassified vendors); `cm/testing/*` manual pages load QUnit from the npm
+devDep (#6068/#6271); `WebUI/war/` stays a never-packaged stale mirror
+(#7167 guard); first-party `TinymceConfig.js` twins in perc-packages widget
+payloads are out of slice (widget payloads owned by the #6319 cluster);
+`system/.../editorinline.js` + FastForward sample XML carry only stale
+first-party plugin *names*, no plugin code.
+
+### Disposition
+
+- **No new third-party rows** beyond the already-pinned set; **no GPL-only
+  code** (jModal removal landed, #7181 CLOSED).
+- **No new migration issues filed by this slice** — filing/ranking is slice 3
+  (#7473) scope. Two inputs handed to #7473: (1) the new
+  `@mkd/language` file:-vendored row above; (2) the `cm/vendor` +
+  `WebUI/war` mirror-drift consolidation follow-on (drift recorded in closed
+  #7181, still present on tip: vendor deparam lacks the #6734 notice, war
+  formatting drift).
+- **No code changes; no vendored copies added** (issue #7471 acceptance).
+  Open tracks stay open: #5622 (TinyMCE→TipTap epic), #7472 (slice 2),
+  #7473 (slice 3).
