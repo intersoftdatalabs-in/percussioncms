@@ -183,6 +183,22 @@ Automated H2 surface coverage lives in
 and the add-input keyboard path in
 `modules/perc-qa-automation/frontend/tests/developer-template-ct-add-keyboard.spec.js`.
 
+### Binding rows keyboard path
+
+The **Bindings** section edits JEXL variable bindings as client-side drafts
+until **Save template**. **Add binding** moves keyboard focus to the new
+row's variable input so a binding can be typed immediately. Pressing
+**Escape** in a row (order, variable, or expression) reverts that row to
+the stored values without calling the server; **Escape** on a row that was
+never saved discards the row instead. **Remove** drops the row locally and
+returns focus to the **Add binding** button. Only **Save template** writes:
+it sends `bindings` with the remaining rows (empty clears), while omitting
+the field on REST leaves bindings unchanged.
+
+Automated H2 surface coverage lives in
+`modules/perc-qa-automation/frontend/tests/developer-template-binding-rows-keyboard.spec.js`
+(`npm run test:surface -- --path tests/developer-template-binding-rows-keyboard.spec.js`).
+
 ### Contained slots
 
 The **Slots** section lists every catalog slot with a **Member** checkbox for

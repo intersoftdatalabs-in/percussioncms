@@ -172,11 +172,12 @@ function asSourceText(raw: unknown): string {
   return typeof raw === "string" ? raw : raw == null ? "" : String(raw);
 }
 
-function cloneBindings(list: unknown): TemplateBindingSummary[] {
+function cloneBindings(list: unknown): BindingRow[] {
   return asBindingList(list).map((b) => ({
     executionOrder: b.executionOrder,
     variable: b.variable || "",
     expression: b.expression == null ? "" : String(b.expression),
+    rowId: "",
   }));
 }
 
@@ -187,6 +188,7 @@ function BindingExpressionCell({
   expanded,
   onChange,
   onToggleExpand,
+  onKeyDown,
 }: {
   index: number;
   value: string;
@@ -194,6 +196,8 @@ function BindingExpressionCell({
   expanded: boolean;
   onChange: (next: string) => void;
   onToggleExpand: () => void;
+  /** #7425: Escape in the expression reverts the row to stored values. */
+  onKeyDown: (e: React.KeyboardEvent<HTMLElement>) => void;
 }): React.ReactElement {
   const long = isLongBindingExpression(value);
   const effectiveExpanded = long ? expanded : true;
@@ -221,6 +225,7 @@ function BindingExpressionCell({
         disabled={busy}
         spellCheck={false}
         onChange={(e) => onChange(e.target.value)}
+        onKeyDown={onKeyDown}
       />
       {long ? (
         <button
@@ -261,6 +266,14 @@ function bindingsEqual(a: TemplateBindingSummary[], b: TemplateBindingSummary[])
   }
   return true;
 }
+
+/**
+ * #7425: a bindings-table row with a stable identity. `rowId` is
+ * client-only (never sent on PUT — the save payload picks the three
+ * server fields) so Escape can revert a row to its own stored snapshot
+ * even after sibling rows are removed and indices shift.
+ */
+type BindingRow = TemplateBindingSummary & { rowId: string };
 
 function slotKey(s: { name?: string; guid?: { stringValue?: string; uuid?: number } }): string {
   if (s.name) return `name:${s.name}`;
@@ -316,7 +329,7 @@ export function TemplateDetailPanel({
   const [descriptionNotice, setDescriptionNotice] = useState<string | null>(null);
   const [descriptionBusy, setDescriptionBusy] = useState(false);
   const [source, setSource] = useState("");
-  const [bindings, setBindings] = useState<TemplateBindingSummary[]>([]);
+  const [bindings, setBindings] = useState<BindingRow[]>([]);
   const [slotKeys, setSlotKeys] = useState<Set<string>>(new Set());
   const [allSlots, setAllSlots] = useState<SlotSummary[]>([]);
   const [contentTypes, setContentTypes] = useState<NamedObjectRef[]>([]);
@@ -346,6 +359,46 @@ export function TemplateDetailPanel({
   const [expandedExprRows, setExpandedExprRows] = useState<Set<number>>(
     () => new Set(),
   );
+  /** #7425: Add binding button (focus return after row Remove / Escape-discard). */
+  const addBindingButtonRef = useRef<HTMLButtonElement | null>(null);
+  /** #7425: variable inputs by row index (autofocus the row appended by Add). */
+  const bindingVarInputRefs = useRef(new Map<number, HTMLInputElement>());
+  /** #7425: row index awaiting autofocus once the appended row mounts. */
+  const pendingBindingFocusRef = useRef<number | null>(null);
+  /** #7425: armed when a row unmounts via Remove / Escape-discard. */
+  const returnFocusToBindingAddRef = useRef(false);
+  /**
+   * #7425: monotonically increasing client row identity. Stored rows and
+   * appended drafts share one sequence so ids stay unique across
+   * load/save/add cycles within this panel mount.
+   */
+  const bindingRowSeqRef = useRef(0);
+  /**
+   * #7425: stored (server) snapshot per rowId. Escape reverts through this
+   * map instead of positional `initialBindings` so a surviving row keeps
+   * its own stored values after a sibling is removed. Rows without an
+   * entry were never saved and are discarded on Escape.
+   */
+  const storedBindingRowsRef = useRef(new Map<string, TemplateBindingSummary>());
+
+  /**
+   * #7425: attach fresh stable ids to server rows and record their stored
+   * snapshots. Every (re)load and every successful save re-baselines both.
+   */
+  function baselineBindingRows(list: unknown): BindingRow[] {
+    const rows = cloneBindings(list);
+    const snapshots = new Map<string, TemplateBindingSummary>();
+    for (const row of rows) {
+      row.rowId = `binding-${bindingRowSeqRef.current++}`;
+      snapshots.set(row.rowId, {
+        executionOrder: row.executionOrder,
+        variable: row.variable,
+        expression: row.expression,
+      });
+    }
+    storedBindingRowsRef.current = snapshots;
+    return rows;
+  }
   const copyFeedbackTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const gutterRef = useRef<HTMLDivElement | null>(null);
   const sourceEditRef = useRef<HTMLTextAreaElement | null>(null);
@@ -383,7 +436,7 @@ export function TemplateDetailPanel({
           setDescriptionError(null);
           setDescriptionNotice(null);
           setSource(sourceText);
-          setBindings(cloneBindings(d?.bindings));
+          setBindings(baselineBindingRows(d?.bindings));
           setExpandedExprRows(new Set());
           setSlotKeys(
             new Set(slotRows.map((s) => slotKey(s)).filter((k) => k.length > 0)),
@@ -454,6 +507,38 @@ export function TemplateDetailPanel({
     descriptionWasEditingRef.current = descriptionEditing;
   }, [descriptionEditing]);
 
+  // #7425: autofocus the appended binding row's variable input once it
+  // mounts, so a keyboard operator can type immediately after Add.
+  useLayoutEffect(() => {
+    const index = pendingBindingFocusRef.current;
+    if (index == null) {
+      return;
+    }
+    pendingBindingFocusRef.current = null;
+    const input = bindingVarInputRefs.current.get(index);
+    if (input && typeof input.focus === "function") {
+      input.focus();
+    }
+  }, [bindings]);
+
+  // #7425: a removed binding row unmounts its invoking Remove button and
+  // focus would fall back to <body>. Return focus to the Add binding
+  // button so keyboard users keep their place (mirrors #6905/#6733), but
+  // only when focus was actually lost — never steal a moved focus.
+  useLayoutEffect(() => {
+    if (!returnFocusToBindingAddRef.current) {
+      return;
+    }
+    returnFocusToBindingAddRef.current = false;
+    if (document.activeElement !== document.body) {
+      return;
+    }
+    const btn = addBindingButtonRef.current;
+    if (btn && !btn.disabled && typeof btn.focus === "function") {
+      btn.focus();
+    }
+  }, [bindings]);
+
   const initialBindings = cloneBindings(detail?.bindings);
   const initialSlotKeys = new Set(
     asSlotList(detail?.slots).map((s) => slotKey(s)).filter((k) => k.length > 0),
@@ -489,6 +574,8 @@ export function TemplateDetailPanel({
   }
 
   function removeBinding(index: number) {
+    // #7425: arm focus return — the row's Remove button unmounts with it.
+    returnFocusToBindingAddRef.current = true;
     setBindings((prev) => prev.filter((_, i) => i !== index));
     setExpandedExprRows((prev) => {
       const next = new Set<number>();
@@ -502,12 +589,18 @@ export function TemplateDetailPanel({
   }
 
   function addBinding() {
+    // #7425: autofocus the appended row's variable input once it mounts.
+    // The draft gets a fresh id with no stored snapshot, so Escape
+    // discards it instead of restoring a deleted sibling's values.
+    pendingBindingFocusRef.current = bindings.length;
+    const rowId = `binding-${bindingRowSeqRef.current++}`;
     setBindings((prev) => [
       ...prev,
       {
         executionOrder: prev.length + 1,
         variable: "",
         expression: "",
+        rowId,
       },
     ]);
     setNotice(null);
@@ -520,6 +613,35 @@ export function TemplateDetailPanel({
       else next.add(index);
       return next;
     });
+  }
+
+  // #7425: Escape in a row reverts that row to its own stored snapshot
+  // without writing — the bindings PUT only fires on Save, so Escape never
+  // calls the server. Identity (not position) keys the lookup, so a
+  // surviving row keeps its own stored values after a sibling is removed.
+  // A row with no stored snapshot was never saved and is discarded instead
+  // (focus returns to Add).
+  function handleBindingRowKeyDown(index: number, e: React.KeyboardEvent<HTMLElement>): void {
+    if (e.key !== "Escape") {
+      return;
+    }
+    if (busy || inflight.current) {
+      return;
+    }
+    const row = bindings[index];
+    const stored = row ? storedBindingRowsRef.current.get(row.rowId) : undefined;
+    if (stored) {
+      setBindings((prev) =>
+        prev.map((b, i) =>
+          i === index
+            ? { executionOrder: stored.executionOrder, variable: stored.variable, expression: stored.expression, rowId: b.rowId }
+            : b,
+        ),
+      );
+      setNotice(null);
+    } else {
+      removeBinding(index);
+    }
   }
 
   function toggleSlot(key: string) {
@@ -940,7 +1062,7 @@ export function TemplateDetailPanel({
     setDescriptionError(null);
     setDescriptionNotice(null);
     setSource(asSourceText(saved.templateSource));
-    setBindings(cloneBindings(saved.bindings));
+    setBindings(baselineBindingRows(saved.bindings));
     setSlotKeys(
       new Set(
         asSlotList(saved.slots)
@@ -1548,7 +1670,7 @@ export function TemplateDetailPanel({
                   <tbody>
                     {bindings.map((b, i) => (
                       <tr
-                        key={`binding-${i}`}
+                        key={b.rowId}
                         style={tableRow}
                         data-testid={`developer-tpl-binding-row-${i}`}
                       >
@@ -1565,6 +1687,7 @@ export function TemplateDetailPanel({
                                 executionOrder: Number(e.target.value) || i + 1,
                               })
                             }
+                            onKeyDown={(e) => handleBindingRowKeyDown(i, e)}
                           />
                         </td>
                         <td style={{ padding: "8px" }}>
@@ -1573,7 +1696,15 @@ export function TemplateDetailPanel({
                             style={{ ...inputStyle, fontFamily: "monospace" }}
                             value={b.variable || ""}
                             disabled={busy}
+                            ref={(el) => {
+                              if (el) {
+                                bindingVarInputRefs.current.set(i, el);
+                              } else {
+                                bindingVarInputRefs.current.delete(i);
+                              }
+                            }}
                             onChange={(e) => updateBinding(i, { variable: e.target.value })}
+                            onKeyDown={(e) => handleBindingRowKeyDown(i, e)}
                           />
                         </td>
                         <BindingExpressionCell
@@ -1583,6 +1714,7 @@ export function TemplateDetailPanel({
                           expanded={expandedExprRows.has(i)}
                           onChange={(next) => updateBinding(i, { expression: next })}
                           onToggleExpand={() => toggleExprExpanded(i)}
+                          onKeyDown={(e) => handleBindingRowKeyDown(i, e)}
                         />
                         <td style={{ padding: "8px" }}>
                           <button
@@ -1610,6 +1742,7 @@ export function TemplateDetailPanel({
             <button
               type="button"
               data-testid="developer-tpl-binding-add"
+              ref={addBindingButtonRef}
               disabled={busy}
               onClick={addBinding}
               style={{

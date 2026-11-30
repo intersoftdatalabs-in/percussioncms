@@ -1820,4 +1820,154 @@ describe("TemplateDetailPanel", () => {
       "status",
     );
   });
+
+  it("Add binding autofocuses the new row variable input (#7425)", async () => {
+    getTemplateDetailMock.mockResolvedValue(sampleDetail);
+    render(<TemplateDetailPanel idOrName="perc.page" onBack={() => undefined} />);
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-tpl-bindings-table")).toBeTruthy();
+    });
+    fireEvent.click(screen.getByTestId("developer-tpl-binding-add"));
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-tpl-binding-var-1")).toBeTruthy();
+    });
+    expect(screen.getByTestId("developer-tpl-binding-var-1")).toHaveFocus();
+    expect(updateTemplateDetailMock).not.toHaveBeenCalled();
+  });
+
+  it("Escape reverts a stored binding row without writing (#7425)", async () => {
+    getTemplateDetailMock.mockResolvedValue(sampleDetail);
+    render(<TemplateDetailPanel idOrName="perc.page" onBack={() => undefined} />);
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-tpl-binding-var-0")).toBeTruthy();
+    });
+    fireEvent.change(screen.getByTestId("developer-tpl-binding-var-0"), {
+      target: { value: "$edited" },
+    });
+    expect((screen.getByTestId("developer-tpl-binding-var-0") as HTMLInputElement).value).toBe(
+      "$edited",
+    );
+    fireEvent.keyDown(screen.getByTestId("developer-tpl-binding-var-0"), {
+      key: "Escape",
+    });
+    expect((screen.getByTestId("developer-tpl-binding-var-0") as HTMLInputElement).value).toBe(
+      "$x",
+    );
+    expect(updateTemplateDetailMock).not.toHaveBeenCalled();
+  });
+
+  it("Escape in the expression reverts the row without writing (#7425)", async () => {
+    getTemplateDetailMock.mockResolvedValue(sampleDetail);
+    render(<TemplateDetailPanel idOrName="perc.page" onBack={() => undefined} />);
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-tpl-binding-expr-0")).toBeTruthy();
+    });
+    fireEvent.change(screen.getByTestId("developer-tpl-binding-expr-0"), {
+      target: { value: "edited" },
+    });
+    fireEvent.keyDown(screen.getByTestId("developer-tpl-binding-expr-0"), {
+      key: "Escape",
+    });
+    expect((screen.getByTestId("developer-tpl-binding-expr-0") as HTMLTextAreaElement).value).toBe(
+      "1",
+    );
+    expect(updateTemplateDetailMock).not.toHaveBeenCalled();
+  });
+
+  it("Escape discards a never-saved row and returns focus to Add (#7425)", async () => {
+    getTemplateDetailMock.mockResolvedValue(sampleDetail);
+    render(<TemplateDetailPanel idOrName="perc.page" onBack={() => undefined} />);
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-tpl-bindings-table")).toBeTruthy();
+    });
+    fireEvent.click(screen.getByTestId("developer-tpl-binding-add"));
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-tpl-binding-var-1")).toBeTruthy();
+    });
+    fireEvent.change(screen.getByTestId("developer-tpl-binding-var-1"), {
+      target: { value: "$draft" },
+    });
+    fireEvent.keyDown(screen.getByTestId("developer-tpl-binding-var-1"), {
+      key: "Escape",
+    });
+    await waitFor(() => {
+      expect(screen.queryByTestId("developer-tpl-binding-var-1")).toBeNull();
+    });
+    expect(screen.queryByTestId("developer-tpl-binding-row-1")).toBeNull();
+    expect(screen.getByTestId("developer-tpl-binding-add")).toHaveFocus();
+    expect(updateTemplateDetailMock).not.toHaveBeenCalled();
+  });
+
+  it("Remove returns focus to the Add binding button without writing (#7425)", async () => {
+    getTemplateDetailMock.mockResolvedValue(sampleDetail);
+    render(<TemplateDetailPanel idOrName="perc.page" onBack={() => undefined} />);
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-tpl-binding-remove-0")).toBeTruthy();
+    });
+    fireEvent.click(screen.getByTestId("developer-tpl-binding-remove-0"));
+    await waitFor(() => {
+      expect(screen.queryByTestId("developer-tpl-binding-row-0")).toBeNull();
+    });
+    expect(screen.getByTestId("developer-tpl-binding-add")).toHaveFocus();
+    expect(updateTemplateDetailMock).not.toHaveBeenCalled();
+  });
+
+  it("Escape after a sibling removal reverts the surviving row to its own stored values (#7425)", async () => {
+    getTemplateDetailMock.mockResolvedValue({
+      ...sampleDetail,
+      bindings: [
+        { executionOrder: 1, variable: "$a", expression: "1" },
+        { executionOrder: 2, variable: "$b", expression: "2" },
+      ],
+    });
+    render(<TemplateDetailPanel idOrName="perc.page" onBack={() => undefined} />);
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-tpl-binding-remove-1")).toBeTruthy();
+    });
+    // Remove the first stored row without saving: the survivor shifts to
+    // index 0 but must keep its own ($b) stored snapshot, not row A's.
+    fireEvent.click(screen.getByTestId("developer-tpl-binding-remove-0"));
+    await waitFor(() => {
+      expect(screen.queryByTestId("developer-tpl-binding-expr-1")).toBeNull();
+    });
+    fireEvent.change(screen.getByTestId("developer-tpl-binding-var-0"), {
+      target: { value: "$edited" },
+    });
+    fireEvent.keyDown(screen.getByTestId("developer-tpl-binding-var-0"), {
+      key: "Escape",
+    });
+    expect((screen.getByTestId("developer-tpl-binding-var-0") as HTMLInputElement).value).toBe(
+      "$b",
+    );
+    expect((screen.getByTestId("developer-tpl-binding-expr-0") as HTMLTextAreaElement).value).toBe(
+      "2",
+    );
+    expect(updateTemplateDetailMock).not.toHaveBeenCalled();
+  });
+
+  it("Remove of a non-final row returns focus to the Add binding button (#7425)", async () => {
+    getTemplateDetailMock.mockResolvedValue({
+      ...sampleDetail,
+      bindings: [
+        { executionOrder: 1, variable: "$a", expression: "1" },
+        { executionOrder: 2, variable: "$b", expression: "2" },
+      ],
+    });
+    render(<TemplateDetailPanel idOrName="perc.page" onBack={() => undefined} />);
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-tpl-binding-remove-0")).toBeTruthy();
+    });
+    // Stable row keys unmount the removed row's own controls, so focus is
+    // lost to <body> and returns to Add instead of landing on the next
+    // row's Remove button.
+    (screen.getByTestId("developer-tpl-binding-remove-0") as HTMLButtonElement).focus();
+    fireEvent.click(screen.getByTestId("developer-tpl-binding-remove-0"));
+    await waitFor(() => {
+      expect((screen.getByTestId("developer-tpl-binding-var-0") as HTMLInputElement).value).toBe(
+        "$b",
+      );
+    });
+    expect(screen.getByTestId("developer-tpl-binding-add")).toHaveFocus();
+    expect(updateTemplateDetailMock).not.toHaveBeenCalled();
+  });
 });
