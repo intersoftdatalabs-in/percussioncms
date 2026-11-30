@@ -766,9 +766,11 @@ public class PipelinesResource {
   }
 
   /**
-   * Persist the native IR updater write policy (insert/update/delete allow flags) on an
-   * update-kind resource. All-false persists a fully locked resource. Does not rewrite classic
-   * XML Applications. Persisted flags drive execute-time enforcement (UPD-04).
+   * Persist the native IR updater write policy (insert/update/delete allow flags plus ordered key
+   * columns) on an update-kind resource. All-false persists a fully locked resource. Key columns
+   * (UPD-02) are validated fail-closed against the resource's mapped backend columns (UPD-03):
+   * blank, duplicate, or unknown entries are 400. Does not rewrite classic XML Applications.
+   * Persisted flags drive execute-time enforcement (UPD-04).
    */
   @PUT
   @Path("/{app}/resources/{resource}/updater")
@@ -777,8 +779,9 @@ public class PipelinesResource {
   @Operation(
       summary = "Persist native pipeline updater write policy on a resource",
       description =
-          "Admin only. Saves the insert/update/delete allow flags on native IR."
-              + " All-false locks the resource (execute rejects every mutation)."
+          "Admin only. Saves the insert/update/delete allow flags plus ordered key columns on"
+              + " native IR. All-false locks the resource (execute rejects every mutation)."
+              + " Key columns must match the resource's mapped backend columns."
               + " Classic XML Applications stay read-only.",
       responses = {
         @ApiResponse(

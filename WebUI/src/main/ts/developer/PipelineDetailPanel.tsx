@@ -498,6 +498,9 @@ function IrResourceCard({
               {updater.updateColumnCount != null
                 ? ` · cols ${updater.updateColumnCount}`
                 : ""}
+              {Array.isArray(updater.keyColumns) && updater.keyColumns.length > 0
+                ? ` · keys ${updater.keyColumns.join(", ")}`
+                : ""}
             </dd>
           </>
         ) : null}
@@ -719,6 +722,7 @@ export function PipelineDetailPanel({
   const [updaterInsert, setUpdaterInsert] = useState(false);
   const [updaterUpdate, setUpdaterUpdate] = useState(false);
   const [updaterDelete, setUpdaterDelete] = useState(false);
+  const [updaterKeyColumns, setUpdaterKeyColumns] = useState("");
   const [updaterBusy, setUpdaterBusy] = useState(false);
   const [updaterError, setUpdaterError] = useState<string | null>(null);
   const [updaterNotice, setUpdaterNotice] = useState<string | null>(null);
@@ -810,6 +814,7 @@ export function PipelineDetailPanel({
     setUpdaterInsert(false);
     setUpdaterUpdate(false);
     setUpdaterDelete(false);
+    setUpdaterKeyColumns("");
     setUpdaterBusy(false);
     setUpdaterError(null);
     setUpdaterNotice(null);
@@ -954,6 +959,10 @@ export function PipelineDetailPanel({
     setUpdaterInsert((current) => (current === insert ? current : insert));
     setUpdaterUpdate((current) => (current === update ? current : update));
     setUpdaterDelete((current) => (current === remove ? current : remove));
+    const keys = Array.isArray(stored?.keyColumns)
+      ? stored.keyColumns.filter((k) => typeof k === "string" && k.trim() !== "").join(", ")
+      : "";
+    setUpdaterKeyColumns((current) => (current === keys ? current : keys));
   }, [ir, resourceName]);
 
   useEffect(() => {
@@ -1518,15 +1527,21 @@ export function PipelineDetailPanel({
     setUpdaterError(null);
     setUpdaterNotice(null);
     try {
+      const keyColumns = updaterKeyColumns
+        .split(",")
+        .map((entry) => entry.trim())
+        .filter((entry) => entry.length > 0);
       const saved: PipelineUpdater = await putUpdater(idOrName, resource, {
         allowInsert: updaterInsert,
         allowUpdate: updaterUpdate,
         allowDelete: updaterDelete,
+        keyColumns,
       });
       if (!mountedRef.current) return;
       setUpdaterInsert(saved.allowInsert === true);
       setUpdaterUpdate(saved.allowUpdate === true);
       setUpdaterDelete(saved.allowDelete === true);
+      setUpdaterKeyColumns((saved.keyColumns ?? []).join(", "));
       setUpdaterNotice(DEV_MSG.PIPE_UPDATER_SAVED);
       await refreshIrSilently();
     } catch (err: unknown) {
@@ -2985,6 +3000,31 @@ export function PipelineDetailPanel({
                   />
                   {DEV_MSG.PIPE_UPDATER_ALLOW_DELETE}
                 </label>
+              </div>
+              <div style={{ marginBottom: "12px" }}>
+                <label
+                  htmlFor="developer-pipe-updater-key-columns"
+                  style={{
+                    display: "block",
+                    fontSize: "0.9rem",
+                    marginBottom: "4px",
+                  }}
+                >
+                  {DEV_MSG.PIPE_UPDATER_KEY_COLUMNS}
+                </label>
+                <input
+                  id="developer-pipe-updater-key-columns"
+                  data-testid="developer-pipe-updater-key-columns"
+                  type="text"
+                  value={updaterKeyColumns}
+                  onChange={(e) => setUpdaterKeyColumns(e.target.value)}
+                  disabled={updaterBusy}
+                  placeholder={DEV_MSG.PIPE_UPDATER_KEY_COLUMNS_PLACEHOLDER}
+                  style={{ width: "100%", maxWidth: "28rem" }}
+                />
+                <p style={{ color: catalogColors.muted, fontSize: "0.85rem", margin: "4px 0 0" }}>
+                  {DEV_MSG.PIPE_UPDATER_KEY_COLUMNS_HINT}
+                </p>
               </div>
               <button
                 type="button"

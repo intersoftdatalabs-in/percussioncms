@@ -20,16 +20,20 @@ package com.percussion.rest.pipelines;
 import com.fasterxml.jackson.annotation.JsonInclude;
 import io.swagger.v3.oas.annotations.media.Schema;
 import jakarta.xml.bind.annotation.XmlRootElement;
+import java.util.ArrayList;
+import java.util.List;
 
 /**
  * Native IR write for the pipeline updater stage (UPD-01 independently enable insert/update/delete,
- * UPD-04 reject disallowed operations at execute time). All three flags {@code false} persists a
- * fully locked resource (execute rejects every mutation with a clear error); it is an explicit
- * locked policy, not a no-op. Omitted flags default to {@code false} on persist.
+ * UPD-02 ordered key columns for row identity, UPD-03 fail-closed key validation against the
+ * resource's mapped backend columns, UPD-04 reject disallowed operations at execute time). All three
+ * flags {@code false} persists a fully locked resource (execute rejects every mutation with a clear
+ * error); it is an explicit locked policy, not a no-op. Omitted flags default to {@code false} on
+ * persist; omitted key columns persist as an empty list.
  */
 @XmlRootElement(name = "PipelineUpdater")
 @JsonInclude(JsonInclude.Include.NON_NULL)
-@Schema(description = "Native pipeline updater write policy (insert/update/delete allow flags)")
+@Schema(description = "Native pipeline updater write policy (insert/update/delete allow flags plus ordered key columns)")
 public class PipelineUpdater {
 
   /** Inserts permitted (UPD-01). */
@@ -43,6 +47,14 @@ public class PipelineUpdater {
   /** Deletes permitted (UPD-01). */
   @Schema(description = "Deletes permitted")
   private Boolean allowDelete;
+
+  /**
+   * Ordered key columns for row identity (UPD-02). Each entry must be a non-blank backend column
+   * name known to the resource (mapper COLUMN backends or classic-imported keys); duplicates and
+   * unknown entries fail closed with 400 (UPD-03).
+   */
+  @Schema(description = "Ordered key columns for row identity; must match mapped backend columns")
+  private List<String> keyColumns = new ArrayList<>();
 
   public Boolean getAllowInsert() {
     return allowInsert;
@@ -66,6 +78,29 @@ public class PipelineUpdater {
 
   public void setAllowDelete(Boolean allowDelete) {
     this.allowDelete = allowDelete;
+  }
+
+  /**
+   * Ordered key columns for row identity (UPD-02), never {@code null}. The live list is returned
+   * (house pattern, peer {@code PipelineMapper.mappings}) so collection-merging binders populate
+   * the same instance the writer persists.
+   *
+   * @return live ordered key column list, never {@code null}
+   */
+  public List<String> getKeyColumns() {
+    if (keyColumns == null) {
+      keyColumns = new ArrayList<>();
+    }
+    return keyColumns;
+  }
+
+  /**
+   * Replace the ordered key columns. A {@code null} value clears the list.
+   *
+   * @param keyColumns ordered key column names, may be {@code null}
+   */
+  public void setKeyColumns(List<String> keyColumns) {
+    this.keyColumns = keyColumns != null ? new ArrayList<>(keyColumns) : new ArrayList<>();
   }
 
   /**

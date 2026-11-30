@@ -123,6 +123,14 @@ resources. It does not publish to an external registry.
   operation fails closed (for example `{"operation":"delete"}` against an
   insert-only policy returns **400** naming the blocked operation) before any
   backend write.
+- **Update policy key columns** persist ordered row-identity columns on the
+  same updater endpoint (`keyColumns: ["TYPE", "NAME"]`). Each entry must be a
+  non-blank backend column known to the resource — mapper `COLUMN` backends
+  (or classic-imported synchronizer keys) — and entries must be unique;
+  blank, duplicate, or unknown entries are **400**. Persist mapper field
+  mappings before keys when the resource has no mapped backend columns. Keys
+  are echoed back on save and shown in the Pipe IR summary (`keys …`); classic
+  synchronizer keys import automatically.
 - **Request tracing** turns last-trace capture on or off for the application
   via `PUT /services/pipelines/{idOrName}/tracing`. After **Test invoke**,
   **Last trace** loads `GET …/lastTrace` and shows stages with timings.
@@ -175,7 +183,7 @@ Graph editing and auxiliary-file transfer remain later slices
    - Stages present (page tank, backend tank, mapper, selector, pager, updater)
    - Backend tank tables (alias / table / datasource) and join count when present
    - Mapper mappings (document field ↔ backend column/extension)
-   - Selector method / where-clause count and updater allow flags when present
+   - Selector method / where-clause count and updater allow flags (plus key columns when present) when present
 2. Use **Back to list** to return to the catalog.
 
 If IR cannot be loaded (for example **404** for an unknown app or missing IR),

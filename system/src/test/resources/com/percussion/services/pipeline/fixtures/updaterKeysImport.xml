@@ -1,0 +1,101 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<PSXApplication active="no" enabled="yes" hidden="no"
+	id="391" startPriority="0" version="2.0">
+	<name>pipe_updaterKeysImport</name>
+	<description />
+	<requestRoot>pipe_updaterKeysImport</requestRoot>
+	<defaultRequestPage />
+	<appExtensionContext>application/_SYAMALA_999715055750/</appExtensionContext>
+	<maxThreads>0</maxThreads>
+	<maxRequestTime>0</maxRequestTime>
+	<maxRequestsInQueue>0</maxRequestsInQueue>
+	<userSessionEnabled>no</userSessionEnabled>
+	<userSessionTimeout>0</userSessionTimeout>
+	<requestTypeHtmlParamName>DBActionType</requestTypeHtmlParamName>
+	<requestTypeValueQuery>QUERY</requestTypeValueQuery>
+	<requestTypeValueInsert>INSERT</requestTypeValueInsert>
+	<requestTypeValueUpdate>UPDATE</requestTypeValueUpdate>
+	<requestTypeValueDelete>DELETE</requestTypeValueDelete>
+	<PSXDataSet id="12">
+		<name>DatasetUpdate</name>
+		<description />
+		<transactionType>none</transactionType>
+		<PSXUpdatePipe id="5300">
+			<name>UpdatePipe</name>
+			<description />
+			<PSXBackEndDataTank id="5291">
+				<PSXBackEndTable id="5290">
+					<alias>RXUPDATE</alias>
+					<table>RXUPDATE</table>
+					<datasource />
+				</PSXBackEndTable>
+			</PSXBackEndDataTank>
+			<PSXDataMapper id="5293" returnEmptyXml="no">
+				<PSXDataMapping groupId="1" id="0">
+					<PSXXmlField id="0">
+						<name>Properties/@Type</name>
+					</PSXXmlField>
+					<PSXBackEndColumn id="0">
+						<tableAlias>RXUPDATE</tableAlias>
+						<column>TYPE</column>
+						<columnAlias />
+					</PSXBackEndColumn>
+					<Conditionals />
+				</PSXDataMapping>
+				<PSXDataMapping groupId="1" id="0">
+					<PSXXmlField id="0">
+						<name>Properties/Property</name>
+					</PSXXmlField>
+					<PSXBackEndColumn id="0">
+						<tableAlias>RXUPDATE</tableAlias>
+						<column>NAME</column>
+						<columnAlias />
+					</PSXBackEndColumn>
+					<Conditionals />
+				</PSXDataMapping>
+			</PSXDataMapper>
+			<PSXDataSynchronizer id="5294" allowInserts="yes"
+				allowUpdates="yes" allowDeletes="no">
+				<PSXUpdateColumn id="0" isKey="yes" isEditable="no">
+					<PSXBackEndColumn id="0">
+						<tableAlias>RXUPDATE</tableAlias>
+						<column>TYPE</column>
+						<columnAlias />
+					</PSXBackEndColumn>
+				</PSXUpdateColumn>
+				<PSXUpdateColumn id="1" isKey="yes" isEditable="no">
+					<PSXBackEndColumn id="0">
+						<tableAlias>RXUPDATE</tableAlias>
+						<column>NAME</column>
+						<columnAlias />
+					</PSXBackEndColumn>
+				</PSXUpdateColumn>
+				<PSXUpdateColumn id="2" isKey="no" isEditable="yes">
+					<PSXBackEndColumn id="0">
+						<tableAlias>RXUPDATE</tableAlias>
+						<column>PRICE</column>
+						<columnAlias />
+					</PSXBackEndColumn>
+				</PSXUpdateColumn>
+			</PSXDataSynchronizer>
+		</PSXUpdatePipe>
+		<PSXPageDataTank id="11">
+			<schemaSource>file:Properties.dtd</schemaSource>
+			<actionTypeXmlField />
+		</PSXPageDataTank>
+		<PSXRequestor directDataStream="no" id="0">
+			<requestPage>sys_rxupdate</requestPage>
+			<SelectionParams />
+			<ValidationRules />
+			<characterEncoding>UTF-8</characterEncoding>
+			<MimeProperties>
+				<htm>
+					<PSXTextLiteral id="0">
+						<text>text/html</text>
+					</PSXTextLiteral>
+				</htm>
+			</MimeProperties>
+		</PSXRequestor>
+		<PSXResultPageSet id="0" />
+	</PSXDataSet>
+</PSXApplication>

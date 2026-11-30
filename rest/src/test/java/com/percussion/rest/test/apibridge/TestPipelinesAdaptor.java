@@ -212,6 +212,9 @@ public class TestPipelinesAdaptor implements IPipelinesAdaptor {
     if (out.getAllowDelete() == null) {
       out.setAllowDelete(Boolean.FALSE);
     }
+    if (out.getKeyColumns() == null) {
+      out.setKeyColumns(List.of());
+    }
     return out;
   }
 

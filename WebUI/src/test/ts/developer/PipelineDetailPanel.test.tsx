@@ -1105,6 +1105,7 @@ describe("PipelineDetailPanel", () => {
         allowInsert: true,
         allowUpdate: false,
         allowDelete: true,
+        keyColumns: [],
       });
     });
     await waitFor(() => {
@@ -1149,6 +1150,96 @@ describe("PipelineDetailPanel", () => {
       (screen.getByTestId("developer-pipe-updater-allow-delete") as HTMLInputElement)
         .checked,
     ).toBe(false);
+  });
+
+  it("Admin saves updater key columns with the policy", async () => {
+    getApplicationDetail.mockResolvedValue(sampleDetail);
+    putUpdater.mockResolvedValue({
+      allowInsert: false,
+      allowUpdate: true,
+      allowDelete: false,
+      keyColumns: ["TYPE", "NAME"],
+    });
+    renderDetail(true);
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-pipe-updater")).toBeTruthy();
+    });
+    fireEvent.change(screen.getByTestId("developer-pipe-updater-key-columns"), {
+      target: { value: "TYPE,  NAME ," },
+    });
+    fireEvent.click(screen.getByTestId("developer-pipe-updater-allow-update"));
+    fireEvent.click(screen.getByTestId("developer-pipe-updater-save"));
+    await waitFor(() => {
+      expect(putUpdater).toHaveBeenCalledWith("sys_cmpDocuments", "contenteditor", {
+        allowInsert: false,
+        allowUpdate: true,
+        allowDelete: false,
+        keyColumns: ["TYPE", "NAME"],
+      });
+    });
+    await waitFor(() => {
+      expect(
+        (screen.getByTestId("developer-pipe-updater-key-columns") as HTMLInputElement)
+          .value,
+      ).toBe("TYPE, NAME");
+    });
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-pipe-updater-notice").textContent).toBe(
+        DEV_MSG.PIPE_UPDATER_SAVED,
+      );
+    });
+  });
+
+  it("Admin updater key columns prefill from stored IR", async () => {
+    getApplicationDetail.mockResolvedValue(sampleDetail);
+    getPipelineIr.mockResolvedValue({
+      irVersion: "1.0",
+      source: "NATIVE",
+      resources: [
+        {
+          name: "contenteditor",
+          kind: "update",
+          stages: {
+            updater: {
+              present: true,
+              allowInsert: false,
+              allowUpdate: true,
+              allowDelete: false,
+              keyColumns: ["TYPE", "NAME"],
+            },
+          },
+        },
+      ],
+    });
+    renderDetail(true);
+    await waitFor(() => {
+      expect(
+        (screen.getByTestId("developer-pipe-updater-key-columns") as HTMLInputElement)
+          .value,
+      ).toBe("TYPE, NAME");
+    });
+  });
+
+  it("Admin sees updater key validation errors inline", async () => {
+    getApplicationDetail.mockResolvedValue(sampleDetail);
+    putUpdater.mockRejectedValue({
+      status: 400,
+      statusText: "Bad Request",
+      body: "Updater keyColumns do not match mapped backend columns: nope_col",
+    });
+    renderDetail(true);
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-pipe-updater")).toBeTruthy();
+    });
+    fireEvent.change(screen.getByTestId("developer-pipe-updater-key-columns"), {
+      target: { value: "nope_col" },
+    });
+    fireEvent.click(screen.getByTestId("developer-pipe-updater-save"));
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-pipe-updater-error").textContent).toContain(
+        "nope_col",
+      );
+    });
   });
 
   it("Admin saves binary resource and retrieves fixture bytes", async () => {

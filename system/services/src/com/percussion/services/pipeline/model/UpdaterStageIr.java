@@ -17,9 +17,17 @@
 
 package com.percussion.services.pipeline.model;
 
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Objects;
 
-/** Update synchronizer stage (classic {@code PSDataSynchronizer} on update pipes). */
+/**
+ * Update synchronizer stage (classic {@code PSDataSynchronizer} on update pipes).
+ *
+ * <p>UPD-02: ordered key columns for row identity. Keys are backend column names
+ * (case-insensitive at match time, mirroring {@code PSPipelineSqlPlanner} request-key
+ * resolution); order is the persistence order supplied by the writer.
+ */
 public class UpdaterStageIr {
 
   private boolean present;
@@ -27,6 +35,7 @@ public class UpdaterStageIr {
   private boolean allowUpdate;
   private boolean allowDelete;
   private int updateColumnCount;
+  private List<String> keyColumns = new ArrayList<>();
 
   public boolean isPresent() {
     return present;
@@ -68,6 +77,25 @@ public class UpdaterStageIr {
     this.updateColumnCount = updateColumnCount;
   }
 
+  /**
+   * Ordered key columns for row identity (UPD-02), never {@code null}. Empty means the writer
+   * supplied no keys; execute then falls back to request-supplied keys.
+   *
+   * @return defensive copy of the ordered key columns
+   */
+  public List<String> getKeyColumns() {
+    return new ArrayList<>(keyColumns);
+  }
+
+  /**
+   * Replace the ordered key columns. A {@code null} value clears the list.
+   *
+   * @param keyColumns ordered key column names, may be {@code null}
+   */
+  public void setKeyColumns(List<String> keyColumns) {
+    this.keyColumns = keyColumns != null ? new ArrayList<>(keyColumns) : new ArrayList<>();
+  }
+
   @Override
   public boolean equals(Object o) {
     if (this == o) {
@@ -80,11 +108,13 @@ public class UpdaterStageIr {
         && allowInsert == that.allowInsert
         && allowUpdate == that.allowUpdate
         && allowDelete == that.allowDelete
-        && updateColumnCount == that.updateColumnCount;
+        && updateColumnCount == that.updateColumnCount
+        && Objects.equals(keyColumns, that.keyColumns);
   }
 
   @Override
   public int hashCode() {
-    return Objects.hash(present, allowInsert, allowUpdate, allowDelete, updateColumnCount);
+    return Objects.hash(present, allowInsert, allowUpdate, allowDelete, updateColumnCount,
+        keyColumns);
   }
 }

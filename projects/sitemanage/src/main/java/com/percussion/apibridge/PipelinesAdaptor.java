@@ -103,10 +103,12 @@ import java.net.URI;
 import java.sql.Connection;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.function.BiFunction;
 import java.util.function.Function;
 import java.util.function.Supplier;
@@ -1162,6 +1164,7 @@ public class PipelinesAdaptor implements IPipelinesAdaptor {
       IPSPipelineIrService ir = irSupplier.get();
       PipelineIrDocument doc = loadOrImportPipelineDocument(ir, name, tok);
       PipelineResourceIr resource = findOrCreateUpdateResource(doc, safeResource);
+      requireValidKeyColumns(resource, stage);
       attachUpdaterStage(resource, stage);
       ir.save(doc);
       return fromUpdaterStageIr(stage);
@@ -1217,7 +1220,10 @@ public class PipelinesAdaptor implements IPipelinesAdaptor {
 
   /**
    * Normalize REST updater flags into an IR updater stage. Omitted flags default to {@code
-   * false}; all-false persists a fully locked resource (present, no operations allowed).
+   * false}; all-false persists a fully locked resource (present, no operations allowed). Key
+   * columns are carried over verbatim here and validated fail-closed by {@link
+   * #requireValidKeyColumns(PipelineResourceIr, UpdaterStageIr)} once the backing resource (and
+   * its mapped backend columns) is known.
    */
   static UpdaterStageIr toUpdaterStageIr(PipelineUpdater body) {
     UpdaterStageIr stage = new UpdaterStageIr();
@@ -1225,7 +1231,97 @@ public class PipelinesAdaptor implements IPipelinesAdaptor {
     stage.setAllowInsert(Boolean.TRUE.equals(body.getAllowInsert()));
     stage.setAllowUpdate(Boolean.TRUE.equals(body.getAllowUpdate()));
     stage.setAllowDelete(Boolean.TRUE.equals(body.getAllowDelete()));
+    stage.setKeyColumns(body.getKeyColumns());
     return stage;
+  }
+
+  /**
+   * Fail-closed key-column validation (UPD-03) against the resource's known backend column
+   * universe (mapper {@code COLUMN} backends, case-insensitive, mirroring execute-time {@code
+   * resolveKeySpec}). Blank entries, case-insensitive duplicates, keys unknown to the resource,
+   * and keys supplied when the resource has no mapped backend columns are all 400. An empty key
+   * list is valid (no row-identity constraint persisted). Order is preserved; stored entries are
+   * trimmed. Backend references may be qualified ({@code ALIAS.COLUMN}, the classic-import shape);
+   * comparison uses the bare column name, consistent with the SQL planner's {@code
+   * parseBackendColumn} last-segment rule.
+   */
+  static void requireValidKeyColumns(PipelineResourceIr resource, UpdaterStageIr stage) {
+    List<String> raw = stage.getKeyColumns();
+    List<String> ordered = new ArrayList<>();
+    Set<String> seen = new HashSet<>();
+    for (int i = 0; i < raw.size(); i++) {
+      String entry = raw.get(i) != null ? raw.get(i).trim() : "";
+      if (entry.isEmpty()) {
+        throw new WebApplicationException(
+            "Updater keyColumns entry " + (i + 1) + " is blank", 400);
+      }
+      if (!seen.add(bareColumnName(entry).toUpperCase(Locale.ROOT))) {
+        throw new WebApplicationException(
+            "Updater keyColumns entry is duplicated: " + entry, 400);
+      }
+      ordered.add(entry);
+    }
+    if (ordered.isEmpty()) {
+      stage.setKeyColumns(ordered);
+      return;
+    }
+    Set<String> universe = mappedBackendColumns(resource);
+    if (universe.isEmpty()) {
+      throw new WebApplicationException(
+          "Updater keyColumns require mapped backend columns on this resource:"
+              + " persist mapper COLUMN mappings first",
+          400);
+    }
+    List<String> unknown = new ArrayList<>();
+    for (String key : ordered) {
+      if (!universe.contains(bareColumnName(key).toUpperCase(Locale.ROOT))) {
+        unknown.add(key);
+      }
+    }
+    if (!unknown.isEmpty()) {
+      throw new WebApplicationException(
+          "Updater keyColumns do not match mapped backend columns: "
+              + String.join(", ", unknown),
+          400);
+    }
+    stage.setKeyColumns(ordered);
+  }
+
+  /**
+   * Bare column name for key comparison: the segment after the last {@code '.'} (classic mapper
+   * backends are qualified as {@code ALIAS.COLUMN}; native backends are usually bare). Mirrors the
+   * SQL planner's last-segment rule; never {@code null} for non-null input.
+   */
+  static String bareColumnName(String backend) {
+    String trimmed = backend != null ? backend.trim() : "";
+    int dot = trimmed.lastIndexOf('.');
+    String bare = dot >= 0 ? trimmed.substring(dot + 1).trim() : trimmed;
+    return bare.isEmpty() ? trimmed : bare;
+  }
+
+  /** Backend column names known to the resource via mapper {@code COLUMN} mappings. */
+  private static Set<String> mappedBackendColumns(PipelineResourceIr resource) {
+    Set<String> out = new HashSet<>();
+    if (resource == null || resource.getStages() == null) {
+      return out;
+    }
+    MapperStageIr mapper = resource.getStages().getMapper();
+    if (mapper == null || mapper.getMappings() == null) {
+      return out;
+    }
+    for (MappingEntryIr entry : mapper.getMappings()) {
+      if (entry == null) {
+        continue;
+      }
+      if (!MappingEntryIr.BACKEND_KIND_COLUMN.equals(entry.getBackendKind())) {
+        continue;
+      }
+      if (entry.getBackend() == null || entry.getBackend().isBlank()) {
+        continue;
+      }
+      out.add(bareColumnName(entry.getBackend()).toUpperCase(Locale.ROOT));
+    }
+    return out;
   }
 
   /** Convert a persisted IR updater stage back to the REST echo shape. */
@@ -1234,6 +1330,10 @@ public class PipelinesAdaptor implements IPipelinesAdaptor {
     out.setAllowInsert(stage != null && stage.isAllowInsert());
     out.setAllowUpdate(stage != null && stage.isAllowUpdate());
     out.setAllowDelete(stage != null && stage.isAllowDelete());
+    out.setKeyColumns(
+        stage != null && stage.getKeyColumns() != null
+            ? stage.getKeyColumns()
+            : List.of());
     return out;
   }
 

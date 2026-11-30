@@ -132,11 +132,13 @@ public interface IPipelinesAdaptor {
   PipelineMapper putMapper(URI baseUri, String appName, String resourceName, PipelineMapper body);
 
   /**
-   * Admin: persist the native IR updater write policy (insert/update/delete allow flags) on one
-   * update-kind resource (UPD-01). All three flags {@code false} persists a fully locked resource;
-   * execute then rejects every mutation per UPD-04. Classic XML Applications are not mutated.
+   * Admin: persist the native IR updater write policy (insert/update/delete allow flags plus
+   * ordered key columns) on one update-kind resource (UPD-01/UPD-02). All three flags {@code false}
+   * persists a fully locked resource; execute then rejects every mutation per UPD-04. Key columns
+   * are validated fail-closed against the resource's mapped backend columns (UPD-03): blank,
+   * duplicate, or unknown entries are 400. Classic XML Applications are not mutated.
    *
-   * @return saved updater policy (effective flags), never {@code null}
+   * @return saved updater policy (effective flags + ordered keys), never {@code null}
    */
   PipelineUpdater putUpdater(
       URI baseUri, String appName, String resourceName, PipelineUpdater body);

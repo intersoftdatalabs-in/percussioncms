@@ -502,6 +502,12 @@ export interface PipelineUpdater {
   allowUpdate?: boolean;
   /** Deletes permitted (UPD-01). All-false locks the resource. */
   allowDelete?: boolean;
+  /**
+   * Ordered key columns for row identity (UPD-02). Must match the resource's
+   * mapped backend columns; blank, duplicate, or unknown entries fail closed
+   * with 400 (UPD-03). Omitted means no keys persisted.
+   */
+  keyColumns?: string[];
 }
 
 /** Stage presence / inventory flags shared by IR stages. */
@@ -644,6 +650,8 @@ export interface PipelineIrUpdater extends PipelineIrStagePresence {
   allowUpdate?: boolean;
   allowDelete?: boolean;
   updateColumnCount?: number;
+  /** Ordered key columns for row identity persisted on update-kind resources (UPD-02). */
+  keyColumns?: string[];
 }
 
 /** Pipe stages for one IR resource. */

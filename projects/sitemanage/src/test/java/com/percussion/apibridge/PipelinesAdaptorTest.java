@@ -78,6 +78,7 @@ import com.percussion.servlets.PSSecurityFilter;
 import com.percussion.util.PSCollection;
 import jakarta.ws.rs.WebApplicationException;
 import java.net.URI;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -1737,6 +1738,205 @@ class PipelinesAdaptorTest {
       assertFalse(locked.isAllowUpdate());
       assertFalse(locked.isAllowDelete());
     }
+  }
+
+  @Test
+  void putUpdater_persistsOrderedKeyColumns() throws Exception {
+    PipelineIrDocument nativeDoc = updaterDocWithMapperColumns("sku", "name", "price");
+    IPSPipelineIrService ir = mock(IPSPipelineIrService.class);
+    when(ir.load("sys_cmpDocuments")).thenReturn(Optional.of(nativeDoc));
+    PipelinesAdaptor adaptor = updaterAdaptor(ir);
+
+    try (MockedStatic<PSSecurityFilter> security = mockStatic(PSSecurityFilter.class)) {
+      stubCurrentRequest(security);
+      PipelineUpdater body = new PipelineUpdater();
+      body.setAllowUpdate(Boolean.TRUE);
+      body.setKeyColumns(List.of("  name ", "SKU"));
+      PipelineUpdater saved =
+          adaptor.putUpdater(
+              URI.create("http://localhost/"), "sys_cmpDocuments", "orders", body);
+      assertEquals(List.of("name", "SKU"), saved.getKeyColumns());
+      assertEquals(Boolean.TRUE, saved.getAllowUpdate());
+      ArgumentCaptor<PipelineIrDocument> cap = ArgumentCaptor.forClass(PipelineIrDocument.class);
+      verify(ir).save(cap.capture());
+      UpdaterStageIr stage = cap.getValue().findResource("orders").getStages().getUpdater();
+      assertTrue(stage.isPresent());
+      assertEquals(List.of("name", "SKU"), stage.getKeyColumns());
+    }
+  }
+
+  @Test
+  void putUpdater_acceptsBareKeysAgainstQualifiedMapperBackends() throws Exception {
+    PipelineIrDocument nativeDoc = updaterDocWithMapperColumns("RXUPDATE.TYPE", "RXUPDATE.NAME");
+    IPSPipelineIrService ir = mock(IPSPipelineIrService.class);
+    when(ir.load("sys_cmpDocuments")).thenReturn(Optional.of(nativeDoc));
+    PipelinesAdaptor adaptor = updaterAdaptor(ir);
+
+    try (MockedStatic<PSSecurityFilter> security = mockStatic(PSSecurityFilter.class)) {
+      stubCurrentRequest(security);
+      PipelineUpdater body = new PipelineUpdater();
+      body.setAllowUpdate(Boolean.TRUE);
+      body.setKeyColumns(List.of("TYPE", "name"));
+      PipelineUpdater saved =
+          adaptor.putUpdater(
+              URI.create("http://localhost/"), "sys_cmpDocuments", "orders", body);
+      assertEquals(List.of("TYPE", "name"), saved.getKeyColumns());
+      ArgumentCaptor<PipelineIrDocument> cap = ArgumentCaptor.forClass(PipelineIrDocument.class);
+      verify(ir).save(cap.capture());
+      UpdaterStageIr stage = cap.getValue().findResource("orders").getStages().getUpdater();
+      assertEquals(List.of("TYPE", "name"), stage.getKeyColumns());
+    }
+  }
+
+  @Test
+  void putUpdater_rejectsDuplicateKeysAcrossQualification() throws Exception {
+    PipelineIrDocument nativeDoc = updaterDocWithMapperColumns("RXUPDATE.TYPE", "RXUPDATE.NAME");
+    IPSPipelineIrService ir = mock(IPSPipelineIrService.class);
+    when(ir.load("sys_cmpDocuments")).thenReturn(Optional.of(nativeDoc));
+    PipelinesAdaptor adaptor = updaterAdaptor(ir);
+
+    try (MockedStatic<PSSecurityFilter> security = mockStatic(PSSecurityFilter.class)) {
+      stubCurrentRequest(security);
+      PipelineUpdater body = new PipelineUpdater();
+      body.setKeyColumns(List.of("TYPE", "RXUPDATE.type"));
+      WebApplicationException ex =
+          assertThrows(
+              WebApplicationException.class,
+              () ->
+                  adaptor.putUpdater(
+                      URI.create("http://localhost/"), "sys_cmpDocuments", "orders", body));
+      assertEquals(400, ex.getResponse().getStatus());
+      verify(ir, never()).save(any());
+    }
+  }
+
+  @Test
+  void putUpdater_rejectsBlankKeyColumn() throws Exception {
+    PipelineIrDocument nativeDoc = updaterDocWithMapperColumns("sku", "name");
+    IPSPipelineIrService ir = mock(IPSPipelineIrService.class);
+    when(ir.load("sys_cmpDocuments")).thenReturn(Optional.of(nativeDoc));
+    PipelinesAdaptor adaptor = updaterAdaptor(ir);
+
+    try (MockedStatic<PSSecurityFilter> security = mockStatic(PSSecurityFilter.class)) {
+      stubCurrentRequest(security);
+      PipelineUpdater body = new PipelineUpdater();
+      body.setKeyColumns(List.of("sku", "   "));
+      WebApplicationException ex =
+          assertThrows(
+              WebApplicationException.class,
+              () ->
+                  adaptor.putUpdater(
+                      URI.create("http://localhost/"), "sys_cmpDocuments", "orders", body));
+      assertEquals(400, ex.getResponse().getStatus());
+      verify(ir, never()).save(any());
+    }
+  }
+
+  @Test
+  void putUpdater_rejectsDuplicateKeyColumn() throws Exception {
+    PipelineIrDocument nativeDoc = updaterDocWithMapperColumns("sku", "name");
+    IPSPipelineIrService ir = mock(IPSPipelineIrService.class);
+    when(ir.load("sys_cmpDocuments")).thenReturn(Optional.of(nativeDoc));
+    PipelinesAdaptor adaptor = updaterAdaptor(ir);
+
+    try (MockedStatic<PSSecurityFilter> security = mockStatic(PSSecurityFilter.class)) {
+      stubCurrentRequest(security);
+      PipelineUpdater body = new PipelineUpdater();
+      body.setKeyColumns(List.of("sku", "SKU"));
+      WebApplicationException ex =
+          assertThrows(
+              WebApplicationException.class,
+              () ->
+                  adaptor.putUpdater(
+                      URI.create("http://localhost/"), "sys_cmpDocuments", "orders", body));
+      assertEquals(400, ex.getResponse().getStatus());
+      verify(ir, never()).save(any());
+    }
+  }
+
+  @Test
+  void putUpdater_rejectsUnknownKeyColumn() throws Exception {
+    PipelineIrDocument nativeDoc = updaterDocWithMapperColumns("sku", "name");
+    IPSPipelineIrService ir = mock(IPSPipelineIrService.class);
+    when(ir.load("sys_cmpDocuments")).thenReturn(Optional.of(nativeDoc));
+    PipelinesAdaptor adaptor = updaterAdaptor(ir);
+
+    try (MockedStatic<PSSecurityFilter> security = mockStatic(PSSecurityFilter.class)) {
+      stubCurrentRequest(security);
+      PipelineUpdater body = new PipelineUpdater();
+      body.setKeyColumns(List.of("sku", "nope_col"));
+      WebApplicationException ex =
+          assertThrows(
+              WebApplicationException.class,
+              () ->
+                  adaptor.putUpdater(
+                      URI.create("http://localhost/"), "sys_cmpDocuments", "orders", body));
+      assertEquals(400, ex.getResponse().getStatus());
+      assertTrue(ex.getMessage().contains("nope_col"));
+      verify(ir, never()).save(any());
+    }
+  }
+
+  @Test
+  void putUpdater_rejectsKeysWithoutMappedBackendColumns() throws Exception {
+    IPSPipelineIrService ir = mock(IPSPipelineIrService.class);
+    PipelineIrDocument nativeDoc = new PipelineIrDocument();
+    nativeDoc.setSource(PipelineIrDocument.SOURCE_NATIVE);
+    nativeDoc.getApp().setName("sys_cmpDocuments");
+    when(ir.load("sys_cmpDocuments")).thenReturn(Optional.of(nativeDoc));
+    PipelinesAdaptor adaptor = updaterAdaptor(ir);
+
+    try (MockedStatic<PSSecurityFilter> security = mockStatic(PSSecurityFilter.class)) {
+      stubCurrentRequest(security);
+      PipelineUpdater body = new PipelineUpdater();
+      body.setKeyColumns(List.of("sku"));
+      WebApplicationException ex =
+          assertThrows(
+              WebApplicationException.class,
+              () ->
+                  adaptor.putUpdater(
+                      URI.create("http://localhost/"), "sys_cmpDocuments", "orders", body));
+      assertEquals(400, ex.getResponse().getStatus());
+      verify(ir, never()).save(any());
+    }
+  }
+
+  private static PipelineIrDocument updaterDocWithMapperColumns(String... backends) {
+    PipelineIrDocument nativeDoc = new PipelineIrDocument();
+    nativeDoc.setSource(PipelineIrDocument.SOURCE_NATIVE);
+    nativeDoc.getApp().setName("sys_cmpDocuments");
+    PipelineResourceIr resource = new PipelineResourceIr();
+    resource.setName("orders");
+    resource.setKind(PipelineResourceIr.KIND_UPDATE);
+    PipelineStagesIr stages = new PipelineStagesIr();
+    MapperStageIr mapper = new MapperStageIr();
+    mapper.setPresent(true);
+    List<MappingEntryIr> rows = new ArrayList<>();
+    for (String backend : backends) {
+      MappingEntryIr row = new MappingEntryIr();
+      row.setDocumentField(backend + "Field");
+      row.setBackend(backend);
+      row.setBackendKind(MappingEntryIr.BACKEND_KIND_COLUMN);
+      rows.add(row);
+    }
+    mapper.setMappings(rows);
+    stages.setMapper(mapper);
+    resource.setStages(stages);
+    nativeDoc.getResources().add(resource);
+    return nativeDoc;
+  }
+
+  private static PipelinesAdaptor updaterAdaptor(IPSPipelineIrService ir) {
+    PSApplicationSummary sum = summary(7, "sys_cmpDocuments", "docs", true, "r", false, false);
+    return new PipelinesAdaptor(
+        tok -> new PSApplicationSummary[] {sum},
+        () -> mock(IPSPipelineRuntimeService.class),
+        () -> ir,
+        (name, tok) -> mock(PSApplication.class),
+        () -> true,
+        noopLifecycle(),
+        (name, tok) -> detailNamed(name, true),
+        null);
   }
 
   @Test

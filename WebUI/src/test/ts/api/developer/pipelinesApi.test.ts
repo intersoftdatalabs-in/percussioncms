@@ -568,9 +568,15 @@ describe("pipelinesApi mapper mappings persist (#6714)", () => {
         allowInsert: true,
         allowUpdate: false,
         allowDelete: true,
+        keyColumns: ["TYPE", "NAME"],
       }),
     ).toEqual({
-      PipelineUpdater: { allowInsert: true, allowUpdate: false, allowDelete: true },
+      PipelineUpdater: {
+        allowInsert: true,
+        allowUpdate: false,
+        allowDelete: true,
+        keyColumns: ["TYPE", "NAME"],
+      },
     });
     expect(
       unwrapPipelineUpdater({
