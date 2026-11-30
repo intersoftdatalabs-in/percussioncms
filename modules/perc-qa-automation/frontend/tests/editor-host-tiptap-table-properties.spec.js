@@ -25,6 +25,10 @@
  * schema/dialog level; this spec proves it live against the served SPA
  * bundle.</p>
  *
+ * <p>#7479 pins the dialog Apply to its opener table: a second test opens
+ * the dialog on table A, moves the caret into table B, and proves Apply
+ * names only A (B keeps no {@code aria-label}).</p>
+ *
  * <p>Tags: {@code @explorer-content-editor} {@code @editor} {@code @html} {@code @tiptap}</p>
  *
  * <p>Run (QA mode after {@code perc-devctl qa-up}):
@@ -292,6 +296,55 @@ test.describe("TipTap table-properties editing round-trip", () => {
       await page.locator('[data-testid="tiptap-table-props-apply-text"]').click();
       await expect(reloadedTable).not.toHaveAttribute("aria-label");
       await expect(reloadedTable.locator('th[scope="col"]')).toHaveCount(3);
+      expect(pageErrors, `console/page errors: ${pageErrors.join(" | ")}`).toEqual([]);
+      await expectNoSeriousA11yViolations(page, {
+        scope: `[data-testid="${TEST_IDS.host}"]`,
+      });
+    },
+  );
+
+  test(
+    "properties apply pins to the opener table when the caret moves (#7479)",
+    { tag: ["@explorer-content-editor", "@editor", "@html", "@tiptap"] },
+    async ({ page }) => {
+      const state = {
+        savedText:
+          "<table><tr><td>Alpha</td></tr></table>" +
+          "<p>Between</p>" +
+          "<table><tr><td>Beta</td></tr></table>",
+      };
+      const pageErrors = watchErrors(page);
+      await stubEditorApis(page, state);
+
+      await page.goto(editorSpaUrl(BASE_URL, "contentId=42&mode=edit"));
+      await expect(page.locator(`[data-testid="${TEST_IDS.host}"]`)).toBeVisible({
+        timeout: 20_000,
+      });
+      const editable = page.locator(`[data-testid="${TEST_IDS.fieldText}"]`);
+      const tableA = editable.locator("table").nth(0);
+      const tableB = editable.locator("table").nth(1);
+      await expect(tableA).toContainText("Alpha");
+      await expect(tableB).toContainText("Beta");
+
+      // Open the properties dialog on table A, then click into table B
+      // while the dialog is open (the #7479 cross-table wander).
+      await tableA.locator("td").first().click();
+      await page.locator('[data-testid="tiptap-table-properties-text"]').click();
+      const summaryInput = page.locator(
+        '[data-testid="tiptap-table-props-summary-text"]',
+      );
+      await expect(summaryInput).toBeVisible();
+      await tableB.locator("td").first().click();
+      // The dialog survives the caret move; Apply must still target A.
+      await expect(summaryInput).toBeVisible();
+      await summaryInput.fill("Opener name");
+      await page.locator('[data-testid="tiptap-table-props-apply-text"]').click();
+      await expect(tableA).toHaveAttribute("aria-label", "Opener name");
+      await expect(tableB).not.toHaveAttribute("aria-label");
+
+      await page.screenshot({
+        path: "test-results/live-proof-7479-opener-pin.png",
+      });
       expect(pageErrors, `console/page errors: ${pageErrors.join(" | ")}`).toEqual([]);
       await expectNoSeriousA11yViolations(page, {
         scope: `[data-testid="${TEST_IDS.host}"]`,

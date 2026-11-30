@@ -49,7 +49,7 @@ import { message } from "../../i18n/message";
 import { EDITOR_MSG } from "../messages";
 import styles from "../EditorHost.module.css";
 import { getTableCaptionText } from "./tiptapTableCaption";
-import { getTablePropertiesState } from "./tiptapTableProperties";
+import { getTablePos, getTablePropertiesState } from "./tiptapTableProperties";
 import { isPastedLinkHrefSafe } from "./tiptapWordPaste";
 
 export interface TipTapToolbarProps {
@@ -256,11 +256,15 @@ export function TipTapToolbar({ editor, name }: TipTapToolbarProps): React.React
   const [propsSummaryExisting, setPropsSummaryExisting] = useState(false);
   /**
    * Prefill snapshot for delta Apply: only toggles the author changed are
-   * written, so a summary-only Apply leaves mixed headers untouched.
+   * written, so a summary-only Apply leaves mixed headers untouched. The
+   * opener table position pins the Apply to the dialog's table (#7479), so
+   * a caret that wandered into another table while the dialog was open
+   * cannot redirect the write.
    */
   const propsSnapshot = useRef<{
     headerRow: boolean;
     headerColumn: boolean;
+    tablePos: number | null;
   } | null>(null);
   const toolbarRef = useRef<HTMLDivElement | null>(null);
   const linkButtonRef = useRef<HTMLButtonElement | null>(null);
@@ -376,6 +380,11 @@ export function TipTapToolbar({ editor, name }: TipTapToolbarProps): React.React
     propsSnapshot.current = {
       headerRow: current.headerRow,
       headerColumn: current.headerColumn,
+      // Pin the opener table: Apply resolves against this position, not
+      // the live selection (#7479). Non-null here — the button only arms
+      // inside a table — but read live so a stale dialog can never pin
+      // a phantom position.
+      tablePos: getTablePos(editor),
     };
     setPropsOpen(true);
   };
@@ -398,6 +407,10 @@ export function TipTapToolbar({ editor, name }: TipTapToolbarProps): React.React
             ? propsHeaderCol
             : null,
         summary: propsSummary,
+        // Opener-table pin (#7479): the dialog writes to the table it
+        // opened on even when the selection has since moved; a stale pin
+        // refuses instead of hitting another table.
+        tablePos: snapshot?.tablePos ?? null,
       })
       .run();
     collapseSelectionToCaret(editor);
@@ -407,6 +420,9 @@ export function TipTapToolbar({ editor, name }: TipTapToolbarProps): React.React
 
   const closePropsEditorAndRefocus = (): void => {
     setPropsOpen(false);
+    // Drop the opener pin with the dialog: a reopened dialog snapshots
+    // fresh, and no stale table position survives an Escape (#7479).
+    propsSnapshot.current = null;
     // Escape returns focus to the invoking properties button (dialog contract).
     propsButtonRef.current?.focus();
   };

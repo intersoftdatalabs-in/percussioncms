@@ -589,6 +589,48 @@ describe("TipTapToolbar", () => {
     }
   });
 
+  it("applies the properties dialog to the opener table after the selection moves (#7479)", () => {
+    const editor = makeEditor(
+      "<table><tr><td>Alpha</td></tr></table>" +
+        "<p>Between</p>" +
+        "<table><tr><td>Beta</td></tr></table>",
+    );
+    try {
+      let pos = -1;
+      editor.state.doc.descendants((node, p) => {
+        if (pos === -1 && node.isText && (node.text ?? "").includes("Alpha")) {
+          pos = p + 1;
+        }
+      });
+      editor.commands.setTextSelection(pos);
+      const { rerender } = render(<TipTapToolbar editor={editor} name="text" />);
+      rerender(<TipTapToolbar editor={editor} name="text" />);
+      fireEvent.click(screen.getByTestId("tiptap-table-properties-text"));
+      // The dialog is open on table A; the author clicks into table B
+      // before applying (the #7479 cross-table wander).
+      let beta = -1;
+      editor.state.doc.descendants((node, p) => {
+        if (beta === -1 && node.isText && (node.text ?? "").includes("Beta")) {
+          beta = p + 1;
+        }
+      });
+      editor.commands.setTextSelection(beta);
+      const summary = screen.getByTestId(
+        "tiptap-table-props-summary-text",
+      ) as HTMLInputElement;
+      fireEvent.change(summary, { target: { value: "Opener name" } });
+      fireEvent.click(screen.getByTestId("tiptap-table-props-apply-text"));
+      const html = editor.getHTML();
+      // Table A took the name; table B is untouched.
+      expect(html).toContain('aria-label="Opener name"');
+      expect(html.match(/aria-label/g)).toHaveLength(1);
+      expect(html).toContain("<td><p>Beta</p></td>");
+      expect(html).not.toContain("<th");
+    } finally {
+      editor.destroy();
+    }
+  });
+
   it("closes the properties dialog on Escape and refocuses the button (#7450)", () => {
     const editor = makeEditor("<table><tr><td>Alpha</td></tr></table>");
     try {
