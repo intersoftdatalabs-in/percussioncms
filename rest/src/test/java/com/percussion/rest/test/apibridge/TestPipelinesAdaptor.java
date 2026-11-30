@@ -29,6 +29,7 @@ import com.percussion.rest.pipelines.PipelineResultPage;
 import com.percussion.rest.pipelines.PipelineHttpBackendTank;
 import com.percussion.rest.pipelines.PipelineMapper;
 import com.percussion.rest.pipelines.PipelineTracingSettings;
+import com.percussion.rest.pipelines.PipelineTransactionMode;
 import com.percussion.rest.pipelines.PipelineUpdater;
 import com.percussion.rest.pipelines.PipelineWebhookHooks;
 import com.percussion.services.pipeline.model.PipelineBinaryPayload;
@@ -211,6 +212,19 @@ public class TestPipelinesAdaptor implements IPipelinesAdaptor {
     }
     if (out.getAllowDelete() == null) {
       out.setAllowDelete(Boolean.FALSE);
+    }
+    if (out.getKeyColumns() == null) {
+      out.setKeyColumns(List.of());
+    }
+    return out;
+  }
+
+  @Override
+  public PipelineTransactionMode putTransactionMode(
+      URI baseUri, String appName, String resourceName, PipelineTransactionMode body) {
+    PipelineTransactionMode out = body != null ? body : new PipelineTransactionMode();
+    if (out.getMode() == null) {
+      out.setMode(PipelineTransactionMode.MODE_NONE);
     }
     return out;
   }

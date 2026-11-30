@@ -42,6 +42,7 @@ import com.percussion.design.objectstore.PSResultPageSet;
 import com.percussion.design.objectstore.PSResultPager;
 import com.percussion.design.objectstore.PSSingleHtmlParameter;
 import com.percussion.design.objectstore.PSTextLiteral;
+import com.percussion.design.objectstore.PSUpdateColumn;
 import com.percussion.design.objectstore.PSUpdatePipe;
 import com.percussion.design.objectstore.PSUnknownDocTypeException;
 import com.percussion.design.objectstore.PSUnknownNodeTypeException;
@@ -530,7 +531,35 @@ public final class PSClassicPipelineImporter {
     stage.setAllowDelete(sync.isDeletingAllowed());
     PSCollection cols = sync.getUpdateColumns();
     stage.setUpdateColumnCount(cols != null ? cols.size() : 0);
+    stage.setKeyColumns(extractKeyColumnNames(cols));
     return stage;
+  }
+
+  /**
+   * Ordered backend key column names from classic update columns (UPD-02). Only entries flagged
+   * {@code isKey} contribute; updateable-only columns are identity-neutral. Null-safe: malformed
+   * entries are skipped, never failing the import.
+   */
+  private static List<String> extractKeyColumnNames(PSCollection cols) {
+    List<String> keys = new ArrayList<>();
+    if (cols == null) {
+      return keys;
+    }
+    for (int i = 0; i < cols.size(); i++) {
+      Object entry = cols.get(i);
+      if (!(entry instanceof PSUpdateColumn update)) {
+        continue;
+      }
+      if (!update.isKey()) {
+        continue;
+      }
+      PSBackEndColumn backend = update.getColumn();
+      if (backend == null || StringUtils.isBlank(backend.getColumn())) {
+        continue;
+      }
+      keys.add(backend.getColumn().trim());
+    }
+    return keys;
   }
 
   private static String emptyToNull(String s) {

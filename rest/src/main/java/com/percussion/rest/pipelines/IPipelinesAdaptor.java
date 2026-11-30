@@ -132,14 +132,28 @@ public interface IPipelinesAdaptor {
   PipelineMapper putMapper(URI baseUri, String appName, String resourceName, PipelineMapper body);
 
   /**
-   * Admin: persist the native IR updater write policy (insert/update/delete allow flags) on one
-   * update-kind resource (UPD-01). All three flags {@code false} persists a fully locked resource;
-   * execute then rejects every mutation per UPD-04. Classic XML Applications are not mutated.
+   * Admin: persist the native IR updater write policy (insert/update/delete allow flags plus
+   * ordered key columns) on one update-kind resource (UPD-01/UPD-02). All three flags {@code false}
+   * persists a fully locked resource; execute then rejects every mutation per UPD-04. Key columns
+   * are validated fail-closed against the resource's mapped backend columns (UPD-03): blank,
+   * duplicate, or unknown entries are 400. Classic XML Applications are not mutated.
    *
-   * @return saved updater policy (effective flags), never {@code null}
+   * @return saved updater policy (effective flags + ordered keys), never {@code null}
    */
   PipelineUpdater putUpdater(
       URI baseUri, String appName, String resourceName, PipelineUpdater body);
+
+  /**
+   * Admin: persist the native IR transaction scope (TXN-01 per-row vs all-rows-together
+   * atomicity, TXN-02 multi-table writes in one transaction when configured) on one update-kind
+   * resource. The mode vocabulary is closed ({@code none}, {@code row}, {@code all}): blank or
+   * unknown modes are 400, and non-update resources are 400. Classic XML Applications are not
+   * mutated.
+   *
+   * @return saved transaction scope (normalized mode), never {@code null}
+   */
+  PipelineTransactionMode putTransactionMode(
+      URI baseUri, String appName, String resourceName, PipelineTransactionMode body);
 
   /**
    * Admin: persist a native IR result-page binding (request extension + stylesheet URI), or

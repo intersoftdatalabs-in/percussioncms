@@ -40,6 +40,9 @@ import {
   wrapPipelineUpdaterForWire,
   unwrapPipelineUpdater,
   putUpdater,
+  wrapPipelineTransactionModeForWire,
+  unwrapPipelineTransactionMode,
+  putTransactionMode,
   wrapPipelineBinaryResourceForWire,
   unwrapPipelineBinaryResource,
   putBinaryResource,
@@ -541,6 +544,16 @@ describe("pipelinesApi mapper mappings persist (#6714)", () => {
     ).toEqual([{ documentField: "itemSku", backend: "sku" }]);
   });
 
+  it("unwraps singular mapper mappings object into a one-row list", () => {
+    expect(
+      unwrapPipelineMapper({
+        PipelineMapper: {
+          mappings: { documentField: "itemSku", backend: "sku", backendKind: "COLUMN" },
+        },
+      }).mappings,
+    ).toEqual([{ documentField: "itemSku", backend: "sku", backendKind: "COLUMN" }]);
+  });
+
   it("putMapper PUTs encoded path with WRAP_ROOT body", async () => {
     const spy = vi.spyOn(client, "put").mockResolvedValue({
       mappings: [{ documentField: "itemSku", backend: "sku", backendKind: "COLUMN" }],
@@ -568,9 +581,15 @@ describe("pipelinesApi mapper mappings persist (#6714)", () => {
         allowInsert: true,
         allowUpdate: false,
         allowDelete: true,
+        keyColumns: ["TYPE", "NAME"],
       }),
     ).toEqual({
-      PipelineUpdater: { allowInsert: true, allowUpdate: false, allowDelete: true },
+      PipelineUpdater: {
+        allowInsert: true,
+        allowUpdate: false,
+        allowDelete: true,
+        keyColumns: ["TYPE", "NAME"],
+      },
     });
     expect(
       unwrapPipelineUpdater({
@@ -598,6 +617,34 @@ describe("pipelinesApi mapper mappings persist (#6714)", () => {
     });
     expect(out.allowInsert).toBe(true);
     expect(out.allowDelete).toBe(false);
+  });
+
+  it("wraps and unwraps PipelineTransactionMode", () => {
+    expect(wrapPipelineTransactionModeForWire({ mode: "all" })).toEqual({
+      PipelineTransactionMode: { mode: "all" },
+    });
+    expect(
+      unwrapPipelineTransactionMode({
+        PipelineTransactionMode: { mode: "row" },
+      }),
+    ).toEqual({ mode: "row" });
+    expect(() => unwrapPipelineTransactionMode(null)).toThrow(
+      "Transaction scope not found or empty response",
+    );
+  });
+
+  it("putTransactionMode PUTs encoded path with WRAP_ROOT body", async () => {
+    const spy = vi.spyOn(client, "put").mockResolvedValue({ mode: "all" });
+    const out = await putTransactionMode("app with spaces", "res/one", {
+      mode: "all",
+    });
+    expect(String(spy.mock.calls[0][0])).toContain(
+      `/pipelines/${encodeURIComponent("app with spaces")}/resources/${encodeURIComponent("res/one")}/transactionMode`,
+    );
+    expect(spy.mock.calls[0][1]).toEqual({
+      PipelineTransactionMode: { mode: "all" },
+    });
+    expect(out.mode).toBe("all");
   });
 });
 

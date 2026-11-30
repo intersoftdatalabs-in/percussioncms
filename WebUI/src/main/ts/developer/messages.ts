@@ -1305,12 +1305,29 @@ export const DEV_MSG_KEYS = {
   PIPE_UPDATER_ALLOW_INSERT: "perc.ui.developer@Allow inserts",
   PIPE_UPDATER_ALLOW_UPDATE: "perc.ui.developer@Allow updates",
   PIPE_UPDATER_ALLOW_DELETE: "perc.ui.developer@Allow deletes",
+  PIPE_UPDATER_KEY_COLUMNS: "perc.ui.developer@Key columns",
+  PIPE_UPDATER_KEY_COLUMNS_HINT:
+    "perc.ui.developer@Comma-separated backend key columns for row identity (UPD-02). Each entry must match a mapped backend column; blank, duplicate, or unknown entries are rejected (UPD-03). Leave empty to persist no keys.",
+  PIPE_UPDATER_KEY_COLUMNS_PLACEHOLDER: "perc.ui.developer@TYPE, NAME",
   PIPE_UPDATER_SAVE: "perc.ui.developer@Save update policy",
   PIPE_UPDATER_SAVING: "perc.ui.developer@Saving…",
   PIPE_UPDATER_SAVED: "perc.ui.developer@Update policy saved.",
   PIPE_UPDATER_SAVE_ERROR: "perc.ui.developer@Could not save update policy.",
   PIPE_UPDATER_RESOURCE_REQUIRED:
     "perc.ui.developer@Enter a resource name before saving the update policy.",
+  PIPE_TX_SCOPE: "perc.ui.developer@Transaction scope",
+  PIPE_TX_SCOPE_HINT:
+    "perc.ui.developer@Atomicity for multi-plan update mutations on this native update resource: none commits each plan independently, row commits each plan in its own transaction, all shares one transaction so any failure rolls back every plan. Unknown modes are rejected; classic XML Applications are not rewritten.",
+  PIPE_TX_SCOPE_MODE: "perc.ui.developer@Scope",
+  PIPE_TX_SCOPE_MODE_NONE: "perc.ui.developer@none — each plan auto-commits",
+  PIPE_TX_SCOPE_MODE_ROW: "perc.ui.developer@row — commit per plan",
+  PIPE_TX_SCOPE_MODE_ALL: "perc.ui.developer@all — one transaction, roll back all on failure",
+  PIPE_TX_SCOPE_SAVE: "perc.ui.developer@Save transaction scope",
+  PIPE_TX_SCOPE_SAVING: "perc.ui.developer@Saving…",
+  PIPE_TX_SCOPE_SAVED: "perc.ui.developer@Transaction scope saved.",
+  PIPE_TX_SCOPE_SAVE_ERROR: "perc.ui.developer@Could not save transaction scope.",
+  PIPE_TX_SCOPE_RESOURCE_REQUIRED:
+    "perc.ui.developer@Enter a resource name before saving the transaction scope.",
   PIPE_FILTER_RESOURCE_REQUIRED:
     "perc.ui.developer@Enter a resource name before saving filter groups.",
   PIPE_FILTER_INVALID: "perc.ui.developer@Filter group is invalid.",

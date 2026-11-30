@@ -502,7 +502,27 @@ export interface PipelineUpdater {
   allowUpdate?: boolean;
   /** Deletes permitted (UPD-01). All-false locks the resource. */
   allowDelete?: boolean;
+  /**
+   * Ordered key columns for row identity (UPD-02). Must match the resource's
+   * mapped backend columns; blank, duplicate, or unknown entries fail closed
+   * with 400 (UPD-03). Omitted means no keys persisted.
+   */
+  keyColumns?: string[];
 }
+
+/** Body for PUT /services/pipelines/{app}/resources/{resource}/transactionMode. */
+export interface PipelineTransactionMode {
+  /**
+   * Transaction scope (TXN-01/TXN-02): `none` (each plan auto-commits),
+   * `row` (each plan commits in its own transaction), `all` (one shared
+   * transaction; any failure rolls back all). Blank or unknown values fail
+   * closed with 400.
+   */
+  mode?: string;
+}
+
+/** Closed transaction-scope vocabulary in display order (TXN-01/TXN-02). */
+export const PIPELINE_TRANSACTION_MODES = ["none", "row", "all"] as const;
 
 /** Stage presence / inventory flags shared by IR stages. */
 export interface PipelineIrStagePresence {
@@ -644,6 +664,8 @@ export interface PipelineIrUpdater extends PipelineIrStagePresence {
   allowUpdate?: boolean;
   allowDelete?: boolean;
   updateColumnCount?: number;
+  /** Ordered key columns for row identity persisted on update-kind resources (UPD-02). */
+  keyColumns?: string[];
 }
 
 /** Pipe stages for one IR resource. */

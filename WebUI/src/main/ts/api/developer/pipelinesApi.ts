@@ -34,6 +34,7 @@ import type {
   PipelineMapper,
   PipelineRequestTrace,
   PipelineTracingSettings,
+  PipelineTransactionMode,
   PipelineUpdater,
   PipelineWebhookHooks,
 } from "./types";
@@ -508,10 +509,13 @@ export function unwrapPipelineMapper(payload: unknown): PipelineMapper {
   }
   const root = payload as Record<string, unknown>;
   const nested = root.PipelineMapper ?? root.pipelineMapper;
-  if (nested != null && typeof nested === "object" && !Array.isArray(nested)) {
-    return nested as PipelineMapper;
-  }
-  return root as PipelineMapper;
+  const out =
+    nested != null && typeof nested === "object" && !Array.isArray(nested)
+      ? (nested as PipelineMapper)
+      : (root as PipelineMapper);
+  // Single-row echoes arrive as a bare object (Jackson WRITE_SINGLE_ELEM
+  // unwrapping, peer #4384): normalize so row code can always `.map`.
+  return { ...out, mappings: jacksonSingularAsList(out.mappings) };
 }
 
 /**
@@ -569,6 +573,46 @@ export async function putUpdater(
     wrapPipelineUpdaterForWire(body),
   );
   return unwrapPipelineUpdater(payload);
+}
+
+/** Jackson WRAP/UNWRAP_ROOT_VALUE root for {@link PipelineTransactionMode}. */
+export const PIPELINE_TRANSACTION_MODE_ROOT = "PipelineTransactionMode";
+
+export function wrapPipelineTransactionModeForWire(body: PipelineTransactionMode): {
+  PipelineTransactionMode: PipelineTransactionMode;
+} {
+  return { [PIPELINE_TRANSACTION_MODE_ROOT]: body ?? {} };
+}
+
+export function unwrapPipelineTransactionMode(payload: unknown): PipelineTransactionMode {
+  if (payload == null || typeof payload !== "object" || Array.isArray(payload)) {
+    throw new Error("Transaction scope not found or empty response");
+  }
+  const root = payload as Record<string, unknown>;
+  const nested = root.PipelineTransactionMode ?? root.pipelineTransactionMode;
+  if (nested != null && typeof nested === "object" && !Array.isArray(nested)) {
+    return nested as PipelineTransactionMode;
+  }
+  return root as PipelineTransactionMode;
+}
+
+/**
+ * PUT /services/pipelines/{app}/resources/{resource}/transactionMode — Admin
+ * transaction scope (TXN-01/TXN-02). Unknown modes fail closed with 400;
+ * non-update resources are 400.
+ */
+export async function putTransactionMode(
+  app: string,
+  resource: string,
+  body: PipelineTransactionMode,
+): Promise<PipelineTransactionMode> {
+  const appKey = encodeURIComponent(app);
+  const resourceKey = encodeURIComponent(resource);
+  const payload = await put<unknown>(
+    `${PATHS.PIPELINES}/${appKey}/resources/${resourceKey}/transactionMode`,
+    wrapPipelineTransactionModeForWire(body),
+  );
+  return unwrapPipelineTransactionMode(payload);
 }
 
 /** Jackson WRAP/UNWRAP_ROOT_VALUE root for {@link PipelineBinaryResource}. */
