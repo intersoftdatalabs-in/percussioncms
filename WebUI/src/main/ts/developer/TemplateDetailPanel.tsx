@@ -712,6 +712,14 @@ export function TemplateDetailPanel({
       setLabelError(null);
       return;
     }
+    if (storedTemplateLabel(labelDraft) === "") {
+      // #7392: a blank label blocks the PUT before it fires, so the
+      // stored label is kept. Named alert, same as the control
+      // display-name required-field pattern (#7345).
+      setLabelError(TPL_LABEL_MSG.REQUIRED);
+      setLabelNotice(null);
+      return;
+    }
     labelInflight.current = true;
     setLabelBusy(true);
     setBusy(true);

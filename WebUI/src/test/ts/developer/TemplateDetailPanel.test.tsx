@@ -1254,7 +1254,66 @@ describe("TemplateDetailPanel", () => {
     expect(screen.getByTestId("developer-tpl-ct-name-0").textContent).toBe("percPage");
   });
 
-  it("keeps the name when a blank label is saved and on 400, 403, and 409", async () => {
+  it("blocks a blank label save with a named required alert and keeps the stored label", async () => {
+    const userDetail = {
+      ...sampleDetail,
+      name: "qa5407tpl",
+      label: "QA template",
+      description: "Folder list",
+      templateSource: "<p>stay</p>",
+      bindings: [{ executionOrder: 1, variable: "$qa", expression: "1" }],
+      slots: [{ name: "target", label: "Target" }],
+      associatedContentTypes: [{ name: "percPage", guid: { stringValue: "0-6-311" } }],
+    };
+    getTemplateDetailMock.mockResolvedValue(userDetail);
+    updateTemplateDetailMock.mockResolvedValue({ ...userDetail, label: "qa5407tpl" });
+    render(<TemplateDetailPanel idOrName="qa5407tpl" onBack={() => undefined} />);
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-tpl-set-label-edit")).toBeTruthy();
+    });
+    expect(screen.queryByTestId("developer-tpl-set-label-save")).toBeNull();
+    fireEvent.click(screen.getByTestId("developer-tpl-lock"));
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-tpl-lock-status").textContent).toMatch(/Locked by you/i);
+    });
+    // #7392: a blank draft blocks the PUT before it fires — the stored
+    // label is kept and a named required-field alert shows (#7345 pattern).
+    fireEvent.click(screen.getByTestId("developer-tpl-set-label-edit"));
+    fireEvent.change(screen.getByTestId("developer-tpl-set-label-input"), {
+      target: { value: "   " },
+    });
+    fireEvent.click(screen.getByTestId("developer-tpl-set-label-save"));
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-tpl-set-label-error")).toHaveTextContent(
+        TPL_LABEL_MSG.REQUIRED,
+      );
+    });
+    expect(updateTemplateDetailMock).not.toHaveBeenCalled();
+    expect(screen.getByTestId("developer-tpl-set-label-error")).toHaveAttribute("role", "alert");
+    expect(screen.getByTestId("developer-tpl-set-label-text").getAttribute("data-tpl-label")).toBe(
+      "QA template",
+    );
+    expect(screen.getByTestId("developer-tpl-detail-name").textContent).toBe("qa5407tpl");
+    expect((screen.getByTestId("developer-tpl-label") as HTMLInputElement).value).toBe(
+      "QA template",
+    );
+    expect((screen.getByTestId("developer-tpl-description") as HTMLInputElement).value).toBe(
+      "Folder list",
+    );
+    // The editor stays open so the operator can fix the draft; Escape
+    // cancels without writing (#7390).
+    expect(screen.getByTestId("developer-tpl-set-label-editor")).toBeTruthy();
+    fireEvent.keyDown(screen.getByTestId("developer-tpl-set-label-input"), {
+      key: "Escape",
+    });
+    expect(screen.queryByTestId("developer-tpl-set-label-editor")).toBeNull();
+    expect(updateTemplateDetailMock).not.toHaveBeenCalled();
+    expect(screen.getByTestId("developer-tpl-set-label-text").getAttribute("data-tpl-label")).toBe(
+      "QA template",
+    );
+  });
+
+  it("keeps the name on 400, 403, and 409 label saves", async () => {
     const userDetail = {
       ...sampleDetail,
       name: "qa5407tpl",
@@ -1278,22 +1337,10 @@ describe("TemplateDetailPanel", () => {
     });
     fireEvent.click(screen.getByTestId("developer-tpl-set-label-edit"));
     fireEvent.change(screen.getByTestId("developer-tpl-set-label-input"), {
-      target: { value: "   " },
+      target: { value: "later" },
     });
-    fireEvent.click(screen.getByTestId("developer-tpl-set-label-save"));
-    await waitFor(() => {
-      expect(screen.getByTestId("developer-tpl-set-label-notice").textContent).toBe(
-        TPL_LABEL_MSG.CLEARED,
-      );
-    });
-    expect(updateTemplateDetailMock).toHaveBeenCalledWith("qa5407tpl", { label: "" });
-    const blankSent = updateTemplateDetailMock.mock.calls.at(-1)?.[1] as Record<string, unknown>;
-    expect(blankSent).not.toHaveProperty("name");
-    expect(screen.getByTestId("developer-tpl-detail-name").textContent).toBe("qa5407tpl");
-    expect((screen.getByTestId("developer-tpl-label") as HTMLInputElement).value).toBe("qa5407tpl");
-    expect((screen.getByTestId("developer-tpl-description") as HTMLInputElement).value).toBe(
-      "Folder list",
-    );
+    fireEvent.click(screen.getByTestId("developer-tpl-set-label-cancel"));
+    expect(updateTemplateDetailMock).not.toHaveBeenCalled();
 
     for (const status of [400, 403, 409]) {
       updateTemplateDetailMock.mockRejectedValueOnce({
@@ -1312,7 +1359,7 @@ describe("TemplateDetailPanel", () => {
         );
       });
       expect(screen.getByTestId("developer-tpl-set-label-text").getAttribute("data-tpl-label")).toBe(
-        "qa5407tpl",
+        "QA template",
       );
       expect(screen.getByTestId("developer-tpl-detail-name").textContent).toBe("qa5407tpl");
       expect((screen.getByTestId("developer-tpl-description") as HTMLInputElement).value).toBe(
