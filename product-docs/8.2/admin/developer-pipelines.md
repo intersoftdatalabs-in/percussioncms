@@ -128,7 +128,9 @@ resources. It does not publish to an external registry.
   non-blank backend column known to the resource — mapper `COLUMN` backends
   (or classic-imported synchronizer keys) — and entries must be unique;
   blank, duplicate, or unknown entries are **400**. Persist mapper field
-  mappings before keys when the resource has no mapped backend columns. Keys
+  mappings before keys when the resource has no mapped backend columns. The
+  editor rejects blank entries client-side (for example `sku,,name` shows an
+  inline error and sends nothing); clear the field to persist no keys. Keys
   are echoed back on save and shown in the Pipe IR summary (`keys …`); classic
   synchronizer keys import automatically.
 - **Transaction scope** saves the atomicity mode for multi-plan update

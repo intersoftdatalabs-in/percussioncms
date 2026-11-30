@@ -1309,6 +1309,8 @@ export const DEV_MSG_KEYS = {
   PIPE_UPDATER_KEY_COLUMNS_HINT:
     "perc.ui.developer@Comma-separated backend key columns for row identity (UPD-02). Each entry must match a mapped backend column; blank, duplicate, or unknown entries are rejected (UPD-03). Leave empty to persist no keys.",
   PIPE_UPDATER_KEY_COLUMNS_PLACEHOLDER: "perc.ui.developer@TYPE, NAME",
+  PIPE_UPDATER_KEY_COLUMNS_BLANK:
+    "perc.ui.developer@Key column entries must not be blank. Remove the extra comma, or clear the field to persist no keys.",
   PIPE_UPDATER_SAVE: "perc.ui.developer@Save update policy",
   PIPE_UPDATER_SAVING: "perc.ui.developer@Saving…",
   PIPE_UPDATER_SAVED: "perc.ui.developer@Update policy saved.",
