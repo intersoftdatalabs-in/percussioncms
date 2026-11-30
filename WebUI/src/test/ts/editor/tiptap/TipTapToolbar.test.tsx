@@ -55,6 +55,7 @@ describe("TipTapToolbar", () => {
         "table-add-col",
         "table-remove-col",
         "table-delete",
+        "table-caption",
       ]) {
         expect(screen.getByTestId(`tiptap-${action}-text`)).toBeTruthy();
       }
@@ -397,5 +398,114 @@ describe("TipTapToolbar", () => {
     expect(
       (screen.getByTestId("tiptap-bullist-text") as HTMLButtonElement).disabled,
     ).toBe(true);
+  });
+
+  it("disables the table-caption control outside a table", () => {
+    const editor = makeEditor();
+    try {
+      render(<TipTapToolbar editor={editor} name="text" />);
+      expect(
+        (screen.getByTestId("tiptap-table-caption-text") as HTMLButtonElement)
+          .disabled,
+      ).toBe(true);
+    } finally {
+      editor.destroy();
+    }
+  });
+
+  it("edits a table caption through the caption dialog (#7448)", () => {
+    const editor = makeEditor();
+    try {
+      const { rerender } = render(<TipTapToolbar editor={editor} name="text" />);
+      const refresh = (): void => {
+        rerender(<TipTapToolbar editor={editor} name="text" />);
+      };
+      fireEvent.click(screen.getByTestId("tiptap-table-insert-text"));
+      refresh();
+      // The caption control arms once the selection is in the new table.
+      expect(
+        (screen.getByTestId("tiptap-table-caption-text") as HTMLButtonElement)
+          .disabled,
+      ).toBe(false);
+      fireEvent.click(screen.getByTestId("tiptap-table-caption-text"));
+      const input = screen.getByTestId(
+        "tiptap-caption-input-text",
+      ) as HTMLInputElement;
+      // No caption yet, so no remove hint and no dangling describedby.
+      expect(
+        screen.queryByText("Leave the caption empty to remove it."),
+      ).toBeNull();
+      expect(input.getAttribute("aria-describedby")).toBeNull();
+      fireEvent.change(input, { target: { value: "Sales" } });
+      fireEvent.click(screen.getByTestId("tiptap-caption-apply-text"));
+      const html = editor.getHTML();
+      expect(html).toContain("<caption>Sales</caption>");
+      expect(html.indexOf("<caption>")).toBeLessThan(html.indexOf("<tr>"));
+      // A leftover range here would let a fast follow-up Enter run against
+      // a stale selection (link-dialog parity, #5932).
+      expect(editor.state.selection.empty).toBe(true);
+    } finally {
+      editor.destroy();
+    }
+  });
+
+  it("prefills the caption dialog and removes the caption on empty apply (#7448)", () => {
+    const editor = makeEditor(
+      "<table><caption>Quarterly results</caption>" +
+        "<tr><td>Alpha</td></tr></table>",
+    );
+    try {
+      // Steer the caret into the table body (document-edge selections are
+      // outside every table node).
+      let pos = -1;
+      editor.state.doc.descendants((node, p) => {
+        if (pos === -1 && node.isText && (node.text ?? "").includes("Alpha")) {
+          pos = p + 1;
+        }
+      });
+      editor.commands.setTextSelection(pos);
+      const { rerender } = render(<TipTapToolbar editor={editor} name="text" />);
+      rerender(<TipTapToolbar editor={editor} name="text" />);
+      fireEvent.click(screen.getByTestId("tiptap-table-caption-text"));
+      const input = screen.getByTestId(
+        "tiptap-caption-input-text",
+      ) as HTMLInputElement;
+      expect(input.value).toBe("Quarterly results");
+      // Editing an existing caption names the empty-removes contract.
+      expect(
+        screen.getByText("Leave the caption empty to remove it."),
+      ).toBeTruthy();
+      expect(input.getAttribute("aria-describedby")).toBeTruthy();
+      fireEvent.change(input, { target: { value: "  " } });
+      fireEvent.click(screen.getByTestId("tiptap-caption-apply-text"));
+      expect(editor.getHTML()).not.toContain("<caption>");
+    } finally {
+      editor.destroy();
+    }
+  });
+
+  it("closes the caption dialog on Escape and refocuses the button (#7448)", () => {
+    const editor = makeEditor("<table><tr><td>Alpha</td></tr></table>");
+    try {
+      let pos = -1;
+      editor.state.doc.descendants((node, p) => {
+        if (pos === -1 && node.isText && (node.text ?? "").includes("Alpha")) {
+          pos = p + 1;
+        }
+      });
+      editor.commands.setTextSelection(pos);
+      render(<TipTapToolbar editor={editor} name="text" />);
+      fireEvent.click(screen.getByTestId("tiptap-table-caption-text"));
+      expect(screen.getByTestId("tiptap-caption-input-text")).toBeTruthy();
+      fireEvent.keyDown(screen.getByTestId("tiptap-caption-input-text"), {
+        key: "Escape",
+      });
+      expect(screen.queryByTestId("tiptap-caption-input-text")).toBeNull();
+      expect(document.activeElement?.getAttribute("data-testid")).toBe(
+        "tiptap-table-caption-text",
+      );
+    } finally {
+      editor.destroy();
+    }
   });
 });

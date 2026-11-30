@@ -18,9 +18,10 @@
  * editor: undo/redo, bold/italic/underline, text style (paragraph/headings),
  * alignment, bullet/numbered lists with indent/outdent, link/unlink with an
  * inline address editor, inline code/code block, and table editing (insert,
- * row/column add/remove, delete). Every control drives a StarterKit or
- * configured extension command — no custom plugins (slice #5652) — and
- * reports through the widget {@code onChange} HTML contract, so the existing
+ * row/column add/remove, delete, caption dialog), reporting through the
+ * widget {@code onChange} HTML contract. Every control drives a StarterKit,
+ * table-caption, or configured extension command — no custom plugins
+ * (slice #5652) — and reports through the same contract, so the existing
  * {@code PUT /services/itemmanagement/item/fields/{id}} persist path is
  * reused unchanged.</p>
  *
@@ -30,9 +31,9 @@
  *
  * <p>Keyboard contract (#6588, WAI-APG toolbar pattern): the toolbar keeps
  * a single tab stop via roving tabindex — Left/Right/Home/End move across
- * enabled controls, Enter/Space activate natively. The link editor is a
- * labelled dialog: opening moves focus to the address field and Escape
- * closes it returning focus to the Link button.</p>
+ * enabled controls, Enter/Space activate natively. The link and table
+ * caption editors are labelled dialogs: opening moves focus to the address
+ * field and Escape closes it returning focus to the invoking button.</p>
  */
 
 import type { ChainedCommands, Editor } from "@tiptap/core";
@@ -46,6 +47,7 @@ import React, {
 import { message } from "../../i18n/message";
 import { EDITOR_MSG } from "../messages";
 import styles from "../EditorHost.module.css";
+import { getTableCaptionText } from "./tiptapTableCaption";
 import { isPastedLinkHrefSafe } from "./tiptapWordPaste";
 
 export interface TipTapToolbarProps {
@@ -232,6 +234,7 @@ const CONTROL_ORDER = [
   "table-add-col",
   "table-remove-col",
   "table-delete",
+  "table-caption",
 ] as const;
 
 type ControlAction = (typeof CONTROL_ORDER)[number];
@@ -240,9 +243,14 @@ export function TipTapToolbar({ editor, name }: TipTapToolbarProps): React.React
   const [linkOpen, setLinkOpen] = useState(false);
   const [linkUrl, setLinkUrl] = useState("");
   const [linkError, setLinkError] = useState(false);
+  const [captionOpen, setCaptionOpen] = useState(false);
+  const [captionText, setCaptionText] = useState("");
+  const [captionExisting, setCaptionExisting] = useState(false);
   const toolbarRef = useRef<HTMLDivElement | null>(null);
   const linkButtonRef = useRef<HTMLButtonElement | null>(null);
   const linkInputRef = useRef<HTMLInputElement | null>(null);
+  const captionButtonRef = useRef<HTMLButtonElement | null>(null);
+  const captionInputRef = useRef<HTMLInputElement | null>(null);
   /**
    * Roving-tabindex slot (#6588): exactly one toolbar control is in the Tab
    * order at a time (WAI-APG toolbar pattern — ~25 tab stops collapse to
@@ -252,6 +260,8 @@ export function TipTapToolbar({ editor, name }: TipTapToolbarProps): React.React
   const [rovingAction, setRovingAction] = useState<string>("undo");
   const linkEditorId = `tiptap-link-editor-${name}`;
   const linkHintId = `tiptap-link-hint-${name}`;
+  const captionEditorId = `tiptap-caption-editor-${name}`;
+  const captionHintId = `tiptap-caption-hint-${name}`;
 
   // Opening the link editor moves focus into the address field (dialog
   // contract); the input mounts with the dialog so an effect covers it.
@@ -267,10 +277,54 @@ export function TipTapToolbar({ editor, name }: TipTapToolbarProps): React.React
     }
   }, [linkOpen]);
 
+  // Opening the caption editor moves focus into the caption field (dialog
+  // contract); the input mounts with the dialog so an effect covers it.
+  // When editing an existing caption the text is selected, so typing
+  // replaces it instead of appending.
+  useEffect(() => {
+    if (captionOpen) {
+      const input = captionInputRef.current;
+      input?.focus();
+      if (input && input.value) {
+        input.select();
+      }
+    }
+  }, [captionOpen]);
+
   const closeLinkEditorAndRefocus = (): void => {
     setLinkOpen(false);
     // Escape returns focus to the invoking Link button (dialog contract).
     linkButtonRef.current?.focus();
+  };
+
+  const openCaptionEditor = (): void => {
+    if (!editor) {
+      return;
+    }
+    // Prefill with the selected table's caption (empty when the table has
+    // none); the button stays disabled outside tables so null never opens.
+    const current = getTableCaptionText(editor);
+    if (current === null) {
+      return;
+    }
+    setCaptionText(current);
+    setCaptionExisting(current.length > 0);
+    setCaptionOpen(true);
+  };
+
+  const applyCaption = (): void => {
+    if (!editor) {
+      return;
+    }
+    editor.chain().focus().setTableCaption(captionText).run();
+    collapseSelectionToCaret(editor);
+    setCaptionOpen(false);
+  };
+
+  const closeCaptionEditorAndRefocus = (): void => {
+    setCaptionOpen(false);
+    // Escape returns focus to the invoking caption button (dialog contract).
+    captionButtonRef.current?.focus();
   };
 
   const focusControl = (action: ControlAction): void => {
@@ -648,6 +702,19 @@ export function TipTapToolbar({ editor, name }: TipTapToolbarProps): React.React
           disabled={!canRun(editor, (c) => c.deleteTable().run())}
           onPress={() => runCommand(editor, (c) => c.deleteTable().run())}
         />
+        <ToolButton
+          action="table-caption"
+          name={name}
+          label={message(EDITOR_MSG.TIPTAP_TABLE_CAPTION)}
+          visible="⊟☰"
+          disabled={
+            !canRun(editor, (c) => c.setTableCaption("caption").run())
+          }
+          buttonRef={captionButtonRef}
+          ariaExpanded={captionOpen}
+          ariaControls={captionEditorId}
+          onPress={openCaptionEditor}
+        />
       </span>
       {linkOpen ? (
         <span
@@ -714,6 +781,66 @@ export function TipTapToolbar({ editor, name }: TipTapToolbarProps): React.React
               {message(EDITOR_MSG.TIPTAP_LINK_UNSAFE)}
             </span>
           ) : null}
+        </span>
+      ) : null}
+      {captionOpen ? (
+        <span
+          role="dialog"
+          aria-label={message(EDITOR_MSG.TIPTAP_TABLE_CAPTION)}
+          id={captionEditorId}
+          className={styles.tiptapLinkEditor}
+          // Escape anywhere in the dialog closes it and returns focus to
+          // the invoking caption button (dialog contract).
+          onKeyDown={(e) => {
+            if (e.key === "Escape") {
+              e.stopPropagation();
+              closeCaptionEditorAndRefocus();
+            }
+          }}
+        >
+          <input
+            ref={captionInputRef}
+            data-testid={`tiptap-caption-input-${name}`}
+            aria-label={message(EDITOR_MSG.TIPTAP_TABLE_CAPTION_TEXT)}
+            aria-describedby={captionExisting ? captionHintId : undefined}
+            className={styles.tiptapLinkInput}
+            value={captionText}
+            onChange={(e) => {
+              setCaptionText(e.target.value);
+            }}
+            onKeyDown={(e) => {
+              if (e.key === "Enter") {
+                e.preventDefault();
+                applyCaption();
+              }
+            }}
+          />
+          {captionExisting ? (
+            <span id={captionHintId} className={styles.tiptapLinkHint}>
+              {message(EDITOR_MSG.TIPTAP_TABLE_CAPTION_EMPTY_HINT)}
+            </span>
+          ) : null}
+          <button
+            type="button"
+            data-testid={`tiptap-caption-apply-${name}`}
+            className={styles.tiptapLinkApply}
+            onMouseDown={(e) => e.preventDefault()}
+            onClick={applyCaption}
+          >
+            {message(EDITOR_MSG.TIPTAP_TABLE_CAPTION_APPLY)}
+          </button>
+          <button
+            type="button"
+            data-testid={`tiptap-caption-close-${name}`}
+            className={styles.tiptapLinkApply}
+            onMouseDown={(e) => e.preventDefault()}
+            onClick={closeCaptionEditorAndRefocus}
+          >
+            <span aria-hidden="true">✕</span>
+            <span className={styles.tiptapSrOnly}>
+              {message(EDITOR_MSG.TIPTAP_TABLE_CAPTION_CLOSE)}
+            </span>
+          </button>
         </span>
       ) : null}
     </div>

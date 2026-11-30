@@ -139,6 +139,12 @@ export const EDITOR_MSG = {
   TIPTAP_TABLE_ADD_COLUMN: "perc.ui.editor@Add column",
   TIPTAP_TABLE_REMOVE_COLUMN: "perc.ui.editor@Remove column",
   TIPTAP_TABLE_DELETE: "perc.ui.editor@Delete table",
+  TIPTAP_TABLE_CAPTION: "perc.ui.editor@Table caption",
+  TIPTAP_TABLE_CAPTION_TEXT: "perc.ui.editor@Caption text",
+  TIPTAP_TABLE_CAPTION_APPLY: "perc.ui.editor@Apply caption",
+  TIPTAP_TABLE_CAPTION_CLOSE: "perc.ui.editor@Close caption editor",
+  TIPTAP_TABLE_CAPTION_EMPTY_HINT:
+    "perc.ui.editor@Leave the caption empty to remove it.",
   TIPTAP_PERC_GROUP: "perc.ui.editor@Percussion content",
   TIPTAP_PERC_INLINE_LINK: "perc.ui.editor@Insert inline link",
   TIPTAP_PERC_INLINE_IMAGE: "perc.ui.editor@Insert inline image",
