@@ -145,6 +145,14 @@ export const EDITOR_MSG = {
   TIPTAP_TABLE_CAPTION_CLOSE: "perc.ui.editor@Close caption editor",
   TIPTAP_TABLE_CAPTION_EMPTY_HINT:
     "perc.ui.editor@Leave the caption empty to remove it.",
+  TIPTAP_TABLE_PROPERTIES: "perc.ui.editor@Table properties",
+  TIPTAP_TABLE_HEADER_ROW: "perc.ui.editor@First row is a header row",
+  TIPTAP_TABLE_HEADER_COL: "perc.ui.editor@First column is a header column",
+  TIPTAP_TABLE_SUMMARY: "perc.ui.editor@Table summary",
+  TIPTAP_TABLE_SUMMARY_EMPTY_HINT:
+    "perc.ui.editor@Leave the summary empty to remove it.",
+  TIPTAP_TABLE_PROPERTIES_APPLY: "perc.ui.editor@Apply table properties",
+  TIPTAP_TABLE_PROPERTIES_CLOSE: "perc.ui.editor@Close table properties editor",
   TIPTAP_PERC_GROUP: "perc.ui.editor@Percussion content",
   TIPTAP_PERC_INLINE_LINK: "perc.ui.editor@Insert inline link",
   TIPTAP_PERC_INLINE_IMAGE: "perc.ui.editor@Insert inline image",

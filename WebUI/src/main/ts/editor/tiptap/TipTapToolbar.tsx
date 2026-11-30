@@ -18,9 +18,9 @@
  * editor: undo/redo, bold/italic/underline, text style (paragraph/headings),
  * alignment, bullet/numbered lists with indent/outdent, link/unlink with an
  * inline address editor, inline code/code block, and table editing (insert,
- * row/column add/remove, delete, caption dialog), reporting through the
- * widget {@code onChange} HTML contract. Every control drives a StarterKit,
- * table-caption, or configured extension command — no custom plugins
+ * row/column add/remove, delete, caption and table-properties dialogs),
+ * reporting through the widget {@code onChange} HTML contract. Every
+ * control drives a StarterKit, table-caption, table-properties, or configured extension command — no custom plugins
  * (slice #5652) — and reports through the same contract, so the existing
  * {@code PUT /services/itemmanagement/item/fields/{id}} persist path is
  * reused unchanged.</p>
@@ -31,9 +31,10 @@
  *
  * <p>Keyboard contract (#6588, WAI-APG toolbar pattern): the toolbar keeps
  * a single tab stop via roving tabindex — Left/Right/Home/End move across
- * enabled controls, Enter/Space activate natively. The link and table
- * caption editors are labelled dialogs: opening moves focus to the address
- * field and Escape closes it returning focus to the invoking button.</p>
+ * enabled controls, Enter/Space activate natively. The link, table
+ * caption, and table-properties editors are labelled dialogs: opening moves
+ * focus to the first field and Escape closes it returning focus to the
+ * invoking button.</p>
  */
 
 import type { ChainedCommands, Editor } from "@tiptap/core";
@@ -48,6 +49,7 @@ import { message } from "../../i18n/message";
 import { EDITOR_MSG } from "../messages";
 import styles from "../EditorHost.module.css";
 import { getTableCaptionText } from "./tiptapTableCaption";
+import { getTablePropertiesState } from "./tiptapTableProperties";
 import { isPastedLinkHrefSafe } from "./tiptapWordPaste";
 
 export interface TipTapToolbarProps {
@@ -235,6 +237,7 @@ const CONTROL_ORDER = [
   "table-remove-col",
   "table-delete",
   "table-caption",
+  "table-properties",
 ] as const;
 
 type ControlAction = (typeof CONTROL_ORDER)[number];
@@ -246,11 +249,25 @@ export function TipTapToolbar({ editor, name }: TipTapToolbarProps): React.React
   const [captionOpen, setCaptionOpen] = useState(false);
   const [captionText, setCaptionText] = useState("");
   const [captionExisting, setCaptionExisting] = useState(false);
+  const [propsOpen, setPropsOpen] = useState(false);
+  const [propsHeaderRow, setPropsHeaderRow] = useState(false);
+  const [propsHeaderCol, setPropsHeaderCol] = useState(false);
+  const [propsSummary, setPropsSummary] = useState("");
+  const [propsSummaryExisting, setPropsSummaryExisting] = useState(false);
+  /**
+   * Prefill snapshot for delta Apply: only toggles the author changed are
+   * written, so a summary-only Apply leaves mixed headers untouched.
+   */
+  const propsSnapshot = useRef<{
+    headerRow: boolean;
+    headerColumn: boolean;
+  } | null>(null);
   const toolbarRef = useRef<HTMLDivElement | null>(null);
   const linkButtonRef = useRef<HTMLButtonElement | null>(null);
   const linkInputRef = useRef<HTMLInputElement | null>(null);
   const captionButtonRef = useRef<HTMLButtonElement | null>(null);
   const captionInputRef = useRef<HTMLInputElement | null>(null);
+  const propsButtonRef = useRef<HTMLButtonElement | null>(null);
   /**
    * Roving-tabindex slot (#6588): exactly one toolbar control is in the Tab
    * order at a time (WAI-APG toolbar pattern — ~25 tab stops collapse to
@@ -262,6 +279,11 @@ export function TipTapToolbar({ editor, name }: TipTapToolbarProps): React.React
   const linkHintId = `tiptap-link-hint-${name}`;
   const captionEditorId = `tiptap-caption-editor-${name}`;
   const captionHintId = `tiptap-caption-hint-${name}`;
+  const propsEditorId = `tiptap-table-props-editor-${name}`;
+  const propsSummaryHintId = `tiptap-table-props-summary-hint-${name}`;
+  const propsHeaderRowId = `tiptap-table-props-header-row-${name}`;
+  const propsHeaderColId = `tiptap-table-props-header-col-${name}`;
+  const propsSummaryId = `tiptap-table-props-summary-${name}`;
 
   // Opening the link editor moves focus into the address field (dialog
   // contract); the input mounts with the dialog so an effect covers it.
@@ -290,6 +312,15 @@ export function TipTapToolbar({ editor, name }: TipTapToolbarProps): React.React
       }
     }
   }, [captionOpen]);
+
+  // Opening the properties editor moves focus to the first control
+  // (dialog contract): the header-row checkbox leads so keyboard authors
+  // land on the toggles before the summary field.
+  useEffect(() => {
+    if (propsOpen) {
+      document.getElementById(propsHeaderRowId)?.focus();
+    }
+  }, [propsOpen, propsHeaderRowId]);
 
   const closeLinkEditorAndRefocus = (): void => {
     setLinkOpen(false);
@@ -325,6 +356,59 @@ export function TipTapToolbar({ editor, name }: TipTapToolbarProps): React.React
     setCaptionOpen(false);
     // Escape returns focus to the invoking caption button (dialog contract).
     captionButtonRef.current?.focus();
+  };
+
+  const openPropsEditor = (): void => {
+    if (!editor) {
+      return;
+    }
+    // Prefill with the selected table's live properties (header toggles
+    // plus summary); the button stays disabled outside tables so null
+    // never opens.
+    const current = getTablePropertiesState(editor);
+    if (current === null) {
+      return;
+    }
+    setPropsHeaderRow(current.headerRow);
+    setPropsHeaderCol(current.headerColumn);
+    setPropsSummary(current.summary);
+    setPropsSummaryExisting(current.summary.length > 0);
+    propsSnapshot.current = {
+      headerRow: current.headerRow,
+      headerColumn: current.headerColumn,
+    };
+    setPropsOpen(true);
+  };
+
+  const applyProps = (): void => {
+    if (!editor) {
+      return;
+    }
+    const snapshot = propsSnapshot.current;
+    editor
+      .chain()
+      .focus()
+      .applyTableProperties({
+        headerRow:
+          snapshot !== null && propsHeaderRow !== snapshot.headerRow
+            ? propsHeaderRow
+            : null,
+        headerColumn:
+          snapshot !== null && propsHeaderCol !== snapshot.headerColumn
+            ? propsHeaderCol
+            : null,
+        summary: propsSummary,
+      })
+      .run();
+    collapseSelectionToCaret(editor);
+    setPropsOpen(false);
+    propsSnapshot.current = null;
+  };
+
+  const closePropsEditorAndRefocus = (): void => {
+    setPropsOpen(false);
+    // Escape returns focus to the invoking properties button (dialog contract).
+    propsButtonRef.current?.focus();
   };
 
   const focusControl = (action: ControlAction): void => {
@@ -457,6 +541,7 @@ export function TipTapToolbar({ editor, name }: TipTapToolbarProps): React.React
 
   const styleValue = headingValue(editor);
   const linkActive = editor?.isActive("link") ?? false;
+  const propsArmed = editor !== null && getTablePropertiesState(editor) !== null;
 
   return (
     <RovingContext.Provider
@@ -715,6 +800,17 @@ export function TipTapToolbar({ editor, name }: TipTapToolbarProps): React.React
           ariaControls={captionEditorId}
           onPress={openCaptionEditor}
         />
+        <ToolButton
+          action="table-properties"
+          name={name}
+          label={message(EDITOR_MSG.TIPTAP_TABLE_PROPERTIES)}
+          visible="⊞⚙"
+          disabled={!propsArmed}
+          buttonRef={propsButtonRef}
+          ariaExpanded={propsOpen}
+          ariaControls={propsEditorId}
+          onPress={openPropsEditor}
+        />
       </span>
       {linkOpen ? (
         <span
@@ -839,6 +935,110 @@ export function TipTapToolbar({ editor, name }: TipTapToolbarProps): React.React
             <span aria-hidden="true">✕</span>
             <span className={styles.tiptapSrOnly}>
               {message(EDITOR_MSG.TIPTAP_TABLE_CAPTION_CLOSE)}
+            </span>
+          </button>
+        </span>
+      ) : null}
+      {propsOpen ? (
+        <span
+          role="dialog"
+          aria-label={message(EDITOR_MSG.TIPTAP_TABLE_PROPERTIES)}
+          id={propsEditorId}
+          className={styles.tiptapLinkEditor}
+          // Escape anywhere in the dialog closes it and returns focus to
+          // the invoking properties button (dialog contract).
+          onKeyDown={(e) => {
+            if (e.key === "Escape") {
+              e.stopPropagation();
+              closePropsEditorAndRefocus();
+            }
+          }}
+        >
+          {/*
+            * Label-forwarding guard (#5650): the editable host cancels click
+            * defaults so row clicks never forward to the Clear button.
+            * Checkboxes toggle on the click default, so the row stops
+            * propagation here — the forwarding the guard blocks is
+            * meaningless inside the dialog.
+            */}
+          <span
+            className={styles.tiptapLinkHint}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <input
+              id={propsHeaderRowId}
+              data-testid={`tiptap-table-props-header-row-${name}`}
+              type="checkbox"
+              checked={propsHeaderRow}
+              onChange={(e) => {
+                setPropsHeaderRow(e.target.checked);
+              }}
+            />{" "}
+            <label htmlFor={propsHeaderRowId}>
+              {message(EDITOR_MSG.TIPTAP_TABLE_HEADER_ROW)}
+            </label>
+          </span>
+          <span
+            className={styles.tiptapLinkHint}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <input
+              id={propsHeaderColId}
+              data-testid={`tiptap-table-props-header-col-${name}`}
+              type="checkbox"
+              checked={propsHeaderCol}
+              onChange={(e) => {
+                setPropsHeaderCol(e.target.checked);
+              }}
+            />{" "}
+            <label htmlFor={propsHeaderColId}>
+              {message(EDITOR_MSG.TIPTAP_TABLE_HEADER_COL)}
+            </label>
+          </span>
+          <input
+            id={propsSummaryId}
+            data-testid={`tiptap-table-props-summary-${name}`}
+            aria-label={message(EDITOR_MSG.TIPTAP_TABLE_SUMMARY)}
+            aria-describedby={
+              propsSummaryExisting ? propsSummaryHintId : undefined
+            }
+            className={styles.tiptapLinkInput}
+            value={propsSummary}
+            placeholder={message(EDITOR_MSG.TIPTAP_TABLE_SUMMARY)}
+            onChange={(e) => {
+              setPropsSummary(e.target.value);
+            }}
+            onKeyDown={(e) => {
+              if (e.key === "Enter") {
+                e.preventDefault();
+                applyProps();
+              }
+            }}
+          />
+          {propsSummaryExisting ? (
+            <span id={propsSummaryHintId} className={styles.tiptapLinkHint}>
+              {message(EDITOR_MSG.TIPTAP_TABLE_SUMMARY_EMPTY_HINT)}
+            </span>
+          ) : null}
+          <button
+            type="button"
+            data-testid={`tiptap-table-props-apply-${name}`}
+            className={styles.tiptapLinkApply}
+            onMouseDown={(e) => e.preventDefault()}
+            onClick={applyProps}
+          >
+            {message(EDITOR_MSG.TIPTAP_TABLE_PROPERTIES_APPLY)}
+          </button>
+          <button
+            type="button"
+            data-testid={`tiptap-table-props-close-${name}`}
+            className={styles.tiptapLinkApply}
+            onMouseDown={(e) => e.preventDefault()}
+            onClick={closePropsEditorAndRefocus}
+          >
+            <span aria-hidden="true">✕</span>
+            <span className={styles.tiptapSrOnly}>
+              {message(EDITOR_MSG.TIPTAP_TABLE_PROPERTIES_CLOSE)}
             </span>
           </button>
         </span>

@@ -29,7 +29,6 @@
 
 import type { AnyExtension } from "@tiptap/core";
 import { TableCell } from "@tiptap/extension-table-cell";
-import { TableHeader } from "@tiptap/extension-table-header";
 import { TableRow } from "@tiptap/extension-table-row";
 import { TextAlign } from "@tiptap/extension-text-align";
 import { Underline } from "@tiptap/extension-underline";
@@ -43,7 +42,7 @@ import {
   PercMoreLink,
 } from "./tiptapPercussionNodes";
 import { PercCaretCell } from "./tiptapCaretCell";
-import { CaptionableTable } from "./tiptapTableCaption";
+import { AccessibleTable, ScopedTableHeader } from "./tiptapTableProperties";
 
 /**
  * Build the toolbar-parity extension set.
@@ -79,10 +78,11 @@ export function createTipTapEditorExtensions(): AnyExtension[] {
     // Captions ride as a plain-text table attribute (#7448): a caption
     // child node would break the prosemirror-tables row model and serialize
     // inside <tbody>, so the attribute keeps every structure command intact
-    // while parsing/serializing real <caption> markup.
-    CaptionableTable,
+    // while parsing/serializing real <caption> markup. The #7450 summary
+    // accessible name and header scope ride the same attribute path.
+    AccessibleTable,
     TableRow,
-    TableHeader,
+    ScopedTableHeader,
     TableCell,
     // Active-cell highlight (#7403): a view-only caret-cell decoration so
     // Tab/Shift+Tab stops paint the landed cell, not just the caret.
