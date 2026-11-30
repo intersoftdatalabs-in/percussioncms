@@ -20,9 +20,10 @@
  *
  * The new label shows only after the existing template PUT succeeds.
  * The update sends the label only, so the name, description, bindings, slots,
- * content-type associations, and source stay. A blank label does not clear
- * the template name. Cancel does not write. HTTP 400, 403, and 409 leave the
- * previous label.
+ * content-type associations, and source stay. A blank label blocks the save
+ * with a named required-field inline error (#7392): no PUT fires and the
+ * stored label is kept. Cancel (or Escape) does not write. HTTP 400, 403,
+ * and 409 leave the previous label.
  *
  *   npm run test:surface -- --path tests/developer-template-label.spec.js
  *
@@ -201,7 +202,7 @@ test.describe("Developer set a template label (#5407)", () => {
     await loginAsAdmin(page);
   });
 
-  test("sets the label only after success and a blank label keeps the name", async ({ page }) => {
+  test("sets the label only after success and a blank label is blocked with a required error", async ({ page }) => {
     const { consoleErrors, pageErrors } = attachConsole(page);
     const name = uniqueTemplateName();
     const updateUrls = [];
@@ -376,31 +377,39 @@ test.describe("Developer set a template label (#5407)", () => {
 
       await page.locator('[data-testid="developer-tpl-set-label-edit"]').click();
       await page.locator('[data-testid="developer-tpl-set-label-input"]').fill("   ");
-      const clearedDone = page.waitForResponse((response) => isTemplateWrite(response.request()));
+      const writesBeforeBlank = updateUrls.length;
       await page.locator('[data-testid="developer-tpl-set-label-save"]').click();
-      const cleared = await clearedDone;
-      expect(cleared.status(), await cleared.text()).toBe(200);
-      expect(detailBody(cleared.request().postDataJSON())).toEqual({ label: "" });
+      // #7392: a blank label blocks the PUT before it fires — the stored
+      // label is kept and a named required-field alert shows (#7345 pattern).
+      await expect(page.locator('[data-testid="developer-tpl-set-label-error"]')).toContainText(
+        /required/i,
+      );
+      await expect(page.locator('[data-testid="developer-tpl-set-label-error"]')).toHaveAttribute(
+        "role",
+        "alert",
+      );
+      await page.screenshot({ path: "test-results/live-proof-7392-tpl-label-required.png" });
+      await page.waitForTimeout(1000);
+      expect(updateUrls.length, "a blank label must not update the template").toBe(
+        writesBeforeBlank,
+      );
+      await expect(labelText(page)).toHaveAttribute("data-tpl-label", "note");
+      await expect(page.locator('[data-testid="developer-tpl-label"]')).toHaveValue("note");
       await expect(page.locator('[data-testid="developer-tpl-detail-name"]')).toHaveText(name);
       await expect(page.locator('[data-testid="developer-tpl-description"]')).toHaveValue(
         "Folder list",
       );
-      await expect(page.locator('[data-testid="developer-tpl-source-edit"]')).toHaveValue(SOURCE);
-      await expect(page.locator('[data-testid="developer-tpl-binding-var-0"]')).toHaveValue(
-        BINDING_VAR,
-      );
-      await expect(page.locator('[data-testid="developer-tpl-ct-name-0"]')).toHaveText(CONTENT_TYPE);
-      await expect(page.locator('[data-testid="developer-tpl-label"]')).toHaveValue(name);
-      await expect(labelText(page)).toHaveAttribute("data-tpl-label", name);
+      await page.locator('[data-testid="developer-tpl-set-label-cancel"]').click();
+      await expect(page.locator('[data-testid="developer-tpl-set-label-input"]')).toHaveCount(0);
+      expect(updateUrls.length, "cancel must not update the template").toBe(writesBeforeBlank);
 
       const afterBlank = await page.request.get(templateUrl(name));
       expect(afterBlank.status()).toBe(200);
       const blankDetail = detailBody(await afterBlank.json());
       expect(blankDetail.name).toBe(name);
+      expect((blankDetail.label || "").trim()).toBe("note");
       expect((blankDetail.description || "").trim()).toBe("Folder list");
       expect(blankDetail.templateSource).toBe(SOURCE);
-      const echoedLabel = (blankDetail.label || "").trim();
-      expect(echoedLabel === "" || echoedLabel === name).toBeTruthy();
 
       assertClean(consoleErrors, pageErrors);
     } finally {

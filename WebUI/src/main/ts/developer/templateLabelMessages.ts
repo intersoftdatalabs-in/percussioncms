@@ -30,6 +30,7 @@ export const TPL_LABEL_MSG_KEYS = {
   SAVE: "perc.ui.developer@Save label",
   SAVED: "perc.ui.developer@Template label saved.",
   CLEARED: "perc.ui.developer@Template label cleared. The template name is unchanged.",
+  REQUIRED: "perc.ui.developer@Template label is required.",
   ERROR: "perc.ui.developer@Could not change the template label.",
   FORBIDDEN: "perc.ui.developer@You need the Admin role to change a template label.",
   INVALID: "perc.ui.developer@The template label was not changed.",

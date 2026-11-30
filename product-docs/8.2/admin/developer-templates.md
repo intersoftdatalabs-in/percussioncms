@@ -126,7 +126,7 @@ Integrators can call `POST /services/templates/{idOrName}/lock`, `PUT
 2. Choose **Set template label**. The input is focused on open. The label on the page stays the stored value until save succeeds.
 3. Enter a new label. **Cancel** (or **Escape**) closes the editor and does not call the server. Saving the same label does not call the server. When the editor closes (Escape, Cancel, or a successful save), focus returns to the **Set template label** button, and the save confirmation is announced via a live region.
 4. Choose **Save label**. The request is `PUT /services/templates/{idOrName}` with the label only. Name, description, bindings, slots, content-type associations, and source are omitted, so they stay. After a successful save, the detail and the catalog label show the new value. HTTP 400, 403, and 409 leave the previous label.
-5. A blank label clears the stored label and does not change the template name. The catalog returns the template name when the stored label is blank, so the page shows that name. The name itself is not cleared.
+5. A blank label blocks the save: no request is sent, the stored label is kept, and a named "Template label is required." inline error shows. Press **Escape** (or **Cancel**) to close the editor without writing.
 
 **Save template** still saves the other fields on the form. **Save label** does not change those fields.
 
