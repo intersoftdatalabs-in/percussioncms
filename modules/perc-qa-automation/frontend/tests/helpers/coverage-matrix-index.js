@@ -35,12 +35,11 @@
  *   zero <em>unexplained</em> passes or gaps.</li>
  * </ul>
  *
- * <p>Named exception, not drift: the forms deep matrix
- * ({@code tests/forms-confirmation-matrix.spec.js}) is owned by #6482,
- * which is deliberately held out of this run — the index cites the forms
- * interaction row plus the {@code percForm} static case as its forms
- * evidence and records the held-out deep matrix as a named note instead of
- * importing it.</p>
+ * <p>Forms evidence (#6482, now closed): the index counts the forms
+ * interaction row, the {@code percForm} static case, and the forms deep
+ * matrix ({@code tests/forms-confirmation-matrix.spec.js}) together —
+ * the deep matrix is cited by registry path, never imported, so the
+ * matrices stay decoupled.</p>
  *
  * <p>Pure inventory logic — no live CMS calls — so the node unit suite
  * covers it without a cell.</p>
@@ -60,7 +59,8 @@ const DOC_ID = "admin-qa-coverage-matrices";
 /**
  * Per-service deep-matrix registry: the proving spec per DTS service.
  * Values are module-relative spec paths (read-only references — this
- * module never imports them, so held-out #6482 stays untouched).
+ * module never imports them, so the deep matrices stay decoupled from
+ * the index run).
  */
 const SERVICE_MATRICES = Object.freeze({
   polls: "tests/polls-vote-matrix.spec.js",
@@ -145,8 +145,8 @@ function serviceCoverage() {
     let note = "";
     if (entry.name === "forms") {
       note =
-        "forms deep matrix owned by #6482 (held out of this run); " +
-        "index evidence is the interaction row plus the percForm static case";
+        "forms evidence is the interaction row plus the percForm static " +
+        "case plus the forms deep matrix (#6482, closed — cited, not imported)";
     }
     if (entry.name === "membership") {
       note =

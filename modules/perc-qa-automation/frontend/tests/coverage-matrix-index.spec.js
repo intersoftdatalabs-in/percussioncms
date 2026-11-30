@@ -27,9 +27,10 @@
  * DTS service with no interaction case; when a DTS service has no proving
  * artifact (static widget, published surface, or deep matrix); or when the
  * operator docs page ({@code product-docs/8.2/admin/qa-coverage-matrices.md})
- * drifts from the pinned suites and counts. Named exceptions (forms deep
- * matrix held out under #6482, membership with no surface row) are recorded
- * in the helper — never unexplained.</p>
+ * drifts from the pinned suites and counts. The one named exception
+ * (membership with no surface row) is recorded in the helper — never
+ * unexplained; forms counts its deep matrix as evidence since #6482
+ * closed.</p>
  *
  * <p>Run (QA mode after {@code perc-devctl qa-up}):
  * {@code npm run test:surface -- --path tests/coverage-matrix-index.spec.js}

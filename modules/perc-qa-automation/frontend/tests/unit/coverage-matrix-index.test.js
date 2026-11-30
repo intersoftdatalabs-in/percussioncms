@@ -90,8 +90,12 @@ describe("coverage-matrix-index helper", () => {
       "membership: expected widget evidence",
     );
     assert.ok(
-      byService.get("forms").note.includes("#6482"),
-      "forms: expected the held-out note",
+      byService.get("forms").note.includes("deep matrix"),
+      "forms: expected the deep-matrix evidence note",
+    );
+    assert.ok(
+      !byService.get("forms").note.includes("held out"),
+      "forms: held-out era is over (#6482 closed)",
     );
     for (const [service, spec] of Object.entries(SERVICE_MATRICES)) {
       assert.ok(byService.has(service), `registry names unknown service ${service}`);
