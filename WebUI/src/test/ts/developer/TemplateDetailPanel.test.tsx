@@ -15,6 +15,11 @@ import {
 } from "../../../main/ts/api/developer/assemblyApi";
 import * as importExportApi from "../../../main/ts/api/developer/templateImportExport";
 import { TemplateDetailPanel } from "../../../main/ts/developer/TemplateDetailPanel";
+import type { LabelSaveEntryState } from "../../../main/ts/developer/TemplateDetailPanel";
+import {
+  isLabelSaveBlocked,
+  shouldReportLabelLockError,
+} from "../../../main/ts/developer/TemplateDetailPanel";
 import { TPL_DESC_MSG } from "../../../main/ts/developer/templateDescriptionMessages";
 import { TPL_LABEL_MSG } from "../../../main/ts/developer/templateLabelMessages";
 import { DEV_MSG } from "../../../main/ts/developer/messages";
@@ -1413,6 +1418,93 @@ describe("TemplateDetailPanel", () => {
       "Folder list",
     );
     expect((screen.getByTestId("developer-tpl-binding-var-0") as HTMLInputElement).value).toBe("$qa");
+  });
+
+  it("disables Save without a PUT when the lock is lost mid-edit (#7399)", async () => {
+    const userDetail = {
+      ...sampleDetail,
+      name: "qa7399tpl",
+      label: "QA template",
+      description: "Folder list",
+      templateSource: "<p>stay</p>",
+      bindings: [{ executionOrder: 1, variable: "$qa", expression: "1" }],
+      slots: [{ name: "target", label: "Target" }],
+    };
+    getTemplateDetailMock.mockResolvedValue(userDetail);
+    render(<TemplateDetailPanel idOrName="qa7399tpl" onBack={() => undefined} />);
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-tpl-set-label-edit")).toBeTruthy();
+    });
+    fireEvent.click(screen.getByTestId("developer-tpl-lock"));
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-tpl-lock-status").textContent).toMatch(/Locked by you/i);
+    });
+    fireEvent.click(screen.getByTestId("developer-tpl-set-label-edit"));
+    fireEvent.change(screen.getByTestId("developer-tpl-set-label-input"), {
+      target: { value: "later" },
+    });
+    // Lose the lock mid-edit: the Save button disables (a disabled button
+    // cannot fire the stale save path), the editor stays open with the
+    // draft, and no PUT fires.
+    fireEvent.click(screen.getByTestId("developer-tpl-unlock"));
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-tpl-lock-status").textContent).toMatch(/Not locked/i);
+    });
+    expect(
+      (screen.getByTestId("developer-tpl-set-label-save") as HTMLButtonElement).disabled,
+    ).toBe(true);
+    expect(screen.getByTestId("developer-tpl-set-label-editor")).toBeTruthy();
+    expect(updateTemplateDetailMock).not.toHaveBeenCalled();
+    expect(screen.getByTestId("developer-tpl-set-label-text").getAttribute("data-tpl-label")).toBe(
+      "QA template",
+    );
+  });
+
+  describe("label save entry guards (#7399)", () => {
+    const openState: LabelSaveEntryState = {
+      hasDetail: true,
+      labelEditing: true,
+      heldLock: true,
+      labelBusy: false,
+      labelInflight: false,
+      descriptionInflight: false,
+      descriptionEditing: false,
+      inflight: false,
+      busy: false,
+    };
+
+    it("allows the save when editing with a held lock and nothing busy", () => {
+      expect(isLabelSaveBlocked(openState)).toBe(false);
+    });
+
+    it("blocks the save when detail, editing, or lock state forbids it", () => {
+      expect(isLabelSaveBlocked({ ...openState, hasDetail: false })).toBe(true);
+      expect(isLabelSaveBlocked({ ...openState, labelEditing: false })).toBe(true);
+      expect(isLabelSaveBlocked({ ...openState, heldLock: false })).toBe(true);
+    });
+
+    it("blocks the save while any label, description, or main work is in flight", () => {
+      expect(isLabelSaveBlocked({ ...openState, labelBusy: true })).toBe(true);
+      expect(isLabelSaveBlocked({ ...openState, labelInflight: true })).toBe(true);
+      expect(isLabelSaveBlocked({ ...openState, descriptionInflight: true })).toBe(true);
+      expect(isLabelSaveBlocked({ ...openState, descriptionEditing: true })).toBe(true);
+      expect(isLabelSaveBlocked({ ...openState, inflight: true })).toBe(true);
+      expect(isLabelSaveBlocked({ ...openState, busy: true })).toBe(true);
+    });
+
+    it("reports the lock error only for a mid-edit lock loss", () => {
+      const editing = {
+        heldLock: false,
+        labelEditing: true,
+        labelBusy: false,
+        descriptionEditing: false,
+      };
+      expect(shouldReportLabelLockError(editing)).toBe(true);
+      expect(shouldReportLabelLockError({ ...editing, heldLock: true })).toBe(false);
+      expect(shouldReportLabelLockError({ ...editing, labelEditing: false })).toBe(false);
+      expect(shouldReportLabelLockError({ ...editing, labelBusy: true })).toBe(false);
+      expect(shouldReportLabelLockError({ ...editing, descriptionEditing: true })).toBe(false);
+    });
   });
 
   it("assigns one catalog slot via checkbox and saves slots on PUT (#5786)", async () => {

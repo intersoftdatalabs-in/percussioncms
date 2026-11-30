@@ -181,6 +181,51 @@ function cloneBindings(list: unknown): BindingRow[] {
   }));
 }
 
+/**
+ * Snapshot of the label-save entry state (#7399).
+ *
+ * Extracted from `handleLabelSave` so the guard logic is unit-testable and
+ * the save path stays flat (the entry `if` replaced a 9-condition
+ * disjunction plus a nested lock-error branch).
+ */
+export interface LabelSaveEntryState {
+  hasDetail: boolean;
+  labelEditing: boolean;
+  heldLock: boolean;
+  labelBusy: boolean;
+  labelInflight: boolean;
+  descriptionInflight: boolean;
+  descriptionEditing: boolean;
+  inflight: boolean;
+  busy: boolean;
+}
+
+// #7399: entry guard for handleLabelSave. Reports true when the save must
+// not run (no detail, not editing, lock missing, label busy, or a
+// concurrent description/main save in flight).
+export function isLabelSaveBlocked(s: LabelSaveEntryState): boolean {
+  return (
+    !s.hasDetail ||
+    !s.labelEditing ||
+    !s.heldLock ||
+    s.labelBusy ||
+    s.labelInflight ||
+    s.descriptionInflight ||
+    s.descriptionEditing ||
+    s.inflight ||
+    s.busy
+  );
+}
+
+// #7399: lock-required error for the entry-guard trip above. True only when
+// the operator lost the lock mid-edit (startLabelEdit already requires a
+// held lock), so a stale Save explains itself instead of silently returning.
+export function shouldReportLabelLockError(
+  s: Pick<LabelSaveEntryState, "heldLock" | "labelEditing" | "labelBusy" | "descriptionEditing">,
+): boolean {
+  return !s.heldLock && s.labelEditing && !s.labelBusy && !s.descriptionEditing;
+}
+
 function BindingExpressionCell({
   index,
   value,
@@ -810,21 +855,42 @@ export function TemplateDetailPanel({
     }
   }
 
-  async function handleLabelSave(): Promise<void> {
+  // #7399: entry-guard wiring for handleLabelSave — snapshots component
+  // state into the unit-testable isLabelSaveBlocked pure helper below so
+  // the save path stays flat (was a 9-condition disjunction + nested branch).
+  function labelSaveEntryBlocked(): boolean {
+    return isLabelSaveBlocked({
+      hasDetail: detail != null,
+      labelEditing,
+      heldLock,
+      labelBusy,
+      labelInflight: labelInflight.current,
+      descriptionInflight: descriptionInflight.current,
+      descriptionEditing,
+      inflight: inflight.current,
+      busy,
+    });
+  }
+
+  // #7399: reports the lock-required error when the entry guard trips on a
+  // mid-edit lock loss (startLabelEdit already requires a held lock).
+  function reportLabelSaveLockError(): void {
     if (
-      !detail ||
-      !labelEditing ||
-      !heldLock ||
-      labelBusy ||
-      labelInflight.current ||
-      descriptionInflight.current ||
-      descriptionEditing ||
-      inflight.current ||
-      busy
+      shouldReportLabelLockError({ heldLock, labelEditing, labelBusy, descriptionEditing })
     ) {
-      if (!heldLock && labelEditing && !labelBusy && !descriptionEditing) {
-        setLabelError(DEV_MSG.TPL_LOCK_REQUIRED);
-      }
+      setLabelError(DEV_MSG.TPL_LOCK_REQUIRED);
+    }
+  }
+
+  async function handleLabelSave(): Promise<void> {
+    if (labelSaveEntryBlocked()) {
+      reportLabelSaveLockError();
+      return;
+    }
+    // #7399: narrowing guard implied by labelSaveEntryBlocked() above
+    // (hasDetail). TypeScript cannot narrow across the extracted helper,
+    // so re-assert here to keep the non-null detail below type-safe.
+    if (detail == null) {
       return;
     }
     const sent = templateLabelWrite(detail, labelDraft);
