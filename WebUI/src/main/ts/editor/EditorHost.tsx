@@ -4683,6 +4683,7 @@ export function EditorHost({
       setFieldErrors(missing);
       setSaveErrorKey(EDITOR_MSG.REQUIRED_CHECKIN);
       setSaveErrorDetail("");
+      queueFocusFirstInvalid(missing);
       return;
     }
     setCheckinComment("");
@@ -4702,6 +4703,18 @@ export function EditorHost({
     if (checkinCommentContainsNul(checkinComment)) {
       setLockErrorKey(EDITOR_MSG.CHECKIN_COMMENT_NUL);
       setLockErrorDetail("");
+      return;
+    }
+    // The comment prompt is not modal — the draft stays editable behind it —
+    // so re-validate required fields at confirm time (#7433). An item emptied
+    // after the prompt opened stays blocked: inline errors name the fields,
+    // focus moves to the first one, and no check-in request is sent.
+    const missing = requiredErrorsForDraft();
+    if (Object.keys(missing).length > 0) {
+      setFieldErrors(missing);
+      setSaveErrorKey(EDITOR_MSG.REQUIRED_CHECKIN);
+      setSaveErrorDetail("");
+      queueFocusFirstInvalid(missing);
       return;
     }
     setLockBusy(true);
