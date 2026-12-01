@@ -32,6 +32,7 @@ import { describe, expect, it } from "vitest";
 import {
   getTablePos,
   getTablePropertiesState,
+  mapPinnedTablePos,
   TABLE_SCOPE_COL,
   TABLE_SCOPE_ROW,
 } from "../../../../main/ts/editor/tiptap/tiptapTableProperties";
@@ -748,6 +749,187 @@ describe("TipTap table properties (#7450)", () => {
       expect(html).toContain('aria-label="Live name"');
       expect(html.match(/aria-label/g)).toHaveLength(1);
       expect(html).toContain("<td><p>Alpha</p></td>");
+    } finally {
+      editor.destroy();
+    }
+  });
+
+  it("maps the opener pin through an edit before the opener (#7490)", () => {
+    const editor = makeEditor(
+      "<table><tr><td>Alpha</td></tr></table>" +
+        "<p>Between</p>" +
+        "<table><tr><td>Beta</td></tr></table>",
+    );
+    try {
+      // Capture the opener (table A) position, then insert a paragraph at
+      // the document start the way an author typing above the table would.
+      // The raw offset is stale from here on; the dialog maps it forward.
+      caretInto(editor, "Alpha");
+      const openerPos = getTablePos(editor);
+      expect(openerPos).not.toBeNull();
+      const lead = editor.schema.nodes.paragraph.create(
+        null,
+        editor.schema.text("Lead"),
+      );
+      const shift = editor.state.tr.insert(0, lead);
+      editor.view.dispatch(shift);
+      const mapped = mapPinnedTablePos(openerPos ?? 0, shift.mapping);
+      // The table moved: the mapped pin differs from the raw capture, and
+      // an empty (selection-only) mapping would leave it untouched.
+      expect(mapped).not.toBeNull();
+      expect(mapped).not.toBe(openerPos);
+      expect(
+        mapPinnedTablePos(mapped ?? 0, editor.state.tr.mapping),
+      ).toBe(mapped);
+      expect(
+        editor.commands.applyTableProperties({
+          headerRow: null,
+          headerColumn: null,
+          summary: "Shifted name",
+          tablePos: mapped,
+        }),
+      ).toBe(true);
+      const html = editor.getHTML();
+      // Table A took the name even though its position shifted; table B is
+      // untouched (still a body cell, no accessible name of its own).
+      expect(html).toContain('aria-label="Shifted name"');
+      expect(html.match(/aria-label/g)).toHaveLength(1);
+      expect(html).toContain("<td><p>Beta</p></td>");
+      expect(html).not.toContain("<th");
+    } finally {
+      editor.destroy();
+    }
+  });
+
+  it("invalidates the opener pin when the opener is deleted (#7490)", () => {
+    const editor = makeEditor(
+      "<table><tr><td>Alpha</td></tr></table>" +
+        "<table><tr><td>Beta</td></tr></table>",
+    );
+    try {
+      // Adjacent tables: deleting the opener slides the neighbor onto the
+      // captured offset, which a raw pin would then accept.
+      caretInto(editor, "Alpha");
+      const openerPos = getTablePos(editor);
+      expect(openerPos).not.toBeNull();
+      const openerNode = editor.state.doc.nodeAt(openerPos ?? 0);
+      expect(openerNode?.type.name).toBe("table");
+      const removal = editor.state.tr.delete(
+        openerPos ?? 0,
+        (openerPos ?? 0) + (openerNode?.nodeSize ?? 0),
+      );
+      editor.view.dispatch(removal);
+      // The mapping reports the pin deleted: the caller invalidates it and
+      // the Apply refuses instead of aliasing the neighbor.
+      expect(mapPinnedTablePos(openerPos ?? 0, removal.mapping)).toBeNull();
+      // Structural proof of the hazard the invalidation removes: table B
+      // now sits exactly where the raw capture pointed.
+      const slid = editor.state.doc.nodeAt(openerPos ?? 0);
+      expect(slid?.type.name).toBe("table");
+      expect(slid?.textContent).toContain("Beta");
+    } finally {
+      editor.destroy();
+    }
+  });
+
+  it("re-anchors per step when one transaction deletes both anchors separately (#7490)", () => {
+    const editor = makeEditor(
+      "<table><tr><td>Alpha</td><td>A2</td></tr>" +
+        "<tr><td>A3</td><td>A4</td></tr></table>" +
+        "<p>Between</p>" +
+        "<table><tr><td>Beta</td></tr></table>",
+    );
+    try {
+      // One transaction, two steps: delete the opener's first row, then a
+      // markup replacement over the opener (the grouped-undo shape).
+      // Composed across the whole mapping both anchors report deleted even
+      // though the table survives; sequential per-step re-anchoring keeps
+      // the pin.
+      caretInto(editor, "Alpha");
+      const openerPos = getTablePos(editor);
+      expect(openerPos).not.toBeNull();
+      const firstRow = editor.state.doc.nodeAt((openerPos ?? 0) + 1);
+      expect(firstRow?.type.name).toBe("tableRow");
+      const combined = editor.state.tr.delete(
+        (openerPos ?? 0) + 1,
+        (openerPos ?? 0) + 1 + (firstRow?.nodeSize ?? 0),
+      );
+      const afterRowDelete = combined.doc.nodeAt(openerPos ?? 0);
+      combined.setNodeMarkup(openerPos ?? 0, undefined, {
+        ...afterRowDelete?.attrs,
+        summary: "Undo shape",
+      });
+      // The hazard sequential mapping removes: whole-mapping composition
+      // claims both anchors are gone.
+      expect(combined.mapping.mapResult(openerPos ?? 0).deleted).toBe(true);
+      expect(combined.mapping.mapResult((openerPos ?? 0) + 1).deleted).toBe(
+        true,
+      );
+      const remapped = mapPinnedTablePos(openerPos ?? 0, combined.mapping);
+      expect(remapped).not.toBeNull();
+      editor.view.dispatch(combined);
+      expect(
+        editor.state.doc.nodeAt(remapped ?? -1)?.type.name,
+      ).toBe("table");
+      expect(
+        editor.commands.applyTableProperties({
+          headerRow: null,
+          headerColumn: null,
+          summary: "Survivor",
+          tablePos: remapped,
+        }),
+      ).toBe(true);
+      const html = editor.getHTML();
+      // The surviving opener (one row lighter) took the name; table B is
+      // untouched.
+      expect(html).toContain('aria-label="Survivor"');
+      expect(html.match(/aria-label/g)).toHaveLength(1);
+      expect(html).toContain("<td><p>Beta</p></td>");
+    } finally {
+      editor.destroy();
+    }
+  });
+
+  it("keeps the opener pin through an attribute-only replacement (#7490)", () => {
+    const editor = makeEditor(
+      "<table><tr><td>Alpha</td></tr></table>" +
+        "<p>Between</p>" +
+        "<table><tr><td>Beta</td></tr></table>",
+    );
+    try {
+      // A caption-style edit while the dialog is open replaces the opener
+      // node markup without touching its content: the start anchor reports
+      // deleted, but the first inner position maps through, so the pin
+      // re-anchors instead of invalidating.
+      caretInto(editor, "Alpha");
+      const openerPos = getTablePos(editor);
+      expect(openerPos).not.toBeNull();
+      const openerNode = editor.state.doc.nodeAt(openerPos ?? 0);
+      const markup = editor.state.tr.setNodeMarkup(openerPos ?? 0, undefined, {
+        ...openerNode?.attrs,
+        summary: "Caption path",
+      });
+      editor.view.dispatch(markup);
+      const remapped = mapPinnedTablePos(openerPos ?? 0, markup.mapping);
+      expect(remapped).not.toBeNull();
+      expect(
+        editor.state.doc.nodeAt(remapped ?? -1)?.type.name,
+      ).toBe("table");
+      expect(
+        editor.commands.applyTableProperties({
+          headerRow: true,
+          headerColumn: null,
+          summary: "Props name",
+          tablePos: remapped,
+        }),
+      ).toBe(true);
+      const html = editor.getHTML();
+      // The opener took both the props name and the header; table B is
+      // untouched.
+      expect(html).toContain('aria-label="Props name"');
+      expect(html).toContain("<th");
+      expect(html.match(/aria-label/g)).toHaveLength(1);
+      expect(html).toContain("<td><p>Beta</p></td>");
     } finally {
       editor.destroy();
     }

@@ -631,6 +631,168 @@ describe("TipTapToolbar", () => {
     }
   });
 
+  it("keeps the opener pin on the opener through an edit above it (#7490)", () => {
+    const editor = makeEditor(
+      "<table><tr><td>Alpha</td></tr></table>" +
+        "<p>Between</p>" +
+        "<table><tr><td>Beta</td></tr></table>",
+    );
+    try {
+      let pos = -1;
+      editor.state.doc.descendants((node, p) => {
+        if (pos === -1 && node.isText && (node.text ?? "").includes("Alpha")) {
+          pos = p + 1;
+        }
+      });
+      editor.commands.setTextSelection(pos);
+      const { rerender } = render(<TipTapToolbar editor={editor} name="text" />);
+      rerender(<TipTapToolbar editor={editor} name="text" />);
+      fireEvent.click(screen.getByTestId("tiptap-table-properties-text"));
+      // The dialog is open on table A; the author inserts a paragraph at
+      // the document start before applying. The raw capture is stale from
+      // here on — the tracking effect maps it forward through the insert.
+      expect(
+        editor.commands.insertContentAt(0, "<p>Lead</p>"),
+      ).toBe(true);
+      const summary = screen.getByTestId(
+        "tiptap-table-props-summary-text",
+      ) as HTMLInputElement;
+      fireEvent.change(summary, { target: { value: "Shifted name" } });
+      fireEvent.click(screen.getByTestId("tiptap-table-props-apply-text"));
+      const html = editor.getHTML();
+      // Table A still took the name even though its position shifted;
+      // table B is untouched.
+      expect(html).toContain('aria-label="Shifted name"');
+      expect(html.match(/aria-label/g)).toHaveLength(1);
+      expect(html).toContain("<td><p>Beta</p></td>");
+      expect(html).not.toContain("<th");
+    } finally {
+      editor.destroy();
+    }
+  });
+
+  it("maps the opener pin through plugin-appended repair above it (#7490)", () => {
+    const editor = makeEditor(
+      "<table><tr><td>Alpha</td></tr></table>" +
+        "<p>Between</p>" +
+        "<table><tr><td>Beta</td></tr></table>",
+    );
+    try {
+      let pos = -1;
+      editor.state.doc.descendants((node, p) => {
+        if (pos === -1 && node.isText && (node.text ?? "").includes("Alpha")) {
+          pos = p + 1;
+        }
+      });
+      editor.commands.setTextSelection(pos);
+      const { rerender } = render(<TipTapToolbar editor={editor} name="text" />);
+      rerender(<TipTapToolbar editor={editor} name="text" />);
+      fireEvent.click(screen.getByTestId("tiptap-table-properties-text"));
+      // The dialog is open on table A; the author pastes a ragged table
+      // above it. Table repair appends a fixup transaction whose mapping
+      // the root transaction never sees — the tracker must map through
+      // both, or the pin lands inside the inserted table and refuses.
+      expect(
+        editor.commands.insertContentAt(
+          0,
+          "<table><tr><td>X</td></tr><tr><td>Y</td><td>Z</td></tr></table>",
+        ),
+      ).toBe(true);
+      const summary = screen.getByTestId(
+        "tiptap-table-props-summary-text",
+      ) as HTMLInputElement;
+      fireEvent.change(summary, { target: { value: "Repaired name" } });
+      fireEvent.click(screen.getByTestId("tiptap-table-props-apply-text"));
+      const html = editor.getHTML();
+      // Table A still took the name; the repaired insert and table B are
+      // untouched (exactly one accessible name in the document).
+      expect(html).toContain('aria-label="Repaired name"');
+      expect(html.match(/aria-label/g)).toHaveLength(1);
+      expect(html).toContain("<td><p>Beta</p></td>");
+    } finally {
+      editor.destroy();
+    }
+  });
+
+  it("keeps the opener pin through a caption edit mid-dialog (#7490)", () => {
+    const editor = makeEditor(
+      "<table><tr><td>Alpha</td></tr></table>" +
+        "<p>Between</p>" +
+        "<table><tr><td>Beta</td></tr></table>",
+    );
+    try {
+      let pos = -1;
+      editor.state.doc.descendants((node, p) => {
+        if (pos === -1 && node.isText && (node.text ?? "").includes("Alpha")) {
+          pos = p + 1;
+        }
+      });
+      editor.commands.setTextSelection(pos);
+      const { rerender } = render(<TipTapToolbar editor={editor} name="text" />);
+      rerender(<TipTapToolbar editor={editor} name="text" />);
+      fireEvent.click(screen.getByTestId("tiptap-table-properties-text"));
+      // The dialog is open on table A; a caption edit lands on the same
+      // table before applying. The caption command replaces the opener
+      // markup (attribute-only), which the naive offset map reads as
+      // deleted — the inner re-anchor keeps the pin instead.
+      expect(editor.commands.setTableCaption("Cap")).toBe(true);
+      const summary = screen.getByTestId(
+        "tiptap-table-props-summary-text",
+      ) as HTMLInputElement;
+      fireEvent.change(summary, { target: { value: "Props name" } });
+      fireEvent.click(screen.getByTestId("tiptap-table-props-apply-text"));
+      const html = editor.getHTML();
+      // Table A kept its caption and took the props name; table B is
+      // untouched.
+      expect(html).toContain("Cap");
+      expect(html).toContain('aria-label="Props name"');
+      expect(html.match(/aria-label/g)).toHaveLength(1);
+      expect(html).toContain("<td><p>Beta</p></td>");
+    } finally {
+      editor.destroy();
+    }
+  });
+
+  it("refuses the properties apply when the opener is deleted mid-dialog (#7490)", () => {
+    const editor = makeEditor(
+      "<table><tr><td>Alpha</td></tr></table>" +
+        "<table><tr><td>Beta</td></tr></table>",
+    );
+    try {
+      let pos = -1;
+      editor.state.doc.descendants((node, p) => {
+        if (pos === -1 && node.isText && (node.text ?? "").includes("Alpha")) {
+          pos = p + 1;
+        }
+      });
+      editor.commands.setTextSelection(pos);
+      const { rerender } = render(<TipTapToolbar editor={editor} name="text" />);
+      rerender(<TipTapToolbar editor={editor} name="text" />);
+      fireEvent.click(screen.getByTestId("tiptap-table-properties-text"));
+      // The dialog is open on table A; the author deletes the opener
+      // table before applying. Table B slides onto the captured offset,
+      // but the pin is already invalidated, so Apply refuses.
+      expect(editor.commands.deleteTable()).toBe(true);
+      const summary = screen.getByTestId(
+        "tiptap-table-props-summary-text",
+      ) as HTMLInputElement;
+      fireEvent.change(summary, { target: { value: "Nowhere" } });
+      fireEvent.click(screen.getByTestId("tiptap-table-props-apply-text"));
+      const html = editor.getHTML();
+      expect(html).not.toContain("Nowhere");
+      expect(html).not.toContain("aria-label");
+      // The neighbor survives untouched: still a plain body cell.
+      expect(html).toContain("<td><p>Beta</p></td>");
+      expect(html).not.toContain("<th");
+      // The refusal closes the dialog like the stale-pin contract.
+      expect(
+        screen.queryByTestId("tiptap-table-props-summary-text"),
+      ).toBeNull();
+    } finally {
+      editor.destroy();
+    }
+  });
+
   it("closes the properties dialog on Escape and refocuses the button (#7450)", () => {
     const editor = makeEditor("<table><tr><td>Alpha</td></tr></table>");
     try {

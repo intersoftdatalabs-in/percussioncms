@@ -38,6 +38,7 @@
  */
 
 import type { ChainedCommands, Editor } from "@tiptap/core";
+import type { Transaction } from "@tiptap/pm/state";
 import React, {
   createContext,
   useContext,
@@ -49,7 +50,11 @@ import { message } from "../../i18n/message";
 import { EDITOR_MSG } from "../messages";
 import styles from "../EditorHost.module.css";
 import { getTableCaptionText } from "./tiptapTableCaption";
-import { getTablePos, getTablePropertiesState } from "./tiptapTableProperties";
+import {
+  getTablePos,
+  getTablePropertiesState,
+  mapPinnedTablePos,
+} from "./tiptapTableProperties";
 import { isPastedLinkHrefSafe } from "./tiptapWordPaste";
 
 export interface TipTapToolbarProps {
@@ -259,12 +264,16 @@ export function TipTapToolbar({ editor, name }: TipTapToolbarProps): React.React
    * written, so a summary-only Apply leaves mixed headers untouched. The
    * opener table position pins the Apply to the dialog's table (#7479), so
    * a caret that wandered into another table while the dialog was open
-   * cannot redirect the write.
+   * cannot redirect the write. The pin is mapped through every transaction
+   * while the dialog is open and invalidated when the opener is deleted
+   * (#7490), so edits before the opener cannot stale it and a deleted
+   * opener refuses instead of aliasing a neighbor.
    */
   const propsSnapshot = useRef<{
     headerRow: boolean;
     headerColumn: boolean;
     tablePos: number | null;
+    openerDeleted: boolean;
   } | null>(null);
   const toolbarRef = useRef<HTMLDivElement | null>(null);
   const linkButtonRef = useRef<HTMLButtonElement | null>(null);
@@ -326,6 +335,62 @@ export function TipTapToolbar({ editor, name }: TipTapToolbarProps): React.React
     }
   }, [propsOpen, propsHeaderRowId]);
 
+  // Keep the opener-table pin on the opener while the properties dialog is
+  // open (#7490): every dispatched transaction shifts document positions,
+  // so the captured offset is mapped forward through each mapping —
+  // including plugin-appended transactions (table-repair fixups) the root
+  // mapping never sees. An attribute-only replacement of the opener (the
+  // caption path) re-anchors through the first inner position; only a step
+  // that deletes both anchors means the opener node is gone — then
+  // invalidate instead of letting a neighboring table slide onto the old
+  // offset. The ref mutates without re-rendering: dialog inputs are
+  // separate state.
+  useEffect(() => {
+    if (!editor || !propsOpen) {
+      return undefined;
+    }
+    const trackOpenerPin = ({
+      transaction,
+      appendedTransactions,
+    }: {
+      transaction: Transaction;
+      appendedTransactions?: Transaction[];
+    }): void => {
+      const snapshot = propsSnapshot.current;
+      if (snapshot === null || snapshot.openerDeleted) {
+        return;
+      }
+      const pinned = snapshot.tablePos;
+      if (pinned === null) {
+        return;
+      }
+      // Map through the root transaction plus every plugin-appended one
+      // in order: table-repair fixups (a ragged insert above the opener)
+      // shift positions in mappings the root transaction never sees.
+      let pin: number | null = pinned;
+      const transactions = [
+        transaction,
+        ...(appendedTransactions ?? []),
+      ];
+      for (const applied of transactions) {
+        if (pin === null) {
+          break;
+        }
+        pin = mapPinnedTablePos(pin, applied.mapping);
+      }
+      if (pin === null) {
+        snapshot.openerDeleted = true;
+        snapshot.tablePos = null;
+      } else {
+        snapshot.tablePos = pin;
+      }
+    };
+    editor.on("transaction", trackOpenerPin);
+    return () => {
+      editor.off("transaction", trackOpenerPin);
+    };
+  }, [editor, propsOpen]);
+
   const closeLinkEditorAndRefocus = (): void => {
     setLinkOpen(false);
     // Escape returns focus to the invoking Link button (dialog contract).
@@ -383,8 +448,10 @@ export function TipTapToolbar({ editor, name }: TipTapToolbarProps): React.React
       // Pin the opener table: Apply resolves against this position, not
       // the live selection (#7479). Non-null here — the button only arms
       // inside a table — but read live so a stale dialog can never pin
-      // a phantom position.
+      // a phantom position. The tracking effect maps the pin forward and
+      // flips openerDeleted when the opener is deleted (#7490).
       tablePos: getTablePos(editor),
+      openerDeleted: false,
     };
     setPropsOpen(true);
   };
@@ -394,6 +461,14 @@ export function TipTapToolbar({ editor, name }: TipTapToolbarProps): React.React
       return;
     }
     const snapshot = propsSnapshot.current;
+    if (snapshot?.openerDeleted === true) {
+      // The opener table was deleted while the dialog was open: the pin
+      // is invalid, so refuse without writing (#7490). Closing matches the
+      // stale-pin refusal contract — no neighbor is touched.
+      setPropsOpen(false);
+      propsSnapshot.current = null;
+      return;
+    }
     editor
       .chain()
       .focus()
@@ -408,8 +483,10 @@ export function TipTapToolbar({ editor, name }: TipTapToolbarProps): React.React
             : null,
         summary: propsSummary,
         // Opener-table pin (#7479): the dialog writes to the table it
-        // opened on even when the selection has since moved; a stale pin
-        // refuses instead of hitting another table.
+        // opened on even when the selection has since moved; the pin is
+        // mapped through mid-dialog edits and invalidated when the opener
+        // is deleted (#7490), so a stale pin refuses instead of hitting
+        // another table.
         tablePos: snapshot?.tablePos ?? null,
       })
       .run();

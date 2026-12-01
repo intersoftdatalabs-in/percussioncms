@@ -50,6 +50,7 @@ import { TableHeader } from "@tiptap/extension-table";
 import type { Node as PMNode, NodeType } from "@tiptap/pm/model";
 import type { DOMOutputSpec } from "@tiptap/pm/model";
 import type { EditorState, Transaction } from "@tiptap/pm/state";
+import type { Mapping } from "@tiptap/pm/transform";
 import type {
   Decoration,
   DecorationSource,
@@ -86,8 +87,11 @@ export interface TablePropertiesInput {
    * opened (#7479). When a number, Apply resolves against that table
    * instead of the live selection, so moving the caret into another table
    * while the dialog is open cannot redirect the snapshot-delta Apply onto
-   * the wrong table. Null/omitted keeps the live-selection behavior for
-   * direct command callers.
+   * the wrong table. The dialog keeps a raw capture current by mapping it
+   * through every transaction while open and invalidates it when the
+   * opener is deleted (#7490), so Apply never sees a shifted or
+   * neighbor-aliased offset. Null/omitted keeps the live-selection
+   * behavior for direct command callers.
    */
   tablePos?: number | null;
 }
@@ -519,6 +523,61 @@ function resolvePinnedTable(
     return null;
   }
   return { pos: tablePos, node };
+}
+
+/**
+ * Map an opener-table pin through one editor transaction mapping (#7490).
+ *
+ * <p>The dialog captures a raw document offset at open, but edits before
+ * the opener table shift its position while the dialog stays open: mapping
+ * keeps the pin on the opener so Apply still finds a table that exists.
+ * Returns the mapped position, or null when the opener node is gone, so
+ * the caller invalidates the pin and refuses the Apply instead of
+ * accepting whatever neighboring table slid onto the old offset.</p>
+ *
+ * <p>Two anchors per step: the table start usually maps directly (inserts
+ * before the opener, row inserts at its top). An attribute-only
+ * replacement of the opener itself — {@code setNodeMarkup} with the same
+ * type, the caption/summary path — reports the start as deleted even
+ * though the table survives (ReplaceAroundStep consumes the node
+ * boundary), while the first inner position maps through untouched. When
+ * a step deletes only the start, the live inner mapping re-anchors the
+ * pin instead of invalidating it; when a step deletes both, the opener
+ * is gone.</p>
+ *
+ * <p>Steps map sequentially, re-anchoring per step: a multi-step
+ * transaction (chained commands dispatch as one transaction) can delete
+ * the start in one step and the inner anchor in another while the table
+ * survives both — OR-ing deletion flags across the whole mapping would
+ * falsely invalidate that pin. Callers still verify the final position
+ * holds a table before writing.</p>
+ *
+ * @param tablePos the currently tracked pin (already mapped through all
+ *     earlier transactions while the dialog was open).
+ * @param mapping the just-dispatched transaction's mapping.
+ */
+export function mapPinnedTablePos(
+  tablePos: number,
+  mapping: Mapping,
+): number | null {
+  // Default association keeps an insert exactly at the pin on the opener
+  // side (the mapped position stays the table start). Thread the pin
+  // through the step maps in order, exactly as Mapping.mapResult does,
+  // but rescue per offending step instead of combining deletion flags.
+  let pin = tablePos;
+  for (let i = mapping.from; i < mapping.to; i += 1) {
+    const mapped = mapping.maps[i].mapResult(pin, 1);
+    if (!mapped.deleted) {
+      pin = mapped.pos;
+      continue;
+    }
+    const rescue = mapping.maps[i].mapResult(pin + 1, 1);
+    if (rescue.deleted) {
+      return null;
+    }
+    pin = rescue.pos - 1;
+  }
+  return pin;
 }
 
 /**
