@@ -189,8 +189,8 @@ Catalog list remains `GET /services/pipelines`.
 
 - When more than one of insert/update/delete is allowed, **`request.operation` is required**.
 - When a flag is false, the runtime rejects with a clear API error naming the flag (e.g. `updater.allowUpdate=false`).
-- **UPDATE**: `SET` non-key mapped columns from each row; **WHERE** from `request.keyColumns` values on the row, or from mapped keys in `request.params` (shared WHERE).
-- **DELETE**: WHERE from `keyColumns` / mapped `params` / mapped columns present on each row. Empty WHERE (unrestricted delete) is rejected.
+- **UPDATE**: `SET` non-key mapped columns from each row; **WHERE** from `request.keyColumns` values on the row, else the resource's persisted `updater.keyColumns` (UPD-02), else mapped keys in `request.params` (shared WHERE).
+- **DELETE**: WHERE from request `keyColumns` / persisted `updater.keyColumns` / mapped `params` / mapped columns present on each row. Empty WHERE (unrestricted delete) is rejected.
 - Unrestricted UPDATE/DELETE without keys is rejected.
 
 Example update body:
