@@ -148,13 +148,17 @@ panel.
 1. Sign in as **Admin**.
 2. Open **Developer → Content types**, or deep-link
    `spa.jsp?entry=developer&section=content-types`.
-3. Click **New content type**.
-4. Enter a unique **Name** (letters, digits, underscore, and period; no spaces).
-   Optional **Label**, **Description**, and **Enabled** (defaults to on).
-5. Click **Create content type**. The product calls
+3. Click **New content type**. Create is a two-step wizard (shared
+   create-wizard chrome, #7493): step **1. Name and label** takes the unique
+   **Name** (letters, digits, underscore, and period; no spaces) plus the
+   optional **Label**. **Continue** stays disabled until the name is valid;
+   going back to an earlier step is always allowed from the step indicator.
+   Step **2. Details** takes the optional **Description** and **Enabled**
+   (defaults to on), then **Create content type**.
+4. Click **Create content type**. The product calls
    `POST /services/contenttypes` and opens the new type's detail panel.
    **Back to list** shows the type in the catalog.
-6. Duplicate names (including reserved types such as **Folder**) show an error
+5. Duplicate names (including reserved types such as **Folder**) show an error
    (**409**). Invalid names (blank, spaces, wildcard) cannot be submitted; if
    REST rejects them they are **400**. Non-Admin callers are **403**.
 

@@ -59,6 +59,10 @@ import {
 } from "./catalogStyles";
 import { CatalogConfirmDialog } from "./CatalogConfirmDialog";
 import {
+  DeveloperCreateWizardShell,
+  type DeveloperCreateWizardStep,
+} from "./DeveloperCreateWizardShell";
+import {
   collectSearchRefKeys,
   mergeSearchPickerRows,
   searchRefIsSelected,
@@ -153,6 +157,12 @@ const fieldStyle: React.CSSProperties = {
   gap: "4px",
   marginBottom: "12px",
 };
+
+/** Create-flow wizard steps (name first, review and create last). */
+const COMM_CREATE_STEPS: readonly DeveloperCreateWizardStep[] = [
+  { id: "name", title: DEV_MSG.COMM_WIZ_STEP_NAME },
+  { id: "review", title: DEV_MSG.COMM_WIZ_STEP_REVIEW },
+];
 
 const inputStyle: React.CSSProperties = {
   padding: "8px",
@@ -267,6 +277,8 @@ export function CommunityDetailPanel({
 }): React.ReactElement {
   const [createdKey, setCreatedKey] = useState<string | null>(null);
   const isNew = idOrName == null && createdKey == null;
+  /** Create-flow wizard step (0 = name, 1 = review and create). */
+  const [createStep, setCreateStep] = useState(0);
   const [detail, setDetail] = useState<CommunityDetail | null>(null);
   const [name, setName] = useState("");
   const [renameDraft, setRenameDraft] = useState("");
@@ -788,14 +800,16 @@ export function CommunityDetailPanel({
 
   return (
     <div data-testid="developer-comm-detail">
-      <button
-        type="button"
-        onClick={onBack}
-        data-testid="developer-comm-back"
-        style={backButton}
-      >
-        ← {DEV_MSG.COMM_BACK}
-      </button>
+      {!isNew ? (
+        <button
+          type="button"
+          onClick={onBack}
+          data-testid="developer-comm-back"
+          style={backButton}
+        >
+          ← {DEV_MSG.COMM_BACK}
+        </button>
+      ) : null}
 
       {error ? (
         <div role="alert" data-testid="developer-comm-detail-error" style={errorAlert}>
@@ -813,62 +827,98 @@ export function CommunityDetailPanel({
       ) : null}
 
       {isNew ? (
-        <>
-          <header style={{ marginBottom: "16px" }}>
-            <h2 style={{ margin: "0 0 4px" }} data-testid="developer-comm-detail-title">
-              {DEV_MSG.COMM_NEW}
-            </h2>
-            <p style={{ color: catalogColors.muted, fontSize: "0.9rem" }}>
-              {DEV_MSG.COMM_NAME_HINT}
-            </p>
-          </header>
-          <div style={fieldStyle}>
-            <label htmlFor="comm-name">{DEV_MSG.COMM_FORM_NAME}</label>
-            <input
-              id="comm-name"
-              data-testid="developer-comm-name"
-              style={{ ...inputStyle, fontFamily: "monospace" }}
-              value={name}
-              disabled={busy}
-              onChange={(e) => setName(e.target.value)}
-              autoComplete="off"
-            />
-          </div>
-          <div style={{ display: "flex", gap: "8px", flexWrap: "wrap", marginBottom: "16px" }}>
-            <button
-              type="button"
-              data-testid="developer-comm-create"
-              aria-label={DEV_MSG.COMM_CREATE}
-              disabled={!canCreate}
-              onClick={() => void handleCreate()}
-              style={{
-                padding: "8px 16px",
-                background: canCreate ? catalogColors.accent : catalogColors.disabled,
-                color: "#fff",
-                border: "none",
-                borderRadius: "4px",
-                cursor: canCreate ? "pointer" : "not-allowed",
-              }}
-            >
-              {DEV_MSG.COMM_CREATE}
-            </button>
-            <button
-              type="button"
-              data-testid="developer-comm-cancel"
-              disabled={busy}
-              onClick={onBack}
-              style={{
-                padding: "8px 16px",
-                background: "transparent",
-                border: `1px solid ${catalogColors.softBorder}`,
-                borderRadius: "4px",
-                cursor: "pointer",
-              }}
-            >
-              {DEV_MSG.COMM_CANCEL}
-            </button>
-          </div>
-        </>
+        <DeveloperCreateWizardShell
+          testIdPrefix="developer-comm-create"
+          title={DEV_MSG.COMM_NEW}
+          titleTestId="developer-comm-detail-title"
+          exitLabel={DEV_MSG.COMM_BACK}
+          exitTestId="developer-comm-back"
+          onExit={onBack}
+          steps={COMM_CREATE_STEPS}
+          stepIndex={createStep}
+          onStepChange={setCreateStep}
+          canAdvance={canCreate}
+          busy={busy}
+          alerts={
+            <>
+              <p style={{ color: catalogColors.muted, fontSize: "0.9rem" }}>
+                {DEV_MSG.COMM_NAME_HINT}
+              </p>
+            </>
+          }
+        >
+          {createStep === 0 ? (
+            <div style={fieldStyle}>
+              <label htmlFor="comm-name">{DEV_MSG.COMM_FORM_NAME}</label>
+              <input
+                id="comm-name"
+                data-testid="developer-comm-name"
+                style={{ ...inputStyle, fontFamily: "monospace" }}
+                value={name}
+                disabled={busy}
+                onChange={(e) => setName(e.target.value)}
+                autoComplete="off"
+              />
+            </div>
+          ) : (
+            <>
+              <dl style={{ ...metaGrid, marginBottom: "12px" }}>
+                <dt style={{ color: catalogColors.muted }}>
+                  {DEV_MSG.COMM_WIZ_REVIEW_NAME}
+                </dt>
+                <dd
+                  data-testid="developer-comm-review"
+                  style={{ margin: 0, fontFamily: "monospace" }}
+                >
+                  {name.trim()}
+                </dd>
+              </dl>
+              <div
+                style={{
+                  display: "flex",
+                  gap: "8px",
+                  flexWrap: "wrap",
+                  marginBottom: "16px",
+                }}
+              >
+                <button
+                  type="button"
+                  data-testid="developer-comm-create"
+                  aria-label={DEV_MSG.COMM_CREATE}
+                  disabled={!canCreate}
+                  onClick={() => void handleCreate()}
+                  style={{
+                    padding: "8px 16px",
+                    background: canCreate
+                      ? catalogColors.accent
+                      : catalogColors.disabled,
+                    color: "#fff",
+                    border: "none",
+                    borderRadius: "4px",
+                    cursor: canCreate ? "pointer" : "not-allowed",
+                  }}
+                >
+                  {DEV_MSG.COMM_CREATE}
+                </button>
+                <button
+                  type="button"
+                  data-testid="developer-comm-cancel"
+                  disabled={busy}
+                  onClick={onBack}
+                  style={{
+                    padding: "8px 16px",
+                    background: "transparent",
+                    border: `1px solid ${catalogColors.softBorder}`,
+                    borderRadius: "4px",
+                    cursor: "pointer",
+                  }}
+                >
+                  {DEV_MSG.COMM_CANCEL}
+                </button>
+              </div>
+            </>
+          )}
+        </DeveloperCreateWizardShell>
       ) : null}
 
       {!isNew && !error && detail == null ? (

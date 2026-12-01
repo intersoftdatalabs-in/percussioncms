@@ -140,7 +140,16 @@ describe("ContentTypesPanel", () => {
     expect(hint.textContent).toContain("New");
     fireEvent.click(screen.getByTestId("developer-ct-empty-new"));
     expect(screen.getByTestId("developer-ct-create")).toBeTruthy();
-    expect(screen.getByTestId("developer-ct-create-save")).toBeDisabled();
+    // Save lives on the details step; the identity step gates Continue.
+    expect(screen.queryByTestId("developer-ct-create-save")).toBeNull();
+    const next = screen.getByTestId(
+      "developer-ct-create-wizard-next",
+    ) as HTMLButtonElement;
+    expect(next.disabled).toBe(true);
+    fireEvent.change(screen.getByTestId("developer-ct-create-name"), {
+      target: { value: "qaType" },
+    });
+    expect(next.disabled).toBe(false);
   });
 
   it("opens create chrome from New content type", async () => {
@@ -151,7 +160,11 @@ describe("ContentTypesPanel", () => {
     });
     fireEvent.click(screen.getByTestId("developer-ct-new"));
     expect(screen.getByTestId("developer-ct-create")).toBeTruthy();
-    expect(screen.getByTestId("developer-ct-create-save")).toBeDisabled();
+    // Save lives on the details step; the identity step gates Continue.
+    expect(screen.queryByTestId("developer-ct-create-save")).toBeNull();
+    expect(
+      screen.getByTestId("developer-ct-create-wizard-next"),
+    ).toBeTruthy();
   });
 
   it("create opens the new type detail", async () => {
@@ -169,6 +182,7 @@ describe("ContentTypesPanel", () => {
     fireEvent.change(screen.getByTestId("developer-ct-create-name"), {
       target: { value: "qaType" },
     });
+    fireEvent.click(screen.getByTestId("developer-ct-create-wizard-next"));
     fireEvent.click(screen.getByTestId("developer-ct-create-save"));
     await waitFor(() => {
       expect(screen.getByTestId("developer-ct-detail")).toBeTruthy();

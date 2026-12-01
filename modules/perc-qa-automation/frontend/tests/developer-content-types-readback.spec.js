@@ -282,15 +282,17 @@ test.describe("Developer content-types catalog readback (#5956)", () => {
     const label = `QA 5956 content types readback ${name.slice(-4)}`;
     const description = "qa5956 content types catalog readback";
 
-    // Shell create (POST /services/contenttypes) lands on the new detail.
+    // Wizard create (POST /services/contenttypes) lands on the new detail.
     await page.locator('[data-testid="developer-ct-new"]').click();
     await expect(page.locator('[data-testid="developer-ct-create"]')).toBeVisible();
-    const saveBtn = page.locator('[data-testid="developer-ct-create-save"]');
-    await expect(saveBtn).toBeDisabled();
+    const nextBtn = page.locator('[data-testid="developer-ct-create-wizard-next"]');
+    await expect(nextBtn).toBeDisabled();
     await page.locator('[data-testid="developer-ct-create-name"]').fill(name);
-    await expect(saveBtn).toBeEnabled();
+    await expect(nextBtn).toBeEnabled();
     await page.locator('[data-testid="developer-ct-create-label"]').fill(label);
+    await nextBtn.click();
     await page.locator('[data-testid="developer-ct-create-description"]').fill(description);
+    const saveBtn = page.locator('[data-testid="developer-ct-create-save"]');
     await saveBtn.click();
     const detail = page.locator('[data-testid="developer-ct-detail"]');
     const createError = page.locator('[data-testid="developer-ct-create-error"]');

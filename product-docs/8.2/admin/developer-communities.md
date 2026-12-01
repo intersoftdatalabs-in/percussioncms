@@ -41,10 +41,13 @@ the current filter"; clearing the box restores the full list.
 1. Sign in as **Admin** (create, rename, and delete require the Admin role).
 2. Open **Developer → Communities**, or deep-link
    `spa.jsp?entry=developer&section=communities`.
-3. Click **New community**. Enter a **name** (required, unique,
-   case-insensitive). Spaces are allowed. Create stays disabled until the
-   name is non-blank after trim. **Cancel** returns to the catalog and does
-   not call the server; the typed name is not added.
+3. Click **New community**. Create is a two-step wizard (shared
+   create-wizard chrome, #7493): step **1. Name** takes the **name**
+   (required, unique, case-insensitive; spaces are allowed). **Continue**
+   stays disabled until the name is non-blank after trim. Step
+   **2. Review and create** echoes the name for confirmation. **Cancel**
+   (either step, or **Escape**) returns to the catalog and does not call
+   the server; the typed name is not added.
 4. Click **Create community**. A duplicate name is **409** and the editor
    shows that the community already exists. A blank name is **400**. A
    non-Admin session is **403**. After a successful create, the catalog

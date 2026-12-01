@@ -133,11 +133,15 @@ test.describe("Developer content type create/delete (#4055 / CD-01)", () => {
 
     await page.locator('[data-testid="developer-ct-new"]').click();
     await expect(page.locator('[data-testid="developer-ct-create"]')).toBeVisible();
-    const saveBtn = page.locator('[data-testid="developer-ct-create-save"]');
-    await expect(saveBtn).toBeDisabled();
+    // Wizard step 0 (identity) gates Continue; Save lives on step 1.
+    const nextBtn = page.locator('[data-testid="developer-ct-create-wizard-next"]');
+    await expect(nextBtn).toBeDisabled();
     await page.locator('[data-testid="developer-ct-create-name"]').fill("bad name");
-    await expect(saveBtn).toBeDisabled();
+    await expect(nextBtn).toBeDisabled();
     await page.locator('[data-testid="developer-ct-create-name"]').fill("percQaLive");
+    await expect(nextBtn).toBeEnabled();
+    await nextBtn.click();
+    const saveBtn = page.locator('[data-testid="developer-ct-create-save"]');
     await expect(saveBtn).toBeEnabled();
     await page.locator('[data-testid="developer-ct-create-back"]').click();
     await expect(page.locator('[data-testid="developer-ct-new"]')).toBeVisible();
@@ -189,6 +193,7 @@ test.describe("Developer content type create/delete (#4055 / CD-01)", () => {
     await expect(page.locator('[data-testid="developer-ct-create"]')).toBeVisible();
     await page.locator('[data-testid="developer-ct-create-name"]').fill("percPage");
     await page.locator('[data-testid="developer-ct-create-label"]').fill("Duplicate Page");
+    await page.locator('[data-testid="developer-ct-create-wizard-next"]').click();
     await page.locator('[data-testid="developer-ct-create-save"]').click();
 
     const err = page.locator('[data-testid="developer-ct-create-error"]');
