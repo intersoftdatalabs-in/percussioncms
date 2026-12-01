@@ -1681,6 +1681,9 @@ public final class PSPipelineSqlPlanner {
 
   /** Quote identifier with double-quotes (ANSI / H2). Ident already validated. */
   static String quoteIdent(String ident) {
+    // mkd-code-review[paths.hardcoded_sep]: adjudicated FP (issue #7521, cf. #6759/#6730) —
+    // double-quote is ANSI SQL identifier quoting, never an OS path join; File.separator/Path
+    // would corrupt generated SQL on every platform.
     return "\"" + ident + "\"";
   }
 
