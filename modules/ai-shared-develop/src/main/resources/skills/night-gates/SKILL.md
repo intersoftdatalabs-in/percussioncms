@@ -106,12 +106,21 @@ blocked=missing_build_evidence`.
 
 Triggers: WebUI / SPA / product chrome / user-visible browser flows change.
 
-1. `python docker/scripts/perc-devctl.py qa-up` then `qa-health`
-   (H2 Docker cell; freeport `TEST_CMS_URL`).
+**Tiers (2026-12-01): Tier L (light)** — TS-only UI slices with green
+Vitest + green C1: dev-mode proof on the persistent warm cell (hot-deploy
+bundle, detached Jetty restart below, `qa-health` + surface Playwright; no
+installer-chain reactor, no cell reprovision). **Tier F (full)** —
+installer/packaging, server-startup Java, shell/login/auth, deploy
+descriptors: full path below. Record tier in `work-<N>.json`; wrong tier is
+an Erlang BLOCK.
+
+1. Tier F: `python docker/scripts/perc-devctl.py qa-up` then `qa-health`
+   (H2 Docker cell; freeport `TEST_CMS_URL`). Tier L: reuse the warm cell.
 2. Deploy **every** C1 `modules_built` jar **and reverse-deps** into
    `webapps/Rhythmyx/WEB-INF/lib/` — not `deploy-jar --target cms` /
-   `jetty/base/lib`. Restart Jetty **inside** the cell (do **not**
-   `docker restart`). **`qa-health` again**.
+   `jetty/base/lib`. Restart Jetty **inside** the cell **detached**
+   (`docker exec -d` — never wait on a foreground start script, it never
+   returns), then poll **`qa-health`** (60s interval, 20min deadline).
 3. Run **surface-filtered Playwright** for the feature
    (`npm run test:surface -- --path …`) and golden smoke when shell /
    login / explorer is touched.
@@ -121,6 +130,10 @@ Triggers: WebUI / SPA / product chrome / user-visible browser flows change.
    `build_evidence` / PR body.
 
 **No** UI `pr_opened` without C5.
+
+**Standing 20-minute default:** every waited-on step dies/fails at 20:00 —
+kill the hung leaf, record `timeout_20m_<step>`, retry once by a different
+method. Carve-outs: Maven module builds, end-of-cycle integration.
 
 **Never** HTTP-poll `/Rhythmyx/login` after `server.log` shows
 `Failed startup of context` / `NoClassDefFoundError` — use `qa-health` and
