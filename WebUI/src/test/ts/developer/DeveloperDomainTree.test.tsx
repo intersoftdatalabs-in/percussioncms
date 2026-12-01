@@ -113,12 +113,25 @@ describe("DeveloperDomainTree", () => {
     outside.focus();
     try {
       const item = screen.getByTestId("tab-developer-content-types");
-      fireEvent.focusIn(item);
+      // Real Tab navigation: relatedTarget is the previously focused element
+      // while activeElement already points inside the tree.
+      fireEvent.focusIn(item, { relatedTarget: outside });
       item.focus();
       fireEvent.keyDown(item, { key: "Escape" });
       expect(document.activeElement).toBe(outside);
     } finally {
       outside.remove();
     }
+  });
+
+  it("leaves filter-input editing keys alone", () => {
+    const { onSelect } = renderTree();
+    const filter = screen.getByTestId("developer-domain-filter");
+    filter.focus();
+    fireEvent.keyDown(filter, { key: "Home" });
+    fireEvent.keyDown(filter, { key: "ArrowDown" });
+    fireEvent.keyDown(filter, { key: "Enter" });
+    expect(document.activeElement).toBe(filter);
+    expect(onSelect).not.toHaveBeenCalled();
   });
 });

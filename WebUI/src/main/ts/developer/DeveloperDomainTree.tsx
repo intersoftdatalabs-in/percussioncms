@@ -147,27 +147,45 @@ export function DeveloperDomainTree({
   }, []);
 
   // Capture the pre-tree focus target once, for Escape focus-return.
-  const captureFocusReturn = useCallback((): void => {
-    if (focusReturnRef.current) {
-      return;
-    }
-    const ae = document.activeElement;
-    if (
-      ae instanceof HTMLElement &&
-      rootRef.current &&
-      !rootRef.current.contains(ae)
-    ) {
-      focusReturnRef.current = ae;
-    }
-  }, []);
+  // Prefer the focus event's relatedTarget: when focus arrives via Tab or
+  // click, document.activeElement already points inside the tree.
+  const captureFocusReturn = useCallback(
+    (e?: { relatedTarget?: unknown }): void => {
+      if (focusReturnRef.current) {
+        return;
+      }
+      const from = e?.relatedTarget;
+      if (from instanceof HTMLElement) {
+        focusReturnRef.current = from;
+        return;
+      }
+      const ae = document.activeElement;
+      if (
+        ae instanceof HTMLElement &&
+        rootRef.current &&
+        !rootRef.current.contains(ae)
+      ) {
+        focusReturnRef.current = ae;
+      }
+    },
+    [],
+  );
 
   const handleTreeKeyDown = useCallback(
     (e: React.KeyboardEvent): void => {
-      const target = e.target;
-      const section =
-        target instanceof HTMLElement
-          ? target.getAttribute("data-section")
-          : null;
+      const target =
+        e.target instanceof HTMLElement ? e.target : null;
+      // Form fields (domain filter) keep native editing: tree shortcuts
+      // only apply to tree controls, never to text entry.
+      if (
+        target &&
+        (target.tagName === "INPUT" ||
+          target.tagName === "TEXTAREA" ||
+          target.tagName === "SELECT")
+      ) {
+        return;
+      }
+      const section = target ? target.getAttribute("data-section") : null;
       const idx = section ? flatSections.indexOf(section as DeveloperSection) : -1;
 
       switch (e.key) {
@@ -345,6 +363,7 @@ export function DeveloperDomainTree({
                         type="button"
                         role="treeitem"
                         aria-selected={selected}
+                        id={`tab-developer-${section}`}
                         data-section={section}
                         data-testid={`tab-developer-${section}`}
                         onClick={() => onSelect(section)}

@@ -216,11 +216,11 @@ export const DeveloperShell: React.FC<DeveloperShellProps> = ({
         data-testid="perc-developer-shell-panes"
         style={{
           display: "grid",
-          gridTemplateColumns: "240px minmax(0, 1fr) 280px",
+          gridTemplateColumns: "240px minmax(320px, 1fr) 280px",
           gap: "0",
           border: `1px solid ${catalogColors.headerBorder}`,
           borderRadius: "8px",
-          overflow: "hidden",
+          overflowX: "auto",
           minHeight: "60vh",
         }}
       >
@@ -250,7 +250,9 @@ export const DeveloperShell: React.FC<DeveloperShellProps> = ({
             minWidth: 0,
             overflowY: "auto",
             fontSize: tokens.fontSize,
-          }}
+            "--perc-catalog-cell-padding": tokens.cellPadding,
+            "--perc-catalog-font-size": tokens.fontSize,
+          } as React.CSSProperties}
         >
           <div
             role="toolbar"
@@ -269,7 +271,12 @@ export const DeveloperShell: React.FC<DeveloperShellProps> = ({
               gap: "8px",
             }}
           >
-            <span style={{ fontWeight: 600 }}>{SECTION_LABEL[active]}</span>
+            <span
+              id="developer-shell-section-title"
+              style={{ fontWeight: 600 }}
+            >
+              {SECTION_LABEL[active]}
+            </span>
             <span style={{ flex: 1 }} />
             <label
               htmlFor="developer-density-select"
@@ -300,7 +307,7 @@ export const DeveloperShell: React.FC<DeveloperShellProps> = ({
           <div
             role="tabpanel"
             id={`panel-developer-${active}`}
-            aria-labelledby={`tab-developer-${active}`}
+            aria-labelledby="developer-shell-section-title"
             data-testid={`panel-developer-${active}`}
           >
             <DeveloperSectionErrorBoundary

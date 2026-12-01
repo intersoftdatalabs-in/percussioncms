@@ -51,6 +51,23 @@ describe("DeveloperShell IA (3-pane, #7498)", () => {
       target: { value: "compact" },
     });
     expect(shell.getAttribute("data-density")).toBe("compact");
+    // Density reaches the catalog through CSS vars, not only the attribute.
+    const pane = screen.getByTestId("perc-developer-catalog-pane");
+    expect(pane.style.getPropertyValue("--perc-catalog-cell-padding")).toBe(
+      "4px 8px",
+    );
+  });
+
+  it("labels the section panel with the always-visible toolbar title", async () => {
+    render(<DeveloperShell embedded />);
+    await waitFor(() => {
+      expect(screen.getByTestId("panel-developer-content-types")).toBeTruthy();
+    });
+    expect(
+      screen
+        .getByTestId("panel-developer-content-types")
+        .getAttribute("aria-labelledby"),
+    ).toBe("developer-shell-section-title");
   });
 
   it("shows navigator placeholder slots for sibling-owned sections", async () => {
