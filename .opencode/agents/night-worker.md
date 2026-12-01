@@ -175,7 +175,9 @@ do not spawn `work`, missing preflight data does not block the run, and
   python3 scripts/night-seed-worktree.py "$NIGHT_ROOT/night-lane-a"
   ```
 
-  Assign that path to the Work agent. Repeat for lane b (and further
+  Assign that path to the Work agent. Name the absolute path in the seat
+  prompt — the seat re-proves it immediately before its first edit
+  (seatbelt: a Step-2 pass does not cover later cwd drift). Repeat for lane b (and further
   seats). If you `git worktree add` any other path, seed it the same way.
   If the primary has `AGENTS.local.md` but a lane still does not after
   seeding, do not start work in that lane.

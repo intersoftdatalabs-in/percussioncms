@@ -517,7 +517,10 @@ Runs when `include_pr_cluster` is true (**independent of** `include_pr_followup`
   agent gets a host-assigned shard worktree (removed + pruned before DONE),
   no two in-flight PRs touch shared thrash files, and the QA cell is
   serialized unless per-agent cells were provisioned
-- Work proves the assigned worktree first (`git rev-parse --show-toplevel` === assigned worktree path) and aborts otherwise — branching/editing/building anywhere else contaminates foreign branches and PRs  
+- Work proves the assigned worktree first (`git rev-parse --show-toplevel` === assigned worktree path) and aborts otherwise — branching/editing/building anywhere else contaminates foreign branches and PRs. Re-prove
+  immediately before the first edit of the turn: a Step-2 pass does not
+  cover later cwd drift (observed 2026-12-01: Step-2 pass, then a write
+  into a sibling seat's tree, #7510/#7514).
 - Fresh branch per issue from `origin/<base_branch>` **unless** absorbing into an existing same-parent OPEN PR  
 - Never a second owned PR on the same parent or on occupied thrash files the same run  
 - No merge, no direct push to `main`  

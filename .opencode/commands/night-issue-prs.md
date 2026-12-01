@@ -136,7 +136,9 @@ for lane in night-lane-a night-lane-b; do
 done
 ```
 
-Assign each Work agent one of those paths. If you create any other
+Assign each Work agent one of those paths (absolute path in the seat
+prompt — the seat re-proves it immediately before its first edit).
+If you create any other
 worktree during the cycle, run the same seeder right after
 `git worktree add`.
 
