@@ -136,6 +136,17 @@ function unwrapViewDef(text) {
   return parsed.ViewDef || parsed;
 }
 
+/**
+ * View-def REST serializes a lone field criterion as a single object, not a
+ * one-element array (#7518). Normalize before `.map`/length assertions.
+ */
+function asFieldArray(fields) {
+  if (Array.isArray(fields)) {
+    return fields;
+  }
+  return fields ? [fields] : [];
+}
+
 async function saveFieldsAndAssertOk(page) {
   await page.locator('[data-testid="developer-vw-fields-save"]').click();
   const saveNotice = page.locator('[data-testid="developer-vw-editor-notice"]');
@@ -230,7 +241,7 @@ test.describe("Developer view field-selection (#4111 / UI-08)", () => {
     );
     if (afterPut.status === 200) {
       const detail = unwrapViewDef(afterPut.text);
-      const fieldNames = (detail.fields || []).map((f) => f.fieldName);
+      const fieldNames = asFieldArray(detail.fields).map((f) => f.fieldName);
       expect(fieldNames).toContain(addSource);
       expect(afterPut.text).toMatch(new RegExp(`"name"\\s*:\\s*"${viewName}"`));
     } else {
@@ -254,12 +265,7 @@ test.describe("Developer view field-selection (#4111 / UI-08)", () => {
     if (afterRemove.status === 200) {
       const removed = unwrapViewDef(afterRemove.text);
       // Single remaining criterion serializes as an object, not an array.
-      const removedFields = Array.isArray(removed.fields)
-        ? removed.fields
-        : removed.fields
-          ? [removed.fields]
-          : [];
-      const remaining = removedFields.map((f) => f.fieldName);
+      const remaining = asFieldArray(removed.fields).map((f) => f.fieldName);
       expect(remaining).not.toContain(addSource);
     } else {
       await expect(page.locator(`[data-vw-field-name="${addSource}"]`)).toHaveCount(0);
@@ -272,6 +278,11 @@ test.describe("Developer view field-selection (#4111 / UI-08)", () => {
     });
     await expect(page.locator(`[data-vw-name="${viewName}"]`)).toHaveCount(0, {
       timeout: 20_000,
+    });
+
+    // C5 live proof (#7518): full add/remove/reorder flow green on the QA cell.
+    await page.screenshot({
+      path: "test-results/live-proof-7518-view-field-selection.png",
     });
 
     assertConsoleClean(pageErrors, consoleErrors);
