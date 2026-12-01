@@ -12,9 +12,10 @@
  */
 
 import { Editor } from "@tiptap/core";
+import { TableMap } from "@tiptap/pm/tables";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import React from "react";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { createTipTapEditorExtensions } from "../../../../main/ts/editor/tiptap/tiptapSetup";
 import { TipTapToolbar } from "../../../../main/ts/editor/tiptap/TipTapToolbar";
 
@@ -838,6 +839,66 @@ describe("TipTapToolbar", () => {
         "tiptap-table-caption-text",
       );
     } finally {
+      editor.destroy();
+    }
+  });
+
+  it("arms table-properties on a large table without a per-cell scan (#7480)", () => {
+    // Regression pin for the per-render enablement fast path. Before
+    // #7480 the toolbar computed enablement with getTablePropertiesState,
+    // which collects every direct-child cell and runs TableMap.findCell
+    // per cell (quadratic — ~100 ms on a 1000x20 table) on every render,
+    // even with the dialog closed. Enablement now only walks the
+    // selection ancestry (getTablePos), so rendering must stay at a
+    // probe-handful of grid lookups; the full scan runs only when the
+    // dialog opens. The bound below has wide margins: a per-cell scan of
+    // this table issues thousands of findCell calls, while the table
+    // command enablement probes issue a single-digit handful.
+    const rows: string[] = [];
+    for (let r = 0; r < 150; r += 1) {
+      const cells: string[] = [];
+      for (let c = 0; c < 12; c += 1) {
+        cells.push(`<td>R${r}C${c}</td>`);
+      }
+      rows.push(`<tr>${cells.join("")}</tr>`);
+    }
+    const editor = makeEditor(`<table>${rows.join("")}</table><p>After</p>`);
+    const findCell = vi.spyOn(TableMap.prototype, "findCell");
+    try {
+      let pos = -1;
+      editor.state.doc.descendants((node, p) => {
+        if (
+          pos === -1 &&
+          node.isText &&
+          (node.text ?? "").includes("R75C6")
+        ) {
+          pos = p + 1;
+        }
+      });
+      expect(pos).toBeGreaterThan(-1);
+      editor.commands.setTextSelection(pos);
+      const { rerender } = render(
+        <TipTapToolbar editor={editor} name="text" />,
+      );
+      rerender(<TipTapToolbar editor={editor} name="text" />);
+      // Enabled inside the table with no per-cell grid scan.
+      expect(
+        (
+          screen.getByTestId(
+            "tiptap-table-properties-text",
+          ) as HTMLButtonElement
+        ).disabled,
+      ).toBe(false);
+      expect(findCell.mock.calls.length).toBeLessThan(40);
+      // The deferred full read still runs when the dialog opens, so the
+      // prefill keeps working on the same large table.
+      fireEvent.click(screen.getByTestId("tiptap-table-properties-text"));
+      expect(
+        screen.getByTestId("tiptap-table-props-summary-text"),
+      ).toBeTruthy();
+      expect(findCell.mock.calls.length).toBeGreaterThanOrEqual(150 * 12);
+    } finally {
+      findCell.mockRestore();
       editor.destroy();
     }
   });
