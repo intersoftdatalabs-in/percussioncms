@@ -54,7 +54,7 @@ import { formatApiError, isApiError, isSessionRedirectError } from "../api/clien
 import { CopyDestinationPickerDialog } from "../contentExplorer/CopyDestinationPickerDialog";
 import { MoveDestinationPickerDialog } from "../contentExplorer/MoveDestinationPickerDialog";
 import { parsePositiveInt } from "../assembly/assemblyHostUrl";
-import { captureDialogOpener } from "../architecture/useDialogEscape";
+import { captureDialogOpener, useDialogEscape, useDialogFocusTrap } from "../architecture/useDialogEscape";
 import { message } from "../i18n/message";
 import { mergeEditorRows, type EditorFieldRow } from "./controlKinds";
 import {
@@ -732,8 +732,10 @@ export interface EditorHostProps {
   /** Test seam: confirm unsaved preview (defaults to {@code window.confirm}). */
   confirmUnsavedPreview?: (body: string) => boolean;
   /**
-   * Test seam: confirm leaving with unsaved field edits (defaults to
-   * {@code window.confirm}). Cancel stays. Confirm does not save.
+   * Test seam: confirm leaving with unsaved field edits. Without the seam
+   * the unsaved-changes dialog decides (Save &amp; close / Discard /
+   * Cancel, #7523); with the seam the legacy boolean confirm applies.
+   * Cancel stays. Confirm does not save.
    */
   confirmLeaveUnsaved?: (body: string) => boolean;
   /** Test seam: itemmanagement {@code newCopy}. */
@@ -1473,6 +1475,52 @@ export function EditorHost({
   const [folderBusy, setFolderBusy] = useState(false);
   const [folderErrorKey, setFolderErrorKey] = useState<string | null>(null);
   const [folderErrorDetail, setFolderErrorDetail] = useState("");
+  /**
+   * Unsaved-changes leave dialog (#7523, parent #4532). Open when a
+   * closing/navigating action meets a dirty draft and no
+   * {@code confirmLeaveUnsaved} test seam is provided; the seam keeps the
+   * legacy boolean confirm so existing Vitest flows are unaffected.
+   */
+  const [leaveConfirmOpen, setLeaveConfirmOpen] = useState(false);
+  const pendingLeaveRef = useRef<(() => void) | null>(null);
+  const leaveDialogRef = useRef<HTMLDivElement>(null);
+  const leaveCancelRef = useRef<HTMLButtonElement>(null);
+  /**
+   * Render-scope snapshot of the dirty inputs (#7523). Async continuations
+   * (route lookup after a save) must read this instead of their stale
+   * closure draft, or a just-saved form looks dirty and a concurrently
+   * dirtied form looks clean. Assigned during render like the
+   * {@code loadTemplatesRef} mirror below.
+   */
+  const guardStateRef = useRef({
+    draft,
+    payloadFields: payload?.fields,
+    pendingFiles,
+    pendingClears,
+    schemaReadOnlyNames,
+    pageTemplateId,
+    pageTemplateBaseline,
+  });
+  guardStateRef.current = {
+    draft,
+    payloadFields: payload?.fields,
+    pendingFiles,
+    pendingClears,
+    schemaReadOnlyNames,
+    pageTemplateId,
+    pageTemplateBaseline,
+  };
+  /** Escape on the unsaved-changes dialog is Cancel: nothing is called. */
+  useDialogEscape(leaveConfirmOpen, saving, () => {
+    pendingLeaveRef.current = null;
+    setLeaveConfirmOpen(false);
+  });
+  /**
+   * Keep keyboard focus inside the unsaved-changes dialog while it is
+   * open (#7523): Tab cycles the three decision buttons and focus starts
+   * on Cancel, so screen readers announce the choice.
+   */
+  useDialogFocusTrap(leaveConfirmOpen, leaveDialogRef, leaveCancelRef);
   const [copyBusy, setCopyBusy] = useState(false);
   const [copyErrorKey, setCopyErrorKey] = useState<string | null>(null);
   const [copyErrorDetail, setCopyErrorDetail] = useState("");
@@ -2640,9 +2688,10 @@ export function EditorHost({
    * Re-reads the item after a successful save so the draft reflects stored
    * values; a stale refresh keeps the truthful saved indicator and raises
    * the save-region retry notice instead (#5768, #5794: extracted from
-   * handleSave).
+   * handleSave). Returns whether the refresh left the form clean — Save
+   * &amp; close (#7523) must not navigate while the reload error is showing.
    */
-  async function refreshPayloadAfterSave(itemId: string): Promise<void> {
+  async function refreshPayloadAfterSave(itemId: string): Promise<boolean> {
     try {
       const refreshed = await loadFields(itemId);
       setPayload(refreshed);
@@ -2653,15 +2702,17 @@ export function EditorHost({
       );
       setSaveReloadErrorKey(null);
       setSaveReloadErrorDetail("");
+      return true;
     } catch (reloadErr) {
       if (isSessionRedirectError(reloadErr)) {
-        return;
+        return false;
       }
       // The PUT already succeeded: keep the saved indicator truthful and
       // surface the stale refresh on the save status region with Retry
       // semantics instead of silently showing unrefreshed values.
       setSaveReloadErrorKey(EDITOR_MSG.SAVE_RELOAD_FAILED);
       setSaveReloadErrorDetail(formatApiError(reloadErr, ""));
+      return false;
     }
   }
 
@@ -2720,9 +2771,16 @@ export function EditorHost({
     setSaveErrorDetail(mapped.banner === fallback ? "" : mapped.banner);
   }
 
-  async function handleSave(): Promise<void> {
+  /**
+   * Persist the draft through the fields PUT (#4645). Returns whether the
+   * save completed: validation failures, binary-upload failures, PUT
+   * failures, and post-save reload failures all return false and leave
+   * the field-error summary on the item. Save &amp; close (#7523) and the
+   * unsaved-changes dialog navigate only on true.
+   */
+  async function handleSave(): Promise<boolean> {
     if (contentId == null || payload == null) {
-      return;
+      return false;
     }
     setSaving(true);
     setSaved(false);
@@ -2738,7 +2796,7 @@ export function EditorHost({
       setFieldErrors(validationFailure.errors);
       setSaveErrorKey(validationFailure.saveKey);
       setSaving(false);
-      return;
+      return false;
     }
     setFieldErrors({});
     const imageFieldNames = new Set(
@@ -2748,7 +2806,7 @@ export function EditorHost({
       setSaveErrorKey(EDITOR_MSG.IMAGE_BAD_REQUEST);
       setSaveErrorDetail("");
       setSaving(false);
-      return;
+      return false;
     }
     try {
       const itemId = String(contentId);
@@ -2756,10 +2814,10 @@ export function EditorHost({
       const savedPayload = await saveFields(itemId, next);
       await syncSavePageTemplate(itemId, payload.contentType);
       if (await uploadPendingSaveBinaries(itemId, imageFieldNames)) {
-        return;
+        return false;
       }
       if (await clearPendingSaveBinaries(itemId)) {
-        return;
+        return false;
       }
       const replacedBinary =
         Object.keys(pendingFiles).length + Object.keys(pendingClears).length > 0;
@@ -2779,14 +2837,58 @@ export function EditorHost({
       setAutosaveDiscardConfirm(false);
       setAutosaveDiscarded(false);
       setSaved(true);
-      await refreshPayloadAfterSave(itemId);
+      return await refreshPayloadAfterSave(itemId);
+    } catch (err) {
+      if (isSessionRedirectError(err)) {
+        return false;
+      }
+      applySaveFailure(err);
+      return false;
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  /**
+   * Save &amp; close / return-to-list (#7523, parent #4532). Persists the
+   * draft through the same fields PUT as Save, then navigates back to the
+   * invoking Explorer/list route (the same route Open folder resolves). A
+   * clean form skips the PUT and navigates at once; a failed or
+   * save-blocked attempt stays on the item with the field-error summary
+   * and never navigates.
+   */
+  async function handleSaveAndClose(): Promise<void> {
+    if (contentId == null || payload == null) {
+      return;
+    }
+    const before = takeGuardSnapshot();
+    if (!draftIsClean()) {
+      const saved = await handleSave();
+      if (!saved) {
+        return;
+      }
+    }
+    setFolderBusy(true);
+    setFolderErrorKey(null);
+    setFolderErrorDetail("");
+    try {
+      const located = await loadItemLocation(String(contentId));
+      const href = explorerRouteForItemPath(located?.path);
+      if (!href) {
+        setFolderErrorKey(EDITOR_MSG.OPEN_FOLDER_NONE);
+        return;
+      }
+      navigateAfterLookup(href, before);
     } catch (err) {
       if (isSessionRedirectError(err)) {
         return;
       }
-      applySaveFailure(err);
+      const notice = openFolderNotice(err);
+      const errorKey = folderErrorKeyFor(notice);
+      setFolderErrorKey(errorKey);
+      setFolderErrorDetail(formatApiError(err, message(errorKey)));
     } finally {
-      setSaving(false);
+      setFolderBusy(false);
     }
   }
 
@@ -3968,7 +4070,17 @@ export function EditorHost({
     if (!confirmFn(message(confirmKey))) {
       return;
     }
-    if (!allowLeave()) {
+    requestLeave(() => {
+      void continueCopy(kind);
+    });
+  }
+
+  /**
+   * Post-guard half of {@code handleCopy}. Split out so the
+   * unsaved-changes dialog (#7523) can run it as the pending leave action.
+   */
+  async function continueCopy(kind: EditorCopyKind): Promise<void> {
+    if (contentId == null) {
       return;
     }
     setCopyBusy(true);
@@ -4003,6 +4115,10 @@ export function EditorHost({
     setPendingFiles({});
     setPendingClears({});
     setDiscardEpoch((epoch) => epoch + 1);
+    // A changed page-template selection is unsaved state too (#7523):
+    // discarding restores the loaded template instead of keeping a
+    // selection the pending navigation would silently drop.
+    setPageTemplateId(pageTemplateBaseline);
     if (payload) {
       setDraft(revertedEditorDraft(payload.fields));
     }
@@ -4082,8 +4198,15 @@ export function EditorHost({
     setAutosaveDiscarded(false);
   }
 
-  function allowLeave(): boolean {
-    if (
+  /**
+   * Save and close readiness (#7523, parent #4532). True when the form
+   * carries no unsaved edits: the field-draft inputs plus a changed
+   * page-template selection, so a template-only edit still saves instead
+   * of navigating silently.
+   */
+  function draftIsClean(): boolean {
+    return (
+      pageTemplateId === pageTemplateBaseline &&
       !editorDraftIsDirty(
         payload?.fields,
         draft,
@@ -4091,18 +4214,147 @@ export function EditorHost({
         pendingClears,
         schemaReadOnlyNames,
       )
+    );
+  }
+
+  /**
+   * Current cleanliness for async continuations (#7523): same predicate as
+   * {@code draftIsClean} but read from the render-scope mirror, so a route
+   * lookup that resolves after a save (or after concurrent edits) decides
+   * on the latest form instead of a stale closure.
+   */
+  function draftIsCleanNow(): boolean {
+    const snap = guardStateRef.current;
+    return (
+      snap.pageTemplateId === snap.pageTemplateBaseline &&
+      !editorDraftIsDirty(
+        snap.payloadFields,
+        snap.draft,
+        snap.pendingFiles,
+        snap.pendingClears,
+        snap.schemaReadOnlyNames,
+      )
+    );
+  }
+
+  /**
+   * Click-time snapshot of the dirty inputs (#7523). Compared by reference:
+   * any committed edit replaces the draft/files objects, so an identical
+   * mirror means no render has committed since the action started (a save
+   * or discard whose state has not flushed yet, or a quiet form).
+   */
+  function takeGuardSnapshot() {
+    return {
+      draft,
+      payloadFields: payload?.fields,
+      pendingFiles,
+      pendingClears,
+      schemaReadOnlyNames,
+      pageTemplateId,
+      pageTemplateBaseline,
+    };
+  }
+
+  type GuardSnapshot = ReturnType<typeof takeGuardSnapshot>;
+
+  function sameGuardSnapshot(a: GuardSnapshot, b: GuardSnapshot): boolean {
+    return (
+      a.draft === b.draft &&
+      a.payloadFields === b.payloadFields &&
+      a.pendingFiles === b.pendingFiles &&
+      a.pendingClears === b.pendingClears &&
+      a.schemaReadOnlyNames === b.schemaReadOnlyNames &&
+      a.pageTemplateId === b.pageTemplateId &&
+      a.pageTemplateBaseline === b.pageTemplateBaseline
+    );
+  }
+
+  /**
+   * Post-lookup navigation decision (#7523). Navigates at once when nothing
+   * committed since the action started (an unflushed save/discard, or a
+   * quiet form) or when the latest form is clean; otherwise routes back
+   * through the unsaved-changes guard so concurrent edits are never
+   * dropped silently.
+   */
+  function navigateAfterLookup(href: string, before: GuardSnapshot): void {
+    if (
+      !sameGuardSnapshot(before, guardStateRef.current) &&
+      !draftIsCleanNow()
     ) {
-      return true;
+      requestLeave(() => openExplorerOrNavigate(href));
+      return;
     }
-    const confirmFn =
-      confirmLeaveUnsaved ??
-      ((body: string) =>
-        typeof window !== "undefined" ? window.confirm(body) : false);
-    if (!confirmFn(message(EDITOR_MSG.CONFIRM_LEAVE_UNSAVED))) {
-      return false;
+    openExplorerOrNavigate(href);
+  }
+
+  /**
+   * Unsaved-changes guard (#7523, parent #4532). Runs {@code next} at once
+   * on a clean form (or when the caller already confirmed). On a dirty
+   * draft the {@code confirmLeaveUnsaved} test seam keeps the legacy
+   * boolean confirm (confirm discards and continues, cancel stays);
+   * without the seam the three-option dialog decides (Save &amp; close /
+   * Discard / Cancel). Cancel changes nothing and calls nothing.
+   *
+   * Reads the render-scope mirror ({@code draftIsCleanNow}) instead of the
+   * closure predicate so async continuations (Save &amp; close and Open
+   * folder route lookups that resolve after concurrent edits) guard on the
+   * latest form instead of a stale click-time draft. The mirror is assigned
+   * every render, so sync event handlers observe identical values.
+   */
+  function requestLeave(next: () => void, alreadyConfirmed = false): void {
+    if (alreadyConfirmed || draftIsCleanNow()) {
+      next();
+      return;
     }
+    if (confirmLeaveUnsaved) {
+      if (confirmLeaveUnsaved(message(EDITOR_MSG.CONFIRM_LEAVE_UNSAVED))) {
+        discardUnsavedEdits();
+        next();
+      }
+      return;
+    }
+    pendingLeaveRef.current = next;
+    setLeaveConfirmOpen(true);
+  }
+
+  function cancelLeaveDialog(): void {
+    pendingLeaveRef.current = null;
+    setLeaveConfirmOpen(false);
+  }
+
+  function discardAndLeave(): void {
+    const pending = pendingLeaveRef.current;
+    pendingLeaveRef.current = null;
+    setLeaveConfirmOpen(false);
     discardUnsavedEdits();
-    return true;
+    pending?.();
+  }
+
+  /**
+   * Dialog Save &amp; close (#7523): persist through the same fields PUT as
+   * Save, then continue the pending closing/navigating action. A failed
+   * or save-blocked attempt closes the dialog and stays on the item with
+   * the field-error summary - never continues the pending navigation.
+   */
+  /**
+   * Close the editor host window (#7523). Extracted so the unsaved-changes
+   * dialog can run it as the pending leave action after Discard.
+   */
+  function closeEditorWindow(): void {
+    if (typeof window === "object" && typeof window.close === "function") {
+      window.close();
+    }
+  }
+
+  async function saveAndLeave(): Promise<void> {
+    const pending = pendingLeaveRef.current;
+    const saved = await handleSave();
+    pendingLeaveRef.current = null;
+    setLeaveConfirmOpen(false);
+    if (!saved) {
+      return;
+    }
+    pending?.();
   }
 
   function switchOpenItem(
@@ -4110,27 +4362,30 @@ export function EditorHost({
     nextMode: string,
     leaveAlreadyConfirmed = false,
   ): void {
-    if (!leaveAlreadyConfirmed && !allowLeave()) {
+    const go = (): void => {
+      const next = new URLSearchParams(params);
+      next.set("contentId", String(nextId));
+      next.set("mode", nextMode);
+      next.delete("warningMessage");
+      setSearchParams(next);
+    };
+    if (leaveAlreadyConfirmed) {
+      go();
       return;
     }
-    const next = new URLSearchParams(params);
-    next.set("contentId", String(nextId));
-    next.set("mode", nextMode);
-    next.delete("warningMessage");
-    setSearchParams(next);
+    requestLeave(go);
   }
 
   function handleModeChange(): void {
     if (contentId == null || promote) {
       return;
     }
-    if (!allowLeave()) {
-      return;
-    }
-    const next = new URLSearchParams(params);
-    next.set("mode", mode === "view" ? "edit" : "view");
-    next.delete("warningMessage");
-    setSearchParams(next);
+    requestLeave(() => {
+      const next = new URLSearchParams(params);
+      next.set("mode", mode === "view" ? "edit" : "view");
+      next.delete("warningMessage");
+      setSearchParams(next);
+    });
   }
 
   function folderErrorKeyFor(notice: OpenFolderNotice): string {
@@ -4150,9 +4405,20 @@ export function EditorHost({
     if (contentId == null) {
       return;
     }
-    if (!allowLeave()) {
+    requestLeave(() => {
+      void continueOpenFolder();
+    });
+  }
+
+  /**
+   * Post-guard half of {@link handleOpenFolder}. Split out so the
+   * unsaved-changes dialog (#7523) can run it as the pending leave action.
+   */
+  async function continueOpenFolder(): Promise<void> {
+    if (contentId == null) {
       return;
     }
+    const before = takeGuardSnapshot();
     setFolderBusy(true);
     setFolderErrorKey(null);
     setFolderErrorDetail("");
@@ -4163,7 +4429,7 @@ export function EditorHost({
         setFolderErrorKey(EDITOR_MSG.OPEN_FOLDER_NONE);
         return;
       }
-      (openExplorer ?? ((next: string) => navigate(next)))(href);
+      navigateAfterLookup(href, before);
     } catch (err) {
       if (isSessionRedirectError(err)) {
         return;
@@ -4175,6 +4441,14 @@ export function EditorHost({
     } finally {
       setFolderBusy(false);
     }
+  }
+
+  /**
+   * Explorer/list route for the open item. Shared by Open folder and
+   * Save &amp; close so both land on the same route.
+   */
+  function openExplorerOrNavigate(href: string): void {
+    (openExplorer ?? ((next: string) => navigate(next)))(href);
   }
 
   async function handleCopyToFolderOpen(): Promise<void> {
@@ -4462,7 +4736,17 @@ export function EditorHost({
     if (!confirmFn(message(EDITOR_MSG.CONFIRM_RECYCLE))) {
       return;
     }
-    if (!allowLeave()) {
+    requestLeave(() => {
+      void continueRecycle();
+    });
+  }
+
+  /**
+   * Post-guard half of {@code handleRecycle}. Split out so the
+   * unsaved-changes dialog (#7523) can run it as the pending leave action.
+   */
+  async function continueRecycle(): Promise<void> {
+    if (contentId == null || !canRecycleFromEditor(mode)) {
       return;
     }
     setRecycleBusy(true);
@@ -4578,9 +4862,16 @@ export function EditorHost({
       setCreateErrorKey(EDITOR_MSG.CREATE_FOLDER_NUL);
       return;
     }
-    if (!allowLeave()) {
-      return;
-    }
+    requestLeave(() => {
+      void continueCreate(req);
+    });
+  }
+
+  /**
+   * Post-guard half of {@code handleCreate}. Split out so the
+   * unsaved-changes dialog (#7523) can run it as the pending leave action.
+   */
+  async function continueCreate(req: ItemCreateRequest): Promise<void> {
     setCreateBusy(true);
     setCreateErrorKey(null);
     setCreateErrorDetail("");
@@ -5399,6 +5690,17 @@ export function EditorHost({
               {message(saving ? EDITOR_MSG.SAVING : EDITOR_MSG.SAVE)}
             </button>
           ) : null}
+          {canEdit ? (
+            <button
+              type="button"
+              className={styles.button}
+              data-testid="editor-save-close"
+              disabled={saving || loading || payload == null}
+              onClick={() => void handleSaveAndClose()}
+            >
+              {message(saving ? EDITOR_MSG.SAVING : EDITOR_MSG.SAVE_AND_CLOSE)}
+            </button>
+          ) : null}
           {showRevert ? (
             <button
               type="button"
@@ -5888,13 +6190,11 @@ export function EditorHost({
             type="button"
             className={styles.button}
             data-testid="editor-close"
-            onClick={() => {
-              if (!allowLeave()) {
-                return;
-              }
-              if (typeof window !== "undefined") {
-                window.close();
-              }
+            onClick={(e) => {
+              captureDialogOpener(e.currentTarget);
+              requestLeave(() => {
+                closeEditorWindow();
+              });
             }}
           >
             {message(EDITOR_MSG.CLOSE)}
@@ -5940,6 +6240,50 @@ export function EditorHost({
                 onClick={() => void confirmCheckin()}
               >
                 {message(EDITOR_MSG.CHECKIN_CONFIRM)}
+              </button>
+            </div>
+          </div>
+        ) : null}
+        {leaveConfirmOpen ? (
+          <div
+            className={styles.form}
+            ref={leaveDialogRef}
+            role="dialog"
+            aria-labelledby="editor-unsaved-close-title"
+            data-testid="editor-unsaved-close"
+          >
+            <p id="editor-unsaved-close-title" data-testid="editor-unsaved-close-title">
+              {message(EDITOR_MSG.UNSAVED_CLOSE_TITLE)}
+            </p>
+            <p>{message(EDITOR_MSG.UNSAVED_CLOSE_BODY)}</p>
+            <div className={styles.actions}>
+              <button
+                type="button"
+                className={styles.button}
+                ref={leaveCancelRef}
+                data-testid="editor-unsaved-close-cancel"
+                disabled={saving}
+                onClick={cancelLeaveDialog}
+              >
+                {message(EDITOR_MSG.UNSAVED_CLOSE_CANCEL)}
+              </button>
+              <button
+                type="button"
+                className={styles.button}
+                data-testid="editor-unsaved-close-discard"
+                disabled={saving}
+                onClick={discardAndLeave}
+              >
+                {message(EDITOR_MSG.UNSAVED_CLOSE_DISCARD)}
+              </button>
+              <button
+                type="button"
+                className={`${styles.button} ${styles.buttonPrimary}`}
+                data-testid="editor-unsaved-close-save"
+                disabled={saving}
+                onClick={() => void saveAndLeave()}
+              >
+                {message(saving ? EDITOR_MSG.SAVING : EDITOR_MSG.SAVE_AND_CLOSE)}
               </button>
             </div>
           </div>
