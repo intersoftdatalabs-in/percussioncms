@@ -437,3 +437,46 @@ webapp JSPs; Interface Elements (`iutil.js`/`iresizable.js`, dead since
   its npm tarball, no live upstream) is recorded here for #7473 to rank.
 - **No code changes; no vendored copies added** (issue #7472 acceptance).
   Open tracks stay open: #5622 (TinyMCE→TipTap epic), #7473 (slice 3).
+
+## Slice 20 refresh (Nov 2026 — ranking + filings slice 3, issue #7473)
+
+Re-verified on `origin/main` (`b5aed1f142`): both slice inputs still hold
+(slice-1 rows at `d156617276`, slice-2 rows at `0f54704654` — no in-scope
+tree changes between those tips and this one beyond pipeline/updater work).
+Method: `git show origin/main:<path>` hash checks (simpledateformat 4
+copies byte-identical at `31e4a9dc`, war twin drifted at `a9f7b3d9`;
+vendor deparam lacks the #6734 notice the live copy carries), `git grep`
+consumer/reference sweeps, open-issue dedupe search (no covering migration
+issues — only #5627 itself matched). Ranked table + resolution of the
+unknown-license acceptance row were posted on #5627 (issue comment
+2026-12-01); this section is the merge record.
+
+### Ranking (risk first, effort second)
+
+| Rank | Library / row | Risk | Effort | Disposition |
+|------|---------------|------|--------|-------------|
+| 1 | `@mkd/language@0.4.0` (`WebUI/vendor/mkd-language`, `file:` dep in both frontend package.jsons) | **Medium** — only Dependabot-invisible third-party left; README says 0.2.0 vs package.json 0.4.0 drift | Low-medium (registry publish + spec swap) | **NEW #7499** |
+| 2 | Milesich jQuery UI Timepicker 0.2.1 fork, UNSTATED license (`cm/jslib`) | Medium license, **no action available** — no same-lineage npm | n/a | Record-only — keep-vendored decided in closed #7179 |
+| 3 | `cm/vendor/js/legacy` + `WebUI/war/jslib` stale mirrors (deparam pre-#6734-notice cut; war formatting drift) | Low (no unique loads) | Low (sync-at-build or retire + guard) | **NEW #7500** |
+| 4 | Jcrop 0.9.12 (dead upstream 2013; npm-tracked, byte-identical, MIT) | Low (EOL pin, installer-only, no CVEs) | Medium (evaluate maintained cropper) | **NEW #7501** (#6687 plan precedent) |
+| 5 | Tim Down simpledateformat (Apache-2.0; 4 byte-identical copies + 1 drifted war twin; npm stub unusable) | Very low | Low (collapse + banner) | **NEW #7502** (#7378 precedent) |
+| — | htmldiff.js | None retained | n/a | Record-only — closed #7378 |
+| — | `Owasp.CsrfGuard.js` (BSD, version-locked) | None retained | n/a | Record-only — human gate (#5667 precedent) |
+| — | TinyMCE 6.8.6 bundle + first-party plugins | Removed (#5734) | n/a | Related open epic #5622 (record-only) |
+| — | CodeMirror WebJar/Ant output | None | n/a | Done — npm `codemirror@5.65.21`, closed #5626 |
+| — | Clusters #5660–#5668, #6319-family, #6686, #6919, #7175–#7181, #7280/#7281, #7379–#7381, #7369 | Landed | n/a | Done — all closed on tip |
+
+### Disposition
+
+- **Unknown-version/license acceptance row resolved:** zero unknown rows
+  remain — timepicker UNSTATED → keep-vendored (#7179, no registry lineage
+  exists); simpledateformat → Tim Down 2007 Apache-2.0 (#7502). No legal-flag
+  rows outstanding (jModal GPL-only removed #7181).
+- **Newly filed by this slice (deduped against open issues):** #7499
+  (@mkd/language registry), #7500 (mirror consolidation), #7501 (Jcrop EOL
+  plan), #7502 (simpledateformat dedupe) — all unassigned, operator/model
+  labels, `Parent: #5627`.
+- **No code changes; no vendored copies added** (issue #7473 acceptance is
+  table-posted + issues-filed, both met by the #5627 table comment + #7499–
+  #7502). Open tracks stay open: #5622 (TinyMCE→TipTap epic), #7499–#7502
+  (follow-on nights per the epic's out-of-scope rule).
