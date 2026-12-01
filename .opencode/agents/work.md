@@ -89,6 +89,11 @@ Slug: lowercase, ASCII, hyphens, ≤ 50 chars, from the issue title.
 - Plan the minimum change set. Apply AGENTS.md **change-class completeness**
   if the change is non-trivial (REST + sitemanage + WebUI + Playwright +
   `product-docs` belong in the same PR).
+- Seatbelt (2026-12-01, observed: Step-2 pass then a write into a sibling
+  seat's tree, #7510/#7514): re-prove the toplevel immediately before the
+  first file edit of the turn — `cd` to the assigned path and re-run the
+  Step 2 test. Abort the turn on mismatch; a Step-2 pass does not cover
+  later cwd drift.
 - Edit source files. Match existing code style. NEVER bypass the
   hard gates in `night-gates`.
 
