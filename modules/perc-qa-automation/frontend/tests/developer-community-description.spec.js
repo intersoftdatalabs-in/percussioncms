@@ -106,6 +106,7 @@ async function createCommunity(page, name) {
   await page.locator('[data-testid="developer-comm-new"]').click();
   await expect(page.locator('[data-testid="developer-comm-detail"]')).toBeVisible();
   await page.locator('[data-testid="developer-comm-name"]').fill(name);
+  await page.locator('[data-testid="developer-comm-create-wizard-next"]').click();
   await page.locator('[data-testid="developer-comm-create"]').click();
   const notice = page.locator('[data-testid="developer-comm-detail-notice"]');
   const saveError = page.locator('[data-testid="developer-comm-detail-error"]');

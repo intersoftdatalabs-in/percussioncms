@@ -376,24 +376,36 @@ describe("CommunityDetailPanel", () => {
     fireEvent.change(screen.getByTestId("developer-comm-name"), {
       target: { value: "Never Saved" },
     });
+    fireEvent.click(screen.getByTestId("developer-comm-create-wizard-next"));
     fireEvent.click(screen.getByTestId("developer-comm-cancel"));
     expect(onBack).toHaveBeenCalledTimes(1);
     expect(createCommunity).not.toHaveBeenCalled();
     expect(screen.queryByTestId("developer-comm-detail-notice")).toBeNull();
   });
 
-  it("disables create until the name is non-blank", () => {
+  it("gates Continue on a non-blank name before the review step", () => {
     render(<CommunityDetailPanel idOrName={null} onBack={() => undefined} />);
-    const create = screen.getByTestId("developer-comm-create") as HTMLButtonElement;
-    expect(create.disabled).toBe(true);
+    // Create lives on the review step — the name step offers Continue.
+    expect(screen.queryByTestId("developer-comm-create")).toBeNull();
+    const next = screen.getByTestId(
+      "developer-comm-create-wizard-next",
+    ) as HTMLButtonElement;
+    expect(next.disabled).toBe(true);
     fireEvent.change(screen.getByTestId("developer-comm-name"), {
       target: { value: "   " },
     });
-    expect(create.disabled).toBe(true);
+    expect(next.disabled).toBe(true);
     fireEvent.change(screen.getByTestId("developer-comm-name"), {
       target: { value: "QA Community" },
     });
-    expect(create.disabled).toBe(false);
+    expect(next.disabled).toBe(false);
+    fireEvent.click(next);
+    expect(screen.getByTestId("developer-comm-review").textContent).toContain(
+      "QA Community",
+    );
+    expect(
+      (screen.getByTestId("developer-comm-create") as HTMLButtonElement).disabled,
+    ).toBe(false);
   });
 
   it("surfaces 400 blank name on create", async () => {
@@ -409,6 +421,7 @@ describe("CommunityDetailPanel", () => {
     fireEvent.change(screen.getByTestId("developer-comm-name"), {
       target: { value: "x" },
     });
+    fireEvent.click(screen.getByTestId("developer-comm-create-wizard-next"));
     fireEvent.click(screen.getByTestId("developer-comm-create"));
     await waitFor(() => {
       expect(screen.getByTestId("developer-comm-detail-error")).toBeTruthy();
@@ -433,6 +446,7 @@ describe("CommunityDetailPanel", () => {
     fireEvent.change(screen.getByTestId("developer-comm-name"), {
       target: { value: "Default" },
     });
+    fireEvent.click(screen.getByTestId("developer-comm-create-wizard-next"));
     fireEvent.click(screen.getByTestId("developer-comm-create"));
     await waitFor(() => {
       expect(screen.getByTestId("developer-comm-detail-error")).toBeTruthy();
@@ -456,6 +470,7 @@ describe("CommunityDetailPanel", () => {
     fireEvent.change(screen.getByTestId("developer-comm-name"), {
       target: { value: "QA Community" },
     });
+    fireEvent.click(screen.getByTestId("developer-comm-create-wizard-next"));
     fireEvent.click(screen.getByTestId("developer-comm-create"));
     await waitFor(() => {
       expect(screen.getByTestId("developer-comm-detail-error")).toBeTruthy();
@@ -486,6 +501,7 @@ describe("CommunityDetailPanel", () => {
     fireEvent.change(screen.getByTestId("developer-comm-name"), {
       target: { value: "QA Community" },
     });
+    fireEvent.click(screen.getByTestId("developer-comm-create-wizard-next"));
     fireEvent.click(screen.getByTestId("developer-comm-create"));
     await waitFor(() => {
       expect(screen.getByTestId("developer-comm-detail-notice").textContent).toContain(

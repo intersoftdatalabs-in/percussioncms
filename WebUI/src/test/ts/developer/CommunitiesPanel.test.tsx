@@ -91,8 +91,14 @@ describe("CommunitiesPanel", () => {
     });
     fireEvent.click(screen.getByTestId("developer-comm-new"));
     expect(screen.getByTestId("developer-comm-detail")).toBeTruthy();
-    expect(screen.getByTestId("developer-comm-create")).toBeTruthy();
     expect(screen.getByTestId("developer-comm-name")).toBeTruthy();
+    // Create lives on the review step; the name step offers Continue.
+    expect(screen.queryByTestId("developer-comm-create")).toBeNull();
+    fireEvent.change(screen.getByTestId("developer-comm-name"), {
+      target: { value: "QA Community" },
+    });
+    fireEvent.click(screen.getByTestId("developer-comm-create-wizard-next"));
+    expect(screen.getByTestId("developer-comm-create")).toBeTruthy();
   });
 
   it("cancel does not create and does not add a catalog row", async () => {
@@ -105,6 +111,7 @@ describe("CommunitiesPanel", () => {
     fireEvent.change(screen.getByTestId("developer-comm-name"), {
       target: { value: "Ghost Community" },
     });
+    fireEvent.click(screen.getByTestId("developer-comm-create-wizard-next"));
     fireEvent.click(screen.getByTestId("developer-comm-cancel"));
     await waitFor(() => {
       expect(screen.getByTestId("developer-comm-empty")).toBeTruthy();
@@ -146,6 +153,7 @@ describe("CommunitiesPanel", () => {
       target: { value: "QA Community" },
     });
     expect(screen.queryByTestId("developer-comm-table")).toBeNull();
+    fireEvent.click(screen.getByTestId("developer-comm-create-wizard-next"));
     fireEvent.click(screen.getByTestId("developer-comm-create"));
     await waitFor(() => {
       expect(screen.getByTestId("developer-comm-detail-notice").textContent).toContain(

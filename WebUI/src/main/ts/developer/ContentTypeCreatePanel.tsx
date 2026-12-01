@@ -24,7 +24,11 @@ import {
   type ContentTypeCreateBody,
 } from "../api/developer/contentTypesApi";
 import type { ContentTypeDetail } from "../api/developer/types";
-import { backButton, catalogColors, errorAlert } from "./catalogStyles";
+import { catalogColors, errorAlert } from "./catalogStyles";
+import {
+  DeveloperCreateWizardShell,
+  type DeveloperCreateWizardStep,
+} from "./DeveloperCreateWizardShell";
 import { panelErrMsg } from "./errors";
 import { DEV_MSG } from "./messages";
 
@@ -74,6 +78,7 @@ export function ContentTypeCreatePanel({
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [step, setStep] = useState(0);
   const inflight = useRef(false);
 
   const canSave = !busy && isContentTypeCreateReady({ name });
@@ -115,124 +120,158 @@ export function ContentTypeCreatePanel({
 
   return (
     <div data-testid="developer-ct-create">
-      <button
-        type="button"
-        onClick={onBack}
-        data-testid="developer-ct-create-back"
-        aria-label={DEV_MSG.CT_BACK}
-        style={backButton}
+      <DeveloperCreateWizardShell
+        testIdPrefix="developer-ct-create"
+        title={DEV_MSG.CT_NEW}
+        titleTestId="developer-ct-create-title"
+        exitLabel={DEV_MSG.CT_BACK}
+        exitTestId="developer-ct-create-back"
+        exitAriaLabel={DEV_MSG.CT_BACK}
+        onExit={onBack}
+        steps={CT_CREATE_STEPS}
+        stepIndex={step}
+        onStepChange={setStep}
+        canAdvance={canSave}
+        busy={busy}
+        alerts={
+          <>
+            {error ? (
+              <div
+                role="alert"
+                data-testid="developer-ct-create-error"
+                style={errorAlert}
+              >
+                {error}
+              </div>
+            ) : null}
+
+            {notice ? (
+              <div
+                data-testid="developer-ct-create-notice"
+                style={{ color: "#276749" }}
+              >
+                {notice}
+              </div>
+            ) : null}
+          </>
+        }
       >
-        ← {DEV_MSG.CT_BACK}
-      </button>
+        {step === 0 ? (
+          <>
+            <div style={fieldStyle}>
+              <label htmlFor="ct-create-name">{DEV_MSG.CT_FORM_NAME}</label>
+              <input
+                id="ct-create-name"
+                data-testid="developer-ct-create-name"
+                style={{ ...inputStyle, fontFamily: "monospace" }}
+                value={name}
+                disabled={busy}
+                onChange={(e) => setName(e.target.value)}
+                autoComplete="off"
+              />
+              <span style={{ color: catalogColors.muted, fontSize: "0.85rem" }}>
+                {DEV_MSG.CT_NAME_HINT}
+              </span>
+            </div>
+            <div style={fieldStyle}>
+              <label htmlFor="ct-create-label">{DEV_MSG.CT_FORM_LABEL}</label>
+              <input
+                id="ct-create-label"
+                data-testid="developer-ct-create-label"
+                style={inputStyle}
+                value={label}
+                disabled={busy}
+                onChange={(e) => setLabel(e.target.value)}
+              />
+            </div>
+          </>
+        ) : (
+          <>
+            <div style={fieldStyle}>
+              <label htmlFor="ct-create-desc">
+                {DEV_MSG.CT_FORM_DESCRIPTION}
+              </label>
+              <input
+                id="ct-create-desc"
+                data-testid="developer-ct-create-description"
+                style={inputStyle}
+                value={description}
+                disabled={busy}
+                onChange={(e) => setDescription(e.target.value)}
+              />
+            </div>
+            <div
+              style={{
+                display: "flex",
+                alignItems: "center",
+                gap: "8px",
+                marginBottom: "12px",
+              }}
+            >
+              <input
+                id="ct-create-enabled"
+                type="checkbox"
+                data-testid="developer-ct-create-enabled"
+                checked={enabled}
+                disabled={busy}
+                onChange={(e) => setEnabled(e.target.checked)}
+              />
+              <label htmlFor="ct-create-enabled">
+                {DEV_MSG.CT_FORM_ENABLED}
+              </label>
+            </div>
 
-      {error ? (
-        <div role="alert" data-testid="developer-ct-create-error" style={errorAlert}>
-          {error}
-        </div>
-      ) : null}
-
-      {notice ? (
-        <div data-testid="developer-ct-create-notice" style={{ color: "#276749" }}>
-          {notice}
-        </div>
-      ) : null}
-
-      <header style={{ marginBottom: "16px" }}>
-        <h2 style={{ margin: "0 0 4px" }} data-testid="developer-ct-create-title">
-          {DEV_MSG.CT_NEW}
-        </h2>
-      </header>
-
-      <div style={fieldStyle}>
-        <label htmlFor="ct-create-name">{DEV_MSG.CT_FORM_NAME}</label>
-        <input
-          id="ct-create-name"
-          data-testid="developer-ct-create-name"
-          style={{ ...inputStyle, fontFamily: "monospace" }}
-          value={name}
-          disabled={busy}
-          onChange={(e) => setName(e.target.value)}
-          autoComplete="off"
-        />
-        <span style={{ color: catalogColors.muted, fontSize: "0.85rem" }}>
-          {DEV_MSG.CT_NAME_HINT}
-        </span>
-      </div>
-      <div style={fieldStyle}>
-        <label htmlFor="ct-create-label">{DEV_MSG.CT_FORM_LABEL}</label>
-        <input
-          id="ct-create-label"
-          data-testid="developer-ct-create-label"
-          style={inputStyle}
-          value={label}
-          disabled={busy}
-          onChange={(e) => setLabel(e.target.value)}
-        />
-      </div>
-      <div style={fieldStyle}>
-        <label htmlFor="ct-create-desc">{DEV_MSG.CT_FORM_DESCRIPTION}</label>
-        <input
-          id="ct-create-desc"
-          data-testid="developer-ct-create-description"
-          style={inputStyle}
-          value={description}
-          disabled={busy}
-          onChange={(e) => setDescription(e.target.value)}
-        />
-      </div>
-      <div
-        style={{
-          display: "flex",
-          alignItems: "center",
-          gap: "8px",
-          marginBottom: "12px",
-        }}
-      >
-        <input
-          id="ct-create-enabled"
-          type="checkbox"
-          data-testid="developer-ct-create-enabled"
-          checked={enabled}
-          disabled={busy}
-          onChange={(e) => setEnabled(e.target.checked)}
-        />
-        <label htmlFor="ct-create-enabled">{DEV_MSG.CT_FORM_ENABLED}</label>
-      </div>
-
-      <div style={{ display: "flex", gap: "8px", flexWrap: "wrap", marginBottom: "16px" }}>
-        <button
-          type="button"
-          data-testid="developer-ct-create-save"
-          aria-label={DEV_MSG.CT_CREATE_SAVE}
-          disabled={!canSave}
-          onClick={() => void handleCreate()}
-          style={{
-            padding: "8px 16px",
-            background: canSave ? catalogColors.accent : catalogColors.disabled,
-            color: "#fff",
-            border: "none",
-            borderRadius: "4px",
-            cursor: canSave ? "pointer" : "not-allowed",
-          }}
-        >
-          {DEV_MSG.CT_CREATE_SAVE}
-        </button>
-        <button
-          type="button"
-          data-testid="developer-ct-create-cancel"
-          disabled={busy}
-          onClick={onBack}
-          style={{
-            padding: "8px 16px",
-            background: "transparent",
-            border: `1px solid ${catalogColors.softBorder}`,
-            borderRadius: "4px",
-            cursor: "pointer",
-          }}
-        >
-          {DEV_MSG.CT_CANCEL}
-        </button>
-      </div>
+            <div
+              style={{
+                display: "flex",
+                gap: "8px",
+                flexWrap: "wrap",
+                marginBottom: "16px",
+              }}
+            >
+              <button
+                type="button"
+                data-testid="developer-ct-create-save"
+                aria-label={DEV_MSG.CT_CREATE_SAVE}
+                disabled={!canSave}
+                onClick={() => void handleCreate()}
+                style={{
+                  padding: "8px 16px",
+                  background: canSave
+                    ? catalogColors.accent
+                    : catalogColors.disabled,
+                  color: "#fff",
+                  border: "none",
+                  borderRadius: "4px",
+                  cursor: canSave ? "pointer" : "not-allowed",
+                }}
+              >
+                {DEV_MSG.CT_CREATE_SAVE}
+              </button>
+              <button
+                type="button"
+                data-testid="developer-ct-create-cancel"
+                disabled={busy}
+                onClick={onBack}
+                style={{
+                  padding: "8px 16px",
+                  background: "transparent",
+                  border: `1px solid ${catalogColors.softBorder}`,
+                  borderRadius: "4px",
+                  cursor: "pointer",
+                }}
+              >
+                {DEV_MSG.CT_CANCEL}
+              </button>
+            </div>
+          </>
+        )}
+      </DeveloperCreateWizardShell>
     </div>
   );
 }
+
+const CT_CREATE_STEPS: readonly DeveloperCreateWizardStep[] = [
+  { id: "identity", title: DEV_MSG.CT_WIZ_STEP_IDENTITY },
+  { id: "details", title: DEV_MSG.CT_WIZ_STEP_DETAILS },
+];

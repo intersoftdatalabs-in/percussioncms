@@ -110,6 +110,8 @@ test.describe("Developer community editor (#4077 / #5042)", () => {
     await page.locator('[data-testid="developer-comm-new"]').click();
     await expect(page.locator('[data-testid="developer-comm-detail"]')).toBeVisible();
     await page.locator('[data-testid="developer-comm-name"]').fill(name);
+    // Cancel lives on the review step; walk the wizard first.
+    await page.locator('[data-testid="developer-comm-create-wizard-next"]').click();
     await page.locator('[data-testid="developer-comm-cancel"]').click();
     await expect(page.locator('[data-testid="developer-comm-panel"]')).toBeVisible({
       timeout: 20_000,
@@ -130,12 +132,18 @@ test.describe("Developer community editor (#4077 / #5042)", () => {
 
     await page.locator('[data-testid="developer-comm-new"]').click();
     await expect(page.locator('[data-testid="developer-comm-detail"]')).toBeVisible();
-    const createBtn = page.locator('[data-testid="developer-comm-create"]');
-    await expect(createBtn).toBeDisabled();
+    // Create lives on the review step; the name step gates Continue.
+    const nextBtn = page.locator(
+      '[data-testid="developer-comm-create-wizard-next"]',
+    );
+    await expect(nextBtn).toBeDisabled();
 
     await page.locator('[data-testid="developer-comm-name"]').fill("   ");
-    await expect(createBtn).toBeDisabled();
+    await expect(nextBtn).toBeDisabled();
     await page.locator('[data-testid="developer-comm-name"]').fill(name);
+    await expect(nextBtn).toBeEnabled();
+    await nextBtn.click();
+    const createBtn = page.locator('[data-testid="developer-comm-create"]');
     await expect(createBtn).toBeEnabled();
     await createBtn.click();
 
@@ -180,6 +188,7 @@ test.describe("Developer community editor (#4077 / #5042)", () => {
     await page.locator('[data-testid="developer-comm-new"]').click();
     await expect(page.locator('[data-testid="developer-comm-detail"]')).toBeVisible();
     await page.locator('[data-testid="developer-comm-name"]').fill(name);
+    await page.locator('[data-testid="developer-comm-create-wizard-next"]').click();
     await page.locator('[data-testid="developer-comm-create"]').click();
     const firstNotice = page.locator('[data-testid="developer-comm-detail-notice"]');
     const firstErr = page.locator('[data-testid="developer-comm-detail-error"]');
@@ -192,6 +201,7 @@ test.describe("Developer community editor (#4077 / #5042)", () => {
     await expect(page.locator('[data-testid="developer-comm-new"]')).toBeVisible();
     await page.locator('[data-testid="developer-comm-new"]').click();
     await page.locator('[data-testid="developer-comm-name"]').fill(name);
+    await page.locator('[data-testid="developer-comm-create-wizard-next"]').click();
     await page.locator('[data-testid="developer-comm-create"]').click();
 
     const err = page.locator('[data-testid="developer-comm-detail-error"]');

@@ -28,18 +28,22 @@ describe("ContentTypeCreatePanel", () => {
     createContentType.mockReset();
   });
 
-  it("disables save until the name is valid", () => {
+  it("gates Continue on a valid name before the details step", () => {
     render(<ContentTypeCreatePanel onBack={() => undefined} />);
-    const save = screen.getByTestId("developer-ct-create-save") as HTMLButtonElement;
-    expect(save.disabled).toBe(true);
+    // Save lives on the details step — the identity step offers Continue.
+    expect(screen.queryByTestId("developer-ct-create-save")).toBeNull();
+    const next = screen.getByTestId(
+      "developer-ct-create-wizard-next",
+    ) as HTMLButtonElement;
+    expect(next.disabled).toBe(true);
     fireEvent.change(screen.getByTestId("developer-ct-create-name"), {
       target: { value: "bad name" },
     });
-    expect(save.disabled).toBe(true);
+    expect(next.disabled).toBe(true);
     fireEvent.change(screen.getByTestId("developer-ct-create-name"), {
       target: { value: "qaType" },
     });
-    expect(save.disabled).toBe(false);
+    expect(next.disabled).toBe(false);
   });
 
   it("does not POST an invalid name", () => {
@@ -47,8 +51,35 @@ describe("ContentTypeCreatePanel", () => {
     fireEvent.change(screen.getByTestId("developer-ct-create-name"), {
       target: { value: "bad name" },
     });
-    fireEvent.click(screen.getByTestId("developer-ct-create-save"));
+    fireEvent.click(screen.getByTestId("developer-ct-create-wizard-next"));
     expect(createContentType).not.toHaveBeenCalled();
+    expect(screen.queryByTestId("developer-ct-create-save")).toBeNull();
+  });
+
+  it("walks the wizard: identity then details then back", () => {
+    render(<ContentTypeCreatePanel onBack={() => MKD-REDAC} />);
+    expect(
+      screen
+        .getByTestId("developer-ct-create-wizard-step-0")
+        .getAttribute("aria-current"),
+    ).toBe("step");
+    fireEvent.change(screen.getByTestId("developer-ct-create-name"), {
+      target: { value: "qaType" },
+    });
+    fireEvent.click(screen.getByTestId("developer-ct-create-wizard-next"));
+    expect(
+      screen
+        .getByTestId("developer-ct-create-wizard-step-1")
+        .getAttribute("aria-current"),
+    ).toBe("step");
+    expect(screen.getByTestId("developer-ct-create-save")).toBeTruthy();
+    expect(screen.queryByTestId("developer-ct-create-wizard-next")).toBeNull();
+    fireEvent.click(screen.getByTestId("developer-ct-create-wizard-prev"));
+    expect(
+      screen
+        .getByTestId("developer-ct-create-wizard-step-0")
+        .getAttribute("aria-current"),
+    ).toBe("step");
   });
 
   it("creates a type when the name is valid", async () => {
@@ -65,6 +96,7 @@ describe("ContentTypeCreatePanel", () => {
     fireEvent.change(screen.getByTestId("developer-ct-create-label"), {
       target: { value: "QA" },
     });
+    fireEvent.click(screen.getByTestId("developer-ct-create-wizard-next"));
     fireEvent.click(screen.getByTestId("developer-ct-create-save"));
     await waitFor(() => {
       expect(onCreated).toHaveBeenCalled();
@@ -89,6 +121,7 @@ describe("ContentTypeCreatePanel", () => {
     fireEvent.change(screen.getByTestId("developer-ct-create-name"), {
       target: { value: "qaType" },
     });
+    fireEvent.click(screen.getByTestId("developer-ct-create-wizard-next"));
     fireEvent.click(screen.getByTestId("developer-ct-create-save"));
     fireEvent.click(screen.getByTestId("developer-ct-create-save"));
     expect(createContentType).toHaveBeenCalledTimes(1);
@@ -109,6 +142,7 @@ describe("ContentTypeCreatePanel", () => {
     fireEvent.change(screen.getByTestId("developer-ct-create-name"), {
       target: { value: "qaType" },
     });
+    fireEvent.click(screen.getByTestId("developer-ct-create-wizard-next"));
     fireEvent.click(screen.getByTestId("developer-ct-create-save"));
     await waitFor(() => {
       expect(screen.getByTestId("developer-ct-create-error")).toBeTruthy();
@@ -133,6 +167,7 @@ describe("ContentTypeCreatePanel", () => {
     fireEvent.change(screen.getByTestId("developer-ct-create-name"), {
       target: { value: "percPage" },
     });
+    fireEvent.click(screen.getByTestId("developer-ct-create-wizard-next"));
     fireEvent.click(screen.getByTestId("developer-ct-create-save"));
     await waitFor(() => {
       expect(screen.getByTestId("developer-ct-create-error")).toBeTruthy();
@@ -154,6 +189,7 @@ describe("ContentTypeCreatePanel", () => {
     fireEvent.change(screen.getByTestId("developer-ct-create-name"), {
       target: { value: "qaType" },
     });
+    fireEvent.click(screen.getByTestId("developer-ct-create-wizard-next"));
     fireEvent.click(screen.getByTestId("developer-ct-create-save"));
     await waitFor(() => {
       expect(screen.getByTestId("developer-ct-create-error")).toBeTruthy();

@@ -120,6 +120,7 @@ test.describe("Developer content type copy (#4893, clone confirm #6480)", () => 
 
     await page.locator('[data-testid="developer-ct-new"]').click();
     await page.locator('[data-testid="developer-ct-create-name"]').fill(sourceName);
+    await page.locator('[data-testid="developer-ct-create-wizard-next"]').click();
     await page.locator('[data-testid="developer-ct-create-save"]').click();
     await expect(page.locator('[data-testid="developer-ct-detail"]')).toBeVisible({
       timeout: 30_000,
