@@ -280,82 +280,22 @@ public final class PSPipelineSqlPlanner {
       PipelineResourceIr resource, PipelineExecuteRequest request) throws PSPipelineIrException {
     Objects.requireNonNull(resource, "resource");
     Objects.requireNonNull(request, "request");
-    if (!PipelineResourceIr.KIND_UPDATE.equals(resource.getKind())) {
-      throw new PSPipelineIrException(
-          "Resource kind is not UPDATE: " + resource.getKind() + " (" + resource.getName() + ")");
-    }
-    UpdaterStageIr updater =
-        resource.getStages() != null ? resource.getStages().getUpdater() : null;
-    if (updater == null || !updater.isPresent() || !updater.isAllowUpdate()) {
+    UpdaterStageIr updater = requirePresentUpdater(resource);
+    if (!updater.isAllowUpdate()) {
       throw new PSPipelineIrException(
           "UPDATE resource does not allow update (updater.allowUpdate=false): "
               + resource.getName());
     }
 
-    String table = requireSingleTable(resource);
-    List<ColumnMapping> mappings = columnMappings(resource);
-    if (mappings.isEmpty()) {
-      throw new PSPipelineIrException(
-          "UPDATE resource has no COLUMN mappings for update: " + resource.getName());
-    }
+    MutationInputs inputs = requireMutationInputs(resource, "update");
 
-    KeySpec keys = resolveKeySpec(mappings, request, persistedUpdaterKeys(updater), "Update");
+    KeySpec keys =
+        resolveKeySpec(inputs.mappings(), request, persistedUpdaterKeys(updater), "Update");
     List<Map<String, Object>> rows = mutationRows(request, "Update");
 
     List<PSPipelineSqlPlan> plans = new ArrayList<>();
     for (Map<String, Object> row : rows) {
-      List<String> setCols = new ArrayList<>();
-      List<Object> setValues = new ArrayList<>();
-      for (ColumnMapping m : mappings) {
-        if (keys.keyColumnNames.contains(m.column.toUpperCase(Locale.ROOT))) {
-          continue;
-        }
-        Object v = findValue(row, m);
-        if (v != null) {
-          setCols.add(m.column);
-          setValues.add(v);
-        }
-      }
-      if (setCols.isEmpty()) {
-        throw new PSPipelineIrException(
-            "Update row has no SET values (non-key mapped columns required)");
-      }
-
-      List<Object> whereValues = new ArrayList<>();
-      List<String> whereCols = new ArrayList<>();
-      for (int i = 0; i < keys.orderedKeyColumns.size(); i++) {
-        String keyCol = keys.orderedKeyColumns.get(i);
-        ColumnMapping keyMapping = keys.orderedKeyMappings.get(i);
-        Object kv = resolveKeyValue(row, keyCol, keyMapping, keys.sharedParams);
-        if (kv == null && !hasKeyPresent(row, keyCol, keyMapping, keys.sharedParams)) {
-          throw new PSPipelineIrException(
-              "Update row missing key column value for WHERE: " + keyCol);
-        }
-        whereCols.add(keyCol);
-        whereValues.add(kv);
-      }
-
-      StringBuilder sql = new StringBuilder("UPDATE ").append(quoteIdent(table)).append(" SET ");
-      for (int i = 0; i < setCols.size(); i++) {
-        if (i > 0) {
-          sql.append(", ");
-        }
-        sql.append(quoteIdent(setCols.get(i))).append(" = ?");
-      }
-      sql.append(" WHERE ");
-      for (int i = 0; i < whereCols.size(); i++) {
-        if (i > 0) {
-          sql.append(" AND ");
-        }
-        sql.append(quoteIdent(whereCols.get(i))).append(" = ?");
-      }
-
-      List<Object> binds = new ArrayList<>(setValues.size() + whereValues.size());
-      binds.addAll(setValues);
-      binds.addAll(whereValues);
-      plans.add(
-          new PSPipelineSqlPlan(
-              PSPipelineSqlPlan.Kind.UPDATE, sql.toString(), binds, "update:" + table));
+      plans.add(buildUpdatePlan(inputs, keys, row));
     }
     return plans;
   }
@@ -371,78 +311,213 @@ public final class PSPipelineSqlPlanner {
       PipelineResourceIr resource, PipelineExecuteRequest request) throws PSPipelineIrException {
     Objects.requireNonNull(resource, "resource");
     Objects.requireNonNull(request, "request");
+    UpdaterStageIr updater = requirePresentUpdater(resource);
+    if (!updater.isAllowDelete()) {
+      throw new PSPipelineIrException(
+          "UPDATE resource does not allow delete (updater.allowDelete=false): "
+              + resource.getName());
+    }
+
+    MutationInputs inputs = requireMutationInputs(resource, "delete");
+
+    KeySpec keys = resolveDeleteKeys(inputs.mappings(), request, updater);
+    List<Map<String, Object>> rows = mutationRows(request, "Delete");
+
+    List<PSPipelineSqlPlan> plans = new ArrayList<>();
+    for (Map<String, Object> row : rows) {
+      WhereClause where = resolveDeleteWhere(row, inputs.mappings(), keys, resource.getName());
+      plans.add(buildDeletePlan(inputs.table(), where));
+    }
+    return plans;
+  }
+
+  /**
+   * Shared UPDATE-resource guard for mutation planners: kind must be UPDATE and a present updater
+   * stage must exist. The allow-flag check stays in the caller so each operation keeps its exact
+   * rejection message.
+   */
+  private static UpdaterStageIr requirePresentUpdater(PipelineResourceIr resource)
+      throws PSPipelineIrException {
     if (!PipelineResourceIr.KIND_UPDATE.equals(resource.getKind())) {
       throw new PSPipelineIrException(
           "Resource kind is not UPDATE: " + resource.getKind() + " (" + resource.getName() + ")");
     }
     UpdaterStageIr updater =
         resource.getStages() != null ? resource.getStages().getUpdater() : null;
-    if (updater == null || !updater.isPresent() || !updater.isAllowDelete()) {
+    if (updater == null || !updater.isPresent()) {
       throw new PSPipelineIrException(
-          "UPDATE resource does not allow delete (updater.allowDelete=false): "
-              + resource.getName());
+          "UPDATE resource has no updater stage: " + resource.getName());
     }
+    return updater;
+  }
 
+  /** Shared single-table + COLUMN-mapping resolution for mutation planners. */
+  private static MutationInputs requireMutationInputs(PipelineResourceIr resource, String opLabel)
+      throws PSPipelineIrException {
     String table = requireSingleTable(resource);
     List<ColumnMapping> mappings = columnMappings(resource);
     if (mappings.isEmpty()) {
       throw new PSPipelineIrException(
-          "UPDATE resource has no COLUMN mappings for delete: " + resource.getName());
+          "UPDATE resource has no COLUMN mappings for " + opLabel + ": " + resource.getName());
     }
+    return new MutationInputs(table, mappings);
+  }
 
-    List<String> persistedKeys = persistedUpdaterKeys(updater);
-    boolean keysExplicit = hasExplicitKeys(request, persistedKeys);
-    KeySpec keys =
-        keysExplicit
-            ? resolveKeySpec(mappings, request, persistedKeys, "Delete")
-            : new KeySpec(List.of(), List.of(), Set.of(), Map.of());
-    List<Map<String, Object>> rows = mutationRows(request, "Delete");
-
-    List<PSPipelineSqlPlan> plans = new ArrayList<>();
-    for (Map<String, Object> row : rows) {
-      List<String> whereCols = new ArrayList<>();
-      List<Object> whereValues = new ArrayList<>();
-      if (keysExplicit) {
-        for (int i = 0; i < keys.orderedKeyColumns.size(); i++) {
-          String keyCol = keys.orderedKeyColumns.get(i);
-          ColumnMapping keyMapping = keys.orderedKeyMappings.get(i);
-          Object kv = resolveKeyValue(row, keyCol, keyMapping, keys.sharedParams);
-          if (kv == null && !hasKeyPresent(row, keyCol, keyMapping, keys.sharedParams)) {
-            throw new PSPipelineIrException(
-                "Delete row missing key column value for WHERE: " + keyCol);
-          }
-          whereCols.add(keyCol);
-          whereValues.add(kv);
-        }
-      } else {
-        // No keyColumns/params: WHERE from mapped columns present on this row only
-        for (ColumnMapping m : mappings) {
-          if (!containsKeyForMapping(row, m)) {
-            continue;
-          }
-          whereCols.add(m.column);
-          whereValues.add(findValue(row, m));
-        }
-      }
-      if (whereCols.isEmpty()) {
+  /**
+   * Shared WHERE-key resolution for a mutation row: one ordered pass over the resolved key
+   * columns. Fail-closed on a missing key value exactly as before.
+   */
+  private static WhereClause resolveExplicitKeyWhere(
+      Map<String, Object> row, KeySpec keys, String rowLabel) throws PSPipelineIrException {
+    List<String> whereCols = new ArrayList<>();
+    List<Object> whereValues = new ArrayList<>();
+    for (int i = 0; i < keys.orderedKeyColumns.size(); i++) {
+      String keyCol = keys.orderedKeyColumns.get(i);
+      ColumnMapping keyMapping = keys.orderedKeyMappings.get(i);
+      Object kv = resolveKeyValue(row, keyCol, keyMapping, keys.sharedParams);
+      if (kv == null && !hasKeyPresent(row, keyCol, keyMapping, keys.sharedParams)) {
         throw new PSPipelineIrException(
-            "Delete requires a non-empty WHERE (keyColumns, params, or row key values): "
-                + resource.getName());
+            rowLabel + " row missing key column value for WHERE: " + keyCol);
       }
-
-      StringBuilder sql =
-          new StringBuilder("DELETE FROM ").append(quoteIdent(table)).append(" WHERE ");
-      for (int i = 0; i < whereCols.size(); i++) {
-        if (i > 0) {
-          sql.append(" AND ");
-        }
-        sql.append(quoteIdent(whereCols.get(i))).append(" = ?");
-      }
-      plans.add(
-          new PSPipelineSqlPlan(
-              PSPipelineSqlPlan.Kind.UPDATE, sql.toString(), whereValues, "delete:" + table));
+      whereCols.add(keyCol);
+      whereValues.add(kv);
     }
-    return plans;
+    return new WhereClause(whereCols, whereValues);
+  }
+
+  /**
+   * DELETE key resolution: explicit request/persisted/param keys resolve through the shared
+   * key-spec core, otherwise an empty spec signals row-present WHERE resolution per row.
+   */
+  private static KeySpec resolveDeleteKeys(
+      List<ColumnMapping> mappings, PipelineExecuteRequest request, UpdaterStageIr updater)
+      throws PSPipelineIrException {
+    List<String> persistedKeys = persistedUpdaterKeys(updater);
+    if (hasExplicitKeys(request, persistedKeys)) {
+      return resolveKeySpec(mappings, request, persistedKeys, "Delete");
+    }
+    return new KeySpec(List.of(), List.of(), Set.of(), Map.of());
+  }
+
+  /** DELETE WHERE for one row: explicit keys via the shared core, else row-present columns. */
+  private static WhereClause resolveDeleteWhere(
+      Map<String, Object> row,
+      List<ColumnMapping> mappings,
+      KeySpec keys,
+      String resourceName)
+      throws PSPipelineIrException {
+    if (!keys.orderedKeyColumns.isEmpty()) {
+      return resolveExplicitKeyWhere(row, keys, "Delete");
+    }
+    // No keyColumns/params: WHERE from mapped columns present on this row only.
+    List<String> whereCols = new ArrayList<>();
+    List<Object> whereValues = new ArrayList<>();
+    for (ColumnMapping m : mappings) {
+      if (!containsKeyForMapping(row, m)) {
+        continue;
+      }
+      whereCols.add(m.column);
+      whereValues.add(findValue(row, m));
+    }
+    if (whereCols.isEmpty()) {
+      throw new PSPipelineIrException(
+          "Delete requires a non-empty WHERE (keyColumns, params, or row key values): "
+              + resourceName);
+    }
+    return new WhereClause(whereCols, whereValues);
+  }
+
+  /** Build one UPDATE plan: SET from non-key mapped columns present on the row. */
+  private static PSPipelineSqlPlan buildUpdatePlan(
+      MutationInputs inputs, KeySpec keys, Map<String, Object> row)
+      throws PSPipelineIrException {
+    List<String> setCols = new ArrayList<>();
+    List<Object> setValues = new ArrayList<>();
+    for (ColumnMapping m : inputs.mappings()) {
+      if (keys.keyColumnNames.contains(m.column.toUpperCase(Locale.ROOT))) {
+        continue;
+      }
+      Object v = findValue(row, m);
+      if (v != null) {
+        setCols.add(m.column);
+        setValues.add(v);
+      }
+    }
+    if (setCols.isEmpty()) {
+      throw new PSPipelineIrException(
+          "Update row has no SET values (non-key mapped columns required)");
+    }
+
+    WhereClause where = resolveExplicitKeyWhere(row, keys, "Update");
+
+    StringBuilder sql =
+        new StringBuilder("UPDATE ").append(quoteIdent(inputs.table())).append(" SET ");
+    appendEqualsList(sql, setCols, ", ");
+    sql.append(" WHERE ");
+    appendEqualsList(sql, where.columns(), " AND ");
+
+    List<Object> binds = new ArrayList<>(setValues.size() + where.values().size());
+    binds.addAll(setValues);
+    binds.addAll(where.values());
+    return new PSPipelineSqlPlan(
+        PSPipelineSqlPlan.Kind.UPDATE, sql.toString(), binds, "update:" + inputs.table());
+  }
+
+  /** Build one DELETE plan from an already-resolved WHERE clause. */
+  private static PSPipelineSqlPlan buildDeletePlan(String table, WhereClause where) {
+    StringBuilder sql =
+        new StringBuilder("DELETE FROM ").append(quoteIdent(table)).append(" WHERE ");
+    appendEqualsList(sql, where.columns(), " AND ");
+    return new PSPipelineSqlPlan(
+        PSPipelineSqlPlan.Kind.UPDATE, sql.toString(), where.values(), "delete:" + table);
+  }
+
+  /** Append {@code "col" = ?} entries joined by the given separator. */
+  private static void appendEqualsList(StringBuilder sql, List<String> cols, String separator) {
+    for (int i = 0; i < cols.size(); i++) {
+      if (i > 0) {
+        sql.append(separator);
+      }
+      sql.append(quoteIdent(cols.get(i))).append(" = ?");
+    }
+  }
+
+  /** Single-table + COLUMN-mapping context shared by the mutation planners. */
+  private static final class MutationInputs {
+    private final String table;
+    private final List<ColumnMapping> mappings;
+
+    MutationInputs(String table, List<ColumnMapping> mappings) {
+      this.table = table;
+      this.mappings = mappings;
+    }
+
+    String table() {
+      return table;
+    }
+
+    List<ColumnMapping> mappings() {
+      return mappings;
+    }
+  }
+
+  /** Resolved WHERE columns + bind values for one mutation row. */
+  private static final class WhereClause {
+    private final List<String> columns;
+    private final List<Object> values;
+
+    WhereClause(List<String> columns, List<Object> values) {
+      this.columns = columns;
+      this.values = values;
+    }
+
+    List<String> columns() {
+      return columns;
+    }
+
+    List<Object> values() {
+      return values;
+    }
   }
 
   private static boolean hasExplicitKeys(
