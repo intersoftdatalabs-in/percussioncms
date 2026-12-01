@@ -559,6 +559,9 @@ public final class PSPipelineSqlPlanner {
    * mapped {@code request.params}. Request and persisted entries must each match a mapped column;
    * unknown entries fail closed. When none resolve, the mutation is rejected (unrestricted
    * mutation guard).
+   *
+   * <p>Each key source resolves through a single-source helper below so this composer stays flat;
+   * precedence and fail-closed behavior are unchanged.
    */
   private static KeySpec resolveKeySpec(
       List<ColumnMapping> mappings,
@@ -569,52 +572,97 @@ public final class PSPipelineSqlPlanner {
     List<String> ordered = new ArrayList<>();
     Set<String> upper = new HashSet<>();
     List<ColumnMapping> keyMappings = new ArrayList<>();
-    Map<String, Object> shared =
-        request.getParams() != null ? request.getParams() : Map.of();
+    Map<String, Object> shared = sharedParamsOf(request);
 
     if (request.getKeyColumns() != null && !request.getKeyColumns().isEmpty()) {
-      collectKeyColumns(
-          request.getKeyColumns(),
-          mappings,
-          label + " keyColumns",
-          ordered,
-          upper,
-          keyMappings,
-          false);
+      resolveRequestKeys(mappings, request.getKeyColumns(), label, ordered, upper, keyMappings);
     } else if (persistedKeys != null && !persistedKeys.isEmpty()) {
-      // Persisted updater keys (UPD-02): execute falls back to the configured identity when the
-      // request supplies no keys. Entries must match current mappings — fail closed on drift.
-      // Stored entries may be qualified (ALIAS.COLUMN, the classic-import shape); match on the
-      // bare column name, mirroring save-time requireValidKeyColumns. Persisted keys are backend
-      // identifiers, so they bind backend-column-only: a key colliding with another mapping's
-      // document/json alias must resolve to its own column, never the alias owner.
-      List<String> bare = new ArrayList<>(persistedKeys.size());
-      for (String key : persistedKeys) {
-        bare.add(bareKeyName(key));
-      }
-      collectKeyColumns(
-          bare,
-          mappings,
-          label + " persisted updater keyColumns",
-          ordered,
-          upper,
-          keyMappings,
-          true);
-    } else if (!shared.isEmpty()) {
-      // Shared params keys that map to columns become WHERE keys
-      for (Map.Entry<String, Object> e : shared.entrySet()) {
-        ColumnMapping match = findMappingForParam(mappings, e.getKey());
-        if (match == null) {
-          continue;
-        }
-        String colKey = match.column.toUpperCase(Locale.ROOT);
-        if (upper.add(colKey)) {
-          ordered.add(match.column);
-          keyMappings.add(match);
-        }
-      }
+      resolvePersistedKeys(mappings, persistedKeys, label, ordered, upper, keyMappings);
+    } else {
+      resolveSharedParamKeys(mappings, shared, ordered, upper, keyMappings);
     }
 
+    requireNonEmptyKeys(ordered, label);
+    return new KeySpec(ordered, keyMappings, upper, shared);
+  }
+
+  /** Shared params for key resolution and WHERE binds, never {@code null}. */
+  private static Map<String, Object> sharedParamsOf(PipelineExecuteRequest request) {
+    return request.getParams() != null ? request.getParams() : Map.of();
+  }
+
+  /** Request-supplied keys: each entry must match a mapped column (3-namespace match). */
+  private static void resolveRequestKeys(
+      List<ColumnMapping> mappings,
+      List<String> requestKeys,
+      String label,
+      List<String> ordered,
+      Set<String> upper,
+      List<ColumnMapping> keyMappings)
+      throws PSPipelineIrException {
+    collectKeyColumns(
+        requestKeys,
+        mappings,
+        label + " keyColumns",
+        ordered,
+        upper,
+        keyMappings,
+        false);
+  }
+
+  /**
+   * Persisted updater keys (UPD-02): the configured identity used when the request supplies no
+   * keys. Entries must match current mappings — fail closed on drift. Stored entries may be
+   * qualified (ALIAS.COLUMN, the classic-import shape); match on the bare column name, mirroring
+   * save-time requireValidKeyColumns. Persisted keys are backend identifiers, so they bind
+   * backend-column-only: a key colliding with another mapping's document/json alias must resolve
+   * to its own column, never the alias owner.
+   */
+  private static void resolvePersistedKeys(
+      List<ColumnMapping> mappings,
+      List<String> persistedKeys,
+      String label,
+      List<String> ordered,
+      Set<String> upper,
+      List<ColumnMapping> keyMappings)
+      throws PSPipelineIrException {
+    List<String> bare = new ArrayList<>(persistedKeys.size());
+    for (String key : persistedKeys) {
+      bare.add(bareKeyName(key));
+    }
+    collectKeyColumns(
+        bare,
+        mappings,
+        label + " persisted updater keyColumns",
+        ordered,
+        upper,
+        keyMappings,
+        true);
+  }
+
+  /** Shared-params keys that map to columns become WHERE keys (deduped by column). */
+  private static void resolveSharedParamKeys(
+      List<ColumnMapping> mappings,
+      Map<String, Object> shared,
+      List<String> ordered,
+      Set<String> upper,
+      List<ColumnMapping> keyMappings) {
+    for (Map.Entry<String, Object> e : shared.entrySet()) {
+      ColumnMapping match = findMappingForParam(mappings, e.getKey());
+      if (match == null) {
+        continue;
+      }
+      String colKey = match.column.toUpperCase(Locale.ROOT);
+      if (upper.add(colKey)) {
+        ordered.add(match.column);
+        keyMappings.add(match);
+      }
+    }
+  }
+
+  /** Unrestricted-mutation guard: at least one key column must have resolved. */
+  private static void requireNonEmptyKeys(List<String> ordered, String label)
+      throws PSPipelineIrException {
     if (ordered.isEmpty()) {
       throw new PSPipelineIrException(
           label
@@ -622,7 +670,6 @@ public final class PSPipelineSqlPlanner {
               + "provide request.keyColumns, persisted updater keyColumns,"
               + " or request.params matching mapped columns");
     }
-    return new KeySpec(ordered, keyMappings, upper, shared);
   }
 
   /**
