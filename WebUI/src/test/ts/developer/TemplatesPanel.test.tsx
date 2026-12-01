@@ -13,6 +13,7 @@ import { TemplateDetailPanel } from "../../../main/ts/developer/TemplateDetailPa
 
 vi.mock("../../../main/ts/api/developer/assemblyApi", () => ({
   listTemplates: vi.fn(),
+  listVariantTemplates: vi.fn(),
 }));
 
 vi.mock("../../../main/ts/developer/TemplateDetailPanel", () => ({
@@ -24,6 +25,9 @@ const TemplateDetailPanelMock = TemplateDetailPanel as unknown as ReturnType<
 >;
 
 const listTemplates = assemblyApi.listTemplates as ReturnType<typeof vi.fn>;
+const listVariantTemplates = assemblyApi.listVariantTemplates as ReturnType<
+  typeof vi.fn
+>;
 
 describe("TemplatesPanel", () => {
   beforeEach(() => {
@@ -31,6 +35,8 @@ describe("TemplatesPanel", () => {
       message: (key: string) => key,
     };
     listTemplates.mockReset();
+    listVariantTemplates.mockReset();
+    listVariantTemplates.mockResolvedValue([]);
     TemplateDetailPanelMock.mockReset();
     TemplateDetailPanelMock.mockImplementation(
       (props: { idOrName: string; onBack: () => void }) => (
@@ -203,5 +209,101 @@ describe("TemplatesPanel", () => {
     expect(screen.queryByTestId("route-error")).toBeNull();
     expect(screen.queryByText(/Unable to load Developer/i)).toBeNull();
     spy.mockRestore();
+  });
+
+  it("toggles to the legacy-variant list with badges (#7494)", async () => {
+    listTemplates.mockResolvedValue([
+      {
+        templateId: 42,
+        templateName: "perc.page",
+        templateLabel: "Page",
+        templateDescription: "Page template",
+        variant: false,
+      },
+    ]);
+    listVariantTemplates.mockResolvedValue([
+      {
+        templateId: 43,
+        templateName: "perc.variant.page",
+        templateLabel: "Variant Page",
+        templateDescription: "Legacy variant",
+        variant: true,
+      },
+    ]);
+    render(<TemplatesPanel />);
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-tpl-table")).toBeTruthy();
+    });
+    // Full catalog: no variant badge on the non-variant row.
+    expect(screen.queryByTestId("developer-tpl-variant-badge")).toBeNull();
+
+    fireEvent.click(screen.getByTestId("developer-tpl-variants-only"));
+    await waitFor(() => {
+      expect(listVariantTemplates).toHaveBeenCalledTimes(1);
+    });
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-tpl-table")).toBeTruthy();
+    });
+    expect(screen.getByTestId("developer-tpl-table").textContent).toContain(
+      "perc.variant.page",
+    );
+    expect(screen.getByTestId("developer-tpl-variant-badge").textContent).toBe(
+      DEV_MSG.TPL_VARIANT_BADGE,
+    );
+
+    // Unchecking returns to the full catalog.
+    fireEvent.click(screen.getByTestId("developer-tpl-variants-only"));
+    await waitFor(() => {
+      expect(listTemplates).toHaveBeenCalledTimes(2);
+    });
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-tpl-table")).toBeTruthy();
+    });
+    expect(screen.getByTestId("developer-tpl-table").textContent).toContain("perc.page");
+  });
+
+  it("shows the named variants empty state when no legacy variants exist (#7494)", async () => {
+    listTemplates.mockResolvedValue([
+      {
+        templateId: 42,
+        templateName: "perc.page",
+        templateLabel: "Page",
+      },
+    ]);
+    listVariantTemplates.mockResolvedValue([]);
+    render(<TemplatesPanel />);
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-tpl-table")).toBeTruthy();
+    });
+    fireEvent.click(screen.getByTestId("developer-tpl-variants-only"));
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-tpl-variants-empty")).toBeTruthy();
+    });
+    expect(screen.getByTestId("developer-tpl-variants-empty").textContent).toBe(
+      DEV_MSG.TPL_VARIANTS_EMPTY,
+    );
+    expect(screen.queryByTestId("developer-tpl-empty")).toBeNull();
+  });
+
+  it("shows the variants load error with Retry (#7494)", async () => {
+    listTemplates.mockResolvedValue([
+      {
+        templateId: 42,
+        templateName: "perc.page",
+        templateLabel: "Page",
+      },
+    ]);
+    listVariantTemplates.mockRejectedValueOnce(new Error("network down"));
+    render(<TemplatesPanel />);
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-tpl-table")).toBeTruthy();
+    });
+    fireEvent.click(screen.getByTestId("developer-tpl-variants-only"));
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-tpl-error")).toBeTruthy();
+    });
+    expect(screen.getByTestId("developer-tpl-error").textContent).toBe(
+      `${DEV_MSG.TPL_ERROR} network down`,
+    );
   });
 });

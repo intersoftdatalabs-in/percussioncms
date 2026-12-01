@@ -990,6 +990,8 @@ public class ApiUtils {
     ret.setTemplateName(t.getName());
     ret.setTemplateId(t.getGUID().getUUID());
     ret.setTemplateLabel(t.getLabel());
+    // AS-10: variant state rides the summary so the catalog can badge legacy variants.
+    ret.setVariant(t.isVariant());
 
     return ret;
   }

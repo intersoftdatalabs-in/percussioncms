@@ -96,6 +96,45 @@ public class TemplatesResource {
   }
 
   /**
+   * Lists legacy variant template summaries (AS-10 read surface).
+   *
+   * <p>Variant templates are legacy XSL variant-style templates. They are readable catalog
+   * objects; edits ride the normal template save path. Each row carries {@code variant=true}.
+   *
+   * @return TemplateSummaryList of variant templates only
+   */
+  @GET
+  @Path("/variants")
+  @Produces({MediaType.APPLICATION_JSON})
+  @Operation(
+      summary = "List legacy variant templates",
+      description =
+          "Lists legacy variant assembly templates as summaries (AS-10 read surface)."
+              + " Each row carries variant=true. Variant edits ride the normal template save path.",
+      responses = {
+        @ApiResponse(
+            responseCode = "200",
+            description = "OK",
+            content =
+                @Content(
+                    array =
+                        @ArraySchema(schema = @Schema(implementation = TemplateSummary.class)))),
+        @ApiResponse(responseCode = "500", description = "Error")
+      })
+  public TemplateSummaryList listVariantTemplates() {
+    try {
+      var summaries =
+          Optional.ofNullable(adaptor.listVariantTemplateSummaries(uriInfo.getBaseUri()))
+              .orElse(List.of());
+      return new TemplateSummaryList(summaries);
+    } catch (WebApplicationException e) {
+      throw e;
+    } catch (Exception e) {
+      throw new WebApplicationException(e, 500);
+    }
+  }
+
+  /**
    * Lists available Templates by Filter.
    *
    * @param filter TemplateFilter to use for listing TemplateSummaries.

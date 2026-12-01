@@ -303,6 +303,21 @@ export async function listTemplates(): Promise<TemplateSummary[]> {
 }
 
 /**
+ * GET /services/templates/variants (AS-10, #7494).
+ *
+ * Lists legacy-variant template summaries only. Every row carries
+ * {@code variant: true}; edits ride the normal template save path.
+ */
+export async function listVariantTemplates(): Promise<TemplateSummary[]> {
+  const payload = await get<unknown>(PATHS.TEMPLATES_VARIANTS);
+  return asArray<TemplateSummary>(payload, [
+    "TemplateSummaryList",
+    "TemplateSummary",
+    "templateSummaryList",
+  ]);
+}
+
+/**
  * GET /services/templates/{idOrName}
  *
  * <p>Throws {@link ApiError} / {@link SessionRedirectError} on non-2xx (including 404).

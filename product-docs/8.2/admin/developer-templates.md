@@ -262,6 +262,20 @@ Automated H2 surface coverage lives in
 `modules/perc-qa-automation/frontend/tests/developer-template-sites.spec.js`
 (`npm run test:surface -- --path tests/developer-template-sites.spec.js`).
 
+### Legacy variants (AS-10)
+
+Legacy **variant** templates (Workbench VARIANT subtype, `isVariant`) stay readable
+catalog objects. Tick **Show legacy variants only** above the catalog to list
+only variants (`GET /services/templates/variants`); each row carries a **Variant**
+badge and still opens the normal detail. Variant edits ride the normal template
+save path — lock the template, change label, description, source, bindings,
+slots, or content-type associations, then **Save template**. There is no separate
+variant editor; a catalog with no variants shows **No legacy variants found.**
+
+Automated H2 surface coverage lives in
+`modules/perc-qa-automation/frontend/tests/developer-template-variants.spec.js`
+(`npm run test:surface -- --path tests/developer-template-variants.spec.js`).
+
 ## Edit template source
 
 **Template source** is a plain-text editor with line numbers, syntax
