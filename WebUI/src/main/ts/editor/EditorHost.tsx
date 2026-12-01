@@ -1269,6 +1269,18 @@ export function EditorHost({
   const [discardEpoch, setDiscardEpoch] = useState(0);
   /** Remounts file/image widgets after a saved replace so meta reload shows the new name. */
   const [binaryEpoch, setBinaryEpoch] = useState(0);
+  /**
+   * Per-field binary remounts for review-drawer reverts (#7524). Bumping the
+   * shared {@code discardEpoch} here would remount every file/image widget:
+   * siblings with staged picks would lose their picked filename and preview
+   * (that state lives in the widget, not in props) while the host still
+   * holds the staged file, so the form would lie about what Save uploads.
+   * Only the reverted field remounts; bulk revert still uses the shared
+   * epoch since it drops all pending state at once.
+   */
+  const [binaryRemountEpoch, setBinaryRemountEpoch] = useState<
+    Record<string, number>
+  >({});
   const [errorKey, setErrorKey] = useState<string | null>(null);
   const [errorDetail, setErrorDetail] = useState<string>(
     contentId == null ? linkbackWarning : "",
@@ -1543,6 +1555,19 @@ export function EditorHost({
    * region, #7134).
    */
   const [reviewNotice, setReviewNotice] = useState("");
+  /**
+   * Deferred focus after a per-field review revert (#7524). Reverting
+   * removes the row (and its focused button) from the drawer, which would
+   * drop focus to the document body; the effect below moves it to the next
+   * remaining revert button, or Close review when none remains.
+   */
+  const [reviewFocusTarget, setReviewFocusTarget] = useState<
+    { name: string } | { close: true } | null
+  >(null);
+  /** Revert buttons by entry name for the post-revert focus move. */
+  const reviewRevertRefs = useRef<Record<string, HTMLButtonElement | null>>(
+    {},
+  );
   /** Escape on the review drawer is Close: the draft is unchanged. */
   useDialogEscape(reviewOpen, false, () => {
     setReviewOpen(false);
@@ -2002,6 +2027,25 @@ export function EditorHost({
   );
 
   /**
+   * Post-revert focus move for the review drawer (#7524). Runs after the
+   * entries re-render so the next revert button (or Close review) exists;
+   * the target clears itself so unrelated re-renders never steal focus.
+   */
+  useEffect(() => {
+    if (!reviewOpen || reviewFocusTarget == null) {
+      return;
+    }
+    const el =
+      "close" in reviewFocusTarget
+        ? reviewCloseRef.current
+        : reviewRevertRefs.current[reviewFocusTarget.name];
+    if (el && document.contains(el)) {
+      el.focus();
+    }
+    setReviewFocusTarget(null);
+  }, [reviewOpen, reviewFocusTarget, reviewEntries]);
+
+  /**
    * Page-metadata dialog chrome (#5739): collapsible groups, auto-summary
    * preview, filename filter, and site-impact panel for {@code percPage}
    * items. Other content types keep the flat field list. The site-impact
@@ -2146,10 +2190,13 @@ export function EditorHost({
    */
   function renderFieldRow(row: EditorFieldRow): React.ReactElement {
     const showSummaryPreview = isSummaryPreviewRow(row);
+    const isBinaryRow = row.kind === "file" || row.kind === "image";
     return (
       <label
         key={`${row.name}:${discardEpoch}:${
-          row.kind === "file" || row.kind === "image" ? binaryEpoch : 0
+          isBinaryRow
+            ? binaryEpoch + (binaryRemountEpoch[row.name] ?? 0)
+            : 0
         }`}
         className={styles.field}
         data-testid={`editor-field-row-${row.name}`}
@@ -4249,12 +4296,18 @@ export function EditorHost({
       const next = { ...pendingFiles };
       delete next[name];
       setPendingFiles(next);
-      setDiscardEpoch((epoch) => epoch + 1);
+      setBinaryRemountEpoch((prev) => ({
+        ...prev,
+        [name]: (prev[name] ?? 0) + 1,
+      }));
     } else if (pendingClears[name] === true) {
       const next = { ...pendingClears };
       delete next[name];
       setPendingClears(next);
-      setDiscardEpoch((epoch) => epoch + 1);
+      setBinaryRemountEpoch((prev) => ({
+        ...prev,
+        [name]: (prev[name] ?? 0) + 1,
+      }));
     } else {
       const restored = revertedDraftValueForField(payload?.fields, name);
       if (restored == null) {
@@ -4275,6 +4328,14 @@ export function EditorHost({
       remaining <= 0
         ? message(EDITOR_MSG.REVIEW_ANNOUNCE_ALL_REVERTED)
         : message(EDITOR_MSG.REVIEW_ANNOUNCE_REVERTED, [label, remaining]),
+    );
+    const remainingEntries = reviewEntries.filter(
+      (entry) => entry.name !== name,
+    );
+    setReviewFocusTarget(
+      remainingEntries.length > 0
+        ? { name: remainingEntries[0].name }
+        : { close: true },
     );
   }
 
@@ -6503,6 +6564,9 @@ export function EditorHost({
                         type="button"
                         className={styles.button}
                         data-testid={`editor-review-revert-${entry.name}`}
+                        ref={(el) => {
+                          reviewRevertRefs.current[entry.name] = el;
+                        }}
                         aria-label={message(EDITOR_MSG.REVIEW_REVERT_FIELD, [
                           entryLabel,
                         ])}

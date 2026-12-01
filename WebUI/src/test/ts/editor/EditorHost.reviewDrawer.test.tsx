@@ -193,4 +193,91 @@ describe("EditorHost unsaved-changes review drawer (#7524)", () => {
     expect(summary).toContain("notes.txt");
     expect(summary).not.toContain("bytes");
   });
+
+  it("reverting one staged binary keeps the sibling staged pick displayed", async () => {
+    const saveFields = vi.fn().mockImplementation(async () => fields);
+    const uploadBinary = vi.fn().mockImplementation(async () => ({}));
+    renderEdit({
+      saveFields,
+      uploadBinary,
+      loadType: vi.fn().mockResolvedValue({
+        fields: [
+          { name: "sys_title", label: "Title", readOnly: false },
+          { name: "fileA", label: "File A", control: "sys_File" },
+          { name: "fileB", label: "File B", control: "sys_File" },
+        ],
+      }),
+      loadBinaryMeta: vi.fn().mockResolvedValue({ present: false, filename: "" }),
+    });
+    await waitFor(() => {
+      expect(screen.getByTestId("editor-file-fileA")).toBeTruthy();
+    });
+    fireEvent.change(screen.getByTestId("editor-file-fileA"), {
+      target: {
+        files: [new File(["a-bytes"], "a.txt", { type: "text/plain" })],
+      },
+    });
+    fireEvent.change(screen.getByTestId("editor-file-fileB"), {
+      target: {
+        files: [new File(["b-bytes"], "b.txt", { type: "text/plain" })],
+      },
+    });
+    await waitFor(() => {
+      expect(screen.getByTestId("editor-review-open")).toBeTruthy();
+    });
+    fireEvent.click(screen.getByTestId("editor-review-open"));
+    await waitFor(() => {
+      expect(screen.getByTestId("editor-review-row-fileB")).toBeTruthy();
+    });
+    fireEvent.click(screen.getByTestId("editor-review-revert-fileA"));
+    await waitFor(() => {
+      expect(screen.queryByTestId("editor-review-row-fileA")).toBeNull();
+    });
+    // The sibling keeps its staged pick in host state and on screen: only
+    // the reverted widget remounts, so the other pick is still displayed
+    // and still uploads on save.
+    expect(screen.getByTestId("editor-review-row-fileB")).toBeTruthy();
+    expect(screen.getByTestId("editor-file-name-fileB").textContent).toContain(
+      "b.txt",
+    );
+    expect(screen.getByTestId("editor-file-name-fileA").textContent).not.toContain(
+      "a.txt",
+    );
+    fireEvent.click(screen.getByTestId("editor-save"));
+    await waitFor(() => {
+      expect(screen.getByTestId("editor-saved")).toBeTruthy();
+    });
+    expect(uploadBinary).toHaveBeenCalledTimes(1);
+    expect(uploadBinary.mock.calls[0][1]).toBe("fileB");
+  });
+
+  it("moves focus to the next revert, then Close review, after reverts", async () => {
+    renderEdit({ saveFields: vi.fn() });
+    await dirtyTitle();
+    fireEvent.change(screen.getByTestId("editor-field-body"), {
+      target: { value: "Draft body" },
+    });
+    await waitFor(() => {
+      expect(screen.getByTestId("editor-review-open")).toBeTruthy();
+    });
+    fireEvent.click(screen.getByTestId("editor-review-open"));
+    await waitFor(() => {
+      expect(
+        screen.getByTestId("editor-review-revert-sys_title"),
+      ).toBeTruthy();
+    });
+    fireEvent.click(screen.getByTestId("editor-review-revert-sys_title"));
+    await waitFor(() => {
+      expect(document.activeElement?.getAttribute("data-testid")).toBe(
+        "editor-review-revert-body",
+      );
+    });
+    fireEvent.click(screen.getByTestId("editor-review-revert-body"));
+    await waitFor(() => {
+      expect(document.activeElement?.getAttribute("data-testid")).toBe(
+        "editor-review-close",
+      );
+    });
+    expect(screen.getByTestId("editor-review-drawer")).toBeTruthy();
+  });
 });

@@ -186,6 +186,7 @@ test.describe("React Content Editor review drawer", () => {
       await expect(page.getByTestId("editor-field-sys_title")).toHaveValue(
         "Draft title",
       );
+      await expect(page.getByTestId("editor-review-open")).toBeFocused();
       expect(pageErrors, `console/page errors: ${pageErrors.join(" | ")}`).toEqual([]);
     },
   );
