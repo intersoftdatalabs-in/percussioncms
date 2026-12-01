@@ -43,6 +43,7 @@ import {
 } from "./catalogStyles";
 import { CatalogConfirmDialog } from "./CatalogConfirmDialog";
 import { panelErrMsg } from "./errors";
+import { FieldSourcePicker } from "./FieldSourcePicker";
 import { DEV_MSG } from "./messages";
 import { ObjectAclSection } from "./ObjectAclSection";
 import {
@@ -715,81 +716,58 @@ export function SearchDetailPanel({
                     }}
                     data-testid="developer-sr-field-editor"
                   >
-                    <label
-                      htmlFor="sr-field-source"
-                      style={{ display: "flex", flexDirection: "column", gap: "4px" }}
-                    >
-                      {DEV_MSG.SR_FIELDS_SOURCE_PICKER}
-                      <select
-                        id="sr-field-source"
-                        data-testid="developer-sr-field-source"
-                        style={inputStyle}
-                        value={addSource}
-                        disabled={busy || availableFields.length === 0}
-                        onChange={(e) => setAddSource(e.target.value)}
-                      >
-                        <option value="">{availableFields.length ? "—" : DEV_MSG.SR_NONE}</option>
-                        {availableFields.map((f) => (
-                          <option key={f.source} value={f.source}>
-                            {f.label} ({f.source})
-                          </option>
-                        ))}
-                      </select>
-                    </label>
-                    <label
-                      htmlFor="sr-field-add-op"
-                      style={{ display: "flex", flexDirection: "column", gap: "4px" }}
-                    >
-                      {DEV_MSG.SR_COL_OP}
-                      <select
-                        id="sr-field-add-op"
-                        data-testid="developer-sr-field-add-op"
-                        style={inputStyle}
-                        value={addOperator}
-                        disabled={busy}
-                        onChange={(e) => setAddOperator(e.target.value)}
-                      >
-                        {SEARCH_FIELD_OPERATORS.map((op) => (
-                          <option key={op.value} value={op.value}>
-                            {op.label}
-                          </option>
-                        ))}
-                      </select>
-                    </label>
-                    <label
-                      htmlFor="sr-field-add-value"
-                      style={{ display: "flex", flexDirection: "column", gap: "4px" }}
-                    >
-                      {DEV_MSG.SR_COL_VALUE}
-                      <input
-                        id="sr-field-add-value"
-                        data-testid="developer-sr-field-add-value"
-                        style={inputStyle}
-                        value={addValue}
-                        disabled={busy}
-                        onChange={(e) => setAddValue(e.target.value)}
-                      />
-                    </label>
-                    <button
-                      type="button"
-                      data-testid="developer-sr-field-add"
-                      aria-label={DEV_MSG.SR_FIELDS_ADD}
-                      disabled={busy || !isValidSearchFieldName(addSource)}
-                      onClick={handleAddField}
-                      style={{
-                        ...actionButton,
-                        padding: "8px 12px",
-                        background: isValidSearchFieldName(addSource)
-                          ? catalogColors.accent
-                          : catalogColors.disabled,
-                        color: "#fff",
-                        border: "none",
-                        cursor:
-                          isValidSearchFieldName(addSource) && !busy ? "pointer" : "not-allowed",
-                      }}
-                    >
-                      {DEV_MSG.SR_FIELDS_ADD}
-                    </button>
+                    <FieldSourcePicker
+                      selectId="sr-field-source"
+                      selectTestId="developer-sr-field-source"
+                      addTestId="developer-sr-field-add"
+                      pickerLabel={DEV_MSG.SR_FIELDS_SOURCE_PICKER}
+                      addLabel={DEV_MSG.SR_FIELDS_ADD}
+                      noneLabel={DEV_MSG.SR_NONE}
+                      options={availableFields}
+                      value={addSource}
+                      busy={busy}
+                      canAdd={isValidSearchFieldName(addSource)}
+                      onChange={setAddSource}
+                      onAdd={handleAddField}
+                      renderExtras={() => (
+                        <>
+                          <label
+                            htmlFor="sr-field-add-op"
+                            style={{ display: "flex", flexDirection: "column", gap: "4px" }}
+                          >
+                            {DEV_MSG.SR_COL_OP}
+                            <select
+                              id="sr-field-add-op"
+                              data-testid="developer-sr-field-add-op"
+                              style={inputStyle}
+                              value={addOperator}
+                              disabled={busy}
+                              onChange={(e) => setAddOperator(e.target.value)}
+                            >
+                              {SEARCH_FIELD_OPERATORS.map((op) => (
+                                <option key={op.value} value={op.value}>
+                                  {op.label}
+                                </option>
+                              ))}
+                            </select>
+                          </label>
+                          <label
+                            htmlFor="sr-field-add-value"
+                            style={{ display: "flex", flexDirection: "column", gap: "4px" }}
+                          >
+                            {DEV_MSG.SR_COL_VALUE}
+                            <input
+                              id="sr-field-add-value"
+                              data-testid="developer-sr-field-add-value"
+                              style={inputStyle}
+                              value={addValue}
+                              disabled={busy}
+                              onChange={(e) => setAddValue(e.target.value)}
+                            />
+                          </label>
+                        </>
+                      )}
+                    />
                     <button
                       type="button"
                       data-testid="developer-sr-fields-save"

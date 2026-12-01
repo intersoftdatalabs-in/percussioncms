@@ -61,6 +61,7 @@ import {
 } from "./catalogStyles";
 import { CatalogConfirmDialog } from "./CatalogConfirmDialog";
 import { panelErrMsg } from "./errors";
+import { FieldSourcePicker } from "./FieldSourcePicker";
 import { DEV_MSG } from "./messages";
 import { ObjectAclSection } from "./ObjectAclSection";
 
@@ -823,101 +824,78 @@ export function ViewDetailPanel({
                     }}
                     data-testid="developer-vw-field-editor"
                   >
-                    <label
-                      htmlFor="vw-field-source"
-                      style={{ display: "flex", flexDirection: "column", gap: "4px" }}
-                    >
-                      {DEV_MSG.VW_FIELDS_SOURCE_PICKER}
-                      <select
-                        id="vw-field-source"
-                        data-testid="developer-vw-field-source"
-                        style={inputStyle}
-                        value={addFieldName}
-                        disabled={busy || availableFields.length === 0}
-                        onChange={(e) => setAddFieldName(e.target.value)}
-                      >
-                        <option value="">{availableFields.length ? "—" : DEV_MSG.VW_NONE}</option>
-                        {availableFields.map((f) => (
-                          <option key={f.source} value={f.source}>
-                            {f.label} ({f.source})
-                          </option>
-                        ))}
-                      </select>
-                    </label>
-                    <label
-                      htmlFor="vw-field-add-op"
-                      style={{ display: "flex", flexDirection: "column", gap: "4px" }}
-                    >
-                      {DEV_MSG.VW_COL_OP}
-                      <select
-                        id="vw-field-add-op"
-                        data-testid="developer-vw-field-add-op"
-                        style={inputStyle}
-                        value={addOperator}
-                        disabled={busy}
-                        onChange={(e) => setAddOperator(e.target.value)}
-                      >
-                        {VIEW_FIELD_OPERATORS.map((op) => (
-                          <option key={op.value} value={op.value}>
-                            {op.label}
-                          </option>
-                        ))}
-                      </select>
-                    </label>
-                    <label
-                      htmlFor="vw-field-add-value"
-                      style={{ display: "flex", flexDirection: "column", gap: "4px" }}
-                    >
-                      {DEV_MSG.VW_COL_VALUE}
-                      <input
-                        id="vw-field-add-value"
-                        data-testid="developer-vw-field-add-value"
-                        style={inputStyle}
-                        value={addValue}
-                        disabled={busy}
-                        onChange={(e) => setAddValue(e.target.value)}
-                      />
-                    </label>
-                    <label
-                      htmlFor="vw-field-add-type"
-                      style={{ display: "flex", flexDirection: "column", gap: "4px" }}
-                    >
-                      {DEV_MSG.VW_COL_FTYPE}
-                      <select
-                        id="vw-field-add-type"
-                        data-testid="developer-vw-field-add-type"
-                        style={inputStyle}
-                        value={addType}
-                        disabled={busy}
-                        onChange={(e) => setAddType(e.target.value)}
-                      >
-                        {VIEW_FIELD_TYPES.map((t) => (
-                          <option key={t} value={t}>
-                            {t}
-                          </option>
-                        ))}
-                      </select>
-                    </label>
-                    <button
-                      type="button"
-                      data-testid="developer-vw-field-add"
-                      aria-label={DEV_MSG.VW_FIELDS_ADD}
-                      disabled={busy || !isValidViewFieldName(addFieldName)}
-                      onClick={handleAddField}
-                      style={{
-                        ...actionButton,
-                        padding: "8px 12px",
-                        background: isValidViewFieldName(addFieldName)
-                          ? catalogColors.accent
-                          : catalogColors.disabled,
-                        color: "#fff",
-                        border: "none",
-                        cursor:
-                          isValidViewFieldName(addFieldName) && !busy ? "pointer" : "not-allowed",
-                      }}
-                    >
-                      {DEV_MSG.VW_FIELDS_ADD}
-                    </button>
+                    <FieldSourcePicker
+                      selectId="vw-field-source"
+                      selectTestId="developer-vw-field-source"
+                      addTestId="developer-vw-field-add"
+                      pickerLabel={DEV_MSG.VW_FIELDS_SOURCE_PICKER}
+                      addLabel={DEV_MSG.VW_FIELDS_ADD}
+                      noneLabel={DEV_MSG.VW_NONE}
+                      options={availableFields}
+                      value={addFieldName}
+                      busy={busy}
+                      canAdd={isValidViewFieldName(addFieldName)}
+                      onChange={setAddFieldName}
+                      onAdd={handleAddField}
+                      renderExtras={() => (
+                        <>
+                          <label
+                            htmlFor="vw-field-add-op"
+                            style={{ display: "flex", flexDirection: "column", gap: "4px" }}
+                          >
+                            {DEV_MSG.VW_COL_OP}
+                            <select
+                              id="vw-field-add-op"
+                              data-testid="developer-vw-field-add-op"
+                              style={inputStyle}
+                              value={addOperator}
+                              disabled={busy}
+                              onChange={(e) => setAddOperator(e.target.value)}
+                            >
+                              {VIEW_FIELD_OPERATORS.map((op) => (
+                                <option key={op.value} value={op.value}>
+                                  {op.label}
+                                </option>
+                              ))}
+                            </select>
+                          </label>
+                          <label
+                            htmlFor="vw-field-add-value"
+                            style={{ display: "flex", flexDirection: "column", gap: "4px" }}
+                          >
+                            {DEV_MSG.VW_COL_VALUE}
+                            <input
+                              id="vw-field-add-value"
+                              data-testid="developer-vw-field-add-value"
+                              style={inputStyle}
+                              value={addValue}
+                              disabled={busy}
+                              onChange={(e) => setAddValue(e.target.value)}
+                            />
+                          </label>
+                          <label
+                            htmlFor="vw-field-add-type"
+                            style={{ display: "flex", flexDirection: "column", gap: "4px" }}
+                          >
+                            {DEV_MSG.VW_COL_FTYPE}
+                            <select
+                              id="vw-field-add-type"
+                              data-testid="developer-vw-field-add-type"
+                              style={inputStyle}
+                              value={addType}
+                              disabled={busy}
+                              onChange={(e) => setAddType(e.target.value)}
+                            >
+                              {VIEW_FIELD_TYPES.map((t) => (
+                                <option key={t} value={t}>
+                                  {t}
+                                </option>
+                              ))}
+                            </select>
+                          </label>
+                        </>
+                      )}
+                    />
                     <button
                       type="button"
                       data-testid="developer-vw-fields-save"

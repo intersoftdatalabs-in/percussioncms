@@ -25,8 +25,10 @@ A new custom URL that points at a packaged Inbox-family page
 (`../sys_cxViews/inbox.xml` and peers) is blocked the same way (REST **409**;
 Save stays disabled).
 
-The field picker uses the same CX system-field catalog as **Developer →
-Display Formats** columns. Packaged custom-URL views in the `sys_cxViews`
+The field picker is the shared UI-08 picker component also used by
+**Developer → Display Formats** columns and **Developer → Searches** field
+criteria: one component over the same CX system-field catalog. Packaged
+custom-URL views in the `sys_cxViews`
 family stay protected. User-created custom URL views hide the field-criteria
 editor and collect a **URL** instead.
 
