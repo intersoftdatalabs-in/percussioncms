@@ -1165,6 +1165,7 @@ public class PipelinesAdaptor implements IPipelinesAdaptor {
       IPSPipelineIrService ir = irSupplier.get();
       PipelineIrDocument doc = loadOrImportPipelineDocument(ir, name, tok);
       PipelineResourceIr resource = findOrCreateUpdateResource(doc, safeResource);
+      requireUpdateKindForUpdater(resource);
       requireValidKeyColumns(resource, stage);
       attachUpdaterStage(resource, stage);
       ir.save(doc);
@@ -1211,9 +1212,24 @@ public class PipelinesAdaptor implements IPipelinesAdaptor {
     return resource;
   }
 
+  /**
+   * Guard: updater persist only applies to update-kind resources — the runtime reads the
+   * updater stage solely on the update mutation path. QUERY, BINARY, CONTENT_EDITOR, and
+   * other kinds fail closed with 400 naming the expected UPDATE kind instead of
+   * persisting a policy that would have no runtime effect.
+   */
+  private static void requireUpdateKindForUpdater(PipelineResourceIr resource) {
+    if (resource == null || !PipelineResourceIr.KIND_UPDATE.equals(resource.getKind())) {
+      String found = resource == null || resource.getKind() == null ? "none" : resource.getKind();
+      throw new WebApplicationException(
+          "Updater policy applies to update-kind resources only"
+              + " (expected UPDATE, found " + found + ")",
+          400);
+    }
+  }
+
   /** Attaches the updater stage to the resource, creating the stages holder when absent. */
-  private static void attachUpdaterStage(PipelineResourceIr resource, UpdaterStageIr stage) {
-    PipelineStagesIr stages =
+  private static void attachUpdaterStage(PipelineResourceIr resource, UpdaterStageIr stage) {    PipelineStagesIr stages =
         resource.getStages() != null ? resource.getStages() : new PipelineStagesIr();
     stages.setUpdater(stage);
     resource.setStages(stages);
