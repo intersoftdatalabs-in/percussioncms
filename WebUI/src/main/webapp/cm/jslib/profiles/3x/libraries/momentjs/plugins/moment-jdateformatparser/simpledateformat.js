@@ -34,8 +34,9 @@
  * Provenance (issue #7502, parent audit #5627): RETAINED vendored cut —
  * the single pinned copy after collapsing four byte-identical twins
  * (the jslib perc-retiredjs twin, both cm/vendor/js/legacy mirrors, and
- * the perc-common-ui-bundle vendor copy). The WebUI/war stale-mirror
- * twin is owned by the mirror-consolidation filing, not this one.
+ * the perc-common-ui-bundle vendor copy). The two WebUI/war stale-mirror
+ * twins were retired by the #7500 mirror consolidation (mirrors carried
+ * zero live loads, war/ never packaged — stay-pinned absent).
  * Upstream: Tim Down, last modified 6/2/2007 (see Website above),
  * Apache-2.0. npm-track was rejected with evidence:
  * `simpledateformat@0.0.0` is a 2012 README-less stub, not the Tim Down

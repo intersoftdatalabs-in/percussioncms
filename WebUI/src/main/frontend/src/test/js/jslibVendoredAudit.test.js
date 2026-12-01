@@ -26,10 +26,12 @@
  * availability, and follow-on migration issue. Migrated assets leave this
  * list: jquery-dropdown (#7176, now `@claviska/jquery-dropdown` 2.0.3 via
  * the generated-webui overlay) is pinned in `buildLegacyBundles.test.js`
- * instead. The same files are mirrored
- * under `cm/vendor/js/legacy/` and `WebUI/war/jslib/` (presence pinned;
- * broader content drift between the mirrors is recorded in #7181 and
- * owned by a follow-on).
+ * instead. The same files were formerly mirrored
+ * under `cm/vendor/js/legacy/` and `WebUI/war/jslib/`; both mirrors are
+ * retired by #7500 (zero live loads, war/ never packaged — see the
+ * stays-deleted guard in webjarBuildCopiedAudit.test.js) and pinned
+ * absent below. Broader content drift between the mirrors was recorded
+ * in #7181.
  *
  * Inventory (canonical path under cm/jslib):
  *
@@ -338,6 +340,30 @@ const RETAINED_TIMEPICKER_FORK = {
   bannerRe: /jQuery UI Timepicker 0\.2\.1/,
 };
 
+/** Issue #7500 mirror consolidation: both stale mirrors retired outright.
+ *
+ * The 7-file `cm/vendor/js/legacy` mirror of the live `cm/jslib` set and
+ * the 9-file `WebUI/war/jslib` stale mirror carried zero live loads (no
+ * JSP/bundle/minify reference outside audit prose; war/ is never
+ * packaged — the WAR builds from src/main/webapp + target/generated-webui
+ * + config overlays, see the #7167 guard in
+ * webjarBuildCopiedAudit.test.js). Retired outright instead of synced at
+ * build time: there was nothing to keep in sync. Single source of truth
+ * is the live `cm/jslib` tree. This guard fails loudly if either mirror
+ * resurrects.
+ */
+const RETIRED_MIRRORS_7500 = [
+  "profiles/3x/jquery/plugins/jquery-perc-retiredjs/indicator.gif",
+  "profiles/3x/jquery/plugins/jquery-perc-retiredjs/jquery.deparam.js",
+  "profiles/3x/jquery/plugins/jquery-perc-retiredjs/timepicker.js",
+  "profiles/3x/jquery/plugins/jquery-percutils/jquery.percscrollable.js",
+  "profiles/3x/jquery/plugins/jquery-percutils/jquery.percutils.js",
+  "profiles/3x/jquery/plugins/jquery-percutils/jquery.percxmldom.js",
+  "profiles/3x/libraries/momentjs/plugins/moment-jdateformatparser/simpledateformat.js",
+  "profiles/3x/libraries/perc-retiredjs/simpledateformat.js",
+  "profiles/readme.txt",
+];
+
 /** Issue #7181 retired cluster: deleted from all three trees, refs dropped. */
 const RETIRED_7181 = [
   {
@@ -371,10 +397,11 @@ const RETIRED_7181 = [
  * Survivor: the stable CMS jslib URL the minify common-ui-bundle.json
  * entry already pointed at. Deleted: the jslib perc-retiredjs twin (zero
  * live consumers — no bundle entry, no JSP tag; the perc-packages
- * control XSLs note the controls never loaded it) and both
- * cm/vendor/js/legacy mirrors. The WebUI/war stale-mirror twin is owned
- * by the mirror-consolidation filing (out of scope) and is deliberately
- * NOT pinned here.
+ * control XSLs note the controls never loaded it), both
+ * cm/vendor/js/legacy mirrors, and both WebUI/war stale-mirror twins
+ * (retired by the #7500 mirror consolidation: the mirrors carried zero
+ * live loads and war/ is never packaged, so they were deleted outright
+ * instead of synced).
  */
 const PINNED_SIMPLEDATEFORMAT =
   `${JSLIB}/libraries/momentjs/plugins/moment-jdateformatparser/simpledateformat.js`;
@@ -544,21 +571,13 @@ describe("jslib vendored-JS slice-1 audit (issue #7165)", () => {
       }
       expect(hits, `retired ${base} still referenced`).toEqual([]);
     }
-    // The replacement shim ships in all three trees (byte-identical).
+    // The replacement shim ships only from the single live tree: the
+    // #7500 mirror consolidation retired the cm/vendor/js/legacy and
+    // WebUI/war mirrors (zero live loads, war/ never packaged), pinned
+    // absent by the RETIRED_MIRRORS_7500 guard below.
     const shim = `${JSLIB}/jquery/plugins/jquery-percutils/jquery.percxmldom.js`;
-    const shimNoJslib = shim.replace(/^jslib\//, "");
-    const copies = [
-      path.join(WEBAPP_CM, shim),
-      path.join(WEBAPP_CM, "vendor/js/legacy", shimNoJslib),
-      path.join(WAR_ROOT, shim),
-    ];
-    for (const abs of copies) {
-      expect(fs.existsSync(abs), `percxmldom shim missing: ${abs}`).toBe(true);
-    }
-    expect(fs.readFileSync(copies[0]).equals(fs.readFileSync(copies[1]))).toBe(
-      true,
-    );
-    expect(fs.readFileSync(copies[0]).equals(fs.readFileSync(copies[2]))).toBe(
+    const live = path.join(WEBAPP_CM, shim);
+    expect(fs.existsSync(live), `percxmldom shim missing: ${live}`).toBe(
       true,
     );
   });
@@ -707,12 +726,27 @@ describe("jslib vendored-JS slice-1 audit (issue #7165)", () => {
     }
     // The collapsed twins stay deleted from every in-scope tree and
     // unreferenced (stable-URL loads, bundle entries). The WebUI/war
-    // stale-mirror twin is out of scope (mirror-consolidation filing
-    // owns it), so the war tree is deliberately not walked here.
-    for (const { rel, vendor, needles } of DEDUPED_SIMPLEDATEFORMAT) {
+    // stale-mirror twins were retired by the #7500 mirror consolidation
+    // (mirrors carried zero live loads, war/ never packaged), so the war
+    // twins are pinned absent here too.
+    for (const { rel, vendor, war, needles } of [
+      ...DEDUPED_SIMPLEDATEFORMAT,
+      {
+        rel: "jslib/profiles/3x/libraries/momentjs/plugins/moment-jdateformatparser/simpledateformat.js",
+        war: true,
+        needles: ["moment-jdateformatparser/simpledateformat"],
+      },
+      {
+        rel: "jslib/profiles/3x/libraries/perc-retiredjs/simpledateformat.js",
+        war: true,
+        needles: ["libraries/perc-retiredjs/simpledateformat"],
+      },
+    ]) {
       const abs = vendor
         ? path.join(WEBAPP_CM, "vendor/js/legacy", rel)
-        : path.join(WEBAPP_CM, rel);
+        : war
+          ? path.join(WAR_ROOT, rel)
+          : path.join(WEBAPP_CM, rel);
       expect(fs.existsSync(abs), `deduped twin resurrected: ${abs}`).toBe(
         false,
       );
@@ -852,39 +886,23 @@ describe("jslib vendored-JS slice-1 audit (issue #7165)", () => {
     // provenance, or consumer drift so the decision is revisited
     // consciously instead of rotting.
     const { rel, bannerRe } = RETAINED_TIMEPICKER_FORK;
-    const vendorMirror = path.join(
-      WEBAPP_CM,
-      "vendor/js/legacy",
-      rel.replace(/^jslib\//, ""),
-    );
-    const copies = [
-      path.join(WEBAPP_CM, rel),
-      vendorMirror,
-      path.join(WAR_ROOT, rel),
-    ];
-    for (const abs of copies) {
-      expect(fs.existsSync(abs), `retained timepicker missing: ${abs}`).toBe(
-        true,
-      );
-    }
-    // cm/jslib and its vendor mirror are byte-identical; the war snapshot
-    // carries a pre-existing older cut of the same file (mirror drift owned
-    // by a follow-on per the #7181 record), so it is pinned by existence +
-    // banner only.
-    expect(fs.readFileSync(copies[0]).equals(fs.readFileSync(copies[1]))).toBe(
+    // Single live tree: the #7500 mirror consolidation retired the
+    // cm/vendor/js/legacy and WebUI/war mirrors (zero live loads, war/
+    // never packaged), pinned absent by the RETIRED_MIRRORS_7500 guard
+    // below — the pre-existing war byte-drift is gone with the mirror.
+    const live = path.join(WEBAPP_CM, rel);
+    expect(fs.existsSync(live), `retained timepicker missing: ${live}`).toBe(
       true,
     );
-    for (const abs of copies) {
-      expect(readHead(abs), `retained timepicker lost its banner: ${abs}`).toMatch(
-        bannerRe,
-      );
-    }
+    expect(readHead(live), `retained timepicker lost its banner: ${live}`).toMatch(
+      bannerRe,
+    );
     // UNSTATED provenance pinned: no license grant may appear without a
     // conscious migration-issue update (bare copyright lines are not a
     // grant). The behavioral parity contract lives in
     // timepickerForkParity.test.js.
     expect(
-      readHead(copies[0]),
+      readHead(live),
       "retained timepicker gained an unrecorded license marker",
     ).not.toMatch(/licen[sc]e|\bmit\b|gpl|apache|public domain/i);
     // Live consumers must survive: direct common_js.jsp tags (both twins)
@@ -905,24 +923,63 @@ describe("jslib vendored-JS slice-1 audit (issue #7165)", () => {
     }
   });
 
-  it("mirrors carry the audited set (triple-tree reality; #7181 cluster gone everywhere)", () => {
-    for (const [rel] of THIRD_PARTY) {
-      // The vendor mirror hangs directly under profiles/ (no jslib/ prefix);
-      // the war mirror roots its own jslib/.
-      const vendorMirror = path.join(
-        WEBAPP_CM,
-        "vendor/js/legacy",
-        rel.replace(/^jslib\//, ""),
-      );
+  it("retired #7500 mirrors stay deleted (vendor + war consolidation)", () => {
+    // Issue #7500 (parent audit #5627): the cm/vendor/js/legacy mirror and
+    // the WebUI/war/jslib stale mirror of the live cm/jslib set are
+    // retired outright — zero live loads, war/ never packaged. Neither
+    // mirror may reappear (no file, no directory), and no live source may
+    // reference either mirror path. The war/jslib tree is gone entirely
+    // (its simpledateformat twins included); the htmldiff war twin under
+    // war/widgets/ is separately owned (#7378 stay-pinned) and untouched.
+    for (const rel of RETIRED_MIRRORS_7500) {
+      const vendorAbs = path.join(WEBAPP_CM, "vendor/js/legacy", rel);
       expect(
-        fs.existsSync(vendorMirror),
-        `vendor mirror missing: ${rel}`,
-      ).toBe(true);
-      const warMirror = path.join(WAR_ROOT, rel);
-      expect(fs.existsSync(warMirror), `war mirror missing: ${rel}`).toBe(
-        true,
-      );
+        fs.existsSync(vendorAbs),
+        `retired vendor mirror resurrected: ${vendorAbs}`,
+      ).toBe(false);
+      // The war mirror roots its own jslib/; the perc-retiredjs twin only
+      // ever existed in war (live jslib copy was deduped by #7502).
+      const warAbs = path.join(WAR_ROOT, "jslib", rel);
+      expect(
+        fs.existsSync(warAbs),
+        `retired war mirror resurrected: ${warAbs}`,
+      ).toBe(false);
     }
+    expect(
+      fs.existsSync(path.join(WEBAPP_CM, "vendor/js/legacy")),
+      "retired vendor/js/legacy tree resurrected",
+    ).toBe(false);
+    expect(
+      fs.existsSync(path.join(WAR_ROOT, "jslib")),
+      "retired war/jslib tree resurrected",
+    ).toBe(false);
+    // No live source may load either mirror: walk the shipped trees and
+    // the minify inputs (audit tests are the only allowed mention).
+    const roots = [WEBAPP_CM, MINIFY_DIR];
+    const skipDir = (p) =>
+      p.split(path.sep).includes("jslib") ||
+      p.split(path.sep).includes("vendor");
+    const hits = [];
+    for (const root of roots) {
+      const walk = (dir) => {
+        for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+          const full = path.join(dir, entry.name);
+          if (entry.isDirectory()) {
+            if (!skipDir(full)) walk(full);
+          } else if (/\.(jsp|html|js|json|css)$/.test(entry.name)) {
+            const content = fs.readFileSync(full, "utf8");
+            if (
+              content.includes("vendor/js/legacy") ||
+              content.includes("war/jslib")
+            ) {
+              hits.push(full);
+            }
+          }
+        }
+      };
+      walk(root);
+    }
+    expect(hits, "live source references a retired mirror").toEqual([]);
   });
 
   it("common_js.jsp still loads the documented direct set", () => {
