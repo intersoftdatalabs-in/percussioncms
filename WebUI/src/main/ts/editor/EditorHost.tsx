@@ -94,6 +94,7 @@ import {
 import { collectFileNulFieldErrors } from "./fileField";
 import {
   collectImageAltRequiredFieldErrors,
+  IMAGE_ALT_SUFFIX,
   imageAltCurrentValue,
   imageAltFieldName,
   imageAltIsDirty,
@@ -200,6 +201,13 @@ import {
   editorDirtyFieldNames,
   revertedEditorDraft,
 } from "./editorRevert";
+import {
+  canReviewFromEditor,
+  revertedDraftValueForField,
+  reviewDrawerEntries,
+  reviewEntryLabel,
+  type ReviewFieldDiff,
+} from "./editorReviewDrawer";
 import {
   browserAutosaveStorage,
   clearAutosavedEditorDraft,
@@ -1514,13 +1522,33 @@ export function EditorHost({
   useDialogEscape(leaveConfirmOpen, saving, () => {
     pendingLeaveRef.current = null;
     setLeaveConfirmOpen(false);
-  });
-  /**
+  });  /**
    * Keep keyboard focus inside the unsaved-changes dialog while it is
    * open (#7523): Tab cycles the three decision buttons and focus starts
    * on Cancel, so screen readers announce the choice.
    */
   useDialogFocusTrap(leaveConfirmOpen, leaveDialogRef, leaveCancelRef);
+  /**
+   * Unsaved-changes review drawer (#7524, parent #4532). Lists per-field
+   * old→new diffs for the dirty draft; Escape closes without touching the
+   * draft, and focus returns to the invoking control via the shared hook.
+   */
+  const [reviewOpen, setReviewOpen] = useState(false);
+  const reviewDialogRef = useRef<HTMLDivElement>(null);
+  const reviewCloseRef = useRef<HTMLButtonElement>(null);
+  /**
+   * Screen-reader announcements for the review drawer (#7524): the status
+   * region below stays mounted and only its text changes, so open, revert,
+   * and revert-all are announced (same pattern as the transition result
+   * region, #7134).
+   */
+  const [reviewNotice, setReviewNotice] = useState("");
+  /** Escape on the review drawer is Close: the draft is unchanged. */
+  useDialogEscape(reviewOpen, false, () => {
+    setReviewOpen(false);
+  });
+  /** Keep keyboard focus inside the review drawer while it is open. */
+  useDialogFocusTrap(reviewOpen, reviewDialogRef, reviewCloseRef);
   const [copyBusy, setCopyBusy] = useState(false);
   const [copyErrorKey, setCopyErrorKey] = useState<string | null>(null);
   const [copyErrorDetail, setCopyErrorDetail] = useState("");
@@ -1918,6 +1946,59 @@ export function EditorHost({
           .map((row) => row.name),
       ]),
     [payload, draft, pendingFiles, pendingClears, schemaReadOnlyNames, rows],
+  );
+
+  /**
+   * Review-drawer inputs (#7524): row labels (plus alternative-text labels
+   * for managed image rows, whose {@code <name>_alt} sibling has no row of
+   * its own) and the file/image row names that render as summaries.
+   */
+  const reviewLabels = useMemo(() => {
+    const labels: Record<string, string> = Object.fromEntries(
+      rows.map((row) => [row.name, row.label]),
+    );
+    for (const row of rows) {
+      if (row.kind === "image") {
+        labels[`${row.name}${IMAGE_ALT_SUFFIX}`] = message(
+          EDITOR_MSG.REVIEW_ALT_LABEL,
+          [row.label],
+        );
+      }
+    }
+    return labels;
+  }, [rows]);
+  const reviewBinaryNames = useMemo(
+    () =>
+      new Set(
+        rows
+          .filter((row) => row.kind === "file" || row.kind === "image")
+          .map((row) => row.name),
+      ),
+    [rows],
+  );
+  /**
+   * Per-field old→new entries for the review drawer (#7524), in loaded
+   * order with staged binaries appended. Message templates for the binary
+   * summaries come from the catalog so the drawer never renders bare
+   * English chrome outside {@code message()}.
+   */
+  const reviewEntries: ReviewFieldDiff[] = useMemo(
+    () =>
+      reviewDrawerEntries(payload?.fields, draft, pendingFiles, pendingClears, {
+        binaryNames: reviewBinaryNames,
+        ignoredNames: schemaReadOnlyNames,
+        clearedLabel: message(EDITOR_MSG.REVIEW_REMOVED),
+        stagedLabel: message(EDITOR_MSG.REVIEW_STAGED),
+        storedLabel: message(EDITOR_MSG.REVIEW_STORED_FILE),
+      }),
+    [
+      payload,
+      draft,
+      pendingFiles,
+      pendingClears,
+      reviewBinaryNames,
+      schemaReadOnlyNames,
+    ],
   );
 
   /**
@@ -4137,6 +4218,67 @@ export function EditorHost({
   }
 
   /**
+   * Open the unsaved-changes review drawer (#7524). Announces the changed
+   * field count for screen readers; the shared escape hook returns focus
+   * to the invoking control on close.
+   */
+  function openReview(opener: EventTarget | null): void {
+    captureDialogOpener(opener);
+    setReviewNotice(
+      message(EDITOR_MSG.REVIEW_ANNOUNCE_OPEN, [reviewEntries.length]),
+    );
+    setReviewOpen(true);
+  }
+
+  /** Close the review drawer (#7524). Escape path: the draft is unchanged. */
+  function closeReview(): void {
+    setReviewOpen(false);
+  }
+
+  /**
+   * Per-field revert from the review drawer (#7524). Restores one field to
+   * its stored value (or drops its staged pick / clear) client-side only —
+   * never a fields PUT. Binary reverts remount the field widgets (same
+   * epoch bump as bulk revert) so a picked or cleared file widget shows the
+   * stored state again. Announces the revert and the remaining count; the
+   * drawer stays open so the operator can keep reviewing.
+   */
+  function revertReviewField(name: string): void {
+    const label = reviewEntryLabel(name, reviewLabels);
+    if (pendingFiles[name] != null) {
+      const next = { ...pendingFiles };
+      delete next[name];
+      setPendingFiles(next);
+      setDiscardEpoch((epoch) => epoch + 1);
+    } else if (pendingClears[name] === true) {
+      const next = { ...pendingClears };
+      delete next[name];
+      setPendingClears(next);
+      setDiscardEpoch((epoch) => epoch + 1);
+    } else {
+      const restored = revertedDraftValueForField(payload?.fields, name);
+      if (restored == null) {
+        return;
+      }
+      setDraft((prev) => ({ ...prev, [name]: restored }));
+    }
+    setFieldErrors((prev) => {
+      if (!(name in prev)) {
+        return prev;
+      }
+      const next = { ...prev };
+      delete next[name];
+      return next;
+    });
+    const remaining = reviewEntries.length - 1;
+    setReviewNotice(
+      remaining <= 0
+        ? message(EDITOR_MSG.REVIEW_ANNOUNCE_ALL_REVERTED)
+        : message(EDITOR_MSG.REVIEW_ANNOUNCE_REVERTED, [label, remaining]),
+    );
+  }
+
+  /**
    * Autosave recovery (#6076). Restore fills the local draft from the
    * stored pre-reload edit and remounts field widgets (same epoch bump as
    * revert) — client-side only, never a fields PUT, so a newer server save
@@ -5705,6 +5847,17 @@ export function EditorHost({
             <button
               type="button"
               className={styles.button}
+              data-testid="editor-review-open"
+              disabled={saving || loading || payload == null}
+              onClick={(e) => openReview(e.currentTarget)}
+            >
+              {message(EDITOR_MSG.REVIEW_OPEN)}
+            </button>
+          ) : null}
+          {showRevert ? (
+            <button
+              type="button"
+              className={styles.button}
               data-testid="editor-revert"
               disabled={saving || loading || payload == null}
               onClick={handleRevert}
@@ -6284,6 +6437,93 @@ export function EditorHost({
                 onClick={() => void saveAndLeave()}
               >
                 {message(saving ? EDITOR_MSG.SAVING : EDITOR_MSG.SAVE_AND_CLOSE)}
+              </button>
+            </div>
+          </div>
+        ) : null}
+        {/*
+          Review-drawer announcements (#7524, parent #4532): the status
+          region stays mounted and only its text changes. A live region
+          mounted together with its text is missed by most SR/browser
+          combos, so the open/revert announcements would be unreliable
+          (same pattern as the transition result region, #7134).
+        */}
+        <span
+          className={styles.meta}
+          role="status"
+          data-testid="editor-review-notice"
+        >
+          {reviewNotice}
+        </span>
+        {reviewOpen ? (
+          <div
+            className={styles.reviewDrawer}
+            ref={reviewDialogRef}
+            role="dialog"
+            aria-labelledby="editor-review-title"
+            data-testid="editor-review-drawer"
+          >
+            <p id="editor-review-title" data-testid="editor-review-title">
+              {message(EDITOR_MSG.REVIEW_TITLE)}
+            </p>
+            {reviewEntries.length === 0 ? (
+              <p data-testid="editor-review-empty">
+                {message(EDITOR_MSG.REVIEW_EMPTY)}
+              </p>
+            ) : (
+              <ul
+                className={styles.reviewList}
+                data-testid="editor-review-list"
+              >
+                {reviewEntries.map((entry) => {
+                  const entryLabel = reviewEntryLabel(entry.name, reviewLabels);
+                  return (
+                    <li
+                      key={entry.name}
+                      className={styles.reviewRow}
+                      data-testid={`editor-review-row-${entry.name}`}
+                    >
+                      <span className={styles.reviewLabel}>{entryLabel}</span>
+                      <span
+                        className={styles.reviewOld}
+                        data-testid={`editor-review-old-${entry.name}`}
+                      >
+                        {entry.oldValue}
+                      </span>
+                      <span className={styles.reviewArrow} aria-hidden="true">
+                        {"→"}
+                      </span>
+                      <span
+                        className={styles.reviewNew}
+                        data-testid={`editor-review-new-${entry.name}`}
+                      >
+                        {entry.newValue}
+                      </span>
+                      <button
+                        type="button"
+                        className={styles.button}
+                        data-testid={`editor-review-revert-${entry.name}`}
+                        aria-label={message(EDITOR_MSG.REVIEW_REVERT_FIELD, [
+                          entryLabel,
+                        ])}
+                        onClick={() => revertReviewField(entry.name)}
+                      >
+                        {message(EDITOR_MSG.REVIEW_REVERT_FIELD, [entryLabel])}
+                      </button>
+                    </li>
+                  );
+                })}
+              </ul>
+            )}
+            <div className={styles.actions}>
+              <button
+                type="button"
+                className={styles.button}
+                ref={reviewCloseRef}
+                data-testid="editor-review-close"
+                onClick={closeReview}
+              >
+                {message(EDITOR_MSG.REVIEW_CLOSE)}
               </button>
             </div>
           </div>
