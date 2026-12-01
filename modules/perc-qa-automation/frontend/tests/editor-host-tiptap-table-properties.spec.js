@@ -29,6 +29,11 @@
  * the dialog on table A, moves the caret into table B, and proves Apply
  * names only A (B keeps no {@code aria-label}).</p>
  *
+ * <p>#7470 proves spanning-corner prefill honesty: enabling only the header
+ * row on a full-height rowspan corner leaves the header-column toggle off,
+ * and disabling the row restores body cells (no phantom row-scoped
+ * corner).</p>
+ *
  * <p>Tags: {@code @explorer-content-editor} {@code @editor} {@code @html} {@code @tiptap}</p>
  *
  * <p>Run (QA mode after {@code perc-devctl qa-up}):
@@ -296,6 +301,62 @@ test.describe("TipTap table-properties editing round-trip", () => {
       await page.locator('[data-testid="tiptap-table-props-apply-text"]').click();
       await expect(reloadedTable).not.toHaveAttribute("aria-label");
       await expect(reloadedTable.locator('th[scope="col"]')).toHaveCount(3);
+      expect(pageErrors, `console/page errors: ${pageErrors.join(" | ")}`).toEqual([]);
+      await expectNoSeriousA11yViolations(page, {
+        scope: `[data-testid="${TEST_IDS.host}"]`,
+      });
+    },
+  );
+
+  test(
+    "spanning corner prefill does not fake the other header axis (#7470)",
+    { tag: ["@explorer-content-editor", "@editor", "@html", "@tiptap"] },
+    async ({ page }) => {
+      const state = {
+        savedText:
+          '<table><tr><td rowspan="2">H</td><td>a</td></tr>' +
+          "<tr><td>b</td></tr></table>",
+      };
+      const pageErrors = watchErrors(page);
+      await stubEditorApis(page, state);
+
+      await page.goto(editorSpaUrl(BASE_URL, "contentId=42&mode=edit"));
+      await expect(page.locator(`[data-testid="${TEST_IDS.host}"]`)).toBeVisible({
+        timeout: 20_000,
+      });
+      const editable = page.locator(`[data-testid="${TEST_IDS.fieldText}"]`);
+      const table = editable.locator("table").first();
+      await expect(table).toContainText("H");
+
+      // Enable only the header row: the full-height corner scopes as a
+      // column header, but the column toggle must prefill off — no
+      // independently enabled column header exists below the corner.
+      await editable.locator("td").first().click();
+      await page.locator('[data-testid="tiptap-table-properties-text"]').click();
+      const rowToggle = page.locator(
+        '[data-testid="tiptap-table-props-header-row-text"]',
+      );
+      const colToggle = page.locator(
+        '[data-testid="tiptap-table-props-header-col-text"]',
+      );
+      await expect(rowToggle).toBeVisible();
+      await rowToggle.check();
+      await page.locator('[data-testid="tiptap-table-props-apply-text"]').click();
+      await expect(table.locator('th[scope="col"]')).toHaveCount(2);
+
+      // Reopen: row reads on, column reads off. Disabling the row then
+      // restores body cells instead of preserving a row-scoped corner.
+      await table.locator("th").first().click();
+      await page.locator('[data-testid="tiptap-table-properties-text"]').click();
+      await expect(rowToggle).toBeChecked();
+      await expect(colToggle).not.toBeChecked();
+      await rowToggle.uncheck();
+      await page.locator('[data-testid="tiptap-table-props-apply-text"]').click();
+      await expect(table.locator("th")).toHaveCount(0);
+
+      await page.screenshot({
+        path: "test-results/live-proof-7470-spanning-corner.png",
+      });
       expect(pageErrors, `console/page errors: ${pageErrors.join(" | ")}`).toEqual([]);
       await expectNoSeriousA11yViolations(page, {
         scope: `[data-testid="${TEST_IDS.host}"]`,

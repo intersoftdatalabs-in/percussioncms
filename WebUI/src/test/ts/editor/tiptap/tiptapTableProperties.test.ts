@@ -274,13 +274,103 @@ describe("TipTap table properties (#7450)", () => {
     }
   });
 
-  it("keeps a spanning corner column when only the row is unchecked (#7450 P2)", () => {
+  it("rowspan corner claimed by the row does not fake a header column (#7470)", () => {
     const editor = makeEditor(
-      '<table><tr><th rowspan="2">H</th><td>a</td></tr>' +
+      '<table><tr><td rowspan="2">H</td><td>a</td></tr>' +
         "<tr><td>b</td></tr></table>",
     );
     try {
       caretInto(editor, "b");
+      // Enabling only the header row scopes the full-height corner as a
+      // column header; the column toggle must stay off — no independently
+      // enabled column header exists below the corner.
+      expect(
+        editor.commands.applyTableProperties({
+          headerRow: true,
+          headerColumn: false,
+          summary: "",
+        }),
+      ).toBe(true);
+      expect(getTablePropertiesState(editor)).toEqual({
+        headerRow: true,
+        headerColumn: false,
+        summary: "",
+      });
+      // Disabling the row restores the original body cells instead of
+      // preserving the corner as a row-scoped header.
+      expect(
+        editor.commands.applyTableProperties({
+          headerRow: false,
+          headerColumn: null,
+          summary: "",
+        }),
+      ).toBe(true);
+      const html = editor.getHTML();
+      expect(html).not.toContain("<th");
+      expect(getTablePropertiesState(editor)).toEqual({
+        headerRow: false,
+        headerColumn: false,
+        summary: "",
+      });
+    } finally {
+      editor.destroy();
+    }
+  });
+
+  it("colspan corner claimed by the column does not fake a header row (#7470)", () => {
+    const editor = makeEditor(
+      "<table><tr><td colspan=\"2\">H</td></tr>" +
+        "<tr><td>a</td><td>b</td></tr></table>",
+    );
+    try {
+      caretInto(editor, "a");
+      // Enabling only the header column scopes the full-width corner as
+      // a row header; the row toggle must stay off — no independently
+      // enabled row header exists past the corner.
+      expect(
+        editor.commands.applyTableProperties({
+          headerRow: false,
+          headerColumn: true,
+          summary: "",
+        }),
+      ).toBe(true);
+      expect(getTablePropertiesState(editor)).toEqual({
+        headerRow: false,
+        headerColumn: true,
+        summary: "",
+      });
+      // Disabling the column restores the original body cells instead of
+      // preserving the corner as a column-scoped header.
+      expect(
+        editor.commands.applyTableProperties({
+          headerRow: null,
+          headerColumn: false,
+          summary: "",
+        }),
+      ).toBe(true);
+      const html = editor.getHTML();
+      expect(html).not.toContain("<th");
+      expect(getTablePropertiesState(editor)).toEqual({
+        headerRow: false,
+        headerColumn: false,
+        summary: "",
+      });
+    } finally {
+      editor.destroy();
+    }
+  });
+
+  it("keeps an independent column header below a partial rowspan corner (#7470)", () => {
+    const editor = makeEditor(
+      '<table><tr><td rowspan="2">H</td><td>a</td></tr>' +
+        "<tr><td>b</td></tr>" +
+        "<tr><td>c</td><td>d</td></tr></table>",
+    );
+    try {
+      caretInto(editor, "d");
+      // Both axes on: the corner spans rows 0-1, so row 1 is corner
+      // coverage (skipped), but row 2 holds a genuine row-scoped column
+      // header — the column toggle must read on.
       expect(
         editor.commands.applyTableProperties({
           headerRow: true,
@@ -288,15 +378,69 @@ describe("TipTap table properties (#7450)", () => {
           summary: "",
         }),
       ).toBe(true);
-      // The spanning corner covers the whole first column: both toggles
-      // read back on.
       expect(getTablePropertiesState(editor)).toEqual({
         headerRow: true,
         headerColumn: true,
         summary: "",
       });
-      // Unchecking only the row keeps the spanning column (re-scoped as a
-      // row) instead of clearing it.
+      // Unchecking only the row keeps the independent column (corner
+      // re-scoped as a row, row 2 untouched) instead of clearing it.
+      expect(
+        editor.commands.applyTableProperties({
+          headerRow: false,
+          headerColumn: null,
+          summary: "",
+        }),
+      ).toBe(true);
+      const html = editor.getHTML();
+      expect(html).toContain(`scope="${TABLE_SCOPE_ROW}"`);
+      expect(html).not.toContain(`scope="${TABLE_SCOPE_COL}"`);
+      expect(getTablePropertiesState(editor)).toEqual({
+        headerRow: false,
+        headerColumn: true,
+        summary: "",
+      });
+    } finally {
+      editor.destroy();
+    }
+  });
+
+  it("reads an unscoped spanning corner toward both toggles (#7470)", () => {
+    const editor = makeEditor(
+      '<table><tr><th rowspan="2">H</th><th>a</th></tr>' +
+        "<tr><td>b</td></tr></table>",
+    );
+    try {
+      caretInto(editor, "b");
+      // Legacy markup with no scope intent keeps the pre-#7470 reading: a
+      // spanning header counts toward the toggle it covers.
+      expect(getTablePropertiesState(editor)).toEqual({
+        headerRow: true,
+        headerColumn: true,
+        summary: "",
+      });
+    } finally {
+      editor.destroy();
+    }
+  });
+
+  it("keeps a row-scoped spanning corner column when only the row is unchecked (#7470)", () => {
+    const editor = makeEditor(
+      `<table><tr><th rowspan="2" scope="${TABLE_SCOPE_ROW}">H</th>` +
+        `<th scope="${TABLE_SCOPE_COL}">a</th></tr>` +
+        "<tr><td>b</td></tr></table>",
+    );
+    try {
+      caretInto(editor, "b");
+      // Both axes genuinely on: the spanning corner carries row scope, so
+      // its coverage counts toward the column toggle.
+      expect(getTablePropertiesState(editor)).toEqual({
+        headerRow: true,
+        headerColumn: true,
+        summary: "",
+      });
+      // Unchecking only the row keeps the spanning column (still row
+      // scope) instead of clearing it.
       expect(
         editor.commands.applyTableProperties({
           headerRow: false,

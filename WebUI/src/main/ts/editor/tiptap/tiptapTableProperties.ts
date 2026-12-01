@@ -255,27 +255,86 @@ function isHeaderCell(cell: PositionedCell): boolean {
 /** Grid cell lookup by logical row/column (span-aware coverage). */
 type GridCovering = (row: number, col: number) => PositionedCell | undefined;
 
-/** Whether every logical row-0 cell is a header. */
-function rowReadsHeader(covering: GridCovering, width: number): boolean {
+/**
+ * Whether every logical row-0 cell is a header. Corner-self coverage past
+ * the corner (a colspan reaching into the row) is skipped — only
+ * independently enabled cells past the corner vote. When nothing past the
+ * corner is examined (single column or full-width colspan) the corner
+ * alone decides: a column-claimed (row-scoped) corner is not a header row
+ * (#7470).
+ */
+function rowReadsHeader(
+  covering: GridCovering,
+  width: number,
+  corner: PositionedCell | undefined,
+  cornerScope: string | null,
+): boolean {
   if (width === 0) {
     return false;
   }
+  let pastCorner = false;
   for (let col = 0; col < width; col += 1) {
     const cover = covering(0, col);
+    if (
+      col > 0 &&
+      corner !== undefined &&
+      cover !== undefined &&
+      cover.pos === corner.pos
+    ) {
+      continue;
+    }
+    if (col > 0) {
+      pastCorner = true;
+    }
     if (cover === undefined || !isHeaderCell(cover)) {
       return false;
     }
+  }
+  if (!pastCorner) {
+    return (
+      corner !== undefined &&
+      isHeaderCell(corner) &&
+      cornerScope !== TABLE_SCOPE_ROW
+    );
   }
   return true;
 }
 
-/** Whether every logical column-0 cell below the corner is a header. */
-function belowCornerReadsHeader(covering: GridCovering, height: number): boolean {
+/**
+ * Whether every logical column-0 cell below the corner is a header.
+ * Corner-self coverage (a rowspan reaching down the column) is skipped —
+ * only independently enabled cells below the corner vote. When nothing
+ * below the corner is examined (full-height rowspan) the corner alone
+ * decides: a row-claimed (column-scoped) corner is not an independently
+ * enabled header column (#7470).
+ */
+function belowCornerReadsHeader(
+  covering: GridCovering,
+  height: number,
+  corner: PositionedCell | undefined,
+  cornerScope: string | null,
+): boolean {
+  let examined = false;
   for (let row = 1; row < height; row += 1) {
     const cover = covering(row, 0);
+    if (
+      corner !== undefined &&
+      cover !== undefined &&
+      cover.pos === corner.pos
+    ) {
+      continue;
+    }
+    examined = true;
     if (cover === undefined || !isHeaderCell(cover)) {
       return false;
     }
+  }
+  if (!examined) {
+    return (
+      corner !== undefined &&
+      isHeaderCell(corner) &&
+      cornerScope !== TABLE_SCOPE_COL
+    );
   }
   return true;
 }
@@ -291,8 +350,14 @@ function readLiveToggles(cells: PositionedCell[]): {
     height = Math.max(height, cell.bottom);
     width = Math.max(width, cell.right);
   }
-  // Logical coverage (span-aware): a row-spanning corner covers the column
-  // cells below it, so it still counts toward the column toggle.
+  // Logical coverage (span-aware): a spanning corner covers cells of the
+  // other axis, but that self-coverage never votes — only independently
+  // enabled cells on the axis count. A fully spanned axis with no
+  // independent cell falls back to the corner's own claim: a row-claimed
+  // (column-scoped) corner is not an independently enabled header column,
+  // and a column-claimed (row-scoped) corner is not an independently
+  // enabled header row. Unscoped spanning corners keep the legacy
+  // count-toward-the-toggle reading (#7470).
   const covering: GridCovering = (row, col) =>
     cells.find(
       (cell) =>
@@ -303,19 +368,17 @@ function readLiveToggles(cells: PositionedCell[]): {
     );
   const corner = covering(0, 0);
   const cornerScope = corner ? currentCellScope(corner) : null;
-  // A lone corner with row scope is not a header row: the row toggle only
-  // reads when the row extends past the corner, the corner reads as a
-  // column, or a bare single-column header stands alone.
-  let headerRow = rowReadsHeader(covering, width);
-  if (headerRow && width === 1 && cornerScope === TABLE_SCOPE_ROW) {
-    headerRow = false;
-  }
+  // A lone corner with row scope is not a header row: the no-past-corner
+  // tiebreak inside rowReadsHeader subsumes the old single-column
+  // special case (a row-claimed corner alone never reads as a row).
+  const headerRow = rowReadsHeader(covering, width, corner, cornerScope);
   // On multi-row tables the column reads every logical column-0 cell
-  // (spans included); on a single row only a row-scoped corner counts, so
-  // row-only and column-only never blur into each other in prefill.
+  // (spans included, minus row-claimed corner coverage); on a single row
+  // only a row-scoped corner counts, so row-only and column-only never
+  // blur into each other in prefill.
   const headerColumn =
     height > 1
-      ? belowCornerReadsHeader(covering, height)
+      ? belowCornerReadsHeader(covering, height, corner, cornerScope)
       : !headerRow &&
         corner !== undefined &&
         isHeaderCell(corner) &&
