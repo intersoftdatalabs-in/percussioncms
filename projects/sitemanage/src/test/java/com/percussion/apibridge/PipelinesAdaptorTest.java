@@ -1905,10 +1905,7 @@ class PipelinesAdaptorTest {
   @Test
   void putUpdater_rejectsNonUpdateKind() throws Exception {
     for (String kind :
-        List.of(
-            PipelineResourceIr.KIND_QUERY,
-            PipelineResourceIr.KIND_BINARY,
-            PipelineResourceIr.KIND_CONTENT_EDITOR)) {
+        List.of(PipelineResourceIr.KIND_BINARY, PipelineResourceIr.KIND_CONTENT_EDITOR)) {
       IPSPipelineIrService ir = mock(IPSPipelineIrService.class);
       PipelineIrDocument nativeDoc = new PipelineIrDocument();
       nativeDoc.setSource(PipelineIrDocument.SOURCE_NATIVE);
@@ -1939,6 +1936,80 @@ class PipelinesAdaptorTest {
         verify(ir, never()).save(any());
       }
     }
+  }
+
+  @Test
+  void putUpdater_promotesQueryResourceToUpdate() throws Exception {
+    // Mirrors the Developer-chrome authoring order (#7510): the mapper editor scaffolds a
+    // fresh resource as QUERY, then the updater editor saves ordered keys on the same
+    // resource. Saving the updater policy declares update intent, so the QUERY kind is
+    // promoted to UPDATE instead of failing closed.
+    PipelineIrDocument nativeDoc = updaterDocWithMapperColumns("sku", "name");
+    nativeDoc.findResource("orders").setKind(PipelineResourceIr.KIND_QUERY);
+    IPSPipelineIrService ir = mock(IPSPipelineIrService.class);
+    when(ir.load("sys_cmpDocuments")).thenReturn(Optional.of(nativeDoc));
+    PipelinesAdaptor adaptor = updaterAdaptor(ir);
+
+    try (MockedStatic<PSSecurityFilter> security = mockStatic(PSSecurityFilter.class)) {
+      stubCurrentRequest(security);
+      PipelineUpdater body = new PipelineUpdater();
+      body.setAllowUpdate(Boolean.TRUE);
+      body.setKeyColumns(List.of("sku", "name"));
+      PipelineUpdater saved =
+          adaptor.putUpdater(
+              URI.create("http://localhost/"), "sys_cmpDocuments", "orders", body);
+      assertEquals(List.of("sku", "name"), saved.getKeyColumns());
+      ArgumentCaptor<PipelineIrDocument> cap = ArgumentCaptor.forClass(PipelineIrDocument.class);
+      verify(ir).save(cap.capture());
+      PipelineResourceIr persisted = cap.getValue().findResource("orders");
+      assertEquals(PipelineResourceIr.KIND_UPDATE, persisted.getKind());
+      assertEquals(List.of("sku", "name"), persisted.getStages().getUpdater().getKeyColumns());
+      // The mapper column universe survives promotion: keys still validate against it.
+      assertEquals(2, persisted.getStages().getMapper().getMappings().size());
+    }
+  }
+
+  @Test
+  void putUpdater_rejectsHttpBackedQueryResourceWithoutPromoting() throws Exception {
+    // An HTTP-backed QUERY resource must not be promoted: the runtime rejects
+    // HTTP-backed UPDATE resources outright, so promotion would convert a working
+    // query resource into an unexecutable one (Codex P2 on #7510).
+    IPSPipelineIrService ir = mock(IPSPipelineIrService.class);
+    when(ir.load("sys_cmpDocuments")).thenReturn(Optional.of(httpBackedQueryDoc()));
+    PipelinesAdaptor adaptor = updaterAdaptor(ir);
+
+    try (MockedStatic<PSSecurityFilter> security = mockStatic(PSSecurityFilter.class)) {
+      stubCurrentRequest(security);
+      PipelineUpdater body = new PipelineUpdater();
+      body.setAllowUpdate(Boolean.TRUE);
+      WebApplicationException ex =
+          assertThrows(
+              WebApplicationException.class,
+              () ->
+                  adaptor.putUpdater(
+                      URI.create("http://localhost/"), "sys_cmpDocuments", "orders", body));
+      assertEquals(400, ex.getResponse().getStatus());
+      assertTrue(ex.getMessage().contains("HTTP-backed"));
+      verify(ir, never()).save(any());
+    }
+  }
+
+  private static PipelineIrDocument httpBackedQueryDoc() {
+    PipelineIrDocument nativeDoc = new PipelineIrDocument();
+    nativeDoc.setSource(PipelineIrDocument.SOURCE_NATIVE);
+    nativeDoc.getApp().setName("sys_cmpDocuments");
+    PipelineResourceIr resource = new PipelineResourceIr();
+    resource.setName("orders");
+    resource.setKind(PipelineResourceIr.KIND_QUERY);
+    PipelineStagesIr stages = new PipelineStagesIr();
+    BackendTankStageIr tank = new BackendTankStageIr();
+    tank.setPresent(true);
+    tank.setAdapterType(BackendTankStageIr.ADAPTER_HTTP);
+    tank.setUrl("http://localhost/fixture");
+    stages.setBackendTank(tank);
+    resource.setStages(stages);
+    nativeDoc.getResources().add(resource);
+    return nativeDoc;
   }
 
   private static PipelineIrDocument updaterDocWithMapperColumns(String... backends) {
@@ -2145,7 +2216,7 @@ class PipelinesAdaptorTest {
     nativeDoc.getApp().setName("sys_cmpDocuments");
     PipelineResourceIr resource = new PipelineResourceIr();
     resource.setName("lookup");
-    resource.setKind(PipelineResourceIr.KIND_QUERY);
+    resource.setKind(PipelineResourceIr.KIND_BINARY);
     nativeDoc.getResources().add(resource);
     when(ir.load("sys_cmpDocuments")).thenReturn(Optional.of(nativeDoc));
     PipelinesAdaptor adaptor = updaterAdaptor(ir);
@@ -2161,6 +2232,64 @@ class PipelinesAdaptorTest {
                   adaptor.putTransactionMode(
                       URI.create("http://localhost/"), "sys_cmpDocuments", "lookup", body));
       assertEquals(400, ex.getResponse().getStatus());
+      verify(ir, never()).save(any());
+    }
+  }
+
+  @Test
+  void putTransactionMode_promotesQueryResourceToUpdate() throws Exception {
+    // Same authoring-order promotion as the updater policy (#7510): a mapper-scaffolded
+    // QUERY resource becomes UPDATE when update-scoped state is saved on it.
+    IPSPipelineIrService ir = mock(IPSPipelineIrService.class);
+    PipelineIrDocument nativeDoc = new PipelineIrDocument();
+    nativeDoc.setSource(PipelineIrDocument.SOURCE_NATIVE);
+    nativeDoc.getApp().setName("sys_cmpDocuments");
+    PipelineResourceIr resource = new PipelineResourceIr();
+    resource.setName("lookup");
+    resource.setKind(PipelineResourceIr.KIND_QUERY);
+    nativeDoc.getResources().add(resource);
+    when(ir.load("sys_cmpDocuments")).thenReturn(Optional.of(nativeDoc));
+    PipelinesAdaptor adaptor = updaterAdaptor(ir);
+
+    try (MockedStatic<PSSecurityFilter> security = mockStatic(PSSecurityFilter.class)) {
+      stubCurrentRequest(security);
+      PipelineTransactionMode body = new PipelineTransactionMode();
+      body.setMode(PipelineTransactionMode.MODE_ALL);
+      PipelineTransactionMode saved =
+          adaptor.putTransactionMode(
+              URI.create("http://localhost/"), "sys_cmpDocuments", "lookup", body);
+      assertEquals(PipelineTransactionMode.MODE_ALL, saved.getMode());
+      ArgumentCaptor<PipelineIrDocument> cap = ArgumentCaptor.forClass(PipelineIrDocument.class);
+      verify(ir).save(cap.capture());
+      assertEquals(
+          PipelineResourceIr.KIND_UPDATE, cap.getValue().findResource("lookup").getKind());
+    }
+  }
+
+  @Test
+  void putTransactionMode_rejectsHttpBackedQueryResourceWithoutPromoting() throws Exception {
+    // Same HTTP-tank carve-out as the updater policy: promoting an HTTP-backed
+    // QUERY resource would make the runtime refuse it outright.
+    PipelineIrDocument nativeDoc = httpBackedQueryDoc();
+    nativeDoc.findResource("orders").setName("lookup");
+    IPSPipelineIrService ir = mock(IPSPipelineIrService.class);
+    when(ir.load("sys_cmpDocuments")).thenReturn(Optional.of(nativeDoc));
+    PipelinesAdaptor adaptor = updaterAdaptor(ir);
+
+    try (MockedStatic<PSSecurityFilter> security = mockStatic(PSSecurityFilter.class)) {
+      stubCurrentRequest(security);
+      PipelineTransactionMode body = new PipelineTransactionMode();
+      body.setMode(PipelineTransactionMode.MODE_ALL);
+      WebApplicationException ex =
+          assertThrows(
+              WebApplicationException.class,
+              () ->
+                  adaptor.putTransactionMode(
+                      URI.create("http://localhost/"), "sys_cmpDocuments", "lookup", body));
+      assertEquals(400, ex.getResponse().getStatus());
+      assertTrue(ex.getMessage().contains("HTTP-backed"));
+      assertEquals(
+          PipelineResourceIr.KIND_QUERY, nativeDoc.findResource("lookup").getKind());
       verify(ir, never()).save(any());
     }
   }

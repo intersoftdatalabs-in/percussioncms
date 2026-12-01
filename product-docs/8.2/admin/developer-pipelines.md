@@ -122,13 +122,17 @@ resources. It does not publish to an external registry.
   classic XML Applications, and Test invoke with a disallowed mutation
   operation fails closed (for example `{"operation":"delete"}` against an
   insert-only policy returns **400** naming the blocked operation) before any
-  backend write. Persisting policy on a non-update resource (query, binary, or
-  content editor) is **400** naming the expected `UPDATE` kind — the runtime
-  enforces updater flags on the update path only, so such a save would have
-  no effect. Typing a resource name with no matching native resource resets
-  the editor to the locked default (all flags off, key columns cleared), so a
-  new resource is never created with permissions inherited from the previously
-  viewed resource.
+  backend write. Saving an updater policy on a `QUERY` resource promotes it to
+  `UPDATE` (the mapper editor scaffolds fresh resources as `QUERY`, so the
+  documented mapper-before-keys order works on one resource); persisting policy
+  on a binary or content-editor resource is **400** naming the expected `UPDATE`
+  kind, as is policy on an HTTP-backed resource (the runtime serves HTTP
+  fixtures on the query path only, so promoting one would break Test invoke) —
+  the runtime enforces updater flags on the update path only, so such saves
+  would have no effect or a harmful effect. Typing a resource name with no matching native
+  resource resets the editor to the locked default (all flags off, key columns
+  cleared), so a new resource is never created with permissions inherited from
+  the previously viewed resource.
 - **Update policy key columns** persist ordered row-identity columns on the
   same updater endpoint (`keyColumns: ["TYPE", "NAME"]`). Each entry must be a
   non-blank backend column known to the resource — mapper `COLUMN` backends
@@ -148,9 +152,10 @@ resources. It does not publish to an external registry.
   (`{mode: "none" | "row" | "all"}`). `none` auto-commits each plan, `row`
   commits each plan in its own transaction, and `all` shares one
   transaction so any failure rolls back every plan. Blank or unknown modes
-  are **400**, and non-update resources are **400** (scope on a query
-  resource would be dead data). The saved mode shows in the Pipe IR summary
-  and drives execute-time batching. Saving never touches
+  are **400**; binary, content-editor, and HTTP-backed resources are **400**
+  (scope on such a resource would be dead data or break its query reads),
+  while a `QUERY` resource is promoted to `UPDATE` on save like the update
+  policy above. The saved mode shows in the Pipe IR summary and drives execute-time batching. Saving never touches
   classic XML Applications.
 - **Request tracing** turns last-trace capture on or off for the application
   via `PUT /services/pipelines/{idOrName}/tracing`. After **Test invoke**,

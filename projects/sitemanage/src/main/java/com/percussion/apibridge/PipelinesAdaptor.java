@@ -1195,7 +1195,22 @@ public class PipelinesAdaptor implements IPipelinesAdaptor {
     return req.getSecurityToken();
   }
 
-  /** Finds the update-kind resource backing updater persist, creating it when absent. */
+  /**
+   * Finds the update-kind resource backing updater persist, creating it when absent.
+   *
+   * <p>A {@code QUERY} kind is promoted to {@code UPDATE} here: the sibling Developer-chrome
+   * editors (mapper, filter, result page) scaffold fresh resources as {@code QUERY}, and the
+   * documented authoring order is mapper mappings first, updater keys second — on the same
+   * resource. Saving an updater policy is the caller's explicit declaration of update intent,
+   * and after promotion the policy takes runtime effect on the update path (so this is not
+   * the no-effect success #7464 guarded against). {@code BINARY} and {@code CONTENT_EDITOR}
+   * kinds are left untouched for the call-site guards to reject with 400.
+   *
+   * <p>An HTTP-backed tank fails closed with 400 instead of promoting: the runtime rejects
+   * HTTP-backed resources whose kind is {@code UPDATE} ("HTTP datasource supports QUERY
+   * resources only in this slice"), so promoting one would convert a working query resource
+   * into a resource the runtime refuses outright.
+   */
   private static PipelineResourceIr findOrCreateUpdateResource(
       PipelineIrDocument doc, String safeResource) {
     PipelineResourceIr resource = doc.findResource(safeResource);
@@ -1205,18 +1220,39 @@ public class PipelinesAdaptor implements IPipelinesAdaptor {
       resource.setKind(PipelineResourceIr.KIND_UPDATE);
       doc.getResources().add(resource);
     }
+    if (hasHttpBackendTank(resource)) {
+      throw new WebApplicationException(
+          "Update-scoped persist is not supported on HTTP-backed resources"
+              + " (HTTP datasource supports QUERY resources only in this slice)",
+          400);
+    }
     if (resource.getKind() == null
-        || PipelineResourceIr.KIND_UNKNOWN.equals(resource.getKind())) {
+        || PipelineResourceIr.KIND_UNKNOWN.equals(resource.getKind())
+        || PipelineResourceIr.KIND_QUERY.equals(resource.getKind())) {
       resource.setKind(PipelineResourceIr.KIND_UPDATE);
     }
     return resource;
   }
 
   /**
+   * True when the resource carries an HTTP/REST backend tank — mirrors the runtime execute
+   * branch, which serves such tanks on the query path only.
+   */
+  private static boolean hasHttpBackendTank(PipelineResourceIr resource) {
+    if (resource == null || resource.getStages() == null) {
+      return false;
+    }
+    return resource.getStages().getBackendTank() != null
+        && resource.getStages().getBackendTank().isHttpAdapter();
+  }
+
+  /**
    * Guard: updater persist only applies to update-kind resources — the runtime reads the
-   * updater stage solely on the update mutation path. QUERY, BINARY, CONTENT_EDITOR, and
-   * other kinds fail closed with 400 naming the expected UPDATE kind instead of
-   * persisting a policy that would have no runtime effect.
+   * updater stage solely on the update mutation path. {@code BINARY}, {@code CONTENT_EDITOR},
+   * and other incompatible kinds fail closed with 400 naming the expected UPDATE kind instead
+   * of persisting a policy that would have no runtime effect. ({@code QUERY} never reaches
+   * this guard via {@link #putUpdater}: {@link #findOrCreateUpdateResource} promotes it to
+   * {@code UPDATE}, since saving an updater policy declares update intent.)
    */
   private static void requireUpdateKindForUpdater(PipelineResourceIr resource) {
     if (resource == null || !PipelineResourceIr.KIND_UPDATE.equals(resource.getKind())) {
@@ -1414,8 +1450,11 @@ public class PipelinesAdaptor implements IPipelinesAdaptor {
 
   /**
    * Guard: transaction scope only applies to update-kind resources (TXN-01/TXN-02) — the runtime
-   * reads the mode solely on the update mutation path. Query, binary, content-editor, and other
-   * kinds fail closed with 400 instead of persisting dead scope data.
+   * reads the mode solely on the update mutation path. Binary, content-editor, and other
+   * incompatible kinds fail closed with 400 instead of persisting dead scope data. ({@code
+   * QUERY} never reaches this guard via {@link #putTransactionMode}: {@link
+   * #findOrCreateUpdateResource} promotes it to {@code UPDATE}, since saving update-scoped
+   * state declares update intent.)
    */
   private static void requireUpdateKindForTransactionMode(PipelineResourceIr resource) {
     if (resource == null || !PipelineResourceIr.KIND_UPDATE.equals(resource.getKind())) {
