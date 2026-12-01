@@ -114,3 +114,83 @@ export const tableHeaderRow: React.CSSProperties = {
 export const tableRow: React.CSSProperties = {
   borderBottom: `1px solid ${catalogColors.rowBorder}`,
 };
+
+/**
+ * Density tokens for the Developer shell + detail surfaces (#7498 IA shell).
+ * Detail panels use grouped sections/tabs instead of a single column; both
+ * panes read spacing from here so comfortable/compact stay in lockstep.
+ */
+export type DeveloperDensity = "comfortable" | "compact";
+
+export const densityTokens: Record<
+  DeveloperDensity,
+  {
+    /** Catalog table cell padding. */
+    cellPadding: string;
+    /** Gap between grouped detail sections. */
+    sectionGap: string;
+    /** Grouped detail section padding. */
+    sectionPadding: string;
+    /** Shell pane padding. */
+    panePadding: string;
+    /** Base font size for dense surfaces. */
+    fontSize: string;
+  }
+> = {
+  comfortable: {
+    cellPadding: "8px 12px",
+    sectionGap: "16px",
+    sectionPadding: "16px",
+    panePadding: "16px",
+    fontSize: "0.9rem",
+  },
+  compact: {
+    cellPadding: "4px 8px",
+    sectionGap: "8px",
+    sectionPadding: "8px",
+    panePadding: "8px",
+    fontSize: "0.85rem",
+  },
+};
+
+/** Grouped detail section card (detail panels render groups, not one column). */
+export const detailSectionGroup: React.CSSProperties = {
+  border: `1px solid ${catalogColors.headerBorder}`,
+  borderRadius: "6px",
+  background: catalogColors.surface,
+};
+
+/** Detail panel tab strip (grouped tabs within a detail surface). */
+export const detailTabList: React.CSSProperties = {
+  display: "flex",
+  flexWrap: "wrap",
+  gap: "4px",
+  borderBottom: `1px solid ${catalogColors.headerBorder}`,
+  marginBottom: "12px",
+};
+
+/**
+ * Sticky toolbar shared by the catalog (center) and detail (right) panes —
+ * chrome matches the catalog surface so scrolling content slides under it.
+ */
+export const stickyToolbar: React.CSSProperties = {
+  position: "sticky",
+  top: 0,
+  zIndex: 2,
+  background: catalogColors.surface,
+  borderBottom: `1px solid ${catalogColors.headerBorder}`,
+  padding: "8px 12px",
+  display: "flex",
+  alignItems: "center",
+  gap: "8px",
+};
+
+/** Sticky variant of the grouped detail tab strip. */
+export const stickyDetailTabs: React.CSSProperties = {
+  ...detailTabList,
+  position: "sticky",
+  top: 0,
+  zIndex: 2,
+  background: catalogColors.surface,
+  paddingTop: "8px",
+};

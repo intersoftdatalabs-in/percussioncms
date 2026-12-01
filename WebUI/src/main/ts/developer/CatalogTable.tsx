@@ -100,12 +100,21 @@ export function SimpleCatalogTable({
     <div style={{ overflowX: "auto" }}>
       <table
         data-testid={tableTestId}
-        style={{ width: "100%", borderCollapse: "collapse", fontSize: "0.95rem" }}
+        style={{
+          width: "100%",
+          borderCollapse: "collapse",
+          fontSize: "var(--perc-catalog-font-size, 0.95rem)",
+        }}
       >
         <thead>
           <tr style={tableHeaderRow}>
             {columns.map((c) => (
-              <th key={c} style={{ padding: "8px" }}>
+              <th
+                key={c}
+                style={{
+                  padding: "var(--perc-catalog-cell-padding, 8px)",
+                }}
+              >
                 {c}
               </th>
             ))}
@@ -138,7 +147,12 @@ export function SimpleCatalogTable({
                 }
               >
                 {r.cells.map((cell, i) => (
-                  <td key={i} style={{ padding: "8px" }}>
+                  <td
+                    key={i}
+                    style={{
+                      padding: "var(--perc-catalog-cell-padding, 8px)",
+                    }}
+                  >
                     {cell}
                   </td>
                 ))}

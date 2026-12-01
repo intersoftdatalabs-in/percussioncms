@@ -17,7 +17,6 @@
 
 import React, { useState } from "react";
 import {
-  DEVELOPER_SECTIONS,
   normalizeDeveloperSection as normalizeFromAllowlist,
   type DeveloperSection,
 } from "../app/deepLinks/allowlists";
@@ -51,9 +50,18 @@ import { SlotsPanel } from "./SlotsPanel";
 import { TemplatesPanel } from "./TemplatesPanel";
 import { ViewsPanel } from "./ViewsPanel";
 import { WorkflowsPanel } from "./WorkflowsPanel";
-import { catalogColors } from "./catalogStyles";
+import { catalogColors, densityTokens, type DeveloperDensity } from "./catalogStyles";
+import { DeveloperDomainTree } from "./DeveloperDomainTree";
+import { domainLabel, domainOf } from "./developerDomains";
 import { DeveloperRelatedLinks } from "./DeveloperRelatedLinks";
 import { DeveloperSectionErrorBoundary } from "./DeveloperSectionErrorBoundary";
+
+/** Navigator-owned sections (#7491) render placeholder slots in the shell. */
+const NAVIGATOR_SLOT_SECTIONS: ReadonlySet<string> = new Set([
+  "database-explorer",
+  "problems",
+  "object-sorter",
+]);
 
 
 export type { DeveloperSection };
@@ -105,18 +113,72 @@ export interface DeveloperShellProps {
   embedded?: boolean;
 }
 
-const tabStyle = (active: boolean): React.CSSProperties => ({
-  padding: "10px 16px",
-  border: "none",
-  borderBottom: active ? `3px solid ${catalogColors.accent}` : "3px solid transparent",
-  fontWeight: active ? 600 : 400,
-  background: "transparent",
-  cursor: "pointer",
-  color: active ? catalogColors.accent : catalogColors.text,
-});
+/**
+ * Right detail rail for the 3-pane shell (#7498).
+ *
+ * Shell chrome only: domain breadcrumb + section context. Navigator-owned
+ * sections (database-explorer / problems / object-sorter, issue #7491) render
+ * placeholder slots here that the sibling seat wires to real panels — the
+ * shell never renders sibling panel content itself (thrash guard).
+ */
+const DeveloperDetailRail: React.FC<{
+  active: DeveloperSection;
+  density: DeveloperDensity;
+}> = ({ active, density }) => {
+  const tokens = densityTokens[density];
+  const isNavigatorSlot = NAVIGATOR_SLOT_SECTIONS.has(active);
+  return (
+    <aside
+      className="perc-developer-detail-rail"
+      data-testid="perc-developer-detail-rail"
+      aria-label={DEV_MSG.SHELL_DETAIL_TITLE}
+      style={{
+        borderLeft: `1px solid ${catalogColors.headerBorder}`,
+        padding: tokens.panePadding,
+        fontSize: tokens.fontSize,
+        overflowY: "auto",
+        minHeight: 0,
+      }}
+    >
+      <h2
+        data-testid="developer-detail-title"
+        style={{ margin: "0 0 4px", fontSize: "1rem" }}
+      >
+        {SECTION_LABEL[active]}
+      </h2>
+      <p
+        data-testid="developer-detail-breadcrumb"
+        style={{ margin: "0 0 12px", color: catalogColors.muted }}
+      >
+        {domainLabel(domainOf(active))}
+        {" / "}
+        {SECTION_LABEL[active]}
+      </p>
+      {isNavigatorSlot ? (
+        <div
+          data-testid={`developer-navigator-slot-${active}`}
+          style={{
+            border: `1px dashed ${catalogColors.softBorder}`,
+            borderRadius: "6px",
+            padding: tokens.sectionPadding,
+            color: catalogColors.muted,
+          }}
+        >
+          {DEV_MSG.SHELL_NAVIGATOR_SLOT_HINT}
+        </div>
+      ) : (
+        <p style={{ margin: 0, color: catalogColors.muted }}>
+          {DEV_MSG.SHELL_RAIL_HINT}
+        </p>
+      )}
+    </aside>
+  );
+};
 
 /**
- * Developer module shell — P0 CMS design tools entry point.
+ * Developer module shell — 3-pane IA (#7498): left domain tree
+ * (Content/Assembly/UI/Security/System + Pipeline Apps), center catalog
+ * (existing section panels; testids + deep links stable), right detail rail.
  */
 export const DeveloperShell: React.FC<DeveloperShellProps> = ({
   initialSection = "content-types",
@@ -125,16 +187,19 @@ export const DeveloperShell: React.FC<DeveloperShellProps> = ({
   const [active, setActive] = useState<DeveloperSection>(() =>
     normalizeDeveloperSection(initialSection),
   );
+  const [density, setDensity] = useState<DeveloperDensity>("comfortable");
+  const tokens = densityTokens[density];
 
   return (
     <div
       className="perc-developer-shell"
       data-testid="perc-developer-shell"
       data-embedded={embedded ? "true" : "false"}
+      data-density={density}
       style={{
         fontFamily: "var(--perc-font-family, sans-serif)",
         padding: embedded ? "8px 12px 20px" : "20px",
-        maxWidth: "1200px",
+        maxWidth: "1400px",
         margin: "0 auto",
       }}
     >
@@ -146,46 +211,110 @@ export const DeveloperShell: React.FC<DeveloperShellProps> = ({
         <DeveloperRelatedLinks />
       </header>
 
-      <nav
-        className="perc-tab-nav"
-        role="tablist"
-        aria-label="Developer sections"
+      <div
+        className="perc-developer-shell-panes"
+        data-testid="perc-developer-shell-panes"
         style={{
-          display: "flex",
-          flexWrap: "wrap",
-          borderBottom: `1px solid ${catalogColors.headerBorder}`,
-          marginBottom: "20px",
-          gap: "4px",
+          display: "grid",
+          gridTemplateColumns: "240px minmax(320px, 1fr) 280px",
+          gap: "0",
+          border: `1px solid ${catalogColors.headerBorder}`,
+          borderRadius: "8px",
+          overflowX: "auto",
+          minHeight: "60vh",
         }}
       >
-        {DEVELOPER_SECTIONS.map((section) => (
-          <button
-            key={section}
-            type="button"
-            role="tab"
-            id={`tab-developer-${section}`}
-            aria-selected={active === section}
-            aria-controls={`panel-developer-${section}`}
-            onClick={() => setActive(section)}
-            style={tabStyle(active === section)}
-            data-testid={`tab-developer-${section}`}
-          >
-            {SECTION_LABEL[section]}
-          </button>
-        ))}
-      </nav>
-
-      <div
-        role="tabpanel"
-        id={`panel-developer-${active}`}
-        aria-labelledby={`tab-developer-${active}`}
-        data-testid={`panel-developer-${active}`}
-      >
-        <DeveloperSectionErrorBoundary
-          key={active}
-          label={SECTION_LABEL[active]}
+        <nav
+          className="perc-domain-nav"
+          aria-label={DEV_MSG.TREE_LABEL}
+          style={{
+            borderRight: `1px solid ${catalogColors.headerBorder}`,
+            padding: "12px 8px",
+            overflowY: "auto",
+            minHeight: 0,
+            background: catalogColors.surface,
+          }}
         >
-          {active === "content-types" ? (
+          <DeveloperDomainTree
+            active={active}
+            sectionLabels={SECTION_LABEL}
+            onSelect={setActive}
+          />
+        </nav>
+
+        <div
+          className="perc-catalog-pane"
+          data-testid="perc-developer-catalog-pane"
+          style={{
+            padding: tokens.panePadding,
+            minWidth: 0,
+            overflowY: "auto",
+            fontSize: tokens.fontSize,
+            "--perc-catalog-cell-padding": tokens.cellPadding,
+            "--perc-catalog-font-size": tokens.fontSize,
+          } as React.CSSProperties}
+        >
+          <div
+            role="toolbar"
+            aria-label={DEV_MSG.SHELL_DETAIL_TITLE}
+            data-testid="developer-shell-toolbar"
+            style={{
+              position: "sticky",
+              top: 0,
+              zIndex: 2,
+              background: catalogColors.surface,
+              borderBottom: `1px solid ${catalogColors.headerBorder}`,
+              padding: "8px 0",
+              marginBottom: "12px",
+              display: "flex",
+              alignItems: "center",
+              gap: "8px",
+            }}
+          >
+            <span
+              id="developer-shell-section-title"
+              style={{ fontWeight: 600 }}
+            >
+              {SECTION_LABEL[active]}
+            </span>
+            <span style={{ flex: 1 }} />
+            <label
+              htmlFor="developer-density-select"
+              style={{ color: catalogColors.muted, fontSize: "0.85rem" }}
+            >
+              {DEV_MSG.SHELL_DENSITY_LABEL}
+            </label>
+            <select
+              id="developer-density-select"
+              data-testid="developer-density-select"
+              value={density}
+              onChange={(e) =>
+                setDensity(e.target.value as DeveloperDensity)
+              }
+              style={{
+                border: `1px solid ${catalogColors.softBorder}`,
+                borderRadius: "4px",
+                padding: "4px 8px",
+                fontSize: "0.85rem",
+              }}
+            >
+              <option value="comfortable">
+                {DEV_MSG.SHELL_DENSITY_COMFORTABLE}
+              </option>
+              <option value="compact">{DEV_MSG.SHELL_DENSITY_COMPACT}</option>
+            </select>
+          </div>
+          <div
+            role="tabpanel"
+            id={`panel-developer-${active}`}
+            aria-labelledby="developer-shell-section-title"
+            data-testid={`panel-developer-${active}`}
+          >
+            <DeveloperSectionErrorBoundary
+              key={active}
+              label={SECTION_LABEL[active]}
+            >
+              {active === "content-types" ? (
             <ContentTypesPanel />
           ) : active === "templates" ? (
             <TemplatesPanel />
@@ -244,7 +373,11 @@ export const DeveloperShell: React.FC<DeveloperShellProps> = ({
           ) : (
             <DeveloperPreferencesPanel />
           )}
-        </DeveloperSectionErrorBoundary>
+            </DeveloperSectionErrorBoundary>
+          </div>
+        </div>
+
+        <DeveloperDetailRail active={active} density={density} />
       </div>
     </div>
   );
