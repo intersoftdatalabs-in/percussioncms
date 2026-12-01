@@ -1902,6 +1902,45 @@ class PipelinesAdaptorTest {
     }
   }
 
+  @Test
+  void putUpdater_rejectsNonUpdateKind() throws Exception {
+    for (String kind :
+        List.of(
+            PipelineResourceIr.KIND_QUERY,
+            PipelineResourceIr.KIND_BINARY,
+            PipelineResourceIr.KIND_CONTENT_EDITOR)) {
+      IPSPipelineIrService ir = mock(IPSPipelineIrService.class);
+      PipelineIrDocument nativeDoc = new PipelineIrDocument();
+      nativeDoc.setSource(PipelineIrDocument.SOURCE_NATIVE);
+      nativeDoc.getApp().setName("sys_cmpDocuments");
+      PipelineResourceIr resource = new PipelineResourceIr();
+      resource.setName("orders");
+      resource.setKind(kind);
+      nativeDoc.getResources().add(resource);
+      when(ir.load("sys_cmpDocuments")).thenReturn(Optional.of(nativeDoc));
+      PipelinesAdaptor adaptor = updaterAdaptor(ir);
+
+      try (MockedStatic<PSSecurityFilter> security = mockStatic(PSSecurityFilter.class)) {
+        stubCurrentRequest(security);
+        PipelineUpdater body = new PipelineUpdater();
+        body.setAllowInsert(Boolean.TRUE);
+        WebApplicationException ex =
+            assertThrows(
+                WebApplicationException.class,
+                () ->
+                    adaptor.putUpdater(
+                        URI.create("http://localhost/"), "sys_cmpDocuments", "orders", body));
+        assertEquals(400, ex.getResponse().getStatus());
+        assertTrue(ex.getMessage().contains("UPDATE"), "kind " + kind + " must name UPDATE");
+        assertFalse(
+            nativeDoc.findResource("orders").getStages().getUpdater().isPresent(),
+            "kind " + kind + " must not persist an updater stage");
+        assertEquals(kind, nativeDoc.findResource("orders").getKind());
+        verify(ir, never()).save(any());
+      }
+    }
+  }
+
   private static PipelineIrDocument updaterDocWithMapperColumns(String... backends) {
     PipelineIrDocument nativeDoc = new PipelineIrDocument();
     nativeDoc.setSource(PipelineIrDocument.SOURCE_NATIVE);

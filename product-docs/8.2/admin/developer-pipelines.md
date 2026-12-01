@@ -122,7 +122,10 @@ resources. It does not publish to an external registry.
   classic XML Applications, and Test invoke with a disallowed mutation
   operation fails closed (for example `{"operation":"delete"}` against an
   insert-only policy returns **400** naming the blocked operation) before any
-  backend write.
+  backend write. Persisting policy on a non-update resource (query, binary, or
+  content editor) is **400** naming the expected `UPDATE` kind — the runtime
+  enforces updater flags on the update path only, so such a save would have
+  no effect.
 - **Update policy key columns** persist ordered row-identity columns on the
   same updater endpoint (`keyColumns: ["TYPE", "NAME"]`). Each entry must be a
   non-blank backend column known to the resource — mapper `COLUMN` backends
