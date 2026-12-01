@@ -1172,6 +1172,39 @@ export const EXPLORER_MSG = {
     "perc.ui.explorer@Staging cancelled — nothing was staged.",
   BULK_UNSTAGE_CANCELLED:
     "perc.ui.explorer@Remove from staging cancelled — nothing was removed.",
+  /** Bulk workflow transition with comment (#7526, parent #4530). */
+  BULK_WORKFLOW_TITLE:
+    "perc.ui.explorer@Apply {trigger} to selected items",
+  BULK_WORKFLOW_CONFIRM_BODY:
+    "perc.ui.explorer@Apply {trigger} to {count} selected items? One comment is sent with every item. Folders and non-workflow rows in the selection are skipped.",
+  BULK_WORKFLOW_ITEMS_LABEL: "perc.ui.explorer@Items to transition:",
+  BULK_WORKFLOW_CONFIRM_BUTTON:
+    "perc.ui.explorer@Apply {trigger} to {count} items",
+  BULK_WORKFLOW_COMMENT_LABEL: "perc.ui.explorer@Comment",
+  BULK_WORKFLOW_COMMENT_HINT:
+    "perc.ui.explorer@One comment is sent with every transitioned item.",
+  BULK_WORKFLOW_RUNNING:
+    "perc.ui.explorer@Applying {trigger} to {count} items…",
+  BULK_WORKFLOW_REPORT_TITLE:
+    "perc.ui.explorer@Workflow transition results",
+  BULK_WORKFLOW_SUMMARY:
+    "perc.ui.explorer@{ok} transitioned, {skipped} skipped, {failed} failed.",
+  BULK_WORKFLOW_ROW_OK: "perc.ui.explorer@Transitioned",
+  BULK_WORKFLOW_ROW_FAILED: "perc.ui.explorer@Failed",
+  BULK_WORKFLOW_ROW_SKIPPED_FOLDER: "perc.ui.explorer@Skipped — folder",
+  BULK_WORKFLOW_ROW_SKIPPED_OTHER:
+    "perc.ui.explorer@Skipped — not a workflow item",
+  BULK_WORKFLOW_CLOSE: "perc.ui.explorer@Close",
+  BULK_WORKFLOW_REPORT_EMPTY:
+    "perc.ui.explorer@No items were processed.",
+  BULK_WORKFLOW_REQUEST_FAILED: "perc.ui.explorer@Request failed",
+  BULK_WORKFLOW_UNNAMED_ITEM: "perc.ui.explorer@item",
+  BULK_WORKFLOW_NOTHING_ELIGIBLE:
+    "perc.ui.explorer@Nothing in the selection can take this transition. Folders are skipped.",
+  BULK_WORKFLOW_SKIPPED:
+    "perc.ui.explorer@Not transitioned: {names}",
+  BULK_WORKFLOW_CANCELLED:
+    "perc.ui.explorer@Transition cancelled — nothing was transitioned.",
   /**
    * Publish / takedown / stage / unstage batch-helper failure details —
    * catalog-routed so session locales apply instead of hardcoded lowercase

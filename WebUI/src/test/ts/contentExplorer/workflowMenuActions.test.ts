@@ -54,6 +54,23 @@ describe("workflowMenuActions mapping (#2732)", () => {
     expect(menu!.children?.every((c) => c.commentRequired !== true)).toBe(true);
   });
 
+  it("declares multi-select support on the group and every child (#7526)", () => {
+    const menu = buildWorkflowTransitionMenu(["Submit", "Approve"]);
+    const groupProps = (menu!.properties ?? []).map(
+      (p) => `${p.name}=${p.value}`,
+    );
+    expect(groupProps).toContain("SupportsMultiSelect=yes");
+    for (const child of menu!.children ?? []) {
+      expect(
+        (child.properties ?? []).map((p) => `${p.name}=${p.value}`),
+      ).toContain("SupportsMultiSelect=yes");
+    }
+    const shared = intersectWorkflowMenus([menu, menu]);
+    expect(
+      (shared!.properties ?? []).map((p) => `${p.name}=${p.value}`),
+    ).toContain("SupportsMultiSelect=yes");
+  });
+
   it("marks comment-required triggers from the server list (#4723)", () => {
     const menu = buildWorkflowTransitionMenu(["Submit", "Reject", "Send Back"], {
       commentRequiredTriggers: ["reject", "SendBack"],
