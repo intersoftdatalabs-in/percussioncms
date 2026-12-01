@@ -31,6 +31,7 @@ export const EDITOR_MSG = {
   LOAD_RETRY: "perc.ui.editor@Retry",
   SAVE: "perc.ui.editor@Save",
   SAVING: "perc.ui.editor@Saving…",
+  SAVE_AND_CLOSE: "perc.ui.editor@Save & close",
   SAVE_FAILED: "perc.ui.editor@Could not save the item.",
   SAVE_STALE:
     "perc.ui.editor@This item was saved with a newer revision. Reload and try again.",
@@ -510,6 +511,11 @@ export const EDITOR_MSG = {
     "perc.ui.editor@Preview the last saved revision? Unsaved edits are not included.",
   CONFIRM_LEAVE_UNSAVED:
     "perc.ui.editor@Leave without saving? Unsaved edits will be discarded.",
+  UNSAVED_CLOSE_TITLE: "perc.ui.editor@Unsaved changes",
+  UNSAVED_CLOSE_BODY:
+    "perc.ui.editor@You have unsaved edits. Save them before leaving?",
+  UNSAVED_CLOSE_DISCARD: "perc.ui.editor@Discard changes",
+  UNSAVED_CLOSE_CANCEL: "perc.ui.editor@Cancel",
   OPEN_FOLDER: "perc.ui.editor@Open folder",
   OPENING_FOLDER: "perc.ui.editor@Opening folder…",
   OPEN_FOLDER_NONE:

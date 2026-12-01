@@ -18,6 +18,10 @@
 /**
  * EditorHost warn before leaving unsaved field edits (#4962 / #4532).
  *
+ * <p>Since #7523 the guard is a three-option dialog (Save and close /
+ * Discard / Cancel) instead of a native confirm: Cancel keeps the draft
+ * and calls nothing, Discard drops it client-side and continues.</p>
+ *
  * <p>Tags: {@code @explorer-content-editor} {@code @editor}</p>
  *
  * <p>Run (QA mode after {@code perc-devctl qa-up}):
@@ -170,14 +174,16 @@ test.describe("EditorHost unsaved leave (#4962)", () => {
         await dialog.dismiss();
       });
       await page.getByTestId("editor-open-folder").click();
+      await expect(page.getByTestId("editor-unsaved-close")).toBeVisible();
+      await page.getByTestId("editor-unsaved-close-cancel").click();
+      await expect(page.getByTestId("editor-unsaved-close")).toHaveCount(0);
       await expect(title).toHaveValue("Draft title");
       await expect(page).toHaveURL(/\/editor\?contentId=42&mode=edit/);
       expect(puts).toEqual([]);
 
-      page.once("dialog", async (dialog) => {
-        await dialog.accept();
-      });
       await page.getByTestId("editor-mode").click();
+      await expect(page.getByTestId("editor-unsaved-close")).toBeVisible();
+      await page.getByTestId("editor-unsaved-close-discard").click();
       await expect(page).toHaveURL(/mode=view/);
       expect(puts).toEqual([]);
 
