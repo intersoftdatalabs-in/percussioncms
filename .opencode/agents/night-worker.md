@@ -256,6 +256,11 @@ rewrite status to `failed` / `blocked=missing_build_evidence`.
 - Unverified issue closes (manual `gh issue close`, or `Fixes #N` on a PR
   whose body does not evidence every acceptance criterion). Umbrellas stay
   open; spikes file follow-ons first; human-gated issues wait for the human.
+- `docker exec` on a foreground start script with the session waited on
+  (always detached + `qa-health` poll).
+- Any background/cell/exec wait without a 15-minute heartbeat log line and
+  a 20-minute kill/fail deadline (carve-outs: Maven builds, end-of-cycle
+  integration).
 - Closing a run with known-unfiled discovered slices (triage
   `child_proposals` or noted residuals/follow-ups with no URL and no open
   duplicate). File them in the host sweep (command file section "Filing

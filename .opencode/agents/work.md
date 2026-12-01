@@ -107,9 +107,15 @@ If you changed `final`/`sealed`/public API, also `mvnw clean install`
 on known reverse-deps and grep for `extends <Type>` / `new <Type>() {` for
 anonymous subclasses in tests.
 
-If WebUI is in scope (C5 — UI live proof):
-1. `python docker/scripts/perc-devctl.py qa-up` then `qa-health`.
-2. Deploy jars to `webapps/Rhythmyx/WEB-INF/lib/`. Restart Jetty.
+If WebUI is in scope (C5 — UI live proof; record tier in `work-<N>.json`):
+Tier L (TS-only UI, green Vitest + C1): dev-mode proof on the warm cell —
+hot-deploy, detached restart, `qa-health` + surface Playwright. No reactor,
+no reprovision. Tier F (installer/packaging, server-startup Java,
+shell/login/auth, descriptors): full path:
+1. `python docker/scripts/perc-devctl.py qa-up` then `qa-health` (Tier L: reuse warm cell).
+2. Deploy jars to `webapps/Rhythmyx/WEB-INF/lib/`. Restart Jetty **detached**
+   (`docker exec -d` — never wait on a foreground start script), poll `qa-health`
+   (60s interval, 20min deadline).
 3. `qa-health` again. `npm run test:surface -- --path <surface>`. Golden smoke
    if shell/login/explorer touched.
 4. Zero JS console errors and zero `server.log` ERROR/FATAL during the run.
@@ -385,7 +391,10 @@ Record the verdict in the structured output (`close_verdict`: `fixes` /
   end-to-end: implement → gates → PR → parent table → structured output.
   "Waiting on background gates" is NOT a DONE state — run Maven, Erlang
   CLI, and the QA cell foreground, or poll background jobs to completion
-  inside this turn. Return ONLY when the PR URL exists or a concrete
+  inside this turn. Every poll carries a 20-minute kill/fail deadline plus a
+  15-minute heartbeat line; on timeout record `timeout_20m_<step>`, kill the
+  hung leaf, and proceed by another method or a bounded blocked reason.
+  (Carve-outs: Maven module builds, end-of-cycle integration.) Return ONLY when the PR URL exists or a concrete
   blocked/skip reason with evidence exists. A status report with gates
   still pending forces the host to spend extra turns re-prompting, which
   is the defect this rule targets (observed: #4530 returned twice with
