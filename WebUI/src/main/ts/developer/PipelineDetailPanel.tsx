@@ -987,7 +987,20 @@ export function PipelineDetailPanel({
     const key = resourceName.trim();
     if (!ir || !key) return;
     const match = (ir.resources || []).find((r) => (r.name || "").trim() === key);
-    if (!match) return;
+    if (!match) {
+      // Issue #7465: a nonexistent resource name means a brand-new resource, so
+      // drop any flags carried over from the previously viewed resource and fall
+      // back to the default locked policy (all flags off, no key columns) with a
+      // clean notice/error state. Saving then creates the resource locked rather
+      // than inheriting the previous resource's permissions.
+      setUpdaterInsert((current) => (current === false ? current : false));
+      setUpdaterUpdate((current) => (current === false ? current : false));
+      setUpdaterDelete((current) => (current === false ? current : false));
+      setUpdaterKeyColumns((current) => (current === "" ? current : ""));
+      setUpdaterError((current) => (current === null ? current : null));
+      setUpdaterNotice((current) => (current === null ? current : null));
+      return;
+    }
     const stored = match.stages?.updater;
     const insert = stored?.allowInsert === true;
     const update = stored?.allowUpdate === true;

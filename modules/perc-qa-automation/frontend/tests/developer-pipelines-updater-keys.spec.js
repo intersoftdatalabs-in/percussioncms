@@ -286,4 +286,59 @@ test.describe("Developer Pipelines updater key columns (#7457)", () => {
       assertConsoleClean(pageErrors, consoleErrors);
     },
   );
+
+  test(
+    "Updater flags reset when switching to a nonexistent resource (#7465)",
+    { tag: ["@developer", "@pipelines", "@updater-keys"] },
+    async ({ page }) => {
+      test.setTimeout(240_000);
+      const { pageErrors, consoleErrors } = attachConsoleGuards(page);
+
+      await loginAsAdmin(page);
+      await openPipelinesCatalog(page);
+      const appName = await resolvePipelineAppName(page);
+      await openPipelineDetail(page, appName);
+
+      // Arm the form with every flag on, then point the shared resource input
+      // at a name that exists nowhere in native IR. The prefill effect must
+      // fall back to the default locked policy instead of carrying the old
+      // flags over — and must not fire any updater PUT on its own.
+      await page.locator('[data-testid="developer-pipe-updater-allow-insert"]').setChecked(true);
+      await page.locator('[data-testid="developer-pipe-updater-allow-update"]').setChecked(true);
+      await page.locator('[data-testid="developer-pipe-updater-allow-delete"]').setChecked(true);
+      const ghost = `ghost-resource-${Date.now()}`;
+      let updaterPutFired = false;
+      const updaterPutListener = (req) => {
+        if (
+          /\/services\/pipelines\/[^/?#]+\/resources\/[^/?#]+\/updater(?:\?|$)/i.test(
+            req.url(),
+          ) &&
+          req.method() === "PUT"
+        ) {
+          updaterPutFired = true;
+        }
+      };
+      page.on("request", updaterPutListener);
+      await page.locator('[data-testid="developer-pipe-invoke-resource"]').fill(ghost);
+      await expect(
+        page.locator('[data-testid="developer-pipe-updater-allow-insert"]'),
+      ).not.toBeChecked({ timeout: 15_000 });
+      await expect(
+        page.locator('[data-testid="developer-pipe-updater-allow-update"]'),
+      ).not.toBeChecked();
+      await expect(
+        page.locator('[data-testid="developer-pipe-updater-allow-delete"]'),
+      ).not.toBeChecked();
+      await expect(
+        page.locator('[data-testid="developer-pipe-updater-key-columns"]'),
+      ).toHaveValue("");
+      await page.waitForTimeout(2_000);
+      page.off("request", updaterPutListener);
+      expect(updaterPutFired, "flag reset must not fire an updater PUT").toBe(false);
+
+      await page.screenshot({ path: "test-results/live-proof-7465-updater-flag-reset.png" });
+
+      assertConsoleClean(pageErrors, consoleErrors);
+    },
+  );
 });
