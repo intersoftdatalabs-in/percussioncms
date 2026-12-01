@@ -200,6 +200,29 @@ export const EXPLORER_MSG = {
   COPY_DEST_BLANK: "perc.ui.explorer@Enter a destination folder path",
   ACTION_COPY_NOT_FOUND:
     "perc.ui.explorer@The selected item or destination folder was not found",
+  /** Clone a page/asset to another folder under a new name (#7527 / parent #4530). */
+  ACTION_CLONE: "perc.ui.explorer@Clone",
+  CLONE_DEST_TITLE: "perc.ui.explorer@Clone to folder",
+  CLONE_DEST_LABEL: "perc.ui.explorer@Destination folder path",
+  CLONE_NAME_LABEL: "perc.ui.explorer@New item name",
+  CLONE_DEST_NUL:
+    "perc.ui.explorer@That destination path contains a character that cannot be stored",
+  CLONE_DEST_BLANK: "perc.ui.explorer@Enter a destination folder path",
+  CLONE_NAME_BLANK: "perc.ui.explorer@Enter a new item name",
+  CLONE_NAME_NUL:
+    "perc.ui.explorer@That name contains a character that cannot be stored",
+  CLONE_NAME_INVALID:
+    "perc.ui.explorer@That name is not valid (single segment, no slashes)",
+  CLONE_NAME_COLLISION:
+    "perc.ui.explorer@An item named {name} already exists in that folder",
+  CLONE_DEST_LIST_FAILED:
+    "perc.ui.explorer@Could not list the destination folder {path}",
+  CLONE_SUBMIT: "perc.ui.explorer@Clone",
+  CLONE_CANCEL: "perc.ui.explorer@Cancel",
+  ACTION_CLONE_NOT_FOUND:
+    "perc.ui.explorer@The selected item or destination folder was not found",
+  ACTION_CLONE_CONFLICT:
+    "perc.ui.explorer@Could not clone {name} to that folder (destination conflict)",
   MULTI_COPY: "perc.ui.explorer@Copy selected to folder",
   MULTI_COPY_SUCCESS:
     "perc.ui.explorer@Copied {count} item(s) to {path}",
