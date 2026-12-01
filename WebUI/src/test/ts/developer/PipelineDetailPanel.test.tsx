@@ -1157,6 +1157,77 @@ describe("PipelineDetailPanel", () => {
     ).toBe(false);
   });
 
+  it("Admin updater flags reset when switching to a nonexistent resource", async () => {
+    getApplicationDetail.mockResolvedValue(sampleDetail);
+    getPipelineIr.mockResolvedValue({
+      irVersion: "1.0",
+      source: "NATIVE",
+      resources: [
+        {
+          name: "contenteditor",
+          kind: "update",
+          stages: {
+            updater: {
+              present: true,
+              allowInsert: true,
+              allowUpdate: true,
+              allowDelete: true,
+              keyColumns: ["TYPE"],
+            },
+          },
+        },
+      ],
+    });
+    renderDetail(true);
+    await waitFor(() => {
+      expect(
+        (screen.getByTestId("developer-pipe-updater-allow-insert") as HTMLInputElement)
+          .checked,
+      ).toBe(true);
+    });
+    expect(
+      (screen.getByTestId("developer-pipe-updater-key-columns") as HTMLInputElement)
+        .value,
+    ).toBe("TYPE");
+    // Switch to a name with no matching resource: the form must fall back to
+    // the default locked policy instead of inheriting flags (issue #7465).
+    fireEvent.change(screen.getByTestId("developer-pipe-invoke-resource"), {
+      target: { value: "brand-new-resource" },
+    });
+    await waitFor(() => {
+      expect(
+        (screen.getByTestId("developer-pipe-updater-allow-insert") as HTMLInputElement)
+          .checked,
+      ).toBe(false);
+    });
+    expect(
+      (screen.getByTestId("developer-pipe-updater-allow-update") as HTMLInputElement)
+        .checked,
+    ).toBe(false);
+    expect(
+      (screen.getByTestId("developer-pipe-updater-allow-delete") as HTMLInputElement)
+        .checked,
+    ).toBe(false);
+    expect(
+      (screen.getByTestId("developer-pipe-updater-key-columns") as HTMLInputElement)
+        .value,
+    ).toBe("");
+    // Saving the new resource persists the locked policy, not the old flags.
+    fireEvent.click(screen.getByTestId("developer-pipe-updater-save"));
+    await waitFor(() => {
+      expect(putUpdater).toHaveBeenCalledWith(
+        "sys_cmpDocuments",
+        "brand-new-resource",
+        {
+          allowInsert: false,
+          allowUpdate: false,
+          allowDelete: false,
+          keyColumns: [],
+        },
+      );
+    });
+  });
+
   it("Admin saves updater key columns with the policy", async () => {
     getApplicationDetail.mockResolvedValue(sampleDetail);
     putUpdater.mockResolvedValue({

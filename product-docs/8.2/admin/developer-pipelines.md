@@ -125,7 +125,10 @@ resources. It does not publish to an external registry.
   backend write. Persisting policy on a non-update resource (query, binary, or
   content editor) is **400** naming the expected `UPDATE` kind — the runtime
   enforces updater flags on the update path only, so such a save would have
-  no effect.
+  no effect. Typing a resource name with no matching native resource resets
+  the editor to the locked default (all flags off, key columns cleared), so a
+  new resource is never created with permissions inherited from the previously
+  viewed resource.
 - **Update policy key columns** persist ordered row-identity columns on the
   same updater endpoint (`keyColumns: ["TYPE", "NAME"]`). Each entry must be a
   non-blank backend column known to the resource — mapper `COLUMN` backends
