@@ -1116,6 +1116,53 @@ class PSPipelineRuntimeServiceTest {
   }
 
   @Test
+  @DisplayName("delete: row-present mapped columns build WHERE when no keys supplied")
+  void planDeletes_rowPresentColumnsBuildWhere() throws Exception {
+    PipelineIrDocument doc =
+        nativeUpdateDocFlags("delRowKeys", "Del", false, false, true);
+
+    Map<String, Object> row = new LinkedHashMap<>();
+    row.put("TYPE", "locale");
+    row.put("NAME", "en-us");
+    PipelineExecuteRequest req = new PipelineExecuteRequest();
+    req.setRows(List.of(row));
+
+    List<PSPipelineSqlPlan> plans =
+        PSPipelineSqlPlanner.planDeletes(doc.findResource("Del"), req);
+    assertEquals(1, plans.size());
+    String sql = plans.get(0).getSql();
+    assertTrue(sql.startsWith("DELETE FROM"), () -> "must plan a delete: " + sql);
+    String where = sql.substring(sql.indexOf(" WHERE ") + 7);
+    assertTrue(where.contains("\"TYPE\" = ?"), () -> "WHERE must use row TYPE: " + sql);
+    assertTrue(where.contains("\"NAME\" = ?"), () -> "WHERE must use row NAME: " + sql);
+    assertEquals(
+        List.of("locale", "en-us"),
+        plans.get(0).getParameters(),
+        () -> "WHERE binds must follow row-present column order: "
+            + plans.get(0).getParameters());
+  }
+
+  @Test
+  @DisplayName("delete: rejected when no keyColumns, params, or row key values resolve")
+  void planDeletes_rejectedWhenWhereEmpty() {
+    PipelineIrDocument doc =
+        nativeUpdateDocFlags("delNoKeys", "Del", false, false, true);
+
+    Map<String, Object> row = new LinkedHashMap<>();
+    row.put("ZZZ", "1");
+    PipelineExecuteRequest req = new PipelineExecuteRequest();
+    req.setRows(List.of(row));
+
+    PSPipelineIrException ex =
+        assertThrows(
+            PSPipelineIrException.class,
+            () -> PSPipelineSqlPlanner.planDeletes(doc.findResource("Del"), req));
+    assertTrue(
+        ex.getMessage().contains("non-empty WHERE"),
+        () -> "message should name the non-empty-WHERE guard: " + ex.getMessage());
+  }
+
+  @Test
   @DisplayName("update: reject UPDATE when allowUpdate=false with clear API error")
   void executeUpdate_rejectedWhenNotAllowed() {
     PipelineIrDocument doc = nativeUpdateDoc("noUpd", "InsOnly");
