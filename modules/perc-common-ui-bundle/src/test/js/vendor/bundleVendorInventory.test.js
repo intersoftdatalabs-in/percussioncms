@@ -28,11 +28,22 @@
  * | path | version | license | consumer | npm | disposition |
  * |------|---------|---------|----------|-----|-------------|
  * | src/main/js/vendor/jquery.timeago.js | 1.6.3 (Ryan McGeary) | MIT | published delivery-tier pages via perc_common_ui.js | timeago@1.6.7 ALREADY npm-tracked in WebUI frontend | MIGRATED #7379 (npm dep, vendored 1.6.3 deleted, parity test) |
- * | src/main/js/vendor/simpledateformat.js | 2007 (Tim Down) | Apache-2.0 | same | none (canonical file is timdown.co.uk-hosted) | RETAIN (#5665 precedent, same as the jslib twin) |
+ * | src/main/js/vendor/simpledateformat.js | 2007 (Tim Down) | Apache-2.0 | same | none (canonical file is timdown.co.uk-hosted) | DEDUPED #7502 (vendored copy deleted; bundle.mjs concats the single pinned WebUI jslib copy) |
  *
- * The bundle.mjs "not on npm" comment above the vendor entries was STALE
- * for timeago (only simpledateformat earns it) and was corrected by #7379.
- * These pins fail loudly on banner, license, or concat-order drift.
+ * Slice 3 dedupe (issue #7502, parent audit #5627): the four byte-identical
+ * twins collapsed to one provenance-bannered copy at
+ * `WebUI/src/main/webapp/cm/jslib/profiles/3x/libraries/momentjs/plugins/
+ * moment-jdateformatparser/simpledateformat.js` (the stable CMS URL the
+ * minify common-ui-bundle.json entry already pointed at). This module no
+ * longer carries its own copy: `build-scripts/bundle.mjs` reads the
+ * survivor via a repo-relative path (mirroring WebUI's
+ * build-legacy-bundles.cjs reading this module's sources), so the CMS and
+ * delivery-tier `perc_common_ui.js` bundles still ship identical content.
+ * The WebUI/war stale-mirror twin is owned by the mirror-consolidation
+ * filing, not this one. These pins fail loudly on banner, concat-order,
+ * or resurrection drift (the bundle.mjs "not on npm" comment above the
+ * vendor entries was STALE for timeago — only simpledateformat earns it —
+ * and was corrected by #7379).
  */
 
 import { existsSync, readFileSync } from "node:fs";
@@ -78,29 +89,48 @@ describe("delivery-tier bundle vendored inventory (issue #7375, migrated #7379)"
     );
   });
 
-  it("retains the Tim Down simpledateformat under the #5665 precedent", () => {
-    const rel = "src/main/js/vendor/simpledateformat.js";
-    const head = readHead(rel);
-    expect(head, `${rel} lost its Tim Down header`).toMatch(
+  it("deduped the Tim Down simpledateformat to the single pinned WebUI copy (#7502)", () => {
+    // Slice-3 dedupe: this module's vendored copy is deleted; the bundle
+    // concats the provenance-bannered survivor in the WebUI tree.
+    const deleted = "src/main/js/vendor/simpledateformat.js";
+    expect(
+      existsSync(join(MODULE_ROOT, deleted)),
+      `${deleted} must stay deleted — the bundle reads the pinned WebUI copy`,
+    ).toBe(false);
+    const survivor = resolve(
+      MODULE_ROOT,
+      "../../WebUI/src/main/webapp/cm/jslib/profiles/3x/libraries/momentjs/plugins/moment-jdateformatparser/simpledateformat.js",
+    );
+    expect(existsSync(survivor), "pinned WebUI copy missing").toBe(true);
+    const head = readFileSync(survivor, "utf8").slice(0, 8192);
+    expect(head, "pinned copy lost its Tim Down header").toMatch(
       /Copyright 2007 Tim Down/,
     );
-    expect(head, `${rel} lost its Apache grant`).toMatch(/Apache License/);
+    expect(head, "pinned copy lost its Apache grant").toMatch(/Apache License/);
+    for (const [label, re] of [
+      ["lineage marker", /timdown\.co\.uk\/code\/simpledateformat/],
+      ["retain issue", /#7502/],
+      ["stay-pinned guard", /stay-pinned/i],
+      ["SPDX license", /SPDX:\s*Apache-2\.0/],
+    ]) {
+      expect(head, `pinned copy lost its ${label}`).toMatch(re);
+    }
   });
 
-  it("concatenates the retained vendor source before the npm dists in bundle.mjs production order", () => {
+  it("concatenates the pinned WebUI copy before the npm dists in bundle.mjs production order", () => {
     const script = readFileSync(
       join(MODULE_ROOT, "build-scripts/bundle.mjs"),
       "utf8",
     );
     const simpleIdx = script.indexOf(
-      '"src/main/js/vendor/simpledateformat.js"',
+      '"../../WebUI/src/main/webapp/cm/jslib/profiles/3x/libraries/momentjs/plugins/moment-jdateformatparser/simpledateformat.js"',
     );
     const timeagoIdx = script.indexOf(
       '"node_modules/timeago/jquery.timeago.js"',
     );
     expect(
       simpleIdx,
-      "bundle.mjs lost the simpledateformat entry",
+      "bundle.mjs lost the pinned simpledateformat entry",
     ).toBeGreaterThanOrEqual(0);
     expect(
       timeagoIdx,
@@ -112,7 +142,7 @@ describe("delivery-tier bundle vendored inventory (issue #7375, migrated #7379)"
     ).toBe(true);
     expect(
       script,
-      "bundle.mjs still references the deleted vendored timeago copy",
-    ).not.toContain("src/main/js/vendor/jquery.timeago.js");
+      "bundle.mjs still references the deleted vendored copy",
+    ).not.toContain("src/main/js/vendor/simpledateformat.js");
   });
 });

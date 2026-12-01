@@ -214,7 +214,8 @@ describe("retained Milesich timepicker fork (issue #7179)", () => {
     }
     // Kruse date.js APIs have no loader left (the file is deleted from all
     // three trees): the only Date extensions the classic pages carry are
-    // the retained Tim Down simpledateformat twin and the npm moment dist.
+    // the single pinned Tim Down simpledateformat copy (#7502) and the
+    // npm moment dist.
     expect(
       typeof Date.parseString,
       "Kruse Date.parseString resurrected",

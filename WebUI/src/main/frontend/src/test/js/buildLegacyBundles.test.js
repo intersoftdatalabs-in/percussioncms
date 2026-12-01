@@ -891,9 +891,10 @@ describe("classic-UI Handlebars from npm (issue #5666)", () => {
  *      duration humanize, German locale output, and the Java-format
  *      translation helpers (toMomentFormatString/formatWithJDF/toJDFString).
  *   4. No vendored moment/plugin copies remain in any of the three trees,
- *      while simpledateformat.js is explicitly retained (Tim Down's file is
- *      not published on npm — same "not on npm, kept as committed source"
- *      rule as modules/perc-common-ui-bundle).
+ *      while the single pinned simpledateformat.js copy is retained (Tim
+ *      Down's file is not published on npm — same "not on npm, kept as
+ *      committed source" rule as modules/perc-common-ui-bundle; four
+ *      byte-identical twins collapsed by #7502).
  */
 describe("classic-UI Moment.js from npm (issue #5665)", () => {
   const FRONTEND_ROOT = path.dirname(
@@ -996,9 +997,14 @@ describe("classic-UI Moment.js from npm (issue #5665)", () => {
     expect(moment("2026-03-04").toJDFString("YYYY-MM-DD")).toBe("yyyy-MM-dd");
   });
 
-  it("keeps no vendored moment copies while retaining simpledateformat.js", () => {
-    // Per-tree relative paths: the vendor mirror hangs directly under
+  it("keeps no vendored moment copies while pinning the single simpledateformat.js (#7502)", () => {
+    // Per-tree relative paths: the vendor mirror hung directly under
     // profiles/ (no jslib/ prefix); the war mirror roots its own jslib/.
+    // Slice-3 dedupe (#7502) deleted the vendor-mirror simpledateformat
+    // copies with the other twins; the single pinned copy lives at the
+    // stable jslib URL. The WebUI/war twin is owned by the
+    // mirror-consolidation filing (out of scope): still present, still
+    // pinned by existence only — not content.
     const deletedByTree = [
       [WEBAPP_CM, MOMENT_DEST],
       [WEBAPP_CM, PLUGIN_DEST],
@@ -1012,6 +1018,19 @@ describe("classic-UI Moment.js from npm (issue #5665)", () => {
       ],
       [path.join(WEBUI_DIR, "war"), MOMENT_DEST],
       [path.join(WEBUI_DIR, "war"), PLUGIN_DEST],
+      // #7502 deduped twins (were byte-identical to the pinned copy).
+      [
+        WEBAPP_CM,
+        "jslib/profiles/3x/libraries/perc-retiredjs/simpledateformat.js",
+      ],
+      [
+        path.join(WEBAPP_CM, "vendor/js/legacy"),
+        "profiles/3x/libraries/momentjs/plugins/moment-jdateformatparser/simpledateformat.js",
+      ],
+      [
+        path.join(WEBAPP_CM, "vendor/js/legacy"),
+        "profiles/3x/libraries/perc-retiredjs/simpledateformat.js",
+      ],
     ];
     for (const [root, rel] of deletedByTree) {
       const candidate = path.join(root, rel);
@@ -1020,15 +1039,13 @@ describe("classic-UI Moment.js from npm (issue #5665)", () => {
         `vendored copy must be gone: ${candidate}`,
       ).toBe(false);
     }
-    // simpledateformat.js is not on npm: retained in every tree.
+    // simpledateformat.js is not on npm: the single pinned copy is
+    // retained at the stable jslib URL (the war twin above stays until
+    // the mirror-consolidation filing reconciles it).
     const retainedByTree = [
       [
         WEBAPP_CM,
         "jslib/profiles/3x/libraries/momentjs/plugins/moment-jdateformatparser/simpledateformat.js",
-      ],
-      [
-        path.join(WEBAPP_CM, "vendor/js/legacy"),
-        "profiles/3x/libraries/momentjs/plugins/moment-jdateformatparser/simpledateformat.js",
       ],
       [
         path.join(WEBUI_DIR, "war"),

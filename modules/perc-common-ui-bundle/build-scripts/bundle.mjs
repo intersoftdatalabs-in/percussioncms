@@ -88,9 +88,13 @@ async function minify(source, outFile) {
 // PercServiceUtils.js is prepended to services as a shared utility.
 // ---------------------------------------------------------------------------
 const FULL_BUNDLE = [
-  // Committed vendor source with no npm distribution (Tim Down
-  // simpledateformat.js is timdown.co.uk-hosted; #5665 precedent retains it)
-  "src/main/js/vendor/simpledateformat.js",
+  // Tim Down simpledateformat.js (issue #7502, parent audit #5627): the
+  // single pinned copy lives at the stable CMS jslib URL below
+  // (timdown.co.uk-hosted, not on npm — #5665 precedent retains it).
+  // This cross-module read mirrors WebUI's build-legacy-bundles.cjs
+  // reading modules/perc-common-ui-bundle sources: both pipelines concat
+  // the same file, so the CMS and delivery-tier bundles stay identical.
+  "../../WebUI/src/main/webapp/cm/jslib/profiles/3x/libraries/momentjs/plugins/moment-jdateformatparser/simpledateformat.js",
 
   // Vendor libraries pulled from npm devDependencies (use unminified UMD builds
   // so esbuild controls the final minification consistently across all sources)
