@@ -634,7 +634,14 @@ export function TipTapToolbar({ editor, name }: TipTapToolbarProps): React.React
 
   const styleValue = headingValue(editor);
   const linkActive = editor?.isActive("link") ?? false;
-  const propsArmed = editor !== null && getTablePropertiesState(editor) !== null;
+  // Enablement fast path (#7480): the button only needs to know the
+  // selection sits inside a table, so a shallow ancestor walk
+  // (getTablePos) is enough. Do NOT read getTablePropertiesState here:
+  // it collects every direct-child cell and runs TableMap.findCell per
+  // cell (quadratic — ~100 ms on a 1000x20 table) on every render, even
+  // with the dialog closed. The full read stays deferred until the
+  // dialog opens (openPropsEditor).
+  const propsArmed = editor !== null && getTablePos(editor) !== null;
 
   return (
     <RovingContext.Provider
