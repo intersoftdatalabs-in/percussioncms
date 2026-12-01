@@ -16,12 +16,12 @@
  */
 
 /**
- * Per-field old→new review drawer for unsaved edits in the React Content
+ * Per-field old-new review drawer for unsaved edits in the React Content
  * Editor host (#7524, parent #4532).
  *
  * <p>Builds on the bulk-revert dirty tracking in {@code editorRevert.ts}
  * (#5889): that module answers "which fields are dirty", this module answers
- * "what changed in each dirty field" so the drawer can list old→new values
+ * "what changed in each dirty field" so the drawer can list old-new values
  * before save. Binary and image fields are summarized (stored name, staged
  * file name, or cleared) and never dumped: the draft only ever holds file
  * names and staged {@code File} picks, never raw bytes, and this module only
@@ -86,14 +86,88 @@ function summarizeBinary(
   return { oldValue, newValue: oldValue };
 }
 
+/** Draft value for a text row, falling back to the stored value. */
+function textCurrentValue(
+  draft: Record<string, string>,
+  name: string,
+  stored: string,
+): string {
+  return Object.prototype.hasOwnProperty.call(draft, name)
+    ? draft[name]
+    : stored;
+}
+
 /**
- * Old→new entries for every field with unsaved changes, in loaded-field
+ * One loaded row: a binary summary, a text old-new pair, or no entry when
+ * the draft still matches the stored value.
+ */
+function loadedFieldEntry(
+  field: { name: string; value?: unknown },
+  draft: Record<string, string>,
+  staged: File | null,
+  cleared: boolean,
+  binary: boolean,
+  options: ReviewDrawerOptions,
+): ReviewFieldDiff | undefined {
+  const stored = fieldAsString(field.value);
+  if (binary || staged != null || cleared) {
+    if (binary && staged == null && !cleared) {
+      return undefined;
+    }
+    return {
+      name: field.name,
+      binary: true,
+      ...summarizeBinary(stored, staged, cleared, options),
+    };
+  }
+  const current = textCurrentValue(draft, field.name, stored);
+  if (current === stored) {
+    return undefined;
+  }
+  return {
+    name: field.name,
+    binary: false,
+    oldValue: stored,
+    newValue: current,
+  };
+}
+
+/** Summary entry for a staged binary with no loaded row. */
+function stagedOnlyEntry(
+  name: string,
+  pendingFiles: Record<string, File>,
+  pendingClears: Record<string, boolean>,
+  options: ReviewDrawerOptions,
+): ReviewFieldDiff {
+  return {
+    name,
+    binary: true,
+    ...summarizeBinary(
+      "",
+      pendingFiles[name] ?? null,
+      pendingClears[name] === true,
+      options,
+    ),
+  };
+}
+
+/** Skip staged names already listed or ignored. */
+function isStagedListed(
+  name: string,
+  seen: ReadonlySet<string>,
+  ignoredNames?: ReadonlySet<string>,
+): boolean {
+  return seen.has(name) || ignoredNames?.has(name) === true;
+}
+
+/**
+ * Old-new entries for every field with unsaved changes, in loaded-field
  * order with staged binaries that have no loaded row appended. Schema
  * read-only names are ignored, and fields whose draft still matches the
  * stored value are omitted.
  */
 export function reviewDrawerEntries(
-  saved: ReadonlyArray<{ name: string; value?: unknown; }> | undefined,
+  saved: ReadonlyArray<{ name: string; value?: unknown }> | undefined,
   draft: Record<string, string>,
   pendingFiles: Record<string, File>,
   pendingClears: Record<string, boolean>,
@@ -101,75 +175,65 @@ export function reviewDrawerEntries(
 ): ReviewFieldDiff[] {
   const entries: ReviewFieldDiff[] = [];
   const seen = new Set<string>();
-  if (saved) {
-    for (const field of saved) {
-      if (options.ignoredNames?.has(field.name) || seen.has(field.name)) {
-        continue;
-      }
-      seen.add(field.name);
-      const binary = options.binaryNames?.has(field.name) === true;
-      const stored = fieldAsString(field.value);
-      const staged = pendingFiles[field.name] ?? null;
-      const cleared = pendingClears[field.name] === true;
-      if (binary) {
-        if (staged == null && !cleared) {
-          continue;
-        }
-        entries.push({
-          name: field.name,
-          binary: true,
-          ...summarizeBinary(stored, staged, cleared, options),
-        });
-        continue;
-      }
-      if (staged != null || cleared) {
-        entries.push({
-          name: field.name,
-          binary: true,
-          ...summarizeBinary(stored, staged, cleared, options),
-        });
-        continue;
-      }
-      const current = Object.prototype.hasOwnProperty.call(draft, field.name)
-        ? draft[field.name]
-        : stored;
-      if (current === stored) {
-        continue;
-      }
-      entries.push({
-        name: field.name,
-        binary: false,
-        oldValue: stored,
-        newValue: current,
-      });
-    }
-  }
-  for (const name of Object.keys(pendingFiles)) {
-    if (seen.has(name) || options.ignoredNames?.has(name)) {
-      continue;
-    }
-    seen.add(name);
-    entries.push({
-      name,
-      binary: true,
-      ...summarizeBinary("", pendingFiles[name] ?? null, false, options),
-    });
-  }
-  for (const name of Object.keys(pendingClears)) {
-    if (seen.has(name) || options.ignoredNames?.has(name)) {
-      continue;
-    }
-    if (pendingClears[name] !== true) {
-      continue;
-    }
-    seen.add(name);
-    entries.push({
-      name,
-      binary: true,
-      ...summarizeBinary("", null, true, options),
-    });
-  }
+  appendLoadedEntries(entries, seen, saved, draft, pendingFiles, pendingClears, options);
+  appendStagedOnlyEntries(entries, seen, pendingFiles, pendingClears, options);
   return entries;
+}
+
+/** Collect one entry per dirty loaded field, in payload order. */
+function appendLoadedEntries(
+  entries: ReviewFieldDiff[],
+  seen: Set<string>,
+  saved: ReadonlyArray<{ name: string; value?: unknown }> | undefined,
+  draft: Record<string, string>,
+  pendingFiles: Record<string, File>,
+  pendingClears: Record<string, boolean>,
+  options: ReviewDrawerOptions,
+): void {
+  if (!saved) {
+    return;
+  }
+  for (const field of saved) {
+    if (isStagedListed(field.name, seen, options.ignoredNames)) {
+      continue;
+    }
+    seen.add(field.name);
+    const entry = loadedFieldEntry(
+      field,
+      draft,
+      pendingFiles[field.name] ?? null,
+      pendingClears[field.name] === true,
+      options.binaryNames?.has(field.name) === true,
+      options,
+    );
+    if (entry) {
+      entries.push(entry);
+    }
+  }
+}
+
+/**
+ * Append staged-binary entries absent from the loaded rows: staged picks
+ * first, then clears, each skipped unless it is an active change.
+ */
+function appendStagedOnlyEntries(
+  entries: ReviewFieldDiff[],
+  seen: Set<string>,
+  pendingFiles: Record<string, File>,
+  pendingClears: Record<string, boolean>,
+  options: ReviewDrawerOptions,
+): void {
+  const names = [...Object.keys(pendingFiles), ...Object.keys(pendingClears)];
+  for (const name of names) {
+    if (isStagedListed(name, seen, options.ignoredNames)) {
+      continue;
+    }
+    seen.add(name);
+    if (pendingFiles[name] == null && pendingClears[name] !== true) {
+      continue;
+    }
+    entries.push(stagedOnlyEntry(name, pendingFiles, pendingClears, options));
+  }
 }
 
 /**
@@ -185,7 +249,7 @@ export function reviewEntryLabel(
 
 /** Draft value that restores one field to its stored value. */
 export function revertedDraftValueForField(
-  saved: ReadonlyArray<{ name: string; value?: unknown; }> | undefined,
+  saved: ReadonlyArray<{ name: string; value?: unknown }> | undefined,
   name: string,
 ): string | undefined {
   if (!saved) {
