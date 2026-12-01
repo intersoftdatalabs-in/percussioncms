@@ -30,6 +30,24 @@
  * Author: Tim Down <tim@timdown.co.uk>
  * Last modified: 6/2/2007
  * Website: http://www.timdown.co.uk/code/simpledateformat.php
+ *
+ * Provenance (issue #7502, parent audit #5627): RETAINED vendored cut —
+ * the single pinned copy after collapsing four byte-identical twins
+ * (the jslib perc-retiredjs twin, both cm/vendor/js/legacy mirrors, and
+ * the perc-common-ui-bundle vendor copy). The WebUI/war stale-mirror
+ * twin is owned by the mirror-consolidation filing, not this one.
+ * Upstream: Tim Down, last modified 6/2/2007 (see Website above),
+ * Apache-2.0. npm-track was rejected with evidence:
+ * `simpledateformat@0.0.0` is a 2012 README-less stub, not the Tim Down
+ * lib — no usable registry lineage exists, so this stays vendored (same
+ * "not on npm" rule as #5665). Do not re-vendor or duplicate: this file
+ * is stay-pinned (see the jslibVendoredAudit + buildLegacyBundles +
+ * bundleVendorInventory guards). Live consumers (stable URL, do not
+ * move): minify/common-ui-bundle.json `perc_common_ui.js` entry and
+ * perc-common-ui-bundle build-scripts/bundle.mjs concat.
+ *
+ * License: Apache-2.0 (SPDX: Apache-2.0). Copyright 2007 Tim Down; see
+ * the Apache-2.0 grant above.
  */
 
 /* ------------------------------------------------------------------------- */

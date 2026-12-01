@@ -71,7 +71,12 @@
  * deparam shim is the #5663 BBQ replacement, upstream notice retained).
  *
  * Retained (not on npm, #5665 precedent): Tim Down simpledateformat.js,
- * byte-identical under both library dirs.
+ * single pinned copy at
+ * libraries/momentjs/plugins/moment-jdateformatparser/simpledateformat.js
+ * with a #7502 provenance banner (four byte-identical twins collapsed:
+ * the jslib perc-retiredjs twin, both cm/vendor/js/legacy mirrors, and
+ * the perc-common-ui-bundle vendor copy). The WebUI/war stale-mirror
+ * twin is owned by the mirror-consolidation filing, not this one.
  *
  * Slice-5A re-sweep (issue #7375, parent audit #5627): post-merge tip
  * re-sweep of the WebUI + perc-common-ui-bundle surface (zero WebUI/bundle
@@ -92,7 +97,8 @@
  * bundleVendorInventory.test.js): vendor/jquery.timeago.js 1.6.3 MIT
  * (Ryan McGeary; bundle.mjs concat comment claims "not on npm" — STALE:
  * timeago@1.6.7 is npm-tracked in WebUI frontend) -> #7379; vendor/
- * simpledateformat.js Tim Down 2007 Apache-2.0 -> RETAIN (#5665 precedent).
+ * simpledateformat.js Tim Down 2007 Apache-2.0 -> DEDUPED #7502 (vendored
+ * copy deleted; bundle.mjs concats the single pinned WebUI jslib copy).
  */
 
 import { describe, expect, it } from "vitest";
@@ -360,9 +366,35 @@ const RETIRED_7181 = [
   },
 ];
 
-const RETAINED_SIMPLEDATEFORMAT = [
-  `${JSLIB}/libraries/momentjs/plugins/moment-jdateformatparser/simpledateformat.js`,
-  `${JSLIB}/libraries/perc-retiredjs/simpledateformat.js`,
+/** Issue #7502 single pinned copy (four byte-identical twins collapsed).
+ *
+ * Survivor: the stable CMS jslib URL the minify common-ui-bundle.json
+ * entry already pointed at. Deleted: the jslib perc-retiredjs twin (zero
+ * live consumers — no bundle entry, no JSP tag; the perc-packages
+ * control XSLs note the controls never loaded it) and both
+ * cm/vendor/js/legacy mirrors. The WebUI/war stale-mirror twin is owned
+ * by the mirror-consolidation filing (out of scope) and is deliberately
+ * NOT pinned here.
+ */
+const PINNED_SIMPLEDATEFORMAT =
+  `${JSLIB}/libraries/momentjs/plugins/moment-jdateformatparser/simpledateformat.js`;
+const DEDUPED_SIMPLEDATEFORMAT = [
+  {
+    rel: `${JSLIB}/libraries/perc-retiredjs/simpledateformat.js`,
+    needles: ["libraries/perc-retiredjs/simpledateformat"],
+  },
+  {
+    rel: "profiles/3x/libraries/momentjs/plugins/moment-jdateformatparser/simpledateformat.js",
+    vendor: true,
+    needles: [
+      "vendor/js/legacy/profiles/3x/libraries/momentjs/plugins/moment-jdateformatparser/simpledateformat",
+    ],
+  },
+  {
+    rel: "profiles/3x/libraries/perc-retiredjs/simpledateformat.js",
+    vendor: true,
+    needles: ["libraries/perc-retiredjs/simpledateformat"],
+  },
 ];
 
 
@@ -650,14 +682,73 @@ describe("jslib vendored-JS slice-1 audit (issue #7165)", () => {
     }
   });
 
-  it("retains the Tim Down simpledateformat twin byte-identical (not on npm)", () => {
-    const [a, b] = RETAINED_SIMPLEDATEFORMAT.map((rel) =>
-      path.join(WEBAPP_CM, rel),
+  it("pins the single Tim Down simpledateformat copy with provenance (issue #7502, not on npm)", () => {
+    // Slice-3 dedupe: four byte-identical twins collapsed to one
+    // provenance-bannered copy (same "not on npm, kept as committed
+    // source" rule as #5665 — simpledateformat@0.0.0 is a README-less
+    // stub, not the Tim Down lib). The duplicate must not come back, and
+    // the banner must survive so the retain decision stays recorded.
+    const survivor = path.join(WEBAPP_CM, PINNED_SIMPLEDATEFORMAT);
+    expect(fs.existsSync(survivor), "pinned copy missing").toBe(true);
+    const head = readHead(survivor, 8192);
+    expect(head, "pinned copy lost its Tim Down header").toMatch(
+      /Copyright 2007 Tim Down/,
     );
-    expect(fs.existsSync(a)).toBe(true);
-    expect(fs.existsSync(b)).toBe(true);
-    expect(fs.readFileSync(a).equals(fs.readFileSync(b))).toBe(true);
-    expect(readHead(a)).toMatch(/Tim Down/);
+    expect(head, "pinned copy lost its Apache grant").toMatch(
+      /Apache License/,
+    );
+    for (const [label, re] of [
+      ["lineage marker", /timdown\.co\.uk\/code\/simpledateformat/],
+      ["retain issue", /#7502/],
+      ["stay-pinned guard", /stay-pinned/i],
+      ["SPDX license", /SPDX:\s*Apache-2\.0/],
+    ]) {
+      expect(head, `pinned copy lost its ${label}`).toMatch(re);
+    }
+    // The collapsed twins stay deleted from every in-scope tree and
+    // unreferenced (stable-URL loads, bundle entries). The WebUI/war
+    // stale-mirror twin is out of scope (mirror-consolidation filing
+    // owns it), so the war tree is deliberately not walked here.
+    for (const { rel, vendor, needles } of DEDUPED_SIMPLEDATEFORMAT) {
+      const abs = vendor
+        ? path.join(WEBAPP_CM, "vendor/js/legacy", rel)
+        : path.join(WEBAPP_CM, rel);
+      expect(fs.existsSync(abs), `deduped twin resurrected: ${abs}`).toBe(
+        false,
+      );
+    }
+    const roots = [WEBAPP_CM, MINIFY_DIR];
+    const skipDir = (p) =>
+      p.split(path.sep).includes("jslib") ||
+      p.split(path.sep).includes("vendor");
+    const hits = [];
+    for (const { needles } of DEDUPED_SIMPLEDATEFORMAT) {
+      for (const root of roots) {
+        const walk = (dir) => {
+          for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+            const full = path.join(dir, entry.name);
+            if (entry.isDirectory()) {
+              if (!skipDir(full)) walk(full);
+            } else if (/\.(jsp|html|js|json|css)$/.test(entry.name)) {
+              // The survivor documents what it replaced in prose ("the
+              // jslib perc-retiredjs twin ..."); only dotted file/URL
+              // references count as resurrections.
+              if (full === path.join(WEBAPP_CM, PINNED_SIMPLEDATEFORMAT)) {
+                continue;
+              }
+              const content = fs.readFileSync(full, "utf8");
+              for (const needle of needles) {
+                if (content.includes(needle)) hits.push(`${full} :: ${needle}`);
+              }
+            }
+          }
+        };
+        walk(root);
+      }
+    }
+    expect(hits, "deduped simpledateformat twin still referenced").toEqual(
+      [],
+    );
   });
 
   it("retired #7179 date cluster stays deleted and unreferenced", () => {
