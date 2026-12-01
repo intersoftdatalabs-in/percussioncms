@@ -3951,6 +3951,51 @@ describe("actionDispatch", () => {
     expect(result.messageText).toMatch(/Folders are not transitioned: News/i);
   });
 
+  it("multi-select workflow prefers the bulk dialog when the hook is present (#7526)", async () => {
+    const runWorkflow = vi.fn();
+    const confirm = vi.fn();
+    const confirmBulkWorkflowTransition = vi.fn().mockResolvedValue({
+      ran: true,
+      refresh: true,
+    });
+    const result = await dispatchAction(
+      action({ name: "workflow-transition:Approve" }),
+      {
+        item: item({ id: "42", name: "Home" }),
+        selectedItems: [item({ id: "42", name: "Home" }), item({ id: "43", name: "About" })],
+        runWorkflow,
+        confirm,
+        confirmBulkWorkflowTransition,
+      },
+    );
+    expect(confirmBulkWorkflowTransition).toHaveBeenCalledTimes(1);
+    expect(confirmBulkWorkflowTransition).toHaveBeenCalledWith({
+      trigger: "Approve",
+      items: [item({ id: "42", name: "Home" }), item({ id: "43", name: "About" })],
+      commentRequired: false,
+    });
+    expect(confirm).not.toHaveBeenCalled();
+    expect(runWorkflow).not.toHaveBeenCalled();
+    expect(result.kind).toBe("workflow");
+    expect(result.refresh).toBe(true);
+  });
+
+  it("bulk workflow dialog cancel runs nothing and claims nothing (#7526)", async () => {
+    const runWorkflow = vi.fn();
+    const result = await dispatchAction(
+      action({ name: "workflow-transition:Approve", commentRequired: true }),
+      {
+        item: item({ id: "42", name: "Home" }),
+        selectedItems: [item({ id: "42", name: "Home" }), item({ id: "43", name: "About" })],
+        runWorkflow,
+        confirmBulkWorkflowTransition: async () => null,
+      },
+    );
+    expect(runWorkflow).not.toHaveBeenCalled();
+    expect(result.kind).toBe("workflow");
+    expect(result.refresh).toBeUndefined();
+  });
+
   it("multi-select workflow cancel transitions nothing (#4833)", async () => {
     const runWorkflow = vi.fn();
     const result = await dispatchAction(

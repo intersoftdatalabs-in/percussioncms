@@ -140,6 +140,10 @@ import {
   resolvePreviewKind,
 } from "./previewItem";
 import { isFolder } from "./selection";
+import {
+  bulkWorkflowItemLabel as workflowItemLabel,
+  partitionWorkflowSelection,
+} from "./bulkWorkflowTransition";
 import { parseWorkflowTransitionTrigger } from "./workflowMenuActions";
 import { isWorkflowEligibleItem } from "./workflowEligibility";
 import {
@@ -295,6 +299,20 @@ export interface ActionDispatchContext {
   confirmBulkStage?: (args: {
     mode: "stage" | "unstage";
     items: readonly PSPathItem[];
+  }) => Promise<{ ran: boolean; refresh: boolean } | null>;
+  /**
+   * Bulk workflow-transition dialog with comment + per-item reporting
+   * (#7526, parent #4530). The shell opens
+   * {@code BulkWorkflowTransitionDialog} and resolves with the outcome;
+   * null means the operator cancelled before anything ran. When absent,
+   * dispatch keeps the legacy {@code confirm} + {@code prompt} + banner
+   * flow. One trigger and one comment apply per eligible item; items
+   * outside the trigger allowlist are named as skipped, never run.
+   */
+  confirmBulkWorkflowTransition?: (args: {
+    trigger: string;
+    items: readonly PSPathItem[];
+    commentRequired: boolean;
   }) => Promise<{ ran: boolean; refresh: boolean } | null>;
   /**
    * Accessible Take Down confirm dialog (#6996, parent #4530). The shell
@@ -1688,14 +1706,6 @@ async function applyScheduleDates(
   return { saved, skipped: 0, failures };
 }
 
-function workflowItemLabel(item: PSPathItem): string {
-  const name = (item.name ?? "").trim();
-  if (name) return name;
-  const path = (item.path ?? "").trim();
-  if (path) return path;
-  return (item.id ?? "").trim() || "item";
-}
-
 function fillWorkflow(key: string, token: string, value: string): string {
   return message(key).split(token).join(value);
 }
@@ -1706,33 +1716,13 @@ interface WorkflowBatchFailure {
   message: string;
 }
 
-/** Partition a multi-select into eligible vs skipped workflow targets (008 US4, T028). Pure. */
-export function partitionWorkflowSelection(items: readonly PSPathItem[]): {
-  eligible: PSPathItem[];
-  skippedFolders: string[];
-  skippedOther: string[];
-} {
-  const eligible: PSPathItem[] = [];
-  const skippedFolders: string[] = [];
-  const skippedOther: string[] = [];
-  const seen = new Set<string>();
-  for (const item of items) {
-    const id = (item.id ?? "").trim();
-    const key = id || `name:${workflowItemLabel(item)}`;
-    if (seen.has(key)) continue;
-    seen.add(key);
-    if (isFolder(item)) {
-      skippedFolders.push(workflowItemLabel(item));
-      continue;
-    }
-    if (!isWorkflowEligibleItem(item)) {
-      skippedOther.push(workflowItemLabel(item));
-      continue;
-    }
-    eligible.push(item);
-  }
-  return { eligible, skippedFolders, skippedOther };
-}
+/**
+ * Partition a multi-select into eligible vs skipped workflow targets
+ * (008 US4, T028). Pure. Single source lives in
+ * {@code bulkWorkflowTransition}; re-exported here so existing dispatch
+ * callers and tests keep their import path.
+ */
+export { partitionWorkflowSelection };
 
 function describeWorkflowBatch(result: {
   skippedFolders: string[];
@@ -1819,6 +1809,19 @@ async function transitionMultiSelection(
   trigger: string,
   commentRequired: boolean,
 ): Promise<ActionDispatchResult> {
+  // Dialog-first (#7526): one trigger + one comment with per-item
+  // reporting. Cancel (null) runs nothing and claims nothing.
+  if (ctx.confirmBulkWorkflowTransition) {
+    const outcome = await ctx.confirmBulkWorkflowTransition({
+      trigger,
+      items,
+      commentRequired,
+    });
+    if (!outcome) {
+      return { kind: "workflow" };
+    }
+    return { kind: "workflow", refresh: outcome.refresh };
+  }
   const plan = partitionWorkflowSelection(items);
   if (plan.eligible.length === 0) {
     const noted = describeWorkflowBatch({

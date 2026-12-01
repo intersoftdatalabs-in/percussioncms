@@ -30,6 +30,17 @@ import type { MenuAction } from "../api/contentExplorer/types";
 /** Stable prefix for client-routed workflow transition menu actions. */
 export const WORKFLOW_TRANSITION_PREFIX = "workflow-transition:";
 
+/**
+ * Multi-select declaration for client-built workflow menus (#7526).
+ * The shell hides menus without {@code SupportsMultiSelect=yes} while more
+ * than one row is checked; without this the bulk-transition group never
+ * reaches the toolbar on a multi-selection. {@code actionId} is unread
+ * downstream (menus invoke by trigger name); client-built rows use 0.
+ */
+const WORKFLOW_MULTI_SELECT_PROPERTIES = [
+  { actionId: 0, name: "SupportsMultiSelect", value: "yes" },
+];
+
 /** Canonical parent menu name for the Workflow group (DCE-aligned). */
 export const WORKFLOW_MENU_NAME = "workflow";
 
@@ -103,6 +114,7 @@ export function buildWorkflowTransitionChild(
     menuType: "MENUITEM",
     handler: "client",
     commentRequired,
+    properties: WORKFLOW_MULTI_SELECT_PROPERTIES.map((p) => ({ ...p })),
   };
 }
 
@@ -149,6 +161,7 @@ export function buildWorkflowTransitionMenu(
     menuType: "MENU",
     handler: "client",
     children,
+    properties: WORKFLOW_MULTI_SELECT_PROPERTIES.map((p) => ({ ...p })),
   };
 }
 
