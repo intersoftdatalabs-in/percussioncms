@@ -253,7 +253,13 @@ test.describe("Developer view field-selection (#4111 / UI-08)", () => {
     );
     if (afterRemove.status === 200) {
       const removed = unwrapViewDef(afterRemove.text);
-      const remaining = (removed.fields || []).map((f) => f.fieldName);
+      // Single remaining criterion serializes as an object, not an array.
+      const removedFields = Array.isArray(removed.fields)
+        ? removed.fields
+        : removed.fields
+          ? [removed.fields]
+          : [];
+      const remaining = removedFields.map((f) => f.fieldName);
       expect(remaining).not.toContain(addSource);
     } else {
       await expect(page.locator(`[data-vw-field-name="${addSource}"]`)).toHaveCount(0);

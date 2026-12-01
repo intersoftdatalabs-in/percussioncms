@@ -86,6 +86,7 @@ import {
 import { DF_LABEL_MSG } from "./displayFormatLabelMessages";
 import { CatalogConfirmDialog } from "./CatalogConfirmDialog";
 import { panelErrMsg } from "./errors";
+import { FieldSourcePicker } from "./FieldSourcePicker";
 import { DEV_MSG } from "./messages";
 import { ObjectAclSection } from "./ObjectAclSection";
 
@@ -1363,47 +1364,20 @@ export function DisplayFormatDetailPanel({
                     }}
                     data-testid="developer-df-column-editor"
                   >
-                    <label
-                      htmlFor="df-column-source"
-                      style={{ display: "flex", flexDirection: "column", gap: "4px" }}
-                    >
-                      {DEV_MSG.DF_COLUMNS_SOURCE_PICKER}
-                      <select
-                        id="df-column-source"
-                        data-testid="developer-df-column-source"
-                        style={inputStyle}
-                        value={addSource}
-                        disabled={busy || availableFields.length === 0}
-                        onChange={(e) => setAddSource(e.target.value)}
-                      >
-                        <option value="">{availableFields.length ? "—" : DEV_MSG.DF_NONE}</option>
-                        {availableFields.map((f) => (
-                          <option key={f.source} value={f.source}>
-                            {f.label} ({f.source})
-                          </option>
-                        ))}
-                      </select>
-                    </label>
-                    <button
-                      type="button"
-                      data-testid="developer-df-column-add"
-                      aria-label={DEV_MSG.DF_COLUMNS_ADD}
-                      disabled={busy || !isValidColumnSource(addSource)}
-                      onClick={handleAddColumn}
-                      style={{
-                        ...actionButton,
-                        padding: "8px 12px",
-                        background: isValidColumnSource(addSource)
-                          ? catalogColors.accent
-                          : catalogColors.disabled,
-                        color: "#fff",
-                        border: "none",
-                        cursor:
-                          isValidColumnSource(addSource) && !busy ? "pointer" : "not-allowed",
-                      }}
-                    >
-                      {DEV_MSG.DF_COLUMNS_ADD}
-                    </button>
+                    <FieldSourcePicker
+                      selectId="df-column-source"
+                      selectTestId="developer-df-column-source"
+                      addTestId="developer-df-column-add"
+                      pickerLabel={DEV_MSG.DF_COLUMNS_SOURCE_PICKER}
+                      addLabel={DEV_MSG.DF_COLUMNS_ADD}
+                      noneLabel={DEV_MSG.DF_NONE}
+                      options={availableFields}
+                      value={addSource}
+                      busy={busy}
+                      canAdd={isValidColumnSource(addSource)}
+                      onChange={setAddSource}
+                      onAdd={handleAddColumn}
+                    />
                     {!isNew ? (
                     <button
                       type="button"

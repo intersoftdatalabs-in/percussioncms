@@ -49,6 +49,9 @@ full Workbench FTS query designer.
    format id and **Save** again.
 6. On a user or standard search, use **Field criteria** to add a field, set
    operator and value, reorder with **Move up** / **Move down**, or **Remove**.
+   The field picker is the shared UI-08 picker also used by
+   **Developer → Display Formats** columns and **Developer → Views** field
+   criteria (one component over the same CX system-field catalog).
    Click **Save field criteria**. An unknown field name is **400**. A
    packaged/system search does not show the editor (PUT of `fields` is **409**
    and does not steal another user's design lock). A custom URL search hides

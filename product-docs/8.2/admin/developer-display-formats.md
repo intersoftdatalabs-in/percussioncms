@@ -65,7 +65,11 @@ match the current filter"; clearing the box restores the full list.
    column table plus **Add column**, move **up** / **down**, **Remove**,
    **Default sort**, **Direction**, and **Save columns**.
 2. Choose a field that is not already a column and click **Add column**.
-   `sys_title` cannot be removed (the server always keeps it).
+   `sys_title` cannot be removed (the server always keeps it). The field
+   picker is the shared UI-08 picker also used by **Developer → Searches**
+   field criteria and **Developer → Views** field criteria: one component
+   over the same CX system-field catalog (`sys_title`, `sys_statename`,
+   and peers), showing `Label (source)` options.
 3. Select **Default** on the column that should sort the list, and set
    **Direction** to **Ascending** or **Descending**. If no default is stored
    yet (new user format, or `sortedColumnNames` missing / not in the column
