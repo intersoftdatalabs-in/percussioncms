@@ -858,7 +858,7 @@ export interface SharedFieldGroupDetail {
   name?: string;
   filename?: string;
   fields?: SharedFieldSummary[];
-  designGaps?: string[];
+  designGaps?: DesignGapWire[];
 }
 
 /** One content type row from GET {@code /services/sharedfields/{group}/fields/{field}/usage}. */

@@ -115,6 +115,14 @@ async function openSharedGroupDetail(page, groupName) {
     groupName,
     { timeout: 20_000 },
   );
+  // Regression pin for #7517: the live wire unwraps the one-element designGaps
+  // list to a bare string; uncoerced it threw in render (designGaps.map is
+  // not a function) and unmounted the whole Developer section. Every group
+  // carries the system-def gap, so the section must render here.
+  await expect(page.locator('[data-testid="developer-sf-gaps"]')).toBeVisible({
+    timeout: 20_000,
+  });
+  await expect(page.locator('[data-testid="developer-sf-gaps"]')).toContainText("System def");
 }
 
 function attachConsoleGuards(page) {

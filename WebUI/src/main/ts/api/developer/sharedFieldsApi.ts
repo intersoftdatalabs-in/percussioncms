@@ -187,6 +187,13 @@ export function unwrapSharedFieldGroupDetail(payload: unknown): SharedFieldGroup
   if (raw.fields !== undefined) {
     out.fields = asFieldArray(raw.fields);
   }
+  if (raw.designGaps !== undefined) {
+    // Live CXF/JAXB unwraps single-element collections: one gap arrives as a
+    // bare string. A truthy non-array must not reach the detail render
+    // (designGaps.map TypeError unmounts Developer, #7517) — same precedent
+    // as control-properties designGaps below and #3712 / #3554 / #2908.
+    out.designGaps = normalizeContentTypeDesignGaps(raw.designGaps);
+  }
   return out;
 }
 

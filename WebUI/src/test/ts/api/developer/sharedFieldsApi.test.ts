@@ -126,6 +126,30 @@ describe("shared field group detail wire wrap", () => {
     ).toEqual([{ name: "rx_note", dataType: "text" }]);
   });
 
+  it("coerces single-string designGaps from the live wire shape (#7517)", () => {
+    // Live CXF/JAXB unwraps the one-element designGaps list to a bare string.
+    // Passed through raw, the string has .length but no .map and unmounts the
+    // detail render (TypeError: designGaps.map is not a function).
+    const gap =
+      "System def (global fields) is a separate catalog (Developer System Def)";
+    expect(
+      unwrapSharedFieldGroupDetail({
+        SharedFieldGroupDetail: {
+          name: "queryfields",
+          filename: "rxs_ct_queryfields_shared.xml",
+          fields: [{ dataType: "text", name: "query_title_contains" }],
+          designGaps: gap,
+        },
+      }).designGaps,
+    ).toEqual([gap]);
+    expect(
+      unwrapSharedFieldGroupDetail({
+        SharedFieldGroupDetail: { name: "queryfields", designGaps: [gap] },
+      }).designGaps,
+    ).toEqual([gap]);
+    expect(unwrapSharedFieldGroupDetail({ name: "queryfields" }).designGaps).toBeUndefined();
+  });
+
   it("wraps POST field under SharedField root", () => {
     expect(wrapSharedFieldForWire({ name: "rx_note", dataType: "text" })).toEqual({
       SharedField: { name: "rx_note", dataType: "text" },
@@ -238,6 +262,15 @@ describe("sharedFieldsApi write paths", () => {
     );
     const list = await listSharedFieldGroups();
     expect(list).toEqual([{ name: "shared", filename: "shared.xml" }]);
+  });
+
+  it("lists groups from a bare JSON array (live wire shape)", async () => {
+    // The resource returns List<SharedFieldGroupSummary> with no root wrap.
+    fetchMock.mockResolvedValueOnce(
+      jsonResponse([{ name: "shared", filename: "shared.xml", fieldCount: 1 }]),
+    );
+    const list = await listSharedFieldGroups();
+    expect(list).toEqual([{ name: "shared", filename: "shared.xml", fieldCount: 1 }]);
   });
 
   it("unwraps GET /services/sharedfields/{name} Jackson root", async () => {
