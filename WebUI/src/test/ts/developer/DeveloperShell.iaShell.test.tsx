@@ -1,0 +1,72 @@
+/*
+ * Copyright (c) 2026 Intersoft Data Labs, Inc.
+ */
+
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import React from "react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { DeveloperShell } from "../../../main/ts/developer/DeveloperShell";
+
+vi.mock("../../../main/ts/api/developer/contentTypesApi", async (importOriginal) => {
+  const actual =
+    await importOriginal<typeof import("../../../main/ts/api/developer/contentTypesApi")>();
+  return {
+    ...actual,
+    listContentTypes: vi.fn().mockResolvedValue([]),
+  };
+});
+
+afterEach(() => {
+  vi.clearAllMocks();
+});
+
+describe("DeveloperShell IA (3-pane, #7498)", () => {
+  it("renders tree, catalog pane, and detail rail", async () => {
+    render(<DeveloperShell embedded />);
+    expect(screen.getByTestId("perc-developer-shell-panes")).toBeTruthy();
+    expect(screen.getByTestId("developer-domain-tree")).toBeTruthy();
+    expect(screen.getByTestId("perc-developer-catalog-pane")).toBeTruthy();
+    expect(screen.getByTestId("perc-developer-detail-rail")).toBeTruthy();
+    await waitFor(() => {
+      expect(screen.getByTestId("panel-developer-content-types")).toBeTruthy();
+    });
+  });
+
+  it("navigates sections through the domain tree", async () => {
+    render(<DeveloperShell embedded />);
+    fireEvent.click(screen.getByTestId("tab-developer-templates"));
+    await waitFor(() => {
+      expect(screen.getByTestId("panel-developer-templates")).toBeTruthy();
+    });
+    expect(
+      screen.getByTestId("developer-detail-breadcrumb").textContent,
+    ).toContain("Assembly");
+  });
+
+  it("switches density tokens via the toolbar select", async () => {
+    render(<DeveloperShell embedded />);
+    const shell = screen.getByTestId("perc-developer-shell");
+    expect(shell.getAttribute("data-density")).toBe("comfortable");
+    fireEvent.change(screen.getByTestId("developer-density-select"), {
+      target: { value: "compact" },
+    });
+    expect(shell.getAttribute("data-density")).toBe("compact");
+  });
+
+  it("shows navigator placeholder slots for sibling-owned sections", async () => {
+    render(<DeveloperShell embedded initialSection="problems" />);
+    await waitFor(() => {
+      expect(
+        screen.getByTestId("developer-navigator-slot-problems"),
+      ).toBeTruthy();
+    });
+  });
+
+  it("shows the rail hint for catalog-owned sections", async () => {
+    render(<DeveloperShell embedded />);
+    await waitFor(() => {
+      expect(screen.getByTestId("panel-developer-content-types")).toBeTruthy();
+    });
+    expect(screen.queryByTestId("developer-navigator-slot-content-types")).toBeNull();
+  });
+});

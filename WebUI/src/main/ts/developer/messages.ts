@@ -120,6 +120,28 @@ export const DEV_MSG_KEYS = {
   TAB_COMMUNITY_VISIBILITY: "perc.ui.developer@Community Visibility",
   TAB_PIPELINES: "perc.ui.developer@Pipelines",
   TAB_PREFERENCES: "perc.ui.developer@Preferences",
+  /** Left domain-tree groups (#7498 IA shell; inventory §17). */
+  DOMAIN_CONTENT: "perc.ui.developer@Content",
+  DOMAIN_ASSEMBLY: "perc.ui.developer@Assembly",
+  DOMAIN_UI: "perc.ui.developer@UI",
+  DOMAIN_SECURITY: "perc.ui.developer@Security",
+  DOMAIN_SYSTEM: "perc.ui.developer@System",
+  DOMAIN_PIPELINES: "perc.ui.developer@Pipeline Apps",
+  /** Domain tree chrome. */
+  TREE_LABEL: "perc.ui.developer@Developer domains",
+  TREE_FILTER_LABEL: "perc.ui.developer@Filter domains",
+  TREE_FILTER_PLACEHOLDER: "perc.ui.developer@Type to filter sections...",
+  TREE_COLLAPSE: "perc.ui.developer@Collapse",
+  TREE_EXPAND: "perc.ui.developer@Expand",
+  /** Shell chrome. */
+  SHELL_DETAIL_TITLE: "perc.ui.developer@Details",
+  SHELL_DENSITY_LABEL: "perc.ui.developer@Density",
+  SHELL_DENSITY_COMFORTABLE: "perc.ui.developer@Comfortable",
+  SHELL_DENSITY_COMPACT: "perc.ui.developer@Compact",
+  SHELL_NAVIGATOR_SLOT_HINT:
+    "perc.ui.developer@Navigator panels plug in here (issue #7491).",
+  SHELL_RAIL_HINT:
+    "perc.ui.developer@Catalog and record detail live in the center pane; this rail shows section context and navigator panels.",
   PREF_TITLE: "perc.ui.developer@Developer Preferences",
   PREF_INTRO:
     "perc.ui.developer@Workbench-parity preferences for design-time tools. Security preferences control the default ACL template applied when you create an object ACL.",

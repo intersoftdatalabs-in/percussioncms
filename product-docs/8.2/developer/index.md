@@ -13,6 +13,7 @@ Extension points, REST, assemblers, Virtual Sites, and building Percussion CMS 8
 
 ## Topics
 
+- [Developer shell](id:developer-shell-ia)
 - [REST API](id:developer-rest)
 - [Virtual Sites](id:developer-virtual-sites)
 - [Extensions & packages](id:developer-extensions)
