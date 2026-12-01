@@ -40,6 +40,22 @@ UI traffic alone.
   patterns depending on surface and deployment).
 - Treat credentials and tokens as secrets; never commit them to Git or product-docs examples.
 
+### CSRF posture for `/services` and `/rest`
+
+- OWASP CSRFGuard is mapped but validates effectively nothing on API paths:
+  `Owasp.CsrfGuard.properties` runs reversed mode with zero `protected.*`
+  entries and explicitly unprotects `%servletContext%/services/*`,
+  `%servletContext%/rest/*`, and `%servletContext%/Rhythmyx/*`. Verified live:
+  an authenticated mutating POST without any CSRF token reaches the resource
+  (rejected at DTO binding, not with 403).
+- The CSRF barrier is the session cookie (`JSESSIONID …; SameSite=Strict`,
+  so browsers block cross-site cookie rides) plus same-origin `fetch` and
+  container session auth. The SPA sends `OWASP-CSRFTOKEN` on every request,
+  but the server does not check it on these paths.
+- Owner decision 2026-12-01 (#6127): posture accepted — do **not** add
+  `protected.*` entries without first auditing and fixing every legacy
+  caller that omits tokens (DCE, webmgt, DTS callers).
+
 ## Workbench-replacement APIs
 
 Developer-module (Workbench replacement) endpoints should map design operations through clean REST
