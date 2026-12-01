@@ -66,6 +66,19 @@
  * | modules/perc-openapi-webapp swagger-ui | swagger-ui-dist 5.36.0 (npm-tracked) | Apache-2.0 (upstream) | /openapi viewer (self-hosted ./swagger-ui/) | swagger-ui-dist | #7281 (LANDED this slice) |
  * | root pom org.webjars:swagger-ui pin | 5.32.15 (dead pin) | n/a | NONE (no module declares it) | n/a | REMOVED this slice |
  * | WebUI cxf-rt-rs-service-description-swagger-ui | cxf.version (Maven-tracked) | Apache-2.0 | NONE active (Swagger2Feature commented out) | n/a | REMOVED by #7281 (unreachable) |
+ *
+ * D. Mirror consolidation (issue #7500, parent audit #5627):
+ *    `WebUI/war/jslib/` (9 files: 7-file mirror of the live cm/jslib set
+ *    plus 2 simpledateformat twins) is RETIRED outright — stays-deleted,
+ *    pinned below. The tree was never packaged (maven-war-plugin
+ *    webResources are src/main/webapp + target/generated-webui + config
+ *    overlays — no `war/` directory) and carried zero live loads; its
+ *    copies had drifted from live (pre-#6734-notice deparam cut, stale
+ *    timepicker/percutils cuts). Single source of truth is the live
+ *    `cm/jslib` tree (the cm/vendor/js/legacy mirror was retired in the
+ *    same slice; see the RETIRED_MIRRORS_7500 guard in
+ *    jslibVendoredAudit.test.js). The war/widgets/htmldiff.js twin is
+ *    separately stay-pinned by #7378 and is NOT part of this deletion.
  */
 
 import { describe, expect, it } from "vitest";
@@ -242,6 +255,45 @@ describe("webjar/build-copied slice-3 audit (issue #7167)", () => {
       ),
     );
     expect(openapiPkg.dependencies?.["swagger-ui-dist"]).toBeTruthy();
+  });
+
+  it("retired war/jslib stale mirror stays deleted (issue #7500)", () => {
+    // Mirror consolidation (issue #7500, parent audit #5627): the 9-file
+    // WebUI/war/jslib stale mirror of the live cm/jslib set was retired
+    // outright — never packaged (WAR builds from src/main/webapp +
+    // target/generated-webui + config overlays), zero live loads, and
+    // drifted from live (pre-#6734-notice deparam cut, stale
+    // timepicker/percutils cuts, extra perc-retiredjs simpledateformat
+    // twin). Neither the tree nor any of its files may reappear; only
+    // audit tests may mention the path. The war/widgets/htmldiff.js twin
+    // is separately stay-pinned (#7378) and untouched by this guard.
+    const WAR_JSLIB = path.join(WEBUI_DIR, "war", "jslib");
+    expect(
+      fs.existsSync(WAR_JSLIB),
+      "retired war/jslib mirror resurrected; see #7500 (zero live loads, never packaged)",
+    ).toBe(false);
+    for (const rel of [
+      "profiles/3x/jquery/plugins/jquery-perc-retiredjs/indicator.gif",
+      "profiles/3x/jquery/plugins/jquery-perc-retiredjs/jquery.deparam.js",
+      "profiles/3x/jquery/plugins/jquery-perc-retiredjs/timepicker.js",
+      "profiles/3x/jquery/plugins/jquery-percutils/jquery.percscrollable.js",
+      "profiles/3x/jquery/plugins/jquery-percutils/jquery.percutils.js",
+      "profiles/3x/jquery/plugins/jquery-percutils/jquery.percxmldom.js",
+      "profiles/3x/libraries/momentjs/plugins/moment-jdateformatparser/simpledateformat.js",
+      "profiles/3x/libraries/perc-retiredjs/simpledateformat.js",
+      "profiles/readme.txt",
+    ]) {
+      expect(
+        fs.existsSync(path.join(WAR_JSLIB, rel)),
+        `retired war mirror file resurrected: war/jslib/${rel}`,
+      ).toBe(false);
+    }
+    // The htmldiff war twin stays pinned by slice-1 (#7378): it must
+    // survive this deletion.
+    expect(
+      fs.existsSync(path.join(WEBUI_DIR, "war", "widgets", "htmldiff.js")),
+      "htmldiff war twin missing; #7378 stay-pin broken by #7500",
+    ).toBe(true);
   });
 
   it("sibling slice scopes stay owned elsewhere (no double-count)", () => {

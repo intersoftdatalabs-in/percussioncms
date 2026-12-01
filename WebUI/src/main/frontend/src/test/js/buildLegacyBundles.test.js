@@ -997,14 +997,14 @@ describe("classic-UI Moment.js from npm (issue #5665)", () => {
     expect(moment("2026-03-04").toJDFString("YYYY-MM-DD")).toBe("yyyy-MM-dd");
   });
 
-  it("keeps no vendored moment copies while pinning the single simpledateformat.js (#7502)", () => {
+  it("keeps no vendored moment copies while pinning the single simpledateformat.js (#7502, mirrors retired #7500)", () => {
     // Per-tree relative paths: the vendor mirror hung directly under
     // profiles/ (no jslib/ prefix); the war mirror roots its own jslib/.
     // Slice-3 dedupe (#7502) deleted the vendor-mirror simpledateformat
-    // copies with the other twins; the single pinned copy lives at the
-    // stable jslib URL. The WebUI/war twin is owned by the
-    // mirror-consolidation filing (out of scope): still present, still
-    // pinned by existence only — not content.
+    // copies with the other twins; the #7500 mirror consolidation retired
+    // both mirrors outright (zero live loads, war/ never packaged), so the
+    // WebUI/war twins are pinned absent here too. The single pinned copy
+    // lives at the stable jslib URL.
     const deletedByTree = [
       [WEBAPP_CM, MOMENT_DEST],
       [WEBAPP_CM, PLUGIN_DEST],
@@ -1031,6 +1031,15 @@ describe("classic-UI Moment.js from npm (issue #5665)", () => {
         path.join(WEBAPP_CM, "vendor/js/legacy"),
         "profiles/3x/libraries/perc-retiredjs/simpledateformat.js",
       ],
+      // #7500 retired war twins (never packaged, zero loads).
+      [
+        path.join(WEBUI_DIR, "war"),
+        "jslib/profiles/3x/libraries/momentjs/plugins/moment-jdateformatparser/simpledateformat.js",
+      ],
+      [
+        path.join(WEBUI_DIR, "war"),
+        "jslib/profiles/3x/libraries/perc-retiredjs/simpledateformat.js",
+      ],
     ];
     for (const [root, rel] of deletedByTree) {
       const candidate = path.join(root, rel);
@@ -1040,15 +1049,11 @@ describe("classic-UI Moment.js from npm (issue #5665)", () => {
       ).toBe(false);
     }
     // simpledateformat.js is not on npm: the single pinned copy is
-    // retained at the stable jslib URL (the war twin above stays until
-    // the mirror-consolidation filing reconciles it).
+    // retained at the stable jslib URL (see jslibVendoredAudit.test.js
+    // for the provenance pins; the #7500-retired war twin is absent above).
     const retainedByTree = [
       [
         WEBAPP_CM,
-        "jslib/profiles/3x/libraries/momentjs/plugins/moment-jdateformatparser/simpledateformat.js",
-      ],
-      [
-        path.join(WEBUI_DIR, "war"),
         "jslib/profiles/3x/libraries/momentjs/plugins/moment-jdateformatparser/simpledateformat.js",
       ],
     ];
@@ -2662,7 +2667,8 @@ describe("packed bundles carry jquery-migrate ahead of $.isFunction callers (iss
  * `jquery.deparam.js` shim, which keeps the stable jslib URL wired through
  * the common_js.jsp twins + minify bundle configs. These tests pin:
  *
- *   1. No BBQ file in any of the three trees; the shim present in all three.
+ *   1. No BBQ file in any of the three trees; the shim present in the
+ *      single live tree (mirrors retired #7500).
  *   2. Bundle configs + JSP includes reference the shim, never BBQ.
  *   3. No `$.bbq.*` / fragment / `$.fn` helper callers exist to regress
  *      (BBQ surface beyond deparam/param-querystring had zero callers).
@@ -2697,16 +2703,26 @@ describe("jQuery BBQ retirement, first-party deparam shim (issue #5663)", () => 
     "jslib/profiles/3x/jquery/plugins/jquery-perc-retiredjs/jquery.getUrlParam.js",
   ];
 
-  it("removes the vendored BBQ copy and ships the shim in all three trees", () => {
+  it("removes the vendored BBQ copy and ships the shim from the single live tree (#7500)", () => {
     for (const root of TREES) {
       expect(
         fs.existsSync(inTree(root, BBQ)),
         `vendored BBQ copy still present: ${inTree(root, BBQ)}`,
       ).toBe(false);
+    }
+    // The #7500 mirror consolidation retired the cm/vendor/js/legacy and
+    // WebUI/war mirrors outright (zero live loads, war/ never packaged):
+    // the first-party deparam shim ships only from cm/jslib, and neither
+    // mirror copy may reappear.
+    expect(
+      fs.existsSync(inTree(WAR_DIR, SHIM)),
+      `deparam shim missing: ${inTree(WAR_DIR, SHIM)}`,
+    ).toBe(true);
+    for (const root of [VENDOR_MIRROR, WAR_JSLIB_MIRROR]) {
       expect(
         fs.existsSync(inTree(root, SHIM)),
-        `deparam shim missing: ${inTree(root, SHIM)}`,
-      ).toBe(true);
+        `retired deparam mirror resurrected: ${inTree(root, SHIM)}`,
+      ).toBe(false);
     }
     for (const dead of REMOVED_DEAD) {
       for (const root of TREES) {

@@ -85,8 +85,12 @@ beforeEach(() => {
 });
 
 describe("jquery.percscrollable first-party shim (issue #7181)", () => {
-  it("ships byte-identical in all three trees", () => {
+  it("ships from the single live tree; retired mirrors stay deleted (#7500)", () => {
     const canonical = readFileSync(SHIM_CANONICAL);
+    expect(canonical.length).toBeGreaterThan(0);
+    // The #7500 mirror consolidation retired the cm/vendor/js/legacy and
+    // WebUI/war mirrors outright (zero live loads, war/ never packaged):
+    // the shim ships only from cm/jslib, and neither mirror may reappear.
     for (const mirror of [
       join(
         WEBAPP_CM,
@@ -97,8 +101,9 @@ describe("jquery.percscrollable first-party shim (issue #7181)", () => {
         "jslib/profiles/3x/jquery/plugins/jquery-percutils/jquery.percscrollable.js",
       ),
     ]) {
-      expect(existsSync(mirror), `missing shim mirror: ${mirror}`).toBe(true);
-      expect(readFileSync(mirror).equals(canonical)).toBe(true);
+      expect(existsSync(mirror), `retired mirror resurrected: ${mirror}`).toBe(
+        false,
+      );
     }
   });
 
