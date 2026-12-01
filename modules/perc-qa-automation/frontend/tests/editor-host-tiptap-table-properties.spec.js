@@ -34,6 +34,10 @@
  * and disabling the row restores body cells (no phantom row-scoped
  * corner).</p>
  *
+ * <p>#7490 proves the opener pin survives mid-dialog edits: typing above
+ * the opener table shifts its position, but the mapped pin still Applies
+ * to the opener instead of refusing a table that still exists.</p>
+ *
  * <p>Tags: {@code @explorer-content-editor} {@code @editor} {@code @html} {@code @tiptap}</p>
  *
  * <p>Run (QA mode after {@code perc-devctl qa-up}):
@@ -405,6 +409,56 @@ test.describe("TipTap table-properties editing round-trip", () => {
 
       await page.screenshot({
         path: "test-results/live-proof-7479-opener-pin.png",
+      });
+      expect(pageErrors, `console/page errors: ${pageErrors.join(" | ")}`).toEqual([]);
+      await expectNoSeriousA11yViolations(page, {
+        scope: `[data-testid="${TEST_IDS.host}"]`,
+      });
+    },
+  );
+
+  test(
+    "properties apply follows the opener when text is typed above it (#7490)",
+    { tag: ["@explorer-content-editor", "@editor", "@html", "@tiptap"] },
+    async ({ page }) => {
+      const state = {
+        savedText:
+          "<p>Top</p>" + "<table><tr><td>Alpha</td></tr></table>",
+      };
+      const pageErrors = watchErrors(page);
+      await stubEditorApis(page, state);
+
+      await page.goto(editorSpaUrl(BASE_URL, "contentId=42&mode=edit"));
+      await expect(page.locator(`[data-testid="${TEST_IDS.host}"]`)).toBeVisible({
+        timeout: 20_000,
+      });
+      const editable = page.locator(`[data-testid="${TEST_IDS.fieldText}"]`);
+      const table = editable.locator("table").first();
+      await expect(table).toContainText("Alpha");
+
+      // Open the properties dialog on the table, then type at the start of
+      // the paragraph above it while the dialog is open. The insert shifts
+      // every position below it — the raw opener capture is stale from
+      // here on, and only the mapped pin still points at the opener.
+      await table.locator("td").first().click();
+      await page.locator('[data-testid="tiptap-table-properties-text"]').click();
+      const summaryInput = page.locator(
+        '[data-testid="tiptap-table-props-summary-text"]',
+      );
+      await expect(summaryInput).toBeVisible();
+      await editable.locator("p").first().click();
+      await page.keyboard.press("Home");
+      await page.keyboard.type("Lead ");
+      // The dialog survives the mid-dialog edit; Apply must still name the
+      // opener table instead of refusing a table that still exists.
+      await expect(summaryInput).toBeVisible();
+      await expect(editable.locator("p").first()).toContainText("Lead Top");
+      await summaryInput.fill("Shifted name");
+      await page.locator('[data-testid="tiptap-table-props-apply-text"]').click();
+      await expect(table).toHaveAttribute("aria-label", "Shifted name");
+
+      await page.screenshot({
+        path: "test-results/live-proof-7490-opener-shift.png",
       });
       expect(pageErrors, `console/page errors: ${pageErrors.join(" | ")}`).toEqual([]);
       await expectNoSeriousA11yViolations(page, {
