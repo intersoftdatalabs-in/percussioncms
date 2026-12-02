@@ -108,6 +108,14 @@ cd <module> && ../../mvnw clean install
 
 (No `-DskipTests`. No `-Dmaven.test.skip`.)
 
+**Tiered verification (2026-12-01):** per-seat runs affected scope —
+`clean install -Dtest=<affected classes>
+-Dsurefire.failIfNoSpecifiedTests=false` (Vitest: affected spec files);
+FULL module suite runs at cycle-verify on the tip. Record the filter in
+`build_evidence`. Excluded from tiering: shared Spring/CXF contexts,
+component-scanned beans, DI wiring, static shared state, rest/sitemanage
+adaptor interfaces — those keep FULL per-seat suites.
+
 If you changed `final`/`sealed`/public API, also `mvnw clean install`
 on known reverse-deps and grep for `extends <Type>` / `new <Type>() {` for
 anonymous subclasses in tests.
@@ -385,8 +393,7 @@ Record the verdict in the structured output (`close_verdict`: `fixes` /
   issues via `Parent: #<P>` + keyword search; link instead of filing on a
   match) and record the URLs in `residuals_filed`. A claimed parent with
   unfiled proposals is an incomplete Work output.
-- **3-slice vertical.** Never layer-split (REST / SPA / Playwright into
-  separate PRs).
+- **Fat vertical slices.** One complete increment per PR (never REST / SPA / Playwright layer-splits); split a parent into 2 PRs only past reviewable size or across disjoint modules.
 - **Run the Erlang skill CLI before opening the PR.** Never spawn a nested
   reviewer from Work, and never APPROVE or merge your own PR.
 - **No unverified closes.** Never `gh issue close` a tracker/umbrella/spike

@@ -339,6 +339,18 @@ Adapt the comment style for `//`, `#`, or XML `<!-- -->` as appropriate. Prefer 
 
 **Before** opening or updating a GitHub PR (and before treating a change set as “done”), agents **MUST** run a real Maven **clean install** against every module whose sources, tests, resources, or `pom.xml` they changed. Partial compiles, IDE “make project”, or “tests only on one class” are **not** a substitute.
 
+**Tiered verification (2026-12-01):** per-seat, affected test scope
+(`clean install -Dtest=<affected test classes>
+-Dsurefire.failIfNoSpecifiedTests=false`; Vitest: affected spec files)
+satisfies this gate for PR opening — never `-DskipTests` /
+`-Dmaven.test.skip` / compile-only. The FULL suite for every changed
+module runs at cycle-verify on the integration tip, which re-proves the
+change in full before the cycle closes. Excluded from tiering: changes
+touching shared Spring/CXF application contexts, component-scanned beans,
+DI wiring, static shared state, or rest/sitemanage adaptor interfaces —
+those keep FULL per-seat suites (change-class completeness §5: a green
+focused `-Dtest` is necessary but **not sufficient** there).
+
 ### Requirements (all must pass)
 
 1. **Compile** — every changed module builds successfully **standalone** (see below).
@@ -528,7 +540,7 @@ Kilo rule: `.kilo/rules/worktree-hygiene.md`. Script docs: `scripts/README.md`.
 * **IMPORTANT — WebUI + Playwright:** When changing a **product UI screen** under `WebUI/` (React SPA, login, shell chrome, user-visible flows), agents **MUST** also create or update Playwright specs in `modules/perc-qa-automation/` for the changed behavior. Vitest alone is not sufficient for screen work. See `WebUI/AGENTS.md` → **Playwright (HARD GATE)** and `modules/perc-qa-automation/AGENTS.md`. C5 Live Proof must include a proof screenshot — see `modules/perc-qa-automation/AGENTS.md` → **Live Proof screenshots (DRAFT)**.
 * **IMPORTANT — Unattended Playwright path (not permanent skip):** For overnight / agent UI validation, prefer **QA mode**: `perc-devctl qa-up` → **`qa-health`** → `TEST_CMS_URL` → **surface-filtered** Playwright (`npm run test:surface` path/grep/tag) → `qa-down`. After any hot-deploy / Jetty restart, **`qa-health` again** — do not HTTP-poll `/Rhythmyx/login` when `server.log` already shows `Failed startup of context`. Do **not** blanket-skip Playwright solely because `agent_safe_only` is true when that H2 path is available. Still skip host-install-only, secrets, multi-RDBMS matrix, and full-suite runs by default. Details: `docs/developer-module/workbench-rest-and-qa-modes.md`, `modules/perc-qa-automation/AGENTS.md` → **QA mode surface filter**.
 * **IMPORTANT — Copyright headers:** New source files (first added **2023+**) must use `Copyright (c) <YEAR> Intersoft Data Labs, Inc.` with the **current year** (2026 now) plus the standard Apache 2.0 block. Do **not** use Percussion Software on new files. Do **not** rewrite pre-2023 Percussion headers to Intersoft. See **Copyright / Apache license headers (HARD GATE)** above.
-* **IMPORTANT — Pre-PR build:** Before opening or updating a GitHub PR, **`cd` into each module you changed** and run repo-root `mvnw` / `mvnw.cmd` **`clean install` standalone** (not default root `-pl -am` reactor builds). Code must compile, tests must pass, and there must be **no new warnings**. Use a full/partial reactor only when the change requires it. See **Pre-PR Maven verification (HARD GATE)** above. CI is not a substitute for this local gate. Spotless apply/check is **not** required for this gate.
+* **IMPORTANT — Pre-PR build:** Before opening or updating a GitHub PR, **`cd` into each module you changed** and run repo-root `mvnw` / `mvnw.cmd` **`clean install` standalone** (not default root `-pl -am` reactor builds). Code must compile, tests must pass, and there must be **no new warnings**. Tiered verification (2026-12-01): affected test scope per-seat (`-Dtest=<affected classes>`), FULL suite at cycle-verify — see Pre-PR Maven verification. Use a full/partial reactor only when the change requires it. See **Pre-PR Maven verification (HARD GATE)** above. CI is not a substitute for this local gate. Spotless apply/check is **not** required for this gate.
 * **IMPORTANT — Worktree hygiene:** If you used a git worktree for the task, remove it when the PR is merged/closed (or when the session ends and no further worktree commits are expected). Use `python3 scripts/prune-stale-worktrees.py --apply --force --delete-local-branches` for bulk cleanup of MERGED/CLOSED PR worktrees. See **Git worktree hygiene (HARD GATE)** above.
 * **IMPORTANT — Container safety (HARD GATE — 2026-11-26 host VT takeover):** Agents must never run privileged containers or share host namespaces/devices: no `--privileged`, `--cgroupns=host`, `--pid=host`, `-v /sys/fs/cgroup...`, `-v /dev...`, `--device=...`. systemd-as-PID-1 cells only via the checked-in unprivileged helper argv; never hand-rolled `docker run ... /sbin/init|/lib/systemd/systemd`. No VT-affecting commands (`chvt`, `openvt`, writes to `/dev/tty*` or `/dev/console`). If host UI/VTs degrade during cell work: `qa-down` + `docker stop` the cell at once and report; do not retry startups. Evidence gathered from privileged/host-namespace runs is invalid for PRs. See `modules/perc-qa-automation/AGENTS.md` → **Container safety**.
 * Always use the #codebase or root `./` context when resolving missing interfaces or classes.

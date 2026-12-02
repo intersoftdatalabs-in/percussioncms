@@ -158,8 +158,7 @@ do not spawn `work`, missing preflight data does not block the run, and
 
 ## Parallelism
 
-- Sequential by default (`max_parallel_work=1`). Same-parent overlap is the
-  only legitimate parallelism reason (one parent per run).
+- Parallel by default (`max_parallel_work=2`, operator direction 2026-12-01). Seat different parents per lane (one PR per parent per run); same-parent parallel seats only via absorb. Module-disjoint shards; QA cell serialized unless the host provisioned per-agent cells.
 - `reconcile` and `pr-follow-up PRE` may run as parallel `subagent` calls — both
   are read-mostly inventory operations that do not race on labels.
 - `work` sub-agents run **sequentially** when `max_parallel_work=1`. One

@@ -838,11 +838,10 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument(
         "--max-parallel-work",
         type=int,
-        default=1,
+        default=2,
         help=(
-            "Max concurrent Work agents (default: 1 = sequential). Pilot 2 seats: "
-            "pass 2; each seat must export a distinct PERC_QA_CELL_SUFFIX so QA "
-            "cells stay isolated (see docker/scripts/perc-devctl.py qa-up)."
+            "Max concurrent Work agents (default: 2 = parallel module-disjoint "
+            "shards, serialized QA cell). Pass 1 for sequential solo."
         ),
     )
     parser.add_argument(

@@ -65,7 +65,7 @@ Learned from **#2700 / #2761**: making `PSComponentSummary` `final` in **system*
 
 | Gate | Requirement |
 |------|-------------|
-| **C1 — changed modules** | For **each** changed Maven module: standalone `mvnw clean install` from the module dir (includes **testCompile** + tests). **No** `-DskipTests` / `-Dmaven.test.skip`. **No** “when practical.” |
+| **C1 — changed modules** | For **each** changed Maven module: standalone `mvnw clean install` from the module dir (includes **testCompile** + tests). **No** `-DskipTests` / `-Dmaven.test.skip`. **No** “when practical.” **Tiered verification (2026-12-01):** per-seat runs affected scope — `clean install -Dtest=<affected classes> -Dsurefire.failIfNoSpecifiedTests=false` (Vitest: affected spec files); the FULL module suite runs at cycle-verify on the integration tip. Compile-only stays banned; record the filter in `build_evidence`. Excluded from tiering: shared Spring/CXF contexts, component-scanned beans, DI wiring, static shared state, rest/sitemanage adaptor interfaces — those keep FULL per-seat suites (§5: focused -Dtest is necessary but not sufficient there). |
 | **C2 — API shape / reverse-deps** | When a type becomes `final`/`sealed`, or public/protected (or package-visible cross-module) API signatures change: (1) monorepo grep for `extends <Type>` and `new <Type>() {`; (2) standalone clean install on **known reverse-deps** (e.g. system/objectstore → `modules/perc-toolkit`; rest → `projects/sitemanage`). |
 | **C3 — evidence** | Structured Work result + PR body must include `modules_built`, `build_evidence` (commands + BUILD SUCCESS / Tests run: N), and `downstream_checked` (`none` only when C2 did not apply). |
 | **C5 — UI live proof (HARD for UI)** | When WebUI/SPA/product chrome/user-visible browser flows change: (1) `python docker/scripts/perc-devctl.py qa-up` then **`qa-health`** (H2 Docker cell; freeport `TEST_CMS_URL`); (2) deploy **every** C1 `modules_built` jar **and reverse-deps** (if `sitemanage` changed, also `perc-system`) into `webapps/Rhythmyx/WEB-INF/lib/` — not `deploy-jar --target cms` / `jetty/base/lib`; restart Jetty **inside** the cell (do **not** `docker restart`); **`qa-health` again**; (3) run **surface-filtered Playwright** for the feature (`npm run test:surface -- --path …`) and golden smoke when shell/login/explorer is touched; (4) **zero** JS console errors and **zero** related `server.log` ERROR/FATAL during the run; (5) record commands + pass counts + console-clean + server.log-clean in `build_evidence` / PR body. **No** UI `pr_opened` without C5. Never HTTP-poll `/Rhythmyx/login` after `Failed startup of context`. **Tiers (2026-12-01): Tier L (light)** — TS-only UI slices with green Vitest + green C1: dev-mode proof on the persistent warm cell (hot-deploy, detached Jetty restart, `qa-health` + surface Playwright; no installer-chain reactor, no reprovision). **Tier F (full)** — installer/packaging, server-startup Java, shell/login/auth, deploy descriptors: full path above. Seat records tier in `work-<N>.json`; Erlang BLOCKs wrong-tier choice. **Detached-start mandate:** never `docker exec` a foreground start script and wait on the session — `docker exec -d`, then poll `qa-health` (60s interval, 20min deadline). **Standing 20-minute default:** every waited-on step (waits, cell ops, execs, Playwright) dies/fails at 20:00 — kill the hung leaf, record `timeout_20m_<step>`, retry once by a different method (carve-outs: Maven module builds, end-of-cycle integration). See `modules/perc-qa-automation/README.md`. |
@@ -88,11 +88,11 @@ Hard bans:
 When a **p1–p6/Unset PRODUCT** issue is too big for one PR, **or** an **open product epic** has no children for its **next** phase (Phase 1 shipped ≠ epic done), and it is still eligible (agent-safe, not hard-skip, not In Progress, this slice not blocked by a covering open PR):
 
 1. Prefer **existing** open unassigned children of that parent. If the parent already has an **OPEN** covering PR, **do not** queue another child tonight.
-2. Else define **exactly 3** PR-sized **vertical** slices (user-visible increments such as browse / write / delete — **not** REST vs SPA vs Playwright layers).
-3. **Live run:** create the 3 child issues (`gh issue create`), copy parent `pN`, leave **unassigned**, update parent `## Agent progress (night-issue-prs)`.
-4. **Queue at most one** child as `disposition=implement`. The other two stay backlog (`skip` / omitted). Do not implement the oversized parent as one mega-PR.
+2. Else define **1–2 fat** PR-sized **vertical** slices — prefer one complete user-visible increment (browse+write+delete together when they ship one capability); split into 2 only past reviewable size or across disjoint modules. **Not** REST vs SPA vs Playwright layers, and not one mega-PR for the whole epic.
+3. **Live run:** create the 1–2 fat child issues (`gh issue create`), copy parent `pN`, leave **unassigned**, update parent `## Agent progress (night-issue-prs)`.
+4. **Queue at most one** child as `disposition=implement`. Any other stays backlog (`skip` / omitted). Do not implement the oversized parent as one mega-PR.
 5. Fill remaining `max_issues` slots from **other parents / surfaces**. Empty slots beat same-parent parallel PRs.
-6. Still create all 3 children if planned (backlog for later nights). **“This parent already has children” applies only to that parent.** Unused seats must walk other p1–p6 product epics and create their next-phase 3 children, or record a typed why (`existing_unassigned_children` / `open_covering_pr` / `gated_prerequisite` / `host_install_only` / `human_uat_only` / `no_remaining_product`) — never inferred `NotSafe`.
+6. Still create all planned children (backlog for later nights, 1–2 per the fat-slice rule). **“This parent already has children” applies only to that parent.** Unused seats must walk other p1–p6 product epics and create their next-phase fat children (1–2), or record a typed why (`existing_unassigned_children` / `open_covering_pr` / `gated_prerequisite` / `host_install_only` / `human_uat_only` / `no_remaining_product`) — never inferred `NotSafe`.
 
 ### Fill-until-full (HARD — 2.2.7-draft)
 
@@ -111,7 +111,7 @@ Re-seating a gated issue while its blocker has no open issue and no owner burns 
 2. Each blocker resolves to an open issue (substitute implement candidate) or a `blocker_proposals` row (host files pre-Work, capped); the **first** agent-actionable blocker **takes the seat instead**. Human-only blockers (upgrade windows, customer confirmations, soak sign-offs) are never filed — record `human_blocked_by` + owner, seat goes to the next epic. One level only, max 3 proposals per blocked issue.
 3. Gates discovered at Work claim time follow the same logic (work files the blocker, returns `blocked`), but the spent seat does not chain same-run.
 
-Fallback Work `disposition=split` still creates exactly 3 **vertical** children and ships **only the first** slice the same turn.
+Fallback Work `disposition=split` still creates 1–2 fat **vertical** children and ships **the first** slice the same turn.
 
 ### Gate-hint adjudication (HARD — 2.2.11-draft)
 
@@ -174,7 +174,7 @@ Host install, customer env, and human UAT are **capability skips for that issue�
 
 ### Primary overnight product (HARD — 2.0.6)
 
-Keep building these React surfaces. Empty `max_issues` while any still have unshipped work is a **defect**. File the next 3 vertical children even if the parent already has other open children. Different parents may implement in the **same** run.
+Keep building these React surfaces. Empty `max_issues` while any still have unshipped work is a **defect**. File the next 1–2 fat vertical children even if the parent already has other open children. Different parents may implement in the **same** run.
 
 | Track | Where | Notes |
 |-------|--------|--------|
@@ -511,9 +511,8 @@ Runs when `include_pr_cluster` is true (**independent of** `include_pr_followup`
 
 ### Safety model
 
-- Sequential implementers by default (shared workspace). **Parallel pilot
-  (2.2.12-draft, operator-approved):** up to `max_parallel_work` concurrent
-  Work agents (default 1; pilot 2) **iff** shards are module-disjoint, each
+- Parallel implementers by default (2.2.13-draft, operator-approved 2026-12-01): up to `max_parallel_work` concurrent
+  Work agents (default 2) **iff** shards are module-disjoint, each
   agent gets a host-assigned shard worktree (removed + pruned before DONE),
   no two in-flight PRs touch shared thrash files, and the QA cell is
   serialized unless per-agent cells were provisioned
