@@ -152,4 +152,67 @@ public interface ITemplatesAdaptor {
    *     name is invalid
    */
   TemplateDetail importTemplate(URI baseUri, String xml);
+
+  /**
+   * List stored versions for one assembly template, newest first (#7569, parent #7546).
+   *
+   * <p>Reads require Admin or the {@code sys_securityAuditLogViewer} role property (same AuthZ as
+   * the audit-log read surface).
+   *
+   * @param baseUri the base URI (reserved for HATEOAS)
+   * @param idOrName template uuid or unique name
+   * @param offset zero-based offset into the newest-first sequence
+   * @param limit page size (server clamps)
+   * @return page (never {@code null}); empty when the template has no stored versions
+   * @throws jakarta.ws.rs.WebApplicationException {@code 403} when the caller may not view
+   *     template history; {@code 404} when the template does not exist
+   */
+  TemplateVersionList listTemplateVersions(URI baseUri, String idOrName, int offset, int limit);
+
+  /**
+   * Load one stored template version with its full design-XML definition (#7569).
+   *
+   * <p>Same AuthZ as {@link #listTemplateVersions}.
+   *
+   * @param baseUri the base URI (reserved for HATEOAS)
+   * @param idOrName template uuid or unique name
+   * @param revision canonical per-template revision
+   * @return detail, or {@code null} when the template or revision is not stored
+   * @throws jakarta.ws.rs.WebApplicationException {@code 403} when the caller may not view
+   *     template history
+   */
+  TemplateVersionDetail getTemplateVersion(URI baseUri, String idOrName, int revision);
+
+  /**
+   * Field-level change notes between two stored revisions of one template (#7569).
+   *
+   * <p>Same AuthZ as {@link #listTemplateVersions}.
+   *
+   * @param baseUri the base URI (reserved for HATEOAS)
+   * @param idOrName template uuid or unique name
+   * @param fromRevision older compared revision
+   * @param toRevision newer compared revision
+   * @return compare payload (never {@code null})
+   * @throws jakarta.ws.rs.WebApplicationException {@code 403} when the caller may not view
+   *     template history; {@code 404} when the template or either revision is not stored
+   */
+  TemplateVersionCompare compareTemplateVersions(
+      URI baseUri, String idOrName, int fromRevision, int toRevision);
+
+  /**
+   * Restore a template to a stored previous version (#7569).
+   *
+   * <p>Applies the stored revision's design-XML definition onto the live template and saves it as
+   * a new revision (append-only history — restores never rewrite stored rows). Admin only, and
+   * requires the same design-session lock as {@link #updateTemplate}.
+   *
+   * @param baseUri the base URI (reserved for HATEOAS)
+   * @param idOrName template uuid or unique name
+   * @param revision canonical per-template revision to restore from
+   * @return updated detail (never {@code null})
+   * @throws jakarta.ws.rs.WebApplicationException {@code 403} when the caller is not Admin;
+   *     {@code 404} when the template or revision is not stored; {@code 409} when the
+   *     design-session lock is missing or held by another user
+   */
+  TemplateDetail restoreTemplateVersion(URI baseUri, String idOrName, int revision);
 }

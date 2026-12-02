@@ -27,9 +27,11 @@ import com.percussion.webservices.PSWebserviceUtils;
 import java.time.Instant;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 /**
- * Save/delete hook for assembly-template versioning (#7546).
+ * Save/delete hook for assembly-template versioning (#7546, durable store #7569).
  *
  * <p>Every template save captures a {@link PSTemplateVersion} snapshot and emits a durable
  * design-lifecycle audit row (DESN-2901 create / DESN-2902 update / DESN-2903 delete) carrying the
@@ -95,6 +97,113 @@ final class PSTemplateVersionRecorder {
           DesignErrorCodes.DELETE, resolveActor(), templateName, templateGuid, null);
     } catch (Exception e) {
       log.debug("Template version recording skipped for delete", e);
+    }
+  }
+
+  /**
+   * Deferred save hook (#7569): capture the snapshot and audit payload now (while the request
+   * user is still bound), then persist the snapshot to {@link PSTemplateVersionStore} and emit
+   * the create/update audit row only after the template transaction commits. A rolled-back save
+   * therefore leaves neither a version row nor an audit row. When no transaction synchronization
+   * is active (unit tests, non-transactional callers) the work runs immediately.
+   *
+   * @param template saved template, may be {@code null} (no-op)
+   * @param savedVersion optimistic-lock version read back after flush; {@code null} or {@code < 1}
+   *     records revision {@code 1}
+   * @param isNew {@code true} when the save created the template row (drives DESN-2901 vs
+   *     DESN-2902)
+   * @param store durable version store; when {@code null} the snapshot is skipped but the audit
+   *     row is still emitted (slice-1 behavior) with the optimistic-lock version
+   */
+  static void deferSave(
+      IPSAssemblyTemplate template,
+      Integer savedVersion,
+      boolean isNew,
+      PSTemplateVersionStore store) {
+    if (template == null) {
+      return;
+    }
+    int versionNumber = (savedVersion == null || savedVersion < 1) ? 1 : savedVersion.intValue();
+    String actor = resolveActor();
+    String name = nameOf(template);
+    String guid = guidString(template);
+    PSTemplateVersion snapshot = null;
+    try {
+      if (template instanceof PSAssemblyTemplate concrete) {
+        snapshot = PSTemplateVersion.capture(concrete, versionNumber, actor, Instant.now());
+      }
+    } catch (Exception e) {
+      log.debug("Template version snapshot skipped for save", e);
+    }
+    PSTemplateVersion captured = snapshot;
+    runAfterCommit(
+        () -> {
+          // Persist first: the audit row must carry the canonical store revision (which
+          // diverges from the optimistic-lock version whenever Hibernate skips increments),
+          // so history queries can reliably identify the corresponding REST revision.
+          int auditRevision = versionNumber;
+          if (captured != null && store != null) {
+            try {
+              PSTemplateVersion stored = store.saveSnapshot(captured);
+              if (stored != null) {
+                auditRevision = stored.getVersionNumber();
+              }
+            } catch (Exception e) {
+              log.debug("Durable template version persist skipped for save", e);
+            }
+          }
+          try {
+            var code = isNew ? DesignErrorCodes.CREATE : DesignErrorCodes.UPDATE;
+            emitLifecycleRow(code, actor, name, guid, auditRevision);
+          } catch (Exception e) {
+            log.debug("Template version audit skipped for save", e);
+          }
+        });
+  }
+
+  /**
+   * Deferred delete hook (#7569): same after-commit contract as {@link #deferSave} for the
+   * DESN-2903 delete audit row (deletes persist no version snapshot, only the audit row).
+   *
+   * @param templateName template name when known, may be {@code null}
+   * @param templateGuid GUID string when known, may be {@code null}
+   */
+  static void deferDelete(String templateName, String templateGuid) {
+    String actor = resolveActor();
+    runAfterCommit(
+        () -> {
+          try {
+            emitLifecycleRow(DesignErrorCodes.DELETE, actor, templateName, templateGuid, null);
+          } catch (Exception e) {
+            log.debug("Template version recording skipped for delete", e);
+          }
+        });
+  }
+
+  /**
+   * Run {@code commitWork} after the ambient transaction commits, or immediately when no
+   * transaction synchronization is active.
+   */
+  private static void runAfterCommit(Runnable commitWork) {
+    if (!TransactionSynchronizationManager.isSynchronizationActive()) {
+      commitWork.run();
+      return;
+    }
+    TransactionSynchronizationManager.registerSynchronization(
+        new TransactionSynchronization() {
+          @Override
+          public void afterCommit() {
+            commitWork.run();
+          }
+        });
+  }
+
+  private static String nameOf(IPSAssemblyTemplate template) {
+    try {
+      String name = template.getName();
+      return name == null ? "" : name;
+    } catch (RuntimeException e) {
+      return "";
     }
   }
 

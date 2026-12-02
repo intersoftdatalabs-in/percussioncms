@@ -5769,6 +5769,90 @@
             </index>
         </indexdefinitions>
     </table>
+    <!-- Template versioning durable store (#7569, parent #7546): one row per saved
+         template revision with canonical gap-free per-template REVISION sequencing -->
+    <table name="PSX_TEMPLATE_VERSION" allowSchemaChanges="y" alter="y" delolddata="n" isView="n">
+        <row>
+            <column name="VERSION_ID">
+                <jdbctype>VARCHAR</jdbctype>
+                <size>36</size>
+                <allowsnull>no</allowsnull>
+            </column>
+            <column name="TEMPLATE_ID">
+                <jdbctype>BIGINT</jdbctype>
+                <size/>
+                <allowsnull>no</allowsnull>
+            </column>
+            <column name="REVISION">
+                <jdbctype>INTEGER</jdbctype>
+                <size/>
+                <allowsnull>no</allowsnull>
+            </column>
+            <column name="TEMPLATE_NAME">
+                <jdbctype>VARCHAR</jdbctype>
+                <size>100</size>
+                <allowsnull>yes</allowsnull>
+            </column>
+            <column name="ACTOR">
+                <jdbctype>VARCHAR</jdbctype>
+                <size>255</size>
+                <allowsnull>yes</allowsnull>
+            </column>
+            <column name="CAPTURED_AT">
+                <jdbctype>TIMESTAMP</jdbctype>
+                <allowsnull>no</allowsnull>
+            </column>
+            <column name="DESIGN_XML">
+                <jdbctype>CLOB</jdbctype>
+                <allowsnull>yes</allowsnull>
+            </column>
+            <column name="LABEL">
+                <jdbctype>VARCHAR</jdbctype>
+                <size>100</size>
+                <allowsnull>yes</allowsnull>
+            </column>
+            <column name="ASSEMBLER">
+                <jdbctype>VARCHAR</jdbctype>
+                <size>256</size>
+                <allowsnull>yes</allowsnull>
+            </column>
+            <column name="OUTPUT_FORMAT">
+                <jdbctype>VARCHAR</jdbctype>
+                <size>64</size>
+                <allowsnull>yes</allowsnull>
+            </column>
+            <column name="BINDING_COUNT">
+                <jdbctype>INTEGER</jdbctype>
+                <size/>
+                <allowsnull>no</allowsnull>
+                <defaultvalue>0</defaultvalue>
+            </column>
+            <column name="SLOT_COUNT">
+                <jdbctype>INTEGER</jdbctype>
+                <size/>
+                <allowsnull>no</allowsnull>
+                <defaultvalue>0</defaultvalue>
+            </column>
+            <column name="TEMPLATE_TEXT_LENGTH">
+                <jdbctype>INTEGER</jdbctype>
+                <size/>
+                <allowsnull>no</allowsnull>
+                <defaultvalue>0</defaultvalue>
+            </column>
+        </row>
+        <primarykey>
+            <name>VERSION_ID</name>
+        </primarykey>
+        <indexdefinitions>
+            <index name="IX_TPLVER_TEMPLATE" isUnique="n">
+                <name>TEMPLATE_ID</name>
+            </index>
+            <index name="UQ_TPLVER_REVISION" isUnique="y">
+                <name>TEMPLATE_ID</name>
+                <name>REVISION</name>
+            </index>
+        </indexdefinitions>
+    </table>
     <!-- Authentication, MFA, and Account Recovery tables (Milestone 1) -->
     <table name="PSX_ACCOUNT_SECURITY" allowSchemaChanges="y" alter="y" delolddata="n" isView="n">
         <row>

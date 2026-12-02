@@ -445,6 +445,12 @@ public class PSAssemblyService implements IPSAssemblyService
    private IPSCacheAccess m_cache;
 
    /**
+    * Durable template version store (#7569), wired by spring. Version snapshots
+    * persist after commit via {@link PSTemplateVersionRecorder#deferSave}.
+    */
+   private PSTemplateVersionStore m_templateVersionStore;
+
+   /**
     * The service configuration bean, used in the assembly service to obtain the
     * maximum cached size.
     */
@@ -1635,9 +1641,10 @@ public class PSAssemblyService implements IPSAssemblyService
          IPSAssemblyTemplate managed = session.merge(var);
          session.flush();
 
-         // Template versioning (#7546): snapshot + audit row. Best-effort inside
-         // the recorder — recording never fails the save.
-         PSTemplateVersionRecorder.recordSave(var, savedVersion(managed, var), isNewTemplate);
+         // Template versioning (#7546, durable store #7569): snapshot persisted and
+         // audit row emitted after commit, so rolled-back saves leave no rows.
+         PSTemplateVersionRecorder.deferSave(var, savedVersion(managed, var), isNewTemplate,
+               m_templateVersionStore);
 
          // the object will be evicted by the framework,
          // see PSEhCacheAccessor.notifyEvent()
@@ -2015,9 +2022,10 @@ public class PSAssemblyService implements IPSAssemblyService
          String templateName = template.getName();
          String templateGuid = id == null ? "" : id.toString();
          session.remove(template);
-         // Template versioning (#7546): durable delete audit row. Best-effort inside
-         // the recorder — recording never fails the delete.
-         PSTemplateVersionRecorder.recordDelete(templateName, templateGuid);
+         // Template versioning (#7546, durable store #7569): durable delete audit row
+         // emitted after commit. Best-effort inside the recorder — recording never
+         // fails the delete.
+         PSTemplateVersionRecorder.deferDelete(templateName, templateGuid);
          // The saved object will be (indirectly) evicted by the framework
       }
       catch (DataAccessException e)
@@ -2494,6 +2502,18 @@ public class PSAssemblyService implements IPSAssemblyService
          throw new IllegalArgumentException("cache may not be null");
       }
       m_cache = cache;
+   }
+
+   /**
+    * Set the durable template version store (#7569).
+    *
+    * @param store the store, may be <code>null</code> in unit tests (version
+    *           persistence is then skipped but the audit row is still emitted)
+    */
+   @Autowired(required = false)
+   public void setTemplateVersionStore(PSTemplateVersionStore store)
+   {
+      m_templateVersionStore = store;
    }
 
    /*

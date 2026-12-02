@@ -1,7 +1,7 @@
 ---
 id: admin-template-versioning
 title: Template versioning
-description: How Percussion CMS 8.2 tracks assembly template revisions — per-save snapshots, audit-trail queries, and roadmap for restore and compare
+description: How Percussion CMS 8.2 tracks assembly template revisions — durable per-save versions, history/compare/restore REST, and audit-trail queries
 version: "8.2"
 order: 45
 tags: [admin, design, templates, versioning, audit]
@@ -32,9 +32,18 @@ number (`version` attribute). Recording is best-effort: a versioning failure
 never fails the template save itself.
 
 The save also captures a `PSTemplateVersion` snapshot: template id and name,
-revision number (mirrors the optimistic-lock version after the save), actor,
-capture time, the full design-XML definition, and summary fields (label,
-assembler, output format, binding/slot counts, template text length).
+actor, capture time, the full design-XML definition, and summary fields
+(label, assembler, output format, binding/slot counts, template text
+length). The snapshot is persisted to the durable version store
+(`PSX_TEMPLATE_VERSION`) with a canonical gap-free per-template revision
+number assigned at save time — independent of the entity optimistic-lock
+version, which can repeat across saves. Saves and deletes write their audit
+rows only after the template transaction commits, so a rolled-back save
+leaves neither a version row nor an audit row.
+
+Only the latest 25 revisions per template are kept by default (oldest purged
+on save; `server.properties` key `templateVersionRetentionCount`, `<= 0`
+keeps all).
 
 ## View version history and audit trail
 
@@ -59,6 +68,35 @@ CSV/JSON via `GET /Rhythmyx/rest/auditlog/export?format=csv` for reviews.
 Viewing the audit log requires the Admin role or the
 `sys_securityAuditLogViewer` role property; anyone else receives HTTP 403.
 
+## Version history REST
+
+The durable store is queryable per template (same AuthZ as the audit-log
+surface — Admin or `sys_securityAuditLogViewer`):
+
+```text
+GET /Rhythmyx/rest/templates/{idOrName}/versions?offset=0&limit=50
+GET /Rhythmyx/rest/templates/{idOrName}/versions/{revision}
+GET /Rhythmyx/rest/templates/{idOrName}/versions/compare?from=1&to=3
+```
+
+The list is newest-first with a `total` count. The single-revision read
+includes the full design-XML definition (omitted from list rows), and the
+compare endpoint returns the same field-level change notes as the
+programmatic helper below.
+
+## Restore a previous version
+
+```text
+POST /Rhythmyx/rest/templates/{idOrName}/versions/{revision}/restore
+```
+
+Admin only, and requires the same design-session lock as template edit
+(`POST .../lock`). Restore applies the stored revision's design-XML
+definition onto the live template and saves it as a **new** revision, so
+history stays append-only and the restore itself is versioned and audited
+(`DESN-2902`). A stored revision without a definition cannot be restored
+(HTTP 409).
+
 ## Programmatic compare
 
 Snapshots expose a field-level diff helper for "compare against a previous
@@ -70,13 +108,11 @@ instead of presenting a misleading history.
 
 ## Roadmap (tracked on #7546)
 
-This slice records and audits. Still open:
+Durable store, history/compare REST, and restore REST shipped in this slice.
+Still open:
 
-- A durable version store so snapshots survive restarts independently of the
-  audit log.
-- Restore-a-template-to-a-previous-version and compare endpoints.
 - A Design history panel (template revision list, compare view, restore
   action) with Playwright coverage.
 
-Until those land, treat the audit-log query above as the supported way to
+Until that lands, use the REST endpoints above (or the audit-log query) to
 review template change history.

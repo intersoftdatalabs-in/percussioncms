@@ -31,6 +31,11 @@ import com.percussion.rest.templates.TemplateExport;
 import com.percussion.rest.templates.TemplateFilter;
 import com.percussion.rest.templates.TemplateSlotSummary;
 import com.percussion.rest.templates.TemplateSummary;
+import com.percussion.rest.templates.TemplateVersion;
+import com.percussion.rest.templates.TemplateVersionCompare;
+import com.percussion.rest.templates.TemplateVersionDetail;
+import com.percussion.rest.templates.TemplateVersionList;
+import com.percussion.security.IPSPrincipalAttribute;
 import com.percussion.services.assembly.IPSAssemblyService;
 import com.percussion.services.assembly.IPSAssemblyTemplate;
 import com.percussion.services.assembly.IPSTemplateSlot;
@@ -38,6 +43,9 @@ import com.percussion.services.assembly.PSAssemblyException;
 import com.percussion.services.assembly.PSAssemblyServiceLocator;
 import com.percussion.services.assembly.data.PSAssemblyTemplate;
 import com.percussion.services.assembly.data.PSTemplateBinding;
+import com.percussion.services.assembly.data.PSTemplateVersion;
+import com.percussion.services.assembly.impl.PSTemplateVersionStore;
+import com.percussion.services.audit.PSSystemAuditLogPermission;
 import com.percussion.services.catalog.IPSCatalogItem;
 import com.percussion.services.catalog.IPSCatalogSummary;
 import com.percussion.services.catalog.PSCatalogException;
@@ -49,6 +57,8 @@ import com.percussion.services.locking.data.PSObjectLockSummary;
 import com.percussion.services.error.PSNotFoundException;
 import com.percussion.services.guidmgr.PSGuidManagerLocator;
 import com.percussion.services.guidmgr.data.PSGuid;
+import com.percussion.services.security.IPSRoleMgr;
+import com.percussion.services.security.PSRoleMgrLocator;
 import com.percussion.services.sitemgr.IPSSiteManager;
 import com.percussion.services.sitemgr.PSSiteManagerLocator;
 import com.percussion.services.utils.xml.PSXmlSerializationHelper;
@@ -63,6 +73,7 @@ import com.percussion.utils.xml.PSInvalidXmlException;
 import com.percussion.webservices.PSErrorException;
 import com.percussion.webservices.PSErrorResultsException;
 import com.percussion.webservices.PSErrorsException;
+import com.percussion.webservices.PSWebserviceUtils;
 import com.percussion.webservices.assembly.IPSAssemblyDesignWs;
 import com.percussion.webservices.assembly.PSAssemblyWsLocator;
 import com.percussion.webservices.assembly.data.PSAssemblyTemplateWs;
@@ -79,12 +90,16 @@ import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.Comparator;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.NoSuchElementException;
 import java.util.Set;
 import java.util.function.BooleanSupplier;
+import java.util.function.Function;
+import java.util.function.Supplier;
 import java.util.stream.Collectors;
 
 import org.apache.commons.lang3.StringUtils;
@@ -141,6 +156,24 @@ public class TemplateAdaptor implements ITemplatesAdaptor {
    */
   @Autowired
   private IPSUserService userService;
+
+  /**
+   * Durable template version store (#7569), injected by Spring in production. Unit tests inject a
+   * mock via {@link #setVersionStore}; {@code null} maps version reads to 503 (same contract as
+   * other unconfigured collaborators, e.g. design WS on lock paths).
+   */
+  @Autowired(required = false)
+  private PSTemplateVersionStore versionStore;
+
+  /**
+   * Test seams for template-history AuthZ (production defaults resolve the live caller). Follows
+   * the {@link AuditLogAdaptor} viewer-role pattern: Admin always allowed, otherwise any role
+   * carrying {@code sys_securityAuditLogViewer}.
+   */
+  private Supplier<List<String>> userRolesSupplier = PSWebserviceUtils::getUserRoles;
+
+  private Function<String, Boolean> roleViewerChecker =
+      TemplateAdaptor::roleHasViewerPropertyFromRoleMgr;
 
   public TemplateAdaptor() {
     this(
@@ -983,6 +1016,429 @@ public class TemplateAdaptor implements ITemplatesAdaptor {
       }
     }
     return false;
+  }
+
+  /** Package-visible for version-history unit tests that inject a mock store. */
+  void setVersionStore(PSTemplateVersionStore versionStore) {
+    this.versionStore = versionStore;
+  }
+
+  /** Package-visible for version-history unit tests (caller roles seam). */
+  void setUserRolesSupplier(Supplier<List<String>> userRolesSupplier) {
+    this.userRolesSupplier =
+        userRolesSupplier != null ? userRolesSupplier : PSWebserviceUtils::getUserRoles;
+  }
+
+  /** Package-visible for version-history unit tests (viewer role-property seam). */
+  void setRoleViewerChecker(Function<String, Boolean> roleViewerChecker) {
+    this.roleViewerChecker =
+        roleViewerChecker != null ? roleViewerChecker : TemplateAdaptor::roleHasViewerPropertyFromRoleMgr;
+  }
+
+  @Override
+  public TemplateVersionList listTemplateVersions(
+      URI baseUri, String idOrName, int offset, int limit) {
+    // baseUri reserved for HATEOAS link building
+    requireTemplateHistoryViewer();
+    if (StringUtils.isBlank(idOrName)) {
+      throw new IllegalArgumentException("idOrName is required");
+    }
+    String trimmed = idOrName.trim();
+    try {
+      IPSAssemblyTemplate template = resolveTemplate(trimmed);
+      if (template == null || template.getGUID() == null) {
+        throw new WebApplicationException("Template not found: " + idOrName, 404);
+      }
+      PSTemplateVersionStore store = requireVersionStore();
+      long templateId = template.getGUID().longValue();
+      List<TemplateVersion> versions =
+          store.listVersions(templateId, offset, limit).stream()
+              .map(TemplateAdaptor::toVersionDto)
+              .collect(Collectors.toList());
+      long total = store.countVersions(templateId);
+      return new TemplateVersionList(versions, total, Math.max(0, offset), limit);
+    } catch (WebApplicationException e) {
+      throw e;
+    } catch (PSAssemblyException e) {
+      if (isTemplateMissing(e)) {
+        throw new WebApplicationException("Template not found: " + idOrName, 404);
+      }
+      log.error(
+          "Failed to list template versions {} ({}): {}",
+          idOrName,
+          e.getClass().getName(),
+          e.getMessage(),
+          e);
+      throw new WebApplicationException(e, 500);
+    } catch (PSNotFoundException e) {
+      throw new WebApplicationException("Template not found: " + idOrName, 404);
+    } catch (Exception e) {
+      log.error(
+          "Failed to list template versions {} ({}): {}",
+          idOrName,
+          e.getClass().getName(),
+          e.getMessage(),
+          e);
+      throw new WebApplicationException(e, 500);
+    }
+  }
+
+  @Override
+  public TemplateVersionDetail getTemplateVersion(URI baseUri, String idOrName, int revision) {
+    // baseUri reserved for HATEOAS link building
+    requireTemplateHistoryViewer();
+    if (StringUtils.isBlank(idOrName)) {
+      throw new IllegalArgumentException("idOrName is required");
+    }
+    if (revision < 1) {
+      throw new IllegalArgumentException("revision must be >= 1");
+    }
+    String trimmed = idOrName.trim();
+    try {
+      IPSAssemblyTemplate template = resolveTemplate(trimmed);
+      if (template == null || template.getGUID() == null) {
+        return null;
+      }
+      PSTemplateVersionStore store = requireVersionStore();
+      return store
+          .findVersion(template.getGUID().longValue(), revision)
+          .map(TemplateAdaptor::toVersionDetailDto)
+          .orElse(null);
+    } catch (WebApplicationException e) {
+      throw e;
+    } catch (PSAssemblyException e) {
+      if (isTemplateMissing(e)) {
+        return null;
+      }
+      log.error(
+          "Failed to load template version {} revision {} ({}): {}",
+          idOrName,
+          revision,
+          e.getClass().getName(),
+          e.getMessage(),
+          e);
+      throw new WebApplicationException(e, 500);
+    } catch (PSNotFoundException e) {
+      return null;
+    } catch (IllegalArgumentException e) {
+      log.debug("Invalid template idOrName {}: {}", idOrName, e.getMessage());
+      return null;
+    } catch (Exception e) {
+      log.error(
+          "Failed to load template version {} revision {} ({}): {}",
+          idOrName,
+          revision,
+          e.getClass().getName(),
+          e.getMessage(),
+          e);
+      throw new WebApplicationException(e, 500);
+    }
+  }
+
+  @Override
+  public TemplateVersionCompare compareTemplateVersions(
+      URI baseUri, String idOrName, int fromRevision, int toRevision) {
+    // baseUri reserved for HATEOAS link building
+    requireTemplateHistoryViewer();
+    if (StringUtils.isBlank(idOrName)) {
+      throw new IllegalArgumentException("idOrName is required");
+    }
+    if (fromRevision < 1 || toRevision < 1) {
+      throw new IllegalArgumentException("revisions must be >= 1");
+    }
+    String trimmed = idOrName.trim();
+    try {
+      IPSAssemblyTemplate template = resolveTemplate(trimmed);
+      if (template == null || template.getGUID() == null) {
+        throw new WebApplicationException("Template not found: " + idOrName, 404);
+      }
+      PSTemplateVersionStore store = requireVersionStore();
+      long templateId = template.getGUID().longValue();
+      List<String> notes;
+      try {
+        notes = store.compare(templateId, fromRevision, toRevision);
+      } catch (NoSuchElementException e) {
+        throw new WebApplicationException(e.getMessage(), 404);
+      }
+      TemplateVersionCompare compared = new TemplateVersionCompare();
+      compared.setTemplateId(templateId);
+      compared.setFromRevision(fromRevision);
+      compared.setToRevision(toRevision);
+      compared.setNotes(notes);
+      return compared;
+    } catch (WebApplicationException e) {
+      throw e;
+    } catch (PSAssemblyException e) {
+      if (isTemplateMissing(e)) {
+        throw new WebApplicationException("Template not found: " + idOrName, 404);
+      }
+      log.error(
+          "Failed to compare template versions {} ({}): {}",
+          idOrName,
+          e.getClass().getName(),
+          e.getMessage(),
+          e);
+      throw new WebApplicationException(e, 500);
+    } catch (PSNotFoundException e) {
+      throw new WebApplicationException("Template not found: " + idOrName, 404);
+    } catch (Exception e) {
+      log.error(
+          "Failed to compare template versions {} ({}): {}",
+          idOrName,
+          e.getClass().getName(),
+          e.getMessage(),
+          e);
+      throw new WebApplicationException(e, 500);
+    }
+  }
+
+  @Override
+  public TemplateDetail restoreTemplateVersion(URI baseUri, String idOrName, int revision) {
+    // baseUri reserved for HATEOAS link building
+    requireAdmin();
+    requireSessionUserForDesignWrite();
+    if (StringUtils.isBlank(idOrName)) {
+      throw new IllegalArgumentException("idOrName is required");
+    }
+    if (revision < 1) {
+      throw new IllegalArgumentException("revision must be >= 1");
+    }
+    String trimmed = idOrName.trim();
+    if (trimmed.contains("*")) {
+      throw new IllegalArgumentException("idOrName must not contain wildcards");
+    }
+    try {
+      IPSAssemblyTemplate current = resolveTemplate(trimmed);
+      if (current == null || current.getGUID() == null) {
+        throw new WebApplicationException("Template not found: " + idOrName, 404);
+      }
+      PSTemplateVersionStore store = requireVersionStore();
+      long templateId = current.getGUID().longValue();
+      PSTemplateVersion snapshot =
+          store
+              .findVersion(templateId, revision)
+              .orElseThrow(
+                  () ->
+                      new WebApplicationException(
+                          "Template version not found: " + idOrName + " revision " + revision,
+                          404));
+      String designXml = snapshot.getDesignXml();
+      if (StringUtils.isBlank(designXml)) {
+        throw new WebApplicationException(
+            "Template version has no stored definition: " + idOrName + " revision " + revision,
+            409);
+      }
+      requireHeldLock(
+          current.getGUID(), "Could not restore template; design lock required");
+      IPSGuid keepGuid = current.getGUID();
+      // fromXML nulls the optimistic-lock @Version (suppressed in design XML); snapshot and
+      // restore the live persistence versions first so merge updates the existing rows instead
+      // of treating them as transient inserts (#2540, same pattern as loadByType).
+      Integer liveTemplateVersion = liveVersion(current);
+      Map<Long, Integer> liveBindingVersions = liveBindingVersions(current);
+      applyDesignXml(current, designXml, keepGuid);
+      restoreLiveVersions(current, liveTemplateVersion, liveBindingVersions);
+      asmSvc.saveTemplate(current);
+      // Reload by GUID, not by request name: applying the stored XML can restore an earlier
+      // name, so a name-based reload would 404/500 after an otherwise successful restore.
+      return toDetail(reloadRestoredTemplate(keepGuid, current));
+    } catch (WebApplicationException | IllegalStateException e) {
+      throw e;
+    } catch (PSAssemblyException e) {
+      if (isTemplateMissing(e)) {
+        throw new WebApplicationException("Template not found: " + idOrName, 404);
+      }
+      log.error(
+          "Failed to restore template {} to revision {} ({}): {}",
+          idOrName,
+          revision,
+          e.getClass().getName(),
+          e.getMessage(),
+          e);
+      throw new WebApplicationException(e, 500);
+    } catch (PSNotFoundException e) {
+      throw new WebApplicationException("Template not found: " + idOrName, 404);
+    } catch (IllegalArgumentException e) {
+      throw e;
+    } catch (Exception e) {
+      log.error(
+          "Failed to restore template {} to revision {} ({}): {}",
+          idOrName,
+          revision,
+          e.getClass().getName(),
+          e.getMessage(),
+          e);
+      throw new WebApplicationException(e, 500);
+    }
+  }
+
+  /**
+   * History-read AuthZ (#7569): Admin always allowed, otherwise any caller role carrying {@code
+   * sys_securityAuditLogViewer} (same surface contract as the audit-log read API). Unauthorized
+   * callers surface as HTTP 403 via the resource.
+   */
+  private void requireTemplateHistoryViewer() {
+    boolean admin;
+    try {
+      admin = adminChecker.getAsBoolean();
+    } catch (WebApplicationException e) {
+      throw e;
+    } catch (RuntimeException e) {
+      log.debug("Admin check failed: {}", e.getMessage());
+      admin = false;
+    }
+    if (admin) {
+      return;
+    }
+    List<String> roles;
+    try {
+      roles = userRolesSupplier.get();
+    } catch (RuntimeException e) {
+      log.debug("Template history viewer role lookup failed: {}", e.getMessage());
+      roles = List.of();
+    }
+    boolean viewer =
+        PSSystemAuditLogPermission.allows(
+            roles, role -> roleViewerChecker.apply(role));
+    if (!viewer) {
+      throw new WebApplicationException(
+          "Admin role or sys_securityAuditLogViewer role property required to view template history",
+          Response.Status.FORBIDDEN);
+    }
+  }
+
+  private PSTemplateVersionStore requireVersionStore() {
+    if (versionStore == null) {
+      throw new WebApplicationException("Template version store not configured", 503);
+    }
+    return versionStore;
+  }
+
+  private static TemplateVersion toVersionDto(PSTemplateVersion snapshot) {
+    TemplateVersion dto = new TemplateVersion();
+    dto.setTemplateId(snapshot.getTemplateId());
+    dto.setTemplateName(snapshot.getTemplateName());
+    dto.setRevision(snapshot.getVersionNumber());
+    dto.setActor(snapshot.getActor());
+    dto.setCapturedAt(snapshot.getCapturedAt());
+    dto.setLabel(snapshot.getLabel());
+    dto.setAssembler(snapshot.getAssembler());
+    dto.setOutputFormat(snapshot.getOutputFormat());
+    dto.setBindingCount(snapshot.getBindingCount());
+    dto.setSlotCount(snapshot.getSlotCount());
+    dto.setTemplateTextLength(snapshot.getTemplateTextLength());
+    return dto;
+  }
+
+  private static TemplateVersionDetail toVersionDetailDto(PSTemplateVersion snapshot) {
+    TemplateVersionDetail dto = new TemplateVersionDetail();
+    dto.setTemplateId(snapshot.getTemplateId());
+    dto.setTemplateName(snapshot.getTemplateName());
+    dto.setRevision(snapshot.getVersionNumber());
+    dto.setActor(snapshot.getActor());
+    dto.setCapturedAt(snapshot.getCapturedAt());
+    dto.setLabel(snapshot.getLabel());
+    dto.setAssembler(snapshot.getAssembler());
+    dto.setOutputFormat(snapshot.getOutputFormat());
+    dto.setBindingCount(snapshot.getBindingCount());
+    dto.setSlotCount(snapshot.getSlotCount());
+    dto.setTemplateTextLength(snapshot.getTemplateTextLength());
+    dto.setDesignXml(snapshot.getDesignXml());
+    return dto;
+  }
+
+  static boolean roleHasViewerPropertyFromRoleMgr(String roleName) {
+    try {
+      IPSRoleMgr roleMgr = PSRoleMgrLocator.getRoleManager();
+      Set<IPSPrincipalAttribute> attrs = roleMgr.getRoleAttributes(roleName);
+      if (attrs == null || attrs.isEmpty()) {
+        return false;
+      }
+      for (IPSPrincipalAttribute attr : attrs) {
+        if (attr == null || attr.getName() == null) {
+          continue;
+        }
+        if (PSSystemAuditLogPermission.ROLE_PROPERTY.equalsIgnoreCase(attr.getName())) {
+          return PSSystemAuditLogPermission.isTruthyPropertyValue(attr.getValues());
+        }
+      }
+      return false;
+    } catch (Exception e) {
+      log.debug("Failed to load role attributes for {}", roleName, e);
+      return false;
+    }
+  }
+
+  /**
+   * Reload a just-restored template by GUID for the response detail. Name-based reload would
+   * fail when the stored revision predates a rename (the apply restores the earlier name, so the
+   * request name no longer resolves). Falls back to the pre-save instance when the reload
+   * fails.
+   */
+  private IPSAssemblyTemplate reloadRestoredTemplate(
+      IPSGuid keepGuid, IPSAssemblyTemplate fallback) {
+    try {
+      IPSAssemblyTemplate reloaded = asmSvc.loadTemplate(keepGuid, true);
+      return reloaded != null ? reloaded : fallback;
+    } catch (Exception e) {
+      log.debug("Restored template reload by GUID failed; returning pre-save state", e);
+      return fallback;
+    }
+  }
+
+  /** Whether an assembly failure is the missing-template case (maps to 404, not 500). */
+  private static boolean isTemplateMissing(PSAssemblyException e) {
+    return e != null && e.getErrorCode() == AssemblyErrorCodes.TEMPLATE_MISSING.numericCode();
+  }
+
+  private static Integer liveVersion(IPSAssemblyTemplate template) {
+    try {
+      if (template instanceof PSAssemblyTemplate concrete) {
+        return concrete.getVersion();
+      }
+    } catch (RuntimeException e) {
+      log.debug("Live template version unreadable; restore will treat rows as new", e);
+    }
+    return null;
+  }
+
+  private static Map<Long, Integer> liveBindingVersions(IPSAssemblyTemplate template) {
+    Map<Long, Integer> versions = new HashMap<>();
+    try {
+      for (PSTemplateBinding binding : template.getBindings()) {
+        if (binding != null && binding.getId() != null && binding.getVersion() != null) {
+          versions.put(binding.getId(), binding.getVersion());
+        }
+      }
+    } catch (RuntimeException e) {
+      log.debug("Live binding versions unreadable; restore will treat rows as new", e);
+    }
+    return versions;
+  }
+
+  private static void restoreLiveVersions(
+      IPSAssemblyTemplate template,
+      Integer liveTemplateVersion,
+      Map<Long, Integer> liveBindingVersions) {
+    if (!(template instanceof PSAssemblyTemplate concrete)) {
+      return;
+    }
+    try {
+      if (liveTemplateVersion != null) {
+        concrete.setVersion(liveTemplateVersion);
+      }
+      for (PSTemplateBinding binding : concrete.getBindings()) {
+        if (binding == null || binding.getId() == null) {
+          continue;
+        }
+        Integer version = liveBindingVersions.get(binding.getId());
+        if (version != null) {
+          binding.setVersion(version);
+        }
+      }
+    } catch (RuntimeException e) {
+      log.debug("Live persistence versions unrestorable; merge may treat rows as new", e);
+    }
   }
 
   private static void requireSessionUserForDesignWrite() {

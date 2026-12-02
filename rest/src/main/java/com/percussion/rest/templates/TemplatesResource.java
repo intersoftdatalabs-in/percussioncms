@@ -570,4 +570,195 @@ public class TemplatesResource {
     }
     return base;
   }
+
+  /**
+   * Lists stored versions for one assembly template, newest first (#7569).
+   *
+   * @param idOrName template uuid or unique name
+   * @param offset zero-based offset into the newest-first sequence
+   * @param limit page size (server clamps)
+   * @return version page with total
+   */
+  @GET
+  @Path("/{idOrName}/versions")
+  @Produces({MediaType.APPLICATION_JSON})
+  @Operation(
+      summary = "List stored template versions",
+      description =
+          "Newest-first page of durable template versions with canonical per-template"
+              + " revisions. Requires Admin or the sys_securityAuditLogViewer role property"
+              + " (same AuthZ as the audit-log read surface).",
+      responses = {
+        @ApiResponse(
+            responseCode = "200",
+            description = "OK",
+            content = @Content(schema = @Schema(implementation = TemplateVersionList.class))),
+        @ApiResponse(responseCode = "400", description = "Invalid input"),
+        @ApiResponse(responseCode = "403", description = "Caller may not view template history"),
+        @ApiResponse(responseCode = "404", description = "Template not found"),
+        @ApiResponse(responseCode = "500", description = "Error")
+      })
+  public TemplateVersionList listTemplateVersions(
+      @PathParam("idOrName") String idOrName,
+      @QueryParam("offset") @DefaultValue("0") int offset,
+      @QueryParam("limit") @DefaultValue("50") int limit) {
+    try {
+      TemplateVersionList page =
+          adaptor.listTemplateVersions(uriInfo.getBaseUri(), idOrName, offset, limit);
+      if (page == null) {
+        throw new WebApplicationException("Template not found: " + idOrName, 404);
+      }
+      return page;
+    } catch (WebApplicationException e) {
+      throw e;
+    } catch (IllegalArgumentException e) {
+      throw new WebApplicationException(e.getMessage(), 400);
+    } catch (Exception e) {
+      throw new WebApplicationException(e, 500);
+    }
+  }
+
+  /**
+   * Loads one stored template version with its full design-XML definition (#7569).
+   *
+   * @param idOrName template uuid or unique name
+   * @param revision canonical per-template revision
+   * @return version detail including design XML
+   */
+  @GET
+  @Path("/{idOrName}/versions/{revision}")
+  @Produces({MediaType.APPLICATION_JSON})
+  @Operation(
+      summary = "Get one stored template version",
+      description =
+          "Loads a single stored template revision with its full design-XML definition"
+              + " (the restore source of truth). Requires Admin or the"
+              + " sys_securityAuditLogViewer role property.",
+      responses = {
+        @ApiResponse(
+            responseCode = "200",
+            description = "OK",
+            content = @Content(schema = @Schema(implementation = TemplateVersionDetail.class))),
+        @ApiResponse(responseCode = "400", description = "Invalid input"),
+        @ApiResponse(responseCode = "403", description = "Caller may not view template history"),
+        @ApiResponse(responseCode = "404", description = "Template or revision not found"),
+        @ApiResponse(responseCode = "500", description = "Error")
+      })
+  public TemplateVersionDetail getTemplateVersion(
+      @PathParam("idOrName") String idOrName, @PathParam("revision") int revision) {
+    try {
+      TemplateVersionDetail detail =
+          adaptor.getTemplateVersion(uriInfo.getBaseUri(), idOrName, revision);
+      if (detail == null) {
+        throw new WebApplicationException(
+            "Template version not found: " + idOrName + " revision " + revision, 404);
+      }
+      return detail;
+    } catch (WebApplicationException e) {
+      throw e;
+    } catch (IllegalArgumentException e) {
+      throw new WebApplicationException(e.getMessage(), 400);
+    } catch (Exception e) {
+      throw new WebApplicationException(e, 500);
+    }
+  }
+
+  /**
+   * Compares two stored revisions of one template (#7569).
+   *
+   * @param idOrName template uuid or unique name
+   * @param from older compared revision
+   * @param to newer compared revision
+   * @return field-level change notes
+   */
+  @GET
+  @Path("/{idOrName}/versions/compare")
+  @Produces({MediaType.APPLICATION_JSON})
+  @Operation(
+      summary = "Compare two stored template versions",
+      description =
+          "Field-level change notes between two stored revisions of one template."
+              + " Requires Admin or the sys_securityAuditLogViewer role property.",
+      responses = {
+        @ApiResponse(
+            responseCode = "200",
+            description = "OK",
+            content = @Content(schema = @Schema(implementation = TemplateVersionCompare.class))),
+        @ApiResponse(responseCode = "400", description = "Invalid input"),
+        @ApiResponse(responseCode = "403", description = "Caller may not view template history"),
+        @ApiResponse(responseCode = "404", description = "Template or revision not found"),
+        @ApiResponse(responseCode = "500", description = "Error")
+      })
+  public TemplateVersionCompare compareTemplateVersions(
+      @PathParam("idOrName") String idOrName,
+      @QueryParam("from") int from,
+      @QueryParam("to") int to) {
+    try {
+      TemplateVersionCompare compared =
+          adaptor.compareTemplateVersions(uriInfo.getBaseUri(), idOrName, from, to);
+      if (compared == null) {
+        throw new WebApplicationException("Template not found: " + idOrName, 404);
+      }
+      return compared;
+    } catch (WebApplicationException e) {
+      throw e;
+    } catch (IllegalArgumentException e) {
+      throw new WebApplicationException(e.getMessage(), 400);
+    } catch (Exception e) {
+      throw new WebApplicationException(e, 500);
+    }
+  }
+
+  /**
+   * Restores a template to a stored previous version (#7569).
+   *
+   * <p>Applies the stored revision's design XML onto the live template and saves it as a new
+   * revision (append-only history). Admin only; requires the same design-session lock as PUT
+   * (POST .../lock).
+   *
+   * @param idOrName template uuid or unique name
+   * @param revision canonical per-template revision to restore from
+   * @return updated template detail
+   */
+  @POST
+  @Path("/{idOrName}/versions/{revision}/restore")
+  @Produces({MediaType.APPLICATION_JSON})
+  @Operation(
+      summary = "Restore template to a stored version",
+      description =
+          "Admin-only restore: applies the stored revision's design-XML definition onto the"
+              + " live template and saves it as a new revision (history stays append-only)."
+              + " Requires a design-session lock already held by the current user/session"
+              + " (POST .../lock).",
+      responses = {
+        @ApiResponse(
+            responseCode = "200",
+            description = "Restored (lock is still held)",
+            content = @Content(schema = @Schema(implementation = TemplateDetail.class))),
+        @ApiResponse(responseCode = "400", description = "Invalid input"),
+        @ApiResponse(responseCode = "403", description = "Admin role required"),
+        @ApiResponse(responseCode = "404", description = "Template or revision not found"),
+        @ApiResponse(
+            responseCode = "409",
+            description = "Design lock required, or locked by another user"),
+        @ApiResponse(responseCode = "500", description = "Error")
+      })
+  public TemplateDetail restoreTemplateVersion(
+      @PathParam("idOrName") String idOrName, @PathParam("revision") int revision) {
+    try {
+      TemplateDetail detail =
+          adaptor.restoreTemplateVersion(uriInfo.getBaseUri(), idOrName, revision);
+      if (detail == null) {
+        throw new WebApplicationException(
+            "Template version not found: " + idOrName + " revision " + revision, 404);
+      }
+      return detail;
+    } catch (WebApplicationException e) {
+      throw e;
+    } catch (IllegalArgumentException e) {
+      throw new WebApplicationException(e.getMessage(), 400);
+    } catch (Exception e) {
+      throw new WebApplicationException(e, 500);
+    }
+  }
 }

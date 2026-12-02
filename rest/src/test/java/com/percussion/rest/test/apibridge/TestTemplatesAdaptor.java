@@ -25,6 +25,9 @@ import com.percussion.rest.templates.TemplateDetail;
 import com.percussion.rest.templates.TemplateExport;
 import com.percussion.rest.templates.TemplateFilter;
 import com.percussion.rest.templates.TemplateSummary;
+import com.percussion.rest.templates.TemplateVersionCompare;
+import com.percussion.rest.templates.TemplateVersionDetail;
+import com.percussion.rest.templates.TemplateVersionList;
 import java.net.URI;
 import java.util.List;
 import org.springframework.context.annotation.Lazy;
@@ -87,6 +90,27 @@ public class TestTemplatesAdaptor implements ITemplatesAdaptor {
 
   @Override
   public TemplateDetail importTemplate(URI baseUri, String xml) {
+    return null;
+  }
+
+  @Override
+  public TemplateVersionList listTemplateVersions(URI baseUri, String idOrName, int offset, int limit) {
+    return new TemplateVersionList();
+  }
+
+  @Override
+  public TemplateVersionDetail getTemplateVersion(URI baseUri, String idOrName, int revision) {
+    return null;
+  }
+
+  @Override
+  public TemplateVersionCompare compareTemplateVersions(
+      URI baseUri, String idOrName, int fromRevision, int toRevision) {
+    return new TemplateVersionCompare();
+  }
+
+  @Override
+  public TemplateDetail restoreTemplateVersion(URI baseUri, String idOrName, int revision) {
     return null;
   }
 }
