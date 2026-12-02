@@ -24,7 +24,10 @@ Percussion CMS **8.2** loads **modern component packages**. Product Widget Build
 create, and shipped product packages already write **modern** format only.
 
 This page is the operator **convert → deploy modern** path for **customer** definition
-XML that remains after upgrade.
+XML that remains after upgrade. For the linear end-to-end sequence first, start at
+[Legacy definition XML upgrade path](id:admin-legacy-definition-xml-upgrade-path)
+(detect → dry-run report → migrate → verify); this page is the deep reference
+behind each of those steps.
 
 ## 8.2 support statement
 
@@ -330,6 +333,7 @@ shrinks. Waiver sets stay empty — do not re-add package dirs without an ADR.
 
 ## Related
 
+- [Legacy definition XML upgrade path](id:admin-legacy-definition-xml-upgrade-path)
 - [Upgrade Overview](id:upgrade-overview)
 - [Product page packages](id:developer-page-packages)
 - [Design templates](id:admin-design-templates)

@@ -96,7 +96,8 @@ After the installer upgrade:
 4. There is no shim to keep and no waiver path for unconverted ids — convert remaining
    customer XML with the cookbook below; unconverted ids error until converted.
 
-Cookbook: [Convert definition XML (dual-run)](id:admin-definition-xml-dual-run).
+Linear runbook (start here): [Legacy definition XML upgrade path](id:admin-legacy-definition-xml-upgrade-path) — detect → dry-run → migrate → verify.
+Deep cookbook: [Convert definition XML (dual-run)](id:admin-definition-xml-dual-run).
 Do not confuse this with retired **dual-ship** page `*.templateDef` files — see
 [Product page packages](id:developer-page-packages).
 

@@ -17,9 +17,11 @@ XML as upgrade input and emit normalized `component-package.json` manifests plus
 template sources. This page shows what normalization does to each definition kind
 with minimal before/after samples.
 
-This page is the **what-changes** companion. The step-by-step operator cookbook
-(inventory → compile → deploy → smoke → remove XML) lives at
-[Convert definition XML (dual-run)](id:admin-definition-xml-dual-run).
+This page is the **what-changes** companion. The linear operator runbook
+(detect → dry-run → migrate → deploy → verify → remove XML) lives at
+[Legacy definition XML upgrade path](id:admin-legacy-definition-xml-upgrade-path);
+the deep step-by-step cookbook (inventory → compile → deploy → smoke → remove XML)
+lives at [Convert definition XML (dual-run)](id:admin-definition-xml-dual-run).
 
 ## What normalization means
 
@@ -309,6 +311,7 @@ convert list, BLOCKED rows name what to fix first.
 
 ## Related
 
+- [Legacy definition XML upgrade path](id:admin-legacy-definition-xml-upgrade-path)
 - [Convert definition XML (dual-run)](id:admin-definition-xml-dual-run)
 - [Product page packages](id:developer-page-packages)
 - [Design templates](id:admin-design-templates)
