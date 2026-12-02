@@ -265,6 +265,27 @@ A full run with skips is still a passing run; the results JSON
 (`test-results/coverage-matrix-index.json`) records which services were proven and which
 skipped, so there are no unexplained passes.
 
+## Zero-gap contract (CI drift guard, #7556)
+
+SC-004 holds on every tip through two halves:
+
+- **Cell-free (CI):** `tests/unit/coverage-matrix-index.test.js` proves every
+  registry entry resolves to something the repo ships — every pinned `perc*`
+  type has a shipped `*.itemDef.contentType`, every DTS service has a
+  `SERVICE_MATRICES` deep-matrix path that exists on disk, every proving
+  widget named by a service is a pinned widget, and every dynamic widget
+  resolves through the registry to an on-disk deep spec. The only allowed
+  gaps are the seven intentional skips named in that same test (3
+  `SYSTEM_EXCLUSIONS`, 3 `WIDGET_EXCLUSIONS`, metadata's missing dedicated
+  widget) — a new gap fails the suite by name. `rff*` pins are legacy
+  FastForward types with no itemDef; they stay bound by the live legs below.
+- **Live cell:** `tests/content-create-inventory.spec.js` proves the reverse
+  direction for content types (the CMS catalog holds nothing unaccounted),
+  and the widget template closure in
+  `tests/unit/published-widget-matrix.test.js` proves it for widgets.
+
+Counts are unchanged (54 types, 44 widgets, 6 services).
+
 ## Fixture rebuild
 
 The fixture site is rebuildable from the cell tooling alone — no manual

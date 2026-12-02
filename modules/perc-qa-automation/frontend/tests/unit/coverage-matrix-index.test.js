@@ -43,6 +43,9 @@ const {
   docPagePath,
   indexSummary,
 } = require("../helpers/coverage-matrix-index");
+const createMatrix = require("../helpers/content-create-matrix");
+const widgetMatrix = require("../helpers/published-widget-matrix");
+const dtsMatrix = require("../helpers/dts-interaction-matrix");
 
 const FRONTEND_DIR = path.join(__dirname, "..");
 const HELPERS_DIR = path.join(FRONTEND_DIR, "helpers");
@@ -129,6 +132,170 @@ describe("coverage-matrix-index helper", () => {
       assert.ok(
         fs.statSync(absolute).isFile(),
         `${service}: registry path ${spec} is not a file`,
+      );
+    }
+  });
+
+  it("matches every shipped type and widget to a matrix-registry entry (#7556)", () => {
+    // SC-004 zero-unexplained-gaps, cell-free half of the contract: every
+    // registry entry must resolve to something the repo actually ships, and
+    // every intentional gap is named in the skips ledger below. Generalizes
+    // the #7415 registry-path existence pin to the type/widget registries.
+    // The reverse direction for content types (shipped catalog -> registry)
+    // stays the live inventory spec's job — it needs the CMS catalog; the
+    // widget side already closes both directions in
+    // published-widget-matrix.test.js.
+    const repoRoot = repoRootFromHelper(HELPERS_DIR);
+    const frontendDir = path.resolve(__dirname, "..", "..");
+    const packagesDir = path.join(
+      repoRoot,
+      "modules",
+      "perc-packages",
+      "src",
+      "main",
+      "resources",
+      "Packages",
+    );
+
+    // Every pinned perc* content type has a shipped itemDef on disk; rff*
+    // pins are legacy FastForward types with no itemDef, bound instead by
+    // the live catalog legs (inventory + live-detail specs).
+    const itemDefs = new Set();
+    for (const pkg of fs.readdirSync(packagesDir, { withFileTypes: true })) {
+      if (!pkg.isDirectory()) {
+        continue;
+      }
+      for (const file of fs.readdirSync(path.join(packagesDir, pkg.name))) {
+        const match = /^(.*)\.itemDef\.contentType$/.exec(file);
+        if (match) {
+          itemDefs.add(match[1]);
+        }
+      }
+    }
+    assert.ok(itemDefs.size > 0, "shipped itemDef scan finds content types");
+    const pinnedTypeNames = new Set(
+      createMatrix.BUILT_IN_TYPES.map((entry) => entry.name),
+    );
+    for (const entry of createMatrix.BUILT_IN_TYPES) {
+      if (/^perc/.test(entry.name)) {
+        assert.ok(
+          itemDefs.has(entry.name),
+          `${entry.name}: pinned type has no shipped *.itemDef.contentType`,
+        );
+      } else {
+        assert.match(
+          entry.name,
+          /^rff/,
+          `${entry.name}: non-perc pins are legacy rff types only`,
+        );
+      }
+    }
+
+    // Every DTS service has a deep-matrix registry entry (service -> registry).
+    for (const entry of dtsMatrix.DTS_SERVICES) {
+      assert.ok(
+        Object.prototype.hasOwnProperty.call(SERVICE_MATRICES, entry.name),
+        `${entry.name}: DTS service has no SERVICE_MATRICES registry entry`,
+      );
+    }
+
+    // Every proving widget named by a DTS service resolves to the widget
+    // registry (service evidence -> widget entry).
+    const pinnedWidgetNames = new Set(
+      widgetMatrix.WIDGETS.map((entry) => entry.name),
+    );
+    for (const entry of dtsMatrix.DTS_SERVICES) {
+      if (entry.widget === null) {
+        continue;
+      }
+      assert.ok(
+        pinnedWidgetNames.has(entry.widget),
+        `${entry.name}: proving widget ${entry.widget} has no published-widget-matrix entry`,
+      );
+    }
+
+    // Every dynamic widget resolves through the registry to an on-disk deep
+    // spec (widget -> registry -> disk).
+    for (const entry of widgetMatrix.WIDGETS) {
+      if (entry.dts === null) {
+        continue;
+      }
+      const spec = SERVICE_MATRICES[entry.dts];
+      assert.ok(
+        typeof spec === "string" && spec.endsWith(".spec.js"),
+        `${entry.name}: dynamic widget service ${entry.dts} has no registry spec path`,
+      );
+      const absolute = path.resolve(frontendDir, spec);
+      assert.ok(
+        fs.existsSync(absolute) && fs.statSync(absolute).isFile(),
+        `${entry.name}: registry spec ${spec} does not exist on disk`,
+      );
+    }
+
+    // Intentional skips, named in one place: the only gaps the family allows.
+    // A new gap (or a stale skip) fails here by name instead of drifting
+    // silently behind the matrices.
+    const skips = [
+      ...createMatrix.SYSTEM_EXCLUSIONS.map((entry) => ({
+        registry: "content-create-matrix",
+        name: entry.name,
+        reason: entry.reason,
+      })),
+      ...widgetMatrix.WIDGET_EXCLUSIONS.map((entry) => ({
+        registry: "published-widget-matrix",
+        name: entry.name,
+        reason: entry.reason,
+      })),
+      {
+        registry: "dts-interaction-matrix",
+        name: "metadata/dedicated-widget",
+        reason:
+          "metadata has no dedicated dynamic widget; evidence is the " +
+          "metadata published-surface row plus the metadata-index deep matrix",
+      },
+    ];
+    assert.strictEqual(
+      skips.length,
+      7,
+      `expected 3 type + 3 widget + 1 service skips, got ${skips.length}`,
+    );
+    assert.ok(
+      !widgetMatrix.WIDGETS.some((entry) => entry.dts === "metadata"),
+      "metadata skip is stale: a metadata widget is now pinned",
+    );
+    for (const skip of skips) {
+      assert.ok(skip.reason.length > 0, `${skip.name}: skip needs a reason`);
+      if (skip.registry === "content-create-matrix") {
+        assert.ok(
+          !pinnedTypeNames.has(skip.name),
+          `${skip.name}: skipped and pinned at once`,
+        );
+      } else if (skip.registry === "published-widget-matrix") {
+        assert.ok(
+          !pinnedWidgetNames.has(skip.name),
+          `${skip.name}: skipped and pinned at once`,
+        );
+      }
+    }
+    // No stale skips: every exclusion the helpers declare is in the ledger.
+    for (const entry of createMatrix.SYSTEM_EXCLUSIONS) {
+      assert.ok(
+        skips.some(
+          (skip) =>
+            skip.registry === "content-create-matrix" &&
+            skip.name === entry.name,
+        ),
+        `${entry.name}: exclusion missing from the skips ledger`,
+      );
+    }
+    for (const entry of widgetMatrix.WIDGET_EXCLUSIONS) {
+      assert.ok(
+        skips.some(
+          (skip) =>
+            skip.registry === "published-widget-matrix" &&
+            skip.name === entry.name,
+        ),
+        `${entry.name}: exclusion missing from the skips ledger`,
       );
     }
   });
