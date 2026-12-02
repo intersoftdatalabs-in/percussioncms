@@ -162,6 +162,37 @@ public class ImageCropSelectionContractLockTest {
   }
 
   @Test
+  public void glueKeepsEmptyControlEmptyAcrossRedraw() throws IOException {
+    Path root = installDir();
+    String glue = readPayloadFile(root.resolve("rx_resources/js/cropper_custom.js"));
+
+    // Issue #7598: an empty control must not acquire a crop on a responsive
+    // redraw. After ready, a resize re-renders the canvas and Cropper emits
+    // another crop event for the default rectangle, which the readyFired
+    // guard no longer covers. Empty controls therefore start with no crop
+    // box (autoCrop off — Jcrop no-preselect parity) and post only after an
+    // explicit selection tracked in cropper_selection_active: a restored
+    // value, a user drag (cropstart), or an accepted manual edit
+    // (activate_cropper shows the box first, because setData is a no-op
+    // until the box exists).
+    assertTrue(
+        glue.contains("autoCrop"),
+        "glue must disable the initial crop box on empty controls (#7598)");
+    assertTrue(
+        glue.contains("cropstart"),
+        "glue must treat a user drag as the explicit selection (#7598)");
+    assertTrue(
+        glue.contains("cropper_selection_active"),
+        "glue must gate crop-event postback on an explicit selection (#7598)");
+    assertTrue(
+        glue.contains("activate_cropper"),
+        "glue must explicitly activate cropping when manual input is accepted (#7598)");
+    assertTrue(
+        glue.contains("e.detail.width > 0"),
+        "glue must ignore the empty rectangle of a selection-less gesture (#7598)");
+  }
+
+  @Test
   public void shadingComesFromSuccessorCss() throws IOException {
     Path root = installDir();
 

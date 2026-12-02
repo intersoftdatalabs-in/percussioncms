@@ -157,10 +157,16 @@ class FakeCropper {
     this.img = img;
     this.opts = opts;
     this.setDataCalls = [];
+    this.cropCalls = 0;
     cropperInstances.push(this);
   }
   setData(data) {
     this.setDataCalls.push(data);
+  }
+  crop() {
+    // cropperjs v1 crop(): show the crop box manually (no-op when shown).
+    this.cropCalls += 1;
+    return this;
   }
   getData(rounded) {
     // Mirror of cropperjs v1 getData(true): endpoint-aware rounding.
@@ -206,12 +212,27 @@ check("glue: Cropper constructed for the control", cropperInstances.length === 1
 check("glue: registry keeps the per-control handle", sandbox.cropper_api_controls[target] instanceof FakeCropper);
 const empty = cropperInstances[0];
 check("glue: selection stays inside the image (viewMode 1)", empty.opts.viewMode === 1);
+check("glue: empty control starts with no crop box (autoCrop false)", empty.opts.autoCrop === false);
 empty.opts.crop({ detail: { x: 8, y: 8, width: 80, height: 80 } });
 check("glue: init auto-crop on empty control posts nothing", fieldFor(hidden).value === "");
 empty.opts.ready();
+// Issue #7598: a responsive redraw after ready re-emits a crop event for
+// the default rectangle with no user action — the hidden field must stay
+// empty until an explicit selection exists.
+empty.opts.crop({ detail: { x: 8.4, y: 8.6, width: 80.2, height: 80.7 } });
+check("glue: resize redraw before selection posts nothing (#7598)", fieldFor(hidden).value === "");
+// A user drag (cropstart) is the explicit selection that enables posting.
+empty.opts.cropstart();
 empty.opts.crop({ detail: { x: 8.4, y: 8.6, width: 80.2, height: 80.7 } });
 check(
   "glue: first user crop after ready posts integer keys",
+  fieldFor(hidden).value === JSON.stringify({ x: 8, y: 9, w: 81, h: 80 }),
+);
+// A click without a drag (or a pinch-zoom) fires cropstart but creates no
+// box — Cropper reports an empty rectangle, which is never a selection.
+empty.opts.crop({ detail: { x: 0, y: 0, width: 0, height: 0 } });
+check(
+  "glue: empty rectangle after activation still posts nothing (#7598)",
   fieldFor(hidden).value === JSON.stringify({ x: 8, y: 9, w: 81, h: 80 }),
 );
 
@@ -231,6 +252,7 @@ sandbox.bind_cropper(target);
 check("glue: restore binds a fresh Cropper", cropperInstances.length === 1);
 check("glue: restore registers the per-control handle", sandbox.cropper_api_controls[target] instanceof FakeCropper);
 const instance = cropperInstances[0];
+check("glue: restored control keeps the initial crop box (autoCrop true)", instance.opts.autoCrop === true);
 instance.opts.ready();
 check(
   "glue: restore setData maps w/h to width/height",
@@ -275,6 +297,20 @@ const synced = fallback.setDataCalls[0];
 check(
   "glue: manual inputs sync through setData as width/height",
   synced && synced.x === 5 && synced.y === 6 && synced.width === 70 && synced.height === 80,
+);
+check(
+  "glue: manual input shows the crop box first (autoCrop-disabled controls)",
+  fallback.cropCalls === 1,
+);
+// Issue #7598: accepting a manual edit is an explicit selection — later
+// crop events (e.g. a resize redraw) post again. (The resize_w/resize_h
+// manual inputs still hold the postback section's 300/200, so compare the
+// parsed core keys rather than the whole JSON string.)
+fallback.opts.crop({ detail: { x: 5.4, y: 6.6, width: 70.2, height: 80.7 } });
+const reposted = JSON.parse(fieldFor(hidden).value);
+check(
+  "glue: crop event after manual input posts integer keys",
+  reposted.x === 5 && reposted.y === 7 && reposted.w === 71 && reposted.h === 80,
 );
 
 // Document-ready wiring survives (init entry points).
