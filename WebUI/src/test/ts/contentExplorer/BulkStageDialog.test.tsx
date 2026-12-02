@@ -147,6 +147,31 @@ describe("BulkStageDialog (#6469)", () => {
     await renderA11yGate(container);
   });
 
+  it("Escape on the report keeps the completed outcome, not a cancel", { timeout: BULK_STAGE_TEST_TIMEOUT }, async () => {
+    const runBatch = vi.fn().mockResolvedValue({
+      okIds: ["42"],
+      skippedFolders: [],
+      failures: [],
+    });
+    const onDone = vi.fn();
+    const { container } = render(
+      <BulkStageDialog
+        mode="stage"
+        items={[page("42", "Home")]}
+        runBatch={runBatch}
+        onDone={onDone}
+      />,
+    );
+    fireEvent.click(screen.getByTestId("explorer-bulk-stage-confirm"));
+    await screen.findByTestId("explorer-bulk-stage-summary", {}, {
+      timeout: BULK_STAGE_ROUND_TRIP_TIMEOUT,
+    });
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(runBatch).toHaveBeenCalledTimes(1);
+    expect(onDone).toHaveBeenCalledWith({ ran: true, refresh: true });
+    await renderA11yGate(container);
+  });
+
   it("report with no successes closes without refresh", { timeout: BULK_STAGE_TEST_TIMEOUT }, async () => {
     const runBatch = vi.fn().mockResolvedValue({
       okIds: [],
