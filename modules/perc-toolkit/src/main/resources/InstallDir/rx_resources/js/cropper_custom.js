@@ -13,6 +13,14 @@
  * keys never change.
  */
 var cropper_api_controls = {};
+// Issue #7598: explicit-selection gate per control. An empty control must
+// not acquire a crop on a responsive redraw — after ready, a resize
+// re-renders the canvas and Cropper emits another crop event for the
+// default rectangle. The map below tracks which controls hold an explicit
+// selection (restored value, user drag, or accepted manual edit); the crop
+// handler posts only for those. Keyed by target alongside
+// cropper_api_controls and reset on every bind.
+var cropper_selection_active = {};
 
 function on_change_update(data, target) {
   // cropperjs `crop` event detail (and getData()) uses width/height where
@@ -71,14 +79,43 @@ function bind_cropper(target) {
   // posted nothing), so suppress it and keep the hidden field empty until
   // the user acts. A stored selection sets json_values, posts from the
   // start, and restores in ready.
+  //
+  // Issue #7598: the readyFired guard above stops covering the control once
+  // ready fires — a later resize re-renders the canvas and Cropper emits a
+  // crop event for the default rectangle, which would post a crop the user
+  // never selected. Empty controls therefore start with no crop box at all
+  // (autoCrop: false, Jcrop no-preselect parity) and post only after an
+  // explicit selection: a restored value (active from the start), a user
+  // drag (cropstart), or an accepted manual edit (activate_cropper).
   var readyFired = false;
+  cropper_selection_active[target] = json_values != null;
   var cropper = new Cropper(img, {
     // Keep the selection inside the source image: Jcrop selections never
     // left the image, and the server passes the rectangle straight to
     // BufferedImage.getSubimage(), which rejects out-of-bounds input.
     viewMode: 1,
+    // No initial crop box on an empty control: there is nothing to redraw
+    // on resize, and setData stays a no-op until activate_cropper (or a
+    // user drag) explicitly shows the box.
+    autoCrop: json_values != null,
+    cropstart: function () {
+      cropper_selection_active[target] = true;
+    },
     crop: function (e) {
       if (!readyFired && json_values == null) {
+        return;
+      }
+      if (!cropper_selection_active[target]) {
+        return;
+      }
+      // A click without a drag, or a pinch-zoom, fires cropstart but creates
+      // no crop box; Cropper then reports an empty (0 x 0) rectangle. That
+      // is never a real selection — the server passes the rect straight to
+      // BufferedImage.getSubimage(), which rejects empty input — so ignore
+      // it and keep the control unselected. (The crop-event detail always
+      // uses the cropperjs width/height shape; an absent size fails the
+      // same comparison.)
+      if (!(e.detail.width > 0 && e.detail.height > 0)) {
         return;
       }
       on_change_update(e.detail, target);
@@ -98,6 +135,19 @@ function bind_cropper(target) {
     },
   });
   cropper_api_controls[target] = cropper;
+}
+
+// Issue #7598: explicitly activate cropping for a control that started
+// empty (manual-input path). With autoCrop disabled, setData is a no-op
+// until the crop box exists, so show it first (crop() is a no-op when the
+// box is already shown), then mark the selection explicit so subsequent
+// crop events post.
+function activate_cropper(target) {
+  var cropper = cropper_api_controls[target];
+  if (cropper) {
+    cropper.crop();
+  }
+  cropper_selection_active[target] = true;
 }
 
 function init_edit_crop_control(obj, read_only) {
@@ -145,6 +195,7 @@ $(document).ready(function () {
     var w = parseInt($("input[name='" + target + "_w']").val());
     var h = parseInt($("input[name='" + target + "_h']").val());
 
+    activate_cropper(target);
     cropper_api_controls[target].setData({
       x: x,
       y: y,
