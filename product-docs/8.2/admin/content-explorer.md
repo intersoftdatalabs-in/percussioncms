@@ -642,6 +642,18 @@ untouched and no relation is recorded. When the item is created but the
 attach fails, the panel says so and the new item is left unattached.
 **View** and **Promote** do not show **New related item**.
 
+**Bulk attach** (same insert form) attaches several existing items at once.
+Open it, list a folder, tick one or more pages or assets, and **Attach
+selected**. The host posts `POST /services/assembly/slot-relationships` for
+each picked id on the selected slot — one call per item — and then shows a
+report: **Attached {attached}, skipped {skipped}, failed {failed}.** with one
+row per item. Repeats of the same pick are deduped with a **Skipped (already
+picked)** row, not extra calls. HTTP **400** (not valid), **403** (not
+allowed), **404** (item or slot not found), and **409** (already attached)
+stay **Failed** rows in the report — none of them counts as attached, and a
+failed item does not stop the remaining picks. **Cancel** closes the dialog
+and posts nothing. **View** and **Promote** do not show **Bulk attach**.
+
 In **Edit** mode each slot row that has an Active Assembly relationship id shows
 **Remove**. The host calls
 `DELETE /services/assembly/slot-relationships/{relationshipId}` and reloads the
@@ -705,8 +717,8 @@ This does not change the snippet template (the separate **Change template**
 control still does that on the same slot) and does not reorder within a
 slot.
 
-**Escape** closes any of the four related-content dialogs — **Pick from
-folder**, **New related item**, **Change template**, and **Move to slot** —
+**Escape** closes any of the five related-content dialogs — **Pick from
+folder**, **New related item**, **Bulk attach**, **Change template**, and **Move to slot** —
 without posting, the same as **Cancel**, and keyboard focus returns to the
 button that opened the dialog. **Escape** while a dialog is busy (loading or
 applying) does nothing; use the dialog's own **Cancel** once it is idle.

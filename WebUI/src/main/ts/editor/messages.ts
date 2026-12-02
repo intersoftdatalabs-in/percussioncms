@@ -728,6 +728,30 @@ export const EDITOR_MSG = {
     "perc.ui.editor@The item was created but could not be attached as related.",
   RELATED_QUICK_ADD_FAILED:
     "perc.ui.editor@Could not create the related item.",
+  RELATED_BULK: "perc.ui.editor@Bulk attach",
+  RELATED_BULK_TITLE: "perc.ui.editor@Attach existing items in bulk",
+  RELATED_BULK_HINT:
+    "perc.ui.editor@Pick one or more pages or assets. Each is attached to the selected slot and the report names every outcome.",
+  RELATED_BULK_PATH: "perc.ui.editor@Folder path",
+  RELATED_BULK_LIST: "perc.ui.editor@List folder",
+  RELATED_BULK_LOADING: "perc.ui.editor@Loading folder…",
+  RELATED_BULK_EMPTY: "perc.ui.editor@No pages or assets in this folder.",
+  RELATED_BULK_FAILED: "perc.ui.editor@Could not list that folder.",
+  RELATED_BULK_FORBIDDEN: "perc.ui.editor@You are not allowed to list that folder.",
+  RELATED_BULK_SELECTED: "perc.ui.editor@Selected for attach",
+  RELATED_BULK_ATTACH: "perc.ui.editor@Attach selected",
+  RELATED_BULK_ATTACHING: "perc.ui.editor@Attaching…",
+  RELATED_BULK_SUMMARY:
+    "perc.ui.editor@Attached {attached}, skipped {skipped}, failed {failed}.",
+  RELATED_BULK_ROW_ATTACHED: "perc.ui.editor@Attached",
+  RELATED_BULK_ROW_SKIPPED_DUPLICATE: "perc.ui.editor@Skipped (already picked)",
+  RELATED_BULK_ROW_FAILED_CONFLICT:
+    "perc.ui.editor@Failed (already attached)",
+  RELATED_BULK_ROW_FAILED_BAD_REQUEST: "perc.ui.editor@Failed (not valid)",
+  RELATED_BULK_ROW_FAILED_FORBIDDEN: "perc.ui.editor@Failed (not allowed)",
+  RELATED_BULK_ROW_FAILED_NOT_FOUND: "perc.ui.editor@Failed (not found)",
+  RELATED_BULK_ROW_FAILED: "perc.ui.editor@Failed",
+  RELATED_BULK_CLOSE: "perc.ui.editor@Close",
   RELATED_REMOVE: "perc.ui.editor@Remove",
   RELATED_REMOVING: "perc.ui.editor@Removing…",
   RELATED_REMOVE_FORBIDDEN:
