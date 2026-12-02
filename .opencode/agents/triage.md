@@ -264,8 +264,8 @@ gh issue view <N> --repo intersoftdatalabs-in/percussioncms \
 ```
 
 - If parent has an OPEN covering PR: skip (already being worked).
-- If parent has 3+ unassigned open children: skip (use existing children).
-- Else: if this is a p1–p6 PRODUCT epic, **propose** 3 vertical children.
+- If parent has 2+ unassigned open children: skip (use existing children).
+- Else: if this is a p1–p6 PRODUCT epic, **propose** 1–2 fat vertical children (prefer 1 complete increment; split into 2 only past reviewable size or across disjoint modules).
   Triage NEVER files issues — that is a state-changing operation. The
   Work sub-agent files the children when it claims the parent. The
   proposed children are emitted in the structured output
@@ -357,8 +357,6 @@ TRIAGE_DONE candidates=N product=M debt=K filtered=F
   `candidates: []` with `reason: no_maintainers_discovered`.
 - **Phase A first.** Never queue DEBT (p7/p8 / tech-debt) while any
   PRODUCT candidate is eligible.
-- **3-slice vertical.** Never split one increment into REST + SPA + Playwright
-  layers. Children are vertical user-visible slices (browse / write / delete
-  increments, NOT layer splits).
+- **Fat vertical.** One complete user-visible increment per child (browse+write+delete together when they ship one capability); never layer-split into REST + SPA + Playwright; split into 2 only past reviewable size or across disjoint modules.
 - **Honest counts.** If `filtered_out > 0`, list the top 3 reasons in
   `filtered_out_summary` so the host can report why a "no work" run happened.

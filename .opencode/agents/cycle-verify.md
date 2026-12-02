@@ -39,38 +39,37 @@ Full rule: `scripts/gh-json-hygiene.md`.
 
 ## Skip rule
 
-If this run opened **no** PR and no cluster:
+Run unless the tip is already proven. Compare `origin/<base_branch>` HEAD
+against `scratch/cycle-verify.json` `verified_tip` from the last green run:
+if equal AND this run opened no PR and no cluster, skip:
 
 ```bash
-echo '{"status": "skipped", "reason": "no_prs_or_cluster_opened"}'
+echo '{"status": "skipped", "reason": "tip_already_verified"}'
 exit 0
 ```
 
+Otherwise run. A tiered-evidence PR merged since the last green tip needs
+full-suite proof even when this run opened nothing — out-of-band seats
+leave exactly such tips behind. On a green run, record `verified_tip`
+(HEAD SHA) in `cycle-verify.json`.
+
 ## Steps
 
-### 1. Determine the integration tip
-
-In priority order:
-
-1. **Cluster branch** if `pr-cluster.json` has `status: cluster_opened`:
-   `cluster/night-issue-<YYYYMMDD>-<topic>`.
-2. **Newest WebUI / QA PR** if any PR this run touched `WebUI/` or
-   `modules/perc-qa-automation/`:
-   ```bash
-   gh pr list --repo <repo> --state open \
-     --search "is:pr head:fix/issue- OR head:feat/issue- OR head:cluster/" \
-     --json number,headRefName,createdAt,files \
-     | jq '[.[] | select(.files | map(.path) | any(. | startswith("WebUI/") or startswith("modules/perc-qa-automation/")))] | sort_by(.createdAt) | reverse | .[0]'
-   ```
-3. **Falls back to `origin/<base_branch>`** otherwise.
-
-### 2. Checkout the integration tip
+### 1. Build and check out the integration tip (do not pick one PR)
 
 ```bash
 cd "$worktree_path"
 git fetch origin "$base_branch"
-git checkout <tip-branch>  # or origin/<base_branch>
+git checkout -B "night-verify-$(date -u +%Y%m%d)" "origin/$base_branch"
 ```
+
+Then merge, oldest first with `--no-ff`, every OPEN PR from this run
+(plus the cluster branch if `pr-cluster.json` has
+`status: cluster_opened`): one `git merge --no-ff <headRefName>` per PR.
+On conflict: stop, record `integration_conflict` naming the pair, verify
+`origin/<base_branch>` instead, and file a next-cycle lead for the
+conflict. The resulting branch IS the tip (`tip-parent` =
+`origin/<base_branch>`).
 
 Capture `modules_built` from the tip's diff:
 
@@ -92,11 +91,21 @@ class `-Dtest`.)
 
 Capture `BUILD SUCCESS` + `Tests run: N, Failures: 0` per module.
 
+This full-tip run is the backstop for tiered per-seat verification:
+per-seat affected-scope passes are sufficient for PR opening because this
+gate re-proves every changed module in full.
+
 If a module fails:
 
-- **Do NOT abort.** This phase exists to **find** failures, not to
-  silently pass them.
-- File a **next-cycle lead issue** (step 6).
+- **Do NOT abort the tip proof.** This phase exists to **find** failures,
+  not to silently pass them — keep verifying the remaining modules (a
+  system failure must not skip the WebUI proof).
+- File the failure as a **P0 fix-forward lead** (step 6), attributing the
+  offending merged PR(s) by module from the tip diff — not a routine
+  next-cycle lead.
+- Record a **scoped merge freeze** in the report: no further merges
+  touching the failed module(s) until a green re-verify. PRE enforces it.
+  Merging through red is how a tiered miss becomes main-line breakage.
 - Continue to step 4 (Playwright) only if the failure is UI-surface-
   related; otherwise skip Playwright.
 

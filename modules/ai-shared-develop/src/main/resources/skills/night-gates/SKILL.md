@@ -67,6 +67,17 @@ Do **not** default to root `./mvnw -pl … -am clean install` (rebuilds
 upstream modules unnecessarily). Use root reactor only when standalone is
 insufficient and justify in the PR body.
 
+**Tiered verification (2026-12-01):** per-seat runs affected scope —
+`clean install -Dtest=<affected test classes>
+-Dsurefire.failIfNoSpecifiedTests=false` (Vitest: affected spec files
+only); the FULL module suite runs at cycle-verify on the integration tip.
+`-DskipTests` / `-Dmaven.test.skip` / compile-only stay banned. Record the
+`-Dtest` filter in `build_evidence`. Excluded from tiering: shared
+Spring/CXF contexts, component-scanned beans, DI wiring, static shared
+state, rest/sitemanage adaptor interfaces — those keep FULL per-seat
+suites (change-class completeness: focused `-Dtest` is necessary but not
+sufficient there).
+
 **No** `-DskipTests`. **No** `-Dmaven.test.skip`. **No** `-Dmaven.test.skip.exec`.
 
 PR body must record `modules_built` (list of modules) and `build_evidence`
