@@ -54,9 +54,7 @@ public class PipelineTestInvokeRequestSerialDeserialTest {
     // same as #7457) — JSON wire payload literal; backslashes are Java string
     // escapes, not an OS path.
     String json =
-        "{\"PipelineTestInvokeRequest\":{\"params\":{\"TYPE\":\"workflow\"},"
-            + "\"rows\":[{\"TYPE\":\"workflow\",\"NAME\":\"wf1\"}],"
-            + "\"operation\":\"insert\",\"confirm\":true}}";
+        "{\"PipelineTestInvokeRequest\":{\"params\":{\"TYPE\":\"workflow\"},\"rows\":[{\"TYPE\":\"workflow\",\"NAME\":\"wf1\"}],\"operation\":\"insert\",\"confirm\":true}}";
     PipelineTestInvokeRequest req = mapper.readValue(json, PipelineTestInvokeRequest.class);
     assertEquals(Map.of("TYPE", "workflow"), req.getParams());
     assertEquals(List.of(Map.of("TYPE", "workflow", "NAME", "wf1")), req.getRows());
