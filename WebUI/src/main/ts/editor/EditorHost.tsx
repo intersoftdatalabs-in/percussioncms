@@ -4515,6 +4515,15 @@ export function EditorHost({
       }
       return;
     }
+    /**
+     * A leave is already awaiting a decision (#7539): keep the first
+     * pending action so a background interaction cannot silently replace
+     * the action the visible dialog will resolve. The modal backdrop below
+     * blocks pointer re-entry; this covers keyboard and programmatic paths.
+     */
+    if (pendingLeaveRef.current != null) {
+      return;
+    }
     pendingLeaveRef.current = next;
     setLeaveConfirmOpen(true);
   }
@@ -6430,45 +6439,51 @@ export function EditorHost({
         ) : null}
         {leaveConfirmOpen ? (
           <div
-            className={styles.form}
-            ref={leaveDialogRef}
-            role="dialog"
-            aria-labelledby="editor-unsaved-close-title"
-            data-testid="editor-unsaved-close"
+            className={styles.leaveBackdrop}
+            data-testid="editor-unsaved-close-backdrop"
           >
-            <p id="editor-unsaved-close-title" data-testid="editor-unsaved-close-title">
-              {message(EDITOR_MSG.UNSAVED_CLOSE_TITLE)}
-            </p>
-            <p>{message(EDITOR_MSG.UNSAVED_CLOSE_BODY)}</p>
-            <div className={styles.actions}>
-              <button
-                type="button"
-                className={styles.button}
-                ref={leaveCancelRef}
-                data-testid="editor-unsaved-close-cancel"
-                disabled={saving}
-                onClick={cancelLeaveDialog}
-              >
-                {message(EDITOR_MSG.UNSAVED_CLOSE_CANCEL)}
-              </button>
-              <button
-                type="button"
-                className={styles.button}
-                data-testid="editor-unsaved-close-discard"
-                disabled={saving}
-                onClick={discardAndLeave}
-              >
-                {message(EDITOR_MSG.UNSAVED_CLOSE_DISCARD)}
-              </button>
-              <button
-                type="button"
-                className={`${styles.button} ${styles.buttonPrimary}`}
-                data-testid="editor-unsaved-close-save"
-                disabled={saving}
-                onClick={() => void saveAndLeave()}
-              >
-                {message(saving ? EDITOR_MSG.SAVING : EDITOR_MSG.SAVE_AND_CLOSE)}
-              </button>
+            <div
+              className={`${styles.form} ${styles.leaveDialog}`}
+              ref={leaveDialogRef}
+              role="dialog"
+              aria-modal="true"
+              aria-labelledby="editor-unsaved-close-title"
+              data-testid="editor-unsaved-close"
+            >
+              <p id="editor-unsaved-close-title" data-testid="editor-unsaved-close-title">
+                {message(EDITOR_MSG.UNSAVED_CLOSE_TITLE)}
+              </p>
+              <p>{message(EDITOR_MSG.UNSAVED_CLOSE_BODY)}</p>
+              <div className={styles.actions}>
+                <button
+                  type="button"
+                  className={styles.button}
+                  ref={leaveCancelRef}
+                  data-testid="editor-unsaved-close-cancel"
+                  disabled={saving}
+                  onClick={cancelLeaveDialog}
+                >
+                  {message(EDITOR_MSG.UNSAVED_CLOSE_CANCEL)}
+                </button>
+                <button
+                  type="button"
+                  className={styles.button}
+                  data-testid="editor-unsaved-close-discard"
+                  disabled={saving}
+                  onClick={discardAndLeave}
+                >
+                  {message(EDITOR_MSG.UNSAVED_CLOSE_DISCARD)}
+                </button>
+                <button
+                  type="button"
+                  className={`${styles.button} ${styles.buttonPrimary}`}
+                  data-testid="editor-unsaved-close-save"
+                  disabled={saving}
+                  onClick={() => void saveAndLeave()}
+                >
+                  {message(saving ? EDITOR_MSG.SAVING : EDITOR_MSG.SAVE_AND_CLOSE)}
+                </button>
+              </div>
             </div>
           </div>
         ) : null}

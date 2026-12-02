@@ -198,4 +198,49 @@ test.describe("EditorHost unsaved leave (#4962)", () => {
       expect(pageErrors, pageErrors.join("\n")).toEqual([]);
     },
   );
+
+  test(
+    "modal backdrop isolates the pending action from background interaction",
+    { tag: ["@explorer-content-editor", "@editor"] },
+    async ({ page }) => {
+      const pageErrors = [];
+      const puts = [];
+      consoleOn(page, pageErrors);
+      await stubEditor(page, puts);
+      await page.goto(editorSpaUrl(BASE_URL, "contentId=42&mode=edit"));
+      const title = page.getByTestId("editor-field-sys_title");
+      await expect(title).toBeVisible();
+      await title.fill("Draft title");
+
+      await page.getByTestId("editor-open-folder").click();
+      const dialog = page.getByTestId("editor-unsaved-close");
+      await expect(dialog).toBeVisible();
+      const backdrop = page.getByTestId("editor-unsaved-close-backdrop");
+      await expect(backdrop).toBeVisible();
+      await expect(dialog).toHaveAttribute("aria-modal", "true");
+
+      // Pointer isolation: the top element over the background leave
+      // control is the backdrop, not the control itself.
+      const isolated = await page.getByTestId("editor-open-folder").evaluate((el) => {
+        const rect = el.getBoundingClientRect();
+        const top = document.elementFromPoint(
+          rect.x + rect.width / 2,
+          rect.y + rect.height / 2,
+        );
+        return top ? top.closest('[data-testid="editor-unsaved-close-backdrop"]') !== null : false;
+      });
+      expect(isolated).toBe(true);
+
+      // A background leave attempt that still reaches the handler (keyboard
+      // or programmatic re-entry) must not replace the pending open-folder
+      // action: Discard navigates to the folder, never to view mode.
+      await page.getByTestId("editor-mode").evaluate((el) => el.click());
+      await expect(dialog).toBeVisible();
+      await page.screenshot({ path: "test-results/live-proof-7539-leave-isolation.png" });
+      await page.getByTestId("editor-unsaved-close-discard").click();
+      await expect(page).toHaveURL(/\/explorer\?path=%2FFolders%2FLab/);
+      expect(puts).toEqual([]);
+      expect(pageErrors, pageErrors.join("\n")).toEqual([]);
+    },
+  );
 });
