@@ -127,10 +127,8 @@ class PSWidgetDaoLegacyDetectionTest {
     Path widgetDir = modernRoot.resolve("widgets").resolve(id);
     Files.createDirectories(widgetDir);
     Files.writeString(
-        // mkd-code-review[paths.hardcoded_sep]: adjudicated false positive (issue #7557,
-        // same as #7387/#7388/#7421/#7452) — "component-package.json" is a single file-name
-        // segment passed to Path.resolve, not a separator-joined path; no "/" or "\" literal.
-        widgetDir.resolve("component-package.json"),
+        // Single file-name segment to Path.resolve (no separator literal); see trailing marker.
+        widgetDir.resolve("component-package.json"), // mkd-code-review[paths.hardcoded_sep]: adjudicated FP (#7557, same as #7387/#7388/#7421/#7452)
         "{\"schemaVersion\":\"1.0\",\"id\":\"" + id + "\"}",
         StandardCharsets.UTF_8);
     dao.setModernPackageRoots(List.of(modernRoot));
