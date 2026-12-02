@@ -61,6 +61,10 @@ class PSWidgetDaoLegacyDetectionTest {
         <WidgetPrefs title="Unclosed
       """;
 
+  private static final String MANIFEST_JSON_TEMPLATE =
+      """
+      {"schemaVersion":"1.0","id":"%s","name":"%s","version":"1.0.0"}""";
+
   @TempDir Path tempDir;
 
   private PSWidgetDao dao;
@@ -127,10 +131,7 @@ class PSWidgetDaoLegacyDetectionTest {
     Path modernRoot = tempDir.resolve("modern").resolve(id);
     Path widgetDir = modernRoot.resolve("widgets").resolve(id);
     Files.createDirectories(widgetDir);
-    Files.writeString(
-        widgetDir.resolve(PSLegacyDefinitionXmlShim.MODERN_MANIFEST_FILE_NAME),
-        "{\"schemaVersion\":\"1.0\",\"id\":\"" + id + "\"}",
-        StandardCharsets.UTF_8);
+    writeManifestJson(widgetDir, id);
     dao.setModernPackageRoots(List.of(modernRoot));
 
     dao.poll();
@@ -138,5 +139,12 @@ class PSWidgetDaoLegacyDetectionTest {
     assertNull(
         dao.getLastLegacyDetection(),
         "no unclassified ids means no detection run is needed");
+  }
+
+  private static void writeManifestJson(Path widgetDir, String id) throws Exception {
+    Files.writeString(
+        widgetDir.resolve(PSLegacyDefinitionXmlShim.MODERN_MANIFEST_FILE_NAME),
+        MANIFEST_JSON_TEMPLATE.formatted(id, id),
+        StandardCharsets.UTF_8);
   }
 }
