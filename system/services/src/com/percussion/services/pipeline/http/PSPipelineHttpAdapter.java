@@ -118,28 +118,8 @@ public class PSPipelineHttpAdapter implements IPSPipelineHttpAdapter {
     HttpRequest.Builder builder =
         HttpRequest.newBuilder(requestUri) // codeql[java/ssrf]
             .timeout(REQUEST_TIMEOUT)
-            .GET()
-            .header("Accept", "application/json, text/plain;q=0.9, */*;q=0.1");
-    for (Map.Entry<String, String> header : safeHeaders.entrySet()) {
-      if (header == null || header.getKey() == null || header.getValue() == null) {
-        continue;
-      }
-      String name = header.getKey().trim();
-      String value = header.getValue().trim();
-      if (name.isEmpty() || value.isEmpty()) {
-        continue;
-      }
-      // Restrict to ASCII so HttpClient never throws on the wire for a persisted value.
-      if (!isAsciiToken(name) || !isAsciiValue(value)) {
-        throw new PSPipelineIrException(
-            "HTTP datasource header is not a valid ASCII token: " + name);
-      }
-      try {
-        builder.header(name, value);
-      } catch (IllegalArgumentException e) {
-        throw new PSPipelineIrException("HTTP datasource header is not allowed: " + name, e);
-      }
-    }
+            .GET();
+    applyHeaders(builder, safeHeaders);
     HttpRequest request = builder.build();
     HttpResponse<byte[]> response;
     try {
@@ -317,6 +297,48 @@ public class PSPipelineHttpAdapter implements IPSPipelineHttpAdapter {
     return null;
   }
 
+  /**
+   * Apply operator-configured headers to the request builder. Configured headers replace
+   * same-name defaults (notably Accept): appends would leave the generic preference advertised
+   * at full weight. Shared wire-safe predicates (same as persist): direct IR edits cannot
+   * smuggle values the wire would reject.
+   */
+  static void applyHeaders(HttpRequest.Builder builder, Map<String, String> safeHeaders)
+      throws PSPipelineIrException {
+    boolean hasAccept = false;
+    for (Map.Entry<String, String> header : safeHeaders.entrySet()) {
+      if (header != null
+          && header.getKey() != null
+          && "accept".equalsIgnoreCase(header.getKey().trim())) {
+        hasAccept = true;
+        break;
+      }
+    }
+    if (!hasAccept) {
+      builder.header("Accept", "application/json, text/plain;q=0.9, */*;q=0.1");
+    }
+    for (Map.Entry<String, String> header : safeHeaders.entrySet()) {
+      if (header == null || header.getKey() == null || header.getValue() == null) {
+        continue;
+      }
+      String name = header.getKey().trim();
+      String value = header.getValue().trim();
+      if (name.isEmpty() || value.isEmpty()) {
+        continue;
+      }
+      if (!PSPipelineHttpHeaders.isAsciiHeaderName(name)
+          || !PSPipelineHttpHeaders.isAsciiHeaderValue(value)) {
+        throw new PSPipelineIrException(
+            "HTTP datasource header is not a valid ASCII token: " + name);
+      }
+      try {
+        builder.header(name, value);
+      } catch (IllegalArgumentException e) {
+        throw new PSPipelineIrException("HTTP datasource header is not allowed: " + name, e);
+      }
+    }
+  }
+
   /** True when {@code adapterType} is HTTP or REST (case-insensitive). */
   public static boolean isHttpAdapterType(String adapterType) {
     if (adapterType == null || adapterType.isBlank()) {
@@ -324,46 +346,5 @@ public class PSPipelineHttpAdapter implements IPSPipelineHttpAdapter {
     }
     String n = adapterType.trim().toUpperCase(Locale.ROOT);
     return "HTTP".equals(n) || "REST".equals(n);
-  }
-
-  private static Map<String, String> tankParams(PipelineResourceIr resource) {
-    BackendTankStageIr tank = resource.getStages() != null ? resource.getStages().getBackendTank() : null;
-    if (tank == null || tank.getHttpParams() == null) {
-      return Map.of();
-    }
-    return tank.getHttpParams();
-  }
-
-  private static Map<String, String> tankHeaders(PipelineResourceIr resource) {
-    BackendTankStageIr tank = resource.getStages() != null ? resource.getStages().getBackendTank() : null;
-    if (tank == null || tank.getHttpHeaders() == null) {
-      return Map.of();
-    }
-    return tank.getHttpHeaders();
-  }
-
-  private static String responsePath(PipelineResourceIr resource) {
-    BackendTankStageIr tank = resource.getStages() != null ? resource.getStages().getBackendTank() : null;
-    return tank != null ? tank.getResponsePath() : null;
-  }
-
-  private static boolean isAsciiToken(String value) {
-    for (int i = 0; i < value.length(); i++) {
-      char c = value.charAt(i);
-      if (c < '!' || c > '~' || c == ':' || c == ' ') {
-        return false;
-      }
-    }
-    return !value.isEmpty();
-  }
-
-  private static boolean isAsciiValue(String value) {
-    for (int i = 0; i < value.length(); i++) {
-      char c = value.charAt(i);
-      if (c < ' ' || c == 127 || c == '\n' || c == '\r') {
-        return false;
-      }
-    }
-    return !value.isEmpty();
   }
 }

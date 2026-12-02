@@ -49,7 +49,11 @@ public final class PSPipelineHttpResponsePath {
 
   private PSPipelineHttpResponsePath() {}
 
-  /** True when the path text satisfies the persist-time allow-list (fail-closed validation). */
+  /**
+   * True when the path text satisfies the persist-time allow-list (fail-closed validation).
+   * Delegates to the execution parser so persist and execute agree by construction: anything
+   * accepted here selects on a document.
+   */
   public static boolean isAllowed(String responsePath) {
     if (responsePath == null || responsePath.isBlank()) {
       return false;
@@ -58,7 +62,15 @@ public final class PSPipelineHttpResponsePath {
     if (path.length() > MAX_PATH_CHARS) {
       return false;
     }
-    return PATH_PATTERN.matcher(path).matches();
+    if (!PATH_PATTERN.matcher(path).matches()) {
+      return false;
+    }
+    try {
+      parse(path);
+    } catch (PSPipelineIrException e) {
+      return false;
+    }
+    return true;
   }
 
   /**

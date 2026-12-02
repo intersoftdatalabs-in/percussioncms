@@ -308,6 +308,42 @@ class PSPipelineHttpAdapterTest {
   }
 
   @Test
+  @DisplayName("operator Accept replaces the default instead of appending")
+  void execute_operatorAcceptReplacesDefault() throws Exception {
+    HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+    server.setExecutor(Executors.newCachedThreadPool());
+    byte[] body = "[{\"sku\":\"A-1\"}]".getBytes(StandardCharsets.UTF_8);
+    List<String> seenAccept = new ArrayList<>();
+    server.createContext(
+        "/typed",
+        exchange -> {
+          seenAccept.addAll(exchange.getRequestHeaders().getOrDefault("Accept", List.of()));
+          exchange.getResponseHeaders().set("Content-Type", "application/json");
+          exchange.sendResponseHeaders(200, body.length);
+          try (OutputStream os = exchange.getResponseBody()) {
+            os.write(body);
+          }
+        });
+    server.start();
+    try {
+      String url = "http://127.0.0.1:" + server.getAddress().getPort() + "/typed";
+      PipelineIrDocument doc = httpDoc("acceptApp", "items", url);
+      doc.findResource("items")
+          .getStages()
+          .getBackendTank()
+          .setHttpHeaders(Map.of("Accept", "application/vnd.pipe+json"));
+      IPSPipelineRuntimeService runtime =
+          new PSPipelineRuntimeService(new PSPipelineIrService(tempDir), throwingSql());
+      PipelineExecuteResult result =
+          runtime.execute(doc, doc.findResource("items"), PipelineExecuteRequest.empty());
+      assertEquals(1, result.getRowCount());
+      assertEquals(List.of("application/vnd.pipe+json"), seenAccept);
+    } finally {
+      server.stop(0);
+    }
+  }
+
+  @Test
   @DisplayName("credential headers are refused at execute time")
   void execute_rejectsCredentialHeader() throws Exception {
     PipelineIrDocument doc =

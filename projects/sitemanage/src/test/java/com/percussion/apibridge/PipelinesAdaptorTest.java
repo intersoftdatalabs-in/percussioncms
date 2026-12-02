@@ -1365,6 +1365,8 @@ class PipelinesAdaptorTest {
     assertHeaderRequires400(Map.of("", "v"), "blank");
     assertHeaderRequires400(Map.of("X Bad", "v"), "X Bad");
     assertHeaderRequires400(Map.of("X-Ok", "a\nb"), "X-Ok");
+    // Wire rejects non-ASCII header values (JDK HttpRequest) — persist agrees (Codex P2).
+    assertHeaderRequires400(Map.of("X-Uni", "日本"), "X-Uni");
     assertParamRequires400(Map.of("", "v"), "blank");
     assertParamRequires400(Map.of("a b", "v"), "a b");
   }

@@ -46,7 +46,6 @@ public final class PSPipelineHttpHeaders {
 
   /** Allow-list for query-parameter names (scalar, URL-encoded at execute time). */
   public static final Pattern PARAM_NAME = Pattern.compile("[A-Za-z0-9][A-Za-z0-9._-]*");
-
   /**
    * Header names never sent on a REST backend tank: credential/user-state headers plus hop-by-hop
    * and framing headers the runtime must control.
@@ -158,11 +157,44 @@ public final class PSPipelineHttpHeaders {
     if (value.isEmpty()) {
       throw new PSPipelineIrException("HTTP backend tank header value is blank: " + name);
     }
-    if (value.length() > MAX_VALUE_CHARS
-        || value.indexOf('\n') >= 0
-        || value.indexOf('\r') >= 0
-        || value.indexOf(0) >= 0) {
+    if (value.length() > MAX_VALUE_CHARS || !isAsciiHeaderValue(value)) {
       throw new PSPipelineIrException("HTTP backend tank header value is not allowed: " + name);
     }
+  }
+
+  /**
+   * Single definition of wire-safe header names (RFC 9110 token, ASCII only). The HTTP adapter
+   * applies the same predicate at execute time; persist and execute agree by construction.
+   */
+  public static boolean isAsciiHeaderName(String name) {
+    if (name == null || name.isEmpty()) {
+      return false;
+    }
+    for (int i = 0; i < name.length(); i++) {
+      char c = name.charAt(i);
+      if (c < '!' || c > '~' || c == ':') {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  /**
+   * Single definition of wire-safe header values: HT, 0x20–0x7E, and 0x80–0xFF only. Java 21
+   * {@code HttpRequest.Builder.header()} rejects other CTLs, DEL, NUL, and anything above
+   * U+00FF on the wire, so persist rejects them first — a saved tank is always executable.
+   * The HTTP adapter applies the same predicate at execute time.
+   */
+  public static boolean isAsciiHeaderValue(String value) {
+    if (value == null || value.isEmpty()) {
+      return false;
+    }
+    for (int i = 0; i < value.length(); i++) {
+      char c = value.charAt(i);
+      if ((c < ' ' && c != '\t') || c == 127 || c > 255) {
+        return false;
+      }
+    }
+    return true;
   }
 }

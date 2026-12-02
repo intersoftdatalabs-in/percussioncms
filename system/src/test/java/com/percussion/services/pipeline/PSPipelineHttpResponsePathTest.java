@@ -53,6 +53,15 @@ class PSPipelineHttpResponsePathTest {
   }
 
   @Test
+  @DisplayName("allow-list agrees with the execution parser (segment and index bounds)")
+  void isAllowed_agreesWithParser() {
+    assertFalse(PSPipelineHttpResponsePath.isAllowed("$.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a"));
+    assertFalse(PSPipelineHttpResponsePath.isAllowed("$.items[2147483648]"));
+    assertFalse(PSPipelineHttpResponsePath.isAllowed("$.items[99999999999999999999]"));
+    assertTrue(PSPipelineHttpResponsePath.isAllowed("$.data.items[0].sku"));
+  }
+
+  @Test
   @DisplayName("blank path returns the whole document")
   void select_blankReturnsRoot() throws Exception {
     JSONObject root = new JSONObject(DOCUMENT);
