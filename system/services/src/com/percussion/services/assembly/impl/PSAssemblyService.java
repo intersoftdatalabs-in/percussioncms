@@ -1631,8 +1631,13 @@ public class PSAssemblyService implements IPSAssemblyService
          // PSAssemblyTemplate.version — perc.Baseline / FileAsset / image packages
          // fail and PSStartupPkgInstaller enters maintenance mode (#2540 / H2 qa-up).
          ensureOptimisticLockVersions(var);
-         session.merge(var);
+         boolean isNewTemplate = isNewTemplate(var);
+         IPSAssemblyTemplate managed = session.merge(var);
          session.flush();
+
+         // Template versioning (#7546): snapshot + audit row. Best-effort inside
+         // the recorder — recording never fails the save.
+         PSTemplateVersionRecorder.recordSave(var, savedVersion(managed, var), isNewTemplate);
 
          // the object will be evicted by the framework,
          // see PSEhCacheAccessor.notifyEvent()
@@ -1681,6 +1686,35 @@ public class PSAssemblyService implements IPSAssemblyService
             binding.setBindingId(gmgr.createGuid(PSTypeEnum.INTERNAL).longValue());
          }
       }
+   }
+
+   /**
+    * True when the template has no optimistic-lock version yet, i.e. this save creates the row
+    * (drives DESN-2901 create vs DESN-2902 update in template version recording, #7546).
+    * Package-private for unit tests.
+    */
+   static boolean isNewTemplate(IPSAssemblyTemplate template) {
+      if (!(template instanceof PSAssemblyTemplate assemblyTemplate)) {
+         return false;
+      }
+      return assemblyTemplate.getVersion() == null;
+   }
+
+   /**
+    * Optimistic-lock version to stamp on the recorded template snapshot (#7546): the managed copy
+    * after flush when available, else the pre-save version, else {@code null} (recorder maps to
+    * revision {@code 1}). Package-private for unit tests.
+    */
+   static Integer savedVersion(IPSAssemblyTemplate managed, IPSAssemblyTemplate preSave) {
+      if (managed instanceof PSAssemblyTemplate assemblyTemplate
+            && assemblyTemplate.getVersion() != null) {
+         return assemblyTemplate.getVersion();
+      }
+      if (preSave instanceof PSAssemblyTemplate assemblyTemplate
+            && assemblyTemplate.getVersion() != null) {
+         return assemblyTemplate.getVersion();
+      }
+      return null;
    }
 
 
@@ -1978,7 +2012,12 @@ public class PSAssemblyService implements IPSAssemblyService
       try
       {
          var template = loadTemplate(id, false);
+         String templateName = template.getName();
+         String templateGuid = id == null ? "" : id.toString();
          session.remove(template);
+         // Template versioning (#7546): durable delete audit row. Best-effort inside
+         // the recorder — recording never fails the delete.
+         PSTemplateVersionRecorder.recordDelete(templateName, templateGuid);
          // The saved object will be (indirectly) evicted by the framework
       }
       catch (DataAccessException e)
