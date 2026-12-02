@@ -18,8 +18,8 @@
 package com.percussion.rest.pipelines;
 
 import com.fasterxml.jackson.annotation.JsonInclude;
+import com.fasterxml.jackson.annotation.JsonRootName;
 import io.swagger.v3.oas.annotations.media.Schema;
-import jakarta.xml.bind.annotation.XmlRootElement;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -33,8 +33,12 @@ import java.util.Map;
  * {@code confirm=true}, otherwise the call fails closed with 400 and nothing executes. Query and
  * binary resources run without confirmation. Mirrors the {@code PipelineExecuteRequest} sample
  * shape so UI try-it editors can post the same body.
+ *
+ * <p>{@code @JsonRootName} (not {@code @XmlRootElement}) matches the {@code JacksonContextResolver}
+ * WRAP/UNWRAP_ROOT_VALUE contract for JSON: JAXB cannot bind the {@code List<Map>} rows shape,
+ * so the request DTO must stay with the Jackson provider.
  */
-@XmlRootElement(name = "PipelineTestInvokeRequest")
+@JsonRootName("PipelineTestInvokeRequest")
 @JsonInclude(JsonInclude.Include.NON_NULL)
 @Schema(description = "Test-invoke sample payload with explicit mutation confirm")
 public class PipelineTestInvokeRequest {
