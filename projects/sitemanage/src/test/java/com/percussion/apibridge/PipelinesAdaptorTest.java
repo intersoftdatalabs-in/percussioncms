@@ -79,7 +79,10 @@ import com.percussion.services.pipeline.model.PipelineExecuteRequest;
 import com.percussion.services.pipeline.model.PipelineExecuteResult;
 import com.percussion.servlets.PSSecurityFilter;
 import com.percussion.util.PSCollection;
+import com.percussion.user.data.PSCurrentUser;
+import com.percussion.user.service.IPSUserService;
 import jakarta.ws.rs.WebApplicationException;
+import java.lang.reflect.Field;
 import java.net.URI;
 import java.util.ArrayList;
 import java.util.List;
@@ -1487,7 +1490,10 @@ class PipelinesAdaptorTest {
     when(ir.load("lookupApp")).thenReturn(Optional.of(nativeDoc("lookupApp", "DatasetQ", "QUERY")));
     PipelineExecuteResult expected = new PipelineExecuteResult();
     expected.setOperation("http-query");
-    when(runtime.execute(eq("lookupApp"), eq("DatasetQ"), any(PipelineExecuteRequest.class)))
+    when(runtime.execute(
+            any(PipelineIrDocument.class),
+            any(PipelineResourceIr.class),
+            any(PipelineExecuteRequest.class)))
         .thenReturn(expected);
     PipelineRequestTrace trace = new PipelineRequestTrace();
     trace.setAppName("lookupApp");
@@ -1503,9 +1509,49 @@ class PipelinesAdaptorTest {
             new PipelineTestInvokeRequest());
 
     assertEquals("http-query", out.getResult().getOperation());
-    assertEquals(trace, out.getTrace());
+    // Trace bodies are admin-only (Codex P1): a caller without a user service sees the link
+    // but no embedded trace.
+    assertNull(out.getTrace());
     assertEquals("http://localhost/services/pipelines/lookupApp/lastTrace", out.getTraceUri());
-    verify(runtime).execute(eq("lookupApp"), eq("DatasetQ"), any(PipelineExecuteRequest.class));
+    ArgumentCaptor<PipelineIrDocument> docCap = ArgumentCaptor.forClass(PipelineIrDocument.class);
+    ArgumentCaptor<PipelineResourceIr> resCap = ArgumentCaptor.forClass(PipelineResourceIr.class);
+    verify(runtime).execute(docCap.capture(), resCap.capture(), any(PipelineExecuteRequest.class));
+    assertEquals("lookupApp", docCap.getValue().getApp().getName());
+    assertEquals("DatasetQ", resCap.getValue().getName());
+  }
+
+  @Test
+  void testInvoke_embedsTraceForAdminCallersOnly() throws Exception {
+    IPSPipelineRuntimeService runtime = mock(IPSPipelineRuntimeService.class);
+    IPSPipelineIrService ir = mock(IPSPipelineIrService.class);
+    when(ir.load("lookupApp")).thenReturn(Optional.of(nativeDoc("lookupApp", "DatasetQ", "QUERY")));
+    PipelineExecuteResult expected = new PipelineExecuteResult();
+    expected.setOperation("http-query");
+    when(runtime.execute(any(PipelineIrDocument.class), any(PipelineResourceIr.class), any()))
+        .thenReturn(expected);
+    PipelineRequestTrace trace = new PipelineRequestTrace();
+    trace.setAppName("lookupApp");
+    when(runtime.getLastTrace("lookupApp")).thenReturn(trace);
+
+    PipelinesAdaptor adaptor =
+        new PipelinesAdaptor(tok -> new PSApplicationSummary[0], () -> runtime, () -> ir, null);
+    IPSUserService userService = mock(IPSUserService.class);
+    PSCurrentUser currentUser = mock(PSCurrentUser.class);
+    when(currentUser.getName()).thenReturn("Admin");
+    when(userService.getCurrentUser()).thenReturn(currentUser);
+    when(userService.isAdminUser("Admin")).thenReturn(true);
+    Field userServiceField = PipelinesAdaptor.class.getDeclaredField("userService");
+    userServiceField.setAccessible(true);
+    userServiceField.set(adaptor, userService);
+
+    PipelineTestInvokeResult out =
+        adaptor.testInvoke(
+            URI.create("http://localhost/services/"),
+            "lookupApp",
+            "DatasetQ",
+            new PipelineTestInvokeRequest());
+
+    assertEquals(trace, out.getTrace());
   }
 
   @Test
@@ -1528,7 +1574,10 @@ class PipelinesAdaptorTest {
     assertEquals(400, ex.getResponse().getStatus());
     assertTrue(ex.getMessage().contains("confirm"), ex.getMessage());
     verify(runtime, never())
-        .execute(anyString(), anyString(), any(PipelineExecuteRequest.class));
+        .execute(
+            any(PipelineIrDocument.class),
+            any(PipelineResourceIr.class),
+            any(PipelineExecuteRequest.class));
   }
 
   @Test
@@ -1538,7 +1587,10 @@ class PipelinesAdaptorTest {
     when(ir.load("updApp")).thenReturn(Optional.of(nativeDoc("updApp", "Ins", "UPDATE")));
     PipelineExecuteResult expected = new PipelineExecuteResult();
     expected.setOperation("insert");
-    when(runtime.execute(eq("updApp"), eq("Ins"), any(PipelineExecuteRequest.class)))
+    when(runtime.execute(
+            any(PipelineIrDocument.class),
+            any(PipelineResourceIr.class),
+            any(PipelineExecuteRequest.class)))
         .thenReturn(expected);
     when(runtime.getLastTrace("updApp")).thenReturn(null);
 
@@ -1554,7 +1606,11 @@ class PipelinesAdaptorTest {
     assertEquals("insert", out.getResult().getOperation());
     assertNull(out.getTrace());
     assertEquals("http://localhost/services/pipelines/updApp/lastTrace", out.getTraceUri());
-    verify(runtime).execute(eq("updApp"), eq("Ins"), any(PipelineExecuteRequest.class));
+    verify(runtime)
+        .execute(
+            any(PipelineIrDocument.class),
+            any(PipelineResourceIr.class),
+            any(PipelineExecuteRequest.class));
   }
 
   @Test
@@ -1562,8 +1618,6 @@ class PipelinesAdaptorTest {
     IPSPipelineRuntimeService runtime = mock(IPSPipelineRuntimeService.class);
     IPSPipelineIrService ir = mock(IPSPipelineIrService.class);
     when(ir.load(anyString())).thenReturn(Optional.empty());
-    when(runtime.execute(anyString(), anyString(), any(PipelineExecuteRequest.class)))
-        .thenThrow(new PSPipelineIrException("Pipeline IR not found: missing"));
     PipelinesAdaptor adaptor =
         new PipelinesAdaptor(tok -> new PSApplicationSummary[0], () -> runtime, () -> ir, null);
 
@@ -1597,7 +1651,10 @@ class PipelinesAdaptorTest {
     when(ir.load("lookupApp")).thenReturn(Optional.of(nativeDoc("lookupApp", "DatasetQ", "QUERY")));
     PipelineExecuteResult expected = new PipelineExecuteResult();
     expected.setOperation("query");
-    when(runtime.execute(eq("lookupApp"), eq("DatasetQ"), any(PipelineExecuteRequest.class)))
+    when(runtime.execute(
+            any(PipelineIrDocument.class),
+            any(PipelineResourceIr.class),
+            any(PipelineExecuteRequest.class)))
         .thenReturn(expected);
 
     PipelinesAdaptor adaptor =

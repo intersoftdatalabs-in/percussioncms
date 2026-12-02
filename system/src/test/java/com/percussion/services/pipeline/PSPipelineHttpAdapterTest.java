@@ -281,7 +281,7 @@ class PSPipelineHttpAdapterTest {
       String url = "http://127.0.0.1:" + server.getAddress().getPort() + "/search";
       PipelineIrDocument doc = httpDoc("paramApp", "items", url);
       BackendTankStageIr tank = doc.findResource("items").getStages().getBackendTank();
-      tank.setHttpParams(Map.of("status", "OPEN", "q", "a b"));
+      tank.setHttpParams(Map.of("status", "OPEN", "q", "a&b"));
       tank.setHttpHeaders(Map.of("X-Pipe-Test", "yes"));
       tank.setResponsePath("$.data.items");
 
@@ -294,7 +294,9 @@ class PSPipelineHttpAdapterTest {
       assertEquals("Param Item", result.getRows().get(0).get("name"));
       assertEquals(1, seenQueries.size());
       assertTrue(seenQueries.get(0).contains("status=OPEN"), seenQueries.get(0));
-      assertTrue(seenQueries.get(0).contains("q=a+b"), seenQueries.get(0));
+      // Single encoding on the wire: "a&b" must arrive as a%26b, never a%2526b (Codex P2).
+      assertTrue(seenQueries.get(0).contains("q=a%26b"), seenQueries.get(0));
+      assertFalse(seenQueries.get(0).contains("%25"), seenQueries.get(0));
       assertEquals(List.of("yes"), seenHeaders);
     } finally {
       server.stop(0);

@@ -541,9 +541,15 @@ public class PipelinesAdaptor implements IPipelinesAdaptor {
     String safeResource = resourceName.trim();
     PipelineTestInvokeRequest req = request != null ? request : new PipelineTestInvokeRequest();
     IPSPipelineRuntimeService runtime = runtimeSupplier.get();
-    PipelineResourceIr resource = loadNativeResourceForTest(safeApp, safeResource);
-    if (resource != null
-        && PipelineResourceIr.KIND_UPDATE.equals(resource.getKind())
+    // Load once and execute the same snapshot: the confirm gate and the runtime must see the
+    // same resource (Codex P1: a reload between gate and execute could run an UPDATE the gate
+    // never approved). Load failures fail closed here — never fall through to execute.
+    PipelineIrDocument doc = loadNativeDocForTest(safeApp);
+    PipelineResourceIr resource = doc.findResource(safeResource);
+    if (resource == null) {
+      throw new WebApplicationException("Pipeline application or resource not found", 404);
+    }
+    if (PipelineResourceIr.KIND_UPDATE.equals(resource.getKind())
         && !Boolean.TRUE.equals(req.getConfirm())) {
       throw new WebApplicationException(
           "Test invoke on an update-kind resource requires explicit confirm=true;"
@@ -556,10 +562,12 @@ public class PipelinesAdaptor implements IPipelinesAdaptor {
     exec.setOperation(req.getOperation());
     exec.setKeyColumns(req.getKeyColumns());
     try {
-      PipelineExecuteResult result = runtime.execute(safeApp, safeResource, exec);
+      PipelineExecuteResult result = runtime.execute(doc, resource, exec);
       PipelineTestInvokeResult out = new PipelineTestInvokeResult();
       out.setResult(result);
-      out.setTrace(runtime.getLastTrace(safeApp));
+      if (isCurrentUserAdmin()) {
+        out.setTrace(runtime.getLastTrace(safeApp));
+      }
       out.setTraceUri(testInvokeTraceUri(baseUri, safeApp));
       return out;
     } catch (PSPipelineIrException e) {
@@ -572,21 +580,24 @@ public class PipelinesAdaptor implements IPipelinesAdaptor {
   }
 
   /**
-   * Load the native IR resource for the test-invoke confirm gate. Returns {@code null} only when
-   * the application has no native IR (classic import is read at execute time); execute then
-   * produces the authoritative 404/400.
+   * Load the native IR document for the test-invoke gate. Absent documents and load failures
+   * fail closed (404/400) — the gate and the execute that follows share this snapshot.
    */
-  private PipelineResourceIr loadNativeResourceForTest(String safeApp, String safeResource) {
+  private PipelineIrDocument loadNativeDocForTest(String safeApp) {
+    final Optional<PipelineIrDocument> loaded;
     try {
-      Optional<PipelineIrDocument> loaded = irSupplier.get().load(safeApp);
-      if (loaded.isEmpty()) {
-        return null;
+      loaded = irSupplier.get().load(safeApp);
+    } catch (PSPipelineIrException e) {
+      String msg = e.getMessage() != null ? e.getMessage() : "Pipeline test invoke failed";
+      if (isNotFoundMessage(msg)) {
+        throw new WebApplicationException("Pipeline application or resource not found", 404);
       }
-      return loaded.get().findResource(safeResource);
-    } catch (PSPipelineIrException | RuntimeException e) {
-      log.warn("Test invoke falling back to execute-time load for {}", safeApp, e);
-      return null;
+      throw new WebApplicationException(msg, 400);
     }
+    if (loaded.isEmpty()) {
+      throw new WebApplicationException("Pipeline application or resource not found", 404);
+    }
+    return loaded.get();
   }
 
   /**
