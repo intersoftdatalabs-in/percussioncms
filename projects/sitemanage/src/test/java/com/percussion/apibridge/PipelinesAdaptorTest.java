@@ -1524,6 +1524,17 @@ class PipelinesAdaptorTest {
   }
 
   @Test
+  void testInvoke_traceUriEncodesSpecialNameCharacters() {
+    assertEquals(
+        "http://localhost/services/pipelines/catalog%23v2/lastTrace",
+        PipelinesAdaptor.testInvokeTraceUri(
+            URI.create("http://localhost/services/"), "catalog#v2"));
+    assertEquals(
+        "pipelines/my%20app/lastTrace",
+        PipelinesAdaptor.testInvokeTraceUri(null, "my app"));
+  }
+
+  @Test
   void testInvoke_embedsTraceForAdminCallersOnly() throws Exception {
     IPSPipelineRuntimeService runtime = mock(IPSPipelineRuntimeService.class);
     IPSPipelineIrService ir = mock(IPSPipelineIrService.class);

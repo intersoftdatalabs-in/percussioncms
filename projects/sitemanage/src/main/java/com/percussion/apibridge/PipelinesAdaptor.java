@@ -105,6 +105,8 @@ import jakarta.ws.rs.WebApplicationException;
 import java.io.IOException;
 import java.io.StringReader;
 import java.net.URI;
+import java.net.URLEncoder;
+import java.nio.charset.StandardCharsets;
 import java.sql.Connection;
 import java.util.ArrayList;
 import java.util.Comparator;
@@ -620,11 +622,15 @@ public class PipelinesAdaptor implements IPipelinesAdaptor {
 
   /**
    * Trace link for the test-invoke response viewer ({@code pipelines/{app}/lastTrace}, resolved
-   * against the services base URI). The app name is already safe-name validated, so no encoding
-   * surprises; a missing base URI degrades to the bare relative link.
+   * against the services base URI). The app name is safe-name validated but may still contain
+   * URI-special characters (spaces, {@code #}), so it is encoded as a single path segment
+   * (Codex P2) — otherwise the browser would treat the tail as a fragment. A missing base URI
+   * degrades to the bare relative link.
    */
   static String testInvokeTraceUri(URI baseUri, String safeApp) {
-    String link = "pipelines/" + safeApp + "/lastTrace";
+    String segment =
+        URLEncoder.encode(safeApp, StandardCharsets.UTF_8).replace("+", "%20");
+    String link = "pipelines/" + segment + "/lastTrace";
     if (baseUri == null) {
       return link;
     }
