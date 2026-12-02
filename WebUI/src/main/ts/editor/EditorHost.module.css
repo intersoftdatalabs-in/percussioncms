@@ -686,3 +686,57 @@
   flex-wrap: wrap;
   gap: 8px;
 }
+
+.reviewDrawer {
+  display: grid;
+  gap: 0.9rem;
+  max-width: 48rem;
+  border: 1px solid #cbd5e1;
+  border-radius: 6px;
+  background: #fff;
+  padding: 0.9rem 1rem 1rem;
+  margin: 0 0 1.25rem;
+}
+
+.reviewList {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: grid;
+  gap: 8px;
+}
+
+.reviewRow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 10px;
+  border: 1px solid #e2e8f0;
+  border-radius: 4px;
+  padding: 8px 12px;
+}
+
+.reviewLabel {
+  font-size: 12px;
+  font-weight: 600;
+  color: #334155;
+  min-width: 8rem;
+}
+
+.reviewOld {
+  font-size: 13px;
+  color: #64748b;
+  text-decoration: line-through;
+  overflow-wrap: anywhere;
+}
+
+.reviewArrow {
+  color: #64748b;
+}
+
+.reviewNew {
+  font-size: 13px;
+  color: #0f172a;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}

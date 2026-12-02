@@ -516,6 +516,21 @@ export const EDITOR_MSG = {
     "perc.ui.editor@You have unsaved edits. Save them before leaving?",
   UNSAVED_CLOSE_DISCARD: "perc.ui.editor@Discard changes",
   UNSAVED_CLOSE_CANCEL: "perc.ui.editor@Cancel",
+  REVIEW_OPEN: "perc.ui.editor@Review changes",
+  REVIEW_TITLE: "perc.ui.editor@Review unsaved changes",
+  REVIEW_CLOSE: "perc.ui.editor@Close review",
+  REVIEW_EMPTY: "perc.ui.editor@No unsaved changes.",
+  REVIEW_REVERT_FIELD: "perc.ui.editor@Revert {0}",
+  REVIEW_ANNOUNCE_OPEN:
+    "perc.ui.editor@Reviewing {0} changed fields.",
+  REVIEW_ANNOUNCE_REVERTED:
+    "perc.ui.editor@Reverted {0}. {1} changed fields remaining.",
+  REVIEW_ANNOUNCE_ALL_REVERTED:
+    "perc.ui.editor@All changes reverted. No unsaved changes.",
+  REVIEW_STAGED: 'perc.ui.editor@Staged file "{0}"',
+  REVIEW_REMOVED: "perc.ui.editor@(removed)",
+  REVIEW_STORED_FILE: "perc.ui.editor@(stored file)",
+  REVIEW_ALT_LABEL: "perc.ui.editor@{0} alternative text",
   OPEN_FOLDER: "perc.ui.editor@Open folder",
   OPENING_FOLDER: "perc.ui.editor@Opening folder…",
   OPEN_FOLDER_NONE:
