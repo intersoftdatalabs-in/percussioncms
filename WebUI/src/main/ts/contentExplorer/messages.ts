@@ -218,11 +218,14 @@ export const EXPLORER_MSG = {
   CLONE_DEST_LIST_FAILED:
     "perc.ui.explorer@Could not list the destination folder {path}",
   CLONE_SUBMIT: "perc.ui.explorer@Clone",
+  CLONE_RETRY_RENAME: "perc.ui.explorer@Retry rename",
   CLONE_CANCEL: "perc.ui.explorer@Cancel",
   ACTION_CLONE_NOT_FOUND:
     "perc.ui.explorer@The selected item or destination folder was not found",
   ACTION_CLONE_CONFLICT:
     "perc.ui.explorer@Could not clone {name} to that folder (destination conflict)",
+  CLONE_RENAME_PARTIAL:
+    "perc.ui.explorer@Could not rename the cloned copy of {name} to {newName}; the copy remains at {copy}. Retry the rename or open the destination folder to find it.",
   MULTI_COPY: "perc.ui.explorer@Copy selected to folder",
   MULTI_COPY_SUCCESS:
     "perc.ui.explorer@Copied {count} item(s) to {path}",

@@ -24,6 +24,7 @@ import {
   cloneDestFieldReason,
   cloneNameFieldReason,
   formatCloneItemError,
+  isCloneRenamePartialError,
 } from "./cloneItemToFolder";
 import { EXPLORER_MSG } from "./messages";
 
@@ -39,6 +40,13 @@ export interface CloneToFolderDialogProps {
    * dialog so the named failure remains visible (#7527).
    */
   onClone: (destPath: string, newName: string) => Promise<void>;
+  /**
+   * Rename-only retry for a rename-step partial failure (#7551): called
+   * with the persisted generated-name copy path and the requested name so
+   * retrying never duplicates the copy. When absent the dialog still shows
+   * the partial message (copy path included) but offers no retry button.
+   */
+  onRetryRename?: (copyPath: string, newName: string) => Promise<void>;
 }
 
 function destFieldMessage(reason: "blank" | "nul"): string {
@@ -71,12 +79,18 @@ export function CloneToFolderDialog({
   busy,
   onCancel,
   onClone,
+  onRetryRename,
 }: CloneToFolderDialogProps): React.ReactElement {
   const [dest, setDest] = useState(defaultPath);
   const [name, setName] = useState(defaultName);
   const [error, setError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
-  const locked = busy || submitting;
+  const [retrying, setRetrying] = useState(false);
+  // Persisted generated-name copy path from a rename-step partial failure
+  // (#7551): kept so the rename-only retry targets the copy, never a
+  // second copy POST.
+  const [partialCopyPath, setPartialCopyPath] = useState<string | null>(null);
+  const locked = busy || submitting || retrying;
   const rootRef = useRef<HTMLDivElement>(null);
   const destRef = useRef<HTMLInputElement>(null);
   const serverErrorRef = useRef<HTMLParagraphElement>(null);
@@ -100,6 +114,13 @@ export function CloneToFolderDialog({
   }, [error]);
 
   const describedBy = error ? "explorer-clone-error" : "";
+  // After a rename-step partial failure the requested name still does not
+  // exist, so an ordinary resubmit would copy again and duplicate the
+  // persisted copy: submit stays disabled until the rename-only retry
+  // succeeds or the dialog is cancelled (#7551). Without a retry handler
+  // submit stays enabled (the partial message still names the copy).
+  const submitDisabled =
+    locked || (partialCopyPath !== null && onRetryRename !== undefined);
 
   return (
     <div
@@ -128,9 +149,15 @@ export function CloneToFolderDialog({
           }
           setSubmitting(true);
           setError(null);
+          setPartialCopyPath(null);
           void onClone(dest.trim(), trimmedName)
             .catch((err: unknown) => {
               setError(formatCloneItemError(err, itemName));
+              // Remember the persisted copy for a rename-only retry; a
+              // plain resubmit would duplicate the copy (#7551).
+              setPartialCopyPath(
+                isCloneRenamePartialError(err) ? err.createdCopyPath : null,
+              );
             })
             .finally(() => setSubmitting(false));
         }}
@@ -175,10 +202,41 @@ export function CloneToFolderDialog({
         <button
           type="submit"
           data-testid="explorer-clone-submit"
-          disabled={locked}
+          disabled={submitDisabled}
         >
           {message(EXPLORER_MSG.CLONE_SUBMIT)}
         </button>
+        {partialCopyPath && onRetryRename ? (
+          <button
+            type="button"
+            data-testid="explorer-clone-retry-rename"
+            disabled={locked}
+            onClick={() => {
+              const copyPath = partialCopyPath;
+              const nextName = name.trim();
+              setRetrying(true);
+              setError(null);
+              void onRetryRename(copyPath, nextName)
+                .then(() => {
+                  // Rename-only retry succeeded: the shell refresh shows
+                  // the new name, so the dialog can close (#7551).
+                  setPartialCopyPath(null);
+                  onCancel();
+                })
+                .catch((err: unknown) => {
+                  setError(formatCloneItemError(err, itemName));
+                  setPartialCopyPath(
+                    isCloneRenamePartialError(err)
+                      ? err.createdCopyPath
+                      : copyPath,
+                  );
+                })
+                .finally(() => setRetrying(false));
+            }}
+          >
+            {message(EXPLORER_MSG.CLONE_RETRY_RENAME)}
+          </button>
+        ) : null}
         <button
           type="button"
           data-testid="explorer-clone-cancel"

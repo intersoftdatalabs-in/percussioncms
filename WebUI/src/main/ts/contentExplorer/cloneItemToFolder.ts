@@ -102,6 +102,11 @@ export function formatCloneItemError(
   err: unknown,
   itemName?: string | null,
 ): string {
+  // A rename-step partial failure already names the item, the requested
+  // name, and the persisted copy path: surface it verbatim (#7551).
+  if (isCloneRenamePartialError(err)) {
+    return err.message;
+  }
   const name = itemLabel(itemName);
   if (isApiError(err)) {
     if (err.status === 403) {
@@ -144,6 +149,44 @@ export interface CloneItemToFolderInput {
 export interface CloneItemToFolderResult {
   /** Full path of the renamed clone. */
   clonedPath: string;
+}
+
+/**
+ * Rename-step failure that leaves a server-persisted generated-name copy
+ * behind (#7551). Carries the copy path so the dialog can name it, offer
+ * a rename-only retry (no duplicate copy), and refresh the destination
+ * instead of reporting a bare named error.
+ */
+export class CloneRenamePartialError extends Error {
+  /** Full path of the persisted generated-name copy. */
+  readonly createdCopyPath: string;
+  constructor(itemName: string, newName: string, createdCopyPath: string) {
+    super(
+      message(EXPLORER_MSG.CLONE_RENAME_PARTIAL)
+        .split("{name}")
+        .join(itemName)
+        .split("{newName}")
+        .join(newName)
+        .split("{copy}")
+        .join(createdCopyPath),
+    );
+    this.name = "CloneRenamePartialError";
+    this.createdCopyPath = createdCopyPath;
+  }
+}
+
+/** Type guard for the rename-step partial failure (#7551). */
+export function isCloneRenamePartialError(
+  err: unknown,
+): err is CloneRenamePartialError {
+  return (
+    err instanceof CloneRenamePartialError ||
+    (typeof err === "object" &&
+      err !== null &&
+      (err as { name?: unknown }).name === "CloneRenamePartialError" &&
+      typeof (err as { createdCopyPath?: unknown }).createdCopyPath ===
+        "string")
+  );
 }
 
 function joinDestChild(destPath: string, childName: string): string {
@@ -221,7 +264,11 @@ function assertCloneShapeGates(
  * Validate, copy, resolve the server-named copy by listing delta, and
  * rename it. Destination/name shape gates run before any server call;
  * the collision gate runs against a fresh listing before the copy POST;
- * every failure names the item so the dialog can stay open (#7527).
+ * every failure names the item so the dialog can stay open (#7527). A
+ * rename-step failure throws {@link CloneRenamePartialError} carrying the
+ * persisted copy path so the dialog can offer a rename-only retry — the
+ * copy is never silently dropped and resubmitting never duplicates it
+ * (#7551).
  */
 export async function runCloneItemToFolder(
   input: CloneItemToFolderInput,
@@ -266,8 +313,16 @@ export async function runCloneItemToFolder(
   }
   try {
     await input.renameOne(joinDestChild(destPath, created), newName);
-  } catch (err) {
-    throw new Error(formatCloneItemError(err, name));
+  } catch {
+    // The server-persisted generated-name copy remains: throw the partial
+    // failure (copy path included) so the dialog can offer a rename-only
+    // retry instead of a bare named error — resubmitting the dialog would
+    // duplicate the copy (#7551).
+    throw new CloneRenamePartialError(
+      name,
+      newName,
+      joinDestChild(destPath, created),
+    );
   }
   return { clonedPath: joinDestChild(destPath, newName) };
 }

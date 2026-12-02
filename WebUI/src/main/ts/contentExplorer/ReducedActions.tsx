@@ -623,6 +623,22 @@ export function ReducedActions({
             await handlers.onClone(source, destPath, newName);
             setClonePickerItem(null);
           }}
+          onRetryRename={async (copyPath, nextName) => {
+            // Rename-only retry after a rename-step partial failure
+            // (#7551): renames the persisted generated-name copy without a
+            // second copy POST, so retrying never duplicates the copy. The
+            // copy keeps the source kind, so the folder/item split matches
+            // the clone rename branch.
+            const source = clonePickerItem;
+            if (!source) {
+              return;
+            }
+            await handlers.onRename(
+              { ...source, path: copyPath },
+              nextName,
+            );
+            setClonePickerItem(null);
+          }}
         />
       ) : null}
       {movePickerItem ? (

@@ -336,6 +336,7 @@ import {
   defaultReducedActionHandlers,
   type ReducedActionHandlers,
 } from "./ReducedActions";
+import { isCloneRenamePartialError } from "./cloneItemToFolder";
 import { SearchPanel, type SearchPanelProps } from "./SearchPanel";
 import { resolvePublishKind } from "./itemPublish";
 import {
@@ -1533,10 +1534,20 @@ function ContentExplorerShellInner({
     // Product Clone (flag off) copies then renames inside the destination,
     // then refreshes list+tree so the clone appears without View →
     // Refresh. Unlike Copy it never navigates: the open folder stays put
-    // and only the destination row status refreshes (#7527).
+    // and only the destination row status refreshes (#7527). A rename-step
+    // partial failure (#7551) still refreshes — the server-persisted
+    // generated-name copy must become visible — then rethrows so the
+    // dialog shows the partial message with its rename-only retry.
     onClone: async (item, targetPath, newName) => {
       const impl = actionHandlers?.onClone ?? stockReducedHandlers.onClone;
-      await impl(item, targetPath, newName);
+      try {
+        await impl(item, targetPath, newName);
+      } catch (err) {
+        if (isCloneRenamePartialError(err)) {
+          handleRefreshListAndTree();
+        }
+        throw err;
+      }
       handleRefreshListAndTree();
     },
     // Product Move (flag off) POSTs pathmanagement moveItem, then opens the
