@@ -80,16 +80,42 @@ export function CheckoutOwnerPanel({
   const [retryKey, setRetryKey] = useState(0);
   const retryButtonRef = useRef<HTMLButtonElement | null>(null);
   /**
-   * Set on Retry click; when the retried lookup fails again the button
-   * unmounts during loading, so focus is returned to it once the error
-   * re-renders (keyboard operators are not stranded on <body>). Cleared
-   * on success or empty lookup (#7146) so a later fresh failure in the
-   * same mount does not move focus unprompted.
+   * Whether the in-flight (or just-settled) lookup was started by the
+   * error-state Retry button (#6871, hardened for #7553). Derived from
+   * the committed transition — not from a click-armed boolean flag. The
+   * flag variant raced: the first failure's focus effect can flush after
+   * the Retry click arms it (likely under full-suite contention),
+   * consuming the flag on the stale commit so the retry's own error
+   * commit never refocused and keyboard operators were stranded on
+   * {@code <body>} (same class as #7162 / the #7122 context-menu Retry,
+   * whose fix is the pattern below: passive effects flush in commit
+   * order, so a transition-derived guard is an ordered state machine).
+   * The previous retry-key snapshot lets the fetch effect record which
+   * run the Retry button started; item changes, reload tokens, and the
+   * initial mount leave the marker false so a fresh failure never moves
+   * focus unprompted (#7146).
    */
-  const returnFocusToRetryRef = useRef(false);
+  const prevRetryKeyRef = useRef(retryKey);
+  const retryInitiatedRef = useRef(false);
+  /**
+   * Previous committed {@code loading} value for the focus effect below.
+   * The loading → settled guard skips the click commit itself (the
+   * outgoing alert is still mounted there) and fires only on the
+   * settling transition, when the incoming Retry button exists (#6786
+   * pattern in EditorSiteImpactPanel).
+   */
+  const prevLoadingRef = useRef(false);
 
   useEffect(() => {
     const id = (itemId ?? "").trim();
+    // Record whether THIS run was started by Retry before any early
+    // return, so the focus effect below can tell a retried failure
+    // (refocus) from a fresh one (leave focus alone, #7146). A stale
+    // first-failure focus effect flushing after the Retry click finds
+    // this marker still false — the retry's fetch effect has not run
+    // yet — so it can no longer consume the refocus request (#7553).
+    const initiatedByRetry = retryKey !== prevRetryKeyRef.current;
+    prevRetryKeyRef.current = retryKey;
     if (!id) {
       setOwner(null);
       setError(null);
@@ -98,13 +124,14 @@ export function CheckoutOwnerPanel({
       // there is no Retry button to return to, and a later failure in the
       // same mount must not inherit a stale request (focus theft for
       // SR/keyboard operators).
-      returnFocusToRetryRef.current = false;
+      retryInitiatedRef.current = false;
       return;
     }
     let cancelled = false;
     setLoading(true);
     setError(null);
     setOwner(null);
+    retryInitiatedRef.current = initiatedByRetry;
     load(id)
       .then((info) => {
         if (cancelled) return;
@@ -112,7 +139,7 @@ export function CheckoutOwnerPanel({
         // the #7122 disarm effect): the retried lookup landed, so a later
         // fresh failure in the same mount must not move focus to Retry
         // unprompted.
-        returnFocusToRetryRef.current = false;
+        retryInitiatedRef.current = false;
         setOwner((info.checkOutUser ?? "").trim());
         setLoading(false);
       })
@@ -132,11 +159,16 @@ export function CheckoutOwnerPanel({
   }, [itemId, load, reloadToken, retryKey]);
 
   useEffect(() => {
-    if (error && returnFocusToRetryRef.current) {
-      returnFocusToRetryRef.current = false;
+    const wasLoading = prevLoadingRef.current;
+    prevLoadingRef.current = loading;
+    if (loading || !wasLoading) {
+      return;
+    }
+    if (error && retryInitiatedRef.current) {
+      retryInitiatedRef.current = false;
       retryButtonRef.current?.focus();
     }
-  }, [error]);
+  }, [error, loading]);
 
   if (!(itemId ?? "").trim()) {
     return null;
@@ -169,7 +201,6 @@ export function CheckoutOwnerPanel({
             className="perc-checkout-owner-retry"
             ref={retryButtonRef}
             onClick={() => {
-              returnFocusToRetryRef.current = true;
               setRetryKey((n) => n + 1);
             }}
             style={{ minHeight: "44px", minWidth: "44px", padding: "8px 12px" }}
