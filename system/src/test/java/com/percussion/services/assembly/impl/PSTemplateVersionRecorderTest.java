@@ -25,12 +25,14 @@ import com.intsof.percussioncms.auditlog.DefaultAuditLogService;
 import com.intsof.percussioncms.auditlog.spi.ConcurrentMemoryAuditLogRepository;
 import com.percussion.services.assembly.IPSAssemblyTemplate;
 import com.percussion.services.assembly.data.PSAssemblyTemplate;
+import com.percussion.services.assembly.data.PSTemplateVersion;
 import com.percussion.services.catalog.PSTypeEnum;
 import com.percussion.services.guidmgr.data.PSGuid;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.Mockito;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 /**
  * Unit coverage for the template versioning save/delete hook (#7546): snapshots are captured,
@@ -130,6 +132,155 @@ class PSTemplateVersionRecorderTest {
     assertEquals(6, PSAssemblyService.savedVersion(managed, preSave));
     assertEquals(5, PSAssemblyService.savedVersion(unversioned, preSave));
     assertNull(PSAssemblyService.savedVersion(unversioned, unversioned));
+  }
+
+  @Test
+  void recordSave_persistsAndAuditsCanonicalRevision() {
+    PSTemplateVersionStore store = Mockito.mock(PSTemplateVersionStore.class);
+    PSTemplateVersion canonical =
+        new PSTemplateVersion(
+            1003L,
+            "page-template",
+            4,
+            "admin",
+            "2026-12-02T00:00:00Z",
+            "<assembly-template/>",
+            "label",
+            "velocity",
+            "HTML",
+            0,
+            0,
+            0);
+    Mockito.when(store.save(Mockito.any(PSTemplateVersion.class))).thenReturn(canonical);
+    PSTemplateVersionStore.Holder.set(store);
+    try {
+      PSAssemblyTemplate template = template("page-template");
+
+      var snapshot = PSTemplateVersionRecorder.recordSave(template, 6, false);
+
+      // The returned snapshot keeps the optimistic-lock mirror revision; the durable write and
+      // the audit row (emitted immediately — no TX on a unit-test thread) use the canonical one.
+      assertTrue(snapshot != null);
+      assertEquals(6, snapshot.getVersionNumber());
+      Mockito.verify(store).save(Mockito.any(PSTemplateVersion.class));
+      assertEquals(1, ConcurrentMemoryAuditLogRepository.INSTANCE.size());
+      assertEquals(
+          "4",
+          ConcurrentMemoryAuditLogRepository.INSTANCE.findAll().get(0).attributes().get("version"));
+    } finally {
+      PSTemplateVersionStore.Holder.clear();
+    }
+  }
+
+  @Test
+  void recordSave_storeFailureFallsBackToMirrorRevision() {
+    PSTemplateVersionStore store = Mockito.mock(PSTemplateVersionStore.class);
+    Mockito.when(store.save(Mockito.any(PSTemplateVersion.class)))
+        .thenThrow(new RuntimeException("store down"));
+    PSTemplateVersionStore.Holder.set(store);
+    try {
+      PSAssemblyTemplate template = template("page-template");
+
+      var snapshot = PSTemplateVersionRecorder.recordSave(template, 6, false);
+
+      assertTrue(snapshot != null);
+      assertEquals(6, snapshot.getVersionNumber());
+      assertEquals(1, ConcurrentMemoryAuditLogRepository.INSTANCE.size());
+      assertEquals(
+          "6",
+          ConcurrentMemoryAuditLogRepository.INSTANCE.findAll().get(0).attributes().get("version"));
+    } finally {
+      PSTemplateVersionStore.Holder.clear();
+    }
+  }
+
+  @Test
+  void recordSave_defersPersistenceAndAuditUntilCommitWhenSynchronized() {
+    PSTemplateVersionStore store = Mockito.mock(PSTemplateVersionStore.class);
+    PSTemplateVersion canonical =
+        new PSTemplateVersion(
+            1003L,
+            "page-template",
+            4,
+            "admin",
+            "2026-12-02T00:00:00Z",
+            "<assembly-template/>",
+            "label",
+            "velocity",
+            "HTML",
+            0,
+            0,
+            0);
+    Mockito.when(store.save(Mockito.any(PSTemplateVersion.class))).thenReturn(canonical);
+    PSTemplateVersionStore.Holder.set(store);
+    TransactionSynchronizationManager.initSynchronization();
+    try {
+      PSAssemblyTemplate template = template("page-template");
+
+      var snapshot = PSTemplateVersionRecorder.recordSave(template, 6, false);
+
+      assertTrue(snapshot != null);
+      assertEquals(6, snapshot.getVersionNumber());
+      // Rolled-back-save safety: nothing persisted or emitted until the transaction commits.
+      Mockito.verify(store, Mockito.never()).save(Mockito.any(PSTemplateVersion.class));
+      assertEquals(0, ConcurrentMemoryAuditLogRepository.INSTANCE.size());
+      for (var synchronization : TransactionSynchronizationManager.getSynchronizations()) {
+        synchronization.afterCommit();
+      }
+      Mockito.verify(store).save(Mockito.any(PSTemplateVersion.class));
+      assertEquals(1, ConcurrentMemoryAuditLogRepository.INSTANCE.size());
+      assertEquals(
+          "4",
+          ConcurrentMemoryAuditLogRepository.INSTANCE.findAll().get(0).attributes().get("version"));
+    } finally {
+      TransactionSynchronizationManager.clearSynchronization();
+      PSTemplateVersionStore.Holder.clear();
+    }
+  }
+
+  @Test
+  void recordSave_storeFailureAfterCommitIsIsolated() {
+    PSTemplateVersionStore store = Mockito.mock(PSTemplateVersionStore.class);
+    Mockito.when(store.save(Mockito.any(PSTemplateVersion.class)))
+        .thenThrow(new RuntimeException("store down"));
+    PSTemplateVersionStore.Holder.set(store);
+    TransactionSynchronizationManager.initSynchronization();
+    try {
+      PSAssemblyTemplate template = template("page-template");
+      PSTemplateVersionRecorder.recordSave(template, 6, false);
+
+      // The after-commit callback must swallow store failures: no throw, and the lifecycle
+      // audit row still lands with the mirror revision.
+      for (var synchronization : TransactionSynchronizationManager.getSynchronizations()) {
+        synchronization.afterCommit();
+      }
+      assertEquals(1, ConcurrentMemoryAuditLogRepository.INSTANCE.size());
+      assertEquals(
+          "6",
+          ConcurrentMemoryAuditLogRepository.INSTANCE.findAll().get(0).attributes().get("version"));
+    } finally {
+      TransactionSynchronizationManager.clearSynchronization();
+      PSTemplateVersionStore.Holder.clear();
+    }
+  }
+
+  @Test
+  void recordDelete_defersAuditUntilCommitWhenSynchronized() {
+    TransactionSynchronizationManager.initSynchronization();
+    try {
+      PSTemplateVersionRecorder.recordDelete("gone-template", "TEMPLATE-42-0");
+
+      assertEquals(0, ConcurrentMemoryAuditLogRepository.INSTANCE.size());
+      for (var synchronization : TransactionSynchronizationManager.getSynchronizations()) {
+        synchronization.afterCommit();
+      }
+      assertEquals(1, ConcurrentMemoryAuditLogRepository.INSTANCE.size());
+      assertEquals(
+          2903,
+          ConcurrentMemoryAuditLogRepository.INSTANCE.findAll().get(0).code().numericCode());
+    } finally {
+      TransactionSynchronizationManager.clearSynchronization();
+    }
   }
 
   private static PSAssemblyTemplate template(String name) {

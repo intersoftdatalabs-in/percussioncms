@@ -123,6 +123,8 @@ http://cxf.apache.org/schemas/jaxrs.xsd">
             <ref bean="restWorkflowsResource" />
             <ref bean="restApplicationFilesResource" />
             <ref bean="restAuditLogResource" />
+            <!-- #7569 durable template version history / compare / restore -->
+            <ref bean="restTemplateVersionResource" />
             <ref bean="restAuthReadinessResource" />
             <ref bean="restAuthProfileResource" />
             <ref bean="restAuthMfaResource" />

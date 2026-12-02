@@ -70,13 +70,34 @@ instead of presenting a misleading history.
 
 ## Roadmap (tracked on #7546)
 
-This slice records and audits. Still open:
+Snapshots, the durable store, history/compare/restore REST, and after-commit audit emission
+have shipped. Remaining:
 
-- A durable version store so snapshots survive restarts independently of the
-  audit log.
-- Restore-a-template-to-a-previous-version and compare endpoints.
-- A Design history panel (template revision list, compare view, restore
-  action) with Playwright coverage.
+- A Design history panel (template revision list, compare view, restore action) with Playwright
+  coverage (#7570).
 
-Until those land, treat the audit-log query above as the supported way to
+Until the Design history panel lands, treat the REST query above as the supported way to
 review template change history.
+
+## Durable version store
+
+Snapshots persist to `PSX_TEMPLATE_VERSIONS` (one row per template revision), so history
+survives restarts independently of the audit log. Each save assigns the canonical gap-free
+per-template revision (max + 1, assigned after the save transaction commits) — unlike the optimistic-lock mirror,
+these numbers never repeat. History is bounded by the `templateVersionRetentionMax` server
+property (default 25 newest rows per template; non-positive disables pruning).
+
+## REST history, compare, and restore
+
+```text
+GET  /Rhythmyx/rest/template-versions?templateId={id}
+GET  /Rhythmyx/rest/template-versions/{templateId}/{revision}
+GET  /Rhythmyx/rest/template-versions/{templateId}/compare?from={v}&to={v}
+POST /Rhythmyx/rest/template-versions/{templateId}/restore   {"revision": N}
+```
+
+Reads need the Admin role or the `sys_securityAuditLogViewer` role property (same gate as the
+Security Audit Log); restore needs the Admin role (same gate as the template design surface).
+Restore writes a new head revision from the stored definition, so the audit trail stays
+append-only. Lifecycle audit rows (DESN-2901/2902/2903) are emitted after the save transaction
+commits, so rolled-back saves leave neither version rows nor audit rows.
