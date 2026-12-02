@@ -16,9 +16,11 @@
 
 import { describe, expect, it, vi } from "vitest";
 import {
+  CloneRenamePartialError,
   cloneDestFieldReason,
   cloneNameFieldReason,
   formatCloneItemError,
+  isCloneRenamePartialError,
   resolveCloneCopyPath,
   runCloneItemToFolder,
 } from "../../../main/ts/contentExplorer/cloneItemToFolder";
@@ -244,14 +246,49 @@ describe("runCloneItemToFolder (#7527)", () => {
     expect(input.renameOne).not.toHaveBeenCalled();
   });
 
-  it("names the item when the rename POST fails", async () => {
+  it("throws a partial error carrying the persisted copy on rename failure (#7551)", async () => {
     const input = {
       ...baseInput(),
+      listDest: vi
+        .fn()
+        .mockResolvedValueOnce(["other"])
+        .mockResolvedValueOnce(["other", "qa7527itm-1"]),
       renameOne: vi.fn(async () => {
         throw { status: 404, statusText: "Not Found", body: {} };
       }),
     };
-    await expect(runCloneItemToFolder(input)).rejects.toThrow();
+    const failure = await runCloneItemToFolder(input).catch(
+      (err: unknown) => err,
+    );
+    expect(failure).toBeInstanceOf(CloneRenamePartialError);
+    expect(isCloneRenamePartialError(failure)).toBe(true);
+    expect((failure as CloneRenamePartialError).createdCopyPath).toBe(
+      "/Assets/Dst/qa7527itm-1",
+    );
+    // Names the item, the requested name, and the persisted copy path.
+    expect(String((failure as Error).message)).toMatch(/qa7527itm/);
+    expect(String((failure as Error).message)).toMatch(/qa7527clone/);
+    expect(String((failure as Error).message)).toMatch(/qa7527itm-1/);
     expect(input.copyOne).toHaveBeenCalledTimes(1);
+  });
+
+  it("surfaces the partial message verbatim through formatCloneItemError (#7551)", () => {
+    const partial = new CloneRenamePartialError(
+      "qa7527itm",
+      "qa7527clone",
+      "/Assets/Dst/qa7527itm-1",
+    );
+    expect(formatCloneItemError(partial, "qa7527itm")).toBe(partial.message);
+    expect(formatCloneItemError(partial, "qa7527itm")).toMatch(/qa7527itm-1/);
+  });
+
+  it("does not mistake ordinary errors for a partial failure (#7551)", () => {
+    expect(
+      isCloneRenamePartialError(new Error("Could not clone qa7527itm")),
+    ).toBe(false);
+    expect(
+      isCloneRenamePartialError({ status: 409, statusText: "Conflict" }),
+    ).toBe(false);
+    expect(isCloneRenamePartialError(null)).toBe(false);
   });
 });

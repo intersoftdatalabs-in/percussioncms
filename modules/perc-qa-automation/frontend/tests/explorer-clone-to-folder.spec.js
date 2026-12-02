@@ -69,6 +69,7 @@ const {
 const {
   expandExplorerTreeNode,
 } = require("./helpers/explorer-sites-list-create");
+const { proofScreenshot } = require("./helpers/proof-shot");
 
 const TAGS = ["@explorer-clone-to-folder", "@explorer", "@item", "@smoke"];
 
@@ -393,6 +394,228 @@ test.describe("Explorer Clone Item to folder with rename (#7527 / #4530)", () =>
         );
         expect(relatedConsole, relatedConsole.join("\n")).toEqual([]);
       } finally {
+        if (destFolder && destFolder.path) {
+          await settleBestEffort(
+            recycleFolderWithItems(
+              request,
+              BASE_URL,
+              adminBasicAuthHeaders(),
+              destFolder,
+            ),
+          );
+        }
+        if (sourceFolder && sourceFolder.path) {
+          await settleBestEffort(
+            recycleFolderWithItems(
+              request,
+              BASE_URL,
+              adminBasicAuthHeaders(),
+              sourceFolder,
+            ),
+          );
+        }
+      }
+    },
+  );
+
+  test(
+    "UI: rename-step failure surfaces the persisted copy with a rename-only retry (#7551)",
+    { tag: TAGS },
+    async ({ page, request }) => {
+      test.setTimeout(180_000);
+
+      const jsErrors = [];
+      page.on("pageerror", (err) => jsErrors.push(String(err)));
+      page.on("console", (msg) => {
+        if (msg.type() === "error") {
+          jsErrors.push(msg.text());
+        }
+      });
+
+      /** @type {Array<{ url: string, method: string }>} */
+      const mutations = [];
+      page.on("request", (req) => {
+        const url = req.url();
+        if (
+          (isFoldersCopyItemUrl(url) || isFoldersRenameItemUrl(url)) &&
+          req.method() !== "OPTIONS"
+        ) {
+          mutations.push({ url, method: req.method() });
+        }
+      });
+
+      // Fail only the first rename/item POST: the copy POST succeeds and
+      // the server-persisted generated-name copy remains (#7551).
+      let renameCalls = 0;
+      await page.route(
+        (url) => isFoldersRenameItemUrl(url.href || String(url)),
+        async (route) => {
+          if (route.request().method() === "OPTIONS") {
+            await route.continue();
+            return;
+          }
+          renameCalls += 1;
+          if (renameCalls === 1) {
+            await route.fulfill({
+              status: 409,
+              contentType: "application/json",
+              body: "{}",
+            });
+            return;
+          }
+          await route.continue();
+        },
+      );
+
+      const stamp = Date.now();
+      const sourceFolderName = uniqueCopyItemName("qa7551src", stamp);
+      const destFolderName = uniqueCopyItemName("qa7551dst", stamp);
+      const itemName = uniqueCopyItemName("qa7551itm", stamp);
+      const cloneName = uniqueCopyItemName("qa7551clone", stamp);
+      /** @type {{ path?: string, name?: string, guid?: string } | null} */
+      let sourceFolder = null;
+      /** @type {{ path?: string, name?: string, guid?: string } | null} */
+      let destFolder = null;
+      /** @type {{ path?: string, name?: string, guid?: string } | null} */
+      let sourceItem = null;
+
+      try {
+        destFolder = await seedDisposableEmptyFolder(
+          request,
+          BASE_URL,
+          adminBasicAuthHeaders(),
+          { parentPath: "Assets", name: destFolderName },
+        );
+        sourceFolder = await seedDisposableEmptyFolder(
+          request,
+          BASE_URL,
+          adminBasicAuthHeaders(),
+          { parentPath: "Assets", name: sourceFolderName },
+        );
+        sourceItem = await seedDisposableAsset(
+          request,
+          BASE_URL,
+          adminBasicAuthHeaders(),
+          {
+            parentPath: String(sourceFolder.path || `/Assets/${sourceFolderName}`),
+            name: itemName,
+          },
+        );
+
+        await loginAsAdmin(page);
+        await page.goto(explorerProductCopyItemUrl(BASE_URL), {
+          waitUntil: "networkidle",
+        });
+
+        const shell = page.locator(`[data-testid="${COPY_TEST_IDS.shell}"]`);
+        await expect(shell).toBeVisible({ timeout: 20_000 });
+        const list = page.locator(
+          `[data-testid="${COPY_TEST_IDS.detailList}"]`,
+        );
+        await list.waitFor({ timeout: 15_000 });
+
+        const assetsNode = treeRootLocator(page, "Assets").first();
+        await expect(assetsNode).toBeVisible({ timeout: 20_000 });
+        await assetsNode.click({ force: true });
+        await settleBestEffort(expandExplorerTreeNode(assetsNode));
+        await settleBestEffort(page.waitForLoadState("networkidle"));
+
+        const sourceFolderRow = list.getByText(sourceFolderName, {
+          exact: true,
+        });
+        await expect(sourceFolderRow).toBeVisible({ timeout: 20_000 });
+        await sourceFolderRow.click();
+        const openBtn = page.locator('[data-testid="action-open"]');
+        await expect(openBtn).toBeEnabled();
+        await openBtn.click();
+        await settleBestEffort(page.waitForLoadState("networkidle"));
+
+        const itemRow = list.getByText(sourceItem.name, { exact: true });
+        await expect(itemRow).toBeVisible({ timeout: 20_000 });
+        await itemRow.click();
+
+        const cloneBtn = page.locator('[data-testid="action-clone"]');
+        await expect(cloneBtn).toBeEnabled({ timeout: 10_000 });
+        await cloneBtn.click();
+        const dialog = page.locator(
+          '[data-testid="explorer-clone-to-folder"]',
+        );
+        await expect(dialog).toBeVisible({ timeout: 10_000 });
+        const destPath = String(
+          destFolder.path || `/Assets/${destFolderName}`,
+        );
+        await page
+          .locator('[data-testid="explorer-clone-dest"]')
+          .fill(destPath);
+        await page
+          .locator('[data-testid="explorer-clone-name"]')
+          .fill(cloneName);
+        await page.locator('[data-testid="explorer-clone-submit"]').click();
+
+        // The partial failure names the persisted generated-name copy and
+        // stays in the dialog instead of reporting a bare error (#7551).
+        const cloneError = page.locator(
+          '[data-testid="explorer-clone-error"]',
+        );
+        await expect(cloneError).toBeVisible({ timeout: 15_000 });
+        const errorText = await cloneError.textContent();
+        expect(errorText).toMatch(/remains at/i);
+        const copyMatch = /remains at (\S+)/i.exec(String(errorText || ""));
+        expect(
+          copyMatch,
+          `partial error must name the persisted copy: ${errorText}`,
+        ).not.toBeNull();
+        await expect(dialog).toBeVisible({ timeout: 5_000 });
+
+        const copyPosts = () =>
+          mutations.filter((m) => isFoldersCopyItemUrl(m.url)).length;
+        expect(copyPosts()).toBe(1);
+        expect(renameCalls).toBe(1);
+
+        // Rename-only retry targets the persisted copy: no second copy
+        // POST, and the dialog closes once the rename lands.
+        const retryBtn = page.locator(
+          '[data-testid="explorer-clone-retry-rename"]',
+        );
+        await expect(retryBtn).toBeVisible({ timeout: 10_000 });
+        await retryBtn.click();
+        await expect(dialog).toBeHidden({ timeout: 15_000 });
+        expect(
+          renameCalls,
+          "retry must resend only the rename",
+        ).toBe(2);
+        expect(
+          copyPosts(),
+          "retry must not duplicate the copy",
+        ).toBe(1);
+
+        // The retried clone appears in the destination list.
+        const tree = page.locator(`[data-testid="${COPY_TEST_IDS.tree}"]`);
+        const destNode = tree.locator(`[data-testid*="${destFolderName}"]`).first();
+        await expect(destNode).toBeVisible({ timeout: 15_000 });
+        const destTreeItem = destNode.locator('[role="treeitem"]').first();
+        if ((await destTreeItem.getAttribute("aria-selected")) !== "true") {
+          await destNode.click({ force: true });
+        }
+        await expect(
+          list.getByText(cloneName, { exact: true }),
+          `retried clone ${cloneName} must appear in the destination list`,
+        ).toBeVisible({ timeout: 20_000 });
+
+        // Live proof capture: retried clone visible in the destination
+        // list (curated copy refreshed only with PERC_REFRESH_PROOFS=1).
+        await proofScreenshot(page, "issue-7551-clone-rename-retry.png");
+
+        await expectNoSeriousA11yViolations(page, {
+          scope: `[data-testid="${COPY_TEST_IDS.shell}"]`,
+        });
+
+        const relatedConsole = jsErrors.filter(
+          (t) => !isKnownExplorerSitesConsoleNoise(t),
+        );
+        expect(relatedConsole, relatedConsole.join("\n")).toEqual([]);
+      } finally {
+        await settleBestEffort(page.unrouteAll({ behavior: "wait" }));
         if (destFolder && destFolder.path) {
           await settleBestEffort(
             recycleFolderWithItems(

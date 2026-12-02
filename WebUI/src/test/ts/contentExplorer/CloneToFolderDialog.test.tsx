@@ -137,4 +137,113 @@ describe("CloneToFolderDialog (#7527)", () => {
     expect(onClone).not.toHaveBeenCalled();
     expect(onCancel).toHaveBeenCalledTimes(1);
   });
+
+  it("offers a rename-only retry after a rename-step partial failure (#7551)", async () => {
+    const { CloneRenamePartialError } = await import(
+      "../../../main/ts/contentExplorer/cloneItemToFolder"
+    );
+    const onClone = vi.fn(async () => {
+      throw new CloneRenamePartialError(
+        "qa7527itm",
+        "qa7527clone",
+        "/Assets/Dst/qa7527itm-1",
+      );
+    });
+    const onRetryRename = vi.fn(async () => {});
+    const onCancel = vi.fn();
+    const { container } = render(
+      <CloneToFolderDialog
+        itemName="qa7527itm"
+        defaultPath="/Assets/Dst"
+        defaultName="qa7527clone"
+        onCancel={onCancel}
+        onClone={onClone}
+        onRetryRename={onRetryRename}
+      />,
+    );
+    fireEvent.click(screen.getByTestId("explorer-clone-submit"));
+    // Partial message names the persisted copy; the dialog stays open.
+    await waitFor(() =>
+      expect(screen.getByTestId("explorer-clone-error")).toHaveTextContent(
+        /qa7527itm-1/,
+      ),
+    );
+    expect(onCancel).not.toHaveBeenCalled();
+    const retry = await screen.findByTestId("explorer-clone-retry-rename");
+    expect(retry).toHaveTextContent(/Retry rename/i);
+    fireEvent.click(retry);
+    // Rename-only retry targets the persisted copy — never a second copy.
+    await waitFor(() => expect(onRetryRename).toHaveBeenCalledTimes(1));
+    expect(onRetryRename).toHaveBeenCalledWith(
+      "/Assets/Dst/qa7527itm-1",
+      "qa7527clone",
+    );
+    expect(onClone).toHaveBeenCalledTimes(1);
+    // Successful retry closes the dialog; the shell refresh shows the
+    // new name (#7551).
+    await waitFor(() => expect(onCancel).toHaveBeenCalledTimes(1));
+    await renderA11yGate(container);
+  });
+
+  it("disables resubmit while a persisted copy awaits rename (#7551)", async () => {
+    const { CloneRenamePartialError } = await import(
+      "../../../main/ts/contentExplorer/cloneItemToFolder"
+    );
+    const onClone = vi.fn(async () => {
+      throw new CloneRenamePartialError(
+        "qa7527itm",
+        "qa7527clone",
+        "/Assets/Dst/qa7527itm-1",
+      );
+    });
+    const onRetryRename = vi.fn(async () => {});
+    const onCancel = vi.fn();
+    render(
+      <CloneToFolderDialog
+        itemName="qa7527itm"
+        defaultPath="/Assets/Dst"
+        defaultName="qa7527clone"
+        onCancel={onCancel}
+        onClone={onClone}
+        onRetryRename={onRetryRename}
+      />,
+    );
+    fireEvent.click(screen.getByTestId("explorer-clone-submit"));
+    await waitFor(() =>
+      expect(screen.getByTestId("explorer-clone-error")).toHaveTextContent(
+        /qa7527itm-1/,
+      ),
+    );
+    // Resubmitting would duplicate the persisted copy: submit is disabled
+    // until the rename-only retry succeeds or the dialog is cancelled.
+    expect(screen.getByTestId("explorer-clone-submit")).toBeDisabled();
+    expect(
+      screen.getByTestId("explorer-clone-retry-rename"),
+    ).not.toBeDisabled();
+  });
+
+  it("shows the partial message with no retry button when retry is unwired (#7551)", async () => {
+    const { CloneRenamePartialError } = await import(
+      "../../../main/ts/contentExplorer/cloneItemToFolder"
+    );
+    const onClone = vi.fn(async () => {
+      throw new CloneRenamePartialError(
+        "qa7527itm",
+        "qa7527clone",
+        "/Assets/Dst/qa7527itm-1",
+      );
+    });
+    const onCancel = vi.fn();
+    renderDialog({ onClone, onCancel });
+    fireEvent.click(screen.getByTestId("explorer-clone-submit"));
+    await waitFor(() =>
+      expect(screen.getByTestId("explorer-clone-error")).toHaveTextContent(
+        /qa7527itm-1/,
+      ),
+    );
+    expect(
+      screen.queryByTestId("explorer-clone-retry-rename"),
+    ).not.toBeInTheDocument();
+    expect(onCancel).not.toHaveBeenCalled();
+  });
 });
