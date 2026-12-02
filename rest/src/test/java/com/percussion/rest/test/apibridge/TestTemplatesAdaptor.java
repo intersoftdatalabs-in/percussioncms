@@ -46,6 +46,11 @@ public class TestTemplatesAdaptor implements ITemplatesAdaptor {
   }
 
   @Override
+  public List<TemplateSummary> listVariantTemplateSummaries(URI baseUri) {
+    return List.of();
+  }
+
+  @Override
   public TemplateDetail getTemplate(URI baseUri, String idOrName) {
     return null;
   }

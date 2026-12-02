@@ -17,7 +17,7 @@
 
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { resolveTemplateObjectGuid } from "../api/displayFormatGuid";
-import { listTemplates } from "../api/developer/assemblyApi";
+import { listTemplates, listVariantTemplates } from "../api/developer/assemblyApi";
 import type { TemplateSummary } from "../api/developer/types";
 import { CatalogHint, CatalogStatus, SimpleCatalogTable } from "./CatalogTable";
 import { catalogColors, monoCell, mutedCell, openButtonStyle } from "./catalogStyles";
@@ -44,6 +44,8 @@ export function TemplatesPanel(): React.ReactElement {
   const [error, setError] = useState<string | null>(null);
   const [selected, setSelected] = useState<SelectedTemplate | null>(null);
   const [reloadToken, setReloadToken] = useState(0);
+  /** AS-10 (#7494): legacy-variant filter; loads GET /services/templates/variants. */
+  const [variantsOnly, setVariantsOnly] = useState(false);
 
   const reloadCatalog = useCallback(() => {
     setReloadToken((n) => n + 1);
@@ -53,7 +55,7 @@ export function TemplatesPanel(): React.ReactElement {
     let cancelled = false;
     setError(null);
     setItems(null);
-    listTemplates()
+    (variantsOnly ? listVariantTemplates() : listTemplates())
       .then((list) => {
         if (!cancelled) setItems(list);
       })
@@ -66,7 +68,7 @@ export function TemplatesPanel(): React.ReactElement {
     return () => {
       cancelled = true;
     };
-  }, [reloadToken]);
+  }, [reloadToken, variantsOnly]);
 
   const sorted = useMemo(() => {
     if (!items) return [];
@@ -108,6 +110,23 @@ export function TemplatesPanel(): React.ReactElement {
     <div data-testid="developer-tpl-panel">
       <CatalogHint>{DEV_MSG.TPL_HINT}</CatalogHint>
       <TemplateImportWizard onImported={() => reloadCatalog()} />
+      <label
+        style={{
+          display: "inline-flex",
+          alignItems: "center",
+          gap: "6px",
+          margin: "8px 0",
+          fontSize: "0.9rem",
+        }}
+      >
+        <input
+          type="checkbox"
+          data-testid="developer-tpl-variants-only"
+          checked={variantsOnly}
+          onChange={(ev) => setVariantsOnly(ev.target.checked)}
+        />
+        {DEV_MSG.TPL_VARIANTS_ONLY}
+      </label>
       {error ? (
         <>
           <CatalogStatus testId="developer-tpl-error" error>
@@ -132,7 +151,13 @@ export function TemplatesPanel(): React.ReactElement {
       ) : items == null ? (
         <CatalogStatus testId="developer-tpl-loading">{DEV_MSG.TPL_LOADING}</CatalogStatus>
       ) : items.length === 0 ? (
-        <CatalogStatus testId="developer-tpl-empty">{DEV_MSG.TPL_EMPTY}</CatalogStatus>
+        <CatalogStatus
+          testId={
+            variantsOnly ? "developer-tpl-variants-empty" : "developer-tpl-empty"
+          }
+        >
+          {variantsOnly ? DEV_MSG.TPL_VARIANTS_EMPTY : DEV_MSG.TPL_EMPTY}
+        </CatalogStatus>
       ) : (
         <SimpleCatalogTable
           tableTestId="developer-tpl-table"
@@ -149,21 +174,38 @@ export function TemplatesPanel(): React.ReactElement {
               key: String(t.templateId ?? t.templateName ?? `tpl-${index}`),
               dataAttrs: openKey ? { "data-tpl-name": openKey } : undefined,
               cells: [
-                openKey ? (
-                  <button
-                    key="open"
-                    type="button"
-                    style={openButtonStyle}
-                    aria-label={`Open ${t.templateLabel || t.templateName || openKey}`}
-                    data-testid="developer-tpl-catalog-label"
-                    data-tpl-label={t.templateLabel || ""}
-                    onClick={() => openTemplate(t)}
-                  >
-                    {t.templateLabel || "—"}
-                  </button>
-                ) : (
-                  t.templateLabel || "—"
-                ),
+                <span key="open-wrap">
+                  {openKey ? (
+                    <button
+                      key="open"
+                      type="button"
+                      style={openButtonStyle}
+                      aria-label={`Open ${t.templateLabel || t.templateName || openKey}`}
+                      data-testid="developer-tpl-catalog-label"
+                      data-tpl-label={t.templateLabel || ""}
+                      onClick={() => openTemplate(t)}
+                    >
+                      {t.templateLabel || "—"}
+                    </button>
+                  ) : (
+                    t.templateLabel || "—"
+                  )}{" "}
+                  {t.variant === true ? (
+                    <span
+                      key="variant-badge"
+                      data-testid="developer-tpl-variant-badge"
+                      style={{
+                        ...mutedCell,
+                        border: "1px solid",
+                        borderRadius: "4px",
+                        padding: "0 4px",
+                        whiteSpace: "nowrap",
+                      }}
+                    >
+                      {DEV_MSG.TPL_VARIANT_BADGE}
+                    </span>
+                  ) : null}
+                </span>,
                 <span key="n" style={monoCell}>
                   {t.templateName || "—"}
                 </span>,

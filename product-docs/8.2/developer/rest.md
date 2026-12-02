@@ -473,6 +473,7 @@ Assembly templates used by the [Design SPA](id:admin-design-templates) are expos
 | `POST` | `/services/templates` | Create a modern assembly template (**when installed**) — no Widget XML |
 | `DELETE` | `/services/templates/{idOrName}` | Delete a modern assembly template — no Widget XML |
 | `POST` | `/services/templates/import` | **Admin.** Import one Workbench-equivalent `assembly-template` design XML (AS-08) |
+| `GET` | `/services/templates/variants` | List legacy-variant template summaries only (AS-10); every row carries `variant: true` |
 | `POST` | `/services/templates/summaries-by-filter` | List summaries matching a `TemplateFilter` |
 
 `PUT` omits unchanged fields. Name/id remain unsupported. Delete returns **204** when

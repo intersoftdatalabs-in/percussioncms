@@ -591,6 +591,10 @@ export const PATHS = {
   get TEMPLATES() {
     return `${SERVICES_ROOT}/templates`;
   },
+  /** Legacy-variant template summaries (AS-10, #7494). */
+  get TEMPLATES_VARIANTS() {
+    return `${SERVICES_ROOT}/templates/variants`;
+  },
   /** Keyword design catalog. */
   get KEYWORDS() {
     return `${SERVICES_ROOT}/keywords`;

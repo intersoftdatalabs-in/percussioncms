@@ -267,6 +267,8 @@ export interface TemplateSummary {
   templateName?: string;
   templateLabel?: string;
   templateDescription?: string;
+  /** Legacy-variant flag (AS-10, #7494). Null when the list path omits variant state. */
+  variant?: boolean | null;
 }
 
 export interface TemplateBindingSummary {

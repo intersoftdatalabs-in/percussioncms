@@ -39,6 +39,12 @@ public class TemplateSummary {
   @Schema(description = "A brief description of the template.")
   private String templateDescription;
 
+  @Schema(
+      description =
+          "Whether the template is a legacy variant (AS-10). Null when the summary source does not"
+              + " carry variant state (catalog-summary list path).")
+  private Boolean variant;
+
   public int getTemplateId() {
     return templateId;
   }
@@ -69,5 +75,13 @@ public class TemplateSummary {
 
   public void setTemplateDescription(String templateDescription) {
     this.templateDescription = templateDescription;
+  }
+
+  public Boolean getVariant() {
+    return variant;
+  }
+
+  public void setVariant(Boolean variant) {
+    this.variant = variant;
   }
 }

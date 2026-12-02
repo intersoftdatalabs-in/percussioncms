@@ -229,6 +229,29 @@ public class TemplateAdaptor implements ITemplatesAdaptor {
     }
   }
 
+  /**
+   * AS-10 legacy-variant read surface (#7494, parent #1690).
+   *
+   * <p>Full-template search (not catalog summaries — {@code IPSCatalogSummary} carries no
+   * variant state), filtered to {@code IPSAssemblyTemplate#isVariant}. Row converter stamps
+   * {@code variant=true} on every summary.
+   */
+  @Override
+  public List<TemplateSummary> listVariantTemplateSummaries(URI baseUri) {
+    try {
+      var templates = asmSvc.findTemplates(null, null, null, null, null, null, null);
+      if (templates == null) {
+        return List.of();
+      }
+      return templates.stream()
+          .filter(IPSAssemblyTemplate::isVariant)
+          .map(ApiUtils::convertTemplateSummary)
+          .collect(Collectors.toList());
+    } catch (PSAssemblyException e) {
+      throw new WebApplicationException(e, 500);
+    }
+  }
+
   @Override
   public TemplateDetail getTemplate(URI baseUri, String idOrName) {
     // baseUri reserved for HATEOAS link building

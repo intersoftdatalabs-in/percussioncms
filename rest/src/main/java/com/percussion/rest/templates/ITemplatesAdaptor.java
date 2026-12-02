@@ -38,6 +38,17 @@ public interface ITemplatesAdaptor {
   List<TemplateSummary> listAllTemplateSummaries(URI baseUri);
 
   /**
+   * Lists legacy variant template summaries (AS-10 read surface).
+   *
+   * <p>Variant templates are legacy XSL variant-style templates ({@code IPSAssemblyTemplate#isVariant}).
+   * They remain readable catalog objects; edits ride the normal template save path.
+   *
+   * @param baseUri the base URI
+   * @return summaries of variant templates only (never {@code null})
+   */
+  List<TemplateSummary> listVariantTemplateSummaries(URI baseUri);
+
+  /**
    * Lists template summaries for the given filter.
    *
    * @param baseUri the base URI
