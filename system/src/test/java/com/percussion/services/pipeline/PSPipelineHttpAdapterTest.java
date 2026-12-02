@@ -255,6 +255,85 @@ class PSPipelineHttpAdapterTest {
     assertEquals("X", rows.get(0).get("sku"));
   }
 
+  @Test
+  @DisplayName("query appends params, sends headers, and selects responsePath records")
+  void execute_loopbackParamsHeadersResponsePath() throws Exception {
+    HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+    server.setExecutor(Executors.newCachedThreadPool());
+    byte[] body =
+        "{\"data\":{\"items\":[{\"sku\":\"P-1\",\"name\":\"Param Item\"}]}}"
+            .getBytes(StandardCharsets.UTF_8);
+    List<String> seenQueries = new ArrayList<>();
+    List<String> seenHeaders = new ArrayList<>();
+    server.createContext(
+        "/search",
+        exchange -> {
+          seenQueries.add(String.valueOf(exchange.getRequestURI().getQuery()));
+          seenHeaders.add(String.valueOf(exchange.getRequestHeaders().getFirst("X-Pipe-Test")));
+          exchange.getResponseHeaders().set("Content-Type", "application/json");
+          exchange.sendResponseHeaders(200, body.length);
+          try (OutputStream os = exchange.getResponseBody()) {
+            os.write(body);
+          }
+        });
+    server.start();
+    try {
+      String url = "http://127.0.0.1:" + server.getAddress().getPort() + "/search";
+      PipelineIrDocument doc = httpDoc("paramApp", "items", url);
+      BackendTankStageIr tank = doc.findResource("items").getStages().getBackendTank();
+      tank.setHttpParams(Map.of("status", "OPEN", "q", "a b"));
+      tank.setHttpHeaders(Map.of("X-Pipe-Test", "yes"));
+      tank.setResponsePath("$.data.items");
+
+      IPSPipelineRuntimeService runtime =
+          new PSPipelineRuntimeService(new PSPipelineIrService(tempDir), throwingSql());
+      PipelineExecuteResult result =
+          runtime.execute(doc, doc.findResource("items"), PipelineExecuteRequest.empty());
+      assertEquals(1, result.getRowCount());
+      assertEquals("P-1", result.getRows().get(0).get("sku"));
+      assertEquals("Param Item", result.getRows().get(0).get("name"));
+      assertEquals(1, seenQueries.size());
+      assertTrue(seenQueries.get(0).contains("status=OPEN"), seenQueries.get(0));
+      assertTrue(seenQueries.get(0).contains("q=a+b"), seenQueries.get(0));
+      assertEquals(List.of("yes"), seenHeaders);
+    } finally {
+      server.stop(0);
+    }
+  }
+
+  @Test
+  @DisplayName("credential headers are refused at execute time")
+  void execute_rejectsCredentialHeader() throws Exception {
+    PipelineIrDocument doc =
+        httpDoc("credApp", "items", PSPipelineHttpUrl.BUNDLED_FIXTURE_URL);
+    doc.findResource("items")
+        .getStages()
+        .getBackendTank()
+        .setHttpHeaders(Map.of("Authorization", "Bearer secret"));
+    IPSPipelineRuntimeService runtime =
+        new PSPipelineRuntimeService(new PSPipelineIrService(tempDir), throwingSql());
+    PSPipelineIrException ex =
+        assertThrows(
+            PSPipelineIrException.class,
+            () ->
+                runtime.execute(
+                    doc, doc.findResource("items"), PipelineExecuteRequest.empty()));
+    assertTrue(ex.getMessage().toLowerCase().contains("authorization"), ex.getMessage());
+  }
+
+  @Test
+  @DisplayName("responsePath missing node fails closed")
+  void execute_missingResponsePathFailsClosed() throws Exception {
+    PipelineIrDocument doc =
+        httpDoc("missingPathApp", "items", PSPipelineHttpUrl.BUNDLED_FIXTURE_URL);
+    doc.findResource("items").getStages().getBackendTank().setResponsePath("$.data.missing");
+    IPSPipelineRuntimeService runtime =
+        new PSPipelineRuntimeService(new PSPipelineIrService(tempDir), throwingSql());
+    assertThrows(
+        PSPipelineIrException.class,
+        () -> runtime.execute(doc, doc.findResource("items"), PipelineExecuteRequest.empty()));
+  }
+
   private static FilterGroupIr predicate(String left, String operator, String right) {
     FilterGroupIr p = new FilterGroupIr();
     p.setType(FilterGroupIr.TYPE_PREDICATE);

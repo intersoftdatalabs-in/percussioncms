@@ -483,6 +483,51 @@ public class PipelinesResource {
   }
 
   /**
+   * Test-invoke one native pipeline resource with a sample payload. Read-only by default:
+   * update-kind resources require explicit {@code confirm=true} in the body, otherwise the call
+   * fails closed with 400 before anything executes. Returns the execute result with the
+   * last-trace link for the response viewer.
+   *
+   * <p>Path is multi-segment so it does not collide with {@code GET /{idOrName}} catalog detail.
+   */
+  @POST
+  @Path("/{app}/resources/{resource}/testInvoke")
+  @Consumes({MediaType.APPLICATION_JSON})
+  @Produces({MediaType.APPLICATION_JSON})
+  @Operation(
+      summary = "Test-invoke a pipeline IR resource with a sample payload",
+      description =
+          "Runs a native pipeline IR resource with a try-it sample payload. Mutations on"
+              + " update-kind resources require explicit confirm=true; without it the call"
+              + " fails closed with 400 and nothing executes. Query and binary resources run"
+              + " read-only without confirmation. The response carries the execute result,"
+              + " the last request trace when tracing is enabled, and the trace link. Does"
+              + " not call classic PSQueryHandler/PSUpdateHandler.",
+      responses = {
+        @ApiResponse(
+            responseCode = "200",
+            description = "OK",
+            content = @Content(schema = @Schema(implementation = PipelineTestInvokeResult.class))),
+        @ApiResponse(responseCode = "400", description = "Invalid input or missing mutation confirm"),
+        @ApiResponse(responseCode = "404", description = "Application or resource not found"),
+        @ApiResponse(responseCode = "500", description = "Error")
+      })
+  public PipelineTestInvokeResult testInvoke(
+      @PathParam("app") String app,
+      @PathParam("resource") String resource,
+      PipelineTestInvokeRequest body) {
+    try {
+      return requireAdaptor().testInvoke(uriInfo.getBaseUri(), app, resource, body);
+    } catch (WebApplicationException e) {
+      throw e;
+    } catch (IllegalArgumentException e) {
+      throw new WebApplicationException(e.getMessage(), 400);
+    } catch (Exception e) {
+      throw new WebApplicationException(e, 500);
+    }
+  }
+
+  /**
    * Persist native IR HTTP backend tank (adapterType=HTTP + loopback/local fixture URL). Does not
    * rewrite classic XML Applications.
    */

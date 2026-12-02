@@ -43,6 +43,8 @@ import com.percussion.rest.pipelines.PipelineDatasourceBackend;
 import com.percussion.rest.pipelines.PipelineFilterGroup;
 import com.percussion.rest.pipelines.PipelineResultPage;
 import com.percussion.rest.pipelines.PipelineHttpBackendTank;
+import com.percussion.rest.pipelines.PipelineTestInvokeRequest;
+import com.percussion.rest.pipelines.PipelineTestInvokeResult;
 import com.percussion.rest.pipelines.PipelineMapper;
 import com.percussion.rest.pipelines.PipelineMapperEntry;
 import com.percussion.rest.pipelines.PipelineOpenApiGenerator;
@@ -71,6 +73,7 @@ import com.percussion.services.pipeline.PSPipelineRuntimeServiceLocator;
 import com.percussion.services.pipeline.binary.PSPipelineBinaryPath;
 import com.percussion.services.pipeline.xsl.PSPipelineResultPagePath;
 import com.percussion.services.pipeline.http.PSPipelineHttpAdapter;
+import com.percussion.services.pipeline.http.PSPipelineHttpHeaders;
 import com.percussion.services.pipeline.http.PSPipelineHttpUrl;
 import com.percussion.services.pipeline.model.BackendTankStageIr;
 import com.percussion.services.pipeline.model.FilterGroupIr;
@@ -525,6 +528,92 @@ public class PipelinesAdaptor implements IPipelinesAdaptor {
   }
 
   @Override
+  public PipelineTestInvokeResult testInvoke(
+      URI baseUri, String appName, String resourceName, PipelineTestInvokeRequest request) {
+    // baseUri builds the trace link; validation mirrors execute (no path echo on errors).
+    if (StringUtils.isBlank(appName) || !isSafeApplicationName(appName.trim())) {
+      throw new WebApplicationException("Invalid pipeline application name", 400);
+    }
+    if (StringUtils.isBlank(resourceName) || !isSafeResourceName(resourceName.trim())) {
+      throw new WebApplicationException("Invalid pipeline resource name", 400);
+    }
+    String safeApp = appName.trim();
+    String safeResource = resourceName.trim();
+    PipelineTestInvokeRequest req = request != null ? request : new PipelineTestInvokeRequest();
+    IPSPipelineRuntimeService runtime = runtimeSupplier.get();
+    PipelineResourceIr resource = loadNativeResourceForTest(safeApp, safeResource);
+    if (resource != null
+        && PipelineResourceIr.KIND_UPDATE.equals(resource.getKind())
+        && !Boolean.TRUE.equals(req.getConfirm())) {
+      throw new WebApplicationException(
+          "Test invoke on an update-kind resource requires explicit confirm=true;"
+              + " without it test invoke is read-only and nothing executes",
+          400);
+    }
+    PipelineExecuteRequest exec = new PipelineExecuteRequest();
+    exec.setParams(req.getParams());
+    exec.setRows(req.getRows());
+    exec.setOperation(req.getOperation());
+    exec.setKeyColumns(req.getKeyColumns());
+    try {
+      PipelineExecuteResult result = runtime.execute(safeApp, safeResource, exec);
+      PipelineTestInvokeResult out = new PipelineTestInvokeResult();
+      out.setResult(result);
+      out.setTrace(runtime.getLastTrace(safeApp));
+      out.setTraceUri(testInvokeTraceUri(baseUri, safeApp));
+      return out;
+    } catch (PSPipelineIrException e) {
+      String msg = e.getMessage() != null ? e.getMessage() : "Pipeline test invoke failed";
+      if (isNotFoundMessage(msg)) {
+        throw new WebApplicationException("Pipeline application or resource not found", 404);
+      }
+      throw new WebApplicationException(msg, 400);
+    }
+  }
+
+  /**
+   * Load the native IR resource for the test-invoke confirm gate. Returns {@code null} only when
+   * the application has no native IR (classic import is read at execute time); execute then
+   * produces the authoritative 404/400.
+   */
+  private PipelineResourceIr loadNativeResourceForTest(String safeApp, String safeResource) {
+    try {
+      Optional<PipelineIrDocument> loaded = irSupplier.get().load(safeApp);
+      if (loaded.isEmpty()) {
+        return null;
+      }
+      return loaded.get().findResource(safeResource);
+    } catch (PSPipelineIrException | RuntimeException e) {
+      log.warn("Test invoke falling back to execute-time load for {}", safeApp, e);
+      return null;
+    }
+  }
+
+  /**
+   * Trace link for the test-invoke response viewer ({@code pipelines/{app}/lastTrace}, resolved
+   * against the services base URI). The app name is already safe-name validated, so no encoding
+   * surprises; a missing base URI degrades to the bare relative link.
+   */
+  static String testInvokeTraceUri(URI baseUri, String safeApp) {
+    String link = "pipelines/" + safeApp + "/lastTrace";
+    if (baseUri == null) {
+      return link;
+    }
+    try {
+      String base = baseUri.toString();
+      if (!base.endsWith("/")) {
+        // mkd-code-review[paths.hardcoded_sep]: adjudicated intentional (issue #7495,
+        // same FP class as #6759/#6525) — URI path separator per RFC 3986, never a
+        // filesystem join; byte-identical on all platforms by protocol.
+        base = base + "/";
+      }
+      return URI.create(base).resolve(link).toString();
+    } catch (IllegalArgumentException e) {
+      return link;
+    }
+  }
+
+  @Override
   public PipelineHttpBackendTank putHttpBackendTank(
       URI baseUri, String appName, String resourceName, PipelineHttpBackendTank tank) {
     requireAdmin();
@@ -552,6 +641,9 @@ public class PipelinesAdaptor implements IPipelinesAdaptor {
     if (StringUtils.isNotBlank(method) && !"GET".equalsIgnoreCase(method.trim())) {
       throw new WebApplicationException("HTTP datasource supports GET only in this slice", 400);
     }
+    Map<String, String> headers = requireValidHttpHeaders(tank.getHttpHeaders());
+    Map<String, String> params = requireValidHttpParams(tank.getHttpParams());
+    String responsePath = requireValidResponsePath(tank.getResponsePath());
 
     PSRequest req = PSSecurityFilter.getCurrentRequest();
     if (req == null) {
@@ -598,6 +690,9 @@ public class PipelinesAdaptor implements IPipelinesAdaptor {
       backend.setAdapterType(BackendTankStageIr.ADAPTER_HTTP);
       backend.setUrl(tank.getUrl().trim());
       backend.setHttpMethod(StringUtils.isBlank(method) ? "GET" : method.trim().toUpperCase(Locale.ROOT));
+      backend.setHttpHeaders(headers);
+      backend.setHttpParams(params);
+      backend.setResponsePath(responsePath);
       stages.setBackendTank(backend);
       ensureHttpIdentityMapper(stages);
       resource.setStages(stages);
@@ -607,6 +702,9 @@ public class PipelinesAdaptor implements IPipelinesAdaptor {
       saved.setAdapterType(backend.getAdapterType());
       saved.setUrl(backend.getUrl());
       saved.setHttpMethod(backend.getHttpMethod());
+      saved.setHttpHeaders(backend.getHttpHeaders());
+      saved.setHttpParams(backend.getHttpParams());
+      saved.setResponsePath(backend.getResponsePath());
       return saved;
     } catch (PSPipelineIrException e) {
       String msg = e.getMessage() != null ? e.getMessage() : "Failed to persist HTTP backend tank";
@@ -614,6 +712,51 @@ public class PipelinesAdaptor implements IPipelinesAdaptor {
         throw new WebApplicationException("Pipeline application or resource not found", 404);
       }
       throw new WebApplicationException(msg, 400);
+    }
+  }
+
+  /**
+   * Fail-closed HTTP header validation for the REST datasource adapter (Slice C part 2, UPD-03
+   * style): rules live in {@link PSPipelineHttpHeaders#normalizeHeaders} (system-owned so persist
+   * and execute agree); violations map to 400 with the named reason, and nothing is persisted.
+   */
+  static Map<String, String> requireValidHttpHeaders(Map<String, String> headers) {
+    try {
+      return PSPipelineHttpHeaders.normalizeHeaders(headers);
+    } catch (PSPipelineIrException e) {
+      throw new WebApplicationException(
+          e.getMessage() != null ? e.getMessage() : "HTTP backend tank headers are not allowed",
+          400);
+    }
+  }
+
+  /**
+   * Fail-closed HTTP query-parameter validation for the REST datasource adapter (Slice C part 2,
+   * UPD-03 style): rules live in {@link PSPipelineHttpHeaders#normalizeParams}; violations map to
+   * 400 and nothing is persisted.
+   */
+  static Map<String, String> requireValidHttpParams(Map<String, String> params) {
+    try {
+      return PSPipelineHttpHeaders.normalizeParams(params);
+    } catch (PSPipelineIrException e) {
+      throw new WebApplicationException(
+          e.getMessage() != null ? e.getMessage() : "HTTP backend tank parameters are not allowed",
+          400);
+    }
+  }
+
+  /**
+   * Fail-closed response-path validation for the REST datasource adapter (Slice C part 2, UPD-03
+   * style): rules live in {@link PSPipelineHttpHeaders#normalizeResponsePath}; violations map to
+   * 400 and nothing is persisted.
+   */
+  static String requireValidResponsePath(String responsePath) {
+    try {
+      return PSPipelineHttpHeaders.normalizeResponsePath(responsePath);
+    } catch (PSPipelineIrException e) {
+      throw new WebApplicationException(
+          e.getMessage() != null ? e.getMessage() : "HTTP backend tank responsePath is not allowed",
+          400);
     }
   }
 

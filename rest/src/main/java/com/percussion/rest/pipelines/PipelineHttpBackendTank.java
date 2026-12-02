@@ -24,6 +24,11 @@ import jakarta.xml.bind.annotation.XmlRootElement;
 /**
  * Minimum native IR write for Slice C: persist HTTP backend tank adapter type + loopback/local
  * fixture URL on one resource.
+ *
+ * <p>Slice C part 2 (parent #1690) adds operator-configured request {@code httpHeaders} / {@code
+ * httpParams} plus a dotted {@code responsePath} records selector. Credential-bearing and
+ * hop-by-hop headers are rejected fail-closed at persist time; the response path must satisfy
+ * the dotted-JSON allow-list.
  */
 @XmlRootElement(name = "PipelineHttpBackendTank")
 @JsonInclude(JsonInclude.Include.NON_NULL)
@@ -38,6 +43,18 @@ public class PipelineHttpBackendTank {
 
   /** HTTP method; GET only in this slice. */
   private String httpMethod;
+
+  /** Operator-configured request headers (credential and hop-by-hop names rejected). */
+  private java.util.Map<String, String> httpHeaders;
+
+  /** Operator-configured query parameters, appended URL-encoded at execute time. */
+  private java.util.Map<String, String> httpParams;
+
+  /**
+   * Dotted JSON response path selecting the records node (e.g. {@code $.data.items}); blank
+   * keeps the whole-document heuristic.
+   */
+  private String responsePath;
 
   public String getAdapterType() {
     return adapterType;
@@ -61,5 +78,29 @@ public class PipelineHttpBackendTank {
 
   public void setHttpMethod(String httpMethod) {
     this.httpMethod = httpMethod;
+  }
+
+  public java.util.Map<String, String> getHttpHeaders() {
+    return httpHeaders;
+  }
+
+  public void setHttpHeaders(java.util.Map<String, String> httpHeaders) {
+    this.httpHeaders = httpHeaders;
+  }
+
+  public java.util.Map<String, String> getHttpParams() {
+    return httpParams;
+  }
+
+  public void setHttpParams(java.util.Map<String, String> httpParams) {
+    this.httpParams = httpParams;
+  }
+
+  public String getResponsePath() {
+    return responsePath;
+  }
+
+  public void setResponsePath(String responsePath) {
+    this.responsePath = responsePath;
   }
 }

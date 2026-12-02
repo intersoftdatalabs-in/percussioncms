@@ -55,6 +55,13 @@ resources. It does not publish to an external registry.
   URL** (default `http://127.0.0.1/pipeline-http-fixture`) on the selected
   resource via `PUT /services/pipelines/{app}/resources/{resource}/backendTank`.
   Cloud hosts, credentials in the URL, and non-http(s) schemes return **400**.
+  The same PUT also persists optional operator-configured **request headers**
+  (one `Name: value` line each; credential and hop-by-hop names such as
+  `Authorization` or `Cookie` return **400**), **query parameters** (one
+  `Name=value` line each, URL-encoded at execute time), and a **response path**
+  (dotted JSON such as `$.data.items` selecting the records node; blank keeps
+  the whole-document heuristic). Malformed entries fail closed (**400**, nothing
+  saved).
 - **JDBC datasource backend** binds a **named allow-listed datasource id**
   (for example `cms`; never a JDBC URL) on the selected resource via
   `PUT /services/pipelines/{app}/resources/{resource}/datasourceBackend`.
@@ -170,7 +177,13 @@ resources. It does not publish to an external registry.
   those rows through XSL unless presentation is `none`. **Test JSON** / **Test
   XML** skip XSL. When webhook hooks are saved, the result includes real
   `preWebhookStatus` / `postWebhookStatus` and body snippets (for example
-  `hook-ok`) from the fixture — not a fake success.
+  `hook-ok`) from the fixture — not a fake success. **Test invoke
+  (read-only)** posts the same sample payload to
+  `POST …/resources/{resource}/testInvoke` instead: update-kind resources need
+  the **Allow mutations (explicit confirm)** box checked, otherwise the server
+  answers **400** and nothing executes. The response viewer shows the execute
+  result plus a **Trace** link to `GET …/lastTrace` (populated when request
+  tracing is enabled).
 - **Problems** loads Admin `GET /services/pipelines/{idOrName}/validation` when
   that endpoint is present. If validation REST is not deployed yet, the section
   shows a soft empty state instead of failing the page.

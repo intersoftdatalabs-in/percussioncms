@@ -47,6 +47,8 @@ import com.percussion.rest.pipelines.PipelineDatasourceBackend;
 import com.percussion.rest.pipelines.PipelineFilterGroup;
 import com.percussion.rest.pipelines.PipelineResultPage;
 import com.percussion.rest.pipelines.PipelineHttpBackendTank;
+import com.percussion.rest.pipelines.PipelineTestInvokeRequest;
+import com.percussion.rest.pipelines.PipelineTestInvokeResult;
 import com.percussion.rest.pipelines.PipelineMapper;
 import com.percussion.rest.pipelines.PipelineMapperEntry;
 import com.percussion.rest.pipelines.PipelineTracingSettings;
@@ -1315,6 +1317,307 @@ class PipelinesAdaptorTest {
       assertEquals(PSPipelineHttpUrl.BUNDLED_FIXTURE_URL, tank.getUrl());
       verify(app, never()).setName(any());
     }
+  }
+
+  @Test
+  void putHttpBackendTank_rejectsCredentialHeader() {
+    assertHeaderRequires400(Map.of("Authorization", "Bearer secret"), "Authorization");
+    assertHeaderRequires400(Map.of("  cookie  ", "x=1"), "cookie");
+    assertHeaderRequires400(Map.of("Content-Length", "10"), "Content-Length");
+  }
+
+  private static void assertHeaderRequires400(Map<String, String> headers, String echoed) {
+    PSApplicationSummary sum = summary(7, "sys_cmpDocuments", "docs", true, "r", false, false);
+    PipelinesAdaptor adaptor =
+        new PipelinesAdaptor(
+            tok -> new PSApplicationSummary[] {sum},
+            () -> mock(IPSPipelineRuntimeService.class),
+            () -> mock(IPSPipelineIrService.class),
+            (name, tok) -> mock(PSApplication.class),
+            () -> true,
+            noopLifecycle(),
+            (name, tok) -> detailNamed(name, true),
+            null);
+
+    try (MockedStatic<PSSecurityFilter> security = mockStatic(PSSecurityFilter.class)) {
+      stubCurrentRequest(security);
+      PipelineHttpBackendTank body = new PipelineHttpBackendTank();
+      body.setAdapterType("HTTP");
+      body.setUrl(PSPipelineHttpUrl.BUNDLED_FIXTURE_URL);
+      body.setHttpHeaders(headers);
+      WebApplicationException ex =
+          assertThrows(
+              WebApplicationException.class,
+              () ->
+                  adaptor.putHttpBackendTank(
+                      URI.create("http://localhost/"), "sys_cmpDocuments", "items", body));
+      assertEquals(400, ex.getResponse().getStatus());
+      assertTrue(ex.getMessage().contains(echoed.trim()), ex.getMessage());
+    }
+  }
+
+  @Test
+  void putHttpBackendTank_rejectsBadHeaderNameValueAndParams() {
+    assertHeaderRequires400(Map.of("", "v"), "blank");
+    assertHeaderRequires400(Map.of("X Bad", "v"), "X Bad");
+    assertHeaderRequires400(Map.of("X-Ok", "a\nb"), "X-Ok");
+    assertParamRequires400(Map.of("", "v"), "blank");
+    assertParamRequires400(Map.of("a b", "v"), "a b");
+  }
+
+  private static void assertParamRequires400(Map<String, String> params, String echoed) {
+    PSApplicationSummary sum = summary(7, "sys_cmpDocuments", "docs", true, "r", false, false);
+    PipelinesAdaptor adaptor =
+        new PipelinesAdaptor(
+            tok -> new PSApplicationSummary[] {sum},
+            () -> mock(IPSPipelineRuntimeService.class),
+            () -> mock(IPSPipelineIrService.class),
+            (name, tok) -> mock(PSApplication.class),
+            () -> true,
+            noopLifecycle(),
+            (name, tok) -> detailNamed(name, true),
+            null);
+
+    try (MockedStatic<PSSecurityFilter> security = mockStatic(PSSecurityFilter.class)) {
+      stubCurrentRequest(security);
+      PipelineHttpBackendTank body = new PipelineHttpBackendTank();
+      body.setAdapterType("HTTP");
+      body.setUrl(PSPipelineHttpUrl.BUNDLED_FIXTURE_URL);
+      body.setHttpParams(params);
+      WebApplicationException ex =
+          assertThrows(
+              WebApplicationException.class,
+              () ->
+                  adaptor.putHttpBackendTank(
+                      URI.create("http://localhost/"), "sys_cmpDocuments", "items", body));
+      assertEquals(400, ex.getResponse().getStatus());
+      assertTrue(
+          ex.getMessage().toLowerCase().contains(echoed.toLowerCase().trim()), ex.getMessage());
+    }
+  }
+
+  @Test
+  void putHttpBackendTank_rejectsBadResponsePath() {
+    PSApplicationSummary sum = summary(7, "sys_cmpDocuments", "docs", true, "r", false, false);
+    PipelinesAdaptor adaptor =
+        new PipelinesAdaptor(
+            tok -> new PSApplicationSummary[] {sum},
+            () -> mock(IPSPipelineRuntimeService.class),
+            () -> mock(IPSPipelineIrService.class),
+            (name, tok) -> mock(PSApplication.class),
+            () -> true,
+            noopLifecycle(),
+            (name, tok) -> detailNamed(name, true),
+            null);
+
+    try (MockedStatic<PSSecurityFilter> security = mockStatic(PSSecurityFilter.class)) {
+      stubCurrentRequest(security);
+      PipelineHttpBackendTank body = new PipelineHttpBackendTank();
+      body.setAdapterType("HTTP");
+      body.setUrl(PSPipelineHttpUrl.BUNDLED_FIXTURE_URL);
+      body.setResponsePath("$.data[*]");
+      WebApplicationException ex =
+          assertThrows(
+              WebApplicationException.class,
+              () ->
+                  adaptor.putHttpBackendTank(
+                      URI.create("http://localhost/"), "sys_cmpDocuments", "items", body));
+      assertEquals(400, ex.getResponse().getStatus());
+      assertTrue(ex.getMessage().contains("responsePath"), ex.getMessage());
+    }
+  }
+
+  @Test
+  void putHttpBackendTank_persistsHeadersParamsAndResponsePath() throws Exception {
+    PSApplicationSummary sum = summary(7, "sys_cmpDocuments", "docs", true, "r", false, false);
+    IPSPipelineIrService ir = mock(IPSPipelineIrService.class);
+    when(ir.load("sys_cmpDocuments")).thenReturn(Optional.empty());
+    PipelineIrDocument imported = new PipelineIrDocument();
+    imported.setSource(PipelineIrDocument.SOURCE_CLASSIC_IMPORT);
+    imported.getApp().setName("sys_cmpDocuments");
+    PSApplication app = mock(PSApplication.class);
+    when(ir.importClassicApplication(app)).thenReturn(imported);
+
+    PipelinesAdaptor adaptor =
+        new PipelinesAdaptor(
+            tok -> new PSApplicationSummary[] {sum},
+            () -> mock(IPSPipelineRuntimeService.class),
+            () -> ir,
+            (name, tok) -> app,
+            () -> true,
+            noopLifecycle(),
+            (name, tok) -> detailNamed(name, true),
+            null);
+
+    try (MockedStatic<PSSecurityFilter> security = mockStatic(PSSecurityFilter.class)) {
+      stubCurrentRequest(security);
+      PipelineHttpBackendTank body = new PipelineHttpBackendTank();
+      body.setAdapterType("HTTP");
+      body.setUrl(PSPipelineHttpUrl.BUNDLED_FIXTURE_URL);
+      body.setHttpHeaders(Map.of("X-Pipe-Test", "yes"));
+      body.setHttpParams(Map.of("status", "OPEN"));
+      body.setResponsePath("$.data.items");
+      PipelineHttpBackendTank saved =
+          adaptor.putHttpBackendTank(
+              URI.create("http://localhost/"), "sys_cmpDocuments", "items", body);
+      assertEquals(Map.of("X-Pipe-Test", "yes"), saved.getHttpHeaders());
+      assertEquals(Map.of("status", "OPEN"), saved.getHttpParams());
+      assertEquals("$.data.items", saved.getResponsePath());
+      ArgumentCaptor<PipelineIrDocument> cap = ArgumentCaptor.forClass(PipelineIrDocument.class);
+      verify(ir).save(cap.capture());
+      BackendTankStageIr tank = cap.getValue().findResource("items").getStages().getBackendTank();
+      assertEquals(Map.of("X-Pipe-Test", "yes"), tank.getHttpHeaders());
+      assertEquals(Map.of("status", "OPEN"), tank.getHttpParams());
+      assertEquals("$.data.items", tank.getResponsePath());
+    }
+  }
+
+  @Test
+  void requireValidResponsePath_blankKeepsWholeDocumentHeuristic()
+      throws PSPipelineIrException {
+    assertNull(PipelinesAdaptor.requireValidResponsePath(null));
+    assertNull(PipelinesAdaptor.requireValidResponsePath("   "));
+    assertEquals("$.data.items", PipelinesAdaptor.requireValidResponsePath("  $.data.items  "));
+  }
+
+  @Test
+  void testInvoke_queryResourceRunsWithoutConfirm() throws Exception {
+    IPSPipelineRuntimeService runtime = mock(IPSPipelineRuntimeService.class);
+    IPSPipelineIrService ir = mock(IPSPipelineIrService.class);
+    when(ir.load("lookupApp")).thenReturn(Optional.of(nativeDoc("lookupApp", "DatasetQ", "QUERY")));
+    PipelineExecuteResult expected = new PipelineExecuteResult();
+    expected.setOperation("http-query");
+    when(runtime.execute(eq("lookupApp"), eq("DatasetQ"), any(PipelineExecuteRequest.class)))
+        .thenReturn(expected);
+    PipelineRequestTrace trace = new PipelineRequestTrace();
+    trace.setAppName("lookupApp");
+    when(runtime.getLastTrace("lookupApp")).thenReturn(trace);
+
+    PipelinesAdaptor adaptor =
+        new PipelinesAdaptor(tok -> new PSApplicationSummary[0], () -> runtime, () -> ir, null);
+    PipelineTestInvokeResult out =
+        adaptor.testInvoke(
+            URI.create("http://localhost/services/"),
+            "lookupApp",
+            "DatasetQ",
+            new PipelineTestInvokeRequest());
+
+    assertEquals("http-query", out.getResult().getOperation());
+    assertEquals(trace, out.getTrace());
+    assertEquals("http://localhost/services/pipelines/lookupApp/lastTrace", out.getTraceUri());
+    verify(runtime).execute(eq("lookupApp"), eq("DatasetQ"), any(PipelineExecuteRequest.class));
+  }
+
+  @Test
+  void testInvoke_updateResourceRequiresExplicitConfirm() throws Exception {
+    IPSPipelineRuntimeService runtime = mock(IPSPipelineRuntimeService.class);
+    IPSPipelineIrService ir = mock(IPSPipelineIrService.class);
+    when(ir.load("updApp")).thenReturn(Optional.of(nativeDoc("updApp", "Ins", "UPDATE")));
+
+    PipelinesAdaptor adaptor =
+        new PipelinesAdaptor(tok -> new PSApplicationSummary[0], () -> runtime, () -> ir, null);
+    PipelineTestInvokeRequest body = new PipelineTestInvokeRequest();
+    body.setRows(List.of(Map.of("TYPE", "workflow")));
+
+    WebApplicationException ex =
+        assertThrows(
+            WebApplicationException.class,
+            () ->
+                adaptor.testInvoke(
+                    URI.create("http://localhost/services/"), "updApp", "Ins", body));
+    assertEquals(400, ex.getResponse().getStatus());
+    assertTrue(ex.getMessage().contains("confirm"), ex.getMessage());
+    verify(runtime, never())
+        .execute(anyString(), anyString(), any(PipelineExecuteRequest.class));
+  }
+
+  @Test
+  void testInvoke_updateResourceRunsWithConfirm() throws Exception {
+    IPSPipelineRuntimeService runtime = mock(IPSPipelineRuntimeService.class);
+    IPSPipelineIrService ir = mock(IPSPipelineIrService.class);
+    when(ir.load("updApp")).thenReturn(Optional.of(nativeDoc("updApp", "Ins", "UPDATE")));
+    PipelineExecuteResult expected = new PipelineExecuteResult();
+    expected.setOperation("insert");
+    when(runtime.execute(eq("updApp"), eq("Ins"), any(PipelineExecuteRequest.class)))
+        .thenReturn(expected);
+    when(runtime.getLastTrace("updApp")).thenReturn(null);
+
+    PipelinesAdaptor adaptor =
+        new PipelinesAdaptor(tok -> new PSApplicationSummary[0], () -> runtime, () -> ir, null);
+    PipelineTestInvokeRequest body = new PipelineTestInvokeRequest();
+    body.setConfirm(Boolean.TRUE);
+    body.setOperation("insert");
+    body.setRows(List.of(Map.of("TYPE", "workflow")));
+    PipelineTestInvokeResult out =
+        adaptor.testInvoke(URI.create("http://localhost/services/"), "updApp", "Ins", body);
+
+    assertEquals("insert", out.getResult().getOperation());
+    assertNull(out.getTrace());
+    assertEquals("http://localhost/services/pipelines/updApp/lastTrace", out.getTraceUri());
+    verify(runtime).execute(eq("updApp"), eq("Ins"), any(PipelineExecuteRequest.class));
+  }
+
+  @Test
+  void testInvoke_rejectsUnsafeNamesAndMapsNotFound() throws Exception {
+    IPSPipelineRuntimeService runtime = mock(IPSPipelineRuntimeService.class);
+    IPSPipelineIrService ir = mock(IPSPipelineIrService.class);
+    when(ir.load(anyString())).thenReturn(Optional.empty());
+    when(runtime.execute(anyString(), anyString(), any(PipelineExecuteRequest.class)))
+        .thenThrow(new PSPipelineIrException("Pipeline IR not found: missing"));
+    PipelinesAdaptor adaptor =
+        new PipelinesAdaptor(tok -> new PSApplicationSummary[0], () -> runtime, () -> ir, null);
+
+    WebApplicationException badApp =
+        assertThrows(
+            WebApplicationException.class,
+            () ->
+                adaptor.testInvoke(
+                    URI.create("http://localhost/"),
+                    "../evil",
+                    "res",
+                    new PipelineTestInvokeRequest()));
+    assertEquals(400, badApp.getResponse().getStatus());
+
+    WebApplicationException missing =
+        assertThrows(
+            WebApplicationException.class,
+            () ->
+                adaptor.testInvoke(
+                    URI.create("http://localhost/"),
+                    "missing",
+                    "res",
+                    new PipelineTestInvokeRequest()));
+    assertEquals(404, missing.getResponse().getStatus());
+  }
+
+  @Test
+  void testInvoke_nullBodyBecomesEmptyReadOnlyRequest() throws Exception {
+    IPSPipelineRuntimeService runtime = mock(IPSPipelineRuntimeService.class);
+    IPSPipelineIrService ir = mock(IPSPipelineIrService.class);
+    when(ir.load("lookupApp")).thenReturn(Optional.of(nativeDoc("lookupApp", "DatasetQ", "QUERY")));
+    PipelineExecuteResult expected = new PipelineExecuteResult();
+    expected.setOperation("query");
+    when(runtime.execute(eq("lookupApp"), eq("DatasetQ"), any(PipelineExecuteRequest.class)))
+        .thenReturn(expected);
+
+    PipelinesAdaptor adaptor =
+        new PipelinesAdaptor(tok -> new PSApplicationSummary[0], () -> runtime, () -> ir, null);
+    PipelineTestInvokeResult out =
+        adaptor.testInvoke(URI.create("http://localhost/services/"), "lookupApp", "DatasetQ", null);
+
+    assertEquals("query", out.getResult().getOperation());
+  }
+
+  private static PipelineIrDocument nativeDoc(String app, String resource, String kind) {
+    PipelineIrDocument doc = new PipelineIrDocument();
+    doc.setSource(PipelineIrDocument.SOURCE_NATIVE);
+    doc.getApp().setName(app);
+    PipelineResourceIr res = new PipelineResourceIr();
+    res.setName(resource);
+    res.setKind(kind);
+    res.setStages(new PipelineStagesIr());
+    doc.getResources().add(res);
+    return doc;
   }
 
   @Test

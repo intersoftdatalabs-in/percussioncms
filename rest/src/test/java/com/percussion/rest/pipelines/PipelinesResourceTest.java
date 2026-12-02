@@ -293,6 +293,80 @@ public class PipelinesResourceTest {
   }
 
   @Test
+  public void testInvokeDelegatesToAdaptor() {
+    PipelineTestInvokeResult expected = new PipelineTestInvokeResult();
+    PipelineExecuteResult result = new PipelineExecuteResult();
+    result.setOperation("http-query");
+    expected.setResult(result);
+    expected.setTraceUri("pipelines/app/lastTrace");
+    PipelineTestInvokeRequest body = new PipelineTestInvokeRequest();
+    when(adaptor.testInvoke(any(), eq("app"), eq("res"), eq(body))).thenReturn(expected);
+
+    PipelineTestInvokeResult out = resource.testInvoke("app", "res", body);
+
+    assertEquals("http-query", out.getResult().getOperation());
+    assertEquals("pipelines/app/lastTrace", out.getTraceUri());
+    verify(adaptor).testInvoke(any(), eq("app"), eq("res"), eq(body));
+  }
+
+  @Test
+  public void testInvokePassesNullBodyThrough() {
+    PipelineTestInvokeResult expected = new PipelineTestInvokeResult();
+    when(adaptor.testInvoke(any(), eq("app"), eq("res"), isNull())).thenReturn(expected);
+
+    PipelineTestInvokeResult out = resource.testInvoke("app", "res", null);
+
+    assertSame(expected, out);
+    verify(adaptor).testInvoke(any(), eq("app"), eq("res"), isNull());
+  }
+
+  @Test
+  public void testInvokeRethrowsWebApplicationException() {
+    PipelineTestInvokeRequest body = new PipelineTestInvokeRequest();
+    body.setConfirm(Boolean.FALSE);
+    when(adaptor.testInvoke(any(), eq("app"), eq("res"), eq(body)))
+        .thenThrow(new WebApplicationException("confirm required", 400));
+
+    WebApplicationException ex =
+        assertThrows(WebApplicationException.class, () -> resource.testInvoke("app", "res", body));
+    assertEquals(400, ex.getResponse().getStatus());
+  }
+
+  @Test
+  public void testInvokeMapsIllegalArgumentTo400() {
+    PipelineTestInvokeRequest body = new PipelineTestInvokeRequest();
+    when(adaptor.testInvoke(any(), eq("app"), eq("res"), any()))
+        .thenThrow(new IllegalArgumentException("bad name"));
+
+    WebApplicationException ex =
+        assertThrows(WebApplicationException.class, () -> resource.testInvoke("app", "res", body));
+    assertEquals(400, ex.getResponse().getStatus());
+  }
+
+  @Test
+  public void testInvokeWrapsUnexpectedFailuresAs500() {
+    IllegalStateException boom = new IllegalStateException("boom");
+    PipelineTestInvokeRequest body = new PipelineTestInvokeRequest();
+    when(adaptor.testInvoke(any(), eq("app"), eq("res"), any())).thenThrow(boom);
+
+    WebApplicationException ex =
+        assertThrows(WebApplicationException.class, () -> resource.testInvoke("app", "res", body));
+    assertEquals(500, ex.getResponse().getStatus());
+    assertSame(boom, ex.getCause());
+  }
+
+  @Test
+  public void testInvokeWithoutInjectionFailsWithDiagnostic() {
+    PipelinesResource bare = new PipelinesResource();
+    WebApplicationException ex =
+        assertThrows(
+            WebApplicationException.class,
+            () -> bare.testInvoke("app", "res", new PipelineTestInvokeRequest()));
+    assertEquals(500, ex.getResponse().getStatus());
+    assertInstanceOf(IllegalStateException.class, ex.getCause());
+  }
+
+  @Test
   public void executeWithoutInjectionFailsWithDiagnostic() {
     PipelinesResource bare = new PipelinesResource();
     WebApplicationException ex =

@@ -33,6 +33,8 @@ import type {
   PipelineIrDocument,
   PipelineMapper,
   PipelineRequestTrace,
+  PipelineTestInvokeRequest,
+  PipelineTestInvokeResult,
   PipelineTracingSettings,
   PipelineTransactionMode,
   PipelineUpdater,
@@ -810,6 +812,52 @@ export async function executeResource(
     wrapPipelineExecuteRequestForWire(body),
   );
   return unwrapPipelineExecuteResult(payload);
+}
+
+/** Jackson WRAP/UNWRAP_ROOT_VALUE root for {@link PipelineTestInvokeRequest}. */
+export const PIPELINE_TEST_INVOKE_REQUEST_ROOT = "PipelineTestInvokeRequest";
+
+/** Jackson WRAP/UNWRAP_ROOT_VALUE root for {@link PipelineTestInvokeResult}. */
+export const PIPELINE_TEST_INVOKE_RESULT_ROOT = "PipelineTestInvokeResult";
+
+export function wrapPipelineTestInvokeRequestForWire(
+  body: PipelineTestInvokeRequest = {},
+): { PipelineTestInvokeRequest: PipelineTestInvokeRequest } {
+  return { [PIPELINE_TEST_INVOKE_REQUEST_ROOT]: body ?? {} };
+}
+
+export function unwrapPipelineTestInvokeResult(
+  payload: unknown,
+): PipelineTestInvokeResult {
+  if (payload == null || typeof payload !== "object" || Array.isArray(payload)) {
+    throw new Error("Pipeline test-invoke result not found or empty response");
+  }
+  const root = payload as Record<string, unknown>;
+  const nested = root.PipelineTestInvokeResult ?? root.pipelineTestInvokeResult;
+  if (nested != null && typeof nested === "object" && !Array.isArray(nested)) {
+    return nested as PipelineTestInvokeResult;
+  }
+  return root as PipelineTestInvokeResult;
+}
+
+/**
+ * POST /services/pipelines/{app}/resources/{resource}/testInvoke — try-it with a sample
+ * payload. Read-only without explicit confirm: update-kind resources need
+ * {@code confirm: true}, otherwise the server answers 400 and nothing executes. The
+ * response carries the execute result plus the trace link.
+ */
+export async function testInvokeResource(
+  app: string,
+  resource: string,
+  body: PipelineTestInvokeRequest = {},
+): Promise<PipelineTestInvokeResult> {
+  const appKey = encodeURIComponent(app);
+  const resourceKey = encodeURIComponent(resource);
+  const payload = await post<unknown>(
+    `${PATHS.PIPELINES}/${appKey}/resources/${resourceKey}/testInvoke`,
+    wrapPipelineTestInvokeRequestForWire(body),
+  );
+  return unwrapPipelineTestInvokeResult(payload);
 }
 
 /**
