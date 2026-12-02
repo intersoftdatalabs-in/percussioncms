@@ -96,10 +96,20 @@ export function BulkStageDialog({
   const titleId = "explorer-bulk-stage-title";
   const listId = "explorer-bulk-stage-list";
 
+  const endedOkCount = rows.filter((row) => row.outcome === "ok").length;
+
   useDialogEscape(true, busy, () => {
-    if (!busy) {
-      onDone({ ran: false, refresh: false });
+    if (busy) {
+      return;
     }
+    if (step === "report") {
+      // Dismissing the read-only report keeps the completed outcome:
+      // the batch already ran, so Escape matches Close instead of
+      // claiming a cancel that never happened.
+      onDone({ ran: true, refresh: endedOkCount > 0 });
+      return;
+    }
+    onDone({ ran: false, refresh: false });
   });
 
   useDialogFocusTrap(true, rootRef, okRef);
@@ -160,7 +170,7 @@ export function BulkStageDialog({
     setStep("report");
   }
 
-  const okCount = rows.filter((row) => row.outcome === "ok").length;
+  const okCount = endedOkCount;
   const failedCount = rows.filter((row) => row.outcome === "failed").length;
   const skippedCount = rows.length - okCount - failedCount;
   const summary = message(

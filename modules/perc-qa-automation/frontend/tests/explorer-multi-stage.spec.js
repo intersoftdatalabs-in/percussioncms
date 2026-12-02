@@ -276,6 +276,41 @@ test.describe("Explorer multi-select Stage", () => {
   );
 
   test(
+    "Escape on the report keeps the completed outcome, not a cancel (#7536)",
+    { tag: ["@explorer", "@explorer-staging", "@explorer-multi-stage"] },
+    async ({ page }) => {
+      const pageErrors = [];
+      page.on("pageerror", (err) => pageErrors.push(String(err)));
+      const staged = await installStageRoutes(page);
+      await openListing(page);
+      await page.locator('[data-testid="action-toolbar-item-Stage"]').click();
+      const dialog = page.locator('[data-testid="explorer-bulk-stage-dialog"]');
+      await expect(dialog).toBeVisible({ timeout: 10_000 });
+      await page.locator('[data-testid="explorer-bulk-stage-confirm"]').click();
+      await expect(
+        page.locator('[data-testid="explorer-bulk-stage-summary"]'),
+      ).toContainText(/2 staged, 1 skipped, 0 failed/i, { timeout: 10_000 });
+      // Live proof: completed report before Escape.
+      await page.screenshot({
+        path: "test-results/live-proof-7536-bulk-stage-escape-report.png",
+      });
+      // Escape on the report matches Close: the batch already ran, so the
+      // list refreshes and no cancel no-op is announced.
+      await page.keyboard.press("Escape");
+      await expect(dialog).toHaveCount(0);
+      await expect(page.locator('[data-testid="explorer-nav"]')).toHaveAttribute(
+        "data-list-epoch",
+        "1",
+      );
+      await expect(
+        page.locator('[data-testid="explorer-bulk-stage-cancelled"]'),
+      ).toBeEmpty();
+      expect(staged.filter((url) => url.includes("/staging/"))).toHaveLength(2);
+      expect(pageErrors, pageErrors.join(" | ")).toEqual([]);
+    },
+  );
+
+  test(
     "HTTP 403 on one item is reported per row without full-batch success",
     { tag: ["@explorer", "@explorer-staging", "@explorer-multi-stage"] },
     async ({ page }) => {
