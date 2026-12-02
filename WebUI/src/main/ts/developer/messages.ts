@@ -1237,6 +1237,13 @@ export const DEV_MSG_KEYS = {
   PIPE_INVOKE_ERROR: "perc.ui.developer@Could not execute pipeline resource.",
   PIPE_INVOKE_BODY_INVALID: "perc.ui.developer@Request JSON must be a valid JSON object.",
   PIPE_INVOKE_RESOURCE_REQUIRED: "perc.ui.developer@Enter a resource name to invoke.",
+  PIPE_INVOKE_TEST: "perc.ui.developer@Test invoke (read-only)",
+  PIPE_INVOKE_TEST_RUNNING: "perc.ui.developer@Test-invoking…",
+  PIPE_INVOKE_CONFIRM: "perc.ui.developer@Allow mutations (explicit confirm)",
+  PIPE_INVOKE_CONFIRM_HINT:
+    "perc.ui.developer@Test invoke is read-only by default. Update-kind resources and resources with webhook hooks need this checked or the server answers 400 and nothing executes.",
+  PIPE_INVOKE_TRACE_LINK: "perc.ui.developer@Trace",
+  PIPE_INVOKE_TEST_ERROR: "perc.ui.developer@Could not test-invoke pipeline resource.",
   PIPE_TRACING: "perc.ui.developer@Request tracing",
   PIPE_TRACING_HINT:
     "perc.ui.developer@Enable request tracing, then Test invoke. Last-trace shows stages and timings. Passwords, tokens, and Authorization values are never shown.",
@@ -1266,6 +1273,18 @@ export const DEV_MSG_KEYS = {
   PIPE_HTTP_SAVE_ERROR: "perc.ui.developer@Could not save HTTP backend tank.",
   PIPE_HTTP_URL_REQUIRED: "perc.ui.developer@Enter a loopback or local fixture URL.",
   PIPE_HTTP_RESOURCE_REQUIRED: "perc.ui.developer@Enter a resource name before saving the HTTP tank.",
+  PIPE_HTTP_HEADERS: "perc.ui.developer@Request headers",
+  PIPE_HTTP_HEADERS_PLACEHOLDER: "perc.ui.developer@X-Pipe-Test: yes (one per line)",
+  PIPE_HTTP_HEADERS_HINT:
+    "perc.ui.developer@Optional Name: value lines sent with the request. Credential and hop-by-hop headers (Authorization, Cookie, …) are rejected.",
+  PIPE_HTTP_PARAMS: "perc.ui.developer@Query parameters",
+  PIPE_HTTP_PARAMS_PLACEHOLDER: "perc.ui.developer@status=OPEN (one per line)",
+  PIPE_HTTP_PARAMS_HINT:
+    "perc.ui.developer@Optional Name=value lines appended URL-encoded to the request.",
+  PIPE_HTTP_RESPONSE_PATH: "perc.ui.developer@Response path",
+  PIPE_HTTP_RESPONSE_PATH_PLACEHOLDER: "perc.ui.developer@$.data.items",
+  PIPE_HTTP_RESPONSE_PATH_HINT:
+    "perc.ui.developer@Optional dotted JSON path selecting the records node (e.g. $.data.items). Blank keeps the whole-document heuristic.",
   PIPE_DATASOURCE: "perc.ui.developer@JDBC datasource backend",
   PIPE_DATASOURCE_HINT:
     "perc.ui.developer@Point this resource at a named allow-listed JDBC datasource. The server connection-tests before save and fails closed — a failed test is named and nothing is saved. Classic XML Applications are not rewritten.",

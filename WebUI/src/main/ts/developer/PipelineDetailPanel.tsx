@@ -44,6 +44,7 @@ import {
   startApplication,
   stopApplication,
   testDatasourceBackendConnection,
+  testInvokeResource,
 } from "../api/developer/pipelinesApi";
 import { downloadXmlFile } from "../api/developer/contentTypeImportExport";
 import {
@@ -64,6 +65,7 @@ import type {
   PipelineMapperEntry,
   PipelineRequestTrace,
   PipelineResultPage,
+  PipelineTestInvokeResult,
   PipelineTransactionMode,
   PipelineUpdater,
 } from "../api/developer/types";
@@ -319,6 +321,13 @@ function invokeErrMsg(err: unknown): string {
   return panelErrMsg(err, DEV_MSG.PIPE_INVOKE_ERROR);
 }
 
+function testInvokeErrMsg(err: unknown): string {
+  if (isApiError(err) && err.status === 403) {
+    return DEV_MSG.PIPE_FORBIDDEN;
+  }
+  return panelErrMsg(err, DEV_MSG.PIPE_INVOKE_TEST_ERROR);
+}
+
 /** Blank editable mapper row (kind defaults to OTHER server-side). */
 export function emptyMapperRow(): PipelineMapperEntry {
   return { documentField: "", backend: "", backendKind: "OTHER" };
@@ -361,6 +370,49 @@ export function resolveUpdaterKeyColumns(raw: string): UpdaterKeyColumnsInputs {
     }
   }
   return { ok: true, keyColumns: parts.map((part) => part.trim()) };
+}
+
+/**
+ * Format a stored name/value map as editor lines (`Name: value` for headers,
+ * `Name=value` for params). Slice C part 2 (parent #1690).
+ */
+export function formatNameValueLines(
+  entries: Record<string, string> | null | undefined,
+  separator: ":" | "=",
+): string {
+  if (!entries) return "";
+  return Object.entries(entries)
+    .map(([name, value]) => `${name}${separator} ${value ?? ""}`.trimEnd())
+    .join("\n");
+}
+
+/**
+ * Parse editor lines into a name/value map (first separator wins; surrounding
+ * whitespace trimmed). Blank lines are skipped; a line without the separator
+ * is a client error naming the line number.
+ */
+export type NameValueLinesInputs =
+  | { ok: true; entries: Record<string, string> }
+  | { ok: false; error: string };
+
+export function parseNameValueLines(raw: string, separator: ":" | "="): NameValueLinesInputs {
+  const entries: Record<string, string> = {};
+  const lines = raw.split("\n");
+  for (let i = 0; i < lines.length; i += 1) {
+    const line = (lines[i] ?? "").trim();
+    if (!line) continue;
+    const at = line.indexOf(separator);
+    if (at < 0) {
+      return { ok: false, error: DEV_MSG.PIPE_HTTP_SAVE_ERROR };
+    }
+    const name = line.slice(0, at).trim();
+    const value = line.slice(at + 1).trim();
+    if (!name) {
+      return { ok: false, error: DEV_MSG.PIPE_HTTP_SAVE_ERROR };
+    }
+    entries[name] = value;
+  }
+  return { ok: true, entries };
 }
 
 /**
@@ -715,12 +767,17 @@ export function PipelineDetailPanel({
   const [invokeBusy, setInvokeBusy] = useState(false);
   const [invokeError, setInvokeError] = useState<string | null>(null);
   const [invokeResult, setInvokeResult] = useState<string | null>(null);
+  const [testConfirm, setTestConfirm] = useState(false);
+  const [testTraceUri, setTestTraceUri] = useState<string | null>(null);
   const [problems, setProblems] = useState<ProblemsState>({ status: "idle" });
   const [ir, setIr] = useState<PipelineIrDocument | null>(null);
   const [irError, setIrError] = useState<string | null>(null);
   const [irLoading, setIrLoading] = useState(true);
   const [httpAdapter, setHttpAdapter] = useState("HTTP");
   const [httpUrl, setHttpUrl] = useState("http://127.0.0.1/pipeline-http-fixture");
+  const [httpHeadersText, setHttpHeadersText] = useState("");
+  const [httpParamsText, setHttpParamsText] = useState("");
+  const [responsePath, setResponsePath] = useState("");
   const [httpBusy, setHttpBusy] = useState(false);
   const [httpError, setHttpError] = useState<string | null>(null);
   const [httpNotice, setHttpNotice] = useState<string | null>(null);
@@ -911,6 +968,9 @@ export function PipelineDetailPanel({
           if (tank?.url) {
             setHttpUrl(tank.url);
             if (tank.adapterType) setHttpAdapter(tank.adapterType);
+            setHttpHeadersText(formatNameValueLines(tank.httpHeaders ?? null, ":"));
+            setHttpParamsText(formatNameValueLines(tank.httpParams ?? null, "="));
+            setResponsePath(tank.responsePath?.trim() || "");
           }
           const named = firstHttp?.name?.trim();
           if (named) {
@@ -956,6 +1016,25 @@ export function PipelineDetailPanel({
     if (!match) return;
     const stored = match.stages?.backendTank?.datasourceId?.trim() || "";
     setDsId((current) => (current === stored ? current : stored));
+  }, [ir, resourceName]);
+
+  // Derive the HTTP headers/params/response-path inputs from the currently
+  // selected resource so the form never shows a binding that belongs to a
+  // different resource (Slice C part 2, parent #1690). A selected resource
+  // without stored values clears the inputs; an unknown resource name keeps
+  // the current text so a brand-new resource starts blank-friendly.
+  useEffect(() => {
+    const key = resourceName.trim();
+    if (!ir || !key) return;
+    const match = (ir.resources || []).find((r) => (r.name || "").trim() === key);
+    if (!match) return;
+    const storedTank = match.stages?.backendTank;
+    const storedHeaders = formatNameValueLines(storedTank?.httpHeaders ?? null, ":");
+    const storedParams = formatNameValueLines(storedTank?.httpParams ?? null, "=");
+    const storedPath = storedTank?.responsePath?.trim() || "";
+    setHttpHeadersText((current) => (current === storedHeaders ? current : storedHeaders));
+    setHttpParamsText((current) => (current === storedParams ? current : storedParams));
+    setResponsePath((current) => (current === storedPath ? current : storedPath));
   }, [ir, resourceName]);
 
   useEffect(() => {
@@ -1285,15 +1364,35 @@ export function PipelineDetailPanel({
     setHttpBusy(true);
     setHttpError(null);
     setHttpNotice(null);
+    const parsedHeaders = parseNameValueLines(httpHeadersText, ":");
+    if (!parsedHeaders.ok) {
+      setHttpError(parsedHeaders.error);
+      httpInflight.current = false;
+      setHttpBusy(false);
+      return;
+    }
+    const parsedParams = parseNameValueLines(httpParamsText, "=");
+    if (!parsedParams.ok) {
+      setHttpError(parsedParams.error);
+      httpInflight.current = false;
+      setHttpBusy(false);
+      return;
+    }
     try {
       const saved = await putHttpBackendTank(idOrName, resource, {
         adapterType: httpAdapter.trim() || "HTTP",
         url,
         httpMethod: "GET",
+        httpHeaders: parsedHeaders.entries,
+        httpParams: parsedParams.entries,
+        responsePath: responsePath.trim(),
       });
       if (!mountedRef.current) return;
       if (saved.url) setHttpUrl(saved.url);
       if (saved.adapterType) setHttpAdapter(saved.adapterType);
+      setHttpHeadersText(formatNameValueLines(saved.httpHeaders ?? null, ":"));
+      setHttpParamsText(formatNameValueLines(saved.httpParams ?? null, "="));
+      setResponsePath(saved.responsePath?.trim() || "");
       setHttpNotice(DEV_MSG.PIPE_HTTP_SAVED);
       try {
         const nextIr = await getPipelineIr(idOrName);
@@ -1962,6 +2061,62 @@ export function PipelineDetailPanel({
     await runInvoke({ requestExtension: ".xml", accept: "application/xml" });
   }
 
+  /**
+   * Slice C part 2 try-it (parent #1690): POST the same sample payload to the
+   * testInvoke endpoint, which is read-only unless the explicit confirm box is
+   * checked. The response viewer shows the execute result and the trace link.
+   */
+  async function onTestInvoke(): Promise<void> {
+    if (!detail || invokeInflight.current) return;
+    const resource = resourceName.trim();
+    if (!resource) {
+      setInvokeError(DEV_MSG.PIPE_INVOKE_RESOURCE_REQUIRED);
+      setInvokeResult(null);
+      setInvokeHtml(null);
+      setInvokeXml(null);
+      setTestTraceUri(null);
+      return;
+    }
+    const parsed = parseExecuteBody(invokeBody);
+    if (!parsed.ok) {
+      setInvokeError(parsed.message);
+      setInvokeResult(null);
+      setInvokeHtml(null);
+      setInvokeXml(null);
+      setTestTraceUri(null);
+      return;
+    }
+    invokeInflight.current = true;
+    setInvokeBusy(true);
+    setInvokeError(null);
+    setInvokeResult(null);
+    setInvokeHtml(null);
+    setInvokeXml(null);
+    setTestTraceUri(null);
+    try {
+      const out = await testInvokeResource(idOrName, resource, {
+        ...parsed.body,
+        confirm: testConfirm,
+      });
+      if (!mountedRef.current) return;
+      if (out.result) {
+        setInvokeResult(formatExecuteResult(out.result));
+        setInvokeHtml(out.result.html?.trim() ? out.result.html : null);
+        setInvokeXml(out.result.xml?.trim() ? out.result.xml : null);
+      }
+      setTestTraceUri(out.traceUri?.trim() ? out.traceUri : null);
+      if (tracingEnabled) {
+        await refreshLastTrace();
+      }
+    } catch (err: unknown) {
+      if (!mountedRef.current) return;
+      setInvokeError(testInvokeErrMsg(err));
+    } finally {
+      invokeInflight.current = false;
+      if (mountedRef.current) setInvokeBusy(false);
+    }
+  }
+
   const startEnabled = detail != null && !busy && canStart(detail);
   const stopEnabled = detail != null && !busy && canStop(detail);
   const enableEnabled = detail != null && !busy && canEnable(detail);
@@ -2342,6 +2497,60 @@ export function PipelineDetailPanel({
                   placeholder={DEV_MSG.PIPE_HTTP_URL_PLACEHOLDER}
                   autoComplete="off"
                 />
+              </div>
+              <div style={{ marginBottom: "12px" }}>
+                <label htmlFor="developer-pipe-http-headers" style={fieldLabel}>
+                  {DEV_MSG.PIPE_HTTP_HEADERS}
+                </label>
+                <textarea
+                  id="developer-pipe-http-headers"
+                  data-testid="developer-pipe-http-headers"
+                  value={httpHeadersText}
+                  onChange={(e) => setHttpHeadersText(e.target.value)}
+                  disabled={httpBusy}
+                  style={jsonTextarea}
+                  placeholder={DEV_MSG.PIPE_HTTP_HEADERS_PLACEHOLDER}
+                  spellCheck={false}
+                />
+                <p style={{ color: catalogColors.muted, fontSize: "0.85rem" }}>
+                  {DEV_MSG.PIPE_HTTP_HEADERS_HINT}
+                </p>
+              </div>
+              <div style={{ marginBottom: "12px" }}>
+                <label htmlFor="developer-pipe-http-params" style={fieldLabel}>
+                  {DEV_MSG.PIPE_HTTP_PARAMS}
+                </label>
+                <textarea
+                  id="developer-pipe-http-params"
+                  data-testid="developer-pipe-http-params"
+                  value={httpParamsText}
+                  onChange={(e) => setHttpParamsText(e.target.value)}
+                  disabled={httpBusy}
+                  style={jsonTextarea}
+                  placeholder={DEV_MSG.PIPE_HTTP_PARAMS_PLACEHOLDER}
+                  spellCheck={false}
+                />
+                <p style={{ color: catalogColors.muted, fontSize: "0.85rem" }}>
+                  {DEV_MSG.PIPE_HTTP_PARAMS_HINT}
+                </p>
+              </div>
+              <div style={{ marginBottom: "12px" }}>
+                <label htmlFor="developer-pipe-http-response-path" style={fieldLabel}>
+                  {DEV_MSG.PIPE_HTTP_RESPONSE_PATH}
+                </label>
+                <input
+                  id="developer-pipe-http-response-path"
+                  data-testid="developer-pipe-http-response-path"
+                  value={responsePath}
+                  onChange={(e) => setResponsePath(e.target.value)}
+                  disabled={httpBusy}
+                  style={textInput}
+                  placeholder={DEV_MSG.PIPE_HTTP_RESPONSE_PATH_PLACEHOLDER}
+                  autoComplete="off"
+                />
+                <p style={{ color: catalogColors.muted, fontSize: "0.85rem" }}>
+                  {DEV_MSG.PIPE_HTTP_RESPONSE_PATH_HINT}
+                </p>
               </div>
               <button
                 type="button"
@@ -3429,6 +3638,39 @@ export function PipelineDetailPanel({
               >
                 {invokeBusy ? DEV_MSG.PIPE_INVOKE_XML_RUNNING : DEV_MSG.PIPE_INVOKE_XML}
               </button>
+              <div style={{ marginTop: "12px" }}>
+                <label
+                  htmlFor="developer-pipe-invoke-confirm"
+                  style={{ ...fieldLabel, display: "inline" }}
+                >
+                  <input
+                    id="developer-pipe-invoke-confirm"
+                    data-testid="developer-pipe-invoke-confirm"
+                    type="checkbox"
+                    checked={testConfirm}
+                    onChange={(e) => setTestConfirm(e.target.checked)}
+                    disabled={invokeBusy}
+                    style={{ marginRight: "8px" }}
+                  />
+                  {DEV_MSG.PIPE_INVOKE_CONFIRM}
+                </label>
+                <p style={{ color: catalogColors.muted, fontSize: "0.85rem" }}>
+                  {DEV_MSG.PIPE_INVOKE_CONFIRM_HINT}
+                </p>
+              </div>
+              <button
+                type="button"
+                data-testid="developer-pipe-invoke-test"
+                aria-label={DEV_MSG.PIPE_INVOKE_TEST}
+                disabled={!invokeEnabled}
+                onClick={() => void onTestInvoke()}
+                style={{
+                  ...(invokeEnabled ? primaryButton : disabledPrimary),
+                  marginTop: "8px",
+                }}
+              >
+                {invokeBusy ? DEV_MSG.PIPE_INVOKE_TEST_RUNNING : DEV_MSG.PIPE_INVOKE_TEST}
+              </button>
               {invokeError ? (
                 <div
                   role="alert"
@@ -3460,6 +3702,18 @@ export function PipelineDetailPanel({
                     {DEV_MSG.PIPE_INVOKE_RESULT}
                   </h4>
                   <pre style={resultPre}>{invokeResult}</pre>
+                  {testTraceUri ? (
+                    <p style={{ fontSize: "0.85rem" }}>
+                      <a
+                        href={testTraceUri}
+                        data-testid="developer-pipe-invoke-trace-link"
+                        target="_blank"
+                        rel="noreferrer"
+                      >
+                        {DEV_MSG.PIPE_INVOKE_TRACE_LINK}
+                      </a>
+                    </p>
+                  ) : null}
                 </div>
               ) : null}
             </section>

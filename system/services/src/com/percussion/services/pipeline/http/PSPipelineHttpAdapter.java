@@ -76,8 +76,17 @@ public class PSPipelineHttpAdapter implements IPSPipelineHttpAdapter {
         && !"GET".equalsIgnoreCase(method.trim())) {
       throw new PSPipelineIrException("HTTP datasource supports GET only in this slice");
     }
-    String body = PSPipelineHttpUrl.isBundledFixture(safe) ? readBundledFixture() : fetchLoopback(safe);
-    List<Map<String, Object>> raw = parseRows(body);
+    // Fail-closed for every HTTP execute (not only loopback fetch): persist-time validation is
+    // bypassable via direct IR file edits, and the bundled fixture path never reaches the wire.
+    Map<String, String> params = PSPipelineHttpHeaders.normalizeParams(tank.getHttpParams());
+    Map<String, String> headers = PSPipelineHttpHeaders.normalizeHeaders(tank.getHttpHeaders());
+    String responsePath = PSPipelineHttpHeaders.normalizeResponsePath(tank.getResponsePath());
+    String body =
+        PSPipelineHttpUrl.isBundledFixture(safe)
+            ? readBundledFixture()
+            : fetchLoopback(safe, params, headers);
+    Object selected = PSPipelineHttpResponsePath.select(parseDocument(body), responsePath);
+    List<Map<String, Object>> raw = toRows(selected);
     if (raw.isEmpty()) {
       throw new PSPipelineIrException("HTTP datasource returned no rows or document fields");
     }
@@ -99,14 +108,19 @@ public class PSPipelineHttpAdapter implements IPSPipelineHttpAdapter {
     }
   }
 
-  static String fetchLoopback(URL validated) throws PSPipelineIrException {
-    URI requestUri = PSPipelineHttpUrl.toRequestUri(validated);
-    HttpRequest request =
+  static String fetchLoopback(
+      URL validated, Map<String, String> params, Map<String, String> headers)
+      throws PSPipelineIrException {
+    URI requestUri = PSPipelineHttpUrl.toRequestUri(validated, params);
+    // Defense-in-depth: persist-time validation is bypassable via direct IR file edits, so
+    // re-validate before anything goes on the wire (fail-closed, same allow-list).
+    Map<String, String> safeHeaders = PSPipelineHttpHeaders.normalizeHeaders(headers);
+    HttpRequest.Builder builder =
         HttpRequest.newBuilder(requestUri) // codeql[java/ssrf]
             .timeout(REQUEST_TIMEOUT)
-            .GET()
-            .header("Accept", "application/json, text/plain;q=0.9, */*;q=0.1")
-            .build();
+            .GET();
+    applyHeaders(builder, safeHeaders);
+    HttpRequest request = builder.build();
     HttpResponse<byte[]> response;
     try {
       response = HTTP.send(request, HttpResponse.BodyHandlers.ofByteArray());
@@ -143,26 +157,57 @@ public class PSPipelineHttpAdapter implements IPSPipelineHttpAdapter {
   }
 
   public static List<Map<String, Object>> parseRows(String json) throws PSPipelineIrException {
+    return toRows(parseDocument(json));
+  }
+
+  /**
+   * Parse the body into a JSON document ({@link JSONArray} or {@link JSONObject}).
+   *
+   * @throws PSPipelineIrException when the body is blank or is not JSON
+   */
+  static Object parseDocument(String json) throws PSPipelineIrException {
     if (json == null || json.isBlank()) {
       throw new PSPipelineIrException("HTTP datasource JSON is empty");
     }
     String trimmed = json.trim();
     try {
       if (trimmed.startsWith("[")) {
-        return arrayToRows(new JSONArray(trimmed));
+        return new JSONArray(trimmed);
       }
-      JSONObject obj = new JSONObject(trimmed);
+      return new JSONObject(trimmed);
+    } catch (JSONException e) {
+      throw new PSPipelineIrException("HTTP datasource body is not JSON", e);
+    }
+  }
+
+  /**
+   * Project a selected records node into rows. Arrays become one row per object element; a {@code
+   * rows} member selects the collection; a single object becomes one document row. Fail-closed
+   * when nothing selectable remains.
+   */
+  static List<Map<String, Object>> toRows(Object selected) throws PSPipelineIrException {
+    if (selected instanceof JSONArray array) {
+      List<Map<String, Object>> rows = arrayToRows(array);
+      if (rows.isEmpty()) {
+        throw new PSPipelineIrException("HTTP datasource records node has no rows");
+      }
+      return rows;
+    }
+    if (selected instanceof JSONObject obj) {
       if (obj.has("rows") && obj.get("rows") instanceof JSONArray rows) {
-        return arrayToRows(rows);
+        List<Map<String, Object>> out = arrayToRows(rows);
+        if (out.isEmpty()) {
+          throw new PSPipelineIrException("HTTP datasource records node has no rows");
+        }
+        return out;
       }
       Map<String, Object> single = objectToRow(obj);
       if (single.isEmpty()) {
         throw new PSPipelineIrException("HTTP datasource JSON object has no fields");
       }
       return List.of(single);
-    } catch (JSONException e) {
-      throw new PSPipelineIrException("HTTP datasource body is not JSON", e);
     }
+    throw new PSPipelineIrException("HTTP datasource records node is not a JSON object or array");
   }
 
   private static List<Map<String, Object>> arrayToRows(JSONArray array) {
@@ -250,6 +295,48 @@ public class PSPipelineHttpAdapter implements IPSPipelineHttpAdapter {
       }
     }
     return null;
+  }
+
+  /**
+   * Apply operator-configured headers to the request builder. Configured headers replace
+   * same-name defaults (notably Accept): appends would leave the generic preference advertised
+   * at full weight. Shared wire-safe predicates (same as persist): direct IR edits cannot
+   * smuggle values the wire would reject.
+   */
+  static void applyHeaders(HttpRequest.Builder builder, Map<String, String> safeHeaders)
+      throws PSPipelineIrException {
+    boolean hasAccept = false;
+    for (Map.Entry<String, String> header : safeHeaders.entrySet()) {
+      if (header != null
+          && header.getKey() != null
+          && "accept".equalsIgnoreCase(header.getKey().trim())) {
+        hasAccept = true;
+        break;
+      }
+    }
+    if (!hasAccept) {
+      builder.header("Accept", "application/json, text/plain;q=0.9, */*;q=0.1");
+    }
+    for (Map.Entry<String, String> header : safeHeaders.entrySet()) {
+      if (header == null || header.getKey() == null || header.getValue() == null) {
+        continue;
+      }
+      String name = header.getKey().trim();
+      String value = header.getValue().trim();
+      if (name.isEmpty() || value.isEmpty()) {
+        continue;
+      }
+      if (!PSPipelineHttpHeaders.isAsciiHeaderName(name)
+          || !PSPipelineHttpHeaders.isAsciiHeaderValue(value)) {
+        throw new PSPipelineIrException(
+            "HTTP datasource header is not a valid ASCII token: " + name);
+      }
+      try {
+        builder.header(name, value);
+      } catch (IllegalArgumentException e) {
+        throw new PSPipelineIrException("HTTP datasource header is not allowed: " + name, e);
+      }
+    }
   }
 
   /** True when {@code adapterType} is HTTP or REST (case-insensitive). */

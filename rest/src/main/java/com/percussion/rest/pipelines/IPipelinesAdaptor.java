@@ -92,6 +92,22 @@ public interface IPipelinesAdaptor {
       URI baseUri, String appName, String resourceName, PipelineHttpBackendTank tank);
 
   /**
+   * Test-invoke one native pipeline resource with a sample payload (Slice C part 2, parent
+   * #1690). Read-only by default: update-kind resources require an explicit {@code confirm},
+   * otherwise the call fails closed before anything executes. Returns the execute result plus
+   * the last-trace link for the response viewer. Classic XML Applications are not mutated.
+   *
+   * @param baseUri request base URI (used to build the trace link)
+   * @param appName native IR application name
+   * @param resourceName resource within the IR document
+   * @param request sample payload ({@code params} / {@code rows}) with explicit confirm; {@code
+   *     null} treated as an empty read-only body by implementations
+   * @return test-invoke result with trace link, never {@code null}
+   */
+  PipelineTestInvokeResult testInvoke(
+      URI baseUri, String appName, String resourceName, PipelineTestInvokeRequest request);
+
+  /**
    * Admin: persist native IR HTTP webhook pre/post execute hooks for one resource (loopback /
    * local fixture URL only). Blank URLs skip delivery (not a fake success). Classic XML
    * Applications are not mutated.

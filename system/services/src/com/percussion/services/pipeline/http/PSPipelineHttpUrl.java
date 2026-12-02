@@ -23,6 +23,7 @@ import java.net.MalformedURLException;
 import java.net.URI;
 import java.net.URISyntaxException;
 import java.net.URL;
+import java.nio.charset.StandardCharsets;
 import java.util.Locale;
 import java.util.Set;
 import org.apache.commons.lang3.StringUtils;
@@ -149,14 +150,67 @@ public final class PSPipelineHttpUrl {
   }
 
   public static URI toRequestUri(URL validated) throws PSPipelineIrException {
+    return toRequestUri(validated, null);
+  }
+
+  /**
+   * Rebuild a validated URL as a request URI, appending operator-configured query parameters
+   * (URL-encoded, blank names skipped). Existing query text on the URL is preserved and new
+   * parameters are appended.
+   */
+  public static URI toRequestUri(URL validated, java.util.Map<String, String> params)
+      throws PSPipelineIrException {
+    if (validated == null) {
+      throw new PSPipelineIrException("HTTP datasource URL is required");
+    }
     String protocol = "https".equalsIgnoreCase(validated.getProtocol()) ? "https" : "http";
     String path = validated.getPath();
     if (path == null || path.isBlank()) {
       path = "/";
     }
+    StringBuilder query = new StringBuilder();
+    if (validated.getQuery() != null && !validated.getQuery().isBlank()) {
+      query.append(validated.getQuery());
+    }
+    if (params != null) {
+      for (java.util.Map.Entry<String, String> param : params.entrySet()) {
+        if (param == null || param.getKey() == null || param.getValue() == null) {
+          continue;
+        }
+        String name = param.getKey().trim();
+        String value = param.getValue().trim();
+        if (name.isEmpty()) {
+          continue;
+        }
+        if (query.length() > 0) {
+          query.append('&');
+        }
+        try {
+          query
+              .append(java.net.URLEncoder.encode(name, StandardCharsets.UTF_8))
+              .append('=')
+              .append(java.net.URLEncoder.encode(value, StandardCharsets.UTF_8));
+        } catch (IllegalArgumentException e) {
+          throw new PSPipelineIrException(
+              "HTTP datasource query parameter cannot be encoded: " + name, e);
+        }
+      }
+    }
+    String queryText = query.length() == 0 ? null : query.toString();
+    // Assemble as a string and parse strictly: every part is already encoded (operator query
+    // text preserved verbatim, params URLEncoder-encoded above), so the multi-arg URI
+    // constructor — which re-escapes '%' — must not be used (double-encoding, Codex P2).
+    StringBuilder absolute = new StringBuilder();
+    absolute.append(protocol).append("://").append(validated.getHost());
+    if (validated.getPort() >= 0) {
+      absolute.append(':').append(validated.getPort());
+    }
+    absolute.append(path);
+    if (queryText != null) {
+      absolute.append('?').append(queryText);
+    }
     try {
-      return new URI(
-          protocol, null, validated.getHost(), validated.getPort(), path, validated.getQuery(), null);
+      return new URI(absolute.toString());
     } catch (URISyntaxException e) {
       throw new PSPipelineIrException("HTTP datasource URL could not be rebuilt as a request URI", e);
     }

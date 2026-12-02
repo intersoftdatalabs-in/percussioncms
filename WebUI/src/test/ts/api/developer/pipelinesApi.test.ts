@@ -23,6 +23,9 @@ import {
   wrapPipelineHttpBackendTankForWire,
   unwrapPipelineHttpBackendTank,
   putHttpBackendTank,
+  wrapPipelineTestInvokeRequestForWire,
+  unwrapPipelineTestInvokeResult,
+  testInvokeResource,
   wrapPipelineDatasourceBackendForWire,
   unwrapPipelineDatasourceBackend,
   putDatasourceBackend,
@@ -366,6 +369,73 @@ describe("pipelinesApi Slice C HTTP backend tank", () => {
       },
     });
     expect(out.adapterType).toBe("HTTP");
+  });
+});
+
+describe("pipelinesApi Slice C part 2 test-invoke + REST adapter fields", () => {
+  it("wraps and unwraps PipelineTestInvokeRequest/Result", () => {
+    expect(
+      wrapPipelineTestInvokeRequestForWire({ params: { TYPE: "w" }, confirm: false }),
+    ).toEqual({
+      PipelineTestInvokeRequest: { params: { TYPE: "w" }, confirm: false },
+    });
+    expect(
+      unwrapPipelineTestInvokeResult({
+        PipelineTestInvokeResult: {
+          result: { operation: "http-query", rowCount: 1 },
+          traceUri: "pipelines/app/lastTrace",
+        },
+      }).traceUri,
+    ).toBe("pipelines/app/lastTrace");
+  });
+
+  it("testInvokeResource POSTs encoded path with WRAP_ROOT body", async () => {
+    const spy = vi.spyOn(client, "post").mockResolvedValue({
+      result: { operation: "http-query", rowCount: 1 },
+      traceUri: "pipelines/app/lastTrace",
+    });
+    const out = await testInvokeResource("app with spaces", "res/one", {
+      params: { TYPE: "workflow" },
+      confirm: false,
+    });
+    expect(String(spy.mock.calls[0][0])).toContain(
+      `/pipelines/${encodeURIComponent("app with spaces")}/resources/${encodeURIComponent("res/one")}/testInvoke`,
+    );
+    expect(spy.mock.calls[0][1]).toEqual({
+      PipelineTestInvokeRequest: { params: { TYPE: "workflow" }, confirm: false },
+    });
+    expect(out.result?.operation).toBe("http-query");
+    expect(out.traceUri).toBe("pipelines/app/lastTrace");
+  });
+
+  it("putHttpBackendTank carries headers, params, and responsePath", async () => {
+    const spy = vi.spyOn(client, "put").mockResolvedValue({
+      adapterType: "HTTP",
+      url: "http://127.0.0.1/pipeline-http-fixture",
+      httpHeaders: { "X-Pipe-Test": "yes" },
+      httpParams: { status: "OPEN" },
+      responsePath: "$.data.items",
+    });
+    const out = await putHttpBackendTank("app", "res", {
+      adapterType: "HTTP",
+      url: "http://127.0.0.1/pipeline-http-fixture",
+      httpMethod: "GET",
+      httpHeaders: { "X-Pipe-Test": "yes" },
+      httpParams: { status: "OPEN" },
+      responsePath: "$.data.items",
+    });
+    expect(spy.mock.calls[0][1]).toEqual({
+      PipelineHttpBackendTank: {
+        adapterType: "HTTP",
+        url: "http://127.0.0.1/pipeline-http-fixture",
+        httpMethod: "GET",
+        httpHeaders: { "X-Pipe-Test": "yes" },
+        httpParams: { status: "OPEN" },
+        responsePath: "$.data.items",
+      },
+    });
+    expect(out.httpHeaders).toEqual({ "X-Pipe-Test": "yes" });
+    expect(out.responsePath).toBe("$.data.items");
   });
 });
 

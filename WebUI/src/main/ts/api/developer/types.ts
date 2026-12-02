@@ -546,6 +546,12 @@ export interface PipelineIrBackendTank extends PipelineIrStagePresence {
   httpMethod?: string;
   /** Allow-listed JDBC datasource catalog id when adapterType is JDBC. */
   datasourceId?: string;
+  /** Operator-configured request headers (Slice C part 2). */
+  httpHeaders?: Record<string, string>;
+  /** Operator-configured query parameters (Slice C part 2). */
+  httpParams?: Record<string, string>;
+  /** Dotted JSON response path selecting the records node (Slice C part 2). */
+  responsePath?: string;
 }
 
 /** Body/result for PUT /services/pipelines/{app}/resources/{resource}/backendTank. */
@@ -553,6 +559,30 @@ export interface PipelineHttpBackendTank {
   adapterType?: string;
   url?: string;
   httpMethod?: string;
+  /** Operator-configured request headers (credential/hop-by-hop names rejected, Slice C part 2). */
+  httpHeaders?: Record<string, string>;
+  /** Operator-configured query parameters, URL-encoded at execute time (Slice C part 2). */
+  httpParams?: Record<string, string>;
+  /** Dotted JSON response path selecting the records node, e.g. $.data.items (Slice C part 2). */
+  responsePath?: string;
+}
+
+/** Sample-payload body for POST .../testInvoke (Slice C part 2): read-only without confirm. */
+export interface PipelineTestInvokeRequest {
+  params?: Record<string, unknown>;
+  rows?: Array<Record<string, unknown>>;
+  operation?: string;
+  keyColumns?: string[];
+  /** Explicit mutation confirm; required true for update-kind resources. */
+  confirm?: boolean;
+}
+
+/** Test-invoke response: execute result with trace and trace link (Slice C part 2). */
+export interface PipelineTestInvokeResult {
+  result?: PipelineExecuteResult;
+  trace?: PipelineRequestTrace | null;
+  /** Link to GET .../lastTrace rendered next to the response. */
+  traceUri?: string;
 }
 
 /** Body/result for PUT /services/pipelines/{app}/resources/{resource}/webhookHooks. */

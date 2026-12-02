@@ -15,6 +15,8 @@ import { PipelineDetailPanel } from "../../../main/ts/developer/PipelineDetailPa
 import {
   clientMapperRowError,
   emptyMapperRow,
+  formatNameValueLines,
+  parseNameValueLines,
   resolveUpdaterKeyColumns,
   savedMapperRows,
 } from "../../../main/ts/developer/PipelineDetailPanel";
@@ -34,6 +36,7 @@ vi.mock("../../../main/ts/api/developer/pipelinesApi", async (importOriginal) =>
   startApplication: vi.fn(),
   stopApplication: vi.fn(),
   executeResource: vi.fn(),
+  testInvokeResource: vi.fn(),
   getApplicationValidation: vi.fn(),
   getPipelineIr: vi.fn(),
   getPipelineOpenApi: vi.fn(),
@@ -62,6 +65,7 @@ const setApplicationEnabled = pipelinesApi.setApplicationEnabled as ReturnType<t
 const startApplication = pipelinesApi.startApplication as ReturnType<typeof vi.fn>;
 const stopApplication = pipelinesApi.stopApplication as ReturnType<typeof vi.fn>;
 const executeResource = pipelinesApi.executeResource as ReturnType<typeof vi.fn>;
+const testInvokeResource = pipelinesApi.testInvokeResource as ReturnType<typeof vi.fn>;
 const getApplicationValidation = pipelinesApi.getApplicationValidation as ReturnType<
   typeof vi.fn
 >;
@@ -161,6 +165,7 @@ describe("PipelineDetailPanel", () => {
     startApplication.mockReset();
     stopApplication.mockReset();
     executeResource.mockReset();
+    testInvokeResource.mockReset();
     getApplicationValidation.mockReset();
     getPipelineIr.mockReset();
     getPipelineOpenApi.mockReset();
@@ -742,6 +747,9 @@ describe("PipelineDetailPanel", () => {
           adapterType: "HTTP",
           url: "http://127.0.0.1/pipeline-http-fixture",
           httpMethod: "GET",
+          httpHeaders: {},
+          httpParams: {},
+          responsePath: "",
         },
       );
     });
@@ -783,6 +791,136 @@ describe("PipelineDetailPanel", () => {
         /loopback/i,
       );
     });
+  });
+
+  it("formatNameValueLines/parseNameValueLines round-trip editor lines", () => {
+    expect(formatNameValueLines({ "X-Pipe-Test": "yes" }, ":")).toBe("X-Pipe-Test: yes");
+    expect(formatNameValueLines({}, "=")).toBe("");
+    expect(parseNameValueLines("X-Pipe-Test: yes\n\nX-Status: OPEN", ":")).toEqual({
+      ok: true,
+      entries: { "X-Pipe-Test": "yes", "X-Status": "OPEN" },
+    });
+    expect(parseNameValueLines("status=OPEN", "=")).toEqual({
+      ok: true,
+      entries: { status: "OPEN" },
+    });
+    expect(parseNameValueLines("no-separator-here", ":").ok).toBe(false);
+  });
+
+  it("Admin saves HTTP headers, params, and response path with the tank", async () => {
+    getApplicationDetail.mockResolvedValue(sampleDetail);
+    putHttpBackendTank.mockResolvedValue({
+      adapterType: "HTTP",
+      url: "http://127.0.0.1/pipeline-http-fixture",
+      httpMethod: "GET",
+      httpHeaders: { "X-Pipe-Test": "yes" },
+      httpParams: { status: "OPEN" },
+      responsePath: "$.data.items",
+    });
+    renderDetail(true);
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-pipe-http-headers")).toBeTruthy();
+    });
+    fireEvent.change(screen.getByTestId("developer-pipe-http-headers"), {
+      target: { value: "X-Pipe-Test: yes" },
+    });
+    fireEvent.change(screen.getByTestId("developer-pipe-http-params"), {
+      target: { value: "status=OPEN" },
+    });
+    fireEvent.change(screen.getByTestId("developer-pipe-http-response-path"), {
+      target: { value: "$.data.items" },
+    });
+    fireEvent.click(screen.getByTestId("developer-pipe-http-save"));
+    await waitFor(() => {
+      expect(putHttpBackendTank).toHaveBeenCalledWith(
+        "sys_cmpDocuments",
+        "contenteditor",
+        {
+          adapterType: "HTTP",
+          url: "http://127.0.0.1/pipeline-http-fixture",
+          httpMethod: "GET",
+          httpHeaders: { "X-Pipe-Test": "yes" },
+          httpParams: { status: "OPEN" },
+          responsePath: "$.data.items",
+        },
+      );
+    });
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-pipe-http-notice").textContent).toBe(
+        DEV_MSG.PIPE_HTTP_SAVED,
+      );
+    });
+  });
+
+  it("Admin Test invoke POSTs sample JSON with confirm and shows the trace link", async () => {
+    getApplicationDetail.mockResolvedValue(sampleDetail);
+    testInvokeResource.mockResolvedValue({
+      result: {
+        appName: "sys_cmpDocuments",
+        resourceName: "contenteditor",
+        kind: "query",
+        operation: "http-query",
+        rowCount: 1,
+        rows: [{ sku: "SKU-1" }],
+      },
+      traceUri: "http://localhost/Rhythmyx/services/pipelines/sys_cmpDocuments/lastTrace",
+    });
+    renderDetail(true);
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-pipe-invoke-test")).toBeTruthy();
+    });
+    fireEvent.change(screen.getByTestId("developer-pipe-invoke-body"), {
+      target: { value: '{"params":{"TYPE":"workflow"}}' },
+    });
+    fireEvent.click(screen.getByTestId("developer-pipe-invoke-test"));
+    await waitFor(() => {
+      expect(testInvokeResource).toHaveBeenCalledWith(
+        "sys_cmpDocuments",
+        "contenteditor",
+        { params: { TYPE: "workflow" }, confirm: false },
+      );
+    });
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-pipe-invoke-result").textContent).toContain(
+        "http-query",
+      );
+    });
+    expect(
+      screen.getByTestId("developer-pipe-invoke-trace-link").getAttribute("href"),
+    ).toContain("lastTrace");
+
+    fireEvent.click(screen.getByTestId("developer-pipe-invoke-confirm"));
+    fireEvent.click(screen.getByTestId("developer-pipe-invoke-test"));
+    await waitFor(() => {
+      expect(testInvokeResource).toHaveBeenCalledWith(
+        "sys_cmpDocuments",
+        "contenteditor",
+        { params: { TYPE: "workflow" }, confirm: true },
+      );
+    });
+  });
+
+  it("Test invoke surfaces the confirm-required 400 without executing", async () => {
+    getApplicationDetail.mockResolvedValue(sampleDetail);
+    testInvokeResource.mockRejectedValue({
+      status: 400,
+      statusText: "Bad Request",
+      body: { message: "Test invoke on an update-kind resource requires explicit confirm" },
+    });
+    renderDetail(true);
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-pipe-invoke-test")).toBeTruthy();
+    });
+    fireEvent.change(screen.getByTestId("developer-pipe-invoke-body"), {
+      target: { value: '{"rows":[{"TYPE":"workflow"}]}' },
+    });
+    fireEvent.click(screen.getByTestId("developer-pipe-invoke-test"));
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-pipe-invoke-error").textContent).toMatch(
+        /confirm/i,
+      );
+    });
+    expect(screen.queryByTestId("developer-pipe-invoke-result")).toBeNull();
   });
 
   it("Admin saves JDBC datasource backend for the selected resource", async () => {

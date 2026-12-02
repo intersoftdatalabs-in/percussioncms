@@ -18,8 +18,10 @@
 package com.percussion.services.pipeline.model;
 
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Objects;
 
 /**
@@ -30,7 +32,9 @@ import java.util.Objects;
  * were imported.
  *
  * <p>Slice C HTTP adapter: {@link #adapterType} {@code HTTP} (or {@code REST}) plus {@link #url}
- * (loopback / local fixture only). Blank adapter type remains SQL.
+ * (loopback / local fixture only). Slice C part 2 adds operator-configured {@link #httpHeaders} /
+ * {@link #httpParams} and a dotted {@link #responsePath} records selector; blank adapter type
+ * remains SQL.
  *
  * <p>Datasource write slice: {@link #adapterType} {@code JDBC} plus {@link #datasourceId} (an
  * allow-listed catalog id — never a JDBC URL). Execute dispatch is unchanged: datasource tanks
@@ -50,6 +54,27 @@ public class BackendTankStageIr {
   private String adapterType;
   private String url;
   private String httpMethod;
+
+  /**
+   * Operator-configured HTTP request headers for the REST datasource adapter (Slice C part 2,
+   * parent #1690). Keys are header names, values are literal header values. Credential-bearing
+   * and hop-by-hop headers are rejected fail-closed at persist time; the runtime never invents
+   * defaults beyond {@code Accept: application/json}.
+   */
+  private java.util.Map<String, String> httpHeaders = new LinkedHashMap<>();
+
+  /**
+   * Operator-configured HTTP query parameters for the REST datasource adapter (Slice C part 2,
+   * parent #1690). Appended URL-encoded to the request URI at execute time.
+   */
+  private java.util.Map<String, String> httpParams = new LinkedHashMap<>();
+
+  /**
+   * Dotted JSON response path selecting the records node (Slice C part 2, parent #1690), e.g.
+   * {@code $.data.items}. Blank keeps the whole-document heuristic (top-level array, {@code
+   * rows} member, or single object).
+   */
+  private String responsePath;
 
   /**
    * Allow-listed JDBC datasource catalog id backing this tank (datasource write
@@ -115,6 +140,30 @@ public class BackendTankStageIr {
     this.httpMethod = httpMethod;
   }
 
+  public Map<String, String> getHttpHeaders() {
+    return httpHeaders;
+  }
+
+  public void setHttpHeaders(Map<String, String> httpHeaders) {
+    this.httpHeaders = httpHeaders != null ? new LinkedHashMap<>(httpHeaders) : new LinkedHashMap<>();
+  }
+
+  public Map<String, String> getHttpParams() {
+    return httpParams;
+  }
+
+  public void setHttpParams(Map<String, String> httpParams) {
+    this.httpParams = httpParams != null ? new LinkedHashMap<>(httpParams) : new LinkedHashMap<>();
+  }
+
+  public String getResponsePath() {
+    return responsePath;
+  }
+
+  public void setResponsePath(String responsePath) {
+    this.responsePath = responsePath;
+  }
+
   public String getDatasourceId() {
     return datasourceId;
   }
@@ -162,12 +211,25 @@ public class BackendTankStageIr {
         && Objects.equals(adapterType, that.adapterType)
         && Objects.equals(url, that.url)
         && Objects.equals(httpMethod, that.httpMethod)
+        && Objects.equals(httpHeaders, that.httpHeaders)
+        && Objects.equals(httpParams, that.httpParams)
+        && Objects.equals(responsePath, that.responsePath)
         && Objects.equals(datasourceId, that.datasourceId);
   }
 
   @Override
   public int hashCode() {
     return Objects.hash(
-        present, tables, joins, joinCount, adapterType, url, httpMethod, datasourceId);
+        present,
+        tables,
+        joins,
+        joinCount,
+        adapterType,
+        url,
+        httpMethod,
+        httpHeaders,
+        httpParams,
+        responsePath,
+        datasourceId);
   }
 }

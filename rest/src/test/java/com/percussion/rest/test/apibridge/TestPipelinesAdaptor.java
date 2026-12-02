@@ -27,6 +27,8 @@ import com.percussion.rest.pipelines.PipelineDatasourceBackend;
 import com.percussion.rest.pipelines.PipelineFilterGroup;
 import com.percussion.rest.pipelines.PipelineResultPage;
 import com.percussion.rest.pipelines.PipelineHttpBackendTank;
+import com.percussion.rest.pipelines.PipelineTestInvokeRequest;
+import com.percussion.rest.pipelines.PipelineTestInvokeResult;
 import com.percussion.rest.pipelines.PipelineMapper;
 import com.percussion.rest.pipelines.PipelineTracingSettings;
 import com.percussion.rest.pipelines.PipelineTransactionMode;
@@ -127,6 +129,21 @@ public class TestPipelinesAdaptor implements IPipelinesAdaptor {
     if (out.getAdapterType() == null) {
       out.setAdapterType("HTTP");
     }
+    return out;
+  }
+
+  @Override
+  public PipelineTestInvokeResult testInvoke(
+      URI baseUri, String appName, String resourceName, PipelineTestInvokeRequest request) {
+    PipelineTestInvokeResult out = new PipelineTestInvokeResult();
+    PipelineExecuteResult result = new PipelineExecuteResult();
+    result.setAppName(appName);
+    result.setResourceName(resourceName);
+    result.setOperation("stub-test-invoke");
+    result.setRowCount(0);
+    result.setAffectedRows(0);
+    out.setResult(result);
+    out.setTraceUri("pipelines/" + resourceName + "/lastTrace");
     return out;
   }
 
