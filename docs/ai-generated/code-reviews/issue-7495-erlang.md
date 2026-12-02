@@ -6,7 +6,7 @@ Machine analysis found **9** finding(s) (2 suppressed), **0** blocking bug(s). L
 
 - Base: origin/main
 - Head: HEAD
-- Files: 25 analyzed
+- Files: 27 analyzed
 - In-diff: 7 finding(s); preexisting: 2
 - Persona: erlang 0.1.1
 - Persona source: ~/.local/share/mkd/agents/erlang
@@ -99,14 +99,10 @@ approve
 
 ### Codex review
 
-The new trace-link builder generates incorrect URLs for supported application names containing URI-special characters. Those applications can execute successfully but their response viewer's Trace link does not reach the trace endpoint.
-
-Review comment:
-
-- [P2] Encode the application name in the trace URI — ~/.opencode/worktrees/intersoft-workspace-percussioncms/night-issue-prs/projects/sitemanage/src/main/java/com/percussion/apibridge/PipelinesAdaptor.java:626-627
-  For an application named `catalog#v2`, which passes both application-name validators, this concatenation produces `pipelines/catalog#v2/lastTrace`. The browser interprets everything after `#` as a fragment and requests the catalog-detail endpoint instead of the trace endpoint. Names containing spaces also trigger the relative-link fallback, resolving against the SPA rather than the services base. Percent-encode the application name as a single URI path segment before resolving the link.
+No actionable defects were identified in the changes. Both affected frontend test files passed, totaling 126 tests; Maven suites and live-CMS Playwright tests were not run.
 
 **Disposition (all Codex rounds addressed on this branch):**
-- Round 1-2 [P1] (TOCTOU snapshot gate; trace-auth) — fixed: load-once snapshot + admin-only trace embed, with tests.
-- Round 3 [P2] (double-encoding; Accept append; persist/execute rule agreement) — fixed: string-assembled URIs (wire-proven single encoding via getRawQuery), Accept replace semantics, one shared header-value definition, parser-delegated allow-list.
-- Round 4 [P2] (trace-URI encoding for special app names) — fixed: path-segment encoding with test.
+- Rounds 1-2 [P1] (TOCTOU snapshot gate; trace-auth) — fixed: load-once snapshot + admin-only trace embed, with tests.
+- Round 3 [P2] (double-encoding; Accept append; persist/execute rule agreement) — fixed: string-assembled URIs (wire-proven single encoding), Accept replace semantics, one shared header-value definition, parser-delegated allow-list.
+- Round 4 [P2] (trace-URI encoding) — fixed: path-segment encoding with test.
+- Round 5 (JsonRootName request binding; cell-proven JAXB 400) — fixed: @JsonRootName request DTO + wire-contract test; final Codex verdict: no actionable defects.
