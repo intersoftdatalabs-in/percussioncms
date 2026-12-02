@@ -5769,6 +5769,93 @@
             </index>
         </indexdefinitions>
     </table>
+    <!-- Durable template version store (#7546 / #7569): one row per template revision with
+         canonical gap-free per-template REVISION_NO (assigned max + 1 by PSTemplateVersionStore).
+         Unique (TEMPLATE_ID, REVISION_NO) guards concurrent-save races; retention pruning keeps
+         the newest templateVersionRetentionMax rows per template (default 25). -->
+    <table name="PSX_TEMPLATE_VERSIONS" allowSchemaChanges="y" alter="y" delolddata="n" isView="n">
+        <row>
+            <column name="VERSION_ID">
+                <jdbctype>VARCHAR</jdbctype>
+                <size>36</size>
+                <allowsnull>no</allowsnull>
+            </column>
+            <column name="TEMPLATE_ID">
+                <jdbctype>BIGINT</jdbctype>
+                <size>19</size>
+                <allowsnull>no</allowsnull>
+            </column>
+            <column name="REVISION_NO">
+                <jdbctype>BIGINT</jdbctype>
+                <size>19</size>
+                <allowsnull>no</allowsnull>
+            </column>
+            <column name="TEMPLATE_NAME">
+                <jdbctype>VARCHAR</jdbctype>
+                <size>255</size>
+                <allowsnull>yes</allowsnull>
+            </column>
+            <column name="ACTOR">
+                <jdbctype>VARCHAR</jdbctype>
+                <size>255</size>
+                <allowsnull>yes</allowsnull>
+            </column>
+            <column name="CAPTURED_AT">
+                <jdbctype>VARCHAR</jdbctype>
+                <size>40</size>
+                <allowsnull>yes</allowsnull>
+            </column>
+            <column name="DESIGN_XML">
+                <jdbctype>CLOB</jdbctype>
+                <allowsnull>yes</allowsnull>
+            </column>
+            <column name="LABEL">
+                <jdbctype>VARCHAR</jdbctype>
+                <size>512</size>
+                <allowsnull>yes</allowsnull>
+            </column>
+            <column name="ASSEMBLER">
+                <jdbctype>VARCHAR</jdbctype>
+                <size>255</size>
+                <allowsnull>yes</allowsnull>
+            </column>
+            <column name="OUTPUT_FORMAT">
+                <jdbctype>VARCHAR</jdbctype>
+                <size>64</size>
+                <allowsnull>yes</allowsnull>
+            </column>
+            <column name="BINDING_COUNT">
+                <jdbctype>BIGINT</jdbctype>
+                <size>19</size>
+                <allowsnull>no</allowsnull>
+            </column>
+            <column name="SLOT_COUNT">
+                <jdbctype>BIGINT</jdbctype>
+                <size>19</size>
+                <allowsnull>no</allowsnull>
+            </column>
+            <column name="TEMPLATE_TEXT_LENGTH">
+                <jdbctype>BIGINT</jdbctype>
+                <size>19</size>
+                <allowsnull>no</allowsnull>
+            </column>
+        </row>
+        <primarykey>
+            <name>VERSION_ID</name>
+        </primarykey>
+        <indexdefinitions>
+            <index name="UQ_TPLVER_TEMPLATE_REV" isUnique="y">
+                <name>TEMPLATE_ID</name>
+                <name>REVISION_NO</name>
+            </index>
+            <index name="IX_TPLVER_TEMPLATE" isUnique="n">
+                <name>TEMPLATE_ID</name>
+            </index>
+            <index name="IX_TPLVER_ACTOR" isUnique="n">
+                <name>ACTOR</name>
+            </index>
+        </indexdefinitions>
+    </table>
     <!-- Authentication, MFA, and Account Recovery tables (Milestone 1) -->
     <table name="PSX_ACCOUNT_SECURITY" allowSchemaChanges="y" alter="y" delolddata="n" isView="n">
         <row>
