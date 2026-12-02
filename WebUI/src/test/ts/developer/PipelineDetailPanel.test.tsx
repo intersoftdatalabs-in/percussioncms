@@ -1240,8 +1240,28 @@ describe("PipelineDetailPanel", () => {
     await waitFor(() => {
       expect(screen.getByTestId("developer-pipe-updater")).toBeTruthy();
     });
+    // IR-settle gate (#7580): the updater flags reset when the pipeline IR
+    // arrives after detail, so toggling before the IR sync flushes risks a
+    // late sync wiping the toggles under full-suite load (the cycle-verify
+    // failure saw allowInsert: false at save — the allow-insert click did
+    // not take effect). The IR meta only renders once the IR promise
+    // settles, and awaiting it flushes the derived sync effect before
+    // interacting.
+    await screen.findByTestId("developer-pipe-ir-meta");
     fireEvent.click(screen.getByTestId("developer-pipe-updater-allow-insert"));
     fireEvent.click(screen.getByTestId("developer-pipe-updater-allow-delete"));
+    // Read-back before save: fail here (not at the PUT assertion) if a late
+    // sync ever wipes the toggles again.
+    await waitFor(() => {
+      expect(
+        (screen.getByTestId("developer-pipe-updater-allow-insert") as HTMLInputElement)
+          .checked,
+      ).toBe(true);
+      expect(
+        (screen.getByTestId("developer-pipe-updater-allow-delete") as HTMLInputElement)
+          .checked,
+      ).toBe(true);
+    });
     fireEvent.click(screen.getByTestId("developer-pipe-updater-save"));
     await waitFor(() => {
       expect(putUpdater).toHaveBeenCalledWith("sys_cmpDocuments", "contenteditor", {
@@ -1378,10 +1398,20 @@ describe("PipelineDetailPanel", () => {
     await waitFor(() => {
       expect(screen.getByTestId("developer-pipe-updater")).toBeTruthy();
     });
+    // IR-settle gate (#7580): same late-sync wipe risk as the updater-policy
+    // save above — the flags reset when the pipeline IR arrives, so gate on
+    // the IR meta before toggling and read back before saving.
+    await screen.findByTestId("developer-pipe-ir-meta");
     fireEvent.change(screen.getByTestId("developer-pipe-updater-key-columns"), {
       target: { value: "TYPE,  NAME" },
     });
     fireEvent.click(screen.getByTestId("developer-pipe-updater-allow-update"));
+    await waitFor(() => {
+      expect(
+        (screen.getByTestId("developer-pipe-updater-allow-update") as HTMLInputElement)
+          .checked,
+      ).toBe(true);
+    });
     fireEvent.click(screen.getByTestId("developer-pipe-updater-save"));
     await waitFor(() => {
       expect(putUpdater).toHaveBeenCalledWith("sys_cmpDocuments", "contenteditor", {
@@ -1912,7 +1942,16 @@ describe("PipelineDetailPanel", () => {
     await waitFor(() => {
       expect(screen.getByTestId("developer-pipe-tracing")).toBeTruthy();
     });
+    // IR-settle gate (#7580): the tracing flag is derived from the pipeline
+    // IR when it arrives, so the same late-sync wipe applies — gate on the
+    // IR meta before toggling and read back before saving.
+    await screen.findByTestId("developer-pipe-ir-meta");
     fireEvent.click(screen.getByTestId("developer-pipe-tracing-enabled"));
+    await waitFor(() => {
+      expect(
+        (screen.getByTestId("developer-pipe-tracing-enabled") as HTMLInputElement).checked,
+      ).toBe(true);
+    });
     fireEvent.click(screen.getByTestId("developer-pipe-tracing-save"));
     await waitFor(() => {
       expect(putTracing).toHaveBeenCalledWith("sys_cmpDocuments", { enabled: true });
