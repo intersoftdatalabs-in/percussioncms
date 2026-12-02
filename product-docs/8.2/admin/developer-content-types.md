@@ -690,6 +690,21 @@ apply-when remains a separate surface.
 Locks expire after **30 minutes**. If Save fails because the lock expired,
 click **Lock** again and retry.
 
+### Journey D trial — extension field rule
+
+The extension-field-rule journey trial (parent #1690) registers an
+extension validation rule on a trial type: **Lock**, add an `ext:` line
+(for example `ext:Java/global/percussion/generic/sys_ToUpperCase` — the
+server builds a `PSExtensionRef` from the line, so the
+`handler/context/name` shape is required and a bare class name is a
+**400**), **Save content type**, and confirm a following GET of the same
+`ruleExpressions` path round-trips the extension reference. Clearing the
+line and saving again restores the field. End-to-end firing of the rule on
+content-item save is a filed follow-on (no live item-create surface ships
+for arbitrary trial types). Automated H2 surface coverage lives in
+`modules/perc-qa-automation/frontend/tests/developer-create-wizard-journeys-bcd.spec.js`
+(`npm run test:surface -- --path tests/developer-create-wizard-journeys-bcd.spec.js`).
+
 ## Export or import design XML
 
 **Export** does **not** require a design lock and does **not** steal one.
