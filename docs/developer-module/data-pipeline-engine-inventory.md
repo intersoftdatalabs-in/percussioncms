@@ -792,6 +792,56 @@ Content Editor historically shares DNA (pipes/mappers/exits for item transforms)
 - Advanced tracing UI parity
 - 100% classic visual metaphor (only if users demand)
 
+#### Slice D verdict (2026-12-02, #7497 — docs-only; no implementation slice filed)
+
+Each item was verify-first checked against the `main` tip before writing this
+verdict. Three items already ship with full vertical closure (REST + sitemanage
++ SPA + Playwright + `product-docs`); the fourth is explicitly scoped out per
+the §13.2 blueprint. No follow-on implementation issue is filed: the triage
+proposal for a binary read-only slice is declined as already-shipped (see below).
+
+- **Binary resources → SHIPS (no new slice).** Read-only retrieve plus
+  Admin-gated persist are on the tip: `PUT`/`GET`
+  `.../resources/{resource}/binaryResource` + `GET .../resources/{resource}/binary`
+  (`rest/.../pipelines/PipelinesResource.java` `@Path` lines ~904/~995),
+  `PipelinesAdaptor.putBinaryResource` / `retrieveBinary`
+  (`projects/sitemanage/.../PipelinesAdaptor.java` ~1643/~2041), the SPA
+  **Binary resource** section (`WebUI/.../developer/PipelineDetailPanel.tsx`
+  ~817 state, `onSaveBinaryResource` ~1750), Playwright
+  `developer-pipelines-binary-resource.spec.js`, and `product-docs`
+  **Product path — binary resource retrieve**. Fail-closed by construction:
+  cloud URLs, credentialed URLs, and `..` traversal are `400`; missing/empty
+  files are `404`.
+- **XSL/result-page compatibility → SHIPS as the HTML result-page path (no XSL
+  engine-parity slice).** `PUT .../resources/{resource}/resultPage`
+  (`PipelinesResource.java` ~949) + `PipelinesAdaptor.putResultPage`
+  (~1768), the SPA **Result page (HTML)** section with Test HTML / Test JSON /
+  Test XML plus raw-structured mode (`PipelineDetailPanel.tsx` ~825), four
+  Playwright specs (`...-result-page-html`, `...-result-page-import`,
+  `...-result-page-legacy`, `...-result-page-raw`), and `product-docs`
+  **Product path — HTML result page** (including legacy `file:` URI
+  normalization to portable-safe relative paths). This matches the §13.2
+  blueprint row ("XSL as primary presentation → optional views; default raw
+  structured I/O"): the result page is an optional view over structured rows,
+  not an XSL-engine revival. No further XSL work is scoped.
+- **Tracing → SHIPS at v1 depth (no new slice).** `PUT`/`GET`
+  `.../{idOrName}/tracing` + `GET .../{idOrName}/lastTrace`
+  (`PipelinesResource.java` ~1035/~1070/~1106) +
+  `PipelinesAdaptor.putTracing` / `getTracing` / `getLastTrace`
+  (~1943/~1993/~2023), the SPA **Request tracing** section with last-trace
+  stage/duration viewer (`PipelineDetailPanel.tsx` ~833 state), Playwright
+  `developer-pipelines-request-tracing.spec.js` (including secret-redaction
+  coverage), and `product-docs` **Product path — request tracing**. Last-trace
+  never persists passwords, tokens, or `Authorization` values. Deeper
+  diagnostics (per-stage payload capture, sampling) ship only on user demand.
+- **Full visual canvas → SCOPED OUT.** There is no Swing-figure canvas metaphor
+  in the pipeline editor (the pipeline WebUI sources are canvas-free; the
+  editor is the form-based `PipelineDetailPanel` plus the Pipe IR inspector),
+  and none is planned: §13.2 maps "Swing figure canvas → graph or form-based
+  pipeline editor", and risk #3 states pixel-parity with E2Designer is the
+  wrong goal. Revisit only if users demand the classic metaphor; until then
+  this row stays out of scope and no canvas slice is filed.
+
 ---
 
 ## 17. Risks and open questions
@@ -809,4 +859,5 @@ Content Editor historically shares DNA (pipes/mappers/exits for item transforms)
 | Version |    Date    |                                                       Notes                                                        |
 |---------|------------|--------------------------------------------------------------------------------------------------------------------|
 | v1      | 2026-07-28 | Full reverse engineering of E2Designer/XML Application pipeline + modernization framing for JSON/datasources/hooks |
+| v2      | 2026-12-02 | Slice D scope verdict (#7497): binary read-only, HTML result-page path, and request tracing verified shipped on the tip (REST + sitemanage + SPA + Playwright + product-docs each); full visual-canvas parity scoped out per §13.2/risk #3; no follow-on implementation slice filed |
 
