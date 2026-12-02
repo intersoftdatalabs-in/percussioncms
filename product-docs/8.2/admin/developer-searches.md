@@ -63,6 +63,17 @@ full Workbench FTS query designer.
 
 Existing **execute** of standard searches (Explorer Search panel) is unchanged.
 
+### Journey C trial — shared search/view pair
+
+The CX-search journey trial (parent #1690) strings the shipped surfaces
+together: create a standard search and a standard view from
+**Developer → Searches** / **Developer → Views**, run the search from the
+Content Explorer saved-search picker, run the view from the Explorer Views
+tree, then delete both rows through the Developer confirms. Automated H2
+surface coverage lives in
+`modules/perc-qa-automation/frontend/tests/developer-create-wizard-journeys-bcd.spec.js`
+(`npm run test:surface -- --path tests/developer-create-wizard-journeys-bcd.spec.js`).
+
 ## Limits
 
 - Name is immutable after create.

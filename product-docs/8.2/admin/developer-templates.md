@@ -90,6 +90,20 @@ existing template and does **not** steal a design lock.
 Integrators can also call `POST /services/templates/import` with
 `Content-Type: application/xml`. See [REST API](id:developer-rest).
 
+### Journey B trial — import, associate, slots
+
+The template-assembly journey trial (parent #1690) strings the shipped
+surfaces together: export an assembly template, import it under a unique
+name, **Lock** the imported template, add a content type under
+[Content-type associations](#content-type-associations), **Save template**,
+and confirm the [Contained slots](#contained-slots) table renders. Removing
+the association and saving again restores the template; deleting the
+imported template is `DELETE /services/templates/{idOrName}` (the Developer
+detail ships no delete control — removal is proven through the catalog
+list). Automated H2 surface coverage lives in
+`modules/perc-qa-automation/frontend/tests/developer-create-wizard-journeys-bcd.spec.js`
+(`npm run test:surface -- --path tests/developer-create-wizard-journeys-bcd.spec.js`).
+
 ## Lock, save, and unlock
 
 Template PUT requires a design-session lock owned by the current Admin user

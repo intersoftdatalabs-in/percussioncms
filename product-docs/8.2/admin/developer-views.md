@@ -99,6 +99,19 @@ Existing **execute** of standard views and Inbox-family custom URL views
 Inbox-family packaged views remain executable from Explorer without Admin.
 User custom URL execute from this chrome requires Admin.
 
+### Journey C trial — standard view from the Explorer Views tree
+
+Standard views have no Execute control on the Developer detail (that button
+ships for custom URL views only): they run from the Content Explorer Views
+tree. The CX-search journey trial creates a standard view, expands
+**My Content** in the Explorer Views tree, opens the created leaf, and
+confirms the post-execute region settles to rows, empty, or a named error.
+The created view must appear as a leaf under its parent category, otherwise
+the trial fails. See also the [Journey C trial](#journey-c-trial-shared-searchview-pair)
+note on [Developer Searches](id:admin-developer-searches); automated H2
+surface coverage lives in
+`modules/perc-qa-automation/frontend/tests/developer-create-wizard-journeys-bcd.spec.js`.
+
 ## Limits
 
 - Name is immutable after create.
