@@ -93,6 +93,41 @@ the install tree and database first (see [Upgrade Overview](id:upgrade-overview)
 
 ### 1. Inventory (your host only)
 
+**Automated (report-only, fail-open):** the `perc-packages`
+`com.percussion.packages.shim.PSLegacyDefinitionXmlDetector` scans one install
+root (or package source directory) for legacy Widget (`<Widget>`), Page
+(`<assembly-template>`), and Gadget (`<gadgets>`) definition XML under
+`rxconfig/Widgets|Pages|Gadgets` (plus the
+`sys__UserDependency--rxconfig/` staging layout). It names every legacy file
+found, flags malformed XML as findings instead of failing, and prints the
+convert path below. It migrates nothing and never changes startup outcome —
+unparseable files and legacy presence are findings, not errors. From
+`modules/perc-packages` after compiling:
+
+**Windows:**
+
+```bat
+..\..\mvnw.cmd -q exec:java -Dexec.classpathScope=compile ^
+  -Dexec.mainClass=com.percussion.packages.shim.PSLegacyDefinitionXmlDetector ^
+  -Dexec.args="C:\path\to\install-root"
+```
+
+**Linux / macOS:**
+
+```bash
+../../mvnw -q exec:java -Dexec.classpathScope=compile \
+  -Dexec.mainClass=com.percussion.packages.shim.PSLegacyDefinitionXmlDetector \
+  -Dexec.args="/path/to/install-root"
+```
+
+The same detector also runs automatically at server startup / widget
+repository poll: when loaded Widget ids have no modern package, the server
+logs one `WARN` naming the legacy files still on disk with this convert path,
+then keeps starting. Treat that warning as the convert list — not as a
+startup failure.
+
+Manual fallback (same locations the detector scans):
+
 1. List customer Widget XML under the install `rxconfig` / `Widgets` directory (and
    customer package archives if you still ship `.ppkg` sources).
 2. Repeat for Pages and Gadgets if those directories exist on the host.

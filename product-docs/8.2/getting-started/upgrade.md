@@ -87,7 +87,10 @@ the compiler path.
 After the installer upgrade:
 
 1. Inventory **your** leftover XML under the install `rxconfig` Widgets / Pages / Gadgets
-   directories (not product engineering inventories).
+   directories (not product engineering inventories). Prefer the automated
+   report-only detector (startup `WARN` plus the
+   `PSLegacyDefinitionXmlDetector` CLI — findings never block startup);
+   cookbook step 1 has the commands.
 2. Convert → deploy modern packages on a lower environment, then smoke.
 3. Remove XML only for ids that now have a modern package.
 4. There is no shim to keep and no waiver path for unconverted ids — convert remaining
