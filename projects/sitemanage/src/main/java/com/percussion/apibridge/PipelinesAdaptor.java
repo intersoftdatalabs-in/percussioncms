@@ -621,31 +621,29 @@ public class PipelinesAdaptor implements IPipelinesAdaptor {
   }
 
   /**
-   * Trace link for the test-invoke response viewer ({@code pipelines/{app}/lastTrace}, resolved
-   * against the services base URI). The app name is safe-name validated but may still contain
-   * URI-special characters (spaces, {@code #}), so it is encoded as a single path segment
-   * (Codex P2) — otherwise the browser would treat the tail as a fragment. A missing base URI
-   * degrades to the bare relative link.
+   * Trace link for the test-invoke response viewer. Root-relative ({@code
+   * /Rhythmyx/services/pipelines/{app}/lastTrace}) so it survives proxies and Docker
+   * port-mappings that an absolute base URI would misstate (the cell serves the host port
+   * while the container base URI names the internal one). The app name is safe-name
+   * validated but may still contain URI-special characters (spaces, {@code #}), so it is
+   * encoded as a single path segment — otherwise the browser would treat the tail as a
+   * fragment. A missing base URI degrades to the services-relative link.
    */
   static String testInvokeTraceUri(URI baseUri, String safeApp) {
     String segment =
         URLEncoder.encode(safeApp, StandardCharsets.UTF_8).replace("+", "%20");
     String link = "pipelines/" + segment + "/lastTrace";
-    if (baseUri == null) {
+    if (baseUri == null || baseUri.getPath() == null) {
       return link;
     }
-    try {
-      String base = baseUri.toString();
-      if (!base.endsWith("/")) {
-        // mkd-code-review[paths.hardcoded_sep]: adjudicated intentional (issue #7495,
-        // same FP class as #6759/#6525) — URI path separator per RFC 3986, never a
-        // filesystem join; byte-identical on all platforms by protocol.
-        base = base + "/";
-      }
-      return URI.create(base).resolve(link).toString();
-    } catch (IllegalArgumentException e) {
-      return link;
+    String basePath = baseUri.getPath();
+    if (!basePath.endsWith("/")) {
+      // mkd-code-review[paths.hardcoded_sep]: adjudicated intentional (issue #7495,
+      // same FP class as #6759/#6525) — URI path separator per RFC 3986, never a
+      // filesystem join; byte-identical on all platforms by protocol.
+      basePath = basePath + "/";
     }
+    return basePath + link;
   }
 
   @Override

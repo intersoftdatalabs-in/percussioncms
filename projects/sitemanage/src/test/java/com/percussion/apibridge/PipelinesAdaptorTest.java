@@ -1515,7 +1515,7 @@ class PipelinesAdaptorTest {
     // Trace bodies are admin-only (Codex P1): a caller without a user service sees the link
     // but no embedded trace.
     assertNull(out.getTrace());
-    assertEquals("http://localhost/services/pipelines/lookupApp/lastTrace", out.getTraceUri());
+    assertEquals("/services/pipelines/lookupApp/lastTrace", out.getTraceUri());
     ArgumentCaptor<PipelineIrDocument> docCap = ArgumentCaptor.forClass(PipelineIrDocument.class);
     ArgumentCaptor<PipelineResourceIr> resCap = ArgumentCaptor.forClass(PipelineResourceIr.class);
     verify(runtime).execute(docCap.capture(), resCap.capture(), any(PipelineExecuteRequest.class));
@@ -1526,9 +1526,12 @@ class PipelinesAdaptorTest {
   @Test
   void testInvoke_traceUriEncodesSpecialNameCharacters() {
     assertEquals(
-        "http://localhost/services/pipelines/catalog%23v2/lastTrace",
+        "/services/pipelines/catalog%23v2/lastTrace",
         PipelinesAdaptor.testInvokeTraceUri(
             URI.create("http://localhost/services/"), "catalog#v2"));
+    assertEquals(
+        "/pipelines/my%20app/lastTrace",
+        PipelinesAdaptor.testInvokeTraceUri(URI.create("http://localhost/"), "my app"));
     assertEquals(
         "pipelines/my%20app/lastTrace",
         PipelinesAdaptor.testInvokeTraceUri(null, "my app"));
@@ -1619,7 +1622,7 @@ class PipelinesAdaptorTest {
 
     assertEquals("insert", out.getResult().getOperation());
     assertNull(out.getTrace());
-    assertEquals("http://localhost/services/pipelines/updApp/lastTrace", out.getTraceUri());
+    assertEquals("/services/pipelines/updApp/lastTrace", out.getTraceUri());
     verify(runtime)
         .execute(
             any(PipelineIrDocument.class),
