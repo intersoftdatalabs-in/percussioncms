@@ -23,6 +23,7 @@ export { DeleteTemplateDialog } from "./DeleteTemplateDialog";
 export { validateTemplateCreateInput } from "./templateCreate";
 export { DEFAULT_CREATE_ASSEMBLER } from "./assemblerOptions";
 export { TemplateDetailDrawer } from "./TemplateDetailDrawer";
+export { TemplateVersionHistoryPanel } from "./TemplateVersionHistoryPanel";
 export { TemplateSourceEditor } from "./TemplateSourceEditor";
 export { AssemblerPicker } from "./AssemblerPicker";
 export { TemplateSlotsPanel, slotRowsDirty, dirtySlotSaves } from "./TemplateSlotsPanel";

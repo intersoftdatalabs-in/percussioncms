@@ -595,6 +595,13 @@ export const PATHS = {
   get TEMPLATES_VARIANTS() {
     return `${SERVICES_ROOT}/templates/variants`;
   },
+  /**
+   * Durable template version history (rest TemplateVersionResource, #7546 / #7569).
+   * Same {@code rest-jax-rs} CXF server as {@link #TEMPLATES}.
+   */
+  get TEMPLATE_VERSIONS() {
+    return `${SERVICES_ROOT}/template-versions`;
+  },
   /** Keyword design catalog. */
   get KEYWORDS() {
     return `${SERVICES_ROOT}/keywords`;

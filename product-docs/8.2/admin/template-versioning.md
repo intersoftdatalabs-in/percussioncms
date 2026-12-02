@@ -68,16 +68,38 @@ counts, and template-text length changes are reported as human-readable notes
 out-of-order or foreign-template snapshots so a corrupt sequence fails fast
 instead of presenting a misleading history.
 
+## Design history panel
+
+The Design SPA (Design → Templates → open a template) shows a **Version
+history** section below the source editor, backed by the endpoints above:
+
+- **Revision list** — every recorded revision with revision number, actor,
+  capture timestamp, and a one-line summary (label · assembler · output
+  format — bindings/slots counts). The newest save appears after the editor
+  save completes.
+- **Compare** — pick **From** and **To** revisions and choose **Compare** to
+  see the field-level change notes (the same notes integrators get from
+  `.../compare`).
+- **Restore** — choose **Restore** on any row, then confirm. Restore writes a
+  **new head revision** from the stored definition, so history stays
+  append-only; the editor reloads to the restored definition and names the
+  new revision in its notice banner.
+- **Unsaved-changes guard** — if the editor has unsaved edits, the restore
+  confirm warns and the confirm button reads **Discard my edits and
+  restore**: confirming drops the in-progress edits (the reload replaces
+  them with the restored definition).
+- **Locks** — restore needs the template design-session lock, like Save. If
+  another session holds the lock, the panel reports that the template is
+  locked instead of writing.
+
+Viewing history needs the Admin role or the `sys_securityAuditLogViewer`
+role property; restore needs the Admin role.
+
 ## Roadmap (tracked on #7546)
 
-Snapshots, the durable store, history/compare/restore REST, and after-commit audit emission
-have shipped. Remaining:
-
-- A Design history panel (template revision list, compare view, restore action) with Playwright
-  coverage (#7570).
-
-Until the Design history panel lands, treat the REST query above as the supported way to
-review template change history.
+Snapshots, the durable store, history/compare/restore REST, after-commit
+audit emission, and the Design history panel with Playwright coverage
+(#7570) have shipped.
 
 ## Durable version store
 

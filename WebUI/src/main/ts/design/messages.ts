@@ -135,6 +135,44 @@ const KEYS = {
     "perc.ui.design.modern@Dismiss stale-assembly warning for {0}",
   SESSION_REDIRECT: "perc.ui.design.modern@Session expired — sign in again.",
   NONE: "perc.ui.design.modern@—",
+  HIST_TITLE: "perc.ui.design.modern@Version history",
+  HIST_HINT:
+    "perc.ui.design.modern@Every save writes a new revision. Compare two revisions or restore one — restore writes a new head revision so history stays append-only.",
+  HIST_LOADING: "perc.ui.design.modern@Loading version history…",
+  HIST_ERROR: "perc.ui.design.modern@Could not load version history.",
+  HIST_EMPTY: "perc.ui.design.modern@No recorded revisions yet. Save the template to record the first revision.",
+  HIST_FORBIDDEN:
+    "perc.ui.design.modern@Not allowed to view version history. Ask an Admin for access.",
+  HIST_COL_REVISION: "perc.ui.design.modern@Revision",
+  HIST_COL_ACTOR: "perc.ui.design.modern@Actor",
+  HIST_COL_CAPTURED: "perc.ui.design.modern@Captured",
+  HIST_COL_SUMMARY: "perc.ui.design.modern@Summary",
+  HIST_COL_ACTIONS: "perc.ui.design.modern@Actions",
+  HIST_SUMMARY_UNKNOWN: "perc.ui.design.modern@revision recorded",
+  HIST_SUMMARY_BINDINGS: "perc.ui.design.modern@bindings {0}",
+  HIST_SUMMARY_SLOTS: "perc.ui.design.modern@slots {0}",
+  HIST_COMPARE_FROM: "perc.ui.design.modern@From",
+  HIST_COMPARE_TO: "perc.ui.design.modern@To",
+  HIST_COMPARE_RUN: "perc.ui.design.modern@Compare",
+  HIST_COMPARE_TITLE: "perc.ui.design.modern@Changes from revision {0} to revision {1}",
+  HIST_COMPARE_LOADING: "perc.ui.design.modern@Comparing revisions…",
+  HIST_COMPARE_ERROR: "perc.ui.design.modern@Could not compare revisions.",
+  HIST_COMPARE_EMPTY: "perc.ui.design.modern@No field changes between these revisions.",
+  HIST_RESTORE: "perc.ui.design.modern@Restore",
+  HIST_RESTORE_ARIA: "perc.ui.design.modern@Restore template to revision {0}",
+  HIST_RESTORE_CONFIRM:
+    "perc.ui.design.modern@Restore to revision {0}? This writes a new revision from the stored definition.",
+  HIST_RESTORE_UNSAVED:
+    "perc.ui.design.modern@You have unsaved edits. Save or discard them before restoring, or your edits will be lost.",
+  HIST_RESTORE_CONFIRM_YES: "perc.ui.design.modern@Restore revision",
+  HIST_RESTORE_CANCEL: "perc.ui.design.modern@Cancel",
+  HIST_RESTORE_BUSY: "perc.ui.design.modern@Restoring…",
+  HIST_RESTORED:
+    "perc.ui.design.modern@Restored to revision {0} as new revision {1}.",
+  HIST_RESTORE_ERROR: "perc.ui.design.modern@Could not restore this revision.",
+  HIST_RESTORE_LOCKED:
+    "perc.ui.design.modern@Template is locked by another session — restore needs the design lock.",
+  HIST_RESTORE_DISCARD: "perc.ui.design.modern@Discard my edits and restore",
 } as const;
 
 export type DesignMsgKey = keyof typeof KEYS;
