@@ -2,14 +2,15 @@
   "name": "perc-toolkit-installer-payload-js",
   "version": "8.2.0",
   "private": true,
-  "description": "npm pins for third-party JS shipped in the CMS installer payload. Run `npm run sync` after any pin change to refresh payload bytes. Image-crop cluster: issue #6273 (audit #6069). Editor-legacy cluster: issue #6274 (audit #6069).",
+  "description": "npm pins for third-party JS shipped in the CMS installer payload. Run `npm run sync` after any pin change to refresh payload bytes. Image-crop cluster: issue #7575 (replaces EOL Jcrop per plan #7501, audit #6069). Editor-legacy cluster: issue #6274 (audit #6069).",
   "dependencies": {
-    "jcrop-0.9.12": "0.9.12",
+    "cropperjs": "1.6.2",
     "jquery-color": "3.0.0",
     "jquery-form": "4.5.0"
   },
   "scripts": {
-    "sync": "node scripts/sync-installer-vendored-js.cjs"
+    "sync": "node scripts/sync-installer-vendored-js.cjs",
+    "verify": "node scripts/verify-cropper-contract.cjs"
   },
   "license": "Apache-2.0"
 }

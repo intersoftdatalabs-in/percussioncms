@@ -73,12 +73,12 @@
 		<psxctl:AssociatedFileList>
 			<psxctl:FileDescriptor type="css"
 				name="default" mimetype="text/css">
-				<psxctl:FileLocation>../rx_resources/css/jquery.Jcrop.min.css</psxctl:FileLocation>
+				<psxctl:FileLocation>../rx_resources/css/cropper.min.css</psxctl:FileLocation>
 				<psxctl:Timestamp />
 			</psxctl:FileDescriptor>
 			<psxctl:FileDescriptor
-				name="jquery.jCrop.min.js" type="script" mimetype="text/javascript">
-				<psxctl:FileLocation>../rx_resources/js/jquery.Jcrop.min.js</psxctl:FileLocation>
+				name="cropper.min.js" type="script" mimetype="text/javascript">
+				<psxctl:FileLocation>../rx_resources/js/cropper.min.js</psxctl:FileLocation>
 				<psxctl:Timestamp />
 			</psxctl:FileDescriptor>
 			<psxctl:FileDescriptor name="jquery.color.js"

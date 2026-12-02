@@ -32,23 +32,24 @@ import org.junit.jupiter.api.Test;
 
 /**
  * Locks the installer image-crop selection contract consumed across the
- * Jcrop 0.9.12 boundary (issue #7501, parent audit #5627, plan
+ * cropperjs v1 boundary (issue #7575, parent audit #5627, plan
  * {@code docs/ai-generated/tasks/7501-jcrop-replacement-plan.md}).
  *
  * <p>The control posts the crop selection as JSON in a hidden
  * {@code {param}} field — keys {@code x, y, w, h} plus optional integer
  * {@code resize_w / resize_h} — which the server maps onto
  * {@code ImageBean} x/y/width/height. That key set, the
- * {@code setSelect [x, y, x+w, y+h]} restore semantics, and the
- * manual-input sync through the {@code jcrop_api_controls} registry are the
- * acceptance bar the maintained successor (cropperjs line, see the plan)
- * must preserve: port this file to the new API in the migration slice and
- * keep it green.
+ * {@code setData {x, y, width, height}} restore semantics, and the
+ * manual-input sync through the {@code cropper_api_controls} registry are the
+ * acceptance bar the migration preserves from the retired Jcrop 0.9.12
+ * binding: the width/height -&gt; w/h translation happens at the
+ * {@code JSON.stringify} boundary in the glue so the server keys never
+ * change.
  *
- * <p>This slice changes no payload bytes: every assertion below reads the
- * current 0.9.12 payload + first-party glue + XSL descriptor. A migration
- * PR that legitimately swaps the provider updates these assertions to the
- * successor API in the same change (peer:
+ * <p>This slice swaps the payload bytes to the maintained successor: every
+ * assertion below reads the cropperjs 1.6.2 payload + rewritten first-party
+ * glue + updated XSL descriptor. A future provider swap updates these
+ * assertions to the new API in the same change (peer:
  * {@link InstallerPayloadVendoredJsAuditTest}).
  */
 public class ImageCropSelectionContractLockTest {
@@ -81,15 +82,19 @@ public class ImageCropSelectionContractLockTest {
   @Test
   public void providerExposesConsumedSelectionApi() throws IOException {
     Path root = installDir();
-    String jcrop = readPayloadFile(root.resolve("rx_resources/js/jquery.Jcrop.min.js"));
+    String cropper = readPayloadFile(root.resolve("rx_resources/js/cropper.min.js"));
 
-    // Banner pin: the exact EOL build this plan replaces.
-    assertTrue(jcrop.contains("v0.9.12"), "Jcrop payload must still identify v0.9.12");
-    assertTrue(jcrop.contains("MIT License"), "Jcrop payload must still record the MIT license");
+    // Pin: the maintained successor this migration lands on.
+    assertTrue(cropper.contains("Cropper.js v1.6.2"), "cropper payload must still identify v1.6.2");
+    assertTrue(
+        cropper.contains("Released under the MIT license"),
+        "cropper payload must still record the MIT license");
 
-    // The 0.9.x selection API the first-party glue binds (plan §Inventory row 1).
-    for (String api : List.of("Jcrop", "setSelect", "onSelect", "onChange")) {
-      assertTrue(jcrop.contains(api), "Jcrop payload must expose the 0.9.x " + api + " API");
+    // The v1 selection API the first-party glue binds (plan §Inventory row 1):
+    // global Cropper construction, crop-event detail, getData/setData, and
+    // the destroy release path.
+    for (String api : List.of("Cropper", "setData", "getData", "destroy")) {
+      assertTrue(cropper.contains(api), "cropper payload must expose the v1 " + api + " API");
     }
   }
 
@@ -100,9 +105,15 @@ public class ImageCropSelectionContractLockTest {
 
     // Postback shape (plan §Inventory rows 3+6): the hidden {param} field
     // carries JSON.stringify({x, y, w, h[, resize_w, resize_h]}). These keys
-    // are the server contract — the successor translates at this boundary.
-    for (String key : List.of("x: c.x", "y: c.y", "w: c.w", "h: c.h", "JSON.stringify")) {
+    // are the server contract — the successor's native width/height shape is
+    // translated at this boundary.
+    for (String key : List.of("JSON.stringify", "\"resize_w\"", "\"resize_h\"")) {
       assertTrue(glue.contains(key), "cropper_custom.js postback must still build " + key);
+    }
+    for (String key : List.of("data.width", "data.height", "Math.round(data.x + width)")) {
+      assertTrue(
+          glue.contains(key),
+          "cropper_custom.js must translate the cropper width/height detail to " + key);
     }
     for (String resize : List.of("resize_w", "resize_h", "parseInt")) {
       assertTrue(
@@ -121,14 +132,21 @@ public class ImageCropSelectionContractLockTest {
     String glue = readPayloadFile(root.resolve("rx_resources/js/cropper_custom.js"));
 
     // Restore semantics (plan §Inventory row 2): parsed JSON re-preselects
-    // via setSelect corners [x, y, x+w, y+h]; malformed JSON falls back to
-    // the no-preselect init instead of throwing.
+    // via setData {x, y, width, height} in the ready callback; malformed
+    // JSON falls back to the empty-crop init instead of throwing.
     assertTrue(
-        glue.contains("jcrop_api_controls"), "glue must keep the per-control api registry");
+        glue.contains("cropper_api_controls"), "glue must keep the per-control api registry");
     assertTrue(
-        glue.contains("json_values.x + json_values.w")
-            && glue.contains("json_values.y + json_values.h"),
-        "glue must recompute setSelect corners from x/y/w/h on restore");
+        glue.contains("new Cropper("), "glue must construct the successor Cropper (row 1)");
+    assertTrue(
+        glue.contains("viewMode: 1"),
+        "glue must bound the selection to the source image (getSubimage parity)");
+    assertTrue(
+        glue.contains("readyFired"),
+        "glue must suppress the init auto-crop postback on an empty control (no-preselect parity)");
+    assertTrue(
+        glue.contains("width: json_values.w") && glue.contains("height: json_values.h"),
+        "glue must map the stored w/h to setData width/height on restore");
     assertTrue(
         glue.contains("catch (e)"),
         "glue must silently fall back when the hidden JSON is malformed");
@@ -136,7 +154,7 @@ public class ImageCropSelectionContractLockTest {
     // Manual-input sync (plan §Inventory row 4): typing x/y/w/h re-drives
     // the selection through the stored api handle.
     assertTrue(
-        glue.contains("jcrop_api_controls[target].setSelect"),
+        glue.contains("cropper_api_controls[target].setData"),
         "glue must sync manual input edits back through the stored api handle");
     assertTrue(
         glue.contains(".image_cropper_inputs input"),
@@ -144,17 +162,22 @@ public class ImageCropSelectionContractLockTest {
   }
 
   @Test
-  public void shadingHookStaysAvailable() throws IOException {
+  public void shadingComesFromSuccessorCss() throws IOException {
     Path root = installDir();
 
-    // Animated shading (plan §Inventory row 5): Jcrop animates the crop
-    // region only when jQuery.fx.step carries backgroundColor (its
-    // hasOwnProperty probe); jquery-color@3.0.0 provides it. Cosmetic-only,
-    // but the migration must know whether the successor needs the pin.
-    String jcrop = readPayloadFile(root.resolve("rx_resources/js/jquery.Jcrop.min.js"));
+    // Shading (plan §Inventory row 5): cropperjs draws its own crop-region
+    // shading via its CSS (.cropper-modal/.cropper-face) — the animated
+    // jquery-color hook the Jcrop binding probed is no longer on this path.
+    // jquery-color stays pinned in the payload for the other editor shading
+    // flows that load it (see InstallerPayloadVendoredJsAuditTest), but the
+    // crop UI no longer depends on it.
+    String css = readPayloadFile(root.resolve("rx_resources/css/cropper.min.css"));
     assertTrue(
-        jcrop.contains("backgroundColor"),
-        "Jcrop payload must still probe the backgroundColor shading hook");
+        css.contains("Cropper.js v1.6.2"), "cropper CSS payload must still identify v1.6.2");
+    for (String selector : List.of(".cropper-modal", ".cropper-face", ".cropper-view-box")) {
+      assertTrue(
+          css.contains(selector), "cropper CSS payload must still provide " + selector);
+    }
     String color = readPayloadFile(root.resolve("rx_resources/js/jquery.color.js"));
     for (String api : List.of("jQuery.Color", "jQuery.fx.step", "backgroundColor")) {
       assertTrue(color.contains(api), "jquery.color.js must still provide " + api);
@@ -182,7 +205,8 @@ public class ImageCropSelectionContractLockTest {
         content.contains("class=\"image_cropper_inputs\""),
         "XSL must still render the image_cropper_inputs manual fields");
 
-    // Provider load order: Jcrop + shading + glue descriptors resolve.
+    // Provider load order: cropper + shading CSS + jquery-color + glue
+    // descriptors resolve; the EOL Jcrop entries are gone.
     Set<String> locations = new TreeSet<>();
     java.util.regex.Matcher matcher =
         java.util.regex.Pattern.compile("<psxctl:FileLocation>([^<]+)</psxctl:FileLocation>")
@@ -192,12 +216,16 @@ public class ImageCropSelectionContractLockTest {
     }
     Set<String> expected =
         Stream.of(
-                "../rx_resources/js/jquery.Jcrop.min.js",
+                "../rx_resources/js/cropper.min.js",
+                "../rx_resources/css/cropper.min.css",
                 "../rx_resources/js/jquery.color.js",
                 "../rx_resources/js/cropper_custom.js")
             .collect(Collectors.toCollection(TreeSet::new));
     assertTrue(
         locations.containsAll(expected),
         "XSL must keep loading the crop provider chain; got: " + locations);
+    assertTrue(
+        locations.stream().noneMatch(l -> l.contains("Crop")),
+        "XSL must no longer reference the retired Jcrop payload; got: " + locations);
   }
 }

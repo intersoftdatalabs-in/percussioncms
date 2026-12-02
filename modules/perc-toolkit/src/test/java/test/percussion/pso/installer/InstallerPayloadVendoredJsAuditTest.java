@@ -63,35 +63,40 @@ import org.junit.jupiter.api.Test;
  * and zero in-scope-tree changes since the slice-2 base {@code ddafe888b8}.
  * No new migration issue: every third-party row below stays npm-tracked.
  *
- * <p>Slice 3 (issue #7501, parent audit #5627) plans the replacement of the
- * EOL Jcrop 0.9.12 image-crop payload (dead upstream since 2013; Dependabot
- * tracks the exact {@code jcrop-0.9.12@0.9.12} pin but no fix line exists).
- * This slice changes no payload bytes: it records the replacement plan
- * ({@code docs/ai-generated/tasks/7501-jcrop-replacement-plan.md},
- * recommending the maintained MIT-licensed cropperjs v1 line with a 4-slice
- * phase-out, cropperjs v2 as the active-line fallback) and locks the
- * crop-selection contract behaviorally in
+ * <p>Slice 3 (issue #7575, parent audit #5627) executes the replacement
+ * planned in #7501 ({@code docs/ai-generated/tasks/7501-jcrop-replacement-plan.md},
+ * cropperjs v1 line wins the slice-2 spike over v2): the EOL Jcrop 0.9.12
+ * payload ({@code jquery.Jcrop.min.js} + CSS + {@code Jcrop.gif}) is deleted
+ * and {@code cropperjs@1.6.2} ships instead ({@code cropper.min.js} +
+ * {@code cropper.min.css}, Dependabot-visible via {@code package.json}).
+ * The crop-selection contract stays locked behaviorally in
  * {@link ImageCropSelectionContractLockTest} (postback keys, restore
- * semantics, manual-input sync, shading hook, XSL field names) so the
- * migration slices have a port-able acceptance bar. No keep-pinned-forever
- * decision is recorded; that outcome needs explicit maintainer sign-off on
- * #7501.
+ * semantics, manual-input sync, successor shading, XSL field names).
+ * No keep-pinned-forever decision is recorded; this migration removes the
+ * dead-upstream pin outright.
  *
  * <p>Inventory (path relative to InstallDir | version | license | consumer):
  * <ul>
- * <li>{@code rx_resources/js/jquery.Jcrop.min.js} - v0.9.12, MIT (Tapmodo) -
- *     image-crop control UI via {@code rx_ImageCroppingControl.xsl}; npm-pinned
- *     ({@code jcrop-0.9.12@0.9.12}), upstream dead since 2013, bytes identical
- *     to the npm tarball (#6273).</li>
+ * <li>{@code rx_resources/js/cropper.min.js} - v1.6.2, MIT (Chen Fengyuan) -
+ *     image-crop control UI via {@code rx_ImageCroppingControl.xsl};
+ *     npm-pinned ({@code cropperjs@1.6.2}) with a Percussion provenance
+ *     banner, refreshed via {@code npm run sync} (#7575, plan #7501).</li>
+ * <li>{@code rx_resources/css/cropper.min.css} - v1.6.2, MIT - crop-region
+ *     shading for the cropper UI (own modal/face selectors, no jquery-color
+ *     dependency); npm-synced from {@code cropperjs@1.6.2} (#7575).</li>
  * <li>{@code rx_resources/js/jquery.color.js} - v3.0.0, MIT (OpenJS) -
- *     animated crop-region shading for the Jcrop UI; npm-synced from
- *     {@code jquery-color@3.0.0} via {@code npm run sync} (#6273).</li>
+ *     color-animation step hooks for the editor shading flows that load it;
+ *     npm-synced from {@code jquery-color@3.0.0} via {@code npm run sync}
+ *     (#6273). The crop UI shades itself via {@code cropper.min.css} since
+ *     #7575 and no longer depends on this pin — it stays for the other
+ *     flows (verified: no other consumer to drop blindly).</li>
  * <li>{@code rx_resources/addins/psoimageeditor/js/form.js} - v4.5.0,
  *     LGPL-2.1+ OR MIT, MIT option taken (Kevin Morris / M. Alsup) - async
  *     submit path of the editor glue ({@code ajaxSubmit}); npm-synced from
  *     {@code jquery-form@4.5.0} (#6274).</li>
  * <li>{@code rx_resources/js/cropper_custom.js} - first-party Percussion glue -
- *     drives the Jcrop selection contract and posts x/y/w/h JSON back.</li>
+ *     drives the cropperjs v1 selection contract and posts x/y/w/h JSON
+ *     back (width/height translated at the stringify boundary, #7575).</li>
  * <li>{@code rx_resources/addins/psoimageeditor/js/image_editor_general.js} -
  *     first-party PSO glue - crop-box interaction on jQuery UI
  *     resizable + draggable (npm {@code jquery-ui}, #5660) since #6274.</li>
@@ -118,13 +123,13 @@ import org.junit.jupiter.api.Test;
 public class InstallerPayloadVendoredJsAuditTest {
 
   /** Third-party .js shipped in the installer payload (paths relative to InstallDir).
-   * Image-crop cluster migrated to npm in #6273 (Jcrop byte-identical to the
-   * npm {@code jcrop-0.9.12} tarball; jquery-color upgraded 2.0pre to npm
-   * 3.0.0); editor-legacy cluster retired in #6274 (Interface Elements
-   * deleted with no npm successor; jquery-form npm-synced to 4.5.0). */
+   * Image-crop cluster migrated to cropperjs in #7575 (Jcrop 0.9.12 payload
+   * deleted; cropper 1.6.2 npm-synced with provenance banner); editor-legacy
+   * cluster retired in #6274 (Interface Elements deleted with no npm
+   * successor; jquery-form npm-synced to 4.5.0). */
   private static final Set<String> EXPECTED_THIRD_PARTY_JS =
       Set.of(
-          "rx_resources/js/jquery.Jcrop.min.js",
+          "rx_resources/js/cropper.min.js",
           "rx_resources/js/jquery.color.js",
           "rx_resources/addins/psoimageeditor/js/form.js");
 
@@ -140,7 +145,7 @@ public class InstallerPayloadVendoredJsAuditTest {
           .collect(Collectors.toUnmodifiableSet());
 
   /** The only minified bundle the audit allows; any other *.min.js is a new vendored lib. */
-  private static final String ALLOWED_MINIFIED_BUNDLE = "rx_resources/js/jquery.Jcrop.min.js";
+  private static final String ALLOWED_MINIFIED_BUNDLE = "rx_resources/js/cropper.min.js";
 
   private static Path installDir() {
     List<Path> candidates =
@@ -195,9 +200,14 @@ public class InstallerPayloadVendoredJsAuditTest {
   public void thirdPartyVersionBannersArePinned() throws IOException {
     Path root = installDir();
 
-    String jcrop = readPayloadFile(root.resolve("rx_resources/js/jquery.Jcrop.min.js"));
-    assertTrue(jcrop.contains("v0.9.12"), "Jcrop banner must still identify v0.9.12");
-    assertTrue(jcrop.contains("MIT License"), "Jcrop banner must still record the MIT license");
+    String cropper = readPayloadFile(root.resolve("rx_resources/js/cropper.min.js"));
+    assertTrue(cropper.contains("Cropper.js v1.6.2"), "cropper banner must identify v1.6.2 (#7575)");
+    assertTrue(
+        cropper.contains("Released under the MIT license"),
+        "cropper banner must still record the MIT grant");
+    assertTrue(
+        cropper.contains("cropperjs@1.6.2"),
+        "cropper must carry the Percussion npm-provenance banner (#7575)");
 
     String color = readPayloadFile(root.resolve("rx_resources/js/jquery.color.js"));
     assertTrue(color.contains("v3.0.0"), "jquery.color banner must identify npm v3.0.0 (#6273)");
@@ -284,7 +294,7 @@ public class InstallerPayloadVendoredJsAuditTest {
   }
 
   @Test
-  public void noNewMinifiedBundlesBeyondJcrop() throws IOException {
+  public void noNewMinifiedBundlesBeyondCropper() throws IOException {
     Path root = installDir();
     Set<String> minified =
         collectPayloadJs(root).stream()
@@ -293,7 +303,7 @@ public class InstallerPayloadVendoredJsAuditTest {
     assertEquals(
         Set.of(ALLOWED_MINIFIED_BUNDLE),
         minified,
-        "Only jquery.Jcrop.min.js may ship minified in the installer payload; "
+        "Only cropper.min.js may ship minified in the installer payload; "
             + "any other *.min.js is an un-audited vendored bundle (see #5627).");
   }
 
@@ -308,8 +318,11 @@ public class InstallerPayloadVendoredJsAuditTest {
         "modules/perc-toolkit/package.json must exist so Dependabot tracks the payload pins");
     String pins = readPayloadFile(packageJson);
     assertTrue(
-        pins.contains("\"jcrop-0.9.12\": \"0.9.12\""),
-        "package.json must pin the exact vendored Jcrop build (0.9.12)");
+        pins.contains("\"cropperjs\": \"1.6.2\""),
+        "package.json must pin the cropperjs successor (1.6.2, #7575)");
+    assertTrue(
+        !pins.contains("jcrop-0.9.12"),
+        "package.json must drop the retired Jcrop pin (slice 4, #7575)");
     assertTrue(
         pins.contains("\"jquery-color\": \"3.0.0\""),
         "package.json must pin the jquery-color upgrade (3.0.0)");
@@ -336,8 +349,8 @@ public class InstallerPayloadVendoredJsAuditTest {
       locations.add(matcher.group(1).trim());
     }
     assertTrue(
-        locations.contains("../rx_resources/js/jquery.Jcrop.min.js"),
-        "XSL must keep loading Jcrop; got: " + locations);
+        locations.contains("../rx_resources/js/cropper.min.js"),
+        "XSL must keep loading the crop provider; got: " + locations);
     assertTrue(
         locations.contains("../rx_resources/js/jquery.color.js"),
         "XSL must keep loading jquery-color; got: " + locations);
@@ -359,19 +372,18 @@ public class InstallerPayloadVendoredJsAuditTest {
   }
 
   @Test
-  public void imageCropRendersSelectsAndColorAnimates() throws IOException {
+  public void imageCropRendersCropperAndColorAnimates() throws IOException {
     Path root = installDir();
 
-    // Jcrop 0.9.x selection API consumed by cropper_custom.js (setSelect /
-    // onSelect / onChange) must survive the npm sync byte-identical.
-    String jcrop = readPayloadFile(root.resolve("rx_resources/js/jquery.Jcrop.min.js"));
-    for (String api : List.of("Jcrop", "setSelect", "onSelect", "onChange")) {
-      assertTrue(jcrop.contains(api), "Jcrop payload must expose the 0.9.x " + api + " API");
+    // cropperjs v1 selection API consumed by cropper_custom.js (Cropper /
+    // setData / getData / crop detail) must survive the npm sync.
+    String cropper = readPayloadFile(root.resolve("rx_resources/js/cropper.min.js"));
+    for (String api : List.of("Cropper", "setData", "getData")) {
+      assertTrue(cropper.contains(api), "cropper payload must expose the v1 " + api + " API");
     }
 
-    // jquery-color 3.0.0 must register the color-animation step hooks Jcrop
-    // detects (fx.step.backgroundColor) plus the Color/transition surface the
-    // animated crop-region shading flows through.
+    // jquery-color 3.0.0 stays pinned for the other editor shading flows
+    // that load it (the cropper UI shades itself via cropper.min.css now).
     String color = readPayloadFile(root.resolve("rx_resources/js/jquery.color.js"));
     for (String api :
         List.of("jQuery.Color", "jQuery.fx.step", "backgroundColor", "transition")) {
@@ -384,10 +396,10 @@ public class InstallerPayloadVendoredJsAuditTest {
         color.contains("rgba.join( \", \" )") || color.contains("rgba.join(\", \")"),
         "jquery-color 3.0.0 must serialize with spaced joins (known #6273 delta)");
 
-    // First-party glue must still drive the crop-region contract: Jcrop
+    // First-party glue must still drive the crop-region contract: cropper
     // binding plus the x/y/w/h JSON fields the control posts back.
     String glue = readPayloadFile(root.resolve("rx_resources/js/cropper_custom.js"));
-    for (String api : List.of("Jcrop", "setSelect", "_x", "_y", "_w", "_h", "JSON.stringify")) {
+    for (String api : List.of("Cropper", "setData", "_x", "_y", "_w", "_h", "JSON.stringify")) {
       assertTrue(glue.contains(api), "cropper_custom.js glue must still use " + api);
     }
   }

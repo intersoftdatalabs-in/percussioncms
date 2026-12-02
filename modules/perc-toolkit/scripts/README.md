@@ -10,7 +10,8 @@ payload (`src/main/resources/InstallDir/...`, assembled verbatim
 into the dist by `perc-distribution-tree`) from the pins in
 `../package.json`:
 
-- `jcrop-0.9.12@0.9.12` → `rx_resources/js/jquery.Jcrop.min.js` (byte-identical copy)
+- `cropperjs@1.6.2` → `rx_resources/js/cropper.min.js` + `rx_resources/css/cropper.min.css`
+  (provenance banner + npm dist; replaces EOL Jcrop 0.9.12 per plan #7501)
 - `jquery-color@3.0.0` → `rx_resources/js/jquery.color.js` (provenance banner + npm dist)
 - `jquery-form@4.5.0` → `rx_resources/addins/psoimageeditor/js/form.js`
   (provenance banner + npm dist; historic file name kept so deployed editor
@@ -27,5 +28,21 @@ npm run sync
 After any pin change, re-run `npm run sync` and commit the refreshed payload
 bytes together with `package.json` / `package-lock.json` — the
 `InstallerPayloadVendoredJsAuditTest` guard test pins the banners and
-package.json pins, so payload drift fails the module build. See issues #6273
-(image-crop cluster) and #6274 (editor-legacy cluster, audit #6069).
+package.json pins, so payload drift fails the module build. See issues #7575
+(image-crop cluster, replaces #6273's Jcrop pin per plan #7501) and #6274
+(editor-legacy cluster, audit #6069).
+
+## verify-cropper-contract.cjs
+
+Executable parity bar for the cropperjs v1 migration (slice-2 spike output,
+kept green): maps every plan `7501-jcrop-replacement-plan.md` §Inventory row
+to the successor API and drives the frozen postback keys through the real
+`cropper_custom.js` glue with stubbed jQuery/DOM (32 checks: dist shape,
+payload provenance, restore/postback/manual-input/shading). Run after any
+glue or cropper pin change:
+
+```bash
+cd modules/perc-toolkit
+npm install
+npm run verify
+```
