@@ -24,6 +24,7 @@ import com.percussion.packages.shim.PSDefinitionSourceKind;
 import com.percussion.packages.shim.PSDefinitionSourceNotFoundException;
 import com.percussion.packages.shim.PSDefinitionSourceSelection;
 import com.percussion.packages.shim.PSLegacyDefinitionXmlShim;
+import com.percussion.packages.shim.PSLegacyDefinitionXmlDetector;
 import com.percussion.packages.shim.PSModernPackageRootDefaults;
 import com.percussion.pagemanagement.dao.IPSWidgetDao;
 import com.percussion.pagemanagement.data.PSWidgetDefinition;
@@ -103,6 +104,14 @@ public class PSWidgetDao
   /** Per-definition selection kinds from the most recent repository poll / update. */
   private final AtomicReference<Map<String, PSDefinitionSourceKind>> selectionKindsById =
       new AtomicReference<>(Map.of());
+
+  /**
+   * Last report-only legacy definition-XML detection under {@code ${rxdeploydir}} (slice #7557,
+   * parent #2626). Set only when a poll leaves ids unclassified; null when no detection has run.
+   * Test-visible like {@link #getSelectionKindsById()}.
+   */
+  private final AtomicReference<PSLegacyDefinitionXmlDetector.Report> lastLegacyDetection =
+      new AtomicReference<>();
 
   /**
    * Cumulative modern-first selections (process lifetime of this bean). Incremented by successful
@@ -194,6 +203,47 @@ public class PSWidgetDao
           modernCount,
           kinds.size(),
           modernSelectionCount.get());
+    }
+    detectLegacyDefinitionXml(data, kinds);
+  }
+
+  /**
+   * Report-only, fail-open legacy definition-XML detection at startup / repository poll (slice
+   * #7557, parent #2626).
+   *
+   * <p>Runs only when the poll just left loaded ids unclassified (no modern package) and an
+   * install root is known. Names the legacy files still on disk and links the upgrade procedure
+   * via {@link PSLegacyDefinitionXmlDetector.Report#formatGuidance()}. Never changes poll
+   * outcome: detector I/O trouble degrades to a debug log and startup continues.
+   *
+   * @param data loaded widget definitions (non-null)
+   * @param kinds ids classified modern by this poll (non-null)
+   */
+  private void detectLegacyDefinitionXml(
+      PSWidgetDefinitionData data, Map<String, PSDefinitionSourceKind> kinds) {
+    List<String> unclassified = new ArrayList<>();
+    for (String id : data.widgetDefinitionsMap.keySet()) {
+      if (!kinds.containsKey(id)) {
+        unclassified.add(id);
+      }
+    }
+    if (unclassified.isEmpty() || rxDeployDir == null) {
+      return;
+    }
+    try {
+      PSLegacyDefinitionXmlDetector.Report report =
+          PSLegacyDefinitionXmlDetector.scan(rxDeployDir);
+      lastLegacyDetection.set(report);
+      if (!report.isClean()) {
+        log.warn(
+            "Widget definitions without a modern component package ({} id(s), e.g. '{}'). {}",
+            unclassified.size(),
+            unclassified.get(0),
+            report.formatGuidance());
+      }
+    } catch (Exception e) {
+      // Fail-open: detection must never break startup or the repository poll.
+      log.debug("Legacy definition-XML detection skipped (fail-open): {}", e.toString());
     }
   }
 
@@ -298,6 +348,18 @@ public class PSWidgetDao
     modernSelectionCount.set(0L);
     lastSelectionKind.set(null);
     selectionKindsById.set(Map.of());
+    lastLegacyDetection.set(null);
+  }
+
+  /**
+   * Last report-only legacy definition-XML detection under {@code ${rxdeploydir}} (slice #7557).
+   * Set when a poll left loaded ids unclassified; null when no detection has run (all ids
+   * modern, or no install root configured).
+   *
+   * @return last detection report, or null if none ran yet
+   */
+  public PSLegacyDefinitionXmlDetector.Report getLastLegacyDetection() {
+    return lastLegacyDetection.get();
   }
 
   /**
