@@ -78,6 +78,11 @@ import {
   type RelatedQuickAddSave,
 } from "./editorRelatedQuickAdd";
 import {
+  saveRelatedBulkAttach,
+  type RelatedBulkAttachFailureReason,
+  type RelatedBulkAttachReport,
+} from "./editorRelatedBulkAttach";
+import {
   createEditorItem,
   type ItemCreateRequest,
   type ItemCreateResult,
@@ -238,6 +243,27 @@ function quickAddMessageKey(result: RelatedQuickAddSave & { ok: false }): string
   return EDITOR_MSG.RELATED_QUICK_ADD_FAILED;
 }
 
+function bulkRowMessageKey(reason: RelatedBulkAttachFailureReason): string {
+  if (reason === "conflict") {
+    return EDITOR_MSG.RELATED_BULK_ROW_FAILED_CONFLICT;
+  }
+  if (reason === "bad_request") {
+    return EDITOR_MSG.RELATED_BULK_ROW_FAILED_BAD_REQUEST;
+  }
+  if (reason === "forbidden") {
+    return EDITOR_MSG.RELATED_BULK_ROW_FAILED_FORBIDDEN;
+  }
+  if (reason === "not_found") {
+    return EDITOR_MSG.RELATED_BULK_ROW_FAILED_NOT_FOUND;
+  }
+  return EDITOR_MSG.RELATED_BULK_ROW_FAILED;
+}
+
+function bulkRowName(rows: RelatedFolderRow[], dependentId: number): string {
+  const row = rows.find((candidate) => candidate.contentId === dependentId);
+  return row ? `${row.name} (${dependentId})` : String(dependentId);
+}
+
 function removeMessageKey(reason: ReturnType<typeof relatedRemoveErrorReason>): string {
   if (reason === "forbidden") {
     return EDITOR_MSG.RELATED_REMOVE_FORBIDDEN;
@@ -367,6 +393,14 @@ export function EditorRelatedContentPanel({
   const [quickAddBusy, setQuickAddBusy] = useState(false);
   const [quickAddErrorKey, setQuickAddErrorKey] = useState<string | null>(null);
   const [quickAddDetail, setQuickAddDetail] = useState("");
+  const [bulkOpen, setBulkOpen] = useState(false);
+  const [bulkPath, setBulkPath] = useState(RELATED_FOLDER_PICK_ROOT);
+  const [bulkRows, setBulkRows] = useState<RelatedFolderRow[]>([]);
+  const [bulkBusy, setBulkBusy] = useState(false);
+  const [bulkErrorKey, setBulkErrorKey] = useState<string | null>(null);
+  const [bulkSelected, setBulkSelected] = useState<number[]>([]);
+  const [bulkRunning, setBulkRunning] = useState(false);
+  const [bulkReport, setBulkReport] = useState<RelatedBulkAttachReport | null>(null);
   const [reloadToken, setReloadToken] = useState(0);
   const [loading, setLoading] = useState(true);
   const [errorKey, setErrorKey] = useState<string | null>(null);
@@ -376,6 +410,7 @@ export function EditorRelatedContentPanel({
   // Peer: EditorPublishNowDialog + architecture useDialogEscape dialogs.
   useDialogEscape(pickerOpen, pickerBusy, cancelPicker);
   useDialogEscape(quickAddOpen, quickAddBusy, cancelQuickAdd);
+  useDialogEscape(bulkOpen, bulkBusy || bulkRunning, cancelBulk);
   useDialogEscape(templateRow != null, templateBusy, cancelTemplateDialog);
   useDialogEscape(slotMoveRow != null, slotMoveBusy, cancelSlotMoveDialog);
 
@@ -383,10 +418,12 @@ export function EditorRelatedContentPanel({
   // Peer: developer SnippetLibraryDialog + WorkflowAssociationDialog.
   const pickerRef = useRef<HTMLDivElement | null>(null);
   const quickAddRef = useRef<HTMLDivElement | null>(null);
+  const bulkRef = useRef<HTMLDivElement | null>(null);
   const templateRef = useRef<HTMLDivElement | null>(null);
   const slotMoveRef = useRef<HTMLDivElement | null>(null);
   useDialogFocusTrap(pickerOpen, pickerRef);
   useDialogFocusTrap(quickAddOpen, quickAddRef);
+  useDialogFocusTrap(bulkOpen, bulkRef);
   useDialogFocusTrap(templateRow != null, templateRef);
   useDialogFocusTrap(slotMoveRow != null, slotMoveRef);
 
@@ -610,6 +647,97 @@ export function EditorRelatedContentPanel({
     setQuickAddFolder("");
     setQuickAddName("");
     setReloadToken((n) => n + 1);
+  }
+
+  async function loadBulk(path: string): Promise<void> {
+    const next = path.trim() || RELATED_FOLDER_PICK_ROOT;
+    setBulkPath(next);
+    setBulkBusy(true);
+    setBulkErrorKey(null);
+    try {
+      const children = await listFolder(next);
+      setBulkRows(relatedFolderRows(children));
+    } catch (err) {
+      if (isSessionRedirectError(err)) {
+        return;
+      }
+      setBulkRows([]);
+      const reason = relatedContentErrorReason(err);
+      setBulkErrorKey(
+        reason === "forbidden"
+          ? EDITOR_MSG.RELATED_BULK_FORBIDDEN
+          : EDITOR_MSG.RELATED_BULK_FAILED,
+      );
+    } finally {
+      setBulkBusy(false);
+    }
+  }
+
+  function openBulk(): void {
+    setBulkOpen(true);
+    setBulkRows([]);
+    setBulkSelected([]);
+    setBulkReport(null);
+    setBulkErrorKey(null);
+    void loadBulk(bulkPath || RELATED_FOLDER_PICK_ROOT);
+  }
+
+  function cancelBulk(): void {
+    if (bulkBusy || bulkRunning) {
+      return;
+    }
+    dismissBulk();
+  }
+
+  /**
+   * Close the bulk dialog. The list reloads here — not at apply time — so
+   * the report stays mounted (and focus-trapped) across the refresh.
+   */
+  function dismissBulk(): void {
+    if (bulkReport != null && bulkReport.attached.length > 0) {
+      setReloadToken((n) => n + 1);
+    }
+    setBulkOpen(false);
+    setBulkSelected([]);
+    setBulkErrorKey(null);
+    setBulkRows([]);
+    setBulkReport(null);
+  }
+
+  function toggleBulkSelected(contentId: number): void {
+    if (bulkRunning) {
+      return;
+    }
+    setBulkSelected((current) =>
+      current.includes(contentId)
+        ? current.filter((id) => id !== contentId)
+        : [...current, contentId],
+    );
+  }
+
+  async function applyBulk(): Promise<void> {
+    if (bulkRunning || !selected || bulkSelected.length === 0) {
+      return;
+    }
+    setBulkRunning(true);
+    const ownerId = Number(itemId);
+    const result = await saveRelatedBulkAttach({
+      ownerId,
+      slotId: selected.slotId,
+      templateId: selected.templateId,
+      dependentIds: bulkSelected,
+      insert: insertRelationship,
+    });
+    setBulkRunning(false);
+    if ("reason" in result) {
+      setBulkErrorKey(EDITOR_MSG.RELATED_BULK_FAILED);
+      return;
+    }
+    setBulkReport(result.report);
+  }
+
+  function closeBulk(): void {
+    dismissBulk();
   }
 
   async function handleInsert(): Promise<void> {
@@ -870,6 +998,18 @@ export function EditorRelatedContentPanel({
             >
               {message(EDITOR_MSG.RELATED_QUICK_ADD)}
             </button>
+            <button
+              type="button"
+              className={styles.button}
+              data-testid="editor-related-bulk-attach"
+              disabled={inserting}
+              onClick={(e) => {
+                captureDialogOpener(e.currentTarget);
+                openBulk();
+              }}
+            >
+              {message(EDITOR_MSG.RELATED_BULK)}
+            </button>
           </div>
           {insertErrorKey ? (
             <div
@@ -1079,6 +1219,205 @@ export function EditorRelatedContentPanel({
                   {quickAddDetail ? ` ${quickAddDetail}` : ""}
                 </div>
               ) : null}
+            </div>
+          ) : null}
+          {bulkOpen ? (
+            <div
+              className={styles.form}
+              ref={bulkRef}
+              role="dialog"
+              aria-modal="true"
+              aria-labelledby="editor-related-bulk-title"
+              data-testid="editor-related-bulk-dialog"
+            >
+              <h3 id="editor-related-bulk-title" className={styles.label}>
+                {message(EDITOR_MSG.RELATED_BULK_TITLE)}
+              </h3>
+              {bulkReport == null ? (
+                <>
+                  <p className={styles.status}>
+                    {message(EDITOR_MSG.RELATED_BULK_HINT)}
+                  </p>
+                  <label className={styles.field}>
+                    {message(EDITOR_MSG.RELATED_BULK_PATH)}
+                    <input
+                      className={styles.input}
+                      data-testid="editor-related-bulk-path"
+                      value={bulkPath}
+                      disabled={bulkBusy || bulkRunning}
+                      onChange={(e) => setBulkPath(e.target.value)}
+                    />
+                  </label>
+                  <div className={styles.actions}>
+                    <button
+                      type="button"
+                      className={styles.button}
+                      data-testid="editor-related-bulk-list"
+                      disabled={bulkBusy || bulkRunning}
+                      onClick={() => void loadBulk(bulkPath)}
+                    >
+                      {message(EDITOR_MSG.RELATED_BULK_LIST)}
+                    </button>
+                    <button
+                      type="button"
+                      className={styles.button}
+                      data-testid="editor-related-bulk-cancel"
+                      disabled={bulkBusy || bulkRunning}
+                      onClick={cancelBulk}
+                    >
+                      {message(EDITOR_MSG.RELATED_TEMPLATE_CANCEL)}
+                    </button>
+                    <button
+                      type="button"
+                      className={`${styles.button} ${styles.buttonPrimary}`}
+                      data-testid="editor-related-bulk-run"
+                      disabled={bulkSelected.length === 0 || bulkBusy || bulkRunning}
+                      onClick={() => void applyBulk()}
+                    >
+                      {message(
+                        bulkRunning
+                          ? EDITOR_MSG.RELATED_BULK_ATTACHING
+                          : EDITOR_MSG.RELATED_BULK_ATTACH,
+                      )}
+                    </button>
+                  </div>
+                  <div
+                    className={styles.status}
+                    data-testid="editor-related-bulk-selected"
+                  >
+                    {message(EDITOR_MSG.RELATED_BULK_SELECTED)}:{" "}
+                    {bulkSelected.length}
+                  </div>
+                  {bulkBusy ? (
+                    <div
+                      className={styles.status}
+                      data-testid="editor-related-bulk-loading"
+                    >
+                      {message(EDITOR_MSG.RELATED_BULK_LOADING)}
+                    </div>
+                  ) : null}
+                  {bulkErrorKey ? (
+                    <div
+                      className={styles.status}
+                      role="alert"
+                      data-testid="editor-related-bulk-error"
+                    >
+                      {message(bulkErrorKey)}
+                    </div>
+                  ) : null}
+                  {!bulkBusy && bulkErrorKey == null && bulkRows.length === 0 ? (
+                    <div
+                      className={styles.status}
+                      data-testid="editor-related-bulk-empty"
+                    >
+                      {message(EDITOR_MSG.RELATED_BULK_EMPTY)}
+                    </div>
+                  ) : null}
+                  {bulkRows.length > 0 ? (
+                    <ul data-testid="editor-related-bulk-list-items">
+                      {bulkRows.map((row) =>
+                        row.folder ? (
+                          <li key={row.key}>
+                            <button
+                              type="button"
+                              className={styles.button}
+                              data-testid="editor-related-bulk-folder"
+                              disabled={bulkBusy || bulkRunning}
+                              onClick={() => void loadBulk(row.path)}
+                            >
+                              {row.name}
+                            </button>
+                          </li>
+                        ) : (
+                          <li key={row.key}>
+                            <label>
+                              <input
+                                type="checkbox"
+                                data-testid="editor-related-bulk-toggle"
+                                data-content-id={String(row.contentId)}
+                                checked={
+                                  row.contentId != null &&
+                                  bulkSelected.includes(row.contentId)
+                                }
+                                disabled={bulkRunning}
+                                onChange={() => {
+                                  if (row.contentId != null) {
+                                    toggleBulkSelected(row.contentId);
+                                  }
+                                }}
+                              />
+                              {row.name}
+                            </label>
+                          </li>
+                        ),
+                      )}
+                    </ul>
+                  ) : null}
+                </>
+              ) : (
+                <>
+                  <div
+                    className={styles.status}
+                    role="status"
+                    data-testid="editor-related-bulk-summary"
+                  >
+                    {message(EDITOR_MSG.RELATED_BULK_SUMMARY)
+                      .split("{attached}")
+                      .join(String(bulkReport.attached.length))
+                      .split("{skipped}")
+                      .join(String(bulkReport.skipped.length))
+                      .split("{failed}")
+                      .join(String(bulkReport.failed.length))}
+                  </div>
+                  <ul data-testid="editor-related-bulk-report">
+                    {bulkReport.attached.map((id) => (
+                      <li
+                        key={`attached:${id}`}
+                        data-testid="editor-related-bulk-row"
+                        data-outcome="attached"
+                        data-content-id={String(id)}
+                      >
+                        {message(EDITOR_MSG.RELATED_BULK_ROW_ATTACHED)}:{" "}
+                        {bulkRowName(bulkRows, id)}
+                      </li>
+                    ))}
+                    {bulkReport.skipped.map((row) => (
+                      <li
+                        key={`skipped:${row.dependentId}`}
+                        data-testid="editor-related-bulk-row"
+                        data-outcome="skipped"
+                        data-content-id={String(row.dependentId)}
+                      >
+                        {message(
+                          EDITOR_MSG.RELATED_BULK_ROW_SKIPPED_DUPLICATE,
+                        )}
+                        : {bulkRowName(bulkRows, row.dependentId)}
+                      </li>
+                    ))}
+                    {bulkReport.failed.map((row) => (
+                      <li
+                        key={`failed:${row.dependentId}`}
+                        data-testid="editor-related-bulk-row"
+                        data-outcome="failed"
+                        data-content-id={String(row.dependentId)}
+                      >
+                        {message(bulkRowMessageKey(row.reason))}:{" "}
+                        {bulkRowName(bulkRows, row.dependentId)}
+                      </li>
+                    ))}
+                  </ul>
+                  <div className={styles.actions}>
+                    <button
+                      type="button"
+                      className={`${styles.button} ${styles.buttonPrimary}`}
+                      data-testid="editor-related-bulk-close"
+                      onClick={closeBulk}
+                    >
+                      {message(EDITOR_MSG.RELATED_BULK_CLOSE)}
+                    </button>
+                  </div>
+                </>
+              )}
             </div>
           ) : null}
         </div>
