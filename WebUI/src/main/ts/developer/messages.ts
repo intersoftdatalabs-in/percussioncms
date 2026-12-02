@@ -644,6 +644,9 @@ export const DEV_MSG_KEYS = {
   TPL_BINDINGS_HINT: "perc.ui.developer@JEXL bindings executed in order. Add, edit, or remove rows, then save (full replace).",
   TPL_BINDING_ADD: "perc.ui.developer@Add binding",
   TPL_BINDING_REMOVE: "perc.ui.developer@Remove",
+  TPL_DB_TARGETS: "perc.ui.developer@Database publishing",
+  TPL_DB_TARGETS_HINT:
+    "perc.ui.developer@Read-only DB publishing targets derived from this template's $db.* bindings (no separate model in 8.2).",
   TPL_EXPRESSION_SHOW_MORE: "perc.ui.developer@Show more",
   TPL_EXPRESSION_SHOW_LESS: "perc.ui.developer@Show less",
   TPL_SLOTS: "perc.ui.developer@Slots",

@@ -252,6 +252,54 @@ describe("TemplateDetailPanel", () => {
     expect(sourceEdit.value).toBe("");
   });
 
+  it("renders the read-only Database publishing section for $db.* bindings (#7572)", async () => {
+    getTemplateDetailMock.mockResolvedValue({
+      name: "perc.db",
+      label: "DB template",
+      templateSource: multiLineSource,
+      bindings: [
+        { executionOrder: 1, variable: "$sys.template", expression: "t" },
+        { executionOrder: 2, variable: "$db.database", expression: "pubdb" },
+        { executionOrder: 3, variable: "$DB.RESOURCE", expression: "res" },
+      ],
+      slots: [],
+      designGaps: [],
+    });
+    render(<TemplateDetailPanel idOrName="perc.db" onBack={() => {}} />);
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-tpl-db-targets")).toBeTruthy();
+    });
+    const section = screen.getByTestId("developer-tpl-db-targets");
+    expect(section.textContent).toContain(DEV_MSG.TPL_DB_TARGETS);
+    // Exactly the $db.* rows: non-DB bindings stay out of the derived table.
+    expect(screen.getByTestId("developer-tpl-db-target-row-0").textContent).toContain(
+      "$db.database",
+    );
+    expect(screen.getByTestId("developer-tpl-db-target-row-1").textContent).toContain(
+      "$DB.RESOURCE",
+    );
+    expect(screen.queryByTestId("developer-tpl-db-target-row-2")).toBeNull();
+    expect(section.textContent).not.toContain("$sys.template");
+    // Read-only: derived rows render as text, never as editors.
+    expect(section.querySelectorAll("input, textarea, button").length).toBe(0);
+  });
+
+  it("hides the Database publishing section when no $db.* bindings exist (#7572)", async () => {
+    getTemplateDetailMock.mockResolvedValue({
+      name: "perc.page",
+      label: "Page",
+      templateSource: multiLineSource,
+      bindings: [{ executionOrder: 1, variable: "$x", expression: "1" }],
+      slots: [],
+      designGaps: [],
+    });
+    render(<TemplateDetailPanel idOrName="perc.page" onBack={() => {}} />);
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-tpl-bindings-table")).toBeTruthy();
+    });
+    expect(screen.queryByTestId("developer-tpl-db-targets")).toBeNull();
+  });
+
   it("toggles preview highlight and copy feedback", async () => {
     getTemplateDetailMock.mockResolvedValue({
       name: "perc.page",
