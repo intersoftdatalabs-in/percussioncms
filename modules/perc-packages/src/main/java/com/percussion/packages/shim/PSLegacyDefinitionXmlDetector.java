@@ -26,7 +26,7 @@ import java.util.Collections;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Locale;
-import java.util.Locale;
+import java.util.Objects;
 import javax.xml.XMLConstants;
 import javax.xml.parsers.DocumentBuilderFactory;
 import org.w3c.dom.Document;
@@ -176,6 +176,35 @@ public final class PSLegacyDefinitionXmlDetector {
              + " only the converted XML.");
       return sb.toString();
     }
+  }
+
+  /**
+   * Full finding list without the {@link #MAX_LISTED_FILES} cap in {@link Report#formatGuidance}.
+   * Intended for the {@link #main(String[])} operator CLI (which must name every file) rather
+   * than the bounded startup log.
+   *
+   * @param report scan result (non-null)
+   * @return one line per legacy / malformed finding, or {@code (none)} when clean
+   */
+  public static String formatFullListing(Report report) {
+    Objects.requireNonNull(report, "report");
+    List<Finding> all = new ArrayList<>(report.legacy());
+    all.addAll(report.malformed());
+    if (all.isEmpty()) {
+      return "(none)";
+    }
+    all.sort(
+        Comparator.comparing(
+            (Finding f) -> f.xmlPath().toString().toLowerCase(Locale.ROOT)));
+    StringBuilder sb = new StringBuilder(256);
+    for (Finding f : all) {
+      sb.append("  - [")
+          .append(f.malformed() ? "malformed" : f.kind().label())
+          .append("] ")
+          .append(f.xmlPath())
+          .append(System.lineSeparator());
+    }
+    return sb.toString();
   }
 
   /** Product-docs page id carrying the operator convert procedure. */
@@ -345,5 +374,9 @@ public final class PSLegacyDefinitionXmlDetector {
             + " otherXml="
             + report.otherXmlCount());
     System.out.println(report.formatGuidance());
+    if (!report.isClean()) {
+      System.out.println("Full finding list:");
+      System.out.print(formatFullListing(report));
+    }
   }
 }

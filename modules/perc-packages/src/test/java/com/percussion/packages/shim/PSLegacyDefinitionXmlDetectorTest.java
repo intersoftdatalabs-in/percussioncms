@@ -205,8 +205,30 @@ class PSLegacyDefinitionXmlDetectorTest {
   }
 
   @Test
-  void nullRoot_throwsIllegalArgumentException() {
-    assertThrows(
+  void fullListing_namesEveryFileBeyondGuidanceCap() throws Exception {
+    Path root = tempDir.resolve("install");
+    Path widgets = root.resolve("rxconfig").resolve("Widgets");
+    Files.createDirectories(widgets);
+    int total = PSLegacyDefinitionXmlDetector.MAX_LISTED_FILES + 2;
+    for (int i = 0; i < total; i++) {
+      Files.writeString(
+          widgets.resolve("legacy-" + i + ".xml"), WIDGET_XML, StandardCharsets.UTF_8);
+    }
+
+    PSLegacyDefinitionXmlDetector.Report report =
+        PSLegacyDefinitionXmlDetector.scan(root);
+
+    assertEquals(total, report.legacyFileCount());
+    // Bounded guidance truncates, but the full listing (used by the CLI) names all files.
+    assertTrue(report.formatGuidance().contains("and 2 more"));
+    String listing = PSLegacyDefinitionXmlDetector.formatFullListing(report);
+    for (int i = 0; i < total; i++) {
+      assertTrue(listing.contains("legacy-" + i + ".xml"), listing);
+    }
+  }
+
+  @Test
+  void nullRoot_throwsIllegalArgumentException() {    assertThrows(
         IllegalArgumentException.class,
         () -> PSLegacyDefinitionXmlDetector.scan(null));
   }
