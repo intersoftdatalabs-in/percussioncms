@@ -73,6 +73,13 @@ Read the canonical spec at:
       `## Pre-push local code review` PR-body section and to `docs/ai-generated/code-reviews/pr-<N>-erlang.md`.
     A Codex BLOCK is a BLOCK verdict (hand the findings to `erlang-fix`
     like any hard-gate bug); do not approve or merge over it.
+    Conversely, a recorded Codex review with zero in-diff P0/P1 IS the
+    Codex approval: Codex runs as its own CLI session handed the PR diff
+    (operator direction 2026-12-02 — separate models is the requirement;
+    separate human operators are not). Dual-model approval = Erlang LGTM
+    + Codex approval; with green checks it authorizes merge, including
+    own-model Work PRs (overrides the own-model merge ban when all three
+    hold; record the Codex verdict line in the PR body).
 5. **Pre-push local code review:** pipe the FULL CLI markdown through
    `scripts/sanitize-erlang-review.py` FIRST (it redacts home-directory
    paths, the provider key env var name, provider route ids, and stray
@@ -83,6 +90,10 @@ Read the canonical spec at:
    --body-file`). Do not leave only a two-line LGTM comment.
 
 ## Open PR + LGTM + checks green
+
+Precondition for own-model Work PRs: recorded dual-model approval
+(Erlang LGTM + Codex zero in-diff P0/P1, §4a) plus green checks.
+Other-model PRs follow peer-review rules.
 
 ```bash
 gh pr review <N> --repo <repo> --approve --body "Erlang LGTM"

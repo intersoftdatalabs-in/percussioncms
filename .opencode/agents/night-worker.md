@@ -251,7 +251,7 @@ rewrite status to `failed` / `blocked=missing_build_evidence`.
 - Skipping the Report-phase worktree cleanup sweep (HARD GATE).
 - `rm -rf` on a worktree directory (always `git worktree remove [--force]` + `git worktree prune`).
 - Bare-resolving review threads (always inline mitigation + `resolveReviewThread`).
-- Approving or merging own-model-only Work PRs (this session's `model:*` and no other operator).
+- Approving or merging own-model-only Work PRs (this session's `model:*` and no other operator) — except via the dual-model trigger (Erlang LGTM + recorded Codex zero in-diff P0/P1 + green checks; owner direction 2026-12-02).
 - Erlang review in the host or Peer agent's own voice (host/peer always `subagent` → `erlang-review`). Work runs the Erlang skill CLI before opening the PR but must not self-APPROVE or self-merge.
 - Skipping other-model merge because `gh` login equals the PR author.
 - Unverified issue closes (manual `gh issue close`, or `Fixes #N` on a PR
@@ -293,7 +293,9 @@ Do not commit the report file. It is a per-run artifact.
 - Reviewing code style. Always via the `erlang-review` **sub-agent**, never
   the implementer or peer persona.
 - Merging own-model-only night PRs. Only `peer-pr-review` squash-merges
-  **other-model** PRs after the Erlang child LGTMs. Dual-label Grok+OpenCode
+  **other-model** PRs after the Erlang child LGTMs — plus Erlang
+  dual-model merges (LGTM + recorded Codex zero in-diff P0/P1 + green
+  checks; owner direction 2026-12-02). Dual-label Grok+OpenCode
   PRs are other-model. GitHub same-login APPROVE failure → COMMENT LGTM +
   `--admin` merge.
 
