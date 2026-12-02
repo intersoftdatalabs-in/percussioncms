@@ -177,3 +177,45 @@ script is the single source of truth for payload bytes at every step.
 - Whether any other editor shading flow consumes `jquery.color.js` beyond
   Jcrop (keep the pin regardless — verify consumers, don't drop blindly).
 - Installer editor crop round-trip proof vehicle (C5) for slice 3.
+
+## Execution (#7575, 2026-12-02)
+
+**Winner: cropperjs v1.6.2** (MIT, `cropperjs@1.6.2`, dist 2024-04-21,
+npm `time.modified` 2026-10-16 — line still maintained). Slice-2 spike
+(`modules/perc-toolkit/scripts/verify-cropper-contract.cjs`, 32 checks, green,
+kept as the executable parity bar) confirmed: plain-`<script>` global `dist/cropper.min.js` (`window.Cropper`,
+no bundler — same load shape the XSL `FileDescriptor` entries use),
+`getData`/`setData`/`destroy` selection API, own shading CSS
+(`dist/cropper.min.css`: `.cropper-modal`/`.cropper-face`/`.cropper-view-box`).
+v2 (`2.3.1`) rejected on port cost: web-components rewrite
+(`createCropper` + `<cropper-crop>`/`<cropper-selection>` elements, no
+`getData`/`setData`, no shipped CSS) for the same visual result.
+
+§Inventory mapping (all rows covered by the lock test + harness):
+
+| # | Jcrop 0.9.12 | cropperjs 1.6.2 |
+|---|--------------|-----------------|
+| 1 | `$(…).Jcrop({onChange,onSelect[,setSelect]}, apiCb)` | `new Cropper(img, {crop(e){…}, ready(){…}})`, handle in `cropper_api_controls[target]` |
+| 2 | `setSelect: [x, y, x+w, y+h]` | `cropper.setData({x, y, width, height})` in `ready` |
+| 3 | `onChange`/`onSelect(c)` with `{x,y,w,h}` | `crop(e)`, `e.detail = {x,y,width,height,…}` → `w/h` at the `JSON.stringify` boundary (endpoint-aware rounding — corner + edge, never past the image for `getSubimage`) |
+| 4 | `api.setSelect([x, y, x2, y2])` | `cropper.setData({x, y, width, height})`; `viewMode: 1` keeps the box in-image (Jcrop parity) |
+| 5 | `fx.step.backgroundColor` via jquery-color | cropper's own CSS shading; jquery-color pin + XSL entry **kept** (only the crop XSL loaded it, kept for the other editor shading flows per the don't-drop-blindly rule) |
+| 6 | hidden `{param}` JSON `{x,y,w,h,resize_w,resize_h}` | identical — translation at the glue boundary, server untouched |
+| 7 | XSL loads Jcrop js + Jcrop css + color + glue | XSL loads `cropper.min.js` + `cropper.min.css` + color + glue; field names/classes unchanged |
+
+Open-question answers: CSS delta is `cropper.min.css` (own modal/handles CSS,
+no `Jcrop.gif` equivalent needed); touch parity comes from cropper's
+pointer/touch handling, keyboard parity keeps the pre-existing manual-input
+fields path (unchanged); jquery-color has no other payload consumer but stays
+pinned; `Jcrop.gif` deleted with the library. C5 installer-editor round-trip:
+not run in this slice (`agent_safe_only` — full CMS install + browser
+round-trip is host-install-only); proof is the ported Java lock/guard
+(`InstallerPayloadVendoredJsAuditTest` + `ImageCropSelectionContractLockTest`)
+plus the 32-check node harness driving the real glue. The pre-push Codex
+review raised three interaction deltas ([P2]: init auto-crop postback on
+empty controls, unbounded box vs getSubimage, independent rounding at the
+edge); all three are fixed in the glue (readyFired suppression, viewMode: 1,
+endpoint-aware rounding) and pinned by harness checks + lock-test tokens.
+Slices 3+4 shipped
+together (single reviewable increment): payload swap + glue rewrite + XSL +
+lock/guard port + pin removal + product-docs note.

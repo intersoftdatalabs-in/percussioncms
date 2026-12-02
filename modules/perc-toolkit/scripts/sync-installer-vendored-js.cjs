@@ -4,8 +4,8 @@
  * Syncs the npm-tracked third-party JS shipped in the CMS installer payload.
  *
  * Source of truth: modules/perc-toolkit/package.json pins
- *   (jcrop-0.9.12, jquery-color, jquery-form). Destinations:
- *   InstallDir/rx_resources/js and
+ *   (cropperjs, jquery-color, jquery-form). Destinations:
+ *   InstallDir/rx_resources/js, InstallDir/rx_resources/css, and
  *   InstallDir/rx_resources/addins/psoimageeditor/js, assembled verbatim into
  *   the dist by perc-distribution-tree.
  *
@@ -23,6 +23,7 @@ const MODULE_DIR = path.dirname(__dirname);
 const NODE_MODULES_DIR = path.join(MODULE_DIR, "node_modules");
 const RESOURCES_DIR = path.join(MODULE_DIR, "src", "main", "resources", "InstallDir");
 const PAYLOAD_JS_DIR = path.join(RESOURCES_DIR, "rx_resources", "js");
+const PAYLOAD_CSS_DIR = path.join(RESOURCES_DIR, "rx_resources", "css");
 const PAYLOAD_ADDIN_JS_DIR = path.join(
   RESOURCES_DIR,
   "rx_resources",
@@ -30,6 +31,22 @@ const PAYLOAD_ADDIN_JS_DIR = path.join(
   "psoimageeditor",
   "js",
 );
+
+const CROPPER_JS_BANNER = `/*!
+ * Percussion CMS installer payload copy — DO NOT EDIT BY HAND.
+ * Source: npm package \`cropperjs@1.6.2\` (MIT), file \`dist/cropper.min.js\`.
+ * Refresh with \`npm run sync\` in modules/perc-toolkit after any pin change.
+ * Issue #7575 (replaces EOL Jcrop 0.9.12 per plan #7501, parent epic #5627).
+ */
+`;
+
+const CROPPER_CSS_BANNER = `/*!
+ * Percussion CMS installer payload copy — DO NOT EDIT BY HAND.
+ * Source: npm package \`cropperjs@1.6.2\` (MIT), file \`dist/cropper.min.css\`.
+ * Refresh with \`npm run sync\` in modules/perc-toolkit after any pin change.
+ * Issue #7575 (replaces EOL Jcrop 0.9.12 per plan #7501, parent epic #5627).
+ */
+`;
 
 const COLOR_PROVENANCE_BANNER = `/*!
  * Percussion CMS installer payload copy — DO NOT EDIT BY HAND.
@@ -47,17 +64,24 @@ const FORM_PROVENANCE_BANNER = `/*!
  */
 `;
 
-// Jcrop ships byte-identical (banner preserved from the npm tarball); the
-// color and form libraries get a provenance banner prepended so the payload
-// records their npm origin. The InstallerPayloadVendoredJsAuditTest pins the
-// banners. The payload keeps the historic `form.js` file name so deployed
-// editor pages keep working; only the bytes are now npm-sourced (#6274).
+// cropperjs ships minified with its own version banner; a Percussion
+// provenance banner is prepended so the payload records the npm origin.
+// The color and form libraries likewise carry provenance banners. The
+// InstallerPayloadVendoredJsAuditTest pins the banners. The payload keeps
+// the historic `form.js` file name so deployed editor pages keep working;
+// only the bytes are npm-sourced (#6274).
 const COPIES = [
   {
-    src: ["jcrop-0.9.12", "js", "jquery.Jcrop.min.js"],
+    src: ["cropperjs", "dist", "cropper.min.js"],
     dir: PAYLOAD_JS_DIR,
-    dest: "jquery.Jcrop.min.js",
-    banner: null,
+    dest: "cropper.min.js",
+    banner: CROPPER_JS_BANNER,
+  },
+  {
+    src: ["cropperjs", "dist", "cropper.min.css"],
+    dir: PAYLOAD_CSS_DIR,
+    dest: "cropper.min.css",
+    banner: CROPPER_CSS_BANNER,
   },
   {
     src: ["jquery-color", "dist", "jquery.color.js"],

@@ -71,6 +71,16 @@ user-control stylesheet from the metadata.
 - User-control XSL is a monospace source editor (not a full IDE). Invalid
   stylesheets (not exactly one matching `psxctl:ControlMeta`) are **400**.
 
+## System control note — image cropping
+
+The packaged `rx_ImageCroppingControl` (image content-editor control) renders
+a crop-selection UI over the uploaded image: drag a region (or type **X**,
+**Y**, **Width**, **Height**, plus optional resize dimensions) and the control
+posts the selection back with the content item. The crop interaction is
+provided by the maintained cropperjs library shipped in the installer payload
+(no operator action needed; the control's fields and posted values are
+unchanged).
+
 ## REST
 
 The chrome calls:

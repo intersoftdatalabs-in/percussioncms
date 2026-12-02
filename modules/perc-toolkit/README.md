@@ -290,23 +290,30 @@ When editing a content item where an image has been uploaded, you should see a c
 
 If the image has not yet rendered, you may have to hit save / update to actually upload the image and make it available.
 
-### Third-party scripts (npm-tracked, #6273)
+### Third-party scripts (npm-tracked, #7575)
 
-The control loads two third-party scripts from `src/main/resources/InstallDir/rx_resources/js`
+The control loads its crop provider plus shading support from
+`src/main/resources/InstallDir/rx_resources/{js,css}`
 (shipped verbatim into the dist by `perc-distribution-tree`):
 
-- `jquery.Jcrop.min.js` — Jcrop 0.9.12 (MIT), pinned via the `jcrop-0.9.12@0.9.12`
-  npm package. The payload bytes are identical to the npm tarball.
+- `cropper.min.js` + `cropper.min.css` — cropperjs 1.6.2 (MIT), pinned via
+  the `cropperjs` npm package (replaces EOL Jcrop 0.9.12 per plan #7501; the
+  Jcrop payload bytes, CSS, and `Jcrop.gif` are deleted and the
+  `jcrop-0.9.12` pin is dropped). Both files carry a Percussion
+  npm-provenance banner.
 - `jquery.color.js` — jQuery Color 3.0.0 (MIT), pinned via the `jquery-color`
   npm package (upgrade from the 2011 2.0pre). Known cosmetic delta: color
   strings now serialize with `", "` separators (valid CSS, tolerated by every
-  parser in the lib).
+  parser in the lib). The crop UI shades itself via `cropper.min.css`; this
+  pin stays for the other editor shading flows that load it.
 
-Both pins live in `modules/perc-toolkit/package.json` (+ `package-lock.json`,
+All pins live in `modules/perc-toolkit/package.json` (+ `package-lock.json`,
 Dependabot-tracked). After any pin change run `npm run sync` in
 `modules/perc-toolkit` to refresh the payload bytes — the
 `InstallerPayloadVendoredJsAuditTest` guard test pins the banners, the pins,
-and the XSL references, so drift fails the module build.
+and the XSL references, so drift fails the module build. Run
+`npm run verify` for the 26-check executable contract parity bar
+(`scripts/verify-cropper-contract.cjs`).
 
 ### Editor addin scripts (Interface retired, jquery-form npm-tracked, #6274)
 
