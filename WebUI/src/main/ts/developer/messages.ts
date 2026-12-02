@@ -1241,7 +1241,7 @@ export const DEV_MSG_KEYS = {
   PIPE_INVOKE_TEST_RUNNING: "perc.ui.developer@Test-invoking…",
   PIPE_INVOKE_CONFIRM: "perc.ui.developer@Allow mutations (explicit confirm)",
   PIPE_INVOKE_CONFIRM_HINT:
-    "perc.ui.developer@Test invoke is read-only by default. Update-kind resources need this checked or the server answers 400 and nothing executes.",
+    "perc.ui.developer@Test invoke is read-only by default. Update-kind resources and resources with webhook hooks need this checked or the server answers 400 and nothing executes.",
   PIPE_INVOKE_TRACE_LINK: "perc.ui.developer@Trace",
   PIPE_INVOKE_TEST_ERROR: "perc.ui.developer@Could not test-invoke pipeline resource.",
   PIPE_TRACING: "perc.ui.developer@Request tracing",

@@ -89,6 +89,7 @@ import com.percussion.services.pipeline.model.PipelineResourceIr;
 import com.percussion.services.pipeline.model.PipelineResultPageIr;
 import com.percussion.services.pipeline.model.PipelineStagesIr;
 import com.percussion.services.pipeline.model.PipelineWebhookHooksIr;
+import com.percussion.services.pipeline.model.PipelineWebhookHooksIr;
 import com.percussion.services.pipeline.model.SelectorStageIr;
 import com.percussion.services.pipeline.model.UpdaterStageIr;
 import com.percussion.services.pipeline.model.WhereClauseIr;
@@ -556,6 +557,12 @@ public class PipelinesAdaptor implements IPipelinesAdaptor {
               + " without it test invoke is read-only and nothing executes",
           400);
     }
+    if (!Boolean.TRUE.equals(req.getConfirm()) && hasConfiguredWebhooks(resource)) {
+      throw new WebApplicationException(
+          "Test invoke on a resource with webhook hooks requires explicit confirm=true;"
+              + " without it test invoke is read-only and webhooks never fire",
+          400);
+    }
     PipelineExecuteRequest exec = new PipelineExecuteRequest();
     exec.setParams(req.getParams());
     exec.setRows(req.getRows());
@@ -577,6 +584,17 @@ public class PipelinesAdaptor implements IPipelinesAdaptor {
       }
       throw new WebApplicationException(msg, 400);
     }
+  }
+
+  /**
+   * True when the resource would fire an outbound webhook POST on execute — exactly the invoker's
+   * fire condition ({@code PipelineWebhookHooksIr#isPresent}: a non-blank pre or post URL).
+   * Unconfirmed test-invokes must never trigger them.
+   */
+  private static boolean hasConfiguredWebhooks(PipelineResourceIr resource) {
+    return resource != null
+        && resource.getWebhookHooks() != null
+        && resource.getWebhookHooks().isPresent();
   }
 
   /**

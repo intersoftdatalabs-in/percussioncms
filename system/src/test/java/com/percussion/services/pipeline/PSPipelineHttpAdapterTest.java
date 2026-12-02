@@ -264,11 +264,13 @@ class PSPipelineHttpAdapterTest {
         "{\"data\":{\"items\":[{\"sku\":\"P-1\",\"name\":\"Param Item\"}]}}"
             .getBytes(StandardCharsets.UTF_8);
     List<String> seenQueries = new ArrayList<>();
+    List<String> seenRawQueries = new ArrayList<>();
     List<String> seenHeaders = new ArrayList<>();
     server.createContext(
         "/search",
         exchange -> {
           seenQueries.add(String.valueOf(exchange.getRequestURI().getQuery()));
+          seenRawQueries.add(String.valueOf(exchange.getRequestURI().getRawQuery()));
           seenHeaders.add(String.valueOf(exchange.getRequestHeaders().getFirst("X-Pipe-Test")));
           exchange.getResponseHeaders().set("Content-Type", "application/json");
           exchange.sendResponseHeaders(200, body.length);
@@ -294,9 +296,11 @@ class PSPipelineHttpAdapterTest {
       assertEquals("Param Item", result.getRows().get(0).get("name"));
       assertEquals(1, seenQueries.size());
       assertTrue(seenQueries.get(0).contains("status=OPEN"), seenQueries.get(0));
-      // Single encoding on the wire: "a&b" must arrive as a%26b, never a%2526b (Codex P2).
-      assertTrue(seenQueries.get(0).contains("q=a%26b"), seenQueries.get(0));
-      assertFalse(seenQueries.get(0).contains("%25"), seenQueries.get(0));
+      // Single encoding on the wire (raw, never decoded): "a&b" must arrive as a%26b,
+      // never a%2526b (Codex P2 — getQuery() decodes one layer and would mask this).
+      assertEquals(1, seenRawQueries.size());
+      assertTrue(seenRawQueries.get(0).contains("q=a%26b"), seenRawQueries.get(0));
+      assertFalse(seenRawQueries.get(0).contains("%25"), seenRawQueries.get(0));
       assertEquals(List.of("yes"), seenHeaders);
     } finally {
       server.stop(0);

@@ -72,6 +72,7 @@ import com.percussion.services.pipeline.model.PipelineRequestTrace;
 import com.percussion.services.pipeline.model.PipelineResourceIr;
 import com.percussion.services.pipeline.model.PipelineResultPageIr;
 import com.percussion.services.pipeline.model.PipelineStagesIr;
+import com.percussion.services.pipeline.model.PipelineWebhookHooksIr;
 import com.percussion.services.pipeline.model.UpdaterStageIr;
 import com.percussion.services.pipeline.IPSPipelineIrService;
 import com.percussion.services.pipeline.PSPipelineIrException;
@@ -1663,6 +1664,50 @@ class PipelinesAdaptorTest {
         adaptor.testInvoke(URI.create("http://localhost/services/"), "lookupApp", "DatasetQ", null);
 
     assertEquals("query", out.getResult().getOperation());
+  }
+
+  @Test
+  void testInvoke_webhookResourceRequiresExplicitConfirm() throws Exception {
+    IPSPipelineRuntimeService runtime = mock(IPSPipelineRuntimeService.class);
+    IPSPipelineIrService ir = mock(IPSPipelineIrService.class);
+    PipelineIrDocument doc = nativeDoc("hookApp", "hooked", "QUERY");
+    PipelineWebhookHooksIr hooks = new PipelineWebhookHooksIr();
+    hooks.setPreUrl("http://127.0.0.1/pipeline-webhook-fixture");
+    doc.findResource("hooked").setWebhookHooks(hooks);
+    when(ir.load("hookApp")).thenReturn(Optional.of(doc));
+    PipelineExecuteResult expected = new PipelineExecuteResult();
+    expected.setOperation("http-query");
+    when(runtime.execute(
+            any(PipelineIrDocument.class),
+            any(PipelineResourceIr.class),
+            any(PipelineExecuteRequest.class)))
+        .thenReturn(expected);
+
+    PipelinesAdaptor adaptor =
+        new PipelinesAdaptor(tok -> new PSApplicationSummary[0], () -> runtime, () -> ir, null);
+    WebApplicationException ex =
+        assertThrows(
+            WebApplicationException.class,
+            () ->
+                adaptor.testInvoke(
+                    URI.create("http://localhost/services/"),
+                    "hookApp",
+                    "hooked",
+                    new PipelineTestInvokeRequest()));
+    assertEquals(400, ex.getResponse().getStatus());
+    assertTrue(ex.getMessage().contains("webhook"), ex.getMessage());
+    verify(runtime, never())
+        .execute(
+            any(PipelineIrDocument.class),
+            any(PipelineResourceIr.class),
+            any(PipelineExecuteRequest.class));
+
+    PipelineTestInvokeRequest confirmed = new PipelineTestInvokeRequest();
+    confirmed.setConfirm(Boolean.TRUE);
+    PipelineTestInvokeResult out =
+        adaptor.testInvoke(
+            URI.create("http://localhost/services/"), "hookApp", "hooked", confirmed);
+    assertEquals("http-query", out.getResult().getOperation());
   }
 
   private static PipelineIrDocument nativeDoc(String app, String resource, String kind) {

@@ -197,9 +197,20 @@ public final class PSPipelineHttpUrl {
       }
     }
     String queryText = query.length() == 0 ? null : query.toString();
+    // Assemble as a string and parse strictly: every part is already encoded (operator query
+    // text preserved verbatim, params URLEncoder-encoded above), so the multi-arg URI
+    // constructor — which re-escapes '%' — must not be used (double-encoding, Codex P2).
+    StringBuilder absolute = new StringBuilder();
+    absolute.append(protocol).append("://").append(validated.getHost());
+    if (validated.getPort() >= 0) {
+      absolute.append(':').append(validated.getPort());
+    }
+    absolute.append(path);
+    if (queryText != null) {
+      absolute.append('?').append(queryText);
+    }
     try {
-      return new URI(
-          protocol, null, validated.getHost(), validated.getPort(), path, queryText, null);
+      return new URI(absolute.toString());
     } catch (URISyntaxException e) {
       throw new PSPipelineIrException("HTTP datasource URL could not be rebuilt as a request URI", e);
     }
