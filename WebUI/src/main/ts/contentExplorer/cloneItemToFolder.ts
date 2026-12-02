@@ -153,17 +153,21 @@ function joinDestChild(destPath: string, childName: string): string {
 
 /**
  * Resolves the copy created by {@code copyOne} from a before/after
- * destination listing delta. Prefers the source-name match (same-name
- * copies); otherwise accepts a single added child (the server uniquifies
- * cross-folder copies, e.g. {@code name-1}). Returns {@code null} when the
- * copy cannot be identified unambiguously.
+ * destination listing delta. Accepts exactly one added child (the
+ * server-uniquified copy, e.g. {@code name-1}, or the same-name copy when
+ * the server keeps the source name). Returns {@code null} when the copy
+ * cannot be identified unambiguously — in particular a same-name match is
+ * never preferred out of a multi-added delta, because a concurrent
+ * same-name creation in the list&rarr;copy&rarr;list window would make the
+ * subsequent rename hit another user's item while reporting success
+ * (#7527). Ambiguity fails closed to a named conflict error with the
+ * dialog left open and no rename attempted.
  */
 export function resolveCloneCopyPath(
   sourceName: string,
   beforeNames: readonly string[],
   afterNames: readonly string[],
 ): string | null {
-  const wanted = String(sourceName ?? "").trim().toLowerCase();
   const before = new Set(
     beforeNames.map((name) => String(name ?? "").trim().toLowerCase()),
   );
@@ -172,10 +176,6 @@ export function resolveCloneCopyPath(
     .filter((name) => name.length > 0 && !before.has(name.toLowerCase()));
   if (added.length === 0) {
     return null;
-  }
-  const same = added.find((name) => name.toLowerCase() === wanted);
-  if (same) {
-    return same;
   }
   if (added.length === 1) {
     return added[0];

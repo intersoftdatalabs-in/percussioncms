@@ -74,7 +74,7 @@ describe("cloneNameFieldReason (#7527)", () => {
 });
 
 describe("resolveCloneCopyPath (#7527)", () => {
-  it("prefers the source-name match in the delta", () => {
+  it("accepts the same-name copy when it is the only addition", () => {
     expect(
       resolveCloneCopyPath("qa7527itm", ["other"], ["other", "qa7527itm"]),
     ).toBe("qa7527itm");
@@ -96,6 +96,16 @@ describe("resolveCloneCopyPath (#7527)", () => {
         "qa7527itm",
         ["other"],
         ["other", "stray-a", "stray-b"],
+      ),
+    ).toBeNull();
+  });
+
+  it("fails closed when a concurrent same-name creation makes the delta ambiguous", () => {
+    expect(
+      resolveCloneCopyPath(
+        "qa7527itm",
+        ["other"],
+        ["other", "qa7527itm", "qa7527itm-1"],
       ),
     ).toBeNull();
   });
@@ -176,6 +186,19 @@ describe("runCloneItemToFolder (#7527)", () => {
         .fn()
         .mockResolvedValueOnce(["other"])
         .mockResolvedValueOnce(["other", "stray-a", "stray-b"]),
+    };
+    await expect(runCloneItemToFolder(input)).rejects.toThrow(/qa7527itm/);
+    expect(input.copyOne).toHaveBeenCalledTimes(1);
+    expect(input.renameOne).not.toHaveBeenCalled();
+  });
+
+  it("never renames when a concurrent same-name creation makes the delta ambiguous", async () => {
+    const input = {
+      ...baseInput(),
+      listDest: vi
+        .fn()
+        .mockResolvedValueOnce(["other"])
+        .mockResolvedValueOnce(["other", "qa7527itm", "qa7527itm-1"]),
     };
     await expect(runCloneItemToFolder(input)).rejects.toThrow(/qa7527itm/);
     expect(input.copyOne).toHaveBeenCalledTimes(1);
