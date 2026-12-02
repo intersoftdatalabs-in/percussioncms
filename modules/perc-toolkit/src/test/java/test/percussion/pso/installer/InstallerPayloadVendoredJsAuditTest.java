@@ -63,6 +63,20 @@ import org.junit.jupiter.api.Test;
  * and zero in-scope-tree changes since the slice-2 base {@code ddafe888b8}.
  * No new migration issue: every third-party row below stays npm-tracked.
  *
+ * <p>Slice 3 (issue #7501, parent audit #5627) plans the replacement of the
+ * EOL Jcrop 0.9.12 image-crop payload (dead upstream since 2013; Dependabot
+ * tracks the exact {@code jcrop-0.9.12@0.9.12} pin but no fix line exists).
+ * This slice changes no payload bytes: it records the replacement plan
+ * ({@code docs/ai-generated/tasks/7501-jcrop-replacement-plan.md},
+ * recommending the maintained MIT-licensed cropperjs v1 line with a 4-slice
+ * phase-out, cropperjs v2 as the active-line fallback) and locks the
+ * crop-selection contract behaviorally in
+ * {@link ImageCropSelectionContractLockTest} (postback keys, restore
+ * semantics, manual-input sync, shading hook, XSL field names) so the
+ * migration slices have a port-able acceptance bar. No keep-pinned-forever
+ * decision is recorded; that outcome needs explicit maintainer sign-off on
+ * #7501.
+ *
  * <p>Inventory (path relative to InstallDir | version | license | consumer):
  * <ul>
  * <li>{@code rx_resources/js/jquery.Jcrop.min.js} - v0.9.12, MIT (Tapmodo) -
