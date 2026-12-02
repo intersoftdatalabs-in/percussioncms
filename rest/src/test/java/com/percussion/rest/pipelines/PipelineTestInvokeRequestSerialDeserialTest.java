@@ -21,6 +21,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.percussion.rest.JacksonContextResolver;
+import com.percussion.services.pipeline.model.PipelineExecuteResult;
 import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.Tag;
@@ -60,5 +61,23 @@ public class PipelineTestInvokeRequestSerialDeserialTest {
     assertEquals(List.of(Map.of("TYPE", "workflow", "NAME", "wf1")), req.getRows());
     assertEquals("insert", req.getOperation());
     assertEquals(Boolean.TRUE, req.getConfirm());
+  }
+
+  @Test
+  public void resultSerializesUnderTestInvokeResultRoot() {
+    PipelineExecuteResult result = new PipelineExecuteResult();
+    result.setOperation("http-query");
+    result.setRows(List.of(Map.of("sku", "SKU-1")));
+    PipelineTestInvokeResult out = new PipelineTestInvokeResult();
+    out.setResult(result);
+    out.setTraceUri("pipelines/app/lastTrace");
+    ObjectMapper resultMapper =
+        new JacksonContextResolver().getContext(PipelineTestInvokeResult.class);
+    String json = resultMapper.writeValueAsString(out);
+    assertTrue(
+        json.contains("\"PipelineTestInvokeResult\""), "expected WRAP_ROOT_VALUE: " + json);
+    assertTrue(json.contains("\"http-query\""), json);
+    assertTrue(json.contains("\"SKU-1\""), json);
+    assertTrue(json.contains("pipelines/app/lastTrace"), json);
   }
 }

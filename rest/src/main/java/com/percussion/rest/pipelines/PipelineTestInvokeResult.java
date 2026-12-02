@@ -18,17 +18,20 @@
 package com.percussion.rest.pipelines;
 
 import com.fasterxml.jackson.annotation.JsonInclude;
+import com.fasterxml.jackson.annotation.JsonRootName;
 import com.percussion.services.pipeline.model.PipelineExecuteResult;
 import com.percussion.services.pipeline.model.PipelineRequestTrace;
 import io.swagger.v3.oas.annotations.media.Schema;
-import jakarta.xml.bind.annotation.XmlRootElement;
 
 /**
  * Test-invoke response for one native pipeline resource (Slice C part 2, parent #1690): the
  * execute result (response viewer), the last request trace when tracing is enabled, and the trace
  * link ({@code traceUri}) the UI renders next to the result.
+ *
+ * <p>{@code @JsonRootName} (not {@code @XmlRootElement}) keeps the response with the Jackson
+ * provider: JAXB cannot bind the nested {@code List<Map>} rows shape.
  */
-@XmlRootElement(name = "PipelineTestInvokeResult")
+@JsonRootName("PipelineTestInvokeResult")
 @JsonInclude(JsonInclude.Include.NON_NULL)
 @Schema(description = "Test-invoke execute result with trace link")
 public class PipelineTestInvokeResult {
