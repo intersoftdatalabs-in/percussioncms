@@ -21,10 +21,13 @@ import {
   canCreateFromEditor,
   createFolderContainsNul,
   createNameContainsNul,
+  editorCreateErrorKey,
   editorCreateErrorReason,
   editorCreateRequestReady,
   parseCreateLandingContentId,
+  validateEditorCreateInput,
 } from "../../../main/ts/editor/editorCreate";
+import { EDITOR_MSG } from "../../../main/ts/editor/messages";
 
 describe("editorCreate", () => {
   it("allows create in edit and view, not promote", () => {
@@ -89,5 +92,40 @@ describe("editorCreate", () => {
       editorCreateErrorReason({ status: 400, statusText: "Bad Request", body: {} }),
     ).toBe("bad_request");
     expect(editorCreateErrorReason(new Error("boom"))).toBe("failed");
+  });
+
+  it("maps failure reasons to message keys", () => {
+    expect(editorCreateErrorKey("forbidden")).toBe(EDITOR_MSG.CREATE_FORBIDDEN);
+    expect(editorCreateErrorKey("not_found")).toBe(EDITOR_MSG.CREATE_NOT_FOUND);
+    expect(editorCreateErrorKey("bad_request")).toBe(
+      EDITOR_MSG.CREATE_BAD_REQUEST,
+    );
+    expect(editorCreateErrorKey("incomplete")).toBe(EDITOR_MSG.CREATE_FAILED);
+    expect(editorCreateErrorKey("failed")).toBe(EDITOR_MSG.CREATE_FAILED);
+  });
+
+  it("validates create input in guard order", () => {
+    expect(
+      validateEditorCreateInput("promote", "percImageAsset", "/Assets", "n"),
+    ).toEqual({ ok: false, errorKey: EDITOR_MSG.CREATE_UNAVAILABLE });
+    expect(validateEditorCreateInput("edit", "", "/Assets", "n")).toEqual({
+      ok: false,
+      errorKey: EDITOR_MSG.CREATE_INCOMPLETE,
+    });
+    expect(validateEditorCreateInput("edit", "percImageAsset", "", "n")).toEqual(
+      { ok: false, errorKey: EDITOR_MSG.CREATE_INCOMPLETE },
+    );
+    expect(
+      validateEditorCreateInput("edit", "percImageAsset", "/Assets", "a\u0000b"),
+    ).toEqual({ ok: false, errorKey: EDITOR_MSG.CREATE_NAME_NUL });
+    expect(
+      validateEditorCreateInput("edit", "percImageAsset", "/Assets\u0000", "n"),
+    ).toEqual({ ok: false, errorKey: EDITOR_MSG.CREATE_FOLDER_NUL });
+    expect(
+      validateEditorCreateInput("edit", "percImageAsset", "/Assets", "n"),
+    ).toEqual({
+      ok: true,
+      req: { contentType: "percImageAsset", folderPath: "/Assets", name: "n" },
+    });
   });
 });

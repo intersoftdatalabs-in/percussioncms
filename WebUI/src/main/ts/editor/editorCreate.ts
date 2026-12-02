@@ -29,6 +29,7 @@ import { isApiError } from "../api/client";
 import { parseExplorerContentId } from "../api/contentExplorer/pathItemId";
 import type { EditorHostMode } from "./editorHostUrl";
 import type { ItemCreateRequest } from "./itemCreateApi";
+import { EDITOR_MSG } from "./messages";
 
 export type EditorCreateErrorReason =
   | "forbidden"
@@ -114,4 +115,62 @@ export function editorCreateErrorReason(err: unknown): EditorCreateErrorReason {
     }
   }
   return "failed";
+}
+
+/**
+ * Message key for a create failure reason (#7538).
+ *
+ * <p>Moved out of {@code EditorHost} so the host keeps one call site
+ * instead of a reason-to-key chain beside the request guards.</p>
+ */
+export function editorCreateErrorKey(reason: EditorCreateErrorReason): string {
+  if (reason === "forbidden") {
+    return EDITOR_MSG.CREATE_FORBIDDEN;
+  }
+  if (reason === "not_found") {
+    return EDITOR_MSG.CREATE_NOT_FOUND;
+  }
+  if (reason === "bad_request") {
+    return EDITOR_MSG.CREATE_BAD_REQUEST;
+  }
+  return EDITOR_MSG.CREATE_FAILED;
+}
+
+export type EditorCreateValidation =
+  | { ok: true; req: ItemCreateRequest }
+  | { ok: false; errorKey: string };
+
+/**
+ * Guard chain for the create dialog submit (#7538).
+ *
+ * <p>Runs the same checks {@code EditorHost.handleCreate} ran inline —
+ * promote mode, incomplete request, NUL in the name, NUL in the folder —
+ * and returns either the request to create or the message key to show.
+ * The host only branches once on {@code ok}, which keeps the component
+ * function under the cognitive-complexity budget. No behavior change:
+ * check order and keys match the inline guards exactly.</p>
+ */
+export function validateEditorCreateInput(
+  mode: EditorHostMode,
+  contentType: string,
+  folderPath: string,
+  name?: string,
+): EditorCreateValidation {
+  if (!canCreateFromEditor(mode)) {
+    return { ok: false, errorKey: EDITOR_MSG.CREATE_UNAVAILABLE };
+  }
+  const req = buildEditorCreateRequest(contentType, folderPath, name);
+  if (req == null) {
+    return { ok: false, errorKey: EDITOR_MSG.CREATE_INCOMPLETE };
+  }
+  if (createNameContainsNul(name) || createNameContainsNul(req.name)) {
+    return { ok: false, errorKey: EDITOR_MSG.CREATE_NAME_NUL };
+  }
+  if (
+    createFolderContainsNul(folderPath) ||
+    createFolderContainsNul(req.folderPath)
+  ) {
+    return { ok: false, errorKey: EDITOR_MSG.CREATE_FOLDER_NUL };
+  }
+  return { ok: true, req };
 }
