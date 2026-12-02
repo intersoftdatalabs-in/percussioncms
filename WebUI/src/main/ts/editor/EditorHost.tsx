@@ -259,12 +259,11 @@ import {
   unapproveEditorItemOnIncrementalQueue,
 } from "./editorIncrementalUnapprove";
 import {
-  buildEditorCreateRequest,
   canCreateFromEditor,
-  createFolderContainsNul,
-  createNameContainsNul,
+  editorCreateErrorKey,
   editorCreateErrorReason,
   parseCreateLandingContentId,
+  validateEditorCreateInput,
 } from "./editorCreate";
 import {
   editorBinaryErrorReason,
@@ -4800,21 +4799,6 @@ export function EditorHost({
     }
   }, [recycleErrorKey]);
 
-  function createErrorKeyFor(
-    reason: ReturnType<typeof editorCreateErrorReason>,
-  ): string {
-    if (reason === "forbidden") {
-      return EDITOR_MSG.CREATE_FORBIDDEN;
-    }
-    if (reason === "not_found") {
-      return EDITOR_MSG.CREATE_NOT_FOUND;
-    }
-    if (reason === "bad_request") {
-      return EDITOR_MSG.CREATE_BAD_REQUEST;
-    }
-    return EDITOR_MSG.CREATE_FAILED;
-  }
-
   useEffect(() => {
     if (!createOpen || !canCreateFromEditor(mode)) {
       return;
@@ -4838,32 +4822,19 @@ export function EditorHost({
   }, [createOpen, mode, loadContentTypes]);
 
   async function handleCreate(): Promise<void> {
-    if (!canCreateFromEditor(mode)) {
+    const validated = validateEditorCreateInput(
+      mode,
+      createType,
+      createFolder,
+      createName,
+    );
+    if (!validated.ok) {
       setCreateErrorDetail("");
-      setCreateErrorKey(EDITOR_MSG.CREATE_UNAVAILABLE);
-      return;
-    }
-    const req = buildEditorCreateRequest(createType, createFolder, createName);
-    if (req == null) {
-      setCreateErrorDetail("");
-      setCreateErrorKey(EDITOR_MSG.CREATE_INCOMPLETE);
-      return;
-    }
-    if (createNameContainsNul(createName) || createNameContainsNul(req.name)) {
-      setCreateErrorDetail("");
-      setCreateErrorKey(EDITOR_MSG.CREATE_NAME_NUL);
-      return;
-    }
-    if (
-      createFolderContainsNul(createFolder) ||
-      createFolderContainsNul(req.folderPath)
-    ) {
-      setCreateErrorDetail("");
-      setCreateErrorKey(EDITOR_MSG.CREATE_FOLDER_NUL);
+      setCreateErrorKey(validated.errorKey);
       return;
     }
     requestLeave(() => {
-      void continueCreate(req);
+      void continueCreate(validated.req);
     });
   }
 
@@ -4890,10 +4861,9 @@ export function EditorHost({
         return;
       }
       const reason = editorCreateErrorReason(err);
-      setCreateErrorKey(createErrorKeyFor(reason));
-      setCreateErrorDetail(
-        formatApiError(err, message(createErrorKeyFor(reason))),
-      );
+      const errorKey = editorCreateErrorKey(reason);
+      setCreateErrorKey(errorKey);
+      setCreateErrorDetail(formatApiError(err, message(errorKey)));
     } finally {
       setCreateBusy(false);
     }
