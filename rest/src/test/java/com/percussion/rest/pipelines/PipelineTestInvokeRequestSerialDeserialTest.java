@@ -50,6 +50,9 @@ public class PipelineTestInvokeRequestSerialDeserialTest {
 
   @Test
   public void deserializesWrappedBodyWithMapRows() {
+    // mkd-code-review[paths.hardcoded_sep]: adjudicated intentional (issue #7495,
+    // same as #7457) — JSON wire payload literal; backslashes are Java string
+    // escapes, not an OS path.
     String json =
         "{\"PipelineTestInvokeRequest\":{\"params\":{\"TYPE\":\"workflow\"},"
             + "\"rows\":[{\"TYPE\":\"workflow\",\"NAME\":\"wf1\"}],"
