@@ -99,6 +99,7 @@ import {
   imageAltFieldName,
   imageAltIsDirty,
   imageAltSaveEntries,
+  imageAltStoredValue,
   managedImageAltNames,
 } from "./imageAlt";
 import { DateFieldWidget } from "./widgets/DateFieldWidget";
@@ -2734,17 +2735,22 @@ export function EditorHost({
    * text (#6263: one {@code <name>_alt} entry per editable image row through
    * the existing fields path) (#5794: extracted from handleSave).
    */
-  function buildSaveSubmitFields(source: ItemEditorFields): ItemEditorFields {
-    const imageRows = rows.filter(
+  function buildSaveSubmitFields(
+    source: ItemEditorFields,
+    fieldRows: typeof rows = rows,
+    templateId: string = pageTemplateId,
+    altFor: (imageName: string) => string = imageAltFor,
+  ): ItemEditorFields {
+    const imageRows = fieldRows.filter(
       (row) => row.kind === "image" && !row.readOnly,
     );
     const altByImage = Object.fromEntries(
-      imageRows.map((row) => [row.name, imageAltFor(row.name)]),
+      imageRows.map((row) => [row.name, altFor(row.name)]),
     );
     const next: ItemEditorFields = {
       ...source,
       fields: [
-        ...fieldsForEditorSave(rows),
+        ...fieldsForEditorSave(fieldRows),
         ...imageAltSaveEntries(
           imageRows.map((row) => row.name),
           altByImage,
@@ -2758,8 +2764,8 @@ export function EditorHost({
     // strip on the filename before submit. The echoed PUT response
     // re-syncs the draft below.
     next.fields = withPageFilenameField(next.fields);
-    if (isAllowedPageTemplate(pageTemplateId, pageTemplateChoices)) {
-      next.fields = withPageTemplateField(next.fields, pageTemplateId);
+    if (isAllowedPageTemplate(templateId, pageTemplateChoices)) {
+      next.fields = withPageTemplateField(next.fields, templateId);
     }
     return next;
   }
@@ -2945,6 +2951,173 @@ export function EditorHost({
   }
 
   /**
+   * Commits a fields PUT through the shared post-PUT path: page-template
+   * sync, staged binaries, draft/payload resync, and the post-save reload
+   * (#7586, parent #4532: extracted from handleSave so the stale-revision
+   * retry reuses the same commit path instead of duplicating it).
+   */
+  async function completeFieldsSave(
+    itemId: string,
+    next: ItemEditorFields,
+    imageFieldNames: ReadonlySet<string>,
+  ): Promise<boolean> {
+    const savedPayload = await saveFields(itemId, next);
+    await syncSavePageTemplate(itemId, next.contentType);
+    if (await uploadPendingSaveBinaries(itemId, imageFieldNames)) {
+      return false;
+    }
+    if (await clearPendingSaveBinaries(itemId)) {
+      return false;
+    }
+    const replacedBinary =
+      Object.keys(pendingFiles).length + Object.keys(pendingClears).length > 0;
+    setPendingFiles({});
+    setPendingClears({});
+    if (replacedBinary) {
+      setBinaryEpoch((epoch) => epoch + 1);
+    }
+    setPayload(savedPayload);
+    setDraft(
+      Object.fromEntries(
+        savedPayload.fields.map((f) => [f.name, fieldValueAsString(f.value)]),
+      ),
+    );
+    clearAutosavedEditorDraft(browserAutosaveStorage(), itemId);
+    setAutosaveNotice(null);
+    setAutosaveDiscardConfirm(false);
+    setAutosaveDiscarded(false);
+    setSaved(true);
+    return await refreshPayloadAfterSave(itemId);
+  }
+
+  /**
+   * Retries a stale-revision (HTTP 409) fields save (#7586, parent #4532).
+   * Reloads the latest server fields, keeps exactly the fields the author
+   * edited, and lets untouched fields — text values, image alternative
+   * text, and the page template selection — take the fresh values so a
+   * concurrent edit elsewhere is not clobbered. The retry re-issues the
+   * same validation gates and fields PUT commit path as Save. A repeated
+   * 409 — or any other failure — re-surfaces through applySaveFailure and
+   * is never a false success.
+   */
+  async function handleRetryStaleSave(): Promise<void> {
+    if (contentId == null || payload == null || !canEdit) {
+      return;
+    }
+    const stalePayload = payload;
+    const itemId = String(contentId);
+    setSaveErrorKey(null);
+    setSaveErrorDetail("");
+    setSaving(true);
+    const validationFailure = firstSaveValidationFailure();
+    if (validationFailure != null) {
+      if (validationFailure.focusFirst) {
+        queueFocusFirstInvalid(validationFailure.errors);
+      }
+      setFieldErrors(validationFailure.errors);
+      setSaveErrorKey(validationFailure.saveKey);
+      setSaving(false);
+      return;
+    }
+    setFieldErrors({});
+    try {
+      const refreshed = await loadFields(itemId);
+      const editedNames = new Set(
+        stalePayload.fields
+          .filter(
+            (field) =>
+              Object.prototype.hasOwnProperty.call(draft, field.name) &&
+              draft[field.name] !== fieldValueAsString(field.value),
+          )
+          .map((field) => field.name),
+      );
+      const refreshedByName = new Map(
+        refreshed.fields.map((field) => [
+          field.name,
+          fieldValueAsString(field.value),
+        ]),
+      );
+      // Schema-injected rows (rendered from the content-type schema but
+      // absent from the loaded fields) never appear in stalePayload.fields:
+      // a non-blank draft entry for such a name is an author edit and must
+      // be kept, or the retry would silently discard it.
+      const staleNames = new Set(stalePayload.fields.map((field) => field.name));
+      for (const [name, value] of Object.entries(draft)) {
+        if (!staleNames.has(name) && value !== "") {
+          editedNames.add(name);
+        }
+      }
+      const submitRows = rows.map((row) =>
+        editedNames.has(row.name)
+          ? row
+          : { ...row, value: refreshedByName.get(row.name) ?? row.value },
+      );
+      const merged: ItemEditorFields = {
+        ...refreshed,
+        fields: refreshed.fields.map((field) =>
+          editedNames.has(field.name) && draft[field.name] !== undefined
+            ? { ...field, value: draft[field.name] }
+            : field,
+        ),
+      };
+      const imageFieldNames = new Set(
+        submitRows
+          .filter((row) => row.kind === "image")
+          .map((row) => row.name),
+      );
+      if (hasInvalidImageUpload(imageFieldNames)) {
+        setSaveErrorKey(EDITOR_MSG.IMAGE_BAD_REQUEST);
+        setSaveErrorDetail("");
+        return;
+      }
+      // Untouched alternative text takes the refreshed sibling value. Only
+      // an author edit — a draft entry that differs from the stale stored
+      // value — wins, because the draft also carries initialized (unedited)
+      // entries that must not shadow the reload.
+      const retryAltFor = (imageName: string): string => {
+        const altName = imageAltFieldName(imageName);
+        if (
+          Object.prototype.hasOwnProperty.call(draft, altName) &&
+          String(draft[altName] ?? "") !==
+            imageAltStoredValue(stalePayload.fields, imageName)
+        ) {
+          return String(draft[altName] ?? "");
+        }
+        return imageAltStoredValue(merged.fields, imageName);
+      };
+      // An untouched template selection follows the refreshed server
+      // template; an author-changed selection wins and still flows through
+      // the template change path in completeFieldsSave.
+      const templateUntouched = pageTemplateId === pageTemplateBaseline;
+      const retryTemplateId =
+        templateUntouched && isExplorerPageType(refreshed.contentType)
+          ? resolvePageTemplateSelection(
+              pageTemplateIdFromFields(refreshed.fields),
+              pageTemplateChoices,
+            )
+          : pageTemplateId;
+      if (templateUntouched && retryTemplateId !== pageTemplateId) {
+        setPageTemplateId(retryTemplateId);
+        setPageTemplateBaseline(retryTemplateId);
+      }
+      const next = buildSaveSubmitFields(
+        merged,
+        submitRows,
+        retryTemplateId,
+        retryAltFor,
+      );
+      await completeFieldsSave(itemId, next, imageFieldNames);
+    } catch (err) {
+      if (isSessionRedirectError(err)) {
+        return;
+      }
+      applySaveFailure(err);
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  /**
    * Persist the draft through the fields PUT (#4645). Returns whether the
    * save completed: validation failures, binary-upload failures, PUT
    * failures, and post-save reload failures all return false and leave
@@ -2984,33 +3157,7 @@ export function EditorHost({
     try {
       const itemId = String(contentId);
       const next = buildSaveSubmitFields(payload);
-      const savedPayload = await saveFields(itemId, next);
-      await syncSavePageTemplate(itemId, payload.contentType);
-      if (await uploadPendingSaveBinaries(itemId, imageFieldNames)) {
-        return false;
-      }
-      if (await clearPendingSaveBinaries(itemId)) {
-        return false;
-      }
-      const replacedBinary =
-        Object.keys(pendingFiles).length + Object.keys(pendingClears).length > 0;
-      setPendingFiles({});
-      setPendingClears({});
-      if (replacedBinary) {
-        setBinaryEpoch((epoch) => epoch + 1);
-      }
-      setPayload(savedPayload);
-      setDraft(
-        Object.fromEntries(
-          savedPayload.fields.map((f) => [f.name, fieldValueAsString(f.value)]),
-        ),
-      );
-      clearAutosavedEditorDraft(browserAutosaveStorage(), itemId);
-      setAutosaveNotice(null);
-      setAutosaveDiscardConfirm(false);
-      setAutosaveDiscarded(false);
-      setSaved(true);
-      return await refreshPayloadAfterSave(itemId);
+      return await completeFieldsSave(itemId, next, imageFieldNames);
     } catch (err) {
       if (isSessionRedirectError(err)) {
         return false;
@@ -6756,6 +6903,18 @@ export function EditorHost({
               >
                 {message(saveErrorKey)}
                 {saveErrorDetail ? ` ${saveErrorDetail}` : ""}
+                {saveErrorKey === EDITOR_MSG.SAVE_STALE && canEdit ? (
+                  <div className={styles.actions}>
+                    <button
+                      type="button"
+                      className={styles.button}
+                      data-testid="editor-retry-stale-save"
+                      onClick={() => void handleRetryStaleSave()}
+                    >
+                      {message(EDITOR_MSG.SAVE_STALE_RETRY)}
+                    </button>
+                  </div>
+                ) : null}
               </div>
             ) : null}
             {saveReloadErrorKey ? (
