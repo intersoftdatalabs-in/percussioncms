@@ -141,8 +141,9 @@ import {
 } from "./previewItem";
 import { isFolder } from "./selection";
 import {
-  bulkWorkflowItemLabel as workflowItemLabel,
   partitionWorkflowSelection,
+  runBulkWorkflowBatch,
+  type BulkWorkflowReportInput,
 } from "./bulkWorkflowTransition";
 import { parseWorkflowTransitionTrigger } from "./workflowMenuActions";
 import { isWorkflowEligibleItem } from "./workflowEligibility";
@@ -1803,6 +1804,107 @@ function promptWorkflowComment(
   return String(entered).trim();
 }
 
+/**
+ * Dialog-first bulk workflow branch (#7526). Null means no dialog hook is
+ * wired and the caller keeps the legacy confirm/prompt/banner flow.
+ */
+async function runBulkWorkflowDialog(
+  ctx: ActionDispatchContext,
+  items: readonly PSPathItem[],
+  trigger: string,
+  commentRequired: boolean,
+): Promise<ActionDispatchResult | null> {
+  if (!ctx.confirmBulkWorkflowTransition) {
+    return null;
+  }
+  const outcome = await ctx.confirmBulkWorkflowTransition({
+    trigger,
+    items,
+    commentRequired,
+  });
+  if (!outcome) {
+    return { kind: "workflow" };
+  }
+  return { kind: "workflow", refresh: outcome.refresh };
+}
+
+/** Nothing-eligible banner for a multi-select with no workflow targets. */
+function nothingEligibleWorkflowResult(plan: {
+  skippedFolders: string[];
+  skippedOther: string[];
+}): ActionDispatchResult {
+  const noted = describeWorkflowBatch({
+    skippedFolders: plan.skippedFolders,
+    skippedOther: plan.skippedOther,
+    failures: [],
+  });
+  return {
+    kind: "workflow",
+    messageKey: EXPLORER_MSG.WORKFLOW_NOTHING_ELIGIBLE,
+    messageText: noted ?? message(EXPLORER_MSG.WORKFLOW_NOTHING_ELIGIBLE),
+  };
+}
+
+/** Legacy single-confirm gate for the eligible rows. False cancels. */
+function confirmMultiWorkflowTransition(
+  ctx: ActionDispatchContext,
+  eligibleCount: number,
+  trigger: string,
+): boolean {
+  const confirmBody = fillWorkflow(
+    fillWorkflow(
+      EXPLORER_MSG.CONFIRM_WORKFLOW_MULTI,
+      "{count}",
+      String(eligibleCount),
+    ),
+    "{trigger}",
+    trigger,
+  );
+  return (ctx.confirm ?? ((body) => window.confirm(body)))(confirmBody);
+}
+
+/**
+ * Legacy comment gate. Cancelled is true only when a required comment was
+ * not supplied; otherwise comment carries the (possibly undefined) value.
+ */
+function resolveMultiWorkflowComment(
+  ctx: ActionDispatchContext,
+  trigger: string,
+  commentRequired: boolean,
+): { cancelled: boolean; comment?: string } {
+  if (!commentRequired) {
+    return { cancelled: false };
+  }
+  const entered = promptWorkflowComment(ctx, trigger);
+  if (entered == null) {
+    return { cancelled: true };
+  }
+  return { cancelled: false, comment: entered };
+}
+
+/** Final banner + refresh flag for a legacy multi-select run. */
+function buildMultiWorkflowResult(
+  plan: { skippedFolders: string[]; skippedOther: string[] },
+  batch: BulkWorkflowReportInput,
+): ActionDispatchResult {
+  const messageText = describeWorkflowBatch({
+    skippedFolders: plan.skippedFolders,
+    skippedOther: plan.skippedOther,
+    failures: batch.failures,
+  });
+  const incomplete = batch.failures.length > 0;
+  return {
+    kind: "workflow",
+    refresh: batch.okIds.length > 0,
+    messageText,
+    messageKey: incomplete
+      ? EXPLORER_MSG.WORKFLOW_BATCH_INCOMPLETE
+      : messageText
+        ? EXPLORER_MSG.WORKFLOW_SKIPPED_FOLDERS
+        : undefined,
+  };
+}
+
 async function transitionMultiSelection(
   ctx: ActionDispatchContext,
   items: readonly PSPathItem[],
@@ -1811,87 +1913,36 @@ async function transitionMultiSelection(
 ): Promise<ActionDispatchResult> {
   // Dialog-first (#7526): one trigger + one comment with per-item
   // reporting. Cancel (null) runs nothing and claims nothing.
-  if (ctx.confirmBulkWorkflowTransition) {
-    const outcome = await ctx.confirmBulkWorkflowTransition({
-      trigger,
-      items,
-      commentRequired,
-    });
-    if (!outcome) {
-      return { kind: "workflow" };
-    }
-    return { kind: "workflow", refresh: outcome.refresh };
+  const dialogResult = await runBulkWorkflowDialog(
+    ctx,
+    items,
+    trigger,
+    commentRequired,
+  );
+  if (dialogResult) {
+    return dialogResult;
   }
   const plan = partitionWorkflowSelection(items);
   if (plan.eligible.length === 0) {
-    const noted = describeWorkflowBatch({
-      skippedFolders: plan.skippedFolders,
-      skippedOther: plan.skippedOther,
-      failures: [],
-    });
-    return {
-      kind: "workflow",
-      messageKey: EXPLORER_MSG.WORKFLOW_NOTHING_ELIGIBLE,
-      messageText: noted ?? message(EXPLORER_MSG.WORKFLOW_NOTHING_ELIGIBLE),
-    };
+    return nothingEligibleWorkflowResult(plan);
   }
-  const confirmBody = fillWorkflow(
-    fillWorkflow(EXPLORER_MSG.CONFIRM_WORKFLOW_MULTI, "{count}", String(plan.eligible.length)),
-    "{trigger}",
-    trigger,
-  );
-  const ok = (ctx.confirm ?? ((body) => window.confirm(body)))(confirmBody);
-  if (!ok) {
+  if (!confirmMultiWorkflowTransition(ctx, plan.eligible.length, trigger)) {
     return { kind: "workflow" };
   }
-  let comment: string | undefined;
-  if (commentRequired) {
-    const entered = promptWorkflowComment(ctx, trigger);
-    if (entered == null) {
-      return { kind: "workflow", messageKey: EXPLORER_MSG.WORKFLOW_COMMENT_REQUIRED };
-    }
-    comment = entered;
+  const commentGate = resolveMultiWorkflowComment(ctx, trigger, commentRequired);
+  if (commentGate.cancelled) {
+    return {
+      kind: "workflow",
+      messageKey: EXPLORER_MSG.WORKFLOW_COMMENT_REQUIRED,
+    };
   }
-  const transitionedIds: string[] = [];
-  const failures: WorkflowBatchFailure[] = [];
-  for (const row of plan.eligible) {
-    const id = (row.id ?? "").trim();
-    try {
-      if (ctx.runWorkflow) {
-        await ctx.runWorkflow(id, trigger, comment);
-      }
-      transitionedIds.push(id);
-    } catch (err: unknown) {
-      const status = isApiError(err) ? err.status : undefined;
-      const text =
-        err instanceof Error
-          ? err.message
-          : status != null
-            ? `HTTP ${status}`
-            : "transition failed";
-      failures.push({
-        name: workflowItemLabel(row),
-        status,
-        message: text || "transition failed",
-      });
-    }
-  }
-  const messageText = describeWorkflowBatch({
-    skippedFolders: plan.skippedFolders,
-    skippedOther: plan.skippedOther,
-    failures,
-  });
-  const incomplete = failures.length > 0;
-  return {
-    kind: "workflow",
-    refresh: transitionedIds.length > 0,
-    messageText,
-    messageKey: incomplete
-      ? EXPLORER_MSG.WORKFLOW_BATCH_INCOMPLETE
-      : messageText
-        ? EXPLORER_MSG.WORKFLOW_SKIPPED_FOLDERS
-        : undefined,
-  };
+  const batch = await runBulkWorkflowBatch(
+    plan.eligible,
+    trigger,
+    ctx.runWorkflow ?? (async () => {}),
+    commentGate.comment,
+  );
+  return buildMultiWorkflowResult(plan, batch);
 }
 
 function defaultOpenWindow(
