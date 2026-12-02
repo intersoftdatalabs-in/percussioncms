@@ -227,6 +227,39 @@ exposes `Report#writeTo(Path)`, which persists the per-package status panel as
 Keep that pair with the change record — READY rows are the convert list, BLOCKED rows
 name what to fix first (for example an unregistered assembler).
 
+Dry-run **all three kinds at once** (report-only, writes nothing) with the
+shim-2 unified entry point
+`com.percussion.packages.shim.PSLegacyDefinitionXmlMigrationDryRun`: it scans one
+install root with the detector above, then simulates each finding through its
+upgrade compiler — Widget XML through `PSWidgetXmlCompiler`, Page XML through the
+page dry-run (parse → compile → readback → parity), Gadget registry XML through
+`PSGadgetRegistryCompiler` — and reports per file **MIGRATED** (with the would-be
+manifest / template shape), **NEEDS_OPERATOR_DECISION** (with the compiler reason),
+or **SKIPPED** (malformed input, with the reason). From `modules/perc-packages`
+after compiling:
+
+**Windows:**
+
+```bat
+..\..\mvnw.cmd -q exec:java -Dexec.classpathScope=compile ^
+  -Dexec.mainClass=com.percussion.packages.shim.PSLegacyDefinitionXmlMigrationDryRun ^
+  -Dexec.args="C:\path\to\install-root C:\path\to\reports"
+```
+
+**Linux / macOS:**
+
+```bash
+../../mvnw -q exec:java -Dexec.classpathScope=compile \
+  -Dexec.mainClass=com.percussion.packages.shim.PSLegacyDefinitionXmlMigrationDryRun \
+  -Dexec.args="/path/to/install-root /path/to/reports"
+```
+
+The optional second argument archives the report pair
+(`legacy-definition-xml-dry-run.md` + `legacy-definition-xml-dry-run.txt`) under
+the directory you choose — keep it with the change record the same way. MIGRATED
+rows are the convert list; NEEDS_OPERATOR_DECISION rows name what to fix first;
+SKIPPED rows are malformed files to repair before converting.
+
 Diagnose the assembler catalog while you convert: `PSAssemblerCatalogDiagnostics`
 (reads modern manifests, writes nothing) reports every `templates[].assembler` as OK
 with its registered extension path or BLOCKED with the reason plus the fix action.
