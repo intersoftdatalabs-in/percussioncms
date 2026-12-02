@@ -31,6 +31,7 @@
 import React, { useCallback, useState } from "react";
 import { formatApiError } from "../api/client";
 import { CopyDestinationPickerDialog } from "./CopyDestinationPickerDialog";
+import { CloneToFolderDialog } from "./CloneToFolderDialog";
 import { MoveDestinationPickerDialog } from "./MoveDestinationPickerDialog";
 import { formatCopyItemError } from "./copyItemErrors";
 import { formatDeleteItemError } from "./deleteItemErrors";
@@ -71,6 +72,8 @@ import {
   renameFolderItem,
 } from "../api/contentExplorer/folderMutations";
 import type { PSPathItem } from "../api/contentExplorer/types";
+import { findChildren } from "../api/contentExplorer/pathApi";
+import { runCloneItemToFolder } from "./cloneItemToFolder";
 import { message } from "../i18n/message";
 import { isPreviewableItem } from "./previewItem";
 import { isExplorerSiteRootItem } from "./sitePath";
@@ -118,6 +121,16 @@ export interface ReducedActionHandlers {
   onRename: (item: PSPathItem, newName: string) => Promise<void>;
   onMove: (item: PSPathItem, targetPath: string) => Promise<void>;
   onCopy: (item: PSPathItem, targetPath: string) => Promise<void>;
+  /**
+   * Clone one page/asset to another folder under a new name (#7527).
+   * The dialog stays open when this rejects so the named failure
+   * remains visible; success closes the dialog.
+   */
+  onClone: (
+    item: PSPathItem,
+    targetPath: string,
+    newName: string,
+  ) => Promise<void>;
   onDelete: (item: PSPathItem) => Promise<void>;
   onRestore: (item: PSPathItem) => Promise<void>;
   /**
@@ -202,6 +215,7 @@ export function ReducedActions({
 }: ReducedActionsProps): React.ReactElement {
   const [pending, setPending] = useState<ReducedActionKey | null>(null);
   const [copyPickerItem, setCopyPickerItem] = useState<PSPathItem | null>(null);
+  const [clonePickerItem, setClonePickerItem] = useState<PSPathItem | null>(null);
   const [createPageOpen, setCreatePageOpen] = useState(false);
   const [createAssetOpen, setCreateAssetOpen] = useState(false);
   const [renameFolderItem, setRenameFolderItem] = useState<PSPathItem | null>(null);
@@ -327,6 +341,11 @@ export function ReducedActions({
   const handleCopy = useCallback(() => {
     if (!item) return;
     setCopyPickerItem(item);
+  }, [item]);
+
+  const handleClone = useCallback(() => {
+    if (!item) return;
+    setClonePickerItem(item);
   }, [item]);
 
   const handleDelete = useCallback(() => {
@@ -493,6 +512,15 @@ export function ReducedActions({
         type="button"
         style={actionButtonStyle(!item || !itemWrite || isBusy)}
         disabled={!item || !itemWrite || isBusy}
+        onClick={handleClone}
+        data-testid="action-clone"
+      >
+        {message(EXPLORER_MSG.ACTION_CLONE)}
+      </button>
+      <button
+        type="button"
+        style={actionButtonStyle(!item || !itemWrite || isBusy)}
+        disabled={!item || !itemWrite || isBusy}
         onClick={handleDelete}
         data-testid="action-delete"
       >
@@ -582,6 +610,19 @@ export function ReducedActions({
             void runItemAction("copy", () => handlers.onCopy(source, target));
           }}
           onCancel={() => setCopyPickerItem(null)}
+        />
+      ) : null}
+      {clonePickerItem ? (
+        <CloneToFolderDialog
+          itemName={(clonePickerItem.name ?? clonePickerItem.path ?? "").trim()}
+          defaultPath={clonePickerItem.folderPath ?? "/"}
+          defaultName={(clonePickerItem.name ?? "").trim()}
+          onCancel={() => setClonePickerItem(null)}
+          onClone={async (destPath, newName) => {
+            const source = clonePickerItem;
+            await handlers.onClone(source, destPath, newName);
+            setClonePickerItem(null);
+          }}
         />
       ) : null}
       {movePickerItem ? (
@@ -727,6 +768,48 @@ export function defaultReducedActionHandlers(): ReducedActionHandlers {
       } else {
         await copyFolderItem(body);
       }
+    },
+    onClone: async (item, targetPath, newName) => {
+      // Clone posts copy/item (or copy/folder) and then renames the copy
+      // inside the destination. The copy endpoint names the NewCopy itself
+      // (cross-folder copies are uniquified, e.g. name-1) and does not
+      // report that name, so the orchestrator re-lists the destination
+      // and renames the listing delta. The collision gate inside
+      // runCloneItemToFolder blocks before the copy POST (#7527).
+      const sourceName = (item.name ?? item.path ?? "").trim() || newName;
+      await runCloneItemToFolder({
+        sourcePath: item.path,
+        sourceName,
+        destPath: targetPath,
+        newName,
+        copyOne: async (sourcePath, destPath) => {
+          const body = { sourcePath, targetPath: destPath };
+          if (isFolder(item)) {
+            await copyFolder(body);
+            return;
+          }
+          await copyFolderItem(body);
+        },
+        renameOne: async (itemPath, nextName) => {
+          if (isFolder(item)) {
+            await renameFolder({ path: itemPath, newName: nextName });
+            return;
+          }
+          await renameFolderItem({ itemPath, newName: nextName });
+        },
+        listDest: async (destPath) => {
+          try {
+            const children = await findChildren(destPath);
+            return children.map((child) => child.name ?? "");
+          } catch {
+            throw new Error(
+              message(EXPLORER_MSG.CLONE_DEST_LIST_FAILED)
+                .split("{path}")
+                .join(destPath),
+            );
+          }
+        },
+      });
     },
     onDelete: async (item) => {
       if (isFolder(item)) {

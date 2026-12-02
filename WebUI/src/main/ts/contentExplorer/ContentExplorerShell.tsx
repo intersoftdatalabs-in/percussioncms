@@ -1530,6 +1530,15 @@ function ContentExplorerShellInner({
       // Same split-epoch as Delete/Rename: dest list + dest tree children.
       handleRefreshListAndTree();
     },
+    // Product Clone (flag off) copies then renames inside the destination,
+    // then refreshes list+tree so the clone appears without View →
+    // Refresh. Unlike Copy it never navigates: the open folder stays put
+    // and only the destination row status refreshes (#7527).
+    onClone: async (item, targetPath, newName) => {
+      const impl = actionHandlers?.onClone ?? stockReducedHandlers.onClone;
+      await impl(item, targetPath, newName);
+      handleRefreshListAndTree();
+    },
     // Product Move (flag off) POSTs pathmanagement moveItem, then opens the
     // destination and bumps list+tree epochs so source drops the folder and
     // dest shows it without View → Refresh (#3655).
