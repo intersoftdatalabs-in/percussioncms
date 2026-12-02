@@ -290,6 +290,22 @@ Automated H2 surface coverage lives in
 `modules/perc-qa-automation/frontend/tests/developer-template-variants.spec.js`
 (`npm run test:surface -- --path tests/developer-template-variants.spec.js`).
 
+### Database publishing targets (AS-05)
+
+Database publishing targets are **binding-derived and read-only** in 8.2 —
+there is no separate target-table model. When a template carries `$db.*`
+bindings (`$db.database`, `$db.drivertype`, `$db.resource`, `$db.origin`,
+`$db.parent`, plus child-table expressions), the detail shows a
+**Database publishing** section listing exactly those rows in execution
+order. Templates without `$db.*` bindings are not DB-published and show no
+section. Binding edits ride the normal template save path (lock, edit the
+**Bindings** rows, then **Save template**); Results Pager / query-cache
+settings are legacy XML-application state and are not template state.
+
+Automated H2 surface coverage lives in
+`modules/perc-qa-automation/frontend/tests/developer-template-db-targets.spec.js`
+(`npm run test:surface -- --path tests/developer-template-db-targets.spec.js`).
+
 ## Edit template source
 
 **Template source** is a plain-text editor with line numbers, syntax

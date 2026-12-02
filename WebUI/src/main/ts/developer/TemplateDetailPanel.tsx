@@ -69,6 +69,7 @@ import {
   templateAssemblerLabel,
   templateAssemblerShortId,
 } from "./templateAssembler";
+import { selectDbTargetBindings } from "./templateDbTargets";
 import {
   savedTemplateLabel,
   storedTemplateLabel,
@@ -1340,6 +1341,10 @@ export function TemplateDetailPanel({
           description: s.description,
         }));
 
+  // #7572 (AS-05): derived read-only Database publishing targets from the
+  // $db.* binding rows. Empty for non-DB templates (no section rendered).
+  const dbTargetBindings = useMemo(() => selectDbTargetBindings(bindings), [bindings]);
+
   const sourceLines = useMemo(() => lineNumbersForSource(source), [source]);
   const highlighted = useMemo(
     () => (sourceEditing ? null : highlightTemplateSource(source)),
@@ -1893,6 +1898,56 @@ export function TemplateDetailPanel({
               {DEV_MSG.TPL_BINDING_ADD}
             </button>
           </section>
+
+          {dbTargetBindings.length > 0 ? (
+            <section
+              style={{ marginBottom: "16px" }}
+              data-testid="developer-tpl-db-targets"
+              aria-label={DEV_MSG.TPL_DB_TARGETS}
+            >
+              <h3 style={{ fontSize: "1rem" }}>{DEV_MSG.TPL_DB_TARGETS}</h3>
+              <p style={{ color: catalogColors.muted, fontSize: "0.9rem" }}>
+                {DEV_MSG.TPL_DB_TARGETS_HINT}
+              </p>
+              <div style={{ overflowX: "auto" }}>
+                <table
+                  data-testid="developer-tpl-db-targets-table"
+                  style={{
+                    width: "100%",
+                    borderCollapse: "collapse",
+                    fontSize: "0.95rem",
+                  }}
+                >
+                  <thead>
+                    <tr style={tableHeaderRow}>
+                      <th style={{ padding: "8px" }}>{DEV_MSG.TPL_COL_ORDER}</th>
+                      <th style={{ padding: "8px" }}>{DEV_MSG.TPL_COL_VARIABLE}</th>
+                      <th style={{ padding: "8px" }}>{DEV_MSG.TPL_COL_EXPRESSION}</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {dbTargetBindings.map((b, i) => (
+                      <tr
+                        key={`${b.variable ?? ""}-${b.executionOrder ?? i}`}
+                        style={tableRow}
+                        data-testid={`developer-tpl-db-target-row-${i}`}
+                      >
+                        <td style={{ padding: "8px", ...monoCell }}>
+                          {b.executionOrder ?? i + 1}
+                        </td>
+                        <td style={{ padding: "8px", ...monoCell }}>
+                          {b.variable || ""}
+                        </td>
+                        <td style={{ padding: "8px", ...monoCell }}>
+                          {b.expression || ""}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </section>
+          ) : null}
 
           <section style={{ marginBottom: "16px" }} data-testid="developer-tpl-slots">
             <h3 style={{ fontSize: "1rem" }}>{DEV_MSG.TPL_SLOTS}</h3>
