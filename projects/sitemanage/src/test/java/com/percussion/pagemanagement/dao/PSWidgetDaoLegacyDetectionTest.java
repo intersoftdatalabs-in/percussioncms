@@ -24,6 +24,7 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.percussion.packages.shim.PSLegacyDefinitionXmlDetector;
+import com.percussion.packages.shim.PSLegacyDefinitionXmlShim;
 import com.percussion.pagemanagement.dao.impl.PSWidgetDao;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -127,8 +128,7 @@ class PSWidgetDaoLegacyDetectionTest {
     Path widgetDir = modernRoot.resolve("widgets").resolve(id);
     Files.createDirectories(widgetDir);
     Files.writeString(
-        // Single file-name segment to Path.resolve (no separator literal); see trailing marker.
-        widgetDir.resolve("component-package.json"), // mkd-code-review[paths.hardcoded_sep]: adjudicated FP (#7557, same as #7387/#7388/#7421/#7452)
+        widgetDir.resolve(PSLegacyDefinitionXmlShim.MODERN_MANIFEST_FILE_NAME),
         "{\"schemaVersion\":\"1.0\",\"id\":\"" + id + "\"}",
         StandardCharsets.UTF_8);
     dao.setModernPackageRoots(List.of(modernRoot));
