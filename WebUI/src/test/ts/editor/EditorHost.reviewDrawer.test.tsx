@@ -280,4 +280,52 @@ describe("EditorHost unsaved-changes review drawer (#7524)", () => {
     });
     expect(screen.getByTestId("editor-review-drawer")).toBeTruthy();
   });
+
+  it("falls back to Save when the opener unmounted after a full revert (#7550)", async () => {
+    renderEdit({ saveFields: vi.fn() });
+    await dirtyTitle();
+    await waitFor(() => {
+      expect(screen.getByTestId("editor-review-open")).toBeTruthy();
+    });
+    fireEvent.click(screen.getByTestId("editor-review-open"));
+    await waitFor(() => {
+      expect(screen.getByTestId("editor-review-revert-sys_title")).toBeTruthy();
+    });
+    fireEvent.click(screen.getByTestId("editor-review-revert-sys_title"));
+    // The full revert cleans the draft, so the Review-changes opener
+    // unmounts while the drawer is still open.
+    await waitFor(() => {
+      expect(screen.queryByTestId("editor-review-open")).toBeNull();
+    });
+    fireEvent.click(screen.getByTestId("editor-review-close"));
+    await waitFor(() => {
+      expect(screen.queryByTestId("editor-review-drawer")).toBeNull();
+    });
+    expect(document.activeElement?.getAttribute("data-testid")).toBe(
+      "editor-save",
+    );
+  });
+
+  it("falls back to Save on Escape when the opener unmounted after a full revert (#7550)", async () => {
+    renderEdit({ saveFields: vi.fn() });
+    await dirtyTitle();
+    await waitFor(() => {
+      expect(screen.getByTestId("editor-review-open")).toBeTruthy();
+    });
+    fireEvent.click(screen.getByTestId("editor-review-open"));
+    await waitFor(() => {
+      expect(screen.getByTestId("editor-review-revert-sys_title")).toBeTruthy();
+    });
+    fireEvent.click(screen.getByTestId("editor-review-revert-sys_title"));
+    await waitFor(() => {
+      expect(screen.queryByTestId("editor-review-open")).toBeNull();
+    });
+    fireEvent.keyDown(window, { key: "Escape" });
+    await waitFor(() => {
+      expect(screen.queryByTestId("editor-review-drawer")).toBeNull();
+    });
+    expect(document.activeElement?.getAttribute("data-testid")).toBe(
+      "editor-save",
+    );
+  });
 });

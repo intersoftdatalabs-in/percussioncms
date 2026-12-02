@@ -190,4 +190,33 @@ test.describe("React Content Editor review drawer", () => {
       expect(pageErrors, `console/page errors: ${pageErrors.join(" | ")}`).toEqual([]);
     },
   );
+
+  test(
+    "full revert unmounts the opener; close falls back to Save, not body (#7550)",
+    { tag: ["@explorer-content-editor", "@editor"] },
+    async ({ page }) => {
+      const pageErrors = [];
+      consoleOn(page, pageErrors);
+      await stubEditorApis(page);
+      await page.goto(editorEntryUrl());
+      await expect(page.getByTestId("editor-field-sys_title")).toBeVisible({
+        timeout: 20_000,
+      });
+
+      await page.getByTestId("editor-field-sys_title").fill("Draft title");
+      await page.getByTestId("editor-review-open").click();
+      await expect(page.getByTestId("editor-review-drawer")).toBeVisible();
+      // Reverting the only change cleans the draft, unmounting the
+      // Review-changes opener while the drawer stays open.
+      await page.getByTestId("editor-review-revert-sys_title").click();
+      await expect(page.getByTestId("editor-review-open")).toHaveCount(0);
+      await page.getByTestId("editor-review-close").click();
+      await expect(page.getByTestId("editor-review-drawer")).toHaveCount(0);
+      await expect(page.getByTestId("editor-save")).toBeFocused();
+      expect(pageErrors, `console/page errors: ${pageErrors.join(" | ")}`).toEqual([]);
+      await page.screenshot({
+        path: `test-results/live-proof-7550-review-fallback.png`,
+      });
+    },
+  );
 });

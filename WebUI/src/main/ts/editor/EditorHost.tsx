@@ -1573,6 +1573,15 @@ export function EditorHost({
   });
   /** Keep keyboard focus inside the review drawer while it is open. */
   useDialogFocusTrap(reviewOpen, reviewDialogRef, reviewCloseRef);
+  /**
+   * Stable focus fallback for the review drawer close (#7550). A full
+   * revert unmounts the Review-changes opener while the drawer is still
+   * open, so the shared escape hook has nothing attached to restore —
+   * the close effect below moves focus here instead of the body. The
+   * Save control is always rendered while the drawer can be open (the
+   * drawer requires {@code canEdit}), so it outlives the opener.
+   */
+  const saveButtonRef = useRef<HTMLButtonElement | null>(null);
   const [copyBusy, setCopyBusy] = useState(false);
   const [copyErrorKey, setCopyErrorKey] = useState<string | null>(null);
   const [copyErrorDetail, setCopyErrorDetail] = useState("");
@@ -2043,6 +2052,43 @@ export function EditorHost({
     }
     setReviewFocusTarget(null);
   }, [reviewOpen, reviewFocusTarget, reviewEntries]);
+
+  /**
+   * Fallback focus after the review drawer closes (#7550). The shared
+   * escape hook restores the invoking control, but a full revert
+   * unmounts the Review-changes opener while the drawer is still open —
+   * closing then (Close review or Escape) would drop keyboard focus to
+   * the document body. This runs after the shared restore (passive
+   * effect, after the hook's layout effect): when the close leaves
+   * focus on the body, move it to the stable Save control, else to the
+   * first enabled field. The opener-still-attached path keeps its
+   * existing restore and is untouched.
+   */
+  const reviewWasOpenRef = useRef(false);
+  useEffect(() => {
+    const wasOpen = reviewWasOpenRef.current;
+    reviewWasOpenRef.current = reviewOpen;
+    if (!wasOpen || reviewOpen) {
+      return;
+    }
+    if (
+      document.activeElement != null &&
+      document.activeElement !== document.body
+    ) {
+      return;
+    }
+    const save = saveButtonRef.current;
+    if (save && document.contains(save) && !save.disabled) {
+      save.focus();
+      return;
+    }
+    const firstField = document.querySelector<HTMLElement>(
+      '[data-testid^="editor-field-"]:not([disabled])',
+    );
+    if (firstField && document.contains(firstField)) {
+      firstField.focus();
+    }
+  }, [reviewOpen]);
 
   /**
    * Page-metadata dialog chrome (#5739): collapsible groups, auto-summary
@@ -5887,6 +5933,7 @@ export function EditorHost({
           {canEdit ? (
             <button
               type="button"
+              ref={saveButtonRef}
               className={`${styles.button} ${styles.buttonPrimary}`}
               data-testid="editor-save"
               disabled={saving || loading || payload == null}
