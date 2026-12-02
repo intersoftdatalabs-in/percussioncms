@@ -190,7 +190,6 @@ test.describe("React Content Editor review drawer", () => {
       expect(pageErrors, `console/page errors: ${pageErrors.join(" | ")}`).toEqual([]);
     },
   );
-
   test(
     "full revert unmounts the opener; close falls back to Save, not body (#7550)",
     { tag: ["@explorer-content-editor", "@editor"] },
@@ -217,6 +216,60 @@ test.describe("React Content Editor review drawer", () => {
       await page.screenshot({
         path: `test-results/live-proof-7550-review-fallback.png`,
       });
+    },
+  );
+
+  test(
+    "per-field revert is disabled while a save is in flight (#7549)",
+    { tag: ["@explorer-content-editor", "@editor"] },
+    async ({ page }) => {
+      const pageErrors = [];
+      consoleOn(page, pageErrors);
+      await stubEditorApis(page);
+      // Hold the fields PUT open so the test can observe the in-flight state.
+      await page.route(
+        "**/services/itemmanagement/item/fields/**",
+        async (route) => {
+          if (route.request().method() !== "PUT") {
+            await route.fallback();
+            return;
+          }
+          await new Promise((resolve) => setTimeout(resolve, 2000));
+          await route.fulfill({
+            status: 200,
+            contentType: "application/json",
+            body: JSON.stringify(fieldsBody()),
+          });
+        },
+      );
+      await page.goto(editorEntryUrl());
+      await expect(page.getByTestId("editor-field-sys_title")).toBeVisible({
+        timeout: 20_000,
+      });
+
+      await page.getByTestId("editor-field-sys_title").fill("Draft title");
+      await page.getByTestId("editor-review-open").click();
+      await expect(page.getByTestId("editor-review-drawer")).toBeVisible();
+
+      await page.getByTestId("editor-save").click();
+      // While the PUT is pending the per-field revert is disabled, so the
+      // in-flight draft cannot be clobbered (same pattern as bulk revert).
+      await expect(
+        page.getByTestId("editor-review-revert-sys_title"),
+      ).toBeDisabled();
+      // Live proof (C5, #7549): per-field revert disabled mid-save.
+      await page.screenshot({
+        path: `test-results/live-proof-7549-review-drawer-saving.png`,
+      });
+      // The draft the save captured is untouched by the disabled control.
+      await expect(page.getByTestId("editor-field-sys_title")).toHaveValue(
+        "Draft title",
+      );
+
+      await expect(page.getByTestId("editor-saved")).toBeVisible({
+        timeout: 20_000,
+      });
+      expect(pageErrors, `console/page errors: ${pageErrors.join(" | ")}`).toEqual([]);
     },
   );
 });

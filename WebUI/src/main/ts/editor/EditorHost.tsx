@@ -4333,9 +4333,16 @@ export function EditorHost({
    * never a fields PUT. Binary reverts remount the field widgets (same
    * epoch bump as bulk revert) so a picked or cleared file widget shows the
    * stored state again. Announces the revert and the remaining count; the
-   * drawer stays open so the operator can keep reviewing.
+   * drawer stays open so the operator can keep reviewing. A no-op while a
+   * save is in flight (#7549): the button is disabled (same pattern as the
+   * bulk-revert button) and this guard covers the race where a click lands
+   * after Save started — handleSave already captured the draft, so a revert
+   * here would persist anyway and be overwritten by the response.
    */
   function revertReviewField(name: string): void {
+    if (saving) {
+      return;
+    }
     const label = reviewEntryLabel(name, reviewLabels);
     if (pendingFiles[name] != null) {
       const next = { ...pendingFiles };
@@ -6625,6 +6632,7 @@ export function EditorHost({
                         aria-label={message(EDITOR_MSG.REVIEW_REVERT_FIELD, [
                           entryLabel,
                         ])}
+                        disabled={saving}
                         onClick={() => revertReviewField(entry.name)}
                       >
                         {message(EDITOR_MSG.REVIEW_REVERT_FIELD, [entryLabel])}

@@ -281,6 +281,7 @@ describe("EditorHost unsaved-changes review drawer (#7524)", () => {
     expect(screen.getByTestId("editor-review-drawer")).toBeTruthy();
   });
 
+
   it("falls back to Save when the opener unmounted after a full revert (#7550)", async () => {
     renderEdit({ saveFields: vi.fn() });
     await dirtyTitle();
@@ -327,5 +328,47 @@ describe("EditorHost unsaved-changes review drawer (#7524)", () => {
     expect(document.activeElement?.getAttribute("data-testid")).toBe(
       "editor-save",
     );
+  });
+
+  it("disables per-field revert during an in-flight save; a revert then is a no-op (#7549)", async () => {
+    let resolveSave!: (value: ItemEditorFields) => void;
+    const saveFields = vi
+      .fn()
+      .mockImplementation(
+        () =>
+          new Promise<ItemEditorFields>(
+            (resolve) => void (resolveSave = resolve),
+          ),
+      );
+    renderEdit({ saveFields });
+    await dirtyTitle();
+    await waitFor(() => {
+      expect(screen.getByTestId("editor-review-open")).toBeTruthy();
+    });
+    fireEvent.click(screen.getByTestId("editor-review-open"));
+    await waitFor(() => {
+      expect(screen.getByTestId("editor-review-revert-sys_title")).toBeTruthy();
+    });
+    fireEvent.click(screen.getByTestId("editor-save"));
+    await waitFor(() => {
+      expect(saveFields).toHaveBeenCalled();
+    });
+    // The PUT is pending: per-field revert is disabled like bulk revert.
+    await waitFor(() => {
+      expect(
+        screen.getByTestId("editor-review-revert-sys_title"),
+      ).toHaveProperty("disabled", true);
+    });
+    // A click that lands after Save started changes nothing: handleSave
+    // already captured the draft, so the revert is a guarded no-op.
+    fireEvent.click(screen.getByTestId("editor-review-revert-sys_title"));
+    expect(
+      (screen.getByTestId("editor-field-sys_title") as HTMLInputElement).value,
+    ).toBe("Draft title");
+    expect(screen.getByTestId("editor-review-row-sys_title")).toBeTruthy();
+    resolveSave(fields);
+    await waitFor(() => {
+      expect(screen.getByTestId("editor-saved")).toBeTruthy();
+    });
   });
 });
