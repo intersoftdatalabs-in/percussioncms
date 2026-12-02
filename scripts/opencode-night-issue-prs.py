@@ -585,7 +585,7 @@ def build_workflow_args(args: argparse.Namespace) -> str:
         "max_issues": args.max_issues,
         "base_branch": args.base_branch,
         "max_prs": args.max_prs,
-        "max_parallel_work": getattr(args, "max_parallel_work", 1),
+        "max_parallel_work": getattr(args, "max_parallel_work", 2),
         "include_pr_followup": bool(args.include_pr_followup),
         "low_priority_quota_pct": getattr(args, "low_priority_quota_pct", 20),
         "min_debt_slots": getattr(args, "min_debt_slots", 0),
@@ -677,7 +677,7 @@ def build_env(args: argparse.Namespace, worktree: Path, base_branch: str, report
     env["NIGHT_BASE_BRANCH"] = base_branch
     env["NIGHT_REPORT_PATH"] = str(report)
     env["NIGHT_OPERATOR"] = "opencode"
-    env["NIGHT_MAX_PARALLEL_WORK"] = str(getattr(args, "max_parallel_work", 1))
+    env["NIGHT_MAX_PARALLEL_WORK"] = str(getattr(args, "max_parallel_work", 2))
     env.setdefault("NIGHT_CODING_TOOL", "OpenCode")
     if getattr(args, "m2_isolate", True):
         # Per-worktree Maven local repo (#6707): night agents used to share
@@ -1000,7 +1000,7 @@ def main(argv: list[str] | None = None) -> int:
             len(cmd[-1]),
         )
         LOGGER.info("dry-run: cwd=%s", worktree)
-        LOGGER.info("dry-run: env NIGHT_WORKTREE_PATH=%s NIGHT_BASE_BRANCH=%s NIGHT_REPORT_PATH=%s NIGHT_MAX_PARALLEL_WORK=%s", worktree, base_branch, report, getattr(args, "max_parallel_work", 1))
+        LOGGER.info("dry-run: env NIGHT_WORKTREE_PATH=%s NIGHT_BASE_BRANCH=%s NIGHT_REPORT_PATH=%s NIGHT_MAX_PARALLEL_WORK=%s", worktree, base_branch, report, getattr(args, "max_parallel_work", 2))
         LOGGER.info(
             "dry-run: m2 isolation=%s repo=%s MAVEN_ARGS=%s",
             getattr(args, "m2_isolate", True),
