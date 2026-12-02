@@ -15,7 +15,7 @@
  * limitations under the License.
  */
 
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
   deleteTemplate,
   getTemplateDetail,
@@ -44,6 +44,7 @@ import {
 import { AssemblerPicker } from "./AssemblerPicker";
 import { DeleteTemplateDialog } from "./DeleteTemplateDialog";
 import { DESIGN_MSG } from "./messages";
+import { TemplateVersionHistoryPanel } from "./TemplateVersionHistoryPanel";
 import {
   mergeSlotPutRowError,
   precheckSaveInputs,
@@ -140,6 +141,19 @@ export function TemplateSourceEditor({
   const [assembler, setAssembler] = useState("");
   const [slotRows, setSlotRows] = useState<SlotEditorRow[]>([]);
   const [slotRowErrors, setSlotRowErrors] = useState<Array<string | null>>([]);
+  // Reload tick for post-restore resync (#7570): the restore writes a new
+  // head revision server-side, so the editor refetches and resets its
+  // baselines instead of reusing the pre-restore snapshot.
+  const [historyTick, setHistoryTick] = useState(0);
+  // Notice to surface after the post-restore refetch completes (the load
+  // effect clears transient banners when it starts).
+  const restoreNoticeRef = useRef<string | null>(null);
+  // Bumped after every successful template save so the history panel picks
+  // up the newly recorded revision (#7570).
+  const [saveTick, setSaveTick] = useState(0);
+  // True while the history panel runs a restore — Save stays disabled so a
+  // concurrent save cannot overwrite the restored head mid-resync (#7570).
+  const [historyRestoreBusy, setHistoryRestoreBusy] = useState(false);
   // Session stale-assembly mark for this template (saved-but-unpublished).
   // Unsaved dirtiness is derived below; both states share one banner.
   const [sessionStale, setSessionStale] = useState<StaleAssemblyState | null>(
@@ -167,6 +181,10 @@ export function TemplateSourceEditor({
         setSource(d.templateSource || "");
         setBindings(cloneBindings(d.bindings));
         setAssembler((d.assembler || "").trim());
+        if (restoreNoticeRef.current) {
+          setNotice(restoreNoticeRef.current);
+          restoreNoticeRef.current = null;
+        }
       })
       .catch((e: unknown) => {
         if (!cancelled) setError(editorErrMsg(e, DESIGN_MSG.EDITOR_LOAD_ERROR));
@@ -177,7 +195,7 @@ export function TemplateSourceEditor({
     return () => {
       cancelled = true;
     };
-  }, [idOrName]);
+  }, [idOrName, historyTick]);
 
   const initialBindings = cloneBindings(detail?.bindings);
   const initialAssembler = (detail?.assembler || "").trim();
@@ -339,6 +357,8 @@ export function TemplateSourceEditor({
         assembler: assembler.trim(),
         bindings: normalizeBindingsForSave(bindings),
       });
+      // The save recorded a new revision — refresh the history panel (#7570).
+      setSaveTick((n) => n + 1);
 
       const slotPuts = dirtySlotSaves(slotRows);
       const slotFailure = await persistSlotPuts(slotPuts);
@@ -656,12 +676,33 @@ export function TemplateSourceEditor({
             />
           </section>
 
+          {detail?.templateId != null ? (
+            <TemplateVersionHistoryPanel
+              templateId={detail.templateId}
+              templateKey={idOrName}
+              hasUnsavedChanges={dirty}
+              refreshKey={saveTick}
+              actionsDisabled={busy || deleteBusy}
+              onBusyChange={setHistoryRestoreBusy}
+              onRestored={({ fromRevision, snapshot }) => {
+                restoreNoticeRef.current = DESIGN_MSG.HIST_RESTORED.split(
+                  "{0}",
+                ).join(String(fromRevision)).split("{1}").join(
+                  String(snapshot.versionNumber),
+                );
+                setHistoryTick((n) => n + 1);
+                markTemplateAssemblySaved(detail?.name || idOrName);
+                setSessionStale("saved");
+              }}
+            />
+          ) : null}
+
           <div style={{ marginBottom: "16px", display: "flex", gap: 8 }}>
             <button
               type="button"
               data-testid="design-tpl-editor-save"
               aria-label={DESIGN_MSG.EDITOR_SAVE}
-              disabled={busy || deleteBusy || !dirty}
+              disabled={busy || deleteBusy || historyRestoreBusy || !dirty}
               onClick={() => void handleSave()}
               style={{
                 padding: "8px 16px",
@@ -669,7 +710,10 @@ export function TemplateSourceEditor({
                 color: "#fff",
                 border: "none",
                 borderRadius: "4px",
-                cursor: busy || deleteBusy || !dirty ? "not-allowed" : "pointer",
+                cursor:
+                  busy || deleteBusy || historyRestoreBusy || !dirty
+                    ? "not-allowed"
+                    : "pointer",
               }}
             >
               {DESIGN_MSG.EDITOR_SAVE}
