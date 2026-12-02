@@ -35,6 +35,8 @@ export const EDITOR_MSG = {
   SAVE_FAILED: "perc.ui.editor@Could not save the item.",
   SAVE_STALE:
     "perc.ui.editor@This item was saved with a newer revision. Reload and try again.",
+  SAVE_STALE_RETRY:
+    "perc.ui.editor@Reload latest and retry save",
   SAVED: "perc.ui.editor@Saved",
   REVERT: "perc.ui.editor@Revert changes",
   AUTOSAVE_NOTICE:
