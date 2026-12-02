@@ -4946,43 +4946,66 @@ export function EditorHost({
   /**
    * Post-guard half of {@code handleRecycle}. Split out so the
    * unsaved-changes dialog (#7523) can run it as the pending leave action.
+   *
+   * Kept flat on purpose (#7548): the resolve/recycle/navigate attempt and
+   * the failure mapping live in the helpers below so this orchestrator
+   * stays under the cognitive-complexity gate.
    */
   async function continueRecycle(): Promise<void> {
     if (contentId == null || !canRecycleFromEditor(mode)) {
       return;
     }
     setRecycleBusy(true);
-    setRecycledContentId(null);
-    setRecycleErrorKey(null);
-    setRecycleErrorDetail("");
+    resetRecycleOutcome();
     const itemId = String(contentId);
     try {
-      const target = await resolveRecycleTarget(itemId);
-      const resolved = editorRecycleItemPath(target);
-      if (!resolved.ok) {
-        setRecycleErrorKey(recycleErrorKeyFor(resolved.reason));
-        setRecycleErrorDetail("");
-        return;
-      }
-      await recycleItem(resolved.path);
-      setRecycledContentId(contentId);
-      const next = new URLSearchParams(params);
-      next.delete("contentId");
-      next.set("mode", "view");
-      next.delete("warningMessage");
-      setSearchParams(next);
+      await runRecycleAttempt(itemId);
     } catch (err) {
-      if (isSessionRedirectError(err)) {
-        return;
-      }
-      const reason = editorRecycleErrorReason(err);
-      setRecycleErrorKey(recycleErrorKeyFor(reason));
-      setRecycleErrorDetail(
-        formatApiError(err, message(recycleErrorKeyFor(reason))),
-      );
+      reportRecycleFailure(err);
     } finally {
       setRecycleBusy(false);
     }
+  }
+
+  /** Clears the previous recycle outcome before a new attempt starts. */
+  function resetRecycleOutcome(): void {
+    setRecycledContentId(null);
+    setRecycleErrorKey(null);
+    setRecycleErrorDetail("");
+  }
+
+  /**
+   * Resolves the recycle target, recycles it, and navigates the editor to
+   * view mode. Throws session/API failures to {@code reportRecycleFailure};
+   * an unresolvable path reports inline and returns normally.
+   */
+  async function runRecycleAttempt(itemId: string): Promise<void> {
+    const target = await resolveRecycleTarget(itemId);
+    const resolved = editorRecycleItemPath(target);
+    if (!resolved.ok) {
+      setRecycleErrorKey(recycleErrorKeyFor(resolved.reason));
+      setRecycleErrorDetail("");
+      return;
+    }
+    await recycleItem(resolved.path);
+    setRecycledContentId(contentId);
+    const next = new URLSearchParams(params);
+    next.delete("contentId");
+    next.set("mode", "view");
+    next.delete("warningMessage");
+    setSearchParams(next);
+  }
+
+  /** Maps a recycle attempt failure onto the recycle error notice. */
+  function reportRecycleFailure(err: unknown): void {
+    if (isSessionRedirectError(err)) {
+      return;
+    }
+    const reason = editorRecycleErrorReason(err);
+    setRecycleErrorKey(recycleErrorKeyFor(reason));
+    setRecycleErrorDetail(
+      formatApiError(err, message(recycleErrorKeyFor(reason))),
+    );
   }
 
   /**

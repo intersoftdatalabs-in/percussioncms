@@ -118,6 +118,20 @@ describe("EditorHost recycle missing/conflict (#6773)", () => {
     expect(recycleItem).toHaveBeenCalledTimes(1);
   });
 
+  it("shows the recycled notice with no error on success (#7548)", async () => {
+    const recycleItem = vi.fn().mockResolvedValue(undefined);
+    renderEdit({ confirmRecycle: vi.fn().mockReturnValue(true), recycleItem });
+    await waitFor(() => {
+      expect(screen.getByTestId("editor-recycle")).toBeTruthy();
+    });
+    fireEvent.click(screen.getByTestId("editor-recycle"));
+    await waitFor(() => {
+      expect(screen.getByTestId("editor-recycle-done")).toBeTruthy();
+    });
+    expect(screen.queryByTestId("editor-recycle-error")).toBeNull();
+    expect(recycleItem).toHaveBeenCalledTimes(1);
+  });
+
   it("cancel recycles nothing and shows no error", async () => {
     const recycleItem = vi.fn().mockResolvedValue(undefined);
     renderEdit({ confirmRecycle: vi.fn().mockReturnValue(false), recycleItem });
