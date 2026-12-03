@@ -324,6 +324,7 @@ slice, not this command.
 | 3 | Gadget load | INFO `Gadget registry single-load selection: … source=…` — modern `gadget-catalog.json` on the classpath; for converted customer gadgets, confirm the catalog entry you deployed is the one counted, not just the unchanged product catalog |
 | 4 | Error log | No mass `PSDefinitionSourceNotFoundException` / “expected modern vs legacy” errors for ids you converted |
 | 5 | Change record | `legacy-definition-xml-dry-run.md` / `.txt` pair (Step 2) plus `migration-dry-run.md` / `.txt` (page detail) archived; when Step 3A ran, the apply triple (`legacy-definition-xml-dry-run.md` / `.txt` re-render plus `legacy-definition-xml-apply-rollback.txt`) archived alongside; the Step-3B install-gate block (including any waiver record) kept with the install log; every NEEDS_OPERATOR_DECISION / BLOCKED row dispositioned |
+| 6 | Rescan provenance | Live `GET .../status` (or `?rescan=true`) `detectionSource` + `stale` recorded with the per-kind counts (`widgetCount` / `pageCount` / `gadgetCount`); a `stale: true` answer is last-known data — retry with `rescan=true` before signing off (#7646) |
 
 Convert incrementally: inventory → compile modern → deploy modern → smoke →
 then remove **that** XML.
@@ -356,6 +357,30 @@ GET /Rhythmyx/services/migration/legacy-definition-xml/status?rescan=true
 - Non-`Admin` callers get `403`; the Design-UI deprecation banner still uses
   its client-side assembler heuristic until it is wired to this endpoint
   (#7632).
+
+### Rescan provenance vs per-kind counts (#7646)
+
+The per-kind counts (`widgetCount` / `pageCount` / `gadgetCount`,
+`legacyFileCount`, `malformedFileCount`) always describe the DAO scan named
+by `detectionSource` — never a merged view. Read the counts through the
+provenance row that produced them:
+
+| `detectionSource` (+ `stale`) | Provenance | How to read the per-kind counts |
+|---|---|---|
+| `LAST_POLL`, `stale: false` | Last widget-repository poll | Routine state: per-kind counts are the latest poll; convert the kinds with non-zero counts. |
+| `ON_DEMAND`, `stale: false` | Fresh `?rescan=true` scan | Authoritative now-state: per-kind counts reflect the just-run scan; trust them over an older poll. |
+| `ON_DEMAND`, `stale: true` | Last-known detection (rescan failed) | Fail-open fallback: per-kind counts are the previous good scan, flagged so a failed rescan is never mistaken for a fresh check — retry with `rescan=true` once the underlying trouble clears. |
+| `UNAVAILABLE` (`detectionRan: false`) | No scan ran | No counts to trust yet: configure the install root and retry with `rescan=true`. |
+
+The same provenance labels (`Last poll detection`, `On-demand scan`,
+`Last-known detection (rescan failed)`) are available to Design-UI callers
+through the Vitest-covered `detectionProvenanceLabel()` /
+`countDetectionSourceTransitions()` helpers in
+`WebUI/src/main/ts/design/legacyTemplate.ts` (#7646), so a future banner
+slice can tell a fresh scan from last-known data without leaving the editor.
+No new `DESIGN_MSG` key is added in this slice: the Design messages catalog
+is owned by the sibling #7648 slice this cycle (hot-path exclusivity), and a
+TMX key can follow once that lands.
 
 ## Step 6 — Remove XML only for converted ids
 
