@@ -133,6 +133,18 @@ const KEYS = {
   STALE_BANNER_DISMISS: "perc.ui.design.modern@Dismiss",
   STALE_BANNER_DISMISS_ARIA:
     "perc.ui.design.modern@Dismiss stale-assembly warning for {0}",
+  LEGACY_BANNER_TITLE:
+    "perc.ui.design.modern@This template uses Legacy / XSL (compatibility only).",
+  LEGACY_BANNER_BODY:
+    "perc.ui.design.modern@Existing Legacy / XSL templates keep running in 8.2, but new work should use HTML-first, Markdown, or Velocity. Plan conversion with the Legacy definition XML upgrade path runbook (admin-legacy-definition-xml-upgrade-path: detect → dry-run → Step 3A apply) and the XSL and legacyAssembler support cookbook (admin-xsl-legacy-assembler).",
+  LEGACY_BANNER_MIGRATE:
+    "perc.ui.design.modern@To migrate this template in Design: choose HTML-first, Markdown, or Velocity in Assembler below, update Template source to match, then Save. Switching assembler does not rewrite source automatically. Server-side definition-XML apply (runbook Step 3A) runs from modules/perc-packages on install roots, not from this editor.",
+  LEGACY_BANNER_REVIEW_ASSEMBLER:
+    "perc.ui.design.modern@Review assembler options",
+  LEGACY_BANNER_REVIEW_ASSEMBLER_ARIA:
+    "perc.ui.design.modern@Review assembler options for {0}",
+  LEGACY_BANNER_ARIA:
+    "perc.ui.design.modern@Legacy template deprecation notice for {0}",
   SESSION_REDIRECT: "perc.ui.design.modern@Session expired — sign in again.",
   NONE: "perc.ui.design.modern@—",
   HIST_TITLE: "perc.ui.design.modern@Version history",

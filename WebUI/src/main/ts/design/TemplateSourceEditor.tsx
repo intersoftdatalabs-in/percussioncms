@@ -44,6 +44,13 @@ import {
 import { AssemblerPicker } from "./AssemblerPicker";
 import { DeleteTemplateDialog } from "./DeleteTemplateDialog";
 import { DESIGN_MSG } from "./messages";
+import {
+  isLegacyBackedTemplate,
+  LEGACY_RUNBOOK_PAGE_ID,
+  LEGACY_RUNBOOK_PAGE_TITLE,
+  LEGACY_XSL_PAGE_ID,
+  LEGACY_XSL_PAGE_TITLE,
+} from "./legacyTemplate";
 import { TemplateVersionHistoryPanel } from "./TemplateVersionHistoryPanel";
 import {
   mergeSlotPutRowError,
@@ -409,6 +416,23 @@ export function TemplateSourceEditor({
     setSessionStale(null);
   }
 
+  // Deprecation surfacing for legacy-backed templates (#7611 / parent #2626
+  // shim-6): banner + runbook pointer + in-editor migration entry (the
+  // Assembler picker below). Read-only for server-side definition-XML apply,
+  // which runs from modules/perc-packages, not from Design.
+  const showLegacyBanner = isLegacyBackedTemplate(detail);
+
+  function reviewLegacyAssemblerOptions(): void {
+    const select = document.getElementById("design-tpl-assembler-select");
+    if (select instanceof HTMLElement) {
+      select.focus();
+      // jsdom (Vitest) has no scrollIntoView; real browsers do.
+      if (typeof select.scrollIntoView === "function") {
+        select.scrollIntoView({ block: "nearest" });
+      }
+    }
+  }
+
   return (
     <div data-testid="design-tpl-editor">
       <button
@@ -485,6 +509,56 @@ export function TemplateSourceEditor({
               {DESIGN_MSG.STALE_BANNER_DISMISS}
             </button>
           ) : null}
+        </div>
+      ) : null}
+      {showLegacyBanner && detail ? (
+        <div
+          role="status"
+          data-testid="design-tpl-editor-legacy-banner"
+          aria-label={DESIGN_MSG.LEGACY_BANNER_ARIA.split("{0}").join(
+            detail.name || idOrName,
+          )}
+          style={{
+            border: `1px solid ${catalogColors.accent}`,
+            borderRadius: "4px",
+            padding: "8px 12px",
+            marginBottom: "8px",
+            background: "#fff4e5",
+          }}
+        >
+          <div style={{ fontWeight: 600 }}>
+            {DESIGN_MSG.LEGACY_BANNER_TITLE}
+          </div>
+          <div style={{ marginTop: "4px" }}>
+            {DESIGN_MSG.LEGACY_BANNER_BODY}
+          </div>
+          <div style={{ marginTop: "4px" }}>
+            {DESIGN_MSG.LEGACY_BANNER_MIGRATE}
+          </div>
+          <div
+            style={{ marginTop: "4px" }}
+            data-testid="design-tpl-editor-legacy-runbook"
+          >
+            {`${LEGACY_RUNBOOK_PAGE_TITLE} (${LEGACY_RUNBOOK_PAGE_ID}) · ${LEGACY_XSL_PAGE_TITLE} (${LEGACY_XSL_PAGE_ID})`}
+          </div>
+          <button
+            type="button"
+            data-testid="design-tpl-editor-legacy-review-assembler"
+            aria-label={DESIGN_MSG.LEGACY_BANNER_REVIEW_ASSEMBLER_ARIA.split(
+              "{0}",
+            ).join(detail.name || idOrName)}
+            onClick={reviewLegacyAssemblerOptions}
+            style={{
+              marginTop: "8px",
+              background: "transparent",
+              border: `1px solid ${catalogColors.softBorder}`,
+              borderRadius: "4px",
+              padding: "4px 8px",
+              cursor: "pointer",
+            }}
+          >
+            {DESIGN_MSG.LEGACY_BANNER_REVIEW_ASSEMBLER}
+          </button>
         </div>
       ) : null}
 

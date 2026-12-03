@@ -318,6 +318,28 @@ which items use which template, so dismissing is the operator's acknowledgment, 
 an automatic republish check. Navigating between Design and Publish keeps the list;
 clearing browser storage or signing out drops it.
 
+### Legacy-backed deprecation banner
+
+Templates still on **Legacy / XSL** (`legacyAssembler`) show a deprecation banner at
+the top of the Design editor, above the stale-assembly warning when both apply:
+
+- The banner names the two runbook pages that plan conversion:
+  [Legacy definition XML upgrade path](id:admin-legacy-definition-xml-upgrade-path)
+  (detect → dry-run → Step 3A opt-in apply) and
+  [XSL and legacyAssembler support](id:admin-xsl-legacy-assembler) (support statement
+  plus the short migration cookbook).
+- The banner's migration entry is the **Assembler** picker on the same editor:
+  **Review assembler options** moves focus to it. Choose **HTML-first**, **Markdown**,
+  or **Velocity**, update **Template source** to match the new language, then **Save**.
+  Switching assembler does not rewrite source automatically.
+- The banner is a pointer only for server-side definition-XML work: the Step 3A apply
+  migration runs from `modules/perc-packages` on install roots (backup-gated CLI), not
+  from Design, so Design offers no apply button for this object kind.
+
+Modern assemblers (HTML-first, Markdown, Velocity) and purpose assemblers (Page, Binary,
+Dispatch, Database) never show this banner, nor do templates on custom extensions the
+catalog cannot classify.
+
 ## Related
 
 - [XSL and legacyAssembler support](id:admin-xsl-legacy-assembler) — 8.2 XSL support statement and migration cookbook
