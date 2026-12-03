@@ -211,18 +211,40 @@ describe("ViewDetailPanel", () => {
     );
   });
 
-  it("disables save until the name is valid on create", () => {
+  it("gates Continue on a valid name and shows save only on the details step", () => {
     render(<ViewDetailPanel idOrName={null} onBack={() => undefined} />);
-    const save = screen.getByTestId("developer-vw-save") as HTMLButtonElement;
-    expect(save.disabled).toBe(true);
+    // Save lives on the details step — the identity step offers Continue.
+    expect(screen.queryByTestId("developer-vw-save")).toBeNull();
+    const next = screen.getByTestId(
+      "developer-vw-create-wizard-next",
+    ) as HTMLButtonElement;
+    expect(next.disabled).toBe(true);
     fireEvent.change(screen.getByTestId("developer-vw-name"), {
       target: { value: "has space" },
     });
-    expect(save.disabled).toBe(true);
+    expect(next.disabled).toBe(true);
     fireEvent.change(screen.getByTestId("developer-vw-name"), {
       target: { value: "MyView" },
     });
-    expect(save.disabled).toBe(false);
+    expect(next.disabled).toBe(false);
+    fireEvent.click(next);
+    expect(screen.getByTestId("developer-vw-create-wizard-step-1")).toBeTruthy();
+    expect(screen.queryByTestId("developer-vw-create-wizard-next")).toBeNull();
+    expect((screen.getByTestId("developer-vw-save") as HTMLButtonElement).disabled).toBe(false);
+  });
+
+  it("walks the wizard: identity then details then back", () => {
+    render(<ViewDetailPanel idOrName={null} onBack={() => undefined} />);
+    expect(screen.getByTestId("developer-vw-create-wizard-step-0")).toBeTruthy();
+    fireEvent.change(screen.getByTestId("developer-vw-name"), {
+      target: { value: "MyView" },
+    });
+    fireEvent.click(screen.getByTestId("developer-vw-create-wizard-next"));
+    expect(screen.getByTestId("developer-vw-create-wizard-step-1")).toBeTruthy();
+    expect(screen.getByTestId("developer-vw-description")).toBeTruthy();
+    fireEvent.click(screen.getByTestId("developer-vw-create-wizard-prev"));
+    expect(screen.getByTestId("developer-vw-create-wizard-step-0")).toBeTruthy();
+    expect(screen.getByTestId("developer-vw-name")).toBeTruthy();
   });
 
   it("creates a user CustomView with URL and hides field criteria", async () => {
@@ -241,6 +263,7 @@ describe("ViewDetailPanel", () => {
     fireEvent.change(screen.getByTestId("developer-vw-name"), {
       target: { value: "MyCustom" },
     });
+    fireEvent.click(screen.getByTestId("developer-vw-create-wizard-next"));
     fireEvent.change(screen.getByTestId("developer-vw-type"), {
       target: { value: "CustomView" },
     });
@@ -280,6 +303,7 @@ describe("ViewDetailPanel", () => {
     fireEvent.change(screen.getByTestId("developer-vw-name"), {
       target: { value: "MyCustom" },
     });
+    fireEvent.click(screen.getByTestId("developer-vw-create-wizard-next"));
     fireEvent.change(screen.getByTestId("developer-vw-type"), {
       target: { value: "CustomView" },
     });
@@ -505,6 +529,7 @@ describe("ViewDetailPanel", () => {
     fireEvent.change(screen.getByTestId("developer-vw-name"), {
       target: { value: "MyView" },
     });
+    fireEvent.click(screen.getByTestId("developer-vw-create-wizard-next"));
     fireEvent.click(screen.getByTestId("developer-vw-save"));
     await waitFor(() => {
       expect(screen.getByTestId("developer-vw-detail-error")).toBeTruthy();
@@ -529,6 +554,7 @@ describe("ViewDetailPanel", () => {
     fireEvent.change(screen.getByTestId("developer-vw-name"), {
       target: { value: "MyView" },
     });
+    fireEvent.click(screen.getByTestId("developer-vw-create-wizard-next"));
     fireEvent.click(screen.getByTestId("developer-vw-save"));
     await waitFor(() => {
       expect(screen.getByTestId("developer-vw-detail-error")).toBeTruthy();
@@ -553,6 +579,7 @@ describe("ViewDetailPanel", () => {
     fireEvent.change(screen.getByTestId("developer-vw-name"), {
       target: { value: "MyView" },
     });
+    fireEvent.click(screen.getByTestId("developer-vw-create-wizard-next"));
     fireEvent.click(screen.getByTestId("developer-vw-save"));
     await waitFor(() => {
       expect(screen.getByTestId("developer-vw-detail-error")).toBeTruthy();
@@ -577,6 +604,7 @@ describe("ViewDetailPanel", () => {
     fireEvent.change(screen.getByTestId("developer-vw-name"), {
       target: { value: "MyView" },
     });
+    fireEvent.click(screen.getByTestId("developer-vw-create-wizard-next"));
     fireEvent.click(screen.getByTestId("developer-vw-save"));
     fireEvent.click(screen.getByTestId("developer-vw-save"));
     expect(createView).toHaveBeenCalledTimes(1);
@@ -609,6 +637,7 @@ describe("ViewDetailPanel", () => {
     fireEvent.change(screen.getByTestId("developer-vw-label"), {
       target: { value: "My View" },
     });
+    fireEvent.click(screen.getByTestId("developer-vw-create-wizard-next"));
     fireEvent.change(screen.getByTestId("developer-vw-description"), {
       target: { value: "Created via SPA" },
     });
@@ -730,6 +759,7 @@ describe("ViewDetailPanel", () => {
     fireEvent.change(screen.getByTestId("developer-vw-name"), {
       target: { value: "MyHijack" },
     });
+    fireEvent.click(screen.getByTestId("developer-vw-create-wizard-next"));
     fireEvent.change(screen.getByTestId("developer-vw-type"), {
       target: { value: "CustomView" },
     });
@@ -766,6 +796,7 @@ describe("ViewDetailPanel", () => {
     fireEvent.change(screen.getByTestId("developer-vw-name"), {
       target: { value: "MyView" },
     });
+    fireEvent.click(screen.getByTestId("developer-vw-create-wizard-next"));
     fireEvent.click(screen.getByTestId("developer-vw-save"));
     await waitFor(() => {
       expect(screen.getByTestId("developer-vw-field-editor")).toBeTruthy();

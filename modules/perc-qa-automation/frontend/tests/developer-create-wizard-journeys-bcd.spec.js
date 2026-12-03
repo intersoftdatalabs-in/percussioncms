@@ -856,6 +856,7 @@ test.describe("Create wizard Journeys B-D trials (#7529)", () => {
       await expect(page.locator('[data-testid="developer-sr-detail"]')).toBeVisible();
       await page.locator('[data-testid="developer-sr-name"]').fill(searchName);
       await page.locator('[data-testid="developer-sr-label"]').fill(`${searchName} label`);
+      await page.locator('[data-testid="developer-sr-create-wizard-next"]').click();
       await page
         .locator('[data-testid="developer-sr-description"]')
         .fill("Journeys B-D trial search");
@@ -884,6 +885,7 @@ test.describe("Create wizard Journeys B-D trials (#7529)", () => {
       await expect(page.locator('[data-testid="developer-vw-detail"]')).toBeVisible();
       await page.locator('[data-testid="developer-vw-name"]').fill(viewName);
       await page.locator('[data-testid="developer-vw-label"]').fill(`${viewName} label`);
+      await page.locator('[data-testid="developer-vw-create-wizard-next"]').click();
       await page
         .locator('[data-testid="developer-vw-description"]')
         .fill("Journeys B-D trial view");

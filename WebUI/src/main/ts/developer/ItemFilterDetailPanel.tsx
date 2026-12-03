@@ -38,6 +38,10 @@ import {
   tableRow,
 } from "./catalogStyles";
 import { CatalogConfirmDialog } from "./CatalogConfirmDialog";
+import {
+  DeveloperCreateWizardShell,
+  type DeveloperCreateWizardStep,
+} from "./DeveloperCreateWizardShell";
 import { panelErrMsg } from "./errors";
 import {
   cloneRules,
@@ -83,6 +87,12 @@ function authtypeValue(raw: number | undefined | null): string {
   return raw == null ? "" : String(raw);
 }
 
+/** Create-flow wizard steps: identity first, rules + create last (#7530, parent #1690). */
+const IF_CREATE_STEPS: readonly DeveloperCreateWizardStep[] = [
+  { id: "identity", title: DEV_MSG.IF_WIZ_STEP_IDENTITY },
+  { id: "rules", title: DEV_MSG.IF_WIZ_STEP_RULES },
+];
+
 export function ItemFilterDetailPanel({
   idOrName,
   onBack,
@@ -109,6 +119,8 @@ export function ItemFilterDetailPanel({
   const [busy, setBusy] = useState(false);
   const [loading, setLoading] = useState(idOrName != null);
   const [confirmOpen, setConfirmOpen] = useState(false);
+  /** Create-flow wizard step (0 = identity, 1 = rules and create). */
+  const [createStep, setCreateStep] = useState(0);
   const inflight = useRef(false);
 
   useEffect(() => {
@@ -159,6 +171,10 @@ export function ItemFilterDetailPanel({
     rulesDirty;
   const canSave =
     !busy && dirty && isItemFilterWriteReady({ isNew, name });
+  // Step-0 Continue gate mirrors the identity half of canSave: name readiness
+  // only (rules live on step 1 and may stay empty — empty clears on write).
+  const canAdvanceCreate =
+    !busy && isItemFilterWriteReady({ isNew: true, name });
   const writeKey = idOrName || createdKey || normalizeFilterName(name);
 
   function applySaved(saved: ItemFilter): void {
@@ -284,21 +300,325 @@ export function ItemFilterDetailPanel({
     );
   }
 
+  // Create-wizard step bodies (#7530, parent #1690). Edit mode renders the
+  // same blocks flat below, so panel testids never change between modes.
+  const identityFields = (
+    <>
+      <div style={fieldStyle}>
+        <label htmlFor="if-name">{DEV_MSG.IF_FORM_NAME}</label>
+        <input
+          id="if-name"
+          data-testid="developer-if-name"
+          style={{ ...inputStyle, fontFamily: "monospace" }}
+          value={name}
+          disabled={!isNew || busy}
+          onChange={(e) => setName(e.target.value)}
+          autoComplete="off"
+        />
+        {!isNew ? (
+          <span style={{ color: catalogColors.muted, fontSize: "0.85rem" }}>
+            {DEV_MSG.IF_NAME_READONLY}
+          </span>
+        ) : (
+          <span style={{ color: catalogColors.muted, fontSize: "0.85rem" }}>
+            {DEV_MSG.IF_NAME_HINT}
+          </span>
+        )}
+      </div>
+      <div style={fieldStyle}>
+        <label htmlFor="if-desc">{DEV_MSG.IF_FORM_DESCRIPTION}</label>
+        <input
+          id="if-desc"
+          data-testid="developer-if-description"
+          style={inputStyle}
+          value={description}
+          disabled={busy}
+          onChange={(e) => setDescription(e.target.value)}
+        />
+      </div>
+      <div style={fieldStyle}>
+        <label htmlFor="if-parent">{DEV_MSG.IF_FORM_PARENT}</label>
+        <input
+          id="if-parent"
+          data-testid="developer-if-parent"
+          style={{ ...inputStyle, fontFamily: "monospace" }}
+          value={parentName}
+          disabled={busy}
+          onChange={(e) => setParentName(e.target.value)}
+          autoComplete="off"
+        />
+      </div>
+      <div style={fieldStyle}>
+        <label htmlFor="if-authtype">{DEV_MSG.IF_FORM_AUTHTYPE}</label>
+        <select
+          id="if-authtype"
+          data-testid="developer-if-authtype"
+          style={inputStyle}
+          value={legacyAuthtype}
+          disabled={busy}
+          onChange={(e) => setLegacyAuthtype(e.target.value)}
+        >
+          {AUTHTYPE_OPTIONS.map((opt) => (
+            <option key={opt.value || "none"} value={opt.value}>
+              {opt.label}
+            </option>
+          ))}
+        </select>
+      </div>
+    </>
+  );
+
+  const saveRow = (
+    <div style={{ display: "flex", gap: "8px", flexWrap: "wrap", marginBottom: "16px" }}>
+      <button
+        type="button"
+        data-testid="developer-if-save"
+        aria-label={DEV_MSG.IF_SAVE}
+        disabled={!canSave}
+        onClick={() => void handleSave()}
+        style={{
+          padding: "8px 16px",
+          background: canSave ? catalogColors.accent : catalogColors.disabled,
+          color: "#fff",
+          border: "none",
+          borderRadius: "4px",
+          cursor: canSave ? "pointer" : "not-allowed",
+        }}
+      >
+        {DEV_MSG.IF_SAVE}
+      </button>
+      <button
+        type="button"
+        data-testid="developer-if-cancel"
+        disabled={busy}
+        onClick={onBack}
+        style={{
+          padding: "8px 16px",
+          background: "transparent",
+          border: `1px solid ${catalogColors.softBorder}`,
+          borderRadius: "4px",
+          cursor: "pointer",
+        }}
+      >
+        {DEV_MSG.IF_CANCEL}
+      </button>
+      {!isNew && writeKey ? (
+        <button
+          type="button"
+          data-testid="developer-if-delete"
+          aria-label={DEV_MSG.IF_DELETE}
+          disabled={busy}
+          onClick={requestDelete}
+          style={{
+            padding: "8px 16px",
+            background: "#c53030",
+            color: "#fff",
+            border: "none",
+            borderRadius: "4px",
+            cursor: busy ? "wait" : "pointer",
+            marginLeft: "auto",
+          }}
+        >
+          {DEV_MSG.IF_DELETE}
+        </button>
+      ) : null}
+    </div>
+  );
+
+  const rulesSection = (
+    <section data-testid="developer-if-rules">
+      <h3 style={{ fontSize: "1rem" }}>{DEV_MSG.IF_RULES}</h3>
+      <p style={{ color: catalogColors.muted, fontSize: "0.9rem" }}>
+        {DEV_MSG.IF_RULES_HINT}
+      </p>
+      {draftRules.length === 0 ? (
+        <p
+          style={{ color: catalogColors.empty }}
+          data-testid="developer-if-rules-empty"
+        >
+          {DEV_MSG.IF_NONE}
+        </p>
+      ) : (
+        <div style={{ overflowX: "auto" }}>
+          <table
+            data-testid="developer-if-rules-table"
+            style={{
+              width: "100%",
+              borderCollapse: "collapse",
+              fontSize: "0.9rem",
+            }}
+          >
+            <thead>
+              <tr style={tableHeaderRow}>
+                <th style={{ padding: "8px" }}>{DEV_MSG.IF_COL_RULE}</th>
+                <th style={{ padding: "8px" }}>{DEV_MSG.IF_COL_PARAMS}</th>
+                <th style={{ padding: "8px" }}>{DEV_MSG.IF_COL_ACTIONS}</th>
+              </tr>
+            </thead>
+            <tbody>
+              {draftRules.map((r, i) => (
+                <tr
+                  key={r.ruleId?.stringValue || `draft-rule-${i}`}
+                  data-testid={`developer-if-rule-row-${i}`}
+                  style={tableRow}
+                >
+                  <td style={{ padding: "8px", verticalAlign: "top" }}>
+                    <input
+                      data-testid={`developer-if-rule-name-${i}`}
+                      style={{ ...inputStyle, fontFamily: "monospace", width: "100%" }}
+                      value={r.name ?? ""}
+                      disabled={busy}
+                      onChange={(e) => updateRule(i, { name: e.target.value })}
+                      autoComplete="off"
+                      aria-label={DEV_MSG.IF_COL_RULE}
+                    />
+                  </td>
+                  <td style={{ padding: "8px", verticalAlign: "top" }}>
+                    <div data-testid={`developer-if-rule-params-${i}`}>
+                      {(r.params || []).map((p, pi) => (
+                        <div
+                          key={`param-${i}-${pi}`}
+                          data-testid={`developer-if-rule-param-${i}-${pi}`}
+                          style={{
+                            display: "flex",
+                            gap: "6px",
+                            flexWrap: "wrap",
+                            marginBottom: "6px",
+                            alignItems: "center",
+                          }}
+                        >
+                          <input
+                            data-testid={`developer-if-rule-param-name-${i}-${pi}`}
+                            style={{ ...inputStyle, fontFamily: "monospace", flex: "1 1 100px" }}
+                            value={p.name ?? ""}
+                            disabled={busy}
+                            placeholder={DEV_MSG.IF_PARAM_NAME}
+                            onChange={(e) =>
+                              updateRuleParam(i, pi, { name: e.target.value })
+                            }
+                            autoComplete="off"
+                          />
+                          <input
+                            data-testid={`developer-if-rule-param-value-${i}-${pi}`}
+                            style={{ ...inputStyle, flex: "1 1 100px" }}
+                            value={p.value ?? ""}
+                            disabled={busy}
+                            placeholder={DEV_MSG.IF_PARAM_VALUE}
+                            onChange={(e) =>
+                              updateRuleParam(i, pi, { value: e.target.value })
+                            }
+                            autoComplete="off"
+                          />
+                          <button
+                            type="button"
+                            data-testid={`developer-if-rule-param-remove-${i}-${pi}`}
+                            aria-label={DEV_MSG.IF_PARAM_REMOVE}
+                            disabled={busy}
+                            onClick={() =>
+                              updateRule(i, {
+                                params: (r.params || []).filter((_, idx) => idx !== pi),
+                              })
+                            }
+                            style={actionButton}
+                          >
+                            {DEV_MSG.IF_PARAM_REMOVE}
+                          </button>
+                        </div>
+                      ))}
+                      <button
+                        type="button"
+                        data-testid={`developer-if-rule-param-add-${i}`}
+                        aria-label={DEV_MSG.IF_PARAM_ADD}
+                        disabled={busy}
+                        onClick={() =>
+                          updateRule(i, {
+                            params: [...(r.params || []), emptyParam()],
+                          })
+                        }
+                        style={actionButton}
+                      >
+                        {DEV_MSG.IF_PARAM_ADD}
+                      </button>
+                    </div>
+                  </td>
+                  <td style={{ padding: "8px", verticalAlign: "top" }}>
+                    <button
+                      type="button"
+                      data-testid={`developer-if-rule-remove-${i}`}
+                      aria-label={DEV_MSG.IF_RULE_REMOVE}
+                      disabled={busy}
+                      onClick={() =>
+                        setDraftRules((prev) => prev.filter((_, idx) => idx !== i))
+                      }
+                      style={actionButton}
+                    >
+                      {DEV_MSG.IF_RULE_REMOVE}
+                    </button>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+      <div
+        style={{
+          marginTop: "12px",
+          display: "flex",
+          gap: "8px",
+          flexWrap: "wrap",
+        }}
+      >
+        <button
+          type="button"
+          data-testid="developer-if-rule-add"
+          aria-label={DEV_MSG.IF_RULE_ADD}
+          disabled={busy}
+          onClick={() => setDraftRules((prev) => [...prev, emptyRule()])}
+          style={{
+            ...actionButton,
+            padding: "8px 12px",
+            background: catalogColors.accent,
+            color: "#fff",
+            border: "none",
+            cursor: busy ? "wait" : "pointer",
+          }}
+        >
+          {DEV_MSG.IF_RULE_ADD}
+        </button>
+        {draftRules.length > 0 ? (
+          <button
+            type="button"
+            data-testid="developer-if-rules-clear"
+            aria-label={DEV_MSG.IF_RULES_CLEAR}
+            disabled={busy}
+            onClick={() => setDraftRules([])}
+            style={actionButton}
+          >
+            {DEV_MSG.IF_RULES_CLEAR}
+          </button>
+        ) : null}
+      </div>
+    </section>
+  );
+
   const title = isNew
     ? DEV_MSG.IF_NEW
     : detail?.name || idOrName || DEV_MSG.IF_EDIT;
 
   return (
     <div data-testid="developer-if-detail">
-      <button
-        type="button"
-        onClick={onBack}
-        data-testid="developer-if-back"
-        aria-label={DEV_MSG.IF_BACK}
-        style={backButton}
-      >
-        ← {DEV_MSG.IF_BACK}
-      </button>
+      {!isNew ? (
+        <button
+          type="button"
+          onClick={onBack}
+          data-testid="developer-if-back"
+          aria-label={DEV_MSG.IF_BACK}
+          style={backButton}
+        >
+          ← {DEV_MSG.IF_BACK}
+        </button>
+      ) : null}
 
       {error ? (
         <div role="alert" data-testid="developer-if-detail-error" style={errorAlert}>
@@ -318,309 +638,51 @@ export function ItemFilterDetailPanel({
 
       {!loading && (isNew || detail) ? (
         <>
-          <header style={{ marginBottom: "16px" }}>
-            <h2 style={{ margin: "0 0 4px" }} data-testid="developer-if-detail-title">
-              {title}
-            </h2>
-            {!isNew && detail?.filterId?.stringValue ? (
-              <dl style={metaGrid}>
-                <dt>{DEV_MSG.IF_COL_GUID}</dt>
-                <dd style={{ margin: 0, ...monoCell }}>{detail.filterId.stringValue}</dd>
-              </dl>
-            ) : null}
-          </header>
+          {isNew ? (
+            <DeveloperCreateWizardShell
+              testIdPrefix="developer-if-create"
+              title={DEV_MSG.IF_NEW}
+              titleTestId="developer-if-detail-title"
+              exitLabel={DEV_MSG.IF_BACK}
+              exitTestId="developer-if-back"
+              exitAriaLabel={DEV_MSG.IF_BACK}
+              onExit={onBack}
+              steps={IF_CREATE_STEPS}
+              stepIndex={createStep}
+              onStepChange={setCreateStep}
+              canAdvance={canAdvanceCreate}
+              busy={busy}
+            >
+              {createStep === 0 ? (
+                identityFields
+              ) : (
+                <>
+                  {rulesSection}
+                  {saveRow}
+                </>
+              )}
+            </DeveloperCreateWizardShell>
+          ) : (
+            <>
+              <header style={{ marginBottom: "16px" }}>
+                <h2 style={{ margin: "0 0 4px" }} data-testid="developer-if-detail-title">
+                  {title}
+                </h2>
+                {detail?.filterId?.stringValue ? (
+                  <dl style={metaGrid}>
+                    <dt>{DEV_MSG.IF_COL_GUID}</dt>
+                    <dd style={{ margin: 0, ...monoCell }}>{detail.filterId.stringValue}</dd>
+                  </dl>
+                ) : null}
+              </header>
 
-          <div style={fieldStyle}>
-            <label htmlFor="if-name">{DEV_MSG.IF_FORM_NAME}</label>
-            <input
-              id="if-name"
-              data-testid="developer-if-name"
-              style={{ ...inputStyle, fontFamily: "monospace" }}
-              value={name}
-              disabled={!isNew || busy}
-              onChange={(e) => setName(e.target.value)}
-              autoComplete="off"
-            />
-            {!isNew ? (
-              <span style={{ color: catalogColors.muted, fontSize: "0.85rem" }}>
-                {DEV_MSG.IF_NAME_READONLY}
-              </span>
-            ) : (
-              <span style={{ color: catalogColors.muted, fontSize: "0.85rem" }}>
-                {DEV_MSG.IF_NAME_HINT}
-              </span>
-            )}
-          </div>
-          <div style={fieldStyle}>
-            <label htmlFor="if-desc">{DEV_MSG.IF_FORM_DESCRIPTION}</label>
-            <input
-              id="if-desc"
-              data-testid="developer-if-description"
-              style={inputStyle}
-              value={description}
-              disabled={busy}
-              onChange={(e) => setDescription(e.target.value)}
-            />
-          </div>
-          <div style={fieldStyle}>
-            <label htmlFor="if-parent">{DEV_MSG.IF_FORM_PARENT}</label>
-            <input
-              id="if-parent"
-              data-testid="developer-if-parent"
-              style={{ ...inputStyle, fontFamily: "monospace" }}
-              value={parentName}
-              disabled={busy}
-              onChange={(e) => setParentName(e.target.value)}
-              autoComplete="off"
-            />
-          </div>
-          <div style={fieldStyle}>
-            <label htmlFor="if-authtype">{DEV_MSG.IF_FORM_AUTHTYPE}</label>
-            <select
-              id="if-authtype"
-              data-testid="developer-if-authtype"
-              style={inputStyle}
-              value={legacyAuthtype}
-              disabled={busy}
-              onChange={(e) => setLegacyAuthtype(e.target.value)}
-            >
-              {AUTHTYPE_OPTIONS.map((opt) => (
-                <option key={opt.value || "none"} value={opt.value}>
-                  {opt.label}
-                </option>
-              ))}
-            </select>
-          </div>
+              {identityFields}
 
-          <div style={{ display: "flex", gap: "8px", flexWrap: "wrap", marginBottom: "16px" }}>
-            <button
-              type="button"
-              data-testid="developer-if-save"
-              aria-label={DEV_MSG.IF_SAVE}
-              disabled={!canSave}
-              onClick={() => void handleSave()}
-              style={{
-                padding: "8px 16px",
-                background: canSave ? catalogColors.accent : catalogColors.disabled,
-                color: "#fff",
-                border: "none",
-                borderRadius: "4px",
-                cursor: canSave ? "pointer" : "not-allowed",
-              }}
-            >
-              {DEV_MSG.IF_SAVE}
-            </button>
-            <button
-              type="button"
-              data-testid="developer-if-cancel"
-              disabled={busy}
-              onClick={onBack}
-              style={{
-                padding: "8px 16px",
-                background: "transparent",
-                border: `1px solid ${catalogColors.softBorder}`,
-                borderRadius: "4px",
-                cursor: "pointer",
-              }}
-            >
-              {DEV_MSG.IF_CANCEL}
-            </button>
-            {!isNew && writeKey ? (
-              <button
-                type="button"
-                data-testid="developer-if-delete"
-                aria-label={DEV_MSG.IF_DELETE}
-                disabled={busy}
-                onClick={requestDelete}
-                style={{
-                  padding: "8px 16px",
-                  background: "#c53030",
-                  color: "#fff",
-                  border: "none",
-                  borderRadius: "4px",
-                  cursor: busy ? "wait" : "pointer",
-                  marginLeft: "auto",
-                }}
-              >
-                {DEV_MSG.IF_DELETE}
-              </button>
-            ) : null}
-          </div>
+              {saveRow}
 
-          <section data-testid="developer-if-rules">
-            <h3 style={{ fontSize: "1rem" }}>{DEV_MSG.IF_RULES}</h3>
-            <p style={{ color: catalogColors.muted, fontSize: "0.9rem" }}>
-              {DEV_MSG.IF_RULES_HINT}
-            </p>
-            {draftRules.length === 0 ? (
-              <p
-                style={{ color: catalogColors.empty }}
-                data-testid="developer-if-rules-empty"
-              >
-                {DEV_MSG.IF_NONE}
-              </p>
-            ) : (
-              <div style={{ overflowX: "auto" }}>
-                <table
-                  data-testid="developer-if-rules-table"
-                  style={{
-                    width: "100%",
-                    borderCollapse: "collapse",
-                    fontSize: "0.9rem",
-                  }}
-                >
-                  <thead>
-                    <tr style={tableHeaderRow}>
-                      <th style={{ padding: "8px" }}>{DEV_MSG.IF_COL_RULE}</th>
-                      <th style={{ padding: "8px" }}>{DEV_MSG.IF_COL_PARAMS}</th>
-                      <th style={{ padding: "8px" }}>{DEV_MSG.IF_COL_ACTIONS}</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {draftRules.map((r, i) => (
-                      <tr
-                        key={r.ruleId?.stringValue || `draft-rule-${i}`}
-                        data-testid={`developer-if-rule-row-${i}`}
-                        style={tableRow}
-                      >
-                        <td style={{ padding: "8px", verticalAlign: "top" }}>
-                          <input
-                            data-testid={`developer-if-rule-name-${i}`}
-                            style={{ ...inputStyle, fontFamily: "monospace", width: "100%" }}
-                            value={r.name ?? ""}
-                            disabled={busy}
-                            onChange={(e) => updateRule(i, { name: e.target.value })}
-                            autoComplete="off"
-                            aria-label={DEV_MSG.IF_COL_RULE}
-                          />
-                        </td>
-                        <td style={{ padding: "8px", verticalAlign: "top" }}>
-                          <div data-testid={`developer-if-rule-params-${i}`}>
-                            {(r.params || []).map((p, pi) => (
-                              <div
-                                key={`param-${i}-${pi}`}
-                                data-testid={`developer-if-rule-param-${i}-${pi}`}
-                                style={{
-                                  display: "flex",
-                                  gap: "6px",
-                                  flexWrap: "wrap",
-                                  marginBottom: "6px",
-                                  alignItems: "center",
-                                }}
-                              >
-                                <input
-                                  data-testid={`developer-if-rule-param-name-${i}-${pi}`}
-                                  style={{ ...inputStyle, fontFamily: "monospace", flex: "1 1 100px" }}
-                                  value={p.name ?? ""}
-                                  disabled={busy}
-                                  placeholder={DEV_MSG.IF_PARAM_NAME}
-                                  onChange={(e) =>
-                                    updateRuleParam(i, pi, { name: e.target.value })
-                                  }
-                                  autoComplete="off"
-                                />
-                                <input
-                                  data-testid={`developer-if-rule-param-value-${i}-${pi}`}
-                                  style={{ ...inputStyle, flex: "1 1 100px" }}
-                                  value={p.value ?? ""}
-                                  disabled={busy}
-                                  placeholder={DEV_MSG.IF_PARAM_VALUE}
-                                  onChange={(e) =>
-                                    updateRuleParam(i, pi, { value: e.target.value })
-                                  }
-                                  autoComplete="off"
-                                />
-                                <button
-                                  type="button"
-                                  data-testid={`developer-if-rule-param-remove-${i}-${pi}`}
-                                  aria-label={DEV_MSG.IF_PARAM_REMOVE}
-                                  disabled={busy}
-                                  onClick={() =>
-                                    updateRule(i, {
-                                      params: (r.params || []).filter((_, idx) => idx !== pi),
-                                    })
-                                  }
-                                  style={actionButton}
-                                >
-                                  {DEV_MSG.IF_PARAM_REMOVE}
-                                </button>
-                              </div>
-                            ))}
-                            <button
-                              type="button"
-                              data-testid={`developer-if-rule-param-add-${i}`}
-                              aria-label={DEV_MSG.IF_PARAM_ADD}
-                              disabled={busy}
-                              onClick={() =>
-                                updateRule(i, {
-                                  params: [...(r.params || []), emptyParam()],
-                                })
-                              }
-                              style={actionButton}
-                            >
-                              {DEV_MSG.IF_PARAM_ADD}
-                            </button>
-                          </div>
-                        </td>
-                        <td style={{ padding: "8px", verticalAlign: "top" }}>
-                          <button
-                            type="button"
-                            data-testid={`developer-if-rule-remove-${i}`}
-                            aria-label={DEV_MSG.IF_RULE_REMOVE}
-                            disabled={busy}
-                            onClick={() =>
-                              setDraftRules((prev) => prev.filter((_, idx) => idx !== i))
-                            }
-                            style={actionButton}
-                          >
-                            {DEV_MSG.IF_RULE_REMOVE}
-                          </button>
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            )}
-            <div
-              style={{
-                marginTop: "12px",
-                display: "flex",
-                gap: "8px",
-                flexWrap: "wrap",
-              }}
-            >
-              <button
-                type="button"
-                data-testid="developer-if-rule-add"
-                aria-label={DEV_MSG.IF_RULE_ADD}
-                disabled={busy}
-                onClick={() => setDraftRules((prev) => [...prev, emptyRule()])}
-                style={{
-                  ...actionButton,
-                  padding: "8px 12px",
-                  background: catalogColors.accent,
-                  color: "#fff",
-                  border: "none",
-                  cursor: busy ? "wait" : "pointer",
-                }}
-              >
-                {DEV_MSG.IF_RULE_ADD}
-              </button>
-              {draftRules.length > 0 ? (
-                <button
-                  type="button"
-                  data-testid="developer-if-rules-clear"
-                  aria-label={DEV_MSG.IF_RULES_CLEAR}
-                  disabled={busy}
-                  onClick={() => setDraftRules([])}
-                  style={actionButton}
-                >
-                  {DEV_MSG.IF_RULES_CLEAR}
-                </button>
-              ) : null}
-            </div>
-          </section>
+              {rulesSection}
+            </>
+          )}
         </>
       ) : null}
       <CatalogConfirmDialog

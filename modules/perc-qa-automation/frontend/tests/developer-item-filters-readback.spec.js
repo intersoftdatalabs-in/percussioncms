@@ -236,14 +236,17 @@ test.describe("Developer item filters catalog readback (#6934)", () => {
     const name = uniqueFilterName("readback");
     const description = "qa6934 item filters catalog readback";
 
-    // Shell create (POST /services/itemfilters).
+    // Shell create (POST /services/itemfilters) via the create wizard.
     await page.locator('[data-testid="developer-if-new"]').click();
     await expect(page.locator('[data-testid="developer-if-detail"]')).toBeVisible();
-    const saveBtn = page.locator('[data-testid="developer-if-save"]');
-    await expect(saveBtn).toBeDisabled();
+    const nextBtn = page.locator('[data-testid="developer-if-create-wizard-next"]');
+    await expect(nextBtn).toBeDisabled();
     await page.locator('[data-testid="developer-if-name"]').fill(name);
-    await expect(saveBtn).toBeEnabled();
+    await expect(nextBtn).toBeEnabled();
     await page.locator('[data-testid="developer-if-description"]').fill(description);
+    await nextBtn.click();
+    const saveBtn = page.locator('[data-testid="developer-if-save"]');
+    await expect(saveBtn).toBeEnabled();
     await saveBtn.click();
     const notice = page.locator('[data-testid="developer-if-editor-notice"]');
     const saveError = page.locator('[data-testid="developer-if-detail-error"]');

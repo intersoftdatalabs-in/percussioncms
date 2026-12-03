@@ -37,9 +37,14 @@ editor and collect a **URL** instead.
 1. Sign in as **Admin** (write calls require the Admin role).
 2. Open **Developer → Views**, or deep-link
    `spa.jsp?entry=developer&section=views`.
-3. Click **New view**. Enter a **name**. Save stays disabled until the name
-   is valid (no spaces, no `*` / `%`, no `/` or `..`). Optional: label,
-   description, type (`View` default or `CustomView`), and display format id.
+3. Click **New view**. Create is a two-step wizard (shared create-wizard
+   chrome, #7530): step **1. Name and label** takes the **name**
+   (required — **Continue** stays disabled until the name is valid: no
+   spaces, no `*` / `%`, no `/` or `..`) and optional label. Step
+   **2. Details and create** takes the optional description, type (`View`
+   default or `CustomView`), and display format id. **Cancel** (either
+   step, or **Escape**) returns to the catalog and does not call the
+   server.
 4. For a **CustomView**, enter a classic relative **URL** (for example
    `../sys_cxViews/myapp.xml`). Save stays disabled until the URL is
    non-blank and valid (no schemes, no multi-segment `../` traversal). Field

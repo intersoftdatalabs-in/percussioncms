@@ -29,6 +29,7 @@ import {
   getViewDetail,
   isCustomViewType,
   isProtectedViewWrite,
+  isValidViewName,
   isValidViewUrl,
   isViewWriteReady,
   normalizeViewName,
@@ -60,6 +61,10 @@ import {
   tableRow,
 } from "./catalogStyles";
 import { CatalogConfirmDialog } from "./CatalogConfirmDialog";
+import {
+  DeveloperCreateWizardShell,
+  type DeveloperCreateWizardStep,
+} from "./DeveloperCreateWizardShell";
 import { panelErrMsg } from "./errors";
 import { FieldSourcePicker } from "./FieldSourcePicker";
 import { DEV_MSG } from "./messages";
@@ -103,6 +108,12 @@ function isViewGuidWriteKey(key: string | null | undefined): boolean {
   return /^\d+-18-\d+$/.test(key.trim());
 }
 
+/** Create-flow wizard steps: identity first, details + create last (#7530, parent #1690). */
+const VW_CREATE_STEPS: readonly DeveloperCreateWizardStep[] = [
+  { id: "identity", title: DEV_MSG.VW_WIZ_STEP_IDENTITY },
+  { id: "details", title: DEV_MSG.VW_WIZ_STEP_DETAILS },
+];
+
 export function ViewDetailPanel({
   idOrName,
   catalogGuid,
@@ -132,6 +143,8 @@ export function ViewDetailPanel({
   const [busy, setBusy] = useState(false);
   const [loading, setLoading] = useState(idOrName != null);
   const [confirmOpen, setConfirmOpen] = useState(false);
+  /** Create-flow wizard step (0 = identity, 1 = details and create). */
+  const [createStep, setCreateStep] = useState(0);
   const [executeResult, setExecuteResult] = useState<ViewExecuteResult | null>(null);
   const [executing, setExecuting] = useState(false);
   const [draftFields, setDraftFields] = useState<ViewFieldSummary[]>([]);
@@ -207,6 +220,9 @@ export function ViewDetailPanel({
     !protectedWrite &&
     dirty &&
     isViewWriteReady({ isNew, name, type, url });
+  // Step-0 Continue gate mirrors the identity half of canSave: name readiness
+  // only (type/URL live on step 1 and the save button enforces full readiness).
+  const canAdvanceCreate = !busy && !protectedWrite && isValidViewName(name);
   const objectGuid = resolveViewObjectGuid(detail, catalogGuid);
   const writeKey = objectGuid || idOrName || createdKey || normalizeViewName(name);
   const loadedFields = useMemo(
@@ -432,6 +448,189 @@ export function ViewDetailPanel({
     }
   }
 
+  // Create-wizard step bodies (#7530, parent #1690). Edit mode renders the
+  // same blocks flat below, so panel testids never change between modes.
+  const identityFields = (
+    <>
+      <div style={fieldStyle}>
+        <label htmlFor="vw-name">{DEV_MSG.VW_FORM_NAME}</label>
+        <input
+          id="vw-name"
+          data-testid="developer-vw-name"
+          style={{ ...inputStyle, fontFamily: "monospace" }}
+          value={name}
+          disabled={!isNew || busy}
+          onChange={(e) => setName(e.target.value)}
+          autoComplete="off"
+        />
+        {!isNew ? (
+          <span style={{ color: catalogColors.muted, fontSize: "0.85rem" }}>
+            {DEV_MSG.VW_NAME_READONLY}
+          </span>
+        ) : (
+          <span style={{ color: catalogColors.muted, fontSize: "0.85rem" }}>
+            {DEV_MSG.VW_NAME_HINT}
+          </span>
+        )}
+      </div>
+      <div style={fieldStyle}>
+        <label htmlFor="vw-label">{DEV_MSG.VW_FORM_LABEL}</label>
+        <input
+          id="vw-label"
+          data-testid="developer-vw-label"
+          style={inputStyle}
+          value={label}
+          disabled={busy || protectedWrite}
+          onChange={(e) => setLabel(e.target.value)}
+        />
+      </div>
+    </>
+  );
+
+  const detailsFields = (
+    <>
+      <div style={fieldStyle}>
+        <label htmlFor="vw-desc">{DEV_MSG.VW_FORM_DESCRIPTION}</label>
+        <input
+          id="vw-desc"
+          data-testid="developer-vw-description"
+          style={inputStyle}
+          value={description}
+          disabled={busy || protectedWrite}
+          onChange={(e) => setDescription(e.target.value)}
+        />
+      </div>
+      <div style={fieldStyle}>
+        <label htmlFor="vw-type">{DEV_MSG.VW_FORM_TYPE}</label>
+        <select
+          id="vw-type"
+          data-testid="developer-vw-type"
+          style={inputStyle}
+          value={canonicalViewType(type)}
+          disabled={busy || protectedWrite || !isNew}
+          onChange={(e) => setType(e.target.value)}
+        >
+          <option value={VIEW_TYPE_STANDARD}>{DEV_MSG.VW_KIND_STANDARD}</option>
+          <option value={VIEW_TYPE_CUSTOM}>{DEV_MSG.VW_KIND_CUSTOM}</option>
+        </select>
+      </div>
+      {isCustomViewType(type) ? (
+        <div style={fieldStyle}>
+          <label htmlFor="vw-url">{DEV_MSG.VW_FORM_URL}</label>
+          <input
+            id="vw-url"
+            data-testid="developer-vw-url"
+            style={{ ...inputStyle, fontFamily: "monospace" }}
+            value={url}
+            disabled={busy || protectedWrite}
+            onChange={(e) => setUrl(e.target.value)}
+            autoComplete="off"
+          />
+          <span style={{ color: catalogColors.muted, fontSize: "0.85rem" }}>
+            {DEV_MSG.VW_URL_HINT}
+          </span>
+        </div>
+      ) : null}
+      <div style={fieldStyle}>
+        <label htmlFor="vw-df">{DEV_MSG.VW_FORM_DF}</label>
+        <input
+          id="vw-df"
+          data-testid="developer-vw-display-format"
+          style={{ ...inputStyle, fontFamily: "monospace" }}
+          value={displayFormatId}
+          disabled={busy || protectedWrite}
+          onChange={(e) => setDisplayFormatId(e.target.value)}
+          autoComplete="off"
+        />
+      </div>
+
+      {protectedWrite ? (
+        <p
+          data-testid="developer-vw-protected-hint"
+          style={{ color: catalogColors.muted, fontSize: "0.9rem" }}
+        >
+          {DEV_MSG.VW_PROTECTED}
+        </p>
+      ) : null}
+    </>
+  );
+
+  const saveRow = (
+    <div style={{ display: "flex", gap: "8px", flexWrap: "wrap", marginBottom: "16px" }}>
+      <button
+        type="button"
+        data-testid="developer-vw-save"
+        aria-label={DEV_MSG.VW_SAVE}
+        disabled={!canSave}
+        onClick={() => void handleSave()}
+        style={{
+          padding: "8px 16px",
+          background: canSave ? catalogColors.accent : catalogColors.disabled,
+          color: "#fff",
+          border: "none",
+          borderRadius: "4px",
+          cursor: canSave ? "pointer" : "not-allowed",
+        }}
+      >
+        {DEV_MSG.VW_SAVE}
+      </button>
+      {customUrl && !isNew ? (
+        <button
+          type="button"
+          data-testid="developer-vw-execute"
+          aria-label={DEV_MSG.VW_EXECUTE}
+          disabled={!canExecute}
+          onClick={() => void handleExecute()}
+          style={{
+            padding: "8px 16px",
+            background: canExecute ? catalogColors.accent : catalogColors.disabled,
+            color: "#fff",
+            border: "none",
+            borderRadius: "4px",
+            cursor: canExecute ? "pointer" : "not-allowed",
+          }}
+        >
+          {executing ? DEV_MSG.VW_EXECUTING : DEV_MSG.VW_EXECUTE}
+        </button>
+      ) : null}
+      <button
+        type="button"
+        data-testid="developer-vw-cancel"
+        disabled={busy}
+        onClick={onBack}
+        style={{
+          padding: "8px 16px",
+          background: "transparent",
+          border: `1px solid ${catalogColors.softBorder}`,
+          borderRadius: "4px",
+          cursor: "pointer",
+        }}
+      >
+        {DEV_MSG.VW_CANCEL}
+      </button>
+      {!isNew && writeKey && !protectedWrite ? (
+        <button
+          type="button"
+          data-testid="developer-vw-delete"
+          aria-label={DEV_MSG.VW_DELETE}
+          disabled={busy}
+          onClick={requestDelete}
+          style={{
+            padding: "8px 16px",
+            background: "#c53030",
+            color: "#fff",
+            border: "none",
+            borderRadius: "4px",
+            cursor: busy ? "wait" : "pointer",
+            marginLeft: "auto",
+          }}
+        >
+          {DEV_MSG.VW_DELETE}
+        </button>
+      ) : null}
+    </div>
+  );
+
   const title = isNew
     ? DEV_MSG.VW_NEW
     : detail?.label || detail?.name || idOrName || DEV_MSG.VW_EDIT;
@@ -443,15 +642,17 @@ export function ViewDetailPanel({
 
   return (
     <div data-testid="developer-vw-detail">
-      <button
-        type="button"
-        onClick={onBack}
-        data-testid="developer-vw-back"
-        aria-label={DEV_MSG.VW_BACK}
-        style={backButton}
-      >
-        ← {DEV_MSG.VW_BACK}
-      </button>
+      {!isNew ? (
+        <button
+          type="button"
+          onClick={onBack}
+          data-testid="developer-vw-back"
+          aria-label={DEV_MSG.VW_BACK}
+          style={backButton}
+        >
+          ← {DEV_MSG.VW_BACK}
+        </button>
+      ) : null}
 
       {error ? (
         <div role="alert" data-testid="developer-vw-detail-error" style={errorAlert}>
@@ -471,203 +672,64 @@ export function ViewDetailPanel({
 
       {!loading && (isNew || detail) ? (
         <>
-          <header style={{ marginBottom: "16px" }}>
-            <h2 style={{ margin: "0 0 4px" }} data-testid="developer-vw-detail-title">
-              {title}
-            </h2>
-            {!isNew && detail?.description && !dirty ? (
-              <p style={{ marginTop: "8px", color: catalogColors.muted }}>{detail.description}</p>
-            ) : null}
-            {!isNew ? (
-              <dl style={metaGrid}>
-                <dt>{DEV_MSG.VW_COL_GUID}</dt>
-                <dd
-                  style={{ margin: 0, ...monoCell }}
-                  data-testid="developer-vw-detail-guid"
-                >
-                  {objectGuid || "—"}
-                </dd>
-                <dt>{DEV_MSG.VW_COL_MAX}</dt>
-                <dd style={{ margin: 0 }}>
-                  {detail?.maximumResultSize != null ? String(detail.maximumResultSize) : "—"}
-                </dd>
-                <dt>{DEV_MSG.VW_COL_CASE}</dt>
-                <dd style={{ margin: 0 }}>
-                  {detail?.caseSensitive ? DEV_MSG.YES : DEV_MSG.NO}
-                </dd>
-              </dl>
-            ) : null}
-          </header>
+          {isNew ? (
+            <DeveloperCreateWizardShell
+              testIdPrefix="developer-vw-create"
+              title={DEV_MSG.VW_NEW}
+              titleTestId="developer-vw-detail-title"
+              exitLabel={DEV_MSG.VW_BACK}
+              exitTestId="developer-vw-back"
+              exitAriaLabel={DEV_MSG.VW_BACK}
+              onExit={onBack}
+              steps={VW_CREATE_STEPS}
+              stepIndex={createStep}
+              onStepChange={setCreateStep}
+              canAdvance={canAdvanceCreate}
+              busy={busy}
+            >
+              {createStep === 0 ? (
+                identityFields
+              ) : (
+                <>
+                  {detailsFields}
+                  {saveRow}
+                </>
+              )}
+            </DeveloperCreateWizardShell>
+          ) : (
+            <>
+              <header style={{ marginBottom: "16px" }}>
+                <h2 style={{ margin: "0 0 4px" }} data-testid="developer-vw-detail-title">
+                  {title}
+                </h2>
+                {detail?.description && !dirty ? (
+                  <p style={{ marginTop: "8px", color: catalogColors.muted }}>{detail.description}</p>
+                ) : null}
+                <dl style={metaGrid}>
+                  <dt>{DEV_MSG.VW_COL_GUID}</dt>
+                  <dd
+                    style={{ margin: 0, ...monoCell }}
+                    data-testid="developer-vw-detail-guid"
+                  >
+                    {objectGuid || "—"}
+                  </dd>
+                  <dt>{DEV_MSG.VW_COL_MAX}</dt>
+                  <dd style={{ margin: 0 }}>
+                    {detail?.maximumResultSize != null ? String(detail.maximumResultSize) : "—"}
+                  </dd>
+                  <dt>{DEV_MSG.VW_COL_CASE}</dt>
+                  <dd style={{ margin: 0 }}>
+                    {detail?.caseSensitive ? DEV_MSG.YES : DEV_MSG.NO}
+                  </dd>
+                </dl>
+              </header>
 
-          <div style={fieldStyle}>
-            <label htmlFor="vw-name">{DEV_MSG.VW_FORM_NAME}</label>
-            <input
-              id="vw-name"
-              data-testid="developer-vw-name"
-              style={{ ...inputStyle, fontFamily: "monospace" }}
-              value={name}
-              disabled={!isNew || busy}
-              onChange={(e) => setName(e.target.value)}
-              autoComplete="off"
-            />
-            {!isNew ? (
-              <span style={{ color: catalogColors.muted, fontSize: "0.85rem" }}>
-                {DEV_MSG.VW_NAME_READONLY}
-              </span>
-            ) : (
-              <span style={{ color: catalogColors.muted, fontSize: "0.85rem" }}>
-                {DEV_MSG.VW_NAME_HINT}
-              </span>
-            )}
-          </div>
-          <div style={fieldStyle}>
-            <label htmlFor="vw-label">{DEV_MSG.VW_FORM_LABEL}</label>
-            <input
-              id="vw-label"
-              data-testid="developer-vw-label"
-              style={inputStyle}
-              value={label}
-              disabled={busy || protectedWrite}
-              onChange={(e) => setLabel(e.target.value)}
-            />
-          </div>
-          <div style={fieldStyle}>
-            <label htmlFor="vw-desc">{DEV_MSG.VW_FORM_DESCRIPTION}</label>
-            <input
-              id="vw-desc"
-              data-testid="developer-vw-description"
-              style={inputStyle}
-              value={description}
-              disabled={busy || protectedWrite}
-              onChange={(e) => setDescription(e.target.value)}
-            />
-          </div>
-          <div style={fieldStyle}>
-            <label htmlFor="vw-type">{DEV_MSG.VW_FORM_TYPE}</label>
-            <select
-              id="vw-type"
-              data-testid="developer-vw-type"
-              style={inputStyle}
-              value={canonicalViewType(type)}
-              disabled={busy || protectedWrite || !isNew}
-              onChange={(e) => setType(e.target.value)}
-            >
-              <option value={VIEW_TYPE_STANDARD}>{DEV_MSG.VW_KIND_STANDARD}</option>
-              <option value={VIEW_TYPE_CUSTOM}>{DEV_MSG.VW_KIND_CUSTOM}</option>
-            </select>
-          </div>
-          {isCustomViewType(type) ? (
-            <div style={fieldStyle}>
-              <label htmlFor="vw-url">{DEV_MSG.VW_FORM_URL}</label>
-              <input
-                id="vw-url"
-                data-testid="developer-vw-url"
-                style={{ ...inputStyle, fontFamily: "monospace" }}
-                value={url}
-                disabled={busy || protectedWrite}
-                onChange={(e) => setUrl(e.target.value)}
-                autoComplete="off"
-              />
-              <span style={{ color: catalogColors.muted, fontSize: "0.85rem" }}>
-                {DEV_MSG.VW_URL_HINT}
-              </span>
-            </div>
-          ) : null}
-          <div style={fieldStyle}>
-            <label htmlFor="vw-df">{DEV_MSG.VW_FORM_DF}</label>
-            <input
-              id="vw-df"
-              data-testid="developer-vw-display-format"
-              style={{ ...inputStyle, fontFamily: "monospace" }}
-              value={displayFormatId}
-              disabled={busy || protectedWrite}
-              onChange={(e) => setDisplayFormatId(e.target.value)}
-              autoComplete="off"
-            />
-          </div>
+              {identityFields}
+              {detailsFields}
 
-          {protectedWrite ? (
-            <p
-              data-testid="developer-vw-protected-hint"
-              style={{ color: catalogColors.muted, fontSize: "0.9rem" }}
-            >
-              {DEV_MSG.VW_PROTECTED}
-            </p>
-          ) : null}
-
-          <div style={{ display: "flex", gap: "8px", flexWrap: "wrap", marginBottom: "16px" }}>
-            <button
-              type="button"
-              data-testid="developer-vw-save"
-              aria-label={DEV_MSG.VW_SAVE}
-              disabled={!canSave}
-              onClick={() => void handleSave()}
-              style={{
-                padding: "8px 16px",
-                background: canSave ? catalogColors.accent : catalogColors.disabled,
-                color: "#fff",
-                border: "none",
-                borderRadius: "4px",
-                cursor: canSave ? "pointer" : "not-allowed",
-              }}
-            >
-              {DEV_MSG.VW_SAVE}
-            </button>
-            {customUrl && !isNew ? (
-              <button
-                type="button"
-                data-testid="developer-vw-execute"
-                aria-label={DEV_MSG.VW_EXECUTE}
-                disabled={!canExecute}
-                onClick={() => void handleExecute()}
-                style={{
-                  padding: "8px 16px",
-                  background: canExecute ? catalogColors.accent : catalogColors.disabled,
-                  color: "#fff",
-                  border: "none",
-                  borderRadius: "4px",
-                  cursor: canExecute ? "pointer" : "not-allowed",
-                }}
-              >
-                {executing ? DEV_MSG.VW_EXECUTING : DEV_MSG.VW_EXECUTE}
-              </button>
-            ) : null}
-            <button
-              type="button"
-              data-testid="developer-vw-cancel"
-              disabled={busy}
-              onClick={onBack}
-              style={{
-                padding: "8px 16px",
-                background: "transparent",
-                border: `1px solid ${catalogColors.softBorder}`,
-                borderRadius: "4px",
-                cursor: "pointer",
-              }}
-            >
-              {DEV_MSG.VW_CANCEL}
-            </button>
-            {!isNew && writeKey && !protectedWrite ? (
-              <button
-                type="button"
-                data-testid="developer-vw-delete"
-                aria-label={DEV_MSG.VW_DELETE}
-                disabled={busy}
-                onClick={requestDelete}
-                style={{
-                  padding: "8px 16px",
-                  background: "#c53030",
-                  color: "#fff",
-                  border: "none",
-                  borderRadius: "4px",
-                  cursor: busy ? "wait" : "pointer",
-                  marginLeft: "auto",
-                }}
-              >
-                {DEV_MSG.VW_DELETE}
-              </button>
-            ) : null}
-          </div>
+              {saveRow}
+            </>
+          )}
 
           {detail ? (
             <>

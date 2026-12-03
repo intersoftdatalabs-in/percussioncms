@@ -105,12 +105,16 @@ test.describe("Developer view editor (#4085 / UI-07)", () => {
 
     await page.locator('[data-testid="developer-vw-new"]').click();
     await expect(page.locator('[data-testid="developer-vw-detail"]')).toBeVisible();
-    const saveBtn = page.locator('[data-testid="developer-vw-save"]');
-    await expect(saveBtn).toBeDisabled();
+    const nextBtn = page.locator('[data-testid="developer-vw-create-wizard-next"]');
+    await expect(nextBtn).toBeDisabled();
 
     await page.locator('[data-testid="developer-vw-name"]').fill(viewName);
     await page.locator('[data-testid="developer-vw-label"]').fill(viewLabel);
+    await expect(nextBtn).toBeEnabled();
+    await nextBtn.click();
+
     await page.locator('[data-testid="developer-vw-description"]').fill("SPA UI-07 create");
+    const saveBtn = page.locator('[data-testid="developer-vw-save"]');
     await expect(saveBtn).toBeEnabled();
     await saveBtn.click();
 
@@ -157,6 +161,7 @@ test.describe("Developer view editor (#4085 / UI-07)", () => {
     await page.locator('[data-testid="developer-vw-new"]').click();
     await expect(page.locator('[data-testid="developer-vw-detail"]')).toBeVisible();
     await page.locator('[data-testid="developer-vw-name"]').fill(viewName);
+    await page.locator('[data-testid="developer-vw-create-wizard-next"]').click();
     await page.locator('[data-testid="developer-vw-save"]').click();
 
     const notice = page.locator('[data-testid="developer-vw-editor-notice"]');
@@ -174,6 +179,7 @@ test.describe("Developer view editor (#4085 / UI-07)", () => {
     await page.locator('[data-testid="developer-vw-new"]').click();
     await expect(page.locator('[data-testid="developer-vw-detail"]')).toBeVisible();
     await page.locator('[data-testid="developer-vw-name"]').fill(viewName);
+    await page.locator('[data-testid="developer-vw-create-wizard-next"]').click();
     await page.locator('[data-testid="developer-vw-save"]').click();
     await expect(err).toBeVisible({ timeout: 20_000 });
     await expect(err).toContainText(/already exists|409|duplicate/i);

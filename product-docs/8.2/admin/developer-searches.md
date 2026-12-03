@@ -31,13 +31,18 @@ full Workbench FTS query designer.
 1. Sign in as **Admin** (write calls require the Admin role).
 2. Open **Developer → Searches**, or deep-link
    `spa.jsp?entry=developer&section=searches`.
-3. Click **New search**. Enter a **name**. Save stays disabled until the name
-   is valid (no spaces, no `*` / `%`, no `/` or `..`). Optional: label,
-   description, type (`StandardSearch` default, `CustomSearch`, or user
-   `Search`), and display format id. For **Custom**, enter a **URL**: `http` /
-   `https`, or a site-relative path starting with `/` (typically `/Rhythmyx/…`).
-   Spaces, `javascript:` / `data:` schemes, and protocol-relative `//` URLs are
-   rejected. Save stays disabled until the URL is valid.
+3. Click **New search**. Create is a two-step wizard (shared
+   create-wizard chrome, #7530): step **1. Name and label** takes the
+   **name** (required — **Continue** stays disabled until the name is valid:
+   no spaces, no `*` / `%`, no `/` or `..`) and optional label. Step
+   **2. Details and create** takes the optional description, type
+   (`StandardSearch` default, `CustomSearch`, or user `Search`), and
+   display format id. For **Custom**, enter a **URL**: `http` / `https`,
+   or a site-relative path starting with `/` (typically `/Rhythmyx/…`).
+   Spaces, `javascript:` / `data:` schemes, and protocol-relative `//` URLs
+   are rejected. Save stays disabled until the URL is valid. **Cancel**
+   (either step, or **Escape**) returns to the catalog and does not call
+   the server.
 4. Click **Save**. A duplicate name is **409** and the editor shows that the
    search already exists. An invalid name is **400**. A missing or invalid
    custom URL is **400** and the editor shows that a URL is required. A

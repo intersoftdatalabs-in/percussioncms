@@ -26,6 +26,7 @@ import {
   getSearchDetail,
   isCustomSearchType,
   isSearchWriteReady,
+  isValidSearchName,
   isValidSearchUrl,
   normalizeSearchName,
   normalizeSearchUrl,
@@ -42,6 +43,10 @@ import {
   tableRow,
 } from "./catalogStyles";
 import { CatalogConfirmDialog } from "./CatalogConfirmDialog";
+import {
+  DeveloperCreateWizardShell,
+  type DeveloperCreateWizardStep,
+} from "./DeveloperCreateWizardShell";
 import { panelErrMsg } from "./errors";
 import { FieldSourcePicker } from "./FieldSourcePicker";
 import { DEV_MSG } from "./messages";
@@ -102,6 +107,12 @@ function typeFromDetail(detail: SearchDef | null, fallback: string): string {
   return fallback;
 }
 
+/** Create-flow wizard steps: identity first, details + create last (#7530, parent #1690). */
+const SR_CREATE_STEPS: readonly DeveloperCreateWizardStep[] = [
+  { id: "identity", title: DEV_MSG.SR_WIZ_STEP_IDENTITY },
+  { id: "details", title: DEV_MSG.SR_WIZ_STEP_DETAILS },
+];
+
 export function SearchDetailPanel({
   idOrName,
   onBack,
@@ -132,6 +143,8 @@ export function SearchDetailPanel({
   const [busy, setBusy] = useState(false);
   const [loading, setLoading] = useState(idOrName != null);
   const [confirmOpen, setConfirmOpen] = useState(false);
+  /** Create-flow wizard step (0 = identity, 1 = details and create). */
+  const [createStep, setCreateStep] = useState(0);
   const inflight = useRef(false);
 
   useEffect(() => {
@@ -188,6 +201,9 @@ export function SearchDetailPanel({
     displayFormatId !== loadedDf;
   const canSave =
     !busy && dirty && !packaged && isSearchWriteReady({ isNew, name, type, url });
+  // Step-0 Continue gate mirrors the identity half of canSave: name readiness
+  // only (type/URL live on step 1 and the save button enforces full readiness).
+  const canAdvanceCreate = !busy && !packaged && isValidSearchName(name);
   const loadedFields = normalizeSearchFields(detail?.fields);
   const hideFieldEditor = packaged || customUrl;
   const fields = hideFieldEditor ? loadedFields : draftFields;
@@ -357,6 +373,164 @@ export function SearchDetailPanel({
     }
   }
 
+  // Create-wizard step bodies (#7530, parent #1690). Edit mode renders the
+  // same blocks flat below, so panel testids never change between modes.
+  const identityFields = (
+    <>
+      <div style={fieldStyle}>
+        <label htmlFor="sr-name">{DEV_MSG.SR_FORM_NAME}</label>
+        <input
+          id="sr-name"
+          data-testid="developer-sr-name"
+          style={{ ...inputStyle, fontFamily: "monospace" }}
+          value={name}
+          disabled={!isNew || busy}
+          onChange={(e) => setName(e.target.value)}
+          autoComplete="off"
+        />
+        {!isNew ? (
+          <span style={{ color: catalogColors.muted, fontSize: "0.85rem" }}>
+            {DEV_MSG.SR_NAME_READONLY}
+          </span>
+        ) : (
+          <span style={{ color: catalogColors.muted, fontSize: "0.85rem" }}>
+            {DEV_MSG.SR_NAME_HINT}
+          </span>
+        )}
+      </div>
+      <div style={fieldStyle}>
+        <label htmlFor="sr-label">{DEV_MSG.SR_FORM_LABEL}</label>
+        <input
+          id="sr-label"
+          data-testid="developer-sr-label"
+          style={inputStyle}
+          value={label}
+          disabled={busy || packaged}
+          onChange={(e) => setLabel(e.target.value)}
+        />
+      </div>
+    </>
+  );
+
+  const detailsFields = (
+    <>
+      <div style={fieldStyle}>
+        <label htmlFor="sr-desc">{DEV_MSG.SR_FORM_DESCRIPTION}</label>
+        <input
+          id="sr-desc"
+          data-testid="developer-sr-description"
+          style={inputStyle}
+          value={description}
+          disabled={busy || packaged}
+          onChange={(e) => setDescription(e.target.value)}
+        />
+      </div>
+      <div style={fieldStyle}>
+        <label htmlFor="sr-type">{DEV_MSG.SR_FORM_TYPE}</label>
+        <select
+          id="sr-type"
+          data-testid="developer-sr-type"
+          style={inputStyle}
+          value={type}
+          disabled={busy || packaged}
+          onChange={(e) => setType(e.target.value)}
+        >
+          {TYPE_OPTIONS.map((opt) => (
+            <option key={opt.value} value={opt.value}>
+              {typeLabel(opt.kind)}
+            </option>
+          ))}
+        </select>
+      </div>
+      {customUrl ? (
+        <div style={fieldStyle}>
+          <label htmlFor="sr-url">{DEV_MSG.SR_FORM_URL}</label>
+          <input
+            id="sr-url"
+            data-testid="developer-sr-url"
+            style={{ ...inputStyle, fontFamily: "monospace" }}
+            value={url}
+            disabled={busy || packaged}
+            onChange={(e) => setUrl(e.target.value)}
+            autoComplete="off"
+          />
+          <span style={{ color: catalogColors.muted, fontSize: "0.85rem" }}>
+            {DEV_MSG.SR_URL_HINT}
+          </span>
+        </div>
+      ) : null}
+      <div style={fieldStyle}>
+        <label htmlFor="sr-df">{DEV_MSG.SR_FORM_DF}</label>
+        <input
+          id="sr-df"
+          data-testid="developer-sr-display-format"
+          style={{ ...inputStyle, fontFamily: "monospace" }}
+          value={displayFormatId}
+          disabled={busy || packaged}
+          onChange={(e) => setDisplayFormatId(e.target.value)}
+          autoComplete="off"
+        />
+      </div>
+    </>
+  );
+
+  const saveRow = (
+    <div style={{ display: "flex", gap: "8px", flexWrap: "wrap", marginBottom: "16px" }}>
+      <button
+        type="button"
+        data-testid="developer-sr-save"
+        aria-label={DEV_MSG.SR_SAVE}
+        disabled={!canSave}
+        onClick={() => void handleSave()}
+        style={{
+          padding: "8px 16px",
+          background: canSave ? catalogColors.accent : catalogColors.disabled,
+          color: "#fff",
+          border: "none",
+          borderRadius: "4px",
+          cursor: canSave ? "pointer" : "not-allowed",
+        }}
+      >
+        {DEV_MSG.SR_SAVE}
+      </button>
+      <button
+        type="button"
+        data-testid="developer-sr-cancel"
+        disabled={busy}
+        onClick={onBack}
+        style={{
+          padding: "8px 16px",
+          background: "transparent",
+          border: `1px solid ${catalogColors.softBorder}`,
+          borderRadius: "4px",
+          cursor: "pointer",
+        }}
+      >
+        {DEV_MSG.SR_CANCEL}
+      </button>
+      {!isNew && writeKey ? (
+        <button
+          type="button"
+          data-testid="developer-sr-delete"
+          aria-label={DEV_MSG.SR_DELETE}
+          disabled={busy}
+          onClick={requestDelete}
+          style={{
+            padding: "8px 16px",
+            background: "#c53030",
+            color: "#fff",
+            border: "none",
+            borderRadius: "4px",
+            cursor: busy ? "wait" : "pointer",
+            marginLeft: "auto",
+          }}
+        >
+          {DEV_MSG.SR_DELETE}
+        </button>
+      ) : null}
+    </div>
+  );
+
   const title = isNew
     ? DEV_MSG.SR_NEW
     : detail?.label || detail?.name || idOrName || DEV_MSG.SR_EDIT;
@@ -368,15 +542,17 @@ export function SearchDetailPanel({
 
   return (
     <div data-testid="developer-sr-detail">
-      <button
-        type="button"
-        onClick={onBack}
-        data-testid="developer-sr-back"
-        aria-label={DEV_MSG.SR_BACK}
-        style={backButton}
-      >
-        ← {DEV_MSG.SR_BACK}
-      </button>
+      {!isNew ? (
+        <button
+          type="button"
+          onClick={onBack}
+          data-testid="developer-sr-back"
+          aria-label={DEV_MSG.SR_BACK}
+          style={backButton}
+        >
+          ← {DEV_MSG.SR_BACK}
+        </button>
+      ) : null}
 
       {error ? (
         <div role="alert" data-testid="developer-sr-detail-error" style={errorAlert}>
@@ -396,169 +572,57 @@ export function SearchDetailPanel({
 
       {!loading && (isNew || detail) ? (
         <>
-          <header style={{ marginBottom: "16px" }}>
-            <h2 style={{ margin: "0 0 4px" }} data-testid="developer-sr-detail-title">
-              {title}
-            </h2>
-            {!isNew && detail?.description && !dirty ? (
-              <p style={{ marginTop: "8px", color: catalogColors.muted }}>{detail.description}</p>
-            ) : null}
-            {!isNew && detail?.guid?.stringValue ? (
-              <dl style={metaGrid}>
-                <dt>{DEV_MSG.SR_COL_MAX}</dt>
-                <dd style={{ margin: 0 }}>
-                  {detail.maximumResultSize != null ? String(detail.maximumResultSize) : "—"}
-                </dd>
-                <dt>{DEV_MSG.SR_COL_CASE}</dt>
-                <dd style={{ margin: 0 }}>{detail.caseSensitive ? DEV_MSG.YES : DEV_MSG.NO}</dd>
-              </dl>
-            ) : null}
-          </header>
+          {isNew ? (
+            <DeveloperCreateWizardShell
+              testIdPrefix="developer-sr-create"
+              title={DEV_MSG.SR_NEW}
+              titleTestId="developer-sr-detail-title"
+              exitLabel={DEV_MSG.SR_BACK}
+              exitTestId="developer-sr-back"
+              exitAriaLabel={DEV_MSG.SR_BACK}
+              onExit={onBack}
+              steps={SR_CREATE_STEPS}
+              stepIndex={createStep}
+              onStepChange={setCreateStep}
+              canAdvance={canAdvanceCreate}
+              busy={busy}
+            >
+              {createStep === 0 ? (
+                identityFields
+              ) : (
+                <>
+                  {detailsFields}
+                  {saveRow}
+                </>
+              )}
+            </DeveloperCreateWizardShell>
+          ) : (
+            <>
+              <header style={{ marginBottom: "16px" }}>
+                <h2 style={{ margin: "0 0 4px" }} data-testid="developer-sr-detail-title">
+                  {title}
+                </h2>
+                {detail?.description && !dirty ? (
+                  <p style={{ marginTop: "8px", color: catalogColors.muted }}>{detail.description}</p>
+                ) : null}
+                {detail?.guid?.stringValue ? (
+                  <dl style={metaGrid}>
+                    <dt>{DEV_MSG.SR_COL_MAX}</dt>
+                    <dd style={{ margin: 0 }}>
+                      {detail.maximumResultSize != null ? String(detail.maximumResultSize) : "—"}
+                    </dd>
+                    <dt>{DEV_MSG.SR_COL_CASE}</dt>
+                    <dd style={{ margin: 0 }}>{detail.caseSensitive ? DEV_MSG.YES : DEV_MSG.NO}</dd>
+                  </dl>
+                ) : null}
+              </header>
 
-          <div style={fieldStyle}>
-            <label htmlFor="sr-name">{DEV_MSG.SR_FORM_NAME}</label>
-            <input
-              id="sr-name"
-              data-testid="developer-sr-name"
-              style={{ ...inputStyle, fontFamily: "monospace" }}
-              value={name}
-              disabled={!isNew || busy}
-              onChange={(e) => setName(e.target.value)}
-              autoComplete="off"
-            />
-            {!isNew ? (
-              <span style={{ color: catalogColors.muted, fontSize: "0.85rem" }}>
-                {DEV_MSG.SR_NAME_READONLY}
-              </span>
-            ) : (
-              <span style={{ color: catalogColors.muted, fontSize: "0.85rem" }}>
-                {DEV_MSG.SR_NAME_HINT}
-              </span>
-            )}
-          </div>
-          <div style={fieldStyle}>
-            <label htmlFor="sr-label">{DEV_MSG.SR_FORM_LABEL}</label>
-            <input
-              id="sr-label"
-              data-testid="developer-sr-label"
-              style={inputStyle}
-              value={label}
-              disabled={busy || packaged}
-              onChange={(e) => setLabel(e.target.value)}
-            />
-          </div>
-          <div style={fieldStyle}>
-            <label htmlFor="sr-desc">{DEV_MSG.SR_FORM_DESCRIPTION}</label>
-            <input
-              id="sr-desc"
-              data-testid="developer-sr-description"
-              style={inputStyle}
-              value={description}
-              disabled={busy || packaged}
-              onChange={(e) => setDescription(e.target.value)}
-            />
-          </div>
-          <div style={fieldStyle}>
-            <label htmlFor="sr-type">{DEV_MSG.SR_FORM_TYPE}</label>
-            <select
-              id="sr-type"
-              data-testid="developer-sr-type"
-              style={inputStyle}
-              value={type}
-              disabled={busy || packaged}
-              onChange={(e) => setType(e.target.value)}
-            >
-              {TYPE_OPTIONS.map((opt) => (
-                <option key={opt.value} value={opt.value}>
-                  {typeLabel(opt.kind)}
-                </option>
-              ))}
-            </select>
-          </div>
-          {customUrl ? (
-            <div style={fieldStyle}>
-              <label htmlFor="sr-url">{DEV_MSG.SR_FORM_URL}</label>
-              <input
-                id="sr-url"
-                data-testid="developer-sr-url"
-                style={{ ...inputStyle, fontFamily: "monospace" }}
-                value={url}
-                disabled={busy || packaged}
-                onChange={(e) => setUrl(e.target.value)}
-                autoComplete="off"
-              />
-              <span style={{ color: catalogColors.muted, fontSize: "0.85rem" }}>
-                {DEV_MSG.SR_URL_HINT}
-              </span>
-            </div>
-          ) : null}
-          <div style={fieldStyle}>
-            <label htmlFor="sr-df">{DEV_MSG.SR_FORM_DF}</label>
-            <input
-              id="sr-df"
-              data-testid="developer-sr-display-format"
-              style={{ ...inputStyle, fontFamily: "monospace" }}
-              value={displayFormatId}
-              disabled={busy || packaged}
-              onChange={(e) => setDisplayFormatId(e.target.value)}
-              autoComplete="off"
-            />
-          </div>
+              {identityFields}
+              {detailsFields}
 
-          <div style={{ display: "flex", gap: "8px", flexWrap: "wrap", marginBottom: "16px" }}>
-            <button
-              type="button"
-              data-testid="developer-sr-save"
-              aria-label={DEV_MSG.SR_SAVE}
-              disabled={!canSave}
-              onClick={() => void handleSave()}
-              style={{
-                padding: "8px 16px",
-                background: canSave ? catalogColors.accent : catalogColors.disabled,
-                color: "#fff",
-                border: "none",
-                borderRadius: "4px",
-                cursor: canSave ? "pointer" : "not-allowed",
-              }}
-            >
-              {DEV_MSG.SR_SAVE}
-            </button>
-            <button
-              type="button"
-              data-testid="developer-sr-cancel"
-              disabled={busy}
-              onClick={onBack}
-              style={{
-                padding: "8px 16px",
-                background: "transparent",
-                border: `1px solid ${catalogColors.softBorder}`,
-                borderRadius: "4px",
-                cursor: "pointer",
-              }}
-            >
-              {DEV_MSG.SR_CANCEL}
-            </button>
-            {!isNew && writeKey ? (
-              <button
-                type="button"
-                data-testid="developer-sr-delete"
-                aria-label={DEV_MSG.SR_DELETE}
-                disabled={busy}
-                onClick={requestDelete}
-                style={{
-                  padding: "8px 16px",
-                  background: "#c53030",
-                  color: "#fff",
-                  border: "none",
-                  borderRadius: "4px",
-                  cursor: busy ? "wait" : "pointer",
-                  marginLeft: "auto",
-                }}
-              >
-                {DEV_MSG.SR_DELETE}
-              </button>
-            ) : null}
-          </div>
+              {saveRow}
+            </>
+          )}
 
           {detail ? (
             <>

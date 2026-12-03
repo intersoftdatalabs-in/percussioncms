@@ -26,10 +26,14 @@ Admin REST contract — it is **not** the classic Workbench rule-builder UI.
 1. Sign in as **Admin** (write calls require the Admin role).
 2. Open **Developer → Item Filters**, or deep-link
    `spa.jsp?entry=developer&section=item-filters`.
-3. Click **New item filter**. Enter a **name**. Save stays disabled until the
-   name is valid (no spaces, no `*` / `%`, no `/` or `..`). Optional:
-   description, parent filter name, and legacy authtype. You may also **Add
-   rule** before the first save.
+3. Click **New item filter**. Create is a two-step wizard (shared
+   create-wizard chrome, #7530): step **1. Name and settings** takes the
+   **name** (required — **Continue** stays disabled until the name is valid:
+   no spaces, no `*` / `%`, no `/` or `..`), plus optional description,
+   parent filter name, and legacy authtype. Step **2. Rules and create**
+   hosts the rules editor (**Add rule** before the first save stays
+   available here). **Cancel** (either step, or **Escape**) returns to the
+   catalog and does not call the server.
 4. Click **Save**. A duplicate name is **409** and the editor shows that the
    filter already exists. An invalid name or rule is **400**. A non-Admin
    session is **403**. After a successful create, the name field is read-only.

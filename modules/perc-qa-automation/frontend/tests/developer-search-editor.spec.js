@@ -105,12 +105,16 @@ test.describe("Developer search editor (#4076 / UI-06)", () => {
 
     await page.locator('[data-testid="developer-sr-new"]').click();
     await expect(page.locator('[data-testid="developer-sr-detail"]')).toBeVisible();
-    const saveBtn = page.locator('[data-testid="developer-sr-save"]');
-    await expect(saveBtn).toBeDisabled();
+    const nextBtn = page.locator('[data-testid="developer-sr-create-wizard-next"]');
+    await expect(nextBtn).toBeDisabled();
 
     await page.locator('[data-testid="developer-sr-name"]').fill(searchName);
     await page.locator('[data-testid="developer-sr-label"]').fill(searchLabel);
+    await expect(nextBtn).toBeEnabled();
+    await nextBtn.click();
+
     await page.locator('[data-testid="developer-sr-description"]').fill("SPA UI-06 create");
+    const saveBtn = page.locator('[data-testid="developer-sr-save"]');
     await expect(saveBtn).toBeEnabled();
     await saveBtn.click();
 
@@ -157,6 +161,7 @@ test.describe("Developer search editor (#4076 / UI-06)", () => {
     await page.locator('[data-testid="developer-sr-new"]').click();
     await expect(page.locator('[data-testid="developer-sr-detail"]')).toBeVisible();
     await page.locator('[data-testid="developer-sr-name"]').fill(searchName);
+    await page.locator('[data-testid="developer-sr-create-wizard-next"]').click();
     await page.locator('[data-testid="developer-sr-save"]').click();
 
     const notice = page.locator('[data-testid="developer-sr-editor-notice"]');
@@ -174,6 +179,7 @@ test.describe("Developer search editor (#4076 / UI-06)", () => {
     await page.locator('[data-testid="developer-sr-new"]').click();
     await expect(page.locator('[data-testid="developer-sr-detail"]')).toBeVisible();
     await page.locator('[data-testid="developer-sr-name"]').fill(searchName);
+    await page.locator('[data-testid="developer-sr-create-wizard-next"]').click();
     await page.locator('[data-testid="developer-sr-save"]').click();
     await expect(err).toBeVisible({ timeout: 20_000 });
     await expect(err).toContainText(/already exists|409|duplicate/i);

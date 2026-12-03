@@ -95,7 +95,11 @@ describe("ItemFiltersPanel", () => {
     });
     fireEvent.click(screen.getByTestId("developer-if-new"));
     expect(screen.getByTestId("developer-if-detail")).toBeTruthy();
-    expect(screen.getByTestId("developer-if-save")).toBeDisabled();
+    // Save lives on the rules step; the identity step gates Continue.
+    expect(screen.queryByTestId("developer-if-save")).toBeNull();
+    expect(
+      screen.getByTestId("developer-if-create-wizard-next"),
+    ).toBeTruthy();
     expect(detailMock).not.toHaveBeenCalled();
   });
 
