@@ -76,9 +76,63 @@ function unexpectedConsoleErrors(errors) {
   });
 }
 
+function comparePayload(id, rev1, rev2) {
+  const changed = rev1 !== rev2;
+  return {
+    ItemRevisionCompare: {
+      itemId: String(id),
+      rev1,
+      rev2,
+      fields: changed
+        ? [
+            {
+              name: "displaytitle",
+              leftValue: "Home live",
+              rightValue: "Home draft",
+              changed: true,
+            },
+            {
+              name: "sys_title",
+              leftValue: "Home",
+              rightValue: "Home",
+              changed: false,
+            },
+          ]
+        : [],
+    },
+  };
+}
+
+async function stubRevisionCompare(page) {
+  // Restore confirm verify-first diff (#7648): current-vs-revision fields.
+  await page.route("**/itemmanagement/item/compare/**", async (route) => {
+    const match = route
+      .request()
+      .url()
+      .match(/\/compare\/([^/]+)\/(\d+)\/(\d+)/);
+    const id = match ? match[1] : "42";
+    const rev1 = match ? Number(match[2]) : 2;
+    const rev2 = match ? Number(match[3]) : 1;
+    await route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify(comparePayload(id, rev1, rev2)),
+    });
+  });
+}
+
 async function stubExplorerList(page, extraChildren = []) {
   // Synthetic row 42 is not a CMS item. Fulfill the selection side-calls
   // so checkout-owner and template menus do not 404/500 on the server.
+  // Visibility identity (#6783) omits unknown ids server-side; the stub
+  // returns the same empty batch so menus stay permissive.
+  await page.route("**/rest/explorer/identity/batch", async (route) => {
+    await route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify([]),
+    });
+  });
   await page.route("**/explorer/list-columns**", async (route) => {
     const folderPath =
       new URL(route.request().url()).searchParams.get("folderPath") || "/";
@@ -235,6 +289,7 @@ test.describe("modern React Content Explorer — restore one older revision", ()
         }
       });
       await stubExplorerList(page);
+      await stubRevisionCompare(page);
       await page.route("**/itemmanagement/item/revisions/**", async (route) => {
         await route.fulfill({
           status: 200,
@@ -295,6 +350,87 @@ test.describe("modern React Content Explorer — restore one older revision", ()
   );
 
   test(
+    "restore confirm shows a read-only current-vs-revision diff before restore",
+    { tag: ["@explorer-restore-revision", "@explorer-revisions", "@explorer"] },
+    async ({ page }) => {
+      const pageErrors = [];
+      const consoleErrors = [];
+      const restoreUrls = [];
+      page.on("pageerror", (err) => {
+        pageErrors.push(String(err));
+      });
+      page.on("console", (msg) => {
+        if (msg.type() === "error") {
+          consoleErrors.push(msg.text());
+        }
+      });
+      await stubExplorerList(page);
+      await stubRevisionCompare(page);
+      let restoredVerify = false;
+      await page.route("**/itemmanagement/item/revisions/**", async (route) => {
+        await route.fulfill({
+          status: 200,
+          contentType: "application/json",
+          body: JSON.stringify(summary(restoredVerify ? 1 : 2)),
+        });
+      });
+      await page.route("**/itemmanagement/item/restoreRevision/**", async (route) => {
+        restoreUrls.push(route.request().url());
+        restoredVerify = true;
+        await route.fulfill({
+          status: 200,
+          contentType: "application/json",
+          body: "{}",
+        });
+      });
+
+      await openExplorer(page);
+      const itemRow = page.locator('[data-testid="detail-row-42"][data-row-kind="item"]');
+      await expect(itemRow).toBeVisible({ timeout: 20_000 });
+      await itemRow.click();
+      await openRevisions(page);
+      await expect(page.locator('[data-testid="revisions-current"]')).toHaveAttribute(
+        "data-current-rev",
+        "2",
+        { timeout: 10_000 },
+      );
+
+      await page.locator('[data-testid="revisions-restore-1"]').click();
+      const confirm = page.locator('[data-testid="revisions-restore-confirm"]');
+      await expect(confirm).toBeVisible();
+      const verifyTable = page.locator('[data-testid="revisions-restore-verify-table"]');
+      await expect(verifyTable).toBeVisible({ timeout: 10_000 });
+      const changedRow = page.locator(
+        '[data-testid="revisions-restore-verify-row-displaytitle"]',
+      );
+      await expect(changedRow).toHaveAttribute("data-testid-changed", "true");
+      await expect(changedRow).toContainText("Home live");
+      await expect(changedRow).toContainText("Home draft");
+      // Read-only: no inputs, selects, textareas, or buttons inside the verify section.
+      const verify = page.locator('[data-testid="revisions-restore-verify"]');
+      expect(await verify.locator("input,select,textarea,button").count()).toBe(0);
+      expect(restoreUrls).toEqual([]);
+      await page.screenshot({ path: "test-results/live-proof-7648-restore-verify.png" });
+
+      await page.locator('[data-testid="revisions-restore-ok"]').click();
+      await expect(page.locator('[data-testid="revisions-current"]')).toHaveAttribute(
+        "data-current-rev",
+        "1",
+        { timeout: 10_000 },
+      );
+      expect(restoreUrls.some((url) => url.includes("restoreRevision/1-101-42"))).toBe(true);
+      expect(pageErrors, `uncaught pageerror: ${pageErrors.join(" | ")}`).toEqual([]);
+      expect(
+        unexpectedConsoleErrors(consoleErrors),
+        `console error: ${consoleErrors.join(" | ")}`,
+      ).toEqual([]);
+      await expectNoSeriousA11yViolations(page, {
+        scope: '[data-testid="content-explorer-shell"]',
+      });
+    },
+  );
+
+  test(
     "HTTP 403 and 409 leave the current revision in place",
     { tag: ["@explorer-restore-revision", "@explorer-revisions", "@explorer"] },
     async ({ page }) => {
@@ -309,6 +445,7 @@ test.describe("modern React Content Explorer — restore one older revision", ()
         }
       });
       await stubExplorerList(page);
+      await stubRevisionCompare(page);
       await page.route("**/itemmanagement/item/revisions/**", async (route) => {
         await route.fulfill({
           status: 200,
@@ -433,6 +570,7 @@ test.describe("modern React Content Explorer — restore one older revision", ()
           leaf: true,
         },
       ]);
+      await stubRevisionCompare(page);
       await page.route("**/itemmanagement/item/revisions/**", async (route) => {
         const url = route.request().url();
         if (url.includes("/revisions/88")) {

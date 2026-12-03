@@ -860,4 +860,167 @@ describe("RevisionsPanel", () => {
       expect(screen.queryByTestId("revisions-audit-table")).toBeNull();
     },
   );
+
+  it("shows a current-vs-revision verify diff in the restore confirm before restoring (#7648)", { timeout: REVISIONS_PANEL_TEST_TIMEOUT }, async () => {
+    const compare = vi.fn().mockResolvedValue({
+      itemId: "42",
+      rev1: 2,
+      rev2: 1,
+      fields: [
+        {
+          name: "displaytitle",
+          leftValue: "Home live",
+          rightValue: "Home draft",
+          changed: true,
+        },
+        {
+          name: "sys_title",
+          leftValue: "Home",
+          rightValue: "Home",
+          changed: false,
+        },
+      ],
+    });
+    const restore = vi.fn().mockResolvedValue(undefined);
+    const { container } = render(
+      <RevisionsPanel
+        itemId="42"
+        loadSummary={async () => ({ ...SAMPLE, currentRevision: 2 })}
+        restoreRevision={restore}
+        compareRevisions={compare}
+      />,
+    );
+    await waitFor(() =>
+      expect(screen.getByTestId("revisions-restore-1")).toBeTruthy(),
+      { timeout: REVISIONS_PANEL_ROUND_TRIP_TIMEOUT },
+    );
+    fireEvent.click(screen.getByTestId("revisions-restore-1"));
+    await waitFor(() =>
+      expect(
+        screen.getByTestId("revisions-restore-verify-table"),
+      ).toBeTruthy(),
+      { timeout: REVISIONS_PANEL_ROUND_TRIP_TIMEOUT },
+    );
+    expect(compare).toHaveBeenCalledWith("42", 2, 1);
+    expect(
+      screen.getByTestId("revisions-restore-verify-row-displaytitle"),
+    ).toHaveAttribute("data-testid-changed", "true");
+    expect(
+      screen.getByTestId("revisions-restore-verify-row-displaytitle"),
+    ).toHaveTextContent("Home live");
+    expect(
+      screen.getByTestId("revisions-restore-verify-row-displaytitle"),
+    ).toHaveTextContent("Home draft");
+    expect(restore).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByTestId("revisions-restore-ok"));
+    await waitFor(() => expect(restore).toHaveBeenCalledWith("42", 1), { timeout: REVISIONS_PANEL_ROUND_TRIP_TIMEOUT });
+    await renderA11yGate(container);
+  });
+
+  it("a verify error names the failure and still allows cancel or confirm (#7648)", { timeout: REVISIONS_PANEL_TEST_TIMEOUT }, async () => {
+    const compare = vi.fn().mockRejectedValue({
+      status: 404,
+      statusText: "Not Found",
+      body: {},
+    });
+    const restore = vi.fn().mockResolvedValue(undefined);
+    render(
+      <RevisionsPanel
+        itemId="42"
+        loadSummary={async () => ({ ...SAMPLE, currentRevision: 2 })}
+        restoreRevision={restore}
+        compareRevisions={compare}
+      />,
+    );
+    await waitFor(() =>
+      expect(screen.getByTestId("revisions-restore-1")).toBeTruthy(),
+      { timeout: REVISIONS_PANEL_ROUND_TRIP_TIMEOUT },
+    );
+    fireEvent.click(screen.getByTestId("revisions-restore-1"));
+    await waitFor(() =>
+      expect(
+        screen.getByTestId("revisions-restore-verify-error").textContent,
+      ).toMatch(/404/),
+      { timeout: REVISIONS_PANEL_ROUND_TRIP_TIMEOUT },
+    );
+    expect(screen.queryByTestId("revisions-restore-verify-table")).toBeNull();
+    fireEvent.click(screen.getByTestId("revisions-restore-cancel"));
+    expect(screen.queryByTestId("revisions-restore-confirm")).toBeNull();
+    expect(restore).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByTestId("revisions-restore-1"));
+    await waitFor(() =>
+      expect(
+        screen.getByTestId("revisions-restore-verify-error"),
+      ).toBeTruthy(),
+      { timeout: REVISIONS_PANEL_ROUND_TRIP_TIMEOUT },
+    );
+    fireEvent.click(screen.getByTestId("revisions-restore-ok"));
+    await waitFor(() => expect(restore).toHaveBeenCalledWith("42", 1), { timeout: REVISIONS_PANEL_ROUND_TRIP_TIMEOUT });
+  });
+
+  it("the restore verify section is read-only with no inputs (#7648)", { timeout: REVISIONS_PANEL_TEST_TIMEOUT }, async () => {
+    const compare = vi.fn().mockResolvedValue({
+      itemId: "42",
+      rev1: 2,
+      rev2: 1,
+      fields: [
+        {
+          name: "displaytitle",
+          leftValue: "Home live",
+          rightValue: "Home draft",
+          changed: true,
+        },
+      ],
+    });
+    render(
+      <RevisionsPanel
+        itemId="42"
+        loadSummary={async () => ({ ...SAMPLE, currentRevision: 2 })}
+        compareRevisions={compare}
+      />,
+    );
+    await waitFor(() =>
+      expect(screen.getByTestId("revisions-restore-1")).toBeTruthy(),
+      { timeout: REVISIONS_PANEL_ROUND_TRIP_TIMEOUT },
+    );
+    fireEvent.click(screen.getByTestId("revisions-restore-1"));
+    await waitFor(() =>
+      expect(
+        screen.getByTestId("revisions-restore-verify-table"),
+      ).toBeTruthy(),
+      { timeout: REVISIONS_PANEL_ROUND_TRIP_TIMEOUT },
+    );
+    const verify = screen.getByTestId("revisions-restore-verify");
+    expect(verify.querySelectorAll("input,select,textarea").length).toBe(0);
+    expect(verify.querySelectorAll("button").length).toBe(0);
+  });
+
+  it("an empty verify diff says the revisions match and still restores (#7648)", { timeout: REVISIONS_PANEL_TEST_TIMEOUT }, async () => {
+    const compare = vi.fn().mockResolvedValue({
+      itemId: "42",
+      rev1: 2,
+      rev2: 1,
+      fields: [],
+    });
+    const restore = vi.fn().mockResolvedValue(undefined);
+    render(
+      <RevisionsPanel
+        itemId="42"
+        loadSummary={async () => ({ ...SAMPLE, currentRevision: 2 })}
+        restoreRevision={restore}
+        compareRevisions={compare}
+      />,
+    );
+    await waitFor(() =>
+      expect(screen.getByTestId("revisions-restore-1")).toBeTruthy(),
+      { timeout: REVISIONS_PANEL_ROUND_TRIP_TIMEOUT },
+    );
+    fireEvent.click(screen.getByTestId("revisions-restore-1"));
+    await waitFor(() =>
+      expect(screen.getByTestId("revisions-restore-verify-empty")).toBeTruthy(),
+      { timeout: REVISIONS_PANEL_ROUND_TRIP_TIMEOUT },
+    );
+    fireEvent.click(screen.getByTestId("revisions-restore-ok"));
+    await waitFor(() => expect(restore).toHaveBeenCalledWith("42", 1), { timeout: REVISIONS_PANEL_ROUND_TRIP_TIMEOUT });
+  });
 });
