@@ -323,6 +323,13 @@ clearing browser storage or signing out drops it.
 Templates still on **Legacy / XSL** (`legacyAssembler`) show a deprecation banner at
 the top of the Design editor, above the stale-assembly warning when both apply:
 
+- When the operator migration-status endpoint is reachable (Admin session,
+  `GET /services/migration/legacy-definition-xml/status` with a completed
+  detection), the banner also shows **live server counts** — legacy and
+  malformed definition-XML file totals, or a clean statement when nothing was
+  found. When the endpoint is unreachable (non-Admin session, `403`/`503`,
+  or no detection yet), the banner keeps the heuristic body below with no
+  counts line. The endpoint is report-only.
 - The banner names the two runbook pages that plan conversion:
   [Legacy definition XML upgrade path](id:admin-legacy-definition-xml-upgrade-path)
   (detect → dry-run → Step 3A opt-in apply) and

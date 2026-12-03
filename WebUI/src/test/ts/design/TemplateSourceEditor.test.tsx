@@ -19,6 +19,7 @@ import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import React from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import * as assemblyApi from "../../../main/ts/api/developer/assemblyApi";
+import { getMigrationStatus } from "../../../main/ts/api/developer/migrationStatusApi";
 import { TemplateSourceEditor } from "../../../main/ts/design/TemplateSourceEditor";
 import { DESIGN_MSG } from "../../../main/ts/design/messages";
 import { STALE_ASSEMBLY_STORAGE_KEY } from "../../../main/ts/design/staleAssembly";
@@ -33,6 +34,14 @@ vi.mock("../../../main/ts/api/developer/assemblyApi", () => ({
   unlockTemplate: vi.fn().mockResolvedValue(undefined),
 }));
 
+vi.mock("../../../main/ts/api/developer/migrationStatusApi", async (importOriginal) => {
+  const actual =
+    await importOriginal<
+      typeof import("../../../main/ts/api/developer/migrationStatusApi")
+    >();
+  return { ...actual, getMigrationStatus: vi.fn() };
+});
+
 const getTemplateDetail = assemblyApi.getTemplateDetail as ReturnType<
   typeof vi.fn
 >;
@@ -42,6 +51,9 @@ const updateTemplateDetail = assemblyApi.updateTemplateDetail as ReturnType<
 const deleteTemplate = assemblyApi.deleteTemplate as ReturnType<typeof vi.fn>;
 const getSlotDetail = assemblyApi.getSlotDetail as ReturnType<typeof vi.fn>;
 const updateSlotDetail = assemblyApi.updateSlotDetail as ReturnType<
+  typeof vi.fn
+>;
+const mockGetMigrationStatus = getMigrationStatus as unknown as ReturnType<
   typeof vi.fn
 >;
 
@@ -75,6 +87,13 @@ describe("TemplateSourceEditor (#2809)", () => {
     });
     updateSlotDetail.mockReset();
     updateSlotDetail.mockResolvedValue({ name: "main" });
+    mockGetMigrationStatus.mockReset();
+    // Default: endpoint unreachable (non-Admin 403) → heuristic fallback.
+    mockGetMigrationStatus.mockRejectedValue({
+      status: 403,
+      statusText: "Forbidden",
+      body: null,
+    });
     getTemplateDetail.mockResolvedValue({ ...baseDetail });
     updateTemplateDetail.mockImplementation(async (_id, body) => ({
       ...baseDetail,
@@ -351,5 +370,87 @@ describe("TemplateSourceEditor (#2809)", () => {
     expect(
       screen.queryByTestId("design-tpl-editor-legacy-banner"),
     ).toBeNull();
+  });
+
+  it("shows live server counts when the status endpoint is reachable (#7632)", async () => {
+    mockGetMigrationStatus.mockResolvedValue({
+      detectionRan: true,
+      detectionSource: "LAST_POLL",
+      clean: false,
+      legacyFileCount: 3,
+      malformedFileCount: 1,
+      widgetCount: 2,
+      pageCount: 1,
+      gadgetCount: 0,
+      otherXmlCount: 0,
+      guidanceDocIds: ["admin-legacy-definition-xml-upgrade-path"],
+      summary: "3 legacy, 1 malformed",
+      findingsTruncated: false,
+    });
+    getTemplateDetail.mockResolvedValue({
+      ...baseDetail,
+      assembler: "Java/global/percussion/assembly/legacyAssembler",
+    });
+    render(<TemplateSourceEditor idOrName="site.legacy" onBack={() => undefined} />);
+    await waitFor(() => {
+      expect(
+        screen.getByTestId("design-tpl-editor-legacy-live-counts"),
+      ).toBeTruthy();
+    });
+    expect(
+      screen.getByTestId("design-tpl-editor-legacy-live-counts").textContent,
+    ).toContain("3 legacy file(s), 1 malformed file(s)");
+    expect(mockGetMigrationStatus).toHaveBeenCalled();
+  });
+
+  it("shows the clean statement when detection found nothing (#7632)", async () => {
+    mockGetMigrationStatus.mockResolvedValue({
+      detectionRan: true,
+      detectionSource: "LAST_POLL",
+      clean: true,
+      legacyFileCount: 0,
+      malformedFileCount: 0,
+      widgetCount: 0,
+      pageCount: 0,
+      gadgetCount: 0,
+      otherXmlCount: 0,
+      guidanceDocIds: [],
+      summary: "clean",
+      findingsTruncated: false,
+    });
+    getTemplateDetail.mockResolvedValue({
+      ...baseDetail,
+      assembler: "Java/global/percussion/assembly/legacyAssembler",
+    });
+    render(<TemplateSourceEditor idOrName="site.legacy" onBack={() => undefined} />);
+    await waitFor(() => {
+      expect(
+        screen.getByTestId("design-tpl-editor-legacy-live-counts"),
+      ).toBeTruthy();
+    });
+    expect(
+      screen.getByTestId("design-tpl-editor-legacy-live-counts").textContent,
+    ).toBe(DESIGN_MSG.LEGACY_BANNER_LIVE_CLEAN);
+  });
+
+  it("falls back to the heuristic banner when the status endpoint is unreachable (#7632)", async () => {
+    getTemplateDetail.mockResolvedValue({
+      ...baseDetail,
+      assembler: "Java/global/percussion/assembly/legacyAssembler",
+    });
+    render(<TemplateSourceEditor idOrName="site.legacy" onBack={() => undefined} />);
+    await waitFor(() => {
+      expect(
+        screen.getByTestId("design-tpl-editor-legacy-banner"),
+      ).toBeTruthy();
+    });
+    // Heuristic body stays; no live counts line and no error banner.
+    expect(
+      screen.getByTestId("design-tpl-editor-legacy-banner").textContent,
+    ).toContain(DESIGN_MSG.LEGACY_BANNER_MIGRATE);
+    expect(
+      screen.queryByTestId("design-tpl-editor-legacy-live-counts"),
+    ).toBeNull();
+    expect(screen.queryByTestId("design-tpl-editor-error")).toBeNull();
   });
 });
