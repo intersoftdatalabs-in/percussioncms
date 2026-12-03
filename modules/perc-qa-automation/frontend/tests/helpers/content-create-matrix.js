@@ -61,9 +61,15 @@ const ASSET_FOLDER = "/Assets";
 const SITE_FOLDER = "//Sites/EnterpriseInvestments";
 
 /**
- * Content types present in the CMS catalog that the editor New-item flow
- * cannot create. Kept explicit so the inventory spec can prove every catalog
- * row is either pinned or excluded on purpose.
+ * Content types the editor New-item flow cannot create. Kept explicit so the
+ * inventory spec can prove every catalog row is either pinned or excluded on
+ * purpose, and so the shipped-registry drift guard can prove every shipped
+ * {@code *.itemDef.contentType} is either pinned or excluded on purpose.
+ *
+ * <p>Two flavors: catalog-present types the flow skips (system folder,
+ * internal widget store, template flow), and shipped-but-uninstalled package
+ * types ({@code isHidden="true"}, absent from {@code InstallPackages.xml} or
+ * marked {@code UNINSTALL}) that never reach the live catalog at all.</p>
  */
 const SYSTEM_EXCLUSIONS = Object.freeze([
   Object.freeze({
@@ -77,6 +83,14 @@ const SYSTEM_EXCLUSIONS = Object.freeze([
   Object.freeze({
     name: "percPageTemplate",
     reason: "created through the template flow; every field is a hidden input",
+  }),
+  Object.freeze({
+    name: "percRedirect",
+    reason: "shipped package marked UNINSTALL in InstallPackages.xml with isHidden=true; never installed, never in the New-item flow or the live catalog (#7650)",
+  }),
+  Object.freeze({
+    name: "percSimpleAutoList",
+    reason: "shipped package absent from InstallPackages.xml with isHidden=true; never installed, never in the New-item flow or the live catalog (#7650)",
   }),
 ]);
 

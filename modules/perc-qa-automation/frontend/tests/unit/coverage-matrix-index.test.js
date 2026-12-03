@@ -191,6 +191,27 @@ describe("coverage-matrix-index helper", () => {
       }
     }
 
+    // Reverse direction (cell-free half of "none unaccounted", #7650): every
+    // shipped content-type itemDef is either pinned with creation cases or
+    // carries a named SYSTEM_EXCLUSIONS reason (uninstalled/hidden package
+    // types such as percRedirect/percSimpleAutoList included). The live
+    // inventory spec proves the same closure against the live catalog; this
+    // pin proves it against the shipped registry without a cell.
+    {
+      const accounted = new Set([
+        ...createMatrix.BUILT_IN_TYPES.map((entry) => entry.name),
+        ...createMatrix.SYSTEM_EXCLUSIONS.map((entry) => entry.name),
+      ]);
+      const unaccounted = [...itemDefs]
+        .filter((name) => !accounted.has(name))
+        .sort();
+      assert.deepEqual(
+        unaccounted,
+        [],
+        `shipped types with no matrix case and no exclusion reason: ${unaccounted.join(", ")}`,
+      );
+    }
+
     // Every DTS service has a deep-matrix registry entry (service -> registry).
     for (const entry of dtsMatrix.DTS_SERVICES) {
       assert.ok(
@@ -256,8 +277,8 @@ describe("coverage-matrix-index helper", () => {
     ];
     assert.strictEqual(
       skips.length,
-      7,
-      `expected 3 type + 3 widget + 1 service skips, got ${skips.length}`,
+      9,
+      `expected 5 type + 3 widget + 1 service skips, got ${skips.length}`,
     );
     assert.ok(
       !widgetMatrix.WIDGETS.some((entry) => entry.dts === "metadata"),

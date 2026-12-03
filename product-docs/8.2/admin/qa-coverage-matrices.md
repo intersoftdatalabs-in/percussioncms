@@ -20,7 +20,7 @@ proving case.
 
 | Matrix | Spec | Inventory | Cell | What it proves |
 |--------|------|-----------|------|----------------|
-| content-create-matrix | `tests/content-create-matrix.spec.js` | 54 built-in content types | CMS-only | Every built-in type creates end-to-end (create round-trip + required-field negative); the live catalog holds nothing unaccounted |
+| content-create-matrix | `tests/content-create-matrix.spec.js` | 54 pinned content types + 5 named exclusions | CMS-only | Every built-in type creates end-to-end (create round-trip + required-field negative); the live catalog and the shipped itemDef registry hold nothing unaccounted |
 | published-widget-matrix | `tests/published-widget-matrix.spec.js` | 44 widgets | Published site (`PUBLISHED_SITE_URL`) | Every widget renders its static shell on a published fixture page (`widgets/<Name>.html`) |
 | dts-interaction-matrix | `tests/dts-interaction-matrix.spec.js` | 6 DTS services (polls, feeds, forms, comments, metadata, membership) | DTS cell (`DTS_BASE_URL`) | Every dynamic service round-trips (vote persists, feed serves, form confirms, comment moderates, index answers, login round-trips) |
 
@@ -96,7 +96,10 @@ CMS-only cell.
    `GET <TEST_CMS_URL>/Rhythmyx/login` answers nothing) and the run still
    exits 0 with a schema-valid all-skip matrix. To add a type the CMS ships
    later, append one entry to `BUILT_IN_TYPES` in
-   `tests/helpers/content-create-matrix.js` (two cases, no other edits).
+   `tests/helpers/content-create-matrix.js` (two cases, no other edits); to
+   account for a shipped-but-uninstallable type, append one
+   `SYSTEM_EXCLUSIONS` entry with the install/hidden reason instead (#7650:
+   `percRedirect`, `percSimpleAutoList`).
 
    Live-detail leg (no stubs — binds the pins to the server): the stubbed
    matrix above fills stubbed fields, so a server-side field rename would
@@ -232,6 +235,7 @@ commands exist. Latest first:
 
 | Date (UTC) | Cell | Base | Matrix | Result |
 |------------|------|------|--------|--------|
+| 2026-12-03 | CMS-only H2 (`qa-up`, no DTS; `rest` rebuilt from checkout after preflight flagged a sibling-branch jar, sitemanage install + WebUI package + dist-tree package from checkout, preflight FRESH + provenance OK) | `e4f0d900bc` (origin/main) | content-create-matrix + live-detail + inventory + index re-run with 2 new named exclusions (#7650) | 108/108 cases pass (54/54 rows `pass`, 0 fail, 0 skip); live-detail 54/54 `pass` — no drift, all pinned fields still required `sys_EditBox` live; inventory 2/2 (live catalog holds nothing outside 54 pins + 5 exclusions); index 4/4; unit 789/789 (incl. new shipped-registry reverse check); `server.log` 0 ERROR / 0 FATAL cell-wide; 0 JS console errors in-run (`assertQuiet`) |
 | 2026-12-02 | DTS H2 (`qa-up --with-dts --skip-image-build`, `--cell-suffix 7555`, preflight FRESH + provenance OK, no rebuild needed) | `bf936a4df3` (origin/main) | published-widget-matrix (static) re-run (#7555) | 44/44 cases pass (44/44 rows `pass`, 0 fail, 0 skip); skip-contract leg 44/44 named skips exit 0 (no `PUBLISHED_SITE_URL`); index 4/4; unit 788/788; CMS `server.log` 0 ERROR / 0 FATAL; DTS service logs 0 ERROR; 0 JS console errors in-run (`assertQuiet` + proof shot) |
 | 2026-12-02 | CMS-only H2 (`qa-up`, no DTS; `--cell-suffix 7554`, preflight FRESH + provenance OK, no rebuild needed) | `f218bc7063` (origin/main; tip moved +2 during the run, #7564/#7565, neither touches content types or matrix specs) | content-create-matrix + live-detail + inventory + index re-run (#7554) | 108/108 cases pass (54/54 rows `pass`, 0 fail, 0 skip); live-detail 54/54 `pass` — no drift, all pinned `sys_title` fields still required `sys_EditBox` live; inventory 2/2; index 4/4; unit 788/788; `server.log` 0 ERROR / 0 FATAL cell-wide; 0 JS console errors in-run (`assertQuiet`); `qa-health` mimetypes probe reports `health=unknown` (endpoint 302-redirects to login without auth) while all authenticated matrix traffic serves 200 — probe strictness, not a cell defect |
 | 2026-11-30 | DTS H2 (`qa-up --with-dts`, tip-built rebuild chain, `--cell-suffix 7420`, preflight FRESH) | `901f2047a7` (origin/main) | dts-interaction-matrix (aggregate) + retrieval family re-run | 6/6 cases pass (6/6 rows `pass`, 0 fail, 0 skip); deep family 18/18 pass on the same cell (no regressions from the new fixtures); CMS `server.log` 0 ERROR/FATAL; 0 new DTS ERROR in the green window (feeds unseeded-probe + membership `MEMBER_EXISTS` lines pre-date the final pass — both asserted negative paths); API-only specs, no page context, so no JS console surface |
@@ -284,7 +288,7 @@ SC-004 holds on every tip through two halves:
   and the widget template closure in
   `tests/unit/published-widget-matrix.test.js` proves it for widgets.
 
-Counts are unchanged (54 types, 44 widgets, 6 services).
+Counts are unchanged (54 pinned types + 5 named exclusions, 44 widgets, 6 services).
 
 ## Fixture rebuild
 
