@@ -110,6 +110,15 @@ public class TemplatesResourceDetailTest {
   }
 
   @Test
+  public void getTemplatePropagatesAdaptor404() {
+    when(adaptor.getTemplate(any(), eq("gone")))
+        .thenThrow(new WebApplicationException("Template not found: gone", 404));
+    WebApplicationException ex =
+        assertThrows(WebApplicationException.class, () -> resource.getTemplate("gone"));
+    assertEquals(404, ex.getResponse().getStatus());
+  }
+
+  @Test
   public void updateTemplateSuccess() {
     TemplateDetail body = new TemplateDetail();
     body.setLabel("New Label");

@@ -1114,12 +1114,7 @@ public class TemplateAdaptor implements ITemplatesAdaptor {
   private IPSAssemblyTemplate resolveTemplate(String idOrName) throws Exception {
     if (StringUtils.isNumeric(idOrName)) {
       long uuid = Long.parseLong(idOrName);
-      IPSGuid g = new PSGuid(PSTypeEnum.TEMPLATE, uuid);
-      try {
-        return asmSvc.loadTemplate(g, true);
-      } catch (PSNotFoundException e) {
-        return null;
-      }
+      return loadTemplateOrNull(new PSGuid(PSTypeEnum.TEMPLATE, uuid), idOrName);
     }
     // GUID-shaped only (e.g. 0-10-347), not arbitrary names with dashes
     if (idOrName.matches("\\d+-\\d+(-\\d+)?")) {
@@ -1128,18 +1123,51 @@ public class TemplateAdaptor implements ITemplatesAdaptor {
         if (g.getType() == 0) {
           g = new PSGuid(PSTypeEnum.TEMPLATE, g.getUUID());
         }
-        return asmSvc.loadTemplate(g, true);
-      } catch (PSNotFoundException e) {
-        return null;
+        return loadTemplateOrNull(g, idOrName);
       } catch (IllegalArgumentException e) {
         log.debug("Not a template GUID, trying name: {}", idOrName);
       }
     }
+    return findTemplateOrNullByName(idOrName);
+  }
+
+  private IPSAssemblyTemplate loadTemplateOrNull(IPSGuid guid, String idOrName) throws Exception {
+    try {
+      return asmSvc.loadTemplate(guid, true);
+    } catch (PSNotFoundException e) {
+      return null;
+    } catch (PSAssemblyException e) {
+      if (isTemplateMissing(e)) {
+        log.debug("Template not found for id: {}", idOrName);
+        return null;
+      }
+      throw e;
+    }
+  }
+
+  private IPSAssemblyTemplate findTemplateOrNullByName(String idOrName) throws Exception {
     try {
       return asmSvc.findTemplateByName(idOrName);
     } catch (PSNotFoundException e) {
       return null;
+    } catch (PSAssemblyException e) {
+      // findTemplateByName throws TEMPLATE_MISSING (never null) for unknown
+      // names; map it to not-found so detail GETs return 404, not 500 (#7581).
+      if (isTemplateMissing(e)) {
+        log.debug("Template not found for name: {}", idOrName);
+        return null;
+      }
+      throw e;
     }
+  }
+
+  /**
+   * True when the assembly failure is "template does not exist" ({@code
+   * TEMPLATE_MISSING}), which REST maps to 404 instead of 500. All other assembly failures
+   * propagate to the generic 500 path.
+   */
+  private static boolean isTemplateMissing(PSAssemblyException e) {
+    return e != null && e.getErrorCode() == AssemblyErrorCodes.TEMPLATE_MISSING.numericCode();
   }
 
   private TemplateDetail toDetail(IPSAssemblyTemplate t) {
