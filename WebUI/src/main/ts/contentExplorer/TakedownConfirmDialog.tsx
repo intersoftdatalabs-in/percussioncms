@@ -29,6 +29,12 @@ export interface TakedownConfirmDialogProps {
   items: readonly PSPathItem[];
   /** Linked page paths for the confirm list (already capped at ten). */
   linkedPaths: readonly string[];
+  /**
+   * Folder display names dropped from a multi-select confirm. Named in the
+   * confirm so the operator sees the skip before confirming (mirrors
+   * BulkStageDialog's skipped note, #7640 parent #4530).
+   */
+  skippedFolders?: readonly string[];
   onConfirm: () => void;
   onCancel: () => void;
 }
@@ -54,13 +60,15 @@ function itemLabel(item: PSPathItem): string {
  *
  * <p>Initial focus lands on Cancel (not the destructive confirm) so an
  * accidental Enter does not unpublish. Single-item names the row in the
- * body (#7434); multi-select lists every eligible row; linked pages
+ * body (#7434); multi-select lists every eligible row and names skipped
+ * folders up front (#7640); linked pages
  * (single-item only) render under the linked heading with a
  * stay-published note.</p>
  */
 export function TakedownConfirmDialog({
   items,
   linkedPaths,
+  skippedFolders = [],
   onConfirm,
   onCancel,
 }: TakedownConfirmDialogProps): React.ReactElement {
@@ -144,6 +152,17 @@ export function TakedownConfirmDialog({
               </li>
             ))}
           </ul>
+        ) : null}
+        {skippedFolders.length > 0 ? (
+          <p
+            data-testid="explorer-takedown-confirm-skipped"
+            style={{ margin: "0 0 16px", fontSize: 13, color: "#475569" }}
+          >
+            {message(EXPLORER_MSG.TAKEDOWN_SKIPPED_FOLDERS).replace(
+              "{names}",
+              skippedFolders.join(", "),
+            )}
+          </p>
         ) : null}
         {linkedPaths.length > 0 ? (
           <div style={{ margin: "0 0 16px", fontSize: 13 }}>

@@ -326,6 +326,8 @@ export interface ActionDispatchContext {
   confirmTakedown?: (args: {
     items: readonly PSPathItem[];
     linkedPaths: readonly string[];
+    /** Folder display names dropped from a multi-select confirm (#7640). */
+    skippedFolders?: readonly string[];
   }) => Promise<boolean>;
   /**
    * Checkbox multi-selection. When length is 2 or more, Publish now,
@@ -1456,6 +1458,7 @@ async function takedownMultiSelection(
     const confirmed = await ctx.confirmTakedown({
       items: plan.eligible,
       linkedPaths: [],
+      skippedFolders: plan.skippedFolders,
     });
     if (!confirmed) {
       return { kind: "rest" };
@@ -2648,6 +2651,7 @@ async function runSingleTakedownItem(
     const confirmed = await ctx.confirmTakedown({
       items: [item],
       linkedPaths,
+      skippedFolders: [],
     });
     if (!confirmed) {
       return { kind: "rest" };
