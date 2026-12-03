@@ -483,74 +483,20 @@ public class PSItemService implements IPSItemService {
       @PathParam("id") String id, PSItemEditorFields req) throws PSItemServiceException {
     try {
       rejectIfBlank("saveEditorFields", "id", id);
-      if (req == null) {
-        throw new PSItemServiceException("Field payload is required.");
-      }
+      requireSavePayload(req);
       String guid = PSLegacyExtensionUtils.getGUID(id);
       PSComponentSummary sum = workflowHelper.getComponentSummary(guid);
-      if (sum != null
-          && StringUtils.isNotBlank(sum.getCheckoutUserName())
-          && !workflowHelper.isCheckedOutToCurrentUser(guid)) {
-        throw new PSItemServiceException(
-            "User " + sum.getCheckoutUserName() + " is editing this item.");
-      }
-      int liveRevision = currentRevision(sum);
-      if (req.getRevision() > 0 && liveRevision > 0 && req.getRevision() != liveRevision) {
-        throw new WebApplicationException(
-            "This item was saved with a newer revision. Reload and try again.",
-            Response.Status.CONFLICT);
-      }
-      try {
-        PSItemEditorFieldsMapper.rejectEmbeddedNul(req.getFields());
-        PSItemEditorFieldsMapper.rejectInvalidNumeric(req.getFields());
-        PSItemEditorFieldsMapper.rejectInvalidYesNo(req.getFields());
-      } catch (IllegalArgumentException e) {
-        throw new WebApplicationException(e.getMessage(), Response.Status.BAD_REQUEST);
-      }
+      rejectCheckoutConflict(guid, sum);
+      rejectStaleRevision(req, currentRevision(sum));
+      rejectInvalidFieldValues(req);
       rejectUnresolvedLinks(req.getFields());
-      IPSGuid itemGuid = idMapper.getGuid(guid);
-      PSItemStatus status = contentWs.prepareForEdit(itemGuid);
-      if (status != null && status.isDidCheckout()) {
-        waRelService.updateLocalRelationshipAsset(guid);
-      }
-      PSContentItem item = contentItemDao.find(guid, false);
-      if (item == null) {
-        throw new PSItemServiceException("The item no longer exists in the system.");
-      }
+      checkoutForSave(guid);
+      PSContentItem item = loadItemForSave(guid);
       boolean clearCommunity = PSItemEditorFieldsMapper.isCommunityClear(req.getFields());
-      PSComponentSummary communityTarget = sum;
-      if (clearCommunity && communityTarget == null) {
-        try {
-          communityTarget = workflowHelper.getComponentSummary(guid);
-        } catch (Exception e) {
-          log.debug("Could not resolve item summary before clearing community for {}", guid, e);
-        }
-      }
-      if (clearCommunity && communityTarget != null) {
-        persistClearedCommunity(communityTarget);
-      }
+      persistClearedCommunityIfRequested(clearCommunity, sum, guid);
       PSItemEditorFieldsMapper.applyUpdates(item, req.getFields());
       contentItemDao.save(item);
-      String checkoutUser = "";
-      PSComponentSummary after = null;
-      try {
-        after = workflowHelper.getComponentSummary(guid);
-        if (after != null && StringUtils.isNotBlank(after.getCheckoutUserName())) {
-          checkoutUser = after.getCheckoutUserName();
-        }
-      } catch (Exception e) {
-        log.debug("Could not resolve checkout user after save for {}", guid, e);
-      }
-      PSItemEditorFields saved = PSItemEditorFieldsMapper.fromContentItem(item, checkoutUser);
-      PSComponentSummary communitySource = after != null ? after : sum;
-      int communityId = communitySource == null ? -1 : communitySource.getCommunityId();
-      if (clearCommunity) {
-        // The summary mock (and a failed read-back) may still report the previous id.
-        communityId = 0;
-      }
-      applyCommunityOnRead(saved, communityId);
-      saved.setRevision(currentRevision(communitySource));
-      return saved;
+      return buildSavedResponse(item, guid, sum, clearCommunity);
     } catch (WebApplicationException e) {
       throw e;
     } catch (PSItemServiceException e) {
@@ -564,6 +510,113 @@ public class PSItemService implements IPSItemService {
       }
       throw new PSItemServiceException("Could not save item fields.", e);
     }
+  }
+
+  /** Guard: a save without a payload is rejected before any workflow or DAO work. */
+  static void requireSavePayload(PSItemEditorFields req) throws PSItemServiceException {
+    if (req == null) {
+      throw new PSItemServiceException("Field payload is required.");
+    }
+  }
+
+  /** Guard: another user's checkout blocks the save and names the editor. */
+  private void rejectCheckoutConflict(String guid, PSComponentSummary sum)
+      throws PSItemServiceException, PSValidationException {
+    if (sum != null
+        && StringUtils.isNotBlank(sum.getCheckoutUserName())
+        && !workflowHelper.isCheckedOutToCurrentUser(guid)) {
+      throw new PSItemServiceException(
+          "User " + sum.getCheckoutUserName() + " is editing this item.");
+    }
+  }
+
+  /** Guard: a stale client revision maps to HTTP 409 before anything is written. */
+  static void rejectStaleRevision(PSItemEditorFields req, int liveRevision) {
+    if (req.getRevision() > 0 && liveRevision > 0 && req.getRevision() != liveRevision) {
+      throw new WebApplicationException(
+          "This item was saved with a newer revision. Reload and try again.",
+          Response.Status.CONFLICT);
+    }
+  }
+
+  /** Guard: embedded NUL, non-numeric, and non-yes/no values map to HTTP 400. */
+  static void rejectInvalidFieldValues(PSItemEditorFields req) {
+    try {
+      PSItemEditorFieldsMapper.rejectEmbeddedNul(req.getFields());
+      PSItemEditorFieldsMapper.rejectInvalidNumeric(req.getFields());
+      PSItemEditorFieldsMapper.rejectInvalidYesNo(req.getFields());
+    } catch (IllegalArgumentException e) {
+      throw new WebApplicationException(e.getMessage(), Response.Status.BAD_REQUEST);
+    }
+  }
+
+  /** Checks the item out for edit and refreshes the local relationship asset when needed. */
+  private void checkoutForSave(String guid) throws PSErrorException, PSValidationException {
+    IPSGuid itemGuid = idMapper.getGuid(guid);
+    PSItemStatus status = contentWs.prepareForEdit(itemGuid);
+    if (status != null && status.isDidCheckout()) {
+      waRelService.updateLocalRelationshipAsset(guid);
+    }
+  }
+
+  /**
+   * Loads the item being saved. A vanished item keeps the existing not-found surface; a load
+   * failure propagates to the save-failure mapping exactly as before.
+   */
+  private PSContentItem loadItemForSave(String guid)
+      throws PSDataServiceException, PSItemServiceException {
+    PSContentItem item = contentItemDao.find(guid, false);
+    if (item == null) {
+      throw new PSItemServiceException("The item no longer exists in the system.");
+    }
+    return item;
+  }
+
+  /** Persists the empty community option first, re-resolving the summary when missing. */
+  private void persistClearedCommunityIfRequested(
+      boolean clearCommunity, PSComponentSummary sum, String guid) {
+    if (!clearCommunity) {
+      return;
+    }
+    PSComponentSummary communityTarget = sum;
+    if (communityTarget == null) {
+      try {
+        communityTarget = workflowHelper.getComponentSummary(guid);
+      } catch (Exception e) {
+        log.debug("Could not resolve item summary before clearing community for {}", guid, e);
+      }
+    }
+    if (communityTarget != null) {
+      persistClearedCommunity(communityTarget);
+    }
+  }
+
+  /**
+   * Reads the saved item back into the response: checkout user, community option, and live
+   * revision.
+   */
+  private PSItemEditorFields buildSavedResponse(
+      PSContentItem item, String guid, PSComponentSummary sum, boolean clearCommunity) {
+    String checkoutUser = "";
+    PSComponentSummary after = null;
+    try {
+      after = workflowHelper.getComponentSummary(guid);
+      if (after != null && StringUtils.isNotBlank(after.getCheckoutUserName())) {
+        checkoutUser = after.getCheckoutUserName();
+      }
+    } catch (Exception e) {
+      log.debug("Could not resolve checkout user after save for {}", guid, e);
+    }
+    PSItemEditorFields saved = PSItemEditorFieldsMapper.fromContentItem(item, checkoutUser);
+    PSComponentSummary communitySource = after != null ? after : sum;
+    int communityId = communitySource == null ? -1 : communitySource.getCommunityId();
+    if (clearCommunity) {
+      // The summary mock (and a failed read-back) may still report the previous id.
+      communityId = 0;
+    }
+    applyCommunityOnRead(saved, communityId);
+    saved.setRevision(currentRevision(communitySource));
+    return saved;
   }
 
   /**

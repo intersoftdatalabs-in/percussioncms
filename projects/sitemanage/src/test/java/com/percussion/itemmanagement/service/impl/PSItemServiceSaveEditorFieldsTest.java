@@ -16,6 +16,7 @@
  */
 package com.percussion.itemmanagement.service.impl;
 
+import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -608,6 +609,53 @@ class PSItemServiceSaveEditorFieldsTest {
             IPSItemService.PSItemServiceException.class,
             () -> service.saveEditorFields("42", req));
     assertEquals("Could not save item fields.", ex.getMessage());
+  }
+
+  /**
+   * Extracted save guards (#7616): each guard rejects its own input without touching workflow
+   * state or the DAO, and passes valid input through untouched.
+   */
+  @Test
+  void saveGuardsRejectBadInputAndPassValidInput() {
+    IPSItemService.PSItemServiceException missing =
+        assertThrows(
+            IPSItemService.PSItemServiceException.class, () -> PSItemService.requireSavePayload(null));
+    assertEquals("Field payload is required.", missing.getMessage());
+    assertDoesNotThrow(() -> PSItemService.requireSavePayload(new PSItemEditorFields()));
+
+    PSItemEditorFields stale = new PSItemEditorFields();
+    stale.setRevision(1);
+    WebApplicationException conflict =
+        assertThrows(WebApplicationException.class, () -> PSItemService.rejectStaleRevision(stale, 3));
+    assertEquals(Response.Status.CONFLICT.getStatusCode(), conflict.getResponse().getStatus());
+    PSItemEditorFields fresh = new PSItemEditorFields();
+    fresh.setRevision(3);
+    assertDoesNotThrow(() -> PSItemService.rejectStaleRevision(fresh, 3));
+    PSItemEditorFields unchecked = new PSItemEditorFields();
+    unchecked.setRevision(0);
+    assertDoesNotThrow(() -> PSItemService.rejectStaleRevision(unchecked, 3));
+    assertDoesNotThrow(() -> PSItemService.rejectStaleRevision(fresh, 0));
+
+    PSItemEditorFields nul = new PSItemEditorFields();
+    nul.setFields(List.of(new PSItemEditorField("description", "line\u0000two")));
+    WebApplicationException badNul =
+        assertThrows(WebApplicationException.class, () -> PSItemService.rejectInvalidFieldValues(nul));
+    assertEquals(Response.Status.BAD_REQUEST.getStatusCode(), badNul.getResponse().getStatus());
+
+    PSItemEditorField qty = new PSItemEditorField("qty", "abc");
+    qty.setDataType("integer");
+    qty.setMinimum("0");
+    qty.setMaximum("10");
+    PSItemEditorFields badNumber = new PSItemEditorFields();
+    badNumber.setFields(List.of(qty));
+    WebApplicationException badNumeric =
+        assertThrows(
+            WebApplicationException.class, () -> PSItemService.rejectInvalidFieldValues(badNumber));
+    assertEquals(Response.Status.BAD_REQUEST.getStatusCode(), badNumeric.getResponse().getStatus());
+
+    PSItemEditorFields ok = new PSItemEditorFields();
+    ok.setFields(List.of(new PSItemEditorField("displaytitle", "Welcome")));
+    assertDoesNotThrow(() -> PSItemService.rejectInvalidFieldValues(ok));
   }
 
   /**
