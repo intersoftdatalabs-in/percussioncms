@@ -2367,6 +2367,33 @@ describe("actionDispatch", () => {
     expect(onTakedown).toHaveBeenCalledTimes(2);
   });
 
+  it("multi-select Take Down forwards skipped folders to the confirm (#7640)", async () => {
+    const onTakedown = vi.fn().mockResolvedValue(undefined);
+    const confirmTakedown = vi.fn().mockResolvedValue(true);
+    const result = await dispatchAction(action({ name: "Take_Down" }), {
+      item: item(),
+      selectedItems: [
+        item(),
+        item({
+          id: "7",
+          name: "News",
+          path: "/Sites/Demo/News",
+          type: "folder",
+          leaf: false,
+        }),
+      ],
+      onTakedown,
+      confirmTakedown,
+    });
+    expect(result.kind).toBe("rest");
+    expect(confirmTakedown).toHaveBeenCalledTimes(1);
+    expect(confirmTakedown.mock.calls[0]?.[0].items).toHaveLength(1);
+    expect(confirmTakedown.mock.calls[0]?.[0].skippedFolders).toEqual([
+      "News",
+    ]);
+    expect(onTakedown).toHaveBeenCalledTimes(1);
+  });
+
   it("multi-select Take Down confirms once and unpublishes each page and asset", async () => {
     const onTakedown = vi.fn().mockResolvedValue(undefined);
     const confirm = vi.fn().mockReturnValue(true);

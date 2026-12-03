@@ -1412,6 +1412,7 @@ function ContentExplorerShellInner({
   const [takedownRequest, setTakedownRequest] = useState<{
     items: PSPathItem[];
     linkedPaths: string[];
+    skippedFolders: string[];
     openerTestId: string | null;
     resolve: (confirmed: boolean) => void;
   } | null>(null);
@@ -2325,7 +2326,11 @@ function ContentExplorerShellInner({
   );
 
   const confirmTakedown = useCallback(
-    (args: { items: readonly PSPathItem[]; linkedPaths: readonly string[] }) => {
+    (args: {
+      items: readonly PSPathItem[];
+      linkedPaths: readonly string[];
+      skippedFolders?: readonly string[];
+    }) => {
       const opener = document.activeElement;
       captureDialogOpener(opener);
       const openerTestId =
@@ -2337,6 +2342,7 @@ function ContentExplorerShellInner({
         setTakedownRequest({
           items: Array.from(args.items),
           linkedPaths: Array.from(args.linkedPaths),
+          skippedFolders: Array.from(args.skippedFolders ?? []),
           openerTestId,
           resolve,
         });
@@ -4858,6 +4864,7 @@ function ContentExplorerShellInner({
         <TakedownConfirmDialog
           items={takedownRequest.items}
           linkedPaths={takedownRequest.linkedPaths}
+          skippedFolders={takedownRequest.skippedFolders}
           onConfirm={() => finishTakedown(true)}
           onCancel={() => finishTakedown(false)}
         />

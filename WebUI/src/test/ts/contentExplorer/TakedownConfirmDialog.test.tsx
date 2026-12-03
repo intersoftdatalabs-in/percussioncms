@@ -111,6 +111,78 @@ describe("TakedownConfirmDialog (#6996, parent #4530)", () => {
     await renderA11yGate(container);
   });
 
+  it("multi-select names skipped folders in the confirm (#7640)", async () => {
+    const { container } = render(
+      <TakedownConfirmDialog
+        items={[
+          item(),
+          item({ id: "43", name: "About", path: "/Sites/Demo/About" }),
+        ]}
+        linkedPaths={[]}
+        skippedFolders={["News"]}
+        onConfirm={vi.fn()}
+        onCancel={vi.fn()}
+      />,
+    );
+    // The skip is visible before confirming, not only in Server actions.
+    expect(
+      screen.getByTestId("explorer-takedown-confirm-skipped"),
+    ).toHaveTextContent(/Folders are not taken down: News/);
+    await renderA11yGate(container);
+  });
+
+  it("multi-select without skipped folders omits the skipped note (#7640)", async () => {
+    const { container } = render(
+      <TakedownConfirmDialog
+        items={[
+          item(),
+          item({ id: "43", name: "About", path: "/Sites/Demo/About" }),
+        ]}
+        linkedPaths={[]}
+        skippedFolders={[]}
+        onConfirm={vi.fn()}
+        onCancel={vi.fn()}
+      />,
+    );
+    expect(
+      screen.queryByTestId("explorer-takedown-confirm-skipped"),
+    ).not.toBeInTheDocument();
+    await renderA11yGate(container);
+  });
+
+  it("one eligible row plus a folder still names the skip (#7640)", async () => {
+    // A multi-selection can leave a single eligible row; the skipped
+    // note must not depend on the eligible count (Codex review).
+    const { container } = render(
+      <TakedownConfirmDialog
+        items={[item()]}
+        linkedPaths={[]}
+        skippedFolders={["News"]}
+        onConfirm={vi.fn()}
+        onCancel={vi.fn()}
+      />,
+    );
+    expect(
+      screen.getByTestId("explorer-takedown-confirm-skipped"),
+    ).toHaveTextContent(/Folders are not taken down: News/);
+    await renderA11yGate(container);
+  });
+
+  it("single item without skipped folders omits the skipped note (#7640)", async () => {
+    const { container } = render(
+      <TakedownConfirmDialog
+        items={[item()]}
+        linkedPaths={[]}
+        onConfirm={vi.fn()}
+        onCancel={vi.fn()}
+      />,
+    );
+    expect(
+      screen.queryByTestId("explorer-takedown-confirm-skipped"),
+    ).not.toBeInTheDocument();
+    await renderA11yGate(container);
+  });
+
   it("Escape and Cancel decline without confirming", () => {
     const onConfirm = vi.fn();
     const onCancel = vi.fn();

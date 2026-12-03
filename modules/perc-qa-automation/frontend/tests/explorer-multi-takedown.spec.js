@@ -179,6 +179,11 @@ test.describe("Explorer multi-select Take Down", () => {
       await expect(
         page.locator('[data-testid="explorer-takedown-confirm-items"]'),
       ).toContainText(/About/);
+      // #7640: the confirm names skipped folders before the run, not only
+      // in the post-run Server actions region.
+      await expect(
+        page.locator('[data-testid="explorer-takedown-confirm-skipped"]'),
+      ).toContainText(/Folders are not taken down: News/i);
       await expect(page.locator('[data-testid="explorer-takedown-cancel"]')).toBeFocused();
       await expectNoSeriousA11yViolations(page, {
         scope: '[data-testid="explorer-takedown-confirm"]',
