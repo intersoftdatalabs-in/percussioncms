@@ -113,6 +113,23 @@ describe("toSearchResults", () => {
     expect(out.children[0]?.id).toBe("9");
     expect(out.totalCount).toBe(1);
   });
+
+  it("wraps a bare-object single row (CXF single-element collapse, #7582)", () => {
+    const out = toSearchResults({
+      children: {
+        id: "16777215-101-10003",
+        name: "journeyCitem",
+        title: "journeyCitem",
+        folderPath: "/Assets/journeyCitem",
+        type: "JourneyC",
+      },
+      totalCount: 1,
+      startIndex: 1,
+    } as unknown as Parameters<typeof toSearchResults>[0]);
+    expect(out.children).toHaveLength(1);
+    expect(out.children[0]?.name).toBe("journeyCitem");
+    expect(out.totalCount).toBe(1);
+  });
 });
 
 describe("saved-search catalog reducers (#6075)", () => {

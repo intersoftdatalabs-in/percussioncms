@@ -1183,9 +1183,12 @@ export interface SearchResultItem {
 /**
  * Paged result envelope for design-search execute.
  * Mirrors {@code com.percussion.rest.searches.SearchExecuteResult}.
+ *
+ * CXF/JAXB collapses a one-row result list to a bare object instead of a
+ * one-element array; unwrappers must accept both shapes (#7582).
  */
 export interface SearchExecuteResult {
-  children?: SearchResultItem[];
+  children?: SearchResultItem[] | SearchResultItem;
   totalCount?: number;
   startIndex?: number;
   searchName?: string;

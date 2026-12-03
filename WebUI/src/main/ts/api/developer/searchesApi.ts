@@ -350,9 +350,14 @@ export function unwrapSearchExecuteResult(payload: unknown): SearchExecuteResult
     return { children: [], totalCount: 0, startIndex: 1 };
   }
   const body = nested as SearchExecuteResult;
-  const children = Array.isArray(body.children)
+  // CXF/JAXB collapses a one-row result list to a bare object instead of
+  // a one-element array; wrap it so single-hit searches render (#7582).
+  const rawChildren = Array.isArray(body.children)
     ? (body.children as SearchResultItem[])
-    : [];
+    : body.children != null
+      ? [body.children as unknown as SearchResultItem]
+      : [];
+  const children = rawChildren;
   return {
     children,
     totalCount: typeof body.totalCount === "number" ? body.totalCount : children.length,

@@ -69,7 +69,18 @@ The CX-search journey trial (parent #1690) strings the shipped surfaces
 together: create a standard search and a standard view from
 **Developer → Searches** / **Developer → Views**, run the search from the
 Content Explorer saved-search picker, run the view from the Explorer Views
-tree, then delete both rows through the Developer confirms. Automated H2
+tree, then delete both rows through the Developer confirms. The trial also
+proves the live item-create surface for arbitrary trial types: an item of
+a wizard-created trial type is created through
+`POST /services/itemmanagement/item/create` (the same endpoint the React
+editor host and Explorer New Item post), checked in, and the
+saved-search run is asserted to list the created item row before the
+item is recycled and the trial type deleted. The trial narrows the search
+with a `sys_title like <item>` field criterion so the single matching row
+lands on the unscoped execute page 1 (a criteria-less search pages, and
+only the first 25 of ~245 rows render). Single-hit execute responses
+arrive as a bare object rather than a one-element array; the panel wraps
+them so the row renders. Automated H2
 surface coverage lives in
 `modules/perc-qa-automation/frontend/tests/developer-create-wizard-journeys-bcd.spec.js`
 (`npm run test:surface -- --path tests/developer-create-wizard-journeys-bcd.spec.js`).

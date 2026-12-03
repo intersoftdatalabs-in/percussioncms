@@ -698,10 +698,16 @@ extension validation rule on a trial type: **Lock**, add an `ext:` line
 server builds a `PSExtensionRef` from the line, so the
 `handler/context/name` shape is required and a bare class name is a
 **400**), **Save content type**, and confirm a following GET of the same
-`ruleExpressions` path round-trips the extension reference. Clearing the
-line and saving again restores the field. End-to-end firing of the rule on
-content-item save is a filed follow-on (no live item-create surface ships
-for arbitrary trial types). Automated H2 surface coverage lives in
+`ruleExpressions` path round-trips the extension reference. The trial then
+proves the rule fires on item save: saving an item of the rule-bearing
+type is rejected and persists nothing (the registered extension runs and
+fails the save; the server log names `PSSimpleJavaUdf_toUpperCase` via
+`PSFieldValidationRulesEvaluator`). Removing the rule restores normal
+saves, and the trial verifies both directions. Rejection surfacing stays
+a filed follow-on (#7604): a failed rule surfaces as an empty HTTP 500
+— the rule identity is only in `server.log`, not in the response. Clearing
+the lines and saving again restores the field.
+Automated H2 surface coverage lives in
 `modules/perc-qa-automation/frontend/tests/developer-create-wizard-journeys-bcd.spec.js`
 (`npm run test:surface -- --path tests/developer-create-wizard-journeys-bcd.spec.js`).
 
