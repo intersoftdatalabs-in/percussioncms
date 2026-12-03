@@ -37,6 +37,7 @@
 
 const { test, expect } = require("@playwright/test");
 const { loginAsAdmin, BASE_URL } = require("./helpers/auth");
+const { proofScreenshot } = require("./helpers/proof-shot");
 const { catalogOpenByExactName } = require("./helpers/developer-catalog-selectors");
 const {
   TEST_IDS,
@@ -169,11 +170,9 @@ test("Developer Pipelines OpenAPI snapshot publish", async ({ page }) => {
   expect(noticeText).toMatch(/openapi\.ya?ml/);
   expect(noticeText).not.toMatch(/[\\/]/);
   await expect(page.locator(`[data-testid="${TEST_IDS.openApiPublishError}"]`)).toHaveCount(0);
-  await page
-    .locator(`[data-testid="${TEST_IDS.openApi}"]`)
-    .screenshot({
-      path: "../../../docs/ai-generated/proofs/7496-openapi-publish.png",
-    })
-    .catch(() => null);
+  await proofScreenshot(
+    page.locator(`[data-testid="${TEST_IDS.openApi}"]`),
+    "7496-openapi-publish.png",
+  ).catch(() => null);
   assertConsoleClean(pageErrors, consoleErrors);
 });
