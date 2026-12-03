@@ -18,6 +18,7 @@ package com.percussion.itemmanagement.service.impl;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.anyInt;
@@ -32,9 +33,12 @@ import static org.mockito.Mockito.when;
 import com.percussion.assetmanagement.dao.IPSAssetDao;
 import com.percussion.assetmanagement.service.IPSWidgetAssetRelationshipService;
 import com.percussion.cms.objectstore.PSComponentSummary;
+import com.percussion.design.objectstore.PSDisplayError;
+import com.percussion.design.objectstore.PSFieldValidationException;
 import com.percussion.design.objectstore.PSLocator;
 import com.percussion.itemmanagement.data.PSItemEditorField;
 import com.percussion.itemmanagement.data.PSItemEditorFields;
+import com.percussion.itemmanagement.service.IPSItemService;
 import com.percussion.itemmanagement.service.IPSItemWorkflowService;
 import com.percussion.itemmanagement.service.IPSWorkflowHelper;
 import com.percussion.pagemanagement.service.IPSTemplateService;
@@ -48,11 +52,15 @@ import com.percussion.services.system.IPSSystemService;
 import com.percussion.services.useritems.IPSUserItemsDao;
 import com.percussion.share.dao.IPSContentItemDao;
 import com.percussion.share.dao.IPSFolderHelper;
+import com.percussion.share.dao.IPSGenericDao;
 import com.percussion.share.dao.impl.PSContentItem;
+import com.percussion.share.dao.impl.PSLegacyExceptionUtils;
 import com.percussion.share.service.IPSIdMapper;
 import com.percussion.share.service.exception.PSValidationException;
 import com.percussion.utils.exceptions.PSORMException;
 import com.percussion.utils.guid.IPSGuid;
+import com.percussion.webservices.PSErrorException;
+import com.percussion.webservices.PSErrorResultsException;
 import com.percussion.webservices.content.IPSContentWs;
 import jakarta.ws.rs.WebApplicationException;
 import jakarta.ws.rs.core.Response;
@@ -529,5 +537,97 @@ class PSItemServiceSaveEditorFieldsTest {
             .findFirst()
             .orElseThrow()
             .getValue());
+  }
+
+  /**
+   * Field-rule rejection (#7604): a buried {@code PSFieldValidationException} (contentWs
+   * multi-error result, DAO-decorated, DAO-wrapped) maps to HTTP 400 naming the failing field,
+   * the rule message, and the submitted value — not an empty 500.
+   */
+  @Test
+  void fieldRuleFailureMapsToBadRequestNamingFieldAndValue() throws Exception {
+    when(workflowHelper.getComponentSummary(anyString())).thenReturn(summary);
+    when(summary.getCurrentLocator()).thenReturn(new PSLocator(42, 2));
+    when(summary.getCheckoutUserName()).thenReturn("admin");
+    when(workflowHelper.isCheckedOutToCurrentUser(anyString())).thenReturn(true);
+    when(idMapper.getGuid(anyString())).thenReturn(guid);
+    when(contentWs.prepareForEdit(guid)).thenReturn(null);
+    PSContentItem item = new PSContentItem();
+    item.setId("42");
+    item.setType("percPage");
+    item.setName("Home");
+    item.setFields(new HashMap<>());
+    when(contentItemDao.find(anyString(), anyBoolean())).thenReturn(item);
+    when(contentItemDao.save(any()))
+        .thenThrow(
+            new IPSGenericDao.SaveException(
+                "Error saving object", fieldRuleSaveFailure(guid)));
+
+    PSItemEditorFields req = new PSItemEditorFields();
+    req.setRevision(2);
+    req.setFields(List.of(new PSItemEditorField("sys_title", "lower case title")));
+
+    WebApplicationException ex =
+        assertThrows(WebApplicationException.class, () -> service.saveEditorFields("42", req));
+    assertEquals(Response.Status.BAD_REQUEST.getStatusCode(), ex.getResponse().getStatus());
+    String body = String.valueOf(ex.getResponse().getEntity());
+    assertTrue(body.contains("sys_title"), "rejection must name the submit name: " + body);
+    assertTrue(body.contains("Title"), "rejection must name the display name: " + body);
+    assertTrue(
+        body.contains("Value must be upper case"), "rejection must carry the rule message: " + body);
+    assertTrue(
+        body.contains("lower case title"), "rejection must echo the submitted value: " + body);
+  }
+
+  /** Non-rule save failures keep the existing internal-error surface. */
+  @Test
+  void nonRuleSaveFailureKeepsItemServiceException() throws Exception {
+    when(workflowHelper.getComponentSummary(anyString())).thenReturn(summary);
+    when(summary.getCurrentLocator()).thenReturn(new PSLocator(42, 2));
+    when(summary.getCheckoutUserName()).thenReturn("admin");
+    when(workflowHelper.isCheckedOutToCurrentUser(anyString())).thenReturn(true);
+    when(idMapper.getGuid(anyString())).thenReturn(guid);
+    when(contentWs.prepareForEdit(guid)).thenReturn(null);
+    PSContentItem item = new PSContentItem();
+    item.setId("42");
+    item.setType("percPage");
+    item.setName("Home");
+    item.setFields(new HashMap<>());
+    when(contentItemDao.find(anyString(), anyBoolean())).thenReturn(item);
+    when(contentItemDao.save(any()))
+        .thenThrow(
+            new IPSGenericDao.SaveException(
+                "Error saving object", new RuntimeException("database unavailable")));
+
+    PSItemEditorFields req = new PSItemEditorFields();
+    req.setRevision(2);
+    req.setFields(List.of(new PSItemEditorField("displaytitle", "Welcome")));
+
+    IPSItemService.PSItemServiceException ex =
+        assertThrows(
+            IPSItemService.PSItemServiceException.class,
+            () -> service.saveEditorFields("42", req));
+    assertEquals("Could not save item fields.", ex.getMessage());
+  }
+
+  /**
+   * Reproduces the production failure chain for a field-rule save rejection: the legacy save
+   * throws {@code PSFieldValidationException}, contentWs wraps it in a {@code PSErrorException}
+   * inside a {@code PSErrorResultsException}, and the DAO decorates that via {@code
+   * PSLegacyExceptionUtils} exactly as {@code PSContentItemDao.save} does.
+   */
+  private static Exception fieldRuleSaveFailure(IPSGuid itemId) throws Exception {
+    PSDisplayError displayError =
+        new PSDisplayError(
+            "<DisplayError errorCount=\"1\">"
+                + "<GenericMessage>Item validation failed</GenericMessage>"
+                + "<Details><FieldError submitName=\"sys_title\" displayName=\"Title\">"
+                + "Value must be upper case"
+                + "</FieldError></Details></DisplayError>");
+    PSFieldValidationException validation =
+        new PSFieldValidationException(0, new Object[0], displayError, "");
+    PSErrorResultsException results = new PSErrorResultsException();
+    results.addError(itemId, new PSErrorException("Failed to save item", validation));
+    return PSLegacyExceptionUtils.convertException(results);
   }
 }
