@@ -1267,6 +1267,10 @@ test.describe("modern React Content Explorer — action dispatch", () => {
       await expectNoSeriousA11yViolations(page, {
         scope: '[data-testid="explorer-clear-schedule-multi-confirm"]',
       });
+      // C5 live proof: capture the passing accessible confirm (#7633).
+      await page.screenshot({
+        path: "test-results/live-proof-7633-multi-clear-schedule.png",
+      });
       // Escape cancels: nothing posts, focus returns to the toolbar control.
       await page.keyboard.press("Escape");
       await expect(dialog).toBeHidden({ timeout: 10_000 });
