@@ -37,8 +37,8 @@
  *   save path evaluates the rule and rejects the save (the rule fires;
  *   the shipped ToUpperCase UDF cannot satisfy Boolean validation), and
  *   nothing persists. Removing the rule restores normal saves. Restore
- *   and clean up. Rejection surfacing (today an empty HTTP 500) stays
- *   a follow-on (#7604).
+ *   and clean up. Rejection surfacing is HTTP 400 naming the failing
+ *   field (#7604, mapped #7612, evaluation-failure shape #7624).
  *
  * Each journey records created trial objects in a {@code trial} state and
  * reaps them in a {@code finally} teardown (#7595), so a mid-test

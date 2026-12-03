@@ -32,6 +32,7 @@ import com.percussion.cms.objectstore.PSComponentSummary;
 import com.percussion.services.audit.PSSystemAuditLogger;
 import com.percussion.cms.objectstore.PSCoreItem;
 import com.percussion.cms.objectstore.PSRelationshipFilter;
+import com.percussion.data.PSConversionException;
 import com.percussion.design.objectstore.PSDetails;
 import com.percussion.design.objectstore.PSDisplayError;
 import com.percussion.design.objectstore.PSFieldError;
@@ -39,6 +40,7 @@ import com.percussion.design.objectstore.PSFieldValidationException;
 import com.percussion.design.objectstore.PSLocator;
 import com.percussion.design.objectstore.PSRelationship;
 import com.percussion.design.objectstore.PSRelationshipConfig;
+import com.percussion.error.PSEvaluationException;
 import com.percussion.itemmanagement.data.PSAssetSiteImpact;
 import com.percussion.itemmanagement.data.PSComment;
 import com.percussion.itemmanagement.data.PSItemCopyResult;
@@ -627,6 +629,14 @@ public class PSItemService implements IPSItemService {
    * mapping the rejection surfaces as an empty HTTP 500 with the rule identity only in
    * {@code server.log}.
    *
+   * <p>A rule whose extension cannot even be evaluated (a {@link PSEvaluationException} or {@link
+   * PSConversionException} from the rule UDF, e.g. a bare {@code ext:} registration that passes
+   * zero parameters to a one-parameter UDF) never produces a {@code PSFieldValidationException}:
+   * {@code PSFieldValidationRulesEvaluator.isValid} wraps the evaluation failure in a {@code
+   * RuntimeException} that aborts validation before the collector runs (#7624). That shape is
+   * mapped here too, naming every submitted field (the evaluation error itself carries no field
+   * identity) plus the evaluation detail.
+   *
    * <p>The item is still not saved: the legacy save throws before the transaction commits, so
    * mapping the error changes nothing about persistence — only what the caller sees.
    *
@@ -637,14 +647,22 @@ public class PSItemService implements IPSItemService {
    */
   private static WebApplicationException fieldRuleRejection(Exception failure, PSItemEditorFields req) {
     PSFieldValidationException validation = findFieldValidationFailure(failure);
-    if (validation == null) {
-      return null;
+    if (validation != null) {
+      return new WebApplicationException(
+          Response.status(Response.Status.BAD_REQUEST)
+              .entity(fieldRuleRejectionMessage(validation, req))
+              .type(MediaType.TEXT_PLAIN)
+              .build());
     }
-    return new WebApplicationException(
-        Response.status(Response.Status.BAD_REQUEST)
-            .entity(fieldRuleRejectionMessage(validation, req))
-            .type(MediaType.TEXT_PLAIN)
-            .build());
+    Throwable evaluation = findRuleEvaluationFailure(failure);
+    if (evaluation != null) {
+      return new WebApplicationException(
+          Response.status(Response.Status.BAD_REQUEST)
+              .entity(ruleEvaluationRejectionMessage(evaluation, req))
+              .type(MediaType.TEXT_PLAIN)
+              .build());
+    }
+    return null;
   }
 
   /**
@@ -682,6 +700,76 @@ public class PSItemService implements IPSItemService {
     if (current.getCause() != null && current.getCause() != current) {
       pending.add(current.getCause());
     }
+  }
+
+  /**
+   * Finds a field-rule <em>evaluation</em> failure buried in a save-failure chain: a {@link
+   * PSEvaluationException} from the rule evaluator (or the {@link PSConversionException} a rule
+   * UDF throws, e.g. an arity mismatch on a bare {@code ext:} registration) wrapped by the
+   * legacy save path. Uses the same chain walk as {@link #findFieldValidationFailure}, so
+   * multi-error results and DAO decoration are covered.
+   *
+   * @return the first evaluation failure found, or {@code null} when the chain holds none.
+   */
+  static Throwable findRuleEvaluationFailure(Throwable failure) {
+    Deque<Throwable> pending = new ArrayDeque<>();
+    Set<Throwable> seen = Collections.newSetFromMap(new IdentityHashMap<>());
+    if (failure != null) {
+      pending.add(failure);
+    }
+    while (!pending.isEmpty()) {
+      Throwable current = pending.removeFirst();
+      if (seen.add(current)) {
+        if (current instanceof PSEvaluationException || current instanceof PSConversionException) {
+          return current;
+        }
+        enqueueNestedFailures(current, pending);
+      }
+    }
+    return null;
+  }
+
+  /**
+   * Builds the rejection message for a rule that could not be evaluated. The evaluation error
+   * carries no field identity, so every submitted field is named (one of them owns the failing
+   * rule) plus the evaluation detail for diagnosis.
+   */
+  static String ruleEvaluationRejectionMessage(Throwable evaluation, PSItemEditorFields req) {
+    String detail = evaluationDetail(evaluation);
+    List<String> names = submittedFieldNames(req);
+    String fields = names.isEmpty() ? "the submitted fields" : "'" + String.join("', '", names) + "'";
+    return "Field validation failed, item not saved: a content-type field rule for field "
+        + fields
+        + " could not be evaluated ("
+        + detail
+        + ").";
+  }
+
+  /** Submitted field names in request order, blanks dropped; never {@code null}. */
+  private static List<String> submittedFieldNames(PSItemEditorFields req) {
+    List<String> names = new ArrayList<>();
+    if (req == null || req.getFields() == null) {
+      return names;
+    }
+    for (PSItemEditorField field : req.getFields()) {
+      if (field != null && StringUtils.isNotBlank(field.getName())) {
+        names.add(field.getName());
+      }
+    }
+    return names;
+  }
+
+  /** Best-effort evaluation detail: never {@code null}, never blank, never throws. */
+  private static String evaluationDetail(Throwable evaluation) {
+    try {
+      String message = evaluation.getLocalizedMessage();
+      if (StringUtils.isNotBlank(message)) {
+        return message.trim();
+      }
+    } catch (RuntimeException e) {
+      // Fall through to the class-name detail below.
+    }
+    return evaluation.getClass().getSimpleName();
   }
 
   /**

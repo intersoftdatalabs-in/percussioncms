@@ -706,7 +706,11 @@ fails the save; the server log names `PSSimpleJavaUdf_toUpperCase` via
 saves, and the trial verifies both directions. A failed rule is
 rejected with **HTTP 400** (#7604): the response names each failing field
 (display name and submit name), the rule's configured message, and the
-submitted value — the item is not saved. Clearing
+submitted value — the item is not saved. A rule that cannot even be
+evaluated (for example an `ext:` registration whose UDF throws, such as
+a parameter mismatch) is likewise rejected with **HTTP 400** (#7624):
+the response names the submitted fields and carries the evaluation
+detail — the item is not saved. Clearing
 the lines and saving again restores the field.
 Automated H2 surface coverage lives in
 `modules/perc-qa-automation/frontend/tests/developer-create-wizard-journeys-bcd.spec.js`
