@@ -343,7 +343,10 @@ GET /Rhythmyx/services/migration/legacy-definition-xml/status?rescan=true
   detection (`detectionSource: LAST_POLL`), scanning once (`ON_DEMAND`) only
   when no poll detection has run yet.
 - With `rescan=true`, a fresh scan runs first (still fail-open: scan trouble
-  degrades to the last-known report, never a 500).
+  degrades to the last-known report, never a 500). A degraded answer is
+  marked `stale: true` (with `detectionSource: ON_DEMAND` and a "last-known
+  detection" note in `summary`) so a failed rescan is never mistaken for a
+  fresh check — retry with `rescan=true` once the underlying trouble clears.
 - The body carries per-kind counts (`widgetCount` / `pageCount` /
   `gadgetCount`), malformed count, a bounded `findings` listing (capped at 25,
   `findingsTruncated` tells when more exist), and `guidanceDocIds` pointing

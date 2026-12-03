@@ -248,31 +248,61 @@ public class PSWidgetDao
   }
 
   /**
-   * On-demand, report-only re-scan of legacy definition XML under {@code ${rxdeploydir}} (parent
-   * #2626, operator status REST slice).
+   * Outcome of an on-demand re-scan: the report to serve plus whether it came from a fresh scan.
    *
-   * <p>Refreshes {@link #getLastLegacyDetection()} and returns the fresh report. Fail-open like
-   * the poll-time detection: when no install root is configured, or detector I/O fails, the last
-   * known report (possibly null) is returned and nothing is thrown.
+   * <p>{@code fresh=false} means the scan was not possible (no install root) or failed and the
+   * report is the last-known cached one (possibly null) — the fail-open fallback. Callers that
+   * surface the report to operators should mark the fallback (e.g. a {@code stale} flag) instead
+   * of presenting it as a fresh result.
    *
-   * @return fresh report, or the last known report / null when no scan was possible
+   * @param report the fresh report, or the last-known cached report / null when no scan ran
+   * @param fresh true when {@code report} was produced by the scan just attempted
    */
-  public PSLegacyDefinitionXmlDetector.Report rescanLegacyDefinitionXml() {
+  public record RescanOutcome(PSLegacyDefinitionXmlDetector.Report report, boolean fresh) {}
+
+  /**
+   * On-demand, report-only re-scan of legacy definition XML under {@code ${rxdeploydir}} (parent
+   * #2626, operator status REST slice), reporting whether the scan itself succeeded.
+   *
+   * <p>Refreshes {@link #getLastLegacyDetection()} on success and returns the fresh report with
+   * {@code fresh=true}. Fail-open like the poll-time detection: when no install root is
+   * configured, or detector I/O fails, the last known report (possibly null) is returned with
+   * {@code fresh=false} and nothing is thrown.
+   *
+   * @return outcome (never null; {@code report} may be null when no scan was possible)
+   */
+  public RescanOutcome tryRescanLegacyDefinitionXml() {
     Path root = rxDeployDir;
     if (root == null) {
       log.debug("Legacy definition-XML re-scan skipped (fail-open): no install root configured");
-      return lastLegacyDetection.get();
+      return new RescanOutcome(lastLegacyDetection.get(), false);
     }
     try {
       PSLegacyDefinitionXmlDetector.Report report =
           PSLegacyDefinitionXmlDetector.scan(root);
       lastLegacyDetection.set(report);
-      return report;
+      return new RescanOutcome(report, true);
     } catch (Exception e) {
       // Fail-open: an operator status read must never fail because a scan failed.
       log.debug("Legacy definition-XML re-scan skipped (fail-open): {}", e.toString());
-      return lastLegacyDetection.get();
+      return new RescanOutcome(lastLegacyDetection.get(), false);
     }
+  }
+
+  /**
+   * On-demand, report-only re-scan of legacy definition XML under {@code ${rxdeploydir}} (parent
+   * #2626, operator status REST slice).
+   *
+   * <p>Refreshes {@link #getLastLegacyDetection()} and returns the fresh report. Fail-open like
+   * the poll-time detection: when no install root is configured, or detector I/O fails, the last
+   * known report (possibly null) is returned and nothing is thrown. Callers that need to tell a
+   * fresh result from a fail-open fallback apart should prefer {@link
+   * #tryRescanLegacyDefinitionXml()}.
+   *
+   * @return fresh report, or the last known report / null when no scan was possible
+   */
+  public PSLegacyDefinitionXmlDetector.Report rescanLegacyDefinitionXml() {
+    return tryRescanLegacyDefinitionXml().report();
   }
 
   /**

@@ -74,24 +74,29 @@ public class LegacyDefinitionXmlMigrationAdaptor implements ILegacyDefinitionXml
     requireAdmin();
     PSLegacyDefinitionXmlDetector.Report report;
     String source;
+    boolean stale = false;
     if (rescan) {
-      report = widgetDao.rescanLegacyDefinitionXml();
+      PSWidgetDao.RescanOutcome outcome = widgetDao.tryRescanLegacyDefinitionXml();
+      report = outcome.report();
       source = "ON_DEMAND";
+      stale = report != null && !outcome.fresh();
     } else {
       report = widgetDao.getLastLegacyDetection();
       source = "LAST_POLL";
       if (report == null) {
         // One fail-open scan so a fresh operator read still answers instead of
         // detectionRan=false on first touch after a clean startup.
-        report = widgetDao.rescanLegacyDefinitionXml();
+        PSWidgetDao.RescanOutcome outcome = widgetDao.tryRescanLegacyDefinitionXml();
+        report = outcome.report();
         source = "ON_DEMAND";
+        stale = report != null && !outcome.fresh();
       }
     }
-    return toStatus(report, source);
+    return toStatus(report, source, stale);
   }
 
   private LegacyDefinitionXmlStatus toStatus(
-      PSLegacyDefinitionXmlDetector.Report report, String source) {
+      PSLegacyDefinitionXmlDetector.Report report, String source, boolean stale) {
     LegacyDefinitionXmlStatus status = new LegacyDefinitionXmlStatus();
     status.setGeneratedAt(Instant.now());
     if (report == null) {
@@ -109,6 +114,7 @@ public class LegacyDefinitionXmlMigrationAdaptor implements ILegacyDefinitionXml
     }
     status.setDetectionRan(true);
     status.setDetectionSource(source);
+    status.setStale(stale);
     status.setClean(report.isClean());
     status.setLegacyFileCount(report.legacyFileCount());
     status.setMalformedFileCount(report.malformed().size());
@@ -123,7 +129,12 @@ public class LegacyDefinitionXmlMigrationAdaptor implements ILegacyDefinitionXml
             .filter(f -> f.kind() == PSLegacyDefinitionXmlDetector.Kind.GADGET).count());
     status.setOtherXmlCount(report.otherXmlCount());
     status.setGuidanceDocIds(List.of(PSLegacyDefinitionXmlDetector.UPGRADE_DOC_ID));
-    status.setSummary(formatSummary(report));
+    String summary = formatSummary(report);
+    if (stale) {
+      summary +=
+          " On-demand scan failed; showing last-known detection — retry with rescan=true.";
+    }
+    status.setSummary(summary);
     List<LegacyDefinitionXmlFinding> all = new ArrayList<>(report.legacy().size()
         + report.malformed().size());
     for (PSLegacyDefinitionXmlDetector.Finding finding : report.legacy()) {
