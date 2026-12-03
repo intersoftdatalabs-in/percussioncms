@@ -220,9 +220,59 @@ Append a fifth argument (gadget catalog version, default compiler default)
 and a sixth (report directory) when you need them: the report directory
 receives the `legacy-definition-xml-dry-run.md` + `.txt` pair plus
 `legacy-definition-xml-apply-rollback.txt`. **Archive that triple with the
-change record** next to the Step-2 pair. Installer/upgrade-time gating
-(explicit operator waiver) and Design-UI deprecation surfacing are separate
-follow-on slices, not this command.
+change record** next to the Step-2 pair.
+
+## Step 3B — Install/upgrade-time gate (warn, not fail-closed, shim-5)
+
+The `perc-packages`
+`com.percussion.packages.shim.PSLegacyDefinitionXmlInstallGate` surfaces the
+Step-1 detector at install / upgrade time so a legacy-positive tree cannot
+pass silently. It runs the same scan as Step 1 over the install root, prints
+a `Legacy definition-XML install gate` block for the install log, and **never
+fails closed on legacy presence**: a legacy-positive tree renders as `WARN`
+(install continues) with the file list, the per-kind counts, and the Step-3A
+shim-4 opt-in command. A clean tree renders as `CLEAN` and asks for nothing.
+
+Operators who must defer the conversion pass the explicit waiver
+`--waive-legacy-definition-xml` (or set the
+`perc.packages.legacyDefinitionXml.waived=true` system property for scripted
+upgrades). The waiver changes nothing about the scan — it only records
+`Operator waiver recorded: --waive-legacy-definition-xml` in the install-log
+block, keeping the deferral auditable. Legacy ids keep failing with the
+retired-legacy error until converted, waiver or not.
+
+**Windows** (from `modules/perc-packages`):
+
+```bat
+..\..\mvnw.cmd -q exec:java -Dexec.classpathScope=compile ^
+  -Dexec.mainClass=com.percussion.packages.shim.PSLegacyDefinitionXmlInstallGate ^
+  -Dexec.args="C:\path\to\install-root"
+```
+
+To record a deferral:
+
+```bat
+  -Dexec.args="--waive-legacy-definition-xml C:\path\to\install-root"
+```
+
+**Linux / macOS** (from `modules/perc-packages`):
+
+```bash
+../../mvnw -q exec:java -Dexec.classpathScope=compile \
+  -Dexec.mainClass=com.percussion.packages.shim.PSLegacyDefinitionXmlInstallGate \
+  -Dexec.args="/path/to/install-root"
+```
+
+To record a deferral:
+
+```bash
+  -Dexec.args="--waive-legacy-definition-xml /path/to/install-root"
+```
+
+Append the printed `Legacy definition-XML install gate` block to the install
+log verbatim — it already contains the file list, the waiver record, and the
+Step-3A pointer. Design-UI deprecation surfacing is a separate follow-on
+slice, not this command.
 
 ## Step 4 — Deploy modern (keep XML until smoke passes)
 
@@ -251,7 +301,7 @@ follow-on slices, not this command.
 | 2 | Widget single-source log | INFO `Widget definition single-source selection: modern=…, total=…` — converted ids resolve modern |
 | 3 | Gadget load | INFO `Gadget registry single-load selection: … source=…` — modern `gadget-catalog.json` on the classpath; for converted customer gadgets, confirm the catalog entry you deployed is the one counted, not just the unchanged product catalog |
 | 4 | Error log | No mass `PSDefinitionSourceNotFoundException` / “expected modern vs legacy” errors for ids you converted |
-| 5 | Change record | `legacy-definition-xml-dry-run.md` / `.txt` pair (Step 2) plus `migration-dry-run.md` / `.txt` (page detail) archived; when Step 3A ran, the apply triple (`legacy-definition-xml-dry-run.md` / `.txt` re-render plus `legacy-definition-xml-apply-rollback.txt`) archived alongside; every NEEDS_OPERATOR_DECISION / BLOCKED row dispositioned |
+| 5 | Change record | `legacy-definition-xml-dry-run.md` / `.txt` pair (Step 2) plus `migration-dry-run.md` / `.txt` (page detail) archived; when Step 3A ran, the apply triple (`legacy-definition-xml-dry-run.md` / `.txt` re-render plus `legacy-definition-xml-apply-rollback.txt`) archived alongside; the Step-3B install-gate block (including any waiver record) kept with the install log; every NEEDS_OPERATOR_DECISION / BLOCKED row dispositioned |
 
 Convert incrementally: inventory → compile modern → deploy modern → smoke →
 then remove **that** XML.
