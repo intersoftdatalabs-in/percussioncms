@@ -272,6 +272,31 @@ class PSLegacyDefinitionXmlInstallGateTest {
                 tempDir.resolve("install.log"), null));
   }
 
+  @Test
+  void recordInInstallLog_nonUtf8ExistingLog_appendsWithoutDecoding() throws Exception {
+    Path root = seedOneOfEachKind(tempDir.resolve("install"));
+    Path log = tempDir.resolve("install.log");
+    byte[] legacyBytes = "Ancienne entr\u00e9e accents \u00e9\u00e8\u00ea\n".getBytes("Windows-1252");
+    Files.write(log, legacyBytes);
+
+    PSLegacyDefinitionXmlInstallGate.recordInInstallLog(
+        log, PSLegacyDefinitionXmlInstallGate.check(root, false));
+
+    byte[] content = Files.readAllBytes(log);
+    assertTrue(
+        content.length > legacyBytes.length, "verdict block must be appended, not replace");
+    byte[] preserved = new byte[legacyBytes.length];
+    System.arraycopy(content, 0, preserved, 0, legacyBytes.length);
+    assertEquals(
+        new String(legacyBytes, "Windows-1252"),
+        new String(preserved, "Windows-1252"),
+        "pre-existing non-UTF-8 bytes must survive byte-identical");
+    assertTrue(
+        new String(content, java.nio.charset.StandardCharsets.UTF_8)
+            .contains(PSLegacyDefinitionXmlInstallGate.INSTALL_LOG_HEADER),
+        "verdict block must be present after the legacy bytes");
+  }
+
   private static Path seedOneOfEachKind(Path root) throws Exception {
     Path widgets = root.resolve("rxconfig").resolve("Widgets");
     Path pages = root.resolve("rxconfig").resolve("Pages");

@@ -687,6 +687,12 @@
 		<!-- GH-1547: rewrite persisted locale codes after DB setup (idempotent). -->
 		<ant antfile="migration_i18n_locales.xml"
 			target="migrateI18nLocales" inheritAll="true" inheritRefs="true" />
+		<!-- Slice #7610 (parent #2626): warn (never fail closed) on legacy
+			Widget/Page/Gadget definition XML still on disk; records the verdict
+			and any operator waiver (-Dlegacy.definition.xml.waived=true) in
+			rxconfig/Installer/install.log. Skips loudly on partial layouts. -->
+		<ant antfile="migration_legacy_definition_xml.xml"
+			target="checkLegacyDefinitionXml" inheritAll="true" inheritRefs="true" />
 		<antcall target="updateAuditLog" inheritall="true"
 			inheritrefs="true" />
 	</target>
@@ -762,6 +768,12 @@
 		<!-- GH-1547: rewrite persisted locale codes after DB setup (idempotent). -->
 		<ant antfile="migration_i18n_locales.xml"
 			target="migrateI18nLocales" inheritAll="true" inheritRefs="true" />
+		<!-- Slice #7610 (parent #2626): warn (never fail closed) on legacy
+			Widget/Page/Gadget definition XML still on disk; records the verdict
+			and any operator waiver (-Dlegacy.definition.xml.waived=true) in
+			rxconfig/Installer/install.log. Skips loudly on partial layouts. -->
+		<ant antfile="migration_legacy_definition_xml.xml"
+			target="checkLegacyDefinitionXml" inheritAll="true" inheritRefs="true" />
 	</target>
 	<target name="deleteOldLog4jJars">
 		<delete failonerror="false" includeemptydirs="true"

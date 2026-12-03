@@ -1,0 +1,60 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Slice #7610 (parent #2626): install/upgrade-time legacy definition-XML gate.
+	Invoked from install.xml install.chain and upgrade.chain after updateConfiguration
+	(post-setupDB). Scans ${install.dir} for legacy Widget/Page/Gadget definition XML,
+	warns (never fails closed), and records the verdict — including any explicit
+	operator waiver — in rxconfig/Installer/install.log. Pattern mirrors
+	migration_i18n_locales.xml (GH-1547): self-contained ant.deps (do not rely on
+	parent inheritRefs for project-level path ids), Ant property default with -D
+	override. Unlike the i18n migration, the gate task registers only when its jar
+	is present, so partial layouts skip loudly instead of failing the install. -->
+<project name="migration_legacy_definition_xml"
+	default="checkLegacyDefinitionXml">
+
+	<!-- Local path id (self-contained). Do not rely on parent inheritRefs for
+		project-level path ids. Rebuild ant.deps locally from inherited install.dir /
+		install.src (inheritAll properties are available during configure).
+		perc-packages ships in the CMS webapp WEB-INF/lib (sitemanage runtime dep);
+		prefer the just-installed/upgraded install.dir tree, fall back to the
+		extracted install.src tree, for fresh-install vs upgrade timing. -->
+	<path id="ant.deps">
+		<fileset
+			dir="${install.dir}/jetty/base/webapps/Rhythmyx/WEB-INF/lib"
+			erroronmissingdir="false">
+			<include name="perc-packages-*.jar" />
+		</fileset>
+		<fileset
+			dir="${install.src}/jetty/base/webapps/Rhythmyx/WEB-INF/lib"
+			erroronmissingdir="false">
+			<include name="perc-packages-*.jar" />
+		</fileset>
+	</path>
+
+	<target name="checkLegacyDefinitionXml"
+		description="Warn (never fail closed) on legacy Widget/Page/Gadget definition XML; record waiver in install.log (slice #7610)">
+		<echo>Running legacy definition-XML install gate (slice #7610)...</echo>
+		<!-- Explicit operator waiver for deferred migrations. -D wins: Ant
+			<property> sets only when unset, and the task also honors the JVM
+			system property directly for scripted upgrades. -->
+		<property name="legacy.definition.xml.waived" value="false" />
+		<!-- Fail-open on partial layouts: only register and run the gate when
+			its jar resolved above; otherwise skip loudly and keep installing. -->
+		<pathconvert refid="ant.deps" property="legacy.gate.jar" setonempty="false" />
+		<if>
+			<isset property="legacy.gate.jar" />
+			<then>
+				<taskdef name="PSLegacyDefinitionXmlGate"
+					classname="com.percussion.ant.install.PSLegacyDefinitionXmlGate"
+					classpathref="ant.deps" onerror="ignore" />
+				<PSLegacyDefinitionXmlGate
+					rootDir="${install.dir}" waived="${legacy.definition.xml.waived}"
+					failOnError="false" />
+			</then>
+			<else>
+				<echo>PSLegacyDefinitionXmlGate: perc-packages jar not found under
+					install.dir/install.src webapp lib — skipping gate (fail-open).</echo>
+			</else>
+		</if>
+	</target>
+
+</project>

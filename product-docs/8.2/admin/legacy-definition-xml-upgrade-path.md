@@ -233,13 +233,26 @@ fails closed on legacy presence**: a legacy-positive tree renders as `WARN`
 (install continues) with the file list, the per-kind counts, and the Step-3A
 shim-4 opt-in command. A clean tree renders as `CLEAN` and asks for nothing.
 
-Operators who must defer the conversion pass the explicit waiver
-`--waive-legacy-definition-xml` (or set the
-`perc.packages.legacyDefinitionXml.waived=true` system property for scripted
-upgrades). The waiver changes nothing about the scan — it only records
+The gate runs **automatically** in both installer chains: `install.xml`
+`install.chain` (fresh installs) and `upgrade.chain` (upgrades) invoke
+`rxconfig/Installer/migration_legacy_definition_xml.xml`
+(`checkLegacyDefinitionXml`) after `updateConfiguration`, via the Ant task
+`com.percussion.ant.install.PSLegacyDefinitionXmlGate`. The task appends the
+verbatim verdict block to `rxconfig/Installer/install.log` under the install
+root and degrades loudly — never aborts — when the gate jar is absent
+(partial layouts) or the scan itself fails.
+
+Operators who must defer the conversion record an explicit waiver so the
+deferral stays auditable: pass
+`-Dlegacy.definition.xml.waived=true` to the installer/upgrade Ant invocation
+(or set the `waived` attribute where the gate task is declared). The waiver
+changes nothing about the scan — it only records
 `Operator waiver recorded: --waive-legacy-definition-xml` in the install-log
-block, keeping the deferral auditable. Legacy ids keep failing with the
-retired-legacy error until converted, waiver or not.
+block. Legacy ids keep failing with the retired-legacy error until converted,
+waiver or not.
+
+The same gate is also available as a manual pre-flight check (same text as
+the automatic block), for staging rehearsals outside the installer:
 
 **Windows** (from `modules/perc-packages`):
 

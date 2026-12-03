@@ -20,8 +20,10 @@ package com.percussion.packages.shim;
 import com.percussion.packages.shim.PSLegacyDefinitionXmlDetector.Kind;
 import com.percussion.packages.shim.PSLegacyDefinitionXmlDetector.Report;
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.StandardOpenOption;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
@@ -240,6 +242,11 @@ public final class PSLegacyDefinitionXmlInstallGate {
    * stays auditable next to the warning. Never fails closed — appending never throws for a
    * legacy-positive verdict; only I/O trouble on the log file itself throws.
    *
+   * <p>The block is appended byte-wise ({@code CREATE} / {@code APPEND}, no read-modify-write),
+   * so a pre-existing log containing non-UTF-8 bytes (for example Windows-1252 text from an
+   * older installation) never breaks the recording — a read-and-rewrite pass would throw {@code
+   * MalformedInputException} on such logs.
+   *
    * @param installLog install log file to append to (created with parents when missing; never
    *     null)
    * @param result gate verdict to record (never null)
@@ -253,15 +260,14 @@ public final class PSLegacyDefinitionXmlInstallGate {
     if (log.getParent() != null) {
       Files.createDirectories(log.getParent());
     }
-    String existing = Files.exists(log) ? Files.readString(log) : "";
-    String separator =
-        existing.isEmpty() || existing.endsWith(System.lineSeparator())
-            ? ""
-            : System.lineSeparator();
+    boolean nonEmpty = Files.exists(log) && Files.size(log) > 0;
+    String prefix = nonEmpty ? System.lineSeparator() : "";
     Files.writeString(
         log,
-        existing + separator + result.formatInstallLog(),
-        java.nio.charset.StandardCharsets.UTF_8);
+        prefix + result.formatInstallLog(),
+        StandardCharsets.UTF_8,
+        StandardOpenOption.CREATE,
+        StandardOpenOption.APPEND);
     return installLog;
   }
 
