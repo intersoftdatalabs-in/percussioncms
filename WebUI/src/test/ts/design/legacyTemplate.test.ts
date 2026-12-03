@@ -92,6 +92,7 @@ describe("toLiveMigrationCounts (#7632)", () => {
         otherXmlCount: 0,
         guidanceDocIds: [],
         findingsTruncated: false,
+        stale: false,
       }),
     ).toEqual({
       legacyFileCount: 3,
@@ -100,6 +101,7 @@ describe("toLiveMigrationCounts (#7632)", () => {
       pageCount: 1,
       gadgetCount: 0,
       clean: false,
+      stale: false,
     });
   });
 
@@ -118,8 +120,36 @@ describe("toLiveMigrationCounts (#7632)", () => {
         otherXmlCount: 0,
         guidanceDocIds: [],
         findingsTruncated: false,
+        stale: false,
       }),
     ).toBeNull();
+  });
+
+  it("keeps stale failed-rescan counts visible and flags them (#7638)", () => {
+    expect(
+      toLiveMigrationCounts({
+        detectionRan: true,
+        detectionSource: "ON_DEMAND",
+        stale: true,
+        clean: false,
+        legacyFileCount: 2,
+        malformedFileCount: 1,
+        widgetCount: 1,
+        pageCount: 1,
+        gadgetCount: 0,
+        otherXmlCount: 0,
+        guidanceDocIds: [],
+        findingsTruncated: false,
+      }),
+    ).toEqual({
+      legacyFileCount: 2,
+      malformedFileCount: 1,
+      widgetCount: 1,
+      pageCount: 1,
+      gadgetCount: 0,
+      clean: false,
+      stale: true,
+    });
   });
 
   it("coerces non-finite counts to zero instead of failing the banner", () => {
@@ -135,6 +165,7 @@ describe("toLiveMigrationCounts (#7632)", () => {
         otherXmlCount: 0,
         guidanceDocIds: [],
         findingsTruncated: false,
+        stale: false,
       }),
     ).toMatchObject({ legacyFileCount: 0, malformedFileCount: 0 });
   });

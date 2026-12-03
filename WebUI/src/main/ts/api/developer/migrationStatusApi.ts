@@ -50,6 +50,7 @@ export interface MigrationStatus {
   generatedAt?: string | null;
   detectionRan: boolean;
   detectionSource?: string | null;
+  stale: boolean;
   clean: boolean;
   legacyFileCount: number;
   malformedFileCount: number;
@@ -105,6 +106,7 @@ export function unwrapMigrationStatus(payload: unknown): MigrationStatus {
     detectionRan: body.detectionRan === true,
     detectionSource:
       typeof body.detectionSource === "string" ? body.detectionSource : null,
+    stale: body.stale === true,
     clean: body.clean === true,
     legacyFileCount: toNonNegativeCount(body.legacyFileCount),
     malformedFileCount: toNonNegativeCount(body.malformedFileCount),

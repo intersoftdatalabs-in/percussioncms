@@ -590,6 +590,14 @@ export function TemplateSourceEditor({
                     .join(String(liveCounts.malformedFileCount))}
             </div>
           ) : null}
+          {liveCounts && liveCounts.stale ? (
+            <div
+              style={{ marginTop: "4px" }}
+              data-testid="design-tpl-editor-legacy-live-stale"
+            >
+              {DESIGN_MSG.LEGACY_BANNER_LIVE_STALE}
+            </div>
+          ) : null}
           <div
             style={{ marginTop: "4px" }}
             data-testid="design-tpl-editor-legacy-runbook"

@@ -403,6 +403,72 @@ describe("TemplateSourceEditor (#2809)", () => {
     expect(mockGetMigrationStatus).toHaveBeenCalled();
   });
 
+  it("annotates last-known counts when the rescan fell back to stale (#7638)", async () => {
+    mockGetMigrationStatus.mockResolvedValue({
+      detectionRan: true,
+      detectionSource: "ON_DEMAND",
+      stale: true,
+      clean: false,
+      legacyFileCount: 2,
+      malformedFileCount: 1,
+      widgetCount: 1,
+      pageCount: 1,
+      gadgetCount: 0,
+      otherXmlCount: 0,
+      guidanceDocIds: ["admin-legacy-definition-xml-upgrade-path"],
+      summary: "last-known",
+      findingsTruncated: false,
+    });
+    getTemplateDetail.mockResolvedValue({
+      ...baseDetail,
+      assembler: "Java/global/percussion/assembly/legacyAssembler",
+    });
+    render(<TemplateSourceEditor idOrName="site.legacy" onBack={() => undefined} />);
+    await waitFor(() => {
+      expect(
+        screen.getByTestId("design-tpl-editor-legacy-live-counts"),
+      ).toBeTruthy();
+    });
+    // Counts stay visible (fail-open) with a last-known annotation, never hidden.
+    expect(
+      screen.getByTestId("design-tpl-editor-legacy-live-counts").textContent,
+    ).toContain("2 legacy file(s), 1 malformed file(s)");
+    expect(
+      screen.getByTestId("design-tpl-editor-legacy-live-stale").textContent,
+    ).toBe(DESIGN_MSG.LEGACY_BANNER_LIVE_STALE);
+  });
+
+  it("shows no stale note on a fresh detection (#7638)", async () => {
+    mockGetMigrationStatus.mockResolvedValue({
+      detectionRan: true,
+      detectionSource: "LAST_POLL",
+      stale: false,
+      clean: false,
+      legacyFileCount: 3,
+      malformedFileCount: 1,
+      widgetCount: 2,
+      pageCount: 1,
+      gadgetCount: 0,
+      otherXmlCount: 0,
+      guidanceDocIds: ["admin-legacy-definition-xml-upgrade-path"],
+      summary: "3 legacy, 1 malformed",
+      findingsTruncated: false,
+    });
+    getTemplateDetail.mockResolvedValue({
+      ...baseDetail,
+      assembler: "Java/global/percussion/assembly/legacyAssembler",
+    });
+    render(<TemplateSourceEditor idOrName="site.legacy" onBack={() => undefined} />);
+    await waitFor(() => {
+      expect(
+        screen.getByTestId("design-tpl-editor-legacy-live-counts"),
+      ).toBeTruthy();
+    });
+    expect(
+      screen.queryByTestId("design-tpl-editor-legacy-live-stale"),
+    ).toBeNull();
+  });
+
   it("shows the clean statement when detection found nothing (#7632)", async () => {
     mockGetMigrationStatus.mockResolvedValue({
       detectionRan: true,
