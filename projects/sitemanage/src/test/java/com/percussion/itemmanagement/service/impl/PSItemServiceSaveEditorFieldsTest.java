@@ -34,9 +34,11 @@ import static org.mockito.Mockito.when;
 import com.percussion.assetmanagement.dao.IPSAssetDao;
 import com.percussion.assetmanagement.service.IPSWidgetAssetRelationshipService;
 import com.percussion.cms.objectstore.PSComponentSummary;
+import com.percussion.data.PSConversionException;
 import com.percussion.design.objectstore.PSDisplayError;
 import com.percussion.design.objectstore.PSFieldValidationException;
 import com.percussion.design.objectstore.PSLocator;
+import com.percussion.error.PSEvaluationException;
 import com.percussion.itemmanagement.data.PSItemEditorField;
 import com.percussion.itemmanagement.data.PSItemEditorFields;
 import com.percussion.itemmanagement.service.IPSItemService;
@@ -54,6 +56,7 @@ import com.percussion.services.useritems.IPSUserItemsDao;
 import com.percussion.share.dao.IPSContentItemDao;
 import com.percussion.share.dao.IPSFolderHelper;
 import com.percussion.share.dao.IPSGenericDao;
+import com.percussion.share.dao.impl.PSLegacyExceptionUtils;
 import com.percussion.share.dao.impl.PSContentItem;
 import com.percussion.share.dao.impl.PSLegacyExceptionUtils;
 import com.percussion.share.service.IPSIdMapper;
@@ -580,10 +583,104 @@ class PSItemServiceSaveEditorFieldsTest {
         body.contains("lower case title"), "rejection must echo the submitted value: " + body);
   }
 
+  /**
+   * Rule-evaluation failure (#7624): a bare {@code ext:} registration passes zero parameters to a
+   * one-parameter UDF, so the rule throws instead of returning {@code false} and no {@code
+   * PSFieldValidationException} is ever built. The legacy evaluator wraps the {@code
+   * PSEvaluationException} in a {@code RuntimeException} that aborts validation before the
+   * collector runs; the save must still be rejected with HTTP 400 naming the submitted field
+   * and the evaluation detail — not an empty 500.
+   */
+  @Test
+  void ruleEvaluationFailureMapsToBadRequestNamingFieldAndDetail() throws Exception {
+    when(workflowHelper.getComponentSummary(anyString())).thenReturn(summary);
+    when(summary.getCurrentLocator()).thenReturn(new PSLocator(42, 2));
+    when(summary.getCheckoutUserName()).thenReturn("admin");
+    when(workflowHelper.isCheckedOutToCurrentUser(anyString())).thenReturn(true);
+    when(idMapper.getGuid(anyString())).thenReturn(guid);
+    when(contentWs.prepareForEdit(guid)).thenReturn(null);
+    PSContentItem item = new PSContentItem();
+    item.setId("42");
+    item.setType("percPage");
+    item.setName("Home");
+    item.setFields(new HashMap<>());
+    when(contentItemDao.find(anyString(), anyBoolean())).thenReturn(item);
+    // Faithful production shape: PSSimpleJavaUdf_toUpperCase/processUdf throws
+    // PSConversionException (arity mismatch) -> PSRuleEvaluator wraps it in
+    // PSEvaluationException -> PSFieldValidationRulesEvaluator.isValid wraps that in a
+    // RuntimeException -> contentWs multi-error result -> DAO decoration.
+    PSEvaluationException evaluation =
+        new PSEvaluationException(
+            0,
+            new Object[] {
+              "expect 1 parameter, 0 parameters were specified.",
+              "PSSimpleJavaUdf_toUpperCase/processUdf"
+            });
+    RuntimeException evaluatorWrap =
+        new RuntimeException(evaluation.getLocalizedMessage(), evaluation);
+    PSErrorResultsException results = new PSErrorResultsException();
+    results.addError(guid, new PSErrorException("Failed to save item", evaluatorWrap));
+    when(contentItemDao.save(any()))
+        .thenThrow(
+            new IPSGenericDao.SaveException(
+                "Error saving object", PSLegacyExceptionUtils.convertException(results)));
+
+    PSItemEditorFields req = new PSItemEditorFields();
+    req.setRevision(2);
+    req.setFields(List.of(new PSItemEditorField("sys_title", "JourneyDTitle")));
+
+    WebApplicationException ex =
+        assertThrows(WebApplicationException.class, () -> service.saveEditorFields("42", req));
+    assertEquals(Response.Status.BAD_REQUEST.getStatusCode(), ex.getResponse().getStatus());
+    String body = String.valueOf(ex.getResponse().getEntity());
+    assertTrue(body.contains("sys_title"), "rejection must name the submitted field: " + body);
+    assertTrue(
+        body.contains("expect 1 parameter"),
+        "rejection must carry the evaluation detail: " + body);
+  }
+
+  /**
+   * A raw {@code PSConversionException} in the save-failure chain (UDF arity/type failure that
+   * never passed through the rule evaluator, e.g. a field-translation exit) maps the same way.
+   */
+  @Test
+  void ruleConversionFailureMapsToBadRequestNamingField() throws Exception {
+    when(workflowHelper.getComponentSummary(anyString())).thenReturn(summary);
+    when(summary.getCurrentLocator()).thenReturn(new PSLocator(42, 2));
+    when(summary.getCheckoutUserName()).thenReturn("admin");
+    when(workflowHelper.isCheckedOutToCurrentUser(anyString())).thenReturn(true);
+    when(idMapper.getGuid(anyString())).thenReturn(guid);
+    when(contentWs.prepareForEdit(guid)).thenReturn(null);
+    PSContentItem item = new PSContentItem();
+    item.setId("42");
+    item.setType("percPage");
+    item.setName("Home");
+    item.setFields(new HashMap<>());
+    when(contentItemDao.find(anyString(), anyBoolean())).thenReturn(item);
+    PSConversionException conversion =
+        new PSConversionException(
+            0,
+            new Object[] {
+              "expect 1 parameter, 0 parameters were specified.",
+              "PSSimpleJavaUdf_toUpperCase/processUdf"
+            });
+    when(contentItemDao.save(any()))
+        .thenThrow(new IPSGenericDao.SaveException("Error saving object", conversion));
+
+    PSItemEditorFields req = new PSItemEditorFields();
+    req.setRevision(2);
+    req.setFields(List.of(new PSItemEditorField("sys_title", "JourneyDTitle")));
+
+    WebApplicationException ex =
+        assertThrows(WebApplicationException.class, () -> service.saveEditorFields("42", req));
+    assertEquals(Response.Status.BAD_REQUEST.getStatusCode(), ex.getResponse().getStatus());
+    String body = String.valueOf(ex.getResponse().getEntity());
+    assertTrue(body.contains("sys_title"), "rejection must name the submitted field: " + body);
+  }
+
   /** Non-rule save failures keep the existing internal-error surface. */
   @Test
-  void nonRuleSaveFailureKeepsItemServiceException() throws Exception {
-    when(workflowHelper.getComponentSummary(anyString())).thenReturn(summary);
+  void nonRuleSaveFailureKeepsItemServiceException() throws Exception {    when(workflowHelper.getComponentSummary(anyString())).thenReturn(summary);
     when(summary.getCurrentLocator()).thenReturn(new PSLocator(42, 2));
     when(summary.getCheckoutUserName()).thenReturn("admin");
     when(workflowHelper.isCheckedOutToCurrentUser(anyString())).thenReturn(true);
