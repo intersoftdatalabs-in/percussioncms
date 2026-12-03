@@ -20,6 +20,7 @@
  */
 
 import React from "react";
+import { captureDialogOpener } from "../architecture/useDialogEscape";
 import { message } from "../i18n/message";
 import styles from "./EditorHost.module.css";
 import { triggerRequiresAssignees, triggerRequiresComment } from "./editorWorkflow";
@@ -175,7 +176,13 @@ export function EditorWorkflowPanel({
                     : undefined
                 }
                 disabled={busy}
-                onClick={() => onTransition(trigger)}
+                onClick={(e) => {
+                  // Capture the opener so Escape/focus-return lands back
+                  // on this trigger instead of the activeElement fallback
+                  // (#7588, same pattern as the Publish now button).
+                  captureDialogOpener(e.currentTarget);
+                  onTransition(trigger);
+                }}
               >
                 {trigger}
                 {commentRequired ? (

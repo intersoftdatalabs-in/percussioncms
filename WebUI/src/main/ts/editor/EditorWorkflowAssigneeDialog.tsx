@@ -15,8 +15,11 @@
  * limitations under the License.
  */
 
-import React from "react";
-import { useDialogEscape } from "../architecture/useDialogEscape";
+import React, { useRef } from "react";
+import {
+  useDialogEscape,
+  useDialogFocusTrap,
+} from "../architecture/useDialogEscape";
 import { message } from "../i18n/message";
 import { EDITOR_MSG } from "./messages";
 
@@ -33,6 +36,12 @@ export interface EditorWorkflowAssigneeDialogProps {
 /**
  * Confirm an editor transition that requires ad-hoc assignees (#5163).
  * Cancel does not call the server. An empty list does not fire the transition.
+ *
+ * <p>Keyboard/a11y (#7588): Tab cycles inside the modal, initial focus
+ * lands on Cancel, Escape cancels, and focus returns to the trigger
+ * button on close. A server failure is announced via an alert and linked
+ * from the confirm button with {@code aria-describedby} (same pattern as
+ * the publish-now dialog, #6932).</p>
  */
 export function EditorWorkflowAssigneeDialog({
   trigger,
@@ -43,9 +52,14 @@ export function EditorWorkflowAssigneeDialog({
   onConfirm,
 }: EditorWorkflowAssigneeDialogProps): React.ReactElement {
   useDialogEscape(true, busy, onCancel);
+  const dialogRef = useRef<HTMLDivElement | null>(null);
+  const cancelRef = useRef<HTMLButtonElement | null>(null);
+  useDialogFocusTrap(true, dialogRef, cancelRef);
+  const errorId = "editor-workflow-assignee-error";
 
   return (
     <div
+      ref={dialogRef}
       role="dialog"
       aria-modal="true"
       aria-labelledby="editor-workflow-assignee-title"
@@ -92,6 +106,7 @@ export function EditorWorkflowAssigneeDialog({
         {serverError ? (
           <p
             role="alert"
+            id={errorId}
             data-testid="editor-workflow-assignee-error"
             style={{ color: "#b91c1c", fontSize: 13, margin: "8px 0 0" }}
           >
@@ -108,6 +123,7 @@ export function EditorWorkflowAssigneeDialog({
         >
           <button
             type="button"
+            ref={cancelRef}
             data-testid="editor-workflow-assignee-cancel"
             disabled={busy}
             onClick={onCancel}
@@ -117,6 +133,7 @@ export function EditorWorkflowAssigneeDialog({
           <button
             type="submit"
             data-testid="editor-workflow-assignee-confirm"
+            aria-describedby={serverError ? errorId : undefined}
             disabled={busy}
           >
             {message(

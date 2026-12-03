@@ -15,8 +15,11 @@
  * limitations under the License.
  */
 
-import React from "react";
-import { useDialogEscape } from "../architecture/useDialogEscape";
+import React, { useRef } from "react";
+import {
+  useDialogEscape,
+  useDialogFocusTrap,
+} from "../architecture/useDialogEscape";
 import { message } from "../i18n/message";
 import { formatApproveRejectBody } from "./editorApproveReject";
 import { EDITOR_MSG } from "./messages";
@@ -43,6 +46,14 @@ export interface EditorApproveRejectDialogProps {
  * (#6483). Cancel calls nothing. A blank comment on a comment-required
  * action keeps the confirm disabled so nothing fires; failures stay on this
  * dialog and never claim the item moved.
+ *
+ * <p>Keyboard/a11y (#7588): Tab cycles inside the modal; the focus trap
+ * owns initial focus (comment box, the first control — the previous
+ * {@code autoFocus} attribute is removed so there is a single mechanism).
+ * Escape cancels and focus returns to the opener. A server failure is
+ * announced via an alert and linked from the confirm button with
+ * {@code aria-describedby} (same pattern as the publish-now dialog,
+ * #6932).</p>
  */
 export function EditorApproveRejectDialog({
   action,
@@ -56,12 +67,16 @@ export function EditorApproveRejectDialog({
   onConfirm,
 }: EditorApproveRejectDialogProps): React.ReactElement {
   useDialogEscape(true, busy, onCancel);
+  const dialogRef = useRef<HTMLDivElement | null>(null);
+  useDialogFocusTrap(true, dialogRef);
+  const errorId = "editor-approve-reject-error";
   const approve = action === "approve";
   const confirmDisabled =
     busy || (commentRequired && String(comment ?? "").trim().length === 0);
 
   return (
     <div
+      ref={dialogRef}
       role="dialog"
       aria-modal="true"
       aria-labelledby="editor-approve-reject-title"
@@ -123,7 +138,6 @@ export function EditorApproveRejectDialog({
           value={comment}
           disabled={busy}
           rows={3}
-          autoFocus
           style={{ width: "100%", fontSize: 13 }}
           onChange={(e) => onCommentChange(e.target.value)}
         />
@@ -138,6 +152,7 @@ export function EditorApproveRejectDialog({
         {serverError ? (
           <p
             role="alert"
+            id={errorId}
             data-testid="editor-approve-reject-error"
             style={{ color: "#b91c1c", fontSize: 13, margin: "8px 0 0" }}
           >
@@ -163,6 +178,7 @@ export function EditorApproveRejectDialog({
           <button
             type="submit"
             data-testid="editor-approve-reject-confirm"
+            aria-describedby={serverError ? errorId : undefined}
             disabled={confirmDisabled}
           >
             {message(
