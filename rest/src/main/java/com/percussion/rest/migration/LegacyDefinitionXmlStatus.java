@@ -42,6 +42,7 @@ public class LegacyDefinitionXmlStatus {
   private Instant generatedAt;
   private boolean detectionRan;
   private String detectionSource;
+  private boolean stale;
   private boolean clean;
   private int legacyFileCount;
   private int malformedFileCount;
@@ -82,6 +83,16 @@ public class LegacyDefinitionXmlStatus {
 
   public void setDetectionSource(String detectionSource) {
     this.detectionSource = detectionSource;
+  }
+
+  @Schema(description = "True when a forced rescan failed and this status falls back to the"
+      + " last-known report instead of a fresh scan (fail-open; retry with rescan=true)")
+  public boolean isStale() {
+    return stale;
+  }
+
+  public void setStale(boolean stale) {
+    this.stale = stale;
   }
 
   @Schema(description = "True when no legacy or malformed definition XML was found")

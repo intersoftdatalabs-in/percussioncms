@@ -99,4 +99,31 @@ class PSWidgetDaoRescanTest {
     assertNull(rootless.rescanLegacyDefinitionXml());
     assertNull(rootless.getLastLegacyDetection());
   }
+
+  @Test
+  void tryRescan_reportsFreshOnSuccess() throws Exception {
+    Files.writeString(
+        widgetsDir.resolve("customerLegacyWidget.xml"), MINIMAL_WIDGET_XML,
+        StandardCharsets.UTF_8);
+
+    PSWidgetDao.RescanOutcome outcome = dao.tryRescanLegacyDefinitionXml();
+
+    assertTrue(outcome.fresh());
+    assertNotNull(outcome.report());
+    assertFalse(outcome.report().isClean());
+    assertEquals(1, outcome.report().legacyFileCount());
+    assertEquals(outcome.report(), dao.getLastLegacyDetection());
+  }
+
+  @Test
+  void tryRescan_withoutInstallRoot_reportsNotFreshWithoutThrowing() {
+    PSWidgetDao rootless = new PSWidgetDao();
+    rootless.setModernPackageRoots(List.of());
+
+    PSWidgetDao.RescanOutcome outcome = rootless.tryRescanLegacyDefinitionXml();
+
+    assertFalse(outcome.fresh());
+    assertNull(outcome.report());
+    assertNull(rootless.getLastLegacyDetection());
+  }
 }

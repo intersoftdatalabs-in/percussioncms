@@ -72,7 +72,7 @@ class LegacyDefinitionXmlMigrationAdaptorTest {
         SecurityException.class,
         () -> adaptorFor(dao, List.of("Editor")).getStatus(false));
     verify(dao, never()).getLastLegacyDetection();
-    verify(dao, never()).rescanLegacyDefinitionXml();
+    verify(dao, never()).tryRescanLegacyDefinitionXml();
   }
 
   @Test
@@ -83,9 +83,10 @@ class LegacyDefinitionXmlMigrationAdaptorTest {
 
     LegacyDefinitionXmlStatus status = adaptorFor(dao, List.of("Admin")).getStatus(false);
 
-    verify(dao, never()).rescanLegacyDefinitionXml();
+    verify(dao, never()).tryRescanLegacyDefinitionXml();
     assertTrue(status.isDetectionRan());
     assertEquals("LAST_POLL", status.getDetectionSource());
+    assertFalse(status.isStale());
     assertFalse(status.isClean());
     assertEquals(2, status.getLegacyFileCount());
     assertEquals(1, status.getMalformedFileCount());
@@ -106,13 +107,15 @@ class LegacyDefinitionXmlMigrationAdaptorTest {
   void fallsBackToOneScanWhenNoPollDetectionRan() {
     PSWidgetDao dao = mock(PSWidgetDao.class);
     when(dao.getLastLegacyDetection()).thenReturn(null);
-    when(dao.rescanLegacyDefinitionXml()).thenReturn(reportOf(tempDir, 0, 0));
+    when(dao.tryRescanLegacyDefinitionXml()).thenReturn(
+        new PSWidgetDao.RescanOutcome(reportOf(tempDir, 0, 0), true));
 
     LegacyDefinitionXmlStatus status = adaptorFor(dao, List.of("Admin")).getStatus(false);
 
-    verify(dao).rescanLegacyDefinitionXml();
+    verify(dao).tryRescanLegacyDefinitionXml();
     assertTrue(status.isDetectionRan());
     assertEquals("ON_DEMAND", status.getDetectionSource());
+    assertFalse(status.isStale());
     assertTrue(status.isClean());
   }
 
@@ -120,25 +123,61 @@ class LegacyDefinitionXmlMigrationAdaptorTest {
   void forcedRescanIgnoresLastPollDetection() {
     PSWidgetDao dao = mock(PSWidgetDao.class);
     PSLegacyDefinitionXmlDetector.Report fresh = reportOf(tempDir, 1, 0);
-    when(dao.rescanLegacyDefinitionXml()).thenReturn(fresh);
+    when(dao.tryRescanLegacyDefinitionXml()).thenReturn(
+        new PSWidgetDao.RescanOutcome(fresh, true));
 
     LegacyDefinitionXmlStatus status = adaptorFor(dao, List.of("Admin")).getStatus(true);
 
     verify(dao, never()).getLastLegacyDetection();
     assertEquals("ON_DEMAND", status.getDetectionSource());
+    assertFalse(status.isStale());
     assertEquals(1, status.getLegacyFileCount());
+  }
+
+  @Test
+  void forcedRescanFailureServesStaleCachedReport() {
+    PSWidgetDao dao = mock(PSWidgetDao.class);
+    PSLegacyDefinitionXmlDetector.Report cached = reportOf(tempDir, 1, 0);
+    when(dao.tryRescanLegacyDefinitionXml()).thenReturn(
+        new PSWidgetDao.RescanOutcome(cached, false));
+
+    LegacyDefinitionXmlStatus status = adaptorFor(dao, List.of("Admin")).getStatus(true);
+
+    verify(dao, never()).getLastLegacyDetection();
+    assertTrue(status.isDetectionRan());
+    assertEquals("ON_DEMAND", status.getDetectionSource());
+    assertTrue(status.isStale());
+    assertEquals(1, status.getLegacyFileCount());
+    assertTrue(status.getSummary().contains("last-known"));
+  }
+
+  @Test
+  void fallbackScanFailureWithCachedReportIsStale() {
+    PSWidgetDao dao = mock(PSWidgetDao.class);
+    when(dao.getLastLegacyDetection()).thenReturn(null);
+    when(dao.tryRescanLegacyDefinitionXml()).thenReturn(
+        new PSWidgetDao.RescanOutcome(reportOf(tempDir, 2, 0), false));
+
+    LegacyDefinitionXmlStatus status = adaptorFor(dao, List.of("Admin")).getStatus(false);
+
+    assertTrue(status.isDetectionRan());
+    assertEquals("ON_DEMAND", status.getDetectionSource());
+    assertTrue(status.isStale());
+    assertEquals(2, status.getLegacyFileCount());
   }
 
   @Test
   void noScanPossibleYieldsUnavailableStatus() {
     PSWidgetDao dao = mock(PSWidgetDao.class);
     when(dao.getLastLegacyDetection()).thenReturn(null);
-    when(dao.rescanLegacyDefinitionXml()).thenReturn(null);
+    when(dao.tryRescanLegacyDefinitionXml()).thenReturn(
+        new PSWidgetDao.RescanOutcome(null, false));
 
     LegacyDefinitionXmlStatus status = adaptorFor(dao, List.of("Admin")).getStatus(false);
 
     assertFalse(status.isDetectionRan());
     assertEquals("UNAVAILABLE", status.getDetectionSource());
+    assertFalse(status.isStale());
     assertFalse(status.isFindingsTruncated());
     assertTrue(status.getFindings().isEmpty());
   }
