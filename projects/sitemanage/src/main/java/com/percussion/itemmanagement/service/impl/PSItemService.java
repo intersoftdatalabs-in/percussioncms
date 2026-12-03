@@ -2329,6 +2329,15 @@ public class PSItemService implements IPSItemService {
   private void copyFolder(
       Map<String, String> assetMap, String srcPath, String destFolder, String name)
       throws Exception {
+    rejectCopyFolderArgs(srcPath, destFolder, name);
+
+    List<IPSItemSummary> sums = folderHelper.findItems(srcPath);
+    String folderPath = ensureCopyDestinationFolder(destFolder, name, srcPath);
+    copyFolderEntries(assetMap, sums, srcPath, folderPath);
+  }
+
+  /** Rejects blank folder-copy arguments before any CMS lookup. */
+  private static void rejectCopyFolderArgs(String srcPath, String destFolder, String name) {
     if (StringUtils.isBlank(srcPath)) {
       throw new IllegalArgumentException("srcPath may not be blank");
     }
@@ -2340,9 +2349,11 @@ public class PSItemService implements IPSItemService {
     if (StringUtils.isBlank(name)) {
       throw new IllegalArgumentException("name may not be blank");
     }
+  }
 
-    List<IPSItemSummary> sums = folderHelper.findItems(srcPath);
-
+  /** Resolves the destination folder path, creating the folder when it does not exist yet. */
+  private String ensureCopyDestinationFolder(String destFolder, String name, String srcPath)
+      throws Exception {
     String folderPath = folderHelper.concatPath(destFolder, name);
     IPSItemSummary destSum = null;
     try {
@@ -2354,122 +2365,156 @@ public class PSItemService implements IPSItemService {
     if (destSum == null) {
       contentWs.addFolder(name, destFolder, srcPath, false);
     }
+    return folderPath;
+  }
 
+  /** Copies each entry of a listed source folder: sub-folders recurse, assets are cloned. */
+  private void copyFolderEntries(
+      Map<String, String> assetMap, List<IPSItemSummary> sums, String srcPath, String folderPath)
+      throws Exception {
     for (IPSItemSummary sum : sums) {
       String sumName = sum.getName();
       if (sum.isFolder()) {
-
         copyFolder(assetMap, folderHelper.concatPath(srcPath, sumName), folderPath, sumName);
       } else {
-        // copy the item (currently the item is assumed to be an asset), eventually this should
-        // delegate to
-        // the copy methods of the page service (for site sub-folder copy) and asset service (when
-        // copy
-        // asset is implemented).
-        String id = sum.getId();
-
-        List<PSCoreItem> items =
-            contentWs.newCopies(
-                Collections.singletonList(idMapper.getGuid(id)),
-                Collections.singletonList(folderPath),
-                null,
-                false);
-        PSCoreItem item = items.get(0);
-        PSLocator locator = (PSLocator) item.getLocator();
-
-        String copyAssetId = idMapper.getString(locator);
-
-        itemWfService.checkOut(copyAssetId);
-        PSAsset copyAsset = assetDao.find(copyAssetId);
-        Map<String, Object> fieldMap = copyAsset.getFields();
-        String type = copyAsset.getType();
-        if (type.equals(PSAssetRestService.FORM_CONTENT_TYPE)) {
-          // form names must be unique across the system
-          int i = 2;
-          String copyNameBase = sumName + "-copy";
-          String copyName = copyNameBase;
-          while (!assetDao.findByTypeAndName(type, copyName).isEmpty()) {
-            copyName = copyNameBase + '-' + i++;
-          }
-
-          String renderedForm =
-              (String) fieldMap.get(PSAssetRestService.FORM_RENDEREDFORM_FIELD_NAME);
-          renderedForm =
-              StringUtils.replaceOnce(
-                  renderedForm, "{jQuery('#" + sumName + "')", "{jQuery('#" + copyName + "')");
-          renderedForm =
-              StringUtils.replaceOnce(
-                  renderedForm,
-                  // mkd-code-review[paths.hardcoded_sep]: adjudicated intentional (issue
-                  // #7615) — '\"' sequences are Java escapes producing HTML attribute
-                  // quotes ('<form name="...">'), not path separators.
-                  "<form name=\"" + sumName + "\"",
-                  // mkd-code-review[paths.hardcoded_sep]: same adjudication as above (issue #7615).
-                  "<form name=\"" + copyName + "\"");
-          renderedForm =
-              StringUtils.replaceOnce(
-                  renderedForm,
-                  // mkd-code-review[paths.hardcoded_sep]: adjudicated intentional (issue
-                  // #7615) — '\"' sequences are Java escapes producing HTML attribute
-                  // quotes ('<input value="...">'), not path separators.
-                  "<input value=\"" + sumName + "\"",
-                  // mkd-code-review[paths.hardcoded_sep]: same adjudication as above (issue #7615).
-                  "<input value=\"" + copyName + "\"");
-          fieldMap.put(PSAssetRestService.FORM_RENDEREDFORM_FIELD_NAME, renderedForm);
-
-          String formData = (String) fieldMap.get(PSAssetRestService.FORM_FORMDATA_FIELD_NAME);
-          formData =
-              StringUtils.replaceOnce(
-                  // mkd-code-review[paths.hardcoded_sep]: adjudicated intentional (issue
-                  // #7615) — '\"' sequences are Java escapes producing JSON quotes
-                  // ('{"name":"..."}'), not path separators.
-                  formData, "{\"name\":\"" + sumName + "\"", "{\"name\":\"" + copyName + "\"");
-          fieldMap.put(PSAssetRestService.FORM_FORMDATA_FIELD_NAME, formData);
-
-          sumName = copyName;
-        } else if (UNIQUE_FIELDS.containsKey(type)) {
-
-          String uniqueField = UNIQUE_FIELDS.get(type);
-
-          // name must be unique across the system
-          int i = 2;
-          String unique_name =
-              StringUtils.defaultString((String) fieldMap.get(uniqueField), sumName);
-
-          String copyNameBase = unique_name + "-copy";
-          String titleCopyNameBase = sumName + "-copy";
-
-          String copyName = copyNameBase;
-          String titleCopyName = titleCopyNameBase;
-          HashSet<String> names = new HashSet<>();
-          HashSet<String> titles = new HashSet<>();
-          for (PSAsset asset : assetDao.findByType(type)) {
-            names.add((String) asset.getFields().get(uniqueField));
-            titles.add((String) asset.getFields().get("sys_title"));
-          }
-
-          while (names.contains(copyName)) {
-            copyName = copyNameBase + '-' + i++;
-          }
-
-          while (titles.contains(titleCopyName)) {
-            titleCopyName = titleCopyNameBase + '-' + i++;
-          }
-
-          if (unique_name != null) {
-            fieldMap.put(uniqueField, copyName);
-          }
-
-          sumName = titleCopyName;
-        }
-
-        fieldMap.put("sys_title", sumName);
-        copyAsset.setName(sumName);
-        assetDao.save(copyAsset);
-        assetMap.put(id, idMapper.getString(locator));
-        itemWfService.checkIn(copyAssetId);
+        copyFolderAsset(assetMap, sum, folderPath);
       }
     }
+  }
+
+  /**
+   * Clones a single asset into the destination folder and records the id mapping for rollback.
+   * Currently the item is assumed to be an asset; eventually this should delegate to the copy
+   * methods of the page service (for site sub-folder copy) and asset service (when copy asset is
+   * implemented).
+   */
+  private void copyFolderAsset(Map<String, String> assetMap, IPSItemSummary sum, String folderPath)
+      throws Exception {
+    String id = sum.getId();
+
+    List<PSCoreItem> items =
+        contentWs.newCopies(
+            Collections.singletonList(idMapper.getGuid(id)),
+            Collections.singletonList(folderPath),
+            null,
+            false);
+    PSCoreItem item = items.get(0);
+    PSLocator locator = (PSLocator) item.getLocator();
+
+    String copyAssetId = idMapper.getString(locator);
+
+    itemWfService.checkOut(copyAssetId);
+    PSAsset copyAsset = assetDao.find(copyAssetId);
+    Map<String, Object> fieldMap = copyAsset.getFields();
+    String copyName = resolveFolderCopyName(copyAsset.getType(), fieldMap, sum.getName());
+
+    fieldMap.put("sys_title", copyName);
+    copyAsset.setName(copyName);
+    assetDao.save(copyAsset);
+    assetMap.put(id, idMapper.getString(locator));
+    itemWfService.checkIn(copyAssetId);
+  }
+
+  /**
+   * Resolves the display name for a copied asset, retargeting form and uniquely-named assets so
+   * the copy does not collide with existing items.
+   */
+  private String resolveFolderCopyName(String type, Map<String, Object> fieldMap, String sumName)
+      throws Exception {
+    if (type.equals(PSAssetRestService.FORM_CONTENT_TYPE)) {
+      return renameFormCopyFields(fieldMap, sumName);
+    }
+    if (UNIQUE_FIELDS.containsKey(type)) {
+      return renameUniqueFieldCopyFields(type, fieldMap, sumName);
+    }
+    return sumName;
+  }
+
+  /** Assigns a system-unique form name and retargets the rendered form payload to it. */
+  private String renameFormCopyFields(Map<String, Object> fieldMap, String sumName)
+      throws Exception {
+    // form names must be unique across the system
+    int i = 2;
+    String copyNameBase = sumName + "-copy";
+    String copyName = copyNameBase;
+    while (!assetDao.findByTypeAndName(PSAssetRestService.FORM_CONTENT_TYPE, copyName).isEmpty()) {
+      copyName = copyNameBase + '-' + i++;
+    }
+
+    String renderedForm = (String) fieldMap.get(PSAssetRestService.FORM_RENDEREDFORM_FIELD_NAME);
+    renderedForm =
+        StringUtils.replaceOnce(
+            renderedForm, "{jQuery('#" + sumName + "')", "{jQuery('#" + copyName + "')");
+    renderedForm =
+        StringUtils.replaceOnce(
+            renderedForm,
+            // mkd-code-review[paths.hardcoded_sep]: adjudicated intentional (issue
+            // #7615) — '\"' sequences are Java escapes producing HTML attribute
+            // quotes ('<form name="...">'), not path separators.
+            "<form name=\"" + sumName + "\"",
+            // mkd-code-review[paths.hardcoded_sep]: same adjudication as above (issue #7615).
+            "<form name=\"" + copyName + "\"");
+    renderedForm =
+        StringUtils.replaceOnce(
+            renderedForm,
+            // mkd-code-review[paths.hardcoded_sep]: adjudicated intentional (issue
+            // #7615) — '\"' sequences are Java escapes producing HTML attribute
+            // quotes ('<input value="...">'), not path separators.
+            "<input value=\"" + sumName + "\"",
+            // mkd-code-review[paths.hardcoded_sep]: same adjudication as above (issue #7615).
+            "<input value=\"" + copyName + "\"");
+    fieldMap.put(PSAssetRestService.FORM_RENDEREDFORM_FIELD_NAME, renderedForm);
+
+    String formData = (String) fieldMap.get(PSAssetRestService.FORM_FORMDATA_FIELD_NAME);
+    formData =
+        StringUtils.replaceOnce(
+            // mkd-code-review[paths.hardcoded_sep]: adjudicated intentional (issue
+            // #7615) — '\"' sequences are Java escapes producing JSON quotes
+            // ('{"name":"..."}'), not path separators.
+            formData, "{\"name\":\"" + sumName + "\"", "{\"name\":\"" + copyName + "\"");
+    fieldMap.put(PSAssetRestService.FORM_FORMDATA_FIELD_NAME, formData);
+
+    return copyName;
+  }
+
+  /**
+   * Assigns a system-unique value to the asset's unique field and returns the matching unique
+   * display title. The shared counter is preserved from the original implementation: title
+   * suffixes continue the sequence used for the unique-field suffixes.
+   */
+  private String renameUniqueFieldCopyFields(
+      String type, Map<String, Object> fieldMap, String sumName) throws Exception {
+    String uniqueField = UNIQUE_FIELDS.get(type);
+
+    // name must be unique across the system
+    int i = 2;
+    String unique_name = StringUtils.defaultString((String) fieldMap.get(uniqueField), sumName);
+
+    String copyNameBase = unique_name + "-copy";
+    String titleCopyNameBase = sumName + "-copy";
+
+    String copyName = copyNameBase;
+    String titleCopyName = titleCopyNameBase;
+    HashSet<String> names = new HashSet<>();
+    HashSet<String> titles = new HashSet<>();
+    for (PSAsset asset : assetDao.findByType(type)) {
+      names.add((String) asset.getFields().get(uniqueField));
+      titles.add((String) asset.getFields().get("sys_title"));
+    }
+
+    while (names.contains(copyName)) {
+      copyName = copyNameBase + '-' + i++;
+    }
+
+    while (titles.contains(titleCopyName)) {
+      titleCopyName = titleCopyNameBase + '-' + i++;
+    }
+
+    if (unique_name != null) {
+      fieldMap.put(uniqueField, copyName);
+    }
+
+    return titleCopyName;
   }
 
   @PUT
