@@ -1746,6 +1746,15 @@ export const EXPLORER_MSG = {
   REVISIONS_COMPARE_COL_RIGHT: "perc.ui.explorer@Revision B",
   REVISIONS_COMPARE_CHANGED: "perc.ui.explorer@Changed",
   REVISIONS_COMPARE_SAME: "perc.ui.explorer@Same",
+  REVISIONS_RESTORE_VERIFY_TITLE: "perc.ui.explorer@Changes in this restore",
+  REVISIONS_RESTORE_VERIFY_LOADING:
+    "perc.ui.explorer@Loading what will change…",
+  REVISIONS_RESTORE_VERIFY_ERROR:
+    "perc.ui.explorer@Could not load what will change",
+  REVISIONS_RESTORE_VERIFY_EMPTY:
+    "perc.ui.explorer@No field differences between the current revision and this revision",
+  REVISIONS_RESTORE_VERIFY_COL_CURRENT: "perc.ui.explorer@Current",
+  REVISIONS_RESTORE_VERIFY_COL_REVISION: "perc.ui.explorer@This revision",
   CONFIRM_RESTORE_REVISION:
     "perc.ui.explorer@Restore this prior revision as the current revision?",
   CONFIRM_FLUSH_CACHE:

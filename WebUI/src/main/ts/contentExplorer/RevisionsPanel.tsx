@@ -33,7 +33,10 @@ import {
 } from "../api/contentExplorer/itemRevisionsApi";
 import { message } from "../i18n/message";
 import { EXPLORER_MSG } from "./messages";
-import { RevisionRestoreConfirmDialog } from "./RevisionRestoreConfirmDialog";
+import {
+  RevisionRestoreConfirmDialog,
+  type RestoreVerify,
+} from "./RevisionRestoreConfirmDialog";
 
 export type RevisionsPanelTab = "revisions" | "audit";
 
@@ -139,6 +142,8 @@ export function RevisionsPanel(props: RevisionsPanelProps): React.JSX.Element {
   const [compareResult, setCompareResult] = useState<ItemRevisionCompare | null>(
     null,
   );
+  // Read-only current-vs-revision diff for the pending restore confirm (#7648).
+  const [verify, setVerify] = useState<RestoreVerify>({ status: "loading" });
 
   useEffect(() => {
     setTab(initialTab);
@@ -160,6 +165,7 @@ export function RevisionsPanel(props: RevisionsPanelProps): React.JSX.Element {
       setCompareBusy(false);
       setLeftRev(null);
       setRightRev(null);
+      setVerify({ status: "loading" });
     };
     if (!itemId) {
       setState({
@@ -281,6 +287,44 @@ export function RevisionsPanel(props: RevisionsPanelProps): React.JSX.Element {
       }
     }
   }, [compareRevisions, itemId, leftRev, rightRev]);
+
+  // Verify-first diff for the pending restore confirm (#7648): compare the
+  // current revision against the revision about to be restored, read-only.
+  useEffect(() => {
+    if (pendingRev == null) {
+      return;
+    }
+    if (state.kind !== "ok" || state.forItem !== itemId) {
+      return;
+    }
+    const forItem = itemId;
+    const head = currentRevisionId(state.data);
+    if (!(head > 0) || pendingRev === head) {
+      setVerify({
+        status: "ready",
+        compare: { itemId: forItem, rev1: head, rev2: pendingRev, fields: [] },
+      });
+      return;
+    }
+    let alive = true;
+    setVerify({ status: "loading" });
+    compareRevisions(forItem, head, pendingRev)
+      .then((result) => {
+        if (!alive || itemIdRef.current !== forItem) {
+          return;
+        }
+        setVerify({ status: "ready", compare: result });
+      })
+      .catch((err: unknown) => {
+        if (!alive || itemIdRef.current !== forItem) {
+          return;
+        }
+        setVerify({ status: "error", error: compareErrorMessage(err) });
+      });
+    return () => {
+      alive = false;
+    };
+  }, [pendingRev, itemId, compareRevisions, state]);
 
   const regionLabel = ariaLabel ?? message(EXPLORER_MSG.REVISIONS_TITLE);
   const panelStyle: React.CSSProperties = {
@@ -588,6 +632,8 @@ export function RevisionsPanel(props: RevisionsPanelProps): React.JSX.Element {
       {pendingRev != null ? (
         <RevisionRestoreConfirmDialog
           revId={pendingRev}
+          currentRevId={headRev}
+          verify={verify}
           onConfirm={() => {
             void runRestore(pendingRev);
           }}

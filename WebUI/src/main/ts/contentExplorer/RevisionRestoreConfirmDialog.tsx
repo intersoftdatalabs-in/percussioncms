@@ -16,6 +16,7 @@
  */
 
 import React, { useRef } from "react";
+import type { ItemRevisionCompare } from "../api/contentExplorer/itemRevisionsApi";
 import {
   useDialogEscape,
   useDialogFocusTrap,
@@ -23,8 +24,21 @@ import {
 import { message } from "../i18n/message";
 import { EXPLORER_MSG } from "./messages";
 
+/**
+ * Read-only current-vs-revision diff shown inside the restore confirm so the
+ * author verifies what will change before confirming (#7648). Never edits the
+ * draft: no inputs, selects, or per-field actions — Confirm / Cancel only.
+ */
+export interface RestoreVerify {
+  status: "loading" | "error" | "ready";
+  error?: string | null;
+  compare?: ItemRevisionCompare | null;
+}
+
 export interface RevisionRestoreConfirmDialogProps {
   revId: number;
+  currentRevId: number;
+  verify: RestoreVerify;
   onConfirm: () => void;
   onCancel: () => void;
 }
@@ -32,6 +46,8 @@ export interface RevisionRestoreConfirmDialogProps {
 /** Confirm before Explorer's revisions panel restores one older revision (#5220). */
 export function RevisionRestoreConfirmDialog({
   revId,
+  currentRevId,
+  verify,
   onConfirm,
   onCancel,
 }: RevisionRestoreConfirmDialogProps): React.ReactElement {
@@ -41,6 +57,8 @@ export function RevisionRestoreConfirmDialog({
   useDialogEscape(true, false, onCancel);
 
   useDialogFocusTrap(true, rootRef, okRef);
+
+  const fields = verify.compare?.fields ?? [];
 
   return (
     <div
@@ -65,7 +83,9 @@ export function RevisionRestoreConfirmDialog({
           background: "#fff",
           color: "#0f172a",
           minWidth: 280,
-          maxWidth: 480,
+          maxWidth: 560,
+          maxHeight: "90vh",
+          overflow: "auto",
           padding: 16,
           borderRadius: 8,
           boxShadow: "0 8px 24px rgba(0,0,0,0.18)",
@@ -85,6 +105,76 @@ export function RevisionRestoreConfirmDialog({
           {message(EXPLORER_MSG.CONFIRM_RESTORE_REVISION)}{" "}
           <span data-testid="revisions-restore-confirm-rev">{revId}</span>
         </p>
+        <section
+          aria-label={message(EXPLORER_MSG.REVISIONS_RESTORE_VERIFY_TITLE)}
+          data-testid="revisions-restore-verify"
+          style={{ margin: "0 0 16px" }}
+        >
+          <h3 style={{ fontSize: 14, margin: "0 0 8px" }}>
+            {message(EXPLORER_MSG.REVISIONS_RESTORE_VERIFY_TITLE)}
+          </h3>
+          {verify.status === "loading" ? (
+            <p
+              aria-live="polite"
+              data-testid="revisions-restore-verify-loading"
+              style={{ fontSize: 14 }}
+            >
+              {message(EXPLORER_MSG.REVISIONS_RESTORE_VERIFY_LOADING)}
+            </p>
+          ) : null}
+          {verify.status === "error" ? (
+            <p role="alert" data-testid="revisions-restore-verify-error">
+              {verify.error ??
+                message(EXPLORER_MSG.REVISIONS_RESTORE_VERIFY_ERROR)}
+            </p>
+          ) : null}
+          {verify.status === "ready" && fields.length === 0 ? (
+            <p data-testid="revisions-restore-verify-empty">
+              {message(EXPLORER_MSG.REVISIONS_RESTORE_VERIFY_EMPTY)}
+            </p>
+          ) : null}
+          {verify.status === "ready" && fields.length > 0 ? (
+            <table
+              data-testid="revisions-restore-verify-table"
+              style={{ width: "100%", fontSize: 14 }}
+            >
+              <thead>
+                <tr>
+                  <th>{message(EXPLORER_MSG.REVISIONS_COMPARE_COL_FIELD)}</th>
+                  <th>
+                    {message(EXPLORER_MSG.REVISIONS_RESTORE_VERIFY_COL_CURRENT)}{" "}
+                    (rev {currentRevId})
+                  </th>
+                  <th>
+                    {message(
+                      EXPLORER_MSG.REVISIONS_RESTORE_VERIFY_COL_REVISION,
+                    )}{" "}
+                    (rev {revId})
+                  </th>
+                  <th>{message(EXPLORER_MSG.REVISIONS_COL_STATUS)}</th>
+                </tr>
+              </thead>
+              <tbody>
+                {fields.map((field) => (
+                  <tr
+                    key={field.name}
+                    data-testid={`revisions-restore-verify-row-${field.name}`}
+                    data-testid-changed={field.changed ? "true" : "false"}
+                  >
+                    <td>{field.name}</td>
+                    <td>{field.leftValue}</td>
+                    <td>{field.rightValue}</td>
+                    <td>
+                      {field.changed
+                        ? message(EXPLORER_MSG.REVISIONS_COMPARE_CHANGED)
+                        : message(EXPLORER_MSG.REVISIONS_COMPARE_SAME)}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          ) : null}
+        </section>
         <div style={{ display: "flex", gap: 8, justifyContent: "flex-end" }}>
           <button
             type="button"
