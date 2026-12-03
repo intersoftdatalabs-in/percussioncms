@@ -2250,39 +2250,43 @@ public class PSItemService implements IPSItemService {
       // In case RichTextEditor is associated with the current page and is having a link to
       // someother page
       // then don't want to return the same page as dependent
-      if (owner.getGUID() == null || relationship == null || relationship.getDependent() == null) {
+      if (isSelfReference(owner, relationship)) {
         continue;
       }
-      if (owner.getGUID().getUUID() == relationship.getDependent().getId()) {
+      String pagePath = resolvePagePath(owner, defaultString);
+      if (pagePath == null) {
         continue;
       }
-      List<String> paths = null;
-      if (defaultString != null) {
-        paths = folderHelper.findPaths(idMapper.getString(owner.getGUID()));
-      }
-      String pagePath = null;
-      if (paths != null && paths.size() > 0) {
-        // mkd-code-review[paths.hardcoded_sep]: adjudicated intentional (issue #7615) —
-        // CMS logical folder path join: findPaths() returns PSFolderPathUtils-style
-        // '/'-separated logical paths on every OS, never a filesystem path.
-        pagePath = paths.get(0) + "/" + owner.getName();
-      } else {
-        pagePath = owner.getName();
-      }
-      if (pagePath != null) {
-        if (relationship == null) {
-          PSPageLinkedToItem item =
-              new PSPageLinkedToItem(owner.getGUID().toString(), pagePath, null);
-          items.add(item);
-        } else {
-          PSPageLinkedToItem item =
-              new PSPageLinkedToItem(
-                  owner.getGUID().toString(), pagePath, relationship.getGuid().toString());
-          items.add(item);
-        }
-      }
+      items.add(toLinkedItem(owner, pagePath, relationship));
     }
     return items;
+  }
+
+  private boolean isSelfReference(PSItemSummary owner, PSRelationship relationship) {
+    if (owner.getGUID() == null || relationship == null || relationship.getDependent() == null) {
+      return true;
+    }
+    return owner.getGUID().getUUID() == relationship.getDependent().getId();
+  }
+
+  private String resolvePagePath(PSItemSummary owner, String defaultString) throws Exception {
+    List<String> paths = null;
+    if (defaultString != null) {
+      paths = folderHelper.findPaths(idMapper.getString(owner.getGUID()));
+    }
+    if (paths != null && !paths.isEmpty()) {
+      // mkd-code-review[paths.hardcoded_sep]: adjudicated intentional (issue #7615) —
+      // CMS logical folder path join: findPaths() returns PSFolderPathUtils-style
+      // '/'-separated logical paths on every OS, never a filesystem path.
+      return paths.get(0) + "/" + owner.getName();
+    }
+    return owner.getName();
+  }
+
+  private PSPageLinkedToItem toLinkedItem(
+      PSItemSummary owner, String pagePath, PSRelationship relationship) {
+    String relationshipGuid = relationship == null ? null : relationship.getGuid().toString();
+    return new PSPageLinkedToItem(owner.getGUID().toString(), pagePath, relationshipGuid);
   }
 
   private List<PSPageLinkedToItem> getLinkedItemFromRelationship(int itemId) {
