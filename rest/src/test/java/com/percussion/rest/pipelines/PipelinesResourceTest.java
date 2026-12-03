@@ -1112,6 +1112,43 @@ public class PipelinesResourceTest {
   }
 
   @Test
+  public void publishOpenApiDelegatesToAdaptor() {
+    PipelineOpenApiPublishResult stub = new PipelineOpenApiPublishResult();
+    stub.setAppName("sys_foo");
+    stub.setFileName("openapi.yaml");
+    stub.setFormat("yaml");
+    stub.setResourceCount(2);
+    stub.setSizeBytes(512L);
+    when(adaptor.publishOpenApi(any(), eq("sys_foo"), eq("yaml"))).thenReturn(stub);
+
+    PipelineOpenApiPublishResult out = resource.publishOpenApi("sys_foo", "yaml");
+    assertSame(stub, out);
+    verify(adaptor).publishOpenApi(any(), eq("sys_foo"), eq("yaml"));
+  }
+
+  @Test
+  public void publishOpenApiNotFound() {
+    when(adaptor.publishOpenApi(any(), eq("missing"), eq("yaml"))).thenReturn(null);
+
+    WebApplicationException ex =
+        assertThrows(
+            WebApplicationException.class, () -> resource.publishOpenApi("missing", "yaml"));
+    assertEquals(404, ex.getResponse().getStatus());
+    assertEquals("Application not found", ex.getMessage());
+  }
+
+  @Test
+  public void publishOpenApiMapsIllegalArgumentTo400() {
+    when(adaptor.publishOpenApi(any(), eq("app"), eq("xml")))
+        .thenThrow(new IllegalArgumentException("OpenAPI format must be yaml or json"));
+
+    WebApplicationException ex =
+        assertThrows(WebApplicationException.class, () -> resource.publishOpenApi("app", "xml"));
+    assertEquals(400, ex.getResponse().getStatus());
+    assertEquals("OpenAPI format must be yaml or json", ex.getMessage());
+  }
+
+  @Test
   public void getOpenApiWrapsUnexpectedFailuresAs500() {
     IllegalStateException boom = new IllegalStateException("generator down");
     when(adaptor.getOpenApi(any(), eq("sys_foo"))).thenThrow(boom);

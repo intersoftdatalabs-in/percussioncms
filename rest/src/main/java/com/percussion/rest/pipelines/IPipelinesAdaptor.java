@@ -67,6 +67,20 @@ public interface IPipelinesAdaptor {
   Map<String, Object> getOpenApi(URI baseUri, String idOrName);
 
   /**
+   * Admin: publish an OpenAPI 3 snapshot generated from a pipeline's IR resources (native file
+   * or classic import preview) to the file-backed IR store ({@code
+   * &lt;storeRoot&gt;/&lt;app&gt;/openapi.yaml|json}). Re-publish overwrites the snapshot. Does
+   * <strong>not</strong> publish to an external registry. Classic XML Applications are not
+   * mutated.
+   *
+   * @param baseUri request base URI (reserved for HATEOAS)
+   * @param idOrName application numeric id or name
+   * @param format {@code yaml} (default) or {@code json}
+   * @return publish result with file name and resource count, never {@code null}
+   */
+  PipelineOpenApiPublishResult publishOpenApi(URI baseUri, String idOrName, String format);
+
+  /**
    * Execute a native pipeline IR resource via {@code IPSPipelineRuntimeService}.
    *
    * <p>Developer smoke / Slice A residual — does <strong>not</strong> call classic {@code

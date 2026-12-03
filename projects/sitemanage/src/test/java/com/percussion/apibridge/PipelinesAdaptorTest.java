@@ -51,6 +51,7 @@ import com.percussion.rest.pipelines.PipelineTestInvokeRequest;
 import com.percussion.rest.pipelines.PipelineTestInvokeResult;
 import com.percussion.rest.pipelines.PipelineMapper;
 import com.percussion.rest.pipelines.PipelineMapperEntry;
+import com.percussion.rest.pipelines.PipelineOpenApiPublishResult;
 import com.percussion.rest.pipelines.PipelineTracingSettings;
 import com.percussion.rest.pipelines.PipelineTransactionMode;
 import com.percussion.rest.pipelines.PipelineUpdater;
@@ -85,6 +86,8 @@ import com.percussion.user.service.IPSUserService;
 import jakarta.ws.rs.WebApplicationException;
 import java.lang.reflect.Field;
 import java.net.URI;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -93,6 +96,7 @@ import java.util.function.BiFunction;
 import java.util.function.BooleanSupplier;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 import org.mockito.MockedStatic;
 
 /**
@@ -1835,6 +1839,187 @@ class PipelinesAdaptorTest {
           PSPipelineHttpUrl.BUNDLED_WEBHOOK_FIXTURE_URL,
           persisted.findResource("items").getWebhookHooks().getPreUrl());
       verify(app, never()).setName(any());
+    }
+  }
+
+  @TempDir private Path publishTempDir;
+
+  private static PipelineIrDocument nativeDocWithResource(String appName, String resourceName) {
+    PipelineIrDocument doc = new PipelineIrDocument();
+    doc.setSource(PipelineIrDocument.SOURCE_NATIVE);
+    doc.getApp().setName(appName);
+    PipelineResourceIr resource = new PipelineResourceIr();
+    resource.setName(resourceName);
+    resource.setKind(PipelineResourceIr.KIND_QUERY);
+    doc.getResources().add(resource);
+    return doc;
+  }
+
+  private PipelinesAdaptor publishAdaptor(
+      PSApplicationSummary sum, IPSPipelineIrService ir, BooleanSupplier admin) {
+    return new PipelinesAdaptor(
+        tok -> new PSApplicationSummary[] {sum},
+        () -> mock(IPSPipelineRuntimeService.class),
+        () -> ir,
+        (name, tok) -> mock(PSApplication.class),
+        admin,
+        noopLifecycle(),
+        (name, tok) -> detailNamed(name, true),
+        null);
+  }
+
+  @Test
+  void publishOpenApi_requiresAdmin() {
+    PSApplicationSummary sum = summary(7, "sys_cmpDocuments", "docs", true, "r", false, false);
+    IPSPipelineIrService ir = mock(IPSPipelineIrService.class);
+    PipelinesAdaptor adaptor = publishAdaptor(sum, ir, () -> false);
+
+    try (MockedStatic<PSSecurityFilter> security = mockStatic(PSSecurityFilter.class)) {
+      stubCurrentRequest(security);
+      WebApplicationException ex =
+          assertThrows(
+              WebApplicationException.class,
+              () ->
+                  adaptor.publishOpenApi(
+                      URI.create("http://localhost/"), "sys_cmpDocuments", "yaml"));
+      assertEquals(403, ex.getResponse().getStatus());
+    }
+  }
+
+  @Test
+  void publishOpenApi_rejectsBlankNamesAndBadFormat() {
+    PSApplicationSummary sum = summary(7, "sys_cmpDocuments", "docs", true, "r", false, false);
+    IPSPipelineIrService ir = mock(IPSPipelineIrService.class);
+    PipelinesAdaptor adaptor = publishAdaptor(sum, ir, () -> true);
+
+    try (MockedStatic<PSSecurityFilter> security = mockStatic(PSSecurityFilter.class)) {
+      stubCurrentRequest(security);
+      WebApplicationException blankEx =
+          assertThrows(
+              WebApplicationException.class,
+              () -> adaptor.publishOpenApi(URI.create("http://localhost/"), "  ", "yaml"));
+      assertEquals(400, blankEx.getResponse().getStatus());
+      WebApplicationException formatEx =
+          assertThrows(
+              WebApplicationException.class,
+              () ->
+                  adaptor.publishOpenApi(
+                      URI.create("http://localhost/"), "sys_cmpDocuments", "xml"));
+      assertEquals(400, formatEx.getResponse().getStatus());
+    }
+  }
+
+  @Test
+  void publishOpenApi_hiddenAppIs400() {
+    PSApplicationSummary sum = summary(7, "sys_secret", "docs", true, "r", false, true);
+    IPSPipelineIrService ir = mock(IPSPipelineIrService.class);
+    PipelinesAdaptor adaptor = publishAdaptor(sum, ir, () -> true);
+
+    try (MockedStatic<PSSecurityFilter> security = mockStatic(PSSecurityFilter.class)) {
+      stubCurrentRequest(security);
+      WebApplicationException ex =
+          assertThrows(
+              WebApplicationException.class,
+              () -> adaptor.publishOpenApi(URI.create("http://localhost/"), "sys_secret", "yaml"));
+      assertEquals(400, ex.getResponse().getStatus());
+    }
+  }
+
+  @Test
+  void publishOpenApi_unknownAppReturnsNull() {
+    IPSPipelineIrService ir = mock(IPSPipelineIrService.class);
+    PipelinesAdaptor adaptor =
+        new PipelinesAdaptor(
+            tok -> new PSApplicationSummary[] {},
+            () -> mock(IPSPipelineRuntimeService.class),
+            () -> ir,
+            (name, tok) -> mock(PSApplication.class),
+            () -> true,
+            noopLifecycle(),
+            (name, tok) -> detailNamed(name, true),
+            null);
+
+    try (MockedStatic<PSSecurityFilter> security = mockStatic(PSSecurityFilter.class)) {
+      stubCurrentRequest(security);
+      assertNull(adaptor.publishOpenApi(URI.create("http://localhost/"), "sys_missing", "yaml"));
+    }
+  }
+
+  @Test
+  void publishOpenApi_noFileStoreIs500() throws Exception {
+    PSApplicationSummary sum = summary(7, "sys_cmpDocuments", "docs", true, "r", false, false);
+    IPSPipelineIrService ir = mock(IPSPipelineIrService.class);
+    when(ir.load("sys_cmpDocuments"))
+        .thenReturn(Optional.of(nativeDocWithResource("sys_cmpDocuments", "items")));
+    when(ir.getStoreBaseDir()).thenReturn(null);
+    PipelinesAdaptor adaptor = publishAdaptor(sum, ir, () -> true);
+
+    try (MockedStatic<PSSecurityFilter> security = mockStatic(PSSecurityFilter.class)) {
+      stubCurrentRequest(security);
+      WebApplicationException ex =
+          assertThrows(
+              WebApplicationException.class,
+              () ->
+                  adaptor.publishOpenApi(
+                      URI.create("http://localhost/"), "sys_cmpDocuments", "yaml"));
+      assertEquals(500, ex.getResponse().getStatus());
+    }
+  }
+
+  @Test
+  void publishOpenApi_writesYamlSnapshot() throws Exception {
+    PSApplicationSummary sum = summary(7, "sys_cmpDocuments", "docs", true, "r", false, false);
+    IPSPipelineIrService ir = mock(IPSPipelineIrService.class);
+    when(ir.load("sys_cmpDocuments"))
+        .thenReturn(Optional.of(nativeDocWithResource("sys_cmpDocuments", "items")));
+    when(ir.getStoreBaseDir()).thenReturn(publishTempDir);
+    PipelinesAdaptor adaptor = publishAdaptor(sum, ir, () -> true);
+
+    try (MockedStatic<PSSecurityFilter> security = mockStatic(PSSecurityFilter.class)) {
+      stubCurrentRequest(security);
+      PipelineOpenApiPublishResult out =
+          adaptor.publishOpenApi(URI.create("http://localhost/"), "sys_cmpDocuments", "yaml");
+      assertNotNull(out);
+      assertEquals("sys_cmpDocuments", out.getAppName());
+      assertEquals("openapi.yaml", out.getFileName());
+      assertEquals("yaml", out.getFormat());
+      assertEquals(1, out.getResourceCount());
+      assertTrue(out.getSizeBytes() > 0);
+      Path snapshot = publishTempDir.resolve("sys_cmpDocuments").resolve("openapi.yaml");
+      assertTrue(Files.isRegularFile(snapshot));
+      String text = Files.readString(snapshot);
+      assertTrue(text.contains("openapi:"));
+      assertTrue(text.contains("/pipelines/sys_cmpDocuments/resources/items/execute"));
+      assertEquals(
+          (long) text.getBytes(java.nio.charset.StandardCharsets.UTF_8).length,
+          out.getSizeBytes());
+    }
+  }
+
+  @Test
+  void publishOpenApi_writesJsonSnapshotAndRepublishOverwrites() throws Exception {
+    PSApplicationSummary sum = summary(7, "sys_cmpDocuments", "docs", true, "r", false, false);
+    IPSPipelineIrService ir = mock(IPSPipelineIrService.class);
+    when(ir.load("sys_cmpDocuments"))
+        .thenReturn(Optional.of(nativeDocWithResource("sys_cmpDocuments", "items")));
+    when(ir.getStoreBaseDir()).thenReturn(publishTempDir);
+    PipelinesAdaptor adaptor = publishAdaptor(sum, ir, () -> true);
+
+    try (MockedStatic<PSSecurityFilter> security = mockStatic(PSSecurityFilter.class)) {
+      stubCurrentRequest(security);
+      PipelineOpenApiPublishResult first =
+          adaptor.publishOpenApi(URI.create("http://localhost/"), "sys_cmpDocuments", "json");
+      assertEquals("openapi.json", first.getFileName());
+      assertEquals("json", first.getFormat());
+      Path snapshot = publishTempDir.resolve("sys_cmpDocuments").resolve("openapi.json");
+      assertTrue(Files.isRegularFile(snapshot));
+      String text = Files.readString(snapshot).replace("\r\n", "\n");
+      assertTrue(text.trim().startsWith("{"));
+      assertTrue(text.contains("/pipelines/sys_cmpDocuments/resources/items/execute"));
+      PipelineOpenApiPublishResult second =
+          adaptor.publishOpenApi(URI.create("http://localhost/"), "sys_cmpDocuments", "json");
+      assertEquals(first.getFileName(), second.getFileName());
+      assertTrue(Files.isRegularFile(snapshot));
     }
   }
 

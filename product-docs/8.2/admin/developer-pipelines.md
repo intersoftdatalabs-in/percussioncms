@@ -46,7 +46,12 @@ and still does not rewrite classic XML.
 The **OpenAPI** section calls `GET /services/pipelines/{idOrName}/openapi`
 (default YAML; JSON via `format=json`) and lets operators **view** or
 **download** an OpenAPI 3 document generated from the application's IR
-resources. It does not publish to an external registry.
+resources. It does not publish to an external registry. **Admins** can also
+**Publish snapshot** (`POST /services/pipelines/{idOrName}/openapi/publish`,
+`format=yaml` default or `json`), which writes the generated document to the
+file-backed IR store as `openapi.yaml` (or `openapi.json`) under the
+application directory; re-publish overwrites the snapshot. The live document
+stays on `GET …/openapi`.
 
 **Admins** also get **HTTP datasource**, **JDBC datasource backend**, **nested filter groups**, **field mappings**, **HTTP webhook hooks**,
 **binary resource**, **result page (HTML)**, **request tracing**, **Test invoke**, and **Problems** on the same detail page:
@@ -243,7 +248,10 @@ chrome does not echo the raw path name in that message.
    application has IR resources.
 3. Optionally switch **YAML** / **JSON**, choose **View OpenAPI** to refresh, or
    **Download** to save `{app}.openapi.yaml` (or `.json`).
-4. Hidden applications cannot be documented via this API (**400**). Unknown
+4. As **Admin**, choose **Publish snapshot** to write the current document to
+   the file-backed IR store (`openapi.yaml` or `openapi.json` for the selected
+   format). Success names the published file; re-publish overwrites it.
+5. Hidden applications cannot be documented via this API (**400**). Unknown
    applications are **404**. Error chrome does not echo the raw path name.
 
 Integrator notes: [REST API — Pipelines](id:developer-rest).

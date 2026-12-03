@@ -47,6 +47,7 @@ import com.percussion.rest.pipelines.PipelineTestInvokeRequest;
 import com.percussion.rest.pipelines.PipelineTestInvokeResult;
 import com.percussion.rest.pipelines.PipelineMapper;
 import com.percussion.rest.pipelines.PipelineMapperEntry;
+import com.percussion.rest.pipelines.PipelineOpenApiPublishResult;
 import com.percussion.rest.pipelines.PipelineOpenApiGenerator;
 import com.percussion.rest.pipelines.PipelineTracingSettings;
 import com.percussion.rest.pipelines.PipelineTransactionMode;
@@ -107,6 +108,9 @@ import java.io.StringReader;
 import java.net.URI;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
 import java.sql.Connection;
 import java.util.ArrayList;
 import java.util.Comparator;
@@ -114,6 +118,7 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.function.BiFunction;
@@ -125,6 +130,7 @@ import org.apache.logging.log4j.Logger;
 import org.w3c.dom.Document;
 import org.w3c.dom.Element;
 import org.xml.sax.SAXException;
+import tools.jackson.databind.ObjectMapper;
 
 /**
  * Lists classic XML Applications (pipeline packages) visible to the current security token,
@@ -502,6 +508,110 @@ public class PipelinesAdaptor implements IPipelinesAdaptor {
       ir.getApp().setName(resolved.name);
     }
     return PipelineOpenApiGenerator.toSpec(ir);
+  }
+
+  @Override
+  public PipelineOpenApiPublishResult publishOpenApi(URI baseUri, String idOrName, String format) {
+    requireAdmin();
+    if (StringUtils.isBlank(idOrName) || !isSafeApplicationName(idOrName.trim())) {
+      throw new WebApplicationException("Invalid pipeline application name", 400);
+    }
+    String normalizedFormat;
+    try {
+      normalizedFormat = PipelineOpenApiGenerator.normalizeFormat(format);
+    } catch (IllegalArgumentException e) {
+      throw new WebApplicationException(
+          e.getMessage() != null ? e.getMessage() : "OpenAPI format must be yaml or json", 400);
+    }
+    ResolvedApp resolved = resolveForLifecycle(idOrName);
+    if (resolved == null) {
+      return null;
+    }
+    if (resolved.summary.isHidden()) {
+      throw new WebApplicationException(HIDDEN_NOT_ALLOWED, Response.Status.BAD_REQUEST);
+    }
+    PipelineIrDocument ir = getPipelineIr(baseUri, resolved.name);
+    if (ir == null) {
+      return null;
+    }
+    if (ir.getApp() != null && StringUtils.isBlank(ir.getApp().getName())) {
+      ir.getApp().setName(resolved.name);
+    }
+    Map<String, Object> spec = PipelineOpenApiGenerator.toSpec(ir);
+    boolean json = PipelineOpenApiGenerator.FORMAT_JSON.equals(normalizedFormat);
+    // mkd-code-review[paths.hardcoded_sep]: adjudicated intentional (issue #7496,
+    // same FP class as #7495/#6759) — file names, never filesystem joins; the
+    // directory join below uses Path.resolve.
+    String fileName = json ? "openapi.json" : "openapi.yaml";
+    String body = serializeOpenApiSnapshot(spec, json);
+    byte[] bytes = body.getBytes(StandardCharsets.UTF_8);
+    writeOpenApiSnapshot(resolved.name, fileName, bytes);
+    PipelineOpenApiPublishResult out = new PipelineOpenApiPublishResult();
+    out.setAppName(resolved.name);
+    out.setFileName(fileName);
+    out.setFormat(normalizedFormat);
+    out.setResourceCount(
+        ir.getResources() != null
+            ? (int) ir.getResources().stream().filter(Objects::nonNull).count()
+            : 0);
+    out.setSizeBytes(bytes.length);
+    return out;
+  }
+
+  /** Serialize the generated OpenAPI graph to YAML or pretty-printed JSON text. */
+  private static String serializeOpenApiSnapshot(Map<String, Object> spec, boolean json) {
+    try {
+      return json
+          ? new ObjectMapper().writerWithDefaultPrettyPrinter().writeValueAsString(spec)
+          : PipelineOpenApiGenerator.toYaml(spec);
+    } catch (Exception e) {
+      throw new WebApplicationException("Failed to serialize OpenAPI snapshot", 500);
+    }
+  }
+
+  /**
+   * Write snapshot bytes to {@code <storeRoot>/<app>/<fileName>} via temp + move. Fail-closed
+   * when the IR service is not file-backed or the write fails; never echoes file content.
+   */
+  private void writeOpenApiSnapshot(String appName, String fileName, byte[] bytes) {
+    IPSPipelineIrService irService = irSupplier.get();
+    Path baseDir = irService != null ? irService.getStoreBaseDir() : null;
+    if (baseDir == null) {
+      throw new WebApplicationException(
+          "Pipeline IR store is not file-backed; cannot publish OpenAPI snapshot", 500);
+    }
+    // appName is safe-name validated by the caller; startsWith is defense in depth.
+    Path appDir = baseDir.resolve(appName).normalize();
+    if (!appDir.startsWith(baseDir)) {
+      throw new WebApplicationException("Invalid pipeline application name", 400);
+    }
+    try {
+      Files.createDirectories(appDir);
+      Path target = appDir.resolve(fileName);
+      // Unique temp file per request: concurrent publishes for the same app/format
+      // must not share one scratch path (crossed bytes / second-move 500).
+      Path tmp = Files.createTempFile(appDir, fileName + "-", ".tmp");
+      try {
+        Files.write(tmp, bytes);
+        try {
+          Files.move(
+              tmp, target, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
+        } catch (IOException atomicFailed) {
+          Files.move(tmp, target, StandardCopyOption.REPLACE_EXISTING);
+        }
+      } catch (IOException e) {
+        try {
+          Files.deleteIfExists(tmp);
+        } catch (IOException cleanupFailed) {
+          log.warn(
+              "Unable to delete OpenAPI publish scratch file for {}", appName, cleanupFailed);
+        }
+        throw e;
+      }
+    } catch (IOException e) {
+      throw new WebApplicationException(
+          "Failed to publish OpenAPI snapshot for " + appName, 500);
+    }
   }
 
   @Override
