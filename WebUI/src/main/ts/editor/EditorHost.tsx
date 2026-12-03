@@ -6279,12 +6279,13 @@ export function EditorHost({
                     incrementalRemoveOpen ||
                     workflowAssigneeDialog != null
                   }
-                  onClick={() =>
+                  onClick={(e) => {
+                    captureDialogOpener(e.currentTarget);
                     handleOpenApproveReject(
                       "approve",
                       approveRejectTriggers.approve as string,
-                    )
-                  }
+                    );
+                  }}
                 >
                   {message(EDITOR_MSG.APPROVE_REJECT_APPROVE)}
                 </button>
@@ -6307,12 +6308,13 @@ export function EditorHost({
                     incrementalRemoveOpen ||
                     workflowAssigneeDialog != null
                   }
-                  onClick={() =>
+                  onClick={(e) => {
+                    captureDialogOpener(e.currentTarget);
                     handleOpenApproveReject(
                       "reject",
                       approveRejectTriggers.reject as string,
-                    )
-                  }
+                    );
+                  }}
                 >
                   {message(EDITOR_MSG.APPROVE_REJECT_REJECT)}
                 </button>

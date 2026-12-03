@@ -193,6 +193,15 @@ never leak to the shell behind it, and **Escape** (or **Cancel**) closes the
 dialog and returns focus to the toolbar control or menu item that opened it.
 Closing a dialog never changes content: cancel and **Escape** send no request.
 
+The React Content Editor host workflow dialogs follow the same contract
+(#7588): the **Choose assignees** dialog and the quick **Approve** /
+**Reject** confirm trap **Tab** inside the modal, start keyboard focus on
+**Cancel** (assignees) or in the comment box (approve/reject), close on
+**Escape** without sending anything, and return focus to the trigger button
+that opened them. A server failure stays in the dialog as an alert that
+the confirm button references, so screen-reader users hear the failure
+where the fix happens.
+
 ### Folder tree keyboard map
 
 The folder tree is a single **Tab** stop (roving tabindex): **Tab** enters

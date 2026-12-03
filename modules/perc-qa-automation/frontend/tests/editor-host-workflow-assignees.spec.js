@@ -265,4 +265,70 @@ test.describe("React Content Editor ad-hoc assignees", () => {
       }
     },
   );
+
+  test(
+    "Escape cancels and focus returns to the Submit trigger",
+    { tag: ["@explorer-content-editor", "@editor", "@workflow"] },
+    async ({ page }) => {
+      const pageErrors = [];
+      consoleOn(page, pageErrors);
+      const calls = await stubEditorApis(page, {
+        assigneeRequiredTriggers: ["Submit"],
+      });
+      await openEditor(page);
+      await page.locator(`[data-testid="${TEST_IDS.comment}"]`).fill("ready");
+      await page.getByTestId("editor-workflow-assignee-input").fill("cara");
+      await page.getByTestId("editor-workflow-assignee-add").click();
+      const trigger = page.locator(`[data-testid="${triggerTestId("Submit")}"]`);
+      await trigger.click();
+      const dialog = page.getByTestId("editor-workflow-assignee-dialog");
+      await expect(dialog).toBeVisible();
+      // Initial focus lands on Cancel, the first control in the trap.
+      await expect(
+        page.getByTestId("editor-workflow-assignee-cancel"),
+      ).toBeFocused();
+      await page.keyboard.press("Escape");
+      await expect(dialog).toHaveCount(0);
+      expect(calls).toEqual([]);
+      // Focus returns to the opener so keyboard users keep their place.
+      await expect(trigger).toBeFocused();
+      expect(pageErrors, `console/page errors: ${pageErrors.join(" | ")}`).toEqual([]);
+    },
+  );
+
+  test(
+    "Tab cycles inside the dialog while it is open",
+    { tag: ["@explorer-content-editor", "@editor", "@workflow"] },
+    async ({ page }) => {
+      const pageErrors = [];
+      consoleOn(page, pageErrors);
+      const calls = await stubEditorApis(page, {
+        assigneeRequiredTriggers: ["Submit"],
+      });
+      await openEditor(page);
+      await page.locator(`[data-testid="${TEST_IDS.comment}"]`).fill("ready");
+      await page.getByTestId("editor-workflow-assignee-input").fill("cara");
+      await page.getByTestId("editor-workflow-assignee-add").click();
+      const trigger = page.locator(`[data-testid="${triggerTestId("Submit")}"]`);
+      await trigger.click();
+      const dialog = page.getByTestId("editor-workflow-assignee-dialog");
+      await expect(dialog).toBeVisible();
+      const cancel = page.getByTestId("editor-workflow-assignee-cancel");
+      const confirm = page.getByTestId("editor-workflow-assignee-confirm");
+      await expect(cancel).toBeFocused();
+      await page.keyboard.press("Tab");
+      await expect(confirm).toBeFocused();
+      await page.keyboard.press("Tab");
+      await expect(cancel).toBeFocused();
+      await page.keyboard.press("Shift+Tab");
+      await expect(confirm).toBeFocused();
+      // Focus never left the modal and nothing transitioned.
+      await expect(dialog).toBeVisible();
+      expect(calls).toEqual([]);
+      await page.keyboard.press("Escape");
+      await expect(dialog).toHaveCount(0);
+      await expect(trigger).toBeFocused();
+      expect(pageErrors, `console/page errors: ${pageErrors.join(" | ")}`).toEqual([]);
+    },
+  );
 });
