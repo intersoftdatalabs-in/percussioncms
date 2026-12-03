@@ -354,9 +354,13 @@ GET /Rhythmyx/services/migration/legacy-definition-xml/status?rescan=true
   back at this runbook's companion cookbook. `detectionRan: false` with
   `detectionSource: UNAVAILABLE` means no install root was configured for the
   scan — retry with `rescan=true` once deployed.
-- Non-`Admin` callers get `403`; the Design-UI deprecation banner still uses
-  its client-side assembler heuristic until it is wired to this endpoint
-  (#7632).
+- Non-`Admin` callers get `403`; the Design-UI deprecation banner fetches
+  this endpoint when the editor opens a legacy-backed template and renders
+  the live totals, the per-kind breakdown (`widgets` / `pages` / `gadgets`),
+  and the detection provenance (`Detection: …`) next to the counts (#7632
+  live counts, #7638 stale note, #7639 kinds + provenance). When the endpoint
+  is unreachable the banner keeps its client-side assembler heuristic and
+  hides the live rows.
 
 ### Rescan provenance vs per-kind counts (#7646)
 
@@ -376,11 +380,12 @@ The same provenance labels (`Last poll detection`, `On-demand scan`,
 `Last-known detection (rescan failed)`) are available to Design-UI callers
 through the Vitest-covered `detectionProvenanceLabel()` /
 `countDetectionSourceTransitions()` helpers in
-`WebUI/src/main/ts/design/legacyTemplate.ts` (#7646), so a future banner
-slice can tell a fresh scan from last-known data without leaving the editor.
-No new `DESIGN_MSG` key is added in this slice: the Design messages catalog
-is owned by the sibling #7648 slice this cycle (hot-path exclusivity), and a
-TMX key can follow once that lands.
+`WebUI/src/main/ts/design/legacyTemplate.ts` (#7646). The legacy-backed
+template banner renders them in-editor next to the live per-kind counts via
+`DESIGN_MSG.LEGACY_BANNER_LIVE_KINDS` (`Kinds — widgets: {0}, pages: {1},
+gadgets: {2}.`) and `DESIGN_MSG.LEGACY_BANNER_LIVE_PROVENANCE`
+(`Detection: {0}.`), so an operator can tell a fresh scan from last-known
+data without leaving the editor (#7639).
 
 ## Step 6 — Remove XML only for converted ids
 

@@ -143,6 +143,10 @@ const KEYS = {
     "perc.ui.design.modern@Live server status: {0} legacy file(s), {1} malformed file(s).",
   LEGACY_BANNER_LIVE_CLEAN:
     "perc.ui.design.modern@Live server status: no legacy or malformed definition XML found.",
+  LEGACY_BANNER_LIVE_KINDS:
+    "perc.ui.design.modern@Kinds — widgets: {0}, pages: {1}, gadgets: {2}.",
+  LEGACY_BANNER_LIVE_PROVENANCE:
+    "perc.ui.design.modern@Detection: {0}.",
   LEGACY_BANNER_LIVE_STALE:
     "perc.ui.design.modern@Counts are from the last-known detection — a fresh scan failed. Ask an Admin to retry with ?rescan=true (see the upgrade path runbook).",
   LEGACY_BANNER_REVIEW_ASSEMBLER:

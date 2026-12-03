@@ -242,6 +242,12 @@ test.describe("Design legacy-backed deprecation banner (#7611)", () => {
     const liveLine = page.locator(
       '[data-testid="design-tpl-editor-legacy-live-counts"]',
     );
+    const kindsLine = page.locator(
+      '[data-testid="design-tpl-editor-legacy-live-kinds"]',
+    );
+    const provenanceLine = page.locator(
+      '[data-testid="design-tpl-editor-legacy-live-provenance"]',
+    );
     const staleLine = page.locator(
       '[data-testid="design-tpl-editor-legacy-live-stale"]',
     );
@@ -255,6 +261,22 @@ test.describe("Design legacy-backed deprecation banner (#7611)", () => {
         expect(text).toContain(String(raw.legacyFileCount));
         expect(text).toContain(String(raw.malformedFileCount));
       }
+      // Per-kind breakdown + detection provenance (#7639): rendered on every
+      // live detection (fresh or last-known), never on heuristic fallback.
+      await expect(kindsLine).toBeVisible({ timeout: 10_000 });
+      const kindsText = ((await kindsLine.innerText()) || "").trim();
+      await expect(kindsLine).toContainText(/widgets:/i);
+      await expect(kindsLine).toContainText(/pages:/i);
+      await expect(kindsLine).toContainText(/gadgets:/i);
+      expect(kindsText).toContain(String(raw.widgetCount));
+      expect(kindsText).toContain(String(raw.pageCount));
+      expect(kindsText).toContain(String(raw.gadgetCount));
+      await expect(provenanceLine).toBeVisible({ timeout: 10_000 });
+      if (raw.stale === true) {
+        await expect(provenanceLine).toContainText(/last-known detection/i);
+      } else {
+        await expect(provenanceLine).toContainText(/detection/i);
+      }
       if (raw.stale === true) {
         // Failed-rescan fallback (#7638): counts stay visible (fail-open)
         // with a last-known annotation, never hidden.
@@ -266,6 +288,8 @@ test.describe("Design legacy-backed deprecation banner (#7611)", () => {
     } else {
       // Heuristic fallback: heuristic body stays, no live counts line.
       await expect(liveLine).toHaveCount(0, { timeout: 10_000 });
+      await expect(kindsLine).toHaveCount(0, { timeout: 10_000 });
+      await expect(provenanceLine).toHaveCount(0, { timeout: 10_000 });
       await expect(banner).toContainText(/To migrate this template in Design/i);
     }
 

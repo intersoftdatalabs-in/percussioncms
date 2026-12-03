@@ -49,6 +49,7 @@ import {
   type MigrationStatus,
 } from "../api/developer/migrationStatusApi";
 import {
+  detectionProvenanceLabel,
   isLegacyBackedTemplate,
   toLiveMigrationCounts,
   LEGACY_RUNBOOK_PAGE_ID,
@@ -433,6 +434,7 @@ export function TemplateSourceEditor({
   // which runs from modules/perc-packages, not from Design.
   const showLegacyBanner = isLegacyBackedTemplate(detail);
   const liveCounts = toLiveMigrationCounts(migrationStatus);
+  const liveProvenance = detectionProvenanceLabel(migrationStatus);
 
   // Live server counts for the legacy banner (#7632 / parent #2626): fetch
   // the operator migration status once the editor knows the template is
@@ -588,6 +590,29 @@ export function TemplateSourceEditor({
                     .join(String(liveCounts.legacyFileCount))
                     .split("{1}")
                     .join(String(liveCounts.malformedFileCount))}
+            </div>
+          ) : null}
+          {liveCounts ? (
+            <div
+              style={{ marginTop: "4px" }}
+              data-testid="design-tpl-editor-legacy-live-kinds"
+            >
+              {DESIGN_MSG.LEGACY_BANNER_LIVE_KINDS.split("{0}")
+                .join(String(liveCounts.widgetCount))
+                .split("{1}")
+                .join(String(liveCounts.pageCount))
+                .split("{2}")
+                .join(String(liveCounts.gadgetCount))}
+            </div>
+          ) : null}
+          {liveCounts && liveProvenance ? (
+            <div
+              style={{ marginTop: "4px" }}
+              data-testid="design-tpl-editor-legacy-live-provenance"
+            >
+              {DESIGN_MSG.LEGACY_BANNER_LIVE_PROVENANCE.split("{0}").join(
+                liveProvenance,
+              )}
             </div>
           ) : null}
           {liveCounts && liveCounts.stale ? (
