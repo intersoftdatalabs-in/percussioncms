@@ -20,7 +20,9 @@
  * Creates a Legacy / XSL template through the create dialog, opens it in the
  * Design editor, and asserts the deprecation banner (runbook pointer +
  * migration entry action). Cleans up by deleting the template from the
- * editor so repeated QA runs do not accumulate fixtures.
+ * editor so repeated QA runs do not accumulate fixtures. The stale last-known
+ * note (#7638) is asserted conditionally: a cell reporting `stale: true`
+ * must show it, a fresh detection must not.
  *
  * Surface-filtered only:
  *   npm run test:surface -- --path tests/design-template-legacy-banner.spec.js
@@ -152,7 +154,7 @@ test.describe("Design legacy-backed deprecation banner (#7611)", () => {
     expect(filterConsoleNoise(consoleErrors)).toEqual([]);
   });
 
-  test("legacy banner renders live counts when detection ran, heuristic fallback otherwise (#7632) @smoke @ui", async ({
+  test("legacy banner renders live counts when detection ran, heuristic fallback otherwise, stale note on fallback (#7632/#7638) @smoke @ui", async ({
     page,
   }) => {
     const consoleErrors = [];
@@ -240,6 +242,9 @@ test.describe("Design legacy-backed deprecation banner (#7611)", () => {
     const liveLine = page.locator(
       '[data-testid="design-tpl-editor-legacy-live-counts"]',
     );
+    const staleLine = page.locator(
+      '[data-testid="design-tpl-editor-legacy-live-stale"]',
+    );
     if (live) {
       await expect(liveLine).toBeVisible({ timeout: 10_000 });
       const text = ((await liveLine.innerText()) || "").trim();
@@ -249,6 +254,14 @@ test.describe("Design legacy-backed deprecation banner (#7611)", () => {
         await expect(liveLine).toContainText(/legacy file\(s\)/i);
         expect(text).toContain(String(raw.legacyFileCount));
         expect(text).toContain(String(raw.malformedFileCount));
+      }
+      if (raw.stale === true) {
+        // Failed-rescan fallback (#7638): counts stay visible (fail-open)
+        // with a last-known annotation, never hidden.
+        await expect(staleLine).toBeVisible({ timeout: 10_000 });
+        await expect(staleLine).toContainText(/last-known/i);
+      } else {
+        await expect(staleLine).toHaveCount(0, { timeout: 10_000 });
       }
     } else {
       // Heuristic fallback: heuristic body stays, no live counts line.

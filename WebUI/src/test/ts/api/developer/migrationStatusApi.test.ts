@@ -88,6 +88,28 @@ describe("migrationStatusApi (#7632)", () => {
     expect(status.summary).toBe("3 legacy, 1 malformed");
   });
 
+  it("propagates the stale failed-rescan flag (#7638)", async () => {
+    vi.spyOn(global, "fetch").mockResolvedValueOnce(
+      jsonResponse({
+        LegacyDefinitionXmlStatus: {
+          detectionRan: true,
+          detectionSource: "ON_DEMAND",
+          stale: true,
+          clean: false,
+          legacyFileCount: 2,
+          malformedFileCount: 0,
+        },
+      }),
+    );
+    const status = await getMigrationStatus();
+    expect(status.stale).toBe(true);
+    expect(status.detectionSource).toBe("ON_DEMAND");
+  });
+
+  it("defaults a missing stale flag to false (#7638)", () => {
+    expect(unwrapMigrationStatus({ detectionRan: true }).stale).toBe(false);
+  });
+
   it("still accepts a flat body", async () => {
     vi.spyOn(global, "fetch").mockResolvedValueOnce(
       jsonResponse({

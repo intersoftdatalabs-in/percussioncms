@@ -330,6 +330,10 @@ the top of the Design editor, above the stale-assembly warning when both apply:
   found. When the endpoint is unreachable (non-Admin session, `403`/`503`,
   or no detection yet), the banner keeps the heuristic body below with no
   counts line. The endpoint is report-only.
+- When a forced rescan failed and the status falls back to the last-known
+  detection (`stale: true`), the counts line stays visible (fail-open) with
+  a **last-known detection** note pointing back to the runbook retry
+  (`?rescan=true`) instead of a fresh check.
 - The banner names the two runbook pages that plan conversion:
   [Legacy definition XML upgrade path](id:admin-legacy-definition-xml-upgrade-path)
   (detect → dry-run → Step 3A opt-in apply) and

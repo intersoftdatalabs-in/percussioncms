@@ -84,13 +84,16 @@ export interface LiveMigrationCounts {
   pageCount: number;
   gadgetCount: number;
   clean: boolean;
+  stale: boolean;
 }
 
 /**
  * Resolve banner migration state to live counts, or {@code null} when the
  * banner must keep the assembler-id heuristic body (fail-closed-safe
  * fallback): missing status, unreachable endpoint, or a status whose
- * detection never ran.
+ * detection never ran. A stale (failed-rescan fallback) status still
+ * resolves to counts — the banner annotates them as last-known instead
+ * of hiding them (#7638 / parent #2626).
  */
 export function toLiveMigrationCounts(
   status: MigrationStatus | null | undefined,
@@ -105,5 +108,6 @@ export function toLiveMigrationCounts(
     pageCount: toNonNegativeCount(status.pageCount),
     gadgetCount: toNonNegativeCount(status.gadgetCount),
     clean: status.clean === true,
+    stale: status.stale === true,
   };
 }
