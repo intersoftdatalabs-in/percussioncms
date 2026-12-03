@@ -308,7 +308,12 @@ async function saveTrialItemTitleViaRestRejects(page, itemId, fieldName, badTitl
     headers: JSON_ACCEPT,
     data: rootKey ? { [rootKey]: body } : body,
   });
-  expect(putRes.ok(), `rule-violating save must be rejected (HTTP ${putRes.status()})`).toBe(false);
+  expect(putRes.status(), "rule-violating save must be rejected with HTTP 400").toBe(400);
+  const rejectBody = await putRes.text().catch(() => "");
+  expect(
+    rejectBody.includes(fieldName),
+    `rejection body must name the failing field ${fieldName}: ${rejectBody.slice(0, 400)}`,
+  ).toBe(true);
   const reRes = await page.request.get(fieldsUrl, { headers: JSON_ACCEPT });
   expect(reRes.ok(), `re-GET fields HTTP ${reRes.status()}`).toBe(true);
   const rePayload = await reRes.json();
@@ -994,12 +999,11 @@ test.describe("Create wizard Journeys B-D trials (#7529)", () => {
     ).toBe(true);
     await page.screenshot({ path: "test-results/live-proof-7529-journey-d.png" });
 
-    // Item-save + firing half (#7582): the live save path evaluates the
+    // Item-save + firing half (#7582, named rejection #7604): the live save path evaluates the
     // registered extension rule. The shipped ToUpperCase UDF cannot pass
     // Boolean validation, so every save is rejected (the rule fires):
-    // expect HTTP 500 with an empty body, and the stored value must be
-    // unchanged (no save). The server log names the rule on failure;
-    // surfacing the name to the caller stays a follow-on (#7604).
+    // expect HTTP 400 with a body naming the failing field, and the stored value must be
+    // unchanged (no save). The server log names the rule implementation on failure.
     // The item already exists (created before the rule was registered);
     // the violating save below must be rejected and persist nothing.
     await saveTrialItemTitleViaRestRejects(

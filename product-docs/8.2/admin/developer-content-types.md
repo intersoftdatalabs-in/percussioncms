@@ -703,9 +703,10 @@ proves the rule fires on item save: saving an item of the rule-bearing
 type is rejected and persists nothing (the registered extension runs and
 fails the save; the server log names `PSSimpleJavaUdf_toUpperCase` via
 `PSFieldValidationRulesEvaluator`). Removing the rule restores normal
-saves, and the trial verifies both directions. Rejection surfacing stays
-a filed follow-on (#7604): a failed rule surfaces as an empty HTTP 500
-— the rule identity is only in `server.log`, not in the response. Clearing
+saves, and the trial verifies both directions. A failed rule is
+rejected with **HTTP 400** (#7604): the response names each failing field
+(display name and submit name), the rule's configured message, and the
+submitted value — the item is not saved. Clearing
 the lines and saving again restores the field.
 Automated H2 surface coverage lives in
 `modules/perc-qa-automation/frontend/tests/developer-create-wizard-journeys-bcd.spec.js`

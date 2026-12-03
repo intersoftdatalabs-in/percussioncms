@@ -32,6 +32,10 @@ import com.percussion.cms.objectstore.PSComponentSummary;
 import com.percussion.services.audit.PSSystemAuditLogger;
 import com.percussion.cms.objectstore.PSCoreItem;
 import com.percussion.cms.objectstore.PSRelationshipFilter;
+import com.percussion.design.objectstore.PSDetails;
+import com.percussion.design.objectstore.PSDisplayError;
+import com.percussion.design.objectstore.PSFieldError;
+import com.percussion.design.objectstore.PSFieldValidationException;
 import com.percussion.design.objectstore.PSLocator;
 import com.percussion.design.objectstore.PSRelationship;
 import com.percussion.design.objectstore.PSRelationshipConfig;
@@ -134,13 +138,16 @@ import org.apache.cxf.jaxrs.ext.multipart.Multipart;
 import java.nio.charset.StandardCharsets;
 import java.text.MessageFormat;
 import java.text.ParseException;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.Comparator;
 import java.util.Date;
+import java.util.Deque;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.IdentityHashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
@@ -551,8 +558,129 @@ public class PSItemService implements IPSItemService {
     } catch (PSValidationException e) {
       throw new WebApplicationException(e);
     } catch (Exception e) {
+      WebApplicationException fieldRuleRejection = fieldRuleRejection(e, req);
+      if (fieldRuleRejection != null) {
+        throw fieldRuleRejection;
+      }
       throw new PSItemServiceException("Could not save item fields.", e);
     }
+  }
+
+  /**
+   * Maps a content-type field-rule failure to an HTTP 400 that names the failing fields (#7604).
+   * The legacy save ({@code serverItem.save}) throws {@link PSFieldValidationException}; by the
+   * time it reaches this service it is buried (contentWs wraps it in a {@code PSErrorException}
+   * inside a {@code PSErrorResultsException}, and the DAO decorates that again). Without this
+   * mapping the rejection surfaces as an empty HTTP 500 with the rule identity only in
+   * {@code server.log}.
+   *
+   * <p>The item is still not saved: the legacy save throws before the transaction commits, so
+   * mapping the error changes nothing about persistence — only what the caller sees.
+   *
+   * @param failure the failure from the save attempt, never {@code null} here.
+   * @param req the submitted fields, used to echo rejected values; may be {@code null}.
+   * @return a 400 naming the failing fields, or {@code null} when the failure is not a
+   *     field-rule rejection (the caller keeps the existing 500).
+   */
+  private static WebApplicationException fieldRuleRejection(Exception failure, PSItemEditorFields req) {
+    PSFieldValidationException validation = findFieldValidationFailure(failure);
+    if (validation == null) {
+      return null;
+    }
+    return new WebApplicationException(
+        Response.status(Response.Status.BAD_REQUEST)
+            .entity(fieldRuleRejectionMessage(validation, req))
+            .type(MediaType.TEXT_PLAIN)
+            .build());
+  }
+
+  /**
+   * Finds the field-validation failure buried in a save-failure chain. Descends into
+   * {@link PSErrorResultsException} multi-error results as well as plain causes, because the DAO
+   * decorator adopts the nested error's cause and drops the container itself.
+   */
+  static PSFieldValidationException findFieldValidationFailure(Throwable failure) {
+    Deque<Throwable> pending = new ArrayDeque<>();
+    Set<Throwable> seen = Collections.newSetFromMap(new IdentityHashMap<>());
+    if (failure != null) {
+      pending.add(failure);
+    }
+    while (!pending.isEmpty()) {
+      Throwable current = pending.removeFirst();
+      if (seen.add(current)) {
+        if (current instanceof PSFieldValidationException) {
+          return (PSFieldValidationException) current;
+        }
+        enqueueNestedFailures(current, pending);
+      }
+    }
+    return null;
+  }
+
+  /** Enqueues the nested failures of a multi-error result plus the plain cause, if any. */
+  private static void enqueueNestedFailures(Throwable current, Deque<Throwable> pending) {
+    if (current instanceof PSErrorResultsException) {
+      for (Object nested : ((PSErrorResultsException) current).getErrors().values()) {
+        if (nested instanceof Throwable) {
+          pending.add((Throwable) nested);
+        }
+      }
+    }
+    if (current.getCause() != null && current.getCause() != current) {
+      pending.add(current.getCause());
+    }
+  }
+
+  /**
+   * Builds the rejection message from the structured display error each failed field carries: the
+   * field display name and submit name, the rule's configured message, and the submitted value.
+   */
+  static String fieldRuleRejectionMessage(
+      PSFieldValidationException validation, PSItemEditorFields req) {
+    PSDisplayError displayError = validation.getDisplayError();
+    List<String> parts = new ArrayList<>();
+    for (PSDetails details : displayError.getDetails()) {
+      for (PSFieldError fieldError : details.getFieldErrors()) {
+        String submitName = StringUtils.defaultString(fieldError.getSubmitName());
+        String displayName = fieldError.getDisplayName();
+        StringBuilder part = new StringBuilder("field '");
+        part.append(displayName.isEmpty() ? submitName : displayName);
+        part.append("' (").append(submitName).append(')');
+        String ruleMessage = fieldError.getErrorText();
+        if (!ruleMessage.isEmpty()) {
+          part.append(": ").append(ruleMessage);
+        }
+        String submitted = submittedValue(req, submitName);
+        if (submitted != null) {
+          part.append(", submitted value '").append(truncate(submitted, 200)).append('\'');
+        }
+        parts.add(part.toString());
+      }
+    }
+    String detail = parts.isEmpty() ? displayError.getGenericMessage().trim() : String.join("; ", parts);
+    if (detail.isEmpty()) {
+      detail = "a content-type field rule rejected the submitted values";
+    }
+    return "Field validation failed, item not saved: " + detail + ".";
+  }
+
+  private static String submittedValue(PSItemEditorFields req, String submitName) {
+    if (req == null || req.getFields() == null || submitName.isEmpty()) {
+      return null;
+    }
+    for (PSItemEditorField field : req.getFields()) {
+      if (field != null && submitName.equals(field.getName())) {
+        return field.getValue();
+      }
+    }
+    return null;
+  }
+
+  private static String truncate(String value, int max) {
+    if (value.length() <= max) {
+      return value;
+    }
+    return value.substring(0, max) + "...";
   }
 
   /**
