@@ -228,6 +228,15 @@ export async function getPipelineIr(
 
 export type PipelineOpenApiFormat = "yaml" | "json";
 
+/** Published OpenAPI snapshot summary (POST …/openapi/publish). */
+export interface PipelineOpenApiPublishResult {
+  appName?: string;
+  fileName?: string;
+  format?: string;
+  resourceCount?: number;
+  sizeBytes?: number;
+}
+
 /** Safe download basename for OpenAPI (no path separators). */
 export function openApiDownloadFilename(
   appName: string,
@@ -266,6 +275,42 @@ export async function getPipelineOpenApi(
     throw new Error("OpenAPI document not found or empty response");
   }
   return JSON.stringify(payload, null, 2);
+}
+
+/**
+ * Unwrap Jackson WRAP_ROOT_VALUE {@code {"PipelineOpenApiPublishResult":{…}}} so publish
+ * summaries bind the same as a flat result.
+ */
+export function unwrapPipelineOpenApiPublishResult(
+  payload: unknown,
+): PipelineOpenApiPublishResult {
+  if (payload == null || typeof payload !== "object" || Array.isArray(payload)) {
+    throw new Error("OpenAPI publish returned no snapshot summary");
+  }
+  const root = payload as Record<string, unknown>;
+  const nested =
+    root.PipelineOpenApiPublishResult ?? root.pipelineOpenApiPublishResult;
+  if (nested != null && typeof nested === "object" && !Array.isArray(nested)) {
+    return nested as PipelineOpenApiPublishResult;
+  }
+  return root as PipelineOpenApiPublishResult;
+}
+
+/**
+ * POST /services/pipelines/{idOrName}/openapi/publish?format=yaml|json — Admin.
+ * Writes the generated OpenAPI 3 snapshot to the file-backed IR store
+ * (openapi.yaml|json); re-publish overwrites. Returns the snapshot summary.
+ */
+export async function publishPipelineOpenApi(
+  idOrName: string,
+  format: PipelineOpenApiFormat = "yaml",
+): Promise<PipelineOpenApiPublishResult> {
+  const key = encodeURIComponent(idOrName);
+  const fmt = format === "json" ? "json" : "yaml";
+  const payload = await post<unknown>(
+    `${PATHS.PIPELINES}/${key}/openapi/publish?format=${fmt}`,
+  );
+  return unwrapPipelineOpenApiPublishResult(payload);
 }
 
 /** Jackson WRAP/UNWRAP_ROOT_VALUE root for {@link PipelineExecuteRequest}. */

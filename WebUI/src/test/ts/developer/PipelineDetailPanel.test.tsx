@@ -40,6 +40,7 @@ vi.mock("../../../main/ts/api/developer/pipelinesApi", async (importOriginal) =>
   getApplicationValidation: vi.fn(),
   getPipelineIr: vi.fn(),
   getPipelineOpenApi: vi.fn(),
+  publishPipelineOpenApi: vi.fn(),
   openApiDownloadFilename: (app: string, format = "yaml") =>
     `${app}.openapi.${format === "json" ? "json" : "yaml"}`,
   putHttpBackendTank: vi.fn(),
@@ -71,6 +72,9 @@ const getApplicationValidation = pipelinesApi.getApplicationValidation as Return
 >;
 const getPipelineIr = pipelinesApi.getPipelineIr as ReturnType<typeof vi.fn>;
 const getPipelineOpenApi = pipelinesApi.getPipelineOpenApi as ReturnType<typeof vi.fn>;
+const publishPipelineOpenApi = pipelinesApi.publishPipelineOpenApi as ReturnType<
+  typeof vi.fn
+>;
 const putHttpBackendTank = pipelinesApi.putHttpBackendTank as ReturnType<typeof vi.fn>;
 const putDatasourceBackend = pipelinesApi.putDatasourceBackend as ReturnType<typeof vi.fn>;
 const deleteDatasourceBackend = pipelinesApi.deleteDatasourceBackend as ReturnType<
@@ -169,6 +173,7 @@ describe("PipelineDetailPanel", () => {
     getApplicationValidation.mockReset();
     getPipelineIr.mockReset();
     getPipelineOpenApi.mockReset();
+    publishPipelineOpenApi.mockReset();
     putHttpBackendTank.mockReset();
     putDatasourceBackend.mockReset();
     deleteDatasourceBackend.mockReset();
@@ -2140,6 +2145,45 @@ describe("PipelineDetailPanel", () => {
     fireEvent.click(screen.getByTestId("developer-pipe-openapi-view"));
     await waitFor(() => {
       expect(getPipelineOpenApi.mock.calls.length).toBeGreaterThanOrEqual(2);
+    });
+  });
+
+  it("Admin publishes the OpenAPI snapshot and names the file", async () => {
+    getApplicationDetail.mockResolvedValue(sampleDetail);
+    publishPipelineOpenApi.mockResolvedValue({
+      appName: "sys_cmpDocuments",
+      fileName: "openapi.yaml",
+      format: "yaml",
+      resourceCount: 1,
+      sizeBytes: 512,
+    });
+    renderDetail(true);
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-pipe-openapi-publish")).toBeTruthy();
+    });
+    fireEvent.click(screen.getByTestId("developer-pipe-openapi-publish"));
+    await waitFor(() => {
+      expect(publishPipelineOpenApi).toHaveBeenCalledWith("sys_cmpDocuments", "yaml");
+    });
+    await waitFor(() => {
+      expect(
+        screen.getByTestId("developer-pipe-openapi-publish-notice").textContent,
+      ).toContain("openapi.yaml");
+    });
+  });
+
+  it("publish surfaces the named error without echoing internals", async () => {
+    getApplicationDetail.mockResolvedValue(sampleDetail);
+    publishPipelineOpenApi.mockRejectedValue(new Error("boom store"));
+    renderDetail(true);
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-pipe-openapi-publish")).toBeTruthy();
+    });
+    fireEvent.click(screen.getByTestId("developer-pipe-openapi-publish"));
+    await waitFor(() => {
+      expect(
+        screen.getByTestId("developer-pipe-openapi-publish-error").textContent,
+      ).toBeTruthy();
     });
   });
 

@@ -443,6 +443,47 @@ public class PipelinesResource {
   }
 
   /**
+   * Admin: publish an OpenAPI 3 snapshot for one pipeline application to the file-backed IR
+   * store ({@code <storeRoot>/<app>/openapi.yaml|json}). Re-publish overwrites.
+   */
+  @POST
+  @Path("/{idOrName}/openapi/publish")
+  @Produces({MediaType.APPLICATION_JSON})
+  @Operation(
+      summary = "Publish OpenAPI 3 snapshot for a pipeline application",
+      description =
+          "Generates OpenAPI 3 from the application's IR resources (native IR or classic"
+              + " import preview) and writes the snapshot to the file-backed IR store as"
+              + " openapi.yaml (default) or openapi.json. Re-publish overwrites. Admin only."
+              + " Unknown applications 404; unsafe names, hidden apps, and invalid formats 400."
+              + " Does not publish to an external registry.",
+      responses = {
+        @ApiResponse(responseCode = "200", description = "Published snapshot summary"),
+        @ApiResponse(responseCode = "400", description = "Hidden, unsafe, or invalid format"),
+        @ApiResponse(responseCode = "403", description = "Admin role required"),
+        @ApiResponse(responseCode = "404", description = "Application not found"),
+        @ApiResponse(responseCode = "500", description = "Error")
+      })
+  public PipelineOpenApiPublishResult publishOpenApi(
+      @PathParam("idOrName") String idOrName,
+      @QueryParam("format") @DefaultValue("yaml") String format) {
+    try {
+      PipelineOpenApiPublishResult out =
+          requireAdaptor().publishOpenApi(uriInfo.getBaseUri(), idOrName, format);
+      if (out == null) {
+        throw new WebApplicationException("Application not found", 404);
+      }
+      return out;
+    } catch (WebApplicationException e) {
+      throw e;
+    } catch (IllegalArgumentException e) {
+      throw new WebApplicationException(e.getMessage(), 400);
+    } catch (Exception e) {
+      throw new WebApplicationException(e, 500);
+    }
+  }
+
+  /**
    * Thin Developer smoke invoke: POST JSON params/rows → pipeline runtime → {@link
    * PipelineExecuteResult} JSON.
    *

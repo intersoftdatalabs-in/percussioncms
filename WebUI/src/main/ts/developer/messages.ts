@@ -1441,6 +1441,12 @@ export const DEV_MSG_KEYS = {
   PIPE_OPENAPI_ERROR: "perc.ui.developer@Could not load OpenAPI for this pipeline.",
   PIPE_OPENAPI_FORMAT_YAML: "perc.ui.developer@YAML",
   PIPE_OPENAPI_FORMAT_JSON: "perc.ui.developer@JSON",
+  PIPE_OPENAPI_PUBLISH: "perc.ui.developer@Publish snapshot",
+  PIPE_OPENAPI_PUBLISHING: "perc.ui.developer@Publishing snapshot…",
+  PIPE_OPENAPI_PUBLISHED:
+    "perc.ui.developer@OpenAPI snapshot published.",
+  PIPE_OPENAPI_PUBLISH_ERROR:
+    "perc.ui.developer@Could not publish the OpenAPI snapshot for this pipeline.",
   PIPE_PROBLEMS: "perc.ui.developer@Problems",
   PIPE_PROBLEMS_HINT:
     "perc.ui.developer@Design-time validation problems from Admin GET …/validation when that REST is available on the server.",

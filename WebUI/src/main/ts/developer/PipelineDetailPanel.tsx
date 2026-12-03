@@ -29,6 +29,7 @@ import {
   getPipelineOpenApi,
   normalizeStylesheetUriInput,
   openApiDownloadFilename,
+  publishPipelineOpenApi,
   putBinaryResource,
   putDatasourceBackend,
   putFilterGroup,
@@ -840,6 +841,9 @@ export function PipelineDetailPanel({
   const [openApiText, setOpenApiText] = useState<string | null>(null);
   const [openApiError, setOpenApiError] = useState<string | null>(null);
   const [openApiLoading, setOpenApiLoading] = useState(true);
+  const [openApiPublishBusy, setOpenApiPublishBusy] = useState(false);
+  const [openApiPublishNotice, setOpenApiPublishNotice] = useState<string | null>(null);
+  const [openApiPublishError, setOpenApiPublishError] = useState<string | null>(null);
   const openApiInflight = useRef(false);
   const inflight = useRef(false);
   const invokeInflight = useRef(false);
@@ -935,6 +939,9 @@ export function PipelineDetailPanel({
     setOpenApiText(null);
     setOpenApiError(null);
     setOpenApiLoading(true);
+    setOpenApiPublishBusy(false);
+    setOpenApiPublishNotice(null);
+    setOpenApiPublishError(null);
     openApiInflight.current = false;
     inflight.current = false;
     invokeInflight.current = false;
@@ -1192,6 +1199,26 @@ export function PipelineDetailPanel({
     a.click();
     a.remove();
     URL.revokeObjectURL(url);
+  }
+
+  async function onPublishOpenApi(): Promise<void> {
+    if (openApiPublishBusy) return;
+    setOpenApiPublishBusy(true);
+    setOpenApiPublishNotice(null);
+    setOpenApiPublishError(null);
+    try {
+      const result = await publishPipelineOpenApi(idOrName, openApiFormat);
+      if (!mountedRef.current) return;
+      const fileName = result.fileName || `openapi.${openApiFormat}`;
+      const count =
+        typeof result.resourceCount === "number" ? ` (${result.resourceCount})` : "";
+      setOpenApiPublishNotice(`${DEV_MSG.PIPE_OPENAPI_PUBLISHED} ${fileName}${count}`);
+    } catch (err: unknown) {
+      if (!mountedRef.current) return;
+      setOpenApiPublishError(panelErrMsg(err, DEV_MSG.PIPE_OPENAPI_PUBLISH_ERROR));
+    } finally {
+      if (mountedRef.current) setOpenApiPublishBusy(false);
+    }
   }
 
   async function onStart(): Promise<void> {
@@ -2441,7 +2468,43 @@ export function PipelineDetailPanel({
               >
                 {DEV_MSG.PIPE_OPENAPI_DOWNLOAD}
               </button>
+              {isAdmin ? (
+                <button
+                  type="button"
+                  data-testid="developer-pipe-openapi-publish"
+                  aria-label={DEV_MSG.PIPE_OPENAPI_PUBLISH}
+                  disabled={openApiLoading || openApiPublishBusy}
+                  onClick={() => void onPublishOpenApi()}
+                  style={
+                    openApiLoading || openApiPublishBusy
+                      ? disabledSecondary
+                      : secondaryButton
+                  }
+                >
+                  {openApiPublishBusy
+                    ? DEV_MSG.PIPE_OPENAPI_PUBLISHING
+                    : DEV_MSG.PIPE_OPENAPI_PUBLISH}
+                </button>
+              ) : null}
             </div>
+            {openApiPublishNotice ? (
+              <div
+                role="status"
+                data-testid="developer-pipe-openapi-publish-notice"
+                style={{ ...successNotice, marginTop: "12px" }}
+              >
+                {openApiPublishNotice}
+              </div>
+            ) : null}
+            {openApiPublishError ? (
+              <div
+                role="alert"
+                data-testid="developer-pipe-openapi-publish-error"
+                style={errorAlert}
+              >
+                {openApiPublishError}
+              </div>
+            ) : null}
             {openApiLoading ? (
               <div data-testid="developer-pipe-openapi-loading">{DEV_MSG.PIPE_OPENAPI_LOADING}</div>
             ) : null}

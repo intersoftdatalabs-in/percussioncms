@@ -30,6 +30,7 @@ import com.percussion.rest.pipelines.PipelineHttpBackendTank;
 import com.percussion.rest.pipelines.PipelineTestInvokeRequest;
 import com.percussion.rest.pipelines.PipelineTestInvokeResult;
 import com.percussion.rest.pipelines.PipelineMapper;
+import com.percussion.rest.pipelines.PipelineOpenApiPublishResult;
 import com.percussion.rest.pipelines.PipelineTracingSettings;
 import com.percussion.rest.pipelines.PipelineTransactionMode;
 import com.percussion.rest.pipelines.PipelineUpdater;
@@ -80,6 +81,18 @@ public class TestPipelinesAdaptor implements IPipelinesAdaptor {
     spec.put("info", info);
     spec.put("paths", new LinkedHashMap<String, Object>());
     return spec;
+  }
+
+  @Override
+  public PipelineOpenApiPublishResult publishOpenApi(URI baseUri, String idOrName, String format) {
+    PipelineOpenApiPublishResult out = new PipelineOpenApiPublishResult();
+    out.setAppName(idOrName);
+    String fmt = "json".equalsIgnoreCase(format) ? "json" : "yaml";
+    out.setFormat(fmt);
+    out.setFileName("openapi." + fmt);
+    out.setResourceCount(0);
+    out.setSizeBytes(0L);
+    return out;
   }
 
   @Override

@@ -2282,7 +2282,9 @@ also persists **HTTP webhook pre/post execute hooks** (`PUT …/webhookHooks`, l
 only; blank URL skips) and generates **OpenAPI 3** from the pipeline's IR resources
 (`GET …/openapi`). Nested **AND/OR filter groups** persist on native IR
 (`PUT …/filterGroup`) and execute honors the nested predicate against SQL or
-the local HTTP fixture. **Slice D** persists a **binary resource**
+the local HTTP fixture. **Slice C2** publishes the generated **OpenAPI 3**
+snapshot to the file-backed IR store (`POST …/openapi/publish`,
+`openapi.yaml|json`; re-publish overwrites). **Slice D** persists a **binary resource**
 (`PUT …/binaryResource`, portable-safe local fixture path + content type) and
 retrieves fixture bytes (`GET …/binary`). Cloud URLs, credentials, and path
 traversal are **400**. Missing or empty fixtures are **404** (bytes are never
@@ -2316,6 +2318,7 @@ copied onto the trace.
 | `POST` | `/services/pipelines/{idOrName}/stop` | **Admin.** Stop application (idempotent if already stopped) |
 | `GET` | `/services/pipelines/{idOrName}/ir` | Pipeline IR (app meta + resources / stages / tanks / mapper). Native file when present; otherwise classic import preview |
 | `GET` | `/services/pipelines/{idOrName}/openapi` | OpenAPI 3 generated from IR resources (`format=yaml` default, or `json`). Hidden apps **400**. Not a registry publish |
+| `POST` | `/services/pipelines/{idOrName}/openapi/publish` | **Admin.** Publish the generated OpenAPI 3 snapshot to the file-backed IR store (`openapi.yaml` default, or `openapi.json`; re-publish overwrites). Hidden apps **400** |
 | `PUT` | `/services/pipelines/{app}/resources/{resource}/backendTank` | **Admin.** Persist native IR HTTP backend tank (`adapterType=HTTP`, loopback/local fixture URL) |
 | `PUT` | `/services/pipelines/{app}/resources/{resource}/webhookHooks` | **Admin.** Persist native IR HTTP webhook pre/post execute hooks (loopback/local fixture URL; blank URL skips) |
 | `PUT` | `/services/pipelines/{app}/resources/{resource}/filterGroup` | **Admin.** Persist nested AND/OR selector filter groups on native IR |

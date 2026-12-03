@@ -38,6 +38,9 @@ const TEST_IDS = Object.freeze({
   openApiLoading: "developer-pipe-openapi-loading",
   openApiView: "developer-pipe-openapi-view",
   openApiDownload: "developer-pipe-openapi-download",
+  openApiPublish: "developer-pipe-openapi-publish",
+  openApiPublishNotice: "developer-pipe-openapi-publish-notice",
+  openApiPublishError: "developer-pipe-openapi-publish-error",
 });
 
 /**

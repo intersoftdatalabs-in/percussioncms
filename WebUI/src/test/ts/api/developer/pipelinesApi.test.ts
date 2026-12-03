@@ -13,6 +13,7 @@ import {
   getPipelineIr,
   getPipelineOpenApi,
   openApiDownloadFilename,
+  publishPipelineOpenApi,
   unwrapApplicationDetail,
   jacksonSingularAsList,
   unwrapPipelineIrDocument,
@@ -251,6 +252,46 @@ describe("pipelinesApi Slice B lifecycle", () => {
     const result = await getPipelineOpenApi("a", "json");
     expect(result).toContain('"openapi": "3.0.3"');
     expect(result).toContain("/pipelines/a/resources/r/execute");
+  });
+
+  it("publishPipelineOpenApi POSTs /openapi/publish and returns the summary", async () => {
+    const summary = {
+      appName: "sys_cmpDocuments",
+      fileName: "openapi.yaml",
+      format: "yaml",
+      resourceCount: 2,
+      sizeBytes: 512,
+    };
+    const spy = vi.spyOn(client, "post").mockResolvedValue(summary);
+    const result = await publishPipelineOpenApi("app with spaces", "yaml");
+    expect(spy).toHaveBeenCalledWith(
+      `${PATHS.PIPELINES}/${encodeURIComponent("app with spaces")}/openapi/publish?format=yaml`,
+    );
+    expect(result.fileName).toBe("openapi.yaml");
+    expect(result.resourceCount).toBe(2);
+  });
+
+  it("publishPipelineOpenApi rejects empty payloads", async () => {
+    vi.spyOn(client, "post").mockResolvedValue(null);
+    await expect(publishPipelineOpenApi("a", "json")).rejects.toThrow(
+      "OpenAPI publish returned no snapshot summary",
+    );
+  });
+
+  it("publishPipelineOpenApi unwraps the WRAP_ROOT_VALUE envelope", async () => {
+    const summary = {
+      appName: "sys_cmpDocuments",
+      fileName: "openapi.json",
+      format: "json",
+      resourceCount: 3,
+      sizeBytes: 1024,
+    };
+    vi.spyOn(client, "post").mockResolvedValue({
+      PipelineOpenApiPublishResult: summary,
+    });
+    const result = await publishPipelineOpenApi("a", "json");
+    expect(result.fileName).toBe("openapi.json");
+    expect(result.resourceCount).toBe(3);
   });
 
   it("openApiDownloadFilename strips separators", () => {
