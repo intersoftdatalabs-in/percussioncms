@@ -221,6 +221,57 @@ class PSLegacyDefinitionXmlInstallGateTest {
         () -> PSLegacyDefinitionXmlInstallGate.check(null, false));
   }
 
+  @Test
+  void recordInInstallLog_createsParents_appendsWaiverBlock() throws Exception {
+    Path root = seedOneOfEachKind(tempDir.resolve("install"));
+    PSLegacyDefinitionXmlInstallGate.GateResult result =
+        PSLegacyDefinitionXmlInstallGate.check(root, true);
+    Path log = tempDir.resolve("logs").resolve("nested").resolve("install.log");
+
+    Path returned = PSLegacyDefinitionXmlInstallGate.recordInInstallLog(log, result);
+
+    assertEquals(log, returned);
+    String content = Files.readString(log);
+    assertTrue(
+        content.contains(PSLegacyDefinitionXmlInstallGate.INSTALL_LOG_HEADER), content);
+    assertTrue(content.contains("WARN"), content);
+    assertTrue(content.contains("Operator waiver recorded"), content);
+    assertTrue(content.contains(PSLegacyDefinitionXmlInstallGate.WAIVER_FLAG), content);
+  }
+
+  @Test
+  void recordInInstallLog_appendsWithoutClobbering() throws Exception {
+    Path root = seedOneOfEachKind(tempDir.resolve("install"));
+    Path log = tempDir.resolve("install.log");
+    Files.writeString(log, "prior installer line" + System.lineSeparator());
+
+    PSLegacyDefinitionXmlInstallGate.recordInInstallLog(
+        log, PSLegacyDefinitionXmlInstallGate.check(root, false));
+
+    String content = Files.readString(log);
+    assertTrue(content.contains("prior installer line"), content);
+    assertTrue(
+        content.contains(PSLegacyDefinitionXmlInstallGate.INSTALL_LOG_HEADER), content);
+    assertTrue(content.contains("No waiver passed"), content);
+  }
+
+  @Test
+  void recordInInstallLog_rejectsNulls() throws Exception {
+    Path root = tempDir.resolve("install");
+    Files.createDirectories(root);
+    PSLegacyDefinitionXmlInstallGate.GateResult result =
+        PSLegacyDefinitionXmlInstallGate.check(root, false);
+
+    assertThrows(
+        NullPointerException.class,
+        () -> PSLegacyDefinitionXmlInstallGate.recordInInstallLog(null, result));
+    assertThrows(
+        NullPointerException.class,
+        () ->
+            PSLegacyDefinitionXmlInstallGate.recordInInstallLog(
+                tempDir.resolve("install.log"), null));
+  }
+
   private static Path seedOneOfEachKind(Path root) throws Exception {
     Path widgets = root.resolve("rxconfig").resolve("Widgets");
     Path pages = root.resolve("rxconfig").resolve("Pages");

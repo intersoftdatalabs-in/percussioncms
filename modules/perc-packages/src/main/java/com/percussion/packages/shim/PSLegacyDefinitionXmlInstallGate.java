@@ -234,22 +234,61 @@ public final class PSLegacyDefinitionXmlInstallGate {
   }
 
   /**
+   * Append this verdict's install-log block to an install log file, creating parent directories
+   * when missing. This is the programmatic form of the "waiver recorded in the install log"
+   * contract: installer / upgrade-script callers pass their log file and the waiver decision
+   * stays auditable next to the warning. Never fails closed — appending never throws for a
+   * legacy-positive verdict; only I/O trouble on the log file itself throws.
+   *
+   * @param installLog install log file to append to (created with parents when missing; never
+   *     null)
+   * @param result gate verdict to record (never null)
+   * @return {@code installLog} (never null)
+   * @throws IOException on log-file creation or append failure
+   */
+  public static Path recordInInstallLog(Path installLog, GateResult result) throws IOException {
+    Objects.requireNonNull(installLog, "installLog");
+    Objects.requireNonNull(result, "result");
+    Path log = installLog.toAbsolutePath().normalize();
+    if (log.getParent() != null) {
+      Files.createDirectories(log.getParent());
+    }
+    String existing = Files.exists(log) ? Files.readString(log) : "";
+    String separator =
+        existing.isEmpty() || existing.endsWith(System.lineSeparator())
+            ? ""
+            : System.lineSeparator();
+    Files.writeString(
+        log,
+        existing + separator + result.formatInstallLog(),
+        java.nio.charset.StandardCharsets.UTF_8);
+    return installLog;
+  }
+
+  /**
    * CLI entry for installer / upgrade-script use (warn, not fail-closed: exit 0 on a successful
    * scan even when legacy files are found, with or without the waiver; non-zero only when the
    * root is unusable).
    *
    * <p>Usage: {@code PSLegacyDefinitionXmlInstallGate [--waive-legacy-definition-xml]
-   * <installRoot>}
+   * <installRoot> [installLog]}
+   *
+   * <p>The optional second operand names an install log file: the verdict block is appended via
+   * {@link #recordInInstallLog(Path, GateResult)} so the warning (and any waiver record) lands
+   * in the log without further operator steps.
    *
    * @param args first non-flag arg = install root; {@link #WAIVER_FLAG} anywhere records the
-   *     operator waiver
+   *     operator waiver; optional second non-flag arg = install log file to append the verdict
+   *     block to
    * @throws IOException on I/O failure while listing legacy directories
    */
   public static void main(String[] args) throws IOException {
     String rootToken = parseInstallRootToken(args);
     if (rootToken == null) {
       System.err.println(
-          "Usage: PSLegacyDefinitionXmlInstallGate [" + WAIVER_FLAG + "] <installRoot>");
+          "Usage: PSLegacyDefinitionXmlInstallGate ["
+              + WAIVER_FLAG
+              + "] <installRoot> [installLog]");
       System.err.println(
           "  Warns (never fails closed) on legacy Widget/Page/Gadget definition XML;");
       System.err.println(
@@ -271,6 +310,12 @@ public final class PSLegacyDefinitionXmlInstallGate {
     if (!result.isClean()) {
       System.out.print(result.report().formatGuidance());
       System.out.println();
+    }
+    List<String> operands = parseOperands(args);
+    if (operands.size() >= 2) {
+      Path installLog = Path.of(operands.get(1)).toAbsolutePath().normalize();
+      recordInInstallLog(installLog, result);
+      System.out.println("Install log updated: " + installLog);
     }
   }
 }

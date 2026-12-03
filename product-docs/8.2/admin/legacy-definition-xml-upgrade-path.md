@@ -269,6 +269,15 @@ To record a deferral:
   -Dexec.args="--waive-legacy-definition-xml /path/to/install-root"
 ```
 
+Pass a second path operand to append the verdict block straight to the
+install log (same text as the console output, via
+`PSLegacyDefinitionXmlInstallGate#recordInInstallLog` — parents created
+when missing, existing log content preserved):
+
+```bash
+  -Dexec.args="/path/to/install-root /path/to/install.log"
+```
+
 Append the printed `Legacy definition-XML install gate` block to the install
 log verbatim — it already contains the file list, the waiver record, and the
 Step-3A pointer. Design-UI deprecation surfacing is a separate follow-on
