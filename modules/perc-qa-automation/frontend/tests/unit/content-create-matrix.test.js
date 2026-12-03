@@ -75,7 +75,10 @@ describe("content-create-matrix helpers (#6239)", () => {
       assert.ok(tagForType(entry.name).startsWith("@content-create-"), "per-type tag");
     }
     const excluded = SYSTEM_EXCLUSIONS.map((entry) => entry.name);
-    assert.deepEqual([...excluded].sort(), ["Folder", "PSWidgetProperties", "percPageTemplate"]);
+    assert.deepEqual(
+      [...excluded].sort(),
+      ["Folder", "PSWidgetProperties", "percPageTemplate", "percRedirect", "percSimpleAutoList"],
+    );
     for (const name of excluded) {
       assert.ok(!names.includes(name), `${name} must not be pinned and excluded`);
     }

@@ -717,7 +717,8 @@ rerun.
 The inventory (`BUILT_IN_TYPES`) is closed: the inventory spec fails when a
 pinned type is missing from the live catalog and when the catalog contains a
 creatable type that is neither pinned nor listed in `SYSTEM_EXCLUSIONS`
-(`Folder`, `PSWidgetProperties`, `percPageTemplate`). Each full matrix run
+(`Folder`, `PSWidgetProperties`, `percPageTemplate`, plus the shipped-but-uninstalled
+`percRedirect` and `percSimpleAutoList`, #7650). Each full matrix run
 validates all 54 rows against the schema and writes
 `frontend/test-results/content-create-matrix.json` (gitignored). To add a
 type shipped by the CMS later: append one entry to `BUILT_IN_TYPES` (the
