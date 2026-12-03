@@ -251,9 +251,15 @@
 		<property name="jetty.http.port" value="9992" />
 		<property name="jetty.ssl.port" value="8443" />
 		<property name="jetty.sslContext.keyStorePath" value="" />
+		<!--
+		// mkd-code-review[secrets.heuristic]: adjudicated FP (issue #7623, precedent #48) - empty installer placeholder default, not a secret. -->
 		<property name="jetty.sslContext.keyStorePassword" value="" />
 		<property name="jetty.sslContext.trustStorePath" value="" />
+		<!--
+		// mkd-code-review[secrets.heuristic]: adjudicated FP (issue #7623, precedent #48) - empty installer placeholder default, not a secret. -->
 		<property name="jetty.sslContext.keyManagerPassword" value="" />
+		<!--
+		// mkd-code-review[secrets.heuristic]: adjudicated FP (issue #7623, precedent #48) - empty installer placeholder default, not a secret. -->
 		<property name="jetty.sslContext.trustStorePassword" value="" />
 		<property name="perc.ssl.protocols" value="" />
 		<echoproperties />
@@ -263,12 +269,18 @@
 			<entry key="jetty.ssl.port" value="${https.port}"
 				default="${jetty.ssl.port}" />
 			<entry key="jetty.sslContext.keyStorePath" value="" default="" />
+			<!--
+			// mkd-code-review[secrets.heuristic]: adjudicated FP (issue #7623, precedent #48) - empty installer placeholder default, not a secret. -->
 			<entry key="jetty.sslContext.keyStorePassword" value=""
 				default="" />
 			<entry key="jetty.sslContext.trustStorePath" value=""
 				default="" />
+			<!--
+			// mkd-code-review[secrets.heuristic]: adjudicated FP (issue #7623, precedent #48) - empty installer placeholder default, not a secret. -->
 			<entry key="jetty.sslContext.keyManagerPassword" value=""
 				default="" />
+			<!--
+			// mkd-code-review[secrets.heuristic]: adjudicated FP (issue #7623, precedent #48) - empty installer placeholder default, not a secret. -->
 			<entry key="jetty.sslContext.trustStorePassword" value=""
 				default="" />
 			<entry key="perc.ssl.protocols" value="" default="" />
@@ -739,6 +751,8 @@
 			inheritAll="true" inheritRefs="true" />
 		<antcall target="alwaysCopyIfMissing" inheritall="true"
 			inheritrefs="true" />
+		<!--
+		// mkd-code-review[secrets.heuristic]: adjudicated FP (issue #7623, precedent #52) - Ant wiring target name, not a secret. -->
 		<antcall target="updateConfigXMLForPasswordFilter"
 			inheritall="true" inheritrefs="true" />
 		<antcall target="upgradeSiteConfig" inheritall="true"
@@ -2055,6 +2069,8 @@
 			file="${install.dir}/rxconfig/Installer/audit-log.properties"
 			failonerror="false" verbose="true" />
 	</target>
+	<!--
+	// mkd-code-review[secrets.heuristic]: adjudicated FP (issue #7623, precedent #52) - Ant target name wiring passwordFilter config, not a secret. -->
 	<target name="updateConfigXMLForPasswordFilter">
 		<echo>Updating Server Config.xml ...</echo>
 		<if>
