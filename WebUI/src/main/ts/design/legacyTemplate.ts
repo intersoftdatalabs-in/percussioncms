@@ -16,6 +16,10 @@
  */
 
 import { templateAssemblerShortId } from "../developer/templateAssembler";
+import {
+  toNonNegativeCount,
+  type MigrationStatus,
+} from "../api/developer/migrationStatusApi";
 
 /**
  * Short assembler ids that mark a template as legacy-backed for Design-UI
@@ -66,4 +70,40 @@ export function isLegacyBackedTemplate(
     return false;
   }
   return isLegacyBackedAssembler(detail.assembler);
+}
+
+/**
+ * Live per-kind counts the legacy banner renders when the operator migration
+ * status endpoint is reachable (Admin session with a completed detection,
+ * #7632 / parent #2626).
+ */
+export interface LiveMigrationCounts {
+  legacyFileCount: number;
+  malformedFileCount: number;
+  widgetCount: number;
+  pageCount: number;
+  gadgetCount: number;
+  clean: boolean;
+}
+
+/**
+ * Resolve banner migration state to live counts, or {@code null} when the
+ * banner must keep the assembler-id heuristic body (fail-closed-safe
+ * fallback): missing status, unreachable endpoint, or a status whose
+ * detection never ran.
+ */
+export function toLiveMigrationCounts(
+  status: MigrationStatus | null | undefined,
+): LiveMigrationCounts | null {
+  if (status == null || status.detectionRan !== true) {
+    return null;
+  }
+  return {
+    legacyFileCount: toNonNegativeCount(status.legacyFileCount),
+    malformedFileCount: toNonNegativeCount(status.malformedFileCount),
+    widgetCount: toNonNegativeCount(status.widgetCount),
+    pageCount: toNonNegativeCount(status.pageCount),
+    gadgetCount: toNonNegativeCount(status.gadgetCount),
+    clean: status.clean === true,
+  };
 }

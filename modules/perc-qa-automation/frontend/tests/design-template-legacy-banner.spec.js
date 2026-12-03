@@ -151,4 +151,130 @@ test.describe("Design legacy-backed deprecation banner (#7611)", () => {
 
     expect(filterConsoleNoise(consoleErrors)).toEqual([]);
   });
+
+  test("legacy banner renders live counts when detection ran, heuristic fallback otherwise (#7632) @smoke @ui", async ({
+    page,
+  }) => {
+    const consoleErrors = [];
+    page.on("pageerror", (err) => {
+      consoleErrors.push(String(err && err.message ? err.message : err));
+    });
+    page.on("console", (msg) => {
+      if (msg.type() === "error") {
+        consoleErrors.push(msg.text());
+      }
+    });
+
+    const name = `qa.legacy.live.${Date.now()}`;
+
+    await page.goto(designTemplatesUrl(BASE_URL), { waitUntil: "networkidle" });
+
+    await expect(page.locator(`[data-testid="${TEST_IDS.shell}"]`)).toBeVisible({
+      timeout: 20_000,
+    });
+
+    const createBtn = page.locator(`[data-testid="${TEST_IDS.create}"]`);
+    await expect(createBtn).toBeVisible({ timeout: 30_000 });
+
+    await createBtn.click();
+    await expect(
+      page.locator(`[data-testid="${TEST_IDS.createDialog}"]`),
+    ).toBeVisible({ timeout: 10_000 });
+    await page.locator(`[data-testid="${TEST_IDS.createName}"]`).fill(name);
+    await page
+      .locator('[data-testid="design-tpl-create-assembler"]')
+      .selectOption({ value: LEGACY_ASSEMBLER_VALUE });
+    await page.locator(`[data-testid="${TEST_IDS.createSubmit}"]`).click();
+
+    await expect(
+      page.locator(`[data-testid="${TEST_IDS.createDialog}"]`),
+    ).toHaveCount(0, { timeout: 20_000 });
+    const row = page.locator('[data-testid^="design-tpl-row-"]').filter({
+      hasText: name,
+    });
+    await expect(row).toHaveCount(1, { timeout: 15_000 });
+    await row.locator('[data-testid^="design-tpl-open-"]').click();
+
+    const editor = page.locator(`[data-testid="${TEST_IDS.editor}"]`);
+    await expect(editor).toBeVisible({ timeout: 20_000 });
+    await expect(
+      page.locator('[data-testid="design-tpl-editor-source-edit"]'),
+    ).toBeVisible({ timeout: 20_000 });
+
+    const banner = page.locator(
+      '[data-testid="design-tpl-editor-legacy-banner"]',
+    );
+    await expect(banner).toBeVisible({ timeout: 10_000 });
+
+    // Query the real operator endpoint with the Admin session cookies and
+    // decide which banner branch the cell must show. The Design editor fetch
+    // uses the same same-origin path, so the probe mirrors its reachability.
+    const probe = await page.evaluate(async () => {
+      const prefix = window.location.pathname.startsWith("/Rhythmyx/")
+        ? "/Rhythmyx"
+        : "";
+      const url = `${prefix}/services/migration/legacy-definition-xml/status`;
+      try {
+        const res = await fetch(url, {
+          headers: { Accept: "application/json" },
+        });
+        if (!res.ok) {
+          return { reachable: false, httpStatus: res.status };
+        }
+        return { reachable: true, body: await res.json() };
+      } catch (err) {
+        return {
+          reachable: false,
+          error: String((err && err.message) || err),
+        };
+      }
+    });
+    // eslint-disable-next-line no-console
+    console.log(`migration status probe: ${JSON.stringify(probe).slice(0, 600)}`);
+    const raw =
+      probe && probe.body
+        ? probe.body.LegacyDefinitionXmlStatus || probe.body
+        : null;
+    const live = !!(raw && raw.detectionRan === true);
+
+    const liveLine = page.locator(
+      '[data-testid="design-tpl-editor-legacy-live-counts"]',
+    );
+    if (live) {
+      await expect(liveLine).toBeVisible({ timeout: 10_000 });
+      const text = ((await liveLine.innerText()) || "").trim();
+      if (raw.clean === true) {
+        await expect(liveLine).toContainText(/no legacy or malformed/i);
+      } else {
+        await expect(liveLine).toContainText(/legacy file\(s\)/i);
+        expect(text).toContain(String(raw.legacyFileCount));
+        expect(text).toContain(String(raw.malformedFileCount));
+      }
+    } else {
+      // Heuristic fallback: heuristic body stays, no live counts line.
+      await expect(liveLine).toHaveCount(0, { timeout: 10_000 });
+      await expect(banner).toContainText(/To migrate this template in Design/i);
+    }
+
+    // Proof capture for the C5 live-proof record.
+    await page.screenshot({
+      path: `test-results/live-proof-7632-legacy-live-counts.png`,
+    });
+
+    // Cleanup: delete from the editor so later runs start clean.
+    await page.locator(`[data-testid="${TEST_IDS.editorDelete}"]`).click();
+    const deleteDialog = page.locator(
+      `[data-testid="${TEST_IDS.deleteDialog}"]`,
+    );
+    await expect(deleteDialog).toBeVisible({ timeout: 10_000 });
+    await page.locator(`[data-testid="${TEST_IDS.deleteSubmit}"]`).click();
+    await expect(
+      page.locator(`[data-testid="${TEST_IDS.panel}"]`),
+    ).toBeVisible({ timeout: 20_000 });
+    await expect(
+      page.locator(`[data-testid="${TEST_IDS.panel}"]`),
+    ).not.toContainText(name, { timeout: 20_000 });
+
+    expect(filterConsoleNoise(consoleErrors)).toEqual([]);
+  });
 });

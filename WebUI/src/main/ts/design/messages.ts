@@ -139,6 +139,10 @@ const KEYS = {
     "perc.ui.design.modern@Existing Legacy / XSL templates keep running in 8.2, but new work should use HTML-first, Markdown, or Velocity. Plan conversion with the Legacy definition XML upgrade path runbook (admin-legacy-definition-xml-upgrade-path: detect → dry-run → Step 3A apply) and the XSL and legacyAssembler support cookbook (admin-xsl-legacy-assembler).",
   LEGACY_BANNER_MIGRATE:
     "perc.ui.design.modern@To migrate this template in Design: choose HTML-first, Markdown, or Velocity in Assembler below, update Template source to match, then Save. Switching assembler does not rewrite source automatically. Server-side definition-XML apply (runbook Step 3A) runs from modules/perc-packages on install roots, not from this editor.",
+  LEGACY_BANNER_LIVE_COUNTS:
+    "perc.ui.design.modern@Live server status: {0} legacy file(s), {1} malformed file(s).",
+  LEGACY_BANNER_LIVE_CLEAN:
+    "perc.ui.design.modern@Live server status: no legacy or malformed definition XML found.",
   LEGACY_BANNER_REVIEW_ASSEMBLER:
     "perc.ui.design.modern@Review assembler options",
   LEGACY_BANNER_REVIEW_ASSEMBLER_ARIA:

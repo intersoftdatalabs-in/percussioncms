@@ -45,7 +45,12 @@ import { AssemblerPicker } from "./AssemblerPicker";
 import { DeleteTemplateDialog } from "./DeleteTemplateDialog";
 import { DESIGN_MSG } from "./messages";
 import {
+  getMigrationStatus,
+  type MigrationStatus,
+} from "../api/developer/migrationStatusApi";
+import {
   isLegacyBackedTemplate,
+  toLiveMigrationCounts,
   LEGACY_RUNBOOK_PAGE_ID,
   LEGACY_RUNBOOK_PAGE_TITLE,
   LEGACY_XSL_PAGE_ID,
@@ -166,6 +171,12 @@ export function TemplateSourceEditor({
   const [sessionStale, setSessionStale] = useState<StaleAssemblyState | null>(
     null,
   );
+  // Live operator migration counts for the legacy banner (#7632): Admin
+  // sessions fetch GET /services/migration/legacy-definition-xml/status.
+  // Null means not loaded yet or unreachable — the banner keeps the
+  // assembler-id heuristic body (fail-closed-safe fallback).
+  const [migrationStatus, setMigrationStatus] =
+    useState<MigrationStatus | null>(null);
 
   const onSlotRowsChange = useCallback((rows: SlotEditorRow[]) => {
     setSlotRows(rows);
@@ -421,6 +432,37 @@ export function TemplateSourceEditor({
   // Assembler picker below). Read-only for server-side definition-XML apply,
   // which runs from modules/perc-packages, not from Design.
   const showLegacyBanner = isLegacyBackedTemplate(detail);
+  const liveCounts = toLiveMigrationCounts(migrationStatus);
+
+  // Live server counts for the legacy banner (#7632 / parent #2626): fetch
+  // the operator migration status once the editor knows the template is
+  // legacy-backed. Every failure (403 non-Admin, 503, offline) resolves to
+  // the heuristic fallback — never an error banner. A mid-session 401 starts
+  // the React Login redirect; no state update follows it.
+  useEffect(() => {
+    if (!showLegacyBanner || detail == null) {
+      return;
+    }
+    let cancelled = false;
+    setMigrationStatus(null);
+    getMigrationStatus()
+      .then((s) => {
+        if (!cancelled) {
+          setMigrationStatus(s);
+        }
+      })
+      .catch((e: unknown) => {
+        if (isSessionRedirectError(e)) {
+          return;
+        }
+        if (!cancelled) {
+          setMigrationStatus(null);
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [showLegacyBanner, detail]);
 
   function reviewLegacyAssemblerOptions(): void {
     const select = document.getElementById("design-tpl-assembler-select");
@@ -535,6 +577,19 @@ export function TemplateSourceEditor({
           <div style={{ marginTop: "4px" }}>
             {DESIGN_MSG.LEGACY_BANNER_MIGRATE}
           </div>
+          {liveCounts ? (
+            <div
+              style={{ marginTop: "4px" }}
+              data-testid="design-tpl-editor-legacy-live-counts"
+            >
+              {liveCounts.clean
+                ? DESIGN_MSG.LEGACY_BANNER_LIVE_CLEAN
+                : DESIGN_MSG.LEGACY_BANNER_LIVE_COUNTS.split("{0}")
+                    .join(String(liveCounts.legacyFileCount))
+                    .split("{1}")
+                    .join(String(liveCounts.malformedFileCount))}
+            </div>
+          ) : null}
           <div
             style={{ marginTop: "4px" }}
             data-testid="design-tpl-editor-legacy-runbook"

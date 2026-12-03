@@ -606,6 +606,15 @@ export const PATHS = {
   get KEYWORDS() {
     return `${SERVICES_ROOT}/keywords`;
   },
+  /**
+   * Operator legacy definition-XML migration readiness status (rest
+   * {@code LegacyDefinitionXmlMigrationResource}, parent #2626, UI slice
+   * #7632). Same {@code rest-jax-rs} CXF server as {@link #TEMPLATES}.
+   * Requires the Admin role (403 otherwise).
+   */
+  get MIGRATION_LEGACY_DEFINITION_XML_STATUS() {
+    return `${SERVICES_ROOT}/migration/legacy-definition-xml/status`;
+  },
   /** Assembly slots design catalog. */
   get SLOTS() {
     return `${SERVICES_ROOT}/slots`;

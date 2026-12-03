@@ -19,6 +19,7 @@ import { describe, expect, it } from "vitest";
 import {
   isLegacyBackedAssembler,
   isLegacyBackedTemplate,
+  toLiveMigrationCounts,
 } from "../../../main/ts/design/legacyTemplate";
 
 describe("legacyTemplate gating (#7611)", () => {
@@ -74,5 +75,67 @@ describe("legacyTemplate gating (#7611)", () => {
     expect(isLegacyBackedTemplate({})).toBe(false);
     expect(isLegacyBackedTemplate(null)).toBe(false);
     expect(isLegacyBackedTemplate(undefined)).toBe(false);
+  });
+});
+
+describe("toLiveMigrationCounts (#7632)", () => {
+  it("resolves live counts when detection ran", () => {
+    expect(
+      toLiveMigrationCounts({
+        detectionRan: true,
+        clean: false,
+        legacyFileCount: 3,
+        malformedFileCount: 1,
+        widgetCount: 2,
+        pageCount: 1,
+        gadgetCount: 0,
+        otherXmlCount: 0,
+        guidanceDocIds: [],
+        findingsTruncated: false,
+      }),
+    ).toEqual({
+      legacyFileCount: 3,
+      malformedFileCount: 1,
+      widgetCount: 2,
+      pageCount: 1,
+      gadgetCount: 0,
+      clean: false,
+    });
+  });
+
+  it("falls back on missing status or a detection that never ran", () => {
+    expect(toLiveMigrationCounts(null)).toBeNull();
+    expect(toLiveMigrationCounts(undefined)).toBeNull();
+    expect(
+      toLiveMigrationCounts({
+        detectionRan: false,
+        clean: false,
+        legacyFileCount: 5,
+        malformedFileCount: 0,
+        widgetCount: 0,
+        pageCount: 0,
+        gadgetCount: 0,
+        otherXmlCount: 0,
+        guidanceDocIds: [],
+        findingsTruncated: false,
+      }),
+    ).toBeNull();
+  });
+
+  it("coerces non-finite counts to zero instead of failing the banner", () => {
+    expect(
+      toLiveMigrationCounts({
+        detectionRan: true,
+        clean: false,
+        legacyFileCount: Number.NaN,
+        malformedFileCount: -2,
+        widgetCount: 1,
+        pageCount: 0,
+        gadgetCount: 0,
+        otherXmlCount: 0,
+        guidanceDocIds: [],
+        findingsTruncated: false,
+      }),
+    ).toMatchObject({ legacyFileCount: 0, malformedFileCount: 0 });
   });
 });
