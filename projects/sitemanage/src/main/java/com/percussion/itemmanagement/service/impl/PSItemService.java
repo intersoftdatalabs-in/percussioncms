@@ -2209,6 +2209,9 @@ public class PSItemService implements IPSItemService {
       }
       String pagePath = null;
       if (paths != null && paths.size() > 0) {
+        // mkd-code-review[paths.hardcoded_sep]: adjudicated intentional (issue #7615) —
+        // CMS logical folder path join: findPaths() returns PSFolderPathUtils-style
+        // '/'-separated logical paths on every OS, never a filesystem path.
         pagePath = paths.get(0) + "/" + owner.getName();
       } else {
         pagePath = owner.getName();
@@ -2344,18 +2347,29 @@ public class PSItemService implements IPSItemService {
           renderedForm =
               StringUtils.replaceOnce(
                   renderedForm,
+                  // mkd-code-review[paths.hardcoded_sep]: adjudicated intentional (issue
+                  // #7615) — '\"' sequences are Java escapes producing HTML attribute
+                  // quotes ('<form name="...">'), not path separators.
                   "<form name=\"" + sumName + "\"",
+                  // mkd-code-review[paths.hardcoded_sep]: same adjudication as above (issue #7615).
                   "<form name=\"" + copyName + "\"");
           renderedForm =
               StringUtils.replaceOnce(
                   renderedForm,
+                  // mkd-code-review[paths.hardcoded_sep]: adjudicated intentional (issue
+                  // #7615) — '\"' sequences are Java escapes producing HTML attribute
+                  // quotes ('<input value="...">'), not path separators.
                   "<input value=\"" + sumName + "\"",
+                  // mkd-code-review[paths.hardcoded_sep]: same adjudication as above (issue #7615).
                   "<input value=\"" + copyName + "\"");
           fieldMap.put(PSAssetRestService.FORM_RENDEREDFORM_FIELD_NAME, renderedForm);
 
           String formData = (String) fieldMap.get(PSAssetRestService.FORM_FORMDATA_FIELD_NAME);
           formData =
               StringUtils.replaceOnce(
+                  // mkd-code-review[paths.hardcoded_sep]: adjudicated intentional (issue
+                  // #7615) — '\"' sequences are Java escapes producing JSON quotes
+                  // ('{"name":"..."}'), not path separators.
                   formData, "{\"name\":\"" + sumName + "\"", "{\"name\":\"" + copyName + "\"");
           fieldMap.put(PSAssetRestService.FORM_FORMDATA_FIELD_NAME, formData);
 
