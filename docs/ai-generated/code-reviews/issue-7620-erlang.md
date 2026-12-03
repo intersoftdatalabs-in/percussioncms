@@ -37,7 +37,6 @@ _No active issues._
 - `paths.hardcoded_sep` on `projects/sitemanage/src/main/java/com/percussion/itemmanagement/service/impl/PSItemService.java:2474` -- *Justification*: : adjudicated intentional (issue (via in_source_mkd)
 
 </details>
-The extraction preserves the existing folder-copy behavior, and no actionable regressions were identified. Test execution was blocked by Mockito MockMaker initialization errors affecting all 10 tests, so runtime verification remains incomplete.
 
 ### Codex review
 
