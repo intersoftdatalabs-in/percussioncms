@@ -111,3 +111,84 @@ export function toLiveMigrationCounts(
     stale: status.stale === true,
   };
 }
+
+/**
+ * Human-readable provenance for the DAO detection that produced a migration
+ * status, or {@code null} when the banner must keep the heuristic fallback
+ * (missing status or a detection that never ran). Stale (failed-rescan
+ * fallback) takes precedence over the raw source so operators never mistake
+ * last-known counts for a fresh scan (#7646 / parent #2626).
+ *
+ * <p>Intentionally plain English (no {@code DESIGN_MSG} key): this cycle's
+ * Design messages catalog is owned by the sibling #7648 slice (hot-path
+ * exclusivity), so no new TMX key is added here. A catalog key can follow
+ * once the sibling lands.
+ */
+export function detectionProvenanceLabel(
+  status: MigrationStatus | null | undefined,
+): string | null {
+  if (status == null || status.detectionRan !== true) {
+    return null;
+  }
+  if (status.stale === true) {
+    return "Last-known detection (rescan failed)";
+  }
+  switch (status.detectionSource) {
+    case "LAST_POLL":
+      return "Last poll detection";
+    case "ON_DEMAND":
+      return "On-demand scan";
+    case "UNAVAILABLE":
+      return "Detection unavailable";
+    default:
+      return null;
+  }
+}
+
+/**
+ * Known DAO detection sources (mirrors rest
+ * {@code LegacyDefinitionXmlStatus#getDetectionSource}).
+ */
+const KNOWN_DETECTION_SOURCES: readonly string[] = [
+  "LAST_POLL",
+  "ON_DEMAND",
+  "UNAVAILABLE",
+];
+
+/**
+ * Count detection-source transitions across an ordered status history: the
+ * number of times consecutive known sources differ (e.g. LAST_POLL →
+ * ON_DEMAND). Missing statuses, detections that never ran, and blank/unknown
+ * sources contribute no step and do not break the run — only consecutive
+ * known sources are compared. Consecutive duplicates are not transitions.
+ * Empty / single-known-source histories yield {@code 0}.
+ * (#7646 / parent #2626, DAO rescan-provenance counter.)
+ */
+export function countDetectionSourceTransitions(
+  history: readonly (MigrationStatus | null | undefined)[] | null | undefined,
+): number {
+  if (history == null) {
+    return 0;
+  }
+  let transitions = 0;
+  let previous: string | null = null;
+  for (const entry of history) {
+    if (entry == null || entry.detectionRan !== true) {
+      continue;
+    }
+    const raw = entry.detectionSource;
+    const source =
+      typeof raw === "string" &&
+      (KNOWN_DETECTION_SOURCES as readonly string[]).includes(raw)
+        ? raw
+        : null;
+    if (source == null) {
+      continue;
+    }
+    if (previous != null && previous !== source) {
+      transitions += 1;
+    }
+    previous = source;
+  }
+  return transitions;
+}
