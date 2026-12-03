@@ -328,6 +328,32 @@ slice, not this command.
 Convert incrementally: inventory → compile modern → deploy modern → smoke →
 then remove **that** XML.
 
+### Live status over REST (Admin)
+
+Instead of scraping `server.log` for the detector warning, an `Admin`-role
+operator can query the same fail-open detector state live (read-only — this
+endpoint never migrates, converts, or deletes):
+
+```text
+GET /Rhythmyx/services/migration/legacy-definition-xml/status
+GET /Rhythmyx/services/migration/legacy-definition-xml/status?rescan=true
+```
+
+- Without `rescan`, the response reuses the last widget-repository-poll
+  detection (`detectionSource: LAST_POLL`), scanning once (`ON_DEMAND`) only
+  when no poll detection has run yet.
+- With `rescan=true`, a fresh scan runs first (still fail-open: scan trouble
+  degrades to the last-known report, never a 500).
+- The body carries per-kind counts (`widgetCount` / `pageCount` /
+  `gadgetCount`), malformed count, a bounded `findings` listing (capped at 25,
+  `findingsTruncated` tells when more exist), and `guidanceDocIds` pointing
+  back at this runbook's companion cookbook. `detectionRan: false` with
+  `detectionSource: UNAVAILABLE` means no install root was configured for the
+  scan — retry with `rescan=true` once deployed.
+- Non-`Admin` callers get `403`; the Design-UI deprecation banner still uses
+  its client-side assembler heuristic until it is wired to this endpoint
+  (#7632).
+
 ## Step 6 — Remove XML only for converted ids
 
 After smoke/parity on the converted definitions:

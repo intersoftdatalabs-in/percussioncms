@@ -248,6 +248,34 @@ public class PSWidgetDao
   }
 
   /**
+   * On-demand, report-only re-scan of legacy definition XML under {@code ${rxdeploydir}} (parent
+   * #2626, operator status REST slice).
+   *
+   * <p>Refreshes {@link #getLastLegacyDetection()} and returns the fresh report. Fail-open like
+   * the poll-time detection: when no install root is configured, or detector I/O fails, the last
+   * known report (possibly null) is returned and nothing is thrown.
+   *
+   * @return fresh report, or the last known report / null when no scan was possible
+   */
+  public PSLegacyDefinitionXmlDetector.Report rescanLegacyDefinitionXml() {
+    Path root = rxDeployDir;
+    if (root == null) {
+      log.debug("Legacy definition-XML re-scan skipped (fail-open): no install root configured");
+      return lastLegacyDetection.get();
+    }
+    try {
+      PSLegacyDefinitionXmlDetector.Report report =
+          PSLegacyDefinitionXmlDetector.scan(root);
+      lastLegacyDetection.set(report);
+      return report;
+    } catch (Exception e) {
+      // Fail-open: an operator status read must never fail because a scan failed.
+      log.debug("Legacy definition-XML re-scan skipped (fail-open): {}", e.toString());
+      return lastLegacyDetection.get();
+    }
+  }
+
+  /**
    * Modern-only selection for a single definition id (#2852; Widget legacy path removed #6440).
    * Updates {@link #getLastSelectionKind()}. Fails clearly when no modern package is present
    * (retired legacy XML is never loaded; nothing is invented).
