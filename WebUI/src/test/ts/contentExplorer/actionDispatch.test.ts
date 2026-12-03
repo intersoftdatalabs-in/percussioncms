@@ -3757,6 +3757,69 @@ describe("actionDispatch", () => {
     expect(result.refresh).toBeUndefined();
   });
 
+  it("Clear scheduled dates multi-select prefers the accessible confirm (#7633)", async () => {
+    const bodies: unknown[] = [];
+    vi.spyOn(global, "fetch").mockImplementation(async (_url, init) => {
+      bodies.push(JSON.parse(String(init?.body ?? "{}")));
+      return new Response(JSON.stringify({ status: "SUCCESS" }), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      });
+    });
+    const confirm = vi.fn().mockReturnValue(true);
+    const confirmClearScheduleMulti = vi.fn().mockResolvedValue(true);
+    const result = await dispatchAction(
+      action({ name: "Clear_Scheduled_Dates" }),
+      {
+        item: item({ id: "42", name: "Home" }),
+        selectedItems: [
+          item({ id: "42", name: "Home" }),
+          item({
+            id: "1",
+            name: "Sites",
+            path: "/Sites",
+            type: "folder",
+            leaf: false,
+          }),
+          item({ id: "43", name: "About", path: "/Sites/Demo/About" }),
+        ],
+        confirm,
+        confirmClearScheduleMulti,
+      },
+    );
+    // Eligible rows only reach the dialog; the legacy confirm stays silent.
+    expect(confirmClearScheduleMulti).toHaveBeenCalledTimes(1);
+    expect(
+      confirmClearScheduleMulti.mock.calls[0]?.[0].map(
+        (row: { id?: string }) => row.id,
+      ),
+    ).toEqual(["42", "43"]);
+    expect(confirm).not.toHaveBeenCalled();
+    expect(result.refresh).toBe(true);
+    expect(result.messageText).toMatch(/Folders are not cleared: Sites/);
+    expect(bodies).toEqual([
+      { ItemDates: { itemId: "42", startDate: "", endDate: "", comments: "" } },
+      { ItemDates: { itemId: "43", startDate: "", endDate: "", comments: "" } },
+    ]);
+  });
+
+  it("Clear scheduled dates multi-select accessible cancel writes nothing (#7633)", async () => {
+    const fetchSpy = vi.spyOn(global, "fetch");
+    const confirm = vi.fn();
+    const result = await dispatchAction(
+      action({ name: "Clear_Scheduled_Dates" }),
+      {
+        item: item(),
+        selectedItems: [item(), item({ id: "43", path: "/Sites/Demo/About" })],
+        confirm,
+        confirmClearScheduleMulti: async () => false,
+      },
+    );
+    expect(fetchSpy).not.toHaveBeenCalled();
+    expect(confirm).not.toHaveBeenCalled();
+    expect(result.refresh).toBeUndefined();
+  });
+
   it("Clear scheduled dates multi-select HTTP 403 is not full success", async () => {
     vi.spyOn(global, "fetch")
       .mockResolvedValueOnce(

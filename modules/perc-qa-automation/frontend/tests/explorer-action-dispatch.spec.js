@@ -1123,7 +1123,7 @@ test.describe("modern React Content Explorer — action dispatch", () => {
   );
 
   test(
-    "Clear scheduled dates on a multi-selection uses one confirm, skips folders, and keeps HTTP 409",
+    "Clear scheduled dates on a multi-selection uses one accessible confirm, skips folders, and keeps HTTP 409",
     { tag: ["@explorer-action-dispatch", "@explorer", "@explorer-clear-schedule"] },
     async ({ page }) => {
       test.setTimeout(90_000);
@@ -1132,14 +1132,12 @@ test.describe("modern React Content Explorer — action dispatch", () => {
         pageErrors.push(String(err));
       });
       const posted = [];
-      const confirms = [];
+      const nativeConfirms = [];
       page.on("dialog", (dialog) => {
-        confirms.push(dialog.message());
-        if (confirms.length === 1) {
-          void dialog.dismiss();
-          return;
-        }
-        void dialog.accept();
+        // The multi clear confirm is an accessible React dialog (#7633);
+        // no native confirm may appear on this flow.
+        nativeConfirms.push(dialog.message());
+        void dialog.dismiss();
       });
       await page.route("**/pathmanagement/path/paginatedFolder**", async (route) => {
         await route.fulfill({
@@ -1251,17 +1249,50 @@ test.describe("modern React Content Explorer — action dispatch", () => {
       );
       await expect(clear).toBeVisible({ timeout: 15_000 });
       await clear.click();
-      await expect(page.locator('[data-testid="explorer-clear-schedule-dialog"]')).toHaveCount(0);
+      const dialog = page.locator(
+        '[data-testid="explorer-clear-schedule-multi-confirm"]',
+      );
+      await expect(dialog).toBeVisible({ timeout: 10_000 });
+      await expect(dialog).toHaveAttribute("role", "alertdialog");
+      await expect(dialog).toContainText(/Clear start and end publish dates on 2 selected items/i);
+      await expect(
+        page.locator('[data-testid="explorer-clear-schedule-multi-items"]'),
+      ).toContainText(/Home/);
+      await expect(
+        page.locator('[data-testid="explorer-clear-schedule-multi-items"]'),
+      ).toContainText(/About/);
+      await expect(
+        page.locator('[data-testid="explorer-clear-schedule-multi-cancel"]'),
+      ).toBeFocused();
+      await expectNoSeriousA11yViolations(page, {
+        scope: '[data-testid="explorer-clear-schedule-multi-confirm"]',
+      });
+      // C5 live proof: capture the passing accessible confirm (#7633).
+      await page.screenshot({
+        path: "test-results/live-proof-7633-multi-clear-schedule.png",
+      });
+      // Escape cancels: nothing posts, focus returns to the toolbar control.
+      await page.keyboard.press("Escape");
+      await expect(dialog).toBeHidden({ timeout: 10_000 });
+      await expect(
+        page.locator('[data-testid="explorer-clear-schedule-dialog"]'),
+      ).toHaveCount(0);
       expect(posted).toEqual([]);
-      expect(confirms[0] ?? "").toMatch(/2 selected|not cleared/i);
+      expect(nativeConfirms).toEqual([]);
+      await expect(clear).toBeFocused();
 
       await clear.click();
+      await expect(dialog).toBeVisible({ timeout: 10_000 });
+      await page
+        .locator('[data-testid="explorer-clear-schedule-multi-confirm-ok"]')
+        .click();
       await expect(
         page.locator('[data-testid="explorer-server-actions-error"]'),
       ).toContainText(/Sites|not cleared|About|409|checked out/i, { timeout: 10_000 });
       expect(posted.map((body) => body?.ItemDates?.itemId).sort()).toEqual(["42", "43"]);
       expect(posted.every((body) => (body?.ItemDates?.startDate ?? "") === "")).toBe(true);
       expect(posted.every((body) => (body?.ItemDates?.endDate ?? "") === "")).toBe(true);
+      expect(nativeConfirms).toEqual([]);
       expect(pageErrors, `uncaught pageerror: ${pageErrors.join(" | ")}`).toEqual([]);
     },
   );
