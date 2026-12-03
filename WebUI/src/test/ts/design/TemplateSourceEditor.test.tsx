@@ -403,6 +403,80 @@ describe("TemplateSourceEditor (#2809)", () => {
     expect(mockGetMigrationStatus).toHaveBeenCalled();
   });
 
+  it("shows per-kind counts and detection provenance on a fresh detection (#7639)", async () => {
+    mockGetMigrationStatus.mockResolvedValue({
+      detectionRan: true,
+      detectionSource: "LAST_POLL",
+      stale: false,
+      clean: false,
+      legacyFileCount: 3,
+      malformedFileCount: 1,
+      widgetCount: 2,
+      pageCount: 1,
+      gadgetCount: 0,
+      otherXmlCount: 0,
+      guidanceDocIds: ["admin-legacy-definition-xml-upgrade-path"],
+      summary: "3 legacy, 1 malformed",
+      findingsTruncated: false,
+    });
+    getTemplateDetail.mockResolvedValue({
+      ...baseDetail,
+      assembler: "Java/global/percussion/assembly/legacyAssembler",
+    });
+    render(<TemplateSourceEditor idOrName="site.legacy" onBack={() => undefined} />);
+    await waitFor(() => {
+      expect(
+        screen.getByTestId("design-tpl-editor-legacy-live-kinds"),
+      ).toBeTruthy();
+    });
+    expect(
+      screen.getByTestId("design-tpl-editor-legacy-live-kinds").textContent,
+    ).toContain("widgets: 2, pages: 1, gadgets: 0");
+    expect(
+      screen.getByTestId("design-tpl-editor-legacy-live-provenance")
+        .textContent,
+    ).toContain("Last poll detection");
+    expect(
+      screen.queryByTestId("design-tpl-editor-legacy-live-stale"),
+    ).toBeNull();
+  });
+
+  it("labels last-known provenance when the rescan fell back to stale (#7639)", async () => {
+    mockGetMigrationStatus.mockResolvedValue({
+      detectionRan: true,
+      detectionSource: "ON_DEMAND",
+      stale: true,
+      clean: false,
+      legacyFileCount: 2,
+      malformedFileCount: 1,
+      widgetCount: 1,
+      pageCount: 0,
+      gadgetCount: 1,
+      otherXmlCount: 0,
+      guidanceDocIds: ["admin-legacy-definition-xml-upgrade-path"],
+      summary: "last-known",
+      findingsTruncated: false,
+    });
+    getTemplateDetail.mockResolvedValue({
+      ...baseDetail,
+      assembler: "Java/global/percussion/assembly/legacyAssembler",
+    });
+    render(<TemplateSourceEditor idOrName="site.legacy" onBack={() => undefined} />);
+    await waitFor(() => {
+      expect(
+        screen.getByTestId("design-tpl-editor-legacy-live-provenance"),
+      ).toBeTruthy();
+    });
+    // Last-known provenance takes precedence over the raw ON_DEMAND source.
+    expect(
+      screen.getByTestId("design-tpl-editor-legacy-live-provenance")
+        .textContent,
+    ).toContain("Last-known detection (rescan failed)");
+    expect(
+      screen.getByTestId("design-tpl-editor-legacy-live-kinds").textContent,
+    ).toContain("widgets: 1, pages: 0, gadgets: 1");
+  });
+
   it("annotates last-known counts when the rescan fell back to stale (#7638)", async () => {
     mockGetMigrationStatus.mockResolvedValue({
       detectionRan: true,
@@ -516,6 +590,12 @@ describe("TemplateSourceEditor (#2809)", () => {
     ).toContain(DESIGN_MSG.LEGACY_BANNER_MIGRATE);
     expect(
       screen.queryByTestId("design-tpl-editor-legacy-live-counts"),
+    ).toBeNull();
+    expect(
+      screen.queryByTestId("design-tpl-editor-legacy-live-kinds"),
+    ).toBeNull();
+    expect(
+      screen.queryByTestId("design-tpl-editor-legacy-live-provenance"),
     ).toBeNull();
     expect(screen.queryByTestId("design-tpl-editor-error")).toBeNull();
   });

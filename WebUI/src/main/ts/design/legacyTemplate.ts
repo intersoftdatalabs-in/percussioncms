@@ -119,10 +119,11 @@ export function toLiveMigrationCounts(
  * fallback) takes precedence over the raw source so operators never mistake
  * last-known counts for a fresh scan (#7646 / parent #2626).
  *
- * <p>Intentionally plain English (no {@code DESIGN_MSG} key): this cycle's
- * Design messages catalog is owned by the sibling #7648 slice (hot-path
- * exclusivity), so no new TMX key is added here. A catalog key can follow
- * once the sibling lands.
+ * <p>Intentionally plain English (no {@code DESIGN_MSG} key on the label
+ * itself): the sibling #7648 slice owned the Design messages catalog when
+ * this helper landed, so the label stays helper-produced and the banner
+ * wraps it in {@code DESIGN_MSG.LEGACY_BANNER_LIVE_PROVENANCE} (#7639 /
+ * parent #2626).
  */
 export function detectionProvenanceLabel(
   status: MigrationStatus | null | undefined,
