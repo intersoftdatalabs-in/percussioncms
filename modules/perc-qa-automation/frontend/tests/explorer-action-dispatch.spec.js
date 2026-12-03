@@ -176,9 +176,16 @@ test.describe("modern React Content Explorer — action dispatch", () => {
       page.on("pageerror", (err) => {
         pageErrors.push(String(err));
       });
+      // Single-item Take Down confirms through the accessible React
+      // TakedownConfirmDialog (shell always provides ctx.confirmTakedown),
+      // never a native confirm — record any native dialog so a regression
+      // back to window.confirm fails loudly instead of hanging.
+      const nativeConfirms = [];
       page.on("dialog", (dialog) => {
-        void dialog.accept();
+        nativeConfirms.push(dialog.message());
+        void dialog.dismiss();
       });
+      const takenDown = [];
       await page.route("**/pathmanagement/path/paginatedFolder**", async (route) => {
         await route.fulfill({
           status: 200,
@@ -209,7 +216,49 @@ test.describe("modern React Content Explorer — action dispatch", () => {
           body: JSON.stringify({ ArrayList: [] }),
         });
       });
+      // Benign lookups so the mocked row id never hits the real server
+      // (a lookup for a fake id logs a server ERROR): nothing is checked
+      // out, no menus merge, no transitions.
+      await page.route("**/rest/explorer/identity/batch", async (route) => {
+        await route.fulfill({
+          status: 200,
+          contentType: "application/json",
+          body: "{}",
+        });
+      });
+      await page.route("**/actions/find/templates/**", async (route) => {
+        await route.fulfill({
+          status: 200,
+          contentType: "application/json",
+          body: "{}",
+        });
+      });
+      await page.route("**/rest/editor/items/**/checkout-owner", async (route) => {
+        await route.fulfill({
+          status: 200,
+          contentType: "application/json",
+          body: JSON.stringify({
+            EditorItemLockInfo: {
+              itemName: "Home",
+              checkOutUser: "",
+              currentUser: "Admin",
+              assignmentType: "Reader",
+            },
+          }),
+        });
+      });
+      // Mock the workflow-transitions lookup so the mocked row ids never hit
+      // the real server (a lookup for a fake id logs a server ERROR). Benign
+      // empty triggers: the workflow menu group stays hidden.
+      await page.route("**/itemmanagement/workflow/getTransitions/**", async (route) => {
+        await route.fulfill({
+          status: 200,
+          contentType: "application/json",
+          body: "{}",
+        });
+      });
       await page.route("**/services/sitemanage/publish/takedown/**", async (route) => {
+        takenDown.push(route.request().url());
         await route.fulfill({
           status: 200,
           contentType: "application/json",
@@ -246,6 +295,20 @@ test.describe("modern React Content Explorer — action dispatch", () => {
       );
       await expect(takeDown.first()).toBeVisible({ timeout: 15_000 });
       await takeDown.first().click();
+      // The shell routes single-takedown through the React
+      // TakedownConfirmDialog (#6996): confirm there so the mocked
+      // HTTP-200-FORBIDDEN path actually fires.
+      const confirmDialog = page.locator('[data-testid="explorer-takedown-confirm"]');
+      await expect(confirmDialog).toBeVisible({ timeout: 10_000 });
+      await expect(confirmDialog).toContainText(/Home/);
+      const takedownResponse = page.waitForResponse(
+        "**/services/sitemanage/publish/takedown/**",
+        { timeout: 15_000 },
+      );
+      await page.locator('[data-testid="explorer-takedown-confirm-ok"]').click();
+      await takedownResponse;
+      expect(takenDown.some((url) => url.includes("/takedown/page/42"))).toBe(true);
+      await expect(confirmDialog).toHaveCount(0, { timeout: 10_000 });
       await expect(
         page.locator('[data-testid="explorer-server-actions-error"]'),
       ).toBeVisible({ timeout: 10_000 });
@@ -255,6 +318,7 @@ test.describe("modern React Content Explorer — action dispatch", () => {
       await expect(
         page.getByRole("alert").filter({ hasText: /Select a content item first/i }),
       ).toHaveCount(0);
+      expect(nativeConfirms).toEqual([]);
       expect(pageErrors, `uncaught pageerror: ${pageErrors.join(" | ")}`).toEqual(
         [],
       );
