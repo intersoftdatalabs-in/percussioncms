@@ -125,6 +125,9 @@ http://cxf.apache.org/schemas/jaxrs.xsd">
             <ref bean="restAuditLogResource" />
             <!-- #7569 durable template version history / compare / restore -->
             <ref bean="restTemplateVersionResource" />
+            <!-- #2626 operator legacy definition-XML migration status (additive read-only;
+                 shim removal stays M2-gated via #5808) -->
+            <ref bean="restLegacyDefinitionXmlMigrationResource" />
             <ref bean="restAuthReadinessResource" />
             <ref bean="restAuthProfileResource" />
             <ref bean="restAuthMfaResource" />
