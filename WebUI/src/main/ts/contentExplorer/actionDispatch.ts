@@ -348,6 +348,15 @@ export interface ActionDispatchContext {
    * open on those errors; the shell must not treat them as success).
    */
   confirmClearScheduledDates?: (item: PSPathItem) => Promise<boolean>;
+  /**
+   * Accessible multi-select clear-dates confirm (#7633, parent #4530).
+   * Resolves true only on confirm; cancel / Escape resolves false and
+   * nothing is cleared. When absent, dispatch keeps the legacy
+   * {@code confirm} ({@code window.confirm}) flow.
+   */
+  confirmClearScheduleMulti?: (
+    items: readonly PSPathItem[],
+  ) => Promise<boolean>;
   /** Parent menu name when the user activated a child (AA vs Preview). */
   parentName?: string;
   writeClipboard?: (text: string) => Promise<void>;
@@ -3039,9 +3048,16 @@ async function clearScheduleMultiSelection(
   const confirmBody = message(EXPLORER_MSG.CONFIRM_CLEAR_SCHEDULE_MULTI)
     .split("{count}")
     .join(String(targets.length));
-  const ok = (ctx.confirm ?? ((body) => window.confirm(body)))(confirmBody);
-  if (!ok) {
-    return { kind: "rest" };
+  if (ctx.confirmClearScheduleMulti) {
+    const confirmed = await ctx.confirmClearScheduleMulti(targets);
+    if (!confirmed) {
+      return { kind: "rest" };
+    }
+  } else {
+    const ok = (ctx.confirm ?? ((body) => window.confirm(body)))(confirmBody);
+    if (!ok) {
+      return { kind: "rest" };
+    }
   }
   const cleared = await clearScheduledDatesOnSelection(checked);
   const described = describeClearScheduleSelection(cleared);

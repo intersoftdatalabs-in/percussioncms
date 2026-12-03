@@ -152,6 +152,7 @@ import { TemplatePickerDialog } from "./TemplatePickerDialog";
 import { ContentTypePickerDialog } from "./ContentTypePickerDialog";
 import { PublishingHistoryDialog } from "./PublishingHistoryDialog";
 import { ClearScheduledDatesDialog } from "./ClearScheduledDatesDialog";
+import { ClearScheduledDatesMultiDialog } from "./ClearScheduledDatesMultiDialog";
 import { SetWorkflowDialog } from "./SetWorkflowDialog";
 import {
   describeSetWorkflowMultiSave,
@@ -1174,6 +1175,19 @@ function ContentExplorerShellInner({
   );
   /** Invoking control testid for clear-schedule focus return (#6998). */
   const clearScheduleOpenerRef = useRef<string | null>(null);
+  /**
+   * Accessible multi-select clear-dates confirm request (#7633, parent
+   * #4530). Resolved by the dialog with true only on confirm; cancel /
+   * Escape resolves false and nothing is cleared. Conditionally-rendered
+   * dialogs unmount on close, so {@code useDialogEscape} cannot restore
+   * focus for them — {@code finishClearScheduleMulti} re-focuses the
+   * invoking control by testid (mirrors {@code finishTakedown}, #6996).
+   */
+  const [clearScheduleMultiRequest, setClearScheduleMultiRequest] = useState<{
+    items: PSPathItem[];
+    openerTestId: string | null;
+    resolve: (confirmed: boolean) => void;
+  } | null>(null);
   const [checkinCommentOpen, setCheckinCommentOpen] = useState(false);
   const checkinCommentResolveRef = useRef<((comment: string | null) => void) | null>(
     null,
@@ -2393,6 +2407,47 @@ function ContentExplorerShellInner({
     }
   }, []);
 
+  const confirmClearScheduleMultiSelection = useCallback(
+    (items: readonly PSPathItem[]) => {
+      return new Promise<boolean>((resolve) => {
+        const opener = document.activeElement;
+        captureDialogOpener(opener);
+        const openerTestId =
+          opener instanceof HTMLElement
+            ? opener.getAttribute("data-testid")
+            : null;
+        const previous = clearScheduleMultiRequest;
+        setClearScheduleMultiRequest({
+          items: Array.from(items),
+          openerTestId,
+          resolve,
+        });
+        if (previous) {
+          previous.resolve(false);
+        }
+      });
+    },
+    [clearScheduleMultiRequest],
+  );
+
+  const finishClearScheduleMulti = useCallback((confirmed: boolean) => {
+    const current = clearScheduleMultiRequest;
+    setClearScheduleMultiRequest(null);
+    if (current) {
+      current.resolve(confirmed);
+    }
+    // The dialog unmounts on close, so focus would otherwise be lost to
+    // the body. Return it to the invoking control when it is still shown.
+    if (current?.openerTestId) {
+      const next = document.querySelector(
+        `[data-testid="${CSS.escape(current.openerTestId)}"]`,
+      );
+      if (next instanceof HTMLElement) {
+        next.focus();
+      }
+    }
+  }, [clearScheduleMultiRequest]);
+
   const finishSchedulePicker = useCallback((dates: ItemScheduleDates | null) => {
     const current = schedulePickerRef.current;
     schedulePickerRef.current = null;
@@ -2591,6 +2646,7 @@ function ContentExplorerShellInner({
             pickContentType,
             pickScheduleDates,
             confirmClearScheduledDates,
+            confirmClearScheduleMulti: confirmClearScheduleMultiSelection,
             promptCheckinComment,
             loadContentTypes,
             slot,
@@ -2679,6 +2735,7 @@ function ContentExplorerShellInner({
       pickContentType,
       pickScheduleDates,
       confirmClearScheduledDates,
+      confirmClearScheduleMultiSelection,
       confirmBulkStage,
       confirmBulkWorkflowTransition,
       confirmTakedown,
@@ -5528,6 +5585,13 @@ function ContentExplorerShellInner({
         <ClearScheduledDatesDialog
           item={clearScheduleItem}
           onDone={finishClearSchedule}
+        />
+      ) : null}
+      {clearScheduleMultiRequest ? (
+        <ClearScheduledDatesMultiDialog
+          items={clearScheduleMultiRequest.items}
+          onConfirm={() => finishClearScheduleMulti(true)}
+          onCancel={() => finishClearScheduleMulti(false)}
         />
       ) : null}
       {setWorkflowDialog ? (
