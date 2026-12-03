@@ -310,4 +310,46 @@ describe("TemplateSourceEditor (#2809)", () => {
       expect(onDeleted).toHaveBeenCalled();
     });
   });
+
+  it("shows the legacy deprecation banner with runbook pointer on legacyAssembler (#7611)", async () => {
+    getTemplateDetail.mockResolvedValue({
+      ...baseDetail,
+      assembler: "Java/global/percussion/assembly/legacyAssembler",
+    });
+    render(<TemplateSourceEditor idOrName="site.legacy" onBack={() => undefined} />);
+    await waitFor(() => {
+      expect(
+        screen.getByTestId("design-tpl-editor-legacy-banner"),
+      ).toBeTruthy();
+    });
+    const banner = screen.getByTestId("design-tpl-editor-legacy-banner");
+    expect(banner.textContent).toContain(DESIGN_MSG.LEGACY_BANNER_TITLE);
+    expect(
+      screen.getByTestId("design-tpl-editor-legacy-runbook").textContent,
+    ).toContain("admin-legacy-definition-xml-upgrade-path");
+    expect(
+      screen.getByTestId("design-tpl-editor-legacy-runbook").textContent,
+    ).toContain("admin-xsl-legacy-assembler");
+    expect(banner.textContent).toContain(DESIGN_MSG.LEGACY_BANNER_MIGRATE);
+    expect(
+      screen.getByTestId("design-tpl-editor-legacy-review-assembler"),
+    ).toBeTruthy();
+    // Migration entry action focuses the assembler picker (no save, no PUT).
+    fireEvent.click(
+      screen.getByTestId("design-tpl-editor-legacy-review-assembler"),
+    );
+    expect(document.activeElement?.id).toBe("design-tpl-assembler-select");
+    expect(updateTemplateDetail).not.toHaveBeenCalled();
+  });
+
+  it("hides the legacy banner on modern assemblers (#7611)", async () => {
+    getTemplateDetail.mockResolvedValue({ ...baseDetail });
+    render(<TemplateSourceEditor idOrName="site.base" onBack={() => undefined} />);
+    await waitFor(() => {
+      expect(screen.getByTestId("design-tpl-editor-source-edit")).toBeTruthy();
+    });
+    expect(
+      screen.queryByTestId("design-tpl-editor-legacy-banner"),
+    ).toBeNull();
+  });
 });
