@@ -26,14 +26,19 @@
  * - Journey B (template assembly): import assembly-template XML via the
  *   TemplateImportWizard, associate it to a wizard-created trial type,
  *   verify the Slots section renders, then restore and clean up.
- * - Journey C (CX search): create a shared search/view pair, run the view
- *   from the Developer detail execute panel, run the search from the
- *   Content Explorer saved-search picker, then clean up.
- * - Journey D (extension field rule): register an {@code ext:FQN}
- *   validation rule on a wizard-created trial type, verify the server
- *   round-trips the extension rule, restore, and clean up. End-to-end
- *   firing on content-item save is a filed residual (no live item-create
- *   surface ships for arbitrary trial types).
+ * - Journey C (CX search): create a shared standard search + view pair,
+ *   create an item of a wizard-created trial type through the live
+ *   `POST item/create` surface, run the view from the Developer detail
+ *   execute panel, run the search from the Content Explorer saved-search
+ *   picker, assert the created item row is found, then clean up.
+ * - Journey D (extension field rule): register a bare {@code ext:FQN}
+ *   line through the Developer UI (round-trip proves the registration
+ *   surface); create an item of the trial type and save it — the live
+ *   save path evaluates the rule and rejects the save (the rule fires;
+ *   the shipped ToUpperCase UDF cannot satisfy Boolean validation), and
+ *   nothing persists. Removing the rule restores normal saves. Restore
+ *   and clean up. Rejection surfacing (today an empty HTTP 500) stays
+ *   a follow-on (#7604).
  *
  * Surface-filtered QA:
  * <pre>
@@ -59,6 +64,7 @@ const {
   PARENT_MY_CONTENT,
   postExecuteRegionSelector: viewsPostExecuteRegionSelector,
 } = require("./helpers/explorer-views");
+const { treeRootLocator } = require("./helpers/explorer-sites-assets-tree-list");
 
 /**
  * Workbench-style extension reference for the Journey D trial. The server
@@ -166,6 +172,272 @@ async function deleteTrialTypeViaUi(page, typeName) {
       { timeout: 30_000 },
     )
     .toBe(404);
+}
+
+/** JSON Accept for REST calls: PSNoContent writers 500 on a bare wildcard. */
+const JSON_ACCEPT = { Accept: "application/json" };
+
+/**
+ * Live item-create surface for trial types (#7582): POST
+ * itemmanagement/item/create, then editor check-out + check-in so CX
+ * search can find the item (mirrors explorer-copy-item
+ * seedDisposableAsset: a missing check-in leaves workflow stateId 0). Returns the item id and
+ * the server-echoed created name.
+ */
+async function createTrialItemViaRest(page, contentType, itemName) {
+  const createRes = await page.request.post(
+    `${BASE_URL}/Rhythmyx/services/itemmanagement/item/create`,
+    {
+      headers: JSON_ACCEPT,
+      data: {
+        ItemCreateRequest: {
+          contentType,
+          folderPath: "//Folders/$System$/Assets",
+          name: itemName,
+        },
+      },
+    },
+  );
+  expect(createRes.ok(), `item/create HTTP ${createRes.status()}`).toBe(true);
+  const created = await createRes.json();
+  const body =
+    created == null || typeof created !== "object"
+      ? {}
+      : (created.ItemCreateResult ?? created.itemCreateResult ?? created);
+  const itemId = String(body.itemId ?? body.ItemId ?? "").trim();
+  const createdName = String(body.name ?? body.Name ?? "").trim();
+  expect(itemId.length, "item/create must return an item id").toBeGreaterThan(0);
+  expect(createdName.length, "item/create must echo the item name").toBeGreaterThan(0);
+  // A fresh item is not checked out: check it out before checking it in
+  // (mirrors the editor-host create panel flow; checkIn of a never
+  // checked-out item is a 409).
+  const checkOutRes = await page.request.post(
+    `${BASE_URL}/Rhythmyx/rest/editor/items/${encodeURIComponent(itemId)}/checkout`,
+    { data: {}, headers: JSON_ACCEPT },
+  );
+  expect(checkOutRes.ok(), `checkOut HTTP ${checkOutRes.status()}`).toBe(true);
+  const checkInRes = await page.request.post(
+    `${BASE_URL}/Rhythmyx/rest/editor/items/${encodeURIComponent(itemId)}/checkin`,
+    { data: {}, headers: JSON_ACCEPT },
+  );
+  const checkInBody = checkInRes.ok() ? "" : await checkInRes.text().catch(() => "");
+  expect(checkInRes.ok(), `checkIn HTTP ${checkInRes.status()} ${checkInBody.slice(0, 300)}`).toBe(true);
+  return { itemId, createdName };
+}
+
+/**
+ * Item-save surface on a trial-type item (#7582): GET fields, PUT a new
+ * value for the named field, GET again and prove the save persisted.
+ */
+/**
+ * Normalize a GET-fetched ruleExpressions body for PUT (#7582): the GET
+ * wire omits empty rule lists but PUT requires all four, and it collapses
+ * single-element `parameters` to a bare object where PUT requires an
+ * array (400 otherwise). Fill and wrap accordingly.
+ */
+function normalizeRuleParametersForPut(body) {
+  if (body == null || typeof body !== "object") {
+    return body;
+  }
+  for (const key of ["validation", "visibility", "inputTranslation", "outputTranslation"]) {
+    if (!Array.isArray(body[key])) {
+      body[key] = [];
+    }
+    for (const rule of body[key]) {
+      if (rule != null && typeof rule === "object" && rule.parameters != null && !Array.isArray(rule.parameters)) {
+        rule.parameters = [rule.parameters];
+      }
+    }
+  }
+  return body;
+}
+
+async function saveTrialItemTitleViaRest(page, itemId, fieldName, title) {
+  const fieldsUrl =
+    `${BASE_URL}/Rhythmyx/services/itemmanagement/item/fields/${encodeURIComponent(itemId)}`;
+  const getRes = await page.request.get(fieldsUrl, { headers: JSON_ACCEPT });
+  expect(getRes.ok(), `GET fields HTTP ${getRes.status()}`).toBe(true);
+  const payload = await getRes.json();
+  const rootKey = Object.prototype.hasOwnProperty.call(payload, "ItemEditorFields")
+    ? "ItemEditorFields"
+    : Object.prototype.hasOwnProperty.call(payload, "itemEditorFields")
+      ? "itemEditorFields"
+      : null;
+  const body = rootKey ? payload[rootKey] : payload;
+  const fields = Array.isArray(body.fields) ? body.fields : [];
+  const titleField = fields.find((f) => f != null && f.name === fieldName);
+  expect(titleField != null, `trial item must expose ${fieldName}`).toBe(true);
+  titleField.value = title;
+  const putRes = await page.request.put(fieldsUrl, {
+    headers: JSON_ACCEPT,
+    data: rootKey ? { [rootKey]: body } : body,
+  });
+  const putBody = putRes.ok() ? "" : await putRes.text().catch(() => "");
+  expect(putRes.ok(), `PUT fields HTTP ${putRes.status()} ${putBody.slice(0, 400)}`).toBe(true);
+  const reRes = await page.request.get(fieldsUrl, { headers: JSON_ACCEPT });
+  expect(reRes.ok(), `re-GET fields HTTP ${reRes.status()}`).toBe(true);
+  const rePayload = await reRes.json();
+  const reBody = rootKey ? rePayload[rootKey] ?? rePayload : rePayload;
+  const reFields = Array.isArray(reBody.fields) ? reBody.fields : [];
+  const reTitle = reFields.find((f) => f != null && f.name === fieldName);
+  expect(reTitle != null && String(reTitle.value), "saved title must round-trip").toBe(title);
+}
+
+/**
+ * Rule-firing proof (#7582): PUT a rule-violating value, expect the save
+ * to be rejected, then prove the stored value is unchanged (no save).
+ */
+async function saveTrialItemTitleViaRestRejects(page, itemId, fieldName, badTitle) {
+  const fieldsUrl =
+    `${BASE_URL}/Rhythmyx/services/itemmanagement/item/fields/${encodeURIComponent(itemId)}`;
+  const getRes = await page.request.get(fieldsUrl, { headers: JSON_ACCEPT });
+  expect(getRes.ok(), `GET fields HTTP ${getRes.status()}`).toBe(true);
+  const payload = await getRes.json();
+  const rootKey = Object.prototype.hasOwnProperty.call(payload, "ItemEditorFields")
+    ? "ItemEditorFields"
+    : Object.prototype.hasOwnProperty.call(payload, "itemEditorFields")
+      ? "itemEditorFields"
+      : null;
+  const body = rootKey ? payload[rootKey] : payload;
+  const fields = Array.isArray(body.fields) ? body.fields : [];
+  const titleField = fields.find((f) => f != null && f.name === fieldName);
+  expect(titleField != null, `trial item must expose ${fieldName}`).toBe(true);
+  const preValue = String(titleField.value ?? "");
+  titleField.value = badTitle;
+  const putRes = await page.request.put(fieldsUrl, {
+    headers: JSON_ACCEPT,
+    data: rootKey ? { [rootKey]: body } : body,
+  });
+  expect(putRes.ok(), `rule-violating save must be rejected (HTTP ${putRes.status()})`).toBe(false);
+  const reRes = await page.request.get(fieldsUrl, { headers: JSON_ACCEPT });
+  expect(reRes.ok(), `re-GET fields HTTP ${reRes.status()}`).toBe(true);
+  const rePayload = await reRes.json();
+  const reBody = rootKey ? rePayload[rootKey] ?? rePayload : rePayload;
+  const reFields = Array.isArray(reBody.fields) ? reBody.fields : [];
+  const reTitle = reFields.find((f) => f != null && f.name === fieldName);
+  expect(reTitle != null && String(reTitle.value), "violating value must not persist").toBe(preValue);
+}
+
+/**
+ * Recycle a trial item via the product deleteItem route. Recycle can 409
+ * transiently on a busy cell (index/write contention on a just-created
+ * item), so retry with a force check-in + editor checkout between attempts
+ * (up to 3 tries) before failing with the collected diagnostics (#7582).
+ */
+async function recycleTrialItemViaRest(page, itemId, itemName) {
+  const itemPath = `Assets/${encodeURIComponent(itemName)}`;
+  const attempts = [];
+  for (let attempt = 1; attempt <= 3; attempt += 1) {
+    const coRes = await page.request.post(
+      `${BASE_URL}/Rhythmyx/rest/editor/items/${encodeURIComponent(itemId)}/checkout`,
+      { data: {}, headers: JSON_ACCEPT },
+    );
+    let delRes = await page.request.delete(
+      `${BASE_URL}/Rhythmyx/rest/folders/item/${itemPath}`,
+      { headers: JSON_ACCEPT },
+    );
+    if (!delRes.ok() && attempt < 3) {
+      const forceRes = await page.request.get(
+        `${BASE_URL}/Rhythmyx/services/itemmanagement/workflow/forceCheckIn/${encodeURIComponent(itemId)}`,
+        { headers: JSON_ACCEPT },
+      );
+      attempts.push(
+        `try${attempt}: checkout ${coRes.status}, delete ${delRes.status} ${(await delRes.text().catch(() => "")).slice(0, 160)}, forceCheckIn ${forceRes.status}`,
+      );
+      await page.waitForTimeout(30_000);
+      continue;
+    }
+    attempts.push(
+      `try${attempt}: checkout ${coRes.status}, delete ${delRes.status} ${delRes.ok() ? "" : (await delRes.text().catch(() => "")).slice(0, 200)}`,
+    );
+    expect(delRes.ok(), `folders/item DELETE failed [${attempts.join(" | ")}]`).toBe(true);
+    return;
+  }
+}
+
+/**
+ * Drain the search index queue for a purged item (#7582): poll the trial
+ * search until the item is absent, then pause so queued entries flush.
+ * Deleting the trial type while its item entries are still queued logs a
+ * server ERROR ("invalid content type id in index queue"), which fails
+ * the C5 zero-ERROR gate.
+ */
+async function drainIndexQueueForItem(page, searchName, itemName) {
+  const searchExecuteUrl =
+    `${BASE_URL}/Rhythmyx/services/searches/${encodeURIComponent(searchName)}/execute`;
+  await expect
+    .poll(
+      async () => {
+        const exRes = await page.request.post(searchExecuteUrl, {
+          headers: JSON_ACCEPT,
+          data: { SearchExecuteRequest: {} },
+        });
+        if (!exRes.ok()) {
+          return `HTTP ${exRes.status()}`;
+        }
+        let execBody = null;
+        let bodyOk = true;
+        try {
+          execBody = await exRes.json();
+        } catch {
+          // Non-JSON body: cannot confirm absence, so keep polling
+          // instead of falsely reporting "absent" (Codex P2, #7582).
+          bodyOk = false;
+        }
+        if (!bodyOk) {
+          return "unknown";
+        }
+        const text = JSON.stringify(execBody ?? {});
+        return text.includes(itemName) ? "present" : "absent";
+      },
+      { timeout: 120_000 },
+    )
+    .toBe("absent");
+  // Let the background index thread consume the purge events before the
+  // trial type is deleted: deleting a type with queued events logs a
+  // server ERROR ("invalid content type id in index queue"), which fails
+  // the C5 zero-ERROR gate.
+  await page.waitForTimeout(30_000);
+}
+
+/**
+ * Purge exactly the recycled trial item by GUID (never the whole bin:
+ * bulk empty would destroy unrelated recycled content on shared cells).
+ * Recycled-but-unpurged trial items still block trial-type delete (#7582).
+ */
+async function purgeTrialItemViaRest(page, itemId) {
+  const purgeRes = await page.request.delete(
+    `${BASE_URL}/Rhythmyx/rest/folders/recycle/${encodeURIComponent(itemId)}`,
+    { headers: JSON_ACCEPT },
+  );
+  expect(purgeRes.ok(), `purge recycled item HTTP ${purgeRes.status()}`).toBe(true);
+}
+
+/**
+ * Narrow a trial search to the created item (#7582): GET the search def,
+ * PUT it back with a `sys_title like <itemName>` field criterion (the
+ * same `fields`-replace write the Developer editor field-editor sends),
+ * so the unscoped execute page 1 contains exactly the trial item.
+ */
+async function addTitleCriterionViaRest(page, searchName, itemName) {
+  const searchUrl =
+    `${BASE_URL}/Rhythmyx/services/searches/${encodeURIComponent(searchName)}`;
+  const getRes = await page.request.get(searchUrl, { headers: JSON_ACCEPT });
+  expect(getRes.ok(), `GET search HTTP ${getRes.status()}`).toBe(true);
+  const payload = await getRes.json();
+  const rootKey = Object.prototype.hasOwnProperty.call(payload, "SearchDef")
+    ? "SearchDef"
+    : Object.prototype.hasOwnProperty.call(payload, "searchDef")
+      ? "searchDef"
+      : null;
+  const def = rootKey ? payload[rootKey] : payload;
+  def.fields = [{ fieldName: "sys_title", operator: "like", fieldValue: itemName }];
+  const putRes = await page.request.put(searchUrl, {
+    headers: JSON_ACCEPT,
+    data: rootKey ? { [rootKey]: def } : def,
+  });
+  const putBody = putRes.ok() ? "" : await putRes.text().catch(() => "");
+  expect(putRes.ok(), `PUT search fields HTTP ${putRes.status()} ${putBody.slice(0, 200)}`).toBe(true);
 }
 
 function rewriteTemplateName(xml, newName) {
@@ -317,6 +589,10 @@ test.describe("Create wizard Journeys B-D trials (#7529)", () => {
     await expect(page.locator('[data-testid="developer-ct-detail"]')).toBeVisible({
       timeout: 30_000,
     });
+    // Let the background index thread consume the association-save events
+    // before deleting the trial type (queued events for a deleted type log
+    // a server ERROR, failing the C5 zero-ERROR gate).
+    await page.waitForTimeout(30_000);
     await deleteTrialTypeViaUi(page, typeName);
 
     assertConsoleClean(pageErrors, consoleErrors);
@@ -326,6 +602,12 @@ test.describe("Create wizard Journeys B-D trials (#7529)", () => {
     test.setTimeout(300_000);
     const { pageErrors, consoleErrors } = attachConsoleGuards(page);
     await loginAsAdmin(page);
+
+    // Trial type half: a wizard-created type to own the created item.
+    // This is the live item-create surface for arbitrary trial types
+    // (#7582): the React editor host create panel and Explorer New Item
+    // both POST this endpoint, so proving it here proves the surface.
+    const itemTypeName = await createTrialTypeViaWizard(page, "JourneyC");
 
     // Shared search half.
     await openCatalog(page, "searches", "developer-sr-panel", "developer-sr-new");
@@ -345,6 +627,12 @@ test.describe("Create wizard Journeys B-D trials (#7529)", () => {
       throw new Error(`Search create failed: ${(await srError.innerText()).trim()}`);
     }
 
+    // Pre-generate the trial item name and narrow the search to it now:
+    // the view + type + item creation below acts as a propagation soak so
+    // the criterion is visible to the CX execute path deterministically.
+    const trialItemName = uniqueName("journeyCitem");
+    await addTitleCriterionViaRest(page, searchName, trialItemName);
+
     // Shared view half (standard view, default type).
     await openCatalog(page, "views", "developer-vw-panel", "developer-vw-new");
     const viewName = uniqueName("journeyC");
@@ -362,6 +650,97 @@ test.describe("Create wizard Journeys B-D trials (#7529)", () => {
     if (await vwError.isVisible()) {
       throw new Error(`View create failed: ${(await vwError.innerText()).trim()}`);
     }
+
+    // Item half (#7582): create an item of the trial type through the
+    // live REST item-create surface (same endpoint the editor host and
+    // Explorer New Item POST). The server sanitizes the name, so the
+    // created name echoed back is the assertion key below.
+    const createRes = await page.request.post(
+      `${BASE_URL}/Rhythmyx/services/itemmanagement/item/create`,
+      {
+        headers: JSON_ACCEPT,
+        data: {
+          ItemCreateRequest: {
+            contentType: itemTypeName,
+            folderPath: "//Folders/$System$/Assets",
+            name: trialItemName,
+          },
+        },
+      },
+    );
+    expect(createRes.ok(), `item/create HTTP ${createRes.status()}`).toBe(true);
+    const created = await createRes.json();
+    const createdBody =
+      created == null || typeof created !== "object"
+        ? {}
+        : (created.ItemCreateResult ?? created.itemCreateResult ?? created);
+    const createdItemId = String(
+      createdBody.itemId ?? createdBody.ItemId ?? "",
+    ).trim();
+    const createdName = String(
+      createdBody.name ?? createdBody.Name ?? "",
+    ).trim();
+    expect(createdItemId.length, "item/create must return an item id").toBeGreaterThan(0);
+    expect(createdName.length, "item/create must echo the item name").toBeGreaterThan(0);
+    expect(createdName, "server must echo the requested item name").toBe(trialItemName);
+
+    // A fresh item is not checked out: check it out before checking it
+    // in (mirrors the editor-host create panel flow; checkIn of a never
+    // checked-out item is a 409).
+    const checkOutRes = await page.request.post(
+      `${BASE_URL}/Rhythmyx/rest/editor/items/${encodeURIComponent(createdItemId)}/checkout`,
+      { data: {}, headers: JSON_ACCEPT },
+    );
+    expect(checkOutRes.ok(), `checkOut HTTP ${checkOutRes.status()}`).toBe(true);
+
+    // Check the item in so CX search can find it (seedDisposableAsset
+    // parity: a missing check-in leaves workflow stateId 0).
+    const checkInRes = await page.request.post(
+      `${BASE_URL}/Rhythmyx/rest/editor/items/${encodeURIComponent(createdItemId)}/checkin`,
+      { data: {}, headers: JSON_ACCEPT },
+    );
+    expect(checkInRes.ok(), `checkIn HTTP ${checkInRes.status()}`).toBe(true);
+
+    // Touch-save so the stored sys_title is materialized: untouched
+    // wizard-created items keep a null stored sys_title, which makes the
+    // legacy recycle path NPE ("itemName is null") on delete (#7582).
+    await saveTrialItemTitleViaRest(page, createdItemId, "sys_title", createdName);
+    const recheckInRes = await page.request.post(
+      `${BASE_URL}/Rhythmyx/rest/editor/items/${encodeURIComponent(createdItemId)}/checkin`,
+      { data: {}, headers: JSON_ACCEPT },
+    );
+    expect(recheckInRes.ok(), `re-checkin HTTP ${recheckInRes.status()}`).toBe(true);
+
+    // Index settle: the search backend indexes asynchronously, so poll the
+    // same execute endpoint the CX picker runs until the created item
+    // appears (or the timeout proves it is not indexed).
+    const searchExecuteUrl =
+      `${BASE_URL}/Rhythmyx/services/searches/${encodeURIComponent(searchName)}/execute`;
+    await expect
+      .poll(
+        async () => {
+          const exRes = await page.request.post(searchExecuteUrl, {
+            headers: JSON_ACCEPT,
+            data: { SearchExecuteRequest: {} },
+          });
+          if (!exRes.ok()) {
+            const snippet = (await exRes.text().catch(() => "")).slice(0, 160);
+            return `HTTP ${exRes.status()} ${snippet}`;
+          }
+          let execBody = null;
+          try {
+            execBody = await exRes.json();
+          } catch {
+            // Non-JSON execute body: fall through to the non-terminal
+            // verdict so expect.poll retries; the terminal toBe still gates.
+            execBody = null;
+          }
+          const text = JSON.stringify(execBody ?? {});
+          return text.includes(createdName) ? "FOUND" : "missing";
+        },
+        { timeout: 120_000 },
+      )
+      .toBe("FOUND");
 
     // View half of the CX run: standard views execute from the Explorer
     // Views tree (Developer detail Execute ships for custom URL views
@@ -404,6 +783,10 @@ test.describe("Create wizard Journeys B-D trials (#7529)", () => {
 
     // CX half: run the created search from the Content Explorer
     // saved-search picker and assert the post-execute region settles.
+    // NOTE: do NOT scope the run by selecting the Assets tree node — the
+    // panel would execute with folderPath `//Assets`, which the server
+    // rejects (only `//Folders/$System$/Assets` resolves). The run stays
+    // unscoped; the field criterion narrows it to the created item.
     await page.goto(explorerEntryUrl(BASE_URL), { waitUntil: "networkidle" });
     await expect(page.locator(`[data-testid="${CX_IDS.shell}"]`)).toBeVisible({
       timeout: 20_000,
@@ -438,9 +821,21 @@ test.describe("Create wizard Journeys B-D trials (#7529)", () => {
     const srEmpty = page.locator(`[data-testid="${CX_IDS.resultsEmpty}"]`);
     const srErr = page.locator(`[data-testid="${CX_IDS.resultsError}"]`);
     await expect(srList.or(srEmpty).or(srErr).first()).toBeVisible({ timeout: 10_000 });
+    // Item-found assertion (#7582): the search that ran above must list
+    // the trial-type item created through the live item-create surface.
+    await expect(srList).toContainText(createdName, { timeout: 30_000 });
     await page.screenshot({ path: "test-results/live-proof-7529-journey-c.png" });
 
-    // Cleanup: delete the view and the search (Developer UI confirm).
+    // Cleanup: stamp a title (recycle reads sys_title — a null core
+    // value NPEs the recycle path), then recycle the created item
+    // (checkout-first: recycle 409s without the session lock), purge just
+    // that item by GUID (never the whole bin), and drain the index queue
+    // while the trial search still exists — then delete the view and the
+    // search (Developer UI confirm).
+    await saveTrialItemTitleViaRest(page, createdItemId, "sys_title", createdName);
+    await recycleTrialItemViaRest(page, createdItemId, createdName);
+    await purgeTrialItemViaRest(page, createdItemId);
+    await drainIndexQueueForItem(page, searchName, createdName);
     await page.goto(developerUrl("views"), { waitUntil: "networkidle" });
     await expect(page.locator('[data-testid="developer-vw-panel"]')).toBeVisible({
       timeout: 30_000,
@@ -507,19 +902,51 @@ test.describe("Create wizard Journeys B-D trials (#7529)", () => {
       await expect(goneSrTable).not.toContainText(searchName, { timeout: 30_000 });
     }
 
+    // Trial type cleanup: the recycled item was purged and the index
+    // drained above, so the lock-held UI delete must poll to 404.
+    await page.goto(developerUrl("content-types"), { waitUntil: "networkidle" });
+    await expect(page.locator('[data-testid="developer-ct-panel"]')).toBeVisible({
+      timeout: 30_000,
+    });
+    const ctTable = page.locator('[data-testid="developer-ct-table"]');
+    const ctRow = ctTable
+      .locator('[data-testid^="developer-ct-row-"]')
+      .filter({ hasText: itemTypeName });
+    await expect(ctRow.first()).toBeVisible({ timeout: 20_000 });
+    const ctOpen = ctRow.first().locator('button[aria-label^="Open "]');
+    if (await ctOpen.count()) {
+      await ctOpen.click();
+    } else {
+      await ctRow.first().click();
+    }
+    await expect(page.locator('[data-testid="developer-ct-detail"]')).toBeVisible({
+      timeout: 30_000,
+    });
+    await deleteTrialTypeViaUi(page, itemTypeName);
+
     assertConsoleClean(pageErrors, consoleErrors);
   });
 
-  test("Journey D: extension field rule registers and round-trips", async ({ page }) => {
+  test("Journey D: extension field rule registers, fires on item save, and restores", async ({ page }) => {
     test.setTimeout(300_000);
     const { pageErrors, consoleErrors } = attachConsoleGuards(page);
     await loginAsAdmin(page);
 
     const typeName = await createTrialTypeViaWizard(page, "JourneyD");
+    // Create the trial item BEFORE registering the rule: the registered
+    // ext rule rejects every save on the type (item/create itself 500s
+    // with the rule active), so the item must already exist for the
+    // firing proof below.
+    const { itemId: ruleItemId, createdName: ruleItemName } =
+      await createTrialItemViaRest(page, typeName, uniqueName("journeyDitem"));
     const fieldSelect = page.locator('[data-testid="developer-ct-fr-field"]');
     await expect(fieldSelect).toBeVisible({ timeout: 20_000 });
-    const fieldName = (await fieldSelect.inputValue()) || "sys_title";
-    expect(fieldName.length, "field name for ruleExpressions").toBeGreaterThan(0);
+    // Drive all rule writes at sys_title (not the select default): UI
+    // writes invalidate the design cache the save path reads, so the
+    // firing proof below cannot go stale (see #7582).
+    await fieldSelect.selectOption("sys_title");
+    await expect(fieldSelect).toHaveValue("sys_title", { timeout: 10_000 });
+    const fieldName = "sys_title";
     const validation = page.locator('[data-testid="developer-ct-fr-validation"]');
     await expect(validation).toBeVisible();
     await expect(page.locator('[data-testid="developer-ct-fr-loading"]')).toHaveCount(0, {
@@ -540,7 +967,10 @@ test.describe("Create wizard Journeys B-D trials (#7529)", () => {
 
     const originalText = await validation.inputValue();
     const extensionLine = `ext:${EXTENSION_REF}`;
-    await validation.fill(originalText ? `${originalText}\n${extensionLine}` : extensionLine);
+    const fullText = [originalText, extensionLine]
+      .filter((s) => s && s.length > 0)
+      .join("\n");
+    await validation.fill(fullText);
     await expect(saveBtn).toBeEnabled();
     await saveBtn.click();
     await expect(ctNotice.or(ctError).or(frError).first()).toBeVisible({ timeout: 20_000 });
@@ -564,12 +994,36 @@ test.describe("Create wizard Journeys B-D trials (#7529)", () => {
     ).toBe(true);
     await page.screenshot({ path: "test-results/live-proof-7529-journey-d.png" });
 
-    // Restore the original expressions and clean up the trial type.
+    // Item-save + firing half (#7582): the live save path evaluates the
+    // registered extension rule. The shipped ToUpperCase UDF cannot pass
+    // Boolean validation, so every save is rejected (the rule fires):
+    // expect HTTP 500 with an empty body, and the stored value must be
+    // unchanged (no save). The server log names the rule on failure;
+    // surfacing the name to the caller stays a follow-on (#7604).
+    // The item already exists (created before the rule was registered);
+    // the violating save below must be rejected and persist nothing.
+    await saveTrialItemTitleViaRestRejects(
+      page,
+      ruleItemId,
+      fieldName,
+      uniqueName("JourneyD"),
+      ruleItemName
+    );
+    const ruleAfterSaveRes = await page.request.get(ruleUrl);
+    expect(ruleAfterSaveRes.ok(), `ruleExpressions after item save HTTP ${ruleAfterSaveRes.status()}`).toBe(true);
+    const ruleAfterSaveBody = JSON.stringify(await ruleAfterSaveRes.json());
+    expect(
+      ruleAfterSaveBody.includes(EXTENSION_REF),
+      "rule must survive a rejected item save",
+    ).toBe(true);
+    await page.screenshot({ path: "test-results/live-proof-7582-journey-d.png" });
+
+    // Restore the original expressions now that the firing proof is done.
     await validation.fill(originalText);
     if ((await validation.inputValue()) !== originalText) {
       throw new Error("restore fill did not take");
     }
-    if (originalText !== (originalText ? `${originalText}\n${extensionLine}` : extensionLine)) {
+    if (originalText !== fullText) {
       await expect(saveBtn).toBeEnabled();
       await saveBtn.click();
       await expect(ctNotice.or(ctError).or(frError).first()).toBeVisible({ timeout: 20_000 });
@@ -581,8 +1035,21 @@ test.describe("Create wizard Journeys B-D trials (#7529)", () => {
       }
       const restoredRes = await page.request.get(ruleUrl);
       expect(restoredRes.ok()).toBe(true);
-      expect(JSON.stringify(await restoredRes.json()).includes(EXTENSION_REF)).toBe(false);
+      const restoredBody = JSON.stringify(await restoredRes.json());
+      expect(restoredBody.includes(EXTENSION_REF)).toBe(false);
     }
+
+    // With the rule restored away, the item saves normally (proves the
+    // rule was the blocker and the item-save surface works end to end).
+    await saveTrialItemTitleViaRest(page, ruleItemId, fieldName, ruleItemName);
+
+    await recycleTrialItemViaRest(page, ruleItemId, ruleItemName);
+
+    // Purge the recycled item, let the index queue flush (a 30s settle;
+    // deleting the type with queued events logs a server ERROR), then
+    // clean up the trial type.
+    await purgeTrialItemViaRest(page, ruleItemId);
+    await page.waitForTimeout(30_000);
     await deleteTrialTypeViaUi(page, typeName);
 
     assertConsoleClean(pageErrors, consoleErrors);

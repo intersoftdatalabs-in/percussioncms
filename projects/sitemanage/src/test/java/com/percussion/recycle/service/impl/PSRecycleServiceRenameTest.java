@@ -334,6 +334,51 @@ class PSRecycleServiceRenameTest {
     return item;
   }
 
+  /**
+   * REST-created items can reach recycle with a null stored sys_title value
+   * (the editor view defaults it from the item name). The rename check must
+   * fall back to a content-id name instead of NPE-ing (#7582).
+   */
+  private PSCoreItem mockCoreItemNoTitle(List<String> folderPaths, int contentId) {
+    PSCoreItem item = mock(PSCoreItem.class);
+    PSItemField field = mock(PSItemField.class);
+    lenient().when(field.getValue()).thenReturn(null);
+    lenient().when(item.getFieldByName("sys_title")).thenReturn(field);
+    lenient().when(item.getFolderPaths()).thenReturn(folderPaths);
+    lenient().when(item.getContentId()).thenReturn(contentId);
+    PSItemDefinition def = mock(PSItemDefinition.class);
+    lenient().when(def.getName()).thenReturn("percPage");
+    lenient().when(item.getItemDefinition()).thenReturn(def);
+    return item;
+  }
+
+  @Test
+  @SuppressWarnings({"unchecked", "rawtypes"})
+  void renameFallsBackToContentIdWhenSysTitleMissing() throws Exception {
+    IPSGuid guid = new PSLegacyGuid(110, 1);
+    // mkd-code-review[paths.hardcoded_sep]: adjudicated intentional (issue #7582,
+    // same as #6367/#6359) — CMS logical repository path, not an OS path.
+    PSCoreItem loaded = mockCoreItemNoTitle(List.of("//Sites/home"), 110);
+    PSCoreItem reloaded = mock(PSCoreItem.class);
+    when(contentWs.loadItems(anyList(), anyBoolean(), anyBoolean(), anyBoolean(), anyBoolean(),
+            anyBoolean(), anyString()))
+        .thenReturn(List.of(loaded));
+    when(contentWs.loadItems(anyList(), anyBoolean(), anyBoolean(), anyBoolean(), anyBoolean()))
+        .thenReturn(List.of(reloaded));
+    PSRelationshipProcessor processor = mock(PSRelationshipProcessor.class);
+    // First lookup finds a conflicting id, second finds the suffixed path free.
+    when(processor.getIdByPath(anyString(), anyString(), anyString())).thenReturn(999, -1);
+
+    try (MockedStatic<PSRelationshipProcessor> procStatic =
+        mockStatic(PSRelationshipProcessor.class)) {
+      procStatic.when(PSRelationshipProcessor::getInstance).thenReturn(processor);
+      invokeRename(guid, FOLDER, false);
+    }
+
+    verify(contentWs).prepareForEdit(guid);
+    verify(reloaded).setTextField("sys_title", "item-110-1");
+  }
+
   private void invokeRename(IPSGuid guid, String relType, boolean folder) throws Exception {
     Method m =
         PSRecycleService.class.getDeclaredMethod(

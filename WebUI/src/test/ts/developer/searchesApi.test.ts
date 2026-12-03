@@ -71,6 +71,25 @@ describe("unwrapSearchExecuteResult", () => {
     expect(out.totalCount).toBe(2);
   });
 
+  it("wraps a bare-object single row (CXF single-element collapse, #7582)", () => {
+    const out = unwrapSearchExecuteResult({
+      SearchExecuteResult: {
+        children: {
+          id: "16777215-101-10006",
+          name: "journeyCitem",
+          title: "journeyCitem",
+          folderPath: "/Assets/journeyCitem",
+          type: "BCD trial",
+        },
+        totalCount: 1,
+        startIndex: 1,
+      },
+    });
+    expect(out.children).toHaveLength(1);
+    expect(out.children?.[0]?.name).toBe("journeyCitem");
+    expect(out.totalCount).toBe(1);
+  });
+
   it("returns empty shape for null / non-object", () => {
     expect(unwrapSearchExecuteResult(null).children).toEqual([]);
     expect(unwrapSearchExecuteResult("x").children).toEqual([]);

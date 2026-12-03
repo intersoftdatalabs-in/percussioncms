@@ -1066,7 +1066,7 @@ public class PSRecycleService implements IPSRecycleService {
   private StringBuilder buildDestinationPath(
       PSCoreItem coreItem, String folderPaths, boolean isRecycledType) throws PSCmsException {
     StringBuilder sb = new StringBuilder();
-    IPSFieldValue itemName = coreItem.getFieldByName("sys_title").getValue();
+    String title = sysTitleOrFallback(coreItem);
     if (isRecycledType) {
       // we strip recycling from prefix
       sb.append(folderPaths.replaceFirst("//Folders/\\$System\\$/Recycling", ""));
@@ -1082,8 +1082,26 @@ public class PSRecycleService implements IPSRecycleService {
     }
     // mkd-code-review[paths.hardcoded_sep]: adjudicated intentional (issue #6359,
     // same as #5898/#5910/#5927/#6325/#6358) — slash appends the item name to the CMS repository path, not an OS path.
-    sb.append("/" + itemName.getValueAsString());
+    sb.append("/" + title);
     return sb;
+  }
+
+  /**
+   * Best-effort display title for recycle destination computation.
+   * REST-created items can reach recycle with no stored sys_title value
+   * (the editor view defaults it from the item name); fall back to a
+   * content-id name instead of NPE-ing the recycle (#7582).
+   */
+  private static String sysTitleOrFallback(PSCoreItem coreItem) throws PSCmsException {
+    IPSFieldValue field =
+        coreItem.getFieldByName("sys_title") != null
+            ? coreItem.getFieldByName("sys_title").getValue()
+            : null;
+    String title = field != null ? field.getValueAsString() : null;
+    if (title == null || title.trim().isEmpty()) {
+      title = "item-" + coreItem.getContentId();
+    }
+    return title;
   }
 
   /**
@@ -1131,7 +1149,7 @@ public class PSRecycleService implements IPSRecycleService {
     String newName = destination.substring(indexOfName + 1);
     String newPath = destination.substring(0, indexOfName);
     log.debug("Computed rename destination path: {}", newPath);
-    if (!newName.equalsIgnoreCase(coreItem.getFieldByName("sys_title").getValue().getValueAsString())) {
+    if (!newName.equalsIgnoreCase(sysTitleOrFallback(coreItem))) {
       log.debug("The item will need to be saved as its path or name have changed.");
       PSCoreItem itemToSave = reloadForRename(guid, folder, coreItem);
       itemToSave.setTextField("sys_title", newName);

@@ -58,6 +58,7 @@ import type {
   SearchDef,
   SearchExecuteRequest,
   SearchExecuteResult,
+  SearchResultItem,
 } from "../api/developer/types";
 import { formatApiError } from "../api/client";
 import {
@@ -164,6 +165,9 @@ function isCustomViewSavedSearch(def: SearchDef | null | undefined): boolean {
 /**
  * Map design-search execute wire (or already-normalized results) into the
  * Explorer {@link PSSearchResults} shape used by the results list.
+ *
+ * CXF/JAXB collapses a one-row result list to a bare object instead of a
+ * one-element array; wrap it so single-hit searches render (#7582).
  */
 export function toSearchResults(
   payload: PSSearchResults | SearchExecuteResult | null | undefined,
@@ -171,15 +175,18 @@ export function toSearchResults(
   if (payload == null) {
     return { children: [], totalCount: 0, startIndex: 1 };
   }
-  const children = Array.isArray(payload.children)
-    ? payload.children.map((row) => ({
-        id: row.id,
-        name: row.name,
-        title: row.title,
-        folderPath: row.folderPath,
-        type: row.type,
-      }))
-    : [];
+  const rawChildren = Array.isArray(payload.children)
+    ? payload.children
+    : payload.children != null
+      ? [payload.children as unknown as SearchResultItem]
+      : [];
+  const children = rawChildren.map((row) => ({
+    id: row.id,
+    name: row.name,
+    title: row.title,
+    folderPath: row.folderPath,
+    type: row.type,
+  }));
   const startIndex =
     typeof payload.startIndex === "number" ? payload.startIndex : 1;
   const totalCount =
