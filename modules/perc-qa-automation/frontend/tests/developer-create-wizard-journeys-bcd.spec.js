@@ -779,12 +779,18 @@ test.describe("Create wizard Journeys B-D trials (#7529)", () => {
 
       // Cleanup: REST DELETE the imported template (Developer detail ships
       // no delete control), then lock-held UI delete of the trial type.
-      // NOTE (residual): GET of a deleted template is HTTP 500, not 404, so
-      // deletion is proven through the catalog list, not a GET poll.
+      // Deleted-template readback is 404 (#7581): the detail GET must not
+      // 500 after DELETE.
       const delRes = await page.request.delete(
         `${BASE_URL}/Rhythmyx/services/templates/${encodeURIComponent(templateName)}`,
       );
       expect(delRes.ok(), `DELETE template HTTP ${delRes.status()}`).toBe(true);
+
+      const goneRes = await page.request.get(
+        `${BASE_URL}/Rhythmyx/services/templates/${encodeURIComponent(templateName)}`,
+        { headers: JSON_ACCEPT },
+      );
+      expect(goneRes.status(), `GET deleted template HTTP ${goneRes.status()}`).toBe(404);
 
       await page.goto(developerUrl("templates"), { waitUntil: "networkidle" });
       await expect(page.locator('[data-testid="developer-tpl-panel"]')).toBeVisible({

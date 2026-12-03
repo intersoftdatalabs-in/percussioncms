@@ -1801,7 +1801,9 @@ invalid name or a duplicate name.
 
 `DELETE /services/templates/{idOrName}` removes the template from the assembly catalog
 and returns **204**. It does **not** write Widget definition XML. `404` means the name
-or id was not found.
+or id was not found. Reading a deleted template back
+(`GET /services/templates/{idOrName}`) also returns **404** with no server error —
+the missing-template assembly failure maps to not-found instead of `500`.
 
 `POST /services/templates/{idOrName}/lock` acquires a self-only design-session lock
 through `IPSAssemblyDesignWs` (`lock=true`, `overrideLock=false`). Re-lock by the same
