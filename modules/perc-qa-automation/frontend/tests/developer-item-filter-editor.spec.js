@@ -110,10 +110,17 @@ test.describe("Developer item filter editor (#4438 / AS-07)", () => {
 
     await page.locator('[data-testid="developer-if-new"]').click();
     await expect(page.locator('[data-testid="developer-if-detail"]')).toBeVisible();
-    const saveBtn = page.locator('[data-testid="developer-if-save"]');
-    await expect(saveBtn).toBeDisabled();
+    await expect(
+      page.locator('[data-testid="developer-if-create-wizard-steps"]'),
+    ).toBeVisible();
+    const nextBtn = page.locator('[data-testid="developer-if-create-wizard-next"]');
+    await expect(nextBtn).toBeDisabled();
 
     await page.locator('[data-testid="developer-if-name"]').fill(filterName);
+    await expect(nextBtn).toBeEnabled();
+    await nextBtn.click();
+
+    const saveBtn = page.locator('[data-testid="developer-if-save"]');
     await expect(saveBtn).toBeEnabled();
     await saveBtn.click();
 
@@ -155,6 +162,7 @@ test.describe("Developer item filter editor (#4438 / AS-07)", () => {
     await page.locator('[data-testid="developer-if-new"]').click();
     await expect(page.locator('[data-testid="developer-if-detail"]')).toBeVisible();
     await page.locator('[data-testid="developer-if-name"]').fill(filterName);
+    await page.locator('[data-testid="developer-if-create-wizard-next"]').click();
 
     const saveBtn = page.locator('[data-testid="developer-if-save"]');
     const notice = page.locator('[data-testid="developer-if-editor-notice"]');
@@ -214,6 +222,7 @@ test.describe("Developer item filter editor (#4438 / AS-07)", () => {
     await page.locator('[data-testid="developer-if-new"]').click();
     await expect(page.locator('[data-testid="developer-if-detail"]')).toBeVisible();
     await page.locator('[data-testid="developer-if-name"]').fill("preview");
+    await page.locator('[data-testid="developer-if-create-wizard-next"]').click();
     await page.locator('[data-testid="developer-if-save"]').click();
 
     const err = page.locator('[data-testid="developer-if-detail-error"]');

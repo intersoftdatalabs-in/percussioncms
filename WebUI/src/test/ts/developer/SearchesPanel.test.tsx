@@ -124,6 +124,7 @@ describe("SearchesPanel", () => {
     fireEvent.change(screen.getByTestId("developer-sr-name"), {
       target: { value: "QaSearch" },
     });
+    fireEvent.click(screen.getByTestId("developer-sr-create-wizard-next"));
     fireEvent.click(screen.getByTestId("developer-sr-save"));
     await waitFor(() => {
       expect(createMock).toHaveBeenCalled();
@@ -144,7 +145,11 @@ describe("SearchesPanel", () => {
     });
     fireEvent.click(screen.getByTestId("developer-sr-new"));
     expect(screen.getByTestId("developer-sr-detail")).toBeTruthy();
-    expect(screen.getByTestId("developer-sr-save")).toBeDisabled();
+    // Save lives on the details step; the identity step gates Continue.
+    expect(screen.queryByTestId("developer-sr-save")).toBeNull();
+    expect(
+      screen.getByTestId("developer-sr-create-wizard-next"),
+    ).toBeTruthy();
     expect(detailMock).not.toHaveBeenCalled();
   });
 

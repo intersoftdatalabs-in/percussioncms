@@ -164,18 +164,40 @@ describe("SearchDetailPanel", () => {
     );
   });
 
-  it("disables save until the name is valid on create", () => {
+  it("gates Continue on a valid name and shows save only on the details step", () => {
     render(<SearchDetailPanel idOrName={null} onBack={() => undefined} />);
-    const save = screen.getByTestId("developer-sr-save") as HTMLButtonElement;
-    expect(save.disabled).toBe(true);
+    // Save lives on the details step — the identity step offers Continue.
+    expect(screen.queryByTestId("developer-sr-save")).toBeNull();
+    const next = screen.getByTestId(
+      "developer-sr-create-wizard-next",
+    ) as HTMLButtonElement;
+    expect(next.disabled).toBe(true);
     fireEvent.change(screen.getByTestId("developer-sr-name"), {
       target: { value: "has space" },
     });
-    expect(save.disabled).toBe(true);
+    expect(next.disabled).toBe(true);
     fireEvent.change(screen.getByTestId("developer-sr-name"), {
       target: { value: "MySearch" },
     });
-    expect(save.disabled).toBe(false);
+    expect(next.disabled).toBe(false);
+    fireEvent.click(next);
+    expect(screen.getByTestId("developer-sr-create-wizard-step-1")).toBeTruthy();
+    expect(screen.queryByTestId("developer-sr-create-wizard-next")).toBeNull();
+    expect((screen.getByTestId("developer-sr-save") as HTMLButtonElement).disabled).toBe(false);
+  });
+
+  it("walks the wizard: identity then details then back", () => {
+    render(<SearchDetailPanel idOrName={null} onBack={() => undefined} />);
+    expect(screen.getByTestId("developer-sr-create-wizard-step-0")).toBeTruthy();
+    fireEvent.change(screen.getByTestId("developer-sr-name"), {
+      target: { value: "MySearch" },
+    });
+    fireEvent.click(screen.getByTestId("developer-sr-create-wizard-next"));
+    expect(screen.getByTestId("developer-sr-create-wizard-step-1")).toBeTruthy();
+    expect(screen.getByTestId("developer-sr-description")).toBeTruthy();
+    fireEvent.click(screen.getByTestId("developer-sr-create-wizard-prev"));
+    expect(screen.getByTestId("developer-sr-create-wizard-step-0")).toBeTruthy();
+    expect(screen.getByTestId("developer-sr-name")).toBeTruthy();
   });
 
   it("keeps name read-only on edit", async () => {
@@ -198,6 +220,7 @@ describe("SearchDetailPanel", () => {
     fireEvent.change(screen.getByTestId("developer-sr-name"), {
       target: { value: "MySearch" },
     });
+    fireEvent.click(screen.getByTestId("developer-sr-create-wizard-next"));
     fireEvent.click(screen.getByTestId("developer-sr-save"));
     await waitFor(() => {
       expect(screen.getByTestId("developer-sr-detail-error")).toBeTruthy();
@@ -222,6 +245,7 @@ describe("SearchDetailPanel", () => {
     fireEvent.change(screen.getByTestId("developer-sr-name"), {
       target: { value: "MySearch" },
     });
+    fireEvent.click(screen.getByTestId("developer-sr-create-wizard-next"));
     fireEvent.click(screen.getByTestId("developer-sr-save"));
     await waitFor(() => {
       expect(screen.getByTestId("developer-sr-detail-error")).toBeTruthy();
@@ -246,6 +270,7 @@ describe("SearchDetailPanel", () => {
     fireEvent.change(screen.getByTestId("developer-sr-name"), {
       target: { value: "MySearch" },
     });
+    fireEvent.click(screen.getByTestId("developer-sr-create-wizard-next"));
     fireEvent.click(screen.getByTestId("developer-sr-save"));
     await waitFor(() => {
       expect(screen.getByTestId("developer-sr-detail-error")).toBeTruthy();
@@ -270,6 +295,7 @@ describe("SearchDetailPanel", () => {
     fireEvent.change(screen.getByTestId("developer-sr-name"), {
       target: { value: "MySearch" },
     });
+    fireEvent.click(screen.getByTestId("developer-sr-create-wizard-next"));
     fireEvent.click(screen.getByTestId("developer-sr-save"));
     fireEvent.click(screen.getByTestId("developer-sr-save"));
     expect(createSearch).toHaveBeenCalledTimes(1);
@@ -302,6 +328,7 @@ describe("SearchDetailPanel", () => {
     fireEvent.change(screen.getByTestId("developer-sr-label"), {
       target: { value: "My Search" },
     });
+    fireEvent.click(screen.getByTestId("developer-sr-create-wizard-next"));
     fireEvent.change(screen.getByTestId("developer-sr-description"), {
       target: { value: "Created via SPA" },
     });
@@ -541,6 +568,7 @@ describe("SearchDetailPanel", () => {
     fireEvent.change(screen.getByTestId("developer-sr-name"), {
       target: { value: "MyCustom" },
     });
+    fireEvent.click(screen.getByTestId("developer-sr-create-wizard-next"));
     fireEvent.change(screen.getByTestId("developer-sr-type"), {
       target: { value: "CustomSearch" },
     });
@@ -578,6 +606,7 @@ describe("SearchDetailPanel", () => {
     fireEvent.change(screen.getByTestId("developer-sr-label"), {
       target: { value: "My Custom" },
     });
+    fireEvent.click(screen.getByTestId("developer-sr-create-wizard-next"));
     fireEvent.change(screen.getByTestId("developer-sr-type"), {
       target: { value: "CustomSearch" },
     });
@@ -618,6 +647,7 @@ describe("SearchDetailPanel", () => {
     fireEvent.change(screen.getByTestId("developer-sr-name"), {
       target: { value: "MyCustom" },
     });
+    fireEvent.click(screen.getByTestId("developer-sr-create-wizard-next"));
     fireEvent.change(screen.getByTestId("developer-sr-type"), {
       target: { value: "CustomSearch" },
     });

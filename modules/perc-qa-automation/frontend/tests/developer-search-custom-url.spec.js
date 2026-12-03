@@ -106,8 +106,9 @@ test.describe("Developer search custom URL editor (#4222 / UI-06)", () => {
 
     await page.locator('[data-testid="developer-sr-new"]').click();
     await expect(page.locator('[data-testid="developer-sr-detail"]')).toBeVisible();
-    const saveBtn = page.locator('[data-testid="developer-sr-save"]');
     await page.locator('[data-testid="developer-sr-name"]').fill(searchName);
+    await page.locator('[data-testid="developer-sr-create-wizard-next"]').click();
+    const saveBtn = page.locator('[data-testid="developer-sr-save"]');
     await page.locator('[data-testid="developer-sr-type"]').selectOption("CustomSearch");
     await expect(page.locator('[data-testid="developer-sr-url"]')).toBeVisible();
     await expect(saveBtn).toBeDisabled();

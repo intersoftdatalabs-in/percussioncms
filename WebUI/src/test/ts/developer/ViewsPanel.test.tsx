@@ -132,6 +132,7 @@ describe("ViewsPanel", () => {
     fireEvent.change(screen.getByTestId("developer-vw-name"), {
       target: { value: "QaView" },
     });
+    fireEvent.click(screen.getByTestId("developer-vw-create-wizard-next"));
     fireEvent.click(screen.getByTestId("developer-vw-save"));
     await waitFor(() => {
       expect(createMock).toHaveBeenCalled();
@@ -152,7 +153,11 @@ describe("ViewsPanel", () => {
     });
     fireEvent.click(screen.getByTestId("developer-vw-new"));
     expect(screen.getByTestId("developer-vw-detail")).toBeTruthy();
-    expect(screen.getByTestId("developer-vw-save")).toBeDisabled();
+    // Save lives on the details step; the identity step gates Continue.
+    expect(screen.queryByTestId("developer-vw-save")).toBeNull();
+    expect(
+      screen.getByTestId("developer-vw-create-wizard-next"),
+    ).toBeTruthy();
     expect(detailMock).not.toHaveBeenCalled();
   });
 

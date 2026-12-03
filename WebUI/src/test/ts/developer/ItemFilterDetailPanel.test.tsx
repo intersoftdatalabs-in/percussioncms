@@ -165,18 +165,40 @@ describe("ItemFilterDetailPanel", () => {
     );
   });
 
-  it("disables save until the name is valid on create", () => {
+  it("gates Continue on a valid name and shows save only on the rules step", () => {
     render(<ItemFilterDetailPanel idOrName={null} onBack={() => undefined} />);
-    const save = screen.getByTestId("developer-if-save") as HTMLButtonElement;
-    expect(save.disabled).toBe(true);
+    // Save lives on the rules step — the identity step offers Continue.
+    expect(screen.queryByTestId("developer-if-save")).toBeNull();
+    const next = screen.getByTestId(
+      "developer-if-create-wizard-next",
+    ) as HTMLButtonElement;
+    expect(next.disabled).toBe(true);
     fireEvent.change(screen.getByTestId("developer-if-name"), {
       target: { value: "has space" },
     });
-    expect(save.disabled).toBe(true);
+    expect(next.disabled).toBe(true);
     fireEvent.change(screen.getByTestId("developer-if-name"), {
       target: { value: "previewPublic" },
     });
-    expect(save.disabled).toBe(false);
+    expect(next.disabled).toBe(false);
+    fireEvent.click(next);
+    expect(screen.getByTestId("developer-if-create-wizard-step-1")).toBeTruthy();
+    expect(screen.queryByTestId("developer-if-create-wizard-next")).toBeNull();
+    expect((screen.getByTestId("developer-if-save") as HTMLButtonElement).disabled).toBe(false);
+  });
+
+  it("walks the wizard: identity then rules then back", () => {
+    render(<ItemFilterDetailPanel idOrName={null} onBack={() => undefined} />);
+    expect(screen.getByTestId("developer-if-create-wizard-step-0")).toBeTruthy();
+    fireEvent.change(screen.getByTestId("developer-if-name"), {
+      target: { value: "previewPublic" },
+    });
+    fireEvent.click(screen.getByTestId("developer-if-create-wizard-next"));
+    expect(screen.getByTestId("developer-if-create-wizard-step-1")).toBeTruthy();
+    expect(screen.getByTestId("developer-if-rules")).toBeTruthy();
+    fireEvent.click(screen.getByTestId("developer-if-create-wizard-prev"));
+    expect(screen.getByTestId("developer-if-create-wizard-step-0")).toBeTruthy();
+    expect(screen.getByTestId("developer-if-name")).toBeTruthy();
   });
 
   it("keeps name read-only on edit", async () => {
@@ -201,6 +223,7 @@ describe("ItemFilterDetailPanel", () => {
     fireEvent.change(screen.getByTestId("developer-if-name"), {
       target: { value: "previewPublic" },
     });
+    fireEvent.click(screen.getByTestId("developer-if-create-wizard-next"));
     fireEvent.click(screen.getByTestId("developer-if-save"));
     await waitFor(() => {
       expect(screen.getByTestId("developer-if-detail-error")).toBeTruthy();
@@ -227,6 +250,7 @@ describe("ItemFilterDetailPanel", () => {
     fireEvent.change(screen.getByTestId("developer-if-name"), {
       target: { value: "preview" },
     });
+    fireEvent.click(screen.getByTestId("developer-if-create-wizard-next"));
     fireEvent.click(screen.getByTestId("developer-if-save"));
     await waitFor(() => {
       expect(screen.getByTestId("developer-if-detail-error")).toBeTruthy();
@@ -251,6 +275,7 @@ describe("ItemFilterDetailPanel", () => {
     fireEvent.change(screen.getByTestId("developer-if-name"), {
       target: { value: "previewPublic" },
     });
+    fireEvent.click(screen.getByTestId("developer-if-create-wizard-next"));
     fireEvent.click(screen.getByTestId("developer-if-save"));
     await waitFor(() => {
       expect(screen.getByTestId("developer-if-detail-error")).toBeTruthy();
@@ -275,6 +300,7 @@ describe("ItemFilterDetailPanel", () => {
     fireEvent.change(screen.getByTestId("developer-if-name"), {
       target: { value: "previewPublic" },
     });
+    fireEvent.click(screen.getByTestId("developer-if-create-wizard-next"));
     fireEvent.click(screen.getByTestId("developer-if-save"));
     fireEvent.click(screen.getByTestId("developer-if-save"));
     expect(createItemFilter).toHaveBeenCalledTimes(1);
@@ -304,6 +330,7 @@ describe("ItemFilterDetailPanel", () => {
     fireEvent.change(screen.getByTestId("developer-if-description"), {
       target: { value: "Preview public" },
     });
+    fireEvent.click(screen.getByTestId("developer-if-create-wizard-next"));
     fireEvent.click(screen.getByTestId("developer-if-save"));
     await waitFor(() => {
       expect(onSaved).toHaveBeenCalled();

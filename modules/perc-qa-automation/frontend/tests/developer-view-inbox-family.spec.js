@@ -121,6 +121,7 @@ test.describe("Developer Inbox-family view mutate (#4625 / UI-07)", () => {
     await page.locator('[data-testid="developer-vw-new"]').click();
     await expect(page.locator('[data-testid="developer-vw-detail"]')).toBeVisible();
     await page.locator('[data-testid="developer-vw-name"]').fill("QaInboxHijack");
+    await page.locator('[data-testid="developer-vw-create-wizard-next"]').click();
     await page.locator('[data-testid="developer-vw-type"]').selectOption("CustomView");
     await page.locator('[data-testid="developer-vw-url"]').fill("../sys_cxViews/inbox.xml");
     await expect(page.locator('[data-testid="developer-vw-protected-hint"]')).toBeVisible();
