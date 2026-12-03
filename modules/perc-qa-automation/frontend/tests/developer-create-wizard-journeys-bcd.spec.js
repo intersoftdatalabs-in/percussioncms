@@ -40,6 +40,10 @@
  *   and clean up. Rejection surfacing (today an empty HTTP 500) stays
  *   a follow-on (#7604).
  *
+ * Each journey records created trial objects in a {@code trial} state and
+ * reaps them in a {@code finally} teardown (#7595), so a mid-test
+ * assertion failure cannot leave trial state behind.
+ *
  * Surface-filtered QA:
  * <pre>
  *   perc-devctl qa-up
@@ -130,11 +134,16 @@ async function openCatalog(page, section, panelTestId, newTestId) {
 
 /**
  * Journey A pattern: identity step → details step → create, detail opens.
- * Returns the trial type name.
+ * Returns the trial type name. `onName`, when given, receives the generated
+ * name before any fallible step, so `finally` teardown (#7595) can reap a
+ * type whose creation never reached the detail assertion.
  */
-async function createTrialTypeViaWizard(page, prefix) {
+async function createTrialTypeViaWizard(page, prefix, onName) {
   await openCatalog(page, "content-types", "developer-ct-panel", "developer-ct-new");
   const typeName = uniqueName(prefix);
+  if (onName) {
+    onName(typeName);
+  }
   await page.locator('[data-testid="developer-ct-new"]').click();
   await expect(page.locator('[data-testid="developer-ct-create"]')).toBeVisible();
   await page.locator('[data-testid="developer-ct-create-name"]').fill(typeName);
@@ -178,13 +187,214 @@ async function deleteTrialTypeViaUi(page, typeName) {
 const JSON_ACCEPT = { Accept: "application/json" };
 
 /**
+ * Best-effort trial-state teardown (#7595).
+ *
+ * Each journey test records what it created in a `trial` object as it goes
+ * and runs the matching quiet cleanup in a `finally` block, so an assertion
+ * failure or explicit `throw` mid-test no longer skips restore/cleanup and
+ * leaves trial content types (or Journey D's modified field-rule
+ * expression) behind -- including in persistent dev-mode runs where the CMS
+ * is not a disposable QA cell.
+ *
+ * Quiet helpers below are deliberately assertion-free (no `expect`): a
+ * throwing `finally` would replace the test's own failure, so every step
+ * swallows its errors and preserves the original result. 404 on a quiet
+ * step means the main path (or an earlier attempt) already removed the
+ * object, which counts as clean.
+ */
+
+/** Run a cleanup step without ever masking the test's own failure. */
+async function quietTrialStep(label, fn) {
+  try {
+    await fn();
+  } catch (err) {
+    console.warn(
+      `[journeys-bcd cleanup] ${label}: ${err && err.message ? err.message : err}`,
+    );
+  }
+}
+
+/** Quiet REST DELETE: 2xx/404 means gone; anything else is logged, not thrown past. */
+async function quietRestDelete(page, label, url) {
+  await quietTrialStep(label, async () => {
+    const res = await page.request.delete(url, { headers: JSON_ACCEPT });
+    if (!res.ok() && res.status() !== 404) {
+      throw new Error(`HTTP ${res.status()}`);
+    }
+  });
+}
+
+/**
+ * Quiet lock-held content-type delete (POST lock, then DELETE). A
+ * pre-flight GET skips the settle wait when the main path already deleted
+ * the type; otherwise a short settle lets the index thread consume queued
+ * events before the type goes away (avoids the server ERROR the main
+ * path's 30s wait guards against).
+ */
+async function quietDeleteTrialType(page, typeName) {
+  if (!typeName) {
+    return;
+  }
+  const key = encodeURIComponent(typeName);
+  await quietTrialStep(`delete trial type ${typeName}`, async () => {
+    const probe = await page.request.get(
+      `${BASE_URL}/Rhythmyx/services/contenttypes/${key}`,
+      { headers: JSON_ACCEPT },
+    );
+    if (probe.status() === 404) {
+      return;
+    }
+    // Full 30s settle like the main path: the index queue polls every
+    // POLL_DELAY (20s), so anything shorter risks deleting the type with
+    // queued events, which logs an invalid-content-type server ERROR.
+    await page.waitForTimeout(30_000);
+    try {
+      await page.request.post(
+        `${BASE_URL}/Rhythmyx/services/contenttypes/${key}/lock`,
+        { headers: JSON_ACCEPT },
+      );
+    } catch {
+      // Lock may already be held by this session; DELETE still attempted.
+    }
+    const res = await page.request.delete(
+      `${BASE_URL}/Rhythmyx/services/contenttypes/${key}`,
+      { headers: JSON_ACCEPT },
+    );
+    if (!res.ok() && res.status() !== 404) {
+      throw new Error(`HTTP ${res.status()}`);
+    }
+  });
+}
+
+/** Quiet single-attempt recycle + purge of a trial item by GUID. */
+async function quietRecycleAndPurgeItem(page, itemId, itemName) {
+  // Recycle is attempted on name alone (purge needs the GUID): a failed
+  // echo assertion can leave the id unknown while the name is recorded.
+  if (itemName) {
+    await quietTrialStep(`recycle trial item ${itemName}`, async () => {
+      if (itemId) {
+        try {
+          await page.request.post(
+            `${BASE_URL}/Rhythmyx/rest/editor/items/${encodeURIComponent(itemId)}/checkout`,
+            { data: {}, headers: JSON_ACCEPT },
+          );
+        } catch {
+          // Checkout is best-effort; the folder DELETE is still attempted.
+        }
+      }
+      const res = await page.request.delete(
+        `${BASE_URL}/Rhythmyx/rest/folders/item/Assets/${encodeURIComponent(itemName)}`,
+        { headers: JSON_ACCEPT },
+      );
+      if (!res.ok() && res.status() !== 404) {
+        throw new Error(`HTTP ${res.status()}`);
+      }
+    });
+  }
+  if (itemId) {
+    await quietTrialStep(`purge trial item ${itemName}`, async () => {
+      const res = await page.request.delete(
+        `${BASE_URL}/Rhythmyx/rest/folders/recycle/${encodeURIComponent(itemId)}`,
+        { headers: JSON_ACCEPT },
+      );
+      if (!res.ok() && res.status() !== 404) {
+        throw new Error(`HTTP ${res.status()}`);
+      }
+    });
+  }
+}
+
+/**
+ * Quiet index-queue drain for a purged trial item: polls the trial search
+ * until the item is absent (bounded), then a short settle. Skipped when
+ * the main path already drained (`trial.drained`).
+ */
+async function quietDrainIndexQueue(page, searchName, itemName) {
+  if (!searchName || !itemName) {
+    return;
+  }
+  await quietTrialStep(`drain index queue for ${itemName}`, async () => {
+    const url =
+      `${BASE_URL}/Rhythmyx/services/searches/${encodeURIComponent(searchName)}/execute`;
+    const deadline = Date.now() + 60_000;
+    for (;;) {
+      let absent = false;
+      try {
+        const exRes = await page.request.post(url, {
+          headers: JSON_ACCEPT,
+          data: { SearchExecuteRequest: {} },
+        });
+        if (exRes.ok()) {
+          absent = !JSON.stringify(await exRes.json()).includes(itemName);
+        }
+      } catch {
+        absent = false;
+      }
+      if (absent || Date.now() > deadline) {
+        break;
+      }
+      await page.waitForTimeout(5_000);
+    }
+    await page.waitForTimeout(10_000);
+  });
+}
+
+/** Journey B `finally` teardown: template (carries the trial association) then type. */
+async function cleanupJourneyBTrial(page, trial) {
+  if (trial.templateName) {
+    await quietRestDelete(
+      page,
+      `delete trial template ${trial.templateName}`,
+      `${BASE_URL}/Rhythmyx/services/templates/${encodeURIComponent(trial.templateName)}`,
+    );
+  }
+  await quietDeleteTrialType(page, trial.typeName);
+}
+
+/** Journey C `finally` teardown: item, view, search, then type. */
+async function cleanupJourneyCTrial(page, trial) {
+  await quietRecycleAndPurgeItem(page, trial.itemId, trial.itemName);
+  if (!trial.drained) {
+    await quietDrainIndexQueue(page, trial.searchName, trial.itemName);
+  }
+  if (trial.viewName) {
+    await quietRestDelete(
+      page,
+      `delete trial view ${trial.viewName}`,
+      `${BASE_URL}/Rhythmyx/services/views/${encodeURIComponent(trial.viewName)}`,
+    );
+  }
+  if (trial.searchName) {
+    await quietRestDelete(
+      page,
+      `delete trial search ${trial.searchName}`,
+      `${BASE_URL}/Rhythmyx/services/searches/${encodeURIComponent(trial.searchName)}`,
+    );
+  }
+  await quietDeleteTrialType(page, trial.itemTypeName);
+}
+
+/**
+ * Journey D `finally` teardown: item, then type. The modified field-rule
+ * expression lives on the trial type, so deleting the type removes the
+ * modification with it -- no separate UI restore is attempted here.
+ */
+async function cleanupJourneyDTrial(page, trial) {
+  await quietRecycleAndPurgeItem(page, trial.itemId, trial.itemName);
+  await quietDeleteTrialType(page, trial.typeName);
+}
+
+/**
  * Live item-create surface for trial types (#7582): POST
  * itemmanagement/item/create, then editor check-out + check-in so CX
  * search can find the item (mirrors explorer-copy-item
  * seedDisposableAsset: a missing check-in leaves workflow stateId 0). Returns the item id and
- * the server-echoed created name.
+ * the server-echoed created name. `onCreated`, when given, receives
+ * `{ itemId, createdName }` immediately after the create response parses,
+ * before the fallible checkout/checkin steps, so `finally` teardown
+ * (#7595) can reap an item whose check-in never completed.
  */
-async function createTrialItemViaRest(page, contentType, itemName) {
+async function createTrialItemViaRest(page, contentType, itemName, onCreated) {
   const createRes = await page.request.post(
     `${BASE_URL}/Rhythmyx/services/itemmanagement/item/create`,
     {
@@ -206,6 +416,9 @@ async function createTrialItemViaRest(page, contentType, itemName) {
       : (created.ItemCreateResult ?? created.itemCreateResult ?? created);
   const itemId = String(body.itemId ?? body.ItemId ?? "").trim();
   const createdName = String(body.name ?? body.Name ?? "").trim();
+  if (onCreated) {
+    onCreated({ itemId, createdName });
+  }
   expect(itemId.length, "item/create must return an item id").toBeGreaterThan(0);
   expect(createdName.length, "item/create must echo the item name").toBeGreaterThan(0);
   // A fresh item is not checked out: check it out before checking it in
@@ -468,594 +681,650 @@ test.describe("Create wizard Journeys B-D trials (#7529)", () => {
     test.setTimeout(300_000);
     const { pageErrors, consoleErrors } = attachConsoleGuards(page);
     await loginAsAdmin(page);
+    // Trial state for best-effort `finally` teardown (#7595).
+    const trial = { typeName: null, templateName: null };
+    try {
+      // Type half of the assembly: a wizard-created trial type to associate.
+      // The name is recorded before the fallible wizard steps (Codex P2, #7595).
+      const typeName = await createTrialTypeViaWizard(page, "JourneyB", (n) => {
+        trial.typeName = n;
+      });
 
-    // Type half of the assembly: a wizard-created trial type to associate.
-    const typeName = await createTrialTypeViaWizard(page, "JourneyB");
+      // Import half: export perc.page, rewrite to a unique name, import.
+      await openCatalog(page, "templates", "developer-tpl-panel", "developer-tpl-import");
+      const exportRes = await page.request.get(
+        `${BASE_URL}/Rhythmyx/services/templates/perc.page/export`,
+      );
+      expect(exportRes.ok(), `export HTTP ${exportRes.status()}`).toBe(true);
+      const templateName = uniqueName("journeyB");
+      trial.templateName = templateName;
+      const importXml = rewriteTemplateName(await exportRes.text(), templateName);
+      await page.setInputFiles('[data-testid="developer-tpl-import-file"]', {
+        name: `${templateName}.xml`,
+        mimeType: "application/xml",
+        buffer: Buffer.from(importXml, "utf8"),
+      });
+      await page.locator('[data-testid="developer-tpl-import-name"]').fill(templateName);
+      await page.locator('[data-testid="developer-tpl-import-submit"]').click();
+      const notice = page.locator('[data-testid="developer-tpl-import-notice"]');
+      await expect(notice).toBeVisible({ timeout: 60_000 });
+      await expect(notice).toContainText(/imported/i);
+      await expect(page.locator('[data-testid="developer-tpl-table"]')).toContainText(
+        templateName,
+        { timeout: 30_000 },
+      );
 
-    // Import half: export perc.page, rewrite to a unique name, import.
-    await openCatalog(page, "templates", "developer-tpl-panel", "developer-tpl-import");
-    const exportRes = await page.request.get(
-      `${BASE_URL}/Rhythmyx/services/templates/perc.page/export`,
-    );
-    expect(exportRes.ok(), `export HTTP ${exportRes.status()}`).toBe(true);
-    const templateName = uniqueName("journeyB");
-    const importXml = rewriteTemplateName(await exportRes.text(), templateName);
-    await page.setInputFiles('[data-testid="developer-tpl-import-file"]', {
-      name: `${templateName}.xml`,
-      mimeType: "application/xml",
-      buffer: Buffer.from(importXml, "utf8"),
-    });
-    await page.locator('[data-testid="developer-tpl-import-name"]').fill(templateName);
-    await page.locator('[data-testid="developer-tpl-import-submit"]').click();
-    const notice = page.locator('[data-testid="developer-tpl-import-notice"]');
-    await expect(notice).toBeVisible({ timeout: 60_000 });
-    await expect(notice).toContainText(/imported/i);
-    await expect(page.locator('[data-testid="developer-tpl-table"]')).toContainText(
-      templateName,
-      { timeout: 30_000 },
-    );
+      // Open the imported template detail.
+      const table = page.locator('[data-testid="developer-tpl-table"]');
+      const row = table
+        .locator('[data-testid^="developer-tpl-row-"]')
+        .filter({ hasText: templateName });
+      await expect(row.first()).toBeVisible();
+      const openBtn = row.first().locator('button[aria-label^="Open "]');
+      if (await openBtn.count()) {
+        await openBtn.click();
+      } else {
+        await row.first().click();
+      }
+      const detail = page.locator('[data-testid="developer-tpl-detail"]');
+      await expect(detail).toBeVisible({ timeout: 30_000 });
 
-    // Open the imported template detail.
-    const table = page.locator('[data-testid="developer-tpl-table"]');
-    const row = table
-      .locator('[data-testid^="developer-tpl-row-"]')
-      .filter({ hasText: templateName });
-    await expect(row.first()).toBeVisible();
-    const openBtn = row.first().locator('button[aria-label^="Open "]');
-    if (await openBtn.count()) {
-      await openBtn.click();
-    } else {
-      await row.first().click();
+      // Associate the trial type (lock → add → save), mirroring the
+      // content-type-assoc surface.
+      const lockBtn = page.locator('[data-testid="developer-tpl-lock"]');
+      const saveBtn = page.locator('[data-testid="developer-tpl-save"]');
+      const unlockBtn = page.locator('[data-testid="developer-tpl-unlock"]');
+      const status = page.locator('[data-testid="developer-tpl-lock-status"]');
+      await expect(lockBtn).toBeEnabled();
+      await lockBtn.click();
+      await expect(status).toHaveText(/Locked by you/i, { timeout: 20_000 });
+      await page.locator('[data-testid="developer-tpl-ct-input"]').fill(typeName);
+      await page.locator('[data-testid="developer-tpl-ct-add"]').click();
+      await expect(saveBtn).toBeEnabled();
+      await saveBtn.click();
+      const detailNotice = page.locator('[data-testid="developer-tpl-detail-notice"]');
+      const detailError = page.locator('[data-testid="developer-tpl-detail-error"]');
+      await expect(detailNotice.or(detailError).first()).toBeVisible({ timeout: 20_000 });
+      if (await detailError.isVisible()) {
+        throw new Error(`Assoc save failed: ${(await detailError.innerText()).trim()}`);
+      }
+      await expect(detailNotice).toContainText(/saved/i);
+      const assocRow = page
+        .locator('[data-testid^="developer-tpl-ct-row-"]')
+        .filter({ hasText: typeName });
+      await expect(assocRow.first()).toBeVisible();
+
+      // Slot assignment renders for the assembled template (perc.page ships
+      // slots, so the slots table must render inside the Slots section).
+      const slotsSection = page.locator('[data-testid="developer-tpl-slots"]');
+      await expect(slotsSection).toBeVisible({ timeout: 20_000 });
+      const slotsTable = page.locator('[data-testid="developer-tpl-slots-table"]');
+      await expect(slotsTable).toBeVisible({ timeout: 20_000 });
+      expect(await slotsTable.locator("tbody tr").count()).toBeGreaterThan(0);
+      await page.screenshot({ path: "test-results/live-proof-7529-journey-b.png" });
+
+      // Restore: remove the association, save, unlock.
+      await assocRow
+        .first()
+        .locator('button[data-testid^="developer-tpl-ct-remove-"]')
+        .click();
+      await expect(saveBtn).toBeEnabled();
+      await saveBtn.click();
+      await expect(detailNotice.or(detailError).first()).toBeVisible({ timeout: 20_000 });
+      if (await detailError.isVisible()) {
+        throw new Error(`Assoc restore failed: ${(await detailError.innerText()).trim()}`);
+      }
+      await unlockBtn.click();
+      await expect(status).toHaveText(/Not locked/i, { timeout: 20_000 });
+
+      // Cleanup: REST DELETE the imported template (Developer detail ships
+      // no delete control), then lock-held UI delete of the trial type.
+      // NOTE (residual): GET of a deleted template is HTTP 500, not 404, so
+      // deletion is proven through the catalog list, not a GET poll.
+      const delRes = await page.request.delete(
+        `${BASE_URL}/Rhythmyx/services/templates/${encodeURIComponent(templateName)}`,
+      );
+      expect(delRes.ok(), `DELETE template HTTP ${delRes.status()}`).toBe(true);
+
+      await page.goto(developerUrl("templates"), { waitUntil: "networkidle" });
+      await expect(page.locator('[data-testid="developer-tpl-panel"]')).toBeVisible({
+        timeout: 30_000,
+      });
+      const goneTable = page.locator('[data-testid="developer-tpl-table"]');
+      if (await goneTable.count()) {
+        await expect(goneTable).not.toContainText(templateName, { timeout: 30_000 });
+      }
+
+      await page.goto(developerUrl("content-types"), { waitUntil: "networkidle" });
+      await expect(page.locator('[data-testid="developer-ct-panel"]')).toBeVisible({
+        timeout: 30_000,
+      });
+      const ctTable = page.locator('[data-testid="developer-ct-table"]');
+      const ctRow = ctTable
+        .locator('[data-testid^="developer-ct-row-"]')
+        .filter({ hasText: typeName });
+      await expect(ctRow.first()).toBeVisible({ timeout: 20_000 });
+      const ctOpen = ctRow.first().locator('button[aria-label^="Open "]');
+      if (await ctOpen.count()) {
+        await ctOpen.click();
+      } else {
+        await ctRow.first().click();
+      }
+      await expect(page.locator('[data-testid="developer-ct-detail"]')).toBeVisible({
+        timeout: 30_000,
+      });
+      // Let the background index thread consume the association-save events
+      // before deleting the trial type (queued events for a deleted type log
+      // a server ERROR, failing the C5 zero-ERROR gate).
+      await page.waitForTimeout(30_000);
+      await deleteTrialTypeViaUi(page, typeName);
+
+      assertConsoleClean(pageErrors, consoleErrors);
+    } finally {
+      await cleanupJourneyBTrial(page, trial);
     }
-    const detail = page.locator('[data-testid="developer-tpl-detail"]');
-    await expect(detail).toBeVisible({ timeout: 30_000 });
-
-    // Associate the trial type (lock → add → save), mirroring the
-    // content-type-assoc surface.
-    const lockBtn = page.locator('[data-testid="developer-tpl-lock"]');
-    const saveBtn = page.locator('[data-testid="developer-tpl-save"]');
-    const unlockBtn = page.locator('[data-testid="developer-tpl-unlock"]');
-    const status = page.locator('[data-testid="developer-tpl-lock-status"]');
-    await expect(lockBtn).toBeEnabled();
-    await lockBtn.click();
-    await expect(status).toHaveText(/Locked by you/i, { timeout: 20_000 });
-    await page.locator('[data-testid="developer-tpl-ct-input"]').fill(typeName);
-    await page.locator('[data-testid="developer-tpl-ct-add"]').click();
-    await expect(saveBtn).toBeEnabled();
-    await saveBtn.click();
-    const detailNotice = page.locator('[data-testid="developer-tpl-detail-notice"]');
-    const detailError = page.locator('[data-testid="developer-tpl-detail-error"]');
-    await expect(detailNotice.or(detailError).first()).toBeVisible({ timeout: 20_000 });
-    if (await detailError.isVisible()) {
-      throw new Error(`Assoc save failed: ${(await detailError.innerText()).trim()}`);
-    }
-    await expect(detailNotice).toContainText(/saved/i);
-    const assocRow = page
-      .locator('[data-testid^="developer-tpl-ct-row-"]')
-      .filter({ hasText: typeName });
-    await expect(assocRow.first()).toBeVisible();
-
-    // Slot assignment renders for the assembled template (perc.page ships
-    // slots, so the slots table must render inside the Slots section).
-    const slotsSection = page.locator('[data-testid="developer-tpl-slots"]');
-    await expect(slotsSection).toBeVisible({ timeout: 20_000 });
-    const slotsTable = page.locator('[data-testid="developer-tpl-slots-table"]');
-    await expect(slotsTable).toBeVisible({ timeout: 20_000 });
-    expect(await slotsTable.locator("tbody tr").count()).toBeGreaterThan(0);
-    await page.screenshot({ path: "test-results/live-proof-7529-journey-b.png" });
-
-    // Restore: remove the association, save, unlock.
-    await assocRow
-      .first()
-      .locator('button[data-testid^="developer-tpl-ct-remove-"]')
-      .click();
-    await expect(saveBtn).toBeEnabled();
-    await saveBtn.click();
-    await expect(detailNotice.or(detailError).first()).toBeVisible({ timeout: 20_000 });
-    if (await detailError.isVisible()) {
-      throw new Error(`Assoc restore failed: ${(await detailError.innerText()).trim()}`);
-    }
-    await unlockBtn.click();
-    await expect(status).toHaveText(/Not locked/i, { timeout: 20_000 });
-
-    // Cleanup: REST DELETE the imported template (Developer detail ships
-    // no delete control), then lock-held UI delete of the trial type.
-    // NOTE (residual): GET of a deleted template is HTTP 500, not 404, so
-    // deletion is proven through the catalog list, not a GET poll.
-    const delRes = await page.request.delete(
-      `${BASE_URL}/Rhythmyx/services/templates/${encodeURIComponent(templateName)}`,
-    );
-    expect(delRes.ok(), `DELETE template HTTP ${delRes.status()}`).toBe(true);
-
-    await page.goto(developerUrl("templates"), { waitUntil: "networkidle" });
-    await expect(page.locator('[data-testid="developer-tpl-panel"]')).toBeVisible({
-      timeout: 30_000,
-    });
-    const goneTable = page.locator('[data-testid="developer-tpl-table"]');
-    if (await goneTable.count()) {
-      await expect(goneTable).not.toContainText(templateName, { timeout: 30_000 });
-    }
-
-    await page.goto(developerUrl("content-types"), { waitUntil: "networkidle" });
-    await expect(page.locator('[data-testid="developer-ct-panel"]')).toBeVisible({
-      timeout: 30_000,
-    });
-    const ctTable = page.locator('[data-testid="developer-ct-table"]');
-    const ctRow = ctTable
-      .locator('[data-testid^="developer-ct-row-"]')
-      .filter({ hasText: typeName });
-    await expect(ctRow.first()).toBeVisible({ timeout: 20_000 });
-    const ctOpen = ctRow.first().locator('button[aria-label^="Open "]');
-    if (await ctOpen.count()) {
-      await ctOpen.click();
-    } else {
-      await ctRow.first().click();
-    }
-    await expect(page.locator('[data-testid="developer-ct-detail"]')).toBeVisible({
-      timeout: 30_000,
-    });
-    // Let the background index thread consume the association-save events
-    // before deleting the trial type (queued events for a deleted type log
-    // a server ERROR, failing the C5 zero-ERROR gate).
-    await page.waitForTimeout(30_000);
-    await deleteTrialTypeViaUi(page, typeName);
-
-    assertConsoleClean(pageErrors, consoleErrors);
   });
 
   test("Journey C: shared search/view pair runs from Content Explorer", async ({ page }) => {
     test.setTimeout(300_000);
     const { pageErrors, consoleErrors } = attachConsoleGuards(page);
     await loginAsAdmin(page);
+    // Trial state for best-effort `finally` teardown (#7595).
+    const trial = {
+      itemTypeName: null,
+      searchName: null,
+      viewName: null,
+      itemId: null,
+      itemName: null,
+      drained: false,
+    };
+    try {
+      // Trial type half: a wizard-created type to own the created item.
+      // This is the live item-create surface for arbitrary trial types
+      // (#7582): the React editor host create panel and Explorer New Item
+      // both POST this endpoint, so proving it here proves the surface.
+      // The name is recorded before the fallible wizard steps (Codex P2, #7595).
+      const itemTypeName = await createTrialTypeViaWizard(page, "JourneyC", (n) => {
+        trial.itemTypeName = n;
+      });
 
-    // Trial type half: a wizard-created type to own the created item.
-    // This is the live item-create surface for arbitrary trial types
-    // (#7582): the React editor host create panel and Explorer New Item
-    // both POST this endpoint, so proving it here proves the surface.
-    const itemTypeName = await createTrialTypeViaWizard(page, "JourneyC");
+      // Shared search half.
+      await openCatalog(page, "searches", "developer-sr-panel", "developer-sr-new");
+      const searchName = uniqueName("journeyC");
+      trial.searchName = searchName;
+      await page.locator('[data-testid="developer-sr-new"]').click();
+      await expect(page.locator('[data-testid="developer-sr-detail"]')).toBeVisible();
+      await page.locator('[data-testid="developer-sr-name"]').fill(searchName);
+      await page.locator('[data-testid="developer-sr-label"]').fill(`${searchName} label`);
+      await page
+        .locator('[data-testid="developer-sr-description"]')
+        .fill("Journeys B-D trial search");
+      await page.locator('[data-testid="developer-sr-save"]').click();
+      const srNotice = page.locator('[data-testid="developer-sr-editor-notice"]');
+      const srError = page.locator('[data-testid="developer-sr-detail-error"]');
+      await expect(srNotice.or(srError).first()).toBeVisible({ timeout: 20_000 });
+      if (await srError.isVisible()) {
+        throw new Error(`Search create failed: ${(await srError.innerText()).trim()}`);
+      }
 
-    // Shared search half.
-    await openCatalog(page, "searches", "developer-sr-panel", "developer-sr-new");
-    const searchName = uniqueName("journeyC");
-    await page.locator('[data-testid="developer-sr-new"]').click();
-    await expect(page.locator('[data-testid="developer-sr-detail"]')).toBeVisible();
-    await page.locator('[data-testid="developer-sr-name"]').fill(searchName);
-    await page.locator('[data-testid="developer-sr-label"]').fill(`${searchName} label`);
-    await page
-      .locator('[data-testid="developer-sr-description"]')
-      .fill("Journeys B-D trial search");
-    await page.locator('[data-testid="developer-sr-save"]').click();
-    const srNotice = page.locator('[data-testid="developer-sr-editor-notice"]');
-    const srError = page.locator('[data-testid="developer-sr-detail-error"]');
-    await expect(srNotice.or(srError).first()).toBeVisible({ timeout: 20_000 });
-    if (await srError.isVisible()) {
-      throw new Error(`Search create failed: ${(await srError.innerText()).trim()}`);
-    }
+      // Pre-generate the trial item name and narrow the search to it now:
+      // the view + type + item creation below acts as a propagation soak so
+      // the criterion is visible to the CX execute path deterministically.
+      const trialItemName = uniqueName("journeyCitem");
+      // Fallback until the server-echoed name is known: if the echo
+      // assertion below fails, `finally` still attempts item cleanup.
+      trial.itemName = trialItemName;
+      await addTitleCriterionViaRest(page, searchName, trialItemName);
 
-    // Pre-generate the trial item name and narrow the search to it now:
-    // the view + type + item creation below acts as a propagation soak so
-    // the criterion is visible to the CX execute path deterministically.
-    const trialItemName = uniqueName("journeyCitem");
-    await addTitleCriterionViaRest(page, searchName, trialItemName);
+      // Shared view half (standard view, default type).
+      await openCatalog(page, "views", "developer-vw-panel", "developer-vw-new");
+      const viewName = uniqueName("journeyC");
+      trial.viewName = viewName;
+      await page.locator('[data-testid="developer-vw-new"]').click();
+      await expect(page.locator('[data-testid="developer-vw-detail"]')).toBeVisible();
+      await page.locator('[data-testid="developer-vw-name"]').fill(viewName);
+      await page.locator('[data-testid="developer-vw-label"]').fill(`${viewName} label`);
+      await page
+        .locator('[data-testid="developer-vw-description"]')
+        .fill("Journeys B-D trial view");
+      await page.locator('[data-testid="developer-vw-save"]').click();
+      const vwNotice = page.locator('[data-testid="developer-vw-editor-notice"]');
+      const vwError = page.locator('[data-testid="developer-vw-detail-error"]');
+      await expect(vwNotice.or(vwError).first()).toBeVisible({ timeout: 20_000 });
+      if (await vwError.isVisible()) {
+        throw new Error(`View create failed: ${(await vwError.innerText()).trim()}`);
+      }
 
-    // Shared view half (standard view, default type).
-    await openCatalog(page, "views", "developer-vw-panel", "developer-vw-new");
-    const viewName = uniqueName("journeyC");
-    await page.locator('[data-testid="developer-vw-new"]').click();
-    await expect(page.locator('[data-testid="developer-vw-detail"]')).toBeVisible();
-    await page.locator('[data-testid="developer-vw-name"]').fill(viewName);
-    await page.locator('[data-testid="developer-vw-label"]').fill(`${viewName} label`);
-    await page
-      .locator('[data-testid="developer-vw-description"]')
-      .fill("Journeys B-D trial view");
-    await page.locator('[data-testid="developer-vw-save"]').click();
-    const vwNotice = page.locator('[data-testid="developer-vw-editor-notice"]');
-    const vwError = page.locator('[data-testid="developer-vw-detail-error"]');
-    await expect(vwNotice.or(vwError).first()).toBeVisible({ timeout: 20_000 });
-    if (await vwError.isVisible()) {
-      throw new Error(`View create failed: ${(await vwError.innerText()).trim()}`);
-    }
-
-    // Item half (#7582): create an item of the trial type through the
-    // live REST item-create surface (same endpoint the editor host and
-    // Explorer New Item POST). The server sanitizes the name, so the
-    // created name echoed back is the assertion key below.
-    const createRes = await page.request.post(
-      `${BASE_URL}/Rhythmyx/services/itemmanagement/item/create`,
-      {
-        headers: JSON_ACCEPT,
-        data: {
-          ItemCreateRequest: {
-            contentType: itemTypeName,
-            folderPath: "//Folders/$System$/Assets",
-            name: trialItemName,
+      // Item half (#7582): create an item of the trial type through the
+      // live REST item-create surface (same endpoint the editor host and
+      // Explorer New Item POST). The server sanitizes the name, so the
+      // created name echoed back is the assertion key below.
+      const createRes = await page.request.post(
+        `${BASE_URL}/Rhythmyx/services/itemmanagement/item/create`,
+        {
+          headers: JSON_ACCEPT,
+          data: {
+            ItemCreateRequest: {
+              contentType: itemTypeName,
+              folderPath: "//Folders/$System$/Assets",
+              name: trialItemName,
+            },
           },
         },
-      },
-    );
-    expect(createRes.ok(), `item/create HTTP ${createRes.status()}`).toBe(true);
-    const created = await createRes.json();
-    const createdBody =
-      created == null || typeof created !== "object"
-        ? {}
-        : (created.ItemCreateResult ?? created.itemCreateResult ?? created);
-    const createdItemId = String(
-      createdBody.itemId ?? createdBody.ItemId ?? "",
-    ).trim();
-    const createdName = String(
-      createdBody.name ?? createdBody.Name ?? "",
-    ).trim();
-    expect(createdItemId.length, "item/create must return an item id").toBeGreaterThan(0);
-    expect(createdName.length, "item/create must echo the item name").toBeGreaterThan(0);
-    expect(createdName, "server must echo the requested item name").toBe(trialItemName);
+      );
+      expect(createRes.ok(), `item/create HTTP ${createRes.status()}`).toBe(true);
+      const created = await createRes.json();
+      const createdBody =
+        created == null || typeof created !== "object"
+          ? {}
+          : (created.ItemCreateResult ?? created.itemCreateResult ?? created);
+      const createdItemId = String(
+        createdBody.itemId ?? createdBody.ItemId ?? "",
+      ).trim();
+      const createdName = String(
+        createdBody.name ?? createdBody.Name ?? "",
+      ).trim();
+      // Recorded before the fallible echo assertions (Codex P2, #7595).
+      // An empty echo never overwrites the requested-name fallback.
+      trial.itemId = createdItemId;
+      if (createdName) {
+        trial.itemName = createdName;
+      }
+      expect(createdItemId.length, "item/create must return an item id").toBeGreaterThan(0);
+      expect(createdName.length, "item/create must echo the item name").toBeGreaterThan(0);
+      expect(createdName, "server must echo the requested item name").toBe(trialItemName);
 
-    // A fresh item is not checked out: check it out before checking it
-    // in (mirrors the editor-host create panel flow; checkIn of a never
-    // checked-out item is a 409).
-    const checkOutRes = await page.request.post(
-      `${BASE_URL}/Rhythmyx/rest/editor/items/${encodeURIComponent(createdItemId)}/checkout`,
-      { data: {}, headers: JSON_ACCEPT },
-    );
-    expect(checkOutRes.ok(), `checkOut HTTP ${checkOutRes.status()}`).toBe(true);
+      // A fresh item is not checked out: check it out before checking it
+      // in (mirrors the editor-host create panel flow; checkIn of a never
+      // checked-out item is a 409).
+      const checkOutRes = await page.request.post(
+        `${BASE_URL}/Rhythmyx/rest/editor/items/${encodeURIComponent(createdItemId)}/checkout`,
+        { data: {}, headers: JSON_ACCEPT },
+      );
+      expect(checkOutRes.ok(), `checkOut HTTP ${checkOutRes.status()}`).toBe(true);
 
-    // Check the item in so CX search can find it (seedDisposableAsset
-    // parity: a missing check-in leaves workflow stateId 0).
-    const checkInRes = await page.request.post(
-      `${BASE_URL}/Rhythmyx/rest/editor/items/${encodeURIComponent(createdItemId)}/checkin`,
-      { data: {}, headers: JSON_ACCEPT },
-    );
-    expect(checkInRes.ok(), `checkIn HTTP ${checkInRes.status()}`).toBe(true);
+      // Check the item in so CX search can find it (seedDisposableAsset
+      // parity: a missing check-in leaves workflow stateId 0).
+      const checkInRes = await page.request.post(
+        `${BASE_URL}/Rhythmyx/rest/editor/items/${encodeURIComponent(createdItemId)}/checkin`,
+        { data: {}, headers: JSON_ACCEPT },
+      );
+      expect(checkInRes.ok(), `checkIn HTTP ${checkInRes.status()}`).toBe(true);
 
-    // Touch-save so the stored sys_title is materialized: untouched
-    // wizard-created items keep a null stored sys_title, which makes the
-    // legacy recycle path NPE ("itemName is null") on delete (#7582).
-    await saveTrialItemTitleViaRest(page, createdItemId, "sys_title", createdName);
-    const recheckInRes = await page.request.post(
-      `${BASE_URL}/Rhythmyx/rest/editor/items/${encodeURIComponent(createdItemId)}/checkin`,
-      { data: {}, headers: JSON_ACCEPT },
-    );
-    expect(recheckInRes.ok(), `re-checkin HTTP ${recheckInRes.status()}`).toBe(true);
+      // Touch-save so the stored sys_title is materialized: untouched
+      // wizard-created items keep a null stored sys_title, which makes the
+      // legacy recycle path NPE ("itemName is null") on delete (#7582).
+      await saveTrialItemTitleViaRest(page, createdItemId, "sys_title", createdName);
+      const recheckInRes = await page.request.post(
+        `${BASE_URL}/Rhythmyx/rest/editor/items/${encodeURIComponent(createdItemId)}/checkin`,
+        { data: {}, headers: JSON_ACCEPT },
+      );
+      expect(recheckInRes.ok(), `re-checkin HTTP ${recheckInRes.status()}`).toBe(true);
 
-    // Index settle: the search backend indexes asynchronously, so poll the
-    // same execute endpoint the CX picker runs until the created item
-    // appears (or the timeout proves it is not indexed).
-    const searchExecuteUrl =
-      `${BASE_URL}/Rhythmyx/services/searches/${encodeURIComponent(searchName)}/execute`;
-    await expect
-      .poll(
-        async () => {
-          const exRes = await page.request.post(searchExecuteUrl, {
-            headers: JSON_ACCEPT,
-            data: { SearchExecuteRequest: {} },
+      // Index settle: the search backend indexes asynchronously, so poll the
+      // same execute endpoint the CX picker runs until the created item
+      // appears (or the timeout proves it is not indexed).
+      const searchExecuteUrl =
+        `${BASE_URL}/Rhythmyx/services/searches/${encodeURIComponent(searchName)}/execute`;
+      await expect
+        .poll(
+          async () => {
+            const exRes = await page.request.post(searchExecuteUrl, {
+              headers: JSON_ACCEPT,
+              data: { SearchExecuteRequest: {} },
+            });
+            if (!exRes.ok()) {
+              const snippet = (await exRes.text().catch(() => "")).slice(0, 160);
+              return `HTTP ${exRes.status()} ${snippet}`;
+            }
+            let execBody = null;
+            try {
+              execBody = await exRes.json();
+            } catch {
+              // Non-JSON execute body: fall through to the non-terminal
+              // verdict so expect.poll retries; the terminal toBe still gates.
+              execBody = null;
+            }
+            const text = JSON.stringify(execBody ?? {});
+            return text.includes(createdName) ? "FOUND" : "missing";
+          },
+          { timeout: 120_000 },
+        )
+        .toBe("FOUND");
+
+      // View half of the CX run: standard views execute from the Explorer
+      // Views tree (Developer detail Execute ships for custom URL views
+      // only). Expand My Content, open the created view leaf, and assert the
+      // post-execute region settles to rows, empty, or a named error.
+      await page.goto(explorerEntryUrl(BASE_URL), { waitUntil: "networkidle" });
+      await expect(page.locator(`[data-testid="${CXV_IDS.shell}"]`)).toBeVisible({
+        timeout: 30_000,
+      });
+      const viewsTree = page.locator(`[data-testid="${CXV_IDS.viewsTree}"]`);
+      await expect(viewsTree).toBeVisible({ timeout: 20_000 });
+      const myContentRow = page.locator(`[data-testid="${CXV_IDS.groupRow(PARENT_MY_CONTENT)}"]`);
+      await expect(myContentRow).toBeVisible({ timeout: 10_000 });
+      if ((await myContentRow.getAttribute("aria-expanded")) !== "true") {
+        await myContentRow.click();
+      }
+      await expect(myContentRow).toHaveAttribute("aria-expanded", "true");
+      const viewLeaf = page.locator(`[data-testid="${CXV_IDS.leaf(viewName)}"]`);
+      await expect(
+        viewLeaf,
+        `Explorer Views tree must list the created view ${viewName}`,
+      ).toBeVisible({ timeout: 20_000 });
+      await viewLeaf.click();
+      await expect(page.locator(viewsPostExecuteRegionSelector()).first()).toBeVisible({
+        timeout: 30_000,
+      });
+      // Settle past the loading state to a terminal region (rows, empty, or
+      // error) before proving and navigating away.
+      const vwLoading = page.locator(`[data-testid="${CXV_IDS.resultsLoading}"]`);
+      if (await vwLoading.isVisible().catch(() => false)) {
+        await expect(vwLoading).toBeHidden({ timeout: 30_000 });
+      }
+      await expect(page.locator(`[data-testid="${CXV_IDS.results}"]`)).toBeVisible({
+        timeout: 10_000,
+      });
+      const vwList = page.locator(`[data-testid="${CXV_IDS.resultsList}"]`);
+      const vwEmpty = page.locator(`[data-testid="${CXV_IDS.resultsEmpty}"]`);
+      const vwErr = page.locator(`[data-testid="${CXV_IDS.resultsError}"]`);
+      await expect(vwList.or(vwEmpty).or(vwErr).first()).toBeVisible({ timeout: 10_000 });
+
+      // CX half: run the created search from the Content Explorer
+      // saved-search picker and assert the post-execute region settles.
+      // NOTE: do NOT scope the run by selecting the Assets tree node — the
+      // panel would execute with folderPath `//Assets`, which the server
+      // rejects (only `//Folders/$System$/Assets` resolves). The run stays
+      // unscoped; the field criterion narrows it to the created item.
+      await page.goto(explorerEntryUrl(BASE_URL), { waitUntil: "networkidle" });
+      await expect(page.locator(`[data-testid="${CX_IDS.shell}"]`)).toBeVisible({
+        timeout: 20_000,
+      });
+      await page.locator(`[data-testid="${CX_IDS.menuView}"]`).click();
+      await page.locator(`[data-testid="${CX_IDS.toggleSearch}"]`).click();
+      await expect(page.locator(`[data-testid="${CX_IDS.searchPanel}"]`)).toBeVisible({
+        timeout: 10_000,
+      });
+      const select = page.locator(`[data-testid="${CX_IDS.savedSelect}"]`);
+      await expect(select).toBeVisible({ timeout: 20_000 });
+      const optionValues = await select
+        .locator("option")
+        .evaluateAll((opts) => opts.map((o) => String(o.value || "").trim()));
+      expect(
+        optionValues,
+        `CX picker must list the created search ${searchName}`,
+      ).toContain(searchName);
+      await select.selectOption(searchName);
+      const runBtn = page.locator(`[data-testid="${CX_IDS.savedRun}"]`);
+      await expect(runBtn).toBeEnabled({ timeout: 5_000 });
+      await runBtn.click();
+      await expect(page.locator(postExecuteRegionSelector()).first()).toBeVisible({
+        timeout: 30_000,
+      });
+      // Settle past the loading state to a terminal region before proving.
+      const srLoading = page.locator(`[data-testid="${CX_IDS.resultsLoading}"]`);
+      if (await srLoading.isVisible().catch(() => false)) {
+        await expect(srLoading).toBeHidden({ timeout: 30_000 });
+      }
+      const srList = page.locator(`[data-testid="${CX_IDS.resultsList}"]`);
+      const srEmpty = page.locator(`[data-testid="${CX_IDS.resultsEmpty}"]`);
+      const srErr = page.locator(`[data-testid="${CX_IDS.resultsError}"]`);
+      await expect(srList.or(srEmpty).or(srErr).first()).toBeVisible({ timeout: 10_000 });
+      // Item-found assertion (#7582): the search that ran above must list
+      // the trial-type item created through the live item-create surface.
+      await expect(srList).toContainText(createdName, { timeout: 30_000 });
+      await page.screenshot({ path: "test-results/live-proof-7529-journey-c.png" });
+
+      // Cleanup: stamp a title (recycle reads sys_title — a null core
+      // value NPEs the recycle path), then recycle the created item
+      // (checkout-first: recycle 409s without the session lock), purge just
+      // that item by GUID (never the whole bin), and drain the index queue
+      // while the trial search still exists — then delete the view and the
+      // search (Developer UI confirm).
+      await saveTrialItemTitleViaRest(page, createdItemId, "sys_title", createdName);
+      await recycleTrialItemViaRest(page, createdItemId, createdName);
+      await purgeTrialItemViaRest(page, createdItemId);
+      await drainIndexQueueForItem(page, searchName, createdName);
+      trial.drained = true;
+      await page.goto(developerUrl("views"), { waitUntil: "networkidle" });
+      await expect(page.locator('[data-testid="developer-vw-panel"]')).toBeVisible({
+        timeout: 30_000,
+      });
+      const vwTable = page.locator('[data-testid="developer-vw-table"]');
+      if (await vwTable.count()) {
+        const vwRow = vwTable
+          .locator('[data-testid^="developer-vw-row-"]')
+          .filter({ hasText: viewName });
+        if ((await vwRow.count()) > 0) {
+          const open = vwRow.first().locator('button[aria-label^="Open "]');
+          if (await open.count()) {
+            await open.click();
+          } else {
+            await vwRow.first().click();
+          }
+          await expect(page.locator('[data-testid="developer-vw-detail"]')).toBeVisible({
+            timeout: 30_000,
           });
-          if (!exRes.ok()) {
-            const snippet = (await exRes.text().catch(() => "")).slice(0, 160);
-            return `HTTP ${exRes.status()} ${snippet}`;
-          }
-          let execBody = null;
-          try {
-            execBody = await exRes.json();
-          } catch {
-            // Non-JSON execute body: fall through to the non-terminal
-            // verdict so expect.poll retries; the terminal toBe still gates.
-            execBody = null;
-          }
-          const text = JSON.stringify(execBody ?? {});
-          return text.includes(createdName) ? "FOUND" : "missing";
-        },
-        { timeout: 120_000 },
-      )
-      .toBe("FOUND");
-
-    // View half of the CX run: standard views execute from the Explorer
-    // Views tree (Developer detail Execute ships for custom URL views
-    // only). Expand My Content, open the created view leaf, and assert the
-    // post-execute region settles to rows, empty, or a named error.
-    await page.goto(explorerEntryUrl(BASE_URL), { waitUntil: "networkidle" });
-    await expect(page.locator(`[data-testid="${CXV_IDS.shell}"]`)).toBeVisible({
-      timeout: 30_000,
-    });
-    const viewsTree = page.locator(`[data-testid="${CXV_IDS.viewsTree}"]`);
-    await expect(viewsTree).toBeVisible({ timeout: 20_000 });
-    const myContentRow = page.locator(`[data-testid="${CXV_IDS.groupRow(PARENT_MY_CONTENT)}"]`);
-    await expect(myContentRow).toBeVisible({ timeout: 10_000 });
-    if ((await myContentRow.getAttribute("aria-expanded")) !== "true") {
-      await myContentRow.click();
-    }
-    await expect(myContentRow).toHaveAttribute("aria-expanded", "true");
-    const viewLeaf = page.locator(`[data-testid="${CXV_IDS.leaf(viewName)}"]`);
-    await expect(
-      viewLeaf,
-      `Explorer Views tree must list the created view ${viewName}`,
-    ).toBeVisible({ timeout: 20_000 });
-    await viewLeaf.click();
-    await expect(page.locator(viewsPostExecuteRegionSelector()).first()).toBeVisible({
-      timeout: 30_000,
-    });
-    // Settle past the loading state to a terminal region (rows, empty, or
-    // error) before proving and navigating away.
-    const vwLoading = page.locator(`[data-testid="${CXV_IDS.resultsLoading}"]`);
-    if (await vwLoading.isVisible().catch(() => false)) {
-      await expect(vwLoading).toBeHidden({ timeout: 30_000 });
-    }
-    await expect(page.locator(`[data-testid="${CXV_IDS.results}"]`)).toBeVisible({
-      timeout: 10_000,
-    });
-    const vwList = page.locator(`[data-testid="${CXV_IDS.resultsList}"]`);
-    const vwEmpty = page.locator(`[data-testid="${CXV_IDS.resultsEmpty}"]`);
-    const vwErr = page.locator(`[data-testid="${CXV_IDS.resultsError}"]`);
-    await expect(vwList.or(vwEmpty).or(vwErr).first()).toBeVisible({ timeout: 10_000 });
-
-    // CX half: run the created search from the Content Explorer
-    // saved-search picker and assert the post-execute region settles.
-    // NOTE: do NOT scope the run by selecting the Assets tree node — the
-    // panel would execute with folderPath `//Assets`, which the server
-    // rejects (only `//Folders/$System$/Assets` resolves). The run stays
-    // unscoped; the field criterion narrows it to the created item.
-    await page.goto(explorerEntryUrl(BASE_URL), { waitUntil: "networkidle" });
-    await expect(page.locator(`[data-testid="${CX_IDS.shell}"]`)).toBeVisible({
-      timeout: 20_000,
-    });
-    await page.locator(`[data-testid="${CX_IDS.menuView}"]`).click();
-    await page.locator(`[data-testid="${CX_IDS.toggleSearch}"]`).click();
-    await expect(page.locator(`[data-testid="${CX_IDS.searchPanel}"]`)).toBeVisible({
-      timeout: 10_000,
-    });
-    const select = page.locator(`[data-testid="${CX_IDS.savedSelect}"]`);
-    await expect(select).toBeVisible({ timeout: 20_000 });
-    const optionValues = await select
-      .locator("option")
-      .evaluateAll((opts) => opts.map((o) => String(o.value || "").trim()));
-    expect(
-      optionValues,
-      `CX picker must list the created search ${searchName}`,
-    ).toContain(searchName);
-    await select.selectOption(searchName);
-    const runBtn = page.locator(`[data-testid="${CX_IDS.savedRun}"]`);
-    await expect(runBtn).toBeEnabled({ timeout: 5_000 });
-    await runBtn.click();
-    await expect(page.locator(postExecuteRegionSelector()).first()).toBeVisible({
-      timeout: 30_000,
-    });
-    // Settle past the loading state to a terminal region before proving.
-    const srLoading = page.locator(`[data-testid="${CX_IDS.resultsLoading}"]`);
-    if (await srLoading.isVisible().catch(() => false)) {
-      await expect(srLoading).toBeHidden({ timeout: 30_000 });
-    }
-    const srList = page.locator(`[data-testid="${CX_IDS.resultsList}"]`);
-    const srEmpty = page.locator(`[data-testid="${CX_IDS.resultsEmpty}"]`);
-    const srErr = page.locator(`[data-testid="${CX_IDS.resultsError}"]`);
-    await expect(srList.or(srEmpty).or(srErr).first()).toBeVisible({ timeout: 10_000 });
-    // Item-found assertion (#7582): the search that ran above must list
-    // the trial-type item created through the live item-create surface.
-    await expect(srList).toContainText(createdName, { timeout: 30_000 });
-    await page.screenshot({ path: "test-results/live-proof-7529-journey-c.png" });
-
-    // Cleanup: stamp a title (recycle reads sys_title — a null core
-    // value NPEs the recycle path), then recycle the created item
-    // (checkout-first: recycle 409s without the session lock), purge just
-    // that item by GUID (never the whole bin), and drain the index queue
-    // while the trial search still exists — then delete the view and the
-    // search (Developer UI confirm).
-    await saveTrialItemTitleViaRest(page, createdItemId, "sys_title", createdName);
-    await recycleTrialItemViaRest(page, createdItemId, createdName);
-    await purgeTrialItemViaRest(page, createdItemId);
-    await drainIndexQueueForItem(page, searchName, createdName);
-    await page.goto(developerUrl("views"), { waitUntil: "networkidle" });
-    await expect(page.locator('[data-testid="developer-vw-panel"]')).toBeVisible({
-      timeout: 30_000,
-    });
-    const vwTable = page.locator('[data-testid="developer-vw-table"]');
-    if (await vwTable.count()) {
-      const vwRow = vwTable
-        .locator('[data-testid^="developer-vw-row-"]')
-        .filter({ hasText: viewName });
-      if ((await vwRow.count()) > 0) {
-        const open = vwRow.first().locator('button[aria-label^="Open "]');
-        if (await open.count()) {
-          await open.click();
-        } else {
-          await vwRow.first().click();
+          await page.locator('[data-testid="developer-vw-delete"]').click();
+          await confirmDeveloperCatalogDelete(page);
         }
-        await expect(page.locator('[data-testid="developer-vw-detail"]')).toBeVisible({
-          timeout: 30_000,
-        });
-        await page.locator('[data-testid="developer-vw-delete"]').click();
-        await confirmDeveloperCatalogDelete(page);
       }
-    }
-    // Deletion is proven through the catalog list (user-visible removal).
-    await page.goto(developerUrl("views"), { waitUntil: "networkidle" });
-    await expect(page.locator('[data-testid="developer-vw-panel"]')).toBeVisible({
-      timeout: 30_000,
-    });
-    const goneVwTable = page.locator('[data-testid="developer-vw-table"]');
-    if (await goneVwTable.count()) {
-      await expect(goneVwTable).not.toContainText(viewName, { timeout: 30_000 });
-    }
+      // Deletion is proven through the catalog list (user-visible removal).
+      await page.goto(developerUrl("views"), { waitUntil: "networkidle" });
+      await expect(page.locator('[data-testid="developer-vw-panel"]')).toBeVisible({
+        timeout: 30_000,
+      });
+      const goneVwTable = page.locator('[data-testid="developer-vw-table"]');
+      if (await goneVwTable.count()) {
+        await expect(goneVwTable).not.toContainText(viewName, { timeout: 30_000 });
+      }
 
-    await page.goto(developerUrl("searches"), { waitUntil: "networkidle" });
-    await expect(page.locator('[data-testid="developer-sr-panel"]')).toBeVisible({
-      timeout: 30_000,
-    });
-    const srTable = page.locator('[data-testid="developer-sr-table"]');
-    if (await srTable.count()) {
-      const srRow = srTable
-        .locator('[data-testid^="developer-sr-row-"]')
-        .filter({ hasText: searchName });
-      if ((await srRow.count()) > 0) {
-        const open = srRow.first().locator('button[aria-label^="Open "]');
-        if (await open.count()) {
-          await open.click();
-        } else {
-          await srRow.first().click();
+      await page.goto(developerUrl("searches"), { waitUntil: "networkidle" });
+      await expect(page.locator('[data-testid="developer-sr-panel"]')).toBeVisible({
+        timeout: 30_000,
+      });
+      const srTable = page.locator('[data-testid="developer-sr-table"]');
+      if (await srTable.count()) {
+        const srRow = srTable
+          .locator('[data-testid^="developer-sr-row-"]')
+          .filter({ hasText: searchName });
+        if ((await srRow.count()) > 0) {
+          const open = srRow.first().locator('button[aria-label^="Open "]');
+          if (await open.count()) {
+            await open.click();
+          } else {
+            await srRow.first().click();
+          }
+          await expect(page.locator('[data-testid="developer-sr-detail"]')).toBeVisible({
+            timeout: 30_000,
+          });
+          await page.locator('[data-testid="developer-sr-delete"]').click();
+          await confirmDeveloperCatalogDelete(page);
         }
-        await expect(page.locator('[data-testid="developer-sr-detail"]')).toBeVisible({
-          timeout: 30_000,
-        });
-        await page.locator('[data-testid="developer-sr-delete"]').click();
-        await confirmDeveloperCatalogDelete(page);
       }
-    }
-    // Deletion is proven through the catalog list (user-visible removal).
-    await page.goto(developerUrl("searches"), { waitUntil: "networkidle" });
-    await expect(page.locator('[data-testid="developer-sr-panel"]')).toBeVisible({
-      timeout: 30_000,
-    });
-    const goneSrTable = page.locator('[data-testid="developer-sr-table"]');
-    if (await goneSrTable.count()) {
-      await expect(goneSrTable).not.toContainText(searchName, { timeout: 30_000 });
-    }
+      // Deletion is proven through the catalog list (user-visible removal).
+      await page.goto(developerUrl("searches"), { waitUntil: "networkidle" });
+      await expect(page.locator('[data-testid="developer-sr-panel"]')).toBeVisible({
+        timeout: 30_000,
+      });
+      const goneSrTable = page.locator('[data-testid="developer-sr-table"]');
+      if (await goneSrTable.count()) {
+        await expect(goneSrTable).not.toContainText(searchName, { timeout: 30_000 });
+      }
 
-    // Trial type cleanup: the recycled item was purged and the index
-    // drained above, so the lock-held UI delete must poll to 404.
-    await page.goto(developerUrl("content-types"), { waitUntil: "networkidle" });
-    await expect(page.locator('[data-testid="developer-ct-panel"]')).toBeVisible({
-      timeout: 30_000,
-    });
-    const ctTable = page.locator('[data-testid="developer-ct-table"]');
-    const ctRow = ctTable
-      .locator('[data-testid^="developer-ct-row-"]')
-      .filter({ hasText: itemTypeName });
-    await expect(ctRow.first()).toBeVisible({ timeout: 20_000 });
-    const ctOpen = ctRow.first().locator('button[aria-label^="Open "]');
-    if (await ctOpen.count()) {
-      await ctOpen.click();
-    } else {
-      await ctRow.first().click();
-    }
-    await expect(page.locator('[data-testid="developer-ct-detail"]')).toBeVisible({
-      timeout: 30_000,
-    });
-    await deleteTrialTypeViaUi(page, itemTypeName);
+      // Trial type cleanup: the recycled item was purged and the index
+      // drained above, so the lock-held UI delete must poll to 404.
+      await page.goto(developerUrl("content-types"), { waitUntil: "networkidle" });
+      await expect(page.locator('[data-testid="developer-ct-panel"]')).toBeVisible({
+        timeout: 30_000,
+      });
+      const ctTable = page.locator('[data-testid="developer-ct-table"]');
+      const ctRow = ctTable
+        .locator('[data-testid^="developer-ct-row-"]')
+        .filter({ hasText: itemTypeName });
+      await expect(ctRow.first()).toBeVisible({ timeout: 20_000 });
+      const ctOpen = ctRow.first().locator('button[aria-label^="Open "]');
+      if (await ctOpen.count()) {
+        await ctOpen.click();
+      } else {
+        await ctRow.first().click();
+      }
+      await expect(page.locator('[data-testid="developer-ct-detail"]')).toBeVisible({
+        timeout: 30_000,
+      });
+      await deleteTrialTypeViaUi(page, itemTypeName);
 
-    assertConsoleClean(pageErrors, consoleErrors);
+      assertConsoleClean(pageErrors, consoleErrors);
+    } finally {
+      await cleanupJourneyCTrial(page, trial);
+    }
   });
 
   test("Journey D: extension field rule registers, fires on item save, and restores", async ({ page }) => {
     test.setTimeout(300_000);
     const { pageErrors, consoleErrors } = attachConsoleGuards(page);
     await loginAsAdmin(page);
+    // Trial state for best-effort `finally` teardown (#7595).
+    const trial = { typeName: null, itemId: null, itemName: null };
+    try {
+      const typeName = await createTrialTypeViaWizard(page, "JourneyD", (n) => {
+        trial.typeName = n;
+      });
+      // Create the trial item BEFORE registering the rule: the registered
+      // ext rule rejects every save on the type (item/create itself 500s
+      // with the rule active), so the item must already exist for the
+      // firing proof below. The name is recorded before the fallible
+      // create/checkout/checkin steps (Codex P2, #7595).
+      const newRuleItemName = uniqueName("journeyDitem");
+      trial.itemName = newRuleItemName;
+      // The id is recorded inside the helper right after the create
+      // response parses, before checkout/checkin (Codex P2, #7595).
+      const { itemId: ruleItemId, createdName: ruleItemName } =
+        await createTrialItemViaRest(page, typeName, newRuleItemName, (created) => {
+          trial.itemId = created.itemId;
+          // An empty echo never overwrites the requested-name fallback.
+          if (created.createdName) {
+            trial.itemName = created.createdName;
+          }
+        });
+      trial.itemId = ruleItemId;
+      trial.itemName = ruleItemName;
+      const fieldSelect = page.locator('[data-testid="developer-ct-fr-field"]');
+      await expect(fieldSelect).toBeVisible({ timeout: 20_000 });
+      // Drive all rule writes at sys_title (not the select default): UI
+      // writes invalidate the design cache the save path reads, so the
+      // firing proof below cannot go stale (see #7582).
+      await fieldSelect.selectOption("sys_title");
+      await expect(fieldSelect).toHaveValue("sys_title", { timeout: 10_000 });
+      const fieldName = "sys_title";
+      const validation = page.locator('[data-testid="developer-ct-fr-validation"]');
+      await expect(validation).toBeVisible();
+      await expect(page.locator('[data-testid="developer-ct-fr-loading"]')).toHaveCount(0, {
+        timeout: 20_000,
+      });
 
-    const typeName = await createTrialTypeViaWizard(page, "JourneyD");
-    // Create the trial item BEFORE registering the rule: the registered
-    // ext rule rejects every save on the type (item/create itself 500s
-    // with the rule active), so the item must already exist for the
-    // firing proof below.
-    const { itemId: ruleItemId, createdName: ruleItemName } =
-      await createTrialItemViaRest(page, typeName, uniqueName("journeyDitem"));
-    const fieldSelect = page.locator('[data-testid="developer-ct-fr-field"]');
-    await expect(fieldSelect).toBeVisible({ timeout: 20_000 });
-    // Drive all rule writes at sys_title (not the select default): UI
-    // writes invalidate the design cache the save path reads, so the
-    // firing proof below cannot go stale (see #7582).
-    await fieldSelect.selectOption("sys_title");
-    await expect(fieldSelect).toHaveValue("sys_title", { timeout: 10_000 });
-    const fieldName = "sys_title";
-    const validation = page.locator('[data-testid="developer-ct-fr-validation"]');
-    await expect(validation).toBeVisible();
-    await expect(page.locator('[data-testid="developer-ct-fr-loading"]')).toHaveCount(0, {
-      timeout: 20_000,
-    });
+      const lockBtn = page.locator('[data-testid="developer-ct-lock"]');
+      const saveBtn = page.locator('[data-testid="developer-ct-save"]');
+      const status = page.locator('[data-testid="developer-ct-lock-status"]');
+      const ctNotice = page.locator('[data-testid="developer-ct-detail-notice"]');
+      const ctError = page.locator('[data-testid="developer-ct-detail-error"]');
+      const frError = page.locator('[data-testid="developer-ct-fr-error"]');
 
-    const lockBtn = page.locator('[data-testid="developer-ct-lock"]');
-    const saveBtn = page.locator('[data-testid="developer-ct-save"]');
-    const status = page.locator('[data-testid="developer-ct-lock-status"]');
-    const ctNotice = page.locator('[data-testid="developer-ct-detail-notice"]');
-    const ctError = page.locator('[data-testid="developer-ct-detail-error"]');
-    const frError = page.locator('[data-testid="developer-ct-fr-error"]');
+      await expect(lockBtn).toBeEnabled({ timeout: 30_000 });
+      await lockBtn.click();
+      await expect(status).toHaveText(/Locked by you/i, { timeout: 20_000 });
+      await expect(validation).toBeEnabled();
 
-    await expect(lockBtn).toBeEnabled({ timeout: 30_000 });
-    await lockBtn.click();
-    await expect(status).toHaveText(/Locked by you/i, { timeout: 20_000 });
-    await expect(validation).toBeEnabled();
-
-    const originalText = await validation.inputValue();
-    const extensionLine = `ext:${EXTENSION_REF}`;
-    const fullText = [originalText, extensionLine]
-      .filter((s) => s && s.length > 0)
-      .join("\n");
-    await validation.fill(fullText);
-    await expect(saveBtn).toBeEnabled();
-    await saveBtn.click();
-    await expect(ctNotice.or(ctError).or(frError).first()).toBeVisible({ timeout: 20_000 });
-    if (await ctError.isVisible()) {
-      throw new Error(`Save failed: ${(await ctError.innerText()).trim()}`);
-    }
-    if (await frError.isVisible()) {
-      throw new Error(`Field-rule save failed: ${(await frError.innerText()).trim()}`);
-    }
-    await expect(ctNotice).toContainText(/saved/i);
-
-    const ruleUrl =
-      `${BASE_URL}/Rhythmyx/services/contenttypes/${encodeURIComponent(typeName)}` +
-      `/fields/${encodeURIComponent(fieldName)}/ruleExpressions`;
-    const afterRes = await page.request.get(ruleUrl);
-    expect(afterRes.ok(), `GET ruleExpressions HTTP ${afterRes.status()}`).toBe(true);
-    const afterBody = JSON.stringify(await afterRes.json());
-    expect(
-      afterBody.includes(EXTENSION_REF),
-      `GET ruleExpressions must round-trip ${EXTENSION_REF}`,
-    ).toBe(true);
-    await page.screenshot({ path: "test-results/live-proof-7529-journey-d.png" });
-
-    // Item-save + firing half (#7582, named rejection #7604): the live save path evaluates the
-    // registered extension rule. The shipped ToUpperCase UDF cannot pass
-    // Boolean validation, so every save is rejected (the rule fires):
-    // expect HTTP 400 with a body naming the failing field, and the stored value must be
-    // unchanged (no save). The server log names the rule implementation on failure.
-    // The item already exists (created before the rule was registered);
-    // the violating save below must be rejected and persist nothing.
-    await saveTrialItemTitleViaRestRejects(
-      page,
-      ruleItemId,
-      fieldName,
-      uniqueName("JourneyD"),
-      ruleItemName
-    );
-    const ruleAfterSaveRes = await page.request.get(ruleUrl);
-    expect(ruleAfterSaveRes.ok(), `ruleExpressions after item save HTTP ${ruleAfterSaveRes.status()}`).toBe(true);
-    const ruleAfterSaveBody = JSON.stringify(await ruleAfterSaveRes.json());
-    expect(
-      ruleAfterSaveBody.includes(EXTENSION_REF),
-      "rule must survive a rejected item save",
-    ).toBe(true);
-    await page.screenshot({ path: "test-results/live-proof-7582-journey-d.png" });
-
-    // Restore the original expressions now that the firing proof is done.
-    await validation.fill(originalText);
-    if ((await validation.inputValue()) !== originalText) {
-      throw new Error("restore fill did not take");
-    }
-    if (originalText !== fullText) {
+      const originalText = await validation.inputValue();
+      const extensionLine = `ext:${EXTENSION_REF}`;
+      const fullText = [originalText, extensionLine]
+        .filter((s) => s && s.length > 0)
+        .join("\n");
+      await validation.fill(fullText);
       await expect(saveBtn).toBeEnabled();
       await saveBtn.click();
       await expect(ctNotice.or(ctError).or(frError).first()).toBeVisible({ timeout: 20_000 });
       if (await ctError.isVisible()) {
-        throw new Error(`Restore save failed: ${(await ctError.innerText()).trim()}`);
+        throw new Error(`Save failed: ${(await ctError.innerText()).trim()}`);
       }
       if (await frError.isVisible()) {
-        throw new Error(`Restore field-rule save failed: ${(await frError.innerText()).trim()}`);
+        throw new Error(`Field-rule save failed: ${(await frError.innerText()).trim()}`);
       }
-      const restoredRes = await page.request.get(ruleUrl);
-      expect(restoredRes.ok()).toBe(true);
-      const restoredBody = JSON.stringify(await restoredRes.json());
-      expect(restoredBody.includes(EXTENSION_REF)).toBe(false);
+      await expect(ctNotice).toContainText(/saved/i);
+
+      const ruleUrl =
+        `${BASE_URL}/Rhythmyx/services/contenttypes/${encodeURIComponent(typeName)}` +
+        `/fields/${encodeURIComponent(fieldName)}/ruleExpressions`;
+      const afterRes = await page.request.get(ruleUrl);
+      expect(afterRes.ok(), `GET ruleExpressions HTTP ${afterRes.status()}`).toBe(true);
+      const afterBody = JSON.stringify(await afterRes.json());
+      expect(
+        afterBody.includes(EXTENSION_REF),
+        `GET ruleExpressions must round-trip ${EXTENSION_REF}`,
+      ).toBe(true);
+      await page.screenshot({ path: "test-results/live-proof-7529-journey-d.png" });
+
+      // Item-save + firing half (#7582, named rejection #7604): the live save path evaluates the
+      // registered extension rule. The shipped ToUpperCase UDF cannot pass
+      // Boolean validation, so every save is rejected (the rule fires):
+      // expect HTTP 400 with a body naming the failing field, and the stored value must be
+      // unchanged (no save). The server log names the rule implementation on failure.
+      // The item already exists (created before the rule was registered);
+      // the violating save below must be rejected and persist nothing.
+      await saveTrialItemTitleViaRestRejects(
+        page,
+        ruleItemId,
+        fieldName,
+        uniqueName("JourneyD"),
+        ruleItemName
+      );
+      const ruleAfterSaveRes = await page.request.get(ruleUrl);
+      expect(ruleAfterSaveRes.ok(), `ruleExpressions after item save HTTP ${ruleAfterSaveRes.status()}`).toBe(true);
+      const ruleAfterSaveBody = JSON.stringify(await ruleAfterSaveRes.json());
+      expect(
+        ruleAfterSaveBody.includes(EXTENSION_REF),
+        "rule must survive a rejected item save",
+      ).toBe(true);
+      await page.screenshot({ path: "test-results/live-proof-7582-journey-d.png" });
+
+      // Restore the original expressions now that the firing proof is done.
+      await validation.fill(originalText);
+      if ((await validation.inputValue()) !== originalText) {
+        throw new Error("restore fill did not take");
+      }
+      if (originalText !== fullText) {
+        await expect(saveBtn).toBeEnabled();
+        await saveBtn.click();
+        await expect(ctNotice.or(ctError).or(frError).first()).toBeVisible({ timeout: 20_000 });
+        if (await ctError.isVisible()) {
+          throw new Error(`Restore save failed: ${(await ctError.innerText()).trim()}`);
+        }
+        if (await frError.isVisible()) {
+          throw new Error(`Restore field-rule save failed: ${(await frError.innerText()).trim()}`);
+        }
+        const restoredRes = await page.request.get(ruleUrl);
+        expect(restoredRes.ok()).toBe(true);
+        const restoredBody = JSON.stringify(await restoredRes.json());
+        expect(restoredBody.includes(EXTENSION_REF)).toBe(false);
+      }
+
+      // With the rule restored away, the item saves normally (proves the
+      // rule was the blocker and the item-save surface works end to end).
+      await saveTrialItemTitleViaRest(page, ruleItemId, fieldName, ruleItemName);
+
+      await recycleTrialItemViaRest(page, ruleItemId, ruleItemName);
+
+      // Purge the recycled item, let the index queue flush (a 30s settle;
+      // deleting the type with queued events logs a server ERROR), then
+      // clean up the trial type.
+      await purgeTrialItemViaRest(page, ruleItemId);
+      await page.waitForTimeout(30_000);
+      await deleteTrialTypeViaUi(page, typeName);
+
+      assertConsoleClean(pageErrors, consoleErrors);
+    } finally {
+      await cleanupJourneyDTrial(page, trial);
     }
-
-    // With the rule restored away, the item saves normally (proves the
-    // rule was the blocker and the item-save surface works end to end).
-    await saveTrialItemTitleViaRest(page, ruleItemId, fieldName, ruleItemName);
-
-    await recycleTrialItemViaRest(page, ruleItemId, ruleItemName);
-
-    // Purge the recycled item, let the index queue flush (a 30s settle;
-    // deleting the type with queued events logs a server ERROR), then
-    // clean up the trial type.
-    await purgeTrialItemViaRest(page, ruleItemId);
-    await page.waitForTimeout(30_000);
-    await deleteTrialTypeViaUi(page, typeName);
-
-    assertConsoleClean(pageErrors, consoleErrors);
   });
 });
