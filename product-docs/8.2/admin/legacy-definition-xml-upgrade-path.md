@@ -158,6 +158,72 @@ per-gadget manifests and catalog entry where `GadgetRegistry` loads its modern
 [Convert definition XML (dual-run)](id:admin-definition-xml-dual-run) for the
 deep reference.
 
+## Step 3A — Apply migration (opt-in, shim-4, backup + report)
+
+When every Step-2 row for an install root is **MIGRATED**, the shim-4 entry
+point `com.percussion.packages.shim.PSLegacyDefinitionXmlApplyMigration`
+executes that plan instead of describing it. It is **opt-in and backup-gated**:
+without the leading `--apply` flag the command refuses and writes nothing,
+and without a backup directory it refuses as well (fail-closed ordering —
+the snapshot completes before any modern package is written).
+
+What one run does:
+
+1. Re-runs the Step-2 dry-run in memory (same verdicts, same report shape).
+2. Snapshots **every** scanned definition XML file — migrated,
+   needs-decision, and skipped alike — under the backup directory,
+   preserving the layout relative to the install root, plus a
+   `backup-manifest.txt` inventory.
+3. Converts each **MIGRATED** entry with the same compiler the dry-run used
+   (Widget → `PSWidgetXmlCompiler`, Page → `PSPageXmlCompiler`, Gadget →
+   `PSGadgetRegistryCompiler`) into the output root: `widgets/<stem>` and
+   `pages/<stem>` hold `component-package.json` plus text artifacts;
+   `gadgets/` holds `gadget-catalog.json` plus `gadgets/<id>/` manifests.
+   NEEDS_OPERATOR_DECISION and SKIPPED entries produce no output.
+4. Prints the dry-run-format report (byte-identical rendering to Step 2 over
+   the same inputs) and a rollback note naming the backup and the outputs.
+
+The scanned install tree is **never modified**: legacy XML stays in place
+until you verify and remove it per Step 6. To roll back, copy the backup
+tree back over the scanned root (preserving relative paths) and delete the
+written outputs named in the rollback note.
+
+Two fail-closed guards: the backup and output directories must sit **outside**
+the scanned install root (compared by symlink-resolved real path — a symlinked
+alias of the install root is rejected too), and the backup directory must be
+fresh (a previous run's `backup-manifest.txt` refuses reuse, so retries cannot
+destroy the rollback point). The preflight refuses when distinct legacy inputs
+would land at the same output directory — for example the same file stem in
+`rxconfig` and `sys__UserDependency--rxconfig` layouts, or two gadget
+registries sharing one catalog directory — and when an output directory is
+already occupied by an earlier run or operator customization (never overwritten
+in place). Convert one input at a time with a per-input output root,
+or remove the duplicate legacy file first.
+
+**Windows** (from `modules/perc-packages`):
+
+```bat
+..\..\mvnw.cmd -q exec:java -Dexec.classpathScope=compile ^
+  -Dexec.mainClass=com.percussion.packages.shim.PSLegacyDefinitionXmlApplyMigration ^
+  -Dexec.args="--apply C:\path\to\install-root C:\path\to\modern-output C:\path\to\backup"
+```
+
+**Linux / macOS** (from `modules/perc-packages`):
+
+```bash
+../../mvnw -q exec:java -Dexec.classpathScope=compile \
+  -Dexec.mainClass=com.percussion.packages.shim.PSLegacyDefinitionXmlApplyMigration \
+  -Dexec.args="--apply /path/to/install-root /path/to/modern-output /path/to/backup"
+```
+
+Append a fifth argument (gadget catalog version, default compiler default)
+and a sixth (report directory) when you need them: the report directory
+receives the `legacy-definition-xml-dry-run.md` + `.txt` pair plus
+`legacy-definition-xml-apply-rollback.txt`. **Archive that triple with the
+change record** next to the Step-2 pair. Installer/upgrade-time gating
+(explicit operator waiver) and Design-UI deprecation surfacing are separate
+follow-on slices, not this command.
+
 ## Step 4 — Deploy modern (keep XML until smoke passes)
 
 1. Stage the modern tree on the CMS host under the install root
@@ -185,7 +251,7 @@ deep reference.
 | 2 | Widget single-source log | INFO `Widget definition single-source selection: modern=…, total=…` — converted ids resolve modern |
 | 3 | Gadget load | INFO `Gadget registry single-load selection: … source=…` — modern `gadget-catalog.json` on the classpath; for converted customer gadgets, confirm the catalog entry you deployed is the one counted, not just the unchanged product catalog |
 | 4 | Error log | No mass `PSDefinitionSourceNotFoundException` / “expected modern vs legacy” errors for ids you converted |
-| 5 | Change record | `legacy-definition-xml-dry-run.md` / `.txt` pair (Step 2) plus `migration-dry-run.md` / `.txt` (page detail) archived; every NEEDS_OPERATOR_DECISION / BLOCKED row dispositioned |
+| 5 | Change record | `legacy-definition-xml-dry-run.md` / `.txt` pair (Step 2) plus `migration-dry-run.md` / `.txt` (page detail) archived; when Step 3A ran, the apply triple (`legacy-definition-xml-dry-run.md` / `.txt` re-render plus `legacy-definition-xml-apply-rollback.txt`) archived alongside; every NEEDS_OPERATOR_DECISION / BLOCKED row dispositioned |
 
 Convert incrementally: inventory → compile modern → deploy modern → smoke →
 then remove **that** XML.

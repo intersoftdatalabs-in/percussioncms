@@ -263,6 +263,15 @@ the directory you choose — keep it with the change record the same way. MIGRAT
 rows are the convert list; NEEDS_OPERATOR_DECISION rows name what to fix first;
 SKIPPED rows are malformed files to repair before converting.
 
+Execute the plan (opt-in, backup-gated) with the shim-4 entry point
+`com.percussion.packages.shim.PSLegacyDefinitionXmlApplyMigration`: it refuses
+without the leading `--apply` flag and without a backup directory, snapshots
+every scanned definition XML file, converts each **MIGRATED** entry with the
+same compilers above into an output root (`widgets/<stem>`, `pages/<stem>`,
+`gadgets/`), and prints the same report shape plus a rollback note. Full
+operator procedure: [Legacy definition XML upgrade path](id:admin-legacy-definition-xml-upgrade-path)
+(Step 3A).
+
 Diagnose the assembler catalog while you convert: `PSAssemblerCatalogDiagnostics`
 (reads modern manifests, writes nothing) reports every `templates[].assembler` as OK
 with its registered extension path or BLOCKED with the reason plus the fix action.
