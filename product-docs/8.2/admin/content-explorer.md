@@ -1449,7 +1449,8 @@ Community-scoped rows are only returned when the caller session verifies
 membership in that community (or the Admin role when the session carries
 no community list). Without a verifiable session the row is omitted, so
 the endpoint never discloses checkout status or numeric ids for items
-outside the caller's communities.
+outside the caller's communities. Ids that do not resolve to an item are
+omitted the same way: the batch returns HTTP 200 with only the known rows.
 
 Rules the shell cannot resolve yet stay permissive: the action remains
 visible, exactly as before this change. Those facts are not available —

@@ -122,17 +122,12 @@ async function stubRevisionCompare(page) {
 }
 
 async function stubExplorerList(page, extraChildren = []) {
-  // Synthetic row 42 is not a CMS item. Fulfill the selection side-calls
-  // so checkout-owner and template menus do not 404/500 on the server.
-  // Visibility identity (#6783) omits unknown ids server-side; the stub
-  // returns the same empty batch so menus stay permissive.
-  await page.route("**/rest/explorer/identity/batch", async (route) => {
-    await route.fulfill({
-      status: 200,
-      contentType: "application/json",
-      body: JSON.stringify([]),
-    });
-  });
+  // Synthetic rows (42/77/88) are not CMS items. The visibility-identity
+  // batch is intentionally NOT stubbed: issue #7653 requires the server to
+  // omit unknown ids with HTTP 200 ([]), so this spec is the regression
+  // guard — a 500 here fails on the console-error assertion below. The other
+  // selection side-calls are stubbed so checkout-owner and template menus do
+  // not 404/500 on the server.
   await page.route("**/explorer/list-columns**", async (route) => {
     const folderPath =
       new URL(route.request().url()).searchParams.get("folderPath") || "/";
