@@ -1,0 +1,32 @@
+{
+  "schemaVersion": "1.0",
+  "id": "PercBlogsGadget",
+  "name": "Blogs",
+  "version": "8.2.0",
+  "description": "Dashboard gadget package for 'Blogs' (group=Percussion)",
+  "publisher": {
+    "name": "Intersoft Data Labs, Inc.",
+    "url": "https://www.intsof.com"
+  },
+  "dependencies": [],
+  "catalog": {
+    "kind": "gadget",
+    "title": "Blogs",
+    "category": "Percussion",
+    "description": "Dashboard gadget package for 'Blogs' (group=Percussion)",
+    "author": "Intersoft Data Labs, Inc.",
+    "paletteVisible": true
+  },
+  "contentTypes": [],
+  "templates": [],
+  "slots": [],
+  "resources": [
+    {
+      "path": "resources/host-ref.txt",
+      "target": "cm/gadgets/repository/PercBlogsGadget",
+      "type": "file"
+    }
+  ],
+  "userPreferences": [],
+  "cssPreferences": []
+}

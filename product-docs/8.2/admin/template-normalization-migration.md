@@ -275,6 +275,46 @@ The gadget id comes from the `baseuri` leaf (`cm1_welcome_gadget`), the group
 `gadget-catalog.json` index. The old registry XML is never loaded (#5810) — the
 dashboard gadget map is modern-catalog-only.
 
+Second worked kind (Blogs, `Perc*`-cased id path — one kind per migration
+vertical, parent #2626). Before:
+
+```xml
+		<gadget name="Blogs"
+			baseuri="/cm/gadgets/repository/PercBlogsGadget"
+			file="PercBlogsGadget.xml" />
+```
+
+After (normalized `PercBlogsGadget/component-package.json`, trimmed):
+
+```json
+{
+  "schemaVersion": "1.0",
+  "id": "PercBlogsGadget",
+  "name": "Blogs",
+  "version": "8.2.0",
+  "description": "Dashboard gadget package for 'Blogs' (group=Percussion)",
+  "catalog": {
+    "kind": "gadget",
+    "title": "Blogs",
+    "category": "Percussion",
+    "paletteVisible": true
+  },
+  "resources": [
+    {
+      "path": "resources/host-ref.txt",
+      "target": "cm/gadgets/repository/PercBlogsGadget",
+      "type": "file"
+    }
+  ]
+}
+```
+
+Same shape as the Welcome kind: `Perc*` vs `cm1_*` id casing changes nothing —
+the id is still the `baseuri` leaf, the group is still the catalog `category`,
+and a non-deprecated gadget keeps `paletteVisible: true`. Remaining kinds
+follow this identical compile (see the per-kind goldens under
+`modules/perc-packages/src/test/resources/gadgetxml/golden/`).
+
 ## Typical emitted layout
 
 After compiling a staging customer package, expect this shape (widget example —
