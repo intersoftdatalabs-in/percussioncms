@@ -48,6 +48,15 @@ import {
 import { CatalogConfirmDialog } from "./CatalogConfirmDialog";
 import { panelErrMsg } from "./errors";
 import { DEV_MSG } from "./messages";
+import {
+  DeveloperCreateWizardShell,
+  type DeveloperCreateWizardStep,
+} from "./DeveloperCreateWizardShell";
+
+const RT_CREATE_STEPS: readonly DeveloperCreateWizardStep[] = [
+  { id: "identity", title: DEV_MSG.RT_WIZ_STEP_IDENTITY },
+  { id: "behaviors", title: DEV_MSG.RT_WIZ_STEP_BEHAVIORS },
+];
 
 const fieldStyle: React.CSSProperties = {
   display: "flex",
@@ -275,6 +284,7 @@ export function RelationshipTypeDetailPanel({
 }): React.ReactElement {
   const [createdKey, setCreatedKey] = useState<string | null>(null);
   const isNew = idOrName == null && createdKey == null;
+  const [createStep, setCreateStep] = useState(0);
   const [detail, setDetail] = useState<RelationshipTypeDef | null>(null);
   const [name, setName] = useState("");
   const [label, setLabel] = useState("");
@@ -363,6 +373,18 @@ export function RelationshipTypeDetailPanel({
     !effectsIncomplete &&
     isRelationshipTypeWriteReady({
       isNew,
+      name,
+      category,
+      copyFrom,
+    });
+
+  // Step-0 Continue gate mirrors the identity half of canSave: name plus
+  // category-or-copyFrom readiness. Clone rows stay on step 1 where the
+  // save button enforces full readiness.
+  const canAdvanceCreate =
+    !busy &&
+    isRelationshipTypeWriteReady({
+      isNew: true,
       name,
       category,
       copyFrom,
@@ -494,17 +516,641 @@ export function RelationshipTypeDetailPanel({
 
   const fieldsDisabled = busy || !userWritable;
 
+  // Create-wizard step bodies (#7530, parent #1690). Edit mode renders the
+  // same blocks flat below, so panel testids never change between modes.
+  const rtHeader = (
+    <header style={{ marginBottom: "16px" }}>
+      <h2 style={{ margin: "0 0 4px" }} data-testid="developer-rt-detail-title">
+        {title}
+      </h2>
+      {!isNew && detail?.name ? (
+        <div style={{ fontFamily: "monospace", color: catalogColors.muted }}>
+          {detail.name}
+        </div>
+      ) : null}
+    </header>
+  );
+  const identityFields = (
+    <>
+      {system ? (
+        <p
+          data-testid="developer-rt-system-readonly"
+          style={{ color: catalogColors.muted, marginBottom: "12px" }}
+        >
+          {DEV_MSG.RT_SYSTEM_READONLY}
+        </p>
+      ) : null}
+
+      <div style={fieldStyle}>
+        <label htmlFor="rt-name">{DEV_MSG.RT_FORM_NAME}</label>
+        <input
+          id="rt-name"
+          data-testid="developer-rt-name"
+          style={{ ...inputStyle, fontFamily: "monospace" }}
+          value={name}
+          disabled={!isNew || busy}
+          readOnly={!isNew}
+          onChange={(e) => setName(e.target.value)}
+          autoComplete="off"
+        />
+        <span style={{ color: catalogColors.muted, fontSize: "0.85rem" }}>
+          {isNew ? DEV_MSG.RT_NAME_HINT : DEV_MSG.RT_NAME_READONLY}
+        </span>
+        {isNew && name.trim() && !isValidRelationshipTypeName(name) ? (
+          <span
+            data-testid="developer-rt-name-invalid"
+            style={{ color: "#c53030", fontSize: "0.85rem" }}
+          >
+            {DEV_MSG.RT_INVALID}
+          </span>
+        ) : null}
+      </div>
+
+      <div style={fieldStyle}>
+        <label htmlFor="rt-label">{DEV_MSG.RT_FORM_LABEL}</label>
+        <input
+          id="rt-label"
+          data-testid="developer-rt-label"
+          style={inputStyle}
+          value={label}
+          disabled={fieldsDisabled}
+          onChange={(e) => setLabel(e.target.value)}
+        />
+      </div>
+
+      <div style={fieldStyle}>
+        <label htmlFor="rt-desc">{DEV_MSG.RT_FORM_DESCRIPTION}</label>
+        <input
+          id="rt-desc"
+          data-testid="developer-rt-description"
+          style={inputStyle}
+          value={description}
+          disabled={fieldsDisabled}
+          onChange={(e) => setDescription(e.target.value)}
+        />
+      </div>
+
+      {isNew ? (
+        <div style={fieldStyle}>
+          <label htmlFor="rt-copy-from">{DEV_MSG.RT_FORM_COPY_FROM}</label>
+          <select
+            id="rt-copy-from"
+            data-testid="developer-rt-copy-from"
+            style={inputStyle}
+            value={copyFrom}
+            disabled={busy}
+            onChange={(e) => {
+              const next = e.target.value;
+              setCopyFrom(next);
+              if (next) {
+                setCategory("");
+              }
+            }}
+          >
+            <option value="">{DEV_MSG.RT_COPY_NONE}</option>
+            {copyFromOptions.map((t) => (
+              <option key={t.name} value={t.name}>
+                {t.name}
+                {t.systemType ? ` (${DEV_MSG.RT_FLAG_SYSTEM})` : ""}
+                {t.label && t.label !== t.name ? ` — ${t.label}` : ""}
+              </option>
+            ))}
+          </select>
+          <span style={{ color: catalogColors.muted, fontSize: "0.85rem" }}>
+            {DEV_MSG.RT_COPY_FROM_HINT}
+          </span>
+        </div>
+      ) : null}
+
+      <div style={fieldStyle}>
+        <label htmlFor="rt-category">{DEV_MSG.RT_FORM_CATEGORY}</label>
+        <select
+          id="rt-category"
+          data-testid="developer-rt-category"
+          style={inputStyle}
+          value={category}
+          disabled={fieldsDisabled || (isNew && copyFrom.trim().length > 0)}
+          onChange={(e) => setCategory(e.target.value)}
+        >
+          <option value="">{isNew ? DEV_MSG.RT_CATEGORY_REQUIRED : "—"}</option>
+          {RELATIONSHIP_TYPE_CATEGORIES.map((c) => (
+            <option key={c.code} value={c.code}>
+              {c.label} ({c.code})
+            </option>
+          ))}
+        </select>
+      </div>
+
+      {!isNew || !copyFrom.trim() ? (
+        <div
+          style={{
+            display: "flex",
+            flexDirection: "column",
+            gap: "8px",
+            marginBottom: "12px",
+          }}
+        >
+          <label style={{ display: "flex", alignItems: "center", gap: "8px" }}>
+            <input
+              type="checkbox"
+              data-testid="developer-rt-allow-cloning"
+              checked={allowCloning}
+              disabled={fieldsDisabled}
+              onChange={(e) => setAllowCloning(e.target.checked)}
+            />
+            {DEV_MSG.RT_FORM_ALLOW_CLONE}
+          </label>
+          <label style={{ display: "flex", alignItems: "center", gap: "8px" }}>
+            <input
+              type="checkbox"
+              data-testid="developer-rt-owner-revision"
+              checked={useOwnerRevision}
+              disabled={fieldsDisabled}
+              onChange={(e) => setUseOwnerRevision(e.target.checked)}
+            />
+            {DEV_MSG.RT_FORM_OWNER_REV}
+          </label>
+          <label style={{ display: "flex", alignItems: "center", gap: "8px" }}>
+            <input
+              type="checkbox"
+              data-testid="developer-rt-dependent-revision"
+              checked={useDependentRevision}
+              disabled={fieldsDisabled}
+              onChange={(e) => setUseDependentRevision(e.target.checked)}
+            />
+            {DEV_MSG.RT_FORM_DEP_REV}
+          </label>
+        </div>
+      ) : null}
+    </>
+  );
+  const cloneSection = (
+    <section data-testid="developer-rt-clone-overrides" style={{ marginBottom: "16px" }}>
+      <h3 style={{ fontSize: "1rem", margin: "0 0 4px" }}>{DEV_MSG.RT_CLONE_OVERRIDES}</h3>
+      <p style={{ color: catalogColors.muted, fontSize: "0.85rem", margin: "0 0 8px" }}>
+        {DEV_MSG.RT_CLONE_HINT}
+      </p>
+      {cloneRows.length === 0 ? (
+        <p
+          data-testid="developer-rt-clone-empty"
+          style={{ color: catalogColors.empty, margin: "0 0 8px" }}
+        >
+          {DEV_MSG.RT_CLONE_EMPTY}
+        </p>
+      ) : (
+        <div style={{ overflowX: "auto" }}>
+          <table
+            data-testid="developer-rt-clone-table"
+            style={{ width: "100%", borderCollapse: "collapse", fontSize: "0.9rem" }}
+          >
+            <thead>
+              <tr style={tableHeaderRow}>
+                <th style={{ padding: "8px" }}>{DEV_MSG.RT_CLONE_FIELD}</th>
+                <th style={{ padding: "8px" }}>{DEV_MSG.RT_CLONE_EXT}</th>
+                <th style={{ padding: "8px" }}>{DEV_MSG.RT_CLONE_PARAMS}</th>
+                {userWritable ? <th style={{ padding: "8px" }} /> : null}
+              </tr>
+            </thead>
+            <tbody>
+              {cloneRows.map((row, i) => (
+                <tr key={`clone-${i}`} style={tableRow}>
+                  <td style={{ padding: "8px" }}>
+                    <input
+                      data-testid={`developer-rt-clone-field-${i}`}
+                      aria-label={DEV_MSG.RT_CLONE_FIELD}
+                      style={{ ...inputStyle, fontFamily: "monospace", width: "100%" }}
+                      value={row.fieldName}
+                      disabled={fieldsDisabled}
+                      onChange={(e) => {
+                        const next = [...cloneRows];
+                        next[i] = { ...next[i], fieldName: e.target.value };
+                        setCloneRows(next);
+                      }}
+                    />
+                  </td>
+                  <td style={{ padding: "8px" }}>
+                    <input
+                      data-testid={`developer-rt-clone-ext-${i}`}
+                      aria-label={DEV_MSG.RT_CLONE_EXT}
+                      style={{ ...inputStyle, fontFamily: "monospace", width: "100%" }}
+                      value={row.extensionRef}
+                      disabled={fieldsDisabled}
+                      onChange={(e) => {
+                        const next = [...cloneRows];
+                        next[i] = { ...next[i], extensionRef: e.target.value };
+                        setCloneRows(next);
+                      }}
+                    />
+                  </td>
+                  <td style={{ padding: "8px" }}>
+                    <input
+                      data-testid={`developer-rt-clone-params-${i}`}
+                      aria-label={DEV_MSG.RT_CLONE_PARAMS}
+                      style={{ ...inputStyle, fontFamily: "monospace", width: "100%" }}
+                      value={row.paramsText}
+                      disabled={fieldsDisabled}
+                      onChange={(e) => {
+                        const next = [...cloneRows];
+                        next[i] = { ...next[i], paramsText: e.target.value };
+                        setCloneRows(next);
+                      }}
+                    />
+                  </td>
+                  {userWritable ? (
+                    <td style={{ padding: "8px" }}>
+                      <button
+                        type="button"
+                        data-testid={`developer-rt-clone-remove-${i}`}
+                        aria-label={DEV_MSG.RT_CLONE_REMOVE}
+                        disabled={fieldsDisabled}
+                        onClick={() =>
+                          setCloneRows(cloneRows.filter((_, idx) => idx !== i))
+                        }
+                        style={{
+                          padding: "6px 10px",
+                          background: "transparent",
+                          border: `1px solid ${catalogColors.softBorder}`,
+                          borderRadius: "4px",
+                          cursor: fieldsDisabled ? "not-allowed" : "pointer",
+                        }}
+                      >
+                        {DEV_MSG.RT_CLONE_REMOVE}
+                      </button>
+                    </td>
+                  ) : null}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+      {userWritable ? (
+        <button
+          type="button"
+          data-testid="developer-rt-clone-add"
+          disabled={fieldsDisabled}
+          onClick={() =>
+            setCloneRows([
+              ...cloneRows,
+              { fieldName: "", extensionRef: "", paramsText: "" },
+            ])
+          }
+          style={{
+            marginTop: "8px",
+            padding: "6px 12px",
+            background: "transparent",
+            border: `1px solid ${catalogColors.softBorder}`,
+            borderRadius: "4px",
+            cursor: fieldsDisabled ? "not-allowed" : "pointer",
+          }}
+        >
+          {DEV_MSG.RT_CLONE_ADD}
+        </button>
+      ) : null}
+      {cloneIncomplete ? (
+        <p
+          data-testid="developer-rt-clone-incomplete"
+          style={{ color: "#c53030", fontSize: "0.85rem", margin: "8px 0 0" }}
+        >
+          {DEV_MSG.RT_CLONE_INCOMPLETE}
+        </p>
+      ) : null}
+    </section>
+  );
+  const saveRow = (
+    <>
+    {userWritable ? (
+      <div style={{ display: "flex", gap: "8px", flexWrap: "wrap", marginBottom: "16px" }}>
+        <button
+          type="button"
+          data-testid="developer-rt-save"
+          aria-label={DEV_MSG.RT_SAVE}
+          disabled={!canSave}
+          onClick={() => void handleSave()}
+          style={{
+            padding: "8px 16px",
+            background: canSave ? catalogColors.accent : catalogColors.disabled,
+            color: "#fff",
+            border: "none",
+            borderRadius: "4px",
+            cursor: canSave ? "pointer" : "not-allowed",
+          }}
+        >
+          {DEV_MSG.RT_SAVE}
+        </button>
+        <button
+          type="button"
+          data-testid="developer-rt-cancel"
+          disabled={busy}
+          onClick={onBack}
+          style={{
+            padding: "8px 16px",
+            background: "transparent",
+            border: `1px solid ${catalogColors.softBorder}`,
+            borderRadius: "4px",
+            cursor: "pointer",
+          }}
+        >
+          {DEV_MSG.RT_CANCEL}
+        </button>
+        {!isNew && writeKey ? (
+          <button
+            type="button"
+            data-testid="developer-rt-delete"
+            aria-label={DEV_MSG.RT_DELETE}
+            disabled={busy}
+            onClick={requestDelete}
+            style={{
+              padding: "8px 16px",
+              background: "#c53030",
+              color: "#fff",
+              border: "none",
+              borderRadius: "4px",
+              cursor: busy ? "wait" : "pointer",
+              marginLeft: "auto",
+            }}
+          >
+            {DEV_MSG.RT_DELETE}
+          </button>
+        ) : null}
+      </div>
+    ) : null}
+    </>
+  );
+  const detailSections = (
+    <>
+    {!isNew && detail ? (
+      <>
+        <section data-testid="developer-rt-effects">
+          <h3 style={{ fontSize: "1rem" }}>{DEV_MSG.RT_EFFECTS}</h3>
+          <p style={{ color: catalogColors.muted, fontSize: "0.85rem" }}>
+            {DEV_MSG.RT_EFFECT_COND_HINT}
+          </p>
+          {effectsIncomplete ? (
+            <p data-testid="developer-rt-effect-incomplete" style={errorAlert}>
+              {DEV_MSG.RT_EFFECT_COND_INCOMPLETE}
+            </p>
+          ) : null}
+          {effects.length === 0 ? (
+            <p style={{ color: catalogColors.empty }}>{DEV_MSG.RT_NONE}</p>
+          ) : (
+            <div style={{ overflowX: "auto" }}>
+              <table
+                data-testid="developer-rt-effects-table"
+                style={{ width: "100%", borderCollapse: "collapse", fontSize: "0.9rem" }}
+              >
+                <thead>
+                  <tr style={tableHeaderRow}>
+                    <th style={{ padding: "8px" }}>{DEV_MSG.RT_COL_EFFECT}</th>
+                    <th style={{ padding: "8px" }}>{DEV_MSG.RT_COL_ENDPOINT}</th>
+                    <th style={{ padding: "8px" }}>{DEV_MSG.RT_COL_EXTREF}</th>
+                    <th style={{ padding: "8px" }}>{DEV_MSG.RT_COL_CONDITIONS}</th>
+                    <th style={{ padding: "8px" }}>{DEV_MSG.RT_COL_EXECCONTEXT}</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {effects.map((e, i) => (
+                    <tr key={`${e.name || e.extensionRef || "e"}-${i}`} style={tableRow}>
+                      <td style={{ padding: "8px", fontFamily: "monospace" }}>
+                        {e.name || "—"}
+                      </td>
+                      <td style={{ padding: "8px" }}>{e.activationEndPoint || "—"}</td>
+                      <td style={{ padding: "8px", ...monoCell, fontSize: "0.85rem" }}>
+                        {e.extensionRef || "—"}
+                      </td>
+                      <td style={{ padding: "8px", verticalAlign: "top" }}>
+                        {e.conditions.length === 0 ? (
+                          <p
+                            data-testid={`developer-rt-effect-cond-empty-${i}`}
+                            style={{ color: catalogColors.empty, margin: 0 }}
+                          >
+                            {DEV_MSG.RT_EFFECT_COND_EMPTY}
+                          </p>
+                        ) : (
+                          e.conditions.map((c, ci) => (
+                            <div
+                              key={ci}
+                              data-testid={`developer-rt-effect-cond-${i}-${ci}`}
+                              style={{ display: "flex", gap: "4px", marginBottom: "4px" }}
+                            >
+                              <input
+                                data-testid={`developer-rt-effect-cond-var-${i}-${ci}`}
+                                value={c.variable}
+                                disabled={fieldsDisabled}
+                                aria-label={DEV_MSG.RT_EFFECT_COND_VAR}
+                                onChange={(ev) => {
+                                  const next = [...effectRows];
+                                  const conds = [...next[i].conditions];
+                                  conds[ci] = { ...conds[ci], variable: ev.target.value };
+                                  next[i] = { ...next[i], conditions: conds };
+                                  setEffectRows(next);
+                                }}
+                                style={{ ...inputStyle, width: "7rem" }}
+                              />
+                              <input
+                                data-testid={`developer-rt-effect-cond-op-${i}-${ci}`}
+                                value={c.operator}
+                                disabled={fieldsDisabled}
+                                aria-label={DEV_MSG.RT_EFFECT_COND_OP}
+                                onChange={(ev) => {
+                                  const next = [...effectRows];
+                                  const conds = [...next[i].conditions];
+                                  conds[ci] = { ...conds[ci], operator: ev.target.value };
+                                  next[i] = { ...next[i], conditions: conds };
+                                  setEffectRows(next);
+                                }}
+                                style={{ ...inputStyle, width: "4rem" }}
+                              />
+                              <input
+                                data-testid={`developer-rt-effect-cond-value-${i}-${ci}`}
+                                value={c.value}
+                                disabled={fieldsDisabled}
+                                aria-label={DEV_MSG.RT_EFFECT_COND_VALUE}
+                                onChange={(ev) => {
+                                  const next = [...effectRows];
+                                  const conds = [...next[i].conditions];
+                                  conds[ci] = { ...conds[ci], value: ev.target.value };
+                                  next[i] = { ...next[i], conditions: conds };
+                                  setEffectRows(next);
+                                }}
+                                style={{ ...inputStyle, width: "7rem" }}
+                              />
+                              {userWritable ? (
+                                <button
+                                  type="button"
+                                  data-testid={`developer-rt-effect-cond-remove-${i}-${ci}`}
+                                  disabled={busy}
+                                  onClick={() => {
+                                    const next = [...effectRows];
+                                    next[i] = {
+                                      ...next[i],
+                                      conditions: next[i].conditions.filter(
+                                        (_, idx) => idx !== ci,
+                                      ),
+                                    };
+                                    setEffectRows(next);
+                                  }}
+                                >
+                                  {DEV_MSG.RT_EFFECT_COND_REMOVE}
+                                </button>
+                              ) : null}
+                            </div>
+                          ))
+                        )}
+                        {userWritable ? (
+                          <button
+                            type="button"
+                            data-testid={`developer-rt-effect-cond-add-${i}`}
+                            disabled={busy}
+                            onClick={() => {
+                              const next = [...effectRows];
+                              next[i] = {
+                                ...next[i],
+                                conditions: [
+                                  ...next[i].conditions,
+                                  { variable: "", operator: "=", value: "" },
+                                ],
+                              };
+                              setEffectRows(next);
+                            }}
+                          >
+                            {DEV_MSG.RT_EFFECT_COND_ADD}
+                          </button>
+                        ) : null}
+                      </td>
+                      <td style={{ padding: "8px", verticalAlign: "top" }}>
+                        <div data-testid={`developer-rt-effect-ctx-${i}`}>
+                          {RELATIONSHIP_TYPE_EXECUTION_CONTEXTS.map((ctx) => {
+                            const checked = e.executionContexts.includes(ctx);
+                            return (
+                              <label
+                                key={ctx}
+                                style={{ display: "block", fontSize: "0.8rem" }}
+                              >
+                                <input
+                                  type="checkbox"
+                                  data-testid={`developer-rt-effect-ctx-${i}-${ctx}`}
+                                  disabled={fieldsDisabled}
+                                  checked={checked}
+                                  onChange={(ev) => {
+                                    const next = [...effectRows];
+                                    const set = new Set(next[i].executionContexts);
+                                    if (ev.target.checked) {
+                                      set.add(ctx);
+                                    } else {
+                                      set.delete(ctx);
+                                    }
+                                    next[i] = {
+                                      ...next[i],
+                                      executionContexts: Array.from(set),
+                                    };
+                                    setEffectRows(next);
+                                  }}
+                                />{" "}
+                                {ctx}
+                              </label>
+                            );
+                          })}
+                        </div>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </section>
+
+        <section style={{ marginTop: "16px" }} data-testid="developer-rt-sysprops">
+          <h3 style={{ fontSize: "1rem" }}>{DEV_MSG.RT_SYS_PROPS}</h3>
+          {sysProps.length === 0 ? (
+            <p style={{ color: catalogColors.empty }}>{DEV_MSG.RT_NONE}</p>
+          ) : (
+            <div style={{ overflowX: "auto" }}>
+              <table
+                data-testid="developer-rt-sysprops-table"
+                style={{ width: "100%", borderCollapse: "collapse", fontSize: "0.9rem" }}
+              >
+                <thead>
+                  <tr style={tableHeaderRow}>
+                    <th style={{ padding: "8px" }}>{DEV_MSG.RT_COL_PROP}</th>
+                    <th style={{ padding: "8px" }}>{DEV_MSG.RT_COL_VALUE}</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {sysProps.map((p, i) => (
+                    <tr key={`${p.name ?? "p"}-${i}`} style={tableRow}>
+                      <td style={{ padding: "8px", fontFamily: "monospace" }}>
+                        {p.name || "—"}
+                      </td>
+                      <td style={{ padding: "8px" }}>{p.value ?? "—"}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </section>
+
+        <section style={{ marginTop: "16px" }} data-testid="developer-rt-userprops">
+          <h3 style={{ fontSize: "1rem" }}>{DEV_MSG.RT_USER_PROPS}</h3>
+          {userProps.length === 0 ? (
+            <p style={{ color: catalogColors.empty }}>{DEV_MSG.RT_NONE}</p>
+          ) : (
+            <div style={{ overflowX: "auto" }}>
+              <table
+                data-testid="developer-rt-userprops-table"
+                style={{ width: "100%", borderCollapse: "collapse", fontSize: "0.9rem" }}
+              >
+                <thead>
+                  <tr style={tableHeaderRow}>
+                    <th style={{ padding: "8px" }}>{DEV_MSG.RT_COL_PROP}</th>
+                    <th style={{ padding: "8px" }}>{DEV_MSG.RT_COL_VALUE}</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {userProps.map((p, i) => (
+                    <tr key={`${p.name ?? "up"}-${i}`} style={tableRow}>
+                      <td style={{ padding: "8px", fontFamily: "monospace" }}>
+                        {p.name || "—"}
+                      </td>
+                      <td style={{ padding: "8px" }}>{p.value ?? "—"}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </section>
+
+        {gaps.length > 0 ? (
+        <section style={{ marginTop: "16px" }} data-testid="developer-rt-gaps">
+          <h3 style={{ fontSize: "1rem" }}>{DEV_MSG.RT_GAPS}</h3>
+          <ul style={{ color: catalogColors.muted, fontSize: "0.9rem" }}>
+            {gaps.map((g) => (
+              <li key={g}>{g}</li>
+            ))}
+          </ul>
+        </section>
+        ) : null}
+      </>
+    ) : null}
+    </>
+  );
+
   return (
     <div data-testid="developer-rt-detail">
-      <button
-        type="button"
-        onClick={onBack}
-        data-testid="developer-rt-back"
-        aria-label={DEV_MSG.RT_BACK}
-        style={backButton}
-      >
-        ← {DEV_MSG.RT_BACK}
-      </button>
+      {!isNew ? (
+        <button
+          type="button"
+          onClick={onBack}
+          data-testid="developer-rt-back"
+          aria-label={DEV_MSG.RT_BACK}
+          style={backButton}
+        >
+          ← {DEV_MSG.RT_BACK}
+        </button>
+      ) : null}
 
       {error ? (
         <div role="alert" data-testid="developer-rt-detail-error" style={errorAlert}>
@@ -529,613 +1175,39 @@ export function RelationshipTypeDetailPanel({
 
       {!loading && (isNew || detail) ? (
         <>
-          <header style={{ marginBottom: "16px" }}>
-            <h2 style={{ margin: "0 0 4px" }} data-testid="developer-rt-detail-title">
-              {title}
-            </h2>
-            {!isNew && detail?.name ? (
-              <div style={{ fontFamily: "monospace", color: catalogColors.muted }}>
-                {detail.name}
-              </div>
-            ) : null}
-          </header>
-
-          {system ? (
-            <p
-              data-testid="developer-rt-system-readonly"
-              style={{ color: catalogColors.muted, marginBottom: "12px" }}
-            >
-              {DEV_MSG.RT_SYSTEM_READONLY}
-            </p>
-          ) : null}
-
-          <div style={fieldStyle}>
-            <label htmlFor="rt-name">{DEV_MSG.RT_FORM_NAME}</label>
-            <input
-              id="rt-name"
-              data-testid="developer-rt-name"
-              style={{ ...inputStyle, fontFamily: "monospace" }}
-              value={name}
-              disabled={!isNew || busy}
-              readOnly={!isNew}
-              onChange={(e) => setName(e.target.value)}
-              autoComplete="off"
-            />
-            <span style={{ color: catalogColors.muted, fontSize: "0.85rem" }}>
-              {isNew ? DEV_MSG.RT_NAME_HINT : DEV_MSG.RT_NAME_READONLY}
-            </span>
-            {isNew && name.trim() && !isValidRelationshipTypeName(name) ? (
-              <span
-                data-testid="developer-rt-name-invalid"
-                style={{ color: "#c53030", fontSize: "0.85rem" }}
-              >
-                {DEV_MSG.RT_INVALID}
-              </span>
-            ) : null}
-          </div>
-
-          <div style={fieldStyle}>
-            <label htmlFor="rt-label">{DEV_MSG.RT_FORM_LABEL}</label>
-            <input
-              id="rt-label"
-              data-testid="developer-rt-label"
-              style={inputStyle}
-              value={label}
-              disabled={fieldsDisabled}
-              onChange={(e) => setLabel(e.target.value)}
-            />
-          </div>
-
-          <div style={fieldStyle}>
-            <label htmlFor="rt-desc">{DEV_MSG.RT_FORM_DESCRIPTION}</label>
-            <input
-              id="rt-desc"
-              data-testid="developer-rt-description"
-              style={inputStyle}
-              value={description}
-              disabled={fieldsDisabled}
-              onChange={(e) => setDescription(e.target.value)}
-            />
-          </div>
-
           {isNew ? (
-            <div style={fieldStyle}>
-              <label htmlFor="rt-copy-from">{DEV_MSG.RT_FORM_COPY_FROM}</label>
-              <select
-                id="rt-copy-from"
-                data-testid="developer-rt-copy-from"
-                style={inputStyle}
-                value={copyFrom}
-                disabled={busy}
-                onChange={(e) => {
-                  const next = e.target.value;
-                  setCopyFrom(next);
-                  if (next) {
-                    setCategory("");
-                  }
-                }}
-              >
-                <option value="">{DEV_MSG.RT_COPY_NONE}</option>
-                {copyFromOptions.map((t) => (
-                  <option key={t.name} value={t.name}>
-                    {t.name}
-                    {t.systemType ? ` (${DEV_MSG.RT_FLAG_SYSTEM})` : ""}
-                    {t.label && t.label !== t.name ? ` — ${t.label}` : ""}
-                  </option>
-                ))}
-              </select>
-              <span style={{ color: catalogColors.muted, fontSize: "0.85rem" }}>
-                {DEV_MSG.RT_COPY_FROM_HINT}
-              </span>
-            </div>
-          ) : null}
-
-          <div style={fieldStyle}>
-            <label htmlFor="rt-category">{DEV_MSG.RT_FORM_CATEGORY}</label>
-            <select
-              id="rt-category"
-              data-testid="developer-rt-category"
-              style={inputStyle}
-              value={category}
-              disabled={fieldsDisabled || (isNew && copyFrom.trim().length > 0)}
-              onChange={(e) => setCategory(e.target.value)}
+            <DeveloperCreateWizardShell
+              testIdPrefix="developer-rt-create"
+              title={DEV_MSG.RT_NEW}
+              titleTestId="developer-rt-detail-title"
+              exitLabel={DEV_MSG.RT_BACK}
+              exitTestId="developer-rt-back"
+              exitAriaLabel={DEV_MSG.RT_BACK}
+              onExit={onBack}
+              steps={RT_CREATE_STEPS}
+              stepIndex={createStep}
+              onStepChange={setCreateStep}
+              canAdvance={canAdvanceCreate}
+              busy={busy}
             >
-              <option value="">{isNew ? DEV_MSG.RT_CATEGORY_REQUIRED : "—"}</option>
-              {RELATIONSHIP_TYPE_CATEGORIES.map((c) => (
-                <option key={c.code} value={c.code}>
-                  {c.label} ({c.code})
-                </option>
-              ))}
-            </select>
-          </div>
-
-          {!isNew || !copyFrom.trim() ? (
-            <div
-              style={{
-                display: "flex",
-                flexDirection: "column",
-                gap: "8px",
-                marginBottom: "12px",
-              }}
-            >
-              <label style={{ display: "flex", alignItems: "center", gap: "8px" }}>
-                <input
-                  type="checkbox"
-                  data-testid="developer-rt-allow-cloning"
-                  checked={allowCloning}
-                  disabled={fieldsDisabled}
-                  onChange={(e) => setAllowCloning(e.target.checked)}
-                />
-                {DEV_MSG.RT_FORM_ALLOW_CLONE}
-              </label>
-              <label style={{ display: "flex", alignItems: "center", gap: "8px" }}>
-                <input
-                  type="checkbox"
-                  data-testid="developer-rt-owner-revision"
-                  checked={useOwnerRevision}
-                  disabled={fieldsDisabled}
-                  onChange={(e) => setUseOwnerRevision(e.target.checked)}
-                />
-                {DEV_MSG.RT_FORM_OWNER_REV}
-              </label>
-              <label style={{ display: "flex", alignItems: "center", gap: "8px" }}>
-                <input
-                  type="checkbox"
-                  data-testid="developer-rt-dependent-revision"
-                  checked={useDependentRevision}
-                  disabled={fieldsDisabled}
-                  onChange={(e) => setUseDependentRevision(e.target.checked)}
-                />
-                {DEV_MSG.RT_FORM_DEP_REV}
-              </label>
-            </div>
-          ) : null}
-
-          <section data-testid="developer-rt-clone-overrides" style={{ marginBottom: "16px" }}>
-            <h3 style={{ fontSize: "1rem", margin: "0 0 4px" }}>{DEV_MSG.RT_CLONE_OVERRIDES}</h3>
-            <p style={{ color: catalogColors.muted, fontSize: "0.85rem", margin: "0 0 8px" }}>
-              {DEV_MSG.RT_CLONE_HINT}
-            </p>
-            {cloneRows.length === 0 ? (
-              <p
-                data-testid="developer-rt-clone-empty"
-                style={{ color: catalogColors.empty, margin: "0 0 8px" }}
-              >
-                {DEV_MSG.RT_CLONE_EMPTY}
-              </p>
-            ) : (
-              <div style={{ overflowX: "auto" }}>
-                <table
-                  data-testid="developer-rt-clone-table"
-                  style={{ width: "100%", borderCollapse: "collapse", fontSize: "0.9rem" }}
-                >
-                  <thead>
-                    <tr style={tableHeaderRow}>
-                      <th style={{ padding: "8px" }}>{DEV_MSG.RT_CLONE_FIELD}</th>
-                      <th style={{ padding: "8px" }}>{DEV_MSG.RT_CLONE_EXT}</th>
-                      <th style={{ padding: "8px" }}>{DEV_MSG.RT_CLONE_PARAMS}</th>
-                      {userWritable ? <th style={{ padding: "8px" }} /> : null}
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {cloneRows.map((row, i) => (
-                      <tr key={`clone-${i}`} style={tableRow}>
-                        <td style={{ padding: "8px" }}>
-                          <input
-                            data-testid={`developer-rt-clone-field-${i}`}
-                            aria-label={DEV_MSG.RT_CLONE_FIELD}
-                            style={{ ...inputStyle, fontFamily: "monospace", width: "100%" }}
-                            value={row.fieldName}
-                            disabled={fieldsDisabled}
-                            onChange={(e) => {
-                              const next = [...cloneRows];
-                              next[i] = { ...next[i], fieldName: e.target.value };
-                              setCloneRows(next);
-                            }}
-                          />
-                        </td>
-                        <td style={{ padding: "8px" }}>
-                          <input
-                            data-testid={`developer-rt-clone-ext-${i}`}
-                            aria-label={DEV_MSG.RT_CLONE_EXT}
-                            style={{ ...inputStyle, fontFamily: "monospace", width: "100%" }}
-                            value={row.extensionRef}
-                            disabled={fieldsDisabled}
-                            onChange={(e) => {
-                              const next = [...cloneRows];
-                              next[i] = { ...next[i], extensionRef: e.target.value };
-                              setCloneRows(next);
-                            }}
-                          />
-                        </td>
-                        <td style={{ padding: "8px" }}>
-                          <input
-                            data-testid={`developer-rt-clone-params-${i}`}
-                            aria-label={DEV_MSG.RT_CLONE_PARAMS}
-                            style={{ ...inputStyle, fontFamily: "monospace", width: "100%" }}
-                            value={row.paramsText}
-                            disabled={fieldsDisabled}
-                            onChange={(e) => {
-                              const next = [...cloneRows];
-                              next[i] = { ...next[i], paramsText: e.target.value };
-                              setCloneRows(next);
-                            }}
-                          />
-                        </td>
-                        {userWritable ? (
-                          <td style={{ padding: "8px" }}>
-                            <button
-                              type="button"
-                              data-testid={`developer-rt-clone-remove-${i}`}
-                              aria-label={DEV_MSG.RT_CLONE_REMOVE}
-                              disabled={fieldsDisabled}
-                              onClick={() =>
-                                setCloneRows(cloneRows.filter((_, idx) => idx !== i))
-                              }
-                              style={{
-                                padding: "6px 10px",
-                                background: "transparent",
-                                border: `1px solid ${catalogColors.softBorder}`,
-                                borderRadius: "4px",
-                                cursor: fieldsDisabled ? "not-allowed" : "pointer",
-                              }}
-                            >
-                              {DEV_MSG.RT_CLONE_REMOVE}
-                            </button>
-                          </td>
-                        ) : null}
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            )}
-            {userWritable ? (
-              <button
-                type="button"
-                data-testid="developer-rt-clone-add"
-                disabled={fieldsDisabled}
-                onClick={() =>
-                  setCloneRows([
-                    ...cloneRows,
-                    { fieldName: "", extensionRef: "", paramsText: "" },
-                  ])
-                }
-                style={{
-                  marginTop: "8px",
-                  padding: "6px 12px",
-                  background: "transparent",
-                  border: `1px solid ${catalogColors.softBorder}`,
-                  borderRadius: "4px",
-                  cursor: fieldsDisabled ? "not-allowed" : "pointer",
-                }}
-              >
-                {DEV_MSG.RT_CLONE_ADD}
-              </button>
-            ) : null}
-            {cloneIncomplete ? (
-              <p
-                data-testid="developer-rt-clone-incomplete"
-                style={{ color: "#c53030", fontSize: "0.85rem", margin: "8px 0 0" }}
-              >
-                {DEV_MSG.RT_CLONE_INCOMPLETE}
-              </p>
-            ) : null}
-          </section>
-
-          {userWritable ? (
-            <div style={{ display: "flex", gap: "8px", flexWrap: "wrap", marginBottom: "16px" }}>
-              <button
-                type="button"
-                data-testid="developer-rt-save"
-                aria-label={DEV_MSG.RT_SAVE}
-                disabled={!canSave}
-                onClick={() => void handleSave()}
-                style={{
-                  padding: "8px 16px",
-                  background: canSave ? catalogColors.accent : catalogColors.disabled,
-                  color: "#fff",
-                  border: "none",
-                  borderRadius: "4px",
-                  cursor: canSave ? "pointer" : "not-allowed",
-                }}
-              >
-                {DEV_MSG.RT_SAVE}
-              </button>
-              <button
-                type="button"
-                data-testid="developer-rt-cancel"
-                disabled={busy}
-                onClick={onBack}
-                style={{
-                  padding: "8px 16px",
-                  background: "transparent",
-                  border: `1px solid ${catalogColors.softBorder}`,
-                  borderRadius: "4px",
-                  cursor: "pointer",
-                }}
-              >
-                {DEV_MSG.RT_CANCEL}
-              </button>
-              {!isNew && writeKey ? (
-                <button
-                  type="button"
-                  data-testid="developer-rt-delete"
-                  aria-label={DEV_MSG.RT_DELETE}
-                  disabled={busy}
-                  onClick={requestDelete}
-                  style={{
-                    padding: "8px 16px",
-                    background: "#c53030",
-                    color: "#fff",
-                    border: "none",
-                    borderRadius: "4px",
-                    cursor: busy ? "wait" : "pointer",
-                    marginLeft: "auto",
-                  }}
-                >
-                  {DEV_MSG.RT_DELETE}
-                </button>
-              ) : null}
-            </div>
-          ) : null}
-
-          {!isNew && detail ? (
+              {createStep === 0 ? (
+                identityFields
+              ) : (
+                <>
+                  {cloneSection}
+                  {saveRow}
+                </>
+              )}
+            </DeveloperCreateWizardShell>
+          ) : (
             <>
-              <section data-testid="developer-rt-effects">
-                <h3 style={{ fontSize: "1rem" }}>{DEV_MSG.RT_EFFECTS}</h3>
-                <p style={{ color: catalogColors.muted, fontSize: "0.85rem" }}>
-                  {DEV_MSG.RT_EFFECT_COND_HINT}
-                </p>
-                {effectsIncomplete ? (
-                  <p data-testid="developer-rt-effect-incomplete" style={errorAlert}>
-                    {DEV_MSG.RT_EFFECT_COND_INCOMPLETE}
-                  </p>
-                ) : null}
-                {effects.length === 0 ? (
-                  <p style={{ color: catalogColors.empty }}>{DEV_MSG.RT_NONE}</p>
-                ) : (
-                  <div style={{ overflowX: "auto" }}>
-                    <table
-                      data-testid="developer-rt-effects-table"
-                      style={{ width: "100%", borderCollapse: "collapse", fontSize: "0.9rem" }}
-                    >
-                      <thead>
-                        <tr style={tableHeaderRow}>
-                          <th style={{ padding: "8px" }}>{DEV_MSG.RT_COL_EFFECT}</th>
-                          <th style={{ padding: "8px" }}>{DEV_MSG.RT_COL_ENDPOINT}</th>
-                          <th style={{ padding: "8px" }}>{DEV_MSG.RT_COL_EXTREF}</th>
-                          <th style={{ padding: "8px" }}>{DEV_MSG.RT_COL_CONDITIONS}</th>
-                          <th style={{ padding: "8px" }}>{DEV_MSG.RT_COL_EXECCONTEXT}</th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {effects.map((e, i) => (
-                          <tr key={`${e.name || e.extensionRef || "e"}-${i}`} style={tableRow}>
-                            <td style={{ padding: "8px", fontFamily: "monospace" }}>
-                              {e.name || "—"}
-                            </td>
-                            <td style={{ padding: "8px" }}>{e.activationEndPoint || "—"}</td>
-                            <td style={{ padding: "8px", ...monoCell, fontSize: "0.85rem" }}>
-                              {e.extensionRef || "—"}
-                            </td>
-                            <td style={{ padding: "8px", verticalAlign: "top" }}>
-                              {e.conditions.length === 0 ? (
-                                <p
-                                  data-testid={`developer-rt-effect-cond-empty-${i}`}
-                                  style={{ color: catalogColors.empty, margin: 0 }}
-                                >
-                                  {DEV_MSG.RT_EFFECT_COND_EMPTY}
-                                </p>
-                              ) : (
-                                e.conditions.map((c, ci) => (
-                                  <div
-                                    key={ci}
-                                    data-testid={`developer-rt-effect-cond-${i}-${ci}`}
-                                    style={{ display: "flex", gap: "4px", marginBottom: "4px" }}
-                                  >
-                                    <input
-                                      data-testid={`developer-rt-effect-cond-var-${i}-${ci}`}
-                                      value={c.variable}
-                                      disabled={fieldsDisabled}
-                                      aria-label={DEV_MSG.RT_EFFECT_COND_VAR}
-                                      onChange={(ev) => {
-                                        const next = [...effectRows];
-                                        const conds = [...next[i].conditions];
-                                        conds[ci] = { ...conds[ci], variable: ev.target.value };
-                                        next[i] = { ...next[i], conditions: conds };
-                                        setEffectRows(next);
-                                      }}
-                                      style={{ ...inputStyle, width: "7rem" }}
-                                    />
-                                    <input
-                                      data-testid={`developer-rt-effect-cond-op-${i}-${ci}`}
-                                      value={c.operator}
-                                      disabled={fieldsDisabled}
-                                      aria-label={DEV_MSG.RT_EFFECT_COND_OP}
-                                      onChange={(ev) => {
-                                        const next = [...effectRows];
-                                        const conds = [...next[i].conditions];
-                                        conds[ci] = { ...conds[ci], operator: ev.target.value };
-                                        next[i] = { ...next[i], conditions: conds };
-                                        setEffectRows(next);
-                                      }}
-                                      style={{ ...inputStyle, width: "4rem" }}
-                                    />
-                                    <input
-                                      data-testid={`developer-rt-effect-cond-value-${i}-${ci}`}
-                                      value={c.value}
-                                      disabled={fieldsDisabled}
-                                      aria-label={DEV_MSG.RT_EFFECT_COND_VALUE}
-                                      onChange={(ev) => {
-                                        const next = [...effectRows];
-                                        const conds = [...next[i].conditions];
-                                        conds[ci] = { ...conds[ci], value: ev.target.value };
-                                        next[i] = { ...next[i], conditions: conds };
-                                        setEffectRows(next);
-                                      }}
-                                      style={{ ...inputStyle, width: "7rem" }}
-                                    />
-                                    {userWritable ? (
-                                      <button
-                                        type="button"
-                                        data-testid={`developer-rt-effect-cond-remove-${i}-${ci}`}
-                                        disabled={busy}
-                                        onClick={() => {
-                                          const next = [...effectRows];
-                                          next[i] = {
-                                            ...next[i],
-                                            conditions: next[i].conditions.filter(
-                                              (_, idx) => idx !== ci,
-                                            ),
-                                          };
-                                          setEffectRows(next);
-                                        }}
-                                      >
-                                        {DEV_MSG.RT_EFFECT_COND_REMOVE}
-                                      </button>
-                                    ) : null}
-                                  </div>
-                                ))
-                              )}
-                              {userWritable ? (
-                                <button
-                                  type="button"
-                                  data-testid={`developer-rt-effect-cond-add-${i}`}
-                                  disabled={busy}
-                                  onClick={() => {
-                                    const next = [...effectRows];
-                                    next[i] = {
-                                      ...next[i],
-                                      conditions: [
-                                        ...next[i].conditions,
-                                        { variable: "", operator: "=", value: "" },
-                                      ],
-                                    };
-                                    setEffectRows(next);
-                                  }}
-                                >
-                                  {DEV_MSG.RT_EFFECT_COND_ADD}
-                                </button>
-                              ) : null}
-                            </td>
-                            <td style={{ padding: "8px", verticalAlign: "top" }}>
-                              <div data-testid={`developer-rt-effect-ctx-${i}`}>
-                                {RELATIONSHIP_TYPE_EXECUTION_CONTEXTS.map((ctx) => {
-                                  const checked = e.executionContexts.includes(ctx);
-                                  return (
-                                    <label
-                                      key={ctx}
-                                      style={{ display: "block", fontSize: "0.8rem" }}
-                                    >
-                                      <input
-                                        type="checkbox"
-                                        data-testid={`developer-rt-effect-ctx-${i}-${ctx}`}
-                                        disabled={fieldsDisabled}
-                                        checked={checked}
-                                        onChange={(ev) => {
-                                          const next = [...effectRows];
-                                          const set = new Set(next[i].executionContexts);
-                                          if (ev.target.checked) {
-                                            set.add(ctx);
-                                          } else {
-                                            set.delete(ctx);
-                                          }
-                                          next[i] = {
-                                            ...next[i],
-                                            executionContexts: Array.from(set),
-                                          };
-                                          setEffectRows(next);
-                                        }}
-                                      />{" "}
-                                      {ctx}
-                                    </label>
-                                  );
-                                })}
-                              </div>
-                            </td>
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                  </div>
-                )}
-              </section>
-
-              <section style={{ marginTop: "16px" }} data-testid="developer-rt-sysprops">
-                <h3 style={{ fontSize: "1rem" }}>{DEV_MSG.RT_SYS_PROPS}</h3>
-                {sysProps.length === 0 ? (
-                  <p style={{ color: catalogColors.empty }}>{DEV_MSG.RT_NONE}</p>
-                ) : (
-                  <div style={{ overflowX: "auto" }}>
-                    <table
-                      data-testid="developer-rt-sysprops-table"
-                      style={{ width: "100%", borderCollapse: "collapse", fontSize: "0.9rem" }}
-                    >
-                      <thead>
-                        <tr style={tableHeaderRow}>
-                          <th style={{ padding: "8px" }}>{DEV_MSG.RT_COL_PROP}</th>
-                          <th style={{ padding: "8px" }}>{DEV_MSG.RT_COL_VALUE}</th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {sysProps.map((p, i) => (
-                          <tr key={`${p.name ?? "p"}-${i}`} style={tableRow}>
-                            <td style={{ padding: "8px", fontFamily: "monospace" }}>
-                              {p.name || "—"}
-                            </td>
-                            <td style={{ padding: "8px" }}>{p.value ?? "—"}</td>
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                  </div>
-                )}
-              </section>
-
-              <section style={{ marginTop: "16px" }} data-testid="developer-rt-userprops">
-                <h3 style={{ fontSize: "1rem" }}>{DEV_MSG.RT_USER_PROPS}</h3>
-                {userProps.length === 0 ? (
-                  <p style={{ color: catalogColors.empty }}>{DEV_MSG.RT_NONE}</p>
-                ) : (
-                  <div style={{ overflowX: "auto" }}>
-                    <table
-                      data-testid="developer-rt-userprops-table"
-                      style={{ width: "100%", borderCollapse: "collapse", fontSize: "0.9rem" }}
-                    >
-                      <thead>
-                        <tr style={tableHeaderRow}>
-                          <th style={{ padding: "8px" }}>{DEV_MSG.RT_COL_PROP}</th>
-                          <th style={{ padding: "8px" }}>{DEV_MSG.RT_COL_VALUE}</th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {userProps.map((p, i) => (
-                          <tr key={`${p.name ?? "up"}-${i}`} style={tableRow}>
-                            <td style={{ padding: "8px", fontFamily: "monospace" }}>
-                              {p.name || "—"}
-                            </td>
-                            <td style={{ padding: "8px" }}>{p.value ?? "—"}</td>
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                  </div>
-                )}
-              </section>
-
-              {gaps.length > 0 ? (
-              <section style={{ marginTop: "16px" }} data-testid="developer-rt-gaps">
-                <h3 style={{ fontSize: "1rem" }}>{DEV_MSG.RT_GAPS}</h3>
-                <ul style={{ color: catalogColors.muted, fontSize: "0.9rem" }}>
-                  {gaps.map((g) => (
-                    <li key={g}>{g}</li>
-                  ))}
-                </ul>
-              </section>
-              ) : null}
+              {rtHeader}
+              {identityFields}
+              {cloneSection}
+              {saveRow}
+              {detailSections}
             </>
-          ) : null}
+          )}
         </>
       ) : null}
 

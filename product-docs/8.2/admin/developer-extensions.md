@@ -45,10 +45,15 @@ Delete disabled.
 1. Sign in as **Admin** (write calls require the Admin role).
 2. Open **Developer → Extensions**, or deep-link
    `spa.jsp?entry=developer&section=extensions`.
-3. Click **New extension**. Enter a **name** (Java identifier), at least one
-   **interface** (one per line), and for Java handlers a **class name**
-   (`initParameters.className`). Handler defaults to `Java`. Save stays disabled
-   until those fields are valid.
+3. Click **New extension**. Create is a two-step wizard (shared
+   create-wizard chrome, #7530): step **1. Name and handler** takes the
+   **name** (Java identifier — **Continue** stays disabled until it is
+   valid) and the handler (defaults to `Java`). Step **2. Details and
+   create** takes at least one **interface** (one per line), and for Java
+   handlers a **class name** (`initParameters.className`), plus optional
+   deprecated flag, method map, runtime params, and init parameters. **Save**
+   stays disabled until those fields are valid. **Cancel** (either step, or
+   **Escape**) returns to the catalog and does not create the extension.
 4. Click **Save**. A duplicate FQN is **409**. Invalid input is **400**. A
    non-Admin session is **403**. After a successful create, the name and handler
    fields are read-only and the editor notice confirms the save. The catalog

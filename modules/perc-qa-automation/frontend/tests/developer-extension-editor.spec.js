@@ -153,14 +153,26 @@ test.describe("Developer extension editor (#4241 / SY-01)", () => {
 
     await page.locator('[data-testid="developer-ex-new"]').click();
     await expect(page.locator('[data-testid="developer-ex-detail"]')).toBeVisible();
-    const saveBtn = page.locator('[data-testid="developer-ex-save"]');
-    await expect(saveBtn).toBeDisabled();
+    await expect(
+      page.locator('[data-testid="developer-ex-create-wizard-steps"]'),
+    ).toBeVisible();
+    // Save lives on the details step — the identity step offers Continue.
+    await expect(page.locator('[data-testid="developer-ex-save"]')).toHaveCount(0);
     await expect(page.locator('[data-testid="developer-ex-delete"]')).toHaveCount(0);
+    const nextBtn = page.locator('[data-testid="developer-ex-create-wizard-next"]');
+    await expect(nextBtn).toBeDisabled();
 
     await page.locator('[data-testid="developer-ex-name"]').fill("has space");
-    await expect(saveBtn).toBeDisabled();
+    await expect(nextBtn).toBeDisabled();
     const name = uniqueExtensionName("qa4241");
     await page.locator('[data-testid="developer-ex-name"]').fill(name);
+    await expect(nextBtn).toBeEnabled();
+    await nextBtn.click();
+    await expect(
+      page.locator('[data-testid="developer-ex-create-wizard-step-1"]'),
+    ).toHaveAttribute("aria-current", "step");
+    const saveBtn = page.locator('[data-testid="developer-ex-save"]');
+    await expect(saveBtn).toBeDisabled();
     await page
       .locator('[data-testid="developer-ex-interfaces"]')
       .fill("com.percussion.extension.IPSUdfProcessor");
@@ -192,6 +204,7 @@ test.describe("Developer extension editor (#4241 / SY-01)", () => {
     await page.locator('[data-testid="developer-ex-new"]').click();
     await expect(page.locator('[data-testid="developer-ex-detail"]')).toBeVisible();
     await page.locator('[data-testid="developer-ex-name"]').fill(extName);
+    await page.locator('[data-testid="developer-ex-create-wizard-next"]').click();
     await page
       .locator('[data-testid="developer-ex-interfaces"]')
       .fill("com.percussion.extension.IPSUdfProcessor");

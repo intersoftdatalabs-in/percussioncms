@@ -34,12 +34,15 @@ match the current filter"; clearing the box restores the full list.
 1. Sign in as **Admin** (write calls require the Admin role).
 2. Open **Developer → Display Formats**, or deep-link
    `spa.jsp?entry=developer&section=display-formats`.
-3. Click **New display format**. Enter a **name**. Save stays disabled until
-   the name is valid (no spaces, no `*` / `%`, no `/` or `..`) and at least one
-   column is present. A blank name does not save. The create form starts with
-   **Content Title** (`sys_title`). Optional: label, description, and extra
-   columns from the field list. **Cancel** returns to the catalog and does not
-   create the format.
+3. Click **New display format**. Create is a two-step wizard (shared
+   create-wizard chrome, #7530): step **1. Name and label** takes the **name**
+   (required — **Continue** stays disabled until the name is valid: no
+   spaces, no `*` / `%`, no `/` or `..`), plus optional label and
+   description. Step **2. Columns and create** hosts the column list — the
+   form starts with **Content Title** (`sys_title`), and at least one column
+   must stay present. **Save** stays disabled until the name is valid and a
+   column is present. **Cancel** (either step, or **Escape**) returns to the
+   catalog and does not create the format.
 4. Click **Save**. The POST body includes the name and the column list. A
    duplicate name is **409** and the editor shows that the display format
    already exists. An invalid name is **400**. A non-Admin session is **403**.

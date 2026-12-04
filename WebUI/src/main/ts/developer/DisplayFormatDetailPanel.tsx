@@ -88,7 +88,16 @@ import { CatalogConfirmDialog } from "./CatalogConfirmDialog";
 import { panelErrMsg } from "./errors";
 import { FieldSourcePicker } from "./FieldSourcePicker";
 import { DEV_MSG } from "./messages";
+import {
+  DeveloperCreateWizardShell,
+  type DeveloperCreateWizardStep,
+} from "./DeveloperCreateWizardShell";
 import { ObjectAclSection } from "./ObjectAclSection";
+
+const DF_CREATE_STEPS: readonly DeveloperCreateWizardStep[] = [
+  { id: "identity", title: DEV_MSG.DF_WIZ_STEP_IDENTITY },
+  { id: "columns", title: DEV_MSG.DF_WIZ_STEP_COLUMNS },
+];
 
 const fieldStyle: React.CSSProperties = {
   display: "flex",
@@ -132,6 +141,7 @@ export function DisplayFormatDetailPanel({
 }): React.ReactElement {
   const [createdKey, setCreatedKey] = useState<string | null>(null);
   const isNew = idOrName == null && createdKey == null;
+  const [createStep, setCreateStep] = useState(0);
   const [detail, setDetail] = useState<DisplayFormat | null>(null);
   const [name, setName] = useState("");
   const [label, setLabel] = useState("");
@@ -270,6 +280,10 @@ export function DisplayFormatDetailPanel({
     !isNew || draftColumns.some((c) => isValidColumnSource(c.source));
   const canSave =
     !busy && dirty && isDisplayFormatWriteReady({ isNew, name }) && hasCreateColumn;
+  // Step-0 Continue gate mirrors the identity half of canSave: name readiness.
+  // Columns stay on step 1 where the save button enforces full readiness.
+  const canAdvanceCreate =
+    !busy && isDisplayFormatWriteReady({ isNew: true, name });
   const writeKey = idOrName || createdKey || normalizeDisplayFormatName(name);
   const loadedColumns = useMemo(
     () => (detail != null ? reindexColumns(normalizeColumns(detail.columns)) : []),
@@ -833,21 +847,652 @@ export function DisplayFormatDetailPanel({
     }
   }
 
+  // Create-wizard step bodies (#7530, parent #1690). Edit mode renders the
+  // same blocks flat below, so panel testids never change between modes.
   const title = isNew
     ? DEV_MSG.DF_NEW
     : detail?.label || detail?.displayName || detail?.name || idOrName || DEV_MSG.DF_EDIT;
+  const dfHeader = (
+    <header style={{ marginBottom: "16px" }}>
+      <h2 style={{ margin: "0 0 4px" }} data-testid="developer-df-detail-title">
+        {title}
+      </h2>
+      {!isNew && detail?.description && !dirty ? (
+        <p style={{ marginTop: "8px", color: catalogColors.muted }}>{detail.description}</p>
+      ) : null}
+      {!isNew && detail ? (
+        <dl style={metaGrid}>
+          <dt>{DEV_MSG.DF_COL_GUID}</dt>
+          <dd
+            style={{ margin: 0, ...monoCell }}
+            data-testid="developer-df-detail-guid"
+          >
+            {objectGuid || "—"}
+          </dd>
+          <dt>{DEV_MSG.DF_COL_USAGE}</dt>
+          <dd style={{ margin: 0 }}>
+            {[
+              detail.validForFolder ? DEV_MSG.DF_USAGE_FOLDER : null,
+              detail.validForViewsAndSearches ? DEV_MSG.DF_USAGE_VIEWS : null,
+              detail.validForRelatedContent ? DEV_MSG.DF_USAGE_RELATED : null,
+            ]
+              .filter(Boolean)
+              .join(", ") || "—"}
+          </dd>
+        </dl>
+      ) : null}
+    </header>
+  );
+  const identityFields = (
+    <>
+      <div style={fieldStyle}>
+        <label htmlFor="df-name">{DEV_MSG.DF_FORM_NAME}</label>
+        <input
+          id="df-name"
+          data-testid="developer-df-name"
+          style={{ ...inputStyle, fontFamily: "monospace" }}
+          value={name}
+          disabled={!isNew || busy}
+          onChange={(e) => setName(e.target.value)}
+          autoComplete="off"
+        />
+        {!isNew ? (
+          <span style={{ color: catalogColors.muted, fontSize: "0.85rem" }}>
+            {DEV_MSG.DF_NAME_READONLY}
+          </span>
+        ) : (
+          <span style={{ color: catalogColors.muted, fontSize: "0.85rem" }}>
+            {DEV_MSG.DF_NAME_HINT}
+          </span>
+        )}
+      </div>
+      <div style={fieldStyle}>
+        <label htmlFor="df-label">{DEV_MSG.DF_FORM_LABEL}</label>
+        <input
+          id="df-label"
+          data-testid="developer-df-label"
+          style={inputStyle}
+          value={label}
+          disabled={busy}
+          onChange={(e) => setLabel(e.target.value)}
+        />
+      </div>
+      <div style={fieldStyle}>
+        <label htmlFor="df-desc">{DEV_MSG.DF_FORM_DESCRIPTION}</label>
+        <input
+          id="df-desc"
+          data-testid="developer-df-description"
+          style={inputStyle}
+          value={description}
+          disabled={busy}
+          onChange={(e) => setDescription(e.target.value)}
+        />
+      </div>
+    </>
+  );
+  const editOnlySections = (
+    <>
+      {!isNew && detail ? (
+        <section
+          data-testid="developer-df-set-label"
+          aria-label={DF_LABEL_MSG.ACTION}
+          style={{ marginBottom: "16px" }}
+        >
+          <h3 style={{ fontSize: "1rem", marginBottom: "8px" }}>{DF_LABEL_MSG.ACTION}</h3>
+          <p style={{ color: catalogColors.muted, marginTop: 0, fontSize: "0.9rem" }}>
+            {DF_LABEL_MSG.HINT}
+          </p>
+          <p
+            data-testid="developer-df-set-label-text"
+            data-df-label={labelShown}
+            style={{ marginTop: 0 }}
+          >
+            {labelShown}
+          </p>
+          {labelError ? (
+            <div role="alert" data-testid="developer-df-set-label-error" style={errorAlert}>
+              {labelError}
+            </div>
+          ) : null}
+          {labelNotice ? (
+            <div role="status" data-testid="developer-df-set-label-notice" style={{ color: "#276749" }}>
+              {labelNotice}
+            </div>
+          ) : null}
+          {labelEditing ? (
+            <div data-testid="developer-df-set-label-editor">
+              <label htmlFor="df-set-label-input">{DF_LABEL_MSG.FIELD}</label>
+              <input
+                id="df-set-label-input"
+                data-testid="developer-df-set-label-input"
+                style={inputStyle}
+                value={labelDraft}
+                disabled={labelBusy}
+                autoFocus
+                onChange={(e) => setLabelDraft(e.target.value)}
+                onKeyDown={handleLabelKeyDown}
+              />
+              <div style={{ display: "flex", gap: "8px", flexWrap: "wrap", marginTop: "8px" }}>
+                <button
+                  type="button"
+                  data-testid="developer-df-set-label-save"
+                  aria-label={DF_LABEL_MSG.SAVE}
+                  disabled={labelBusy}
+                  onClick={() => void handleLabelSave()}
+                  style={{
+                    padding: "8px 16px",
+                    background: catalogColors.accent,
+                    color: "#fff",
+                    border: "none",
+                    borderRadius: "4px",
+                    cursor: labelBusy ? "wait" : "pointer",
+                  }}
+                >
+                  {DF_LABEL_MSG.SAVE}
+                </button>
+                <button
+                  type="button"
+                  data-testid="developer-df-set-label-cancel"
+                  disabled={labelBusy}
+                  onClick={cancelLabelEdit}
+                  style={{
+                    padding: "8px 16px",
+                    background: "transparent",
+                    border: `1px solid ${catalogColors.softBorder}`,
+                    borderRadius: "4px",
+                    cursor: "pointer",
+                  }}
+                >
+                  {DEV_MSG.DF_CANCEL}
+                </button>
+              </div>
+            </div>
+          ) : (
+            <button
+              type="button"
+              ref={labelEditButtonRef}
+              data-testid="developer-df-set-label-edit"
+              aria-label={DF_LABEL_MSG.ACTION}
+              disabled={busy || labelBusy}
+              onClick={startLabelEdit}
+              style={{
+                padding: "4px 10px",
+                background: "transparent",
+                border: `1px solid ${catalogColors.softBorder}`,
+                borderRadius: "4px",
+                cursor: busy ? "wait" : "pointer",
+              }}
+            >
+              {DF_LABEL_MSG.ACTION}
+            </button>
+          )}
+        </section>
+      ) : null}
+
+      {!isNew && detail ? (
+        <section
+          data-testid="developer-df-set-description"
+          aria-label={DF_DESC_MSG.ACTION}
+          style={{ marginBottom: "16px" }}
+        >
+          <h3 style={{ fontSize: "1rem", marginBottom: "8px" }}>{DF_DESC_MSG.ACTION}</h3>
+          <p style={{ color: catalogColors.muted, marginTop: 0, fontSize: "0.9rem" }}>
+            {DF_DESC_MSG.HINT}
+          </p>
+          <p
+            data-testid="developer-df-set-description-text"
+            data-df-description={descriptionShown}
+            style={{ marginTop: 0 }}
+          >
+            {descriptionShown}
+          </p>
+          {descriptionError ? (
+            <div
+              role="alert"
+              data-testid="developer-df-set-description-error"
+              style={errorAlert}
+            >
+              {descriptionError}
+            </div>
+          ) : null}
+          {descriptionNotice ? (
+            <div
+              role="status"
+              data-testid="developer-df-set-description-notice"
+              style={{ color: "#276749" }}
+            >
+              {descriptionNotice}
+            </div>
+          ) : null}
+          {descriptionEditing ? (
+            <div data-testid="developer-df-set-description-editor">
+              <label htmlFor="df-set-description-input">{DF_DESC_MSG.FIELD}</label>
+              <input
+                id="df-set-description-input"
+                data-testid="developer-df-set-description-input"
+                style={inputStyle}
+                value={descriptionDraft}
+                disabled={descriptionBusy}
+                autoFocus
+                onChange={(e) => setDescriptionDraft(e.target.value)}
+                onKeyDown={handleDescriptionKeyDown}
+              />
+              <div style={{ display: "flex", gap: "8px", flexWrap: "wrap", marginTop: "8px" }}>
+                <button
+                  type="button"
+                  data-testid="developer-df-set-description-save"
+                  aria-label={DF_DESC_MSG.SAVE}
+                  disabled={descriptionBusy}
+                  onClick={() => void handleDescriptionSave()}
+                  style={{
+                    padding: "8px 16px",
+                    background: catalogColors.accent,
+                    color: "#fff",
+                    border: "none",
+                    borderRadius: "4px",
+                    cursor: descriptionBusy ? "wait" : "pointer",
+                  }}
+                >
+                  {DF_DESC_MSG.SAVE}
+                </button>
+                <button
+                  type="button"
+                  data-testid="developer-df-set-description-cancel"
+                  disabled={descriptionBusy}
+                  onClick={cancelDescriptionEdit}
+                  style={{
+                    padding: "8px 16px",
+                    background: "transparent",
+                    border: `1px solid ${catalogColors.softBorder}`,
+                    borderRadius: "4px",
+                    cursor: "pointer",
+                  }}
+                >
+                  {DEV_MSG.DF_CANCEL}
+                </button>
+              </div>
+            </div>
+          ) : (
+            <button
+              type="button"
+              ref={descriptionEditButtonRef}
+              data-testid="developer-df-set-description-edit"
+              aria-label={DF_DESC_MSG.ACTION}
+              disabled={busy || descriptionBusy}
+              onClick={startDescriptionEdit}
+              style={{
+                padding: "4px 10px",
+                background: "transparent",
+                border: `1px solid ${catalogColors.softBorder}`,
+                borderRadius: "4px",
+                cursor: busy ? "wait" : "pointer",
+              }}
+            >
+              {DF_DESC_MSG.ACTION}
+            </button>
+          )}
+        </section>
+      ) : null}
+    </>
+  );
+  const saveRow = (
+    <div style={{ display: "flex", gap: "8px", flexWrap: "wrap", marginBottom: "16px" }}>
+      <button
+        type="button"
+        data-testid="developer-df-save"
+        aria-label={DEV_MSG.DF_SAVE}
+        disabled={!canSave}
+        onClick={() => void handleSave()}
+        style={{
+          padding: "8px 16px",
+          background: canSave ? catalogColors.accent : catalogColors.disabled,
+          color: "#fff",
+          border: "none",
+          borderRadius: "4px",
+          cursor: canSave ? "pointer" : "not-allowed",
+        }}
+      >
+        {DEV_MSG.DF_SAVE}
+      </button>
+      <button
+        type="button"
+        data-testid="developer-df-cancel"
+        disabled={busy}
+        onClick={onBack}
+        style={{
+          padding: "8px 16px",
+          background: "transparent",
+          border: `1px solid ${catalogColors.softBorder}`,
+          borderRadius: "4px",
+          cursor: "pointer",
+        }}
+      >
+        {DEV_MSG.DF_CANCEL}
+      </button>
+      {!isNew && writeKey ? (
+        <button
+          type="button"
+          data-testid="developer-df-delete"
+          aria-label={DEV_MSG.DF_DELETE}
+          disabled={busy}
+          onClick={requestDelete}
+          style={{
+            padding: "8px 16px",
+            background: "#c53030",
+            color: "#fff",
+            border: "none",
+            borderRadius: "4px",
+            cursor: busy ? "wait" : "pointer",
+            marginLeft: "auto",
+          }}
+        >
+          {DEV_MSG.DF_DELETE}
+        </button>
+      ) : null}
+    </div>
+  );
+  const columnsSection = (
+    <section data-testid="developer-df-columns">
+      <h3 style={{ fontSize: "1rem" }}>{DEV_MSG.DF_COLUMNS}</h3>
+      <p
+        style={{ color: catalogColors.muted, fontSize: "0.9rem" }}
+        data-testid={packaged ? "developer-df-columns-readonly" : undefined}
+      >
+        {packaged ? DEV_MSG.DF_COLUMNS_READONLY : DEV_MSG.DF_COLUMNS_HINT}
+      </p>
+      {columns.length === 0 ? (
+        <p style={{ color: catalogColors.empty }} data-testid="developer-df-columns-empty">
+          {DEV_MSG.DF_NONE}
+        </p>
+      ) : (
+        <div style={{ overflowX: "auto" }}>
+          <table
+            data-testid="developer-df-columns-table"
+            style={{
+              width: "100%",
+              borderCollapse: "collapse",
+              fontSize: "0.9rem",
+            }}
+          >
+            <thead>
+              <tr style={tableHeaderRow}>
+                <th style={{ padding: "8px" }}>{DEV_MSG.DF_COL_POS}</th>
+                <th style={{ padding: "8px" }}>{DEV_MSG.DF_COL_SOURCE}</th>
+                <th style={{ padding: "8px" }}>{DEV_MSG.DF_COL_COL_LABEL}</th>
+                <th style={{ padding: "8px" }}>{DEV_MSG.DF_COL_RENDER}</th>
+                <th style={{ padding: "8px" }}>{DEV_MSG.DF_COL_WIDTH}</th>
+                <th style={{ padding: "8px" }}>{DEV_MSG.DF_COL_SORT}</th>
+                <th style={{ padding: "8px" }}>{DEV_MSG.DF_COL_SORT_DIR}</th>
+                {!packaged ? (
+                  <th style={{ padding: "8px" }}>{DEV_MSG.DF_COL_ACTIONS}</th>
+                ) : null}
+              </tr>
+            </thead>
+            <tbody>
+              {columns.map((c, i) => (
+                <tr
+                  key={`${c.source ?? "col"}-${c.position ?? i}-${i}`}
+                  data-testid={`developer-df-column-row-${i}`}
+                  data-df-column-source={c.source || ""}
+                  style={tableRow}
+                >
+                  <td style={{ padding: "8px" }}>
+                    {c.position != null ? String(c.position) : "—"}
+                  </td>
+                  <td style={{ padding: "8px", fontFamily: "monospace" }}>
+                    {c.source || "—"}
+                  </td>
+                  <td style={{ padding: "8px" }}>{c.displayName || "—"}</td>
+                  <td style={{ padding: "8px" }}>{c.renderType || "—"}</td>
+                  <td style={{ padding: "8px" }}>
+                    {c.width != null && c.width > 0 ? String(c.width) : "—"}
+                  </td>
+                  <td style={{ padding: "8px" }}>
+                    {packaged ? (
+                      columnSourceKey(c.source) === columnSourceKey(sortSource) ? (
+                        <span data-testid={`developer-df-column-sort-readonly-${i}`}>
+                          {DEV_MSG.DF_SORT_DEFAULT}
+                        </span>
+                      ) : (
+                        "—"
+                      )
+                    ) : (
+                      <label
+                        style={{ display: "flex", alignItems: "center", gap: "4px" }}
+                      >
+                        <input
+                          type="radio"
+                          name="developer-df-default-sort"
+                          data-testid={`developer-df-column-sort-${i}`}
+                          aria-label={DEV_MSG.DF_SORT_DEFAULT}
+                          checked={
+                            columnSourceKey(c.source) === columnSourceKey(sortSource)
+                          }
+                          disabled={busy || !c.source}
+                          onChange={() => handleSetDefaultSort(c.source || "")}
+                        />
+                        {DEV_MSG.DF_SORT_DEFAULT}
+                      </label>
+                    )}
+                  </td>
+                  <td style={{ padding: "8px" }}>
+                    {packaged ? (
+                      <span data-testid={`developer-df-column-sort-dir-readonly-${i}`}>
+                        {isColumnAscendingSort(c)
+                          ? DEV_MSG.DF_SORT_ASC
+                          : DEV_MSG.DF_SORT_DESC}
+                      </span>
+                    ) : (
+                      <select
+                        data-testid={`developer-df-column-sort-dir-${i}`}
+                        aria-label={DEV_MSG.DF_COL_SORT_DIR}
+                        style={inputStyle}
+                        value={isColumnAscendingSort(c) ? "asc" : "desc"}
+                        disabled={busy}
+                        onChange={(e) =>
+                          handleSetSortDirection(c.source || "", e.target.value === "asc")
+                        }
+                      >
+                        <option value="asc">{DEV_MSG.DF_SORT_ASC}</option>
+                        <option value="desc">{DEV_MSG.DF_SORT_DESC}</option>
+                      </select>
+                    )}
+                  </td>
+                  {!packaged ? (
+                    <td style={{ padding: "8px" }}>
+                      <div style={{ display: "flex", gap: "4px", flexWrap: "wrap" }}>
+                        <button
+                          type="button"
+                          data-testid={`developer-df-column-up-${i}`}
+                          aria-label={DEV_MSG.DF_COLUMNS_MOVE_UP}
+                          disabled={busy || i === 0}
+                          onClick={() =>
+                            setDraftColumns(moveDisplayFormatColumn(draftColumns, i, -1))
+                          }
+                          style={actionButton}
+                        >
+                          {DEV_MSG.DF_COLUMNS_MOVE_UP}
+                        </button>
+                        <button
+                          type="button"
+                          data-testid={`developer-df-column-down-${i}`}
+                          aria-label={DEV_MSG.DF_COLUMNS_MOVE_DOWN}
+                          disabled={busy || i === columns.length - 1}
+                          onClick={() =>
+                            setDraftColumns(moveDisplayFormatColumn(draftColumns, i, 1))
+                          }
+                          style={actionButton}
+                        >
+                          {DEV_MSG.DF_COLUMNS_MOVE_DOWN}
+                        </button>
+                        <button
+                          type="button"
+                          data-testid={`developer-df-column-remove-${i}`}
+                          aria-label={DEV_MSG.DF_COLUMNS_REMOVE}
+                          disabled={busy || isSysTitleColumn(c)}
+                          onClick={() => handleRemoveColumn(i)}
+                          style={actionButton}
+                        >
+                          {DEV_MSG.DF_COLUMNS_REMOVE}
+                        </button>
+                      </div>
+                    </td>
+                  ) : null}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+
+      {!packaged ? (
+        <div
+          style={{
+            marginTop: "12px",
+            display: "flex",
+            gap: "8px",
+            flexWrap: "wrap",
+            alignItems: "flex-end",
+          }}
+          data-testid="developer-df-column-editor"
+        >
+          <FieldSourcePicker
+            selectId="df-column-source"
+            selectTestId="developer-df-column-source"
+            addTestId="developer-df-column-add"
+            pickerLabel={DEV_MSG.DF_COLUMNS_SOURCE_PICKER}
+            addLabel={DEV_MSG.DF_COLUMNS_ADD}
+            noneLabel={DEV_MSG.DF_NONE}
+            options={availableFields}
+            value={addSource}
+            busy={busy}
+            canAdd={isValidColumnSource(addSource)}
+            onChange={setAddSource}
+            onAdd={handleAddColumn}
+          />
+          {!isNew ? (
+          <button
+            type="button"
+            data-testid="developer-df-columns-save"
+            aria-label={DEV_MSG.DF_COLUMNS_SAVE}
+            disabled={!canSaveColumns}
+            onClick={() => void handleSaveColumns()}
+            style={{
+              padding: "8px 16px",
+              background: canSaveColumns ? catalogColors.accent : catalogColors.disabled,
+              color: "#fff",
+              border: "none",
+              borderRadius: "4px",
+              cursor: canSaveColumns ? "pointer" : "not-allowed",
+            }}
+          >
+            {busy ? DEV_MSG.DF_COLUMNS_SAVING : DEV_MSG.DF_COLUMNS_SAVE}
+          </button>
+          ) : null}
+        </div>
+      ) : null}
+    </section>
+  );
+  const communitySection = (
+    <>
+    {detail ? (
+    <>
+    <section style={{ marginTop: "16px" }} data-testid="developer-df-communities">
+      <h3 style={{ fontSize: "1rem" }}>{DEV_MSG.DF_COMMUNITIES}</h3>
+      <p
+        style={{ color: catalogColors.muted, fontSize: "0.9rem" }}
+        data-testid={packaged ? "developer-df-communities-readonly" : undefined}
+      >
+        {packaged ? DEV_MSG.DF_COMMUNITIES_READONLY : DEV_MSG.DF_COMMUNITIES_HINT}
+      </p>
+      {packaged ? (
+        <p style={{ fontSize: "0.9rem" }} data-testid="developer-df-communities-all-label">
+          {DEV_MSG.DF_COMMUNITIES_ALL}
+        </p>
+      ) : (
+        <div data-testid="developer-df-community-editor">
+          <label
+            style={{ display: "flex", alignItems: "center", gap: "8px", marginBottom: "8px" }}
+          >
+            <input
+              type="checkbox"
+              data-testid="developer-df-communities-all"
+              checked={allCommunities}
+              disabled={busy}
+              onChange={(e) => handleToggleAllCommunities(e.target.checked)}
+            />
+            {DEV_MSG.DF_COMMUNITIES_ALL}
+          </label>
+          <ul style={{ listStyle: "none", margin: 0, padding: 0 }}>
+            {communityCatalog.map((c, i) => {
+              const key = communityWireKey(c) || `comm-${i}`;
+              const checked =
+                !allCommunities &&
+                [...selectedCommunityKeys].some(
+                  (k) => k === key || k === c.name || (c.id != null && k === String(c.id)),
+                );
+              return (
+                <li key={key} style={{ marginBottom: "4px" }}>
+                  <label style={{ display: "flex", alignItems: "center", gap: "8px" }}>
+                    <input
+                      type="checkbox"
+                      data-testid={`developer-df-community-${c.name || key}`}
+                      data-community-key={key}
+                      checked={checked}
+                      disabled={busy || allCommunities}
+                      onChange={(e) => handleToggleCommunity(c, e.target.checked)}
+                    />
+                    {c.label || c.name || key}
+                  </label>
+                </li>
+              );
+            })}
+          </ul>
+          <button
+            type="button"
+            data-testid="developer-df-communities-save"
+            aria-label={DEV_MSG.DF_COMMUNITIES_SAVE}
+            disabled={!canSaveCommunities}
+            onClick={() => void handleSaveCommunities()}
+            style={{
+              marginTop: "12px",
+              padding: "8px 16px",
+              background: canSaveCommunities ? catalogColors.accent : catalogColors.disabled,
+              color: "#fff",
+              border: "none",
+              borderRadius: "4px",
+              cursor: canSaveCommunities ? "pointer" : "not-allowed",
+            }}
+          >
+            {busy ? DEV_MSG.DF_COMMUNITIES_SAVING : DEV_MSG.DF_COMMUNITIES_SAVE}
+          </button>
+        </div>
+      )}
+    </section>
+
+    <ObjectAclSection
+      objectGuid={objectGuid}
+      objectKind="display-format"
+      testIdPrefix="developer-df-acl"
+    />
+    </>
+    ) : null}
+    </>
+  );
 
   return (
     <div data-testid="developer-df-detail">
-      <button
-        type="button"
-        onClick={onBack}
-        data-testid="developer-df-back"
-        aria-label={DEV_MSG.DF_BACK}
-        style={backButton}
-      >
-        ← {DEV_MSG.DF_BACK}
-      </button>
+      {!isNew ? (
+        <button
+          type="button"
+          onClick={onBack}
+          data-testid="developer-df-back"
+          aria-label={DEV_MSG.DF_BACK}
+          style={backButton}
+        >
+          ← {DEV_MSG.DF_BACK}
+        </button>
+      ) : null}
 
       {error ? (
         <div role="alert" data-testid="developer-df-detail-error" style={errorAlert}>
@@ -867,624 +1512,40 @@ export function DisplayFormatDetailPanel({
 
       {!loading && (isNew || detail) ? (
         <>
-          <header style={{ marginBottom: "16px" }}>
-            <h2 style={{ margin: "0 0 4px" }} data-testid="developer-df-detail-title">
-              {title}
-            </h2>
-            {!isNew && detail?.description && !dirty ? (
-              <p style={{ marginTop: "8px", color: catalogColors.muted }}>{detail.description}</p>
-            ) : null}
-            {!isNew && detail ? (
-              <dl style={metaGrid}>
-                <dt>{DEV_MSG.DF_COL_GUID}</dt>
-                <dd
-                  style={{ margin: 0, ...monoCell }}
-                  data-testid="developer-df-detail-guid"
-                >
-                  {objectGuid || "—"}
-                </dd>
-                <dt>{DEV_MSG.DF_COL_USAGE}</dt>
-                <dd style={{ margin: 0 }}>
-                  {[
-                    detail.validForFolder ? DEV_MSG.DF_USAGE_FOLDER : null,
-                    detail.validForViewsAndSearches ? DEV_MSG.DF_USAGE_VIEWS : null,
-                    detail.validForRelatedContent ? DEV_MSG.DF_USAGE_RELATED : null,
-                  ]
-                    .filter(Boolean)
-                    .join(", ") || "—"}
-                </dd>
-              </dl>
-            ) : null}
-          </header>
-
-          <div style={fieldStyle}>
-            <label htmlFor="df-name">{DEV_MSG.DF_FORM_NAME}</label>
-            <input
-              id="df-name"
-              data-testid="developer-df-name"
-              style={{ ...inputStyle, fontFamily: "monospace" }}
-              value={name}
-              disabled={!isNew || busy}
-              onChange={(e) => setName(e.target.value)}
-              autoComplete="off"
-            />
-            {!isNew ? (
-              <span style={{ color: catalogColors.muted, fontSize: "0.85rem" }}>
-                {DEV_MSG.DF_NAME_READONLY}
-              </span>
-            ) : (
-              <span style={{ color: catalogColors.muted, fontSize: "0.85rem" }}>
-                {DEV_MSG.DF_NAME_HINT}
-              </span>
-            )}
-          </div>
-          <div style={fieldStyle}>
-            <label htmlFor="df-label">{DEV_MSG.DF_FORM_LABEL}</label>
-            <input
-              id="df-label"
-              data-testid="developer-df-label"
-              style={inputStyle}
-              value={label}
-              disabled={busy}
-              onChange={(e) => setLabel(e.target.value)}
-            />
-          </div>
-          <div style={fieldStyle}>
-            <label htmlFor="df-desc">{DEV_MSG.DF_FORM_DESCRIPTION}</label>
-            <input
-              id="df-desc"
-              data-testid="developer-df-description"
-              style={inputStyle}
-              value={description}
-              disabled={busy}
-              onChange={(e) => setDescription(e.target.value)}
-            />
-          </div>
-
-          {!isNew && detail ? (
-            <section
-              data-testid="developer-df-set-label"
-              aria-label={DF_LABEL_MSG.ACTION}
-              style={{ marginBottom: "16px" }}
+          {isNew ? (
+            <DeveloperCreateWizardShell
+              testIdPrefix="developer-df-create"
+              title={DEV_MSG.DF_NEW}
+              titleTestId="developer-df-detail-title"
+              exitLabel={DEV_MSG.DF_BACK}
+              exitTestId="developer-df-back"
+              exitAriaLabel={DEV_MSG.DF_BACK}
+              onExit={onBack}
+              steps={DF_CREATE_STEPS}
+              stepIndex={createStep}
+              onStepChange={setCreateStep}
+              canAdvance={canAdvanceCreate}
+              busy={busy}
             >
-              <h3 style={{ fontSize: "1rem", marginBottom: "8px" }}>{DF_LABEL_MSG.ACTION}</h3>
-              <p style={{ color: catalogColors.muted, marginTop: 0, fontSize: "0.9rem" }}>
-                {DF_LABEL_MSG.HINT}
-              </p>
-              <p
-                data-testid="developer-df-set-label-text"
-                data-df-label={labelShown}
-                style={{ marginTop: 0 }}
-              >
-                {labelShown}
-              </p>
-              {labelError ? (
-                <div role="alert" data-testid="developer-df-set-label-error" style={errorAlert}>
-                  {labelError}
-                </div>
-              ) : null}
-              {labelNotice ? (
-                <div role="status" data-testid="developer-df-set-label-notice" style={{ color: "#276749" }}>
-                  {labelNotice}
-                </div>
-              ) : null}
-              {labelEditing ? (
-                <div data-testid="developer-df-set-label-editor">
-                  <label htmlFor="df-set-label-input">{DF_LABEL_MSG.FIELD}</label>
-                  <input
-                    id="df-set-label-input"
-                    data-testid="developer-df-set-label-input"
-                    style={inputStyle}
-                    value={labelDraft}
-                    disabled={labelBusy}
-                    autoFocus
-                    onChange={(e) => setLabelDraft(e.target.value)}
-                    onKeyDown={handleLabelKeyDown}
-                  />
-                  <div style={{ display: "flex", gap: "8px", flexWrap: "wrap", marginTop: "8px" }}>
-                    <button
-                      type="button"
-                      data-testid="developer-df-set-label-save"
-                      aria-label={DF_LABEL_MSG.SAVE}
-                      disabled={labelBusy}
-                      onClick={() => void handleLabelSave()}
-                      style={{
-                        padding: "8px 16px",
-                        background: catalogColors.accent,
-                        color: "#fff",
-                        border: "none",
-                        borderRadius: "4px",
-                        cursor: labelBusy ? "wait" : "pointer",
-                      }}
-                    >
-                      {DF_LABEL_MSG.SAVE}
-                    </button>
-                    <button
-                      type="button"
-                      data-testid="developer-df-set-label-cancel"
-                      disabled={labelBusy}
-                      onClick={cancelLabelEdit}
-                      style={{
-                        padding: "8px 16px",
-                        background: "transparent",
-                        border: `1px solid ${catalogColors.softBorder}`,
-                        borderRadius: "4px",
-                        cursor: "pointer",
-                      }}
-                    >
-                      {DEV_MSG.DF_CANCEL}
-                    </button>
-                  </div>
-                </div>
+              {createStep === 0 ? (
+                identityFields
               ) : (
-                <button
-                  type="button"
-                  ref={labelEditButtonRef}
-                  data-testid="developer-df-set-label-edit"
-                  aria-label={DF_LABEL_MSG.ACTION}
-                  disabled={busy || labelBusy}
-                  onClick={startLabelEdit}
-                  style={{
-                    padding: "4px 10px",
-                    background: "transparent",
-                    border: `1px solid ${catalogColors.softBorder}`,
-                    borderRadius: "4px",
-                    cursor: busy ? "wait" : "pointer",
-                  }}
-                >
-                  {DF_LABEL_MSG.ACTION}
-                </button>
+                <>
+                  {columnsSection}
+                  {saveRow}
+                </>
               )}
-            </section>
-          ) : null}
-
-          {!isNew && detail ? (
-            <section
-              data-testid="developer-df-set-description"
-              aria-label={DF_DESC_MSG.ACTION}
-              style={{ marginBottom: "16px" }}
-            >
-              <h3 style={{ fontSize: "1rem", marginBottom: "8px" }}>{DF_DESC_MSG.ACTION}</h3>
-              <p style={{ color: catalogColors.muted, marginTop: 0, fontSize: "0.9rem" }}>
-                {DF_DESC_MSG.HINT}
-              </p>
-              <p
-                data-testid="developer-df-set-description-text"
-                data-df-description={descriptionShown}
-                style={{ marginTop: 0 }}
-              >
-                {descriptionShown}
-              </p>
-              {descriptionError ? (
-                <div
-                  role="alert"
-                  data-testid="developer-df-set-description-error"
-                  style={errorAlert}
-                >
-                  {descriptionError}
-                </div>
-              ) : null}
-              {descriptionNotice ? (
-                <div
-                  role="status"
-                  data-testid="developer-df-set-description-notice"
-                  style={{ color: "#276749" }}
-                >
-                  {descriptionNotice}
-                </div>
-              ) : null}
-              {descriptionEditing ? (
-                <div data-testid="developer-df-set-description-editor">
-                  <label htmlFor="df-set-description-input">{DF_DESC_MSG.FIELD}</label>
-                  <input
-                    id="df-set-description-input"
-                    data-testid="developer-df-set-description-input"
-                    style={inputStyle}
-                    value={descriptionDraft}
-                    disabled={descriptionBusy}
-                    autoFocus
-                    onChange={(e) => setDescriptionDraft(e.target.value)}
-                    onKeyDown={handleDescriptionKeyDown}
-                  />
-                  <div style={{ display: "flex", gap: "8px", flexWrap: "wrap", marginTop: "8px" }}>
-                    <button
-                      type="button"
-                      data-testid="developer-df-set-description-save"
-                      aria-label={DF_DESC_MSG.SAVE}
-                      disabled={descriptionBusy}
-                      onClick={() => void handleDescriptionSave()}
-                      style={{
-                        padding: "8px 16px",
-                        background: catalogColors.accent,
-                        color: "#fff",
-                        border: "none",
-                        borderRadius: "4px",
-                        cursor: descriptionBusy ? "wait" : "pointer",
-                      }}
-                    >
-                      {DF_DESC_MSG.SAVE}
-                    </button>
-                    <button
-                      type="button"
-                      data-testid="developer-df-set-description-cancel"
-                      disabled={descriptionBusy}
-                      onClick={cancelDescriptionEdit}
-                      style={{
-                        padding: "8px 16px",
-                        background: "transparent",
-                        border: `1px solid ${catalogColors.softBorder}`,
-                        borderRadius: "4px",
-                        cursor: "pointer",
-                      }}
-                    >
-                      {DEV_MSG.DF_CANCEL}
-                    </button>
-                  </div>
-                </div>
-              ) : (
-                <button
-                  type="button"
-                  ref={descriptionEditButtonRef}
-                  data-testid="developer-df-set-description-edit"
-                  aria-label={DF_DESC_MSG.ACTION}
-                  disabled={busy || descriptionBusy}
-                  onClick={startDescriptionEdit}
-                  style={{
-                    padding: "4px 10px",
-                    background: "transparent",
-                    border: `1px solid ${catalogColors.softBorder}`,
-                    borderRadius: "4px",
-                    cursor: busy ? "wait" : "pointer",
-                  }}
-                >
-                  {DF_DESC_MSG.ACTION}
-                </button>
-              )}
-            </section>
-          ) : null}
-
-          <div style={{ display: "flex", gap: "8px", flexWrap: "wrap", marginBottom: "16px" }}>
-            <button
-              type="button"
-              data-testid="developer-df-save"
-              aria-label={DEV_MSG.DF_SAVE}
-              disabled={!canSave}
-              onClick={() => void handleSave()}
-              style={{
-                padding: "8px 16px",
-                background: canSave ? catalogColors.accent : catalogColors.disabled,
-                color: "#fff",
-                border: "none",
-                borderRadius: "4px",
-                cursor: canSave ? "pointer" : "not-allowed",
-              }}
-            >
-              {DEV_MSG.DF_SAVE}
-            </button>
-            <button
-              type="button"
-              data-testid="developer-df-cancel"
-              disabled={busy}
-              onClick={onBack}
-              style={{
-                padding: "8px 16px",
-                background: "transparent",
-                border: `1px solid ${catalogColors.softBorder}`,
-                borderRadius: "4px",
-                cursor: "pointer",
-              }}
-            >
-              {DEV_MSG.DF_CANCEL}
-            </button>
-            {!isNew && writeKey ? (
-              <button
-                type="button"
-                data-testid="developer-df-delete"
-                aria-label={DEV_MSG.DF_DELETE}
-                disabled={busy}
-                onClick={requestDelete}
-                style={{
-                  padding: "8px 16px",
-                  background: "#c53030",
-                  color: "#fff",
-                  border: "none",
-                  borderRadius: "4px",
-                  cursor: busy ? "wait" : "pointer",
-                  marginLeft: "auto",
-                }}
-              >
-                {DEV_MSG.DF_DELETE}
-              </button>
-            ) : null}
-          </div>
-
-          {isNew || detail ? (
+            </DeveloperCreateWizardShell>
+          ) : (
             <>
-              <section data-testid="developer-df-columns">
-                <h3 style={{ fontSize: "1rem" }}>{DEV_MSG.DF_COLUMNS}</h3>
-                <p
-                  style={{ color: catalogColors.muted, fontSize: "0.9rem" }}
-                  data-testid={packaged ? "developer-df-columns-readonly" : undefined}
-                >
-                  {packaged ? DEV_MSG.DF_COLUMNS_READONLY : DEV_MSG.DF_COLUMNS_HINT}
-                </p>
-                {columns.length === 0 ? (
-                  <p style={{ color: catalogColors.empty }} data-testid="developer-df-columns-empty">
-                    {DEV_MSG.DF_NONE}
-                  </p>
-                ) : (
-                  <div style={{ overflowX: "auto" }}>
-                    <table
-                      data-testid="developer-df-columns-table"
-                      style={{
-                        width: "100%",
-                        borderCollapse: "collapse",
-                        fontSize: "0.9rem",
-                      }}
-                    >
-                      <thead>
-                        <tr style={tableHeaderRow}>
-                          <th style={{ padding: "8px" }}>{DEV_MSG.DF_COL_POS}</th>
-                          <th style={{ padding: "8px" }}>{DEV_MSG.DF_COL_SOURCE}</th>
-                          <th style={{ padding: "8px" }}>{DEV_MSG.DF_COL_COL_LABEL}</th>
-                          <th style={{ padding: "8px" }}>{DEV_MSG.DF_COL_RENDER}</th>
-                          <th style={{ padding: "8px" }}>{DEV_MSG.DF_COL_WIDTH}</th>
-                          <th style={{ padding: "8px" }}>{DEV_MSG.DF_COL_SORT}</th>
-                          <th style={{ padding: "8px" }}>{DEV_MSG.DF_COL_SORT_DIR}</th>
-                          {!packaged ? (
-                            <th style={{ padding: "8px" }}>{DEV_MSG.DF_COL_ACTIONS}</th>
-                          ) : null}
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {columns.map((c, i) => (
-                          <tr
-                            key={`${c.source ?? "col"}-${c.position ?? i}-${i}`}
-                            data-testid={`developer-df-column-row-${i}`}
-                            data-df-column-source={c.source || ""}
-                            style={tableRow}
-                          >
-                            <td style={{ padding: "8px" }}>
-                              {c.position != null ? String(c.position) : "—"}
-                            </td>
-                            <td style={{ padding: "8px", fontFamily: "monospace" }}>
-                              {c.source || "—"}
-                            </td>
-                            <td style={{ padding: "8px" }}>{c.displayName || "—"}</td>
-                            <td style={{ padding: "8px" }}>{c.renderType || "—"}</td>
-                            <td style={{ padding: "8px" }}>
-                              {c.width != null && c.width > 0 ? String(c.width) : "—"}
-                            </td>
-                            <td style={{ padding: "8px" }}>
-                              {packaged ? (
-                                columnSourceKey(c.source) === columnSourceKey(sortSource) ? (
-                                  <span data-testid={`developer-df-column-sort-readonly-${i}`}>
-                                    {DEV_MSG.DF_SORT_DEFAULT}
-                                  </span>
-                                ) : (
-                                  "—"
-                                )
-                              ) : (
-                                <label
-                                  style={{ display: "flex", alignItems: "center", gap: "4px" }}
-                                >
-                                  <input
-                                    type="radio"
-                                    name="developer-df-default-sort"
-                                    data-testid={`developer-df-column-sort-${i}`}
-                                    aria-label={DEV_MSG.DF_SORT_DEFAULT}
-                                    checked={
-                                      columnSourceKey(c.source) === columnSourceKey(sortSource)
-                                    }
-                                    disabled={busy || !c.source}
-                                    onChange={() => handleSetDefaultSort(c.source || "")}
-                                  />
-                                  {DEV_MSG.DF_SORT_DEFAULT}
-                                </label>
-                              )}
-                            </td>
-                            <td style={{ padding: "8px" }}>
-                              {packaged ? (
-                                <span data-testid={`developer-df-column-sort-dir-readonly-${i}`}>
-                                  {isColumnAscendingSort(c)
-                                    ? DEV_MSG.DF_SORT_ASC
-                                    : DEV_MSG.DF_SORT_DESC}
-                                </span>
-                              ) : (
-                                <select
-                                  data-testid={`developer-df-column-sort-dir-${i}`}
-                                  aria-label={DEV_MSG.DF_COL_SORT_DIR}
-                                  style={inputStyle}
-                                  value={isColumnAscendingSort(c) ? "asc" : "desc"}
-                                  disabled={busy}
-                                  onChange={(e) =>
-                                    handleSetSortDirection(c.source || "", e.target.value === "asc")
-                                  }
-                                >
-                                  <option value="asc">{DEV_MSG.DF_SORT_ASC}</option>
-                                  <option value="desc">{DEV_MSG.DF_SORT_DESC}</option>
-                                </select>
-                              )}
-                            </td>
-                            {!packaged ? (
-                              <td style={{ padding: "8px" }}>
-                                <div style={{ display: "flex", gap: "4px", flexWrap: "wrap" }}>
-                                  <button
-                                    type="button"
-                                    data-testid={`developer-df-column-up-${i}`}
-                                    aria-label={DEV_MSG.DF_COLUMNS_MOVE_UP}
-                                    disabled={busy || i === 0}
-                                    onClick={() =>
-                                      setDraftColumns(moveDisplayFormatColumn(draftColumns, i, -1))
-                                    }
-                                    style={actionButton}
-                                  >
-                                    {DEV_MSG.DF_COLUMNS_MOVE_UP}
-                                  </button>
-                                  <button
-                                    type="button"
-                                    data-testid={`developer-df-column-down-${i}`}
-                                    aria-label={DEV_MSG.DF_COLUMNS_MOVE_DOWN}
-                                    disabled={busy || i === columns.length - 1}
-                                    onClick={() =>
-                                      setDraftColumns(moveDisplayFormatColumn(draftColumns, i, 1))
-                                    }
-                                    style={actionButton}
-                                  >
-                                    {DEV_MSG.DF_COLUMNS_MOVE_DOWN}
-                                  </button>
-                                  <button
-                                    type="button"
-                                    data-testid={`developer-df-column-remove-${i}`}
-                                    aria-label={DEV_MSG.DF_COLUMNS_REMOVE}
-                                    disabled={busy || isSysTitleColumn(c)}
-                                    onClick={() => handleRemoveColumn(i)}
-                                    style={actionButton}
-                                  >
-                                    {DEV_MSG.DF_COLUMNS_REMOVE}
-                                  </button>
-                                </div>
-                              </td>
-                            ) : null}
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                  </div>
-                )}
-
-                {!packaged ? (
-                  <div
-                    style={{
-                      marginTop: "12px",
-                      display: "flex",
-                      gap: "8px",
-                      flexWrap: "wrap",
-                      alignItems: "flex-end",
-                    }}
-                    data-testid="developer-df-column-editor"
-                  >
-                    <FieldSourcePicker
-                      selectId="df-column-source"
-                      selectTestId="developer-df-column-source"
-                      addTestId="developer-df-column-add"
-                      pickerLabel={DEV_MSG.DF_COLUMNS_SOURCE_PICKER}
-                      addLabel={DEV_MSG.DF_COLUMNS_ADD}
-                      noneLabel={DEV_MSG.DF_NONE}
-                      options={availableFields}
-                      value={addSource}
-                      busy={busy}
-                      canAdd={isValidColumnSource(addSource)}
-                      onChange={setAddSource}
-                      onAdd={handleAddColumn}
-                    />
-                    {!isNew ? (
-                    <button
-                      type="button"
-                      data-testid="developer-df-columns-save"
-                      aria-label={DEV_MSG.DF_COLUMNS_SAVE}
-                      disabled={!canSaveColumns}
-                      onClick={() => void handleSaveColumns()}
-                      style={{
-                        padding: "8px 16px",
-                        background: canSaveColumns ? catalogColors.accent : catalogColors.disabled,
-                        color: "#fff",
-                        border: "none",
-                        borderRadius: "4px",
-                        cursor: canSaveColumns ? "pointer" : "not-allowed",
-                      }}
-                    >
-                      {busy ? DEV_MSG.DF_COLUMNS_SAVING : DEV_MSG.DF_COLUMNS_SAVE}
-                    </button>
-                    ) : null}
-                  </div>
-                ) : null}
-              </section>
-
-              {detail ? (
-              <>
-              <section style={{ marginTop: "16px" }} data-testid="developer-df-communities">
-                <h3 style={{ fontSize: "1rem" }}>{DEV_MSG.DF_COMMUNITIES}</h3>
-                <p
-                  style={{ color: catalogColors.muted, fontSize: "0.9rem" }}
-                  data-testid={packaged ? "developer-df-communities-readonly" : undefined}
-                >
-                  {packaged ? DEV_MSG.DF_COMMUNITIES_READONLY : DEV_MSG.DF_COMMUNITIES_HINT}
-                </p>
-                {packaged ? (
-                  <p style={{ fontSize: "0.9rem" }} data-testid="developer-df-communities-all-label">
-                    {DEV_MSG.DF_COMMUNITIES_ALL}
-                  </p>
-                ) : (
-                  <div data-testid="developer-df-community-editor">
-                    <label
-                      style={{ display: "flex", alignItems: "center", gap: "8px", marginBottom: "8px" }}
-                    >
-                      <input
-                        type="checkbox"
-                        data-testid="developer-df-communities-all"
-                        checked={allCommunities}
-                        disabled={busy}
-                        onChange={(e) => handleToggleAllCommunities(e.target.checked)}
-                      />
-                      {DEV_MSG.DF_COMMUNITIES_ALL}
-                    </label>
-                    <ul style={{ listStyle: "none", margin: 0, padding: 0 }}>
-                      {communityCatalog.map((c, i) => {
-                        const key = communityWireKey(c) || `comm-${i}`;
-                        const checked =
-                          !allCommunities &&
-                          [...selectedCommunityKeys].some(
-                            (k) => k === key || k === c.name || (c.id != null && k === String(c.id)),
-                          );
-                        return (
-                          <li key={key} style={{ marginBottom: "4px" }}>
-                            <label style={{ display: "flex", alignItems: "center", gap: "8px" }}>
-                              <input
-                                type="checkbox"
-                                data-testid={`developer-df-community-${c.name || key}`}
-                                data-community-key={key}
-                                checked={checked}
-                                disabled={busy || allCommunities}
-                                onChange={(e) => handleToggleCommunity(c, e.target.checked)}
-                              />
-                              {c.label || c.name || key}
-                            </label>
-                          </li>
-                        );
-                      })}
-                    </ul>
-                    <button
-                      type="button"
-                      data-testid="developer-df-communities-save"
-                      aria-label={DEV_MSG.DF_COMMUNITIES_SAVE}
-                      disabled={!canSaveCommunities}
-                      onClick={() => void handleSaveCommunities()}
-                      style={{
-                        marginTop: "12px",
-                        padding: "8px 16px",
-                        background: canSaveCommunities ? catalogColors.accent : catalogColors.disabled,
-                        color: "#fff",
-                        border: "none",
-                        borderRadius: "4px",
-                        cursor: canSaveCommunities ? "pointer" : "not-allowed",
-                      }}
-                    >
-                      {busy ? DEV_MSG.DF_COMMUNITIES_SAVING : DEV_MSG.DF_COMMUNITIES_SAVE}
-                    </button>
-                  </div>
-                )}
-              </section>
-
-              <ObjectAclSection
-                objectGuid={objectGuid}
-                objectKind="display-format"
-                testIdPrefix="developer-df-acl"
-              />
-              </>
-              ) : null}
+              {dfHeader}
+              {identityFields}
+              {editOnlySections}
+              {saveRow}
+              {columnsSection}
+              {communitySection}
             </>
-          ) : null}
+          )}
         </>
       ) : null}
       <CatalogConfirmDialog

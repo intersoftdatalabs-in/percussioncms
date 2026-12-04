@@ -123,12 +123,14 @@ describe("ExtensionsPanel", () => {
     fireEvent.change(screen.getByTestId("developer-ex-name"), {
       target: { value: "my_user_ext" },
     });
+    fireEvent.click(screen.getByTestId("developer-ex-create-wizard-next"));
     fireEvent.change(screen.getByTestId("developer-ex-interfaces"), {
       target: { value: "com.percussion.extension.IPSUdfProcessor" },
     });
     fireEvent.change(screen.getByTestId("developer-ex-classname"), {
       target: { value: "com.example.MyUserExtension" },
     });
+    expect(screen.getByTestId("developer-ex-methods")).toBeTruthy();
     fireEvent.click(screen.getByTestId("developer-ex-save"));
     await waitFor(() => {
       expect(listExtensionsMock.mock.calls.length).toBeGreaterThan(1);

@@ -140,8 +140,13 @@ describe("DisplayFormatsPanel", () => {
     });
     fireEvent.click(screen.getByTestId("developer-df-new"));
     expect(screen.getByTestId("developer-df-detail")).toBeTruthy();
-    expect(screen.getByTestId("developer-df-save")).toBeDisabled();
-    expect(screen.getByTestId("developer-df-columns-table").textContent).toContain("sys_title");
+    // Create is a two-step wizard: identity first, columns + save last.
+    expect(screen.getByTestId("developer-df-create-wizard-steps")).toBeTruthy();
+    expect(screen.queryByTestId("developer-df-save")).toBeNull();
+    expect(
+      (screen.getByTestId("developer-df-create-wizard-next") as HTMLButtonElement).disabled,
+    ).toBe(true);
+    expect(screen.queryByTestId("developer-df-columns-table")).toBeNull();
     expect(getDisplayFormatDetail).not.toHaveBeenCalled();
   });
 
@@ -155,6 +160,7 @@ describe("DisplayFormatsPanel", () => {
     fireEvent.change(screen.getByTestId("developer-df-name"), {
       target: { value: "GhostFmt" },
     });
+    fireEvent.click(screen.getByTestId("developer-df-create-wizard-next"));
     fireEvent.click(screen.getByTestId("developer-df-cancel"));
     await waitFor(() => {
       expect(screen.getByTestId("developer-df-empty")).toBeTruthy();
@@ -182,6 +188,7 @@ describe("DisplayFormatsPanel", () => {
       target: { value: "QAFmt" },
     });
     expect(screen.queryByTestId("developer-df-table")).toBeNull();
+    fireEvent.click(screen.getByTestId("developer-df-create-wizard-next"));
     fireEvent.click(screen.getByTestId("developer-df-save"));
     await waitFor(() => {
       expect(screen.getByTestId("developer-df-editor-notice").textContent).toBe(DEV_MSG.DF_SAVED);
@@ -210,6 +217,7 @@ describe("DisplayFormatsPanel", () => {
     fireEvent.change(screen.getByTestId("developer-df-name"), {
       target: { value: "QAFmt" },
     });
+    fireEvent.click(screen.getByTestId("developer-df-create-wizard-next"));
     fireEvent.click(screen.getByTestId("developer-df-save"));
     await waitFor(() => {
       expect(screen.getByTestId("developer-df-detail-error").textContent).toContain(

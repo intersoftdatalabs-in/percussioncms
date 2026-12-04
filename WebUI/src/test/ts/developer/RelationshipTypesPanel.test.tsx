@@ -100,7 +100,12 @@ describe("RelationshipTypesPanel", () => {
       expect(screen.getByTestId("developer-rt-detail")).toBeTruthy();
     });
     expect(screen.getByTestId("developer-rt-detail-title").textContent).toContain(DEV_MSG.RT_NEW);
-    expect(screen.getByTestId("developer-rt-save")).toBeDisabled();
+    // Create is a two-step wizard: identity first, behaviors + save last.
+    expect(screen.getByTestId("developer-rt-create-wizard-steps")).toBeTruthy();
+    expect(screen.queryByTestId("developer-rt-save")).toBeNull();
+    expect(
+      (screen.getByTestId("developer-rt-create-wizard-next") as HTMLButtonElement).disabled,
+    ).toBe(true);
   });
 
   it("shows empty state with New still available", async () => {

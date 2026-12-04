@@ -35,12 +35,20 @@ chrome.
 1. Sign in as **Admin** (write calls require the Admin role).
 2. Open **Developer → Relationship Types**, or deep-link
    `spa.jsp?entry=developer&section=relationship-types`.
-3. Click **New relationship type**. Enter a **name** (no spaces or wildcards;
-   cannot be renamed later). Either:
-   - Choose a **category** (for example `Generic` / `rs_generic`), or
-   - Select **Copy from** an existing type (Workbench copy-from-system).
-4. Optional: label, description, and cloning / revision flags (when not
-   copying). Click **Save**. A duplicate name is **409**. After a successful
+3. Click **New relationship type**. Create is a two-step wizard (shared
+   create-wizard chrome, #7530): step **1. Name and category** takes the
+   **name** (no spaces or wildcards; cannot be renamed later), optional
+   label and description, and either a **category** (for example `Generic` /
+   `rs_generic`) or **Copy from** an existing type (Workbench
+   copy-from-system) — **Continue** stays disabled until the name is valid
+   and a category or copy source is set. Cloning / revision flags stay on
+   this step (when not copying). Step **2. Behaviors and create** hosts the
+   **cloning field overrides** editor. **Cancel** (either step, or
+   **Escape**) returns to the catalog and does not create the type.
+4. On step 2, optional: **Add override**, enter a content-editor **field
+   name** (for example `sys_title`), a UDF **extension ref** (for example
+   `Java/global/percussion/generic/sys_Literal`), and optional
+   comma-separated UDF params. Click **Save**. A duplicate name is **409**. After a successful
    create, the name field is read-only and the type appears in the catalog.
 5. Open a **user** type, change the label (or category / flags), and **Save**
    again.
