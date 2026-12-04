@@ -70,6 +70,16 @@ class ItemIdentityResourceTest {
   }
 
   @Test
+  void batchUnknownIdsOmittedReturns200Empty() {
+    // Issue #7653: the adaptor omits unknown ids server-side, so the resource
+    // returns HTTP 200 with only the known rows (empty when none resolve).
+    when(adaptor.lookupBatch(any(), eq(List.of("42", "missing")))).thenReturn(List.of());
+    List<ItemIdentity> out =
+        resource.lookupBatch(new ItemIdentityBatchRequest(Arrays.asList("42", "missing")));
+    assertTrue(out.isEmpty());
+  }
+
+  @Test
   void batchNullAdaptorResultIsEmptyList() {
     when(adaptor.lookupBatch(any(), eq(List.of("42")))).thenReturn(null);
     assertTrue(resource.lookupBatch(new ItemIdentityBatchRequest(List.of("42"))).isEmpty());

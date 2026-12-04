@@ -30,6 +30,8 @@ import com.percussion.server.PSUserSession;
 import com.percussion.servlets.PSSecurityFilter;
 import com.percussion.share.service.exception.PSValidationException;
 import com.percussion.system.utils.PSSiteManageBean;
+import com.intsof.percussioncms.auditlog.codes.WebserviceErrorCodes;
+import com.percussion.webservices.PSErrorException;
 import jakarta.ws.rs.WebApplicationException;
 import jakarta.ws.rs.core.Response;
 import java.net.URI;
@@ -47,7 +49,9 @@ import org.springframework.beans.factory.annotation.Autowired;
  *
  * <p>Per-item failures (unknown id, unauthorized, or outside the caller's communities)
  * omit that row instead of failing the batch: the client stays permissive for anything
- * missing. Only a missing/empty batch is a 400. Unexpected service failures propagate to
+ * missing. Unknown numeric ids surface from the summary loader as {@code PSErrorException}
+ * with {@code OBJECT_NOT_FOUND}; that code is omitted exactly like other unknown ids,
+ * while any other webservice failure propagates. Only a missing/empty batch is a 400. Unexpected service failures propagate to
  * the resource's HTTP 500 mapping (they must not masquerade as "not found"). Assignment
  * type and publishable type stay {@code null} until a server follow-on resolves
  * them (residual on #6783).
@@ -108,6 +112,17 @@ public class ItemIdentityAdaptor implements IItemIdentityAdaptor {
       // Unknown id or unauthorized: omit the row, keep the batch permissive.
       log.debug("identity row omitted for id {}: {}", id, e.getMessage());
       return null;
+    } catch (PSErrorException e) {
+      // Unknown numeric ids surface as OBJECT_NOT_FOUND from the summary
+      // loader (getItemSummary throws when the item does not exist, issue
+      // #7653): omit the row like any other unknown id, with no ERROR log.
+      // Any other webservice failure propagates to the resource's HTTP 500
+      // mapping so it never masquerades as "not found".
+      if (e.getCode() == WebserviceErrorCodes.OBJECT_NOT_FOUND.numericCode()) {
+        log.debug("identity row omitted for unknown id {}: {}", id, e.getMessage());
+        return null;
+      }
+      throw e;
     } catch (RuntimeException e) {
       // Unexpected failure (DB/service outage): must not masquerade as "not found",
       // which would silently fall back to permissive visibility. Propagate so the

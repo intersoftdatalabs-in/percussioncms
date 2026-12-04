@@ -33,6 +33,8 @@ import com.percussion.server.PSRequest;
 import com.percussion.server.PSUserSession;
 import com.percussion.servlets.PSSecurityFilter;
 import com.percussion.share.service.exception.PSValidationException;
+import com.percussion.webservices.PSErrorException;
+import com.intsof.percussioncms.auditlog.codes.WebserviceErrorCodes;
 import jakarta.ws.rs.WebApplicationException;
 import java.net.URI;
 import java.util.Arrays;
@@ -141,6 +143,42 @@ class ItemIdentityAdaptorTest {
     }
     assertEquals(1, out.size());
     assertEquals("42", out.get(0).getId());
+  }
+
+  @Test
+  void batchOmitsUnknownIdObjectNotFound() throws Exception {
+    // Issue #7653: an unknown numeric id surfaces from the summary loader as
+    // PSErrorException/OBJECT_NOT_FOUND ("... PSComponentSummary ... does not
+    // exist"), not PSItemWorkflowServiceException. It must be omitted like any
+    // other unknown id — no throw, no ERROR log, HTTP 200 with known ids only.
+    when(workflow.lookupCheckoutOwner("42"))
+        .thenReturn(new PSItemUserInfo("Home", "", "admin", "Reader"));
+    when(workflowHelper.getComponentSummary("42")).thenReturn(summary(101L, 2, 5, 1001));
+    when(workflow.lookupCheckoutOwner("missing"))
+        .thenThrow(
+            new PSErrorException(
+                WebserviceErrorCodes.OBJECT_NOT_FOUND.numericCode(),
+                "object of type PSComponentSummary with id 9999 does not exist",
+                "stack"));
+    List<ItemIdentity> out;
+    try (MockedStatic<PSSecurityFilter> filter = Mockito.mockStatic(PSSecurityFilter.class)) {
+      stubSession(filter, List.of("1001"), null);
+      out = adaptor.lookupBatch(base, Arrays.asList("42", "missing"));
+    }
+    assertEquals(1, out.size());
+    assertEquals("42", out.get(0).getId());
+  }
+
+  @Test
+  void batchNonNotFoundWebserviceErrorPropagates() throws Exception {
+    // A non-OBJECT_NOT_FOUND webservice failure is a genuine outage, not an
+    // unknown id: it must propagate so the resource maps it to HTTP 500
+    // instead of silently falling back to permissive visibility.
+    when(workflow.lookupCheckoutOwner("42"))
+        .thenThrow(
+            new PSErrorException(
+                WebserviceErrorCodes.SAVE_FAILED.numericCode(), "save failed", "stack"));
+    assertThrows(PSErrorException.class, () -> adaptor.lookupBatch(base, List.of("42")));
   }
 
   @Test
