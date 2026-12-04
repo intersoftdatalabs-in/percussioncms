@@ -131,13 +131,27 @@ describe("ExtensionDetailPanel", () => {
     );
   });
 
-  it("disables save until create fields are valid", () => {
+  it("gates Continue on a valid name and shows save only on the details step", () => {
     render(<ExtensionDetailPanel idOrName={null} onBack={() => undefined} />);
-    const save = screen.getByTestId("developer-ex-save") as HTMLButtonElement;
-    expect(save.disabled).toBe(true);
+    // Save lives on the details step — the identity step offers Continue.
+    expect(screen.queryByTestId("developer-ex-save")).toBeNull();
+    const next = screen.getByTestId(
+      "developer-ex-create-wizard-next",
+    ) as HTMLButtonElement;
+    expect(next.disabled).toBe(true);
+    fireEvent.change(screen.getByTestId("developer-ex-name"), {
+      target: { value: "not a java identifier!" },
+    });
+    expect(next.disabled).toBe(true);
     fireEvent.change(screen.getByTestId("developer-ex-name"), {
       target: { value: "my_user_ext" },
     });
+    expect(next.disabled).toBe(false);
+    fireEvent.click(next);
+    expect(screen.getByTestId("developer-ex-create-wizard-step-1")).toBeTruthy();
+    expect(screen.queryByTestId("developer-ex-create-wizard-next")).toBeNull();
+    // Interfaces/class name stay on step 1 where save enforces full readiness.
+    const save = screen.getByTestId("developer-ex-save") as HTMLButtonElement;
     expect(save.disabled).toBe(true);
     fireEvent.change(screen.getByTestId("developer-ex-interfaces"), {
       target: { value: "com.percussion.extension.IPSUdfProcessor" },
@@ -149,6 +163,20 @@ describe("ExtensionDetailPanel", () => {
     expect(save.disabled).toBe(false);
   });
 
+  it("walks the wizard: identity then details then back", () => {
+    render(<ExtensionDetailPanel idOrName={null} onBack={() => undefined} />);
+    expect(screen.getByTestId("developer-ex-create-wizard-step-0")).toBeTruthy();
+    fireEvent.change(screen.getByTestId("developer-ex-name"), {
+      target: { value: "my_user_ext" },
+    });
+    fireEvent.click(screen.getByTestId("developer-ex-create-wizard-next"));
+    expect(screen.getByTestId("developer-ex-create-wizard-step-1")).toBeTruthy();
+    expect(screen.getByTestId("developer-ex-interfaces")).toBeTruthy();
+    fireEvent.click(screen.getByTestId("developer-ex-create-wizard-prev"));
+    expect(screen.getByTestId("developer-ex-create-wizard-step-0")).toBeTruthy();
+    expect(screen.getByTestId("developer-ex-name")).toBeTruthy();
+  });
+
   it("creates a user extension when fields are valid", async () => {
     createExtensionMock.mockResolvedValue(sampleUserDetail);
     const onSaved = vi.fn();
@@ -156,6 +184,7 @@ describe("ExtensionDetailPanel", () => {
     fireEvent.change(screen.getByTestId("developer-ex-name"), {
       target: { value: "my_user_ext" },
     });
+    fireEvent.click(screen.getByTestId("developer-ex-create-wizard-next"));
     fireEvent.change(screen.getByTestId("developer-ex-interfaces"), {
       target: { value: "com.percussion.extension.IPSUdfProcessor" },
     });
@@ -435,6 +464,7 @@ describe("ExtensionDetailPanel", () => {
     fireEvent.change(screen.getByTestId("developer-ex-name"), {
       target: { value: "my_user_ext" },
     });
+    fireEvent.click(screen.getByTestId("developer-ex-create-wizard-next"));
     fireEvent.change(screen.getByTestId("developer-ex-interfaces"), {
       target: { value: "com.percussion.extension.IPSUdfProcessor" },
     });
@@ -458,6 +488,7 @@ describe("ExtensionDetailPanel", () => {
     fireEvent.change(screen.getByTestId("developer-ex-name"), {
       target: { value: "my_user_ext" },
     });
+    fireEvent.click(screen.getByTestId("developer-ex-create-wizard-next"));
     fireEvent.change(screen.getByTestId("developer-ex-interfaces"), {
       target: { value: "com.percussion.extension.IPSUdfProcessor" },
     });
@@ -485,6 +516,7 @@ describe("ExtensionDetailPanel", () => {
     fireEvent.change(screen.getByTestId("developer-ex-name"), {
       target: { value: "my_user_ext" },
     });
+    fireEvent.click(screen.getByTestId("developer-ex-create-wizard-next"));
     fireEvent.change(screen.getByTestId("developer-ex-interfaces"), {
       target: { value: "com.percussion.extension.IPSUdfProcessor" },
     });

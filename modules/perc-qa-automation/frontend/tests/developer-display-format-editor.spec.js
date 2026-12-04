@@ -159,15 +159,25 @@ test.describe("Developer display format editor (#4086 / UI-05)", () => {
 
     await page.locator('[data-testid="developer-df-new"]').click();
     await expect(page.locator('[data-testid="developer-df-detail"]')).toBeVisible();
-    const saveBtn = page.locator('[data-testid="developer-df-save"]');
-    await expect(saveBtn).toBeDisabled();
+    await expect(
+      page.locator('[data-testid="developer-df-create-wizard-steps"]'),
+    ).toBeVisible();
+    const nextBtn = page.locator('[data-testid="developer-df-create-wizard-next"]');
+    await expect(nextBtn).toBeDisabled();
+    await expect(page.locator('[data-testid="developer-df-save"]')).toHaveCount(0);
 
     await page.locator('[data-testid="developer-df-name"]').fill(formatName);
+    await page.locator('[data-testid="developer-df-label"]').fill(formatLabel);
+    await page.locator('[data-testid="developer-df-description"]').fill("SPA UI-05 create");
+    await expect(nextBtn).toBeEnabled();
+    await nextBtn.click();
+    await expect(
+      page.locator('[data-testid="developer-df-create-wizard-step-1"]'),
+    ).toHaveAttribute("aria-current", "step");
     await expect(
       page.locator('[data-testid="developer-df-column-row-0"]'),
     ).toHaveAttribute("data-df-column-source", "sys_title");
-    await page.locator('[data-testid="developer-df-label"]').fill(formatLabel);
-    await page.locator('[data-testid="developer-df-description"]').fill("SPA UI-05 create");
+    const saveBtn = page.locator('[data-testid="developer-df-save"]');
     await expect(saveBtn).toBeEnabled();
     await saveBtn.click();
 
@@ -218,12 +228,13 @@ test.describe("Developer display format editor (#4086 / UI-05)", () => {
 
     await page.locator('[data-testid="developer-df-new"]').click();
     await expect(page.locator('[data-testid="developer-df-detail"]')).toBeVisible();
-    const saveBtn = page.locator('[data-testid="developer-df-save"]');
-    await expect(saveBtn).toBeDisabled();
+    const nextBtn = page.locator('[data-testid="developer-df-create-wizard-next"]');
+    await expect(nextBtn).toBeDisabled();
     await page.locator('[data-testid="developer-df-name"]').fill("   ");
-    await expect(saveBtn).toBeDisabled();
+    await expect(nextBtn).toBeDisabled();
     await page.locator('[data-testid="developer-df-name"]').fill(formatName);
-    await expect(saveBtn).toBeEnabled();
+    await expect(nextBtn).toBeEnabled();
+    await nextBtn.click();
     await page.locator('[data-testid="developer-df-cancel"]').click();
     await expect(page.locator('[data-testid="developer-df-panel"]')).toBeVisible({
       timeout: 20_000,
@@ -246,6 +257,7 @@ test.describe("Developer display format editor (#4086 / UI-05)", () => {
     await page.locator('[data-testid="developer-df-new"]').click();
     await expect(page.locator('[data-testid="developer-df-detail"]')).toBeVisible();
     await page.locator('[data-testid="developer-df-name"]').fill(formatName);
+    await page.locator('[data-testid="developer-df-create-wizard-next"]').click();
     await page.locator('[data-testid="developer-df-save"]').click();
 
     const notice = page.locator('[data-testid="developer-df-editor-notice"]');
@@ -263,6 +275,7 @@ test.describe("Developer display format editor (#4086 / UI-05)", () => {
     await page.locator('[data-testid="developer-df-new"]').click();
     await expect(page.locator('[data-testid="developer-df-detail"]')).toBeVisible();
     await page.locator('[data-testid="developer-df-name"]').fill(formatName);
+    await page.locator('[data-testid="developer-df-create-wizard-next"]').click();
     await page.locator('[data-testid="developer-df-save"]').click();
     await expect(err).toBeVisible({ timeout: 20_000 });
     await expect(err).toContainText(/already exists|409|duplicate/i);

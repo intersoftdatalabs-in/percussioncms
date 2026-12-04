@@ -114,6 +114,7 @@ test.describe("Developer extension init parameters (#4624)", () => {
     await page.locator('[data-testid="developer-ex-new"]').click();
     await expect(page.locator('[data-testid="developer-ex-detail"]')).toBeVisible();
     await page.locator('[data-testid="developer-ex-name"]').fill(extName);
+    await page.locator('[data-testid="developer-ex-create-wizard-next"]').click();
     await page
       .locator('[data-testid="developer-ex-interfaces"]')
       .fill("com.percussion.extension.IPSUdfProcessor");

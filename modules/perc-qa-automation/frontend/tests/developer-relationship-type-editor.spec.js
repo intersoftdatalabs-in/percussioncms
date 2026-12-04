@@ -111,8 +111,12 @@ function assertConsoleClean(pageErrors, consoleErrors) {
 async function createUserRelationshipType(page, opts) {
   await page.locator('[data-testid="developer-rt-new"]').click();
   await expect(page.locator('[data-testid="developer-rt-detail"]')).toBeVisible();
-  const saveBtn = page.locator('[data-testid="developer-rt-save"]');
-  await expect(saveBtn).toBeDisabled();
+  await expect(
+    page.locator('[data-testid="developer-rt-create-wizard-steps"]'),
+  ).toBeVisible();
+  const nextBtn = page.locator('[data-testid="developer-rt-create-wizard-next"]');
+  await expect(nextBtn).toBeDisabled();
+  await expect(page.locator('[data-testid="developer-rt-save"]')).toHaveCount(0);
 
   await page.locator('[data-testid="developer-rt-name"]').fill(opts.name);
   await page.locator('[data-testid="developer-rt-label"]').fill(opts.label);
@@ -130,6 +134,12 @@ async function createUserRelationshipType(page, opts) {
     }
   }
 
+  await expect(nextBtn).toBeEnabled();
+  await nextBtn.click();
+  await expect(
+    page.locator('[data-testid="developer-rt-create-wizard-step-1"]'),
+  ).toHaveAttribute("aria-current", "step");
+  const saveBtn = page.locator('[data-testid="developer-rt-save"]');
   await expect(saveBtn).toBeEnabled();
   await saveBtn.click();
 
@@ -431,6 +441,7 @@ test.describe("Developer relationship type editor (#4253 / SY-03 H2)", () => {
     await page.locator('[data-testid="developer-rt-name"]').fill(name);
     await page.locator('[data-testid="developer-rt-category"]').selectOption("rs_generic");
     await page.locator('[data-testid="developer-rt-label"]').fill(`${label} again`);
+    await page.locator('[data-testid="developer-rt-create-wizard-next"]').click();
     await page.locator('[data-testid="developer-rt-save"]').click();
 
     const err = page.locator('[data-testid="developer-rt-detail-error"]');
@@ -453,12 +464,14 @@ test.describe("Developer relationship type editor (#4253 / SY-03 H2)", () => {
 
     await page.locator('[data-testid="developer-rt-new"]').click();
     await expect(page.locator('[data-testid="developer-rt-detail"]')).toBeVisible();
-    const saveBtn = page.locator('[data-testid="developer-rt-save"]');
+    // Save lives on the behaviors step; an invalid identity cannot advance.
+    await expect(page.locator('[data-testid="developer-rt-save"]')).toHaveCount(0);
+    const nextBtn = page.locator('[data-testid="developer-rt-create-wizard-next"]');
 
     await page.locator('[data-testid="developer-rt-name"]').fill("has space");
     await page.locator('[data-testid="developer-rt-category"]').selectOption("rs_generic");
     await page.locator('[data-testid="developer-rt-label"]').fill("Invalid name");
-    await expect(saveBtn).toBeDisabled();
+    await expect(nextBtn).toBeDisabled();
     await expect(page.locator('[data-testid="developer-rt-name-invalid"]')).toBeVisible();
 
     assertConsoleClean(pageErrors, consoleErrors);

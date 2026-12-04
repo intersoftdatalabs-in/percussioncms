@@ -255,6 +255,9 @@ describe("DisplayFormatDetailPanel", () => {
     fireEvent.change(screen.getByTestId("developer-df-name"), {
       target: { value: "GhostFmt" },
     });
+    // Cancel lives on the columns step — the identity step offers Continue.
+    expect(screen.queryByTestId("developer-df-cancel")).toBeNull();
+    fireEvent.click(screen.getByTestId("developer-df-create-wizard-next"));
     fireEvent.click(screen.getByTestId("developer-df-cancel"));
     expect(onBack).toHaveBeenCalledTimes(1);
     expect(createDisplayFormat).not.toHaveBeenCalled();
@@ -271,15 +274,18 @@ describe("DisplayFormatDetailPanel", () => {
       ],
     });
     render(<DisplayFormatDetailPanel idOrName={null} onBack={() => undefined} />);
+    // Columns live on step 1; the identity step hosts name/label/description.
+    expect(screen.queryByTestId("developer-df-columns-table")).toBeNull();
+    fireEvent.change(screen.getByTestId("developer-df-name"), {
+      target: { value: "MyFmt" },
+    });
+    fireEvent.click(screen.getByTestId("developer-df-create-wizard-next"));
     expect(screen.getByTestId("developer-df-columns-table").textContent).toContain("sys_title");
     expect(screen.queryByTestId("developer-df-columns-save")).toBeNull();
     fireEvent.change(screen.getByTestId("developer-df-column-source"), {
       target: { value: "sys_workflow" },
     });
     fireEvent.click(screen.getByTestId("developer-df-column-add"));
-    fireEvent.change(screen.getByTestId("developer-df-name"), {
-      target: { value: "MyFmt" },
-    });
     fireEvent.click(screen.getByTestId("developer-df-save"));
     await waitFor(() => {
       expect(createDisplayFormat).toHaveBeenCalled();
@@ -289,18 +295,41 @@ describe("DisplayFormatDetailPanel", () => {
     expect(screen.getByTestId("developer-df-editor-notice").textContent).toBe(DEV_MSG.DF_SAVED);
   });
 
-  it("disables save until the name is valid on create", () => {
+  it("gates Continue on a valid name and shows save only on the columns step", () => {
     render(<DisplayFormatDetailPanel idOrName={null} onBack={() => undefined} />);
-    const save = screen.getByTestId("developer-df-save") as HTMLButtonElement;
-    expect(save.disabled).toBe(true);
+    // Save lives on the columns step — the identity step offers Continue.
+    expect(screen.queryByTestId("developer-df-save")).toBeNull();
+    const next = screen.getByTestId(
+      "developer-df-create-wizard-next",
+    ) as HTMLButtonElement;
+    expect(next.disabled).toBe(true);
     fireEvent.change(screen.getByTestId("developer-df-name"), {
       target: { value: "has space" },
     });
-    expect(save.disabled).toBe(true);
+    expect(next.disabled).toBe(true);
     fireEvent.change(screen.getByTestId("developer-df-name"), {
       target: { value: "MyFmt" },
     });
-    expect(save.disabled).toBe(false);
+    expect(next.disabled).toBe(false);
+    fireEvent.click(next);
+    expect(screen.getByTestId("developer-df-create-wizard-step-1")).toBeTruthy();
+    expect(screen.queryByTestId("developer-df-create-wizard-next")).toBeNull();
+    // The seeded sys_title column satisfies the create-column requirement.
+    expect((screen.getByTestId("developer-df-save") as HTMLButtonElement).disabled).toBe(false);
+  });
+
+  it("walks the wizard: identity then columns then back", () => {
+    render(<DisplayFormatDetailPanel idOrName={null} onBack={() => undefined} />);
+    expect(screen.getByTestId("developer-df-create-wizard-step-0")).toBeTruthy();
+    fireEvent.change(screen.getByTestId("developer-df-name"), {
+      target: { value: "MyFmt" },
+    });
+    fireEvent.click(screen.getByTestId("developer-df-create-wizard-next"));
+    expect(screen.getByTestId("developer-df-create-wizard-step-1")).toBeTruthy();
+    expect(screen.getByTestId("developer-df-columns")).toBeTruthy();
+    fireEvent.click(screen.getByTestId("developer-df-create-wizard-prev"));
+    expect(screen.getByTestId("developer-df-create-wizard-step-0")).toBeTruthy();
+    expect(screen.getByTestId("developer-df-name")).toBeTruthy();
   });
 
   it("keeps name read-only on edit", async () => {
@@ -325,6 +354,7 @@ describe("DisplayFormatDetailPanel", () => {
     fireEvent.change(screen.getByTestId("developer-df-name"), {
       target: { value: "MyFmt" },
     });
+    fireEvent.click(screen.getByTestId("developer-df-create-wizard-next"));
     fireEvent.click(screen.getByTestId("developer-df-save"));
     await waitFor(() => {
       expect(screen.getByTestId("developer-df-detail-error")).toBeTruthy();
@@ -351,6 +381,7 @@ describe("DisplayFormatDetailPanel", () => {
     fireEvent.change(screen.getByTestId("developer-df-name"), {
       target: { value: "MyFmt" },
     });
+    fireEvent.click(screen.getByTestId("developer-df-create-wizard-next"));
     fireEvent.click(screen.getByTestId("developer-df-save"));
     await waitFor(() => {
       expect(screen.getByTestId("developer-df-detail-error")).toBeTruthy();
@@ -375,6 +406,7 @@ describe("DisplayFormatDetailPanel", () => {
     fireEvent.change(screen.getByTestId("developer-df-name"), {
       target: { value: "MyFmt" },
     });
+    fireEvent.click(screen.getByTestId("developer-df-create-wizard-next"));
     fireEvent.click(screen.getByTestId("developer-df-save"));
     await waitFor(() => {
       expect(screen.getByTestId("developer-df-detail-error")).toBeTruthy();
@@ -400,6 +432,7 @@ describe("DisplayFormatDetailPanel", () => {
     fireEvent.change(screen.getByTestId("developer-df-name"), {
       target: { value: "MyFmt" },
     });
+    fireEvent.click(screen.getByTestId("developer-df-create-wizard-next"));
     fireEvent.click(screen.getByTestId("developer-df-save"));
     fireEvent.click(screen.getByTestId("developer-df-save"));
     expect(createDisplayFormat).toHaveBeenCalledTimes(1);
@@ -434,6 +467,7 @@ describe("DisplayFormatDetailPanel", () => {
     fireEvent.change(screen.getByTestId("developer-df-description"), {
       target: { value: "Created via SPA" },
     });
+    fireEvent.click(screen.getByTestId("developer-df-create-wizard-next"));
     fireEvent.click(screen.getByTestId("developer-df-save"));
     await waitFor(() => {
       expect(onSaved).toHaveBeenCalled();

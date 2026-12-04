@@ -300,6 +300,7 @@ test.describe("Developer extensions + relationship-types catalog readback (#5918
     await page.locator('[data-testid="developer-ex-new"]').click();
     await expect(page.locator('[data-testid="developer-ex-detail"]')).toBeVisible();
     await page.locator('[data-testid="developer-ex-name"]').fill(name);
+    await page.locator('[data-testid="developer-ex-create-wizard-next"]').click();
     await page.locator('[data-testid="developer-ex-interfaces"]').fill(iface);
     // Class used by the ExtensionAdaptorWriteTest fixture (shipped generic UDF).
     await page
@@ -434,6 +435,7 @@ test.describe("Developer extensions + relationship-types catalog readback (#5918
     await page.locator('[data-testid="developer-rt-name"]').fill(name);
     await page.locator('[data-testid="developer-rt-label"]').fill(label);
     await page.locator('[data-testid="developer-rt-category"]').selectOption("rs_generic");
+    await page.locator('[data-testid="developer-rt-create-wizard-next"]').click();
     await page.locator('[data-testid="developer-rt-save"]').click();
 
     const notice = page.locator('[data-testid="developer-rt-editor-notice"]');

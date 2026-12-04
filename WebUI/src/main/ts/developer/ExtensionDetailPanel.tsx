@@ -28,6 +28,7 @@ import {
   getExtensionDetail,
   isExtensionWriteReady,
   isImmutableExtension,
+  isValidExtensionName,
   normalizeExtensionName,
   parseExtensionInterfaces,
   saveExtension,
@@ -69,6 +70,15 @@ import {
 import { CatalogConfirmDialog } from "./CatalogConfirmDialog";
 import { panelErrMsg } from "./errors";
 import { DEV_MSG } from "./messages";
+import {
+  DeveloperCreateWizardShell,
+  type DeveloperCreateWizardStep,
+} from "./DeveloperCreateWizardShell";
+
+const EX_CREATE_STEPS: readonly DeveloperCreateWizardStep[] = [
+  { id: "identity", title: DEV_MSG.EX_WIZ_STEP_IDENTITY },
+  { id: "details", title: DEV_MSG.EX_WIZ_STEP_DETAILS },
+];
 
 const fieldStyle: React.CSSProperties = {
   display: "flex",
@@ -98,6 +108,7 @@ export function ExtensionDetailPanel({
 }): React.ReactElement {
   const [createdKey, setCreatedKey] = useState<string | null>(null);
   const isNew = idOrName == null && createdKey == null;
+  const [createStep, setCreateStep] = useState(0);
   const [detail, setDetail] = useState<ExtensionDef | null>(null);
   const [name, setName] = useState("");
   const [handlerName, setHandlerName] = useState(DEFAULT_EXTENSION_HANDLER);
@@ -183,6 +194,10 @@ export function ExtensionDetailPanel({
       handlerName,
       immutable,
     });
+  // Step-0 Continue gate mirrors the identity half of canSave: name
+  // readiness. Interfaces/class name stay on step 1 where the save button
+  // enforces full readiness.
+  const canAdvanceCreate = !busy && isValidExtensionName(name);
   const writeKey = idOrName || createdKey || normalizeExtensionName(name);
   const canDelete = !isNew && Boolean(writeKey) && !immutable && !busy;
 
@@ -370,17 +385,478 @@ export function ExtensionDetailPanel({
       ? withoutStaleExtensionWriteGap(detail.designGaps)
       : [...EXTENSION_DESIGN_GAPS];
 
-  return (
-    <div data-testid="developer-ex-detail">
+  // Create-wizard step bodies (#7530, parent #1690). Edit mode renders the
+  // same blocks flat below, so panel testids never change between modes.
+  const exHeader = (
+    <header style={{ marginBottom: "16px" }}>
+      <h2 style={{ margin: "0 0 4px" }} data-testid="developer-ex-detail-title">
+        {title}
+      </h2>
+      {immutable ? (
+        <p
+          data-testid="developer-ex-immutable-hint"
+          style={{ color: catalogColors.muted, fontSize: "0.9rem" }}
+        >
+          {DEV_MSG.EX_IMMUTABLE_HINT}
+        </p>
+      ) : null}
+      {!isNew && detail ? (
+        <dl style={metaGrid}>
+          <dt>{DEV_MSG.EX_COL_FQN}</dt>
+          <dd style={{ margin: 0, ...monoCell }}>{detail.fqn || "—"}</dd>
+          <dt>{DEV_MSG.EX_COL_CONTEXT}</dt>
+          <dd style={{ margin: 0, ...monoCell }}>{detail.context || "—"}</dd>
+          <dt>{DEV_MSG.EX_COL_VERSION}</dt>
+          <dd style={{ margin: 0 }}>
+            {detail.version != null ? String(detail.version) : "—"}
+          </dd>
+        </dl>
+      ) : null}
+    </header>
+  );
+  const identityFields = (
+    <>
+      <div style={fieldStyle}>
+        <label htmlFor="ex-name">{DEV_MSG.EX_FORM_NAME}</label>
+        <input
+          id="ex-name"
+          data-testid="developer-ex-name"
+          style={{ ...inputStyle, fontFamily: "monospace" }}
+          value={name}
+          disabled={!isNew || readOnly}
+          onChange={(e) => setName(e.target.value)}
+          autoComplete="off"
+        />
+        {!isNew ? (
+          <span style={{ color: catalogColors.muted, fontSize: "0.85rem" }}>
+            {DEV_MSG.EX_NAME_READONLY}
+          </span>
+        ) : (
+          <span style={{ color: catalogColors.muted, fontSize: "0.85rem" }}>
+            {DEV_MSG.EX_NAME_HINT}
+          </span>
+        )}
+      </div>
+
+      <div style={fieldStyle}>
+        <label htmlFor="ex-handler">{DEV_MSG.EX_FORM_HANDLER}</label>
+        <input
+          id="ex-handler"
+          data-testid="developer-ex-handler"
+          style={{ ...inputStyle, fontFamily: "monospace" }}
+          value={handlerName}
+          disabled={!isNew || readOnly}
+          onChange={(e) => setHandlerName(e.target.value)}
+          autoComplete="off"
+        />
+        <span style={{ color: catalogColors.muted, fontSize: "0.85rem" }}>
+          {DEV_MSG.EX_HANDLER_HINT}
+        </span>
+      </div>
+    </>
+  );
+  const detailsFields = (
+    <>
+      <div style={fieldStyle}>
+        <label htmlFor="ex-ifaces">{DEV_MSG.EX_FORM_IFACES}</label>
+        <textarea
+          id="ex-ifaces"
+          data-testid="developer-ex-interfaces"
+          style={{ ...inputStyle, fontFamily: "monospace", minHeight: "72px" }}
+          value={interfacesText}
+          disabled={readOnly}
+          onChange={(e) => setInterfacesText(e.target.value)}
+        />
+        <span style={{ color: catalogColors.muted, fontSize: "0.85rem" }}>
+          {DEV_MSG.EX_IFACES_HINT}
+        </span>
+      </div>
+
+      <div style={fieldStyle}>
+        <label htmlFor="ex-classname">{DEV_MSG.EX_FORM_CLASSNAME}</label>
+        <input
+          id="ex-classname"
+          data-testid="developer-ex-classname"
+          style={{ ...inputStyle, fontFamily: "monospace" }}
+          value={className}
+          disabled={readOnly}
+          onChange={(e) => setClassName(e.target.value)}
+          autoComplete="off"
+        />
+        <span style={{ color: catalogColors.muted, fontSize: "0.85rem" }}>
+          {DEV_MSG.EX_CLASSNAME_HINT}
+        </span>
+      </div>
+
+      <div style={{ ...fieldStyle, flexDirection: "row", alignItems: "center", gap: "8px" }}>
+        <input
+          id="ex-deprecated"
+          data-testid="developer-ex-deprecated"
+          type="checkbox"
+          checked={deprecated}
+          disabled={readOnly}
+          onChange={(e) => setDeprecated(e.target.checked)}
+        />
+        <label htmlFor="ex-deprecated">{DEV_MSG.EX_FORM_DEPRECATED}</label>
+      </div>
+    </>
+  );
+  const saveRow = (
+    <div style={{ display: "flex", gap: "8px", flexWrap: "wrap", marginBottom: "16px" }}>
       <button
         type="button"
-        onClick={onBack}
-        data-testid="developer-ex-back"
-        aria-label={DEV_MSG.EX_BACK}
-        style={backButton}
+        data-testid="developer-ex-save"
+        aria-label={DEV_MSG.EX_SAVE}
+        disabled={!canSave}
+        onClick={() => void handleSave()}
+        style={{
+          padding: "8px 16px",
+          background: canSave ? catalogColors.accent : catalogColors.disabled,
+          color: "#fff",
+          border: "none",
+          borderRadius: "4px",
+          cursor: canSave ? "pointer" : "not-allowed",
+        }}
       >
-        ← {DEV_MSG.EX_BACK}
+        {DEV_MSG.EX_SAVE}
       </button>
+      <button
+        type="button"
+        data-testid="developer-ex-cancel"
+        disabled={busy}
+        onClick={onBack}
+        style={{
+          padding: "8px 16px",
+          background: "transparent",
+          border: `1px solid ${catalogColors.softBorder}`,
+          borderRadius: "4px",
+          cursor: "pointer",
+        }}
+      >
+        {DEV_MSG.EX_CANCEL}
+      </button>
+      {!isNew && writeKey ? (
+        <button
+          type="button"
+          data-testid="developer-ex-delete"
+          aria-label={DEV_MSG.EX_DELETE}
+          disabled={!canDelete}
+          onClick={requestDelete}
+          style={{
+            padding: "8px 16px",
+            background: canDelete ? "#c53030" : catalogColors.disabled,
+            color: "#fff",
+            border: "none",
+            borderRadius: "4px",
+            cursor: canDelete ? "pointer" : "not-allowed",
+            marginLeft: "auto",
+          }}
+        >
+          {DEV_MSG.EX_DELETE}
+        </button>
+      ) : null}
+    </div>
+  );
+  const configSections = (
+    <>
+    <section data-testid="developer-ex-methods" style={{ marginBottom: "16px" }}>
+      <h3 style={{ fontSize: "1rem" }}>{DEV_MSG.EX_METHODS}</h3>
+      <p style={{ color: catalogColors.muted, fontSize: "0.85rem" }}>
+        {DEV_MSG.EX_METHOD_HINT}
+      </p>
+      {methodRows.length === 0 ? (
+        <p style={{ color: catalogColors.empty }} data-testid="developer-ex-methods-empty">
+          {DEV_MSG.EX_METHOD_EMPTY}
+        </p>
+      ) : (
+        methodRows.map((row, i) => (
+          <div
+            key={`method-${i}`}
+            data-testid={`developer-ex-method-row-${i}`}
+            style={{
+              border: `1px solid ${catalogColors.softBorder}`,
+              borderRadius: "4px",
+              padding: "12px",
+              marginBottom: "8px",
+            }}
+          >
+            <div style={fieldStyle}>
+              <label htmlFor={`ex-method-name-${i}`}>{DEV_MSG.EX_METHOD_NAME}</label>
+              <input
+                id={`ex-method-name-${i}`}
+                data-testid={`developer-ex-method-name-${i}`}
+                style={{ ...inputStyle, fontFamily: "monospace" }}
+                value={row.name ?? ""}
+                disabled={readOnly}
+                onChange={(e) => updateMethodRow(i, { name: e.target.value })}
+                autoComplete="off"
+              />
+            </div>
+            <div style={fieldStyle}>
+              <label htmlFor={`ex-method-return-${i}`}>{DEV_MSG.EX_METHOD_RETURN}</label>
+              <input
+                id={`ex-method-return-${i}`}
+                data-testid={`developer-ex-method-return-${i}`}
+                style={{ ...inputStyle, fontFamily: "monospace" }}
+                value={row.returnType ?? ""}
+                disabled={readOnly}
+                onChange={(e) => updateMethodRow(i, { returnType: e.target.value })}
+                autoComplete="off"
+              />
+            </div>
+            <div style={fieldStyle}>
+              <label htmlFor={`ex-method-desc-${i}`}>{DEV_MSG.EX_METHOD_DESC}</label>
+              <input
+                id={`ex-method-desc-${i}`}
+                data-testid={`developer-ex-method-desc-${i}`}
+                style={inputStyle}
+                value={row.description ?? ""}
+                disabled={readOnly}
+                onChange={(e) => updateMethodRow(i, { description: e.target.value })}
+                autoComplete="off"
+              />
+            </div>
+            <div style={{ marginBottom: "8px" }}>
+              <div style={{ fontSize: "0.85rem", marginBottom: "4px" }}>
+                {DEV_MSG.EX_METHOD_PARAMS}
+              </div>
+              {(row.parameters ?? []).map((p, j) => (
+                <div
+                  key={`param-${i}-${j}`}
+                  style={{ display: "flex", gap: "8px", marginBottom: "4px", flexWrap: "wrap" }}
+                >
+                  <input
+                    data-testid={`developer-ex-method-param-name-${i}-${j}`}
+                    aria-label={DEV_MSG.EX_COL_PARAM}
+                    style={{ ...inputStyle, fontFamily: "monospace", flex: "1 1 8rem" }}
+                    value={p.name ?? ""}
+                    disabled={readOnly}
+                    onChange={(e) => updateMethodParam(i, j, { name: e.target.value })}
+                    autoComplete="off"
+                  />
+                  <input
+                    data-testid={`developer-ex-method-param-type-${i}-${j}`}
+                    aria-label={DEV_MSG.EX_COL_TYPE}
+                    style={{ ...inputStyle, fontFamily: "monospace", flex: "1 1 8rem" }}
+                    value={p.dataType ?? ""}
+                    disabled={readOnly}
+                    onChange={(e) => updateMethodParam(i, j, { dataType: e.target.value })}
+                    autoComplete="off"
+                  />
+                  <button
+                    type="button"
+                    data-testid={`developer-ex-method-param-remove-${i}-${j}`}
+                    disabled={readOnly}
+                    onClick={() => removeMethodParam(i, j)}
+                    style={{
+                      padding: "8px",
+                      border: `1px solid ${catalogColors.softBorder}`,
+                      borderRadius: "4px",
+                      background: "transparent",
+                      cursor: readOnly ? "not-allowed" : "pointer",
+                    }}
+                  >
+                    {DEV_MSG.EX_METHOD_PARAM_REMOVE}
+                  </button>
+                </div>
+              ))}
+              <button
+                type="button"
+                data-testid={`developer-ex-method-param-add-${i}`}
+                disabled={readOnly}
+                onClick={() => addMethodParam(i)}
+                style={{
+                  padding: "6px 12px",
+                  border: `1px solid ${catalogColors.softBorder}`,
+                  borderRadius: "4px",
+                  background: "transparent",
+                  cursor: readOnly ? "not-allowed" : "pointer",
+                }}
+              >
+                {DEV_MSG.EX_METHOD_PARAM_ADD}
+              </button>
+            </div>
+            <button
+              type="button"
+              data-testid={`developer-ex-method-remove-${i}`}
+              disabled={readOnly}
+              onClick={() => removeMethodRow(i)}
+              style={{
+                padding: "6px 12px",
+                background: readOnly ? catalogColors.disabled : "#c53030",
+                color: "#fff",
+                border: "none",
+                borderRadius: "4px",
+                cursor: readOnly ? "not-allowed" : "pointer",
+              }}
+            >
+              {DEV_MSG.EX_METHOD_REMOVE}
+            </button>
+          </div>
+        ))
+      )}
+      <button
+        type="button"
+        data-testid="developer-ex-method-add"
+        disabled={readOnly}
+        onClick={() => setMethodRows((rows) => [...rows, emptyMethod()])}
+        style={{
+          padding: "8px 16px",
+          background: readOnly ? catalogColors.disabled : catalogColors.accent,
+          color: "#fff",
+          border: "none",
+          borderRadius: "4px",
+          cursor: readOnly ? "not-allowed" : "pointer",
+        }}
+      >
+        {DEV_MSG.EX_METHOD_ADD}
+      </button>
+    </section>
+
+    <section data-testid="developer-ex-init" style={{ marginBottom: "16px" }}>
+      <h3 style={{ fontSize: "1rem" }}>{DEV_MSG.EX_INIT_SECTION}</h3>
+      <p style={{ color: catalogColors.muted, fontSize: "0.85rem" }}>
+        {DEV_MSG.EX_INIT_HINT}
+      </p>
+      {initRows.length === 0 ? (
+        <p style={{ color: catalogColors.empty }} data-testid="developer-ex-init-empty">
+          {DEV_MSG.EX_INIT_EMPTY}
+        </p>
+      ) : (
+        <ul data-testid="developer-ex-init-summary" style={{ fontFamily: "monospace" }}>
+          {initRows.map((row, i) => (
+            <li key={`init-sum-${i}`} data-testid={`developer-ex-init-summary-${i}`}>
+              {row.key}={row.value}
+            </li>
+          ))}
+        </ul>
+      )}
+      <button
+        type="button"
+        data-testid="developer-ex-init-open"
+        disabled={busy}
+        onClick={(ev) => {
+          captureDialogOpener(ev.currentTarget);
+          setInitDialogOpen(true);
+        }}
+        style={{
+          padding: "8px 16px",
+          background: catalogColors.accent,
+          color: "#fff",
+          border: "none",
+          borderRadius: "4px",
+          cursor: "pointer",
+        }}
+      >
+        {DEV_MSG.EX_INIT_OPEN}
+      </button>
+    </section>
+
+    <section data-testid="developer-ex-params" style={{ marginBottom: "16px" }}>
+      <h3 style={{ fontSize: "1rem" }}>{DEV_MSG.EX_PARAMS}</h3>
+      <p style={{ color: catalogColors.muted, fontSize: "0.85rem" }}>
+        {DEV_MSG.EX_RTPARAM_HINT}
+      </p>
+      {paramRows.length === 0 ? (
+        <p style={{ color: catalogColors.empty }} data-testid="developer-ex-params-empty">
+          {DEV_MSG.EX_RTPARAM_EMPTY}
+        </p>
+      ) : (
+        paramRows.map((row, i) => (
+          <div
+            key={`rtparam-${i}`}
+            data-testid={`developer-ex-rtparam-row-${i}`}
+            style={{ display: "flex", gap: "8px", marginBottom: "4px", flexWrap: "wrap" }}
+          >
+            <input
+              data-testid={`developer-ex-rtparam-name-${i}`}
+              aria-label={DEV_MSG.EX_RTPARAM_NAME}
+              style={{ ...inputStyle, fontFamily: "monospace", flex: "1 1 8rem" }}
+              value={row.name ?? ""}
+              disabled={readOnly}
+              onChange={(e) => updateRuntimeParam(i, { name: e.target.value })}
+              autoComplete="off"
+            />
+            <input
+              data-testid={`developer-ex-rtparam-type-${i}`}
+              aria-label={DEV_MSG.EX_RTPARAM_TYPE}
+              style={{ ...inputStyle, fontFamily: "monospace", flex: "1 1 8rem" }}
+              value={row.dataType ?? ""}
+              disabled={readOnly}
+              onChange={(e) => updateRuntimeParam(i, { dataType: e.target.value })}
+              autoComplete="off"
+            />
+            <input
+              data-testid={`developer-ex-rtparam-desc-${i}`}
+              aria-label={DEV_MSG.EX_RTPARAM_DESC}
+              style={{ ...inputStyle, flex: "2 1 12rem" }}
+              value={row.description ?? ""}
+              disabled={readOnly}
+              onChange={(e) => updateRuntimeParam(i, { description: e.target.value })}
+              autoComplete="off"
+            />
+            <button
+              type="button"
+              data-testid={`developer-ex-rtparam-remove-${i}`}
+              disabled={readOnly}
+              onClick={() => removeRuntimeParam(i)}
+              style={{
+                padding: "8px",
+                border: `1px solid ${catalogColors.softBorder}`,
+                borderRadius: "4px",
+                background: "transparent",
+                cursor: readOnly ? "not-allowed" : "pointer",
+              }}
+            >
+              {DEV_MSG.EX_RTPARAM_REMOVE}
+            </button>
+          </div>
+        ))
+      )}
+      <button
+        type="button"
+        data-testid="developer-ex-rtparam-add"
+        disabled={readOnly}
+        onClick={() => setParamRows((rows) => [...rows, emptyRuntimeParam()])}
+        style={{
+          padding: "8px 16px",
+          background: readOnly ? catalogColors.disabled : catalogColors.accent,
+          color: "#fff",
+          border: "none",
+          borderRadius: "4px",
+          cursor: readOnly ? "not-allowed" : "pointer",
+        }}
+      >
+        {DEV_MSG.EX_RTPARAM_ADD}
+      </button>
+    </section>
+
+    {detail && gapList.length > 0 ? (
+      <section style={{ marginTop: "16px" }} data-testid="developer-ex-gaps">
+        <h3 style={{ fontSize: "1rem" }}>{DEV_MSG.EX_GAPS}</h3>
+        <ul style={{ color: catalogColors.muted, fontSize: "0.9rem" }}>
+          {gapList.map((g) => (
+            <li key={g}>{g}</li>
+          ))}
+        </ul>
+      </section>
+    ) : null}
+    </>
+  );
+
+  return (
+    <div data-testid="developer-ex-detail">
+      {!isNew ? (
+        <button
+          type="button"
+          onClick={onBack}
+          data-testid="developer-ex-back"
+          aria-label={DEV_MSG.EX_BACK}
+          style={backButton}
+        >
+          ← {DEV_MSG.EX_BACK}
+        </button>
+      ) : null}
 
       {error ? (
         <div role="alert" data-testid="developer-ex-detail-error" style={errorAlert}>
@@ -400,450 +876,40 @@ export function ExtensionDetailPanel({
 
       {!loading && (isNew || detail) ? (
         <>
-          <header style={{ marginBottom: "16px" }}>
-            <h2 style={{ margin: "0 0 4px" }} data-testid="developer-ex-detail-title">
-              {title}
-            </h2>
-            {immutable ? (
-              <p
-                data-testid="developer-ex-immutable-hint"
-                style={{ color: catalogColors.muted, fontSize: "0.9rem" }}
-              >
-                {DEV_MSG.EX_IMMUTABLE_HINT}
-              </p>
-            ) : null}
-            {!isNew && detail ? (
-              <dl style={metaGrid}>
-                <dt>{DEV_MSG.EX_COL_FQN}</dt>
-                <dd style={{ margin: 0, ...monoCell }}>{detail.fqn || "—"}</dd>
-                <dt>{DEV_MSG.EX_COL_CONTEXT}</dt>
-                <dd style={{ margin: 0, ...monoCell }}>{detail.context || "—"}</dd>
-                <dt>{DEV_MSG.EX_COL_VERSION}</dt>
-                <dd style={{ margin: 0 }}>
-                  {detail.version != null ? String(detail.version) : "—"}
-                </dd>
-              </dl>
-            ) : null}
-          </header>
-
-          <div style={fieldStyle}>
-            <label htmlFor="ex-name">{DEV_MSG.EX_FORM_NAME}</label>
-            <input
-              id="ex-name"
-              data-testid="developer-ex-name"
-              style={{ ...inputStyle, fontFamily: "monospace" }}
-              value={name}
-              disabled={!isNew || readOnly}
-              onChange={(e) => setName(e.target.value)}
-              autoComplete="off"
-            />
-            {!isNew ? (
-              <span style={{ color: catalogColors.muted, fontSize: "0.85rem" }}>
-                {DEV_MSG.EX_NAME_READONLY}
-              </span>
-            ) : (
-              <span style={{ color: catalogColors.muted, fontSize: "0.85rem" }}>
-                {DEV_MSG.EX_NAME_HINT}
-              </span>
-            )}
-          </div>
-
-          <div style={fieldStyle}>
-            <label htmlFor="ex-handler">{DEV_MSG.EX_FORM_HANDLER}</label>
-            <input
-              id="ex-handler"
-              data-testid="developer-ex-handler"
-              style={{ ...inputStyle, fontFamily: "monospace" }}
-              value={handlerName}
-              disabled={!isNew || readOnly}
-              onChange={(e) => setHandlerName(e.target.value)}
-              autoComplete="off"
-            />
-            <span style={{ color: catalogColors.muted, fontSize: "0.85rem" }}>
-              {DEV_MSG.EX_HANDLER_HINT}
-            </span>
-          </div>
-
-          <div style={fieldStyle}>
-            <label htmlFor="ex-ifaces">{DEV_MSG.EX_FORM_IFACES}</label>
-            <textarea
-              id="ex-ifaces"
-              data-testid="developer-ex-interfaces"
-              style={{ ...inputStyle, fontFamily: "monospace", minHeight: "72px" }}
-              value={interfacesText}
-              disabled={readOnly}
-              onChange={(e) => setInterfacesText(e.target.value)}
-            />
-            <span style={{ color: catalogColors.muted, fontSize: "0.85rem" }}>
-              {DEV_MSG.EX_IFACES_HINT}
-            </span>
-          </div>
-
-          <div style={fieldStyle}>
-            <label htmlFor="ex-classname">{DEV_MSG.EX_FORM_CLASSNAME}</label>
-            <input
-              id="ex-classname"
-              data-testid="developer-ex-classname"
-              style={{ ...inputStyle, fontFamily: "monospace" }}
-              value={className}
-              disabled={readOnly}
-              onChange={(e) => setClassName(e.target.value)}
-              autoComplete="off"
-            />
-            <span style={{ color: catalogColors.muted, fontSize: "0.85rem" }}>
-              {DEV_MSG.EX_CLASSNAME_HINT}
-            </span>
-          </div>
-
-          <div style={{ ...fieldStyle, flexDirection: "row", alignItems: "center", gap: "8px" }}>
-            <input
-              id="ex-deprecated"
-              data-testid="developer-ex-deprecated"
-              type="checkbox"
-              checked={deprecated}
-              disabled={readOnly}
-              onChange={(e) => setDeprecated(e.target.checked)}
-            />
-            <label htmlFor="ex-deprecated">{DEV_MSG.EX_FORM_DEPRECATED}</label>
-          </div>
-
-          <div style={{ display: "flex", gap: "8px", flexWrap: "wrap", marginBottom: "16px" }}>
-            <button
-              type="button"
-              data-testid="developer-ex-save"
-              aria-label={DEV_MSG.EX_SAVE}
-              disabled={!canSave}
-              onClick={() => void handleSave()}
-              style={{
-                padding: "8px 16px",
-                background: canSave ? catalogColors.accent : catalogColors.disabled,
-                color: "#fff",
-                border: "none",
-                borderRadius: "4px",
-                cursor: canSave ? "pointer" : "not-allowed",
-              }}
+          {isNew ? (
+            <DeveloperCreateWizardShell
+              testIdPrefix="developer-ex-create"
+              title={DEV_MSG.EX_NEW}
+              titleTestId="developer-ex-detail-title"
+              exitLabel={DEV_MSG.EX_BACK}
+              exitTestId="developer-ex-back"
+              exitAriaLabel={DEV_MSG.EX_BACK}
+              onExit={onBack}
+              steps={EX_CREATE_STEPS}
+              stepIndex={createStep}
+              onStepChange={setCreateStep}
+              canAdvance={canAdvanceCreate}
+              busy={busy}
             >
-              {DEV_MSG.EX_SAVE}
-            </button>
-            <button
-              type="button"
-              data-testid="developer-ex-cancel"
-              disabled={busy}
-              onClick={onBack}
-              style={{
-                padding: "8px 16px",
-                background: "transparent",
-                border: `1px solid ${catalogColors.softBorder}`,
-                borderRadius: "4px",
-                cursor: "pointer",
-              }}
-            >
-              {DEV_MSG.EX_CANCEL}
-            </button>
-            {!isNew && writeKey ? (
-              <button
-                type="button"
-                data-testid="developer-ex-delete"
-                aria-label={DEV_MSG.EX_DELETE}
-                disabled={!canDelete}
-                onClick={requestDelete}
-                style={{
-                  padding: "8px 16px",
-                  background: canDelete ? "#c53030" : catalogColors.disabled,
-                  color: "#fff",
-                  border: "none",
-                  borderRadius: "4px",
-                  cursor: canDelete ? "pointer" : "not-allowed",
-                  marginLeft: "auto",
-                }}
-              >
-                {DEV_MSG.EX_DELETE}
-              </button>
-            ) : null}
-          </div>
-
-          <section data-testid="developer-ex-methods" style={{ marginBottom: "16px" }}>
-            <h3 style={{ fontSize: "1rem" }}>{DEV_MSG.EX_METHODS}</h3>
-            <p style={{ color: catalogColors.muted, fontSize: "0.85rem" }}>
-              {DEV_MSG.EX_METHOD_HINT}
-            </p>
-            {methodRows.length === 0 ? (
-              <p style={{ color: catalogColors.empty }} data-testid="developer-ex-methods-empty">
-                {DEV_MSG.EX_METHOD_EMPTY}
-              </p>
-            ) : (
-              methodRows.map((row, i) => (
-                <div
-                  key={`method-${i}`}
-                  data-testid={`developer-ex-method-row-${i}`}
-                  style={{
-                    border: `1px solid ${catalogColors.softBorder}`,
-                    borderRadius: "4px",
-                    padding: "12px",
-                    marginBottom: "8px",
-                  }}
-                >
-                  <div style={fieldStyle}>
-                    <label htmlFor={`ex-method-name-${i}`}>{DEV_MSG.EX_METHOD_NAME}</label>
-                    <input
-                      id={`ex-method-name-${i}`}
-                      data-testid={`developer-ex-method-name-${i}`}
-                      style={{ ...inputStyle, fontFamily: "monospace" }}
-                      value={row.name ?? ""}
-                      disabled={readOnly}
-                      onChange={(e) => updateMethodRow(i, { name: e.target.value })}
-                      autoComplete="off"
-                    />
-                  </div>
-                  <div style={fieldStyle}>
-                    <label htmlFor={`ex-method-return-${i}`}>{DEV_MSG.EX_METHOD_RETURN}</label>
-                    <input
-                      id={`ex-method-return-${i}`}
-                      data-testid={`developer-ex-method-return-${i}`}
-                      style={{ ...inputStyle, fontFamily: "monospace" }}
-                      value={row.returnType ?? ""}
-                      disabled={readOnly}
-                      onChange={(e) => updateMethodRow(i, { returnType: e.target.value })}
-                      autoComplete="off"
-                    />
-                  </div>
-                  <div style={fieldStyle}>
-                    <label htmlFor={`ex-method-desc-${i}`}>{DEV_MSG.EX_METHOD_DESC}</label>
-                    <input
-                      id={`ex-method-desc-${i}`}
-                      data-testid={`developer-ex-method-desc-${i}`}
-                      style={inputStyle}
-                      value={row.description ?? ""}
-                      disabled={readOnly}
-                      onChange={(e) => updateMethodRow(i, { description: e.target.value })}
-                      autoComplete="off"
-                    />
-                  </div>
-                  <div style={{ marginBottom: "8px" }}>
-                    <div style={{ fontSize: "0.85rem", marginBottom: "4px" }}>
-                      {DEV_MSG.EX_METHOD_PARAMS}
-                    </div>
-                    {(row.parameters ?? []).map((p, j) => (
-                      <div
-                        key={`param-${i}-${j}`}
-                        style={{ display: "flex", gap: "8px", marginBottom: "4px", flexWrap: "wrap" }}
-                      >
-                        <input
-                          data-testid={`developer-ex-method-param-name-${i}-${j}`}
-                          aria-label={DEV_MSG.EX_COL_PARAM}
-                          style={{ ...inputStyle, fontFamily: "monospace", flex: "1 1 8rem" }}
-                          value={p.name ?? ""}
-                          disabled={readOnly}
-                          onChange={(e) => updateMethodParam(i, j, { name: e.target.value })}
-                          autoComplete="off"
-                        />
-                        <input
-                          data-testid={`developer-ex-method-param-type-${i}-${j}`}
-                          aria-label={DEV_MSG.EX_COL_TYPE}
-                          style={{ ...inputStyle, fontFamily: "monospace", flex: "1 1 8rem" }}
-                          value={p.dataType ?? ""}
-                          disabled={readOnly}
-                          onChange={(e) => updateMethodParam(i, j, { dataType: e.target.value })}
-                          autoComplete="off"
-                        />
-                        <button
-                          type="button"
-                          data-testid={`developer-ex-method-param-remove-${i}-${j}`}
-                          disabled={readOnly}
-                          onClick={() => removeMethodParam(i, j)}
-                          style={{
-                            padding: "8px",
-                            border: `1px solid ${catalogColors.softBorder}`,
-                            borderRadius: "4px",
-                            background: "transparent",
-                            cursor: readOnly ? "not-allowed" : "pointer",
-                          }}
-                        >
-                          {DEV_MSG.EX_METHOD_PARAM_REMOVE}
-                        </button>
-                      </div>
-                    ))}
-                    <button
-                      type="button"
-                      data-testid={`developer-ex-method-param-add-${i}`}
-                      disabled={readOnly}
-                      onClick={() => addMethodParam(i)}
-                      style={{
-                        padding: "6px 12px",
-                        border: `1px solid ${catalogColors.softBorder}`,
-                        borderRadius: "4px",
-                        background: "transparent",
-                        cursor: readOnly ? "not-allowed" : "pointer",
-                      }}
-                    >
-                      {DEV_MSG.EX_METHOD_PARAM_ADD}
-                    </button>
-                  </div>
-                  <button
-                    type="button"
-                    data-testid={`developer-ex-method-remove-${i}`}
-                    disabled={readOnly}
-                    onClick={() => removeMethodRow(i)}
-                    style={{
-                      padding: "6px 12px",
-                      background: readOnly ? catalogColors.disabled : "#c53030",
-                      color: "#fff",
-                      border: "none",
-                      borderRadius: "4px",
-                      cursor: readOnly ? "not-allowed" : "pointer",
-                    }}
-                  >
-                    {DEV_MSG.EX_METHOD_REMOVE}
-                  </button>
-                </div>
-              ))
-            )}
-            <button
-              type="button"
-              data-testid="developer-ex-method-add"
-              disabled={readOnly}
-              onClick={() => setMethodRows((rows) => [...rows, emptyMethod()])}
-              style={{
-                padding: "8px 16px",
-                background: readOnly ? catalogColors.disabled : catalogColors.accent,
-                color: "#fff",
-                border: "none",
-                borderRadius: "4px",
-                cursor: readOnly ? "not-allowed" : "pointer",
-              }}
-            >
-              {DEV_MSG.EX_METHOD_ADD}
-            </button>
-          </section>
-
-          <section data-testid="developer-ex-init" style={{ marginBottom: "16px" }}>
-            <h3 style={{ fontSize: "1rem" }}>{DEV_MSG.EX_INIT_SECTION}</h3>
-            <p style={{ color: catalogColors.muted, fontSize: "0.85rem" }}>
-              {DEV_MSG.EX_INIT_HINT}
-            </p>
-            {initRows.length === 0 ? (
-              <p style={{ color: catalogColors.empty }} data-testid="developer-ex-init-empty">
-                {DEV_MSG.EX_INIT_EMPTY}
-              </p>
-            ) : (
-              <ul data-testid="developer-ex-init-summary" style={{ fontFamily: "monospace" }}>
-                {initRows.map((row, i) => (
-                  <li key={`init-sum-${i}`} data-testid={`developer-ex-init-summary-${i}`}>
-                    {row.key}={row.value}
-                  </li>
-                ))}
-              </ul>
-            )}
-            <button
-              type="button"
-              data-testid="developer-ex-init-open"
-              disabled={busy}
-              onClick={(ev) => {
-                captureDialogOpener(ev.currentTarget);
-                setInitDialogOpen(true);
-              }}
-              style={{
-                padding: "8px 16px",
-                background: catalogColors.accent,
-                color: "#fff",
-                border: "none",
-                borderRadius: "4px",
-                cursor: "pointer",
-              }}
-            >
-              {DEV_MSG.EX_INIT_OPEN}
-            </button>
-          </section>
-
-          <section data-testid="developer-ex-params" style={{ marginBottom: "16px" }}>
-            <h3 style={{ fontSize: "1rem" }}>{DEV_MSG.EX_PARAMS}</h3>
-            <p style={{ color: catalogColors.muted, fontSize: "0.85rem" }}>
-              {DEV_MSG.EX_RTPARAM_HINT}
-            </p>
-            {paramRows.length === 0 ? (
-              <p style={{ color: catalogColors.empty }} data-testid="developer-ex-params-empty">
-                {DEV_MSG.EX_RTPARAM_EMPTY}
-              </p>
-            ) : (
-              paramRows.map((row, i) => (
-                <div
-                  key={`rtparam-${i}`}
-                  data-testid={`developer-ex-rtparam-row-${i}`}
-                  style={{ display: "flex", gap: "8px", marginBottom: "4px", flexWrap: "wrap" }}
-                >
-                  <input
-                    data-testid={`developer-ex-rtparam-name-${i}`}
-                    aria-label={DEV_MSG.EX_RTPARAM_NAME}
-                    style={{ ...inputStyle, fontFamily: "monospace", flex: "1 1 8rem" }}
-                    value={row.name ?? ""}
-                    disabled={readOnly}
-                    onChange={(e) => updateRuntimeParam(i, { name: e.target.value })}
-                    autoComplete="off"
-                  />
-                  <input
-                    data-testid={`developer-ex-rtparam-type-${i}`}
-                    aria-label={DEV_MSG.EX_RTPARAM_TYPE}
-                    style={{ ...inputStyle, fontFamily: "monospace", flex: "1 1 8rem" }}
-                    value={row.dataType ?? ""}
-                    disabled={readOnly}
-                    onChange={(e) => updateRuntimeParam(i, { dataType: e.target.value })}
-                    autoComplete="off"
-                  />
-                  <input
-                    data-testid={`developer-ex-rtparam-desc-${i}`}
-                    aria-label={DEV_MSG.EX_RTPARAM_DESC}
-                    style={{ ...inputStyle, flex: "2 1 12rem" }}
-                    value={row.description ?? ""}
-                    disabled={readOnly}
-                    onChange={(e) => updateRuntimeParam(i, { description: e.target.value })}
-                    autoComplete="off"
-                  />
-                  <button
-                    type="button"
-                    data-testid={`developer-ex-rtparam-remove-${i}`}
-                    disabled={readOnly}
-                    onClick={() => removeRuntimeParam(i)}
-                    style={{
-                      padding: "8px",
-                      border: `1px solid ${catalogColors.softBorder}`,
-                      borderRadius: "4px",
-                      background: "transparent",
-                      cursor: readOnly ? "not-allowed" : "pointer",
-                    }}
-                  >
-                    {DEV_MSG.EX_RTPARAM_REMOVE}
-                  </button>
-                </div>
-              ))
-            )}
-            <button
-              type="button"
-              data-testid="developer-ex-rtparam-add"
-              disabled={readOnly}
-              onClick={() => setParamRows((rows) => [...rows, emptyRuntimeParam()])}
-              style={{
-                padding: "8px 16px",
-                background: readOnly ? catalogColors.disabled : catalogColors.accent,
-                color: "#fff",
-                border: "none",
-                borderRadius: "4px",
-                cursor: readOnly ? "not-allowed" : "pointer",
-              }}
-            >
-              {DEV_MSG.EX_RTPARAM_ADD}
-            </button>
-          </section>
-
-          {detail && gapList.length > 0 ? (
-            <section style={{ marginTop: "16px" }} data-testid="developer-ex-gaps">
-              <h3 style={{ fontSize: "1rem" }}>{DEV_MSG.EX_GAPS}</h3>
-              <ul style={{ color: catalogColors.muted, fontSize: "0.9rem" }}>
-                {gapList.map((g) => (
-                  <li key={g}>{g}</li>
-                ))}
-              </ul>
-            </section>
-          ) : null}
+              {createStep === 0 ? (
+                identityFields
+              ) : (
+                <>
+                  {detailsFields}
+                  {saveRow}
+                  {configSections}
+                </>
+              )}
+            </DeveloperCreateWizardShell>
+          ) : (
+            <>
+              {exHeader}
+              {identityFields}
+              {detailsFields}
+              {saveRow}
+              {configSections}
+            </>
+          )}
         </>
       ) : null}
       <CatalogConfirmDialog

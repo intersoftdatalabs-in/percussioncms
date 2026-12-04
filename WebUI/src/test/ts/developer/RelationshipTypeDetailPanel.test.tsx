@@ -133,17 +133,28 @@ describe("RelationshipTypeDetailPanel", () => {
     expect(screen.getByTestId("developer-rt-detail-title").textContent).toContain(
       DEV_MSG.RT_NEW,
     );
-    const saveBtn = screen.getByTestId("developer-rt-save");
-    expect(saveBtn).toBeDisabled();
+    // Save lives on the behaviors step — the identity step offers Continue,
+    // gated on name plus category-or-copyFrom.
+    expect(screen.queryByTestId("developer-rt-save")).toBeNull();
+    const nextBtn = screen.getByTestId(
+      "developer-rt-create-wizard-next",
+    ) as HTMLButtonElement;
+    expect(nextBtn.disabled).toBe(true);
     fireEvent.change(screen.getByTestId("developer-rt-name"), {
       target: { value: "MyUserRel" },
     });
+    expect(nextBtn.disabled).toBe(true);
     fireEvent.change(screen.getByTestId("developer-rt-category"), {
       target: { value: "rs_generic" },
     });
     fireEvent.change(screen.getByTestId("developer-rt-label"), {
       target: { value: "My User Rel" },
     });
+    expect(nextBtn.disabled).toBe(false);
+    fireEvent.click(nextBtn);
+    expect(screen.getByTestId("developer-rt-create-wizard-step-1")).toBeTruthy();
+    expect(screen.queryByTestId("developer-rt-create-wizard-next")).toBeNull();
+    const saveBtn = screen.getByTestId("developer-rt-save");
     expect(saveBtn).not.toBeDisabled();
     fireEvent.click(saveBtn);
     await waitFor(() => {
@@ -158,6 +169,29 @@ describe("RelationshipTypeDetailPanel", () => {
       expect(onSaved).toHaveBeenCalled();
     });
     expect(screen.getByTestId("developer-rt-editor-notice").textContent).toBe(DEV_MSG.RT_SAVED);
+  });
+
+  it("walks the wizard: identity then behaviors then back", () => {
+    render(
+      <RelationshipTypeDetailPanel
+        idOrName={null}
+        catalog={[sampleDetail]}
+        onBack={() => undefined}
+      />,
+    );
+    expect(screen.getByTestId("developer-rt-create-wizard-step-0")).toBeTruthy();
+    fireEvent.change(screen.getByTestId("developer-rt-name"), {
+      target: { value: "MyUserRel" },
+    });
+    fireEvent.change(screen.getByTestId("developer-rt-category"), {
+      target: { value: "rs_generic" },
+    });
+    fireEvent.click(screen.getByTestId("developer-rt-create-wizard-next"));
+    expect(screen.getByTestId("developer-rt-create-wizard-step-1")).toBeTruthy();
+    expect(screen.getByTestId("developer-rt-clone-overrides")).toBeTruthy();
+    fireEvent.click(screen.getByTestId("developer-rt-create-wizard-prev"));
+    expect(screen.getByTestId("developer-rt-create-wizard-step-0")).toBeTruthy();
+    expect(screen.getByTestId("developer-rt-name")).toBeTruthy();
   });
 
   it("disables save until a user relationship type is dirty", async () => {
