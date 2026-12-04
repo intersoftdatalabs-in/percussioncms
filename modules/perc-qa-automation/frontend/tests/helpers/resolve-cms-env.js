@@ -160,7 +160,10 @@ function sanitizeCellSuffix(raw) {
     return "";
   }
   text = text.replace(/[^a-z0-9-]+/g, "").replace(/^-+/, "").replace(/-+$/, "");
-  return text.slice(0, MAX_CELL_SUFFIX_LEN);
+  // Strip trailing dashes again after truncation: python's
+  // suffixed_cell_container_name() re-sanitizes the truncated suffix, so a
+  // dash landing on the 24-char boundary must not survive here (#7665).
+  return text.slice(0, MAX_CELL_SUFFIX_LEN).replace(/-+$/, "");
 }
 
 /**

@@ -58,6 +58,20 @@ describe("sanitizeCellSuffix", () => {
     const long = "a".repeat(MAX_CELL_SUFFIX_LEN + 10);
     assert.equal(sanitizeCellSuffix(long).length, MAX_CELL_SUFFIX_LEN);
   });
+
+  it("strips a dash landing on the truncation boundary (python parity)", () => {
+    // Python re-sanitizes after truncation in suffixed_cell_container_name,
+    // so 'a'*23 + '-b' must not resolve a trailing-dash container (#7665).
+    assert.equal(
+      sanitizeCellSuffix(`${"a".repeat(23)}-b`),
+      "a".repeat(23),
+    );
+    assert.equal(
+      resolveQaCmsContainer({ [QA_CELL_SUFFIX_ENV]: `${"a".repeat(23)}-b` })
+        .container,
+      `${QA_CMS_DEFAULT_CONTAINER}-${"a".repeat(23)}`,
+    );
+  });
 });
 
 describe("resolveQaCmsContainer", () => {
