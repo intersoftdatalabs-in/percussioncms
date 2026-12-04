@@ -139,6 +139,10 @@ async function createDisplayFormat(page, formatName) {
   await page.locator('[data-testid="developer-df-name"]').fill(formatName);
   await page.locator('[data-testid="developer-df-label"]').fill(`${formatName} label`);
   await page.locator('[data-testid="developer-df-description"]').fill("Folder list");
+  await page.locator('[data-testid="developer-df-create-wizard-next"]').click();
+  await expect(
+    page.locator('[data-testid="developer-df-create-wizard-step-1"]'),
+  ).toHaveAttribute("aria-current", "step");
   const created = page.waitForResponse(
     (response) =>
       response.request().method() === "POST" &&
