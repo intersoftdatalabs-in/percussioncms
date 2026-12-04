@@ -43,6 +43,8 @@ class PSGadgetRegistryCompilerTest {
   private static final String FIXTURE_REGISTRY = "/gadgetxml/GadgetRegistry.xml";
   private static final String GOLDEN_WELCOME =
       "/gadgetxml/golden/cm1_welcome_gadget.component-package.json";
+  private static final String GOLDEN_BLOGS =
+      "/gadgetxml/golden/PercBlogsGadget.component-package.json";
   private static final String GOLDEN_CATALOG = "/gadgetxml/golden/gadget-catalog.json";
   private static final String PRODUCT_VERSION = "8.2.0";
 
@@ -96,6 +98,39 @@ class PSGadgetRegistryCompilerTest {
         PSComponentPackageManifestIo.parse(expectedJson),
         reparsed,
         "compiled Welcome gadget package must equal golden fixture");
+  }
+
+  @Test
+  void compileBlogs_matchesGoldenManifest() throws Exception {
+    PSGadgetRegistryModel model = parseClasspath(FIXTURE_REGISTRY, "GadgetRegistry.xml");
+    PSGadgetRegistryCompileResult result =
+        PSGadgetRegistryCompiler.compile(model, PRODUCT_VERSION);
+
+    // Second migration vertical (issue #7645 / parent #2626): the Blogs kind
+    // exercises the Perc*-cased id path (cf. cm1_* Welcome golden) — id from
+    // the baseuri leaf, non-deprecated palette visibility, host-ref target.
+    PSComponentPackageManifest blogs = result.getGadgetPackage("PercBlogsGadget");
+    assertNotNull(blogs, "Blogs gadget package must be present");
+    PSComponentPackageManifestValidator.validate(blogs);
+    assertEquals(Boolean.TRUE, blogs.getCatalog().getPaletteVisible());
+
+    String expectedJson = readClasspath(GOLDEN_BLOGS);
+    PSComponentPackageManifest golden = PSComponentPackageManifestIo.parse(expectedJson);
+    PSComponentPackageManifest reparsed =
+        PSComponentPackageManifestIo.parse(PSComponentPackageManifestIo.toJson(blogs));
+
+    assertEquals(golden.getSchemaVersion(), reparsed.getSchemaVersion());
+    assertEquals(golden.getId(), reparsed.getId());
+    assertEquals(golden.getName(), reparsed.getName());
+    assertEquals(golden.getVersion(), reparsed.getVersion());
+    assertEquals(golden.getDescription(), reparsed.getDescription());
+    assertEquals(golden.getPublisher(), reparsed.getPublisher());
+    assertEquals(golden.getCatalog(), reparsed.getCatalog());
+    assertEquals(golden.getResources(), reparsed.getResources());
+    assertEquals(
+        PSComponentPackageManifestIo.parse(expectedJson),
+        reparsed,
+        "compiled Blogs gadget package must equal golden fixture");
   }
 
   @Test
