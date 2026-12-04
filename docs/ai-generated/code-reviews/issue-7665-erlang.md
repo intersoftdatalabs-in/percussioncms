@@ -34,3 +34,9 @@ _No active issues._
 - `patterns.hard_gate` on `modules/perc-qa-automation/frontend/tests/helpers/auth.js:455` -- *Justification*: : adjudicated intentional tests.empty-catch (issue #5946) — best-effort listbox dismiss; rejection means already closed. (via in_source_mkd)
 
 </details>
+
+### Codex review
+
+No actionable regressions were identified. Container suffix resolution matches the Python launcher's naming behavior, and all 98 unit test files passed via npm run test:unit.
+
+(First Codex pass raised two [P2]s — suffix-boundary dash parity and behavioral fail-loud tests — both addressed in fe3c92de00 before this clean re-review.)
