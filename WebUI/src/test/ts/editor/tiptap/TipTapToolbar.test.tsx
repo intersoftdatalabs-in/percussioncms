@@ -119,6 +119,42 @@ describe("TipTapToolbar", () => {
     }
   });
 
+  it("indents a list item into a nested list and outdents it back (#7561)", () => {
+    const editor = makeEditor("<ul><li><p>One</p></li><li><p>Two</p></li></ul>");
+    // Toolbar active/disabled states read the editor on render (the host
+    // re-renders after every transaction); put the caret in place first.
+    const caretIntoSecondItem = () => {
+      let anchor = -1;
+      editor.state.doc.descendants((node, pos) => {
+        if (anchor < 0 && node.isText && node.text?.includes("Two")) {
+          anchor = pos + 1;
+        }
+      });
+      expect(anchor).toBeGreaterThan(0);
+      editor.commands.setTextSelection(anchor);
+    };
+    try {
+      caretIntoSecondItem();
+      const { rerender } = render(
+        <TipTapToolbar editor={editor} name="text" />,
+      );
+      // Caret inside the second item: indent nests it under the first.
+      fireEvent.click(screen.getByTestId("tiptap-indent-text"));
+      expect(editor.getHTML()).toContain(
+        "<li><p>One</p><ul><li><p>Two</p></li></ul></li>",
+      );
+      // Outdent lifts it back to a top-level sibling.
+      caretIntoSecondItem();
+      rerender(<TipTapToolbar editor={editor} name="text" />);
+      fireEvent.click(screen.getByTestId("tiptap-outdent-text"));
+      const html = editor.getHTML();
+      expect(html).toContain("<li><p>Two</p></li>");
+      expect(html).not.toContain("<li><p>One</p><ul>");
+    } finally {
+      editor.destroy();
+    }
+  });
+
   it("removes the link through the unlink control", () => {
     const editor = makeEditor('<p><a href="https://example.com/x">Hello</a></p>');
     try {
@@ -186,6 +222,19 @@ describe("TipTapToolbar", () => {
         screen.queryByText("Leave the address empty to remove the link."),
       ).toBeNull();
       expect(input.getAttribute("aria-describedby")).toBeNull();
+    } finally {
+      editor.destroy();
+    }
+  });
+
+  it("toggles inline code on the selection (#7561)", () => {
+    const editor = makeEditor();
+    try {
+      render(<TipTapToolbar editor={editor} name="text" />);
+      editor.commands.selectAll();
+      fireEvent.click(screen.getByTestId("tiptap-code-inline-text"));
+      expect(editor.getHTML()).toContain("<code>Hello</code>");
+      expect(editor.isActive("code")).toBe(true);
     } finally {
       editor.destroy();
     }
