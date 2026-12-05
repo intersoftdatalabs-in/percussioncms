@@ -1,0 +1,32 @@
+{
+  "schemaVersion": "1.0",
+  "id": "PercFormTrackerGadget",
+  "name": "Forms Tracker",
+  "version": "8.2.0",
+  "description": "Dashboard gadget package for 'Forms Tracker' (group=Percussion)",
+  "publisher": {
+    "name": "Intersoft Data Labs, Inc.",
+    "url": "https://www.intsof.com"
+  },
+  "dependencies": [],
+  "catalog": {
+    "kind": "gadget",
+    "title": "Forms Tracker",
+    "category": "Percussion",
+    "description": "Dashboard gadget package for 'Forms Tracker' (group=Percussion)",
+    "author": "Intersoft Data Labs, Inc.",
+    "paletteVisible": true
+  },
+  "contentTypes": [],
+  "templates": [],
+  "slots": [],
+  "resources": [
+    {
+      "path": "resources/host-ref.txt",
+      "target": "cm/gadgets/repository/PercFormTrackerGadget",
+      "type": "file"
+    }
+  ],
+  "userPreferences": [],
+  "cssPreferences": []
+}
