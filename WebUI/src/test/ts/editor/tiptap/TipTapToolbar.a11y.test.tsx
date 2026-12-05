@@ -436,6 +436,165 @@ describe("TipTapToolbar a11y evidence (#6588)", () => {
     }
   });
 
+  it("opens the caption editor as a dialog with focus-in and Escape focus-return", () => {
+    const editor = makeEditor(
+      "<table><tr><td><p>Alpha</p></td></tr></table>",
+    );
+    try {
+      let pos = -1;
+      editor.state.doc.descendants((node, p) => {
+        if (pos === -1 && node.isText && (node.text ?? "").includes("Alpha")) {
+          pos = p + 1;
+        }
+      });
+      editor.commands.setTextSelection(pos);
+      const { container, rerender } = render(
+        <TipTapToolbar editor={editor} name="text" />,
+      );
+      rerender(<TipTapToolbar editor={editor} name="text" />);
+      const captionButton = screen.getByTestId("tiptap-table-caption-text");
+      expect((captionButton as HTMLButtonElement).disabled).toBe(false);
+      fireEvent.click(captionButton);
+      const dialog = screen.getByRole("dialog");
+      expect(dialog.getAttribute("id")).toBe("tiptap-caption-editor-text");
+      expect(captionButton.getAttribute("aria-expanded")).toBe("true");
+      expect(captionButton.getAttribute("aria-controls")).toBe(
+        "tiptap-caption-editor-text",
+      );
+      const input = screen.getByTestId("tiptap-caption-input-text");
+      expect(document.activeElement).toBe(input);
+      // Escape closes the dialog and returns focus to the caption button.
+      fireEvent.keyDown(input, { key: "Escape" });
+      expect(screen.queryByRole("dialog")).toBeNull();
+      expect(captionButton.getAttribute("aria-expanded")).toBe("false");
+      expect(document.activeElement).toBe(captionButton);
+      expect(container.querySelector('[role="dialog"]')).toBeNull();
+    } finally {
+      editor.destroy();
+    }
+  });
+
+  it("applies the caption from the keyboard (Enter in the caption field)", () => {
+    const editor = makeEditor(
+      "<table><tr><td><p>Alpha</p></td></tr></table>",
+    );
+    try {
+      let pos = -1;
+      editor.state.doc.descendants((node, p) => {
+        if (pos === -1 && node.isText && (node.text ?? "").includes("Alpha")) {
+          pos = p + 1;
+        }
+      });
+      editor.commands.setTextSelection(pos);
+      const { rerender } = render(
+        <TipTapToolbar editor={editor} name="text" />,
+      );
+      rerender(<TipTapToolbar editor={editor} name="text" />);
+      fireEvent.click(screen.getByTestId("tiptap-table-caption-text"));
+      const input = screen.getByTestId("tiptap-caption-input-text");
+      fireEvent.change(input, { target: { value: "Quarterly" } });
+      fireEvent.keyDown(input, { key: "Enter" });
+      expect(screen.queryByRole("dialog")).toBeNull();
+      expect(editor.getHTML()).toContain("<caption>");
+      expect(editor.getHTML()).toContain("Quarterly");
+    } finally {
+      editor.destroy();
+    }
+  });
+
+  it("passes the axe gate with the caption dialog open", async () => {
+    const editor = makeEditor(
+      "<table><tr><td><p>Alpha</p></td></tr></table>",
+    );
+    try {
+      let pos = -1;
+      editor.state.doc.descendants((node, p) => {
+        if (pos === -1 && node.isText && (node.text ?? "").includes("Alpha")) {
+          pos = p + 1;
+        }
+      });
+      editor.commands.setTextSelection(pos);
+      const { container, rerender } = render(
+        <TipTapToolbar editor={editor} name="text" />,
+      );
+      rerender(<TipTapToolbar editor={editor} name="text" />);
+      fireEvent.click(screen.getByTestId("tiptap-table-caption-text"));
+      expect(
+        container.querySelector('[role="dialog"]'),
+      ).not.toBeNull();
+      await renderA11yGate(container);
+    } finally {
+      editor.destroy();
+    }
+  });
+
+  it("opens the table-properties editor as a dialog with focus-in and Escape focus-return", () => {
+    const editor = makeEditor(
+      "<table><tr><td><p>Alpha</p></td></tr></table>",
+    );
+    try {
+      let pos = -1;
+      editor.state.doc.descendants((node, p) => {
+        if (pos === -1 && node.isText && (node.text ?? "").includes("Alpha")) {
+          pos = p + 1;
+        }
+      });
+      editor.commands.setTextSelection(pos);
+      const { rerender } = render(
+        <TipTapToolbar editor={editor} name="text" />,
+      );
+      rerender(<TipTapToolbar editor={editor} name="text" />);
+      const propsButton = screen.getByTestId("tiptap-table-properties-text");
+      expect((propsButton as HTMLButtonElement).disabled).toBe(false);
+      fireEvent.click(propsButton);
+      const dialog = screen.getByRole("dialog");
+      expect(dialog.getAttribute("id")).toBe("tiptap-table-props-editor-text");
+      expect(propsButton.getAttribute("aria-expanded")).toBe("true");
+      expect(propsButton.getAttribute("aria-controls")).toBe(
+        "tiptap-table-props-editor-text",
+      );
+      // Focus-in lands on the first dialog control (header-row checkbox).
+      const headerRow = screen.getByTestId(
+        "tiptap-table-props-header-row-text",
+      );
+      expect(document.activeElement).toBe(headerRow);
+      // Escape closes the dialog and returns focus to the properties button.
+      fireEvent.keyDown(headerRow, { key: "Escape" });
+      expect(screen.queryByRole("dialog")).toBeNull();
+      expect(propsButton.getAttribute("aria-expanded")).toBe("false");
+      expect(document.activeElement).toBe(propsButton);
+    } finally {
+      editor.destroy();
+    }
+  });
+
+  it("applies the table summary from the keyboard (Enter in the summary field)", () => {
+    const editor = makeEditor(
+      "<table><tr><td><p>Alpha</p></td></tr></table>",
+    );
+    try {
+      let pos = -1;
+      editor.state.doc.descendants((node, p) => {
+        if (pos === -1 && node.isText && (node.text ?? "").includes("Alpha")) {
+          pos = p + 1;
+        }
+      });
+      editor.commands.setTextSelection(pos);
+      const { rerender } = render(
+        <TipTapToolbar editor={editor} name="text" />,
+      );
+      rerender(<TipTapToolbar editor={editor} name="text" />);
+      fireEvent.click(screen.getByTestId("tiptap-table-properties-text"));
+      const summary = screen.getByTestId("tiptap-table-props-summary-text");
+      fireEvent.change(summary, { target: { value: "Sales total" } });
+      fireEvent.keyDown(summary, { key: "Enter" });
+      expect(screen.queryByRole("dialog")).toBeNull();
+      expect(editor.getHTML()).toContain('aria-label="Sales total"');
+    } finally {
+      editor.destroy();
+    }
+  });
+
   it("exposes the tabbable surface for the Playwright keyboard contract", () => {
     const editor = makeEditor();
     try {
