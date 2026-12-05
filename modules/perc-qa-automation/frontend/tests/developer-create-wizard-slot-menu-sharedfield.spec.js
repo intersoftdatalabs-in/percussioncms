@@ -159,7 +159,9 @@ test.describe("Create wizard slot/menu/shared-field slice (#7641)", () => {
     await expect(page.locator('[data-testid="developer-slot-panel"]')).toBeVisible({
       timeout: 20_000,
     });
-    const row = page.locator(`[data-slot-name="${name}"]`);
+    const row = page.locator(
+      `[data-testid="developer-slot-open"][data-slot-name="${name}"]`,
+    );
     await expect(row).toBeVisible({ timeout: 20_000 });
     await row.click();
     await expect(page.locator('[data-testid="developer-slot-detail"]')).toBeVisible();
@@ -168,7 +170,9 @@ test.describe("Create wizard slot/menu/shared-field slice (#7641)", () => {
     await expect(page.locator('[data-testid="developer-slot-panel"]')).toBeVisible({
       timeout: 20_000,
     });
-    await expect(page.locator(`[data-slot-name="${name}"]`)).toHaveCount(0, {
+    await expect(
+      page.locator(`[data-testid="developer-slot-open"][data-slot-name="${name}"]`),
+    ).toHaveCount(0, {
       timeout: 20_000,
     });
 
