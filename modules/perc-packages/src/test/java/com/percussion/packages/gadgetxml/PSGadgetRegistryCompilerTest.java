@@ -57,6 +57,8 @@ class PSGadgetRegistryCompilerTest {
       "/gadgetxml/golden/PercFormTrackerGadget.component-package.json";
   private static final String GOLDEN_GLOBAL_VARIABLES =
       "/gadgetxml/golden/PercGlobalVariablesGadget.component-package.json";
+  private static final String GOLDEN_GOOGLE_SETUP =
+      "/gadgetxml/golden/perc_google_setup_gadget.component-package.json";
   private static final String GOLDEN_CATALOG = "/gadgetxml/golden/gadget-catalog.json";
   private static final String PRODUCT_VERSION = "8.2.0";
 
@@ -364,6 +366,44 @@ class PSGadgetRegistryCompilerTest {
         PSComponentPackageManifestIo.parse(expectedJson),
         reparsed,
         "compiled Global Variables gadget package must equal golden fixture");
+  }
+
+  @Test
+  void compileGoogleSetup_matchesGoldenManifest() throws Exception {
+    PSGadgetRegistryModel model = parseClasspath(FIXTURE_REGISTRY, "GadgetRegistry.xml");
+    PSGadgetRegistryCompileResult result =
+        PSGadgetRegistryCompiler.compile(model, PRODUCT_VERSION);
+
+    // Ninth migration vertical (issue #7699 / parent #2626): the Google Setup
+    // kind — next non-deprecated Percussion-group entry in registry order
+    // after Global Variables (cf. Welcome `cm1_*`, Blogs/Assets/Forms
+    // Tracker/Global Variables `Perc*`, Bulk Upload/Comments/Cookie Consent
+    // `lowercase_with_underscores`). Same generic compile: id from the
+    // baseuri leaf, group as catalog category, non-deprecated palette
+    // visibility, host-ref target.
+    PSComponentPackageManifest googleSetup =
+        result.getGadgetPackage("perc_google_setup_gadget");
+    assertNotNull(googleSetup, "Google Setup gadget package must be present");
+    PSComponentPackageManifestValidator.validate(googleSetup);
+    assertEquals(Boolean.TRUE, googleSetup.getCatalog().getPaletteVisible());
+
+    String expectedJson = readClasspath(GOLDEN_GOOGLE_SETUP);
+    PSComponentPackageManifest golden = PSComponentPackageManifestIo.parse(expectedJson);
+    PSComponentPackageManifest reparsed =
+        PSComponentPackageManifestIo.parse(PSComponentPackageManifestIo.toJson(googleSetup));
+
+    assertEquals(golden.getSchemaVersion(), reparsed.getSchemaVersion());
+    assertEquals(golden.getId(), reparsed.getId());
+    assertEquals(golden.getName(), reparsed.getName());
+    assertEquals(golden.getVersion(), reparsed.getVersion());
+    assertEquals(golden.getDescription(), reparsed.getDescription());
+    assertEquals(golden.getPublisher(), reparsed.getPublisher());
+    assertEquals(golden.getCatalog(), reparsed.getCatalog());
+    assertEquals(golden.getResources(), reparsed.getResources());
+    assertEquals(
+        PSComponentPackageManifestIo.parse(expectedJson),
+        reparsed,
+        "compiled Google Setup gadget package must equal golden fixture");
   }
 
   @Test
