@@ -4,6 +4,8 @@ const { execFileSync } = require("child_process");
 const {
   resolveCmsBaseUrl,
   resolveRolePassword,
+  resolveQaCmsContainer,
+  isExplicitQaCmsContainer,
   parseGeneratedPasswordsText,
   hasQaModeUrlEnv,
   DEV_FALLBACK_URL,
@@ -215,8 +217,18 @@ let qaCellPasswords = {};
 /**
  * Load H2 QA cell {@code var/config/generated/passwords} (Editor/Contributor
  * are distinct from Admin). Prefers {@code QA_GENERATED_PASSWORDS_TEXT} (tests)
- * then {@code docker exec} into {@code QA_CMS_CONTAINER} (default
- * perc-matrix-cms-h2). Never logs secret values.
+ * then {@code docker exec} into the resolved QA CMS cell container.
+ *
+ * The container honors an explicit {@code QA_CMS_CONTAINER} /
+ * {@code QA_CONTAINER} / {@code PERC_QA_CMS_CONTAINER} first, then the
+ * {@code qa-up --cell-suffix} shard via {@code PERC_QA_CELL_SUFFIX}
+ * ({@code perc-matrix-cms-h2-<suffix>}), else the legacy fixed default
+ * {@code perc-matrix-cms-h2} (#7665). Never logs secret values.
+ *
+ * When the container was explicitly requested (container env or cell suffix)
+ * but does not exist, this throws instead of silently falling back to env
+ * passwords that may belong to a foreign active cell. The legacy default
+ * keeps the old soft fallback (log + {}) so non-docker QA flows keep working.
  *
  * @returns {Record<string, string>}
  */
@@ -227,10 +239,8 @@ function loadQaCellPasswords() {
   if (Object.keys(fromEnv).length > 0) {
     return fromEnv;
   }
-  const container =
-    process.env.QA_CMS_CONTAINER ||
-    process.env.QA_CONTAINER ||
-    "perc-matrix-cms-h2";
+  const resolved = resolveQaCmsContainer(process.env);
+  const container = resolved.container;
   const pwdPath =
     process.env.QA_GENERATED_PASSWORDS_PATH ||
     "/opt/Percussion/var/config/generated/passwords";
@@ -242,10 +252,50 @@ function loadQaCellPasswords() {
     });
     return parseGeneratedPasswordsText(text);
   } catch (e) {
+    if (
+      isExplicitQaCmsContainer(resolved) &&
+      isQaCellContainerMissing(container)
+    ) {
+      throw new Error(
+        `QA CMS cell container "${container}" (from ${resolved.source}) does not exist. ` +
+          `Refusing to fall back to env passwords that may belong to a foreign active cell (#7665). ` +
+          `Start the shard (python docker/scripts/perc-devctl.py qa-up --cell-suffix <shard>) and ` +
+          `export QA_CMS_CONTAINER="${container}" (or PERC_QA_CELL_SUFFIX=<shard>), ` +
+          `or unset the shard env to use the legacy default cell.`,
+      );
+    }
     console.log(
       `QA cell generated passwords not loaded (${e.message || e}); set EDITOR_PASSWORD / CONTRIBUTOR_PASSWORD or QA_GENERATED_PASSWORDS_TEXT.`,
     );
     return {};
+  }
+}
+
+/**
+ * True when {@code docker inspect} proves the QA cell container is absent
+ * ("No such object / container"). Any other docker failure (CLI missing,
+ * daemon down, container stopped) returns false so the caller keeps the
+ * soft env-password fallback — absence unproven is not absence.
+ *
+ * Never logs secret values; the container name itself is not a secret.
+ *
+ * @param {string} container
+ * @returns {boolean}
+ */
+function isQaCellContainerMissing(container) {
+  try {
+    execFileSync("docker", ["inspect", container], {
+      encoding: "utf8",
+      timeout: 15_000,
+      windowsHide: true,
+      stdio: ["ignore", "ignore", "pipe"],
+    });
+    return false;
+  } catch (e) {
+    const detail = String(
+      (e && e.stderr) || (e && e.message) || e || "",
+    );
+    return /no such (object|container)/i.test(detail);
   }
 }
 

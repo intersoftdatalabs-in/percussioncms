@@ -37,6 +37,15 @@ const DEV_URL_ENV_KEYS = Object.freeze(["DEV_PERCUSSION_URL"]);
 /** Preferred single-worktree baseline when free (not the only option). */
 const QA_PREFERRED_FALLBACK_URL = "http://localhost:9993";
 
+/** Legacy fixed QA CMS cell container (no --cell-suffix shard). */
+const QA_CMS_DEFAULT_CONTAINER = "perc-matrix-cms-h2";
+
+/** Env key carrying the qa-up --cell-suffix shard (see perc_host_ports.py). */
+const QA_CELL_SUFFIX_ENV = "PERC_QA_CELL_SUFFIX";
+
+/** Max docker-name-fragment length for a cell suffix (mirrors python). */
+const MAX_CELL_SUFFIX_LEN = 24;
+
 /** Human dev-mode default when nothing else is set. */
 const DEV_FALLBACK_URL = "http://localhost:9992";
 
@@ -129,6 +138,76 @@ function resolveCmsBaseUrl(env = process.env, options = {}) {
   }
 
   return { url: stripTrailingSlash(fallbackUrl), source: "fallback" };
+}
+
+/**
+ * Normalize a QA cell name suffix to a safe docker-name fragment.
+ *
+ * Mirrors {@code sanitize_cell_suffix} in {@code docker/scripts/perc_host_ports.py}:
+ * lowercase, drop anything outside {@code [a-z0-9-]}, strip leading/trailing
+ * dashes, truncate to {@link MAX_CELL_SUFFIX_LEN}. Empty / blank input maps
+ * to {@code ""} (legacy fixed cell names).
+ *
+ * @param {string | undefined | null} raw
+ * @returns {string}
+ */
+function sanitizeCellSuffix(raw) {
+  if (raw == null) {
+    return "";
+  }
+  let text = String(raw).trim().toLowerCase();
+  if (!text) {
+    return "";
+  }
+  text = text.replace(/[^a-z0-9-]+/g, "").replace(/^-+/, "").replace(/-+$/, "");
+  // Strip trailing dashes again after truncation: python's
+  // suffixed_cell_container_name() re-sanitizes the truncated suffix, so a
+  // dash landing on the 24-char boundary must not survive here (#7665).
+  return text.slice(0, MAX_CELL_SUFFIX_LEN).replace(/-+$/, "");
+}
+
+/**
+ * Resolve the QA CMS cell container name for password / fixture reads.
+ *
+ * Precedence (highest first):
+ *   1. Explicit container env: {@code QA_CMS_CONTAINER}, {@code QA_CONTAINER},
+ *      {@code PERC_QA_CMS_CONTAINER} (e.g. re-exported from the qa-up banner).
+ *   2. Cell suffix env ({@code PERC_QA_CELL_SUFFIX}, set alongside
+ *      {@code qa-up --cell-suffix}): {@code perc-matrix-cms-h2-<suffix>}.
+ *   3. Legacy fixed default {@code perc-matrix-cms-h2}.
+ *
+ * @param {NodeJS.ProcessEnv | Record<string, string | undefined>} [env]
+ * @returns {{ container: string, source: string }}
+ */
+function resolveQaCmsContainer(env = process.env) {
+  const explicit =
+    trimNonEmpty(env.QA_CMS_CONTAINER) ||
+    trimNonEmpty(env.QA_CONTAINER) ||
+    trimNonEmpty(env.PERC_QA_CMS_CONTAINER);
+  if (explicit) {
+    return { container: explicit, source: "explicit" };
+  }
+  const suffix = sanitizeCellSuffix(env[QA_CELL_SUFFIX_ENV]);
+  if (suffix) {
+    return {
+      container: `${QA_CMS_DEFAULT_CONTAINER}-${suffix}`,
+      source: QA_CELL_SUFFIX_ENV,
+    };
+  }
+  return { container: QA_CMS_DEFAULT_CONTAINER, source: "default" };
+}
+
+/**
+ * Whether the QA CMS container name was explicitly requested (container env
+ * or cell suffix) rather than the legacy fixed default. Callers use this to
+ * fail loudly on a missing container instead of silently falling back to
+ * env passwords that may belong to a foreign active cell (#7665).
+ *
+ * @param {{ container: string, source: string }} resolved
+ * @returns {boolean}
+ */
+function isExplicitQaCmsContainer(resolved) {
+  return resolved != null && resolved.source !== "default";
 }
 
 /**
@@ -232,6 +311,12 @@ module.exports = {
   DEV_URL_ENV_KEYS,
   QA_PREFERRED_FALLBACK_URL,
   DEV_FALLBACK_URL,
+  QA_CMS_DEFAULT_CONTAINER,
+  QA_CELL_SUFFIX_ENV,
+  MAX_CELL_SUFFIX_LEN,
+  sanitizeCellSuffix,
+  resolveQaCmsContainer,
+  isExplicitQaCmsContainer,
   resolveCmsBaseUrl,
   resolveRolePassword,
   parseGeneratedPasswordsText,

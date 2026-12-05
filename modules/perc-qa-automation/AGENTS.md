@@ -42,6 +42,13 @@ TEST_CMS_URL=http://127.0.0.1:${QA_CMS_HOST_PORT} \
 
 - **Admin creds:** `ADMIN_USERNAME=Admin` (default); password from env / `qa-up`
   output / `docker exec` — **never commit secrets**.
+- **Sharded cells (`--cell-suffix`, #7665):** when the cell was started with
+  `qa-up --cell-suffix <shard>`, re-export the shard next to `TEST_CMS_URL`
+  so password reads hit the right cell (`perc-matrix-cms-h2-<shard>`),
+  never a foreign active default cell:
+  `PERC_QA_CELL_SUFFIX=<shard>` (or `QA_CMS_CONTAINER=<full-name>`).
+  An explicitly requested but absent cell fails loudly at spec startup
+  instead of silently using the wrong passwords.
 
 - Pure resolver + unit tests: `frontend/tests/helpers/resolve-cms-env.js`,
   `npm run test:unit` (no live CMS).
