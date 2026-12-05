@@ -63,7 +63,7 @@ export const RolesSection: React.FC = () => {
         })
       );
       setRoles(details);
-    } catch (err) {
+    } catch {
       setError(message(WF_ADMIN_MSG.ERROR_GENERIC));
     } finally {
       setIsLoading(false);

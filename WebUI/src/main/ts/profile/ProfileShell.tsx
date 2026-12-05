@@ -73,7 +73,11 @@ const SECTIONS: {
  * Account (#2395), Security (#2394), Preferences (#2396), and Avatar (#2397)
  * are live product sections.
  */
-export function ProfileShell(_props: ProfileShellProps = {}): React.ReactElement {
+export function ProfileShell(
+  // `embedded` is accepted for route conformance but not yet read.
+  // eslint-disable-next-line @typescript-eslint/no-unused-vars
+  _props: ProfileShellProps = {},
+): React.ReactElement {
   const reactId = useId();
   const titleId = `perc-profile-title-${reactId}`;
   const sectionsNavId = `perc-profile-sections-nav-${reactId}`;

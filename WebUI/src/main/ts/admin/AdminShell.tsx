@@ -86,7 +86,6 @@ function tabPanel(tab: AdminTab, node: React.ReactNode): React.ReactElement {
 
 export const AdminShell: React.FC<AdminShellProps> = ({
   initialTab = "tasks",
-  embedded: _embedded = false,
 }) => {
   const [activeTab, setActiveTab] = useState<AdminTab>(() =>
     normalizeAdminShellTab(initialTab),

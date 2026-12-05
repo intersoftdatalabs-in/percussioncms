@@ -28,7 +28,6 @@ import {
   databaseNameOrSid,
   isDatabaseDeliveryDriver,
 } from "../deliveryServerDatabaseHost";
-import { DATABASE_PASSWORD_NEVER_SHOWN } from "../deliveryServerDatabasePassword";
 import {
   isDefaultDeliveryServer,
   deliveryServerDisplayName,

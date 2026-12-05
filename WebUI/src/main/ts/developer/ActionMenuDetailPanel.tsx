@@ -451,11 +451,6 @@ export function ActionMenuDetailPanel({
     return body;
   }
 
-  function writeBody(): ActionMenuWriteBody {
-    // POST create stays identity-only so JAXB unwrap (#4171) is unchanged.
-    return isNew ? identityBody() : ui03Body();
-  }
-
   function saveFallback(err: unknown): string {
     if (isApiError(err) && err.status === 409) {
       const fromBody = extractRestErrorMessage(err.body);

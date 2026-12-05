@@ -180,14 +180,6 @@ export function TemplateSlotsPanel({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [slots]);
 
-  function patchRow(index: number, patch: Partial<SlotEditorRow>) {
-    setRows((prev) => {
-      const next = prev.map((r, i) => (i === index ? { ...r, ...patch } : r));
-      onRowsChange(next);
-      return next;
-    });
-  }
-
   function patchLayout(index: number, field: keyof SlotLayoutDraft, value: string) {
     setRows((prev) => {
       const next = prev.map((r, i) =>

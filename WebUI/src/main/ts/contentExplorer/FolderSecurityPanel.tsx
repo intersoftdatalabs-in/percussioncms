@@ -211,7 +211,6 @@ export function FolderSecurityPanel(
         // as "user cancelled" so the save does NOT proceed with no
         // confirmation. Mitigation for kilo-code-bot PR #1397
         // thread 3614415910.
-        // eslint-disable-next-line no-console -- surface to ops
         console.warn(
           `[FolderSecurityPanel] confirmLockout rejected; aborting save: ${err instanceof Error ? err.message : String(err)}`,
         );

@@ -54,7 +54,6 @@ import {
   currentStepId,
   finishWizard,
   isFinalStep,
-  resetWizard,
   type WizardState,
 } from "./state";
 import {

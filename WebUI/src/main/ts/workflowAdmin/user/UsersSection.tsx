@@ -63,7 +63,7 @@ export const UsersSection: React.FC = () => {
         })
       );
       setUsers(details);
-    } catch (err) {
+    } catch {
       setError(message(WF_ADMIN_MSG.ERROR_GENERIC));
     } finally {
       setIsLoading(false);

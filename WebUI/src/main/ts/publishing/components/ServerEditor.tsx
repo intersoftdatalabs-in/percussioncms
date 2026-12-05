@@ -55,7 +55,6 @@ export interface ServerEditorProps {
 }
 
 export function ServerEditor({
-  siteId: _siteId,
   server,
   regions = [],
   isEC2 = false,

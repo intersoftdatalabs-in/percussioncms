@@ -28,7 +28,7 @@
 
 import React, { useEffect, useState, useCallback, useMemo } from "react";
 import { DashboardLayout, type DashboardWidget } from "./DashboardLayout";
-import { AddGadgetModal, type AddGadgetModalProps } from "./AddGadgetModal";
+import { AddGadgetModal } from "./AddGadgetModal";
 import { useDashboardConfig, type WidgetConfig } from "./hooks/useDashboardConfig";
 import {
   GADGET_CATALOG,
@@ -226,7 +226,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
 }) => {
   const [gadgets, setGadgets] = useState<DashboardWidget[]>(() => initialGadgets());
   const [isModalOpen, setIsModalOpen] = useState(false);
-  const [isSaving, setIsSaving] = useState(false);
+  const [, setIsSaving] = useState(false);
 
   // Load dashboard configuration from server
   const { config, isLoading, error: configError, addWidget, removeWidget } = useDashboardConfig(

@@ -203,7 +203,6 @@ import {
   revertedEditorDraft,
 } from "./editorRevert";
 import {
-  canReviewFromEditor,
   revertedDraftValueForField,
   reviewDrawerEntries,
   reviewEntryLabel,

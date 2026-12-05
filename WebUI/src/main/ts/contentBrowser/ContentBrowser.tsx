@@ -144,16 +144,13 @@ export const ContentBrowser: React.FC<ContentBrowserProps> = (props) => {
     allowedTypes = null,
     allowedCategories = null,
     initialPath = null,
-    roots: _roots = "all",
     enableSearch = false,
     search: searchTransport,
     listSavedSearches,
     executeSavedSearch,
     enablePreview = true,
-    previewTemplate: _previewTemplate = null,
     title = null,
     onConfirm,
-    onPreviewChange: _onPreviewChange,
     onCancel,
     onError,
   } = props;
@@ -260,7 +257,7 @@ export const ContentBrowser: React.FC<ContentBrowserProps> = (props) => {
   // Sync folder selection from the ExplorerTree. The tree fires onSelectFolder
   // when the user clicks a treeitem; we mirror that to the list via folderPath.
   const handleTreeSelect = useCallback(
-    (path: string, _folder: PSPathItem | null) => {
+    (path: string) => {
       setFolderPath(path);
       setError(null);
     },

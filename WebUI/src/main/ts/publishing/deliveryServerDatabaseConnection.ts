@@ -19,20 +19,14 @@ import { message, MSG } from "../i18n/message";
 import {
   DATABASE_HOST_MAX_LENGTH,
   DATABASE_HOST_PROPERTY,
-  DATABASE_HOST_REQUIRED,
-  DATABASE_HOST_TOO_LONG,
 } from "./deliveryServerDatabaseHost";
 import {
   DATABASE_PASSWORD_MAX_LENGTH,
   DATABASE_PASSWORD_PROPERTY,
-  DATABASE_PASSWORD_REQUIRED,
-  DATABASE_PASSWORD_TOO_LONG,
 } from "./deliveryServerDatabasePassword";
 import {
   DATABASE_USER_MAX_LENGTH,
   DATABASE_USER_PROPERTY,
-  DATABASE_USER_REQUIRED,
-  DATABASE_USER_TOO_LONG,
 } from "./deliveryServerDatabaseUser";
 
 export type DatabaseConnectionResult =
