@@ -67,115 +67,140 @@ const LISTING = {
   },
 };
 
-async function installRoutes(page, opts = {}) {
-  const failingPost = opts.failingPost ?? 0;
-  let flushPosts = 0;
+async function fulfillJson(route, payload, status = 200) {
+  await route.fulfill({
+    status,
+    contentType: "application/json",
+    body: JSON.stringify(payload),
+  });
+}
+
+async function stubCheckoutOwner(page) {
   await page.route("**/rest/editor/items/**/checkout-owner", async (route) => {
-    await route.fulfill({
-      status: 200,
-      contentType: "application/json",
-      body: JSON.stringify({
-        EditorItemLockInfo: {
-          itemName: "Home",
-          checkOutUser: "",
-          currentUser: "Admin",
-          assignmentType: "Reader",
-        },
-      }),
+    await fulfillJson(route, {
+      EditorItemLockInfo: {
+        itemName: "Home",
+        checkOutUser: "",
+        currentUser: "Admin",
+        assignmentType: "Reader",
+      },
     });
   });
+}
+
+async function stubWorkflowTransitions(page) {
   await page.route("**/itemmanagement/workflow/getTransitions/**", async (route) => {
     // Row selection loads workflow transitions; the stubbed listing ids
     // are not real content, so serve an empty trigger set instead of
     // letting the backend log a mapped-exception 500 (#7703).
-    await route.fulfill({
-      status: 200,
-      contentType: "application/json",
-      body: JSON.stringify({ ItemStateTransition: { transitionTriggers: [] } }),
-    });
+    await fulfillJson(route, { ItemStateTransition: { transitionTriggers: [] } });
   });
-  await page.route("**/actions/find**", async (route) => {
-    const reqUrl = route.request().url();
-    if (/\/actions\/find\/(types|templates)/i.test(reqUrl)) {
-      // The stubbed listing ids are not real content; serve empty
-      // template/type menus instead of letting the backend log a
-      // mapped-exception ERROR for the fake id (#7703).
-      await route.fulfill({
-        status: 200,
-        contentType: "application/json",
-        body: "{}",
-      });
-      return;
-    }
-    const response = await route.fetch();
-    const contentType = response.headers()["content-type"] || "";
-    if (!contentType.includes("application/json")) {
-      return route.fulfill({ response });
-    }
-    let body;
-    try {
-      body = await response.json();
-    } catch {
-      return route.fulfill({ response });
-    }
-    // ACTIONID 116 already declares SupportsMultiSelect=yes in the
-    // installer seed (cmsTableData RXMENUACTIONPROPERTIES), so the
-    // multi-select toolbar keeps Flush Cache while rows are checked.
-    // The stub mirrors that seeded property; a bare injected entry
-    // without it is hidden by menuVisibility in multi mode.
-    const flush = {
-      name: "Flush_Cache",
-      label: "Flush Cache",
-      sortRank: 1,
-      menuType: "MENUITEM",
-      url: "../sys_uiSupport/flushcache.html",
-      properties: [{ actionId: 116, name: "SupportsMultiSelect", value: "yes" }],
-    };
-    const push = (list) => {
-      const rows = Array.isArray(list) ? list : list != null ? [list] : [];
-      if (rows.some((row) => row && row.name === "Flush_Cache")) {
-        return rows;
-      }
-      return [...rows, flush];
-    };
-    if (Array.isArray(body?.ActionMenu) || (body?.ActionMenu && typeof body.ActionMenu === "object")) {
-      body = { ...body, ActionMenu: push(body.ActionMenu) };
-    } else if (Array.isArray(body?.ActionMenuList) || (body?.ActionMenuList && typeof body.ActionMenuList === "object")) {
-      body = { ...body, ActionMenuList: push(body.ActionMenuList) };
-    } else if (Array.isArray(body)) {
-      body = push(body);
-    }
-    return route.fulfill({
-      status: response.status(),
-      headers: { ...response.headers(), "content-type": "application/json" },
-      body: JSON.stringify(body),
-    });
+}
+
+function isTemplateOrTypeMenu(url) {
+  return /\/actions\/find\/(types|templates)/i.test(url);
+}
+
+function flushMenuEntry() {
+  // ACTIONID 116 already declares SupportsMultiSelect=yes in the
+  // installer seed (cmsTableData RXMENUACTIONPROPERTIES), so the
+  // multi-select toolbar keeps Flush Cache while rows are checked.
+  // The stub mirrors that seeded property; a bare injected entry
+  // without it is hidden by menuVisibility in multi mode.
+  return {
+    name: "Flush_Cache",
+    label: "Flush Cache",
+    sortRank: 1,
+    menuType: "MENUITEM",
+    url: "../sys_uiSupport/flushcache.html",
+    properties: [{ actionId: 116, name: "SupportsMultiSelect", value: "yes" }],
+  };
+}
+
+function withFlushMenu(list) {
+  const flush = flushMenuEntry();
+  const rows = Array.isArray(list) ? list : list != null ? [list] : [];
+  if (rows.some((row) => row && row.name === "Flush_Cache")) {
+    return rows;
+  }
+  return [...rows, flush];
+}
+
+function withFlushActionMenu(body) {
+  if (Array.isArray(body?.ActionMenu) || (body?.ActionMenu && typeof body.ActionMenu === "object")) {
+    return { ...body, ActionMenu: withFlushMenu(body.ActionMenu) };
+  }
+  if (Array.isArray(body?.ActionMenuList) || (body?.ActionMenuList && typeof body.ActionMenuList === "object")) {
+    return { ...body, ActionMenuList: withFlushMenu(body.ActionMenuList) };
+  }
+  if (Array.isArray(body)) {
+    return withFlushMenu(body);
+  }
+  return body;
+}
+
+async function handleFindRequest(route) {
+  const reqUrl = route.request().url();
+  if (isTemplateOrTypeMenu(reqUrl)) {
+    // The stubbed listing ids are not real content; serve empty
+    // template/type menus instead of letting the backend log a
+    // mapped-exception ERROR for the fake id (#7703).
+    await fulfillJson(route, {});
+    return;
+  }
+  const response = await route.fetch();
+  const contentType = response.headers()["content-type"] || "";
+  if (!contentType.includes("application/json")) {
+    await route.fulfill({ response });
+    return;
+  }
+  let body;
+  try {
+    body = await response.json();
+  } catch {
+    await route.fulfill({ response });
+    return;
+  }
+  await route.fulfill({
+    status: response.status(),
+    headers: { ...response.headers(), "content-type": "application/json" },
+    body: JSON.stringify(withFlushActionMenu(body)),
   });
+}
+
+async function stubFindActions(page) {
+  await page.route("**/actions/find**", handleFindRequest);
+}
+
+async function stubFolderListing(page) {
   await page.route("**/pathmanagement/path/paginatedFolder**", async (route) => {
-    await route.fulfill({
-      status: 200,
-      contentType: "application/json",
-      body: JSON.stringify(LISTING),
-    });
+    await fulfillJson(route, LISTING);
   });
-  await page.route("**/assembly/flush-cache**", async (route) => {
+}
+
+function createFlushCacheHandler(failingPost) {
+  let flushPosts = 0;
+  const handler = async (route) => {
     flushPosts += 1;
     if (failingPost > 0 && flushPosts === failingPost) {
-      await route.fulfill({
-        status: 403,
-        contentType: "application/json",
-        body: JSON.stringify({ message: "not allowed" }),
-      });
+      await fulfillJson(route, { message: "not allowed" }, 403);
       return;
     }
-    await route.fulfill({
-      status: 200,
-      contentType: "application/json",
-      body: JSON.stringify({ ok: true, message: "Assembler cache flushed" }),
-    });
-  });
+    await fulfillJson(route, { ok: true, message: "Assembler cache flushed" });
+  };
+  return { handler, flushPostCount: () => flushPosts };
+}
+
+async function installRoutes(page, opts = {}) {
+  const failingPost = opts.failingPost ?? 0;
+  await stubCheckoutOwner(page);
+  await stubWorkflowTransitions(page);
+  await stubFindActions(page);
+  await stubFolderListing(page);
+  const flushCache = createFlushCacheHandler(failingPost);
+  await page.route("**/assembly/flush-cache**", flushCache.handler);
   return {
-    flushPostCount: () => flushPosts,
+    flushPostCount: flushCache.flushPostCount,
   };
 }
 
