@@ -1,0 +1,32 @@
+{
+  "schemaVersion": "1.0",
+  "id": "PercGlobalVariablesGadget",
+  "name": "Global Variables",
+  "version": "8.2.0",
+  "description": "Dashboard gadget package for 'Global Variables' (group=Percussion)",
+  "publisher": {
+    "name": "Intersoft Data Labs, Inc.",
+    "url": "https://www.intsof.com"
+  },
+  "dependencies": [],
+  "catalog": {
+    "kind": "gadget",
+    "title": "Global Variables",
+    "category": "Percussion",
+    "description": "Dashboard gadget package for 'Global Variables' (group=Percussion)",
+    "author": "Intersoft Data Labs, Inc.",
+    "paletteVisible": true
+  },
+  "contentTypes": [],
+  "templates": [],
+  "slots": [],
+  "resources": [
+    {
+      "path": "resources/host-ref.txt",
+      "target": "cm/gadgets/repository/PercGlobalVariablesGadget",
+      "type": "file"
+    }
+  ],
+  "userPreferences": [],
+  "cssPreferences": []
+}

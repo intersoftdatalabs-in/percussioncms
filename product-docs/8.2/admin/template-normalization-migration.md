@@ -508,9 +508,49 @@ After (normalized `PercFormTrackerGadget/component-package.json`, trimmed):
 
 Same generic compile once more — `Perc*`-cased id changes nothing: the id is
 still the `baseuri` leaf and the non-deprecated gadget keeps
-`paletteVisible: true`, exactly as the Blogs/Assets kinds. Remaining kinds
-(Global Variables, Google Setup, …) follow this identical compile (see the
-per-kind goldens under
+`paletteVisible: true`, exactly as the Blogs/Assets/Forms Tracker kinds.
+Remaining kinds (Google Setup, Iframe, …) follow this identical compile (see
+the per-kind goldens under
+`modules/perc-packages/src/test/resources/gadgetxml/golden/`).
+
+Eighth worked kind (Global Variables, next non-deprecated Percussion-group
+entry in registry order after Forms Tracker — one kind per migration
+vertical, parent #2626). Before:
+
+```xml
+		<gadget name="Global Variables"
+			baseuri="/cm/gadgets/repository/PercGlobalVariablesGadget"
+			file="PercGlobalVariablesGadget.xml" />
+```
+
+After (normalized `PercGlobalVariablesGadget/component-package.json`, trimmed):
+
+```json
+{
+  "schemaVersion": "1.0",
+  "id": "PercGlobalVariablesGadget",
+  "name": "Global Variables",
+  "version": "8.2.0",
+  "description": "Dashboard gadget package for 'Global Variables' (group=Percussion)",
+  "catalog": {
+    "kind": "gadget",
+    "title": "Global Variables",
+    "category": "Percussion",
+    "paletteVisible": true
+  },
+  "resources": [
+    {
+      "path": "resources/host-ref.txt",
+      "target": "cm/gadgets/repository/PercGlobalVariablesGadget"
+    }
+  ]
+}
+```
+
+Same generic compile yet again — two-word display name changes nothing: the
+name carries through to `name`/`title`/`description` verbatim while the id
+stays the `baseuri` leaf. Remaining kinds (Google Setup, Iframe, …) follow
+this identical compile (see the per-kind goldens under
 `modules/perc-packages/src/test/resources/gadgetxml/golden/`).
 
 ## Typical emitted layout
