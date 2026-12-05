@@ -472,6 +472,47 @@ stays the `baseuri` leaf. Remaining kinds (Forms Tracker, Global Variables,
 …) follow this identical compile (see the per-kind goldens under
 `modules/perc-packages/src/test/resources/gadgetxml/golden/`).
 
+Seventh worked kind (Forms Tracker, next non-deprecated Percussion-group
+entry in registry order after Cookie Consent — one kind per migration
+vertical, parent #2626). Before:
+
+```xml
+		<gadget name="Forms Tracker"
+			baseuri="/cm/gadgets/repository/PercFormTrackerGadget"
+			file="PercFormTrackerGadget.xml" />
+```
+
+After (normalized `PercFormTrackerGadget/component-package.json`, trimmed):
+
+```json
+{
+  "schemaVersion": "1.0",
+  "id": "PercFormTrackerGadget",
+  "name": "Forms Tracker",
+  "version": "8.2.0",
+  "description": "Dashboard gadget package for 'Forms Tracker' (group=Percussion)",
+  "catalog": {
+    "kind": "gadget",
+    "title": "Forms Tracker",
+    "category": "Percussion",
+    "paletteVisible": true
+  },
+  "resources": [
+    {
+      "path": "resources/host-ref.txt",
+      "target": "cm/gadgets/repository/PercFormTrackerGadget"
+    }
+  ]
+}
+```
+
+Same generic compile once more — `Perc*`-cased id changes nothing: the id is
+still the `baseuri` leaf and the non-deprecated gadget keeps
+`paletteVisible: true`, exactly as the Blogs/Assets kinds. Remaining kinds
+(Global Variables, Google Setup, …) follow this identical compile (see the
+per-kind goldens under
+`modules/perc-packages/src/test/resources/gadgetxml/golden/`).
+
 ## Typical emitted layout
 
 After compiling a staging customer package, expect this shape (widget example —
