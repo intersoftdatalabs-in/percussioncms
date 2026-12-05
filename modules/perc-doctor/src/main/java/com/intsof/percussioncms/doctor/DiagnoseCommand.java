@@ -70,7 +70,7 @@ public final class DiagnoseCommand {
   static final long LOW_DISK_BYTES = 1L * 1024 * 1024 * 1024;
 
   /** CMS product baseline Java major version (informational WARN when lower). */
-  static final int EXPECTED_JAVA_MAJOR = 21;
+  static final int EXPECTED_JAVA_MAJOR = 25;
 
   private DiagnoseCommand() {}
 

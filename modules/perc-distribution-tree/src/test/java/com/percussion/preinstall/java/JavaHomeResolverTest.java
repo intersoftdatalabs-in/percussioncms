@@ -65,10 +65,10 @@ class JavaHomeResolverTest {
   }
 
   @Test
-  void isSupportedMajorAccepts21AndNewer() {
-    assertTrue(JavaHomeResolver.isSupportedMajor(21));
-    assertTrue(JavaHomeResolver.isSupportedMajor(22));
+  void isSupportedMajorAccepts25AndNewer() {
     assertTrue(JavaHomeResolver.isSupportedMajor(25));
+    assertTrue(JavaHomeResolver.isSupportedMajor(26));
+    assertFalse(JavaHomeResolver.isSupportedMajor(21));
     assertFalse(JavaHomeResolver.isSupportedMajor(20));
     assertFalse(JavaHomeResolver.isSupportedMajor(17));
     assertFalse(JavaHomeResolver.isSupportedMajor(8));
@@ -86,21 +86,21 @@ class JavaHomeResolverTest {
 
   @Test
   void infersHomeFromUnixLauncher() {
-    Path launcher = Path.of("/opt/jdk-21/bin/java");
-    assertEquals(Path.of("/opt/jdk-21"), JavaHomeResolver.inferHomeFromLauncher(launcher));
+    Path launcher = Path.of("/opt/jdk-25/bin/java");
+    assertEquals(Path.of("/opt/jdk-25"), JavaHomeResolver.inferHomeFromLauncher(launcher));
   }
 
   @Test
   void infersHomeFromWindowsLauncher() {
     // Build the path from components so the test is portable: a single string
     // with backslashes is one name element on Unix (getParent() is null).
-    Path launcher = Path.of("C:", "jdk-21", "bin", "java.exe");
-    assertEquals(Path.of("C:", "jdk-21"), JavaHomeResolver.inferHomeFromLauncher(launcher));
+    Path launcher = Path.of("C:", "jdk-25", "bin", "java.exe");
+    assertEquals(Path.of("C:", "jdk-25"), JavaHomeResolver.inferHomeFromLauncher(launcher));
   }
 
   @Test
   void rejectsLauncherNotUnderBin() {
-    assertNull(JavaHomeResolver.inferHomeFromLauncher(Path.of("/opt/jdk-21/java")));
+    assertNull(JavaHomeResolver.inferHomeFromLauncher(Path.of("/opt/jdk-25/java")));
     assertNull(JavaHomeResolver.inferHomeFromLauncher(Path.of("java")));
     assertNull(JavaHomeResolver.inferHomeFromLauncher(null));
   }
@@ -216,8 +216,8 @@ class JavaHomeResolverTest {
         attempts.size() >= 2,
         "expected at least PROCESS_ENV + INSTALL_DIR_JRE attempts, got " + attempts);
     String message = r.renderFailure("header");
-    assertTrue(message.contains("21"), "message must mention minimum major version");
-    assertTrue(message.contains("or later"), "message must state 21 or later");
+    assertTrue(message.contains("25"), "message must mention minimum major version");
+    assertTrue(message.contains("or later"), "message must state 25 or later");
     assertTrue(message.contains("Sources tried"), "must list sources");
   }
 
@@ -233,7 +233,21 @@ class JavaHomeResolverTest {
     JavaHomeResolver.DefaultProbe probe = new JavaHomeResolver.DefaultProbe();
     assertTrue(
         probe.isValidJavaHome(jdk25, JavaHomeResolver.REQUIRED_MAJOR),
-        "major 25 must satisfy minimum major 21");
+        "major 25 must satisfy minimum major 25");
+  }
+
+  @Test
+  void defaultProbeRejectsMajor21ReleaseFile() throws Exception {
+    Path jdk21 = tempDir.resolve("jdk21");
+    Files.createDirectories(jdk21.resolve("bin"));
+    Files.writeString(jdk21.resolve("release"), "JAVA_VERSION=\"21.0.2\"", StandardCharsets.UTF_8);
+    Files.createFile(jdk21.resolve("bin").resolve(JavaHomeResolver.launcherName()));
+    jdk21.resolve("bin").resolve(JavaHomeResolver.launcherName()).toFile().setExecutable(true);
+
+    JavaHomeResolver.DefaultProbe probe = new JavaHomeResolver.DefaultProbe();
+    assertFalse(
+        probe.isValidJavaHome(jdk21, JavaHomeResolver.REQUIRED_MAJOR),
+        "major 21 must fail minimum major 25");
   }
 
   @Test
@@ -247,7 +261,7 @@ class JavaHomeResolverTest {
     JavaHomeResolver.DefaultProbe probe = new JavaHomeResolver.DefaultProbe();
     assertFalse(
         probe.isValidJavaHome(jdk17, JavaHomeResolver.REQUIRED_MAJOR),
-        "major 17 must fail minimum major 21");
+        "major 17 must fail minimum major 25");
   }
 
   @Test
@@ -304,7 +318,7 @@ class JavaHomeResolverTest {
     try {
       Files.createDirectories(target.resolve("bin"));
       Files.writeString(
-          target.resolve("release"), "JAVA_VERSION=\"21.0.2\"", StandardCharsets.UTF_8);
+          target.resolve("release"), "JAVA_VERSION=\"25.0.1\"", StandardCharsets.UTF_8);
       Files.createFile(target.resolve("bin").resolve(JavaHomeResolver.launcherName()));
       return target;
     } catch (IOException e) {

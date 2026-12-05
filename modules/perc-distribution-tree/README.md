@@ -59,7 +59,7 @@ This happens automatically during the distribution build process. Refer to `src/
 ## Building
 
 ```bash
-Use ./mvnw clean install (or mvnw.cmd clean install on Windows) so Maven runs with JDK 21.
+Use ./mvnw clean install (or mvnw.cmd clean install on Windows) so Maven runs with JDK 25.
 ```
 
 To build only this module:
@@ -128,7 +128,7 @@ Integrators who need a driver that is not bundled (for example an enterprise Ora
 When a **console/TTY is available** and you do **not** pass `--silent` / `--no-tty`, the CMS preinstall walks through:
 
 1. Installation directory (prompted if the path argument is omitted)
-2. System Java 21+ home (discovery / multi-candidate menu; or `-Dperc.java.home=...`)
+2. System Java 25+ home (discovery / multi-candidate menu; or `-Dperc.java.home=...`)
 3. Database backend (menu: H2, SQL Server/Express, MySQL/MariaDB, PostgreSQL, Oracle, or load a properties file)
 4. Optional connection test for external backends (best-effort; full validation still runs during install)
 5. Summary (no secrets) and confirm

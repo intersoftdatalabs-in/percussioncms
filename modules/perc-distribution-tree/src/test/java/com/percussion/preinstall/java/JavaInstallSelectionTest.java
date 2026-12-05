@@ -47,18 +47,18 @@ class JavaInstallSelectionTest {
     var ex =
         assertThrows(
             JavaInstallSelection.JavaSelectionException.class, unattended::selectAndPersist);
-    assertTrue(ex.getMessage().contains("21"), "error message must mention minimum major version");
+    assertTrue(ex.getMessage().contains("25"), "error message must mention minimum major version");
     assertTrue(
         ex.getMessage().toLowerCase().contains("or later")
             || ex.getMessage().toLowerCase().contains("later"),
-        "error message must state 21 or later: " + ex.getMessage());
+        "error message must state 25 or later: " + ex.getMessage());
   }
 
   @Test
   void singleEligibleCandidateAutoSelects() throws Exception {
     Path installRoot = tempDir.resolve("install");
     Files.createDirectories(installRoot);
-    Path jdk = JavaCandidateDiscoveryTest.makeHome(installRoot.resolve("jdk21"), "21", "java");
+    Path jdk = JavaCandidateDiscoveryTest.makeHome(installRoot.resolve("jdk25solo"), "25", "java");
     // Override the running JVM + env via a process that only sees our jdk.
     // We can't easily replace System properties, but we CAN call JavaHomeResolver
     // directly via a selection that pre-seeds unattendedHome to the only valid
@@ -72,7 +72,7 @@ class JavaInstallSelectionTest {
     // java.properties was written.
     assertTrue(Files.exists(installRoot.resolve("java.properties")));
     String body = Files.readString(installRoot.resolve("java.properties"), StandardCharsets.UTF_8);
-    assertTrue(body.contains("jdk21"), "properties file contains JAVA_HOME jdk21 suffix: " + body);
+    assertTrue(body.contains("jdk25solo"), "properties file contains JAVA_HOME jdk25solo suffix: " + body);
   }
 
   @Test
@@ -88,11 +88,25 @@ class JavaInstallSelectionTest {
   }
 
   @Test
+  void unattendedMajor21IsRejected() throws Exception {
+    Path installRoot = tempDir.resolve("install21");
+    Files.createDirectories(installRoot);
+    Path jdk21 = JavaCandidateDiscoveryTest.makeHome(installRoot.resolve("jdk21"), "21", "java");
+    JavaInstallSelection sel = new JavaInstallSelection(installRoot, jdk21, null);
+    var ex =
+        assertThrows(
+            JavaInstallSelection.JavaSelectionException.class, sel::selectAndPersist);
+    assertTrue(
+        ex.getMessage().contains("25"),
+        "rejection must name the new minimum major: " + ex.getMessage());
+  }
+
+  @Test
   void multipleEligibleCandidatesPromptOperator() throws Exception {
     Path installRoot = tempDir.resolve("install");
     Files.createDirectories(installRoot);
-    Path a = JavaCandidateDiscoveryTest.makeHome(installRoot.resolve("a"), "21", "java");
-    Path b = JavaCandidateDiscoveryTest.makeHome(installRoot.resolve("b"), "21", "java");
+    Path a = JavaCandidateDiscoveryTest.makeHome(installRoot.resolve("a"), "25", "java");
+    Path b = JavaCandidateDiscoveryTest.makeHome(installRoot.resolve("b"), "25", "java");
 
     AtomicReference<String> prompted = new AtomicReference<>();
     JavaInstallSelection.InteractivePrompt prompt =

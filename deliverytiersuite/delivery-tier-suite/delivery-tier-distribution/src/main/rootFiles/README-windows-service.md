@@ -79,8 +79,8 @@ for JUL properties files only).
 Because Windows services run in Procrun `--StartMode jvm` (which bypasses
 `setenv.bat`), `DTSProductionService.bat` and `DTSStagingService.bat` pass
 `-XX:-UseBASE64Intrinsics` directly in Procrun `++JvmOptions` as defense-in-depth
-against **CVE-2026-114938** (GH-6664) on unpatched JDK 21 runtimes
-(`< 21.0.13.1`).
+against **CVE-2026-114938** (GH-6664) on unpatched runtimes
+(`< 25.0.5.1` on the JDK 25 baseline; `< 21.0.13.1` on the retired JDK 21 line).
 
 For existing Windows services installed before this change, append the option in
 place without reinstalling, then restart the service:

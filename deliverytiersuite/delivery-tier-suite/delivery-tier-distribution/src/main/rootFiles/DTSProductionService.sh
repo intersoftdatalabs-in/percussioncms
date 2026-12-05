@@ -320,7 +320,7 @@ if [ "$uninstall" != "true" ]; then
 	fi
 	# Source into this shell (NOT a subshell) so JAVA_HOME / JAVA / RESOLVE_SOURCE
 	# propagate. Hard-fail on resolve failure — the helper already prints the
-	# sources tried and required major 21+.
+	# sources tried and required major 25+.
 	# shellcheck disable=SC1090
 	source "$RESOLVER" "${INSTALL_ROOT}" || exit 1
 	if [ -z "${JAVA_HOME:-}" ] || [ ! -x "${JAVA_HOME}/bin/java" ]; then

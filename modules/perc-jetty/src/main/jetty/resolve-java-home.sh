@@ -6,7 +6,7 @@
 # Usage:  source resolve-java-home.sh [<install_root>]
 #         # After sourcing: $JAVA_HOME, $JAVA, $RESOLVE_SOURCE are populated
 #         # When resolution fails the script exits non-zero with an actionable
-#         # error message that mentions the minimum major version (21 or later)
+#         # error message that mentions the minimum major version (25 or later)
 #         # and the sources tried.
 #
 # Sourced (not executed) so callers can inherit JAVA_HOME / JAVA as shell
@@ -15,8 +15,8 @@
 
 set +u
 
-# Minimum supported major version (21 or later is accepted).
-REQUIRED_MAJOR=21
+# Minimum supported major version (25 or later is accepted).
+REQUIRED_MAJOR=25
 RESOLVE_ERRORS=()
 RESOLVE_SOURCE=""
 
@@ -73,9 +73,9 @@ _validate_java_home() {
         echo "could not parse major version from: $out" >&2
         return 1
     fi
-    # Integer compare: accept major >= REQUIRED_MAJOR (21+). Non-numeric majors fail.
+    # Integer compare: accept major >= REQUIRED_MAJOR (25+). Non-numeric majors fail.
     if ! [ "$major" -ge "$REQUIRED_MAJOR" ] 2>/dev/null; then
-        echo "Java major version $major is below minimum $REQUIRED_MAJOR (21 or later required)" >&2
+        echo "Java major version $major is below minimum $REQUIRED_MAJOR (25 or later required)" >&2
         return 1
     fi
     echo "$major"
@@ -166,7 +166,7 @@ _path_source() {
 }
 
 # Apply precedence. First success wins. On total failure print an actionable
-# error that explicitly names minimum major version 21 (helps operator diagnose).
+# error that explicitly names minimum major version 25 (helps operator diagnose).
 _config_source \
     || _env_source \
     || _legacy_source \

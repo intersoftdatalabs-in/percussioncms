@@ -46,7 +46,7 @@ import org.junit.jupiter.params.provider.ValueSource;
  *
  * <p>The fixture lives at {@code src/test/resources/fixtures/fake-java-home/jre/bin/java}. The
  * fixture encodes the major version in its parent directory's basename suffix (e.g. {@code
- * fake-java-home-21/.../java}), so the same source file emits different version strings depending
+ * fake-java-home-25/.../java}), so the same source file emits different version strings depending
  * on which {@code TempDir} the test creates the install root in. No real JDK installations are
  * required.
  *
@@ -76,25 +76,25 @@ class ResolveJavaHomeBehaviorTest {
             + "; skipping behavioral tests");
   }
 
-  /** Scenario 1: config-only happy path (minimum 21 and newer majors). */
+  /** Scenario 1: config-only happy path (minimum 25 and newer majors). */
   @ParameterizedTest
-  @ValueSource(strings = {"21", "25"})
+  @ValueSource(strings = {"25", "26"})
   @EnabledOnOs({OS.LINUX, OS.MAC})
   void configOnlyHappyPath(String fakeMajor, @TempDir Path scratch) throws Exception {
     runScript(scratch, fakeMajor, true, false, false, "PRODUCT_CONFIG", fakeMajor);
   }
 
-  /** Scenario 2: env-only happy path (minimum 21 and newer majors). */
+  /** Scenario 2: env-only happy path (minimum 25 and newer majors). */
   @ParameterizedTest
-  @ValueSource(strings = {"21", "25"})
+  @ValueSource(strings = {"25", "26"})
   @EnabledOnOs({OS.LINUX, OS.MAC})
   void envOnlyHappyPath(String fakeMajor, @TempDir Path scratch) throws Exception {
     runScript(scratch, fakeMajor, false, true, false, "PROCESS_ENV", fakeMajor);
   }
 
-  /** Scenario 3: PATH happy path (minimum 21 and newer majors). */
+  /** Scenario 3: PATH happy path (minimum 25 and newer majors). */
   @ParameterizedTest
-  @ValueSource(strings = {"21", "25"})
+  @ValueSource(strings = {"25", "26"})
   @EnabledOnOs({OS.LINUX, OS.MAC})
   void pathOnlyHappyPath(String fakeMajor, @TempDir Path scratch) throws Exception {
     runScript(scratch, fakeMajor, false, false, true, "PATH", fakeMajor);
@@ -102,23 +102,23 @@ class ResolveJavaHomeBehaviorTest {
 
   /** Scenario 4: config beats env. */
   @ParameterizedTest
-  @ValueSource(strings = {"21", "25"})
+  @ValueSource(strings = {"25", "26"})
   @EnabledOnOs({OS.LINUX, OS.MAC})
   void configBeatsEnv(String fakeMajor, @TempDir Path scratch) throws Exception {
     runScript(scratch, fakeMajor, true, true, false, "PRODUCT_CONFIG", fakeMajor);
   }
 
-  /** Scenario 5: env rejects wrong major (Java 8). */
+  /** Scenario 5: env rejects wrong major (Java 8 and retired LTS 21). */
   @ParameterizedTest
-  @ValueSource(strings = {"8"})
+  @ValueSource(strings = {"8", "21"})
   @EnabledOnOs({OS.LINUX, OS.MAC})
   void envRejectsWrongMajor(String fakeMajor, @TempDir Path scratch) throws Exception {
     runScriptFailure(scratch, fakeMajor, false, true, false, /*overwriteInvalidConfig*/ false);
   }
 
-  /** Scenario 6: PATH rejects wrong major (Java 8). */
+  /** Scenario 6: PATH rejects wrong major (Java 8 and retired LTS 21). */
   @ParameterizedTest
-  @ValueSource(strings = {"8"})
+  @ValueSource(strings = {"8", "21"})
   @EnabledOnOs({OS.LINUX, OS.MAC})
   void pathRejectsWrongMajor(String fakeMajor, @TempDir Path scratch) throws Exception {
     runScriptFailure(scratch, fakeMajor, false, false, true, /*overwriteInvalidConfig*/ false);
@@ -126,7 +126,7 @@ class ResolveJavaHomeBehaviorTest {
 
   /** Scenario 7: config rejects invalid path. */
   @ParameterizedTest
-  @ValueSource(strings = {"21"})
+  @ValueSource(strings = {"25"})
   @EnabledOnOs({OS.LINUX, OS.MAC})
   void configRejectsInvalidPath(String fakeMajor, @TempDir Path scratch) throws Exception {
     runScriptFailure(scratch, fakeMajor, true, false, false, /*overwriteInvalidConfig*/ true);
@@ -222,7 +222,7 @@ class ResolveJavaHomeBehaviorTest {
 
   /**
    * As {@link #runScript} but asserts the failure path: exit non-zero, output mentions the minimum
-   * major version (21 or later). The {@code overwriteInvalidConfig} parameter, when true, replaces
+   * major version (25 or later). The {@code overwriteInvalidConfig} parameter, when true, replaces
    * the config with a non-existent path so the resolver rejects the PRODUCT_CONFIG source. When the
    * caller additionally passes {@code envHome=true} or {@code onPath=true}, the lower-precedence
    * layers will be tried as part of the failure outcome; when both are false (as in {@code
@@ -241,11 +241,11 @@ class ResolveJavaHomeBehaviorTest {
     ResolveResult r = invokeResolver(installRoot, envHome, onPath);
     assertNotEquals(0, r.exit, "Expected non-zero exit. Output:\n" + r.output);
     assertTrue(
-        r.output.contains("21"),
-        "Output must mention minimum major version 21. Output:\n" + r.output);
+        r.output.contains("25"),
+        "Output must mention minimum major version 25. Output:\n" + r.output);
     assertTrue(
         r.output.toLowerCase().contains("or later") || r.output.toLowerCase().contains("minimum"),
-        "Output must describe 21 as a minimum (21+). Output:\n" + r.output);
+        "Output must describe 25 as a minimum (25+). Output:\n" + r.output);
   }
 
   /**
@@ -261,7 +261,7 @@ class ResolveJavaHomeBehaviorTest {
    * </ul>
    *
    * <p>PATH is always isolated from the host JVM's PATH. Without isolation the resolver falls
-   * through to a real system Java 21 (e.g. {@code /usr/bin/java}) after config/env/fake-Java-8
+   * through to a real system Java (e.g. {@code /usr/bin/java}) after config/env/fake-Java-8
    * fail, and the negative scenarios incorrectly exit 0. Tools the script needs ({@code awk},
    * {@code sed}, …) are exposed via a dedicated tools directory of symlinks that deliberately omits
    * {@code java}.
@@ -280,7 +280,7 @@ class ResolveJavaHomeBehaviorTest {
     if (envHome) {
       env.put("JAVA_HOME", installRoot.toAbsolutePath().toString());
     }
-    // Always isolate PATH so host Java 21 cannot satisfy fallback sources.
+    // Always isolate PATH so host Java cannot satisfy fallback sources.
     env.put("PATH", buildIsolatedPath(installRoot, onPath));
 
     // Resolve bash via the host PATH (absolute) so the child need not inherit it.

@@ -236,8 +236,8 @@ public final class JavaCandidateDiscovery {
     }
 
     /**
-     * {@code versionDisplay} is typically the major token from {@code release} ({@code "21"},
-     * {@code "25"}, or legacy {@code "1.8"}). Accept major {@code >=} {@link
+     * {@code versionDisplay} is typically the major token from {@code release} ({@code "25"},
+     * {@code "26"}, or legacy {@code "1.8"}). Accept major {@code >=} {@link
      * JavaHomeResolver#REQUIRED_MAJOR}.
      */
     static boolean meetsMinimumMajor(String versionDisplay) {
@@ -259,7 +259,7 @@ public final class JavaCandidateDiscovery {
     }
 
     /**
-     * Version display string (e.g. {@code "21"} or {@code "1.8"}).
+     * Version display string (e.g. {@code "25"} or {@code "1.8"}).
      *
      * @return the parsed version, or an empty string when not available.
      */

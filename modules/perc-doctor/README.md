@@ -87,7 +87,7 @@ Checks (all path probes stay under `--install-root`):
 | Key config | Presence of `rxconfig/Server/server.properties`, `rxconfig/Installer/rxrepository.properties` (missing → warn) |
 | Log dirs | Known Jetty/CMS/DTS log dir existence (same roots as `clean-logs`) |
 | Free disk | Usable space on the install root volume (warn below 1 GiB) |
-| Java | Running doctor JVM version/major (info + warn if major &lt; 21) |
+| Java | Running doctor JVM version/major (info + warn if major &lt; 25) |
 
 Global `--dry-run` is accepted for flag parity and echoed on the report; diagnose is always non-mutating. Exit code is non-zero when any check is `FAIL`.
 

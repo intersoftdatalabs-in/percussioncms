@@ -26,7 +26,7 @@ The launchers set `--install-root` to the **parent of `bin/`** (the install root
 | Use `<install-root>` (e.g. `/opt/Percussion` or `C:\Percussion`) | Embed a personal profile directory path |
 | Prefer `bin/perc-doctor` / `bin\perc-doctor.bat` from the install | Assume a fixed drive letter or username |
 | Pass `--install-root` only when the tree is not the parent of `bin/` | Embed machine-specific absolute paths in scripts or runbooks |
-| Use JDK 21+ via `JAVA_HOME` or `PATH` | Rely on an optional bundled JRE path that may not exist |
+| Use JDK 25+ via `JAVA_HOME` or `PATH` | Rely on an optional bundled JRE path that may not exist |
 
 ### Alternate: module build / java -jar
 

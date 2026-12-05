@@ -59,7 +59,7 @@ if not defined JAVA_HOME (
 )
 
 set PR_JVM="%JAVA_HOME%\bin\server\jvm.dll"
-REM Issue #1804: do not append %JAVA_HOME%\lib\tools.jar — absent on JDK 9+ (product is JDK 21).
+REM Issue #1804: do not append %JAVA_HOME%\lib\tools.jar — absent on JDK 9+ (product is JDK 25).
 set PR_CLASSPATH="%JETTY_HOME%\start.jar"
 
 @REM JVM Configuration

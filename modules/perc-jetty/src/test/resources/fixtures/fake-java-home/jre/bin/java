@@ -7,14 +7,15 @@
 # parser path runs end-to-end without a real JDK. The major version is selected via
 # the script's parent directory name suffix:
 #
-#   .../fake-java-home-21/jre/bin/java   -> emits "21.0.0" (success: minimum)
+#   .../fake-java-home-21/jre/bin/java   -> emits "21.0.0" (rejected: below min)
 #   .../fake-java-home-8/jre/bin/java    -> emits "8.0.0" (rejected: below min)
 #   .../fake-java-home-17/jre/bin/java   -> emits "17.0.0" (rejected: below min)
-#   .../fake-java-home-22/jre/bin/java   -> emits "22.0.0" (success: 21+)
-#   .../fake-java-home-25/jre/bin/java   -> emits "25.0.0" (success: 21+)
+#   .../fake-java-home-22/jre/bin/java   -> emits "22.0.0" (rejected: below min)
+#   .../fake-java-home-25/jre/bin/java   -> emits "25.0.0" (success: minimum)
+#   .../fake-java-home-26/jre/bin/java   -> emits "26.0.0" (success: 25+)
 #
 # The major version is encoded in the parent directory's basename: we look for
-# `-NN` in the path; default to 21 if no `-NN` is present.
+# `-NN` in the path; default to 25 if no `-NN` is present.
 #
 # Exit code is always 0 so the parser path is exercised (a real java -version also
 # exits 0). The resolver's `_validate_java_home` shell helper runs `java -version`
@@ -33,16 +34,17 @@
 set -u
 
 # Resolve the major version from the parent directory's basename, e.g.
-# /tmp/foo-21/jre/bin/java -> 21; /tmp/bar-8/jre/bin/java -> 8.
+# /tmp/foo-25/jre/bin/java -> 25; /tmp/bar-8/jre/bin/java -> 8.
 parent_dir="$(cd "$(dirname "$0")/.." && pwd)"
-major='21'
+major='25'
 case "$parent_dir" in
   *-8)  major='8' ;;
   *-17) major='17' ;;
   *-21) major='21' ;;
   *-22) major='22' ;;
   *-25) major='25' ;;
-  *)    major='21' ;;
+  *-26) major='26' ;;
+  *)    major='25' ;;
 esac
 
 case "$major" in
@@ -51,6 +53,7 @@ case "$major" in
   21) echo 'openjdk version "21.0.0" 2026-01-01' >&2 ;;
   22) echo 'openjdk version "22.0.0" 2026-01-01' >&2 ;;
   25) echo 'openjdk version "25.0.0" 2026-01-01' >&2 ;;
+  26) echo 'openjdk version "26.0.0" 2026-01-01' >&2 ;;
   *)  echo "openjdk version \"$major.0.0\" 2026-01-01" >&2 ;;
 esac
 

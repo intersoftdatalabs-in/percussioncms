@@ -12,7 +12,7 @@ Welcome to the product documentation for **Percussion CMS 8.2**.
 
 Percussion CMS is an enterprise content management system for authoring, assembling, and
 publishing websites and multi-channel content. The 8.2 line continues platform modernization
-(Java 21, assemblers, REST, UI, Virtual Sites) while preserving the production strengths of
+(Java 25, assemblers, REST, UI, Virtual Sites) while preserving the production strengths of
 CM1 / Rhythmyx.
 
 This tree is a **Git-backed Virtual Site** source. Documentation is authored as Markdown in the

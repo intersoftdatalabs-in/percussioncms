@@ -60,7 +60,7 @@ Residual checklist: `docs/ai-generated/tasks/667-jakarta-ee11-residual-checklist
 
 ## Java baseline
 
-✅ Builds and runs on **JDK 21** (product baseline for 8.2). Historical notes below refer to earlier refactors.
+✅ Builds and runs on **JDK 25** (product baseline for 8.2). Historical notes below refer to earlier refactors.
 
 ### Refactored Classes:
 
@@ -86,7 +86,7 @@ Residual checklist: `docs/ai-generated/tasks/667-jakarta-ee11-residual-checklist
 When a **console/TTY is available** and you do **not** pass `--silent` / `--no-tty`, the DTS preinstall walks through:
 
 1. Installation directory (prompted if the path argument is omitted)
-2. System Java 21+ home (discovery / multi-candidate menu; or `-Dperc.java.home=...`)
+2. System Java 25+ home (discovery / multi-candidate menu; or `-Dperc.java.home=...`)
 3. Server type: Production vs Staging
 4. Database backend (menu: H2, SQL Server/Express, MySQL/MariaDB, PostgreSQL, or env-style config file)
 5. Optional connection test for external backends (best-effort)
@@ -114,7 +114,7 @@ and service scripts **must** resolve Java through that contract (see
 2. Process `JAVA_HOME` environment variable
 3. Optional legacy `<InstallDir>/JRE` then `<InstallDir>/JRE64` (if an operator still has one)
 4. `java` discoverable on `PATH`
-5. **Hard fail** with major **21+** and sources tried — never soft-fail into an unvalidated JRE path
+5. **Hard fail** with major **25+** and sources tried — never soft-fail into an unvalidated JRE path
 
 Resolve helpers (`resolve-java-home.sh` / `.bat`) ship in
 `src/main/rootFiles/` next to `TomcatStartup.*` / `TomcatShutdown.*`.

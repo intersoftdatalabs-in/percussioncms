@@ -168,8 +168,15 @@ class DiagnoseCommandTest {
     assertEquals(11, DiagnoseCommand.parseJavaMajor("11.0.22"));
     assertEquals(21, DiagnoseCommand.parseJavaMajor("21.0.2"));
     assertEquals(21, DiagnoseCommand.parseJavaMajor("21"));
+    assertEquals(25, DiagnoseCommand.parseJavaMajor("25.0.1"));
+    assertEquals(25, DiagnoseCommand.parseJavaMajor("25"));
     assertEquals(0, DiagnoseCommand.parseJavaMajor(""));
     assertEquals(0, DiagnoseCommand.parseJavaMajor(null));
+  }
+
+  @Test
+  void baselineRequiresJava25() {
+    assertEquals(25, DiagnoseCommand.EXPECTED_JAVA_MAJOR);
   }
 
   @Test
