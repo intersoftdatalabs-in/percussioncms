@@ -472,6 +472,77 @@ test.describe("React Content Editor TipTap editor", () => {
   );
 
   test(
+    "tiptap inline-template persists via PUT (#7562)",
+    { tag: ["@explorer-content-editor", "@editor", "@html", "@tiptap"] },
+    async ({ page }) => {
+      const puts = [];
+      const pageErrors = watchErrors(page);
+      await stubEditorApis(page, {
+        onPut: (req) => puts.push(req),
+      });
+
+      await page.goto(editorSpaUrl(BASE_URL, "contentId=42&mode=edit"));
+      await expect(page.locator(`[data-testid="${TEST_IDS.host}"]`)).toBeVisible({
+        timeout: 20_000,
+      });
+      const editable = page.locator(`[data-testid="${TEST_IDS.fieldText}"]`);
+      await expect(editable).toContainText("Hi");
+      await expect(
+        page.locator('[data-testid="editor-tiptap-perc-text"]'),
+      ).toBeVisible();
+
+      // Inline-template dialog (rxinline/rxvariant port): stored CMS
+      // relationship attributes, same shape the classic dialog persists.
+      await page.locator('[data-testid="tiptap-perc-inline-template-text"]').click();
+      const templatePath = page.locator(
+        '[data-testid="tiptap-perc-template-path-text"]',
+      );
+      await templatePath.fill("/Rhythmyx/Sites/t.html");
+      await expect(templatePath).toHaveValue("/Rhythmyx/Sites/t.html");
+      const templateText = page.locator(
+        '[data-testid="tiptap-perc-template-text-text"]',
+      );
+      await templateText.fill("Promo");
+      await expect(templateText).toHaveValue("Promo");
+      await page.locator('[data-testid="tiptap-perc-apply-text"]').click();
+      const inserted = await editable.innerHTML();
+      // The live cell's OWASP CSRFGuard appends ?OWASP-CSRFTOKEN= to
+      // relative hrefs in the DOM, so match the path prefix, not the exact
+      // attribute (exact stored shape is locked by the Vitest suite).
+      expect(inserted).toContain('href="/Rhythmyx/Sites/t.html');
+      expect(inserted).toContain('rxinlineslot="105"');
+      expect(inserted).toContain('inlinetype="rxvariant"');
+      expect(inserted).toContain("Promo");
+
+      // Unsafe template addresses are refused like the link dialog: the
+      // dialog stays open and nothing is inserted.
+      await page.locator('[data-testid="tiptap-perc-inline-template-text"]').click();
+      const badPath = page.locator(
+        '[data-testid="tiptap-perc-template-path-text"]',
+      );
+      await badPath.fill("javascript:alert(1)");
+      await page.locator('[data-testid="tiptap-perc-apply-text"]').click();
+      expect(await editable.innerHTML()).not.toContain("javascript:");
+      await page.keyboard.press("Escape");
+
+      await page.locator(`[data-testid="${TEST_IDS.save}"]`).click();
+      await expect.poll(() => puts.length).toBeGreaterThan(0);
+      const putReq = puts.find((r) => isItemFieldsPutUrl(r.url()));
+      expect(putReq).toBeTruthy();
+      const body = JSON.parse(putReq.postData() || "{}");
+      const payload = body.ItemEditorFields || body;
+      const text = (payload.fields || []).find((f) => f.name === "text");
+      const persisted = (text && text.value) || "";
+      expect(persisted).toContain('rxinlineslot="105"');
+      expect(persisted).toContain('inlinetype="rxvariant"');
+      expect(persisted).toContain('rxselectedtext="Promo"');
+      expect(persisted).not.toContain("javascript:");
+      await expect(page.getByText(/^Saved$/)).toBeVisible();
+      expect(pageErrors, `console/page errors: ${pageErrors.join(" | ")}`).toEqual([]);
+    },
+  );
+
+  test(
     "tiptap global-variable CMS-table picker persists via PUT (#7341)",
     { tag: ["@explorer-content-editor", "@editor", "@html", "@tiptap"] },
     async ({ page }) => {

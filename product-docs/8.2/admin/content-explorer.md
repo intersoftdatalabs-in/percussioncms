@@ -857,6 +857,25 @@ TinyMCE toolbar find the matching control here:
 | `menubar` (`edit insert view format table tools`) | Dropped | The React host renders toolbar groups only — there is no menu bar. |
 | `valid_elements: *[*]` | Dropped, replaced by sanitizer + save guard | Script tags, inline event handlers, and `javascript:` URLs are blocked before save; HTTP **400** from the fields PUT maps onto the HTML field. |
 
+### TipTap editor: first-party plugin ports (#7562)
+
+The retired TinyMCE plugins below were first-party Percussion plugins, not
+entries in the default toolbar config, so they have no row in the mapping
+above. Each is ported to a control on the Percussion toolbar below the
+formatting toolbar. Every port emits the same stored attribute shape the
+classic dialog persisted, so content stays interchangeable between engines
+and already-stored HTML keeps working without a migration:
+
+| Classic TinyMCE plugin | TipTap control | Stored shape |
+|---|---|---|
+| `percadvlink` (advanced link) | Percussion toolbar **Insert inline link** | `<a href>` with `rxinlineslot="103"`, `inlinetype="rxhyperlink"`, `sys_dependentid` / `sys_dependentvariantid` / `data-jcrpath` when picked through **Browse**, plus `title` / `target`. Typing an address saves a manual/external link. |
+| `percadvimage` (advanced image) | Percussion toolbar **Insert inline image** | `<img src>` with `rxinlineslot="104"`, `inlinetype="rximage"`, managed attributes when picked through **Browse**; width / height / alignment / decorative-alt controls match the advanced dialog. |
+| `rxinline` (inline link / image / template) | **Insert inline link**, **Insert inline image**, **Insert inline template** | Same slot/type shapes as above; inline templates persist `rxinlineslot="105"`, `inlinetype="rxvariant"` with the link text kept as `rxselectedtext` for broken-link cleanup. |
+| `percglobalvariables` | Percussion toolbar **Insert global variable** | `<span class="perc-global-variable-marker" title="NAME">value</span>` (the save-time span form). The picker lists the CMS table when the host provides it, otherwise takes a manual name. |
+| `percmorelink` | Percussion toolbar **Insert more link** (one click, no dialog) | Empty `<span class="perc-blog-more-link">` (self-closed on disk; the editor shows an uneditable "More" badge). |
+| `rxinserthtml` | Percussion toolbar **Insert HTML fragment** dialog | Raw fragment inserted through the schema; the save-side HTML checks still reject script / event markup before anything persists. |
+| CodeMirror source view | Percussion toolbar **View HTML source** | Plain-text panel (no CodeMirror dependency) showing the live schema HTML. Applying writes back through the schema — Percussion markers are preserved, unsafe markup is dropped — and persists with **Save** through the same fields API. |
+
 ## Sites list and Create Site
 
 Under the tree root **Sites** you see traditional site folders available to your community
