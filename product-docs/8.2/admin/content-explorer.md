@@ -835,6 +835,28 @@ read-only there). File and image widgets are unchanged.
 The host does not request leftover Content Editor HTML (`checkoutedit.xml`,
 `contenteditorurls.html`, `?view=editor`).
 
+### TipTap toolbar: legacy `rx_default_config` mapping (#7561)
+
+The formatting toolbar above ports the retired TinyMCE default config
+(`rx_default_config.json`, removed with the TinyMCE 6.8.6 vendoring in
+#5734) to the bundled TipTap editor. Operators migrating a customized
+TinyMCE toolbar find the matching control here:
+
+| Legacy `rx_default_config` entry | TipTap control | Notes |
+|---|---|---|
+| `undo` `redo` (`restoredraft` group) | **Undo** / **Redo** | History covers typing since the last load, save, revert, or restore; programmatic refreshes reset history instead of becoming an undo step. There is no draft-restore dialog — the React host has no autosave drafts. |
+| `styleselect` | Style select (**Paragraph**, **H1**–**H3**) | Deeper TinyMCE block formats are not offered. |
+| `bold` `italic` | **Bold** / **Italic** / **Underline** | Underline is an explicit button on the TipTap toolbar. |
+| `alignleft` `aligncenter` `alignright` `alignjustify` | Alignment group (left, center, right, justify) | Same four alignments, stored as paragraph `text-align`. |
+| `bullist` `numlist` `outdent` `indent` | Lists group (bullet, numbered, outdent, indent) | Pasted Microsoft Word list paragraphs (`MsoListParagraph` / `mso-list` runs) arrive as real bullet/numbered lists with nesting preserved and markers stripped. |
+| `link` `unlink` | **Link** dialog / **Unlink** | The dialog applies an address to the selection; an empty address removes the link. `javascript:` addresses are refused. |
+| `image` | Percussion inline-image dialog | **Browse** picks a CMS page/asset (managed reference) or a typed address saves a manual/external image. |
+| `codesample` plugin | **Inline code** / **Code block** | |
+| `table` plugin | Tables group: **Insert table**, add/remove row/column, **Delete table**, **Table caption**, **Table properties** | Caption writes a real `<caption>`; properties assign header row/column (`scope`) plus a table summary name. Pasted Word/spreadsheet tables land as real tables (header rows, merged spans, nested tables kept). |
+| `paste_word_valid_elements`, `paste_data_images` | Word-paste sanitizer | Pasted Word content is reduced to the pasted-content contract (basic inline styles, headings, links, lists, plain tables); Word metadata, unsafe markup, and unsafe link addresses are dropped. Pasted data images are kept. |
+| `menubar` (`edit insert view format table tools`) | Dropped | The React host renders toolbar groups only — there is no menu bar. |
+| `valid_elements: *[*]` | Dropped, replaced by sanitizer + save guard | Script tags, inline event handlers, and `javascript:` URLs are blocked before save; HTTP **400** from the fields PUT maps onto the HTML field. |
+
 ## Sites list and Create Site
 
 Under the tree root **Sites** you see traditional site folders available to your community
