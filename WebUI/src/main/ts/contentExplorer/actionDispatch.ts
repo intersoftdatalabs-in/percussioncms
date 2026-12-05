@@ -27,8 +27,10 @@ import {
   mapActionMenusToMenuActions,
 } from "../api/contentExplorer/actionMenuApi";
 import {
+  describeFlushCacheBatch,
   fetchPreviewLocation,
   flushAssemblerCache,
+  flushAssemblerCacheForCheckedItems,
   resetNavigation,
 } from "../api/contentExplorer/assemblyApi";
 import {
@@ -3328,13 +3330,17 @@ async function handlePublishingHistoryAction(action: MenuAction, ctx: ActionDisp
     return { kind: "client" };
 }
 
-/** Assembler cache flush with confirm. */
+/** Assembler cache flush with confirm (single + multi-select #7703). */
 async function handleFlushCacheAction(action: MenuAction, ctx: ActionDispatchContext, seen: DispatchSeen)
 : Promise<ActionDispatchResult | undefined> {
   const { name } = seen;
   if (!(name === "flush_cache")) {
     return undefined;
   }
+    const checked = ctx.selectedItems ?? [];
+    if (checked.length >= 2) {
+      return flushCacheMultiSelection(ctx, checked);
+    }
     const ok = (ctx.confirm ?? ((b) => window.confirm(b)))(
       EXPLORER_MSG.CONFIRM_FLUSH_CACHE,
     );
@@ -3362,6 +3368,53 @@ async function handleFlushCacheAction(action: MenuAction, ctx: ActionDispatchCon
       messageKey: EXPLORER_MSG.ACTION_FLUSH_OK,
       outcome: "success",
     };
+}
+
+/**
+ * Flush the assembler cache for a checked multi-selection (#7703). One
+ * confirm, folders named and skipped, duplicates post once, per-row
+ * HTTP 400/403/404/409 named, cancel flushes nothing. A fully clean batch
+ * reports the same success as a single flush; anything else reports the
+ * per-row breakdown with summary counts and never claims full success.
+ */
+async function flushCacheMultiSelection(
+  ctx: ActionDispatchContext,
+  items: readonly PSPathItem[],
+): Promise<ActionDispatchResult> {
+  const eligibleCount = items.filter((row) => !isFolder(row)).length;
+  if (eligibleCount === 0) {
+    return {
+      kind: "rest",
+      messageKey: EXPLORER_MSG.FLUSH_CACHE_NOTHING_ELIGIBLE,
+      messageText: message(EXPLORER_MSG.FLUSH_CACHE_NOTHING_ELIGIBLE),
+    };
+  }
+  const confirmBody = message(EXPLORER_MSG.CONFIRM_FLUSH_CACHE_MULTI)
+    .split("{count}")
+    .join(String(eligibleCount));
+  const ok = (ctx.confirm ?? ((b) => window.confirm(b)))(confirmBody);
+  if (!ok) {
+    return { kind: "rest" };
+  }
+  const runOne = ctx.flushCache
+    ? () => ctx.flushCache!()
+    : () => flushAssemblerCache();
+  const result = await flushAssemblerCacheForCheckedItems(items, runOne);
+  if (result.failures.length === 0 && result.skippedFolders.length === 0) {
+    return {
+      kind: "rest",
+      messageKey: EXPLORER_MSG.ACTION_FLUSH_OK,
+      outcome: "success",
+    };
+  }
+  return {
+    kind: "rest",
+    messageText: describeFlushCacheBatch(result),
+    messageKey:
+      result.failures.length > 0
+        ? EXPLORER_MSG.FLUSH_CACHE_BATCH_INCOMPLETE
+        : EXPLORER_MSG.FLUSH_CACHE_SKIPPED_FOLDERS,
+  };
 }
 
 /** Navigation reset with confirm. */
