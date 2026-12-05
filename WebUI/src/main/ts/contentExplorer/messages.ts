@@ -1811,6 +1811,24 @@ export const EXPLORER_MSG = {
     "perc.ui.explorer@You are not allowed to remove this item from the incremental queue (HTTP 403)",
   ACTION_REMOVE_INCREMENTAL_CONFLICT:
     "perc.ui.explorer@This item could not be removed from the incremental queue (HTTP 409)",
+  /** Multi-select approve parity (#7701, parent #4530). */
+  CONFIRM_APPROVE_INCREMENTAL_MULTI:
+    "perc.ui.explorer@Approve {count} selected items onto the incremental publish queue? Folders in the selection are not approved.",
+  APPROVE_INCREMENTAL_SKIPPED_FOLDERS:
+    "perc.ui.explorer@Folders are not approved: {names}",
+  APPROVE_INCREMENTAL_BATCH_INCOMPLETE:
+    "perc.ui.explorer@Not every selected item was approved. {detail}",
+  APPROVE_INCREMENTAL_NOTHING_ELIGIBLE:
+    "perc.ui.explorer@Nothing in the selection can be approved. Folders are not approved.",
+  /** Multi-select unapprove parity (#7701, parent #4530). */
+  CONFIRM_UNAPPROVE_INCREMENTAL_MULTI:
+    "perc.ui.explorer@Unapprove {count} selected items on the incremental publish queue? Folders in the selection are not unapproved.",
+  UNAPPROVE_INCREMENTAL_SKIPPED_FOLDERS:
+    "perc.ui.explorer@Folders are not unapproved: {names}",
+  UNAPPROVE_INCREMENTAL_BATCH_INCOMPLETE:
+    "perc.ui.explorer@Not every selected item was unapproved. {detail}",
+  UNAPPROVE_INCREMENTAL_NOTHING_ELIGIBLE:
+    "perc.ui.explorer@Nothing in the selection can be unapproved. Folders are not unapproved.",
   CONFIRM_NEW_COPY:
     "perc.ui.explorer@Create a new copy of this item in the same folder?",
   CONFIRM_NEW_COPY_MULTI:
