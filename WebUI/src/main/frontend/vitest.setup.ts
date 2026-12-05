@@ -20,8 +20,11 @@ import { cleanup, configure } from "@testing-library/react";
 // (PICKER_MOUNT_TIMEOUT #7151, SEARCH_PANEL_ROUND_TRIP_TIMEOUT, #7122).
 configure({ asyncUtilTimeout: 15_000 });
 
-// Vitest 5 / jsdom on Node 22 throws inside URL.createObjectURL (missing
+// Vitest 5 / jsdom on older Node threw inside URL.createObjectURL (missing
 // blob _buffer). Image-field tests need a blob: URL; swallow the throw.
+// Re-checked on the Maven-pinned Node 26 (issue #7675): native
+// createObjectURL now succeeds (returns blob:nodedata:...), so this guard
+// is a no-op safety net there — kept version-agnostic for older runtimes.
 if (typeof URL !== "undefined" && typeof URL.createObjectURL === "function") {
   const nativeCreate = URL.createObjectURL.bind(URL);
   URL.createObjectURL = (obj: Blob | MediaSource) => {
@@ -38,8 +41,9 @@ afterEach(() => {
   cleanup();
 });
 
-// Vitest 5 + jsdom 30 on the Maven-pinned Node 22.22.0 throws inside
-// URL.createObjectURL (Blob has no _buffer). Keep image-field previews testable.
+// Vitest 5 + jsdom 30 guarded URL.createObjectURL/revokeObjectURL for older
+// Node where Blob had no _buffer (kept as a safety net; verified no-op on
+// the Maven-pinned Node 26, issue #7675). Keep image-field previews testable.
 // revokeObjectURL can throw the same way; swallow it so editor tests stay quiet.
 if (typeof URL !== "undefined" && typeof URL.createObjectURL === "function") {
   const nativeCreateObjectURL = URL.createObjectURL.bind(URL);

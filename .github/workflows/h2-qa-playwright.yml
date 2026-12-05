@@ -104,10 +104,10 @@ jobs:
           python docker/scripts/perc-devctl.py qa-health --dry-run --timeout-seconds 30
           python docker/scripts/perc-devctl.py qa-down --dry-run
 
-      - name: Set up Node.js 20
+      - name: Set up Node.js 26
         uses: actions/setup-node@v4
         with:
-          node-version: "20"
+          node-version: "26"
           cache: npm
           cache-dependency-path: modules/perc-qa-automation/frontend/package-lock.json
 
@@ -174,10 +174,10 @@ jobs:
         with:
           python-version: "3.11"
 
-      - name: Set up Node.js 20
+      - name: Set up Node.js 26
         uses: actions/setup-node@v4
         with:
-          node-version: "20"
+          node-version: "26"
           cache: npm
           cache-dependency-path: modules/perc-qa-automation/frontend/package-lock.json
 
