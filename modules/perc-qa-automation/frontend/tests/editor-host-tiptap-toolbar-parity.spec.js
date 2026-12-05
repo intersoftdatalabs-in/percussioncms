@@ -313,10 +313,20 @@ test.describe("TipTap toolbar parity (slice 2)", () => {
       // Second paragraph first: the schema's code mark excludes all other
       // marks (upstream StarterKit `excludes: "_"`), so code and link are
       // proven on sibling paragraphs, not stacked on one range.
+      // Pin the split before typing (#7684): on a loaded cell the Enter can
+      // land before ProseMirror reconciles the click selection and the doc
+      // stays a single <p>MoreHi</p>, which then merges the code range and
+      // silently no-ops the link Apply. Focusing + asserting the sibling
+      // paragraph first keeps the failure (if any) at the split, not in a
+      // merged-range cascade.
       await editable.locator("text=Hi").click();
+      await expect(editable).toBeFocused();
       await page.keyboard.press("End");
       await page.keyboard.press("Enter");
+      await expect(editable.locator("p")).toHaveCount(2);
       await page.keyboard.type("More");
+      await expect(editable).toContainText("More");
+      await expect(editable.locator("p")).toHaveCount(2);
 
       // Inline code on the first paragraph.
       await editable.locator("text=Hi").first().click();
@@ -324,6 +334,9 @@ test.describe("TipTap toolbar parity (slice 2)", () => {
       await page.keyboard.press("Shift+End");
       await page.locator('[data-testid="tiptap-code-inline-text"]').click();
       await expect(editable.locator("code").first()).toContainText("Hi");
+      // The code mark must stay on the first paragraph — fail here (not on
+      // the link Apply) if a keystroke ever merges the siblings again.
+      await expect(editable.locator("p")).toHaveCount(2);
 
       // Link dialog over the second paragraph applies the address.
       await editable.locator("text=More").click();
