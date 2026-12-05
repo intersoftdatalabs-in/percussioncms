@@ -1837,6 +1837,8 @@ export const EXPLORER_MSG = {
     "perc.ui.explorer@Folders are not copied: {names}",
   NEW_COPY_BATCH_INCOMPLETE:
     "perc.ui.explorer@Not every selected item got a new copy. {detail}",
+  NEW_COPY_BATCH_SUMMARY:
+    "perc.ui.explorer@{copied} copied, {skipped} skipped, {failed} failed.",
   NEW_COPY_NOTHING_ELIGIBLE:
     "perc.ui.explorer@Nothing in the selection can be copied. Folders are not copied.",
   CONFIRM_PROMOTABLE:

@@ -19,9 +19,11 @@
  * Create → New Copy for every checked item (#5247 / parent #4530).
  *
  * <p>One confirm posts the existing same-folder {@code newCopy} API once per
- * item. Folders are named and not copied. The folder list is told
- * about a copy only after that item's POST succeeds. HTTP 400, 403, or 409
- * on one item does not claim the whole selection was copied.</p>
+ * item. Folders are named and not copied. Duplicates in the checked rows
+ * post once. The folder list is told about a copy only after that item's
+ * POST succeeds. HTTP 400, 403, 404, or 409 on one item does not claim
+ * the whole selection was copied: the report carries summary counts plus
+ * the failed row.</p>
  */
 
 import { isApiError } from "../api/client";
@@ -133,7 +135,7 @@ export async function copyCheckedItems(
   };
 }
 
-/** Status text. A failure or a skipped folder is not a full-selection success. */
+/** Status text with summary counts. A failure or a skipped folder is not a full-selection success. A fully clean batch stays silent (no message), so success never renders as an error. */
 export function describeMultiNewCopy(
   result: MultiNewCopyResult,
 ): string | undefined {
@@ -162,7 +164,14 @@ export function describeMultiNewCopy(
   if (parts.length === 0) {
     return undefined;
   }
-  return parts.join(" ");
+  const summary = message(EXPLORER_MSG.NEW_COPY_BATCH_SUMMARY)
+    .split("{copied}")
+    .join(String(result.copied.length))
+    .split("{skipped}")
+    .join(String(result.skippedFolderNames.length))
+    .split("{failed}")
+    .join(String(result.failures.length));
+  return [summary, ...parts].join(" ");
 }
 
 function dispatchFromResult(result: MultiNewCopyResult): MultiNewCopyDispatch {

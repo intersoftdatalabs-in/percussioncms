@@ -8312,6 +8312,12 @@
             <column name="PROPVALUE">N</column>
             <column name="DESCRIPTION"/>
         </row>
+        <row onTableCreateOnly="no" action="r">
+            <column name="ACTIONID">109</column>
+            <column name="PROPNAME">SupportsMultiSelect</column>
+            <column name="PROPVALUE">yes</column>
+            <column name="DESCRIPTION"/>
+        </row>
         <row onTableCreateOnly="no" action="i">
             <column name="ACTIONID">110</column>
             <column name="PROPNAME">launchesWindow</column>
