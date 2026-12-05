@@ -127,6 +127,20 @@ named Sites. A successful HTTP 200 with Site entries — including `SiteList`, n
 `Site`/`sites`/`item` wraps, or `SiteSummary` — must populate the table (never a silent
 blank). Load failures show **Could not load sites** rather than the empty state.
 
+### Create a site (two-step wizard)
+
+1. Sign in as an administrator (or a role that can open **Developer**).
+2. Open **Developer** → **Sites**, then click **New site**. The button is also
+   shown when the catalog is empty.
+3. Create is a two-step wizard (shared create-wizard chrome, #7530): step
+   **1. Name** takes the site **name** (required — **Continue** stays disabled
+   until the name is valid). Step **2. Details and create** takes the optional
+   **description** and **base URL**, then **Create site** posts the same body
+   the flat form sent. **Cancel** (either step, or **Escape**) returns to the
+   catalog and does not call the server.
+4. A duplicate name is **409** and the editor names the conflict. The catalog
+   refreshes and the new site opens.
+
 ### Add a navigation section
 
 On **Site detail** for a traditional site that uses managed navigation:

@@ -253,6 +253,7 @@ test.describe("Developer workflows catalog readback (#5917)", () => {
     await page.locator('[data-testid="developer-wf-new"]').click();
     await expect(page.locator('[data-testid="developer-wf-create"]')).toBeVisible();
     await page.locator('[data-testid="developer-wf-create-name"]').fill(name);
+    await page.locator('[data-testid="developer-wf-create-wizard-next"]').click();
     await page
       .locator('[data-testid="developer-wf-create-description"]')
       .fill(description);

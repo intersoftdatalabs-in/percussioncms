@@ -2424,6 +2424,8 @@ export const DEV_MSG_KEYS = {
     "perc.ui.developer@Create copies the product base-workflow steps. You cannot change this set on create.",
   WF_FORM_DESCRIPTION: "perc.ui.developer@Description",
   WF_CREATE_SAVE: "perc.ui.developer@Create workflow",
+  WF_WIZ_STEP_IDENTITY: "perc.ui.developer@Name",
+  WF_WIZ_STEP_DETAILS: "perc.ui.developer@Details and create",
   WF_CANCEL: "perc.ui.developer@Cancel",
   WF_CREATED: "perc.ui.developer@Workflow created.",
   WF_CREATE_ERROR: "perc.ui.developer@Could not create workflow.",
@@ -3119,6 +3121,8 @@ export const DEV_MSG_KEYS = {
   SITE_YES: "perc.ui.developer@Yes",
   SITE_NO: "perc.ui.developer@No",
   SITE_BACK: "perc.ui.developer@Back to list",
+  SITE_WIZ_STEP_IDENTITY: "perc.ui.developer@Name",
+  SITE_WIZ_STEP_DETAILS: "perc.ui.developer@Details and create",
   SITE_GAPS: "perc.ui.developer@Design gaps (not in this API yet)",
   SITE_GAP_WRITE:
     "perc.ui.developer@Site create, update, and delete are available from this Developer catalog",

@@ -25,7 +25,11 @@ import {
   type WorkflowCreateBody,
   type WorkflowCreateResult,
 } from "../api/developer/workflowsApi";
-import { backButton, catalogColors, errorAlert } from "./catalogStyles";
+import { catalogColors, errorAlert } from "./catalogStyles";
+import {
+  DeveloperCreateWizardShell,
+  type DeveloperCreateWizardStep,
+} from "./DeveloperCreateWizardShell";
 import { panelErrMsg } from "./errors";
 import { DEV_MSG } from "./messages";
 
@@ -58,6 +62,12 @@ function createErrorFallback(err: unknown): string {
   return DEV_MSG.WF_CREATE_ERROR;
 }
 
+/** Create-flow wizard steps: identity first, details + create last (#7530, parent #1690). */
+const WF_CREATE_STEPS: readonly DeveloperCreateWizardStep[] = [
+  { id: "identity", title: DEV_MSG.WF_WIZ_STEP_IDENTITY },
+  { id: "details", title: DEV_MSG.WF_WIZ_STEP_DETAILS },
+];
+
 /**
  * Slice 21 create chrome: POST /services/workflows (name required; unique,
  * workflow-admin characters; description optional, stored on the new workflow).
@@ -71,12 +81,14 @@ export function WorkflowCreatePanel({
 }): React.ReactElement {
   const [name, setName] = useState("");
   const [description, setDescription] = useState("");
+  const [createStep, setCreateStep] = useState(0);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const inflight = useRef(false);
 
   const canSave = !busy && isWorkflowCreateReady({ name });
+  const canAdvanceCreate = !busy && isWorkflowCreateReady({ name });
 
   function writeBody(): WorkflowCreateBody {
     const body: WorkflowCreateBody = {
@@ -108,51 +120,26 @@ export function WorkflowCreatePanel({
     }
   }
 
-  return (
-    <div data-testid="developer-wf-create">
-      <button
-        type="button"
-        onClick={onBack}
-        data-testid="developer-wf-create-back"
-        aria-label={DEV_MSG.WF_BACK}
-        style={backButton}
-      >
-        ← {DEV_MSG.WF_BACK}
-      </button>
+  const identityFields = (
+    <div style={fieldStyle}>
+      <label htmlFor="wf-create-name">{DEV_MSG.WF_FORM_NAME}</label>
+      <input
+        id="wf-create-name"
+        data-testid="developer-wf-create-name"
+        style={{ ...inputStyle, fontFamily: "monospace" }}
+        value={name}
+        disabled={busy}
+        onChange={(e) => setName(e.target.value)}
+        autoComplete="off"
+      />
+      <span style={{ color: catalogColors.muted, fontSize: "0.85rem" }}>
+        {DEV_MSG.WF_NAME_HINT}
+      </span>
+    </div>
+  );
 
-      {error ? (
-        <div role="alert" data-testid="developer-wf-create-error" style={errorAlert}>
-          {error}
-        </div>
-      ) : null}
-
-      {notice ? (
-        <div data-testid="developer-wf-create-notice" style={{ color: "#276749" }}>
-          {notice}
-        </div>
-      ) : null}
-
-      <header style={{ marginBottom: "16px" }}>
-        <h2 style={{ margin: "0 0 4px" }} data-testid="developer-wf-create-title">
-          {DEV_MSG.WF_NEW}
-        </h2>
-      </header>
-
-      <div style={fieldStyle}>
-        <label htmlFor="wf-create-name">{DEV_MSG.WF_FORM_NAME}</label>
-        <input
-          id="wf-create-name"
-          data-testid="developer-wf-create-name"
-          style={{ ...inputStyle, fontFamily: "monospace" }}
-          value={name}
-          disabled={busy}
-          onChange={(e) => setName(e.target.value)}
-          autoComplete="off"
-        />
-        <span style={{ color: catalogColors.muted, fontSize: "0.85rem" }}>
-          {DEV_MSG.WF_NAME_HINT}
-        </span>
-      </div>
+  const detailsFields = (
+    <>
       <div style={fieldStyle} data-testid="developer-wf-create-steps">
         <span>{DEV_MSG.WF_DEFAULT_STEPS}</span>
         <ul style={{ margin: "4px 0 0", paddingLeft: "1.25rem" }}>
@@ -174,41 +161,83 @@ export function WorkflowCreatePanel({
           onChange={(e) => setDescription(e.target.value)}
         />
       </div>
+    </>
+  );
 
-      <div style={{ display: "flex", gap: "8px", flexWrap: "wrap", marginBottom: "16px" }}>
-        <button
-          type="button"
-          data-testid="developer-wf-create-save"
-          aria-label={DEV_MSG.WF_CREATE_SAVE}
-          disabled={!canSave}
-          onClick={() => void handleCreate()}
-          style={{
-            padding: "8px 16px",
-            background: canSave ? catalogColors.accent : catalogColors.disabled,
-            color: "#fff",
-            border: "none",
-            borderRadius: "4px",
-            cursor: canSave ? "pointer" : "not-allowed",
-          }}
-        >
-          {DEV_MSG.WF_CREATE_SAVE}
-        </button>
-        <button
-          type="button"
-          data-testid="developer-wf-create-cancel"
-          disabled={busy}
-          onClick={onBack}
-          style={{
-            padding: "8px 16px",
-            background: "transparent",
-            border: `1px solid ${catalogColors.softBorder}`,
-            borderRadius: "4px",
-            cursor: "pointer",
-          }}
-        >
-          {DEV_MSG.WF_CANCEL}
-        </button>
-      </div>
+  const saveRow = (
+    <div style={{ display: "flex", gap: "8px", flexWrap: "wrap", marginBottom: "16px" }}>
+      <button
+        type="button"
+        data-testid="developer-wf-create-save"
+        aria-label={DEV_MSG.WF_CREATE_SAVE}
+        disabled={!canSave}
+        onClick={() => void handleCreate()}
+        style={{
+          padding: "8px 16px",
+          background: canSave ? catalogColors.accent : catalogColors.disabled,
+          color: "#fff",
+          border: "none",
+          borderRadius: "4px",
+          cursor: canSave ? "pointer" : "not-allowed",
+        }}
+      >
+        {DEV_MSG.WF_CREATE_SAVE}
+      </button>
+      <button
+        type="button"
+        data-testid="developer-wf-create-cancel"
+        disabled={busy}
+        onClick={onBack}
+        style={{
+          padding: "8px 16px",
+          background: "transparent",
+          border: `1px solid ${catalogColors.softBorder}`,
+          borderRadius: "4px",
+          cursor: "pointer",
+        }}
+      >
+        {DEV_MSG.WF_CANCEL}
+      </button>
+    </div>
+  );
+
+  return (
+    <div data-testid="developer-wf-create">
+      {error ? (
+        <div role="alert" data-testid="developer-wf-create-error" style={errorAlert}>
+          {error}
+        </div>
+      ) : null}
+
+      {notice ? (
+        <div data-testid="developer-wf-create-notice" style={{ color: "#276749" }}>
+          {notice}
+        </div>
+      ) : null}
+
+      <DeveloperCreateWizardShell
+        testIdPrefix="developer-wf-create"
+        title={DEV_MSG.WF_NEW}
+        titleTestId="developer-wf-create-title"
+        exitLabel={DEV_MSG.WF_BACK}
+        exitTestId="developer-wf-create-back"
+        exitAriaLabel={DEV_MSG.WF_BACK}
+        onExit={onBack}
+        steps={WF_CREATE_STEPS}
+        stepIndex={createStep}
+        onStepChange={setCreateStep}
+        canAdvance={canAdvanceCreate}
+        busy={busy}
+      >
+        {createStep === 0 ? (
+          identityFields
+        ) : (
+          <>
+            {detailsFields}
+            {saveRow}
+          </>
+        )}
+      </DeveloperCreateWizardShell>
     </div>
   );
 }

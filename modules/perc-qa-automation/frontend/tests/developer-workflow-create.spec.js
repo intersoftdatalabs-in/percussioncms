@@ -114,6 +114,17 @@ test.describe("Developer workflow create (slice 21 / #4564)", () => {
 
     await page.locator('[data-testid="developer-wf-new"]').click();
     await expect(page.locator('[data-testid="developer-wf-create"]')).toBeVisible();
+
+    const nextBtn = page.locator('[data-testid="developer-wf-create-wizard-next"]');
+    await expect(nextBtn).toBeDisabled();
+
+    await page.locator('[data-testid="developer-wf-create-name"]').fill("bad/name!");
+    await expect(nextBtn).toBeDisabled();
+
+    await page.locator('[data-testid="developer-wf-create-name"]').fill("Nightly QA Draft");
+    await expect(nextBtn).toBeEnabled();
+    await nextBtn.click();
+    await expect(page.locator('[data-testid="developer-wf-create"]')).toBeVisible();
     await expect(page.locator('[data-testid="developer-wf-create-step"]')).toHaveText([
       "Draft",
       "Review",
@@ -124,12 +135,6 @@ test.describe("Developer workflow create (slice 21 / #4564)", () => {
     ]);
 
     const saveBtn = page.locator('[data-testid="developer-wf-create-save"]');
-    await expect(saveBtn).toBeDisabled();
-
-    await page.locator('[data-testid="developer-wf-create-name"]').fill("bad/name!");
-    await expect(saveBtn).toBeDisabled();
-
-    await page.locator('[data-testid="developer-wf-create-name"]').fill("Nightly QA Draft");
     await expect(saveBtn).toBeEnabled();
     guards.assertClean();
   });
@@ -147,6 +152,7 @@ test.describe("Developer workflow create (slice 21 / #4564)", () => {
     await openWorkflowsCatalog(page);
     await page.locator('[data-testid="developer-wf-new"]').click();
     await page.locator('[data-testid="developer-wf-create-name"]').fill("Nightly Cancel WF");
+    await page.locator('[data-testid="developer-wf-create-wizard-next"]').click();
     await page.locator('[data-testid="developer-wf-create-cancel"]').click();
     await expect(page.locator('[data-testid="developer-wf-panel"]')).toBeVisible();
     await expect(page.locator('[data-testid="developer-wf-create"]')).toHaveCount(0);
@@ -175,6 +181,7 @@ test.describe("Developer workflow create (slice 21 / #4564)", () => {
     await openWorkflowsCatalog(page);
     await page.locator('[data-testid="developer-wf-new"]').click();
     await page.locator('[data-testid="developer-wf-create-name"]').fill(name);
+    await page.locator('[data-testid="developer-wf-create-wizard-next"]').click();
     const duplicate = page.waitForResponse(
       (res) =>
         res.request().method() === "POST" &&
@@ -200,6 +207,7 @@ test.describe("Developer workflow create (slice 21 / #4564)", () => {
 
     await page.locator('[data-testid="developer-wf-new"]').click();
     await page.locator('[data-testid="developer-wf-create-name"]').fill(name);
+    await page.locator('[data-testid="developer-wf-create-wizard-next"]').click();
     await page
       .locator('[data-testid="developer-wf-create-description"]')
       .fill("Created by slice 21 surface spec");

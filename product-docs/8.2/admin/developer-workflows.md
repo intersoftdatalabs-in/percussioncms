@@ -595,16 +595,19 @@ The public call is `POST /services/workflows/{idOrName}/copy` with a
 2. Open **Developer → Workflows**, or deep-link
    `spa.jsp?entry=developer&section=workflows`.
 3. Click **New workflow**. The button is also shown when the catalog is empty.
-4. Enter a **Name** (required, unique; letters, digits, underscore, hyphen,
-   and space; max 50 characters) and an optional **Description**. The form
-   lists the default steps the server will copy (**Draft**, **Review**,
-   **Pending**, **Live**, **Quick Edit**, **Archive**). That set is not
-   editable on create.
-5. Click **Create workflow**. States, transitions, and roles come from the
+   Create is a two-step wizard (shared create-wizard chrome, #7530): step
+   **1. Name** takes the **Name** (required, unique; letters, digits,
+   underscore, hyphen, and space; max 50 characters — **Continue** stays
+   disabled until the name is valid). Step **2. Details and create** lists the
+   default steps the server will copy (**Draft**, **Review**, **Pending**,
+   **Live**, **Quick Edit**, **Archive** — not editable on create) and takes
+   the optional **Description**.
+4. Click **Create workflow**. States, transitions, and roles come from the
    product base-workflow template (same backend the workflow-admin editor
-   uses). **Cancel** returns to the catalog and does not create a workflow.
+   uses). **Cancel** (either step, or **Escape**) returns to the catalog and
+   does not create a workflow.
    The catalog refreshes and the new workflow opens.
-6. Errors such as duplicate names (`409`), invalid names (`400`), or
+5. Errors such as duplicate names (`409`), invalid names (`400`), or
    non-Admin callers (`403`) appear in the section alert.
 
 ## Product path — edit a workflow description (slice 21)

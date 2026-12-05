@@ -60,6 +60,7 @@ test.describe("Developer workflow step write (#4705)", () => {
     });
     await page.locator('[data-testid="developer-wf-new"]').click();
     await page.locator('[data-testid="developer-wf-create-name"]').fill(wfName);
+    await page.locator('[data-testid="developer-wf-create-wizard-next"]').click();
     await page.locator('[data-testid="developer-wf-create-save"]').click();
 
     const detail = page.locator('[data-testid="developer-wf-detail"]');

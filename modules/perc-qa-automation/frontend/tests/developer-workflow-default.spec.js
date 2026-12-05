@@ -41,6 +41,7 @@ function uniqueName(prefix) {
 async function createWorkflow(page, wfName) {
   await page.locator('[data-testid="developer-wf-new"]').click();
   await page.locator('[data-testid="developer-wf-create-name"]').fill(wfName);
+  await page.locator('[data-testid="developer-wf-create-wizard-next"]').click();
   await page.locator('[data-testid="developer-wf-create-save"]').click();
   await expect(page.locator('[data-testid="developer-wf-detail"]')).toBeVisible({
     timeout: 30_000,
