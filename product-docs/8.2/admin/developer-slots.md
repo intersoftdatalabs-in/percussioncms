@@ -98,14 +98,19 @@ current filter"; clearing the box restores the full list.
    Admin role).
 2. Open **Developer → Slots**, or deep-link
    `spa.jsp?entry=developer&section=slots`.
-3. Click **New slot**. Enter a **name** (unique, no spaces, no wildcards).
-   Optional: **label**, **description**, and **slot type** (`REGULAR` or
-   `INLINE`; omitted type defaults to `REGULAR`). Save stays disabled until
-   the name is valid.
-4. Click **Save slot**. A duplicate name is **409** and the editor shows that
-   the slot already exists. An invalid name or slot type is **400**. A
-   non-Admin session is **403**. After a successful create, the name field is
-   read-only and the catalog includes the new row when you return to the list.
+3. Click **New slot**. Create is a two-step wizard (shared
+   create-wizard chrome, #7641): step **1. Name and label** takes the
+   **name** (required, unique, no spaces, no wildcards — **Continue** stays
+   disabled until the name is valid), plus optional **label** and
+   **description**. Step **2. Type and create** hosts the **slot type**
+   (`REGULAR` or `INLINE`; omitted type defaults to `REGULAR`).
+   **Cancel** (either step, or **Escape**) returns to the catalog and does
+   not create the slot.
+4. Click **Save slot** on the type step. A duplicate name is **409** and the
+   editor shows that the slot already exists. An invalid name or slot type
+   is **400**. A non-Admin session is **403**. After a successful create,
+   the name field is read-only and the catalog includes the new row when you
+   return to the list.
 5. Open an existing non-system slot and click **Delete**, then confirm in
    the in-app dialog (not a browser prompt). The
    catalog no longer lists that name. Delete of a **system slot** is **409**

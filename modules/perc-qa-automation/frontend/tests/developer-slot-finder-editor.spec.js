@@ -103,6 +103,7 @@ async function createSlot(page, name, label) {
   await expect(page.locator('[data-testid="developer-slot-detail"]')).toBeVisible();
   await page.locator('[data-testid="developer-slot-name"]').fill(name);
   await page.locator('[data-testid="developer-slot-label"]').fill(label);
+  await page.locator('[data-testid="developer-slot-create-wizard-next"]').click();
   await page.locator('[data-testid="developer-slot-save"]').click();
   const notice = page.locator('[data-testid="developer-slot-detail-notice"]');
   const saveError = page.locator('[data-testid="developer-slot-detail-error"]');
@@ -195,10 +196,10 @@ test.describe("Developer slot finder editor (#4059 / AS-01)", () => {
       timeout: 20_000,
     });
     await page.locator('[data-testid="developer-slot-back"]').click();
-    await expect(page.locator(`[data-slot-name="${name}"]`)).toBeVisible({
+    await expect(page.locator(`[data-testid="developer-slot-open"][data-slot-name="${name}"]`)).toBeVisible({
       timeout: 20_000,
     });
-    await page.locator(`[data-slot-name="${name}"]`).click();
+    await page.locator(`[data-testid="developer-slot-open"][data-slot-name="${name}"]`).click();
     await expect(page.locator('[data-testid="developer-slot-detail"]')).toBeVisible();
     await expect(page.locator('[data-testid="developer-slot-finder"]')).toHaveValue(
       VALID_FINDER,

@@ -62,15 +62,19 @@ first. Unknown group or field is **404**; non-Admin callers receive **403**.
 1. Sign in as **Admin** (write calls require the Admin role).
 2. Open **Developer → Shared Fields**, or deep-link
    `spa.jsp?entry=developer&section=shared-fields`.
-3. Click **New shared field group**. Enter a **name**. Save stays disabled
-   until the name is valid (no spaces, no `*`, no `/` or `..`). Optional:
-   filename (`{name}.xml` when blank). The chrome rejects path separators
-   client-side; REST `GET`/`PUT`/`DELETE /services/sharedfields/{name}` with
-   `/` or `..` in the path is **404** (not invalid-name **400**) because the
-   extra path segments do not match the group resource.
-4. Click **Save**. A duplicate name is **409** and the editor shows that the
-   group already exists. After a successful create, you can change the
-   filename (or rename) and save again.
+3. Click **New shared field group**. Create is a two-step wizard (shared
+   create-wizard chrome, #7641): step **1. Name** takes the group **name**
+   (required — **Continue** stays disabled until the name is valid: no
+   spaces, no `*`, no `/` or `..`). Step **2. File and create** hosts the
+   optional filename (`{name}.xml` when blank). **Cancel** (either step, or
+   **Escape**) returns to the catalog and does not create the group. The
+   chrome rejects path separators client-side; REST
+   `GET`/`PUT`/`DELETE /services/sharedfields/{name}` with `/` or `..` in
+   the path is **404** (not invalid-name **400**) because the extra path
+   segments do not match the group resource.
+4. Click **Save** on the file step. A duplicate name is **409** and the
+   editor shows that the group already exists. After a successful create,
+   you can change the filename (or rename) and save again.
 5. Click **Delete** and confirm in the in-app dialog (not a browser prompt).
    The catalog no longer lists that group.
    Delete of a missing group is **404**. Delete is refused with **409**

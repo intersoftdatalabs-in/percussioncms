@@ -72,6 +72,10 @@ import {
   tableRow,
 } from "./catalogStyles";
 import { CatalogConfirmDialog } from "./CatalogConfirmDialog";
+import {
+  DeveloperCreateWizardShell,
+  type DeveloperCreateWizardStep,
+} from "./DeveloperCreateWizardShell";
 import { panelErrMsg } from "./errors";
 import { DEV_MSG } from "./messages";
 import { ObjectAclSection } from "./ObjectAclSection";
@@ -89,6 +93,12 @@ const inputStyle: React.CSSProperties = {
   borderRadius: "4px",
   font: "inherit",
 };
+
+/** Create-flow wizard steps: identity first, details + create last (#7641, parent #1690). */
+const AM_CREATE_STEPS: readonly DeveloperCreateWizardStep[] = [
+  { id: "identity", title: DEV_MSG.AM_WIZ_STEP_IDENTITY },
+  { id: "details", title: DEV_MSG.AM_WIZ_STEP_DETAILS },
+];
 
 const tabListStyle: React.CSSProperties = {
   display: "flex",
@@ -208,6 +218,8 @@ export function ActionMenuDetailPanel({
 }): React.ReactElement {
   const [createdKey, setCreatedKey] = useState<string | null>(null);
   const isNew = idOrName == null && createdKey == null;
+  /** Create-flow wizard step (0 = identity, 1 = details and create). */
+  const [createStep, setCreateStep] = useState(0);
   const [detail, setDetail] = useState<ActionMenu | null>(null);
   const [name, setName] = useState("");
   const [label, setLabel] = useState("");
@@ -333,6 +345,9 @@ export function ActionMenuDetailPanel({
     !actionMenuRowsEqual(visibility, loaded.visibility) ||
     !actionMenuRowsEqual(uiContexts, loaded.uiContexts);
   const canSave = !busy && dirty && isActionMenuWriteReady({ isNew, name });
+  // Step-0 Continue gate mirrors the identity half of canSave: name readiness.
+  const canAdvanceCreate =
+    !busy && isActionMenuWriteReady({ isNew: true, name });
   const writeKey = idOrName || createdKey || normalizeActionMenuName(name);
   const objectGuid = resolveActionMenuObjectGuid(detail, catalogGuid);
   const restUser =
@@ -606,116 +621,10 @@ export function ActionMenuDetailPanel({
     setAddChildName("");
   }
 
-  const title = isNew
-    ? DEV_MSG.AM_NEW
-    : detail?.label || detail?.name || idOrName || DEV_MSG.AM_EDIT;
-
-  const gapList =
-    detail != null && detail.designGaps && detail.designGaps.length > 0
-      ? withoutStaleActionMenuWriteGap(detail.designGaps)
-      : [];
-
-  function yesNoSelect(
-    id: string,
-    testId: string,
-    labelText: string,
-    value: string,
-    onChange: (next: string) => void,
-  ): React.ReactElement {
-    return (
-      <div style={fieldStyle}>
-        <label htmlFor={id}>{labelText}</label>
-        <select
-          id={id}
-          data-testid={testId}
-          style={inputStyle}
-          value={value}
-          disabled={busy}
-          onChange={(e) => onChange(e.target.value)}
-        >
-          <option value="">{DEV_MSG.AM_UNSET}</option>
-          <option value="yes">{DEV_MSG.AM_YES}</option>
-          <option value="no">{DEV_MSG.AM_NO}</option>
-        </select>
-      </div>
-    );
-  }
-
-  const childrenHint = !restUser
-    ? DEV_MSG.AM_CHILDREN_READONLY
-    : childrenWritable
-      ? DEV_MSG.AM_CHILDREN_HINT
-      : DEV_MSG.AM_CHILDREN_NEED_CASCADE;
-
-
-  return (
-    <div data-testid="developer-am-detail">
-      <button
-        type="button"
-        onClick={onBack}
-        data-testid="developer-am-back"
-        aria-label={DEV_MSG.AM_BACK}
-        style={backButton}
-      >
-        ← {DEV_MSG.AM_BACK}
-      </button>
-
-      {error ? (
-        <div role="alert" data-testid="developer-am-detail-error" style={errorAlert}>
-          {error}
-        </div>
-      ) : null}
-
-      {notice ? (
-        <div data-testid="developer-am-editor-notice" style={{ color: "#276749" }}>
-          {notice}
-        </div>
-      ) : null}
-
-      {loading ? (
-        <div data-testid="developer-am-detail-loading">{DEV_MSG.AM_DETAIL_LOADING}</div>
-      ) : null}
-
-      {!loading && (isNew || detail) ? (
-        <>
-          <header style={{ marginBottom: "16px" }}>
-            <h2 style={{ margin: "0 0 4px" }} data-testid="developer-am-detail-title">
-              {title}
-            </h2>
-            {!isNew && detail?.description && !dirty ? (
-              <p style={{ marginTop: "8px", color: catalogColors.muted }}>{detail.description}</p>
-            ) : null}
-            {!isNew && objectGuid ? (
-              <dl style={metaGrid}>
-                <dt>{DEV_MSG.AM_COL_GUID}</dt>
-                <dd
-                  style={{ margin: 0, ...monoCell }}
-                  data-testid="developer-am-detail-guid"
-                >
-                  {objectGuid}
-                </dd>
-                <dt>{DEV_MSG.AM_COL_HANDLER}</dt>
-                <dd style={{ margin: 0 }} data-testid="developer-am-meta-handler">
-                  {handler || "—"}
-                </dd>
-                <dt>{DEV_MSG.AM_COL_SORT}</dt>
-                <dd style={{ margin: 0 }}>
-                  {detail?.sortRank != null ? String(detail.sortRank) : "—"}
-                </dd>
-              </dl>
-            ) : !isNew ? (
-              <dl style={metaGrid}>
-                <dt>{DEV_MSG.AM_COL_GUID}</dt>
-                <dd
-                  style={{ margin: 0, ...monoCell }}
-                  data-testid="developer-am-detail-guid"
-                >
-                  —
-                </dd>
-              </dl>
-            ) : null}
-          </header>
-
+  // Shared step bodies: edit mode renders them flat; create mode renders
+  // them inside the wizard shell (#7641, parent #1690). Testids unchanged.
+  const identityFields = (
+    <>
           <div style={fieldStyle}>
             <label htmlFor="am-name">{DEV_MSG.AM_FORM_NAME}</label>
             <input
@@ -759,6 +668,11 @@ export function ActionMenuDetailPanel({
               onChange={(e) => setDescription(e.target.value)}
             />
           </div>
+    </>
+  );
+
+  const detailsFields = (
+    <>
           <div style={fieldStyle}>
             <label htmlFor="am-type">{DEV_MSG.AM_FORM_TYPE}</label>
             <select
@@ -1288,6 +1202,10 @@ export function ActionMenuDetailPanel({
             </section>
           ) : null}
 
+    </>
+  );
+
+  const saveRow = (
           <div style={{ display: "flex", gap: "8px", flexWrap: "wrap", margin: "16px 0" }}>
             <button
               type="button"
@@ -1342,6 +1260,149 @@ export function ActionMenuDetailPanel({
               </button>
             ) : null}
           </div>
+  );
+
+  const title = isNew
+    ? DEV_MSG.AM_NEW
+    : detail?.label || detail?.name || idOrName || DEV_MSG.AM_EDIT;
+
+  const gapList =
+    detail != null && detail.designGaps && detail.designGaps.length > 0
+      ? withoutStaleActionMenuWriteGap(detail.designGaps)
+      : [];
+
+  function yesNoSelect(
+    id: string,
+    testId: string,
+    labelText: string,
+    value: string,
+    onChange: (next: string) => void,
+  ): React.ReactElement {
+    return (
+      <div style={fieldStyle}>
+        <label htmlFor={id}>{labelText}</label>
+        <select
+          id={id}
+          data-testid={testId}
+          style={inputStyle}
+          value={value}
+          disabled={busy}
+          onChange={(e) => onChange(e.target.value)}
+        >
+          <option value="">{DEV_MSG.AM_UNSET}</option>
+          <option value="yes">{DEV_MSG.AM_YES}</option>
+          <option value="no">{DEV_MSG.AM_NO}</option>
+        </select>
+      </div>
+    );
+  }
+
+  const childrenHint = !restUser
+    ? DEV_MSG.AM_CHILDREN_READONLY
+    : childrenWritable
+      ? DEV_MSG.AM_CHILDREN_HINT
+      : DEV_MSG.AM_CHILDREN_NEED_CASCADE;
+
+
+  return (
+    <div data-testid="developer-am-detail">
+      {!isNew ? (
+      <button
+        type="button"
+        onClick={onBack}
+        data-testid="developer-am-back"
+        aria-label={DEV_MSG.AM_BACK}
+        style={backButton}
+      >
+        ← {DEV_MSG.AM_BACK}
+      </button>
+      ) : null}
+
+      {error ? (
+        <div role="alert" data-testid="developer-am-detail-error" style={errorAlert}>
+          {error}
+        </div>
+      ) : null}
+
+      {notice ? (
+        <div data-testid="developer-am-editor-notice" style={{ color: "#276749" }}>
+          {notice}
+        </div>
+      ) : null}
+
+      {loading ? (
+        <div data-testid="developer-am-detail-loading">{DEV_MSG.AM_DETAIL_LOADING}</div>
+      ) : null}
+
+      {!loading && (isNew || detail) ? (
+        <>
+          {isNew ? (
+            <DeveloperCreateWizardShell
+              testIdPrefix="developer-am-create"
+              title={DEV_MSG.AM_NEW}
+              titleTestId="developer-am-detail-title"
+              exitLabel={DEV_MSG.AM_BACK}
+              exitTestId="developer-am-back"
+              exitAriaLabel={DEV_MSG.AM_BACK}
+              onExit={onBack}
+              steps={AM_CREATE_STEPS}
+              stepIndex={createStep}
+              onStepChange={setCreateStep}
+              canAdvance={canAdvanceCreate}
+              busy={busy}
+            >
+              {createStep === 0 ? (
+                <>{identityFields}</>
+              ) : (
+                <>
+                  {detailsFields}
+                  {saveRow}
+                </>
+              )}
+            </DeveloperCreateWizardShell>
+          ) : (
+            <>
+          <header style={{ marginBottom: "16px" }}>
+            <h2 style={{ margin: "0 0 4px" }} data-testid="developer-am-detail-title">
+              {title}
+            </h2>
+            {!isNew && detail?.description && !dirty ? (
+              <p style={{ marginTop: "8px", color: catalogColors.muted }}>{detail.description}</p>
+            ) : null}
+            {!isNew && objectGuid ? (
+              <dl style={metaGrid}>
+                <dt>{DEV_MSG.AM_COL_GUID}</dt>
+                <dd
+                  style={{ margin: 0, ...monoCell }}
+                  data-testid="developer-am-detail-guid"
+                >
+                  {objectGuid}
+                </dd>
+                <dt>{DEV_MSG.AM_COL_HANDLER}</dt>
+                <dd style={{ margin: 0 }} data-testid="developer-am-meta-handler">
+                  {handler || "—"}
+                </dd>
+                <dt>{DEV_MSG.AM_COL_SORT}</dt>
+                <dd style={{ margin: 0 }}>
+                  {detail?.sortRank != null ? String(detail.sortRank) : "—"}
+                </dd>
+              </dl>
+            ) : !isNew ? (
+              <dl style={metaGrid}>
+                <dt>{DEV_MSG.AM_COL_GUID}</dt>
+                <dd
+                  style={{ margin: 0, ...monoCell }}
+                  data-testid="developer-am-detail-guid"
+                >
+                  —
+                </dd>
+              </dl>
+            ) : null}
+          </header>
+
+          {identityFields}
+          {detailsFields}
+          {saveRow}
 
           {detail ? (
             <>
@@ -1547,6 +1608,8 @@ export function ActionMenuDetailPanel({
               </section>
             </>
           ) : null}
+            </>
+          )}
         </>
       ) : null}
       <CatalogConfirmDialog

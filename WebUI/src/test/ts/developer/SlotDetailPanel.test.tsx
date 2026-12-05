@@ -228,23 +228,47 @@ describe("SlotDetailPanel", () => {
     ).toBeTruthy();
   });
 
-  it("disables save for invalid name (spaces / wildcard)", () => {
+  it("gates Continue on a valid name and shows save only on the type step", () => {
     render(<SlotDetailPanel idOrName={null} onBack={() => undefined} />);
-    const save = screen.getByTestId("developer-slot-save") as HTMLButtonElement;
-    expect(save.disabled).toBe(true);
+    // Save lives on the type step — the identity step offers Continue.
+    expect(screen.queryByTestId("developer-slot-save")).toBeNull();
+    const next = screen.getByTestId(
+      "developer-slot-create-wizard-next",
+    ) as HTMLButtonElement;
+    expect(next.disabled).toBe(true);
     fireEvent.change(screen.getByTestId("developer-slot-name"), {
       target: { value: "my slot" },
     });
-    expect(save.disabled).toBe(true);
+    expect(next.disabled).toBe(true);
     fireEvent.change(screen.getByTestId("developer-slot-name"), {
       target: { value: "foo*" },
     });
-    expect(save.disabled).toBe(true);
+    expect(next.disabled).toBe(true);
     fireEvent.change(screen.getByTestId("developer-slot-name"), {
       target: { value: "qaSlot" },
     });
-    expect(save.disabled).toBe(false);
+    expect(next.disabled).toBe(false);
+    fireEvent.click(next);
+    expect(screen.getByTestId("developer-slot-create-wizard-step-1")).toBeTruthy();
+    expect(screen.queryByTestId("developer-slot-create-wizard-next")).toBeNull();
+    expect((screen.getByTestId("developer-slot-save") as HTMLButtonElement).disabled).toBe(
+      false,
+    );
     expect(createSlot).not.toHaveBeenCalled();
+  });
+
+  it("walks the wizard: identity then type then back", () => {
+    render(<SlotDetailPanel idOrName={null} onBack={() => undefined} />);
+    expect(screen.getByTestId("developer-slot-create-wizard-step-0")).toBeTruthy();
+    fireEvent.change(screen.getByTestId("developer-slot-name"), {
+      target: { value: "qaSlot" },
+    });
+    fireEvent.click(screen.getByTestId("developer-slot-create-wizard-next"));
+    expect(screen.getByTestId("developer-slot-create-wizard-step-1")).toBeTruthy();
+    expect(screen.getByTestId("developer-slot-type")).toBeTruthy();
+    fireEvent.click(screen.getByTestId("developer-slot-create-wizard-prev"));
+    expect(screen.getByTestId("developer-slot-create-wizard-step-0")).toBeTruthy();
+    expect(screen.getByTestId("developer-slot-name")).toBeTruthy();
   });
 
   it("surfaces 400 invalid slotType from create", async () => {
@@ -257,6 +281,7 @@ describe("SlotDetailPanel", () => {
     fireEvent.change(screen.getByTestId("developer-slot-name"), {
       target: { value: "qaSlot" },
     });
+    fireEvent.click(screen.getByTestId("developer-slot-create-wizard-next"));
     fireEvent.click(screen.getByTestId("developer-slot-save"));
     await waitFor(() => {
       expect(screen.getByTestId("developer-slot-detail-error")).toBeTruthy();
@@ -279,6 +304,7 @@ describe("SlotDetailPanel", () => {
     fireEvent.change(screen.getByTestId("developer-slot-name"), {
       target: { value: "qaSlot" },
     });
+    fireEvent.click(screen.getByTestId("developer-slot-create-wizard-next"));
     fireEvent.click(screen.getByTestId("developer-slot-save"));
     await waitFor(() => {
       expect(screen.getByTestId("developer-slot-detail-error")).toBeTruthy();
@@ -298,6 +324,7 @@ describe("SlotDetailPanel", () => {
     fireEvent.change(screen.getByTestId("developer-slot-name"), {
       target: { value: "qaSlot" },
     });
+    fireEvent.click(screen.getByTestId("developer-slot-create-wizard-next"));
     fireEvent.click(screen.getByTestId("developer-slot-save"));
     await waitFor(() => {
       expect(screen.getByTestId("developer-slot-detail-error")).toBeTruthy();
@@ -357,6 +384,7 @@ describe("SlotDetailPanel", () => {
     fireEvent.change(screen.getByTestId("developer-slot-name"), {
       target: { value: "rffList" },
     });
+    fireEvent.click(screen.getByTestId("developer-slot-create-wizard-next"));
     fireEvent.click(screen.getByTestId("developer-slot-save"));
     await waitFor(() => {
       expect(screen.getByTestId("developer-slot-detail-error")).toBeTruthy();
@@ -378,6 +406,7 @@ describe("SlotDetailPanel", () => {
     fireEvent.change(screen.getByTestId("developer-slot-name"), {
       target: { value: "qaSlot" },
     });
+    fireEvent.click(screen.getByTestId("developer-slot-create-wizard-next"));
     fireEvent.click(screen.getByTestId("developer-slot-save"));
     await waitFor(() => {
       expect(screen.getByTestId("developer-slot-detail-error")).toBeTruthy();
@@ -406,6 +435,7 @@ describe("SlotDetailPanel", () => {
     fireEvent.change(screen.getByTestId("developer-slot-label"), {
       target: { value: "QA Slot" },
     });
+    fireEvent.click(screen.getByTestId("developer-slot-create-wizard-next"));
     fireEvent.click(screen.getByTestId("developer-slot-save"));
     await waitFor(() => {
       expect(onSaved).toHaveBeenCalled();
@@ -435,6 +465,7 @@ describe("SlotDetailPanel", () => {
     fireEvent.change(screen.getByTestId("developer-slot-name"), {
       target: { value: "qaSlot" },
     });
+    fireEvent.click(screen.getByTestId("developer-slot-create-wizard-next"));
     fireEvent.click(screen.getByTestId("developer-slot-save"));
     fireEvent.click(screen.getByTestId("developer-slot-save"));
     expect(createSlot).toHaveBeenCalledTimes(1);

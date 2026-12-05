@@ -744,6 +744,8 @@ export const DEV_MSG_KEYS = {
   SLOT_HINT:
     "perc.ui.developer@Create, rename, or delete assembly slots (Admin). Name is unique and cannot contain spaces. The catalog shows a new name only after a successful save. Lock an existing slot to edit finder, relationship, and finder arguments.",
   SLOT_NEW: "perc.ui.developer@New slot",
+  SLOT_WIZ_STEP_IDENTITY: "perc.ui.developer@Name and label",
+  SLOT_WIZ_STEP_DETAILS: "perc.ui.developer@Type and create",
   SLOT_COL_LABEL: "perc.ui.developer@Label",
   SLOT_COL_NAME: "perc.ui.developer@Name",
   SLOT_COL_DESCRIPTION: "perc.ui.developer@Description",
@@ -1554,6 +1556,8 @@ export const DEV_MSG_KEYS = {
   SF_HINT:
     "perc.ui.developer@Create, save, or delete shared field groups (name required, no spaces). On detail, add or delete nested fields and save control properties and choices.",
   SF_NEW: "perc.ui.developer@New shared field group",
+  SF_WIZ_STEP_IDENTITY: "perc.ui.developer@Name",
+  SF_WIZ_STEP_DETAILS: "perc.ui.developer@File and create",
   SF_EDIT: "perc.ui.developer@Edit",
   SF_SAVE: "perc.ui.developer@Save",
   SF_CANCEL: "perc.ui.developer@Cancel",
@@ -1967,6 +1971,8 @@ export const DEV_MSG_KEYS = {
   AM_CHILDREN_COL_NAME: "perc.ui.developer@Name",
   AM_CHILDREN_COL_LABEL: "perc.ui.developer@Label",
   AM_CHILDREN_COL_ACTIONS: "perc.ui.developer@Actions",  AM_NEW: "perc.ui.developer@New action menu",
+  AM_WIZ_STEP_IDENTITY: "perc.ui.developer@Name and label",
+  AM_WIZ_STEP_DETAILS: "perc.ui.developer@Details and create",
   AM_EDIT: "perc.ui.developer@Edit",
   AM_SAVE: "perc.ui.developer@Save",
   AM_CANCEL: "perc.ui.developer@Cancel",

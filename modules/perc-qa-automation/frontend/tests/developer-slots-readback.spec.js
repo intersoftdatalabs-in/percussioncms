@@ -257,6 +257,7 @@ test.describe("Developer slots catalog readback (#5954)", () => {
     await page.locator('[data-testid="developer-slot-name"]').fill(name);
     await page.locator('[data-testid="developer-slot-label"]').fill(label);
     await page.locator('[data-testid="developer-slot-description"]').fill(description);
+    await page.locator('[data-testid="developer-slot-create-wizard-next"]').click();
     await page.locator('[data-testid="developer-slot-save"]').click();
     const notice = page.locator('[data-testid="developer-slot-detail-notice"]');
     const saveError = page.locator('[data-testid="developer-slot-detail-error"]');

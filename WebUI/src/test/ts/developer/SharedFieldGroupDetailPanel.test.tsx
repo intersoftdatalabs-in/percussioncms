@@ -232,18 +232,41 @@ describe("SharedFieldGroupDetailPanel", () => {
     );
   });
 
-  it("disables save until the group name is valid on create", () => {
+  it("gates Continue on a valid name and shows save only on the file step", () => {
     render(<SharedFieldGroupDetailPanel name={null} onBack={() => undefined} />);
-    const save = screen.getByTestId("developer-sf-save") as HTMLButtonElement;
-    expect(save.disabled).toBe(true);
+    // Save lives on the file step — the identity step offers Continue.
+    expect(screen.queryByTestId("developer-sf-save")).toBeNull();
+    const next = screen.getByTestId(
+      "developer-sf-create-wizard-next",
+    ) as HTMLButtonElement;
+    expect(next.disabled).toBe(true);
     fireEvent.change(screen.getByTestId("developer-sf-name"), {
       target: { value: "has space" },
     });
-    expect(save.disabled).toBe(true);
+    expect(next.disabled).toBe(true);
     fireEvent.change(screen.getByTestId("developer-sf-name"), {
       target: { value: "customShared" },
     });
-    expect(save.disabled).toBe(false);
+    expect(next.disabled).toBe(false);
+    fireEvent.click(next);
+    expect(screen.getByTestId("developer-sf-create-wizard-step-1")).toBeTruthy();
+    expect(screen.queryByTestId("developer-sf-create-wizard-next")).toBeNull();
+    expect((screen.getByTestId("developer-sf-save") as HTMLButtonElement).disabled).toBe(false);
+    expect(createSharedFieldGroup).not.toHaveBeenCalled();
+  });
+
+  it("walks the wizard: name then file then back", () => {
+    render(<SharedFieldGroupDetailPanel name={null} onBack={() => undefined} />);
+    expect(screen.getByTestId("developer-sf-create-wizard-step-0")).toBeTruthy();
+    fireEvent.change(screen.getByTestId("developer-sf-name"), {
+      target: { value: "customShared" },
+    });
+    fireEvent.click(screen.getByTestId("developer-sf-create-wizard-next"));
+    expect(screen.getByTestId("developer-sf-create-wizard-step-1")).toBeTruthy();
+    expect(screen.getByTestId("developer-sf-filename")).toBeTruthy();
+    fireEvent.click(screen.getByTestId("developer-sf-create-wizard-prev"));
+    expect(screen.getByTestId("developer-sf-create-wizard-step-0")).toBeTruthy();
+    expect(screen.getByTestId("developer-sf-name")).toBeTruthy();
   });
 
   it("surfaces 409 duplicate name on create", async () => {
@@ -259,6 +282,7 @@ describe("SharedFieldGroupDetailPanel", () => {
     fireEvent.change(screen.getByTestId("developer-sf-name"), {
       target: { value: "shared" },
     });
+    fireEvent.click(screen.getByTestId("developer-sf-create-wizard-next"));
     fireEvent.click(screen.getByTestId("developer-sf-save"));
     await waitFor(() => {
       expect(screen.getByTestId("developer-sf-detail-error")).toBeTruthy();
@@ -285,6 +309,7 @@ describe("SharedFieldGroupDetailPanel", () => {
     fireEvent.change(screen.getByTestId("developer-sf-name"), {
       target: { value: "customShared" },
     });
+    fireEvent.click(screen.getByTestId("developer-sf-create-wizard-next"));
     fireEvent.click(screen.getByTestId("developer-sf-save"));
     fireEvent.click(screen.getByTestId("developer-sf-save"));
     expect(createSharedFieldGroup).toHaveBeenCalledTimes(1);
@@ -311,6 +336,7 @@ describe("SharedFieldGroupDetailPanel", () => {
     fireEvent.change(screen.getByTestId("developer-sf-name"), {
       target: { value: "customShared" },
     });
+    fireEvent.click(screen.getByTestId("developer-sf-create-wizard-next"));
     fireEvent.click(screen.getByTestId("developer-sf-save"));
     await waitFor(() => {
       expect(onSaved).toHaveBeenCalled();
