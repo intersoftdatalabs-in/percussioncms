@@ -51,6 +51,8 @@ class PSGadgetRegistryCompilerTest {
       "/gadgetxml/golden/perc_bulk_file_upload_gadget.component-package.json";
   private static final String GOLDEN_COMMENTS =
       "/gadgetxml/golden/perc_comments_gadget.component-package.json";
+  private static final String GOLDEN_COOKIE_CONSENT =
+      "/gadgetxml/golden/perc_cookie_consent_gadget.component-package.json";
   private static final String GOLDEN_CATALOG = "/gadgetxml/golden/gadget-catalog.json";
   private static final String PRODUCT_VERSION = "8.2.0";
 
@@ -246,6 +248,43 @@ class PSGadgetRegistryCompilerTest {
         PSComponentPackageManifestIo.parse(expectedJson),
         reparsed,
         "compiled Comments gadget package must equal golden fixture");
+  }
+
+  @Test
+  void compileCookieConsent_matchesGoldenManifest() throws Exception {
+    PSGadgetRegistryModel model = parseClasspath(FIXTURE_REGISTRY, "GadgetRegistry.xml");
+    PSGadgetRegistryCompileResult result =
+        PSGadgetRegistryCompiler.compile(model, PRODUCT_VERSION);
+
+    // Sixth migration vertical (issue #7693 / parent #2626): the Cookie
+    // Consent kind — next non-deprecated Percussion-group entry in registry
+    // order after Comments (cf. Welcome `cm1_*`, Blogs/Assets `Perc*`, Bulk
+    // Upload/Comments `lowercase_with_underscores`). Same generic compile:
+    // id from the baseuri leaf, group as catalog category, non-deprecated
+    // palette visibility, host-ref target.
+    PSComponentPackageManifest cookieConsent =
+        result.getGadgetPackage("perc_cookie_consent_gadget");
+    assertNotNull(cookieConsent, "Cookie Consent gadget package must be present");
+    PSComponentPackageManifestValidator.validate(cookieConsent);
+    assertEquals(Boolean.TRUE, cookieConsent.getCatalog().getPaletteVisible());
+
+    String expectedJson = readClasspath(GOLDEN_COOKIE_CONSENT);
+    PSComponentPackageManifest golden = PSComponentPackageManifestIo.parse(expectedJson);
+    PSComponentPackageManifest reparsed =
+        PSComponentPackageManifestIo.parse(PSComponentPackageManifestIo.toJson(cookieConsent));
+
+    assertEquals(golden.getSchemaVersion(), reparsed.getSchemaVersion());
+    assertEquals(golden.getId(), reparsed.getId());
+    assertEquals(golden.getName(), reparsed.getName());
+    assertEquals(golden.getVersion(), reparsed.getVersion());
+    assertEquals(golden.getDescription(), reparsed.getDescription());
+    assertEquals(golden.getPublisher(), reparsed.getPublisher());
+    assertEquals(golden.getCatalog(), reparsed.getCatalog());
+    assertEquals(golden.getResources(), reparsed.getResources());
+    assertEquals(
+        PSComponentPackageManifestIo.parse(expectedJson),
+        reparsed,
+        "compiled Cookie Consent gadget package must equal golden fixture");
   }
 
   @Test
