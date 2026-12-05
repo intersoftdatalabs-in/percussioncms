@@ -273,6 +273,13 @@
         <mysql.connector.version>26.7.0</mysql.connector.version>
         <!-- Artemis modular Netty (not netty-all); Dependabot needs ≥4.1.136.Final -->
         <netty.version>4.2.18.Final</netty.version>
+        <!-- Node.js LTS for frontend-maven-plugin (WebUI, perc-common-ui-bundle,
+             perc-openapi-webapp, perc-qa-automation reference ${node.version} /
+             ${npm.version}). npm 12.x is the first line whose engines allow
+             Node >= 26 (npm 11.x crashes on Node 26: minipass-flush
+             "Class extends value undefined", issue #7674). -->
+        <node.version>v26.14.0</node.version>
+        <npm.version>12.2.3</npm.version>
         <ojdbc17.version>23.26.0.0.0</ojdbc17.version>
         <opencsv.version>5.12.0</opencsv.version>
         <oracle.version>12.1.0.1</oracle.version>

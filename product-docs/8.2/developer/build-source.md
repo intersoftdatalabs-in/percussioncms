@@ -18,7 +18,7 @@ Instructions for developers building Percussion CMS 8.2 from this monorepo.
 | **JDK 25** | `JAVA_HOME` must point at JDK 25 |
 | **Maven wrapper** | Use repo-root `mvnw` / `mvnw.cmd` (do not require a global Maven version fight) |
 | **Git** | Clone `intersoftdatalabs-in/percussioncms` |
-| **Node.js** | Required for WebUI / Node-based modules (WebUI frontend, `perc-common-ui-bundle`) when those modules are built |
+| **Node.js 26 LTS** | Required for WebUI / Node-based modules (WebUI frontend, `perc-common-ui-bundle`) when those modules are built. Version is centralized as `<node.version>` in root `pom.xml`; `frontend-maven-plugin` (2.0.2) downloads it automatically on Linux, Windows, and macOS |
 | **Windows long paths** | Enable long path support when building Node-heavy modules on Windows |
 
 ## Full reactor build
