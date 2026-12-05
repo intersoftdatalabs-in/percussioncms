@@ -96,7 +96,7 @@ export const WorkflowSection: React.FC = () => {
         : [];
       setWorkflows(list);
       setAvailableRoles(parseRoleNameList(rolesRes));
-    } catch (err) {
+    } catch {
       setWorkflows([]);
       setError(message(WF_ADMIN_MSG.ERROR_GENERIC));
     } finally {
@@ -144,7 +144,7 @@ export const WorkflowSection: React.FC = () => {
       }
       setIsEditing(false);
       await loadData();
-    } catch (err) {
+    } catch {
       alert(message(WF_ADMIN_MSG.SAVE_FAILED));
     }
   };

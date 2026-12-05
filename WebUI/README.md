@@ -19,11 +19,13 @@ cd WebUI/src/main/frontend
 npm ci
 npm run build:modern   # tsc --noEmit + vite
 npm run test           # Vitest
-npm run lint           # ESLint 10 flat config → product sources in ../ts
+npm run lint           # delegates to WebUI/ root lint (needs root `npm ci`)
 ```
 
-The WebUI module root also has a twin `package.json` / `eslint.config.mjs`
-for developers who run from `WebUI/`:
+The WebUI module root also has a twin `package.json` for developers who run
+from `WebUI/` (linting uses the single root `eslint.config.mjs` — ESLint flat
+config cannot match files outside its base path, so the frontend tree carries
+no twin config; its `npm run lint` delegates to the root):
 
 ```bash
 cd WebUI
@@ -35,13 +37,17 @@ npm run lint           # eslint src/main/ts
 * Flat config only (`eslint.config.mjs`). No `.eslintrc*`.
 * ESLint **10** — drop obsolete CLI flags such as `--ext`.
 * Scope: product React/TypeScript under `src/main/ts` (not legacy `webapp` JS).
-* Parser: `@babel/eslint-parser` with TypeScript + JSX plugins.
-  **typescript-eslint** currently hard-rejects TypeScript 7.x (this module uses
-  `typescript@^7`); switch when typescript-eslint supports TS ≥7.1
-  (typescript-eslint#10940).
-* Baseline: `react-hooks/rules-of-hooks` is error; noisy Babel-without-types
-  rules (`no-unused-vars`, `set-state-in-effect`, etc.) are off/warn so
-  `npm run lint` exits 0. Tighten later with type-aware lint.
+* Parser: **typescript-eslint** `recommended` (issue #1794), syntactic
+  (no `projectService` yet). Stable typescript-eslint still peers
+  `typescript <6.1.0`, so this module carries TypeScript side-by-side:
+  `typescript@^6` (classic API for the parser) + product `tsc` unchanged at
+  `typescript7` (`npm:typescript@^7.0.2`); `build:modern` invokes that copy
+  explicitly. The TS 7.1 `tsgo` projectService backend stays EXPERIMENTAL and
+  beta-only (typescript-eslint#12803) — type-aware ruleset tightening waits
+  for it to stabilize (typescript-eslint#10940).
+* Baseline: `react-hooks/rules-of-hooks` is error; `@typescript-eslint/no-unused-vars`
+  (from `recommended`) is error — it understands `import type` and the automatic
+  JSX runtime. `set-state-in-effect` stays off (data-fetch-on-mount pattern).
 * Lint is not yet bound in `frontend-maven-plugin` (dev/agent gate via npm).
 
 ## Layout

@@ -52,7 +52,7 @@ import type { TableOptions } from "@tiptap/extension-table";
 import type { Node as PMNode } from "@tiptap/pm/model";
 import type { DOMOutputSpec } from "@tiptap/pm/model";
 import type { EditorState, Transaction } from "@tiptap/pm/state";
-import type { EditorView, NodeView } from "@tiptap/pm/view";
+import type { EditorView } from "@tiptap/pm/view";
 
 /** Plain-text caption stored on the table node (TinyMCE-dialog parity). */
 export const TABLE_CAPTION_ATTR = "caption";

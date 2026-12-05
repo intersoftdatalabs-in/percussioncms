@@ -75,9 +75,11 @@ export interface WidgetBuilderAppProps {
   embedded?: boolean;
 }
 
-export function WidgetBuilderApp({
-  embedded: _embedded = false,
-}: WidgetBuilderAppProps = {}): React.ReactElement {
+export function WidgetBuilderApp(
+  // `embedded` is accepted for route conformance but not yet read.
+  // eslint-disable-next-line @typescript-eslint/no-unused-vars
+  _props: WidgetBuilderAppProps = {},
+): React.ReactElement {
   const [active, setActive] = useState<boolean | null>(null);
   const [summaries, setSummaries] = useState<WidgetSummary[]>([]);
   const [mode, setMode] = useState<Mode>("list");

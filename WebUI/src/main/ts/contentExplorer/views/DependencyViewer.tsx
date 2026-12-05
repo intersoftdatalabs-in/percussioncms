@@ -16,7 +16,6 @@
 
 import React from "react";
 import type { NodeRelationshipSummary } from "./dependencyModel";
-import type { RelationshipSummary } from "../../api/contentExplorer/types";
 import type { PSNodeRelationshipSummary } from "../../api/contentExplorer/relationship";
 import { message } from "../../i18n/message";
 import { EXPLORER_MSG } from "../messages";

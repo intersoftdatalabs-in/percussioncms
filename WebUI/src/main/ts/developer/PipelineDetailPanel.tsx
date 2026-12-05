@@ -66,7 +66,6 @@ import type {
   PipelineMapperEntry,
   PipelineRequestTrace,
   PipelineResultPage,
-  PipelineTestInvokeResult,
   PipelineTransactionMode,
   PipelineUpdater,
 } from "../api/developer/types";

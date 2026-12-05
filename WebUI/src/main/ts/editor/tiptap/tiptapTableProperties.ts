@@ -54,7 +54,6 @@ import type { Mapping } from "@tiptap/pm/transform";
 import type {
   Decoration,
   DecorationSource,
-  EditorView,
   NodeView,
 } from "@tiptap/pm/view";
 import { TableMap } from "@tiptap/pm/tables";

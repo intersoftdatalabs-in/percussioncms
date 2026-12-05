@@ -16,7 +16,7 @@
  */
 
 import type { ContentTypeFieldRule } from "./contentTypeFieldRules";
-import type { DesignGap, DesignGapWire } from "./designGaps";
+import type { DesignGapWire } from "./designGaps";
 
 export type { DesignGap, DesignGapWire } from "./designGaps";
 export { designGapCode, designGapKey, formatDesignGap } from "./designGaps";

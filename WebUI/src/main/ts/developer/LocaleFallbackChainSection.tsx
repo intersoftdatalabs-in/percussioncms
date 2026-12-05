@@ -25,7 +25,6 @@ import {
   isFallbackChainCode,
   localeFallbackChainWrite,
   savedLocaleFallbackChain,
-  storedLocaleFallbackChain,
 } from "./localeFallbackChain";
 import { LOC_FALLBACK_MSG } from "./localeFallbackChainMessages";
 

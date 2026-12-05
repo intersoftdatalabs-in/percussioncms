@@ -76,7 +76,7 @@ export function RelationshipTypesPanel(): React.ReactElement {
     );
   }, [items]);
 
-  async function handleCreated(_detail: RelationshipTypeDef): Promise<void> {
+  async function handleCreated(): Promise<void> {
     // Stay on the same detail instance (createdKey) so save notice remains visible.
     await reload();
   }

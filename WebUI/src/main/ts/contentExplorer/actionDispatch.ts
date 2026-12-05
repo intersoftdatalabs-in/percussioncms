@@ -150,7 +150,6 @@ import {
   type BulkWorkflowReportInput,
 } from "./bulkWorkflowTransition";
 import { parseWorkflowTransitionTrigger } from "./workflowMenuActions";
-import { isWorkflowEligibleItem } from "./workflowEligibility";
 import {
   type AssemblySlotContext,
   isSlotActionName,
@@ -3633,7 +3632,7 @@ async function handlePreviewPanelAction(action: MenuAction, ctx: ActionDispatchC
 }
 
 /** Data Flow URLs never navigate from the SPA. */
-async function handleDataFlowAction(action: MenuAction, ctx: ActionDispatchContext)
+async function handleDataFlowAction(action: MenuAction)
 : Promise<ActionDispatchResult | undefined> {
   if (!(isDataFlowActionUrl(action.url))) {
     return undefined;

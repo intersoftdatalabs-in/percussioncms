@@ -14,8 +14,6 @@
  * limitations under the License.
  */
 
-import React from "react";
-
 /**
  * Re-export the inventory of available US7 components for the bridge.
  * The other contentExplorer components are also exposed via the central

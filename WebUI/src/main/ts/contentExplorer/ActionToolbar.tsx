@@ -386,7 +386,6 @@ export function ActionToolbar(props: ActionToolbarProps): React.JSX.Element {
         : 0;
     setMenuFocus(target);
     items[target]?.focus({ preventScroll: true });
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [openMenu ]);
 
   useEffect(() => {
