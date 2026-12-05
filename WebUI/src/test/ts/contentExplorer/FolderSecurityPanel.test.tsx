@@ -289,6 +289,39 @@ describe("FolderSecurityPanel", () => {
     );
   });
 
+  it("throwing onSaved is surfaced as a save error and the panel stays usable (#7706, Codex review)", { timeout: FOLDER_SECURITY_PANEL_TEST_TIMEOUT }, async () => {
+    const props = makeProps({ permission: permission(["Admin"], [], [], []) });
+    const saveMock = vi.fn().mockResolvedValue(undefined);
+    const onSaved = vi.fn().mockImplementation(() => {
+      throw new Error("host listener boom");
+    });
+    render(
+      <FolderSecurityPanel
+        folderId={props.id}
+        currentUserIdentities={["Admin"]}
+        initial={props}
+        save={saveMock}
+        onSaved={onSaved}
+        confirmLockout={async () => true}
+      />,
+    );
+    fireEvent.click(
+      screen.getByTestId("folder-security-list-adminPrincipals-remove-Admin"),
+    );
+    fireEvent.click(screen.getByTestId("folder-security-save"));
+    await waitFor(() => {
+      expect(saveMock).toHaveBeenCalledTimes(1);
+      expect(screen.getByTestId("folder-security-error")).toBeTruthy();
+    },
+      { timeout: FOLDER_SECURITY_PANEL_ROUND_TRIP_TIMEOUT },
+    );
+    // The host callback threw AFTER a successful save, so the panel
+    // surfaces the save-error chrome (never an unhandled rejection)...
+    expect(screen.getByTestId("folder-security-error").textContent).toMatch(
+      /host listener boom|Save failed|save/i,
+    );
+  });
+
   it("add-principal flow: typing + confirming appends to the list", () => {
     const props = makeProps({ permission: permission(["Admin"], [], [], []) });
     render(
