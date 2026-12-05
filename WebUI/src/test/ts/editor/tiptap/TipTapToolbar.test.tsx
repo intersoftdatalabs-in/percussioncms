@@ -251,6 +251,56 @@ describe("TipTapToolbar", () => {
     }
   });
 
+  it("stacks a link on inline code through the link dialog (#7681)", () => {
+    const editor = makeEditor();
+    try {
+      render(<TipTapToolbar editor={editor} name="text" />);
+      // Inline code first, then the link dialog over the same range: the
+      // pre-#7681 schema (StarterKit `excludes: "_"`) refused the second
+      // mark, so setLink returned false and Apply closed the dialog with
+      // no change. The stacked-marks port keeps code stackable instead.
+      editor.commands.selectAll();
+      fireEvent.click(screen.getByTestId("tiptap-code-inline-text"));
+      expect(editor.isActive("code")).toBe(true);
+      editor.commands.selectAll();
+      fireEvent.click(screen.getByTestId("tiptap-link-text"));
+      const input = screen.getByTestId("tiptap-link-url-text") as HTMLInputElement;
+      fireEvent.change(input, { target: { value: "https://example.com/code" } });
+      fireEvent.click(screen.getByTestId("tiptap-link-apply-text"));
+      // Success closes the dialog; both marks persist on the range.
+      expect(screen.queryByTestId("tiptap-link-url-text")).toBeNull();
+      const html = editor.getHTML();
+      expect(html).toContain("<code>");
+      expect(html).toContain('href="https://example.com/code"');
+      editor.commands.selectAll();
+      expect(editor.isActive("code")).toBe(true);
+      expect(editor.isActive("link")).toBe(true);
+    } finally {
+      editor.destroy();
+    }
+  });
+
+  it("refuses a link loudly when the schema rejects the mark (#7681)", () => {
+    const editor = makeEditor("<pre><code>var x = 1;</code></pre>");
+    try {
+      render(<TipTapToolbar editor={editor} name="text" />);
+      // Code blocks take no marks, so setLink returns false here: Apply
+      // must surface the refusal instead of closing silently with no
+      // change (the pre-#7681 silent drop on code selections).
+      editor.commands.selectAll();
+      fireEvent.click(screen.getByTestId("tiptap-link-text"));
+      const input = screen.getByTestId("tiptap-link-url-text") as HTMLInputElement;
+      fireEvent.change(input, { target: { value: "https://example.com/x" } });
+      fireEvent.click(screen.getByTestId("tiptap-link-apply-text"));
+      expect(screen.getByText("That link address cannot be used.")).toBeTruthy();
+      // Dialog stays open on the refused address; the document is unchanged.
+      expect(screen.queryByTestId("tiptap-link-url-text")).not.toBeNull();
+      expect(editor.getHTML()).not.toContain("<a");
+    } finally {
+      editor.destroy();
+    }
+  });
+
   it("applies a heading style through the style select", () => {
     const editor = makeEditor();
     try {

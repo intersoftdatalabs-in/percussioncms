@@ -28,6 +28,7 @@
  */
 
 import type { AnyExtension } from "@tiptap/core";
+import { Code } from "@tiptap/extension-code";
 import { TableCell } from "@tiptap/extension-table-cell";
 import { TableRow } from "@tiptap/extension-table-row";
 import { TextAlign } from "@tiptap/extension-text-align";
@@ -45,10 +46,28 @@ import { PercCaretCell } from "./tiptapCaretCell";
 import { AccessibleTable, ScopedTableHeader } from "./tiptapTableProperties";
 
 /**
+ * Inline-code mark that stacks with the link mark (#7681).
+ *
+ * <p>Upstream StarterKit ships inline code with {@code excludes: "_"} (no
+ * other mark may share its ranges), so the link dialog's {@code setLink}
+ * silently returned {@code false} on a code selection and the Apply button
+ * closed the dialog without changing the document. TinyMCE allowed linked
+ * code ({@code <a href><code>…</code></a>} persists in stored fields), so
+ * the parity schema keeps code's parsing/rendering/input rules and drops
+ * only the blanket exclusion. Other marks (bold, italic, underline) stack
+ * with code the same way they do under TinyMCE.</p>
+ */
+const PercStackableCode = Code.extend({
+  excludes: "",
+});
+
+/**
  * Build the toolbar-parity extension set.
  *
  * <p>StarterKit covers paragraphs, headings, bold/italic/strike, lists,
- * blockquote, code, hard breaks, rules, and history (undo/redo). The extra
+ * blockquote, hard breaks, rules, and history (undo/redo) — inline code
+ * rides the stacked-marks port below ({@code PercStackableCode}, #7681) so
+ * linked code survives the schema. The extra
  * marks/extensions cover the remaining TinyMCE toolbar/config output the
  * React host persists today: underline (current toolbar), links (current
  * toolbar/plugins, plus CMS inline attributes), images (plus CMS inline
@@ -61,7 +80,8 @@ import { AccessibleTable, ScopedTableHeader } from "./tiptapTableProperties";
  */
 export function createTipTapEditorExtensions(): AnyExtension[] {
   return [
-    StarterKit,
+    StarterKit.configure({ code: false }),
+    PercStackableCode,
     Underline,
     PercLink.configure({
       openOnClick: false,
