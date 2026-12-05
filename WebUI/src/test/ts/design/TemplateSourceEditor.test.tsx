@@ -477,6 +477,48 @@ describe("TemplateSourceEditor (#2809)", () => {
     ).toContain("widgets: 1, pages: 0, gadgets: 1");
   });
 
+  it("renders the provenance label through its DESIGN_MSG TMX key (#7655)", async () => {
+    // Marker translation for the LAST_POLL provenance key only: any other
+    // key echoes so the English fallback applies. If the helper stopped
+    // resolving through the catalog, the marker would never reach the DOM.
+    (window as unknown as { I18N?: { message: (k: string) => string } }).I18N =
+      {
+        message: (key: string) =>
+          key === "perc.ui.design.modern@Last poll detection"
+            ? "MARKER_POLL_PROVENANCE"
+            : key,
+      };
+    mockGetMigrationStatus.mockResolvedValue({
+      detectionRan: true,
+      detectionSource: "LAST_POLL",
+      stale: false,
+      clean: false,
+      legacyFileCount: 3,
+      malformedFileCount: 1,
+      widgetCount: 2,
+      pageCount: 1,
+      gadgetCount: 0,
+      otherXmlCount: 0,
+      guidanceDocIds: ["admin-legacy-definition-xml-upgrade-path"],
+      summary: "3 legacy, 1 malformed",
+      findingsTruncated: false,
+    });
+    getTemplateDetail.mockResolvedValue({
+      ...baseDetail,
+      assembler: "Java/global/percussion/assembly/legacyAssembler",
+    });
+    render(<TemplateSourceEditor idOrName="site.legacy" onBack={() => undefined} />);
+    await waitFor(() => {
+      expect(
+        screen.getByTestId("design-tpl-editor-legacy-live-provenance"),
+      ).toBeTruthy();
+    });
+    expect(
+      screen.getByTestId("design-tpl-editor-legacy-live-provenance")
+        .textContent,
+    ).toContain("MARKER_POLL_PROVENANCE");
+  });
+
   it("annotates last-known counts when the rescan fell back to stale (#7638)", async () => {
     mockGetMigrationStatus.mockResolvedValue({
       detectionRan: true,

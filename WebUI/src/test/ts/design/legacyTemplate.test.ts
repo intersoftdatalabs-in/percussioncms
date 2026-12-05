@@ -23,6 +23,10 @@ import {
   isLegacyBackedTemplate,
   toLiveMigrationCounts,
 } from "../../../main/ts/design/legacyTemplate";
+import {
+  DESIGN_MSG,
+  DESIGN_MSG_KEYS,
+} from "../../../main/ts/design/messages";
 
 describe("legacyTemplate gating (#7611)", () => {
   it("flags the legacy XSL assembler (short id and full extension path)", () => {
@@ -216,6 +220,74 @@ describe("detectionProvenanceLabel (#7646)", () => {
     ).toBe("Detection unavailable");
     expect(detectionProvenanceLabel(null)).toBeNull();
     expect(detectionProvenanceLabel(undefined)).toBeNull();
+    expect(
+      detectionProvenanceLabel(statusOf({ detectionRan: false })),
+    ).toBeNull();
+    expect(
+      detectionProvenanceLabel(statusOf({ detectionSource: "BOGUS" })),
+    ).toBeNull();
+  });
+});
+
+describe("detectionProvenanceLabel DESIGN_MSG keys (#7655)", () => {
+  function statusOf(
+    overrides: Record<string, unknown>,
+  ): Parameters<typeof detectionProvenanceLabel>[0] {
+    return {
+      detectionRan: true,
+      clean: false,
+      legacyFileCount: 1,
+      malformedFileCount: 0,
+      widgetCount: 1,
+      pageCount: 0,
+      gadgetCount: 0,
+      otherXmlCount: 0,
+      guidanceDocIds: [],
+      findingsTruncated: false,
+      stale: false,
+      ...overrides,
+    } as Parameters<typeof detectionProvenanceLabel>[0];
+  }
+
+  it("registers the three provenance labels as TMX catalog keys", () => {
+    expect(DESIGN_MSG_KEYS.LEGACY_BANNER_LIVE_PROVENANCE_LAST_POLL).toBe(
+      "perc.ui.design.modern@Last poll detection",
+    );
+    expect(DESIGN_MSG_KEYS.LEGACY_BANNER_LIVE_PROVENANCE_ON_DEMAND).toBe(
+      "perc.ui.design.modern@On-demand scan",
+    );
+    expect(DESIGN_MSG_KEYS.LEGACY_BANNER_LIVE_PROVENANCE_LAST_KNOWN).toBe(
+      "perc.ui.design.modern@Last-known detection (rescan failed)",
+    );
+  });
+
+  it("resolves each provenance value through its DESIGN_MSG key", () => {
+    expect(
+      detectionProvenanceLabel(statusOf({ detectionSource: "LAST_POLL" })),
+    ).toBe(DESIGN_MSG.LEGACY_BANNER_LIVE_PROVENANCE_LAST_POLL);
+    expect(
+      detectionProvenanceLabel(statusOf({ detectionSource: "ON_DEMAND" })),
+    ).toBe(DESIGN_MSG.LEGACY_BANNER_LIVE_PROVENANCE_ON_DEMAND);
+    expect(
+      detectionProvenanceLabel(
+        statusOf({ detectionSource: "ON_DEMAND", stale: true }),
+      ),
+    ).toBe(DESIGN_MSG.LEGACY_BANNER_LIVE_PROVENANCE_LAST_KNOWN);
+  });
+
+  it("keeps the helper contract: same English fallback, same null branches", () => {
+    expect(
+      detectionProvenanceLabel(statusOf({ detectionSource: "LAST_POLL" })),
+    ).toBe("Last poll detection");
+    expect(
+      detectionProvenanceLabel(statusOf({ detectionSource: "ON_DEMAND" })),
+    ).toBe("On-demand scan");
+    expect(
+      detectionProvenanceLabel(
+        statusOf({ detectionSource: "LAST_POLL", stale: true }),
+      ),
+    ).toBe("Last-known detection (rescan failed)");
+    expect(detectionProvenanceLabel(null)).toBeNull();
     expect(
       detectionProvenanceLabel(statusOf({ detectionRan: false })),
     ).toBeNull();
