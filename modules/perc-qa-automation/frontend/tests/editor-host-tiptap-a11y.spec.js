@@ -407,4 +407,91 @@ test.describe("React Content Editor TipTap a11y evidence", () => {
       expect(pageErrors, `console/page errors: ${pageErrors.join(" | ")}`).toEqual([]);
     },
   );
+
+  test(
+    "table caption editor is a dialog with focus-in, Enter-apply, and Escape focus-return",
+    { tag: ["@explorer-content-editor", "@editor", "@html", "@tiptap", "@a11y"] },
+    async ({ page }) => {
+      const pageErrors = watchErrors(page);
+      const { editable } = await openEditor(page);
+      const bar = toolbar(page);
+      await bar.getByTestId("tiptap-table-insert-text").click();
+      const content = editable;
+      await expect(content.locator("table")).toBeVisible({ timeout: 10_000 });
+      await content.locator("table td p").first().click();
+      const captionButton = bar.getByTestId("tiptap-table-caption-text");
+      await expect(captionButton).toBeEnabled();
+      await captionButton.focus();
+      await page.keyboard.press("Enter");
+      const dialog = bar.getByRole("dialog");
+      await expect(dialog).toBeVisible();
+      await expect(dialog).toHaveAttribute("id", "tiptap-caption-editor-text");
+      await expect(captionButton).toHaveAttribute("aria-expanded", "true");
+      await expect(captionButton).toHaveAttribute(
+        "aria-controls",
+        "tiptap-caption-editor-text",
+      );
+      // Focus-in: the caption field takes focus on open.
+      expect(await activeTestId(page)).toBe("tiptap-caption-input-text");
+      await bar.getByTestId("tiptap-caption-input-text").fill("Quarterly");
+      await page.keyboard.press("Enter");
+      await expect(dialog).toBeHidden({ timeout: 5_000 });
+      await expect(content.locator("table caption")).toContainText("Quarterly");
+      // Reopen and Escape: the dialog closes and focus returns to the button.
+      await captionButton.focus();
+      await page.keyboard.press("Enter");
+      await expect(bar.getByRole("dialog")).toBeVisible();
+      expect(await activeTestId(page)).toBe("tiptap-caption-input-text");
+      await page.keyboard.press("Escape");
+      await expect(bar.getByRole("dialog")).toHaveCount(0);
+      expect(await activeTestId(page)).toBe("tiptap-table-caption-text");
+      await expect(captionButton).toHaveAttribute("aria-expanded", "false");
+      expect(pageErrors, `console/page errors: ${pageErrors.join(" | ")}`).toEqual([]);
+    },
+  );
+
+  test(
+    "table properties editor is a dialog with focus-in, Enter-apply, and Escape focus-return",
+    { tag: ["@explorer-content-editor", "@editor", "@html", "@tiptap", "@a11y"] },
+    async ({ page }) => {
+      const pageErrors = watchErrors(page);
+      const { editable } = await openEditor(page);
+      const bar = toolbar(page);
+      await bar.getByTestId("tiptap-table-insert-text").click();
+      const content = editable;
+      await expect(content.locator("table")).toBeVisible({ timeout: 10_000 });
+      await content.locator("table td p").first().click();
+      const propsButton = bar.getByTestId("tiptap-table-properties-text");
+      await expect(propsButton).toBeEnabled();
+      await propsButton.focus();
+      await page.keyboard.press("Enter");
+      const dialog = bar.getByRole("dialog");
+      await expect(dialog).toBeVisible();
+      await expect(dialog).toHaveAttribute("id", "tiptap-table-props-editor-text");
+      await expect(propsButton).toHaveAttribute("aria-expanded", "true");
+      await expect(propsButton).toHaveAttribute(
+        "aria-controls",
+        "tiptap-table-props-editor-text",
+      );
+      // Focus-in: the first dialog control (header-row checkbox) takes focus.
+      expect(await activeTestId(page)).toBe("tiptap-table-props-header-row-text");
+      await bar.getByTestId("tiptap-table-props-summary-text").fill("Sales total");
+      await page.keyboard.press("Enter");
+      await expect(dialog).toBeHidden({ timeout: 5_000 });
+      await expect(content.locator("table").first()).toHaveAttribute(
+        "aria-label",
+        "Sales total",
+      );
+      // Reopen and Escape: the dialog closes and focus returns to the button.
+      await propsButton.focus();
+      await page.keyboard.press("Enter");
+      await expect(bar.getByRole("dialog")).toBeVisible();
+      expect(await activeTestId(page)).toBe("tiptap-table-props-header-row-text");
+      await page.keyboard.press("Escape");
+      await expect(bar.getByRole("dialog")).toHaveCount(0);
+      expect(await activeTestId(page)).toBe("tiptap-table-properties-text");
+      await expect(propsButton).toHaveAttribute("aria-expanded", "false");
+      expect(pageErrors, `console/page errors: ${pageErrors.join(" | ")}`).toEqual([]);
+    },
+  );
 });
