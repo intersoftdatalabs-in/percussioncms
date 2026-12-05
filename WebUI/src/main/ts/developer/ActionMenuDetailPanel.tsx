@@ -201,6 +201,62 @@ function applyLoaded(detail: ActionMenu, idOrName: string | null): {
   };
 }
 
+function trimmed(value: string | undefined | null): string {
+  return (value || "").trim();
+}
+
+function hasText(value: string | undefined | null): boolean {
+  return trimmed(value) !== "";
+}
+
+/** Non-blank parameters normalized for PUT (UI-03 command tab). */
+function toParameterWriteRows(parameters: ActionMenuParameter[]): ActionMenuParameter[] {
+  return parameters
+    .filter((p) => hasText(p.name))
+    .map((p) => ({
+      name: trimmed(p.name),
+      value: p.value || "",
+      description: p.description || "",
+    }));
+}
+
+/** Non-blank visibility contexts normalized for PUT (UI-03 visibility tab). */
+function toVisibilityWriteRows(
+  visibility: ActionMenuVisibilityContext[],
+): ActionMenuVisibilityContext[] {
+  return visibility
+    .filter((row) => hasText(row.name) && hasText(row.value))
+    .map((row) => ({
+      name: trimmed(row.name),
+      value: trimmed(row.value),
+      description: row.description || "",
+    }));
+}
+
+/** Non-blank mode/UI contexts normalized for PUT (UI-03 visibility tab). */
+function toUiContextWriteRows(uiContexts: ActionMenuModeUIContext[]): ActionMenuModeUIContext[] {
+  return uiContexts
+    .filter((row) => hasText(row.modeId) && hasText(row.contextId))
+    .map((row) => ({
+      modeId: trimmed(row.modeId),
+      contextId: trimmed(row.contextId),
+      modeName: row.modeName || "",
+      contextName: row.contextName || "",
+      description: row.description || "",
+    }));
+}
+
+/**
+ * Partial-overlay guard: empty collections are not authoritative when GET
+ * could not overlay design visibility/uiContexts — PUT must omit them.
+ */
+function overlayWriteRows<T>(rows: T[], overlayPartial: boolean): T[] | undefined {
+  if (overlayPartial && rows.length === 0) {
+    return undefined;
+  }
+  return rows;
+}
+
 export function ActionMenuDetailPanel({
   idOrName,
   catalogGuid,
@@ -405,15 +461,9 @@ export function ActionMenuDetailPanel({
     body.handler = handler;
     body.url = url.trim();
     const overlayPartial = Boolean(detail?.partialOverlay);
-    const nextParams = parameters
-      .filter((p) => (p.name || "").trim())
-      .map((p) => ({
-        name: (p.name || "").trim(),
-        value: p.value || "",
-        description: p.description || "",
-      }));
-    if (!(overlayPartial && nextParams.length === 0)) {
-      body.parameters = nextParams;
+    const paramRows = overlayWriteRows(toParameterWriteRows(parameters), overlayPartial);
+    if (paramRows !== undefined) {
+      body.parameters = paramRows;
     }
     body.properties = mergeActionMenuProperties(extraProps, {
       [ACTION_MENU_PROP.ACCEL]: accel,
@@ -426,27 +476,13 @@ export function ActionMenuDetailPanel({
       [ACTION_MENU_PROP.TARGET]: target,
       [ACTION_MENU_PROP.TARGET_STYLE]: targetStyle,
     });
-    const nextVis = visibility
-      .filter((row) => (row.name || "").trim() && (row.value || "").trim())
-      .map((row) => ({
-        name: (row.name || "").trim(),
-        value: (row.value || "").trim(),
-        description: row.description || "",
-      }));
-    if (!(overlayPartial && nextVis.length === 0)) {
-      body.visibilityContexts = nextVis;
+    const visRows = overlayWriteRows(toVisibilityWriteRows(visibility), overlayPartial);
+    if (visRows !== undefined) {
+      body.visibilityContexts = visRows;
     }
-    const nextUi = uiContexts
-      .filter((row) => (row.modeId || "").trim() && (row.contextId || "").trim())
-      .map((row) => ({
-        modeId: (row.modeId || "").trim(),
-        contextId: (row.contextId || "").trim(),
-        modeName: row.modeName || "",
-        contextName: row.contextName || "",
-        description: row.description || "",
-      }));
-    if (!(overlayPartial && nextUi.length === 0)) {
-      body.uiContexts = nextUi;
+    const uiRows = overlayWriteRows(toUiContextWriteRows(uiContexts), overlayPartial);
+    if (uiRows !== undefined) {
+      body.uiContexts = uiRows;
     }
     return body;
   }
