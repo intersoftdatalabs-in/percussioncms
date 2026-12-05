@@ -79,6 +79,7 @@ test.describe("Developer site create update delete (#4617)", () => {
     await page.locator('[data-testid="developer-site-new"]').click();
     await expect(page.locator('[data-testid="developer-site-create"]')).toBeVisible();
     await page.locator('[data-testid="developer-site-create-name"]').fill(name);
+    await page.locator('[data-testid="developer-site-create-wizard-next"]').click();
     await page
       .locator('[data-testid="developer-site-create-description"]')
       .fill("Nightly CUD");

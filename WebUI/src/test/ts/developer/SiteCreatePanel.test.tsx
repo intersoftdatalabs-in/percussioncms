@@ -42,9 +42,56 @@ describe("SiteCreatePanel", () => {
     createSite.mockReset();
   });
 
+  it("gates Continue on a valid name and shows save only on the details step", () => {
+    render(<SiteCreatePanel onBack={() => undefined} />);
+    // Save lives on the details step — the identity step offers Continue.
+    expect(screen.queryByTestId("developer-site-create-save")).toBeNull();
+    const next = screen.getByTestId(
+      "developer-site-create-wizard-next",
+    ) as HTMLButtonElement;
+    expect(next.disabled).toBe(true);
+    fireEvent.change(screen.getByTestId("developer-site-create-name"), {
+      target: { value: "bad name!" },
+    });
+    expect(next.disabled).toBe(true);
+    fireEvent.change(screen.getByTestId("developer-site-create-name"), {
+      target: { value: "NightlySite" },
+    });
+    expect(next.disabled).toBe(false);
+    fireEvent.click(next);
+    expect(screen.getByTestId("developer-site-create-wizard-step-1")).toBeTruthy();
+    expect(screen.queryByTestId("developer-site-create-wizard-next")).toBeNull();
+    expect(
+      (screen.getByTestId("developer-site-create-save") as HTMLButtonElement).disabled,
+    ).toBe(false);
+  });
+
+  it("walks the wizard: identity then details then back", () => {
+    render(<SiteCreatePanel onBack={() => undefined} />);
+    expect(screen.getByTestId("developer-site-create-wizard-step-0")).toBeTruthy();
+    fireEvent.change(screen.getByTestId("developer-site-create-name"), {
+      target: { value: "NightlySite" },
+    });
+    fireEvent.click(screen.getByTestId("developer-site-create-wizard-next"));
+    expect(screen.getByTestId("developer-site-create-wizard-step-1")).toBeTruthy();
+    expect(screen.getByTestId("developer-site-create-description")).toBeTruthy();
+    expect(screen.getByTestId("developer-site-create-base-url")).toBeTruthy();
+    fireEvent.click(screen.getByTestId("developer-site-create-wizard-prev"));
+    expect(screen.getByTestId("developer-site-create-wizard-step-0")).toBeTruthy();
+    expect(screen.getByTestId("developer-site-create-name")).toBeTruthy();
+  });
+
   it("does not POST until name is valid", () => {
     render(<SiteCreatePanel onBack={() => undefined} />);
-    fireEvent.click(screen.getByTestId("developer-site-create-save"));
+    fireEvent.change(screen.getByTestId("developer-site-create-name"), {
+      target: { value: "bad name!" },
+    });
+    // Invalid names cannot leave the identity step, so save never mounts.
+    expect(
+      (screen.getByTestId("developer-site-create-wizard-next") as HTMLButtonElement)
+        .disabled,
+    ).toBe(true);
+    expect(screen.queryByTestId("developer-site-create-save")).toBeNull();
     expect(createSite).not.toHaveBeenCalled();
   });
 
@@ -55,6 +102,7 @@ describe("SiteCreatePanel", () => {
     fireEvent.change(screen.getByTestId("developer-site-create-name"), {
       target: { value: "NightlySite" },
     });
+    fireEvent.click(screen.getByTestId("developer-site-create-wizard-next"));
     fireEvent.change(screen.getByTestId("developer-site-create-description"), {
       target: { value: "  Docs  " },
     });
@@ -81,6 +129,7 @@ describe("SiteCreatePanel", () => {
     fireEvent.change(screen.getByTestId("developer-site-create-name"), {
       target: { value: "NightlySite" },
     });
+    fireEvent.click(screen.getByTestId("developer-site-create-wizard-next"));
     fireEvent.click(screen.getByTestId("developer-site-create-save"));
     await waitFor(() => {
       expect(screen.getByTestId("developer-site-create-error").textContent).toContain(

@@ -29,14 +29,54 @@ describe("WorkflowCreatePanel", () => {
     createWorkflow.mockReset();
   });
 
-  it("lists the base-workflow steps and cancel does not create", () => {
-    const onBack = vi.fn();
-    render(<WorkflowCreatePanel onBack={onBack} />);
-    const steps = screen.getAllByTestId("developer-wf-create-step").map((el) => el.textContent);
-    expect(steps).toEqual([...DEFAULT_WORKFLOW_TEMPLATE_STEPS]);
+  it("gates Continue on a valid name and shows save only on the details step", () => {
+    render(<WorkflowCreatePanel onBack={() => undefined} />);
+    // Save lives on the details step — the identity step offers Continue.
+    expect(screen.queryByTestId("developer-wf-create-save")).toBeNull();
+    const next = screen.getByTestId(
+      "developer-wf-create-wizard-next",
+    ) as HTMLButtonElement;
+    expect(next.disabled).toBe(true);
+    fireEvent.change(screen.getByTestId("developer-wf-create-name"), {
+      target: { value: "bad/name!" },
+    });
+    expect(next.disabled).toBe(true);
     fireEvent.change(screen.getByTestId("developer-wf-create-name"), {
       target: { value: "Nightly QA" },
     });
+    expect(next.disabled).toBe(false);
+    fireEvent.click(next);
+    expect(screen.getByTestId("developer-wf-create-wizard-step-1")).toBeTruthy();
+    expect(screen.queryByTestId("developer-wf-create-wizard-next")).toBeNull();
+    expect(
+      (screen.getByTestId("developer-wf-create-save") as HTMLButtonElement).disabled,
+    ).toBe(false);
+  });
+
+  it("walks the wizard: identity then details then back", () => {
+    render(<WorkflowCreatePanel onBack={() => undefined} />);
+    expect(screen.getByTestId("developer-wf-create-wizard-step-0")).toBeTruthy();
+    fireEvent.change(screen.getByTestId("developer-wf-create-name"), {
+      target: { value: "Nightly QA" },
+    });
+    fireEvent.click(screen.getByTestId("developer-wf-create-wizard-next"));
+    expect(screen.getByTestId("developer-wf-create-wizard-step-1")).toBeTruthy();
+    expect(screen.getByTestId("developer-wf-create-steps")).toBeTruthy();
+    expect(screen.getByTestId("developer-wf-create-description")).toBeTruthy();
+    fireEvent.click(screen.getByTestId("developer-wf-create-wizard-prev"));
+    expect(screen.getByTestId("developer-wf-create-wizard-step-0")).toBeTruthy();
+    expect(screen.getByTestId("developer-wf-create-name")).toBeTruthy();
+  });
+
+  it("lists the base-workflow steps and cancel does not create", () => {
+    const onBack = vi.fn();
+    render(<WorkflowCreatePanel onBack={onBack} />);
+    fireEvent.change(screen.getByTestId("developer-wf-create-name"), {
+      target: { value: "Nightly QA" },
+    });
+    fireEvent.click(screen.getByTestId("developer-wf-create-wizard-next"));
+    const steps = screen.getAllByTestId("developer-wf-create-step").map((el) => el.textContent);
+    expect(steps).toEqual([...DEFAULT_WORKFLOW_TEMPLATE_STEPS]);
     fireEvent.click(screen.getByTestId("developer-wf-create-cancel"));
     expect(onBack).toHaveBeenCalledTimes(1);
     expect(createWorkflow).not.toHaveBeenCalled();
@@ -48,6 +88,7 @@ describe("WorkflowCreatePanel", () => {
     fireEvent.change(screen.getByTestId("developer-wf-create-name"), {
       target: { value: "Nightly QA" },
     });
+    fireEvent.click(screen.getByTestId("developer-wf-create-wizard-next"));
     createWorkflow.mockRejectedValueOnce({ status: 400, statusText: "Bad Request", body: null });
     fireEvent.click(screen.getByTestId("developer-wf-create-save"));
     await waitFor(() => {
@@ -65,26 +106,17 @@ describe("WorkflowCreatePanel", () => {
     expect(onCreated).not.toHaveBeenCalled();
   });
 
-  it("disables save until the name is valid", () => {
-    render(<WorkflowCreatePanel onBack={() => undefined} />);
-    const save = screen.getByTestId("developer-wf-create-save") as HTMLButtonElement;
-    expect(save.disabled).toBe(true);
-    fireEvent.change(screen.getByTestId("developer-wf-create-name"), {
-      target: { value: "bad/name!" },
-    });
-    expect(save.disabled).toBe(true);
-    fireEvent.change(screen.getByTestId("developer-wf-create-name"), {
-      target: { value: "Nightly QA" },
-    });
-    expect(save.disabled).toBe(false);
-  });
-
   it("does not POST an invalid name", () => {
     render(<WorkflowCreatePanel onBack={() => undefined} />);
     fireEvent.change(screen.getByTestId("developer-wf-create-name"), {
       target: { value: "bad/name!" },
     });
-    fireEvent.click(screen.getByTestId("developer-wf-create-save"));
+    // Invalid names cannot leave the identity step, so save never mounts.
+    expect(
+      (screen.getByTestId("developer-wf-create-wizard-next") as HTMLButtonElement)
+        .disabled,
+    ).toBe(true);
+    expect(screen.queryByTestId("developer-wf-create-save")).toBeNull();
     expect(createWorkflow).not.toHaveBeenCalled();
   });
 
@@ -99,6 +131,7 @@ describe("WorkflowCreatePanel", () => {
     fireEvent.change(screen.getByTestId("developer-wf-create-name"), {
       target: { value: "Nightly QA" },
     });
+    fireEvent.click(screen.getByTestId("developer-wf-create-wizard-next"));
     fireEvent.change(screen.getByTestId("developer-wf-create-description"), {
       target: { value: "QA" },
     });
@@ -126,6 +159,7 @@ describe("WorkflowCreatePanel", () => {
     fireEvent.change(screen.getByTestId("developer-wf-create-name"), {
       target: { value: "Nightly QA" },
     });
+    fireEvent.click(screen.getByTestId("developer-wf-create-wizard-next"));
     fireEvent.click(screen.getByTestId("developer-wf-create-save"));
     fireEvent.click(screen.getByTestId("developer-wf-create-save"));
     resolveCreate({ workflowName: "Nightly QA" });
@@ -148,6 +182,7 @@ describe("WorkflowCreatePanel", () => {
     fireEvent.change(screen.getByTestId("developer-wf-create-name"), {
       target: { value: "Simple Workflow" },
     });
+    fireEvent.click(screen.getByTestId("developer-wf-create-wizard-next"));
     fireEvent.click(screen.getByTestId("developer-wf-create-save"));
     await waitFor(() => {
       expect(screen.getByTestId("developer-wf-create-error")).toBeTruthy();

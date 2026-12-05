@@ -24,7 +24,11 @@ import {
   type SiteWriteBody,
 } from "../api/developer/sitesApi";
 import type { SiteDef } from "../api/developer/types";
-import { backButton, catalogColors, errorAlert } from "./catalogStyles";
+import { catalogColors, errorAlert } from "./catalogStyles";
+import {
+  DeveloperCreateWizardShell,
+  type DeveloperCreateWizardStep,
+} from "./DeveloperCreateWizardShell";
 import { panelErrMsg } from "./errors";
 import { DEV_MSG } from "./messages";
 
@@ -57,6 +61,12 @@ function createErrorFallback(err: unknown): string {
   return DEV_MSG.SITE_CREATE_ERROR;
 }
 
+/** Create-flow wizard steps: identity first, details + create last (#7530, parent #1690). */
+const SITE_CREATE_STEPS: readonly DeveloperCreateWizardStep[] = [
+  { id: "identity", title: DEV_MSG.SITE_WIZ_STEP_IDENTITY },
+  { id: "details", title: DEV_MSG.SITE_WIZ_STEP_DETAILS },
+];
+
 export function SiteCreatePanel({
   onBack,
   onCreated,
@@ -67,12 +77,14 @@ export function SiteCreatePanel({
   const [name, setName] = useState("");
   const [description, setDescription] = useState("");
   const [baseUrl, setBaseUrl] = useState("");
+  const [createStep, setCreateStep] = useState(0);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const inflight = useRef(false);
 
   const canSave = !busy && isSiteCreateReady({ name });
+  const canAdvanceCreate = !busy && isSiteCreateReady({ name });
 
   function writeBody(): SiteWriteBody {
     const body: SiteWriteBody = { name: normalizeSiteName(name) };
@@ -105,51 +117,26 @@ export function SiteCreatePanel({
     }
   }
 
-  return (
-    <div data-testid="developer-site-create">
-      <button
-        type="button"
-        onClick={onBack}
-        data-testid="developer-site-create-back"
-        aria-label={DEV_MSG.SITE_BACK}
-        style={backButton}
-      >
-        ← {DEV_MSG.SITE_BACK}
-      </button>
+  const identityFields = (
+    <div style={fieldStyle}>
+      <label htmlFor="site-create-name">{DEV_MSG.SITE_FORM_NAME}</label>
+      <input
+        id="site-create-name"
+        data-testid="developer-site-create-name"
+        style={{ ...inputStyle, fontFamily: "monospace" }}
+        value={name}
+        disabled={busy}
+        onChange={(e) => setName(e.target.value)}
+        autoComplete="off"
+      />
+      <span style={{ color: catalogColors.muted, fontSize: "0.85rem" }}>
+        {DEV_MSG.SITE_NAME_HINT}
+      </span>
+    </div>
+  );
 
-      {error ? (
-        <div role="alert" data-testid="developer-site-create-error" style={errorAlert}>
-          {error}
-        </div>
-      ) : null}
-
-      {notice ? (
-        <div data-testid="developer-site-create-notice" style={{ color: "#276749" }}>
-          {notice}
-        </div>
-      ) : null}
-
-      <header style={{ marginBottom: "16px" }}>
-        <h2 style={{ margin: "0 0 4px" }} data-testid="developer-site-create-title">
-          {DEV_MSG.SITE_NEW}
-        </h2>
-      </header>
-
-      <div style={fieldStyle}>
-        <label htmlFor="site-create-name">{DEV_MSG.SITE_FORM_NAME}</label>
-        <input
-          id="site-create-name"
-          data-testid="developer-site-create-name"
-          style={{ ...inputStyle, fontFamily: "monospace" }}
-          value={name}
-          disabled={busy}
-          onChange={(e) => setName(e.target.value)}
-          autoComplete="off"
-        />
-        <span style={{ color: catalogColors.muted, fontSize: "0.85rem" }}>
-          {DEV_MSG.SITE_NAME_HINT}
-        </span>
-      </div>
+  const detailsFields = (
+    <>
       <div style={fieldStyle}>
         <label htmlFor="site-create-desc">{DEV_MSG.SITE_FORM_DESCRIPTION}</label>
         <input
@@ -172,34 +159,76 @@ export function SiteCreatePanel({
           onChange={(e) => setBaseUrl(e.target.value)}
         />
       </div>
+    </>
+  );
 
-      <div style={{ display: "flex", gap: "8px", flexWrap: "wrap", marginBottom: "16px" }}>
-        <button
-          type="button"
-          data-testid="developer-site-create-save"
-          aria-label={DEV_MSG.SITE_CREATE_SAVE}
-          disabled={!canSave}
-          onClick={() => void handleCreate()}
-          style={{
-            padding: "8px 16px",
-            background: canSave ? catalogColors.accent : catalogColors.disabled,
-            color: "#fff",
-            border: "none",
-            borderRadius: "4px",
-            cursor: canSave ? "pointer" : "not-allowed",
-          }}
-        >
-          {DEV_MSG.SITE_CREATE_SAVE}
-        </button>
-        <button
-          type="button"
-          data-testid="developer-site-create-cancel"
-          disabled={busy}
-          onClick={onBack}
-        >
-          {DEV_MSG.SITE_BACK}
-        </button>
-      </div>
+  const saveRow = (
+    <div style={{ display: "flex", gap: "8px", flexWrap: "wrap", marginBottom: "16px" }}>
+      <button
+        type="button"
+        data-testid="developer-site-create-save"
+        aria-label={DEV_MSG.SITE_CREATE_SAVE}
+        disabled={!canSave}
+        onClick={() => void handleCreate()}
+        style={{
+          padding: "8px 16px",
+          background: canSave ? catalogColors.accent : catalogColors.disabled,
+          color: "#fff",
+          border: "none",
+          borderRadius: "4px",
+          cursor: canSave ? "pointer" : "not-allowed",
+        }}
+      >
+        {DEV_MSG.SITE_CREATE_SAVE}
+      </button>
+      <button
+        type="button"
+        data-testid="developer-site-create-cancel"
+        disabled={busy}
+        onClick={onBack}
+      >
+        {DEV_MSG.SITE_BACK}
+      </button>
+    </div>
+  );
+
+  return (
+    <div data-testid="developer-site-create">
+      {error ? (
+        <div role="alert" data-testid="developer-site-create-error" style={errorAlert}>
+          {error}
+        </div>
+      ) : null}
+
+      {notice ? (
+        <div data-testid="developer-site-create-notice" style={{ color: "#276749" }}>
+          {notice}
+        </div>
+      ) : null}
+
+      <DeveloperCreateWizardShell
+        testIdPrefix="developer-site-create"
+        title={DEV_MSG.SITE_NEW}
+        titleTestId="developer-site-create-title"
+        exitLabel={DEV_MSG.SITE_BACK}
+        exitTestId="developer-site-create-back"
+        exitAriaLabel={DEV_MSG.SITE_BACK}
+        onExit={onBack}
+        steps={SITE_CREATE_STEPS}
+        stepIndex={createStep}
+        onStepChange={setCreateStep}
+        canAdvance={canAdvanceCreate}
+        busy={busy}
+      >
+        {createStep === 0 ? (
+          identityFields
+        ) : (
+          <>
+            {detailsFields}
+            {saveRow}
+          </>
+        )}
+      </DeveloperCreateWizardShell>
     </div>
   );
 }
