@@ -49,6 +49,8 @@ class PSGadgetRegistryCompilerTest {
       "/gadgetxml/golden/PercAssetStatusGadget.component-package.json";
   private static final String GOLDEN_BULK_UPLOAD =
       "/gadgetxml/golden/perc_bulk_file_upload_gadget.component-package.json";
+  private static final String GOLDEN_COMMENTS =
+      "/gadgetxml/golden/perc_comments_gadget.component-package.json";
   private static final String GOLDEN_CATALOG = "/gadgetxml/golden/gadget-catalog.json";
   private static final String PRODUCT_VERSION = "8.2.0";
 
@@ -207,6 +209,43 @@ class PSGadgetRegistryCompilerTest {
         PSComponentPackageManifestIo.parse(expectedJson),
         reparsed,
         "compiled Bulk Upload gadget package must equal golden fixture");
+  }
+
+  @Test
+  void compileComments_matchesGoldenManifest() throws Exception {
+    PSGadgetRegistryModel model = parseClasspath(FIXTURE_REGISTRY, "GadgetRegistry.xml");
+    PSGadgetRegistryCompileResult result =
+        PSGadgetRegistryCompiler.compile(model, PRODUCT_VERSION);
+
+    // Fifth migration vertical (issue #7692 / parent #2626): the Comments
+    // kind — next non-deprecated Percussion-group entry in registry order
+    // after Bulk Upload (cf. Welcome `cm1_*`, Blogs/Assets `Perc*`, Bulk
+    // Upload first `lowercase_with_underscores`). Same generic compile: id
+    // from the baseuri leaf, group as catalog category, non-deprecated
+    // palette visibility, host-ref target.
+    PSComponentPackageManifest comments =
+        result.getGadgetPackage("perc_comments_gadget");
+    assertNotNull(comments, "Comments gadget package must be present");
+    PSComponentPackageManifestValidator.validate(comments);
+    assertEquals(Boolean.TRUE, comments.getCatalog().getPaletteVisible());
+
+    String expectedJson = readClasspath(GOLDEN_COMMENTS);
+    PSComponentPackageManifest golden = PSComponentPackageManifestIo.parse(expectedJson);
+    PSComponentPackageManifest reparsed =
+        PSComponentPackageManifestIo.parse(PSComponentPackageManifestIo.toJson(comments));
+
+    assertEquals(golden.getSchemaVersion(), reparsed.getSchemaVersion());
+    assertEquals(golden.getId(), reparsed.getId());
+    assertEquals(golden.getName(), reparsed.getName());
+    assertEquals(golden.getVersion(), reparsed.getVersion());
+    assertEquals(golden.getDescription(), reparsed.getDescription());
+    assertEquals(golden.getPublisher(), reparsed.getPublisher());
+    assertEquals(golden.getCatalog(), reparsed.getCatalog());
+    assertEquals(golden.getResources(), reparsed.getResources());
+    assertEquals(
+        PSComponentPackageManifestIo.parse(expectedJson),
+        reparsed,
+        "compiled Comments gadget package must equal golden fixture");
   }
 
   @Test

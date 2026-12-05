@@ -391,6 +391,46 @@ Lowercase id changes nothing — the id is still the `baseuri` leaf and the
 non-deprecated gadget keeps `paletteVisible: true`, exactly as the
 `Perc*`/`cm1_*` kinds.
 
+Fifth worked kind (Comments, next non-deprecated Percussion-group entry in
+registry order after Bulk Upload — one kind per migration vertical, parent
+#2626). Before:
+
+```xml
+		<gadget name="Comments"
+			baseuri="/cm/gadgets/repository/perc_comments_gadget"
+			file="perc_comments_gadget.xml" />
+```
+
+After (normalized `perc_comments_gadget/component-package.json`, trimmed):
+
+```json
+{
+  "schemaVersion": "1.0",
+  "id": "perc_comments_gadget",
+  "name": "Comments",
+  "version": "8.2.0",
+  "description": "Dashboard gadget package for 'Comments' (group=Percussion)",
+  "catalog": {
+    "kind": "gadget",
+    "title": "Comments",
+    "category": "Percussion",
+    "paletteVisible": true
+  },
+  "resources": [
+    {
+      "path": "resources/host-ref.txt",
+      "target": "cm/gadgets/repository/perc_comments_gadget"
+    }
+  ]
+}
+```
+
+Same generic compile once more — single-word display name changes nothing:
+the name carries through to `name`/`title`/`description` verbatim while the id
+stays the `baseuri` leaf. Remaining kinds (Cookie Consent, Forms Tracker, …)
+follow this identical compile (see the per-kind goldens under
+`modules/perc-packages/src/test/resources/gadgetxml/golden/`).
+
 ## Typical emitted layout
 
 After compiling a staging customer package, expect this shape (widget example —
