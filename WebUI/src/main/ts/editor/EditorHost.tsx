@@ -1647,6 +1647,15 @@ export function EditorHost({
   const compareRowRefs = useRef(new Map<string, HTMLTableRowElement>());
   const compareResultsRef = useRef<HTMLDivElement | null>(null);
   const compareRestoredRef = useRef<HTMLDivElement | null>(null);
+  /**
+   * Pending diff-navigation focus target (#7711). handleCompareNav records
+   * the row name here and the post-commit effect below moves focus, so the
+   * focus lands on the committed row node even when the setCompareNavIndex
+   * re-render reconciles rows. A synchronous .focus() before the commit can
+   * be lost when the commit replaces the node, which surfaced as a
+   * full-suite-only flake (status correct, activeElement wrong).
+   */
+  const compareNavFocusPending = useRef<string | null>(null);
   const [workflowHistoryOpen, setWorkflowHistoryOpen] = useState(false);
   const [workflowHistoryBusy, setWorkflowHistoryBusy] = useState(false);
   const [workflowHistoryComments, setWorkflowHistoryComments] = useState<
@@ -5719,8 +5728,8 @@ export function EditorHost({
       Math.max(compareNavIndex + delta, 0),
       names.length - 1,
     );
+    compareNavFocusPending.current = names[next] ?? null;
     setCompareNavIndex(next);
-    compareRowRefs.current.get(names[next])?.focus();
   }
 
   /** Changed compare rows in table order — the diff navigation stops (#6597). */
@@ -5737,6 +5746,21 @@ export function EditorHost({
       compareResultsRef.current?.focus();
     }
   }, [compareResult]);
+  /**
+   * Post-commit diff-navigation focus (#7711). Consumes the pending row name
+   * recorded by handleCompareNav so focus moves after the navigation render
+   * commits. Guarded on the pending ref (not the index) so the compare-run
+   * commit — which resets the index without navigating — keeps focus on the
+   * results region per #6475.
+   */
+  useEffect(() => {
+    const name = compareNavFocusPending.current;
+    if (name == null || compareResult == null) {
+      return;
+    }
+    compareNavFocusPending.current = null;
+    compareRowRefs.current.get(name)?.focus();
+  }, [compareNavIndex, compareResult]);
   useEffect(() => {
     if (compareFieldRestored != null) {
       compareRestoredRef.current?.focus();

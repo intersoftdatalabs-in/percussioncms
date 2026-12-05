@@ -434,8 +434,16 @@ describe("EditorHost revision compare view polish", () => {
       },
       { timeout: COMPARE_WAIT_MS },
     );
-    expect(document.activeElement).toBe(
-      screen.getByTestId("editor-compare-row-body"),
+    // waitFor for #7711: under full-suite contention the post-commit nav
+    // focus can land a tick after the status render commits, so poll like
+    // the results/restored focus assertions above instead of sampling once.
+    await waitFor(
+      () => {
+        expect(document.activeElement).toBe(
+          screen.getByTestId("editor-compare-row-body"),
+        );
+      },
+      { timeout: COMPARE_WAIT_MS },
     );
     expect(next).toHaveProperty("disabled", true);
     expect(prev).toHaveProperty("disabled", false);
@@ -446,8 +454,13 @@ describe("EditorHost revision compare view polish", () => {
       },
       { timeout: COMPARE_WAIT_MS },
     );
-    expect(document.activeElement).toBe(
-      screen.getByTestId("editor-compare-row-sys_title"),
+    await waitFor(
+      () => {
+        expect(document.activeElement).toBe(
+          screen.getByTestId("editor-compare-row-sys_title"),
+        );
+      },
+      { timeout: COMPARE_WAIT_MS },
     );
   });
 
