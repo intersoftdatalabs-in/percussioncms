@@ -80,6 +80,7 @@ describe("multiSelectNewCopy", () => {
     expect(text).toContain("Folders are not copied: News");
     expect(text).toContain("About (HTTP 409)");
     expect(text).toContain("Not every selected item got a new copy");
+    expect(text).toContain("1 copied, 1 skipped, 1 failed");
     expect(text).not.toMatch(/selection was copied/i);
   });
 
@@ -112,7 +113,38 @@ describe("multiSelectNewCopy", () => {
     expect(result.messageText).toContain("Blog");
   });
 
-  it.each([400, 403, 409])(
+  it("posts a duplicated checked row once", async () => {
+    const copyOne = vi.fn(async () => ({ itemId: "9001" }));
+    const result = await copyCheckedItems(
+      [page(), page(), folder(), page()],
+      copyOne,
+    );
+    expect(copyOne).toHaveBeenCalledTimes(1);
+    expect(copyOne).toHaveBeenCalledWith("42");
+    expect(result.copied.map((row) => row.sourceId)).toEqual(["42"]);
+    expect(result.skippedFolderNames).toEqual(["News"]);
+    const text = describeMultiNewCopy(result) ?? "";
+    expect(text).toContain("1 copied, 1 skipped, 0 failed");
+  });
+
+  it("stays silent on a clean batch so success never renders as an error", async () => {
+    const result = await copyCheckedItems([page()], async () => ({
+      itemId: "9001",
+    }));
+    expect(describeMultiNewCopy(result)).toBeUndefined();
+  });
+
+  it("carries summary counts alongside skipped folders", async () => {
+    const result = await copyCheckedItems(
+      [page(), folder(), folder({ id: "8", name: "Blog", path: "/Sites/Demo/Blog/" })],
+      async () => ({ itemId: "9001" }),
+    );
+    const text = describeMultiNewCopy(result) ?? "";
+    expect(text).toContain("1 copied, 2 skipped, 0 failed");
+    expect(text).toContain("Folders are not copied: News, Blog");
+  });
+
+  it.each([400, 403, 404, 409])(
     "HTTP %s on one item is not a full-selection copy",
     async (status) => {
       const shown: string[] = [];

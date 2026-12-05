@@ -217,7 +217,7 @@ async function clickNewCopy(page) {
   }
 }
 
-test.describe("Explorer create a new copy of each multi-selected item (#5247)", () => {
+test.describe("Explorer create a new copy of each multi-selected item (#5247, #7702)", () => {
   test.beforeEach(async ({ page }) => {
     test.setTimeout(120_000);
     await loginAsAdmin(page);
@@ -308,7 +308,7 @@ test.describe("Explorer create a new copy of each multi-selected item (#5247)", 
     },
   );
 
-  for (const status of [400, 403, 409]) {
+  for (const status of [400, 403, 404, 409]) {
     test(
       `HTTP ${status} on one item does not claim the whole selection was copied`,
       { tag: TAGS },
