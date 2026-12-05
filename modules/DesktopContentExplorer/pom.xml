@@ -12,8 +12,8 @@
         <dependency>
             <groupId>org.openjfx</groupId>
             <artifactId>javafx-controls</artifactId>
-            <!-- version from parent javafx.version (21.x LTS; 22+ needs a newer
-                 class-file major than the Java 21 build reads, issue #5621) -->
+            <!-- version from parent javafx.version (25.x LTS, epic #7663; the
+                 Java 25 build baseline reads major 69, issue #5621) -->
         </dependency>
         <dependency>
             <groupId>org.openjfx</groupId>
