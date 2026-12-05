@@ -59,6 +59,8 @@ class PSGadgetRegistryCompilerTest {
       "/gadgetxml/golden/PercGlobalVariablesGadget.component-package.json";
   private static final String GOLDEN_GOOGLE_SETUP =
       "/gadgetxml/golden/perc_google_setup_gadget.component-package.json";
+  private static final String GOLDEN_IFRAME =
+      "/gadgetxml/golden/perc_iframe_gadget.component-package.json";
   private static final String GOLDEN_CATALOG = "/gadgetxml/golden/gadget-catalog.json";
   private static final String PRODUCT_VERSION = "8.2.0";
 
@@ -404,6 +406,43 @@ class PSGadgetRegistryCompilerTest {
         PSComponentPackageManifestIo.parse(expectedJson),
         reparsed,
         "compiled Google Setup gadget package must equal golden fixture");
+  }
+
+  @Test
+  void compileIframe_matchesGoldenManifest() throws Exception {
+    PSGadgetRegistryModel model = parseClasspath(FIXTURE_REGISTRY, "GadgetRegistry.xml");
+    PSGadgetRegistryCompileResult result =
+        PSGadgetRegistryCompiler.compile(model, PRODUCT_VERSION);
+
+    // Tenth migration vertical (issue #7724 / parent #2626): the Iframe
+    // kind — next non-deprecated Percussion-group entry in registry order
+    // after Google Setup (cf. Welcome `cm1_*`, Blogs/Assets/Forms
+    // Tracker/Global Variables `Perc*`, Bulk Upload/Comments/Cookie Consent
+    // `lowercase_with_underscores`). Same generic compile: id from the
+    // baseuri leaf, group as catalog category, non-deprecated palette
+    // visibility, host-ref target.
+    PSComponentPackageManifest iframe = result.getGadgetPackage("perc_iframe_gadget");
+    assertNotNull(iframe, "Iframe gadget package must be present");
+    PSComponentPackageManifestValidator.validate(iframe);
+    assertEquals(Boolean.TRUE, iframe.getCatalog().getPaletteVisible());
+
+    String expectedJson = readClasspath(GOLDEN_IFRAME);
+    PSComponentPackageManifest golden = PSComponentPackageManifestIo.parse(expectedJson);
+    PSComponentPackageManifest reparsed =
+        PSComponentPackageManifestIo.parse(PSComponentPackageManifestIo.toJson(iframe));
+
+    assertEquals(golden.getSchemaVersion(), reparsed.getSchemaVersion());
+    assertEquals(golden.getId(), reparsed.getId());
+    assertEquals(golden.getName(), reparsed.getName());
+    assertEquals(golden.getVersion(), reparsed.getVersion());
+    assertEquals(golden.getDescription(), reparsed.getDescription());
+    assertEquals(golden.getPublisher(), reparsed.getPublisher());
+    assertEquals(golden.getCatalog(), reparsed.getCatalog());
+    assertEquals(golden.getResources(), reparsed.getResources());
+    assertEquals(
+        PSComponentPackageManifestIo.parse(expectedJson),
+        reparsed,
+        "compiled Iframe gadget package must equal golden fixture");
   }
 
   @Test
