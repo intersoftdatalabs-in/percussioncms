@@ -602,7 +602,17 @@ export function TipTapToolbar({ editor, name }: TipTapToolbarProps): React.React
       setLinkError(true);
       return;
     }
-    editor.chain().focus().setLink({ href }).run();
+    // Loud refusal (#7681): the schema can still reject a mark the dialog
+    // accepts (a code-block range takes no marks, for example). A falsy
+    // run used to close the dialog with no change and no message — the
+    // same silent drop the code exclusion caused before the stacked-marks
+    // port. Keep the dialog open on the address error so the author sees
+    // the refusal instead of a no-op Apply.
+    const applied = editor.chain().focus().setLink({ href }).run();
+    if (!applied) {
+      setLinkError(true);
+      return;
+    }
     collapseSelectionToCaret(editor);
     setLinkOpen(false);
   };

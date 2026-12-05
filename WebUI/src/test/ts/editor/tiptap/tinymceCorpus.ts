@@ -69,6 +69,20 @@ export const TINYMCE_CORPUS: readonly TinymceCorpusEntry[] = [
       '<p><a href="https://example.com" target="_blank" rel="noopener">New tab</a></p>',
   },
   {
+    // Linked inline code (#7681): TinyMCE allowed a link on a code run
+    // (anchor outside the code element). The stacked-marks port keeps the
+    // same nesting, so the stored form round-trips with zero drift.
+    name: "linked inline code",
+    tinymce:
+      '<p>See <a href="https://example.com/code"><code>npm run test</code></a> now.</p>',
+  },
+  {
+    // Bold on a code run (#7681): same stacking proof for a second mark.
+    name: "inline code mixed with bold",
+    tinymce:
+      "<p><strong><code>both</code></strong> and <code>plain</code></p>",
+  },
+  {
     name: "image",
     tinymce:
       '<p><img src="https://example.com/i.png" alt="A picture"></p>',

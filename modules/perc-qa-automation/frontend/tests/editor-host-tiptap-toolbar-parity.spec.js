@@ -310,9 +310,9 @@ test.describe("TipTap toolbar parity (slice 2)", () => {
       const puts = [];
       const { editable, pageErrors } = await openEditor(page, state, puts);
 
-      // Second paragraph first: the schema's code mark excludes all other
-      // marks (upstream StarterKit `excludes: "_"`), so code and link are
-      // proven on sibling paragraphs, not stacked on one range.
+      // Second paragraph first: sibling paragraphs keep the original
+      // slice-2 coverage (code and link each proven alone); the #7681 test
+      // below stacks both marks on one range now that the schema allows it.
       // Pin the split before typing (#7684): on a loaded cell the Enter can
       // land before ProseMirror reconciles the click selection and the doc
       // stays a single <p>MoreHi</p>, which then merges the code range and
@@ -365,6 +365,63 @@ test.describe("TipTap toolbar parity (slice 2)", () => {
       await expect(
         reloaded.locator('a[href="https://example.com/parity"]'),
       ).toBeVisible();
+      expect(pageErrors, `console/page errors: ${pageErrors.join(" | ")}`).toEqual([]);
+      await expectNoSeriousA11yViolations(page, {
+        scope: `[data-testid="${TEST_IDS.host}"]`,
+      });
+    },
+  );
+
+  test(
+    "linked inline code stacks, persists via PUT, reloads with zero drift (#7681)",
+    { tag: ["@explorer-content-editor", "@editor", "@html", "@tiptap"] },
+    async ({ page }) => {
+      const state = { savedText: "<p>Hi</p>" };
+      const puts = [];
+      const { editable, pageErrors } = await openEditor(page, state, puts);
+
+      // Inline code on the stored paragraph, then the link dialog over the
+      // same range: pre-#7681 the schema refused the second mark (silent
+      // no-op Apply), now both marks stack like TinyMCE allowed.
+      await editable.locator("text=Hi").click();
+      await page.keyboard.press("Home");
+      await page.keyboard.press("Shift+End");
+      await page.locator('[data-testid="tiptap-code-inline-text"]').click();
+      await expect(editable.locator("code").first()).toContainText("Hi");
+
+      await page.keyboard.press("Home");
+      await page.keyboard.press("Shift+End");
+      await page.locator('[data-testid="tiptap-link-text"]').click();
+      const linkInput = page.locator('[data-testid="tiptap-link-url-text"]');
+      await linkInput.fill("https://example.com/linked-code");
+      await page.locator('[data-testid="tiptap-link-apply-text"]').click();
+      // A loud refusal would leave the dialog open on the error; success
+      // closes it and nests code inside the anchor.
+      await expect(linkInput).toHaveCount(0);
+      const linkedCode = editable.locator(
+        'a[href="https://example.com/linked-code"] code',
+      );
+      await expect(linkedCode).toContainText("Hi");
+
+      // Live Proof: linked inline code rendered through the parity toolbar.
+      await page.screenshot({
+        path: "test-results/live-proof-7681-linked-code.png",
+      });
+
+      const saved = await saveAndReadPut(page, puts);
+      expect(saved).toContain("<code>");
+      expect(saved).toContain('href="https://example.com/linked-code"');
+      await expect(page.getByText(/^Saved$/)).toBeVisible();
+
+      // Reload: the stacked marks come back together (zero drift).
+      await page.goto(editorSpaUrl(BASE_URL, "contentId=42&mode=edit"));
+      await expect(page.locator(`[data-testid="${TEST_IDS.host}"]`)).toBeVisible({
+        timeout: 20_000,
+      });
+      const reloaded = page.locator(`[data-testid="${TEST_IDS.fieldText}"]`);
+      await expect(
+        reloaded.locator('a[href="https://example.com/linked-code"] code'),
+      ).toContainText("Hi");
       expect(pageErrors, `console/page errors: ${pageErrors.join(" | ")}`).toEqual([]);
       await expectNoSeriousA11yViolations(page, {
         scope: `[data-testid="${TEST_IDS.host}"]`,

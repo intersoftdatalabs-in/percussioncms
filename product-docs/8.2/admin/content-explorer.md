@@ -849,9 +849,9 @@ TinyMCE toolbar find the matching control here:
 | `bold` `italic` | **Bold** / **Italic** / **Underline** | Underline is an explicit button on the TipTap toolbar. |
 | `alignleft` `aligncenter` `alignright` `alignjustify` | Alignment group (left, center, right, justify) | Same four alignments, stored as paragraph `text-align`. |
 | `bullist` `numlist` `outdent` `indent` | Lists group (bullet, numbered, outdent, indent) | Pasted Microsoft Word list paragraphs (`MsoListParagraph` / `mso-list` runs) arrive as real bullet/numbered lists with nesting preserved and markers stripped. |
-| `link` `unlink` | **Link** dialog / **Unlink** | The dialog applies an address to the selection; an empty address removes the link. `javascript:` addresses are refused. |
+| `link` `unlink` | **Link** dialog / **Unlink** | The dialog applies an address to the selection; an empty address removes the link. `javascript:` addresses are refused. A link stacks on inline code (and other marks) like TinyMCE allowed; a range the schema cannot link (for example inside a code block) keeps the dialog open on the error instead of a silent no-op Apply (#7681). |
 | `image` | Percussion inline-image dialog | **Browse** picks a CMS page/asset (managed reference) or a typed address saves a manual/external image. |
-| `codesample` plugin | **Inline code** / **Code block** | |
+| `codesample` plugin | **Inline code** / **Code block** | Inline code stacks with links and other marks (`<a href><code>…</code></a>` round-trips with zero drift); code blocks take no marks. |
 | `table` plugin | Tables group: **Insert table**, add/remove row/column, **Delete table**, **Table caption**, **Table properties** | Caption writes a real `<caption>`; properties assign header row/column (`scope`) plus a table summary name. Pasted Word/spreadsheet tables land as real tables (header rows, merged spans, nested tables kept). |
 | `paste_word_valid_elements`, `paste_data_images` | Word-paste sanitizer | Pasted Word content is reduced to the pasted-content contract (basic inline styles, headings, links, lists, plain tables); Word metadata, unsafe markup, and unsafe link addresses are dropped. Pasted data images are kept. |
 | `menubar` (`edit insert view format table tools`) | Dropped | The React host renders toolbar groups only — there is no menu bar. |
