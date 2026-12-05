@@ -385,7 +385,12 @@ template banner renders them in-editor next to the live per-kind counts via
 `DESIGN_MSG.LEGACY_BANNER_LIVE_KINDS` (`Kinds — widgets: {0}, pages: {1},
 gadgets: {2}.`) and `DESIGN_MSG.LEGACY_BANNER_LIVE_PROVENANCE`
 (`Detection: {0}.`), so an operator can tell a fresh scan from last-known
-data without leaving the editor (#7639).
+data without leaving the editor (#7639). The three provenance values are
+TMX-keyed (`LEGACY_BANNER_LIVE_PROVENANCE_LAST_POLL`,
+`LEGACY_BANNER_LIVE_PROVENANCE_ON_DEMAND`,
+`LEGACY_BANNER_LIVE_PROVENANCE_LAST_KNOWN` in `CmsUi.tmx`, English fallback
+as shown here), so non-English sessions translate the value while the
+`Detection: {0}.` shell stays localizable independently (#7655).
 
 ## Step 6 — Remove XML only for converted ids
 

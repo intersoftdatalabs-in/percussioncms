@@ -147,6 +147,12 @@ const KEYS = {
     "perc.ui.design.modern@Kinds — widgets: {0}, pages: {1}, gadgets: {2}.",
   LEGACY_BANNER_LIVE_PROVENANCE:
     "perc.ui.design.modern@Detection: {0}.",
+  LEGACY_BANNER_LIVE_PROVENANCE_LAST_POLL:
+    "perc.ui.design.modern@Last poll detection",
+  LEGACY_BANNER_LIVE_PROVENANCE_ON_DEMAND:
+    "perc.ui.design.modern@On-demand scan",
+  LEGACY_BANNER_LIVE_PROVENANCE_LAST_KNOWN:
+    "perc.ui.design.modern@Last-known detection (rescan failed)",
   LEGACY_BANNER_LIVE_STALE:
     "perc.ui.design.modern@Counts are from the last-known detection — a fresh scan failed. Ask an Admin to retry with ?rescan=true (see the upgrade path runbook).",
   LEGACY_BANNER_REVIEW_ASSEMBLER:

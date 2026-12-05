@@ -20,6 +20,7 @@ import {
   toNonNegativeCount,
   type MigrationStatus,
 } from "../api/developer/migrationStatusApi";
+import { DESIGN_MSG } from "./messages";
 
 /**
  * Short assembler ids that mark a template as legacy-backed for Design-UI
@@ -119,11 +120,13 @@ export function toLiveMigrationCounts(
  * fallback) takes precedence over the raw source so operators never mistake
  * last-known counts for a fresh scan (#7646 / parent #2626).
  *
- * <p>Intentionally plain English (no {@code DESIGN_MSG} key on the label
- * itself): the sibling #7648 slice owned the Design messages catalog when
- * this helper landed, so the label stays helper-produced and the banner
- * wraps it in {@code DESIGN_MSG.LEGACY_BANNER_LIVE_PROVENANCE} (#7639 /
- * parent #2626).
+ * <p>Each label resolves through a {@code DESIGN_MSG} key (TMX-registered in
+ * {@code CmsUi.tmx}, English fallback after {@code @}) so non-English
+ * sessions translate the value while the banner keeps wrapping it in
+ * {@code DESIGN_MSG.LEGACY_BANNER_LIVE_PROVENANCE} (#7655 / parent #2626).
+ * The {@code UNAVAILABLE} source stays a literal: it only surfaces when a
+ * detection ran yet reported no source, so it is a degraded-state marker
+ * rather than a localizable provenance value.
  */
 export function detectionProvenanceLabel(
   status: MigrationStatus | null | undefined,
@@ -132,13 +135,13 @@ export function detectionProvenanceLabel(
     return null;
   }
   if (status.stale === true) {
-    return "Last-known detection (rescan failed)";
+    return DESIGN_MSG.LEGACY_BANNER_LIVE_PROVENANCE_LAST_KNOWN;
   }
   switch (status.detectionSource) {
     case "LAST_POLL":
-      return "Last poll detection";
+      return DESIGN_MSG.LEGACY_BANNER_LIVE_PROVENANCE_LAST_POLL;
     case "ON_DEMAND":
-      return "On-demand scan";
+      return DESIGN_MSG.LEGACY_BANNER_LIVE_PROVENANCE_ON_DEMAND;
     case "UNAVAILABLE":
       return "Detection unavailable";
     default:

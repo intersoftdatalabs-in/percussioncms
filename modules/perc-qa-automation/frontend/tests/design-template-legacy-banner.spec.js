@@ -22,7 +22,9 @@
  * migration entry action). Cleans up by deleting the template from the
  * editor so repeated QA runs do not accumulate fixtures. The stale last-known
  * note (#7638) is asserted conditionally: a cell reporting `stale: true`
- * must show it, a fresh detection must not.
+ * must show it, a fresh detection must not. Provenance values are asserted
+ * source-specifically since #7655 (TMX-keyed DESIGN_MSG labels, English
+ * fallback on the QA cell).
  *
  * Surface-filtered only:
  *   npm run test:surface -- --path tests/design-template-legacy-banner.spec.js
@@ -273,7 +275,16 @@ test.describe("Design legacy-backed deprecation banner (#7611)", () => {
       expect(kindsText).toContain(String(raw.gadgetCount));
       await expect(provenanceLine).toBeVisible({ timeout: 10_000 });
       if (raw.stale === true) {
-        await expect(provenanceLine).toContainText(/last-known detection/i);
+        // Failed-rescan fallback (#7638) takes precedence over the raw
+        // source; TMX-keyed since #7655 (English fallback asserted here).
+        await expect(provenanceLine).toContainText(
+          /last-known detection \(rescan failed\)/i,
+        );
+      } else if (raw.detectionSource === "LAST_POLL") {
+        // Provenance values resolve through DESIGN_MSG TMX keys (#7655).
+        await expect(provenanceLine).toContainText(/last poll detection/i);
+      } else if (raw.detectionSource === "ON_DEMAND") {
+        await expect(provenanceLine).toContainText(/on-demand scan/i);
       } else {
         await expect(provenanceLine).toContainText(/detection/i);
       }
