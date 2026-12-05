@@ -353,6 +353,44 @@ carries through to `name`/`title`/`description` verbatim while the id stays the
 per-kind goldens under
 `modules/perc-packages/src/test/resources/gadgetxml/golden/`).
 
+Fourth worked kind (Bulk Upload, first `lowercase_with_underscores` id in the
+golden set — one kind per migration vertical, parent #2626). Before:
+
+```xml
+		<gadget name="Bulk Upload"
+			baseuri="/cm/gadgets/repository/perc_bulk_file_upload_gadget"
+			file="perc_bulk_file_upload_gadget.xml" />
+```
+
+After (normalized `perc_bulk_file_upload_gadget/component-package.json`, trimmed):
+
+```json
+{
+  "schemaVersion": "1.0",
+  "id": "perc_bulk_file_upload_gadget",
+  "name": "Bulk Upload",
+  "version": "8.2.0",
+  "description": "Dashboard gadget package for 'Bulk Upload' (group=Percussion)",
+  "catalog": {
+    "kind": "gadget",
+    "title": "Bulk Upload",
+    "category": "Percussion",
+    "paletteVisible": true
+  },
+  "resources": [
+    {
+      "path": "resources/host-ref.txt",
+      "target": "cm/gadgets/repository/perc_bulk_file_upload_gadget",
+      "type": "file"
+    }
+  ]
+}
+```
+
+Lowercase id changes nothing — the id is still the `baseuri` leaf and the
+non-deprecated gadget keeps `paletteVisible: true`, exactly as the
+`Perc*`/`cm1_*` kinds.
+
 ## Typical emitted layout
 
 After compiling a staging customer package, expect this shape (widget example —

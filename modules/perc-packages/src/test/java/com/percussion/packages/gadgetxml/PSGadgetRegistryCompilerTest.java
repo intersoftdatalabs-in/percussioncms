@@ -47,6 +47,8 @@ class PSGadgetRegistryCompilerTest {
       "/gadgetxml/golden/PercBlogsGadget.component-package.json";
   private static final String GOLDEN_ASSETS_BY_STATUS =
       "/gadgetxml/golden/PercAssetStatusGadget.component-package.json";
+  private static final String GOLDEN_BULK_UPLOAD =
+      "/gadgetxml/golden/perc_bulk_file_upload_gadget.component-package.json";
   private static final String GOLDEN_CATALOG = "/gadgetxml/golden/gadget-catalog.json";
   private static final String PRODUCT_VERSION = "8.2.0";
 
@@ -169,6 +171,42 @@ class PSGadgetRegistryCompilerTest {
         PSComponentPackageManifestIo.parse(expectedJson),
         reparsed,
         "compiled Assets By Status gadget package must equal golden fixture");
+  }
+
+  @Test
+  void compileBulkUpload_matchesGoldenManifest() throws Exception {
+    PSGadgetRegistryModel model = parseClasspath(FIXTURE_REGISTRY, "GadgetRegistry.xml");
+    PSGadgetRegistryCompileResult result =
+        PSGadgetRegistryCompiler.compile(model, PRODUCT_VERSION);
+
+    // Fourth migration vertical (issue #7690 / parent #2626): the Bulk Upload
+    // kind — first `lowercase_with_underscores` id in the golden set (cf.
+    // Welcome `cm1_*`, Blogs/Assets `Perc*`). Same generic compile: id from
+    // the baseuri leaf, group as catalog category, non-deprecated palette
+    // visibility, host-ref target.
+    PSComponentPackageManifest bulkUpload =
+        result.getGadgetPackage("perc_bulk_file_upload_gadget");
+    assertNotNull(bulkUpload, "Bulk Upload gadget package must be present");
+    PSComponentPackageManifestValidator.validate(bulkUpload);
+    assertEquals(Boolean.TRUE, bulkUpload.getCatalog().getPaletteVisible());
+
+    String expectedJson = readClasspath(GOLDEN_BULK_UPLOAD);
+    PSComponentPackageManifest golden = PSComponentPackageManifestIo.parse(expectedJson);
+    PSComponentPackageManifest reparsed =
+        PSComponentPackageManifestIo.parse(PSComponentPackageManifestIo.toJson(bulkUpload));
+
+    assertEquals(golden.getSchemaVersion(), reparsed.getSchemaVersion());
+    assertEquals(golden.getId(), reparsed.getId());
+    assertEquals(golden.getName(), reparsed.getName());
+    assertEquals(golden.getVersion(), reparsed.getVersion());
+    assertEquals(golden.getDescription(), reparsed.getDescription());
+    assertEquals(golden.getPublisher(), reparsed.getPublisher());
+    assertEquals(golden.getCatalog(), reparsed.getCatalog());
+    assertEquals(golden.getResources(), reparsed.getResources());
+    assertEquals(
+        PSComponentPackageManifestIo.parse(expectedJson),
+        reparsed,
+        "compiled Bulk Upload gadget package must equal golden fixture");
   }
 
   @Test
