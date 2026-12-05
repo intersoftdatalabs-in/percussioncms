@@ -121,19 +121,180 @@ const PRINCIPAL_LABELS: Record<PrincipalListKey, string> = {
   viewPrincipals: "View",
 };
 
-export function FolderSecurityPanel(
-  props: FolderSecurityPanelProps,
-): React.JSX.Element {
+/**
+ * Build the four principal-list drafts rendered by the panel body.
+ * Pure helper extracted so {@link FolderSecurityPanel} only orchestrates
+ * (residual #7706: cognitive=27/cyclomatic=21, max 15 each).
+ */
+function toPrincipalDrafts(
+  permission: PSFolderPermission | undefined,
+): PrincipalListDraft[] {
+  if (!permission) {
+    return [];
+  }
+  return (Object.keys(PRINCIPAL_LABELS) as PrincipalListKey[]).map((level) => ({
+    level,
+    label: PRINCIPAL_LABELS[level],
+    principals: Array.isArray(permission[level]) ? permission[level]! : [],
+  }));
+}
+
+interface LockoutConfirmation {
+  before: PSFolderPermission;
+  after: PSFolderPermission;
+  identities: ReadonlyArray<string>;
+  confirmLockout?: FolderSecurityPanelProps["confirmLockout"];
+}
+
+/**
+ * Self-lockout gate (FR-015). Compares the originally loaded permission
+ * against the edited permission and, when the current user removed
+ * themselves from a level, asks the host (or falls back to
+ * {@code window.confirm}) whether the save may proceed. Resolves
+ * {@code true} when there is no lockout risk or the user confirmed,
+ * {@code false} when the user cancelled or confirmation itself failed.
+ */
+async function confirmSaveWhenLockout(
+  args: LockoutConfirmation,
+): Promise<boolean> {
+  const lockoutLevels = detectSelfLockout(
+    args.before,
+    args.after,
+    args.identities,
+  );
+  if (lockoutLevels.length === 0) {
+    return true;
+  }
+  try {
+    if (args.confirmLockout) {
+      return await args.confirmLockout(
+        lockoutLevels[0]!.level,
+        args.identities,
+      );
+    }
+    return window.confirm(
+      message(EXPLORER_MSG.SECURITY_LOCKOUT_WARNING_BODY),
+    );
+  } catch (err: unknown) {
+    // Host-supplied confirmLockout threw; treat rejection-from-confirm
+    // as "user cancelled" so the save does NOT proceed with no
+    // confirmation. Mitigation for kilo-code-bot PR #1397
+    // thread 3614415910.
+    console.warn(
+      `[FolderSecurityPanel] confirmLockout rejected; aborting save: ${err instanceof Error ? err.message : String(err)}`,
+    );
+    return false;
+  }
+}
+
+/**
+ * Persist the edited properties. Resolves to {@code undefined} on
+ * success or to the surfaced error message when {@code save} rejects.
+ */
+async function persistSecurityProps(
+  save: (props: PSFolderProperties) => Promise<void>,
+  current: PSFolderProperties,
+): Promise<string | undefined> {
+  try {
+    await save(current);
+    return undefined;
+  } catch (err: unknown) {
+    return formatApiError(err, message(EXPLORER_MSG.SECURITY_SAVE_ERROR));
+  }
+}
+
+interface SecuritySaveCompletion {
+  failure: string | undefined;
+  current: PSFolderProperties;
+  setError: (message: string) => void;
+  markSaved: (saved: PSFolderProperties) => void;
+  onSaved?: (props: PSFolderProperties) => void;
+}
+
+/**
+ * Settle the panel after the save transport resolves. A throwing host
+ * {@code onSaved} is surfaced as a save error — the same treatment the
+ * pre-#7706 inline try/catch gave it — so the panel never strands
+ * {@code pendingSave} and `attemptSave` never rejects to the caller.
+ */
+function completeSecuritySave(args: SecuritySaveCompletion): void {
+  if (args.failure !== undefined) {
+    args.setError(args.failure);
+    return;
+  }
+  try {
+    args.markSaved(args.current);
+    args.onSaved?.(args.current);
+  } catch (err: unknown) {
+    args.setError(
+      formatApiError(err, message(EXPLORER_MSG.SECURITY_SAVE_ERROR)),
+    );
+  }
+}
+
+interface SecurityLoadRequest {
+  folderId: string;
+  load: (folderId: string) => Promise<PSFolderProperties>;
+  isCancelled: () => boolean;
+  onLoaded: (props: PSFolderProperties) => void;
+  onFailed: (message: string) => void;
+}
+
+/**
+ * Fetch the folder properties for a panel without initial props and
+ * route the outcome to the state-hook callbacks. Cancellation is
+ * cooperative: late resolutions after unmount / folder switch are
+ * dropped so a stale fetch cannot overwrite fresh state.
+ */
+async function fetchSecurityProps(
+  request: SecurityLoadRequest,
+): Promise<void> {
+  try {
+    const loaded = await request.load(request.folderId);
+    if (request.isCancelled()) {
+      return;
+    }
+    request.onLoaded(loaded);
+  } catch (err: unknown) {
+    if (request.isCancelled()) {
+      return;
+    }
+    request.onFailed(formatApiError(err, message(EXPLORER_MSG.ERROR_GENERIC)));
+  }
+}
+
+interface FolderSecurityState {
+  folderId: string;
+  initial?: PSFolderProperties;
+  load: (folderId: string) => Promise<PSFolderProperties>;
+  save: (props: PSFolderProperties) => Promise<void>;
+  confirmLockout?: FolderSecurityPanelProps["confirmLockout"];
+  currentUserIdentities: ReadonlyArray<string>;
+  onSaved?: (props: PSFolderProperties) => void;
+}
+
+/**
+ * Owns the panel status machine (load / patch / save / retry) so
+ * {@link FolderSecurityPanel} only orchestrates render. Behavior is
+ * identical to the pre-#7706 inline implementation: same initial state,
+ * same load effect, same lockout gate, same post-save snapshot update.
+ */
+function useFolderSecurityState(args: FolderSecurityState): {
+  status: Status;
+  pendingSave: boolean;
+  patchProps: (updater: (p: PSFolderProperties) => PSFolderProperties) => void;
+  attemptSave: () => Promise<void>;
+  retry: () => void;
+} {
   const {
     folderId,
-    currentUserIdentities,
     initial,
-    load = folderProperties,
-    save = saveFolderProperties,
+    load,
+    save,
     confirmLockout,
+    currentUserIdentities,
     onSaved,
-  } = props;
-
+  } = args;
   const [status, setStatus] = useState<Status>(
     initial
       ? { kind: "ready", props: initial, dirty: false }
@@ -161,17 +322,18 @@ export function FolderSecurityPanel(
     }
     let cancelled = false;
     setStatus({ kind: "loading" });
-    load(folderId)
-      .then((props) => {
-        if (cancelled) return;
-        originalPermissionRef.current = props.permission;
-        setStatus({ kind: "ready", props, dirty: false });
-      })
-      .catch((err: unknown) => {
-        if (cancelled) return;
-        const msg = formatApiError(err, message(EXPLORER_MSG.ERROR_GENERIC));
+    void fetchSecurityProps({
+      folderId,
+      load,
+      isCancelled: () => cancelled,
+      onLoaded: (loaded) => {
+        originalPermissionRef.current = loaded.permission;
+        setStatus({ kind: "ready", props: loaded, dirty: false });
+      },
+      onFailed: (msg) => {
         setStatus({ kind: "error", message: msg });
-      });
+      },
+    });
     return () => {
       cancelled = true;
     };
@@ -180,74 +342,96 @@ export function FolderSecurityPanel(
   function patchProps(
     updater: (p: PSFolderProperties) => PSFolderProperties,
   ): void {
-    if (status.kind !== "ready") return;
+    if (status.kind !== "ready") {
+      return;
+    }
     setStatus({ ...status, props: updater(status.props), dirty: true });
   }
 
   async function attemptSave(): Promise<void> {
-    if (status.kind !== "ready" || pendingSave) return;
+    if (status.kind !== "ready" || pendingSave) {
+      return;
+    }
     const current = status.props;
-    if (!current.permission) return;
-
+    if (!current.permission) {
+      return;
+    }
     // Lockout check: compare the original loaded permission against the
     // current edited permission so removing the current user from any
     // level is detected. Without `originalPermissionRef`, `before`
     // and `after` collapse to the same object and the check never
     // fires. Mitigation for kilo-code-bot PR #1397 thread 3614415903.
-    const lockoutLevels = detectSelfLockout(
-      originalPermissionRef.current ?? current.permission,
-      current.permission,
-      currentUserIdentities,
-    );
-
-    if (lockoutLevels.length > 0) {
-      try {
-        const proceed = confirmLockout
-          ? await confirmLockout(lockoutLevels[0]!.level, currentUserIdentities)
-          : window.confirm(message(EXPLORER_MSG.SECURITY_LOCKOUT_WARNING_BODY));
-        if (!proceed) return;
-      } catch (err: unknown) {
-        // Host-supplied confirmLockout threw; treat rejection-from-confirm
-        // as "user cancelled" so the save does NOT proceed with no
-        // confirmation. Mitigation for kilo-code-bot PR #1397
-        // thread 3614415910.
-        console.warn(
-          `[FolderSecurityPanel] confirmLockout rejected; aborting save: ${err instanceof Error ? err.message : String(err)}`,
-        );
-        return;
-      }
+    const proceed = await confirmSaveWhenLockout({
+      before: originalPermissionRef.current ?? current.permission,
+      after: current.permission,
+      identities: currentUserIdentities,
+      confirmLockout,
+    });
+    if (!proceed) {
+      return;
     }
-
     setPendingSave(true);
     try {
-      await save(current);
-      // Snapshot is now the new post-save state.
-      originalPermissionRef.current = current.permission;
-      setStatus({ ...status, dirty: false });
-      onSaved?.(current);
-    } catch (err: unknown) {
-      const msg = formatApiError(err, message(EXPLORER_MSG.SECURITY_SAVE_ERROR));
-      setStatus({ kind: "error", message: msg });
+      const failure = await persistSecurityProps(save, current);
+      completeSecuritySave({
+        failure,
+        current,
+        setError: (msg) => setStatus({ kind: "error", message: msg }),
+        markSaved: (saved) => {
+          // Snapshot is now the new post-save state.
+          originalPermissionRef.current = saved.permission;
+          setStatus({ ...status, dirty: false });
+        },
+        onSaved,
+      });
     } finally {
       setPendingSave(false);
     }
   }
+
+  function retry(): void {
+    setStatus({ kind: "loading" });
+  }
+
+  return { status, pendingSave, patchProps, attemptSave, retry };
+}
+
+export function FolderSecurityPanel(
+  props: FolderSecurityPanelProps,
+): React.JSX.Element {
+  const {
+    folderId,
+    currentUserIdentities,
+    initial,
+    load = folderProperties,
+    save = saveFolderProperties,
+    confirmLockout,
+    onSaved,
+  } = props;
+
+  const { status, pendingSave, patchProps, attemptSave, retry } =
+    useFolderSecurityState({
+      folderId,
+      initial,
+      load,
+      save,
+      confirmLockout,
+      currentUserIdentities,
+      onSaved,
+    });
 
   // Hooks MUST be called in the same order on every render. The
   // loading / error / no-access branches are early returns below;
   // useMemo must run before them or React throws "Rendered more
   // hooks than during the previous render" on the second render
   // (when status transitions loading → ready).
-  const drafts: PrincipalListDraft[] = useMemo(() => {
-    const permission =
-      status.kind === "ready" ? status.props.permission : undefined;
-    if (!permission) return [];
-    return (Object.keys(PRINCIPAL_LABELS) as PrincipalListKey[]).map((k) => ({
-      level: k,
-      label: PRINCIPAL_LABELS[k],
-      principals: Array.isArray(permission[k]) ? permission[k]! : [],
-    }));
-  }, [status]);
+  const drafts: PrincipalListDraft[] = useMemo(
+    () =>
+      toPrincipalDrafts(
+        status.kind === "ready" ? status.props.permission : undefined,
+      ),
+    [status],
+  );
 
   if (status.kind === "loading") {
     return (
@@ -263,7 +447,7 @@ export function FolderSecurityPanel(
         <p>{status.message}</p>
         <button
           type="button"
-          onClick={() => setStatus({ kind: "loading" })}
+          onClick={retry}
           data-testid="folder-security-retry"
         >
           {message(EXPLORER_MSG.RETRY)}
@@ -320,26 +504,48 @@ export function FolderSecurityPanel(
           }
         />
       ))}
-      <div style={{ marginTop: 12 }}>
-        <button
-          type="button"
-          disabled={!editable || !dirty || pendingSave}
-          onClick={() => void attemptSave()}
-          data-testid="folder-security-save"
-        >
-          {pendingSave
-            ? message(EXPLORER_MSG.SECURITY_LOADING)
-            : message(EXPLORER_MSG.CONFIRM_OK)}
-        </button>
-        <span
-          role="status"
-          data-testid="folder-security-dirty"
-          style={{ marginLeft: 8, color: dirty ? "#a00" : "#888" }}
-        >
-          {dirty ? "●" : "○"}
-        </span>
-      </div>
+      <FolderSecuritySaveBar
+        editable={editable}
+        dirty={dirty}
+        pendingSave={pendingSave}
+        onSave={() => void attemptSave()}
+      />
     </section>
+  );
+}
+
+/**
+ * Save row for the security panel: the save button (enabled only when
+ * the session may edit and the working copy is dirty) plus the
+ * dirty indicator dot.
+ */
+function FolderSecuritySaveBar(props: {
+  editable: boolean;
+  dirty: boolean;
+  pendingSave: boolean;
+  onSave: () => void;
+}): React.JSX.Element {
+  const { editable, dirty, pendingSave, onSave } = props;
+  return (
+    <div style={{ marginTop: 12 }}>
+      <button
+        type="button"
+        disabled={!editable || !dirty || pendingSave}
+        onClick={onSave}
+        data-testid="folder-security-save"
+      >
+        {pendingSave
+          ? message(EXPLORER_MSG.SECURITY_LOADING)
+          : message(EXPLORER_MSG.CONFIRM_OK)}
+      </button>
+      <span
+        role="status"
+        data-testid="folder-security-dirty"
+        style={{ marginLeft: 8, color: dirty ? "#a00" : "#888" }}
+      >
+        {dirty ? "●" : "○"}
+      </span>
+    </div>
   );
 }
 
