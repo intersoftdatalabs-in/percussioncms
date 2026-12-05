@@ -1,8 +1,8 @@
-# Dev cms-dts image: JRE 21 + curl + Rhythmyx HEALTHCHECK (#2481).
+# Dev cms-dts image: JRE 25 + curl + Rhythmyx HEALTHCHECK (#2481).
 # Host install is bind-mounted; entrypoint only starts services.
 #
 # Build context is the repo root (see docker-compose.yml cms-dts service).
-FROM eclipse-temurin:21-jre-jammy
+FROM eclipse-temurin:25-jre-jammy
 
 RUN apt-get update \
     && apt-get install -y --no-install-recommends curl ca-certificates bash python3 \
@@ -10,7 +10,7 @@ RUN apt-get update \
 
 WORKDIR /opt/Percussion
 
-# CVE-2026-114938 (GH-6664): defense-in-depth if cached base image precedes Temurin 21.0.13.1+2.
+# CVE-2026-114938 (GH-6664): defense-in-depth if cached base image precedes Temurin 25.0.5.1+.
 ENV JDK_JAVA_OPTIONS="-XX:-UseBASE64Intrinsics"
 
 COPY docker/entrypoint/install-update.py /usr/local/bin/install-update.py

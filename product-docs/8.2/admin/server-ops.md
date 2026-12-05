@@ -86,7 +86,7 @@ fix for GH-6664, 8.2 ships **`-XX:-UseBASE64Intrinsics`** by default across CMS 
 | **CMS (Jetty)** — Windows service, Linux systemd/init.d, `StartJetty` | `jetty/defaults/start.d/jvm.ini` (under `--exec`) | Add `-XX:-UseBASE64Intrinsics` on its own line below `--exec` in `jetty/base/start.d/jvm.ini`. Do **not** put it only in `/etc/default/PercussionCMS` `JAVA_OPTIONS` or outer `StartJetty`, which apply only to the `start.jar` bootstrap JVM rather than the forked server JVM. Once on JDK `21.0.13.1+`, operators may re-enable acceleration with `-XX:+UseBASE64Intrinsics` in `jetty/base/start.d/jvm.ini`. |
 | **DTS (Tomcat)** — Linux service & foreground `TomcatStartup` | `Deployment/Server/bin/setenv.sh`, `setenv.bat`, `TomcatStartup.sh`, `TomcatStartup.bat`, `/etc/default/<ServiceName>` (`CATALINA_OPTS`) | Ensure `CATALINA_OPTS` includes `-XX:-UseBASE64Intrinsics` (before any operator override) and restart DTS. |
 | **DTS (Tomcat)** — Windows service (`Procrun`) | `Deployment/Server/DTSProductionService.bat`, `DTSStagingService.bat` (`++JvmOptions`) | Procrun runs in `--StartMode jvm` and bypasses `setenv.bat`. For existing services, append the flag in place and restart: `tomcat11.exe //US//PercussionProductionDTS ++JvmOptions "-XX:-UseBASE64Intrinsics"` (and `PercussionStagingDTS`). |
-| **Container images** | `docker/cms/Dockerfile`, `docker/matrix/Dockerfile` (`JDK_JAVA_OPTIONS`) | Defense-in-depth if a cached image layer precedes Temurin `21.0.13.1+2`. |
+| **Container images** | `docker/cms/Dockerfile`, `docker/matrix/Dockerfile` (`JDK_JAVA_OPTIONS`) | Defense-in-depth if a cached image layer precedes Temurin `25.0.5.1+`. |
 
 ### Verification
 
