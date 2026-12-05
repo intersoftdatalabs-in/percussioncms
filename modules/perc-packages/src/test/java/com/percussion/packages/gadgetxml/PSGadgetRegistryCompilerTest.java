@@ -45,6 +45,8 @@ class PSGadgetRegistryCompilerTest {
       "/gadgetxml/golden/cm1_welcome_gadget.component-package.json";
   private static final String GOLDEN_BLOGS =
       "/gadgetxml/golden/PercBlogsGadget.component-package.json";
+  private static final String GOLDEN_ASSETS_BY_STATUS =
+      "/gadgetxml/golden/PercAssetStatusGadget.component-package.json";
   private static final String GOLDEN_CATALOG = "/gadgetxml/golden/gadget-catalog.json";
   private static final String PRODUCT_VERSION = "8.2.0";
 
@@ -131,6 +133,42 @@ class PSGadgetRegistryCompilerTest {
         PSComponentPackageManifestIo.parse(expectedJson),
         reparsed,
         "compiled Blogs gadget package must equal golden fixture");
+  }
+
+  @Test
+  void compileAssetsByStatus_matchesGoldenManifest() throws Exception {
+    PSGadgetRegistryModel model = parseClasspath(FIXTURE_REGISTRY, "GadgetRegistry.xml");
+    PSGadgetRegistryCompileResult result =
+        PSGadgetRegistryCompiler.compile(model, PRODUCT_VERSION);
+
+    // Third migration vertical (issue #7659 / parent #2626): the Assets By
+    // Status kind — the inventory-order head of the Percussion group (cf.
+    // Welcome `cm1_*` and Blogs `Perc*` goldens). Same generic compile:
+    // id from the baseuri leaf, group as catalog category, non-deprecated
+    // palette visibility, host-ref target.
+    PSComponentPackageManifest assetsByStatus =
+        result.getGadgetPackage("PercAssetStatusGadget");
+    assertNotNull(assetsByStatus, "Assets By Status gadget package must be present");
+    PSComponentPackageManifestValidator.validate(assetsByStatus);
+    assertEquals(Boolean.TRUE, assetsByStatus.getCatalog().getPaletteVisible());
+
+    String expectedJson = readClasspath(GOLDEN_ASSETS_BY_STATUS);
+    PSComponentPackageManifest golden = PSComponentPackageManifestIo.parse(expectedJson);
+    PSComponentPackageManifest reparsed =
+        PSComponentPackageManifestIo.parse(PSComponentPackageManifestIo.toJson(assetsByStatus));
+
+    assertEquals(golden.getSchemaVersion(), reparsed.getSchemaVersion());
+    assertEquals(golden.getId(), reparsed.getId());
+    assertEquals(golden.getName(), reparsed.getName());
+    assertEquals(golden.getVersion(), reparsed.getVersion());
+    assertEquals(golden.getDescription(), reparsed.getDescription());
+    assertEquals(golden.getPublisher(), reparsed.getPublisher());
+    assertEquals(golden.getCatalog(), reparsed.getCatalog());
+    assertEquals(golden.getResources(), reparsed.getResources());
+    assertEquals(
+        PSComponentPackageManifestIo.parse(expectedJson),
+        reparsed,
+        "compiled Assets By Status gadget package must equal golden fixture");
   }
 
   @Test

@@ -311,8 +311,46 @@ After (normalized `PercBlogsGadget/component-package.json`, trimmed):
 
 Same shape as the Welcome kind: `Perc*` vs `cm1_*` id casing changes nothing —
 the id is still the `baseuri` leaf, the group is still the catalog `category`,
-and a non-deprecated gadget keeps `paletteVisible: true`. Remaining kinds
-follow this identical compile (see the per-kind goldens under
+and a non-deprecated gadget keeps `paletteVisible: true`.
+
+Third worked kind (Assets By Status, inventory-order head of the Percussion
+group — one kind per migration vertical, parent #2626). Before:
+
+```xml
+		<gadget name="Assets By Status"
+			baseuri="/cm/gadgets/repository/PercAssetStatusGadget"
+			file="PercAssetStatusGadget.xml" />
+```
+
+After (normalized `PercAssetStatusGadget/component-package.json`, trimmed):
+
+```json
+{
+  "schemaVersion": "1.0",
+  "id": "PercAssetStatusGadget",
+  "name": "Assets By Status",
+  "version": "8.2.0",
+  "description": "Dashboard gadget package for 'Assets By Status' (group=Percussion)",
+  "catalog": {
+    "kind": "gadget",
+    "title": "Assets By Status",
+    "category": "Percussion",
+    "paletteVisible": true
+  },
+  "resources": [
+    {
+      "path": "resources/host-ref.txt",
+      "target": "cm/gadgets/repository/PercAssetStatusGadget",
+      "type": "file"
+    }
+  ]
+}
+```
+
+Identical compile again: multi-word display name changes nothing — the name
+carries through to `name`/`title`/`description` verbatim while the id stays the
+`baseuri` leaf. Remaining kinds follow this identical compile (see the
+per-kind goldens under
 `modules/perc-packages/src/test/resources/gadgetxml/golden/`).
 
 ## Typical emitted layout

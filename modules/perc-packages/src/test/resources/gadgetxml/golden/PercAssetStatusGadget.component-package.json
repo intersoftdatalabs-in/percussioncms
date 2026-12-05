@@ -1,0 +1,32 @@
+{
+  "schemaVersion": "1.0",
+  "id": "PercAssetStatusGadget",
+  "name": "Assets By Status",
+  "version": "8.2.0",
+  "description": "Dashboard gadget package for 'Assets By Status' (group=Percussion)",
+  "publisher": {
+    "name": "Intersoft Data Labs, Inc.",
+    "url": "https://www.intsof.com"
+  },
+  "dependencies": [],
+  "catalog": {
+    "kind": "gadget",
+    "title": "Assets By Status",
+    "category": "Percussion",
+    "description": "Dashboard gadget package for 'Assets By Status' (group=Percussion)",
+    "author": "Intersoft Data Labs, Inc.",
+    "paletteVisible": true
+  },
+  "contentTypes": [],
+  "templates": [],
+  "slots": [],
+  "resources": [
+    {
+      "path": "resources/host-ref.txt",
+      "target": "cm/gadgets/repository/PercAssetStatusGadget",
+      "type": "file"
+    }
+  ],
+  "userPreferences": [],
+  "cssPreferences": []
+}
