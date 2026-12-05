@@ -55,6 +55,8 @@ class PSGadgetRegistryCompilerTest {
       "/gadgetxml/golden/perc_cookie_consent_gadget.component-package.json";
   private static final String GOLDEN_FORMS_TRACKER =
       "/gadgetxml/golden/PercFormTrackerGadget.component-package.json";
+  private static final String GOLDEN_GLOBAL_VARIABLES =
+      "/gadgetxml/golden/PercGlobalVariablesGadget.component-package.json";
   private static final String GOLDEN_CATALOG = "/gadgetxml/golden/gadget-catalog.json";
   private static final String PRODUCT_VERSION = "8.2.0";
 
@@ -324,6 +326,44 @@ class PSGadgetRegistryCompilerTest {
         PSComponentPackageManifestIo.parse(expectedJson),
         reparsed,
         "compiled Forms Tracker gadget package must equal golden fixture");
+  }
+
+  @Test
+  void compileGlobalVariables_matchesGoldenManifest() throws Exception {
+    PSGadgetRegistryModel model = parseClasspath(FIXTURE_REGISTRY, "GadgetRegistry.xml");
+    PSGadgetRegistryCompileResult result =
+        PSGadgetRegistryCompiler.compile(model, PRODUCT_VERSION);
+
+    // Eighth migration vertical (issue #7698 / parent #2626): the Global
+    // Variables kind — next non-deprecated Percussion-group entry in registry
+    // order after Forms Tracker (cf. Welcome `cm1_*`, Blogs/Assets/Forms
+    // Tracker `Perc*`, Bulk Upload/Comments/Cookie Consent
+    // `lowercase_with_underscores`). Same generic compile: id from the
+    // baseuri leaf, group as catalog category, non-deprecated palette
+    // visibility, host-ref target.
+    PSComponentPackageManifest globalVariables =
+        result.getGadgetPackage("PercGlobalVariablesGadget");
+    assertNotNull(globalVariables, "Global Variables gadget package must be present");
+    PSComponentPackageManifestValidator.validate(globalVariables);
+    assertEquals(Boolean.TRUE, globalVariables.getCatalog().getPaletteVisible());
+
+    String expectedJson = readClasspath(GOLDEN_GLOBAL_VARIABLES);
+    PSComponentPackageManifest golden = PSComponentPackageManifestIo.parse(expectedJson);
+    PSComponentPackageManifest reparsed =
+        PSComponentPackageManifestIo.parse(PSComponentPackageManifestIo.toJson(globalVariables));
+
+    assertEquals(golden.getSchemaVersion(), reparsed.getSchemaVersion());
+    assertEquals(golden.getId(), reparsed.getId());
+    assertEquals(golden.getName(), reparsed.getName());
+    assertEquals(golden.getVersion(), reparsed.getVersion());
+    assertEquals(golden.getDescription(), reparsed.getDescription());
+    assertEquals(golden.getPublisher(), reparsed.getPublisher());
+    assertEquals(golden.getCatalog(), reparsed.getCatalog());
+    assertEquals(golden.getResources(), reparsed.getResources());
+    assertEquals(
+        PSComponentPackageManifestIo.parse(expectedJson),
+        reparsed,
+        "compiled Global Variables gadget package must equal golden fixture");
   }
 
   @Test
