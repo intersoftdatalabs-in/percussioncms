@@ -431,6 +431,47 @@ stays the `baseuri` leaf. Remaining kinds (Cookie Consent, Forms Tracker, …)
 follow this identical compile (see the per-kind goldens under
 `modules/perc-packages/src/test/resources/gadgetxml/golden/`).
 
+Sixth worked kind (Cookie Consent, next non-deprecated Percussion-group entry
+in registry order after Comments — one kind per migration vertical, parent
+#2626). Before:
+
+```xml
+		<gadget name="Cookie Consent"
+			baseuri="/cm/gadgets/repository/perc_cookie_consent_gadget"
+			file="perc_cookie_consent_gadget.xml" />
+```
+
+After (normalized `perc_cookie_consent_gadget/component-package.json`,
+trimmed):
+
+```json
+{
+  "schemaVersion": "1.0",
+  "id": "perc_cookie_consent_gadget",
+  "name": "Cookie Consent",
+  "version": "8.2.0",
+  "description": "Dashboard gadget package for 'Cookie Consent' (group=Percussion)",
+  "catalog": {
+    "kind": "gadget",
+    "title": "Cookie Consent",
+    "category": "Percussion",
+    "paletteVisible": true
+  },
+  "resources": [
+    {
+      "path": "resources/host-ref.txt",
+      "target": "cm/gadgets/repository/perc_cookie_consent_gadget"
+    }
+  ]
+}
+```
+
+Same generic compile yet again — two-word display name changes nothing: the
+name carries through to `name`/`title`/`description` verbatim while the id
+stays the `baseuri` leaf. Remaining kinds (Forms Tracker, Global Variables,
+…) follow this identical compile (see the per-kind goldens under
+`modules/perc-packages/src/test/resources/gadgetxml/golden/`).
+
 ## Typical emitted layout
 
 After compiling a staging customer package, expect this shape (widget example —
