@@ -15,7 +15,7 @@ and installer guidance for the exact build you are deploying.
 ## Before you upgrade
 
 1. **Inventory** current CMS and DTS versions, OS, JDK, and database platform.
-2. **Read** the target release notes for breaking changes, property renames, and required JDK level (**JDK 21** for 8.2; prefer **JDK `21.0.13.1` or later** such as Eclipse Temurin `21.0.13.1+2` for **CVE-2026-114938**).
+2. **Read** the target release notes for breaking changes, property renames, and required JDK level (**JDK 25** for 8.2; prefer **JDK `25.0.5.1` or later** such as Eclipse Temurin `25.0.5.1+2` for **CVE-2026-114938**).
 3. **Back up**:
    - Install tree configuration (Jetty base, `rxconfig`, server properties, custom extensions)
    - Database(s)
@@ -29,7 +29,7 @@ and installer guidance for the exact build you are deploying.
 |------|----------|
 | **8.1.x** | Preferred path into 8.2. Apply latest 8.1.x security patches first when possible, then run the 8.2 installer upgrade mode against a clone of production. |
 | **Older 8.x / CM1 lineage** | Plan multi-hop upgrades (stable intermediate releases) rather than jumping multiple major lines at once. Engage Intersoft support for complex multi-version leaps. |
-| **Customized installs** | Catalog custom Java extensions, XSL/variants, WebUI overlays, and third-party JARs; recompile against the 8.2 toolchain (JDK 21) and retest. Existing **Legacy / XSL** (`legacyAssembler`) templates **keep running** — 8.2 does not force conversion on upgrade. Prefer HTML-first, Markdown, or Velocity for new work; see [XSL and legacyAssembler support](id:admin-xsl-legacy-assembler). Customer **Widget / Page / Gadget definition XML** without a modern package now fails with a clear error instead of loading (dual-run retired, #2852). Convert incrementally before relying on those ids — see [Convert definition XML (dual-run)](id:admin-definition-xml-dual-run). |
+| **Customized installs** | Catalog custom Java extensions, XSL/variants, WebUI overlays, and third-party JARs; recompile against the 8.2 toolchain (JDK 25) and retest. Existing **Legacy / XSL** (`legacyAssembler`) templates **keep running** — 8.2 does not force conversion on upgrade. Prefer HTML-first, Markdown, or Velocity for new work; see [XSL and legacyAssembler support](id:admin-xsl-legacy-assembler). Customer **Widget / Page / Gadget definition XML** without a modern package now fails with a clear error instead of loading (dual-run retired, #2852). Convert incrementally before relying on those ids — see [Convert definition XML (dual-run)](id:admin-definition-xml-dual-run). |
 
 ## Upgrade steps (high level)
 

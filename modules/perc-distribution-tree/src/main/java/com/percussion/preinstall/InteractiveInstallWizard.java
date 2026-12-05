@@ -503,7 +503,7 @@ public final class InteractiveInstallWizard {
         && !"${perc.java.home}".equals(unattended.trim())) {
       return unattended.trim() + " (from -Dperc.java.home)";
     }
-    return "will be selected next (discover Java 21+)";
+    return "will be selected next (discover Java 25+)";
   }
 
   /**

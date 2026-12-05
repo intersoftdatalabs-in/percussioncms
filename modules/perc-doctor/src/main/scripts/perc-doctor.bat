@@ -46,7 +46,7 @@ if not defined JAVA_EXE (
   )
 )
 if not defined JAVA_EXE (
-  echo perc-doctor: java not found. Set JAVA_HOME ^(JDK 21+^) or put java on PATH. 1>&2
+  echo perc-doctor: java not found. Set JAVA_HOME ^(JDK 25+^) or put java on PATH. 1>&2
   exit /b 1
 )
 

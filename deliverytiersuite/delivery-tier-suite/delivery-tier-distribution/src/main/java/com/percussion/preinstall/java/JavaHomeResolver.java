@@ -50,9 +50,9 @@ public final class JavaHomeResolver {
 
   /**
    * Minimum supported major version for CMS / DTS on the 8.2 line. Homes reporting major {@code >=}
-   * this value (21, 22, 25, …) are accepted; older majors (8, 11, 17, …) are rejected.
+   * this value (25, 26, …) are accepted; older majors (8, 11, 17, 21, …) are rejected.
    */
-  public static final int REQUIRED_MAJOR = 21;
+  public static final int REQUIRED_MAJOR = 25;
 
   /** Names of legacy install-dir Java folders consulted in precedence order. */
   public static final List<String> LEGACY_INSTALL_DIR_NAMES = List.of("JRE", "JRE64");

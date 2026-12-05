@@ -25,7 +25,7 @@ Built-in and custom extensions live in modules such as:
 Extensions implement product extension points (assembly exits, workflow actions, content converters,
 and more). New extension code should:
 
-1. Target **JDK 21** APIs used by the 8.2 line.
+1. Target **JDK 25** APIs used by the 8.2 line.
 2. Include unit tests for non-trivial logic.
 3. Avoid non-portable path construction (use `java.nio.file.Path` / `Files`).
 4. Ship with package/resources as required so installs receive them.

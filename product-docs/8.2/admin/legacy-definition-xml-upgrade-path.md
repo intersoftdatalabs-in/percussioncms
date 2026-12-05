@@ -32,7 +32,7 @@ Back up the install tree and database first (see [Upgrade Overview](id:upgrade-o
 
 - CMS install (or staging copy) reachable on the host.
 - A checkout of this repository with `modules/perc-packages` compiled
-  (JDK 21, repo Maven wrapper). All commands below run from `modules/perc-packages`.
+  (JDK 25, repo Maven wrapper). All commands below run from `modules/perc-packages`.
 - A directory for change-record reports (for example `C:\cms-upgrade\reports`
   or `/srv/cms-upgrade/reports`).
 

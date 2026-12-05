@@ -31,13 +31,13 @@ import java.util.Locale;
  * <p>Outcome rules:
  *
  * <ul>
- *   <li>When {@link #unattendedHome} is supplied, validate as a Java home with major 21 or later.
+ *   <li>When {@link #unattendedHome} is supplied, validate as a Java home with major 25 or later.
  *       Fail if invalid. Persist on success.
  *   <li>Otherwise, when {@link #interactivePrompt} is non-null and there are two or more eligible
  *       candidates, prompt the operator to choose.
  *   <li>If there is exactly one eligible candidate, auto-select and log.
  *   <li>If there are zero eligible candidates, fail with a clear error that names the minimum major
- *       version (21 or later).
+ *       version (25 or later).
  * </ul>
  */
 public final class JavaInstallSelection {
@@ -65,7 +65,7 @@ public final class JavaInstallSelection {
   /**
    * Selects and persists the chosen Java home. On success, returns the absolute launcher path of
    * the chosen home; on failure throws {@link JavaSelectionException} with a clear operator message
-   * that mentions the minimum major version (21 or later).
+   * that mentions the minimum major version (25 or later).
    *
    * @return selection outcome describing the chosen home and source
    * @throws java.io.IOException if the properties file cannot be written
@@ -76,7 +76,7 @@ public final class JavaInstallSelection {
     String source;
     if (unattendedHome != null && !unattendedHome.toString().isBlank()) {
       chosen = unattendedHome.toAbsolutePath().normalize();
-      if (!isValidJava21Home(chosen)) {
+      if (!isValidJavaHome(chosen)) {
         throw new JavaSelectionException(
             "Unattended Java home is not a valid Java install: "
                 + chosen
@@ -153,7 +153,7 @@ public final class JavaInstallSelection {
    * Best-effort "is this a Java home with major {@code >=} {@link JavaHomeResolver#REQUIRED_MAJOR}"
    * check using a sibling release file.
    */
-  static boolean isValidJava21Home(Path home) {
+  static boolean isValidJavaHome(Path home) {
     if (home == null || !Files.isDirectory(home)) {
       return false;
     }

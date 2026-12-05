@@ -69,7 +69,7 @@ class InstallJettyServiceJavaHomeTest {
   /**
    * Issue #1804: Procrun classpath must not reference JDK {@code lib/tools.jar}. That JAR was
    * removed in JDK 9+; Maven 3.9+ also rejects the legacy {@code com.sun:tools} systemPath
-   * dependency. Product runtime is JDK 21.
+   * dependency. Product runtime is JDK 25.
    */
   @Test
   void installBat_procrunClasspathDoesNotReferenceToolsJar() throws Exception {

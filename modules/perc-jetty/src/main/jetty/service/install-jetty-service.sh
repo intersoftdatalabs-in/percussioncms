@@ -322,7 +322,7 @@ if [ "$uninstall" != "true" ]; then
 
     # GH-991 / issue #1340: install-time selection wrote <installRoot>/java.properties.
     # Service install MUST use resolve-java-home (java.properties > env > optional
-    # legacy JRE|JRE64 > PATH > fail, major 21+). Do NOT require <installRoot>/JRE
+    # legacy JRE|JRE64 > PATH > fail, major 25+). Do NOT require <installRoot>/JRE
     # and do NOT soft-fail into an unvalidated JRE/JRE64 path.
     # See specs/991-system-java-home/contracts/java-home-resolution.md.
     RESOLVER="${JETTY_ROOT}/resolve-java-home.sh"

@@ -7,16 +7,16 @@ REM
 REM Usage (call):  call resolve-java-home.bat [<install_root>]
 REM                After the call, JAVA_HOME and JAVA are set in the caller's
 REM                environment. On failure the script exits non-zero, prints
-REM                an actionable error that mentions minimum major version 21
-REM                (21 or later) and lists the sources tried.
+REM                an actionable error that mentions minimum major version 25
+REM                (25 or later) and lists the sources tried.
 REM
 REM This file MUST be sourced with `call` (not run directly) so the variables
 REM propagate to the caller. The exit code is preserved via exit /b.
 
 setlocal EnableDelayedExpansion
 
-REM Minimum supported major version (21 or later is accepted).
-set REQUIRED_MAJOR=21
+REM Minimum supported major version (25 or later is accepted).
+set REQUIRED_MAJOR=25
 set RESOLVE_SOURCE=
 set RESOLVE_ERRORS=
 
@@ -83,11 +83,11 @@ goto :main
             set "MAJOR=%%b"
         )
     )
-    REM Accept major >= REQUIRED_MAJOR (21+). Integer compare via GEQ.
+    REM Accept major >= REQUIRED_MAJOR (25+). Integer compare via GEQ.
     if %MAJOR% GEQ %REQUIRED_MAJOR% (
         exit /b 0
     )
-    echo Java major version %MAJOR% is below minimum %REQUIRED_MAJOR% (21 or later required) 1>&2
+    echo Java major version %MAJOR% is below minimum %REQUIRED_MAJOR% (25 or later required) 1>&2
     exit /b 1
 
 REM ----- source 1: install-root java.properties -----

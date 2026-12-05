@@ -141,7 +141,7 @@ Manual fallback (same locations the detector scans):
 
 ### 2. Convert XML to a modern component package
 
-Compilers live in the `perc-packages` module (JDK 21, repo Maven wrapper). They **read**
+Compilers live in the `perc-packages` module (JDK 25, repo Maven wrapper). They **read**
 legacy XML as **upgrade input** and **emit** `component-package.json` plus artifacts.
 They are not a new authoring format.
 

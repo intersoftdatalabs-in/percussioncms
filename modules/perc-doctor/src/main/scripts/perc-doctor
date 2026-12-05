@@ -39,7 +39,7 @@ if [[ -n "${JAVA_HOME:-}" && -x "${JAVA_HOME}/bin/java" ]]; then
 elif command -v java >/dev/null 2>&1; then
   JAVA="$(command -v java)"
 else
-  echo "perc-doctor: java not found. Set JAVA_HOME (JDK 21+) or put java on PATH." >&2
+  echo "perc-doctor: java not found. Set JAVA_HOME (JDK 25+) or put java on PATH." >&2
   exit 1
 fi
 

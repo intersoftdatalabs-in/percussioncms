@@ -36,7 +36,7 @@ import java.util.Properties;
  * <p>The contract (see {@code specs/991-system-java-home/contracts/java-properties-contract.md})
  * defines the file as a standard Java {@code .properties} file carrying at least {@code JAVA_HOME}
  * (absolute JRE/JDK home) and ideally {@code JAVA} (absolute launcher path). Writers must validate
- * that the selected home reports major version 21 before persisting and must merge with existing
+ * that the selected home reports major version 25 before persisting and must merge with existing
  * keys so unrelated settings survive.
  */
 public final class JavaPropertiesSupport {
