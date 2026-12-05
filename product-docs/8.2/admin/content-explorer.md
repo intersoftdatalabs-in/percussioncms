@@ -38,7 +38,12 @@ selection or a folder is named in the toolbar error and does not call approve.
 A selection that is not a page or asset is named the same way. HTTP **400**
 (invalid id, item not on a site, or the transition was rejected), **403**
 (publish not allowed), and **409** (shared assets blocked approval) stay as
-errors and do not mark the row approved. This is not unapprove, not remove from
+errors and do not mark the row approved. Checking two or more rows runs one
+confirm (**Approve {count} selected items ...?**) that approves each checked
+page or asset, names skipped folders up front (**Folders are not approved:
+{names}**), and reports per-row failures (**Not every selected item was
+approved. {name} (HTTP {status})**); cancel approves nothing and partial
+HTTP failures never claim whole-selection success (#7701). This is not unapprove, not remove from
 the queue, and not PublishingShell incremental publish.
 
 **Unapprove on incremental** is always on the same toolbar. It asks **Unapprove
@@ -51,7 +56,12 @@ server. An empty selection or a folder is named in the toolbar error and does
 not call unapprove. HTTP **400** (invalid id, not on a site, not on the queue,
 or the reject transition was rejected), **403** (publish not allowed), and
 **409** (item state blocked the transition) stay as errors and do not clear
-**Approved**. This is not approve, and it does not remove the item from the
+**Approved**. Checking two or more rows runs one confirm (**Unapprove {count}
+selected items ...?**) that unapproves each checked page or asset, names
+skipped folders up front (**Folders are not unapproved: {names}**), and reports
+per-row failures (**Not every selected item was unapproved. {name} (HTTP
+{status})**); cancel unapproves nothing and partial HTTP failures never claim
+whole-selection success (#7701). This is not approve, and it does not remove the item from the
 queue.
 
 **Remove from incremental queue** is always on the same toolbar. It asks

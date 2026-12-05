@@ -2666,6 +2666,29 @@ function ContentExplorerShellInner({
             pickSlotCreate,
             pickSlotTemplateSlot,
           });
+          // Multi-select approve/unapprove batches (#7701) report per-row
+          // outcomes with messageText and no outcome flag, so badge ids
+          // merge on every rest result — including partial successes.
+          if (result.approvedItemIds) {
+            const approvedIds = result.approvedItemIds;
+            setApprovedIncrementalIds((prev) => {
+              const next = new Set(prev);
+              for (const approvedId of approvedIds) {
+                next.add(approvedId);
+              }
+              return next;
+            });
+          }
+          if (result.unapprovedItemIds) {
+            const unapprovedIds = result.unapprovedItemIds;
+            setApprovedIncrementalIds((prev) => {
+              const next = new Set(prev);
+              for (const unapprovedId of unapprovedIds) {
+                next.delete(unapprovedId);
+              }
+              return next;
+            });
+          }
           if (result.outcome === "success") {
             const msg =
               result.messageText ?? message(result.messageKey ?? "");

@@ -36,8 +36,12 @@ import {
   createPromotableVersion,
 } from "../api/contentExplorer/itemCopyApi";
 import {
+  approveSelectedItemsToIncrementalQueue,
   approveSelectedItemToIncrementalQueue,
+  describeApproveBatch,
+  describeUnapproveBatch,
   removeSelectedItemFromIncrementalQueue,
+  unapproveSelectedItemsOnIncrementalQueue,
   unapproveSelectedItemOnIncrementalQueue,
 } from "../api/contentExplorer/incrementalApproveApi";
 import { del, isApiError } from "../api/client";
@@ -433,6 +437,10 @@ export interface ActionDispatchResult {
   approvedItemId?: string;
   /** Item id whose approved mark is cleared only after the server accepts unapprove. */
   unapprovedItemId?: string;
+  /** Multi-select (#7701): ids the list may mark approved after the batch accepts them. */
+  approvedItemIds?: string[];
+  /** Multi-select (#7701): ids whose approved mark is cleared after the batch accepts them. */
+  unapprovedItemIds?: string[];
   /** Item id removed from the queue only after the server accepts the remove. */
   removedItemId?: string;
 }
@@ -2261,7 +2269,93 @@ function incrementalTargetError(
   return undefined;
 }
 
-/** Approve the selected item onto the incremental queue. */
+/**
+ * Approve a checked multi-selection (#7701). One confirm, folders named
+ * and skipped, per-item 400/403/404/409 named, cancel approves nothing.
+ */
+async function approveMultiSelection(
+  ctx: ActionDispatchContext,
+  items: readonly PSPathItem[],
+): Promise<ActionDispatchResult> {
+  const eligibleCount = items.filter((row) => !isFolder(row)).length;
+  if (eligibleCount === 0) {
+    return {
+      kind: "rest",
+      messageKey: EXPLORER_MSG.APPROVE_INCREMENTAL_NOTHING_ELIGIBLE,
+      messageText: message(EXPLORER_MSG.APPROVE_INCREMENTAL_NOTHING_ELIGIBLE),
+    };
+  }
+  const confirmBody = message(EXPLORER_MSG.CONFIRM_APPROVE_INCREMENTAL_MULTI)
+    .split("{count}")
+    .join(String(eligibleCount));
+  const ok = (ctx.confirm ?? ((b) => window.confirm(b)))(confirmBody);
+  if (!ok) {
+    return { kind: "rest" };
+  }
+  const runOne = ctx.approveIncremental
+    ? (id: string) => ctx.approveIncremental!(id)
+    : (id: string) => approveSelectedItemToIncrementalQueue(id);
+  const result = await approveSelectedItemsToIncrementalQueue(items, runOne);
+  const messageText = describeApproveBatch(result);
+  const anyOk = result.okIds.length > 0;
+  const incomplete = result.failures.length > 0;
+  return {
+    kind: "rest",
+    refresh: anyOk,
+    messageText,
+    messageKey: incomplete
+      ? EXPLORER_MSG.APPROVE_INCREMENTAL_BATCH_INCOMPLETE
+      : messageText
+        ? EXPLORER_MSG.APPROVE_INCREMENTAL_SKIPPED_FOLDERS
+        : undefined,
+    approvedItemIds: result.okIds,
+  };
+}
+
+/**
+ * Unapprove a checked multi-selection (#7701). One confirm, folders named
+ * and skipped, per-item 400/403/404/409 named, cancel unapproves nothing.
+ */
+async function unapproveMultiSelection(
+  ctx: ActionDispatchContext,
+  items: readonly PSPathItem[],
+): Promise<ActionDispatchResult> {
+  const eligibleCount = items.filter((row) => !isFolder(row)).length;
+  if (eligibleCount === 0) {
+    return {
+      kind: "rest",
+      messageKey: EXPLORER_MSG.UNAPPROVE_INCREMENTAL_NOTHING_ELIGIBLE,
+      messageText: message(EXPLORER_MSG.UNAPPROVE_INCREMENTAL_NOTHING_ELIGIBLE),
+    };
+  }
+  const confirmBody = message(EXPLORER_MSG.CONFIRM_UNAPPROVE_INCREMENTAL_MULTI)
+    .split("{count}")
+    .join(String(eligibleCount));
+  const ok = (ctx.confirm ?? ((b) => window.confirm(b)))(confirmBody);
+  if (!ok) {
+    return { kind: "rest" };
+  }
+  const runOne = ctx.unapproveIncremental
+    ? (id: string) => ctx.unapproveIncremental!(id)
+    : (id: string) => unapproveSelectedItemOnIncrementalQueue(id);
+  const result = await unapproveSelectedItemsOnIncrementalQueue(items, runOne);
+  const messageText = describeUnapproveBatch(result);
+  const anyOk = result.okIds.length > 0;
+  const incomplete = result.failures.length > 0;
+  return {
+    kind: "rest",
+    refresh: anyOk,
+    messageText,
+    messageKey: incomplete
+      ? EXPLORER_MSG.UNAPPROVE_INCREMENTAL_BATCH_INCOMPLETE
+      : messageText
+        ? EXPLORER_MSG.UNAPPROVE_INCREMENTAL_SKIPPED_FOLDERS
+        : undefined,
+    unapprovedItemIds: result.okIds,
+  };
+}
+
+/** Approve the selected item(s) onto the incremental queue. */
 async function handleApproveIncrementalAction(
   action: MenuAction,
   ctx: ActionDispatchContext,
@@ -2270,6 +2364,10 @@ async function handleApproveIncrementalAction(
   const { item } = seen;
   if (seen.name !== "approve_incremental") {
     return undefined;
+  }
+  const checked = ctx.selectedItems ?? [];
+  if (checked.length >= 2) {
+    return approveMultiSelection(ctx, checked);
   }
   const approveId = item?.id == null ? "" : String(item.id).trim();
   const invalid = incrementalTargetError(item, approveId, {
@@ -2312,7 +2410,7 @@ async function handleApproveIncrementalAction(
   };
 }
 
-/** Clear the approved mark for the selected item on the incremental queue. */
+/** Clear the approved mark for the selected item(s) on the incremental queue. */
 async function handleUnapproveIncrementalAction(
   action: MenuAction,
   ctx: ActionDispatchContext,
@@ -2321,6 +2419,10 @@ async function handleUnapproveIncrementalAction(
   const { item } = seen;
   if (seen.name !== "unapprove_incremental") {
     return undefined;
+  }
+  const checked = ctx.selectedItems ?? [];
+  if (checked.length >= 2) {
+    return unapproveMultiSelection(ctx, checked);
   }
   const unapproveId = item?.id == null ? "" : String(item.id).trim();
   const invalid = incrementalTargetError(item, unapproveId, {
