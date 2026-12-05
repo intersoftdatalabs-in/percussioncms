@@ -45,6 +45,10 @@ import {
 import type { SlotAssociationSummary, SlotDetail } from "../api/developer/types";
 import { catalogColors, backButton, errorAlert, metaGrid, monoCell, tableHeaderRow, tableRow } from "./catalogStyles";
 import { CatalogConfirmDialog } from "./CatalogConfirmDialog";
+import {
+  DeveloperCreateWizardShell,
+  type DeveloperCreateWizardStep,
+} from "./DeveloperCreateWizardShell";
 import { panelErrMsg } from "./errors";
 import { DEV_MSG } from "./messages";
 import { savedSlotDescription, slotDescriptionWrite, storedSlotDescription } from "./slotDescription";
@@ -60,6 +64,12 @@ const inputStyle: React.CSSProperties = {
   width: "100%",
   boxSizing: "border-box",
 };
+
+/** Create-flow wizard steps: identity first, type + create last (#7641, parent #1690). */
+const SLOT_CREATE_STEPS: readonly DeveloperCreateWizardStep[] = [
+  { id: "identity", title: DEV_MSG.SLOT_WIZ_STEP_IDENTITY },
+  { id: "details", title: DEV_MSG.SLOT_WIZ_STEP_DETAILS },
+];
 
 function guidKey(g: { stringValue?: string; uuid?: number } | undefined, fallback: string): string {
   if (g?.stringValue) return g.stringValue;
@@ -197,6 +207,8 @@ export function SlotDetailPanel({
 }): React.ReactElement {
   const [createdKey, setCreatedKey] = useState<string | null>(null);
   const isNew = idOrName == null && createdKey == null;
+  /** Create-flow wizard step (0 = identity, 1 = type and create). */
+  const [createStep, setCreateStep] = useState(0);
   const [detail, setDetail] = useState<SlotDetail | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -352,6 +364,10 @@ export function SlotDetailPanel({
       dirty &&
       !nameInvalid &&
       !(nameDirty && detail?.systemSlot);
+  // Step-0 Continue gate mirrors the identity half of canSave: name readiness
+  // only (slot type defaults to REGULAR and stays valid until changed).
+  const canAdvanceCreate =
+    !busy && isSlotCreateReady({ name, slotType });
 
   function removeAssociation(index: number) {
     if (!heldLock) return;
@@ -840,6 +856,138 @@ export function SlotDetailPanel({
   const gaps = slotDesignGaps(detail?.designGaps);
   const finderEditable = !isNew && heldLock && !busy;
   const assocEditable = finderEditable;
+  // Shared step bodies: edit mode renders them flat; create mode renders
+  // them inside the wizard shell (#7641, parent #1690). Testids unchanged.
+  const nameLabelFields = (
+    <>
+            <div style={{ marginTop: "12px" }}>
+              <label htmlFor="slot-name" style={{ display: "block", marginBottom: 4 }}>
+                {DEV_MSG.SLOT_FORM_NAME}
+              </label>
+              <input
+                id="slot-name"
+                data-testid="developer-slot-name"
+                style={{ ...inputStyle, fontFamily: "monospace" }}
+                value={name}
+                disabled={busy || (!isNew && !!detail?.systemSlot)}
+                onChange={(e) => setName(e.target.value)}
+                autoComplete="off"
+              />
+              {!isNew && detail?.systemSlot ? (
+                <span style={{ color: catalogColors.muted, fontSize: "0.85rem" }}>
+                  {DEV_MSG.SLOT_NAME_READONLY}
+                </span>
+              ) : null}
+            </div>
+            <div style={{ marginTop: "12px" }}>
+              <label htmlFor="slot-label" style={{ display: "block", marginBottom: 4 }}>
+                {DEV_MSG.SLOT_FORM_LABEL}
+              </label>
+              <input
+                id="slot-label"
+                data-testid="developer-slot-label"
+                style={inputStyle}
+                value={label}
+                disabled={busy}
+                onChange={(e) => setLabel(e.target.value)}
+              />
+            </div>
+    </>
+  );
+
+  const descriptionField = (
+            <div style={{ marginTop: "12px" }}>
+              <label htmlFor="slot-desc" style={{ display: "block", marginBottom: 4 }}>
+                {DEV_MSG.SLOT_FORM_DESCRIPTION}
+              </label>
+              <input
+                id="slot-desc"
+                data-testid="developer-slot-description"
+                style={inputStyle}
+                value={description}
+                disabled={busy}
+                onChange={(e) => setDescription(e.target.value)}
+              />
+            </div>
+  );
+
+  const slotTypeField = (
+              <div style={{ marginTop: "12px" }}>
+                <label htmlFor="slot-type" style={{ display: "block", marginBottom: 4 }}>
+                  {DEV_MSG.SLOT_FORM_TYPE}
+                </label>
+                <select
+                  id="slot-type"
+                  data-testid="developer-slot-type"
+                  style={inputStyle}
+                  value={slotType}
+                  disabled={busy}
+                  onChange={(e) => setSlotType(e.target.value)}
+                >
+                  <option value="REGULAR">{DEV_MSG.SLOT_TYPE_REGULAR}</option>
+                  <option value="INLINE">{DEV_MSG.SLOT_TYPE_INLINE}</option>
+                </select>
+              </div>
+  );
+
+  const saveRow = (
+          <div style={{ display: "flex", gap: "8px", flexWrap: "wrap", marginBottom: "16px" }}>
+            <button
+              type="button"
+              data-testid="developer-slot-save"
+              aria-label={DEV_MSG.SLOT_SAVE}
+              disabled={!canSave}
+              onClick={() => void handleSave()}
+              style={{
+                padding: "8px 16px",
+                background: canSave ? catalogColors.accent : catalogColors.disabled,
+                color: "#fff",
+                border: "none",
+                borderRadius: "4px",
+                cursor: canSave ? "pointer" : "not-allowed",
+              }}
+            >
+              {DEV_MSG.SLOT_SAVE}
+            </button>
+            <button
+              type="button"
+              data-testid="developer-slot-cancel"
+              disabled={busy}
+              onClick={() => void handleCancel()}
+              style={{
+                padding: "8px 16px",
+                background: "transparent",
+                border: `1px solid ${catalogColors.softBorder}`,
+                borderRadius: "4px",
+                cursor: "pointer",
+              }}
+            >
+              {DEV_MSG.SLOT_CANCEL}
+            </button>
+            {!isNew && writeKey ? (
+              <button
+                type="button"
+                data-testid="developer-slot-delete"
+                aria-label={DEV_MSG.SLOT_DELETE}
+                disabled={busy}
+                onClick={requestDelete}
+                style={{
+                  padding: "8px 16px",
+                  background: "#c53030",
+                  color: "#fff",
+                  border: "none",
+                  borderRadius: "4px",
+                  cursor: busy ? "wait" : "pointer",
+                  marginLeft: "auto",
+                }}
+              >
+                {DEV_MSG.SLOT_DELETE}
+              </button>
+            ) : null}
+          </div>
+
+  );
+
   const title = isNew
     ? DEV_MSG.SLOT_NEW
     : label || detail?.name || idOrName || DEV_MSG.SLOT_NEW;
@@ -847,6 +995,7 @@ export function SlotDetailPanel({
 
   return (
     <div data-testid="developer-slot-detail">
+      {!isNew ? (
       <button
         type="button"
         onClick={() => void handleBack()}
@@ -856,6 +1005,7 @@ export function SlotDetailPanel({
       >
         ← {DEV_MSG.SLOT_BACK}
       </button>
+      ) : null}
 
       {error ? (
         <div role="alert" data-testid="developer-slot-detail-error" style={errorAlert}>
@@ -935,6 +1085,35 @@ export function SlotDetailPanel({
 
       {showForm ? (
         <>
+          {isNew ? (
+            <DeveloperCreateWizardShell
+              testIdPrefix="developer-slot-create"
+              title={DEV_MSG.SLOT_NEW}
+              titleTestId="developer-slot-detail-title"
+              exitLabel={DEV_MSG.SLOT_BACK}
+              exitTestId="developer-slot-back"
+              exitAriaLabel="Back to slots list"
+              onExit={onBack}
+              steps={SLOT_CREATE_STEPS}
+              stepIndex={createStep}
+              onStepChange={setCreateStep}
+              canAdvance={canAdvanceCreate}
+              busy={busy}
+            >
+              {createStep === 0 ? (
+                <>
+                  {nameLabelFields}
+                  {descriptionField}
+                </>
+              ) : (
+                <>
+                  {slotTypeField}
+                  {saveRow}
+                </>
+              )}
+            </DeveloperCreateWizardShell>
+          ) : (
+            <>
           <header style={{ marginBottom: "16px" }}>
             <h2 style={{ margin: "0 0 4px" }} data-testid="developer-slot-detail-title">
               {title}
@@ -948,38 +1127,7 @@ export function SlotDetailPanel({
                 {detail.guid?.stringValue ? ` · ${detail.guid.stringValue}` : ""}
               </div>
             ) : null}
-            <div style={{ marginTop: "12px" }}>
-              <label htmlFor="slot-name" style={{ display: "block", marginBottom: 4 }}>
-                {DEV_MSG.SLOT_FORM_NAME}
-              </label>
-              <input
-                id="slot-name"
-                data-testid="developer-slot-name"
-                style={{ ...inputStyle, fontFamily: "monospace" }}
-                value={name}
-                disabled={busy || (!isNew && !!detail?.systemSlot)}
-                onChange={(e) => setName(e.target.value)}
-                autoComplete="off"
-              />
-              {!isNew && detail?.systemSlot ? (
-                <span style={{ color: catalogColors.muted, fontSize: "0.85rem" }}>
-                  {DEV_MSG.SLOT_NAME_READONLY}
-                </span>
-              ) : null}
-            </div>
-            <div style={{ marginTop: "12px" }}>
-              <label htmlFor="slot-label" style={{ display: "block", marginBottom: 4 }}>
-                {DEV_MSG.SLOT_FORM_LABEL}
-              </label>
-              <input
-                id="slot-label"
-                data-testid="developer-slot-label"
-                style={inputStyle}
-                value={label}
-                disabled={busy}
-                onChange={(e) => setLabel(e.target.value)}
-              />
-            </div>
+            {nameLabelFields}
             {!isNew && detail ? (
               <section
                 data-testid="developer-slot-set-label"
@@ -1084,19 +1232,7 @@ export function SlotDetailPanel({
                 )}
               </section>
             ) : null}
-            <div style={{ marginTop: "12px" }}>
-              <label htmlFor="slot-desc" style={{ display: "block", marginBottom: 4 }}>
-                {DEV_MSG.SLOT_FORM_DESCRIPTION}
-              </label>
-              <input
-                id="slot-desc"
-                data-testid="developer-slot-description"
-                style={inputStyle}
-                value={description}
-                disabled={busy}
-                onChange={(e) => setDescription(e.target.value)}
-              />
-            </div>
+            {descriptionField}
             {!isNew && detail ? (
               <section
                 data-testid="developer-slot-set-description"
@@ -1201,24 +1337,6 @@ export function SlotDetailPanel({
                 )}
               </section>
             ) : null}
-            {isNew ? (
-              <div style={{ marginTop: "12px" }}>
-                <label htmlFor="slot-type" style={{ display: "block", marginBottom: 4 }}>
-                  {DEV_MSG.SLOT_FORM_TYPE}
-                </label>
-                <select
-                  id="slot-type"
-                  data-testid="developer-slot-type"
-                  style={inputStyle}
-                  value={slotType}
-                  disabled={busy}
-                  onChange={(e) => setSlotType(e.target.value)}
-                >
-                  <option value="REGULAR">{DEV_MSG.SLOT_TYPE_REGULAR}</option>
-                  <option value="INLINE">{DEV_MSG.SLOT_TYPE_INLINE}</option>
-                </select>
-              </div>
-            ) : (
               <dl style={metaGrid}>
                 <dt>{DEV_MSG.SLOT_META_TYPE}</dt>
                 <dd style={{ margin: 0 }} data-testid="developer-slot-type-value">
@@ -1229,7 +1347,6 @@ export function SlotDetailPanel({
                   {detail?.systemSlot ? DEV_MSG.YES : DEV_MSG.NO}
                 </dd>
               </dl>
-            )}
             {!isNew && detail ? (
               <>
                 <p style={{ color: catalogColors.muted, fontSize: "0.9rem" }}>
@@ -1542,61 +1659,7 @@ export function SlotDetailPanel({
             </>
           ) : null}
 
-          <div style={{ display: "flex", gap: "8px", flexWrap: "wrap", marginBottom: "16px" }}>
-            <button
-              type="button"
-              data-testid="developer-slot-save"
-              aria-label={DEV_MSG.SLOT_SAVE}
-              disabled={!canSave}
-              onClick={() => void handleSave()}
-              style={{
-                padding: "8px 16px",
-                background: canSave ? catalogColors.accent : catalogColors.disabled,
-                color: "#fff",
-                border: "none",
-                borderRadius: "4px",
-                cursor: canSave ? "pointer" : "not-allowed",
-              }}
-            >
-              {DEV_MSG.SLOT_SAVE}
-            </button>
-            <button
-              type="button"
-              data-testid="developer-slot-cancel"
-              disabled={busy}
-              onClick={() => void handleCancel()}
-              style={{
-                padding: "8px 16px",
-                background: "transparent",
-                border: `1px solid ${catalogColors.softBorder}`,
-                borderRadius: "4px",
-                cursor: "pointer",
-              }}
-            >
-              {DEV_MSG.SLOT_CANCEL}
-            </button>
-            {!isNew && writeKey ? (
-              <button
-                type="button"
-                data-testid="developer-slot-delete"
-                aria-label={DEV_MSG.SLOT_DELETE}
-                disabled={busy}
-                onClick={requestDelete}
-                style={{
-                  padding: "8px 16px",
-                  background: "#c53030",
-                  color: "#fff",
-                  border: "none",
-                  borderRadius: "4px",
-                  cursor: busy ? "wait" : "pointer",
-                  marginLeft: "auto",
-                }}
-              >
-                {DEV_MSG.SLOT_DELETE}
-              </button>
-            ) : null}
-          </div>
-
+          {saveRow}
           {!isNew && gaps.length > 0 ? (
             <section data-testid="developer-slot-gaps">
               <h3 style={{ fontSize: "1rem" }}>{DEV_MSG.SLOT_GAPS}</h3>
@@ -1609,6 +1672,8 @@ export function SlotDetailPanel({
               </ul>
             </section>
           ) : null}
+            </>
+          )}
         </>
       ) : null}
       <CatalogConfirmDialog

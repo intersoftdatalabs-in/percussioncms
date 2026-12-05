@@ -35,6 +35,7 @@ import {
   getSharedFieldUsage,
   isSharedFieldAddReady,
   isSharedFieldGroupWriteReady,
+  isValidGroupName,
   normalizeGroupName,
   replaceSharedFieldControlProperties,
   updateSharedFieldGroup,
@@ -57,6 +58,10 @@ import {
 } from "./catalogStyles";
 import { CatalogConfirmDialog } from "./CatalogConfirmDialog";
 import {
+  DeveloperCreateWizardShell,
+  type DeveloperCreateWizardStep,
+} from "./DeveloperCreateWizardShell";
+import {
   cloneControlProperties,
   controlPropertiesEqual,
   toControlPropertyPayload,
@@ -64,6 +69,12 @@ import {
 import { ContentTypeFieldChoicesSection } from "./ContentTypeFieldChoicesSection";
 import { panelErrMsg } from "./errors";
 import { DEV_MSG } from "./messages";
+
+/** Create-flow wizard steps: name first, file + create last (#7641, parent #1690). */
+const SF_CREATE_STEPS: readonly DeveloperCreateWizardStep[] = [
+  { id: "identity", title: DEV_MSG.SF_WIZ_STEP_IDENTITY },
+  { id: "details", title: DEV_MSG.SF_WIZ_STEP_DETAILS },
+];
 
 const OCCURRENCE_OPTIONS = ["optional", "required", "oneOrMore", "zeroOrMore", "count"] as const;
 
@@ -131,6 +142,8 @@ export function SharedFieldGroupDetailPanel({
 }): React.ReactElement {
   const [pathKey, setPathKey] = useState<string | null>(name);
   const isNew = name == null && pathKey == null;
+  /** Create-flow wizard step (0 = name, 1 = file and create). */
+  const [createStep, setCreateStep] = useState(0);
   const [detail, setDetail] = useState<SharedFieldGroupDetail | null>(null);
   const [groupName, setGroupName] = useState("");
   const [filename, setFilename] = useState("");
@@ -207,6 +220,10 @@ export function SharedFieldGroupDetailPanel({
     isNew ||
     normalizeGroupName(groupName) !== loadedName ||
     filename.trim() !== loadedFilename;
+  // Step-0 Continue gate mirrors the identity half of canSave: group-name
+  // readiness only (filename stays optional until the details step).
+  const canAdvanceCreate = !busy && isValidGroupName(groupName);
+
   const canSave =
     !busy &&
     dirty &&
@@ -504,54 +521,10 @@ export function SharedFieldGroupDetailPanel({
     }
   }
 
-  const title = isNew
-    ? DEV_MSG.SF_NEW
-    : detail?.name || name || DEV_MSG.SF_EDIT;
-  const fields = detail?.fields || [];
-  const confirmOpenAny = confirmOpen || pendingDeleteField != null;
-
-  return (
-    <div data-testid="developer-sf-detail">
-      <button
-        type="button"
-        onClick={onBack}
-        data-testid="developer-sf-back"
-        aria-label={DEV_MSG.SF_BACK}
-        style={backButton}
-      >
-        ← {DEV_MSG.SF_BACK}
-      </button>
-
-      {error ? (
-        <div role="alert" data-testid="developer-sf-detail-error" style={errorAlert}>
-          {error}
-        </div>
-      ) : null}
-
-      {notice ? (
-        <div data-testid="developer-sf-editor-notice" style={{ color: "#276749" }}>
-          {notice}
-        </div>
-      ) : null}
-
-      {loading ? (
-        <div data-testid="developer-sf-detail-loading">{DEV_MSG.SF_DETAIL_LOADING}</div>
-      ) : null}
-
-      {!loading && (isNew || detail) ? (
-        <>
-          <header style={{ marginBottom: "16px" }}>
-            <h2 style={{ margin: "0 0 4px" }} data-testid="developer-sf-detail-title">
-              {title}
-            </h2>
-            {!isNew && detail?.filename ? (
-              <dl style={metaGrid}>
-                <dt>{DEV_MSG.SF_COL_FILENAME}</dt>
-                <dd style={{ margin: 0, ...monoCell }}>{detail.filename}</dd>
-              </dl>
-            ) : null}
-          </header>
-
+  // Shared step bodies: edit mode renders them flat; create mode renders
+  // them inside the wizard shell (#7641, parent #1690). Testids unchanged.
+  const identityFields = (
+    <>
           <div style={fieldStyle}>
             <label htmlFor="sf-name">{DEV_MSG.SF_FORM_NAME}</label>
             <input
@@ -564,6 +537,11 @@ export function SharedFieldGroupDetailPanel({
               autoComplete="off"
             />
           </div>
+    </>
+  );
+
+  const detailsFields = (
+    <>
           <div style={fieldStyle}>
             <label htmlFor="sf-filename">{DEV_MSG.SF_FORM_FILENAME}</label>
             <input
@@ -580,6 +558,10 @@ export function SharedFieldGroupDetailPanel({
             </span>
           </div>
 
+    </>
+  );
+
+  const saveRow = (
           <div style={{ display: "flex", gap: "8px", flexWrap: "wrap", marginBottom: "16px" }}>
             <button
               type="button"
@@ -634,6 +616,87 @@ export function SharedFieldGroupDetailPanel({
               </button>
             ) : null}
           </div>
+  );
+
+  const title = isNew
+    ? DEV_MSG.SF_NEW
+    : detail?.name || name || DEV_MSG.SF_EDIT;
+  const fields = detail?.fields || [];
+  const confirmOpenAny = confirmOpen || pendingDeleteField != null;
+
+  return (
+    <div data-testid="developer-sf-detail">
+      {!isNew ? (
+      <button
+        type="button"
+        onClick={onBack}
+        data-testid="developer-sf-back"
+        aria-label={DEV_MSG.SF_BACK}
+        style={backButton}
+      >
+        ← {DEV_MSG.SF_BACK}
+      </button>
+      ) : null}
+
+      {error ? (
+        <div role="alert" data-testid="developer-sf-detail-error" style={errorAlert}>
+          {error}
+        </div>
+      ) : null}
+
+      {notice ? (
+        <div data-testid="developer-sf-editor-notice" style={{ color: "#276749" }}>
+          {notice}
+        </div>
+      ) : null}
+
+      {loading ? (
+        <div data-testid="developer-sf-detail-loading">{DEV_MSG.SF_DETAIL_LOADING}</div>
+      ) : null}
+
+      {!loading && (isNew || detail) ? (
+        <>
+          {isNew ? (
+            <DeveloperCreateWizardShell
+              testIdPrefix="developer-sf-create"
+              title={DEV_MSG.SF_NEW}
+              titleTestId="developer-sf-detail-title"
+              exitLabel={DEV_MSG.SF_BACK}
+              exitTestId="developer-sf-back"
+              exitAriaLabel={DEV_MSG.SF_BACK}
+              onExit={onBack}
+              steps={SF_CREATE_STEPS}
+              stepIndex={createStep}
+              onStepChange={setCreateStep}
+              canAdvance={canAdvanceCreate}
+              busy={busy}
+            >
+              {createStep === 0 ? (
+                <>{identityFields}</>
+              ) : (
+                <>
+                  {detailsFields}
+                  {saveRow}
+                </>
+              )}
+            </DeveloperCreateWizardShell>
+          ) : (
+            <>
+          <header style={{ marginBottom: "16px" }}>
+            <h2 style={{ margin: "0 0 4px" }} data-testid="developer-sf-detail-title">
+              {title}
+            </h2>
+            {!isNew && detail?.filename ? (
+              <dl style={metaGrid}>
+                <dt>{DEV_MSG.SF_COL_FILENAME}</dt>
+                <dd style={{ margin: 0, ...monoCell }}>{detail.filename}</dd>
+              </dl>
+            ) : null}
+          </header>
+
+          {identityFields}
+          {detailsFields}
+          {saveRow}
 
           {detail ? (
             <>
@@ -1144,6 +1207,8 @@ export function SharedFieldGroupDetailPanel({
               ) : null}
             </>
           ) : null}
+            </>
+          )}
         </>
       ) : null}
       <CatalogConfirmDialog

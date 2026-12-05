@@ -111,7 +111,13 @@ describe("SharedFieldsPanel", () => {
     });
     fireEvent.click(screen.getByTestId("developer-sf-new"));
     expect(screen.getByTestId("developer-sf-detail")).toBeTruthy();
-    expect(screen.getByTestId("developer-sf-save")).toBeDisabled();
+    // Create is a two-step wizard: name first, file + save last.
+    expect(screen.getByTestId("developer-sf-create-wizard-steps")).toBeTruthy();
+    expect(screen.queryByTestId("developer-sf-save")).toBeNull();
+    expect(
+      (screen.getByTestId("developer-sf-create-wizard-next") as HTMLButtonElement).disabled,
+    ).toBe(true);
+    expect(screen.queryByTestId("developer-sf-filename")).toBeNull();
     expect(detailMock).not.toHaveBeenCalled();
   });
 

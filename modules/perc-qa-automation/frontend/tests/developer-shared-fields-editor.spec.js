@@ -105,11 +105,17 @@ test.describe("Developer shared field group editor (#4029 / CD-15)", () => {
 
     await page.locator('[data-testid="developer-sf-new"]').click();
     await expect(page.locator('[data-testid="developer-sf-detail"]')).toBeVisible();
-    const saveBtn = page.locator('[data-testid="developer-sf-save"]');
-    await expect(saveBtn).toBeDisabled();
+    await expect(
+      page.locator('[data-testid="developer-sf-create-wizard-steps"]'),
+    ).toBeVisible();
+    const nextBtn = page.locator('[data-testid="developer-sf-create-wizard-next"]');
+    await expect(nextBtn).toBeDisabled();
+    await expect(page.locator('[data-testid="developer-sf-save"]')).toHaveCount(0);
 
     await page.locator('[data-testid="developer-sf-name"]').fill(groupName);
-    await expect(saveBtn).toBeEnabled();
+    await expect(nextBtn).toBeEnabled();
+    await nextBtn.click();
+    const saveBtn = page.locator('[data-testid="developer-sf-save"]');
     await saveBtn.click();
 
     const notice = page.locator('[data-testid="developer-sf-editor-notice"]');
@@ -149,6 +155,7 @@ test.describe("Developer shared field group editor (#4029 / CD-15)", () => {
     await page.locator('[data-testid="developer-sf-new"]').click();
     await expect(page.locator('[data-testid="developer-sf-detail"]')).toBeVisible();
     await page.locator('[data-testid="developer-sf-name"]').fill("shared");
+    await page.locator('[data-testid="developer-sf-create-wizard-next"]').click();
     await page.locator('[data-testid="developer-sf-save"]').click();
 
     const err = page.locator('[data-testid="developer-sf-detail-error"]');
@@ -361,6 +368,7 @@ test.describe("Developer shared nested field editor (#4439 / CD-15)", () => {
     await page.locator('[data-testid="developer-sf-new"]').click();
     await expect(page.locator('[data-testid="developer-sf-detail"]')).toBeVisible();
     await page.locator('[data-testid="developer-sf-name"]').fill(groupName);
+    await page.locator('[data-testid="developer-sf-create-wizard-next"]').click();
     await page.locator('[data-testid="developer-sf-save"]').click();
     const notice = page.locator('[data-testid="developer-sf-editor-notice"]');
     const saveError = page.locator('[data-testid="developer-sf-detail-error"]');

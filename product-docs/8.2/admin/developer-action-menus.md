@@ -35,16 +35,21 @@ chrome. Those fields round-trip on **Save** (`PUT` then `GET`).
 1. Sign in as **Admin** (write calls require the Admin role).
 2. Open **Developer → Action Menus**, or deep-link
    `spa.jsp?entry=developer&section=action-menus`.
-3. Click **New action menu**. Enter a **name**. Save stays disabled until the
-   name is valid (no spaces, no `*` / `%`, no `/` or `..`). Optional: label,
-   description, menu type (`MENUITEM` default, `MENU`, `CONTEXTMENU`, or
-   `DYNAMICMENU`), and URL.
-4. Click **Save**. A duplicate name is **409** and the editor shows the server
-   conflict message (duplicate, system menu, or lock). An invalid name is
-   **400**. A non-Admin session is **403**. After a successful create, the name
-   field is read-only and the editor notice confirms the save. The catalog
-   lists the new name immediately (`GET /services/actions/catalog` and GET by
-   name); packaged menus such as **Copy** cannot be deleted (**409**).
+3. Click **New action menu**. Create is a two-step wizard (shared
+   create-wizard chrome, #7641): step **1. Name and label** takes the
+   **name** (required — **Continue** stays disabled until the name is valid:
+   no spaces, no `*` / `%`, no `/` or `..`), plus optional label and
+   description. Step **2. Details and create** hosts the menu type
+   (`MENUITEM` default, `MENU`, `CONTEXTMENU`, or `DYNAMICMENU`), URL, and
+   the Usage / Command / Visibility tabs. **Cancel** (either step, or
+   **Escape**) returns to the catalog and does not create the menu.
+4. Click **Save** on the details step. A duplicate name is **409** and the
+   editor shows the server conflict message (duplicate, system menu, or
+   lock). An invalid name is **400**. A non-Admin session is **403**. After
+   a successful create, the name field is read-only and the editor notice
+   confirms the save. The catalog lists the new name immediately
+   (`GET /services/actions/catalog` and GET by name); packaged menus such
+   as **Copy** cannot be deleted (**409**).
 5. Optional: change label, description, or menu type. Open the **Usage**,
    **Command**, and **Visibility** tabs to set handler (`CLIENT` / `SERVER`),
    accelerator / mnemonic / tooltip / icon / launch-window / multi-select /

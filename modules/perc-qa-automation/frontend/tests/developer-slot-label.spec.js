@@ -141,6 +141,7 @@ async function createSlot(page, name) {
   await page.locator('[data-testid="developer-slot-name"]').fill(name);
   await page.locator('[data-testid="developer-slot-label"]').fill(`${name} label`);
   await page.locator('[data-testid="developer-slot-description"]').fill("Folder list");
+  await page.locator('[data-testid="developer-slot-create-wizard-next"]').click();
   await page.locator('[data-testid="developer-slot-type"]').selectOption("INLINE");
   const created = page.waitForResponse(
     (response) =>

@@ -71,7 +71,13 @@ describe("SlotsPanel", () => {
     });
     fireEvent.click(screen.getByTestId("developer-slot-new"));
     expect(screen.getByTestId("developer-slot-detail")).toBeTruthy();
-    expect(screen.getByTestId("developer-slot-save")).toBeDisabled();
+    // Create is a two-step wizard: identity first, type + save last.
+    expect(screen.getByTestId("developer-slot-create-wizard-steps")).toBeTruthy();
+    expect(screen.queryByTestId("developer-slot-save")).toBeNull();
+    expect(
+      (screen.getByTestId("developer-slot-create-wizard-next") as HTMLButtonElement).disabled,
+    ).toBe(true);
+    expect(screen.queryByTestId("developer-slot-type")).toBeNull();
     expect(getSlotDetail).not.toHaveBeenCalled();
   });
 

@@ -113,7 +113,13 @@ describe("ActionMenusPanel", () => {
     });
     fireEvent.click(screen.getByTestId("developer-am-new"));
     expect(screen.getByTestId("developer-am-detail")).toBeTruthy();
-    expect(screen.getByTestId("developer-am-save")).toBeDisabled();
+    // Create is a two-step wizard: identity first, details + save last.
+    expect(screen.getByTestId("developer-am-create-wizard-steps")).toBeTruthy();
+    expect(screen.queryByTestId("developer-am-save")).toBeNull();
+    expect(
+      (screen.getByTestId("developer-am-create-wizard-next") as HTMLButtonElement).disabled,
+    ).toBe(true);
+    expect(screen.queryByTestId("developer-am-tabs")).toBeNull();
     expect(detailMock).not.toHaveBeenCalled();
   });
 
@@ -136,6 +142,7 @@ describe("ActionMenusPanel", () => {
     fireEvent.change(screen.getByTestId("developer-am-label"), {
       target: { value: "My Menu" },
     });
+    fireEvent.click(screen.getByTestId("developer-am-create-wizard-next"));
     fireEvent.click(screen.getByTestId("developer-am-save"));
     await waitFor(() => {
       expect(screen.getByTestId("developer-am-editor-notice")).toBeTruthy();

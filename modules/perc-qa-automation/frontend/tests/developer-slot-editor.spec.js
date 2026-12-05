@@ -105,13 +105,20 @@ test.describe("Developer slot editor (#4056 / #5043)", () => {
 
     await page.locator('[data-testid="developer-slot-new"]').click();
     await expect(page.locator('[data-testid="developer-slot-detail"]')).toBeVisible();
-    const saveBtn = page.locator('[data-testid="developer-slot-save"]');
-    await expect(saveBtn).toBeDisabled();
+    await expect(
+      page.locator('[data-testid="developer-slot-create-wizard-steps"]'),
+    ).toBeVisible();
+    const nextBtn = page.locator('[data-testid="developer-slot-create-wizard-next"]');
+    await expect(nextBtn).toBeDisabled();
+    await expect(page.locator('[data-testid="developer-slot-save"]')).toHaveCount(0);
 
     await page.locator('[data-testid="developer-slot-name"]').fill("my slot");
-    await expect(saveBtn).toBeDisabled();
+    await expect(nextBtn).toBeDisabled();
     await page.locator('[data-testid="developer-slot-name"]').fill(name);
     await page.locator('[data-testid="developer-slot-label"]').fill(label);
+    await expect(nextBtn).toBeEnabled();
+    await nextBtn.click();
+    const saveBtn = page.locator('[data-testid="developer-slot-save"]');
     await expect(saveBtn).toBeEnabled();
     await saveBtn.click();
 
@@ -158,6 +165,7 @@ test.describe("Developer slot editor (#4056 / #5043)", () => {
     await expect(page.locator('[data-testid="developer-slot-detail"]')).toBeVisible();
     await page.locator('[data-testid="developer-slot-name"]').fill(name);
     await page.locator('[data-testid="developer-slot-label"]').fill(`QA dup ${name}`);
+    await page.locator('[data-testid="developer-slot-create-wizard-next"]').click();
     await page.locator('[data-testid="developer-slot-save"]').click();
     await expect(page.locator('[data-testid="developer-slot-detail-notice"]')).toBeVisible({
       timeout: 20_000,
@@ -168,6 +176,7 @@ test.describe("Developer slot editor (#4056 / #5043)", () => {
     await page.locator('[data-testid="developer-slot-new"]').click();
     await page.locator('[data-testid="developer-slot-name"]').fill(name);
     await page.locator('[data-testid="developer-slot-label"]').fill("Duplicate slot");
+    await page.locator('[data-testid="developer-slot-create-wizard-next"]').click();
     await page.locator('[data-testid="developer-slot-save"]').click();
 
     const err = page.locator('[data-testid="developer-slot-detail-error"]');
@@ -197,6 +206,7 @@ test.describe("Developer slot editor (#4056 / #5043)", () => {
     await page.locator('[data-testid="developer-slot-new"]').click();
     await page.locator('[data-testid="developer-slot-name"]').fill(name);
     await page.locator('[data-testid="developer-slot-label"]').fill(`QA rename ${name}`);
+    await page.locator('[data-testid="developer-slot-create-wizard-next"]').click();
     await page.locator('[data-testid="developer-slot-save"]').click();
     await expect(page.locator('[data-testid="developer-slot-detail-notice"]')).toBeVisible({
       timeout: 20_000,

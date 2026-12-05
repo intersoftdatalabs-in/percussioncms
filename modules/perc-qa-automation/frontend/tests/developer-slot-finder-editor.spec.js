@@ -103,6 +103,7 @@ async function createSlot(page, name, label) {
   await expect(page.locator('[data-testid="developer-slot-detail"]')).toBeVisible();
   await page.locator('[data-testid="developer-slot-name"]').fill(name);
   await page.locator('[data-testid="developer-slot-label"]').fill(label);
+  await page.locator('[data-testid="developer-slot-create-wizard-next"]').click();
   await page.locator('[data-testid="developer-slot-save"]').click();
   const notice = page.locator('[data-testid="developer-slot-detail-notice"]');
   const saveError = page.locator('[data-testid="developer-slot-detail-error"]');
