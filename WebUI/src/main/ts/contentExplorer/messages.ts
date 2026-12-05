@@ -1845,6 +1845,17 @@ export const EXPLORER_MSG = {
     "perc.ui.explorer@Create a promotable version of this item in the same folder?",
   ACTION_FLUSH_OK: "perc.ui.explorer@Assembler cache flushed",
   ACTION_FLUSH_FAILED: "perc.ui.explorer@Could not flush the assembler cache",
+  /** Multi-select flush parity (#7703, parent #4530). */
+  CONFIRM_FLUSH_CACHE_MULTI:
+    "perc.ui.explorer@Flush the assembler cache for {count} selected items? Folders in the selection are skipped.",
+  FLUSH_CACHE_SKIPPED_FOLDERS:
+    "perc.ui.explorer@Folders were skipped: {names}",
+  FLUSH_CACHE_BATCH_INCOMPLETE:
+    "perc.ui.explorer@Not every selected item flushed the cache. {detail}",
+  FLUSH_CACHE_BATCH_SUMMARY:
+    "perc.ui.explorer@{flushed} flushed, {skipped} skipped, {failed} failed.",
+  FLUSH_CACHE_NOTHING_ELIGIBLE:
+    "perc.ui.explorer@Nothing in the selection can flush the cache. Folders are skipped.",
   ACTION_NAV_RESET_OK: "perc.ui.explorer@Managed navigation reset",
   ACTION_NEW_COPY_OK: "perc.ui.explorer@New copy created",
   ACTION_NEW_COPY_REJECTED:
