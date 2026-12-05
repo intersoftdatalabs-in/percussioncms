@@ -549,8 +549,49 @@ After (normalized `PercGlobalVariablesGadget/component-package.json`, trimmed):
 
 Same generic compile yet again — two-word display name changes nothing: the
 name carries through to `name`/`title`/`description` verbatim while the id
-stays the `baseuri` leaf. Remaining kinds (Google Setup, Iframe, …) follow
+stays the `baseuri` leaf. Remaining kinds (Iframe, Pages By Status, …) follow
 this identical compile (see the per-kind goldens under
+`modules/perc-packages/src/test/resources/gadgetxml/golden/`).
+
+Ninth worked kind (Google Setup, next non-deprecated Percussion-group entry
+in registry order after Global Variables — one kind per migration vertical,
+parent #2626). Before:
+
+```xml
+		<gadget name="Google Setup"
+			baseuri="/cm/gadgets/repository/perc_google_setup_gadget"
+			file="perc_google_setup_gadget.xml" />
+```
+
+After (normalized `perc_google_setup_gadget/component-package.json`, trimmed):
+
+```json
+{
+  "schemaVersion": "1.0",
+  "id": "perc_google_setup_gadget",
+  "name": "Google Setup",
+  "version": "8.2.0",
+  "description": "Dashboard gadget package for 'Google Setup' (group=Percussion)",
+  "catalog": {
+    "kind": "gadget",
+    "title": "Google Setup",
+    "category": "Percussion",
+    "paletteVisible": true
+  },
+  "resources": [
+    {
+      "path": "resources/host-ref.txt",
+      "target": "cm/gadgets/repository/perc_google_setup_gadget"
+    }
+  ]
+}
+```
+
+Same generic compile once more — `lowercase_with_underscores` id changes
+nothing: the id is still the `baseuri` leaf and the non-deprecated gadget
+keeps `paletteVisible: true`, exactly as the Bulk Upload/Comments/Cookie
+Consent kinds. Remaining kinds (Iframe, Pages By Status, …) follow this
+identical compile (see the per-kind goldens under
 `modules/perc-packages/src/test/resources/gadgetxml/golden/`).
 
 ## Typical emitted layout
