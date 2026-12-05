@@ -196,10 +196,10 @@ test.describe("Developer slot finder editor (#4059 / AS-01)", () => {
       timeout: 20_000,
     });
     await page.locator('[data-testid="developer-slot-back"]').click();
-    await expect(page.locator(`[data-slot-name="${name}"]`)).toBeVisible({
+    await expect(page.locator(`[data-testid="developer-slot-open"][data-slot-name="${name}"]`)).toBeVisible({
       timeout: 20_000,
     });
-    await page.locator(`[data-slot-name="${name}"]`).click();
+    await page.locator(`[data-testid="developer-slot-open"][data-slot-name="${name}"]`).click();
     await expect(page.locator('[data-testid="developer-slot-detail"]')).toBeVisible();
     await expect(page.locator('[data-testid="developer-slot-finder"]')).toHaveValue(
       VALID_FINDER,

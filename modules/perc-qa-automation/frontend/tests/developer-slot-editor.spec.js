@@ -138,11 +138,11 @@ test.describe("Developer slot editor (#4056 / #5043)", () => {
     await expect(page.locator('[data-testid="developer-slot-panel"]')).toBeVisible({
       timeout: 20_000,
     });
-    await expect(page.locator(`[data-slot-name="${name}"]`)).toBeVisible({
+    await expect(page.locator(`[data-testid="developer-slot-open"][data-slot-name="${name}"]`)).toBeVisible({
       timeout: 20_000,
     });
 
-    await page.locator(`[data-slot-name="${name}"]`).click();
+    await page.locator(`[data-testid="developer-slot-open"][data-slot-name="${name}"]`).click();
     await expect(page.locator('[data-testid="developer-slot-detail"]')).toBeVisible();
     await page.locator('[data-testid="developer-slot-delete"]').click();
     await confirmDeveloperCatalogDelete(page);
@@ -184,7 +184,7 @@ test.describe("Developer slot editor (#4056 / #5043)", () => {
     await expect(err).toContainText(/already exists|409|duplicate/i);
 
     await page.locator('[data-testid="developer-slot-back"]').click();
-    const openCreated = page.locator(`[data-slot-name="${name}"]`);
+    const openCreated = page.locator(`[data-testid="developer-slot-open"][data-slot-name="${name}"]`);
     if (await openCreated.count()) {
       await openCreated.click();
       await expect(page.locator('[data-testid="developer-slot-delete"]')).toBeVisible();
@@ -212,8 +212,8 @@ test.describe("Developer slot editor (#4056 / #5043)", () => {
       timeout: 20_000,
     });
     await page.locator('[data-testid="developer-slot-back"]').click();
-    await expect(page.locator(`[data-slot-name="${name}"]`)).toBeVisible({ timeout: 20_000 });
-    await page.locator(`[data-slot-name="${name}"]`).click();
+    await expect(page.locator(`[data-testid="developer-slot-open"][data-slot-name="${name}"]`)).toBeVisible({ timeout: 20_000 });
+    await page.locator(`[data-testid="developer-slot-open"][data-slot-name="${name}"]`).click();
     await expect(page.locator('[data-testid="developer-slot-committed-name"]')).toContainText(
       name,
     );
@@ -232,10 +232,10 @@ test.describe("Developer slot editor (#4056 / #5043)", () => {
     await page.locator('[data-testid="developer-slot-cancel"]').click();
     page.off("request", onRequest);
     expect(slotPuts).toBe(0);
-    await expect(page.locator(`[data-slot-name="${name}"]`)).toBeVisible({ timeout: 20_000 });
+    await expect(page.locator(`[data-testid="developer-slot-open"][data-slot-name="${name}"]`)).toBeVisible({ timeout: 20_000 });
     await expect(page.locator(`[data-slot-name="${renamed}"]`)).toHaveCount(0);
 
-    await page.locator(`[data-slot-name="${name}"]`).click();
+    await page.locator(`[data-testid="developer-slot-open"][data-slot-name="${name}"]`).click();
     await page.locator('[data-testid="developer-slot-name"]').fill("bad name");
     await expect(page.locator('[data-testid="developer-slot-save"]')).toBeDisabled();
     await page.locator('[data-testid="developer-slot-name"]').fill(renamed);
@@ -247,10 +247,10 @@ test.describe("Developer slot editor (#4056 / #5043)", () => {
     );
     await expect(page.locator('[data-testid="developer-slot-detail-notice"]')).toBeVisible();
     await page.locator('[data-testid="developer-slot-back"]').click();
-    await expect(page.locator(`[data-slot-name="${renamed}"]`)).toBeVisible({ timeout: 20_000 });
+    await expect(page.locator(`[data-testid="developer-slot-open"][data-slot-name="${renamed}"]`)).toBeVisible({ timeout: 20_000 });
     await expect(page.locator(`[data-slot-name="${name}"]`)).toHaveCount(0);
 
-    await page.locator(`[data-slot-name="${renamed}"]`).click();
+    await page.locator(`[data-testid="developer-slot-open"][data-slot-name="${renamed}"]`).click();
     await page.locator('[data-testid="developer-slot-delete"]').click();
     await confirmDeveloperCatalogDelete(page);
     await expect(page.locator(`[data-slot-name="${renamed}"]`)).toHaveCount(0);
