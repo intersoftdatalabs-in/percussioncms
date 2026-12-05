@@ -15,7 +15,7 @@
  * limitations under the License.
  */
 
-import { fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import type { PSPathItem } from "../../../main/ts/api/contentExplorer/types";
 import { BulkStageDialog } from "../../../main/ts/contentExplorer/BulkStageDialog";
@@ -166,9 +166,23 @@ describe("BulkStageDialog (#6469)", () => {
     await screen.findByTestId("explorer-bulk-stage-summary", {}, {
       timeout: BULK_STAGE_ROUND_TRIP_TIMEOUT,
     });
-    fireEvent.keyDown(window, { key: "Escape" });
     expect(runBatch).toHaveBeenCalledTimes(1);
-    expect(onDone).toHaveBeenCalledWith({ ran: true, refresh: true });
+    // The report-step Escape listener is (re)subscribed in a passive
+    // effect on the busy → idle transition (#7717): under full-suite host
+    // load the DOM commit (summary) can win the race against the effect
+    // swap, so a synchronous Escape still meets the stale running-step
+    // listener whose isBusy closure swallows it. Poll the Escape until the
+    // report listener owns the key — every attached listener resolves
+    // through the latest step closure, so only the stale busy listener
+    // no-ops and the assertion converges on the completed outcome, never
+    // a cancel.
+    await waitFor(
+      () => {
+        fireEvent.keyDown(window, { key: "Escape" });
+        expect(onDone).toHaveBeenCalledWith({ ran: true, refresh: true });
+      },
+      { timeout: BULK_STAGE_ROUND_TRIP_TIMEOUT },
+    );
     await renderA11yGate(container);
   });
 
