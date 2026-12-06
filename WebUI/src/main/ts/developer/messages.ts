@@ -475,6 +475,8 @@ export const DEV_MSG_KEYS = {
   KW_COL_CHOICES: "perc.ui.developer@Choices",
   KW_COL_DESCRIPTION: "perc.ui.developer@Description",
   KW_NEW: "perc.ui.developer@New keyword",
+  KW_WIZ_STEP_IDENTITY: "perc.ui.developer@Label and details",
+  KW_WIZ_STEP_CHOICES: "perc.ui.developer@Choices and create",
   KW_SAVE: "perc.ui.developer@Save",
   KW_CANCEL: "perc.ui.developer@Cancel",
   KW_DELETE: "perc.ui.developer@Delete",
@@ -1471,6 +1473,8 @@ export const DEV_MSG_KEYS = {
   LOC_HINT:
     "perc.ui.developer@Create, save, or delete CMS locales (language string and label required). Language cannot be renamed after create. Format profiles (date/number/currency) save with the locale. Auto-translations (locale × content type) are edited from this chrome.",
   LOC_NEW: "perc.ui.developer@New locale",
+  LOC_WIZ_STEP_IDENTITY: "perc.ui.developer@Language and label",
+  LOC_WIZ_STEP_DETAILS: "perc.ui.developer@Details and create",
   LOC_AT_OPEN: "perc.ui.developer@Auto-translations",
   LOC_EDIT: "perc.ui.developer@Edit",
   LOC_SAVE: "perc.ui.developer@Save",

@@ -115,6 +115,7 @@ test.describe("Developer catalog in-app delete confirm (#4122)", () => {
     await expect(page.locator('[data-testid="developer-loc-detail"]')).toBeVisible();
     await page.locator('[data-testid="developer-loc-language"]').fill(lang);
     await page.locator('[data-testid="developer-loc-label"]').fill(label);
+    await page.locator('[data-testid="developer-loc-create-wizard-next"]').click();
     await page.locator('[data-testid="developer-loc-save"]').click();
     const notice = page.locator('[data-testid="developer-loc-editor-notice"]');
     const saveError = page.locator('[data-testid="developer-loc-detail-error"]');

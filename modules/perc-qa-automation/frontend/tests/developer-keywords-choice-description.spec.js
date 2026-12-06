@@ -140,6 +140,7 @@ async function createKeyword(page, label) {
   await page.locator('[data-testid="developer-kw-label"]').fill(label);
   await page.locator('[data-testid="developer-kw-description"]').fill("Item priority");
   await page.locator('[data-testid="developer-kw-sequence"]').fill("4");
+  await page.locator('[data-testid="developer-kw-create-wizard-next"]').click();
   await page.locator('[data-testid="developer-kw-choices"]').fill("High|high|1\nLow|low|2");
   const created = page.waitForResponse((response) => isKeywordCreate(response.request()));
   await page.locator('[data-testid="developer-kw-save"]').click();

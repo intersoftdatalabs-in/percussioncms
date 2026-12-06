@@ -125,6 +125,7 @@ async function createLocale(page, lang, label) {
   await expect(page.locator('[data-testid="developer-loc-detail"]')).toBeVisible();
   await page.locator('[data-testid="developer-loc-language"]').fill(lang);
   await page.locator('[data-testid="developer-loc-label"]').fill(label);
+  await page.locator('[data-testid="developer-loc-create-wizard-next"]').click();
   await page.locator('[data-testid="developer-loc-save"]').click();
   const notice = page.locator('[data-testid="developer-loc-editor-notice"]');
   const saveError = page.locator('[data-testid="developer-loc-detail-error"]');
@@ -271,6 +272,7 @@ test.describe("Developer locale catalog create-delete (#6065)", () => {
     await expect(page.locator('[data-testid="developer-loc-detail"]')).toBeVisible();
     await page.locator('[data-testid="developer-loc-language"]').fill(blockedLang);
     await page.locator('[data-testid="developer-loc-label"]').fill(`QA 6065 ${blockedLang}`);
+    await page.locator('[data-testid="developer-loc-create-wizard-next"]').click();
     await page.locator('[data-testid="developer-loc-save"]').click();
     const createErr = page.locator('[data-testid="developer-loc-detail-error"]');
     await expect(createErr).toBeVisible({ timeout: 20_000 });
@@ -284,6 +286,7 @@ test.describe("Developer locale catalog create-delete (#6065)", () => {
     await expect(page.locator('[data-testid="developer-loc-detail"]')).toBeVisible();
     await page.locator('[data-testid="developer-loc-language"]').fill("en-us");
     await page.locator('[data-testid="developer-loc-label"]').fill("Duplicate English");
+    await page.locator('[data-testid="developer-loc-create-wizard-next"]').click();
     await page.locator('[data-testid="developer-loc-save"]').click();
     const dupErr = page.locator('[data-testid="developer-loc-detail-error"]');
     await expect(dupErr).toBeVisible({ timeout: 20_000 });

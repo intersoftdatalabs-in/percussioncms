@@ -79,6 +79,66 @@ async function readyToAdd(): Promise<void> {
   });
 }
 
+describe("KeywordEditorPanel create wizard", () => {
+  beforeEach(() => {
+    getKeyword.mockReset();
+    updateKeyword.mockReset();
+    createKeyword.mockReset();
+    deleteKeyword.mockReset();
+    getKeyword.mockResolvedValue(loaded);
+  });
+
+  it("gates Continue on a non-blank label and shows save only on the choices step", () => {
+    renderEditor(null);
+    // Save lives on the choices step — the identity step offers Continue.
+    expect(screen.queryByTestId("developer-kw-save")).toBeNull();
+    const next = screen.getByTestId(
+      "developer-kw-create-wizard-next",
+    ) as HTMLButtonElement;
+    expect(next.disabled).toBe(true);
+    fireEvent.change(screen.getByTestId("developer-kw-label"), {
+      target: { value: "   " },
+    });
+    expect(next.disabled).toBe(true);
+    fireEvent.change(screen.getByTestId("developer-kw-label"), {
+      target: { value: "Colors" },
+    });
+    expect(next.disabled).toBe(false);
+    fireEvent.click(next);
+    expect(screen.getByTestId("developer-kw-create-wizard-step-1")).toBeTruthy();
+    expect(screen.queryByTestId("developer-kw-create-wizard-next")).toBeNull();
+    expect(screen.getByTestId("developer-kw-choices")).toBeTruthy();
+    expect(screen.getByTestId("developer-kw-save")).toBeTruthy();
+  });
+
+  it("walks the wizard: identity then choices then back", () => {
+    renderEditor(null);
+    expect(screen.getByTestId("developer-kw-create-wizard-step-0")).toBeTruthy();
+    expect(screen.queryByTestId("developer-kw-choices")).toBeNull();
+    fireEvent.change(screen.getByTestId("developer-kw-label"), {
+      target: { value: "Colors" },
+    });
+    fireEvent.click(screen.getByTestId("developer-kw-create-wizard-next"));
+    expect(screen.getByTestId("developer-kw-choices")).toBeTruthy();
+    expect(screen.queryByTestId("developer-kw-label")).toBeNull();
+    fireEvent.click(screen.getByTestId("developer-kw-create-wizard-prev"));
+    expect(screen.getByTestId("developer-kw-label")).toBeTruthy();
+    expect(screen.queryByTestId("developer-kw-choices")).toBeNull();
+  });
+
+  it("cancels from the choices step without creating", () => {
+    const created = renderEditor(null);
+    fireEvent.change(screen.getByTestId("developer-kw-label"), {
+      target: { value: "GhostKw" },
+    });
+    fireEvent.click(screen.getByTestId("developer-kw-create-wizard-next"));
+    fireEvent.click(screen.getByTestId("developer-kw-cancel"));
+    expect(created.onBack).toHaveBeenCalledTimes(1);
+    expect(createKeyword).not.toHaveBeenCalled();
+    created.unmount();
+  });
+});
+
 describe("KeywordEditorPanel add one choice", () => {
   beforeEach(() => {
     (window as unknown as { I18N?: { message: (key: string) => string } }).I18N = {
@@ -266,10 +326,16 @@ describe("KeywordEditorPanel add one choice", () => {
   it("hides add-choice on create and still saves and deletes a keyword", async () => {
     getKeyword.mockResolvedValue(loaded);
     const created = renderEditor(null);
+    // Create is a two-step wizard: identity first, choices + save last.
+    expect(screen.getByTestId("developer-kw-create-wizard-steps")).toBeTruthy();
     expect(screen.queryByTestId("developer-kw-add-choice")).toBeNull();
+    expect(screen.queryByTestId("developer-kw-save")).toBeNull();
+    expect(screen.queryByTestId("developer-kw-choices")).toBeNull();
     fireEvent.change(screen.getByTestId("developer-kw-label"), {
       target: { value: "Colors" },
     });
+    fireEvent.click(screen.getByTestId("developer-kw-create-wizard-next"));
+    expect(screen.queryByTestId("developer-kw-add-choice")).toBeNull();
     fireEvent.change(screen.getByTestId("developer-kw-choices"), {
       target: { value: "Red|red|0" },
     });

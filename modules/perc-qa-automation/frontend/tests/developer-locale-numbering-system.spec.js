@@ -146,6 +146,7 @@ async function createLocaleWithFormat(page, lang, label) {
   );
   await page.locator('[data-testid="developer-loc-language"]').fill(lang);
   await page.locator('[data-testid="developer-loc-label"]').fill(label);
+  await page.locator('[data-testid="developer-loc-create-wizard-next"]').click();
   await page.locator('[data-testid="developer-loc-description"]').fill("Folder list");
   await page.locator('[data-testid="developer-loc-format-enable"]').check();
   await page.locator('[data-testid="developer-loc-fmt-date"]').fill("yyyy-MM-dd");

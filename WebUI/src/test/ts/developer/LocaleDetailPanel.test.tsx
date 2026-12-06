@@ -200,18 +200,46 @@ describe("LocaleDetailPanel", () => {
     );
   });
 
-  it("disables save until language and label are valid on create", () => {
+  it("gates Continue on language and label and shows save only on the details step", () => {
     render(<LocaleDetailPanel idOrLang={null} onBack={() => undefined} />);
-    const save = screen.getByTestId("developer-loc-save") as HTMLButtonElement;
-    expect(save.disabled).toBe(true);
+    // Save lives on the details step — the identity step offers Continue.
+    expect(screen.queryByTestId("developer-loc-save")).toBeNull();
+    const next = screen.getByTestId(
+      "developer-loc-create-wizard-next",
+    ) as HTMLButtonElement;
+    expect(next.disabled).toBe(true);
     fireEvent.change(screen.getByTestId("developer-loc-language"), {
       target: { value: "fr-ca" },
     });
-    expect(save.disabled).toBe(true);
+    expect(next.disabled).toBe(true);
     fireEvent.change(screen.getByTestId("developer-loc-label"), {
       target: { value: "French Canada" },
     });
-    expect(save.disabled).toBe(false);
+    expect(next.disabled).toBe(false);
+    fireEvent.click(next);
+    expect(screen.getByTestId("developer-loc-create-wizard-step-1")).toBeTruthy();
+    expect(screen.queryByTestId("developer-loc-create-wizard-next")).toBeNull();
+    expect(
+      (screen.getByTestId("developer-loc-save") as HTMLButtonElement).disabled,
+    ).toBe(false);
+  });
+
+  it("walks the wizard: identity then details then back", () => {
+    render(<LocaleDetailPanel idOrLang={null} onBack={() => undefined} />);
+    expect(screen.getByTestId("developer-loc-create-wizard-step-0")).toBeTruthy();
+    expect(screen.queryByTestId("developer-loc-description")).toBeNull();
+    fireEvent.change(screen.getByTestId("developer-loc-language"), {
+      target: { value: "fr-ca" },
+    });
+    fireEvent.change(screen.getByTestId("developer-loc-label"), {
+      target: { value: "French Canada" },
+    });
+    fireEvent.click(screen.getByTestId("developer-loc-create-wizard-next"));
+    expect(screen.getByTestId("developer-loc-description")).toBeTruthy();
+    expect(screen.getByTestId("developer-loc-format")).toBeTruthy();
+    fireEvent.click(screen.getByTestId("developer-loc-create-wizard-prev"));
+    expect(screen.getByTestId("developer-loc-language")).toBeTruthy();
+    expect(screen.queryByTestId("developer-loc-description")).toBeNull();
   });
 
   it("keeps language read-only on edit", async () => {
@@ -242,6 +270,7 @@ describe("LocaleDetailPanel", () => {
     fireEvent.change(screen.getByTestId("developer-loc-label"), {
       target: { value: "English" },
     });
+    fireEvent.click(screen.getByTestId("developer-loc-create-wizard-next"));
     fireEvent.click(screen.getByTestId("developer-loc-save"));
     await waitFor(() => {
       expect(screen.getByTestId("developer-loc-detail-error")).toBeTruthy();
@@ -270,6 +299,7 @@ describe("LocaleDetailPanel", () => {
     fireEvent.change(screen.getByTestId("developer-loc-label"), {
       target: { value: "QA 6065" },
     });
+    fireEvent.click(screen.getByTestId("developer-loc-create-wizard-next"));
     fireEvent.click(screen.getByTestId("developer-loc-save"));
     await waitFor(() => {
       expect(screen.getByTestId("developer-loc-detail-error")).toBeTruthy();
@@ -294,6 +324,7 @@ describe("LocaleDetailPanel", () => {
     fireEvent.change(screen.getByTestId("developer-loc-label"), {
       target: { value: "QA 6065" },
     });
+    fireEvent.click(screen.getByTestId("developer-loc-create-wizard-next"));
     fireEvent.click(screen.getByTestId("developer-loc-save"));
     await waitFor(() => {
       expect(screen.getByTestId("developer-loc-detail-error")).toBeTruthy();
@@ -318,6 +349,7 @@ describe("LocaleDetailPanel", () => {
     fireEvent.change(screen.getByTestId("developer-loc-label"), {
       target: { value: "QA 6065" },
     });
+    fireEvent.click(screen.getByTestId("developer-loc-create-wizard-next"));
     fireEvent.click(screen.getByTestId("developer-loc-save"));
     await waitFor(() => {
       expect(screen.getByTestId("developer-loc-detail-error")).toBeTruthy();
@@ -343,6 +375,7 @@ describe("LocaleDetailPanel", () => {
     fireEvent.change(screen.getByTestId("developer-loc-label"), {
       target: { value: "French Canada" },
     });
+    fireEvent.click(screen.getByTestId("developer-loc-create-wizard-next"));
     fireEvent.click(screen.getByTestId("developer-loc-save"));
     fireEvent.click(screen.getByTestId("developer-loc-save"));
     expect(createLocale).toHaveBeenCalledTimes(1);
@@ -374,6 +407,7 @@ describe("LocaleDetailPanel", () => {
     fireEvent.change(screen.getByTestId("developer-loc-label"), {
       target: { value: "French Canada" },
     });
+    fireEvent.click(screen.getByTestId("developer-loc-create-wizard-next"));
     fireEvent.click(screen.getByTestId("developer-loc-save"));
     await waitFor(() => {
       expect(onSaved).toHaveBeenCalled();

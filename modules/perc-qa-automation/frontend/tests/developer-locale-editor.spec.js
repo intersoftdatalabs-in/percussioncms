@@ -108,13 +108,23 @@ test.describe("Developer locale editor (#4005 / CD-18)", () => {
 
     await page.locator('[data-testid="developer-loc-new"]').click();
     await expect(page.locator('[data-testid="developer-loc-detail"]')).toBeVisible();
-    const saveBtn = page.locator('[data-testid="developer-loc-save"]');
-    await expect(saveBtn).toBeDisabled();
+    // Create is a two-step wizard: save lives on the details step.
+    await expect(
+      page.locator('[data-testid="developer-loc-create-wizard-steps"]'),
+    ).toBeVisible();
+    expect(await page.locator('[data-testid="developer-loc-save"]').count()).toBe(0);
+    const nextBtn = page.locator('[data-testid="developer-loc-create-wizard-next"]');
+    await expect(nextBtn).toBeDisabled();
 
     await page.locator('[data-testid="developer-loc-language"]').fill(lang);
-    await expect(saveBtn).toBeDisabled();
+    await expect(nextBtn).toBeDisabled();
     await page.locator('[data-testid="developer-loc-label"]').fill(label);
-    await expect(saveBtn).toBeEnabled();
+    await expect(nextBtn).toBeEnabled();
+    await nextBtn.click();
+    await expect(
+      page.locator('[data-testid="developer-loc-create-wizard-step-1"]'),
+    ).toHaveAttribute("aria-current", "step");
+    const saveBtn = page.locator('[data-testid="developer-loc-save"]');
     await saveBtn.click();
 
     const notice = page.locator('[data-testid="developer-loc-editor-notice"]');
@@ -158,6 +168,7 @@ test.describe("Developer locale editor (#4005 / CD-18)", () => {
     await expect(page.locator('[data-testid="developer-loc-detail"]')).toBeVisible();
     await page.locator('[data-testid="developer-loc-language"]').fill("en-us");
     await page.locator('[data-testid="developer-loc-label"]').fill("Duplicate English");
+    await page.locator('[data-testid="developer-loc-create-wizard-next"]').click();
     await page.locator('[data-testid="developer-loc-save"]').click();
 
     const err = page.locator('[data-testid="developer-loc-detail-error"]');
@@ -180,6 +191,7 @@ test.describe("Developer locale editor (#4005 / CD-18)", () => {
     await expect(page.locator('[data-testid="developer-loc-detail"]')).toBeVisible();
     await page.locator('[data-testid="developer-loc-language"]').fill(lang);
     await page.locator('[data-testid="developer-loc-label"]').fill(label);
+    await page.locator('[data-testid="developer-loc-create-wizard-next"]').click();
     await page.locator('[data-testid="developer-loc-format-enable"]').check();
     await expect(page.locator('[data-testid="developer-loc-fmt-date"]')).toBeVisible();
     await page.locator('[data-testid="developer-loc-fmt-date"]').fill("yyyy-MM-dd");

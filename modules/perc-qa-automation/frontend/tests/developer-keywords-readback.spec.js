@@ -306,6 +306,7 @@ test.describe("Developer keywords catalog readback (#6045)", () => {
     await page.locator('[data-testid="developer-kw-label"]').fill(label);
     await page.locator('[data-testid="developer-kw-description"]').fill(description);
     await page.locator('[data-testid="developer-kw-sequence"]').fill("7");
+    await page.locator('[data-testid="developer-kw-create-wizard-next"]').click();
     const created = page.waitForResponse(
       (response) =>
         response.request().method() === "POST" &&

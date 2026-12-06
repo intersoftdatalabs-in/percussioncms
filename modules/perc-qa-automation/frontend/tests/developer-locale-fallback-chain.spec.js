@@ -131,6 +131,7 @@ async function createLocale(page, lang, label) {
   await expect(page.locator('[data-testid="developer-loc-set-fallback"]')).toHaveCount(0);
   await page.locator('[data-testid="developer-loc-language"]').fill(lang);
   await page.locator('[data-testid="developer-loc-label"]').fill(label);
+  await page.locator('[data-testid="developer-loc-create-wizard-next"]').click();
   const created = page.waitForResponse(
     (response) =>
       response.request().method() === "POST" &&
