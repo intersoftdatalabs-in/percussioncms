@@ -120,7 +120,7 @@ git pull
 ## Pre-Requisites for Building
 
 - Apache Maven > 3.6 (or just use the repo wrapper)
-- JDK 21 — set `JAVA_HOME` to your JDK 21 installation
+- JDK 25 — set `JAVA_HOME` to your JDK 25 installation
 - Use the repo Maven wrapper (not a random system `mvn`):
   - Linux/macOS: `./mvnw <maven-args>`
   - Windows: `mvnw.cmd <maven-args>`
@@ -238,7 +238,7 @@ Instructions, prompts, and skills must be signed to be executed by AI agents.
 ## Building
 
 ```
-# Use the project wrapper so Maven runs with JDK 21:
+# Use the project wrapper so Maven runs with JDK 25:
 ./mvnw clean install
 
 # One-off: Exclude delivery-tier-suite from the reactor (quote the leading ! to avoid shell history expansion):
@@ -287,7 +287,7 @@ When starting work, create a new feature branch.
 
 **Before committing**
 
-- Use the project wrapper scripts so Maven runs with JDK 21: `./mvnw <maven-args>` (Linux/macOS) or `mvnw.cmd <maven-args>` (Windows).
+- Use the project wrapper scripts so Maven runs with JDK 25: `./mvnw <maven-args>` (Linux/macOS) or `mvnw.cmd <maven-args>` (Windows).
 - Spotless (`spotless:apply` / `spotless:check`) is **optional** local formatting — not a required pre-commit or pre-PR process gate. Prefer in-scope style matches; do not dump monorepo-wide reformats into feature PRs.
 - Run `./mvnw -DskipTests validate` or `./mvnw clean verify` to ensure the module builds before pushing your commit.
 
