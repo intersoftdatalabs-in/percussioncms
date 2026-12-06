@@ -23,7 +23,9 @@
  * ({@code tmx.jsp?mode=js&prefix=perc.ui.}) with German TipTap strings, then
  * proves the toolbar and Percussion plugin dialogs render the catalog
  * strings — including the dialog option labels that used to be hardcoded
- * English — while untranslated keys keep the English fallback.</p>
+ * English (link target, image width/height/alignment), the address/CMS-path
+ * placeholders, and the more-link edit-time badge (#7694) — while
+ * untranslated keys keep the English fallback.</p>
  *
  * <p>Tags: {@code @explorer-content-editor} {@code @editor} {@code @html} {@code @tiptap} {@code @i18n}</p>
  *
@@ -47,7 +49,7 @@ const FIELDS = {
     revision: 2,
     fields: [
       { name: "sys_title", value: "Intro" },
-      { name: "text", value: "<p>Hi</p>" },
+      { name: "text", value: "<p>Hi</p><p><span class=\"perc-blog-more-link\"></span></p>" },
     ],
   },
 };
@@ -83,6 +85,12 @@ const DE_TIPTAP = {
   "perc.ui.editor@Top": "Oben",
   "perc.ui.editor@Middle": "Mitte",
   "perc.ui.editor@Bottom": "Unten",
+  // Slice-4 residual chrome (#7694): placeholders + more-link badge.
+  "perc.ui.editor@https://…": "Beispiel: https://…",
+  "perc.ui.editor@/Sites/…": "Beispiel: /Sites/…",
+  "perc.ui.editor@/Assets/…": "Beispiel: /Assets/…",
+  "perc.ui.editor@More": "Weiter",
+  "perc.ui.editor@More link marker": "Weiter-Link-Markierung",
 };
 
 async function stubEditorApis(page) {
@@ -192,8 +200,27 @@ test.describe("React Content Editor TipTap session locale", () => {
       await expect(page.locator('[data-testid="tiptap-bold-text"]')).toContainText("Fett");
       await expect(page.locator('[data-testid="tiptap-italic-text"]')).toContainText("Italic");
 
+      // Link dialog address placeholder follows the catalog (#7694).
+      await page.locator('[data-testid="tiptap-link-text"]').click();
+      await expect(page.locator('[data-testid="tiptap-link-url-text"]')).toHaveAttribute(
+        "placeholder",
+        "Beispiel: https://…",
+      );
+      await page.keyboard.press("Escape");
+
+      // More-link edit-time badge follows the catalog (#7694). Matched with
+      // an attribute-substring selector: node-view class matching misses the
+      // badge in both jsdom and Chromium (see tiptapI18n.test.tsx note).
+      const badge = page.locator('span[class*="perc-more-link-edit"]');
+      await expect(badge).toContainText("Weiter");
+      await expect(badge).toHaveAttribute("aria-label", "Weiter-Link-Markierung");
+
       // Percussion inline-link dialog: target options from the catalog.
       await page.locator('[data-testid="tiptap-perc-inline-link-text"]').click();
+      await expect(page.locator('[data-testid="tiptap-perc-link-url-text"]')).toHaveAttribute(
+        "placeholder",
+        "Beispiel: /Sites/…",
+      );
       const target = page.locator('[data-testid="tiptap-perc-link-target-text"]');
       await expect(target).toBeVisible();
       await expect(target).toHaveAttribute("aria-label", "Ziel");
@@ -207,6 +234,10 @@ test.describe("React Content Editor TipTap session locale", () => {
 
       // Percussion inline-image dialog: dimension/alignment from the catalog.
       await page.locator('[data-testid="tiptap-perc-inline-image-text"]').click();
+      await expect(page.locator('[data-testid="tiptap-perc-image-src-text"]')).toHaveAttribute(
+        "placeholder",
+        "Beispiel: /Assets/…",
+      );
       await expect(page.locator('[data-testid="tiptap-perc-image-width-text"]')).toHaveAttribute(
         "aria-label",
         "Breite",

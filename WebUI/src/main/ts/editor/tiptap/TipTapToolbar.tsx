@@ -944,7 +944,7 @@ export function TipTapToolbar({ editor, name }: TipTapToolbarProps): React.React
             aria-describedby={linkActive ? linkHintId : undefined}
             className={styles.tiptapLinkInput}
             value={linkUrl}
-            placeholder="https://…"
+            placeholder={message(EDITOR_MSG.TIPTAP_LINK_URL_PLACEHOLDER)}
             onChange={(e) => {
               setLinkUrl(e.target.value);
               setLinkError(false);

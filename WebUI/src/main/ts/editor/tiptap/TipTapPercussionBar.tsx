@@ -533,7 +533,7 @@ function InlineLinkPanel({ editor, name, dialogId, onClose }: PanelProps): React
         aria-label={message(EDITOR_MSG.TIPTAP_PERC_LINK_URL)}
         className={styles.tiptapLinkInput}
         value={href}
-        placeholder="/Sites/…"
+        placeholder={message(EDITOR_MSG.TIPTAP_PERC_SITE_PATH_PLACEHOLDER)}
         onChange={(e) => {
           setHref(e.target.value);
           // Manual edits after a pick revert to an external/manual link:
@@ -710,7 +710,7 @@ function InlineImagePanel({ editor, name, dialogId, onClose }: PanelProps): Reac
         aria-label={message(EDITOR_MSG.TIPTAP_PERC_IMAGE_SRC)}
         className={styles.tiptapLinkInput}
         value={src}
-        placeholder="/Assets/…"
+        placeholder={message(EDITOR_MSG.TIPTAP_PERC_ASSET_PATH_PLACEHOLDER)}
         onChange={(e) => {
           setSrc(e.target.value);
           // Manual edits after a pick revert to an external/manual image:
@@ -867,7 +867,7 @@ function InlineTemplatePanel({ editor, name, dialogId, onClose }: PanelProps): R
         aria-label={message(EDITOR_MSG.TIPTAP_PERC_TEMPLATE_PATH)}
         className={styles.tiptapLinkInput}
         value={path}
-        placeholder="/Sites/…"
+        placeholder={message(EDITOR_MSG.TIPTAP_PERC_SITE_PATH_PLACEHOLDER)}
         onChange={(e) => {
           setPath(e.target.value);
           setError(false);
