@@ -63,6 +63,8 @@ class PSGadgetRegistryCompilerTest {
       "/gadgetxml/golden/perc_iframe_gadget.component-package.json";
   private static final String GOLDEN_PAGES_BY_STATUS =
       "/gadgetxml/golden/perc_workflow_status_gadget.component-package.json";
+  private static final String GOLDEN_PROCESS_MONITOR =
+      "/gadgetxml/golden/PercProcessorMonitorGadget.component-package.json";
   private static final String GOLDEN_CATALOG = "/gadgetxml/golden/gadget-catalog.json";
   private static final String PRODUCT_VERSION = "8.2.0";
 
@@ -484,6 +486,48 @@ class PSGadgetRegistryCompilerTest {
         PSComponentPackageManifestIo.parse(expectedJson),
         reparsed,
         "compiled Pages By Status gadget package must equal golden fixture");
+  }
+
+  @Test
+  void compileProcessMonitor_matchesGoldenManifest() throws Exception {
+    PSGadgetRegistryModel model = parseClasspath(FIXTURE_REGISTRY, "GadgetRegistry.xml");
+    PSGadgetRegistryCompileResult result =
+        PSGadgetRegistryCompiler.compile(model, PRODUCT_VERSION);
+
+    // Twelfth migration vertical (issue #7756 / parent #2626): the Process
+    // Monitor kind — next non-deprecated Percussion-group entry in registry
+    // order after Pages By Status (cf. Welcome `cm1_*`, Blogs/Assets/Forms
+    // Tracker/Global Variables/Process Monitor `Perc*`, Bulk
+    // Upload/Comments/Cookie Consent `lowercase_with_underscores`). Same
+    // generic compile: id from the baseuri leaf, group as catalog category,
+    // non-deprecated palette visibility, host-ref target. Note the id keeps
+    // the `Perc*` casing of the baseuri leaf (`PercProcessorMonitorGadget`),
+    // which differs from both the display name and the legacy definition
+    // file (`PercProcessorMonitorGadget.xml`).
+    PSComponentPackageManifest processMonitor =
+        result.getGadgetPackage("PercProcessorMonitorGadget");
+    assertNotNull(processMonitor, "Process Monitor gadget package must be present");
+    PSComponentPackageManifestValidator.validate(processMonitor);
+    assertEquals(Boolean.TRUE, processMonitor.getCatalog().getPaletteVisible());
+
+    String expectedJson = readClasspath(GOLDEN_PROCESS_MONITOR);
+    PSComponentPackageManifest golden = PSComponentPackageManifestIo.parse(expectedJson);
+    PSComponentPackageManifest reparsed =
+        PSComponentPackageManifestIo.parse(
+            PSComponentPackageManifestIo.toJson(processMonitor));
+
+    assertEquals(golden.getSchemaVersion(), reparsed.getSchemaVersion());
+    assertEquals(golden.getId(), reparsed.getId());
+    assertEquals(golden.getName(), reparsed.getName());
+    assertEquals(golden.getVersion(), reparsed.getVersion());
+    assertEquals(golden.getDescription(), reparsed.getDescription());
+    assertEquals(golden.getPublisher(), reparsed.getPublisher());
+    assertEquals(golden.getCatalog(), reparsed.getCatalog());
+    assertEquals(golden.getResources(), reparsed.getResources());
+    assertEquals(
+        PSComponentPackageManifestIo.parse(expectedJson),
+        reparsed,
+        "compiled Process Monitor gadget package must equal golden fixture");
   }
 
   @Test
