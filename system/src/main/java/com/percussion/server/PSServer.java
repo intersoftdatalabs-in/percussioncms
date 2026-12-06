@@ -482,7 +482,7 @@ public class PSServer {
 
         /* Only install mgr if the flag is set, otherwise we run w/ no
         security. */
-        if (ms_srvConfig.getUseSandboxSecurity()) System.setSecurityManager(new SecurityManager());
+        if (ms_srvConfig.getUseSandboxSecurity()) installSandboxSecurityManager(true);
 
         if (0 != (toInit & INITED_EXTENSION)) {
           Properties extProps = new Properties();
@@ -605,6 +605,35 @@ public class PSServer {
     PrintWriter pw = new PrintWriter(sw);
     t.printStackTrace(pw);
     return t.getMessage() + " Stack=:/n" + sw; // stack trace as a string
+  }
+
+  /**
+   * Installs or removes the extension-sandbox {@link SecurityManager}, honoring the server's
+   * {@code DisableSandboxSecurity} setting.
+   *
+   * <p>On JDK 24+ the Security Manager was removed (JEP 486): {@link System#setSecurityManager}
+   * unconditionally throws {@link UnsupportedOperationException} (and {@code
+   * -Djava.security.manager=allow} is rejected by the JVM), so no sandbox can be installed. In
+   * that case a warning is logged and startup continues with extensions running unsandboxed rather
+   * than crashing. Only {@code UnsupportedOperationException} is absorbed here; a {@link
+   * SecurityException} (policy denial on older JDKs) still propagates as before.
+   *
+   * @param enable {@code true} to install the sandbox manager, {@code false} to remove it.
+   */
+  @SuppressWarnings("removal")
+  static void installSandboxSecurityManager(boolean enable) {
+    try {
+      System.setSecurityManager(enable ? new SecurityManager() : null);
+    } catch (UnsupportedOperationException e) {
+      if (enable) {
+        logger.warn(
+            "Extension sandbox SecurityManager is not supported on this Java runtime"
+                + " (JEP 486); extensions will run without sandbox restrictions."
+                + " DisableSandboxSecurity is ignored.");
+      }
+      // else: nothing was ever installed, so there is nothing to remove;
+      // continue without a sandbox.
+    }
   }
 
   /**
@@ -3953,8 +3982,7 @@ public class PSServer {
 
       // Security manager update (sandbox security)
       if (ms_srvConfig.getUseSandboxSecurity() != config.getUseSandboxSecurity()) {
-        System.setSecurityManager(
-            ms_srvConfig.getUseSandboxSecurity() ? new SecurityManager() : null);
+        installSandboxSecurityManager(ms_srvConfig.getUseSandboxSecurity());
       }
 
       // logger update
