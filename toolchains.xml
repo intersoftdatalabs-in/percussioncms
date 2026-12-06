@@ -3,10 +3,10 @@
   <toolchain>
     <type>jdk</type>
     <provides>
-      <version>21</version>
+      <version>25</version>
     </provides>
     <configuration>
-      <jdkHome>${env.JAVA_HOME_21}</jdkHome>
+      <jdkHome>${env.JAVA_HOME_25}</jdkHome>
     </configuration>
   </toolchain>
 </toolchains>

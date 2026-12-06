@@ -87,7 +87,7 @@ Documentation lives at [percussioncmshelp.intsof.com](https://percussioncmshelp.
 
 ## Building from Source
 
-**Requirements:** JDK 21 (`JAVA_HOME` must point to a JDK 21 installation).
+**Requirements:** JDK 25 (`JAVA_HOME` must point to a JDK 25 installation).
 
 ```bash
 # Linux / macOS
