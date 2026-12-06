@@ -175,6 +175,22 @@ public class PSTipTapEditorKeysTmxTest {
   }
 
   /**
+   * Slice-4 residual chrome for issue #7694: the link-address placeholder, the CMS path
+   * placeholders (site/asset pickers), and the more-link edit-time badge (text + accessible
+   * name) resolve through the same {@code perc.ui.editor@...} catalog instead of hardcoded
+   * English. Scoped to en-us registration only — the bulk multi-locale back-fill is
+   * explicitly out of scope for this slice, so non-English sessions keep the English
+   * fallback for exactly these keys until the matrix back-fill lands.
+   */
+  private static final List<String> RESIDUAL_CHROME_ENGLISH_7694 =
+      List.of("https://…", "/Sites/…", "/Assets/…", "More", "More link marker");
+
+  @Test
+  public void residualChromeKeys_areRegisteredWithEnglish() throws Exception {
+    assertKeysRegistered(loadEnSegsByTuid(), RESIDUAL_CHROME_ENGLISH_7694);
+  }
+
+  /**
    * Above-floor locale back-fill for issue #5735: every TipTap toolbar/dialog key has a
    * non-blank TUV in each of the 12 above-floor ship locales, so those sessions render
    * translated strings instead of silent English fallback.

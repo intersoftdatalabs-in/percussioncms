@@ -156,6 +156,12 @@ const TIPTAP_KEYS = [
   EDITOR_MSG.TIPTAP_PERC_PICK_FAILED,
   EDITOR_MSG.TIPTAP_PERC_PICK_LOADING,
   EDITOR_MSG.TIPTAP_PERC_PICK_RESOLVE_FAILED,
+  // Slice-4 residual chrome (#7694): placeholders + more-link badge.
+  EDITOR_MSG.TIPTAP_LINK_URL_PLACEHOLDER,
+  EDITOR_MSG.TIPTAP_PERC_SITE_PATH_PLACEHOLDER,
+  EDITOR_MSG.TIPTAP_PERC_ASSET_PATH_PLACEHOLDER,
+  EDITOR_MSG.TIPTAP_PERC_MORE_LINK_BADGE,
+  EDITOR_MSG.TIPTAP_PERC_MORE_LINK_BADGE_LABEL,
 ];
 
 function makeEditor(html = "<p>Hello</p>"): Editor {
@@ -332,6 +338,97 @@ describe("TipTap i18n session locale", () => {
       ]);
     } finally {
       editor.destroy();
+    }
+  });
+
+  it("link-address and CMS-path placeholders follow the session locale (#7694)", () => {
+    setCatalog({
+      [EDITOR_MSG.TIPTAP_LINK_URL_PLACEHOLDER]: "https://… (DE)",
+      [EDITOR_MSG.TIPTAP_PERC_SITE_PATH_PLACEHOLDER]: "/Sites/… (DE)",
+      [EDITOR_MSG.TIPTAP_PERC_ASSET_PATH_PLACEHOLDER]: "/Assets/… (DE)",
+    });
+    // Link dialog placeholder lives in the parity toolbar.
+    const toolbarEditor = makeEditor();
+    try {
+      render(<TipTapToolbar editor={toolbarEditor} name="text" />);
+      fireEvent.click(screen.getByTestId("tiptap-link-text"));
+      expect(
+        screen.getByTestId("tiptap-link-url-text").getAttribute("placeholder"),
+      ).toBe("https://… (DE)");
+    } finally {
+      toolbarEditor.destroy();
+    }
+    cleanup();
+    // CMS-path placeholders live in the Percussion plugin dialogs.
+    const linkEditor = makeEditor();
+    try {
+      render(<TipTapPercussionBar editor={linkEditor} name="text" />);
+      fireEvent.click(screen.getByTestId("tiptap-perc-inline-link-text"));
+      expect(
+        screen.getByTestId("tiptap-perc-link-url-text").getAttribute("placeholder"),
+      ).toBe("/Sites/… (DE)");
+    } finally {
+      linkEditor.destroy();
+    }
+    cleanup();
+    const imageEditor = makeEditor();
+    try {
+      render(<TipTapPercussionBar editor={imageEditor} name="text" />);
+      fireEvent.click(screen.getByTestId("tiptap-perc-inline-image-text"));
+      expect(
+        screen.getByTestId("tiptap-perc-image-src-text").getAttribute("placeholder"),
+      ).toBe("/Assets/… (DE)");
+    } finally {
+      imageEditor.destroy();
+    }
+  });
+
+  it("link-address and CMS-path placeholders fall back to English without a catalog (#7694)", () => {
+    clearCatalog();
+    const toolbarEditor = makeEditor();
+    try {
+      render(<TipTapToolbar editor={toolbarEditor} name="text" />);
+      fireEvent.click(screen.getByTestId("tiptap-link-text"));
+      expect(
+        screen.getByTestId("tiptap-link-url-text").getAttribute("placeholder"),
+      ).toBe("https://…");
+    } finally {
+      toolbarEditor.destroy();
+    }
+  });
+
+  it("more-link badge text and accessible name follow the session locale (#7694)", () => {
+    const content =
+      '<p>Teaser<span class="perc-blog-more-link"></span> continued.</p>';
+    // NOTE: the badge is matched with an attribute-substring selector, not a
+    // class selector: under jsdom ProseMirror node-view class matching does
+    // not index (querySelector(".perc-blog-more-link-edit") misses while the
+    // attribute selector hits the same node).
+    const badgeSelector = 'span[class*="perc-more-link-edit"]';
+    // Session-locale catalog: the edit-time badge is localized chrome.
+    setCatalog({
+      [EDITOR_MSG.TIPTAP_PERC_MORE_LINK_BADGE]: "Weiter",
+      [EDITOR_MSG.TIPTAP_PERC_MORE_LINK_BADGE_LABEL]: "Weiter-Link-Markierung",
+    });
+    const localized = makeEditor(content);
+    try {
+      const badge = localized.view.dom.querySelector(badgeSelector);
+      expect(badge?.textContent).toBe("Weiter");
+      expect(badge?.getAttribute("aria-label")).toBe(
+        "Weiter-Link-Markierung",
+      );
+    } finally {
+      localized.destroy();
+    }
+    // No catalog: English fallback, never a raw key or blank.
+    clearCatalog();
+    const fallback = makeEditor(content);
+    try {
+      const badge = fallback.view.dom.querySelector(badgeSelector);
+      expect(badge?.textContent).toBe("More");
+      expect(badge?.getAttribute("aria-label")).toBe("More link marker");
+    } finally {
+      fallback.destroy();
     }
   });
 });

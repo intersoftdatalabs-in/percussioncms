@@ -886,6 +886,19 @@ and already-stored HTML keeps working without a migration:
 | `rxinserthtml` | Percussion toolbar **Insert HTML fragment** dialog | Raw fragment inserted through the schema; the save-side HTML checks still reject script / event markup before anything persists. |
 | CodeMirror source view | Percussion toolbar **View HTML source** | Plain-text panel (no CodeMirror dependency) showing the live schema HTML. Applying writes back through the schema — Percussion markers are preserved, unsafe markup is dropped — and persists with **Save** through the same fields API. |
 
+### TipTap editor language (session locale)
+
+The formatting toolbar, the Percussion plugin dialogs, the address/path
+placeholder hints, and the more-link edit-time badge all render in the CMS
+session locale: the editor host loads the `perc.ui.*` TMX catalog for the
+signed-in user's locale before the bundle, so German, French, and other
+shipped locales see translated toolbar names, dialog labels, option lists,
+and hints. Keys with no translation in that locale fall back to English —
+the editor never shows a raw catalog key or a blank label. Operators add
+coverage for a new locale by adding `<tuv>` segments to the matching
+`perc.ui.editor@…` entries in the `CmsUi.tmx` catalog; no editor code change
+is needed for the new strings to appear.
+
 ## Sites list and Create Site
 
 Under the tree root **Sites** you see traditional site folders available to your community

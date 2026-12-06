@@ -54,6 +54,8 @@ import { Link } from "@tiptap/extension-link";
 import { Image } from "@tiptap/extension-image";
 import { Node, mergeAttributes } from "@tiptap/core";
 import type { ViewMutationRecord } from "@tiptap/pm/view";
+import { message } from "../../i18n/message";
+import { EDITOR_MSG } from "../messages";
 import {
   PERC_BLOCK_VARIANT_CLASS,
   PERC_CONTENT_EDITABLE_ATTR,
@@ -327,8 +329,14 @@ export const PercMoreLink = Node.create({
     return () => {
       const dom = document.createElement("span");
       dom.className = `${PERC_MORE_LINK_CLASS} perc-more-link-edit`;
-      dom.textContent = "More";
-      dom.setAttribute("aria-label", "More link marker");
+      // Session-locale badge (#7694, epic #5622 slice 4): the edit-time
+      // "More" marker resolves through the TMX catalog like every other
+      // TipTap chrome string, falling back to English without a catalog.
+      dom.textContent = message(EDITOR_MSG.TIPTAP_PERC_MORE_LINK_BADGE);
+      dom.setAttribute(
+        "aria-label",
+        message(EDITOR_MSG.TIPTAP_PERC_MORE_LINK_BADGE_LABEL),
+      );
       dom.setAttribute("contenteditable", "false");
       return { dom };
     };

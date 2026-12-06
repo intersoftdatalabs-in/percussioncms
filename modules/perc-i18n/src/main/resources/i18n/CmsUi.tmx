@@ -29456,6 +29456,21 @@ Osparade ändringar av '{1}' kan gå förlorade.</seg></tuv></tu>
     <tu tuid="perc.ui.editor@Could not read the selected item.">
       <tuv xml:lang="en-us"><seg>Could not read the selected item.</seg></tuv>
     <tuv xml:lang="de"><seg>Das ausgewählte Element konnte nicht gelesen werden.</seg></tuv><tuv xml:lang="fr"><seg>Impossible de lire l’élément sélectionné.</seg></tuv><tuv xml:lang="zh-tw"><seg>無法讀取所選項目。</seg></tuv><tuv xml:lang="es"><seg>No se pudo leer el elemento seleccionado.</seg></tuv><tuv xml:lang="nl"><seg>Het geselecteerde item kan niet worden gelezen.</seg></tuv><tuv xml:lang="pt"><seg>Não foi possível ler o item selecionado.</seg></tuv><tuv xml:lang="ru"><seg>Не удалось прочитать выбранный элемент.</seg></tuv><tuv xml:lang="uk"><seg>Не вдалося прочитати вибраний елемент.</seg></tuv><tuv xml:lang="bn"><seg>নির্বাচিত আইটেম পড়া যায়নি.</seg></tuv><tuv xml:lang="te"><seg>ఎంచుకున్న అంశాన్ని చదవడం సాధ్యపడలేదు.</seg></tuv><tuv xml:lang="lou"><seg>Could pa read la chwazi item.</seg></tuv><tuv xml:lang="hi"><seg>चयनित आइटम को पढ़ा नहीं जा सका.</seg></tuv><tuv xml:lang="ar"><seg>لا يمكن قراءة العنصر المحدد.</seg></tuv><tuv xml:lang="he"><seg>לא ניתן היה לקרוא את הפריט שנבחר.</seg></tuv><tuv xml:lang="it"><seg>Impossibile leggere l'elemento selezionato.</seg></tuv><tuv xml:lang="ja-jp"><seg>選択された項目を読み取れませんでした。</seg></tuv><tuv xml:lang="nb"><seg>Kunne ikke lese det valgte elementet.</seg></tuv><tuv xml:lang="pl"><seg>Nie można odczytać wybranego elementu.</seg></tuv><tuv xml:lang="sv"><seg>Det gick inte att läsa det valda objektet.</seg></tuv><tuv xml:lang="tr"><seg>Seçilen öğe okunamadı.</seg></tuv><tuv xml:lang="zh-cn"><seg>无法读取所选项目。</seg></tuv></tu>
+    <tu tuid="perc.ui.editor@https://…">
+      <tuv xml:lang="en-us"><seg>https://…</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.editor@/Sites/…">
+      <tuv xml:lang="en-us"><seg>/Sites/…</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.editor@/Assets/…">
+      <tuv xml:lang="en-us"><seg>/Assets/…</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.editor@More">
+      <tuv xml:lang="en-us"><seg>More</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.editor@More link marker">
+      <tuv xml:lang="en-us"><seg>More link marker</seg></tuv>
+    </tu>
     <tu tuid="perc.ui.editor@Fill in the required fields.">
       <tuv xml:lang="en-us"><seg>Fill in the required fields.</seg></tuv>
     <tuv xml:lang="de"><seg>Füllen Sie die erforderlichen Felder aus.</seg></tuv><tuv xml:lang="fr"><seg>Remplissez les champs obligatoires.</seg></tuv><tuv xml:lang="zh-tw"><seg>填寫必填欄位。</seg></tuv><tuv xml:lang="es"><seg>Complete los campos requeridos.</seg></tuv><tuv xml:lang="nl"><seg>Vul de verplichte velden in.</seg></tuv><tuv xml:lang="pt"><seg>Preencha os campos obrigatórios.</seg></tuv><tuv xml:lang="ru"><seg>Заполните необходимые поля.</seg></tuv><tuv xml:lang="uk"><seg>Заповніть необхідні поля.</seg></tuv><tuv xml:lang="hi"><seg>आवश्यक फ़ील्ड भरें.</seg></tuv><tuv xml:lang="bn"><seg>প্রয়োজনীয় ক্ষেত্রগুলি পূরণ করুন।</seg></tuv><tuv xml:lang="te"><seg>అవసరమైన ఫీల్డ్‌లను పూరించండి.</seg></tuv><tuv xml:lang="tr"><seg>Gerekli alanları doldurun.</seg></tuv><tuv xml:lang="ar"><seg>املأ الحقول المطلوبة.</seg></tuv><tuv xml:lang="he"><seg>מלא את השדות הנדרשים.</seg></tuv><tuv xml:lang="it"><seg>Compila i campi richiesti.</seg></tuv><tuv xml:lang="ja-jp"><seg>必須フィールドに入力します。</seg></tuv><tuv xml:lang="nb"><seg>Fyll ut de obligatoriske feltene.</seg></tuv><tuv xml:lang="pl"><seg>Wypełnij wymagane pola.</seg></tuv><tuv xml:lang="sv"><seg>Fyll i de obligatoriska fälten.</seg></tuv><tuv xml:lang="zh-cn"><seg>填写必填字段。</seg></tuv><tuv xml:lang="lou"><seg>Fill nan la obligatwa fields.</seg></tuv></tu>
