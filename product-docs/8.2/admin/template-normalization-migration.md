@@ -590,7 +590,7 @@ After (normalized `perc_google_setup_gadget/component-package.json`, trimmed):
 Same generic compile once more — `lowercase_with_underscores` id changes
 nothing: the id is still the `baseuri` leaf and the non-deprecated gadget
 keeps `paletteVisible: true`, exactly as the Bulk Upload/Comments/Cookie
-Consent kinds. Remaining kinds (Process Monitor, Reports, …) follow
+Consent kinds. Remaining kinds (Reports, SEO Audit, …) follow
 this identical compile (see the per-kind goldens under
 `modules/perc-packages/src/test/resources/gadgetxml/golden/`).
 
@@ -630,7 +630,7 @@ After (normalized `perc_iframe_gadget/component-package.json`, trimmed):
 
 Same generic compile yet again — single-word display name changes nothing:
 the name carries through to `name`/`title`/`description` verbatim while the
-id stays the `baseuri` leaf. Remaining kinds (Process Monitor, Reports, …)
+id stays the `baseuri` leaf. Remaining kinds (Reports, SEO Audit, …)
 follow this identical compile (see the per-kind goldens under
 `modules/perc-packages/src/test/resources/gadgetxml/golden/`).
 
@@ -672,8 +672,51 @@ Same generic compile once more — a multi-word display name with a
 `baseuri` leaf that differs from the display words changes nothing: the id
 is still the `baseuri` leaf and the non-deprecated gadget keeps
 `paletteVisible: true`, exactly as the Bulk Upload/Comments/Cookie Consent
-kinds. Remaining kinds (Process Monitor, Reports, …) follow this identical
+kinds. Remaining kinds (Reports, SEO Audit, …) follow this identical
 compile (see the per-kind goldens under
+`modules/perc-packages/src/test/resources/gadgetxml/golden/`).
+
+Twelfth worked kind (Process Monitor, next non-deprecated
+Percussion-group entry in registry order after Pages By Status — one kind
+per migration vertical, parent #2626). Before:
+
+```xml
+		<gadget name="Process Monitor"
+			baseuri="/cm/gadgets/repository/PercProcessorMonitorGadget"
+			file="PercProcessorMonitorGadget.xml" />
+```
+
+After (normalized `PercProcessorMonitorGadget/component-package.json`, trimmed):
+
+```json
+{
+  "schemaVersion": "1.0",
+  "id": "PercProcessorMonitorGadget",
+  "name": "Process Monitor",
+  "version": "8.2.0",
+  "description": "Dashboard gadget package for 'Process Monitor' (group=Percussion)",
+  "catalog": {
+    "kind": "gadget",
+    "title": "Process Monitor",
+    "category": "Percussion",
+    "paletteVisible": true
+  },
+  "resources": [
+    {
+      "path": "resources/host-ref.txt",
+      "target": "cm/gadgets/repository/PercProcessorMonitorGadget"
+    }
+  ]
+}
+```
+
+Same generic compile once more — a display name that matches neither the
+`baseuri` leaf (`PercProcessorMonitorGadget`) nor the legacy definition
+file changes nothing: the id is still the `baseuri` leaf and the
+non-deprecated gadget keeps `paletteVisible: true`, exactly as the
+Blogs/Assets/Forms Tracker/Global Variables `Perc*` kinds. Remaining kinds
+(Reports, SEO Audit, …) follow this identical compile (see the per-kind
+goldens under
 `modules/perc-packages/src/test/resources/gadgetxml/golden/`).
 
 ## Typical emitted layout
