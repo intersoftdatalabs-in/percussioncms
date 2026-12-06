@@ -44,9 +44,22 @@ public class PSTestingExtension implements IPSExtension {
     f.exists();
   }
 
+  /**
+   * Do something which should violate the testing security policy.
+   *
+   * <p>On JDK 24+ the Security Manager was removed (JEP 486), so installing one throws {@link
+   * UnsupportedOperationException} instead of a sandbox {@link SecurityException}; it is translated
+   * here to preserve this method's contract for the extension test harness.
+   */
+  @SuppressWarnings("removal")
   public void deniedSecurityManagerSecurity() {
     System.err.println("Violating security manager security");
-    System.setSecurityManager(new SecurityManager());
+    try {
+      System.setSecurityManager(new SecurityManager());
+    } catch (UnsupportedOperationException e) {
+      throw new SecurityException(
+          "Extension sandbox SecurityManager is not supported on this Java runtime (JEP 486)", e);
+    }
   }
 
   /** Do something which should be allowed by the testing security policy */
@@ -59,11 +72,6 @@ public class PSTestingExtension implements IPSExtension {
     System.err.println("About to create a temporary file under " + m_codeRoot);
     File newFile = File.createTempFile("test", ".tmp", m_codeRoot);
     newFile.delete();
-  }
-
-  protected void finalize() throws Throwable {
-    System.err.println("Finalizing PSTestingExtension instance " + toString());
-    super.finalize();
   }
 
   static {
