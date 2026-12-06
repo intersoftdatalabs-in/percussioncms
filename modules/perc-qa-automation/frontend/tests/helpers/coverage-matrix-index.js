@@ -20,7 +20,8 @@
  * point over the three QA coverage matrices — US1 creation
  * ({@code content-create-matrix}, #6239), US2 static render
  * ({@code published-widget-matrix}, #6240), and US3 DTS interaction
- * ({@code dts-interaction-matrix}, #6241).
+ * ({@code dts-interaction-matrix}, #6241) — plus the remaining-operations
+ * ledger ({@code dts-remaining-interactions}, #7737, consolidated #7738).
  *
  * <p>Each matrix keeps its own closed inventory in its own helper; this
  * module only aggregates and cross-checks so the family cannot drift apart
@@ -49,12 +50,15 @@ const path = require("node:path");
 const createMatrix = require("./content-create-matrix");
 const widgetMatrix = require("./published-widget-matrix");
 const dtsMatrix = require("./dts-interaction-matrix");
+const remainingMatrix = require("./dts-remaining-interactions");
 const widgetSurfaces = require("./published-widget-surfaces");
 
 const MATRIX_SUITE = "coverage-matrix-index";
 const MATRIX_SPEC = "tests/coverage-matrix-index.spec.js";
 const DOC_PAGE = "product-docs/8.2/admin/qa-coverage-matrices.md";
 const DOC_ID = "admin-qa-coverage-matrices";
+const REMAINING_SUITE = remainingMatrix.MATRIX_SUITE;
+const REMAINING_SPEC = remainingMatrix.MATRIX_SPEC;
 
 /**
  * Per-service deep-matrix registry: the proving spec per DTS service.
@@ -175,6 +179,38 @@ function unaccountedServices() {
 }
 
 /**
+ * The remaining-operations ledger under index (#7738 consolidation of the
+ * #7737 slice): the fourth suite keeps its own closed inventory in its own
+ * helper, exactly like the three epic matrices — this module only cites it
+ * so the operator docs page and the full-run evidence cannot drift from it
+ * silently.
+ *
+ * @returns {{suite: string, spec: string, count: number}}
+ */
+function remainingInventory() {
+  return {
+    suite: remainingMatrix.MATRIX_SUITE,
+    spec: remainingMatrix.MATRIX_SPEC,
+    count: remainingMatrix.REMAINING_OPERATIONS.length,
+  };
+}
+
+/**
+ * Remaining operations whose proving widget is not a pinned
+ * published-widget-matrix entry.
+ *
+ * @returns {{operation: string, widget: string}[]}
+ */
+function uncoveredRemainingWidgets() {
+  const pinned = new Set(
+    widgetMatrix.WIDGETS.map((entry) => entry.name),
+  );
+  return remainingMatrix.REMAINING_OPERATIONS.filter(
+    (entry) => !pinned.has(entry.widget),
+  ).map((entry) => ({ operation: entry.name, widget: entry.widget }));
+}
+
+/**
  * @param {string} helperDir {@code __dirname} of the caller (tests/helpers)
  * @returns {string} absolute repo root (portable: resolved, never concatenated)
  */
@@ -200,13 +236,14 @@ function docPagePath(repoRoot) {
 /**
  * Aggregate summary for the Playwright index spec and full-run evidence.
  *
- * @returns {{suite: string, spec: string, matrices: {suite: string, spec: string, count: number}[], services: {service: string, widgets: string[], surface: boolean, deepMatrix: string|null, note: string, covered: boolean}[], updated: string}}
+ * @returns {{suite: string, spec: string, matrices: {suite: string, spec: string, count: number}[], remaining: {suite: string, spec: string, count: number}, services: {service: string, widgets: string[], surface: boolean, deepMatrix: string|null, note: string, covered: boolean}[], updated: string}}
  */
 function indexSummary() {
   return {
     suite: MATRIX_SUITE,
     spec: MATRIX_SPEC,
     matrices: matrixInventories(),
+    remaining: remainingInventory(),
     services: serviceCoverage(),
     updated: new Date().toISOString().slice(0, 10),
   };
@@ -217,8 +254,12 @@ module.exports = {
   MATRIX_SPEC,
   DOC_PAGE,
   DOC_ID,
+  REMAINING_SUITE,
+  REMAINING_SPEC,
   SERVICE_MATRICES,
   matrixInventories,
+  remainingInventory,
+  uncoveredRemainingWidgets,
   findDuplicates,
   uncoveredDynamicWidgets,
   serviceCoverage,
