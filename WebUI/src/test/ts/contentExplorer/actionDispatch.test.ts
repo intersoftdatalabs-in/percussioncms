@@ -2367,6 +2367,52 @@ describe("actionDispatch", () => {
     expect(onTakedown).toHaveBeenCalledTimes(2);
   });
 
+  it("multi-select Take Down uses the bulk dialog hook when provided (#7741)", async () => {
+    const onTakedown = vi.fn();
+    const confirmTakedown = vi.fn();
+    const confirm = vi.fn();
+    const confirmBulkTakedown = vi
+      .fn()
+      .mockResolvedValue({ ran: true, refresh: true });
+    const selected = [
+      item(),
+      item({ id: "43", name: "About", path: "/Sites/Demo/About" }),
+    ];
+    const result = await dispatchAction(action({ name: "Take_Down" }), {
+      item: item(),
+      selectedItems: selected,
+      onTakedown,
+      confirm,
+      confirmTakedown,
+      confirmBulkTakedown,
+    });
+    expect(confirmBulkTakedown).toHaveBeenCalledTimes(1);
+    expect(confirmBulkTakedown.mock.calls[0]?.[0]).toEqual({
+      items: selected,
+    });
+    expect(confirmTakedown).not.toHaveBeenCalled();
+    expect(confirm).not.toHaveBeenCalled();
+    expect(onTakedown).not.toHaveBeenCalled();
+    expect(result.refresh).toBe(true);
+    expect(result.messageText).toBeUndefined();
+  });
+
+  it("multi-select Take Down dialog cancel takes nothing down (#7741)", async () => {
+    const onTakedown = vi.fn();
+    const result = await dispatchAction(action({ name: "Take_Down" }), {
+      item: item(),
+      selectedItems: [
+        item(),
+        item({ id: "43", name: "About", path: "/Sites/Demo/About" }),
+      ],
+      onTakedown,
+      confirmBulkTakedown: vi.fn().mockResolvedValue(null),
+    });
+    expect(onTakedown).not.toHaveBeenCalled();
+    expect(result.refresh).toBeUndefined();
+    expect(result.messageText).toBeUndefined();
+  });
+
   it("multi-select Take Down forwards skipped folders to the confirm (#7640)", async () => {
     const onTakedown = vi.fn().mockResolvedValue(undefined);
     const confirmTakedown = vi.fn().mockResolvedValue(true);

@@ -1198,6 +1198,26 @@ export const EXPLORER_MSG = {
     "perc.ui.explorer@Staging cancelled — nothing was staged.",
   BULK_UNSTAGE_CANCELLED:
     "perc.ui.explorer@Remove from staging cancelled — nothing was removed.",
+  /**
+   * Bulk takedown per-row report (#7741, parent #4530). Multi-select
+   * takedown uses the same confirm → run → report chrome as
+   * {@link BULK_STAGE_TITLE}: one confirm lists every eligible row,
+   * then the report names each row outcome with summary counts instead
+   * of the transient Server-actions banner. Single-item takedown keeps
+   * {@code TakedownConfirmDialog} with its linked-pages confirm.
+   */
+  BULK_TAKEDOWN_TITLE: "perc.ui.explorer@Take down selected items",
+  BULK_TAKEDOWN_ITEMS_LABEL: "perc.ui.explorer@Items to take down:",
+  BULK_TAKEDOWN_CONFIRM_BUTTON:
+    "perc.ui.explorer@Take down {count} items",
+  BULK_TAKEDOWN_RUNNING:
+    "perc.ui.explorer@Taking down {count} items…",
+  BULK_TAKEDOWN_REPORT_TITLE: "perc.ui.explorer@Take down results",
+  BULK_TAKEDOWN_SUMMARY:
+    "perc.ui.explorer@{ok} taken down, {skipped} skipped, {failed} failed.",
+  BULK_TAKEDOWN_ROW_OK: "perc.ui.explorer@Taken down",
+  BULK_TAKEDOWN_CANCELLED:
+    "perc.ui.explorer@Take down cancelled — nothing was taken down.",
   /** Bulk workflow transition with comment (#7526, parent #4530). */
   BULK_WORKFLOW_TITLE:
     "perc.ui.explorer@Apply {trigger} to selected items",

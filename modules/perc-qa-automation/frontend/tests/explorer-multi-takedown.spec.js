@@ -17,10 +17,11 @@
 /**
  * Explorer multi-select Take Down (#4812 / parent #4530).
  *
- * <p>One accessible confirm (#6996: alertdialog chrome, focus starts on
- * Cancel, Escape cancels) takes down each selected page/asset and names
- * skipped folders; a 403/404/409 on one item is recorded while the rest
- * still run.</p>
+ * <p>One accessible confirm → run → per-item report dialog (#7741: dialog
+ * chrome, focus starts on the confirm control, Escape cancels) takes down
+ * each selected page/asset, names skipped folders up front and in the
+ * report, and records a 403/404/409 on one item as a failed row while the
+ * rest still run.</p>
  *
  * <p>Run (QA mode after {@code perc-devctl qa-up}):
  * {@code npm run test:surface -- --path tests/explorer-multi-takedown.spec.js}
@@ -169,35 +170,46 @@ test.describe("Explorer multi-select Take Down", () => {
       const button = page.locator('[data-testid="action-toolbar-item-Take_Down"]');
       await expect(button).toBeVisible({ timeout: 15_000 });
       await button.click();
-      const dialog = page.locator('[data-testid="explorer-takedown-confirm"]');
+      // #7741: the multi-select confirm is the bulk takedown dialog with
+      // its per-item report, not the single-item TakedownConfirmDialog.
+      const dialog = page.locator('[data-testid="explorer-bulk-takedown-dialog"]');
       await expect(dialog).toBeVisible({ timeout: 10_000 });
-      await expect(dialog).toHaveAttribute("role", "alertdialog");
+      await expect(dialog).toHaveAttribute("data-mode", "takedown");
       await expect(dialog).toContainText(/Take down 2 selected items/i);
       await expect(
-        page.locator('[data-testid="explorer-takedown-confirm-items"]'),
+        page.locator('[data-testid="explorer-bulk-takedown-items"]'),
       ).toContainText(/Home/);
       await expect(
-        page.locator('[data-testid="explorer-takedown-confirm-items"]'),
+        page.locator('[data-testid="explorer-bulk-takedown-items"]'),
       ).toContainText(/About/);
-      // #7640: the confirm names skipped folders before the run, not only
-      // in the post-run Server actions region.
+      // #7640: the confirm names skipped folders before the run, and the
+      // report names them again per row.
       await expect(
-        page.locator('[data-testid="explorer-takedown-confirm-skipped"]'),
+        page.locator('[data-testid="explorer-bulk-takedown-skipped"]'),
       ).toContainText(/Folders are not taken down: News/i);
-      await expect(page.locator('[data-testid="explorer-takedown-cancel"]')).toBeFocused();
       await expectNoSeriousA11yViolations(page, {
-        scope: '[data-testid="explorer-takedown-confirm"]',
+        scope: '[data-testid="explorer-bulk-takedown-dialog"]',
       });
-      await page.locator('[data-testid="explorer-takedown-confirm-ok"]').click();
+      // #7741: initial focus lands on Cancel, not the destructive
+      // confirm, so an accidental Enter cannot take down the selection.
       await expect(
-        page.locator('[data-testid="explorer-server-actions-error"]'),
-      ).toContainText(/Folders are not taken down: News/i, {
-        timeout: 10_000,
-      });
+        page.locator('[data-testid="explorer-bulk-takedown-cancel"]'),
+      ).toBeFocused();
+      await page.locator('[data-testid="explorer-bulk-takedown-confirm"]').click();
+      const summary = page.locator('[data-testid="explorer-bulk-takedown-summary"]');
+      await expect(summary).toBeVisible({ timeout: 10_000 });
+      await expect(summary).toContainText(/2 taken down, 1 skipped, 0 failed/i);
+      const rows = page.locator('[data-testid="explorer-bulk-takedown-report-row"]');
+      await expect(rows).toHaveCount(3);
+      await expect(rows.nth(0)).toContainText(/Home.*Taken down/i);
+      await expect(rows.nth(1)).toContainText(/About.*Taken down/i);
+      await expect(rows.nth(2)).toContainText(/News/i);
+      await expect(rows.nth(2)).toHaveAttribute("data-outcome", "skipped-folder");
       await expect.poll(() => takenDown.length).toBe(2);
       expect(takenDown.some((url) => url.includes("/takedown/page/42"))).toBe(true);
       expect(takenDown.some((url) => url.includes("/takedown/page/43"))).toBe(true);
       expect(takenDown.some((url) => url.includes("/takedown/page/7"))).toBe(false);
+      await page.locator('[data-testid="explorer-bulk-takedown-close"]').click();
       await expect(page.locator('[data-testid="explorer-nav"]')).toHaveAttribute(
         "data-list-epoch",
         "1",
@@ -220,7 +232,7 @@ test.describe("Explorer multi-select Take Down", () => {
       const takenDown = await installTakedownRoutes(page);
       await openListing(page);
       await page.locator('[data-testid="action-toolbar-item-Take_Down"]').click();
-      const dialog = page.locator('[data-testid="explorer-takedown-confirm"]');
+      const dialog = page.locator('[data-testid="explorer-bulk-takedown-dialog"]');
       await expect(dialog).toBeVisible({ timeout: 10_000 });
       await page.keyboard.press("Escape");
       await expect(dialog).toBeHidden({ timeout: 10_000 });
@@ -229,6 +241,11 @@ test.describe("Explorer multi-select Take Down", () => {
         "0",
       );
       expect(takenDown).toEqual([]);
+      // #7741: a cancel before the run announces the no-op on the
+      // dedicated polite live region instead of the report.
+      await expect(
+        page.locator('[data-testid="explorer-bulk-takedown-cancelled"]'),
+      ).toContainText(/Take down cancelled/i);
       await expect(
         page.locator('[data-testid="explorer-server-actions-error"]'),
       ).toHaveCount(0);
@@ -247,14 +264,26 @@ test.describe("Explorer multi-select Take Down", () => {
       const takenDown = await installTakedownRoutes(page, { aboutStatus: 403 });
       await openListing(page);
       await page.locator('[data-testid="action-toolbar-item-Take_Down"]').click();
-      const dialog = page.locator('[data-testid="explorer-takedown-confirm"]');
+      const dialog = page.locator('[data-testid="explorer-bulk-takedown-dialog"]');
       await expect(dialog).toBeVisible({ timeout: 10_000 });
-      await page.locator('[data-testid="explorer-takedown-confirm-ok"]').click();
-      const error = page.locator('[data-testid="explorer-server-actions-error"]');
-      await expect(error).toBeVisible({ timeout: 10_000 });
-      await expect(error).toContainText(/About \(HTTP 403\)/i);
-      await expect(error).toContainText(/Not every selected item was taken down/i);
+      await page.locator('[data-testid="explorer-bulk-takedown-confirm"]').click();
+      // #7741: a per-item failure lands in the report, not the
+      // Server-actions banner — the run is not whole-selection success.
+      const summary = page.locator('[data-testid="explorer-bulk-takedown-summary"]');
+      await expect(summary).toBeVisible({ timeout: 10_000 });
+      await expect(summary).toContainText(/1 taken down, 1 skipped, 1 failed/i);
+      const failedRow = page.locator(
+        '[data-testid="explorer-bulk-takedown-report-row"][data-outcome="failed"]',
+      );
+      await expect(failedRow).toContainText(/About/);
+      await expect(failedRow).toContainText(/HTTP 403/);
       await expect.poll(() => takenDown.length).toBe(2);
+      await page.locator('[data-testid="explorer-bulk-takedown-close"]').click();
+      // One item was taken down, so the list refreshes for it.
+      await expect(page.locator('[data-testid="explorer-nav"]')).toHaveAttribute(
+        "data-list-epoch",
+        "1",
+      );
       expect(pageErrors, pageErrors.join(" | ")).toEqual([]);
     },
   );
