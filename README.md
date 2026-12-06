@@ -107,7 +107,7 @@ For **Java 8 / 8.1.x** source builds, use [percussioncms-java8](https://github.c
 
 We welcome contributions. Please see the [Contributor Guide](https://github.com/intersoftdatalabs-in/percussioncms/blob/development/CONTRIBUTING.md) for coding standards, pull-request process, and development workflow.
 
-This project follows the [Universal Code v1.0.0](docs/policies/UC-v1.0.0.md) (vendored; [upstream](https://github.com/monkeyking-hq/universal-code)).
+This project follows the [Universal Code v1.0.1](docs/policies/UC-v1.0.1.md) (vendored; [upstream](https://github.com/monkeyking-hq/universal-code)).
 
 - **Java 21 / 8.2 work** → open PRs against this repository  
 - **Java 8 / 8.1.x maintenance** → open PRs against [percussioncms-java8](https://github.com/intersoftdatalabs-in/percussioncms-java8)
