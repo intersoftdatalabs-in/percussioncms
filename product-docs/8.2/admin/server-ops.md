@@ -66,8 +66,9 @@ without AVX-512 VBMI are not affected.
 ### Permanent fix
 
 Upgrade the host (or container) JDK/JRE runtime used by CMS and DTS to a patched release
-— **JDK `21.0.13.1` or later** (for example Eclipse Temurin `21.0.13.1+2`), or `17.0.21.1+`,
-`25.0.5.1+`, or `27.0.1.1+` — then restart the CMS and DTS services.
+— **JDK `25.0.5.1` or later** (for example Eclipse Temurin `25.0.5.1+2`, the 8.2 baseline;
+`21.0.13.1+`, `17.0.21.1+`, or `27.0.1.1+` also remediate on other lines) — then restart
+the CMS and DTS services.
 
 ### Shipped defense-in-depth flag (`-XX:-UseBASE64Intrinsics`)
 
@@ -83,7 +84,7 @@ fix for GH-6664, 8.2 ships **`-XX:-UseBASE64Intrinsics`** by default across CMS 
 
 | Surface | Default configuration location | Notes for existing / un-upgraded installs |
 |---------|-------------------------------|-------------------------------------------|
-| **CMS (Jetty)** — Windows service, Linux systemd/init.d, `StartJetty` | `jetty/defaults/start.d/jvm.ini` (under `--exec`) | Add `-XX:-UseBASE64Intrinsics` on its own line below `--exec` in `jetty/base/start.d/jvm.ini`. Do **not** put it only in `/etc/default/PercussionCMS` `JAVA_OPTIONS` or outer `StartJetty`, which apply only to the `start.jar` bootstrap JVM rather than the forked server JVM. Once on JDK `21.0.13.1+`, operators may re-enable acceleration with `-XX:+UseBASE64Intrinsics` in `jetty/base/start.d/jvm.ini`. |
+| **CMS (Jetty)** — Windows service, Linux systemd/init.d, `StartJetty` | `jetty/defaults/start.d/jvm.ini` (under `--exec`) | Add `-XX:-UseBASE64Intrinsics` on its own line below `--exec` in `jetty/base/start.d/jvm.ini`. Do **not** put it only in `/etc/default/PercussionCMS` `JAVA_OPTIONS` or outer `StartJetty`, which apply only to the `start.jar` bootstrap JVM rather than the forked server JVM. Once on JDK `25.0.5.1+`, operators may re-enable acceleration with `-XX:+UseBASE64Intrinsics` in `jetty/base/start.d/jvm.ini`. |
 | **DTS (Tomcat)** — Linux service & foreground `TomcatStartup` | `Deployment/Server/bin/setenv.sh`, `setenv.bat`, `TomcatStartup.sh`, `TomcatStartup.bat`, `/etc/default/<ServiceName>` (`CATALINA_OPTS`) | Ensure `CATALINA_OPTS` includes `-XX:-UseBASE64Intrinsics` (before any operator override) and restart DTS. |
 | **DTS (Tomcat)** — Windows service (`Procrun`) | `Deployment/Server/DTSProductionService.bat`, `DTSStagingService.bat` (`++JvmOptions`) | Procrun runs in `--StartMode jvm` and bypasses `setenv.bat`. For existing services, append the flag in place and restart: `tomcat11.exe //US//PercussionProductionDTS ++JvmOptions "-XX:-UseBASE64Intrinsics"` (and `PercussionStagingDTS`). |
 | **Container images** | `docker/cms/Dockerfile`, `docker/matrix/Dockerfile` (`JDK_JAVA_OPTIONS`) | Defense-in-depth if a cached image layer precedes Temurin `25.0.5.1+`. |

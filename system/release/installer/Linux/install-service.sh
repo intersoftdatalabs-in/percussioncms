@@ -124,7 +124,7 @@ if [ "$uninstall" != "true" ]; then
     if [ -z "$JAVA" ]; then
         echo "Did not find any Java runtime on the system.  Please update java.properties"
         echo "in the root of the server.  Add the 'JAVA=' property and set it to point to"
-        echo "a Java 21 (major version 21) executable.  See specs/991-system-java-home/"
+        echo "a Java 25 (major version 25) executable.  See specs/991-system-java-home/"
         echo "for the resolution contract and migration notes from Java 1.8 layouts."
         exit 1
     fi

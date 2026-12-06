@@ -2,7 +2,7 @@
 
 The **system** module is the foundational core of Percussion CMS: content management, service infrastructure, business logic, configuration, and deployment resources. It is large and historically layered—prefer the layout below and root / module `AGENTS.md` over old modernization logs.
 
-**Toolchain:** JDK **21** (`release=21`), Maven wrapper `./mvnw` / `mvnw.cmd`.
+**Toolchain:** JDK **25** (`release=25`), Maven wrapper `./mvnw` / `mvnw.cmd`.
 
 ## Table of Contents
 
@@ -87,7 +87,7 @@ com.percussion
 
 ### Prerequisites
 
-- JDK 21 (`JAVA_HOME`)
+- JDK 25 (`JAVA_HOME`)
 - Repo Maven wrapper from repo root or via relative path
 
 ### Commands
@@ -111,12 +111,12 @@ Windows: `mvnw.cmd` with the same goals.
 1. Read **this README** and **`system/AGENTS.md`** before large changes.
 2. Prefer **`src/site/markdown/`** for deeper architecture (`overview.md`, `services.md`, `building.md`).
 3. Put new code in **active** trees; do not grow legacy directories without a clear reason.
-4. **JDK 21** only on `main`; match surrounding style; JUnit 5 for new tests. Spotless is optional.
+4. **JDK 25** only on `main`; match surrounding style; JUnit 5 for new tests. Spotless is optional.
 5. Do **not** look for or maintain Java 11/17 package modernization logs — those were removed; work is already on the current line.
 
 ### When modifying code
 
-- Compile with `release=21`; avoid deprecated APIs
+- Compile with `release=25`; avoid deprecated APIs
 - Spotless apply/check is optional (not a pre-PR hard gate)
 - Add or update unit tests for non-trivial behavior
 - Update this README only when structure or agent workflow actually changes

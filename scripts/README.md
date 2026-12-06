@@ -303,7 +303,7 @@ Build the **product documentation Virtual Site** (`product-docs/`) to static HTM
   scripts/build-cms-docs.sh /path/to/product-docs /path/to/out
   ```
 
-- **Prereqs**: JDK 21, repo-root `mvnw`/`mvnw.cmd`, network once for Maven deps.
+- **Prereqs**: JDK 25, repo-root `mvnw`/`mvnw.cmd`, network once for Maven deps.
 - **Design docs**: `docs/ai-generated/tasks/virtual-sites-git-docs/`.
 
 ### `ci-smoke-product-docs.bat` / `ci-smoke-product-docs.sh`
@@ -581,7 +581,7 @@ Run the Percussion CMS installer ONCE on the host into a persistent `install_roo
   python3 scripts/install-cms-dev.py --install-root /tmp/cms-install
   ```
 - **Prereqs**:
-  - JDK 21 on the host.
+  - JDK 25 on the host.
   - Built artifacts: `modules/perc-distribution-tree/target/perc-distribution-tree.jar` and `deliverytiersuite/delivery-tier-suite/delivery-tier-distribution/target/delivery-tier-distribution.jar` (run `./mvnw clean install -DskipTests=true`).
   - For MySQL installs: the `mysql` compose service must be running and reachable on `localhost:3306`.
 - **Output**: `RESULT:OK STEP:install LOG:<path>` or `RESULT:FAIL STEP:install LOG:<path>`.
