@@ -16,17 +16,23 @@ Delivery Tier Services (DTS). Together they are the executable answer to
 (`tests/coverage-matrix-index.spec.js`) fails the run when a type, widget, or service has no
 proving case.
 
-## The three matrices
+## The matrices
 
 | Matrix | Spec | Inventory | Cell | What it proves |
 |--------|------|-----------|------|----------------|
 | content-create-matrix | `tests/content-create-matrix.spec.js` | 54 pinned content types + 5 named exclusions | CMS-only | Every built-in type creates end-to-end (create round-trip + required-field negative); the live catalog and the shipped itemDef registry hold nothing unaccounted |
 | published-widget-matrix | `tests/published-widget-matrix.spec.js` | 44 widgets | Published site (`PUBLISHED_SITE_URL`) | Every widget renders its static shell on a published fixture page (`widgets/<Name>.html`) |
 | dts-interaction-matrix | `tests/dts-interaction-matrix.spec.js` | 6 DTS services (polls, feeds, forms, comments, metadata, membership) | DTS cell (`DTS_BASE_URL`) | Every dynamic service round-trips (vote persists, feed serves, form confirms, comment moderates, index answers, login round-trips) |
+| dts-remaining-interactions | `tests/dts-remaining-interactions.spec.js` | 4 remaining DTS-backed widget operations (likes, consent, blogTracker, archiveList) | DTS cell (`DTS_BASE_URL`) | The live contracts the aggregate does not cover round-trip (like persists, consent logs, visit tracks, archive answers) |
 
 Per-service deep matrices add detail on top of the interaction matrix
 (polls voting, feeds entries, metadata index-search, forms confirmation, comments
-moderation, membership registration). The index spec
+moderation, membership registration). The remaining-operations matrix
+(`tests/dts-remaining-interactions.spec.js`, #7737) covers the shipped
+widget calls the aggregate leaves out — likes on the comments war
+(`percLiked`), consent logging plus its CSV export, blog-visit tracking
+plus top-post ranking, and the archive blog query on the metadata war
+(`percCookieConsent`, `percMostReadBlogPosts`, `percArchiveList`). The index spec
 (`tests/coverage-matrix-index.spec.js`) ties the family together: it asserts every
 dynamic widget names a service with an interaction case, every service has at least one
 proving artifact, and this page still lists the same suites and counts — docs and code
@@ -226,6 +232,28 @@ CMS-only cell.
    # forms-confirmation-matrix — same env, one --path each
    ```
 
+   Remaining-operations matrix (#7737) — the aggregate leaves these
+   shipped widget calls uncovered, so they run as their own matrix.
+   Likes, consent-submit, and blog-tracker self-seed with unique per-run
+   markers (green on any DTS cell, no fixture step); the consent-export
+   retrieval needs the DTS HTTPS origin plus the delivery credential.
+   The archive-list query runs against the seeded `EnterpriseInvestments`
+   index rows (skips by name when the index is unreachable or 404s):
+
+   ```bash
+   DTS_URL=<from-qa-up-banner> \
+     DTS_HTTPS_URL=https://<dts-cell-host>:<https-port> \
+     DTS_DELIVERY_USER=<deliverymanager-user> \
+     DTS_DELIVERY_PASSWORD=<from-seed-step> \
+     DTS_FIXTURE_SITE=EnterpriseInvestments \
+     npm run test:surface -- --path tests/dts-remaining-interactions.spec.js
+   ```
+
+   Without `DTS_URL` every case skips by operation name (exit 0, CMS-only
+   cell); with it, likes/consent-submit/blog-tracker go green while the
+   consent export skips by name without the delivery credential and the
+   archive list skips by name on an unseeded index.
+
 6. Tear down what you started: `python docker/scripts/perc-devctl.py qa-down`.
 
 ## Live green runs
@@ -235,6 +263,7 @@ commands exist. Latest first:
 
 | Date (UTC) | Cell | Base | Matrix | Result |
 |------------|------|------|--------|--------|
+| 2026-12-06 | DTS H2 (`qa-up --with-dts`, tip-built rebuild chain, `--cell-suffix 7737`, preflight FRESH + provenance OK) | `fab73b2a46` (origin/main) | dts-remaining-interactions (new, #7737) | 4/4 cases pass (likes/consent/blogTracker/archiveList all `pass`, 0 fail, 0 skip); skip-contract leg 4/4 named skips exit 0 (no `DTS_BASE_URL`, cell-free checkout); unit 814/814; docs smoke 63 pages OK; CMS `server.log` 0 ERROR / 0 FATAL; DTS comments/metadata logs 0 ERROR; API-only specs, no page context, so no JS console surface |
 | 2026-12-06 | CMS-only H2 (warm lane cell `perc-matrix-cms-h2-lane-f`, no DTS, no rebuild; `TEST_CMS_URL=http://127.0.0.1:44871`, liveness 200 + 108 matrix logins green) | `bad96cf77d` (origin/main) | content-create-matrix + live-detail + inventory + index re-run (#7736) | 108/108 cases pass (54/54 rows `pass`, 0 fail, 0 skip); live-detail 54/54 `pass` — no drift, all pinned fields still required `sys_EditBox` live; inventory 2/2 (live catalog holds nothing outside 54 pins + 5 exclusions); index 4/4; unit 808/808; `server.log` 0 ERROR / 0 FATAL; 0 JS console errors in-run (`assertQuiet`) |
 | 2026-12-03 | CMS-only H2 (`qa-up`, no DTS; `rest` rebuilt from checkout after preflight flagged a sibling-branch jar, sitemanage install + WebUI package + dist-tree package from checkout, preflight FRESH + provenance OK) | `e4f0d900bc` (origin/main) | content-create-matrix + live-detail + inventory + index re-run with 2 new named exclusions (#7650) | 108/108 cases pass (54/54 rows `pass`, 0 fail, 0 skip); live-detail 54/54 `pass` — no drift, all pinned fields still required `sys_EditBox` live; inventory 2/2 (live catalog holds nothing outside 54 pins + 5 exclusions); index 4/4; unit 789/789 (incl. new shipped-registry reverse check); `server.log` 0 ERROR / 0 FATAL cell-wide; 0 JS console errors in-run (`assertQuiet`) |
 | 2026-12-02 | DTS H2 (`qa-up --with-dts --skip-image-build`, `--cell-suffix 7555`, preflight FRESH + provenance OK, no rebuild needed) | `bf936a4df3` (origin/main) | published-widget-matrix (static) re-run (#7555) | 44/44 cases pass (44/44 rows `pass`, 0 fail, 0 skip); skip-contract leg 44/44 named skips exit 0 (no `PUBLISHED_SITE_URL`); index 4/4; unit 788/788; CMS `server.log` 0 ERROR / 0 FATAL; DTS service logs 0 ERROR; 0 JS console errors in-run (`assertQuiet` + proof shot) |
@@ -265,6 +294,13 @@ instead of failing.
   interaction fixtures (poll, form, feed + metadata rows, membership
   account); only an explicitly withheld `DTS_FIXTURE_PASSWORD` keeps the
   membership case skipped by name.
+- No `DTS_BASE_URL` → remaining-operations cases skip naming the
+  operation (likes, consent, blogTracker, archiveList). With a DTS cell,
+  likes/consent-submit/blog-tracker self-seed per run; the consent CSV
+  export skips by name without the DTS HTTPS origin or the delivery
+  credential, and the archive-list query skips by name when the index is
+  unreachable or answers 404 for the probe site (any other non-OK fails —
+  an empty index still answers 200).
 
 A full run with skips is still a passing run; the results JSON
 (`test-results/coverage-matrix-index.json`) records which services were proven and which
@@ -290,6 +326,8 @@ SC-004 holds on every tip through two halves:
   `tests/unit/published-widget-matrix.test.js` proves it for widgets.
 
 Counts are unchanged (54 pinned types + 5 named exclusions, 44 widgets, 6 services).
+The remaining-operations matrix (#7737) adds 4 operation legs on the same
+wars (comments, metadata) without changing those counts.
 
 ## Fixture rebuild
 
