@@ -35,8 +35,31 @@ plus top-post ranking, and the archive blog query on the metadata war
 (`percCookieConsent`, `percMostReadBlogPosts`, `percArchiveList`). The index spec
 (`tests/coverage-matrix-index.spec.js`) ties the family together: it asserts every
 dynamic widget names a service with an interaction case, every service has at least one
-proving artifact, and this page still lists the same suites and counts — docs and code
+proving artifact, every remaining operation names a widget the static matrix
+pins, and this page still lists the same suites and counts — docs and code
 cannot drift apart silently.
+
+## Results ledger (green/skip accounting)
+
+Every matrix run validates its rows against
+`contracts/results-matrix.schema.json` and writes one JSON per suite under
+`frontend/test-results/` (gitignored). That directory is separate from
+Playwright's failure-artifact `outputDir` (`playwright-output/`), so running
+the steps in order never wipes a previous matrix (#7263). Each row carries
+`pass` (proven green), `fail` (red), or `skip` with its named reason — a
+full run with skips still exits 0, so the JSON, not the exit code, is the
+green/skip accounting the index summarizes.
+
+| Suite | Results JSON | Rows | Skip shape |
+|-------|--------------|------|------------|
+| content-create-matrix | `test-results/content-create-matrix.json` | 54 types (create round-trip + required-field negative per type) | named cell/exclusion skips; live catalog holds nothing outside pins + exclusions |
+| content-create-live-matrix | `test-results/content-create-live-matrix.json` | 54 types (live field detail per type) | same provisioning-aware skip contract |
+| published-widget-matrix | `test-results/published-widget-matrix.json` | 44 widgets (static shell per widget) | named skip without `PUBLISHED_SITE_URL` |
+| dts-interaction-matrix | `test-results/dts-interaction-matrix.json` | 6 services (one round-trip per service) | named service skip without `DTS_BASE_URL`; named fixture skips |
+| dts-remaining-interactions | `test-results/dts-remaining-interactions.json` | 4 operations (likes, consent, blogTracker, archiveList) | named operation skip without `DTS_BASE_URL`; consent export skips without DTS HTTPS + delivery credential; archive list skips on unseeded/unreachable index |
+| forms-confirmation-matrix | `test-results/forms-confirmation-matrix.json` | 1 service x 3 cases (submit + summaries + CSV) | three-level skip (no cell, no liveness, no HTTPS/credential) |
+| polls/feeds/metadata/comments/membership deep matrices | `test-results/<service>-matrix.json` | per-service cases | self-seeded probes stay green; named skips without cell/credential |
+| coverage-matrix-index | `test-results/coverage-matrix-index.json` | 3 epic matrices + remaining ledger + 6 services | named skip without CMS cell |
 
 ## Operator workflow
 
@@ -325,9 +348,11 @@ SC-004 holds on every tip through two halves:
   and the widget template closure in
   `tests/unit/published-widget-matrix.test.js` proves it for widgets.
 
-Counts are unchanged (54 pinned types + 5 named exclusions, 44 widgets, 6 services).
+Counts are unchanged (54 pinned types + 5 named exclusions, 44 widgets, 6 services,
+4 remaining operations with their own closed inventory).
 The remaining-operations matrix (#7737) adds 4 operation legs on the same
-wars (comments, metadata) without changing those counts.
+wars (comments, metadata) without changing those counts; the index cites it
+as the fourth ledger alongside the three epic matrices (#7738).
 
 ## Fixture rebuild
 

@@ -22,12 +22,16 @@
  * <p>The single accounting point over the three QA coverage matrices — US1
  * creation ({@code content-create-matrix}, #6239), US2 static render
  * ({@code published-widget-matrix}, #6240), and US3 DTS interaction
- * ({@code dts-interaction-matrix}, #6241). Fails when any matrix inventory
+ * ({@code dts-interaction-matrix}, #6241) — plus the remaining-operations
+ * ledger ({@code dts-remaining-interactions}, #7737, consolidated #7738).
+ * Fails when any matrix inventory
  * is empty, unfrozen, or has duplicate names; when a dynamic widget names a
  * DTS service with no interaction case; when a DTS service has no proving
- * artifact (static widget, published surface, or deep matrix); or when the
+ * artifact (static widget, published surface, or deep matrix); when a
+ * remaining operation names a widget the static matrix does not pin;
+ * or when the
  * operator docs page ({@code product-docs/8.2/admin/qa-coverage-matrices.md})
- * drifts from the pinned suites and counts. The one named exception
+ * drifts from the pinned suites and counts (all four suites, #7738). The one named exception
  * (membership with no surface row) is recorded in the helper — never
  * unexplained; forms counts its deep matrix as evidence alongside the
  * interaction row and the percForm static case.</p>
@@ -57,7 +61,11 @@ const { DTS_SERVICES } = require("./helpers/dts-interaction-matrix");
 const {
   MATRIX_SPEC,
   DOC_ID,
+  REMAINING_SUITE,
+  REMAINING_SPEC,
   matrixInventories,
+  remainingInventory,
+  uncoveredRemainingWidgets,
   findDuplicates,
   uncoveredDynamicWidgets,
   serviceCoverage,
@@ -185,6 +193,27 @@ test.describe("coverage matrix index", () => {
   );
 
   test(
+    "remaining-operations ledger is closed (#7738)",
+    { tag: ["@coverage-matrix-index"] },
+    async () => {
+      const ledger = remainingInventory();
+      expect(ledger.suite).toBe(REMAINING_SUITE);
+      expect(ledger.spec).toBe(REMAINING_SPEC);
+      expect(
+        ledger.count,
+        `${ledger.suite}: ledger must be non-empty`,
+      ).toBeGreaterThan(0);
+      const uncovered = uncoveredRemainingWidgets();
+      expect(
+        uncovered,
+        `remaining operations with no pinned widget: ${uncovered
+          .map((entry) => `${entry.operation} -> ${entry.widget}`)
+          .join(", ")}`,
+      ).toEqual([]);
+    },
+  );
+
+  test(
     "operator docs page lists the three matrices with matching counts",
     { tag: ["@coverage-matrix-index"] },
     async () => {
@@ -203,6 +232,14 @@ test.describe("coverage matrix index", () => {
           `docs page must pin ${entry.suite} count ${entry.count}`,
         ).toBe(true);
       }
+      // Remaining-operations ledger consolidation (#7738): the fourth
+      // suite and its count ride the same docs-parity guard.
+      const ledger = remainingInventory();
+      expect(doc.includes(ledger.suite)).toBe(true);
+      expect(
+        doc.includes(String(ledger.count)),
+        `docs page must pin ${ledger.suite} count ${ledger.count}`,
+      ).toBe(true);
       expect(doc.includes(MATRIX_SPEC)).toBe(true);
     },
   );

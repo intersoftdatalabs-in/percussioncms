@@ -33,8 +33,12 @@ const {
   MATRIX_SPEC,
   DOC_PAGE,
   DOC_ID,
+  REMAINING_SUITE,
+  REMAINING_SPEC,
   SERVICE_MATRICES,
   matrixInventories,
+  remainingInventory,
+  uncoveredRemainingWidgets,
   findDuplicates,
   uncoveredDynamicWidgets,
   serviceCoverage,
@@ -46,6 +50,7 @@ const {
 const createMatrix = require("../helpers/content-create-matrix");
 const widgetMatrix = require("../helpers/published-widget-matrix");
 const dtsMatrix = require("../helpers/dts-interaction-matrix");
+const remainingMatrix = require("../helpers/dts-remaining-interactions");
 
 const FRONTEND_DIR = path.join(__dirname, "..");
 const HELPERS_DIR = path.join(FRONTEND_DIR, "helpers");
@@ -339,7 +344,50 @@ describe("coverage-matrix-index helper", () => {
     assert.strictEqual(summary.spec, MATRIX_SPEC);
     assert.strictEqual(summary.matrices.length, 3);
     assert.strictEqual(summary.services.length, 6);
+    assert.deepStrictEqual(summary.remaining, {
+      suite: REMAINING_SUITE,
+      spec: REMAINING_SPEC,
+      count: remainingMatrix.REMAINING_OPERATIONS.length,
+    });
     assert.match(summary.updated, /^\d{4}-\d{2}-\d{2}$/);
+  });
+
+  it("pins the remaining-operations ledger under the index (#7738)", () => {
+    // Ledger consolidation (#7738): the #7737 remaining-operations matrix
+    // keeps its own closed inventory, and the index cites it — same
+    // docs-and-code parity as the three epic matrices.
+    assert.strictEqual(REMAINING_SUITE, "dts-remaining-interactions");
+    assert.strictEqual(REMAINING_SPEC, "tests/dts-remaining-interactions.spec.js");
+    const ledger = remainingInventory();
+    assert.strictEqual(ledger.suite, REMAINING_SUITE);
+    assert.strictEqual(ledger.spec, REMAINING_SPEC);
+    assert.strictEqual(ledger.count, 4);
+    assert.strictEqual(
+      ledger.count,
+      remainingMatrix.REMAINING_OPERATIONS.length,
+      "index ledger count must track the remaining inventory",
+    );
+    assert.deepStrictEqual(uncoveredRemainingWidgets(), []);
+    // Registry spec resolves on disk (frontend-relative, same convention
+    // as the SERVICE_MATRICES drift guard above).
+    const frontendDir = path.resolve(__dirname, "..", "..");
+    const absolute = path.resolve(frontendDir, REMAINING_SPEC);
+    assert.ok(
+      fs.existsSync(absolute) && fs.statSync(absolute).isFile(),
+      `remaining registry spec ${REMAINING_SPEC} does not exist on disk`,
+    );
+    // Every remaining operation's proving widget is a pinned
+    // published-widget-matrix entry — the ledger cannot cite a widget the
+    // static matrix does not prove.
+    const pinnedWidgetNames = new Set(
+      widgetMatrix.WIDGETS.map((entry) => entry.name),
+    );
+    for (const entry of remainingMatrix.REMAINING_OPERATIONS) {
+      assert.ok(
+        pinnedWidgetNames.has(entry.widget),
+        `${entry.name}: proving widget ${entry.widget} has no published-widget-matrix entry`,
+      );
+    }
   });
 
   it("pins the operator docs page and id contract", () => {
