@@ -1,0 +1,50 @@
+[
+  {
+    "suite": "dts-remaining-interactions",
+    "spec": "tests/dts-remaining-interactions.spec.js",
+    "contentType": "likes",
+    "label": "Likes",
+    "cell": "dts-cell",
+    "cases": {
+      "interact": "pass"
+    },
+    "status": "pass",
+    "updated": "2026-12-06"
+  },
+  {
+    "suite": "dts-remaining-interactions",
+    "spec": "tests/dts-remaining-interactions.spec.js",
+    "contentType": "consent",
+    "label": "Consent",
+    "cell": "dts-cell",
+    "cases": {
+      "interact": "skip"
+    },
+    "status": "skip",
+    "updated": "2026-12-06"
+  },
+  {
+    "suite": "dts-remaining-interactions",
+    "spec": "tests/dts-remaining-interactions.spec.js",
+    "contentType": "blogTracker",
+    "label": "Blog tracker",
+    "cell": "dts-cell",
+    "cases": {
+      "interact": "skip"
+    },
+    "status": "skip",
+    "updated": "2026-12-06"
+  },
+  {
+    "suite": "dts-remaining-interactions",
+    "spec": "tests/dts-remaining-interactions.spec.js",
+    "contentType": "archiveList",
+    "label": "Archive list",
+    "cell": "dts-cell",
+    "cases": {
+      "interact": "skip"
+    },
+    "status": "skip",
+    "updated": "2026-12-06"
+  }
+]
