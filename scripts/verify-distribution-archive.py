@@ -25,7 +25,7 @@ Behavioral Notes
   rebuild — the Maven wrapper is not required here (FR-008: subprocess.run
   with argv list, shell=False).
 - ``unzip -l`` is replaced by ``zipfile.ZipFile.namelist()`` (stdlib only).
-- The script honors ``JAVA_HOME_21`` / ``MAVEN`` overrides (matching the bash
+- The script honors ``JAVA_HOME_25`` / ``MAVEN`` overrides (matching the bash
   original) via environment variables; tests pass ``--skip-mvn`` to bypass the
   Maven invocation and exercise only the archive scan.
 """
@@ -126,8 +126,8 @@ def _discover_ppkg_archives() -> list[Path]:
 
 
 def _build_distribution() -> int:
-    """Invoke the Maven build (matches bash ``mvn_cmd`` honoring JAVA_HOME_21)."""
-    java_home = os.environ.get("JAVA_HOME_21", "")
+    """Invoke the Maven build (matches bash ``mvn_cmd`` honoring JAVA_HOME_25)."""
+    java_home = os.environ.get("JAVA_HOME_25", "")
     mvn = os.environ.get("MAVEN", "mvn")
     if java_home and Path(java_home).is_dir():
         env = {**os.environ, "JAVA_HOME": java_home}
