@@ -335,6 +335,17 @@ export interface ActionDispatchContext {
     skippedFolders?: readonly string[];
   }) => Promise<boolean>;
   /**
+   * Bulk Take Down dialog with per-item reporting (#7741, parent #4530).
+   * The shell opens {@code BulkTakedownDialog} and resolves with the
+   * outcome; null means the operator cancelled before anything ran. When
+   * absent, dispatch keeps the legacy {@code confirmTakedown} + banner
+   * flow. Only the checkbox multi-select routes here; single-item
+   * takedown keeps {@code confirmTakedown} with its linked-pages confirm.
+   */
+  confirmBulkTakedown?: (args: {
+    items: readonly PSPathItem[];
+  }) => Promise<{ ran: boolean; refresh: boolean } | null>;
+  /**
    * Checkbox multi-selection. When length is 2 or more, Publish now,
    * Stage, Take Down, Remove from Staging, Check Out, workflow
    * transitions, Copy URL, and New Copy use one action for every eligible
@@ -1447,6 +1458,13 @@ async function takedownMultiSelection(
   ctx: ActionDispatchContext,
   items: readonly PSPathItem[],
 ): Promise<ActionDispatchResult> {
+  if (ctx.confirmBulkTakedown) {
+    const outcome = await ctx.confirmBulkTakedown({ items });
+    if (outcome == null || !outcome.ran) {
+      return { kind: "rest" };
+    }
+    return { kind: "rest", refresh: outcome.refresh };
+  }
   const plan = partitionStageSelection(items);
   if (plan.eligible.length === 0) {
     const noted = describeTakedownBatch({

@@ -295,6 +295,7 @@ import { CopyDestinationPickerDialog } from "./CopyDestinationPickerDialog";
 import { MoveDestinationPickerDialog } from "./MoveDestinationPickerDialog";
 import { PurgeConfirmDialog } from "./PurgeConfirmDialog";
 import { BulkStageDialog } from "./BulkStageDialog";
+import { BulkTakedownDialog } from "./BulkTakedownDialog";
 import { BulkWorkflowTransitionDialog } from "./BulkWorkflowTransitionDialog";
 import { runBulkWorkflowBatch } from "./bulkWorkflowTransition";
 import { TakedownConfirmDialog } from "./TakedownConfirmDialog";
@@ -1396,6 +1397,25 @@ function ContentExplorerShellInner({
     null,
   );
   /**
+   * Bulk Take Down dialog request (#7741, parent #4530). Resolved by the
+   * dialog; dispatch refreshes the list when the report ran with
+   * taken-down rows. The invoking control testid is kept so focus
+   * returns to it when the conditionally-rendered dialog unmounts (#6997).
+   */
+  const [bulkTakedownRequest, setBulkTakedownRequest] = useState<{
+    items: PSPathItem[];
+    openerTestId: string | null;
+    resolve: (outcome: { ran: boolean; refresh: boolean } | null) => void;
+  } | null>(null);
+  /**
+   * Bulk Take Down cancel no-op announcement (#7741). The in-dialog
+   * report already announces run outcomes; only a cancel before the run
+   * lands here so screen readers hear the no-op.
+   */
+  const [bulkTakedownStatus, setBulkTakedownStatus] = useState<string | null>(
+    null,
+  );
+  /**
    * Invoking-control testid for the boolean bulk-confirm dialogs
    * (recycle / purge / restore, #7037). The dialogs unmount on close, so
    * the opener is re-queried by testid like {@code finishTakedown} (#6996)
@@ -2182,6 +2202,60 @@ function ContentExplorerShellInner({
     [bulkStageRequest],
   );
 
+  const confirmBulkTakedown = useCallback(
+    (args: { items: readonly PSPathItem[] }) => {
+      return new Promise<{ ran: boolean; refresh: boolean } | null>(
+        (resolve) => {
+          const previous = bulkTakedownRequest;
+          const opener = document.activeElement;
+          captureDialogOpener(opener);
+          const openerTestId =
+            opener instanceof HTMLElement
+              ? opener.getAttribute("data-testid")
+              : null;
+          setBulkTakedownStatus(null);
+          setBulkTakedownRequest({
+            items: Array.from(args.items),
+            openerTestId,
+            resolve,
+          });
+          if (previous) {
+            previous.resolve(null);
+          }
+        },
+      );
+    },
+    [bulkTakedownRequest],
+  );
+
+  const finishBulkTakedown = useCallback(
+    (outcome: { ran: boolean; refresh: boolean }) => {
+      const current = bulkTakedownRequest;
+      setBulkTakedownRequest(null);
+      if (current) {
+        current.resolve(outcome);
+      }
+      // A cancel before the run announces the no-op (#7037). Report-close
+      // stays silent: the in-dialog summary already announced the run.
+      if (!outcome.ran && current) {
+        setBulkTakedownStatus(
+          message(EXPLORER_MSG.BULK_TAKEDOWN_CANCELLED),
+        );
+      }
+      // The dialog unmounts on close, so focus would otherwise be lost to
+      // the body. Return it to the invoking control when it is still shown.
+      if (current?.openerTestId) {
+        const next = document.querySelector(
+          `[data-testid="${CSS.escape(current.openerTestId)}"]`,
+        );
+        if (next instanceof HTMLElement) {
+          next.focus();
+        }
+      }
+    },
+    [bulkTakedownRequest],
+  );
+
   const confirmBulkWorkflowTransition = useCallback(
     (args: {
       trigger: string;
@@ -2632,6 +2706,7 @@ function ContentExplorerShellInner({
             },
             confirm: (body) => window.confirm(message(body)),
             confirmBulkStage,
+            confirmBulkTakedown,
             confirmBulkWorkflowTransition,
             confirmTakedown,
             runWorkflow: runWorkflowTransition,
@@ -2766,6 +2841,7 @@ function ContentExplorerShellInner({
       confirmClearScheduledDates,
       confirmClearScheduleMultiSelection,
       confirmBulkStage,
+      confirmBulkTakedown,
       confirmBulkWorkflowTransition,
       confirmTakedown,
       promptCheckinComment,
@@ -4882,6 +4958,35 @@ function ContentExplorerShellInner({
         }
       >
         {bulkStageStatus ? bulkStageStatus.text : ""}
+      </div>
+      {bulkTakedownRequest ? (
+        <BulkTakedownDialog
+          items={bulkTakedownRequest.items}
+          onDone={finishBulkTakedown}
+        />
+      ) : null}
+      {/*
+        Bulk Take Down cancel no-op banner (#7741). The region stays
+        mounted and only its text changes: a live region that mounts
+        together with its text is unreliable, so the empty region renders
+        without banner chrome and gains it when a status lands.
+      */}
+      <div
+        data-testid="explorer-bulk-takedown-cancelled"
+        role="status"
+        aria-live="polite"
+        style={
+          bulkTakedownStatus
+            ? {
+                gridColumn: "1 / -1",
+                padding: "8px 12px",
+                background: "#f1f5f9",
+                color: "#0f172a",
+              }
+            : { gridColumn: "1 / -1" }
+        }
+      >
+        {bulkTakedownStatus ?? ""}
       </div>
       {takedownRequest ? (
         <TakedownConfirmDialog
