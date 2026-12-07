@@ -1,0 +1,32 @@
+{
+  "schemaVersion": "1.0",
+  "id": "perc_effectiveness_gadget",
+  "name": "What's Working",
+  "version": "8.2.0",
+  "description": "Dashboard gadget package for 'What's Working' (group=Percussion)",
+  "publisher": {
+    "name": "Intersoft Data Labs, Inc.",
+    "url": "https://www.intsof.com"
+  },
+  "dependencies": [],
+  "catalog": {
+    "kind": "gadget",
+    "title": "What's Working",
+    "category": "Percussion",
+    "description": "Dashboard gadget package for 'What's Working' (group=Percussion)",
+    "author": "Intersoft Data Labs, Inc.",
+    "paletteVisible": true
+  },
+  "contentTypes": [],
+  "templates": [],
+  "slots": [],
+  "resources": [
+    {
+      "path": "resources/host-ref.txt",
+      "target": "cm/gadgets/repository/perc_effectiveness_gadget",
+      "type": "file"
+    }
+  ],
+  "userPreferences": [],
+  "cssPreferences": []
+}

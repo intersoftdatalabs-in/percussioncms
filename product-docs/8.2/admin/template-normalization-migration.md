@@ -590,7 +590,7 @@ After (normalized `perc_google_setup_gadget/component-package.json`, trimmed):
 Same generic compile once more — `lowercase_with_underscores` id changes
 nothing: the id is still the `baseuri` leaf and the non-deprecated gadget
 keeps `paletteVisible: true`, exactly as the Bulk Upload/Comments/Cookie
-Consent kinds. Remaining kinds (Welcome, …) follow
+Consent kinds. Remaining kinds (Activity, …) follow
 this identical compile (see the per-kind goldens under
 `modules/perc-packages/src/test/resources/gadgetxml/golden/`).
 
@@ -630,7 +630,7 @@ After (normalized `perc_iframe_gadget/component-package.json`, trimmed):
 
 Same generic compile yet again — single-word display name changes nothing:
 the name carries through to `name`/`title`/`description` verbatim while the
-id stays the `baseuri` leaf. Remaining kinds (Welcome, …)
+id stays the `baseuri` leaf. Remaining kinds (Activity, …)
 follow this identical compile (see the per-kind goldens under
 `modules/perc-packages/src/test/resources/gadgetxml/golden/`).
 
@@ -672,7 +672,7 @@ Same generic compile once more — a multi-word display name with a
 `baseuri` leaf that differs from the display words changes nothing: the id
 is still the `baseuri` leaf and the non-deprecated gadget keeps
 `paletteVisible: true`, exactly as the Bulk Upload/Comments/Cookie Consent
-kinds. Remaining kinds (Welcome, …) follow this identical
+kinds. Remaining kinds (Activity, …) follow this identical
 compile (see the per-kind goldens under
 `modules/perc-packages/src/test/resources/gadgetxml/golden/`).
 
@@ -756,7 +756,7 @@ After (normalized `perc_reports_gadget/component-package.json`, trimmed):
 Same generic compile once more — a single-word display name changes
 nothing: the name carries through to `name`/`title`/`description`
 verbatim while the id stays the `baseuri` leaf, exactly as the Iframe
-kind. Remaining kinds (Welcome, …) follow this identical compile (see
+kind. Remaining kinds (Activity, …) follow this identical compile (see
 the per-kind goldens under
 `modules/perc-packages/src/test/resources/gadgetxml/golden/`).
 
@@ -798,7 +798,7 @@ Same generic compile once more — a multi-word acronym display name whose
 `baseuri` leaf matches neither the display words nor the legacy definition
 file changes nothing: the id is still the `baseuri` leaf and the
 non-deprecated gadget keeps `paletteVisible: true`, exactly as the Pages By
-Status and Process Monitor kinds. Remaining kinds (Welcome, …)
+Status and Process Monitor kinds. Remaining kinds (Activity, …)
 follow this identical compile (see the per-kind goldens under
 `modules/perc-packages/src/test/resources/gadgetxml/golden/`).
 
@@ -841,7 +841,7 @@ Same generic compile once more — a multi-word display name whose
 legacy definition file changes nothing: the id is still the `baseuri` leaf
 and the non-deprecated gadget keeps `paletteVisible: true`, exactly as the
 Blogs, Assets By Status, Forms Tracker, Global Variables, and Process
-Monitor kinds. Remaining kinds (Welcome, …) follow this identical compile
+Monitor kinds. Remaining kinds (Activity, …) follow this identical compile
 (see the per-kind goldens under
 `modules/perc-packages/src/test/resources/gadgetxml/golden/`).
 
@@ -883,8 +883,51 @@ Same generic compile once more — a single-word display name whose
 `lowercase_with_underscores` `baseuri` leaf agrees with the legacy
 definition file changes nothing: the id is still the `baseuri` leaf and
 the non-deprecated gadget keeps `paletteVisible: true`, exactly as the
-Reports and Iframe kinds. Remaining kinds (Welcome, …) follow this
+Reports and Iframe kinds. Remaining kinds (Activity, …) follow this
 identical compile (see the per-kind goldens under
+`modules/perc-packages/src/test/resources/gadgetxml/golden/`).
+
+Seventeenth worked kind (What's Working, last non-deprecated
+Percussion-group entry in registry order after Traffic — one kind per
+migration vertical, parent #2626). Before:
+
+```xml
+		<gadget name="What's Working"
+			baseuri="/cm/gadgets/repository/perc_effectiveness_gadget"
+			file="perc_effectiveness_gadget.xml" />
+```
+
+After (normalized `perc_effectiveness_gadget/component-package.json`, trimmed):
+
+```json
+{
+  "schemaVersion": "1.0",
+  "id": "perc_effectiveness_gadget",
+  "name": "What's Working",
+  "version": "8.2.0",
+  "description": "Dashboard gadget package for 'What's Working' (group=Percussion)",
+  "catalog": {
+    "kind": "gadget",
+    "title": "What's Working",
+    "category": "Percussion",
+    "paletteVisible": true
+  },
+  "resources": [
+    {
+      "path": "resources/host-ref.txt",
+      "target": "cm/gadgets/repository/perc_effectiveness_gadget"
+    }
+  ]
+}
+```
+
+Same generic compile once more — a multi-word display name with an
+apostrophe whose `lowercase_with_underscores` `baseuri` leaf agrees with
+the legacy definition file changes nothing: the id is still the `baseuri`
+leaf and the non-deprecated gadget keeps `paletteVisible: true`, exactly
+as the SEO Audit kind. Remaining kinds (Deprecated-group Activity, …)
+follow this identical compile, with `paletteVisible: false` for the
+deprecated group (see the per-kind goldens under
 `modules/perc-packages/src/test/resources/gadgetxml/golden/`).
 
 ## Typical emitted layout

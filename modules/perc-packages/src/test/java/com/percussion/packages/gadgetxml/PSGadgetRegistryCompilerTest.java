@@ -73,6 +73,8 @@ class PSGadgetRegistryCompilerTest {
       "/gadgetxml/golden/PercSiteFrameworkGadget.component-package.json";
   private static final String GOLDEN_TRAFFIC =
       "/gadgetxml/golden/perc_traffic_gadget.component-package.json";
+  private static final String GOLDEN_WHATS_WORKING =
+      "/gadgetxml/golden/perc_effectiveness_gadget.component-package.json";
   private static final String GOLDEN_CATALOG = "/gadgetxml/golden/gadget-catalog.json";
   private static final String PRODUCT_VERSION = "8.2.0";
 
@@ -703,6 +705,47 @@ class PSGadgetRegistryCompilerTest {
         PSComponentPackageManifestIo.parse(expectedJson),
         reparsed,
         "compiled Traffic gadget package must equal golden fixture");
+  }
+
+  @Test
+  void compileWhatsWorking_matchesGoldenManifest() throws Exception {
+    PSGadgetRegistryModel model = parseClasspath(FIXTURE_REGISTRY, "GadgetRegistry.xml");
+    PSGadgetRegistryCompileResult result =
+        PSGadgetRegistryCompiler.compile(model, PRODUCT_VERSION);
+
+    // Seventeenth migration vertical (issue #7791 / parent #2626): the
+    // What's Working kind — last non-deprecated Percussion-group entry in
+    // registry order after Traffic. Same generic compile: id from the
+    // baseuri leaf, group as catalog category, non-deprecated palette
+    // visibility, host-ref target. The `baseuri` leaf agrees with the
+    // legacy definition file (`perc_effectiveness_gadget` /
+    // `perc_effectiveness_gadget.xml`) while the multi-word display name
+    // with an apostrophe carries through to name/title/description
+    // verbatim, exactly as the SEO Audit kind.
+    PSComponentPackageManifest whatsWorking =
+        result.getGadgetPackage("perc_effectiveness_gadget");
+    assertNotNull(whatsWorking, "What's Working gadget package must be present");
+    PSComponentPackageManifestValidator.validate(whatsWorking);
+    assertEquals(Boolean.TRUE, whatsWorking.getCatalog().getPaletteVisible());
+
+    String expectedJson = readClasspath(GOLDEN_WHATS_WORKING);
+    PSComponentPackageManifest golden = PSComponentPackageManifestIo.parse(expectedJson);
+    PSComponentPackageManifest reparsed =
+        PSComponentPackageManifestIo.parse(
+            PSComponentPackageManifestIo.toJson(whatsWorking));
+
+    assertEquals(golden.getSchemaVersion(), reparsed.getSchemaVersion());
+    assertEquals(golden.getId(), reparsed.getId());
+    assertEquals(golden.getName(), reparsed.getName());
+    assertEquals(golden.getVersion(), reparsed.getVersion());
+    assertEquals(golden.getDescription(), reparsed.getDescription());
+    assertEquals(golden.getPublisher(), reparsed.getPublisher());
+    assertEquals(golden.getCatalog(), reparsed.getCatalog());
+    assertEquals(golden.getResources(), reparsed.getResources());
+    assertEquals(
+        PSComponentPackageManifestIo.parse(expectedJson),
+        reparsed,
+        "compiled What's Working gadget package must equal golden fixture");
   }
 
   @Test
