@@ -421,7 +421,13 @@ invalid control also names its inline error text through `aria-describedby`,
 so screen readers announce the message as that field's description; valid
 rows carry no description reference. HTTP **400** and
 **403** errors the host maps onto named fields appear in that summary too.
-A successful save clears the summary. After a successful fields PUT the host
+A successful save clears the summary. The per-field summary entries also
+survive a browser reload: when a save is blocked, the host keeps that
+item's error anchors on that browser tab, so reloading re-shows the same
+summary entries and returns focus to the first invalid field without
+calling the server. Editing a field drops its stored anchor, and a
+successful save, revert, draft restore, or revision restore clears them.
+After a successful fields PUT the host
 reloads the item (`GET /services/itemmanagement/item/fields/{id}`) so the
 form shows the stored values. When that refresh fails, the host keeps the
 truthful **Saved** indicator and shows a save-region notice that the latest

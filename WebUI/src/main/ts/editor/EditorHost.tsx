@@ -61,13 +61,18 @@ import { captureDialogOpener, useDialogEscape, useDialogFocusTrap } from "../arc
 import { message } from "../i18n/message";
 import { mergeEditorRows, type EditorFieldRow } from "./controlKinds";
 import {
+  browserFieldErrorAnchorStorage,
+  clearPersistedEditorFieldErrors,
   collectFieldErrorSummaryEntries,
   collectInvalidDateFieldErrors,
   collectRequiredFieldErrors,
+  dropPersistedEditorFieldError,
   editorFieldErrorId,
   firstInvalidEditorFieldName,
   focusInvalidEditorField,
   mapSaveApiErrorToFieldErrors,
+  readPersistedEditorFieldErrors,
+  writePersistedEditorFieldErrors,
 } from "./editorFieldErrors";
 import {
   collectInvalidHtmlFieldErrors,
@@ -1803,6 +1808,11 @@ export function EditorHost({
     // upload or clear a file the operator already discarded.
     setPendingFiles({});
     setPendingClears({});
+    // Per-field save errors belong to the previous item too (#7842): a stale
+    // summary must not bleed across items before the fresh load restores its
+    // own persisted anchors.
+    focusInvalidRef.current = null;
+    setFieldErrors({});
     if (contentId == null || promote) {
       setAutosaveNotice(null);
       return;
@@ -1865,6 +1875,18 @@ export function EditorHost({
           ),
         );
         if (!readOnly) {
+          // Persisted per-field error anchors (#7842) survive a browser
+          // reload: re-render the same summary entries and return focus to
+          // the first invalid field. Edit mode only — view and promote never
+          // show the save summary.
+          const persisted = readPersistedEditorFieldErrors(
+            browserFieldErrorAnchorStorage(),
+            itemId,
+          );
+          if (persisted) {
+            queueFocusFirstInvalid(persisted);
+            setFieldErrors(persisted);
+          }
           const stored = readAutosavedEditorDraft(
             browserAutosaveStorage(),
             itemId,
@@ -2243,13 +2265,25 @@ export function EditorHost({
       errors,
     );
     if (!name) {
+      // Rows not loaded yet (e.g. a persisted anchor restored right after
+      // a reload, #7842): keep the queue so the focus pass retries once
+      // the rows arrive instead of dropping the deep link. The load gate
+      // matters too: schema-only rows are injected after the scalar
+      // payload rows exist, so a nonempty row list is not proof the
+      // target row is present until loading lifts.
+      if (rows.length === 0 || loading) {
+        return;
+      }
       focusInvalidRef.current = null;
       return;
     }
     if (focusInvalidEditorField(name)) {
       focusInvalidRef.current = null;
     }
-  }, [fieldErrors, rows]);
+    // Loading gates the form (#7842): a restore queued while the load
+    // skeleton is showing must retry once loading lifts, so loading is a
+    // dep even though the pass itself only reads errors and rows.
+  }, [fieldErrors, rows, loading]);
 
   /**
    * True when the summary editor hides behind the sanitized read-only
@@ -2366,6 +2400,47 @@ export function EditorHost({
     focusInvalidRef.current = errors;
   }
 
+  /**
+   * Persist the save-blocked field errors for the open item (#7842, parent
+   * #4532): the per-field summary anchors survive a browser reload through
+   * tab-scoped sessionStorage and are restored on the next item load (see
+   * the item-load effect). An empty map removes the entry; callers pass the
+   * same object they hand to setFieldErrors so memory and storage agree.
+   */
+  function persistFieldErrorAnchors(errors: Record<string, string>): void {
+    if (contentId == null) {
+      return;
+    }
+    writePersistedEditorFieldErrors(
+      browserFieldErrorAnchorStorage(),
+      String(contentId),
+      errors,
+    );
+  }
+
+  /** Drop the persisted anchors for the open item (save success, revert, restore). */
+  function clearPersistedFieldErrorAnchors(): void {
+    if (contentId == null) {
+      return;
+    }
+    clearPersistedEditorFieldErrors(
+      browserFieldErrorAnchorStorage(),
+      String(contentId),
+    );
+  }
+
+  /** Drop one field's persisted anchor when its in-memory error clears. */
+  function dropPersistedFieldErrorAnchor(name: string): void {
+    if (contentId == null) {
+      return;
+    }
+    dropPersistedEditorFieldError(
+      browserFieldErrorAnchorStorage(),
+      String(contentId),
+      name,
+    );
+  }
+
   const fieldErrorSummary = useMemo(
     () =>
       collectFieldErrorSummaryEntries(
@@ -2389,6 +2464,7 @@ export function EditorHost({
       delete next[name];
       return next;
     });
+    dropPersistedFieldErrorAnchor(name);
   }
 
   function setFile(name: string, file: File | null): void {
@@ -2429,6 +2505,7 @@ export function EditorHost({
       delete next[imageName];
       return next;
     });
+    dropPersistedFieldErrorAnchor(imageName);
   }
 
   /**
@@ -2965,6 +3042,7 @@ export function EditorHost({
             queueFocusFirstInvalid(errors);
           }
           setFieldErrors(errors);
+          persistFieldErrorAnchors(errors);
           setSaveErrorKey(null);
           setSaveErrorDetail("");
           return true;
@@ -3058,6 +3136,7 @@ export function EditorHost({
       queueFocusFirstInvalid(mapped.fieldErrors);
     }
     setFieldErrors(mapped.fieldErrors);
+    persistFieldErrorAnchors(mapped.fieldErrors);
     setSaveErrorKey(saveKey);
     setSaveErrorDetail(mapped.banner === fallback ? "" : mapped.banner);
   }
@@ -3095,6 +3174,7 @@ export function EditorHost({
       ),
     );
     clearAutosavedEditorDraft(browserAutosaveStorage(), itemId);
+    clearPersistedFieldErrorAnchors();
     setAutosaveNotice(null);
     setAutosaveDiscardConfirm(false);
     setAutosaveDiscarded(false);
@@ -3127,6 +3207,7 @@ export function EditorHost({
         queueFocusFirstInvalid(validationFailure.errors);
       }
       setFieldErrors(validationFailure.errors);
+      persistFieldErrorAnchors(validationFailure.errors);
       setSaveErrorKey(validationFailure.saveKey);
       setSaving(false);
       return;
@@ -3252,6 +3333,7 @@ export function EditorHost({
         queueFocusFirstInvalid(validationFailure.errors);
       }
       setFieldErrors(validationFailure.errors);
+      persistFieldErrorAnchors(validationFailure.errors);
       setSaveErrorKey(validationFailure.saveKey);
       setSaving(false);
       return false;
@@ -4737,6 +4819,14 @@ export function EditorHost({
     // discarding restores the loaded template instead of keeping a
     // selection the pending navigation would silently drop.
     setPageTemplateId(pageTemplateBaseline);
+    // Persisted error anchors describe the discarded draft (#7842): every
+    // discard path (revert, leave-dialog discard, sync confirm-leave)
+    // shares this cleanup so a later reload cannot resurrect them. The
+    // in-memory summary goes with them: it names the discarded draft's
+    // failures, not the restored values.
+    focusInvalidRef.current = null;
+    setFieldErrors({});
+    clearPersistedFieldErrorAnchors();
     if (payload) {
       setDraft(revertedEditorDraft(payload.fields));
     }
@@ -4750,8 +4840,6 @@ export function EditorHost({
    */
   function handleRevert(): void {
     discardUnsavedEdits();
-    focusInvalidRef.current = null;
-    setFieldErrors({});
   }
 
   /**
@@ -4820,6 +4908,7 @@ export function EditorHost({
       delete next[name];
       return next;
     });
+    dropPersistedFieldErrorAnchor(name);
     const remaining = reviewEntries.length - 1;
     setReviewNotice(
       remaining <= 0
@@ -4850,6 +4939,7 @@ export function EditorHost({
     setDiscardEpoch((epoch) => epoch + 1);
     focusInvalidRef.current = null;
     setFieldErrors({});
+    clearPersistedFieldErrorAnchors();
     setAutosaveDiscardConfirm(false);
     setAutosaveNotice(null);
   }
@@ -4877,6 +4967,12 @@ export function EditorHost({
         String(contentId),
       );
     }
+    // The persisted anchors describe the discarded pre-reload draft, not
+    // the kept values (#7842): drop them with the in-memory summary so a
+    // later reload cannot resurrect errors for values no longer present.
+    focusInvalidRef.current = null;
+    setFieldErrors({});
+    clearPersistedFieldErrorAnchors();
     setAutosaveDiscardConfirm(false);
     setAutosaveNotice(null);
     setAutosaveDiscarded(true);
@@ -5675,6 +5771,7 @@ export function EditorHost({
     const missing = requiredErrorsForDraft();
     if (Object.keys(missing).length > 0) {
       setFieldErrors(missing);
+      persistFieldErrorAnchors(missing);
       setSaveErrorKey(EDITOR_MSG.REQUIRED_CHECKIN);
       setSaveErrorDetail("");
       queueFocusFirstInvalid(missing);
@@ -5706,6 +5803,7 @@ export function EditorHost({
     const missing = requiredErrorsForDraft();
     if (Object.keys(missing).length > 0) {
       setFieldErrors(missing);
+      persistFieldErrorAnchors(missing);
       setSaveErrorKey(EDITOR_MSG.REQUIRED_CHECKIN);
       setSaveErrorDetail("");
       queueFocusFirstInvalid(missing);
@@ -6104,6 +6202,7 @@ export function EditorHost({
       );
       setPendingFiles({});
       setFieldErrors({});
+      clearPersistedFieldErrorAnchors();
       setSaveErrorKey(null);
       setSaveErrorDetail("");
       setRestoreDone(true);

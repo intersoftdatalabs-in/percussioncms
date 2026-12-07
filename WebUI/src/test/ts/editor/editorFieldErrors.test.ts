@@ -17,13 +17,20 @@
 
 import { afterEach, describe, expect, it } from "vitest";
 import {
+  browserFieldErrorAnchorStorage,
+  clearPersistedEditorFieldErrors,
   collectFieldErrorSummaryEntries,
   collectInvalidDateFieldErrors,
   collectRequiredFieldErrors,
+  dropPersistedEditorFieldError,
+  editorFieldErrorAnchorsKey,
   firstInvalidEditorFieldName,
   focusInvalidEditorField,
   isEmptyEditorFieldValue,
   mapSaveApiErrorToFieldErrors,
+  readPersistedEditorFieldErrors,
+  writePersistedEditorFieldErrors,
+  type FieldErrorAnchorStorage,
 } from "../../../main/ts/editor/editorFieldErrors";
 
 describe("isEmptyEditorFieldValue", () => {
@@ -505,5 +512,146 @@ describe("focusInvalidEditorField", () => {
     expect(document.activeElement?.classList.contains("ProseMirror")).toBe(
       true,
     );
+  });
+});
+
+describe("persisted per-field error anchors across reload (#7842)", () => {
+  function fakeStorage(): FieldErrorAnchorStorage & { dump(): Record<string, string> } {
+    const backing = new Map<string, string>();
+    return {
+      getItem: (key: string) => (backing.has(key) ? backing.get(key)! : null),
+      setItem: (key: string, value: string) => {
+        backing.set(key, value);
+      },
+      removeItem: (key: string) => {
+        backing.delete(key);
+      },
+      dump: () => Object.fromEntries(backing),
+    };
+  }
+
+  it("keys anchors per content id", () => {
+    expect(editorFieldErrorAnchorsKey("42")).toBe("perc-editor-fielderrors-42");
+    expect(editorFieldErrorAnchorsKey("42")).not.toBe(
+      editorFieldErrorAnchorsKey("43"),
+    );
+  });
+
+  it("round-trips the save-blocked error map", () => {
+    const storage = fakeStorage();
+    writePersistedEditorFieldErrors(storage, "42", {
+      headline: "This field is required.",
+      qty: "Enter a valid number.",
+    });
+    expect(readPersistedEditorFieldErrors(storage, "42")).toEqual({
+      headline: "This field is required.",
+      qty: "Enter a valid number.",
+    });
+  });
+
+  it("reads a foreign content id as absent", () => {
+    const storage = fakeStorage();
+    writePersistedEditorFieldErrors(storage, "42", {
+      headline: "This field is required.",
+    });
+    expect(readPersistedEditorFieldErrors(storage, "43")).toBeNull();
+  });
+
+  it("removes the entry when the error map is empty", () => {
+    const storage = fakeStorage();
+    writePersistedEditorFieldErrors(storage, "42", {
+      headline: "This field is required.",
+    });
+    writePersistedEditorFieldErrors(storage, "42", {});
+    expect(storage.dump()).toEqual({});
+    expect(readPersistedEditorFieldErrors(storage, "42")).toBeNull();
+  });
+
+  it("reads corrupt JSON, version mismatches, and junk payloads as absent", () => {
+    const storage = fakeStorage();
+    const key = editorFieldErrorAnchorsKey("42");
+    storage.setItem(key, "not-json{{{");
+    expect(readPersistedEditorFieldErrors(storage, "42")).toBeNull();
+    storage.setItem(
+      key,
+      JSON.stringify({ version: 999, contentId: "42", errors: { headline: "x" } }),
+    );
+    expect(readPersistedEditorFieldErrors(storage, "42")).toBeNull();
+    storage.setItem(
+      key,
+      JSON.stringify({ version: 1, contentId: "43", errors: { headline: "x" } }),
+    );
+    expect(readPersistedEditorFieldErrors(storage, "42")).toBeNull();
+    storage.setItem(
+      key,
+      JSON.stringify({ version: 1, contentId: "42", errors: { headline: "" } }),
+    );
+    expect(readPersistedEditorFieldErrors(storage, "42")).toBeNull();
+    storage.setItem(key, JSON.stringify([1, 2, 3]));
+    expect(readPersistedEditorFieldErrors(storage, "42")).toBeNull();
+  });
+
+  it("returns null without storage instead of throwing", () => {
+    expect(
+      readPersistedEditorFieldErrors(null, "42"),
+    ).toBeNull();
+    expect(
+      readPersistedEditorFieldErrors(undefined, "42"),
+    ).toBeNull();
+    expect(() =>
+      writePersistedEditorFieldErrors(null, "42", { headline: "x" }),
+    ).not.toThrow();
+    expect(() => clearPersistedEditorFieldErrors(null, "42")).not.toThrow();
+    expect(() =>
+      dropPersistedEditorFieldError(null, "42", "headline"),
+    ).not.toThrow();
+  });
+
+  it("clears the entry on save success", () => {
+    const storage = fakeStorage();
+    writePersistedEditorFieldErrors(storage, "42", {
+      headline: "This field is required.",
+    });
+    clearPersistedEditorFieldErrors(storage, "42");
+    expect(storage.dump()).toEqual({});
+    expect(readPersistedEditorFieldErrors(storage, "42")).toBeNull();
+  });
+
+  it("drops one field anchor when its error clears, keeping the rest", () => {
+    const storage = fakeStorage();
+    writePersistedEditorFieldErrors(storage, "42", {
+      headline: "This field is required.",
+      qty: "Enter a valid number.",
+    });
+    dropPersistedEditorFieldError(storage, "42", "headline");
+    expect(readPersistedEditorFieldErrors(storage, "42")).toEqual({
+      qty: "Enter a valid number.",
+    });
+  });
+
+  it("dropping an unknown field or a missing entry is a no-op", () => {
+    const storage = fakeStorage();
+    writePersistedEditorFieldErrors(storage, "42", {
+      qty: "Enter a valid number.",
+    });
+    const before = storage.dump();
+    dropPersistedEditorFieldError(storage, "42", "headline");
+    expect(storage.dump()).toEqual(before);
+    dropPersistedEditorFieldError(storage, "43", "headline");
+    expect(storage.dump()).toEqual(before);
+  });
+
+  it("dropping the last field anchor removes the entry", () => {
+    const storage = fakeStorage();
+    writePersistedEditorFieldErrors(storage, "42", {
+      headline: "This field is required.",
+    });
+    dropPersistedEditorFieldError(storage, "42", "headline");
+    expect(storage.dump()).toEqual({});
+    expect(readPersistedEditorFieldErrors(storage, "42")).toBeNull();
+  });
+
+  it("exposes tab-scoped sessionStorage in a browser", () => {
+    expect(browserFieldErrorAnchorStorage()).toBe(sessionStorage);
   });
 });
