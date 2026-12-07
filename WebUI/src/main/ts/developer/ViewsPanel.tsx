@@ -19,7 +19,12 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { isProtectedViewWrite, listViews } from "../api/developer/viewsApi";
 import { resolveViewObjectGuid } from "../api/displayFormatGuid";
 import type { ViewDef } from "../api/developer/types";
-import { CatalogHint, CatalogStatus, SimpleCatalogTable } from "./CatalogTable";
+import {
+  CatalogHint,
+  CatalogStatus,
+  SimpleCatalogTable,
+  type SimpleCatalogRow,
+} from "./CatalogTable";
 import { catalogColors, monoCell, mutedCell, openButtonStyle } from "./catalogStyles";
 import { panelErrMsg } from "./errors";
 import { DEV_MSG } from "./messages";
@@ -57,13 +62,10 @@ export function ViewsPanel(): React.ReactElement {
     setError(null);
     return listViews()
       .then((list) => {
-        if (!mountedRef.current) return;
-        setItems(list);
+        applyViewListLoaded(mountedRef, setItems, list);
       })
       .catch((e: unknown) => {
-        if (!mountedRef.current) return;
-        setError(panelErrMsg(e, DEV_MSG.VW_ERROR));
-        setItems([]);
+        applyViewListFailed(mountedRef, setItems, setError, e);
       });
   }, []);
 
@@ -71,14 +73,7 @@ export function ViewsPanel(): React.ReactElement {
     void reload({ showLoading: true });
   }, [reload]);
 
-  const sorted = useMemo(() => {
-    if (!items) return [];
-    return [...items].sort((a, b) =>
-      (a.name || a.label || "").localeCompare(b.name || b.label || "", undefined, {
-        sensitivity: "base",
-      }),
-    );
-  }, [items]);
+  const sorted = useMemo(() => sortViews(items), [items]);
 
   function handleDeleted(): void {
     setSelected(null);
@@ -93,21 +88,15 @@ export function ViewsPanel(): React.ReactElement {
     setItems((prev) => upsertViewRow(prev, detail));
     void listViews()
       .then((list) => {
-        if (!mountedRef.current) return;
-        const name = (detail.name || "").trim();
-        const listed =
-          !name ||
-          list.some((v) => (v.name || "").trim().toLowerCase() === name.toLowerCase());
-        setItems(listed ? list : upsertViewRow(list, detail));
+        applySavedViewList(mountedRef, setItems, list, detail);
       })
       .catch((e: unknown) => {
-        if (!mountedRef.current) return;
-        setError(panelErrMsg(e, DEV_MSG.VW_ERROR));
+        applyViewSaveFailed(mountedRef, setError, e);
       });
   }
 
   const openView = (v: ViewDef) => {
-    const idOrName = v.name || resolveViewObjectGuid(v) || "";
+    const idOrName = viewOpenKey(v);
     if (!idOrName) return;
     setSelected({
       idOrName,
@@ -115,21 +104,10 @@ export function ViewsPanel(): React.ReactElement {
     });
   };
 
-  if (selected?.idOrName === "new") {
-    return (
-      <ViewDetailPanel
-        idOrName={null}
-        onBack={() => setSelected(null)}
-        onSaved={handleSaved}
-        onDeleted={handleDeleted}
-      />
-    );
-  }
-
   if (selected) {
     return (
       <ViewDetailPanel
-        idOrName={selected.idOrName}
+        idOrName={selected.idOrName === "new" ? null : selected.idOrName}
         catalogGuid={selected.catalogGuid}
         onBack={() => setSelected(null)}
         onSaved={handleSaved}
@@ -177,80 +155,217 @@ export function ViewsPanel(): React.ReactElement {
         </button>
       </div>
 
-      {items.length === 0 ? (
-        <CatalogStatus testId="developer-vw-empty">{DEV_MSG.VW_EMPTY}</CatalogStatus>
-      ) : (
-        <SimpleCatalogTable
-          tableTestId="developer-vw-table"
-          rowTestId="developer-vw-row"
-          columns={[
-            DEV_MSG.VW_COL_NAME,
-            DEV_MSG.VW_COL_LABEL,
-            DEV_MSG.VW_COL_KIND,
-            DEV_MSG.VW_COL_WRITE,
-            DEV_MSG.VW_COL_FIELDS,
-            DEV_MSG.VW_COL_DESCRIPTION,
-          ]}
-          rows={sorted.map((v, index) => {
-            const openKey = v.name || resolveViewObjectGuid(v) || "";
-            const interactive = openKey.length > 0;
-            const fieldCount = Array.isArray(v.fields) ? v.fields.length : 0;
-            const kind = v.customView
-              ? DEV_MSG.VW_KIND_CUSTOM
-              : v.standardView
-                ? DEV_MSG.VW_KIND_STANDARD
-                : v.type || "—";
-            const packaged = isProtectedViewWrite(v);
-            return {
-              key: resolveViewObjectGuid(v) || v.name || `vw-${index}`,
-              onClick: interactive ? () => openView(v) : undefined,
-              cells: [
-                interactive ? (
-                  <button
-                    key="open"
-                    type="button"
-                    data-testid="developer-vw-open"
-                    data-vw-name={v.name || openKey}
-                    aria-label={`Open ${v.name || openKey}`}
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      openView(v);
-                    }}
-                    style={{ ...openButtonStyle, fontFamily: "monospace" }}
-                  >
-                    {v.name || "—"}
-                  </button>
-                ) : (
-                  <span key="n" style={monoCell}>
-                    {v.name || "—"}
-                  </span>
-                ),
-                v.label || "",
-                kind,
-                packaged ? (
-                  <span
-                    key="w"
-                    data-testid="developer-vw-protected-badge"
-                    data-vw-protected={v.name || openKey}
-                    style={mutedCell}
-                  >
-                    {DEV_MSG.VW_WRITE_PROTECTED}
-                  </span>
-                ) : (
-                  <span key="w" data-testid="developer-vw-writable-badge" style={mutedCell}>
-                    {DEV_MSG.VW_WRITE_USER}
-                  </span>
-                ),
-                fieldCount,
-                <span key="d" style={mutedCell}>
-                  {v.description || ""}
-                </span>,
-              ],
-            };
-          })}
-        />
-      )}
+      <ViewsCatalogBody sorted={sorted} onOpen={openView} />
     </div>
+  );
+}
+
+/** Minimal live-component sink so list-result helpers stay outside the panel. */
+type ViewListSink = {
+  mounted: { current: boolean };
+  setItems: (items: ViewDef[]) => void;
+  setError: (message: string) => void;
+};
+
+function applyViewListLoaded(
+  mounted: ViewListSink["mounted"],
+  setItems: ViewListSink["setItems"],
+  list: ViewDef[],
+): void {
+  if (!mounted.current) return;
+  setItems(list);
+}
+
+function applyViewListFailed(
+  mounted: ViewListSink["mounted"],
+  setItems: ViewListSink["setItems"],
+  setError: ViewListSink["setError"],
+  e: unknown,
+): void {
+  if (!mounted.current) return;
+  setError(panelErrMsg(e, DEV_MSG.VW_ERROR));
+  setItems([]);
+}
+
+function applySavedViewList(
+  mounted: ViewListSink["mounted"],
+  setItems: ViewListSink["setItems"],
+  list: ViewDef[],
+  detail: ViewDef,
+): void {
+  if (!mounted.current) return;
+  setItems(mergeSavedViewRow(list, detail));
+}
+
+function applyViewSaveFailed(
+  mounted: ViewListSink["mounted"],
+  setError: ViewListSink["setError"],
+  e: unknown,
+): void {
+  if (!mounted.current) return;
+  setError(panelErrMsg(e, DEV_MSG.VW_ERROR));
+}
+
+/** Reconcile a just-saved row with a fresh GET list (create or update by name). */
+function mergeSavedViewRow(list: ViewDef[], detail: ViewDef): ViewDef[] {
+  const name = (detail.name || "").trim();
+  if (!name) {
+    return list;
+  }
+  if (isViewNameListed(list, name)) {
+    return list;
+  }
+  return upsertViewRow(list, detail);
+}
+
+function isViewNameListed(list: ViewDef[], name: string): boolean {
+  const key = name.trim().toLowerCase();
+  return list.some((v) => (v.name || "").trim().toLowerCase() === key);
+}
+
+/** Null-safe catalog sort by display name (base sensitivity). */
+function sortViews(items: ViewDef[] | null): ViewDef[] {
+  if (items == null) {
+    return [];
+  }
+  return [...items].sort(compareViewsByName);
+}
+
+function compareViewsByName(a: ViewDef, b: ViewDef): number {
+  return viewDisplayName(a).localeCompare(viewDisplayName(b), undefined, {
+    sensitivity: "base",
+  });
+}
+
+function viewDisplayName(v: ViewDef): string {
+  return v.name || v.label || "";
+}
+
+/** Row key that opens detail: name preferred, GUID fallback. */
+function viewOpenKey(v: ViewDef): string {
+  return v.name || resolveViewObjectGuid(v) || "";
+}
+
+function viewRowKey(v: ViewDef, index: number): string {
+  return resolveViewObjectGuid(v) || v.name || `vw-${index}`;
+}
+
+function viewKindLabel(v: ViewDef): string {
+  if (v.customView) {
+    return DEV_MSG.VW_KIND_CUSTOM;
+  }
+  if (v.standardView) {
+    return DEV_MSG.VW_KIND_STANDARD;
+  }
+  return v.type || "—";
+}
+
+function viewFieldCount(v: ViewDef): number {
+  if (!Array.isArray(v.fields)) {
+    return 0;
+  }
+  return v.fields.length;
+}
+
+/** Catalog body: empty state or the browse table. Header stays with the panel. */
+function ViewsCatalogBody({
+  sorted,
+  onOpen,
+}: {
+  sorted: ViewDef[];
+  onOpen: (v: ViewDef) => void;
+}): React.ReactElement {
+  if (sorted.length === 0) {
+    return <CatalogStatus testId="developer-vw-empty">{DEV_MSG.VW_EMPTY}</CatalogStatus>;
+  }
+  return (
+    <SimpleCatalogTable
+      tableTestId="developer-vw-table"
+      rowTestId="developer-vw-row"
+      columns={[
+        DEV_MSG.VW_COL_NAME,
+        DEV_MSG.VW_COL_LABEL,
+        DEV_MSG.VW_COL_KIND,
+        DEV_MSG.VW_COL_WRITE,
+        DEV_MSG.VW_COL_FIELDS,
+        DEV_MSG.VW_COL_DESCRIPTION,
+      ]}
+      rows={sorted.map((v, index) => toViewCatalogRow(v, index, onOpen))}
+    />
+  );
+}
+
+function toViewCatalogRow(
+  v: ViewDef,
+  index: number,
+  onOpen: (v: ViewDef) => void,
+): SimpleCatalogRow {
+  const openKey = viewOpenKey(v);
+  const interactive = openKey.length > 0;
+  return {
+    key: viewRowKey(v, index),
+    onClick: interactive ? () => onOpen(v) : undefined,
+    cells: [
+      viewNameCell(v, openKey, interactive, onOpen),
+      v.label || "",
+      viewKindLabel(v),
+      viewWriteCell(v),
+      viewFieldCount(v),
+      <span key="d" style={mutedCell}>
+        {v.description || ""}
+      </span>,
+    ],
+  };
+}
+
+function viewNameCell(
+  v: ViewDef,
+  openKey: string,
+  interactive: boolean,
+  onOpen: (view: ViewDef) => void,
+): React.ReactElement {
+  if (!interactive) {
+    return (
+      <span key="n" style={monoCell}>
+        {v.name || "—"}
+      </span>
+    );
+  }
+  return (
+    <button
+      key="open"
+      type="button"
+      data-testid="developer-vw-open"
+      data-vw-name={v.name || openKey}
+      aria-label={`Open ${v.name || openKey}`}
+      onClick={(e) => {
+        e.stopPropagation();
+        onOpen(v);
+      }}
+      style={{ ...openButtonStyle, fontFamily: "monospace" }}
+    >
+      {v.name || "—"}
+    </button>
+  );
+}
+
+function viewWriteCell(v: ViewDef): React.ReactElement {
+  if (isProtectedViewWrite(v)) {
+    return (
+      <span
+        key="w"
+        data-testid="developer-vw-protected-badge"
+        data-vw-protected={v.name || viewOpenKey(v)}
+        style={mutedCell}
+      >
+        {DEV_MSG.VW_WRITE_PROTECTED}
+      </span>
+    );
+  }
+  return (
+    <span key="w" data-testid="developer-vw-writable-badge" style={mutedCell}>
+      {DEV_MSG.VW_WRITE_USER}
+    </span>
   );
 }
 
