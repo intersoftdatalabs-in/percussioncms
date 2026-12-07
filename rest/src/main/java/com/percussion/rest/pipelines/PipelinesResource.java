@@ -1187,6 +1187,46 @@ public class PipelinesResource {
   }
 
   /**
+   * Admin: read-only result-pager settings for one pipeline resource (PAG-01 page size / max
+   * pages, PAG-02 sort columns). Native IR pager stage wins; classic result pager + query-pipe
+   * sorted columns fill the gap. 404 when the application or resource is not visible.
+   */
+  @GET
+  @Path("/{app}/resources/{resource}/pager")
+  @Produces({MediaType.APPLICATION_JSON})
+  @Operation(
+      summary = "Get result-pager settings for a pipeline resource",
+      description =
+          "Admin only. Returns page size, max pages, page-link count, and ordered sort"
+              + " columns for one pipeline resource. Resources without pager settings return"
+              + " present=false with an empty sort list.",
+      responses = {
+        @ApiResponse(
+            responseCode = "200",
+            description = "OK",
+            content = @Content(schema = @Schema(implementation = PipelinePager.class))),
+        @ApiResponse(responseCode = "400", description = "Invalid name or path"),
+        @ApiResponse(responseCode = "404", description = "Application or resource not found"),
+        @ApiResponse(responseCode = "500", description = "Error")
+      })
+  public PipelinePager getPager(
+      @PathParam("app") String app, @PathParam("resource") String resource) {
+    try {
+      PipelinePager pager = requireAdaptor().getPager(uriInfo.getBaseUri(), app, resource);
+      if (pager == null) {
+        throw new WebApplicationException("Pipeline pager not found", 404);
+      }
+      return pager;
+    } catch (WebApplicationException e) {
+      throw e;
+    } catch (IllegalArgumentException e) {
+      throw new WebApplicationException(e.getMessage(), 400);
+    } catch (Exception e) {
+      throw new WebApplicationException(e, 500);
+    }
+  }
+
+  /**
    * Downloads one classic XML Application as {@code PSXApplication} design XML (thin REST
    * import/export slice). Read-only: does not acquire or steal design locks.
    *

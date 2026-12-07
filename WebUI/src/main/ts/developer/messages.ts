@@ -1389,6 +1389,23 @@ export const DEV_MSG_KEYS = {
   PIPE_TX_SCOPE_SAVE_ERROR: "perc.ui.developer@Could not save transaction scope.",
   PIPE_TX_SCOPE_RESOURCE_REQUIRED:
     "perc.ui.developer@Enter a resource name before saving the transaction scope.",
+  PIPE_PAGER: "perc.ui.developer@Results paging",
+  PIPE_PAGER_HINT:
+    "perc.ui.developer@Read-only result-pager settings for the selected resource: page size, page caps, and ordered sort columns. Paging is a query-path concern — -1 means all rows or all pages.",
+  PIPE_PAGER_LOADING: "perc.ui.developer@Loading results paging...",
+  PIPE_PAGER_ERROR: "perc.ui.developer@Could not load results paging.",
+  PIPE_PAGER_EMPTY:
+    "perc.ui.developer@No result paging is configured for this resource.",
+  PIPE_PAGER_SIZE: "perc.ui.developer@Max rows per page",
+  PIPE_PAGER_MAX_PAGES: "perc.ui.developer@Max pages",
+  PIPE_PAGER_MAX_LINKS: "perc.ui.developer@Max page links",
+  PIPE_PAGER_ALL: "perc.ui.developer@all",
+  PIPE_PAGER_SORT: "perc.ui.developer@Sort columns",
+  PIPE_PAGER_SORT_EMPTY: "perc.ui.developer@No sort columns configured.",
+  PIPE_PAGER_COL_COLUMN: "perc.ui.developer@Column",
+  PIPE_PAGER_COL_DIRECTION: "perc.ui.developer@Direction",
+  PIPE_PAGER_ASC: "perc.ui.developer@ascending",
+  PIPE_PAGER_DESC: "perc.ui.developer@descending",
   PIPE_FILTER_RESOURCE_REQUIRED:
     "perc.ui.developer@Enter a resource name before saving filter groups.",
   PIPE_FILTER_INVALID: "perc.ui.developer@Filter group is invalid.",

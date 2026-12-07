@@ -19,9 +19,14 @@ package com.percussion.apibridge;
 
 import com.percussion.design.objectstore.PSApplication;
 import com.percussion.design.objectstore.PSContentEditor;
+import com.percussion.design.objectstore.PSDataSelector;
 import com.percussion.design.objectstore.PSDataSet;
+import com.percussion.design.objectstore.PSPipe;
 import com.percussion.design.objectstore.PSLockedException;
+import com.percussion.design.objectstore.PSQueryPipe;
 import com.percussion.design.objectstore.PSRequestor;
+import com.percussion.design.objectstore.PSResultPager;
+import com.percussion.design.objectstore.PSSortedColumn;
 import com.percussion.design.objectstore.PSUnknownDocTypeException;
 import com.percussion.design.objectstore.PSUnknownNodeTypeException;
 import com.percussion.design.objectstore.server.IPSLockerId;
@@ -49,6 +54,8 @@ import com.percussion.rest.pipelines.PipelineMapper;
 import com.percussion.rest.pipelines.PipelineMapperEntry;
 import com.percussion.rest.pipelines.PipelineOpenApiPublishResult;
 import com.percussion.rest.pipelines.PipelineOpenApiGenerator;
+import com.percussion.rest.pipelines.PipelinePager;
+import com.percussion.rest.pipelines.PipelinePagerSort;
 import com.percussion.rest.pipelines.PipelineTracingSettings;
 import com.percussion.rest.pipelines.PipelineTransactionMode;
 import com.percussion.rest.pipelines.PipelineUpdater;
@@ -80,6 +87,7 @@ import com.percussion.services.pipeline.model.BackendTankStageIr;
 import com.percussion.services.pipeline.model.FilterGroupIr;
 import com.percussion.services.pipeline.model.MapperStageIr;
 import com.percussion.services.pipeline.model.MappingEntryIr;
+import com.percussion.services.pipeline.model.PagerStageIr;
 import com.percussion.services.pipeline.model.PipelineBinaryPayload;
 import com.percussion.services.pipeline.model.PipelineBinaryResourceIr;
 import com.percussion.services.pipeline.model.PipelineExecuteRequest;
@@ -2145,6 +2153,120 @@ public class PipelinesAdaptor implements IPipelinesAdaptor {
       return null;
     }
     return runtimeSupplier.get().getLastTrace(name);
+  }
+
+  @Override
+  public PipelinePager getPager(URI baseUri, String appName, String resourceName) {
+    requireAdmin();
+    String trimmedApp = requireValidApplicationName(appName);
+    String safeResource = requireValidResourceName(resourceName);
+    PSRequest req = PSSecurityFilter.getCurrentRequest();
+    if (req == null) {
+      throw new IllegalStateException("No current request for pipeline pager read");
+    }
+    PSSecurityToken tok = req.getSecurityToken();
+    String name = resolveApplicationName(trimmedApp, summaryLoader.apply(tok));
+    if (name == null) {
+      return null;
+    }
+    try {
+      IPSPipelineIrService ir = irSupplier.get();
+      PipelineIrDocument nativeDoc = ir.load(name).orElse(null);
+      PipelineResourceIr nativeRes =
+          nativeDoc != null ? nativeDoc.findResource(safeResource) : null;
+      PSApplication app = applicationLoader.apply(name, tok);
+      PSDataSet classicDs = findClassicDataSet(app, safeResource);
+      if (nativeRes == null && classicDs == null) {
+        return null;
+      }
+      PipelinePager out = new PipelinePager();
+      PagerStageIr nativePager =
+          nativeRes != null && nativeRes.getStages() != null
+              ? nativeRes.getStages().getPager()
+              : null;
+      if (nativePager != null && nativePager.isPresent()) {
+        out.setPresent(true);
+        out.setMaxRowsPerPage(nativePager.getMaxRowsPerPage());
+        out.setMaxPages(nativePager.getMaxPages());
+        out.setMaxPageLinks(nativePager.getMaxPageLinks());
+      } else {
+        PSResultPager classicPager = classicDs != null ? classicDs.getResultPager() : null;
+        if (classicPager != null) {
+          out.setPresent(true);
+          out.setMaxRowsPerPage(classicPager.getMaxRowsPerPage());
+          out.setMaxPages(classicPager.getMaxPages());
+          out.setMaxPageLinks(classicPager.getMaxPageLinks());
+        }
+      }
+      out.setSort(classicSortSpec(classicDs));
+      return out;
+    } catch (PSPipelineIrException e) {
+      String msg = e.getMessage() != null ? e.getMessage() : "Failed to load pipeline pager";
+      if (isNotFoundMessage(msg)) {
+        return null;
+      }
+      throw new WebApplicationException(msg, 400);
+    } catch (WebApplicationException e) {
+      throw e;
+    } catch (RuntimeException e) {
+      log.warn("Unexpected failure loading pipeline pager for {}", name, e);
+      throw e;
+    }
+  }
+
+  /** Exact-name classic data set lookup (matches native {@code findResource} semantics). */
+  private static PSDataSet findClassicDataSet(PSApplication app, String resourceName) {
+    if (app == null || resourceName == null) {
+      return null;
+    }
+    PSCollection<?> dataSets = app.getDataSets();
+    if (dataSets == null) {
+      return null;
+    }
+    for (Object o : dataSets) {
+      if (o instanceof PSDataSet ds && resourceName.equals(ds.getName())) {
+        return ds;
+      }
+    }
+    return null;
+  }
+
+  /**
+   * Ordered classic sort spec for query-pipe resources (PAG-02 read). Update pipes and content
+   * editors carry no selector sort; native IR stores no sort detail, so native-only resources
+   * report an empty sort list.
+   */
+  private static List<PipelinePagerSort> classicSortSpec(PSDataSet ds) {
+    List<PipelinePagerSort> sorts = new ArrayList<>();
+    if (ds == null) {
+      return sorts;
+    }
+    PSPipe pipe = ds.getPipe();
+    if (!(pipe instanceof PSQueryPipe queryPipe)) {
+      return sorts;
+    }
+    PSDataSelector selector = queryPipe.getDataSelector();
+    if (selector == null) {
+      return sorts;
+    }
+    PSCollection<?> sorted = selector.getSortedColumns();
+    if (sorted == null) {
+      return sorts;
+    }
+    for (Object o : sorted) {
+      if (!(o instanceof PSSortedColumn col)) {
+        continue;
+      }
+      String display = col.getValueText();
+      if (StringUtils.isBlank(display)) {
+        continue;
+      }
+      PipelinePagerSort sort = new PipelinePagerSort();
+      sort.setColumn(display.trim());
+      sort.setAscending(col.isAscending());
+      sorts.add(sort);
+    }
+    return sorts;
   }
 
   @Override

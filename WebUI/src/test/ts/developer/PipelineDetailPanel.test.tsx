@@ -57,6 +57,7 @@ vi.mock("../../../main/ts/api/developer/pipelinesApi", async (importOriginal) =>
   putResultPage: vi.fn(),
   putTracing: vi.fn(),
   getTracing: vi.fn(),
+  getPager: vi.fn(),
   getLastTrace: vi.fn(),
   deletePipelineApplication: vi.fn(),
 }));
@@ -93,6 +94,7 @@ const retrieveBinaryResource = pipelinesApi.retrieveBinaryResource as ReturnType
 >;
 const putResultPage = pipelinesApi.putResultPage as ReturnType<typeof vi.fn>;
 const putTracing = pipelinesApi.putTracing as ReturnType<typeof vi.fn>;
+const getPager = pipelinesApi.getPager as ReturnType<typeof vi.fn>;
 const getLastTrace = pipelinesApi.getLastTrace as ReturnType<typeof vi.fn>;
 const deletePipelineApplication = pipelinesApi.deletePipelineApplication as ReturnType<
   typeof vi.fn
@@ -187,6 +189,7 @@ describe("PipelineDetailPanel", () => {
     retrieveBinaryResource.mockReset();
     putResultPage.mockReset();
     putTracing.mockReset();
+    getPager.mockReset();
     getLastTrace.mockReset();
     deletePipelineApplication.mockReset();
     getPipelineIr.mockResolvedValue({ irVersion: "1.0", source: "NATIVE", resources: [] });
@@ -234,6 +237,11 @@ describe("PipelineDetailPanel", () => {
       mimeType: "text/html",
     });
     putTracing.mockResolvedValue({ enabled: true });
+    getPager.mockRejectedValue({
+      status: 404,
+      statusText: "Not Found",
+      body: null,
+    });
     deletePipelineApplication.mockResolvedValue(undefined);
     getLastTrace.mockRejectedValue({
       status: 404,
@@ -2380,6 +2388,30 @@ describe("PipelineDetailPanel", () => {
     });
   });
 
+  it("Admin sees sort columns even when no paging is configured", async () => {
+    getApplicationDetail.mockResolvedValue(sampleDetail);
+    getPager.mockResolvedValue({
+      present: false,
+      sort: [{ column: "ORDERS.ORDER_DATE", ascending: true }],
+    });
+    renderDetail(true);
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-pipe-pager")).toBeTruthy();
+    });
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-pipe-pager-sort")).toBeTruthy();
+    });
+    expect(screen.getByTestId("developer-pipe-pager-sort-row-0").textContent).toContain(
+      "ORDERS.ORDER_DATE",
+    );
+    expect(screen.getByTestId("developer-pipe-pager-sort-row-0").textContent).toContain(
+      DEV_MSG.PIPE_PAGER_ASC,
+    );
+    expect(screen.queryByTestId("developer-pipe-pager-values")).toBeNull();
+    expect(screen.queryByTestId("developer-pipe-pager-empty")).toBeNull();
+    expect(screen.queryByTestId("developer-pipe-pager-sort-empty")).toBeNull();
+  });
+
   it("disables Delete while the application is hidden", async () => {
     getApplicationDetail.mockResolvedValue({ ...sampleDetail, hidden: true });
     renderDetail(true);
@@ -2389,5 +2421,78 @@ describe("PipelineDetailPanel", () => {
     const deleteBtn = screen.getByTestId("developer-pipe-delete");
     expect((deleteBtn as HTMLButtonElement).disabled).toBe(true);
     expect(deleteBtn.getAttribute("title")).toBe(DEV_MSG.PIPE_DELETE_DISABLED_HINT);
+  });
+
+  it("Admin sees result-paging values and sort rows for the selected resource", async () => {
+    getApplicationDetail.mockResolvedValue(sampleDetail);
+    getPager.mockResolvedValue({
+      present: true,
+      maxRowsPerPage: 50,
+      maxPages: -1,
+      maxPageLinks: 10,
+      sort: [{ column: "ORDERS.ORDER_DATE", ascending: false }],
+    });
+    renderDetail(true);
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-pipe-pager")).toBeTruthy();
+    });
+    expect(getPager).toHaveBeenCalledWith("sys_cmpDocuments", "contenteditor");
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-pipe-pager-values")).toBeTruthy();
+    });
+    const values = screen.getByTestId("developer-pipe-pager-values").textContent || "";
+    expect(values).toContain("50");
+    expect(values).toContain(DEV_MSG.PIPE_PAGER_ALL);
+    expect(screen.getByTestId("developer-pipe-pager-sort-row-0").textContent).toContain(
+      "ORDERS.ORDER_DATE",
+    );
+    expect(screen.getByTestId("developer-pipe-pager-sort-row-0").textContent).toContain(
+      DEV_MSG.PIPE_PAGER_DESC,
+    );
+  });
+
+  it("Admin sees the named empty state when no paging is configured", async () => {
+    getApplicationDetail.mockResolvedValue(sampleDetail);
+    getPager.mockResolvedValue({ present: false, sort: [] });
+    renderDetail(true);
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-pipe-pager")).toBeTruthy();
+    });
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-pipe-pager-empty")).toBeTruthy();
+    });
+    expect(screen.getByTestId("developer-pipe-pager-empty").textContent).toBe(
+      DEV_MSG.PIPE_PAGER_EMPTY,
+    );
+    expect(screen.queryByTestId("developer-pipe-pager-values")).toBeNull();
+  });
+
+  it("Admin sees the named error when paging read fails", async () => {
+    getApplicationDetail.mockResolvedValue(sampleDetail);
+    getPager.mockRejectedValue({
+      status: 500,
+      statusText: "Server Error",
+      body: null,
+    });
+    renderDetail(true);
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-pipe-pager")).toBeTruthy();
+    });
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-pipe-pager-error")).toBeTruthy();
+    });
+    expect(screen.getByTestId("developer-pipe-pager-error").textContent).toContain(
+      DEV_MSG.PIPE_PAGER_ERROR,
+    );
+  });
+
+  it("Non-admin editors do not see the results paging section", async () => {
+    getApplicationDetail.mockResolvedValue(sampleDetail);
+    renderDetail(false);
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-pipe-detail-title")).toBeTruthy();
+    });
+    expect(screen.queryByTestId("developer-pipe-pager")).toBeNull();
+    expect(getPager).not.toHaveBeenCalled();
   });
 });

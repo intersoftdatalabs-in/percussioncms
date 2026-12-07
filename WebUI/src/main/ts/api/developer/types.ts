@@ -691,6 +691,21 @@ export interface PipelineIrPager extends PipelineIrStagePresence {
   maxPageLinks?: number;
 }
 
+/** One result-pager sort column in GET /services/pipelines/{app}/resources/{resource}/pager. */
+export interface PipelinePagerSort {
+  column?: string;
+  ascending?: boolean;
+}
+
+/** Read-only result-pager settings (PAG-01 page size / max pages, PAG-02 sort spec). */
+export interface PipelinePager {
+  present?: boolean;
+  maxRowsPerPage?: number;
+  maxPages?: number;
+  maxPageLinks?: number;
+  sort?: PipelinePagerSort[];
+}
+
 export interface PipelineIrUpdater extends PipelineIrStagePresence {
   allowInsert?: boolean;
   allowUpdate?: boolean;

@@ -1,7 +1,7 @@
 ---
 id: admin-developer-pipelines
 title: Developer Pipelines
-description: Browse classic XML Applications, Admin start/stop, Admin enable/disable, Admin delete, pipe IR, OpenAPI from resources, HTTP datasource, JDBC datasource backend, nested filter groups, field mappings, webhook hooks, binary resource retrieve, HTML result pages or raw JSON/XML, request tracing, Test invoke, and Problems from Developer Pipelines chrome
+description: Browse classic XML Applications, Admin start/stop, Admin enable/disable, Admin delete, pipe IR, OpenAPI from resources, HTTP datasource, JDBC datasource backend, nested filter groups, field mappings, webhook hooks, results paging, binary resource retrieve, HTML result pages or raw JSON/XML, request tracing, Test invoke, and Problems from Developer Pipelines chrome
 version: "8.2"
 order: 51
 tags: [admin, developer, pipelines]
@@ -325,6 +325,22 @@ Integrator notes: [REST API — Pipelines](id:developer-rest).
    **Invoke**. The execute result JSON shows rows projected through the saved
    mappings (for example `itemSku` / `itemName` keys) instead of the raw
    fixture keys.
+
+## Product path — results paging (read)
+
+1. As **Admin**, open an application detail page and enter a **resource** name
+   in **Test invoke** (data-set names are offered when present).
+2. In **Results paging**, read the configured **Max rows per page**, **Max
+   pages**, and **Max page links** for the selected resource (`-1` renders as
+   **all**). The ordered **Sort columns** table lists each backend
+   `ALIAS.COLUMN` with its direction (**ascending** / **descending**).
+3. The section calls
+   `GET /services/pipelines/{app}/resources/{resource}/pager`. Native IR
+   pager values win; classic result-pager settings and query-pipe sort columns
+   fill the gap for resources without a native stage. A resource without
+   paging shows the named empty state; an unknown application or resource is
+   **404**. The read never mutates classic XML Applications, and runtime
+   paging metadata on execute results remains a later slice.
 
 ## Product path — HTTP webhook hooks
 
