@@ -573,6 +573,13 @@
   color: #b91c1c;
 }
 
+/* Picker browse/search rows (#7781): WCAG 2.2 AA target size (2.5.8).
+   Adjacent rows share no spacing, so each row button carries the 24px
+   minimum itself instead of relying on the spacing exception. */
+.tiptapPickerRow {
+  min-height: 24px;
+}
+
 /* Empty-state hint under the link address field (#7047): an empty address
    removes the link instead of applying one. Muted so the dialog keeps its
    compact inline shape; the input points at it via aria-describedby. */

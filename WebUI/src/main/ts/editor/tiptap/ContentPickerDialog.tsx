@@ -184,7 +184,9 @@ export function ContentPickerDialog({
           data-testid={testId}
           data-path={row.path}
           aria-pressed={selected}
-          className={styles.tiptapLinkApply}
+          // Picker rows carry the 24px target-size minimum (#7781): rows
+          // stack with no spacing, so the minimum lives on the button.
+          className={`${styles.tiptapLinkApply} ${styles.tiptapPickerRow}`}
           onMouseDown={(e) => e.preventDefault()}
           onClick={() => selectRow(row)}
         >
