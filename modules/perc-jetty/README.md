@@ -55,7 +55,7 @@ stop, and service install scripts **must** resolve Java through that contract
 2. Process `JAVA_HOME` environment variable
 3. Optional legacy `<InstallDir>/JRE` then `<InstallDir>/JRE64` (if still present)
 4. `java` discoverable on `PATH`
-5. **Hard fail** with major **21+** and sources tried — never soft-fail into an
+5. **Hard fail** with major **25+** and sources tried — never soft-fail into an
    unvalidated JRE/JRE64 path
 
 Resolve helpers (`resolve-java-home.sh` / `.bat`) ship next to the Jetty
@@ -107,9 +107,9 @@ Unit tests: `src/test/java/com/percussion/jetty/StartupWarnHygieneTest.java`
 
 `src/main/jetty/defaults/start.d/jvm.ini` sets `-XX:-UseBASE64Intrinsics` under
 `--exec` (GH-6664) as defense-in-depth against **CVE-2026-114938** for hosts
-running unpatched JDK 21 runtimes (`< 21.0.13.1`) on x86-64 CPUs with AVX-512
+running unpatched JDK 25 runtimes (`< 25.0.5.1`) on x86-64 CPUs with AVX-512
 VBMI. The flag is a standard product option and is safe on both x86-64 and
-ARM64. Once the host JDK is upgraded to `21.0.13.1+`, operators who want
+ARM64. Once the host JDK is upgraded to `25.0.5.1+`, operators who want
 hardware-accelerated Base64 decoding back can add `-XX:+UseBASE64Intrinsics`
 below `--exec` in `jetty/base/start.d/jvm.ini`.
 

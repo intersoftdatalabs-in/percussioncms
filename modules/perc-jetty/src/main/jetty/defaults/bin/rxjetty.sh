@@ -367,7 +367,7 @@ fi
 
 if [ -z "$JAVA" ]
 then
-  echo "Cannot find a Java JDK. Please set either set JAVA or put java (>=1.5) in your PATH." >&2
+  echo "Cannot find a Java 25 JDK. Please set JAVA or put a Java 25 java executable in your PATH." >&2
   exit 1
 fi
 
