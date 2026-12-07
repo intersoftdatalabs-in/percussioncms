@@ -3640,6 +3640,91 @@ class PipelinesAdaptorTest {
   }
 
   @Test
+  void getPager_nativePresentTakesPrecedenceOverClassic() throws Exception {
+    PSApplicationSummary sum = summary(7, "sys_cmpDocuments", "docs", true, "r", false, false);
+    IPSPipelineIrService ir = mock(IPSPipelineIrService.class);
+    PipelineIrDocument existing = new PipelineIrDocument();
+    existing.setSource(PipelineIrDocument.SOURCE_NATIVE);
+    existing.getApp().setName("sys_cmpDocuments");
+    PipelineResourceIr res = new PipelineResourceIr();
+    res.setName("items");
+    res.setKind(PipelineResourceIr.KIND_QUERY);
+    PipelineStagesIr stages = new PipelineStagesIr();
+    PagerStageIr pager = new PagerStageIr();
+    pager.setPresent(true);
+    pager.setMaxRowsPerPage(50);
+    pager.setMaxPages(-1);
+    pager.setMaxPageLinks(10);
+    stages.setPager(pager);
+    res.setStages(stages);
+    existing.getResources().add(res);
+    when(ir.load("sys_cmpDocuments")).thenReturn(Optional.of(existing));
+    PSResultPager classicPager = mock(PSResultPager.class);
+    when(classicPager.getMaxRowsPerPage()).thenReturn(25);
+    when(classicPager.getMaxPages()).thenReturn(5);
+    when(classicPager.getMaxPageLinks()).thenReturn(7);
+    PSDataSet ds = mock(PSDataSet.class);
+    when(ds.getName()).thenReturn("items");
+    when(ds.getResultPager()).thenReturn(classicPager);
+    PSCollection dataSets = new PSCollection(PSDataSet.class);
+    dataSets.add(ds);
+    PSApplication app = mock(PSApplication.class);
+    when(app.getDataSets()).thenReturn(dataSets);
+    PipelinesAdaptor adaptor =
+        new PipelinesAdaptor(
+            tok -> new PSApplicationSummary[] {sum},
+            () -> mock(IPSPipelineRuntimeService.class),
+            () -> ir,
+            (name, tok) -> app,
+            () -> true,
+            noopLifecycle(),
+            (name, tok) -> detailNamed(name, true),
+            null);
+
+    try (MockedStatic<PSSecurityFilter> security = mockStatic(PSSecurityFilter.class)) {
+      stubCurrentRequest(security);
+      PipelinePager out =
+          adaptor.getPager(URI.create("http://localhost/"), "sys_cmpDocuments", "items");
+      assertNotNull(out);
+      assertTrue(out.isPresent());
+      assertEquals(50, out.getMaxRowsPerPage());
+      assertEquals(-1, out.getMaxPages());
+      assertEquals(10, out.getMaxPageLinks());
+    }
+  }
+
+  @Test
+  void getPager_irFailuresMapToNullOrBadRequest() throws Exception {
+    PSApplicationSummary sum = summary(7, "sys_cmpDocuments", "docs", true, "r", false, false);
+    IPSPipelineIrService ir = mock(IPSPipelineIrService.class);
+    when(ir.load("sys_cmpDocuments"))
+        .thenThrow(new PSPipelineIrException("pipeline IR not found: sys_cmpDocuments"))
+        .thenThrow(new PSPipelineIrException("boom"));
+    PipelinesAdaptor adaptor =
+        new PipelinesAdaptor(
+            tok -> new PSApplicationSummary[] {sum},
+            () -> mock(IPSPipelineRuntimeService.class),
+            () -> ir,
+            (name, tok) -> mock(PSApplication.class),
+            () -> true,
+            noopLifecycle(),
+            (name, tok) -> detailNamed(name, true),
+            null);
+
+    try (MockedStatic<PSSecurityFilter> security = mockStatic(PSSecurityFilter.class)) {
+      stubCurrentRequest(security);
+      assertNull(adaptor.getPager(URI.create("http://localhost/"), "sys_cmpDocuments", "items"));
+      WebApplicationException bad =
+          assertThrows(
+              WebApplicationException.class,
+              () ->
+                  adaptor.getPager(
+                      URI.create("http://localhost/"), "sys_cmpDocuments", "items"));
+      assertEquals(400, bad.getResponse().getStatus());
+    }
+  }
+
+  @Test
   void putFilterGroup_requiresAdmin() {
     PSApplicationSummary sum = summary(7, "sys_cmpDocuments", "docs", true, "r", false, false);
     PipelinesAdaptor adaptor =
