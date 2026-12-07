@@ -232,6 +232,16 @@ public interface IPipelinesAdaptor {
       URI baseUri, String appName, String resourceName, PipelineDatasourceBackend backend);
 
   /**
+   * Admin: read-only result-pager settings for one pipeline resource (PAG-01 page size / max
+   * pages, PAG-02 sort columns). Native IR pager stage wins; classic {@code PSResultPager} +
+   * query-pipe sorted columns fill the gap for resources without a native stage. Resources
+   * without pager settings return {@code present=false} with an empty sort list.
+   *
+   * @return pager settings, or {@code null} when the application/resource is not visible
+   */
+  PipelinePager getPager(URI baseUri, String appName, String resourceName);
+
+  /**
    * Admin: enable or disable request tracing on a native pipeline application. When disabled, the
    * last-trace snapshot is cleared (fail-closed). Classic XML Applications are not mutated.
    *

@@ -32,6 +32,7 @@ import type {
   PipelineHttpBackendTank,
   PipelineIrDocument,
   PipelineMapper,
+  PipelinePager,
   PipelineRequestTrace,
   PipelineTestInvokeRequest,
   PipelineTestInvokeResult,
@@ -839,6 +840,35 @@ export function unwrapPipelineRequestTrace(payload: unknown): PipelineRequestTra
  * GET /services/pipelines/{idOrName}/lastTrace — last fail-closed request trace.
  * HTTP 404 when none.
  */
+/** Jackson WRAP/UNWRAP_ROOT_VALUE root for {@link PipelinePager}. */
+export const PIPELINE_PAGER_ROOT = "PipelinePager";
+
+export function unwrapPipelinePager(payload: unknown): PipelinePager {
+  if (payload == null || typeof payload !== "object" || Array.isArray(payload)) {
+    throw new Error("Pipeline pager not found or empty response");
+  }
+  const root = payload as Record<string, unknown>;
+  const nested = root.PipelinePager ?? root.pipelinePager;
+  if (nested != null && typeof nested === "object" && !Array.isArray(nested)) {
+    return nested as PipelinePager;
+  }
+  return root as PipelinePager;
+}
+
+/**
+ * GET /services/pipelines/{app}/resources/{resource}/pager — read-only
+ * result-pager settings (PAG-01/PAG-02). HTTP 404 when the application or
+ * resource is not visible.
+ */
+export async function getPager(app: string, resource: string): Promise<PipelinePager> {
+  const appKey = encodeURIComponent(app);
+  const resourceKey = encodeURIComponent(resource);
+  const payload = await get<unknown>(
+    `${PATHS.PIPELINES}/${appKey}/resources/${resourceKey}/pager`,
+  );
+  return unwrapPipelinePager(payload);
+}
+
 export async function getLastTrace(idOrName: string): Promise<PipelineRequestTrace> {
   const key = encodeURIComponent(idOrName);
   const payload = await get<unknown>(`${PATHS.PIPELINES}/${key}/lastTrace`);

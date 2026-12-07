@@ -25,6 +25,7 @@ import {
   getApplicationDetail,
   getApplicationValidation,
   getLastTrace,
+  getPager,
   getPipelineIr,
   getPipelineOpenApi,
   normalizeStylesheetUriInput,
@@ -64,6 +65,7 @@ import type {
   PipelineIrStages,
   PipelineMapper,
   PipelineMapperEntry,
+  PipelinePager,
   PipelineRequestTrace,
   PipelineResultPage,
   PipelineTransactionMode,
@@ -814,6 +816,9 @@ export function PipelineDetailPanel({
   const [txBusy, setTxBusy] = useState(false);
   const [txError, setTxError] = useState<string | null>(null);
   const [txNotice, setTxNotice] = useState<string | null>(null);
+  const [pager, setPager] = useState<PipelinePager | null>(null);
+  const [pagerLoading, setPagerLoading] = useState(false);
+  const [pagerError, setPagerError] = useState<string | null>(null);
   const [binaryPath, setBinaryPath] = useState("pipeline-binary-fixture");
   const [binaryContentType, setBinaryContentType] = useState("text/plain");
   const [binaryBusy, setBinaryBusy] = useState(false);
@@ -853,6 +858,7 @@ export function PipelineDetailPanel({
   const mapperInflight = useRef(false);
   const updaterInflight = useRef(false);
   const txInflight = useRef(false);
+  const pagerInflight = useRef(false);
   const binaryInflight = useRef(false);
   const resultPageInflight = useRef(false);
   const tracingInflight = useRef(false);
@@ -914,6 +920,9 @@ export function PipelineDetailPanel({
     setTxBusy(false);
     setTxError(null);
     setTxNotice(null);
+    setPager(null);
+    setPagerLoading(false);
+    setPagerError(null);
     setBinaryPath("pipeline-binary-fixture");
     setBinaryContentType("text/plain");
     setBinaryBusy(false);
@@ -951,6 +960,7 @@ export function PipelineDetailPanel({
     binaryInflight.current = false;
     resultPageInflight.current = false;
     tracingInflight.current = false;
+    pagerInflight.current = false;
     getApplicationDetail(idOrName)
       .then((d) => {
         if (!cancelled) {
@@ -1164,6 +1174,43 @@ export function PipelineDetailPanel({
       cancelled = true;
     };
   }, [isAdmin, idOrName, detail]);
+
+  useEffect(() => {
+    const key = resourceName.trim();
+    if (!isAdmin || detail == null || !key) {
+      setPager(null);
+      setPagerError(null);
+      setPagerLoading(false);
+      return;
+    }
+    let cancelled = false;
+    setPager(null);
+    setPagerError(null);
+    setPagerLoading(true);
+    getPager(detail.name || idOrName, key)
+      .then((result) => {
+        if (cancelled) return;
+        setPager(result);
+        setPagerLoading(false);
+      })
+      .catch((err: unknown) => {
+        if (cancelled) return;
+        // A missing application/resource reads as unconfigured paging, not a
+        // page-level failure; other failures surface as a named section error.
+        if (isApiError(err) && err.status === 404) {
+          setPager(null);
+          setPagerError(null);
+          setPagerLoading(false);
+          return;
+        }
+        setPager(null);
+        setPagerError(panelErrMsg(err, DEV_MSG.PIPE_PAGER_ERROR));
+        setPagerLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [isAdmin, idOrName, resourceName, detail]);
 
   async function onViewOpenApi(): Promise<void> {
     if (openApiInflight.current) return;
@@ -3476,6 +3523,113 @@ export function PipelineDetailPanel({
                 >
                   {txError}
                 </div>
+              ) : null}
+            </section>
+          ) : null}
+
+          {isAdmin ? (
+            <section style={{ marginBottom: "16px" }} data-testid="developer-pipe-pager">
+              <h3 style={{ fontSize: "1rem" }}>{DEV_MSG.PIPE_PAGER}</h3>
+              <p style={{ color: catalogColors.muted, fontSize: "0.9rem" }}>
+                {DEV_MSG.PIPE_PAGER_HINT}
+              </p>
+              {pagerLoading ? (
+                <p
+                  style={{ color: catalogColors.muted, fontSize: "0.9rem" }}
+                  data-testid="developer-pipe-pager-loading"
+                >
+                  {DEV_MSG.PIPE_PAGER_LOADING}
+                </p>
+              ) : null}
+              {pagerError ? (
+                <div
+                  role="alert"
+                  data-testid="developer-pipe-pager-error"
+                  style={errorAlert}
+                >
+                  {pagerError}
+                </div>
+              ) : null}
+              {!pagerLoading && !pagerError && (!pager || (pager.present !== true && (pager.sort || []).length === 0)) ? (
+                <p
+                  style={{ color: catalogColors.empty }}
+                  data-testid="developer-pipe-pager-empty"
+                >
+                  {DEV_MSG.PIPE_PAGER_EMPTY}
+                </p>
+              ) : null}
+              {!pagerLoading && !pagerError && pager && pager.present === true ? (
+                <dl style={metaGrid} data-testid="developer-pipe-pager-values">
+                  <dt>{DEV_MSG.PIPE_PAGER_SIZE}</dt>
+                  <dd style={{ margin: 0, ...monoCell }}>
+                    {pager.maxRowsPerPage === -1
+                      ? DEV_MSG.PIPE_PAGER_ALL
+                      : String(pager.maxRowsPerPage ?? 0)}
+                  </dd>
+                  <dt>{DEV_MSG.PIPE_PAGER_MAX_PAGES}</dt>
+                  <dd style={{ margin: 0, ...monoCell }}>
+                    {pager.maxPages === -1
+                      ? DEV_MSG.PIPE_PAGER_ALL
+                      : String(pager.maxPages ?? 0)}
+                  </dd>
+                  <dt>{DEV_MSG.PIPE_PAGER_MAX_LINKS}</dt>
+                  <dd style={{ margin: 0, ...monoCell }}>
+                    {pager.maxPageLinks === -1
+                      ? DEV_MSG.PIPE_PAGER_ALL
+                      : String(pager.maxPageLinks ?? 0)}
+                  </dd>
+                </dl>
+              ) : null}
+              {!pagerLoading && !pagerError && pager && (pager.sort || []).length > 0 ? (
+                <>
+                  <h4 style={{ fontSize: "0.95rem", margin: "12px 0 8px" }}>
+                    {DEV_MSG.PIPE_PAGER_SORT}
+                  </h4>
+                  <div style={{ overflowX: "auto" }}>
+                    <table
+                      data-testid="developer-pipe-pager-sort"
+                      style={{
+                        width: "100%",
+                        maxWidth: "720px",
+                        borderCollapse: "collapse",
+                        fontSize: "0.85rem",
+                      }}
+                    >
+                      <thead>
+                        <tr style={tableHeaderRow}>
+                          <th style={{ padding: "6px 8px" }}>{DEV_MSG.PIPE_PAGER_COL_COLUMN}</th>
+                          <th style={{ padding: "6px 8px" }}>{DEV_MSG.PIPE_PAGER_COL_DIRECTION}</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {(pager.sort || []).map((entry, i) => (
+                          <tr
+                            key={`${entry.column || "sort"}-${i}`}
+                            style={tableRow}
+                            data-testid={`developer-pipe-pager-sort-row-${i}`}
+                          >
+                            <td style={{ padding: "6px 8px", fontFamily: "monospace" }}>
+                              {entry.column || "—"}
+                            </td>
+                            <td style={{ padding: "6px 8px" }}>
+                              {entry.ascending === true
+                                ? DEV_MSG.PIPE_PAGER_ASC
+                                : DEV_MSG.PIPE_PAGER_DESC}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </>
+              ) : null}
+              {!pagerLoading && !pagerError && pager && pager.present === true && (pager.sort || []).length === 0 ? (
+                <p
+                  style={{ color: catalogColors.empty, fontSize: "0.9rem" }}
+                  data-testid="developer-pipe-pager-sort-empty"
+                >
+                  {DEV_MSG.PIPE_PAGER_SORT_EMPTY}
+                </p>
               ) : null}
             </section>
           ) : null}

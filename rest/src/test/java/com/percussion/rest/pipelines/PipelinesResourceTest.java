@@ -810,6 +810,47 @@ public class PipelinesResourceTest {
   }
 
   @Test
+  public void getPagerDelegatesToAdaptor() {
+    PipelinePager pager = new PipelinePager();
+    pager.setPresent(true);
+    pager.setMaxRowsPerPage(50);
+    pager.setMaxPages(-1);
+    pager.setMaxPageLinks(10);
+    PipelinePagerSort sort = new PipelinePagerSort();
+    sort.setColumn("ORDERS.ORDER_DATE");
+    sort.setAscending(false);
+    pager.setSort(List.of(sort));
+    when(adaptor.getPager(any(), eq("lookupApp"), eq("DatasetQ"))).thenReturn(pager);
+
+    PipelinePager out = resource.getPager("lookupApp", "DatasetQ");
+    assertTrue(out.isPresent());
+    assertEquals(50, out.getMaxRowsPerPage());
+    assertEquals(-1, out.getMaxPages());
+    assertEquals(10, out.getMaxPageLinks());
+    assertEquals(1, out.getSort().size());
+    assertEquals("ORDERS.ORDER_DATE", out.getSort().get(0).getColumn());
+    verify(adaptor).getPager(any(), eq("lookupApp"), eq("DatasetQ"));
+  }
+
+  @Test
+  public void getPagerNotFound() {
+    when(adaptor.getPager(any(), eq("missing"), eq("DatasetQ"))).thenReturn(null);
+    WebApplicationException ex =
+        assertThrows(WebApplicationException.class, () -> resource.getPager("missing", "DatasetQ"));
+    assertEquals(404, ex.getResponse().getStatus());
+    assertEquals("Pipeline pager not found", ex.getMessage());
+  }
+
+  @Test
+  public void getPagerWrapsFailures() {
+    IllegalStateException boom = new IllegalStateException("boom");
+    when(adaptor.getPager(any(), eq("app"), eq("res"))).thenThrow(boom);
+    WebApplicationException ex =
+        assertThrows(WebApplicationException.class, () -> resource.getPager("app", "res"));
+    assertEquals(500, ex.getResponse().getStatus());
+  }
+
+  @Test
   public void startApplicationDelegatesToAdaptor() {
     ApplicationDetail d = new ApplicationDetail();
     d.setName("sys_foo");

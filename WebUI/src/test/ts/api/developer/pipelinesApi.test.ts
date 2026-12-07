@@ -58,6 +58,8 @@ import {
   wrapPipelineTracingSettingsForWire,
   unwrapPipelineTracingSettings,
   unwrapPipelineRequestTrace,
+  unwrapPipelinePager,
+  getPager,
   putTracing,
   getLastTrace,
   deletePipelineApplication,
@@ -919,5 +921,47 @@ describe("pipelinesApi Slice D request tracing", () => {
     expect(unwrapPipelineRequestTrace({ appName: "x" }).appName).toBe("x");
     expect(out.resourceName).toBe("DatasetQ");
     expect(out.requestParams?.password).toBe("[REDACTED]");
+  });
+
+  it("unwrapPipelinePager flattens WRAP_ROOT_VALUE and tolerates bare payloads", () => {
+    expect(
+      unwrapPipelinePager({
+        PipelinePager: {
+          present: true,
+          maxRowsPerPage: 50,
+          maxPages: -1,
+          maxPageLinks: 10,
+          sort: [{ column: "ORDERS.ORDER_DATE", ascending: false }],
+        },
+      }),
+    ).toEqual({
+      present: true,
+      maxRowsPerPage: 50,
+      maxPages: -1,
+      maxPageLinks: 10,
+      sort: [{ column: "ORDERS.ORDER_DATE", ascending: false }],
+    });
+    expect(unwrapPipelinePager({ present: false, sort: [] }).present).toBe(false);
+    expect(() => unwrapPipelinePager(null)).toThrow(/empty response/);
+    expect(() => unwrapPipelinePager([])).toThrow(/empty response/);
+  });
+
+  it("getPager GETs the encoded pager path", async () => {
+    const spy = vi.spyOn(client, "get").mockResolvedValue({
+      PipelinePager: {
+        present: true,
+        maxRowsPerPage: 50,
+        maxPages: -1,
+        maxPageLinks: 10,
+        sort: [{ column: "ORDERS.ORDER_DATE", ascending: false }],
+      },
+    });
+    const out = await getPager("app with spaces", "res/1");
+    expect(String(spy.mock.calls[0][0])).toContain(
+      `/pipelines/${encodeURIComponent("app with spaces")}/resources/${encodeURIComponent("res/1")}/pager`,
+    );
+    expect(out.present).toBe(true);
+    expect(out.maxRowsPerPage).toBe(50);
+    expect(out.sort?.[0]?.column).toBe("ORDERS.ORDER_DATE");
   });
 });

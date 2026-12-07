@@ -31,6 +31,7 @@ import com.percussion.rest.pipelines.PipelineTestInvokeRequest;
 import com.percussion.rest.pipelines.PipelineTestInvokeResult;
 import com.percussion.rest.pipelines.PipelineMapper;
 import com.percussion.rest.pipelines.PipelineOpenApiPublishResult;
+import com.percussion.rest.pipelines.PipelinePager;
 import com.percussion.rest.pipelines.PipelineTracingSettings;
 import com.percussion.rest.pipelines.PipelineTransactionMode;
 import com.percussion.rest.pipelines.PipelineUpdater;
@@ -316,6 +317,11 @@ public class TestPipelinesAdaptor implements IPipelinesAdaptor {
 
   @Override
   public PipelineRequestTrace getLastTrace(URI baseUri, String idOrName) {
+    return null;
+  }
+
+  @Override
+  public PipelinePager getPager(URI baseUri, String appName, String resourceName) {
     return null;
   }
 
