@@ -164,6 +164,7 @@ async function createLocale(page, lang, label) {
   await expect(page.locator('[data-testid="developer-loc-detail"]')).toBeVisible();
   await page.locator('[data-testid="developer-loc-language"]').fill(lang);
   await page.locator('[data-testid="developer-loc-label"]').fill(label);
+  await page.locator('[data-testid="developer-loc-create-wizard-next"]').click();
   await page.locator('[data-testid="developer-loc-description"]').fill("QA locale");
   const created = page.waitForResponse(
     (response) =>

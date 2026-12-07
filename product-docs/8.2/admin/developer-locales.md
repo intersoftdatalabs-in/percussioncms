@@ -413,16 +413,20 @@ header, so the first locale can be created without leaving the panel.
 1. Sign in as **Admin** (write calls require the Admin role).
 2. Open **Developer → Locales**, or deep-link
    `spa.jsp?entry=developer&section=locales`.
-3. Click **New locale**. Enter a **language** string (for example `fr-ca`) and
-   a **label**. Save stays disabled until both are present and the language
-   string is valid. Optional: description, status (`active` / `inactive`), and
-   **Base locale**.
+3. Click **New locale**. Create is a two-step wizard (shared
+   create-wizard chrome, #7530): step **1. Language and label** takes the
+   **language** string (for example `fr-ca`) and the **label** — **Continue**
+   stays disabled until both are present and the language string is valid.
+   Step **2. Details and create** hosts the optional **description**,
+   **status** (`active` / `inactive`), **Base locale** / usable-for-content
+   flags, and the **format profile** section, plus **Save**. **Cancel**
+   (either step, or **Escape**) returns to the catalog and does not save.
+   After a successful create, the language field is read-only.
 4. Click **Save**. A duplicate language string is **409** and the editor shows
    that the locale already exists. A **409** whose server message names a
    design lock or remaining dependents shows that the locale is locked or
    has dependents instead. A non-Admin write is **403** and the editor shows
-   that the Admin role is required. **Cancel** does not save.
-   After a successful create, the language field is read-only.
+   that the Admin role is required.
 5. Change the label (or description / status / base flag) and **Save** again.
 6. To store a format profile, check **Store format profile**, fill date /
    time / number / currency / text-direction fields, and **Save**. GET then

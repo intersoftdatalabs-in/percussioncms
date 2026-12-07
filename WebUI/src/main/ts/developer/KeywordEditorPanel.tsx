@@ -58,6 +58,15 @@ import {
   isKeywordWriteContended,
 } from "./keywordEditorGuards";
 import { DEV_MSG } from "./messages";
+import {
+  DeveloperCreateWizardShell,
+  type DeveloperCreateWizardStep,
+} from "./DeveloperCreateWizardShell";
+
+const KW_CREATE_STEPS: readonly DeveloperCreateWizardStep[] = [
+  { id: "identity", title: DEV_MSG.KW_WIZ_STEP_IDENTITY },
+  { id: "choices", title: DEV_MSG.KW_WIZ_STEP_CHOICES },
+];
 
 function choiceDescriptionText(choice: KeywordChoiceSummary): string {
   return (choice.description ?? "").replace(/[\r\n]+/g, " ").trim();
@@ -291,6 +300,7 @@ export function KeywordEditorPanel({
 }): React.ReactElement {
   const isNew = initial == null;
   const id = initial ? keywordId(initial) : null;
+  const [createStep, setCreateStep] = useState(0);
 
   const [label, setLabel] = useState(initial?.label || "");
   const [description, setDescription] = useState(initial?.description || "");
@@ -398,6 +408,10 @@ export function KeywordEditorPanel({
     keywordDescriptionEditing ||
     keywordLabelEditing ||
     keywordSequenceEditing;
+  // Step-0 Continue gate mirrors the identity half of the save readiness:
+  // a non-blank label. Choices stay on step 1 where the save button enforces
+  // full readiness.
+  const canAdvanceCreate = !busy && label.trim().length > 0;
 
   // #6907: where focus returns when an inline editor closes (Escape, Cancel,
   // or save). Keyword-level editors resolve by the invoking button testid;
@@ -1602,21 +1616,1022 @@ export function KeywordEditorPanel({
     }
   }
 
-  return (
-    <div data-testid="developer-kw-editor">
-      <button
-        type="button"
-        onClick={onBack}
-        data-testid="developer-kw-back"
-        aria-label="Back to keywords list"
-        style={backButton}
-      >
-        ← {DEV_MSG.KW_BACK}
-      </button>
-
-      <h2 style={{ marginTop: 0 }}>
+  // Create-wizard step bodies (#7530, parent #1690). Edit mode renders the
+  // same blocks flat below, so every panel-specific field/action testid is
+  // unchanged between modes.
+  const kwHeader = (
+      <h2 style={{ marginTop: 0 }} data-testid="developer-kw-editor-title">
         {isNew ? DEV_MSG.KW_NEW : `${DEV_MSG.KW_EDIT}: ${keywordLabelShown || id}`}
       </h2>
+  );
+  const kwLabelInput = (
+    <div style={fieldStyle}>
+      <label htmlFor="kw-label">{DEV_MSG.KW_FORM_LABEL}</label>
+      <input
+        id="kw-label"
+        data-testid="developer-kw-label"
+        style={inputStyle}
+        value={label}
+        onChange={(e) => setLabel(e.target.value)}
+      />
+    </div>
+  );
+  const kwSetLabelSection = (
+    !isNew && id ? (
+      <section
+        data-testid="developer-kw-keyword-label"
+        aria-label={KW_LABEL_MSG.ACTION}
+        style={{ marginBottom: "16px" }}
+      >
+        <h3 style={{ marginBottom: "8px" }}>{KW_LABEL_MSG.ACTION}</h3>
+        <p style={{ color: "#4a5568", marginTop: 0, fontSize: "0.9rem" }}>{KW_LABEL_MSG.HINT}</p>
+        <p
+          data-testid="developer-kw-keyword-label-text"
+          data-keyword-label={keywordLabelShown}
+          style={{ marginTop: 0 }}
+        >
+          {keywordLabelShown}
+        </p>
+        {keywordLabelError ? (
+          <div role="alert" data-testid="developer-kw-keyword-label-error" style={errorAlert}>
+            {keywordLabelError}
+          </div>
+        ) : null}
+        {keywordLabelNotice ? (
+          <div role="status" data-testid="developer-kw-keyword-label-notice" style={{ color: "#276749" }}>
+            {keywordLabelNotice}
+          </div>
+        ) : null}
+        {keywordLabelEditing ? (
+          <div data-testid="developer-kw-keyword-label-editor">
+            <label htmlFor="kw-keyword-label-input">{KW_LABEL_MSG.FIELD}</label>
+            <input
+              id="kw-keyword-label-input"
+              data-testid="developer-kw-keyword-label-input"
+              style={inputStyle}
+              value={keywordLabelDraft}
+              autoFocus
+              onChange={(e) => setKeywordLabelDraft(e.target.value)}
+              onKeyDown={handleKeywordLabelKeyDown}
+            />
+            <div style={{ display: "flex", gap: "8px", flexWrap: "wrap", marginTop: "8px" }}>
+              <button
+                type="button"
+                data-testid="developer-kw-keyword-label-save"
+                aria-label={KW_LABEL_MSG.SAVE}
+                disabled={keywordLabelBusy}
+                onClick={() => void handleKeywordLabelSave()}
+                style={{
+                  padding: "8px 16px",
+                  background: catalogColors.accent,
+                  color: "#fff",
+                  border: "none",
+                  borderRadius: "4px",
+                  cursor: keywordLabelBusy ? "wait" : "pointer",
+                }}
+              >
+                {KW_LABEL_MSG.SAVE}
+              </button>
+              <button
+                type="button"
+                data-testid="developer-kw-keyword-label-cancel"
+                disabled={keywordLabelBusy}
+                onClick={cancelKeywordLabelEdit}
+                style={{
+                  padding: "8px 16px",
+                  background: "transparent",
+                  border: `1px solid ${catalogColors.softBorder}`,
+                  borderRadius: "4px",
+                  cursor: "pointer",
+                }}
+              >
+                {DEV_MSG.KW_CANCEL}
+              </button>
+            </div>
+          </div>
+        ) : (
+          <button
+            type="button"
+            data-testid="developer-kw-keyword-label-edit"
+            aria-label={KW_LABEL_MSG.ACTION}
+            disabled={
+              choiceWriteBusy ||
+              busy ||
+              !detailReady ||
+              confirmKind != null ||
+              labelEditOpen ||
+              valueEditOpen ||
+              descriptionEditOpen ||
+              sequenceEditOpen ||
+              keywordDescriptionEditing ||
+              keywordSequenceEditing
+            }
+            onClick={startKeywordLabelEdit}
+            style={{
+              padding: "4px 10px",
+              background: "transparent",
+              border: `1px solid ${catalogColors.softBorder}`,
+              borderRadius: "4px",
+              cursor: choiceWriteBusy ? "wait" : "pointer",
+            }}
+          >
+            {KW_LABEL_MSG.ACTION}
+          </button>
+        )}
+      </section>
+    ) : null
+  );
+  const kwDescriptionInput = (
+    <div style={fieldStyle}>
+      <label htmlFor="kw-desc">{DEV_MSG.KW_FORM_DESCRIPTION}</label>
+      <input
+        id="kw-desc"
+        data-testid="developer-kw-description"
+        style={inputStyle}
+        value={description}
+        onChange={(e) => setDescription(e.target.value)}
+      />
+    </div>
+  );
+  const kwSetDescriptionSection = (
+    !isNew && id ? (
+      <section
+        data-testid="developer-kw-keyword-description"
+        aria-label={DEV_MSG.KW_SET_DESCRIPTION_ACTION}
+        style={{ marginBottom: "16px" }}
+      >
+        <h3 style={{ marginBottom: "8px" }}>{DEV_MSG.KW_SET_DESCRIPTION}</h3>
+        <p style={{ color: "#4a5568", marginTop: 0, fontSize: "0.9rem" }}>
+          {DEV_MSG.KW_SET_DESCRIPTION_HINT}
+        </p>
+        <p
+          data-testid="developer-kw-keyword-description-text"
+          data-keyword-description={keywordDescriptionShown}
+          style={{ marginTop: 0 }}
+        >
+          {keywordDescriptionShown}
+        </p>
+        {keywordDescriptionError ? (
+          <div
+            role="alert"
+            data-testid="developer-kw-keyword-description-error"
+            style={errorAlert}
+          >
+            {keywordDescriptionError}
+          </div>
+        ) : null}
+        {keywordDescriptionNotice ? (
+          <div role="status"
+            data-testid="developer-kw-keyword-description-notice"
+            style={{ color: "#276749" }}
+          >
+            {keywordDescriptionNotice}
+          </div>
+        ) : null}
+        {keywordDescriptionEditing ? (
+          <div data-testid="developer-kw-keyword-description-editor">
+            <label htmlFor="kw-keyword-description-input">
+              {DEV_MSG.KW_SET_DESCRIPTION_FIELD}
+            </label>
+            <input
+              id="kw-keyword-description-input"
+              data-testid="developer-kw-keyword-description-input"
+              style={inputStyle}
+              value={keywordDescriptionDraft}
+              autoFocus
+              onChange={(e) => setKeywordDescriptionDraft(e.target.value)}
+              onKeyDown={handleKeywordDescriptionKeyDown}
+            />
+            <div style={{ display: "flex", gap: "8px", flexWrap: "wrap", marginTop: "8px" }}>
+              <button
+                type="button"
+                data-testid="developer-kw-keyword-description-save"
+                aria-label={DEV_MSG.KW_SET_DESCRIPTION_SAVE}
+                disabled={keywordDescriptionBusy}
+                onClick={() => void handleKeywordDescriptionSave()}
+                style={{
+                  padding: "8px 16px",
+                  background: catalogColors.accent,
+                  color: "#fff",
+                  border: "none",
+                  borderRadius: "4px",
+                  cursor: keywordDescriptionBusy ? "wait" : "pointer",
+                }}
+              >
+                {DEV_MSG.KW_SET_DESCRIPTION_SAVE}
+              </button>
+              <button
+                type="button"
+                data-testid="developer-kw-keyword-description-cancel"
+                disabled={keywordDescriptionBusy}
+                onClick={cancelKeywordDescriptionEdit}
+                style={{
+                  padding: "8px 16px",
+                  background: "transparent",
+                  border: `1px solid ${catalogColors.softBorder}`,
+                  borderRadius: "4px",
+                  cursor: "pointer",
+                }}
+              >
+                {DEV_MSG.KW_CANCEL}
+              </button>
+            </div>
+          </div>
+        ) : (
+          <button
+            type="button"
+            data-testid="developer-kw-keyword-description-edit"
+            aria-label={DEV_MSG.KW_SET_DESCRIPTION_ACTION}
+            disabled={
+              choiceWriteBusy ||
+              busy ||
+              !detailReady ||
+              confirmKind != null ||
+              labelEditOpen ||
+              valueEditOpen ||
+              descriptionEditOpen ||
+              sequenceEditOpen ||
+              keywordLabelEditing ||
+              keywordSequenceEditing
+            }
+            onClick={startKeywordDescriptionEdit}
+            style={{
+              padding: "4px 10px",
+              background: "transparent",
+              border: `1px solid ${catalogColors.softBorder}`,
+              borderRadius: "4px",
+              cursor: choiceWriteBusy ? "wait" : "pointer",
+            }}
+          >
+            {DEV_MSG.KW_SET_DESCRIPTION}
+          </button>
+        )}
+      </section>
+    ) : null
+  );
+  const kwSequenceInput = (
+    <div style={fieldStyle}>
+      <label htmlFor="kw-seq">{DEV_MSG.KW_FORM_SEQUENCE}</label>
+      <input
+        id="kw-seq"
+        data-testid="developer-kw-sequence"
+        style={inputStyle}
+        value={sequence}
+        onChange={(e) => setSequence(e.target.value)}
+      />
+    </div>
+  );
+  const kwSetSequenceSection = (
+    !isNew && id ? (
+      <section
+        data-testid="developer-kw-keyword-sequence"
+        aria-label={KW_SEQUENCE_MSG.ACTION}
+        style={{ marginBottom: "16px" }}
+      >
+        <h3 style={{ marginBottom: "8px" }}>{KW_SEQUENCE_MSG.ACTION}</h3>
+        <p style={{ color: "#4a5568", marginTop: 0, fontSize: "0.9rem" }}>
+          {KW_SEQUENCE_MSG.HINT}
+        </p>
+        <p
+          data-testid="developer-kw-keyword-sequence-text"
+          data-keyword-sequence={keywordSequenceShown}
+          style={{ marginTop: 0 }}
+        >
+          {keywordSequenceShown}
+        </p>
+        {keywordSequenceError ? (
+          <div role="alert" data-testid="developer-kw-keyword-sequence-error" style={errorAlert}>
+            {keywordSequenceError}
+          </div>
+        ) : null}
+        {keywordSequenceNotice ? (
+          <div role="status" data-testid="developer-kw-keyword-sequence-notice" style={{ color: "#276749" }}>
+            {keywordSequenceNotice}
+          </div>
+        ) : null}
+        {keywordSequenceEditing ? (
+          <div data-testid="developer-kw-keyword-sequence-editor">
+            <label htmlFor="kw-keyword-sequence-input">{KW_SEQUENCE_MSG.FIELD}</label>
+            <input
+              id="kw-keyword-sequence-input"
+              data-testid="developer-kw-keyword-sequence-input"
+              style={inputStyle}
+              value={keywordSequenceDraft}
+              autoFocus
+              onChange={(e) => setKeywordSequenceDraft(e.target.value)}
+              onKeyDown={handleKeywordSequenceKeyDown}
+            />
+            <div style={{ display: "flex", gap: "8px", flexWrap: "wrap", marginTop: "8px" }}>
+              <button
+                type="button"
+                data-testid="developer-kw-keyword-sequence-save"
+                aria-label={KW_SEQUENCE_MSG.SAVE}
+                disabled={keywordSequenceBusy}
+                onClick={() => void handleKeywordSequenceSave()}
+                style={{
+                  padding: "8px 16px",
+                  background: catalogColors.accent,
+                  color: "#fff",
+                  border: "none",
+                  borderRadius: "4px",
+                  cursor: keywordSequenceBusy ? "wait" : "pointer",
+                }}
+              >
+                {KW_SEQUENCE_MSG.SAVE}
+              </button>
+              <button
+                type="button"
+                data-testid="developer-kw-keyword-sequence-cancel"
+                disabled={keywordSequenceBusy}
+                onClick={cancelKeywordSequenceEdit}
+                style={{
+                  padding: "8px 16px",
+                  background: "transparent",
+                  border: `1px solid ${catalogColors.softBorder}`,
+                  borderRadius: "4px",
+                  cursor: "pointer",
+                }}
+              >
+                {DEV_MSG.KW_CANCEL}
+              </button>
+            </div>
+          </div>
+        ) : (
+          <button
+            type="button"
+            data-testid="developer-kw-keyword-sequence-edit"
+            aria-label={KW_SEQUENCE_MSG.ACTION}
+            disabled={
+              choiceWriteBusy ||
+              busy ||
+              !detailReady ||
+              confirmKind != null ||
+              labelEditOpen ||
+              valueEditOpen ||
+              descriptionEditOpen ||
+              sequenceEditOpen ||
+              keywordDescriptionEditing ||
+              keywordLabelEditing
+            }
+            onClick={startKeywordSequenceEdit}
+            style={{
+              padding: "4px 10px",
+              background: "transparent",
+              border: `1px solid ${catalogColors.softBorder}`,
+              borderRadius: "4px",
+              cursor: choiceWriteBusy ? "wait" : "pointer",
+            }}
+          >
+            {KW_SEQUENCE_MSG.ACTION}
+          </button>
+        )}
+      </section>
+    ) : null
+  );
+  const kwChoicesInput = (
+    <div style={fieldStyle}>
+      <label htmlFor="kw-choices">{DEV_MSG.KW_FORM_CHOICES}</label>
+      <textarea
+        id="kw-choices"
+        data-testid="developer-kw-choices"
+        style={{ ...inputStyle, minHeight: "120px", fontFamily: "monospace" }}
+        value={choicesText}
+        onChange={(e) => setChoicesText(e.target.value)}
+      />
+    </div>
+  );
+  const kwChoiceEditors = (
+    !isNew && id ? (
+      <section data-testid="developer-kw-add-choice" aria-label={DEV_MSG.KW_ADD_CHOICE_SAVE}>
+        <h3 style={{ marginBottom: "8px" }}>{DEV_MSG.KW_CHOICES_TITLE}</h3>
+        <p style={{ color: "#4a5568", marginTop: 0, fontSize: "0.9rem" }}>
+          {DEV_MSG.KW_ADD_CHOICE_HINT}
+        </p>
+        <p style={{ color: "#4a5568", marginTop: 0, fontSize: "0.9rem" }}>
+          {DEV_MSG.KW_REMOVE_CHOICE_HINT}
+        </p>
+        <p style={{ color: "#4a5568", marginTop: 0, fontSize: "0.9rem" }}>
+          {DEV_MSG.KW_CHANGE_CHOICE_LABEL_HINT}
+        </p>
+        <p style={{ color: "#4a5568", marginTop: 0, fontSize: "0.9rem" }}>
+          {DEV_MSG.KW_CHANGE_CHOICE_VALUE_HINT}
+        </p>
+        <p style={{ color: "#4a5568", marginTop: 0, fontSize: "0.9rem" }}>
+          {DEV_MSG.KW_CHANGE_CHOICE_DESCRIPTION_HINT}
+        </p>
+        <p style={{ color: "#4a5568", marginTop: 0, fontSize: "0.9rem" }}>
+          {DEV_MSG.KW_CLEAR_CHOICE_DESCRIPTION_HINT}
+        </p>
+        <p style={{ color: "#4a5568", marginTop: 0, fontSize: "0.9rem" }}>
+          {DEV_MSG.KW_CHANGE_CHOICE_SEQUENCE_HINT}
+        </p>
+        {addError ? (
+          <div role="alert" data-testid="developer-kw-add-choice-error" style={errorAlert}>
+            {addError}
+          </div>
+        ) : null}
+        {addNotice ? (
+          <div role="status" data-testid="developer-kw-add-choice-notice" style={{ color: "#276749" }}>
+            {addNotice}
+          </div>
+        ) : null}
+        {removeError ? (
+          <div role="alert" data-testid="developer-kw-remove-choice-error" style={errorAlert}>
+            {removeError}
+          </div>
+        ) : null}
+        {removeNotice ? (
+          <div role="status" data-testid="developer-kw-remove-choice-notice" style={{ color: "#276749" }}>
+            {removeNotice}
+          </div>
+        ) : null}
+        {labelError ? (
+          <div role="alert" data-testid="developer-kw-choice-label-error" style={errorAlert}>
+            {labelError}
+          </div>
+        ) : null}
+        {labelNotice ? (
+          <div role="status" data-testid="developer-kw-choice-label-notice" style={{ color: "#276749" }}>
+            {labelNotice}
+          </div>
+        ) : null}
+        {valueError ? (
+          <div role="alert" data-testid="developer-kw-choice-value-error" style={errorAlert}>
+            {valueError}
+          </div>
+        ) : null}
+        {valueNotice ? (
+          <div role="status" data-testid="developer-kw-choice-value-notice" style={{ color: "#276749" }}>
+            {valueNotice}
+          </div>
+        ) : null}
+        {descriptionError ? (
+          <div
+            role="alert"
+            data-testid="developer-kw-choice-description-error"
+            style={errorAlert}
+          >
+            {descriptionError}
+          </div>
+        ) : null}
+        {descriptionNotice ? (
+          <div role="status" data-testid="developer-kw-choice-description-notice" style={{ color: "#276749" }}>
+            {descriptionNotice}
+          </div>
+        ) : null}
+        {clearDescriptionError ? (
+          <div
+            role="alert"
+            data-testid="developer-kw-choice-description-clear-error"
+            style={errorAlert}
+          >
+            {clearDescriptionError}
+          </div>
+        ) : null}
+        {clearDescriptionNotice ? (
+          <div role="status"
+            data-testid="developer-kw-choice-description-clear-notice"
+            style={{ color: "#276749" }}
+          >
+            {clearDescriptionNotice}
+          </div>
+        ) : null}
+        {sequenceError ? (
+          <div role="alert" data-testid="developer-kw-choice-sequence-error" style={errorAlert}>
+            {sequenceError}
+          </div>
+        ) : null}
+        {sequenceNotice ? (
+          <div role="status" data-testid="developer-kw-choice-sequence-notice" style={{ color: "#276749" }}>
+            {sequenceNotice}
+          </div>
+        ) : null}
+        {listedChoices.length === 0 ? (
+          <p data-testid="developer-kw-choices-empty">{DEV_MSG.KW_CHOICES_EMPTY}</p>
+        ) : (
+          <ul data-testid="developer-kw-saved-choices" style={{ paddingLeft: "1.2rem" }}>
+            {listedChoices.map((choice, index) => {
+              const choiceLabel = choice.label || "";
+              const choiceValue = choice.value || "";
+              const choiceDescription = choiceDescriptionText(choice);
+              const choiceSequence = choice.sequence != null ? String(choice.sequence) : "";
+              return (
+                <li
+                  key={`${choiceLabel}-${choiceValue}-${choice.sequence ?? index}`}
+                  data-testid="developer-kw-choice"
+                  data-choice-label={choiceLabel}
+                  data-choice-value={choiceValue}
+                  data-choice-description={choiceDescription}
+                  data-choice-sequence={choiceSequence}
+                  style={{
+                    display: "flex",
+                    alignItems: "center",
+                    gap: "8px",
+                    marginBottom: "6px",
+                  }}
+                >
+                  <span data-testid="developer-kw-choice-label-text">
+                    {choiceLabel}
+                    {choiceValue ? ` (${choiceValue})` : ""}
+                  </span>
+                  <span data-testid="developer-kw-choice-description-text">
+                    {choiceDescription ? ` — ${choiceDescription}` : ""}
+                  </span>
+                  <span data-testid="developer-kw-choice-sequence-text">
+                    {choiceSequence ? ` [${choiceSequence}]` : ""}
+                  </span>
+                  <button
+                    type="button"
+                    data-testid="developer-kw-choice-label-edit"
+                    data-choice-label={choiceLabel}
+                    aria-label={DEV_MSG.KW_CHANGE_CHOICE_LABEL_ACTION.replace(
+                      "{0}",
+                      choiceLabel || String(index + 1),
+                    )}
+                    disabled={
+                      choiceWriteBusy || busy || !detailReady || confirmKind != null || choiceEditOpen
+                    }
+                    onClick={() => startChoiceLabelEdit(index)}
+                    style={{
+                      padding: "4px 10px",
+                      background: "transparent",
+                      border: `1px solid ${catalogColors.softBorder}`,
+                      borderRadius: "4px",
+                      cursor: choiceWriteBusy ? "wait" : "pointer",
+                    }}
+                  >
+                    {DEV_MSG.KW_CHANGE_CHOICE_LABEL}
+                  </button>
+                  <button
+                    type="button"
+                    data-testid="developer-kw-choice-value-edit"
+                    data-choice-label={choiceLabel}
+                    aria-label={DEV_MSG.KW_CHANGE_CHOICE_VALUE_ACTION.replace(
+                      "{0}",
+                      choiceLabel || String(index + 1),
+                    )}
+                    disabled={
+                      choiceWriteBusy || busy || !detailReady || confirmKind != null || choiceEditOpen
+                    }
+                    onClick={() => startChoiceValueEdit(index)}
+                    style={{
+                      padding: "4px 10px",
+                      background: "transparent",
+                      border: `1px solid ${catalogColors.softBorder}`,
+                      borderRadius: "4px",
+                      cursor: choiceWriteBusy ? "wait" : "pointer",
+                    }}
+                  >
+                    {DEV_MSG.KW_CHANGE_CHOICE_VALUE}
+                  </button>
+                  <button
+                    type="button"
+                    data-testid="developer-kw-choice-description-edit"
+                    data-choice-label={choiceLabel}
+                    aria-label={DEV_MSG.KW_CHANGE_CHOICE_DESCRIPTION_ACTION.replace(
+                      "{0}",
+                      choiceLabel || String(index + 1),
+                    )}
+                    disabled={
+                      choiceWriteBusy || busy || !detailReady || confirmKind != null || choiceEditOpen
+                    }
+                    onClick={() => startChoiceDescriptionEdit(index)}
+                    style={{
+                      padding: "4px 10px",
+                      background: "transparent",
+                      border: `1px solid ${catalogColors.softBorder}`,
+                      borderRadius: "4px",
+                      cursor: choiceWriteBusy ? "wait" : "pointer",
+                    }}
+                  >
+                    {DEV_MSG.KW_CHANGE_CHOICE_DESCRIPTION}
+                  </button>
+                  <button
+                    type="button"
+                    data-testid="developer-kw-choice-description-clear"
+                    data-choice-label={choiceLabel}
+                    aria-label={DEV_MSG.KW_CLEAR_CHOICE_DESCRIPTION_ACTION.replace(
+                      "{0}",
+                      choiceLabel || String(index + 1),
+                    )}
+                    disabled={
+                      choiceWriteBusy || busy || !detailReady || confirmKind != null || choiceEditOpen
+                    }
+                    onClick={(ev) => requestClearChoiceDescription(index, ev)}
+                    style={{
+                      padding: "4px 10px",
+                      background: "transparent",
+                      border: `1px solid ${catalogColors.softBorder}`,
+                      borderRadius: "4px",
+                      cursor: choiceWriteBusy ? "wait" : "pointer",
+                    }}
+                  >
+                    {DEV_MSG.KW_CLEAR_CHOICE_DESCRIPTION}
+                  </button>
+                  <button
+                    type="button"
+                    data-testid="developer-kw-choice-sequence-edit"
+                    data-choice-label={choiceLabel}
+                    aria-label={DEV_MSG.KW_CHANGE_CHOICE_SEQUENCE_ACTION.replace(
+                      "{0}",
+                      choiceLabel || String(index + 1),
+                    )}
+                    disabled={
+                      choiceWriteBusy || busy || !detailReady || confirmKind != null || choiceEditOpen
+                    }
+                    onClick={() => startChoiceSequenceEdit(index)}
+                    style={{
+                      padding: "4px 10px",
+                      background: "transparent",
+                      border: `1px solid ${catalogColors.softBorder}`,
+                      borderRadius: "4px",
+                      cursor: choiceWriteBusy ? "wait" : "pointer",
+                    }}
+                  >
+                    {DEV_MSG.KW_CHANGE_CHOICE_SEQUENCE}
+                  </button>
+                  <button
+                    type="button"
+                    data-testid="developer-kw-choice-remove"
+                    data-choice-label={choiceLabel}
+                    aria-label={DEV_MSG.KW_REMOVE_CHOICE_ACTION.replace(
+                      "{0}",
+                      choiceLabel || String(index + 1),
+                    )}
+                    disabled={
+                      choiceWriteBusy || busy || !detailReady || confirmKind != null || choiceEditOpen
+                    }
+                    onClick={(ev) => requestRemoveChoice(index, ev)}
+                    style={{
+                      padding: "4px 10px",
+                      background: "transparent",
+                      color: "#c53030",
+                      border: "1px solid #c53030",
+                      borderRadius: "4px",
+                      cursor: choiceWriteBusy ? "wait" : "pointer",
+                    }}
+                  >
+                    {DEV_MSG.KW_REMOVE_CHOICE}
+                  </button>
+                </li>
+              );
+            })}
+          </ul>
+        )}
+        {labelEditOpen ? (
+          <div data-testid="developer-kw-choice-label-editor" style={{ marginBottom: "16px" }}>
+            <div style={fieldStyle}>
+              <label htmlFor="kw-choice-label-input">{DEV_MSG.KW_ADD_CHOICE_LABEL}</label>
+              <input
+                id="kw-choice-label-input"
+                data-testid="developer-kw-choice-label-input"
+                style={inputStyle}
+                value={labelDraft}
+                autoFocus
+                onChange={(e) => setLabelDraft(e.target.value)}
+                onKeyDown={handleChoiceLabelKeyDown}
+              />
+            </div>
+            <div style={{ display: "flex", gap: "8px", flexWrap: "wrap" }}>
+              <button
+                type="button"
+                data-testid="developer-kw-choice-label-save"
+                aria-label={DEV_MSG.KW_CHANGE_CHOICE_LABEL_SAVE}
+                disabled={
+                  choiceWriteBusy ||
+                  busy ||
+                  !detailReady ||
+                  confirmKind != null ||
+                  labelDraft.trim().length === 0
+                }
+                onClick={() => void handleChoiceLabelSave()}
+                style={{
+                  padding: "8px 16px",
+                  background: catalogColors.accent,
+                  color: "#fff",
+                  border: "none",
+                  borderRadius: "4px",
+                  cursor: labelBusy ? "wait" : "pointer",
+                }}
+              >
+                {DEV_MSG.KW_CHANGE_CHOICE_LABEL_SAVE}
+              </button>
+              <button
+                type="button"
+                data-testid="developer-kw-choice-label-cancel"
+                disabled={labelBusy}
+                onClick={cancelChoiceLabelEdit}
+                style={{
+                  padding: "8px 16px",
+                  background: "transparent",
+                  border: `1px solid ${catalogColors.softBorder}`,
+                  borderRadius: "4px",
+                  cursor: "pointer",
+                }}
+              >
+                {DEV_MSG.KW_CANCEL}
+              </button>
+            </div>
+          </div>
+        ) : null}
+        {valueEditOpen ? (
+          <div data-testid="developer-kw-choice-value-editor" style={{ marginBottom: "16px" }}>
+            <div style={fieldStyle}>
+              <label htmlFor="kw-choice-value-input">{DEV_MSG.KW_ADD_CHOICE_VALUE}</label>
+              <input
+                id="kw-choice-value-input"
+                data-testid="developer-kw-choice-value-input"
+                style={inputStyle}
+                value={valueDraft}
+                autoFocus
+                onChange={(e) => setValueDraft(e.target.value)}
+                onKeyDown={handleChoiceValueKeyDown}
+              />
+            </div>
+            <div style={{ display: "flex", gap: "8px", flexWrap: "wrap" }}>
+              <button
+                type="button"
+                data-testid="developer-kw-choice-value-save"
+                aria-label={DEV_MSG.KW_CHANGE_CHOICE_VALUE_SAVE}
+                disabled={choiceWriteBusy || busy || !detailReady || confirmKind != null}
+                onClick={() => void handleChoiceValueSave()}
+                style={{
+                  padding: "8px 16px",
+                  background: catalogColors.accent,
+                  color: "#fff",
+                  border: "none",
+                  borderRadius: "4px",
+                  cursor: valueBusy ? "wait" : "pointer",
+                }}
+              >
+                {DEV_MSG.KW_CHANGE_CHOICE_VALUE_SAVE}
+              </button>
+              <button
+                type="button"
+                data-testid="developer-kw-choice-value-cancel"
+                disabled={valueBusy}
+                onClick={cancelChoiceValueEdit}
+                style={{
+                  padding: "8px 16px",
+                  background: "transparent",
+                  border: `1px solid ${catalogColors.softBorder}`,
+                  borderRadius: "4px",
+                  cursor: "pointer",
+                }}
+              >
+                {DEV_MSG.KW_CANCEL}
+              </button>
+            </div>
+          </div>
+        ) : null}
+        {descriptionEditOpen ? (
+          <div
+            data-testid="developer-kw-choice-description-editor"
+            style={{ marginBottom: "16px" }}
+          >
+            <div style={fieldStyle}>
+              <label htmlFor="kw-choice-description-input">
+                {DEV_MSG.KW_CHANGE_CHOICE_DESCRIPTION_FIELD}
+              </label>
+              <input
+                id="kw-choice-description-input"
+                data-testid="developer-kw-choice-description-input"
+                style={inputStyle}
+                value={descriptionDraft}
+                autoFocus
+                onChange={(e) => setDescriptionDraft(e.target.value)}
+                onKeyDown={handleChoiceDescriptionKeyDown}
+              />
+            </div>
+            <div style={{ display: "flex", gap: "8px", flexWrap: "wrap" }}>
+              <button
+                type="button"
+                data-testid="developer-kw-choice-description-save"
+                aria-label={DEV_MSG.KW_CHANGE_CHOICE_DESCRIPTION_SAVE}
+                disabled={choiceWriteBusy || busy || !detailReady || confirmKind != null}
+                onClick={() => void handleChoiceDescriptionSave()}
+                style={{
+                  padding: "8px 16px",
+                  background: catalogColors.accent,
+                  color: "#fff",
+                  border: "none",
+                  borderRadius: "4px",
+                  cursor: descriptionBusy ? "wait" : "pointer",
+                }}
+              >
+                {DEV_MSG.KW_CHANGE_CHOICE_DESCRIPTION_SAVE}
+              </button>
+              <button
+                type="button"
+                data-testid="developer-kw-choice-description-cancel"
+                disabled={descriptionBusy}
+                onClick={cancelChoiceDescriptionEdit}
+                style={{
+                  padding: "8px 16px",
+                  background: "transparent",
+                  border: `1px solid ${catalogColors.softBorder}`,
+                  borderRadius: "4px",
+                  cursor: "pointer",
+                }}
+              >
+                {DEV_MSG.KW_CANCEL}
+              </button>
+            </div>
+          </div>
+        ) : null}
+        {sequenceEditOpen ? (
+          <div data-testid="developer-kw-choice-sequence-editor" style={{ marginBottom: "16px" }}>
+            <div style={fieldStyle}>
+              <label htmlFor="kw-choice-sequence-input">
+                {DEV_MSG.KW_CHANGE_CHOICE_SEQUENCE_FIELD}
+              </label>
+              <input
+                id="kw-choice-sequence-input"
+                data-testid="developer-kw-choice-sequence-input"
+                style={inputStyle}
+                inputMode="numeric"
+                value={sequenceDraft}
+                autoFocus
+                onChange={(e) => setSequenceDraft(e.target.value)}
+                onKeyDown={handleChoiceSequenceKeyDown}
+              />
+            </div>
+            <div style={{ display: "flex", gap: "8px", flexWrap: "wrap" }}>
+              <button
+                type="button"
+                data-testid="developer-kw-choice-sequence-save"
+                aria-label={DEV_MSG.KW_CHANGE_CHOICE_SEQUENCE_SAVE}
+                disabled={choiceWriteBusy || busy || !detailReady || confirmKind != null}
+                onClick={() => void handleChoiceSequenceSave()}
+                style={{
+                  padding: "8px 16px",
+                  background: catalogColors.accent,
+                  color: "#fff",
+                  border: "none",
+                  borderRadius: "4px",
+                  cursor: sequenceBusy ? "wait" : "pointer",
+                }}
+              >
+                {DEV_MSG.KW_CHANGE_CHOICE_SEQUENCE_SAVE}
+              </button>
+              <button
+                type="button"
+                data-testid="developer-kw-choice-sequence-cancel"
+                disabled={sequenceBusy}
+                onClick={cancelChoiceSequenceEdit}
+                style={{
+                  padding: "8px 16px",
+                  background: "transparent",
+                  border: `1px solid ${catalogColors.softBorder}`,
+                  borderRadius: "4px",
+                  cursor: "pointer",
+                }}
+              >
+                {DEV_MSG.KW_CANCEL}
+              </button>
+            </div>
+          </div>
+        ) : null}
+        <div style={fieldStyle}>
+          <label htmlFor="kw-add-choice-label">{DEV_MSG.KW_ADD_CHOICE_LABEL}</label>
+          <input
+            id="kw-add-choice-label"
+            data-testid="developer-kw-add-choice-label"
+            style={inputStyle}
+            value={draftLabel}
+            onChange={(e) => setDraftLabel(e.target.value)}
+          />
+        </div>
+        <div style={fieldStyle}>
+          <label htmlFor="kw-add-choice-value">{DEV_MSG.KW_ADD_CHOICE_VALUE}</label>
+          <input
+            id="kw-add-choice-value"
+            data-testid="developer-kw-add-choice-value"
+            style={inputStyle}
+            value={draftValue}
+            onChange={(e) => setDraftValue(e.target.value)}
+          />
+        </div>
+        <div style={{ display: "flex", gap: "8px", flexWrap: "wrap", marginBottom: "16px" }}>
+          <button
+            type="button"
+            data-testid="developer-kw-add-choice-save"
+            aria-label={DEV_MSG.KW_ADD_CHOICE_SAVE}
+            disabled={
+              choiceWriteBusy ||
+              busy ||
+              !detailReady ||
+              confirmKind != null ||
+              choiceEditOpen ||
+              draftLabel.trim().length === 0
+            }
+            onClick={() => void handleAddChoice()}
+            style={{
+              padding: "8px 16px",
+              background: catalogColors.accent,
+              color: "#fff",
+              border: "none",
+              borderRadius: "4px",
+              cursor: addBusy ? "wait" : "pointer",
+            }}
+          >
+            {DEV_MSG.KW_ADD_CHOICE_SAVE}
+          </button>
+          <button
+            type="button"
+            data-testid="developer-kw-add-choice-cancel"
+            disabled={choiceWriteBusy}
+            onClick={cancelAddChoice}
+            style={{
+              padding: "8px 16px",
+              background: "transparent",
+              border: `1px solid ${catalogColors.softBorder}`,
+              borderRadius: "4px",
+              cursor: "pointer",
+            }}
+          >
+            {DEV_MSG.KW_CANCEL}
+          </button>
+        </div>
+      </section>
+    ) : null
+  );
+  const kwSaveRow = (
+    <div style={{ display: "flex", gap: "8px", flexWrap: "wrap" }}>
+      <button
+        type="button"
+        data-testid="developer-kw-save"
+        aria-label="Save keyword"
+        disabled={busy || choiceWriteBusy || confirmKind != null || choiceEditOpen || !label.trim()}
+        onClick={() => void handleSave()}
+        style={{
+          padding: "8px 16px",
+          background: catalogColors.accent,
+          color: "#fff",
+          border: "none",
+          borderRadius: "4px",
+          cursor: busy ? "wait" : "pointer",
+        }}
+      >
+        {DEV_MSG.KW_SAVE}
+      </button>
+      <button
+        type="button"
+        data-testid="developer-kw-cancel"
+        disabled={busy}
+        onClick={onBack}
+        style={{
+          padding: "8px 16px",
+          background: "transparent",
+          border: `1px solid ${catalogColors.softBorder}`,
+          borderRadius: "4px",
+          cursor: "pointer",
+        }}
+      >
+        {DEV_MSG.KW_CANCEL}
+      </button>
+      {!isNew && id ? (
+        <button
+          type="button"
+          data-testid="developer-kw-delete"
+          aria-label="Delete keyword"
+          disabled={
+            busy ||
+            choiceWriteBusy ||
+            confirmKind === "choice" ||
+            confirmKind === "clear-description" ||
+            choiceEditOpen
+          }
+          onClick={requestDelete}
+          style={{
+            padding: "8px 16px",
+            background: "#c53030",
+            color: "#fff",
+            border: "none",
+            borderRadius: "4px",
+            cursor: busy ? "wait" : "pointer",
+            marginLeft: "auto",
+          }}
+        >
+          {DEV_MSG.KW_DELETE}
+        </button>
+      ) : null}
+    </div>
+  );
+
+  return (
+    <div data-testid="developer-kw-editor">
+      {!isNew ? (
+        <button
+          type="button"
+          onClick={onBack}
+          data-testid="developer-kw-back"
+          aria-label="Back to keywords list"
+          style={backButton}
+        >
+          ← {DEV_MSG.KW_BACK}
+        </button>
+      ) : null}
 
       {error ? (
         <div role="alert" data-testid="developer-kw-editor-error" style={errorAlert}>
@@ -1629,984 +2644,48 @@ export function KeywordEditorPanel({
         </div>
       ) : null}
 
-      <div style={fieldStyle}>
-        <label htmlFor="kw-label">{DEV_MSG.KW_FORM_LABEL}</label>
-        <input
-          id="kw-label"
-          data-testid="developer-kw-label"
-          style={inputStyle}
-          value={label}
-          onChange={(e) => setLabel(e.target.value)}
-        />
-      </div>
-      {!isNew && id ? (
-        <section
-          data-testid="developer-kw-keyword-label"
-          aria-label={KW_LABEL_MSG.ACTION}
-          style={{ marginBottom: "16px" }}
+      {isNew ? (
+        <DeveloperCreateWizardShell
+          testIdPrefix="developer-kw-create"
+          title={DEV_MSG.KW_NEW}
+          titleTestId="developer-kw-editor-title"
+          exitLabel={DEV_MSG.KW_BACK}
+          exitTestId="developer-kw-back"
+          exitAriaLabel="Back to keywords list"
+          onExit={onBack}
+          steps={KW_CREATE_STEPS}
+          stepIndex={createStep}
+          onStepChange={setCreateStep}
+          canAdvance={canAdvanceCreate}
+          busy={busy}
         >
-          <h3 style={{ marginBottom: "8px" }}>{KW_LABEL_MSG.ACTION}</h3>
-          <p style={{ color: "#4a5568", marginTop: 0, fontSize: "0.9rem" }}>{KW_LABEL_MSG.HINT}</p>
-          <p
-            data-testid="developer-kw-keyword-label-text"
-            data-keyword-label={keywordLabelShown}
-            style={{ marginTop: 0 }}
-          >
-            {keywordLabelShown}
-          </p>
-          {keywordLabelError ? (
-            <div role="alert" data-testid="developer-kw-keyword-label-error" style={errorAlert}>
-              {keywordLabelError}
-            </div>
-          ) : null}
-          {keywordLabelNotice ? (
-            <div role="status" data-testid="developer-kw-keyword-label-notice" style={{ color: "#276749" }}>
-              {keywordLabelNotice}
-            </div>
-          ) : null}
-          {keywordLabelEditing ? (
-            <div data-testid="developer-kw-keyword-label-editor">
-              <label htmlFor="kw-keyword-label-input">{KW_LABEL_MSG.FIELD}</label>
-              <input
-                id="kw-keyword-label-input"
-                data-testid="developer-kw-keyword-label-input"
-                style={inputStyle}
-                value={keywordLabelDraft}
-                autoFocus
-                onChange={(e) => setKeywordLabelDraft(e.target.value)}
-                onKeyDown={handleKeywordLabelKeyDown}
-              />
-              <div style={{ display: "flex", gap: "8px", flexWrap: "wrap", marginTop: "8px" }}>
-                <button
-                  type="button"
-                  data-testid="developer-kw-keyword-label-save"
-                  aria-label={KW_LABEL_MSG.SAVE}
-                  disabled={keywordLabelBusy}
-                  onClick={() => void handleKeywordLabelSave()}
-                  style={{
-                    padding: "8px 16px",
-                    background: catalogColors.accent,
-                    color: "#fff",
-                    border: "none",
-                    borderRadius: "4px",
-                    cursor: keywordLabelBusy ? "wait" : "pointer",
-                  }}
-                >
-                  {KW_LABEL_MSG.SAVE}
-                </button>
-                <button
-                  type="button"
-                  data-testid="developer-kw-keyword-label-cancel"
-                  disabled={keywordLabelBusy}
-                  onClick={cancelKeywordLabelEdit}
-                  style={{
-                    padding: "8px 16px",
-                    background: "transparent",
-                    border: `1px solid ${catalogColors.softBorder}`,
-                    borderRadius: "4px",
-                    cursor: "pointer",
-                  }}
-                >
-                  {DEV_MSG.KW_CANCEL}
-                </button>
-              </div>
-            </div>
+          {createStep === 0 ? (
+            <>
+              {kwLabelInput}
+              {kwDescriptionInput}
+              {kwSequenceInput}
+            </>
           ) : (
-            <button
-              type="button"
-              data-testid="developer-kw-keyword-label-edit"
-              aria-label={KW_LABEL_MSG.ACTION}
-              disabled={
-                choiceWriteBusy ||
-                busy ||
-                !detailReady ||
-                confirmKind != null ||
-                labelEditOpen ||
-                valueEditOpen ||
-                descriptionEditOpen ||
-                sequenceEditOpen ||
-                keywordDescriptionEditing ||
-                keywordSequenceEditing
-              }
-              onClick={startKeywordLabelEdit}
-              style={{
-                padding: "4px 10px",
-                background: "transparent",
-                border: `1px solid ${catalogColors.softBorder}`,
-                borderRadius: "4px",
-                cursor: choiceWriteBusy ? "wait" : "pointer",
-              }}
-            >
-              {KW_LABEL_MSG.ACTION}
-            </button>
+            <>
+              {kwChoicesInput}
+              {kwSaveRow}
+            </>
           )}
-        </section>
-      ) : null}
-      <div style={fieldStyle}>
-        <label htmlFor="kw-desc">{DEV_MSG.KW_FORM_DESCRIPTION}</label>
-        <input
-          id="kw-desc"
-          data-testid="developer-kw-description"
-          style={inputStyle}
-          value={description}
-          onChange={(e) => setDescription(e.target.value)}
-        />
-      </div>
-      {!isNew && id ? (
-        <section
-          data-testid="developer-kw-keyword-description"
-          aria-label={DEV_MSG.KW_SET_DESCRIPTION_ACTION}
-          style={{ marginBottom: "16px" }}
-        >
-          <h3 style={{ marginBottom: "8px" }}>{DEV_MSG.KW_SET_DESCRIPTION}</h3>
-          <p style={{ color: "#4a5568", marginTop: 0, fontSize: "0.9rem" }}>
-            {DEV_MSG.KW_SET_DESCRIPTION_HINT}
-          </p>
-          <p
-            data-testid="developer-kw-keyword-description-text"
-            data-keyword-description={keywordDescriptionShown}
-            style={{ marginTop: 0 }}
-          >
-            {keywordDescriptionShown}
-          </p>
-          {keywordDescriptionError ? (
-            <div
-              role="alert"
-              data-testid="developer-kw-keyword-description-error"
-              style={errorAlert}
-            >
-              {keywordDescriptionError}
-            </div>
-          ) : null}
-          {keywordDescriptionNotice ? (
-            <div role="status"
-              data-testid="developer-kw-keyword-description-notice"
-              style={{ color: "#276749" }}
-            >
-              {keywordDescriptionNotice}
-            </div>
-          ) : null}
-          {keywordDescriptionEditing ? (
-            <div data-testid="developer-kw-keyword-description-editor">
-              <label htmlFor="kw-keyword-description-input">
-                {DEV_MSG.KW_SET_DESCRIPTION_FIELD}
-              </label>
-              <input
-                id="kw-keyword-description-input"
-                data-testid="developer-kw-keyword-description-input"
-                style={inputStyle}
-                value={keywordDescriptionDraft}
-                autoFocus
-                onChange={(e) => setKeywordDescriptionDraft(e.target.value)}
-                onKeyDown={handleKeywordDescriptionKeyDown}
-              />
-              <div style={{ display: "flex", gap: "8px", flexWrap: "wrap", marginTop: "8px" }}>
-                <button
-                  type="button"
-                  data-testid="developer-kw-keyword-description-save"
-                  aria-label={DEV_MSG.KW_SET_DESCRIPTION_SAVE}
-                  disabled={keywordDescriptionBusy}
-                  onClick={() => void handleKeywordDescriptionSave()}
-                  style={{
-                    padding: "8px 16px",
-                    background: catalogColors.accent,
-                    color: "#fff",
-                    border: "none",
-                    borderRadius: "4px",
-                    cursor: keywordDescriptionBusy ? "wait" : "pointer",
-                  }}
-                >
-                  {DEV_MSG.KW_SET_DESCRIPTION_SAVE}
-                </button>
-                <button
-                  type="button"
-                  data-testid="developer-kw-keyword-description-cancel"
-                  disabled={keywordDescriptionBusy}
-                  onClick={cancelKeywordDescriptionEdit}
-                  style={{
-                    padding: "8px 16px",
-                    background: "transparent",
-                    border: `1px solid ${catalogColors.softBorder}`,
-                    borderRadius: "4px",
-                    cursor: "pointer",
-                  }}
-                >
-                  {DEV_MSG.KW_CANCEL}
-                </button>
-              </div>
-            </div>
-          ) : (
-            <button
-              type="button"
-              data-testid="developer-kw-keyword-description-edit"
-              aria-label={DEV_MSG.KW_SET_DESCRIPTION_ACTION}
-              disabled={
-                choiceWriteBusy ||
-                busy ||
-                !detailReady ||
-                confirmKind != null ||
-                labelEditOpen ||
-                valueEditOpen ||
-                descriptionEditOpen ||
-                sequenceEditOpen ||
-                keywordLabelEditing ||
-                keywordSequenceEditing
-              }
-              onClick={startKeywordDescriptionEdit}
-              style={{
-                padding: "4px 10px",
-                background: "transparent",
-                border: `1px solid ${catalogColors.softBorder}`,
-                borderRadius: "4px",
-                cursor: choiceWriteBusy ? "wait" : "pointer",
-              }}
-            >
-              {DEV_MSG.KW_SET_DESCRIPTION}
-            </button>
-          )}
-        </section>
-      ) : null}
-      <div style={fieldStyle}>
-        <label htmlFor="kw-seq">{DEV_MSG.KW_FORM_SEQUENCE}</label>
-        <input
-          id="kw-seq"
-          data-testid="developer-kw-sequence"
-          style={inputStyle}
-          value={sequence}
-          onChange={(e) => setSequence(e.target.value)}
-        />
-      </div>
-      {!isNew && id ? (
-        <section
-          data-testid="developer-kw-keyword-sequence"
-          aria-label={KW_SEQUENCE_MSG.ACTION}
-          style={{ marginBottom: "16px" }}
-        >
-          <h3 style={{ marginBottom: "8px" }}>{KW_SEQUENCE_MSG.ACTION}</h3>
-          <p style={{ color: "#4a5568", marginTop: 0, fontSize: "0.9rem" }}>
-            {KW_SEQUENCE_MSG.HINT}
-          </p>
-          <p
-            data-testid="developer-kw-keyword-sequence-text"
-            data-keyword-sequence={keywordSequenceShown}
-            style={{ marginTop: 0 }}
-          >
-            {keywordSequenceShown}
-          </p>
-          {keywordSequenceError ? (
-            <div role="alert" data-testid="developer-kw-keyword-sequence-error" style={errorAlert}>
-              {keywordSequenceError}
-            </div>
-          ) : null}
-          {keywordSequenceNotice ? (
-            <div role="status" data-testid="developer-kw-keyword-sequence-notice" style={{ color: "#276749" }}>
-              {keywordSequenceNotice}
-            </div>
-          ) : null}
-          {keywordSequenceEditing ? (
-            <div data-testid="developer-kw-keyword-sequence-editor">
-              <label htmlFor="kw-keyword-sequence-input">{KW_SEQUENCE_MSG.FIELD}</label>
-              <input
-                id="kw-keyword-sequence-input"
-                data-testid="developer-kw-keyword-sequence-input"
-                style={inputStyle}
-                value={keywordSequenceDraft}
-                autoFocus
-                onChange={(e) => setKeywordSequenceDraft(e.target.value)}
-                onKeyDown={handleKeywordSequenceKeyDown}
-              />
-              <div style={{ display: "flex", gap: "8px", flexWrap: "wrap", marginTop: "8px" }}>
-                <button
-                  type="button"
-                  data-testid="developer-kw-keyword-sequence-save"
-                  aria-label={KW_SEQUENCE_MSG.SAVE}
-                  disabled={keywordSequenceBusy}
-                  onClick={() => void handleKeywordSequenceSave()}
-                  style={{
-                    padding: "8px 16px",
-                    background: catalogColors.accent,
-                    color: "#fff",
-                    border: "none",
-                    borderRadius: "4px",
-                    cursor: keywordSequenceBusy ? "wait" : "pointer",
-                  }}
-                >
-                  {KW_SEQUENCE_MSG.SAVE}
-                </button>
-                <button
-                  type="button"
-                  data-testid="developer-kw-keyword-sequence-cancel"
-                  disabled={keywordSequenceBusy}
-                  onClick={cancelKeywordSequenceEdit}
-                  style={{
-                    padding: "8px 16px",
-                    background: "transparent",
-                    border: `1px solid ${catalogColors.softBorder}`,
-                    borderRadius: "4px",
-                    cursor: "pointer",
-                  }}
-                >
-                  {DEV_MSG.KW_CANCEL}
-                </button>
-              </div>
-            </div>
-          ) : (
-            <button
-              type="button"
-              data-testid="developer-kw-keyword-sequence-edit"
-              aria-label={KW_SEQUENCE_MSG.ACTION}
-              disabled={
-                choiceWriteBusy ||
-                busy ||
-                !detailReady ||
-                confirmKind != null ||
-                labelEditOpen ||
-                valueEditOpen ||
-                descriptionEditOpen ||
-                sequenceEditOpen ||
-                keywordDescriptionEditing ||
-                keywordLabelEditing
-              }
-              onClick={startKeywordSequenceEdit}
-              style={{
-                padding: "4px 10px",
-                background: "transparent",
-                border: `1px solid ${catalogColors.softBorder}`,
-                borderRadius: "4px",
-                cursor: choiceWriteBusy ? "wait" : "pointer",
-              }}
-            >
-              {KW_SEQUENCE_MSG.ACTION}
-            </button>
-          )}
-        </section>
-      ) : null}
-      <div style={fieldStyle}>
-        <label htmlFor="kw-choices">{DEV_MSG.KW_FORM_CHOICES}</label>
-        <textarea
-          id="kw-choices"
-          data-testid="developer-kw-choices"
-          style={{ ...inputStyle, minHeight: "120px", fontFamily: "monospace" }}
-          value={choicesText}
-          onChange={(e) => setChoicesText(e.target.value)}
-        />
-      </div>
-
-      {!isNew && id ? (
-        <section data-testid="developer-kw-add-choice" aria-label={DEV_MSG.KW_ADD_CHOICE_SAVE}>
-          <h3 style={{ marginBottom: "8px" }}>{DEV_MSG.KW_CHOICES_TITLE}</h3>
-          <p style={{ color: "#4a5568", marginTop: 0, fontSize: "0.9rem" }}>
-            {DEV_MSG.KW_ADD_CHOICE_HINT}
-          </p>
-          <p style={{ color: "#4a5568", marginTop: 0, fontSize: "0.9rem" }}>
-            {DEV_MSG.KW_REMOVE_CHOICE_HINT}
-          </p>
-          <p style={{ color: "#4a5568", marginTop: 0, fontSize: "0.9rem" }}>
-            {DEV_MSG.KW_CHANGE_CHOICE_LABEL_HINT}
-          </p>
-          <p style={{ color: "#4a5568", marginTop: 0, fontSize: "0.9rem" }}>
-            {DEV_MSG.KW_CHANGE_CHOICE_VALUE_HINT}
-          </p>
-          <p style={{ color: "#4a5568", marginTop: 0, fontSize: "0.9rem" }}>
-            {DEV_MSG.KW_CHANGE_CHOICE_DESCRIPTION_HINT}
-          </p>
-          <p style={{ color: "#4a5568", marginTop: 0, fontSize: "0.9rem" }}>
-            {DEV_MSG.KW_CLEAR_CHOICE_DESCRIPTION_HINT}
-          </p>
-          <p style={{ color: "#4a5568", marginTop: 0, fontSize: "0.9rem" }}>
-            {DEV_MSG.KW_CHANGE_CHOICE_SEQUENCE_HINT}
-          </p>
-          {addError ? (
-            <div role="alert" data-testid="developer-kw-add-choice-error" style={errorAlert}>
-              {addError}
-            </div>
-          ) : null}
-          {addNotice ? (
-            <div role="status" data-testid="developer-kw-add-choice-notice" style={{ color: "#276749" }}>
-              {addNotice}
-            </div>
-          ) : null}
-          {removeError ? (
-            <div role="alert" data-testid="developer-kw-remove-choice-error" style={errorAlert}>
-              {removeError}
-            </div>
-          ) : null}
-          {removeNotice ? (
-            <div role="status" data-testid="developer-kw-remove-choice-notice" style={{ color: "#276749" }}>
-              {removeNotice}
-            </div>
-          ) : null}
-          {labelError ? (
-            <div role="alert" data-testid="developer-kw-choice-label-error" style={errorAlert}>
-              {labelError}
-            </div>
-          ) : null}
-          {labelNotice ? (
-            <div role="status" data-testid="developer-kw-choice-label-notice" style={{ color: "#276749" }}>
-              {labelNotice}
-            </div>
-          ) : null}
-          {valueError ? (
-            <div role="alert" data-testid="developer-kw-choice-value-error" style={errorAlert}>
-              {valueError}
-            </div>
-          ) : null}
-          {valueNotice ? (
-            <div role="status" data-testid="developer-kw-choice-value-notice" style={{ color: "#276749" }}>
-              {valueNotice}
-            </div>
-          ) : null}
-          {descriptionError ? (
-            <div
-              role="alert"
-              data-testid="developer-kw-choice-description-error"
-              style={errorAlert}
-            >
-              {descriptionError}
-            </div>
-          ) : null}
-          {descriptionNotice ? (
-            <div role="status" data-testid="developer-kw-choice-description-notice" style={{ color: "#276749" }}>
-              {descriptionNotice}
-            </div>
-          ) : null}
-          {clearDescriptionError ? (
-            <div
-              role="alert"
-              data-testid="developer-kw-choice-description-clear-error"
-              style={errorAlert}
-            >
-              {clearDescriptionError}
-            </div>
-          ) : null}
-          {clearDescriptionNotice ? (
-            <div role="status"
-              data-testid="developer-kw-choice-description-clear-notice"
-              style={{ color: "#276749" }}
-            >
-              {clearDescriptionNotice}
-            </div>
-          ) : null}
-          {sequenceError ? (
-            <div role="alert" data-testid="developer-kw-choice-sequence-error" style={errorAlert}>
-              {sequenceError}
-            </div>
-          ) : null}
-          {sequenceNotice ? (
-            <div role="status" data-testid="developer-kw-choice-sequence-notice" style={{ color: "#276749" }}>
-              {sequenceNotice}
-            </div>
-          ) : null}
-          {listedChoices.length === 0 ? (
-            <p data-testid="developer-kw-choices-empty">{DEV_MSG.KW_CHOICES_EMPTY}</p>
-          ) : (
-            <ul data-testid="developer-kw-saved-choices" style={{ paddingLeft: "1.2rem" }}>
-              {listedChoices.map((choice, index) => {
-                const choiceLabel = choice.label || "";
-                const choiceValue = choice.value || "";
-                const choiceDescription = choiceDescriptionText(choice);
-                const choiceSequence = choice.sequence != null ? String(choice.sequence) : "";
-                return (
-                  <li
-                    key={`${choiceLabel}-${choiceValue}-${choice.sequence ?? index}`}
-                    data-testid="developer-kw-choice"
-                    data-choice-label={choiceLabel}
-                    data-choice-value={choiceValue}
-                    data-choice-description={choiceDescription}
-                    data-choice-sequence={choiceSequence}
-                    style={{
-                      display: "flex",
-                      alignItems: "center",
-                      gap: "8px",
-                      marginBottom: "6px",
-                    }}
-                  >
-                    <span data-testid="developer-kw-choice-label-text">
-                      {choiceLabel}
-                      {choiceValue ? ` (${choiceValue})` : ""}
-                    </span>
-                    <span data-testid="developer-kw-choice-description-text">
-                      {choiceDescription ? ` — ${choiceDescription}` : ""}
-                    </span>
-                    <span data-testid="developer-kw-choice-sequence-text">
-                      {choiceSequence ? ` [${choiceSequence}]` : ""}
-                    </span>
-                    <button
-                      type="button"
-                      data-testid="developer-kw-choice-label-edit"
-                      data-choice-label={choiceLabel}
-                      aria-label={DEV_MSG.KW_CHANGE_CHOICE_LABEL_ACTION.replace(
-                        "{0}",
-                        choiceLabel || String(index + 1),
-                      )}
-                      disabled={
-                        choiceWriteBusy || busy || !detailReady || confirmKind != null || choiceEditOpen
-                      }
-                      onClick={() => startChoiceLabelEdit(index)}
-                      style={{
-                        padding: "4px 10px",
-                        background: "transparent",
-                        border: `1px solid ${catalogColors.softBorder}`,
-                        borderRadius: "4px",
-                        cursor: choiceWriteBusy ? "wait" : "pointer",
-                      }}
-                    >
-                      {DEV_MSG.KW_CHANGE_CHOICE_LABEL}
-                    </button>
-                    <button
-                      type="button"
-                      data-testid="developer-kw-choice-value-edit"
-                      data-choice-label={choiceLabel}
-                      aria-label={DEV_MSG.KW_CHANGE_CHOICE_VALUE_ACTION.replace(
-                        "{0}",
-                        choiceLabel || String(index + 1),
-                      )}
-                      disabled={
-                        choiceWriteBusy || busy || !detailReady || confirmKind != null || choiceEditOpen
-                      }
-                      onClick={() => startChoiceValueEdit(index)}
-                      style={{
-                        padding: "4px 10px",
-                        background: "transparent",
-                        border: `1px solid ${catalogColors.softBorder}`,
-                        borderRadius: "4px",
-                        cursor: choiceWriteBusy ? "wait" : "pointer",
-                      }}
-                    >
-                      {DEV_MSG.KW_CHANGE_CHOICE_VALUE}
-                    </button>
-                    <button
-                      type="button"
-                      data-testid="developer-kw-choice-description-edit"
-                      data-choice-label={choiceLabel}
-                      aria-label={DEV_MSG.KW_CHANGE_CHOICE_DESCRIPTION_ACTION.replace(
-                        "{0}",
-                        choiceLabel || String(index + 1),
-                      )}
-                      disabled={
-                        choiceWriteBusy || busy || !detailReady || confirmKind != null || choiceEditOpen
-                      }
-                      onClick={() => startChoiceDescriptionEdit(index)}
-                      style={{
-                        padding: "4px 10px",
-                        background: "transparent",
-                        border: `1px solid ${catalogColors.softBorder}`,
-                        borderRadius: "4px",
-                        cursor: choiceWriteBusy ? "wait" : "pointer",
-                      }}
-                    >
-                      {DEV_MSG.KW_CHANGE_CHOICE_DESCRIPTION}
-                    </button>
-                    <button
-                      type="button"
-                      data-testid="developer-kw-choice-description-clear"
-                      data-choice-label={choiceLabel}
-                      aria-label={DEV_MSG.KW_CLEAR_CHOICE_DESCRIPTION_ACTION.replace(
-                        "{0}",
-                        choiceLabel || String(index + 1),
-                      )}
-                      disabled={
-                        choiceWriteBusy || busy || !detailReady || confirmKind != null || choiceEditOpen
-                      }
-                      onClick={(ev) => requestClearChoiceDescription(index, ev)}
-                      style={{
-                        padding: "4px 10px",
-                        background: "transparent",
-                        border: `1px solid ${catalogColors.softBorder}`,
-                        borderRadius: "4px",
-                        cursor: choiceWriteBusy ? "wait" : "pointer",
-                      }}
-                    >
-                      {DEV_MSG.KW_CLEAR_CHOICE_DESCRIPTION}
-                    </button>
-                    <button
-                      type="button"
-                      data-testid="developer-kw-choice-sequence-edit"
-                      data-choice-label={choiceLabel}
-                      aria-label={DEV_MSG.KW_CHANGE_CHOICE_SEQUENCE_ACTION.replace(
-                        "{0}",
-                        choiceLabel || String(index + 1),
-                      )}
-                      disabled={
-                        choiceWriteBusy || busy || !detailReady || confirmKind != null || choiceEditOpen
-                      }
-                      onClick={() => startChoiceSequenceEdit(index)}
-                      style={{
-                        padding: "4px 10px",
-                        background: "transparent",
-                        border: `1px solid ${catalogColors.softBorder}`,
-                        borderRadius: "4px",
-                        cursor: choiceWriteBusy ? "wait" : "pointer",
-                      }}
-                    >
-                      {DEV_MSG.KW_CHANGE_CHOICE_SEQUENCE}
-                    </button>
-                    <button
-                      type="button"
-                      data-testid="developer-kw-choice-remove"
-                      data-choice-label={choiceLabel}
-                      aria-label={DEV_MSG.KW_REMOVE_CHOICE_ACTION.replace(
-                        "{0}",
-                        choiceLabel || String(index + 1),
-                      )}
-                      disabled={
-                        choiceWriteBusy || busy || !detailReady || confirmKind != null || choiceEditOpen
-                      }
-                      onClick={(ev) => requestRemoveChoice(index, ev)}
-                      style={{
-                        padding: "4px 10px",
-                        background: "transparent",
-                        color: "#c53030",
-                        border: "1px solid #c53030",
-                        borderRadius: "4px",
-                        cursor: choiceWriteBusy ? "wait" : "pointer",
-                      }}
-                    >
-                      {DEV_MSG.KW_REMOVE_CHOICE}
-                    </button>
-                  </li>
-                );
-              })}
-            </ul>
-          )}
-          {labelEditOpen ? (
-            <div data-testid="developer-kw-choice-label-editor" style={{ marginBottom: "16px" }}>
-              <div style={fieldStyle}>
-                <label htmlFor="kw-choice-label-input">{DEV_MSG.KW_ADD_CHOICE_LABEL}</label>
-                <input
-                  id="kw-choice-label-input"
-                  data-testid="developer-kw-choice-label-input"
-                  style={inputStyle}
-                  value={labelDraft}
-                  autoFocus
-                  onChange={(e) => setLabelDraft(e.target.value)}
-                  onKeyDown={handleChoiceLabelKeyDown}
-                />
-              </div>
-              <div style={{ display: "flex", gap: "8px", flexWrap: "wrap" }}>
-                <button
-                  type="button"
-                  data-testid="developer-kw-choice-label-save"
-                  aria-label={DEV_MSG.KW_CHANGE_CHOICE_LABEL_SAVE}
-                  disabled={
-                    choiceWriteBusy ||
-                    busy ||
-                    !detailReady ||
-                    confirmKind != null ||
-                    labelDraft.trim().length === 0
-                  }
-                  onClick={() => void handleChoiceLabelSave()}
-                  style={{
-                    padding: "8px 16px",
-                    background: catalogColors.accent,
-                    color: "#fff",
-                    border: "none",
-                    borderRadius: "4px",
-                    cursor: labelBusy ? "wait" : "pointer",
-                  }}
-                >
-                  {DEV_MSG.KW_CHANGE_CHOICE_LABEL_SAVE}
-                </button>
-                <button
-                  type="button"
-                  data-testid="developer-kw-choice-label-cancel"
-                  disabled={labelBusy}
-                  onClick={cancelChoiceLabelEdit}
-                  style={{
-                    padding: "8px 16px",
-                    background: "transparent",
-                    border: `1px solid ${catalogColors.softBorder}`,
-                    borderRadius: "4px",
-                    cursor: "pointer",
-                  }}
-                >
-                  {DEV_MSG.KW_CANCEL}
-                </button>
-              </div>
-            </div>
-          ) : null}
-          {valueEditOpen ? (
-            <div data-testid="developer-kw-choice-value-editor" style={{ marginBottom: "16px" }}>
-              <div style={fieldStyle}>
-                <label htmlFor="kw-choice-value-input">{DEV_MSG.KW_ADD_CHOICE_VALUE}</label>
-                <input
-                  id="kw-choice-value-input"
-                  data-testid="developer-kw-choice-value-input"
-                  style={inputStyle}
-                  value={valueDraft}
-                  autoFocus
-                  onChange={(e) => setValueDraft(e.target.value)}
-                  onKeyDown={handleChoiceValueKeyDown}
-                />
-              </div>
-              <div style={{ display: "flex", gap: "8px", flexWrap: "wrap" }}>
-                <button
-                  type="button"
-                  data-testid="developer-kw-choice-value-save"
-                  aria-label={DEV_MSG.KW_CHANGE_CHOICE_VALUE_SAVE}
-                  disabled={choiceWriteBusy || busy || !detailReady || confirmKind != null}
-                  onClick={() => void handleChoiceValueSave()}
-                  style={{
-                    padding: "8px 16px",
-                    background: catalogColors.accent,
-                    color: "#fff",
-                    border: "none",
-                    borderRadius: "4px",
-                    cursor: valueBusy ? "wait" : "pointer",
-                  }}
-                >
-                  {DEV_MSG.KW_CHANGE_CHOICE_VALUE_SAVE}
-                </button>
-                <button
-                  type="button"
-                  data-testid="developer-kw-choice-value-cancel"
-                  disabled={valueBusy}
-                  onClick={cancelChoiceValueEdit}
-                  style={{
-                    padding: "8px 16px",
-                    background: "transparent",
-                    border: `1px solid ${catalogColors.softBorder}`,
-                    borderRadius: "4px",
-                    cursor: "pointer",
-                  }}
-                >
-                  {DEV_MSG.KW_CANCEL}
-                </button>
-              </div>
-            </div>
-          ) : null}
-          {descriptionEditOpen ? (
-            <div
-              data-testid="developer-kw-choice-description-editor"
-              style={{ marginBottom: "16px" }}
-            >
-              <div style={fieldStyle}>
-                <label htmlFor="kw-choice-description-input">
-                  {DEV_MSG.KW_CHANGE_CHOICE_DESCRIPTION_FIELD}
-                </label>
-                <input
-                  id="kw-choice-description-input"
-                  data-testid="developer-kw-choice-description-input"
-                  style={inputStyle}
-                  value={descriptionDraft}
-                  autoFocus
-                  onChange={(e) => setDescriptionDraft(e.target.value)}
-                  onKeyDown={handleChoiceDescriptionKeyDown}
-                />
-              </div>
-              <div style={{ display: "flex", gap: "8px", flexWrap: "wrap" }}>
-                <button
-                  type="button"
-                  data-testid="developer-kw-choice-description-save"
-                  aria-label={DEV_MSG.KW_CHANGE_CHOICE_DESCRIPTION_SAVE}
-                  disabled={choiceWriteBusy || busy || !detailReady || confirmKind != null}
-                  onClick={() => void handleChoiceDescriptionSave()}
-                  style={{
-                    padding: "8px 16px",
-                    background: catalogColors.accent,
-                    color: "#fff",
-                    border: "none",
-                    borderRadius: "4px",
-                    cursor: descriptionBusy ? "wait" : "pointer",
-                  }}
-                >
-                  {DEV_MSG.KW_CHANGE_CHOICE_DESCRIPTION_SAVE}
-                </button>
-                <button
-                  type="button"
-                  data-testid="developer-kw-choice-description-cancel"
-                  disabled={descriptionBusy}
-                  onClick={cancelChoiceDescriptionEdit}
-                  style={{
-                    padding: "8px 16px",
-                    background: "transparent",
-                    border: `1px solid ${catalogColors.softBorder}`,
-                    borderRadius: "4px",
-                    cursor: "pointer",
-                  }}
-                >
-                  {DEV_MSG.KW_CANCEL}
-                </button>
-              </div>
-            </div>
-          ) : null}
-          {sequenceEditOpen ? (
-            <div data-testid="developer-kw-choice-sequence-editor" style={{ marginBottom: "16px" }}>
-              <div style={fieldStyle}>
-                <label htmlFor="kw-choice-sequence-input">
-                  {DEV_MSG.KW_CHANGE_CHOICE_SEQUENCE_FIELD}
-                </label>
-                <input
-                  id="kw-choice-sequence-input"
-                  data-testid="developer-kw-choice-sequence-input"
-                  style={inputStyle}
-                  inputMode="numeric"
-                  value={sequenceDraft}
-                  autoFocus
-                  onChange={(e) => setSequenceDraft(e.target.value)}
-                  onKeyDown={handleChoiceSequenceKeyDown}
-                />
-              </div>
-              <div style={{ display: "flex", gap: "8px", flexWrap: "wrap" }}>
-                <button
-                  type="button"
-                  data-testid="developer-kw-choice-sequence-save"
-                  aria-label={DEV_MSG.KW_CHANGE_CHOICE_SEQUENCE_SAVE}
-                  disabled={choiceWriteBusy || busy || !detailReady || confirmKind != null}
-                  onClick={() => void handleChoiceSequenceSave()}
-                  style={{
-                    padding: "8px 16px",
-                    background: catalogColors.accent,
-                    color: "#fff",
-                    border: "none",
-                    borderRadius: "4px",
-                    cursor: sequenceBusy ? "wait" : "pointer",
-                  }}
-                >
-                  {DEV_MSG.KW_CHANGE_CHOICE_SEQUENCE_SAVE}
-                </button>
-                <button
-                  type="button"
-                  data-testid="developer-kw-choice-sequence-cancel"
-                  disabled={sequenceBusy}
-                  onClick={cancelChoiceSequenceEdit}
-                  style={{
-                    padding: "8px 16px",
-                    background: "transparent",
-                    border: `1px solid ${catalogColors.softBorder}`,
-                    borderRadius: "4px",
-                    cursor: "pointer",
-                  }}
-                >
-                  {DEV_MSG.KW_CANCEL}
-                </button>
-              </div>
-            </div>
-          ) : null}
-          <div style={fieldStyle}>
-            <label htmlFor="kw-add-choice-label">{DEV_MSG.KW_ADD_CHOICE_LABEL}</label>
-            <input
-              id="kw-add-choice-label"
-              data-testid="developer-kw-add-choice-label"
-              style={inputStyle}
-              value={draftLabel}
-              onChange={(e) => setDraftLabel(e.target.value)}
-            />
-          </div>
-          <div style={fieldStyle}>
-            <label htmlFor="kw-add-choice-value">{DEV_MSG.KW_ADD_CHOICE_VALUE}</label>
-            <input
-              id="kw-add-choice-value"
-              data-testid="developer-kw-add-choice-value"
-              style={inputStyle}
-              value={draftValue}
-              onChange={(e) => setDraftValue(e.target.value)}
-            />
-          </div>
-          <div style={{ display: "flex", gap: "8px", flexWrap: "wrap", marginBottom: "16px" }}>
-            <button
-              type="button"
-              data-testid="developer-kw-add-choice-save"
-              aria-label={DEV_MSG.KW_ADD_CHOICE_SAVE}
-              disabled={
-                choiceWriteBusy ||
-                busy ||
-                !detailReady ||
-                confirmKind != null ||
-                choiceEditOpen ||
-                draftLabel.trim().length === 0
-              }
-              onClick={() => void handleAddChoice()}
-              style={{
-                padding: "8px 16px",
-                background: catalogColors.accent,
-                color: "#fff",
-                border: "none",
-                borderRadius: "4px",
-                cursor: addBusy ? "wait" : "pointer",
-              }}
-            >
-              {DEV_MSG.KW_ADD_CHOICE_SAVE}
-            </button>
-            <button
-              type="button"
-              data-testid="developer-kw-add-choice-cancel"
-              disabled={choiceWriteBusy}
-              onClick={cancelAddChoice}
-              style={{
-                padding: "8px 16px",
-                background: "transparent",
-                border: `1px solid ${catalogColors.softBorder}`,
-                borderRadius: "4px",
-                cursor: "pointer",
-              }}
-            >
-              {DEV_MSG.KW_CANCEL}
-            </button>
-          </div>
-        </section>
-      ) : null}
-
-      <div style={{ display: "flex", gap: "8px", flexWrap: "wrap" }}>
-        <button
-          type="button"
-          data-testid="developer-kw-save"
-          aria-label="Save keyword"
-          disabled={busy || choiceWriteBusy || confirmKind != null || choiceEditOpen || !label.trim()}
-          onClick={() => void handleSave()}
-          style={{
-            padding: "8px 16px",
-            background: catalogColors.accent,
-            color: "#fff",
-            border: "none",
-            borderRadius: "4px",
-            cursor: busy ? "wait" : "pointer",
-          }}
-        >
-          {DEV_MSG.KW_SAVE}
-        </button>
-        <button
-          type="button"
-          data-testid="developer-kw-cancel"
-          disabled={busy}
-          onClick={onBack}
-          style={{
-            padding: "8px 16px",
-            background: "transparent",
-            border: `1px solid ${catalogColors.softBorder}`,
-            borderRadius: "4px",
-            cursor: "pointer",
-          }}
-        >
-          {DEV_MSG.KW_CANCEL}
-        </button>
-        {!isNew && id ? (
-          <button
-            type="button"
-            data-testid="developer-kw-delete"
-            aria-label="Delete keyword"
-            disabled={
-              busy ||
-              choiceWriteBusy ||
-              confirmKind === "choice" ||
-              confirmKind === "clear-description" ||
-              choiceEditOpen
-            }
-            onClick={requestDelete}
-            style={{
-              padding: "8px 16px",
-              background: "#c53030",
-              color: "#fff",
-              border: "none",
-              borderRadius: "4px",
-              cursor: busy ? "wait" : "pointer",
-              marginLeft: "auto",
-            }}
-          >
-            {DEV_MSG.KW_DELETE}
-          </button>
-        ) : null}
-      </div>
+        </DeveloperCreateWizardShell>
+      ) : (
+        <>
+          {kwHeader}
+          {kwLabelInput}
+          {kwSetLabelSection}
+          {kwDescriptionInput}
+          {kwSetDescriptionSection}
+          {kwSequenceInput}
+          {kwSetSequenceSection}
+          {kwChoicesInput}
+          {kwChoiceEditors}
+          {kwSaveRow}
+        </>
+      )}
       <CatalogConfirmDialog
         open={confirmKind != null}
         busy={busy || removeBusy || descriptionBusy}

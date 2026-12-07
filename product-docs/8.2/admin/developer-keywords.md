@@ -57,11 +57,15 @@ which the catalog no longer lists that label.
 
 ## Product path — create a keyword
 
-1. Select **New keyword**.
-2. Type the **label** (required, must be unique), an optional
-   **description**, a **sequence**, and optional **choices** (one
-   `label|value|sequence` entry per line).
-3. Save. The catalog returns and the new row renders with its description.
+1. Select **New keyword**. Create is a two-step wizard (shared
+   create-wizard chrome, #7530): step **1. Label and details** takes the
+   **label** (required, must be unique — **Continue** stays disabled until it
+   is non-blank), plus optional **description** and **sequence**. Step
+   **2. Choices and create** hosts the optional **choices** textarea (one
+   `label|value|sequence` entry per line) and **Save**. **Cancel** (either
+   step, or **Escape**) returns to the catalog and does not create.
+2. Click **Save**. The catalog returns and the new row renders with its
+   description.
 
 Create always uses the keyword create service. It does not update an
 existing keyword. A blank or duplicate label is **400**. A caller who is

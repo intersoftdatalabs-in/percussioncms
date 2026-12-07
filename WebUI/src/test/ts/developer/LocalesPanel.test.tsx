@@ -174,7 +174,12 @@ describe("LocalesPanel", () => {
     });
     fireEvent.click(screen.getByTestId("developer-loc-new"));
     expect(screen.getByTestId("developer-loc-detail")).toBeTruthy();
-    expect(screen.getByTestId("developer-loc-save")).toBeDisabled();
+    // Create is a two-step wizard: identity first, details + save last.
+    expect(screen.getByTestId("developer-loc-create-wizard-steps")).toBeTruthy();
+    expect(screen.queryByTestId("developer-loc-save")).toBeNull();
+    expect(
+      (screen.getByTestId("developer-loc-create-wizard-next") as HTMLButtonElement).disabled,
+    ).toBe(true);
     expect(detailMock).not.toHaveBeenCalled();
   });
 
@@ -229,7 +234,8 @@ describe("LocalesPanel", () => {
     await waitFor(() => {
       expect(screen.getByTestId("developer-loc-detail")).toBeTruthy();
     });
-    expect(screen.getByTestId("developer-loc-save")).toBeDisabled();
+    expect(screen.getByTestId("developer-loc-create-wizard-steps")).toBeTruthy();
+    expect(screen.queryByTestId("developer-loc-save")).toBeNull();
   });
 
   it("shows session-redirect message via panelErrMsg", async () => {

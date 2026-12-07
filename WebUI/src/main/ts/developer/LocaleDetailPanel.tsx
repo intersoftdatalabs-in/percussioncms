@@ -149,6 +149,15 @@ import { LocaleAutoTranslationsSection } from "./LocaleAutoTranslationsSection";
 import { LocaleFallbackChainSection } from "./LocaleFallbackChainSection";
 import { storedLocaleFallbackChain } from "./localeFallbackChain";
 import { DEV_MSG } from "./messages";
+import {
+  DeveloperCreateWizardShell,
+  type DeveloperCreateWizardStep,
+} from "./DeveloperCreateWizardShell";
+
+const LOC_CREATE_STEPS: readonly DeveloperCreateWizardStep[] = [
+  { id: "identity", title: DEV_MSG.LOC_WIZ_STEP_IDENTITY },
+  { id: "details", title: DEV_MSG.LOC_WIZ_STEP_DETAILS },
+];
 
 const fieldStyle: React.CSSProperties = {
   display: "flex",
@@ -253,6 +262,7 @@ export function LocaleDetailPanel({
 }): React.ReactElement {
   const [createdKey, setCreatedKey] = useState<string | null>(null);
   const isNew = idOrLang == null && createdKey == null;
+  const [createStep, setCreateStep] = useState(0);
   const [detail, setDetail] = useState<LocaleDetail | null>(null);
   const [language, setLanguage] = useState("");
   const [label, setLabel] = useState("");
@@ -560,6 +570,11 @@ export function LocaleDetailPanel({
     !statusBusy &&
     !statusEditing &&
     isLocaleWriteReady({ isNew, language, label });
+  // Step-0 Continue gate mirrors the identity half of canSave: language and
+  // label readiness. Details stay on step 1 where the save button enforces
+  // full readiness.
+  const canAdvanceCreate =
+    !busy && isLocaleWriteReady({ isNew: true, language, label });
   const writeKey =
     idOrLang || createdKey || normalizeLanguageString(language);
 
@@ -2470,17 +2485,395 @@ export function LocaleDetailPanel({
     ? DEV_MSG.LOC_NEW
     : detail?.label || detail?.languageString || idOrLang || DEV_MSG.LOC_EDIT;
 
-  return (
-    <div data-testid="developer-loc-detail">
+  // Create-wizard step bodies (#7530, parent #1690). Edit mode renders the
+  // same blocks flat below, so every panel-specific field/action testid is
+  // unchanged between modes.
+  const locHeader = (
+    <header style={{ marginBottom: "16px" }}>
+      <h2 style={{ margin: "0 0 4px" }} data-testid="developer-loc-detail-title">
+        {title}
+      </h2>
+      {!isNew && detail ? (
+        <div style={{ fontFamily: "monospace", color: catalogColors.muted }}>
+          {detail.languageString || ""}
+          {detail.id != null ? ` · id ${detail.id}` : ""}
+        </div>
+      ) : null}
+    </header>
+  );
+  const locLanguageInput = (
+    <div style={fieldStyle}>
+      <label htmlFor="loc-language">{DEV_MSG.LOC_FORM_LANG}</label>
+      <input
+        id="loc-language"
+        data-testid="developer-loc-language"
+        style={{ ...inputStyle, fontFamily: "monospace" }}
+        value={language}
+        disabled={!isNew || busy}
+        onChange={(e) => setLanguage(e.target.value)}
+        autoComplete="off"
+      />
+      {!isNew ? (
+        <span style={{ color: catalogColors.muted, fontSize: "0.85rem" }}>
+          {DEV_MSG.LOC_LANG_READONLY}
+        </span>
+      ) : null}
+    </div>
+  );
+  const locLabelInput = (
+    <div style={fieldStyle}>
+      <label htmlFor="loc-label">{DEV_MSG.LOC_FORM_LABEL}</label>
+      <input
+        id="loc-label"
+        data-testid="developer-loc-label"
+        style={inputStyle}
+        value={label}
+        disabled={busy || labelBusy}
+        onChange={(e) => setLabel(e.target.value)}
+      />
+    </div>
+  );
+  const locDescriptionInput = (
+    <div style={fieldStyle}>
+      <label htmlFor="loc-desc">{DEV_MSG.LOC_FORM_DESCRIPTION}</label>
+      <input
+        id="loc-desc"
+        data-testid="developer-loc-description"
+        style={inputStyle}
+        value={description}
+        disabled={busy || descriptionBusy}
+        onChange={(e) => setDescription(e.target.value)}
+      />
+    </div>
+  );
+  const locStatusField = (
+    <div style={fieldStyle}>
+      <label htmlFor="loc-status">{DEV_MSG.LOC_FORM_STATUS}</label>
+      <select
+        id="loc-status"
+        data-testid="developer-loc-status"
+        style={inputStyle}
+        value={status}
+        disabled={busy}
+        onChange={(e) => setStatus(e.target.value)}
+      >
+        <option value="active">{DEV_MSG.LOC_STATUS_ACTIVE}</option>
+        <option value="inactive">{DEV_MSG.LOC_STATUS_INACTIVE}</option>
+      </select>
+    </div>
+  );
+  const locBaseFlag = (
+    <div
+      style={{
+        display: "flex",
+        alignItems: "center",
+        gap: "8px",
+        marginBottom: "12px",
+      }}
+    >
+      <input
+        id="loc-base"
+        type="checkbox"
+        data-testid="developer-loc-base"
+        checked={baseLocale}
+        disabled={busy}
+        onChange={(e) => setBaseLocale(e.target.checked)}
+      />
+      <label htmlFor="loc-base">{DEV_MSG.LOC_FORM_BASE}</label>
+    </div>
+  );
+  const locContentUsableFlag = (
+    <div
+      style={{
+        display: "flex",
+        alignItems: "center",
+        gap: "8px",
+        marginBottom: "12px",
+      }}
+    >
+      <input
+        id="loc-content-usable"
+        type="checkbox"
+        data-testid="developer-loc-content-usable"
+        checked={contentUsable}
+        disabled={busy}
+        onChange={(e) => setContentUsable(e.target.checked)}
+      />
+      <label htmlFor="loc-content-usable">
+        {DEV_MSG.LOC_FORM_CONTENT_USABLE}
+      </label>
+    </div>
+  );
+  const locSaveRow = (
+    <div style={{ display: "flex", gap: "8px", flexWrap: "wrap", marginBottom: "16px" }}>
       <button
         type="button"
-        onClick={onBack}
-        data-testid="developer-loc-back"
-        aria-label={DEV_MSG.LOC_BACK}
-        style={backButton}
+        data-testid="developer-loc-save"
+        aria-label={DEV_MSG.LOC_SAVE}
+        disabled={!canSave}
+        onClick={() => void handleSave()}
+        style={{
+          padding: "8px 16px",
+          background: canSave ? catalogColors.accent : catalogColors.disabled,
+          color: "#fff",
+          border: "none",
+          borderRadius: "4px",
+          cursor: canSave ? "pointer" : "not-allowed",
+        }}
       >
-        ← {DEV_MSG.LOC_BACK}
+        {DEV_MSG.LOC_SAVE}
       </button>
+      <button
+        type="button"
+        data-testid="developer-loc-cancel"
+        disabled={busy}
+        onClick={onBack}
+        style={{
+          padding: "8px 16px",
+          background: "transparent",
+          border: `1px solid ${catalogColors.softBorder}`,
+          borderRadius: "4px",
+          cursor: "pointer",
+        }}
+      >
+        {DEV_MSG.LOC_CANCEL}
+      </button>
+      {!isNew && writeKey ? (
+        <button
+          type="button"
+          data-testid="developer-loc-delete"
+          aria-label={DEV_MSG.LOC_DELETE}
+          disabled={busy}
+          onClick={requestDelete}
+          style={{
+            padding: "8px 16px",
+            background: "#c53030",
+            color: "#fff",
+            border: "none",
+            borderRadius: "4px",
+            cursor: busy ? "wait" : "pointer",
+            marginLeft: "auto",
+          }}
+        >
+          {DEV_MSG.LOC_DELETE}
+        </button>
+      ) : null}
+    </div>
+  );
+  const locFormatSection = (
+    <section style={{ marginBottom: "16px" }} data-testid="developer-loc-format">
+      <h3 style={{ fontSize: "1rem" }}>{DEV_MSG.LOC_FORMAT}</h3>
+      <p style={{ color: catalogColors.muted, fontSize: "0.9rem" }}>
+        {DEV_MSG.LOC_FORMAT_HINT}
+      </p>
+      <div
+        style={{
+          display: "flex",
+          alignItems: "center",
+          gap: "8px",
+          marginBottom: "12px",
+        }}
+      >
+        <input
+          id="loc-format-enable"
+          type="checkbox"
+          data-testid="developer-loc-format-enable"
+          checked={storeFormat}
+          disabled={busy}
+          onChange={(e) => setStoreFormat(e.target.checked)}
+        />
+        <label htmlFor="loc-format-enable">{DEV_MSG.LOC_FORMAT_ENABLE}</label>
+      </div>
+      {storeFormat ? (
+        <div data-testid="developer-loc-format-grid">
+          <div style={fieldStyle}>
+            <label htmlFor="loc-fmt-dir">{DEV_MSG.LOC_FMT_DIR}</label>
+            <select
+              id="loc-fmt-dir"
+              data-testid="developer-loc-fmt-dir"
+              style={inputStyle}
+              value={fmt.textDir || ""}
+              disabled={busy}
+              onChange={(e) => setFmt({ ...fmt, textDir: e.target.value })}
+            >
+              <option value=""></option>
+              <option value="ltr">ltr</option>
+              <option value="rtl">rtl</option>
+            </select>
+          </div>
+          <div style={fieldStyle}>
+            <label htmlFor="loc-fmt-date">{DEV_MSG.LOC_FMT_DATE}</label>
+            <input
+              id="loc-fmt-date"
+              data-testid="developer-loc-fmt-date"
+              style={{ ...inputStyle, fontFamily: "monospace" }}
+              value={fmt.datePattern || ""}
+              disabled={busy}
+              onChange={(e) => setFmt({ ...fmt, datePattern: e.target.value })}
+            />
+          </div>
+          <div style={fieldStyle}>
+            <label htmlFor="loc-fmt-time">{DEV_MSG.LOC_FMT_TIME}</label>
+            <input
+              id="loc-fmt-time"
+              data-testid="developer-loc-fmt-time"
+              style={{ ...inputStyle, fontFamily: "monospace" }}
+              value={fmt.timePattern || ""}
+              disabled={busy}
+              onChange={(e) => setFmt({ ...fmt, timePattern: e.target.value })}
+            />
+          </div>
+          <div style={fieldStyle}>
+            <label htmlFor="loc-fmt-datetime">{DEV_MSG.LOC_FMT_DATETIME}</label>
+            <input
+              id="loc-fmt-datetime"
+              data-testid="developer-loc-fmt-datetime"
+              style={{ ...inputStyle, fontFamily: "monospace" }}
+              value={fmt.dateTimePattern || ""}
+              disabled={busy}
+              onChange={(e) => setFmt({ ...fmt, dateTimePattern: e.target.value })}
+            />
+          </div>
+          <div style={fieldStyle}>
+            <label htmlFor="loc-fmt-decimal">{DEV_MSG.LOC_FMT_DECIMAL}</label>
+            <input
+              id="loc-fmt-decimal"
+              data-testid="developer-loc-fmt-decimal"
+              style={{ ...inputStyle, fontFamily: "monospace" }}
+              value={fmt.decimalSep || ""}
+              disabled={busy}
+              onChange={(e) => setFmt({ ...fmt, decimalSep: e.target.value })}
+            />
+          </div>
+          <div style={fieldStyle}>
+            <label htmlFor="loc-fmt-grouping">{DEV_MSG.LOC_FMT_GROUPING}</label>
+            <input
+              id="loc-fmt-grouping"
+              data-testid="developer-loc-fmt-grouping"
+              style={{ ...inputStyle, fontFamily: "monospace" }}
+              value={fmt.groupingSep || ""}
+              disabled={busy}
+              onChange={(e) => setFmt({ ...fmt, groupingSep: e.target.value })}
+            />
+          </div>
+          <div style={fieldStyle}>
+            <label htmlFor="loc-fmt-currency-code">{DEV_MSG.LOC_FMT_CURRENCY_CODE}</label>
+            <input
+              id="loc-fmt-currency-code"
+              data-testid="developer-loc-fmt-currency-code"
+              style={{ ...inputStyle, fontFamily: "monospace" }}
+              value={fmt.currencyCode || ""}
+              disabled={busy}
+              onChange={(e) => setFmt({ ...fmt, currencyCode: e.target.value })}
+            />
+          </div>
+          <div style={fieldStyle}>
+            <label htmlFor="loc-fmt-currency-pattern">
+              {DEV_MSG.LOC_FMT_CURRENCY_PATTERN}
+            </label>
+            <input
+              id="loc-fmt-currency-pattern"
+              data-testid="developer-loc-fmt-currency-pattern"
+              style={{ ...inputStyle, fontFamily: "monospace" }}
+              value={fmt.currencyPattern || ""}
+              disabled={busy}
+              onChange={(e) => setFmt({ ...fmt, currencyPattern: e.target.value })}
+            />
+          </div>
+          <div style={fieldStyle}>
+            <label htmlFor="loc-fmt-first-day">{DEV_MSG.LOC_FMT_FIRST_DAY}</label>
+            <input
+              id="loc-fmt-first-day"
+              data-testid="developer-loc-fmt-first-day"
+              type="number"
+              min={1}
+              max={7}
+              style={inputStyle}
+              value={fmt.firstDayOfWeek != null ? String(fmt.firstDayOfWeek) : ""}
+              disabled={busy}
+              onChange={(e) => {
+                const raw = e.target.value;
+                setFmt({
+                  ...fmt,
+                  firstDayOfWeek: raw === "" ? undefined : Number(raw),
+                });
+              }}
+            />
+          </div>
+          <div style={fieldStyle}>
+            <label htmlFor="loc-fmt-measure">{DEV_MSG.LOC_FMT_MEASURE}</label>
+            <select
+              id="loc-fmt-measure"
+              data-testid="developer-loc-fmt-measure"
+              style={inputStyle}
+              value={fmt.measurementSystem || ""}
+              disabled={busy}
+              onChange={(e) => setFmt({ ...fmt, measurementSystem: e.target.value })}
+            >
+              <option value=""></option>
+              <option value="us">us</option>
+              <option value="uk">uk</option>
+              <option value="metric">metric</option>
+            </select>
+          </div>
+          <div style={fieldStyle}>
+            <label htmlFor="loc-fmt-tz">{DEV_MSG.LOC_FMT_TZ}</label>
+            <input
+              id="loc-fmt-tz"
+              data-testid="developer-loc-fmt-tz"
+              style={{ ...inputStyle, fontFamily: "monospace" }}
+              value={fmt.defaultTz || ""}
+              disabled={busy}
+              onChange={(e) => setFmt({ ...fmt, defaultTz: e.target.value })}
+            />
+          </div>
+          <div style={fieldStyle}>
+            <label htmlFor="loc-fmt-numbering">{DEV_MSG.LOC_FMT_NUMBERING}</label>
+            <input
+              id="loc-fmt-numbering"
+              data-testid="developer-loc-fmt-numbering"
+              style={inputStyle}
+              value={fmt.numberingSystem || ""}
+              disabled={busy}
+              onChange={(e) => setFmt({ ...fmt, numberingSystem: e.target.value })}
+            />
+          </div>
+          <div style={fieldStyle}>
+            <label htmlFor="loc-fmt-calendar">{DEV_MSG.LOC_FMT_CALENDAR}</label>
+            <input
+              id="loc-fmt-calendar"
+              data-testid="developer-loc-fmt-calendar"
+              style={inputStyle}
+              value={fmt.calendar || ""}
+              disabled={busy}
+              onChange={(e) => setFmt({ ...fmt, calendar: e.target.value })}
+            />
+          </div>
+        </div>
+      ) : (
+        <p
+          style={{ color: catalogColors.empty }}
+          data-testid="developer-loc-format-empty"
+        >
+          {isNew ? DEV_MSG.LOC_FORMAT_EMPTY : DEV_MSG.LOC_FORMAT_CLEAR_HINT}
+        </p>
+      )}
+    </section>
+  );
+
+  return (
+    <div data-testid="developer-loc-detail">
+      {!isNew ? (
+        <button
+          type="button"
+          onClick={onBack}
+          data-testid="developer-loc-back"
+          aria-label={DEV_MSG.LOC_BACK}
+          style={backButton}
+        >
+          ← {DEV_MSG.LOC_BACK}
+        </button>
+      ) : null}
 
       {error ? (
         <div role="alert" data-testid="developer-loc-detail-error" style={errorAlert}>
@@ -2500,2524 +2893,2211 @@ export function LocaleDetailPanel({
 
       {!loading && (isNew || detail) ? (
         <>
-          <header style={{ marginBottom: "16px" }}>
-            <h2 style={{ margin: "0 0 4px" }} data-testid="developer-loc-detail-title">
-              {title}
-            </h2>
-            {!isNew && detail ? (
-              <div style={{ fontFamily: "monospace", color: catalogColors.muted }}>
-                {detail.languageString || ""}
-                {detail.id != null ? ` · id ${detail.id}` : ""}
-              </div>
-            ) : null}
-          </header>
-
-          <div style={fieldStyle}>
-            <label htmlFor="loc-language">{DEV_MSG.LOC_FORM_LANG}</label>
-            <input
-              id="loc-language"
-              data-testid="developer-loc-language"
-              style={{ ...inputStyle, fontFamily: "monospace" }}
-              value={language}
-              disabled={!isNew || busy}
-              onChange={(e) => setLanguage(e.target.value)}
-              autoComplete="off"
-            />
-            {!isNew ? (
-              <span style={{ color: catalogColors.muted, fontSize: "0.85rem" }}>
-                {DEV_MSG.LOC_LANG_READONLY}
-              </span>
-            ) : null}
-          </div>
-          <div style={fieldStyle}>
-            <label htmlFor="loc-label">{DEV_MSG.LOC_FORM_LABEL}</label>
-            <input
-              id="loc-label"
-              data-testid="developer-loc-label"
-              style={inputStyle}
-              value={label}
-              disabled={busy || labelBusy}
-              onChange={(e) => setLabel(e.target.value)}
-            />
-          </div>
-          {!isNew && detail ? (
-            <section
-              data-testid="developer-loc-set-label"
-              aria-label={LOC_LABEL_MSG.ACTION}
-              style={{ marginBottom: "16px" }}
+          {isNew ? (
+            <DeveloperCreateWizardShell
+              testIdPrefix="developer-loc-create"
+              title={title}
+              titleTestId="developer-loc-detail-title"
+              exitLabel={DEV_MSG.LOC_BACK}
+              exitTestId="developer-loc-back"
+              exitAriaLabel={DEV_MSG.LOC_BACK}
+              onExit={onBack}
+              steps={LOC_CREATE_STEPS}
+              stepIndex={createStep}
+              onStepChange={setCreateStep}
+              canAdvance={canAdvanceCreate}
+              busy={busy}
             >
-              <h3 style={{ fontSize: "1rem", marginBottom: "8px" }}>{LOC_LABEL_MSG.ACTION}</h3>
-              <p style={{ color: catalogColors.muted, marginTop: 0, fontSize: "0.85rem" }}>
-                {LOC_LABEL_MSG.HINT}
-              </p>
-              <p
-                data-testid="developer-loc-set-label-text"
-                data-loc-label={labelShown}
-                style={{ marginTop: 0 }}
-              >
-                {labelShown}
-              </p>
-              {labelError ? (
-                <div
-                  role="alert"
-                  data-testid="developer-loc-set-label-error"
-                  style={{ color: catalogColors.error, marginBottom: "8px" }}
-                >
-                  {labelError}
-                </div>
-              ) : null}
-              {labelNotice ? (
-                <div
-                  role="status"
-                  data-testid="developer-loc-set-label-notice"
-                  style={{ color: "#276749", marginBottom: "8px" }}
-                >
-                  {labelNotice}
-                </div>
-              ) : null}
-              {labelEditing ? (
-                <div data-testid="developer-loc-set-label-editor">
-                  <label htmlFor="loc-set-label-input">{LOC_LABEL_MSG.FIELD}</label>
-                  <input
-                    id="loc-set-label-input"
-                    data-testid="developer-loc-set-label-input"
-                    style={inputStyle}
-                    value={labelDraft}
-                    disabled={labelBusy}
-                    autoFocus
-                    onChange={(e) => setLabelDraft(e.target.value)}
-                    onKeyDown={handleLabelKeyDown}
-                  />
-                  <div style={{ display: "flex", gap: "8px", flexWrap: "wrap", marginTop: "8px" }}>
-                    <button
-                      type="button"
-                      data-testid="developer-loc-set-label-save"
-                      aria-label={LOC_LABEL_MSG.SAVE}
-                      disabled={labelBusy}
-                      onClick={() => void handleLabelSave()}
-                      style={{
-                        padding: "8px 16px",
-                        background: labelBusy ? catalogColors.disabled : catalogColors.accent,
-                        color: "#fff",
-                        border: "none",
-                        borderRadius: "4px",
-                        cursor: labelBusy ? "wait" : "pointer",
-                      }}
-                    >
-                      {LOC_LABEL_MSG.SAVE}
-                    </button>
-                    <button
-                      type="button"
-                      data-testid="developer-loc-set-label-cancel"
-                      disabled={labelBusy}
-                      onClick={cancelLabelEdit}
-                      style={{
-                        padding: "8px 16px",
-                        background: "transparent",
-                        border: `1px solid ${catalogColors.softBorder}`,
-                        borderRadius: "4px",
-                        cursor: labelBusy ? "wait" : "pointer",
-                      }}
-                    >
-                      {LOC_LABEL_MSG.CANCEL}
-                    </button>
-                  </div>
-                </div>
+              {createStep === 0 ? (
+                <>
+                  {locLanguageInput}
+                  {locLabelInput}
+                </>
               ) : (
-                <button
-                  type="button"
-                  ref={labelEditButtonRef}
-                  data-testid="developer-loc-set-label-edit"
+                <>
+                  {locDescriptionInput}
+                  {locStatusField}
+                  {locBaseFlag}
+                  {locContentUsableFlag}
+                  {locFormatSection}
+                  {locSaveRow}
+                </>
+              )}
+            </DeveloperCreateWizardShell>
+          ) : (
+            <>
+              {locHeader}
+              {locLanguageInput}
+              {locLabelInput}
+              {!isNew && detail ? (
+                <section
+                  data-testid="developer-loc-set-label"
                   aria-label={LOC_LABEL_MSG.ACTION}
-                  disabled={
-                    busy ||
-                    labelBusy ||
-                    descriptionBusy ||
-                    datePatternBusy ||
-                    timePatternBusy ||
-                    dateTimePatternBusy ||
-                    decimalSepBusy ||
-                    groupingSepBusy ||
-                    currencyCodeBusy ||
-                    currencyPatternBusy ||
-                    textDirBusy ||
-                    firstDayBusy ||
-                    measurementBusy ||
-                    statusBusy ||
-                    descriptionEditing ||
-                    datePatternEditing ||
-                    timePatternEditing ||
-                    dateTimePatternEditing ||
-                    decimalSepEditing ||
-                    groupingSepEditing ||
-                    currencyCodeEditing ||
-                    currencyPatternEditing ||
-                    textDirEditing ||
-      firstDayEditing ||
-                    measurementEditing ||
-                    defaultTzEditing ||
-                    numberingSystemEditing ||
-                    calendarEditing ||
-                    statusEditing
-                  }
-                  onClick={startLabelEdit}
-                  style={{
-                    padding: "4px 10px",
-                    background: "transparent",
-                    border: `1px solid ${catalogColors.softBorder}`,
-                    borderRadius: "4px",
-                    cursor: busy ? "wait" : "pointer",
-                  }}
+                  style={{ marginBottom: "16px" }}
                 >
-                  {LOC_LABEL_MSG.ACTION}
-                </button>
-              )}
-            </section>
-          ) : null}
-          <div style={fieldStyle}>
-            <label htmlFor="loc-desc">{DEV_MSG.LOC_FORM_DESCRIPTION}</label>
-            <input
-              id="loc-desc"
-              data-testid="developer-loc-description"
-              style={inputStyle}
-              value={description}
-              disabled={busy || descriptionBusy}
-              onChange={(e) => setDescription(e.target.value)}
-            />
-          </div>
-          {!isNew && detail ? (
-            <section
-              data-testid="developer-loc-set-description"
-              aria-label={LOC_DESC_MSG.ACTION}
-              style={{ marginBottom: "16px" }}
-            >
-              <h3 style={{ fontSize: "1rem", marginBottom: "8px" }}>{LOC_DESC_MSG.ACTION}</h3>
-              <p style={{ color: catalogColors.muted, marginTop: 0, fontSize: "0.85rem" }}>
-                {LOC_DESC_MSG.HINT}
-              </p>
-              <p
-                data-testid="developer-loc-set-description-text"
-                data-loc-description={descriptionShown}
-                style={{ marginTop: 0 }}
-              >
-                {descriptionShown}
-              </p>
-              {descriptionError ? (
-                <div
-                  role="alert"
-                  data-testid="developer-loc-set-description-error"
-                  style={{ color: catalogColors.error, marginBottom: "8px" }}
-                >
-                  {descriptionError}
-                </div>
-              ) : null}
-              {descriptionNotice ? (
-                <div
-                  role="status"
-                  data-testid="developer-loc-set-description-notice"
-                  style={{ color: "#276749", marginBottom: "8px" }}
-                >
-                  {descriptionNotice}
-                </div>
-              ) : null}
-              {descriptionEditing ? (
-                <div data-testid="developer-loc-set-description-editor">
-                  <label htmlFor="loc-set-description-input">{LOC_DESC_MSG.FIELD}</label>
-                  <input
-                    id="loc-set-description-input"
-                    data-testid="developer-loc-set-description-input"
-                    style={inputStyle}
-                    value={descriptionDraft}
-                    disabled={descriptionBusy}
-                    autoFocus
-                    onChange={(e) => setDescriptionDraft(e.target.value)}
-                    onKeyDown={handleDescriptionKeyDown}
-                  />
-                  <div style={{ display: "flex", gap: "8px", flexWrap: "wrap", marginTop: "8px" }}>
-                    <button
-                      type="button"
-                      data-testid="developer-loc-set-description-save"
-                      aria-label={LOC_DESC_MSG.SAVE}
-                      disabled={descriptionBusy}
-                      onClick={() => void handleDescriptionSave()}
-                      style={{
-                        padding: "8px 16px",
-                        background: descriptionBusy ? catalogColors.disabled : catalogColors.accent,
-                        color: "#fff",
-                        border: "none",
-                        borderRadius: "4px",
-                        cursor: descriptionBusy ? "wait" : "pointer",
-                      }}
+                  <h3 style={{ fontSize: "1rem", marginBottom: "8px" }}>{LOC_LABEL_MSG.ACTION}</h3>
+                  <p style={{ color: catalogColors.muted, marginTop: 0, fontSize: "0.85rem" }}>
+                    {LOC_LABEL_MSG.HINT}
+                  </p>
+                  <p
+                    data-testid="developer-loc-set-label-text"
+                    data-loc-label={labelShown}
+                    style={{ marginTop: 0 }}
+                  >
+                    {labelShown}
+                  </p>
+                  {labelError ? (
+                    <div
+                      role="alert"
+                      data-testid="developer-loc-set-label-error"
+                      style={{ color: catalogColors.error, marginBottom: "8px" }}
                     >
-                      {LOC_DESC_MSG.SAVE}
-                    </button>
+                      {labelError}
+                    </div>
+                  ) : null}
+                  {labelNotice ? (
+                    <div
+                      role="status"
+                      data-testid="developer-loc-set-label-notice"
+                      style={{ color: "#276749", marginBottom: "8px" }}
+                    >
+                      {labelNotice}
+                    </div>
+                  ) : null}
+                  {labelEditing ? (
+                    <div data-testid="developer-loc-set-label-editor">
+                      <label htmlFor="loc-set-label-input">{LOC_LABEL_MSG.FIELD}</label>
+                      <input
+                        id="loc-set-label-input"
+                        data-testid="developer-loc-set-label-input"
+                        style={inputStyle}
+                        value={labelDraft}
+                        disabled={labelBusy}
+                        autoFocus
+                        onChange={(e) => setLabelDraft(e.target.value)}
+                        onKeyDown={handleLabelKeyDown}
+                      />
+                      <div style={{ display: "flex", gap: "8px", flexWrap: "wrap", marginTop: "8px" }}>
+                        <button
+                          type="button"
+                          data-testid="developer-loc-set-label-save"
+                          aria-label={LOC_LABEL_MSG.SAVE}
+                          disabled={labelBusy}
+                          onClick={() => void handleLabelSave()}
+                          style={{
+                            padding: "8px 16px",
+                            background: labelBusy ? catalogColors.disabled : catalogColors.accent,
+                            color: "#fff",
+                            border: "none",
+                            borderRadius: "4px",
+                            cursor: labelBusy ? "wait" : "pointer",
+                          }}
+                        >
+                          {LOC_LABEL_MSG.SAVE}
+                        </button>
+                        <button
+                          type="button"
+                          data-testid="developer-loc-set-label-cancel"
+                          disabled={labelBusy}
+                          onClick={cancelLabelEdit}
+                          style={{
+                            padding: "8px 16px",
+                            background: "transparent",
+                            border: `1px solid ${catalogColors.softBorder}`,
+                            borderRadius: "4px",
+                            cursor: labelBusy ? "wait" : "pointer",
+                          }}
+                        >
+                          {LOC_LABEL_MSG.CANCEL}
+                        </button>
+                      </div>
+                    </div>
+                  ) : (
                     <button
                       type="button"
-                      data-testid="developer-loc-set-description-cancel"
-                      disabled={descriptionBusy}
-                      onClick={cancelDescriptionEdit}
+                      ref={labelEditButtonRef}
+                      data-testid="developer-loc-set-label-edit"
+                      aria-label={LOC_LABEL_MSG.ACTION}
+                      disabled={
+                        busy ||
+                        labelBusy ||
+                        descriptionBusy ||
+                        datePatternBusy ||
+                        timePatternBusy ||
+                        dateTimePatternBusy ||
+                        decimalSepBusy ||
+                        groupingSepBusy ||
+                        currencyCodeBusy ||
+                        currencyPatternBusy ||
+                        textDirBusy ||
+                        firstDayBusy ||
+                        measurementBusy ||
+                        statusBusy ||
+                        descriptionEditing ||
+                        datePatternEditing ||
+                        timePatternEditing ||
+                        dateTimePatternEditing ||
+                        decimalSepEditing ||
+                        groupingSepEditing ||
+                        currencyCodeEditing ||
+                        currencyPatternEditing ||
+                        textDirEditing ||
+          firstDayEditing ||
+                        measurementEditing ||
+                        defaultTzEditing ||
+                        numberingSystemEditing ||
+                        calendarEditing ||
+                        statusEditing
+                      }
+                      onClick={startLabelEdit}
                       style={{
-                        padding: "8px 16px",
+                        padding: "4px 10px",
                         background: "transparent",
                         border: `1px solid ${catalogColors.softBorder}`,
                         borderRadius: "4px",
-                        cursor: descriptionBusy ? "wait" : "pointer",
+                        cursor: busy ? "wait" : "pointer",
                       }}
                     >
-                      {LOC_DESC_MSG.CANCEL}
+                      {LOC_LABEL_MSG.ACTION}
                     </button>
-                  </div>
-                </div>
-              ) : (
-                <button
-                  type="button"
-                  ref={descriptionEditButtonRef}
-                  data-testid="developer-loc-set-description-edit"
+                  )}
+                </section>
+              ) : null}
+              {locDescriptionInput}
+              {!isNew && detail ? (
+                <section
+                  data-testid="developer-loc-set-description"
                   aria-label={LOC_DESC_MSG.ACTION}
-                  disabled={
-                    busy ||
-                    descriptionBusy ||
-                    labelBusy ||
-                    datePatternBusy ||
-                    timePatternBusy ||
-                    dateTimePatternBusy ||
-                    decimalSepBusy ||
-                    groupingSepBusy ||
-                    currencyCodeBusy ||
-                    currencyPatternBusy ||
-                    textDirBusy ||
-                    firstDayBusy ||
-                    measurementBusy ||
-                    statusBusy ||
-                    labelEditing ||
-                    datePatternEditing ||
-                    timePatternEditing ||
-                    dateTimePatternEditing ||
-                    decimalSepEditing ||
-                    groupingSepEditing ||
-                    currencyCodeEditing ||
-                    currencyPatternEditing ||
-                    textDirEditing ||
-      firstDayEditing ||
-                    measurementEditing ||
-                    defaultTzEditing ||
-                    numberingSystemEditing ||
-                    calendarEditing ||
-                    statusEditing
-                  }
-                  onClick={startDescriptionEdit}
-                  style={{
-                    padding: "4px 10px",
-                    background: "transparent",
-                    border: `1px solid ${catalogColors.softBorder}`,
-                    borderRadius: "4px",
-                    cursor: busy ? "wait" : "pointer",
-                  }}
+                  style={{ marginBottom: "16px" }}
                 >
-                  {LOC_DESC_MSG.ACTION}
-                </button>
-              )}
-            </section>
-          ) : null}
-          <div style={fieldStyle}>
-            <label htmlFor="loc-status">{DEV_MSG.LOC_FORM_STATUS}</label>
-            <select
-              id="loc-status"
-              data-testid="developer-loc-status"
-              style={inputStyle}
-              value={status}
-              disabled={busy}
-              onChange={(e) => setStatus(e.target.value)}
-            >
-              <option value="active">{DEV_MSG.LOC_STATUS_ACTIVE}</option>
-              <option value="inactive">{DEV_MSG.LOC_STATUS_INACTIVE}</option>
-            </select>
-          </div>
-          {!isNew && detail ? (
-            <section
-              data-testid="developer-loc-set-enabled-status"
-              aria-label={LOC_STATUS_MSG.ACTION}
-              style={{ marginBottom: "16px" }}
-            >
-              <h3 style={{ fontSize: "1rem", marginBottom: "8px" }}>{LOC_STATUS_MSG.ACTION}</h3>
-              <p style={{ color: catalogColors.muted, marginTop: 0, fontSize: "0.85rem" }}>
-                {LOC_STATUS_MSG.HINT}
-              </p>
-              <p
-                data-testid="developer-loc-set-enabled-status-text"
-                data-loc-enabled-status={statusShown}
-                style={{ marginTop: 0 }}
-              >
-                {statusShown === "inactive" ? LOC_STATUS_MSG.INACTIVE : LOC_STATUS_MSG.ACTIVE}
-              </p>
-              {statusError ? (
-                <div
-                  role="alert"
-                  data-testid="developer-loc-set-enabled-status-error"
-                  style={{ color: catalogColors.error, marginBottom: "8px" }}
-                >
-                  {statusError}
-                </div>
-              ) : null}
-              {statusNotice ? (
-                <div
-                  data-testid="developer-loc-set-enabled-status-notice"
-                  style={{ color: "#276749", marginBottom: "8px" }}
-                >
-                  {statusNotice}
-                </div>
-              ) : null}
-              {statusEditing ? (
-                <div data-testid="developer-loc-set-enabled-status-editor">
-                  <label htmlFor="loc-set-enabled-status-input">{LOC_STATUS_MSG.FIELD}</label>
-                  <select
-                    id="loc-set-enabled-status-input"
-                    data-testid="developer-loc-set-enabled-status-input"
-                    style={inputStyle}
-                    value={statusDraft}
-                    disabled={statusBusy}
-                    onChange={(e) => setStatusDraft(e.target.value)}
+                  <h3 style={{ fontSize: "1rem", marginBottom: "8px" }}>{LOC_DESC_MSG.ACTION}</h3>
+                  <p style={{ color: catalogColors.muted, marginTop: 0, fontSize: "0.85rem" }}>
+                    {LOC_DESC_MSG.HINT}
+                  </p>
+                  <p
+                    data-testid="developer-loc-set-description-text"
+                    data-loc-description={descriptionShown}
+                    style={{ marginTop: 0 }}
                   >
-                    <option value="active">{LOC_STATUS_MSG.ACTIVE}</option>
-                    <option value="inactive">{LOC_STATUS_MSG.INACTIVE}</option>
-                  </select>
-                  <div style={{ display: "flex", gap: "8px", flexWrap: "wrap", marginTop: "8px" }}>
-                    <button
-                      type="button"
-                      data-testid="developer-loc-set-enabled-status-save"
-                      aria-label={LOC_STATUS_MSG.SAVE}
-                      disabled={statusBusy}
-                      onClick={() => void handleEnabledStatusSave()}
-                      style={{
-                        padding: "8px 16px",
-                        background: statusBusy ? catalogColors.disabled : catalogColors.accent,
-                        color: "#fff",
-                        border: "none",
-                        borderRadius: "4px",
-                        cursor: statusBusy ? "wait" : "pointer",
-                      }}
+                    {descriptionShown}
+                  </p>
+                  {descriptionError ? (
+                    <div
+                      role="alert"
+                      data-testid="developer-loc-set-description-error"
+                      style={{ color: catalogColors.error, marginBottom: "8px" }}
                     >
-                      {LOC_STATUS_MSG.SAVE}
-                    </button>
+                      {descriptionError}
+                    </div>
+                  ) : null}
+                  {descriptionNotice ? (
+                    <div
+                      role="status"
+                      data-testid="developer-loc-set-description-notice"
+                      style={{ color: "#276749", marginBottom: "8px" }}
+                    >
+                      {descriptionNotice}
+                    </div>
+                  ) : null}
+                  {descriptionEditing ? (
+                    <div data-testid="developer-loc-set-description-editor">
+                      <label htmlFor="loc-set-description-input">{LOC_DESC_MSG.FIELD}</label>
+                      <input
+                        id="loc-set-description-input"
+                        data-testid="developer-loc-set-description-input"
+                        style={inputStyle}
+                        value={descriptionDraft}
+                        disabled={descriptionBusy}
+                        autoFocus
+                        onChange={(e) => setDescriptionDraft(e.target.value)}
+                        onKeyDown={handleDescriptionKeyDown}
+                      />
+                      <div style={{ display: "flex", gap: "8px", flexWrap: "wrap", marginTop: "8px" }}>
+                        <button
+                          type="button"
+                          data-testid="developer-loc-set-description-save"
+                          aria-label={LOC_DESC_MSG.SAVE}
+                          disabled={descriptionBusy}
+                          onClick={() => void handleDescriptionSave()}
+                          style={{
+                            padding: "8px 16px",
+                            background: descriptionBusy ? catalogColors.disabled : catalogColors.accent,
+                            color: "#fff",
+                            border: "none",
+                            borderRadius: "4px",
+                            cursor: descriptionBusy ? "wait" : "pointer",
+                          }}
+                        >
+                          {LOC_DESC_MSG.SAVE}
+                        </button>
+                        <button
+                          type="button"
+                          data-testid="developer-loc-set-description-cancel"
+                          disabled={descriptionBusy}
+                          onClick={cancelDescriptionEdit}
+                          style={{
+                            padding: "8px 16px",
+                            background: "transparent",
+                            border: `1px solid ${catalogColors.softBorder}`,
+                            borderRadius: "4px",
+                            cursor: descriptionBusy ? "wait" : "pointer",
+                          }}
+                        >
+                          {LOC_DESC_MSG.CANCEL}
+                        </button>
+                      </div>
+                    </div>
+                  ) : (
                     <button
                       type="button"
-                      data-testid="developer-loc-set-enabled-status-cancel"
-                      disabled={statusBusy}
-                      onClick={cancelEnabledStatusEdit}
+                      ref={descriptionEditButtonRef}
+                      data-testid="developer-loc-set-description-edit"
+                      aria-label={LOC_DESC_MSG.ACTION}
+                      disabled={
+                        busy ||
+                        descriptionBusy ||
+                        labelBusy ||
+                        datePatternBusy ||
+                        timePatternBusy ||
+                        dateTimePatternBusy ||
+                        decimalSepBusy ||
+                        groupingSepBusy ||
+                        currencyCodeBusy ||
+                        currencyPatternBusy ||
+                        textDirBusy ||
+                        firstDayBusy ||
+                        measurementBusy ||
+                        statusBusy ||
+                        labelEditing ||
+                        datePatternEditing ||
+                        timePatternEditing ||
+                        dateTimePatternEditing ||
+                        decimalSepEditing ||
+                        groupingSepEditing ||
+                        currencyCodeEditing ||
+                        currencyPatternEditing ||
+                        textDirEditing ||
+          firstDayEditing ||
+                        measurementEditing ||
+                        defaultTzEditing ||
+                        numberingSystemEditing ||
+                        calendarEditing ||
+                        statusEditing
+                      }
+                      onClick={startDescriptionEdit}
                       style={{
-                        padding: "8px 16px",
+                        padding: "4px 10px",
                         background: "transparent",
                         border: `1px solid ${catalogColors.softBorder}`,
                         borderRadius: "4px",
-                        cursor: statusBusy ? "wait" : "pointer",
+                        cursor: busy ? "wait" : "pointer",
                       }}
                     >
-                      {LOC_STATUS_MSG.CANCEL}
+                      {LOC_DESC_MSG.ACTION}
                     </button>
-                  </div>
-                </div>
-              ) : (
-                <button
-                  type="button"
-                  data-testid="developer-loc-set-enabled-status-edit"
+                  )}
+                </section>
+              ) : null}
+              {locStatusField}
+              {!isNew && detail ? (
+                <section
+                  data-testid="developer-loc-set-enabled-status"
                   aria-label={LOC_STATUS_MSG.ACTION}
-                  disabled={
-                    busy ||
-                    statusBusy ||
-                    currencyCodeBusy ||
-                    currencyPatternBusy ||
-                    textDirBusy ||
-                    firstDayBusy ||
-                    measurementBusy ||
-                    groupingSepBusy ||
-                    decimalSepBusy ||
-                    dateTimePatternBusy ||
-                    datePatternBusy ||
-                    timePatternBusy ||
-                    labelBusy ||
-                    descriptionBusy ||
-                    labelEditing ||
-                    descriptionEditing ||
-                    datePatternEditing ||
-                    timePatternEditing ||
-                    dateTimePatternEditing ||
-                    decimalSepEditing ||
-                    groupingSepEditing ||
-                    currencyCodeEditing ||
-                    currencyPatternEditing ||
-                    textDirEditing
-                  }
-                  onClick={startEnabledStatusEdit}
-                  style={{
-                    padding: "4px 10px",
-                    background: "transparent",
-                    border: `1px solid ${catalogColors.softBorder}`,
-                    borderRadius: "4px",
-                    cursor: busy ? "wait" : "pointer",
-                  }}
+                  style={{ marginBottom: "16px" }}
                 >
-                  {LOC_STATUS_MSG.ACTION}
-                </button>
-              )}
-            </section>
-          ) : null}
-          <div
-            style={{
-              display: "flex",
-              alignItems: "center",
-              gap: "8px",
-              marginBottom: "12px",
-            }}
-          >
-            <input
-              id="loc-base"
-              type="checkbox"
-              data-testid="developer-loc-base"
-              checked={baseLocale}
-              disabled={busy}
-              onChange={(e) => setBaseLocale(e.target.checked)}
-            />
-            <label htmlFor="loc-base">{DEV_MSG.LOC_FORM_BASE}</label>
-          </div>
-          <div
-            style={{
-              display: "flex",
-              alignItems: "center",
-              gap: "8px",
-              marginBottom: "12px",
-            }}
-          >
-            <input
-              id="loc-content-usable"
-              type="checkbox"
-              data-testid="developer-loc-content-usable"
-              checked={contentUsable}
-              disabled={busy}
-              onChange={(e) => setContentUsable(e.target.checked)}
-            />
-            <label htmlFor="loc-content-usable">
-              {DEV_MSG.LOC_FORM_CONTENT_USABLE}
-            </label>
-          </div>
-
-          <div style={{ display: "flex", gap: "8px", flexWrap: "wrap", marginBottom: "16px" }}>
-            <button
-              type="button"
-              data-testid="developer-loc-save"
-              aria-label={DEV_MSG.LOC_SAVE}
-              disabled={!canSave}
-              onClick={() => void handleSave()}
-              style={{
-                padding: "8px 16px",
-                background: canSave ? catalogColors.accent : catalogColors.disabled,
-                color: "#fff",
-                border: "none",
-                borderRadius: "4px",
-                cursor: canSave ? "pointer" : "not-allowed",
-              }}
-            >
-              {DEV_MSG.LOC_SAVE}
-            </button>
-            <button
-              type="button"
-              data-testid="developer-loc-cancel"
-              disabled={busy}
-              onClick={onBack}
-              style={{
-                padding: "8px 16px",
-                background: "transparent",
-                border: `1px solid ${catalogColors.softBorder}`,
-                borderRadius: "4px",
-                cursor: "pointer",
-              }}
-            >
-              {DEV_MSG.LOC_CANCEL}
-            </button>
-            {!isNew && writeKey ? (
-              <button
-                type="button"
-                data-testid="developer-loc-delete"
-                aria-label={DEV_MSG.LOC_DELETE}
-                disabled={busy}
-                onClick={requestDelete}
-                style={{
-                  padding: "8px 16px",
-                  background: "#c53030",
-                  color: "#fff",
-                  border: "none",
-                  borderRadius: "4px",
-                  cursor: busy ? "wait" : "pointer",
-                  marginLeft: "auto",
-                }}
-              >
-                {DEV_MSG.LOC_DELETE}
-              </button>
-            ) : null}
-          </div>
-
-          <section style={{ marginBottom: "16px" }} data-testid="developer-loc-format">
-            <h3 style={{ fontSize: "1rem" }}>{DEV_MSG.LOC_FORMAT}</h3>
-            <p style={{ color: catalogColors.muted, fontSize: "0.9rem" }}>
-              {DEV_MSG.LOC_FORMAT_HINT}
-            </p>
-            <div
-              style={{
-                display: "flex",
-                alignItems: "center",
-                gap: "8px",
-                marginBottom: "12px",
-              }}
-            >
-              <input
-                id="loc-format-enable"
-                type="checkbox"
-                data-testid="developer-loc-format-enable"
-                checked={storeFormat}
-                disabled={busy}
-                onChange={(e) => setStoreFormat(e.target.checked)}
-              />
-              <label htmlFor="loc-format-enable">{DEV_MSG.LOC_FORMAT_ENABLE}</label>
-            </div>
-            {storeFormat ? (
-              <div data-testid="developer-loc-format-grid">
-                <div style={fieldStyle}>
-                  <label htmlFor="loc-fmt-dir">{DEV_MSG.LOC_FMT_DIR}</label>
-                  <select
-                    id="loc-fmt-dir"
-                    data-testid="developer-loc-fmt-dir"
-                    style={inputStyle}
-                    value={fmt.textDir || ""}
-                    disabled={busy}
-                    onChange={(e) => setFmt({ ...fmt, textDir: e.target.value })}
+                  <h3 style={{ fontSize: "1rem", marginBottom: "8px" }}>{LOC_STATUS_MSG.ACTION}</h3>
+                  <p style={{ color: catalogColors.muted, marginTop: 0, fontSize: "0.85rem" }}>
+                    {LOC_STATUS_MSG.HINT}
+                  </p>
+                  <p
+                    data-testid="developer-loc-set-enabled-status-text"
+                    data-loc-enabled-status={statusShown}
+                    style={{ marginTop: 0 }}
                   >
-                    <option value=""></option>
-                    <option value="ltr">ltr</option>
-                    <option value="rtl">rtl</option>
-                  </select>
-                </div>
-                <div style={fieldStyle}>
-                  <label htmlFor="loc-fmt-date">{DEV_MSG.LOC_FMT_DATE}</label>
-                  <input
-                    id="loc-fmt-date"
-                    data-testid="developer-loc-fmt-date"
-                    style={{ ...inputStyle, fontFamily: "monospace" }}
-                    value={fmt.datePattern || ""}
-                    disabled={busy}
-                    onChange={(e) => setFmt({ ...fmt, datePattern: e.target.value })}
-                  />
-                </div>
-                <div style={fieldStyle}>
-                  <label htmlFor="loc-fmt-time">{DEV_MSG.LOC_FMT_TIME}</label>
-                  <input
-                    id="loc-fmt-time"
-                    data-testid="developer-loc-fmt-time"
-                    style={{ ...inputStyle, fontFamily: "monospace" }}
-                    value={fmt.timePattern || ""}
-                    disabled={busy}
-                    onChange={(e) => setFmt({ ...fmt, timePattern: e.target.value })}
-                  />
-                </div>
-                <div style={fieldStyle}>
-                  <label htmlFor="loc-fmt-datetime">{DEV_MSG.LOC_FMT_DATETIME}</label>
-                  <input
-                    id="loc-fmt-datetime"
-                    data-testid="developer-loc-fmt-datetime"
-                    style={{ ...inputStyle, fontFamily: "monospace" }}
-                    value={fmt.dateTimePattern || ""}
-                    disabled={busy}
-                    onChange={(e) => setFmt({ ...fmt, dateTimePattern: e.target.value })}
-                  />
-                </div>
-                <div style={fieldStyle}>
-                  <label htmlFor="loc-fmt-decimal">{DEV_MSG.LOC_FMT_DECIMAL}</label>
-                  <input
-                    id="loc-fmt-decimal"
-                    data-testid="developer-loc-fmt-decimal"
-                    style={{ ...inputStyle, fontFamily: "monospace" }}
-                    value={fmt.decimalSep || ""}
-                    disabled={busy}
-                    onChange={(e) => setFmt({ ...fmt, decimalSep: e.target.value })}
-                  />
-                </div>
-                <div style={fieldStyle}>
-                  <label htmlFor="loc-fmt-grouping">{DEV_MSG.LOC_FMT_GROUPING}</label>
-                  <input
-                    id="loc-fmt-grouping"
-                    data-testid="developer-loc-fmt-grouping"
-                    style={{ ...inputStyle, fontFamily: "monospace" }}
-                    value={fmt.groupingSep || ""}
-                    disabled={busy}
-                    onChange={(e) => setFmt({ ...fmt, groupingSep: e.target.value })}
-                  />
-                </div>
-                <div style={fieldStyle}>
-                  <label htmlFor="loc-fmt-currency-code">{DEV_MSG.LOC_FMT_CURRENCY_CODE}</label>
-                  <input
-                    id="loc-fmt-currency-code"
-                    data-testid="developer-loc-fmt-currency-code"
-                    style={{ ...inputStyle, fontFamily: "monospace" }}
-                    value={fmt.currencyCode || ""}
-                    disabled={busy}
-                    onChange={(e) => setFmt({ ...fmt, currencyCode: e.target.value })}
-                  />
-                </div>
-                <div style={fieldStyle}>
-                  <label htmlFor="loc-fmt-currency-pattern">
-                    {DEV_MSG.LOC_FMT_CURRENCY_PATTERN}
-                  </label>
-                  <input
-                    id="loc-fmt-currency-pattern"
-                    data-testid="developer-loc-fmt-currency-pattern"
-                    style={{ ...inputStyle, fontFamily: "monospace" }}
-                    value={fmt.currencyPattern || ""}
-                    disabled={busy}
-                    onChange={(e) => setFmt({ ...fmt, currencyPattern: e.target.value })}
-                  />
-                </div>
-                <div style={fieldStyle}>
-                  <label htmlFor="loc-fmt-first-day">{DEV_MSG.LOC_FMT_FIRST_DAY}</label>
-                  <input
-                    id="loc-fmt-first-day"
-                    data-testid="developer-loc-fmt-first-day"
-                    type="number"
-                    min={1}
-                    max={7}
-                    style={inputStyle}
-                    value={fmt.firstDayOfWeek != null ? String(fmt.firstDayOfWeek) : ""}
-                    disabled={busy}
-                    onChange={(e) => {
-                      const raw = e.target.value;
-                      setFmt({
-                        ...fmt,
-                        firstDayOfWeek: raw === "" ? undefined : Number(raw),
-                      });
-                    }}
-                  />
-                </div>
-                <div style={fieldStyle}>
-                  <label htmlFor="loc-fmt-measure">{DEV_MSG.LOC_FMT_MEASURE}</label>
-                  <select
-                    id="loc-fmt-measure"
-                    data-testid="developer-loc-fmt-measure"
-                    style={inputStyle}
-                    value={fmt.measurementSystem || ""}
-                    disabled={busy}
-                    onChange={(e) => setFmt({ ...fmt, measurementSystem: e.target.value })}
-                  >
-                    <option value=""></option>
-                    <option value="us">us</option>
-                    <option value="uk">uk</option>
-                    <option value="metric">metric</option>
-                  </select>
-                </div>
-                <div style={fieldStyle}>
-                  <label htmlFor="loc-fmt-tz">{DEV_MSG.LOC_FMT_TZ}</label>
-                  <input
-                    id="loc-fmt-tz"
-                    data-testid="developer-loc-fmt-tz"
-                    style={{ ...inputStyle, fontFamily: "monospace" }}
-                    value={fmt.defaultTz || ""}
-                    disabled={busy}
-                    onChange={(e) => setFmt({ ...fmt, defaultTz: e.target.value })}
-                  />
-                </div>
-                <div style={fieldStyle}>
-                  <label htmlFor="loc-fmt-numbering">{DEV_MSG.LOC_FMT_NUMBERING}</label>
-                  <input
-                    id="loc-fmt-numbering"
-                    data-testid="developer-loc-fmt-numbering"
-                    style={inputStyle}
-                    value={fmt.numberingSystem || ""}
-                    disabled={busy}
-                    onChange={(e) => setFmt({ ...fmt, numberingSystem: e.target.value })}
-                  />
-                </div>
-                <div style={fieldStyle}>
-                  <label htmlFor="loc-fmt-calendar">{DEV_MSG.LOC_FMT_CALENDAR}</label>
-                  <input
-                    id="loc-fmt-calendar"
-                    data-testid="developer-loc-fmt-calendar"
-                    style={inputStyle}
-                    value={fmt.calendar || ""}
-                    disabled={busy}
-                    onChange={(e) => setFmt({ ...fmt, calendar: e.target.value })}
-                  />
-                </div>
-              </div>
-            ) : (
-              <p
-                style={{ color: catalogColors.empty }}
-                data-testid="developer-loc-format-empty"
-              >
-                {isNew ? DEV_MSG.LOC_FORMAT_EMPTY : DEV_MSG.LOC_FORMAT_CLEAR_HINT}
-              </p>
-            )}
-          </section>
-          {!isNew && detail ? (
-            <section
-              data-testid="developer-loc-set-date-pattern"
-              aria-label={LOC_DATE_MSG.ACTION}
-              style={{ marginBottom: "16px" }}
-            >
-              <h3 style={{ fontSize: "1rem", marginBottom: "8px" }}>{LOC_DATE_MSG.ACTION}</h3>
-              <p style={{ color: catalogColors.muted, marginTop: 0, fontSize: "0.85rem" }}>
-                {LOC_DATE_MSG.HINT}
-              </p>
-              <p
-                data-testid="developer-loc-set-date-pattern-text"
-                data-loc-date-pattern={datePatternShown}
-                style={{ marginTop: 0, fontFamily: "monospace" }}
-              >
-                {datePatternShown}
-              </p>
-              {datePatternError ? (
-                <div
-                  role="alert"
-                  data-testid="developer-loc-set-date-pattern-error"
-                  style={{ color: catalogColors.error, marginBottom: "8px" }}
-                >
-                  {datePatternError}
-                </div>
-              ) : null}
-              {datePatternNotice ? (
-                <div
-                  data-testid="developer-loc-set-date-pattern-notice"
-                  style={{ color: "#276749", marginBottom: "8px" }}
-                >
-                  {datePatternNotice}
-                </div>
-              ) : null}
-              {datePatternEditing ? (
-                <div data-testid="developer-loc-set-date-pattern-editor">
-                  <label htmlFor="loc-set-date-pattern-input">{LOC_DATE_MSG.FIELD}</label>
-                  <input
-                    id="loc-set-date-pattern-input"
-                    data-testid="developer-loc-set-date-pattern-input"
-                    style={{ ...inputStyle, fontFamily: "monospace" }}
-                    value={datePatternDraft}
-                    disabled={datePatternBusy}
-                    onChange={(e) => setDatePatternDraft(e.target.value)}
-                  />
-                  <div style={{ display: "flex", gap: "8px", flexWrap: "wrap", marginTop: "8px" }}>
-                    <button
-                      type="button"
-                      data-testid="developer-loc-set-date-pattern-save"
-                      aria-label={LOC_DATE_MSG.SAVE}
-                      disabled={datePatternBusy}
-                      onClick={() => void handleDatePatternSave()}
-                      style={{
-                        padding: "8px 16px",
-                        background: datePatternBusy ? catalogColors.disabled : catalogColors.accent,
-                        color: "#fff",
-                        border: "none",
-                        borderRadius: "4px",
-                        cursor: datePatternBusy ? "wait" : "pointer",
-                      }}
+                    {statusShown === "inactive" ? LOC_STATUS_MSG.INACTIVE : LOC_STATUS_MSG.ACTIVE}
+                  </p>
+                  {statusError ? (
+                    <div
+                      role="alert"
+                      data-testid="developer-loc-set-enabled-status-error"
+                      style={{ color: catalogColors.error, marginBottom: "8px" }}
                     >
-                      {LOC_DATE_MSG.SAVE}
-                    </button>
+                      {statusError}
+                    </div>
+                  ) : null}
+                  {statusNotice ? (
+                    <div
+                      data-testid="developer-loc-set-enabled-status-notice"
+                      style={{ color: "#276749", marginBottom: "8px" }}
+                    >
+                      {statusNotice}
+                    </div>
+                  ) : null}
+                  {statusEditing ? (
+                    <div data-testid="developer-loc-set-enabled-status-editor">
+                      <label htmlFor="loc-set-enabled-status-input">{LOC_STATUS_MSG.FIELD}</label>
+                      <select
+                        id="loc-set-enabled-status-input"
+                        data-testid="developer-loc-set-enabled-status-input"
+                        style={inputStyle}
+                        value={statusDraft}
+                        disabled={statusBusy}
+                        onChange={(e) => setStatusDraft(e.target.value)}
+                      >
+                        <option value="active">{LOC_STATUS_MSG.ACTIVE}</option>
+                        <option value="inactive">{LOC_STATUS_MSG.INACTIVE}</option>
+                      </select>
+                      <div style={{ display: "flex", gap: "8px", flexWrap: "wrap", marginTop: "8px" }}>
+                        <button
+                          type="button"
+                          data-testid="developer-loc-set-enabled-status-save"
+                          aria-label={LOC_STATUS_MSG.SAVE}
+                          disabled={statusBusy}
+                          onClick={() => void handleEnabledStatusSave()}
+                          style={{
+                            padding: "8px 16px",
+                            background: statusBusy ? catalogColors.disabled : catalogColors.accent,
+                            color: "#fff",
+                            border: "none",
+                            borderRadius: "4px",
+                            cursor: statusBusy ? "wait" : "pointer",
+                          }}
+                        >
+                          {LOC_STATUS_MSG.SAVE}
+                        </button>
+                        <button
+                          type="button"
+                          data-testid="developer-loc-set-enabled-status-cancel"
+                          disabled={statusBusy}
+                          onClick={cancelEnabledStatusEdit}
+                          style={{
+                            padding: "8px 16px",
+                            background: "transparent",
+                            border: `1px solid ${catalogColors.softBorder}`,
+                            borderRadius: "4px",
+                            cursor: statusBusy ? "wait" : "pointer",
+                          }}
+                        >
+                          {LOC_STATUS_MSG.CANCEL}
+                        </button>
+                      </div>
+                    </div>
+                  ) : (
                     <button
                       type="button"
-                      data-testid="developer-loc-set-date-pattern-cancel"
-                      disabled={datePatternBusy}
-                      onClick={cancelDatePatternEdit}
+                      data-testid="developer-loc-set-enabled-status-edit"
+                      aria-label={LOC_STATUS_MSG.ACTION}
+                      disabled={
+                        busy ||
+                        statusBusy ||
+                        currencyCodeBusy ||
+                        currencyPatternBusy ||
+                        textDirBusy ||
+                        firstDayBusy ||
+                        measurementBusy ||
+                        groupingSepBusy ||
+                        decimalSepBusy ||
+                        dateTimePatternBusy ||
+                        datePatternBusy ||
+                        timePatternBusy ||
+                        labelBusy ||
+                        descriptionBusy ||
+                        labelEditing ||
+                        descriptionEditing ||
+                        datePatternEditing ||
+                        timePatternEditing ||
+                        dateTimePatternEditing ||
+                        decimalSepEditing ||
+                        groupingSepEditing ||
+                        currencyCodeEditing ||
+                        currencyPatternEditing ||
+                        textDirEditing
+                      }
+                      onClick={startEnabledStatusEdit}
                       style={{
-                        padding: "8px 16px",
+                        padding: "4px 10px",
                         background: "transparent",
                         border: `1px solid ${catalogColors.softBorder}`,
                         borderRadius: "4px",
-                        cursor: datePatternBusy ? "wait" : "pointer",
+                        cursor: busy ? "wait" : "pointer",
                       }}
                     >
-                      {LOC_DATE_MSG.CANCEL}
+                      {LOC_STATUS_MSG.ACTION}
                     </button>
-                  </div>
-                </div>
-              ) : (
-                <button
-                  type="button"
-                  data-testid="developer-loc-set-date-pattern-edit"
+                  )}
+                </section>
+              ) : null}
+              {locBaseFlag}
+              {locContentUsableFlag}
+              {locSaveRow}
+              {locFormatSection}
+              {!isNew && detail ? (
+                <section
+                  data-testid="developer-loc-set-date-pattern"
                   aria-label={LOC_DATE_MSG.ACTION}
-                  disabled={
-                    busy ||
-                    datePatternBusy ||
-                    timePatternBusy ||
-                    dateTimePatternBusy ||
-                    decimalSepBusy ||
-                    groupingSepBusy ||
-                    currencyCodeBusy ||
-                    currencyPatternBusy ||
-                    textDirBusy ||
-                    firstDayBusy ||
-                    measurementBusy ||
-                    statusBusy ||
-                    labelBusy ||
-                    descriptionBusy ||
-                    labelEditing ||
-                    descriptionEditing ||
-                    timePatternEditing ||
-                    dateTimePatternEditing ||
-                    decimalSepEditing ||
-                    groupingSepEditing ||
-                    currencyCodeEditing ||
-                    currencyPatternEditing ||
-                    textDirEditing ||
-      firstDayEditing ||
-                    measurementEditing ||
-                    defaultTzEditing ||
-                    numberingSystemEditing ||
-                    calendarEditing ||
-                    statusEditing
-                  }
-                  onClick={startDatePatternEdit}
-                  style={{
-                    padding: "4px 10px",
-                    background: "transparent",
-                    border: `1px solid ${catalogColors.softBorder}`,
-                    borderRadius: "4px",
-                    cursor: busy ? "wait" : "pointer",
-                  }}
+                  style={{ marginBottom: "16px" }}
                 >
-                  {LOC_DATE_MSG.ACTION}
-                </button>
-              )}
-            </section>
-          ) : null}
-          {!isNew && detail ? (
-            <section
-              data-testid="developer-loc-set-time-pattern"
-              aria-label={LOC_TIME_MSG.ACTION}
-              style={{ marginBottom: "16px" }}
-            >
-              <h3 style={{ fontSize: "1rem", marginBottom: "8px" }}>{LOC_TIME_MSG.ACTION}</h3>
-              <p style={{ color: catalogColors.muted, marginTop: 0, fontSize: "0.85rem" }}>
-                {LOC_TIME_MSG.HINT}
-              </p>
-              <p
-                data-testid="developer-loc-set-time-pattern-text"
-                data-loc-time-pattern={timePatternShown}
-                style={{ marginTop: 0, fontFamily: "monospace" }}
-              >
-                {timePatternShown}
-              </p>
-              {timePatternError ? (
-                <div
-                  role="alert"
-                  data-testid="developer-loc-set-time-pattern-error"
-                  style={{ color: catalogColors.error, marginBottom: "8px" }}
-                >
-                  {timePatternError}
-                </div>
-              ) : null}
-              {timePatternNotice ? (
-                <div
-                  data-testid="developer-loc-set-time-pattern-notice"
-                  style={{ color: "#276749", marginBottom: "8px" }}
-                >
-                  {timePatternNotice}
-                </div>
-              ) : null}
-              {timePatternEditing ? (
-                <div data-testid="developer-loc-set-time-pattern-editor">
-                  <label htmlFor="loc-set-time-pattern-input">{LOC_TIME_MSG.FIELD}</label>
-                  <input
-                    id="loc-set-time-pattern-input"
-                    data-testid="developer-loc-set-time-pattern-input"
-                    style={{ ...inputStyle, fontFamily: "monospace" }}
-                    value={timePatternDraft}
-                    disabled={timePatternBusy}
-                    onChange={(e) => setTimePatternDraft(e.target.value)}
-                  />
-                  <div style={{ display: "flex", gap: "8px", flexWrap: "wrap", marginTop: "8px" }}>
-                    <button
-                      type="button"
-                      data-testid="developer-loc-set-time-pattern-save"
-                      aria-label={LOC_TIME_MSG.SAVE}
-                      disabled={timePatternBusy}
-                      onClick={() => void handleTimePatternSave()}
-                      style={{
-                        padding: "8px 16px",
-                        background: timePatternBusy ? catalogColors.disabled : catalogColors.accent,
-                        color: "#fff",
-                        border: "none",
-                        borderRadius: "4px",
-                        cursor: timePatternBusy ? "wait" : "pointer",
-                      }}
+                  <h3 style={{ fontSize: "1rem", marginBottom: "8px" }}>{LOC_DATE_MSG.ACTION}</h3>
+                  <p style={{ color: catalogColors.muted, marginTop: 0, fontSize: "0.85rem" }}>
+                    {LOC_DATE_MSG.HINT}
+                  </p>
+                  <p
+                    data-testid="developer-loc-set-date-pattern-text"
+                    data-loc-date-pattern={datePatternShown}
+                    style={{ marginTop: 0, fontFamily: "monospace" }}
+                  >
+                    {datePatternShown}
+                  </p>
+                  {datePatternError ? (
+                    <div
+                      role="alert"
+                      data-testid="developer-loc-set-date-pattern-error"
+                      style={{ color: catalogColors.error, marginBottom: "8px" }}
                     >
-                      {LOC_TIME_MSG.SAVE}
-                    </button>
+                      {datePatternError}
+                    </div>
+                  ) : null}
+                  {datePatternNotice ? (
+                    <div
+                      data-testid="developer-loc-set-date-pattern-notice"
+                      style={{ color: "#276749", marginBottom: "8px" }}
+                    >
+                      {datePatternNotice}
+                    </div>
+                  ) : null}
+                  {datePatternEditing ? (
+                    <div data-testid="developer-loc-set-date-pattern-editor">
+                      <label htmlFor="loc-set-date-pattern-input">{LOC_DATE_MSG.FIELD}</label>
+                      <input
+                        id="loc-set-date-pattern-input"
+                        data-testid="developer-loc-set-date-pattern-input"
+                        style={{ ...inputStyle, fontFamily: "monospace" }}
+                        value={datePatternDraft}
+                        disabled={datePatternBusy}
+                        onChange={(e) => setDatePatternDraft(e.target.value)}
+                      />
+                      <div style={{ display: "flex", gap: "8px", flexWrap: "wrap", marginTop: "8px" }}>
+                        <button
+                          type="button"
+                          data-testid="developer-loc-set-date-pattern-save"
+                          aria-label={LOC_DATE_MSG.SAVE}
+                          disabled={datePatternBusy}
+                          onClick={() => void handleDatePatternSave()}
+                          style={{
+                            padding: "8px 16px",
+                            background: datePatternBusy ? catalogColors.disabled : catalogColors.accent,
+                            color: "#fff",
+                            border: "none",
+                            borderRadius: "4px",
+                            cursor: datePatternBusy ? "wait" : "pointer",
+                          }}
+                        >
+                          {LOC_DATE_MSG.SAVE}
+                        </button>
+                        <button
+                          type="button"
+                          data-testid="developer-loc-set-date-pattern-cancel"
+                          disabled={datePatternBusy}
+                          onClick={cancelDatePatternEdit}
+                          style={{
+                            padding: "8px 16px",
+                            background: "transparent",
+                            border: `1px solid ${catalogColors.softBorder}`,
+                            borderRadius: "4px",
+                            cursor: datePatternBusy ? "wait" : "pointer",
+                          }}
+                        >
+                          {LOC_DATE_MSG.CANCEL}
+                        </button>
+                      </div>
+                    </div>
+                  ) : (
                     <button
                       type="button"
-                      data-testid="developer-loc-set-time-pattern-cancel"
-                      disabled={timePatternBusy}
-                      onClick={cancelTimePatternEdit}
+                      data-testid="developer-loc-set-date-pattern-edit"
+                      aria-label={LOC_DATE_MSG.ACTION}
+                      disabled={
+                        busy ||
+                        datePatternBusy ||
+                        timePatternBusy ||
+                        dateTimePatternBusy ||
+                        decimalSepBusy ||
+                        groupingSepBusy ||
+                        currencyCodeBusy ||
+                        currencyPatternBusy ||
+                        textDirBusy ||
+                        firstDayBusy ||
+                        measurementBusy ||
+                        statusBusy ||
+                        labelBusy ||
+                        descriptionBusy ||
+                        labelEditing ||
+                        descriptionEditing ||
+                        timePatternEditing ||
+                        dateTimePatternEditing ||
+                        decimalSepEditing ||
+                        groupingSepEditing ||
+                        currencyCodeEditing ||
+                        currencyPatternEditing ||
+                        textDirEditing ||
+          firstDayEditing ||
+                        measurementEditing ||
+                        defaultTzEditing ||
+                        numberingSystemEditing ||
+                        calendarEditing ||
+                        statusEditing
+                      }
+                      onClick={startDatePatternEdit}
                       style={{
-                        padding: "8px 16px",
+                        padding: "4px 10px",
                         background: "transparent",
                         border: `1px solid ${catalogColors.softBorder}`,
                         borderRadius: "4px",
-                        cursor: timePatternBusy ? "wait" : "pointer",
+                        cursor: busy ? "wait" : "pointer",
                       }}
                     >
-                      {LOC_TIME_MSG.CANCEL}
+                      {LOC_DATE_MSG.ACTION}
                     </button>
-                  </div>
-                </div>
-              ) : (
-                <button
-                  type="button"
-                  data-testid="developer-loc-set-time-pattern-edit"
+                  )}
+                </section>
+              ) : null}
+              {!isNew && detail ? (
+                <section
+                  data-testid="developer-loc-set-time-pattern"
                   aria-label={LOC_TIME_MSG.ACTION}
-                  disabled={
-                    busy ||
-                    timePatternBusy ||
-                    datePatternBusy ||
-                    dateTimePatternBusy ||
-                    decimalSepBusy ||
-                    groupingSepBusy ||
-                    currencyCodeBusy ||
-                    currencyPatternBusy ||
-                    textDirBusy ||
-                    firstDayBusy ||
-                    measurementBusy ||
-                    statusBusy ||
-                    labelBusy ||
-                    descriptionBusy ||
-                    labelEditing ||
-                    descriptionEditing ||
-                    datePatternEditing ||
-                    dateTimePatternEditing ||
-                    decimalSepEditing ||
-                    groupingSepEditing ||
-                    currencyCodeEditing ||
-                    currencyPatternEditing ||
-                    textDirEditing ||
-      firstDayEditing ||
-                    measurementEditing ||
-                    defaultTzEditing ||
-                    numberingSystemEditing ||
-                    calendarEditing ||
-                    statusEditing
-                  }
-                  onClick={startTimePatternEdit}
-                  style={{
-                    padding: "4px 10px",
-                    background: "transparent",
-                    border: `1px solid ${catalogColors.softBorder}`,
-                    borderRadius: "4px",
-                    cursor: busy ? "wait" : "pointer",
-                  }}
+                  style={{ marginBottom: "16px" }}
                 >
-                  {LOC_TIME_MSG.ACTION}
-                </button>
-              )}
-            </section>
-          ) : null}
-          {!isNew && detail ? (
-            <section
-              data-testid="developer-loc-set-date-time-pattern"
-              aria-label={LOC_DATETIME_MSG.ACTION}
-              style={{ marginBottom: "16px" }}
-            >
-              <h3 style={{ fontSize: "1rem", marginBottom: "8px" }}>{LOC_DATETIME_MSG.ACTION}</h3>
-              <p style={{ color: catalogColors.muted, marginTop: 0, fontSize: "0.85rem" }}>
-                {LOC_DATETIME_MSG.HINT}
-              </p>
-              <p
-                data-testid="developer-loc-set-date-time-pattern-text"
-                data-loc-date-time-pattern={dateTimePatternShown}
-                style={{ marginTop: 0, fontFamily: "monospace" }}
-              >
-                {dateTimePatternShown}
-              </p>
-              {dateTimePatternError ? (
-                <div
-                  role="alert"
-                  data-testid="developer-loc-set-date-time-pattern-error"
-                  style={{ color: catalogColors.error, marginBottom: "8px" }}
-                >
-                  {dateTimePatternError}
-                </div>
-              ) : null}
-              {dateTimePatternNotice ? (
-                <div
-                  data-testid="developer-loc-set-date-time-pattern-notice"
-                  style={{ color: "#276749", marginBottom: "8px" }}
-                >
-                  {dateTimePatternNotice}
-                </div>
-              ) : null}
-              {dateTimePatternEditing ? (
-                <div data-testid="developer-loc-set-date-time-pattern-editor">
-                  <label htmlFor="loc-set-date-time-pattern-input">{LOC_DATETIME_MSG.FIELD}</label>
-                  <input
-                    id="loc-set-date-time-pattern-input"
-                    data-testid="developer-loc-set-date-time-pattern-input"
-                    style={{ ...inputStyle, fontFamily: "monospace" }}
-                    value={dateTimePatternDraft}
-                    disabled={dateTimePatternBusy}
-                    onChange={(e) => setDateTimePatternDraft(e.target.value)}
-                  />
-                  <div style={{ display: "flex", gap: "8px", flexWrap: "wrap", marginTop: "8px" }}>
-                    <button
-                      type="button"
-                      data-testid="developer-loc-set-date-time-pattern-save"
-                      aria-label={LOC_DATETIME_MSG.SAVE}
-                      disabled={dateTimePatternBusy}
-                      onClick={() => void handleDateTimePatternSave()}
-                      style={{
-                        padding: "8px 16px",
-                        background: dateTimePatternBusy
-                          ? catalogColors.disabled
-                          : catalogColors.accent,
-                        color: "#fff",
-                        border: "none",
-                        borderRadius: "4px",
-                        cursor: dateTimePatternBusy ? "wait" : "pointer",
-                      }}
+                  <h3 style={{ fontSize: "1rem", marginBottom: "8px" }}>{LOC_TIME_MSG.ACTION}</h3>
+                  <p style={{ color: catalogColors.muted, marginTop: 0, fontSize: "0.85rem" }}>
+                    {LOC_TIME_MSG.HINT}
+                  </p>
+                  <p
+                    data-testid="developer-loc-set-time-pattern-text"
+                    data-loc-time-pattern={timePatternShown}
+                    style={{ marginTop: 0, fontFamily: "monospace" }}
+                  >
+                    {timePatternShown}
+                  </p>
+                  {timePatternError ? (
+                    <div
+                      role="alert"
+                      data-testid="developer-loc-set-time-pattern-error"
+                      style={{ color: catalogColors.error, marginBottom: "8px" }}
                     >
-                      {LOC_DATETIME_MSG.SAVE}
-                    </button>
+                      {timePatternError}
+                    </div>
+                  ) : null}
+                  {timePatternNotice ? (
+                    <div
+                      data-testid="developer-loc-set-time-pattern-notice"
+                      style={{ color: "#276749", marginBottom: "8px" }}
+                    >
+                      {timePatternNotice}
+                    </div>
+                  ) : null}
+                  {timePatternEditing ? (
+                    <div data-testid="developer-loc-set-time-pattern-editor">
+                      <label htmlFor="loc-set-time-pattern-input">{LOC_TIME_MSG.FIELD}</label>
+                      <input
+                        id="loc-set-time-pattern-input"
+                        data-testid="developer-loc-set-time-pattern-input"
+                        style={{ ...inputStyle, fontFamily: "monospace" }}
+                        value={timePatternDraft}
+                        disabled={timePatternBusy}
+                        onChange={(e) => setTimePatternDraft(e.target.value)}
+                      />
+                      <div style={{ display: "flex", gap: "8px", flexWrap: "wrap", marginTop: "8px" }}>
+                        <button
+                          type="button"
+                          data-testid="developer-loc-set-time-pattern-save"
+                          aria-label={LOC_TIME_MSG.SAVE}
+                          disabled={timePatternBusy}
+                          onClick={() => void handleTimePatternSave()}
+                          style={{
+                            padding: "8px 16px",
+                            background: timePatternBusy ? catalogColors.disabled : catalogColors.accent,
+                            color: "#fff",
+                            border: "none",
+                            borderRadius: "4px",
+                            cursor: timePatternBusy ? "wait" : "pointer",
+                          }}
+                        >
+                          {LOC_TIME_MSG.SAVE}
+                        </button>
+                        <button
+                          type="button"
+                          data-testid="developer-loc-set-time-pattern-cancel"
+                          disabled={timePatternBusy}
+                          onClick={cancelTimePatternEdit}
+                          style={{
+                            padding: "8px 16px",
+                            background: "transparent",
+                            border: `1px solid ${catalogColors.softBorder}`,
+                            borderRadius: "4px",
+                            cursor: timePatternBusy ? "wait" : "pointer",
+                          }}
+                        >
+                          {LOC_TIME_MSG.CANCEL}
+                        </button>
+                      </div>
+                    </div>
+                  ) : (
                     <button
                       type="button"
-                      data-testid="developer-loc-set-date-time-pattern-cancel"
-                      disabled={dateTimePatternBusy}
-                      onClick={cancelDateTimePatternEdit}
+                      data-testid="developer-loc-set-time-pattern-edit"
+                      aria-label={LOC_TIME_MSG.ACTION}
+                      disabled={
+                        busy ||
+                        timePatternBusy ||
+                        datePatternBusy ||
+                        dateTimePatternBusy ||
+                        decimalSepBusy ||
+                        groupingSepBusy ||
+                        currencyCodeBusy ||
+                        currencyPatternBusy ||
+                        textDirBusy ||
+                        firstDayBusy ||
+                        measurementBusy ||
+                        statusBusy ||
+                        labelBusy ||
+                        descriptionBusy ||
+                        labelEditing ||
+                        descriptionEditing ||
+                        datePatternEditing ||
+                        dateTimePatternEditing ||
+                        decimalSepEditing ||
+                        groupingSepEditing ||
+                        currencyCodeEditing ||
+                        currencyPatternEditing ||
+                        textDirEditing ||
+          firstDayEditing ||
+                        measurementEditing ||
+                        defaultTzEditing ||
+                        numberingSystemEditing ||
+                        calendarEditing ||
+                        statusEditing
+                      }
+                      onClick={startTimePatternEdit}
                       style={{
-                        padding: "8px 16px",
+                        padding: "4px 10px",
                         background: "transparent",
                         border: `1px solid ${catalogColors.softBorder}`,
                         borderRadius: "4px",
-                        cursor: dateTimePatternBusy ? "wait" : "pointer",
+                        cursor: busy ? "wait" : "pointer",
                       }}
                     >
-                      {LOC_DATETIME_MSG.CANCEL}
+                      {LOC_TIME_MSG.ACTION}
                     </button>
-                  </div>
-                </div>
-              ) : (
-                <button
-                  type="button"
-                  data-testid="developer-loc-set-date-time-pattern-edit"
+                  )}
+                </section>
+              ) : null}
+              {!isNew && detail ? (
+                <section
+                  data-testid="developer-loc-set-date-time-pattern"
                   aria-label={LOC_DATETIME_MSG.ACTION}
-                  disabled={
-                    busy ||
-                    dateTimePatternBusy ||
-                    decimalSepBusy ||
-                    groupingSepBusy ||
-                    currencyCodeBusy ||
-                    currencyPatternBusy ||
-                    textDirBusy ||
-                    firstDayBusy ||
-                    measurementBusy ||
-                    statusBusy ||
-                    datePatternBusy ||
-                    timePatternBusy ||
-                    labelBusy ||
-                    descriptionBusy ||
-                    labelEditing ||
-                    descriptionEditing ||
-                    datePatternEditing ||
-                    timePatternEditing ||
-                    decimalSepEditing ||
-                    groupingSepEditing ||
-                    currencyCodeEditing ||
-                    currencyPatternEditing ||
-                    textDirEditing ||
-      firstDayEditing ||
-                    measurementEditing ||
-                    defaultTzEditing ||
-                    numberingSystemEditing ||
-                    calendarEditing ||
-                    statusEditing
-                  }
-                  onClick={startDateTimePatternEdit}
-                  style={{
-                    padding: "4px 10px",
-                    background: "transparent",
-                    border: `1px solid ${catalogColors.softBorder}`,
-                    borderRadius: "4px",
-                    cursor: busy ? "wait" : "pointer",
-                  }}
+                  style={{ marginBottom: "16px" }}
                 >
-                  {LOC_DATETIME_MSG.ACTION}
-                </button>
-              )}
-            </section>
-          ) : null}
-          {!isNew && detail ? (
-            <section
-              data-testid="developer-loc-set-text-dir"
-              aria-label={LOC_TEXT_DIR_MSG.ACTION}
-              style={{ marginBottom: "16px" }}
-            >
-              <h3 style={{ fontSize: "1rem", marginBottom: "8px" }}>{LOC_TEXT_DIR_MSG.ACTION}</h3>
-              <p style={{ color: catalogColors.muted, marginTop: 0, fontSize: "0.85rem" }}>
-                {LOC_TEXT_DIR_MSG.HINT}
-              </p>
-              <p
-                data-testid="developer-loc-set-text-dir-text"
-                data-loc-text-dir={textDirShown}
-                style={{ marginTop: 0, fontFamily: "monospace" }}
-              >
-                {textDirShown === "rtl"
-                  ? LOC_TEXT_DIR_MSG.RTL
-                  : textDirShown === "ltr"
-                    ? LOC_TEXT_DIR_MSG.LTR
-                    : LOC_TEXT_DIR_MSG.BLANK}
-              </p>
-              {textDirError ? (
-                <div
-                  role="alert"
-                  data-testid="developer-loc-set-text-dir-error"
-                  style={{ color: catalogColors.error, marginBottom: "8px" }}
-                >
-                  {textDirError}
-                </div>
-              ) : null}
-              {textDirNotice ? (
-                <div
-                  data-testid="developer-loc-set-text-dir-notice"
-                  style={{ color: "#276749", marginBottom: "8px" }}
-                >
-                  {textDirNotice}
-                </div>
-              ) : null}
-              {textDirEditing ? (
-                <div data-testid="developer-loc-set-text-dir-editor">
-                  <label htmlFor="loc-set-text-dir-input">{LOC_TEXT_DIR_MSG.FIELD}</label>
-                  <select
-                    id="loc-set-text-dir-input"
-                    data-testid="developer-loc-set-text-dir-input"
-                    style={inputStyle}
-                    value={textDirDraft}
-                    disabled={textDirBusy}
-                    onChange={(e) => setTextDirDraft(e.target.value)}
+                  <h3 style={{ fontSize: "1rem", marginBottom: "8px" }}>{LOC_DATETIME_MSG.ACTION}</h3>
+                  <p style={{ color: catalogColors.muted, marginTop: 0, fontSize: "0.85rem" }}>
+                    {LOC_DATETIME_MSG.HINT}
+                  </p>
+                  <p
+                    data-testid="developer-loc-set-date-time-pattern-text"
+                    data-loc-date-time-pattern={dateTimePatternShown}
+                    style={{ marginTop: 0, fontFamily: "monospace" }}
                   >
-                    <option value="">{LOC_TEXT_DIR_MSG.BLANK}</option>
-                    <option value="ltr">{LOC_TEXT_DIR_MSG.LTR}</option>
-                    <option value="rtl">{LOC_TEXT_DIR_MSG.RTL}</option>
-                  </select>
-                  <div style={{ display: "flex", gap: "8px", flexWrap: "wrap", marginTop: "8px" }}>
-                    <button
-                      type="button"
-                      data-testid="developer-loc-set-text-dir-save"
-                      aria-label={LOC_TEXT_DIR_MSG.SAVE}
-                      disabled={textDirBusy}
-                      onClick={() => void handleTextDirSave()}
-                      style={{
-                        padding: "8px 16px",
-                        background: textDirBusy ? catalogColors.disabled : catalogColors.accent,
-                        color: "#fff",
-                        border: "none",
-                        borderRadius: "4px",
-                        cursor: textDirBusy ? "wait" : "pointer",
-                      }}
+                    {dateTimePatternShown}
+                  </p>
+                  {dateTimePatternError ? (
+                    <div
+                      role="alert"
+                      data-testid="developer-loc-set-date-time-pattern-error"
+                      style={{ color: catalogColors.error, marginBottom: "8px" }}
                     >
-                      {LOC_TEXT_DIR_MSG.SAVE}
-                    </button>
+                      {dateTimePatternError}
+                    </div>
+                  ) : null}
+                  {dateTimePatternNotice ? (
+                    <div
+                      data-testid="developer-loc-set-date-time-pattern-notice"
+                      style={{ color: "#276749", marginBottom: "8px" }}
+                    >
+                      {dateTimePatternNotice}
+                    </div>
+                  ) : null}
+                  {dateTimePatternEditing ? (
+                    <div data-testid="developer-loc-set-date-time-pattern-editor">
+                      <label htmlFor="loc-set-date-time-pattern-input">{LOC_DATETIME_MSG.FIELD}</label>
+                      <input
+                        id="loc-set-date-time-pattern-input"
+                        data-testid="developer-loc-set-date-time-pattern-input"
+                        style={{ ...inputStyle, fontFamily: "monospace" }}
+                        value={dateTimePatternDraft}
+                        disabled={dateTimePatternBusy}
+                        onChange={(e) => setDateTimePatternDraft(e.target.value)}
+                      />
+                      <div style={{ display: "flex", gap: "8px", flexWrap: "wrap", marginTop: "8px" }}>
+                        <button
+                          type="button"
+                          data-testid="developer-loc-set-date-time-pattern-save"
+                          aria-label={LOC_DATETIME_MSG.SAVE}
+                          disabled={dateTimePatternBusy}
+                          onClick={() => void handleDateTimePatternSave()}
+                          style={{
+                            padding: "8px 16px",
+                            background: dateTimePatternBusy
+                              ? catalogColors.disabled
+                              : catalogColors.accent,
+                            color: "#fff",
+                            border: "none",
+                            borderRadius: "4px",
+                            cursor: dateTimePatternBusy ? "wait" : "pointer",
+                          }}
+                        >
+                          {LOC_DATETIME_MSG.SAVE}
+                        </button>
+                        <button
+                          type="button"
+                          data-testid="developer-loc-set-date-time-pattern-cancel"
+                          disabled={dateTimePatternBusy}
+                          onClick={cancelDateTimePatternEdit}
+                          style={{
+                            padding: "8px 16px",
+                            background: "transparent",
+                            border: `1px solid ${catalogColors.softBorder}`,
+                            borderRadius: "4px",
+                            cursor: dateTimePatternBusy ? "wait" : "pointer",
+                          }}
+                        >
+                          {LOC_DATETIME_MSG.CANCEL}
+                        </button>
+                      </div>
+                    </div>
+                  ) : (
                     <button
                       type="button"
-                      data-testid="developer-loc-set-text-dir-cancel"
-                      disabled={textDirBusy}
-                      onClick={cancelTextDirEdit}
+                      data-testid="developer-loc-set-date-time-pattern-edit"
+                      aria-label={LOC_DATETIME_MSG.ACTION}
+                      disabled={
+                        busy ||
+                        dateTimePatternBusy ||
+                        decimalSepBusy ||
+                        groupingSepBusy ||
+                        currencyCodeBusy ||
+                        currencyPatternBusy ||
+                        textDirBusy ||
+                        firstDayBusy ||
+                        measurementBusy ||
+                        statusBusy ||
+                        datePatternBusy ||
+                        timePatternBusy ||
+                        labelBusy ||
+                        descriptionBusy ||
+                        labelEditing ||
+                        descriptionEditing ||
+                        datePatternEditing ||
+                        timePatternEditing ||
+                        decimalSepEditing ||
+                        groupingSepEditing ||
+                        currencyCodeEditing ||
+                        currencyPatternEditing ||
+                        textDirEditing ||
+          firstDayEditing ||
+                        measurementEditing ||
+                        defaultTzEditing ||
+                        numberingSystemEditing ||
+                        calendarEditing ||
+                        statusEditing
+                      }
+                      onClick={startDateTimePatternEdit}
                       style={{
-                        padding: "8px 16px",
+                        padding: "4px 10px",
                         background: "transparent",
                         border: `1px solid ${catalogColors.softBorder}`,
                         borderRadius: "4px",
-                        cursor: textDirBusy ? "wait" : "pointer",
+                        cursor: busy ? "wait" : "pointer",
                       }}
                     >
-                      {LOC_TEXT_DIR_MSG.CANCEL}
+                      {LOC_DATETIME_MSG.ACTION}
                     </button>
-                  </div>
-                </div>
-              ) : (
-                <button
-                  type="button"
-                  data-testid="developer-loc-set-text-dir-edit"
+                  )}
+                </section>
+              ) : null}
+              {!isNew && detail ? (
+                <section
+                  data-testid="developer-loc-set-text-dir"
                   aria-label={LOC_TEXT_DIR_MSG.ACTION}
-                  disabled={
-                    busy ||
-                    textDirBusy ||
-                    firstDayBusy ||
-                    measurementBusy ||
-                    decimalSepBusy ||
-                    groupingSepBusy ||
-                    currencyCodeBusy ||
-                    currencyPatternBusy ||
-                    statusBusy ||
-                    dateTimePatternBusy ||
-                    datePatternBusy ||
-                    timePatternBusy ||
-                    labelBusy ||
-                    descriptionBusy ||
-                    labelEditing ||
-                    descriptionEditing ||
-                    datePatternEditing ||
-                    timePatternEditing ||
-                    dateTimePatternEditing ||
-                    decimalSepEditing ||
-                    groupingSepEditing ||
-                    currencyCodeEditing ||
-                    currencyPatternEditing ||
-                    statusEditing
-                  }
-                  onClick={startTextDirEdit}
-                  style={{
-                    padding: "4px 10px",
-                    background: "transparent",
-                    border: `1px solid ${catalogColors.softBorder}`,
-                    borderRadius: "4px",
-                    cursor: busy ? "wait" : "pointer",
-                  }}
+                  style={{ marginBottom: "16px" }}
                 >
-                  {LOC_TEXT_DIR_MSG.ACTION}
-                </button>
-              )}
-            </section>
-          ) : null}
-          {!isNew && detail ? (
-            <section
-              data-testid="developer-loc-set-decimal-sep"
-              aria-label={LOC_DECIMAL_MSG.ACTION}
-              style={{ marginBottom: "16px" }}
-            >
-              <h3 style={{ fontSize: "1rem", marginBottom: "8px" }}>{LOC_DECIMAL_MSG.ACTION}</h3>
-              <p style={{ color: catalogColors.muted, marginTop: 0, fontSize: "0.85rem" }}>
-                {LOC_DECIMAL_MSG.HINT}
-              </p>
-              <p
-                data-testid="developer-loc-set-decimal-sep-text"
-                data-loc-decimal-sep={decimalSepShown}
-                style={{ marginTop: 0, fontFamily: "monospace" }}
-              >
-                {decimalSepShown}
-              </p>
-              {decimalSepError ? (
-                <div
-                  role="alert"
-                  data-testid="developer-loc-set-decimal-sep-error"
-                  style={{ color: catalogColors.error, marginBottom: "8px" }}
-                >
-                  {decimalSepError}
-                </div>
-              ) : null}
-              {decimalSepNotice ? (
-                <div
-                  data-testid="developer-loc-set-decimal-sep-notice"
-                  style={{ color: "#276749", marginBottom: "8px" }}
-                >
-                  {decimalSepNotice}
-                </div>
-              ) : null}
-              {decimalSepEditing ? (
-                <div data-testid="developer-loc-set-decimal-sep-editor">
-                  <label htmlFor="loc-set-decimal-sep-input">{LOC_DECIMAL_MSG.FIELD}</label>
-                  <input
-                    id="loc-set-decimal-sep-input"
-                    data-testid="developer-loc-set-decimal-sep-input"
-                    style={{ ...inputStyle, fontFamily: "monospace" }}
-                    value={decimalSepDraft}
-                    disabled={decimalSepBusy}
-                    onChange={(e) => setDecimalSepDraft(e.target.value)}
-                  />
-                  <div style={{ display: "flex", gap: "8px", flexWrap: "wrap", marginTop: "8px" }}>
-                    <button
-                      type="button"
-                      data-testid="developer-loc-set-decimal-sep-save"
-                      aria-label={LOC_DECIMAL_MSG.SAVE}
-                      disabled={decimalSepBusy}
-                      onClick={() => void handleDecimalSepSave()}
-                      style={{
-                        padding: "8px 16px",
-                        background: decimalSepBusy ? catalogColors.disabled : catalogColors.accent,
-                        color: "#fff",
-                        border: "none",
-                        borderRadius: "4px",
-                        cursor: decimalSepBusy ? "wait" : "pointer",
-                      }}
+                  <h3 style={{ fontSize: "1rem", marginBottom: "8px" }}>{LOC_TEXT_DIR_MSG.ACTION}</h3>
+                  <p style={{ color: catalogColors.muted, marginTop: 0, fontSize: "0.85rem" }}>
+                    {LOC_TEXT_DIR_MSG.HINT}
+                  </p>
+                  <p
+                    data-testid="developer-loc-set-text-dir-text"
+                    data-loc-text-dir={textDirShown}
+                    style={{ marginTop: 0, fontFamily: "monospace" }}
+                  >
+                    {textDirShown === "rtl"
+                      ? LOC_TEXT_DIR_MSG.RTL
+                      : textDirShown === "ltr"
+                        ? LOC_TEXT_DIR_MSG.LTR
+                        : LOC_TEXT_DIR_MSG.BLANK}
+                  </p>
+                  {textDirError ? (
+                    <div
+                      role="alert"
+                      data-testid="developer-loc-set-text-dir-error"
+                      style={{ color: catalogColors.error, marginBottom: "8px" }}
                     >
-                      {LOC_DECIMAL_MSG.SAVE}
-                    </button>
+                      {textDirError}
+                    </div>
+                  ) : null}
+                  {textDirNotice ? (
+                    <div
+                      data-testid="developer-loc-set-text-dir-notice"
+                      style={{ color: "#276749", marginBottom: "8px" }}
+                    >
+                      {textDirNotice}
+                    </div>
+                  ) : null}
+                  {textDirEditing ? (
+                    <div data-testid="developer-loc-set-text-dir-editor">
+                      <label htmlFor="loc-set-text-dir-input">{LOC_TEXT_DIR_MSG.FIELD}</label>
+                      <select
+                        id="loc-set-text-dir-input"
+                        data-testid="developer-loc-set-text-dir-input"
+                        style={inputStyle}
+                        value={textDirDraft}
+                        disabled={textDirBusy}
+                        onChange={(e) => setTextDirDraft(e.target.value)}
+                      >
+                        <option value="">{LOC_TEXT_DIR_MSG.BLANK}</option>
+                        <option value="ltr">{LOC_TEXT_DIR_MSG.LTR}</option>
+                        <option value="rtl">{LOC_TEXT_DIR_MSG.RTL}</option>
+                      </select>
+                      <div style={{ display: "flex", gap: "8px", flexWrap: "wrap", marginTop: "8px" }}>
+                        <button
+                          type="button"
+                          data-testid="developer-loc-set-text-dir-save"
+                          aria-label={LOC_TEXT_DIR_MSG.SAVE}
+                          disabled={textDirBusy}
+                          onClick={() => void handleTextDirSave()}
+                          style={{
+                            padding: "8px 16px",
+                            background: textDirBusy ? catalogColors.disabled : catalogColors.accent,
+                            color: "#fff",
+                            border: "none",
+                            borderRadius: "4px",
+                            cursor: textDirBusy ? "wait" : "pointer",
+                          }}
+                        >
+                          {LOC_TEXT_DIR_MSG.SAVE}
+                        </button>
+                        <button
+                          type="button"
+                          data-testid="developer-loc-set-text-dir-cancel"
+                          disabled={textDirBusy}
+                          onClick={cancelTextDirEdit}
+                          style={{
+                            padding: "8px 16px",
+                            background: "transparent",
+                            border: `1px solid ${catalogColors.softBorder}`,
+                            borderRadius: "4px",
+                            cursor: textDirBusy ? "wait" : "pointer",
+                          }}
+                        >
+                          {LOC_TEXT_DIR_MSG.CANCEL}
+                        </button>
+                      </div>
+                    </div>
+                  ) : (
                     <button
                       type="button"
-                      data-testid="developer-loc-set-decimal-sep-cancel"
-                      disabled={decimalSepBusy}
-                      onClick={cancelDecimalSepEdit}
+                      data-testid="developer-loc-set-text-dir-edit"
+                      aria-label={LOC_TEXT_DIR_MSG.ACTION}
+                      disabled={
+                        busy ||
+                        textDirBusy ||
+                        firstDayBusy ||
+                        measurementBusy ||
+                        decimalSepBusy ||
+                        groupingSepBusy ||
+                        currencyCodeBusy ||
+                        currencyPatternBusy ||
+                        statusBusy ||
+                        dateTimePatternBusy ||
+                        datePatternBusy ||
+                        timePatternBusy ||
+                        labelBusy ||
+                        descriptionBusy ||
+                        labelEditing ||
+                        descriptionEditing ||
+                        datePatternEditing ||
+                        timePatternEditing ||
+                        dateTimePatternEditing ||
+                        decimalSepEditing ||
+                        groupingSepEditing ||
+                        currencyCodeEditing ||
+                        currencyPatternEditing ||
+                        statusEditing
+                      }
+                      onClick={startTextDirEdit}
                       style={{
-                        padding: "8px 16px",
+                        padding: "4px 10px",
                         background: "transparent",
                         border: `1px solid ${catalogColors.softBorder}`,
                         borderRadius: "4px",
-                        cursor: decimalSepBusy ? "wait" : "pointer",
+                        cursor: busy ? "wait" : "pointer",
                       }}
                     >
-                      {LOC_DECIMAL_MSG.CANCEL}
+                      {LOC_TEXT_DIR_MSG.ACTION}
                     </button>
-                  </div>
-                </div>
-              ) : (
-                <button
-                  type="button"
-                  data-testid="developer-loc-set-decimal-sep-edit"
+                  )}
+                </section>
+              ) : null}
+              {!isNew && detail ? (
+                <section
+                  data-testid="developer-loc-set-decimal-sep"
                   aria-label={LOC_DECIMAL_MSG.ACTION}
-                  disabled={
-                    busy ||
-                    decimalSepBusy ||
-                    groupingSepBusy ||
-                    currencyCodeBusy ||
-                    currencyPatternBusy ||
-                    textDirBusy ||
-                    firstDayBusy ||
-                    measurementBusy ||
-                    statusBusy ||
-                    dateTimePatternBusy ||
-                    datePatternBusy ||
-                    timePatternBusy ||
-                    labelBusy ||
-                    descriptionBusy ||
-                    labelEditing ||
-                    descriptionEditing ||
-                    datePatternEditing ||
-                    timePatternEditing ||
-                    dateTimePatternEditing ||
-                    groupingSepEditing ||
-                    currencyCodeEditing ||
-                    currencyPatternEditing ||
-                    textDirEditing ||
-      firstDayEditing ||
-                    measurementEditing ||
-                    defaultTzEditing ||
-                    numberingSystemEditing ||
-                    calendarEditing ||
-                    statusEditing
-                  }
-                  onClick={startDecimalSepEdit}
-                  style={{
-                    padding: "4px 10px",
-                    background: "transparent",
-                    border: `1px solid ${catalogColors.softBorder}`,
-                    borderRadius: "4px",
-                    cursor: busy ? "wait" : "pointer",
-                  }}
+                  style={{ marginBottom: "16px" }}
                 >
-                  {LOC_DECIMAL_MSG.ACTION}
-                </button>
-              )}
-            </section>
-          ) : null}
-          {!isNew && detail ? (
-            <section
-              data-testid="developer-loc-set-grouping-sep"
-              aria-label={LOC_GROUPING_MSG.ACTION}
-              style={{ marginBottom: "16px" }}
-            >
-              <h3 style={{ fontSize: "1rem", marginBottom: "8px" }}>{LOC_GROUPING_MSG.ACTION}</h3>
-              <p style={{ color: catalogColors.muted, marginTop: 0, fontSize: "0.85rem" }}>
-                {LOC_GROUPING_MSG.HINT}
-              </p>
-              <p
-                data-testid="developer-loc-set-grouping-sep-text"
-                data-loc-grouping-sep={groupingSepShown}
-                style={{ marginTop: 0, fontFamily: "monospace" }}
-              >
-                {groupingSepShown}
-              </p>
-              {groupingSepError ? (
-                <div
-                  role="alert"
-                  data-testid="developer-loc-set-grouping-sep-error"
-                  style={{ color: catalogColors.error, marginBottom: "8px" }}
-                >
-                  {groupingSepError}
-                </div>
-              ) : null}
-              {groupingSepNotice ? (
-                <div
-                  data-testid="developer-loc-set-grouping-sep-notice"
-                  style={{ color: "#276749", marginBottom: "8px" }}
-                >
-                  {groupingSepNotice}
-                </div>
-              ) : null}
-              {groupingSepEditing ? (
-                <div data-testid="developer-loc-set-grouping-sep-editor">
-                  <label htmlFor="loc-set-grouping-sep-input">{LOC_GROUPING_MSG.FIELD}</label>
-                  <input
-                    id="loc-set-grouping-sep-input"
-                    data-testid="developer-loc-set-grouping-sep-input"
-                    style={{ ...inputStyle, fontFamily: "monospace" }}
-                    value={groupingSepDraft}
-                    disabled={groupingSepBusy}
-                    onChange={(e) => setGroupingSepDraft(e.target.value)}
-                  />
-                  <div style={{ display: "flex", gap: "8px", flexWrap: "wrap", marginTop: "8px" }}>
-                    <button
-                      type="button"
-                      data-testid="developer-loc-set-grouping-sep-save"
-                      aria-label={LOC_GROUPING_MSG.SAVE}
-                      disabled={groupingSepBusy}
-                      onClick={() => void handleGroupingSepSave()}
-                      style={{
-                        padding: "8px 16px",
-                        background: groupingSepBusy ? catalogColors.disabled : catalogColors.accent,
-                        color: "#fff",
-                        border: "none",
-                        borderRadius: "4px",
-                        cursor: groupingSepBusy ? "wait" : "pointer",
-                      }}
+                  <h3 style={{ fontSize: "1rem", marginBottom: "8px" }}>{LOC_DECIMAL_MSG.ACTION}</h3>
+                  <p style={{ color: catalogColors.muted, marginTop: 0, fontSize: "0.85rem" }}>
+                    {LOC_DECIMAL_MSG.HINT}
+                  </p>
+                  <p
+                    data-testid="developer-loc-set-decimal-sep-text"
+                    data-loc-decimal-sep={decimalSepShown}
+                    style={{ marginTop: 0, fontFamily: "monospace" }}
+                  >
+                    {decimalSepShown}
+                  </p>
+                  {decimalSepError ? (
+                    <div
+                      role="alert"
+                      data-testid="developer-loc-set-decimal-sep-error"
+                      style={{ color: catalogColors.error, marginBottom: "8px" }}
                     >
-                      {LOC_GROUPING_MSG.SAVE}
-                    </button>
+                      {decimalSepError}
+                    </div>
+                  ) : null}
+                  {decimalSepNotice ? (
+                    <div
+                      data-testid="developer-loc-set-decimal-sep-notice"
+                      style={{ color: "#276749", marginBottom: "8px" }}
+                    >
+                      {decimalSepNotice}
+                    </div>
+                  ) : null}
+                  {decimalSepEditing ? (
+                    <div data-testid="developer-loc-set-decimal-sep-editor">
+                      <label htmlFor="loc-set-decimal-sep-input">{LOC_DECIMAL_MSG.FIELD}</label>
+                      <input
+                        id="loc-set-decimal-sep-input"
+                        data-testid="developer-loc-set-decimal-sep-input"
+                        style={{ ...inputStyle, fontFamily: "monospace" }}
+                        value={decimalSepDraft}
+                        disabled={decimalSepBusy}
+                        onChange={(e) => setDecimalSepDraft(e.target.value)}
+                      />
+                      <div style={{ display: "flex", gap: "8px", flexWrap: "wrap", marginTop: "8px" }}>
+                        <button
+                          type="button"
+                          data-testid="developer-loc-set-decimal-sep-save"
+                          aria-label={LOC_DECIMAL_MSG.SAVE}
+                          disabled={decimalSepBusy}
+                          onClick={() => void handleDecimalSepSave()}
+                          style={{
+                            padding: "8px 16px",
+                            background: decimalSepBusy ? catalogColors.disabled : catalogColors.accent,
+                            color: "#fff",
+                            border: "none",
+                            borderRadius: "4px",
+                            cursor: decimalSepBusy ? "wait" : "pointer",
+                          }}
+                        >
+                          {LOC_DECIMAL_MSG.SAVE}
+                        </button>
+                        <button
+                          type="button"
+                          data-testid="developer-loc-set-decimal-sep-cancel"
+                          disabled={decimalSepBusy}
+                          onClick={cancelDecimalSepEdit}
+                          style={{
+                            padding: "8px 16px",
+                            background: "transparent",
+                            border: `1px solid ${catalogColors.softBorder}`,
+                            borderRadius: "4px",
+                            cursor: decimalSepBusy ? "wait" : "pointer",
+                          }}
+                        >
+                          {LOC_DECIMAL_MSG.CANCEL}
+                        </button>
+                      </div>
+                    </div>
+                  ) : (
                     <button
                       type="button"
-                      data-testid="developer-loc-set-grouping-sep-cancel"
-                      disabled={groupingSepBusy}
-                      onClick={cancelGroupingSepEdit}
+                      data-testid="developer-loc-set-decimal-sep-edit"
+                      aria-label={LOC_DECIMAL_MSG.ACTION}
+                      disabled={
+                        busy ||
+                        decimalSepBusy ||
+                        groupingSepBusy ||
+                        currencyCodeBusy ||
+                        currencyPatternBusy ||
+                        textDirBusy ||
+                        firstDayBusy ||
+                        measurementBusy ||
+                        statusBusy ||
+                        dateTimePatternBusy ||
+                        datePatternBusy ||
+                        timePatternBusy ||
+                        labelBusy ||
+                        descriptionBusy ||
+                        labelEditing ||
+                        descriptionEditing ||
+                        datePatternEditing ||
+                        timePatternEditing ||
+                        dateTimePatternEditing ||
+                        groupingSepEditing ||
+                        currencyCodeEditing ||
+                        currencyPatternEditing ||
+                        textDirEditing ||
+          firstDayEditing ||
+                        measurementEditing ||
+                        defaultTzEditing ||
+                        numberingSystemEditing ||
+                        calendarEditing ||
+                        statusEditing
+                      }
+                      onClick={startDecimalSepEdit}
                       style={{
-                        padding: "8px 16px",
+                        padding: "4px 10px",
                         background: "transparent",
                         border: `1px solid ${catalogColors.softBorder}`,
                         borderRadius: "4px",
-                        cursor: groupingSepBusy ? "wait" : "pointer",
+                        cursor: busy ? "wait" : "pointer",
                       }}
                     >
-                      {LOC_GROUPING_MSG.CANCEL}
+                      {LOC_DECIMAL_MSG.ACTION}
                     </button>
-                  </div>
-                </div>
-              ) : (
-                <button
-                  type="button"
-                  data-testid="developer-loc-set-grouping-sep-edit"
+                  )}
+                </section>
+              ) : null}
+              {!isNew && detail ? (
+                <section
+                  data-testid="developer-loc-set-grouping-sep"
                   aria-label={LOC_GROUPING_MSG.ACTION}
-                  disabled={
-                    busy ||
-                    groupingSepBusy ||
-                    currencyCodeBusy ||
-                    currencyPatternBusy ||
-                    textDirBusy ||
-                    firstDayBusy ||
-                    measurementBusy ||
-                    statusBusy ||
-                    decimalSepBusy ||
-                    dateTimePatternBusy ||
-                    datePatternBusy ||
-                    timePatternBusy ||
-                    labelBusy ||
-                    descriptionBusy ||
-                    labelEditing ||
-                    descriptionEditing ||
-                    datePatternEditing ||
-                    timePatternEditing ||
-                    dateTimePatternEditing ||
-                    decimalSepEditing ||
-                    currencyCodeEditing ||
-                    currencyPatternEditing ||
-                    textDirEditing ||
-      firstDayEditing ||
-                    measurementEditing ||
-                    defaultTzEditing ||
-                    numberingSystemEditing ||
-                    calendarEditing ||
-                    statusEditing
-                  }
-                  onClick={startGroupingSepEdit}
-                  style={{
-                    padding: "4px 10px",
-                    background: "transparent",
-                    border: `1px solid ${catalogColors.softBorder}`,
-                    borderRadius: "4px",
-                    cursor: busy ? "wait" : "pointer",
-                  }}
+                  style={{ marginBottom: "16px" }}
                 >
-                  {LOC_GROUPING_MSG.ACTION}
-                </button>
-              )}
-            </section>
-          ) : null}
-          {!isNew && detail ? (
-            <section
-              data-testid="developer-loc-set-currency-code"
-              aria-label={LOC_CURRENCY_MSG.ACTION}
-              style={{ marginBottom: "16px" }}
-            >
-              <h3 style={{ fontSize: "1rem", marginBottom: "8px" }}>{LOC_CURRENCY_MSG.ACTION}</h3>
-              <p style={{ color: catalogColors.muted, marginTop: 0, fontSize: "0.85rem" }}>
-                {LOC_CURRENCY_MSG.HINT}
-              </p>
-              <p
-                data-testid="developer-loc-set-currency-code-text"
-                data-loc-currency-code={currencyCodeShown}
-                style={{ marginTop: 0, fontFamily: "monospace" }}
-              >
-                {currencyCodeShown}
-              </p>
-              {currencyCodeError ? (
-                <div
-                  role="alert"
-                  data-testid="developer-loc-set-currency-code-error"
-                  style={{ color: catalogColors.error, marginBottom: "8px" }}
-                >
-                  {currencyCodeError}
-                </div>
-              ) : null}
-              {currencyCodeNotice ? (
-                <div
-                  data-testid="developer-loc-set-currency-code-notice"
-                  style={{ color: "#276749", marginBottom: "8px" }}
-                >
-                  {currencyCodeNotice}
-                </div>
-              ) : null}
-              {currencyCodeEditing ? (
-                <div data-testid="developer-loc-set-currency-code-editor">
-                  <label htmlFor="loc-set-currency-code-input">{LOC_CURRENCY_MSG.FIELD}</label>
-                  <input
-                    id="loc-set-currency-code-input"
-                    data-testid="developer-loc-set-currency-code-input"
-                    style={{ ...inputStyle, fontFamily: "monospace" }}
-                    value={currencyCodeDraft}
-                    disabled={currencyCodeBusy}
-                    onChange={(e) => setCurrencyCodeDraft(e.target.value)}
-                  />
-                  <div style={{ display: "flex", gap: "8px", flexWrap: "wrap", marginTop: "8px" }}>
-                    <button
-                      type="button"
-                      data-testid="developer-loc-set-currency-code-save"
-                      aria-label={LOC_CURRENCY_MSG.SAVE}
-                      disabled={currencyCodeBusy}
-                      onClick={() => void handleCurrencyCodeSave()}
-                      style={{
-                        padding: "8px 16px",
-                        background: currencyCodeBusy ? catalogColors.disabled : catalogColors.accent,
-                        color: "#fff",
-                        border: "none",
-                        borderRadius: "4px",
-                        cursor: currencyCodeBusy ? "wait" : "pointer",
-                      }}
+                  <h3 style={{ fontSize: "1rem", marginBottom: "8px" }}>{LOC_GROUPING_MSG.ACTION}</h3>
+                  <p style={{ color: catalogColors.muted, marginTop: 0, fontSize: "0.85rem" }}>
+                    {LOC_GROUPING_MSG.HINT}
+                  </p>
+                  <p
+                    data-testid="developer-loc-set-grouping-sep-text"
+                    data-loc-grouping-sep={groupingSepShown}
+                    style={{ marginTop: 0, fontFamily: "monospace" }}
+                  >
+                    {groupingSepShown}
+                  </p>
+                  {groupingSepError ? (
+                    <div
+                      role="alert"
+                      data-testid="developer-loc-set-grouping-sep-error"
+                      style={{ color: catalogColors.error, marginBottom: "8px" }}
                     >
-                      {LOC_CURRENCY_MSG.SAVE}
-                    </button>
+                      {groupingSepError}
+                    </div>
+                  ) : null}
+                  {groupingSepNotice ? (
+                    <div
+                      data-testid="developer-loc-set-grouping-sep-notice"
+                      style={{ color: "#276749", marginBottom: "8px" }}
+                    >
+                      {groupingSepNotice}
+                    </div>
+                  ) : null}
+                  {groupingSepEditing ? (
+                    <div data-testid="developer-loc-set-grouping-sep-editor">
+                      <label htmlFor="loc-set-grouping-sep-input">{LOC_GROUPING_MSG.FIELD}</label>
+                      <input
+                        id="loc-set-grouping-sep-input"
+                        data-testid="developer-loc-set-grouping-sep-input"
+                        style={{ ...inputStyle, fontFamily: "monospace" }}
+                        value={groupingSepDraft}
+                        disabled={groupingSepBusy}
+                        onChange={(e) => setGroupingSepDraft(e.target.value)}
+                      />
+                      <div style={{ display: "flex", gap: "8px", flexWrap: "wrap", marginTop: "8px" }}>
+                        <button
+                          type="button"
+                          data-testid="developer-loc-set-grouping-sep-save"
+                          aria-label={LOC_GROUPING_MSG.SAVE}
+                          disabled={groupingSepBusy}
+                          onClick={() => void handleGroupingSepSave()}
+                          style={{
+                            padding: "8px 16px",
+                            background: groupingSepBusy ? catalogColors.disabled : catalogColors.accent,
+                            color: "#fff",
+                            border: "none",
+                            borderRadius: "4px",
+                            cursor: groupingSepBusy ? "wait" : "pointer",
+                          }}
+                        >
+                          {LOC_GROUPING_MSG.SAVE}
+                        </button>
+                        <button
+                          type="button"
+                          data-testid="developer-loc-set-grouping-sep-cancel"
+                          disabled={groupingSepBusy}
+                          onClick={cancelGroupingSepEdit}
+                          style={{
+                            padding: "8px 16px",
+                            background: "transparent",
+                            border: `1px solid ${catalogColors.softBorder}`,
+                            borderRadius: "4px",
+                            cursor: groupingSepBusy ? "wait" : "pointer",
+                          }}
+                        >
+                          {LOC_GROUPING_MSG.CANCEL}
+                        </button>
+                      </div>
+                    </div>
+                  ) : (
                     <button
                       type="button"
-                      data-testid="developer-loc-set-currency-code-cancel"
-                      disabled={currencyCodeBusy}
-                      onClick={cancelCurrencyCodeEdit}
+                      data-testid="developer-loc-set-grouping-sep-edit"
+                      aria-label={LOC_GROUPING_MSG.ACTION}
+                      disabled={
+                        busy ||
+                        groupingSepBusy ||
+                        currencyCodeBusy ||
+                        currencyPatternBusy ||
+                        textDirBusy ||
+                        firstDayBusy ||
+                        measurementBusy ||
+                        statusBusy ||
+                        decimalSepBusy ||
+                        dateTimePatternBusy ||
+                        datePatternBusy ||
+                        timePatternBusy ||
+                        labelBusy ||
+                        descriptionBusy ||
+                        labelEditing ||
+                        descriptionEditing ||
+                        datePatternEditing ||
+                        timePatternEditing ||
+                        dateTimePatternEditing ||
+                        decimalSepEditing ||
+                        currencyCodeEditing ||
+                        currencyPatternEditing ||
+                        textDirEditing ||
+          firstDayEditing ||
+                        measurementEditing ||
+                        defaultTzEditing ||
+                        numberingSystemEditing ||
+                        calendarEditing ||
+                        statusEditing
+                      }
+                      onClick={startGroupingSepEdit}
                       style={{
-                        padding: "8px 16px",
+                        padding: "4px 10px",
                         background: "transparent",
                         border: `1px solid ${catalogColors.softBorder}`,
                         borderRadius: "4px",
-                        cursor: currencyCodeBusy ? "wait" : "pointer",
+                        cursor: busy ? "wait" : "pointer",
                       }}
                     >
-                      {LOC_CURRENCY_MSG.CANCEL}
+                      {LOC_GROUPING_MSG.ACTION}
                     </button>
-                  </div>
-                </div>
-              ) : (
-                <button
-                  type="button"
-                  data-testid="developer-loc-set-currency-code-edit"
+                  )}
+                </section>
+              ) : null}
+              {!isNew && detail ? (
+                <section
+                  data-testid="developer-loc-set-currency-code"
                   aria-label={LOC_CURRENCY_MSG.ACTION}
-                  disabled={
-                    busy ||
-                    currencyCodeBusy ||
-                    currencyPatternBusy ||
-                    textDirBusy ||
-                    firstDayBusy ||
-                    measurementBusy ||
-                    statusBusy ||
-                    groupingSepBusy ||
-                    decimalSepBusy ||
-                    dateTimePatternBusy ||
-                    datePatternBusy ||
-                    timePatternBusy ||
-                    labelBusy ||
-                    descriptionBusy ||
-                    labelEditing ||
-                    descriptionEditing ||
-                    datePatternEditing ||
-                    timePatternEditing ||
-                    dateTimePatternEditing ||
-                    decimalSepEditing ||
-                    groupingSepEditing ||
-                    currencyPatternEditing ||
-                    textDirEditing ||
-      firstDayEditing ||
-                    measurementEditing ||
-                    defaultTzEditing ||
-                    numberingSystemEditing ||
-                    calendarEditing ||
-                    statusEditing
-                  }
-                  onClick={startCurrencyCodeEdit}
-                  style={{
-                    padding: "4px 10px",
-                    background: "transparent",
-                    border: `1px solid ${catalogColors.softBorder}`,
-                    borderRadius: "4px",
-                    cursor: busy ? "wait" : "pointer",
-                  }}
+                  style={{ marginBottom: "16px" }}
                 >
-                  {LOC_CURRENCY_MSG.ACTION}
-                </button>
-              )}
-            </section>
-          ) : null}
-
-
-          {!isNew && detail ? (
-            <section
-              data-testid="developer-loc-set-currency-pattern"
-              aria-label={LOC_CUR_PAT_MSG.ACTION}
-              style={{ marginBottom: "16px" }}
-            >
-              <h3 style={{ fontSize: "1rem", marginBottom: "8px" }}>{LOC_CUR_PAT_MSG.ACTION}</h3>
-              <p style={{ color: catalogColors.muted, marginTop: 0, fontSize: "0.85rem" }}>
-                {LOC_CUR_PAT_MSG.HINT}
-              </p>
-              <p
-                data-testid="developer-loc-set-currency-pattern-text"
-                data-loc-currency-pattern={currencyPatternShown}
-                style={{ marginTop: 0, fontFamily: "monospace" }}
-              >
-                {currencyPatternShown}
-              </p>
-              {currencyPatternError ? (
-                <div
-                  role="alert"
-                  data-testid="developer-loc-set-currency-pattern-error"
-                  style={{ color: catalogColors.error, marginBottom: "8px" }}
-                >
-                  {currencyPatternError}
-                </div>
-              ) : null}
-              {currencyPatternNotice ? (
-                <div
-                  data-testid="developer-loc-set-currency-pattern-notice"
-                  style={{ color: "#276749", marginBottom: "8px" }}
-                >
-                  {currencyPatternNotice}
-                </div>
-              ) : null}
-              {currencyPatternEditing ? (
-                <div data-testid="developer-loc-set-currency-pattern-editor">
-                  <label htmlFor="loc-set-currency-pattern-input">{LOC_CUR_PAT_MSG.FIELD}</label>
-                  <input
-                    id="loc-set-currency-pattern-input"
-                    data-testid="developer-loc-set-currency-pattern-input"
-                    style={{ ...inputStyle, fontFamily: "monospace" }}
-                    value={currencyPatternDraft}
-                    disabled={currencyPatternBusy}
-                    onChange={(e) => setCurrencyPatternDraft(e.target.value)}
-                  />
-                  <div style={{ display: "flex", gap: "8px", flexWrap: "wrap", marginTop: "8px" }}>
-                    <button
-                      type="button"
-                      data-testid="developer-loc-set-currency-pattern-save"
-                      aria-label={LOC_CUR_PAT_MSG.SAVE}
-                      disabled={currencyPatternBusy}
-                      onClick={() => void handleCurrencyPatternSave()}
-                      style={{
-                        padding: "8px 16px",
-                        background: currencyPatternBusy ? catalogColors.disabled : catalogColors.accent,
-                        color: "#fff",
-                        border: "none",
-                        borderRadius: "4px",
-                        cursor: currencyPatternBusy ? "wait" : "pointer",
-                      }}
+                  <h3 style={{ fontSize: "1rem", marginBottom: "8px" }}>{LOC_CURRENCY_MSG.ACTION}</h3>
+                  <p style={{ color: catalogColors.muted, marginTop: 0, fontSize: "0.85rem" }}>
+                    {LOC_CURRENCY_MSG.HINT}
+                  </p>
+                  <p
+                    data-testid="developer-loc-set-currency-code-text"
+                    data-loc-currency-code={currencyCodeShown}
+                    style={{ marginTop: 0, fontFamily: "monospace" }}
+                  >
+                    {currencyCodeShown}
+                  </p>
+                  {currencyCodeError ? (
+                    <div
+                      role="alert"
+                      data-testid="developer-loc-set-currency-code-error"
+                      style={{ color: catalogColors.error, marginBottom: "8px" }}
                     >
-                      {LOC_CUR_PAT_MSG.SAVE}
-                    </button>
+                      {currencyCodeError}
+                    </div>
+                  ) : null}
+                  {currencyCodeNotice ? (
+                    <div
+                      data-testid="developer-loc-set-currency-code-notice"
+                      style={{ color: "#276749", marginBottom: "8px" }}
+                    >
+                      {currencyCodeNotice}
+                    </div>
+                  ) : null}
+                  {currencyCodeEditing ? (
+                    <div data-testid="developer-loc-set-currency-code-editor">
+                      <label htmlFor="loc-set-currency-code-input">{LOC_CURRENCY_MSG.FIELD}</label>
+                      <input
+                        id="loc-set-currency-code-input"
+                        data-testid="developer-loc-set-currency-code-input"
+                        style={{ ...inputStyle, fontFamily: "monospace" }}
+                        value={currencyCodeDraft}
+                        disabled={currencyCodeBusy}
+                        onChange={(e) => setCurrencyCodeDraft(e.target.value)}
+                      />
+                      <div style={{ display: "flex", gap: "8px", flexWrap: "wrap", marginTop: "8px" }}>
+                        <button
+                          type="button"
+                          data-testid="developer-loc-set-currency-code-save"
+                          aria-label={LOC_CURRENCY_MSG.SAVE}
+                          disabled={currencyCodeBusy}
+                          onClick={() => void handleCurrencyCodeSave()}
+                          style={{
+                            padding: "8px 16px",
+                            background: currencyCodeBusy ? catalogColors.disabled : catalogColors.accent,
+                            color: "#fff",
+                            border: "none",
+                            borderRadius: "4px",
+                            cursor: currencyCodeBusy ? "wait" : "pointer",
+                          }}
+                        >
+                          {LOC_CURRENCY_MSG.SAVE}
+                        </button>
+                        <button
+                          type="button"
+                          data-testid="developer-loc-set-currency-code-cancel"
+                          disabled={currencyCodeBusy}
+                          onClick={cancelCurrencyCodeEdit}
+                          style={{
+                            padding: "8px 16px",
+                            background: "transparent",
+                            border: `1px solid ${catalogColors.softBorder}`,
+                            borderRadius: "4px",
+                            cursor: currencyCodeBusy ? "wait" : "pointer",
+                          }}
+                        >
+                          {LOC_CURRENCY_MSG.CANCEL}
+                        </button>
+                      </div>
+                    </div>
+                  ) : (
                     <button
                       type="button"
-                      data-testid="developer-loc-set-currency-pattern-cancel"
-                      disabled={currencyPatternBusy}
-                      onClick={cancelCurrencyPatternEdit}
+                      data-testid="developer-loc-set-currency-code-edit"
+                      aria-label={LOC_CURRENCY_MSG.ACTION}
+                      disabled={
+                        busy ||
+                        currencyCodeBusy ||
+                        currencyPatternBusy ||
+                        textDirBusy ||
+                        firstDayBusy ||
+                        measurementBusy ||
+                        statusBusy ||
+                        groupingSepBusy ||
+                        decimalSepBusy ||
+                        dateTimePatternBusy ||
+                        datePatternBusy ||
+                        timePatternBusy ||
+                        labelBusy ||
+                        descriptionBusy ||
+                        labelEditing ||
+                        descriptionEditing ||
+                        datePatternEditing ||
+                        timePatternEditing ||
+                        dateTimePatternEditing ||
+                        decimalSepEditing ||
+                        groupingSepEditing ||
+                        currencyPatternEditing ||
+                        textDirEditing ||
+          firstDayEditing ||
+                        measurementEditing ||
+                        defaultTzEditing ||
+                        numberingSystemEditing ||
+                        calendarEditing ||
+                        statusEditing
+                      }
+                      onClick={startCurrencyCodeEdit}
                       style={{
-                        padding: "8px 16px",
+                        padding: "4px 10px",
                         background: "transparent",
                         border: `1px solid ${catalogColors.softBorder}`,
                         borderRadius: "4px",
-                        cursor: currencyPatternBusy ? "wait" : "pointer",
+                        cursor: busy ? "wait" : "pointer",
                       }}
                     >
-                      {LOC_CUR_PAT_MSG.CANCEL}
+                      {LOC_CURRENCY_MSG.ACTION}
                     </button>
-                  </div>
-                </div>
-              ) : (
-                <button
-                  type="button"
-                  data-testid="developer-loc-set-currency-pattern-edit"
+                  )}
+                </section>
+              ) : null}
+
+
+              {!isNew && detail ? (
+                <section
+                  data-testid="developer-loc-set-currency-pattern"
                   aria-label={LOC_CUR_PAT_MSG.ACTION}
-                  disabled={
-                    busy ||
-                    currencyPatternBusy ||
-                    currencyCodeBusy ||
-                    textDirBusy ||
-                    firstDayBusy ||
-                    measurementBusy ||
-                    statusBusy ||
-                    groupingSepBusy ||
-                    decimalSepBusy ||
-                    dateTimePatternBusy ||
-                    datePatternBusy ||
-                    timePatternBusy ||
-                    labelBusy ||
-                    descriptionBusy ||
-                    labelEditing ||
-                    descriptionEditing ||
-                    datePatternEditing ||
-                    timePatternEditing ||
-                    dateTimePatternEditing ||
-                    decimalSepEditing ||
-                    groupingSepEditing ||
-                    currencyCodeEditing ||
-                    textDirEditing ||
-      firstDayEditing ||
-                    measurementEditing ||
-                    defaultTzEditing ||
-                    numberingSystemEditing ||
-                    calendarEditing ||
-                    statusEditing
-                  }
-                  onClick={startCurrencyPatternEdit}
-                  style={{
-                    padding: "4px 10px",
-                    background: "transparent",
-                    border: `1px solid ${catalogColors.softBorder}`,
-                    borderRadius: "4px",
-                    cursor: busy ? "wait" : "pointer",
-                  }}
+                  style={{ marginBottom: "16px" }}
                 >
-                  {LOC_CUR_PAT_MSG.ACTION}
-                </button>
-              )}
-            </section>
-          ) : null}
-
-
-          {!isNew && detail ? (
-            <section
-              data-testid="developer-loc-set-first-day"
-              aria-label={LOC_FIRST_DAY_MSG.ACTION}
-              style={{ marginBottom: "16px" }}
-            >
-              <h3 style={{ fontSize: "1rem", marginBottom: "8px" }}>{LOC_FIRST_DAY_MSG.ACTION}</h3>
-              <p style={{ color: catalogColors.muted, marginTop: 0, fontSize: "0.85rem" }}>
-                {LOC_FIRST_DAY_MSG.HINT}
-              </p>
-              <p
-                data-testid="developer-loc-set-first-day-text"
-                data-loc-first-day={firstDayShown}
-                style={{ marginTop: 0, fontFamily: "monospace" }}
-              >
-                {firstDayShown}
-              </p>
-              {firstDayError ? (
-                <div
-                  role="alert"
-                  data-testid="developer-loc-set-first-day-error"
-                  style={{ color: catalogColors.error, marginBottom: "8px" }}
-                >
-                  {firstDayError}
-                </div>
-              ) : null}
-              {firstDayNotice ? (
-                <div
-                  data-testid="developer-loc-set-first-day-notice"
-                  style={{ color: "#276749", marginBottom: "8px" }}
-                >
-                  {firstDayNotice}
-                </div>
-              ) : null}
-              {firstDayEditing ? (
-                <div data-testid="developer-loc-set-first-day-editor">
-                  <label htmlFor="loc-set-first-day-input">{LOC_FIRST_DAY_MSG.FIELD}</label>
-                  <input
-                    id="loc-set-first-day-input"
-                    data-testid="developer-loc-set-first-day-input"
-                    inputMode="numeric"
-                    style={inputStyle}
-                    value={firstDayDraft}
-                    disabled={firstDayBusy}
-                    onChange={(e) => setFirstDayDraft(e.target.value)}
-                  />
-                  <div style={{ display: "flex", gap: "8px", flexWrap: "wrap", marginTop: "8px" }}>
-                    <button
-                      type="button"
-                      data-testid="developer-loc-set-first-day-save"
-                      aria-label={LOC_FIRST_DAY_MSG.SAVE}
-                      disabled={firstDayBusy}
-                      onClick={() => void handleFirstDaySave()}
-                      style={{
-                        padding: "8px 16px",
-                        background: firstDayBusy ? catalogColors.disabled : catalogColors.accent,
-                        color: "#fff",
-                        border: "none",
-                        borderRadius: "4px",
-                        cursor: firstDayBusy ? "wait" : "pointer",
-                      }}
+                  <h3 style={{ fontSize: "1rem", marginBottom: "8px" }}>{LOC_CUR_PAT_MSG.ACTION}</h3>
+                  <p style={{ color: catalogColors.muted, marginTop: 0, fontSize: "0.85rem" }}>
+                    {LOC_CUR_PAT_MSG.HINT}
+                  </p>
+                  <p
+                    data-testid="developer-loc-set-currency-pattern-text"
+                    data-loc-currency-pattern={currencyPatternShown}
+                    style={{ marginTop: 0, fontFamily: "monospace" }}
+                  >
+                    {currencyPatternShown}
+                  </p>
+                  {currencyPatternError ? (
+                    <div
+                      role="alert"
+                      data-testid="developer-loc-set-currency-pattern-error"
+                      style={{ color: catalogColors.error, marginBottom: "8px" }}
                     >
-                      {LOC_FIRST_DAY_MSG.SAVE}
-                    </button>
+                      {currencyPatternError}
+                    </div>
+                  ) : null}
+                  {currencyPatternNotice ? (
+                    <div
+                      data-testid="developer-loc-set-currency-pattern-notice"
+                      style={{ color: "#276749", marginBottom: "8px" }}
+                    >
+                      {currencyPatternNotice}
+                    </div>
+                  ) : null}
+                  {currencyPatternEditing ? (
+                    <div data-testid="developer-loc-set-currency-pattern-editor">
+                      <label htmlFor="loc-set-currency-pattern-input">{LOC_CUR_PAT_MSG.FIELD}</label>
+                      <input
+                        id="loc-set-currency-pattern-input"
+                        data-testid="developer-loc-set-currency-pattern-input"
+                        style={{ ...inputStyle, fontFamily: "monospace" }}
+                        value={currencyPatternDraft}
+                        disabled={currencyPatternBusy}
+                        onChange={(e) => setCurrencyPatternDraft(e.target.value)}
+                      />
+                      <div style={{ display: "flex", gap: "8px", flexWrap: "wrap", marginTop: "8px" }}>
+                        <button
+                          type="button"
+                          data-testid="developer-loc-set-currency-pattern-save"
+                          aria-label={LOC_CUR_PAT_MSG.SAVE}
+                          disabled={currencyPatternBusy}
+                          onClick={() => void handleCurrencyPatternSave()}
+                          style={{
+                            padding: "8px 16px",
+                            background: currencyPatternBusy ? catalogColors.disabled : catalogColors.accent,
+                            color: "#fff",
+                            border: "none",
+                            borderRadius: "4px",
+                            cursor: currencyPatternBusy ? "wait" : "pointer",
+                          }}
+                        >
+                          {LOC_CUR_PAT_MSG.SAVE}
+                        </button>
+                        <button
+                          type="button"
+                          data-testid="developer-loc-set-currency-pattern-cancel"
+                          disabled={currencyPatternBusy}
+                          onClick={cancelCurrencyPatternEdit}
+                          style={{
+                            padding: "8px 16px",
+                            background: "transparent",
+                            border: `1px solid ${catalogColors.softBorder}`,
+                            borderRadius: "4px",
+                            cursor: currencyPatternBusy ? "wait" : "pointer",
+                          }}
+                        >
+                          {LOC_CUR_PAT_MSG.CANCEL}
+                        </button>
+                      </div>
+                    </div>
+                  ) : (
                     <button
                       type="button"
-                      data-testid="developer-loc-set-first-day-cancel"
-                      disabled={firstDayBusy}
-                      onClick={cancelFirstDayEdit}
+                      data-testid="developer-loc-set-currency-pattern-edit"
+                      aria-label={LOC_CUR_PAT_MSG.ACTION}
+                      disabled={
+                        busy ||
+                        currencyPatternBusy ||
+                        currencyCodeBusy ||
+                        textDirBusy ||
+                        firstDayBusy ||
+                        measurementBusy ||
+                        statusBusy ||
+                        groupingSepBusy ||
+                        decimalSepBusy ||
+                        dateTimePatternBusy ||
+                        datePatternBusy ||
+                        timePatternBusy ||
+                        labelBusy ||
+                        descriptionBusy ||
+                        labelEditing ||
+                        descriptionEditing ||
+                        datePatternEditing ||
+                        timePatternEditing ||
+                        dateTimePatternEditing ||
+                        decimalSepEditing ||
+                        groupingSepEditing ||
+                        currencyCodeEditing ||
+                        textDirEditing ||
+          firstDayEditing ||
+                        measurementEditing ||
+                        defaultTzEditing ||
+                        numberingSystemEditing ||
+                        calendarEditing ||
+                        statusEditing
+                      }
+                      onClick={startCurrencyPatternEdit}
                       style={{
-                        padding: "8px 16px",
+                        padding: "4px 10px",
                         background: "transparent",
                         border: `1px solid ${catalogColors.softBorder}`,
                         borderRadius: "4px",
-                        cursor: firstDayBusy ? "wait" : "pointer",
+                        cursor: busy ? "wait" : "pointer",
                       }}
                     >
-                      {LOC_FIRST_DAY_MSG.CANCEL}
+                      {LOC_CUR_PAT_MSG.ACTION}
                     </button>
-                  </div>
-                </div>
-              ) : (
-                <button
-                  type="button"
-                  data-testid="developer-loc-set-first-day-edit"
+                  )}
+                </section>
+              ) : null}
+
+
+              {!isNew && detail ? (
+                <section
+                  data-testid="developer-loc-set-first-day"
                   aria-label={LOC_FIRST_DAY_MSG.ACTION}
-                  disabled={
-                    busy ||
-                    firstDayBusy ||
-                    measurementBusy ||
-                    currencyPatternBusy ||
-                    currencyCodeBusy ||
-                    textDirBusy ||
-                    firstDayBusy ||
-                    measurementBusy ||
-                    statusBusy ||
-                    groupingSepBusy ||
-                    decimalSepBusy ||
-                    dateTimePatternBusy ||
-                    datePatternBusy ||
-                    timePatternBusy ||
-                    labelBusy ||
-                    descriptionBusy ||
-                    labelEditing ||
-                    descriptionEditing ||
-                    datePatternEditing ||
-                    timePatternEditing ||
-                    dateTimePatternEditing ||
-                    decimalSepEditing ||
-                    groupingSepEditing ||
-                    currencyCodeEditing ||
-                    currencyPatternEditing ||
-                    textDirEditing ||
-                    firstDayEditing ||
-                    measurementEditing ||
-                    defaultTzEditing ||
-                    numberingSystemEditing ||
-                    calendarEditing ||
-                    statusEditing
-                  }
-                  onClick={startFirstDayEdit}
-                  style={{
-                    padding: "4px 10px",
-                    background: "transparent",
-                    border: `1px solid ${catalogColors.softBorder}`,
-                    borderRadius: "4px",
-                    cursor: busy ? "wait" : "pointer",
-                  }}
+                  style={{ marginBottom: "16px" }}
                 >
-                  {LOC_FIRST_DAY_MSG.ACTION}
-                </button>
-              )}
-            </section>
-          ) : null}
-
-
-          {!isNew && detail ? (
-            <section
-              data-testid="developer-loc-set-measurement"
-              aria-label={LOC_MEASURE_MSG.ACTION}
-              style={{ marginBottom: "16px" }}
-            >
-              <h3 style={{ fontSize: "1rem", marginBottom: "8px" }}>{LOC_MEASURE_MSG.ACTION}</h3>
-              <p style={{ color: catalogColors.muted, marginTop: 0, fontSize: "0.85rem" }}>
-                {LOC_MEASURE_MSG.HINT}
-              </p>
-              <p
-                data-testid="developer-loc-set-measurement-text"
-                data-loc-measurement={measurementShown}
-                style={{ marginTop: 0, fontFamily: "monospace" }}
-              >
-                {measurementShown}
-              </p>
-              {measurementError ? (
-                <div
-                  role="alert"
-                  data-testid="developer-loc-set-measurement-error"
-                  style={{ color: catalogColors.error, marginBottom: "8px" }}
-                >
-                  {measurementError}
-                </div>
-              ) : null}
-              {measurementNotice ? (
-                <div
-                  data-testid="developer-loc-set-measurement-notice"
-                  style={{ color: "#276749", marginBottom: "8px" }}
-                >
-                  {measurementNotice}
-                </div>
-              ) : null}
-              {measurementEditing ? (
-                <div data-testid="developer-loc-set-measurement-editor">
-                  <label htmlFor="loc-set-measurement-input">{LOC_MEASURE_MSG.FIELD}</label>
-                  <input
-                    id="loc-set-measurement-input"
-                    data-testid="developer-loc-set-measurement-input"
-                    style={inputStyle}
-                    value={measurementDraft}
-                    disabled={measurementBusy}
-                    onChange={(e) => setMeasurementDraft(e.target.value)}
-                  />
-                  <div style={{ display: "flex", gap: "8px", flexWrap: "wrap", marginTop: "8px" }}>
-                    <button
-                      type="button"
-                      data-testid="developer-loc-set-measurement-save"
-                      aria-label={LOC_MEASURE_MSG.SAVE}
-                      disabled={measurementBusy}
-                      onClick={() => void handleMeasurementSave()}
-                      style={{
-                        padding: "8px 16px",
-                        background: measurementBusy ? catalogColors.disabled : catalogColors.accent,
-                        color: "#fff",
-                        border: "none",
-                        borderRadius: "4px",
-                        cursor: measurementBusy ? "wait" : "pointer",
-                      }}
+                  <h3 style={{ fontSize: "1rem", marginBottom: "8px" }}>{LOC_FIRST_DAY_MSG.ACTION}</h3>
+                  <p style={{ color: catalogColors.muted, marginTop: 0, fontSize: "0.85rem" }}>
+                    {LOC_FIRST_DAY_MSG.HINT}
+                  </p>
+                  <p
+                    data-testid="developer-loc-set-first-day-text"
+                    data-loc-first-day={firstDayShown}
+                    style={{ marginTop: 0, fontFamily: "monospace" }}
+                  >
+                    {firstDayShown}
+                  </p>
+                  {firstDayError ? (
+                    <div
+                      role="alert"
+                      data-testid="developer-loc-set-first-day-error"
+                      style={{ color: catalogColors.error, marginBottom: "8px" }}
                     >
-                      {LOC_MEASURE_MSG.SAVE}
-                    </button>
+                      {firstDayError}
+                    </div>
+                  ) : null}
+                  {firstDayNotice ? (
+                    <div
+                      data-testid="developer-loc-set-first-day-notice"
+                      style={{ color: "#276749", marginBottom: "8px" }}
+                    >
+                      {firstDayNotice}
+                    </div>
+                  ) : null}
+                  {firstDayEditing ? (
+                    <div data-testid="developer-loc-set-first-day-editor">
+                      <label htmlFor="loc-set-first-day-input">{LOC_FIRST_DAY_MSG.FIELD}</label>
+                      <input
+                        id="loc-set-first-day-input"
+                        data-testid="developer-loc-set-first-day-input"
+                        inputMode="numeric"
+                        style={inputStyle}
+                        value={firstDayDraft}
+                        disabled={firstDayBusy}
+                        onChange={(e) => setFirstDayDraft(e.target.value)}
+                      />
+                      <div style={{ display: "flex", gap: "8px", flexWrap: "wrap", marginTop: "8px" }}>
+                        <button
+                          type="button"
+                          data-testid="developer-loc-set-first-day-save"
+                          aria-label={LOC_FIRST_DAY_MSG.SAVE}
+                          disabled={firstDayBusy}
+                          onClick={() => void handleFirstDaySave()}
+                          style={{
+                            padding: "8px 16px",
+                            background: firstDayBusy ? catalogColors.disabled : catalogColors.accent,
+                            color: "#fff",
+                            border: "none",
+                            borderRadius: "4px",
+                            cursor: firstDayBusy ? "wait" : "pointer",
+                          }}
+                        >
+                          {LOC_FIRST_DAY_MSG.SAVE}
+                        </button>
+                        <button
+                          type="button"
+                          data-testid="developer-loc-set-first-day-cancel"
+                          disabled={firstDayBusy}
+                          onClick={cancelFirstDayEdit}
+                          style={{
+                            padding: "8px 16px",
+                            background: "transparent",
+                            border: `1px solid ${catalogColors.softBorder}`,
+                            borderRadius: "4px",
+                            cursor: firstDayBusy ? "wait" : "pointer",
+                          }}
+                        >
+                          {LOC_FIRST_DAY_MSG.CANCEL}
+                        </button>
+                      </div>
+                    </div>
+                  ) : (
                     <button
                       type="button"
-                      data-testid="developer-loc-set-measurement-cancel"
-                      disabled={measurementBusy}
-                      onClick={cancelMeasurementEdit}
+                      data-testid="developer-loc-set-first-day-edit"
+                      aria-label={LOC_FIRST_DAY_MSG.ACTION}
+                      disabled={
+                        busy ||
+                        firstDayBusy ||
+                        measurementBusy ||
+                        currencyPatternBusy ||
+                        currencyCodeBusy ||
+                        textDirBusy ||
+                        firstDayBusy ||
+                        measurementBusy ||
+                        statusBusy ||
+                        groupingSepBusy ||
+                        decimalSepBusy ||
+                        dateTimePatternBusy ||
+                        datePatternBusy ||
+                        timePatternBusy ||
+                        labelBusy ||
+                        descriptionBusy ||
+                        labelEditing ||
+                        descriptionEditing ||
+                        datePatternEditing ||
+                        timePatternEditing ||
+                        dateTimePatternEditing ||
+                        decimalSepEditing ||
+                        groupingSepEditing ||
+                        currencyCodeEditing ||
+                        currencyPatternEditing ||
+                        textDirEditing ||
+                        firstDayEditing ||
+                        measurementEditing ||
+                        defaultTzEditing ||
+                        numberingSystemEditing ||
+                        calendarEditing ||
+                        statusEditing
+                      }
+                      onClick={startFirstDayEdit}
                       style={{
-                        padding: "8px 16px",
+                        padding: "4px 10px",
                         background: "transparent",
                         border: `1px solid ${catalogColors.softBorder}`,
                         borderRadius: "4px",
-                        cursor: measurementBusy ? "wait" : "pointer",
+                        cursor: busy ? "wait" : "pointer",
                       }}
                     >
-                      {LOC_MEASURE_MSG.CANCEL}
+                      {LOC_FIRST_DAY_MSG.ACTION}
                     </button>
-                  </div>
-                </div>
-              ) : (
-                <button
-                  type="button"
-                  data-testid="developer-loc-set-measurement-edit"
+                  )}
+                </section>
+              ) : null}
+
+
+              {!isNew && detail ? (
+                <section
+                  data-testid="developer-loc-set-measurement"
                   aria-label={LOC_MEASURE_MSG.ACTION}
-                  disabled={
-                    busy ||
-                    measurementBusy ||
-                    firstDayBusy ||
-                    currencyPatternBusy ||
-                    currencyCodeBusy ||
-                    textDirBusy ||
-                    statusBusy ||
-                    groupingSepBusy ||
-                    decimalSepBusy ||
-                    dateTimePatternBusy ||
-                    datePatternBusy ||
-                    timePatternBusy ||
-                    labelBusy ||
-                    descriptionBusy ||
-                    labelEditing ||
-                    descriptionEditing ||
-                    datePatternEditing ||
-                    timePatternEditing ||
-                    dateTimePatternEditing ||
-                    decimalSepEditing ||
-                    groupingSepEditing ||
-                    currencyCodeEditing ||
-                    currencyPatternEditing ||
-                    textDirEditing ||
-                    firstDayEditing ||
-                    measurementEditing ||
-                    defaultTzEditing ||
-                    numberingSystemEditing ||
-                    calendarEditing ||
-                    statusEditing
-                  }
-                  onClick={startMeasurementEdit}
-                  style={{
-                    padding: "4px 10px",
-                    background: "transparent",
-                    border: `1px solid ${catalogColors.softBorder}`,
-                    borderRadius: "4px",
-                    cursor: busy ? "wait" : "pointer",
-                  }}
+                  style={{ marginBottom: "16px" }}
                 >
-                  {LOC_MEASURE_MSG.ACTION}
-                </button>
-              )}
-            </section>
-          ) : null}
-
-
-          {!isNew && detail ? (
-            <section
-              data-testid="developer-loc-set-default-tz"
-              aria-label={LOC_DEFAULT_TZ_MSG.ACTION}
-              style={{ marginBottom: "16px" }}
-            >
-              <h3 style={{ fontSize: "1rem", marginBottom: "8px" }}>{LOC_DEFAULT_TZ_MSG.ACTION}</h3>
-              <p style={{ color: catalogColors.muted, marginTop: 0, fontSize: "0.85rem" }}>
-                {LOC_DEFAULT_TZ_MSG.HINT}
-              </p>
-              <p
-                data-testid="developer-loc-set-default-tz-text"
-                data-loc-default-tz={defaultTzShown}
-                style={{ marginTop: 0, fontFamily: "monospace" }}
-              >
-                {defaultTzShown}
-              </p>
-              {defaultTzError ? (
-                <div
-                  role="alert"
-                  data-testid="developer-loc-set-default-tz-error"
-                  style={{ color: catalogColors.error, marginBottom: "8px" }}
-                >
-                  {defaultTzError}
-                </div>
-              ) : null}
-              {defaultTzNotice ? (
-                <div
-                  data-testid="developer-loc-set-default-tz-notice"
-                  style={{ color: "#276749", marginBottom: "8px" }}
-                >
-                  {defaultTzNotice}
-                </div>
-              ) : null}
-              {defaultTzEditing ? (
-                <div data-testid="developer-loc-set-default-tz-editor">
-                  <label htmlFor="loc-set-default-tz-input">{LOC_DEFAULT_TZ_MSG.FIELD}</label>
-                  <input
-                    id="loc-set-default-tz-input"
-                    data-testid="developer-loc-set-default-tz-input"
-                    style={inputStyle}
-                    value={defaultTzDraft}
-                    disabled={defaultTzBusy}
-                    onChange={(e) => setDefaultTzDraft(e.target.value)}
-                  />
-                  <div style={{ display: "flex", gap: "8px", flexWrap: "wrap", marginTop: "8px" }}>
-                    <button
-                      type="button"
-                      data-testid="developer-loc-set-default-tz-save"
-                      aria-label={LOC_DEFAULT_TZ_MSG.SAVE}
-                      disabled={defaultTzBusy}
-                      onClick={() => void handleDefaultTzSave()}
-                      style={{
-                        padding: "8px 16px",
-                        background: defaultTzBusy ? catalogColors.disabled : catalogColors.accent,
-                        color: "#fff",
-                        border: "none",
-                        borderRadius: "4px",
-                        cursor: defaultTzBusy ? "wait" : "pointer",
-                      }}
+                  <h3 style={{ fontSize: "1rem", marginBottom: "8px" }}>{LOC_MEASURE_MSG.ACTION}</h3>
+                  <p style={{ color: catalogColors.muted, marginTop: 0, fontSize: "0.85rem" }}>
+                    {LOC_MEASURE_MSG.HINT}
+                  </p>
+                  <p
+                    data-testid="developer-loc-set-measurement-text"
+                    data-loc-measurement={measurementShown}
+                    style={{ marginTop: 0, fontFamily: "monospace" }}
+                  >
+                    {measurementShown}
+                  </p>
+                  {measurementError ? (
+                    <div
+                      role="alert"
+                      data-testid="developer-loc-set-measurement-error"
+                      style={{ color: catalogColors.error, marginBottom: "8px" }}
                     >
-                      {LOC_DEFAULT_TZ_MSG.SAVE}
-                    </button>
+                      {measurementError}
+                    </div>
+                  ) : null}
+                  {measurementNotice ? (
+                    <div
+                      data-testid="developer-loc-set-measurement-notice"
+                      style={{ color: "#276749", marginBottom: "8px" }}
+                    >
+                      {measurementNotice}
+                    </div>
+                  ) : null}
+                  {measurementEditing ? (
+                    <div data-testid="developer-loc-set-measurement-editor">
+                      <label htmlFor="loc-set-measurement-input">{LOC_MEASURE_MSG.FIELD}</label>
+                      <input
+                        id="loc-set-measurement-input"
+                        data-testid="developer-loc-set-measurement-input"
+                        style={inputStyle}
+                        value={measurementDraft}
+                        disabled={measurementBusy}
+                        onChange={(e) => setMeasurementDraft(e.target.value)}
+                      />
+                      <div style={{ display: "flex", gap: "8px", flexWrap: "wrap", marginTop: "8px" }}>
+                        <button
+                          type="button"
+                          data-testid="developer-loc-set-measurement-save"
+                          aria-label={LOC_MEASURE_MSG.SAVE}
+                          disabled={measurementBusy}
+                          onClick={() => void handleMeasurementSave()}
+                          style={{
+                            padding: "8px 16px",
+                            background: measurementBusy ? catalogColors.disabled : catalogColors.accent,
+                            color: "#fff",
+                            border: "none",
+                            borderRadius: "4px",
+                            cursor: measurementBusy ? "wait" : "pointer",
+                          }}
+                        >
+                          {LOC_MEASURE_MSG.SAVE}
+                        </button>
+                        <button
+                          type="button"
+                          data-testid="developer-loc-set-measurement-cancel"
+                          disabled={measurementBusy}
+                          onClick={cancelMeasurementEdit}
+                          style={{
+                            padding: "8px 16px",
+                            background: "transparent",
+                            border: `1px solid ${catalogColors.softBorder}`,
+                            borderRadius: "4px",
+                            cursor: measurementBusy ? "wait" : "pointer",
+                          }}
+                        >
+                          {LOC_MEASURE_MSG.CANCEL}
+                        </button>
+                      </div>
+                    </div>
+                  ) : (
                     <button
                       type="button"
-                      data-testid="developer-loc-set-default-tz-cancel"
-                      disabled={defaultTzBusy}
-                      onClick={cancelDefaultTzEdit}
+                      data-testid="developer-loc-set-measurement-edit"
+                      aria-label={LOC_MEASURE_MSG.ACTION}
+                      disabled={
+                        busy ||
+                        measurementBusy ||
+                        firstDayBusy ||
+                        currencyPatternBusy ||
+                        currencyCodeBusy ||
+                        textDirBusy ||
+                        statusBusy ||
+                        groupingSepBusy ||
+                        decimalSepBusy ||
+                        dateTimePatternBusy ||
+                        datePatternBusy ||
+                        timePatternBusy ||
+                        labelBusy ||
+                        descriptionBusy ||
+                        labelEditing ||
+                        descriptionEditing ||
+                        datePatternEditing ||
+                        timePatternEditing ||
+                        dateTimePatternEditing ||
+                        decimalSepEditing ||
+                        groupingSepEditing ||
+                        currencyCodeEditing ||
+                        currencyPatternEditing ||
+                        textDirEditing ||
+                        firstDayEditing ||
+                        measurementEditing ||
+                        defaultTzEditing ||
+                        numberingSystemEditing ||
+                        calendarEditing ||
+                        statusEditing
+                      }
+                      onClick={startMeasurementEdit}
                       style={{
-                        padding: "8px 16px",
+                        padding: "4px 10px",
                         background: "transparent",
                         border: `1px solid ${catalogColors.softBorder}`,
                         borderRadius: "4px",
-                        cursor: defaultTzBusy ? "wait" : "pointer",
+                        cursor: busy ? "wait" : "pointer",
                       }}
                     >
-                      {LOC_DEFAULT_TZ_MSG.CANCEL}
+                      {LOC_MEASURE_MSG.ACTION}
                     </button>
-                  </div>
-                </div>
-              ) : (
-                <button
-                  type="button"
-                  data-testid="developer-loc-set-default-tz-edit"
+                  )}
+                </section>
+              ) : null}
+
+
+              {!isNew && detail ? (
+                <section
+                  data-testid="developer-loc-set-default-tz"
                   aria-label={LOC_DEFAULT_TZ_MSG.ACTION}
-                  disabled={
-                    busy ||
-                    defaultTzBusy ||
-                    numberingSystemBusy ||
-                    calendarBusy ||
-                    measurementBusy ||
-                    firstDayBusy ||
-                    currencyPatternBusy ||
-                    currencyCodeBusy ||
-                    textDirBusy ||
-                    statusBusy ||
-                    groupingSepBusy ||
-                    decimalSepBusy ||
-                    dateTimePatternBusy ||
-                    datePatternBusy ||
-                    timePatternBusy ||
-                    labelBusy ||
-                    descriptionBusy ||
-                    labelEditing ||
-                    descriptionEditing ||
-                    datePatternEditing ||
-                    timePatternEditing ||
-                    dateTimePatternEditing ||
-                    decimalSepEditing ||
-                    groupingSepEditing ||
-                    currencyCodeEditing ||
-                    currencyPatternEditing ||
-                    textDirEditing ||
-                    firstDayEditing ||
-                    measurementEditing ||
-                    defaultTzEditing ||
-                    numberingSystemEditing ||
-                    calendarEditing ||
-                    statusEditing
-                  }
-                  onClick={startDefaultTzEdit}
-                  style={{
-                    padding: "4px 10px",
-                    background: "transparent",
-                    border: `1px solid ${catalogColors.softBorder}`,
-                    borderRadius: "4px",
-                    cursor: busy ? "wait" : "pointer",
-                  }}
+                  style={{ marginBottom: "16px" }}
                 >
-                  {LOC_DEFAULT_TZ_MSG.ACTION}
-                </button>
-              )}
-            </section>
-          ) : null}
-
-          {!isNew && detail ? (
-            <section
-              data-testid="developer-loc-set-numbering-system"
-              aria-label={LOC_NUMBERING_SYSTEM_MSG.ACTION}
-              style={{ marginBottom: "16px" }}
-            >
-              <h3 style={{ fontSize: "1rem", marginBottom: "8px" }}>
-                {LOC_NUMBERING_SYSTEM_MSG.ACTION}
-              </h3>
-              <p style={{ color: catalogColors.muted, marginTop: 0, fontSize: "0.85rem" }}>
-                {LOC_NUMBERING_SYSTEM_MSG.HINT}
-              </p>
-              <p
-                data-testid="developer-loc-set-numbering-system-text"
-                data-loc-numbering-system={numberingSystemShown}
-                style={{ marginTop: 0, fontFamily: "monospace" }}
-              >
-                {numberingSystemShown}
-              </p>
-              {numberingSystemError ? (
-                <div
-                  role="alert"
-                  data-testid="developer-loc-set-numbering-system-error"
-                  style={{ color: catalogColors.error, marginBottom: "8px" }}
-                >
-                  {numberingSystemError}
-                </div>
-              ) : null}
-              {numberingSystemNotice ? (
-                <div
-                  data-testid="developer-loc-set-numbering-system-notice"
-                  style={{ color: "#276749", marginBottom: "8px" }}
-                >
-                  {numberingSystemNotice}
-                </div>
-              ) : null}
-              {numberingSystemEditing ? (
-                <div data-testid="developer-loc-set-numbering-system-editor">
-                  <label htmlFor="loc-set-numbering-system-input">
-                    {LOC_NUMBERING_SYSTEM_MSG.FIELD}
-                  </label>
-                  <input
-                    id="loc-set-numbering-system-input"
-                    data-testid="developer-loc-set-numbering-system-input"
-                    style={inputStyle}
-                    value={numberingSystemDraft}
-                    disabled={numberingSystemBusy}
-                    onChange={(e) => setNumberingSystemDraft(e.target.value)}
-                  />
-                  <div
-                    style={{ display: "flex", gap: "8px", flexWrap: "wrap", marginTop: "8px" }}
+                  <h3 style={{ fontSize: "1rem", marginBottom: "8px" }}>{LOC_DEFAULT_TZ_MSG.ACTION}</h3>
+                  <p style={{ color: catalogColors.muted, marginTop: 0, fontSize: "0.85rem" }}>
+                    {LOC_DEFAULT_TZ_MSG.HINT}
+                  </p>
+                  <p
+                    data-testid="developer-loc-set-default-tz-text"
+                    data-loc-default-tz={defaultTzShown}
+                    style={{ marginTop: 0, fontFamily: "monospace" }}
                   >
-                    <button
-                      type="button"
-                      data-testid="developer-loc-set-numbering-system-save"
-                      aria-label={LOC_NUMBERING_SYSTEM_MSG.SAVE}
-                      disabled={numberingSystemBusy}
-                      onClick={() => void handleNumberingSystemSave()}
-                      style={{
-                        padding: "8px 16px",
-                        background: numberingSystemBusy
-                          ? catalogColors.disabled
-                          : catalogColors.accent,
-                        color: "#fff",
-                        border: "none",
-                        borderRadius: "4px",
-                        cursor: numberingSystemBusy ? "wait" : "pointer",
-                      }}
+                    {defaultTzShown}
+                  </p>
+                  {defaultTzError ? (
+                    <div
+                      role="alert"
+                      data-testid="developer-loc-set-default-tz-error"
+                      style={{ color: catalogColors.error, marginBottom: "8px" }}
                     >
-                      {LOC_NUMBERING_SYSTEM_MSG.SAVE}
-                    </button>
+                      {defaultTzError}
+                    </div>
+                  ) : null}
+                  {defaultTzNotice ? (
+                    <div
+                      data-testid="developer-loc-set-default-tz-notice"
+                      style={{ color: "#276749", marginBottom: "8px" }}
+                    >
+                      {defaultTzNotice}
+                    </div>
+                  ) : null}
+                  {defaultTzEditing ? (
+                    <div data-testid="developer-loc-set-default-tz-editor">
+                      <label htmlFor="loc-set-default-tz-input">{LOC_DEFAULT_TZ_MSG.FIELD}</label>
+                      <input
+                        id="loc-set-default-tz-input"
+                        data-testid="developer-loc-set-default-tz-input"
+                        style={inputStyle}
+                        value={defaultTzDraft}
+                        disabled={defaultTzBusy}
+                        onChange={(e) => setDefaultTzDraft(e.target.value)}
+                      />
+                      <div style={{ display: "flex", gap: "8px", flexWrap: "wrap", marginTop: "8px" }}>
+                        <button
+                          type="button"
+                          data-testid="developer-loc-set-default-tz-save"
+                          aria-label={LOC_DEFAULT_TZ_MSG.SAVE}
+                          disabled={defaultTzBusy}
+                          onClick={() => void handleDefaultTzSave()}
+                          style={{
+                            padding: "8px 16px",
+                            background: defaultTzBusy ? catalogColors.disabled : catalogColors.accent,
+                            color: "#fff",
+                            border: "none",
+                            borderRadius: "4px",
+                            cursor: defaultTzBusy ? "wait" : "pointer",
+                          }}
+                        >
+                          {LOC_DEFAULT_TZ_MSG.SAVE}
+                        </button>
+                        <button
+                          type="button"
+                          data-testid="developer-loc-set-default-tz-cancel"
+                          disabled={defaultTzBusy}
+                          onClick={cancelDefaultTzEdit}
+                          style={{
+                            padding: "8px 16px",
+                            background: "transparent",
+                            border: `1px solid ${catalogColors.softBorder}`,
+                            borderRadius: "4px",
+                            cursor: defaultTzBusy ? "wait" : "pointer",
+                          }}
+                        >
+                          {LOC_DEFAULT_TZ_MSG.CANCEL}
+                        </button>
+                      </div>
+                    </div>
+                  ) : (
                     <button
                       type="button"
-                      data-testid="developer-loc-set-numbering-system-cancel"
-                      disabled={numberingSystemBusy}
-                      onClick={cancelNumberingSystemEdit}
+                      data-testid="developer-loc-set-default-tz-edit"
+                      aria-label={LOC_DEFAULT_TZ_MSG.ACTION}
+                      disabled={
+                        busy ||
+                        defaultTzBusy ||
+                        numberingSystemBusy ||
+                        calendarBusy ||
+                        measurementBusy ||
+                        firstDayBusy ||
+                        currencyPatternBusy ||
+                        currencyCodeBusy ||
+                        textDirBusy ||
+                        statusBusy ||
+                        groupingSepBusy ||
+                        decimalSepBusy ||
+                        dateTimePatternBusy ||
+                        datePatternBusy ||
+                        timePatternBusy ||
+                        labelBusy ||
+                        descriptionBusy ||
+                        labelEditing ||
+                        descriptionEditing ||
+                        datePatternEditing ||
+                        timePatternEditing ||
+                        dateTimePatternEditing ||
+                        decimalSepEditing ||
+                        groupingSepEditing ||
+                        currencyCodeEditing ||
+                        currencyPatternEditing ||
+                        textDirEditing ||
+                        firstDayEditing ||
+                        measurementEditing ||
+                        defaultTzEditing ||
+                        numberingSystemEditing ||
+                        calendarEditing ||
+                        statusEditing
+                      }
+                      onClick={startDefaultTzEdit}
                       style={{
-                        padding: "8px 16px",
+                        padding: "4px 10px",
                         background: "transparent",
                         border: `1px solid ${catalogColors.softBorder}`,
                         borderRadius: "4px",
-                        cursor: numberingSystemBusy ? "wait" : "pointer",
+                        cursor: busy ? "wait" : "pointer",
                       }}
                     >
-                      {LOC_NUMBERING_SYSTEM_MSG.CANCEL}
+                      {LOC_DEFAULT_TZ_MSG.ACTION}
                     </button>
-                  </div>
-                </div>
-              ) : (
-                <button
-                  type="button"
-                  data-testid="developer-loc-set-numbering-system-edit"
+                  )}
+                </section>
+              ) : null}
+
+              {!isNew && detail ? (
+                <section
+                  data-testid="developer-loc-set-numbering-system"
                   aria-label={LOC_NUMBERING_SYSTEM_MSG.ACTION}
-                  disabled={
-                    busy ||
-                    numberingSystemBusy ||
-                    calendarBusy ||
-                    defaultTzBusy ||
-                    measurementBusy ||
-                    firstDayBusy ||
-                    currencyPatternBusy ||
-                    currencyCodeBusy ||
-                    textDirBusy ||
-                    statusBusy ||
-                    groupingSepBusy ||
-                    decimalSepBusy ||
-                    dateTimePatternBusy ||
-                    datePatternBusy ||
-                    timePatternBusy ||
-                    labelBusy ||
-                    descriptionBusy ||
-                    labelEditing ||
-                    descriptionEditing ||
-                    datePatternEditing ||
-                    timePatternEditing ||
-                    dateTimePatternEditing ||
-                    decimalSepEditing ||
-                    groupingSepEditing ||
-                    currencyCodeEditing ||
-                    currencyPatternEditing ||
-                    textDirEditing ||
-                    firstDayEditing ||
-                    measurementEditing ||
-                    defaultTzEditing ||
-                    numberingSystemEditing ||
-                    calendarEditing ||
-                    statusEditing
-                  }
-                  onClick={startNumberingSystemEdit}
-                  style={{
-                    padding: "4px 10px",
-                    background: "transparent",
-                    border: `1px solid ${catalogColors.softBorder}`,
-                    borderRadius: "4px",
-                    cursor: busy ? "wait" : "pointer",
-                  }}
+                  style={{ marginBottom: "16px" }}
                 >
-                  {LOC_NUMBERING_SYSTEM_MSG.ACTION}
-                </button>
-              )}
-            </section>
-          ) : null}
-
-          {!isNew && detail ? (
-            <section
-              data-testid="developer-loc-set-calendar"
-              aria-label={LOC_CALENDAR_MSG.ACTION}
-              style={{ marginBottom: "16px" }}
-            >
-              <h3 style={{ fontSize: "1rem", marginBottom: "8px" }}>
-                {LOC_CALENDAR_MSG.ACTION}
-              </h3>
-              <p style={{ color: catalogColors.muted, marginTop: 0, fontSize: "0.85rem" }}>
-                {LOC_CALENDAR_MSG.HINT}
-              </p>
-              <p
-                data-testid="developer-loc-set-calendar-text"
-                data-loc-calendar={calendarShown}
-                style={{ marginTop: 0, fontFamily: "monospace" }}
-              >
-                {calendarShown}
-              </p>
-              {calendarError ? (
-                <div
-                  role="alert"
-                  data-testid="developer-loc-set-calendar-error"
-                  style={{ color: catalogColors.error, marginBottom: "8px" }}
-                >
-                  {calendarError}
-                </div>
-              ) : null}
-              {calendarNotice ? (
-                <div
-                  data-testid="developer-loc-set-calendar-notice"
-                  style={{ color: "#276749", marginBottom: "8px" }}
-                >
-                  {calendarNotice}
-                </div>
-              ) : null}
-              {calendarEditing ? (
-                <div data-testid="developer-loc-set-calendar-editor">
-                  <label htmlFor="loc-set-calendar-input">
-                    {LOC_CALENDAR_MSG.FIELD}
-                  </label>
-                  <input
-                    id="loc-set-calendar-input"
-                    data-testid="developer-loc-set-calendar-input"
-                    style={inputStyle}
-                    value={calendarDraft}
-                    disabled={calendarBusy}
-                    onChange={(e) => setCalendarDraft(e.target.value)}
-                  />
-                  <div
-                    style={{ display: "flex", gap: "8px", flexWrap: "wrap", marginTop: "8px" }}
+                  <h3 style={{ fontSize: "1rem", marginBottom: "8px" }}>
+                    {LOC_NUMBERING_SYSTEM_MSG.ACTION}
+                  </h3>
+                  <p style={{ color: catalogColors.muted, marginTop: 0, fontSize: "0.85rem" }}>
+                    {LOC_NUMBERING_SYSTEM_MSG.HINT}
+                  </p>
+                  <p
+                    data-testid="developer-loc-set-numbering-system-text"
+                    data-loc-numbering-system={numberingSystemShown}
+                    style={{ marginTop: 0, fontFamily: "monospace" }}
                   >
-                    <button
-                      type="button"
-                      data-testid="developer-loc-set-calendar-save"
-                      aria-label={LOC_CALENDAR_MSG.SAVE}
-                      disabled={calendarBusy}
-                      onClick={() => void handleCalendarSave()}
-                      style={{
-                        padding: "8px 16px",
-                        background: calendarBusy
-                          ? catalogColors.disabled
-                          : catalogColors.accent,
-                        color: "#fff",
-                        border: "none",
-                        borderRadius: "4px",
-                        cursor: calendarBusy ? "wait" : "pointer",
-                      }}
+                    {numberingSystemShown}
+                  </p>
+                  {numberingSystemError ? (
+                    <div
+                      role="alert"
+                      data-testid="developer-loc-set-numbering-system-error"
+                      style={{ color: catalogColors.error, marginBottom: "8px" }}
                     >
-                      {LOC_CALENDAR_MSG.SAVE}
-                    </button>
+                      {numberingSystemError}
+                    </div>
+                  ) : null}
+                  {numberingSystemNotice ? (
+                    <div
+                      data-testid="developer-loc-set-numbering-system-notice"
+                      style={{ color: "#276749", marginBottom: "8px" }}
+                    >
+                      {numberingSystemNotice}
+                    </div>
+                  ) : null}
+                  {numberingSystemEditing ? (
+                    <div data-testid="developer-loc-set-numbering-system-editor">
+                      <label htmlFor="loc-set-numbering-system-input">
+                        {LOC_NUMBERING_SYSTEM_MSG.FIELD}
+                      </label>
+                      <input
+                        id="loc-set-numbering-system-input"
+                        data-testid="developer-loc-set-numbering-system-input"
+                        style={inputStyle}
+                        value={numberingSystemDraft}
+                        disabled={numberingSystemBusy}
+                        onChange={(e) => setNumberingSystemDraft(e.target.value)}
+                      />
+                      <div
+                        style={{ display: "flex", gap: "8px", flexWrap: "wrap", marginTop: "8px" }}
+                      >
+                        <button
+                          type="button"
+                          data-testid="developer-loc-set-numbering-system-save"
+                          aria-label={LOC_NUMBERING_SYSTEM_MSG.SAVE}
+                          disabled={numberingSystemBusy}
+                          onClick={() => void handleNumberingSystemSave()}
+                          style={{
+                            padding: "8px 16px",
+                            background: numberingSystemBusy
+                              ? catalogColors.disabled
+                              : catalogColors.accent,
+                            color: "#fff",
+                            border: "none",
+                            borderRadius: "4px",
+                            cursor: numberingSystemBusy ? "wait" : "pointer",
+                          }}
+                        >
+                          {LOC_NUMBERING_SYSTEM_MSG.SAVE}
+                        </button>
+                        <button
+                          type="button"
+                          data-testid="developer-loc-set-numbering-system-cancel"
+                          disabled={numberingSystemBusy}
+                          onClick={cancelNumberingSystemEdit}
+                          style={{
+                            padding: "8px 16px",
+                            background: "transparent",
+                            border: `1px solid ${catalogColors.softBorder}`,
+                            borderRadius: "4px",
+                            cursor: numberingSystemBusy ? "wait" : "pointer",
+                          }}
+                        >
+                          {LOC_NUMBERING_SYSTEM_MSG.CANCEL}
+                        </button>
+                      </div>
+                    </div>
+                  ) : (
                     <button
                       type="button"
-                      data-testid="developer-loc-set-calendar-cancel"
-                      disabled={calendarBusy}
-                      onClick={cancelCalendarEdit}
+                      data-testid="developer-loc-set-numbering-system-edit"
+                      aria-label={LOC_NUMBERING_SYSTEM_MSG.ACTION}
+                      disabled={
+                        busy ||
+                        numberingSystemBusy ||
+                        calendarBusy ||
+                        defaultTzBusy ||
+                        measurementBusy ||
+                        firstDayBusy ||
+                        currencyPatternBusy ||
+                        currencyCodeBusy ||
+                        textDirBusy ||
+                        statusBusy ||
+                        groupingSepBusy ||
+                        decimalSepBusy ||
+                        dateTimePatternBusy ||
+                        datePatternBusy ||
+                        timePatternBusy ||
+                        labelBusy ||
+                        descriptionBusy ||
+                        labelEditing ||
+                        descriptionEditing ||
+                        datePatternEditing ||
+                        timePatternEditing ||
+                        dateTimePatternEditing ||
+                        decimalSepEditing ||
+                        groupingSepEditing ||
+                        currencyCodeEditing ||
+                        currencyPatternEditing ||
+                        textDirEditing ||
+                        firstDayEditing ||
+                        measurementEditing ||
+                        defaultTzEditing ||
+                        numberingSystemEditing ||
+                        calendarEditing ||
+                        statusEditing
+                      }
+                      onClick={startNumberingSystemEdit}
                       style={{
-                        padding: "8px 16px",
+                        padding: "4px 10px",
                         background: "transparent",
                         border: `1px solid ${catalogColors.softBorder}`,
                         borderRadius: "4px",
-                        cursor: calendarBusy ? "wait" : "pointer",
+                        cursor: busy ? "wait" : "pointer",
                       }}
                     >
-                      {LOC_CALENDAR_MSG.CANCEL}
+                      {LOC_NUMBERING_SYSTEM_MSG.ACTION}
                     </button>
-                  </div>
-                </div>
-              ) : (
-                <button
-                  type="button"
-                  data-testid="developer-loc-set-calendar-edit"
+                  )}
+                </section>
+              ) : null}
+
+              {!isNew && detail ? (
+                <section
+                  data-testid="developer-loc-set-calendar"
                   aria-label={LOC_CALENDAR_MSG.ACTION}
-                  disabled={
-                    busy ||
-                    calendarBusy ||
-                    numberingSystemBusy ||
-                    defaultTzBusy ||
-                    measurementBusy ||
-                    firstDayBusy ||
-                    currencyPatternBusy ||
-                    currencyCodeBusy ||
-                    textDirBusy ||
-                    statusBusy ||
-                    groupingSepBusy ||
-                    decimalSepBusy ||
-                    dateTimePatternBusy ||
-                    datePatternBusy ||
-                    timePatternBusy ||
-                    labelBusy ||
-                    descriptionBusy ||
-                    labelEditing ||
-                    descriptionEditing ||
-                    datePatternEditing ||
-                    timePatternEditing ||
-                    dateTimePatternEditing ||
-                    decimalSepEditing ||
-                    groupingSepEditing ||
-                    currencyCodeEditing ||
-                    currencyPatternEditing ||
-                    textDirEditing ||
-                    firstDayEditing ||
-                    measurementEditing ||
-                    defaultTzEditing ||
-                    numberingSystemEditing ||
-                    calendarEditing ||
-                    statusEditing
-                  }
-                  onClick={startCalendarEdit}
-                  style={{
-                    padding: "4px 10px",
-                    background: "transparent",
-                    border: `1px solid ${catalogColors.softBorder}`,
-                    borderRadius: "4px",
-                    cursor: busy ? "wait" : "pointer",
-                  }}
+                  style={{ marginBottom: "16px" }}
                 >
-                  {LOC_CALENDAR_MSG.ACTION}
-                </button>
-              )}
-            </section>
-          ) : null}
+                  <h3 style={{ fontSize: "1rem", marginBottom: "8px" }}>
+                    {LOC_CALENDAR_MSG.ACTION}
+                  </h3>
+                  <p style={{ color: catalogColors.muted, marginTop: 0, fontSize: "0.85rem" }}>
+                    {LOC_CALENDAR_MSG.HINT}
+                  </p>
+                  <p
+                    data-testid="developer-loc-set-calendar-text"
+                    data-loc-calendar={calendarShown}
+                    style={{ marginTop: 0, fontFamily: "monospace" }}
+                  >
+                    {calendarShown}
+                  </p>
+                  {calendarError ? (
+                    <div
+                      role="alert"
+                      data-testid="developer-loc-set-calendar-error"
+                      style={{ color: catalogColors.error, marginBottom: "8px" }}
+                    >
+                      {calendarError}
+                    </div>
+                  ) : null}
+                  {calendarNotice ? (
+                    <div
+                      data-testid="developer-loc-set-calendar-notice"
+                      style={{ color: "#276749", marginBottom: "8px" }}
+                    >
+                      {calendarNotice}
+                    </div>
+                  ) : null}
+                  {calendarEditing ? (
+                    <div data-testid="developer-loc-set-calendar-editor">
+                      <label htmlFor="loc-set-calendar-input">
+                        {LOC_CALENDAR_MSG.FIELD}
+                      </label>
+                      <input
+                        id="loc-set-calendar-input"
+                        data-testid="developer-loc-set-calendar-input"
+                        style={inputStyle}
+                        value={calendarDraft}
+                        disabled={calendarBusy}
+                        onChange={(e) => setCalendarDraft(e.target.value)}
+                      />
+                      <div
+                        style={{ display: "flex", gap: "8px", flexWrap: "wrap", marginTop: "8px" }}
+                      >
+                        <button
+                          type="button"
+                          data-testid="developer-loc-set-calendar-save"
+                          aria-label={LOC_CALENDAR_MSG.SAVE}
+                          disabled={calendarBusy}
+                          onClick={() => void handleCalendarSave()}
+                          style={{
+                            padding: "8px 16px",
+                            background: calendarBusy
+                              ? catalogColors.disabled
+                              : catalogColors.accent,
+                            color: "#fff",
+                            border: "none",
+                            borderRadius: "4px",
+                            cursor: calendarBusy ? "wait" : "pointer",
+                          }}
+                        >
+                          {LOC_CALENDAR_MSG.SAVE}
+                        </button>
+                        <button
+                          type="button"
+                          data-testid="developer-loc-set-calendar-cancel"
+                          disabled={calendarBusy}
+                          onClick={cancelCalendarEdit}
+                          style={{
+                            padding: "8px 16px",
+                            background: "transparent",
+                            border: `1px solid ${catalogColors.softBorder}`,
+                            borderRadius: "4px",
+                            cursor: calendarBusy ? "wait" : "pointer",
+                          }}
+                        >
+                          {LOC_CALENDAR_MSG.CANCEL}
+                        </button>
+                      </div>
+                    </div>
+                  ) : (
+                    <button
+                      type="button"
+                      data-testid="developer-loc-set-calendar-edit"
+                      aria-label={LOC_CALENDAR_MSG.ACTION}
+                      disabled={
+                        busy ||
+                        calendarBusy ||
+                        numberingSystemBusy ||
+                        defaultTzBusy ||
+                        measurementBusy ||
+                        firstDayBusy ||
+                        currencyPatternBusy ||
+                        currencyCodeBusy ||
+                        textDirBusy ||
+                        statusBusy ||
+                        groupingSepBusy ||
+                        decimalSepBusy ||
+                        dateTimePatternBusy ||
+                        datePatternBusy ||
+                        timePatternBusy ||
+                        labelBusy ||
+                        descriptionBusy ||
+                        labelEditing ||
+                        descriptionEditing ||
+                        datePatternEditing ||
+                        timePatternEditing ||
+                        dateTimePatternEditing ||
+                        decimalSepEditing ||
+                        groupingSepEditing ||
+                        currencyCodeEditing ||
+                        currencyPatternEditing ||
+                        textDirEditing ||
+                        firstDayEditing ||
+                        measurementEditing ||
+                        defaultTzEditing ||
+                        numberingSystemEditing ||
+                        calendarEditing ||
+                        statusEditing
+                      }
+                      onClick={startCalendarEdit}
+                      style={{
+                        padding: "4px 10px",
+                        background: "transparent",
+                        border: `1px solid ${catalogColors.softBorder}`,
+                        borderRadius: "4px",
+                        cursor: busy ? "wait" : "pointer",
+                      }}
+                    >
+                      {LOC_CALENDAR_MSG.ACTION}
+                    </button>
+                  )}
+                </section>
+              ) : null}
 
-          {!isNew && detail && detail.languageString ? (
-            <LocaleAutoTranslationsSection
-              key={detail.languageString}
-              languageString={detail.languageString}
-            />
-          ) : null}
+              {!isNew && detail && detail.languageString ? (
+                <LocaleAutoTranslationsSection
+                  key={detail.languageString}
+                  languageString={detail.languageString}
+                />
+              ) : null}
 
-          {!isNew && detail && detail.languageString ? (
-            <LocaleFallbackChainSection
-              key={`fallback-${detail.languageString}`}
-              languageString={detail.languageString}
-              initialChain={storedLocaleFallbackChain(detail.format?.fallbackChain)}
-              detail={detail}
-            />
-          ) : null}
+              {!isNew && detail && detail.languageString ? (
+                <LocaleFallbackChainSection
+                  key={`fallback-${detail.languageString}`}
+                  languageString={detail.languageString}
+                  initialChain={storedLocaleFallbackChain(detail.format?.fallbackChain)}
+                  detail={detail}
+                />
+              ) : null}
 
-          {formatGapList(detail).length > 0 ? (
-            <section data-testid="developer-loc-gaps">
-              <h3 style={{ fontSize: "1rem" }}>{DEV_MSG.LOC_GAPS}</h3>
-              <ul style={{ color: catalogColors.muted, fontSize: "0.9rem" }}>
-                {formatGapList(detail).map((g) => (
-                  <li key={g}>{g}</li>
-                ))}
-              </ul>
-            </section>
-          ) : null}
+              {formatGapList(detail).length > 0 ? (
+                <section data-testid="developer-loc-gaps">
+                  <h3 style={{ fontSize: "1rem" }}>{DEV_MSG.LOC_GAPS}</h3>
+                  <ul style={{ color: catalogColors.muted, fontSize: "0.9rem" }}>
+                    {formatGapList(detail).map((g) => (
+                      <li key={g}>{g}</li>
+                    ))}
+                  </ul>
+                </section>
+              ) : null}
+            </>
+          )}
         </>
       ) : null}
       <CatalogConfirmDialog
