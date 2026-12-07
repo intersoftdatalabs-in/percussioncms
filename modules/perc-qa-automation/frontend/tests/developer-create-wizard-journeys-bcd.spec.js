@@ -704,6 +704,13 @@ test.describe("Create wizard Journeys B-D trials (#7529)", () => {
         mimeType: "application/xml",
         buffer: Buffer.from(importXml, "utf8"),
       });
+      // Import is a two-step wizard (#7834): advance past the file step.
+      const journeyBImportNext = page.locator(
+        '[data-testid="developer-tpl-import-wizard-next"]',
+      );
+      if (await journeyBImportNext.isVisible()) {
+        await journeyBImportNext.click();
+      }
       await page.locator('[data-testid="developer-tpl-import-name"]').fill(templateName);
       await page.locator('[data-testid="developer-tpl-import-submit"]').click();
       const notice = page.locator('[data-testid="developer-tpl-import-notice"]');

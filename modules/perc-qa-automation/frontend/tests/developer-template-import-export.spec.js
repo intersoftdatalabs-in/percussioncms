@@ -153,17 +153,31 @@ test.describe("Developer template import/export (#4057 AS-08)", () => {
       mimeType: "application/xml",
       buffer: Buffer.from("<not-xml"),
     });
+    // Import is a two-step wizard (#7834): Continue leaves the file step
+    // once a design file is chosen; later selects stay on the name step.
+    const importNext = page.locator(
+      '[data-testid="developer-tpl-import-wizard-next"]',
+    );
+    if (await importNext.isVisible()) {
+      await importNext.click();
+    }
     await page.locator('[data-testid="developer-tpl-import-name"]').fill("as08invalidxml");
     await page.locator('[data-testid="developer-tpl-import-submit"]').click();
     const invalidErr = page.locator('[data-testid="developer-tpl-import-error"]');
     await expect(invalidErr).toBeVisible({ timeout: 20_000 });
     await expect(invalidErr).toContainText(/Invalid assembly-template design XML/i);
 
+    // Still on the name step after the invalid-XML error: Back to the file
+    // step before replacing the file, then Continue forward again.
+    await page.locator('[data-testid="developer-tpl-import-wizard-prev"]').click();
     await page.setInputFiles('[data-testid="developer-tpl-import-file"]', {
       name: "perc.page.xml",
       mimeType: "application/xml",
       buffer: Buffer.from(xml, "utf8"),
     });
+    if (await importNext.isVisible()) {
+      await importNext.click();
+    }
     await page.locator('[data-testid="developer-tpl-import-name"]').fill("perc.page");
     await page.locator('[data-testid="developer-tpl-import-submit"]').click();
     await expect(invalidErr).toBeVisible({ timeout: 30_000 });
@@ -171,11 +185,16 @@ test.describe("Developer template import/export (#4057 AS-08)", () => {
 
     const uniqueName = `as08ie${Date.now()}`;
     const uniqueXml = rewriteTemplateName(xml, uniqueName);
+    // Duplicate-name error also leaves the wizard on the name step.
+    await page.locator('[data-testid="developer-tpl-import-wizard-prev"]').click();
     await page.setInputFiles('[data-testid="developer-tpl-import-file"]', {
       name: `${uniqueName}.xml`,
       mimeType: "application/xml",
       buffer: Buffer.from(uniqueXml, "utf8"),
     });
+    if (await importNext.isVisible()) {
+      await importNext.click();
+    }
     await page.locator('[data-testid="developer-tpl-import-name"]').fill(uniqueName);
     await page.locator('[data-testid="developer-tpl-import-submit"]').click();
     const notice = page.locator('[data-testid="developer-tpl-import-notice"]');

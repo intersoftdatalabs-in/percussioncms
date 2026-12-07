@@ -15,7 +15,7 @@
  * limitations under the License.
  */
 
-import React, { useState } from "react";
+import React, { useRef, useState } from "react";
 import { isApiError } from "../api/client";
 import {
   importTemplate,
@@ -26,6 +26,10 @@ import {
 } from "../api/developer/templateImportExport";
 import type { TemplateDetail } from "../api/developer/types";
 import { catalogColors } from "./catalogStyles";
+import {
+  DeveloperCreateWizardShell,
+  type DeveloperCreateWizardStep,
+} from "./DeveloperCreateWizardShell";
 import { panelErrMsg } from "./errors";
 import { DEV_MSG } from "./messages";
 
@@ -70,6 +74,12 @@ function importErrMsg(err: unknown): string {
 
 /**
  * Catalog AS-08 create-only import: file picker + unique name (no overwrite).
+ *
+ * Create-wizard adoption (#7834, parent #1690): composition over the existing
+ * import controls — step 0 picks the design XML file, step 1 names it and
+ * submits. Every panel-specific testid is unchanged; the shell contributes
+ * the step indicator, gated Continue, backward step jumps, and
+ * Escape-to-exit (exit resets the in-progress import and returns to step 0).
  */
 export function TemplateImportWizard({
   onImported,
@@ -82,8 +92,31 @@ export function TemplateImportWizard({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const [step, setStep] = useState(0);
+  // Remount key for the native file input: reset() must drop the DOM
+  // selection too, otherwise re-picking the same file fires no change
+  // event and Continue stays disabled.
+  const [fileKey, setFileKey] = useState(0);
+  // Generation guard: reset() while a file read is pending must invalidate
+  // the late completion, otherwise it repopulates the cleared wizard.
+  const readGen = useRef(0);
+
+  function reset(): void {
+    if (busy) {
+      return;
+    }
+    readGen.current += 1;
+    setXml("");
+    setFileName("");
+    setUniqueName("");
+    setError(null);
+    setNotice(null);
+    setStep(0);
+    setFileKey((k) => k + 1);
+  }
 
   async function onFileChange(file: File | null) {
+    const gen = readGen.current;
     setError(null);
     setNotice(null);
     if (!file) {
@@ -92,6 +125,9 @@ export function TemplateImportWizard({
       return;
     }
     const text = await readFileText(file);
+    if (gen !== readGen.current) {
+      return;
+    }
     setXml(text);
     setFileName(file.name);
     const fromXml = templateNameFromDesignXml(text);
@@ -131,6 +167,10 @@ export function TemplateImportWizard({
     }
   }
 
+  // Step 0 (file) may advance once a design XML file has been read; the
+  // final step keeps the caller's own Import action so its testid is stable.
+  const canAdvanceFile = xml.trim().length > 0;
+
   return (
     <section
       data-testid="developer-tpl-import"
@@ -145,79 +185,121 @@ export function TemplateImportWizard({
       <p style={{ margin: "0 0 8px", color: catalogColors.muted, fontSize: "0.9rem" }}>
         {DEV_MSG.TPL_IMPORT_HINT}
       </p>
-      {error ? (
-        <div
-          role="alert"
-          data-testid="developer-tpl-import-error"
-          style={{ color: catalogColors.error, marginBottom: "8px" }}
-        >
-          {error}
-        </div>
-      ) : null}
-      {notice ? (
-        <div data-testid="developer-tpl-import-notice" style={{ color: "#276749", marginBottom: "8px" }}>
-          {notice}
-        </div>
-      ) : null}
-      <div
-        style={{
-          display: "flex",
-          flexWrap: "wrap",
-          gap: "8px",
-          alignItems: "center",
-        }}
+      <DeveloperCreateWizardShell
+        testIdPrefix="developer-tpl-import"
+        title={DEV_MSG.TPL_IMPORT}
+        titleTestId="developer-tpl-import-title"
+        exitLabel={DEV_MSG.CATALOG_CONFIRM_CANCEL}
+        exitTestId="developer-tpl-import-exit"
+        exitAriaLabel={DEV_MSG.CATALOG_CONFIRM_CANCEL}
+        onExit={reset}
+        steps={TPL_IMPORT_STEPS}
+        stepIndex={step}
+        onStepChange={setStep}
+        canAdvance={canAdvanceFile}
+        busy={busy}
+        alerts={
+          <>
+            {error ? (
+              <div
+                role="alert"
+                data-testid="developer-tpl-import-error"
+                style={{ color: catalogColors.error, marginBottom: "8px" }}
+              >
+                {error}
+              </div>
+            ) : null}
+            {notice ? (
+              <div data-testid="developer-tpl-import-notice" style={{ color: "#276749", marginBottom: "8px" }}>
+                {notice}
+              </div>
+            ) : null}
+          </>
+        }
       >
-        <label style={{ display: "flex", flexDirection: "column", gap: "4px", fontSize: "0.9rem" }}>
-          {DEV_MSG.TPL_IMPORT_FILE}
-          <input
-            type="file"
-            accept=".xml,application/xml,text/xml"
-            data-testid="developer-tpl-import-file"
-            aria-label={DEV_MSG.TPL_IMPORT_FILE}
-            disabled={busy}
-            onChange={(e) => {
-              const file = e.target.files?.[0] ?? null;
-              void onFileChange(file);
+        {step === 0 ? (
+          <div
+            style={{
+              display: "flex",
+              flexWrap: "wrap",
+              gap: "8px",
+              alignItems: "center",
             }}
-          />
-        </label>
-        <label style={{ display: "flex", flexDirection: "column", gap: "4px", fontSize: "0.9rem" }}>
-          {DEV_MSG.TPL_IMPORT_NAME}
-          <input
-            type="text"
-            value={uniqueName}
-            data-testid="developer-tpl-import-name"
-            aria-label={DEV_MSG.TPL_IMPORT_NAME}
-            placeholder={DEV_MSG.TPL_IMPORT_NAME_PLACEHOLDER}
-            disabled={busy}
-            onChange={(e) => setUniqueName(e.target.value)}
-            style={{ ...inputStyle, minWidth: "16rem" }}
-          />
-        </label>
-        <button
-          type="button"
-          data-testid="developer-tpl-import-submit"
-          aria-label={DEV_MSG.TPL_IMPORT_SUBMIT}
-          disabled={busy}
-          onClick={() => void handleImport()}
-          style={{
-            padding: "8px 16px",
-            background: busy ? catalogColors.disabled : catalogColors.accent,
-            color: "#fff",
-            border: "none",
-            borderRadius: "4px",
-            cursor: busy ? "not-allowed" : "pointer",
-            alignSelf: "flex-end",
-          }}
-        >
-          {busy ? DEV_MSG.TPL_IMPORTING : DEV_MSG.TPL_IMPORT_SUBMIT}
-        </button>
-        {fileName ? (
-          <span data-testid="developer-tpl-import-filename" style={{ fontSize: "0.85rem", color: catalogColors.muted }}>
-            {fileName}
-          </span>
-        ) : null}
-      </div>
+          >
+            <label style={{ display: "flex", flexDirection: "column", gap: "4px", fontSize: "0.9rem" }}>
+              {DEV_MSG.TPL_IMPORT_FILE}
+              <input
+                key={fileKey}
+                type="file"
+                accept=".xml,application/xml,text/xml"
+                data-testid="developer-tpl-import-file"
+                aria-label={DEV_MSG.TPL_IMPORT_FILE}
+                disabled={busy}
+                onChange={(e) => {
+                  const file = e.target.files?.[0] ?? null;
+                  void onFileChange(file);
+                }}
+              />
+            </label>
+            {fileName ? (
+              <span data-testid="developer-tpl-import-filename" style={{ fontSize: "0.85rem", color: catalogColors.muted }}>
+                {fileName}
+              </span>
+            ) : null}
+          </div>
+        ) : (
+          <div
+            style={{
+              display: "flex",
+              flexWrap: "wrap",
+              gap: "8px",
+              alignItems: "center",
+            }}
+          >
+            <label style={{ display: "flex", flexDirection: "column", gap: "4px", fontSize: "0.9rem" }}>
+              {DEV_MSG.TPL_IMPORT_NAME}
+              <input
+                type="text"
+                value={uniqueName}
+                data-testid="developer-tpl-import-name"
+                aria-label={DEV_MSG.TPL_IMPORT_NAME}
+                placeholder={DEV_MSG.TPL_IMPORT_NAME_PLACEHOLDER}
+                disabled={busy}
+                onChange={(e) => setUniqueName(e.target.value)}
+                style={{ ...inputStyle, minWidth: "16rem" }}
+              />
+            </label>
+            <button
+              type="button"
+              data-testid="developer-tpl-import-submit"
+              aria-label={DEV_MSG.TPL_IMPORT_SUBMIT}
+              disabled={busy}
+              onClick={() => void handleImport()}
+              style={{
+                padding: "8px 16px",
+                background: busy ? catalogColors.disabled : catalogColors.accent,
+                color: "#fff",
+                border: "none",
+                borderRadius: "4px",
+                cursor: busy ? "not-allowed" : "pointer",
+                alignSelf: "flex-end",
+              }}
+            >
+              {busy ? DEV_MSG.TPL_IMPORTING : DEV_MSG.TPL_IMPORT_SUBMIT}
+            </button>
+            {fileName ? (
+              <span data-testid="developer-tpl-import-filename" style={{ fontSize: "0.85rem", color: catalogColors.muted }}>
+                {fileName}
+              </span>
+            ) : null}
+          </div>
+        )}
+      </DeveloperCreateWizardShell>
     </section>
   );
 }
+
+const TPL_IMPORT_STEPS: readonly DeveloperCreateWizardStep[] = [
+  { id: "file", title: DEV_MSG.TPL_IMPORT_FILE },
+  { id: "name", title: DEV_MSG.TPL_IMPORT_NAME },
+];

@@ -74,11 +74,16 @@ Import creates a **new** uniquely named template. It does **not** overwrite an
 existing template and does **not** steal a design lock.
 
 1. On the Templates catalog, choose a Workbench-equivalent
-   `<assembly-template>` file under **Design XML file**.
+   `<assembly-template>` file under **Design XML file**. Import is a two-step
+   wizard: **Continue** stays disabled until a file is chosen.
 2. Optionally enter a **Unique name** (must start with a letter; letters, digits,
    `.`, `_`, or `-` only; no spaces). If you leave it blank, the name in the XML
    is used.
 3. Choose **Import template**.
+
+**Cancel** (or `Escape`) clears the in-progress import and returns to the
+**Design XML file** step; the chosen file and unique name are discarded, and
+nothing is posted.
 
 | Result | What you see |
 |--------|----------------|

@@ -30,6 +30,24 @@ function xmlFile(text: string, name = "imported.one.xml"): File {
   return new File([text], name, { type: "application/xml" });
 }
 
+function wizardNext(): HTMLElement {
+  return screen.getByTestId("developer-tpl-import-wizard-next");
+}
+
+/** Step 0: choose the design XML file, then advance through gated Continue. */
+async function chooseFile(text: string, name = "imported.one.xml"): Promise<void> {
+  fireEvent.change(screen.getByTestId("developer-tpl-import-file"), {
+    target: { files: [xmlFile(text, name)] },
+  });
+  await waitFor(() => {
+    expect(wizardNext()).toBeEnabled();
+  });
+  fireEvent.click(wizardNext());
+  await waitFor(() => {
+    expect(screen.getByTestId("developer-tpl-import-name")).toBeTruthy();
+  });
+}
+
 describe("TemplateImportWizard", () => {
   beforeEach(() => {
     (window as unknown as { I18N?: { message: (k: string) => string } }).I18N = {
@@ -42,8 +60,7 @@ describe("TemplateImportWizard", () => {
     importTemplate.mockResolvedValue({ name: "as08unique", label: "Imported One" });
     const onImported = vi.fn();
     render(<TemplateImportWizard onImported={onImported} />);
-    const fileInput = screen.getByTestId("developer-tpl-import-file") as HTMLInputElement;
-    fireEvent.change(fileInput, { target: { files: [xmlFile(SAMPLE_XML)] } });
+    await chooseFile(SAMPLE_XML);
     await waitFor(() => {
       expect((screen.getByTestId("developer-tpl-import-name") as HTMLInputElement).value).toBe(
         "imported.one",
@@ -69,9 +86,7 @@ describe("TemplateImportWizard", () => {
       body: { message: "invalid assembly-template XML" },
     });
     render(<TemplateImportWizard />);
-    fireEvent.change(screen.getByTestId("developer-tpl-import-file"), {
-      target: { files: [xmlFile("<not-xml")] },
-    });
+    await chooseFile("<not-xml", "bad.xml");
     await waitFor(() => {
       expect(screen.getByTestId("developer-tpl-import-filename")).toBeTruthy();
     });
@@ -94,9 +109,7 @@ describe("TemplateImportWizard", () => {
       body: { message: "Template already exists: perc.page" },
     });
     render(<TemplateImportWizard />);
-    fireEvent.change(screen.getByTestId("developer-tpl-import-file"), {
-      target: { files: [xmlFile(SAMPLE_XML)] },
-    });
+    await chooseFile(SAMPLE_XML);
     await waitFor(() => {
       expect((screen.getByTestId("developer-tpl-import-name") as HTMLInputElement).value).toBe(
         "imported.one",
@@ -118,9 +131,7 @@ describe("TemplateImportWizard", () => {
       body: { message: "Forbidden" },
     });
     render(<TemplateImportWizard />);
-    fireEvent.change(screen.getByTestId("developer-tpl-import-file"), {
-      target: { files: [xmlFile(SAMPLE_XML)] },
-    });
+    await chooseFile(SAMPLE_XML);
     await waitFor(() => {
       expect(screen.getByTestId("developer-tpl-import-filename")).toBeTruthy();
     });
@@ -134,9 +145,7 @@ describe("TemplateImportWizard", () => {
 
   it("surfaces missing-name rewrite as invalid XML", async () => {
     render(<TemplateImportWizard />);
-    fireEvent.change(screen.getByTestId("developer-tpl-import-file"), {
-      target: { files: [xmlFile("<assembly-template></assembly-template>")] },
-    });
+    await chooseFile("<assembly-template></assembly-template>", "noname.xml");
     await waitFor(() => {
       expect(screen.getByTestId("developer-tpl-import-filename")).toBeTruthy();
     });
@@ -154,9 +163,7 @@ describe("TemplateImportWizard", () => {
 
   it("rejects spaces in unique name without calling import", async () => {
     render(<TemplateImportWizard />);
-    fireEvent.change(screen.getByTestId("developer-tpl-import-file"), {
-      target: { files: [xmlFile(SAMPLE_XML)] },
-    });
+    await chooseFile(SAMPLE_XML);
     await waitFor(() => {
       expect(screen.getByTestId("developer-tpl-import-name")).toBeTruthy();
     });
@@ -170,5 +177,102 @@ describe("TemplateImportWizard", () => {
       );
     });
     expect(importTemplate).not.toHaveBeenCalled();
+  });
+
+  it("gates Continue until a design file is chosen", async () => {
+    render(<TemplateImportWizard />);
+    // Step indicator renders with both steps; only the file step body shows.
+    expect(screen.getByTestId("developer-tpl-import-wizard-steps")).toBeTruthy();
+    expect(screen.getByTestId("developer-tpl-import-wizard-step-0")).toBeTruthy();
+    expect(screen.getByTestId("developer-tpl-import-wizard-step-1")).toBeTruthy();
+    expect(wizardNext()).toBeDisabled();
+    expect(screen.queryByTestId("developer-tpl-import-name")).toBeNull();
+    expect(screen.queryByTestId("developer-tpl-import-submit")).toBeNull();
+    fireEvent.change(screen.getByTestId("developer-tpl-import-file"), {
+      target: { files: [xmlFile(SAMPLE_XML)] },
+    });
+    await waitFor(() => {
+      expect(wizardNext()).toBeEnabled();
+    });
+    fireEvent.click(wizardNext());
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-tpl-import-name")).toBeTruthy();
+    });
+    expect(screen.getByTestId("developer-tpl-import-submit")).toBeTruthy();
+  });
+
+  it("Back returns to the file step keeping the chosen file", async () => {
+    render(<TemplateImportWizard />);
+    await chooseFile(SAMPLE_XML);
+    fireEvent.click(screen.getByTestId("developer-tpl-import-wizard-prev"));
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-tpl-import-file")).toBeTruthy();
+    });
+    expect(screen.queryByTestId("developer-tpl-import-name")).toBeNull();
+    expect(screen.getByTestId("developer-tpl-import-filename").textContent).toBe(
+      "imported.one.xml",
+    );
+    // Chosen file still gates Continue on the way back in.
+    expect(wizardNext()).toBeEnabled();
+  });
+
+  it("Escape resets the in-progress import to the file step", async () => {
+    render(<TemplateImportWizard />);
+    await chooseFile(SAMPLE_XML);
+    fireEvent.change(screen.getByTestId("developer-tpl-import-name"), {
+      target: { value: "as08escape" },
+    });
+    fireEvent.keyDown(screen.getByTestId("developer-tpl-import-wizard"), {
+      key: "Escape",
+    });
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-tpl-import-file")).toBeTruthy();
+    });
+    expect(screen.queryByTestId("developer-tpl-import-name")).toBeNull();
+    expect(screen.queryByTestId("developer-tpl-import-filename")).toBeNull();
+    expect(wizardNext()).toBeDisabled();
+  });
+
+  it("exit clears the chosen file and unique name", async () => {
+    render(<TemplateImportWizard />);
+    const fileBefore = screen.getByTestId("developer-tpl-import-file");
+    await chooseFile(SAMPLE_XML);
+    const nameBefore = screen.getByTestId("developer-tpl-import-name");
+    fireEvent.change(nameBefore, {
+      target: { value: "as08exit" },
+    });
+    fireEvent.click(screen.getByTestId("developer-tpl-import-exit"));
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-tpl-import-file")).toBeTruthy();
+    });
+    // Reset remounts the native file input so re-picking the same file
+    // fires change again.
+    expect(screen.getByTestId("developer-tpl-import-file")).not.toBe(fileBefore);
+    expect(screen.queryByTestId("developer-tpl-import-name")).toBeNull();
+    expect(wizardNext()).toBeDisabled();
+  });
+
+  it("ignores a pending file read that resolves after exit", async () => {
+    render(<TemplateImportWizard />);
+    let resolveRead: ((text: string) => void) | null = null;
+    const slow = xmlFile(SAMPLE_XML, "slow.xml");
+    slow.text = () =>
+      new Promise<string>((resolve) => {
+        resolveRead = resolve;
+      });
+    fireEvent.change(screen.getByTestId("developer-tpl-import-file"), {
+      target: { files: [slow] },
+    });
+    // Reset while the read is still pending.
+    fireEvent.click(screen.getByTestId("developer-tpl-import-exit"));
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-tpl-import-file")).toBeTruthy();
+    });
+    resolveRead?.(SAMPLE_XML);
+    await waitFor(() => {
+      expect(screen.queryByTestId("developer-tpl-import-filename")).toBeNull();
+    });
+    expect(wizardNext()).toBeDisabled();
+    expect(screen.queryByTestId("developer-tpl-import-name")).toBeNull();
   });
 });
