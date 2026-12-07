@@ -344,3 +344,79 @@ export async function forceCheckInItem(itemId: string): Promise<void> {
   }
   await get(`${PATHS.ITEM_WORKFLOW_FORCE_CHECKIN}${encodeURIComponent(id)}`);
 }
+
+/**
+ * Wire shape for {@code GET/POST …/workflow/assignees/{id}}
+ * ({@code PSItemAssignees}, #7811 / parent #4532).
+ */
+export interface ItemAssignees {
+  itemId?: string;
+  assignees: string[];
+}
+
+/** Jackson / JAXB root names for {@link ItemAssignees}. */
+export const ITEM_ASSIGNEES_ROOTS = ["ItemAssignees", "PSItemAssignees"] as const;
+
+/**
+ * Unwrap Jackson WRAP_ROOT {@code ItemAssignees} (or a flat DTO). The names
+ * list reuses the trigger-list coercion so JAXB {@code string} wrappers and
+ * flat arrays unwrap the same way.
+ */
+export function unwrapItemAssignees(data: unknown, fallbackItemId = ""): ItemAssignees {
+  const root = asRecord(data);
+  if (!root) {
+    return { itemId: fallbackItemId, assignees: [] };
+  }
+  let body: Record<string, unknown> = root;
+  for (const name of ITEM_ASSIGNEES_ROOTS) {
+    const nested = asRecord(root[name]);
+    if (nested) {
+      body = nested;
+      break;
+    }
+  }
+  return {
+    itemId: asOptionalString(body.itemId) ?? fallbackItemId,
+    assignees: coerceTransitionTriggers(body.assignees),
+  };
+}
+
+/**
+ * Read the item's current ad-hoc assignees
+ * ({@code GET …/workflow/assignees/{id}}). Empty when nobody is delegated to.
+ * HTTP errors propagate; callers must not treat them as an empty delegation.
+ */
+export async function getItemAssignees(itemId: string): Promise<ItemAssignees> {
+  const id = String(itemId ?? "").trim();
+  if (!id) {
+    throw new Error("getItemAssignees requires itemId");
+  }
+  const data = await get<unknown>(
+    `${PATHS.ITEM_WORKFLOW_ASSIGNEES}${encodeURIComponent(id)}`,
+  );
+  return unwrapItemAssignees(data, id);
+}
+
+/**
+ * Replace the item's ad-hoc assignees
+ * ({@code POST …/workflow/assignees/{id}}). The body uses the wrapped
+ * {@code ItemAssignees} root the sitemanage Jackson provider requires. An
+ * empty list clears the delegation. HTTP 400 (blank id, NUL name),
+ * 403 (not assignee/admin), and 409 (nothing to delegate to, or another
+ * user's checkout) propagate so the host never reports them as a successful
+ * delegation.
+ */
+export async function delegateItemAssignees(
+  itemId: string,
+  assignees: readonly string[] | null | undefined,
+): Promise<ItemAssignees> {
+  const id = String(itemId ?? "").trim();
+  if (!id) {
+    throw new Error("delegateItemAssignees requires itemId");
+  }
+  const data = await post<unknown>(
+    `${PATHS.ITEM_WORKFLOW_ASSIGNEES}${encodeURIComponent(id)}`,
+    { ItemAssignees: { assignees: [...(assignees ?? [])] } },
+  );
+  return unwrapItemAssignees(data, id);
+}

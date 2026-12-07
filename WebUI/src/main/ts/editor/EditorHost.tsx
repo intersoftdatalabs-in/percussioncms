@@ -43,9 +43,12 @@ import {
 } from "../api/contentExplorer/itemCopyApi";
 import {
   changeItemWorkflow,
+  delegateItemAssignees,
+  getItemAssignees,
   getItemWorkflowChoices,
   getItemWorkflowTransitions,
   transitionItem,
+  type ItemAssignees,
   type ItemStateTransition,
   type ItemWorkflowChoices,
 } from "../api/contentExplorer/itemWorkflowApi";
@@ -315,6 +318,10 @@ import {
   isTransitionFocusInside,
 } from "./editorWorkflow";
 import {
+  canSaveDelegation,
+  editorDelegationHttpFailure,
+} from "./editorDelegation";
+import {
   createEditorItem,
   type ItemCreateRequest,
   type ItemCreateResult,
@@ -355,6 +362,7 @@ import { resolveApproveRejectTriggers } from "./editorApproveReject";
 import { EditorScheduledTransitionsPanel } from "./EditorScheduledTransitionsPanel";
 import { EditorWorkflowHistoryPanel } from "./EditorWorkflowHistoryPanel";
 import { EditorWorkflowPanel } from "./EditorWorkflowPanel";
+import { EditorDelegationPanel } from "./EditorDelegationPanel";
 import { EDITOR_MSG } from "./messages";
 import { TranslationsPanel } from "../contentExplorer/TranslationsPanel";
 import {
@@ -672,6 +680,13 @@ export interface EditorHostProps {
     comment?: string,
     adhocAssignees?: readonly string[],
   ) => Promise<unknown>;
+  /** Test seam: current ad-hoc assignees ({@code GET …/workflow/assignees/{id}}). */
+  loadAssignees?: (itemId: string) => Promise<ItemAssignees>;
+  /** Test seam: replace ad-hoc assignees ({@code POST …/workflow/assignees/{id}}). */
+  delegateAssignees?: (
+    itemId: string,
+    assignees: readonly string[],
+  ) => Promise<ItemAssignees>;
   /** Override for comment-required triggers (tests). Replaces the built-in base; the loaded server-driven list still extends it (#5828). */
   commentRequiredTriggers?: readonly string[];
   /** Test seam: sitemanage demand-publish ({@code publish/page|resource/{id}}). */
@@ -1168,6 +1183,8 @@ export function EditorHost({
   loadWorkflowChoices = getItemWorkflowChoices,
   changeWorkflow = changeItemWorkflow,
   runTransition = transitionItem,
+  loadAssignees = getItemAssignees,
+  delegateAssignees = delegateItemAssignees,
   commentRequiredTriggers,
   publishItem = publishEditorItem,
   loadScheduleDates = loadEditorScheduleDates,
@@ -1389,6 +1406,72 @@ export function EditorHost({
   const [currentWorkflowId, setCurrentWorkflowId] = useState("");
   const [selectedWorkflowId, setSelectedWorkflowId] = useState("");
   const [workflowChanged, setWorkflowChanged] = useState(false);
+  /**
+   * Delegation (assignee change, #7811). `delegationCurrent` is the last
+   * server-loaded list; `delegationDraft` is the editable copy. Save posts
+   * the draft and reloads, so the notice names persisted names, never the
+   * draft. Cancel restores the draft from the loaded list without a request.
+   */
+  const [delegationCurrent, setDelegationCurrent] = useState<string[]>([]);
+  const [delegationDraft, setDelegationDraft] = useState<string[]>([]);
+  const [delegationInput, setDelegationInput] = useState("");
+  const [delegationBusy, setDelegationBusy] = useState(false);
+  const [delegationSaved, setDelegationSaved] = useState(false);
+  const [delegationErrorKey, setDelegationErrorKey] = useState<string | null>(
+    null,
+  );
+  const [delegationErrorDetail, setDelegationErrorDetail] = useState("");
+  /**
+   * Delegation-list load failure (#7811). Either the toggle-open load or the
+   * post-save reload throwing surfaces this notice with retry instead of a
+   * silent "nobody assigned" row.
+   */
+  const [delegationLoadFailed, setDelegationLoadFailed] = useState(false);
+  /**
+   * True while the delegation list is loading (#7811). Editing and saving
+   * stay disabled until the persisted list has loaded so a slow GET cannot
+   * clobber a staged draft or send a save against the initial empty list.
+   */
+  const [delegationLoading, setDelegationLoading] = useState(false);
+  /**
+   * Item the delegation state belongs to (#7811). Loads and saves capture
+   * the item they were issued for; a completion for a previous item is
+   * discarded so a pending request cannot contaminate the newly opened item
+   * after navigation.
+   */
+  const delegationItemRef = useRef<string | null>(null);
+  /**
+   * Delegation request generation (#7811). Every load bumps it; a completion
+   * whose generation is stale is discarded. Together with the item guard
+   * above this keeps a late response from clearing another request's loading
+   * flag or overwriting its names.
+   */
+  const delegationGenRef = useRef(0);
+  /**
+   * Reset delegation whenever a different item opens (#7811). The host does
+   * not remount across items (translation open changes contentId in place),
+   * so without this an open panel would keep showing the previous item's
+   * names — and a staged draft saved afterwards would target the new item.
+   */
+  useEffect(() => {
+    delegationItemRef.current = contentId == null ? null : String(contentId);
+    delegationGenRef.current += 1;
+    setDelegationOpen(false);
+    setDelegationCurrent([]);
+    setDelegationDraft([]);
+    setDelegationInput("");
+    setDelegationSaved(false);
+    setDelegationErrorKey(null);
+    setDelegationErrorDetail("");
+    setDelegationLoadFailed(false);
+    setDelegationLoading(false);
+  }, [contentId]);
+  /**
+   * Header delegation toggle (#7811, mirrors the workflow-history toggle).
+   * The section loads only when opened, so edit-mode editor loads never
+   * request assignees until the author asks for them.
+   */
+  const [delegationOpen, setDelegationOpen] = useState(false);
   const [publishBusy, setPublishBusy] = useState(false);
   const [publishDone, setPublishDone] = useState(false);
   const [publishOpen, setPublishOpen] = useState(false);
@@ -3379,6 +3462,184 @@ export function EditorHost({
   }
 
   /**
+   * Load the item's current delegation (#7811). Success replaces both the
+   * loaded list and the editable draft so the section always edits from
+   * persisted names; a failure keeps the previous lists and shows the load
+   * notice with retry instead of a silent "nobody assigned" row.
+   */
+  async function loadDelegation(
+    itemId: string,
+    isCancelled?: () => boolean,
+    /**
+     * Best-effort refresh after a successful write (#7811): the persisted
+     * POST names are already shown, so a reload failure keeps them instead
+     * of raising the load notice. A delegating author may lose read access
+     * with the write itself, making the reload 403 while the save succeeded.
+     */
+    quietReload = false,
+  ): Promise<void> {
+    const alive = (): boolean => !(isCancelled?.() ?? false);
+    const gen = delegationGenRef.current + 1;
+    delegationGenRef.current = gen;
+    const currentGen = (): boolean =>
+      gen === delegationGenRef.current && delegationItemRef.current === itemId;
+    if (alive()) {
+      setDelegationLoading(true);
+    }
+    try {
+      const current = await loadAssignees(itemId);
+      if (!currentGen()) {
+        return;
+      }
+      if (alive()) {
+        setDelegationCurrent([...current.assignees]);
+        setDelegationDraft([...current.assignees]);
+        setDelegationLoadFailed(false);
+      }
+    } catch {
+      if (!currentGen()) {
+        return;
+      }
+      if (alive() && !quietReload) {
+        setDelegationLoadFailed(true);
+      }
+    } finally {
+      if (currentGen() && alive()) {
+        setDelegationLoading(false);
+      }
+    }
+  }
+
+  /**
+   * Retry the delegation load for the same contentId. Success renders the
+   * loaded names; a repeated failure keeps the notice.
+   */
+  async function handleRetryDelegationLoad(): Promise<void> {
+    if (contentId == null) {
+      return;
+    }
+    await loadDelegation(String(contentId));
+  }
+
+  /**
+   * Header delegation toggle (#7811, mirrors the workflow-history toggle).
+   * Closing keeps the staged draft; reopening reloads the persisted names.
+   */
+  async function handleDelegationOpen(): Promise<void> {
+    if (contentId == null || !canEdit) {
+      return;
+    }
+    setDelegationOpen((prev) => !prev);
+    if (delegationOpen) {
+      return;
+    }
+    await loadDelegation(String(contentId));
+  }
+
+  function delegationErrorForGate(reason: string): string | null {
+    if (reason === "nul") {
+      return EDITOR_MSG.DELEGATION_NUL;
+    }
+    return null;
+  }
+
+  function delegationHttpErrorKey(
+    status: number | undefined,
+  ): string {
+    const failure = editorDelegationHttpFailure(status);
+    if (failure === "badRequest") {
+      return EDITOR_MSG.DELEGATION_BAD_REQUEST;
+    }
+    if (failure === "forbidden") {
+      return EDITOR_MSG.DELEGATION_FORBIDDEN;
+    }
+    if (failure === "conflict") {
+      return EDITOR_MSG.DELEGATION_CONFLICT;
+    }
+    return EDITOR_MSG.DELEGATION_FAILED;
+  }
+
+  function addDelegation(): void {
+    const next = normalizeAdhocAssignees([...delegationDraft, delegationInput]);
+    setDelegationDraft(next);
+    setDelegationInput("");
+    setDelegationSaved(false);
+  }
+
+  function removeDelegation(name: string): void {
+    setDelegationDraft((current) => current.filter((entry) => entry !== name));
+    setDelegationSaved(false);
+  }
+
+  function cancelDelegation(): void {
+    setDelegationDraft([...delegationCurrent]);
+    setDelegationInput("");
+    setDelegationErrorKey(null);
+    setDelegationErrorDetail("");
+    setDelegationSaved(false);
+  }
+
+  /**
+   * Save the delegation draft (#7811). The gate stops view/promote, NUL
+   * names, and unchanged drafts before any request. Success clears the
+   * notice state, then reloads the delegation from the server so the
+   * section shows persisted names. HTTP 400/403/409 keep the draft and show
+   * the mapped error — never the saved notice.
+   */
+  async function handleSaveDelegation(): Promise<void> {
+    if (contentId == null || delegationBusy || delegationLoading) {
+      return;
+    }
+    const gate = canSaveDelegation({
+      mode,
+      draft: delegationDraft,
+      current: delegationCurrent,
+    });
+    if (!gate.ok) {
+      setDelegationSaved(false);
+      setDelegationErrorDetail("");
+      setDelegationErrorKey(delegationErrorForGate(gate.reason));
+      return;
+    }
+    setDelegationBusy(true);
+    setDelegationSaved(false);
+    setDelegationErrorKey(null);
+    setDelegationErrorDetail("");
+    const itemId = String(contentId);
+    try {
+      const saved = await delegateAssignees(itemId, delegationDraft);
+      if (delegationItemRef.current !== itemId) {
+        return;
+      }
+      setDelegationCurrent([...saved.assignees]);
+      setDelegationDraft([...saved.assignees]);
+      setDelegationInput("");
+      setDelegationLoadFailed(false);
+      setDelegationSaved(true);
+      // Reload from the server so the section shows persisted names even
+      // when another change lands between the write and the render. The
+      // reload is best-effort: the POST names are already shown with the
+      // saved notice, so a reload failure (including a 403 after delegating
+      // away your own assignment) keeps them instead of raising the load
+      // notice. A reload failure after a transition is likewise silent.
+      await loadDelegation(itemId, undefined, true);
+    } catch (err) {
+      // A rejection that lands after navigating away belongs to the previous
+      // item: leave the new item's panel untouched (busy still resets below).
+      if (delegationItemRef.current !== itemId) {
+        return;
+      }
+      if (!isSessionRedirectError(err)) {
+        const status = isApiError(err) ? err.status : undefined;
+        setDelegationErrorDetail(formatApiError(err, message(EDITOR_MSG.DELEGATION_FAILED)));
+        setDelegationErrorKey(delegationHttpErrorKey(status));
+      }
+    } finally {
+      setDelegationBusy(false);
+    }
+  }
+
+  /**
    * Comment-required triggers actually enforced (#5828): the test-seam
    * override (or the built-in reject-style list) extended with the loaded
    * server-driven `getTransitions` `commentRequiredTriggers` list. The panel
@@ -3409,6 +3670,14 @@ export function EditorHost({
     // Transitions demonstrably load now; drop any earlier panel notice.
     setWorkflowLoadErrorKey(null);
     setWorkflowLoadErrorDetail("");
+    // A transition may itself change the delegation (adhoc assignees), so an
+    // open delegation section reloads from the server too. A closed section
+    // stays unloaded — opening it later loads the persisted names. Best-effort
+    // like the post-save reload: the transition notice already names the new
+    // assignees, so a reload failure stays silent instead of masking it.
+    if (delegationOpen) {
+      await loadDelegation(itemId, undefined, true);
+    }
   }
 
   async function runEditorTransition(
@@ -5936,6 +6205,7 @@ export function EditorHost({
   const showRestore = canRestoreFromEditor(mode) && contentId != null;
   const showWorkflowHistory =
     canViewWorkflowHistoryFromEditor(mode) && contentId != null;
+  const showDelegation = canEdit && contentId != null;
   const showScheduledTransitions =
     canViewScheduledTransitionsFromEditor(mode) && contentId != null;
   const showCreate = canCreateFromEditor(mode);
@@ -6582,6 +6852,23 @@ export function EditorHost({
                 scheduledTransitionsOpen
                   ? EDITOR_MSG.SCHEDULED_TRANSITIONS_HIDE
                   : EDITOR_MSG.SCHEDULED_TRANSITIONS_OPEN,
+              )}
+            </button>
+          ) : null}
+          {showDelegation ? (
+            <button
+              type="button"
+              className={styles.button}
+              data-testid="editor-delegation-toggle"
+              aria-expanded={delegationOpen}
+              aria-controls="editor-workflow-delegation-panel"
+              disabled={delegationBusy || loading || payload == null}
+              onClick={() => void handleDelegationOpen()}
+            >
+              {message(
+                delegationOpen
+                  ? EDITOR_MSG.DELEGATION_HIDE
+                  : EDITOR_MSG.DELEGATION_OPEN,
               )}
             </button>
           ) : null}
@@ -7699,6 +7986,24 @@ export function EditorHost({
                 onWorkflowIdChange={setSelectedWorkflowId}
                 onChangeWorkflow={() => void handleChangeWorkflow()}
                 workflowChanged={workflowChanged}
+              />
+            ) : null}
+            {showDelegation && delegationOpen ? (
+              <EditorDelegationPanel
+                current={delegationCurrent}
+                draft={delegationDraft}
+                input={delegationInput}
+                onInputChange={setDelegationInput}
+                onAdd={() => addDelegation()}
+                onRemove={(name) => removeDelegation(name)}
+                onSave={() => void handleSaveDelegation()}
+                onCancel={() => cancelDelegation()}
+                busy={delegationBusy || delegationLoading || workflowBusy || saving}
+                saved={delegationSaved}
+                errorKey={delegationErrorKey}
+                errorDetail={delegationErrorDetail}
+                loadFailed={delegationLoadFailed}
+                onRetryLoad={() => void handleRetryDelegationLoad()}
               />
             ) : null}
             {showWorkflowHistory && workflowHistoryOpen ? (

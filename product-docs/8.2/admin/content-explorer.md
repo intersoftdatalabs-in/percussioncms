@@ -532,7 +532,31 @@ name and **Workflow transition completed** change only after the call succeeds.
 When that successful transition carried ad-hoc assignees, the host also shows
 **Delegated to {names}** naming those assignees; a transition without assignees
 shows only **Workflow transition completed**. HTTP **400**, **403**, and **409**
-show neither notice and the state name stays.
+show neither notice and the state name stays. In **Edit** mode the header also
+has a **Show delegation** toggle that reads the item's current assignees
+(`GET /services/itemmanagement/workflow/assignees/{id}`) and replaces them
+(`POST /services/itemmanagement/workflow/assignees/{id}`) without running a
+transition: opening the toggle shows **Currently assigned** names the loaded delegation (or nobody when
+the list is empty), **Add assignee** stages a typed user name, and
+**Save assignees** writes the staged list. A successful save shows
+**Assignees updated** and reloads the section from the server, so the current
+row names the persisted assignees; an empty staged list clears the delegation.
+**Cancel** restores the staged list from the loaded delegation and sends
+nothing. An assignee name with a character that cannot be saved is refused
+before the request, and saving an unchanged list sends no request. HTTP
+**400** (rejected names — including a name no eligible workflow role accepts:
+a name lands on every ad-hoc role it is a member of, otherwise on every
+anonymous role, otherwise **Save assignees** is refused naming that user),
+**403** (the author has neither assignee nor admin rights on the item), and **409** (the item's current state allows no
+delegation, or another user holds the checkout) stay on the section as an
+error — the staged names are kept and **Assignees updated** is not shown. When
+the assignees load fails, the section shows a load notice with **Retry**
+instead of a silent empty row; **Retry** reloads the same item's delegation,
+a repeated failure keeps the notice, and a successful reload clears it and
+shows the names. After a successful save the section keeps the saved names
+even when the following reload is refused (for example after delegating away
+your own assignment) — only the initial load shows the load notice. **View** mode shows no delegation toggle and loads no
+assignees.
 HTTP **400**, **403**, and **409** stay on the confirm (or on the workflow region)
 and are not success. **View** mode does not load or run transitions. When the
 transition list (`getTransitions`) or the workflow catalog (`allowedWorkflows`)

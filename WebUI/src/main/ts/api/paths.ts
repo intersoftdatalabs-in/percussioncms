@@ -923,6 +923,10 @@ export const PATHS = {
   get ITEM_WORKFLOW_TRANSITION_WITH_COMMENTS() {
     return `${SERVICES_ROOT}/itemmanagement/workflow/transitionWithComments/`;
   },
+  /** Item ad-hoc assignees (delegation) the editor host may read and replace (#7811). */
+  get ITEM_WORKFLOW_ASSIGNEES() {
+    return `${SERVICES_ROOT}/itemmanagement/workflow/assignees/`;
+  },
   /** Scheduled task management — Feature 993 */
   get SCHEDULED_TASKS() {
     return `${SERVICES_ROOT}/taskmanagement/tasks`;

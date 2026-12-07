@@ -18,9 +18,9 @@ package com.percussion.itemmanagement;
 
 import com.percussion.itemmanagement.data.PSApprovableItem;
 import com.percussion.itemmanagement.data.PSApprovableItems;
+import com.percussion.itemmanagement.service.IPSItemWorkflowService;
 import com.percussion.itemmanagement.service.IPSItemWorkflowService.PSItemWorkflowServiceException;
 import com.percussion.itemmanagement.service.IPSWorkflowHelper;
-import com.percussion.itemmanagement.service.impl.PSItemWorkflowService;
 import com.percussion.pathmanagement.data.PSFolderPermission;
 import com.percussion.share.async.impl.PSAsyncJob;
 import com.percussion.share.dao.IPSFolderHelper;
@@ -47,7 +47,7 @@ public class PSBulkApprovalJob extends PSAsyncJob {
   private static final String APPROVED_ITEM = "Approved";
   private static final String FAILED_APPROVAL_ITEM = "Failed";
 
-  private PSItemWorkflowService itemWorkflowService;
+  private IPSItemWorkflowService itemWorkflowService;
   private IPSWorkflowHelper workflowHelper;
   private IPSFolderHelper folderHelper;
   private IPSIdMapper idMapper;
@@ -202,11 +202,11 @@ public class PSBulkApprovalJob extends PSAsyncJob {
     processedItems.add(item);
   }
 
-  public PSItemWorkflowService getItemWorkflowService() {
+  public IPSItemWorkflowService getItemWorkflowService() {
     return itemWorkflowService;
   }
 
-  public void setItemWorkflowService(PSItemWorkflowService itemWorkflowService) {
+  public void setItemWorkflowService(IPSItemWorkflowService itemWorkflowService) {
     this.itemWorkflowService = itemWorkflowService;
   }
 
