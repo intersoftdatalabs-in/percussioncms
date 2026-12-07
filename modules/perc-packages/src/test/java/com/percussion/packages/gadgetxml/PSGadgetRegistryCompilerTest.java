@@ -79,6 +79,8 @@ class PSGadgetRegistryCompilerTest {
       "/gadgetxml/golden/perc_activity_gadget.component-package.json";
   private static final String GOLDEN_SITEIMPROVE =
       "/gadgetxml/golden/perc_site_improve_gadget.component-package.json";
+  private static final String GOLDEN_MEMBERSHIP =
+      "/gadgetxml/golden/perc_membership_gadget.component-package.json";
   private static final String GOLDEN_CATALOG = "/gadgetxml/golden/gadget-catalog.json";
   private static final String PRODUCT_VERSION = "8.2.0";
 
@@ -830,6 +832,46 @@ class PSGadgetRegistryCompilerTest {
         PSComponentPackageManifestIo.parse(expectedJson),
         reparsed,
         "compiled Siteimprove gadget package must equal golden fixture");
+  }
+
+  @Test
+  void compileMembership_matchesGoldenManifest() throws Exception {
+    PSGadgetRegistryModel model = parseClasspath(FIXTURE_REGISTRY, "GadgetRegistry.xml");
+    PSGadgetRegistryCompileResult result =
+        PSGadgetRegistryCompiler.compile(model, PRODUCT_VERSION);
+
+    // Twentieth migration vertical (issue #7805 / parent #2626): the
+    // Membership kind — third Deprecated-group entry in registry order
+    // after Activity and Siteimprove. Same generic compile: id from the
+    // baseuri leaf, group as catalog category, deprecated palette hiding,
+    // host-ref target. The `baseuri` leaf agrees with the legacy definition
+    // file (`perc_membership_gadget` / `perc_membership_gadget.xml`) while
+    // the single-word display name carries through to name/title/description
+    // verbatim, exactly as the Activity and Siteimprove kinds.
+    PSComponentPackageManifest membership =
+        result.getGadgetPackage("perc_membership_gadget");
+    assertNotNull(membership, "Membership gadget package must be present");
+    PSComponentPackageManifestValidator.validate(membership);
+    assertEquals(Boolean.FALSE, membership.getCatalog().getPaletteVisible());
+
+    String expectedJson = readClasspath(GOLDEN_MEMBERSHIP);
+    PSComponentPackageManifest golden = PSComponentPackageManifestIo.parse(expectedJson);
+    PSComponentPackageManifest reparsed =
+        PSComponentPackageManifestIo.parse(
+            PSComponentPackageManifestIo.toJson(membership));
+
+    assertEquals(golden.getSchemaVersion(), reparsed.getSchemaVersion());
+    assertEquals(golden.getId(), reparsed.getId());
+    assertEquals(golden.getName(), reparsed.getName());
+    assertEquals(golden.getVersion(), reparsed.getVersion());
+    assertEquals(golden.getDescription(), reparsed.getDescription());
+    assertEquals(golden.getPublisher(), reparsed.getPublisher());
+    assertEquals(golden.getCatalog(), reparsed.getCatalog());
+    assertEquals(golden.getResources(), reparsed.getResources());
+    assertEquals(
+        PSComponentPackageManifestIo.parse(expectedJson),
+        reparsed,
+        "compiled Membership gadget package must equal golden fixture");
   }
 
   @Test
