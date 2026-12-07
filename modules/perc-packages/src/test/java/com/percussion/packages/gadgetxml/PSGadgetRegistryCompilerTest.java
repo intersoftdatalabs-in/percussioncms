@@ -77,6 +77,8 @@ class PSGadgetRegistryCompilerTest {
       "/gadgetxml/golden/perc_effectiveness_gadget.component-package.json";
   private static final String GOLDEN_ACTIVITY =
       "/gadgetxml/golden/perc_activity_gadget.component-package.json";
+  private static final String GOLDEN_SITEIMPROVE =
+      "/gadgetxml/golden/perc_site_improve_gadget.component-package.json";
   private static final String GOLDEN_CATALOG = "/gadgetxml/golden/gadget-catalog.json";
   private static final String PRODUCT_VERSION = "8.2.0";
 
@@ -788,6 +790,46 @@ class PSGadgetRegistryCompilerTest {
         PSComponentPackageManifestIo.parse(expectedJson),
         reparsed,
         "compiled Activity gadget package must equal golden fixture");
+  }
+
+  @Test
+  void compileSiteimprove_matchesGoldenManifest() throws Exception {
+    PSGadgetRegistryModel model = parseClasspath(FIXTURE_REGISTRY, "GadgetRegistry.xml");
+    PSGadgetRegistryCompileResult result =
+        PSGadgetRegistryCompiler.compile(model, PRODUCT_VERSION);
+
+    // Nineteenth migration vertical (issue #7799 / parent #2626): the
+    // Siteimprove kind — second Deprecated-group entry in registry order
+    // after Activity. Same generic compile: id from the baseuri leaf, group
+    // as catalog category, deprecated palette hiding, host-ref target. The
+    // `baseuri` leaf agrees with the legacy definition file
+    // (`perc_site_improve_gadget` / `perc_site_improve_gadget.xml`) while the
+    // single-word display name carries through to name/title/description
+    // verbatim, exactly as the Activity kind.
+    PSComponentPackageManifest siteimprove =
+        result.getGadgetPackage("perc_site_improve_gadget");
+    assertNotNull(siteimprove, "Siteimprove gadget package must be present");
+    PSComponentPackageManifestValidator.validate(siteimprove);
+    assertEquals(Boolean.FALSE, siteimprove.getCatalog().getPaletteVisible());
+
+    String expectedJson = readClasspath(GOLDEN_SITEIMPROVE);
+    PSComponentPackageManifest golden = PSComponentPackageManifestIo.parse(expectedJson);
+    PSComponentPackageManifest reparsed =
+        PSComponentPackageManifestIo.parse(
+            PSComponentPackageManifestIo.toJson(siteimprove));
+
+    assertEquals(golden.getSchemaVersion(), reparsed.getSchemaVersion());
+    assertEquals(golden.getId(), reparsed.getId());
+    assertEquals(golden.getName(), reparsed.getName());
+    assertEquals(golden.getVersion(), reparsed.getVersion());
+    assertEquals(golden.getDescription(), reparsed.getDescription());
+    assertEquals(golden.getPublisher(), reparsed.getPublisher());
+    assertEquals(golden.getCatalog(), reparsed.getCatalog());
+    assertEquals(golden.getResources(), reparsed.getResources());
+    assertEquals(
+        PSComponentPackageManifestIo.parse(expectedJson),
+        reparsed,
+        "compiled Siteimprove gadget package must equal golden fixture");
   }
 
   @Test
