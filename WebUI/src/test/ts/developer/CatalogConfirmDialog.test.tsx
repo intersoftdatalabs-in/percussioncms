@@ -90,4 +90,94 @@ describe("CatalogConfirmDialog (#4122)", () => {
     fireEvent.keyDown(window, { key: "Escape" });
     expect(onCancel).toHaveBeenCalledTimes(1);
   });
+
+  it("focuses Cancel on open so Enter cannot confirm (#7822)", () => {
+    render(
+      <CatalogConfirmDialog
+        open
+        busy={false}
+        message={DEV_MSG.SR_DELETE_CONFIRM}
+        onCancel={() => undefined}
+        onConfirm={() => undefined}
+      />,
+    );
+    expect(document.activeElement).toBe(
+      screen.getByTestId("developer-catalog-confirm-cancel"),
+    );
+  });
+
+  it("traps Tab inside the dialog (#7822)", () => {
+    render(
+      <CatalogConfirmDialog
+        open
+        busy={false}
+        message={DEV_MSG.SR_DELETE_CONFIRM}
+        onCancel={() => undefined}
+        onConfirm={() => undefined}
+      />,
+    );
+    const dialog = screen.getByTestId("developer-catalog-confirm-dialog");
+    const cancel = screen.getByTestId("developer-catalog-confirm-cancel");
+    const submit = screen.getByTestId("developer-catalog-confirm-submit");
+    submit.focus();
+    const tab = new KeyboardEvent("keydown", {
+      key: "Tab",
+      bubbles: true,
+      cancelable: true,
+    });
+    dialog.dispatchEvent(tab);
+    expect(tab.defaultPrevented).toBe(true);
+    expect(document.activeElement).toBe(cancel);
+    const shiftTab = new KeyboardEvent("keydown", {
+      key: "Tab",
+      shiftKey: true,
+      bubbles: true,
+      cancelable: true,
+    });
+    dialog.dispatchEvent(shiftTab);
+    expect(shiftTab.defaultPrevented).toBe(true);
+    expect(document.activeElement).toBe(submit);
+  });
+
+  it("returns focus to the opener when the dialog closes (#7822)", () => {
+    const { rerender } = render(
+      <CatalogConfirmDialog
+        open={false}
+        busy={false}
+        message={DEV_MSG.SR_DELETE_CONFIRM}
+        onCancel={() => undefined}
+        onConfirm={() => undefined}
+      />,
+    );
+    const opener = document.createElement("button");
+    opener.setAttribute("data-testid", "opener");
+    document.body.appendChild(opener);
+    try {
+      opener.focus();
+      rerender(
+        <CatalogConfirmDialog
+          open
+          busy={false}
+          message={DEV_MSG.SR_DELETE_CONFIRM}
+          onCancel={() => undefined}
+          onConfirm={() => undefined}
+        />,
+      );
+      expect(document.activeElement).toBe(
+        screen.getByTestId("developer-catalog-confirm-cancel"),
+      );
+      rerender(
+        <CatalogConfirmDialog
+          open={false}
+          busy={false}
+          message={DEV_MSG.SR_DELETE_CONFIRM}
+          onCancel={() => undefined}
+          onConfirm={() => undefined}
+        />,
+      );
+      expect(document.activeElement).toBe(opener);
+    } finally {
+      opener.remove();
+    }
+  });
 });

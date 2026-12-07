@@ -15,8 +15,8 @@
  * limitations under the License.
  */
 
-import React from "react";
-import { useDialogEscape } from "../architecture/useDialogEscape";
+import React, { useRef } from "react";
+import { useDialogEscape, useDialogFocusTrap } from "../architecture/useDialogEscape";
 import { catalogColors } from "./catalogStyles";
 import { DEV_MSG } from "./messages";
 
@@ -53,6 +53,12 @@ const panelStyle: React.CSSProperties = {
 /**
  * In-app confirm for Developer catalog deletes (508/WCAG).
  * Peer: Design {@code DeleteTemplateDialog} + {@code useDialogEscape}.
+ *
+ * <p>#7822: initial focus lands on Cancel (destructive confirm — an
+ * accidental Enter must not confirm) and Tab/Shift+Tab stay inside the
+ * dialog, mirroring contentExplorer RecycleConfirmDialog. Escape + focus
+ * return to the invoking Delete button ride the shared
+ * {@code useDialogEscape} opener capture.</p>
  */
 export function CatalogConfirmDialog({
   open,
@@ -61,7 +67,10 @@ export function CatalogConfirmDialog({
   onCancel,
   onConfirm,
 }: CatalogConfirmDialogProps): React.ReactElement | null {
+  const dialogRef = useRef<HTMLDivElement | null>(null);
+  const cancelRef = useRef<HTMLButtonElement | null>(null);
   useDialogEscape(open, busy, onCancel);
+  useDialogFocusTrap(open, dialogRef, cancelRef);
 
   if (!open) {
     return null;
@@ -69,6 +78,7 @@ export function CatalogConfirmDialog({
 
   return (
     <div
+      ref={dialogRef}
       style={overlayStyle}
       data-testid="developer-catalog-confirm-dialog"
       role="dialog"
@@ -92,6 +102,7 @@ export function CatalogConfirmDialog({
         <div style={{ display: "flex", gap: 8, justifyContent: "flex-end" }}>
           <button
             type="button"
+            ref={cancelRef}
             data-testid="developer-catalog-confirm-cancel"
             disabled={busy}
             onClick={onCancel}
