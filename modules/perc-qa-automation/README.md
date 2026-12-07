@@ -878,15 +878,17 @@ DTS-backed service later: append one entry to `DTS_SERVICES` plus its
 ### Forms confirmation matrix (#6482 / parent #6238)
 
 US3 operator proof that a form submit against the in-cell DTS forms
-service is confirmed **and** retrievable: the visitor submit takes the
-success redirect, and the admin retrieval surface (summaries count +
-CSV export) reflects the submitted entry. The general interaction case
-for forms lives in the matrix above; this spec goes one level deeper
-(submit → retrieve → export round-trip) against the same service.
+service is confirmed **and** retrievable: the confirmation pages render
+their hooks, the visitor submit takes the success redirect, an invalid
+submit lands on the error page, and the admin retrieval surface
+(summaries count + CSV export) reflects the submitted entry. The general
+interaction case for forms lives in the matrix above; this spec goes one
+level deeper (render → submit → validate → retrieve → export round-trip)
+against the same service.
 
 | Item | Value |
 |------|--------|
-| Matrix spec | `frontend/tests/forms-confirmation-matrix.spec.js` (1 service × 3 cases) |
+| Matrix spec | `frontend/tests/forms-confirmation-matrix.spec.js` (1 service × 5 cases) |
 | Helpers | `frontend/tests/helpers/forms-confirmation-matrix.js` (pinned inventory + row builder + validator) |
 | Contract | `contracts/results-matrix.schema.json` (`forms-confirmation-matrix` suite, `dts-cell` cell; + `contracts/results-matrix-forms.example.json`) |
 | Unit | `frontend/tests/unit/forms-confirmation-matrix.test.js` (no live CMS, no DTS cell) |
@@ -929,8 +931,9 @@ self-seeded under a unique `qaconfirm-<stamp>` form name (valid per
 assertions are self-diagnosing: they name the received submit status, the
 before/after summaries totals, and the missing CSV probe marker.
 
-The inventory is closed: three pinned cases (`submitConfirm`,
-`summariesRetrievable`, `csvRetrievable`), one row. Each full matrix run
+The inventory is closed: five pinned cases (`pagesRender`,
+`submitConfirm`, `invalidSubmitErrors`, `summariesRetrievable`,
+`csvRetrievable`), one row. Each full matrix run
 validates the row against the schema and writes
 `frontend/test-results/forms-confirmation-matrix.json` (gitignored).
 

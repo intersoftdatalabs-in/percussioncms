@@ -6,7 +6,9 @@
     "label": "Forms",
     "cell": "dts-cell",
     "cases": {
+      "pagesRender": "skip",
       "submitConfirm": "skip",
+      "invalidSubmitErrors": "skip",
       "summariesRetrievable": "skip",
       "csvRetrievable": "skip"
     },

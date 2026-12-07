@@ -31,6 +31,8 @@ const {
   MATRIX_SUITE,
   MATRIX_SPEC,
   CASE_SUBMIT,
+  CASE_RENDER,
+  CASE_INVALID,
   CASE_SUMMARIES,
   CASE_CSV,
   CASE_NAMES,
@@ -49,6 +51,7 @@ const {
   deliveryAuthHeader,
   probeFormName,
   retrievalDetail,
+  resolveRedirectTarget,
   summariesTotal,
   SUCCESS_PAGE_TESTID,
   SUCCESS_PAGE_COPY,
@@ -64,7 +67,13 @@ const FRONTEND_DIR = path.join(__dirname, "..");
 
 function goodRow() {
   return buildConfirmationRow(
-    { [CASE_SUBMIT]: "pass", [CASE_SUMMARIES]: "pass", [CASE_CSV]: "pass" },
+    {
+      [CASE_RENDER]: "pass",
+      [CASE_SUBMIT]: "pass",
+      [CASE_INVALID]: "pass",
+      [CASE_SUMMARIES]: "pass",
+      [CASE_CSV]: "pass",
+    },
     { spec: MATRIX_SPEC, updated: "2026-11-16" },
   );
 }
@@ -88,8 +97,11 @@ function withEnv(name, value, fn) {
 }
 
 describe("forms-confirmation-matrix helpers (#6482)", () => {
-  it("pins a closed inventory: the forms service with three confirmation cases", () => {
-    assert.deepEqual(CASE_NAMES, [CASE_SUBMIT, CASE_SUMMARIES, CASE_CSV]);
+  it("pins a closed inventory: the forms service with five confirmation cases", () => {
+    assert.deepEqual(
+      CASE_NAMES,
+      [CASE_RENDER, CASE_SUBMIT, CASE_INVALID, CASE_SUMMARIES, CASE_CSV],
+    );
     assert.equal(FORMS_ENTRY.name, "forms");
     assert.equal(FORMS_ENTRY.label, "Forms");
     // Deployment context (war name) pins where Tomcat serves the
@@ -276,17 +288,43 @@ describe("forms-confirmation-matrix helpers (#6482)", () => {
   it("builds schema-valid rows and rolls fail over skip over pass", () => {
     assert.deepEqual(validateConfirmationRow(goodRow()), []);
     const skipped = buildConfirmationRow(
-      { [CASE_SUBMIT]: "pass", [CASE_SUMMARIES]: "skip", [CASE_CSV]: "pass" },
+      {
+        [CASE_RENDER]: "pass",
+        [CASE_SUBMIT]: "pass",
+        [CASE_INVALID]: "skip",
+        [CASE_SUMMARIES]: "skip",
+        [CASE_CSV]: "pass",
+      },
       { spec: MATRIX_SPEC, updated: "2026-11-16" },
     );
     assert.equal(skipped.status, "skip");
     assert.deepEqual(validateConfirmationRow(skipped), []);
     const failed = buildConfirmationRow(
-      { [CASE_SUBMIT]: "pass", [CASE_SUMMARIES]: "skip", [CASE_CSV]: "fail" },
+      {
+        [CASE_RENDER]: "pass",
+        [CASE_SUBMIT]: "pass",
+        [CASE_INVALID]: "skip",
+        [CASE_SUMMARIES]: "skip",
+        [CASE_CSV]: "fail",
+      },
       { spec: MATRIX_SPEC, updated: "2026-11-16" },
     );
     assert.equal(failed.status, "fail");
     assert.deepEqual(validateConfirmationRow(failed), []);
+    // A fail in a render/validation leg rolls the row to fail even when
+    // every retrieval leg passes.
+    const renderFailed = buildConfirmationRow(
+      {
+        [CASE_RENDER]: "fail",
+        [CASE_SUBMIT]: "pass",
+        [CASE_INVALID]: "pass",
+        [CASE_SUMMARIES]: "pass",
+        [CASE_CSV]: "pass",
+      },
+      { spec: MATRIX_SPEC, updated: "2026-11-16" },
+    );
+    assert.equal(renderFailed.status, "fail");
+    assert.deepEqual(validateConfirmationRow(renderFailed), []);
   });
 
   it("rejects rows with unknown cases, bad statuses, or bad dates", () => {
@@ -303,6 +341,28 @@ describe("forms-confirmation-matrix helpers (#6482)", () => {
       "updated must be a YYYY-MM-DD date",
     ]);
     assert.deepEqual(validateConfirmationRow(null), ["row must be an object"]);
+  });
+
+  it("resolves error-redirect targets to absolute URLs", () => {
+    // Absolute targets (submit carried perc_hostUrl) pass through untouched.
+    assert.equal(
+      resolveRedirectTarget(
+        "http://127.0.0.1:9983/perc-form-processor/error.html",
+        "http://other:1/",
+      ),
+      "http://127.0.0.1:9983/perc-form-processor/error.html",
+    );
+    // Origin-relative targets (default, no host prefix) resolve against
+    // the submitting origin.
+    assert.equal(
+      resolveRedirectTarget("/perc-form-processor/error.html", "http://127.0.0.1:9983"),
+      "http://127.0.0.1:9983/perc-form-processor/error.html",
+    );
+    // A trailing slash on the origin never doubles the separator.
+    assert.equal(
+      resolveRedirectTarget("/perc-form-processor/error.html", "http://127.0.0.1:9983/"),
+      "http://127.0.0.1:9983/perc-form-processor/error.html",
+    );
   });
 
   it("covers the shared results-matrix schema and the forms example", () => {
@@ -330,6 +390,14 @@ describe("forms-confirmation-matrix helpers (#6482)", () => {
           (branch.required || []).includes(CASE_CSV),
       ),
       "schema cases cover the retrieval cases",
+    );
+    assert.ok(
+      schema.properties.cases.anyOf.some(
+        (branch) =>
+          (branch.required || []).includes(CASE_RENDER) &&
+          (branch.required || []).includes(CASE_INVALID),
+      ),
+      "schema cases cover the render + validation legs (#7823)",
     );
     const examplePath = path.join(MODULE_DIR, "contracts", "results-matrix-forms.example.json");
     const example = JSON.parse(fs.readFileSync(examplePath, "utf8"));
@@ -444,9 +512,18 @@ describe("forms-confirmation-matrix helpers (#6482)", () => {
       spec.includes("qa-seed-widget-fixtures"),
       "credential seeding path named for operators",
     );
-    for (const name of ["CASE_SUBMIT", "CASE_SUMMARIES", "CASE_CSV"]) {
+    for (const name of ["CASE_RENDER", "CASE_SUBMIT", "CASE_INVALID", "CASE_SUMMARIES", "CASE_CSV"]) {
       assert.ok(spec.includes(name), `spec implements the ${name} case`);
     }
+    assert.ok(spec.includes("confirmation pages render"), "pages-render leg declared");
+    assert.ok(
+      spec.includes("invalid submit lands on the error page"),
+      "validation round-trip leg declared",
+    );
+    assert.ok(
+      spec.includes("resolveRedirectTarget"),
+      "error landing resolves through the shared redirect helper",
+    );
     assert.ok(spec.includes("submit confirms"), "submit-confirm case declared");
     assert.ok(
       spec.includes("must answer 200 (HTTP "),

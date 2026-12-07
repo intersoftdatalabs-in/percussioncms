@@ -2585,7 +2585,14 @@ The visitor-facing confirmation pages keep stable hooks for automation:
 the success page carries `data-testid="forms-confirmation-success"`
 (announced as a polite status) and the error page carries
 `data-testid="forms-confirmation-error"` (announced as an alert), both
-with the long-standing user-visible wording. Custom `perc_successUrl` /
+with the long-standing user-visible wording. Both pages are served at
+the deployment-context root (`GET /perc-form-processor/success.html`,
+`GET /perc-form-processor/error.html`, no role required), so a plain
+read of each page proves the render leg with no fixture. A submit that
+omits the form name exercises the validation round-trip: the service
+answers the error redirect (`302` to
+`/perc-form-processor/error.html`), and following it lands on the error
+page — nothing is stored. Custom `perc_successUrl` /
 `perc_errorUrl` redirects bypass these pages; the default redirect
 targets the service's own success page under its deployment context.
 The default targets are served by the service itself (`GET

@@ -17,13 +17,26 @@
 /**
  * Closed inventory + results-matrix row helpers for the US3 forms
  * confirmation matrix (#6482 / parent #6238): submit a form against the
- * in-cell DTS forms service and prove the confirmation is retrievable.
+ * in-cell DTS forms service and prove the confirmation is retrievable:
+ * the confirmation pages render their hooks, the visitor submit takes
+ * the success redirect, and an invalid submit lands on the error page.
  *
- * <p>Three pinned cases, one row:</p>
+ * <p>Five pinned cases, one row:</p>
  * <ul>
+ *   <li>{@code pagesRender} — the open confirmation surface: {@code GET
+ *   <context>/success.html} and {@code GET <context>/error.html} answer
+ *   200 carrying the stable {@code data-testid} hook plus the user-visible
+ *   copy (served by {@code PSFormConfirmationResource} at the
+ *   deployment-context root). No credentials needed.</li>
  *   <li>{@code submitConfirm} — the open visitor surface: {@code POST
  *   <context>/forms/form/collect/} takes the success redirect (HTTP 302 to
  *   {@code /success.html}). No credentials needed.</li>
+ *   <li>{@code invalidSubmitErrors} — the validation round-trip:
+ *   {@code POST <context>/forms/form/collect/} without
+ *   {@code perc_formName} takes the error redirect (HTTP 302 to
+ *   {@code /perc-form-processor/error.html}) and the redirect target
+ *   answers 200 carrying the error hook plus the error copy. No
+ *   credentials needed; nothing is stored.</li>
  *   <li>{@code summariesRetrievable} — the admin retrieval surface:
  *   {@code GET <context>/forms/form/cms/{form}} summaries report exactly
  *   one more submission after the probe submit than before.</li>
@@ -74,9 +87,17 @@ const SCHEMA_FILE = "results-matrix.schema.json";
 const EXAMPLE_FILE = "results-matrix-forms.example.json";
 
 const CASE_SUBMIT = "submitConfirm";
+const CASE_RENDER = "pagesRender";
+const CASE_INVALID = "invalidSubmitErrors";
 const CASE_SUMMARIES = "summariesRetrievable";
 const CASE_CSV = "csvRetrievable";
-const CASE_NAMES = Object.freeze([CASE_SUBMIT, CASE_SUMMARIES, CASE_CSV]);
+const CASE_NAMES = Object.freeze([
+  CASE_RENDER,
+  CASE_SUBMIT,
+  CASE_INVALID,
+  CASE_SUMMARIES,
+  CASE_CSV,
+]);
 
 /**
  * Stable automation hooks on the DTS forms confirmation pages
@@ -164,6 +185,28 @@ function retrievalDetail(probedPath, status, location = null) {
   return `GET ${probedPath} answered HTTP ${status}${at}`;
 }
 
+/**
+ * Resolves a redirect {@code Location} header to an absolute URL string.
+ * The forms service answers the error path either as an absolute URL
+ * (when the submit carried {@code perc_hostUrl}, see
+ * {@code PSFormRestService.handleError}) or as an origin-relative path
+ * (default, no host prefix). Absolute targets pass through untouched;
+ * origin-relative targets resolve against the submitting origin. Pure
+ * string shaping (no Playwright objects) so plain {@code node --test}
+ * unit tests cover it.
+ *
+ * @param {string} location redirect target from the response {@code Location} header
+ * @param {string} fallbackOrigin submitting origin (e.g. {@code https://cell:port})
+ * @returns {string} absolute URL string of the redirect target
+ */
+function resolveRedirectTarget(location, fallbackOrigin) {
+  if (typeof location === "string" && /^https?:\/\//i.test(location)) {
+    return location;
+  }
+  const base = String(fallbackOrigin || "").replace(/\/$/, "");
+  const path = String(location || "");
+  return `${base}${path.startsWith("/") ? "" : "/"}${path}`;
+}
 /**
  * The pinned forms service entry. {@code context} is the DTS Tomcat
  * context path (war name {@code perc-form-processor}); {@code root} is the
@@ -326,33 +369,31 @@ function pageHasConfirmationMarker(html, marker) {
 /**
  * Builds the one results-matrix row for the pinned forms entry. The row
  * shape mirrors {@code contracts/results-matrix.schema.json}; see
- * {@link validateConfirmationRow}.
+ * {@link validateConfirmationRow}.</p>
  *
- * @param {{ submitConfirm: string, summariesRetrievable: string, csvRetrievable: string }} caseResults
+ * <p>Status rolls fail over skip over pass across all five cases.</p>
+ *
+ * @param {{ pagesRender: string, submitConfirm: string, invalidSubmitErrors: string, summariesRetrievable: string, csvRetrievable: string }} caseResults
  * @param {{ spec?: string, updated?: string }} [options]
  * @returns {object}
  */
 function buildConfirmationRow(caseResults, options = {}) {
-  const status = caseResults[CASE_SUBMIT] === "fail"
-    || caseResults[CASE_SUMMARIES] === "fail"
-    || caseResults[CASE_CSV] === "fail"
+  const status = CASE_NAMES.some((name) => caseResults[name] === "fail")
     ? "fail"
-    : caseResults[CASE_SUBMIT] === "skip"
-      || caseResults[CASE_SUMMARIES] === "skip"
-      || caseResults[CASE_CSV] === "skip"
+    : CASE_NAMES.some((name) => caseResults[name] === "skip")
       ? "skip"
       : "pass";
+  const cases = {};
+  for (const name of CASE_NAMES) {
+    cases[name] = caseResults[name];
+  }
   return {
     suite: MATRIX_SUITE,
     spec: options.spec || MATRIX_SPEC,
     contentType: FORMS_ENTRY.name,
     label: FORMS_ENTRY.label,
     cell: MATRIX_CELLS[0],
-    cases: {
-      [CASE_SUBMIT]: caseResults[CASE_SUBMIT],
-      [CASE_SUMMARIES]: caseResults[CASE_SUMMARIES],
-      [CASE_CSV]: caseResults[CASE_CSV],
-    },
+    cases,
     status,
     updated: options.updated || new Date().toISOString().slice(0, 10),
   };
@@ -450,6 +491,8 @@ module.exports = {
   SCHEMA_FILE,
   EXAMPLE_FILE,
   CASE_SUBMIT,
+  CASE_RENDER,
+  CASE_INVALID,
   CASE_SUMMARIES,
   CASE_CSV,
   CASE_NAMES,
@@ -473,6 +516,7 @@ module.exports = {
   deliveryAuthHeader,
   probeFormName,
   retrievalDetail,
+  resolveRedirectTarget,
   summariesTotal,
   pageHasConfirmationMarker,
   buildConfirmationRow,
