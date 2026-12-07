@@ -960,6 +960,7 @@ Evidence matrix (re-run on editor-surface changes):
 | Keyboard-only toolbar/picker flows | `TipTapEditorChrome.a11y.test.tsx` (browse, search, and pick through focus + activation; no pointer-only targets) | `editor-host-tiptap-editor-chrome-a11y.spec.js` (focus + **Enter** managed-link pick, **Tab** chrome walk) |
 | Screen-reader announcements | `TipTapEditorChrome.a11y.test.tsx` (invalid-host `aria-invalid`/`aria-describedby` wiring, summary entry order, jump-to-body focus) | `editor-host-tiptap-editor-chrome-a11y.spec.js` (summary `role="alert"` smoke, entry jumps into the TipTap body) plus `editor-host-field-error-summary-tiptap-jump.spec.js` |
 | Focus order with editor chrome | `TipTapEditorChrome.a11y.test.tsx` (parity toolbar → Percussion bar → body, one Tab stop per toolbar) | `editor-host-tiptap-editor-chrome-a11y.spec.js` (**Tab**/**Shift+Tab** walk) |
+| Percussion plugin dialogs keyboard + screen-reader contract | `TipTapPercussionBar.a11y.test.tsx` (`it.each` over all six dialogs: labelled `role="dialog"`, focus-in, **Escape** focus-return, caret-key isolation, picker focus contract) | `editor-host-tiptap-perc-dialogs-a11y.spec.js` (#7820: per-dialog label/focus-in/**Tab**/**Escape** legs for inline image, inline template, insert HTML, global variable, and HTML source — inline link already legged in `editor-host-tiptap-a11y.spec.js`) plus the WCAG 2.2 AA axe gate with the image dialog open |
 
 ## Sites list and Create Site
 
