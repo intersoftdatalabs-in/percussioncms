@@ -590,8 +590,7 @@ After (normalized `perc_google_setup_gadget/component-package.json`, trimmed):
 Same generic compile once more — `lowercase_with_underscores` id changes
 nothing: the id is still the `baseuri` leaf and the non-deprecated gadget
 keeps `paletteVisible: true`, exactly as the Bulk Upload/Comments/Cookie
-Consent kinds. Remaining kinds (Widget Configuration, …) follow
-this identical compile (see the per-kind goldens under
+Consent kinds. All twenty-one kinds are now migrated (see the per-kind goldens under
 `modules/perc-packages/src/test/resources/gadgetxml/golden/`).
 
 Tenth worked kind (Iframe, next non-deprecated Percussion-group entry in
@@ -630,8 +629,7 @@ After (normalized `perc_iframe_gadget/component-package.json`, trimmed):
 
 Same generic compile yet again — single-word display name changes nothing:
 the name carries through to `name`/`title`/`description` verbatim while the
-id stays the `baseuri` leaf. Remaining kinds (Widget Configuration, …)
-follow this identical compile (see the per-kind goldens under
+id stays the `baseuri` leaf. All twenty-one kinds are now migrated (see the per-kind goldens under
 `modules/perc-packages/src/test/resources/gadgetxml/golden/`).
 
 Eleventh worked kind (Pages By Status, next non-deprecated
@@ -672,8 +670,7 @@ Same generic compile once more — a multi-word display name with a
 `baseuri` leaf that differs from the display words changes nothing: the id
 is still the `baseuri` leaf and the non-deprecated gadget keeps
 `paletteVisible: true`, exactly as the Bulk Upload/Comments/Cookie Consent
-kinds. Remaining kinds (Widget Configuration, …) follow this identical
-compile (see the per-kind goldens under
+kinds. All twenty-one kinds are now migrated (see the per-kind goldens under
 `modules/perc-packages/src/test/resources/gadgetxml/golden/`).
 
 Twelfth worked kind (Process Monitor, next non-deprecated
@@ -756,7 +753,7 @@ After (normalized `perc_reports_gadget/component-package.json`, trimmed):
 Same generic compile once more — a single-word display name changes
 nothing: the name carries through to `name`/`title`/`description`
 verbatim while the id stays the `baseuri` leaf, exactly as the Iframe
-kind. Remaining kinds (Widget Configuration, …) follow this identical compile (see
+kind. All twenty-one kinds are now migrated (see
 the per-kind goldens under
 `modules/perc-packages/src/test/resources/gadgetxml/golden/`).
 
@@ -798,8 +795,7 @@ Same generic compile once more — a multi-word acronym display name whose
 `baseuri` leaf matches neither the display words nor the legacy definition
 file changes nothing: the id is still the `baseuri` leaf and the
 non-deprecated gadget keeps `paletteVisible: true`, exactly as the Pages By
-Status and Process Monitor kinds. Remaining kinds (Widget Configuration, …)
-follow this identical compile (see the per-kind goldens under
+Status and Process Monitor kinds. All twenty-one kinds are now migrated (see the per-kind goldens under
 `modules/perc-packages/src/test/resources/gadgetxml/golden/`).
 
 Fifteenth worked kind (Sitewide Framework, next non-deprecated
@@ -841,7 +837,7 @@ Same generic compile once more — a multi-word display name whose
 legacy definition file changes nothing: the id is still the `baseuri` leaf
 and the non-deprecated gadget keeps `paletteVisible: true`, exactly as the
 Blogs, Assets By Status, Forms Tracker, Global Variables, and Process
-Monitor kinds. Remaining kinds (Widget Configuration, …) follow this identical compile
+Monitor kinds. All twenty-one kinds are now migrated
 (see the per-kind goldens under
 `modules/perc-packages/src/test/resources/gadgetxml/golden/`).
 
@@ -883,8 +879,7 @@ Same generic compile once more — a single-word display name whose
 `lowercase_with_underscores` `baseuri` leaf agrees with the legacy
 definition file changes nothing: the id is still the `baseuri` leaf and
 the non-deprecated gadget keeps `paletteVisible: true`, exactly as the
-Reports and Iframe kinds. Remaining kinds (Widget Configuration, …) follow this
-identical compile (see the per-kind goldens under
+Reports and Iframe kinds. All twenty-one kinds are now migrated (see the per-kind goldens under
 `modules/perc-packages/src/test/resources/gadgetxml/golden/`).
 
 Seventeenth worked kind (What's Working, last non-deprecated
@@ -925,8 +920,7 @@ Same generic compile once more — a multi-word display name with an
 apostrophe whose `lowercase_with_underscores` `baseuri` leaf agrees with
 the legacy definition file changes nothing: the id is still the `baseuri`
 leaf and the non-deprecated gadget keeps `paletteVisible: true`, exactly
-as the SEO Audit kind. Remaining kinds (Deprecated-group Widget Configuration, …)
-follow this identical compile, with `paletteVisible: false` for the
+as the SEO Audit kind. All twenty-one kinds are now migrated, with `paletteVisible: false` for the
 deprecated group (see the per-kind goldens under
 `modules/perc-packages/src/test/resources/gadgetxml/golden/`).
 
@@ -971,8 +965,7 @@ the group carries through to the catalog category verbatim, exactly as
 the Welcome kind. The only delta from the seventeen non-deprecated
 verticals is the group: `Deprecated` flips `paletteVisible` to `false`
 (the gadget stays listed but leaves the palette), per the compiler's
-deprecated rule. Remaining kinds (Widget
-Configuration) follow this identical compile (see the per-kind goldens
+deprecated rule. All twenty-one kinds are now migrated (see the per-kind goldens
 under `modules/perc-packages/src/test/resources/gadgetxml/golden/`).
 
 Nineteenth worked kind (Siteimprove, second Deprecated-group entry in
@@ -1016,8 +1009,7 @@ the group carries through to the catalog category verbatim, exactly as
 the Activity kind. The only delta from the seventeen non-deprecated
 verticals is the group: `Deprecated` flips `paletteVisible` to `false`
 (the gadget stays listed but leaves the palette), per the compiler's
-deprecated rule. Remaining kinds (Widget Configuration)
-follow this identical compile (see the per-kind goldens under
+deprecated rule. All twenty-one kinds are now migrated (see the per-kind goldens under
 `modules/perc-packages/src/test/resources/gadgetxml/golden/`).
 
 Twentieth worked kind (Membership, third Deprecated-group entry in
@@ -1064,6 +1056,53 @@ non-deprecated verticals is the group: `Deprecated` flips
 palette), per the compiler's deprecated rule. Remaining kind (Widget
 Configuration) follows this identical compile (see the per-kind goldens
 under `modules/perc-packages/src/test/resources/gadgetxml/golden/`).
+
+Twenty-first worked kind (Widget Configuration, fourth and final
+Deprecated-group entry in registry order after Activity, Siteimprove,
+and Membership — one kind per migration vertical, parent #2626 — and
+the last unmigrated kind in the registry). Before:
+
+```xml
+		<gadget name="Widget Configuration"
+			baseuri="/cm/gadgets/repository/PercWidgetConfigGadget"
+			file="PercWidgetConfigGadget.xml" />
+```
+
+After (normalized `PercWidgetConfigGadget/component-package.json`, trimmed):
+
+```json
+{
+  "schemaVersion": "1.0",
+  "id": "PercWidgetConfigGadget",
+  "name": "Widget Configuration",
+  "version": "8.2.0",
+  "description": "Dashboard gadget package for 'Widget Configuration' (group=Deprecated)",
+  "catalog": {
+    "kind": "gadget",
+    "title": "Widget Configuration",
+    "category": "Deprecated",
+    "paletteVisible": false
+  },
+  "resources": [
+    {
+      "path": "resources/host-ref.txt",
+      "target": "cm/gadgets/repository/PercWidgetConfigGadget"
+    }
+  ]
+}
+```
+
+Same generic compile once more — a multi-word display name whose
+`Perc*` PascalCase `baseuri` leaf agrees with the legacy definition
+file changes nothing: the id is still the `baseuri` leaf and the group
+carries through to the catalog category verbatim, exactly as the Forms
+Tracker, Global Variables, and Process Monitor kinds. The only delta
+from the seventeen non-deprecated verticals is the group: `Deprecated`
+flips `paletteVisible` to `false` (the gadget stays listed but leaves
+the palette), per the compiler's deprecated rule. With this vertical
+the registry inventory is fully migrated — every gadget in
+`GadgetRegistry.xml` has a per-kind golden under
+`modules/perc-packages/src/test/resources/gadgetxml/golden/`.
 
 ## Typical emitted layout
 
