@@ -37,6 +37,7 @@ import com.percussion.share.dao.impl.PSContentItem;
 import com.percussion.share.service.exception.PSDataServiceException;
 import java.util.HashMap;
 import java.util.Map;
+import java.util.Set;
 import org.apache.commons.lang3.StringUtils;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
@@ -202,38 +203,68 @@ public class PSPageChangeHandler implements IPSPageChangeListener {
       var assets = widgetAssetRelationshipService.getLocalAssets(page.getId());
       var workFlowService =
           (IPSItemWorkflowService) getWebApplicationContext().getBean("workflowRestService");
-
-      if (assets != null) {
-        for (var assetId : assets) {
-          try {
-            var asset = contentItemDao.find(assetId);
-            if (BLOG_POST_ASSET_TYPE.equals(asset.getType())) {
-              var pageFields = page.getFields();
-              var pageTitle = (String) pageFields.get(PAGE_LINK_TEXT_FIELD_NAME);
-
-              var assetFields = asset.getFields();
-              if (assetFields.containsKey(BLOG_POST_WIDGET_TITLE)) {
-                assetFields.put(BLOG_POST_WIDGET_TITLE, pageTitle);
-
-                if (!workFlowService.isCheckedOutToCurrentUser(asset.getId())) {
-                  workFlowService.checkOut(asset.getId());
-                }
-
-                contentItemDao.save(asset);
-              }
-              break;
-            }
-          } catch (PSDataServiceException
-              | IPSItemWorkflowService.PSItemWorkflowServiceException e) {
-            log.warn("Error updating Linked Title. Error:{}", PSExceptionUtils.getMessageForLog(e));
-            log.debug(PSExceptionUtils.getDebugMessageForLog(e));
-          }
-        }
-      }
+      syncFirstBlogPostWidgetTitle(page, assets, workFlowService);
     } catch (IPSWidgetAssetRelationshipService.PSWidgetAssetRelationshipServiceException e) {
-      log.warn("Error updating Linked Title. Error:{}", PSExceptionUtils.getMessageForLog(e));
-      log.debug(PSExceptionUtils.getDebugMessageForLog(e));
+      logLinkedTitleWarning(e);
     }
+  }
+
+  /**
+   * Syncs the page title into the first blog-post widget found among the page assets. Assets
+   * after the first blog-post widget are left untouched.
+   */
+  private void syncFirstBlogPostWidgetTitle(
+      PSContentItem page, Set<String> assets, IPSItemWorkflowService workFlowService) {
+    if (assets == null) {
+      return;
+    }
+    for (var assetId : assets) {
+      if (trySyncBlogPostWidgetTitle(page, assetId, workFlowService)) {
+        break;
+      }
+    }
+  }
+
+  /**
+   * Syncs a single asset when it is a blog-post widget.
+   *
+   * @return {@code true} when the asset was a blog-post widget (whether or not its title field
+   *     needed an update), so the caller stops after the first one; {@code false} otherwise.
+   */
+  private boolean trySyncBlogPostWidgetTitle(
+      PSContentItem page, String assetId, IPSItemWorkflowService workFlowService) {
+    try {
+      var asset = contentItemDao.find(assetId);
+      if (!BLOG_POST_ASSET_TYPE.equals(asset.getType())) {
+        return false;
+      }
+      saveBlogPostWidgetTitle(asset, page, workFlowService);
+      return true;
+    } catch (PSDataServiceException | IPSItemWorkflowService.PSItemWorkflowServiceException e) {
+      logLinkedTitleWarning(e);
+      return false;
+    }
+  }
+
+  /** Copies the page link title into the blog-post widget title field and saves the asset. */
+  private void saveBlogPostWidgetTitle(
+      PSContentItem asset, PSContentItem page, IPSItemWorkflowService workFlowService)
+      throws PSDataServiceException, IPSItemWorkflowService.PSItemWorkflowServiceException {
+    var assetFields = asset.getFields();
+    if (!assetFields.containsKey(BLOG_POST_WIDGET_TITLE)) {
+      return;
+    }
+    var pageTitle = (String) page.getFields().get(PAGE_LINK_TEXT_FIELD_NAME);
+    assetFields.put(BLOG_POST_WIDGET_TITLE, pageTitle);
+    if (!workFlowService.isCheckedOutToCurrentUser(asset.getId())) {
+      workFlowService.checkOut(asset.getId());
+    }
+    contentItemDao.save(asset);
+  }
+
+  private static void logLinkedTitleWarning(Exception e) {
+    log.warn("Error updating Linked Title. Error:{}", PSExceptionUtils.getMessageForLog(e));
+    log.debug(PSExceptionUtils.getDebugMessageForLog(e));
   }
 
   /**
