@@ -81,6 +81,8 @@ class PSGadgetRegistryCompilerTest {
       "/gadgetxml/golden/perc_site_improve_gadget.component-package.json";
   private static final String GOLDEN_MEMBERSHIP =
       "/gadgetxml/golden/perc_membership_gadget.component-package.json";
+  private static final String GOLDEN_WIDGET_CONFIGURATION =
+      "/gadgetxml/golden/PercWidgetConfigGadget.component-package.json";
   private static final String GOLDEN_CATALOG = "/gadgetxml/golden/gadget-catalog.json";
   private static final String PRODUCT_VERSION = "8.2.0";
 
@@ -872,6 +874,48 @@ class PSGadgetRegistryCompilerTest {
         PSComponentPackageManifestIo.parse(expectedJson),
         reparsed,
         "compiled Membership gadget package must equal golden fixture");
+  }
+
+  @Test
+  void compileWidgetConfiguration_matchesGoldenManifest() throws Exception {
+    PSGadgetRegistryModel model = parseClasspath(FIXTURE_REGISTRY, "GadgetRegistry.xml");
+    PSGadgetRegistryCompileResult result =
+        PSGadgetRegistryCompiler.compile(model, PRODUCT_VERSION);
+
+    // Twenty-first migration vertical (issue #7806 / parent #2626): the
+    // Widget Configuration kind — fourth and final Deprecated-group entry
+    // in registry order after Activity, Siteimprove, and Membership, and
+    // the last unmigrated kind in the registry. Same generic compile: id
+    // from the baseuri leaf, group as catalog category, deprecated palette
+    // hiding, host-ref target. The multi-word display name carries through
+    // to name/title/description verbatim while the `Perc*` PascalCase
+    // `baseuri` leaf (`PercWidgetConfigGadget`) agrees with the legacy
+    // definition file (`PercWidgetConfigGadget.xml`), exactly as the Forms
+    // Tracker, Global Variables, and Process Monitor kinds.
+    PSComponentPackageManifest widgetConfiguration =
+        result.getGadgetPackage("PercWidgetConfigGadget");
+    assertNotNull(widgetConfiguration, "Widget Configuration gadget package must be present");
+    PSComponentPackageManifestValidator.validate(widgetConfiguration);
+    assertEquals(Boolean.FALSE, widgetConfiguration.getCatalog().getPaletteVisible());
+
+    String expectedJson = readClasspath(GOLDEN_WIDGET_CONFIGURATION);
+    PSComponentPackageManifest golden = PSComponentPackageManifestIo.parse(expectedJson);
+    PSComponentPackageManifest reparsed =
+        PSComponentPackageManifestIo.parse(
+            PSComponentPackageManifestIo.toJson(widgetConfiguration));
+
+    assertEquals(golden.getSchemaVersion(), reparsed.getSchemaVersion());
+    assertEquals(golden.getId(), reparsed.getId());
+    assertEquals(golden.getName(), reparsed.getName());
+    assertEquals(golden.getVersion(), reparsed.getVersion());
+    assertEquals(golden.getDescription(), reparsed.getDescription());
+    assertEquals(golden.getPublisher(), reparsed.getPublisher());
+    assertEquals(golden.getCatalog(), reparsed.getCatalog());
+    assertEquals(golden.getResources(), reparsed.getResources());
+    assertEquals(
+        PSComponentPackageManifestIo.parse(expectedJson),
+        reparsed,
+        "compiled Widget Configuration gadget package must equal golden fixture");
   }
 
   @Test
