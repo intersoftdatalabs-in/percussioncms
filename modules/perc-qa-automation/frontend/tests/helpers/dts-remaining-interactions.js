@@ -17,8 +17,9 @@
 
 /**
  * Closed inventory + results-matrix row helpers for the US3 remaining
- * DTS-backed widget operations (#7737 / parent #6238): the live HTTP
- * contracts the aggregate interaction matrix (#6241) does not cover.
+ * DTS-backed widget operations (#7737, extended #7844 / parent #6238):
+ * the live HTTP contracts the aggregate interaction matrix (#6241)
+ * does not cover.
  *
  * <p>The six deployed DTS wars are covered one happy path each by
  * {@code tests/helpers/dts-interaction-matrix.js} (vote persists, feed
@@ -39,6 +40,12 @@
  *   metadata war;</li>
  *   <li>archiveList — {@code percArchiveList} posts {@code /blogs/get} on
  *   the metadata war.</li>
+ *   <li>categories — {@code percCategoryList} posts
+ *   {@code /categories/get} on the metadata war (#7844);</li>
+ *   <li>tags — {@code percTagList} posts {@code /tags/get} on the
+ *   metadata war (#7844);</li>
+ *   <li>blogPost — {@code percBlogPost} posts {@code /blog/getCurrent}
+ *   on the metadata war (#7844).</li>
  * </ul>
  *
  * <p>Two-level skip contract (mirrors the aggregate): without
@@ -49,10 +56,13 @@
  * The likes, consent-submit, and blog-tracker legs self-seed with unique
  * per-run markers so they go green on any DTS cell; the consent-export
  * retrieval leg rides the deliverymanager credential and skips by name
- * without it (same shape as the forms summaries retrieval, #6375), and
+ * without it (same shape as the forms summaries retrieval, #6375),
  * the archive-list leg skips by name when the cell index holds no rows
  * for the probe site yet (content proof stays with the metadata-index
- * deep matrix).</p>
+ * deep matrix), and the categories/tags/blogPost aggregation reads
+ * (#7844) assert the endpoint contract (200 + result shape) — a fresh
+ * cell answers empty shapes, so only an unreachable war or a 404 probe
+ * skips by name.</p>
  *
  * <p>URL paths below use {@code /} (web origins, not OS file paths). File
  * paths are joined with {@code node:path} so the suite stays portable.</p>
@@ -76,7 +86,7 @@ const CASE_NAMES = Object.freeze([CASE_INTERACT]);
 const RESULT_STATUSES = Object.freeze(["pass", "fail", "skip"]);
 const MATRIX_CELLS = Object.freeze(["dts-cell"]);
 
-const OPERATION_NAME_PATTERN = /^(likes|consent|blogTracker|archiveList)$/;
+const OPERATION_NAME_PATTERN = /^(likes|consent|blogTracker|archiveList|categories|tags|blogPost)$/;
 const DATE_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
 
 /** Skip reason when no DTS-providing cell is configured (shared cell contract). */
@@ -175,10 +185,15 @@ function skipNoRetrieval(entry, detail) {
  * {@code livenessContext}/{@code livenessRoot} select the war whose
  * {@code HEAD <root>/csrf} probe the leg rides (likes shares the
  * comments war with the aggregate comments service, so it rides the
- * sibling {@code /comment/csrf}); {@code fixtureEnv} names the env var
+ * sibling {@code /comment/csrf}; every metadata-war operation rides the
+ * shared {@code /metadata/csrf}); {@code fixtureEnv} names the env var
  * selecting the seeded fixture resource (with {@code fixtureDefault});
  * {@code widget} names the shipped widget whose client proves the call
- * shape.</p>
+ * shape. The categories/tags/blogPost legs (#7844) query the metadata
+ * index read-only, so a fresh cell answers 200 with empty shapes (empty
+ * array, empty tag list, empty blog result) — the fixture skip only
+ * names an unreachable war or a 404 probe site, never an empty index;
+ * content proof stays with the metadata-index deep matrix.</p>
  */
 const REMAINING_OPERATIONS = Object.freeze([
   Object.freeze({
@@ -232,6 +247,45 @@ const REMAINING_OPERATIONS = Object.freeze([
     fixtureEnv: "DTS_FIXTURE_SITE",
     fixtureDefault: "EnterpriseInvestments",
     interaction: "archive answers: POST /blogs/get returns the year-bucketed blog list for the probe site",
+  }),
+  Object.freeze({
+    name: "categories",
+    label: "Categories",
+    widget: "percCategoryList",
+    context: "perc-metadata-services",
+    root: "/metadata",
+    livenessContext: "perc-metadata-services",
+    livenessRoot: "/metadata",
+    csrf: "/metadata/csrf",
+    fixtureEnv: "DTS_FIXTURE_SITE",
+    fixtureDefault: "EnterpriseInvestments",
+    interaction: "categories aggregate: POST /categories/get returns the category summary list for the probe site",
+  }),
+  Object.freeze({
+    name: "tags",
+    label: "Tags",
+    widget: "percTagList",
+    context: "perc-metadata-services",
+    root: "/metadata",
+    livenessContext: "perc-metadata-services",
+    livenessRoot: "/metadata",
+    csrf: "/metadata/csrf",
+    fixtureEnv: "DTS_FIXTURE_SITE",
+    fixtureDefault: "EnterpriseInvestments",
+    interaction: "tags aggregate: POST /tags/get returns the tag list with page counts for the probe site",
+  }),
+  Object.freeze({
+    name: "blogPost",
+    label: "Blog post",
+    widget: "percBlogPost",
+    context: "perc-metadata-services",
+    root: "/metadata",
+    livenessContext: "perc-metadata-services",
+    livenessRoot: "/metadata",
+    csrf: "/metadata/csrf",
+    fixtureEnv: "DTS_FIXTURE_SITE",
+    fixtureDefault: "EnterpriseInvestments",
+    interaction: "blog resolves: POST /blog/getCurrent returns the current/next/previous blog result shape",
   }),
 ]);
 
