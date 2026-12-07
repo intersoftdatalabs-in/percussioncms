@@ -3970,27 +3970,66 @@ public class PSServer {
       // security provider pool update, just reinitialize
       PSSecurityProviderPool.init(config);
 
+      updateAclHandler(config);
+      updateSandboxSecurity(config);
+      updateLogHandler(config);
+      updateErrorHandler(config);
+      updateCacheSettings(config);
+      flushPluginCachesIfChanged(config);
+
+      ms_srvConfig = config; // update our copy to the new one now
+    }
+
+    /**
+     * Recreates the ACL handler when the server ACL changed. Behavior-preserving extract from
+     * {@link #configurationUpdated(PSServerConfiguration)}.
+     *
+     * @param config the new configuration, never <code>null</code>
+     */
+    private void updateAclHandler(PSServerConfiguration config) {
       // acl handler update
       com.percussion.design.objectstore.PSAcl oldAcl = ms_srvConfig.getAcl();
       com.percussion.design.objectstore.PSAcl newAcl = config.getAcl();
 
-      boolean hasChanged = false;
       if ((oldAcl != null) && (newAcl != null) && !(oldAcl.equals(newAcl))) {
-        hasChanged = true;
+        ms_AclHandler = new PSAclHandler(newAcl);
       }
-      if (hasChanged) ms_AclHandler = new PSAclHandler(newAcl);
+    }
 
+    /**
+     * Reinstalls the sandbox security manager when the flag changed. Behavior-preserving extract
+     * from {@link #configurationUpdated(PSServerConfiguration)}.
+     *
+     * @param config the new configuration, never <code>null</code>
+     */
+    private void updateSandboxSecurity(PSServerConfiguration config) {
       // Security manager update (sandbox security)
       if (ms_srvConfig.getUseSandboxSecurity() != config.getUseSandboxSecurity()) {
         installSandboxSecurityManager(ms_srvConfig.getUseSandboxSecurity());
       }
+    }
 
+    /**
+     * Recreates the log handler when the logger definition changed. Behavior-preserving extract
+     * from {@link #configurationUpdated(PSServerConfiguration)}.
+     *
+     * @param config the new configuration, never <code>null</code>
+     */
+    private void updateLogHandler(PSServerConfiguration config) {
       // logger update
       PSLogger loggerOld = ms_srvConfig.getLogger();
       PSLogger loggerNew = config.getLogger();
       if ((loggerNew != null) && !(loggerOld.equals(loggerNew)))
         ms_serverLogHandler = new PSLogHandler(loggerNew);
+    }
 
+    /**
+     * Recreates the error handler when the error pages or notifier changed. Behavior-preserving
+     * extract from {@link #configurationUpdated(PSServerConfiguration)}.
+     *
+     * @param config the new configuration, never <code>null</code>
+     */
+    private void updateErrorHandler(PSServerConfiguration config) {
       // error handler update
       PSErrorWebPages errWebPagesOld = ms_srvConfig.getErrorWebPages();
       PSErrorWebPages errWebPagesNew = config.getErrorWebPages();
@@ -4001,7 +4040,15 @@ public class PSServer {
           || ((notifierNew != null) && !(notifierOld.equals(notifierNew)))) {
         ms_serverErrorHandler = new PSErrorHandler(errWebPagesNew, notifierNew);
       }
+    }
 
+    /**
+     * Reinitializes the cache manager when the cache settings changed. Behavior-preserving extract
+     * from {@link #configurationUpdated(PSServerConfiguration)}.
+     *
+     * @param config the new configuration, never <code>null</code>
+     */
+    private void updateCacheSettings(PSServerConfiguration config) {
       // cache update
       PSServerCacheSettings newCacheSettings = config.getServerCacheSettings();
       PSServerCacheSettings oldCacheSettings = ms_srvConfig.getServerCacheSettings();
@@ -4012,7 +4059,15 @@ public class PSServer {
           if (newCacheSettings.isEnabled()) throw new RuntimeException(pscex.getLocalizedMessage());
         }
       }
+    }
 
+    /**
+     * Flushes plugin-application caches when the plugin config changed. Behavior-preserving extract
+     * from {@link #configurationUpdated(PSServerConfiguration)}.
+     *
+     * @param config the new configuration, never <code>null</code>
+     */
+    private void flushPluginCachesIfChanged(PSServerConfiguration config) {
       // If plugin config or view refresh setting changes flush the cache on
       // plugin resources.
       if (!ms_srvConfig.getJavaPluginConfig().equals(config.getJavaPluginConfig())) {
@@ -4021,8 +4076,6 @@ public class PSServer {
           ms_cacheManager.flushApplication(plgApps[i]);
         }
       }
-
-      ms_srvConfig = config; // update our copy to the new one now
     }
   }
 
