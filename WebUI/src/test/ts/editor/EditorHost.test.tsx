@@ -14964,8 +14964,43 @@ describe("EditorHost required/invalid field error summary (#5680)", () => {
     expect(screen.queryByTestId("editor-field-error-summary")).toBeNull();
   });
 
-  it("lists mapped HTTP 400 field errors in the summary", async () => {
-    const saveFields = vi.fn().mockRejectedValue({
+  it("names every offending field when failures span validation kinds (#7821)", async () => {
+    const saveFields = vi.fn();
+    await openSummaryHost(summaryHost({ saveFields }));
+    fireEvent.change(screen.getByTestId("editor-field-headline"), {
+      target: { value: "" },
+    });
+    fireEvent.change(screen.getByTestId("editor-field-qty"), {
+      target: { value: "abc" },
+    });
+    fireEvent.click(screen.getByTestId("editor-save"));
+    await waitFor(() => {
+      expect(screen.getByTestId("editor-field-error-summary")).toBeTruthy();
+    });
+    const region = screen.getByTestId("editor-field-error-summary");
+    expect(region.textContent).toMatch(/headline/i);
+    expect(region.textContent).toMatch(/quantity/i);
+    expect(
+      within(screen.getByTestId("editor-field-row-headline")).getByTestId(
+        "editor-field-error-headline",
+      ).textContent,
+    ).toMatch(/required/i);
+    expect(
+      within(screen.getByTestId("editor-field-row-qty")).getByTestId(
+        "editor-field-error-qty",
+      ).textContent,
+    ).toMatch(/valid number/i);
+    expect(screen.getByTestId("editor-save-error").textContent).toMatch(
+      /required fields before saving/i,
+    );
+    expect(document.activeElement).toBe(
+      screen.getByTestId("editor-field-headline"),
+    );
+    expect(saveFields).not.toHaveBeenCalled();
+    expect(screen.queryByTestId("editor-saved")).toBeNull();
+  });
+
+  it("lists mapped HTTP 400 field errors in the summary", async () => {    const saveFields = vi.fn().mockRejectedValue({
       status: 400,
       statusText: "Bad Request",
       body: {

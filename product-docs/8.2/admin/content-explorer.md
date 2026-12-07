@@ -411,8 +411,11 @@ meantime, the PUT returns HTTP **409** and the host shows **This item was
 saved with a newer revision. Reload and try again.** — 409 is not treated as
 success. Validation errors (empty required fields, HTTP **400**) stay on the
 form as before. When the save is blocked with invalid fields, the
-host also shows one error summary above the form listing each invalid field;
-choosing a summary entry moves focus to that field row — for rich-text rows
+host also shows one error summary above the form listing each invalid field —
+the summary aggregates every failing validation kind (required, invalid
+format, range, NUL, catalog) into that single banner, with the save-region
+message naming the first failing kind; choosing a summary entry moves focus
+to that field row — for rich-text rows
 focus lands inside the editor body, not on the row label or toolbar. Each
 invalid control also names its inline error text through `aria-describedby`,
 so screen readers announce the message as that field's description; valid
