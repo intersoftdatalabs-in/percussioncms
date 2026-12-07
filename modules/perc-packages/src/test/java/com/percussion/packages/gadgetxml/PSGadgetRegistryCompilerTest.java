@@ -75,6 +75,8 @@ class PSGadgetRegistryCompilerTest {
       "/gadgetxml/golden/perc_traffic_gadget.component-package.json";
   private static final String GOLDEN_WHATS_WORKING =
       "/gadgetxml/golden/perc_effectiveness_gadget.component-package.json";
+  private static final String GOLDEN_ACTIVITY =
+      "/gadgetxml/golden/perc_activity_gadget.component-package.json";
   private static final String GOLDEN_CATALOG = "/gadgetxml/golden/gadget-catalog.json";
   private static final String PRODUCT_VERSION = "8.2.0";
 
@@ -746,6 +748,46 @@ class PSGadgetRegistryCompilerTest {
         PSComponentPackageManifestIo.parse(expectedJson),
         reparsed,
         "compiled What's Working gadget package must equal golden fixture");
+  }
+
+  @Test
+  void compileActivity_matchesGoldenManifest() throws Exception {
+    PSGadgetRegistryModel model = parseClasspath(FIXTURE_REGISTRY, "GadgetRegistry.xml");
+    PSGadgetRegistryCompileResult result =
+        PSGadgetRegistryCompiler.compile(model, PRODUCT_VERSION);
+
+    // Eighteenth migration vertical (issue #7789 / parent #2626): the
+    // Activity kind — first Deprecated-group entry in registry order after
+    // What's Working (last non-deprecated Percussion-group entry). Same
+    // generic compile: id from the baseuri leaf, group as catalog category,
+    // deprecated palette hiding, host-ref target. The `baseuri` leaf agrees
+    // with the legacy definition file (`perc_activity_gadget` /
+    // `perc_activity_gadget.xml`) while the single-word display name carries
+    // through to name/title/description verbatim, exactly as the Welcome kind.
+    PSComponentPackageManifest activity =
+        result.getGadgetPackage("perc_activity_gadget");
+    assertNotNull(activity, "Activity gadget package must be present");
+    PSComponentPackageManifestValidator.validate(activity);
+    assertEquals(Boolean.FALSE, activity.getCatalog().getPaletteVisible());
+
+    String expectedJson = readClasspath(GOLDEN_ACTIVITY);
+    PSComponentPackageManifest golden = PSComponentPackageManifestIo.parse(expectedJson);
+    PSComponentPackageManifest reparsed =
+        PSComponentPackageManifestIo.parse(
+            PSComponentPackageManifestIo.toJson(activity));
+
+    assertEquals(golden.getSchemaVersion(), reparsed.getSchemaVersion());
+    assertEquals(golden.getId(), reparsed.getId());
+    assertEquals(golden.getName(), reparsed.getName());
+    assertEquals(golden.getVersion(), reparsed.getVersion());
+    assertEquals(golden.getDescription(), reparsed.getDescription());
+    assertEquals(golden.getPublisher(), reparsed.getPublisher());
+    assertEquals(golden.getCatalog(), reparsed.getCatalog());
+    assertEquals(golden.getResources(), reparsed.getResources());
+    assertEquals(
+        PSComponentPackageManifestIo.parse(expectedJson),
+        reparsed,
+        "compiled Activity gadget package must equal golden fixture");
   }
 
   @Test

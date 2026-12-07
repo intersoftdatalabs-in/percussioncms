@@ -1,0 +1,32 @@
+{
+  "schemaVersion": "1.0",
+  "id": "perc_activity_gadget",
+  "name": "Activity",
+  "version": "8.2.0",
+  "description": "Dashboard gadget package for 'Activity' (group=Deprecated)",
+  "publisher": {
+    "name": "Intersoft Data Labs, Inc.",
+    "url": "https://www.intsof.com"
+  },
+  "dependencies": [],
+  "catalog": {
+    "kind": "gadget",
+    "title": "Activity",
+    "category": "Deprecated",
+    "description": "Dashboard gadget package for 'Activity' (group=Deprecated)",
+    "author": "Intersoft Data Labs, Inc.",
+    "paletteVisible": false
+  },
+  "contentTypes": [],
+  "templates": [],
+  "slots": [],
+  "resources": [
+    {
+      "path": "resources/host-ref.txt",
+      "target": "cm/gadgets/repository/perc_activity_gadget",
+      "type": "file"
+    }
+  ],
+  "userPreferences": [],
+  "cssPreferences": []
+}
