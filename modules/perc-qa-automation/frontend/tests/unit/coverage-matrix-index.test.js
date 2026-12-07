@@ -326,6 +326,149 @@ describe("coverage-matrix-index helper", () => {
     }
   });
 
+  it("closes the shipped widget-kind inventory at tip (#7828)", () => {
+    // Drift-next extension (#7828, parent #6238): the #7556 guard proves
+    // registry -> shipped for the three epic matrices; this block closes
+    // the widget-kind taxonomy itself plus the shipped gadget-catalog
+    // boundary, so any widget kind observed after the guard shipped either
+    // joins the matrix registry or carries a named out-of-scope reason.
+    // Tip scan at authoring time (2026-12-07): 47 shipped template dirs =
+    // 44 pinned + 3 excluded (closure lives in
+    // published-widget-matrix.test.js); kinds static 31 / dynamic 8 /
+    // head 5; 21 shipped gadget kinds, all dashboard-surface (see below).
+    const repoRoot = repoRootFromHelper(HELPERS_DIR);
+    const pinnedNames = new Set(
+      widgetMatrix.WIDGETS.map((entry) => entry.name),
+    );
+
+    // Closed kind taxonomy: the only widget kinds the static matrix knows
+    // are static (visible body output), dynamic (DTS-backed shell), and
+    // head (published output lives in <head>). A widget pinned under any
+    // other kind fails here by name instead of drifting silently.
+    const kinds = new Set(widgetMatrix.WIDGETS.map((entry) => entry.kind));
+    assert.deepStrictEqual(
+      [...kinds].sort(),
+      ["dynamic", "head", "static"],
+      `widget kind with no matrix disposition: ${[...kinds].sort().join(", ")}`,
+    );
+    const perKind = new Map();
+    for (const entry of widgetMatrix.WIDGETS) {
+      perKind.set(entry.kind, (perKind.get(entry.kind) || 0) + 1);
+    }
+    assert.deepStrictEqual(
+      Object.fromEntries([...perKind.entries()].sort()),
+      { dynamic: 8, head: 5, static: 31 },
+      "widget-kind membership moved without a ledger update",
+    );
+    // Kind rules ride the taxonomy: dynamic widgets name a DTS service the
+    // deep-matrix family proves (DYNAMIC_SERVICES parity with the #7556
+    // dynamic -> on-disk-spec chain above); other kinds link no service.
+    for (const entry of widgetMatrix.WIDGETS) {
+      if (entry.kind === "dynamic") {
+        assert.ok(
+          widgetMatrix.DYNAMIC_SERVICES.includes(entry.dts),
+          `${entry.name}: dynamic kind names no proven DTS service`,
+        );
+      } else {
+        assert.strictEqual(
+          entry.dts,
+          null,
+          `${entry.name}: non-dynamic kind links a DTS service`,
+        );
+      }
+    }
+
+    // Shipped gadget-catalog boundary: dashboard gadgets ship in the
+    // product gadget catalog but never render on a published site, so they
+    // are out of the static-render matrix by named reason (not by silence).
+    // Owned in-scope by #2626 (golden parity per kind in
+    // PSGadgetRegistryCompilerTest). A 22nd shipped gadget kind fails here
+    // by name until it is dispositioned.
+    const catalogPath = path.join(
+      repoRoot,
+      "modules",
+      "perc-packages",
+      "src",
+      "main",
+      "resources",
+      "catalogs",
+      "gadgets",
+      "gadget-catalog.json",
+    );
+    assert.ok(
+      fs.existsSync(catalogPath) && fs.statSync(catalogPath).isFile(),
+      `shipped gadget catalog missing: ${catalogPath}`,
+    );
+    const catalog = JSON.parse(fs.readFileSync(catalogPath, "utf8"));
+    assert.ok(
+      Array.isArray(catalog.gadgets),
+      "shipped gadget catalog has no gadgets array",
+    );
+    const shippedGadgetKinds = catalog.gadgets.map((gadget) => {
+      assert.ok(
+        gadget && typeof gadget.id === "string" && gadget.id.length > 0,
+        "shipped gadget catalog entry has no string id",
+      );
+      return gadget.id;
+    });
+    assert.ok(
+      shippedGadgetKinds.length > 0,
+      "shipped gadget catalog names no kinds",
+    );
+    const GADGET_OUT_OF_SCOPE_REASON =
+      "dashboard gadget (CMS dashboard surface, never published output); " +
+      "owned by #2626 golden parity, out of the static-render matrix scope";
+    assert.ok(
+      GADGET_OUT_OF_SCOPE_REASON.length > 0,
+      "gadget boundary needs a reason",
+    );
+    const gadgetLedger = Object.freeze([
+      "PercAssetStatusGadget",
+      "PercBlogsGadget",
+      "PercFormTrackerGadget",
+      "PercGlobalVariablesGadget",
+      "PercProcessorMonitorGadget",
+      "PercSiteFrameworkGadget",
+      "PercWidgetConfigGadget",
+      "cm1_welcome_gadget",
+      "perc_activity_gadget",
+      "perc_bulk_file_upload_gadget",
+      "perc_comments_gadget",
+      "perc_cookie_consent_gadget",
+      "perc_effectiveness_gadget",
+      "perc_google_setup_gadget",
+      "perc_iframe_gadget",
+      "perc_membership_gadget",
+      "perc_reports_gadget",
+      "perc_seo_gadget",
+      "perc_site_improve_gadget",
+      "perc_traffic_gadget",
+      "perc_workflow_status_gadget",
+    ]);
+    assert.strictEqual(
+      gadgetLedger.length,
+      21,
+      `expected 21 out-of-scope gadget kinds, got ${gadgetLedger.length}`,
+    );
+    assert.deepStrictEqual(
+      [...shippedGadgetKinds].sort(),
+      [...gadgetLedger].sort(),
+      "shipped gadget catalog drifted past the boundary ledger",
+    );
+    // No stale rows and no surface overlap: every ledger row is still
+    // shipped, and no gadget kind is also a pinned published widget.
+    for (const name of gadgetLedger) {
+      assert.ok(
+        shippedGadgetKinds.includes(name),
+        `${name}: ledger row is stale, no longer shipped`,
+      );
+      assert.ok(
+        !pinnedNames.has(name),
+        `${name}: gadget kind is also a pinned widget, boundary is wrong`,
+      );
+    }
+  });
+
   it("resolves the operator docs page under the repo root", () => {
     const repoRoot = repoRootFromHelper(HELPERS_DIR);
     assert.ok(

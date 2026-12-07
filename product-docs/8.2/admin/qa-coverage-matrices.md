@@ -340,7 +340,7 @@ SC-004 holds on every tip through two halves:
   `SERVICE_MATRICES` deep-matrix path that exists on disk, every proving
   widget named by a service is a pinned widget, and every dynamic widget
   resolves through the registry to an on-disk deep spec. The only allowed
-  gaps are the seven intentional skips named in that same test (3
+  gaps are the nine intentional skips named in that same test (5
   `SYSTEM_EXCLUSIONS`, 3 `WIDGET_EXCLUSIONS`, metadata's missing dedicated
   widget) — a new gap fails the suite by name. `rff*` pins are legacy
   FastForward types with no itemDef; they stay bound by the live legs below.
@@ -348,12 +348,27 @@ SC-004 holds on every tip through two halves:
   direction for content types (the CMS catalog holds nothing unaccounted),
   and the widget template closure in
   `tests/unit/published-widget-matrix.test.js` proves it for widgets.
+- **Drift-next (#7828):** the same test closes the widget-kind taxonomy
+  itself — the only kinds are static, dynamic, and head, dynamic widgets
+  name a proven DTS service — and records the shipped gadget-catalog
+  boundary: dashboard-gadget kinds ship in the product gadget catalog but
+  never render on a published site, so they are out of the static-render
+  matrix by named reason (owned by #2626 golden parity). A new kind in
+  either set fails the suite by name until it is dispositioned.
 
 Counts are unchanged (54 pinned types + 5 named exclusions, 44 widgets, 6 services,
 4 remaining operations with their own closed inventory).
 The remaining-operations matrix (#7737) adds 4 operation legs on the same
 wars (comments, metadata) without changing those counts; the index cites it
 as the fourth ledger alongside the three epic matrices (#7738).
+The #7828 extension adds the kind/boundary ledger below (no new matrix rows):
+
+| Shipped kind set | Count at tip | Disposition |
+|------------------|--------------|-------------|
+| static widgets | 31 | in scope: static shell per widget |
+| dynamic widgets | 8 | in scope: static shell plus US3 interaction case |
+| head widgets | 5 | in scope: `<head>` marker per widget |
+| dashboard gadgets | 21 | out of scope: dashboard surface, #2626 golden parity |
 
 ## Fixture rebuild
 
