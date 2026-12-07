@@ -82,6 +82,20 @@ Delete disabled.
    missing extension is **404**. Delete of a **system** or **handler-owned**
    extension is blocked in the UI and would be **409** on REST.
 
+## Keyboard
+
+Both dialogs on this surface keep keyboard focus inside the dialog while
+open (#7822):
+
+- **Delete confirm** opens with focus on **Cancel** (a destructive confirm,
+  so an accidental **Enter** cannot delete). **Tab** / **Shift+Tab** cycle
+  between **Cancel** and **Delete extension**; **Escape** cancels without
+  deleting and focus returns to the **Delete** button.
+- **Edit init parameters** opens with focus on the first editable control
+  (**Add parameter** when the list is empty). **Tab** / **Shift+Tab** stay
+  inside the dialog; **Escape** closes without applying and focus returns
+  to **Edit init parameters** button.
+
 ## Limits
 
 - Name and handler are immutable after create.

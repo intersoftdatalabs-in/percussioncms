@@ -15,8 +15,8 @@
  * limitations under the License.
  */
 
-import React, { useEffect, useState } from "react";
-import { useDialogEscape } from "../architecture/useDialogEscape";
+import React, { useEffect, useRef, useState } from "react";
+import { useDialogEscape, useDialogFocusTrap } from "../architecture/useDialogEscape";
 import {
   emptyInitParamRow,
   type InitParamRow,
@@ -64,6 +64,12 @@ const inputStyle: React.CSSProperties = {
 
 /**
  * Workbench-parity init-parameter dialog (name/value pairs beyond className).
+ *
+ * <p>#7822: initial focus lands on the first editable control and
+ * Tab/Shift+Tab stay inside the dialog via {@code useDialogFocusTrap},
+ * mirroring SnippetLibraryDialog / WorkflowAssociationDialog. Escape +
+ * focus return to the invoking button ride the shared
+ * {@code useDialogEscape} opener capture.</p>
  */
 export function ExtensionInitParamDialog({
   open,
@@ -73,7 +79,22 @@ export function ExtensionInitParamDialog({
   onApply,
 }: ExtensionInitParamDialogProps): React.ReactElement | null {
   const [draft, setDraft] = useState<InitParamRow[]>(rows);
+  const dialogRef = useRef<HTMLDivElement | null>(null);
   useDialogEscape(open, false, onCancel);
+  // #7822: sync the draft during render on the opening transition, before
+  // the focus-trap effect assigns initial focus (Codex P2). Passive effects
+  // run in declaration order, so a post-open reset here would unmount the
+  // just-focused input (reopen after Add + cancel) and drop focus to
+  // <body>, bypassing the Tab trap. Render-phase adjustment keeps the
+  // focused control mounted (React-endorsed previous-render pattern).
+  const [openSnapshot, setOpenSnapshot] = useState(open);
+  if (open !== openSnapshot) {
+    setOpenSnapshot(open);
+    if (open) {
+      setDraft(rows.map((r) => ({ key: r.key, value: r.value })));
+    }
+  }
+  useDialogFocusTrap(open, dialogRef);
 
   useEffect(() => {
     if (open) {
@@ -87,6 +108,7 @@ export function ExtensionInitParamDialog({
 
   return (
     <div
+      ref={dialogRef}
       style={overlayStyle}
       data-testid="developer-ex-init-dialog"
       role="dialog"
