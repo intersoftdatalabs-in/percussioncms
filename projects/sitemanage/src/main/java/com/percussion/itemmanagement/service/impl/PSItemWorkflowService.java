@@ -1517,6 +1517,9 @@ public class PSItemWorkflowService implements IPSItemWorkflowService {
       if (StringUtils.isEmpty(path)) {
         workflowId = getWorkflowId(workflowService.getDefaultWorkflowName());
       } else {
+        // mkd-code-review[paths.hardcoded_sep]: adjudicated intentional (issue #7817,
+        // same as #5898/#5910/#5927/#6325/#6354) — "/" prefixes the CMS logical
+        // folder path (JAX-RS @PathParam into folderHelper lookups), not an OS path.
         if (!StringUtils.startsWith(path, "/")) {
           path = "/" + path;
         }
