@@ -1,0 +1,32 @@
+{
+  "schemaVersion": "1.0",
+  "id": "perc_seo_gadget",
+  "name": "SEO Audit",
+  "version": "8.2.0",
+  "description": "Dashboard gadget package for 'SEO Audit' (group=Percussion)",
+  "publisher": {
+    "name": "Intersoft Data Labs, Inc.",
+    "url": "https://www.intsof.com"
+  },
+  "dependencies": [],
+  "catalog": {
+    "kind": "gadget",
+    "title": "SEO Audit",
+    "category": "Percussion",
+    "description": "Dashboard gadget package for 'SEO Audit' (group=Percussion)",
+    "author": "Intersoft Data Labs, Inc.",
+    "paletteVisible": true
+  },
+  "contentTypes": [],
+  "templates": [],
+  "slots": [],
+  "resources": [
+    {
+      "path": "resources/host-ref.txt",
+      "target": "cm/gadgets/repository/perc_seo_gadget",
+      "type": "file"
+    }
+  ],
+  "userPreferences": [],
+  "cssPreferences": []
+}
