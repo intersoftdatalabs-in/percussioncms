@@ -163,7 +163,6 @@
     PAGE_EDIT: SERVICES.PAGEMGT + "/render/page/editmode",
     PAGE_EDIT_SCRIPTSOFF: SERVICES.PAGEMGT + "/render/page/editmode/scriptsoff",
     PAGE_PREVIEW: SERVICES.PAGEMGT + "/render/page/",
-    PAGE_EDITURL: SERVICES.PAGEMGT + "/page/pageEditUrl",
     PAGE_VIEWURL: SERVICES.PAGEMGT + "/page/pageViewUrl",
     PAGE_NONSEO: SERVICES.PAGEMGT + "/page/nonSEOPages",
     WIDGETS_ALL: SERVICES.PAGEMGT + "/widget",

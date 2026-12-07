@@ -407,6 +407,114 @@ function expectClean(errors, badResponses) {
   ).toEqual([]);
 }
 
+function tiptapSummaryFields() {
+  return {
+    ItemEditorFields: {
+      contentId: PAGE_ID,
+      contentType: "percPage",
+      name: "Home",
+      checkoutUser: "Admin",
+      revision: 3,
+      fields: [
+        { name: "sys_title", value: "Home" },
+        { name: "resource_link_title", value: "Home" },
+        { name: "page_summary", value: "<p>Welcome</p>" },
+        { name: "auto_generate_summary", value: "no" },
+      ],
+    },
+  };
+}
+
+function tiptapSummaryType() {
+  return {
+    ContentTypeDetail: {
+      name: "percPage",
+      fields: [
+        { name: "sys_title", label: "Filename", control: "sys_EditBox" },
+        {
+          name: "resource_link_title",
+          label: "Link text",
+          control: "sys_EditBox",
+        },
+        {
+          name: "page_summary",
+          label: "Page summary",
+          control: "sys_default_richtext_editor",
+        },
+        {
+          name: "auto_generate_summary",
+          label: "Auto-generate summary",
+          control: "sys_SingleCheckBox",
+        },
+      ],
+      allowedTemplates: [
+        { name: "perc.base.page", label: "Base", guid: { stringValue: BASE_ID } },
+        { name: "perc.base.plain", label: "Plain", guid: { stringValue: PLAIN_ID } },
+      ],
+    },
+  };
+}
+
+test.describe("page-edit surface on the TipTap path (#7782)", () => {
+  test.beforeEach(async ({ page }) => {
+    test.setTimeout(45_000);
+    await loginAsAdmin(page);
+  });
+
+  test(
+    "page rich-text field renders, edits, and saves through TipTap",
+    { tag: ["@page-metadata-editor", "@editor", "@tiptap"] },
+    async ({ page }) => {
+      const errors = [];
+      const badResponses = [];
+      const fieldPuts = [];
+      const legacyDialogRequests = [];
+      watchPage(page, errors, badResponses);
+      page.on("request", (req) => {
+        if (/perc_page_edit_dialog|pageEditUrl|PAGE_EDITURL/i.test(req.url())) {
+          legacyDialogRequests.push(req.url());
+        }
+      });
+      await mockEditorHostRoutes(page, {
+        fields: tiptapSummaryFields(),
+        type: tiptapSummaryType(),
+        siteImpact: { pages: [], templates: [] },
+        onFieldsPut: (body) => fieldPuts.push(body),
+      });
+
+      await page.goto(editorSpaUrl(BASE_URL, `contentId=${PAGE_ID}&mode=edit`));
+      await expect(page.locator(`[data-testid="${TEST_IDS.host}"]`)).toBeVisible({
+        timeout: 20_000,
+      });
+      // An html-kind page field renders the bundled TipTap widget (the only
+      // engine since #5902 removed the ?engine=tinymce hatch) and keeps its
+      // classic Page Summary group membership.
+      const summary = page.locator('[data-testid="editor-field-page_summary"]');
+      await expect(summary).toBeVisible({ timeout: 20_000 });
+      await expect(summary).toHaveAttribute("data-editor-kind", "html");
+      await expect(summary).toHaveAttribute("data-editor-engine", "tiptap");
+      await expect(summary).toHaveAttribute("contenteditable", "true");
+      await expect(summary).toContainText("Welcome");
+      await expect(
+        page.locator('[data-testid="editor-field-row-page_summary"]'),
+      ).toBeVisible();
+
+      await summary.click();
+      await page.keyboard.press("ControlOrMeta+a");
+      await page.keyboard.type("TipTap summary");
+      await page.locator(`[data-testid="${TEST_IDS.save}"]`).click();
+      await expect.poll(() => fieldPuts.length).toBeGreaterThan(0);
+      expect(fieldPuts[0]).toContain('"name":"page_summary"');
+      expect(fieldPuts[0]).toContain("<p>TipTap summary</p>");
+      expect(
+        legacyDialogRequests,
+        `retired dialog must not be requested: ${legacyDialogRequests.join(" ")}`,
+      ).toEqual([]);
+      expectClean(errors, badResponses);
+    },
+  );
+});
+
 test.describe("React page metadata editor batch-2 chrome (#5739)", () => {
   test.beforeEach(async ({ page }) => {
     test.setTimeout(45_000);
