@@ -127,6 +127,32 @@ describe("page metadata dialog chrome parity (#5739)", () => {
     ]);
   });
 
+  it("keeps html-kind rows in their classic group (TipTap path, #7782)", () => {
+    const htmlSummary: EditorFieldRow = {
+      name: "page_summary",
+      value: "<p>Welcome</p>",
+      label: "Page summary",
+      readOnly: false,
+      kind: "html",
+      required: false,
+    };
+    const grouped = groupPageMetadataRows([
+      row("sys_title", "Home"),
+      htmlSummary,
+      row("page_title"),
+    ]);
+    expect(grouped.sections[0].rows.map((entry) => entry.name)).toEqual([
+      "sys_title",
+      "page_summary",
+    ]);
+    expect(
+      grouped.sections[0].rows.find(
+        (entry) => entry.name === "page_summary",
+      )?.kind,
+    ).toBe("html");
+    expect(grouped.ungrouped).toEqual([]);
+  });
+
   it("sanitizes the auto-summary preview without script or event markup", () => {
     const host = document.createElement("div");
     appendSanitizedSummaryHtml(
