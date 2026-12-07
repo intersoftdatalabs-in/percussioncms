@@ -112,6 +112,15 @@ The chrome calls:
 
 Writes lock the search for the request and release it on save.
 
+### Load failure and retry
+
+The catalog rows render only after `GET /services/searches` succeeds.
+When that load fails, the panel names the failure (**Could not load
+searches**, plus the status or transport reason) instead of showing an
+empty catalog, and offers **Retry**, which reloads the list. There is no
+REST gap behind this screen: both the thin list and the row detail are
+public REST (see the table above).
+
 Integrator notes: [REST API — Searches](id:developer-rest).
 
 ## Community new-search defaults

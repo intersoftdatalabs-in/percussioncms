@@ -2025,6 +2025,7 @@ export const DEV_MSG_KEYS = {
   SR_LOADING: "perc.ui.developer@Loading searches...",
   SR_EMPTY: "perc.ui.developer@No searches returned.",
   SR_ERROR: "perc.ui.developer@Could not load searches.",
+  SR_RETRY: "perc.ui.developer@Retry",
   SR_HINT:
     "perc.ui.developer@Create or delete Content Explorer searches (name required, no spaces). Custom searches require a URL. On a user or standard search, add, remove, or reorder field criteria and save. Views are a separate catalog.",
   SR_NEW: "perc.ui.developer@New search",
@@ -2103,6 +2104,7 @@ export const DEV_MSG_KEYS = {
   VW_LOADING: "perc.ui.developer@Loading views...",
   VW_EMPTY: "perc.ui.developer@No views returned.",
   VW_ERROR: "perc.ui.developer@Could not load views.",
+  VW_RETRY: "perc.ui.developer@Retry",
   VW_HINT:
     "perc.ui.developer@Create or delete Content Explorer views (name required, no spaces). Admins can add, remove, and reorder field criteria on user/standard views. Inbox-family views cannot be deleted or field-edited here.",
   VW_NEW: "perc.ui.developer@New view",

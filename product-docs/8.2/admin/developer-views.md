@@ -149,4 +149,13 @@ array clears them. Writes lock the view for the request and release it on
 save. Admin REST also persists user custom URL views; see
 [REST API — Views](id:developer-rest).
 
+### Load failure and retry
+
+The catalog rows render only after `GET /services/views` succeeds.
+When that load fails, the panel names the failure (**Could not load
+views**, plus the status or transport reason) instead of showing an empty
+catalog, and offers **Retry**, which reloads the list. There is no REST
+gap behind this screen: both the thin list and the row detail are public
+REST (see the table above).
+
 Integrator notes: [REST API — Views](id:developer-rest).
