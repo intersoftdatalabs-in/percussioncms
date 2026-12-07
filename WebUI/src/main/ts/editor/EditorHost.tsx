@@ -2484,9 +2484,13 @@ export function EditorHost({
 
   /**
    * First failing save validation in submit order (#5794: extracted from
-   * handleSave so each function stays within the complexity budget). Steps
-   * run lazily so collectors after a failure never run — the same
-   * short-circuit as the inline chain this replaces.
+   * handleSave so each function stays within the complexity budget). Every
+   * step still runs (#7821): the banner keeps the first failing step's
+   * message key and focus flag, but the error map merges all steps
+   * (first-wins per field) so one summary banner names every offending
+   * field instead of only the first failing category. All collectors are
+   * pure reads over the draft rows, so running the later steps has no
+   * save side effects.
    */
   function firstSaveValidationFailure(): SaveValidationFailure | null {
     const invalidDates = collectInvalidDateFieldErrors(
@@ -2798,13 +2802,30 @@ export function EditorHost({
         focusFirst: true,
       },
     ];
+    let firstFailure: { saveKey: string; focusFirst: boolean } | null = null;
+    const mergedErrors: Record<string, string> = {};
     for (const step of steps) {
       const errors = step.collect();
-      if (Object.keys(errors).length > 0) {
-        return { errors, saveKey: step.saveKey, focusFirst: step.focusFirst };
+      if (Object.keys(errors).length === 0) {
+        continue;
+      }
+      if (firstFailure == null) {
+        firstFailure = { saveKey: step.saveKey, focusFirst: step.focusFirst };
+      }
+      for (const [name, text] of Object.entries(errors)) {
+        if (!(name in mergedErrors)) {
+          mergedErrors[name] = text;
+        }
       }
     }
-    return null;
+    if (firstFailure == null) {
+      return null;
+    }
+    return {
+      errors: mergedErrors,
+      saveKey: firstFailure.saveKey,
+      focusFirst: firstFailure.focusFirst,
+    };
   }
 
   /**

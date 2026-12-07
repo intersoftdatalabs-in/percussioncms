@@ -246,4 +246,143 @@ test.describe("React Content Editor field error summary", () => {
       });
     },
   );
+
+  test(
+    "blocked save names fields across validation kinds in one summary (#7821)",
+    { tag: ["@explorer-content-editor", "@editor"] },
+    async ({ page }) => {
+      const fieldPuts = [];
+      const pageErrors = [];
+      page.on("pageerror", (err) => pageErrors.push(String(err)));
+      await page.route("**/services/**", (route) =>
+        route.fulfill({ status: 404, contentType: "application/json", body: "{}" }),
+      );
+      await page.route("**/rest/**", (route) =>
+        route.fulfill({ status: 404, contentType: "application/json", body: "{}" }),
+      );
+      page.on("console", (msg) => {
+        if (msg.type() === "error") {
+          const text = msg.text();
+          if (text.includes("Failed to load resource")) {
+            return;
+          }
+          pageErrors.push(text);
+        }
+      });
+      await page.route("**/services/itemmanagement/workflow/checkOut/**", (route) =>
+        route.fulfill({ status: 200, contentType: "application/json", body: "{}" }),
+      );
+      await page.route("**/rest/editor/items/**/checkout", (route) =>
+        route.fulfill({ status: 200, contentType: "application/json", body: "{}" }),
+      );
+      await page.route("**/services/itemmanagement/workflow/getTransitions/**", (route) =>
+        route.fulfill({
+          status: 200,
+          contentType: "application/json",
+          body: JSON.stringify({
+            ItemStateTransition: {
+              itemId: "42",
+              stateName: "Draft",
+              transitionTriggers: [],
+            },
+          }),
+        }),
+      );
+      await page.route("**/rest/content-explorer/translations/**", (route) =>
+        route.fulfill({
+          status: 200,
+          contentType: "application/json",
+          body: JSON.stringify({ itemId: 42, locale: "en-us", variants: [] }),
+        }),
+      );
+      await page.route("**/services/assembly/**", (route) =>
+        route.fulfill({ status: 200, contentType: "application/json", body: "[]" }),
+      );
+      await page.route("**/services/itemmanagement/item/fields/**", async (route) => {
+        if (route.request().method() === "PUT") {
+          fieldPuts.push(route.request().postData() || "");
+        }
+        await route.fulfill({
+          status: 200,
+          contentType: "application/json",
+          body: JSON.stringify({
+            ItemEditorFields: {
+              contentId: "42",
+              contentType: "percPage",
+              name: "Home",
+              checkoutUser: "admin",
+              revision: 4,
+              fields: [
+                { name: "headline", value: "Hello" },
+                { name: "qty", value: "4" },
+              ],
+            },
+          }),
+        });
+      });
+      await page.route("**/services/contenttypes/**", (route) =>
+        route.fulfill({
+          status: 200,
+          contentType: "application/json",
+          body: JSON.stringify({
+            ContentTypeDetail: {
+              name: "percPage",
+              fields: [
+                {
+                  name: "headline",
+                  label: "Headline",
+                  control: "sys_EditBox",
+                  dataType: "text",
+                  required: true,
+                },
+                {
+                  name: "qty",
+                  label: "Quantity",
+                  control: "sys_Number",
+                  dataType: "integer",
+                  required: true,
+                  controlProperties: [
+                    { name: "minimum", value: "0" },
+                    { name: "maximum", value: "10" },
+                  ],
+                },
+              ],
+            },
+          }),
+        }),
+      );
+
+      const headlineField = () => page.locator('[data-testid="editor-field-headline"]');
+      const qtyField = () => page.locator('[data-testid="editor-field-qty"]');
+      const summary = () => page.locator('[data-testid="editor-field-error-summary"]');
+
+      await page.goto(editorSpaUrl(BASE_URL, "contentId=42&mode=edit"));
+      await expect(headlineField()).toHaveValue("Hello", { timeout: 20_000 });
+      // Required failure (headline) plus a different-kind invalid failure
+      // (qty): one banner must name both fields instead of only the first
+      // failing category.
+      await headlineField().fill("");
+      await qtyField().fill("abc");
+      await page.locator('[data-testid="editor-save"]').click();
+      await expect(summary()).toBeVisible();
+      await expect(summary()).toContainText(/headline/i);
+      await expect(summary()).toContainText(/quantity/i);
+      await expect(page.locator('[data-testid="editor-field-error-headline"]')).toContainText(
+        /required/i,
+      );
+      await expect(page.locator('[data-testid="editor-field-error-qty"]')).toContainText(
+        /valid number/i,
+      );
+      await expect(headlineField()).toBeFocused();
+      expect(fieldPuts).toEqual([]);
+      await expect(page.locator('[data-testid="editor-saved"]')).toHaveCount(0);
+
+      await page.locator('[data-testid="editor-field-error-summary-qty"]').click();
+      await expect(qtyField()).toBeFocused();
+      await page.locator('[data-testid="editor-field-error-summary-headline"]').click();
+      await expect(headlineField()).toBeFocused();
+
+      expect(pageErrors, `console/page errors: ${pageErrors.join(" | ")}`).toEqual([]);
+    },
+  );
 });
