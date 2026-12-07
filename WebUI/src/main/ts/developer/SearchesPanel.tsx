@@ -10,6 +10,7 @@
  * Unless required by applicable law or agreed to in writing, software
  * distributed under the License is distributed on an "AS IS" BASIS,
  * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ *
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
@@ -17,7 +18,12 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { listSearches } from "../api/developer/searchesApi";
 import type { SearchDef } from "../api/developer/types";
-import { CatalogHint, CatalogStatus, SimpleCatalogTable } from "./CatalogTable";
+import {
+  CatalogHint,
+  CatalogStatus,
+  SimpleCatalogTable,
+  type SimpleCatalogRow,
+} from "./CatalogTable";
 import { catalogColors, monoCell, mutedCell, openButtonStyle } from "./catalogStyles";
 import { panelErrMsg } from "./errors";
 import { DEV_MSG } from "./messages";
@@ -50,13 +56,10 @@ export function SearchesPanel(): React.ReactElement {
     setError(null);
     return listSearches()
       .then((list) => {
-        if (!mountedRef.current) return;
-        setItems(list);
+        applySearchListLoaded(mountedRef, setItems, list);
       })
       .catch((e: unknown) => {
-        if (!mountedRef.current) return;
-        setError(panelErrMsg(e, DEV_MSG.SR_ERROR));
-        setItems([]);
+        applySearchListFailed(mountedRef, setItems, setError, e);
       });
   }, []);
 
@@ -64,14 +67,7 @@ export function SearchesPanel(): React.ReactElement {
     void reload({ showLoading: true });
   }, [reload]);
 
-  const sorted = useMemo(() => {
-    if (!items) return [];
-    return [...items].sort((a, b) =>
-      (a.name || a.label || "").localeCompare(b.name || b.label || "", undefined, {
-        sensitivity: "base",
-      }),
-    );
-  }, [items]);
+  const sorted = useMemo(() => sortSearches(items), [items]);
 
   function handleDeleted(): void {
     setSelected(null);
@@ -86,34 +82,17 @@ export function SearchesPanel(): React.ReactElement {
     setItems((prev) => upsertSearchRow(prev, detail));
     void listSearches()
       .then((list) => {
-        if (!mountedRef.current) return;
-        const name = (detail.name || "").trim();
-        const listed =
-          !name ||
-          list.some((s) => (s.name || "").trim().toLowerCase() === name.toLowerCase());
-        setItems(listed ? list : upsertSearchRow(list, detail));
+        applySavedSearchList(mountedRef, setItems, list, detail);
       })
       .catch((e: unknown) => {
-        if (!mountedRef.current) return;
-        setError(panelErrMsg(e, DEV_MSG.SR_ERROR));
+        applySearchSaveFailed(mountedRef, setError, e);
       });
-  }
-
-  if (selected === "new") {
-    return (
-      <SearchDetailPanel
-        idOrName={null}
-        onBack={() => setSelected(null)}
-        onSaved={handleSaved}
-        onDeleted={handleDeleted}
-      />
-    );
   }
 
   if (selected) {
     return (
       <SearchDetailPanel
-        idOrName={selected}
+        idOrName={selected === "new" ? null : selected}
         onBack={() => setSelected(null)}
         onSaved={handleSaved}
         onDeleted={handleDeleted}
@@ -160,66 +139,188 @@ export function SearchesPanel(): React.ReactElement {
         </button>
       </div>
 
-      {items.length === 0 ? (
-        <CatalogStatus testId="developer-sr-empty">{DEV_MSG.SR_EMPTY}</CatalogStatus>
-      ) : (
-        <SimpleCatalogTable
-          tableTestId="developer-sr-table"
-          rowTestId="developer-sr-row"
-          columns={[
-            DEV_MSG.SR_COL_NAME,
-            DEV_MSG.SR_COL_LABEL,
-            DEV_MSG.SR_COL_KIND,
-            DEV_MSG.SR_COL_FIELDS,
-            DEV_MSG.SR_COL_DESCRIPTION,
-          ]}
-          rows={sorted.map((s, index) => {
-            const openKey = s.name || s.guid?.stringValue || "";
-            const interactive = openKey.length > 0;
-            const fieldCount = Array.isArray(s.fields) ? s.fields.length : 0;
-            const kind = s.customSearch
-              ? DEV_MSG.SR_KIND_CUSTOM
-              : s.userSearch
-                ? DEV_MSG.SR_KIND_USER
-                : s.standardSearch
-                  ? DEV_MSG.SR_KIND_STANDARD
-                  : s.type || "—";
-            return {
-              key: s.guid?.stringValue || s.name || `sr-${index}`,
-              onClick: interactive ? () => setSelected(openKey) : undefined,
-              cells: [
-                interactive ? (
-                  <button
-                    key="open"
-                    type="button"
-                    data-testid="developer-sr-open"
-                    data-sr-name={s.name || openKey}
-                    aria-label={`Open ${s.name || openKey}`}
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      setSelected(openKey);
-                    }}
-                    style={{ ...openButtonStyle, fontFamily: "monospace" }}
-                  >
-                    {s.name || "—"}
-                  </button>
-                ) : (
-                  <span key="n" style={monoCell}>
-                    {s.name || "—"}
-                  </span>
-                ),
-                s.label || "",
-                kind,
-                fieldCount,
-                <span key="d" style={mutedCell}>
-                  {s.description || ""}
-                </span>,
-              ],
-            };
-          })}
-        />
-      )}
+      <SearchCatalogBody sorted={sorted} onOpen={setSelected} />
     </div>
+  );
+}
+
+/** Minimal live-component sink so list-result helpers stay outside the panel. */
+type SearchListSink = {
+  mounted: { current: boolean };
+  setItems: (items: SearchDef[]) => void;
+  setError: (message: string) => void;
+};
+
+function applySearchListLoaded(
+  mounted: SearchListSink["mounted"],
+  setItems: SearchListSink["setItems"],
+  list: SearchDef[],
+): void {
+  if (!mounted.current) return;
+  setItems(list);
+}
+
+function applySearchListFailed(
+  mounted: SearchListSink["mounted"],
+  setItems: SearchListSink["setItems"],
+  setError: SearchListSink["setError"],
+  e: unknown,
+): void {
+  if (!mounted.current) return;
+  setError(panelErrMsg(e, DEV_MSG.SR_ERROR));
+  setItems([]);
+}
+
+function applySavedSearchList(
+  mounted: SearchListSink["mounted"],
+  setItems: SearchListSink["setItems"],
+  list: SearchDef[],
+  detail: SearchDef,
+): void {
+  if (!mounted.current) return;
+  setItems(mergeSavedSearchRow(list, detail));
+}
+
+function applySearchSaveFailed(
+  mounted: SearchListSink["mounted"],
+  setError: SearchListSink["setError"],
+  e: unknown,
+): void {
+  if (!mounted.current) return;
+  setError(panelErrMsg(e, DEV_MSG.SR_ERROR));
+}
+
+/** Reconcile a just-saved row with a fresh GET list (create or update by name). */
+function mergeSavedSearchRow(list: SearchDef[], detail: SearchDef): SearchDef[] {
+  const name = (detail.name || "").trim();
+  if (!name) {
+    return list;
+  }
+  if (isSearchNameListed(list, name)) {
+    return list;
+  }
+  return upsertSearchRow(list, detail);
+}
+
+function isSearchNameListed(list: SearchDef[], name: string): boolean {
+  const key = name.trim().toLowerCase();
+  return list.some((s) => (s.name || "").trim().toLowerCase() === key);
+}
+
+/** Null-safe catalog sort by display name (base sensitivity). */
+function sortSearches(items: SearchDef[] | null): SearchDef[] {
+  if (items == null) {
+    return [];
+  }
+  return [...items].sort(compareSearchesByName);
+}
+
+function compareSearchesByName(a: SearchDef, b: SearchDef): number {
+  return searchDisplayName(a).localeCompare(searchDisplayName(b), undefined, {
+    sensitivity: "base",
+  });
+}
+
+function searchDisplayName(s: SearchDef): string {
+  return s.name || s.label || "";
+}
+
+/** Row key that opens detail: name preferred, GUID fallback. */
+function searchOpenKey(s: SearchDef): string {
+  return s.name || s.guid?.stringValue || "";
+}
+
+function searchKindLabel(s: SearchDef): string {
+  if (s.customSearch) {
+    return DEV_MSG.SR_KIND_CUSTOM;
+  }
+  if (s.userSearch) {
+    return DEV_MSG.SR_KIND_USER;
+  }
+  if (s.standardSearch) {
+    return DEV_MSG.SR_KIND_STANDARD;
+  }
+  return s.type || "—";
+}
+
+/** Catalog body: empty state or the browse table. Header stays with the panel. */
+function SearchCatalogBody({
+  sorted,
+  onOpen,
+}: {
+  sorted: SearchDef[];
+  onOpen: (key: string) => void;
+}): React.ReactElement {
+  if (sorted.length === 0) {
+    return <CatalogStatus testId="developer-sr-empty">{DEV_MSG.SR_EMPTY}</CatalogStatus>;
+  }
+  return (
+    <SimpleCatalogTable
+      tableTestId="developer-sr-table"
+      rowTestId="developer-sr-row"
+      columns={[
+        DEV_MSG.SR_COL_NAME,
+        DEV_MSG.SR_COL_LABEL,
+        DEV_MSG.SR_COL_KIND,
+        DEV_MSG.SR_COL_FIELDS,
+        DEV_MSG.SR_COL_DESCRIPTION,
+      ]}
+      rows={sorted.map((s, index) => toSearchCatalogRow(s, index, onOpen))}
+    />
+  );
+}
+
+function toSearchCatalogRow(
+  s: SearchDef,
+  index: number,
+  onOpen: (key: string) => void,
+): SimpleCatalogRow {
+  const openKey = searchOpenKey(s);
+  const interactive = openKey.length > 0;
+  const fieldCount = Array.isArray(s.fields) ? s.fields.length : 0;
+  return {
+    key: s.guid?.stringValue || s.name || `sr-${index}`,
+    onClick: interactive ? () => onOpen(openKey) : undefined,
+    cells: [
+      searchNameCell(s, openKey, interactive, onOpen),
+      s.label || "",
+      searchKindLabel(s),
+      fieldCount,
+      <span key="d" style={mutedCell}>
+        {s.description || ""}
+      </span>,
+    ],
+  };
+}
+
+function searchNameCell(
+  s: SearchDef,
+  openKey: string,
+  interactive: boolean,
+  onOpen: (key: string) => void,
+): React.ReactNode {
+  if (!interactive) {
+    return (
+      <span key="n" style={monoCell}>
+        {s.name || "—"}
+      </span>
+    );
+  }
+  return (
+    <button
+      key="open"
+      type="button"
+      data-testid="developer-sr-open"
+      data-sr-name={s.name || openKey}
+      aria-label={`Open ${s.name || openKey}`}
+      onClick={(e) => {
+        e.stopPropagation();
+        onOpen(openKey);
+      }}
+      style={{ ...openButtonStyle, fontFamily: "monospace" }}
+    >
+      {s.name || "—"}
+    </button>
   );
 }
 
