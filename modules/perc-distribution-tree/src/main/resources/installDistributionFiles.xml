@@ -96,9 +96,11 @@
 			<fileset dir="${basedir}/../../system/Docs" />
 		</copy>
 
-		<copy todir="${assembly-directory}">
+		<!-- Unpacked from perc-system JAR into target/staged-system by maven-dependency-plugin
+			 so build-cache hits and standalone module builds do not require sibling target classes. -->
+		<copy todir="${assembly-directory}" overwrite="true">
 			<fileset
-				dir="${basedir}/../../system/target/classes/com/percussion/util/">
+				dir="${basedir}/target/staged-system/com/percussion/util/">
 				<include name="Version.properties" />
 			</fileset>
 		</copy>
@@ -309,16 +311,16 @@
 		</if>
 
 
-		<!-- Common UI bundles — read directly from the perc-common-ui-bundle module
-			output. -->
-		<!-- This mirrors the perc-tinymce pattern: copy from target/classes/META-INF/resources. -->
+		<!-- Common UI bundles — unpacked from perc-common-ui-bundle JAR into
+			 target/staged-common-ui by maven-dependency-plugin so build-cache hits
+			 and standalone module builds do not require sibling target classes. -->
 		<copy
 			tofile="${assembly-directory}/web_resources/cm/common/js/perc_common_ui.js"
-			file="${basedir}/../perc-common-ui-bundle/target/classes/META-INF/resources/cm/common/js/perc_common_ui.js" />
+			file="${basedir}/target/staged-common-ui/META-INF/resources/cm/common/js/perc_common_ui.js" />
 
 		<copy
 			tofile="${assembly-directory}/web_resources/cm/common/js/perc_common_ui_slim.js"
-			file="${basedir}/../perc-common-ui-bundle/target/classes/META-INF/resources/cm/common/js/perc_common_ui_slim.js" />
+			file="${basedir}/target/staged-common-ui/META-INF/resources/cm/common/js/perc_common_ui_slim.js" />
 
 		<!-- Copy Java Script -->
 		<!-- jquery for gadgets (npm-built, versionless; read from the unpacked
@@ -696,20 +698,19 @@
 		<mkdir
 			dir="${assembly-directory}/sys_resources/webapps/secure/WEB-INF/classes" />
 
+		<!-- Unpacked from perc-secure-membership:webapp-deps:zip into target/staged-secure-membership
+			 by maven-dependency-plugin so build-cache hits and standalone builds do not require
+			 sibling target dependency or classes directories. -->
 		<copy
 			todir="${assembly-directory}/sys_resources/webapps/secure/WEB-INF/lib"
 			overwrite="true">
-			<fileset
-				file="${rxbase}/../deliverytiersuite/delivery-tier-suite/secure-membership/target/dependency/**">
-			</fileset>
+			<fileset dir="${basedir}/target/staged-secure-membership/lib" />
 		</copy>
 
 		<copy
 			todir="${assembly-directory}/sys_resources/webapps/secure/WEB-INF/classes"
 			overwrite="true">
-			<fileset
-				file="${rxbase}/../deliverytiersuite/delivery-tier-suite/secure-membership/target/classes/**">
-			</fileset>
+			<fileset dir="${basedir}/target/staged-secure-membership/classes" />
 		</copy>
 
 
