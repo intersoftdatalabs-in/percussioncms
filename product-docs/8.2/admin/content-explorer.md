@@ -899,6 +899,44 @@ coverage for a new locale by adding `<tuv>` segments to the matching
 `perc.ui.editor@…` entries in the `CmsUi.tmx` catalog; no editor code change
 is needed for the new strings to appear.
 
+### TipTap editor accessibility statement (#7781)
+
+The bundled TipTap rich-text editor is tested against a **WCAG 2.2 AA**
+bar: every automated gate asserts zero serious/critical axe violations,
+and the keyboard contract below is proven both headlessly (Vitest) and
+against a live CMS (Playwright on the H2 QA cell). There is **no VPAT**
+for the editor: TipTap/ProseMirror is a third-party headless component
+with no vendor conformance report, so this page plus the evidence matrix
+below is the conformance record we own — re-verified whenever the editor
+surface changes.
+
+Keyboard map (same in every session locale):
+
+| Where | Keys | Result |
+|---|---|---|
+| Formatting toolbar / Percussion toolbar | **Tab** | Enters each toolbar exactly once (roving tabindex: one Tab stop per toolbar), then moves into the editor body; **Shift+Tab** walks back out through the same stops |
+| Formatting toolbar / Percussion toolbar | **Left/Right**, **Home/End** | Move across the toolbar buttons (disabled controls are skipped); **Enter** or **Space** activates the focused button. Caret keys inside an open dialog keep their native text behavior and never move toolbar focus |
+| Link, caption, table-properties, and all six Percussion dialogs | **Enter** applies, **Escape** closes and returns focus to the invoking button | Opening a dialog moves focus into its first field |
+| **Browse** content picker (inside the inline link/image dialogs) | **Enter** opens, arrows/**Tab** move across folders, hits, and controls, **Enter** picks, **Escape** closes only the picker and returns focus to **Browse** | The host link/image dialog stays open |
+| Tables | **Tab** / **Shift+Tab** | Move to the next/previous cell in row-major order; the landed cell carries a visible selected-cell highlight. Header rows render native header cells (with `scope` plus an optional table summary name), so screen readers announce row/column position |
+
+Screen-reader behavior: toolbars announce their names ("Formatting
+toolbar", "Percussion content") and every button announces its pressed or
+expanded state; validation failures announce twice over existing wiring —
+the save-blocked summary region and each inline row error are live alerts,
+invalid controls name themselves invalid and point at the live message
+with `aria-describedby`, and choosing a summary entry (or a blocked save)
+moves focus into the invalid field, including the TipTap editable body.
+
+Evidence matrix (re-run on editor-surface changes):
+
+| Claim | Vitest (headless) | Playwright (live H2 CMS) |
+|---|---|---|
+| Zero serious/critical violations at WCAG 2.2 AA | `TipTapEditorChrome.a11y.test.tsx` (picker + invalid-widget + full-chrome gates) plus the `TipTapToolbar.a11y` / `TipTapPercussionBar.a11y` gates | `editor-host-tiptap-editor-chrome-a11y.spec.js` (picker open) and `editor-host-tiptap-a11y.spec.js` (widget surface) |
+| Keyboard-only toolbar/picker flows | `TipTapEditorChrome.a11y.test.tsx` (browse, search, and pick through focus + activation; no pointer-only targets) | `editor-host-tiptap-editor-chrome-a11y.spec.js` (focus + **Enter** managed-link pick, **Tab** chrome walk) |
+| Screen-reader announcements | `TipTapEditorChrome.a11y.test.tsx` (invalid-host `aria-invalid`/`aria-describedby` wiring, summary entry order, jump-to-body focus) | `editor-host-tiptap-editor-chrome-a11y.spec.js` (summary `role="alert"` smoke, entry jumps into the TipTap body) plus `editor-host-field-error-summary-tiptap-jump.spec.js` |
+| Focus order with editor chrome | `TipTapEditorChrome.a11y.test.tsx` (parity toolbar → Percussion bar → body, one Tab stop per toolbar) | `editor-host-tiptap-editor-chrome-a11y.spec.js` (**Tab**/**Shift+Tab** walk) |
+
 ## Sites list and Create Site
 
 Under the tree root **Sites** you see traditional site folders available to your community
