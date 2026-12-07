@@ -495,67 +495,15 @@ public class PSItemWorkflowService implements IPSItemWorkflowService {
     try {
       rejectIfBlank("changeWorkflow", "id", id);
       PSItemWorkflowChoices catalog = allowedWorkflows(id);
-      int current = Integer.parseInt(catalog.getCurrentWorkflowId());
-      Set<Integer> allowed = new HashSet<>();
-      for (PSItemWorkflowChoice choice : catalog.getChoices()) {
-        if (choice == null || choice.getId() == null) {
-          continue;
-        }
-        try {
-          allowed.add(Integer.valueOf(choice.getId().trim()));
-        } catch (NumberFormatException ignored) {
-          // skip a catalog row that is not an id
-        }
-      }
-      Reason reason = ItemWorkflowAssignmentRules.decide(workflowId, current, allowed);
-      if (reason != Reason.OK) {
-        Response.Status status =
-            reason == Reason.FORBIDDEN || reason == Reason.UNCHANGED
-                ? Response.Status.FORBIDDEN
-                : Response.Status.BAD_REQUEST;
-        throw new WebApplicationException("Workflow change rejected: " + reason.name(), status);
-      }
-      int targetId = Integer.parseInt(workflowId.trim());
-      PSComponentSummary sum = workflowHelper.getComponentSummary(id);
-      String holder = sum.getCheckoutUserName();
-      if (holder != null && !holder.isBlank()) {
-        String me = getUserName();
-        if (me == null || !holder.equals(me)) {
-          throw new WebApplicationException(
-              "Item is checked out to another user", Response.Status.CONFLICT);
-        }
-        try {
-          checkIn(id, false);
-        } catch (PSItemWorkflowServiceException | PSDataServiceException checkInError) {
-          log.error(PSExceptionUtils.getMessageForLog(checkInError));
-          throw new WebApplicationException(
-              "Could not check in the item before changing its workflow",
-              Response.Status.CONFLICT);
-        }
-      }
-      PSWorkflow target = workflowService.loadWorkflow(new PSGuid(PSTypeEnum.WORKFLOW, targetId));
-      if (target == null || target.getStates() == null || target.getStates().isEmpty()) {
-        throw new WebApplicationException(
-            "Workflow has no states", Response.Status.BAD_REQUEST);
-      }
-      List<String> stateNames = new ArrayList<>();
-      for (PSState state : target.getStates()) {
-        if (state != null && state.getName() != null && !state.getName().isBlank()) {
-          stateNames.add(state.getName());
-        }
-      }
-      if (stateNames.isEmpty()) {
-        throw new WebApplicationException(
-            "Workflow has no states", Response.Status.BAD_REQUEST);
-      }
-      IPSCmsObjectMgr objMgr = PSCmsObjectMgrLocator.getObjectManager();
+      int targetId =
+          resolveWorkflowChangeTarget(
+              workflowId,
+              Integer.parseInt(catalog.getCurrentWorkflowId()),
+              collectAllowedWorkflowIds(catalog));
+      ensureCheckedInForWorkflowChange(id, workflowHelper.getComponentSummary(id));
+      List<String> stateNames = loadTargetWorkflowStateNames(targetId);
       int contentId = ((PSLegacyGuid) idMapper.getGuid(id)).getContentId();
-      objMgr.changeWorkflowForItem(contentId, targetId, stateNames);
-      try {
-        checkOut(id);
-      } catch (RuntimeException relock) {
-        log.warn("Workflow changed but check-out was not restored: {}", relock.getMessage());
-      }
+      applyWorkflowChangeAndRelock(id, contentId, targetId, stateNames);
       return getTransitions(id);
     } catch (WebApplicationException e) {
       throw e;
@@ -565,6 +513,107 @@ public class PSItemWorkflowService implements IPSItemWorkflowService {
     } catch (RuntimeException e) {
       log.error(PSExceptionUtils.getMessageForLog(e));
       throw new WebApplicationException(e.getMessage(), Response.Status.CONFLICT);
+    }
+  }
+
+  /**
+   * Collects the content type's associated workflow ids from the catalog, skipping rows that are
+   * not numeric ids (#7818).
+   */
+  private static Set<Integer> collectAllowedWorkflowIds(PSItemWorkflowChoices catalog) {
+    Set<Integer> allowed = new HashSet<>();
+    if (catalog.getChoices() == null) {
+      return allowed;
+    }
+    for (PSItemWorkflowChoice choice : catalog.getChoices()) {
+      if (choice == null || choice.getId() == null) {
+        continue;
+      }
+      try {
+        allowed.add(Integer.valueOf(choice.getId().trim()));
+      } catch (NumberFormatException ignored) {
+        // skip a catalog row that is not an id
+      }
+    }
+    return allowed;
+  }
+
+  /**
+   * Validates the requested workflow against the assignment rules and returns the parsed target
+   * id, rejecting anything else with the matching HTTP status (#7818).
+   */
+  private static int resolveWorkflowChangeTarget(
+      String workflowId, int current, Set<Integer> allowed) {
+    Reason reason = ItemWorkflowAssignmentRules.decide(workflowId, current, allowed);
+    if (reason != Reason.OK) {
+      Response.Status status =
+          reason == Reason.FORBIDDEN || reason == Reason.UNCHANGED
+              ? Response.Status.FORBIDDEN
+              : Response.Status.BAD_REQUEST;
+      throw new WebApplicationException("Workflow change rejected: " + reason.name(), status);
+    }
+    return Integer.parseInt(workflowId.trim());
+  }
+
+  /**
+   * Checks the item back in when the caller holds the checkout, so the workflow reassignment runs
+   * on a checked-in item. Another user's checkout and a failed check-in are both 409 (#7818).
+   */
+  private void ensureCheckedInForWorkflowChange(String id, PSComponentSummary sum) {
+    String holder = sum.getCheckoutUserName();
+    if (holder == null || holder.isBlank()) {
+      return;
+    }
+    String me = getUserName();
+    if (me == null || !holder.equals(me)) {
+      throw new WebApplicationException(
+          "Item is checked out to another user", Response.Status.CONFLICT);
+    }
+    try {
+      checkIn(id, false);
+    } catch (PSItemWorkflowServiceException | PSDataServiceException checkInError) {
+      log.error(PSExceptionUtils.getMessageForLog(checkInError));
+      throw new WebApplicationException(
+          "Could not check in the item before changing its workflow",
+          Response.Status.CONFLICT);
+    }
+  }
+
+  /**
+   * Loads the target workflow and returns its non-blank state names; a missing workflow or one
+   * without states is 400 (#7818).
+   */
+  private List<String> loadTargetWorkflowStateNames(int targetId) {
+    PSWorkflow target = workflowService.loadWorkflow(new PSGuid(PSTypeEnum.WORKFLOW, targetId));
+    if (target == null || target.getStates() == null || target.getStates().isEmpty()) {
+      throw new WebApplicationException(
+          "Workflow has no states", Response.Status.BAD_REQUEST);
+    }
+    List<String> stateNames = new ArrayList<>();
+    for (PSState state : target.getStates()) {
+      if (state != null && state.getName() != null && !state.getName().isBlank()) {
+        stateNames.add(state.getName());
+      }
+    }
+    if (stateNames.isEmpty()) {
+      throw new WebApplicationException(
+          "Workflow has no states", Response.Status.BAD_REQUEST);
+    }
+    return stateNames;
+  }
+
+  /**
+   * Applies the workflow reassignment and restores the caller's checkout; a failed relock only
+   * warns because the reassignment itself already succeeded (#7818).
+   */
+  private void applyWorkflowChangeAndRelock(
+      String id, int contentId, int targetId, List<String> stateNames) throws PSORMException {
+    IPSCmsObjectMgr objMgr = PSCmsObjectMgrLocator.getObjectManager();
+    objMgr.changeWorkflowForItem(contentId, targetId, stateNames);
+    try {
+      checkOut(id);
+    } catch (RuntimeException relock) {
+      log.warn("Workflow changed but check-out was not restored: {}", relock.getMessage());
     }
   }
 
