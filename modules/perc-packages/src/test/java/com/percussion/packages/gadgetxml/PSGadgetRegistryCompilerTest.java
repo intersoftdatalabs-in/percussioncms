@@ -71,6 +71,8 @@ class PSGadgetRegistryCompilerTest {
       "/gadgetxml/golden/perc_seo_gadget.component-package.json";
   private static final String GOLDEN_SITEWIDE_FRAMEWORK =
       "/gadgetxml/golden/PercSiteFrameworkGadget.component-package.json";
+  private static final String GOLDEN_TRAFFIC =
+      "/gadgetxml/golden/perc_traffic_gadget.component-package.json";
   private static final String GOLDEN_CATALOG = "/gadgetxml/golden/gadget-catalog.json";
   private static final String PRODUCT_VERSION = "8.2.0";
 
@@ -661,6 +663,46 @@ class PSGadgetRegistryCompilerTest {
         PSComponentPackageManifestIo.parse(expectedJson),
         reparsed,
         "compiled Sitewide Framework gadget package must equal golden fixture");
+  }
+
+  @Test
+  void compileTraffic_matchesGoldenManifest() throws Exception {
+    PSGadgetRegistryModel model = parseClasspath(FIXTURE_REGISTRY, "GadgetRegistry.xml");
+    PSGadgetRegistryCompileResult result =
+        PSGadgetRegistryCompiler.compile(model, PRODUCT_VERSION);
+
+    // Sixteenth migration vertical (issue #7783 / parent #2626): the Traffic
+    // kind — next non-deprecated Percussion-group entry in registry order
+    // after Sitewide Framework. Same generic compile: id from the baseuri
+    // leaf, group as catalog category, non-deprecated palette visibility,
+    // host-ref target. The leaf, display name, and legacy definition file
+    // all agree (`perc_traffic_gadget` / `Traffic` /
+    // `perc_traffic_gadget.xml`), so the id matches the file stem while the
+    // single-word display name carries through to name/title/description
+    // verbatim, exactly as the Reports and Iframe kinds.
+    PSComponentPackageManifest traffic = result.getGadgetPackage("perc_traffic_gadget");
+    assertNotNull(traffic, "Traffic gadget package must be present");
+    PSComponentPackageManifestValidator.validate(traffic);
+    assertEquals(Boolean.TRUE, traffic.getCatalog().getPaletteVisible());
+
+    String expectedJson = readClasspath(GOLDEN_TRAFFIC);
+    PSComponentPackageManifest golden = PSComponentPackageManifestIo.parse(expectedJson);
+    PSComponentPackageManifest reparsed =
+        PSComponentPackageManifestIo.parse(
+            PSComponentPackageManifestIo.toJson(traffic));
+
+    assertEquals(golden.getSchemaVersion(), reparsed.getSchemaVersion());
+    assertEquals(golden.getId(), reparsed.getId());
+    assertEquals(golden.getName(), reparsed.getName());
+    assertEquals(golden.getVersion(), reparsed.getVersion());
+    assertEquals(golden.getDescription(), reparsed.getDescription());
+    assertEquals(golden.getPublisher(), reparsed.getPublisher());
+    assertEquals(golden.getCatalog(), reparsed.getCatalog());
+    assertEquals(golden.getResources(), reparsed.getResources());
+    assertEquals(
+        PSComponentPackageManifestIo.parse(expectedJson),
+        reparsed,
+        "compiled Traffic gadget package must equal golden fixture");
   }
 
   @Test

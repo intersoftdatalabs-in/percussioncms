@@ -1,0 +1,32 @@
+{
+  "schemaVersion": "1.0",
+  "id": "perc_traffic_gadget",
+  "name": "Traffic",
+  "version": "8.2.0",
+  "description": "Dashboard gadget package for 'Traffic' (group=Percussion)",
+  "publisher": {
+    "name": "Intersoft Data Labs, Inc.",
+    "url": "https://www.intsof.com"
+  },
+  "dependencies": [],
+  "catalog": {
+    "kind": "gadget",
+    "title": "Traffic",
+    "category": "Percussion",
+    "description": "Dashboard gadget package for 'Traffic' (group=Percussion)",
+    "author": "Intersoft Data Labs, Inc.",
+    "paletteVisible": true
+  },
+  "contentTypes": [],
+  "templates": [],
+  "slots": [],
+  "resources": [
+    {
+      "path": "resources/host-ref.txt",
+      "target": "cm/gadgets/repository/perc_traffic_gadget",
+      "type": "file"
+    }
+  ],
+  "userPreferences": [],
+  "cssPreferences": []
+}
