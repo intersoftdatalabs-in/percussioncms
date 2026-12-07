@@ -2160,58 +2160,99 @@ public class PipelinesAdaptor implements IPipelinesAdaptor {
     requireAdmin();
     String trimmedApp = requireValidApplicationName(appName);
     String safeResource = requireValidResourceName(resourceName);
-    PSRequest req = PSSecurityFilter.getCurrentRequest();
-    if (req == null) {
-      throw new IllegalStateException("No current request for pipeline pager read");
-    }
-    PSSecurityToken tok = req.getSecurityToken();
+    PSSecurityToken tok = currentPagerToken();
     String name = resolveApplicationName(trimmedApp, summaryLoader.apply(tok));
     if (name == null) {
       return null;
     }
     try {
-      IPSPipelineIrService ir = irSupplier.get();
-      PipelineIrDocument nativeDoc = ir.load(name).orElse(null);
-      PipelineResourceIr nativeRes =
-          nativeDoc != null ? nativeDoc.findResource(safeResource) : null;
-      PSApplication app = applicationLoader.apply(name, tok);
-      PSDataSet classicDs = findClassicDataSet(app, safeResource);
-      if (nativeRes == null && classicDs == null) {
-        return null;
-      }
-      PipelinePager out = new PipelinePager();
-      PagerStageIr nativePager =
-          nativeRes != null && nativeRes.getStages() != null
-              ? nativeRes.getStages().getPager()
-              : null;
-      if (nativePager != null && nativePager.isPresent()) {
-        out.setPresent(true);
-        out.setMaxRowsPerPage(nativePager.getMaxRowsPerPage());
-        out.setMaxPages(nativePager.getMaxPages());
-        out.setMaxPageLinks(nativePager.getMaxPageLinks());
-      } else {
-        PSResultPager classicPager = classicDs != null ? classicDs.getResultPager() : null;
-        if (classicPager != null) {
-          out.setPresent(true);
-          out.setMaxRowsPerPage(classicPager.getMaxRowsPerPage());
-          out.setMaxPages(classicPager.getMaxPages());
-          out.setMaxPageLinks(classicPager.getMaxPageLinks());
-        }
-      }
-      out.setSort(classicSortSpec(classicDs));
-      return out;
+      return loadPager(name, safeResource, tok);
     } catch (PSPipelineIrException e) {
-      String msg = e.getMessage() != null ? e.getMessage() : "Failed to load pipeline pager";
-      if (isNotFoundMessage(msg)) {
-        return null;
-      }
-      throw new WebApplicationException(msg, 400);
+      return mapPagerLoadFailure(e);
     } catch (WebApplicationException e) {
       throw e;
     } catch (RuntimeException e) {
       log.warn("Unexpected failure loading pipeline pager for {}", name, e);
       throw e;
     }
+  }
+
+  /** Guard: pager read requires a current request security token. */
+  private static PSSecurityToken currentPagerToken() {
+    PSRequest req = PSSecurityFilter.getCurrentRequest();
+    if (req == null) {
+      throw new IllegalStateException("No current request for pipeline pager read");
+    }
+    return req.getSecurityToken();
+  }
+
+  /** Loads the pager view for a resolved application/resource pair (null when absent). */
+  private PipelinePager loadPager(String name, String safeResource, PSSecurityToken tok)
+      throws PSPipelineIrException {
+    IPSPipelineIrService ir = irSupplier.get();
+    PipelineIrDocument nativeDoc = ir.load(name).orElse(null);
+    PipelineResourceIr nativeRes =
+        nativeDoc != null ? nativeDoc.findResource(safeResource) : null;
+    PSApplication app = applicationLoader.apply(name, tok);
+    PSDataSet classicDs = findClassicDataSet(app, safeResource);
+    if (nativeRes == null && classicDs == null) {
+      return null;
+    }
+    PipelinePager out = new PipelinePager();
+    fillPagerStages(out, nativeRes, classicDs);
+    out.setSort(classicSortSpec(classicDs));
+    return out;
+  }
+
+  /** Copies the native pager stage when present, else falls back to the classic pager. */
+  private static void fillPagerStages(
+      PipelinePager out, PipelineResourceIr nativeRes, PSDataSet classicDs) {
+    if (copyNativePagerStage(out, nativeRes)) {
+      return;
+    }
+    copyClassicPagerStage(out, classicDs);
+  }
+
+  /** Copies the native pager stage; returns false when no present native stage exists. */
+  private static boolean copyNativePagerStage(PipelinePager out, PipelineResourceIr nativeRes) {
+    PagerStageIr nativePager = nativePagerOf(nativeRes);
+    if (nativePager == null || !nativePager.isPresent()) {
+      return false;
+    }
+    out.setPresent(true);
+    out.setMaxRowsPerPage(nativePager.getMaxRowsPerPage());
+    out.setMaxPages(nativePager.getMaxPages());
+    out.setMaxPageLinks(nativePager.getMaxPageLinks());
+    return true;
+  }
+
+  /** Reads the native pager stage holder (null when the resource carries no stages). */
+  private static PagerStageIr nativePagerOf(PipelineResourceIr nativeRes) {
+    if (nativeRes == null || nativeRes.getStages() == null) {
+      return null;
+    }
+    return nativeRes.getStages().getPager();
+  }
+
+  /** Copies the classic result pager when one exists; absent classic stays not-present. */
+  private static void copyClassicPagerStage(PipelinePager out, PSDataSet classicDs) {
+    PSResultPager classicPager = classicDs != null ? classicDs.getResultPager() : null;
+    if (classicPager == null) {
+      return;
+    }
+    out.setPresent(true);
+    out.setMaxRowsPerPage(classicPager.getMaxRowsPerPage());
+    out.setMaxPages(classicPager.getMaxPages());
+    out.setMaxPageLinks(classicPager.getMaxPageLinks());
+  }
+
+  /** Maps pager IR load failures: not-found reads as null, anything else fails closed. */
+  private static PipelinePager mapPagerLoadFailure(PSPipelineIrException e) {
+    String msg = e.getMessage() != null ? e.getMessage() : "Failed to load pipeline pager";
+    if (isNotFoundMessage(msg)) {
+      return null;
+    }
+    throw new WebApplicationException(msg, 400);
   }
 
   /** Exact-name classic data set lookup (matches native {@code findResource} semantics). */
