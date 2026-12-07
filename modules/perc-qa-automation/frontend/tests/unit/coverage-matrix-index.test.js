@@ -504,7 +504,7 @@ describe("coverage-matrix-index helper", () => {
     const ledger = remainingInventory();
     assert.strictEqual(ledger.suite, REMAINING_SUITE);
     assert.strictEqual(ledger.spec, REMAINING_SPEC);
-    assert.strictEqual(ledger.count, 4);
+    assert.strictEqual(ledger.count, 7);
     assert.strictEqual(
       ledger.count,
       remainingMatrix.REMAINING_OPERATIONS.length,

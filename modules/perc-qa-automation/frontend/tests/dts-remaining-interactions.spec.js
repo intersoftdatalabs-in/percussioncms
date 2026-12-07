@@ -16,19 +16,21 @@
  */
 
 /**
- * US3 remaining DTS-backed widget operations (#7737 / parent #6238):
- * the live HTTP contracts the aggregate interaction matrix (#6241)
- * does not cover — likes on the comments war (percLiked), consent
- * logging plus its CSV export, blog-visit tracking plus top-post
- * ranking, and the archive blog query on the metadata war
- * (percCookieConsent, percMostReadBlogPosts, percArchiveList).
+ * US3 remaining DTS-backed widget operations (#7737 / #7844, parent
+ * #6238): the live HTTP contracts the aggregate interaction matrix
+ * (#6241) does not cover — likes on the comments war (percLiked),
+ * consent logging plus its CSV export, blog-visit tracking plus
+ * top-post ranking, and the archive blog query on the metadata war
+ * (percCookieConsent, percMostReadBlogPosts, percArchiveList), plus
+ * the metadata aggregation reads the list widgets call directly
+ * (percCategoryList, percTagList, percBlogPost).
  *
  * <p>Tags: {@code @dts} plus {@code @dts-remaining} and one
  * {@code @dts-remaining-<operation>} tag per case.</p>
  *
  * <p>The suite is data-driven from
  * {@code tests/helpers/dts-remaining-interactions.js} (closed inventory,
- * 4 operations). {@code afterAll} assembles one results-matrix row per
+ * 7 operations). {@code afterAll} assembles one results-matrix row per
  * operation, validates every row against
  * {@code contracts/results-matrix.schema.json}, and writes the matrix to
  * {@code test-results/dts-remaining-interactions.json}. Two-level skip
@@ -41,7 +43,11 @@
  * (deliverymanager-gated, #6375) skips by name without the credential
  * and the archive-list query skips by name when the index is
  * unreachable or answers 404 for the probe site (any other non-OK with
- * a valid query fails instead of hiding behind the fixture skip).</p>
+ * a valid query fails instead of hiding behind the fixture skip). The
+ * categories/tags/blogPost aggregation reads (#7844) assert the
+ * endpoint contract (200 + result shape): a fresh cell answers empty
+ * shapes, so only an unreachable war or a 404 probe site skips by name
+ * there.</p>
  *
  * <p>Run (needs the DTS-providing cell for green legs):
  * {@code DTS_BASE_URL=https://<dts-cell-origin>} (or {@code DTS_URL},
@@ -299,11 +305,119 @@ async function interactArchiveList(request, base, entry) {
   recordCase(entry);
 }
 
+/**
+ * Shared interactor for the metadata aggregation reads (#7844):
+ * categories ({@code POST /categories/get} answers a JSON array),
+ * tags ({@code POST /tags/get} answers the tag-list object). Both are
+ * read-only aggregations over the metadata index, so a fresh cell
+ * answers 200 with empty shapes — transport failure and 404 name the
+ * missing fixture instead of failing; any other non-OK with a valid
+ * query is a product failure. Empty shapes stay green: content proof
+ * stays with the metadata-index deep matrix.
+ */
+async function interactAggregation(request, base, entry) {
+  const svc = dtsServiceUrl(base, entry);
+  const site = fixtureValue(entry);
+  const leaf = entry.name === "categories" ? "categories/get" : "tags/get";
+  let answered = null;
+  try {
+    answered = await request.post(`${svc}/${leaf}`, {
+      data: { criteria: [`site = '${site}'`], maxResults: 5, startIndex: 0 },
+    });
+  } catch (error) {
+    test.skip(
+      true,
+      skipNoFixture(entry, `index holds no rows for site '${site}' yet (probe unreachable or redirected: ${String((error && error.message) || error).slice(0, 120)})`),
+    );
+  }
+  test.skip(
+    answered.status() === 404,
+    skipNoFixture(entry, `POST /${leaf} answered HTTP 404 (no index rows for site '${site}' yet)`),
+  );
+  expect(
+    answered.ok(),
+    `${entry.name}: aggregation query for site '${site}' must answer (HTTP ${answered.status()})`,
+  ).toBe(true);
+  const body = await readJson(answered);
+  if (entry.name === "categories") {
+    expect(
+      Array.isArray(body),
+      `categories: aggregation for site '${site}' must answer the category summary list`,
+    ).toBe(true);
+  } else {
+    expect(
+      body !== null && typeof body === "object" && Array.isArray(body.properties),
+      `tags: aggregation for site '${site}' must answer the tag list shape`,
+    ).toBe(true);
+  }
+  recordCase(entry);
+}
+
+/**
+ * Interactor for the blog-post resolution read (#7844):
+ * {@code POST /blog/getCurrent} answers the current/next/previous blog
+ * result shape. The endpoint requires {@code currentPageId}, so the leg
+ * sends a per-run bogus page id — the query stays valid, the index
+ * answers 200 with an empty result, and no seeded blog row is needed.
+ * Transport failure and 404 name the missing fixture; any other non-OK
+ * is a product failure.
+ */
+async function interactBlogPost(request, base, entry) {
+  const svc = dtsServiceUrl(base, entry);
+  const site = fixtureValue(entry);
+  let answered = null;
+  try {
+    answered = await request.post(`${svc}/blog/getCurrent`, {
+      data: {
+        criteria: [`site = '${site}'`],
+        maxResults: 5,
+        startIndex: 0,
+        currentPageId: `/qamatrix/nonexistent-${Date.now()}`,
+      },
+    });
+  } catch (error) {
+    test.skip(
+      true,
+      skipNoFixture(entry, `index holds no rows for site '${site}' yet (probe unreachable or redirected: ${String((error && error.message) || error).slice(0, 120)})`),
+    );
+  }
+  test.skip(
+    answered.status() === 404,
+    skipNoFixture(entry, `POST /blog/getCurrent answered HTTP 404 (no index rows for site '${site}' yet)`),
+  );
+  expect(
+    answered.ok(),
+    `blogPost: resolution query for site '${site}' must answer (HTTP ${answered.status()})`,
+  ).toBe(true);
+  const body = await readJson(answered);
+  // PSMetadataBlogResult serializes {previous, current, next} (nulls
+  // omitted when Jackson drops them): reject arrays outright, then
+  // require every present entry slot to hold a blog-entry object or
+  // null — an unrelated JSON object shape must fail, not pass.
+  expect(
+    body !== null && typeof body === "object" && !Array.isArray(body),
+    `blogPost: resolution for site '${site}' must answer the blog result shape`,
+  ).toBe(true);
+  for (const slot of ["previous", "current", "next"]) {
+    const slotValue = body[slot];
+    expect(
+      slotValue === undefined ||
+        slotValue === null ||
+        (typeof slotValue === "object" && !Array.isArray(slotValue)),
+      `blogPost: result slot '${slot}' must hold a blog entry or null`,
+    ).toBe(true);
+  }
+  recordCase(entry);
+}
+
 const INTERACTORS = {
   likes: interactLikes,
   consent: interactConsent,
   blogTracker: interactBlogTracker,
   archiveList: interactArchiveList,
+  categories: interactAggregation,
+  tags: interactAggregation,
+  blogPost: interactBlogPost,
 };
 
 test.describe("dts remaining interactions", () => {

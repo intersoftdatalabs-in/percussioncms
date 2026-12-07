@@ -82,13 +82,13 @@ function withEnv(name, value, fn) {
   }
 }
 
-describe("dts-remaining-interactions helpers (#7737)", () => {
+describe("dts-remaining-interactions helpers (#7737 / #7844)", () => {
   it("pins a closed, duplicate-free inventory of remaining operations", () => {
-    assert.equal(REMAINING_OPERATIONS.length, 4);
+    assert.equal(REMAINING_OPERATIONS.length, 7);
     const names = REMAINING_OPERATIONS.map((entry) => entry.name);
     assert.equal(new Set(names).size, names.length);
     for (const entry of REMAINING_OPERATIONS) {
-      assert.match(entry.name, /^(likes|consent|blogTracker|archiveList)$/, `${entry.name} name`);
+      assert.match(entry.name, /^(likes|consent|blogTracker|archiveList|categories|tags|blogPost)$/, `${entry.name} name`);
       assert.ok(entry.label.length > 0, `${entry.name} label`);
       assert.ok(entry.widget.length > 0, `${entry.name} widget`);
       // Deployment context (war name) pins where Tomcat serves the
@@ -110,11 +110,24 @@ describe("dts-remaining-interactions helpers (#7737)", () => {
         consent: "perc-metadata-services",
         blogTracker: "perc-metadata-services",
         archiveList: "perc-metadata-services",
+        categories: "perc-metadata-services",
+        tags: "perc-metadata-services",
+        blogPost: "perc-metadata-services",
       },
     );
     const byName = new Map(REMAINING_OPERATIONS.map((entry) => [entry.name, entry]));
     assert.equal(byName.get("likes").root, "/likes", "likes root (comments war)");
     assert.equal(byName.get("likes").livenessRoot, "/comment", "likes liveness rides the sibling comment root");
+    // Aggregation reads (#7844) share the metadata war root and probe;
+    // the leaf selects the endpoint inside the shared interactor.
+    for (const name of ["categories", "tags", "blogPost"]) {
+      assert.equal(byName.get(name).root, "/metadata", `${name} root (metadata war)`);
+      assert.equal(byName.get(name).livenessRoot, "/metadata", `${name} liveness rides the war csrf`);
+      assert.equal(byName.get(name).csrf, "/metadata/csrf", `${name} csrf probe`);
+    }
+    assert.equal(byName.get("categories").widget, "percCategoryList", "categories proving widget");
+    assert.equal(byName.get("tags").widget, "percTagList", "tags proving widget");
+    assert.equal(byName.get("blogPost").widget, "percBlogPost", "blogPost proving widget");
     assert.ok(SKIP_NO_DTS_BASE.includes("DTS_BASE_URL"), "skip names the missing env");
     assert.ok(
       SKIP_NO_DTS_BASE.includes("DTS_URL"),
@@ -242,7 +255,7 @@ describe("dts-remaining-interactions helpers (#7737)", () => {
     );
     const examplePath = path.join(MODULE_DIR, "contracts", "results-matrix-dts-remaining.example.json");
     const example = JSON.parse(fs.readFileSync(examplePath, "utf8"));
-    assert.ok(Array.isArray(example) && example.length === 4);
+    assert.ok(Array.isArray(example) && example.length === 7);
     const contentTypePattern = new RegExp(schema.properties.contentType.pattern);
     for (const row of example) {
       assert.deepEqual(validateRemainingRow(row), []);
@@ -281,5 +294,20 @@ describe("dts-remaining-interactions helpers (#7737)", () => {
       dtsServiceUrl(dts, byName.get("consent")),
       "http://127.0.0.1:9983/perc-metadata-services/metadata",
     );
+    // Aggregation reads (#7844) share the metadata service base; the
+    // leaf (categories/get, tags/get, blog/getCurrent) is appended by
+    // the interactor, never baked into the entry root.
+    for (const name of ["categories", "tags", "blogPost"]) {
+      assert.equal(
+        dtsLivenessUrl(dts, byName.get(name)),
+        "http://127.0.0.1:9983/perc-metadata-services/metadata/csrf",
+        `${name} liveness probe`,
+      );
+      assert.equal(
+        dtsServiceUrl(dts, byName.get(name)),
+        "http://127.0.0.1:9983/perc-metadata-services/metadata",
+        `${name} service base`,
+      );
+    }
   });
 });
