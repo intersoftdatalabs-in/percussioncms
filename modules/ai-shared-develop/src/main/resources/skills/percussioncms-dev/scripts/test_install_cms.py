@@ -137,15 +137,15 @@ class TestRealRun(unittest.TestCase):
 class TestResolveJavaHome(unittest.TestCase):
     def test_java_home_from_env(self):
         with unittest.mock.patch.dict(
-            "os.environ", {"JAVA_HOME": "/opt/jdk21"}, clear=True
+            "os.environ", {"JAVA_HOME": "/opt/jdk25"}, clear=True
         ):
-            self.assertEqual(ic._resolve_java_home(), "/opt/jdk21")
+            self.assertEqual(ic._resolve_java_home(), "/opt/jdk25")
 
-    def test_java_home_21_fallback(self):
+    def test_java_home_25_fallback(self):
         with unittest.mock.patch.dict(
-            "os.environ", {"JAVA_HOME_21": "/opt/jdk21-21"}, clear=True
+            "os.environ", {"JAVA_HOME_25": "/opt/jdk25-25"}, clear=True
         ):
-            self.assertEqual(ic._resolve_java_home(), "/opt/jdk21-21")
+            self.assertEqual(ic._resolve_java_home(), "/opt/jdk25-25")
 
     def test_unset_returns_none(self):
         with unittest.mock.patch.dict(

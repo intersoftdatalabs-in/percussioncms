@@ -82,9 +82,9 @@ def _setup_jre_symlink(install_dir: Path) -> int:
     jre_link = install_dir / JRE_SYMLINK_NAME
     if jre_link.is_symlink():
         return EXIT_OK
-    java_home = os.environ.get("JAVA_HOME") or os.environ.get("JAVA_HOME_21")
+    java_home = os.environ.get("JAVA_HOME") or os.environ.get("JAVA_HOME_25")
     if not java_home:
-        LOG.error("ERROR: Neither JAVA_HOME nor JAVA_HOME_21 is set.")
+        LOG.error("ERROR: Neither JAVA_HOME nor JAVA_HOME_25 is set.")
         return EXIT_NO_STARTSCRIPT
     LOG.warning("Creating JRE symlink: %s -> %s", jre_link, java_home)
     try:
