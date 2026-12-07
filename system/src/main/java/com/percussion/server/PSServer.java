@@ -406,12 +406,7 @@ public class PSServer {
         /*
          * We use the log4j logger built into the application server
          */
-        // print copyright messages
-        PSConsole.printMsg("Server", serverBundle.getString("copyright"), null, Level.OFF);
-        PSConsole.printMsg(
-            "Server", serverBundle.getString("thirdPartyCopyright"), null, Level.OFF);
-
-        PSConsole.printInfoMsg("Server", ServerErrorCodes.SERVER_INIT_START.numericCode(), null, Level.OFF);
+        printStartupBanner(serverBundle);
 
         initVersion();
         PSConsole.printMsg("Server", getVersionString(), null, Level.OFF);
@@ -422,22 +417,7 @@ public class PSServer {
         if (!loadConfig()) return false;
 
         // set up the server name
-        try {
-          ms_hostName = InetAddress.getLocalHost().getHostName();
-          String firstBindAddress = getFirstBindAddress();
-          if (firstBindAddress == null) {
-            ms_serverName = InetAddress.getLocalHost().getHostName();
-            ms_hostAddress = InetAddress.getLocalHost().getHostAddress();
-          } else {
-            ms_serverName = firstBindAddress;
-            ms_hostAddress = firstBindAddress;
-          }
-        } catch (Exception e) {
-          // not a critical error
-          ms_serverName = "localhost";
-          ms_hostName = ms_serverName;
-          ms_hostAddress = "127.0.0.1";
-        }
+        resolveHostIdentity();
 
         // Initialize the singleton with the class registry from this package
         PSObjectSerializer.getInstance().registerBeanClasses(PSServer.class);
@@ -484,108 +464,27 @@ public class PSServer {
         security. */
         if (ms_srvConfig.getUseSandboxSecurity()) installSandboxSecurityManager(true);
 
-        if (0 != (toInit & INITED_EXTENSION)) {
-          Properties extProps = new Properties();
-          extProps.put(
-              IPSExtensionHandler.INIT_PARAM_CONFIG_FILENAME,
-              IPSExtensionHandler.DEFAULT_CONFIG_FILENAME);
+        initExtensionServices(toInit);
 
-          ms_extensionMgr = new PSExtensionManager();
+        initDatabaseFunctionServices(toInit);
 
-          // Register global listener for PSServiceJexlEvaluatorBase. The
-          // null passed ref indicates a global listener
-          PSServiceJexlEvaluatorBase globalExtListener = new PSServiceJexlEvaluatorBase(false);
-          ms_extensionMgr.registerListener(null, globalExtListener);
+        initSecurityServices(toInit);
 
-          String extStr = IPSExtensionHandler.EXTENSIONS_SUBDIR + File.separator;
-          File extDir = new File(PSServer.getRxFile(extStr));
-          extDir.mkdir();
-          ms_extensionMgr.init(extDir, extProps, true);
-          ms_WhatsUp |= INITED_EXTENSION;
-        }
-
-        if (0 != (toInit & INITED_DATABASE_FUNCTION)) {
-          Properties dbFuncProps = new Properties();
-          dbFuncProps.put(
-              PSDatabaseFunctionManager.SYS_DB_FUNCTIONS_FILE,
-              PSDatabaseFunctionManager.DEFAULT_SYS_DB_FUNCTIONS_FILE);
-          dbFuncProps.put(
-              PSDatabaseFunctionManager.USER_DB_FUNCTIONS_FILE,
-              PSDatabaseFunctionManager.DEFAULT_USER_DB_FUNCTIONS_FILE);
-
-          PSDatabaseFunctionManager.createInstance(dbFuncProps);
-          ms_WhatsUp |= INITED_DATABASE_FUNCTION;
-        }
-
-        /* initialize security check and security provider pool */
-        if (0 != (toInit & INITED_SECURITY)) {
-          initSecurity();
-          ms_WhatsUp |= INITED_SECURITY;
-        }
-
-        // initialize the system control manager
-        ms_sysCtrlMgr =
-            PSSystemControlManager.createInstance(new File(getRxDir(), "sys_resources"));
-
-        /* initialize the custom control manager */
-        ms_customCtrlMgr = PSCustomControlManager.getInstance();
-        ms_customCtrlMgr.init(getRxDir());
+        // initialize the system and custom control managers
+        initControlManagers();
 
         /* JS: moved this to after initializing security so we can create
          * AclHandlers for each app as we create the app summaries in the
          * init of the PSXmlObjectStoreHandler instead of doing it lazily
          * when the summaries are requested by the designer.
          */
-        PSApplication[] apps = null;
-        /* initialize the object store (also inits request handlers) */
-        if (0 != (toInit & INITED_OBJECT_STORE)) apps = initObjectStore();
-
-        /* initialize the user session mananger */
-        PSUserSessionManager.init(ms_srvConfig, ms_objectStore);
-
-        PSThreadRequestUtils.initServerThreadRequest();
-
-        /* once the db pool and security pool is up, we can load the
-         * runnable applications from the object store
-         */
-        if (0 != (toInit & INITED_REQ_HANDLERS)) initRequestHandlers(apps);
+        initObjectStoreServices(toInit);
 
       } finally {
         itemDefManager.commitUpdateNotifications();
       }
       // once the request handlers have started, we can start search services
-
-      /*
-       * Fix for search queue starting up too soon:
-       * http://bugs/browse/CML-4793
-       */
-
-      if (!isCaseSensitiveURL())
-        PSConsole.printInfoMsg("Server", ServerErrorCodes.SERVER_INIT_CASE_INSENSITIVE_URLS.numericCode(), null);
-
-      // create the lock file to indicate the server is running
-      createServerStartupFileLock(SERVER_FILE_LOCK);
-
-      // can package manager run without cachemanager started?
-      ms_cacheManager.start();
-
-      // Send message to Configuration Service:
-      //     -Server Initialization complete, install the Packages.
-      if (0 != (toInit & INITED_PACKAGE_INSTALL)) {
-        PSNotificationHelper.notifyServerInitComplete(getRxDir());
-        ms_WhatsUp |= INITED_PACKAGE_INSTALL;
-      }
-
-      try {
-        initSearch(ms_allApps);
-      } catch (PSSearchException e) {
-        throw new RuntimeException(e);
-      }
-
-      // free up memory
-      ms_allApps = null;
-
-      PSConsole.printInfoMsg("Server", ServerErrorCodes.SERVER_INIT_END.numericCode(), null, Level.OFF);
+      completeStartup(toInit);
 
       return true;
     } catch (Exception e) {
@@ -597,6 +496,186 @@ public class PSServer {
     } finally {
       itemDefManager.commitUpdateNotifications();
     }
+  }
+
+  /**
+   * Prints the server startup copyright banners. Extracted from {@link #init} to keep server boot
+   * dispatch readable (issue #7752).
+   *
+   * @param serverBundle The server string resources bundle, never <code>null</code>.
+   */
+  private static void printStartupBanner(ResourceBundle serverBundle) {
+    // print copyright messages
+    PSConsole.printMsg("Server", serverBundle.getString("copyright"), null, Level.OFF);
+    PSConsole.printMsg(
+        "Server", serverBundle.getString("thirdPartyCopyright"), null, Level.OFF);
+
+    PSConsole.printInfoMsg("Server", ServerErrorCodes.SERVER_INIT_START.numericCode(), null, Level.OFF);
+  }
+
+  /**
+   * Resolves the server host identity, falling back to loopback when the local host cannot be
+   * determined. Extracted from {@link #init} (issue #7752); a resolution failure is not a critical
+   * error, so the previous behavior of continuing with {@code localhost} is preserved.
+   */
+  private static void resolveHostIdentity() {
+    try {
+      ms_hostName = InetAddress.getLocalHost().getHostName();
+      String firstBindAddress = getFirstBindAddress();
+      if (firstBindAddress == null) {
+        ms_serverName = InetAddress.getLocalHost().getHostName();
+        ms_hostAddress = InetAddress.getLocalHost().getHostAddress();
+      } else {
+        ms_serverName = firstBindAddress;
+        ms_hostAddress = firstBindAddress;
+      }
+    } catch (Exception e) {
+      // not a critical error
+      ms_serverName = "localhost";
+      ms_hostName = ms_serverName;
+      ms_hostAddress = "127.0.0.1";
+    }
+  }
+
+  /**
+   * Initializes the extension manager when the {@code INITED_EXTENSION} boot flag is set.
+   * Extracted from {@link #init} (issue #7752).
+   *
+   * @param toInit The boot flags passed to {@link #init}.
+   */
+  private static void initExtensionServices(int toInit) throws Exception {
+    if (0 == (toInit & INITED_EXTENSION)) return;
+
+    Properties extProps = new Properties();
+    extProps.put(
+        IPSExtensionHandler.INIT_PARAM_CONFIG_FILENAME,
+        IPSExtensionHandler.DEFAULT_CONFIG_FILENAME);
+
+    ms_extensionMgr = new PSExtensionManager();
+
+    // Register global listener for PSServiceJexlEvaluatorBase. The
+    // null passed ref indicates a global listener
+    PSServiceJexlEvaluatorBase globalExtListener = new PSServiceJexlEvaluatorBase(false);
+    ms_extensionMgr.registerListener(null, globalExtListener);
+
+    String extStr = IPSExtensionHandler.EXTENSIONS_SUBDIR + File.separator;
+    File extDir = new File(PSServer.getRxFile(extStr));
+    extDir.mkdir();
+    ms_extensionMgr.init(extDir, extProps, true);
+    ms_WhatsUp |= INITED_EXTENSION;
+  }
+
+  /**
+   * Initializes the database function manager when the {@code INITED_DATABASE_FUNCTION} boot flag
+   * is set. Extracted from {@link #init} (issue #7752).
+   *
+   * @param toInit The boot flags passed to {@link #init}.
+   */
+  private static void initDatabaseFunctionServices(int toInit) throws Exception {
+    if (0 == (toInit & INITED_DATABASE_FUNCTION)) return;
+
+    Properties dbFuncProps = new Properties();
+    dbFuncProps.put(
+        PSDatabaseFunctionManager.SYS_DB_FUNCTIONS_FILE,
+        PSDatabaseFunctionManager.DEFAULT_SYS_DB_FUNCTIONS_FILE);
+    dbFuncProps.put(
+        PSDatabaseFunctionManager.USER_DB_FUNCTIONS_FILE,
+        PSDatabaseFunctionManager.DEFAULT_USER_DB_FUNCTIONS_FILE);
+
+    PSDatabaseFunctionManager.createInstance(dbFuncProps);
+    ms_WhatsUp |= INITED_DATABASE_FUNCTION;
+  }
+
+  /**
+   * Initializes the security check and security provider pool when the {@code INITED_SECURITY}
+   * boot flag is set. Extracted from {@link #init} (issue #7752).
+   *
+   * @param toInit The boot flags passed to {@link #init}.
+   */
+  private static void initSecurityServices(int toInit) {
+    /* initialize security check and security provider pool */
+    if (0 == (toInit & INITED_SECURITY)) return;
+
+    initSecurity();
+    ms_WhatsUp |= INITED_SECURITY;
+  }
+
+  /**
+   * Initializes the system and custom control managers. Extracted from {@link #init} (issue
+   * #7752); unconditional, exactly as in the inlined sequence.
+   */
+  private static void initControlManagers() {
+    // initialize the system control manager
+    ms_sysCtrlMgr =
+        PSSystemControlManager.createInstance(new File(getRxDir(), "sys_resources"));
+
+    /* initialize the custom control manager */
+    ms_customCtrlMgr = PSCustomControlManager.getInstance();
+    ms_customCtrlMgr.init(getRxDir());
+  }
+
+  /**
+   * Initializes the object store, user sessions, the server thread request, and request handlers.
+   * Extracted from {@link #init} (issue #7752); the session/thread-request initialization stays
+   * unconditional and the request handlers still receive the applications loaded by the object
+   * store step, preserving the original ordering.
+   *
+   * @param toInit The boot flags passed to {@link #init}.
+   */
+  private static void initObjectStoreServices(int toInit) throws Exception {
+    PSApplication[] apps = null;
+    /* initialize the object store (also inits request handlers) */
+    if (0 != (toInit & INITED_OBJECT_STORE)) apps = initObjectStore();
+
+    /* initialize the user session mananger */
+    PSUserSessionManager.init(ms_srvConfig, ms_objectStore);
+
+    PSThreadRequestUtils.initServerThreadRequest();
+
+    /* once the db pool and security pool is up, we can load the
+     * runnable applications from the object store
+     */
+    if (0 != (toInit & INITED_REQ_HANDLERS)) initRequestHandlers(apps);
+  }
+
+  /**
+   * Completes server startup after request handlers are up: search services, startup lock file,
+   * cache manager, and post-init package installation. Extracted from {@link #init} (issue #7752).
+   *
+   * @param toInit The boot flags passed to {@link #init}.
+   */
+  private static void completeStartup(int toInit) throws Exception {
+    /*
+     * Fix for search queue starting up too soon:
+     * http://bugs/browse/CML-4793
+     */
+
+    if (!isCaseSensitiveURL())
+      PSConsole.printInfoMsg("Server", ServerErrorCodes.SERVER_INIT_CASE_INSENSITIVE_URLS.numericCode(), null);
+
+    // create the lock file to indicate the server is running
+    createServerStartupFileLock(SERVER_FILE_LOCK);
+
+    // can package manager run without cachemanager started?
+    ms_cacheManager.start();
+
+    // Send message to Configuration Service:
+    //     -Server Initialization complete, install the Packages.
+    if (0 != (toInit & INITED_PACKAGE_INSTALL)) {
+      PSNotificationHelper.notifyServerInitComplete(getRxDir());
+      ms_WhatsUp |= INITED_PACKAGE_INSTALL;
+    }
+
+    try {
+      initSearch(ms_allApps);
+    } catch (PSSearchException e) {
+      throw new RuntimeException(e);
+    }
+
+    // free up memory
+    ms_allApps = null;
+
+    PSConsole.printInfoMsg("Server", ServerErrorCodes.SERVER_INIT_END.numericCode(), null, Level.OFF);
   }
 
   // TODO: Remove me @SuppressFBWarnings("INFORMATION_EXPOSURE_THROUGH_AN_ERROR_MESSAGE")
