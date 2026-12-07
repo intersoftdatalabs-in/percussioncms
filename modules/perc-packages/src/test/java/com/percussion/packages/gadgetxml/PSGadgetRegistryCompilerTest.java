@@ -69,6 +69,8 @@ class PSGadgetRegistryCompilerTest {
       "/gadgetxml/golden/perc_reports_gadget.component-package.json";
   private static final String GOLDEN_SEO_AUDIT =
       "/gadgetxml/golden/perc_seo_gadget.component-package.json";
+  private static final String GOLDEN_SITEWIDE_FRAMEWORK =
+      "/gadgetxml/golden/PercSiteFrameworkGadget.component-package.json";
   private static final String GOLDEN_CATALOG = "/gadgetxml/golden/gadget-catalog.json";
   private static final String PRODUCT_VERSION = "8.2.0";
 
@@ -615,6 +617,50 @@ class PSGadgetRegistryCompilerTest {
         PSComponentPackageManifestIo.parse(expectedJson),
         reparsed,
         "compiled SEO Audit gadget package must equal golden fixture");
+  }
+
+  @Test
+  void compileSitewideFramework_matchesGoldenManifest() throws Exception {
+    PSGadgetRegistryModel model = parseClasspath(FIXTURE_REGISTRY, "GadgetRegistry.xml");
+    PSGadgetRegistryCompileResult result =
+        PSGadgetRegistryCompiler.compile(model, PRODUCT_VERSION);
+
+    // Fifteenth migration vertical (issue #7773 / parent #2626): the
+    // Sitewide Framework kind — next non-deprecated Percussion-group entry
+    // in registry order after SEO Audit (cf. Pages By Status
+    // `perc_workflow_status_gadget` and Process Monitor
+    // `PercProcessorMonitorGadget`, whose `baseuri` leaves also differ from
+    // their display words). Same generic compile: id from the baseuri leaf,
+    // group as catalog category, non-deprecated palette visibility, host-ref
+    // target. The multi-word display name carries through to
+    // name/title/description verbatim while the id stays the `Perc*`-cased
+    // `baseuri` leaf (`PercSiteFrameworkGadget`), which matches neither the
+    // display words nor the legacy definition file
+    // (`perc_sitewide_framework_gadget.xml`).
+    PSComponentPackageManifest sitewideFramework =
+        result.getGadgetPackage("PercSiteFrameworkGadget");
+    assertNotNull(sitewideFramework, "Sitewide Framework gadget package must be present");
+    PSComponentPackageManifestValidator.validate(sitewideFramework);
+    assertEquals(Boolean.TRUE, sitewideFramework.getCatalog().getPaletteVisible());
+
+    String expectedJson = readClasspath(GOLDEN_SITEWIDE_FRAMEWORK);
+    PSComponentPackageManifest golden = PSComponentPackageManifestIo.parse(expectedJson);
+    PSComponentPackageManifest reparsed =
+        PSComponentPackageManifestIo.parse(
+            PSComponentPackageManifestIo.toJson(sitewideFramework));
+
+    assertEquals(golden.getSchemaVersion(), reparsed.getSchemaVersion());
+    assertEquals(golden.getId(), reparsed.getId());
+    assertEquals(golden.getName(), reparsed.getName());
+    assertEquals(golden.getVersion(), reparsed.getVersion());
+    assertEquals(golden.getDescription(), reparsed.getDescription());
+    assertEquals(golden.getPublisher(), reparsed.getPublisher());
+    assertEquals(golden.getCatalog(), reparsed.getCatalog());
+    assertEquals(golden.getResources(), reparsed.getResources());
+    assertEquals(
+        PSComponentPackageManifestIo.parse(expectedJson),
+        reparsed,
+        "compiled Sitewide Framework gadget package must equal golden fixture");
   }
 
   @Test
