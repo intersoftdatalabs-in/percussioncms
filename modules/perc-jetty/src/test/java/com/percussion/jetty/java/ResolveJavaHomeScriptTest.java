@@ -256,4 +256,67 @@ class ResolveJavaHomeScriptTest {
         "bat must unescape \\: in property values");
     assertTrue(valBlock.contains("VAL:\\^=="), "bat must unescape \\= in property values");
   }
+
+  // ----- Fake-java fixture parity (issue #7864, Java 25 floor) -----
+
+  private static final Path FAKE_JAVA_SH =
+      Path.of("src", "test", "resources", "fixtures", "fake-java-home", "jre", "bin", "java");
+  private static final Path FAKE_JAVA_BAT =
+      Path.of("src", "test", "resources", "fixtures", "fake-java-home", "jre", "bin", "java.bat");
+
+  /**
+   * The Windows {@code java.bat} fixture must mirror the shell {@code java} fixture's version map
+   * under the product Java 25 floor: default major 25, explicit 25/26 success versions, and 21 (and
+   * older) emitted only as below-minimum versions for resolver rejection paths. The bat previously
+   * defaulted to 21 with no 25/26 handling, contradicting the 25 floor the resolver scripts enforce.
+   */
+  @Test
+  void fakeJavaFixturesMirrorJava25Floor() throws Exception {
+    String bat = Files.readString(FAKE_JAVA_BAT, StandardCharsets.UTF_8);
+    String sh = Files.readString(FAKE_JAVA_SH, StandardCharsets.UTF_8);
+
+    assertTrue(bat.contains("set \"MAJOR=25\""), "bat fixture must default to major 25");
+    assertTrue(
+        sh.contains("major='25'"), "shell fixture must default to major 25 (parity baseline)");
+
+    for (String major : new String[] {"8", "17", "21", "22", "25", "26"}) {
+      assertTrue(
+          bat.contains("-" + major + "$") || bat.contains("\"-" + major + "$\""),
+          "bat fixture must handle -" + major + " suffix");
+      assertTrue(
+          bat.contains("\"" + major + ".0.0\""),
+          "bat fixture must emit \"" + major + ".0.0\" version string");
+      assertTrue(
+          sh.contains("\"" + major + ".0.0\""),
+          "shell fixture must emit \"" + major + ".0.0\" version string (parity)");
+    }
+
+    assertFalse(
+        bat.contains("21.0.0\" (success)"),
+        "bat fixture must not document 21 as a success version under the 25 floor");
+  }
+
+  /**
+   * The bat fixture ships to Windows runners via cmd.exe under OEM code pages; like {@code
+   * resolve-java-home.bat} it must stay ASCII-only (see {@link #batScriptIsAsciiSafe}).
+   */
+  @Test
+  void fakeJavaBatFixtureIsAsciiSafe() throws Exception {
+    String s = Files.readString(FAKE_JAVA_BAT, StandardCharsets.UTF_8);
+    for (int line = 1, i = 0; i < s.length(); i++) {
+      char c = s.charAt(i);
+      if (c == '\n') {
+        line++;
+        continue;
+      }
+      if (c > 0x7E || (c < 0x20 && c != '\t' && c != '\r' && c != '\n')) {
+        assertTrue(
+            false,
+            "fake-java java.bat fixture contains non-ASCII char U+"
+                + String.format("%04X", (int) c)
+                + " on line "
+                + line);
+      }
+    }
+  }
 }
