@@ -155,6 +155,22 @@
             <version>${project.parent.version}</version>
             <scope>provided</scope>
         </dependency>
+        <!-- Build-time only: Common UI JS bundles unpacked into staged-common-ui for installDistributionFiles.xml -->
+        <dependency>
+            <groupId>com.percussion</groupId>
+            <artifactId>perc-common-ui-bundle</artifactId>
+            <version>${project.version}</version>
+            <scope>provided</scope>
+        </dependency>
+        <!-- Build-time only: secure-membership WEB-INF/{lib,classes} bundle for installDistributionFiles.xml -->
+        <dependency>
+            <groupId>com.percussion.deliverytier</groupId>
+            <artifactId>perc-secure-membership</artifactId>
+            <version>${project.version}</version>
+            <classifier>webapp-deps</classifier>
+            <type>zip</type>
+            <scope>provided</scope>
+        </dependency>
         <!-- TEMP DISABLED until mkd-gcm-natives is on Maven Central (re-enable with ANT + stage-gcm-natives).
              Build-time only: GCM native shared libs extracted into distribution/bin/
              (StartJetty sets -Djna.library.path=<installdir>/bin).
@@ -616,6 +632,47 @@
                                     <type>jar</type>
                                     <outputDirectory>${assembly-directory}/rxconfig</outputDirectory>
                                     <includes>i18n/**</includes>
+                                </artifactItem>
+                            </artifactItems>
+                        </configuration>
+                    </execution>
+                    <!-- Unpack resources from packaged sibling JARs so builds succeed even when
+                         maven-build-cache-extension skips compiling sibling target/classes/ or
+                         when running standalone in perc-distribution-tree. -->
+                    <execution>
+                        <id>extract-artifact-resources</id>
+                        <goals>
+                            <goal>unpack</goal>
+                        </goals>
+                        <phase>generate-resources</phase>
+                        <configuration>
+                            <artifactItems>
+                                <artifactItem>
+                                    <groupId>com.percussion</groupId>
+                                    <artifactId>perc-system</artifactId>
+                                    <version>${project.version}</version>
+                                    <type>jar</type>
+                                    <overWrite>true</overWrite>
+                                    <outputDirectory>${project.build.directory}/staged-system</outputDirectory>
+                                    <includes>com/percussion/util/Version.properties</includes>
+                                </artifactItem>
+                                <artifactItem>
+                                    <groupId>com.percussion</groupId>
+                                    <artifactId>perc-common-ui-bundle</artifactId>
+                                    <version>${project.version}</version>
+                                    <type>jar</type>
+                                    <overWrite>true</overWrite>
+                                    <outputDirectory>${project.build.directory}/staged-common-ui</outputDirectory>
+                                    <includes>META-INF/resources/cm/common/js/perc_common_ui.js,META-INF/resources/cm/common/js/perc_common_ui_slim.js</includes>
+                                </artifactItem>
+                                <artifactItem>
+                                    <groupId>com.percussion.deliverytier</groupId>
+                                    <artifactId>perc-secure-membership</artifactId>
+                                    <version>${project.version}</version>
+                                    <classifier>webapp-deps</classifier>
+                                    <type>zip</type>
+                                    <overWrite>true</overWrite>
+                                    <outputDirectory>${project.build.directory}/staged-secure-membership</outputDirectory>
                                 </artifactItem>
                             </artifactItems>
                         </configuration>
