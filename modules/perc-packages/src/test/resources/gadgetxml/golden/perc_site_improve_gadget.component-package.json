@@ -1,0 +1,32 @@
+{
+  "schemaVersion": "1.0",
+  "id": "perc_site_improve_gadget",
+  "name": "Siteimprove",
+  "version": "8.2.0",
+  "description": "Dashboard gadget package for 'Siteimprove' (group=Deprecated)",
+  "publisher": {
+    "name": "Intersoft Data Labs, Inc.",
+    "url": "https://www.intsof.com"
+  },
+  "dependencies": [],
+  "catalog": {
+    "kind": "gadget",
+    "title": "Siteimprove",
+    "category": "Deprecated",
+    "description": "Dashboard gadget package for 'Siteimprove' (group=Deprecated)",
+    "author": "Intersoft Data Labs, Inc.",
+    "paletteVisible": false
+  },
+  "contentTypes": [],
+  "templates": [],
+  "slots": [],
+  "resources": [
+    {
+      "path": "resources/host-ref.txt",
+      "target": "cm/gadgets/repository/perc_site_improve_gadget",
+      "type": "file"
+    }
+  ],
+  "userPreferences": [],
+  "cssPreferences": []
+}
