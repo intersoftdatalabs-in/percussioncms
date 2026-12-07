@@ -33,7 +33,6 @@ import com.percussion.design.objectstore.PSLocator;
 import com.percussion.install.InstallUtil;
 import com.percussion.install.PSLogger;
 import com.percussion.itemmanagement.service.IPSItemWorkflowService;
-import com.percussion.itemmanagement.service.impl.PSItemWorkflowService;
 import com.percussion.linkmanagement.service.IPSManagedLinkService;
 import com.percussion.linkmanagement.service.impl.PSManagedLinkService;
 import com.percussion.maintenance.service.IPSMaintenanceManager;
@@ -124,7 +123,7 @@ public class PSSaveAssetsMaintenanceProcess
   public PSSaveAssetsMaintenanceProcess(
       PSMaintenanceManager maintenanceManager,
       PSAssetService assetService,
-      PSItemWorkflowService itemWorkflowService,
+      IPSItemWorkflowService itemWorkflowService,
       PSManagedLinkService managedLinkService,
       PSIdMapper idMapper,
       PSPageService pageService) {

@@ -21,7 +21,7 @@ import static com.percussion.share.spring.PSSpringWebApplicationContextUtils.get
 
 import com.percussion.assetmanagement.service.IPSWidgetAssetRelationshipService;
 import com.percussion.assetmanagement.service.impl.PSWidgetAssetRelationshipService;
-import com.percussion.itemmanagement.service.impl.PSItemWorkflowService;
+import com.percussion.itemmanagement.service.IPSItemWorkflowService;
 import com.percussion.pagemanagement.data.PSPageChangeEvent;
 import com.percussion.pagemanagement.data.PSPageChangeEvent.PSPageChangeEventType;
 import com.percussion.pagemanagement.service.IPSPageChangeListener;
@@ -201,7 +201,7 @@ public class PSPageChangeHandler implements IPSPageChangeListener {
     try {
       var assets = widgetAssetRelationshipService.getLocalAssets(page.getId());
       var workFlowService =
-          (PSItemWorkflowService) getWebApplicationContext().getBean("workflowRestService");
+          (IPSItemWorkflowService) getWebApplicationContext().getBean("workflowRestService");
 
       if (assets != null) {
         for (var assetId : assets) {
@@ -223,7 +223,8 @@ public class PSPageChangeHandler implements IPSPageChangeListener {
               }
               break;
             }
-          } catch (PSDataServiceException e) {
+          } catch (PSDataServiceException
+              | IPSItemWorkflowService.PSItemWorkflowServiceException e) {
             log.warn("Error updating Linked Title. Error:{}", PSExceptionUtils.getMessageForLog(e));
             log.debug(PSExceptionUtils.getDebugMessageForLog(e));
           }

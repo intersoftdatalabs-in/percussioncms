@@ -20,10 +20,13 @@ import {
   checkInItem,
   checkOutItem,
   coerceTransitionTriggers,
+  delegateItemAssignees,
   forceCheckInItem,
+  getItemAssignees,
   getItemWorkflowChoices,
   getItemWorkflowTransitions,
   transitionItem,
+  unwrapItemAssignees,
   unwrapItemStateTransition,
   unwrapItemWorkflowChoices,
 } from "../../../main/ts/api/contentExplorer/itemWorkflowApi";
@@ -263,6 +266,56 @@ describe("itemWorkflowApi workflow change (#4861)", () => {
 
   it("changeItemWorkflow rejects a blank id without posting", async () => {
     await expect(changeItemWorkflow("42", "  ")).rejects.toThrow(/requires/);
+    expect(client.post).not.toHaveBeenCalled();
+  });
+});
+
+describe("itemWorkflowApi delegation (#7811)", () => {
+  beforeEach(() => {
+    vi.mocked(client.get).mockReset();
+    vi.mocked(client.post).mockReset();
+  });
+
+  it("unwraps a Jackson ItemAssignees envelope", () => {
+    const result = unwrapItemAssignees({
+      ItemAssignees: { itemId: "42", assignees: ["alice", "bob"] },
+    });
+    expect(result).toEqual({ itemId: "42", assignees: ["alice", "bob"] });
+  });
+
+  it("unwraps a flat payload and falls back to the requested id", () => {
+    expect(unwrapItemAssignees({ assignees: ["alice"] }, "42")).toEqual({
+      itemId: "42",
+      assignees: ["alice"],
+    });
+    expect(unwrapItemAssignees(null, "42")).toEqual({ itemId: "42", assignees: [] });
+  });
+
+  it("getItemAssignees calls the assignees path with the encoded id", async () => {
+    vi.mocked(client.get).mockResolvedValue({
+      ItemAssignees: { itemId: "42", assignees: ["alice"] },
+    });
+    const result = await getItemAssignees("42");
+    expect(client.get).toHaveBeenCalledWith(
+      `${PATHS.ITEM_WORKFLOW_ASSIGNEES}${encodeURIComponent("42")}`,
+    );
+    expect(result.assignees).toEqual(["alice"]);
+  });
+
+  it("delegateItemAssignees posts the wrapped names and unwraps the persisted list", async () => {
+    vi.mocked(client.post).mockResolvedValue({
+      ItemAssignees: { itemId: "42", assignees: ["bob"] },
+    });
+    const result = await delegateItemAssignees("42", ["bob"]);
+    expect(client.post).toHaveBeenCalledWith(
+      `${PATHS.ITEM_WORKFLOW_ASSIGNEES}${encodeURIComponent("42")}`,
+      { ItemAssignees: { assignees: ["bob"] } },
+    );
+    expect(result.assignees).toEqual(["bob"]);
+  });
+
+  it("delegateItemAssignees rejects a blank id without posting", async () => {
+    await expect(delegateItemAssignees("  ", ["bob"])).rejects.toThrow(/requires/);
     expect(client.post).not.toHaveBeenCalled();
   });
 });

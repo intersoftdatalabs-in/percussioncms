@@ -33,6 +33,7 @@ import com.percussion.assetmanagement.dao.IPSAssetDao;
 import com.percussion.assetmanagement.data.PSAsset;
 import com.percussion.assetmanagement.service.IPSWidgetAssetRelationshipService;
 import com.percussion.assetmanagement.service.impl.PSWidgetAssetRelationshipService;
+import com.intsof.percussioncms.auditlog.codes.WebserviceErrorCodes;
 import com.percussion.cms.objectstore.PSComponentSummary;
 import com.percussion.cms.objectstore.PSRelationshipFilter;
 import com.percussion.design.objectstore.PSLocator;
@@ -40,12 +41,17 @@ import com.percussion.design.objectstore.PSRelationship;
 import com.percussion.foldermanagement.service.IPSFolderService;
 import com.percussion.itemmanagement.data.PSApprovableItems;
 import com.percussion.itemmanagement.data.PSBulkApprovalJobStatus;
+import com.percussion.itemmanagement.data.PSItemAssignees;
 import com.percussion.itemmanagement.data.PSItemStateTransition;
 import com.percussion.itemmanagement.data.PSItemTransitionResults;
 import com.percussion.itemmanagement.data.PSItemUserInfo;
 import com.percussion.itemmanagement.data.PSItemWorkflowChoice;
 import com.percussion.itemmanagement.data.PSItemWorkflowChoices;
 import com.percussion.itemmanagement.workflow.EditorWorkflowAdhocRules;
+import com.percussion.itemmanagement.workflow.EditorWorkflowAdhocRules.DelegationClassification;
+import com.percussion.itemmanagement.workflow.EditorWorkflowAdhocRules.DelegationPlacement;
+import com.percussion.itemmanagement.workflow.EditorWorkflowAdhocRules.DelegationRole;
+import com.percussion.itemmanagement.workflow.EditorWorkflowAdhocRules.DelegationTargets;
 import com.percussion.itemmanagement.workflow.ItemWorkflowAssignmentRules;
 import com.percussion.itemmanagement.workflow.ItemWorkflowAssignmentRules.Reason;
 import com.percussion.itemmanagement.service.CheckoutOwnerInfo;
@@ -58,6 +64,7 @@ import com.percussion.pathmanagement.data.PSFolderPermission;
 import com.percussion.recycle.service.IPSRecycleService;
 import com.percussion.security.PSThreadRequestUtils;
 import com.percussion.security.error.PSExceptionUtils;
+import com.percussion.security.PSSecurityCatalogException;
 import com.percussion.server.IPSRequestContext;
 import com.percussion.services.catalog.data.PSObjectSummary;
 import com.percussion.services.contentmgr.data.PSContentTypeWorkflow;
@@ -70,13 +77,21 @@ import com.percussion.services.error.PSNotFoundException;
 import com.percussion.services.guidmgr.data.PSLegacyGuid;
 import com.percussion.services.sitemgr.IPSSite;
 import com.percussion.services.sitemgr.IPSSiteManager;
+import com.percussion.services.security.IPSRoleMgr;
+import com.percussion.services.security.PSRoleMgrLocator;
+import com.percussion.services.security.PSTypedPrincipal;
 import com.percussion.services.system.IPSSystemService;
+import com.percussion.services.system.PSAssignmentTypeHelper;
 import com.percussion.services.system.PSSystemException;
 import com.percussion.services.workflow.IPSWorkflowService;
+import com.percussion.services.workflow.data.PSAdhocTypeEnum;
+import com.percussion.services.workflow.data.PSAssignedRole;
 import com.percussion.services.workflow.data.PSAssignmentTypeEnum;
+import com.percussion.services.workflow.data.PSContentAdhocUser;
 import com.percussion.services.workflow.data.PSState;
 import com.percussion.services.workflow.data.PSTransition;
 import com.percussion.services.workflow.data.PSWorkflow;
+import com.percussion.services.workflow.data.PSWorkflowRole;
 import com.percussion.share.async.IPSAsyncJob;
 import com.percussion.share.async.IPSAsyncJobService;
 import com.percussion.share.async.PSAsyncJobStatus;
@@ -118,7 +133,9 @@ import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Iterator;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import org.apache.commons.lang3.StringUtils;
 import org.apache.logging.log4j.LogManager;
@@ -126,6 +143,8 @@ import org.apache.logging.log4j.Logger;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.context.annotation.Lazy;
 import org.springframework.http.MediaType;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
 
 /**
  * @author peterfrontiero
@@ -547,6 +566,517 @@ public class PSItemWorkflowService implements IPSItemWorkflowService {
       log.error(PSExceptionUtils.getMessageForLog(e));
       throw new WebApplicationException(e.getMessage(), Response.Status.CONFLICT);
     }
+  }
+
+  /**
+   * Current ad-hoc assignees (delegation) for the item (#7811 / parent #4532).
+   *
+   * <p>Read-only: distinct delegated user names for the item, empty when nobody is delegated to.
+   * A blank id is 400, an unknown id is 404. Anything else that fails is not success.</p>
+   */
+  @Override
+  @GET
+  @Path("assignees/{id}")
+  public PSItemAssignees getAssignees(@PathParam("id") String id) {
+    try {
+      if (StringUtils.isBlank(id)) {
+        throw new WebApplicationException("Item id is required", Response.Status.BAD_REQUEST);
+      }
+      PSComponentSummary sum = componentSummaryOrNull(id);
+      if (sum == null) {
+        throw new WebApplicationException("Item not found: " + id, Response.Status.NOT_FOUND);
+      }
+      if (!hasItemAssignment(id)) {
+        throw new WebApplicationException(
+            "Assignee, admin, or reader assignment is required to view this item's delegation",
+            Response.Status.FORBIDDEN);
+      }
+      return assigneesFor(id);
+    } catch (WebApplicationException e) {
+      throw e;
+    } catch (RuntimeException e) {
+      log.error(PSExceptionUtils.getMessageForLog(e));
+      throw new WebApplicationException(e.getMessage(), Response.Status.CONFLICT);
+    }
+  }
+
+  /**
+   * Replace the item's ad-hoc assignees (delegate, #7811 / parent #4532).
+   *
+   * <p>Blank ids and NUL names are 400, unknown ids are 404. The caller must hold assignee or
+   * admin assignment on the item (403 otherwise, same bar as {@code forceCheckIn} /
+   * {@code isModifiableByUser}). The item's current state must have an ad-hoc-enabled role
+   * (409 otherwise — nothing to delegate to). Another user's checkout blocks the write (409,
+   * same message as {@code changeWorkflow}). Requested names are classified onto eligible roles
+   * like the transition write ({@code PSWorkflowRoleInfoStatic.classifyAdhocUsers}): a name
+   * lands on every normal role it is a member of, otherwise on every anonymous role, otherwise
+   * the call is 400 naming the users with no eligible role. An empty list clears the
+   * delegation. A failed write restores the previously stored rows before reporting the
+   * failure, so a failed save never silently clears the delegation.</p>
+   */
+  @Override
+  @POST
+  @Path("assignees/{id}")
+  @Consumes({MediaType.APPLICATION_JSON_VALUE, MediaType.APPLICATION_XML_VALUE})
+  public PSItemAssignees delegateAssignees(
+      @PathParam("id") String id, PSItemAssignees body) {
+    boolean idPresent = StringUtils.isNotBlank(id);
+    // NUL is checked on the raw names: normalization trims (which drops NUL) and drops
+    // blanks, so a NUL-only entry would otherwise vanish into an empty clear.
+    List<String> rawNames = body == null ? null : body.getAssignees();
+    boolean namesClean = rawNames == null;
+    if (rawNames != null) {
+      namesClean = true;
+      for (String name : rawNames) {
+        if (PSItemDelegationGate.containsNul(name)) {
+          namesClean = false;
+          break;
+        }
+      }
+    }
+    if (!idPresent) {
+      throw new WebApplicationException("Item id is required", Response.Status.BAD_REQUEST);
+    }
+    if (!namesClean) {
+      throw new WebApplicationException(
+          "Assignee name contains a character that cannot be saved",
+          Response.Status.BAD_REQUEST);
+    }
+    List<String> names = EditorWorkflowAdhocRules.normalizeAssigneeNames(rawNames);
+    // Every server read and the write run inside one transaction held under the write
+    // lock, so the assignment check, the eligibility snapshot, and the replacement all
+    // see one consistent state and commit atomically.
+    delegationWriteLock.lock();
+    try {
+      if (transactionManager == null) {
+        // Non-managed use (plain unit tests): run inline without a transaction.
+        return delegateInTransaction(id, names);
+      }
+      return new TransactionTemplate(transactionManager)
+          .execute(status -> delegateInTransaction(id, names));
+    } catch (WebApplicationException e) {
+      throw e;
+    } catch (RuntimeException e) {
+      log.error(PSExceptionUtils.getMessageForLog(e));
+      throw new WebApplicationException(e.getMessage(), Response.Status.CONFLICT);
+    } finally {
+      delegationWriteLock.unlock();
+    }
+  }
+
+  /**
+   * Read, validate, and replace the delegation inside the endpoint transaction (#7811).
+   * May only be called with a blank-free id and NUL-free names (checked above).
+   */
+  private PSItemAssignees delegateInTransaction(String id, List<String> names) {
+    PSComponentSummary sum = componentSummaryOrNull(id);
+    if (sum == null) {
+      throw new WebApplicationException("Item not found: " + id, Response.Status.NOT_FOUND);
+    }
+    boolean mayDelegate = isAssigneeOrAdmin(id);
+    DelegationTargets targets;
+    try {
+      targets = resolveDelegationTargets(id);
+    } catch (PSValidationException stateError) {
+      throw new WebApplicationException(
+          "Item not found: " + id, Response.Status.NOT_FOUND);
+    }
+    rejectUnlessDelegationAllowed(
+        PSItemDelegationGate.httpStatus(true, true, mayDelegate, targets.hasTargets()), true);
+    String holder = sum.getCheckoutUserName();
+    if (StringUtils.isNotBlank(holder) && !holder.equals(getUserName())) {
+      throw new WebApplicationException(
+          "Item is checked out to another user", Response.Status.CONFLICT);
+    }
+    DelegationClassification classification =
+        EditorWorkflowAdhocRules.classifyDelegationAssignees(
+            names, targets, rolesByUserFor(names));
+    if (!classification.unplaced().isEmpty()) {
+      throw new WebApplicationException(
+          "These users cannot be delegated this item: "
+              + String.join(", ", classification.unplaced()),
+          Response.Status.BAD_REQUEST);
+    }
+    return persistDelegation(id, classification.placements(), targets.stateId());
+  }
+
+  /**
+   * Throw the mapped rejection for a non-allowed delegation gate status (#7811). The 404
+   * (unknown id) and the checkout conflict stay on their own explicit checks; the gate owns
+   * assignment and the no-target conflict here (blank id and NUL names are rejected before
+   * the transaction).
+   */
+  private static void rejectUnlessDelegationAllowed(int status, boolean idPresent) {
+    if (status == PSItemDelegationGate.ALLOWED) {
+      return;
+    }
+    throw new WebApplicationException(
+        delegationRejectionMessage(status, idPresent),
+        Response.Status.fromStatusCode(status));
+  }
+
+  private static String delegationRejectionMessage(int status, boolean idPresent) {
+    if (status == PSItemDelegationGate.FORBIDDEN) {
+      return "Assignee or admin assignment is required to delegate this item";
+    }
+    if (status == PSItemDelegationGate.NO_DELEGATE_TARGET) {
+      return "The item's current workflow state does not allow delegation";
+    }
+    if (!idPresent) {
+      return "Item id is required";
+    }
+    return "Assignee name contains a character that cannot be saved";
+  }
+
+  /**
+   * True when the caller holds any assignment on the item. Fail closed: no assignment (or a
+   * lookup failure) reads as no access.
+   */
+  private boolean hasItemAssignment(String id) {
+    PSAssignmentTypeEnum assignment = null;
+    try {
+      assignment = getAssignmentType(id);
+    } catch (PSItemWorkflowServiceException assignmentError) {
+      log.error(PSExceptionUtils.getMessageForLog(assignmentError));
+    }
+    return assignment != null && assignment != PSAssignmentTypeEnum.NONE;
+  }
+
+  /**
+   * Lower-cased effective role names per requested user for classification. Built up front so
+   * the classifier sees one consistent membership snapshot.
+   */
+  private Map<String, Set<String>> rolesByUserFor(List<String> names) {
+    Map<String, Set<String>> rolesByUser = new HashMap<>();
+    for (String name : names) {
+      rolesByUser.put(name.toLowerCase(Locale.ROOT), lowerUserRoleNames(name));
+    }
+    return rolesByUser;
+  }
+
+  /** True when the caller holds assignee or admin assignment on the item. Fail closed. */
+  private boolean isAssigneeOrAdmin(String id) {
+    PSAssignmentTypeEnum assignment = null;
+    try {
+      assignment = getAssignmentType(id);
+    } catch (PSItemWorkflowServiceException assignmentError) {
+      log.error(PSExceptionUtils.getMessageForLog(assignmentError));
+    }
+    return assignment == PSAssignmentTypeEnum.ASSIGNEE
+        || assignment == PSAssignmentTypeEnum.ADMIN;
+  }
+
+  /**
+   * Ad-hoc-enabled roles of the item's current state for classification (#7811).
+   *
+   * <p>Normal roles accept members matched by effective role name; anonymous roles accept any
+   * name. Candidate normal roles are filtered by the item's community first, mirroring
+   * the legacy transition write. Separated for tests: unit tests override this seam instead of
+   * the static role-manager and community lookups.</p>
+   */
+  protected DelegationTargets resolveDelegationTargets(String id)
+      throws PSValidationException {
+    PSState state = workflowHelper.getState(id);
+    List<DelegationRole> normal = new ArrayList<>();
+    List<DelegationRole> anonymous = new ArrayList<>();
+    if (state == null || state.getAssignedRoles() == null) {
+      return new DelegationTargets(
+          normal, anonymous, state == null ? -1 : state.getStateId());
+    }
+    PSComponentSummary sum = workflowHelper.getComponentSummary(id);
+    Map<Integer, String> roleNames =
+        sum == null ? Map.of() : workflowRoleNames(sum.getWorkflowAppId());
+    StateRolePartition partition = partitionStateRoles(state, roleNames);
+    anonymous.addAll(partition.anonymous());
+    List<Integer> communityRoles = new ArrayList<>(partition.normalById().keySet());
+    if (!communityRoles.isEmpty()) {
+      int contentId = ((PSLegacyGuid) idMapper.getGuid(id)).getContentId();
+      PSAssignmentTypeHelper.filterAssignedRolesByCommunity(contentId, communityRoles);
+    }
+    for (int roleId : communityRoles) {
+      DelegationRole role = partition.normalById().get(roleId);
+      if (role != null) {
+        normal.add(role);
+      }
+    }
+    return new DelegationTargets(normal, anonymous, state.getStateId());
+  }
+
+  /**
+   * Lower-cased effective role names of one user for classification (#7811).
+   *
+   * <p>Mirrors the legacy transition write ({@code PSWorkflowRoleInfoStatic.getSubjectRoles}):
+   * the back end expands group memberships server-side, so group-nested users match their normal
+   * roles instead of falling back to anonymous roles or being rejected. Fail closed: an
+   * unavailable role manager or a failed lookup yields no roles. Separated for tests.</p>
+   */
+  protected Set<String> lowerUserRoleNames(String user) {
+    Set<String> roles = new HashSet<>();
+    if (StringUtils.isBlank(user)) {
+      return roles;
+    }
+    Optional<IPSRoleMgr> manager = PSRoleMgrLocator.getRoleManagerSafely();
+    if (manager.isEmpty()) {
+      return roles;
+    }
+    try {
+      for (String role :
+          manager.get().getUserRoles(PSTypedPrincipal.createSubject(user.trim()))) {
+        if (role != null) {
+          roles.add(role.toLowerCase(Locale.ROOT));
+        }
+      }
+    } catch (RuntimeException | PSSecurityCatalogException lookupError) {
+      log.warn(
+          "Delegation role lookup failed for user {}: {}",
+          user,
+          lookupError.getMessage());
+    }
+    return roles;
+  }
+
+  /** Ad-hoc-enabled roles of one state, split into anonymous and normal-by-id. */
+  private record StateRolePartition(
+      Map<Integer, DelegationRole> normalById, List<DelegationRole> anonymous) {}
+
+  /** Partition the state's assigned roles into anonymous and normal ad-hoc targets. */
+  private static StateRolePartition partitionStateRoles(
+      PSState state, Map<Integer, String> roleNames) {
+    Map<Integer, DelegationRole> normalById = new HashMap<>();
+    List<DelegationRole> anonymous = new ArrayList<>();
+    for (PSAssignedRole role : state.getAssignedRoles()) {
+      if (!isDelegableRole(role)) {
+        continue;
+      }
+      int roleId = role.getGUID().getUUID();
+      DelegationRole target =
+          new DelegationRole(
+              roleId, roleNames.getOrDefault(roleId, ""), role.getAdhocType().getValue());
+      if (role.getAdhocType() == PSAdhocTypeEnum.ANONYMOUS) {
+        anonymous.add(target);
+      } else {
+        normalById.put(roleId, target);
+      }
+    }
+    return new StateRolePartition(normalById, anonymous);
+  }
+
+  /** True when the assigned role can receive delegated users. */
+  private static boolean isDelegableRole(PSAssignedRole role) {
+    if (role == null
+        || role.getAdhocType() == null
+        || role.getAdhocType() == PSAdhocTypeEnum.DISABLED
+        || role.getGUID() == null) {
+      return false;
+    }
+    return role.getGUID().getUUID() > 0;
+  }
+
+  /** Workflow role names by role id for membership checks. */
+  private Map<Integer, String> workflowRoleNames(int workflowId) {
+    Map<Integer, String> names = new HashMap<>();
+    if (workflowId <= 0) {
+      return names;
+    }
+    PSWorkflow workflow = getWorkflow(workflowId);
+    if (workflow == null || workflow.getRoles() == null) {
+      return names;
+    }
+    for (PSWorkflowRole workflowRole : workflow.getRoles()) {
+      if (workflowRole == null || workflowRole.getName() == null) {
+        continue;
+      }
+      int roleId =
+          workflowRole.getGUID() == null ? 0 : workflowRole.getGUID().getUUID();
+      if (roleId > 0) {
+        names.put(roleId, workflowRole.getName().trim());
+      }
+    }
+    return names;
+  }
+
+  /**
+   * Replace the stored ad-hoc rows for the item and return the fresh read.
+   *
+   * <p>Runs inside the endpoint transaction and touches only the diff: unchanged rows are never
+   * rewritten, new rows are merged in, and removed rows are deleted through the managed entities
+   * read in this transaction. That last point matters: the assignment check above already loaded
+   * these rows into the persistence context, and a bulk HQL delete would bypass them — merging
+   * retained rows back afterwards would silently drop them. The transaction commits the whole
+   * replacement atomically, so concurrent readers never observe an empty delegation and a
+   * failed write rolls everything back. The replacement runs inside one programmatic
+   * transaction committed while the write lock is held, so two simultaneous replacements on
+   * this node cannot interleave into a union.</p>
+   */
+  /**
+   * Serializes delegation replacements on this node. The lock is held through the transaction
+   * commit (see {@link #persistDelegation}), so two concurrent replacements cannot interleave
+   * their read/diff/write sequences into a union.
+   */
+  private final java.util.concurrent.locks.ReentrantLock delegationWriteLock =
+      new java.util.concurrent.locks.ReentrantLock();
+
+  /**
+   * Transaction manager for the delegation replacement. Field-injected: the constructor is
+   * frozen by the cycle-wiring contract, and a setter would widen the construction surface
+   * the cycle test inventories.
+   */
+  @Autowired private PlatformTransactionManager transactionManager;
+
+  /**
+   * Current workflow state id of the item, or -1 when it cannot be loaded. Used to reject a
+   * replacement computed for a state the item has already left (for example a transition that
+   * committed after the eligibility check).
+   */
+  private long currentStateId(String id) {
+    try {
+      PSState state = workflowHelper.getState(id);
+      return state == null ? -1 : state.getStateId();
+    } catch (PSValidationException stateError) {
+      return -1;
+    }
+  }
+
+  private PSItemAssignees persistDelegation(
+      String id, List<DelegationPlacement> placements, long expectedStateId) {
+    if (expectedStateId < 0 || currentStateId(id) != expectedStateId) {
+      throw new WebApplicationException(
+          "The item's workflow state changed while saving; reload and try again",
+          Response.Status.CONFLICT);
+    }
+    IPSGuid guid = idMapper.getGuid(id);
+    int contentId = ((PSLegacyGuid) guid).getContentId();
+    List<PSContentAdhocUser> previous = workflowService.findAdhocInfoByItem(guid);
+    DelegationDiff diff = diffDelegation(contentId, placements, previous);
+    for (DelegationTypeChange change : diff.toUpdate()) {
+      // In-place update of the managed row: merging a replacement and then deleting the
+      // stored row would drop the delegate, since merge copies onto the same managed
+      // instance that delete then removes.
+      change.row().setAdhocType(change.adhocType());
+    }
+    systemService.saveContentAdhocUsers(diff.toAdd());
+    for (PSContentAdhocUser stale : diff.toRemove()) {
+      workflowService.deleteContentAdhocUser(stale);
+    }
+    return assigneesFor(id);
+  }
+
+  /** New rows to insert, stale rows to delete, and stored rows whose type changed. */
+  private record DelegationDiff(
+      List<PSContentAdhocUser> toAdd,
+      List<PSContentAdhocUser> toRemove,
+      List<DelegationTypeChange> toUpdate) {}
+
+  /** Stored row plus the ad-hoc type the current workflow design requires. */
+  private record DelegationTypeChange(PSContentAdhocUser row, int adhocType) {}
+
+  /**
+   * Diff the requested placements against the stored rows. Unchanged rows are never rewritten
+   * (see {@link #persistDelegation}).
+   */
+  private static DelegationDiff diffDelegation(
+      int contentId,
+      List<DelegationPlacement> placements,
+      List<PSContentAdhocUser> previous) {
+    Map<DelegationKey, PSContentAdhocUser> storedByKey = storedRowsByKey(previous);
+    Set<DelegationKey> wanted = placementKeys(placements);
+    List<PSContentAdhocUser> toAdd = new ArrayList<>();
+    List<PSContentAdhocUser> toRemove = new ArrayList<>();
+    List<DelegationTypeChange> toUpdate = new ArrayList<>();
+    for (DelegationPlacement placement : placements) {
+      DelegationKey key = new DelegationKey(placement.roleId(), placement.user());
+      PSContentAdhocUser stored = storedByKey.get(key);
+      if (stored == null) {
+        toAdd.add(
+            new PSContentAdhocUser(
+                contentId, placement.roleId(), placement.user(), placement.adhocType()));
+      } else if (stored.getAdhocType() != placement.adhocType()) {
+        // The role's ad-hoc type changed since the row was stored: update the managed row
+        // in place so the stored type keeps matching the workflow design.
+        toUpdate.add(new DelegationTypeChange(stored, placement.adhocType()));
+      }
+    }
+    if (previous != null) {
+      for (PSContentAdhocUser row : previous) {
+        if (row != null && !wanted.contains(new DelegationKey(row.getRoleId(), row.getUser()))) {
+          toRemove.add(row);
+        }
+      }
+    }
+    return new DelegationDiff(toAdd, toRemove, toUpdate);
+  }
+
+  /** Key set of the requested placements. */
+  private static Set<DelegationKey> placementKeys(List<DelegationPlacement> placements) {
+    Set<DelegationKey> keys = new HashSet<>();
+    for (DelegationPlacement placement : placements) {
+      keys.add(new DelegationKey(placement.roleId(), placement.user()));
+    }
+    return keys;
+  }
+
+  /** Stored rows by identity key. */
+  private static Map<DelegationKey, PSContentAdhocUser> storedRowsByKey(
+      List<PSContentAdhocUser> previous) {
+    Map<DelegationKey, PSContentAdhocUser> rows = new HashMap<>();
+    if (previous != null) {
+      for (PSContentAdhocUser row : previous) {
+        if (row != null) {
+          rows.put(new DelegationKey(row.getRoleId(), row.getUser()), row);
+        }
+      }
+    }
+    return rows;
+  }
+
+  /** Identity of one stored delegation row (user matched case-insensitively). */
+  private record DelegationKey(int roleId, String user) {
+    DelegationKey {
+      user = user == null ? "" : user.toLowerCase(Locale.ROOT);
+    }
+  }
+  /**
+   * Component summary for the item, or {@code null} when the id does not resolve. A validation
+   * failure (unknown id shape) also resolves to {@code null} so callers can answer 404.
+   */
+  private PSComponentSummary componentSummaryOrNull(String id) {
+    try {
+      return workflowHelper.getComponentSummary(id);
+    } catch (PSValidationException e) {
+      log.debug("Delegation lookup treating unloadable id as missing: {}", id);
+      return null;
+    } catch (PSErrorException missing) {
+      // Well-formed ids for deleted or nonexistent items surface as
+      // OBJECT_NOT_FOUND rather than a null summary: answer 404 like above.
+      if (missing.getCode() == WebserviceErrorCodes.OBJECT_NOT_FOUND.numericCode()) {
+        log.debug("Delegation lookup treating unknown id as missing: {}", id);
+        return null;
+      }
+      throw missing;
+    }
+  }
+
+  /**
+   * Distinct delegated user names currently stored for the item, in first-seen order.
+   */
+  private PSItemAssignees assigneesFor(String id) {
+    IPSGuid guid = idMapper.getGuid(id);
+    List<PSContentAdhocUser> stored = workflowService.findAdhocInfoByItem(guid);
+    List<String> names = new ArrayList<>();
+    if (stored != null) {
+      for (PSContentAdhocUser row : stored) {
+        if (row != null && StringUtils.isNotBlank(row.getUser())) {
+          String name = row.getUser().trim();
+          if (!name.isEmpty() && !names.contains(name)) {
+            names.add(name);
+          }
+        }
+      }
+    }
+    PSItemAssignees out = new PSItemAssignees();
+    out.setItemId(id);
+    out.setAssignees(names);
+    return out;
   }
 
   /**

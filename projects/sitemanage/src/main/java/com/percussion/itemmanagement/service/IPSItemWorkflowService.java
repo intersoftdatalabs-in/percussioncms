@@ -19,6 +19,7 @@ package com.percussion.itemmanagement.service;
 
 import com.percussion.itemmanagement.data.PSApprovableItems;
 import com.percussion.itemmanagement.data.PSBulkApprovalJobStatus;
+import com.percussion.itemmanagement.data.PSItemAssignees;
 import com.percussion.itemmanagement.data.PSItemStateTransition;
 import com.percussion.itemmanagement.data.PSItemWorkflowChoices;
 import com.percussion.itemmanagement.data.PSItemTransitionResults;
@@ -130,6 +131,26 @@ public interface IPSItemWorkflowService {
    * @param workflowId target workflow app id
    */
   PSItemStateTransition changeWorkflow(String id, String workflowId);
+
+  /**
+   * Current ad-hoc assignees (delegation) for the item (#7811 / parent #4532). Read-only.
+   *
+   * @param id item id, not blank
+   * @return the item id plus the distinct delegated user names, empty when nobody is delegated
+   */
+  PSItemAssignees getAssignees(String id);
+
+  /**
+   * Replace the item's ad-hoc assignees (delegate, #7811 / parent #4532). The caller must hold
+   * assignee or admin assignment on the item (403 otherwise). The current state must have an
+   * ad-hoc-enabled role (409 otherwise). A blank id or a NUL name is 400. An empty list clears
+   * the delegation.
+   *
+   * @param id item id, not blank
+   * @param body replacement assignees, may be {@code null} (clears)
+   * @return the persisted delegation
+   */
+  PSItemAssignees delegateAssignees(String id, PSItemAssignees body);
 
   /** Calls {@link #transitionWithComments(String, String, String)} with null for comment. */
   PSItemTransitionResults transition(String id, String trigger);

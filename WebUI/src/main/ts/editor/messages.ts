@@ -357,6 +357,28 @@ export const EDITOR_MSG = {
     "perc.ui.editor@Could not load the workflow transitions. Retry the load to see the available transitions.",
   WORKFLOW_DONE: "perc.ui.editor@Workflow transition completed.",
   WORKFLOW_DELEGATED: "perc.ui.editor@Delegated to {0}.",
+  DELEGATION_LABEL: "perc.ui.editor@Delegation",
+  DELEGATION_OPEN: "perc.ui.editor@Show delegation",
+  DELEGATION_HIDE: "perc.ui.editor@Hide delegation",
+  DELEGATION_CURRENT: "perc.ui.editor@Currently assigned",
+  DELEGATION_NONE: "perc.ui.editor@Nobody is assigned to this item.",
+  DELEGATION_ASSIGNEES: "perc.ui.editor@Assignees",
+  DELEGATION_ADD: "perc.ui.editor@Add assignee",
+  DELEGATION_REMOVE: "perc.ui.editor@Remove assignee",
+  DELEGATION_SAVE: "perc.ui.editor@Save assignees",
+  DELEGATION_CANCEL: "perc.ui.editor@Cancel",
+  DELEGATION_SAVING: "perc.ui.editor@Saving assignees…",
+  DELEGATION_SAVED: "perc.ui.editor@Assignees updated.",
+  DELEGATION_NUL:
+    "perc.ui.editor@That assignee name contains a character that cannot be saved.",
+  DELEGATION_BAD_REQUEST: "perc.ui.editor@Those assignees were rejected.",
+  DELEGATION_FORBIDDEN:
+    "perc.ui.editor@You do not have assignee or admin rights to delegate this item.",
+  DELEGATION_CONFLICT:
+    "perc.ui.editor@This item cannot be delegated from its current state.",
+  DELEGATION_FAILED: "perc.ui.editor@Could not update the assignees.",
+  DELEGATION_LOAD_FAILED:
+    "perc.ui.editor@Could not load the current assignees. Retry the load to see who is assigned.",
   WORKFLOW_CHANGE: "perc.ui.editor@Change workflow",
   WORKFLOW_CHANGE_APPLY: "perc.ui.editor@Save workflow",
   WORKFLOW_CHANGE_EMPTY: "perc.ui.editor@Select a workflow.",

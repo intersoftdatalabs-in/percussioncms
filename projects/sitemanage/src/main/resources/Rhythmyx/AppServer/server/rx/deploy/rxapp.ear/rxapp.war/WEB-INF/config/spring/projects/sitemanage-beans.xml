@@ -1910,7 +1910,7 @@ http://cxf.apache.org/schemas/jaxrs.xsd">
         <constructor-arg type="com.percussion.assetmanagement.service.impl.PSAssetService">
             <ref bean="assetService"/>
         </constructor-arg>
-        <constructor-arg type="com.percussion.itemmanagement.service.impl.PSItemWorkflowService">
+        <constructor-arg type="com.percussion.itemmanagement.service.IPSItemWorkflowService">
             <ref bean="workflowRestService"/>
         </constructor-arg>
         <constructor-arg type="com.percussion.linkmanagement.service.impl.PSManagedLinkService">

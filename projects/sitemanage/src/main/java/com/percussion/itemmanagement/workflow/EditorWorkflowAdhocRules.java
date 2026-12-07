@@ -20,8 +20,10 @@ import com.percussion.services.workflow.data.PSState;
 import com.percussion.services.workflow.data.PSTransition;
 import com.percussion.services.workflow.data.PSWorkflow;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 
 /**
@@ -38,16 +40,34 @@ public final class EditorWorkflowAdhocRules {
   private EditorWorkflowAdhocRules() {}
 
   /**
-   * @param raw comma-separated user names; {@code null} or blank is an empty list
+   * @param raw comma-separated user names; {@code null} or blank is an empty list. Blank tokens
+   *     are dropped.
    * @return trimmed unique names in first-seen order, never {@code null}
    */
   public static List<String> parseAdhocAssignees(String raw) {
-    List<String> out = new ArrayList<>();
     if (raw == null || raw.isBlank()) {
+      return new ArrayList<>();
+    }
+    List<String> parts = new ArrayList<>();
+    for (String part : raw.split(",", -1)) {
+      parts.add(part);
+    }
+    return normalizeAssigneeNames(parts);
+  }
+
+  /**
+   * Trimmed unique names in first-seen order. Blank entries are dropped. An empty input normalizes
+   * to an empty list (delegation clear).
+   *
+   * @param raw candidate names, may be {@code null}
+   * @return normalized names, never {@code null}
+   */
+  public static List<String> normalizeAssigneeNames(java.util.Collection<String> raw) {    List<String> out = new ArrayList<>();
+    if (raw == null) {
       return out;
     }
     Set<String> seen = new LinkedHashSet<>();
-    for (String part : raw.split(",", -1)) {
+    for (String part : raw) {
       if (part == null) {
         continue;
       }
@@ -92,4 +112,119 @@ public final class EditorWorkflowAdhocRules {
     }
     return toState.isAdhocEnabled();
   }
+
+  /**
+   * One ad-hoc-capable role that can receive delegated users (#7811).
+   *
+   * @param roleId workflow role id (CONTENTADHOCUSERS.ROLEID)
+   * @param name workflow role name, used for membership checks
+   * @param adhocType the role's own ad-hoc type value (enabled or anonymous)
+   */
+  public record DelegationRole(int roleId, String name, int adhocType) {}
+
+  /** One persisted delegation row assignment. */
+  public record DelegationPlacement(String user, int roleId, int adhocType) {}
+
+  /** Classified delegation request: rows to write plus names with no eligible role. */
+  public record DelegationClassification(
+      List<DelegationPlacement> placements, List<String> unplaced) {}
+
+  /** Ad-hoc-enabled roles of the item's current state, plus that state's id. */
+  public record DelegationTargets(
+      List<DelegationRole> normalRoles, List<DelegationRole> anonymousRoles, long stateId) {
+    /** True when at least one role can receive delegated users. */
+    public boolean hasTargets() {
+      return !normalRoles.isEmpty() || !anonymousRoles.isEmpty();
+    }
+  }
+
+  /**
+   * Classify requested assignees onto ad-hoc-enabled roles, mirroring the legacy transition write
+   * ({@code PSWorkflowRoleInfoStatic.classifyAdhocUsers}): a name lands on every normal
+   * (non-anonymous) role it is a member of; otherwise on every anonymous role; otherwise it is
+   * unplaced and the caller must reject it. Membership matches case-insensitively against the
+   * lower-cased member names.
+   *
+   * @param names normalized requested names, never {@code null}
+   * @param targets ad-hoc-enabled roles of the item's current state, never {@code null}
+   * @return placements plus unplaced names, never {@code null}
+   */
+  public static DelegationClassification classifyDelegationAssignees(
+      List<String> names,
+      DelegationTargets targets,
+      Map<String, Set<String>> rolesByUser) {
+    names = distinctNames(names);
+    List<DelegationRole> normalRoles = normalRolesOf(targets);
+    List<DelegationRole> anonymousRoles = anonymousRolesOf(targets);
+    Map<String, Set<String>> memberships = rolesByUser == null ? Map.of() : rolesByUser;
+    List<DelegationPlacement> placements = new ArrayList<>();
+    List<String> unplaced = new ArrayList<>();
+    for (String name : names == null ? List.<String>of() : names) {
+      if (name == null || name.isBlank()) {
+        continue;
+      }
+      List<DelegationPlacement> mine =
+          placementsForName(name, normalRoles, memberships, anonymousRoles);
+      if (mine.isEmpty()) {
+        unplaced.add(name);
+      } else {
+        placements.addAll(mine);
+      }
+    }
+    return new DelegationClassification(placements, unplaced);
+  }
+
+  /**
+   * First-seen names, compared case-insensitively: "Alice" and "alice" denote the same
+   * delegate, and persisting both would duplicate (or collide) the stored row.
+   */
+  private static List<String> distinctNames(List<String> names) {
+    List<String> distinct = new ArrayList<>();
+    Set<String> seen = new HashSet<>();
+    for (String name : names == null ? List.<String>of() : names) {
+      if (name != null && seen.add(name.toLowerCase(java.util.Locale.ROOT))) {
+        distinct.add(name);
+      }
+    }
+    return distinct;
+  }
+
+  private static List<DelegationPlacement> placementsForName(
+      String name,
+      List<DelegationRole> normalRoles,
+      Map<String, Set<String>> rolesByUser,
+      List<DelegationRole> anonymousRoles) {
+    Set<String> userRoles =
+        rolesByUser.getOrDefault(name.toLowerCase(java.util.Locale.ROOT), Set.of());
+    List<DelegationPlacement> mine = new ArrayList<>();
+    for (DelegationRole role : normalRoles) {
+      if (role == null || role.name() == null) {
+        continue;
+      }
+      if (userRoles.contains(role.name().toLowerCase(java.util.Locale.ROOT))) {
+        mine.add(new DelegationPlacement(name, role.roleId(), role.adhocType()));
+      }
+    }
+    if (mine.isEmpty()) {
+      for (DelegationRole role : anonymousRoles) {
+        if (role != null) {
+          mine.add(new DelegationPlacement(name, role.roleId(), role.adhocType()));
+        }
+      }
+    }
+    return mine;
+  }
+
+  private static List<DelegationRole> normalRolesOf(DelegationTargets targets) {
+    return targets == null || targets.normalRoles() == null
+        ? List.of()
+        : targets.normalRoles();
+  }
+
+  private static List<DelegationRole> anonymousRolesOf(DelegationTargets targets) {
+    return targets == null || targets.anonymousRoles() == null
+        ? List.of()
+        : targets.anonymousRoles();
+  }
+
 }
