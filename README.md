@@ -22,7 +22,7 @@ It was designed from the beginning for multi-channel delivery — websites, stat
 
 **Smart architecture. Smart APIs. Smart UI.**
 
-Intersoft Data Labs assumed full responsibility for support, maintenance, and ongoing development of the Percussion CMS product line in July 2023 after Percussion Software ended commercial support. This repository is the official open-source home of the **Java 21 / 8.2** product line under the Apache 2.0 license.
+Intersoft Data Labs assumed full responsibility for support, maintenance, and ongoing development of the Percussion CMS product line in July 2023 after Percussion Software ended commercial support. This repository is the official open-source home of the **Java 25 / 8.2** product line under the Apache 2.0 license.
 
 ---
 
@@ -32,7 +32,7 @@ Intersoft Data Labs assumed full responsibility for support, maintenance, and on
 |----------------|--------|--------|
 | **8.1.7** | Current **Java 8** stable release | Security hardening, WCAG 2.1 AA accessibility, Google Analytics 4, REST fixes — **downloads in the Java 8 repo** (see below) |
 | **8.1.x** | Fully supported maintenance | Source and binaries: **[percussioncms-java8](https://github.com/intersoftdatalabs-in/percussioncms-java8)** (JDK 1.8) |
-| **8.2** | Active development / modernization | This repository — performance, headless capabilities, UI modernization, Java 21 platform updates |
+| **8.2** | Active development / modernization | This repository — performance, headless capabilities, UI modernization, Java 25 platform updates |
 
 The **8.1.x (Java 8)** line remains fully supported. Work on the **8.2** release continues here with a focus on platform modernization, improved developer experience, and continued accessibility/security investment.
 
@@ -53,7 +53,7 @@ The **8.1.x (Java 8)** line remains fully supported. Work on the **8.2** release
 
 ## How do I get it?
 
-### Java 21 / 8.2 (this repository)
+### Java 25 / 8.2 (this repository)
 
 **Binaries and installers** for the active product line will be published on this project’s  
 [Releases page](https://github.com/intersoftdatalabs-in/percussioncms/releases) as 8.2 builds become available.
@@ -75,7 +75,7 @@ This repository may still list short **pointer** entries under Releases for disc
 **Intersoft Data Labs** is the exclusive commercial support and maintenance provider for Percussion CMS (all versions of CMS and Rhythmyx) since July 2023.
 
 - Production support and SLAs
-- Upgrade and migration assistance (including Java 8 → Java 21 paths)
+- Upgrade and migration assistance (including Java 8 → Java 25 paths)
 - Custom development and integrations
 - Hosting / managed services options
 
@@ -109,7 +109,7 @@ We welcome contributions. Please see the [Contributor Guide](https://github.com/
 
 This project follows the [Universal Code v1.0.1](docs/policies/UC-v1.0.1.md) (vendored; [upstream](https://github.com/monkeyking-hq/universal-code)).
 
-- **Java 21 / 8.2 work** → open PRs against this repository  
+- **Java 25 / 8.2 work** → open PRs against this repository  
 - **Java 8 / 8.1.x maintenance** → open PRs against [percussioncms-java8](https://github.com/intersoftdatalabs-in/percussioncms-java8)
 
 ---
