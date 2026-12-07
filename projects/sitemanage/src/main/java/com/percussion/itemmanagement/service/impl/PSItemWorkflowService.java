@@ -1517,7 +1517,13 @@ public class PSItemWorkflowService implements IPSItemWorkflowService {
       if (StringUtils.isEmpty(path)) {
         workflowId = getWorkflowId(workflowService.getDefaultWorkflowName());
       } else {
+        // Normalize the JAX-RS @PathParam into a CMS logical folder path for the
+        // folderHelper lookups below (same convention PSFolderHelper.getFolderPath
+        // applies itself); the leading slash is a logical-path separator, not an
+        // OS filesystem join, so NIO Path / File.separator do not apply (#7817).
         if (!StringUtils.startsWith(path, "/")) {
+          // mkd-code-review[paths.hardcoded_sep]: adjudicated intentional (issue #7817,
+          // same as #5898/#5910/#5927/#6325/#6354) — CMS logical folder path, not an OS path.
           path = "/" + path;
         }
         try {
