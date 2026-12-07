@@ -65,6 +65,8 @@ class PSGadgetRegistryCompilerTest {
       "/gadgetxml/golden/perc_workflow_status_gadget.component-package.json";
   private static final String GOLDEN_PROCESS_MONITOR =
       "/gadgetxml/golden/PercProcessorMonitorGadget.component-package.json";
+  private static final String GOLDEN_REPORTS =
+      "/gadgetxml/golden/perc_reports_gadget.component-package.json";
   private static final String GOLDEN_CATALOG = "/gadgetxml/golden/gadget-catalog.json";
   private static final String PRODUCT_VERSION = "8.2.0";
 
@@ -528,6 +530,47 @@ class PSGadgetRegistryCompilerTest {
         PSComponentPackageManifestIo.parse(expectedJson),
         reparsed,
         "compiled Process Monitor gadget package must equal golden fixture");
+  }
+
+  @Test
+  void compileReports_matchesGoldenManifest() throws Exception {
+    PSGadgetRegistryModel model = parseClasspath(FIXTURE_REGISTRY, "GadgetRegistry.xml");
+    PSGadgetRegistryCompileResult result =
+        PSGadgetRegistryCompiler.compile(model, PRODUCT_VERSION);
+
+    // Thirteenth migration vertical (issue #7766 / parent #2626): the Reports
+    // kind — next non-deprecated Percussion-group entry in registry order
+    // after Process Monitor (cf. Welcome `cm1_*`, Blogs/Assets/Forms
+    // Tracker/Global Variables/Process Monitor `Perc*`, Bulk
+    // Upload/Comments/Cookie Consent/Iframe/Pages By Status `lowercase_with_underscores`).
+    // Same generic compile: id from the baseuri leaf, group as catalog
+    // category, non-deprecated palette visibility, host-ref target. Single-word
+    // display name carries through to name/title/description verbatim while the
+    // id stays the `baseuri` leaf (`perc_reports_gadget`), exactly as the
+    // Iframe kind.
+    PSComponentPackageManifest reports = result.getGadgetPackage("perc_reports_gadget");
+    assertNotNull(reports, "Reports gadget package must be present");
+    PSComponentPackageManifestValidator.validate(reports);
+    assertEquals(Boolean.TRUE, reports.getCatalog().getPaletteVisible());
+
+    String expectedJson = readClasspath(GOLDEN_REPORTS);
+    PSComponentPackageManifest golden = PSComponentPackageManifestIo.parse(expectedJson);
+    PSComponentPackageManifest reparsed =
+        PSComponentPackageManifestIo.parse(
+            PSComponentPackageManifestIo.toJson(reports));
+
+    assertEquals(golden.getSchemaVersion(), reparsed.getSchemaVersion());
+    assertEquals(golden.getId(), reparsed.getId());
+    assertEquals(golden.getName(), reparsed.getName());
+    assertEquals(golden.getVersion(), reparsed.getVersion());
+    assertEquals(golden.getDescription(), reparsed.getDescription());
+    assertEquals(golden.getPublisher(), reparsed.getPublisher());
+    assertEquals(golden.getCatalog(), reparsed.getCatalog());
+    assertEquals(golden.getResources(), reparsed.getResources());
+    assertEquals(
+        PSComponentPackageManifestIo.parse(expectedJson),
+        reparsed,
+        "compiled Reports gadget package must equal golden fixture");
   }
 
   @Test
