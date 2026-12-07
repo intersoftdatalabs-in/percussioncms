@@ -105,7 +105,7 @@ def _resolve_jar(script_path: Path, jar_arg: Optional[Path]) -> Path:
 
 
 def _resolve_java_home() -> Optional[str]:
-    return os.environ.get("JAVA_HOME") or os.environ.get("JAVA_HOME_21")
+    return os.environ.get("JAVA_HOME") or os.environ.get("JAVA_HOME_25")
 
 
 def _run_java(argv: Iterable[str], *, dry_run: bool) -> int:
@@ -137,7 +137,7 @@ def install(
 
     java_home = _resolve_java_home()
     if not java_home:
-        LOG.error("ERROR: JAVA_HOME is not set. Set JAVA_HOME to a JDK 21 installation.")
+        LOG.error("ERROR: JAVA_HOME is not set. Set JAVA_HOME to a JDK 25 installation.")
         return EXIT_PREREQ_MISSING
     java_home_path = Path(java_home)
 
