@@ -4,7 +4,7 @@ This guide provides Windows-specific instructions and troubleshooting for buildi
 
 ## Prerequisites
 
-- JDK 21 (matching the version specified in the main README)
+- JDK 25 (matching the version specified in the main README)
 - Maven 3.9.x
 - Windows 10 or Windows 11
 - Administrator privileges (for some setup steps)
@@ -43,19 +43,19 @@ Get-ItemProperty -Path "HKLM:\SYSTEM\CurrentControlSet\Control\FileSystem" `
 
 ## Java Home Setup
 
-Set `JAVA_HOME_21` as a **permanent** environment variable:
+Set `JAVA_HOME_25` as a **permanent** environment variable:
 
 1. Open **System Properties > Environment Variables**
 2. Click **New** (under System variables)
-3. **Variable name:** `JAVA_HOME_21`
-4. **Variable value:** `C:\Program Files\Java\jdk-21` (adjust path as needed)
-   - If you're unsure of your JDK 21 path, run: `where javac` or check your Java installation folder
+3. **Variable name:** `JAVA_HOME_25`
+4. **Variable value:** `C:\Program Files\Java\jdk-25` (adjust path as needed)
+   - If you're unsure of your JDK 25 path, run: `where javac` or check your Java installation folder
 5. Click **OK** and restart any open terminals
 
 **Verify the setup:**
 
 ```cmd
-echo %JAVA_HOME_21%
+echo %JAVA_HOME_25%
 mvnw.cmd -version
 ```
 
@@ -63,10 +63,10 @@ mvnw.cmd -version
 
 ### Standard Build
 
-Use the repo Maven wrapper (`mvnw.cmd`) instead of a random system `mvn`. Point `JAVA_HOME` at JDK 21 first (for example set `JAVA_HOME=%JAVA_HOME_21%` in the shell if you keep both side by side):
+Use the repo Maven wrapper (`mvnw.cmd`) instead of a random system `mvn`. Point `JAVA_HOME` at JDK 25 first (for example set `JAVA_HOME=%JAVA_HOME_25%` in the shell if you keep both side by side):
 
 ```cmd
-set JAVA_HOME=%JAVA_HOME_21%
+set JAVA_HOME=%JAVA_HOME_25%
 mvnw.cmd clean install
 ```
 
