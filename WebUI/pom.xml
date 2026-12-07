@@ -745,6 +745,31 @@
                 </dependencies>
                 <executions>
                     <execution>
+                        <id>purge-stale-modern-bundle</id>
+                        <goals>
+                            <goal>run</goal>
+                        </goals>
+                        <phase>generate-resources</phase>
+                        <configuration>
+                            <target>
+                                <!--
+                                  Stale-guard (blank-login incident 2026-12-07): a gitignored
+                                  src/main/webapp/cm/modern/ tree (old manual/dev copy of the
+                                  Vite bundle) shadows the fresh
+                                  target/generated-webui/cm/modern/ output in the packaged WAR,
+                                  so rxlogin.jsp loads a bundle without the Login SPA boot code
+                                  and the login screen renders blank. The fresh bundle is the
+                                  only source of truth; delete any stale copy on every build
+                                  (not just on clean) before the frontend build repopulates
+                                  target/generated-webui. Pure Ant: portable across
+                                  Windows/Linux/macOS.
+                                -->
+                                <echo>Purging stale src/main/webapp/cm/modern (if present)...</echo>
+                                <delete dir="${project.basedir}/src/main/webapp/cm/modern" quiet="true" failonerror="false"/>
+                            </target>
+                        </configuration>
+                    </execution>
+                    <execution>
                         <id>ant-package</id>
                         <goals>
                             <goal>run</goal>
