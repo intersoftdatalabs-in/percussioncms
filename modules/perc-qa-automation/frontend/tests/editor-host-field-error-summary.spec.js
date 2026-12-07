@@ -212,12 +212,20 @@ test.describe("React Content Editor field error summary", () => {
       await expect(headlineField()).toHaveValue("Updated headline", { timeout: 20_000 });
       await headlineField().fill("");
       const putsBeforeClose = fieldPuts.length;
-      page.once("dialog", (dialog) => dialog.dismiss());
+      // Dirty close opens the React unsaved-changes dialog (#7523), not a
+      // native dialog: Cancel keeps the draft on the editor with no PUT.
       await page.locator('[data-testid="editor-close"]').click();
-      await page.waitForTimeout(300);
+      await expect(page.locator('[data-testid="editor-unsaved-close"]')).toBeVisible();
+      await page.locator('[data-testid="editor-unsaved-close-cancel"]').click();
+      await expect(page.locator('[data-testid="editor-unsaved-close"]')).toHaveCount(0);
       expect(fieldPuts.length).toEqual(putsBeforeClose);
       await expect(headlineField()).toHaveValue("");
 
+      // Reload with a dirty draft fires the window beforeunload guard, whose
+      // native leave-confirmation Playwright would otherwise dismiss (stay)
+      // and fail this goto with net::ERR_ABORTED. Accepting leaves the page
+      // so the reload re-fetches the last saved headline from the stub.
+      page.once("dialog", (dialog) => dialog.accept());
       await page.goto(editorSpaUrl(BASE_URL, "contentId=42&mode=edit"));
       await expect(headlineField()).toHaveValue("Updated headline", { timeout: 20_000 });
       rejectNextPut = {
