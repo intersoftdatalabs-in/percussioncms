@@ -354,13 +354,13 @@
     SITES_ROOT_NO_SLASH: SITES,
     DESIGN_ROOT_NO_SLASH: DESIGN,
     SEARCH_ROOT_NO_SLASH: SEARCH,
-    ASSETS_ROOT: "/" + ASSETS,
-    SITES_ROOT: "/" + SITES,
-    DESIGN_ROOT: "/" + DESIGN,
-    SEARCH_ROOT: "/" + SEARCH,
-    RECYCLING_ROOT: "/" + RECYCLING,
+    ASSETS_ROOT: "/" + ASSETS, // mkd-code-review[paths.hardcoded_sep]: adjudicated intentional (issue #7797, same as #5897/#5898/#5910/#5924/#5927/#6359/#6701/#7270/#7271/#7320) — leading slash builds the CMS logical finder root path, not an OS filesystem path.
+    SITES_ROOT: "/" + SITES, // mkd-code-review[paths.hardcoded_sep]: adjudicated intentional (issue #7797, same as #5897/#5898/#5910/#5924/#5927/#6359/#6701/#7270/#7271/#7320) — leading slash builds the CMS logical finder root path, not an OS filesystem path.
+    DESIGN_ROOT: "/" + DESIGN, // mkd-code-review[paths.hardcoded_sep]: adjudicated intentional (issue #7797, same as #5897/#5898/#5910/#5924/#5927/#6359/#6701/#7270/#7271/#7320) — leading slash builds the CMS logical finder root path, not an OS filesystem path.
+    SEARCH_ROOT: "/" + SEARCH, // mkd-code-review[paths.hardcoded_sep]: adjudicated intentional (issue #7797, same as #5897/#5898/#5910/#5924/#5927/#6359/#6701/#7270/#7271/#7320) — leading slash builds the CMS logical finder root path, not an OS filesystem path.
+    RECYCLING_ROOT: "/" + RECYCLING, // mkd-code-review[paths.hardcoded_sep]: adjudicated intentional (issue #7797, same as #5897/#5898/#5910/#5924/#5927/#6359/#6701/#7270/#7271/#7320) — leading slash builds the CMS logical finder root path, not an OS filesystem path.
     FINDER_SEARCH: SERVICES.FINDER + "/search/get",
-    DESIGN_THEMES: "/" + DESIGN + "/web_resources/themes",
+    DESIGN_THEMES: "/" + DESIGN + "/web_resources/themes", // mkd-code-review[paths.hardcoded_sep]: adjudicated intentional (issue #7797, same as #5897/#5898/#5910/#5924/#5927/#6359/#6701/#7270/#7271/#7320) — slashes build the CMS logical folder path, not an OS filesystem path.
 
     //Activity Service
     ACTIVITY_CONTENT: SERVICES.ACTIVITY + "/activity/contentactivity",
