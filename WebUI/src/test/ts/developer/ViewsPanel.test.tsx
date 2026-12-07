@@ -213,4 +213,33 @@ describe("ViewsPanel", () => {
     });
     expect(screen.getByTestId("developer-vw-error").textContent).toBe(DEV_MSG.VW_ERROR);
   });
+
+  it("offers Retry (no empty catalog) on load failure (#7836)", async () => {
+    listMock.mockRejectedValue(new Error("network down"));
+    render(<ViewsPanel />);
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-vw-retry")).toBeTruthy();
+    });
+    expect(screen.getByTestId("developer-vw-retry").textContent).toBe(DEV_MSG.VW_RETRY);
+    expect(screen.queryByTestId("developer-vw-empty")).toBeNull();
+    expect(screen.queryByTestId("developer-vw-table")).toBeNull();
+  });
+
+  it("Retry reloads the catalog after a load failure (#7836)", async () => {
+    listMock.mockRejectedValueOnce(new Error("network down")).mockResolvedValueOnce([
+      sampleView,
+    ]);
+    render(<ViewsPanel />);
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-vw-retry")).toBeTruthy();
+    });
+    fireEvent.click(screen.getByTestId("developer-vw-retry"));
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-vw-table")).toBeTruthy();
+    });
+    expect(listMock).toHaveBeenCalledTimes(2);
+    expect(screen.queryByTestId("developer-vw-error")).toBeNull();
+    expect(screen.queryByTestId("developer-vw-empty")).toBeNull();
+    expect(screen.getByTestId("developer-vw-table").textContent).toContain("My View");
+  });
 });

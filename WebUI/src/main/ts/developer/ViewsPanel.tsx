@@ -65,7 +65,7 @@ export function ViewsPanel(): React.ReactElement {
         applyViewListLoaded(mountedRef, setItems, list);
       })
       .catch((e: unknown) => {
-        applyViewListFailed(mountedRef, setItems, setError, e);
+        applyViewListFailed(mountedRef, setError, e);
       });
   }, []);
 
@@ -118,9 +118,26 @@ export function ViewsPanel(): React.ReactElement {
 
   if (error)
     return (
-      <CatalogStatus testId="developer-vw-error" error>
-        {error}
-      </CatalogStatus>
+      <>
+        <CatalogStatus testId="developer-vw-error" error>
+          {error}
+        </CatalogStatus>
+        <button
+          type="button"
+          data-testid="developer-vw-retry"
+          onClick={() => reload({ showLoading: true })}
+          style={{
+            padding: "8px 14px",
+            background: catalogColors.accent,
+            color: "#fff",
+            border: "none",
+            borderRadius: "4px",
+            cursor: "pointer",
+          }}
+        >
+          {DEV_MSG.VW_RETRY}
+        </button>
+      </>
     );
   if (items == null)
     return <CatalogStatus testId="developer-vw-loading">{DEV_MSG.VW_LOADING}</CatalogStatus>;
@@ -178,13 +195,14 @@ function applyViewListLoaded(
 
 function applyViewListFailed(
   mounted: ViewListSink["mounted"],
-  setItems: ViewListSink["setItems"],
   setError: ViewListSink["setError"],
   e: unknown,
 ): void {
   if (!mounted.current) return;
+  // Leave items null so the failure reads as a named load error
+  // (with Retry) instead of an empty catalog (#7836, parent #1690,
+  // mirroring #5993 content-types / #5994 templates).
   setError(panelErrMsg(e, DEV_MSG.VW_ERROR));
-  setItems([]);
 }
 
 function applySavedViewList(

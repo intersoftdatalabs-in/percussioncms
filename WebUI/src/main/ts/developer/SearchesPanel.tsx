@@ -59,7 +59,7 @@ export function SearchesPanel(): React.ReactElement {
         applySearchListLoaded(mountedRef, setItems, list);
       })
       .catch((e: unknown) => {
-        applySearchListFailed(mountedRef, setItems, setError, e);
+        applySearchListFailed(mountedRef, setError, e);
       });
   }, []);
 
@@ -102,9 +102,26 @@ export function SearchesPanel(): React.ReactElement {
 
   if (error)
     return (
-      <CatalogStatus testId="developer-sr-error" error>
-        {error}
-      </CatalogStatus>
+      <>
+        <CatalogStatus testId="developer-sr-error" error>
+          {error}
+        </CatalogStatus>
+        <button
+          type="button"
+          data-testid="developer-sr-retry"
+          onClick={() => reload({ showLoading: true })}
+          style={{
+            padding: "8px 14px",
+            background: catalogColors.accent,
+            color: "#fff",
+            border: "none",
+            borderRadius: "4px",
+            cursor: "pointer",
+          }}
+        >
+          {DEV_MSG.SR_RETRY}
+        </button>
+      </>
     );
   if (items == null)
     return <CatalogStatus testId="developer-sr-loading">{DEV_MSG.SR_LOADING}</CatalogStatus>;
@@ -162,13 +179,14 @@ function applySearchListLoaded(
 
 function applySearchListFailed(
   mounted: SearchListSink["mounted"],
-  setItems: SearchListSink["setItems"],
   setError: SearchListSink["setError"],
   e: unknown,
 ): void {
   if (!mounted.current) return;
+  // Leave items null so the failure reads as a named load error
+  // (with Retry) instead of an empty catalog (#7836, parent #1690,
+  // mirroring #5993 content-types / #5994 templates).
   setError(panelErrMsg(e, DEV_MSG.SR_ERROR));
-  setItems([]);
 }
 
 function applySavedSearchList(
