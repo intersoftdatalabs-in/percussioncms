@@ -52,6 +52,7 @@ const {
   fixtureValue,
   buildRemainingRow,
   validateRemainingRow,
+  validateBlogPostResult,
 } = require("../helpers/dts-remaining-interactions");
 
 const MODULE_DIR = path.join(__dirname, "..", "..", "..");
@@ -309,5 +310,58 @@ describe("dts-remaining-interactions helpers (#7737 / #7844)", () => {
         `${name} service base`,
       );
     }
+  });
+
+  describe("validateBlogPostResult (#7876)", () => {
+    it("accepts the empty result a fresh cell answers for an unknown page id", () => {
+      assert.deepEqual(validateBlogPostResult({}), []);
+      assert.deepEqual(
+        validateBlogPostResult({ previous: null, current: null, next: null }),
+        [],
+      );
+    });
+
+    it("accepts present blog-entry objects and null slots", () => {
+      assert.deepEqual(
+        validateBlogPostResult({
+          previous: { pageId: "/a" },
+          current: { pageId: "/b" },
+          next: null,
+        }),
+        [],
+      );
+    });
+
+    it("rejects an unrelated non-array object answering HTTP 200", () => {
+      const errors = validateBlogPostResult({ error: "failed" });
+      assert.ok(errors.length > 0, "expected validation errors");
+      assert.ok(
+        errors.some((message) => message.includes("unexpected property 'error'")),
+        `expected an unexpected-key error, got: ${errors.join("; ")}`,
+      );
+    });
+
+    it("rejects unexpected top-level keys mixed into an otherwise valid result", () => {
+      const errors = validateBlogPostResult({ current: { pageId: "/b" }, traceId: "abc" });
+      assert.ok(
+        errors.some((message) => message.includes("unexpected property 'traceId'")),
+        `expected an unexpected-key error, got: ${errors.join("; ")}`,
+      );
+    });
+
+    it("rejects non-object bodies outright", () => {
+      for (const body of [null, undefined, [], [{ current: null }], "ok", 200]) {
+        assert.deepEqual(validateBlogPostResult(body), ["result must be an object"], `body: ${JSON.stringify(body)}`);
+      }
+    });
+
+    it("rejects slots holding primitives or arrays", () => {
+      assert.deepEqual(validateBlogPostResult({ current: "entry" }), [
+        "slot 'current' must hold a blog entry or null",
+      ]);
+      assert.deepEqual(validateBlogPostResult({ next: [{ pageId: "/c" }] }), [
+        "slot 'next' must hold a blog entry or null",
+      ]);
+    });
   });
 });
