@@ -67,6 +67,8 @@ class PSGadgetRegistryCompilerTest {
       "/gadgetxml/golden/PercProcessorMonitorGadget.component-package.json";
   private static final String GOLDEN_REPORTS =
       "/gadgetxml/golden/perc_reports_gadget.component-package.json";
+  private static final String GOLDEN_SEO_AUDIT =
+      "/gadgetxml/golden/perc_seo_gadget.component-package.json";
   private static final String GOLDEN_CATALOG = "/gadgetxml/golden/gadget-catalog.json";
   private static final String PRODUCT_VERSION = "8.2.0";
 
@@ -571,6 +573,48 @@ class PSGadgetRegistryCompilerTest {
         PSComponentPackageManifestIo.parse(expectedJson),
         reparsed,
         "compiled Reports gadget package must equal golden fixture");
+  }
+
+  @Test
+  void compileSeoAudit_matchesGoldenManifest() throws Exception {
+    PSGadgetRegistryModel model = parseClasspath(FIXTURE_REGISTRY, "GadgetRegistry.xml");
+    PSGadgetRegistryCompileResult result =
+        PSGadgetRegistryCompiler.compile(model, PRODUCT_VERSION);
+
+    // Fourteenth migration vertical (issue #7768 / parent #2626): the SEO
+    // Audit kind — next non-deprecated Percussion-group entry in registry
+    // order after Reports (cf. Pages By Status `perc_workflow_status_gadget`
+    // and Process Monitor `PercProcessorMonitorGadget`, whose `baseuri`
+    // leaves also differ from their display words). Same generic compile: id
+    // from the baseuri leaf, group as catalog category, non-deprecated
+    // palette visibility, host-ref target. The multi-word acronym display
+    // name carries through to name/title/description verbatim while the id
+    // stays the abbreviated `baseuri` leaf (`perc_seo_gadget`), which matches
+    // neither the display words nor the legacy definition file
+    // (`perc_seo_status_gadget.xml`).
+    PSComponentPackageManifest seoAudit = result.getGadgetPackage("perc_seo_gadget");
+    assertNotNull(seoAudit, "SEO Audit gadget package must be present");
+    PSComponentPackageManifestValidator.validate(seoAudit);
+    assertEquals(Boolean.TRUE, seoAudit.getCatalog().getPaletteVisible());
+
+    String expectedJson = readClasspath(GOLDEN_SEO_AUDIT);
+    PSComponentPackageManifest golden = PSComponentPackageManifestIo.parse(expectedJson);
+    PSComponentPackageManifest reparsed =
+        PSComponentPackageManifestIo.parse(
+            PSComponentPackageManifestIo.toJson(seoAudit));
+
+    assertEquals(golden.getSchemaVersion(), reparsed.getSchemaVersion());
+    assertEquals(golden.getId(), reparsed.getId());
+    assertEquals(golden.getName(), reparsed.getName());
+    assertEquals(golden.getVersion(), reparsed.getVersion());
+    assertEquals(golden.getDescription(), reparsed.getDescription());
+    assertEquals(golden.getPublisher(), reparsed.getPublisher());
+    assertEquals(golden.getCatalog(), reparsed.getCatalog());
+    assertEquals(golden.getResources(), reparsed.getResources());
+    assertEquals(
+        PSComponentPackageManifestIo.parse(expectedJson),
+        reparsed,
+        "compiled SEO Audit gadget package must equal golden fixture");
   }
 
   @Test
