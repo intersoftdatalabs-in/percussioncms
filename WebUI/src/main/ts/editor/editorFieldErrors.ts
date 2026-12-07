@@ -399,6 +399,176 @@ export function editorFieldErrorId(fieldName: string): string {
 }
 
 /**
+ * Per-field error anchor persistence across reload (#7842, parent #4532).
+ *
+ * <p>When a save is blocked with named field errors, the host writes the
+ * error map to tab-scoped {@code sessionStorage} keyed by content id. After
+ * a browser reload the load effect reads the entry back so the same summary
+ * entries (the deep-linkable per-field anchors) re-render and focus returns
+ * to the first invalid field — without any server round-trip and without
+ * putting anything in the URL (server deep links stay query-only, never a
+ * {@code #} fragment). A successful save, a revert, an autosave restore, a
+ * revision restore, or editing the field drops the stored entry, so stale
+ * anchors can never outlive the draft they describe.</p>
+ */
+
+/** Storage key prefix for persisted per-field save errors, one entry per open item. */
+export const FIELD_ERROR_ANCHOR_STORAGE_PREFIX = "perc-editor-fielderrors";
+
+/** Stored anchor payload version; a mismatch reads as absent. */
+export const FIELD_ERROR_ANCHORS_VERSION = 1;
+
+/** Minimal storage seam so tests can pass a fake (defaults to sessionStorage). */
+export interface FieldErrorAnchorStorage {
+  getItem(key: string): string | null;
+  setItem(key: string, value: string): void;
+  removeItem(key: string): void;
+}
+
+export interface PersistedEditorFieldErrors {
+  version: number;
+  contentId: string;
+  /** ISO timestamp of the save-blocked write. */
+  savedAt: string;
+  errors: Record<string, string>;
+}
+
+/** Storage key for one open item. Content ids are numeric (see editorHostUrl). */
+export function editorFieldErrorAnchorsKey(contentId: string): string {
+  return `${FIELD_ERROR_ANCHOR_STORAGE_PREFIX}-${contentId}`;
+}
+
+/** Tab-scoped anchor storage; null outside a browser (SSR, Vitest without DOM). */
+export function browserFieldErrorAnchorStorage(): FieldErrorAnchorStorage | null {
+  try {
+    if (typeof sessionStorage === "undefined") {
+      return null;
+    }
+    return sessionStorage;
+  } catch {
+    // Blocked storage (e.g. denied cookies) can throw on access; the
+    // in-memory summary already covers this tab lifetime.
+    return null;
+  }
+}
+
+function isAnchorRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null;
+}
+
+/**
+ * Read the persisted field errors for {@code contentId}. Corrupt JSON, a
+ * version mismatch, or a foreign content id reads as absent — never throws.
+ * Entries with empty messages are dropped; a fully empty map reads as absent.
+ */
+export function readPersistedEditorFieldErrors(
+  storage: FieldErrorAnchorStorage | null | undefined,
+  contentId: string,
+): Record<string, string> | null {
+  if (!storage) {
+    return null;
+  }
+  let raw: string | null = null;
+  try {
+    raw = storage.getItem(editorFieldErrorAnchorsKey(contentId));
+  } catch {
+    return null;
+  }
+  if (!raw) {
+    return null;
+  }
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    if (!isAnchorRecord(parsed)) {
+      return null;
+    }
+    if (parsed["version"] !== FIELD_ERROR_ANCHORS_VERSION) {
+      return null;
+    }
+    if (parsed["contentId"] !== contentId) {
+      return null;
+    }
+    if (!isAnchorRecord(parsed["errors"])) {
+      return null;
+    }
+    const errors: Record<string, string> = {};
+    for (const [name, value] of Object.entries(parsed["errors"])) {
+      if (typeof value === "string" && value.length > 0) {
+        errors[name] = value;
+      }
+    }
+    return Object.keys(errors).length > 0 ? errors : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Persist the named field errors for {@code contentId}. An empty map
+ * removes the entry instead so a clean form never leaves an anchor behind.
+ * Storage failures (quota, blocked access) are swallowed — the in-memory
+ * summary already shows the errors for this tab lifetime.
+ */
+export function writePersistedEditorFieldErrors(
+  storage: FieldErrorAnchorStorage | null | undefined,
+  contentId: string,
+  errors: Record<string, string>,
+): void {
+  if (!storage) {
+    return;
+  }
+  const key = editorFieldErrorAnchorsKey(contentId);
+  try {
+    if (Object.keys(errors).length === 0) {
+      storage.removeItem(key);
+      return;
+    }
+    const payload: PersistedEditorFieldErrors = {
+      version: FIELD_ERROR_ANCHORS_VERSION,
+      contentId,
+      savedAt: new Date().toISOString(),
+      errors: { ...errors },
+    };
+    storage.setItem(key, JSON.stringify(payload));
+  } catch {
+    // Tab-lifetime errors already render; persistence is best-effort.
+  }
+}
+
+/** Drop the persisted anchors for {@code contentId}. Never throws. */
+export function clearPersistedEditorFieldErrors(
+  storage: FieldErrorAnchorStorage | null | undefined,
+  contentId: string,
+): void {
+  if (!storage) {
+    return;
+  }
+  try {
+    storage.removeItem(editorFieldErrorAnchorsKey(contentId));
+  } catch {
+    // Best-effort only.
+  }
+}
+
+/**
+ * Drop one field's persisted anchor ({@code contentId} entry rewritten
+ * without {@code name}). Never throws; a missing entry is a no-op.
+ */
+export function dropPersistedEditorFieldError(
+  storage: FieldErrorAnchorStorage | null | undefined,
+  contentId: string,
+  name: string,
+): void {
+  const errors = readPersistedEditorFieldErrors(storage, contentId);
+  if (!errors || !(name in errors)) {
+    return;
+  }
+  const next = { ...errors };
+  delete next[name];
+  writePersistedEditorFieldErrors(storage, contentId, next);
+}
+
+/**
  * Ordered entries for the save-blocked error summary region. Form order;
  * only fields with a non-empty error. Labels fall back to the field name so
  * the summary never renders a blank entry.
