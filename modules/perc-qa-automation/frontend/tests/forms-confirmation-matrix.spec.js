@@ -25,15 +25,16 @@
  * <p>Tags: {@code @dts} plus {@code @dts-forms}.</p>
  *
  * <p>The suite is data-driven from
- * {@code tests/helpers/forms-confirmation-matrix.js} (closed inventory, 3
- * cases). {@code afterAll} assembles the one results-matrix row, validates
+ * {@code tests/helpers/forms-confirmation-matrix.js} (closed inventory, 5
+ * cases: confirmation pages render, submit confirms, invalid submit lands
+ * on the error page, plus the two admin retrieval cases). {@code afterAll} assembles the one results-matrix row, validates
  * it against {@code contracts/results-matrix.schema.json}, and writes it
  * to {@code test-results/forms-confirmation-matrix.json}. Three-level skip
  * contract: without {@code DTS_BASE_URL} every case skips naming the cell
  * (#6237, green on the CMS-only cell); with a base URL each case probes
  * liveness ({@code HEAD <context>/forms/csrf} — the service lives under its
- * Tomcat deployment context, issue #6342). The visitor submit runs over
- * plain HTTP (open surface). The two retrieval cases run over the
+ * Tomcat deployment context, issue #6342). The pages-render, submit, and
+ * invalid-submit legs run over plain HTTP (open surface). The two retrieval cases run over the
  * published DTS HTTPS origin ({@code DTS_HTTPS_URL} from the
  * {@code qa-up --with-dts} banner, #6375/#6599) with the provisioned
  * {@code deliverymanager} credential, because the admin surface is
@@ -63,11 +64,15 @@ const { test, expect, request: baseRequest } = require("@playwright/test");
 const {
   MATRIX_SPEC,
   CASE_SUBMIT,
+  CASE_RENDER,
+  CASE_INVALID,
   CASE_SUMMARIES,
   CASE_CSV,
   SKIP_NO_DTS_BASE,
   SUCCESS_PAGE_TESTID,
   SUCCESS_PAGE_COPY,
+  ERROR_PAGE_TESTID,
+  ERROR_PAGE_COPY,
   skipServiceDown,
   skipNoRetrieval,
   dtsBaseUrl,
@@ -78,6 +83,7 @@ const {
   deliveryAuthHeader,
   probeFormName,
   retrievalDetail,
+  resolveRedirectTarget,
   summariesTotal,
   pageHasConfirmationMarker,
   buildConfirmationRow,
@@ -249,7 +255,9 @@ test.describe("forms confirmation matrix", () => {
     // fails.
     const row = buildConfirmationRow(
       {
+        [CASE_RENDER]: caseOutcomes.get(CASE_RENDER) || "skip",
         [CASE_SUBMIT]: caseOutcomes.get(CASE_SUBMIT) || "skip",
+        [CASE_INVALID]: caseOutcomes.get(CASE_INVALID) || "skip",
         [CASE_SUMMARIES]: caseOutcomes.get(CASE_SUMMARIES) || "skip",
         [CASE_CSV]: caseOutcomes.get(CASE_CSV) || "skip",
       },
@@ -269,6 +277,41 @@ test.describe("forms confirmation matrix", () => {
   });
 
   test(
+    "confirmation pages render: success + error carry their hooks @dts",
+    { tag: ["@dts", "@dts-forms"] },
+    async ({ request }) => {
+      test.setTimeout(90_000);
+      const base = dtsBaseUrl();
+      test.skip(!base, `forms confirmation (Forms): ${SKIP_NO_DTS_BASE}`);
+
+      await probeLiveness(request, base);
+      // The visitor-facing confirmation surface: both pages are served at
+      // the deployment-context root (PSFormConfirmationResource) with no
+      // role, so plain-HTTP reads prove the render leg with no fixture.
+      for (const page of [
+        { file: "success.html", marker: SUCCESS_PAGE_TESTID, copy: SUCCESS_PAGE_COPY },
+        { file: "error.html", marker: ERROR_PAGE_TESTID, copy: ERROR_PAGE_COPY },
+      ]) {
+        const read = await request.get(`${dtsContextUrl(base)}/${page.file}`);
+        expect(
+          read.status(),
+          `forms: ${page.file} must be servable (HTTP ${read.status()})`,
+        ).toBe(200);
+        const body = await read.text();
+        expect(
+          pageHasConfirmationMarker(body, page.marker),
+          `forms: ${page.file} must carry the confirmation hook (${page.marker})`,
+        ).toBe(true);
+        expect(
+          body.includes(page.copy),
+          `forms: ${page.file} must keep the user-visible copy`,
+        ).toBe(true);
+      }
+      recordCase(CASE_RENDER);
+    },
+  );
+
+  test(
     "submit confirms: self-seeded form submit takes the success redirect @dts",
     { tag: ["@dts", "@dts-forms"] },
     async ({ request }) => {
@@ -280,6 +323,55 @@ test.describe("forms confirmation matrix", () => {
       const svc = dtsServiceUrl(base);
       await submitProbeEntry(request, svc, base.origin);
       recordCase(CASE_SUBMIT);
+    },
+  );
+
+  test(
+    "invalid submit lands on the error page: missing form name takes the error redirect @dts",
+    { tag: ["@dts", "@dts-forms"] },
+    async ({ request }) => {
+      test.setTimeout(90_000);
+      const base = dtsBaseUrl();
+      test.skip(!base, `forms confirmation (Forms): ${SKIP_NO_DTS_BASE}`);
+
+      await probeLiveness(request, base);
+      const svc = dtsServiceUrl(base);
+      // The validation round-trip: a submit without perc_formName stores
+      // nothing — PSFormRestService.handleError redirects at the error
+      // page (default target under the deployment context). maxRedirects: 0
+      // keeps the error redirect observable as a 302 instead of following it.
+      const rejected = await request.post(`${svc}/form/collect/`, {
+        maxRedirects: 0,
+        form: {
+          action: "submit",
+          perc_hostUrl: base.origin,
+          qaconfirm: `qaconfirm-invalid-${Date.now()}`,
+        },
+      });
+      expect(
+        rejected.status(),
+        `forms: submit without a form name must take the error redirect (HTTP ${rejected.status()})`,
+      ).toBe(302);
+      const location = String(rejected.headers().location || "");
+      expect(
+        location,
+        "forms: invalid submit must redirect at the error page",
+      ).toMatch(/\/perc-form-processor\/error\.html$/);
+      const landing = await request.get(resolveRedirectTarget(location, base.origin));
+      expect(
+        landing.status(),
+        `forms: error redirect target must be servable (HTTP ${landing.status()})`,
+      ).toBe(200);
+      const landingBody = await landing.text();
+      expect(
+        pageHasConfirmationMarker(landingBody, ERROR_PAGE_TESTID),
+        `forms: error page must carry the error hook (${ERROR_PAGE_TESTID})`,
+      ).toBe(true);
+      expect(
+        landingBody.includes(ERROR_PAGE_COPY),
+        "forms: error page must keep the user-visible copy",
+      ).toBe(true);
+      recordCase(CASE_INVALID);
     },
   );
 

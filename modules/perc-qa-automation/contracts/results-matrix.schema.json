@@ -40,7 +40,7 @@
         { "required": ["liveDetail"] },
         { "required": ["staticRender"] },
         { "required": ["interact"] },
-        { "required": ["submitConfirm", "summariesRetrievable", "csvRetrievable"] },
+        { "required": ["pagesRender", "submitConfirm", "invalidSubmitErrors", "summariesRetrievable", "csvRetrievable"] },
         { "required": ["registerCreates", "loginRoundTrip", "logoutCloses"] },
         { "required": ["submitAccepted", "approvePublishes", "rejectHides"] },
         { "required": ["voteCreates", "votePersists", "resultsByQuestion"] },
@@ -73,10 +73,20 @@
           "enum": ["pass", "fail", "skip"],
           "description": "DTS service round-trip succeeds (vote persists, feed renders, form confirms, comment follows moderation, index reflects content, login round-trips)."
         },
+        "pagesRender": {
+          "type": "string",
+          "enum": ["pass", "fail", "skip"],
+          "description": "Forms confirmation matrix (#7823): the confirmation pages answer 200 carrying their stable hooks (success + error)."
+        },
         "submitConfirm": {
           "type": "string",
           "enum": ["pass", "fail", "skip"],
           "description": "Forms confirmation matrix (#6482): self-seeded form submit takes the success redirect (HTTP 302 to /success.html)."
+        },
+        "invalidSubmitErrors": {
+          "type": "string",
+          "enum": ["pass", "fail", "skip"],
+          "description": "Forms confirmation matrix (#7823): a submit without perc_formName takes the error redirect and the target carries the error hook."
         },
         "summariesRetrievable": {
           "type": "string",
