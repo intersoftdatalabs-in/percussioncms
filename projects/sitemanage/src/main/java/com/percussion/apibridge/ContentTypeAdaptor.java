@@ -737,6 +737,12 @@ public class ContentTypeAdaptor implements IContentTypesAdaptor {
         }
       }
     }
+    // Shared/system gap-fill only when the parent mapper walked (#7873):
+    // without a content editor the detail is already degraded, and the
+    // owning-definition lookup belongs to the include flow, not the read.
+    if (controlsResolved) {
+      fillSharedAndSystemControlGaps(def, controlByField, fields);
+    }
     assignParentFieldSequences(displayMapperOfStatic(def), fields);
     assignChildFieldSequences(def, fields);
     detail.setFields(fields);
@@ -6062,6 +6068,217 @@ public class ContentTypeAdaptor implements IContentTypesAdaptor {
         walkDisplayMapper(entry.getDisplayMapper(), map, controlPropsByField);
       }
     }
+  }
+
+  /**
+   * Gap-fill controls/labels for shared + system rows from their owning definitions (#7873).
+   *
+   * <p>The parent display mapper often carries shared/system rows with an access-key-only {@code
+   * PSUISet} — e.g. FastForward {@code body}/{@code callout}, whose real {@code
+   * sys_default_richtext_editor} control and {@code Body:}/{@code Callout:} labels live in the
+   * shared-group mapper and are merged only by the legacy editor handler ({@code
+   * PSContentEditorHandler}). Without this fill, GET detail reports a null control and a raw
+   * field-name label, so the React editor classifies rich-text shared fields as plain single-line
+   * text and shows raw XHTML.
+   *
+   * <p>Best-effort and lazy: no shared/system definition is loaded when no shared/system row has
+   * a gap, and a load failure only warns (the parent-mapper values stand).
+   */
+  private void fillSharedAndSystemControlGaps(
+      PSItemDefinition def, Map<String, String> controlByField, List<ContentTypeField> fields) {
+    if (def == null || controlByField == null || fields == null) {
+      return;
+    }
+    boolean needsShared = hasGapForOrigin(fields, "shared", controlByField);
+    boolean needsSystem = hasGapForOrigin(fields, "system", controlByField);
+    if (!needsShared && !needsSystem) {
+      return;
+    }
+    String session = currentSession();
+    String user = currentUser();
+    PSContentEditorSharedDef sharedDef = needsShared ? loadSharedDef(session, user) : null;
+    PSContentEditorSystemDef sysDef = needsSystem ? loadSystemDef(session, user) : null;
+    if (sharedDef == null && sysDef == null) {
+      return;
+    }
+    List<String> includedGroups = includedSharedGroupNames(def);
+    for (ContentTypeField field : fields) {
+      PSDisplayMapping mapping = gapMappingFor(field, sharedDef, sysDef, includedGroups);
+      if (mapping == null || mapping.getUISet() == null) {
+        continue;
+      }
+      applyGapMapping(field, mapping.getUISet(), controlByField);
+    }
+  }
+
+  /** True when any row of the given origin still needs its control or parent-mapper label. */
+  private static boolean hasGapForOrigin(
+      List<ContentTypeField> fields, String origin, Map<String, String> controlByField) {
+    return fields.stream().anyMatch(f -> isGapRow(f, origin, controlByField));
+  }
+
+  /** True when a shared/system row still needs its control or parent-mapper label. */
+  private static boolean isGapRow(
+      ContentTypeField field, String origin, Map<String, String> controlByField) {
+    return field != null
+        && origin.equals(field.getFieldType())
+        && (StringUtils.isBlank(field.getControl())
+            || !controlByField.containsKey(field.getName() + ":label"));
+  }
+
+  /** Best-effort shared-definition load for the gap-fill; null when unavailable. */
+  private PSContentEditorSharedDef loadSharedDef(String session, String user) {
+    try {
+      return designSvc.loadContentEditorSharedDef(false, false, session, user);
+    } catch (Exception e) {
+      log.warn("Could not load shared editor definitions for control gap-fill: {}",
+          e.getMessage());
+      return null;
+    }
+  }
+
+  /** Best-effort system-definition load for the gap-fill; null when unavailable. */
+  private PSContentEditorSystemDef loadSystemDef(String session, String user) {
+    try {
+      return designSvc.loadContentEditorSystemDef(false, false, session, user);
+    } catch (Exception e) {
+      log.warn("Could not load system editor definition for control gap-fill: {}",
+          e.getMessage());
+      return null;
+    }
+  }
+
+  /** Owning-definition mapping for a shared/system gap row; null when none applies. */
+  private static PSDisplayMapping gapMappingFor(
+      ContentTypeField field,
+      PSContentEditorSharedDef sharedDef,
+      PSContentEditorSystemDef sysDef,
+      List<String> includedGroups) {
+    if (field == null || StringUtils.isBlank(field.getName())) {
+      return null;
+    }
+    if ("shared".equals(field.getFieldType()) && sharedDef != null) {
+      return sharedMappingFor(sharedDef, field.getName(), includedGroups);
+    }
+    if ("system".equals(field.getFieldType()) && sysDef != null) {
+      return findSystemFieldMapping(sysDef, field.getName());
+    }
+    return null;
+  }
+
+  /** Shared-group mapping by simple field name; null when the group or mapping is absent. */
+  private static PSDisplayMapping sharedMappingFor(
+      PSContentEditorSharedDef sharedDef, String fieldName, List<String> includedGroups) {
+    PSSharedFieldGroup group;
+    if (includedGroups == null || includedGroups.isEmpty()) {
+      group = findSharedGroup(sharedDef, fieldName);
+    } else {
+      group = findIncludedSharedGroup(sharedDef, fieldName, includedGroups);
+    }
+    if (group == null) {
+      return null;
+    }
+    String simple = PSContentTypeHelper.getSharedFieldName(fieldName)[0];
+    return mappingFromSharedGroup(group, simple);
+  }
+
+  /**
+   * First shared group that both defines the field and is included by the content type. The
+   * legacy merge only resolves included groups, so an excluded group that happens to define the
+   * same name must never win (Codex review on #7873).
+   */
+  private static PSSharedFieldGroup findIncludedSharedGroup(
+      PSContentEditorSharedDef sharedDef, String fieldName, List<String> includedGroups) {
+    String simple = PSContentTypeHelper.getSharedFieldName(fieldName)[0];
+    Iterator<?> groups = sharedDef.getFieldGroups();
+    if (groups == null) {
+      return null;
+    }
+    while (groups.hasNext()) {
+      Object o = groups.next();
+      if (!(o instanceof PSSharedFieldGroup group)) {
+        continue;
+      }
+      if (!containsIgnoreCase(includedGroups, group.getName())) {
+        continue;
+      }
+      if (group.getFieldSet() != null && group.getFieldSet().findFieldByName(simple) != null) {
+        return group;
+      }
+    }
+    return null;
+  }
+
+  /** Shared-group names the content type includes; empty when unknown (mapper absent). */
+  private static List<String> includedSharedGroupNames(PSItemDefinition def) {
+    List<String> names = new ArrayList<>();
+    try {
+      if (def == null || def.getContentEditor() == null) {
+        return names;
+      }
+      Object pipe = def.getContentEditor().getPipe();
+      if (!(pipe instanceof PSContentEditorPipe cePipe) || cePipe.getMapper() == null) {
+        return names;
+      }
+      Iterator<?> includes = cePipe.getMapper().getSharedFieldIncludes();
+      if (includes == null) {
+        return names;
+      }
+      while (includes.hasNext()) {
+        Object o = includes.next();
+        if (o != null && StringUtils.isNotBlank(o.toString())) {
+          names.add(o.toString());
+        }
+      }
+    } catch (RuntimeException e) {
+      log.debug("Could not read shared-group includes: {}", e.getMessage());
+    }
+    return names;
+  }
+
+  /** Case-insensitive name lookup over a string list. */
+  private static boolean containsIgnoreCase(List<String> names, String value) {
+    if (names == null || value == null) {
+      return false;
+    }
+    for (String name : names) {
+      if (value.equalsIgnoreCase(name)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /** Copy a gap-fill control (+ params) and label onto the detail row. */
+  private void applyGapMapping(
+      ContentTypeField field, PSUISet ui, Map<String, String> controlByField) {
+    if (StringUtils.isBlank(field.getControl())
+        && ui.getControl() != null
+        && StringUtils.isNotBlank(ui.getControl().getName())) {
+      field.setControl(ui.getControl().getName().trim());
+      setGapControlProperties(field, controlProperties(ui.getControl()));
+    }
+    if (!controlByField.containsKey(field.getName() + ":label")
+        && ui.getLabel() != null
+        && StringUtils.isNotBlank(ui.getLabel().getText())) {
+      field.setLabel(ui.getLabel().getText().trim());
+    }
+  }
+
+  /** Copy gap-fill control params onto the detail row when the owning control defines any. */
+  private static void setGapControlProperties(
+      ContentTypeField field, List<ContentTypeControlProperty> props) {
+    if (props.isEmpty()) {
+      return;
+    }
+    field.setControlProperties(List.copyOf(props));
+    List<String> names = new ArrayList<>(props.size());
+    for (ContentTypeControlProperty prop : props) {
+      if (prop != null && StringUtils.isNotBlank(prop.getName())) {
+        names.add(prop.getName());
+      }
+    }
+    field.setControlPropertyNames(names);
   }
 
   /**

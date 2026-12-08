@@ -41,6 +41,7 @@ import com.percussion.design.objectstore.PSBackEndTable;
 import com.percussion.design.objectstore.PSContentEditorMapper;
 import com.percussion.design.objectstore.PSContentEditorSharedDef;
 import com.percussion.design.objectstore.PSContentEditorSystemDef;
+import com.percussion.design.objectstore.PSControlRef;
 import com.percussion.design.objectstore.PSDisplayMapper;
 import com.percussion.design.objectstore.PSDisplayMapping;
 import com.percussion.design.objectstore.PSDisplayText;
@@ -461,7 +462,12 @@ class ContentTypeAdaptorIncludeFieldTest {
   private void stubSystemDef(String fieldName) throws Exception {
     PSContentEditorSystemDef sysDef = mock(PSContentEditorSystemDef.class);
     PSDisplayMapper sysDisplay = new PSDisplayMapper("sys");
-    sysDisplay.add(mapping(fieldName, fieldName + ":"));
+    // Real system-def mappings carry both label and control (e.g. sys_title
+    // -> "System Title:" + sys_EditBox); a control-less stub would trip the
+    // #7873 GET-detail gap-fill into a second load that production never does.
+    PSDisplayMapping systemMapping = mapping(fieldName, fieldName + ":");
+    systemMapping.getUISet().setControl(new PSControlRef("sys_EditBox"));
+    sysDisplay.add(systemMapping);
     when(sysDef.getUIDefinition()).thenReturn(new PSUIDefinition(sysDisplay));
     when(designWs.loadContentEditorSystemDef(false, false, "test-session", "Admin"))
         .thenReturn(sysDef);

@@ -26,6 +26,8 @@ import type { ItemEditorFields } from "../../../main/ts/editor/itemFieldsApi";
 describe("classifyEditorControl", () => {
   it("maps TinyMCE / file / image / keyword / community controls", () => {
     expect(classifyEditorControl({ control: "sys_tinymce" }, "body")).toBe("html");
+    // #7873: pre-EditLive rich-text control stored on ancient content types.
+    expect(classifyEditorControl({ control: "sys_eWebEditPro" }, "body")).toBe("html");
     // #6834 rename: the new emitted name maps to html; the legacy alias
     // keeps working until the installer upgrade task migrates stored types.
     expect(classifyEditorControl({ control: "sys_default_richtext_editor" }, "body")).toBe(
