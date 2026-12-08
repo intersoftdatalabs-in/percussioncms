@@ -65,6 +65,38 @@ const LISTING = {
 };
 
 /**
+ * Mock the identity batch + allowed-templates + workflow-transitions
+ * lookups so the mocked row ids never hit the real server (a lookup for
+ * a fake id logs a server ERROR). Benign empty payloads: the tests assert
+ * staging behavior, not identity badges, template menus, or workflow
+ * menus (#7907, same as the multi-takedown spec).
+ * @param {import('@playwright/test').Page} page
+ */
+async function installExplorerChromeMocks(page) {
+  await page.route("**/rest/explorer/identity/batch", async (route) => {
+    await route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: "{}",
+    });
+  });
+  await page.route("**/actions/find/templates/**", async (route) => {
+    await route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: "{}",
+    });
+  });
+  await page.route("**/itemmanagement/workflow/getTransitions/**", async (route) => {
+    await route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: "{}",
+    });
+  });
+}
+
+/**
  * @param {import('@playwright/test').Page} page
  * @param {{ aboutStatus?: number, locked?: Record<string, string> }} [opts]
  */
@@ -73,6 +105,7 @@ async function installStageRoutes(page, opts = {}) {
   const locked = opts.locked ?? {};
   /** @type {string[]} */
   const staged = [];
+  await installExplorerChromeMocks(page);
   // Mock the checkout-owner lookup so the mocked row ids never hit the
   // real server (a lookup for a fake id logs a server ERROR). Benign
   // reader assignment: nothing is checked out — unless opts.locked names
@@ -136,6 +169,7 @@ async function installUnstageRoutes(page, opts = {}) {
   const locked = opts.locked ?? {};
   /** @type {string[]} */
   const unstaged = [];
+  await installExplorerChromeMocks(page);
   // Mock the checkout-owner lookup so the mocked row ids never hit the
   // real server (same benign reader assignment as the stage leg —
   // unless opts.locked names a holder for the row, #7907).
