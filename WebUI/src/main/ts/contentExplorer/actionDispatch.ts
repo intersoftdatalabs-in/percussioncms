@@ -83,6 +83,8 @@ import {
   stageSelectedItems,
   type PublishBatchResult,
   type RemoveFromStagingBatchResult,
+  takedownBulkLockFailure,
+  type TakedownLockLookup,
   takedownSelectedItem,
   takedownSelectedItems,
   type StageBatchResult,
@@ -1508,7 +1510,11 @@ async function takedownMultiSelection(
       return { kind: "rest" };
     }
   }
-  const result = await runTakedownBatch(items, ctx.onTakedown);
+  const result = await runTakedownBatch(
+    items,
+    ctx.onTakedown,
+    ctx.lookupTakedownLock ?? lookupCheckoutOwner,
+  );
   const messageText = describeTakedownBatch(result);
   const anyTakenDown = result.takenDownIds.length > 0;
   const incomplete = result.failures.length > 0;
@@ -1527,14 +1533,24 @@ async function takedownMultiSelection(
 async function runTakedownBatch(
   items: readonly PSPathItem[],
   onTakedown: ActionDispatchContext["onTakedown"],
+  lookupLock: TakedownLockLookup = lookupCheckoutOwner,
 ): Promise<TakedownBatchResult> {
   if (!onTakedown) {
-    return takedownSelectedItems(items);
+    return takedownSelectedItems(items, { lookupLock });
   }
   const plan = partitionStageSelection(items);
   const takenDownIds: string[] = [];
   const failures: TakedownBatchResult["failures"] = [];
   for (const item of plan.eligible) {
+    // Locked-row preflight (#7903, parent #4530): a row checked out to
+    // another user is named and skipped without stopping the batch, and
+    // no takedown fires for it — same fail-open semantics as the
+    // single-item guard (#7879).
+    const locked = await takedownBulkLockFailure(item, lookupLock);
+    if (locked) {
+      failures.push(locked);
+      continue;
+    }
     try {
       await onTakedown(item);
       takenDownIds.push((item.id ?? "").trim());

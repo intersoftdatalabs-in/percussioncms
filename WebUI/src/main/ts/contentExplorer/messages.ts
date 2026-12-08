@@ -1134,6 +1134,13 @@ export const EXPLORER_MSG = {
   TAKEDOWN_CHECKED_OUT:
     "perc.ui.explorer@Cannot take down {name}: checked out to {user}",
   /**
+   * Bulk Take Down locked-row detail (#7903, parent #4530): a checked row
+   * held by another user is skipped without stopping the batch. The row
+   * and batch reports already name the item, so the detail names only the
+   * holder (for example `About — Failed (Checked out to Editor2)`).
+   */
+  BULK_TAKEDOWN_CHECKED_OUT: "perc.ui.explorer@Checked out to {user}",
+  /**
    * Single-item Stage lock guard (#7891, parent #4530): mirrors the Take
    * Down guard (#7879) — the item is checked out to another user, so
    * dispatch stops before the confirm and names the holder instead of

@@ -28,6 +28,7 @@ vi.mock("../../../main/ts/api/contentExplorer/pathApi", async (importOriginal) =
 
 import {
   buildBulkStageRows,
+  describeTakedownBatch,
   formatTakedownConfirmBody,
   isPublishingHistoryActionName,
   isRemoveFromStagingActionName,
@@ -702,6 +703,86 @@ describe("takedownSelectedItem", () => {
     expect(urls.some((url) => url.includes("takedown/page/43"))).toBe(true);
     expect(urls.some((url) => url.endsWith("takedown/page/7"))).toBe(false);
     expect(urls.some((url) => url.includes("/staging/"))).toBe(false);
+  });
+});
+
+describe("takedownSelectedItems lock preflight (#7903)", () => {
+  function lockLookup(locks: Record<string, string>) {
+    return (id: string) =>
+      Promise.resolve({
+        itemName: id,
+        checkOutUser: locks[id] ?? "",
+        currentUser: "Admin",
+      });
+  }
+
+  function linkedFetch() {
+    return vi.spyOn(global, "fetch").mockImplementation(async (input) => {
+      const url = String(input);
+      if (url.includes("findLinkedItems")) {
+        return new Response(JSON.stringify({ ArrayList: [] }), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        });
+      }
+      return new Response("{}", {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      });
+    });
+  }
+
+  it("names and skips a locked row without firing takedown for it", async () => {
+    linkedFetch();
+    const result = await takedownSelectedItems(
+      [
+        item({ id: "42", name: "Home" }),
+        item({ id: "43", name: "About" }),
+      ],
+      { lookupLock: lockLookup({ "43": "Editor2" }) },
+    );
+    expect(result.takenDownIds).toEqual(["42"]);
+    expect(result.failures).toEqual([
+      expect.objectContaining({
+        id: "43",
+        name: "About",
+        message: expect.stringContaining("Editor2"),
+      }),
+    ]);
+    expect(result.failures[0]).not.toHaveProperty("status");
+    const urls = global.fetch.mock.calls.map((call) => String(call[0]));
+    expect(urls.some((url) => url.includes("takedown/page/42"))).toBe(true);
+    expect(urls.some((url) => url.includes("takedown/page/43"))).toBe(false);
+    // Locked rows keep TAKEDOWN_BATCH_INCOMPLETE semantics: the batch
+    // names the row instead of claiming whole-selection success.
+    const noted = describeTakedownBatch(result);
+    expect(noted).toContain("About");
+    expect(noted).toContain("Editor2");
+  });
+
+  it("proceeds on own checkout (case-insensitive) and fails open on lookup errors", async () => {
+    linkedFetch();
+    const result = await takedownSelectedItems(
+      [
+        item({ id: "42", name: "Home" }),
+        item({ id: "44", name: "Contact" }),
+      ],
+      {
+        lookupLock: (id: string) => {
+          if (id === "44") {
+            return Promise.reject(new Error("lock service down"));
+          }
+          return Promise.resolve({
+            itemName: id,
+            checkOutUser: "admin",
+            currentUser: "Admin",
+          });
+        },
+      },
+    );
+    expect(result.takenDownIds).toEqual(["42", "44"]);
+    expect(result.failures).toEqual([]);
+    expect(describeTakedownBatch(result)).toBeUndefined();
   });
 });
 
