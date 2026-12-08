@@ -186,10 +186,13 @@ function dateKind({ control, dataType }: ControlSignals): EditorWidgetKind | nul
 function richTextKind({ control, dataType }: ControlSignals): EditorWidgetKind | null {
   // #6834 rename: the new emitted name maps to html; the legacy tinymce
   // alias keeps working until the installer upgrade task migrates stored types.
+  // #7873: sys_eWebEditPro is the pre-EditLive rich-text control still stored
+  // on ancient content types; it renders rich text in the legacy editor too.
   if (
     control === "sys_default_richtext_editor" ||
     control.includes("tinymce") ||
     control.includes("editlive") ||
+    control.includes("ewebedit") ||
     control.includes("html") ||
     dataType === "html"
   ) {
