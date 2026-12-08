@@ -1126,6 +1126,13 @@ export const EXPLORER_MSG = {
   DEMAND_TAKEDOWN_FAILED: "perc.ui.explorer@Takedown failed",
   TAKEDOWN_FAILED:
     "perc.ui.explorer@Take down failed: {detail}",
+  /**
+   * Single-item Take Down lock guard (#7879, parent #4530): the item is
+   * checked out to another user, so dispatch stops before the confirm and
+   * names the holder instead of firing takedown at a locked row.
+   */
+  TAKEDOWN_CHECKED_OUT:
+    "perc.ui.explorer@Cannot take down {name}: checked out to {user}",
   TAKEDOWN_DIALOG_TITLE:
     "perc.ui.explorer@Take down (unpublish)",
   TAKEDOWN_DIALOG_CONFIRM:

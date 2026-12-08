@@ -2101,6 +2101,102 @@ describe("actionDispatch", () => {
     expect(result.refresh).toBeUndefined();
   });
 
+  it("Take Down is blocked with a clear message when checked out to another user (#7879)", async () => {
+    const onTakedown = vi.fn();
+    const confirm = vi.fn();
+    const result = await dispatchAction(action({ name: "Take_Down" }), {
+      item: item({ name: "Home" }),
+      onTakedown,
+      confirm,
+      lookupTakedownLock: () =>
+        Promise.resolve({
+          itemName: "Home",
+          checkOutUser: "Editor2",
+          currentUser: "Admin",
+        }),
+    });
+    expect(result.kind).toBe("rest");
+    expect(result.messageKey).toBe(EXPLORER_MSG.TAKEDOWN_CHECKED_OUT);
+    expect(result.messageText).toContain("Home");
+    expect(result.messageText).toContain("Editor2");
+    expect(result.refresh).toBeUndefined();
+    expect(confirm).not.toHaveBeenCalled();
+    expect(onTakedown).not.toHaveBeenCalled();
+  });
+
+  it("Take Down proceeds when checked out to me (#7879)", async () => {
+    const onTakedown = vi.fn().mockResolvedValue(undefined);
+    const confirm = vi.fn().mockReturnValue(true);
+    vi.spyOn(global, "fetch").mockResolvedValue(
+      new Response(JSON.stringify({ ArrayList: [] }), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      }),
+    );
+    const result = await dispatchAction(action({ name: "Take_Down" }), {
+      item: item(),
+      onTakedown,
+      confirm,
+      lookupTakedownLock: () =>
+        Promise.resolve({
+          itemName: "page",
+          checkOutUser: "Admin",
+          currentUser: "Admin",
+        }),
+    });
+    expect(result.kind).toBe("rest");
+    expect(result.refresh).toBe(true);
+    expect(confirm).toHaveBeenCalled();
+    expect(onTakedown).toHaveBeenCalled();
+  });
+
+  it("Take Down proceeds when the checkout differs only by case (#7879)", async () => {
+    const onTakedown = vi.fn().mockResolvedValue(undefined);
+    const confirm = vi.fn().mockReturnValue(true);
+    vi.spyOn(global, "fetch").mockResolvedValue(
+      new Response(JSON.stringify({ ArrayList: [] }), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      }),
+    );
+    const result = await dispatchAction(action({ name: "Take_Down" }), {
+      item: item(),
+      onTakedown,
+      confirm,
+      lookupTakedownLock: () =>
+        Promise.resolve({
+          itemName: "page",
+          checkOutUser: "admin",
+          currentUser: "Admin",
+        }),
+    });
+    expect(result.kind).toBe("rest");
+    expect(result.refresh).toBe(true);
+    expect(confirm).toHaveBeenCalled();
+    expect(onTakedown).toHaveBeenCalled();
+  });
+
+  it("Take Down proceeds when the lock lookup fails (#7879)", async () => {
+    const onTakedown = vi.fn().mockResolvedValue(undefined);
+    const confirm = vi.fn().mockReturnValue(true);
+    vi.spyOn(global, "fetch").mockResolvedValue(
+      new Response(JSON.stringify({ ArrayList: [] }), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      }),
+    );
+    const result = await dispatchAction(action({ name: "Take_Down" }), {
+      item: item(),
+      onTakedown,
+      confirm,
+      lookupTakedownLock: () => Promise.reject(new Error("HTTP 403")),
+    });
+    expect(result.kind).toBe("rest");
+    expect(result.refresh).toBe(true);
+    expect(confirm).toHaveBeenCalled();
+    expect(onTakedown).toHaveBeenCalled();
+  });
+
   it("Take Down maps HTTP 403/404/409 to a named failure without refresh (#5630)", async () => {
     vi.spyOn(global, "fetch").mockResolvedValue(
       new Response("[]", {
@@ -2292,6 +2388,12 @@ describe("actionDispatch", () => {
       item: item(),
       onTakedown,
       confirm,
+      lookupTakedownLock: () =>
+        Promise.resolve({
+          itemName: "page",
+          checkOutUser: "",
+          currentUser: "Admin",
+        }),
     });
     expect(String(confirm.mock.calls[0]?.[0] ?? "")).toContain(
       "/Sites/Demo/Home",
@@ -2316,6 +2418,12 @@ describe("actionDispatch", () => {
       onTakedown,
       confirm,
       confirmTakedown,
+      lookupTakedownLock: () =>
+        Promise.resolve({
+          itemName: "page",
+          checkOutUser: "",
+          currentUser: "Admin",
+        }),
     });
     expect(result.kind).toBe("rest");
     expect(result.refresh).toBe(true);
