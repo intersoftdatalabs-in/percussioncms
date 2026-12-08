@@ -123,6 +123,55 @@ async function installStageRoutes(page, opts = {}) {
 
 /**
  * @param {import('@playwright/test').Page} page
+ */
+async function installUnstageRoutes(page) {
+  /** @type {string[]} */
+  const unstaged = [];
+  // Mock the checkout-owner lookup so the mocked row ids never hit the
+  // real server (same benign reader assignment as the stage leg).
+  await page.route("**/rest/editor/items/**/checkout-owner", async (route) => {
+    await route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({
+        EditorItemLockInfo: {
+          itemName: "Home",
+          checkOutUser: "",
+          currentUser: "Admin",
+          assignmentType: "Reader",
+        },
+      }),
+    });
+  });
+  await page.route("**/pathmanagement/path/paginatedFolder**", async (route) => {
+    await route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify(LISTING),
+    });
+  });
+  const fulfillUnstage = async (route) => {
+    const url = route.request().url();
+    unstaged.push(url);
+    await route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: "{}",
+    });
+  };
+  await page.route(
+    "**/services/sitemanage/publish/takedown/page/staging/**",
+    fulfillUnstage,
+  );
+  await page.route(
+    "**/services/sitemanage/publish/takedown/resource/staging/**",
+    fulfillUnstage,
+  );
+  return unstaged;
+}
+
+/**
+ * @param {import('@playwright/test').Page} page
  * @param {{ onlyFolder?: boolean }} [opts]
  */
 async function openListing(page, opts = {}) {
@@ -404,6 +453,84 @@ test.describe("Explorer multi-select Stage", () => {
       await page.locator('[data-testid="explorer-bulk-stage-close"]').click();
       await expect(dialog).toHaveCount(0);
       // Home staged, so the list refreshes even though About failed.
+      await expect(page.locator('[data-testid="explorer-nav"]')).toHaveAttribute(
+        "data-list-epoch",
+        "1",
+      );
+      await expect(
+        page.locator('[data-testid="explorer-server-actions-error"]'),
+      ).toHaveCount(0);
+      expect(pageErrors, pageErrors.join(" | ")).toEqual([]);
+    },
+  );
+
+  test(
+    "HTTP 200 FORBIDDEN preflight on one item names the row and still refreshes for the removed item (#7900)",
+    { tag: ["@explorer", "@explorer-staging", "@explorer-multi-stage"] },
+    async ({ page }) => {
+      const pageErrors = [];
+      page.on("pageerror", (err) => pageErrors.push(String(err)));
+      const unstaged = await installUnstageRoutes(page);
+      // Application-level failure: HTTP 200 with a FORBIDDEN preflight on
+      // About only (registered after the default routes so it takes
+      // precedence for that row).
+      await page.route(
+        "**/services/sitemanage/publish/takedown/page/staging/43",
+        async (route) => {
+          unstaged.push(route.request().url());
+          await route.fulfill({
+            status: 200,
+            contentType: "application/json",
+            body: JSON.stringify({
+              status: "FORBIDDEN",
+              warningMessage:
+                "Publication stopped because of licensing issues",
+            }),
+          });
+        },
+      );
+      await openListing(page);
+      await page
+        .locator('[data-testid="action-toolbar-item-Remove_from_Staging"]')
+        .click();
+      const dialog = page.locator('[data-testid="explorer-bulk-stage-dialog"]');
+      await expect(dialog).toBeVisible({ timeout: 10_000 });
+      await expect(dialog).toHaveAttribute("data-mode", "unstage");
+      await expect(
+        page.locator('[data-testid="explorer-bulk-stage-skipped"]'),
+      ).toContainText(/News/i);
+      await page.locator('[data-testid="explorer-bulk-stage-confirm"]').click();
+      await expect(
+        page.locator('[data-testid="explorer-bulk-stage-summary"]'),
+      ).toContainText(/1 removed from staging, 1 skipped, 1 failed/i, {
+        timeout: 10_000,
+      });
+      const rows = page.locator(
+        '[data-testid="explorer-bulk-stage-report-row"]',
+      );
+      await expect(rows).toHaveCount(3);
+      await expect(rows.nth(0)).toContainText(/Home.*Removed from staging/i);
+      await expect(rows.nth(0)).toHaveAttribute("data-outcome", "ok");
+      await expect(rows.nth(1)).toContainText(/About/i);
+      await expect(rows.nth(1)).toHaveAttribute("data-outcome", "failed");
+      await expect(rows.nth(1)).toContainText(
+        /FORBIDDEN|licensing|Publication stopped/i,
+      );
+      await expect(rows.nth(2)).toContainText(/News/i);
+      await expect(rows.nth(2)).toHaveAttribute(
+        "data-outcome",
+        "skipped-folder",
+      );
+      // Live proof: preflight partial-failure report before Close.
+      await page.screenshot({
+        path: "test-results/live-proof-7900-bulk-unstage-preflight.png",
+      });
+      await expect
+        .poll(() => unstaged.filter((url) => url.includes("/staging/")).length)
+        .toBe(2);
+      await page.locator('[data-testid="explorer-bulk-stage-close"]').click();
+      await expect(dialog).toHaveCount(0);
+      // Home removed, so the list refreshes even though About failed.
       await expect(page.locator('[data-testid="explorer-nav"]')).toHaveAttribute(
         "data-list-epoch",
         "1",

@@ -1714,12 +1714,12 @@ async function runRemoveFromStagingBatch(
           ? err.message
           : status != null
             ? `HTTP ${status}`
-            : "remove from staging failed";
+            : message(EXPLORER_MSG.BULK_UNSTAGE_FAILED);
       failures.push({
         id: (item.id ?? "").trim(),
         name: (item.name ?? item.id ?? "item").trim() || "item",
         status,
-        message: text || "remove from staging failed",
+        message: text || message(EXPLORER_MSG.BULK_UNSTAGE_FAILED),
       });
     }
   }

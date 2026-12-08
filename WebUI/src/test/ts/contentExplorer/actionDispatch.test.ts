@@ -3626,6 +3626,35 @@ describe("actionDispatch", () => {
     expect(result.messageText ?? "").not.toMatch(/Home \(HTTP/);
   });
 
+  it("multi-select Remove from Staging fallback names a non-Error row failure with catalog copy (#7900)", async () => {
+    const onRemoveFromStaging = vi.fn(async (row: PSPathItem) => {
+      if (row.id === "43") {
+        // Non-Error, non-ApiError throw: the fallback reports the
+        // BULK_UNSTAGE_FAILED catalog text instead of bare English.
+        throw "boom";
+      }
+    });
+    const result = await dispatchAction(
+      action({ name: "Remove_from_Staging" }),
+      {
+        item: item(),
+        selectedItems: [
+          item({ id: "42", name: "Home" }),
+          item({ id: "43", name: "About" }),
+        ],
+        onRemoveFromStaging,
+        confirm: () => true,
+      },
+    );
+    expect(onRemoveFromStaging).toHaveBeenCalledTimes(2);
+    expect(result.refresh).toBe(true);
+    expect(result.messageKey).toBe(EXPLORER_MSG.UNSTAGE_BATCH_INCOMPLETE);
+    expect(result.messageText ?? "").toMatch(/About/);
+    expect(result.messageText ?? "").toContain(
+      message(EXPLORER_MSG.BULK_UNSTAGE_FAILED),
+    );
+  });
+
   it("multi-select of only folders does not remove from staging", async () => {
     const onRemoveFromStaging = vi.fn();
     const result = await dispatchAction(
