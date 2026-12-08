@@ -1343,6 +1343,15 @@ export function EditorHost({
    * the operator dismisses it or the item reloads.
    */
   const [autosaveDiscarded, setAutosaveDiscarded] = useState(false);
+  /**
+   * Post-notice fresh field errors (#7878, parent #4532). The item-load
+   * effect restores persisted anchors (pre-reload draft errors) alongside
+   * the recovery notice; any persistFieldErrorAnchors write while the
+   * notice is open records errors for the CURRENT draft (post-notice edits
+   * plus save validation). Confirmed discard clears only the discarded
+   * draft's errors and preserves these.
+   */
+  const autosaveFreshErrorsRef = useRef(false);
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
   const keywordChoicesRef = useRef<Record<string, KeywordOption[]>>({});
   const reportKeywordChoices = (name: string, options: KeywordOption[]): void => {
@@ -1810,8 +1819,11 @@ export function EditorHost({
     setPendingClears({});
     // Per-field save errors belong to the previous item too (#7842): a stale
     // summary must not bleed across items before the fresh load restores its
-    // own persisted anchors.
+    // own persisted anchors. The post-notice freshness flag (#7878) resets
+    // with the item so a previous item's validation cannot spare the next
+    // item's discarded-draft errors from the confirm-discard clear.
     focusInvalidRef.current = null;
+    autosaveFreshErrorsRef.current = false;
     setFieldErrors({});
     if (contentId == null || promote) {
       setAutosaveNotice(null);
@@ -2410,6 +2422,14 @@ export function EditorHost({
   function persistFieldErrorAnchors(errors: Record<string, string>): void {
     if (contentId == null) {
       return;
+    }
+    // Fresh errors for the current draft (#7878): any anchor write while
+    // the recovery notice is open means post-notice validation ran, so a
+    // later confirmed discard must preserve (not clear) these errors. All
+    // fresh-error sets funnel through here; restores and per-field edits
+    // use the drop/clear helpers and never set this flag.
+    if (autosaveNotice != null) {
+      autosaveFreshErrorsRef.current = true;
     }
     writePersistedEditorFieldErrors(
       browserFieldErrorAnchorStorage(),
@@ -4967,12 +4987,21 @@ export function EditorHost({
         String(contentId),
       );
     }
-    // The persisted anchors describe the discarded pre-reload draft, not
-    // the kept values (#7842): drop them with the in-memory summary so a
-    // later reload cannot resurrect errors for values no longer present.
-    focusInvalidRef.current = null;
-    setFieldErrors({});
-    clearPersistedFieldErrorAnchors();
+    if (autosaveFreshErrorsRef.current) {
+      // Post-notice validation errors describe the kept values, not the
+      // discarded pre-reload draft (#7878): the in-memory summary and its
+      // persisted anchors already agree on the current draft, so both stay.
+      // Only the stored recovery draft goes. The flag resets with the
+      // dismissed notice so a later notice starts unmarked.
+      autosaveFreshErrorsRef.current = false;
+    } else {
+      // The persisted anchors describe the discarded pre-reload draft, not
+      // the kept values (#7842): drop them with the in-memory summary so a
+      // later reload cannot resurrect errors for values no longer present.
+      focusInvalidRef.current = null;
+      setFieldErrors({});
+      clearPersistedFieldErrorAnchors();
+    }
     setAutosaveDiscardConfirm(false);
     setAutosaveNotice(null);
     setAutosaveDiscarded(true);

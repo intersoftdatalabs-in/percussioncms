@@ -24,6 +24,10 @@ import {
   editorAutosaveKey,
   writeAutosavedEditorDraft,
 } from "../../../main/ts/editor/editorAutosave";
+import {
+  editorFieldErrorAnchorsKey,
+  writePersistedEditorFieldErrors,
+} from "../../../main/ts/editor/editorFieldErrors";
 import type { ItemEditorFields } from "../../../main/ts/editor/itemFieldsApi";
 
 const fields: ItemEditorFields = {
@@ -49,7 +53,14 @@ function renderEdit(
               checkout={vi.fn().mockResolvedValue(undefined)}
               loadFields={vi.fn().mockResolvedValue(fields)}
               loadType={vi.fn().mockResolvedValue({
-                fields: [{ name: "sys_title", label: "Title", readOnly: false }],
+                fields: [
+                  {
+                    name: "sys_title",
+                    label: "Title",
+                    readOnly: false,
+                    required: true,
+                  },
+                ],
               })}
               loadTransitions={vi.fn().mockResolvedValue({ transitionTriggers: [] })}
               loadTemplates={vi.fn().mockResolvedValue([])}
@@ -71,11 +82,13 @@ async function loadedTitle(): Promise<void> {
 describe("EditorHost autosave draft recovery (#6076)", () => {
   beforeEach(() => {
     localStorage.clear();
+    sessionStorage.clear();
   });
 
   afterEach(() => {
     cleanup();
     localStorage.clear();
+    sessionStorage.clear();
     vi.restoreAllMocks();
   });
 
@@ -211,5 +224,85 @@ describe("EditorHost autosave draft recovery (#6076)", () => {
     expect(saveFields).toHaveBeenCalledTimes(1);
     expect(localStorage.getItem(editorAutosaveKey("42"))).toBeNull();
     expect(screen.queryByTestId("editor-autosave-notice")).toBeNull();
+  });
+
+  it("confirming discard preserves post-notice save validation errors (#7878)", async () => {
+    writeAutosavedEditorDraft(localStorage, "42", { sys_title: "Stale draft" }, 1);
+    const saveFields = vi.fn();
+    renderEdit({ saveFields });
+    await loadedTitle();
+    await waitFor(() => {
+      expect(screen.getByTestId("editor-autosave-notice")).toBeTruthy();
+    });
+    // Post-notice edit: blank the required title, then attempt a save while
+    // the recovery notice is still open. Validation blocks the PUT and
+    // records fresh errors for the current draft.
+    fireEvent.change(screen.getByTestId("editor-field-sys_title"), {
+      target: { value: "" },
+    });
+    fireEvent.click(screen.getByTestId("editor-save"));
+    await waitFor(() => {
+      expect(screen.getByTestId("editor-field-error-sys_title")).toBeTruthy();
+    });
+    expect(saveFields).not.toHaveBeenCalled();
+    expect(
+      sessionStorage.getItem(editorFieldErrorAnchorsKey("42")),
+    ).not.toBeNull();
+    // Confirming the discard drops the stored recovery draft but keeps the
+    // current-draft errors: summary, inline row, and persisted anchors.
+    fireEvent.click(screen.getByTestId("editor-autosave-discard"));
+    await waitFor(() => {
+      expect(screen.getByTestId("editor-autosave-discard-confirm")).toBeTruthy();
+    });
+    fireEvent.click(screen.getByTestId("editor-autosave-discard-confirm"));
+    await waitFor(() => {
+      expect(screen.queryByTestId("editor-autosave-notice")).toBeNull();
+    });
+    expect(screen.getByTestId("editor-autosave-dismissed")).toBeTruthy();
+    expect(screen.getByTestId("editor-field-error-sys_title")).toBeTruthy();
+    expect(screen.getByTestId("editor-field-error-summary")).toBeTruthy();
+    expect(
+      sessionStorage.getItem(editorFieldErrorAnchorsKey("42")),
+    ).not.toBeNull();
+    // The discarded pre-reload draft is gone: the dirty mirror (#6076)
+    // re-saves the CURRENT draft after the confirm, so a surviving entry
+    // must carry the blanked title — never the stale recovery text.
+    const mirrored = localStorage.getItem(editorAutosaveKey("42"));
+    if (mirrored != null) {
+      expect(JSON.parse(mirrored).draft).toEqual({ sys_title: "" });
+    }
+    expect(saveFields).not.toHaveBeenCalled();
+  });
+
+  it("confirming discard still clears restored pre-reload errors without post-notice validation (#7878)", async () => {
+    writeAutosavedEditorDraft(localStorage, "42", { sys_title: "Stale draft" }, 1);
+    writePersistedEditorFieldErrors(sessionStorage, "42", {
+      sys_title: "Title cannot be blank",
+    });
+    const saveFields = vi.fn();
+    renderEdit({ saveFields });
+    await loadedTitle();
+    await waitFor(() => {
+      expect(screen.getByTestId("editor-autosave-notice")).toBeTruthy();
+    });
+    // Restored anchors for the discarded pre-reload draft render on load.
+    await waitFor(() => {
+      expect(screen.getByTestId("editor-field-error-summary")).toBeTruthy();
+    });
+    // No post-notice edits or saves: confirming the discard drops the
+    // discarded draft's errors with the in-memory summary (#7842).
+    fireEvent.click(screen.getByTestId("editor-autosave-discard"));
+    await waitFor(() => {
+      expect(screen.getByTestId("editor-autosave-discard-confirm")).toBeTruthy();
+    });
+    fireEvent.click(screen.getByTestId("editor-autosave-discard-confirm"));
+    await waitFor(() => {
+      expect(screen.queryByTestId("editor-autosave-notice")).toBeNull();
+    });
+    expect(localStorage.getItem(editorAutosaveKey("42"))).toBeNull();
+    expect(saveFields).not.toHaveBeenCalled();
+    expect(screen.queryByTestId("editor-field-error-summary")).toBeNull();
+    expect(screen.queryByTestId("editor-field-error-sys_title")).toBeNull();
+    expect(sessionStorage.getItem(editorFieldErrorAnchorsKey("42"))).toBeNull();
   });
 });

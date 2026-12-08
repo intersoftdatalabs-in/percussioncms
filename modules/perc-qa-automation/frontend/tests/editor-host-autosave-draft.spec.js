@@ -51,7 +51,10 @@ function fieldsBody(title) {
   };
 }
 
-function stubEditorApis(page, store) {
+function stubEditorApis(page, store, typeFields) {
+  const schemaFields = typeFields || [
+    { name: "sys_title", label: "Title", control: "sys_EditBox" },
+  ];
   return (async () => {
     await page.route("**/services/itemmanagement/workflow/checkOut/**", (route) =>
       route.fulfill({ status: 200, contentType: "application/json", body: "{}" }),
@@ -92,7 +95,7 @@ function stubEditorApis(page, store) {
         body: JSON.stringify({
           ContentTypeDetail: {
             name: "percPage",
-            fields: [{ name: "sys_title", label: "Title", control: "sys_EditBox" }],
+            fields: schemaFields,
           },
         }),
       }),
@@ -287,6 +290,65 @@ test.describe("React Content Editor autosave draft recovery", () => {
         "Typed draft",
       );
       expect(store.puts).toEqual([]);
+      expect(pageErrors, `console/page errors: ${pageErrors.join(" | ")}`).toEqual([]);
+    },
+  );
+
+  test(
+    "confirming discard preserves post-notice save validation errors (#7878)",
+    { tag: ["@explorer-content-editor", "@editor"] },
+    async ({ page }) => {
+      const pageErrors = [];
+      consoleOn(page, pageErrors);
+      const store = { title: SERVER_TITLE, puts: [] };
+      await stubEditorApis(page, store, [
+        {
+          name: "sys_title",
+          label: "Title",
+          control: "sys_EditBox",
+          required: true,
+        },
+      ]);
+      await page.goto(editorEntryUrl());
+      await expect(page.getByTestId("editor-field-sys_title")).toBeVisible({
+        timeout: 20_000,
+      });
+      await seedAutosave(page, { sys_title: STALE_TITLE });
+      await page.goto(editorEntryUrl());
+      await expect(page.getByTestId("editor-autosave-notice")).toBeVisible({
+        timeout: 20_000,
+      });
+      // Post-notice edit: blank the required title, then attempt a save
+      // while the recovery notice is still open. Validation blocks the PUT
+      // and records fresh errors for the current draft.
+      await page.getByTestId("editor-field-sys_title").fill("");
+      await page.getByTestId("editor-save").click();
+      await expect(
+        page.getByTestId("editor-field-error-sys_title"),
+      ).toBeVisible();
+      await expect(
+        page.getByTestId("editor-field-error-summary"),
+      ).toBeVisible();
+      expect(store.puts).toEqual([]);
+      // Confirming the discard drops the stored recovery draft but keeps
+      // the current-draft errors; nothing is ever PUT.
+      await page.getByTestId("editor-autosave-discard").click();
+      await expect(
+        page.getByTestId("editor-autosave-discard-confirm"),
+      ).toBeVisible();
+      await page.getByTestId("editor-autosave-discard-confirm").click();
+      await expect(page.getByTestId("editor-autosave-notice")).toHaveCount(0);
+      await expect(page.getByTestId("editor-autosave-dismissed")).toBeVisible();
+      await expect(
+        page.getByTestId("editor-field-error-sys_title"),
+      ).toBeVisible();
+      await expect(
+        page.getByTestId("editor-field-error-summary"),
+      ).toBeVisible();
+      expect(store.puts).toEqual([]);
+      await page.screenshot({
+        path: "test-results/live-proof-7878-autosave-discard-errors.png",
+      });
       expect(pageErrors, `console/page errors: ${pageErrors.join(" | ")}`).toEqual([]);
     },
   );
