@@ -33,9 +33,11 @@ import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import com.percussion.design.objectstore.PSCloneOverrideField;
 import com.percussion.design.objectstore.PSConditionalEffect;
 import com.percussion.design.objectstore.PSExtensionCall;
 import com.percussion.design.objectstore.PSExtensionParamValue;
+import com.percussion.design.objectstore.PSTextLiteral;
 import com.percussion.design.objectstore.PSRelationshipConfig;
 import com.percussion.extension.PSExtensionRef;
 import com.percussion.rest.relationshiptypes.RelationshipType;
@@ -484,6 +486,168 @@ class RelationshipTypeAdaptorWriteTest {
   }
 
   @Test
+  void update_effectFunctionParamsRoundTripEditAndClear() {
+    seedUserWithEffect("MyUserRel");
+    RelationshipType body = new RelationshipType();
+    RelationshipTypeEffect effect = new RelationshipTypeEffect();
+    effect.setExtensionRef("Java/global/percussion/generic/sys_Literal");
+    effect.setFunctionParams(List.of("p1", "p2"));
+    body.setEffects(List.of(effect));
+
+    RelationshipType out = adaptor.updateRelationshipType("MyUserRel", body);
+    assertEquals(List.of("p1", "p2"), out.getEffects().get(0).getFunctionParams());
+
+    RelationshipType fetched = adaptor.findRelationshipType("MyUserRel");
+    assertEquals(List.of("p1", "p2"), fetched.getEffects().get(0).getFunctionParams());
+
+    // Omitted functionParams leaves stored params unchanged.
+    RelationshipType leave = new RelationshipType();
+    leave.setLabel("still there");
+    RelationshipType left = adaptor.updateRelationshipType("MyUserRel", leave);
+    assertEquals(List.of("p1", "p2"), left.getEffects().get(0).getFunctionParams());
+
+    // Empty list clears.
+    RelationshipType clear = new RelationshipType();
+    RelationshipTypeEffect clearFx = new RelationshipTypeEffect();
+    clearFx.setExtensionRef("Java/global/percussion/generic/sys_Literal");
+    clearFx.setFunctionParams(List.of());
+    clear.setEffects(List.of(clearFx));
+    RelationshipType cleared = adaptor.updateRelationshipType("MyUserRel", clear);
+    assertTrue(cleared.getEffects().get(0).getFunctionParams().isEmpty());
+  }
+
+  @Test
+  void update_addEffectCreatesAndRemoveEffectDeletes() {
+    seedUserWithEffect("MyUserRel");
+    RelationshipType add = new RelationshipType();
+    RelationshipTypeEffect added = new RelationshipTypeEffect();
+    added.setAddEffect(true);
+    added.setExtensionRef("Java/global/percussion/generic/sys_CopyField");
+    added.setActivationEndPoint("either");
+    added.setFunctionParams(List.of("fn1"));
+    RelationshipTypeEffectCondition cond = new RelationshipTypeEffectCondition();
+    cond.setVariable("sys_title");
+    cond.setOperator("=");
+    cond.setValue("yes");
+    added.setConditions(List.of(cond));
+    added.setExecutionContexts(List.of("PreConstruction"));
+    add.setEffects(List.of(added));
+
+    RelationshipType out = adaptor.updateRelationshipType("MyUserRel", add);
+    assertEquals(2, out.getEffects().size());
+    RelationshipTypeEffect created =
+        out.getEffects().stream()
+            .filter(e -> "Java/global/percussion/generic/sys_CopyField".equals(e.getExtensionRef()))
+            .findFirst()
+            .orElseThrow();
+    assertEquals("either", created.getActivationEndPoint());
+    assertEquals(List.of("fn1"), created.getFunctionParams());
+    assertEquals(1, created.getConditions().size());
+    assertEquals(List.of("PreConstruction"), created.getExecutionContexts());
+
+    RelationshipType fetched = adaptor.findRelationshipType("MyUserRel");
+    assertEquals(2, fetched.getEffects().size());
+
+    RelationshipType remove = new RelationshipType();
+    RelationshipTypeEffect removed = new RelationshipTypeEffect();
+    removed.setRemoveEffect(true);
+    removed.setExtensionRef("Java/global/percussion/generic/sys_CopyField");
+    remove.setEffects(List.of(removed));
+    RelationshipType afterRemove = adaptor.updateRelationshipType("MyUserRel", remove);
+    assertEquals(1, afterRemove.getEffects().size());
+    assertEquals(
+        "Java/global/percussion/generic/sys_Literal",
+        afterRemove.getEffects().get(0).getExtensionRef());
+  }
+
+  @Test
+  void update_addEffectWithoutRefIs400AndDuplicateAddIs400() {
+    seedUserWithEffect("MyUserRel");
+    RelationshipType noRef = new RelationshipType();
+    RelationshipTypeEffect add = new RelationshipTypeEffect();
+    add.setAddEffect(true);
+    noRef.setEffects(List.of(add));
+    IllegalArgumentException missing =
+        assertThrows(
+            IllegalArgumentException.class,
+            () -> adaptor.updateRelationshipType("MyUserRel", noRef));
+    assertTrue(missing.getMessage().toLowerCase().contains("extensionref"));
+
+    RelationshipType dup = new RelationshipType();
+    RelationshipTypeEffect first = new RelationshipTypeEffect();
+    first.setAddEffect(true);
+    first.setExtensionRef("Java/global/percussion/generic/sys_CopyField");
+    RelationshipTypeEffect second = new RelationshipTypeEffect();
+    second.setAddEffect(true);
+    second.setExtensionRef("Java/global/percussion/generic/sys_CopyField");
+    dup.setEffects(List.of(first, second));
+    IllegalArgumentException dupe =
+        assertThrows(
+            IllegalArgumentException.class, () -> adaptor.updateRelationshipType("MyUserRel", dup));
+    assertTrue(dupe.getMessage().toLowerCase().contains("duplicate"));
+  }
+
+  @Test
+  void update_removeEffectUnknownMatchIs400() {
+    seedUserWithEffect("MyUserRel");
+    RelationshipType body = new RelationshipType();
+    RelationshipTypeEffect effect = new RelationshipTypeEffect();
+    effect.setRemoveEffect(true);
+    effect.setExtensionRef("Java/global/percussion/generic/does_not_exist");
+    body.setEffects(List.of(effect));
+    IllegalArgumentException ex =
+        assertThrows(
+            IllegalArgumentException.class, () -> adaptor.updateRelationshipType("MyUserRel", body));
+    assertTrue(ex.getMessage().toLowerCase().contains("match not found"));
+  }
+
+  @Test
+  void update_cloneOverrideConditionsRoundTripOmitPreservesAndClearDrops() {
+    seedUser("MyUserRel");
+    RelationshipType withRules = new RelationshipType();
+    RelationshipTypeCloneOverride row = new RelationshipTypeCloneOverride();
+    row.setFieldName("sys_title");
+    row.setExtensionRef("Java/global/percussion/generic/sys_Literal");
+    row.setExtensionParams(List.of("cloned"));
+    RelationshipTypeEffectCondition cond = new RelationshipTypeEffectCondition();
+    cond.setVariable("sys_title");
+    cond.setOperator("=");
+    cond.setValue("yes");
+    row.setConditions(List.of(cond));
+    withRules.setCloneOverrides(List.of(row));
+
+    RelationshipType out = adaptor.updateRelationshipType("MyUserRel", withRules);
+    assertEquals(1, out.getCloneOverrides().size());
+    assertEquals(1, out.getCloneOverrides().get(0).getConditions().size());
+    assertEquals(
+        "sys_title", out.getCloneOverrides().get(0).getConditions().get(0).getVariable());
+
+    RelationshipType fetched = adaptor.findRelationshipType("MyUserRel");
+    assertEquals(1, fetched.getCloneOverrides().get(0).getConditions().size());
+
+    // Legacy row without conditions carries stored rules across the list replace.
+    RelationshipType legacy = new RelationshipType();
+    RelationshipTypeCloneOverride legacyRow = new RelationshipTypeCloneOverride();
+    legacyRow.setFieldName("sys_title");
+    legacyRow.setExtensionRef("Java/global/percussion/generic/sys_Literal");
+    legacyRow.setExtensionParams(List.of("cloned"));
+    legacy.setCloneOverrides(List.of(legacyRow));
+    RelationshipType kept = adaptor.updateRelationshipType("MyUserRel", legacy);
+    assertEquals(1, kept.getCloneOverrides().get(0).getConditions().size());
+
+    // Explicit empty list (or clearConditions) drops the rules.
+    RelationshipType clear = new RelationshipType();
+    RelationshipTypeCloneOverride clearRow = new RelationshipTypeCloneOverride();
+    clearRow.setFieldName("sys_title");
+    clearRow.setExtensionRef("Java/global/percussion/generic/sys_Literal");
+    clearRow.setExtensionParams(List.of("cloned"));
+    clearRow.setConditions(List.of());
+    clear.setCloneOverrides(List.of(clearRow));
+    RelationshipType cleared = adaptor.updateRelationshipType("MyUserRel", clear);
+    assertTrue(cleared.getCloneOverrides().get(0).getConditions().isEmpty());
+  }
+
+  @Test
   void update_effectConditionsInvalidIs400() {
     seedUserWithEffect("MyUserRel");
     RelationshipType missingVar = new RelationshipType();
@@ -561,6 +725,172 @@ class RelationshipTypeAdaptorWriteTest {
   @Test
   void delete_unknownReturnsFalse() {
     assertFalse(adaptor.deleteRelationshipType("missing"));
+  }
+
+  @Test
+  void paramTextsEqual_retainsDynamicTypesOnTextIdenticalSave() {
+    PSExtensionParamValue[] stored = {
+      new PSExtensionParamValue(new DynamicValue("fn1")),
+      new PSExtensionParamValue(new PSTextLiteral("plain"))
+    };
+    assertTrue(
+        RelationshipTypeAdaptor.paramTextsEqual(stored, java.util.List.of("fn1", "plain")));
+    assertFalse(
+        RelationshipTypeAdaptor.paramTextsEqual(stored, java.util.List.of("fn1", "changed")));
+    assertFalse(RelationshipTypeAdaptor.paramTextsEqual(stored, java.util.List.of("fn1")));
+    assertFalse(
+        RelationshipTypeAdaptor.paramTextsEqual(stored, java.util.Arrays.asList("fn1", null)));
+  }
+
+  @Test
+  void update_effectParamsRetainDynamicTypesWhenUnchanged() throws Exception {
+    seedUser("MyUserRel");
+    PSRelationshipConfig cfg = store.get("myuserrel");
+    PSExtensionRef ref = new PSExtensionRef("Java/global/percussion/generic/sys_Literal");
+    PSExtensionCall call =
+        new PSExtensionCall(ref, new PSExtensionParamValue[] {new PSExtensionParamValue(new DynamicValue("fn1"))});
+    cfg.setEffects(java.util.List.of(new PSConditionalEffect(call)).iterator());
+
+    // Unrelated label save round-trips the literal text; the stored dynamic type survives.
+    RelationshipType labelOnly = new RelationshipType();
+    labelOnly.setLabel("relabeled");
+    RelationshipType out = adaptor.updateRelationshipType("MyUserRel", labelOnly);
+    assertEquals(java.util.List.of("fn1"), out.getEffects().get(0).getFunctionParams());
+
+    PSRelationshipConfig reloaded = store.get("myuserrel");
+    java.util.Iterator<?> it = reloaded.getEffects();
+    PSConditionalEffect effect = (PSConditionalEffect) it.next();
+    assertTrue(effect.getEffect().getParamValues()[0].getValue() instanceof DynamicValue);
+  }
+
+  @Test
+  void overrideConditionsMatch_retainsStoredRulesWhenTextIdentical() {
+    PSCloneOverrideField field =
+        new PSCloneOverrideField(
+            "sys_title",
+            new PSExtensionCall(
+                new PSExtensionRef("Java/global/percussion/generic/sys_Literal"),
+                new PSExtensionParamValue[0]));
+    com.percussion.util.PSCollection<com.percussion.design.objectstore.PSRule> rules =
+        new com.percussion.util.PSCollection<>(com.percussion.design.objectstore.PSRule.class);
+    com.percussion.util.PSCollection<com.percussion.design.objectstore.PSConditional> conds =
+        new com.percussion.util.PSCollection<>(com.percussion.design.objectstore.PSConditional.class);
+    conds.add(
+        new com.percussion.design.objectstore.PSConditional(
+            new DynamicValue("sys_title"), "=", new PSTextLiteral("yes"), "OR"));
+    rules.add(new com.percussion.design.objectstore.PSRule(conds));
+    field.setRules(rules);
+
+    RelationshipTypeEffectCondition same = new RelationshipTypeEffectCondition();
+    same.setVariable("sys_title");
+    same.setOperator("=");
+    same.setValue("yes");
+    same.setBooleanOperator("OR");
+    assertTrue(
+        RelationshipTypeAdaptor.overrideConditionsMatch(field, java.util.List.of(same)));
+
+    RelationshipTypeEffectCondition changed = new RelationshipTypeEffectCondition();
+    changed.setVariable("sys_title");
+    changed.setOperator("=");
+    changed.setValue("no");
+    changed.setBooleanOperator("OR");
+    assertFalse(
+        RelationshipTypeAdaptor.overrideConditionsMatch(field, java.util.List.of(changed)));
+
+    // Null connector normalizes to AND, matching PSConditional#setBoolean defaulting.
+    com.percussion.design.objectstore.PSConditional andCond =
+        new com.percussion.design.objectstore.PSConditional(
+            new PSTextLiteral("a"), "=", new PSTextLiteral("1"), null);
+    com.percussion.util.PSCollection<com.percussion.design.objectstore.PSConditional> andConds =
+        new com.percussion.util.PSCollection<>(com.percussion.design.objectstore.PSConditional.class);
+    andConds.add(andCond);
+    com.percussion.util.PSCollection<com.percussion.design.objectstore.PSRule> andRules =
+        new com.percussion.util.PSCollection<>(com.percussion.design.objectstore.PSRule.class);
+    andRules.add(new com.percussion.design.objectstore.PSRule(andConds));
+    PSCloneOverrideField andField =
+        new PSCloneOverrideField(
+            "sys_title",
+            new PSExtensionCall(
+                new PSExtensionRef("Java/global/percussion/generic/sys_Literal"),
+                new PSExtensionParamValue[0]));
+    andField.setRules(andRules);
+    RelationshipTypeEffectCondition andDto = new RelationshipTypeEffectCondition();
+    andDto.setVariable("a");
+    andDto.setOperator("=");
+    andDto.setValue("1");
+    assertTrue(
+        RelationshipTypeAdaptor.overrideConditionsMatch(andField, java.util.List.of(andDto)));
+  }
+
+  @Test
+  void update_cloneConditionsRetainDynamicOperandsWhenUnchanged() {
+    seedUser("MyUserRel");
+    PSRelationshipConfig cfg = store.get("myuserrel");
+    PSCloneOverrideField field =
+        new PSCloneOverrideField(
+            "sys_title",
+            new PSExtensionCall(
+                new PSExtensionRef("Java/global/percussion/generic/sys_Literal"),
+                new PSExtensionParamValue[0]));
+    com.percussion.util.PSCollection<com.percussion.design.objectstore.PSRule> rules =
+        new com.percussion.util.PSCollection<>(com.percussion.design.objectstore.PSRule.class);
+    com.percussion.util.PSCollection<com.percussion.design.objectstore.PSConditional> conds =
+        new com.percussion.util.PSCollection<>(com.percussion.design.objectstore.PSConditional.class);
+    conds.add(
+        new com.percussion.design.objectstore.PSConditional(
+            new DynamicValue("sys_title"), "=", new PSTextLiteral("yes"), "AND"));
+    rules.add(new com.percussion.design.objectstore.PSRule(conds));
+    field.setRules(rules);
+    com.percussion.design.objectstore.PSCloneOverrideFieldList list =
+        new com.percussion.design.objectstore.PSCloneOverrideFieldList();
+    list.add(field);
+    cfg.setCloneOverrideFieldList(list);
+
+    // Unrelated save carries the same literal texts; the dynamic operand type survives.
+    RelationshipType labelOnly = new RelationshipType();
+    labelOnly.setLabel("relabeled");
+    RelationshipType out = adaptor.updateRelationshipType("MyUserRel", labelOnly);
+    assertEquals(1, out.getCloneOverrides().size());
+    assertEquals(1, out.getCloneOverrides().get(0).getConditions().size());
+
+    PSCloneOverrideField reloaded =
+        (PSCloneOverrideField) store.get("myuserrel").getCloneOverrideFieldList().get(0);
+    com.percussion.design.objectstore.PSRule reloadedRule =
+        (com.percussion.design.objectstore.PSRule) reloaded.getRules().get(0);
+    com.percussion.design.objectstore.PSConditional reloadedCond =
+        (com.percussion.design.objectstore.PSConditional)
+            reloadedRule.getConditionalRules().next();
+    assertTrue(reloadedCond.getVariable() instanceof DynamicValue);
+  }
+
+  /** Non-literal replacement value: same display text as a literal, distinct runtime type. */
+  static class DynamicValue implements com.percussion.design.objectstore.IPSReplacementValue {
+    private static final long serialVersionUID = 1L;
+    private final String text;
+
+    DynamicValue(String text) {
+      this.text = text;
+    }
+
+    @Override
+    public String getValueType() {
+      return "dynamic";
+    }
+
+    @Override
+    public String getValueDisplayText() {
+      return text;
+    }
+
+    @Override
+    public String getValueText() {
+      return text;
+    }
+
+    @Override
+    public Object clone() {
+      return new DynamicValue(text);
+    }
   }
 
   @Test

@@ -8,6 +8,7 @@ import {
   RELATIONSHIP_TYPE_DESIGN_GAPS,
   RELATIONSHIP_TYPE_ROOT,
   coerceCloneOverrides,
+  coerceEffects,
   coerceObjectList,
   coerceStringList,
   createRelationshipType,
@@ -140,10 +141,11 @@ describe("relationshipTypesApi REST", () => {
         fieldName: "sys_title",
         extensionRef: "Java/global/percussion/generic/sys_Literal",
         extensionParams: [],
+        conditions: [],
       },
     ]);
     expect(detail.effects).toEqual([
-      { name: "rs_touchparent", conditions: [], executionContexts: [] },
+      { name: "rs_touchparent", conditions: [], executionContexts: [], functionParams: [] },
     ]);
     spy.mockRestore();
   });
@@ -214,5 +216,62 @@ describe("relationshipTypesApi REST", () => {
     await deleteRelationshipType("MyUserRel");
     expect(spy.mock.calls[0][0]).toContain("MyUserRel");
     spy.mockRestore();
+  });
+
+  it("coerces effect functionParams and clone override conditions (#7920)", () => {
+    expect(
+      coerceEffects([
+        {
+          extensionRef: "Java/x",
+          functionParams: "p1",
+          conditions: { variable: "sys_title", operator: "=", value: "yes" },
+        },
+      ]),
+    ).toEqual([
+      {
+        extensionRef: "Java/x",
+        functionParams: ["p1"],
+        conditions: [{ variable: "sys_title", operator: "=", value: "yes" }],
+        executionContexts: [],
+      },
+    ]);
+    // Empty/whitespace singleton params are real values: preserved verbatim.
+    expect(
+      coerceEffects([{ extensionRef: "Java/x", functionParams: "" }])[0]?.functionParams,
+    ).toEqual([""]);
+    expect(
+      coerceEffects([{ extensionRef: "Java/x", functionParams: " " }])[0]?.functionParams,
+    ).toEqual([" "]);
+    // Boolean connectors survive the coerce.
+    expect(
+      coerceEffects([
+        {
+          extensionRef: "Java/x",
+          conditions: [
+            { variable: "a", operator: "=", value: "1", booleanOperator: "OR" },
+            { variable: "b", operator: "=", value: "2" },
+          ],
+        },
+      ])[0]?.conditions,
+    ).toEqual([
+      { variable: "a", operator: "=", value: "1", booleanOperator: "OR" },
+      { variable: "b", operator: "=", value: "2" },
+    ]);
+    expect(
+      coerceCloneOverrides([
+        {
+          fieldName: "sys_title",
+          extensionRef: "Java/x",
+          conditions: [{ variable: "sys_title", operator: "=", value: "yes" }],
+        },
+      ]),
+    ).toEqual([
+      {
+        fieldName: "sys_title",
+        extensionRef: "Java/x",
+        extensionParams: [],
+        conditions: [{ variable: "sys_title", operator: "=", value: "yes" }],
+      },
+    ]);
   });
 });

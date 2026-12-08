@@ -184,7 +184,55 @@ public class RelationshipTypeJsonReader implements MessageBodyReader<Relationshi
       }
       row.setExtensionParams(values);
     }
+    if (n.has("conditions") && !n.get("conditions").isNull()) {
+      row.setConditions(conditionsFromNode(n.get("conditions")));
+    }
+    JsonNode clearConds = n.get("clearConditions");
+    if (clearConds != null && !clearConds.isNull()) {
+      row.setClearConditions(clearConds.asBoolean(false));
+    }
     return row;
+  }
+
+  static List<RelationshipTypeEffectCondition> conditionsFromNode(JsonNode raw) {
+    List<RelationshipTypeEffectCondition> out = new ArrayList<>();
+    if (raw == null || raw.isNull() || raw.isMissingNode()) {
+      return out;
+    }
+    if (raw.isArray()) {
+      for (JsonNode c : raw) {
+        RelationshipTypeEffectCondition cond = conditionFromNode(c);
+        if (cond != null) {
+          out.add(cond);
+        }
+      }
+      return out;
+    }
+    if (raw.isObject() && !raw.isEmpty()) {
+      RelationshipTypeEffectCondition cond = conditionFromNode(raw);
+      if (cond != null) {
+        out.add(cond);
+      }
+    }
+    return out;
+  }
+
+  private static RelationshipTypeEffectCondition conditionFromNode(JsonNode n) {
+    if (n == null || n.isNull() || !n.isObject() || n.isEmpty()) {
+      return null;
+    }
+    RelationshipTypeEffectCondition cond = new RelationshipTypeEffectCondition();
+    cond.setVariable(textField(n, "variable"));
+    cond.setOperator(textField(n, "operator"));
+    JsonNode value = n.get("value");
+    if (value != null && !value.isNull()) {
+      cond.setValue(value.isString() || value.isNumber() ? value.asString() : value.toString());
+    }
+    cond.setBooleanOperator(textField(n, "booleanOperator"));
+    if (cond.getVariable() == null && cond.getOperator() == null && cond.getValue() == null) {
+      return null;
+    }
+    return cond;
   }
 
   private static JsonNode firstObject(JsonNode root, String... names) {

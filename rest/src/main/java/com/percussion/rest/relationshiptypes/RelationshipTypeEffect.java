@@ -51,6 +51,27 @@ public class RelationshipTypeEffect {
 
   @Schema(
       description =
+          "Literal function (extension-call parameter) values, in call order. PUT replaces the"
+              + " effect's parameter values when present; empty list clears. Null (omitted)"
+              + " leaves existing parameters unchanged. Workbench function-properties dialog"
+              + " parity (#7920).")
+  private List<String> functionParams;
+
+  @Schema(
+      description =
+          "When true, an entry that matches no existing effect is created as a new conditional"
+              + " effect (extensionRef required) instead of failing with 400. Entries without"
+              + " this flag keep match-only semantics. Ignored on POST create.")
+  private Boolean addEffect;
+
+  @Schema(
+      description =
+          "When true, the matched existing effect (by extensionRef or name) is removed from the"
+              + " type. Unknown match is still 400. Ignored on POST create.")
+  private Boolean removeEffect;
+
+  @Schema(
+      description =
           "When true, clears effect conditions (same intent as conditions: [])."
               + " Use when a JAX-RS/Jackson path drops empty arrays.")
   private Boolean clearConditions;
@@ -100,6 +121,30 @@ public class RelationshipTypeEffect {
 
   public void setExecutionContexts(List<String> executionContexts) {
     this.executionContexts = executionContexts;
+  }
+
+  public List<String> getFunctionParams() {
+    return functionParams;
+  }
+
+  public void setFunctionParams(List<String> functionParams) {
+    this.functionParams = functionParams;
+  }
+
+  public Boolean getAddEffect() {
+    return addEffect;
+  }
+
+  public void setAddEffect(Boolean addEffect) {
+    this.addEffect = addEffect;
+  }
+
+  public Boolean getRemoveEffect() {
+    return removeEffect;
+  }
+
+  public void setRemoveEffect(Boolean removeEffect) {
+    this.removeEffect = removeEffect;
   }
 
   public Boolean getClearConditions() {

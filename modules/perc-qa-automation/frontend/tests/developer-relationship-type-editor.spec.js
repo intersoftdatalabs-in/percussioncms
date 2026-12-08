@@ -554,4 +554,146 @@ test.describe("Developer relationship type editor (#4253 / SY-03 H2)", () => {
 
     assertConsoleClean(pageErrors, consoleErrors);
   });
+
+  test("Admin can add and remove effect extensions with function properties (#7920)", async ({
+    page,
+  }) => {
+    test.setTimeout(180_000);
+    const { pageErrors, consoleErrors } = attachConsoleGuards(page);
+    await loginAsAdmin(page);
+    await openRtCatalog(page);
+
+    const name = uniqueRtName("QaFx");
+    const label = `QA fxadd ${name}`;
+    const extRef = "Java/global/percussion/generic/sys_Literal";
+
+    await createUserRelationshipType(page, {
+      name,
+      label,
+      category: "rs_generic",
+      allowCloning: false,
+    });
+
+    const notice = page.locator('[data-testid="developer-rt-editor-notice"]');
+    const saveError = page.locator('[data-testid="developer-rt-detail-error"]');
+
+    // Fresh user types ship no effects: add one with a function property.
+    await expect(page.locator('[data-testid="developer-rt-effect-add"]')).toBeVisible();
+    await page.locator('[data-testid="developer-rt-effect-add"]').click();
+    await expect(
+      page.locator('[data-testid="developer-rt-effect-identity-incomplete"]'),
+    ).toBeVisible();
+    await expect(page.locator('[data-testid="developer-rt-save"]')).toBeDisabled();
+    await page.locator('[data-testid="developer-rt-effect-ext-0"]').fill(extRef);
+    await expect(page.locator('[data-testid="developer-rt-effect-endpoint-0"]')).toHaveValue(
+      "either",
+    );
+    await page.locator('[data-testid="developer-rt-effect-param-add-0"]').click();
+    await page.locator('[data-testid="developer-rt-effect-param-0-0"]').fill("fn1");
+    await expect(page.locator('[data-testid="developer-rt-save"]')).toBeEnabled();
+    await page.locator('[data-testid="developer-rt-save"]').click();
+    await expect(notice.or(saveError).first()).toBeVisible({ timeout: 30_000 });
+    if (await saveError.isVisible()) {
+      throw new Error(`Effect add failed: ${(await saveError.innerText()).trim()}`);
+    }
+    await expect(page.locator('[data-testid="developer-rt-effect-param-0-0"]')).toHaveValue(
+      "fn1",
+    );
+    await expect(page.locator('[data-testid="developer-rt-effects-table"]')).toContainText(
+      extRef,
+    );
+
+    // Reload round-trips the added effect and its parameter.
+    await page.locator('[data-testid="developer-rt-back"]').click();
+    await rtOpen(page, name).click();
+    await expect(page.locator('[data-testid="developer-rt-effect-param-0-0"]')).toHaveValue(
+      "fn1",
+    );
+
+    // Remove the effect again (tombstone → removeEffect:true).
+    await page.locator('[data-testid="developer-rt-effect-remove-0"]').click();
+    await expect(page.locator('[data-testid="developer-rt-effects-table"]')).toHaveCount(0);
+    await expect(page.locator('[data-testid="developer-rt-save"]')).toBeEnabled();
+    await page.locator('[data-testid="developer-rt-save"]').click();
+    await expect(notice.or(saveError).first()).toBeVisible({ timeout: 30_000 });
+    if (await saveError.isVisible()) {
+      throw new Error(`Effect remove failed: ${(await saveError.innerText()).trim()}`);
+    }
+    await expect(page.locator('[data-testid="developer-rt-effects-table"]')).toHaveCount(0);
+
+    await deleteCurrentUserType(page);
+    await expect(rtOpen(page, name)).toHaveCount(0);
+    assertConsoleClean(pageErrors, consoleErrors);
+  });
+
+  test("Admin can add, round-trip, and clear clone override conditions (#7920)", async ({
+    page,
+  }) => {
+    test.setTimeout(180_000);
+    const { pageErrors, consoleErrors } = attachConsoleGuards(page);
+    await loginAsAdmin(page);
+    await openRtCatalog(page);
+
+    const name = uniqueRtName("QaCc");
+    const label = `QA clonecond ${name}`;
+
+    await createUserRelationshipType(page, {
+      name,
+      label,
+      category: "rs_generic",
+      allowCloning: true,
+    });
+
+    const notice = page.locator('[data-testid="developer-rt-editor-notice"]');
+    const saveError = page.locator('[data-testid="developer-rt-detail-error"]');
+
+    await expect(page.locator('[data-testid="developer-rt-clone-overrides"]')).toBeVisible();
+    await page.locator('[data-testid="developer-rt-clone-add"]').click();
+    await page.locator('[data-testid="developer-rt-clone-field-0"]').fill("sys_title");
+    await page
+      .locator('[data-testid="developer-rt-clone-ext-0"]')
+      .fill("Java/global/percussion/generic/sys_Literal");
+    await expect(page.locator('[data-testid="developer-rt-clone-cond-empty-0"]')).toBeVisible();
+    await page.locator('[data-testid="developer-rt-clone-cond-add-0"]').click();
+    await page.locator('[data-testid="developer-rt-clone-cond-var-0-0"]').fill("sys_title");
+    await page.locator('[data-testid="developer-rt-clone-cond-value-0-0"]').fill("yes");
+    await expect(page.locator('[data-testid="developer-rt-save"]')).toBeEnabled();
+    await page.locator('[data-testid="developer-rt-save"]').click();
+    await expect(notice.or(saveError).first()).toBeVisible({ timeout: 30_000 });
+    if (await saveError.isVisible()) {
+      throw new Error(
+        `Clone override condition save failed: ${(await saveError.innerText()).trim()}`,
+      );
+    }
+    await expect(page.locator('[data-testid="developer-rt-clone-cond-var-0-0"]')).toHaveValue(
+      "sys_title",
+    );
+
+    // Reload round-trips the condition row.
+    await page.locator('[data-testid="developer-rt-back"]').click();
+    await rtOpen(page, name).click();
+    await expect(page.locator('[data-testid="developer-rt-clone-cond-var-0-0"]')).toHaveValue(
+      "sys_title",
+    );
+    await expect(
+      page.locator('[data-testid="developer-rt-clone-cond-value-0-0"]'),
+    ).toHaveValue("yes");
+
+    // Removing the only condition row clears the rule list on save.
+    await page.locator('[data-testid="developer-rt-clone-cond-remove-0-0"]').click();
+    await expect(page.locator('[data-testid="developer-rt-clone-cond-empty-0"]')).toBeVisible();
+    await expect(page.locator('[data-testid="developer-rt-save"]')).toBeEnabled();
+    await page.locator('[data-testid="developer-rt-save"]').click();
+    await expect(notice.or(saveError).first()).toBeVisible({ timeout: 30_000 });
+    if (await saveError.isVisible()) {
+      throw new Error(
+        `Clone override condition clear failed: ${(await saveError.innerText()).trim()}`,
+      );
+    }
+    await expect(page.locator('[data-testid="developer-rt-clone-cond-empty-0"]')).toBeVisible();
+
+    await deleteCurrentUserType(page);
+    await expect(rtOpen(page, name)).toHaveCount(0);
+    assertConsoleClean(pageErrors, consoleErrors);
+  });
 });

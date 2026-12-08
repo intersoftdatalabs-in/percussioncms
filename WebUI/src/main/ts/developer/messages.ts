@@ -2343,6 +2343,14 @@ export const DEV_MSG_KEYS = {
   RT_CLONE_EMPTY: "perc.ui.developer@No cloning field overrides.",
   RT_CLONE_INCOMPLETE:
     "perc.ui.developer@Each override needs a field name and extension ref (or remove the row).",
+  RT_CLONE_COND: "perc.ui.developer@Conditions",
+  RT_CLONE_COND_HINT:
+    "perc.ui.developer@Optional rule list: the override applies only when every clause matches. Empty clears on save.",
+  RT_CLONE_COND_EMPTY: "perc.ui.developer@No conditions (always applied).",
+  RT_CLONE_COND_ADD: "perc.ui.developer@Add condition",
+  RT_CLONE_COND_REMOVE: "perc.ui.developer@Remove",
+  RT_CLONE_COND_INCOMPLETE:
+    "perc.ui.developer@Each override condition needs a variable and operator (or remove the row).",
   RT_COL_CONDITIONS: "perc.ui.developer@Conditions",
   RT_COL_EXECCONTEXT: "perc.ui.developer@Execution contexts",
   RT_EFFECT_COND_HINT:
@@ -2381,6 +2389,19 @@ export const DEV_MSG_KEYS = {
   RT_INVALID: "perc.ui.developer@Invalid relationship type name or category.",
   RT_NOT_FOUND: "perc.ui.developer@Relationship type not found.",
   RT_EFFECTS: "perc.ui.developer@Effects",
+  RT_EFFECT_ADD: "perc.ui.developer@Add effect",
+  RT_EFFECT_REMOVE: "perc.ui.developer@Remove",
+  RT_EFFECT_ENDPOINT_OWNER: "perc.ui.developer@owner",
+  RT_EFFECT_ENDPOINT_DEPENDENT: "perc.ui.developer@dependent",
+  RT_EFFECT_ENDPOINT_EITHER: "perc.ui.developer@either",
+  RT_EFFECT_IDENTITY_INCOMPLETE:
+    "perc.ui.developer@Each new effect needs an extension ref (or remove the row).",
+  RT_EFFECT_PARAMS: "perc.ui.developer@Function properties",
+  RT_EFFECT_PARAMS_HINT:
+    "perc.ui.developer@Literal parameter values passed to the effect extension, in call order. Empty clears on save.",
+  RT_EFFECT_PARAM_EMPTY: "perc.ui.developer@No parameters.",
+  RT_EFFECT_PARAM_ADD: "perc.ui.developer@Add parameter",
+  RT_EFFECT_PARAM_REMOVE: "perc.ui.developer@Remove",
   RT_SYS_PROPS: "perc.ui.developer@System properties",
   RT_USER_PROPS: "perc.ui.developer@User properties",
   RT_USER_PROPS_HINT:

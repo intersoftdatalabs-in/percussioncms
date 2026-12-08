@@ -56,6 +56,7 @@ import jakarta.ws.rs.WebApplicationException;
 import jakarta.ws.rs.core.Response;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Iterator;
 import java.util.List;
@@ -532,10 +533,15 @@ public class RelationshipTypeAdaptor implements IRelationshipTypeAdaptor {
 
   /**
    * Replace cloning field overrides. Empty list clears. Invalid field name or extension ref is
-   * {@link IllegalArgumentException} (HTTP 400).
+   * {@link IllegalArgumentException} (HTTP 400). Override {@code conditions} replaces the rule
+   * list when present (empty list or {@code clearConditions:true} clears); omitted leaves rules
+   * unchanged — so a legacy row without conditions round-trips its stored rules untouched.
    */
   static void applyCloneOverrides(
       PSRelationshipConfig config, List<RelationshipTypeCloneOverride> overrides) {
+    // Old rules by field name so a row without conditions carries its stored rules
+    // across a list replace (omitted leaves rules unchanged; explicit [] clears).
+    Map<String, PSCloneOverrideField> oldByName = indexOverridesByName(config);
     PSCloneOverrideFieldList list = new PSCloneOverrideFieldList();
     Set<String> seen = new HashSet<>();
     if (overrides != null) {
@@ -549,6 +555,7 @@ public class RelationshipTypeAdaptor implements IRelationshipTypeAdaptor {
           throw new IllegalArgumentException(
               "duplicate clone override fieldName: " + field.getName());
         }
+        applyOverrideConditions(field, row, oldByName.get(key));
         list.add(field);
       }
     }
@@ -556,9 +563,115 @@ public class RelationshipTypeAdaptor implements IRelationshipTypeAdaptor {
   }
 
   /**
-   * Update conditions and execution contexts on existing effects matched by extensionRef or name.
-   * Does not add or remove effect extensions. Unknown match is {@link IllegalArgumentException}
-   * (HTTP 400).
+   * Apply the override rule list: explicit conditions replace, empty list (or {@code
+   * clearConditions}) clears, omitted rows carry the stored rules across the list replace.
+   */
+  private static void applyOverrideConditions(
+      PSCloneOverrideField field, RelationshipTypeCloneOverride row, PSCloneOverrideField existing) {
+    if (shouldClearOverrideConditions(row)) {
+      field.setRules(new PSCollection<>(PSRule.class));
+    } else if (row.getConditions() != null) {
+      field.setRules(replacementRules(row, existing));
+    } else if (existing != null) {
+      field.setRules(carriedRules(existing));
+    }
+  }
+
+  /**
+   * Rule list for an explicit conditions replace. A text-identical save retains the stored rules
+   * verbatim (dynamic operand types survive an unrelated save); genuinely edited rows rebuild as
+   * literals, matching what the chrome can express.
+   */
+  private static PSCollection<PSRule> replacementRules(
+      RelationshipTypeCloneOverride row, PSCloneOverrideField existing) {
+    if (existing != null && overrideConditionsMatch(existing, row.getConditions())) {
+      return carriedRules(existing);
+    }
+    PSCollection<PSRule> rules = new PSCollection<>(PSRule.class);
+    rules.addAll(toConditionRules(row.getConditions()));
+    return rules;
+  }
+
+  /**
+   * True when the submitted literal conditions reproduce the stored rule list (variable, operator,
+   * value, and normalized boolean connector). Null connectors normalize to AND, matching {@link
+   * PSConditional#setBoolean}.
+   */
+  static boolean overrideConditionsMatch(
+      PSCloneOverrideField existing, List<RelationshipTypeEffectCondition> submitted) {
+    List<RelationshipTypeEffectCondition> stored =
+        copyRuleConditions(existing.getRules() != null ? existing.getRules().iterator() : null);
+    if (stored.size() != submitted.size()) {
+      return false;
+    }
+    for (int i = 0; i < stored.size(); i++) {
+      RelationshipTypeEffectCondition want = stored.get(i);
+      RelationshipTypeEffectCondition next = submitted.get(i);
+      if (next == null
+          || !StringUtils.equals(
+              StringUtils.trimToNull(want.getVariable()),
+              StringUtils.trimToNull(next.getVariable()))
+          || !StringUtils.equals(
+              StringUtils.trimToNull(want.getOperator()),
+              StringUtils.trimToNull(next.getOperator()))
+          || !StringUtils.equals(
+              StringUtils.trimToNull(want.getValue()), StringUtils.trimToNull(next.getValue()))
+          || !StringUtils.equals(
+              normalizeBool(want.getBooleanOperator()),
+              normalizeBool(next.getBooleanOperator()))) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  private static String normalizeBool(String bool) {
+    String trimmed = StringUtils.trimToNull(bool);
+    return trimmed != null ? trimmed.toUpperCase(Locale.ROOT) : PSConditional.OPBOOL_AND;
+  }
+
+  /** Stored fields keyed by lower-case name for the list-replace carry-over. */
+  private static Map<String, PSCloneOverrideField> indexOverridesByName(
+      PSRelationshipConfig config) {
+    Map<String, PSCloneOverrideField> oldByName = new HashMap<>();
+    PSCloneOverrideFieldList oldList = config.getCloneOverrideFieldList();
+    if (oldList == null) {
+      return oldByName;
+    }
+    for (Object o : oldList) {
+      if (o instanceof PSCloneOverrideField field && field.getName() != null) {
+        oldByName.putIfAbsent(field.getName().toLowerCase(Locale.ROOT), field);
+      }
+    }
+    return oldByName;
+  }
+
+  /** Copy of the stored rule list, skipping non-rule entries. */
+  private static PSCollection<PSRule> carriedRules(PSCloneOverrideField existing) {
+    PSCollection<PSRule> carried = new PSCollection<>(PSRule.class);
+    if (existing.getRules() == null) {
+      return carried;
+    }
+    for (Object r : existing.getRules()) {
+      if (r instanceof PSRule rule) {
+        carried.add(rule);
+      }
+    }
+    return carried;
+  }
+
+  private static boolean shouldClearOverrideConditions(RelationshipTypeCloneOverride row) {
+    if (Boolean.TRUE.equals(row.getClearConditions())) {
+      return true;
+    }
+    return row.getConditions() != null && row.getConditions().isEmpty();
+  }
+
+  /**
+   * Update conditions, execution contexts, activation end point, and function parameters on
+   * existing effects matched by extensionRef or name; create entries flagged {@code addEffect} and
+   * delete entries flagged {@code removeEffect}. Unknown match without {@code addEffect} is {@link
+   * IllegalArgumentException} (HTTP 400).
    */
   static void applyEffectEdits(PSRelationshipConfig config, List<RelationshipTypeEffect> edits) {
     if (config == null || edits == null) {
@@ -572,28 +685,151 @@ public class RelationshipTypeAdaptor implements IRelationshipTypeAdaptor {
         current.add(ce);
       }
     }
+    Set<String> addedRefs = new HashSet<>();
     for (RelationshipTypeEffect dto : edits) {
       if (dto == null) {
         throw new IllegalArgumentException("effects entry is required");
       }
+      if (Boolean.TRUE.equals(dto.getRemoveEffect())) {
+        removeMatchedEffect(current, dto);
+        continue;
+      }
       PSConditionalEffect match = findEffect(current, dto);
       if (match == null) {
-        throw new IllegalArgumentException(
-            "effects match not found (extensionRef or name required): "
-                + StringUtils.defaultString(dto.getExtensionRef(), dto.getName()));
+        addConditionalEffect(current, dto, addedRefs);
+        continue;
       }
-      if (shouldClearEffectConditions(dto)) {
-        match.setConditions(Collections.emptyIterator());
-      } else if (dto.getConditions() != null) {
-        match.setConditions(toConditionRules(dto.getConditions()).iterator());
-      }
-      if (shouldClearExecutionContexts(dto)) {
-        match.setExecutionContexts(List.of());
-      } else if (dto.getExecutionContexts() != null) {
-        match.setExecutionContexts(toExecutionContextIds(dto.getExecutionContexts()));
-      }
+      applyMatchedEffectEdit(match, dto);
     }
     config.setEffects(current.iterator());
+  }
+
+  /** Delete the effect matched by extensionRef or name. Unknown match is 400. */
+  private static void removeMatchedEffect(
+      List<PSConditionalEffect> current, RelationshipTypeEffect dto) {
+    PSConditionalEffect match = findEffect(current, dto);
+    if (match == null) {
+      throw new IllegalArgumentException(
+          "effects match not found (extensionRef or name required): "
+              + StringUtils.defaultString(dto.getExtensionRef(), dto.getName()));
+    }
+    current.remove(match);
+  }
+
+  /**
+   * Create a new conditional effect from an {@code addEffect} entry. Entries without the flag
+   * keep match-only semantics (unknown match is 400).
+   */
+  private static void addConditionalEffect(
+      List<PSConditionalEffect> current, RelationshipTypeEffect dto, Set<String> addedRefs) {
+    if (!Boolean.TRUE.equals(dto.getAddEffect())) {
+      throw new IllegalArgumentException(
+          "effects match not found (extensionRef or name required): "
+              + StringUtils.defaultString(dto.getExtensionRef(), dto.getName()));
+    }
+    String createdRef = StringUtils.trimToNull(dto.getExtensionRef());
+    if (createdRef == null) {
+      throw new IllegalArgumentException("effects.addEffect requires extensionRef");
+    }
+    if (!addedRefs.add(createdRef.toLowerCase(Locale.ROOT))) {
+      throw new IllegalArgumentException(
+          "duplicate effects.addEffect extensionRef: " + dto.getExtensionRef());
+    }
+    current.add(toConditionalEffect(dto));
+  }
+
+  /**
+   * Apply a matched edit: conditions / execution contexts / activation end point / function
+   * parameters. An {@code addEffect} entry that hits an existing effect is a duplicate (400).
+   */
+  private static void applyMatchedEffectEdit(
+      PSConditionalEffect match, RelationshipTypeEffect dto) {
+    if (Boolean.TRUE.equals(dto.getAddEffect())) {
+      throw new IllegalArgumentException(
+          "duplicate effects.addEffect (already exists): "
+              + StringUtils.defaultString(dto.getExtensionRef(), dto.getName()));
+    }
+    if (shouldClearEffectConditions(dto)) {
+      match.setConditions(Collections.emptyIterator());
+    } else if (dto.getConditions() != null) {
+      match.setConditions(toConditionRules(dto.getConditions()).iterator());
+    }
+    if (shouldClearExecutionContexts(dto)) {
+      match.setExecutionContexts(List.of());
+    } else if (dto.getExecutionContexts() != null) {
+      match.setExecutionContexts(toExecutionContextIds(dto.getExecutionContexts()));
+    }
+    if (StringUtils.isNotBlank(dto.getActivationEndPoint())) {
+      match.setActivationEndPoint(dto.getActivationEndPoint().trim());
+    }
+    if (dto.getFunctionParams() != null
+        && !paramTextsEqual(match.getEffect().getParamValues(), dto.getFunctionParams())) {
+      match.getEffect().setParamValues(toExtensionParamValues(dto.getFunctionParams()));
+    }
+  }
+
+  /**
+   * True when the stored parameter values already carry the submitted literal texts. A
+   * text-identical save retains the stored {@link IPSReplacementValue} types (field lookups,
+   * single HTML parameters, ...) instead of rewriting every parameter as a text literal.
+   */
+  static boolean paramTextsEqual(
+      PSExtensionParamValue[] stored, List<String> submitted) {
+    List<String> storedTexts = copyParamTexts(stored);
+    if (storedTexts.size() != submitted.size()) {
+      return false;
+    }
+    for (int i = 0; i < storedTexts.size(); i++) {
+      String next = submitted.get(i);
+      if (!StringUtils.equals(storedTexts.get(i), next != null ? next : "")) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  /**
+   * Build a new conditional effect from an {@code addEffect} entry. Extension ref is required and
+   * must parse as a {@link PSExtensionRef}; invalid values are {@link IllegalArgumentException}
+   * (HTTP 400).
+   */
+  static PSConditionalEffect toConditionalEffect(RelationshipTypeEffect dto) {
+    String ref = StringUtils.trimToNull(dto.getExtensionRef());
+    if (ref == null) {
+      throw new IllegalArgumentException("effects.addEffect requires extensionRef");
+    }
+    PSExtensionRef extRef;
+    try {
+      extRef = new PSExtensionRef(ref);
+    } catch (IllegalArgumentException e) {
+      throw new IllegalArgumentException("effects.extensionRef is invalid: " + ref, e);
+    }
+    PSExtensionCall call =
+        new PSExtensionCall(extRef, toExtensionParamValues(dto.getFunctionParams()));
+    PSConditionalEffect created = new PSConditionalEffect(call);
+    if (StringUtils.isNotBlank(dto.getActivationEndPoint())) {
+      created.setActivationEndPoint(dto.getActivationEndPoint().trim());
+    }
+    if (dto.getConditions() != null) {
+      created.setConditions(toConditionRules(dto.getConditions()).iterator());
+    }
+    if (dto.getExecutionContexts() != null) {
+      created.setExecutionContexts(toExecutionContextIds(dto.getExecutionContexts()));
+    }
+    return created;
+  }
+
+  /** Literal function/UDF parameter texts to extension param values (blank-safe). */
+  static PSExtensionParamValue[] toExtensionParamValues(List<String> params) {
+    if (params == null || params.isEmpty()) {
+      return new PSExtensionParamValue[0];
+    }
+    PSExtensionParamValue[] values = new PSExtensionParamValue[params.size()];
+    for (int i = 0; i < params.size(); i++) {
+      String p = params.get(i) != null ? params.get(i) : "";
+      values[i] = new PSExtensionParamValue(new PSTextLiteral(p));
+    }
+    return values;
   }
 
   private static boolean shouldClearEffectConditions(RelationshipTypeEffect dto) {
@@ -708,11 +944,21 @@ public class RelationshipTypeAdaptor implements IRelationshipTypeAdaptor {
   }
 
   static List<RelationshipTypeEffectCondition> copyConditions(PSConditionalEffect ce) {
-    List<RelationshipTypeEffectCondition> out = new ArrayList<>();
     if (ce == null) {
+      return new ArrayList<>();
+    }
+    return copyRuleConditions(ce.getConditions());
+  }
+
+  /**
+   * Flatten a {@code PSRule} collection to condition DTOs, skipping extension-set rules (same rule
+   * as effect conditions). Shared by effect and clone-override readback.
+   */
+  static List<RelationshipTypeEffectCondition> copyRuleConditions(Iterator<?> rules) {
+    List<RelationshipTypeEffectCondition> out = new ArrayList<>();
+    if (rules == null) {
       return out;
     }
-    Iterator<?> rules = ce.getConditions();
     while (rules.hasNext()) {
       Object o = rules.next();
       if (!(o instanceof PSRule rule) || rule.isExtensionSetRule()) {
@@ -782,12 +1028,8 @@ public class RelationshipTypeAdaptor implements IRelationshipTypeAdaptor {
     }
     List<String> params =
         row.getExtensionParams() != null ? row.getExtensionParams() : List.of();
-    PSExtensionParamValue[] values = new PSExtensionParamValue[params.size()];
-    for (int i = 0; i < params.size(); i++) {
-      String p = params.get(i) != null ? params.get(i) : "";
-      values[i] = new PSExtensionParamValue(new PSTextLiteral(p));
-    }
-    return new PSCloneOverrideField(fieldName, new PSExtensionCall(ref, values));
+    return new PSCloneOverrideField(
+        fieldName, new PSExtensionCall(ref, toExtensionParamValues(params)));
   }
 
   static List<RelationshipTypeCloneOverride> copyCloneOverrides(PSRelationshipConfig cfg) {
@@ -818,20 +1060,25 @@ public class RelationshipTypeAdaptor implements IRelationshipTypeAdaptor {
       if (call.getExtensionRef() != null) {
         dto.setExtensionRef(call.getExtensionRef().toString());
       }
-      List<String> params = new ArrayList<>();
-      PSExtensionParamValue[] values = call.getParamValues();
-      if (values != null) {
-        for (PSExtensionParamValue value : values) {
-          if (value == null || value.getValue() == null) {
-            params.add("");
-          } else {
-            params.add(StringUtils.defaultString(value.getValue().getValueText()));
-          }
+      dto.setExtensionParams(copyParamTexts(call.getParamValues()));
+    }
+    dto.setConditions(copyRuleConditions(field.getRules() != null ? field.getRules().iterator() : null));
+    return dto;
+  }
+
+  /** Literal texts of extension param values (blank-safe), shared by UDF and effect params. */
+  static List<String> copyParamTexts(PSExtensionParamValue[] values) {
+    List<String> out = new ArrayList<>();
+    if (values != null) {
+      for (PSExtensionParamValue value : values) {
+        if (value == null || value.getValue() == null) {
+          out.add("");
+        } else {
+          out.add(StringUtils.defaultString(value.getValue().getValueText()));
         }
       }
-      dto.setExtensionParams(params);
     }
-    return dto;
+    return out;
   }
 
   private static void setBooleanSysProp(
@@ -1073,6 +1320,7 @@ public class RelationshipTypeAdaptor implements IRelationshipTypeAdaptor {
       if (call.getExtensionRef() != null) {
         e.setExtensionRef(call.getExtensionRef().toString());
       }
+      e.setFunctionParams(copyParamTexts(call.getParamValues()));
     }
     e.setConditions(copyConditions(ce));
     e.setExecutionContexts(copyExecutionContexts(ce));

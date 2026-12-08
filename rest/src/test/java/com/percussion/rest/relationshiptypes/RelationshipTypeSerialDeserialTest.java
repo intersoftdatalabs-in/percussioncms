@@ -67,4 +67,32 @@ public class RelationshipTypeSerialDeserialTest {
     assertEquals("sys_title", back.getCloneOverrides().get(0).getFieldName());
     assertEquals(List.of("cloned"), back.getCloneOverrides().get(0).getExtensionParams());
   }
+
+  @Test
+  public void overrideConditionsAndEffectFlagsRoundTrip() {
+    RelationshipTypeCloneOverride row = new RelationshipTypeCloneOverride();
+    row.setFieldName("sys_title");
+    row.setExtensionRef("Java/global/percussion/generic/sys_Literal");
+    RelationshipTypeEffectCondition cond = new RelationshipTypeEffectCondition();
+    cond.setVariable("sys_title");
+    cond.setOperator("=");
+    cond.setValue("yes");
+    row.setConditions(List.of(cond));
+    RelationshipTypeEffect effect = new RelationshipTypeEffect();
+    effect.setExtensionRef("Java/global/percussion/generic/sys_Literal");
+    effect.setFunctionParams(List.of("p1"));
+    effect.setAddEffect(Boolean.TRUE);
+    RelationshipType t = new RelationshipType();
+    t.setName("MyUserRel");
+    t.setCloneOverrides(List.of(row));
+    t.setEffects(List.of(effect));
+    String json = mapper.writeValueAsString(t);
+    RelationshipType back = mapper.readValue(json, RelationshipType.class);
+    assertEquals(1, back.getCloneOverrides().size());
+    assertEquals(1, back.getCloneOverrides().get(0).getConditions().size());
+    assertEquals("sys_title", back.getCloneOverrides().get(0).getConditions().get(0).getVariable());
+    assertEquals(1, back.getEffects().size());
+    assertEquals(List.of("p1"), back.getEffects().get(0).getFunctionParams());
+    assertEquals(Boolean.TRUE, back.getEffects().get(0).getAddEffect());
+  }
 }

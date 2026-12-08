@@ -102,4 +102,75 @@ class RelationshipTypeJsonReaderTest {
     assertNotNull(t.getCloneOverrides());
     assertTrue(t.getCloneOverrides().isEmpty());
   }
+
+  @Test
+  void parse_overrideConditionsBindVariableOperatorValue() {
+    RelationshipType t =
+        RelationshipTypeJsonReader.parse(
+            "{\"RelationshipType\":{\"cloneOverrides\":[{\"fieldName\":\"sys_title\","
+                // mkd-code-review[paths.hardcoded_sep]: adjudicated intentional (issue #7920) - slashes are the CMS extension-ref logical path, not an OS path.
+                + "\"extensionRef\":\"Java/x\",\"conditions\":[{\"variable\":\"sys_title\","
+                // mkd-code-review[paths.hardcoded_sep]: adjudicated intentional (issue #7920) - slashes are the CMS extension-ref logical path, not an OS path.
+                + "\"operator\":\"=\",\"value\":\"yes\",\"booleanOperator\":\"AND\"}]}]}}");
+    assertEquals(1, t.getCloneOverrides().size());
+    assertNotNull(t.getCloneOverrides().get(0).getConditions());
+    assertEquals(1, t.getCloneOverrides().get(0).getConditions().size());
+    assertEquals("sys_title", t.getCloneOverrides().get(0).getConditions().get(0).getVariable());
+    assertEquals("=", t.getCloneOverrides().get(0).getConditions().get(0).getOperator());
+    assertEquals("yes", t.getCloneOverrides().get(0).getConditions().get(0).getValue());
+    assertEquals(
+        "AND", t.getCloneOverrides().get(0).getConditions().get(0).getBooleanOperator());
+  }
+
+  @Test
+  void parse_overrideEmptyConditionsArrayIsEmptyListNotNull() {
+    RelationshipType t =
+        RelationshipTypeJsonReader.parse(
+            "{\"RelationshipType\":{\"cloneOverrides\":[{\"fieldName\":\"sys_title\","
+                // mkd-code-review[paths.hardcoded_sep]: adjudicated intentional (issue #7920) - slashes are the CMS extension-ref logical path, not an OS path.
+                + "\"extensionRef\":\"Java/x\",\"conditions\":[]}]}}");
+    assertEquals(1, t.getCloneOverrides().size());
+    assertNotNull(t.getCloneOverrides().get(0).getConditions());
+    assertTrue(t.getCloneOverrides().get(0).getConditions().isEmpty());
+  }
+
+  @Test
+  void parse_omittedOverrideConditionsStaysNull() {
+    RelationshipType t =
+        RelationshipTypeJsonReader.parse(
+            "{\"RelationshipType\":{\"cloneOverrides\":[{\"fieldName\":\"sys_title\","
+                // mkd-code-review[paths.hardcoded_sep]: adjudicated intentional (issue #7920) - slashes are the CMS extension-ref logical path, not an OS path.
+                + "\"extensionRef\":\"Java/x\"}]}}");
+    assertEquals(1, t.getCloneOverrides().size());
+    assertNull(t.getCloneOverrides().get(0).getConditions());
+    assertNull(t.getCloneOverrides().get(0).getClearConditions());
+  }
+
+  @Test
+  void parse_overrideClearConditionsFlagBindsTrue() {
+    RelationshipType t =
+        RelationshipTypeJsonReader.parse(
+            "{\"RelationshipType\":{\"cloneOverrides\":[{\"fieldName\":\"sys_title\","
+                // mkd-code-review[paths.hardcoded_sep]: adjudicated intentional (issue #7920) - slashes are the CMS extension-ref logical path, not an OS path.
+                + "\"extensionRef\":\"Java/x\",\"clearConditions\":true}]}}");
+    assertEquals(1, t.getCloneOverrides().size());
+    assertEquals(Boolean.TRUE, t.getCloneOverrides().get(0).getClearConditions());
+  }
+
+  @Test
+  void parse_effectAddRemoveAndFunctionParamsBind() {
+    RelationshipType t =
+        RelationshipTypeJsonReader.parse(
+            // mkd-code-review[paths.hardcoded_sep]: adjudicated intentional (issue #7920) - slashes are the CMS extension-ref logical path, not an OS path.
+            "{\"RelationshipType\":{\"effects\":[{\"extensionRef\":\"Java/x\","
+                // mkd-code-review[paths.hardcoded_sep]: adjudicated intentional (issue #7920) - slashes are the CMS extension-ref logical path, not an OS path.
+                + "\"addEffect\":true,\"functionParams\":[\"p1\"]},"
+                // mkd-code-review[paths.hardcoded_sep]: adjudicated intentional (issue #7920) - slashes are the CMS extension-ref logical path, not an OS path.
+                + "{\"extensionRef\":\"Java/y\",\"removeEffect\":true}]}}");
+    assertNotNull(t.getEffects());
+    assertEquals(2, t.getEffects().size());
+    assertEquals(Boolean.TRUE, t.getEffects().get(0).getAddEffect());
+    assertEquals(java.util.List.of("p1"), t.getEffects().get(0).getFunctionParams());
+    assertEquals(Boolean.TRUE, t.getEffects().get(1).getRemoveEffect());
+  }
 }
