@@ -6,6 +6,12 @@
 #   1. no live iteration lock (scratch/night-loop.lock with a live pid), and
 #   2. the 15-minute post-finish cooldown has elapsed (scratch/night-loop.state).
 #
+# A live lock whose owner shows no log growth for $NIGHT_LOOP_WEDGE_SECS
+# (default 2h) is treated as wedged: the tick kills it (TERM, then KILL),
+# stamps the cooldown itself, and exits — the next tick relaunches after
+# cooldown. The iteration emits a heartbeat alive-line every few minutes so
+# silence truly means stalled, not a healthy long phase.
+#
 # Exits 0 in every case (running / cooldown / launched / stale-lock-cleared)
 # so the poller never reports failure. The iteration itself owns the lock and
 # stamps the finish time; a crashed iteration leaves a dead pid, which the
@@ -15,12 +21,18 @@
 #   NIGHT_WORKTREE_PATH      dedicated worktree (default below)
 #   NIGHT_LOOP_COOLDOWN_SECS cooldown after finish (default 900)
 #   NIGHT_LOOP_LOCK_GRACE_SECS secs a pid-less lock counts as starting, not stale (default 300)
+#   NIGHT_LOOP_WEDGE_SECS secs a live iteration may go without log growth
+#                          before it counts as wedged and is killed (default 7200)
 set -u
 
 REPO_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 WORKTREE="${NIGHT_WORKTREE_PATH:-$HOME/.opencode/worktrees/intersoft-workspace-percussioncms/night-issue-prs}"
 COOLDOWN="${NIGHT_LOOP_COOLDOWN_SECS:-900}"
 LOCK_GRACE="${NIGHT_LOOP_LOCK_GRACE_SECS:-300}"
+WEDGE_SECS="${NIGHT_LOOP_WEDGE_SECS:-7200}"
+case "$COOLDOWN" in ''|*[!0-9]*) COOLDOWN=900 ;; esac
+case "$LOCK_GRACE" in ''|*[!0-9]*) LOCK_GRACE=300 ;; esac
+case "$WEDGE_SECS" in ''|*[!0-9]*|0) WEDGE_SECS=7200 ;; esac
 
 # One stable coordination dir for lock/state/log, whatever the worktree
 # is doing (P1 2026-12-06: resolving per worktree existence flip-flops
@@ -56,11 +68,92 @@ for CAND_LOCK in "$LOCK" "$LEGACY_LOCK"; do
     fi
 done
 if [ -n "$PID" ]; then
-    echo "night-loop-tick: iteration running (pid $PID) — skip"
-    exit 0
+    # Wedge detection (2026-12-08): a live lock pid with no log growth for
+    # $WEDGE_SECS (default 2h) is hung — observed 2026-12-08: cycle-verify
+    # wait parked ~7h with no output after PR #7904 merged, blocking every
+    # tick until the pid died. The iteration emits a heartbeat alive-line
+    # every few minutes, so silence past the wedge threshold means stalled,
+    # not a healthy long phase. Kill-only scope: stale claims are released
+    # by the next cycle's init, worktrees by the prune sweep.
+    NOW_WEDGE="$(date +%s)"
+    LOG_MTIME="$(stat -c %Y "$LOG" 2>/dev/null || echo "$NOW_WEDGE")"
+    case "$LOG_MTIME" in ''|*[!0-9]*) LOG_MTIME="$NOW_WEDGE" ;; esac
+    LOG_AGE=$((NOW_WEDGE - LOG_MTIME))
+    if [ "$LOG_AGE" -le "$WEDGE_SECS" ]; then
+        echo "night-loop-tick: iteration running (pid $PID) — skip"
+        exit 0
+    fi
+    # Past the wedge threshold: verify the pid is really our iteration
+    # before signalling (guards against PID reuse by an unrelated process).
+    CMDLINE="$(tr '\0' ' ' < "/proc/$PID/cmdline" 2>/dev/null || true)"
+    case "$CMDLINE" in
+        *night-loop-iteration*)
+            echo "night-loop-tick: WEDGED lock pid $PID live but log silent ${LOG_AGE}s (> ${WEDGE_SECS}s) — TERM process group"
+            kill -TERM -- "-$PID" 2>/dev/null || kill -TERM "$PID" 2>/dev/null || true
+            for _i in 1 2 3 4 5 6 7 8 9 10; do
+                kill -0 "$PID" 2>/dev/null || break
+                sleep 1
+            done
+            if kill -0 "$PID" 2>/dev/null; then
+                echo "night-loop-tick: pid $PID survived TERM — KILL process group"
+                kill -KILL -- "-$PID" 2>/dev/null || kill -KILL "$PID" 2>/dev/null || true
+                sleep 2
+            fi
+            if kill -0 "$PID" 2>/dev/null; then
+                # Survivor: never clear the lock or launch a duplicate —
+                # defer to the next tick.
+                echo "night-loop-tick: wedged pid $PID still alive after KILL — defer"
+                exit 0
+            fi
+            # The iteration trap stamps state on TERM but never on KILL, so
+            # the tick stamps it uniformly: the next tick relaunches only
+            # after cooldown. Only clear locks still pointing at the killed
+            # pid (never a fresh owner).
+            for CAND_LOCK in "$LOCK" "$LEGACY_LOCK"; do
+                CUR="$(cat "$CAND_LOCK/pid" 2>/dev/null || true)"
+                CUR="${CUR%% *}"
+                if [ "$CUR" = "$PID" ]; then
+                    rm -rf "$CAND_LOCK"
+                fi
+            done
+            date +%s > "$STATE"
+            echo "night-loop-tick: wedged iteration $PID killed, cooldown stamped — next tick relaunches"
+            exit 0
+            ;;
+        *)
+            if [ -z "$CMDLINE" ] && kill -0 "$PID" 2>/dev/null; then
+                # Unverifiable (/proc hidden?): never signal a stranger.
+                echo "night-loop-tick: pid $PID live but identity unverifiable — defer"
+                exit 0
+            fi
+            # PID recycled by an unrelated process: the lock is stale, but
+            # the stranger must not be signalled. Clear only locks pointing
+            # at it, stamp cooldown, and let the next tick relaunch.
+            echo "night-loop-tick: lock pid $PID is not night-loop-iteration (stale/PID-reuse) — clearing without signalling"
+            for CAND_LOCK in "$LOCK" "$LEGACY_LOCK"; do
+                CUR="$(cat "$CAND_LOCK/pid" 2>/dev/null || true)"
+                CUR="${CUR%% *}"
+                if [ "$CUR" = "$PID" ]; then
+                    rm -rf "$CAND_LOCK"
+                fi
+            done
+            date +%s > "$STATE"
+            exit 0
+            ;;
+    esac
 fi
-# Drain a dead legacy lock; only the stable lock is ever refreshed now.
-[ -d "$LEGACY_LOCK" ] && rm -rf "$LEGACY_LOCK"
+# Drain a dead legacy lock (liveness-checked: never delete a live owner's
+# lock — reachable now that the wedge path above can clear the stable lock
+# while a different live pid owns the legacy one).
+LEGACY_PID="$(cat "$LEGACY_LOCK/pid" 2>/dev/null || true)"
+LEGACY_PID="${LEGACY_PID%% *}"
+if [ -d "$LEGACY_LOCK" ]; then
+    if [ -n "$LEGACY_PID" ] && kill -0 "$LEGACY_PID" 2>/dev/null; then
+        echo "night-loop-tick: legacy lock owned by live pid $LEGACY_PID — keep"
+    else
+        rm -rf "$LEGACY_LOCK"
+    fi
+fi
 
 if [ -d "$LOCK" ]; then
     # No live pid here (the scan above already returned on one): either a
@@ -89,21 +182,6 @@ case "$LAST" in ''|*[!0-9]*) LAST=0 ;; esac
 if [ $((NOW - LAST)) -lt "$COOLDOWN" ]; then
     echo "night-loop-tick: cooldown ($((NOW - LAST))s elapsed < ${COOLDOWN}s) — skip"
     exit 0
-fi
-
-# Wedge detection (2026-12-01): a live lock pid with no log growth for 3h is
-# hung (observed: 8h parked on a foreground StartJetty exec while the cell
-# was already healthy). Notify-only: page the owner, never auto-kill, never
-# start a second cycle — the owner decides: kill the hung leaf (preserve
-# seat work) or kill the iteration (release the lock).
-if [ -n "${PID:-}" ] && kill -0 "$PID" 2>/dev/null && [ -f "$LOG" ]; then
-    LOG_MTIME="$(stat -c %Y "$LOG" 2>/dev/null || echo "$NOW")"
-    case "$LOG_MTIME" in ''|*[!0-9]*) LOG_MTIME="$NOW" ;; esac
-    LOG_AGE=$((NOW - LOG_MTIME))
-    if [ "$LOG_AGE" -gt 10800 ]; then
-        echo "night-loop-tick: WEDGED? lock pid ${PID} live but log silent ${LOG_AGE}s — owner attention needed, not starting a cycle"
-        exit 0
-    fi
 fi
 
 mkdir "$LOCK" 2>/dev/null || { echo "night-loop-tick: lost lock race — skip"; exit 0; }
