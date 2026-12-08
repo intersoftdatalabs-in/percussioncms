@@ -1629,12 +1629,12 @@ async function runStageBatch(
           ? err.message
           : status != null
             ? `HTTP ${status}`
-            : "stage failed";
+            : message(EXPLORER_MSG.BULK_STAGE_FAILED);
       failures.push({
         id: (item.id ?? "").trim(),
         name: (item.name ?? item.id ?? "item").trim() || "item",
         status,
-        message: text || "stage failed",
+        message: text || message(EXPLORER_MSG.BULK_STAGE_FAILED),
       });
     }
   }

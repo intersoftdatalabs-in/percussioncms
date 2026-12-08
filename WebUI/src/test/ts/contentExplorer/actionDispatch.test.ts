@@ -46,6 +46,7 @@ import {
   parseTemplateIdFromAction,
 } from "../../../main/ts/contentExplorer/actionDispatch";
 import { EXPLORER_MSG } from "../../../main/ts/contentExplorer/messages";
+import { message } from "../../../main/ts/i18n/message";
 
 function item(overrides: Partial<PSPathItem> = {}): PSPathItem {
   return {
@@ -2958,6 +2959,32 @@ describe("actionDispatch", () => {
     expect(result.messageKey).toBe(EXPLORER_MSG.STAGE_BATCH_INCOMPLETE);
     expect(result.messageText ?? "").toMatch(/About \(HTTP 409\)/);
     expect(result.messageText ?? "").not.toMatch(/Home \(HTTP/);
+  });
+
+  it("multi-select Stage fallback names a non-Error row failure with catalog copy (#7894)", async () => {
+    const onStage = vi.fn(async (row: PSPathItem) => {
+      if (row.id === "43") {
+        // Non-Error, non-ApiError throw: the fallback reports the
+        // BULK_STAGE_FAILED catalog text instead of bare English.
+        throw "boom";
+      }
+    });
+    const result = await dispatchAction(action({ name: "Stage" }), {
+      item: item(),
+      selectedItems: [
+        item({ id: "42", name: "Home" }),
+        item({ id: "43", name: "About" }),
+      ],
+      onStage,
+      confirm: () => true,
+    });
+    expect(onStage).toHaveBeenCalledTimes(2);
+    expect(result.refresh).toBe(true);
+    expect(result.messageKey).toBe(EXPLORER_MSG.STAGE_BATCH_INCOMPLETE);
+    expect(result.messageText ?? "").toMatch(/About/);
+    expect(result.messageText ?? "").toContain(
+      message(EXPLORER_MSG.BULK_STAGE_FAILED),
+    );
   });
 
   it("multi-select of only folders does not stage", async () => {
