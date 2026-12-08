@@ -3978,41 +3978,61 @@ public class ContentTypeAdaptor implements IContentTypesAdaptor {
     ContentTypeChoiceCatalog cat = new ContentTypeChoiceCatalog();
     cat.setType(choiceTypeName(choices.getType()));
     cat.setSortOrder(sortOrderName(choices.getSortOrder()));
-    if (choices.getType() == PSChoices.TYPE_GLOBAL) {
-      if (choices.getGlobal() >= 0) {
-        cat.setGlobalId(choices.getGlobal());
-      }
-    } else if (choices.getType() == PSChoices.TYPE_LOCAL) {
-      List<ContentTypeChoiceEntry> entries = new ArrayList<>();
-      for (Iterator<?> it = choices.getLocal(); it.hasNext(); ) {
-        Object o = it.next();
-        if (o instanceof PSEntry e) {
-          String label = e.getLabel() != null ? e.getLabel().getText() : null;
-          entries.add(new ContentTypeChoiceEntry(e.getValue(), label));
-        }
-      }
-      cat.setEntries(entries);
-    } else if (choices.getType() == PSChoices.TYPE_LOOKUP
-        || choices.getType() == PSChoices.TYPE_INTERNAL_LOOKUP) {
-      if (choices.getLookup() != null) {
-        cat.setLookupHref(choices.getLookup().getHref());
-        cat.setLookupName(choices.getLookup().getName());
-      }
-    } else if (choices.getType() == PSChoices.TYPE_TABLE_INFO) {
-      PSChoiceTableInfo ti = choices.getTableInfo();
-      if (ti != null) {
-        ContentTypeChoiceTable table = new ContentTypeChoiceTable();
-        table.setDataSource(ti.getDataSource());
-        table.setTableName(ti.getTableName());
-        table.setLabelColumn(ti.getLableColumn());
-        table.setValueColumn(ti.getValueColumn());
-        cat.setTable(table);
-      }
-    }
+    populateChoiceCatalogByType(cat, choices);
     cat.setNullEntry(toNullEntry(choices.getNullEntry()));
     cat.setDefaultSelected(toDefaultSelected(choices));
     cat.setFilter(toChoiceFilter(choices.getChoiceFilter()));
     return cat;
+  }
+
+  static void populateChoiceCatalogByType(ContentTypeChoiceCatalog cat, PSChoices choices) {
+    if (choices.getType() == PSChoices.TYPE_GLOBAL) {
+      populateGlobalChoiceCatalog(cat, choices);
+    } else if (choices.getType() == PSChoices.TYPE_LOCAL) {
+      populateLocalChoiceCatalog(cat, choices);
+    } else if (choices.getType() == PSChoices.TYPE_LOOKUP
+        || choices.getType() == PSChoices.TYPE_INTERNAL_LOOKUP) {
+      populateLookupChoiceCatalog(cat, choices);
+    } else if (choices.getType() == PSChoices.TYPE_TABLE_INFO) {
+      populateTableInfoChoiceCatalog(cat, choices);
+    }
+  }
+
+  static void populateGlobalChoiceCatalog(ContentTypeChoiceCatalog cat, PSChoices choices) {
+    if (choices.getGlobal() >= 0) {
+      cat.setGlobalId(choices.getGlobal());
+    }
+  }
+
+  static void populateLocalChoiceCatalog(ContentTypeChoiceCatalog cat, PSChoices choices) {
+    List<ContentTypeChoiceEntry> entries = new ArrayList<>();
+    for (Iterator<?> it = choices.getLocal(); it.hasNext(); ) {
+      Object o = it.next();
+      if (o instanceof PSEntry e) {
+        String label = e.getLabel() != null ? e.getLabel().getText() : null;
+        entries.add(new ContentTypeChoiceEntry(e.getValue(), label));
+      }
+    }
+    cat.setEntries(entries);
+  }
+
+  static void populateLookupChoiceCatalog(ContentTypeChoiceCatalog cat, PSChoices choices) {
+    if (choices.getLookup() != null) {
+      cat.setLookupHref(choices.getLookup().getHref());
+      cat.setLookupName(choices.getLookup().getName());
+    }
+  }
+
+  static void populateTableInfoChoiceCatalog(ContentTypeChoiceCatalog cat, PSChoices choices) {
+    PSChoiceTableInfo ti = choices.getTableInfo();
+    if (ti != null) {
+      ContentTypeChoiceTable table = new ContentTypeChoiceTable();
+      table.setDataSource(ti.getDataSource());
+      table.setTableName(ti.getTableName());
+      table.setLabelColumn(ti.getLableColumn());
+      table.setValueColumn(ti.getValueColumn());
+      cat.setTable(table);
+    }
   }
 
   static PSChoices fromChoiceCatalog(ContentTypeChoiceCatalog catalog) {
@@ -4023,67 +4043,91 @@ public class ContentTypeAdaptor implements IContentTypesAdaptor {
     if (type.isEmpty() || "none".equalsIgnoreCase(type)) {
       return null;
     }
-    PSChoices choices;
+    PSChoices choices = newChoicesForCatalogType(catalog, type);
+    applyChoiceCatalogOptions(choices, catalog);
+    return choices;
+  }
+
+  static PSChoices newChoicesForCatalogType(ContentTypeChoiceCatalog catalog, String type) {
     if ("global".equalsIgnoreCase(type)) {
-      if (catalog.getGlobalId() == null || catalog.getGlobalId() < 0) {
-        throw new IllegalArgumentException("choices.globalId is required for type global");
-      }
-      choices = new PSChoices(catalog.getGlobalId());
-    } else if ("local".equalsIgnoreCase(type)) {
-      List<ContentTypeChoiceEntry> entries = catalog.getEntries();
-      if (entries == null || entries.isEmpty()) {
-        throw new IllegalArgumentException("choices.entries is required for type local");
-      }
-      PSCollection<PSEntry> local = new PSCollection<>(PSEntry.class);
-      for (int i = 0; i < entries.size(); i++) {
-        ContentTypeChoiceEntry e = entries.get(i);
-        if (e == null || e.getValue() == null) {
-          throw new IllegalArgumentException("choices.entries[" + i + "] value is required");
-        }
-        String label = e.getLabel() != null ? e.getLabel() : e.getValue();
-        local.add(new PSEntry(e.getValue(), new PSDisplayText(label)));
-      }
-      choices = new PSChoices(local);
-    } else if ("lookup".equalsIgnoreCase(type) || "internalLookup".equalsIgnoreCase(type)) {
-      if (StringUtils.isBlank(catalog.getLookupHref())) {
-        throw new IllegalArgumentException("choices.lookupHref is required for type " + type);
-      }
-      int lookupType =
-          "internalLookup".equalsIgnoreCase(type)
-              ? PSChoices.TYPE_INTERNAL_LOOKUP
-              : PSChoices.TYPE_LOOKUP;
-      String lookupName =
-          StringUtils.isBlank(catalog.getLookupName()) ? null : catalog.getLookupName().trim();
-      choices =
-          new PSChoices(
-              new PSUrlRequest(
-                  lookupName, catalog.getLookupHref(), new PSCollection<>(PSParam.class)),
-              lookupType);
-    } else if ("tableinfo".equalsIgnoreCase(type)) {
-      ContentTypeChoiceTable table = catalog.getTable();
-      if (table == null
-          || StringUtils.isBlank(table.getTableName())
-          || StringUtils.isBlank(table.getLabelColumn())
-          || StringUtils.isBlank(table.getValueColumn())) {
-        throw new IllegalArgumentException(
-            "choices.table tableName, labelColumn, and valueColumn are required for type tableinfo");
-      }
-      String ds = table.getDataSource() != null ? table.getDataSource() : "";
-      choices =
-          new PSChoices(
-              new PSChoiceTableInfo(
-                  ds, table.getTableName(), table.getLabelColumn(), table.getValueColumn()));
-    } else {
-      throw new IllegalArgumentException(
-          "choices.type must be global, local, lookup, internalLookup, tableinfo, or none");
+      return newGlobalChoices(catalog);
     }
+    if ("local".equalsIgnoreCase(type)) {
+      return newLocalChoices(catalog);
+    }
+    if ("lookup".equalsIgnoreCase(type) || "internalLookup".equalsIgnoreCase(type)) {
+      return newLookupChoices(catalog, type);
+    }
+    if ("tableinfo".equalsIgnoreCase(type)) {
+      return newTableInfoChoices(catalog);
+    }
+    throw new IllegalArgumentException(
+        "choices.type must be global, local, lookup, internalLookup, tableinfo, or none");
+  }
+
+  static PSChoices newGlobalChoices(ContentTypeChoiceCatalog catalog) {
+    if (catalog.getGlobalId() == null || catalog.getGlobalId() < 0) {
+      throw new IllegalArgumentException("choices.globalId is required for type global");
+    }
+    return new PSChoices(catalog.getGlobalId());
+  }
+
+  static PSChoices newLocalChoices(ContentTypeChoiceCatalog catalog) {
+    List<ContentTypeChoiceEntry> entries = catalog.getEntries();
+    if (entries == null || entries.isEmpty()) {
+      throw new IllegalArgumentException("choices.entries is required for type local");
+    }
+    PSCollection<PSEntry> local = new PSCollection<>(PSEntry.class);
+    for (int i = 0; i < entries.size(); i++) {
+      local.add(newLocalEntry(entries.get(i), i));
+    }
+    return new PSChoices(local);
+  }
+
+  static PSEntry newLocalEntry(ContentTypeChoiceEntry e, int index) {
+    if (e == null || e.getValue() == null) {
+      throw new IllegalArgumentException("choices.entries[" + index + "] value is required");
+    }
+    String label = e.getLabel() != null ? e.getLabel() : e.getValue();
+    return new PSEntry(e.getValue(), new PSDisplayText(label));
+  }
+
+  static PSChoices newLookupChoices(ContentTypeChoiceCatalog catalog, String type) {
+    if (StringUtils.isBlank(catalog.getLookupHref())) {
+      throw new IllegalArgumentException("choices.lookupHref is required for type " + type);
+    }
+    int lookupType =
+        "internalLookup".equalsIgnoreCase(type)
+            ? PSChoices.TYPE_INTERNAL_LOOKUP
+            : PSChoices.TYPE_LOOKUP;
+    String lookupName =
+        StringUtils.isBlank(catalog.getLookupName()) ? null : catalog.getLookupName().trim();
+    return new PSChoices(
+        new PSUrlRequest(lookupName, catalog.getLookupHref(), new PSCollection<>(PSParam.class)),
+        lookupType);
+  }
+
+  static PSChoices newTableInfoChoices(ContentTypeChoiceCatalog catalog) {
+    ContentTypeChoiceTable table = catalog.getTable();
+    if (table == null
+        || StringUtils.isBlank(table.getTableName())
+        || StringUtils.isBlank(table.getLabelColumn())
+        || StringUtils.isBlank(table.getValueColumn())) {
+      throw new IllegalArgumentException(
+          "choices.table tableName, labelColumn, and valueColumn are required for type tableinfo");
+    }
+    String ds = table.getDataSource() != null ? table.getDataSource() : "";
+    return new PSChoices(
+        new PSChoiceTableInfo(ds, table.getTableName(), table.getLabelColumn(), table.getValueColumn()));
+  }
+
+  static void applyChoiceCatalogOptions(PSChoices choices, ContentTypeChoiceCatalog catalog) {
     if (StringUtils.isNotBlank(catalog.getSortOrder())) {
       choices.setSortOrder(parseSortOrder(catalog.getSortOrder()));
     }
     choices.setNullEntry(fromNullEntry(catalog.getNullEntry()));
     choices.setDefaultSelected(fromDefaultSelected(catalog.getDefaultSelected()));
     choices.setChoiceFilter(fromChoiceFilter(catalog.getFilter()));
-    return choices;
   }
 
   static ContentTypeChoiceNullEntry toNullEntry(PSNullEntry entry) {
