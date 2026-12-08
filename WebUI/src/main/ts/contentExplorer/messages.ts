@@ -1148,6 +1148,13 @@ export const EXPLORER_MSG = {
    */
   STAGE_CHECKED_OUT:
     "perc.ui.explorer@Cannot stage {name}: checked out to {user}",
+  /**
+   * Bulk Stage locked-row detail (#7907, parent #4530): a checked row
+   * held by another user is skipped without stopping the batch. The row
+   * and batch reports already name the item, so the detail names only the
+   * holder (for example `About — Failed (Checked out to Editor2)`).
+   */
+  BULK_STAGE_CHECKED_OUT: "perc.ui.explorer@Checked out to {user}",
   TAKEDOWN_DIALOG_TITLE:
     "perc.ui.explorer@Take down (unpublish)",
   TAKEDOWN_DIALOG_CONFIRM:
@@ -1188,6 +1195,12 @@ export const EXPLORER_MSG = {
    */
   UNSTAGE_CHECKED_OUT:
     "perc.ui.explorer@Cannot remove {name} from staging: checked out to {user}",
+  /**
+   * Bulk Remove-from-Staging locked-row detail (#7907, parent #4530):
+   * same shape as {@link BULK_STAGE_CHECKED_OUT} — the skipped row is
+   * named in the report with only the holder in the detail.
+   */
+  BULK_UNSTAGE_CHECKED_OUT: "perc.ui.explorer@Checked out to {user}",
   CONFIRM_UNSTAGE_FOLDER:
     "perc.ui.explorer@Remove the items in this folder from staging? Nested folders are not included.",
   UNSTAGE_FOLDER_EMPTY:

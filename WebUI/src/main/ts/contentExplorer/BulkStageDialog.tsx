@@ -29,6 +29,7 @@ import {
   stageSelectedItems,
   type BulkStageReportInput,
   type BulkStageRow,
+  type StageLockLookup,
 } from "./itemPublish";
 import { EXPLORER_MSG } from "./messages";
 
@@ -49,6 +50,13 @@ export interface BulkStageDialogProps {
    * dialog owns confirm → run → report; tests inject a stub.
    */
   runBatch?: (eligible: PSPathItem[]) => Promise<BulkStageReportInput>;
+  /**
+   * Checkout-owner lookup for the bulk lock preflight (#7907). Defaults to
+   * the production endpoint inside {@code stageSelectedItems} /
+   * {@code removeFromStagingSelectedItems}; tests inject a stub to hold a
+   * row without stubbing the whole batch.
+   */
+  lookupLock?: StageLockLookup;
   onDone: (outcome: BulkStageOutcome) => void;
 }
 
@@ -84,6 +92,7 @@ export function BulkStageDialog({
   mode,
   items,
   runBatch,
+  lookupLock,
   onDone,
 }: BulkStageDialogProps): React.ReactElement {
   const plan = useMemo(() => partitionStageSelection(items), [items]);
@@ -135,11 +144,13 @@ export function BulkStageDialog({
         okIds = stubbed.okIds;
         failures = stubbed.failures;
       } else if (mode === "stage") {
-        const batch = await stageSelectedItems(eligible);
+        const batch = await stageSelectedItems(eligible, { lookupLock });
         okIds = batch.stagedIds;
         failures = batch.failures;
       } else {
-        const batch = await removeFromStagingSelectedItems(eligible);
+        const batch = await removeFromStagingSelectedItems(eligible, {
+          lookupLock,
+        });
         okIds = batch.removedIds;
         failures = batch.failures;
       }

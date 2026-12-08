@@ -2225,6 +2225,63 @@ describe("actionDispatch", () => {
     expect(onTakedown.mock.calls[0]?.[0]).toMatchObject({ id: "42" });
   });
 
+  it("bulk Stage names a locked row and still stages the rest (#7907)", async () => {
+    const onStage = vi.fn().mockResolvedValue(undefined);
+    const confirm = vi.fn().mockReturnValue(true);
+    const result = await dispatchAction(action({ name: "Stage" }), {
+      item: item({ id: "42", name: "Home" }),
+      selectedItems: [
+        item({ id: "42", name: "Home" }),
+        item({ id: "43", name: "About" }),
+      ],
+      onStage,
+      confirm,
+      lookupTakedownLock: (id: string) =>
+        Promise.resolve({
+          itemName: id,
+          checkOutUser: id === "43" ? "Editor2" : "",
+          currentUser: "Admin",
+        }),
+    });
+    expect(result.kind).toBe("rest");
+    expect(result.messageKey).toBe(EXPLORER_MSG.STAGE_BATCH_INCOMPLETE);
+    expect(result.messageText).toContain("About");
+    expect(result.messageText).toContain("Editor2");
+    expect(result.refresh).toBe(true);
+    expect(onStage).toHaveBeenCalledTimes(1);
+    expect(onStage.mock.calls[0]?.[0]).toMatchObject({ id: "42" });
+  });
+
+  it("bulk Remove from Staging names a locked row and still removes the rest (#7907)", async () => {
+    const onRemoveFromStaging = vi.fn().mockResolvedValue(undefined);
+    const confirm = vi.fn().mockReturnValue(true);
+    const result = await dispatchAction(
+      action({ name: "Remove_from_Staging" }),
+      {
+        item: item({ id: "42", name: "Home" }),
+        selectedItems: [
+          item({ id: "42", name: "Home" }),
+          item({ id: "43", name: "About" }),
+        ],
+        onRemoveFromStaging,
+        confirm,
+        lookupTakedownLock: (id: string) =>
+          Promise.resolve({
+            itemName: id,
+            checkOutUser: id === "43" ? "Editor2" : "",
+            currentUser: "Admin",
+          }),
+      },
+    );
+    expect(result.kind).toBe("rest");
+    expect(result.messageKey).toBe(EXPLORER_MSG.UNSTAGE_BATCH_INCOMPLETE);
+    expect(result.messageText).toContain("About");
+    expect(result.messageText).toContain("Editor2");
+    expect(result.refresh).toBe(true);
+    expect(onRemoveFromStaging).toHaveBeenCalledTimes(1);
+    expect(onRemoveFromStaging.mock.calls[0]?.[0]).toMatchObject({ id: "42" });
+  });
+
   it("Stage is blocked with a clear message when checked out to another user (#7891)", async () => {
     const onStage = vi.fn();
     const confirm = vi.fn();

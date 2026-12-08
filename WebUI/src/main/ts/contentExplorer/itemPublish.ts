@@ -792,17 +792,96 @@ function failureFromStage(item: PSPathItem, err: unknown): StageItemFailure {
 }
 
 /**
+ * Checked-out / locked lookup for one bulk Stage or Remove-from-Staging
+ * row (#7907, parent #4530): same shape as {@link TakedownLockLookup} —
+ * the production checkout-owner endpoint by default, a stub in tests.
+ */
+export type StageLockLookup = (
+  itemId: string,
+) => Promise<CheckoutOwnerInfo>;
+
+async function bulkStageLockFailure(
+  item: PSPathItem,
+  lookupLock: StageLockLookup,
+  messageKey: string,
+): Promise<StageItemFailure | null> {
+  const label = stageItemLabel(item);
+  try {
+    const lock = await lookupLock((item.id ?? "").trim());
+    const holder = (lock.checkOutUser ?? "").trim();
+    const me = (lock.currentUser ?? "").trim();
+    if (holder && holder.toLowerCase() !== me.toLowerCase()) {
+      return {
+        id: (item.id ?? "").trim(),
+        name: label,
+        message: message(messageKey).split("{user}").join(holder),
+      };
+    }
+  } catch {
+    // Fail open: proceed to stage/unstage.
+  }
+  return null;
+}
+
+/**
+ * Checked-out / locked preflight for one bulk Stage row (#7907, parent
+ * #4530): mirrors {@link takedownBulkLockFailure} (#7903) at batch
+ * granularity. Returns the failure entry naming the holder when another
+ * user holds the checkout, and null when the row may run (not checked
+ * out, own checkout — case-insensitive like the server mapping — or a
+ * failed lookup, which never blocks: classic-Finder parity).
+ */
+export async function stageBulkLockFailure(
+  item: PSPathItem,
+  lookupLock: StageLockLookup = lookupCheckoutOwner,
+): Promise<StageItemFailure | null> {
+  return bulkStageLockFailure(
+    item,
+    lookupLock,
+    EXPLORER_MSG.BULK_STAGE_CHECKED_OUT,
+  );
+}
+
+/**
+ * Checked-out / locked preflight for one bulk Remove-from-Staging row
+ * (#7907, parent #4530): same shape as {@link stageBulkLockFailure} —
+ * the locked row is named and skipped, the rest of the batch still runs.
+ */
+export async function unstageBulkLockFailure(
+  item: PSPathItem,
+  lookupLock: StageLockLookup = lookupCheckoutOwner,
+): Promise<StageItemFailure | null> {
+  return bulkStageLockFailure(
+    item,
+    lookupLock,
+    EXPLORER_MSG.BULK_UNSTAGE_CHECKED_OUT,
+  );
+}
+
+/**
  * Stage every selected item. Folders are skipped. A 403/404/409 (or
  * application-level preflight failure) on one item is recorded and the
  * rest of the selection still runs.
+ *
+ * <p>Rows checked out to another user are named and skipped before any
+ * staging HTTP fires (#7907, parent #4530): the lock lookup defaults to
+ * the production checkout-owner endpoint and fails open; tests inject a
+ * stub via {@code opts.lookupLock}.</p>
  */
 export async function stageSelectedItems(
   items: readonly PSPathItem[],
+  opts?: { lookupLock?: StageLockLookup },
 ): Promise<StageBatchResult> {
   const plan = partitionStageSelection(items);
+  const lookupLock = opts?.lookupLock ?? lookupCheckoutOwner;
   const stagedIds: string[] = [];
   const failures: StageItemFailure[] = [];
   for (const item of plan.eligible) {
+    const locked = await stageBulkLockFailure(item, lookupLock);
+    if (locked) {
+      failures.push(locked);
+      continue;
+    }
     try {
       const staged = await stageSelectedItem(item);
       if (!staged) {
@@ -997,14 +1076,26 @@ function failureFromRemove(item: PSPathItem, err: unknown): StageItemFailure {
  * Remove every selected item from staging. Folders are skipped. A
  * 403/404/409 (or application-level preflight failure) on one item is
  * recorded and the rest of the selection still runs.
+ *
+ * <p>Rows checked out to another user are named and skipped before any
+ * unstage HTTP fires (#7907, parent #4530): same fail-open lock lookup
+ * as {@link stageSelectedItems}; tests inject a stub via
+ * {@code opts.lookupLock}.</p>
  */
 export async function removeFromStagingSelectedItems(
   items: readonly PSPathItem[],
+  opts?: { lookupLock?: StageLockLookup },
 ): Promise<RemoveFromStagingBatchResult> {
   const plan = partitionStageSelection(items);
+  const lookupLock = opts?.lookupLock ?? lookupCheckoutOwner;
   const removedIds: string[] = [];
   const failures: StageItemFailure[] = [];
   for (const item of plan.eligible) {
+    const locked = await unstageBulkLockFailure(item, lookupLock);
+    if (locked) {
+      failures.push(locked);
+      continue;
+    }
     try {
       const removed = await removeFromStagingSelectedItem(item);
       if (!removed) {
