@@ -952,6 +952,7 @@ Keyboard map (same in every session locale):
 | Link, caption, table-properties, and all six Percussion dialogs | **Enter** applies, **Escape** closes and returns focus to the invoking button | Opening a dialog moves focus into its first field |
 | **Browse** content picker (inside the inline link/image dialogs) | **Enter** opens, arrows/**Tab** move across folders, hits, and controls, **Enter** picks, **Escape** closes only the picker and returns focus to **Browse** | The host link/image dialog stays open |
 | Tables | **Tab** / **Shift+Tab** | Move to the next/previous cell in row-major order; the landed cell carries a visible selected-cell highlight. Header rows render native header cells (with `scope` plus an optional table summary name), so screen readers announce row/column position |
+| Editor-surface shortcuts (#7862) | **Ctrl+Shift+L** / **Ctrl+Shift+I** / **Ctrl+Shift+T** / **Ctrl+Shift+H** (pressed while the caret is in the editor body) | Open the inline link, inline image, inline template, and insert-HTML dialogs respectively — the same panels as their Percussion-toolbar buttons. Each trigger advertises its shortcut via `aria-keyshortcuts`, so screen readers announce it on the button |
 
 Screen-reader behavior: toolbars announce their names ("Formatting
 toolbar", "Percussion content") and every button announces its pressed or
@@ -960,6 +961,11 @@ the save-blocked summary region and each inline row error are live alerts,
 invalid controls name themselves invalid and point at the live message
 with `aria-describedby`, and choosing a summary entry (or a blocked save)
 moves focus into the invalid field, including the TipTap editable body.
+Editor-surface shortcuts need no help page to discover: the inline link,
+inline image, inline template, and insert-HTML triggers advertise
+**Ctrl+Shift+L/I/T/H** through `aria-keyshortcuts` (#7862), and the
+read-only body announces as a read-only textbox with the same label as
+the editing view.
 
 Evidence matrix (re-run on editor-surface changes):
 
@@ -970,6 +976,7 @@ Evidence matrix (re-run on editor-surface changes):
 | Screen-reader announcements | `TipTapEditorChrome.a11y.test.tsx` (invalid-host `aria-invalid`/`aria-describedby` wiring, summary entry order, jump-to-body focus) | `editor-host-tiptap-editor-chrome-a11y.spec.js` (summary `role="alert"` smoke, entry jumps into the TipTap body) plus `editor-host-field-error-summary-tiptap-jump.spec.js` |
 | Focus order with editor chrome | `TipTapEditorChrome.a11y.test.tsx` (parity toolbar → Percussion bar → body, one Tab stop per toolbar) | `editor-host-tiptap-editor-chrome-a11y.spec.js` (**Tab**/**Shift+Tab** walk) |
 | Percussion plugin dialogs keyboard + screen-reader contract | `TipTapPercussionBar.a11y.test.tsx` (`it.each` over all six dialogs: labelled `role="dialog"`, focus-in, **Escape** focus-return, caret-key isolation, picker focus contract) | `editor-host-tiptap-perc-dialogs-a11y.spec.js` (#7820: per-dialog label/focus-in/**Tab**/**Escape** legs for inline image, inline template, insert HTML, global variable, and HTML source — inline link already legged in `editor-host-tiptap-a11y.spec.js`) plus the WCAG 2.2 AA axe gate with the image dialog open |
+| Host shortcuts + read-only screen-reader pass (#7862) | `TipTapHostKeyboardSr.a11y.test.tsx` (full + read-only host WCAG 2.2 AA gates, `aria-keyshortcuts` on all four shortcut triggers, shortcut-open with focus-in and **Escape** focus-return, modifier guard, read-only textbox announcement, one-Tab-stop-per-toolbar host order) | `editor-host-tiptap-host-keyboard-sr-a11y.spec.js` (host WCAG 2.2 AA gate, `aria-keyshortcuts` attributes live, **Ctrl+Shift+L** opens with focus-in and **Escape** focus-return, **Tab**/**Shift+Tab** chrome walk, zero console/page errors) |
 
 ## Sites list and Create Site
 

@@ -51,7 +51,11 @@
  * the picker on open and Escape closes only the picker, returning focus
  * to the Browse button. The bar keeps a single tab stop via roving tabindex
  * (WAI-APG toolbar pattern over its own slot), so Tab enters each editor
- * toolbar exactly once.</p>
+ * toolbar exactly once. The four editor-surface shortcuts
+ * ({@code Ctrl+Shift+L/T/I/H}) are advertised on their triggers via
+ * {@code aria-keyshortcuts} (#7862 WCAG 2.2 AA evidence pass) so screen
+ * readers announce them; the key handling itself stays scoped to the
+ * ProseMirror surface.</p>
  */
 
 import type { Editor } from "@tiptap/core";
@@ -269,6 +273,7 @@ export function TipTapPercussionBar({
           buttonRef={triggerRefFor("inline-link")}
           ariaExpanded={panel === "inline-link"}
           ariaControls={percDialogId("inline-link", name)}
+          keyShortcuts="Control+Shift+L"
           onPress={() => openPanel("inline-link")}
         />
         <TipTapToolButton
@@ -281,6 +286,7 @@ export function TipTapPercussionBar({
           buttonRef={triggerRefFor("inline-image")}
           ariaExpanded={panel === "inline-image"}
           ariaControls={percDialogId("inline-image", name)}
+          keyShortcuts="Control+Shift+I"
           onPress={() => openPanel("inline-image")}
         />
         <TipTapToolButton
@@ -293,6 +299,7 @@ export function TipTapPercussionBar({
           buttonRef={triggerRefFor("inline-template")}
           ariaExpanded={panel === "inline-template"}
           ariaControls={percDialogId("inline-template", name)}
+          keyShortcuts="Control+Shift+T"
           onPress={() => openPanel("inline-template")}
         />
         <TipTapToolButton
@@ -305,6 +312,7 @@ export function TipTapPercussionBar({
           buttonRef={triggerRefFor("insert-html")}
           ariaExpanded={panel === "insert-html"}
           ariaControls={percDialogId("insert-html", name)}
+          keyShortcuts="Control+Shift+H"
           onPress={() => openPanel("insert-html")}
         />
         <TipTapToolButton

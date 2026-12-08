@@ -165,6 +165,13 @@ interface ToolButtonProps {
   /** Dialog-trigger wiring (link editor): expanded state + controlled id. */
   ariaExpanded?: boolean;
   ariaControls?: string;
+  /**
+   * Keyboard shortcut advertised to assistive technology (#7862, WCAG 2.2 AA
+   * evidence pass). Rendered as {@code aria-keyshortcuts} so screen readers
+   * announce the editor-surface shortcut (e.g. {@code Control+Shift+L});
+   * the shortcut itself is scoped to the ProseMirror surface.
+   */
+  keyShortcuts?: string;
 }
 
 function ToolButton({
@@ -180,6 +187,7 @@ function ToolButton({
   buttonRef,
   ariaExpanded,
   ariaControls,
+  keyShortcuts,
 }: ToolButtonProps): React.ReactElement {
   const roving = useContext(RovingContext);
   const resolvedTabIndex = roving ? (roving.roving === action ? 0 : -1) : tabIndex;
@@ -196,6 +204,7 @@ function ToolButton({
       tabIndex={resolvedTabIndex}
       aria-expanded={ariaExpanded}
       aria-controls={ariaControls}
+      aria-keyshortcuts={keyShortcuts}
       disabled={disabled}
       // Keep the editor selection: focusing the button would collapse it.
       onMouseDown={(e) => e.preventDefault()}
