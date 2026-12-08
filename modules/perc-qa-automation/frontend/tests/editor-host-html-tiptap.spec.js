@@ -32,7 +32,9 @@
  * schema with plugin markers intact, then saves through the same PUT —
  * #7340; adversarial script/event-handler/`javascript:` payloads entered
  * through the source panel are dropped on apply and never reach the PUT —
- * #7342). Cutover
+ * #7342). Source edits round-trip on reopen (write applies through the
+ * schema, reopen reads the live schema HTML back with markers intact —
+ * #7830). Cutover
  * coverage (#5758) lives in {@code editor-host-default-tiptap.spec.js};
  * parity tests stay below.</p>
  *
@@ -735,6 +737,70 @@ test.describe("React Content Editor TipTap editor", () => {
       expect(saved).not.toContain("javascript:");
       expect(saved).not.toContain("onerror");
       expect(saved).not.toContain("onclick");
+      await expect(page.getByText(/^Saved$/)).toBeVisible();
+      expect(pageErrors, `console/page errors: ${pageErrors.join(" | ")}`).toEqual([]);
+    },
+  );
+
+  test(
+    "tiptap source view round-trips edits on reopen (#7830)",
+    { tag: ["@explorer-content-editor", "@editor", "@html", "@tiptap"] },
+    async ({ page }) => {
+      const puts = [];
+      const pageErrors = watchErrors(page);
+      await stubEditorApis(page, {
+        onPut: (req) => puts.push(req),
+      });
+
+      await page.goto(editorSpaUrl(BASE_URL, "contentId=42&mode=edit"));
+      await expect(page.locator(`[data-testid="${TEST_IDS.host}"]`)).toBeVisible({
+        timeout: 20_000,
+      });
+      const editable = page.locator(`[data-testid="${TEST_IDS.fieldText}"]`);
+      await expect(editable).toContainText("Hi");
+      await expect(
+        page.locator('[data-testid="editor-tiptap-perc-text"]'),
+      ).toBeVisible();
+
+      // Seed a plugin marker so the round-trip has stored CMS markup.
+      await page.locator('[data-testid="tiptap-perc-more-link-text"]').click();
+      await expect(editable.locator(".perc-blog-more-link").first()).toBeVisible();
+
+      // Write through the source panel, then reopen: the panel reads the
+      // live schema HTML back, proving read/write parity in both directions.
+      await page.locator('[data-testid="tiptap-perc-source-text"]').click();
+      const sourceArea = page.locator(
+        '[data-testid="tiptap-perc-source-content-text"]',
+      );
+      await expect(sourceArea).toBeVisible();
+      const current = await sourceArea.inputValue();
+      expect(current).toContain("perc-blog-more-link");
+      await sourceArea.fill(current.replace("Hi", "Hi round trip"));
+      await page.locator('[data-testid="tiptap-perc-apply-text"]').click();
+      await expect(editable).toContainText("Hi round trip");
+
+      await page.locator('[data-testid="tiptap-perc-source-text"]').click();
+      const reopened = page.locator(
+        '[data-testid="tiptap-perc-source-content-text"]',
+      );
+      await expect(reopened).toBeVisible();
+      await expect(reopened).toHaveValue(/Hi round trip/);
+      await expect(reopened).toHaveValue(/perc-blog-more-link/);
+      await page.screenshot({
+        path: "test-results/live-proof-7830-source-round-trip.png",
+      });
+      await page.locator('[data-testid="tiptap-perc-apply-text"]').click();
+
+      await page.locator(`[data-testid="${TEST_IDS.save}"]`).click();
+      await expect.poll(() => puts.length).toBeGreaterThan(0);
+      const putReq = puts.find((r) => isItemFieldsPutUrl(r.url()));
+      expect(putReq).toBeTruthy();
+      const body = JSON.parse(putReq.postData() || "{}");
+      const payload = body.ItemEditorFields || body;
+      const text = (payload.fields || []).find((f) => f.name === "text");
+      const saved = (text && text.value) || "";
+      expect(saved).toContain("Hi round trip");
+      expect(saved).toContain("perc-blog-more-link");
       await expect(page.getByText(/^Saved$/)).toBeVisible();
       expect(pageErrors, `console/page errors: ${pageErrors.join(" | ")}`).toEqual([]);
     },

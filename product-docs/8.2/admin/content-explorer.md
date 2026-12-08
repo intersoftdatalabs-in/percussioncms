@@ -917,7 +917,7 @@ and already-stored HTML keeps working without a migration:
 | `percglobalvariables` | Percussion toolbar **Insert global variable** | `<span class="perc-global-variable-marker" title="NAME">value</span>` (the save-time span form). The picker lists the CMS table when the host provides it, otherwise takes a manual name. |
 | `percmorelink` | Percussion toolbar **Insert more link** (one click, no dialog) | Empty `<span class="perc-blog-more-link">` (self-closed on disk; the editor shows an uneditable "More" badge). |
 | `rxinserthtml` | Percussion toolbar **Insert HTML fragment** dialog | Raw fragment inserted through the schema; the save-side HTML checks still reject script / event markup before anything persists. |
-| CodeMirror source view | Percussion toolbar **View HTML source** | Plain-text panel (no CodeMirror dependency) showing the live schema HTML. Applying writes back through the schema — Percussion markers are preserved, unsafe markup is dropped — and persists with **Save** through the same fields API. |
+| CodeMirror source view | Percussion toolbar **View HTML source** | Plain-text panel (no CodeMirror dependency) showing the live schema HTML. Applying writes back through the schema — Percussion markers are preserved, unsafe markup is dropped — and persists with **Save** through the same fields API. Edits round-trip: reopening the panel reads the live schema HTML back with markers intact, and self-closed on-disk marker forms are prepared before parsing so trailing content survives the write-back (#7830). |
 
 ### TipTap editor language (session locale)
 

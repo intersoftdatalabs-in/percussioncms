@@ -262,6 +262,30 @@ describe("TipTapPercussionBar", () => {
     }
   });
 
+  it("source view prepares the self-closed more-link disk form (#7830)", () => {
+    const editor = makeEditor("<p>Before</p>");
+    try {
+      render(<TipTapPercussionBar editor={editor} name="text" />);
+      fireEvent.click(screen.getByTestId("tiptap-perc-source-text"));
+      const area = screen.getByTestId(
+        "tiptap-perc-source-content-text",
+      ) as HTMLTextAreaElement;
+      fireEvent.change(area, {
+        target: {
+          value:
+            '<p>Teaser<span class="perc-blog-more-link"/></p>' +
+            "<p>After marker</p>",
+        },
+      });
+      fireEvent.click(screen.getByTestId("tiptap-perc-apply-text"));
+      const html = editor.getHTML();
+      expect(html).toContain("perc-blog-more-link");
+      expect(html).toContain("After marker");
+    } finally {
+      editor.destroy();
+    }
+  });
+
   it("source view drops unsafe markup on write-back (#7340)", () => {
     const editor = makeEditor();
     try {
