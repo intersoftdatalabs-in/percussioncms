@@ -138,6 +138,7 @@ import java.io.IOException;
 import java.io.StringReader;
 import java.net.URI;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.Collections;
 import java.util.Comparator;
 import java.util.HashMap;
@@ -6821,29 +6822,45 @@ public class ContentTypeAdaptor implements IContentTypesAdaptor {
       return "unknown error";
     }
     if (e.getErrors() == null || e.getErrors().isEmpty()) {
-      return StringUtils.isNotBlank(e.getMessage()) ? e.getMessage() : "unknown error";
+      return fallbackSaveErrorMessage(e);
     }
-    List<String> parts = new ArrayList<>();
-    for (Object err : e.getErrors().values()) {
-      if (err instanceof PSErrorException pe) {
-        String msg = pe.getErrorMessage();
-        if (StringUtils.isBlank(msg)) {
-          msg = pe.getMessage();
-        }
-        if (StringUtils.isNotBlank(msg)) {
-          parts.add(msg.trim());
-        }
-      } else if (err != null) {
-        String msg = String.valueOf(err).trim();
-        if (!msg.isEmpty()) {
-          parts.add(msg);
-        }
-      }
-    }
+    List<String> parts = collectSaveErrorParts(e.getErrors().values());
     if (parts.isEmpty()) {
-      return StringUtils.isNotBlank(e.getMessage()) ? e.getMessage() : "unknown error";
+      return fallbackSaveErrorMessage(e);
     }
     return String.join("; ", parts);
+  }
+
+  /** Package-visible for unit tests. Fallback detail when no per-error message survives. */
+  static String fallbackSaveErrorMessage(PSErrorsException e) {
+    return StringUtils.isNotBlank(e.getMessage()) ? e.getMessage() : "unknown error";
+  }
+
+  /** Package-visible for unit tests. One trimmed message per error-map value, blanks dropped. */
+  static List<String> collectSaveErrorParts(Collection<Object> errors) {
+    List<String> parts = new ArrayList<>();
+    for (Object err : errors) {
+      String msg = formatSingleSaveError(err);
+      if (StringUtils.isNotBlank(msg)) {
+        parts.add(msg.trim());
+      }
+    }
+    return parts;
+  }
+
+  /** Package-visible for unit tests. Best message for one error-map value, never blank. */
+  static String formatSingleSaveError(Object err) {
+    if (err instanceof PSErrorException pe) {
+      String msg = pe.getErrorMessage();
+      if (StringUtils.isBlank(msg)) {
+        msg = pe.getMessage();
+      }
+      return StringUtils.isNotBlank(msg) ? msg.trim() : "";
+    }
+    if (err == null) {
+      return "";
+    }
+    return String.valueOf(err).trim();
   }
 
   /**
@@ -6902,18 +6919,24 @@ public class ContentTypeAdaptor implements IContentTypesAdaptor {
       return null;
     }
     for (Object err : errors.values()) {
-      if (err instanceof Throwable t) {
-        if (StringUtils.isNotBlank(t.getMessage())) {
-          return t.getMessage().trim();
-        }
-      } else if (err != null) {
-        String text = err.toString().trim();
-        if (!text.isEmpty()) {
-          return text;
-        }
+      String text = firstSaveErrorText(err);
+      if (text != null) {
+        return text;
       }
     }
     return null;
+  }
+
+  /** Package-visible for unit tests. First non-blank message for one batched save error. */
+  static String firstSaveErrorText(Object err) {
+    if (err instanceof Throwable t) {
+      return StringUtils.isNotBlank(t.getMessage()) ? t.getMessage().trim() : null;
+    }
+    if (err == null) {
+      return null;
+    }
+    String text = err.toString().trim();
+    return text.isEmpty() ? null : text;
   }
 
   /**
