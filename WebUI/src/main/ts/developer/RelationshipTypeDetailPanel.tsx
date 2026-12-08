@@ -36,6 +36,7 @@ import type {
   RelationshipTypeDef,
   RelationshipTypeEffectCondition,
   RelationshipTypeEffectSummary,
+  RelationshipTypePropertySummary,
 } from "../api/developer/types";
 import {
   backButton,
@@ -234,6 +235,70 @@ function effectRowsIncomplete(rows: EffectEditorRow[]): boolean {
   );
 }
 
+type UserPropRow = {
+  name: string;
+  value: string;
+};
+
+function userPropRowsFromDetail(
+  props: RelationshipTypePropertySummary[] | undefined,
+): UserPropRow[] {
+  if (props == null) return [];
+  const list = Array.isArray(props) ? props : [props];
+  return list
+    .filter((p) => p != null && typeof p === "object")
+    .map((p) => ({ name: p.name || "", value: p.value ?? "" }))
+    .filter((r) => r.name.trim().length > 0 || r.value.trim().length > 0);
+}
+
+function serializeUserPropRows(rows: UserPropRow[]): string {
+  return JSON.stringify(
+    [...rows]
+      .map((r) => ({ name: r.name.trim(), value: r.value }))
+      .sort((a, b) =>
+        a.name.localeCompare(b.name, undefined, { sensitivity: "base" }),
+      ),
+  );
+}
+
+function completeUserPropRows(rows: UserPropRow[]): RelationshipTypePropertySummary[] {
+  return [...rows]
+    .filter((r) => r.name.trim() || r.value.trim())
+    .map((r) => ({ name: r.name.trim(), value: r.value }));
+}
+
+function userPropsIncomplete(rows: UserPropRow[]): boolean {
+  return completeUserPropRows(rows).some((r) => !(r.name || "").trim());
+}
+
+function userPropsDuplicated(rows: UserPropRow[]): boolean {
+  const seen = new Set<string>();
+  for (const r of completeUserPropRows(rows)) {
+    // Case-sensitive: PSPropertySet.getProperty uses String.equals, so
+    // `slotid` and `SlotId` are distinct server-side and must stay editable.
+    const key = (r.name || "").trim();
+    if (!key) continue;
+    if (seen.has(key)) return true;
+    seen.add(key);
+  }
+  return false;
+}
+
+function applyUserPropsWrite(
+  body: RelationshipTypeWriteBody,
+  rows: UserPropRow[],
+  isNew: boolean,
+): void {
+  const propRows = completeUserPropRows(rows);
+  // Edit PUT: always send the round-tripped list (including []). Empty
+  // replaces (clears) on the server, and round-tripping keeps existing
+  // user properties that older saves would otherwise drop. Create sends
+  // only non-empty (create ignores empty the same way).
+  if (!isNew || propRows.length > 0) {
+    body.userProperties = propRows;
+  }
+}
+
 function writeErrorFallback(err: unknown, isNew: boolean): string {
   if (isApiError(err)) {
     if (err.status === 409) {
@@ -296,6 +361,7 @@ export function RelationshipTypeDetailPanel({
   const [useDependentRevision, setUseDependentRevision] = useState(false);
   const [cloneRows, setCloneRows] = useState<CloneOverrideRow[]>([]);
   const [effectRows, setEffectRows] = useState<EffectEditorRow[]>([]);
+  const [userPropRows, setUserPropRows] = useState<UserPropRow[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -328,6 +394,7 @@ export function RelationshipTypeDetailPanel({
         setUseDependentRevision(Boolean(d.useDependentRevision));
         setCloneRows(rowsFromDetail(d.cloneOverrides));
         setEffectRows(effectRowsFromDetail(d.effects));
+        setUserPropRows(userPropRowsFromDetail(d.userProperties));
         setLoading(false);
       })
       .catch((err: unknown) => {
@@ -352,8 +419,14 @@ export function RelationshipTypeDetailPanel({
   const loadedUseDependentRevision = Boolean(detail?.useDependentRevision);
   const loadedCloneSerialized = serializeRows(rowsFromDetail(detail?.cloneOverrides));
   const loadedEffectsSerialized = serializeEffectRows(effectRowsFromDetail(detail?.effects));
+  const loadedUserPropsSerialized = serializeUserPropRows(
+    userPropRowsFromDetail(detail?.userProperties),
+  );
   const cloneIncomplete = cloneRowsIncomplete(cloneRows);
   const effectsIncomplete = effectRowsIncomplete(effectRows);
+  const propsIncomplete = userPropsIncomplete(userPropRows);
+  const propsDuplicated = !propsIncomplete && userPropsDuplicated(userPropRows);
+  const userPropsBlocked = propsIncomplete || propsDuplicated;
   const dirty =
     isNew ||
     label !== loadedLabel ||
@@ -363,7 +436,8 @@ export function RelationshipTypeDetailPanel({
     useOwnerRevision !== loadedUseOwnerRevision ||
     useDependentRevision !== loadedUseDependentRevision ||
     serializeRows(cloneRows) !== loadedCloneSerialized ||
-    serializeEffectRows(effectRows) !== loadedEffectsSerialized;
+    serializeEffectRows(effectRows) !== loadedEffectsSerialized ||
+    serializeUserPropRows(userPropRows) !== loadedUserPropsSerialized;
 
   const canSave =
     userWritable &&
@@ -371,6 +445,7 @@ export function RelationshipTypeDetailPanel({
     dirty &&
     !cloneIncomplete &&
     !effectsIncomplete &&
+    !userPropsBlocked &&
     isRelationshipTypeWriteReady({
       isNew,
       name,
@@ -419,6 +494,7 @@ export function RelationshipTypeDetailPanel({
     if (!isNew) {
       body.effects = completeEffectRows(effectRows);
     }
+    applyUserPropsWrite(body, userPropRows, isNew);
     if (isNew) {
       body.name = normalizeRelationshipTypeName(name);
       const cf = normalizeRelationshipTypeName(copyFrom);
@@ -463,6 +539,7 @@ export function RelationshipTypeDetailPanel({
       setUseDependentRevision(Boolean(saved.useDependentRevision));
       setCloneRows(rowsFromDetail(saved.cloneOverrides));
       setEffectRows(effectRowsFromDetail(saved.effects));
+      setUserPropRows(userPropRowsFromDetail(saved.userProperties));
       setNotice(DEV_MSG.RT_SAVED);
       await onSaved?.(saved);
     } catch (err: unknown) {
@@ -877,6 +954,153 @@ export function RelationshipTypeDetailPanel({
     ) : null}
     </>
   );
+  const userPropsSection = (
+    <section style={{ marginTop: "16px" }} data-testid="developer-rt-userprops">
+      <h3 style={{ fontSize: "1rem" }}>{DEV_MSG.RT_USER_PROPS}</h3>
+      {userWritable ? (
+        <>
+          <p style={{ color: catalogColors.muted, fontSize: "0.85rem", margin: "0 0 8px" }}>
+            {DEV_MSG.RT_USER_PROPS_HINT}
+          </p>
+          {userPropRows.length === 0 ? (
+            <p
+              data-testid="developer-rt-userprop-empty"
+              style={{ color: catalogColors.empty, margin: "0 0 8px" }}
+            >
+              {DEV_MSG.RT_USER_PROP_EMPTY}
+            </p>
+          ) : (
+            <div style={{ overflowX: "auto" }}>
+              <table
+                data-testid="developer-rt-userprops-table"
+                style={{ width: "100%", borderCollapse: "collapse", fontSize: "0.9rem" }}
+              >
+                <thead>
+                  <tr style={tableHeaderRow}>
+                    <th style={{ padding: "8px" }}>{DEV_MSG.RT_COL_PROP}</th>
+                    <th style={{ padding: "8px" }}>{DEV_MSG.RT_COL_VALUE}</th>
+                    <th style={{ padding: "8px" }} />
+                  </tr>
+                </thead>
+                <tbody>
+                  {userPropRows.map((row, i) => (
+                    <tr key={`userprop-${i}`} style={tableRow}>
+                      <td style={{ padding: "8px" }}>
+                        <input
+                          data-testid={`developer-rt-userprop-name-${i}`}
+                          aria-label={DEV_MSG.RT_COL_PROP}
+                          style={{ ...inputStyle, fontFamily: "monospace", width: "100%" }}
+                          value={row.name}
+                          disabled={fieldsDisabled}
+                          onChange={(e) => {
+                            const next = [...userPropRows];
+                            next[i] = { ...next[i], name: e.target.value };
+                            setUserPropRows(next);
+                          }}
+                        />
+                      </td>
+                      <td style={{ padding: "8px" }}>
+                        <input
+                          data-testid={`developer-rt-userprop-value-${i}`}
+                          aria-label={DEV_MSG.RT_COL_VALUE}
+                          style={{ ...inputStyle, width: "100%" }}
+                          value={row.value}
+                          disabled={fieldsDisabled}
+                          onChange={(e) => {
+                            const next = [...userPropRows];
+                            next[i] = { ...next[i], value: e.target.value };
+                            setUserPropRows(next);
+                          }}
+                        />
+                      </td>
+                      <td style={{ padding: "8px" }}>
+                        <button
+                          type="button"
+                          data-testid={`developer-rt-userprop-remove-${i}`}
+                          aria-label={DEV_MSG.RT_USER_PROP_REMOVE}
+                          disabled={fieldsDisabled}
+                          onClick={() =>
+                            setUserPropRows(userPropRows.filter((_, idx) => idx !== i))
+                          }
+                          style={{
+                            padding: "6px 10px",
+                            background: "transparent",
+                            border: `1px solid ${catalogColors.softBorder}`,
+                            borderRadius: "4px",
+                            cursor: fieldsDisabled ? "not-allowed" : "pointer",
+                          }}
+                        >
+                          {DEV_MSG.RT_USER_PROP_REMOVE}
+                        </button>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+          <button
+            type="button"
+            data-testid="developer-rt-userprop-add"
+            disabled={fieldsDisabled}
+            onClick={() => setUserPropRows([...userPropRows, { name: "", value: "" }])}
+            style={{
+              marginTop: "8px",
+              padding: "6px 12px",
+              background: "transparent",
+              border: `1px solid ${catalogColors.softBorder}`,
+              borderRadius: "4px",
+              cursor: fieldsDisabled ? "not-allowed" : "pointer",
+            }}
+          >
+            {DEV_MSG.RT_USER_PROP_ADD}
+          </button>
+          {propsIncomplete ? (
+            <p
+              data-testid="developer-rt-userprop-incomplete"
+              style={{ color: "#c53030", fontSize: "0.85rem", margin: "8px 0 0" }}
+            >
+              {DEV_MSG.RT_USER_PROP_INCOMPLETE}
+            </p>
+          ) : null}
+          {!propsIncomplete && propsDuplicated ? (
+            <p
+              data-testid="developer-rt-userprop-incomplete"
+              style={{ color: "#c53030", fontSize: "0.85rem", margin: "8px 0 0" }}
+            >
+              {DEV_MSG.RT_USER_PROP_DUP}
+            </p>
+          ) : null}
+        </>
+      ) : userProps.length === 0 ? (
+        <p style={{ color: catalogColors.empty }}>{DEV_MSG.RT_NONE}</p>
+      ) : (
+        <div style={{ overflowX: "auto" }}>
+          <table
+            data-testid="developer-rt-userprops-table"
+            style={{ width: "100%", borderCollapse: "collapse", fontSize: "0.9rem" }}
+          >
+            <thead>
+              <tr style={tableHeaderRow}>
+                <th style={{ padding: "8px" }}>{DEV_MSG.RT_COL_PROP}</th>
+                <th style={{ padding: "8px" }}>{DEV_MSG.RT_COL_VALUE}</th>
+              </tr>
+            </thead>
+            <tbody>
+              {userProps.map((p, i) => (
+                <tr key={`${p.name ?? "up"}-${i}`} style={tableRow}>
+                  <td style={{ padding: "8px", fontFamily: "monospace" }}>
+                    {p.name || "—"}
+                  </td>
+                  <td style={{ padding: "8px" }}>{p.value ?? "—"}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </section>
+  );
   const detailSections = (
     <>
     {!isNew && detail ? (
@@ -1092,36 +1316,7 @@ export function RelationshipTypeDetailPanel({
           )}
         </section>
 
-        <section style={{ marginTop: "16px" }} data-testid="developer-rt-userprops">
-          <h3 style={{ fontSize: "1rem" }}>{DEV_MSG.RT_USER_PROPS}</h3>
-          {userProps.length === 0 ? (
-            <p style={{ color: catalogColors.empty }}>{DEV_MSG.RT_NONE}</p>
-          ) : (
-            <div style={{ overflowX: "auto" }}>
-              <table
-                data-testid="developer-rt-userprops-table"
-                style={{ width: "100%", borderCollapse: "collapse", fontSize: "0.9rem" }}
-              >
-                <thead>
-                  <tr style={tableHeaderRow}>
-                    <th style={{ padding: "8px" }}>{DEV_MSG.RT_COL_PROP}</th>
-                    <th style={{ padding: "8px" }}>{DEV_MSG.RT_COL_VALUE}</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {userProps.map((p, i) => (
-                    <tr key={`${p.name ?? "up"}-${i}`} style={tableRow}>
-                      <td style={{ padding: "8px", fontFamily: "monospace" }}>
-                        {p.name || "—"}
-                      </td>
-                      <td style={{ padding: "8px" }}>{p.value ?? "—"}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          )}
-        </section>
+        {userPropsSection}
 
         {gaps.length > 0 ? (
         <section style={{ marginTop: "16px" }} data-testid="developer-rt-gaps">
@@ -1195,6 +1390,7 @@ export function RelationshipTypeDetailPanel({
               ) : (
                 <>
                   {cloneSection}
+                  {userPropsSection}
                   {saveRow}
                 </>
               )}

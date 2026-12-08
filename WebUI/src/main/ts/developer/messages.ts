@@ -2383,6 +2383,15 @@ export const DEV_MSG_KEYS = {
   RT_EFFECTS: "perc.ui.developer@Effects",
   RT_SYS_PROPS: "perc.ui.developer@System properties",
   RT_USER_PROPS: "perc.ui.developer@User properties",
+  RT_USER_PROPS_HINT:
+    "perc.ui.developer@Custom name/value properties stored on this user type. Empty list clears on save.",
+  RT_USER_PROP_ADD: "perc.ui.developer@Add property",
+  RT_USER_PROP_REMOVE: "perc.ui.developer@Remove",
+  RT_USER_PROP_EMPTY: "perc.ui.developer@No user properties.",
+  RT_USER_PROP_INCOMPLETE:
+    "perc.ui.developer@Each user property needs a name (or remove the row).",
+  RT_USER_PROP_DUP:
+    "perc.ui.developer@User property names must be unique (or remove the duplicate row).",
   RT_NONE: "perc.ui.developer@None",
   RT_GAPS: "perc.ui.developer@Design gaps (not in this API yet)",
   RT_COPY_NONE: "perc.ui.developer@(none — choose category)",

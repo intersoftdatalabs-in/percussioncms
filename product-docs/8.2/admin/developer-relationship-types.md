@@ -43,13 +43,16 @@ chrome.
    copy-from-system) — **Continue** stays disabled until the name is valid
    and a category or copy source is set. Cloning / revision flags stay on
    this step (when not copying). Step **2. Behaviors and create** hosts the
-   **cloning field overrides** editor. **Cancel** (either step, or
-   **Escape**) returns to the catalog and does not create the type.
+   **cloning field overrides** editor and the **user properties** editor.
+   **Cancel** (either step, or **Escape**) returns to the catalog and does not
+   create the type.
 4. On step 2, optional: **Add override**, enter a content-editor **field
    name** (for example `sys_title`), a UDF **extension ref** (for example
    `Java/global/percussion/generic/sys_Literal`), and optional
-   comma-separated UDF params. Click **Save**. A duplicate name is **409**. After a successful
-   create, the name field is read-only and the type appears in the catalog.
+   comma-separated UDF params. Optional: **Add property**, enter a **name**
+   (for example `qa_slotid`) and a **value**. Click **Save**. A duplicate
+   name is **409**. After a successful create, the name field is read-only
+   and the type appears in the catalog.
 5. Open a **user** type, change the label (or category / flags), and **Save**
    again.
 6. **Cloning field overrides:** on a user type, **Add override**, enter a
@@ -68,7 +71,14 @@ chrome.
    **clear**. System types show the same fields read-only. This chrome does
    not add or remove effect extensions — only conditions and contexts on
    existing effects.
-8. Click **Delete** and confirm in the in-app dialog (not a browser prompt).
+8. **User properties:** on a **user** type, **Add property**, enter a unique
+   **name** and a **value**. **Save** persists the full list; the editor
+   round-trips existing properties on every save, so editing the label (or
+   flags, overrides, conditions) no longer drops them. Remove every row and
+   **Save** to **clear**. A row with a blank name, or a duplicate name,
+   blocks **Save** until fixed or removed. System types show the list
+   read-only.
+9. Click **Delete** and confirm in the in-app dialog (not a browser prompt).
    The catalog no longer lists that type. Delete of a missing type is **404**.
    A **system** type cannot be deleted (**409**); the editor hides Save/Delete
    for system types.

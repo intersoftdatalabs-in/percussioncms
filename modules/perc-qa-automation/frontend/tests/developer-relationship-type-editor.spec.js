@@ -302,6 +302,84 @@ test.describe("Developer relationship type editor (#4253 / SY-03 H2)", () => {
     assertConsoleClean(pageErrors, consoleErrors);
   });
 
+  test("Admin can add, round-trip, and clear user properties", async ({ page }) => {
+    test.setTimeout(180_000);
+    const { pageErrors, consoleErrors } = attachConsoleGuards(page);
+    await loginAsAdmin(page);
+    await openRtCatalog(page);
+
+    const name = uniqueRtName("QaUp");
+    const label = `QA userprops ${name}`;
+
+    await createUserRelationshipType(page, {
+      name,
+      label,
+      category: "rs_generic",
+      allowCloning: false,
+    });
+
+    const notice = page.locator('[data-testid="developer-rt-editor-notice"]');
+    const saveError = page.locator('[data-testid="developer-rt-detail-error"]');
+
+    await expect(page.locator('[data-testid="developer-rt-userprops"]')).toBeVisible();
+    await expect(page.locator('[data-testid="developer-rt-userprop-empty"]')).toBeVisible();
+    await page.locator('[data-testid="developer-rt-userprop-add"]').click();
+    await page.locator('[data-testid="developer-rt-userprop-name-0"]').fill("qa_slotid");
+    await page.locator('[data-testid="developer-rt-userprop-value-0"]').fill("7");
+    await expect(page.locator('[data-testid="developer-rt-save"]')).toBeEnabled();
+    await page.locator('[data-testid="developer-rt-save"]').click();
+    await expect(notice.or(saveError).first()).toBeVisible({ timeout: 30_000 });
+    if (await saveError.isVisible()) {
+      throw new Error(`User property save failed: ${(await saveError.innerText()).trim()}`);
+    }
+    await expect(page.locator('[data-testid="developer-rt-userprop-name-0"]')).toHaveValue(
+      "qa_slotid",
+    );
+    await expect(page.locator('[data-testid="developer-rt-userprop-value-0"]')).toHaveValue(
+      "7",
+    );
+
+    // Blank name blocks save until the row is fixed or removed.
+    await page.locator('[data-testid="developer-rt-userprop-add"]').click();
+    await page.locator('[data-testid="developer-rt-userprop-value-1"]').fill("orphan");
+    await expect(
+      page.locator('[data-testid="developer-rt-userprop-incomplete"]'),
+    ).toBeVisible();
+    await expect(page.locator('[data-testid="developer-rt-save"]')).toBeDisabled();
+    await page.locator('[data-testid="developer-rt-userprop-remove-1"]').click();
+    await expect(page.locator('[data-testid="developer-rt-save"]')).toBeDisabled();
+
+    // Reload round-trips the saved property (edit save must not wipe it).
+    await page.locator('[data-testid="developer-rt-back"]').click();
+    await rtOpen(page, name).click();
+    await expect(page.locator('[data-testid="developer-rt-userprop-name-0"]')).toHaveValue(
+      "qa_slotid",
+    );
+    await expect(page.locator('[data-testid="developer-rt-userprop-value-0"]')).toHaveValue(
+      "7",
+    );
+
+    await page.locator('[data-testid="developer-rt-userprop-remove-0"]').click();
+    await expect(page.locator('[data-testid="developer-rt-userprop-empty"]')).toBeVisible();
+    await expect(page.locator('[data-testid="developer-rt-save"]')).toBeEnabled();
+    await page.locator('[data-testid="developer-rt-save"]').click();
+    await expect(notice.or(saveError).first()).toBeVisible({ timeout: 30_000 });
+    if (await saveError.isVisible()) {
+      throw new Error(`User property clear failed: ${(await saveError.innerText()).trim()}`);
+    }
+    await expect(page.locator('[data-testid="developer-rt-userprop-empty"]')).toBeVisible();
+    await expect(page.locator('[data-testid="developer-rt-userprop-name-0"]')).toHaveCount(0);
+
+    await page.locator('[data-testid="developer-rt-back"]').click();
+    await rtOpen(page, name).click();
+    await expect(page.locator('[data-testid="developer-rt-userprop-empty"]')).toBeVisible();
+    await expect(page.locator('[data-testid="developer-rt-userprop-name-0"]')).toHaveCount(0);
+
+    await deleteCurrentUserType(page);
+    await expect(rtOpen(page, name)).toHaveCount(0);
+    assertConsoleClean(pageErrors, consoleErrors);
+  });
+
   test("Admin can add, round-trip, and clear effect conditions and execution contexts", async ({
     page,
   }) => {
