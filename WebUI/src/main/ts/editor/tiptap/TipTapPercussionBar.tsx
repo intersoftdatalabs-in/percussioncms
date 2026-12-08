@@ -75,6 +75,11 @@ import {
   readGlobalVariableData,
 } from "./tiptapPercussion";
 import {
+  applySourceViewHtml,
+  focusFirstSourceDialogField,
+  getSourceViewInitialHtml,
+} from "./tiptapSourceView";
+import {
   resolveManagedImageRef,
   resolveManagedLinkRef,
   type ManagedImageRef,
@@ -399,10 +404,7 @@ function PanelShell({
   // Opening a dialog moves focus into its first field (dialog contract,
   // same as the parity link editor in #6588).
   useEffect(() => {
-    const first = dialogRef.current?.querySelector<HTMLElement>(
-      "input, select, textarea",
-    );
-    first?.focus();
+    focusFirstSourceDialogField(dialogRef.current);
   }, []);
   return (
     <span
@@ -999,15 +1001,17 @@ function GlobalVariablePanel({ editor, name, dialogId, onClose }: PanelProps): R
 }
 
 function SourcePanel({ editor, name, dialogId, onClose }: PanelProps): React.ReactElement {
-  const [source, setSource] = useState(() => editor?.getHTML() ?? "");
+  const [source, setSource] = useState(() => getSourceViewInitialHtml(editor));
 
   const apply = (): void => {
     if (!editor) {
       return;
     }
     // Source writes back through the schema, like the CodeMirror plugin's
-    // save path: unknown markup is dropped, never persisted raw.
-    editor.commands.setContent(source);
+    // save path: unknown markup is dropped, never persisted raw. Stored
+    // marker shorthands are prepared first so a self-closed more-link
+    // cannot swallow trailing content on apply (#7830).
+    applySourceViewHtml(editor, source);
     onClose();
   };
 
