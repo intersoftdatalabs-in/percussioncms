@@ -464,6 +464,272 @@ test.describe("modern React Content Explorer — action dispatch", () => {
   );
 
   test(
+    "Stage blocked when checked out to another user names the holder and fires no staging (#7891)",
+    { tag: ["@explorer-action-dispatch", "@explorer", "@explorer-staging"] },
+    async ({ page }) => {
+      test.setTimeout(90_000);
+      const pageErrors = [];
+      page.on("pageerror", (err) => {
+        pageErrors.push(String(err));
+      });
+      // No native confirm: single-item Stage shares the bulk dialog
+      // chrome (#6530), and the guard stops before it opens.
+      const staged = [];
+      await page.route("**/pathmanagement/path/paginatedFolder**", async (route) => {
+        await route.fulfill({
+          status: 200,
+          contentType: "application/json",
+          body: JSON.stringify({
+            PagedItemList: {
+              childrenInPage: [
+                {
+                  id: "42",
+                  name: "Home",
+                  path: "/Sites/Demo/Home",
+                  type: "percPage",
+                  category: "page",
+                  accessLevel: "WRITE",
+                  leaf: true,
+                },
+              ],
+              childrenCount: 1,
+              startIndex: 0,
+            },
+          }),
+        });
+      });
+      await page.route("**/rest/explorer/identity/batch", async (route) => {
+        await route.fulfill({
+          status: 200,
+          contentType: "application/json",
+          body: "{}",
+        });
+      });
+      await page.route("**/actions/find/templates/**", async (route) => {
+        await route.fulfill({
+          status: 200,
+          contentType: "application/json",
+          body: "{}",
+        });
+      });
+      // Another user holds the checkout: the lock guard (#7891) must stop
+      // before the bulk dialog with a clear message naming the holder.
+      await page.route("**/rest/editor/items/**/checkout-owner", async (route) => {
+        await route.fulfill({
+          status: 200,
+          contentType: "application/json",
+          body: JSON.stringify({
+            EditorItemLockInfo: {
+              itemName: "Home",
+              checkOutUser: "Editor2",
+              currentUser: "Admin",
+              assignmentType: "Reader",
+            },
+          }),
+        });
+      });
+      await page.route("**/itemmanagement/workflow/getTransitions/**", async (route) => {
+        await route.fulfill({
+          status: 200,
+          contentType: "application/json",
+          body: "{}",
+        });
+      });
+      const recordStage = async (route) => {
+        staged.push(route.request().url());
+        await route.fulfill({
+          status: 200,
+          contentType: "application/json",
+          body: JSON.stringify({ status: "SUCCESS" }),
+        });
+      };
+      await page.route(
+        "**/services/sitemanage/publish/page/staging/**",
+        recordStage,
+      );
+      await page.route(
+        "**/services/sitemanage/publish/resource/staging/**",
+        recordStage,
+      );
+
+      await page.goto(explorerSpaUrl(BASE_URL));
+      await page.waitForLoadState("networkidle");
+      await expect(page.locator('[data-testid="content-explorer-shell"]')).toBeVisible({
+        timeout: 20_000,
+      });
+
+      const itemRow = page.locator(
+        '[data-testid="detail-row-42"][data-row-kind="item"]',
+      );
+      await expect(itemRow).toBeVisible({ timeout: 20_000 });
+      await itemRow.click();
+      await expect(
+        page.locator(
+          '[data-testid="content-explorer-shell"][data-selected-item-id="42"]',
+        ),
+      ).toBeVisible({ timeout: 10_000 });
+
+      const stage = page.locator('[data-testid="action-toolbar-item-Stage"]');
+      await expect(stage).toBeVisible({ timeout: 15_000 });
+      await stage.click();
+      // No bulk dialog: the guard stops before it.
+      await expect(
+        page.locator('[data-testid="explorer-bulk-stage-dialog"]'),
+      ).toHaveCount(0, { timeout: 10_000 });
+      expect(staged).toEqual([]);
+      await expect(
+        page.locator('[data-testid="explorer-server-actions-error"]'),
+      ).toBeVisible({ timeout: 10_000 });
+      await expect(
+        page.locator('[data-testid="explorer-server-actions-error"]'),
+      ).toContainText(/checked out to Editor2/i);
+      await page.screenshot({
+        path: "test-results/live-proof-7891-explorer-stage-lock.png",
+      });
+      await expect(
+        page.getByRole("alert").filter({ hasText: /Select a content item first/i }),
+      ).toHaveCount(0);
+      expect(pageErrors, `uncaught pageerror: ${pageErrors.join(" | ")}`).toEqual(
+        [],
+      );
+    },
+  );
+
+  test(
+    "Remove from Staging blocked when checked out to another user names the holder and fires no unstaging (#7891)",
+    { tag: ["@explorer-action-dispatch", "@explorer", "@explorer-staging"] },
+    async ({ page }) => {
+      test.setTimeout(90_000);
+      const pageErrors = [];
+      page.on("pageerror", (err) => {
+        pageErrors.push(String(err));
+      });
+      // No native confirm: single-item Remove from Staging shares the
+      // bulk dialog chrome (#6530), and the guard stops before it opens.
+      const unstaged = [];
+      await page.route("**/pathmanagement/path/paginatedFolder**", async (route) => {
+        await route.fulfill({
+          status: 200,
+          contentType: "application/json",
+          body: JSON.stringify({
+            PagedItemList: {
+              childrenInPage: [
+                {
+                  id: "44",
+                  name: "Logo",
+                  path: "/Assets/Demo/Logo",
+                  type: "percImageAsset",
+                  category: "asset",
+                  accessLevel: "WRITE",
+                  leaf: true,
+                },
+              ],
+              childrenCount: 1,
+              startIndex: 0,
+            },
+          }),
+        });
+      });
+      await page.route("**/rest/explorer/identity/batch", async (route) => {
+        await route.fulfill({
+          status: 200,
+          contentType: "application/json",
+          body: "{}",
+        });
+      });
+      await page.route("**/actions/find/templates/**", async (route) => {
+        await route.fulfill({
+          status: 200,
+          contentType: "application/json",
+          body: "{}",
+        });
+      });
+      // Another user holds the checkout: the lock guard (#7891) must stop
+      // before the bulk dialog with a clear message naming the holder.
+      await page.route("**/rest/editor/items/**/checkout-owner", async (route) => {
+        await route.fulfill({
+          status: 200,
+          contentType: "application/json",
+          body: JSON.stringify({
+            EditorItemLockInfo: {
+              itemName: "Logo",
+              checkOutUser: "Editor2",
+              currentUser: "Admin",
+              assignmentType: "Reader",
+            },
+          }),
+        });
+      });
+      await page.route("**/itemmanagement/workflow/getTransitions/**", async (route) => {
+        await route.fulfill({
+          status: 200,
+          contentType: "application/json",
+          body: "{}",
+        });
+      });
+      const recordUnstage = async (route) => {
+        unstaged.push(route.request().url());
+        await route.fulfill({
+          status: 200,
+          contentType: "application/json",
+          body: JSON.stringify({ status: "SUCCESS" }),
+        });
+      };
+      await page.route(
+        "**/services/sitemanage/publish/takedown/page/staging/**",
+        recordUnstage,
+      );
+      await page.route(
+        "**/services/sitemanage/publish/takedown/resource/staging/**",
+        recordUnstage,
+      );
+
+      await page.goto(explorerSpaUrl(BASE_URL));
+      await page.waitForLoadState("networkidle");
+      await expect(page.locator('[data-testid="content-explorer-shell"]')).toBeVisible({
+        timeout: 20_000,
+      });
+
+      const assetRow = page.locator(
+        '[data-testid="detail-row-44"][data-row-kind="item"]',
+      );
+      await expect(assetRow).toBeVisible({ timeout: 20_000 });
+      await assetRow.click();
+      await expect(
+        page.locator(
+          '[data-testid="content-explorer-shell"][data-selected-item-id="44"]',
+        ),
+      ).toBeVisible({ timeout: 10_000 });
+
+      const unstage = page.locator(
+        '[data-testid="action-toolbar-item-Remove_from_Staging"]',
+      );
+      await expect(unstage).toBeVisible({ timeout: 15_000 });
+      await unstage.click();
+      // No bulk dialog: the guard stops before it.
+      await expect(
+        page.locator('[data-testid="explorer-bulk-stage-dialog"]'),
+      ).toHaveCount(0, { timeout: 10_000 });
+      expect(unstaged).toEqual([]);
+      await expect(
+        page.locator('[data-testid="explorer-server-actions-error"]'),
+      ).toBeVisible({ timeout: 10_000 });
+      await expect(
+        page.locator('[data-testid="explorer-server-actions-error"]'),
+      ).toContainText(/checked out to Editor2/i);
+      await page.screenshot({
+        path: "test-results/live-proof-7891-explorer-unstage-lock.png",
+      });
+      await expect(
+        page.getByRole("alert").filter({ hasText: /Select a content item first/i }),
+      ).toHaveCount(0);
+      expect(pageErrors, `uncaught pageerror: ${pageErrors.join(" | ")}`).toEqual(
+        [],
+      );
+    },
+  );
+
+  test(
     "Stage HTTP 200 FORBIDDEN reports the row as failed in the stage dialog and does not refresh",
     { tag: ["@explorer-action-dispatch", "@explorer", "@explorer-staging"] },
     async ({ page }) => {
@@ -495,6 +761,22 @@ test.describe("modern React Content Explorer — action dispatch", () => {
               ],
               childrenCount: 1,
               startIndex: 0,
+            },
+          }),
+        });
+      });
+      // Lock guard (#7891) passes through: nothing is checked out, so the
+      // mocked row never hits the real checkout-owner endpoint.
+      await page.route("**/rest/editor/items/**/checkout-owner", async (route) => {
+        await route.fulfill({
+          status: 200,
+          contentType: "application/json",
+          body: JSON.stringify({
+            EditorItemLockInfo: {
+              itemName: "Home",
+              checkOutUser: "",
+              currentUser: "Admin",
+              assignmentType: "Reader",
             },
           }),
         });
@@ -649,6 +931,22 @@ test.describe("modern React Content Explorer — action dispatch", () => {
           }),
         });
       };
+      // Lock guard (#7891) passes through: nothing is checked out, so the
+      // mocked rows never hit the real checkout-owner endpoint.
+      await page.route("**/rest/editor/items/**/checkout-owner", async (route) => {
+        await route.fulfill({
+          status: 200,
+          contentType: "application/json",
+          body: JSON.stringify({
+            EditorItemLockInfo: {
+              itemName: "Logo",
+              checkOutUser: "",
+              currentUser: "Admin",
+              assignmentType: "Reader",
+            },
+          }),
+        });
+      });
       await page.route(
         "**/services/sitemanage/publish/takedown/page/staging/**",
         unstageForbidden,

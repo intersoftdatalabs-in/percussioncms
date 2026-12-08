@@ -1133,6 +1133,14 @@ export const EXPLORER_MSG = {
    */
   TAKEDOWN_CHECKED_OUT:
     "perc.ui.explorer@Cannot take down {name}: checked out to {user}",
+  /**
+   * Single-item Stage lock guard (#7891, parent #4530): mirrors the Take
+   * Down guard (#7879) — the item is checked out to another user, so
+   * dispatch stops before the confirm and names the holder instead of
+   * staging a locked row.
+   */
+  STAGE_CHECKED_OUT:
+    "perc.ui.explorer@Cannot stage {name}: checked out to {user}",
   TAKEDOWN_DIALOG_TITLE:
     "perc.ui.explorer@Take down (unpublish)",
   TAKEDOWN_DIALOG_CONFIRM:
@@ -1165,6 +1173,14 @@ export const EXPLORER_MSG = {
     "perc.ui.explorer@Nothing in the selection can be removed from staging. Folders are not removed.",
   UNSTAGE_FAILED:
     "perc.ui.explorer@Remove from staging failed: {detail}",
+  /**
+   * Single-item Remove-from-Staging lock guard (#7891, parent #4530):
+   * mirrors the Take Down guard (#7879) — the item is checked out to
+   * another user, so dispatch stops before the confirm and names the
+   * holder instead of unstaging a locked row.
+   */
+  UNSTAGE_CHECKED_OUT:
+    "perc.ui.explorer@Cannot remove {name} from staging: checked out to {user}",
   CONFIRM_UNSTAGE_FOLDER:
     "perc.ui.explorer@Remove the items in this folder from staging? Nested folders are not included.",
   UNSTAGE_FOLDER_EMPTY:
