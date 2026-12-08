@@ -19,8 +19,8 @@
     },
     "contentType": {
       "type": "string",
-      "pattern": "^((perc|rff|simple)[A-Za-z0-9]+|polls|feeds|forms|comments|metadata|membership|likes|consent|blogTracker|archiveList|categories|tags|blogPost)$",
-      "description": "Built-in content-type name as listed by GET /services/contenttypes (US1), pinned widget name for the US2 static matrix (simple* covers the legacy simple list widgets), pinned DTS service name for the US3 interaction matrix (polls, feeds, forms, comments, metadata, membership), or pinned remaining-operation name for the US3 remaining-operations matrix (likes, consent, blogTracker, archiveList, categories, tags, blogPost, #7737 / #7844)."
+      "pattern": "^((perc|rff|simple)[A-Za-z0-9]+|polls|feeds|forms|comments|metadata|membership|likes|consent|blogTracker|archiveList|categories|tags|blogPost|rssExternal|membershipPwd)$",
+      "description": "Built-in content-type name as listed by GET /services/contenttypes (US1), pinned widget name for the US2 static matrix (simple* covers the legacy simple list widgets), pinned DTS service name for the US3 interaction matrix (polls, feeds, forms, comments, metadata, membership), or pinned remaining-operation name for the US3 remaining-operations matrix (likes, consent, blogTracker, archiveList, categories, tags, blogPost, rssExternal, membershipPwd, #7737 / #7844 / #7851)."
     },
     "label": {
       "type": "string",

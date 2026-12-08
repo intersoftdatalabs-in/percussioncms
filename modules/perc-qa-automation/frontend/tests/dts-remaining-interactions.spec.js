@@ -16,21 +16,23 @@
  */
 
 /**
- * US3 remaining DTS-backed widget operations (#7737 / #7844, parent
- * #6238): the live HTTP contracts the aggregate interaction matrix
- * (#6241) does not cover — likes on the comments war (percLiked),
+ * US3 remaining DTS-backed widget operations (#7737 / #7844 / #7851,
+ * parent #6238): the live HTTP contracts the aggregate interaction
+ * matrix (#6241) does not cover — likes on the comments war (percLiked),
  * consent logging plus its CSV export, blog-visit tracking plus
  * top-post ranking, and the archive blog query on the metadata war
- * (percCookieConsent, percMostReadBlogPosts, percArchiveList), plus
- * the metadata aggregation reads the list widgets call directly
- * (percCategoryList, percTagList, percBlogPost).
+ * (percCookieConsent, percMostReadBlogPosts, percArchiveList), the
+ * metadata aggregation reads the list widgets call directly
+ * (percCategoryList, percTagList, percBlogPost), plus the feeds-war
+ * external-fetch refusal (percRss) and the membership-war
+ * reset/confirm contract (percRegistration).
  *
  * <p>Tags: {@code @dts} plus {@code @dts-remaining} and one
  * {@code @dts-remaining-<operation>} tag per case.</p>
  *
  * <p>The suite is data-driven from
  * {@code tests/helpers/dts-remaining-interactions.js} (closed inventory,
- * 7 operations). {@code afterAll} assembles one results-matrix row per
+ * 9 operations). {@code afterAll} assembles one results-matrix row per
  * operation, validates every row against
  * {@code contracts/results-matrix.schema.json}, and writes the matrix to
  * {@code test-results/dts-remaining-interactions.json}. Two-level skip
@@ -47,7 +49,14 @@
  * categories/tags/blogPost aggregation reads (#7844) assert the
  * endpoint contract (200 + result shape): a fresh cell answers empty
  * shapes, so only an unreachable war or a 404 probe site skips by name
- * there.</p>
+ * there. The rssExternal leg (#7851) posts a plaintext URL to
+ * {@code /rss/readExternalFeed}: the served contract is 200-with-empty
+ * body (or 404 on plaintext rejection) — feed bytes must never come
+ * back unencrypted, with no fixture and no internet needed. The
+ * membershipPwd leg (#7851) posts unknown-account and bogus-key
+ * payloads to the reset/confirm endpoints: every endpoint answers 200
+ * with a JSON STATUS body, so the served contract is the negative
+ * status (no fixture, no mail relay needed).</p>
  *
  * <p>Run (needs the DTS-providing cell for green legs):
  * {@code DTS_BASE_URL=https://<dts-cell-origin>} (or {@code DTS_URL},
@@ -83,6 +92,8 @@ const {
   buildRemainingRow,
   validateRemainingRow,
   validateBlogPostResult,
+  validateMembershipPwdResult,
+  validateRssExternalRefusal,
 } = require("./helpers/dts-remaining-interactions");
 
 const caseOutcomes = new Map();
@@ -406,6 +417,107 @@ async function interactBlogPost(request, base, entry) {
   recordCase(entry);
 }
 
+/**
+ * Interactor for the feeds-war external-fetch refusal (#7851):
+ * {@code POST /rss/readExternalFeed} only serves encrypted feed URLs
+ * (the shipped {@code percRss} client sends the CMS-encrypted URL), so
+ * a plaintext probe must never come back with feed bytes. The probe
+ * URL is unique per run but stays plaintext, so the leg is
+ * self-contained: no fixture, no internet (rejection happens before
+ * any fetch). Transport failure and 404 name the missing war instead
+ * of failing; a 200 must carry an empty body and a 404 is the explicit
+ * plaintext rejection — any other status, or a 200 with bytes, fails.
+ */
+async function interactRssExternal(request, base, entry) {
+  const svc = dtsServiceUrl(base, entry);
+  const probeUrl = `https://example.com/qamatrix-external-${Date.now()}.xml`;
+  let answered = null;
+  try {
+    answered = await request.post(`${svc}/readExternalFeed`, {
+      data: { feedsUrl: probeUrl },
+    });
+  } catch (error) {
+    test.skip(
+      true,
+      skipNoFixture(entry, `feeds war unreachable for '${probeUrl}' (probe failed: ${String((error && error.message) || error).slice(0, 120)})`),
+    );
+  }
+  // The war is up (the liveness probe passed): a 404 here is the
+  // explicit plaintext rejection, a 200 must carry an empty body.
+  const raw = await answered.text().catch(() => null);
+  const shapeErrors = validateRssExternalRefusal(answered.status(), raw === null ? "" : raw);
+  expect(
+    shapeErrors.length === 0,
+    `rssExternal: plaintext URL '${probeUrl}' must be refused (HTTP ${answered.status()})` +
+      (shapeErrors.length > 0 ? ` (${shapeErrors.join("; ")})` : ""),
+  ).toBe(true);
+  recordCase(entry);
+}
+
+/**
+ * Interactor for the membership-war reset/confirm contract (#7851):
+ * the shipped {@code percRegistration} view drives
+ * {@code POST /membership/pwd/requestReset},
+ * {@code POST /membership/pwd/validate/<key>},
+ * {@code POST /membership/pwd/reset/<key>}, and
+ * {@code POST /membership/registration/confirm/<key>}. Every endpoint
+ * answers HTTP 200 with a JSON {@code PSMembershipResult STATUS} body,
+ * so the leg asserts the served negative contract with unknown-account
+ * and bogus-key payloads — deterministic on any cell (both fail before
+ * the mail relay, which the H2 cell does not provision), with no
+ * fixture. Transport failure names the missing war instead of failing.
+ */
+async function interactMembershipPwd(request, base, entry) {
+  const svc = dtsServiceUrl(base, entry);
+  const probeEmail = `qamatrix-pwd-${Date.now()}@example.com`;
+  const bogusKey = `qamatrix-bogus-${Date.now()}`;
+  async function postJson(leaf, data) {
+    let answered = null;
+    try {
+      answered = await request.post(`${svc}${leaf}`, { data });
+    } catch (error) {
+      test.skip(
+        true,
+        skipNoFixture(entry, `membership war unreachable for '${leaf}' (probe failed: ${String((error && error.message) || error).slice(0, 120)})`),
+      );
+    }
+    expect(
+      answered.ok(),
+      `${entry.name}: POST ${leaf} must answer (HTTP ${answered.status()})`,
+    ).toBe(true);
+    return readJson(answered);
+  }
+  // Unknown account fails closed before the mail relay: AUTH_FAILED.
+  const resetBody = await postJson("/pwd/requestReset", {
+    email: probeEmail,
+    redirectPage: "https://example.com/qamatrix-reset",
+  });
+  const resetErrors = validateMembershipPwdResult(resetBody);
+  expect(
+    resetErrors.length === 0,
+    `membershipPwd: requestReset for unknown '${probeEmail}' must answer the negative contract` +
+      (resetErrors.length > 0 ? ` (${resetErrors.join("; ")})` : ""),
+  ).toBe(true);
+  // Bogus keys fail closed: AUTH_FAILED (no member) or INVALID_RESET_KEY.
+  for (const leaf of [
+    `/pwd/validate/${encodeURIComponent(bogusKey)}`,
+    `/pwd/reset/${encodeURIComponent(bogusKey)}`,
+    `/registration/confirm/${encodeURIComponent(bogusKey)}`,
+  ]) {
+    const data = leaf.startsWith("/pwd/reset/")
+      ? { email: probeEmail, password: `Qamatrix-${Date.now()}!` }
+      : {};
+    const body = await postJson(leaf, data);
+    const errors = validateMembershipPwdResult(body);
+    expect(
+      errors.length === 0,
+      `membershipPwd: POST ${leaf} must answer the negative contract` +
+        (errors.length > 0 ? ` (${errors.join("; ")})` : ""),
+    ).toBe(true);
+  }
+  recordCase(entry);
+}
+
 const INTERACTORS = {
   likes: interactLikes,
   consent: interactConsent,
@@ -414,6 +526,8 @@ const INTERACTORS = {
   categories: interactAggregation,
   tags: interactAggregation,
   blogPost: interactBlogPost,
+  rssExternal: interactRssExternal,
+  membershipPwd: interactMembershipPwd,
 };
 
 test.describe("dts remaining interactions", () => {

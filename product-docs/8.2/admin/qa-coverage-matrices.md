@@ -23,7 +23,7 @@ proving case.
 | content-create-matrix | `tests/content-create-matrix.spec.js` | 54 pinned content types + 5 named exclusions | CMS-only | Every built-in type creates end-to-end (create round-trip + required-field negative); the live catalog and the shipped itemDef registry hold nothing unaccounted |
 | published-widget-matrix | `tests/published-widget-matrix.spec.js` | 44 widgets | Published site (`PUBLISHED_SITE_URL`) | Every widget renders its static shell on a published fixture page (`widgets/<Name>.html`) |
 | dts-interaction-matrix | `tests/dts-interaction-matrix.spec.js` | 6 DTS services (polls, feeds, forms, comments, metadata, membership) | DTS cell (`DTS_BASE_URL`) | Every dynamic service round-trips (vote persists, feed serves, form confirms, comment moderates, index answers, login round-trips) |
-| dts-remaining-interactions | `tests/dts-remaining-interactions.spec.js` | 7 remaining DTS-backed widget operations (likes, consent, blogTracker, archiveList, categories, tags, blogPost) | DTS cell (`DTS_BASE_URL`) | The live contracts the aggregate does not cover round-trip (like persists, consent logs, visit tracks, archive answers, categories/tags/blog resolve) |
+| dts-remaining-interactions | `tests/dts-remaining-interactions.spec.js` | 9 remaining DTS-backed widget operations (likes, consent, blogTracker, archiveList, categories, tags, blogPost, rssExternal, membershipPwd) | DTS cell (`DTS_BASE_URL`) | The live contracts the aggregate does not cover round-trip (like persists, consent logs, visit tracks, archive answers, categories/tags/blog resolve, external fetch refuses plaintext, reset/confirm fail closed) |
 
 Per-service deep matrices add detail on top of the interaction matrix
 (polls voting, feeds entries, metadata index-search, forms confirmation, comments
@@ -56,7 +56,7 @@ green/skip accounting the index summarizes.
 | content-create-live-matrix | `test-results/content-create-live-matrix.json` | 54 types (live field detail per type) | same provisioning-aware skip contract |
 | published-widget-matrix | `test-results/published-widget-matrix.json` | 44 widgets (static shell per widget) | named skip without `PUBLISHED_SITE_URL` |
 | dts-interaction-matrix | `test-results/dts-interaction-matrix.json` | 6 services (one round-trip per service) | named service skip without `DTS_BASE_URL`; named fixture skips |
-| dts-remaining-interactions | `test-results/dts-remaining-interactions.json` | 7 operations (likes, consent, blogTracker, archiveList, categories, tags, blogPost) | named operation skip without `DTS_BASE_URL`; consent export skips without DTS HTTPS + delivery credential; archive list skips on unseeded/unreachable index; categories/tags/blogPost assert the endpoint contract (empty shapes stay green) |
+| dts-remaining-interactions | `test-results/dts-remaining-interactions.json` | 9 operations (likes, consent, blogTracker, archiveList, categories, tags, blogPost, rssExternal, membershipPwd) | named operation skip without `DTS_BASE_URL`; consent export skips without DTS HTTPS + delivery credential; archive list skips on unseeded/unreachable index; categories/tags/blogPost assert the endpoint contract (empty shapes stay green); rssExternal asserts the plaintext refusal (200 empty or 404, never feed bytes); membershipPwd asserts the negative reset/confirm statuses for unknown accounts and bogus keys |
 | forms-confirmation-matrix | `test-results/forms-confirmation-matrix.json` | 1 service x 5 cases (render + submit + invalid-submit + summaries + CSV) | three-level skip (no cell, no liveness, no HTTPS/credential) |
 | polls/feeds/metadata/comments/membership deep matrices | `test-results/<service>-matrix.json` | per-service cases | self-seeded probes stay green; named skips without cell/credential |
 | coverage-matrix-index | `test-results/coverage-matrix-index.json` | 3 epic matrices + remaining ledger + 6 services | named skip without CMS cell |
@@ -290,6 +290,7 @@ commands exist. Latest first:
 | Date (UTC) | Cell | Base | Matrix | Result |
 |------------|------|------|--------|--------|
 | 2026-12-08 | DTS H2 (`qa-up --with-dts`, `--cell-suffix 7843`, tip-built rebuild chain, preflight FRESH + provenance OK) | `4631a1bbf7` (origin/main) | published-widget-matrix (static) re-run (#7843) | 44/44 cases pass (44/44 rows `pass`, 0 fail, 0 skip); skip-contract leg 44/44 named skips exit 0 (no `PUBLISHED_SITE_URL`); index 5/5; unit 823/823; CMS `server.log` 0 ERROR / 0 FATAL; DTS service logs 0 ERROR; 0 JS console errors in-run (`assertQuiet` + proof shot) |
+| 2026-12-08 | DTS H2 (`qa-up --with-dts` via `qa-rebuild-chain --then-qa-up --skip-image-build`, default cell names — `qa-rebuild-chain` takes no `--cell-suffix`; QA-spec-only change, no server jars touched; in-cell `StartJetty.sh` restart after `qa-deploy-webui`, `qa-health` HEALTH:healthy) | `d862160a1e` (origin/main at branch) | dts-remaining-interactions (extended, #7851) | 9/9 cases pass (likes/consent/blogTracker/archiveList/categories/tags/blogPost/rssExternal/membershipPwd all `pass`, 0 fail, 0 skip; rssExternal refusal is 200-with-empty-body on the keyed cell); skip-contract leg 9/9 named skips exit 0 (no `DTS_BASE_URL`, cell-free checkout); unit 18/18 + 11/11; docs smoke 63 pages OK; CMS `server.log` 0 new lines on the confirmation re-run; DTS feeds/membership logs carry only the asserted refusal-path ERRORs (plaintext `readExternalFeed`, unknown-account `requestReset`, bogus validate/reset/confirm keys — product logs refusals at ERROR by design, cf. 2026-11-30 precedent); API-only specs, no page context, so no JS console surface |
 | 2026-12-07 | DTS H2 (`qa-up --with-dts`, `--cell-suffix 7844`, `--skip-image-build`, no rebuild — QA-spec-only change, no server jars touched) | `08ab382541` (origin/main at branch) | dts-remaining-interactions (extended, #7844) | 7/7 cases pass (likes/consent/blogTracker/archiveList/categories/tags/blogPost all `pass`, 0 fail, 0 skip); skip-contract leg 7/7 named skips exit 0 (no `DTS_BASE_URL`, cell-free checkout); unit 6/6 + 11/11; CMS `server.log` 0 ERROR / 0 FATAL; DTS comments/metadata logs 0 ERROR; API-only specs, no page context, so no JS console surface |
 | 2026-12-07 | DTS H2 (warm shared lane cell `perc-matrix-cms-h2` + `perc-matrix-dts-h2`, no rebuild — QA-spec-only change, no server jars touched) | `9b909286ef` (origin/main) | forms-confirmation-matrix (render + validation legs, #7823) | 5/5 cases pass (pagesRender + submitConfirm + invalidSubmitErrors + summariesRetrievable + csvRetrievable all `pass`, 0 fail, 0 skip); retrieval legs green over `DTS_HTTPS_URL` with shipped `ps_manager` defaults (no seed step); CMS `server.log` 0 ERROR/FATAL; DTS forms log 0 except the 3 asserted missing-`perc_formName` validation lines the new leg probes; API-only specs, no page context, so no JS console surface |
 | 2026-12-06 | DTS H2 (`qa-up --with-dts`, tip-built rebuild chain, `--cell-suffix 7737`, preflight FRESH + provenance OK) | `fab73b2a46` (origin/main) | dts-remaining-interactions (new, #7737) | 4/4 cases pass (likes/consent/blogTracker/archiveList all `pass`, 0 fail, 0 skip); skip-contract leg 4/4 named skips exit 0 (no `DTS_BASE_URL`, cell-free checkout); unit 814/814; docs smoke 63 pages OK; CMS `server.log` 0 ERROR / 0 FATAL; DTS comments/metadata logs 0 ERROR; API-only specs, no page context, so no JS console surface |
@@ -325,15 +326,18 @@ instead of failing.
   membership case skipped by name.
 - No `DTS_BASE_URL` → remaining-operations cases skip naming the
   operation (likes, consent, blogTracker, archiveList, categories, tags,
-  blogPost). With a DTS cell,
+  blogPost, rssExternal, membershipPwd). With a DTS cell,
   likes/consent-submit/blog-tracker self-seed per run; the consent CSV
   export skips by name without the DTS HTTPS origin or the delivery
   credential; the archive-list query skips by name when the index is
   unreachable or answers 404 for the probe site (any other non-OK fails —
-  an empty index still answers 200); and the categories/tags/blogPost
+  an empty index still answers 200); the categories/tags/blogPost
   aggregation reads assert the endpoint contract, so a fresh cell answers
   empty shapes green and only an unreachable war or a 404 probe site
-  skips.
+  skips; the rssExternal leg posts a plaintext URL and asserts the
+  refusal (200 empty or 404, never feed bytes — no fixture, no internet);
+  and the membershipPwd leg asserts the negative reset/confirm statuses
+  for an unknown account and bogus keys (no fixture, no mail relay).
 
 A full run with skips is still a passing run; the results JSON
 (`test-results/coverage-matrix-index.json`) records which services were proven and which
