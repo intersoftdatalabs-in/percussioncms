@@ -2197,6 +2197,174 @@ describe("actionDispatch", () => {
     expect(onTakedown).toHaveBeenCalled();
   });
 
+  it("Stage is blocked with a clear message when checked out to another user (#7891)", async () => {
+    const onStage = vi.fn();
+    const confirm = vi.fn();
+    const result = await dispatchAction(action({ name: "Stage" }), {
+      item: item({ name: "Home" }),
+      onStage,
+      confirm,
+      lookupTakedownLock: () =>
+        Promise.resolve({
+          itemName: "Home",
+          checkOutUser: "Editor2",
+          currentUser: "Admin",
+        }),
+    });
+    expect(result.kind).toBe("rest");
+    expect(result.messageKey).toBe(EXPLORER_MSG.STAGE_CHECKED_OUT);
+    expect(result.messageText).toContain("Home");
+    expect(result.messageText).toContain("Editor2");
+    expect(result.refresh).toBeUndefined();
+    expect(confirm).not.toHaveBeenCalled();
+    expect(onStage).not.toHaveBeenCalled();
+  });
+
+  it("Stage proceeds when checked out to me (#7891)", async () => {
+    const onStage = vi.fn().mockResolvedValue(undefined);
+    const confirm = vi.fn().mockReturnValue(true);
+    const result = await dispatchAction(action({ name: "Stage" }), {
+      item: item(),
+      onStage,
+      confirm,
+      lookupTakedownLock: () =>
+        Promise.resolve({
+          itemName: "page",
+          checkOutUser: "Admin",
+          currentUser: "Admin",
+        }),
+    });
+    expect(result.kind).toBe("rest");
+    expect(result.refresh).toBe(true);
+    expect(confirm).toHaveBeenCalled();
+    expect(onStage).toHaveBeenCalled();
+  });
+
+  it("Stage proceeds when the checkout differs only by case (#7891)", async () => {
+    const onStage = vi.fn().mockResolvedValue(undefined);
+    const confirm = vi.fn().mockReturnValue(true);
+    const result = await dispatchAction(action({ name: "Stage" }), {
+      item: item(),
+      onStage,
+      confirm,
+      lookupTakedownLock: () =>
+        Promise.resolve({
+          itemName: "page",
+          checkOutUser: "admin",
+          currentUser: "Admin",
+        }),
+    });
+    expect(result.kind).toBe("rest");
+    expect(result.refresh).toBe(true);
+    expect(confirm).toHaveBeenCalled();
+    expect(onStage).toHaveBeenCalled();
+  });
+
+  it("Stage proceeds when the lock lookup fails (#7891)", async () => {
+    const onStage = vi.fn().mockResolvedValue(undefined);
+    const confirm = vi.fn().mockReturnValue(true);
+    const result = await dispatchAction(action({ name: "Stage" }), {
+      item: item(),
+      onStage,
+      confirm,
+      lookupTakedownLock: () => Promise.reject(new Error("HTTP 403")),
+    });
+    expect(result.kind).toBe("rest");
+    expect(result.refresh).toBe(true);
+    expect(confirm).toHaveBeenCalled();
+    expect(onStage).toHaveBeenCalled();
+  });
+
+  it("Remove from Staging is blocked with a clear message when checked out to another user (#7891)", async () => {
+    const onRemoveFromStaging = vi.fn();
+    const confirm = vi.fn();
+    const result = await dispatchAction(
+      action({ name: "Remove_From_Staging" }),
+      {
+        item: item({ name: "Home" }),
+        onRemoveFromStaging,
+        confirm,
+        lookupTakedownLock: () =>
+          Promise.resolve({
+            itemName: "Home",
+            checkOutUser: "Editor2",
+            currentUser: "Admin",
+          }),
+      },
+    );
+    expect(result.kind).toBe("rest");
+    expect(result.messageKey).toBe(EXPLORER_MSG.UNSTAGE_CHECKED_OUT);
+    expect(result.messageText).toContain("Home");
+    expect(result.messageText).toContain("Editor2");
+    expect(result.refresh).toBeUndefined();
+    expect(confirm).not.toHaveBeenCalled();
+    expect(onRemoveFromStaging).not.toHaveBeenCalled();
+  });
+
+  it("Remove from Staging proceeds when checked out to me (#7891)", async () => {
+    const onRemoveFromStaging = vi.fn().mockResolvedValue(undefined);
+    const confirm = vi.fn().mockReturnValue(true);
+    const result = await dispatchAction(
+      action({ name: "Remove_From_Staging" }),
+      {
+        item: item(),
+        onRemoveFromStaging,
+        confirm,
+        lookupTakedownLock: () =>
+          Promise.resolve({
+            itemName: "page",
+            checkOutUser: "Admin",
+            currentUser: "Admin",
+          }),
+      },
+    );
+    expect(result.kind).toBe("rest");
+    expect(result.refresh).toBe(true);
+    expect(confirm).toHaveBeenCalled();
+    expect(onRemoveFromStaging).toHaveBeenCalled();
+  });
+
+  it("Remove from Staging proceeds when the checkout differs only by case (#7891)", async () => {
+    const onRemoveFromStaging = vi.fn().mockResolvedValue(undefined);
+    const confirm = vi.fn().mockReturnValue(true);
+    const result = await dispatchAction(
+      action({ name: "Remove_From_Staging" }),
+      {
+        item: item(),
+        onRemoveFromStaging,
+        confirm,
+        lookupTakedownLock: () =>
+          Promise.resolve({
+            itemName: "page",
+            checkOutUser: "admin",
+            currentUser: "Admin",
+          }),
+      },
+    );
+    expect(result.kind).toBe("rest");
+    expect(result.refresh).toBe(true);
+    expect(confirm).toHaveBeenCalled();
+    expect(onRemoveFromStaging).toHaveBeenCalled();
+  });
+
+  it("Remove from Staging proceeds when the lock lookup fails (#7891)", async () => {
+    const onRemoveFromStaging = vi.fn().mockResolvedValue(undefined);
+    const confirm = vi.fn().mockReturnValue(true);
+    const result = await dispatchAction(
+      action({ name: "Remove_From_Staging" }),
+      {
+        item: item(),
+        onRemoveFromStaging,
+        confirm,
+        lookupTakedownLock: () => Promise.reject(new Error("HTTP 403")),
+      },
+    );
+    expect(result.kind).toBe("rest");
+    expect(result.refresh).toBe(true);
+    expect(confirm).toHaveBeenCalled();
+    expect(onRemoveFromStaging).toHaveBeenCalled();
+  });
+
   it("Take Down maps HTTP 403/404/409 to a named failure without refresh (#5630)", async () => {
     vi.spyOn(global, "fetch").mockResolvedValue(
       new Response("[]", {
@@ -2903,6 +3071,13 @@ describe("actionDispatch", () => {
       item: single,
       confirm,
       confirmBulkStage,
+      // Lock guard (#7891) passes through: nothing checked out.
+      lookupTakedownLock: () =>
+        Promise.resolve({
+          itemName: "Home",
+          checkOutUser: "",
+          currentUser: "Admin",
+        }),
     });
     expect(confirmBulkStage).toHaveBeenCalledTimes(1);
     expect(confirmBulkStage.mock.calls[0]?.[0]).toEqual({
@@ -2920,6 +3095,13 @@ describe("actionDispatch", () => {
     const result = await dispatchAction(action({ name: "Stage" }), {
       item: item({ id: "42", name: "Home" }),
       confirmBulkStage: vi.fn().mockResolvedValue(null),
+      // Lock guard (#7891) passes through: nothing checked out.
+      lookupTakedownLock: () =>
+        Promise.resolve({
+          itemName: "Home",
+          checkOutUser: "",
+          currentUser: "Admin",
+        }),
     });
     expect(fetchSpy).not.toHaveBeenCalled();
     expect(result.refresh).toBeUndefined();
@@ -2980,6 +3162,13 @@ describe("actionDispatch", () => {
         item: single,
         confirm,
         confirmBulkStage,
+        // Lock guard (#7891) passes through: nothing checked out.
+        lookupTakedownLock: () =>
+          Promise.resolve({
+            itemName: "Home",
+            checkOutUser: "",
+            currentUser: "Admin",
+          }),
       },
     );
     expect(confirmBulkStage).toHaveBeenCalledTimes(1);
@@ -3000,6 +3189,13 @@ describe("actionDispatch", () => {
       {
         item: item({ id: "42", name: "Home" }),
         confirmBulkStage: vi.fn().mockResolvedValue(null),
+        // Lock guard (#7891) passes through: nothing checked out.
+        lookupTakedownLock: () =>
+          Promise.resolve({
+            itemName: "Home",
+            checkOutUser: "",
+            currentUser: "Admin",
+          }),
       },
     );
     expect(fetchSpy).not.toHaveBeenCalled();
@@ -3288,6 +3484,14 @@ describe("actionDispatch", () => {
         id: "77",
       }),
       confirm: () => true,
+      // Lock guard (#7891) passes through: nothing checked out, so the
+      // staging fetch stays the first (and only) fetch call.
+      lookupTakedownLock: () =>
+        Promise.resolve({
+          itemName: "base",
+          checkOutUser: "",
+          currentUser: "Admin",
+        }),
     });
     expect(result.kind).toBe("rest");
     expect(result.refresh).toBe(true);

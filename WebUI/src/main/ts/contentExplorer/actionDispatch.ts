@@ -298,9 +298,10 @@ export interface ActionDispatchContext {
   onTakedown?: (item: PSPathItem) => Promise<void>;
   /**
    * Checkout-owner preflight for single-item Take Down (#7879, parent
-   * #4530). Defaults to {@link lookupCheckoutOwner}; tests inject a stub
+   * #4530), shared by single-item Stage and Remove-from-Staging (#7891).
+   * Defaults to {@link lookupCheckoutOwner}; tests inject a stub
    * so the lock guard is covered without URL-sniffing the fetch mock.
-   * A lookup failure never blocks takedown (classic-Finder parity).
+   * A lookup failure never blocks the action (classic-Finder parity).
    */
   lookupTakedownLock?: (itemId: string) => Promise<CheckoutOwnerInfo>;
   onStage?: (item: PSPathItem) => Promise<void>;
@@ -2754,16 +2755,17 @@ async function handlePurgeAction(
 }
 
 /**
- * Checked-out / locked preflight for single-item Take Down (#7879, parent
- * #4530). Returns the blocking result when another user holds the
- * checkout — naming the holder instead of firing takedown at a locked
- * row — and null when takedown may proceed (not checked out, own
- * checkout, or a failed lookup, which never blocks: classic-Finder
- * parity).
+ * Checked-out / locked preflight shared by single-item Take Down (#7879),
+ * Stage, and Remove-from-Staging (#7891, parent #4530). Returns the
+ * blocking result when another user holds the checkout — naming the holder
+ * instead of firing the action at a locked row — and null when the action
+ * may proceed (not checked out, own checkout, or a failed lookup, which
+ * never blocks: classic-Finder parity).
  */
-async function takedownLockBlock(
+async function checkoutLockBlock(
   ctx: ActionDispatchContext,
   item: PSPathItem,
+  messageKey: string,
 ): Promise<ActionDispatchResult | null> {
   const label = (item.name ?? item.path ?? item.id ?? "item").trim() || "item";
   try {
@@ -2777,8 +2779,8 @@ async function takedownLockBlock(
     if (holder && holder.toLowerCase() !== me.toLowerCase()) {
       return {
         kind: "rest",
-        messageKey: EXPLORER_MSG.TAKEDOWN_CHECKED_OUT,
-        messageText: message(EXPLORER_MSG.TAKEDOWN_CHECKED_OUT)
+        messageKey,
+        messageText: message(messageKey)
           .split("{name}")
           .join(label)
           .split("{user}")
@@ -2786,9 +2788,24 @@ async function takedownLockBlock(
       };
     }
   } catch {
-    // Fail open: proceed to the confirm + takedown.
+    // Fail open: proceed to the confirm + action.
   }
   return null;
+}
+
+/**
+ * Checked-out / locked preflight for single-item Take Down (#7879, parent
+ * #4530). Returns the blocking result when another user holds the
+ * checkout — naming the holder instead of firing takedown at a locked
+ * row — and null when takedown may proceed (not checked out, own
+ * checkout, or a failed lookup, which never blocks: classic-Finder
+ * parity).
+ */
+async function takedownLockBlock(
+  ctx: ActionDispatchContext,
+  item: PSPathItem,
+): Promise<ActionDispatchResult | null> {
+  return checkoutLockBlock(ctx, item, EXPLORER_MSG.TAKEDOWN_CHECKED_OUT);
 }
 
 /** Take down (single, multi-select). */
@@ -2898,6 +2915,17 @@ async function runSingleStageItem(
   ctx: ActionDispatchContext,
   item: PSPathItem,
 ): Promise<ActionDispatchResult> {
+  // Checked-out / locked guard (#7891, parent #4530): mirrors the Take
+  // Down guard (#7879) — stop before the confirm with a clear message
+  // when another user holds the checkout.
+  const stageBlocked = await checkoutLockBlock(
+    ctx,
+    item,
+    EXPLORER_MSG.STAGE_CHECKED_OUT,
+  );
+  if (stageBlocked) {
+    return stageBlocked;
+  }
   // Single item shares the bulk dialog chrome (#6530) so the confirm list
   // + per-item report match multi-select. Injected onStage hooks keep
   // the legacy confirm + banner flow.
@@ -2979,6 +3007,17 @@ async function runSingleUnstageItem(
   ctx: ActionDispatchContext,
   item: PSPathItem,
 ): Promise<ActionDispatchResult> {
+  // Checked-out / locked guard (#7891, parent #4530): mirrors the Take
+  // Down guard (#7879) — stop before the confirm with a clear message
+  // when another user holds the checkout.
+  const unstageBlocked = await checkoutLockBlock(
+    ctx,
+    item,
+    EXPLORER_MSG.UNSTAGE_CHECKED_OUT,
+  );
+  if (unstageBlocked) {
+    return unstageBlocked;
+  }
   // Single item shares the bulk dialog chrome (#6530) so the confirm list
   // + per-item report match multi-select. Injected onRemoveFromStaging
   // hooks keep the legacy confirm + banner flow.
