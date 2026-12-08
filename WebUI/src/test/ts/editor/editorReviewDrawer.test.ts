@@ -18,9 +18,11 @@
 import { describe, expect, it } from "vitest";
 import {
   canReviewFromEditor,
+  errorsWithoutField,
   revertedDraftValueForField,
   reviewDrawerEntries,
   reviewEntryLabel,
+  takeStagedBinaryRevert,
 } from "../../../main/ts/editor/editorReviewDrawer";
 
 const saved = [
@@ -113,6 +115,72 @@ describe("revertedDraftValueForField (#7524)", () => {
     expect(revertedDraftValueForField(saved, "body")).toBe("Old body");
     expect(revertedDraftValueForField(saved, "missing")).toBeUndefined();
     expect(revertedDraftValueForField(undefined, "sys_title")).toBeUndefined();
+  });
+});
+
+describe("takeStagedBinaryRevert (#7875)", () => {
+  it("drops a staged pick and keeps sibling picks", () => {
+    const sibling = stagedFile("b.txt");
+    const result = takeStagedBinaryRevert(
+      { fileA: stagedFile("a.txt"), fileB: sibling },
+      {},
+      "fileA",
+    );
+    expect(result.kind).toBe("pick");
+    if (result.kind === "pick") {
+      expect(Object.keys(result.nextFiles)).toEqual(["fileB"]);
+      expect(result.nextFiles["fileB"]).toBe(sibling);
+    }
+  });
+
+  it("drops a staged clear", () => {
+    const result = takeStagedBinaryRevert({}, { img: true }, "img");
+    expect(result).toEqual({ kind: "clear", nextClears: {} });
+  });
+
+  it("reports none when the field has no staged binary state", () => {
+    expect(
+      takeStagedBinaryRevert({ other: stagedFile("o.txt") }, {}, "img"),
+    ).toEqual({ kind: "none" });
+    expect(takeStagedBinaryRevert({}, { other: true }, "img")).toEqual({
+      kind: "none",
+    });
+  });
+
+  it("prefers the staged pick when both pick and clear exist", () => {
+    const result = takeStagedBinaryRevert(
+      { img: stagedFile("new.png") },
+      { img: true },
+      "img",
+    );
+    // The pick wins: it is dropped and the clear is left for the text
+    // path to ignore (a picked field never reads pendingClears).
+    expect(result.kind).toBe("pick");
+    if (result.kind === "pick") {
+      expect(result.nextFiles).toEqual({});
+    }
+  });
+
+  it("does not mutate the input maps", () => {
+    const pendingFiles = { img: stagedFile("new.png") };
+    const pendingClears = { img: true };
+    takeStagedBinaryRevert(pendingFiles, pendingClears, "img");
+    expect(Object.keys(pendingFiles)).toEqual(["img"]);
+    expect(pendingClears).toEqual({ img: true });
+  });
+});
+
+describe("errorsWithoutField (#7875)", () => {
+  it("removes the reverted field entry and keeps the rest", () => {
+    const prev = { sys_title: "Required", body: "Too long" };
+    const next = errorsWithoutField(prev, "sys_title");
+    expect(next).toEqual({ body: "Too long" });
+    expect(prev).toEqual({ sys_title: "Required", body: "Too long" });
+  });
+
+  it("returns the same map when the field has no entry", () => {
+    const prev = { body: "Too long" };
+    expect(errorsWithoutField(prev, "sys_title")).toBe(prev);
   });
 });
 

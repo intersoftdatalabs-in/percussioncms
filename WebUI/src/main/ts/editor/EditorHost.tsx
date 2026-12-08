@@ -211,9 +211,11 @@ import {
   revertedEditorDraft,
 } from "./editorRevert";
 import {
+  errorsWithoutField,
   revertedDraftValueForField,
   reviewDrawerEntries,
   reviewEntryLabel,
+  takeStagedBinaryRevert,
   type ReviewFieldDiff,
 } from "./editorReviewDrawer";
 import {
@@ -4896,39 +4898,47 @@ export function EditorHost({
     if (saving) {
       return;
     }
-    const label = reviewEntryLabel(name, reviewLabels);
-    if (pendingFiles[name] != null) {
-      const next = { ...pendingFiles };
-      delete next[name];
-      setPendingFiles(next);
-      setBinaryRemountEpoch((prev) => ({
-        ...prev,
-        [name]: (prev[name] ?? 0) + 1,
-      }));
-    } else if (pendingClears[name] === true) {
-      const next = { ...pendingClears };
-      delete next[name];
-      setPendingClears(next);
-      setBinaryRemountEpoch((prev) => ({
-        ...prev,
-        [name]: (prev[name] ?? 0) + 1,
-      }));
-    } else {
+    if (!applyStagedBinaryRevert(name)) {
       const restored = revertedDraftValueForField(payload?.fields, name);
       if (restored == null) {
         return;
       }
       setDraft((prev) => ({ ...prev, [name]: restored }));
     }
-    setFieldErrors((prev) => {
-      if (!(name in prev)) {
-        return prev;
-      }
-      const next = { ...prev };
-      delete next[name];
-      return next;
-    });
+    setFieldErrors((prev) => errorsWithoutField(prev, name));
     dropPersistedFieldErrorAnchor(name);
+    announceFieldRevert(name);
+  }
+
+  /**
+   * Staged-binary half of a per-field review revert (#7875). Drops the
+   * staged pick or clear and remounts the field widget so it shows the
+   * stored state again. Returns whether staged state was dropped; the
+   * text path (restore the stored draft value) runs on false.
+   */
+  function applyStagedBinaryRevert(name: string): boolean {
+    const staged = takeStagedBinaryRevert(pendingFiles, pendingClears, name);
+    if (staged.kind === "pick") {
+      setPendingFiles(staged.nextFiles);
+    } else if (staged.kind === "clear") {
+      setPendingClears(staged.nextClears);
+    } else {
+      return false;
+    }
+    setBinaryRemountEpoch((prev) => ({
+      ...prev,
+      [name]: (prev[name] ?? 0) + 1,
+    }));
+    return true;
+  }
+
+  /**
+   * Post-revert drawer update for a per-field review revert (#7875). The
+   * drawer stays open so the operator can keep reviewing; focus moves to
+   * the next revert button (or Close review) via the focus-target effect.
+   */
+  function announceFieldRevert(name: string): void {
+    const label = reviewEntryLabel(name, reviewLabels);
     const remaining = reviewEntries.length - 1;
     setReviewNotice(
       remaining <= 0
