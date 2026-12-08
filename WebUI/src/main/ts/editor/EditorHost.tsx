@@ -3116,6 +3116,10 @@ export function EditorHost({
   function applySaveFailure(err: unknown): void {
     if (editorSaveErrorReason(err) === "stale") {
       setFieldErrors({});
+      // The stale banner replaces the field summary (#7877): drop the
+      // persisted anchors too, or a reload would resurrect the obsolete
+      // validation summary from the prior blocked save.
+      clearPersistedFieldErrorAnchors();
       setSaveErrorKey(EDITOR_MSG.SAVE_STALE);
       setSaveErrorDetail("");
       return;

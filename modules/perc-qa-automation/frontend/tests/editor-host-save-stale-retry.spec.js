@@ -241,4 +241,48 @@ test.describe("React Content Editor stale-revision save retry", () => {
       expect(pageErrors, `console/page errors: ${pageErrors.join(" | ")}`).toEqual([]);
     },
   );
+
+  test(
+    "stale 409 drops persisted anchors so a reload shows no obsolete summary (#7877)",
+    { tag: ["@explorer-content-editor", "@editor"] },
+    async ({ page }) => {
+      const pageErrors = trackPageProblems(page);
+      const calls = await stubEditorApis(page, { alwaysConflict: true });
+      const titleField = () => page.locator('[data-testid="editor-field-displaytitle"]');
+
+      await page.goto(editorSpaUrl(BASE_URL, "contentId=42&mode=edit"));
+      await expect(titleField()).toHaveValue("Welcome", { timeout: 20_000 });
+      // A prior blocked save left persisted anchors behind for this item;
+      // the reload resurrects the obsolete validation summary from them.
+      await page.evaluate(() => {
+        sessionStorage.setItem(
+          "perc-editor-fielderrors-42",
+          JSON.stringify({
+            version: 1,
+            contentId: "42",
+            savedAt: new Date().toISOString(),
+            errors: { sys_title: "Title cannot be blank" },
+          }),
+        );
+      });
+      await page.reload();
+      await expect(titleField()).toHaveValue("Welcome", { timeout: 20_000 });
+      await expect(page.locator('[data-testid="editor-field-error-summary"]')).toHaveCount(1);
+
+      await titleField().fill("Updated");
+      await page.locator(`[data-testid="${TEST_IDS.save}"]`).click();
+      // The stale banner replaces the field summary and drops the
+      // persisted anchors with it.
+      await expect(page.locator('[data-testid="editor-retry-stale-save"]')).toBeVisible();
+      await expect(page.locator('[data-testid="editor-field-error-summary"]')).toHaveCount(0);
+
+      // A reload after the stale failure must not resurrect the obsolete
+      // summary from the prior blocked save.
+      await page.reload();
+      await expect(titleField()).toHaveValue("Welcome", { timeout: 20_000 });
+      await expect(page.locator('[data-testid="editor-field-error-summary"]')).toHaveCount(0);
+      await expect(page.locator(`[data-testid="${TEST_IDS.saveError}"]`)).toHaveCount(0);
+      expect(pageErrors, `console/page errors: ${pageErrors.join(" | ")}`).toEqual([]);
+    },
+  );
 });
