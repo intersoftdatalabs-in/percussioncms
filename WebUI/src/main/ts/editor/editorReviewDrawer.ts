@@ -259,6 +259,52 @@ export function revertedDraftValueForField(
   return field ? fieldAsString(field.value) : undefined;
 }
 
+/** Staged-binary half of a per-field review revert (#7875). */
+export type StagedBinaryRevert =
+  | { kind: "pick"; nextFiles: Record<string, File> }
+  | { kind: "clear"; nextClears: Record<string, boolean> }
+  | { kind: "none" };
+
+/**
+ * Drop the staged binary state for one field without touching host state.
+ * A staged pick wins over a staged clear (a field never holds both — the
+ * file widget replaces the clear on pick), so the pick branch runs first.
+ */
+export function takeStagedBinaryRevert(
+  pendingFiles: Record<string, File>,
+  pendingClears: Record<string, boolean>,
+  name: string,
+): StagedBinaryRevert {
+  if (pendingFiles[name] != null) {
+    const nextFiles = { ...pendingFiles };
+    delete nextFiles[name];
+    return { kind: "pick", nextFiles };
+  }
+  if (pendingClears[name] === true) {
+    const nextClears = { ...pendingClears };
+    delete nextClears[name];
+    return { kind: "clear", nextClears };
+  }
+  return { kind: "none" };
+}
+
+/**
+ * Field-error map with one reverted field removed. Returns the input map
+ * untouched when the field has no entry, so callers keep referential
+ * stability for the no-op path.
+ */
+export function errorsWithoutField(
+  prev: Record<string, string>,
+  name: string,
+): Record<string, string> {
+  if (!(name in prev)) {
+    return prev;
+  }
+  const next = { ...prev };
+  delete next[name];
+  return next;
+}
+
 /** Drawer visibility: edit mode with unsaved changes. */
 export function canReviewFromEditor(
   mode: EditorHostMode,
