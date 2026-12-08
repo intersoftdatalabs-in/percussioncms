@@ -6035,6 +6035,12 @@ public class ContentTypeAdaptor implements IContentTypesAdaptor {
     }
   }
 
+  /**
+   * Walk parent display mapper for control names and labels keyed by field ref.
+   *
+   * <p>Decomposed into per-entry helpers (issue #7885) to keep cognitive complexity
+   * within limits; behavior is unchanged.
+   */
   private void walkDisplayMapper(
       PSDisplayMapper dmapper,
       Map<String, String> map,
@@ -6047,26 +6053,64 @@ public class ContentTypeAdaptor implements IContentTypesAdaptor {
       if (!(o instanceof PSDisplayMapping entry)) {
         continue;
       }
-      String fieldRef = entry.getFieldRef();
-      if (StringUtils.isNotBlank(fieldRef)) {
-        PSUISet ui = entry.getUISet();
-        if (ui != null) {
-          if (ui.getLabel() != null && StringUtils.isNotBlank(ui.getLabel().getText())) {
-            map.put(fieldRef + ":label", ui.getLabel().getText());
-          }
-          PSControlRef control = ui.getControl();
-          if (control != null && StringUtils.isNotBlank(control.getName())) {
-            map.put(fieldRef, control.getName());
-            List<ContentTypeControlProperty> props = controlProperties(control);
-            if (!props.isEmpty()) {
-              controlPropsByField.put(fieldRef, props);
-            }
-          }
-        }
-      }
-      if (entry.getDisplayMapper() != null) {
-        walkDisplayMapper(entry.getDisplayMapper(), map, controlPropsByField);
-      }
+      mapDisplayEntry(entry, map, controlPropsByField);
+    }
+  }
+
+  /** Map one display-mapping row, then recurse into its nested mapper if present. */
+  private void mapDisplayEntry(
+      PSDisplayMapping entry,
+      Map<String, String> map,
+      Map<String, List<ContentTypeControlProperty>> controlPropsByField) {
+    String fieldRef = entry.getFieldRef();
+    if (StringUtils.isNotBlank(fieldRef)) {
+      mapEntryControl(entry, fieldRef, map, controlPropsByField);
+    }
+    if (entry.getDisplayMapper() != null) {
+      walkDisplayMapper(entry.getDisplayMapper(), map, controlPropsByField);
+    }
+  }
+
+  /** Map the label and control of one row; no-op when the row carries no UI set. */
+  private void mapEntryControl(
+      PSDisplayMapping entry,
+      String fieldRef,
+      Map<String, String> map,
+      Map<String, List<ContentTypeControlProperty>> controlPropsByField) {
+    PSUISet ui = entry.getUISet();
+    if (ui == null) {
+      return;
+    }
+    mapEntryLabel(fieldRef, ui, map);
+    mapEntryControlRef(fieldRef, ui, map, controlPropsByField);
+  }
+
+  /** Record the {@code <fieldRef>:label} entry when the UI set carries label text. */
+  private static void mapEntryLabel(String fieldRef, PSUISet ui, Map<String, String> map) {
+    if (ui.getLabel() == null) {
+      return;
+    }
+    String text = ui.getLabel().getText();
+    if (StringUtils.isBlank(text)) {
+      return;
+    }
+    map.put(fieldRef + ":label", text);
+  }
+
+  /** Record the control name and its parameters when the UI set names a control. */
+  private static void mapEntryControlRef(
+      String fieldRef,
+      PSUISet ui,
+      Map<String, String> map,
+      Map<String, List<ContentTypeControlProperty>> controlPropsByField) {
+    PSControlRef control = ui.getControl();
+    if (control == null || StringUtils.isBlank(control.getName())) {
+      return;
+    }
+    map.put(fieldRef, control.getName());
+    List<ContentTypeControlProperty> props = controlProperties(control);
+    if (!props.isEmpty()) {
+      controlPropsByField.put(fieldRef, props);
     }
   }
 
