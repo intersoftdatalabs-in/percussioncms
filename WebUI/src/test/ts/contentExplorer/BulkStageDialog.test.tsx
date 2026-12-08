@@ -16,7 +16,7 @@
  */
 
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import type { PSPathItem } from "../../../main/ts/api/contentExplorer/types";
 import { BulkStageDialog } from "../../../main/ts/contentExplorer/BulkStageDialog";
 import type { BulkStageReportInput } from "../../../main/ts/contentExplorer/itemPublish";
@@ -64,6 +64,10 @@ const BULK_STAGE_ROUND_TRIP_TIMEOUT = 15_000;
  * a last-resort backstop.
  */
 const BULK_STAGE_TEST_TIMEOUT = 30_000;
+
+afterEach(() => {
+  vi.restoreAllMocks();
+});
 
 describe("BulkStageDialog (#6469)", () => {
   it("confirm lists eligible items, names skipped folders, cancel runs nothing", { timeout: BULK_STAGE_TEST_TIMEOUT }, async () => {
@@ -333,5 +337,87 @@ describe("BulkStageDialog (#6469)", () => {
     expect(rows[0]).toHaveTextContent(/Home.*Failed.*Request failed/);
     fireEvent.click(screen.getByTestId("explorer-bulk-stage-close"));
     expect(onDone).toHaveBeenCalledWith({ ran: true, refresh: false });
+  });
+
+  it("default batch names a locked row and still stages the rest (#7907)", { timeout: BULK_STAGE_TEST_TIMEOUT }, async () => {
+    // No runBatch stub: the dialog runs production stageSelectedItems
+    // with the injected lock lookup, so the guard itself is under test.
+    vi.spyOn(global, "fetch").mockImplementation(async () =>
+      new Response("{}", {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      }),
+    );
+    const lookupLock = (id: string) =>
+      Promise.resolve({
+        itemName: id,
+        checkOutUser: id === "43" ? "Editor2" : "",
+        currentUser: "Admin",
+      });
+    const onDone = vi.fn();
+    render(
+      <BulkStageDialog
+        mode="stage"
+        items={[page("42", "Home"), page("43", "About")]}
+        lookupLock={lookupLock}
+        onDone={onDone}
+      />,
+    );
+    fireEvent.click(screen.getByTestId("explorer-bulk-stage-confirm"));
+    const summary = await screen.findByTestId("explorer-bulk-stage-summary", undefined, {
+      timeout: BULK_STAGE_ROUND_TRIP_TIMEOUT,
+    });
+    expect(summary).toHaveTextContent(/1 staged, 0 skipped, 1 failed/);
+    const rows = screen.getAllByTestId("explorer-bulk-stage-report-row");
+    expect(rows).toHaveLength(2);
+    expect(rows[0]).toHaveAttribute("data-outcome", "ok");
+    expect(rows[0]).toHaveTextContent(/Home.*Staged/);
+    expect(rows[1]).toHaveAttribute("data-outcome", "failed");
+    expect(rows[1]).toHaveTextContent(/About.*Checked out to.*Editor2/);
+    const urls = vi.mocked(global.fetch).mock.calls.map((call) => String(call[0]));
+    expect(urls.some((url) => url.includes("/staging/42"))).toBe(true);
+    expect(urls.some((url) => url.includes("/staging/43"))).toBe(false);
+    fireEvent.click(screen.getByTestId("explorer-bulk-stage-close"));
+    expect(onDone).toHaveBeenCalledWith({ ran: true, refresh: true });
+  });
+
+  it("default batch names a locked row and still removes the rest in unstage mode (#7907)", { timeout: BULK_STAGE_TEST_TIMEOUT }, async () => {
+    vi.spyOn(global, "fetch").mockImplementation(async () =>
+      new Response("{}", {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      }),
+    );
+    const lookupLock = (id: string) =>
+      Promise.resolve({
+        itemName: id,
+        checkOutUser: id === "43" ? "Editor2" : "",
+        currentUser: "Admin",
+      });
+    const onDone = vi.fn();
+    render(
+      <BulkStageDialog
+        mode="unstage"
+        items={[page("42", "Home"), page("43", "About")]}
+        lookupLock={lookupLock}
+        onDone={onDone}
+      />,
+    );
+    fireEvent.click(screen.getByTestId("explorer-bulk-stage-confirm"));
+    const summary = await screen.findByTestId("explorer-bulk-stage-summary", undefined, {
+      timeout: BULK_STAGE_ROUND_TRIP_TIMEOUT,
+    });
+    expect(summary).toHaveTextContent(/1 removed from staging, 0 skipped, 1 failed/);
+    const rows = screen.getAllByTestId("explorer-bulk-stage-report-row");
+    expect(rows).toHaveLength(2);
+    expect(rows[0]).toHaveAttribute("data-outcome", "ok");
+    expect(rows[0]).toHaveTextContent(/Home.*Removed from staging/);
+    expect(rows[1]).toHaveAttribute("data-outcome", "failed");
+    expect(rows[1]).toHaveTextContent(/About.*Checked out to.*Editor2/);
+    const urls = vi.mocked(global.fetch).mock.calls.map((call) => String(call[0]));
+    expect(urls.some((url) => url.includes("/staging/42"))).toBe(true);
+    expect(urls.some((url) => url.includes("/staging/43"))).toBe(false);
+    fireEvent.click(screen.getByTestId("explorer-bulk-stage-close"));
+    expect(onDone).toHaveBeenCalledWith({ ran: true, refresh: true });
   });
 });

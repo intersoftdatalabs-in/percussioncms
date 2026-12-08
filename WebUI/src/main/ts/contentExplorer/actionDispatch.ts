@@ -78,6 +78,8 @@ import {
   describeTakedownBatch,
   listStageFolderChildren,
   partitionStageSelection,
+  stageBulkLockFailure,
+  type StageLockLookup,
   stageSelectedFolder,
   stageSelectedItem,
   stageSelectedItems,
@@ -89,6 +91,7 @@ import {
   takedownSelectedItems,
   type StageBatchResult,
   type TakedownBatchResult,
+  unstageBulkLockFailure,
 } from "./itemPublish";
 import {
   clearScheduledDatesOnSelection,
@@ -300,8 +303,10 @@ export interface ActionDispatchContext {
   onTakedown?: (item: PSPathItem) => Promise<void>;
   /**
    * Checkout-owner preflight for single-item Take Down (#7879, parent
-   * #4530), shared by single-item Stage and Remove-from-Staging (#7891).
-   * Defaults to {@link lookupCheckoutOwner}; tests inject a stub
+   * #4530), shared by single-item Stage and Remove-from-Staging (#7891)
+   * and by the bulk Take Down (#7903), bulk Stage, and bulk
+   * Remove-from-Staging (#7907) fallbacks. Defaults to
+   * {@link lookupCheckoutOwner}; tests inject a stub
    * so the lock guard is covered without URL-sniffing the fetch mock.
    * A lookup failure never blocks the action (classic-Finder parity).
    */
@@ -1608,7 +1613,11 @@ async function stageMultiSelection(
   if (!ok) {
     return { kind: "rest" };
   }
-  const result = await runStageBatch(items, ctx.onStage);
+  const result = await runStageBatch(
+    items,
+    ctx.onStage,
+    ctx.lookupTakedownLock ?? lookupCheckoutOwner,
+  );
   const messageText = describeStageBatch(result);
   const anyStaged = result.stagedIds.length > 0;
   const incomplete = result.failures.length > 0;
@@ -1627,14 +1636,24 @@ async function stageMultiSelection(
 async function runStageBatch(
   items: readonly PSPathItem[],
   onStage: ActionDispatchContext["onStage"],
+  lookupLock: StageLockLookup = lookupCheckoutOwner,
 ): Promise<StageBatchResult> {
   if (!onStage) {
-    return stageSelectedItems(items);
+    return stageSelectedItems(items, { lookupLock });
   }
   const plan = partitionStageSelection(items);
   const stagedIds: string[] = [];
   const failures: StageBatchResult["failures"] = [];
   for (const item of plan.eligible) {
+    // Locked-row preflight (#7907, parent #4530): a row checked out to
+    // another user is named and skipped without stopping the batch, and
+    // no stage fires for it — same fail-open semantics as the bulk
+    // Take Down guard (#7903).
+    const locked = await stageBulkLockFailure(item, lookupLock);
+    if (locked) {
+      failures.push(locked);
+      continue;
+    }
     try {
       await onStage(item);
       stagedIds.push((item.id ?? "").trim());
@@ -1693,7 +1712,11 @@ async function removeFromStagingMultiSelection(
   if (!ok) {
     return { kind: "rest" };
   }
-  const result = await runRemoveFromStagingBatch(items, ctx.onRemoveFromStaging);
+  const result = await runRemoveFromStagingBatch(
+    items,
+    ctx.onRemoveFromStaging,
+    ctx.lookupTakedownLock ?? lookupCheckoutOwner,
+  );
   const messageText = describeRemoveFromStagingBatch(result);
   const anyRemoved = result.removedIds.length > 0;
   const incomplete = result.failures.length > 0;
@@ -1712,14 +1735,22 @@ async function removeFromStagingMultiSelection(
 async function runRemoveFromStagingBatch(
   items: readonly PSPathItem[],
   onRemove: ActionDispatchContext["onRemoveFromStaging"],
+  lookupLock: StageLockLookup = lookupCheckoutOwner,
 ): Promise<RemoveFromStagingBatchResult> {
   if (!onRemove) {
-    return removeFromStagingSelectedItems(items);
+    return removeFromStagingSelectedItems(items, { lookupLock });
   }
   const plan = partitionStageSelection(items);
   const removedIds: string[] = [];
   const failures: RemoveFromStagingBatchResult["failures"] = [];
   for (const item of plan.eligible) {
+    // Locked-row preflight (#7907, parent #4530): same shape as the bulk
+    // Stage leg above and the bulk Take Down guard (#7903).
+    const locked = await unstageBulkLockFailure(item, lookupLock);
+    if (locked) {
+      failures.push(locked);
+      continue;
+    }
     try {
       await onRemove(item);
       removedIds.push((item.id ?? "").trim());

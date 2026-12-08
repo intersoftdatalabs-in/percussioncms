@@ -28,6 +28,8 @@ vi.mock("../../../main/ts/api/contentExplorer/pathApi", async (importOriginal) =
 
 import {
   buildBulkStageRows,
+  describeRemoveFromStagingBatch,
+  describeStageBatch,
   describeTakedownBatch,
   formatTakedownConfirmBody,
   isPublishingHistoryActionName,
@@ -783,6 +785,151 @@ describe("takedownSelectedItems lock preflight (#7903)", () => {
     expect(result.takenDownIds).toEqual(["42", "44"]);
     expect(result.failures).toEqual([]);
     expect(describeTakedownBatch(result)).toBeUndefined();
+  });
+});
+
+describe("stageSelectedItems lock preflight (#7907)", () => {
+  function lockLookup(locks: Record<string, string>) {
+    return (id: string) =>
+      Promise.resolve({
+        itemName: id,
+        checkOutUser: locks[id] ?? "",
+        currentUser: "Admin",
+      });
+  }
+
+  function stageFetch() {
+    return vi.spyOn(global, "fetch").mockImplementation(async () =>
+      new Response("{}", {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      }),
+    );
+  }
+
+  it("names and skips a locked row without firing stage for it", async () => {
+    stageFetch();
+    const result = await stageSelectedItems(
+      [
+        item({ id: "42", name: "Home" }),
+        item({ id: "43", name: "About" }),
+      ],
+      { lookupLock: lockLookup({ "43": "Editor2" }) },
+    );
+    expect(result.stagedIds).toEqual(["42"]);
+    expect(result.failures).toEqual([
+      expect.objectContaining({
+        id: "43",
+        name: "About",
+        message: expect.stringContaining("Editor2"),
+      }),
+    ]);
+    expect(result.failures[0]).not.toHaveProperty("status");
+    const urls = vi.mocked(global.fetch).mock.calls.map((call) => String(call[0]));
+    expect(urls.some((url) => url.includes("/page/staging/42"))).toBe(true);
+    expect(urls.some((url) => url.includes("/staging/43"))).toBe(false);
+    // Locked rows keep STAGE_BATCH_INCOMPLETE semantics: the batch names
+    // the row instead of claiming whole-selection success.
+    const noted = describeStageBatch(result);
+    expect(noted).toContain("About");
+    expect(noted).toContain("Editor2");
+  });
+
+  it("proceeds on own checkout (case-insensitive) and fails open on lookup errors", async () => {
+    stageFetch();
+    const result = await stageSelectedItems(
+      [
+        item({ id: "42", name: "Home" }),
+        item({ id: "44", name: "Contact" }),
+      ],
+      {
+        lookupLock: (id: string) => {
+          if (id === "44") {
+            return Promise.reject(new Error("lock service down"));
+          }
+          return Promise.resolve({
+            itemName: id,
+            checkOutUser: "admin",
+            currentUser: "Admin",
+          });
+        },
+      },
+    );
+    expect(result.stagedIds).toEqual(["42", "44"]);
+    expect(result.failures).toEqual([]);
+    expect(describeStageBatch(result)).toBeUndefined();
+  });
+});
+
+describe("removeFromStagingSelectedItems lock preflight (#7907)", () => {
+  function lockLookup(locks: Record<string, string>) {
+    return (id: string) =>
+      Promise.resolve({
+        itemName: id,
+        checkOutUser: locks[id] ?? "",
+        currentUser: "Admin",
+      });
+  }
+
+  function unstageFetch() {
+    return vi.spyOn(global, "fetch").mockImplementation(async () =>
+      new Response("{}", {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      }),
+    );
+  }
+
+  it("names and skips a locked row without firing unstage for it", async () => {
+    unstageFetch();
+    const result = await removeFromStagingSelectedItems(
+      [
+        item({ id: "42", name: "Home" }),
+        item({ id: "43", name: "About" }),
+      ],
+      { lookupLock: lockLookup({ "43": "Editor2" }) },
+    );
+    expect(result.removedIds).toEqual(["42"]);
+    expect(result.failures).toEqual([
+      expect.objectContaining({
+        id: "43",
+        name: "About",
+        message: expect.stringContaining("Editor2"),
+      }),
+    ]);
+    expect(result.failures[0]).not.toHaveProperty("status");
+    const urls = vi.mocked(global.fetch).mock.calls.map((call) => String(call[0]));
+    expect(urls.some((url) => url.includes("/staging/42"))).toBe(true);
+    expect(urls.some((url) => url.includes("/staging/43"))).toBe(false);
+    // Locked rows keep UNSTAGE_BATCH_INCOMPLETE semantics.
+    const noted = describeRemoveFromStagingBatch(result);
+    expect(noted).toContain("About");
+    expect(noted).toContain("Editor2");
+  });
+
+  it("proceeds on own checkout (case-insensitive) and fails open on lookup errors", async () => {
+    unstageFetch();
+    const result = await removeFromStagingSelectedItems(
+      [
+        item({ id: "42", name: "Home" }),
+        item({ id: "44", name: "Contact" }),
+      ],
+      {
+        lookupLock: (id: string) => {
+          if (id === "44") {
+            return Promise.reject(new Error("lock service down"));
+          }
+          return Promise.resolve({
+            itemName: id,
+            checkOutUser: "admin",
+            currentUser: "Admin",
+          });
+        },
+      },
+    );
+    expect(result.removedIds).toEqual(["42", "44"]);
+    expect(result.failures).toEqual([]);
+    expect(describeRemoveFromStagingBatch(result)).toBeUndefined();
   });
 });
 
