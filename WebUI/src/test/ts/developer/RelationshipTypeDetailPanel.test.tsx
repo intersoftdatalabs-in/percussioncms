@@ -478,4 +478,173 @@ describe("RelationshipTypeDetailPanel", () => {
     });
     expect(screen.queryByTestId("developer-rt-clone-field-0")).toBeNull();
   });
+
+  it("round-trips existing user properties on save (no wipe)", async () => {
+    getRelationshipTypeDetail.mockResolvedValue({
+      ...sampleUserDetail,
+      userProperties: [{ name: "slotid", value: "0" }],
+    });
+    updateRelationshipType.mockResolvedValue({
+      ...sampleUserDetail,
+      label: "Updated",
+      userProperties: [{ name: "slotid", value: "0" }],
+    });
+    render(<RelationshipTypeDetailPanel idOrName="MyUserRel" onBack={() => undefined} />);
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-rt-userprop-name-0")).toBeTruthy();
+    });
+    expect(screen.getByTestId("developer-rt-userprop-name-0")).toHaveValue("slotid");
+    expect(screen.getByTestId("developer-rt-userprop-value-0")).toHaveValue("0");
+    fireEvent.change(screen.getByTestId("developer-rt-label"), {
+      target: { value: "Updated" },
+    });
+    fireEvent.click(screen.getByTestId("developer-rt-save"));
+    await waitFor(() => {
+      expect(updateRelationshipType).toHaveBeenCalledWith(
+        "MyUserRel",
+        expect.objectContaining({
+          userProperties: [{ name: "slotid", value: "0" }],
+        }),
+      );
+    });
+  });
+
+  it("saves a new user property on a user type", async () => {
+    getRelationshipTypeDetail.mockResolvedValue(sampleUserDetail);
+    updateRelationshipType.mockResolvedValue({
+      ...sampleUserDetail,
+      userProperties: [{ name: "qa_prop", value: "7" }],
+    });
+    render(<RelationshipTypeDetailPanel idOrName="MyUserRel" onBack={() => undefined} />);
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-rt-userprop-add")).toBeTruthy();
+    });
+    expect(screen.getByTestId("developer-rt-userprop-empty")).toBeTruthy();
+    fireEvent.click(screen.getByTestId("developer-rt-userprop-add"));
+    fireEvent.change(screen.getByTestId("developer-rt-userprop-name-0"), {
+      target: { value: "qa_prop" },
+    });
+    fireEvent.change(screen.getByTestId("developer-rt-userprop-value-0"), {
+      target: { value: "7" },
+    });
+    expect(screen.getByTestId("developer-rt-save")).not.toBeDisabled();
+    fireEvent.click(screen.getByTestId("developer-rt-save"));
+    await waitFor(() => {
+      expect(updateRelationshipType).toHaveBeenCalledWith(
+        "MyUserRel",
+        expect.objectContaining({
+          userProperties: [{ name: "qa_prop", value: "7" }],
+        }),
+      );
+    });
+  });
+
+  it("clears user properties with userProperties:[]", async () => {
+    getRelationshipTypeDetail.mockResolvedValue({
+      ...sampleUserDetail,
+      userProperties: [{ name: "slotid", value: "0" }],
+    });
+    updateRelationshipType.mockResolvedValue({
+      ...sampleUserDetail,
+      userProperties: [],
+    });
+    render(<RelationshipTypeDetailPanel idOrName="MyUserRel" onBack={() => undefined} />);
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-rt-userprop-name-0")).toBeTruthy();
+    });
+    fireEvent.click(screen.getByTestId("developer-rt-userprop-remove-0"));
+    expect(screen.getByTestId("developer-rt-userprop-empty")).toBeTruthy();
+    expect(screen.getByTestId("developer-rt-save")).not.toBeDisabled();
+    fireEvent.click(screen.getByTestId("developer-rt-save"));
+    await waitFor(() => {
+      expect(updateRelationshipType).toHaveBeenCalledWith(
+        "MyUserRel",
+        expect.objectContaining({ userProperties: [] }),
+      );
+    });
+    expect(screen.getByTestId("developer-rt-userprop-empty")).toBeTruthy();
+    expect(screen.queryByTestId("developer-rt-userprop-name-0")).toBeNull();
+  });
+
+  it("blocks save on blank or duplicate user property names", async () => {
+    getRelationshipTypeDetail.mockResolvedValue(sampleUserDetail);
+    render(<RelationshipTypeDetailPanel idOrName="MyUserRel" onBack={() => undefined} />);
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-rt-userprop-add")).toBeTruthy();
+    });
+    fireEvent.click(screen.getByTestId("developer-rt-userprop-add"));
+    fireEvent.change(screen.getByTestId("developer-rt-userprop-value-0"), {
+      target: { value: "7" },
+    });
+    expect(screen.getByTestId("developer-rt-userprop-incomplete").textContent).toContain(
+      DEV_MSG.RT_USER_PROP_INCOMPLETE,
+    );
+    expect(screen.getByTestId("developer-rt-save")).toBeDisabled();
+    fireEvent.change(screen.getByTestId("developer-rt-userprop-name-0"), {
+      target: { value: "qa_prop" },
+    });
+    fireEvent.click(screen.getByTestId("developer-rt-userprop-add"));
+    fireEvent.change(screen.getByTestId("developer-rt-userprop-name-1"), {
+      target: { value: "qa_prop" },
+    });
+    expect(screen.getByTestId("developer-rt-userprop-incomplete").textContent).toContain(
+      DEV_MSG.RT_USER_PROP_DUP,
+    );
+    expect(screen.getByTestId("developer-rt-save")).toBeDisabled();
+    // Case differs → distinct names server-side (PSPropertySet.equals): editable.
+    fireEvent.change(screen.getByTestId("developer-rt-userprop-name-1"), {
+      target: { value: "QA_PROP" },
+    });
+    expect(screen.queryByTestId("developer-rt-userprop-incomplete")).toBeNull();
+    expect(screen.getByTestId("developer-rt-save")).not.toBeDisabled();
+  });
+
+  it("creates a user type with a user property from the wizard", async () => {
+    createRelationshipType.mockResolvedValue({
+      ...sampleUserDetail,
+      userProperties: [{ name: "qa_new", value: "1" }],
+    });
+    render(
+      <RelationshipTypeDetailPanel
+        idOrName={null}
+        catalog={[sampleDetail]}
+        onBack={() => undefined}
+      />,
+    );
+    fireEvent.change(screen.getByTestId("developer-rt-name"), {
+      target: { value: "MyUserRel" },
+    });
+    fireEvent.change(screen.getByTestId("developer-rt-category"), {
+      target: { value: "rs_generic" },
+    });
+    fireEvent.click(screen.getByTestId("developer-rt-create-wizard-next"));
+    expect(screen.getByTestId("developer-rt-userprop-add")).toBeTruthy();
+    fireEvent.click(screen.getByTestId("developer-rt-userprop-add"));
+    fireEvent.change(screen.getByTestId("developer-rt-userprop-name-0"), {
+      target: { value: "qa_new" },
+    });
+    fireEvent.change(screen.getByTestId("developer-rt-userprop-value-0"), {
+      target: { value: "1" },
+    });
+    fireEvent.click(screen.getByTestId("developer-rt-save"));
+    await waitFor(() => {
+      expect(createRelationshipType).toHaveBeenCalledWith(
+        expect.objectContaining({
+          name: "MyUserRel",
+          userProperties: [{ name: "qa_new", value: "1" }],
+        }),
+      );
+    });
+  });
+
+  it("keeps user properties read-only on system types", async () => {
+    getRelationshipTypeDetail.mockResolvedValue(sampleDetail);
+    render(<RelationshipTypeDetailPanel idOrName="ActiveAssembly" onBack={() => undefined} />);
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-rt-userprops-table")).toBeTruthy();
+    });
+    expect(screen.queryByTestId("developer-rt-userprop-add")).toBeNull();
+    expect(screen.queryByTestId("developer-rt-userprop-empty")).toBeNull();
+    expect(screen.queryByTestId("developer-rt-save")).toBeNull();
+  });
 });

@@ -73,6 +73,7 @@ export type RelationshipTypeWriteBody = Pick<
   | "cloneOverrides"
   | "clearCloneOverrides"
   | "effects"
+  | "userProperties"
 >;
 
 /** Jackson / JAXB root for RelationshipType (UNWRAP_ROOT_VALUE on POST/PUT). */
