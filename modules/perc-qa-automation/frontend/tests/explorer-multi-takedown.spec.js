@@ -71,10 +71,11 @@ const LISTING = {
 
 /**
  * @param {import('@playwright/test').Page} page
- * @param {{ aboutStatus?: number }} [opts]
+ * @param {{ aboutStatus?: number, locked?: Record<string, string> }} [opts]
  */
 async function installTakedownRoutes(page, opts = {}) {
   const aboutStatus = opts.aboutStatus ?? 200;
+  const locked = opts.locked ?? {};
   /** @type {string[]} */
   const takenDown = [];
   await page.route("**/pathmanagement/path/paginatedFolder**", async (route) => {
@@ -91,17 +92,51 @@ async function installTakedownRoutes(page, opts = {}) {
       body: JSON.stringify({ ArrayList: [] }),
     });
   });
+  // Mock the identity batch + allowed-templates lookups so the mocked row
+  // ids never hit the real server (a lookup for a fake id logs a server
+  // ERROR). Benign empty payloads: the tests assert takedown behavior,
+  // not identity badges or template menus.
+  await page.route("**/rest/explorer/identity/batch", async (route) => {
+    await route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: "{}",
+    });
+  });
+  await page.route("**/actions/find/templates/**", async (route) => {
+    await route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: "{}",
+    });
+  });
+  // Mock the workflow-transitions lookup so the mocked row ids never hit
+  // the real server (a lookup for a fake id logs a server ERROR). Benign
+  // empty triggers: the workflow menu group stays hidden.
+  await page.route("**/itemmanagement/workflow/getTransitions/**", async (route) => {
+    await route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: "{}",
+    });
+  });
   // Mock the checkout-owner lookup so the mocked row ids never hit the
   // real server (a lookup for a fake id logs a server ERROR). Benign
-  // reader assignment: nothing is checked out.
+  // reader assignment: nothing is checked out — unless opts.locked names
+  // a holder for the row (#7903: the id segment of the lookup URL picks
+  // the locked row).
   await page.route("**/rest/editor/items/**/checkout-owner", async (route) => {
+    const url = route.request().url();
+    const match = url.match(/\/items\/([^/]+)\/checkout-owner/);
+    const id = match ? decodeURIComponent(match[1]) : "";
+    const holder = locked[id] ?? "";
     await route.fulfill({
       status: 200,
       contentType: "application/json",
       body: JSON.stringify({
         EditorItemLockInfo: {
-          itemName: "Home",
-          checkOutUser: "",
+          itemName: id === "43" ? "About" : "Home",
+          checkOutUser: holder,
           currentUser: "Admin",
           assignmentType: "Reader",
         },
@@ -280,6 +315,56 @@ test.describe("Explorer multi-select Take Down", () => {
       await expect.poll(() => takenDown.length).toBe(2);
       await page.locator('[data-testid="explorer-bulk-takedown-close"]').click();
       // One item was taken down, so the list refreshes for it.
+      await expect(page.locator('[data-testid="explorer-nav"]')).toHaveAttribute(
+        "data-list-epoch",
+        "1",
+      );
+      expect(pageErrors, pageErrors.join(" | ")).toEqual([]);
+    },
+  );
+
+  test(
+    "locked row is named and skipped while the rest are taken down",
+    {
+      tag: ["@explorer", "@explorer-takedown", "@explorer-multi-takedown"],
+    },
+    async ({ page }) => {
+      // #7903 (parent #4530): the bulk Take Down preflights the checkout
+      // lock per row. About is checked out to Editor2, so the run names it
+      // and skips it without stopping the batch — no takedown HTTP fires
+      // for the locked row while Home is still taken down.
+      const pageErrors = [];
+      page.on("pageerror", (err) => pageErrors.push(String(err)));
+      const takenDown = await installTakedownRoutes(page, {
+        locked: { 43: "Editor2" },
+      });
+      await openListing(page);
+      await page.locator('[data-testid="action-toolbar-item-Take_Down"]').click();
+      const dialog = page.locator('[data-testid="explorer-bulk-takedown-dialog"]');
+      await expect(dialog).toBeVisible({ timeout: 10_000 });
+      await page.locator('[data-testid="explorer-bulk-takedown-confirm"]').click();
+      const summary = page.locator('[data-testid="explorer-bulk-takedown-summary"]');
+      await expect(summary).toBeVisible({ timeout: 10_000 });
+      await expect(summary).toContainText(/1 taken down, 1 skipped, 1 failed/i);
+      const failedRow = page.locator(
+        '[data-testid="explorer-bulk-takedown-report-row"][data-outcome="failed"]',
+      );
+      await expect(failedRow).toContainText(/About/);
+      await expect(failedRow).toContainText(/Checked out to.*Editor2/);
+      const okRow = page.locator(
+        '[data-testid="explorer-bulk-takedown-report-row"][data-outcome="ok"]',
+      );
+      await expect(okRow).toContainText(/Home.*Taken down/i);
+      // C5 live proof (HARD): capture the per-row report at the assertion
+      // point on the passing run.
+      await page.screenshot({
+        path: "test-results/live-proof-7903-bulk-takedown-lock.png",
+      });
+      await expect.poll(() => takenDown.length).toBe(1);
+      expect(takenDown.some((url) => url.includes("/takedown/page/42"))).toBe(true);
+      expect(takenDown.some((url) => url.includes("/takedown/page/43"))).toBe(false);
+      await page.locator('[data-testid="explorer-bulk-takedown-close"]').click();
+      // Home was taken down, so the list refreshes for it.
       await expect(page.locator('[data-testid="explorer-nav"]')).toHaveAttribute(
         "data-list-epoch",
         "1",

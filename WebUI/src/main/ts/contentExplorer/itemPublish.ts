@@ -36,6 +36,10 @@ import { itemPublishPaths } from "../publishing/itemPublishPaths";
 import { mapPublishResponse } from "../publishing/publishActions";
 import { message } from "../i18n/message";
 import { EXPLORER_MSG } from "./messages";
+import {
+  lookupCheckoutOwner,
+  type CheckoutOwnerInfo,
+} from "./checkoutOwner";
 import { normalizeCmsPath } from "./previewItem";
 import { isFolder } from "./selection";
 
@@ -540,18 +544,66 @@ function failureFromTakedown(item: PSPathItem, err: unknown): StageItemFailure {
 }
 
 /**
+ * Checked-out / locked preflight for one bulk Take Down row (#7903, parent
+ * #4530): mirrors the single-item guard ({@code TAKEDOWN_CHECKED_OUT},
+ * #7879) at batch granularity. Returns the failure entry naming the holder
+ * when another user holds the checkout, and null when the row may run (not
+ * checked out, own checkout — case-insensitive like the server mapping —
+ * or a failed lookup, which never blocks: classic-Finder parity).
+ */
+export type TakedownLockLookup = (
+  itemId: string,
+) => Promise<CheckoutOwnerInfo>;
+
+export async function takedownBulkLockFailure(
+  item: PSPathItem,
+  lookupLock: TakedownLockLookup = lookupCheckoutOwner,
+): Promise<StageItemFailure | null> {
+  const label = stageItemLabel(item);
+  try {
+    const lock = await lookupLock((item.id ?? "").trim());
+    const holder = (lock.checkOutUser ?? "").trim();
+    const me = (lock.currentUser ?? "").trim();
+    if (holder && holder.toLowerCase() !== me.toLowerCase()) {
+      return {
+        id: (item.id ?? "").trim(),
+        name: label,
+        message: message(EXPLORER_MSG.BULK_TAKEDOWN_CHECKED_OUT)
+          .split("{user}")
+          .join(holder),
+      };
+    }
+  } catch {
+    // Fail open: proceed to takedown.
+  }
+  return null;
+}
+
+/**
  * Take down every selected item. Folders are skipped. Each item uses the
  * same linked-page lookup and GET/PUT as {@link takedownSelectedItem}.
  * A failure on one item is recorded and the rest of the selection still
  * runs.
+ *
+ * <p>Rows checked out to another user are named and skipped before any
+ * takedown HTTP fires (#7903, parent #4530): the lock lookup defaults to
+ * the production checkout-owner endpoint and fails open; tests inject a
+ * stub via {@code opts.lookupLock}.</p>
  */
 export async function takedownSelectedItems(
   items: readonly PSPathItem[],
+  opts?: { lookupLock?: TakedownLockLookup },
 ): Promise<TakedownBatchResult> {
   const plan = partitionStageSelection(items);
+  const lookupLock = opts?.lookupLock ?? lookupCheckoutOwner;
   const takenDownIds: string[] = [];
   const failures: StageItemFailure[] = [];
   for (const item of plan.eligible) {
+    const locked = await takedownBulkLockFailure(item, lookupLock);
+    if (locked) {
+      failures.push(locked);
+      continue;
+    }
     try {
       const linked = await loadLinkedPagesForTakedown(item.id ?? "");
       const takenDown = await takedownSelectedItem(item, linked);

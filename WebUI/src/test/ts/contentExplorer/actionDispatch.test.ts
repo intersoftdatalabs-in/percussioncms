@@ -2198,6 +2198,33 @@ describe("actionDispatch", () => {
     expect(onTakedown).toHaveBeenCalled();
   });
 
+  it("bulk Take Down names a locked row and still takes down the rest (#7903)", async () => {
+    const onTakedown = vi.fn().mockResolvedValue(undefined);
+    const confirm = vi.fn().mockReturnValue(true);
+    const result = await dispatchAction(action({ name: "Take_Down" }), {
+      item: item({ id: "42", name: "Home" }),
+      selectedItems: [
+        item({ id: "42", name: "Home" }),
+        item({ id: "43", name: "About" }),
+      ],
+      onTakedown,
+      confirm,
+      lookupTakedownLock: (id: string) =>
+        Promise.resolve({
+          itemName: id,
+          checkOutUser: id === "43" ? "Editor2" : "",
+          currentUser: "Admin",
+        }),
+    });
+    expect(result.kind).toBe("rest");
+    expect(result.messageKey).toBe(EXPLORER_MSG.TAKEDOWN_BATCH_INCOMPLETE);
+    expect(result.messageText).toContain("About");
+    expect(result.messageText).toContain("Editor2");
+    expect(result.refresh).toBe(true);
+    expect(onTakedown).toHaveBeenCalledTimes(1);
+    expect(onTakedown.mock.calls[0]?.[0]).toMatchObject({ id: "42" });
+  });
+
   it("Stage is blocked with a clear message when checked out to another user (#7891)", async () => {
     const onStage = vi.fn();
     const confirm = vi.fn();

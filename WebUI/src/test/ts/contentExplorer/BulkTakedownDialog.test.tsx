@@ -16,11 +16,15 @@
  */
 
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import type { PSPathItem } from "../../../main/ts/api/contentExplorer/types";
 import { BulkTakedownDialog } from "../../../main/ts/contentExplorer/BulkTakedownDialog";
 import type { BulkStageReportInput } from "../../../main/ts/contentExplorer/itemPublish";
 import { renderA11yGate } from "./a11y";
+
+afterEach(() => {
+  vi.restoreAllMocks();
+});
 
 function item(overrides: Partial<PSPathItem> = {}): PSPathItem {
   return {
@@ -284,5 +288,53 @@ describe("BulkTakedownDialog (#7741)", () => {
     expect(rows[0]).toHaveTextContent(/Home.*Failed.*Request failed/);
     fireEvent.click(screen.getByTestId("explorer-bulk-takedown-close"));
     expect(onDone).toHaveBeenCalledWith({ ran: true, refresh: false });
+  });
+
+  it("default batch names a locked row and still takes down the rest (#7903)", { timeout: BULK_TAKEDOWN_TEST_TIMEOUT }, async () => {
+    // No runBatch stub: the dialog runs production takedownSelectedItems
+    // with the injected lock lookup, so the guard itself is under test.
+    vi.spyOn(global, "fetch").mockImplementation(async (input) => {
+      const url = String(input);
+      if (url.includes("findLinkedItems")) {
+        return new Response(JSON.stringify({ ArrayList: [] }), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        });
+      }
+      return new Response("{}", {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      });
+    });
+    const lookupLock = (id: string) =>
+      Promise.resolve({
+        itemName: id,
+        checkOutUser: id === "43" ? "Editor2" : "",
+        currentUser: "Admin",
+      });
+    const onDone = vi.fn();
+    render(
+      <BulkTakedownDialog
+        items={[page("42", "Home"), page("43", "About")]}
+        lookupLock={lookupLock}
+        onDone={onDone}
+      />,
+    );
+    fireEvent.click(screen.getByTestId("explorer-bulk-takedown-confirm"));
+    const summary = await screen.findByTestId("explorer-bulk-takedown-summary", undefined, {
+      timeout: BULK_TAKEDOWN_ROUND_TRIP_TIMEOUT,
+    });
+    expect(summary).toHaveTextContent(/1 taken down, 0 skipped, 1 failed/);
+    const rows = screen.getAllByTestId("explorer-bulk-takedown-report-row");
+    expect(rows).toHaveLength(2);
+    expect(rows[0]).toHaveAttribute("data-outcome", "ok");
+    expect(rows[0]).toHaveTextContent(/Home.*Taken down/);
+    expect(rows[1]).toHaveAttribute("data-outcome", "failed");
+    expect(rows[1]).toHaveTextContent(/About.*Checked out to.*Editor2/);
+    const urls = vi.mocked(global.fetch).mock.calls.map((call) => String(call[0]));
+    expect(urls.some((url) => url.includes("takedown/page/42"))).toBe(true);
+    expect(urls.some((url) => url.includes("takedown/page/43"))).toBe(false);
+    fireEvent.click(screen.getByTestId("explorer-bulk-takedown-close"));
+    expect(onDone).toHaveBeenCalledWith({ ran: true, refresh: true });
   });
 });

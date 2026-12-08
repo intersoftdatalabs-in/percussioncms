@@ -28,6 +28,7 @@ import {
   takedownSelectedItems,
   type BulkStageReportInput,
   type BulkStageRow,
+  type TakedownLockLookup,
 } from "./itemPublish";
 import { EXPLORER_MSG } from "./messages";
 
@@ -45,6 +46,12 @@ export interface BulkTakedownDialogProps {
    * dialog owns confirm → run → report; tests inject a stub.
    */
   runBatch?: (eligible: PSPathItem[]) => Promise<BulkStageReportInput>;
+  /**
+   * Checkout-owner lookup for the bulk lock preflight (#7903). Defaults to
+   * the production endpoint inside {@code takedownSelectedItems}; tests
+   * inject a stub to hold a row without stubbing the whole batch.
+   */
+  lookupLock?: TakedownLockLookup;
   onDone: (outcome: BulkTakedownOutcome) => void;
 }
 
@@ -82,6 +89,7 @@ function outcomeText(row: BulkStageRow): string {
 export function BulkTakedownDialog({
   items,
   runBatch,
+  lookupLock,
   onDone,
 }: BulkTakedownDialogProps): React.ReactElement {
   const plan = useMemo(() => partitionStageSelection(items), [items]);
@@ -141,7 +149,7 @@ export function BulkTakedownDialog({
         okIds = stubbed.okIds;
         failures = stubbed.failures;
       } else {
-        const batch = await takedownSelectedItems(eligible);
+        const batch = await takedownSelectedItems(eligible, { lookupLock });
         okIds = batch.takenDownIds;
         failures = batch.failures;
       }
