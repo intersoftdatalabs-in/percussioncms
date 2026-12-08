@@ -28,6 +28,8 @@ import { SERVICES_ROOT } from "../api/paths";
 import type { PSPathItem } from "../api/contentExplorer/types";
 import { message } from "../i18n/message";
 import { mapPublishResponse } from "../publishing/publishActions";
+import { lookupCheckoutOwner } from "./checkoutOwner";
+import type { CheckoutOwnerInfo } from "./checkoutOwner";
 import { EXPLORER_MSG } from "./messages";
 import { isFolder } from "./selection";
 
@@ -383,6 +385,76 @@ export function scheduleFailureMessage(err: unknown): string {
   return message(EXPLORER_MSG.SCHEDULE_FAILED_SHORT);
 }
 
+/**
+ * Checked-out / locked lookup for one bulk Schedule or Clear-scheduled-dates
+ * row (#7909, parent #4530): same shape as the bulk Take Down / Stage
+ * lookups — the production checkout-owner endpoint by default, a stub in
+ * tests.
+ */
+export type ScheduleLockLookup = (itemId: string) => Promise<CheckoutOwnerInfo>;
+
+function scheduleItemLabel(item: PSPathItem): string {
+  return (item.name ?? "").trim() || (item.path ?? "").trim() || (item.id ?? "").trim();
+}
+
+async function bulkScheduleLockFailure(
+  item: PSPathItem,
+  lookupLock: ScheduleLockLookup,
+  messageKey: string,
+): Promise<ScheduleItemFailure | null> {
+  const label = scheduleItemLabel(item);
+  try {
+    const lock = await lookupLock((item.id ?? "").trim());
+    const holder = (lock.checkOutUser ?? "").trim();
+    const me = (lock.currentUser ?? "").trim();
+    if (holder && holder.toLowerCase() !== me.toLowerCase()) {
+      return {
+        id: (item.id ?? "").trim(),
+        name: label,
+        message: message(messageKey).split("{user}").join(holder),
+      };
+    }
+  } catch {
+    // Fail open: proceed to schedule/clear.
+  }
+  return null;
+}
+
+/**
+ * Checked-out / locked preflight for one bulk Schedule row (#7909, parent
+ * #4530): mirrors the bulk Take Down guard (#7903) at batch granularity.
+ * Returns the failure entry naming the holder when another user holds the
+ * checkout, and null when the row may run (not checked out, own checkout —
+ * case-insensitive like the server mapping — or a failed lookup, which
+ * never blocks: classic-Finder parity).
+ */
+export async function scheduleBulkLockFailure(
+  item: PSPathItem,
+  lookupLock: ScheduleLockLookup = lookupCheckoutOwner,
+): Promise<ScheduleItemFailure | null> {
+  return bulkScheduleLockFailure(
+    item,
+    lookupLock,
+    EXPLORER_MSG.BULK_SCHEDULE_CHECKED_OUT,
+  );
+}
+
+/**
+ * Checked-out / locked preflight for one bulk Clear-scheduled-dates row
+ * (#7909, parent #4530): same shape as {@link scheduleBulkLockFailure} —
+ * the locked row is named and skipped, the rest of the batch still runs.
+ */
+export async function clearScheduleBulkLockFailure(
+  item: PSPathItem,
+  lookupLock: ScheduleLockLookup = lookupCheckoutOwner,
+): Promise<ScheduleItemFailure | null> {
+  return bulkScheduleLockFailure(
+    item,
+    lookupLock,
+    EXPLORER_MSG.BULK_CLEAR_SCHEDULE_CHECKED_OUT,
+  );
+}
+
 /** Folder labels skipped by a clear. Duplicate names are listed once. */
 export function skippedClearFolderNames(items: readonly PSPathItem[]): string[] {
   const names: string[] = [];
@@ -413,14 +485,26 @@ export interface ClearScheduleSelectionResult {
 /**
  * Empty start and end on every publishable row. Reuses {@link setItemScheduleDates}.
  * A per-item HTTP or application-level failure does not stop the rest.
+ *
+ * <p>Rows checked out to another user are named and skipped before any
+ * schedule HTTP fires (#7909, parent #4530): the lock lookup defaults to
+ * the production checkout-owner endpoint and fails open; tests inject a
+ * stub via {@code opts.lookupLock}.</p>
  */
 export async function clearScheduledDatesOnSelection(
   items: readonly PSPathItem[],
+  opts?: { lookupLock?: ScheduleLockLookup },
 ): Promise<ClearScheduleSelectionResult> {
   const targets = publishableScheduleTargets(items);
+  const lookupLock = opts?.lookupLock ?? lookupCheckoutOwner;
   const failures: ScheduleItemFailure[] = [];
   let saved = 0;
   for (const item of targets) {
+    const locked = await clearScheduleBulkLockFailure(item, lookupLock);
+    if (locked) {
+      failures.push(locked);
+      continue;
+    }
     const id = (item.id ?? "").trim();
     try {
       await setItemScheduleDates({
@@ -481,15 +565,27 @@ export function describeClearScheduleSelection(
  * Write the same start/end (or clear) to every publishable row.
  * Continues after a per-item failure so a later row can still save.
  * Any failure means the batch is not a full success.
+ *
+ * <p>Rows checked out to another user are named and skipped before any
+ * schedule HTTP fires (#7909, parent #4530): the lock lookup defaults to
+ * the production checkout-owner endpoint and fails open; tests inject a
+ * stub via {@code opts.lookupLock}.</p>
  */
 export async function scheduleSelectedItems(
   items: readonly PSPathItem[],
   dates: ItemScheduleDates,
+  opts?: { lookupLock?: ScheduleLockLookup },
 ): Promise<ScheduleBatchResult> {
   const targets = publishableScheduleTargets(items);
+  const lookupLock = opts?.lookupLock ?? lookupCheckoutOwner;
   const failures: ScheduleItemFailure[] = [];
   let saved = 0;
   for (const item of targets) {
+    const locked = await scheduleBulkLockFailure(item, lookupLock);
+    if (locked) {
+      failures.push(locked);
+      continue;
+    }
     const id = (item.id ?? "").trim();
     try {
       await setItemScheduleDates({ ...dates, itemId: id });

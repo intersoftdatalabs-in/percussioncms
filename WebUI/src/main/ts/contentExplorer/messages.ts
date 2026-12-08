@@ -1317,6 +1317,34 @@ export const EXPLORER_MSG = {
     "perc.ui.explorer@Schedule was not saved for every selected item.",
   SCHEDULE_FAILED: "perc.ui.explorer@Schedule failed: {detail}",
   SCHEDULE_FAILED_SHORT: "perc.ui.explorer@Schedule failed",
+  /**
+   * Single-item Schedule lock guard (#7909, parent #4530): mirrors the Take
+   * Down guard (#7879) — the item is checked out to another user, so
+   * dispatch stops before the picker/confirm and names the holder instead
+   * of saving dates on a locked row.
+   */
+  SCHEDULE_CHECKED_OUT:
+    "perc.ui.explorer@Cannot schedule {name}: checked out to {user}",
+  /**
+   * Bulk Schedule locked-row detail (#7909, parent #4530): a checked row
+   * held by another user is skipped without stopping the batch. The row
+   * and batch reports already name the item, so the detail names only the
+   * holder (for example `About — Failed (Checked out to Editor2)`).
+   */
+  BULK_SCHEDULE_CHECKED_OUT: "perc.ui.explorer@Checked out to {user}",
+  /**
+   * Single-item Clear scheduled dates lock guard (#7909, parent #4530):
+   * mirrors {@link SCHEDULE_CHECKED_OUT} — the clear stops before the
+   * confirm and names the holder instead of clearing a locked row.
+   */
+  CLEAR_SCHEDULE_CHECKED_OUT:
+    "perc.ui.explorer@Cannot clear scheduled dates for {name}: checked out to {user}",
+  /**
+   * Bulk Clear scheduled dates locked-row detail (#7909, parent #4530):
+   * same shape as {@link BULK_SCHEDULE_CHECKED_OUT} — the skipped row is
+   * named in the report with only the holder in the detail.
+   */
+  BULK_CLEAR_SCHEDULE_CHECKED_OUT: "perc.ui.explorer@Checked out to {user}",
   PUBLISHING_HISTORY_TITLE: "perc.ui.explorer@Publishing History",
   SCHEDULE_TITLE: "perc.ui.explorer@Schedule",
   SCHEDULE_PUBLISH_DATE: "perc.ui.explorer@Publish date",

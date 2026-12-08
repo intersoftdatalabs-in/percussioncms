@@ -55,6 +55,20 @@ function item(overrides: Partial<PSPathItem> = {}): PSPathItem {
   };
 }
 
+/**
+ * Benign lock stub (#7909): nothing is checked out, so batch tests keep
+ * asserting POST sequencing without the production checkout-owner GETs
+ * consuming (or polluting) the fetch mock. Tests that cover the guard
+ * itself inject a holder via this same {@code lookupLock} seam.
+ */
+function noLock() {
+  return Promise.resolve({
+    itemName: "",
+    checkOutUser: "",
+    currentUser: "Admin",
+  });
+}
+
 describe("scheduleCommentContainsNul", () => {
   it("is only a NUL character (#5444)", () => {
     expect(scheduleCommentContainsNul(null)).toBe(false);
@@ -286,7 +300,9 @@ describe("get/set schedule dates", () => {
     expect(
       publishableScheduleTargets([folder, page, page, asset, generic]).map((r) => r.id),
     ).toEqual(["42", "43", "9001999"]);
-    const batch = await scheduleSelectedItems([folder, page, asset, generic], dates);
+    const batch = await scheduleSelectedItems([folder, page, asset, generic], dates, {
+      lookupLock: noLock,
+    });
     expect(batch.saved).toBe(3);
     expect(batch.skipped).toBe(1);
     expect(batch.failures).toEqual([]);
@@ -338,6 +354,7 @@ describe("get/set schedule dates", () => {
     const batch = await scheduleSelectedItems(
       [item({ id: "42", name: "Home" }), item({ id: "43", name: "About" })],
       { itemId: "", startDate: "", endDate: "", comments: "" },
+      { lookupLock: noLock },
     );
     expect(batch.saved).toBe(1);
     expect(batch.failures).toEqual([
@@ -424,11 +441,14 @@ describe("get/set schedule dates", () => {
       type: "folder",
       leaf: false,
     });
-    const result = await clearScheduledDatesOnSelection([
-      folder,
-      item({ id: "42", name: "Home" }),
-      item({ id: "43", name: "About", path: "/Sites/Demo/About" }),
-    ]);
+    const result = await clearScheduledDatesOnSelection(
+      [
+        folder,
+        item({ id: "42", name: "Home" }),
+        item({ id: "43", name: "About", path: "/Sites/Demo/About" }),
+      ],
+      { lookupLock: noLock },
+    );
     expect(result.saved).toBe(2);
     expect(result.failures).toEqual([]);
     expect(result.skippedFolderNames).toEqual(["Sites"]);
@@ -454,10 +474,13 @@ describe("get/set schedule dates", () => {
           headers: { "Content-Type": "application/json" },
         }),
       );
-    const result = await clearScheduledDatesOnSelection([
-      item({ id: "42", name: "Home" }),
-      item({ id: "43", name: "About", path: "/Sites/Demo/About" }),
-    ]);
+    const result = await clearScheduledDatesOnSelection(
+      [
+        item({ id: "42", name: "Home" }),
+        item({ id: "43", name: "About", path: "/Sites/Demo/About" }),
+      ],
+      { lookupLock: noLock },
+    );
     expect(result.saved).toBe(1);
     expect(result.failures).toHaveLength(1);
     expect(result.failures[0]?.name).toBe("About");
@@ -465,6 +488,132 @@ describe("get/set schedule dates", () => {
     const described = describeClearScheduleSelection(result);
     expect(described.messageKey).toBe(EXPLORER_MSG.CLEAR_SCHEDULE_PARTIAL);
     expect(described.messageText).toMatch(/About/);
+    expect(described.refresh).toBe(true);
+  });
+});
+
+describe("scheduleSelectedItems lock preflight (#7909)", () => {
+  function lockLookup(locks: Record<string, string>) {
+    return (id: string) =>
+      Promise.resolve({
+        itemName: id,
+        checkOutUser: locks[id] ?? "",
+        currentUser: "Admin",
+      });
+  }
+
+  const dates = {
+    itemId: "ignored",
+    startDate: "09/20/2026 09:00 am",
+    endDate: "",
+    comments: "batch",
+  };
+
+  it("names and skips a locked row without posting for it", async () => {
+    const bodies: unknown[] = [];
+    vi.spyOn(global, "fetch").mockImplementation(async (_url, init) => {
+      bodies.push(JSON.parse(String(init?.body ?? "{}")));
+      return new Response(JSON.stringify({ status: "SUCCESS" }), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      });
+    });
+    const batch = await scheduleSelectedItems(
+      [item({ id: "42", name: "Home" }), item({ id: "43", name: "About" })],
+      dates,
+      { lookupLock: lockLookup({ "43": "Editor2" }) },
+    );
+    expect(batch.saved).toBe(1);
+    expect(batch.failures).toEqual([
+      expect.objectContaining({
+        id: "43",
+        name: "About",
+        message: expect.stringContaining("Editor2"),
+      }),
+    ]);
+    expect(batch.failures[0]).not.toHaveProperty("status");
+    expect(bodies).toHaveLength(1);
+    expect(bodies[0]).toMatchObject({ ItemDates: { itemId: "42" } });
+    // Locked rows keep SCHEDULE_PARTIAL semantics: the batch names the
+    // row instead of claiming whole-selection success.
+    expect(formatScheduleBatchFailure(batch)).toContain("About");
+    expect(formatScheduleBatchFailure(batch)).toContain("Editor2");
+  });
+
+  it("proceeds on own checkout (case-insensitive) and fails open on lookup errors", async () => {
+    const bodies: unknown[] = [];
+    vi.spyOn(global, "fetch").mockImplementation(async (_url, init) => {
+      bodies.push(JSON.parse(String(init?.body ?? "{}")));
+      return new Response(JSON.stringify({ status: "SUCCESS" }), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      });
+    });
+    const batch = await scheduleSelectedItems(
+      [
+        item({ id: "42", name: "Home" }),
+        item({ id: "44", name: "Contact" }),
+      ],
+      dates,
+      {
+        lookupLock: (id: string) => {
+          if (id === "44") {
+            return Promise.reject(new Error("lock service down"));
+          }
+          return Promise.resolve({
+            itemName: id,
+            checkOutUser: "admin",
+            currentUser: "Admin",
+          });
+        },
+      },
+    );
+    expect(batch.saved).toBe(2);
+    expect(batch.failures).toEqual([]);
+    expect(bodies).toHaveLength(2);
+  });
+});
+
+describe("clearScheduledDatesOnSelection lock preflight (#7909)", () => {
+  function lockLookup(locks: Record<string, string>) {
+    return (id: string) =>
+      Promise.resolve({
+        itemName: id,
+        checkOutUser: locks[id] ?? "",
+        currentUser: "Admin",
+      });
+  }
+
+  it("names and skips a locked row without clearing it", async () => {
+    const bodies: unknown[] = [];
+    vi.spyOn(global, "fetch").mockImplementation(async (_url, init) => {
+      bodies.push(JSON.parse(String(init?.body ?? "{}")));
+      return new Response(JSON.stringify({ status: "SUCCESS" }), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      });
+    });
+    const result = await clearScheduledDatesOnSelection(
+      [
+        item({ id: "42", name: "Home" }),
+        item({ id: "43", name: "About", path: "/Sites/Demo/About" }),
+      ],
+      { lookupLock: lockLookup({ "43": "Editor2" }) },
+    );
+    expect(result.saved).toBe(1);
+    expect(result.failures).toEqual([
+      expect.objectContaining({
+        id: "43",
+        name: "About",
+        message: expect.stringContaining("Editor2"),
+      }),
+    ]);
+    expect(bodies).toHaveLength(1);
+    expect(bodies[0]).toMatchObject({ ItemDates: { itemId: "42" } });
+    const described = describeClearScheduleSelection(result);
+    expect(described.messageKey).toBe(EXPLORER_MSG.CLEAR_SCHEDULE_PARTIAL);
+    expect(described.messageText).toContain("About");
+    expect(described.messageText).toContain("Editor2");
     expect(described.refresh).toBe(true);
   });
 });
