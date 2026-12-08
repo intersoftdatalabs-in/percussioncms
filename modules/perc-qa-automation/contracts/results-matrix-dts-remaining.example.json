@@ -82,5 +82,29 @@
     },
     "status": "skip",
     "updated": "2026-12-07"
+  },
+  {
+    "suite": "dts-remaining-interactions",
+    "spec": "tests/dts-remaining-interactions.spec.js",
+    "contentType": "rssExternal",
+    "label": "External feed",
+    "cell": "dts-cell",
+    "cases": {
+      "interact": "skip"
+    },
+    "status": "skip",
+    "updated": "2026-12-08"
+  },
+  {
+    "suite": "dts-remaining-interactions",
+    "spec": "tests/dts-remaining-interactions.spec.js",
+    "contentType": "membershipPwd",
+    "label": "Password reset",
+    "cell": "dts-cell",
+    "cases": {
+      "interact": "skip"
+    },
+    "status": "skip",
+    "updated": "2026-12-08"
   }
 ]

@@ -17,9 +17,9 @@
 
 /**
  * Closed inventory + results-matrix row helpers for the US3 remaining
- * DTS-backed widget operations (#7737, extended #7844 / parent #6238):
- * the live HTTP contracts the aggregate interaction matrix (#6241)
- * does not cover.
+ * DTS-backed widget operations (#7737, extended #7844 / #7851, parent
+ * #6238): the live HTTP contracts the aggregate interaction matrix
+ * (#6241) does not cover.
  *
  * <p>The six deployed DTS wars are covered one happy path each by
  * {@code tests/helpers/dts-interaction-matrix.js} (vote persists, feed
@@ -46,6 +46,13 @@
  *   metadata war (#7844);</li>
  *   <li>blogPost — {@code percBlogPost} posts {@code /blog/getCurrent}
  *   on the metadata war (#7844).</li>
+ *   <li>rssExternal — {@code percRss} posts
+ *   {@code /rss/readExternalFeed} on the feeds war (#7851,
+ *   {@code .../services/PercRssService.js});</li>
+ *   <li>membershipPwd — {@code percRegistration} drives the password
+ *   reset + registration-confirm flow ({@code /membership/pwd/...} and
+ *   {@code /membership/registration/confirm/...} on the membership war,
+ *   #7851, {@code .../views/PercRegistrationView.js}).</li>
  * </ul>
  *
  * <p>Two-level skip contract (mirrors the aggregate): without
@@ -59,10 +66,14 @@
  * without it (same shape as the forms summaries retrieval, #6375),
  * the archive-list leg skips by name when the cell index holds no rows
  * for the probe site yet (content proof stays with the metadata-index
- * deep matrix), and the categories/tags/blogPost aggregation reads
+ * deep matrix), the categories/tags/blogPost aggregation reads
  * (#7844) assert the endpoint contract (200 + result shape) — a fresh
  * cell answers empty shapes, so only an unreachable war or a 404 probe
- * skips by name.</p>
+ * skips by name, the rssExternal leg (#7851) asserts the
+ * plaintext-URL refusal contract (200 empty or 404 — an unencrypted
+ * URL is never fetched), and the membershipPwd legs (#7851) assert the
+ * served reset/confirm contract for unknown accounts and bogus keys
+ * (no fixture, no mail relay needed).</p>
  *
  * <p>URL paths below use {@code /} (web origins, not OS file paths). File
  * paths are joined with {@code node:path} so the suite stays portable.</p>
@@ -86,7 +97,7 @@ const CASE_NAMES = Object.freeze([CASE_INTERACT]);
 const RESULT_STATUSES = Object.freeze(["pass", "fail", "skip"]);
 const MATRIX_CELLS = Object.freeze(["dts-cell"]);
 
-const OPERATION_NAME_PATTERN = /^(likes|consent|blogTracker|archiveList|categories|tags|blogPost)$/;
+const OPERATION_NAME_PATTERN = /^(likes|consent|blogTracker|archiveList|categories|tags|blogPost|rssExternal|membershipPwd)$/;
 const DATE_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
 
 /** Skip reason when no DTS-providing cell is configured (shared cell contract). */
@@ -193,7 +204,16 @@ function skipNoRetrieval(entry, detail) {
  * index read-only, so a fresh cell answers 200 with empty shapes (empty
  * array, empty tag list, empty blog result) — the fixture skip only
  * names an unreachable war or a 404 probe site, never an empty index;
- * content proof stays with the metadata-index deep matrix.</p>
+ * content proof stays with the metadata-index deep matrix. The
+ * rssExternal leg (#7851) posts a plaintext URL to the feeds war: the
+ * endpoint only serves encrypted URLs (PSEncryptor), so the served
+ * contract is 200-with-empty-body (or 404 when the cell rejects
+ * plaintext) — feed bytes must never come back. The membershipPwd leg
+ * (#7851) posts unknown-account/bogus-key payloads to the membership
+ * war: every endpoint answers HTTP 200 with a JSON
+ * {@code PSMembershipResult STATUS} body, so the served contract is the
+ * negative status (unknown account and bogus keys fail before the mail
+ * relay, which the H2 cell does not provision).</p>
  */
 const REMAINING_OPERATIONS = Object.freeze([
   Object.freeze({
@@ -286,6 +306,32 @@ const REMAINING_OPERATIONS = Object.freeze([
     fixtureEnv: "DTS_FIXTURE_SITE",
     fixtureDefault: "EnterpriseInvestments",
     interaction: "blog resolves: POST /blog/getCurrent returns the current/next/previous blog result shape",
+  }),
+  Object.freeze({
+    name: "rssExternal",
+    label: "External feed",
+    widget: "percRss",
+    context: "feeds",
+    root: "/rss",
+    livenessContext: "feeds",
+    livenessRoot: "/rss",
+    csrf: "/rss/csrf",
+    fixtureEnv: "DTS_FIXTURE_SITE",
+    fixtureDefault: "EnterpriseInvestments",
+    interaction: "external fetch refuses plaintext: POST /rss/readExternalFeed with an unencrypted URL never returns feed bytes (200 empty or 404)",
+  }),
+  Object.freeze({
+    name: "membershipPwd",
+    label: "Password reset",
+    widget: "percRegistration",
+    context: "perc-membership-services",
+    root: "/membership",
+    livenessContext: "perc-membership-services",
+    livenessRoot: "/membership",
+    csrf: "/membership/csrf",
+    fixtureEnv: "DTS_FIXTURE_SITE",
+    fixtureDefault: "EnterpriseInvestments",
+    interaction: "reset/confirm contracts hold without fixtures: requestReset for an unknown account answers AUTH_FAILED, bogus validate/reset/confirm keys answer AUTH_FAILED or INVALID_RESET_KEY",
   }),
 ]);
 
@@ -502,6 +548,73 @@ function validateBlogPostResult(body) {
 }
 
 /**
+ * Negative {@code PSMembershipResult STATUS} values the served
+ * reset/confirm contract answers for unknown accounts and bogus keys
+ * (#7851). The endpoints always answer HTTP 200 with a JSON body, so
+ * the wire status — not the HTTP code — carries the verdict: an
+ * unknown {@code POST /pwd/requestReset} account fails closed with
+ * {@code AUTH_FAILED} (account lookup precedes the mail relay, which
+ * the H2 cell does not provision), and bogus
+ * {@code POST /pwd/validate/...}, {@code POST /pwd/reset/...}, and
+ * {@code POST /registration/confirm/...} keys answer
+ * {@code AUTH_FAILED} (no member for the key) or
+ * {@code INVALID_RESET_KEY} (member found, key expired).
+ */
+const MEMBERSHIP_PWD_NEGATIVE_STATUSES = Object.freeze([
+  "AUTH_FAILED",
+  "INVALID_RESET_KEY",
+]);
+
+/**
+ * Validates one membership password-reset/confirm response body (#7851):
+ * a JSON object whose {@code status} names the served negative
+ * contract. Dependency-free so both Playwright specs and plain
+ * {@code node --test} unit tests can use it.
+ *
+ * @param {unknown} body parsed response body
+ * @returns {string[]} validation errors, empty when the body is valid
+ */
+function validateMembershipPwdResult(body) {
+  if (body === null || body === undefined || typeof body !== "object" || Array.isArray(body)) {
+    return ["result must be an object"];
+  }
+  const status = String(body.status || "").toUpperCase();
+  if (!MEMBERSHIP_PWD_NEGATIVE_STATUSES.includes(status)) {
+    return [
+      `status must be one of ${MEMBERSHIP_PWD_NEGATIVE_STATUSES.join(", ")} (unknown account / bogus key), got '${body.status}'`,
+    ];
+  }
+  return [];
+}
+
+/**
+ * Validates the {@code POST /rss/readExternalFeed} plaintext refusal
+ * (#7851): {@code PSFeedService} only serves encrypted feed URLs, so a
+ * plaintext probe must never come back with feed bytes. On a keyed cell
+ * AES-decrypting the plaintext URL fails and the endpoint returns 200
+ * with an empty body; when the cell rejects plaintext outright it
+ * answers 404. Either is the served contract — anything else (a 200
+ * with bytes, a 5xx) is a product failure. Dependency-free so both
+ * Playwright specs and plain {@code node --test} unit tests can use it.
+ *
+ * @param {number} status HTTP status of the readExternalFeed response
+ * @param {unknown} text response body text
+ * @returns {string[]} validation errors, empty when the refusal holds
+ */
+function validateRssExternalRefusal(status, text) {
+  if (status === 404) {
+    return [];
+  }
+  if (status !== 200) {
+    return [`plaintext feed URL must be refused (200 empty or 404), got HTTP ${status}`];
+  }
+  if (String(text || "") !== "") {
+    return ["plaintext feed URL must answer an empty body (feed bytes must never come back unencrypted)"];
+  }
+  return [];
+}
+
+/**
  * @param {string} moduleDir module root (has {@code contracts/} and {@code frontend/})
  * @returns {string} absolute path of the results-matrix JSON schema
  */
@@ -537,5 +650,8 @@ module.exports = {
   validateRemainingRow,
   BLOG_POST_SLOTS,
   validateBlogPostResult,
+  MEMBERSHIP_PWD_NEGATIVE_STATUSES,
+  validateMembershipPwdResult,
+  validateRssExternalRefusal,
   schemaPathFor,
 };

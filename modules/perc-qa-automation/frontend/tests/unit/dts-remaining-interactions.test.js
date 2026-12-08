@@ -53,6 +53,9 @@ const {
   buildRemainingRow,
   validateRemainingRow,
   validateBlogPostResult,
+  MEMBERSHIP_PWD_NEGATIVE_STATUSES,
+  validateMembershipPwdResult,
+  validateRssExternalRefusal,
 } = require("../helpers/dts-remaining-interactions");
 
 const MODULE_DIR = path.join(__dirname, "..", "..", "..");
@@ -83,13 +86,13 @@ function withEnv(name, value, fn) {
   }
 }
 
-describe("dts-remaining-interactions helpers (#7737 / #7844)", () => {
+describe("dts-remaining-interactions helpers (#7737 / #7844 / #7851)", () => {
   it("pins a closed, duplicate-free inventory of remaining operations", () => {
-    assert.equal(REMAINING_OPERATIONS.length, 7);
+    assert.equal(REMAINING_OPERATIONS.length, 9);
     const names = REMAINING_OPERATIONS.map((entry) => entry.name);
     assert.equal(new Set(names).size, names.length);
     for (const entry of REMAINING_OPERATIONS) {
-      assert.match(entry.name, /^(likes|consent|blogTracker|archiveList|categories|tags|blogPost)$/, `${entry.name} name`);
+      assert.match(entry.name, /^(likes|consent|blogTracker|archiveList|categories|tags|blogPost|rssExternal|membershipPwd)$/, `${entry.name} name`);
       assert.ok(entry.label.length > 0, `${entry.name} label`);
       assert.ok(entry.widget.length > 0, `${entry.name} widget`);
       // Deployment context (war name) pins where Tomcat serves the
@@ -103,7 +106,9 @@ describe("dts-remaining-interactions helpers (#7737 / #7844)", () => {
     }
     // Contexts mirror the deployed war names: likes shares the comments
     // war (no csrf of its own, rides the sibling comment root); the
-    // metadata operations share the metadata war.
+    // metadata operations share the metadata war; rssExternal rides the
+    // feeds war and membershipPwd the membership war (both have their
+    // own csrf probe).
     assert.deepEqual(
       Object.fromEntries(REMAINING_OPERATIONS.map((entry) => [entry.name, entry.context])),
       {
@@ -114,6 +119,8 @@ describe("dts-remaining-interactions helpers (#7737 / #7844)", () => {
         categories: "perc-metadata-services",
         tags: "perc-metadata-services",
         blogPost: "perc-metadata-services",
+        rssExternal: "feeds",
+        membershipPwd: "perc-membership-services",
       },
     );
     const byName = new Map(REMAINING_OPERATIONS.map((entry) => [entry.name, entry]));
@@ -129,6 +136,14 @@ describe("dts-remaining-interactions helpers (#7737 / #7844)", () => {
     assert.equal(byName.get("categories").widget, "percCategoryList", "categories proving widget");
     assert.equal(byName.get("tags").widget, "percTagList", "tags proving widget");
     assert.equal(byName.get("blogPost").widget, "percBlogPost", "blogPost proving widget");
+    // New legs (#7851) prove the widgets whose shipped clients call the
+    // newly covered roots.
+    assert.equal(byName.get("rssExternal").widget, "percRss", "rssExternal proving widget");
+    assert.equal(byName.get("rssExternal").root, "/rss", "rssExternal root (feeds war)");
+    assert.equal(byName.get("rssExternal").csrf, "/rss/csrf", "rssExternal csrf probe");
+    assert.equal(byName.get("membershipPwd").widget, "percRegistration", "membershipPwd proving widget");
+    assert.equal(byName.get("membershipPwd").root, "/membership", "membershipPwd root (membership war)");
+    assert.equal(byName.get("membershipPwd").csrf, "/membership/csrf", "membershipPwd csrf probe");
     assert.ok(SKIP_NO_DTS_BASE.includes("DTS_BASE_URL"), "skip names the missing env");
     assert.ok(
       SKIP_NO_DTS_BASE.includes("DTS_URL"),
@@ -256,7 +271,7 @@ describe("dts-remaining-interactions helpers (#7737 / #7844)", () => {
     );
     const examplePath = path.join(MODULE_DIR, "contracts", "results-matrix-dts-remaining.example.json");
     const example = JSON.parse(fs.readFileSync(examplePath, "utf8"));
-    assert.ok(Array.isArray(example) && example.length === 7);
+    assert.ok(Array.isArray(example) && example.length === 9);
     const contentTypePattern = new RegExp(schema.properties.contentType.pattern);
     for (const row of example) {
       assert.deepEqual(validateRemainingRow(row), []);
@@ -294,6 +309,27 @@ describe("dts-remaining-interactions helpers (#7737 / #7844)", () => {
     assert.equal(
       dtsServiceUrl(dts, byName.get("consent")),
       "http://127.0.0.1:9983/perc-metadata-services/metadata",
+    );
+    // New legs (#7851) ride their own war roots.
+    assert.equal(
+      dtsLivenessUrl(dts, byName.get("rssExternal")),
+      "http://127.0.0.1:9983/feeds/rss/csrf",
+      "rssExternal liveness probe",
+    );
+    assert.equal(
+      dtsServiceUrl(dts, byName.get("rssExternal")),
+      "http://127.0.0.1:9983/feeds/rss",
+      "rssExternal service base",
+    );
+    assert.equal(
+      dtsLivenessUrl(dts, byName.get("membershipPwd")),
+      "http://127.0.0.1:9983/perc-membership-services/membership/csrf",
+      "membershipPwd liveness probe",
+    );
+    assert.equal(
+      dtsServiceUrl(dts, byName.get("membershipPwd")),
+      "http://127.0.0.1:9983/perc-membership-services/membership",
+      "membershipPwd service base",
     );
     // Aggregation reads (#7844) share the metadata service base; the
     // leaf (categories/get, tags/get, blog/getCurrent) is appended by
@@ -362,6 +398,62 @@ describe("dts-remaining-interactions helpers (#7737 / #7844)", () => {
       assert.deepEqual(validateBlogPostResult({ next: [{ pageId: "/c" }] }), [
         "slot 'next' must hold a blog entry or null",
       ]);
+    });
+  });
+
+  describe("validateMembershipPwdResult (#7851)", () => {
+    it("accepts the served negative statuses for unknown accounts and bogus keys", () => {
+      for (const status of MEMBERSHIP_PWD_NEGATIVE_STATUSES) {
+        assert.deepEqual(validateMembershipPwdResult({ status }), []);
+        // Wire values compare case-insensitively (same convention as
+        // the registration matrix isSuccessStatus helper).
+        assert.deepEqual(validateMembershipPwdResult({ status: status.toLowerCase() }), []);
+      }
+    });
+
+    it("rejects SUCCESS and unknown statuses outright", () => {
+      for (const body of [{ status: "SUCCESS" }, { status: "MEMBER_EXISTS" }, { status: "" }, {}]) {
+        const errors = validateMembershipPwdResult(body);
+        assert.ok(errors.length > 0, `expected validation errors for ${JSON.stringify(body)}`);
+        assert.ok(
+          errors.some((message) => message.includes("status must be one of")),
+          `expected a status error, got: ${errors.join("; ")}`,
+        );
+      }
+    });
+
+    it("rejects non-object bodies outright", () => {
+      for (const body of [null, undefined, [], "AUTH_FAILED", 200]) {
+        assert.deepEqual(validateMembershipPwdResult(body), ["result must be an object"], `body: ${JSON.stringify(body)}`);
+      }
+    });
+  });
+
+  describe("validateRssExternalRefusal (#7851)", () => {
+    it("accepts the served refusal shapes (200 empty or 404)", () => {
+      assert.deepEqual(validateRssExternalRefusal(200, ""), []);
+      assert.deepEqual(validateRssExternalRefusal(404, ""), []);
+      assert.deepEqual(validateRssExternalRefusal(404, "<html>not found</html>"), []);
+    });
+
+    it("rejects a 200 that carries feed bytes", () => {
+      const errors = validateRssExternalRefusal(200, "<rss><channel /></rss>");
+      assert.ok(errors.length > 0, "expected validation errors");
+      assert.ok(
+        errors.some((message) => message.includes("empty body")),
+        `expected an empty-body error, got: ${errors.join("; ")}`,
+      );
+    });
+
+    it("rejects unexpected HTTP statuses", () => {
+      for (const status of [201, 302, 401, 500]) {
+        const errors = validateRssExternalRefusal(status, "");
+        assert.ok(errors.length > 0, `expected validation errors for HTTP ${status}`);
+        assert.ok(
+          errors.some((message) => message.includes("must be refused")),
+          `expected a refusal error, got: ${errors.join("; ")}`,
+        );
+      }
     });
   });
 });
