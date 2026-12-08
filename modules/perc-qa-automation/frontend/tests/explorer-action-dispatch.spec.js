@@ -450,6 +450,9 @@ test.describe("modern React Content Explorer — action dispatch", () => {
       await expect(
         page.locator('[data-testid="explorer-server-actions-error"]'),
       ).toContainText(/checked out to Editor2/i);
+      await page.screenshot({
+        path: "test-results/live-proof-7879-explorer-takedown-lock.png",
+      });
       await expect(
         page.getByRole("alert").filter({ hasText: /Select a content item first/i }),
       ).toHaveCount(0);
