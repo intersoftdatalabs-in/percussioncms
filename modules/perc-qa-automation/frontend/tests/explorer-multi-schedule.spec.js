@@ -76,10 +76,11 @@ const LISTING = {
 
 /**
  * @param {import('@playwright/test').Page} page
- * @param {{ aboutStatus?: number }} [opts]
+ * @param {{ aboutStatus?: number, locked?: Record<string, string> }} [opts]
  */
 async function installScheduleRoutes(page, opts = {}) {
   const aboutStatus = opts.aboutStatus ?? 200;
+  const locked = opts.locked ?? {};
   /** @type {any[]} */
   const posted = [];
   await page.route("**/pathmanagement/path/paginatedFolder**", async (route) => {
@@ -122,15 +123,21 @@ async function installScheduleRoutes(page, opts = {}) {
   });
   // Mock the checkout-owner lookup so the mocked row ids never hit the
   // real server (a lookup for a fake id logs a server ERROR). Benign
-  // reader assignment: nothing is checked out.
+  // reader assignment: nothing is checked out — unless opts.locked names
+  // a holder for the row (#7909: the id segment of the lookup URL picks
+  // the locked row).
   await page.route("**/rest/editor/items/**/checkout-owner", async (route) => {
+    const url = route.request().url();
+    const match = url.match(/\/items\/([^/]+)\/checkout-owner/);
+    const id = match ? decodeURIComponent(match[1]) : "";
+    const holder = locked[id] ?? "";
     await route.fulfill({
       status: 200,
       contentType: "application/json",
       body: JSON.stringify({
         EditorItemLockInfo: {
-          itemName: "Home",
-          checkOutUser: "",
+          itemName: id === "43" ? "About" : "Home",
+          checkOutUser: holder,
           currentUser: "Admin",
           assignmentType: "Reader",
         },
@@ -370,6 +377,58 @@ test.describe("Explorer multi-select Schedule publish dates", () => {
         "2026-09-18T09:00",
       );
       await page.locator('[data-testid="explorer-schedule-cancel"]').click();
+      expect(pageErrors, pageErrors.join(" | ")).toEqual([]);
+    },
+  );
+
+  test(
+    "locked row is named and skipped while the rest still save (#7909)",
+    {
+      tag: ["@explorer", "@explorer-schedule", "@explorer-multi-schedule"],
+    },
+    async ({ page }) => {
+      // #7909 (parent #4530): multi Schedule preflights the checkout lock
+      // per row. About is checked out to Editor2, so the batch names it
+      // and skips it without posting for it — no setitemdates fires for
+      // the locked row while Home still saves.
+      const pageErrors = [];
+      page.on("pageerror", (err) => pageErrors.push(String(err)));
+      page.on("dialog", (dialog) => {
+        expect(dialog.message()).toMatch(/every selected item/i);
+        void dialog.accept();
+      });
+      const posted = await installScheduleRoutes(page, {
+        locked: { 43: "Editor2" },
+      });
+      await openMultiListing(page);
+      await openScheduleDialog(page);
+      await expect(
+        page.locator('[data-testid="explorer-schedule-multi"]'),
+      ).toBeVisible({ timeout: 10_000 });
+      await page.locator('[data-testid="explorer-schedule-start"]').fill("2026-09-20T09:00");
+      await page.locator('[data-testid="explorer-schedule-end"]').fill("2026-09-25T09:00");
+      await page.locator('[data-testid="explorer-schedule-save"]').click();
+      const error = page.locator('[data-testid="explorer-server-actions-error"]');
+      await expect(error).toBeVisible({ timeout: 10_000 });
+      await expect(error).toContainText(/About/i);
+      await expect(error).toContainText(/Checked out to.*Editor2/i);
+      await expect(error).toContainText(/not saved for every/i);
+      // Only the unlocked row posts; the locked row fires no schedule HTTP.
+      await expect.poll(() => posted.length).toBe(1);
+      expect(posted[0]?.ItemDates?.itemId).toBe("42");
+      expect(posted[0]?.ItemDates?.startDate).toBe("09/20/2026 09:00 am");
+      // C5 live proof (HARD): capture the per-row report at the assertion
+      // point on the passing run.
+      await page.screenshot({
+        path: "test-results/live-proof-7909-multi-schedule-lock.png",
+      });
+      await expect(page.locator('[data-testid="explorer-nav"]')).toHaveAttribute(
+        "data-list-epoch",
+        "1",
+      );
+      await expectNoSeriousA11yViolations(page, {
+        scope: '[data-testid="content-explorer-shell"]',
+      });
       expect(pageErrors, pageErrors.join(" | ")).toEqual([]);
     },
   );

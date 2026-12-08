@@ -66,10 +66,11 @@ const LISTING = {
 
 /**
  * @param {import('@playwright/test').Page} page
- * @param {{ homeStatus?: number }} [opts]
+ * @param {{ homeStatus?: number, locked?: Record<string, string> }} [opts]
  */
 async function installScheduleRoutes(page, opts = {}) {
   const homeStatus = opts.homeStatus ?? 200;
+  const locked = opts.locked ?? {};
   /** @type {any[]} */
   const posted = [];
   await page.route("**/pathmanagement/path/paginatedFolder**", async (route) => {
@@ -112,15 +113,21 @@ async function installScheduleRoutes(page, opts = {}) {
   });
   // Mock the checkout-owner lookup so the mocked row ids never hit the
   // real server (a lookup for a fake id logs a server ERROR). Benign
-  // reader assignment: nothing is checked out.
+  // reader assignment: nothing is checked out — unless opts.locked names
+  // a holder for the row (#7909: the id segment of the lookup URL picks
+  // the locked row).
   await page.route("**/rest/editor/items/**/checkout-owner", async (route) => {
+    const url = route.request().url();
+    const match = url.match(/\/items\/([^/]+)\/checkout-owner/);
+    const id = match ? decodeURIComponent(match[1]) : "";
+    const holder = locked[id] ?? "";
     await route.fulfill({
       status: 200,
       contentType: "application/json",
       body: JSON.stringify({
         EditorItemLockInfo: {
-          itemName: "Home",
-          checkOutUser: "",
+          itemName: id === "43" ? "About" : "Home",
+          checkOutUser: holder,
           currentUser: "Admin",
           assignmentType: "Reader",
         },
@@ -427,6 +434,49 @@ test.describe("Explorer single-item Schedule publish dates", () => {
         "2026-09-18T09:00",
       );
       await page.locator('[data-testid="explorer-schedule-cancel"]').click();
+      expect(pageErrors, pageErrors.join(" | ")).toEqual([]);
+    },
+  );
+
+  test(
+    "Schedule blocked when checked out to another user names the holder and opens no dialog (#7909)",
+    {
+      tag: ["@explorer", "@explorer-schedule", "@explorer-single-schedule"],
+    },
+    async ({ page }) => {
+      // #7909 (parent #4530): single Schedule preflights the checkout lock
+      // before the picker. Home is checked out to Editor2, so the guard
+      // names the holder, opens no dialog, and posts nothing.
+      const pageErrors = [];
+      page.on("pageerror", (err) => pageErrors.push(String(err)));
+      const posted = await installScheduleRoutes(page, {
+        locked: { 42: "Editor2" },
+      });
+      await openListing(page);
+      const button = page.locator('[data-testid="action-toolbar-item-Schedule"]');
+      await expect(button).toBeVisible({ timeout: 15_000 });
+      await button.click();
+      // No schedule dialog: the guard stops before the picker.
+      await expect(
+        page.locator('[data-testid="explorer-schedule-dialog"]'),
+      ).toHaveCount(0);
+      const error = page.locator('[data-testid="explorer-server-actions-error"]');
+      await expect(error).toBeVisible({ timeout: 10_000 });
+      await expect(error).toContainText(/Cannot schedule Home/i);
+      await expect(error).toContainText(/checked out to.*Editor2/i);
+      expect(posted).toEqual([]);
+      await expect(page.locator('[data-testid="explorer-nav"]')).toHaveAttribute(
+        "data-list-epoch",
+        "0",
+      );
+      // C5 live proof (HARD): capture the blocking message at the
+      // assertion point on the passing run.
+      await page.screenshot({
+        path: "test-results/live-proof-7909-single-schedule-lock.png",
+      });
+      await expectNoSeriousA11yViolations(page, {
+        scope: '[data-testid="content-explorer-shell"]',
+      });
       expect(pageErrors, pageErrors.join(" | ")).toEqual([]);
     },
   );

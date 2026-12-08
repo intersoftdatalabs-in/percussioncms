@@ -102,6 +102,7 @@ import {
   isScheduleActionName,
   isScheduleSaveBlank,
   publishableScheduleTargets,
+  scheduleBulkLockFailure,
   scheduleFailureMessage,
   scheduleSelectedItems,
   skippedClearFolderNames,
@@ -110,6 +111,7 @@ import {
   type ItemScheduleDates,
   type ScheduleBatchResult,
   type ScheduleItemFailure,
+  type ScheduleLockLookup,
 } from "./itemScheduleDates";
 import type { MenuAction, PSPathItem } from "../api/contentExplorer/types";
 import { classifyUrl, safeNavigate } from "../util/safeNavigate";
@@ -303,10 +305,11 @@ export interface ActionDispatchContext {
   onTakedown?: (item: PSPathItem) => Promise<void>;
   /**
    * Checkout-owner preflight for single-item Take Down (#7879, parent
-   * #4530), shared by single-item Stage and Remove-from-Staging (#7891)
-   * and by the bulk Take Down (#7903), bulk Stage, and bulk
-   * Remove-from-Staging (#7907) fallbacks. Defaults to
-   * {@link lookupCheckoutOwner}; tests inject a stub
+   * #4530), shared by single-item Stage and Remove-from-Staging (#7891),
+   * single-item Schedule and Clear scheduled dates (#7909), and by the
+   * bulk Take Down (#7903), bulk Stage, and bulk Remove-from-Staging
+   * (#7907) fallbacks plus the Schedule / Clear-schedule batches (#7909).
+   * Defaults to {@link lookupCheckoutOwner}; tests inject a stub
    * so the lock guard is covered without URL-sniffing the fetch mock.
    * A lookup failure never blocks the action (classic-Finder parity).
    */
@@ -1781,13 +1784,23 @@ async function applyScheduleDates(
   targets: readonly PSPathItem[],
   dates: ItemScheduleDates,
   onSchedule?: (item: PSPathItem, dates: ItemScheduleDates) => Promise<void>,
+  lookupLock: ScheduleLockLookup = lookupCheckoutOwner,
 ): Promise<ScheduleBatchResult> {
   if (!onSchedule) {
-    return scheduleSelectedItems(targets, dates);
+    return scheduleSelectedItems(targets, dates, { lookupLock });
   }
   const failures: ScheduleItemFailure[] = [];
   let saved = 0;
   for (const item of targets) {
+    // Locked-row preflight (#7909, parent #4530): a row checked out to
+    // another user is skipped before the injected save fires, mirroring
+    // the bulk Take Down / Stage fallbacks; lookup fails open and an own
+    // (case-only) checkout proceeds.
+    const locked = await scheduleBulkLockFailure(item, lookupLock);
+    if (locked) {
+      failures.push(locked);
+      continue;
+    }
     const id = (item.id ?? "").trim();
     try {
       await onSchedule(item, { ...dates, itemId: id });
@@ -3163,6 +3176,19 @@ async function handleScheduleAction(
     return resolved.failure;
   }
   const targets = resolved.targets;
+  if (targets.length === 1) {
+    // Checked-out / locked guard (#7909, parent #4530): mirrors the Take
+    // Down / Stage guards (#7879/#7891) — stop before the picker/confirm
+    // with a clear message when another user holds the checkout.
+    const scheduleBlocked = await checkoutLockBlock(
+      ctx,
+      targets[0],
+      EXPLORER_MSG.SCHEDULE_CHECKED_OUT,
+    );
+    if (scheduleBlocked) {
+      return scheduleBlocked;
+    }
+  }
   const seed = targets[0];
   const current = await getItemScheduleDates(seed.id ?? "");
   let picked: ItemScheduleDates | null = current;
@@ -3189,7 +3215,12 @@ async function handleScheduleAction(
   if (!ok) {
     return { kind: "rest" };
   }
-  const batch = await applyScheduleDates(targets, picked, ctx.onSchedule);
+  const batch = await applyScheduleDates(
+    targets,
+    picked,
+    ctx.onSchedule,
+    ctx.lookupTakedownLock ?? lookupCheckoutOwner,
+  );
   if (batch.saved === 0 && batch.failures.length === 0) {
     return { kind: "unavailable", messageKey: EXPLORER_MSG.ACTION_UNAVAILABLE };
   }
@@ -3270,6 +3301,17 @@ async function handleClearScheduleAction(
   if (!item || isFolder(item) || !(item.id ?? "").trim()) {
     return { kind: "rest", messageKey: EXPLORER_MSG.ACTION_NEEDS_ITEM };
   }
+  // Checked-out / locked guard (#7909, parent #4530): mirrors the single
+  // Schedule guard — stop before the confirm and name the holder instead
+  // of clearing a locked row.
+  const clearBlocked = await checkoutLockBlock(
+    ctx,
+    item,
+    EXPLORER_MSG.CLEAR_SCHEDULE_CHECKED_OUT,
+  );
+  if (clearBlocked) {
+    return clearBlocked;
+  }
   if (ctx.confirmClearScheduledDates) {
     const cleared = await ctx.confirmClearScheduledDates(item);
     if (!cleared) {
@@ -3325,7 +3367,9 @@ async function clearScheduleMultiSelection(
       return { kind: "rest" };
     }
   }
-  const cleared = await clearScheduledDatesOnSelection(checked);
+  const cleared = await clearScheduledDatesOnSelection(checked, {
+    lookupLock: ctx.lookupTakedownLock ?? lookupCheckoutOwner,
+  });
   const described = describeClearScheduleSelection(cleared);
   if (cleared.saved === 0 && cleared.failures.length === 0) {
     return { kind: "unavailable", messageKey: EXPLORER_MSG.ACTION_UNAVAILABLE };

@@ -68,6 +68,21 @@ function action(overrides: Partial<MenuAction> = {}): MenuAction {
   };
 }
 
+/**
+ * Benign lock stub (#7909): nothing is checked out, so Schedule / Clear
+ * dispatch tests keep asserting picker/confirm/POST behavior without the
+ * production checkout-owner GET consuming (or re-reading) the fetch mock.
+ * Tests that cover the guard itself inject a holder via this same
+ * {@code lookupTakedownLock} seam.
+ */
+function noLock() {
+  return Promise.resolve({
+    itemName: "",
+    checkOutUser: "",
+    currentUser: "Admin",
+  });
+}
+
 describe("actionDispatch", () => {
   afterEach(() => {
     findChildren.mockReset();
@@ -3930,6 +3945,7 @@ describe("actionDispatch", () => {
       onSchedule,
       pickScheduleDates,
       confirm,
+      lookupTakedownLock: noLock,
     });
     expect(result.kind).toBe("rest");
     expect(result.refresh).toBe(true);
@@ -3951,6 +3967,7 @@ describe("actionDispatch", () => {
       onSchedule,
       pickScheduleDates: async () => null,
       confirm: () => true,
+      lookupTakedownLock: noLock,
     });
     expect(onSchedule).not.toHaveBeenCalled();
     expect(result.refresh).toBeUndefined();
@@ -3988,6 +4005,7 @@ describe("actionDispatch", () => {
       onSchedule,
       pickScheduleDates,
       confirm,
+      lookupTakedownLock: noLock,
     });
     expect(result.refresh).toBe(true);
     expect(result.messageText).toBeUndefined();
@@ -4012,6 +4030,7 @@ describe("actionDispatch", () => {
       onSchedule,
       pickScheduleDates: async () => null,
       confirm: () => true,
+      lookupTakedownLock: noLock,
     });
     expect(onSchedule).not.toHaveBeenCalled();
     expect(result.refresh).toBeUndefined();
@@ -4042,6 +4061,7 @@ describe("actionDispatch", () => {
         comments: "",
       }),
       confirm: () => true,
+      lookupTakedownLock: noLock,
     });
     expect(onSchedule).toHaveBeenCalledTimes(2);
     expect(result.refresh).toBe(true);
@@ -4068,8 +4088,138 @@ describe("actionDispatch", () => {
         comments: "",
       }),
       confirm: () => false,
+      lookupTakedownLock: noLock,
     });
     expect(onSchedule).not.toHaveBeenCalled();
+    expect(result.refresh).toBeUndefined();
+  });
+
+  it("Schedule is blocked with a clear message when checked out to another user (#7909)", async () => {
+    const onSchedule = vi.fn();
+    const pickScheduleDates = vi.fn();
+    const confirm = vi.fn();
+    const result = await dispatchAction(action({ name: "Schedule" }), {
+      item: item({ id: "42", name: "Home" }),
+      onSchedule,
+      pickScheduleDates,
+      confirm,
+      lookupTakedownLock: () =>
+        Promise.resolve({
+          itemName: "Home",
+          checkOutUser: "Editor2",
+          currentUser: "Admin",
+        }),
+    });
+    expect(result.kind).toBe("rest");
+    expect(result.messageKey).toBe(EXPLORER_MSG.SCHEDULE_CHECKED_OUT);
+    expect(result.messageText).toContain("Home");
+    expect(result.messageText).toContain("Editor2");
+    expect(pickScheduleDates).not.toHaveBeenCalled();
+    expect(confirm).not.toHaveBeenCalled();
+    expect(onSchedule).not.toHaveBeenCalled();
+    expect(result.refresh).toBeUndefined();
+  });
+
+  it("Schedule proceeds on lookup failure and own checkout (#7909)", async () => {
+    const onSchedule = vi.fn().mockResolvedValue(undefined);
+    const pickScheduleDates = vi.fn().mockResolvedValue({
+      itemId: "42",
+      startDate: "09/20/2026 09:00 am",
+      endDate: "",
+      comments: "",
+    });
+    const confirm = vi.fn().mockReturnValue(true);
+    vi.spyOn(global, "fetch").mockImplementation(async () =>
+      new Response(JSON.stringify({ ItemDates: { itemId: "42" } }), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      }),
+    );
+    const own = await dispatchAction(action({ name: "Schedule" }), {
+      item: item({ id: "42", name: "Home" }),
+      onSchedule,
+      pickScheduleDates,
+      confirm,
+      lookupTakedownLock: () =>
+        Promise.resolve({
+          itemName: "Home",
+          checkOutUser: "admin",
+          currentUser: "Admin",
+        }),
+    });
+    expect(own.refresh).toBe(true);
+    expect(onSchedule).toHaveBeenCalledTimes(1);
+    onSchedule.mockClear();
+    const failed = await dispatchAction(action({ name: "Schedule" }), {
+      item: item({ id: "42", name: "Home" }),
+      onSchedule,
+      pickScheduleDates,
+      confirm,
+      lookupTakedownLock: () => Promise.reject(new Error("lock service down")),
+    });
+    expect(failed.refresh).toBe(true);
+    expect(onSchedule).toHaveBeenCalledTimes(1);
+  });
+
+  it("Schedule multi-select names a locked row and still saves the rest (#7909)", async () => {
+    const onSchedule = vi.fn().mockResolvedValue(undefined);
+    const confirm = vi.fn().mockReturnValue(true);
+    vi.spyOn(global, "fetch").mockResolvedValue(
+      new Response(JSON.stringify({ ItemDates: { itemId: "42" } }), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      }),
+    );
+    const result = await dispatchAction(action({ name: "Schedule" }), {
+      item: item({ id: "42", name: "Home" }),
+      selectedItems: [
+        item({ id: "42", name: "Home" }),
+        item({ id: "43", name: "About", path: "/Sites/Demo/About" }),
+      ],
+      onSchedule,
+      pickScheduleDates: async () => ({
+        itemId: "42",
+        startDate: "09/20/2026 09:00 am",
+        endDate: "",
+        comments: "",
+      }),
+      confirm,
+      lookupTakedownLock: (id: string) =>
+        Promise.resolve({
+          itemName: id,
+          checkOutUser: id === "43" ? "Editor2" : "",
+          currentUser: "Admin",
+        }),
+    });
+    expect(result.messageKey).toBe(EXPLORER_MSG.SCHEDULE_PARTIAL);
+    expect(result.messageText).toContain("About");
+    expect(result.messageText).toContain("Editor2");
+    expect(result.refresh).toBe(true);
+    expect(onSchedule).toHaveBeenCalledTimes(1);
+    expect(onSchedule.mock.calls[0]?.[0]).toMatchObject({ id: "42" });
+  });
+
+  it("Clear scheduled dates is blocked with a clear message when checked out to another user (#7909)", async () => {
+    const confirm = vi.fn();
+    const result = await dispatchAction(
+      action({ name: "clear_scheduled_dates" }),
+      {
+        item: item({ id: "42", name: "Home" }),
+        confirmClearScheduledDates: async () => true,
+        confirm,
+        lookupTakedownLock: () =>
+          Promise.resolve({
+            itemName: "Home",
+            checkOutUser: "Editor2",
+            currentUser: "Admin",
+          }),
+      },
+    );
+    expect(result.kind).toBe("rest");
+    expect(result.messageKey).toBe(EXPLORER_MSG.CLEAR_SCHEDULE_CHECKED_OUT);
+    expect(result.messageText).toContain("Home");
+    expect(result.messageText).toContain("Editor2");
+    expect(confirm).not.toHaveBeenCalled();
     expect(result.refresh).toBeUndefined();
   });
 
@@ -4091,6 +4241,7 @@ describe("actionDispatch", () => {
         comments: "",
       }),
       confirm: () => true,
+      lookupTakedownLock: noLock,
     });
     expect(onSchedule).not.toHaveBeenCalled();
     // Only the getitemdates read; no setitemdates write.
@@ -4118,6 +4269,7 @@ describe("actionDispatch", () => {
         comments: "",
       }),
       confirm: () => true,
+      lookupTakedownLock: noLock,
     });
     expect(onSchedule).not.toHaveBeenCalled();
     // Only the getitemdates read; no setitemdates write.
@@ -4161,6 +4313,7 @@ describe("actionDispatch", () => {
           comments: "",
         }),
         confirm: () => true,
+        lookupTakedownLock: noLock,
       });
       expect(fetchSpy).toHaveBeenCalledTimes(2);
       expect(result.messageKey).toBe(EXPLORER_MSG.SCHEDULE_FAILED);
@@ -4191,7 +4344,7 @@ describe("actionDispatch", () => {
     const confirmClearScheduledDates = vi.fn().mockResolvedValue(true);
     const result = await dispatchAction(
       action({ name: "Clear_Scheduled_Dates" }),
-      { item: item(), confirmClearScheduledDates },
+      { item: item(), confirmClearScheduledDates, lookupTakedownLock: noLock },
     );
     expect(result.kind).toBe("rest");
     expect(result.refresh).toBe(true);
@@ -4202,7 +4355,7 @@ describe("actionDispatch", () => {
     const confirmClearScheduledDates = vi.fn().mockResolvedValue(false);
     const result = await dispatchAction(
       action({ name: "Clear_Scheduled_Dates" }),
-      { item: item(), confirmClearScheduledDates },
+      { item: item(), confirmClearScheduledDates, lookupTakedownLock: noLock },
     );
     expect(result.refresh).toBeUndefined();
     expect(confirmClearScheduledDates).toHaveBeenCalledTimes(1);
@@ -4255,6 +4408,7 @@ describe("actionDispatch", () => {
         ],
         confirm,
         confirmClearScheduledDates,
+        lookupTakedownLock: noLock,
       },
     );
     expect(confirmClearScheduledDates).not.toHaveBeenCalled();
@@ -4310,6 +4464,7 @@ describe("actionDispatch", () => {
         ],
         confirm,
         confirmClearScheduleMulti,
+        lookupTakedownLock: noLock,
       },
     );
     // Eligible rows only reach the dialog; the legacy confirm stays silent.
@@ -4368,6 +4523,7 @@ describe("actionDispatch", () => {
           item({ id: "43", name: "About", path: "/Sites/Demo/About" }),
         ],
         confirm: () => true,
+        lookupTakedownLock: noLock,
       },
     );
     expect(result.refresh).toBe(true);
@@ -4400,6 +4556,7 @@ describe("actionDispatch", () => {
         id: "77",
       }),
       confirm: () => true,
+      lookupTakedownLock: noLock,
       pickScheduleDates: async () => ({
         itemId: "77",
         startDate: "09/18/2026 09:00 am",
