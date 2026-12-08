@@ -13,6 +13,7 @@ import {
   listApplications,
 } from "../../../main/ts/api/developer/pipelinesApi";
 import * as pipeImportExport from "../../../main/ts/api/developer/pipelineImportExport";
+import type { ApplicationDetail } from "../../../main/ts/api/developer/types";
 import { DEV_MSG } from "../../../main/ts/developer/messages";
 import {
   PipelinesPanel,
@@ -243,7 +244,13 @@ describe("PipelinesPanel", () => {
       expect(screen.getByTestId("developer-pipe-table")).toBeTruthy();
     });
     expect(screen.getByTestId("developer-pipe-import")).toBeTruthy();
-    expect(screen.getByTestId("developer-pipe-import-submit")).toBeTruthy();
+    expect(screen.getByTestId("developer-pipe-import-wizard")).toBeTruthy();
+    // Save lives on the name step — the file step offers gated Continue.
+    expect(screen.queryByTestId("developer-pipe-import-submit")).toBeNull();
+    expect(
+      (screen.getByTestId("developer-pipe-import-wizard-next") as HTMLButtonElement)
+        .disabled,
+    ).toBe(true);
     // Honest empty state: no file chosen, no notice, no error.
     expect(screen.queryByTestId("developer-pipe-import-error")).toBeNull();
     expect(screen.queryByTestId("developer-pipe-import-notice")).toBeNull();
@@ -266,7 +273,7 @@ describe("PipelinesPanel", () => {
     expect(screen.queryByTestId("developer-pipe-import")).toBeNull();
   });
 
-  it("Admin import with no file shows the honest empty error", async () => {
+  it("Admin import with no file cannot advance past the file step", async () => {
     listApplicationsMock.mockResolvedValue([
       {
         id: 1,
@@ -277,17 +284,27 @@ describe("PipelinesPanel", () => {
         appRoot: "sys_cmpDocuments",
       },
     ]);
-    renderAsAdmin();
-    await waitFor(() => {
-      expect(screen.getByTestId("developer-pipe-import-submit")).toBeTruthy();
-    });
-    fireEvent.click(screen.getByTestId("developer-pipe-import-submit"));
-    await waitFor(() => {
-      expect(screen.getByTestId("developer-pipe-import-error")).toBeTruthy();
-    });
-    expect(screen.getByTestId("developer-pipe-import-error").textContent).toBe(
-      DEV_MSG.PIPE_IMPORT_NO_FILE,
-    );
+    const importMock = vi
+      .spyOn(pipeImportExport, "importPipelineApplication")
+      .mockResolvedValue({ name: "sys_cmpDocuments" } as ApplicationDetail);
+    try {
+      renderAsAdmin();
+      await waitFor(() => {
+        expect(screen.getByTestId("developer-pipe-import-wizard-next")).toBeTruthy();
+      });
+      // No file staged: Continue stays disabled and the name step never mounts.
+      expect(
+        (screen.getByTestId("developer-pipe-import-wizard-next") as HTMLButtonElement)
+          .disabled,
+      ).toBe(true);
+      expect(screen.queryByTestId("developer-pipe-import-submit")).toBeNull();
+      fireEvent.click(screen.getByTestId("developer-pipe-import-wizard-next"));
+      expect(screen.getByTestId("developer-pipe-import-wizard-step-0")).toBeTruthy();
+      expect(importMock).not.toHaveBeenCalled();
+      expect(screen.queryByTestId("developer-pipe-import-error")).toBeNull();
+    } finally {
+      importMock.mockRestore();
+    }
   });
 
   it("Admin duplicate import surfaces 409 and keeps the catalog", async () => {
@@ -320,6 +337,14 @@ describe("PipelinesPanel", () => {
       fireEvent.change(screen.getByTestId("developer-pipe-import-file"), {
         target: { files: [file] },
       });
+      // The staged file gates Continue; submit lives on the name step.
+      await waitFor(() => {
+        expect(
+          (screen.getByTestId("developer-pipe-import-wizard-next") as HTMLButtonElement)
+            .disabled,
+        ).toBe(false);
+      });
+      fireEvent.click(screen.getByTestId("developer-pipe-import-wizard-next"));
       await waitFor(() => {
         expect(screen.getByTestId("developer-pipe-import-submit")).toBeTruthy();
       });
@@ -335,6 +360,100 @@ describe("PipelinesPanel", () => {
       );
       // Catalog is retained (create-only 409 mutates nothing).
       expect(screen.getByTestId("developer-pipe-table")).toBeTruthy();
+    } finally {
+      importMock.mockRestore();
+    }
+  });
+
+  it("walks the import wizard: file then name then back", async () => {
+    listApplicationsMock.mockResolvedValue([
+      {
+        id: 1,
+        name: "sys_cmpDocuments",
+        description: "System content editor app",
+        enabled: true,
+        appType: "CONTENT_EDITOR",
+        appRoot: "sys_cmpDocuments",
+      },
+    ]);
+    renderAsAdmin();
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-pipe-import-wizard-next")).toBeTruthy();
+    });
+    expect(screen.getByTestId("developer-pipe-import-wizard-step-0")).toBeTruthy();
+    expect(screen.queryByTestId("developer-pipe-import-name")).toBeNull();
+    const xml =
+      '<PSXApplication id="9914" version="2.0"><name>sys_cmpDocuments</name>' +
+      "<requestRoot>sys_cmpDocuments</requestRoot></PSXApplication>";
+    const file = new File([xml], "sys_cmpDocuments.xml", { type: "application/xml" });
+    fireEvent.change(screen.getByTestId("developer-pipe-import-file"), {
+      target: { files: [file] },
+    });
+    await waitFor(() => {
+      expect(
+        (screen.getByTestId("developer-pipe-import-wizard-next") as HTMLButtonElement)
+          .disabled,
+      ).toBe(false);
+    });
+    fireEvent.click(screen.getByTestId("developer-pipe-import-wizard-next"));
+    expect(screen.getByTestId("developer-pipe-import-wizard-step-1")).toBeTruthy();
+    expect(screen.getByTestId("developer-pipe-import-wizard-steps")).toBeTruthy();
+    expect(screen.getByTestId("developer-pipe-import-name")).toBeTruthy();
+    expect(screen.queryByTestId("developer-pipe-import-wizard-next")).toBeNull();
+    // The staged file name survives the step change.
+    expect(screen.getByTestId("developer-pipe-import-filename").textContent).toContain(
+      "sys_cmpDocuments.xml",
+    );
+    fireEvent.click(screen.getByTestId("developer-pipe-import-wizard-prev"));
+    expect(screen.getByTestId("developer-pipe-import-wizard-step-0")).toBeTruthy();
+    expect(screen.getByTestId("developer-pipe-import-file")).toBeTruthy();
+  });
+
+  it("Escape exits the import wizard and clears the staged file", async () => {
+    listApplicationsMock.mockResolvedValue([
+      {
+        id: 1,
+        name: "sys_cmpDocuments",
+        description: "System content editor app",
+        enabled: true,
+        appType: "CONTENT_EDITOR",
+        appRoot: "sys_cmpDocuments",
+      },
+    ]);
+    const importMock = vi
+      .spyOn(pipeImportExport, "importPipelineApplication")
+      .mockResolvedValue({ name: "sys_cmpDocuments" } as ApplicationDetail);
+    try {
+      renderAsAdmin();
+      await waitFor(() => {
+        expect(screen.getByTestId("developer-pipe-import-wizard-next")).toBeTruthy();
+      });
+      const xml =
+        '<PSXApplication id="9914" version="2.0"><name>sys_cmpDocuments</name>' +
+        "<requestRoot>sys_cmpDocuments</requestRoot></PSXApplication>";
+      const file = new File([xml], "sys_cmpDocuments.xml", { type: "application/xml" });
+      fireEvent.change(screen.getByTestId("developer-pipe-import-file"), {
+        target: { files: [file] },
+      });
+      await waitFor(() => {
+        expect(
+          (screen.getByTestId("developer-pipe-import-wizard-next") as HTMLButtonElement)
+            .disabled,
+        ).toBe(false);
+      });
+      fireEvent.click(screen.getByTestId("developer-pipe-import-wizard-next"));
+      expect(screen.getByTestId("developer-pipe-import-wizard-step-1")).toBeTruthy();
+      fireEvent.keyDown(screen.getByTestId("developer-pipe-import-wizard"), {
+        key: "Escape",
+      });
+      // Exit returns to the file step with the staged file cleared.
+      expect(screen.getByTestId("developer-pipe-import-wizard-step-0")).toBeTruthy();
+      expect(
+        (screen.getByTestId("developer-pipe-import-wizard-next") as HTMLButtonElement)
+          .disabled,
+      ).toBe(true);
+      expect(screen.queryByTestId("developer-pipe-import-filename")).toBeNull();
+      expect(importMock).not.toHaveBeenCalled();
     } finally {
       importMock.mockRestore();
     }

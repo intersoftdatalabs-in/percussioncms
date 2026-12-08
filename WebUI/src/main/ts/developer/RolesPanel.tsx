@@ -40,6 +40,10 @@ import { CatalogConfirmDialog } from "./CatalogConfirmDialog";
 import { CatalogHint, CatalogStatus, SimpleCatalogTable } from "./CatalogTable";
 import { CatalogSearchFilter, matchesCatalogQuery } from "./CatalogSearchFilter";
 import { catalogColors, errorAlert, monoCell, mutedCell } from "./catalogStyles";
+import {
+  DeveloperCreateWizardShell,
+  type DeveloperCreateWizardStep,
+} from "./DeveloperCreateWizardShell";
 import { panelErrMsg } from "./errors";
 import { DEV_MSG } from "./messages";
 
@@ -98,6 +102,12 @@ const inputStyle: React.CSSProperties = {
   borderRadius: "4px",
   font: "inherit",
 };
+
+/** Create-flow wizard steps: identity first, details + create last (#7720, parent #1690). */
+const ROLES_CREATE_STEPS: readonly DeveloperCreateWizardStep[] = [
+  { id: "identity", title: DEV_MSG.ROLES_WIZ_STEP_IDENTITY },
+  { id: "details", title: DEV_MSG.ROLES_WIZ_STEP_DETAILS },
+];
 
 function createFailureMessage(err: unknown): string {
   if (isApiError(err)) {
@@ -505,6 +515,8 @@ export function RolesPanel(): React.ReactElement {
     () => new Set(ROLE_BROWSE_GROUPS),
   );
   const [creating, setCreating] = useState(false);
+  /** Visible wizard step while creating (identity first, #7720). */
+  const [createStep, setCreateStep] = useState(0);
   const [draftName, setDraftName] = useState("");
   const [draftDescription, setDraftDescription] = useState("");
   const [createError, setCreateError] = useState<string | null>(null);
@@ -808,6 +820,7 @@ export function RolesPanel(): React.ReactElement {
     setEditDescription("");
     setEditHomePage("");
     setCreating(true);
+    setCreateStep(0);
     setCreateError(null);
     setCreateNotice(null);
     setEditNotice(null);
@@ -818,6 +831,7 @@ export function RolesPanel(): React.ReactElement {
   function cancelCreate() {
     if (createBusy) return;
     setCreating(false);
+    setCreateStep(0);
     setCreateError(null);
     setDraftName("");
     setDraftDescription("");
@@ -998,6 +1012,7 @@ export function RolesPanel(): React.ReactElement {
       });
       if (!mountedRef.current) return;
       setCreating(false);
+      setCreateStep(0);
       setDraftName("");
       setDraftDescription("");
       setCreateNotice(DEV_MSG.ROLES_CREATED);
@@ -1199,6 +1214,8 @@ export function RolesPanel(): React.ReactElement {
   }
 
   const canCreate = !createBusy && isRoleCreateReady(draftName);
+  /** Step-0 (identity) may advance once the draft name is create-ready. */
+  const canAdvanceCreate = !createBusy && isRoleCreateReady(draftName);
   const canCopy =
     !copyBusy &&
     !copyUsersLoading &&
@@ -1464,6 +1481,14 @@ export function RolesPanel(): React.ReactElement {
           data-testid="developer-roles-create-form"
           onSubmit={(event) => {
             event.preventDefault();
+            // Implicit Enter submission on the identity step advances the
+            // wizard instead of creating (creation lives on the final step).
+            if (createStep === 0) {
+              if (canAdvanceCreate) {
+                setCreateStep(1);
+              }
+              return;
+            }
             void handleCreate();
           }}
           style={{
@@ -1473,75 +1498,94 @@ export function RolesPanel(): React.ReactElement {
             borderRadius: "4px",
           }}
         >
-          {createError ? (
-            <div role="alert" data-testid="developer-roles-create-error" style={errorAlert}>
-              {createError}
-            </div>
-          ) : null}
-          <h2 style={{ margin: "0 0 12px" }} data-testid="developer-roles-create-title">
-            {DEV_MSG.ROLES_CREATE_TITLE}
-          </h2>
-          <div style={fieldStyle}>
-            <label htmlFor="developer-roles-create-name">{DEV_MSG.ROLES_CREATE_NAME}</label>
-            <input
-              id="developer-roles-create-name"
-              data-testid="developer-roles-create-name"
-              style={{ ...inputStyle, fontFamily: "monospace" }}
-              value={draftName}
-              disabled={createBusy}
-              autoComplete="off"
-              onChange={(event) => setDraftName(event.target.value)}
-            />
-            <span style={{ color: catalogColors.muted, fontSize: "0.85rem" }}>
-              {DEV_MSG.ROLES_CREATE_NAME_REQUIRED}
-            </span>
-          </div>
-          <div style={fieldStyle}>
-            <label htmlFor="developer-roles-create-description">
-              {DEV_MSG.ROLES_CREATE_DESCRIPTION}
-            </label>
-            <input
-              id="developer-roles-create-description"
-              data-testid="developer-roles-create-description"
-              style={inputStyle}
-              value={draftDescription}
-              disabled={createBusy}
-              onChange={(event) => setDraftDescription(event.target.value)}
-            />
-          </div>
-          <div style={{ display: "flex", gap: "8px", flexWrap: "wrap" }}>
-            <button
-              type="submit"
-              data-testid="developer-roles-create-save"
-              aria-label={DEV_MSG.ROLES_CREATE_SAVE}
-              disabled={!canCreate}
-              style={{
-                padding: "8px 16px",
-                background: canCreate ? catalogColors.accent : catalogColors.disabled,
-                color: "#fff",
-                border: "none",
-                borderRadius: "4px",
-                cursor: canCreate ? "pointer" : "not-allowed",
-              }}
-            >
-              {DEV_MSG.ROLES_CREATE_SAVE}
-            </button>
-            <button
-              type="button"
-              data-testid="developer-roles-create-cancel"
-              disabled={createBusy}
-              onClick={cancelCreate}
-              style={{
-                padding: "8px 16px",
-                background: "transparent",
-                border: `1px solid ${catalogColors.softBorder}`,
-                borderRadius: "4px",
-                cursor: "pointer",
-              }}
-            >
-              {DEV_MSG.ROLES_CREATE_CANCEL}
-            </button>
-          </div>
+          <DeveloperCreateWizardShell
+            testIdPrefix="developer-roles-create"
+            title={DEV_MSG.ROLES_CREATE_TITLE}
+            titleTestId="developer-roles-create-title"
+            exitLabel={DEV_MSG.ROLES_CREATE_CANCEL}
+            exitTestId="developer-roles-create-back"
+            exitAriaLabel={DEV_MSG.ROLES_CREATE_CANCEL}
+            onExit={cancelCreate}
+            steps={ROLES_CREATE_STEPS}
+            stepIndex={createStep}
+            onStepChange={setCreateStep}
+            canAdvance={canAdvanceCreate}
+            busy={createBusy}
+            alerts={
+              createError ? (
+                <div role="alert" data-testid="developer-roles-create-error" style={errorAlert}>
+                  {createError}
+                </div>
+              ) : null
+            }
+          >
+            {createStep === 0 ? (
+              <div style={fieldStyle}>
+                <label htmlFor="developer-roles-create-name">{DEV_MSG.ROLES_CREATE_NAME}</label>
+                <input
+                  id="developer-roles-create-name"
+                  data-testid="developer-roles-create-name"
+                  style={{ ...inputStyle, fontFamily: "monospace" }}
+                  value={draftName}
+                  disabled={createBusy}
+                  autoComplete="off"
+                  onChange={(event) => setDraftName(event.target.value)}
+                />
+                <span style={{ color: catalogColors.muted, fontSize: "0.85rem" }}>
+                  {DEV_MSG.ROLES_CREATE_NAME_REQUIRED}
+                </span>
+              </div>
+            ) : (
+              <>
+                <div style={fieldStyle}>
+                  <label htmlFor="developer-roles-create-description">
+                    {DEV_MSG.ROLES_CREATE_DESCRIPTION}
+                  </label>
+                  <input
+                    id="developer-roles-create-description"
+                    data-testid="developer-roles-create-description"
+                    style={inputStyle}
+                    value={draftDescription}
+                    disabled={createBusy}
+                    onChange={(event) => setDraftDescription(event.target.value)}
+                  />
+                </div>
+                <div style={{ display: "flex", gap: "8px", flexWrap: "wrap" }}>
+                  <button
+                    type="submit"
+                    data-testid="developer-roles-create-save"
+                    aria-label={DEV_MSG.ROLES_CREATE_SAVE}
+                    disabled={!canCreate}
+                    style={{
+                      padding: "8px 16px",
+                      background: canCreate ? catalogColors.accent : catalogColors.disabled,
+                      color: "#fff",
+                      border: "none",
+                      borderRadius: "4px",
+                      cursor: canCreate ? "pointer" : "not-allowed",
+                    }}
+                  >
+                    {DEV_MSG.ROLES_CREATE_SAVE}
+                  </button>
+                  <button
+                    type="button"
+                    data-testid="developer-roles-create-cancel"
+                    disabled={createBusy}
+                    onClick={cancelCreate}
+                    style={{
+                      padding: "8px 16px",
+                      background: "transparent",
+                      border: `1px solid ${catalogColors.softBorder}`,
+                      borderRadius: "4px",
+                      cursor: "pointer",
+                    }}
+                  >
+                    {DEV_MSG.ROLES_CREATE_CANCEL}
+                  </button>
+                </div>
+              </>
+            )}
+          </DeveloperCreateWizardShell>
         </form>
       ) : editName || copySourceName ? null : (
         <div style={{ marginBottom: "16px" }}>

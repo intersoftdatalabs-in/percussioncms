@@ -15,7 +15,7 @@
  * limitations under the License.
  */
 
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import { useSpaBootstrap } from "../app/bootstrap/BootstrapContext";
 import { isApiError } from "../api/client";
 import { listApplications } from "../api/developer/pipelinesApi";
@@ -27,6 +27,10 @@ import {
 } from "../api/developer/pipelineImportExport";
 import type { ApplicationDetail, ApplicationSummary } from "../api/developer/types";
 import { CatalogHint, CatalogStatus, SimpleCatalogTable } from "./CatalogTable";
+import {
+  DeveloperCreateWizardShell,
+  type DeveloperCreateWizardStep,
+} from "./DeveloperCreateWizardShell";
 import {
   catalogColors,
   errorAlert,
@@ -42,6 +46,12 @@ import { PipelineDetailPanel } from "./PipelineDetailPanel";
 /**
  * P0.6 / P0.6b — classic XML Application catalog + read-only detail.
  */
+
+/** Create-flow wizard steps for the XML-application import (#7720, parent #1690). */
+const PIPE_IMPORT_STEPS: readonly DeveloperCreateWizardStep[] = [
+  { id: "file", title: DEV_MSG.PIPE_IMPORT_FILE },
+  { id: "name", title: DEV_MSG.PIPE_IMPORT_NAME },
+];
 
 /** Keep a loaded catalog when a later list GET fails (#4384). */
 export function retainCatalogOnListError<T>(prev: T[] | null): T[] {
@@ -91,6 +101,15 @@ export function PipelinesPanel(): React.ReactElement {
   const [importBusy, setImportBusy] = useState(false);
   const [importError, setImportError] = useState<string | null>(null);
   const [importNotice, setImportNotice] = useState<string | null>(null);
+  /** Visible wizard step for the import flow (file first, #7720). */
+  const [importStep, setImportStep] = useState(0);
+  // Remount key for the native file input: reset() must drop the DOM
+  // selection too, otherwise re-picking the same file fires no change
+  // event and Continue stays disabled (mirrors TemplateImportWizard).
+  const [importFileKey, setImportFileKey] = useState(0);
+  // Generation guard: reset() while a file read is pending must invalidate
+  // the late completion, otherwise it repopulates the cleared wizard.
+  const importReadGen = useRef(0);
 
   async function refresh(): Promise<void> {
     try {
@@ -122,6 +141,7 @@ export function PipelinesPanel(): React.ReactElement {
   }, []);
 
   async function onImportFileChange(file: File | null): Promise<void> {
+    const gen = importReadGen.current;
     setImportError(null);
     setImportNotice(null);
     if (!file) {
@@ -131,6 +151,9 @@ export function PipelinesPanel(): React.ReactElement {
     }
     try {
       const text = await readFileText(file);
+      if (gen !== importReadGen.current) {
+        return;
+      }
       setImportXml(text);
       setImportFileName(file.name);
       const fromXml = pipelineApplicationNameFromDesignXml(text);
@@ -138,10 +161,28 @@ export function PipelinesPanel(): React.ReactElement {
         setImportName(fromXml);
       }
     } catch (e: unknown) {
+      if (gen !== importReadGen.current) {
+        return;
+      }
       setImportXml("");
       setImportFileName("");
       setImportError(panelErrMsg(e, DEV_MSG.PIPE_IMPORT_ERROR));
     }
+  }
+
+  /** Wizard exit: clear the in-progress import and return to the file step. */
+  function resetImport(): void {
+    if (importBusy) {
+      return;
+    }
+    importReadGen.current += 1;
+    setImportXml("");
+    setImportFileName("");
+    setImportName("");
+    setImportError(null);
+    setImportNotice(null);
+    setImportStep(0);
+    setImportFileKey((k) => k + 1);
   }
 
   async function handleImport(): Promise<void> {
@@ -178,6 +219,10 @@ export function PipelinesPanel(): React.ReactElement {
     }
   }
 
+  // Step 0 (file) may advance once a design XML file has been read; the
+  // final step keeps the caller's own Import action so its testid is stable.
+  const canAdvanceImport = importXml.trim().length > 0;
+
   const importSection =
     isAdmin ? (
       <section
@@ -193,58 +238,113 @@ export function PipelinesPanel(): React.ReactElement {
         <p style={{ color: catalogColors.muted, fontSize: "0.9rem", margin: "0 0 8px" }}>
           {DEV_MSG.PIPE_IMPORT_HINT}
         </p>
-        <div style={{ display: "flex", flexWrap: "wrap", gap: "8px", alignItems: "center" }}>
-          <label style={{ fontSize: "0.9rem" }}>
-            {DEV_MSG.PIPE_IMPORT_FILE}:{" "}
-            <input
-              type="file"
-              accept=".xml,application/xml,text/xml"
-              data-testid="developer-pipe-import-file"
-              disabled={importBusy}
-              onChange={(e) => void onImportFileChange(e.target.files?.[0] ?? null)}
-            />
-          </label>
-          <label style={{ fontSize: "0.9rem" }}>
-            {DEV_MSG.PIPE_IMPORT_NAME}:{" "}
-            <input
-              type="text"
-              data-testid="developer-pipe-import-name"
-              placeholder={DEV_MSG.PIPE_IMPORT_NAME_PLACEHOLDER}
-              value={importName}
-              disabled={importBusy}
-              onChange={(e) => setImportName(e.target.value)}
-              style={{ padding: "6px", font: "inherit" }}
-            />
-          </label>
-          <button
-            type="button"
-            data-testid="developer-pipe-import-submit"
-            disabled={importBusy}
-            onClick={() => void handleImport()}
-            style={openButtonStyle}
-          >
-            {importBusy ? DEV_MSG.PIPE_IMPORTING : DEV_MSG.PIPE_IMPORT_SUBMIT}
-          </button>
-        </div>
-        {importFileName ? (
-          <p style={{ color: catalogColors.muted, fontSize: "0.85rem", margin: "8px 0 0" }}>
-            {importFileName}
-          </p>
-        ) : null}
-        {importNotice ? (
-          <div role="status" data-testid="developer-pipe-import-notice" style={{ marginTop: "8px" }}>
-            {importNotice}
-          </div>
-        ) : null}
-        {importError ? (
-          <div
-            role="alert"
-            data-testid="developer-pipe-import-error"
-            style={{ ...errorAlert, marginTop: "8px" }}
-          >
-            {importError}
-          </div>
-        ) : null}
+        <DeveloperCreateWizardShell
+          testIdPrefix="developer-pipe-import"
+          title={DEV_MSG.PIPE_IMPORT_SECTION}
+          titleTestId="developer-pipe-import-title"
+          exitLabel={DEV_MSG.CATALOG_CONFIRM_CANCEL}
+          exitTestId="developer-pipe-import-exit"
+          exitAriaLabel={DEV_MSG.CATALOG_CONFIRM_CANCEL}
+          onExit={resetImport}
+          steps={PIPE_IMPORT_STEPS}
+          stepIndex={importStep}
+          onStepChange={setImportStep}
+          canAdvance={canAdvanceImport}
+          busy={importBusy}
+          alerts={
+            <>
+              {importNotice ? (
+                <div
+                  role="status"
+                  data-testid="developer-pipe-import-notice"
+                  style={{ marginTop: "8px" }}
+                >
+                  {importNotice}
+                </div>
+              ) : null}
+              {importError ? (
+                <div
+                  role="alert"
+                  data-testid="developer-pipe-import-error"
+                  style={{ ...errorAlert, marginTop: "8px" }}
+                >
+                  {importError}
+                </div>
+              ) : null}
+            </>
+          }
+        >
+          {importStep === 0 ? (
+            <div
+              style={{
+                display: "flex",
+                flexWrap: "wrap",
+                gap: "8px",
+                alignItems: "center",
+              }}
+            >
+              <label style={{ fontSize: "0.9rem" }}>
+                {DEV_MSG.PIPE_IMPORT_FILE}:{" "}
+                <input
+                  key={importFileKey}
+                  type="file"
+                  accept=".xml,application/xml,text/xml"
+                  data-testid="developer-pipe-import-file"
+                  aria-label={DEV_MSG.PIPE_IMPORT_FILE}
+                  disabled={importBusy}
+                  onChange={(e) => void onImportFileChange(e.target.files?.[0] ?? null)}
+                />
+              </label>
+              {importFileName ? (
+                <p
+                  data-testid="developer-pipe-import-filename"
+                  style={{ color: catalogColors.muted, fontSize: "0.85rem", margin: "8px 0 0" }}
+                >
+                  {importFileName}
+                </p>
+              ) : null}
+            </div>
+          ) : (
+            <div
+              style={{
+                display: "flex",
+                flexWrap: "wrap",
+                gap: "8px",
+                alignItems: "center",
+              }}
+            >
+              <label style={{ fontSize: "0.9rem" }}>
+                {DEV_MSG.PIPE_IMPORT_NAME}:{" "}
+                <input
+                  type="text"
+                  data-testid="developer-pipe-import-name"
+                  placeholder={DEV_MSG.PIPE_IMPORT_NAME_PLACEHOLDER}
+                  value={importName}
+                  disabled={importBusy}
+                  onChange={(e) => setImportName(e.target.value)}
+                  style={{ padding: "6px", font: "inherit" }}
+                />
+              </label>
+              <button
+                type="button"
+                data-testid="developer-pipe-import-submit"
+                disabled={importBusy}
+                onClick={() => void handleImport()}
+                style={openButtonStyle}
+              >
+                {importBusy ? DEV_MSG.PIPE_IMPORTING : DEV_MSG.PIPE_IMPORT_SUBMIT}
+              </button>
+              {importFileName ? (
+                <p
+                  data-testid="developer-pipe-import-filename"
+                  style={{ color: catalogColors.muted, fontSize: "0.85rem", margin: "8px 0 0" }}
+                >
+                  {importFileName}
+                </p>
+              ) : null}
+            </div>
+          )}
+        </DeveloperCreateWizardShell>
       </section>
     ) : null;
 

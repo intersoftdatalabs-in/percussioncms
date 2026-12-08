@@ -98,6 +98,7 @@ async function openRoles(page) {
 async function createRole(page, roleName, description) {
   await page.locator('[data-testid="developer-roles-create"]').click();
   await page.locator('[data-testid="developer-roles-create-name"]').fill(roleName);
+  await page.locator('[data-testid="developer-roles-create-wizard-next"]').click();
   await page.locator('[data-testid="developer-roles-create-description"]').fill(description);
   const putDone = page.waitForResponse(
     (response) =>

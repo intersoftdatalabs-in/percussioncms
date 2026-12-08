@@ -241,6 +241,7 @@ test.describe("Developer roles catalog readback (#6030)", () => {
       page.locator('[data-testid="developer-roles-create-form"]'),
     ).toBeVisible();
     await page.locator('[data-testid="developer-roles-create-name"]').fill(name);
+  await page.locator('[data-testid="developer-roles-create-wizard-next"]').click();
     await page
       .locator('[data-testid="developer-roles-create-description"]')
       .fill(description);

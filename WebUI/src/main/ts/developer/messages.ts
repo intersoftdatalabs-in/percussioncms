@@ -975,6 +975,8 @@ export const DEV_MSG_KEYS = {
   ROLES_CREATE_ERROR: "perc.ui.developer@Could not create the role.",
   ROLES_CREATE_FORBIDDEN: "perc.ui.developer@You need the Admin role to create a role.",
   ROLES_CREATE_INVALID: "perc.ui.developer@The role was not created.",
+  ROLES_WIZ_STEP_IDENTITY: "perc.ui.developer@Name",
+  ROLES_WIZ_STEP_DETAILS: "perc.ui.developer@Description and create",
   ROLES_COPY: "perc.ui.developer@Copy",
   ROLES_COPY_TITLE: "perc.ui.developer@Copy role",
   ROLES_COPY_SOURCE: "perc.ui.developer@Source role",
