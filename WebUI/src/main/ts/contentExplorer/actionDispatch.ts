@@ -3161,6 +3161,93 @@ function refuseUnpostableSchedule(
   return undefined;
 }
 
+/** Single-row checked-out guard before the picker/confirm (#7909). */
+async function guardSingleScheduleLock(
+  ctx: ActionDispatchContext,
+  targets: PSPathItem[],
+): Promise<ActionDispatchResult | undefined> {
+  if (targets.length !== 1) {
+    return undefined;
+  }
+  // Mirrors the Take Down / Stage guards (#7879/#7891) — stop before the
+  // picker/confirm with a clear message when another user holds the checkout.
+  const scheduleBlocked = await checkoutLockBlock(
+    ctx,
+    targets[0],
+    EXPLORER_MSG.SCHEDULE_CHECKED_OUT,
+  );
+  return scheduleBlocked ?? undefined;
+}
+
+/** Picker phase: seed dates plus one dialog; null picker output cancels. */
+async function pickScheduleDatesForTargets(
+  ctx: ActionDispatchContext,
+  seed: PSPathItem,
+  current: ItemScheduleDates,
+  applyCount: number,
+): Promise<{ picked: ItemScheduleDates } | { cancelled: true }> {
+  if (!ctx.pickScheduleDates) {
+    return { picked: current };
+  }
+  const picked = await ctx.pickScheduleDates(seed, current, { applyCount });
+  if (!picked) {
+    return { cancelled: true };
+  }
+  return { picked };
+}
+
+/** Confirm gate: multi-select uses the batch confirm key. False cancels. */
+function confirmScheduleTargets(
+  ctx: ActionDispatchContext,
+  targetCount: number,
+): boolean {
+  const confirmKey =
+    targetCount > 1
+      ? EXPLORER_MSG.CONFIRM_SCHEDULE_MULTI
+      : EXPLORER_MSG.CONFIRM_SCHEDULE;
+  return (ctx.confirm ?? ((b) => window.confirm(b)))(confirmKey);
+}
+
+/** Single-row failure detail for the one-row-saves-nothing case (#5632). */
+function describeSingleScheduleFailure(
+  failure: ScheduleItemFailure,
+): string {
+  return failure.status != null
+    ? `${failure.name} (HTTP ${failure.status})`
+    : `${failure.name} (${failure.message})`;
+}
+
+/** Batch outcome mapping: empty, single-row, partial, then full success. */
+function describeScheduleBatchOutcome(
+  targets: readonly PSPathItem[],
+  batch: ScheduleBatchResult,
+): ActionDispatchResult {
+  if (batch.saved === 0 && batch.failures.length === 0) {
+    return { kind: "unavailable", messageKey: EXPLORER_MSG.ACTION_UNAVAILABLE };
+  }
+  // One row that saves nothing names the item so the operator knows which
+  // row failed (#5632). HTTP 400/403/404/409 carries the status; the list
+  // is not refreshed and the prior dates stay intact.
+  if (targets.length === 1 && batch.saved === 0 && batch.failures.length === 1) {
+    return {
+      kind: "rest",
+      messageKey: EXPLORER_MSG.SCHEDULE_FAILED,
+      messageText: message(EXPLORER_MSG.SCHEDULE_FAILED)
+        .split("{detail}")
+        .join(describeSingleScheduleFailure(batch.failures[0])),
+    };
+  }
+  if (batch.failures.length > 0) {
+    return {
+      kind: "rest",
+      messageText: formatScheduleBatchFailure(batch),
+      messageKey: EXPLORER_MSG.SCHEDULE_PARTIAL,
+      refresh: batch.saved > 0,
+    };
+  }
+  return { kind: "rest", refresh: true };
+}
+
 /** Schedule dates (single + multi-select). */
 async function handleScheduleAction(
   action: MenuAction,
@@ -3176,80 +3263,38 @@ async function handleScheduleAction(
     return resolved.failure;
   }
   const targets = resolved.targets;
-  if (targets.length === 1) {
-    // Checked-out / locked guard (#7909, parent #4530): mirrors the Take
-    // Down / Stage guards (#7879/#7891) — stop before the picker/confirm
-    // with a clear message when another user holds the checkout.
-    const scheduleBlocked = await checkoutLockBlock(
-      ctx,
-      targets[0],
-      EXPLORER_MSG.SCHEDULE_CHECKED_OUT,
-    );
-    if (scheduleBlocked) {
-      return scheduleBlocked;
-    }
+  const blocked = await guardSingleScheduleLock(ctx, targets);
+  if (blocked) {
+    return blocked;
   }
   const seed = targets[0];
   const current = await getItemScheduleDates(seed.id ?? "");
-  let picked: ItemScheduleDates | null = current;
-  if (ctx.pickScheduleDates) {
-    picked = await ctx.pickScheduleDates(seed, current, {
-      applyCount: targets.length,
-    });
-    if (!picked) {
-      return { kind: "rest" };
-    }
+  const pickedStep = await pickScheduleDatesForTargets(
+    ctx,
+    seed,
+    current,
+    targets.length,
+  );
+  if ("cancelled" in pickedStep) {
+    return { kind: "rest" };
   }
   // Invalid range is refused before POST even when the picker hook hands
   // back dates the dialog would have rejected (#5632), and a blank save
   // is refused because clearing stays on Clear scheduled dates (#7436).
-  const refused = refuseUnpostableSchedule(picked);
+  const refused = refuseUnpostableSchedule(pickedStep.picked);
   if (refused) {
     return refused;
   }
-  const confirmKey =
-    targets.length > 1
-      ? EXPLORER_MSG.CONFIRM_SCHEDULE_MULTI
-      : EXPLORER_MSG.CONFIRM_SCHEDULE;
-  const ok = (ctx.confirm ?? ((b) => window.confirm(b)))(confirmKey);
-  if (!ok) {
+  if (!confirmScheduleTargets(ctx, targets.length)) {
     return { kind: "rest" };
   }
   const batch = await applyScheduleDates(
     targets,
-    picked,
+    pickedStep.picked,
     ctx.onSchedule,
     ctx.lookupTakedownLock ?? lookupCheckoutOwner,
   );
-  if (batch.saved === 0 && batch.failures.length === 0) {
-    return { kind: "unavailable", messageKey: EXPLORER_MSG.ACTION_UNAVAILABLE };
-  }
-  // One row that saves nothing names the item so the operator knows which
-  // row failed (#5632). HTTP 400/403/404/409 carries the status; the list
-  // is not refreshed and the prior dates stay intact.
-  if (targets.length === 1 && batch.saved === 0 && batch.failures.length === 1) {
-    const only = batch.failures[0];
-    const detail =
-      only.status != null
-        ? `${only.name} (HTTP ${only.status})`
-        : `${only.name} (${only.message})`;
-    return {
-      kind: "rest",
-      messageKey: EXPLORER_MSG.SCHEDULE_FAILED,
-      messageText: message(EXPLORER_MSG.SCHEDULE_FAILED)
-        .split("{detail}")
-        .join(detail),
-    };
-  }
-  if (batch.failures.length > 0) {
-    return {
-      kind: "rest",
-      messageText: formatScheduleBatchFailure(batch),
-      messageKey: EXPLORER_MSG.SCHEDULE_PARTIAL,
-      refresh: batch.saved > 0,
-    };
-  }
-  return { kind: "rest", refresh: true };
+  return describeScheduleBatchOutcome(targets, batch);
 }
 
 /** Schedule target rows, or the failure when nothing may be scheduled. */
