@@ -2446,9 +2446,22 @@ public class ContentTypeAdaptor implements IContentTypesAdaptor {
     if (body.getAllowedWorkflows() == null) {
       return;
     }
+    List<Integer> wfIds = collectAllowedWorkflowIds(body.getAllowedWorkflows());
+    reconcileDefaultWorkflow(def.getContentEditor(), body, wfIds);
+    def.getContentEditor()
+        .setWorkflowInfo(
+            new PSWorkflowInfo(PSWorkflowInfo.TYPE_INCLUSIONARY, new ArrayList<>(wfIds)));
+  }
+
+  /**
+   * Resolve each allowed-workflow ref to its workflow id, rejecting null rows with their index
+   * and dropping duplicates (issue #7890: extracted from {@link #applyWorkflowUpdates} to cut
+   * cognitive complexity).
+   */
+  private List<Integer> collectAllowedWorkflowIds(List<NamedObjectRef> refs) {
     List<Integer> wfIds = new ArrayList<>();
     int i = 0;
-    for (NamedObjectRef ref : body.getAllowedWorkflows()) {
+    for (NamedObjectRef ref : refs) {
       if (ref == null) {
         throw new IllegalArgumentException("allowedWorkflows[" + i + "] is null");
       }
@@ -2458,23 +2471,32 @@ public class ContentTypeAdaptor implements IContentTypesAdaptor {
       }
       i++;
     }
+    return wfIds;
+  }
+
+  /**
+   * Keep the editor default consistent with a replaced allowed-workflow set (issue #7890:
+   * extracted from {@link #applyWorkflowUpdates} to cut cognitive complexity): force-include
+   * the default when the client also set {@code defaultWorkflow} this request (an empty list
+   * is a true clear and re-injects nothing); otherwise retarget an orphaned default to the
+   * first allowed workflow.
+   */
+  private void reconcileDefaultWorkflow(
+      PSContentEditor editor, ContentTypeDetail body, List<Integer> wfIds) {
     // Only force-include default when the client also set defaultWorkflow this request.
     // Empty list = true clear (do not re-inject prior default).
     if (body.getDefaultWorkflow() != null && !wfIds.isEmpty()) {
-      int defaultId = def.getContentEditor().getWorkflowId();
+      int defaultId = editor.getWorkflowId();
       if (defaultId > 0 && !wfIds.contains(defaultId)) {
         wfIds.add(defaultId);
       }
     } else if (!wfIds.isEmpty()) {
       // Non-empty replace without explicit default: retarget default if orphaned
-      int defaultId = def.getContentEditor().getWorkflowId();
+      int defaultId = editor.getWorkflowId();
       if (defaultId <= 0 || !wfIds.contains(defaultId)) {
-        def.getContentEditor().setWorkflowId(wfIds.get(0));
+        editor.setWorkflowId(wfIds.get(0));
       }
     }
-    def.getContentEditor()
-        .setWorkflowInfo(
-            new PSWorkflowInfo(PSWorkflowInfo.TYPE_INCLUSIONARY, new ArrayList<>(wfIds)));
   }
 
   private int resolveWorkflowUuid(NamedObjectRef ref, String field) {

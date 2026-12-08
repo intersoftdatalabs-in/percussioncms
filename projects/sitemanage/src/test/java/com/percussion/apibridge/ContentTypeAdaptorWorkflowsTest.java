@@ -177,6 +177,67 @@ class ContentTypeAdaptorWorkflowsTest {
   }
 
   @Test
+  void put_deduplicatesRepeatedWorkflowRefs() throws Exception {
+    stubHeldLock();
+    PSContentEditor editor = stubDefinition().getContentEditor();
+
+    NamedObjectRef simple = namedWorkflow("Simple Workflow", 4);
+    ContentTypeDetail out =
+        adaptor.setAllowedWorkflows(null, "311", List.of(simple, namedWorkflow("Simple Workflow", 4)), simple);
+
+    assertNotNull(out);
+    ArgumentCaptor<PSWorkflowInfo> info = ArgumentCaptor.forClass(PSWorkflowInfo.class);
+    verify(editor).setWorkflowInfo(info.capture());
+    assertEquals(List.of(4), workflowIds(info.getValue()));
+  }
+
+  @Test
+  void put_rejectsNullAllowedWorkflowRowWithIndex() throws Exception {
+    stubHeldLock();
+    stubDefinition();
+
+    IllegalArgumentException ex =
+        assertThrows(
+            IllegalArgumentException.class,
+            () -> adaptor.setAllowedWorkflows(null, "311", Collections.singletonList(null), null));
+    assertTrue(ex.getMessage().contains("allowedWorkflows[0]"), ex.getMessage());
+    verify(designWs, never()).saveContentTypes(anyList(), anyBoolean(), any(), any());
+  }
+
+  @Test
+  void put_replaceWithoutDefaultRetargetsOrphanedDefault() throws Exception {
+    stubHeldLock();
+    PSContentEditor editor = stubDefinition().getContentEditor();
+
+    // Editor default is 4; replacing with only 5 and no explicit default retargets to 5.
+    ContentTypeDetail out =
+        adaptor.setAllowedWorkflows(null, "311", List.of(namedWorkflow("Standard Workflow", 5)), null);
+
+    assertNotNull(out);
+    verify(editor).setWorkflowId(5);
+    ArgumentCaptor<PSWorkflowInfo> info = ArgumentCaptor.forClass(PSWorkflowInfo.class);
+    verify(editor).setWorkflowInfo(info.capture());
+    assertEquals(List.of(5), workflowIds(info.getValue()));
+  }
+
+  @Test
+  void put_explicitDefaultForceIncludedInAllowedSet() throws Exception {
+    stubHeldLock();
+    PSContentEditor editor = stubDefinition().getContentEditor();
+
+    // Client sets default 5 while allowing only 4: default is force-included.
+    ContentTypeDetail out =
+        adaptor.setAllowedWorkflows(
+            null, "311", List.of(namedWorkflow("Simple Workflow", 4)), namedWorkflow("Standard Workflow", 5));
+
+    assertNotNull(out);
+    verify(editor).setWorkflowId(5);
+    ArgumentCaptor<PSWorkflowInfo> info = ArgumentCaptor.forClass(PSWorkflowInfo.class);
+    verify(editor).setWorkflowInfo(info.capture());
+    assertEquals(List.of(4, 5), workflowIds(info.getValue()));
+  }
+
+  @Test
   void put_cacheMissAfterSave_fallsBackToLockedDef() throws Exception {
     stubHeldLock();
     PSItemDefinition def = stubDefinition();
