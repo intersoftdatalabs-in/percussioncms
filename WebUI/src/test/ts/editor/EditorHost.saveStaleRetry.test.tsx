@@ -20,6 +20,10 @@ import React from "react";
 import { MemoryRouter, Route, Routes } from "react-router";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { EditorHost } from "../../../main/ts/editor/EditorHost";
+import {
+  editorFieldErrorAnchorsKey,
+  writePersistedEditorFieldErrors,
+} from "../../../main/ts/editor/editorFieldErrors";
 import type { ItemEditorFields } from "../../../main/ts/editor/itemFieldsApi";
 
 const loadedFields: ItemEditorFields = {
@@ -553,5 +557,37 @@ describe("EditorHost stale-revision save retry (#7586)", () => {
     // silently restoring the stale template through the fields PUT.
     expect(byName["templateid"]).toBe("9");
     expect(byName["displaytitle"]).toBe("Updated");
+  });
+});
+
+describe("EditorHost stale-409 clears persisted error anchors (#7877)", () => {
+  afterEach(() => {
+    cleanup();
+    vi.restoreAllMocks();
+    sessionStorage.removeItem(editorFieldErrorAnchorsKey("42"));
+  });
+
+  it("drops persisted anchors from a prior blocked save on the stale banner", async () => {
+    // A prior blocked save left persisted anchors behind; the reload
+    // resurrects the obsolete summary until the next save attempt.
+    writePersistedEditorFieldErrors(sessionStorage, "42", {
+      sys_title: "Title cannot be blank",
+    });
+    const loadFields = vi.fn().mockResolvedValue(loadedFields);
+    const saveFields = vi
+      .fn()
+      .mockRejectedValue({ status: 409, message: "stale revision" });
+    renderHost({ loadFields, saveFields });
+    await openForm();
+    await editDisplayTitle("Updated");
+    await waitFor(() => {
+      expect(screen.getByTestId("editor-retry-stale-save")).toBeTruthy();
+    });
+    // In-memory errors clear with the stale banner, and the persisted
+    // anchors go with them: a reload must show the stale banner state,
+    // never the obsolete validation summary.
+    expect(screen.queryByTestId("editor-field-error-summary")).toBeNull();
+    expect(sessionStorage.getItem(editorFieldErrorAnchorsKey("42"))).toBeNull();
+    expect(saveFields).toHaveBeenCalledTimes(1);
   });
 });
