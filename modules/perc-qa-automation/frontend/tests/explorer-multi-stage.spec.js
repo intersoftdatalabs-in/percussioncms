@@ -344,6 +344,78 @@ test.describe("Explorer multi-select Stage", () => {
   );
 
   test(
+    "HTTP 200 FORBIDDEN preflight on one item names the row and still refreshes for the staged item (#7894)",
+    { tag: ["@explorer", "@explorer-staging", "@explorer-multi-stage"] },
+    async ({ page }) => {
+      const pageErrors = [];
+      page.on("pageerror", (err) => pageErrors.push(String(err)));
+      const staged = await installStageRoutes(page);
+      // Application-level failure (same shape the single-item Stage spec
+      // covers): HTTP 200 with a FORBIDDEN preflight on About only.
+      await page.route(
+        "**/services/sitemanage/publish/page/staging/43",
+        async (route) => {
+          staged.push(route.request().url());
+          await route.fulfill({
+            status: 200,
+            contentType: "application/json",
+            body: JSON.stringify({
+              status: "FORBIDDEN",
+              warningMessage:
+                "Publication stopped because of licensing issues",
+            }),
+          });
+        },
+      );
+      await openListing(page);
+      await page.locator('[data-testid="action-toolbar-item-Stage"]').click();
+      const dialog = page.locator('[data-testid="explorer-bulk-stage-dialog"]');
+      await expect(dialog).toBeVisible({ timeout: 10_000 });
+      await expect(
+        page.locator('[data-testid="explorer-bulk-stage-skipped"]'),
+      ).toContainText(/News/i);
+      await page.locator('[data-testid="explorer-bulk-stage-confirm"]').click();
+      await expect(
+        page.locator('[data-testid="explorer-bulk-stage-summary"]'),
+      ).toContainText(/1 staged, 1 skipped, 1 failed/i, { timeout: 10_000 });
+      const rows = page.locator(
+        '[data-testid="explorer-bulk-stage-report-row"]',
+      );
+      await expect(rows).toHaveCount(3);
+      await expect(rows.nth(0)).toContainText(/Home.*Staged/i);
+      await expect(rows.nth(0)).toHaveAttribute("data-outcome", "ok");
+      await expect(rows.nth(1)).toContainText(/About/i);
+      await expect(rows.nth(1)).toHaveAttribute("data-outcome", "failed");
+      await expect(rows.nth(1)).toContainText(
+        /FORBIDDEN|licensing|Publication stopped/i,
+      );
+      await expect(rows.nth(2)).toContainText(/News/i);
+      await expect(rows.nth(2)).toHaveAttribute(
+        "data-outcome",
+        "skipped-folder",
+      );
+      // Live proof: preflight partial-failure report before Close.
+      await page.screenshot({
+        path: "test-results/live-proof-7894-bulk-stage-preflight.png",
+      });
+      await expect
+        .poll(() => staged.filter((url) => url.includes("/staging/")).length)
+        .toBe(2);
+      await page.locator('[data-testid="explorer-bulk-stage-close"]').click();
+      await expect(dialog).toHaveCount(0);
+      // Home staged, so the list refreshes even though About failed.
+      await expect(page.locator('[data-testid="explorer-nav"]')).toHaveAttribute(
+        "data-list-epoch",
+        "1",
+      );
+      await expect(
+        page.locator('[data-testid="explorer-server-actions-error"]'),
+      ).toHaveCount(0);
+      expect(pageErrors, pageErrors.join(" | ")).toEqual([]);
+    },
+  );
+
+  test(
     "folders-only selection explains that nothing can be staged",
     { tag: ["@explorer", "@explorer-staging", "@explorer-multi-stage"] },
     async ({ page }) => {

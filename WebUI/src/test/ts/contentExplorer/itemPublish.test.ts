@@ -897,6 +897,55 @@ describe("stageSelectedItem", () => {
     expect(urls.some((url) => /\/staging\/7$/.test(url))).toBe(false);
   });
 
+  it("records an HTTP 200 FORBIDDEN preflight by row name without stopping the batch (#7894)", async () => {
+    vi.spyOn(global, "fetch").mockImplementation(async (input) => {
+      const url = String(input);
+      if (url.includes("/staging/43")) {
+        return new Response(
+          JSON.stringify({
+            status: "FORBIDDEN",
+            warningMessage: "Publication stopped because of licensing issues",
+          }),
+          {
+            status: 200,
+            headers: { "Content-Type": "application/json" },
+          },
+        );
+      }
+      return new Response("{}", {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      });
+    });
+    const result = await stageSelectedItems([
+      item({ id: "42", name: "Home" }),
+      item({
+        id: "7",
+        name: "News",
+        path: "/Sites/Demo/News",
+        type: "folder",
+        leaf: false,
+      }),
+      item({ id: "43", name: "About" }),
+    ]);
+    // Only Home staged: the preflight failure names About instead of
+    // claiming the whole selection, and folders stay skipped.
+    expect(result.stagedIds).toEqual(["42"]);
+    expect(result.skippedFolders).toEqual(["News"]);
+    expect(result.failures).toEqual([
+      expect.objectContaining({
+        id: "43",
+        name: "About",
+        message: expect.stringMatching(/licensing|FORBIDDEN/),
+      }),
+    ]);
+    expect(result.failures[0]?.status).toBeUndefined();
+    const urls = global.fetch.mock.calls.map((call) => String(call[0]));
+    expect(urls.some((url) => url.includes("/staging/42"))).toBe(true);
+    expect(urls.some((url) => url.includes("/staging/43"))).toBe(true);
+    expect(urls.some((url) => /\/staging\/7$/.test(url))).toBe(false);
+  });
+
   it("recognizes Stage action name variants", () => {
     expect(isStageActionName("Stage")).toBe(true);
     expect(isStageActionName("stage")).toBe(true);
