@@ -215,15 +215,87 @@ describe("RolesPanel", () => {
       expect(screen.getByTestId("developer-roles-create")).toBeTruthy();
     });
     fireEvent.click(screen.getByTestId("developer-roles-create"));
-    const save = screen.getByTestId("developer-roles-create-save");
-    expect(save).toBeDisabled();
-    fireEvent.click(save);
+    // Save lives on the details step — the identity step offers Continue.
+    expect(screen.getByTestId("developer-roles-create-wizard")).toBeTruthy();
+    expect(screen.queryByTestId("developer-roles-create-save")).toBeNull();
+    const next = screen.getByTestId(
+      "developer-roles-create-wizard-next",
+    ) as HTMLButtonElement;
+    expect(next.disabled).toBe(true);
     fireEvent.change(screen.getByTestId("developer-roles-create-name"), {
       target: { value: "   " },
     });
-    expect(screen.getByTestId("developer-roles-create-save")).toBeDisabled();
-    fireEvent.click(screen.getByTestId("developer-roles-create-save"));
+    expect(
+      (screen.getByTestId("developer-roles-create-wizard-next") as HTMLButtonElement)
+        .disabled,
+    ).toBe(true);
+    fireEvent.click(screen.getByTestId("developer-roles-create-wizard-next"));
+    // Still on the identity step; save never mounts.
+    expect(screen.queryByTestId("developer-roles-create-save")).toBeNull();
     expect(createRole).not.toHaveBeenCalled();
+  });
+
+  it("walks the create wizard: identity then details then back", async () => {
+    browseRoles.mockResolvedValue({ roles: [] });
+    render(<RolesPanel />);
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-roles-create")).toBeTruthy();
+    });
+    fireEvent.click(screen.getByTestId("developer-roles-create"));
+    expect(screen.getByTestId("developer-roles-create-wizard-step-0")).toBeTruthy();
+    expect(screen.getByTestId("developer-roles-create-name")).toBeTruthy();
+    expect(screen.queryByTestId("developer-roles-create-description")).toBeNull();
+    fireEvent.change(screen.getByTestId("developer-roles-create-name"), {
+      target: { value: "NightRole" },
+    });
+    fireEvent.click(screen.getByTestId("developer-roles-create-wizard-next"));
+    expect(screen.getByTestId("developer-roles-create-wizard-step-1")).toBeTruthy();
+    expect(screen.getByTestId("developer-roles-create-description")).toBeTruthy();
+    expect(screen.getByTestId("developer-roles-create-wizard-steps")).toBeTruthy();
+    expect(screen.queryByTestId("developer-roles-create-wizard-next")).toBeNull();
+    expect(
+      (screen.getByTestId("developer-roles-create-save") as HTMLButtonElement).disabled,
+    ).toBe(false);
+    fireEvent.click(screen.getByTestId("developer-roles-create-wizard-prev"));
+    expect(screen.getByTestId("developer-roles-create-wizard-step-0")).toBeTruthy();
+    expect(screen.getByTestId("developer-roles-create-name")).toBeTruthy();
+    expect(createRole).not.toHaveBeenCalled();
+  });
+
+  it("Escape exits the create wizard without creating", async () => {
+    browseRoles.mockResolvedValue({ roles: [] });
+    render(<RolesPanel />);
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-roles-create")).toBeTruthy();
+    });
+    fireEvent.click(screen.getByTestId("developer-roles-create"));
+    fireEvent.change(screen.getByTestId("developer-roles-create-name"), {
+      target: { value: "NightRole" },
+    });
+    fireEvent.keyDown(screen.getByTestId("developer-roles-create-wizard"), {
+      key: "Escape",
+    });
+    expect(createRole).not.toHaveBeenCalled();
+    expect(screen.queryByTestId("developer-roles-create-form")).toBeNull();
+    expect(document.querySelector('[data-role-name="NightRole"]')).toBeNull();
+  });
+
+  it("Enter on the identity step advances instead of creating", async () => {
+    browseRoles.mockResolvedValue({ roles: [] });
+    render(<RolesPanel />);
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-roles-create")).toBeTruthy();
+    });
+    fireEvent.click(screen.getByTestId("developer-roles-create"));
+    fireEvent.change(screen.getByTestId("developer-roles-create-name"), {
+      target: { value: "NightRole" },
+    });
+    // Implicit Enter submission (single-input form) must not bypass the
+    // details step: it advances the wizard with no POST.
+    fireEvent.submit(screen.getByTestId("developer-roles-create-form"));
+    expect(createRole).not.toHaveBeenCalled();
+    expect(screen.getByTestId("developer-roles-create-wizard-step-1")).toBeTruthy();
+    expect(screen.getByTestId("developer-roles-create-description")).toBeTruthy();
   });
 
   it("cancel does not create", async () => {
@@ -245,6 +317,7 @@ describe("RolesPanel", () => {
     fireEvent.change(screen.getByTestId("developer-roles-create-name"), {
       target: { value: "NightRole" },
     });
+    fireEvent.click(screen.getByTestId("developer-roles-create-wizard-next"));
     fireEvent.click(screen.getByTestId("developer-roles-create-cancel"));
     expect(createRole).not.toHaveBeenCalled();
     expect(screen.queryByTestId("developer-roles-create-form")).toBeNull();
@@ -295,6 +368,7 @@ describe("RolesPanel", () => {
     fireEvent.change(screen.getByTestId("developer-roles-create-name"), {
       target: { value: "NightRole" },
     });
+    fireEvent.click(screen.getByTestId("developer-roles-create-wizard-next"));
     fireEvent.change(screen.getByTestId("developer-roles-create-description"), {
       target: { value: "Editors" },
     });
@@ -338,6 +412,7 @@ describe("RolesPanel", () => {
     fireEvent.change(screen.getByTestId("developer-roles-create-name"), {
       target: { value: "NightRole" },
     });
+    fireEvent.click(screen.getByTestId("developer-roles-create-wizard-next"));
     fireEvent.click(screen.getByTestId("developer-roles-create-save"));
     await waitFor(() => {
       expect(screen.getByTestId("developer-roles-create-error")).toBeTruthy();

@@ -83,13 +83,17 @@ restores the full list.
 
 1. Sign in as **Admin**.
 2. Open **Developer → Roles**.
-3. Choose **Create role**.
-4. Enter a role name. Description is optional. **Cancel** closes the form and
-   does not call the server. A blank or whitespace-only name stays on the form;
-   **Create role** stays disabled and no request is sent.
-5. Choose **Create role** on the form. The catalog does not list the new role
-   until the server returns success, then the catalog reloads.
-6. The existing role service also adds the new role to workflows, so the row
+3. Choose **Create role**. Create is a two-step wizard (shared
+   create-wizard chrome, #7720): step **1. Name** takes the role name
+   (required — **Continue** stays disabled until the name is non-blank),
+   step **2. Description and create** takes the optional description and
+   the **Create role** action.
+4. Enter a role name, choose **Continue**, optionally enter a description,
+   then choose **Create role** on the form. **Cancel** (either step, or
+   **Escape**) closes the form and does not call the server. The catalog
+   does not list the new role until the server returns success, then the
+   catalog reloads.
+5. The existing role service also adds the new role to workflows, so the row
    appears under **Workflow** (and under **Community** only if a community
    already includes that name). Member changes are not part of this form.
 

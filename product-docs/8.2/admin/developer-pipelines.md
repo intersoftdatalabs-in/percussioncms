@@ -438,9 +438,12 @@ Integrator notes: [REST API — Pipelines](id:developer-rest).
    attachment named from the application). Export is read-only: it does not
    acquire or steal a design lock. Hidden applications cannot be exported
    (**400**); unknown names are **404**.
-3. To import, choose a `PSXApplication` XML file in the catalog import
-   section and optionally set **Import as** to a unique name (blank keeps the
-   XML name), then **Import application**. Import is **create-only**: a name
+3. To import, open the catalog import section. Import is a two-step wizard
+   (shared create-wizard chrome, #7720): step **1. Design XML file** takes
+   the `PSXApplication` XML file (**Continue** stays disabled until a file
+   is read), step **2. Import as (unique name)** optionally sets **Import
+   as** to a unique name (blank keeps the XML name) and runs
+   **Import application**. Import is **create-only**: a name
    that already exists is rejected with **409** and nothing is overwritten.
    Imported names must be single-segment and portable across the
    Windows/Linux/macOS install base (no path separators or `"` `:` `*` `?`

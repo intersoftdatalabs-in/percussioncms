@@ -108,12 +108,17 @@ test.describe("Developer create a role (#5101)", () => {
 
     await openRoles(page);
     await page.locator('[data-testid="developer-roles-create"]').click();
-    const save = page.locator('[data-testid="developer-roles-create-save"]');
-    await expect(save).toBeDisabled();
+    // Save lives on the details step; blank names cannot advance.
+    await expect(page.locator('[data-testid="developer-roles-create-save"]')).toHaveCount(
+      0,
+    );
+    const next = page.locator('[data-testid="developer-roles-create-wizard-next"]');
+    await expect(next).toBeDisabled();
     await page.locator('[data-testid="developer-roles-create-name"]').fill("   ");
-    await expect(save).toBeDisabled();
+    await expect(next).toBeDisabled();
 
     await page.locator('[data-testid="developer-roles-create-name"]').fill("NightRoleCancel");
+    await next.click();
     await page.locator('[data-testid="developer-roles-create-cancel"]').click();
     await expect(page.locator('[data-testid="developer-roles-create-form"]')).toHaveCount(0);
     await expect(page.locator('[data-role-name="NightRoleCancel"]')).toHaveCount(0);
@@ -129,6 +134,7 @@ test.describe("Developer create a role (#5101)", () => {
 
     await page.locator('[data-testid="developer-roles-create"]').click();
     await page.locator('[data-testid="developer-roles-create-name"]').fill(roleName);
+    await page.locator('[data-testid="developer-roles-create-wizard-next"]').click();
     await page
       .locator('[data-testid="developer-roles-create-description"]')
       .fill("Created from Developer Roles");
@@ -140,7 +146,7 @@ test.describe("Developer create a role (#5101)", () => {
     await page.locator('[data-testid="developer-roles-create-save"]').click();
     const response = await putDone;
     expect(response.status(), await response.text()).toBe(200);
-    await expect(page.locator(`[data-role-name="${roleName}"]`)).toBeVisible({
+    await expect(page.locator(`[data-role-name="${roleName}"]`).first()).toBeVisible({
       timeout: 30_000,
     });
     await expect(page.locator('[data-testid="developer-roles-create-notice"]')).toBeVisible();
@@ -165,6 +171,7 @@ test.describe("Developer create a role (#5101)", () => {
     await openRoles(page);
     await page.locator('[data-testid="developer-roles-create"]').click();
     await page.locator('[data-testid="developer-roles-create-name"]').fill("BadRole400");
+    await page.locator('[data-testid="developer-roles-create-wizard-next"]').click();
     await page.locator('[data-testid="developer-roles-create-save"]').click();
     await expect(page.locator('[data-testid="developer-roles-create-error"]')).toBeVisible();
     await expect(page.locator('[data-role-name="BadRole400"]')).toHaveCount(0);
@@ -189,6 +196,7 @@ test.describe("Developer create a role (#5101)", () => {
     await openRoles(page);
     await page.locator('[data-testid="developer-roles-create"]').click();
     await page.locator('[data-testid="developer-roles-create-name"]').fill("BadRole403");
+    await page.locator('[data-testid="developer-roles-create-wizard-next"]').click();
     await page.locator('[data-testid="developer-roles-create-save"]').click();
     await expect(page.locator('[data-testid="developer-roles-create-error"]')).toBeVisible();
     await expect(page.locator('[data-role-name="BadRole403"]')).toHaveCount(0);

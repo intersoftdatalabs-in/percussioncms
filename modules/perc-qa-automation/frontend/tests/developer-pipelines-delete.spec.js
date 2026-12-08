@@ -194,6 +194,8 @@ test.describe("Developer Pipelines application delete (#6463)", () => {
         mimeType: "application/xml",
         buffer: Buffer.from(exportBody, "utf8"),
       });
+      // The staged file gates Continue; the name field lives on the next step.
+      await page.locator('[data-testid="developer-pipe-import-wizard-next"]').click();
       await page.locator('[data-testid="developer-pipe-import-name"]').fill(copyName);
       const importWait = page.waitForResponse(
         (r) =>

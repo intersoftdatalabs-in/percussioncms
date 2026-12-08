@@ -102,6 +102,7 @@ async function openRoles(page) {
 async function createRole(page, roleName) {
   await page.locator('[data-testid="developer-roles-create"]').click();
   await page.locator('[data-testid="developer-roles-create-name"]').fill(roleName);
+  await page.locator('[data-testid="developer-roles-create-wizard-next"]').click();
   await page
     .locator('[data-testid="developer-roles-create-description"]')
     .fill("Delete from Developer Roles");

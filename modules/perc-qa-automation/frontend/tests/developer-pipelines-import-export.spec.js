@@ -163,13 +163,17 @@ test.describe("Developer Pipelines classic XML import/export (#5743)", () => {
       await loginAsAdmin(page);
       await openPipelinesCatalog(page);
 
-      // Catalog exposes the Admin create-only import surface.
+      // Catalog exposes the Admin create-only import surface (file-step wizard).
       await expect(page.locator('[data-testid="developer-pipe-import"]')).toBeVisible({
         timeout: 10_000,
       });
       await expect(
+        page.locator('[data-testid="developer-pipe-import-wizard-next"]'),
+      ).toBeDisabled();
+      // Submit lives on the name step — the file step offers gated Continue.
+      await expect(
         page.locator('[data-testid="developer-pipe-import-submit"]'),
-      ).toBeVisible();
+      ).toHaveCount(0);
       // Honest empty state: no file chosen yet.
       await expect(
         page.locator('[data-testid="developer-pipe-import-error"]'),
