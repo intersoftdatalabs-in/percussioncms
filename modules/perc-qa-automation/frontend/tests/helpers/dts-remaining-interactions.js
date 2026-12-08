@@ -459,6 +459,49 @@ function validateRemainingRow(row) {
 }
 
 /**
+ * Blog-result slots serialized by {@code PSMetadataBlogResult}
+ * ({@code POST /blog/getCurrent} on the metadata war).
+ */
+const BLOG_POST_SLOTS = Object.freeze(["previous", "current", "next"]);
+
+/**
+ * Validates the {@code POST /blog/getCurrent} response shape (#7844,
+ * hardened #7876): {@code PSMetadataBlogResult} serializes
+ * {@code {previous, current, next}} with nulls omitted when Jackson
+ * drops them. Dependency-free so both Playwright specs and plain
+ * {@code node --test} unit tests can use it.
+ *
+ * <p>Strict on purpose: every top-level key must be a known slot, so an
+ * unrelated JSON object (e.g. {@code {"error": "failed"}}) answering
+ * HTTP 200 fails instead of passing. An empty result ({}) or all-null
+ * slots is the valid answer for an unknown page id on a fresh cell.</p>
+ *
+ * @param {unknown} body parsed response body
+ * @returns {string[]} validation errors, empty when the body is valid
+ */
+function validateBlogPostResult(body) {
+  if (body === null || body === undefined || typeof body !== "object" || Array.isArray(body)) {
+    return ["result must be an object"];
+  }
+  const errors = [];
+  for (const key of Object.keys(body)) {
+    if (!BLOG_POST_SLOTS.includes(key)) {
+      errors.push(`unexpected property '${key}'`);
+    }
+  }
+  for (const slot of BLOG_POST_SLOTS) {
+    const slotValue = body[slot];
+    if (slotValue === undefined || slotValue === null) {
+      continue;
+    }
+    if (typeof slotValue !== "object" || Array.isArray(slotValue)) {
+      errors.push(`slot '${slot}' must hold a blog entry or null`);
+    }
+  }
+  return errors;
+}
+
+/**
  * @param {string} moduleDir module root (has {@code contracts/} and {@code frontend/})
  * @returns {string} absolute path of the results-matrix JSON schema
  */
@@ -492,5 +535,7 @@ module.exports = {
   fixtureValue,
   buildRemainingRow,
   validateRemainingRow,
+  BLOG_POST_SLOTS,
+  validateBlogPostResult,
   schemaPathFor,
 };

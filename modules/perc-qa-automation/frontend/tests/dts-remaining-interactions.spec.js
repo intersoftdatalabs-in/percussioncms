@@ -82,6 +82,7 @@ const {
   fixtureValue,
   buildRemainingRow,
   validateRemainingRow,
+  validateBlogPostResult,
 } = require("./helpers/dts-remaining-interactions");
 
 const caseOutcomes = new Map();
@@ -391,22 +392,17 @@ async function interactBlogPost(request, base, entry) {
   ).toBe(true);
   const body = await readJson(answered);
   // PSMetadataBlogResult serializes {previous, current, next} (nulls
-  // omitted when Jackson drops them): reject arrays outright, then
-  // require every present entry slot to hold a blog-entry object or
-  // null — an unrelated JSON object shape must fail, not pass.
+  // omitted when Jackson drops them). The shape check stays strict
+  // (#7876): an unrelated JSON object (e.g. {"error": ...}) answering
+  // HTTP 200 must fail, not pass. An empty result ({} / all-null slots)
+  // is the valid answer for an unknown page id on a fresh cell, so the
+  // leg stays green against the real contract.
+  const shapeErrors = validateBlogPostResult(body);
   expect(
-    body !== null && typeof body === "object" && !Array.isArray(body),
-    `blogPost: resolution for site '${site}' must answer the blog result shape`,
+    shapeErrors.length === 0,
+    `blogPost: resolution for site '${site}' must answer the blog result shape` +
+      (shapeErrors.length > 0 ? ` (${shapeErrors.join("; ")})` : ""),
   ).toBe(true);
-  for (const slot of ["previous", "current", "next"]) {
-    const slotValue = body[slot];
-    expect(
-      slotValue === undefined ||
-        slotValue === null ||
-        (typeof slotValue === "object" && !Array.isArray(slotValue)),
-      `blogPost: result slot '${slot}' must hold a blog entry or null`,
-    ).toBe(true);
-  }
   recordCase(entry);
 }
 
