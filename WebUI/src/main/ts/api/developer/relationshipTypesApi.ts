@@ -128,6 +128,24 @@ export function coerceStringList(value: unknown): string[] {
   return [];
 }
 
+/** Effect function params: preserve empty/whitespace singletons verbatim — they are
+ * real parameter values. Unlike coerceStringList, never trims or drops. */
+function coerceParamTexts(value: unknown): string[] {
+  if (value == null) return [];
+  if (Array.isArray(value)) {
+    return value
+      .filter((x): x is string | number | boolean => {
+        const t = typeof x;
+        return t === "string" || t === "number" || t === "boolean";
+      })
+      .map((x) => String(x));
+  }
+  if (typeof value === "string" || typeof value === "number" || typeof value === "boolean") {
+    return [String(value)];
+  }
+  return [];
+}
+
 /** CXF/JAXB JSON emits a 1-element object List as a bare object. Empty `{}` is not a row. */
 export function coerceObjectList<T extends object>(value: unknown): T[] {
   if (value == null) return [];
@@ -165,12 +183,17 @@ export function coerceCloneOverrides(
   return asJacksonArray<RelationshipTypeCloneOverride>(
     value,
     ["RelationshipTypeCloneOverride", "relationshipTypeCloneOverride"],
-    (o) => "fieldName" in o || "extensionRef" in o || "extensionParams" in o,
+    (o) =>
+      "fieldName" in o ||
+      "extensionRef" in o ||
+      "extensionParams" in o ||
+      "conditions" in o,
   )
     .filter((o) => o != null && typeof o === "object")
     .map((o) => ({
       ...o,
       extensionParams: coerceStringList(o.extensionParams),
+      conditions: coerceEffectConditions(o.conditions),
     }))
     .filter(
       (o) =>
@@ -201,6 +224,7 @@ export function coerceEffects(value: unknown): RelationshipTypeEffectSummary[] {
       ...e,
       conditions: coerceEffectConditions(e.conditions),
       executionContexts: coerceStringList(e.executionContexts),
+      functionParams: coerceParamTexts(e.functionParams),
     }));
 }
 

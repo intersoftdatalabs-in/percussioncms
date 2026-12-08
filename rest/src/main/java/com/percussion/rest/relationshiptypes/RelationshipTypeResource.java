@@ -180,10 +180,16 @@ public class RelationshipTypeResource {
               + " category, cloning/revision flags, user properties, cloneOverrides, effects)."
               + " Name is not renamed on PUT. cloneOverrides replaces the full cloning"
               + " field-override list when present (empty list or clearCloneOverrides:true"
-              + " clears). effects matches existing effects by extensionRef or name and updates"
-              + " conditions / executionContexts (empty list or clearConditions /"
-              + " clearExecutionContexts clears). System types are 409. Unknown key is 404."
-              + " Prefer round-trip GET then PUT for boolean flags.",
+              + " clears); each override may carry a conditions rule list (replaced when"
+              + " present, empty list or clearConditions:true clears, omitted leaves rules"
+              + " unchanged). effects matches existing effects by extensionRef or name and"
+              + " updates conditions / executionContexts / activationEndPoint / functionParams;"
+              + " empty list or clearConditions / clearExecutionContexts clears; functionParams"
+              + " replaces the effect's literal parameter values when present. An unmatched"
+              + " entry with addEffect:true and an extensionRef creates a new conditional"
+              + " effect; without addEffect an unmatched entry is 400. A matched entry with"
+              + " removeEffect:true deletes that effect. System types are 409. Unknown key is"
+              + " 404. Prefer round-trip GET then PUT for boolean flags.",
       responses = {
         @ApiResponse(
             responseCode = "200",

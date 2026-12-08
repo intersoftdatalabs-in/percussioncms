@@ -1331,6 +1331,12 @@ export interface RelationshipTypeEffectSummary {
   executionContexts?: string[];
   clearConditions?: boolean;
   clearExecutionContexts?: boolean;
+  /** Literal function (extension-call parameter) values, in call order. */
+  functionParams?: string[];
+  /** PUT: create this entry as a new effect when it matches nothing existing. */
+  addEffect?: boolean;
+  /** PUT: delete the matched existing effect. */
+  removeEffect?: boolean;
 }
 
 /** Property row on a relationship type. */
@@ -1344,6 +1350,10 @@ export interface RelationshipTypeCloneOverride {
   fieldName?: string;
   extensionRef?: string;
   extensionParams?: string[];
+  /** Rule list evaluated for this override; PUT replaces when present. */
+  conditions?: RelationshipTypeEffectCondition[];
+  /** When true, clears override conditions. */
+  clearConditions?: boolean;
 }
 
 /** Relationship type from GET/POST/PUT /services/relationshiptypes (SY-03). */

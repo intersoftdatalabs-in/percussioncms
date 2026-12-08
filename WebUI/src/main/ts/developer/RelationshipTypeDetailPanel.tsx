@@ -73,10 +73,13 @@ const inputStyle: React.CSSProperties = {
   font: "inherit",
 };
 
+type ConditionRow = { variable: string; operator: string; value: string; boolean?: string };
+
 type CloneOverrideRow = {
   fieldName: string;
   extensionRef: string;
   paramsText: string;
+  conditions: ConditionRow[];
 };
 
 function parseParamsText(text: string): string[] {
@@ -110,6 +113,7 @@ function rowsFromDetail(
       fieldName: o.fieldName || "",
       extensionRef: o.extensionRef || "",
       paramsText: paramsToText(o.extensionParams),
+      conditions: conditionsFromDetail(o.conditions),
     }));
 }
 
@@ -119,6 +123,12 @@ function serializeRows(rows: CloneOverrideRow[]): string {
       fieldName: r.fieldName.trim(),
       extensionRef: r.extensionRef.trim(),
       extensionParams: parseParamsText(r.paramsText),
+      conditions: r.conditions.map((c) => ({
+        variable: c.variable.trim(),
+        operator: c.operator.trim(),
+        value: c.value.trim(),
+        boolean: c.boolean,
+      })),
     })),
   );
 }
@@ -126,11 +136,23 @@ function serializeRows(rows: CloneOverrideRow[]): string {
 function completeCloneRows(rows: CloneOverrideRow[]): RelationshipTypeCloneOverride[] {
   return rows
     .filter((r) => r.fieldName.trim() || r.extensionRef.trim() || r.paramsText.trim())
-    .map((r) => ({
-      fieldName: r.fieldName.trim(),
-      extensionRef: r.extensionRef.trim(),
-      extensionParams: parseParamsText(r.paramsText),
-    }));
+    .map((r) => {
+      const conditions = r.conditions
+        .filter((c) => c.variable.trim() || c.operator.trim() || c.value.trim())
+        .map((c) => ({
+          variable: c.variable.trim(),
+          operator: c.operator.trim() || "=",
+          value: c.value.trim(),
+          booleanOperator: c.boolean,
+        }));
+      return {
+        fieldName: r.fieldName.trim(),
+        extensionRef: r.extensionRef.trim(),
+        extensionParams: parseParamsText(r.paramsText),
+        conditions,
+        clearConditions: conditions.length === 0,
+      };
+    });
 }
 
 function cloneRowsIncomplete(rows: CloneOverrideRow[]): boolean {
@@ -139,17 +161,30 @@ function cloneRowsIncomplete(rows: CloneOverrideRow[]): boolean {
   );
 }
 
+function cloneConditionsIncomplete(rows: CloneOverrideRow[]): boolean {
+  return rows.some((r) =>
+    r.conditions.some(
+      (c) =>
+        (c.variable.trim() || c.operator.trim() || c.value.trim()) &&
+        (!c.variable.trim() || !c.operator.trim()),
+    ),
+  );
+}
+
 type EffectEditorRow = {
+  /** True for rows created with Add effect (PUT sends addEffect:true). */
+  added: boolean;
   name: string;
   extensionRef: string;
   activationEndPoint: string;
-  conditions: { variable: string; operator: string; value: string }[];
+  conditions: ConditionRow[];
   executionContexts: string[];
+  functionParams: string[];
 };
 
 function conditionsFromDetail(
   conditions: RelationshipTypeEffectCondition[] | undefined,
-): { variable: string; operator: string; value: string }[] {
+): ConditionRow[] {
   if (conditions == null) return [];
   const list = Array.isArray(conditions) ? conditions : [conditions];
   return list
@@ -158,6 +193,7 @@ function conditionsFromDetail(
       variable: c.variable || "",
       operator: c.operator || "=",
       value: c.value || "",
+      boolean: c.booleanOperator || undefined,
     }))
     .filter((c) => c.variable.trim() || c.operator.trim() || c.value.trim());
 }
@@ -175,6 +211,7 @@ function effectRowsFromDetail(
         ((e.name || "").trim().length > 0 || (e.extensionRef || "").trim().length > 0),
     )
     .map((e) => ({
+      added: false,
       name: e.name || "",
       extensionRef: e.extensionRef || "",
       activationEndPoint: e.activationEndPoint || "",
@@ -184,12 +221,16 @@ function effectRowsFromDetail(
         : e.executionContexts
           ? [String(e.executionContexts)]
           : [],
+      functionParams: Array.isArray(e.functionParams)
+        ? e.functionParams.filter((x) => typeof x === "string")
+        : [],
     }));
 }
 
 function serializeEffectRows(rows: EffectEditorRow[]): string {
   return JSON.stringify(
     rows.map((r) => ({
+      added: r.added,
       name: r.name.trim(),
       extensionRef: r.extensionRef.trim(),
       activationEndPoint: r.activationEndPoint.trim(),
@@ -197,8 +238,10 @@ function serializeEffectRows(rows: EffectEditorRow[]): string {
         variable: c.variable.trim(),
         operator: c.operator.trim(),
         value: c.value.trim(),
+        boolean: c.boolean,
       })),
       executionContexts: [...r.executionContexts].sort(),
+      functionParams: r.functionParams,
     })),
   );
 }
@@ -211,7 +254,7 @@ function completeEffectRows(rows: EffectEditorRow[]): RelationshipTypeEffectSumm
         variable: c.variable.trim(),
         operator: c.operator.trim() || "=",
         value: c.value.trim(),
-        booleanOperator: i < arr.length - 1 ? "AND" : undefined,
+        booleanOperator: c.boolean ?? (i < arr.length - 1 ? "AND" : undefined),
       }));
     return {
       name: r.name.trim() || undefined,
@@ -219,6 +262,8 @@ function completeEffectRows(rows: EffectEditorRow[]): RelationshipTypeEffectSumm
       activationEndPoint: r.activationEndPoint.trim() || undefined,
       conditions,
       executionContexts: r.executionContexts,
+      functionParams: r.functionParams,
+      addEffect: r.added || undefined,
       clearConditions: conditions.length === 0,
       clearExecutionContexts: r.executionContexts.length === 0,
     };
@@ -233,6 +278,11 @@ function effectRowsIncomplete(rows: EffectEditorRow[]): boolean {
         (!c.variable.trim() || !c.operator.trim()),
     ),
   );
+}
+
+/** Added rows must carry an extension ref — the server match/create key. */
+function effectIdentityIncomplete(rows: EffectEditorRow[]): boolean {
+  return rows.some((r) => r.added && !r.extensionRef.trim());
 }
 
 type UserPropRow = {
@@ -361,6 +411,10 @@ export function RelationshipTypeDetailPanel({
   const [useDependentRevision, setUseDependentRevision] = useState(false);
   const [cloneRows, setCloneRows] = useState<CloneOverrideRow[]>([]);
   const [effectRows, setEffectRows] = useState<EffectEditorRow[]>([]);
+  /** Match keys of persisted effects removed in chrome; PUT sends removeEffect:true. */
+  const [removedEffects, setRemovedEffects] = useState<
+    { extensionRef?: string; name?: string }[]
+  >([]);
   const [userPropRows, setUserPropRows] = useState<UserPropRow[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -394,6 +448,7 @@ export function RelationshipTypeDetailPanel({
         setUseDependentRevision(Boolean(d.useDependentRevision));
         setCloneRows(rowsFromDetail(d.cloneOverrides));
         setEffectRows(effectRowsFromDetail(d.effects));
+        setRemovedEffects([]);
         setUserPropRows(userPropRowsFromDetail(d.userProperties));
         setLoading(false);
       })
@@ -423,12 +478,15 @@ export function RelationshipTypeDetailPanel({
     userPropRowsFromDetail(detail?.userProperties),
   );
   const cloneIncomplete = cloneRowsIncomplete(cloneRows);
+  const cloneCondIncomplete = cloneConditionsIncomplete(cloneRows);
   const effectsIncomplete = effectRowsIncomplete(effectRows);
+  const effectsIdentityIncomplete = effectIdentityIncomplete(effectRows);
   const propsIncomplete = userPropsIncomplete(userPropRows);
   const propsDuplicated = !propsIncomplete && userPropsDuplicated(userPropRows);
   const userPropsBlocked = propsIncomplete || propsDuplicated;
   const dirty =
     isNew ||
+    removedEffects.length > 0 ||
     label !== loadedLabel ||
     description !== loadedDescription ||
     category !== loadedCategory ||
@@ -444,7 +502,9 @@ export function RelationshipTypeDetailPanel({
     !busy &&
     dirty &&
     !cloneIncomplete &&
+    !cloneCondIncomplete &&
     !effectsIncomplete &&
+    !effectsIdentityIncomplete &&
     !userPropsBlocked &&
     isRelationshipTypeWriteReady({
       isNew,
@@ -492,7 +552,11 @@ export function RelationshipTypeDetailPanel({
       body.clearCloneOverrides = true;
     }
     if (!isNew) {
-      body.effects = completeEffectRows(effectRows);
+      const rows = completeEffectRows(effectRows);
+      for (const gone of removedEffects) {
+        rows.push({ ...gone, removeEffect: true });
+      }
+      body.effects = rows;
     }
     applyUserPropsWrite(body, userPropRows, isNew);
     if (isNew) {
@@ -539,6 +603,7 @@ export function RelationshipTypeDetailPanel({
       setUseDependentRevision(Boolean(saved.useDependentRevision));
       setCloneRows(rowsFromDetail(saved.cloneOverrides));
       setEffectRows(effectRowsFromDetail(saved.effects));
+      setRemovedEffects([]);
       setUserPropRows(userPropRowsFromDetail(saved.userProperties));
       setNotice(DEV_MSG.RT_SAVED);
       await onSaved?.(saved);
@@ -785,6 +850,7 @@ export function RelationshipTypeDetailPanel({
                 <th style={{ padding: "8px" }}>{DEV_MSG.RT_CLONE_FIELD}</th>
                 <th style={{ padding: "8px" }}>{DEV_MSG.RT_CLONE_EXT}</th>
                 <th style={{ padding: "8px" }}>{DEV_MSG.RT_CLONE_PARAMS}</th>
+                <th style={{ padding: "8px" }}>{DEV_MSG.RT_CLONE_COND}</th>
                 {userWritable ? <th style={{ padding: "8px" }} /> : null}
               </tr>
             </thead>
@@ -833,6 +899,112 @@ export function RelationshipTypeDetailPanel({
                       }}
                     />
                   </td>
+                  <td style={{ padding: "8px", verticalAlign: "top" }}>
+                    <div data-testid={`developer-rt-clone-cond-${i}`}>
+                      {row.conditions.length === 0 ? (
+                        <p
+                          data-testid={`developer-rt-clone-cond-empty-${i}`}
+                          style={{
+                            color: catalogColors.empty,
+                            margin: 0,
+                            fontSize: "0.85rem",
+                          }}
+                        >
+                          {DEV_MSG.RT_CLONE_COND_EMPTY}
+                        </p>
+                      ) : (
+                        row.conditions.map((c, ci) => (
+                          <div
+                            key={ci}
+                            data-testid={`developer-rt-clone-cond-row-${i}-${ci}`}
+                            style={{ display: "flex", gap: "4px", marginBottom: "4px" }}
+                          >
+                            <input
+                              data-testid={`developer-rt-clone-cond-var-${i}-${ci}`}
+                              value={c.variable}
+                              disabled={fieldsDisabled}
+                              aria-label={DEV_MSG.RT_EFFECT_COND_VAR}
+                              onChange={(ev) => {
+                                const next = [...cloneRows];
+                                const conds = [...next[i].conditions];
+                                conds[ci] = { ...conds[ci], variable: ev.target.value };
+                                next[i] = { ...next[i], conditions: conds };
+                                setCloneRows(next);
+                              }}
+                              style={{ ...inputStyle, width: "7rem" }}
+                            />
+                            <input
+                              data-testid={`developer-rt-clone-cond-op-${i}-${ci}`}
+                              value={c.operator}
+                              disabled={fieldsDisabled}
+                              aria-label={DEV_MSG.RT_EFFECT_COND_OP}
+                              onChange={(ev) => {
+                                const next = [...cloneRows];
+                                const conds = [...next[i].conditions];
+                                conds[ci] = { ...conds[ci], operator: ev.target.value };
+                                next[i] = { ...next[i], conditions: conds };
+                                setCloneRows(next);
+                              }}
+                              style={{ ...inputStyle, width: "4rem" }}
+                            />
+                            <input
+                              data-testid={`developer-rt-clone-cond-value-${i}-${ci}`}
+                              value={c.value}
+                              disabled={fieldsDisabled}
+                              aria-label={DEV_MSG.RT_EFFECT_COND_VALUE}
+                              onChange={(ev) => {
+                                const next = [...cloneRows];
+                                const conds = [...next[i].conditions];
+                                conds[ci] = { ...conds[ci], value: ev.target.value };
+                                next[i] = { ...next[i], conditions: conds };
+                                setCloneRows(next);
+                              }}
+                              style={{ ...inputStyle, width: "7rem" }}
+                            />
+                            {userWritable ? (
+                              <button
+                                type="button"
+                                data-testid={`developer-rt-clone-cond-remove-${i}-${ci}`}
+                                disabled={busy}
+                                onClick={() => {
+                                  const next = [...cloneRows];
+                                  next[i] = {
+                                    ...next[i],
+                                    conditions: next[i].conditions.filter(
+                                      (_, idx) => idx !== ci,
+                                    ),
+                                  };
+                                  setCloneRows(next);
+                                }}
+                              >
+                                {DEV_MSG.RT_CLONE_COND_REMOVE}
+                              </button>
+                            ) : null}
+                          </div>
+                        ))
+                      )}
+                      {userWritable ? (
+                        <button
+                          type="button"
+                          data-testid={`developer-rt-clone-cond-add-${i}`}
+                          disabled={busy}
+                          onClick={() => {
+                            const next = [...cloneRows];
+                            next[i] = {
+                              ...next[i],
+                              conditions: [
+                                ...next[i].conditions,
+                                { variable: "", operator: "=", value: "" },
+                              ],
+                            };
+                            setCloneRows(next);
+                          }}
+                        >
+                          {DEV_MSG.RT_CLONE_COND_ADD}
+                        </button>
+                      ) : null}
+                    </div>
+                  </td>
                   {userWritable ? (
                     <td style={{ padding: "8px" }}>
                       <button
@@ -869,7 +1041,7 @@ export function RelationshipTypeDetailPanel({
           onClick={() =>
             setCloneRows([
               ...cloneRows,
-              { fieldName: "", extensionRef: "", paramsText: "" },
+              { fieldName: "", extensionRef: "", paramsText: "", conditions: [] },
             ])
           }
           style={{
@@ -890,6 +1062,14 @@ export function RelationshipTypeDetailPanel({
           style={{ color: "#c53030", fontSize: "0.85rem", margin: "8px 0 0" }}
         >
           {DEV_MSG.RT_CLONE_INCOMPLETE}
+        </p>
+      ) : null}
+      {cloneCondIncomplete ? (
+        <p
+          data-testid="developer-rt-clone-cond-incomplete"
+          style={{ color: "#c53030", fontSize: "0.85rem", margin: "8px 0 0" }}
+        >
+          {DEV_MSG.RT_CLONE_COND_INCOMPLETE}
         </p>
       ) : null}
     </section>
@@ -1130,6 +1310,8 @@ export function RelationshipTypeDetailPanel({
                     <th style={{ padding: "8px" }}>{DEV_MSG.RT_COL_EXTREF}</th>
                     <th style={{ padding: "8px" }}>{DEV_MSG.RT_COL_CONDITIONS}</th>
                     <th style={{ padding: "8px" }}>{DEV_MSG.RT_COL_EXECCONTEXT}</th>
+                    <th style={{ padding: "8px" }}>{DEV_MSG.RT_EFFECT_PARAMS}</th>
+                    {userWritable ? <th style={{ padding: "8px" }} /> : null}
                   </tr>
                 </thead>
                 <tbody>
@@ -1138,9 +1320,48 @@ export function RelationshipTypeDetailPanel({
                       <td style={{ padding: "8px", fontFamily: "monospace" }}>
                         {e.name || "—"}
                       </td>
-                      <td style={{ padding: "8px" }}>{e.activationEndPoint || "—"}</td>
+                      <td style={{ padding: "8px" }}>
+                        {e.added ? (
+                          <select
+                            data-testid={`developer-rt-effect-endpoint-${i}`}
+                            value={e.activationEndPoint}
+                            disabled={fieldsDisabled}
+                            aria-label={DEV_MSG.RT_COL_ENDPOINT}
+                            onChange={(ev) => {
+                              const next = [...effectRows];
+                              next[i] = { ...next[i], activationEndPoint: ev.target.value };
+                              setEffectRows(next);
+                            }}
+                            style={inputStyle}
+                          >
+                            <option value="owner">{DEV_MSG.RT_EFFECT_ENDPOINT_OWNER}</option>
+                            <option value="dependent">
+                              {DEV_MSG.RT_EFFECT_ENDPOINT_DEPENDENT}
+                            </option>
+                            <option value="either">{DEV_MSG.RT_EFFECT_ENDPOINT_EITHER}</option>
+                          </select>
+                        ) : (
+                          e.activationEndPoint || "—"
+                        )}
+                      </td>
                       <td style={{ padding: "8px", ...monoCell, fontSize: "0.85rem" }}>
-                        {e.extensionRef || "—"}
+                        {e.added ? (
+                          <input
+                            data-testid={`developer-rt-effect-ext-${i}`}
+                            value={e.extensionRef}
+                            disabled={fieldsDisabled}
+                            aria-label={DEV_MSG.RT_COL_EXTREF}
+                            placeholder="Java/global/…"
+                            onChange={(ev) => {
+                              const next = [...effectRows];
+                              next[i] = { ...next[i], extensionRef: ev.target.value };
+                              setEffectRows(next);
+                            }}
+                            style={{ ...inputStyle, fontFamily: "monospace", width: "100%" }}
+                          />
+                        ) : (
+                          e.extensionRef || "—"
+                        )}
                       </td>
                       <td style={{ padding: "8px", verticalAlign: "top" }}>
                         {e.conditions.length === 0 ? (
@@ -1277,12 +1498,165 @@ export function RelationshipTypeDetailPanel({
                           })}
                         </div>
                       </td>
+                      <td style={{ padding: "8px", verticalAlign: "top" }}>
+                        <div data-testid={`developer-rt-effect-params-${i}`}>
+                          <p
+                            style={{
+                              color: catalogColors.muted,
+                              fontSize: "0.8rem",
+                              margin: "0 0 4px",
+                            }}
+                          >
+                            {DEV_MSG.RT_EFFECT_PARAMS_HINT}
+                          </p>
+                          {e.functionParams.length === 0 ? (
+                            <p
+                              data-testid={`developer-rt-effect-param-empty-${i}`}
+                              style={{ color: catalogColors.empty, margin: "0 0 4px" }}
+                            >
+                              {DEV_MSG.RT_EFFECT_PARAM_EMPTY}
+                            </p>
+                          ) : (
+                            e.functionParams.map((p, pi) => (
+                              <div
+                                key={pi}
+                                data-testid={`developer-rt-effect-param-row-${i}-${pi}`}
+                                style={{ display: "flex", gap: "4px", marginBottom: "4px" }}
+                              >
+                                <input
+                                  data-testid={`developer-rt-effect-param-${i}-${pi}`}
+                                  value={p}
+                                  disabled={fieldsDisabled}
+                                  aria-label={DEV_MSG.RT_COL_VALUE}
+                                  onChange={(ev) => {
+                                    const next = [...effectRows];
+                                    const params = [...next[i].functionParams];
+                                    params[pi] = ev.target.value;
+                                    next[i] = { ...next[i], functionParams: params };
+                                    setEffectRows(next);
+                                  }}
+                                  style={{
+                                    ...inputStyle,
+                                    fontFamily: "monospace",
+                                    width: "100%",
+                                  }}
+                                />
+                                {userWritable ? (
+                                  <button
+                                    type="button"
+                                    data-testid={`developer-rt-effect-param-remove-${i}-${pi}`}
+                                    disabled={busy}
+                                    onClick={() => {
+                                      const next = [...effectRows];
+                                      next[i] = {
+                                        ...next[i],
+                                        functionParams: next[i].functionParams.filter(
+                                          (_, idx) => idx !== pi,
+                                        ),
+                                      };
+                                      setEffectRows(next);
+                                    }}
+                                  >
+                                    {DEV_MSG.RT_EFFECT_PARAM_REMOVE}
+                                  </button>
+                                ) : null}
+                              </div>
+                            ))
+                          )}
+                          {userWritable ? (
+                            <button
+                              type="button"
+                              data-testid={`developer-rt-effect-param-add-${i}`}
+                              disabled={busy}
+                              onClick={() => {
+                                const next = [...effectRows];
+                                next[i] = {
+                                  ...next[i],
+                                  functionParams: [...next[i].functionParams, ""],
+                                };
+                                setEffectRows(next);
+                              }}
+                            >
+                              {DEV_MSG.RT_EFFECT_PARAM_ADD}
+                            </button>
+                          ) : null}
+                        </div>
+                      </td>
+                      {userWritable ? (
+                        <td style={{ padding: "8px", verticalAlign: "top" }}>
+                          <button
+                            type="button"
+                            data-testid={`developer-rt-effect-remove-${i}`}
+                            aria-label={DEV_MSG.RT_EFFECT_REMOVE}
+                            disabled={fieldsDisabled}
+                            onClick={() => {
+                              if (e.added) {
+                                setEffectRows(effectRows.filter((_, idx) => idx !== i));
+                              } else {
+                                setRemovedEffects([
+                                  ...removedEffects,
+                                  {
+                                    extensionRef: e.extensionRef || undefined,
+                                    name: e.name || undefined,
+                                  },
+                                ]);
+                                setEffectRows(effectRows.filter((_, idx) => idx !== i));
+                              }
+                            }}
+                            style={{
+                              padding: "6px 10px",
+                              background: "transparent",
+                              border: `1px solid ${catalogColors.softBorder}`,
+                              borderRadius: "4px",
+                              cursor: fieldsDisabled ? "not-allowed" : "pointer",
+                            }}
+                          >
+                            {DEV_MSG.RT_EFFECT_REMOVE}
+                          </button>
+                        </td>
+                      ) : null}
                     </tr>
                   ))}
                 </tbody>
               </table>
             </div>
           )}
+          {userWritable ? (
+            <button
+              type="button"
+              data-testid="developer-rt-effect-add"
+              disabled={fieldsDisabled}
+              onClick={() =>
+                setEffectRows([
+                  ...effectRows,
+                  {
+                    added: true,
+                    name: "",
+                    extensionRef: "",
+                    activationEndPoint: "either",
+                    conditions: [],
+                    executionContexts: [],
+                    functionParams: [],
+                  },
+                ])
+              }
+              style={{
+                marginTop: "8px",
+                padding: "6px 12px",
+                background: "transparent",
+                border: `1px solid ${catalogColors.softBorder}`,
+                borderRadius: "4px",
+                cursor: fieldsDisabled ? "not-allowed" : "pointer",
+              }}
+            >
+              {DEV_MSG.RT_EFFECT_ADD}
+            </button>
+          ) : null}
+          {effectsIdentityIncomplete ? (
+            <p data-testid="developer-rt-effect-identity-incomplete" style={errorAlert}>
+              {DEV_MSG.RT_EFFECT_IDENTITY_INCOMPLETE}
+            </p>
+          ) : null}
         </section>
 
         <section style={{ marginTop: "16px" }} data-testid="developer-rt-sysprops">

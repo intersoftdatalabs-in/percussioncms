@@ -43,6 +43,19 @@ public class RelationshipTypeCloneOverride {
   @Schema(description = "Literal UDF parameter values, in call order")
   private List<String> extensionParams = new ArrayList<>();
 
+  @Schema(
+      description =
+          "Rule list evaluated for this override (variable/operator/value clauses). PUT replaces"
+              + " the rule list when present; empty list clears. Null (omitted) leaves existing"
+              + " rules unchanged. Workbench clone-override conditions parity (#7920).")
+  private List<RelationshipTypeEffectCondition> conditions;
+
+  @Schema(
+      description =
+          "When true, clears override conditions (same intent as conditions: [])."
+              + " Use when a JAX-RS/Jackson path drops empty arrays.")
+  private Boolean clearConditions;
+
   public RelationshipTypeCloneOverride() {}
 
   public String getFieldName() {
@@ -67,5 +80,21 @@ public class RelationshipTypeCloneOverride {
 
   public void setExtensionParams(List<String> extensionParams) {
     this.extensionParams = extensionParams;
+  }
+
+  public List<RelationshipTypeEffectCondition> getConditions() {
+    return conditions;
+  }
+
+  public void setConditions(List<RelationshipTypeEffectCondition> conditions) {
+    this.conditions = conditions;
+  }
+
+  public Boolean getClearConditions() {
+    return clearConditions;
+  }
+
+  public void setClearConditions(Boolean clearConditions) {
+    this.clearConditions = clearConditions;
   }
 }

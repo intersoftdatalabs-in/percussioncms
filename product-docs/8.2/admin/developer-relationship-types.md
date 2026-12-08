@@ -58,40 +58,48 @@ chrome.
 6. **Cloning field overrides:** on a user type, **Add override**, enter a
    content-editor **field name** (for example `sys_title`), a UDF **extension
    ref** (for example `Java/global/percussion/generic/sys_Literal`), and
-   optional comma-separated UDF params. **Save** persists the full list.
-   Remove every row and **Save** to **clear** overrides. System types show the
-   list read-only.
-7. **Effect conditions and execution contexts:** on a user type that already
+   optional comma-separated UDF params. Optional: **Add condition** on the
+   override row, enter a **variable**, **operator** (for example `=`), and
+   **value** — the override applies only when every clause matches. **Save**
+   persists the full list. Remove every row and **Save** to **clear**
+   overrides; removing every condition row clears the rule list on that
+   override. System types show the list read-only.
+7. **Effect extensions:** on a user type, **Add effect**, enter an **extension
+   ref** (for example `Java/global/percussion/generic/sys_Literal`), pick an
+   **activation end point** (`owner`, `dependent`, `either`), optional
+   **function properties** (literal parameter values in call order), optional
+   conditions and execution contexts. **Save** creates the effect. **Remove**
+   on an effect row deletes that extension on **Save**. Editing the label (or
+   flags, overrides, conditions) round-trips untouched effects. System types
+   show the same fields read-only.
+8. **Effect conditions and execution contexts:** on a user type that already
    has effects (for example after **Copy from** **Active Assembly-Mandatory**;
    packaged **Active Assembly** may have none), **Add
    condition** on an effect row. Enter a **variable**, **operator** (for
    example `=`), and **value**. Check one or more **execution contexts**
    (`PreConstruction`, `PostWorkflow`, …). **Save** round-trips on GET.
    Remove every condition row (or uncheck every context) and **Save** to
-   **clear**. System types show the same fields read-only. This chrome does
-   not add or remove effect extensions — only conditions and contexts on
-   existing effects.
-8. **User properties:** on a **user** type, **Add property**, enter a unique
+   **clear**. System types show the same fields read-only.
+9. **User properties:** on a **user** type, **Add property**, enter a unique
    **name** and a **value**. **Save** persists the full list; the editor
    round-trips existing properties on every save, so editing the label (or
    flags, overrides, conditions) no longer drops them. Remove every row and
    **Save** to **clear**. A row with a blank name, or a duplicate name,
    blocks **Save** until fixed or removed. System types show the list
    read-only.
-9. Click **Delete** and confirm in the in-app dialog (not a browser prompt).
-   The catalog no longer lists that type. Delete of a missing type is **404**.
-   A **system** type cannot be deleted (**409**); the editor hides Save/Delete
-   for system types.
+10. Click **Delete** and confirm in the in-app dialog (not a browser prompt).
+    The catalog no longer lists that type. Delete of a missing type is **404**.
+    A **system** type cannot be deleted (**409**); the editor hides Save/Delete
+    for system types.
 
 ## Limits
 
 - System relationship types are immutable in this chrome (and via REST).
 - Name is immutable after create.
-- Cloning field-override **conditions** (rule lists on each override) are not
-  in this chrome.
-- This chrome does not add or delete effect **extensions**; it edits
-  conditions and execution contexts on existing effects.
-- Deep effect/function property dialogs remain Workbench parity debt.
+- Function properties are literal parameter values; variable/context-bound
+  bindings beyond literals stay Workbench-side.
+- Association runtime (item-to-item links) is out of scope — this chrome
+  covers type design only.
 
 ## REST
 

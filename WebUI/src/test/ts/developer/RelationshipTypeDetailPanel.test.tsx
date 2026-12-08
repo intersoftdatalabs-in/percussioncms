@@ -436,6 +436,8 @@ describe("RelationshipTypeDetailPanel", () => {
               fieldName: "sys_title",
               extensionRef: "Java/global/percussion/generic/sys_Literal",
               extensionParams: ["cloned"],
+              conditions: [],
+              clearConditions: true,
             },
           ],
         }),
@@ -646,5 +648,231 @@ describe("RelationshipTypeDetailPanel", () => {
     expect(screen.queryByTestId("developer-rt-userprop-add")).toBeNull();
     expect(screen.queryByTestId("developer-rt-userprop-empty")).toBeNull();
     expect(screen.queryByTestId("developer-rt-save")).toBeNull();
+  });
+
+  it("saves clone override conditions on a user type", async () => {
+    getRelationshipTypeDetail.mockResolvedValue({
+      ...sampleUserDetail,
+      cloneOverrides: [
+        {
+          fieldName: "sys_title",
+          extensionRef: "Java/global/percussion/generic/sys_Literal",
+          extensionParams: ["cloned"],
+          conditions: [],
+        },
+      ],
+    });
+    updateRelationshipType.mockResolvedValue({
+      ...sampleUserDetail,
+      cloneOverrides: [
+        {
+          fieldName: "sys_title",
+          extensionRef: "Java/global/percussion/generic/sys_Literal",
+          extensionParams: ["cloned"],
+          conditions: [{ variable: "sys_title", operator: "=", value: "yes" }],
+        },
+      ],
+    });
+    render(<RelationshipTypeDetailPanel idOrName="MyUserRel" onBack={() => undefined} />);
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-rt-clone-cond-add-0")).toBeTruthy();
+    });
+    expect(screen.getByTestId("developer-rt-clone-cond-empty-0")).toBeTruthy();
+    fireEvent.click(screen.getByTestId("developer-rt-clone-cond-add-0"));
+    fireEvent.change(screen.getByTestId("developer-rt-clone-cond-var-0-0"), {
+      target: { value: "sys_title" },
+    });
+    fireEvent.change(screen.getByTestId("developer-rt-clone-cond-value-0-0"), {
+      target: { value: "yes" },
+    });
+    expect(screen.queryByTestId("developer-rt-clone-cond-incomplete")).toBeNull();
+    expect(screen.getByTestId("developer-rt-save")).not.toBeDisabled();
+    fireEvent.click(screen.getByTestId("developer-rt-save"));
+    await waitFor(() => {
+      expect(updateRelationshipType).toHaveBeenCalledWith(
+        "MyUserRel",
+        expect.objectContaining({
+          cloneOverrides: [
+            {
+              fieldName: "sys_title",
+              extensionRef: "Java/global/percussion/generic/sys_Literal",
+              extensionParams: ["cloned"],
+              conditions: [{ variable: "sys_title", operator: "=", value: "yes" }],
+              clearConditions: false,
+            },
+          ],
+        }),
+      );
+    });
+  });
+
+  it("round-trips clone override boolean connectors on save", async () => {
+    getRelationshipTypeDetail.mockResolvedValue({
+      ...sampleUserDetail,
+      cloneOverrides: [
+        {
+          fieldName: "sys_title",
+          extensionRef: "Java/global/percussion/generic/sys_Literal",
+          extensionParams: ["cloned"],
+          conditions: [
+            { variable: "a", operator: "=", value: "1", booleanOperator: "OR" },
+            { variable: "b", operator: "=", value: "2" },
+          ],
+        },
+      ],
+    });
+    updateRelationshipType.mockResolvedValue(sampleUserDetail);
+    render(<RelationshipTypeDetailPanel idOrName="MyUserRel" onBack={() => undefined} />);
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-rt-clone-cond-var-0-0")).toBeTruthy();
+    });
+    // Touch an unrelated field; the stored OR connector must survive the save.
+    fireEvent.change(screen.getByTestId("developer-rt-label"), {
+      target: { value: "Relabeled" },
+    });
+    fireEvent.click(screen.getByTestId("developer-rt-save"));
+    await waitFor(() => {
+      expect(updateRelationshipType).toHaveBeenCalledWith(
+        "MyUserRel",
+        expect.objectContaining({
+          cloneOverrides: [
+            expect.objectContaining({
+              conditions: [
+                { variable: "a", operator: "=", value: "1", booleanOperator: "OR" },
+                { variable: "b", operator: "=", value: "2", booleanOperator: undefined },
+              ],
+            }),
+          ],
+        }),
+      );
+    });
+  });
+
+  it("blocks save when a clone override condition is incomplete", async () => {    getRelationshipTypeDetail.mockResolvedValue(sampleUserDetail);
+    render(<RelationshipTypeDetailPanel idOrName="MyUserRel" onBack={() => undefined} />);
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-rt-clone-add")).toBeTruthy();
+    });
+    fireEvent.click(screen.getByTestId("developer-rt-clone-add"));
+    fireEvent.change(screen.getByTestId("developer-rt-clone-field-0"), {
+      target: { value: "sys_title" },
+    });
+    fireEvent.change(screen.getByTestId("developer-rt-clone-ext-0"), {
+      target: { value: "Java/global/percussion/generic/sys_Literal" },
+    });
+    fireEvent.click(screen.getByTestId("developer-rt-clone-cond-add-0"));
+    fireEvent.change(screen.getByTestId("developer-rt-clone-cond-value-0-0"), {
+      target: { value: "yes" },
+    });
+    expect(screen.getByTestId("developer-rt-clone-cond-incomplete").textContent).toContain(
+      DEV_MSG.RT_CLONE_COND_INCOMPLETE,
+    );
+    expect(screen.getByTestId("developer-rt-save")).toBeDisabled();
+  });
+
+  it("adds a new effect with function params via addEffect", async () => {
+    const withEffect = {
+      ...sampleUserDetail,
+      effects: [
+        {
+          name: "sys_Literal",
+          extensionRef: "Java/global/percussion/generic/sys_Literal",
+          activationEndPoint: "owner",
+          conditions: [],
+          executionContexts: [],
+          functionParams: [],
+        },
+      ],
+    };
+    getRelationshipTypeDetail.mockResolvedValue(withEffect);
+    updateRelationshipType.mockResolvedValue({
+      ...withEffect,
+      effects: [
+        ...withEffect.effects,
+        {
+          name: "sys_CopyField",
+          extensionRef: "Java/global/percussion/generic/sys_CopyField",
+          activationEndPoint: "either",
+          conditions: [],
+          executionContexts: ["PreConstruction"],
+          functionParams: ["fn1"],
+        },
+      ],
+    });
+    render(<RelationshipTypeDetailPanel idOrName="MyUserRel" onBack={() => undefined} />);
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-rt-effect-add")).toBeTruthy();
+    });
+    fireEvent.click(screen.getByTestId("developer-rt-effect-add"));
+    expect(screen.getByTestId("developer-rt-effect-identity-incomplete")).toBeTruthy();
+    expect(screen.getByTestId("developer-rt-save")).toBeDisabled();
+    fireEvent.change(screen.getByTestId("developer-rt-effect-ext-1"), {
+      target: { value: "Java/global/percussion/generic/sys_CopyField" },
+    });
+    fireEvent.click(screen.getByTestId("developer-rt-effect-param-add-1"));
+    fireEvent.change(screen.getByTestId("developer-rt-effect-param-1-0"), {
+      target: { value: "fn1" },
+    });
+    expect(screen.queryByTestId("developer-rt-effect-identity-incomplete")).toBeNull();
+    expect(screen.getByTestId("developer-rt-save")).not.toBeDisabled();
+    fireEvent.click(screen.getByTestId("developer-rt-save"));
+    await waitFor(() => {
+      expect(updateRelationshipType).toHaveBeenCalled();
+    });
+    const body = updateRelationshipType.mock.calls[0][1] as {
+      effects?: Array<{
+        extensionRef?: string;
+        addEffect?: boolean;
+        functionParams?: string[];
+        removeEffect?: boolean;
+      }>;
+    };
+    expect(body.effects).toHaveLength(2);
+    expect(body.effects?.[1]?.extensionRef).toBe(
+      "Java/global/percussion/generic/sys_CopyField",
+    );
+    expect(body.effects?.[1]?.addEffect).toBe(true);
+    expect(body.effects?.[1]?.functionParams).toEqual(["fn1"]);
+    expect(body.effects?.[0]?.removeEffect).toBeUndefined();
+  });
+
+  it("removes an existing effect via removeEffect tombstone", async () => {
+    const withEffect = {
+      ...sampleUserDetail,
+      effects: [
+        {
+          name: "sys_Literal",
+          extensionRef: "Java/global/percussion/generic/sys_Literal",
+          activationEndPoint: "owner",
+          conditions: [],
+          executionContexts: [],
+          functionParams: [],
+        },
+      ],
+    };
+    getRelationshipTypeDetail.mockResolvedValue(withEffect);
+    updateRelationshipType.mockResolvedValue({ ...sampleUserDetail, effects: [] });
+    render(<RelationshipTypeDetailPanel idOrName="MyUserRel" onBack={() => undefined} />);
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-rt-effect-remove-0")).toBeTruthy();
+    });
+    fireEvent.click(screen.getByTestId("developer-rt-effect-remove-0"));
+    expect(screen.queryByTestId("developer-rt-effects-table")).toBeNull();
+    expect(screen.getByTestId("developer-rt-save")).not.toBeDisabled();
+    fireEvent.click(screen.getByTestId("developer-rt-save"));
+    await waitFor(() => {
+      expect(updateRelationshipType).toHaveBeenCalledWith(
+        "MyUserRel",
+        expect.objectContaining({
+          effects: [
+            {
+              extensionRef: "Java/global/percussion/generic/sys_Literal",
+              name: "sys_Literal",
+              removeEffect: true,
+            },
+          ],
+        }),
+      );
+    });
   });
 });
