@@ -135,6 +135,10 @@ import {
   parseExplorerContentId,
 } from "./menuCatalogLoad";
 import { isRecyclingExplorerPath, resolveFolderPathFromSelection } from "./folderPath";
+import {
+  lookupCheckoutOwner,
+  type CheckoutOwnerInfo,
+} from "./checkoutOwner";
 import { runMultiNewCopy } from "./multiSelectNewCopy";
 import { restoreRecycledItem } from "../api/contentExplorer/folderMutations";
 import { message } from "../i18n/message";
@@ -292,6 +296,13 @@ export interface ActionDispatchContext {
   ) => Promise<string | null>;
   onPublish?: (item: PSPathItem) => Promise<void>;
   onTakedown?: (item: PSPathItem) => Promise<void>;
+  /**
+   * Checkout-owner preflight for single-item Take Down (#7879, parent
+   * #4530). Defaults to {@link lookupCheckoutOwner}; tests inject a stub
+   * so the lock guard is covered without URL-sniffing the fetch mock.
+   * A lookup failure never blocks takedown (classic-Finder parity).
+   */
+  lookupTakedownLock?: (itemId: string) => Promise<CheckoutOwnerInfo>;
   onStage?: (item: PSPathItem) => Promise<void>;
   /**
    * Bulk Stage / Remove-from-Staging confirm dialog with per-item reporting
@@ -2742,6 +2753,44 @@ async function handlePurgeAction(
   }
 }
 
+/**
+ * Checked-out / locked preflight for single-item Take Down (#7879, parent
+ * #4530). Returns the blocking result when another user holds the
+ * checkout — naming the holder instead of firing takedown at a locked
+ * row — and null when takedown may proceed (not checked out, own
+ * checkout, or a failed lookup, which never blocks: classic-Finder
+ * parity).
+ */
+async function takedownLockBlock(
+  ctx: ActionDispatchContext,
+  item: PSPathItem,
+): Promise<ActionDispatchResult | null> {
+  const label = (item.name ?? item.path ?? item.id ?? "item").trim() || "item";
+  try {
+    const lookup = ctx.lookupTakedownLock ?? lookupCheckoutOwner;
+    const lock = await lookup((item.id ?? "").trim());
+    const holder = (lock.checkOutUser ?? "").trim();
+    const me = (lock.currentUser ?? "").trim();
+    // Case-insensitive like the server's checkout-status mapping
+    // (ItemIdentityAdaptor.toCheckoutStatus uses equalsIgnoreCase):
+    // a case-only difference is still my own checkout.
+    if (holder && holder.toLowerCase() !== me.toLowerCase()) {
+      return {
+        kind: "rest",
+        messageKey: EXPLORER_MSG.TAKEDOWN_CHECKED_OUT,
+        messageText: message(EXPLORER_MSG.TAKEDOWN_CHECKED_OUT)
+          .split("{name}")
+          .join(label)
+          .split("{user}")
+          .join(holder),
+      };
+    }
+  } catch {
+    // Fail open: proceed to the confirm + takedown.
+  }
+  return null;
+}
+
 /** Take down (single, multi-select). */
 async function handleTakedownAction(
   action: MenuAction,
@@ -2765,6 +2814,12 @@ async function runSingleTakedownItem(
 ): Promise<ActionDispatchResult> {
   if (!item || isFolder(item)) {
     return { kind: "rest", messageKey: EXPLORER_MSG.ACTION_NEEDS_ITEM };
+  }
+  // Checked-out / locked guard (#7879, parent #4530): stop before the
+  // confirm with a clear message when another user holds the checkout.
+  const blocked = await takedownLockBlock(ctx, item);
+  if (blocked) {
+    return blocked;
   }
   const linked = await loadLinkedPagesForTakedown(item.id ?? "");
   const linkedPaths = linkedPagePathsForConfirm(linked);

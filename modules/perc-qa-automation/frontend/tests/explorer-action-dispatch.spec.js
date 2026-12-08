@@ -326,6 +326,141 @@ test.describe("modern React Content Explorer — action dispatch", () => {
   );
 
   test(
+    "Take Down blocked when checked out to another user names the holder and fires no takedown (#7879)",
+    { tag: ["@explorer-action-dispatch", "@explorer", "@explorer-takedown"] },
+    async ({ page }) => {
+      test.setTimeout(90_000);
+      const pageErrors = [];
+      page.on("pageerror", (err) => {
+        pageErrors.push(String(err));
+      });
+      const nativeConfirms = [];
+      page.on("dialog", (dialog) => {
+        nativeConfirms.push(dialog.message());
+        void dialog.dismiss();
+      });
+      const takenDown = [];
+      await page.route("**/pathmanagement/path/paginatedFolder**", async (route) => {
+        await route.fulfill({
+          status: 200,
+          contentType: "application/json",
+          body: JSON.stringify({
+            PagedItemList: {
+              childrenInPage: [
+                {
+                  id: "42",
+                  name: "Home",
+                  path: "/Sites/Demo/Home",
+                  type: "percPage",
+                  category: "page",
+                  accessLevel: "WRITE",
+                  leaf: true,
+                },
+              ],
+              childrenCount: 1,
+              startIndex: 0,
+            },
+          }),
+        });
+      });
+      await page.route("**/itemmanagement/item/findLinkedItems/**", async (route) => {
+        await route.fulfill({
+          status: 200,
+          contentType: "application/json",
+          body: JSON.stringify({ ArrayList: [] }),
+        });
+      });
+      await page.route("**/rest/explorer/identity/batch", async (route) => {
+        await route.fulfill({
+          status: 200,
+          contentType: "application/json",
+          body: "{}",
+        });
+      });
+      await page.route("**/actions/find/templates/**", async (route) => {
+        await route.fulfill({
+          status: 200,
+          contentType: "application/json",
+          body: "{}",
+        });
+      });
+      // Another user holds the checkout: the lock guard (#7879) must stop
+      // before the confirm with a clear message naming the holder.
+      await page.route("**/rest/editor/items/**/checkout-owner", async (route) => {
+        await route.fulfill({
+          status: 200,
+          contentType: "application/json",
+          body: JSON.stringify({
+            EditorItemLockInfo: {
+              itemName: "Home",
+              checkOutUser: "Editor2",
+              currentUser: "Admin",
+              assignmentType: "Reader",
+            },
+          }),
+        });
+      });
+      await page.route("**/itemmanagement/workflow/getTransitions/**", async (route) => {
+        await route.fulfill({
+          status: 200,
+          contentType: "application/json",
+          body: "{}",
+        });
+      });
+      await page.route("**/services/sitemanage/publish/takedown/**", async (route) => {
+        takenDown.push(route.request().url());
+        await route.fulfill({
+          status: 200,
+          contentType: "application/json",
+          body: JSON.stringify({ status: "SUCCESS" }),
+        });
+      });
+
+      await page.goto(explorerSpaUrl(BASE_URL));
+      await page.waitForLoadState("networkidle");
+      await expect(page.locator('[data-testid="content-explorer-shell"]')).toBeVisible({
+        timeout: 20_000,
+      });
+
+      const itemRow = page.locator(
+        '[data-testid="detail-row-42"][data-row-kind="item"]',
+      );
+      await expect(itemRow).toBeVisible({ timeout: 20_000 });
+      await itemRow.click();
+      await expect(
+        page.locator(
+          '[data-testid="content-explorer-shell"][data-selected-item-id="42"]',
+        ),
+      ).toBeVisible({ timeout: 10_000 });
+
+      const takeDown = page.locator(
+        '[data-testid="action-toolbar-item-Take_Down"], [data-testid="action-toolbar-item-take_down"]',
+      );
+      await expect(takeDown.first()).toBeVisible({ timeout: 15_000 });
+      await takeDown.first().click();
+      // No confirm dialog: the guard stops before it.
+      await expect(page.locator('[data-testid="explorer-takedown-confirm"]')).toHaveCount(
+        0,
+        { timeout: 10_000 },
+      );
+      expect(takenDown).toEqual([]);
+      await expect(
+        page.locator('[data-testid="explorer-server-actions-error"]'),
+      ).toBeVisible({ timeout: 10_000 });
+      await expect(
+        page.locator('[data-testid="explorer-server-actions-error"]'),
+      ).toContainText(/checked out to Editor2/i);
+      await expect(
+        page.getByRole("alert").filter({ hasText: /Select a content item first/i }),
+      ).toHaveCount(0);
+      expect(nativeConfirms).toEqual([]);
+      expect(pageErrors, `uncaught pageerror: ${pageErrors.join(" | ")}`).toEqual(
+        [],
+      );
+    },
+  );
+
+  test(
     "Stage HTTP 200 FORBIDDEN reports the row as failed in the stage dialog and does not refresh",
     { tag: ["@explorer-action-dispatch", "@explorer", "@explorer-staging"] },
     async ({ page }) => {
