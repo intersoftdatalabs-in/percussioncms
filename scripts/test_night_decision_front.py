@@ -379,3 +379,64 @@ def test_blocked_label_is_skipped_until_removed():
     assert nums == [6200]
     gated["labels"] = []
     assert df.rule_skip_issue(gated) == (False, "")
+
+
+def test_verified_no_change_hard_excluded_within_window(tmp_path):
+    import os
+    import time
+
+    issues = [
+        issue(7931, "already shipped slice"),
+        issue(7932, "expired verified_no_change slice"),
+        issue(7933, "verified_passing slice"),
+        issue(7934, "pr_opened slice"),
+        issue(7935, "fresh slice"),
+    ]
+    (tmp_path / "work-7931.json").write_text(
+        json.dumps({"issue_number": 7931, "status": "verified_no_change"}),
+        encoding="utf-8",
+    )
+    expired = tmp_path / "work-7932.json"
+    expired.write_text(
+        json.dumps({"issue_number": 7932, "status": "verified_no_change"}),
+        encoding="utf-8",
+    )
+    old_mtime = time.time() - 80 * 3600
+    os.utime(expired, (old_mtime, old_mtime))
+    (tmp_path / "work-7933.json").write_text(
+        json.dumps({"issue_number": 7933, "status": "verified_passing"}),
+        encoding="utf-8",
+    )
+    (tmp_path / "work-7934.json").write_text(
+        json.dumps({"issue_number": 7934, "status": "pr_opened"}),
+        encoding="utf-8",
+    )
+
+    result = df.run(issues, [], 10, 0, "model:x", 3, work_dir=tmp_path)
+    nums = [q["issue_number"] for q in result["queue"]]
+    assert 7931 not in nums
+    assert {7932, 7933, 7934, 7935}.issubset(set(nums))
+    assert result["verified_no_change_excluded"] == [7931]
+
+    # Disabling via verified_no_change_hours=0 keeps 7931 in the queue.
+    result_disabled = df.run(
+        issues, [], 10, 0, "model:x", 3, work_dir=tmp_path, verified_no_change_hours=0
+    )
+    nums_disabled = [q["issue_number"] for q in result_disabled["queue"]]
+    assert 7931 in nums_disabled
+    assert result_disabled["verified_no_change_excluded"] == []
+
+    # CLI flag --verified-no-change-hours 0 also disables exclusion.
+    issues_file = tmp_path / "issues.json"
+    out_file = tmp_path / "out.json"
+    issues_file.write_text(json.dumps(issues), encoding="utf-8")
+    rc = df.main([
+        "--issues", str(issues_file),
+        "--out", str(out_file),
+        "--max-issues", "10",
+        "--verified-no-change-hours", "0",
+    ])
+    assert rc == 0
+    cli_data = json.loads(out_file.read_text(encoding="utf-8"))
+    assert 7931 in [q["issue_number"] for q in cli_data["queue"]]
+    assert cli_data["verified_no_change_excluded"] == []

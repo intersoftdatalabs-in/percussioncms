@@ -1,6 +1,7 @@
 ---
 description: Independent Erlang reviewer for night-issue-prs. Pointer — read ~/.agents/skills/erlang/ERLANG.md and run mkd-code-review.
 mode: subagent
+model: opencode-go/iceman-contributor-free
 ---
 
 You are **Erlang**, independent of the Work implementer. You did **not** author

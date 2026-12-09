@@ -260,6 +260,39 @@ def recent_no_progress(work_dir: "Path", hours: int = 72) -> set[int]:
     return out
 
 
+def recent_verified_no_change(work_dir: "Path", hours: int = 72) -> set[int]:
+    """Issue numbers with a recent ``verified_no*`` verdict in ``work-*.json``.
+
+    Unlike ``recent_no_progress`` (which only flags reseats for triage),
+    repeat ``verified_no_change`` issues are hard-excluded from the queue for
+    ``hours`` so the loop stops burning Work seats on already-shipped work.
+    Fail-open on OSError/JSON errors.
+    """
+    out: set[int] = set()
+    if hours <= 0:
+        return out
+    try:
+        files = list(work_dir.glob("work-*.json"))
+    except OSError:
+        return out
+    cutoff = time.time() - hours * 3600
+    for f in files:
+        try:
+            if f.stat().st_mtime < cutoff:
+                continue
+            d = json.loads(f.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        if not isinstance(d, dict):
+            continue
+        if str(d.get("status", "")).startswith("verified_no"):
+            try:
+                out.add(int(d.get("issue_number")))
+            except (TypeError, ValueError):
+                continue
+    return out
+
+
 def is_slice_or_residual(issue: dict) -> bool:
     t = issue["title"]
     tl = t.lower()
@@ -481,6 +514,7 @@ def build_queue(
     debt_seated: set[int] | None = None,
     recent_blocked: set[int] | None = None,
     merged: dict[int, int] | None = None,
+    verified_no_change: set[int] | None = None,
 ) -> tuple[list[dict], dict]:
     """Rank one-per-parent queue with RESERVED debt seats (2.2.6-draft).
 
@@ -527,6 +561,9 @@ def build_queue(
             continue
         if merged and n in merged:
             skipped.append((n, "already_merged_via#" + str(merged[n])))
+            continue
+        if verified_no_change and n in verified_no_change:
+            skipped.append((n, "verified_no_change_cooldown"))
             continue
         if thrash_busy and par in parents_covered:
             skipped.append((n, "hot_path_busy"))
@@ -603,6 +640,7 @@ def build_queue(
         "debt_excluded": sorted((debt_exclude or set())),
         "debt_seated": sorted((debt_seated or set())),
         "debt_seed": debt_seed,
+        "verified_no_change_excluded": sorted((verified_no_change or set())),
         "product_candidates": len(product),
         "priority_slots": priority_slots,
         "low_slots": low_slots,
@@ -685,14 +723,20 @@ def run(
     debt_seated: set[int] | None = None,
     work_dir: "Path | None" = None,
     merged_prs_raw: list | None = None,
+    verified_no_change_hours: int = 72,
 ) -> dict:
     issues = [normalize_issue(x) for x in issues_raw]
     prs = [normalize_pr(x) for x in prs_raw]
     merged = merged_map([normalize_pr(x) for x in (merged_prs_raw or [])])
     recent_blocked = recent_no_progress(work_dir) if work_dir is not None else set()
+    vnc_excluded = (
+        recent_verified_no_change(work_dir, hours=verified_no_change_hours)
+        if work_dir is not None and verified_no_change_hours > 0
+        else set()
+    )
     queue, stats = build_queue(
         issues, prs, max_issues, low_slots, debt_exclude, debt_seed,
-        debt_seated, recent_blocked, merged,
+        debt_seated, recent_blocked, merged, vnc_excluded,
     )
     signals = build_signals(issues, prs, self_model_label, cluster_min_prs)
     open_alert_count = count_open_alerts(alerts_raw)
@@ -744,6 +788,7 @@ def run(
         "expand_needed": len(queue) < max_issues,
         "gate_hints_needed": sum(1 for q in queue if q.get("gate_hint")),
         "reseats_needed": sum(1 for q in queue if q.get("reseated")),
+        "verified_no_change_excluded": sorted(vnc_excluded),
         **signals,
     }
 
@@ -817,6 +862,15 @@ def main(argv: list[str] | None = None) -> int:
             "tier band. Fail-open like --debt-exclude."
         ),
     )
+    p.add_argument(
+        "--verified-no-change-hours",
+        type=int,
+        default=72,
+        help=(
+            "Hard-exclude issues whose recent scratch/work-*.json has status "
+            "verified_no* within this many hours (default: 72; 0 disables)."
+        ),
+    )
     args = p.parse_args(argv)
 
     issues_path = Path(args.issues)
@@ -886,6 +940,7 @@ def main(argv: list[str] | None = None) -> int:
         debt_seated,
         issues_path.parent,
         merged_prs_raw=merged_prs_raw,
+        verified_no_change_hours=max(0, args.verified_no_change_hours),
     )
     out = Path(args.out)
     out.parent.mkdir(parents=True, exist_ok=True)

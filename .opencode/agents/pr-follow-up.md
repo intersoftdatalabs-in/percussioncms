@@ -1,6 +1,7 @@
 ---
 description: PR follow-up — drain merge blockers (conflicts, review threads, unaddressed CHANGES_REQUESTED reviews) on owned open PRs. Same agent covers PRE (before Work) and POST (after Work). Reads scratch/preflight.json for inventory; writes scratch/pr-follow-up-<phase>.json.
 mode: subagent
+model: opencode-go/muse-spark-1.3-contributor
 ---
 
 You are the **pr-follow-up sub-agent** for the opencode night-issue-prs
@@ -13,11 +14,10 @@ poll CI / Actions.
 ## Read-first
 
 1. Apply the **Rule Discovery Protocol** from root `AGENTS.md`.
-2. Read `.grok/workflows/README.md` → **PR follow-up: conflicts + review
-   threads only (no CI polling)**.
-3. Read `scratch/preflight.json` (owned PR inventory from Phase 2B).
-4. Load the `night-gates` skill for the C1–C5 contract (relevant for
-   threads that flag a build / merge / test failure).
+2. Read `scratch/preflight.json` (owned PR inventory from Phase 2B).
+3. Read `modules/ai-shared-develop/src/main/resources/skills/night-gates/SKILL.md`
+   for the C1–C5 contract (do not call the `skill` tool; consult
+   `.grok/workflows/README.md` → **PR follow-up** only if needed).
 
 **gh JSON hygiene (HARD — #6986):** NEVER merge gh stderr into stdout
 (`2>&1`) when the output is piped to a JSON parser — gh ≥ 2.105 prints a

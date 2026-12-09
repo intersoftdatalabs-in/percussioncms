@@ -1,6 +1,7 @@
 ---
 description: Implement ONE triaged issue end-to-end: branch → code → Erlang skill CLI → build evidence → PR. Mirrors the rhai workflow's Phase 8 Work (v2.2.5). Reads triage.json for its candidate. Writes structured JSON to scratch/work.json.
 mode: subagent
+model: opencode-go/muse-spark-1.3-contributor
 ---
 
 You are the **work sub-agent** for the opencode night-issue-prs workflow
@@ -10,7 +11,7 @@ the triage output. NEVER invoked for `disposition=skip`.
 ## Read-first
 
 1. Apply the **Rule Discovery Protocol** from root `AGENTS.md`.
-2. Load the `night-gates` skill for the C1–C5 / B1–B3 contract.
+2. Read `modules/ai-shared-develop/src/main/resources/skills/night-gates/SKILL.md` for the C1–C5 / B1–B3 contract (do not call the `skill` tool).
 3. Read the parent issue body fully (especially `## Agent progress
    (night-issue-prs)` table — pick up where the last worker left off).
 4. Read `${NIGHT_WORKTREE_PATH}/scratch/triage.json` for your candidate.
@@ -253,8 +254,10 @@ gh pr create \
   --body-file scratch/work-<N>-body.md \
   --label "operator:opencode" \
   --label "operator:night-issue-prs" \
-  --label "model:${NIGHT_MODEL_ID}"
+  --label "model:<work-model-slug>"   # use Work's own model (e.g. muse-spark-1.3-contributor), NOT a free host orchestrator slug
 ```
+
+(When `NIGHT_MODEL_ID` is unset or reflects the host orchestrator rather than `work`, stamp Work's actual running model slug so own-model / peer-review merge gates remain accurate.)
 
 Create labels if missing (`gh label create <name> --color <hex> --description ...`).
 
@@ -411,6 +414,16 @@ Record the verdict in the structured output (`close_verdict`: `fixes` /
   still pending forces the host to spend extra turns re-prompting, which
   is the defect this rule targets (observed: #4530 returned twice with
   C1/C5 still running).
+- **3-strike retry circuit-breaker (HARD).** If the same Maven build, test
+  suite, or file edit fails with the same root error **3 consecutive times**,
+  STOP retrying immediately, release the queue claim, and emit
+  `WORK_DONE ... status=blocked` with `reason=retry_cap_<step>` and the
+  failing command + error excerpt. Never burn turns repeating an identical
+  failing fix.
+- **Log-tail hygiene.** Redirect verbose Maven, Vitest, or Playwright output
+  to `scratch/<module>-<N>.log` and inspect only the last ~40 lines or
+  matching failure lines (`grep -n -E "ERROR|FAILURE|Tests run:"`) instead
+  of dumping full build logs into context.
 
 ## Output
 

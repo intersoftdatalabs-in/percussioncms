@@ -702,6 +702,10 @@ def build_env(args: argparse.Namespace, worktree: Path, base_branch: str, report
     # PWD from the actual cwd on each bash invocation, so this is a
     # best-effort sync for POSIX shells and most modern Windows tools.
     env["PWD"] = str(worktree)
+    if not getattr(args, "keep_mcp", False) and "OPENCODE_CONFIG_CONTENT" not in env:
+        # Enable background compaction in unattended runs unless the operator
+        # already supplied OPENCODE_CONFIG_CONTENT or passed --keep-mcp.
+        env["OPENCODE_CONFIG_CONTENT"] = json.dumps({"compaction": {"background": True}})
     return env
 
 
@@ -891,6 +895,11 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         ),
     )
     parser.add_argument("--dry-run", action="store_true", help="Print the resolved command and exit without invoking opencode.")
+    parser.add_argument(
+        "--keep-mcp",
+        action="store_true",
+        help="Skip setting unattended OPENCODE_CONFIG_CONTENT overrides (compaction/MCP).",
+    )
     parser.add_argument(
         "--no-worktree-create", action="store_true", help="Skip worktree creation; fail if missing.")
     parser.add_argument(

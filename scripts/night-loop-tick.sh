@@ -28,9 +28,11 @@ set -u
 REPO_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 WORKTREE="${NIGHT_WORKTREE_PATH:-$HOME/.opencode/worktrees/intersoft-workspace-percussioncms/night-issue-prs}"
 COOLDOWN="${NIGHT_LOOP_COOLDOWN_SECS:-900}"
+MAX_BACKOFF="${NIGHT_LOOP_MAX_BACKOFF_SECS:-14400}"
 LOCK_GRACE="${NIGHT_LOOP_LOCK_GRACE_SECS:-300}"
 WEDGE_SECS="${NIGHT_LOOP_WEDGE_SECS:-7200}"
 case "$COOLDOWN" in ''|*[!0-9]*) COOLDOWN=900 ;; esac
+case "$MAX_BACKOFF" in ''|*[!0-9]*) MAX_BACKOFF=14400 ;; esac
 case "$LOCK_GRACE" in ''|*[!0-9]*) LOCK_GRACE=300 ;; esac
 case "$WEDGE_SECS" in ''|*[!0-9]*|0) WEDGE_SECS=7200 ;; esac
 
@@ -179,8 +181,27 @@ NOW="$(date +%s)"
 LAST=0
 [ -f "$STATE" ] && LAST="$(cat "$STATE" 2>/dev/null || echo 0)"
 case "$LAST" in ''|*[!0-9]*) LAST=0 ;; esac
-if [ $((NOW - LAST)) -lt "$COOLDOWN" ]; then
-    echo "night-loop-tick: cooldown ($((NOW - LAST))s elapsed < ${COOLDOWN}s) — skip"
+ZERO_YIELD=0
+[ -f "$STATEDIR/night-loop.zero-yield" ] && ZERO_YIELD="$(cat "$STATEDIR/night-loop.zero-yield" 2>/dev/null || echo 0)"
+case "$ZERO_YIELD" in ''|*[!0-9]*) ZERO_YIELD=0 ;; esac
+EFF_COOLDOWN="$COOLDOWN"
+if [ "$ZERO_YIELD" -eq 1 ]; then
+    EFF_COOLDOWN=3600
+elif [ "$ZERO_YIELD" -eq 2 ]; then
+    EFF_COOLDOWN=7200
+elif [ "$ZERO_YIELD" -ge 3 ]; then
+    EFF_COOLDOWN="$MAX_BACKOFF"
+fi
+if [ "$ZERO_YIELD" -gt 0 ] && [ -f "$STATEDIR/night-loop.last-tip" ]; then
+    LAST_TIP="$(cat "$STATEDIR/night-loop.last-tip" 2>/dev/null || true)"
+    REMOTE_TIP="$(git -C "$REPO_ROOT" ls-remote --heads origin main 2>/dev/null | awk '{print $1}')"
+    if [ -n "$REMOTE_TIP" ] && [ -n "$LAST_TIP" ] && [ "$REMOTE_TIP" != "$LAST_TIP" ]; then
+        echo "night-loop-tick: origin/main moved — resetting idle backoff"
+        EFF_COOLDOWN="$COOLDOWN"
+    fi
+fi
+if [ $((NOW - LAST)) -lt "$EFF_COOLDOWN" ]; then
+    echo "night-loop-tick: cooldown ($((NOW - LAST))s elapsed < ${EFF_COOLDOWN}s, zero_yield=${ZERO_YIELD}) — skip"
     exit 0
 fi
 

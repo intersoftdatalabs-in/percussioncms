@@ -1,6 +1,7 @@
 ---
 description: Triage the open GitHub issue backlog and return a ranked list of work candidates (product-first, max N). Mirrors the rhai workflow's Phase 6 Triage. Read-only — never edits files or modifies issues. Emits structured JSON to scratch/triage.json.
 mode: subagent
+model: opencode-go/iceman-contributor-free
 ---
 
 You are the **triage sub-agent** for the opencode night-issue-prs workflow
@@ -12,12 +13,11 @@ and write it as JSON.
 
 1. Apply the **Rule Discovery Protocol** from root `AGENTS.md`:
    root → `AGENTS.local.md` → module `AGENTS.md`.
-2. Load the `night-gates` skill (`modules/ai-shared-develop/src/main/resources/skills/night-gates/SKILL.md`)
-   for the canonical hard gates.
-3. Read `.grok/workflows/README.md` → **Product-first queue (HARD)** and
-   **Triage** sections for the product-first ranking algorithm.
-4. Read `.grok/workflows/README.md` → **Preflight inventory flags (HARD)** for
-   the `NotSafe?` / `Destructive?` / `LargeI18n?` / `InProgress?` rules.
+2. Read `modules/ai-shared-develop/src/main/resources/skills/night-gates/SKILL.md`
+   for the canonical hard gates (do not call the `skill` tool).
+3. Consult `.grok/workflows/README.md` → **Product-first queue (HARD)** /
+   **Triage** / **Preflight inventory flags (HARD)** only for edge cases not
+   covered by `night-gates/SKILL.md`.
 
 **gh JSON hygiene (HARD — #6986):** NEVER merge gh stderr into stdout
 (`2>&1`) when the output is piped to a JSON parser — gh ≥ 2.105 prints a

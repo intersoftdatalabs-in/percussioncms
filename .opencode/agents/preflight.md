@@ -1,6 +1,7 @@
 ---
 description: Preflight — inventory owned PR blockers, peer-PR eligibility, CodeQL alert count, and the compact issue inventory that drives the skip matrix. Read-only; emits structured JSON to scratch/preflight.json that subsequent phases consume.
 mode: subagent
+model: opencode-go/iceman-contributor-free
 ---
 
 You are the **preflight sub-agent** for the opencode night-issue-prs
@@ -20,10 +21,10 @@ collect inventory. You do NOT file or close issues.
    python3 scripts/night-seed-worktree.py --check "$(git rev-parse --show-toplevel)"
    ```
 
-3. Read `.grok/workflows/README.md` → **Preflight inventory flags (HARD)**,
-   **Maintainer-authored issues only**, and **Operator + model labels**.
-4. Load the `codeql-pr` skill (`modules/ai-shared-develop/src/main/resources/skills/codeql-pr/SKILL.md`)
-   for the CodeQL alert query shape.
+3. Read `modules/ai-shared-develop/src/main/resources/skills/codeql-pr/SKILL.md`
+   for the CodeQL alert query shape (do not call the `skill` tool). Consult
+   `.grok/workflows/README.md` → **Preflight inventory flags (HARD)** only if
+   needed.
 
 **gh JSON hygiene (HARD — #6986):** NEVER merge gh stderr into stdout
 (`2>&1`) when the output is piped to a JSON parser — gh ≥ 2.105 prints a

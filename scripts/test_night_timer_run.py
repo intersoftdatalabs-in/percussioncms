@@ -73,14 +73,13 @@ def test_model_env_forwarded_to_launcher(tmp_path: Path) -> None:
 
 
 @POSIX_ONLY
-def test_model_defaults_to_pinned_fast_model(tmp_path: Path) -> None:
+def test_model_omitted_by_default_for_agent_routing(tmp_path: Path) -> None:
     env = os.environ.copy()
     env.pop("MODEL", None)
     proc = _dry_run_sh(env, tmp_path)
     assert proc.returncode == 0, proc.stderr[-2000:]
     combined = proc.stdout + proc.stderr
-    assert "--model" in combined
-    assert PINNED_DEFAULT in combined
+    assert "--model" not in combined
 
 
 def test_cmd_pins_model_and_forwards_it() -> None:

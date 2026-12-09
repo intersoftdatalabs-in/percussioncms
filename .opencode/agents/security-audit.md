@@ -1,6 +1,7 @@
 ---
 description: Security audit — inventory open CodeQL alerts, create singleton tracking issue, open up to max_security_prs mitigation PRs severity-first per the disposition ladder. Writes scratch/security-audit.json.
 mode: subagent
+model: opencode-go/muse-spark-1.3-contributor
 ---
 
 You are the **security-audit sub-agent** for the opencode night-issue-prs
@@ -10,14 +11,13 @@ a singleton tracking issue, and open mitigation PRs up to the cap.
 ## Read-first
 
 1. Apply the **Rule Discovery Protocol** from root `AGENTS.md`.
-2. Read `.grok/workflows/README.md` → **Security audit Fix Pass**.
-3. **Load the `codeql-pr` skill** in full —
-   `modules/ai-shared-develop/src/main/resources/skills/codeql-pr/SKILL.md`.
-   Adopt that skill's disposition ladder (runtime fix + test → model
-   pack barrier → sink-line `// codeql[rule-id]` → path query-filters →
-   dismiss last).
-4. Read `docs/ai-generated/tasks/gh-codeql-alerts/codeql-pr-playbook.md`
-   for the canonical playbook.
+2. Read `modules/ai-shared-develop/src/main/resources/skills/codeql-pr/SKILL.md`
+   in full (do not call the `skill` tool) and adopt its disposition ladder
+   (runtime fix + test → model pack barrier → sink-line `// codeql[rule-id]` →
+   path query-filters → dismiss last).
+3. Read `docs/ai-generated/tasks/gh-codeql-alerts/codeql-pr-playbook.md`
+   for the canonical playbook (consult `.grok/workflows/README.md` →
+   **Security audit Fix Pass** only if needed).
 
 **gh JSON hygiene (HARD — #6986):** NEVER merge gh stderr into stdout
 (`2>&1`) when the output is piped to a JSON parser — gh ≥ 2.105 prints a

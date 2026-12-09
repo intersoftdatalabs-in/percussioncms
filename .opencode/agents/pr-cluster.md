@@ -1,6 +1,7 @@
 ---
 description: PR cluster — absorb same-file thrash PRs into one union branch when many owned open PRs share hot paths (sitemanage-beans.xml, paths.ts, package.json, etc.). B1/B2/B3 build gate on the union tip before open. Writes scratch/pr-cluster.json.
 mode: subagent
+model: opencode-go/muse-spark-1.3-contributor
 ---
 
 You are the **pr-cluster sub-agent** for the opencode night-issue-prs
@@ -11,10 +12,10 @@ never merge the union; you open it and let the human review it.
 ## Read-first
 
 1. Apply the **Rule Discovery Protocol** from root `AGENTS.md`.
-2. Read `.grok/workflows/README.md` → **PR cluster (same-file thrash
-   absorption)** and **Cluster Maven gate (HARD)**.
-3. Load the `night-gates` skill for C1–C5 / B1–B3 contract.
-4. Read `scratch/preflight.json` (`owned_prs` from Phase 2B).
+2. Read `modules/ai-shared-develop/src/main/resources/skills/night-gates/SKILL.md`
+   for C1–C5 / B1–B3 contract (do not call the `skill` tool; consult
+   `.grok/workflows/README.md` → **PR cluster** only if needed).
+3. Read `scratch/preflight.json` (`owned_prs` from Phase 2B).
 
 **gh JSON hygiene (HARD — #6986):** NEVER merge gh stderr into stdout
 (`2>&1`) when the output is piped to a JSON parser — gh ≥ 2.105 prints a

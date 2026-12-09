@@ -66,12 +66,7 @@ positional text). Parse them and pass to the workflow as described below.
 1. Apply the **Rule Discovery Protocol** from root `AGENTS.md`:
    root → `AGENTS.local.md` → module `AGENTS.md`. Personal/operator overrides
    in `AGENTS.local.md` win for this run.
-2. Read `.grok/workflows/README.md` end-to-end. Every gate (C1–C5, B1–B3,
-   skip matrix, hard bans) is authoritative. When in doubt, defer to it. (The Q-gate / Human-QA section was deleted 2026-11-14; the workflow never creates QA tickets.)
-3. Load the `night-gates` skill from
-   `modules/ai-shared-develop/src/main/resources/skills/night-gates/SKILL.md`
-   if it exists in this repo; otherwise re-derive gates from
-   `.grok/workflows/README.md`.
+2. Read `modules/ai-shared-develop/src/main/resources/skills/night-gates/SKILL.md` for the canonical gates (C1–C5, B1–B3, skip matrix, hard bans). Consult `.grok/workflows/README.md` only if an edge case is not covered there. (The Q-gate / Human-QA section was deleted 2026-11-14; the workflow never creates QA tickets.)
 
 **gh JSON hygiene (HARD — #6986):** NEVER merge gh stderr into stdout
 (`2>&1`) when the output is piped to a JSON parser — gh ≥ 2.105 prints a
@@ -489,7 +484,7 @@ already does); in shell, prefer POSIX-portable patterns. Never hardcode `/` or
 
 ## On launch
 
-Read `AGENTS.md` and `.grok/workflows/README.md` now. Then proceed phase by
+Read `AGENTS.md` and `modules/ai-shared-develop/src/main/resources/skills/night-gates/SKILL.md` now. Then proceed phase by
 phase, recording each transition in the report's phase status table. When you
 finish the Report phase, run `python3 "${NIGHT_CYCLE_NOTIFY_SCRIPT:-scripts/night-cycle-notify.py}"` as the
 very last action, then stop. If the cycle aborts early, write whatever report
