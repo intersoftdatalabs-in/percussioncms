@@ -34,3 +34,7 @@ _No active issues._
 - `paths.hardcoded_sep` on `system/src/test/java/com/percussion/services/pipeline/PSPipelineRuntimeServiceTest.java:1520` -- *Justification*: : adjudicated false positive (issue #7940) — (via in_source_mkd)
 
 </details>
+
+### Codex review
+
+The Java changes only add suppression comments correctly identifying SQL and JSON quote escapes as unrelated to filesystem paths. The accompanying report records those suppressions; no executable behavior changes or actionable defects were found.
