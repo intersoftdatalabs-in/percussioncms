@@ -348,15 +348,13 @@ if [ "$1" = "debug" ] ; then
   else
     shift
     if [ "$1" = "-security" ] ; then
-      if [ $have_tty -eq 1 ]; then
-        echo "Using Security Manager"
-      fi
+      # Security-relevant: warn unconditionally (stderr), not only on a tty, so
+      # unattended/service invocations also record the missing sandbox.
+      echo "WARNING: Java Security Manager was removed (JEP 486); starting without a sandbox" 1>&2
       shift
       eval exec "\"$_RUNJDB\"" "\"$CATALINA_LOGGING_CONFIG\"" $LOGGING_MANAGER "$JAVA_OPTS" "$CATALINA_OPTS" \
         -classpath "$CLASSPATH" \
         -sourcepath "$CATALINA_HOME"/../../java \
-        -Djava.security.manager \
-        -Djava.security.policy=="$CATALINA_BASE"/conf/catalina.policy \
         -Dcatalina.base="$CATALINA_BASE" \
         -Dcatalina.home="$CATALINA_HOME" \
         -Djava.io.tmpdir="$CATALINA_TMPDIR" \
@@ -376,14 +374,12 @@ elif [ "$1" = "run" ]; then
 
   shift
   if [ "$1" = "-security" ] ; then
-    if [ $have_tty -eq 1 ]; then
-      echo "Using Security Manager"
-    fi
+    # Security-relevant: warn unconditionally (stderr), not only on a tty, so
+    # unattended/service invocations also record the missing sandbox.
+    echo "WARNING: Java Security Manager was removed (JEP 486); starting without a sandbox" 1>&2
     shift
     eval exec "\"$_RUNJAVA\"" "\"$CATALINA_LOGGING_CONFIG\"" $LOGGING_MANAGER "$JAVA_OPTS" "$CATALINA_OPTS" \
       -classpath "\"$CLASSPATH\"" \
-      -Djava.security.manager \
-      -Djava.security.policy=="\"$CATALINA_BASE/conf/catalina.policy\"" \
       -Dcatalina.base="\"$CATALINA_BASE\"" \
       -Dcatalina.home="\"$CATALINA_HOME\"" \
       -Djava.io.tmpdir="\"$CATALINA_TMPDIR\"" \
@@ -455,14 +451,12 @@ elif [ "$1" = "start" ] ; then
     $CATALINA_OUT_CMD <"$CATALINA_OUT" &
   fi
   if [ "$1" = "-security" ] ; then
-    if [ $have_tty -eq 1 ]; then
-      echo "Using Security Manager"
-    fi
+    # Security-relevant: warn unconditionally (stderr), not only on a tty, so
+    # unattended/service invocations also record the missing sandbox.
+    echo "WARNING: Java Security Manager was removed (JEP 486); starting without a sandbox" 1>&2
     shift
     eval $_NOHUP "\"$_RUNJAVA\"" "\"$CATALINA_LOGGING_CONFIG\"" $LOGGING_MANAGER "$JAVA_OPTS" "$CATALINA_OPTS" \
       -classpath "\"$CLASSPATH\"" \
-      -Djava.security.manager \
-      -Djava.security.policy=="\"$CATALINA_BASE/conf/catalina.policy\"" \
       -Dcatalina.base="\"$CATALINA_BASE\"" \
       -Dcatalina.home="\"$CATALINA_HOME\"" \
       -Djava.io.tmpdir="\"$CATALINA_TMPDIR\"" \
@@ -632,16 +626,16 @@ else
   echo "commands:"
   if $os400; then
     echo "  debug             Start Catalina in a debugger (not available on OS400)"
-    echo "  debug -security   Debug Catalina with a security manager (not available on OS400)"
+    echo "  debug -security   Debug Catalina (security manager unsupported on Java 24+, starts unsandboxed; not available on OS400)"
   else
     echo "  debug             Start Catalina in a debugger"
-    echo "  debug -security   Debug Catalina with a security manager"
+    echo "  debug -security   Debug Catalina (security manager unsupported on Java 24+, starts unsandboxed)"
   fi
   echo "  jpda start        Start Catalina under JPDA debugger"
   echo "  run               Start Catalina in the current window"
-  echo "  run -security     Start in the current window with security manager"
+  echo "  run -security     Start in the current window (security manager unsupported on Java 24+, starts unsandboxed)"
   echo "  start             Start Catalina in a separate window"
-  echo "  start -security   Start in a separate window with security manager"
+  echo "  start -security   Start in a separate window (security manager unsupported on Java 24+, starts unsandboxed)"
   echo "  stop              Stop Catalina, waiting up to 5 seconds for the process to end"
   echo "  stop n            Stop Catalina, waiting up to n seconds for the process to end"
   echo "  stop -force       Stop Catalina, wait up to 5 seconds and then use kill -KILL if still running"
