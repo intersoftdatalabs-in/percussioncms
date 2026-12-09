@@ -55,6 +55,7 @@ import com.percussion.webservices.content.IPSContentDesignWs;
 import com.percussion.webservices.system.IPSSystemDesignWs;
 import jakarta.ws.rs.WebApplicationException;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.Iterator;
@@ -377,6 +378,65 @@ class ContentTypeAdaptorWorkflowsTest {
         IllegalArgumentException.class,
         () -> adaptor.setAllowedWorkflows(null, "perc*", List.of(), null));
     verify(designWs, never()).saveContentTypes(anyList(), anyBoolean(), any(), any());
+  }
+
+  @Test
+  void loadWorkflows_editorFallback_marksDefaultAndResolvesNames() {
+    PSContentEditor editor = mock(PSContentEditor.class);
+    when(editor.getWorkflowInfo())
+        .thenReturn(
+            new PSWorkflowInfo(PSWorkflowInfo.TYPE_INCLUSIONARY, new ArrayList<>(List.of(5, 4))));
+
+    List<NamedObjectRef> refs = adaptor.collectEditorWorkflowRefs(editor, 4);
+
+    assertEquals(2, refs.size());
+    assertEquals("Standard Workflow", refs.get(0).getName());
+    assertEquals(Boolean.FALSE, refs.get(0).getIsDefault());
+    assertEquals("Simple Workflow", refs.get(1).getName());
+    assertEquals(Boolean.TRUE, refs.get(1).getIsDefault());
+  }
+
+  @Test
+  void loadWorkflows_editorFallback_dropsNullAndNonPositiveIds() {
+    PSContentEditor editor = mock(PSContentEditor.class);
+    List<Integer> ids = new ArrayList<>(Arrays.asList(null, 0, -3, 5));
+    when(editor.getWorkflowInfo())
+        .thenReturn(new PSWorkflowInfo(PSWorkflowInfo.TYPE_INCLUSIONARY, ids));
+
+    List<NamedObjectRef> refs = adaptor.collectEditorWorkflowRefs(editor, 4);
+
+    assertEquals(1, refs.size());
+    assertEquals("Standard Workflow", refs.get(0).getName());
+  }
+
+  @Test
+  void loadWorkflows_editorFallback_nullEditorOrInfoReturnsEmpty() {
+    assertTrue(adaptor.collectEditorWorkflowRefs(null, 4).isEmpty());
+    PSContentEditor editor = mock(PSContentEditor.class);
+    when(editor.getWorkflowInfo()).thenReturn(null);
+    assertTrue(adaptor.collectEditorWorkflowRefs(editor, 4).isEmpty());
+  }
+
+  @Test
+  void loadWorkflows_sortOrdersCaseInsensitivelyWithNullsFirst() {
+    NamedObjectRef banana = new NamedObjectRef();
+    banana.setLabel("banana");
+    NamedObjectRef apple = new NamedObjectRef();
+    apple.setLabel("Apple");
+    NamedObjectRef unlabeled = new NamedObjectRef();
+
+    List<NamedObjectRef> refs = new ArrayList<>(List.of(banana, unlabeled, apple));
+    ContentTypeAdaptor.sortWorkflowRefsByLabel(refs);
+
+    assertEquals(unlabeled, refs.get(0));
+    assertEquals(apple, refs.get(1));
+    assertEquals(banana, refs.get(2));
+  }
+
+  @Test
+  void loadWorkflows_mgrSource_degradesGracefullyWithoutServer() {
+    // No Spring content manager in unit tests: must not throw, covers the locator catch.
+    assertNotNull(adaptor.collectMgrWorkflowRefs(guid, 4));
   }
 
   private void stubHeldLock() throws Exception {
