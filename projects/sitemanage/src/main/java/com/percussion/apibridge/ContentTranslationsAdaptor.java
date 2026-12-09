@@ -196,6 +196,9 @@ public class ContentTranslationsAdaptor implements IContentTranslationsAdaptor {
     // Hibernate materializes a NULL CONTENTSTATUS.LOCALE column as null — the H2
     // seed path hits this and the editor rendered a bare "Unknown" (#6386).
     // Normalize at the façade boundary so REST never emits a blank locale.
+    // #7976: the fallback is the detected system language (JVM default when it
+    // is an active Rx locale, else en-us) — sample content with no stored
+    // locale reports the system locale instead of a hardcoded constant.
     out.setLocale(normalizeLocale(sourceSummary.getLocale()));
 
     List<TranslationVariant> variants = new ArrayList<>();
@@ -347,11 +350,12 @@ public class ContentTranslationsAdaptor implements IContentTranslationsAdaptor {
   /**
    * Façade-level locale contract for #6386: the translations REST surface never emits a blank
    * locale. Blank (null/empty/whitespace — the H2 seed path where CONTENTSTATUS.LOCALE is NULL)
-   * falls back to the system default language, matching {@code PSComponentSummary}'s own
-   * "never null or empty, default DEFAULT_LANG" contract.
+   * falls back to the detected system language ({@link PSI18nUtils#getSystemLanguage()}: the JVM
+   * default when it is an active Rx locale, else {@code en-us} — #7976), matching {@code
+   * PSComponentSummary}'s own "never null or empty" contract without hardcoding a constant.
    */
   static String normalizeLocale(String locale) {
-    return StringUtils.defaultIfBlank(locale, PSI18nUtils.DEFAULT_LANG).trim();
+    return StringUtils.defaultIfBlank(locale, PSI18nUtils.getSystemLanguage()).trim();
   }
 
   static String readLocaleField(PSCoreItem item) {

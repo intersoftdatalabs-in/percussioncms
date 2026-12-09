@@ -26,6 +26,14 @@ locales keep current behavior (usable) until an admin clears the flag.
 **Cancel** does not write. HTTP 400, 403, and 409 are not success and leave
 the previous flag.
 
+**Default locale for content with no stored locale.** When an item has no
+stored locale (for example sample content seeded without one), the Content
+Explorer Translations panel reports the detected system language — the JVM
+default when it is an active CMS locale, otherwise US English (`en-us`) —
+never a blank or Unknown value (`GET
+/rest/content-explorer/translations/{itemId}`). The same fallback applies to
+each listed variant and to newly created copies whose `sys_lang` is blank.
+
 **Set locale label** on an existing locale saves the label only. The
 update does not send the language string, description, enabled status, or
 format profile, so those stay. The language string is immutable. The new
