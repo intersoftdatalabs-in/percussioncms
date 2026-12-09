@@ -533,6 +533,15 @@ test.describe("modern React Content Explorer — translations (P-Trans #2430)", 
       await expect(
         page.locator('[data-testid="translations-current-locale-value"]'),
       ).toBeVisible();
+      // #7976: sample content with no stored locale must report the detected
+      // system language (or en-us), never a blank/Unknown pill. The pill shows
+      // the raw BCP-47 tag (for example en-us), not a translated label.
+      await expect(
+        page.locator('[data-testid="translations-current-locale-value"]'),
+      ).not.toHaveText(/unknown/i);
+      await expect(
+        page.locator('[data-testid="translations-current-locale-value"]'),
+      ).toHaveText(/^[a-z]{2}(-[a-z0-9]+)*$/i);
       await expect(
         page.locator('[data-testid="translations-create"]'),
       ).toBeVisible();

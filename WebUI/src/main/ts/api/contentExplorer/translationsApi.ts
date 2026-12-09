@@ -133,6 +133,75 @@ function rethrowAuthOrWrap(err: unknown, fallback: string): never {
 }
 
 /**
+ * Unwrap a translations GET payload. The JAX-RS resource serializes with the
+ * {@code @XmlRootElement} wrapper ({"ItemTranslationVariants": {...}} —
+ * proven on the live wire); accept the wrapped and the flat shape so unit
+ * stubs and the live build both parse. Single-element {@code variants} lists
+ * arrive as a lone object on the wire, so normalize to an array (#7976 —
+ * without this the panel read an empty envelope and rendered Current Locale:
+ * Unknown for sample content).
+ */
+export function unwrapItemTranslationVariants(
+  raw: unknown,
+): ItemTranslationVariants {
+  let body = raw;
+  if (body && typeof body === "object" && "ItemTranslationVariants" in body) {
+    const inner = (body as { ItemTranslationVariants?: unknown })
+      .ItemTranslationVariants;
+    if (inner && typeof inner === "object") {
+      body = inner;
+    }
+  }
+  const rec =
+    body && typeof body === "object"
+      ? (body as Record<string, unknown>)
+      : ({} as Record<string, unknown>);
+  const variants = rec.variants;
+  const list = Array.isArray(variants)
+    ? (variants as TranslationVariant[])
+    : variants && typeof variants === "object"
+      ? [variants as TranslationVariant]
+      : [];
+  return {
+    itemId:
+      typeof rec.itemId === "number"
+        ? rec.itemId
+        : Number(rec.itemId ?? Number.NaN),
+    locale: typeof rec.locale === "string" ? rec.locale : null,
+    variants: list,
+  } as ItemTranslationVariants;
+}
+
+/**
+ * Unwrap a create-variant POST payload. Same envelope contract as the GET
+ * above ({"CreateTranslationsResult": {...}} on the wire); single-element
+ * {@code created} lists arrive as a lone object, normalized to an array.
+ */
+export function unwrapCreateTranslationsResult(
+  raw: unknown,
+): CreateTranslationsResult {
+  let body = raw;
+  if (body && typeof body === "object" && "CreateTranslationsResult" in body) {
+    const inner = (body as { CreateTranslationsResult?: unknown })
+      .CreateTranslationsResult;
+    if (inner && typeof inner === "object") {
+      body = inner;
+    }
+  }
+  const rec =
+    body && typeof body === "object"
+      ? (body as Record<string, unknown>)
+      : ({} as Record<string, unknown>);
+  const created = rec.created;
+  const list = Array.isArray(created)
+    ? (created as TranslationVariant[])
+    : created && typeof created === "object"
+      ? [created as TranslationVariant]
+      : [];
+  return { created: list } as CreateTranslationsResult;
+}
+
+/**
  * List current locale + translation-category dependents for a content item.
  *
  * @param itemId hyphenated host-type-uuid GUID or bare numeric content id.
@@ -143,7 +212,8 @@ export async function listItemTranslationVariants(
 ): Promise<ItemTranslationVariants> {
   const key = encodeURIComponent(itemId);
   try {
-    return await get<ItemTranslationVariants>(`${BASE_PATH}/${key}`);
+    const raw = await get<unknown>(`${BASE_PATH}/${key}`);
+    return unwrapItemTranslationVariants(raw);
   } catch (err) {
     rethrowAuthOrWrap(err, "Failed to list translation variants");
   }
@@ -159,7 +229,8 @@ export async function createTranslations(
   body: CreateTranslationsRequest,
 ): Promise<CreateTranslationsResult> {
   try {
-    return await post<CreateTranslationsResult>(BASE_PATH, body);
+    const raw = await post<unknown>(BASE_PATH, body);
+    return unwrapCreateTranslationsResult(raw);
   } catch (err) {
     rethrowAuthOrWrap(err, "Failed to create translations");
   }

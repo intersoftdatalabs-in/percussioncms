@@ -35,6 +35,7 @@ import com.percussion.cms.objectstore.PSComponentSummary;
 import com.percussion.cms.objectstore.PSCoreItem;
 import com.percussion.cms.objectstore.PSRelationshipFilter;
 import com.percussion.design.objectstore.PSLocator;
+import com.percussion.i18n.PSI18nUtils;
 import com.percussion.rest.translations.CreateTranslationsRequest;
 import com.percussion.rest.translations.CreateTranslationsResult;
 import com.percussion.rest.translations.ItemTranslationVariants;
@@ -395,9 +396,11 @@ class ContentTranslationsAdaptorTest {
   }
 
   @Test
-  void listBlankSummaryLocaleFallsBackToDefaultLang() {
+  void listBlankSummaryLocaleFallsBackToSystemLanguage() {
     // #6386: H2 seed rows with NULL CONTENTSTATUS.LOCALE materialize as null via
     // Hibernate; the façade must still report a real locale code, never blank.
+    // #7976: the fallback is the detected system language (JVM default when
+    // active, else en-us) — never a hardcoded constant and never blank.
     when(idMapper.getLocator(any(IPSGuid.class))).thenReturn(new PSLocator(100, 1));
 
     PSComponentSummary source = mock(PSComponentSummary.class);
@@ -419,21 +422,23 @@ class ContentTranslationsAdaptorTest {
     ItemTranslationVariants out =
         adaptor.listItemVariants(URI.create("http://localhost/rest"), "100");
 
-    assertEquals("en-us", out.getLocale());
+    String expected = PSI18nUtils.getSystemLanguage();
+    assertEquals(expected, out.getLocale());
     assertEquals(2, out.getVariants().size());
-    assertEquals("en-us", out.getVariants().get(0).getLocale());
-    assertEquals("en-us", out.getVariants().get(1).getLocale());
+    assertEquals(expected, out.getVariants().get(0).getLocale());
+    assertEquals(expected, out.getVariants().get(1).getLocale());
   }
 
   @Test
   void normalizeLocaleTrimsAndDefaultsBlank() {
-    assertEquals("en-us", ContentTranslationsAdaptor.normalizeLocale(null));
-    assertEquals("en-us", ContentTranslationsAdaptor.normalizeLocale("   "));
+    String expected = PSI18nUtils.getSystemLanguage();
+    assertEquals(expected, ContentTranslationsAdaptor.normalizeLocale(null));
+    assertEquals(expected, ContentTranslationsAdaptor.normalizeLocale("   "));
     assertEquals("fr-fr", ContentTranslationsAdaptor.normalizeLocale("  fr-fr  "));
   }
 
   @Test
-  void mapCreatedFallsBackToDefaultLangOnBlankSysLang() {
+  void mapCreatedFallsBackToSystemLanguageOnBlankSysLang() {
     PSCoreItem item = mock(PSCoreItem.class);
     when(item.getContentId()).thenReturn(901);
     when(item.getRevision()).thenReturn(1);
@@ -443,7 +448,7 @@ class ContentTranslationsAdaptorTest {
         ContentTranslationsAdaptor.mapCreated(List.of(item), List.of(42L));
 
     assertEquals(1, out.size());
-    assertEquals("en-us", out.get(0).getLocale());
+    assertEquals(PSI18nUtils.getSystemLanguage(), out.get(0).getLocale());
   }
 
   @Test
