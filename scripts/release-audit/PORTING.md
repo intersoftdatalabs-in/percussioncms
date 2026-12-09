@@ -55,7 +55,7 @@ flag_jdk8_idioms /tmp/cherry-picked.diff /tmp/jdk8-warnings.txt
 ## Test execution
 
 ```bash
-# Run the v8.1.7 test class on JDK 21
+# Run the v8.1.7 test class on JDK 25
 ./mvnw -pl rest -am test -Dtest=PagesTest
 
 # Run Spotless
@@ -76,7 +76,7 @@ The PR body MUST cite:
 
 1. The v8.1.7 PR URL: `https://github.com/intersoftdatalabs-in/percussioncms/pull/<NNN>`
 2. The backlog item reference (this spec: `specs/005-migrate-8.1.7-changes/migration-backlog.md`)
-3. A summary of any JDK 8 → JDK 21 translations applied
+3. A summary of any JDK 8 → JDK 25 translations applied
 4. A list of new/modified tests
 
 ```bash
@@ -88,7 +88,7 @@ Cherry-pick of intersoftdatalabs-in/percussioncms#<NNN> from v8.1.7.
 
 Resolves backlog item in specs/005-migrate-8.1.7-changes/migration-backlog.md.
 
-JDK 8 → JDK 21 translations:
+JDK 8 → JDK 25 translations:
 - <file>: <jakarta migration or removal note>
 
 Tests:
@@ -115,4 +115,4 @@ Mark a backlog item `skip` in the backlog's per-PR row only when:
 - The dev branch's replacement is functionally equivalent AND confirmed by review.
 - The dev branch has deliberately removed the affected surface (e.g. gadget registry refactor).
 
-Do NOT mark `skip` solely because the diff is large. Large cherry-picks that compile and pass tests on JDK 21 are still in scope.
+Do NOT mark `skip` solely because the diff is large. Large cherry-picks that compile and pass tests on JDK 25 are still in scope.

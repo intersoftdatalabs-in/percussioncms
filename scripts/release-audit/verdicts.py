@@ -148,7 +148,7 @@ def classify_pr(
             VERDICT_NOT_APPLICABLE,
             "",
             "",
-            "JDK-8-only idiom detected in PR; superseded by JDK 21 / Jakarta EE 10 on development",
+            "JDK-8-only idiom detected in PR; superseded by JDK 25 / Jakarta EE 10 on development",
             jdk8,
             sec,
             evidence_dir,
