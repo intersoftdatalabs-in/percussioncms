@@ -3203,6 +3203,20 @@ public class ContentTypeAdaptor implements IContentTypesAdaptor {
 
   private List<NamedObjectRef> loadWorkflows(
       IPSGuid ctGuid, int defaultWfId, PSContentEditor editor) {
+    List<NamedObjectRef> out = new ArrayList<>(collectMgrWorkflowRefs(ctGuid, defaultWfId));
+    if (out.isEmpty()) {
+      out.addAll(collectEditorWorkflowRefs(editor, defaultWfId));
+    }
+    sortWorkflowRefsByLabel(out);
+    return out;
+  }
+
+  /**
+   * Workflow refs from the content-manager type associations (issue #7890: extracted from {@link
+   * #loadWorkflows} to cut cognitive complexity). Degrades to empty when no server content
+   * manager is available; the editor fallback below covers that path.
+   */
+  List<NamedObjectRef> collectMgrWorkflowRefs(IPSGuid ctGuid, int defaultWfId) {
     List<NamedObjectRef> out = new ArrayList<>();
     try {
       IPSContentMgr mgr = PSContentMgrLocator.getContentMgr();
@@ -3218,21 +3232,40 @@ public class ContentTypeAdaptor implements IContentTypesAdaptor {
     } catch (Exception e) {
       log.debug("Could not load workflows for content type {}: {}", ctGuid, e.getMessage());
     }
-    if (out.isEmpty() && editor != null && editor.getWorkflowInfo() != null) {
-      Iterator<Integer> values = editor.getWorkflowInfo().getValues();
-      if (values != null) {
-        while (values.hasNext()) {
-          Integer id = values.next();
-          if (id != null && id > 0) {
-            out.add(toWorkflowRef(id, id == defaultWfId));
-          }
-        }
+    return out;
+  }
+
+  /**
+   * Workflow refs from the editor inclusionary list, used when the manager returned nothing
+   * (issue #7890: extracted from {@link #loadWorkflows} to cut cognitive complexity). Null rows
+   * and non-positive ids are dropped.
+   */
+  List<NamedObjectRef> collectEditorWorkflowRefs(PSContentEditor editor, int defaultWfId) {
+    List<NamedObjectRef> out = new ArrayList<>();
+    if (editor == null || editor.getWorkflowInfo() == null) {
+      return out;
+    }
+    Iterator<Integer> values = editor.getWorkflowInfo().getValues();
+    if (values == null) {
+      return out;
+    }
+    while (values.hasNext()) {
+      Integer id = values.next();
+      if (id != null && id > 0) {
+        out.add(toWorkflowRef(id, id == defaultWfId));
       }
     }
-    out.sort(
+    return out;
+  }
+
+  /**
+   * Case-insensitive label sort for workflow refs, null labels first (issue #7890: extracted
+   * from {@link #loadWorkflows} to cut cognitive complexity).
+   */
+  static void sortWorkflowRefsByLabel(List<NamedObjectRef> refs) {
+    refs.sort(
         Comparator.comparing(
             r -> r.getLabel() != null ? r.getLabel() : "", String.CASE_INSENSITIVE_ORDER));
-    return out;
   }
 
   private NamedObjectRef toWorkflowRef(int workflowUuid, boolean isDefault) {
