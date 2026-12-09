@@ -308,9 +308,15 @@ public class PSCategoryNode extends PSAbstractDataObject
     } else return id.equals(other.id);
   }
 
+  /**
+   * Field copy. Do not call {@code super.clone()}: the WAR can load {@code perc-system}'s {@code
+   * PSAbstractDataObject}, which has no {@code clone()}, so the call would resolve to {@code
+   * Object.clone()} instead of the BeanUtils copy (issue #7978). Same pattern as {@code
+   * PSUser.clone()} / {@code PSRole.clone()}.
+   */
   @Override
   public PSCategoryNode clone() throws CloneNotSupportedException {
-    var categoryNode = (PSCategoryNode) super.clone();
+    var categoryNode = new PSCategoryNode();
     categoryNode.setId(this.getId());
     categoryNode.setTitle(this.getTitle());
     categoryNode.setCreatedBy(this.getCreatedBy());
@@ -324,8 +330,14 @@ public class PSCategoryNode extends PSAbstractDataObject
     categoryNode.setShowInPgMetaData(this.isShowInPgMetaData());
     categoryNode.setOldId(this.getOldId());
     categoryNode.setAllowedSites(this.getAllowedSites());
+    // Previously carried only by the BeanUtils base copy; copy explicitly now that super is skipped.
+    categoryNode.setPublishDate(this.getPublishDate());
+    categoryNode.setSelected(this.isSelected());
     if (this.getChildNodes() != null) {
       categoryNode.setChildNodes(new ArrayList<>(this.getChildNodes()));
+    } else {
+      // Match the old BeanUtils base copy: an explicit null stays null (not the default []).
+      categoryNode.setChildNodes(null);
     }
     return categoryNode;
   }
