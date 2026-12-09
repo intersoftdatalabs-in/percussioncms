@@ -166,13 +166,7 @@ public class PSPipelineRuntimeService implements IPSPipelineRuntimeService {
       throws PSPipelineIrException {
     Objects.requireNonNull(document, "document");
     Objects.requireNonNull(resource, "resource");
-    // Interface contract: resource must belong to document (same instance from findResource).
-    String resourceName = resource.getName();
-    if (resourceName == null || document.findResource(resourceName) != resource) {
-      throw new PSPipelineIrException(
-          "Resource does not belong to the provided pipeline document"
-              + (resourceName != null ? ": " + resourceName : ""));
-    }
+    validateResourceMembership(document, resource);
     PipelineExecuteRequest req = request != null ? request : PipelineExecuteRequest.empty();
     // PAG-03: fail closed on invalid paging before hooks, webhooks, or adapters run so a
     // rejected page/pageSize executes nothing (Codex P2, #7937).
@@ -182,87 +176,10 @@ public class PSPipelineRuntimeService implements IPSPipelineRuntimeService {
     String appName = document.getApp() != null ? document.getApp().getName() : null;
     try {
       PipelineHookContext ctx = new PipelineHookContext(document, resource, req);
-      if (clock != null) {
-        clock.mark();
-      }
-      for (IPSPipelinePreExecuteHook hook : preHooks) {
-        hook.beforeExecute(ctx);
-      }
-      if (clock != null) {
-        clock.stage("preHooks", "ok", null);
-      }
-      webhookInvoker.invokePre(ctx);
-      if (clock != null) {
-        String preStatus =
-            ctx.getPreWebhookStatus() != null ? String.valueOf(ctx.getPreWebhookStatus()) : "skip";
-        clock.stage("preWebhook", "ok", preStatus);
-      }
+      runPreExecute(ctx, clock);
 
-      PipelineExecuteResult result = new PipelineExecuteResult();
-      result.setAppName(appName);
-      result.setResourceName(resource.getName());
-      result.setKind(resource.getKind());
-
-      BackendTankStageIr tank =
-          resource.getStages() != null ? resource.getStages().getBackendTank() : null;
-      if (tank != null && tank.isHttpAdapter()) {
-        if (!PipelineResourceIr.KIND_QUERY.equals(resource.getKind())
-            && resource.getKind() != null
-            && !PipelineResourceIr.KIND_UNKNOWN.equals(resource.getKind())) {
-          throw new PSPipelineIrException(
-              "HTTP datasource supports QUERY resources only in this slice");
-        }
-        List<Map<String, Object>> rows = httpAdapter.query(resource, req);
-        rows = applyHttpFilterGroup(resource, rows, req);
-        result.setOperation("http-query");
-        result.setKind(PipelineResourceIr.KIND_QUERY);
-        result.setRows(rows);
-        result.getMeta().put("adapterType", BackendTankStageIr.ADAPTER_HTTP);
-        result.getMeta().put("httpUrl", tank.getUrl());
-      } else if (PipelineResourceIr.KIND_QUERY.equals(resource.getKind())) {
-        PSPipelineSqlPlan plan = PSPipelineSqlPlanner.planQuery(resource, req);
-        List<Map<String, Object>> rows = sqlAdapter.query(plan);
-        result.setOperation("query");
-        result.setRows(rows);
-        result.getMeta().put("sqlDescription", plan.getDescription());
-        result.getMeta().put("parameterCount", plan.getParameters().size());
-      } else if (PipelineResourceIr.KIND_BINARY.equals(resource.getKind())
-          || (resource.getBinary() != null && resource.getBinary().isPresent())) {
-        PipelineBinaryPayload payload = binaryAdapter.retrieve(appName, resource);
-        result.setOperation("binary");
-        result.setKind(PipelineResourceIr.KIND_BINARY);
-        result.setRowCount(0);
-        result.getMeta().put("contentType", payload.getContentType());
-        result.getMeta().put("byteLength", payload.getByteLength());
-        result.getMeta().put("path", payload.getPath());
-        // Fixture bytes themselves are returned on GET …/binary (not invented JSON rows).
-      } else if (PipelineResourceIr.KIND_UPDATE.equals(resource.getKind())) {
-        String mutation = PSPipelineSqlPlanner.resolveMutationOperation(resource, req);
-        List<PSPipelineSqlPlan> plans;
-        if (PipelineExecuteRequest.OP_INSERT.equals(mutation)) {
-          plans = PSPipelineSqlPlanner.planInserts(resource, req);
-        } else if (PipelineExecuteRequest.OP_UPDATE.equals(mutation)) {
-          plans = PSPipelineSqlPlanner.planUpdates(resource, req);
-        } else if (PipelineExecuteRequest.OP_DELETE.equals(mutation)) {
-          plans = PSPipelineSqlPlanner.planDeletes(resource, req);
-        } else {
-          throw new PSPipelineIrException("Unsupported mutation operation: " + mutation);
-        }
-        String txMode = resource.getTransactionMode();
-        int affected = sqlAdapter.updateAll(plans, txMode);
-        result.setOperation(mutation);
-        result.setAffectedRows(affected);
-        result.setRowCount(0);
-        result.getMeta().put("planCount", plans.size());
-        result.getMeta().put(
-            "transactionMode",
-            txMode != null && !txMode.isBlank()
-                ? txMode.trim().toLowerCase(Locale.ROOT)
-                : "none");
-      } else {
-        throw new PSPipelineIrException(
-            "Unsupported resource kind for runtime execute: " + resource.getKind());
-      }
+      PipelineExecuteResult result = newInitialResult(appName, resource);
+      executeAdapter(resource, req, appName, result);
       if (clock != null) {
         clock.stage("adapter", "ok", result.getOperation());
       }
@@ -273,22 +190,8 @@ public class PSPipelineRuntimeService implements IPSPipelineRuntimeService {
       }
       applyResultPageHtml(resource, req, result, clock);
 
-      for (IPSPipelinePostExecuteHook hook : postHooks) {
-        hook.afterExecute(ctx, result);
-      }
-      if (clock != null) {
-        clock.stage("postHooks", "ok", null);
-      }
-      webhookInvoker.invokePost(ctx, result);
-      if (clock != null) {
-        clock.stage("postWebhook", "ok", null);
-      }
-      if (ctx.getPreWebhookStatus() != null) {
-        result.getMeta().put("preWebhookStatus", ctx.getPreWebhookStatus());
-      }
-      if (ctx.getPreWebhookBody() != null && !ctx.getPreWebhookBody().isBlank()) {
-        result.getMeta().put("preWebhookBody", ctx.getPreWebhookBody());
-      }
+      runPostExecute(ctx, result, clock);
+      publishWebhookMeta(ctx, result);
       // Post hooks may append to context trace; publish full ordered trace on the result.
       result.setHookTrace(new ArrayList<>(ctx.getHookTrace()));
 
@@ -303,6 +206,203 @@ public class PSPipelineRuntimeService implements IPSPipelineRuntimeService {
       }
       throw e;
     }
+  }
+
+  /**
+   * Interface contract: resource must belong to document (same instance from findResource).
+   */
+  private static void validateResourceMembership(
+      PipelineIrDocument document, PipelineResourceIr resource) throws PSPipelineIrException {
+    // Interface contract: resource must belong to document (same instance from findResource).
+    String resourceName = resource.getName();
+    if (resourceName == null || document.findResource(resourceName) != resource) {
+      throw new PSPipelineIrException(
+          "Resource does not belong to the provided pipeline document"
+              + (resourceName != null ? ": " + resourceName : ""));
+    }
+  }
+
+  private static PipelineExecuteResult newInitialResult(
+      String appName, PipelineResourceIr resource) {
+    PipelineExecuteResult result = new PipelineExecuteResult();
+    result.setAppName(appName);
+    result.setResourceName(resource.getName());
+    result.setKind(resource.getKind());
+    return result;
+  }
+
+  /** Pre hooks + pre webhook, with trace stages when tracing is enabled. */
+  private void runPreExecute(PipelineHookContext ctx, StageClock clock)
+      throws PSPipelineIrException {
+    if (clock != null) {
+      clock.mark();
+    }
+    for (IPSPipelinePreExecuteHook hook : preHooks) {
+      hook.beforeExecute(ctx);
+    }
+    if (clock != null) {
+      clock.stage("preHooks", "ok", null);
+    }
+    webhookInvoker.invokePre(ctx);
+    if (clock != null) {
+      String preStatus =
+          ctx.getPreWebhookStatus() != null ? String.valueOf(ctx.getPreWebhookStatus()) : "skip";
+      clock.stage("preWebhook", "ok", preStatus);
+    }
+  }
+
+  /** Post hooks + post webhook, with trace stages when tracing is enabled. */
+  private void runPostExecute(
+      PipelineHookContext ctx, PipelineExecuteResult result, StageClock clock)
+      throws PSPipelineIrException {
+    for (IPSPipelinePostExecuteHook hook : postHooks) {
+      hook.afterExecute(ctx, result);
+    }
+    if (clock != null) {
+      clock.stage("postHooks", "ok", null);
+    }
+    webhookInvoker.invokePost(ctx, result);
+    if (clock != null) {
+      clock.stage("postWebhook", "ok", null);
+    }
+  }
+
+  /** Surface pre-webhook outcome on the result metadata when present. */
+  private static void publishWebhookMeta(
+      PipelineHookContext ctx, PipelineExecuteResult result) {
+    if (ctx.getPreWebhookStatus() != null) {
+      result.getMeta().put("preWebhookStatus", ctx.getPreWebhookStatus());
+    }
+    if (ctx.getPreWebhookBody() != null && !ctx.getPreWebhookBody().isBlank()) {
+      result.getMeta().put("preWebhookBody", ctx.getPreWebhookBody());
+    }
+  }
+
+  /** Adapter dispatch: HTTP tank → SQL query → binary → mutation, else unsupported kind. */
+  private void executeAdapter(
+      PipelineResourceIr resource,
+      PipelineExecuteRequest req,
+      String appName,
+      PipelineExecuteResult result)
+      throws PSPipelineIrException {
+    BackendTankStageIr tank =
+        resource.getStages() != null ? resource.getStages().getBackendTank() : null;
+    if (tank != null && tank.isHttpAdapter()) {
+      executeHttpQuery(resource, req, result, tank);
+      return;
+    }
+    executeStoreAdapter(resource, req, appName, result);
+  }
+
+  /** Non-HTTP dispatch: SQL query → binary → mutation, else unsupported kind. */
+  private void executeStoreAdapter(
+      PipelineResourceIr resource,
+      PipelineExecuteRequest req,
+      String appName,
+      PipelineExecuteResult result)
+      throws PSPipelineIrException {
+    if (PipelineResourceIr.KIND_QUERY.equals(resource.getKind())) {
+      executeSqlQuery(resource, req, result);
+      return;
+    }
+    if (isBinaryResource(resource)) {
+      executeBinary(appName, resource, result);
+      return;
+    }
+    if (PipelineResourceIr.KIND_UPDATE.equals(resource.getKind())) {
+      executeMutation(resource, req, result);
+      return;
+    }
+    throw new PSPipelineIrException(
+        "Unsupported resource kind for runtime execute: " + resource.getKind());
+  }
+
+  private static boolean isBinaryResource(PipelineResourceIr resource) {
+    return PipelineResourceIr.KIND_BINARY.equals(resource.getKind())
+        || (resource.getBinary() != null && resource.getBinary().isPresent());
+  }
+
+  private void executeHttpQuery(
+      PipelineResourceIr resource,
+      PipelineExecuteRequest req,
+      PipelineExecuteResult result,
+      BackendTankStageIr tank)
+      throws PSPipelineIrException {
+    requireHttpQueryKind(resource);
+    List<Map<String, Object>> rows = httpAdapter.query(resource, req);
+    rows = applyHttpFilterGroup(resource, rows, req);
+    result.setOperation("http-query");
+    result.setKind(PipelineResourceIr.KIND_QUERY);
+    result.setRows(rows);
+    result.getMeta().put("adapterType", BackendTankStageIr.ADAPTER_HTTP);
+    result.getMeta().put("httpUrl", tank.getUrl());
+  }
+
+  private static void requireHttpQueryKind(PipelineResourceIr resource)
+      throws PSPipelineIrException {
+    if (!PipelineResourceIr.KIND_QUERY.equals(resource.getKind())
+        && resource.getKind() != null
+        && !PipelineResourceIr.KIND_UNKNOWN.equals(resource.getKind())) {
+      throw new PSPipelineIrException(
+          "HTTP datasource supports QUERY resources only in this slice");
+    }
+  }
+
+  private void executeSqlQuery(
+      PipelineResourceIr resource, PipelineExecuteRequest req, PipelineExecuteResult result)
+      throws PSPipelineIrException {
+    PSPipelineSqlPlan plan = PSPipelineSqlPlanner.planQuery(resource, req);
+    List<Map<String, Object>> rows = sqlAdapter.query(plan);
+    result.setOperation("query");
+    result.setRows(rows);
+    result.getMeta().put("sqlDescription", plan.getDescription());
+    result.getMeta().put("parameterCount", plan.getParameters().size());
+  }
+
+  private void executeBinary(
+      String appName, PipelineResourceIr resource, PipelineExecuteResult result)
+      throws PSPipelineIrException {
+    PipelineBinaryPayload payload = binaryAdapter.retrieve(appName, resource);
+    result.setOperation("binary");
+    result.setKind(PipelineResourceIr.KIND_BINARY);
+    result.setRowCount(0);
+    result.getMeta().put("contentType", payload.getContentType());
+    result.getMeta().put("byteLength", payload.getByteLength());
+    result.getMeta().put("path", payload.getPath());
+    // Fixture bytes themselves are returned on GET …/binary (not invented JSON rows).
+  }
+
+  private void executeMutation(
+      PipelineResourceIr resource, PipelineExecuteRequest req, PipelineExecuteResult result)
+      throws PSPipelineIrException {
+    String mutation = PSPipelineSqlPlanner.resolveMutationOperation(resource, req);
+    List<PSPipelineSqlPlan> plans = planMutation(resource, req, mutation);
+    String txMode = resource.getTransactionMode();
+    int affected = sqlAdapter.updateAll(plans, txMode);
+    result.setOperation(mutation);
+    result.setAffectedRows(affected);
+    result.setRowCount(0);
+    result.getMeta().put("planCount", plans.size());
+    result.getMeta().put(
+        "transactionMode",
+        txMode != null && !txMode.isBlank()
+            ? txMode.trim().toLowerCase(Locale.ROOT)
+            : "none");
+  }
+
+  private static List<PSPipelineSqlPlan> planMutation(
+      PipelineResourceIr resource, PipelineExecuteRequest req, String mutation)
+      throws PSPipelineIrException {
+    if (PipelineExecuteRequest.OP_INSERT.equals(mutation)) {
+      return PSPipelineSqlPlanner.planInserts(resource, req);
+    }
+    if (PipelineExecuteRequest.OP_UPDATE.equals(mutation)) {
+      return PSPipelineSqlPlanner.planUpdates(resource, req);
+    }
+    if (PipelineExecuteRequest.OP_DELETE.equals(mutation)) {
+      return PSPipelineSqlPlanner.planDeletes(resource, req);
+    }
+    throw new PSPipelineIrException("Unsupported mutation operation: " + mutation);
   }
 
   private void publishTrace(
