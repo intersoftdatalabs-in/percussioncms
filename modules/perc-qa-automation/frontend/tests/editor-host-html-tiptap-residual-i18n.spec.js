@@ -35,6 +35,13 @@
  * pinned here — machine-assisted back-fill wording may be refined by later
  * review — only that a non-empty, non-English, non-key segment is served.</p>
  *
+ * <p>The fr leg fetches the FULL {@code perc.ui.editor@} prefix with a
+ * strict {@code response.json()} parse — the end-to-end proof that
+ * {@code tmx.jsp mode=json} emits strict JSON (no {@code \'} escapes) after
+ * the #7955/#7958 fix. Before that fix the full fr prefix did not parse in
+ * apostrophe locales, so the spec stayed narrowed to
+ * {@code perc.ui.editor@More}.</p>
+ *
  * <p>Cell setup (once per C5 run, before this spec): copy the rebuilt
  * {@code CmsUi.tmx} into the cell — no Jetty restart. The first test below
  * then reloads the server i18n cache over the remote console transport so
@@ -181,6 +188,22 @@ function expectTranslated(messages, key, en) {
   expect(seg, `${key} is not English fallback`).not.toBe(en);
 }
 
+/** Strict single-attempt parse of a prefixed catalog: the end-to-end proof
+ * that {@code tmx.jsp mode=json} emits strict JSON (no {@code \'} escapes)
+ * after the #7955/#7958 fix. No torn-read retry here — by the time this leg
+ * runs the reload-test flush has settled (the en-us leg above already
+ * fetched the full prefix), so a parse failure is the genuine regression
+ * signal, not a race. */
+async function catalogStrict(page, sysLang, prefix = "perc.ui.editor@") {
+  const url =
+    `${BASE_URL}/Rhythmyx/tmx/tmx.jsp?mode=json&prefix=${encodeURIComponent(prefix)}` +
+    `&sys_lang=${sysLang}`;
+  const response = await page.request.get(url);
+  expect(response.status()).toBe(200);
+  const body = await response.json();
+  return body.tmxmessages ?? {};
+}
+
 test.describe("TipTap residual chrome matrix back-fill (#7949)", () => {
   test.beforeEach(async ({ page }) => {
     test.setTimeout(90_000);
@@ -243,12 +266,14 @@ test.describe("TipTap residual chrome matrix back-fill (#7949)", () => {
       expect(de["perc.ui.editor@/Sites/…"]).toBe("/Sites/…");
       expect(de["perc.ui.editor@/Assets/…"]).toBe("/Assets/…");
 
-      // Narrow More-prefix for fr: tmx.jsp mode=json escapes apostrophes as
-      // \' (valid JS, invalid JSON), so the full editor prefix does not
-      // parse in apostrophe locales — pre-existing server behavior, filed as
-      // a follow-on residual. The narrow prefix carries no apostrophe
-      // segments and proves the back-fill directly.
-      const fr = await catalog(page, "fr", "perc.ui.editor@More");
+      // Full-prefix fr (strict): tmx.jsp mode=json escaped apostrophes as
+      // \' (valid JS, invalid JSON) before the #7955/#7958 fix, so the full
+      // editor prefix did not parse in apostrophe locales. The fix ships
+      // strict-JSON escaping — response.json() parsing the FULL prefix here
+      // is the end-to-end proof, with the back-fill keys asserted translated.
+      const fr = await catalogStrict(page, "fr");
+      // Canary: the toolbar matrix the slice builds on, full prefix.
+      expect(fr["perc.ui.editor@Bold"], "Bold [fr]").toBeTruthy();
       expectTranslated(fr, BADGE_KEY, "More");
       expectTranslated(fr, BADGE_LABEL_KEY, "More link marker");
     },
