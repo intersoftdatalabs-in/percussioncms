@@ -926,10 +926,14 @@ placeholder hints, and the more-link edit-time badge all render in the CMS
 session locale: the editor host loads the `perc.ui.*` TMX catalog for the
 signed-in user's locale before the bundle, so German, French, and other
 shipped locales see translated toolbar names, dialog labels, option lists,
-and hints. Keys with no translation in that locale fall back to English —
-the editor never shows a raw catalog key or a blank label. Operators add
-coverage for a new locale by adding `<tuv>` segments to the matching
-`perc.ui.editor@…` entries in the `CmsUi.tmx` catalog; no editor code change
+and hints. The more-link badge text and its screen-reader name ship
+translated in every shipped locale (#7949 back-fill of the #7694 residual
+chrome); the address/path placeholders stay English in every locale by
+design because they are locale-invariant identifiers (a URL-scheme example
+and literal CMS path roots), not prose. Other keys with no translation in
+that locale fall back to English — the editor never shows a raw catalog key
+or a blank label. Operators add coverage for a new locale by adding `<tuv>`
+segments to the matching `perc.ui.editor@…` entries in the `CmsUi.tmx` catalog; no editor code change
 is needed for the new strings to appear.
 
 ### TipTap editor accessibility statement (#7781)

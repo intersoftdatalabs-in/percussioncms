@@ -178,9 +178,11 @@ public class PSTipTapEditorKeysTmxTest {
    * Slice-4 residual chrome for issue #7694: the link-address placeholder, the CMS path
    * placeholders (site/asset pickers), and the more-link edit-time badge (text + accessible
    * name) resolve through the same {@code perc.ui.editor@...} catalog instead of hardcoded
-   * English. Scoped to en-us registration only — the bulk multi-locale back-fill is
-   * explicitly out of scope for this slice, so non-English sessions keep the English
-   * fallback for exactly these keys until the matrix back-fill lands.
+   * English. The badge text and accessible name carry full ship-matrix TUVs (back-filled
+   * by issue #7949 and pinned in the floor/above-floor coverage tests below). The three
+   * placeholders stay en-us-only by design: they are locale-invariant identifiers (a URL
+   * scheme example and literal CMS path roots), so the English segment renders identically
+   * in every session locale and translating them would corrupt the hint.
    */
   private static final List<String> RESIDUAL_CHROME_ENGLISH_7694 =
       List.of("https://…", "/Sites/…", "/Assets/…", "More", "More link marker");
@@ -207,6 +209,12 @@ public class PSTipTapEditorKeysTmxTest {
     List<String> gaps = new ArrayList<>();
     List<String> allToolbarKeys = new ArrayList<>(EXPECTED_ENGLISH);
     allToolbarKeys.addAll(GROUP_ENGLISH);
+    allToolbarKeys.addAll(PICKER_ENGLISH_5900);
+    // Localizable slice-4 residual chrome (#7949 back-fill). The three placeholders
+    // (https://…, /Sites/…, /Assets/…) are locale-invariant identifiers and stay
+    // en-us-only by design, so they are excluded from matrix coverage here.
+    allToolbarKeys.add("More");
+    allToolbarKeys.add("More link marker");
     for (String en : allToolbarKeys) {
       String tuid = "perc.ui.editor@" + en;
       Set<String> langs = langsByTuid.getOrDefault(tuid, Set.of());
@@ -236,6 +244,12 @@ public class PSTipTapEditorKeysTmxTest {
     List<String> gaps = new ArrayList<>();
     List<String> allToolbarKeys = new ArrayList<>(EXPECTED_ENGLISH);
     allToolbarKeys.addAll(GROUP_ENGLISH);
+    allToolbarKeys.addAll(PICKER_ENGLISH_5900);
+    // Localizable slice-4 residual chrome (#7949 back-fill). The three placeholders
+    // (https://…, /Sites/…, /Assets/…) are locale-invariant identifiers and stay
+    // en-us-only by design, so they are excluded from matrix coverage here.
+    allToolbarKeys.add("More");
+    allToolbarKeys.add("More link marker");
     for (String en : allToolbarKeys) {
       String tuid = "perc.ui.editor@" + en;
       Set<String> langs = langsByTuid.getOrDefault(tuid, Set.of());
