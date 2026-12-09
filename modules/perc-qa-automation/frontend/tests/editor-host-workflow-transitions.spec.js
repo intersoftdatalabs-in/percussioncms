@@ -61,7 +61,8 @@ const TRANSITIONS = {
   },
 };
 
-async function stubEditorApis(page, transitionCalls) {
+async function stubEditorApis(page, transitionCalls, opts = {}) {
+  const failStatus = opts.failStatus ?? null;
   await page.route("**/services/itemmanagement/workflow/checkOut/**", (route) =>
     route.fulfill({ status: 200, contentType: "application/json", body: "{}" }),
   );
@@ -125,6 +126,14 @@ async function stubEditorApis(page, transitionCalls) {
     "**/services/itemmanagement/workflow/transitionWithComments/**",
     async (route) => {
       transitionCalls.push(route.request().url());
+      if (failStatus) {
+        await route.fulfill({
+          status: failStatus,
+          contentType: "application/json",
+          body: JSON.stringify({ message: "rejected" }),
+        });
+        return;
+      }
       await route.fulfill({
         status: 200,
         contentType: "application/json",
@@ -254,6 +263,60 @@ test.describe("React Content Editor workflow transitions", () => {
       expect(pageErrors, `console/page errors: ${pageErrors.join(" | ")}`).toEqual([]);
       await expectNoSeriousA11yViolations(page, {
         scope: `[data-testid="${TEST_IDS.host}"]`,
+      });
+    },
+  );
+
+  test(
+    "HTTP 400 and 403 on a direct transition keep the panel error and claim no success (#7963)",
+    { tag: ["@explorer-content-editor", "@editor", "@workflow"] },
+    async ({ page }) => {
+      const expectations = {
+        400: /rejected/i,
+        403: /not allowed/i,
+      };
+      for (const status of [400, 403]) {
+        const transitionCalls = [];
+        const pageErrors = [];
+        page.on("pageerror", (err) => pageErrors.push(String(err)));
+        page.on("console", (msg) => {
+          if (msg.type() !== "error") {
+            return;
+          }
+          // A refused transitionWithComments answers 400/403, and the
+          // browser logs the refused resource: not product console noise.
+          if (
+            /Failed to load resource: the server responded with a status of (400|403)/.test(
+              msg.text(),
+            )
+          ) {
+            return;
+          }
+          pageErrors.push(msg.text());
+        });
+        await stubEditorApis(page, transitionCalls, { failStatus: status });
+
+        await page.goto(editorSpaUrl(BASE_URL, "contentId=42&mode=edit"));
+        await expect(page.locator(`[data-testid="${TEST_IDS.host}"]`)).toBeVisible({
+          timeout: 20_000,
+        });
+        await expect(page.locator(`[data-testid="${triggerTestId("Submit")}"]`)).toBeVisible();
+        await page.locator(`[data-testid="${TEST_IDS.comment}"]`).fill("ready");
+        await page.locator(`[data-testid="${triggerTestId("Submit")}"]`).click();
+        await expect.poll(() => transitionCalls.length).toBe(1);
+        await expect(page.locator(`[data-testid="${TEST_IDS.error}"]`)).toContainText(
+          expectations[status],
+        );
+        // Failure claims nothing: the state label stays Draft and the
+        // persistently-mounted result region stays empty (#7134).
+        await expect(page.locator(`[data-testid="${TEST_IDS.workflowState}"]`)).toContainText(
+          "Draft",
+        );
+        await expect(page.locator(`[data-testid="${TEST_IDS.done}"]`)).toBeEmpty();
+        expect(pageErrors, `console/page errors: ${pageErrors.join(" | ")}`).toEqual([]);
+      }
+      await page.screenshot({
+        path: `test-results/live-proof-7963-workflow-transition-http.png`,
       });
     },
   );
