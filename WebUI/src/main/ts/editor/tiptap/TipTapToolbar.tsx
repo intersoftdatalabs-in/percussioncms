@@ -15,10 +15,11 @@
  * TipTap formatting toolbar for HTML fields (#5622 slice #5651).
  *
  * <p>Ports the {@code rx_default_config.json} toolbar to the bundled TipTap
- * editor: undo/redo, bold/italic/underline, text style (paragraph/headings),
- * alignment, bullet/numbered lists with indent/outdent, link/unlink with an
- * inline address editor, inline code/code block, and table editing (insert,
- * row/column add/remove, delete, caption and table-properties dialogs),
+ * editor: undo/redo, bold/italic/underline/strikethrough, text style
+ * (paragraph/headings H1–H6), blockquote, alignment, bullet/numbered lists
+ * with indent/outdent, link/unlink with an inline address editor, inline
+ * code/code block, and table editing (insert, row/column add/remove,
+ * merge/split cells, delete, caption and table-properties dialogs),
  * reporting through the widget {@code onChange} HTML contract. Every
  * control drives a StarterKit, table-caption, table-properties, or configured extension command — no custom plugins
  * (slice #5652) — and reports through the same contract, so the existing
@@ -64,20 +65,16 @@ export interface TipTapToolbarProps {
   name: string;
 }
 
-type HeadingValue = "p" | "h1" | "h2" | "h3";
+type HeadingValue = "p" | "h1" | "h2" | "h3" | "h4" | "h5" | "h6";
 
 function headingValue(editor: Editor | null): HeadingValue {
   if (!editor) {
     return "p";
   }
-  if (editor.isActive("heading", { level: 1 })) {
-    return "h1";
-  }
-  if (editor.isActive("heading", { level: 2 })) {
-    return "h2";
-  }
-  if (editor.isActive("heading", { level: 3 })) {
-    return "h3";
+  for (const level of [1, 2, 3, 4, 5, 6] as const) {
+    if (editor.isActive("heading", { level })) {
+      return `h${level}` as HeadingValue;
+    }
   }
   return "p";
 }
@@ -231,7 +228,9 @@ const CONTROL_ORDER = [
   "bold",
   "italic",
   "underline",
+  "strike",
   "style",
+  "quote",
   "align-left",
   "align-center",
   "align-right",
@@ -249,6 +248,8 @@ const CONTROL_ORDER = [
   "table-remove-row",
   "table-add-col",
   "table-remove-col",
+  "table-merge-cells",
+  "table-split-cell",
   "table-delete",
   "table-caption",
   "table-properties",
@@ -292,7 +293,7 @@ export function TipTapToolbar({ editor, name }: TipTapToolbarProps): React.React
   const propsButtonRef = useRef<HTMLButtonElement | null>(null);
   /**
    * Roving-tabindex slot (#6588): exactly one toolbar control is in the Tab
-   * order at a time (WAI-APG toolbar pattern — ~25 tab stops collapse to
+   * order at a time (WAI-APG toolbar pattern — ~29 tab stops collapse to
    * one). Arrow keys move focus and the slot together; focusing any
    * control directly (mouse, test, programmatic) adopts it as the slot.
    */
@@ -637,7 +638,7 @@ export function TipTapToolbar({ editor, name }: TipTapToolbarProps): React.React
     editor
       .chain()
       .focus()
-      .toggleHeading({ level: Number(value.slice(1)) as 1 | 2 | 3 })
+      .toggleHeading({ level: Number(value.slice(1)) as 1 | 2 | 3 | 4 | 5 | 6 })
       .run();
   };
 
@@ -720,6 +721,15 @@ export function TipTapToolbar({ editor, name }: TipTapToolbarProps): React.React
           disabled={!canRun(editor, (c) => c.toggleUnderline().run())}
           onPress={() => runCommand(editor, (c) => c.toggleUnderline().run())}
         />
+        <ToolButton
+          action="strike"
+          name={name}
+          label={message(EDITOR_MSG.TIPTAP_STRIKETHROUGH)}
+          visible={<s>S</s>}
+          pressed={editor?.isActive("strike") ?? false}
+          disabled={!canRun(editor, (c) => c.toggleStrike().run())}
+          onPress={() => runCommand(editor, (c) => c.toggleStrike().run())}
+        />
       </span>
       <span role="group" aria-label={message(EDITOR_MSG.TIPTAP_GROUP_STYLE)} className={styles.tiptapToolGroup}>
         <select
@@ -737,7 +747,19 @@ export function TipTapToolbar({ editor, name }: TipTapToolbarProps): React.React
           <option value="h1">H1</option>
           <option value="h2">H2</option>
           <option value="h3">H3</option>
+          <option value="h4">H4</option>
+          <option value="h5">H5</option>
+          <option value="h6">H6</option>
         </select>
+        <ToolButton
+          action="quote"
+          name={name}
+          label={message(EDITOR_MSG.TIPTAP_BLOCKQUOTE)}
+          visible="❝"
+          pressed={editor?.isActive("blockquote") ?? false}
+          disabled={!canRun(editor, (c) => c.toggleBlockquote().run())}
+          onPress={() => runCommand(editor, (c) => c.toggleBlockquote().run())}
+        />
       </span>
       <span role="group" aria-label={message(EDITOR_MSG.TIPTAP_GROUP_ALIGNMENT)} className={styles.tiptapToolGroup}>
         <ToolButton
@@ -897,6 +919,22 @@ export function TipTapToolbar({ editor, name }: TipTapToolbarProps): React.React
           visible="⊞−C"
           disabled={!canRun(editor, (c) => c.deleteColumn().run())}
           onPress={() => runCommand(editor, (c) => c.deleteColumn().run())}
+        />
+        <ToolButton
+          action="table-merge-cells"
+          name={name}
+          label={message(EDITOR_MSG.TIPTAP_TABLE_MERGE_CELLS)}
+          visible="⊞⫼"
+          disabled={!canRun(editor, (c) => c.mergeCells().run())}
+          onPress={() => runCommand(editor, (c) => c.mergeCells().run())}
+        />
+        <ToolButton
+          action="table-split-cell"
+          name={name}
+          label={message(EDITOR_MSG.TIPTAP_TABLE_SPLIT_CELL)}
+          visible="⊞⫽"
+          disabled={!canRun(editor, (c) => c.splitCell().run())}
+          onPress={() => runCommand(editor, (c) => c.splitCell().run())}
         />
         <ToolButton
           action="table-delete"

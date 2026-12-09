@@ -12,7 +12,7 @@
  */
 
 import { Editor } from "@tiptap/core";
-import { TableMap } from "@tiptap/pm/tables";
+import { CellSelection, TableMap } from "@tiptap/pm/tables";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import React from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -42,6 +42,8 @@ describe("TipTapToolbar", () => {
         "bold",
         "italic",
         "underline",
+        "strike",
+        "quote",
         "bullist",
         "numlist",
         "outdent",
@@ -55,6 +57,8 @@ describe("TipTapToolbar", () => {
         "table-remove-row",
         "table-add-col",
         "table-remove-col",
+        "table-merge-cells",
+        "table-split-cell",
         "table-delete",
         "table-caption",
         "table-properties",
@@ -240,6 +244,31 @@ describe("TipTapToolbar", () => {
     }
   });
 
+  it("toggles strikethrough on the selection (#7969)", () => {
+    const editor = makeEditor();
+    try {
+      render(<TipTapToolbar editor={editor} name="text" />);
+      editor.commands.selectAll();
+      fireEvent.click(screen.getByTestId("tiptap-strike-text"));
+      expect(editor.getHTML()).toContain("<s>Hello</s>");
+      expect(editor.isActive("strike")).toBe(true);
+    } finally {
+      editor.destroy();
+    }
+  });
+
+  it("toggles a blockquote around the paragraph (#7969)", () => {
+    const editor = makeEditor();
+    try {
+      render(<TipTapToolbar editor={editor} name="text" />);
+      fireEvent.click(screen.getByTestId("tiptap-quote-text"));
+      expect(editor.getHTML()).toContain("<blockquote>");
+      expect(editor.isActive("blockquote")).toBe(true);
+    } finally {
+      editor.destroy();
+    }
+  });
+
   it("toggles a code block", () => {
     const editor = makeEditor("<p>var x = 1;</p>");
     try {
@@ -309,6 +338,22 @@ describe("TipTapToolbar", () => {
         target: { value: "h1" },
       });
       expect(editor.getHTML()).toContain("<h1>Hello</h1>");
+    } finally {
+      editor.destroy();
+    }
+  });
+
+  it("applies deeper heading levels through the style select (#7969)", () => {
+    const editor = makeEditor();
+    try {
+      render(<TipTapToolbar editor={editor} name="text" />);
+      const select = screen.getByTestId("tiptap-style-text") as HTMLSelectElement;
+      for (const level of ["h4", "h5", "h6"] as const) {
+        fireEvent.change(select, { target: { value: level } });
+        expect(editor.getHTML()).toContain(`<${level}>Hello</${level}>`);
+        fireEvent.change(select, { target: { value: "p" } });
+        expect(editor.getHTML()).toContain("<p>Hello</p>");
+      }
     } finally {
       editor.destroy();
     }
@@ -457,6 +502,81 @@ describe("TipTapToolbar", () => {
       expect((editor.getHTML().match(/<th>/g) ?? []).length).toBe(3);
       press("table-delete");
       expect(editor.getHTML()).not.toContain("<table");
+    } finally {
+      editor.destroy();
+    }
+  });
+
+  it("merges and splits table cells through the toolbar (#7969)", () => {
+    const editor = makeEditor();
+    try {
+      const { rerender } = render(<TipTapToolbar editor={editor} name="text" />);
+      const refresh = (): void => {
+        // Production re-renders the toolbar on every editor transaction
+        // (TipTapFieldWidget bumps state); refresh the command states here.
+        rerender(<TipTapToolbar editor={editor} name="text" />);
+      };
+      const mergeButton = (): HTMLButtonElement =>
+        screen.getByTestId(
+          "tiptap-table-merge-cells-text",
+        ) as HTMLButtonElement;
+      const splitButton = (): HTMLButtonElement =>
+        screen.getByTestId("tiptap-table-split-cell-text") as HTMLButtonElement;
+      // A caret (even inside a table) selects no cell range, so neither
+      // control arms — like the TinyMCE table plugin's merge/split.
+      expect(mergeButton().disabled).toBe(true);
+      expect(splitButton().disabled).toBe(true);
+      fireEvent.click(screen.getByTestId("tiptap-table-insert-text"));
+      refresh();
+      expect(mergeButton().disabled).toBe(true);
+      const cellPos = (nth: number): number => {
+        const found: number[] = [];
+        editor.state.doc.descendants((node, pos) => {
+          if (
+            node.type.name === "tableCell" ||
+            node.type.name === "tableHeader"
+          ) {
+            found.push(pos);
+          }
+          return true;
+        });
+        expect(found.length).toBeGreaterThan(nth);
+        return found[nth];
+      };
+      // A two-cell range arms merge; split stays off (no spanned cell yet).
+      editor.view.dispatch(
+        editor.state.tr.setSelection(
+          CellSelection.create(editor.state.doc, cellPos(0), cellPos(1)),
+        ),
+      );
+      refresh();
+      expect(mergeButton().disabled).toBe(false);
+      expect(splitButton().disabled).toBe(true);
+      fireEvent.click(screen.getByTestId("tiptap-table-merge-cells-text"));
+      refresh();
+      expect(editor.getHTML()).toContain('colspan="2"');
+      // Steer a caret into the merged cell: split arms on the spanned cell
+      // and restores the two original cells.
+      let caret = -1;
+      let tablePos = -1;
+      editor.state.doc.descendants((node, pos) => {
+        if (tablePos < 0 && node.type.name === "table") {
+          tablePos = pos;
+        } else if (
+          caret < 0 &&
+          tablePos >= 0 &&
+          pos > tablePos &&
+          node.isTextblock
+        ) {
+          caret = pos + 1;
+        }
+      });
+      expect(caret).toBeGreaterThan(0);
+      editor.commands.setTextSelection(caret);
+      refresh();
+      expect(splitButton().disabled).toBe(false);
+      fireEvent.click(screen.getByTestId("tiptap-table-split-cell-text"));
+      expect(editor.getHTML()).not.toContain("colspan");
     } finally {
       editor.destroy();
     }
