@@ -89,12 +89,23 @@ public class PSCategory extends PSAbstractDataObject implements Cloneable {
         + "]";
   }
 
+  /**
+   * Field copy. Do not call {@code super.clone()}: the WAR can load {@code perc-system}'s {@code
+   * PSAbstractDataObject}, which has no {@code clone()}, so the call would resolve to {@code
+   * Object.clone()} instead of the BeanUtils copy (issue #7978). Same pattern as {@code
+   * PSUser.clone()} / {@code PSRole.clone()}.
+   */
   @Override
   public PSCategory clone() throws CloneNotSupportedException {
-    var category = (PSCategory) super.clone();
+    var category = new PSCategory();
     category.setTitle(this.getTitle());
+    // Previously carried by the BeanUtils base copy; copy explicitly now that super is skipped.
+    category.setAllowedSites(this.getAllowedSites());
     if (this.getTopLevelNodes() != null) {
       category.setTopLevelNodes(new ArrayList<>(this.getTopLevelNodes()));
+    } else {
+      // Match the old BeanUtils base copy: an explicit null stays null (not the default []).
+      category.setTopLevelNodes(null);
     }
     return category;
   }
