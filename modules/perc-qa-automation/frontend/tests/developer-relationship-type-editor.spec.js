@@ -696,4 +696,75 @@ test.describe("Developer relationship type editor (#4253 / SY-03 H2)", () => {
     await expect(rtOpen(page, name)).toHaveCount(0);
     assertConsoleClean(pageErrors, consoleErrors);
   });
+
+  test("Admin can remove and re-add the same effect in one save (#7928)", async ({
+    page,
+  }) => {
+    test.setTimeout(180_000);
+    const { pageErrors, consoleErrors } = attachConsoleGuards(page);
+    await loginAsAdmin(page);
+    await openRtCatalog(page);
+
+    const name = uniqueRtName("QaFxR");
+    const label = `QA fxreplace ${name}`;
+    const extRef = "Java/global/percussion/generic/sys_Literal";
+
+    await createUserRelationshipType(page, {
+      name,
+      label,
+      category: "rs_generic",
+      allowCloning: false,
+    });
+
+    const notice = page.locator('[data-testid="developer-rt-editor-notice"]');
+    const saveError = page.locator('[data-testid="developer-rt-detail-error"]');
+
+    // Persist an effect first so the replace targets a stored row.
+    await page.locator('[data-testid="developer-rt-effect-add"]').click();
+    await page.locator('[data-testid="developer-rt-effect-ext-0"]').fill(extRef);
+    await page.locator('[data-testid="developer-rt-effect-param-add-0"]').click();
+    await page.locator('[data-testid="developer-rt-effect-param-0-0"]').fill("fn1");
+    await page.locator('[data-testid="developer-rt-save"]').click();
+    await expect(notice.or(saveError).first()).toBeVisible({ timeout: 30_000 });
+    if (await saveError.isVisible()) {
+      throw new Error(`Effect add failed: ${(await saveError.innerText()).trim()}`);
+    }
+
+    // Remove + re-add the same extension ref in one edit session: the PUT
+    // must send the removeEffect tombstone before the addEffect row (#7928).
+    await page.locator('[data-testid="developer-rt-effect-remove-0"]').click();
+    await expect(page.locator('[data-testid="developer-rt-effects-table"]')).toHaveCount(0);
+    await page.locator('[data-testid="developer-rt-effect-add"]').click();
+    await page.locator('[data-testid="developer-rt-effect-ext-0"]').fill(extRef);
+    await page.locator('[data-testid="developer-rt-effect-param-add-0"]').click();
+    await page.locator('[data-testid="developer-rt-effect-param-0-0"]').fill("fn2");
+    await expect(page.locator('[data-testid="developer-rt-save"]')).toBeEnabled();
+    await page.locator('[data-testid="developer-rt-save"]').click();
+    await expect(notice.or(saveError).first()).toBeVisible({ timeout: 30_000 });
+    if (await saveError.isVisible()) {
+      throw new Error(`Effect replace failed: ${(await saveError.innerText()).trim()}`);
+    }
+    await expect(notice).toContainText(/saved/i);
+
+    // Reload round-trips the replacement (single row, new parameter).
+    await page.locator('[data-testid="developer-rt-back"]').click();
+    await rtOpen(page, name).click();
+    await expect(page.locator('[data-testid="developer-rt-effect-param-0-0"]')).toHaveValue(
+      "fn2",
+    );
+    await expect(page.locator('[data-testid="developer-rt-effects-table"]')).toContainText(
+      extRef,
+    );
+
+    // Cleanup: remove the effect, save, delete the type.
+    await page.locator('[data-testid="developer-rt-effect-remove-0"]').click();
+    await page.locator('[data-testid="developer-rt-save"]').click();
+    await expect(notice.or(saveError).first()).toBeVisible({ timeout: 30_000 });
+    if (await saveError.isVisible()) {
+      throw new Error(`Effect remove failed: ${(await saveError.innerText()).trim()}`);
+    }
+    await deleteCurrentUserType(page);
+    await expect(rtOpen(page, name)).toHaveCount(0);
+    assertConsoleClean(pageErrors, consoleErrors);
+  });
 });

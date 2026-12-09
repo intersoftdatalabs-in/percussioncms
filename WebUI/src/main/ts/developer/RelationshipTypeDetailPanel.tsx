@@ -552,10 +552,14 @@ export function RelationshipTypeDetailPanel({
       body.clearCloneOverrides = true;
     }
     if (!isNew) {
-      const rows = completeEffectRows(effectRows);
-      for (const gone of removedEffects) {
-        rows.push({ ...gone, removeEffect: true });
-      }
+      // Tombstones first (#7928): a remove + re-add of the same extension ref
+      // in one save must delete before the re-add, or the server rejects the
+      // add as a duplicate of the still-persisted effect.
+      const rows: RelationshipTypeEffectSummary[] = removedEffects.map((gone) => ({
+        ...gone,
+        removeEffect: true,
+      }));
+      rows.push(...completeEffectRows(effectRows));
       body.effects = rows;
     }
     applyUserPropsWrite(body, userPropRows, isNew);

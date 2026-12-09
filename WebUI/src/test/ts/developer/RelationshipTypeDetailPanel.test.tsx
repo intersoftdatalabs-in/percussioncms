@@ -836,6 +836,57 @@ describe("RelationshipTypeDetailPanel", () => {
     expect(body.effects?.[0]?.removeEffect).toBeUndefined();
   });
 
+  it("removes and re-adds the same effect in one save with the tombstone first (#7928)", async () => {
+    const extRef = "Java/global/percussion/generic/sys_Literal";
+    const withEffect = {
+      ...sampleUserDetail,
+      effects: [
+        {
+          name: "sys_Literal",
+          extensionRef: extRef,
+          activationEndPoint: "owner",
+          conditions: [],
+          executionContexts: [],
+          functionParams: [],
+        },
+      ],
+    };
+    getRelationshipTypeDetail.mockResolvedValue(withEffect);
+    updateRelationshipType.mockResolvedValue(withEffect);
+    render(<RelationshipTypeDetailPanel idOrName="MyUserRel" onBack={() => undefined} />);
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-rt-effect-remove-0")).toBeTruthy();
+    });
+    // Remove the persisted row, then re-add the same extension ref in session.
+    fireEvent.click(screen.getByTestId("developer-rt-effect-remove-0"));
+    fireEvent.click(screen.getByTestId("developer-rt-effect-add"));
+    fireEvent.change(screen.getByTestId("developer-rt-effect-ext-0"), {
+      target: { value: extRef },
+    });
+    expect(screen.getByTestId("developer-rt-save")).not.toBeDisabled();
+    fireEvent.click(screen.getByTestId("developer-rt-save"));
+    await waitFor(() => {
+      expect(updateRelationshipType).toHaveBeenCalled();
+    });
+    const body = updateRelationshipType.mock.calls[0][1] as {
+      effects?: Array<{
+        extensionRef?: string;
+        name?: string;
+        addEffect?: boolean;
+        removeEffect?: boolean;
+      }>;
+    };
+    expect(body.effects).toHaveLength(2);
+    // Tombstone first so the server deletes before the re-add (#7928).
+    expect(body.effects?.[0]).toMatchObject({
+      extensionRef: extRef,
+      removeEffect: true,
+    });
+    expect(body.effects?.[0]?.addEffect).toBeUndefined();
+    expect(body.effects?.[1]).toMatchObject({ extensionRef: extRef, addEffect: true });
+    expect(body.effects?.[1]?.removeEffect).toBeUndefined();
+  });
+
   it("removes an existing effect via removeEffect tombstone", async () => {
     const withEffect = {
       ...sampleUserDetail,
