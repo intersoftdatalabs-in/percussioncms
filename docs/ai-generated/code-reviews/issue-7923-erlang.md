@@ -1,3 +1,5 @@
+# Pre-push local code review — issue #7923
+
 ## Summary
 
 Machine analysis found **0** finding(s), **0** blocking bug(s). LLM skipped (machine_only_mode)
@@ -22,3 +24,7 @@ approve
 ## Issues
 
 _No issues._
+
+### Codex review
+
+The helper extractions preserve existing request-body behavior, including clone-override clearing, effect tombstone ordering, and create/edit identity handling. No actionable regressions identified.
