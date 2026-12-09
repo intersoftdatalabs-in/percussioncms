@@ -52,6 +52,15 @@ public class PipelineTestInvokeRequest {
    * (read-only run) otherwise.
    */
   private Boolean confirm;
+  /**
+   * Optional 1-based page number for paged query reads (PAG-03). Forwarded to the
+   * execute request; {@code null} means unpaged.
+   */
+  private Integer page;
+  /**
+   * Optional page size for paged query reads (PAG-03). Must be {@code >= 1} when set.
+   */
+  private Integer pageSize;
 
   public Map<String, Object> getParams() {
     return params;
@@ -91,5 +100,21 @@ public class PipelineTestInvokeRequest {
 
   public void setConfirm(Boolean confirm) {
     this.confirm = confirm;
+  }
+
+  public Integer getPage() {
+    return page;
+  }
+
+  public void setPage(Integer page) {
+    this.page = page;
+  }
+
+  public Integer getPageSize() {
+    return pageSize;
+  }
+
+  public void setPageSize(Integer pageSize) {
+    this.pageSize = pageSize;
   }
 }

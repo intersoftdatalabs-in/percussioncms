@@ -714,6 +714,68 @@ describe("PipelineDetailPanel", () => {
     );
   });
 
+  it("shows the paging summary when invoke returns paging metadata (PAG-03)", async () => {
+    getApplicationDetail.mockResolvedValue(sampleDetail);
+    executeResource.mockResolvedValue({
+      appName: "sys_cmpDocuments",
+      resourceName: "contenteditor",
+      kind: "query",
+      rowCount: 1,
+      rows: [{ TYPE: "workflow" }],
+      paging: {
+        page: 2,
+        pageSize: 1,
+        totalCount: 3,
+        totalPages: 3,
+        first: 1,
+        prev: 1,
+        next: 3,
+        last: 3,
+        pages: [1, 2, 3],
+      },
+    });
+    renderDetail(true);
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-pipe-invoke")).toBeTruthy();
+    });
+    fireEvent.change(screen.getByTestId("developer-pipe-invoke-body"), {
+      target: { value: '{"params":{},"page":2,"pageSize":1}' },
+    });
+    fireEvent.click(screen.getByTestId("developer-pipe-invoke-run"));
+    await waitFor(() => {
+      expect(executeResource).toHaveBeenCalledWith(
+        "sys_cmpDocuments",
+        "contenteditor",
+        { params: {}, page: 2, pageSize: 1 },
+      );
+    });
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-pipe-invoke-paging")).toBeTruthy();
+    });
+    expect(screen.getByTestId("developer-pipe-invoke-paging").textContent).toContain("2");
+    expect(screen.getByTestId("developer-pipe-invoke-paging").textContent).toContain("3");
+  });
+
+  it("hides the paging summary for unpaged invoke results", async () => {
+    getApplicationDetail.mockResolvedValue(sampleDetail);
+    executeResource.mockResolvedValue({
+      appName: "sys_cmpDocuments",
+      resourceName: "contenteditor",
+      kind: "query",
+      rowCount: 1,
+      rows: [{ TYPE: "workflow" }],
+    });
+    renderDetail(true);
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-pipe-invoke")).toBeTruthy();
+    });
+    fireEvent.click(screen.getByTestId("developer-pipe-invoke-run"));
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-pipe-invoke-result")).toBeTruthy();
+    });
+    expect(screen.queryByTestId("developer-pipe-invoke-paging")).toBeNull();
+  });
+
   it("shows clear error for invalid invoke JSON and missing resource", async () => {
     getApplicationDetail.mockResolvedValue({ ...sampleDetail, dataSets: [] });
     renderDetail(true);

@@ -64,6 +64,42 @@ public class PipelineTestInvokeRequestSerialDeserialTest {
   }
 
   @Test
+  public void deserializesWrappedBodyWithPaging() {
+    String json =
+        "{\"PipelineTestInvokeRequest\":{\"params\":{},\"page\":2,\"pageSize\":10}}";
+    PipelineTestInvokeRequest req = mapper.readValue(json, PipelineTestInvokeRequest.class);
+    assertEquals(Integer.valueOf(2), req.getPage());
+    assertEquals(Integer.valueOf(10), req.getPageSize());
+    String out = mapper.writeValueAsString(req);
+    assertTrue(out.contains("\"page\""), out);
+    assertTrue(out.contains("\"pageSize\""), out);
+  }
+
+  @Test
+  public void resultSerializesPagingMeta() {
+    com.percussion.services.pipeline.model.PipelinePagingMeta paging =
+        new com.percussion.services.pipeline.model.PipelinePagingMeta();
+    paging.setPage(1);
+    paging.setPageSize(10);
+    paging.setTotalCount(25);
+    paging.setTotalPages(3);
+    paging.setFirst(1);
+    paging.setNext(2);
+    paging.setLast(3);
+    paging.setPages(List.of(1, 2, 3));
+    PipelineExecuteResult paged = new PipelineExecuteResult();
+    paged.setOperation("query");
+    paged.setPaging(paging);
+    PipelineTestInvokeResult wrapped = new PipelineTestInvokeResult();
+    wrapped.setResult(paged);
+    ObjectMapper resultMapper =
+        new JacksonContextResolver().getContext(PipelineTestInvokeResult.class);
+    String json = resultMapper.writeValueAsString(wrapped);
+    assertTrue(json.contains("\"paging\""), json);
+    assertTrue(json.contains("\"totalCount\""), json);
+  }
+
+  @Test
   public void resultSerializesUnderTestInvokeResultRoot() {
     PipelineExecuteResult result = new PipelineExecuteResult();
     result.setOperation("http-query");

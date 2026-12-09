@@ -66,6 +66,7 @@ import type {
   PipelineMapper,
   PipelineMapperEntry,
   PipelinePager,
+  PipelinePagingMeta,
   PipelineRequestTrace,
   PipelineResultPage,
   PipelineTransactionMode,
@@ -456,6 +457,21 @@ function formatExecuteResult(result: PipelineExecuteResult): string {
   }
 }
 
+/**
+ * Paging summary line for a paged invoke result (PAG-03, parent #1690): "Page 2 of
+ * 5 · 47 total rows". Returns null when the result carries no paging metadata
+ * (unpaged reads render just the JSON body).
+ */
+export function formatPagingSummary(paging: PipelinePagingMeta | null | undefined): string | null {
+  if (!paging || paging.page == null || paging.totalPages == null || paging.totalCount == null) {
+    return null;
+  }
+  return (
+    `${DEV_MSG.PIPE_INVOKE_PAGING_PAGE} ${paging.page} ${DEV_MSG.PIPE_INVOKE_PAGING_OF} ` +
+    `${paging.totalPages} · ${paging.totalCount} ${DEV_MSG.PIPE_INVOKE_PAGING_ROWS}`
+  );
+}
+
 function defaultResourceName(detail: ApplicationDetail | null): string {
   const first = detail?.dataSets?.find((ds) => typeof ds.name === "string" && ds.name.trim());
   return first?.name?.trim() ?? "";
@@ -769,6 +785,7 @@ export function PipelineDetailPanel({
   const [invokeBusy, setInvokeBusy] = useState(false);
   const [invokeError, setInvokeError] = useState<string | null>(null);
   const [invokeResult, setInvokeResult] = useState<string | null>(null);
+  const [invokePaging, setInvokePaging] = useState<PipelinePagingMeta | null>(null);
   const [testConfirm, setTestConfirm] = useState(false);
   const [testTraceUri, setTestTraceUri] = useState<string | null>(null);
   const [problems, setProblems] = useState<ProblemsState>({ status: "idle" });
@@ -881,6 +898,7 @@ export function PipelineDetailPanel({
     setInvokeBusy(false);
     setInvokeError(null);
     setInvokeResult(null);
+    setInvokePaging(null);
     setInvokeHtml(null);
     setProblems({ status: "idle" });
     setIr(null);
@@ -2039,6 +2057,7 @@ export function PipelineDetailPanel({
     if (!resource) {
       setInvokeError(DEV_MSG.PIPE_INVOKE_RESOURCE_REQUIRED);
       setInvokeResult(null);
+    setInvokePaging(null);
       setInvokeHtml(null);
       setInvokeXml(null);
       return;
@@ -2047,6 +2066,7 @@ export function PipelineDetailPanel({
     if (!parsed.ok) {
       setInvokeError(parsed.message);
       setInvokeResult(null);
+    setInvokePaging(null);
       setInvokeHtml(null);
       setInvokeXml(null);
       return;
@@ -2055,12 +2075,14 @@ export function PipelineDetailPanel({
     setInvokeBusy(true);
     setInvokeError(null);
     setInvokeResult(null);
+    setInvokePaging(null);
     setInvokeHtml(null);
     setInvokeXml(null);
     try {
       const result = await executeResource(idOrName, resource, parsed.body);
       if (!mountedRef.current) return;
       setInvokeResult(formatExecuteResult(result));
+      setInvokePaging(result.paging ?? null);
       setInvokeHtml(result.html?.trim() ? result.html : null);
       setInvokeXml(result.xml?.trim() ? result.xml : null);
       if (tracingEnabled) {
@@ -2083,6 +2105,7 @@ export function PipelineDetailPanel({
     if (!resource) {
       setInvokeError(DEV_MSG.PIPE_INVOKE_RESOURCE_REQUIRED);
       setInvokeResult(null);
+    setInvokePaging(null);
       setInvokeHtml(null);
       setInvokeXml(null);
       return;
@@ -2091,6 +2114,7 @@ export function PipelineDetailPanel({
     if (!parsed.ok) {
       setInvokeError(parsed.message);
       setInvokeResult(null);
+    setInvokePaging(null);
       setInvokeHtml(null);
       setInvokeXml(null);
       return;
@@ -2099,6 +2123,7 @@ export function PipelineDetailPanel({
     setInvokeBusy(true);
     setInvokeError(null);
     setInvokeResult(null);
+    setInvokePaging(null);
     setInvokeHtml(null);
     setInvokeXml(null);
     try {
@@ -2108,6 +2133,7 @@ export function PipelineDetailPanel({
       });
       if (!mountedRef.current) return;
       setInvokeResult(formatExecuteResult(result));
+      setInvokePaging(result.paging ?? null);
       setInvokeHtml(result.html?.trim() ? result.html : null);
       setInvokeXml(result.xml?.trim() ? result.xml : null);
       if (tracingEnabled) {
@@ -2145,6 +2171,7 @@ export function PipelineDetailPanel({
     if (!resource) {
       setInvokeError(DEV_MSG.PIPE_INVOKE_RESOURCE_REQUIRED);
       setInvokeResult(null);
+    setInvokePaging(null);
       setInvokeHtml(null);
       setInvokeXml(null);
       setTestTraceUri(null);
@@ -2154,6 +2181,7 @@ export function PipelineDetailPanel({
     if (!parsed.ok) {
       setInvokeError(parsed.message);
       setInvokeResult(null);
+    setInvokePaging(null);
       setInvokeHtml(null);
       setInvokeXml(null);
       setTestTraceUri(null);
@@ -2163,6 +2191,7 @@ export function PipelineDetailPanel({
     setInvokeBusy(true);
     setInvokeError(null);
     setInvokeResult(null);
+    setInvokePaging(null);
     setInvokeHtml(null);
     setInvokeXml(null);
     setTestTraceUri(null);
@@ -2174,6 +2203,7 @@ export function PipelineDetailPanel({
       if (!mountedRef.current) return;
       if (out.result) {
         setInvokeResult(formatExecuteResult(out.result));
+        setInvokePaging(out.result.paging ?? null);
         setInvokeHtml(out.result.html?.trim() ? out.result.html : null);
         setInvokeXml(out.result.xml?.trim() ? out.result.xml : null);
       }
@@ -2198,6 +2228,7 @@ export function PipelineDetailPanel({
   const deleteEnabled = detail != null && !busy && canDelete(detail);
   // Keep Invoke clickable when resource is blank so client validation can surface.
   const invokeEnabled = detail != null && !invokeBusy;
+  const invokePagingSummary = formatPagingSummary(invokePaging);
   const dataSetNames = (detail?.dataSets || [])
     .map((ds) => ds.name?.trim())
     .filter((n): n is string => Boolean(n));
@@ -3917,6 +3948,14 @@ export function PipelineDetailPanel({
                   <h4 style={{ fontSize: "0.95rem", margin: "0 0 8px" }}>
                     {DEV_MSG.PIPE_INVOKE_RESULT}
                   </h4>
+                  {invokePagingSummary ? (
+                    <p
+                      style={{ fontSize: "0.9rem", margin: "0 0 8px" }}
+                      data-testid="developer-pipe-invoke-paging"
+                    >
+                      {invokePagingSummary}
+                    </p>
+                  ) : null}
                   <pre style={resultPre}>{invokeResult}</pre>
                   {testTraceUri ? (
                     <p style={{ fontSize: "0.85rem" }}>

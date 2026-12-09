@@ -575,6 +575,10 @@ export interface PipelineTestInvokeRequest {
   keyColumns?: string[];
   /** Explicit mutation confirm; required true for update-kind resources. */
   confirm?: boolean;
+  /** 1-based page number for paged query reads (PAG-03); absent means unpaged. */
+  page?: number;
+  /** Page size for paged query reads (PAG-03); must be >= 1 when set. */
+  pageSize?: number;
 }
 
 /** Test-invoke response: execute result with trace and trace link (Slice C part 2). */
@@ -768,7 +772,7 @@ export interface PipelineIrDocument {
 /**
  * Body for {@code POST /services/pipelines/{app}/resources/{resource}/execute}.
  * Peers server {@code PipelineExecuteRequest} ({@code params}, {@code rows}, optional
- * {@code operation} / {@code keyColumns}).
+ * {@code operation} / {@code keyColumns}, PAG-03 {@code page} / {@code pageSize}).
  */
 export interface PipelineExecuteRequest {
   operation?: string;
@@ -779,6 +783,26 @@ export interface PipelineExecuteRequest {
   requestExtension?: string;
   /** {@code text/html} applies XSL; {@code application/json} / XML skip XSL. */
   accept?: string;
+  /** 1-based page number for paged query reads (PAG-03); absent means unpaged. */
+  page?: number;
+  /** Page size for paged query reads (PAG-03); must be >= 1 when set. */
+  pageSize?: number;
+}
+
+/**
+ * Paging metadata for a paged query read (PAG-03 counts + page links).
+ * Peers server {@code PipelinePagingMeta}: links are page numbers, never URIs.
+ */
+export interface PipelinePagingMeta {
+  page?: number;
+  pageSize?: number;
+  totalCount?: number;
+  totalPages?: number;
+  first?: number | null;
+  prev?: number | null;
+  next?: number | null;
+  last?: number | null;
+  pages?: number[];
 }
 
 /** Result from native pipeline IR execute. */
@@ -792,6 +816,8 @@ export interface PipelineExecuteResult {
   rows?: Array<Record<string, unknown>>;
   hookTrace?: string[];
   meta?: Record<string, unknown>;
+  /** Paging counts + page links for paged query reads (PAG-03); absent when unpaged. */
+  paging?: PipelinePagingMeta | null;
   /** HTML from result-page XSL merge when the request asked for HTML. */
   html?: string;
   /** Untransformed row XML when the request asked for XML (no XSL). */
