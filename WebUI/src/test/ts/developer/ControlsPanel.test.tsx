@@ -146,7 +146,12 @@ describe("ControlsPanel", () => {
     });
     fireEvent.click(screen.getByTestId("developer-ctl-new"));
     expect(screen.getByTestId("developer-ctl-create")).toBeTruthy();
-    expect(screen.getByTestId("developer-ctl-create-save")).toBeDisabled();
+    // Save lives on the details step — the identity step gates Continue.
+    expect(screen.queryByTestId("developer-ctl-create-save")).toBeNull();
+    expect(
+      (screen.getByTestId("developer-ctl-create-wizard-next") as HTMLButtonElement)
+        .disabled,
+    ).toBe(true);
   });
 
   it("create opens the new control detail", async () => {
@@ -175,6 +180,7 @@ describe("ControlsPanel", () => {
     fireEvent.change(screen.getByTestId("developer-ctl-create-name"), {
       target: { value: "qaCtl" },
     });
+    fireEvent.click(screen.getByTestId("developer-ctl-create-wizard-next"));
     fireEvent.click(screen.getByTestId("developer-ctl-create-save"));
     await waitFor(() => {
       expect(screen.getByTestId("developer-ctl-detail")).toBeTruthy();

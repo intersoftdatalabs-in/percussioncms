@@ -20,6 +20,14 @@ vi.mock("../../../main/ts/api/developer/controlsApi", async (importOriginal) => 
 
 const createControl = controlsApi.createControl as ReturnType<typeof vi.fn>;
 
+/** Advance the create wizard past the gated identity step with a valid name. */
+function advanceWithName(name: string): void {
+  fireEvent.change(screen.getByTestId("developer-ctl-create-name"), {
+    target: { value: name },
+  });
+  fireEvent.click(screen.getByTestId("developer-ctl-create-wizard-next"));
+}
+
 describe("ControlCreatePanel", () => {
   beforeEach(() => {
     (window as unknown as { I18N?: { message: (k: string) => string } }).I18N = {
@@ -28,18 +36,43 @@ describe("ControlCreatePanel", () => {
     createControl.mockReset();
   });
 
-  it("disables save until the name is valid", () => {
+  it("gates Continue on a valid name and shows save only on the details step", () => {
     render(<ControlCreatePanel onBack={() => undefined} />);
-    const save = screen.getByTestId("developer-ctl-create-save") as HTMLButtonElement;
-    expect(save.disabled).toBe(true);
+    // Save lives on the details step — the identity step offers Continue.
+    expect(screen.queryByTestId("developer-ctl-create-save")).toBeNull();
+    const next = screen.getByTestId(
+      "developer-ctl-create-wizard-next",
+    ) as HTMLButtonElement;
+    expect(next.disabled).toBe(true);
     fireEvent.change(screen.getByTestId("developer-ctl-create-name"), {
       target: { value: "bad name" },
     });
-    expect(save.disabled).toBe(true);
+    expect(next.disabled).toBe(true);
     fireEvent.change(screen.getByTestId("developer-ctl-create-name"), {
       target: { value: "qaCtl" },
     });
-    expect(save.disabled).toBe(false);
+    expect(next.disabled).toBe(false);
+    fireEvent.click(next);
+    expect(screen.getByTestId("developer-ctl-create-wizard-step-1")).toBeTruthy();
+    expect(screen.queryByTestId("developer-ctl-create-wizard-next")).toBeNull();
+    expect(
+      (screen.getByTestId("developer-ctl-create-save") as HTMLButtonElement).disabled,
+    ).toBe(false);
+  });
+
+  it("walks the wizard: identity then details then back", () => {
+    render(<ControlCreatePanel onBack={() => undefined} />);
+    expect(screen.getByTestId("developer-ctl-create-wizard-step-0")).toBeTruthy();
+    fireEvent.change(screen.getByTestId("developer-ctl-create-name"), {
+      target: { value: "qaCtl" },
+    });
+    fireEvent.click(screen.getByTestId("developer-ctl-create-wizard-next"));
+    expect(screen.getByTestId("developer-ctl-create-wizard-step-1")).toBeTruthy();
+    expect(screen.getByTestId("developer-ctl-create-display")).toBeTruthy();
+    expect(screen.getByTestId("developer-ctl-create-dimension")).toBeTruthy();
+    fireEvent.click(screen.getByTestId("developer-ctl-create-wizard-prev"));
+    expect(screen.getByTestId("developer-ctl-create-wizard-step-0")).toBeTruthy();
+    expect(screen.getByTestId("developer-ctl-create-name")).toBeTruthy();
   });
 
   it("does not POST an invalid name", () => {
@@ -47,24 +80,35 @@ describe("ControlCreatePanel", () => {
     fireEvent.change(screen.getByTestId("developer-ctl-create-name"), {
       target: { value: "bad name" },
     });
-    fireEvent.click(screen.getByTestId("developer-ctl-create-save"));
+    // Invalid names cannot leave the identity step, so save never mounts.
+    expect(
+      (screen.getByTestId("developer-ctl-create-wizard-next") as HTMLButtonElement)
+        .disabled,
+    ).toBe(true);
+    expect(screen.queryByTestId("developer-ctl-create-save")).toBeNull();
     expect(createControl).not.toHaveBeenCalled();
   });
 
-    it("disables save for wildcard names", () => {
-      render(<ControlCreatePanel onBack={() => undefined} />);
-      const save = screen.getByTestId("developer-ctl-create-save") as HTMLButtonElement;
-      fireEvent.change(screen.getByTestId("developer-ctl-create-name"), {
-        target: { value: "qa*" },
-      });
-      expect(save.disabled).toBe(true);
-      fireEvent.change(screen.getByTestId("developer-ctl-create-name"), {
-        target: { value: "qa%" },
-      });
-      expect(save.disabled).toBe(true);
-      fireEvent.click(save);
-      expect(createControl).not.toHaveBeenCalled();
+  it("disables Continue for wildcard names", () => {
+    render(<ControlCreatePanel onBack={() => undefined} />);
+    fireEvent.change(screen.getByTestId("developer-ctl-create-name"), {
+      target: { value: "qa*" },
     });
+    expect(
+      (screen.getByTestId("developer-ctl-create-wizard-next") as HTMLButtonElement)
+        .disabled,
+    ).toBe(true);
+    fireEvent.change(screen.getByTestId("developer-ctl-create-name"), {
+      target: { value: "qa%" },
+    });
+    expect(
+      (screen.getByTestId("developer-ctl-create-wizard-next") as HTMLButtonElement)
+        .disabled,
+    ).toBe(true);
+    expect(screen.queryByTestId("developer-ctl-create-save")).toBeNull();
+    expect(createControl).not.toHaveBeenCalled();
+  });
+
   it("creates a user control when the name is valid", async () => {
     createControl.mockResolvedValue({
       name: "qaCtl",
@@ -73,9 +117,7 @@ describe("ControlCreatePanel", () => {
     });
     const onCreated = vi.fn();
     render(<ControlCreatePanel onBack={() => undefined} onCreated={onCreated} />);
-    fireEvent.change(screen.getByTestId("developer-ctl-create-name"), {
-      target: { value: "qaCtl" },
-    });
+    advanceWithName("qaCtl");
     fireEvent.change(screen.getByTestId("developer-ctl-create-display"), {
       target: { value: "QA" },
     });
@@ -89,17 +131,12 @@ describe("ControlCreatePanel", () => {
     expect(screen.getByTestId("developer-ctl-create-notice").textContent).toBe(
       DEV_MSG.CTL_CREATED,
     );
-    expect((screen.getByTestId("developer-ctl-create-name") as HTMLInputElement).disabled).toBe(
-      true,
-    );
   });
 
   it("omits xslSource when the optional field is blank", async () => {
     createControl.mockResolvedValue({ name: "qaCtl", scope: "user" });
     render(<ControlCreatePanel onBack={() => undefined} />);
-    fireEvent.change(screen.getByTestId("developer-ctl-create-name"), {
-      target: { value: "qaCtl" },
-    });
+    advanceWithName("qaCtl");
     fireEvent.click(screen.getByTestId("developer-ctl-create-save"));
     await waitFor(() => {
       expect(createControl).toHaveBeenCalled();
@@ -111,9 +148,7 @@ describe("ControlCreatePanel", () => {
   it("sends xslSource when provided", async () => {
     createControl.mockResolvedValue({ name: "qaCtl", scope: "user" });
     render(<ControlCreatePanel onBack={() => undefined} />);
-    fireEvent.change(screen.getByTestId("developer-ctl-create-name"), {
-      target: { value: "qaCtl" },
-    });
+    advanceWithName("qaCtl");
     fireEvent.change(screen.getByTestId("developer-ctl-create-xsl"), {
       target: { value: "<xsl:stylesheet version=\"1.0\" xmlns:xsl=\"http://www.w3.org/1999/XSL/Transform\"/>" },
     });
@@ -133,9 +168,7 @@ describe("ControlCreatePanel", () => {
         }),
     );
     render(<ControlCreatePanel onBack={() => undefined} />);
-    fireEvent.change(screen.getByTestId("developer-ctl-create-name"), {
-      target: { value: "qaCtl" },
-    });
+    advanceWithName("qaCtl");
     fireEvent.click(screen.getByTestId("developer-ctl-create-save"));
     fireEvent.click(screen.getByTestId("developer-ctl-create-save"));
     expect(createControl).toHaveBeenCalledTimes(1);
@@ -153,9 +186,7 @@ describe("ControlCreatePanel", () => {
     });
     const onCreated = vi.fn();
     render(<ControlCreatePanel onBack={() => undefined} onCreated={onCreated} />);
-    fireEvent.change(screen.getByTestId("developer-ctl-create-name"), {
-      target: { value: "qaCtl" },
-    });
+    advanceWithName("qaCtl");
     fireEvent.click(screen.getByTestId("developer-ctl-create-save"));
     await waitFor(() => {
       expect(screen.getByTestId("developer-ctl-create-error")).toBeTruthy();
@@ -177,9 +208,7 @@ describe("ControlCreatePanel", () => {
     });
     const onCreated = vi.fn();
     render(<ControlCreatePanel onBack={() => undefined} onCreated={onCreated} />);
-    fireEvent.change(screen.getByTestId("developer-ctl-create-name"), {
-      target: { value: "sys_EditBox" },
-    });
+    advanceWithName("sys_EditBox");
     fireEvent.click(screen.getByTestId("developer-ctl-create-save"));
     await waitFor(() => {
       expect(screen.getByTestId("developer-ctl-create-error")).toBeTruthy();
@@ -198,9 +227,7 @@ describe("ControlCreatePanel", () => {
       body: { message: "Admin role required" },
     });
     render(<ControlCreatePanel onBack={() => undefined} />);
-    fireEvent.change(screen.getByTestId("developer-ctl-create-name"), {
-      target: { value: "qaCtl" },
-    });
+    advanceWithName("qaCtl");
     fireEvent.click(screen.getByTestId("developer-ctl-create-save"));
     await waitFor(() => {
       expect(screen.getByTestId("developer-ctl-create-error")).toBeTruthy();
@@ -211,5 +238,17 @@ describe("ControlCreatePanel", () => {
     expect(screen.getByTestId("developer-ctl-create-error").textContent).toContain(
       "Admin role required",
     );
+  });
+
+  it("exits the wizard with Escape from the identity step", async () => {
+    const onBack = vi.fn();
+    const { container } = render(<ControlCreatePanel onBack={onBack} />);
+    fireEvent.change(screen.getByTestId("developer-ctl-create-name"), {
+      target: { value: "qaCtl" },
+    });
+    const wizard = screen.getByTestId("developer-ctl-create-wizard");
+    fireEvent.keyDown(wizard, { key: "Escape" });
+    expect(onBack).toHaveBeenCalled();
+    expect(container).toBeTruthy();
   });
 });

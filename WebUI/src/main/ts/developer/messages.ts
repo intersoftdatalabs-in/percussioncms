@@ -3090,6 +3090,8 @@ export const DEV_MSG_KEYS = {
   CTL_DIM_DEFAULT: "perc.ui.developer@Server default (single)",
   CTL_CHOICE_DEFAULT: "perc.ui.developer@Server default (none)",
   CTL_CREATE_SAVE: "perc.ui.developer@Create user control",
+  CTL_WIZ_STEP_IDENTITY: "perc.ui.developer@Name",
+  CTL_WIZ_STEP_DETAILS: "perc.ui.developer@Details and create",
   CTL_CANCEL: "perc.ui.developer@Cancel",
   CTL_CREATED: "perc.ui.developer@User control created.",
   CTL_CREATE_ERROR: "perc.ui.developer@Could not create user control.",

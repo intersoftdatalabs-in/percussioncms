@@ -165,6 +165,7 @@ test.describe("Developer CE control write H2 (#4215 / UI-01)", () => {
     await page.locator('[data-testid="developer-ctl-new"]').click();
     await expect(page.locator('[data-testid="developer-ctl-create"]')).toBeVisible();
     await page.locator('[data-testid="developer-ctl-create-name"]').fill(controlName);
+    await page.locator('[data-testid="developer-ctl-create-wizard-next"]').click();
     await page.locator('[data-testid="developer-ctl-create-display"]').fill(createdLabel);
     await page.locator('[data-testid="developer-ctl-create-save"]').click();
 

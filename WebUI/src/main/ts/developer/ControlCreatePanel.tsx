@@ -26,7 +26,11 @@ import {
   type ControlCreateBody,
 } from "../api/developer/controlsApi";
 import type { ControlDef } from "../api/developer/types";
-import { backButton, catalogColors, errorAlert } from "./catalogStyles";
+import { catalogColors, errorAlert } from "./catalogStyles";
+import {
+  DeveloperCreateWizardShell,
+  type DeveloperCreateWizardStep,
+} from "./DeveloperCreateWizardShell";
 import { panelErrMsg } from "./errors";
 import { DEV_MSG } from "./messages";
 
@@ -61,7 +65,15 @@ function createErrorFallback(err: unknown): string {
 
 /**
  * UI-01 create chrome: POST /services/cecontrols (name required; unique, no spaces/wildcards).
+ * Create flow rides the shared DeveloperCreateWizardShell (#7493, parent #1690):
+ * identity (name, gated Continue) then details + create. Field/action testids
+ * are unchanged; writeBody/POST payloads are byte-identical.
  */
+const CTL_CREATE_STEPS: readonly DeveloperCreateWizardStep[] = [
+  { id: "identity", title: DEV_MSG.CTL_WIZ_STEP_IDENTITY },
+  { id: "details", title: DEV_MSG.CTL_WIZ_STEP_DETAILS },
+];
+
 export function ControlCreatePanel({
   onBack,
   onCreated,
@@ -79,10 +91,13 @@ export function ControlCreatePanel({
   const [notice, setNotice] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [createdName, setCreatedName] = useState<string | null>(null);
+  const [createStep, setCreateStep] = useState(0);
   const inflight = useRef(false);
 
   const nameLocked = createdName != null;
   const canSave = !busy && !nameLocked && isControlCreateReady({ name, dimension, choiceSet });
+  const canAdvanceCreate =
+    !busy && !nameLocked && isControlCreateReady({ name, dimension, choiceSet });
 
   function writeBody(): ControlCreateBody {
     const body: ControlCreateBody = {
@@ -129,52 +144,27 @@ export function ControlCreatePanel({
     }
   }
 
-  return (
-    <div data-testid="developer-ctl-create">
-      <button
-        type="button"
-        onClick={onBack}
-        data-testid="developer-ctl-create-back"
-        aria-label={DEV_MSG.CTL_BACK}
-        style={backButton}
-      >
-        ← {DEV_MSG.CTL_BACK}
-      </button>
+  const identityFields = (
+    <div style={fieldStyle}>
+      <label htmlFor="ctl-create-name">{DEV_MSG.CTL_FORM_NAME}</label>
+      <input
+        id="ctl-create-name"
+        data-testid="developer-ctl-create-name"
+        style={{ ...inputStyle, fontFamily: "monospace" }}
+        value={name}
+        disabled={busy || nameLocked}
+        readOnly={nameLocked}
+        onChange={(e) => setName(e.target.value)}
+        autoComplete="off"
+      />
+      <span style={{ color: catalogColors.muted, fontSize: "0.85rem" }}>
+        {DEV_MSG.CTL_NAME_HINT}
+      </span>
+    </div>
+  );
 
-      {error ? (
-        <div role="alert" data-testid="developer-ctl-create-error" style={errorAlert}>
-          {error}
-        </div>
-      ) : null}
-
-      {notice ? (
-        <div data-testid="developer-ctl-create-notice" style={{ color: "#276749" }}>
-          {notice}
-        </div>
-      ) : null}
-
-      <header style={{ marginBottom: "16px" }}>
-        <h2 style={{ margin: "0 0 4px" }} data-testid="developer-ctl-create-title">
-          {DEV_MSG.CTL_NEW}
-        </h2>
-      </header>
-
-      <div style={fieldStyle}>
-        <label htmlFor="ctl-create-name">{DEV_MSG.CTL_FORM_NAME}</label>
-        <input
-          id="ctl-create-name"
-          data-testid="developer-ctl-create-name"
-          style={{ ...inputStyle, fontFamily: "monospace" }}
-          value={name}
-          disabled={busy || nameLocked}
-          readOnly={nameLocked}
-          onChange={(e) => setName(e.target.value)}
-          autoComplete="off"
-        />
-        <span style={{ color: catalogColors.muted, fontSize: "0.85rem" }}>
-          {DEV_MSG.CTL_NAME_HINT}
-        </span>
-      </div>
+  const detailsFields = (
+    <>
       <div style={fieldStyle}>
         <label htmlFor="ctl-create-display">{DEV_MSG.CTL_FORM_DISPLAY}</label>
         <input
@@ -248,41 +238,83 @@ export function ControlCreatePanel({
           {DEV_MSG.CTL_XSL_HINT}
         </span>
       </div>
+    </>
+  );
 
-      <div style={{ display: "flex", gap: "8px", flexWrap: "wrap", marginBottom: "16px" }}>
-        <button
-          type="button"
-          data-testid="developer-ctl-create-save"
-          aria-label={DEV_MSG.CTL_CREATE_SAVE}
-          disabled={!canSave}
-          onClick={() => void handleCreate()}
-          style={{
-            padding: "8px 16px",
-            background: canSave ? catalogColors.accent : catalogColors.disabled,
-            color: "#fff",
-            border: "none",
-            borderRadius: "4px",
-            cursor: canSave ? "pointer" : "not-allowed",
-          }}
-        >
-          {DEV_MSG.CTL_CREATE_SAVE}
-        </button>
-        <button
-          type="button"
-          data-testid="developer-ctl-create-cancel"
-          disabled={busy}
-          onClick={onBack}
-          style={{
-            padding: "8px 16px",
-            background: "transparent",
-            border: `1px solid ${catalogColors.softBorder}`,
-            borderRadius: "4px",
-            cursor: "pointer",
-          }}
-        >
-          {DEV_MSG.CTL_CANCEL}
-        </button>
-      </div>
+  const saveRow = (
+    <div style={{ display: "flex", gap: "8px", flexWrap: "wrap", marginBottom: "16px" }}>
+      <button
+        type="button"
+        data-testid="developer-ctl-create-save"
+        aria-label={DEV_MSG.CTL_CREATE_SAVE}
+        disabled={!canSave}
+        onClick={() => void handleCreate()}
+        style={{
+          padding: "8px 16px",
+          background: canSave ? catalogColors.accent : catalogColors.disabled,
+          color: "#fff",
+          border: "none",
+          borderRadius: "4px",
+          cursor: canSave ? "pointer" : "not-allowed",
+        }}
+      >
+        {DEV_MSG.CTL_CREATE_SAVE}
+      </button>
+      <button
+        type="button"
+        data-testid="developer-ctl-create-cancel"
+        disabled={busy}
+        onClick={onBack}
+        style={{
+          padding: "8px 16px",
+          background: "transparent",
+          border: `1px solid ${catalogColors.softBorder}`,
+          borderRadius: "4px",
+          cursor: "pointer",
+        }}
+      >
+        {DEV_MSG.CTL_CANCEL}
+      </button>
+    </div>
+  );
+
+  return (
+    <div data-testid="developer-ctl-create">
+      {error ? (
+        <div role="alert" data-testid="developer-ctl-create-error" style={errorAlert}>
+          {error}
+        </div>
+      ) : null}
+
+      {notice ? (
+        <div data-testid="developer-ctl-create-notice" style={{ color: "#276749" }}>
+          {notice}
+        </div>
+      ) : null}
+
+      <DeveloperCreateWizardShell
+        testIdPrefix="developer-ctl-create"
+        title={DEV_MSG.CTL_NEW}
+        titleTestId="developer-ctl-create-title"
+        exitLabel={DEV_MSG.CTL_BACK}
+        exitTestId="developer-ctl-create-back"
+        exitAriaLabel={DEV_MSG.CTL_BACK}
+        onExit={onBack}
+        steps={CTL_CREATE_STEPS}
+        stepIndex={createStep}
+        onStepChange={setCreateStep}
+        canAdvance={canAdvanceCreate}
+        busy={busy}
+      >
+        {createStep === 0 ? (
+          identityFields
+        ) : (
+          <>
+            {detailsFields}
+            {saveRow}
+          </>
+        )}
+      </DeveloperCreateWizardShell>
     </div>
   );
 }

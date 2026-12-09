@@ -129,13 +129,18 @@ test.describe("Developer CE control create (#4213 / UI-01)", () => {
 
     await page.locator('[data-testid="developer-ctl-new"]').click();
     await expect(page.locator('[data-testid="developer-ctl-create"]')).toBeVisible();
-    const saveBtn = page.locator('[data-testid="developer-ctl-create-save"]');
-    await expect(saveBtn).toBeDisabled();
+    // Identity step gates Continue; save lives on the details step (#1690 wizard).
+    await expect(page.locator('[data-testid="developer-ctl-create-save"]')).toHaveCount(0);
+    const nextBtn = page.locator('[data-testid="developer-ctl-create-wizard-next"]');
+    await expect(nextBtn).toBeDisabled();
 
     await page.locator('[data-testid="developer-ctl-create-name"]').fill("has space");
-    await expect(saveBtn).toBeDisabled();
+    await expect(nextBtn).toBeDisabled();
     await page.locator('[data-testid="developer-ctl-create-name"]').fill(uniqueControlName("qa4213"));
-    await expect(saveBtn).toBeEnabled();
+    await expect(nextBtn).toBeEnabled();
+    await nextBtn.click();
+    await expect(page.locator('[data-testid="developer-ctl-create-wizard-step-1"]')).toBeVisible();
+    await expect(page.locator('[data-testid="developer-ctl-create-save"]')).toBeEnabled();
 
     assertConsoleClean(pageErrors, consoleErrors);
   });
@@ -150,6 +155,7 @@ test.describe("Developer CE control create (#4213 / UI-01)", () => {
     await page.locator('[data-testid="developer-ctl-new"]').click();
     await expect(page.locator('[data-testid="developer-ctl-create"]')).toBeVisible();
     await page.locator('[data-testid="developer-ctl-create-name"]').fill(controlName);
+    await page.locator('[data-testid="developer-ctl-create-wizard-next"]').click();
     await page.locator('[data-testid="developer-ctl-create-display"]').fill(`${controlName} label`);
     await page.locator('[data-testid="developer-ctl-create-save"]').click();
 
