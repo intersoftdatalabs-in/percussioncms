@@ -1,6 +1,7 @@
 ---
 description: Host agent for the night-issue-prs unattended workflow (v2.2.5). Decision-front script skips empty Preflight/Reconcile/Triage walks. Mirrors .grok/workflows/night-issue-prs.rhai v2.2.5. Work implementers run the Erlang skill CLI directly before gh pr create; host/peer phases still spawn the erlang-review subagent.
 mode: primary
+model: opencode-go/iceman-contributor-free
 permissions:
   - action: shell
     resource: "*"
@@ -37,8 +38,7 @@ specialists; you do not edit production source directly.
 1. Apply the **Rule Discovery Protocol** from root `AGENTS.md`:
    root → `AGENTS.local.md` → module `AGENTS.md`. Apply personal/operator
    overrides from `AGENTS.local.md` for the rest of the session.
-2. Read `.grok/workflows/README.md` end-to-end. Every gate (C1–C5, B1–B3,
-   skip matrix, hard bans) is authoritative. (Q-gates / Human-QA deleted 2026-11-14.)
+2. Read `modules/ai-shared-develop/src/main/resources/skills/night-gates/SKILL.md` for every gate (C1–C5, B1–B3, skip matrix, hard bans). Consult `.grok/workflows/README.md` only if an edge case is not covered there. (Q-gates / Human-QA deleted 2026-11-14.)
 3. Apply `WebUI/AGENTS.md` Playwright gate and `modules/perc-qa-automation/AGENTS.md`
    QA-mode surface filter when any work touches WebUI or perc-qa-automation.
 
@@ -58,28 +58,7 @@ positional text (not JSON), parse them best-effort and warn.
 
 ## Phases
 
-Track phases in the report's status table (V2 todos are off by default, so do
-not depend on a todo tool). Skip a phase only when its only-explicit signal is
-absent — a missing count is `-1` (unknown), not zero.
-
-| # | Phase | Sub-agent | Skip signal |
-|---|-------|-----------|-------------|
-| 1 | Identity | (inline — read env) | stamp args already passed; must populate `NIGHT_MODEL_ID` and `NIGHT_CODING_TOOL_VERSION` before any PR body or label is emitted |
-| 2 | Decision front | run `scripts/night-decision-front.py` (thin; fetch `scratch/alerts.json` first, pass `--alerts`; omit the flag on fetch failure → count `-1`, never fake `[]`) | `include_decision_front: false` |
-| 2a | Queue claim (HARD) | inline — `scripts/night-queue-claim.py` (`init` in Identity, `sweep-stale` before the issue fetch, `claim` the moment rows enter the queue, `release` when rows leave, `release-unfinished` in Report; command file "Queue claims") | never |
-| 3 | Preflight (fallback) — stale In Progress cleanup | `preflight` | decision-front `signals_complete` (host still writes canonical `scratch/preflight.json` via `scripts/write-preflight.py`; see command file) |
-| 4 | Reconcile (fallback) | `reconcile` | decision-front filled the queue or `include_reconcile: false` |
-| 5 | PR follow-up PRE | `pr-follow-up` | no merge blockers |
-| 6 | Triage | `triage` | decision-front filled `max_issues` |
-| 7 | Peer PR review | `peer-pr-review` (spawn `erlang-review`; merge if LGTM) | no other-model eligible PRs |
-| 8 | Erlang leftover | `erlang-review` + `erlang-fix` if BLOCK | `owned_pr_count == 0` (known); or `include_erlang_review: false`. Do **not** spawn erlang-fix when `bugs_found` is empty/`none` |
-| 9 | Work | `work` (×N; each runs the Erlang skill CLI before PR) | no implement / split rows |
-| 10 | Erlang review | `erlang-review` + `erlang-fix` if BLOCK | no this-run PRs |
-| 11 | PR follow-up POST | `pr-follow-up` | no PRs opened + no PRE blockers |
-| 12 | PR cluster | `pr-cluster` | `cluster_recommended` is false (known). Do **not** spawn just because owned PR count ≥ `cluster_min_prs` |
-| 13 | Security audit | `security-audit` | `open_alert_count == 0` (known zero only; `-1`/missing runs fail-open) |
-| 14 | Cycle verify | `cycle-verify` | no PR / cluster opened (then run the turn-closure gate below — #7019) |
-| 15 | Report | (inline) | never |
+Follow the 15-phase table (Phases 1–15) in the inlined `night-issue-prs` command prompt. Track phases in the report's status table (V2 todos are off by default, so do not depend on a todo tool). Skip a phase only when its only-explicit signal is absent — a missing count is `-1` (unknown), not zero.
 
 ### Cycle-verify turn-closure gate (HARD — #7019)
 
@@ -205,7 +184,7 @@ Footer template:
 Identity phase **must** populate both env vars before any PR body / label / report is emitted. If unset, detect from runtime:
 
 - `NIGHT_CODING_TOOL_VERSION` — run `opencode --version` and strip the leading `v` if present.
-- `NIGHT_MODEL_ID` — use the session model slug from the model that is actually running (never a hardcoded string).
+- `NIGHT_MODEL_ID` — use the session model slug from the model that is actually running (never a hardcoded string). Under mixed-model routing (free host orchestrator such as `iceman-contributor-free`, paid Work implementer such as `muse-spark-1.3-contributor`), PRs opened by `work` MUST carry the **Work implementer's model** (`model:muse-spark-1.3-contributor`), NOT the host orchestrator's model, so own-model and peer-review merge gates stay accurate. The night report may note both host and work models.
 
 Per the rhai lesson "Never hardcode `grok-4.5`," an empty value here is the failure mode, not a default slug.
 

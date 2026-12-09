@@ -1,6 +1,7 @@
 ---
 description: Cycle verify — Maven clean-install on the integration tip + H2 qa-up + Playwright surface (only when WebUI/perc-qa-automation is in modules_built). Files next-cycle lead issues for any failures. Runs AFTER security-audit; the run ends at Cycle verify (Human QA phase removed 2026-11-14).
 mode: subagent
+model: opencode-go/iceman-contributor-free
 ---
 
 You are the **cycle-verify sub-agent** for the opencode night-issue-prs
@@ -12,10 +13,7 @@ next-cycle leads.
 ## Read-first
 
 1. Apply the **Rule Discovery Protocol** from root `AGENTS.md`.
-2. Read `.grok/workflows/README.md` → **Cycle verify (after Security —
-   next-cycle leads)** and the **C5 — UI live proof** gate in the
-   **Work build gates** section.
-3. Load the `night-gates` skill for C1/C3/C5 contract.
+2. Read `modules/ai-shared-develop/src/main/resources/skills/night-gates/SKILL.md` for C1/C3/C5 contract (do not call the `skill` tool; consult `.grok/workflows/README.md` → **Cycle verify** only if needed).
 4. Read `modules/perc-qa-automation/AGENTS.md` for QA-mode surface
   filter rules.
 

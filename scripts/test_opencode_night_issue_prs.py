@@ -127,6 +127,28 @@ def test_build_env_preserves_caller_night_coding_tool(tmp_path, monkeypatch):
     assert env["NIGHT_CODING_TOOL"] == "OpenCode Custom Build"
 
 
+def test_build_env_sets_opencode_config_content_by_default(tmp_path, monkeypatch):
+    mod = _load_module()
+    monkeypatch.delenv("OPENCODE_CONFIG_CONTENT", raising=False)
+    args = type("Args", (), {"worktree": "", "base_branch": "main", "report_path": "", "keep_mcp": False})()
+    env = mod.build_env(args, tmp_path / "wt", "main", tmp_path / "report.md")
+    cfg = json.loads(env["OPENCODE_CONFIG_CONTENT"])
+    assert cfg["compaction"]["background"] is True
+
+
+def test_build_env_respects_keep_mcp_and_existing_config_content(tmp_path, monkeypatch):
+    mod = _load_module()
+    monkeypatch.delenv("OPENCODE_CONFIG_CONTENT", raising=False)
+    args = type("Args", (), {"worktree": "", "base_branch": "main", "report_path": "", "keep_mcp": True})()
+    env = mod.build_env(args, tmp_path / "wt", "main", tmp_path / "report.md")
+    assert "OPENCODE_CONFIG_CONTENT" not in env
+
+    monkeypatch.setenv("OPENCODE_CONFIG_CONTENT", '{"custom": true}')
+    args2 = type("Args", (), {"worktree": "", "base_branch": "main", "report_path": "", "keep_mcp": False})()
+    env2 = mod.build_env(args2, tmp_path / "wt", "main", tmp_path / "report.md")
+    assert env2["OPENCODE_CONFIG_CONTENT"] == '{"custom": true}'
+
+
 def test_build_opencode_command_minimal():
     mod = _load_module()
     args = type("Args", (), {"model": "", "prompt": "", "command": "night-issue-prs", "max_issues": 3, "base_branch": "main", "max_prs": 6, "include_pr_followup": True})()
