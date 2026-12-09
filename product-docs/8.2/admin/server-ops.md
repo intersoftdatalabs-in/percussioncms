@@ -98,6 +98,14 @@ the running server JVM command line instead (after restarting the service):
 - **Linux / macOS:** `ps -ef | grep UseBASE64Intrinsics`
 - **Windows (PowerShell):** `Get-CimInstance Win32_Process -Filter "Name='java.exe' OR Name='tomcat11.exe'" | Select-Object ProcessId, CommandLine`
 
+### DTS `-security` startup option (Java 25)
+
+The DTS `catalina.sh` `-security` option (`debug` / `run` / `start -security`) no longer
+installs a `SecurityManager` sandbox: JEP 486 removed the Security Manager, and on
+JDK 24+ passing `-Djava.security.manager` hard-fails JVM startup. The option is still
+accepted but starts Catalina **unsandboxed** with a warning. The inert
+`conf/catalina.policy` remains packaged for reference.
+
 ## Health checks
 
 - Login page responds.
