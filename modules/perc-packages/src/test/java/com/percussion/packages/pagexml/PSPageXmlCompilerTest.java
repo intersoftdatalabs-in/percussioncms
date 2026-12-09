@@ -220,9 +220,101 @@ class PSPageXmlCompilerTest {
         "velocityAssembler",
         PSPageXmlCompiler.mapAssembler("Java/global/percussion/assembly/velocityAssembler"));
     assertEquals("htmlAssembler", PSPageXmlCompiler.mapAssembler("htmlAssembler"));
+    assertEquals("markdownAssembler", PSPageXmlCompiler.mapAssembler("markdownAssembler"));
+    assertEquals(
+        "htmlAssembler",
+        PSPageXmlCompiler.mapAssembler("Java/global/percussion/assembly/htmlAssembler"));
+    assertEquals(
+        "markdownAssembler",
+        PSPageXmlCompiler.mapAssembler("Java/global/percussion/assembly/markdownAssembler"));
+    assertEquals(
+        "legacyAssembler",
+        PSPageXmlCompiler.mapAssembler("Java/global/percussion/assembly/xslAssembler"));
     assertEquals(
         "binaryAssembler",
         PSPageXmlCompiler.mapAssembler("Java/global/percussion/assembly/binaryAssembler"));
+  }
+
+  @Test
+  void assemblerExtension_htmlMarkdownAndVelocity() {
+    assertEquals(".html", PSPageXmlCompiler.assemblerExtension("htmlAssembler"));
+    assertEquals(
+        ".html",
+        PSPageXmlCompiler.assemblerExtension("Java/global/percussion/assembly/htmlAssembler"));
+    assertEquals(".md", PSPageXmlCompiler.assemblerExtension("markdownAssembler"));
+    assertEquals(
+        ".md",
+        PSPageXmlCompiler.assemblerExtension(
+            "Java/global/percussion/assembly/markdownAssembler"));
+    assertEquals(".vm", PSPageXmlCompiler.assemblerExtension("pageAssembler"));
+    assertEquals(".vm", PSPageXmlCompiler.assemblerExtension("velocityAssembler"));
+    assertEquals(".vm", PSPageXmlCompiler.assemblerExtension(null));
+    assertEquals(".vm", PSPageXmlCompiler.assemblerExtension("pageDatabaseAssembler"));
+  }
+
+  @Test
+  void compileHtmlAndMarkdown_endToEndAssemblerAndSourceRef() throws Exception {
+    PSPageXmlModel html = parseClasspath("/pagexml/perc.htmlHero.templateDef", "perc.htmlHero.templateDef");
+    assertEquals("perc.htmlHero", html.getName());
+    assertEquals(
+        "Java/global/percussion/assembly/htmlAssembler", html.getAssembler());
+    assertEquals(1, html.getRegionHoles().size());
+    assertEquals("hero-content", html.getRegionHoles().get(0).getRegionId());
+
+    PSPageXmlCompileResult htmlResult =
+        PSPageXmlCompiler.compile(html, baseTemplatesLikeContext());
+    PSComponentPackageManifestValidator.validate(htmlResult.getManifest());
+    PSComponentPackageManifest.TemplateRef htmlTemplate =
+        htmlResult.getManifest().getTemplates().get(0);
+    assertEquals("htmlAssembler", htmlTemplate.getAssembler());
+    assertEquals("page", htmlTemplate.getType());
+    assertEquals("templates/perc.htmlHero.html", htmlTemplate.getSourceRef());
+    assertEquals(1, htmlTemplate.getBindings().size());
+    assertEquals("$title", htmlTemplate.getBindings().get(0).getVariable());
+    assertEquals(1, htmlResult.getManifest().getSlots().size());
+    assertEquals("hero-content", htmlResult.getManifest().getSlots().get(0).getName());
+    assertTrue(
+        htmlResult.getTextArtifacts().containsKey("templates/perc.htmlHero.html"));
+    assertTrue(
+        htmlResult.getTextArtifacts().get("templates/perc.htmlHero.html").contains("${title}"));
+
+    PSPageXmlModel markdown =
+        parseClasspath("/pagexml/perc.mdArticle.templateDef", "perc.mdArticle.templateDef");
+    assertEquals("perc.mdArticle", markdown.getName());
+    assertEquals(
+        "Java/global/percussion/assembly/markdownAssembler", markdown.getAssembler());
+
+    PSPageXmlCompileResult markdownResult =
+        PSPageXmlCompiler.compile(markdown, baseTemplatesLikeContext());
+    PSComponentPackageManifestValidator.validate(markdownResult.getManifest());
+    PSComponentPackageManifest.TemplateRef markdownTemplate =
+        markdownResult.getManifest().getTemplates().get(0);
+    assertEquals("markdownAssembler", markdownTemplate.getAssembler());
+    assertEquals("page", markdownTemplate.getType());
+    assertEquals("templates/perc.mdArticle.md", markdownTemplate.getSourceRef());
+    assertTrue(
+        markdownResult.getTextArtifacts().containsKey("templates/perc.mdArticle.md"));
+    assertTrue(
+        markdownResult
+            .getTextArtifacts()
+            .get("templates/perc.mdArticle.md")
+            .contains("Hello **world**"));
+
+    Path outRoot = tempDir.resolve("html-md-out");
+    PSPageXmlCompiler.writeArtifacts(htmlResult, outRoot.resolve("perc.htmlHero"));
+    PSPageXmlCompiler.writeArtifacts(markdownResult, outRoot.resolve("perc.mdArticle"));
+    assertTrue(
+        Files.isRegularFile(
+            outRoot
+                .resolve("perc.htmlHero")
+                .resolve("templates")
+                .resolve("perc.htmlHero.html")));
+    assertTrue(
+        Files.isRegularFile(
+            outRoot
+                .resolve("perc.mdArticle")
+                .resolve("templates")
+                .resolve("perc.mdArticle.md")));
   }
 
   @Test

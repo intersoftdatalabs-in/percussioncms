@@ -88,6 +88,22 @@ unchanged for site-local custom assemblers **on the legacy-upgrade emit path onl
 (`PSPageXmlTemplateDefEmitter.emit`, native install, dual-ship materialization), so
 customer XML still compiles.
 
+### Template source file convention
+
+The legacy page compiler (`Java code: PSPageXmlCompiler`) stages one template source
+file per manifest, and the file extension follows the normalized assembler id:
+
+| Normalized `assembler` | `sourceRef` |
+|---|---|
+| `htmlAssembler` | `templates/<stem>.html` |
+| `markdownAssembler` | `templates/<stem>.md` |
+| anything else (page, velocity, legacy, dispatch, resource, database, binary) | `templates/<stem>.vm` |
+
+HTML-first sources keep `${path}` placeholders for JEXL binding results (no Velocity
+directives); Markdown sources are CommonMark rendered to HTML after placeholder
+substitution. Author new HTML-first pages as `.html` and new Markdown pages as `.md`
+so the extension matches the assembler that will render them.
+
 Behind migrated definitions there is **no fallback** (slice 3, #5864): the modern-only
 readback (`PSPageXmlManifestReadback`) resolves strictly through the registered catalog
 (`PSPageXmlTemplateDefEmitter.resolveRegisteredAssemblerPath`). A blank assembler no

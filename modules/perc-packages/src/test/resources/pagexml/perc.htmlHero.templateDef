@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="utf-8"?>  <assembly-template id="1">
+    <bindings>
+      <binding variable="$title" expression="$sys.item.getProperty(&quot;rx:title&quot;)"/>
+    </bindings>
+    <template-slot-ids/>
+    <guid>0-4-901</guid>
+    <active-assembly-type>Normal</active-assembly-type>
+    <assembler>Java/global/percussion/assembly/htmlAssembler</assembler>
+    <assembly-url>../assembler/render</assembly-url>
+    <charset>UTF-8</charset>
+    <description>HTML-first hero page (phase-1b parity fixture)</description>
+    <global-template/>
+    <global-template-usage>None</global-template-usage>
+    <label>HTML Hero</label>
+    <location-prefix/>
+    <location-suffix/>
+    <mime-type>text/html</mime-type>
+    <name>perc.htmlHero</name>
+    <output-format>Page</output-format>
+    <publish-when>Default</publish-when>
+    <style-sheet-path/>
+    <template>&lt;article class="hero"&gt;
+  &lt;h1&gt;${title}&lt;/h1&gt;
+  &lt;div id="hero-content" class="perc-region perc-vertical"&gt;
+    &lt;div class="perc-vertical"&gt;
+      #region("hero-content" '' '' '' '')##
+    &lt;/div&gt;
+  &lt;/div&gt;
+&lt;/article&gt;</template>
+    <template-type>Shared</template-type>
+    <type>TEMPLATE</type>
+    <variant>false</variant>
+  </assembly-template>
