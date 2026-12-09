@@ -116,6 +116,88 @@ public final class PSTmxJsCatalog {
   }
 
   /**
+   * Escapes a string for embedding inside a double-quoted <strong>strict JSON</strong> string
+   * literal. Unlike {@link #escapeJs(String)} (which targets JavaScript source and emits {@code
+   * \'} for apostrophes), this method emits a bare apostrophe: {@code \'} is a valid ECMAScript
+   * escape but <strong>not</strong> a valid JSON escape, so {@code JSON.parse} and strict parsers
+   * reject it (GH-7955: {@code tmx.jsp?mode=json} broke on every apostrophe locale). Forward slash
+   * is escaped as {@code \/} (valid JSON) to preserve the {@code &lt;/script&gt;} break-out
+   * mitigation when JSON is inlined in HTML. Never returns {@code null}; never throws for ordinary
+   * catalog text.
+   *
+   * @param input may be {@code null}
+   * @return strict-JSON-escaped string, never {@code null}
+   */
+  public static String escapeJson(String input) {
+    if (input == null || input.isEmpty()) {
+      return input == null ? "" : input;
+    }
+    try {
+      StringBuilder sb = new StringBuilder(input.length() + 16);
+      for (int i = 0; i < input.length(); i++) {
+        char c = input.charAt(i);
+        switch (c) {
+          case '"':
+            sb.append("\\\"");
+            break;
+          case '\\':
+            sb.append("\\\\");
+            break;
+          case '/':
+            sb.append("\\/");
+            break;
+          default:
+            // Apostrophe intentionally passes through: valid unescaped in JSON strings.
+            appendJsonDefault(sb, c);
+        }
+      }
+      return sb.toString();
+    } catch (RuntimeException ex) {
+      // Defensive: catalog endpoint must stay HTTP 200 even if an edge value upsets the escaper.
+      // fallbackEscape emits \' (valid JS, invalid JSON) — restore the bare apostrophe.
+      return fallbackEscape(input).replace("\\'", "'");
+    }
+  }
+
+  /**
+   * Appends the strict-JSON form of a character that is not {@code "}, {@code \}, or {@code /}:
+   * short escapes for {@code \b \f \n \r \t} and {@code U+2028}/{@code U+2029}, {@code \\uXXXX} for
+   * the remaining C0 controls, and the literal character otherwise (including apostrophe).
+   */
+  private static void appendJsonDefault(StringBuilder sb, char c) {
+    switch (c) {
+      case '\b':
+        sb.append("\\b");
+        break;
+      case '\f':
+        sb.append("\\f");
+        break;
+      case '\n':
+        sb.append("\\n");
+        break;
+      case '\r':
+        sb.append("\\r");
+        break;
+      case '\t':
+        sb.append("\\t");
+        break;
+      case '\u2028':
+        sb.append('\\').append("u2028");
+        break;
+      case '\u2029':
+        sb.append('\\').append("u2029");
+        break;
+      default:
+        // Full C0 range (NUL..US) as JSON unicode escapes so the catalog stays valid.
+        if (c < 0x20) {
+          sb.append('\\').append(String.format("u%04x", (int) c));
+        } else {
+          sb.append(c);
+        }
+    }
+  }
+
+  /**
    * Emits comma-separated {@code "key": "value"} entries suitable for a JS object literal body
    * (without surrounding braces). Stable iteration order of {@code accepted} is preserved.
    *
@@ -145,6 +227,8 @@ public final class PSTmxJsCatalog {
 
   /**
    * Emits {@code {"tmxmessages": {"k":"v",...}}} JSON used by {@code tmx.jsp} {@code mode=json}.
+   * Uses {@link #escapeJson(String)} (strict JSON) — never {@link #escapeJs(String)} — so
+   * apostrophe locales parse with {@code JSON.parse} (GH-7955).
    *
    * @param accepted raw key/value map; never {@code null}
    * @return JSON document; never {@code null}
@@ -163,9 +247,9 @@ public final class PSTmxJsCatalog {
       }
       first = false;
       sb.append('"')
-          .append(escapeJs(e.getKey()))
+          .append(escapeJson(e.getKey()))
           .append("\": \"")
-          .append(escapeJs(e.getValue()))
+          .append(escapeJson(e.getValue()))
           .append('"');
     }
     sb.append("}}");
