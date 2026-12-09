@@ -32,11 +32,14 @@ user-control stylesheet from the metadata.
 1. Sign in as **Admin** (write calls require the Admin role).
 2. Open **Developer → CE Controls**, or deep-link
    `spa.jsp?entry=developer&section=ce-controls`.
-3. Click **New user control**. Enter a **name**. Save stays disabled until the
-   name is valid (no spaces, no `*` / `%`; letters, digits, underscore, period,
-   and hyphen). Optional: display name, description, dimension (`single`
-   default, `array`, `table`), choice set (`none` default, `required`,
-   `optional`), and XSL source.
+3. Click **New user control**. The create form is a two-step wizard:
+   **Name** first (Continue stays disabled until the name is valid — no
+   spaces, no `*` / `%`; letters, digits, underscore, period, and hyphen),
+   then **Details and create** (display name, description, dimension
+   (`single` default, `array`, `table`), choice set (`none` default,
+   `required`, `optional`), and XSL source, then the create button).
+   **Back** returns to the name step; **Escape** exits the wizard to the
+   catalog without creating anything.
 4. Click **Create user control**. A duplicate name is **409** and the editor
    shows that the control already exists. An invalid name is **400**. A
    non-Admin session is **403**. After a successful create, the name is
