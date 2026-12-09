@@ -164,6 +164,39 @@ class PSPageXmlMigrationDryRunTest {
   }
 
   @Test
+  void htmlFirstAndMarkdownFixtures_readyWithExpectedAssemblers() throws Exception {
+    Path legacyDir = tempDir.resolve("html-md");
+    Files.createDirectories(legacyDir);
+    for (String fixture : List.of("perc.htmlHero.templateDef", "perc.mdArticle.templateDef")) {
+      String resource = "/pagexml/" + fixture;
+      try (var in = PSPageXmlMigrationDryRunTest.class.getResourceAsStream(resource)) {
+        assertNotNull(in, "missing test resource: " + resource);
+        Files.write(legacyDir.resolve(fixture), in.readAllBytes());
+      }
+    }
+
+    Report report = PSPageXmlMigrationDryRun.dryRun(legacyDir);
+
+    assertEquals(2, report.getTotalCount());
+    assertEquals(2, report.getReadyCount());
+    assertEquals(0, report.getBlockedCount());
+    assertTrue(report.isClean());
+    Entry html = byFile(report, "perc.htmlHero.templateDef");
+    assertNotNull(html);
+    assertEquals(Status.READY, html.getStatus());
+    assertEquals("perc.htmlHero", html.getManifestId());
+    assertEquals("page", html.getTemplateType());
+    assertEquals("htmlAssembler", html.getAssembler());
+    assertEquals(1, html.getSlotCount());
+    Entry markdown = byFile(report, "perc.mdArticle.templateDef");
+    assertNotNull(markdown);
+    assertEquals(Status.READY, markdown.getStatus());
+    assertEquals("perc.mdArticle", markdown.getManifestId());
+    assertEquals("page", markdown.getTemplateType());
+    assertEquals("markdownAssembler", markdown.getAssembler());
+  }
+
+  @Test
   void customAssembler_blockedWithUnregisteredAssemblerReason() throws Exception {
     // Issue #5864: the upgrade compile still parses legacy XML with a site-local custom
     // assembler, but the modern-only readback fails closed — the panel names the blocker.

@@ -80,6 +80,28 @@ class PSHtmlAssemblerTest {
   }
 
   @Test
+  void assembleHtmlFirst_respectsMimetypeBinding() {
+    Map<String, Object> sys = new HashMap<>();
+    sys.put("template", "ok");
+    sys.put("mimetype", "application/xhtml+xml");
+    Map<String, Object> bindings = new HashMap<>();
+    bindings.put("$sys", sys);
+
+    TextAssembleOutcome o = PSTextAssemblerSupport.assembleHtmlFirst(bindings, null);
+    assertTrue(o.success());
+    assertEquals("application/xhtml+xml", o.mimeType());
+    assertTrue(o.contentType().startsWith("application/xhtml+xml"));
+  }
+
+  @Test
+  void assembleHtmlFirst_nullBindingsUseFallback() {
+    TextAssembleOutcome o = PSTextAssemblerSupport.assembleHtmlFirst(null, "<p>static</p>");
+    assertTrue(o.success());
+    assertEquals("<p>static</p>", o.body());
+    assertTrue(o.contentType().startsWith("text/html"));
+  }
+
+  @Test
   void assembleHtmlFirst_respectsCharsetBinding() {
     Map<String, Object> sys = new HashMap<>();
     sys.put("template", "ok");

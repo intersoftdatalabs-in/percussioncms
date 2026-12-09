@@ -68,6 +68,41 @@ class PSMarkdownAssemblerTest {
   }
 
   @Test
+  void assembleMarkdown_respectsCharsetBinding() {
+    Map<String, Object> sys = new HashMap<>();
+    sys.put("template", "ok");
+    sys.put("charset", "ISO-8859-1");
+    Map<String, Object> bindings = new HashMap<>();
+    bindings.put("$sys", sys);
+
+    TextAssembleOutcome o = PSTextAssemblerSupport.assembleMarkdown(bindings, null);
+    assertTrue(o.success());
+    assertEquals("ISO-8859-1", o.charsetName());
+    assertTrue(o.contentType().contains("ISO-8859-1"));
+  }
+
+  @Test
+  void assembleMarkdown_respectsMimetypeBinding() {
+    Map<String, Object> sys = new HashMap<>();
+    sys.put("template", "# T");
+    sys.put("mimetype", "application/xhtml+xml");
+    Map<String, Object> bindings = new HashMap<>();
+    bindings.put("$sys", sys);
+
+    TextAssembleOutcome o = PSTextAssemblerSupport.assembleMarkdown(bindings, null);
+    assertTrue(o.success());
+    assertEquals("application/xhtml+xml", o.mimeType());
+    assertTrue(o.body().contains("<h1>T</h1>"), o.body());
+  }
+
+  @Test
+  void assembleMarkdown_nullBindingsUseFallback() {
+    TextAssembleOutcome o = PSTextAssemblerSupport.assembleMarkdown(null, "# Static");
+    assertTrue(o.success());
+    assertTrue(o.body().contains("<h1>Static</h1>"), o.body());
+  }
+
+  @Test
   void assembleMarkdown_missingTemplateFails() {
     TextAssembleOutcome o = PSTextAssemblerSupport.assembleMarkdown(Map.of(), null);
     assertFalse(o.success());
