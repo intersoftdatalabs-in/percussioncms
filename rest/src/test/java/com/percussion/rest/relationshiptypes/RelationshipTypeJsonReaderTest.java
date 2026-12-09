@@ -50,7 +50,9 @@ class RelationshipTypeJsonReaderTest {
     RelationshipType t =
         RelationshipTypeJsonReader.parse(
             "{\"RelationshipType\":{\"cloneOverrides\":{\"fieldName\":\"sys_title\","
+                // mkd-code-review[paths.hardcoded_sep]: adjudicated intentional (issue #7926, same as #7920) - slashes are the CMS extension-ref logical path, not an OS path.
                 + "\"extensionRef\":\"Java/global/percussion/generic/sys_Literal\","
+                // mkd-code-review[paths.hardcoded_sep]: adjudicated intentional (issue #7926, same as #7920) - slashes are the CMS extension-ref logical path, not an OS path.
                 + "\"extensionParams\":\"cloned\"}}}");
     assertEquals(1, t.getCloneOverrides().size());
     assertEquals("sys_title", t.getCloneOverrides().get(0).getFieldName());
@@ -62,6 +64,7 @@ class RelationshipTypeJsonReaderTest {
     RelationshipType t =
         RelationshipTypeJsonReader.parse(
             "{\"RelationshipType\":{\"cloneOverrides\":[{\"fieldName\":\"sys_title\","
+                // mkd-code-review[paths.hardcoded_sep]: adjudicated intentional (issue #7926, same as #7920) - slashes are the CMS extension-ref logical path, not an OS path.
                 + "\"extensionRef\":\"Java/x\",\"extensionParams\":[\"a\",\"b\"]}]}}");
     assertEquals(1, t.getCloneOverrides().size());
     assertEquals(java.util.List.of("a", "b"), t.getCloneOverrides().get(0).getExtensionParams());
