@@ -349,6 +349,90 @@ function applyUserPropsWrite(
   }
 }
 
+/** Clone-overrides half of writeBody (#7923). */
+function applyCloneOverridesWrite(
+  body: RelationshipTypeWriteBody,
+  overrides: RelationshipTypeCloneOverride[],
+  isNew: boolean,
+): void {
+  // Edit PUT: always send the list (including []). Empty + clearCloneOverrides
+  // clears when JAX-RS/Jackson drops cloneOverrides:[] (same pattern as item-filter clearRules).
+  if (!isNew || overrides.length > 0) {
+    body.cloneOverrides = overrides;
+  }
+  if (!isNew && overrides.length === 0) {
+    body.clearCloneOverrides = true;
+  }
+}
+
+/**
+ * Effects half of writeBody (#7923). Tombstones first (#7928): a remove +
+ * re-add of the same extension ref in one save must delete before the
+ * re-add, or the server rejects the add as a duplicate of the
+ * still-persisted effect.
+ */
+function buildEffectWriteRows(
+  removedEffects: { extensionRef?: string; name?: string }[],
+  effectRows: EffectEditorRow[],
+): RelationshipTypeEffectSummary[] {
+  const rows: RelationshipTypeEffectSummary[] = removedEffects.map((gone) => ({
+    ...gone,
+    removeEffect: true,
+  }));
+  rows.push(...completeEffectRows(effectRows));
+  return rows;
+}
+
+/** Create half of the writeBody identity block (#7923). */
+function applyNewIdentityWrite(
+  body: RelationshipTypeWriteBody,
+  name: string,
+  copyFrom: string,
+  category: string,
+): void {
+  body.name = normalizeRelationshipTypeName(name);
+  const cf = normalizeRelationshipTypeName(copyFrom);
+  if (cf) {
+    body.copyFrom = cf;
+    return;
+  }
+  if (category.trim()) {
+    body.category = category.trim();
+  }
+}
+
+/** Edit half of the writeBody identity block (#7923). */
+function applyEditIdentityWrite(
+  body: RelationshipTypeWriteBody,
+  category: string,
+  detailName: string | undefined,
+): void {
+  if (category.trim()) {
+    body.category = category.trim();
+  }
+  if (detailName) {
+    body.name = detailName;
+  }
+}
+
+/** Identity half of writeBody (#7923): create names vs edit carry-over. */
+function applyIdentityWrite(
+  body: RelationshipTypeWriteBody,
+  opts: {
+    isNew: boolean;
+    name: string;
+    copyFrom: string;
+    category: string;
+    detailName: string | undefined;
+  },
+): void {
+  if (opts.isNew) {
+    applyNewIdentityWrite(body, opts.name, opts.copyFrom, opts.category);
+    return;
+  }
+  applyEditIdentityWrite(body, opts.category, opts.detailName);
+}
+
 function writeErrorFallback(err: unknown, isNew: boolean): string {
   if (isApiError(err)) {
     if (err.status === 409) {
@@ -542,43 +626,19 @@ export function RelationshipTypeDetailPanel({
       useOwnerRevision,
       useDependentRevision,
     };
-    const overrides = completeCloneRows(cloneRows);
-    // Edit PUT: always send the list (including []). Empty + clearCloneOverrides
-    // clears when JAX-RS/Jackson drops cloneOverrides:[] (same pattern as item-filter clearRules).
-    if (!isNew || overrides.length > 0) {
-      body.cloneOverrides = overrides;
-    }
-    if (!isNew && overrides.length === 0) {
-      body.clearCloneOverrides = true;
-    }
+    applyCloneOverridesWrite(body, completeCloneRows(cloneRows), isNew);
     if (!isNew) {
-      // Tombstones first (#7928): a remove + re-add of the same extension ref
-      // in one save must delete before the re-add, or the server rejects the
-      // add as a duplicate of the still-persisted effect.
-      const rows: RelationshipTypeEffectSummary[] = removedEffects.map((gone) => ({
-        ...gone,
-        removeEffect: true,
-      }));
-      rows.push(...completeEffectRows(effectRows));
-      body.effects = rows;
+      // Tombstones first (#7928) — see buildEffectWriteRows.
+      body.effects = buildEffectWriteRows(removedEffects, effectRows);
     }
     applyUserPropsWrite(body, userPropRows, isNew);
-    if (isNew) {
-      body.name = normalizeRelationshipTypeName(name);
-      const cf = normalizeRelationshipTypeName(copyFrom);
-      if (cf) {
-        body.copyFrom = cf;
-      } else if (category.trim()) {
-        body.category = category.trim();
-      }
-    } else {
-      if (category.trim()) {
-        body.category = category.trim();
-      }
-      if (detail?.name) {
-        body.name = detail.name;
-      }
-    }
+    applyIdentityWrite(body, {
+      isNew,
+      name,
+      copyFrom,
+      category,
+      detailName: detail?.name,
+    });
     return body;
   }
 
