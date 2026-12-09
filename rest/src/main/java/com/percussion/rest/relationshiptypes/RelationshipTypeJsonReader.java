@@ -172,26 +172,47 @@ public class RelationshipTypeJsonReader implements MessageBodyReader<Relationshi
     if (row.getFieldName() == null && row.getExtensionRef() == null) {
       return null;
     }
-    JsonNode params = n.get("extensionParams");
-    if (params != null && !params.isNull()) {
-      List<String> values = new ArrayList<>();
-      if (params.isArray()) {
-        for (JsonNode p : params) {
-          values.add(p == null || p.isNull() ? "" : p.asString());
-        }
-      } else if (params.isString() || params.isNumber()) {
-        values.add(params.asString());
-      }
-      row.setExtensionParams(values);
-    }
-    if (n.has("conditions") && !n.get("conditions").isNull()) {
-      row.setConditions(conditionsFromNode(n.get("conditions")));
-    }
-    JsonNode clearConds = n.get("clearConditions");
-    if (clearConds != null && !clearConds.isNull()) {
-      row.setClearConditions(clearConds.asBoolean(false));
-    }
+    bindExtensionParams(row, n);
+    bindOverrideConditions(row, n);
+    bindClearConditions(row, n);
     return row;
+  }
+
+  private static void bindExtensionParams(RelationshipTypeCloneOverride row, JsonNode n) {
+    JsonNode params = n.get("extensionParams");
+    if (params == null || params.isNull()) {
+      return;
+    }
+    row.setExtensionParams(extensionParamsFromNode(params));
+  }
+
+  private static List<String> extensionParamsFromNode(JsonNode params) {
+    List<String> values = new ArrayList<>();
+    if (params.isArray()) {
+      for (JsonNode p : params) {
+        values.add(p == null || p.isNull() ? "" : p.asString());
+      }
+      return values;
+    }
+    if (params.isString() || params.isNumber()) {
+      values.add(params.asString());
+    }
+    return values;
+  }
+
+  private static void bindOverrideConditions(RelationshipTypeCloneOverride row, JsonNode n) {
+    if (!n.has("conditions") || n.get("conditions").isNull()) {
+      return;
+    }
+    row.setConditions(conditionsFromNode(n.get("conditions")));
+  }
+
+  private static void bindClearConditions(RelationshipTypeCloneOverride row, JsonNode n) {
+    JsonNode clearConds = n.get("clearConditions");
+    if (clearConds == null || clearConds.isNull()) {
+      return;
+    }
+    row.setClearConditions(clearConds.asBoolean(false));
   }
 
   static List<RelationshipTypeEffectCondition> conditionsFromNode(JsonNode raw) {
