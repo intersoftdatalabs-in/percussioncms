@@ -150,6 +150,48 @@ public class PSTmxJsCatalogTest {
   }
 
   @Test
+  public void escapeJson_apostropheStaysLiteralAndControlsEscaped() {
+    assertEquals("", PSTmxJsCatalog.escapeJson(null));
+    assertEquals("", PSTmxJsCatalog.escapeJson(""));
+    // GH-7955: apostrophe needs no escape inside double-quoted JSON strings.
+    assertEquals("l'élément", PSTmxJsCatalog.escapeJson("l'élément"));
+    assertEquals(
+        "Désindenter l'élément de liste",
+        PSTmxJsCatalog.escapeJson("Désindenter l'élément de liste"));
+    assertEquals("a\\\"b", PSTmxJsCatalog.escapeJson("a\"b"));
+    assertEquals("a\\\\b", PSTmxJsCatalog.escapeJson("a\\b"));
+    // Forward slash keeps the \/ form: valid JSON and preserves </script> mitigation.
+    assertEquals("a\\/b", PSTmxJsCatalog.escapeJson("a/b"));
+    assertEquals("a\\nb", PSTmxJsCatalog.escapeJson("a\nb"));
+    assertEquals("\\b\\f", PSTmxJsCatalog.escapeJson("\b\f"));
+    // mkd-code-review[paths.hardcoded_sep]: adjudicated intentional (issue #7955) — asserts
+    // JSON unicode-escape output ("\" + "uXXXX"), not an OS path; same as preexisting fallback test.
+    assertEquals("a\\" + "u0000b", PSTmxJsCatalog.escapeJson("a" + (char) 0 + "b"));
+    // mkd-code-review[paths.hardcoded_sep]: adjudicated intentional (issue #7955) — asserts
+    // JSON unicode-escape output, not an OS path; same as preexisting fallback test.
+    assertEquals("a\\" + "u2028b", PSTmxJsCatalog.escapeJson("a" + '\u2028' + "b"));
+  }
+
+  @Test
+  public void toJsonDocument_apostropheLocalesStrictJsonValid() {
+    Map<String, String> map = new LinkedHashMap<>();
+    // Exact fr segment from the GH-7955 report.
+    map.put("perc.ui.editor@Outdent list item", "Désindenter l'élément de liste");
+    // Literal backslash-apostrophe data wart (perc.ui.dashboard@ TUs carry \' in TMX source).
+    map.put("perc.ui.dashboard@Confirm Deletion Question", "Etes-vous sûr de vouloir supprimer le \\'");
+    map.put("perc.ui.quote@Q", "Say \"hi\"\nbye/ok");
+    String json = PSTmxJsCatalog.toJsonDocument(map);
+    assertTrue(json.startsWith("{\"tmxmessages\": {"));
+    assertTrue(json.endsWith("}}"));
+    assertTrue(
+        json.contains("Désindenter l'élément de liste"),
+        "apostrophe must stay literal in JSON output");
+    assertStrictJsonEscapes(json);
+    // mode=js path is unchanged: still valid JS with the \' escape.
+    assertTrue(PSTmxJsCatalog.toJsObjectEntries(map).contains("\\'"));
+  }
+
+  @Test
   public void fallbackEscape_handlesControlsAndQuotes() {
     assertEquals("a\\\"b", PSTmxJsCatalog.fallbackEscape("a\"b"));
     assertEquals("a\\nb", PSTmxJsCatalog.fallbackEscape("a\nb"));
@@ -249,6 +291,82 @@ public class PSTmxJsCatalogTest {
     map.put("perc.ui.b@B", "2");
     String entries = PSTmxJsCatalog.toJsObjectEntries(map);
     assertEquals("\"perc.ui.a@A\": \"1\",\"perc.ui.b@B\": \"2\"", entries);
+  }
+
+  /**
+   * GH-7955 product-TMX leg: for every apostrophe-prone ship locale, the full {@code perc.ui.}
+   * {@code mode=json} document must contain only strict-JSON escapes. Pins the exact reported fr
+   * segment as well.
+   */
+  @Test
+  public void productTmx_apostropheLocales_jsonHasNoInvalidEscapes() throws Exception {
+    Path dir = Paths.get("src", "main", "resources", "i18n").toAbsolutePath().normalize();
+    if (!Files.isDirectory(dir)) {
+      // Source tree not present (e.g. jar-only test run) — skip without failing CI packaging.
+      return;
+    }
+    PSTmxResourceBundle bundle = PSTmxResourceBundle.getInstance();
+    try (Stream<Path> stream = Files.list(dir)) {
+      var files = stream.filter(p -> p.toString().endsWith(".tmx")).sorted().toList();
+      assertFalse(files.isEmpty(), "expected product TMX under " + dir);
+      for (Path f : files) {
+        Document doc = parseFile(f);
+        bundle.addResourcesToCacheForTest(doc);
+      }
+    }
+
+    for (String lang : new String[] {"fr", "de", "it", "es", "pt", "nl", "en-us"}) {
+      Map<String, String> accepted =
+          PSTmxJsCatalog.collectAccepted(bundle, lang, PERC_UI_PREFIX);
+      assertFalse(accepted.isEmpty(), "expected perc.ui. keys for " + lang);
+      assertStrictJsonEscapes(PSTmxJsCatalog.toJsonDocument(accepted), lang);
+    }
+
+    // Pin the exact key/segment from the GH-7955 report.
+    Map<String, String> frEditor =
+        PSTmxJsCatalog.collectAccepted(bundle, "fr", "perc.ui.editor@");
+    assertEquals(
+        "Désindenter l'élément de liste", frEditor.get("perc.ui.editor@Outdent list item"));
+    String frJson = PSTmxJsCatalog.toJsonDocument(frEditor);
+    assertTrue(frJson.contains("Désindenter l'élément de liste"));
+    assertStrictJsonEscapes(frJson, "fr(perc.ui.editor@)");
+  }
+
+  /**
+   * Strict-JSON escape validator: walks every backslash escape in the emitted document and fails
+   * on anything outside the JSON grammar ({@code " \ / b f n r t} or {@code uXXXX}). In
+   * particular {@code \'} (valid JS, invalid JSON — the GH-7955 defect) fails here.
+   */
+  private static void assertStrictJsonEscapes(String json, String lang) {
+    String validSingle = "\"\\/bfnrt";
+    for (int i = 0; i < json.length(); i++) {
+      if (json.charAt(i) != '\\') {
+        continue;
+      }
+      assertTrue(i + 1 < json.length(), "trailing backslash in JSON document for " + lang);
+      char e = json.charAt(++i);
+      if (e == 'u') {
+        assertTrue(i + 4 < json.length(), "truncated \\u escape for " + lang);
+        for (int k = 1; k <= 4; k++) {
+          char h = json.charAt(i + k);
+          assertTrue(
+              (h >= '0' && h <= '9') || (h >= 'a' && h <= 'f') || (h >= 'A' && h <= 'F'),
+              "non-hex in \\u escape at index " + i + " for " + lang + ": " + snippet(json));
+        }
+        i += 4;
+      } else {
+        assertTrue(
+            validSingle.indexOf(e) >= 0,
+            // mkd-code-review[paths.hardcoded_sep]: adjudicated intentional (issue #7955) —
+            // backslashes build a failure-diagnostic message, not an OS path.
+            "invalid JSON escape \\" + e + " at index " + (i - 1) + " for " + lang + ": "
+                + snippet(json));
+      }
+    }
+  }
+
+  private static void assertStrictJsonEscapes(String json) {
+    assertStrictJsonEscapes(json, "test");
   }
 
   private static String snippet(String v) {
