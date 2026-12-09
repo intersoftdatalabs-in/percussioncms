@@ -39,6 +39,11 @@ public class PipelineExecuteResult {
   private List<Map<String, Object>> rows = new ArrayList<>();
   private List<String> hookTrace = new ArrayList<>();
   private Map<String, Object> meta = new LinkedHashMap<>();
+  /**
+   * Paging metadata (counts + page links) for a paged query read, or {@code null} for
+   * unpaged reads (inventory §5.5 PAG-03).
+   */
+  private PipelinePagingMeta paging;
   /** HTML produced by result-page XSL merge when the request asked for HTML. */
   private String html;
   /** Untransformed row XML when the request asked for XML (no XSL). */
@@ -117,6 +122,14 @@ public class PipelineExecuteResult {
     this.meta = meta != null ? new LinkedHashMap<>(meta) : new LinkedHashMap<>();
   }
 
+  public PipelinePagingMeta getPaging() {
+    return paging;
+  }
+
+  public void setPaging(PipelinePagingMeta paging) {
+    this.paging = paging;
+  }
+
   public String getHtml() {
     return html;
   }
@@ -150,6 +163,7 @@ public class PipelineExecuteResult {
         && Objects.equals(rows, that.rows)
         && Objects.equals(hookTrace, that.hookTrace)
         && Objects.equals(meta, that.meta)
+        && Objects.equals(paging, that.paging)
         && Objects.equals(html, that.html)
         && Objects.equals(xml, that.xml);
   }
@@ -166,6 +180,7 @@ public class PipelineExecuteResult {
         rows,
         hookTrace,
         meta,
+        paging,
         html,
         xml);
   }

@@ -75,6 +75,16 @@ public class PipelineExecuteRequest {
   private String requestExtension;
   /** Optional Accept hint ({@code text/html} applies the result-page XSL). */
   private String accept;
+  /**
+   * Optional 1-based page number for paged query reads (PAG-03). {@code null} (and a
+   * {@code null} pageSize) means unpaged: every row returns with no paging metadata.
+   */
+  private Integer page;
+  /**
+   * Optional page size for paged query reads (PAG-03). Must be {@code >= 1} when set.
+   * Capped by the resource pager {@code maxRowsPerPage} when that stage is present.
+   */
+  private Integer pageSize;
 
   public static PipelineExecuteRequest ofParams(Map<String, Object> params) {
     PipelineExecuteRequest req = new PipelineExecuteRequest();
@@ -140,6 +150,22 @@ public class PipelineExecuteRequest {
     this.accept = accept;
   }
 
+  public Integer getPage() {
+    return page;
+  }
+
+  public void setPage(Integer page) {
+    this.page = page;
+  }
+
+  public Integer getPageSize() {
+    return pageSize;
+  }
+
+  public void setPageSize(Integer pageSize) {
+    this.pageSize = pageSize;
+  }
+
   @Override
   public boolean equals(Object o) {
     if (this == o) {
@@ -153,11 +179,14 @@ public class PipelineExecuteRequest {
         && Objects.equals(rows, that.rows)
         && Objects.equals(keyColumns, that.keyColumns)
         && Objects.equals(requestExtension, that.requestExtension)
-        && Objects.equals(accept, that.accept);
+        && Objects.equals(accept, that.accept)
+        && Objects.equals(page, that.page)
+        && Objects.equals(pageSize, that.pageSize);
   }
 
   @Override
   public int hashCode() {
-    return Objects.hash(operation, params, rows, keyColumns, requestExtension, accept);
+    return Objects.hash(operation, params, rows, keyColumns, requestExtension, accept, page,
+        pageSize);
   }
 }

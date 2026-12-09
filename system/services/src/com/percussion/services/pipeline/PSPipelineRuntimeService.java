@@ -27,9 +27,11 @@ import com.percussion.services.pipeline.http.PSPipelineHttpAdapter;
 import com.percussion.services.pipeline.model.BackendTankStageIr;
 import com.percussion.services.pipeline.model.FilterGroupIr;
 import com.percussion.services.pipeline.model.PipelineBinaryPayload;
+import com.percussion.services.pipeline.model.PagerStageIr;
 import com.percussion.services.pipeline.model.PipelineExecuteRequest;
 import com.percussion.services.pipeline.model.PipelineExecuteResult;
 import com.percussion.services.pipeline.model.PipelineIrDocument;
+import com.percussion.services.pipeline.model.PipelinePagingMeta;
 import com.percussion.services.pipeline.model.PipelineRequestTrace;
 import com.percussion.services.pipeline.model.PipelineRequestTraceStage;
 import com.percussion.services.pipeline.model.PipelineResourceIr;
@@ -172,6 +174,9 @@ public class PSPipelineRuntimeService implements IPSPipelineRuntimeService {
               + (resourceName != null ? ": " + resourceName : ""));
     }
     PipelineExecuteRequest req = request != null ? request : PipelineExecuteRequest.empty();
+    // PAG-03: fail closed on invalid paging before hooks, webhooks, or adapters run so a
+    // rejected page/pageSize executes nothing (Codex P2, #7937).
+    validatePagingRequest(req);
     boolean tracing = document.getApp() != null && document.getApp().isTracingEnabled();
     StageClock clock = tracing ? new StageClock() : null;
     String appName = document.getApp() != null ? document.getApp().getName() : null;
@@ -260,6 +265,11 @@ public class PSPipelineRuntimeService implements IPSPipelineRuntimeService {
       }
       if (clock != null) {
         clock.stage("adapter", "ok", result.getOperation());
+      }
+      // PAG-03: paged query reads slice rows + expose counts/links before XSL merge so the
+      // merged page reflects the served page. Binary/update kinds never page.
+      if ("query".equals(result.getOperation()) || "http-query".equals(result.getOperation())) {
+        applyPaging(result, resource, req);
       }
       applyResultPageHtml(resource, req, result, clock);
 
@@ -394,6 +404,129 @@ public class PSPipelineRuntimeService implements IPSPipelineRuntimeService {
     if (clock != null) {
       clock.stage("resultPage", "ok", page.resolvedMimeType());
     }
+  }
+
+  /**
+   * PAG-03: slice a paged query read and expose paging metadata (counts + page links) on the
+   * result. No-op when the request carries neither {@code page} nor {@code pageSize} (unpaged
+   * reads keep every row and no block). Pager-stage caps apply when the resource carries a
+   * native pager stage: effective size honors {@code maxRowsPerPage} and page count honors
+   * {@code maxPages}; the link window honors {@code maxPageLinks} (all pages otherwise).
+   */
+  private static void applyPaging(
+      PipelineExecuteResult result, PipelineResourceIr resource, PipelineExecuteRequest req)
+      throws PSPipelineIrException {
+    Integer requestedPage = req.getPage();
+    Integer requestedSize = req.getPageSize();
+    if (requestedPage == null && requestedSize == null) {
+      return;
+    }
+    PagerStageIr pager = resource.getStages() != null ? resource.getStages().getPager() : null;
+    boolean pagerPresent = pager != null && pager.isPresent();
+    int pagerSize = pagerPresent ? pager.getMaxRowsPerPage() : -1;
+    int pagerMaxPages = pagerPresent ? pager.getMaxPages() : -1;
+    int pagerMaxLinks = pagerPresent ? pager.getMaxPageLinks() : -1;
+
+    List<Map<String, Object>> rows = result.getRows() != null ? result.getRows() : List.of();
+    int totalCount = rows.size();
+    int pageSize = resolvePagingSize(requestedSize, pagerSize, totalCount);
+    int totalPages = resolvePagingPages(totalCount, pageSize, pagerMaxPages);
+    int page = clampPagingPage(requestedPage, totalPages);
+    // Overflow-safe bounds (Codex P2, #7937): pageSize up to Integer.MAX_VALUE must not
+    // wrap the slice math; every bound is capped by totalCount (a list size).
+    long servedLimit = Math.min((long) totalCount, (long) totalPages * (long) pageSize);
+    long fromLong = Math.min((long) (page - 1) * (long) pageSize, servedLimit);
+    long toLong = Math.min(fromLong + (long) pageSize, servedLimit);
+    int from = (int) fromLong;
+    int to = (int) toLong;
+    result.setRows(new ArrayList<>(rows.subList(from, to)));
+    result.setPaging(buildPagingMeta(page, pageSize, totalCount, totalPages, pagerMaxLinks));
+  }
+
+  /**
+   * Fail-closed paging shape check shared by the pre-hook gate and the slicing helpers:
+   * explicit {@code page}/{@code pageSize} must be {@code >= 1}. Absent values mean
+   * unpaged/defaulted, never invalid.
+   */
+  private static void validatePagingRequest(PipelineExecuteRequest req)
+      throws PSPipelineIrException {
+    if (req.getPage() != null && req.getPage() < 1) {
+      throw new PSPipelineIrException("Pipeline paging page must be >= 1");
+    }
+    if (req.getPageSize() != null && req.getPageSize() < 1) {
+      throw new PSPipelineIrException("Pipeline paging pageSize must be >= 1");
+    }
+  }
+
+  /** Fail-closed page/pageSize resolution: explicit values must be {@code >= 1}. */
+  private static int resolvePagingSize(Integer requestedSize, int pagerSize, int totalCount)
+      throws PSPipelineIrException {
+    if (requestedSize != null && requestedSize < 1) {
+      throw new PSPipelineIrException("Pipeline paging pageSize must be >= 1");
+    }
+    int pageSize;
+    if (requestedSize != null) {
+      pageSize = requestedSize;
+    } else if (pagerSize > 0) {
+      pageSize = pagerSize;
+    } else {
+      pageSize = totalCount;
+    }
+    if (pageSize < 1) {
+      // Empty result defaulting its size: one empty page, totals still reported.
+      pageSize = 1;
+    }
+    if (pagerSize > 0) {
+      pageSize = Math.min(pageSize, pagerSize);
+    }
+    return pageSize;
+  }
+
+  /** Fail-closed page resolution: explicit values must be {@code >= 1}; past-end clamps. */
+  private static int clampPagingPage(Integer requestedPage, int totalPages)
+      throws PSPipelineIrException {
+    if (requestedPage != null && requestedPage < 1) {
+      throw new PSPipelineIrException("Pipeline paging page must be >= 1");
+    }
+    int page = requestedPage != null ? requestedPage : 1;
+    return Math.min(Math.max(page, 1), Math.max(totalPages, 1));
+  }
+
+  private static int resolvePagingPages(int totalCount, int pageSize, int pagerMaxPages) {
+    // Long arithmetic: pageSize near Integer.MAX_VALUE must not wrap the count (Codex P2).
+    long totalPagesLong =
+        totalCount == 0 ? 0 : (totalCount + (long) pageSize - 1) / (long) pageSize;
+    int totalPages = (int) Math.min(totalPagesLong, totalCount);
+    if (pagerMaxPages > 0) {
+      totalPages = Math.min(totalPages, pagerMaxPages);
+    }
+    return totalPages;
+  }
+
+  /** Counts plus page-number links; the window honors the pager {@code maxPageLinks}. */
+  private static PipelinePagingMeta buildPagingMeta(
+      int page, int pageSize, int totalCount, int totalPages, int pagerMaxLinks) {
+    PipelinePagingMeta paging = new PipelinePagingMeta();
+    paging.setPage(page);
+    paging.setPageSize(pageSize);
+    paging.setTotalCount(totalCount);
+    paging.setTotalPages(totalPages);
+    if (totalPages < 1) {
+      return paging;
+    }
+    paging.setFirst(1);
+    paging.setLast(totalPages);
+    paging.setPrev(page > 1 ? page - 1 : null);
+    paging.setNext(page < totalPages ? page + 1 : null);
+    int window = pagerMaxLinks > 0 ? pagerMaxLinks : totalPages;
+    int start = Math.max(1, Math.min(page - window / 2, totalPages - window + 1));
+    int end = Math.min(totalPages, start + window - 1);
+    List<Integer> pages = new ArrayList<>();
+    for (int p = start; p <= end; p++) {
+      pages.add(p);
+    }
+    paging.setPages(pages);
+    return paging;
   }
 
   private static List<Map<String, Object>> applyHttpFilterGroup(

@@ -688,6 +688,8 @@ public class PipelinesAdaptor implements IPipelinesAdaptor {
     exec.setRows(req.getRows());
     exec.setOperation(req.getOperation());
     exec.setKeyColumns(req.getKeyColumns());
+    exec.setPage(req.getPage());
+    exec.setPageSize(req.getPageSize());
     try {
       PipelineExecuteResult result = runtime.execute(doc, resource, exec);
       PipelineTestInvokeResult out = new PipelineTestInvokeResult();

@@ -144,6 +144,156 @@ class PSPipelineRuntimeServiceTest {
   }
 
   @Test
+  @DisplayName("query: unpaged read returns every row with no paging block")
+  void executeQuery_unpagedHasNoPagingMeta() throws Exception {
+    PipelineIrDocument doc = nativeQueryDoc("unpagedApp", "DatasetQ");
+    irService.save(doc);
+
+    IPSPipelineRuntimeService runtime = new PSPipelineRuntimeService(irService, sqlAdapter);
+    PipelineExecuteResult result =
+        runtime.execute("unpagedApp", "DatasetQ", PipelineExecuteRequest.empty());
+
+    assertEquals(3, result.getRowCount());
+    assertNull(result.getPaging());
+  }
+
+  @Test
+  @DisplayName("paging (PAG-03): pageSize slices rows and exposes counts + links")
+  void executeQuery_pagedExposesPagingMeta() throws Exception {
+    PipelineIrDocument doc = nativeQueryDoc("pagedApp", "DatasetQ");
+    irService.save(doc);
+
+    IPSPipelineRuntimeService runtime = new PSPipelineRuntimeService(irService, sqlAdapter);
+    PipelineExecuteRequest req = PipelineExecuteRequest.empty();
+    req.setPage(2);
+    req.setPageSize(1);
+    PipelineExecuteResult result = runtime.execute("pagedApp", "DatasetQ", req);
+
+    assertEquals(1, result.getRowCount());
+    assertEquals(1, result.getRows().size());
+    assertNotNull(result.getPaging());
+    assertEquals(2, result.getPaging().getPage());
+    assertEquals(1, result.getPaging().getPageSize());
+    assertEquals(3, result.getPaging().getTotalCount());
+    assertEquals(3, result.getPaging().getTotalPages());
+    assertEquals(Integer.valueOf(1), result.getPaging().getFirst());
+    assertEquals(Integer.valueOf(1), result.getPaging().getPrev());
+    assertEquals(Integer.valueOf(3), result.getPaging().getNext());
+    assertEquals(Integer.valueOf(3), result.getPaging().getLast());
+    assertEquals(List.of(1, 2, 3), result.getPaging().getPages());
+
+    String json = PSPipelineExecuteJsonCodec.toJson(result);
+    assertTrue(json.contains("\"paging\""));
+    assertTrue(json.contains("\"totalCount\""));
+    PipelineExecuteResult roundTrip = PSPipelineExecuteJsonCodec.resultFromJson(json);
+    assertNotNull(roundTrip.getPaging());
+    assertEquals(3, roundTrip.getPaging().getTotalCount());
+  }
+
+  @Test
+  @DisplayName("paging (PAG-03): pager stage caps size/pages and bounds the link window")
+  void executeQuery_pagerStageCapsPaging() throws Exception {
+    PipelineIrDocument doc = nativeQueryDoc("cappedApp", "DatasetQ");
+    PipelineResourceIr res = doc.findResource("DatasetQ");
+    res.getStages().getPager().setPresent(true);
+    res.getStages().getPager().setMaxRowsPerPage(2);
+    res.getStages().getPager().setMaxPages(1);
+    res.getStages().getPager().setMaxPageLinks(1);
+
+    IPSPipelineRuntimeService runtime = new PSPipelineRuntimeService(irService, sqlAdapter);
+    PipelineExecuteRequest req = PipelineExecuteRequest.empty();
+    req.setPageSize(25);
+    PipelineExecuteResult result = runtime.execute(doc, res, req);
+
+    // Requested 25 capped to the pager maxRowsPerPage; maxPages truncates to one page.
+    assertEquals(2, result.getRowCount());
+    assertNotNull(result.getPaging());
+    assertEquals(1, result.getPaging().getPage());
+    assertEquals(2, result.getPaging().getPageSize());
+    assertEquals(3, result.getPaging().getTotalCount());
+    assertEquals(1, result.getPaging().getTotalPages());
+    assertNull(result.getPaging().getPrev());
+    assertNull(result.getPaging().getNext());
+    assertEquals(List.of(1), result.getPaging().getPages());
+  }
+
+  @Test
+  @DisplayName("paging (PAG-03): page past the end clamps to the last page")
+  void executeQuery_pagePastEndClampsToLastPage() throws Exception {
+    PipelineIrDocument doc = nativeQueryDoc("clampApp", "DatasetQ");
+    irService.save(doc);
+
+    IPSPipelineRuntimeService runtime = new PSPipelineRuntimeService(irService, sqlAdapter);
+    PipelineExecuteRequest req = PipelineExecuteRequest.empty();
+    req.setPage(9);
+    req.setPageSize(2);
+    PipelineExecuteResult result = runtime.execute("clampApp", "DatasetQ", req);
+
+    assertNotNull(result.getPaging());
+    assertEquals(2, result.getPaging().getPage());
+    assertEquals(2, result.getPaging().getTotalPages());
+    assertEquals(1, result.getRows().size());
+  }
+
+  @Test
+  @DisplayName("paging (PAG-03): page/pageSize below 1 fail closed")
+  void executeQuery_invalidPagingFailsClosed() throws Exception {
+    PipelineIrDocument doc = nativeQueryDoc("badPageApp", "DatasetQ");
+    irService.save(doc);
+
+    IPSPipelineRuntimeService runtime = new PSPipelineRuntimeService(irService, sqlAdapter);
+    PipelineExecuteRequest badPage = PipelineExecuteRequest.empty();
+    badPage.setPage(0);
+    badPage.setPageSize(2);
+    assertThrows(
+        PSPipelineIrException.class, () -> runtime.execute("badPageApp", "DatasetQ", badPage));
+    PipelineExecuteRequest badSize = PipelineExecuteRequest.empty();
+    badSize.setPageSize(0);
+    assertThrows(
+        PSPipelineIrException.class, () -> runtime.execute("badPageApp", "DatasetQ", badSize));
+  }
+
+  @Test
+  @DisplayName("paging (PAG-03): invalid paging rejects before hooks or adapters run")
+  void executeQuery_invalidPagingSkipsHooksAndAdapters() throws Exception {
+    PipelineIrDocument doc = nativeQueryDoc("earlyRejectApp", "DatasetQ");
+    irService.save(doc);
+    AtomicInteger hookCalls = new AtomicInteger();
+    IPSPipelinePreExecuteHook counting = ctx -> hookCalls.incrementAndGet();
+    IPSPipelineRuntimeService runtime =
+        new PSPipelineRuntimeService(
+            irService, sqlAdapter, new PSPipelineHttpAdapter(), List.of(counting), List.of());
+
+    PipelineExecuteRequest badPage = PipelineExecuteRequest.empty();
+    badPage.setPage(0);
+    badPage.setPageSize(2);
+    assertThrows(
+        PSPipelineIrException.class,
+        () -> runtime.execute("earlyRejectApp", "DatasetQ", badPage));
+    assertEquals(0, hookCalls.get());
+  }
+
+  @Test
+  @DisplayName("paging (PAG-03): huge pageSize never overflows the slice math")
+  void executeQuery_hugePageSizeServesOnePage() throws Exception {
+    PipelineIrDocument doc = nativeQueryDoc("hugePageApp", "DatasetQ");
+    irService.save(doc);
+
+    IPSPipelineRuntimeService runtime = new PSPipelineRuntimeService(irService, sqlAdapter);
+    PipelineExecuteRequest req = PipelineExecuteRequest.empty();
+    req.setPageSize(Integer.MAX_VALUE);
+    PipelineExecuteResult result = runtime.execute("hugePageApp", "DatasetQ", req);
+
+    assertEquals(3, result.getRowCount());
+    assertNotNull(result.getPaging());
+    assertEquals(1, result.getPaging().getPage());
+    assertEquals(Integer.MAX_VALUE, result.getPaging().getPageSize());
+    assertEquals(3, result.getPaging().getTotalCount());
+    assertEquals(1, result.getPaging().getTotalPages());
+    assertEquals(List.of(1), result.getPaging().getPages());
+  }
+
+  @Test
   @DisplayName("query: load saved IR and execute end-to-end")
   void execute_fromSavedIr() throws Exception {
     PipelineIrDocument doc = nativeQueryDoc("savedApp", "R1");

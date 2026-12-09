@@ -1534,6 +1534,36 @@ class PipelinesAdaptorTest {
   }
 
   @Test
+  void testInvoke_forwardsPagingToExecute() throws Exception {
+    IPSPipelineRuntimeService runtime = mock(IPSPipelineRuntimeService.class);
+    IPSPipelineIrService ir = mock(IPSPipelineIrService.class);
+    when(ir.load("lookupApp")).thenReturn(Optional.of(nativeDoc("lookupApp", "DatasetQ", "QUERY")));
+    when(runtime.execute(
+            any(PipelineIrDocument.class),
+            any(PipelineResourceIr.class),
+            any(PipelineExecuteRequest.class)))
+        .thenReturn(new PipelineExecuteResult());
+
+    PipelinesAdaptor adaptor =
+        new PipelinesAdaptor(tok -> new PSApplicationSummary[0], () -> runtime, () -> ir, null);
+    PipelineTestInvokeRequest body = new PipelineTestInvokeRequest();
+    body.setPage(2);
+    body.setPageSize(10);
+    adaptor.testInvoke(
+        URI.create("http://localhost/services/"), "lookupApp", "DatasetQ", body);
+
+    ArgumentCaptor<PipelineExecuteRequest> reqCap =
+        ArgumentCaptor.forClass(PipelineExecuteRequest.class);
+    verify(runtime)
+        .execute(
+            any(PipelineIrDocument.class),
+            any(PipelineResourceIr.class),
+            reqCap.capture());
+    assertEquals(Integer.valueOf(2), reqCap.getValue().getPage());
+    assertEquals(Integer.valueOf(10), reqCap.getValue().getPageSize());
+  }
+
+  @Test
   void testInvoke_traceUriEncodesSpecialNameCharacters() {
     assertEquals(
         "/services/pipelines/catalog%23v2/lastTrace",

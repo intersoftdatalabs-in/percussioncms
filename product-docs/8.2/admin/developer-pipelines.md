@@ -339,8 +339,24 @@ Integrator notes: [REST API — Pipelines](id:developer-rest).
    pager values win; classic result-pager settings and query-pipe sort columns
    fill the gap for resources without a native stage. A resource without
    paging shows the named empty state; an unknown application or resource is
-   **404**. The read never mutates classic XML Applications, and runtime
-   paging metadata on execute results remains a later slice.
+   **404**. The read never mutates classic XML Applications.
+
+## Product path — paging metadata on execute results
+
+1. As **Admin**, open an application detail page and enter a **resource** name
+   in **Test invoke** (data-set names are offered when present).
+2. In **Request JSON**, add `"page"` (1-based) and `"pageSize"`, for example
+   `{ "params": {}, "page": 1, "pageSize": 1 }`. A request without both
+   stays unpaged: every row returns and no paging block is attached.
+3. Choose **Invoke**. The execute result JSON carries a `paging` block with
+   the served `page` / `pageSize`, `totalCount` / `totalPages` counts, and
+   page-number links (`first` / `prev` / `next` / `last` plus the `pages`
+   link window). The response viewer renders a **Page X of Y · N total rows**
+   summary above the JSON. The served page size never exceeds the resource
+   pager **Max rows per page**, and the page count never exceeds **Max
+   pages**, when the resource carries pager settings.
+4. A `page` or `pageSize` below 1 fails closed with **400** and nothing
+   executes. A page past the last page serves the last page with its totals.
 
 ## Product path — HTTP webhook hooks
 

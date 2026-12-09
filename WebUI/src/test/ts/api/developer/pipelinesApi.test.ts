@@ -334,12 +334,14 @@ describe("pipelinesApi wave 3 execute + validation", () => {
     });
     const out = await executeResource("app with spaces", "res/one", {
       params: { TYPE: "workflow" },
+      page: 2,
+      pageSize: 1,
     });
     expect(String(spy.mock.calls[0][0])).toContain(
       `/pipelines/${encodeURIComponent("app with spaces")}/resources/${encodeURIComponent("res/one")}/execute`,
     );
     expect(spy.mock.calls[0][1]).toEqual({
-      PipelineExecuteRequest: { params: { TYPE: "workflow" } },
+      PipelineExecuteRequest: { params: { TYPE: "workflow" }, page: 2, pageSize: 1 },
     });
     expect(out.rowCount).toBe(1);
     expect(out.rows?.[0]).toEqual({ TYPE: "workflow" });
@@ -440,12 +442,19 @@ describe("pipelinesApi Slice C part 2 test-invoke + REST adapter fields", () => 
     const out = await testInvokeResource("app with spaces", "res/one", {
       params: { TYPE: "workflow" },
       confirm: false,
+      page: 2,
+      pageSize: 1,
     });
     expect(String(spy.mock.calls[0][0])).toContain(
       `/pipelines/${encodeURIComponent("app with spaces")}/resources/${encodeURIComponent("res/one")}/testInvoke`,
     );
     expect(spy.mock.calls[0][1]).toEqual({
-      PipelineTestInvokeRequest: { params: { TYPE: "workflow" }, confirm: false },
+      PipelineTestInvokeRequest: {
+        params: { TYPE: "workflow" },
+        confirm: false,
+        page: 2,
+        pageSize: 1,
+      },
     });
     expect(out.result?.operation).toBe("http-query");
     expect(out.traceUri).toBe("pipelines/app/lastTrace");
