@@ -146,11 +146,25 @@ public class PSUser extends PSAbstractNamedObject {
     this.providerType = providerType;
   }
 
+  /**
+   * Field copy. Do not call {@code super.clone()}: the WAR can load {@code perc-system}'s {@code
+   * PSAbstractDataObject}, which has no {@code clone()}, so {@code Object.clone()} throws {@code
+   * CloneNotSupportedException} after the user is already persisted (issue #7975). Same pattern as
+   * {@code PSRole.clone()}.
+   */
   @Override
   public PSUser clone() throws CloneNotSupportedException {
-    var user = (PSUser) super.clone();
+    var user = new PSUser();
+    user.setName(this.getName());
+    user.setPassword(this.getPassword());
+    user.setEmail(this.getEmail());
+    user.setProviderType(this.getProviderType());
+    user.setCreateUser(this.isCreateUser());
     if (this.getRoles() != null) {
       user.setRoles(new ArrayList<>(this.getRoles()));
+    } else {
+      // PSUser() defaults roles to []; preserve an explicit null like the old BeanUtils copy did.
+      user.setRoles(null);
     }
     return user;
   }
