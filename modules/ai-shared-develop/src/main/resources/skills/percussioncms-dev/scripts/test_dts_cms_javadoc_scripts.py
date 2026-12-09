@@ -341,7 +341,7 @@ class TestGenerateJavadocStubs(unittest.TestCase):
     def test_detect_jdk_version_default_when_no_pom(self):
         self.assertEqual(
             _GENERATE_JAVADOC_STUBS._detect_jdk_version(Path(self.td.name)),
-            "21",  # DEFAULT_JDK_VERSION
+            "25",  # DEFAULT_JDK_VERSION
         )
 
     def test_detect_jdk_version_first_match_only(self):

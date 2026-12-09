@@ -1,6 +1,6 @@
 # Release Audit Pipeline
 
-The `release-audit/` pipeline inventories every non-dependabot PR merged into a tagged release of `development-8.1.x`, classifies each PR against the `development` branch (JDK 21 / Jakarta EE 10), and emits a prioritized migration backlog plus a reviewable Markdown summary.
+The `release-audit/` pipeline inventories every non-dependabot PR merged into a tagged release of `development-8.1.x`, classifies each PR against the `development` branch (JDK 25 / Jakarta EE 10), and emits a prioritized migration backlog plus a reviewable Markdown summary.
 
 This is the audit deliverable for spec **005-migrate-8.1.7-changes** — migrate v8.1.7 changes to the 8.2 development branch.
 

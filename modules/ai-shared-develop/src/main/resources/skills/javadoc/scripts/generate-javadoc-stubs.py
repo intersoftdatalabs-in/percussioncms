@@ -49,7 +49,7 @@ EXIT_OK = 0
 EXIT_INVOCATION = 1
 EXIT_INPUT_MISSING = 2
 
-DEFAULT_JDK_VERSION = "21"
+DEFAULT_JDK_VERSION = "25"
 
 # Match a single-line method declaration starting with public/protected/
 # private + optional static + a return type + identifier + parentheses.
