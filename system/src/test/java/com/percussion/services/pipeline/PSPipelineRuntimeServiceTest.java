@@ -78,6 +78,8 @@ class PSPipelineRuntimeServiceTest {
       // Quote identifiers: VALUE (and others) are reserved in modern H2.
       st.execute(
           "CREATE TABLE \"PSX_ADMINLOOKUP\" ("
+              // mkd-code-review[paths.hardcoded_sep]: adjudicated false positive (issue #7940) —
+              // backslash chars here are Java string escapes quoting SQL identifiers, not a path join.
               + "\"TYPE\" VARCHAR(64), \"NAME\" VARCHAR(128), \"LOOKUPVALUE\" VARCHAR(256))");
       st.execute(
           "INSERT INTO \"PSX_ADMINLOOKUP\" (\"TYPE\", \"NAME\", \"LOOKUPVALUE\") VALUES "
@@ -86,6 +88,8 @@ class PSPipelineRuntimeServiceTest {
               + "('locale', 'en-us', 'en')");
       st.execute(
           "CREATE TABLE \"PSX_LOOKUP_EXTRA\" ("
+              // mkd-code-review[paths.hardcoded_sep]: adjudicated false positive (issue #7940) —
+              // backslash chars here are Java string escapes quoting SQL identifiers, not a path join.
               + "\"LOOKUP_NAME\" VARCHAR(128), \"NOTE\" VARCHAR(256))");
       st.execute(
           "INSERT INTO \"PSX_LOOKUP_EXTRA\" (\"LOOKUP_NAME\", \"NOTE\") VALUES "
@@ -1511,6 +1515,8 @@ class PSPipelineRuntimeServiceTest {
     PipelineExecuteRequest req =
         PSPipelineExecuteJsonCodec.requestFromJson(
             "{\"operation\":\"update\",\"keyColumns\":[\"TYPE\",\"NAME\"],"
+                // mkd-code-review[paths.hardcoded_sep]: adjudicated false positive (issue #7940) —
+                // backslash chars here are Java string escapes quoting JSON keys, not a path join.
                 + "\"rows\":[{\"TYPE\":\"workflow\",\"NAME\":\"wf1\",\"LOOKUPVALUE\":\"1\"}]}");
     assertEquals("update", req.getOperation());
     assertEquals(List.of("TYPE", "NAME"), req.getKeyColumns());
