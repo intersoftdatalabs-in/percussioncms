@@ -198,10 +198,20 @@ public class PSTmxJsCatalogTest {
     assertEquals("a\\\\b", PSTmxJsCatalog.fallbackEscape("a\\b"));
     // Full C0 range (not only n/r/t) must be escaped as JSON unicode escapes for validity.
     // Expected form is backslash + "u" + four hex digits (split so the source stays legal).
+    // mkd-code-review[paths.hardcoded_sep]: adjudicated intentional (issue #7959,
+    // same as #7955/#7958) — backslashes build expected JSON unicode-escapes, not OS paths.
     assertEquals("a\\" + "u0000b", PSTmxJsCatalog.fallbackEscape("a" + (char) 0 + "b"));
+    // mkd-code-review[paths.hardcoded_sep]: adjudicated intentional (issue #7959,
+    // same as #7955/#7958) — backslashes build expected JSON unicode-escapes, not OS paths.
     assertEquals("a\\" + "u0008b", PSTmxJsCatalog.fallbackEscape("a" + '\b' + "b"));
+    // mkd-code-review[paths.hardcoded_sep]: adjudicated intentional (issue #7959,
+    // same as #7955/#7958) — backslashes build expected JSON unicode-escapes, not OS paths.
     assertEquals("a\\" + "u000cb", PSTmxJsCatalog.fallbackEscape("a" + '\f' + "b"));
+    // mkd-code-review[paths.hardcoded_sep]: adjudicated intentional (issue #7959,
+    // same as #7955/#7958) — backslashes build expected JSON unicode-escapes, not OS paths.
     assertEquals("a\\" + "u001fb", PSTmxJsCatalog.fallbackEscape("a" + (char) 0x1f + "b"));
+    // mkd-code-review[paths.hardcoded_sep]: adjudicated intentional (issue #7959,
+    // same as #7955/#7958) — backslashes build expected JSON unicode-escapes, not OS paths.
     assertEquals("a\\" + "u2028b", PSTmxJsCatalog.fallbackEscape("a" + '\u2028' + "b"));
   }
 
