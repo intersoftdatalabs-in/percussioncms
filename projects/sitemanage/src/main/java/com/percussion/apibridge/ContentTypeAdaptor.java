@@ -731,6 +731,7 @@ public class ContentTypeAdaptor implements IContentTypesAdaptor {
     PSFieldSet parentFs = def.getFieldSet();
     if (parentFs != null) {
       addDirectFieldsFromSet(parentFs, null, controlByField, controlPropsByField, fields);
+      addNestedSimpleChildFields(def, parentFs, controlByField, controlPropsByField, fields);
       for (PSFieldSet child : def.getComplexChildren()) {
         if (child != null && StringUtils.isNotBlank(child.getName())) {
           childSets.add(child.getName());
@@ -2756,9 +2757,57 @@ public class ContentTypeAdaptor implements IContentTypesAdaptor {
       PSDisplayMapper mapper =
           group.getKey().isEmpty()
               ? parentMapper
-              : nestedMapperForChildSet(def, parentMapper, group.getKey());
+              : mapperForOrderGroup(def, parentMapper, group.getKey());
       reorderMappings(mapper, group.getValue());
     }
+  }
+
+  /**
+   * Nested mapper for an order group, falling back to the parent mapper for simple-child sets
+   * (e.g. the {@code shared} shared-group set, #7873 residual) whose field mappings live as
+   * top-level placeholders in the parent mapper. Unknown sets still 400 via {@link
+   * #nestedMapperForChildSet}. Groups keep separate sequence maps, so sequential slot-swaps on
+   * the same parent mapper compose without colliding.
+   */
+  static PSDisplayMapper mapperForOrderGroup(
+      PSItemDefinition def, PSDisplayMapper parentMapper, String setName) {
+    try {
+      return nestedMapperForChildSet(def, parentMapper, setName);
+    } catch (IllegalArgumentException noNestedMapper) {
+      if (isParentNestedSimpleSet(def, setName)) {
+        if (parentMapper == null) {
+          throw new IllegalArgumentException("Content type has no display mapper");
+        }
+        return parentMapper;
+      }
+      throw noNestedMapper;
+    }
+  }
+
+  /** True when the parent field set directly contains a non-complex child set with this name. */
+  static boolean isParentNestedSimpleSet(PSItemDefinition def, String setName) {
+    return nestedSimpleChildName(def, setName) != null;
+  }
+
+  /** Canonical name of a directly nested non-complex child set, or {@code null} when absent. */
+  static String nestedSimpleChildName(PSItemDefinition def, String setName) {
+    PSFieldSet parent = def != null ? def.getFieldSet() : null;
+    if (parent == null || StringUtils.isBlank(setName)) {
+      return null;
+    }
+    Iterator<?> members = parent.getAll();
+    if (members == null) {
+      return null;
+    }
+    for (Iterator<?> it = members; it.hasNext(); ) {
+      Object member = it.next();
+      if (member instanceof PSFieldSet set
+          && setName.equalsIgnoreCase(set.getName())
+          && set.getType() != PSFieldSet.TYPE_COMPLEX_CHILD) {
+        return set.getName();
+      }
+    }
+    return null;
   }
 
   /**
@@ -2803,11 +2852,17 @@ public class ContentTypeAdaptor implements IContentTypesAdaptor {
       return "";
     }
     PSFieldSet child = findComplexChild(def, fieldSet);
-    if (child == null) {
-      throw new IllegalArgumentException(
-          "Unknown child field set for field order: " + fieldSet + " (" + fieldName + ")");
+    if (child != null) {
+      return child.getName();
     }
-    return child.getName();
+    // Simple-child shared/system sets (e.g. {@code shared}, #7873 residual) order against the
+    // parent mapper; the mapper fallback lives in {@link #mapperForOrderGroup}.
+    String simple = nestedSimpleChildName(def, fieldSet);
+    if (simple != null) {
+      return simple;
+    }
+    throw new IllegalArgumentException(
+        "Unknown child field set for field order: " + fieldSet + " (" + fieldName + ")");
   }
 
   /**
@@ -3367,6 +3422,144 @@ public class ContentTypeAdaptor implements IContentTypesAdaptor {
         addField(field, fieldSetName, controlByField, controlPropsByField, out);
       }
     }
+  }
+
+  /**
+   * Field rows for nested non-complex child sets of the parent set (#7873 residual).
+   *
+   * <p>Real content types nest shared fields in a {@code shared} simple-child set (e.g.
+   * FastForward {@code rffGeneric} nests {@code body}/{@code callout} in a {@code
+   * multiPropertySimpleChild} set) instead of carrying them as direct parent fields. The parent
+   * pass only lists direct {@code PSField} members and the child loop only covers complex
+   * children, so those rows were absent from GET detail entirely: the React editor fell back to
+   * plain single-line text inputs showing raw XHTML and the shared/system control gap-fill had no
+   * row to fill. Complex children (and unused complex sets) stay on the existing path; rows
+   * already listed (direct parent fields) win over same-named nested rows.
+   *
+   * <p>Rows are emitted in parent display-mapper placeholder order with per-set sequences, so the
+   * Developer editor's saved order round-trips through GET instead of snapping back to field-set
+   * declaration order on reload. Rows without a parent placeholder keep field-set order and a
+   * null sequence (sorted last within their set, like unstamped complex rows).
+   */
+  private void addNestedSimpleChildFields(
+      PSItemDefinition def,
+      PSFieldSet parentFs,
+      Map<String, String> controlByField,
+      Map<String, List<ContentTypeControlProperty>> controlPropsByField,
+      List<ContentTypeField> out) {
+    List<String> complexNames = complexChildNames(def);
+    List<String> listed = listedFieldNames(out);
+    List<ContentTypeField> nested = collectNestedSimpleChildRows(def, parentFs, complexNames,
+        listed, controlByField, controlPropsByField);
+    if (nested.isEmpty()) {
+      return;
+    }
+    emitNestedRowsInMapperOrder(def, nested, out);
+  }
+
+  /** Collect nested simple-child set rows, skipping complex sets and already-listed names. */
+  private List<ContentTypeField> collectNestedSimpleChildRows(
+      PSItemDefinition def,
+      PSFieldSet parentFs,
+      List<String> complexNames,
+      List<String> listed,
+      Map<String, String> controlByField,
+      Map<String, List<ContentTypeControlProperty>> controlPropsByField) {
+    List<ContentTypeField> nested = new ArrayList<>();
+    Iterator<?> members = parentFs.getAll();
+    if (members == null) {
+      return nested;
+    }
+    while (members.hasNext()) {
+      Object member = members.next();
+      if (!(member instanceof PSFieldSet set)) {
+        continue;
+      }
+      if (StringUtils.isBlank(set.getName())) {
+        continue;
+      }
+      if (set.getType() == PSFieldSet.TYPE_COMPLEX_CHILD) {
+        continue;
+      }
+      if (containsIgnoreCase(complexNames, set.getName())) {
+        continue;
+      }
+      List<ContentTypeField> candidates = new ArrayList<>();
+      addFieldsFromSet(set, set.getName(), controlByField, controlPropsByField, candidates);
+      for (ContentTypeField field : candidates) {
+        if (field == null || StringUtils.isBlank(field.getName())) {
+          continue;
+        }
+        if (containsIgnoreCase(listed, field.getName())) {
+          continue;
+        }
+        nested.add(field);
+        listed.add(field.getName());
+      }
+    }
+    return nested;
+  }
+
+  /**
+   * Emit nested rows in parent display-mapper placeholder order with per-set sequences.
+   * Placeholders live at the parent level (the same mapper the order PUT rewrites), so GET
+   * mirrors the saved display order.
+   */
+  private void emitNestedRowsInMapperOrder(
+      PSItemDefinition def, List<ContentTypeField> nested, List<ContentTypeField> out) {
+    Map<String, ContentTypeField> pending = new LinkedHashMap<>();
+    for (ContentTypeField field : nested) {
+      pending.putIfAbsent(field.getName(), field);
+    }
+    PSDisplayMapper parentMapper = displayMapperOfStatic(def);
+    Map<String, Integer> nextBySet = new HashMap<>();
+    if (parentMapper != null) {
+      for (int i = 0; i < parentMapper.size(); i++) {
+        Object entry = parentMapper.get(i);
+        if (!(entry instanceof PSDisplayMapping mapping)) {
+          continue;
+        }
+        ContentTypeField row = pending.remove(mapping.getFieldRef());
+        if (row == null) {
+          continue;
+        }
+        row.setSequence(nextBySet.getOrDefault(row.getFieldSet(), 0));
+        nextBySet.put(row.getFieldSet(), row.getSequence() + 1);
+        out.add(row);
+      }
+    }
+    for (ContentTypeField row : pending.values()) {
+      out.add(row);
+    }
+  }
+
+  /** Canonical complex-child set names (case-insensitive matching via {@code containsIgnoreCase}). */
+  private static List<String> complexChildNames(PSItemDefinition def) {
+    List<String> names = new ArrayList<>();
+    List<PSFieldSet> children = def != null ? def.getComplexChildren() : null;
+    if (children == null) {
+      return names;
+    }
+    for (PSFieldSet child : children) {
+      if (child != null && StringUtils.isNotBlank(child.getName())) {
+        names.add(child.getName());
+      }
+    }
+    return names;
+  }
+
+  /** Submit names already listed on the detail (dedupe guard for nested rows). */
+  private static List<String> listedFieldNames(List<ContentTypeField> fields) {
+    List<String> names = new ArrayList<>();
+    if (fields == null) {
+      return names;
+    }
+    for (ContentTypeField field : fields) {
+      if (field != null && StringUtils.isNotBlank(field.getName())) {
+        names.add(field.getName());
+      }
+    }
+    return names;
   }
 
   private void addField(
