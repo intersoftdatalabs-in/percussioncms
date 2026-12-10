@@ -143,7 +143,25 @@ export const GadgetSettingsModal: React.FC<GadgetSettingsModalProps> = ({
     const settings: GadgetSettings = {};
     for (const field of fields) {
       const raw = (values[field.key] ?? "").trim();
-      if (!raw) continue;
+      if (!raw) {
+        // Explicit reset (issue #8011): a field that had a saved value when
+        // the dialog opened and is now blank removes the persisted prop so
+        // the gadget restores its default. Dashboard deletes keys whose
+        // value is undefined on merge. A field that was already blank is
+        // untouched — omit it so no phantom key is persisted. (This also
+        // keeps `<input type="number">` sanitization of intermediate
+        // keystrokes ("-", "e", ".") to "" as a skip, not a reset, when
+        // there was no previous value.)
+        const initialRaw = initialSettings?.[field.key];
+        const hadInitial =
+          initialRaw !== undefined &&
+          initialRaw !== null &&
+          String(initialRaw).trim() !== "";
+        if (hadInitial) {
+          settings[field.key] = undefined;
+        }
+        continue;
+      }
       if (field.type === "number") {
         // <input type="number"> still yields arbitrary text ("-", "e", ".")
         // in some browsers; never persist NaN/Infinity as a setting.

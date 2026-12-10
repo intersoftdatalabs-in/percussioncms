@@ -70,4 +70,38 @@ describe("IframeWidget", () => {
     // Widget heading and iframe title stay aligned for a11y
     expect(screen.getByText("External Content")).toBeDefined();
   });
+
+  it("syncs the mounted iframe when the src prop changes (issue #8011)", () => {
+    const { rerender } = render(<IframeWidget title="Embed" src="https://a.example/page" />);
+    expect((screen.getByTitle("Embed") as HTMLIFrameElement).src).toContain("a.example");
+    // Saving a new URL in Edit Settings changes the src prop; the mounted
+    // tile must follow without a remount.
+    rerender(<IframeWidget title="Embed" src="https://b.example/other" />);
+    expect((screen.getByTitle("Embed") as HTMLIFrameElement).src).toContain("b.example");
+    expect((screen.getByTestId("iframe-src-input") as HTMLInputElement).value).toContain(
+      "b.example",
+    );
+  });
+
+  it("clears the mounted iframe when the src prop is reset (issue #8011)", () => {
+    const { rerender } = render(<IframeWidget title="Embed" src="https://a.example/page" />);
+    expect(screen.getByTitle("Embed")).toBeDefined();
+    // Clearing the URL field in Edit Settings removes the src prop.
+    rerender(<IframeWidget title="Embed" src={undefined} />);
+    expect(screen.queryByTitle("Embed")).toBeNull();
+    expect(screen.getByText(/Enter an https URL/i)).toBeDefined();
+  });
+
+  it("preserves the session-stored URL on mount when no src prop is set (issue #8011)", () => {
+    // A URL entered through the widget's own Load control survives a
+    // remount via sessionStorage — the sync effect must not wipe it.
+    sessionStorage.setItem(
+      "perc.home.gadget.iframe.src",
+      "https://stored.example/kept",
+    );
+    render(<IframeWidget title="Embed" />);
+    expect((screen.getByTitle("Embed") as HTMLIFrameElement).src).toContain(
+      "stored.example",
+    );
+  });
 });

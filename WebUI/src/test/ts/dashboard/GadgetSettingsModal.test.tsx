@@ -87,7 +87,7 @@ describe("GadgetSettingsModal", () => {
     ).toBe("EI");
   });
 
-  it("should save typed settings and skip blank fields", () => {
+  it("should save typed settings and emit reset for blank fields", () => {
     render(
       <GadgetSettingsModal
         isOpen={true}
@@ -105,6 +105,25 @@ describe("GadgetSettingsModal", () => {
     });
     fireEvent.click(screen.getByTestId("gadget-settings-save"));
     expect(mockOnSave).toHaveBeenCalledWith({ title: "My Comments", maxComments: 25 });
+  });
+
+  it("should emit explicit reset (undefined) for cleared fields (issue #8011)", () => {
+    render(
+      <GadgetSettingsModal
+        isOpen={true}
+        gadgetId="forms-tracker"
+        gadgetName="Form Tracker"
+        initialSettings={{ title: "Old Title", site: "EI" }}
+        onSave={mockOnSave}
+        onClose={mockOnClose}
+      />,
+    );
+    // Clearing the title resets it; the untouched site value survives.
+    fireEvent.change(screen.getByTestId("gadget-settings-field-title"), {
+      target: { value: "   " },
+    });
+    fireEvent.click(screen.getByTestId("gadget-settings-save"));
+    expect(mockOnSave).toHaveBeenCalledWith({ title: undefined, site: "EI" });
   });
 
   it("should skip non-finite number input instead of persisting NaN", () => {
@@ -130,6 +149,24 @@ describe("GadgetSettingsModal", () => {
       expect(mockOnSave).toHaveBeenLastCalledWith({ title: "My Comments" });
       expect(mockOnSave.mock.calls.at(-1)[0]).not.toHaveProperty("maxComments");
     }
+  });
+
+  it("should reset a cleared number field instead of preserving the old value (issue #8011)", () => {
+    render(
+      <GadgetSettingsModal
+        isOpen={true}
+        gadgetId="comments"
+        gadgetName="Comments"
+        initialSettings={{ title: "My Comments", maxComments: 25 }}
+        onSave={mockOnSave}
+        onClose={mockOnClose}
+      />,
+    );
+    fireEvent.change(screen.getByTestId("gadget-settings-field-maxComments"), {
+      target: { value: "" },
+    });
+    fireEvent.click(screen.getByTestId("gadget-settings-save"));
+    expect(mockOnSave).toHaveBeenCalledWith({ title: "My Comments", maxComments: undefined });
   });
 
   it("should close without saving", () => {

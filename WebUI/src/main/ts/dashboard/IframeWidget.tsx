@@ -2,7 +2,7 @@
  * Copyright (c) 2026 Intersoft Data Labs, Inc.
  */
 
-import React, { useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { styles } from "./dashboard.styles";
 import { message, MSG } from "../i18n/message";
 
@@ -67,6 +67,39 @@ export const IframeWidget: React.FC<IframeWidgetProps> = ({
   const [draft, setDraft] = useState(initialSafe);
   const [active, setActive] = useState(initialSafe);
   const [error, setError] = useState<string | null>(null);
+
+  // Previous src prop — distinguishes an initial omitted prop (restore the
+  // sessionStored URL) from an explicit reset after a prop change.
+  const prevSrcRef = useRef<string | undefined>(srcProp);
+
+  // Sync the sanitized active URL with prop changes (issue #8011): saving a
+  // new URL in Edit Settings changes the iframe src prop, but useState init
+  // alone leaves the mounted tile on the old page until remount.
+  useEffect(() => {
+    const safe = sanitizeEmbedUrl(srcProp ?? "");
+    if (safe) {
+      setDraft(safe);
+      setActive(safe);
+      setError(null);
+    } else if (srcProp === undefined || srcProp === "") {
+      // Explicit reset (settings field cleared) — restore the no-URL
+      // default. Only clears when transitioning from a defined prop; an
+      // initially omitted prop keeps the sessionStorage restore above.
+      if (prevSrcRef.current !== undefined && prevSrcRef.current !== "") {
+        setDraft("");
+        setActive("");
+        setError(null);
+        try {
+          sessionStorage.removeItem(STORAGE_KEY);
+        } catch {
+          /* ignore */
+        }
+      }
+    }
+    prevSrcRef.current = srcProp;
+    // Invalid non-empty srcProp: keep the current draft/active (never
+    // clobber the mounted tile with an unsanitizable value).
+  }, [srcProp]);
 
   const apply = () => {
     const safe = sanitizeEmbedUrl(draft);

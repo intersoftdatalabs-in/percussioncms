@@ -231,7 +231,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
   const [, setIsSaving] = useState(false);
 
   // Load dashboard configuration from server
-  const { config, isLoading, error: configError, addWidget, removeWidget, updateWidget } =
+  const { config, isLoading, error: configError, addWidget, removeWidget, updateWidget, saveConfig } =
     useDashboardConfig(userId, true /* autoRefresh */);
 
   // Session layout prefs from Widget Configuration gadget
@@ -390,14 +390,33 @@ export const Dashboard: React.FC<DashboardProps> = ({
    * <p>The dialog only edits schema fields, so the persisted settings merge
    * over the tile's current props — non-editable keys (e.g. Activity's
    * {@code durationType}, {@code refreshInterval}) survive a save instead of
-   * being silently discarded when tiles rebuild from config.</p>
+   * being silently discarded when tiles rebuild from config. A cleared dialog
+   * field arrives as {@code undefined} (explicit reset, issue #8011) and the
+   * old prop is removed so the gadget falls back to its default.</p>
+   *
+   * <p>When the dashboard GET returns an empty configuration, the UI renders
+   * the {@code DEFAULT_GADGETS} fallback while {@code config.widgets} stays
+   * empty — a bare {@code updateWidget} would no-op on the empty array and
+   * the sync effect would then restore defaults, discarding the just-saved
+   * settings. The config is seeded with the rendered fallback widgets before
+   * applying the update (issue #8011).</p>
    */
   const handleSaveGadgetSettings = async (gadgetId: string, settings: GadgetSettings) => {
     try {
       setIsSaving(true);
 
       const current = gadgets.find((g) => g.id === gadgetId);
-      const merged = { ...((current?.props as Record<string, unknown>) ?? {}), ...settings };
+      const merged: Record<string, unknown> = {
+        ...((current?.props as Record<string, unknown>) ?? {}),
+        ...settings,
+      };
+      // Explicit reset (issue #8011): cleared fields arrive as undefined —
+      // remove the old prop instead of persisting undefined.
+      for (const key of Object.keys(settings)) {
+        if (settings[key] === undefined) {
+          delete merged[key];
+        }
+      }
 
       // Merge into local state so the gadget re-renders with new props
       setGadgets((prev) =>
@@ -406,7 +425,37 @@ export const Dashboard: React.FC<DashboardProps> = ({
 
       // Persist to server if userId is present
       if (userId && updateWidget) {
-        await updateWidget(gadgetId, { settings: merged });
+        const configWidgets = config?.widgets ?? [];
+        const needsSeed =
+          !config ||
+          configWidgets.length === 0 ||
+          !configWidgets.some((w) => w.widgetKey === gadgetId);
+        if (needsSeed) {
+          // Seed the empty (or missing-widget) config with the rendered
+          // fallback widgets before applying the update.
+          const seedWidgets = gadgets.map(convertToWidgetConfig);
+          let seeded = seedWidgets.map((w) =>
+            w.widgetKey === gadgetId ? { ...w, settings: merged } : w,
+          );
+          if (!seeded.some((w) => w.widgetKey === gadgetId)) {
+            const fallback = current
+              ? convertToWidgetConfig({ ...current, props: merged })
+              : null;
+            if (fallback) {
+              seeded = [...seeded, fallback];
+            }
+          }
+          const now = new Date().toISOString();
+          await saveConfig({
+            ...(config ?? {}),
+            userId,
+            widgets: seeded,
+            createdAt: config?.createdAt ?? now,
+            updatedAt: now,
+          });
+        } else {
+          await updateWidget(gadgetId, { settings: merged });
+        }
       }
 
       setSettingsGadgetId(null);
