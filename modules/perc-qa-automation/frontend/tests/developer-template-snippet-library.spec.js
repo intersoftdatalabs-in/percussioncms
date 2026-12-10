@@ -133,14 +133,11 @@ test.describe("Developer AS-09 template snippet library (#4307)", () => {
       page.locator('[data-testid="developer-tpl-source"]'),
     ).toBeVisible();
 
-    // Ensure edit mode (preview hides the textarea / insert path).
+    // Always-on live highlight (#8004): the editor is always mounted.
     const sourceEdit = page.locator(
       '[data-testid="developer-tpl-source-edit"]',
     );
-    if ((await sourceEdit.count()) === 0) {
-      await page.locator('[data-testid="developer-tpl-source-mode"]').click();
-      await expect(sourceEdit).toBeVisible({ timeout: 5_000 });
-    }
+    await expect(sourceEdit).toBeVisible({ timeout: 5_000 });
 
     const before = await sourceEdit.inputValue();
     // Insert is client-side only (textarea + notice). Never Save — shared H2

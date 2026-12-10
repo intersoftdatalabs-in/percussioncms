@@ -86,7 +86,7 @@ test.describe("Developer template source editor a11y (#5626)", () => {
     await loginAsAdmin(page);
   });
 
-  test("Source edit textarea and highlight preview are labelled; preview is keyboard-focusable @developer-templates @a11y @smoke @ui", async ({
+  test("Source edit textarea is labelled; live highlight mirror is always on and decorative @developer-templates @a11y @smoke @ui", async ({
     page,
   }) => {
     const { pageErrors, consoleErrors } = attachConsoleGuards(page);
@@ -132,10 +132,11 @@ test.describe("Developer template source editor a11y (#5626)", () => {
       page.locator('[data-testid="developer-tpl-source"]'),
     ).toBeVisible({ timeout: 15_000 });
 
-    // Ensure edit mode (preview hides the textarea).
-    if ((await page.locator('[data-testid="developer-tpl-source-edit"]').count()) === 0) {
-      await page.locator('[data-testid="developer-tpl-source-mode"]').click();
-    }
+    // Always-on live highlight (#8004): no toggle button; the editor and
+    // the highlight mirror render together.
+    await expect(
+      page.locator('[data-testid="developer-tpl-source-mode"]'),
+    ).toHaveCount(0);
     const sourceEdit = page.locator('[data-testid="developer-tpl-source-edit"]');
     await expect(sourceEdit).toBeVisible({ timeout: 15_000 });
 
@@ -144,25 +145,20 @@ test.describe("Developer template source editor a11y (#5626)", () => {
       page.getByRole("textbox", { name: "Template source" }),
     ).toBeVisible({ timeout: 10_000 });
 
-    // Toggle to highlight preview: labelled region, keyboard-focusable.
-    await page.locator('[data-testid="developer-tpl-source-mode"]').click();
+    // Highlight mirror duplicates the textarea value, so it stays decorative
+    // (hidden from assistive tech, never a labelled region).
     const preview = page.locator('[data-testid="developer-tpl-source-preview"]');
     await expect(preview).toBeVisible({ timeout: 15_000 });
+    expect(await preview.getAttribute("aria-hidden")).toBe("true");
     await expect(
       page.getByRole("region", { name: "Template source" }),
-    ).toBeVisible({ timeout: 10_000 });
-    expect(await preview.getAttribute("tabindex")).toBe("0");
+    ).toHaveCount(0);
 
-    await preview.focus();
-    expect(await preview.evaluate((el) => el === document.activeElement)).toBe(
-      true,
-    );
-
-    // Live proof (issue #7042 close-out re-proof): capture the labelled
-    // highlight preview for the committed proof PNG.
+    // Live proof (#8004): capture the always-on highlighted editor for the
+    // committed proof PNG.
     await proofScreenshot(
       page,
-      "issue-7042-developer-template-source-preview.png",
+      "issue-8004-developer-template-live-highlight.png",
     );
 
     // Line-number gutter is decorative: hidden from AT (no generic-div label).
