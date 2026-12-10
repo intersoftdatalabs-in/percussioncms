@@ -162,11 +162,11 @@ Stopping with free slots while unwalked product epics remain is a defect
 
 - While implement slots remain (`slotted + prequeued < max_issues`) AND
   unwalked open p1–p6 PRODUCT epics exist, keep walking: next epic in pN
-  order → 3 vertical next-phase slices → queue one as implement (or record
+  order → 1 fat vertical next-phase slice (max 2 only when genuinely oversized) → queue one as implement (or record
   why not). Never stop early because the "obvious" epics are done.
 - Emit an `epics_walked` array — one row per open p1–p6 product epic you
   evaluated: `{epic, verdict}` where verdict is `queued` (one child in
-  `slotted_for_work`), `backlog_only` (3 proposals emitted, implement would
+  `slotted_for_work`), `backlog_only` (1–2 fat proposals emitted, implement would
   exceed capacity or a sibling parent already queued), or a typed why:
   `existing_unassigned_children` / `open_covering_pr` / `gated_prerequisite` /
   `host_install_only` / `human_uat_only` / `no_remaining_product`. Never an
@@ -194,7 +194,7 @@ or the pool is genuinely exhausted:
    deferred sibling of an already-seated parent stays deferred; deferred
    siblings of UNseated parents are first in line.
 2. **Fresh epic expansion next.** Continue the §5B walk: unwalked epics
-   → 3 vertical slices → seat one.
+   → 1–2 fat vertical slices → seat one.
 3. **Debt overflow last.** When no actionable product remains (every
    walked epic carries a typed why) and product seats still sit free,
    fill them from the actionable DEBT pool in rotation order (fresh
@@ -253,7 +253,7 @@ FAIL). A `skip` for a gate is only half the job:
   first — the host replaces the placeholder with the real number before
   spawning Work).
 
-### 6. Apply oversized-issue 3-slice rule (per rhai README "Oversized priority work")
+### 6. Apply oversized-issue fat-slice rule (per rhai README "Oversized priority work")
 
 For each PRODUCT candidate, check whether it has open children OR an OPEN covering PR:
 
@@ -265,7 +265,12 @@ gh issue view <N> --repo intersoftdatalabs-in/percussioncms \
 
 - If parent has an OPEN covering PR: skip (already being worked).
 - If parent has 2+ unassigned open children: skip (use existing children).
-- Else: if this is a p1–p6 PRODUCT epic, **propose** 1–2 fat vertical children (prefer 1 complete increment; split into 2 only past reviewable size or across disjoint modules).
+- **Prefer existing combined children:** if an open child already covers the combined surface, queue it instead of carving out 1-screen sub-slices.
+- Else: if this is a p1–p6 PRODUCT epic, apply the fat-slice sizing rules:
+  - **Size floor (do not split):** if the issue or next epic increment fits in one reviewable PR (guideline: ≤ ~20 files / ≤ ~1,500–2,000 net LOC, or a mechanical fan-out onto an existing shared component/shell), queue it directly as `implement` — do **not** split it.
+  - **Default to 1 fat vertical child (max 2):** **propose** 1 complete vertical increment by default; split into 2 children only when genuinely past reviewable size (~20+ files / ~2,000+ net LOC) or across disjoint modules. Never propose 3 slices.
+  - **Group sibling screens/actions:** batch related actions on the same surface (e.g., save validation + workflow + publish in one editor slice, or all remaining create wizards onto `DeveloperCreateWizardShell`) instead of 1 screen or 1 button per slice.
+  - **No 1-item pilot + remainder dump:** on mechanical multi-panel/multi-screen migrations, do not split 1 pilot panel + N remaining panels; either ship all in one PR or split evenly (~50/50) across 2 substantial slices.
   Triage NEVER files issues — that is a state-changing operation. The
   Work sub-agent files the children when it claims the parent. The
   proposed children are emitted in the structured output
@@ -304,14 +309,13 @@ Write `scratch/triage.json`:
       "class": "PRODUCT",
       "disposition": "skip",
       "parent_issue": 1234,
-      "reason": "vertical slice 2 of 3 for parent #1234"
+      "reason": "fat vertical slice 2 of 2 for parent #1234 (disjoint module)"
     }
   ],
   "slotted_for_work": [1234],
   "child_proposals": [
     {"parent_issue": 1200, "title": "...", "slice_index": 1},
-    {"parent_issue": 1200, "title": "...", "slice_index": 2},
-    {"parent_issue": 1200, "title": "...", "slice_index": 3}
+    {"parent_issue": 1200, "title": "...", "slice_index": 2}
   ],
   "epics_walked": [
     {"epic": 1200, "verdict": "queued"},
@@ -332,7 +336,7 @@ Write `scratch/triage.json`:
 
 - `slotted_for_work` is the ordered list of issue numbers the host will
   hand to `work` (one `subagent` call per number).
-- `child_proposals` is an ordered list of 3-slice expansions the host
+- `child_proposals` is an ordered list of 1–2 fat-slice expansions the host
   forwards to `work` so it can `gh issue create` them when claiming
   the parent.
 - `candidates` with `disposition: skip` are never spawned as `work`
@@ -357,6 +361,6 @@ TRIAGE_DONE candidates=N product=M debt=K filtered=F
   `candidates: []` with `reason: no_maintainers_discovered`.
 - **Phase A first.** Never queue DEBT (p7/p8 / tech-debt) while any
   PRODUCT candidate is eligible.
-- **Fat vertical.** One complete user-visible increment per child (browse+write+delete together when they ship one capability); never layer-split into REST + SPA + Playwright; split into 2 only past reviewable size or across disjoint modules.
+- **Fat vertical.** One complete user-visible increment per child (browse+write+delete together, or sibling screens/actions on the same surface grouped together); never layer-split into REST + SPA + Playwright; do **not** split work under ~20 files / ~1,500–2,000 net LOC; never split 1-panel pilot + N-panel remainder; max 2 children only when past reviewable size or across disjoint modules.
 - **Honest counts.** If `filtered_out > 0`, list the top 3 reasons in
   `filtered_out_summary` so the host can report why a "no work" run happened.

@@ -98,7 +98,7 @@ contract is unchanged; only the executor is different.
 | `preflight` | Compact issue inventory, CodeQL alert count, peer-PR eligibility, owned PR blockers. Writes a structured `signals.json` the host reads. |
 | `reconcile` | Close 100%-implemented issues, file implement leftovers. |
 | `pr-follow-up` | Drain merge blockers (conflicts, review threads). PRE + POST variants share the same agent; arg distinguishes. |
-| `triage` | Product-first queue, 3-vertical-slice expansion, skip matrix. |
+| `triage` | Product-first queue, 1–2 fat-vertical-slice expansion (no micro-slices), skip matrix. |
 | `peer-pr-review` | Other-model / other-operator PRs (dual-label OpenCode+Grok eligible). Spawns `erlang-review`; then APPROVE+squash-merge. Same GitHub login is not a skip (`--admin` if required-reviews blocks). |
 | `work` | One per implement / split row. NEVER spawned for `disposition=skip`. Runs the Erlang skill CLI itself before `gh pr create`; does not spawn a nested reviewer. Never self-APPROVE. |
 | `erlang-review` | Independent Erlang. MAY APPROVE+squash-merge when LGTM. Host leftover + this-run. |
