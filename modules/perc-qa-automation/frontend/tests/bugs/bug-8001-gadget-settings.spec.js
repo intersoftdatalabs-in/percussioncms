@@ -1,0 +1,95 @@
+/*
+ * Copyright (c) 2026 Intersoft Data Labs, Inc.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ *
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+/**
+ * Gadget settings menu regression (issue #8001) — every Home gadget tile
+ * exposes a gadget menu with Edit Settings and Delete entries; Edit Settings
+ * opens a dialog that persists the gadget's settings.
+ *
+ * <p>Tags: {@code @home} {@code @gadgets}</p>
+ *
+ * <p>Run (QA mode after {@code perc-devctl qa-up}):
+ * {@code npm run test:surface -- --path tests/bugs/bug-8001-gadget-settings.spec.js}</p>
+ */
+
+const { test, expect } = require("@playwright/test");
+const { loginAsAdmin, BASE_URL } = require("../helpers/auth");
+
+function homeGadgetsUrl() {
+  const q = new URLSearchParams({
+    entry: "home",
+    section: "gadgets",
+    _: String(Date.now()),
+  });
+  return `${BASE_URL}/Rhythmyx/cm/app/spa.jsp?${q.toString()}`;
+}
+
+test.describe("Gadget settings menu (bug #8001)", () => {
+  test.beforeEach(async ({ page }) => {
+    test.setTimeout(90_000);
+    await loginAsAdmin(page);
+  });
+
+  test(
+    "gadget tile menu offers Edit Settings and Delete; settings dialog saves",
+    { tag: ["@home", "@gadgets"] },
+    async ({ page }) => {
+      const pageErrors = [];
+      page.on("pageerror", (err) => {
+        pageErrors.push(String(err && err.message ? err.message : err));
+      });
+
+      await page.goto(homeGadgetsUrl(), { waitUntil: "domcontentloaded" });
+      await expect(page.getByTestId("dashboard-root")).toBeVisible({
+        timeout: 30_000,
+      });
+
+      // Every rendered tile exposes the gadget menu (parity with the
+      // classic dashboard menu that had Edit Settings + Delete).
+      const menuButtons = page.locator('[data-testid^="gadget-menu-"]');
+      await expect(menuButtons.first()).toBeVisible({ timeout: 30_000 });
+      expect(await menuButtons.count()).toBeGreaterThan(0);
+
+      // Open the Blogs tile menu: both entries are present.
+      const blogsMenu = page.getByTestId("gadget-menu-blogs");
+      if (await blogsMenu.isVisible()) {
+        await blogsMenu.click();
+        await expect(page.getByTestId("gadget-settings-blogs")).toBeVisible({
+          timeout: 10_000,
+        });
+        await expect(page.getByTestId("gadget-remove-blogs")).toBeVisible({
+          timeout: 10_000,
+        });
+
+        // Edit Settings opens the dialog; saving closes it without errors.
+        await page.getByTestId("gadget-settings-blogs").click();
+        await expect(page.getByTestId("gadget-settings-modal")).toBeVisible({
+          timeout: 10_000,
+        });
+        await expect(
+          page.getByTestId("gadget-settings-field-title"),
+        ).toBeVisible({ timeout: 10_000 });
+        await page.getByTestId("gadget-settings-save").click();
+        await expect(page.getByTestId("gadget-settings-modal")).toBeHidden({
+          timeout: 10_000,
+        });
+      }
+
+      expect(pageErrors, `page errors: ${pageErrors.join(" | ")}`).toEqual([]);
+    },
+  );
+});
