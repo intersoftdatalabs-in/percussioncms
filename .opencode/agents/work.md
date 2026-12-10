@@ -257,7 +257,7 @@ gh pr create \
   --label "model:<work-model-slug>"   # use Work's own model (e.g. muse-spark-1.3-contributor), NOT a free host orchestrator slug
 ```
 
-(When `NIGHT_MODEL_ID` is unset or reflects the host orchestrator rather than `work`, stamp Work's actual running model slug so own-model / peer-review merge gates remain accurate.)
+(Use Work's own running model slug, e.g. `muse-spark-1.3-contributor`. **Never** copy a host orchestrator slug such as `iceman-contributor-free` from `$NIGHT_MODEL_ID` when Work runs on a different model, so own-model / peer-review merge gates remain accurate.)
 
 Create labels if missing (`gh label create <name> --color <hex> --description ...`).
 
