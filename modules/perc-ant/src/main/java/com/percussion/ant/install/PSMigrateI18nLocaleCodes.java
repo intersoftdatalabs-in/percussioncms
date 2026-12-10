@@ -159,7 +159,15 @@ public class PSMigrateI18nLocaleCodes extends PSAction {
                 + " contentLocale="
                 + result.contentLocaleRewritten()
                 + "/"
-                + result.contentLocaleScanned());
+                + result.contentLocaleScanned()
+                + " contentUsableStamped="
+                + result.contentUsableStamped()
+                + " contentLocaleUsabilityCarried="
+                + result.contentLocaleUsabilityCarried()
+                + " duplicateLocalesMerged="
+                + result.duplicateLocalesMerged()
+                + " duplicateLocaleRowsRemoved="
+                + result.duplicateLocaleRowsRemoved());
       }
     } catch (BuildException be) {
       throw be;
