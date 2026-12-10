@@ -229,7 +229,7 @@ test.describe("Developer content type field display labels (#4463)", () => {
     assertConsoleClean(pageErrors, consoleErrors);
   });
 
-  test("Admin lock, save local field label, GET round-trip, lock still held", async ({
+  test("Admin lock, save local field label, GET round-trip, save releases the lock", async ({
     page,
   }) => {
     test.setTimeout(180_000);
@@ -264,9 +264,13 @@ test.describe("Developer content type field display labels (#4463)", () => {
     const deleteBtn = page.locator(`[data-testid="developer-ct-field-delete-${fieldName}"]`);
     const newLabel = `Headline${MARKER}`;
 
-    await expect(lockBtn).toBeEnabled();
-    await lockBtn.click();
-    await expect(status).toHaveAttribute("title", /Locked by/i, { timeout: 20_000 });
+    const editAndExpectLocked = async () => {
+      await expect(lockBtn).toBeEnabled();
+      await lockBtn.click();
+      await expect(status).toHaveAttribute("title", /Locked by/i, { timeout: 20_000 });
+    };
+
+    await editAndExpectLocked();
     await addName.scrollIntoViewIfNeeded();
     await expect(addName).toBeEnabled();
 
@@ -287,12 +291,15 @@ test.describe("Developer content type field display labels (#4463)", () => {
         throw new Error(`Save failed: ${(await detailError.innerText()).trim()}`);
       }
       await expect(notice).toContainText(/saved/i);
-      await expect(status).toHaveAttribute("title", /Locked by/i);
+      // Save persists and releases the lock (#8000).
+      await expect(status).toHaveAttribute("title", "Not locked");
 
       const got = await getFieldLabelFromRest(page, typeName, fieldName);
       expect(got, "GET label round-trip").toMatch(/Headline/);
       await expect(labelInput).toHaveValue(/Headline/);
 
+      // Save releases the lock (#8000) — re-acquire before deleting.
+      await editAndExpectLocked();
       if (await deleteBtn.count()) {
         await deleteBtn.click();
         await confirmDeveloperCatalogDelete(page);

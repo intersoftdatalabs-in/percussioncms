@@ -301,9 +301,13 @@ test.describe("Developer content type field choice add/reorder (CD-07 / #5706)",
 
     const restoreChoices = original.choices ? original.choices : { type: "none" };
 
-    await expect(lockBtn).toBeEnabled();
-    await lockBtn.click();
-    await expect(status).toHaveAttribute("title", /Locked by/i, { timeout: 20_000 });
+    const editAndExpectLocked = async () => {
+      await expect(lockBtn).toBeEnabled();
+      await lockBtn.click();
+      await expect(status).toHaveAttribute("title", /Locked by/i, { timeout: 20_000 });
+    };
+
+    await editAndExpectLocked();
     await expect(typeSelect).toBeEnabled();
 
     const saveChoices = async (label) => {
@@ -350,6 +354,8 @@ test.describe("Developer content type field choice add/reorder (CD-07 / #5706)",
       ]);
 
       // Reorder: move the first entry down; bounds buttons stay disabled.
+      // Save releases the lock (#8000) — re-acquire before reordering.
+      await editAndExpectLocked();
       await expect(
         page.locator('[data-testid="developer-ct-ch-entry-move-up-0"]'),
       ).toBeDisabled();
@@ -371,6 +377,8 @@ test.describe("Developer content type field choice add/reorder (CD-07 / #5706)",
       ]);
 
       // Cancel path: edit without saving, then unlock — nothing is written.
+      // Save releases the lock (#8000) — re-acquire before editing.
+      await editAndExpectLocked();
       await addEntry(MARKER_C, `Gamma${MARKER_C}`);
       await expect(page.locator('[data-testid="developer-ct-ch-entry-2"]')).toBeVisible();
       await unlockBtn.click();

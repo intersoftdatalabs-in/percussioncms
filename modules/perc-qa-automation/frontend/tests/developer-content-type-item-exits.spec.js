@@ -559,10 +559,14 @@ test.describe("Developer content type item-level exits (CD-09 / #3895)", () => {
       (n) => n.toLowerCase() === SAMPLE_FQN.toLowerCase(),
     );
 
+    const editAndExpectLocked = async () => {
+      await expect(lockBtn).toBeEnabled();
+      await lockBtn.click();
+      await expect(status).toHaveAttribute("title", /Locked by/i, { timeout: 20_000 });
+    };
+
     await expect(addFqn).toBeDisabled();
-    await expect(lockBtn).toBeEnabled();
-    await lockBtn.click();
-    await expect(status).toHaveAttribute("title", /Locked by/i, { timeout: 20_000 });
+    await editAndExpectLocked();
     await expect(addFqn).toBeEnabled();
     await expect(addFqn).toBeEditable();
     await expect(unlockBtn).toBeEnabled();
@@ -590,6 +594,7 @@ test.describe("Developer content type item-level exits (CD-09 / #3895)", () => {
       return getItemExitsViaRest(page, typeName);
     };
 
+
     try {
       if (alreadyHasSample) {
         const idx = originalFqns.findIndex(
@@ -600,6 +605,8 @@ test.describe("Developer content type item-level exits (CD-09 / #3895)", () => {
         const afterFqns = afterRemove.inputTranslations.map(exitExtension);
         expect(afterFqns.map((n) => n.toLowerCase())).not.toContain(SAMPLE_FQN.toLowerCase());
 
+        // Save releases the lock (#8000) — re-acquire before editing.
+        await editAndExpectLocked();
         await addFqn.fill(SAMPLE_FQN);
         await addParam.fill(SAMPLE_PARAM);
         await addBtn.click();
@@ -612,9 +619,13 @@ test.describe("Developer content type item-level exits (CD-09 / #3895)", () => {
         expect(afterFqns.map((n) => n.toLowerCase())).toContain(SAMPLE_FQN.toLowerCase());
 
         const rowCount = await page.locator('[data-testid^="developer-ct-ie-in-row-"]').count();
+        // Save releases the lock (#8000) — re-acquire before editing.
+        await editAndExpectLocked();
         await page.locator(`[data-testid="developer-ct-ie-in-remove-${rowCount - 1}"]`).click();
       }
 
+      // Save releases the lock (#8000) — re-acquire before the restore save.
+      await editAndExpectLocked();
       const restored = await saveItemExits("Restore item-exit save failed");
       const restoredFqns = restored.inputTranslations.map(exitExtension).filter(Boolean);
       expect([...restoredFqns].sort()).toEqual([...originalFqns].sort());
@@ -658,8 +669,13 @@ test.describe("Developer content type item-level exits (CD-09 / #3895)", () => {
     const original = await getItemExitsViaRest(page, typeName);
     const originalFqns = original.inputTranslations.map(exitExtension).filter(Boolean);
 
-    await lockBtn.click();
-    await expect(status).toHaveAttribute("title", /Locked by/i, { timeout: 20_000 });
+    const editAndExpectLocked = async () => {
+      await expect(lockBtn).toBeEnabled();
+      await lockBtn.click();
+      await expect(status).toHaveAttribute('title', /Locked by/i, { timeout: 20_000 });
+    };
+
+    await editAndExpectLocked();
 
     const saveItemExits = async (label) => {
       const putWait = page.waitForResponse(
@@ -681,7 +697,8 @@ test.describe("Developer content type item-level exits (CD-09 / #3895)", () => {
       expect(putRes.status(), `${label} PUT itemExits ${putBody}`).toBe(200);
       expect(putBody, `${label} PUT applyWhen`).toContain("applyWhen");
       await expect(notice).toContainText(/saved/i);
-      await expect(status).toHaveAttribute("title", /Locked by/i);
+      // Save persists and releases the lock (#8000).
+      await expect(status).toHaveAttribute("title", "Not locked", { timeout: 20_000 });
       return getItemExitsViaRest(page, typeName);
     };
 
@@ -703,6 +720,8 @@ test.describe("Developer content type item-level exits (CD-09 / #3895)", () => {
       const whenText = JSON.stringify(firstWhen || []);
       expect(whenText, `GET applyWhen ${whenText}`).toMatch(/sys_communityid/);
 
+      // Save releases the lock (#8000) — re-acquire before editing.
+      await editAndExpectLocked();
       await applyWhen.fill("");
       const afterClear = await saveItemExits("Clear apply-when save failed");
       const cleared = afterClear.inputTranslations[0] && afterClear.inputTranslations[0].applyWhen;

@@ -210,11 +210,16 @@ test.describe("Developer content type search indexing chrome (#4035 CD-10)", () 
     const notice = page.locator('[data-testid="developer-ct-detail-notice"]');
     const saveError = page.locator('[data-testid="developer-ct-detail-error"]');
 
+    const editAndExpectLocked = async () => {
+      await expect(lockBtn).toBeEnabled();
+      await lockBtn.click();
+      await expect(status).toHaveAttribute("title", /Locked by/i, { timeout: 20_000 });
+    };
+
     await expect(box).toBeDisabled();
     await expect(saveBtn).toBeDisabled();
 
-    await lockBtn.click();
-    await expect(status).toHaveAttribute("title", /Locked by/i, { timeout: 20_000 });
+    await editAndExpectLocked();
     await expect(box).toBeEnabled();
 
     const original = await box.isChecked();
@@ -250,6 +255,8 @@ test.describe("Developer content type search indexing chrome (#4035 CD-10)", () 
         );
       }
       await expect(notice).toContainText(/saved/i);
+      // Save persists and releases the lock (#8000).
+      await expect(status).toHaveAttribute("title", "Not locked", { timeout: 20_000 });
       return { status: resp.status(), putBody };
     };
 
@@ -266,6 +273,8 @@ test.describe("Developer content type search indexing chrome (#4035 CD-10)", () 
         `GET searchIndexing after toggle ${putResult.putBody} get=${afterToggle}`,
       ).toBe(!original);
 
+      // Save releases the lock (#8000) — re-acquire before the restore toggle.
+      await editAndExpectLocked();
       await box.click();
       await saveSearchIndexing("Search indexing restore failed");
       const restored = await getContentTypeSearchIndexing(page, typeName);
@@ -274,6 +283,10 @@ test.describe("Developer content type search indexing chrome (#4035 CD-10)", () 
       restoreErr = e;
     } finally {
       try {
+        if (!(await box.isEnabled())) {
+          // A successful save released the lock (#8000) — re-acquire to restore.
+          await editAndExpectLocked();
+        }
         if (await box.isEnabled()) {
           if ((await box.isChecked()) !== original) {
             await box.click();

@@ -266,7 +266,8 @@ test.describe("Developer content type allowed workflows (CD-08 / #3782)", () => 
       throw new Error(`Workflow save failed: ${(await saveError.innerText()).trim()}`);
     }
     await expect(notice).toContainText(/saved/i);
-    await expect(status).toHaveAttribute("title", /Locked by/i);
+    // Save persists and releases the lock (#8000).
+    await expect(status).toHaveAttribute("title", "Not locked", { timeout: 20_000 });
 
     const workflowPuts = putUrls.filter((u) => /\/allowedWorkflows(?:\?|$)/.test(u));
     expect(
@@ -277,6 +278,9 @@ test.describe("Developer content type allowed workflows (CD-08 / #3782)", () => 
     const afterNames = (await getAllowedWorkflowState(request, typeName)).names;
     expect(afterNames, "GET after save should omit the removed workflow").not.toContain(toRemove);
 
+    // Save releases the lock (#8000) — re-acquire before the restore edit.
+    await lockBtn.click();
+    await expect(status).toHaveAttribute("title", /Locked by/i, { timeout: 20_000 });
     await page.locator('[data-testid="developer-ct-wf-add-name"]').fill(toRemove);
     await page.locator('[data-testid="developer-ct-wf-add"]').click();
     await expect(page.locator('[data-testid="developer-ct-workflows"]')).toContainText(toRemove);
@@ -289,7 +293,7 @@ test.describe("Developer content type allowed workflows (CD-08 / #3782)", () => 
     const restored = (await getAllowedWorkflowState(request, typeName)).names;
     expect(restored.sort()).toEqual([...originalNames].sort());
 
-    await unlockBtn.click();
+    // Save already released the lock (#8000) — already unlocked.
     await expect(status).toHaveAttribute("title", "Not locked", { timeout: 20_000 });
     await expect(saveBtn).toBeDisabled();
     await expect(page.locator('[data-testid="developer-ct-wf-add-name"]')).toBeDisabled();

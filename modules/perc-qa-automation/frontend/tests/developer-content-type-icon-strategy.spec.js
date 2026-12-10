@@ -196,6 +196,8 @@ async function openContentTypeDetail(page, namePattern) {
 
 async function saveAndExpectOk(page) {
   const saveBtn = page.locator('[data-testid="developer-ct-lock-save"]');
+  const lockBtn = page.locator('[data-testid="developer-ct-lock-edit"]');
+  const status = page.locator('[data-testid="developer-ct-lock-icon"]');
   await expect(saveBtn).toBeEnabled();
   await saveBtn.click();
   const notice = page.locator('[data-testid="developer-ct-detail-notice"]');
@@ -205,6 +207,10 @@ async function saveAndExpectOk(page) {
     throw new Error(`Save failed: ${(await saveError.innerText()).trim()}`);
   }
   await expect(notice).toContainText(/saved/i);
+  // Save persists and releases the lock (#8000) — re-acquire for the next round.
+  await expect(status).toHaveAttribute("title", "Not locked", { timeout: 20_000 });
+  await lockBtn.click();
+  await expect(status).toHaveAttribute("title", /Locked by/i, { timeout: 20_000 });
 }
 
 test.describe("Developer content type icon strategy (CD-11 / #4047)", () => {

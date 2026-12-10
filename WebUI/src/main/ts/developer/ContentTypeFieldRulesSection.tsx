@@ -50,6 +50,8 @@ const textareaStyle: React.CSSProperties = {
 export type ContentTypeFieldRulesHandle = {
   isDirty: () => boolean;
   save: () => Promise<void>;
+  /** Restore drafts from the last loaded snapshot (Cancel without saving). */
+  reset: () => void;
 };
 
 function fieldNames(fields: ContentTypeFieldSummary[]): string[] {
@@ -238,15 +240,21 @@ export const ContentTypeFieldRulesSection = React.forwardRef<
     }
   }
 
+  function reset(): void {
+    setDrafts({ ...loaded });
+    setError(null);
+  }
+
   useImperativeHandle(
     ref,
     () => ({
       isDirty: () => dirty,
       save,
+      reset,
     }),
     // save closes over dirtyFields/drafts; rebind when those change
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [dirty, dirtyFields.join("|"), drafts, idOrName],
+    [dirty, dirtyFields.join("|"), drafts, Object.keys(loaded).join("|"), idOrName],
   );
 
   return (

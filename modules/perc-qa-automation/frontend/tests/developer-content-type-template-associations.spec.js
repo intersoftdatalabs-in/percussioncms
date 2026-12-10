@@ -275,10 +275,14 @@ test.describe("Developer content type template associations (CD-12 / #3783)", ()
 
     const original = await getAllowedTemplatesViaRest(page, typeName);
 
+    const editAndExpectLocked = async () => {
+      await expect(lockBtn).toBeEnabled();
+      await lockBtn.click();
+      await expect(status).toHaveAttribute("title", /Locked by/i, { timeout: 20_000 });
+    };
+
     await expect(addName).toBeDisabled();
-    await expect(lockBtn).toBeEnabled();
-    await lockBtn.click();
-    await expect(status).toHaveAttribute("title", /Locked by/i, { timeout: 20_000 });
+    await editAndExpectLocked();
     await expect(addName).toBeEnabled();
     await expect(addName).toBeEditable();
     await expect(unlockBtn).toBeEnabled();
@@ -307,6 +311,8 @@ test.describe("Developer content type template associations (CD-12 / #3783)", ()
       expect(putRes.status(), `${label} PUT allowedTemplates ${putBody}`).toBe(200);
       expect(putBody, `${label} PUT wrap`).toContain("NamedObjectRefList");
       await expect(notice).toContainText(/saved/i);
+      // Save persists and releases the lock (#8000).
+      await expect(status).toHaveAttribute("title", "Not locked", { timeout: 20_000 });
       return getAllowedTemplatesViaRest(page, typeName);
     };
 
@@ -323,19 +329,27 @@ test.describe("Developer content type template associations (CD-12 / #3783)", ()
         expect(restGet.length).toBe(original.length - 1);
 
         if (removedName) {
+          // Save releases the lock (#8000) — re-acquire before editing.
+          await editAndExpectLocked();
           await addName.fill(removedName);
           await addBtn.click();
         }
       } else {
+        // Save releases the lock (#8000) — re-acquire before editing.
+        await editAndExpectLocked();
         await addName.fill("perc.page");
         await addBtn.click();
         const afterAdd = await saveTemplates("Add perc.page save failed");
         const restGet = await getAllowedTemplatesViaRest(page, typeName);
         expect(restGet).toEqual(afterAdd);
         expect(restGet).toContain("perc.page");
+        // Save releases the lock (#8000) — re-acquire before editing.
+        await editAndExpectLocked();
         await page.locator('[data-testid="developer-ct-tpl-remove-0"]').click();
       }
 
+      // Save releases the lock (#8000) — re-acquire before the restore save.
+      await editAndExpectLocked();
       const restoredUi = await saveTemplates("Restore template save failed");
       const restored = await getAllowedTemplatesViaRest(page, typeName);
       expect(restored).toEqual(restoredUi);

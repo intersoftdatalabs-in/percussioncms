@@ -337,10 +337,14 @@ test.describe("Developer content type field choice catalog (CD-07 / #4046)", () 
       ? original.choices
       : { type: "none" };
 
+    const editAndExpectLocked = async () => {
+      await expect(lockBtn).toBeEnabled();
+      await lockBtn.click();
+      await expect(status).toHaveAttribute("title", /Locked by/i, { timeout: 20_000 });
+    };
+
     await expect(typeSelect).toBeDisabled();
-    await expect(lockBtn).toBeEnabled();
-    await lockBtn.click();
-    await expect(status).toHaveAttribute("title", /Locked by/i, { timeout: 20_000 });
+    await editAndExpectLocked();
     await expect(typeSelect).toBeEnabled();
     await expect(unlockBtn).toBeEnabled();
 
@@ -388,6 +392,8 @@ test.describe("Developer content type field choice catalog (CD-07 / #4046)", () 
 
       const valueInput = page.locator('[data-testid="developer-ct-cp-value-0"]');
       if (await valueInput.count()) {
+        // Save releases the lock (#8000) — re-acquire before the next change.
+        await editAndExpectLocked();
         const originalValue = await valueInput.inputValue();
         const nextValue = originalValue.includes(MARKER) ? originalValue : `${originalValue}${MARKER}`;
         await valueInput.fill(nextValue);
@@ -397,18 +403,26 @@ test.describe("Developer content type field choice catalog (CD-07 / #4046)", () 
           String((e && e.value) || ""),
         );
         expect(kept, "properties-only save must not wipe choices").toContain(MARKER);
+        // Save releases the lock (#8000) — re-acquire before the next change.
+        await editAndExpectLocked();
         await valueInput.fill(originalValue);
         await saveControlProps("Restore property value failed", false);
       } else {
+        // Save releases the lock (#8000) — re-acquire before the next change.
+        await editAndExpectLocked();
         await page.locator('[data-testid="developer-ct-cp-add-name"]').fill("height");
         await page.locator('[data-testid="developer-ct-cp-add-value"]').fill(MARKER);
         await page.locator('[data-testid="developer-ct-cp-add"]').click();
         const afterProps = await saveControlProps("Add property save failed", false);
         expect(choiceType(afterProps.choices)).toBe("local");
+        // Save releases the lock (#8000) — re-acquire before the next change.
+        await editAndExpectLocked();
         await page.locator('[data-testid="developer-ct-cp-remove-0"]').click();
         await saveControlProps("Remove added property failed", false);
       }
 
+      // Save releases the lock (#8000) — re-acquire before the next change.
+      await editAndExpectLocked();
       await typeSelect.selectOption("none");
       const afterNone = await saveControlProps("Clear choices failed", true);
       expect(afterNone.choices == null || choiceType(afterNone.choices) === "none").toBeTruthy();

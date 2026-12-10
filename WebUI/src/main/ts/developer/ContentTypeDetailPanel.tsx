@@ -1503,8 +1503,7 @@ export function ContentTypeDetailPanel({
   /**
    * Restore every reachable draft from the last loaded/saved snapshot so
    * Cancel truly discards unsaved local edits (#8000). Field-rule expression
-   * drafts live inside the child section (no reset handle), so only the dirty
-   * gate flag is cleared there; the section re-reads on the next edit pass.
+   * drafts reset through the section handle, which restores its own snapshot.
    */
   function discardLocalEdits(): void {
     if (detail != null) {
@@ -1537,6 +1536,7 @@ export function ContentTypeDetailPanel({
     setSearchableEditing(false);
     setSearchableError(null);
     setSearchableNotice(null);
+    fieldRulesRef.current?.reset();
     setFieldRulesDirty(false);
   }
 
@@ -2118,15 +2118,27 @@ export function ContentTypeDetailPanel({
       const savedAt = new Date().toISOString();
       try {
         await unlockContentType(activeKeyRef.current);
-      } catch {
-        // Best-effort release: the lock may have expired server-side, but the
-        // save already succeeded, so still leave edit mode.
+        heldLockRef.current = false;
+        setHeldLock(false);
+        setLockConflict(null);
+        setLockInfo((prev) => ({ ...(prev ?? {}), lastSaveTime: savedAt }));
+        setNotice(DEV_MSG.LOCK_SAVED_RELEASED);
+      } catch (unlockErr: unknown) {
+        // Save succeeded but the release failed: the server may still hold
+        // the lock, so stay in edit mode — Cancel retries the release.
+        // Report honestly instead of claiming "Lock released". A 404 means
+        // the lock (or type) is already gone: treat as released.
+        if (isApiError(unlockErr) && unlockErr.status === 404) {
+          heldLockRef.current = false;
+          setHeldLock(false);
+          setLockConflict(null);
+          setLockInfo((prev) => ({ ...(prev ?? {}), lastSaveTime: savedAt }));
+          setNotice(DEV_MSG.LOCK_SAVED_RELEASED);
+        } else {
+          touchLastSave();
+          setError(panelErrMsg(unlockErr, DEV_MSG.CT_UNLOCK_ERROR));
+        }
       }
-      heldLockRef.current = false;
-      setHeldLock(false);
-      setLockConflict(null);
-      setLockInfo((prev) => ({ ...(prev ?? {}), lastSaveTime: savedAt }));
-      setNotice(DEV_MSG.LOCK_SAVED_RELEASED);
     } catch (err: unknown) {
       if (isApiError(err) && err.status === 409) {
         heldLockRef.current = false;

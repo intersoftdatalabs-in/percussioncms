@@ -4723,3 +4723,106 @@ describe("ContentTypeDetailPanel Edit / Save / Cancel workflow (#8000)", () => {
     );
   });
 });
+
+describe("ContentTypeDetailPanel Cancel/save-release follow-ups (#8000)", () => {
+  const sampleWithField = {
+    ...{
+      name: "percPage",
+      label: "Page",
+      description: "Page type",
+      enabled: true,
+      hideFromMenu: false,
+      appName: "rx_cm",
+      guid: { stringValue: "0-2-301" },
+      fields: [{ name: "sys_title", fieldType: "local", label: "Title", searchable: true }],
+      allowedWorkflows: [],
+      allowedTemplates: [],
+      designGaps: [],
+    },
+  };
+
+  it("discards field-rule drafts on Cancel via the section reset", async () => {
+    getContentTypeDetail.mockResolvedValue(sampleWithField);
+    render(<ContentTypeDetailPanel idOrName="percPage" onBack={() => undefined} />);
+    await waitFor(() => {
+      expect((screen.getByTestId("developer-ct-lock-edit") as HTMLButtonElement).disabled).toBe(
+        false,
+      );
+    });
+    fireEvent.click(screen.getByTestId("developer-ct-lock-edit"));
+    await waitFor(() => {
+      expect(
+        (screen.getByTestId("developer-ct-fr-validation") as HTMLTextAreaElement).disabled,
+      ).toBe(false);
+    });
+    fireEvent.change(screen.getByTestId("developer-ct-fr-validation"), {
+      target: { value: 'sys_title <> "#discarded"' },
+    });
+    expect(
+      (screen.getByTestId("developer-ct-fr-validation") as HTMLTextAreaElement).value,
+    ).toBe('sys_title <> "#discarded"');
+    fireEvent.click(screen.getByTestId("developer-ct-lock-cancel"));
+    await waitFor(() => {
+      expect(unlockContentType).toHaveBeenCalledWith("percPage");
+    });
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-ct-detail-notice").textContent).toMatch(/discarded/i);
+    });
+    fireEvent.click(screen.getByTestId("developer-ct-lock-edit"));
+    await waitFor(() => {
+      expect(
+        (screen.getByTestId("developer-ct-fr-validation") as HTMLTextAreaElement).disabled,
+      ).toBe(false);
+    });
+    expect((screen.getByTestId("developer-ct-fr-validation") as HTMLTextAreaElement).value).toBe(
+      "",
+    );
+  });
+
+  it("stays in edit mode with a retry path when unlock fails after save", async () => {
+    getContentTypeDetail.mockResolvedValue({
+      name: "percPage",
+      label: "Page",
+      description: "Page type",
+      enabled: true,
+      hideFromMenu: false,
+      appName: "rx_cm",
+      guid: { stringValue: "0-2-301" },
+      fields: [],
+      allowedWorkflows: [],
+      allowedTemplates: [],
+      designGaps: [],
+    });
+    unlockContentType.mockRejectedValueOnce({ status: 500, body: null });
+    render(<ContentTypeDetailPanel idOrName="percPage" onBack={() => undefined} />);
+    await waitFor(() => {
+      expect((screen.getByTestId("developer-ct-lock-edit") as HTMLButtonElement).disabled).toBe(
+        false,
+      );
+    });
+    fireEvent.click(screen.getByTestId("developer-ct-lock-edit"));
+    await waitFor(() => {
+      expect((screen.getByTestId("developer-ct-description") as HTMLInputElement).disabled).toBe(
+        false,
+      );
+    });
+    fireEvent.change(screen.getByTestId("developer-ct-description"), {
+      target: { value: "Kept description" },
+    });
+    fireEvent.click(screen.getByTestId("developer-ct-lock-save"));
+    await waitFor(() => {
+      expect(unlockContentType).toHaveBeenCalledWith("percPage");
+    });
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-ct-detail-error").textContent).toContain(
+        "Could not unlock content type.",
+      );
+    });
+    expect(screen.getByTestId("developer-ct-lock-icon").getAttribute("title")).toMatch(
+      /Locked by Admin/i,
+    );
+    expect((screen.getByTestId("developer-ct-description") as HTMLInputElement).disabled).toBe(
+      false,
+    );
+  });
+});

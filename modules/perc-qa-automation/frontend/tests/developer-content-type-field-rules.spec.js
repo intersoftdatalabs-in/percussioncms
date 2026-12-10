@@ -308,7 +308,8 @@ test.describe("Developer content type field-rule expressions (CD-05-07 / #3896)"
       }
       expect(putRes.status(), `PUT ruleExpressions HTTP ${putRes.status()}`).toBe(200);
       await expect(notice).toContainText(/saved/i);
-      await expect(status).toHaveAttribute("title", /Locked by/i);
+      // Save persists and releases the lock (#8000).
+      await expect(status).toHaveAttribute("title", "Not locked");
 
       const after = await getRuleExpressions(page, typeName, fieldName);
       const afterValues = validationValues(after);
@@ -317,6 +318,9 @@ test.describe("Developer content type field-rule expressions (CD-05-07 / #3896)"
         `GET validation should include marker ${MARKER}; got ${JSON.stringify(afterValues)}`,
       ).toBe(true);
 
+      // Save releases the lock (#8000) — re-acquire before editing.
+      await lockBtn.click();
+      await expect(status).toHaveAttribute("title", /Locked by/i, { timeout: 20_000 });
       await validation.fill(originalText);
       if (originalText !== markerLine) {
         await expect(saveBtn).toBeEnabled();
@@ -338,7 +342,7 @@ test.describe("Developer content type field-rule expressions (CD-05-07 / #3896)"
         `GET after restore must not keep marker; got ${JSON.stringify(restoredValues)}`,
       ).toBe(false);
 
-      await unlockBtn.click();
+      // Save already released the lock (#8000) — already unlocked.
       await expect(status).toHaveAttribute("title", "Not locked", { timeout: 20_000 });
       await expect(validation).toBeDisabled();
       await expect(saveBtn).toBeDisabled();
@@ -434,7 +438,8 @@ test.describe("Developer content type field-rule expressions (CD-05-07 / #3896)"
       }
       expect(putRes.status(), `PUT ruleExpressions HTTP ${putRes.status()}`).toBe(200);
       await expect(notice).toContainText(/saved/i);
-      await expect(status).toHaveAttribute("title", /Locked by/i);
+      // Save persists and releases the lock (#8000).
+      await expect(status).toHaveAttribute("title", "Not locked");
 
       const after = await getRuleExpressions(page, typeName, fieldName);
       expect(
@@ -470,6 +475,9 @@ test.describe("Developer content type field-rule expressions (CD-05-07 / #3896)"
         `GET applyWhen should include marker ${applyMarker}; got ${JSON.stringify(after.applyWhen)}`,
       ).toBe(true);
 
+      // Save releases the lock (#8000) — re-acquire before editing.
+      await lockBtn.click();
+      await expect(status).toHaveAttribute("title", /Locked by/i, { timeout: 20_000 });
       await applyWhen.fill("");
       await expect(saveBtn).toBeEnabled();
       await saveBtn.click();
@@ -490,6 +498,9 @@ test.describe("Developer content type field-rule expressions (CD-05-07 / #3896)"
           : [];
       expect(clearedRules.length, "GET applyWhen after clear must be empty").toBe(0);
 
+      // Save releases the lock (#8000) — re-acquire before editing.
+      await lockBtn.click();
+      await expect(status).toHaveAttribute("title", /Locked by/i, { timeout: 20_000 });
       await validation.fill(originalValidation);
       await applyWhen.fill(originalApply);
       if (originalValidation !== validationLine || originalApply) {
@@ -498,7 +509,7 @@ test.describe("Developer content type field-rule expressions (CD-05-07 / #3896)"
         await expect(notice.or(saveError).or(frError).first()).toBeVisible({ timeout: 20_000 });
       }
 
-      await unlockBtn.click();
+      // Save already released the lock (#8000) — already unlocked.
       await expect(status).toHaveAttribute("title", "Not locked", { timeout: 20_000 });
       await expect(applyWhen).toBeDisabled();
     } finally {

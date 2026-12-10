@@ -210,11 +210,16 @@ test.describe("Developer content type hide-from-menu chrome (#6935)", () => {
     const notice = page.locator('[data-testid="developer-ct-detail-notice"]');
     const saveError = page.locator('[data-testid="developer-ct-detail-error"]');
 
+    const editAndExpectLocked = async () => {
+      await expect(lockBtn).toBeEnabled();
+      await lockBtn.click();
+      await expect(status).toHaveAttribute("title", /Locked by/i, { timeout: 20_000 });
+    };
+
     await expect(box).toBeDisabled();
     await expect(saveBtn).toBeDisabled();
 
-    await lockBtn.click();
-    await expect(status).toHaveAttribute("title", /Locked by/i, { timeout: 20_000 });
+    await editAndExpectLocked();
     await expect(box).toBeEnabled();
 
     const original = await box.isChecked();
@@ -250,6 +255,8 @@ test.describe("Developer content type hide-from-menu chrome (#6935)", () => {
         );
       }
       await expect(notice).toContainText(/saved/i);
+      // Save persists and releases the lock (#8000).
+      await expect(status).toHaveAttribute("title", "Not locked", { timeout: 20_000 });
       return { status: resp.status(), putBody };
     };
 
@@ -271,6 +278,8 @@ test.describe("Developer content type hide-from-menu chrome (#6935)", () => {
         path: "test-results/live-proof-6935-hide-from-menu.png",
       });
 
+      // Save releases the lock (#8000) — re-acquire before the restore toggle.
+      await editAndExpectLocked();
       await box.click();
       await saveHideFromMenu("Hide-from-menu restore failed");
       const restored = await getContentTypeHideFromMenu(page, typeName);
@@ -279,6 +288,10 @@ test.describe("Developer content type hide-from-menu chrome (#6935)", () => {
       restoreErr = e;
     } finally {
       try {
+        if (!(await box.isEnabled())) {
+          // A successful save released the lock (#8000) — re-acquire to restore.
+          await editAndExpectLocked();
+        }
         if (await box.isEnabled()) {
           if ((await box.isChecked()) !== original) {
             await box.click();
