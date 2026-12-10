@@ -86,4 +86,19 @@ describe("DeveloperShell IA (3-pane, #7498)", () => {
     });
     expect(screen.queryByTestId("developer-navigator-slot-content-types")).toBeNull();
   });
+
+  it("toggles the context rail via developer-rail-toggle", async () => {
+    render(<DeveloperShell embedded />);
+    await waitFor(() => {
+      expect(screen.getByTestId("perc-developer-detail-rail")).toBeTruthy();
+    });
+    const toggle = screen.getByTestId("developer-rail-toggle");
+    expect(toggle).toHaveAttribute("aria-pressed", "true");
+    fireEvent.click(toggle);
+    expect(toggle).toHaveAttribute("aria-pressed", "false");
+    expect(screen.queryByTestId("perc-developer-detail-rail")).toBeNull();
+    fireEvent.click(toggle);
+    expect(toggle).toHaveAttribute("aria-pressed", "true");
+    expect(screen.getByTestId("perc-developer-detail-rail")).toBeTruthy();
+  });
 });

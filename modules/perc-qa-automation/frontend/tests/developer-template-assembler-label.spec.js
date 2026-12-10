@@ -188,6 +188,7 @@ test.describe("Developer template assembler label (#5817)", () => {
       expect(getRes.status(), `GET template ${getRes.status()}`).toBe(200);
       const rawAssembler = unwrapTemplateDetail(await getRes.json()).assembler;
 
+      await page.locator('[data-testid="developer-tpl-tab-general"]').click();
       const assembler = page.locator('[data-testid="developer-tpl-detail-assembler"]');
       await expect(assembler).toBeVisible({ timeout: 20_000 });
       await expect(assembler).toHaveText(expectedLabel(rawAssembler), {

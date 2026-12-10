@@ -159,6 +159,7 @@ async function openTemplate(page, name) {
     timeout: 30_000,
   });
   await expect(page.locator('[data-testid="developer-tpl-detail-name"]')).toHaveText(name);
+  await page.locator('[data-testid="developer-tpl-tab-general"]').click();
 }
 
 async function lockTemplate(page) {

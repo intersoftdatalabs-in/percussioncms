@@ -240,6 +240,7 @@ test.describe("Developer Object ACL design vs runtime permissions (#2283)", () =
     await expect(
       page.locator('[data-testid="developer-tpl-detail"]'),
     ).toBeVisible({ timeout: 20_000 });
+    await page.locator('[data-testid="developer-tpl-tab-security"]').click();
 
     const aclSection = page.locator(
       '[data-testid="developer-tpl-acl-section"]',

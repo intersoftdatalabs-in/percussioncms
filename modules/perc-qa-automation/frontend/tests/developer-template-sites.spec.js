@@ -162,6 +162,7 @@ test.describe("Developer template Sites tab (#5742)", () => {
 
     await loginAsAdmin(page);
     await openTemplateDetail(page);
+    await page.locator('[data-testid="developer-tpl-tab-sites"]').click();
 
     const sites = page.locator('[data-testid="developer-tpl-sites"]');
     await expect(sites).toBeVisible({ timeout: 20_000 });

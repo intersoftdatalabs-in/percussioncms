@@ -224,9 +224,11 @@ test.describe("Developer set a template label (#5407)", () => {
       await expect(page.locator('[data-testid="developer-tpl-source-edit"]')).toHaveValue(SOURCE);
 
       await lockTemplate(page);
+      await page.locator('[data-testid="developer-tpl-tab-bindings"]').click();
       await page.locator('[data-testid="developer-tpl-binding-add"]').click();
       await page.locator('[data-testid="developer-tpl-binding-var-0"]').fill(BINDING_VAR);
       await page.locator('[data-testid="developer-tpl-binding-expr-0"]').fill("1");
+      await page.locator('[data-testid="developer-tpl-tab-content-types"]').click();
       await page.locator('[data-testid="developer-tpl-ct-input"]').fill(CONTENT_TYPE);
       await page.locator('[data-testid="developer-tpl-ct-add"]').click();
       await expect(page.locator('[data-testid="developer-tpl-ct-name-0"]')).toHaveText(CONTENT_TYPE);
@@ -242,12 +244,14 @@ test.describe("Developer set a template label (#5407)", () => {
         BINDING_VAR,
       );
 
+      await page.locator('[data-testid="developer-tpl-tab-slots"]').click();
       const slotsBefore = await page.locator('[data-testid="developer-tpl-slots"]').innerText();
       const checkedBefore = await page
         .locator('[data-testid^="developer-tpl-slot-check-"]:checked')
         .count();
       const writesBeforeLabel = updateUrls.length;
 
+      await page.locator('[data-testid="developer-tpl-tab-general"]').click();
       await page.locator('[data-testid="developer-tpl-set-label-edit"]').click();
       const labelInput = page.locator('[data-testid="developer-tpl-set-label-input"]');
       await expect(labelInput).toHaveValue(`${name} label`);
@@ -289,10 +293,12 @@ test.describe("Developer set a template label (#5407)", () => {
         BINDING_VAR,
       );
       await expect(page.locator('[data-testid="developer-tpl-ct-name-0"]')).toHaveText(CONTENT_TYPE);
+      await page.locator('[data-testid="developer-tpl-tab-slots"]').click();
       expect(await page.locator('[data-testid="developer-tpl-slots"]').innerText()).toBe(slotsBefore);
       expect(
         await page.locator('[data-testid^="developer-tpl-slot-check-"]:checked').count(),
       ).toBe(checkedBefore);
+      await page.locator('[data-testid="developer-tpl-tab-general"]').click();
       await expect(page.locator('[data-testid="developer-tpl-set-label-notice"]')).toBeVisible();
 
       const reloaded = await page.request.get(templateUrl(name));

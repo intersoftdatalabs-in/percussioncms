@@ -41,7 +41,19 @@ import {
   refKey,
   toNamedObjectRefPayload,
 } from "./contentTypeWorkflows";
-import { catalogColors, monoCell, mutedCell, tableHeaderRow, tableRow } from "./catalogStyles";
+import {
+  catalogColors,
+  detailSectionGroup,
+  monoCell,
+  mutedCell,
+  tableHeaderRow,
+  tableRow,
+} from "./catalogStyles";
+import { matchesCatalogQuery } from "./CatalogSearchFilter";
+import {
+  DeveloperObjectEditor,
+  type DeveloperObjectTab,
+} from "./DeveloperObjectEditor";
 import { panelErrMsg } from "./errors";
 import { DEV_MSG } from "./messages";
 import { ObjectAclSection } from "./ObjectAclSection";
@@ -86,12 +98,19 @@ import {
   type SourceToken,
 } from "./templateSourceViewer";
 
-const metaGrid: React.CSSProperties = {
-  display: "grid",
-  gridTemplateColumns: "auto 1fr",
-  gap: "4px 16px",
-  marginTop: "12px",
-  fontSize: "0.9rem",
+const fieldLabelStyle: React.CSSProperties = {
+  display: "block",
+  marginBottom: 4,
+  fontWeight: 500,
+  fontSize: "0.88rem",
+};
+
+const cardHeadingStyle: React.CSSProperties = {
+  fontSize: "0.95rem",
+  fontWeight: 600,
+  margin: "0 0 12px",
+  paddingBottom: "6px",
+  borderBottom: `1px solid ${catalogColors.headerBorder}`,
 };
 
 const sourceShell: React.CSSProperties = {
@@ -99,7 +118,7 @@ const sourceShell: React.CSSProperties = {
   border: `1px solid ${catalogColors.headerBorder}`,
   borderRadius: "4px",
   overflow: "hidden",
-  maxHeight: "320px",
+  maxHeight: "72vh",
   fontSize: "0.85rem",
   fontFamily: "ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace",
 };
@@ -454,6 +473,8 @@ export function TemplateDetailPanel({
   const [sourceEditing, setSourceEditing] = useState(true);
   const [copyFeedback, setCopyFeedback] = useState<"idle" | "ok" | "err">("idle");
   const [snippetOpen, setSnippetOpen] = useState(false);
+  const [selectedTab, setSelectedTab] = useState<string | null>(null);
+  const [slotFilter, setSlotFilter] = useState("");
   /** Slot key awaiting unassign confirm; the mapping stays until the server succeeds. */
   const [pendingUnassign, setPendingUnassign] = useState<string | null>(null);
   const [unassignBusy, setUnassignBusy] = useState(false);
@@ -1331,15 +1352,44 @@ export function TemplateDetailPanel({
     }
   }
 
-  const slotsForTable =
-    allSlots.length > 0
-      ? allSlots
-      : asSlotList(detail?.slots).map((s) => ({
-          name: s.name,
-          label: s.label,
-          guid: s.guid,
-          description: s.description,
-        }));
+  useEffect(() => {
+    setSelectedTab(null);
+  }, [idOrName]);
+
+  const defaultTab =
+    detail && !detail.variant && asSourceText(detail.templateSource).trim().length > 0
+      ? "source"
+      : "general";
+  const activeTab = selectedTab ?? defaultTab;
+
+  const slotsForTable = useMemo(() => {
+    const base =
+      allSlots.length > 0
+        ? allSlots
+        : asSlotList(detail?.slots).map((s) => ({
+            name: s.name,
+            label: s.label,
+            guid: s.guid,
+            description: s.description,
+          }));
+    const indexed = base.map((s, idx) => ({
+      slot: s,
+      key: slotKey(s) || `idx:${idx}`,
+    }));
+    indexed.sort((a, b) => {
+      const aChecked = slotKeys.has(a.key) ? 0 : 1;
+      const bChecked = slotKeys.has(b.key) ? 0 : 1;
+      if (aChecked !== bChecked) return aChecked - bChecked;
+      return (a.slot.label || a.slot.name || "").localeCompare(
+        b.slot.label || b.slot.name || "",
+        undefined,
+        { sensitivity: "base" },
+      );
+    });
+    return indexed.filter(({ slot }) =>
+      matchesCatalogQuery([slot.label, slot.name, slot.description], slotFilter),
+    );
+  }, [allSlots, detail?.slots, slotKeys, slotFilter]);
 
   // #7572 (AS-05): derived read-only Database publishing targets from the
   // $db.* binding rows. Empty for non-DB templates (no section rendered).
@@ -1384,25 +1434,114 @@ export function TemplateDetailPanel({
     pendingCaretRef.current = caret;
   }
 
-  return (
-    <div data-testid="developer-tpl-detail">
-      <button
-        type="button"
-        onClick={() => void handleBack()}
-        data-testid="developer-tpl-back"
-        aria-label="Back to templates list"
+  const lockToolbar = (
+    <div
+      role="toolbar"
+      aria-label={DEV_MSG.TPL_LOCK_TOOLBAR}
+      data-testid="developer-tpl-lock-toolbar"
+      style={{
+        display: "flex",
+        flexWrap: "wrap",
+        gap: "8px",
+        alignItems: "center",
+      }}
+    >
+      <span
+        role="status"
+        aria-live="polite"
+        data-testid="developer-tpl-lock-status"
+        title={DEV_MSG.TPL_LOCK_HINT}
         style={{
-          marginBottom: "12px",
-          background: "transparent",
-          border: `1px solid ${catalogColors.softBorder}`,
-          borderRadius: "4px",
-          padding: "6px 12px",
-          cursor: "pointer",
+          padding: "4px 10px",
+          borderRadius: "12px",
+          fontSize: "0.82rem",
+          fontWeight: 600,
+          background: heldLock ? "#e6fffa" : "#edf2f7",
+          color: heldLock ? "#234e52" : catalogColors.muted,
+          border: `1px solid ${heldLock ? "#81e6d9" : catalogColors.headerBorder}`,
         }}
       >
-        ← {DEV_MSG.TPL_BACK}
+        {heldLock ? DEV_MSG.TPL_LOCKED : DEV_MSG.TPL_UNLOCKED}
+      </span>
+      <button
+        type="button"
+        data-testid="developer-tpl-lock"
+        aria-label={DEV_MSG.TPL_LOCK}
+        disabled={busy || heldLock || detail == null}
+        onClick={() => void handleLock()}
+        style={{
+          padding: "6px 12px",
+          background: heldLock ? catalogColors.disabled : catalogColors.accent,
+          color: "#fff",
+          border: "none",
+          borderRadius: "4px",
+          cursor: busy || heldLock || detail == null ? "not-allowed" : "pointer",
+        }}
+      >
+        {DEV_MSG.TPL_LOCK}
       </button>
+      <button
+        type="button"
+        data-testid="developer-tpl-save"
+        aria-label={DEV_MSG.TPL_SAVE}
+        disabled={busy || !heldLock || !dirty || descriptionEditing || labelEditing}
+        onClick={() => void handleSave()}
+        style={{
+          padding: "6px 12px",
+          background:
+            heldLock && dirty && !descriptionEditing && !labelEditing
+              ? catalogColors.accent
+              : catalogColors.disabled,
+          color: "#fff",
+          border: "none",
+          borderRadius: "4px",
+          cursor:
+            busy || !heldLock || !dirty || descriptionEditing || labelEditing
+              ? "not-allowed"
+              : "pointer",
+        }}
+      >
+        {DEV_MSG.TPL_SAVE}
+      </button>
+      <button
+        type="button"
+        data-testid="developer-tpl-unlock"
+        aria-label={DEV_MSG.TPL_UNLOCK}
+        disabled={busy || !heldLock}
+        onClick={() => void handleUnlock()}
+        style={{
+          padding: "6px 12px",
+          background: "transparent",
+          color: "inherit",
+          border: `1px solid ${catalogColors.softBorder}`,
+          borderRadius: "4px",
+          cursor: busy || !heldLock ? "not-allowed" : "pointer",
+        }}
+      >
+        {DEV_MSG.TPL_UNLOCK}
+      </button>
+      <button
+        type="button"
+        data-testid="developer-tpl-export"
+        aria-label={DEV_MSG.TPL_EXPORT}
+        disabled={busy || detail == null}
+        onClick={() => void handleExport()}
+        style={{
+          padding: "6px 12px",
+          background: "transparent",
+          color: "inherit",
+          border: `1px solid ${catalogColors.softBorder}`,
+          borderRadius: "4px",
+          cursor: busy || detail == null ? "not-allowed" : "pointer",
+        }}
+      >
+        {DEV_MSG.TPL_EXPORT}
+      </button>
+    </div>
+  );
 
+  const banners = (
+    <>
       {error ? (
         <div
           role="alert"
@@ -1417,1006 +1556,1051 @@ export function TemplateDetailPanel({
           {notice}
         </div>
       ) : null}
+    </>
+  );
 
-      <div
-        role="toolbar"
-        aria-label={DEV_MSG.TPL_LOCK_TOOLBAR}
-        data-testid="developer-tpl-lock-toolbar"
-        style={{
-          marginBottom: "16px",
-          display: "flex",
-          flexWrap: "wrap",
-          gap: "8px",
-          alignItems: "center",
-          position: "sticky",
-          top: 0,
-          zIndex: 2,
-          background: catalogColors.surface,
-          padding: "8px 0",
-        }}
-      >
-        <p style={{ margin: 0, width: "100%", color: catalogColors.muted, fontSize: "0.9rem" }}>
-          {DEV_MSG.TPL_LOCK_HINT}
-        </p>
-        <div
-          role="status"
-          aria-live="polite"
-          data-testid="developer-tpl-lock-status"
-          style={{ marginRight: "8px", fontSize: "0.9rem" }}
-        >
-          {heldLock ? DEV_MSG.TPL_LOCKED : DEV_MSG.TPL_UNLOCKED}
-        </div>
-        <button
-          type="button"
-          data-testid="developer-tpl-lock"
-          aria-label={DEV_MSG.TPL_LOCK}
-          disabled={busy || heldLock || detail == null}
-          onClick={() => void handleLock()}
-          style={{
-            padding: "8px 16px",
-            background: heldLock ? catalogColors.disabled : catalogColors.accent,
-            color: "#fff",
-            border: "none",
-            borderRadius: "4px",
-            cursor: busy || heldLock || detail == null ? "not-allowed" : "pointer",
-          }}
-        >
-          {DEV_MSG.TPL_LOCK}
-        </button>
-        <button
-          type="button"
-          data-testid="developer-tpl-save"
-          aria-label={DEV_MSG.TPL_SAVE}
-          disabled={busy || !heldLock || !dirty || descriptionEditing || labelEditing}
-          onClick={() => void handleSave()}
-          style={{
-            padding: "8px 16px",
-            background:
-              heldLock && dirty && !descriptionEditing && !labelEditing
-                ? catalogColors.accent
-                : catalogColors.disabled,
-            color: "#fff",
-            border: "none",
-            borderRadius: "4px",
-            cursor:
-              busy || !heldLock || !dirty || descriptionEditing || labelEditing
-                ? "not-allowed"
-                : "pointer",
-          }}
-        >
-          {DEV_MSG.TPL_SAVE}
-        </button>
-        <button
-          type="button"
-          data-testid="developer-tpl-unlock"
-          aria-label={DEV_MSG.TPL_UNLOCK}
-          disabled={busy || !heldLock}
-          onClick={() => void handleUnlock()}
-          style={{
-            padding: "8px 16px",
-            background: "transparent",
-            color: "inherit",
-            border: `1px solid ${catalogColors.softBorder}`,
-            borderRadius: "4px",
-            cursor: busy || !heldLock ? "not-allowed" : "pointer",
-          }}
-        >
-          {DEV_MSG.TPL_UNLOCK}
-        </button>
-      </div>
-
-      {loading && detail == null ? (
-        <div data-testid="developer-tpl-detail-loading">
-          {DEV_MSG.TPL_DETAIL_LOADING}
-        </div>
-      ) : null}
-
-      {detail ? (
-        <>
-          <header style={{ marginBottom: "16px" }}>
-            <h2 style={{ margin: "0 0 4px" }} data-testid="developer-tpl-detail-title">
-              {label || detail.name || idOrName}
-            </h2>
-            <div style={mutedCell}>
-              <span style={monoCell}>
-                <span data-testid="developer-tpl-detail-name">{detail.name}</span>
-                {detail.templateId != null ? ` · ${detail.templateId}` : ""}
-                {" · "}
-                <span data-testid="developer-tpl-detail-guid">{objectGuid || "—"}</span>
-              </span>
-            </div>
-            <div style={{ marginTop: "12px" }}>
-              <label htmlFor="tpl-label" style={{ display: "block", marginBottom: 4 }}>
-                {DEV_MSG.TPL_FORM_LABEL}
-              </label>
-              <input
-                id="tpl-label"
-                data-testid="developer-tpl-label"
-                style={inputStyle}
-                value={label}
-                disabled={labelBusy}
-                onChange={(e) => setLabel(e.target.value)}
-              />
-            </div>
-            <section
-              data-testid="developer-tpl-set-label"
-              aria-label={TPL_LABEL_MSG.ACTION}
-              style={{ marginTop: "16px" }}
-            >
-              <h3 style={{ fontSize: "1rem", marginBottom: "8px" }}>{TPL_LABEL_MSG.ACTION}</h3>
-              <p style={{ color: catalogColors.muted, marginTop: 0, fontSize: "0.9rem" }}>
-                {TPL_LABEL_MSG.HINT}
-              </p>
-              <p
-                data-testid="developer-tpl-set-label-text"
-                data-tpl-label={labelShown}
-                style={{ marginTop: 0 }}
+  const tabs: DeveloperObjectTab[] = detail
+    ? [
+        {
+          id: "source",
+          label: DEV_MSG.TPL_TAB_SOURCE,
+          hidden: detail.variant === true,
+          content: (
+            <section data-testid="developer-tpl-source">
+              <div
+                style={{
+                  display: "flex",
+                  alignItems: "center",
+                  justifyContent: "space-between",
+                  gap: "8px",
+                  flexWrap: "wrap",
+                  marginBottom: "8px",
+                }}
               >
-                {labelShown}
-              </p>
-              {labelError ? (
-                <div
-                  role="alert"
-                  data-testid="developer-tpl-set-label-error"
-                  style={{ color: catalogColors.error }}
-                >
-                  {labelError}
-                </div>
-              ) : null}
-              {labelNotice ? (
-                <div
-                  role="status"
-                  data-testid="developer-tpl-set-label-notice"
-                  style={{ color: "#276749" }}
-                >
-                  {labelNotice}
-                </div>
-              ) : null}
-              {labelEditing ? (
-                <div data-testid="developer-tpl-set-label-editor">
-                  <label htmlFor="tpl-set-label-input">{TPL_LABEL_MSG.FIELD}</label>
-                  <input
-                    id="tpl-set-label-input"
-                    data-testid="developer-tpl-set-label-input"
-                    style={inputStyle}
-                    value={labelDraft}
-                    disabled={labelBusy}
-                    autoFocus
-                    onChange={(e) => setLabelDraft(e.target.value)}
-                    onKeyDown={handleLabelKeyDown}
-                  />
-                  <div style={{ display: "flex", gap: "8px", flexWrap: "wrap", marginTop: "8px" }}>
-                    <button
-                      type="button"
-                      data-testid="developer-tpl-set-label-save"
-                      aria-label={TPL_LABEL_MSG.SAVE}
-                      disabled={labelBusy || !heldLock}
-                      onClick={() => void handleLabelSave()}
+                <h3 id="developer-tpl-source-heading" style={{ fontSize: "1rem", margin: 0 }}>
+                  {DEV_MSG.TPL_SOURCE}
+                </h3>
+                <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
+                  <button
+                    type="button"
+                    data-testid="developer-tpl-source-mode"
+                    onClick={() => setSourceEditing((v) => !v)}
+                    style={sourceToolbarBtn}
+                  >
+                    {sourceEditing ? DEV_MSG.TPL_SOURCE_PREVIEW : DEV_MSG.TPL_SOURCE_EDIT}
+                  </button>
+                  <button
+                    type="button"
+                    data-testid="developer-tpl-snippet-open"
+                    onClick={handleOpenSnippetLibrary}
+                    disabled={busy}
+                    style={{
+                      ...sourceToolbarBtn,
+                      cursor: busy ? "not-allowed" : "pointer",
+                    }}
+                    aria-label={DEV_MSG.TPL_SNIPPET_OPEN}
+                  >
+                    {DEV_MSG.TPL_SNIPPET_OPEN}
+                  </button>
+                  <button
+                    type="button"
+                    data-testid="developer-tpl-source-copy"
+                    onClick={() => void handleCopySource()}
+                    style={sourceToolbarBtn}
+                    aria-label={DEV_MSG.TPL_SOURCE_COPY}
+                  >
+                    {DEV_MSG.TPL_SOURCE_COPY}
+                  </button>
+                  {copyFeedback !== "idle" ? (
+                    <span
+                      data-testid="developer-tpl-source-copy-feedback"
+                      role="status"
                       style={{
-                        padding: "8px 16px",
-                        background:
-                          labelBusy || !heldLock ? catalogColors.disabled : catalogColors.accent,
-                        color: "#fff",
-                        border: "none",
-                        borderRadius: "4px",
-                        cursor: labelBusy ? "wait" : heldLock ? "pointer" : "not-allowed",
+                        fontSize: "0.85rem",
+                        color: copyFeedback === "ok" ? "#276749" : catalogColors.error,
                       }}
                     >
-                      {TPL_LABEL_MSG.SAVE}
-                    </button>
-                    <button
-                      type="button"
-                      data-testid="developer-tpl-set-label-cancel"
+                      {copyFeedback === "ok"
+                        ? DEV_MSG.TPL_SOURCE_COPIED
+                        : DEV_MSG.TPL_SOURCE_COPY_FAILED}
+                    </span>
+                  ) : null}
+                </div>
+              </div>
+              <div style={{ ...sourceShell, display: "flex", minHeight: "55vh" }}>
+                {/* Line-number gutter is decorative: numbers duplicate the editable source text. */}
+                <div
+                  ref={gutterRef}
+                  data-testid="developer-tpl-source-lines"
+                  aria-hidden="true"
+                  style={{
+                    flex: "0 0 auto",
+                    minWidth: `${Math.max(2, gutterDigits) + 1}ch`,
+                    padding: "12px 8px",
+                    textAlign: "right",
+                    color: catalogColors.empty,
+                    background: "#edf2f7",
+                    borderRight: `1px solid ${catalogColors.headerBorder}`,
+                    overflow: "hidden",
+                    userSelect: "none",
+                    lineHeight: 1.45,
+                    whiteSpace: "pre",
+                  }}
+                >
+                  {sourceLines.map((n) => (
+                    <div key={n} data-testid={`developer-tpl-source-ln-${n}`}>
+                      {n}
+                    </div>
+                  ))}
+                </div>
+                {sourceEditing ? (
+                  <textarea
+                    ref={sourceEditRef}
+                    data-testid="developer-tpl-source-edit"
+                    aria-labelledby="developer-tpl-source-heading"
+                    style={{
+                      flex: 1,
+                      minWidth: 0,
+                      border: "none",
+                      outline: "none",
+                      resize: "vertical",
+                      padding: "12px",
+                      background: "transparent",
+                      font: "inherit",
+                      lineHeight: 1.45,
+                      minHeight: "55vh",
+                      boxSizing: "border-box",
+                      whiteSpace: "pre",
+                      overflow: "auto",
+                    }}
+                    value={source}
+                    onChange={(e) => {
+                      setSource(e.target.value);
+                      setNotice(null);
+                    }}
+                    onScroll={(e) => syncSourceScroll(e.currentTarget.scrollTop)}
+                    spellCheck={false}
+                    disabled={busy}
+                  />
+                ) : (
+                  <pre
+                    data-testid="developer-tpl-source-preview"
+                    role="region"
+                    aria-labelledby="developer-tpl-source-heading"
+                    tabIndex={0}
+                    style={{
+                      flex: 1,
+                      minWidth: 0,
+                      margin: 0,
+                      padding: "12px",
+                      overflow: "auto",
+                      lineHeight: 1.45,
+                      whiteSpace: "pre",
+                      font: "inherit",
+                    }}
+                    onScroll={(e) => syncSourceScroll(e.currentTarget.scrollTop)}
+                  >
+                    {(highlighted || []).map((line) => (
+                      <div key={line.lineNumber} data-testid={`developer-tpl-source-hl-${line.lineNumber}`}>
+                        {renderSourceTokens(line.tokens)}
+                      </div>
+                    ))}
+                  </pre>
+                )}
+              </div>
+            </section>
+          ),
+        },
+        {
+          id: "general",
+          label: DEV_MSG.TPL_TAB_GENERAL,
+          content: (
+            <div style={{ display: "flex", flexDirection: "column", gap: "16px" }}>
+              <div style={{ ...detailSectionGroup, padding: "16px" }}>
+                <h3 style={cardHeadingStyle}>{DEV_MSG.TPL_TAB_GENERAL}</h3>
+                <div
+                  style={{
+                    display: "grid",
+                    gridTemplateColumns: "repeat(auto-fit, minmax(260px, 1fr))",
+                    gap: "16px",
+                    alignItems: "start",
+                  }}
+                >
+                  <div>
+                    <label htmlFor="tpl-label" style={fieldLabelStyle}>
+                      {DEV_MSG.TPL_FORM_LABEL}
+                    </label>
+                    <input
+                      id="tpl-label"
+                      data-testid="developer-tpl-label"
+                      style={inputStyle}
+                      value={label}
                       disabled={labelBusy}
-                      onClick={cancelLabelEdit}
-                      style={{
-                        padding: "8px 16px",
-                        background: "transparent",
-                        border: `1px solid ${catalogColors.softBorder}`,
-                        borderRadius: "4px",
-                        cursor: labelBusy ? "wait" : "pointer",
-                      }}
+                      onChange={(e) => setLabel(e.target.value)}
+                    />
+                    <section
+                      data-testid="developer-tpl-set-label"
+                      aria-label={TPL_LABEL_MSG.ACTION}
+                      style={{ marginTop: "8px" }}
                     >
-                      {TPL_LABEL_MSG.CANCEL}
-                    </button>
-                  </div>
-                </div>
-              ) : (
-                <button
-                  type="button"
-                  ref={labelEditButtonRef}
-                  data-testid="developer-tpl-set-label-edit"
-                  aria-label={TPL_LABEL_MSG.ACTION}
-                  disabled={busy || labelBusy || descriptionBusy}
-                  onClick={startLabelEdit}
-                  style={{
-                    padding: "4px 10px",
-                    background: "transparent",
-                    border: `1px solid ${catalogColors.softBorder}`,
-                    borderRadius: "4px",
-                    cursor: busy ? "wait" : "pointer",
-                  }}
-                >
-                  {TPL_LABEL_MSG.ACTION}
-                </button>
-              )}
-            </section>
-            <div style={{ marginTop: "12px" }}>
-              <label htmlFor="tpl-desc" style={{ display: "block", marginBottom: 4 }}>
-                {DEV_MSG.TPL_FORM_DESCRIPTION}
-              </label>
-              <input
-                id="tpl-desc"
-                data-testid="developer-tpl-description"
-                style={inputStyle}
-                value={description}
-                disabled={descriptionBusy}
-                onChange={(e) => setDescription(e.target.value)}
-              />
-            </div>
-            <section
-              data-testid="developer-tpl-set-description"
-              aria-label={TPL_DESC_MSG.ACTION}
-              style={{ marginTop: "16px" }}
-            >
-              <h3 style={{ fontSize: "1rem", marginBottom: "8px" }}>{TPL_DESC_MSG.ACTION}</h3>
-              <p style={{ color: catalogColors.muted, marginTop: 0, fontSize: "0.9rem" }}>
-                {TPL_DESC_MSG.HINT}
-              </p>
-              <p
-                data-testid="developer-tpl-set-description-text"
-                data-tpl-description={descriptionShown}
-                style={{ marginTop: 0 }}
-              >
-                {descriptionShown}
-              </p>
-              {descriptionError ? (
-                <div
-                  role="alert"
-                  data-testid="developer-tpl-set-description-error"
-                  style={{ color: catalogColors.error }}
-                >
-                  {descriptionError}
-                </div>
-              ) : null}
-              {descriptionNotice ? (
-                <div
-                  role="status"
-                  data-testid="developer-tpl-set-description-notice"
-                  style={{ color: "#276749" }}
-                >
-                  {descriptionNotice}
-                </div>
-              ) : null}
-              {descriptionEditing ? (
-                <div data-testid="developer-tpl-set-description-editor">
-                  <label htmlFor="tpl-set-description-input">{TPL_DESC_MSG.FIELD}</label>
-                  <input
-                    id="tpl-set-description-input"
-                    data-testid="developer-tpl-set-description-input"
-                    style={inputStyle}
-                    value={descriptionDraft}
-                    disabled={descriptionBusy}
-                    autoFocus
-                    onChange={(e) => setDescriptionDraft(e.target.value)}
-                    onKeyDown={handleDescriptionKeyDown}
-                  />
-                  <div style={{ display: "flex", gap: "8px", flexWrap: "wrap", marginTop: "8px" }}>
-                    <button
-                      type="button"
-                      data-testid="developer-tpl-set-description-save"
-                      aria-label={TPL_DESC_MSG.SAVE}
-                      disabled={descriptionBusy || !heldLock}
-                      onClick={() => void handleDescriptionSave()}
-                      style={{
-                        padding: "8px 16px",
-                        background:
-                          descriptionBusy || !heldLock
-                            ? catalogColors.disabled
-                            : catalogColors.accent,
-                        color: "#fff",
-                        border: "none",
-                        borderRadius: "4px",
-                        cursor: descriptionBusy ? "wait" : heldLock ? "pointer" : "not-allowed",
-                      }}
-                    >
-                      {TPL_DESC_MSG.SAVE}
-                    </button>
-                    <button
-                      type="button"
-                      data-testid="developer-tpl-set-description-cancel"
-                      disabled={descriptionBusy}
-                      onClick={cancelDescriptionEdit}
-                      style={{
-                        padding: "8px 16px",
-                        background: "transparent",
-                        border: `1px solid ${catalogColors.softBorder}`,
-                        borderRadius: "4px",
-                        cursor: descriptionBusy ? "wait" : "pointer",
-                      }}
-                    >
-                      {TPL_DESC_MSG.CANCEL}
-                    </button>
-                  </div>
-                </div>
-              ) : (
-                <button
-                  type="button"
-                  ref={descriptionEditButtonRef}
-                  data-testid="developer-tpl-set-description-edit"
-                  aria-label={TPL_DESC_MSG.ACTION}
-                  disabled={busy || descriptionBusy}
-                  onClick={startDescriptionEdit}
-                  style={{
-                    padding: "4px 10px",
-                    background: "transparent",
-                    border: `1px solid ${catalogColors.softBorder}`,
-                    borderRadius: "4px",
-                    cursor: busy ? "wait" : "pointer",
-                  }}
-                >
-                  {TPL_DESC_MSG.ACTION}
-                </button>
-              )}
-            </section>
-            <dl style={metaGrid}>
-              <dt>{DEV_MSG.TPL_META_ASSEMBLER}</dt>
-              <dd
-                style={{ margin: 0, ...monoCell }}
-                data-testid="developer-tpl-detail-assembler"
-                data-assembler-id={assemblerShortId}
-                title={assemblerRaw && assemblerRaw !== assemblerLabel ? assemblerRaw : undefined}
-              >
-                {assemblerLabel}
-              </dd>
-              <dt>{DEV_MSG.TPL_META_OUTPUT}</dt>
-              <dd style={{ margin: 0 }}>{detail.outputFormat || "—"}</dd>
-              <dt>{DEV_MSG.TPL_META_TYPE}</dt>
-              <dd style={{ margin: 0 }}>{detail.templateType || "—"}</dd>
-              <dt>{DEV_MSG.TPL_META_AA}</dt>
-              <dd style={{ margin: 0 }}>{detail.aaType || "—"}</dd>
-              <dt>{DEV_MSG.TPL_META_MIME}</dt>
-              <dd style={{ margin: 0, ...monoCell }}>{detail.mimeType || "—"}</dd>
-              <dt>{DEV_MSG.TPL_META_VARIANT}</dt>
-              <dd style={{ margin: 0 }}>
-                {detail.variant ? DEV_MSG.YES : DEV_MSG.NO}
-              </dd>
-            </dl>
-          </header>
-
-          <section style={{ marginBottom: "16px" }} data-testid="developer-tpl-bindings">
-            <h3 style={{ fontSize: "1rem" }}>{DEV_MSG.TPL_BINDINGS}</h3>
-            <p style={{ color: catalogColors.muted, fontSize: "0.9rem" }}>{DEV_MSG.TPL_BINDINGS_HINT}</p>
-            {bindings.length === 0 ? (
-              <p style={{ color: catalogColors.empty }}>{DEV_MSG.TPL_NONE}</p>
-            ) : (
-              <div style={{ overflowX: "auto" }}>
-                <table
-                  data-testid="developer-tpl-bindings-table"
-                  style={{
-                    width: "100%",
-                    borderCollapse: "collapse",
-                    fontSize: "0.95rem",
-                  }}
-                >
-                  <thead>
-                    <tr style={tableHeaderRow}>
-                      <th style={{ padding: "8px" }}>{DEV_MSG.TPL_COL_ORDER}</th>
-                      <th style={{ padding: "8px" }}>{DEV_MSG.TPL_COL_VARIABLE}</th>
-                      <th style={{ padding: "8px" }}>{DEV_MSG.TPL_COL_EXPRESSION}</th>
-                      <th style={{ padding: "8px" }}>{DEV_MSG.TPL_COL_ACTIONS}</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {bindings.map((b, i) => (
-                      <tr
-                        key={b.rowId}
-                        style={tableRow}
-                        data-testid={`developer-tpl-binding-row-${i}`}
+                      <div
+                        style={{
+                          display: "flex",
+                          alignItems: "center",
+                          gap: "8px",
+                          flexWrap: "wrap",
+                          fontSize: "0.85rem",
+                        }}
                       >
-                        <td style={{ padding: "8px", width: 72 }}>
-                          <input
-                            type="number"
-                            data-testid={`developer-tpl-binding-order-${i}`}
-                            style={{ ...inputStyle, width: 64 }}
-                            value={b.executionOrder ?? i + 1}
-                            min={1}
-                            disabled={busy}
-                            onChange={(e) =>
-                              updateBinding(i, {
-                                executionOrder: Number(e.target.value) || i + 1,
-                              })
-                            }
-                            onKeyDown={(e) => handleBindingRowKeyDown(i, e)}
-                          />
-                        </td>
-                        <td style={{ padding: "8px" }}>
-                          <input
-                            data-testid={`developer-tpl-binding-var-${i}`}
-                            style={{ ...inputStyle, fontFamily: "monospace" }}
-                            value={b.variable || ""}
-                            disabled={busy}
-                            ref={(el) => {
-                              if (el) {
-                                bindingVarInputRefs.current.set(i, el);
-                              } else {
-                                bindingVarInputRefs.current.delete(i);
-                              }
-                            }}
-                            onChange={(e) => updateBinding(i, { variable: e.target.value })}
-                            onKeyDown={(e) => handleBindingRowKeyDown(i, e)}
-                          />
-                        </td>
-                        <BindingExpressionCell
-                          index={i}
-                          value={b.expression || ""}
-                          busy={busy}
-                          expanded={expandedExprRows.has(i)}
-                          onChange={(next) => updateBinding(i, { expression: next })}
-                          onToggleExpand={() => toggleExprExpanded(i)}
-                          onKeyDown={(e) => handleBindingRowKeyDown(i, e)}
-                        />
-                        <td style={{ padding: "8px" }}>
+                        <span
+                          data-testid="developer-tpl-set-label-text"
+                          data-tpl-label={labelShown}
+                          style={{ color: catalogColors.muted }}
+                        >
+                          {labelShown}
+                        </span>
+                        {!labelEditing ? (
                           <button
                             type="button"
-                            data-testid={`developer-tpl-binding-remove-${i}`}
-                            disabled={busy}
-                            onClick={() => removeBinding(i)}
+                            ref={labelEditButtonRef}
+                            data-testid="developer-tpl-set-label-edit"
+                            aria-label={TPL_LABEL_MSG.ACTION}
+                            disabled={busy || labelBusy || descriptionBusy}
+                            onClick={startLabelEdit}
                             style={{
+                              padding: "3px 8px",
                               background: "transparent",
                               border: `1px solid ${catalogColors.softBorder}`,
                               borderRadius: "4px",
-                              padding: "4px 8px",
-                              cursor: busy ? "not-allowed" : "pointer",
+                              fontSize: "0.82rem",
+                              cursor: busy ? "wait" : "pointer",
                             }}
                           >
-                            {DEV_MSG.TPL_BINDING_REMOVE}
+                            {TPL_LABEL_MSG.ACTION}
                           </button>
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            )}
-            <button
-              type="button"
-              data-testid="developer-tpl-binding-add"
-              ref={addBindingButtonRef}
-              disabled={busy}
-              onClick={addBinding}
-              style={{
-                marginTop: 8,
-                padding: "6px 12px",
-                background: catalogColors.accent,
-                color: "#fff",
-                border: "none",
-                borderRadius: "4px",
-                cursor: busy ? "not-allowed" : "pointer",
-              }}
-            >
-              {DEV_MSG.TPL_BINDING_ADD}
-            </button>
-          </section>
-
-          {dbTargetBindings.length > 0 ? (
-            <section
-              style={{ marginBottom: "16px" }}
-              data-testid="developer-tpl-db-targets"
-              aria-label={DEV_MSG.TPL_DB_TARGETS}
-            >
-              <h3 style={{ fontSize: "1rem" }}>{DEV_MSG.TPL_DB_TARGETS}</h3>
-              <p style={{ color: catalogColors.muted, fontSize: "0.9rem" }}>
-                {DEV_MSG.TPL_DB_TARGETS_HINT}
-              </p>
-              <div style={{ overflowX: "auto" }}>
-                <table
-                  data-testid="developer-tpl-db-targets-table"
-                  style={{
-                    width: "100%",
-                    borderCollapse: "collapse",
-                    fontSize: "0.95rem",
-                  }}
-                >
-                  <thead>
-                    <tr style={tableHeaderRow}>
-                      <th style={{ padding: "8px" }}>{DEV_MSG.TPL_COL_ORDER}</th>
-                      <th style={{ padding: "8px" }}>{DEV_MSG.TPL_COL_VARIABLE}</th>
-                      <th style={{ padding: "8px" }}>{DEV_MSG.TPL_COL_EXPRESSION}</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {dbTargetBindings.map((b, i) => (
-                      <tr
-                        key={`${b.variable ?? ""}-${b.executionOrder ?? i}`}
-                        style={tableRow}
-                        data-testid={`developer-tpl-db-target-row-${i}`}
-                      >
-                        <td style={{ padding: "8px", ...monoCell }}>
-                          {b.executionOrder ?? i + 1}
-                        </td>
-                        <td style={{ padding: "8px", ...monoCell }}>
-                          {b.variable || ""}
-                        </td>
-                        <td style={{ padding: "8px", ...monoCell }}>
-                          {b.expression || ""}
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            </section>
-          ) : null}
-
-          <section style={{ marginBottom: "16px" }} data-testid="developer-tpl-slots">
-            <h3 style={{ fontSize: "1rem" }}>{DEV_MSG.TPL_SLOTS}</h3>
-            <p style={{ color: catalogColors.muted, fontSize: "0.9rem" }}>{DEV_MSG.TPL_SLOTS_HINT}</p>
-            {slotsForTable.length === 0 ? (
-              <p style={{ color: catalogColors.empty }}>{DEV_MSG.TPL_NONE}</p>
-            ) : (
-              <div style={{ overflowX: "auto" }}>
-                <table
-                  data-testid="developer-tpl-slots-table"
-                  style={{
-                    width: "100%",
-                    borderCollapse: "collapse",
-                    fontSize: "0.95rem",
-                  }}
-                >
-                  <thead>
-                    <tr style={tableHeaderRow}>
-                      <th style={{ padding: "8px" }}>{DEV_MSG.TPL_COL_MEMBER}</th>
-                      <th style={{ padding: "8px" }}>{DEV_MSG.TPL_COL_LABEL}</th>
-                      <th style={{ padding: "8px" }}>{DEV_MSG.TPL_COL_NAME}</th>
-                      <th style={{ padding: "8px" }}>{DEV_MSG.TPL_COL_ACTIONS}</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {slotsForTable.map((s, i) => {
-                      const key = slotKey(s) || `idx:${i}`;
-                      const checked = slotKeys.has(key);
-                      return (
-                        <tr
-                          key={key}
-                          style={tableRow}
+                        ) : null}
+                      </div>
+                      {labelError ? (
+                        <div
+                          role="alert"
+                          data-testid="developer-tpl-set-label-error"
+                          style={{ color: catalogColors.error, marginTop: "4px", fontSize: "0.85rem" }}
                         >
-                          <td style={{ padding: "8px" }}>
-                            <input
-                              type="checkbox"
-                              data-testid={`developer-tpl-slot-check-${key}`}
-                              checked={checked}
-                              disabled={busy}
-                              onChange={() => toggleSlot(key)}
-                              aria-label={`Include slot ${s.label || s.name || key}`}
+                          {labelError}
+                        </div>
+                      ) : null}
+                      {labelNotice ? (
+                        <div
+                          role="status"
+                          data-testid="developer-tpl-set-label-notice"
+                          style={{ color: "#276749", marginTop: "4px", fontSize: "0.85rem" }}
+                        >
+                          {labelNotice}
+                        </div>
+                      ) : null}
+                      {labelEditing ? (
+                        <div data-testid="developer-tpl-set-label-editor" style={{ marginTop: "8px" }}>
+                          <label htmlFor="tpl-set-label-input" style={fieldLabelStyle}>
+                            {TPL_LABEL_MSG.FIELD}
+                          </label>
+                          <input
+                            id="tpl-set-label-input"
+                            data-testid="developer-tpl-set-label-input"
+                            style={inputStyle}
+                            value={labelDraft}
+                            disabled={labelBusy}
+                            autoFocus
+                            onChange={(e) => setLabelDraft(e.target.value)}
+                            onKeyDown={handleLabelKeyDown}
+                          />
+                          <div style={{ display: "flex", gap: "8px", flexWrap: "wrap", marginTop: "8px" }}>
+                            <button
+                              type="button"
+                              data-testid="developer-tpl-set-label-save"
+                              aria-label={TPL_LABEL_MSG.SAVE}
+                              disabled={labelBusy || !heldLock}
+                              onClick={() => void handleLabelSave()}
+                              style={{
+                                padding: "6px 12px",
+                                background:
+                                  labelBusy || !heldLock ? catalogColors.disabled : catalogColors.accent,
+                                color: "#fff",
+                                border: "none",
+                                borderRadius: "4px",
+                                cursor: labelBusy ? "wait" : heldLock ? "pointer" : "not-allowed",
+                              }}
+                            >
+                              {TPL_LABEL_MSG.SAVE}
+                            </button>
+                            <button
+                              type="button"
+                              data-testid="developer-tpl-set-label-cancel"
+                              disabled={labelBusy}
+                              onClick={cancelLabelEdit}
+                              style={{
+                                padding: "6px 12px",
+                                background: "transparent",
+                                border: `1px solid ${catalogColors.softBorder}`,
+                                borderRadius: "4px",
+                                cursor: labelBusy ? "wait" : "pointer",
+                              }}
+                            >
+                              {TPL_LABEL_MSG.CANCEL}
+                            </button>
+                          </div>
+                        </div>
+                      ) : null}
+                    </section>
+                  </div>
+
+                  <div>
+                    <label htmlFor="tpl-desc" style={fieldLabelStyle}>
+                      {DEV_MSG.TPL_FORM_DESCRIPTION}
+                    </label>
+                    <input
+                      id="tpl-desc"
+                      data-testid="developer-tpl-description"
+                      style={inputStyle}
+                      value={description}
+                      disabled={descriptionBusy}
+                      onChange={(e) => setDescription(e.target.value)}
+                    />
+                    <section
+                      data-testid="developer-tpl-set-description"
+                      aria-label={TPL_DESC_MSG.ACTION}
+                      style={{ marginTop: "8px" }}
+                    >
+                      <div
+                        style={{
+                          display: "flex",
+                          alignItems: "center",
+                          gap: "8px",
+                          flexWrap: "wrap",
+                          fontSize: "0.85rem",
+                        }}
+                      >
+                        <span
+                          data-testid="developer-tpl-set-description-text"
+                          data-tpl-description={descriptionShown}
+                          style={{ color: catalogColors.muted }}
+                        >
+                          {descriptionShown}
+                        </span>
+                        {!descriptionEditing ? (
+                          <button
+                            type="button"
+                            ref={descriptionEditButtonRef}
+                            data-testid="developer-tpl-set-description-edit"
+                            aria-label={TPL_DESC_MSG.ACTION}
+                            disabled={busy || descriptionBusy}
+                            onClick={startDescriptionEdit}
+                            style={{
+                              padding: "3px 8px",
+                              background: "transparent",
+                              border: `1px solid ${catalogColors.softBorder}`,
+                              borderRadius: "4px",
+                              fontSize: "0.82rem",
+                              cursor: busy ? "wait" : "pointer",
+                            }}
+                          >
+                            {TPL_DESC_MSG.ACTION}
+                          </button>
+                        ) : null}
+                      </div>
+                      {descriptionError ? (
+                        <div
+                          role="alert"
+                          data-testid="developer-tpl-set-description-error"
+                          style={{ color: catalogColors.error, marginTop: "4px", fontSize: "0.85rem" }}
+                        >
+                          {descriptionError}
+                        </div>
+                      ) : null}
+                      {descriptionNotice ? (
+                        <div
+                          role="status"
+                          data-testid="developer-tpl-set-description-notice"
+                          style={{ color: "#276749", marginTop: "4px", fontSize: "0.85rem" }}
+                        >
+                          {descriptionNotice}
+                        </div>
+                      ) : null}
+                      {descriptionEditing ? (
+                        <div data-testid="developer-tpl-set-description-editor" style={{ marginTop: "8px" }}>
+                          <label htmlFor="tpl-set-description-input" style={fieldLabelStyle}>
+                            {TPL_DESC_MSG.FIELD}
+                          </label>
+                          <input
+                            id="tpl-set-description-input"
+                            data-testid="developer-tpl-set-description-input"
+                            style={inputStyle}
+                            value={descriptionDraft}
+                            disabled={descriptionBusy}
+                            autoFocus
+                            onChange={(e) => setDescriptionDraft(e.target.value)}
+                            onKeyDown={handleDescriptionKeyDown}
+                          />
+                          <div style={{ display: "flex", gap: "8px", flexWrap: "wrap", marginTop: "8px" }}>
+                            <button
+                              type="button"
+                              data-testid="developer-tpl-set-description-save"
+                              aria-label={TPL_DESC_MSG.SAVE}
+                              disabled={descriptionBusy || !heldLock}
+                              onClick={() => void handleDescriptionSave()}
+                              style={{
+                                padding: "6px 12px",
+                                background:
+                                  descriptionBusy || !heldLock
+                                    ? catalogColors.disabled
+                                    : catalogColors.accent,
+                                color: "#fff",
+                                border: "none",
+                                borderRadius: "4px",
+                                cursor: descriptionBusy ? "wait" : heldLock ? "pointer" : "not-allowed",
+                              }}
+                            >
+                              {TPL_DESC_MSG.SAVE}
+                            </button>
+                            <button
+                              type="button"
+                              data-testid="developer-tpl-set-description-cancel"
+                              disabled={descriptionBusy}
+                              onClick={cancelDescriptionEdit}
+                              style={{
+                                padding: "6px 12px",
+                                background: "transparent",
+                                border: `1px solid ${catalogColors.softBorder}`,
+                                borderRadius: "4px",
+                                cursor: descriptionBusy ? "wait" : "pointer",
+                              }}
+                            >
+                              {TPL_DESC_MSG.CANCEL}
+                            </button>
+                          </div>
+                        </div>
+                      ) : null}
+                    </section>
+                  </div>
+                </div>
+              </div>
+
+              <div style={{ ...detailSectionGroup, padding: "16px" }}>
+                <div
+                  style={{
+                    display: "grid",
+                    gridTemplateColumns: "repeat(auto-fit, minmax(240px, 1fr))",
+                    gap: "12px 24px",
+                  }}
+                >
+                  <dl
+                    style={{
+                      display: "grid",
+                      gridTemplateColumns: "auto 1fr",
+                      gap: "6px 16px",
+                      margin: 0,
+                      fontSize: "0.9rem",
+                    }}
+                  >
+                    <dt style={{ color: catalogColors.muted }}>{DEV_MSG.TPL_META_ASSEMBLER}</dt>
+                    <dd
+                      style={{ margin: 0, ...monoCell }}
+                      data-testid="developer-tpl-detail-assembler"
+                      data-assembler-id={assemblerShortId}
+                      title={assemblerRaw && assemblerRaw !== assemblerLabel ? assemblerRaw : undefined}
+                    >
+                      {assemblerLabel}
+                    </dd>
+                    <dt style={{ color: catalogColors.muted }}>{DEV_MSG.TPL_META_OUTPUT}</dt>
+                    <dd style={{ margin: 0 }}>{detail.outputFormat || "—"}</dd>
+                    <dt style={{ color: catalogColors.muted }}>{DEV_MSG.TPL_META_TYPE}</dt>
+                    <dd style={{ margin: 0 }}>{detail.templateType || "—"}</dd>
+                  </dl>
+                  <dl
+                    style={{
+                      display: "grid",
+                      gridTemplateColumns: "auto 1fr",
+                      gap: "6px 16px",
+                      margin: 0,
+                      fontSize: "0.9rem",
+                    }}
+                  >
+                    <dt style={{ color: catalogColors.muted }}>{DEV_MSG.TPL_META_AA}</dt>
+                    <dd style={{ margin: 0 }}>{detail.aaType || "—"}</dd>
+                    <dt style={{ color: catalogColors.muted }}>{DEV_MSG.TPL_META_MIME}</dt>
+                    <dd style={{ margin: 0, ...monoCell }}>{detail.mimeType || "—"}</dd>
+                    <dt style={{ color: catalogColors.muted }}>{DEV_MSG.TPL_META_VARIANT}</dt>
+                    <dd style={{ margin: 0 }}>{detail.variant ? DEV_MSG.YES : DEV_MSG.NO}</dd>
+                  </dl>
+                </div>
+              </div>
+
+              {Array.isArray(detail.designGaps) && detail.designGaps.length > 0 ? (
+                <section
+                  data-testid="developer-tpl-gaps"
+                  style={{ ...detailSectionGroup, padding: "16px" }}
+                >
+                  <h3 style={cardHeadingStyle}>{DEV_MSG.TPL_GAPS}</h3>
+                  <ul style={{ color: catalogColors.muted, fontSize: "0.9rem", margin: 0 }}>
+                    {detail.designGaps.map((g, i) => (
+                      <li key={designGapKey(g, i)} data-gap-code={designGapCode(g)}>
+                        {formatDesignGap(g)}
+                      </li>
+                    ))}
+                  </ul>
+                </section>
+              ) : null}
+            </div>
+          ),
+        },
+        {
+          id: "bindings",
+          label: DEV_MSG.TPL_TAB_BINDINGS,
+          count: bindings.length,
+          hidden: detail.variant === true,
+          content: (
+            <div style={{ display: "flex", flexDirection: "column", gap: "16px" }}>
+              <section data-testid="developer-tpl-bindings">
+                <p style={{ color: catalogColors.muted, fontSize: "0.9rem", marginTop: 0 }}>
+                  {DEV_MSG.TPL_BINDINGS_HINT}
+                </p>
+                {bindings.length === 0 ? (
+                  <p style={{ color: catalogColors.empty }}>{DEV_MSG.TPL_NONE}</p>
+                ) : (
+                  <div style={{ overflowX: "auto" }}>
+                    <table
+                      data-testid="developer-tpl-bindings-table"
+                      style={{
+                        width: "100%",
+                        borderCollapse: "collapse",
+                        fontSize: "0.95rem",
+                      }}
+                    >
+                      <thead>
+                        <tr style={tableHeaderRow}>
+                          <th style={{ padding: "8px" }}>{DEV_MSG.TPL_COL_ORDER}</th>
+                          <th style={{ padding: "8px" }}>{DEV_MSG.TPL_COL_VARIABLE}</th>
+                          <th style={{ padding: "8px" }}>{DEV_MSG.TPL_COL_EXPRESSION}</th>
+                          <th style={{ padding: "8px" }}>{DEV_MSG.TPL_COL_ACTIONS}</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {bindings.map((b, i) => (
+                          <tr
+                            key={b.rowId}
+                            style={tableRow}
+                            data-testid={`developer-tpl-binding-row-${i}`}
+                          >
+                            <td style={{ padding: "8px", width: 72 }}>
+                              <input
+                                type="number"
+                                data-testid={`developer-tpl-binding-order-${i}`}
+                                style={{ ...inputStyle, width: 64 }}
+                                value={b.executionOrder ?? i + 1}
+                                min={1}
+                                disabled={busy}
+                                onChange={(e) =>
+                                  updateBinding(i, {
+                                    executionOrder: Number(e.target.value) || i + 1,
+                                  })
+                                }
+                                onKeyDown={(e) => handleBindingRowKeyDown(i, e)}
+                              />
+                            </td>
+                            <td style={{ padding: "8px" }}>
+                              <input
+                                data-testid={`developer-tpl-binding-var-${i}`}
+                                style={{ ...inputStyle, fontFamily: "monospace" }}
+                                value={b.variable || ""}
+                                disabled={busy}
+                                ref={(el) => {
+                                  if (el) {
+                                    bindingVarInputRefs.current.set(i, el);
+                                  } else {
+                                    bindingVarInputRefs.current.delete(i);
+                                  }
+                                }}
+                                onChange={(e) => updateBinding(i, { variable: e.target.value })}
+                                onKeyDown={(e) => handleBindingRowKeyDown(i, e)}
+                              />
+                            </td>
+                            <BindingExpressionCell
+                              index={i}
+                              value={b.expression || ""}
+                              busy={busy}
+                              expanded={expandedExprRows.has(i)}
+                              onChange={(next) => updateBinding(i, { expression: next })}
+                              onToggleExpand={() => toggleExprExpanded(i)}
+                              onKeyDown={(e) => handleBindingRowKeyDown(i, e)}
                             />
-                          </td>
-                          <td style={{ padding: "8px" }}>{s.label || "—"}</td>
-                          <td style={{ padding: "8px", fontFamily: "monospace" }}>
-                            {s.name || "—"}
-                          </td>
-                          <td style={{ padding: "8px" }}>
-                            {checked ? (
+                            <td style={{ padding: "8px" }}>
                               <button
                                 type="button"
-                                data-testid={`developer-tpl-slot-unassign-${key}`}
-                                disabled={busy || unassignBusy || !heldLock}
-                                onClick={() => openUnassign(key)}
-                                aria-label={`${DEV_MSG.TPL_SLOT_UNASSIGN} ${s.label || s.name || key}`}
+                                data-testid={`developer-tpl-binding-remove-${i}`}
+                                disabled={busy}
+                                onClick={() => removeBinding(i)}
                                 style={{
                                   background: "transparent",
                                   border: `1px solid ${catalogColors.softBorder}`,
                                   borderRadius: "4px",
                                   padding: "4px 8px",
-                                  cursor:
-                                    busy || unassignBusy || !heldLock ? "not-allowed" : "pointer",
+                                  cursor: busy ? "not-allowed" : "pointer",
                                 }}
                               >
-                                {DEV_MSG.TPL_SLOT_UNASSIGN}
+                                {DEV_MSG.TPL_BINDING_REMOVE}
                               </button>
-                            ) : null}
-                          </td>
-                        </tr>
-                      );
-                    })}
-                  </tbody>
-                </table>
-              </div>
-            )}
-          </section>
-
-          <section style={{ marginBottom: "16px" }} data-testid="developer-tpl-ct-assoc">
-            <h3 style={{ fontSize: "1rem" }}>{DEV_MSG.TPL_CT_ASSOC}</h3>
-            <p style={{ color: catalogColors.muted, fontSize: "0.9rem" }}>
-              {DEV_MSG.TPL_CT_ASSOC_HINT}
-            </p>
-            {ctError ? (
-              <div
-                role="alert"
-                data-testid="developer-tpl-ct-error"
-                style={{ color: catalogColors.error, marginBottom: "8px" }}
-              >
-                {ctError}
-              </div>
-            ) : null}
-            {!ctInputValid ? (
-              <div
-                role="alert"
-                data-testid="developer-tpl-ct-name-invalid"
-                style={{ color: catalogColors.error, marginBottom: "8px" }}
-              >
-                {DEV_MSG.TPL_CT_NAME_INVALID}
-              </div>
-            ) : null}
-            {contentTypes.length === 0 ? (
-              <p style={{ color: catalogColors.empty }} data-testid="developer-tpl-ct-empty">
-                {DEV_MSG.TPL_CT_EMPTY}
-              </p>
-            ) : (
-              <div style={{ overflowX: "auto" }}>
-                <table
-                  data-testid="developer-tpl-ct-table"
-                  style={{
-                    width: "100%",
-                    borderCollapse: "collapse",
-                    fontSize: "0.95rem",
-                  }}
-                >
-                  <thead>
-                    <tr style={tableHeaderRow}>
-                      <th style={{ padding: "8px" }}>{DEV_MSG.TPL_COL_LABEL}</th>
-                      <th style={{ padding: "8px" }}>{DEV_MSG.TPL_COL_NAME}</th>
-                      <th style={{ padding: "8px" }}>{DEV_MSG.TPL_CT_COL_GUID}</th>
-                      <th style={{ padding: "8px" }}>{DEV_MSG.TPL_COL_ACTIONS}</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {contentTypes.map((ct, i) => (
-                      <tr
-                        key={refKey(ct, i)}
-                        style={tableRow}
-                        data-testid={`developer-tpl-ct-row-${i}`}
-                      >
-                        <td style={{ padding: "8px" }}>{ct.label || "—"}</td>
-                        <td
-                          style={{ padding: "8px", fontFamily: "monospace" }}
-                          data-testid={`developer-tpl-ct-name-${i}`}
-                        >
-                          {ct.name || "—"}
-                        </td>
-                        <td
-                          style={{ padding: "8px", fontFamily: "monospace" }}
-                          data-testid={`developer-tpl-ct-guid-${i}`}
-                        >
-                          {ct.guid?.stringValue ||
-                            (ct.guid?.uuid != null ? String(ct.guid.uuid) : "—")}
-                        </td>
-                        <td style={{ padding: "8px" }}>
-                          <button
-                            type="button"
-                            data-testid={`developer-tpl-ct-remove-${i}`}
-                            aria-label={`${DEV_MSG.TPL_CT_REMOVE} ${
-                              ct.name || ct.label || `row ${i}`
-                            }`}
-                            disabled={busy || !heldLock}
-                            onClick={() => removeContentType(i)}
-                            style={{
-                              background: "transparent",
-                              border: `1px solid ${catalogColors.softBorder}`,
-                              borderRadius: "4px",
-                              padding: "4px 8px",
-                              cursor: busy || !heldLock ? "not-allowed" : "pointer",
-                            }}
-                          >
-                            {DEV_MSG.TPL_CT_REMOVE}
-                          </button>
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            )}
-            <div
-              style={{
-                marginTop: "12px",
-                display: "grid",
-                gridTemplateColumns: "1fr auto",
-                gap: "8px",
-                alignItems: "end",
-              }}
-            >
-              <label style={{ display: "block" }}>
-                <span style={{ display: "block", marginBottom: 4, fontSize: "0.85rem" }}>
-                  {DEV_MSG.TPL_CT_ADD}
-                </span>
-                <input
-                  data-testid="developer-tpl-ct-input"
-                  ref={ctInputRef}
-                  style={inputStyle}
-                  value={newCtName}
-                  disabled={busy || !heldLock}
-                  placeholder={DEV_MSG.TPL_CT_NAME_PLACEHOLDER}
-                  onChange={(e) => {
-                    setNewCtName(e.target.value);
-                    setCtError(null);
-                  }}
-                  onKeyDown={handleCtInputKeyDown}
-                />
-              </label>
-              <button
-                type="button"
-                data-testid="developer-tpl-ct-add"
-                disabled={!canAddContentType}
-                onClick={addContentType}
-                style={{
-                  padding: "8px 12px",
-                  background: canAddContentType ? catalogColors.accent : catalogColors.disabled,
-                  color: "#fff",
-                  border: "none",
-                  borderRadius: "4px",
-                  cursor: canAddContentType ? "pointer" : "not-allowed",
-                }}
-              >
-                {DEV_MSG.TPL_CT_ADD}
-              </button>
-            </div>
-          </section>
-
-          <section style={{ marginBottom: "16px" }} data-testid="developer-tpl-sites">
-            <h3 style={{ fontSize: "1rem" }}>{DEV_MSG.TPL_SITES}</h3>
-            <p style={{ color: catalogColors.muted, fontSize: "0.9rem" }}>
-              {DEV_MSG.TPL_SITES_HINT}
-            </p>
-            {(detail?.associatedSites ?? []).length === 0 ? (
-              <p style={{ color: catalogColors.empty }} data-testid="developer-tpl-sites-empty">
-                {DEV_MSG.TPL_SITES_EMPTY}
-              </p>
-            ) : (
-              <div style={{ overflowX: "auto" }}>
-                <table
-                  data-testid="developer-tpl-sites-table"
-                  style={{
-                    width: "100%",
-                    borderCollapse: "collapse",
-                    fontSize: "0.95rem",
-                  }}
-                >
-                  <thead>
-                    <tr style={tableHeaderRow}>
-                      <th style={{ padding: "8px" }}>{DEV_MSG.TPL_COL_LABEL}</th>
-                      <th style={{ padding: "8px" }}>{DEV_MSG.TPL_COL_NAME}</th>
-                      <th style={{ padding: "8px" }}>{DEV_MSG.TPL_CT_COL_GUID}</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {(detail?.associatedSites ?? []).map((site, i) => (
-                      <tr
-                        key={refKey(site, i)}
-                        style={tableRow}
-                        data-testid={`developer-tpl-sites-row-${i}`}
-                      >
-                        <td style={{ padding: "8px" }}>{site.label || "—"}</td>
-                        <td
-                          style={{ padding: "8px", fontFamily: "monospace" }}
-                          data-testid={`developer-tpl-sites-name-${i}`}
-                        >
-                          {site.name || "—"}
-                        </td>
-                        <td
-                          style={{ padding: "8px", fontFamily: "monospace" }}
-                          data-testid={`developer-tpl-sites-guid-${i}`}
-                        >
-                          {site.guid?.stringValue ||
-                            (site.guid?.uuid != null ? String(site.guid.uuid) : "—")}
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            )}
-          </section>
-
-          <section style={{ marginBottom: "16px" }} data-testid="developer-tpl-source">
-            <div
-              style={{
-                display: "flex",
-                alignItems: "center",
-                justifyContent: "space-between",
-                gap: "8px",
-                flexWrap: "wrap",
-                marginBottom: "8px",
-              }}
-            >
-              <h3 id="developer-tpl-source-heading" style={{ fontSize: "1rem", margin: 0 }}>{DEV_MSG.TPL_SOURCE}</h3>
-              <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
                 <button
                   type="button"
-                  data-testid="developer-tpl-source-mode"
-                  onClick={() => setSourceEditing((v) => !v)}
-                  style={sourceToolbarBtn}
-                >
-                  {sourceEditing ? DEV_MSG.TPL_SOURCE_PREVIEW : DEV_MSG.TPL_SOURCE_EDIT}
-                </button>
-                <button
-                  type="button"
-                  data-testid="developer-tpl-snippet-open"
-                  onClick={handleOpenSnippetLibrary}
+                  data-testid="developer-tpl-binding-add"
+                  ref={addBindingButtonRef}
                   disabled={busy}
+                  onClick={addBinding}
                   style={{
-                    ...sourceToolbarBtn,
+                    marginTop: 8,
+                    padding: "6px 12px",
+                    background: catalogColors.accent,
+                    color: "#fff",
+                    border: "none",
+                    borderRadius: "4px",
                     cursor: busy ? "not-allowed" : "pointer",
                   }}
-                  aria-label={DEV_MSG.TPL_SNIPPET_OPEN}
                 >
-                  {DEV_MSG.TPL_SNIPPET_OPEN}
+                  {DEV_MSG.TPL_BINDING_ADD}
                 </button>
-                <button
-                  type="button"
-                  data-testid="developer-tpl-source-copy"
-                  onClick={() => void handleCopySource()}
-                  style={sourceToolbarBtn}
-                  aria-label={DEV_MSG.TPL_SOURCE_COPY}
+              </section>
+
+              {dbTargetBindings.length > 0 ? (
+                <section
+                  style={{ ...detailSectionGroup, padding: "16px" }}
+                  data-testid="developer-tpl-db-targets"
+                  aria-label={DEV_MSG.TPL_DB_TARGETS}
                 >
-                  {DEV_MSG.TPL_SOURCE_COPY}
-                </button>
-                {copyFeedback !== "idle" ? (
-                  <span
-                    data-testid="developer-tpl-source-copy-feedback"
-                    role="status"
-                    style={{
-                      fontSize: "0.85rem",
-                      color: copyFeedback === "ok" ? "#276749" : catalogColors.error,
-                    }}
-                  >
-                    {copyFeedback === "ok"
-                      ? DEV_MSG.TPL_SOURCE_COPIED
-                      : DEV_MSG.TPL_SOURCE_COPY_FAILED}
-                  </span>
-                ) : null}
-              </div>
+                  <h3 style={cardHeadingStyle}>{DEV_MSG.TPL_DB_TARGETS}</h3>
+                  <p style={{ color: catalogColors.muted, fontSize: "0.9rem" }}>
+                    {DEV_MSG.TPL_DB_TARGETS_HINT}
+                  </p>
+                  <div style={{ overflowX: "auto" }}>
+                    <table
+                      data-testid="developer-tpl-db-targets-table"
+                      style={{
+                        width: "100%",
+                        borderCollapse: "collapse",
+                        fontSize: "0.95rem",
+                      }}
+                    >
+                      <thead>
+                        <tr style={tableHeaderRow}>
+                          <th style={{ padding: "8px" }}>{DEV_MSG.TPL_COL_ORDER}</th>
+                          <th style={{ padding: "8px" }}>{DEV_MSG.TPL_COL_VARIABLE}</th>
+                          <th style={{ padding: "8px" }}>{DEV_MSG.TPL_COL_EXPRESSION}</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {dbTargetBindings.map((b, i) => (
+                          <tr
+                            key={`${b.variable ?? ""}-${b.executionOrder ?? i}`}
+                            style={tableRow}
+                            data-testid={`developer-tpl-db-target-row-${i}`}
+                          >
+                            <td style={{ padding: "8px", ...monoCell }}>
+                              {b.executionOrder ?? i + 1}
+                            </td>
+                            <td style={{ padding: "8px", ...monoCell }}>
+                              {b.variable || ""}
+                            </td>
+                            <td style={{ padding: "8px", ...monoCell }}>
+                              {b.expression || ""}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </section>
+              ) : null}
             </div>
-            <div style={{ ...sourceShell, display: "flex", minHeight: 200 }}>
-              {/* Line-number gutter is decorative: numbers duplicate the editable source text. */}
+          ),
+        },
+        {
+          id: "slots",
+          label: DEV_MSG.TPL_TAB_SLOTS,
+          count: slotKeys.size,
+          content: (
+            <section data-testid="developer-tpl-slots">
               <div
-                ref={gutterRef}
-                data-testid="developer-tpl-source-lines"
-                aria-hidden="true"
                 style={{
-                  flex: "0 0 auto",
-                  minWidth: `${Math.max(2, gutterDigits) + 1}ch`,
-                  padding: "12px 8px",
-                  textAlign: "right",
-                  color: catalogColors.empty,
-                  background: "#edf2f7",
-                  borderRight: `1px solid ${catalogColors.headerBorder}`,
-                  overflow: "hidden",
-                  userSelect: "none",
-                  lineHeight: 1.45,
-                  whiteSpace: "pre",
+                  display: "flex",
+                  flexWrap: "wrap",
+                  alignItems: "center",
+                  justifyContent: "space-between",
+                  gap: "8px 12px",
+                  marginBottom: "8px",
                 }}
               >
-                {sourceLines.map((n) => (
-                  <div key={n} data-testid={`developer-tpl-source-ln-${n}`}>
-                    {n}
-                  </div>
-                ))}
-              </div>
-              {sourceEditing ? (
-                <textarea
-                  ref={sourceEditRef}
-                  data-testid="developer-tpl-source-edit"
-                  aria-labelledby="developer-tpl-source-heading"
-                  style={{
-                    flex: 1,
-                    minWidth: 0,
-                    border: "none",
-                    outline: "none",
-                    resize: "vertical",
-                    padding: "12px",
-                    background: "transparent",
-                    font: "inherit",
-                    lineHeight: 1.45,
-                    minHeight: 200,
-                    boxSizing: "border-box",
-                    whiteSpace: "pre",
-                    overflow: "auto",
-                  }}
-                  value={source}
-                  onChange={(e) => {
-                    setSource(e.target.value);
-                    setNotice(null);
-                  }}
-                  onScroll={(e) => syncSourceScroll(e.currentTarget.scrollTop)}
-                  spellCheck={false}
-                  disabled={busy}
+                <p style={{ color: catalogColors.muted, fontSize: "0.9rem", margin: 0 }}>
+                  {DEV_MSG.TPL_SLOTS_HINT}
+                </p>
+                <input
+                  type="search"
+                  data-testid="developer-tpl-slot-filter"
+                  aria-label={DEV_MSG.TPL_SLOT_FILTER_LABEL}
+                  placeholder={DEV_MSG.TPL_SLOT_FILTER_PLACEHOLDER}
+                  value={slotFilter}
+                  onChange={(e) => setSlotFilter(e.target.value)}
+                  style={{ ...inputStyle, width: "240px", padding: "6px 8px" }}
                 />
+              </div>
+              {slotsForTable.length === 0 ? (
+                <p style={{ color: catalogColors.empty }}>{DEV_MSG.TPL_NONE}</p>
               ) : (
-                <pre
-                  data-testid="developer-tpl-source-preview"
-                  role="region"
-                  aria-labelledby="developer-tpl-source-heading"
-                  tabIndex={0}
-                  style={{
-                    flex: 1,
-                    minWidth: 0,
-                    margin: 0,
-                    padding: "12px",
-                    overflow: "auto",
-                    lineHeight: 1.45,
-                    whiteSpace: "pre",
-                    font: "inherit",
-                  }}
-                  onScroll={(e) => syncSourceScroll(e.currentTarget.scrollTop)}
-                >
-                  {(highlighted || []).map((line) => (
-                    <div key={line.lineNumber} data-testid={`developer-tpl-source-hl-${line.lineNumber}`}>
-                      {renderSourceTokens(line.tokens)}
-                    </div>
-                  ))}
-                </pre>
+                <div style={{ overflowX: "auto" }}>
+                  <table
+                    data-testid="developer-tpl-slots-table"
+                    style={{
+                      width: "100%",
+                      borderCollapse: "collapse",
+                      fontSize: "0.95rem",
+                    }}
+                  >
+                    <thead>
+                      <tr style={tableHeaderRow}>
+                        <th style={{ padding: "8px" }}>{DEV_MSG.TPL_COL_MEMBER}</th>
+                        <th style={{ padding: "8px" }}>{DEV_MSG.TPL_COL_LABEL}</th>
+                        <th style={{ padding: "8px" }}>{DEV_MSG.TPL_COL_NAME}</th>
+                        <th style={{ padding: "8px" }}>{DEV_MSG.TPL_COL_ACTIONS}</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {slotsForTable.map(({ slot: s, key }) => {
+                        const checked = slotKeys.has(key);
+                        return (
+                          <tr key={key} style={tableRow}>
+                            <td style={{ padding: "8px" }}>
+                              <input
+                                type="checkbox"
+                                data-testid={`developer-tpl-slot-check-${key}`}
+                                checked={checked}
+                                disabled={busy}
+                                onChange={() => toggleSlot(key)}
+                                aria-label={`Include slot ${s.label || s.name || key}`}
+                              />
+                            </td>
+                            <td style={{ padding: "8px" }}>{s.label || "—"}</td>
+                            <td style={{ padding: "8px", fontFamily: "monospace" }}>
+                              {s.name || "—"}
+                            </td>
+                            <td style={{ padding: "8px" }}>
+                              {checked ? (
+                                <button
+                                  type="button"
+                                  data-testid={`developer-tpl-slot-unassign-${key}`}
+                                  disabled={busy || unassignBusy || !heldLock}
+                                  onClick={() => openUnassign(key)}
+                                  aria-label={`${DEV_MSG.TPL_SLOT_UNASSIGN} ${s.label || s.name || key}`}
+                                  style={{
+                                    background: "transparent",
+                                    border: `1px solid ${catalogColors.softBorder}`,
+                                    borderRadius: "4px",
+                                    padding: "4px 8px",
+                                    cursor:
+                                      busy || unassignBusy || !heldLock ? "not-allowed" : "pointer",
+                                  }}
+                                >
+                                  {DEV_MSG.TPL_SLOT_UNASSIGN}
+                                </button>
+                              ) : null}
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
               )}
-            </div>
-          </section>
-
-          <div style={{ marginBottom: "16px", display: "flex", flexWrap: "wrap", gap: "8px" }}>
-            <button
-              type="button"
-              data-testid="developer-tpl-export"
-              aria-label={DEV_MSG.TPL_EXPORT}
-              disabled={busy}
-              onClick={() => void handleExport()}
-              style={{
-                padding: "8px 16px",
-                background: "transparent",
-                color: "inherit",
-                border: `1px solid ${catalogColors.softBorder}`,
-                borderRadius: "4px",
-                cursor: busy ? "not-allowed" : "pointer",
-              }}
-            >
-              {DEV_MSG.TPL_EXPORT}
-            </button>
-          </div>
-
-          <ObjectAclSection
-            objectGuid={objectGuid}
-            objectKind="template"
-            testIdPrefix="developer-tpl-acl"
-          />
-
-          {Array.isArray(detail.designGaps) && detail.designGaps.length > 0 ? (
-            <section data-testid="developer-tpl-gaps">
-              <h3 style={{ fontSize: "1rem" }}>{DEV_MSG.TPL_GAPS}</h3>
-              <ul style={{ color: catalogColors.muted, fontSize: "0.9rem" }}>
-                {detail.designGaps.map((g, i) => (
-                  <li key={designGapKey(g, i)} data-gap-code={designGapCode(g)}>
-                    {formatDesignGap(g)}
-                  </li>
-                ))}
-              </ul>
             </section>
-          ) : null}
+          ),
+        },
+        {
+          id: "content-types",
+          label: DEV_MSG.TPL_TAB_CONTENT_TYPES,
+          count: contentTypes.length,
+          content: (
+            <section data-testid="developer-tpl-ct-assoc">
+              <p style={{ color: catalogColors.muted, fontSize: "0.9rem", marginTop: 0 }}>
+                {DEV_MSG.TPL_CT_ASSOC_HINT}
+              </p>
+              {ctError ? (
+                <div
+                  role="alert"
+                  data-testid="developer-tpl-ct-error"
+                  style={{ color: catalogColors.error, marginBottom: "8px" }}
+                >
+                  {ctError}
+                </div>
+              ) : null}
+              {!ctInputValid ? (
+                <div
+                  role="alert"
+                  data-testid="developer-tpl-ct-name-invalid"
+                  style={{ color: catalogColors.error, marginBottom: "8px" }}
+                >
+                  {DEV_MSG.TPL_CT_NAME_INVALID}
+                </div>
+              ) : null}
+              {contentTypes.length === 0 ? (
+                <p style={{ color: catalogColors.empty }} data-testid="developer-tpl-ct-empty">
+                  {DEV_MSG.TPL_CT_EMPTY}
+                </p>
+              ) : (
+                <div style={{ overflowX: "auto" }}>
+                  <table
+                    data-testid="developer-tpl-ct-table"
+                    style={{
+                      width: "100%",
+                      borderCollapse: "collapse",
+                      fontSize: "0.95rem",
+                    }}
+                  >
+                    <thead>
+                      <tr style={tableHeaderRow}>
+                        <th style={{ padding: "8px" }}>{DEV_MSG.TPL_COL_LABEL}</th>
+                        <th style={{ padding: "8px" }}>{DEV_MSG.TPL_COL_NAME}</th>
+                        <th style={{ padding: "8px" }}>{DEV_MSG.TPL_CT_COL_GUID}</th>
+                        <th style={{ padding: "8px" }}>{DEV_MSG.TPL_COL_ACTIONS}</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {contentTypes.map((ct, i) => (
+                        <tr
+                          key={refKey(ct, i)}
+                          style={tableRow}
+                          data-testid={`developer-tpl-ct-row-${i}`}
+                        >
+                          <td style={{ padding: "8px" }}>{ct.label || "—"}</td>
+                          <td
+                            style={{ padding: "8px", fontFamily: "monospace" }}
+                            data-testid={`developer-tpl-ct-name-${i}`}
+                          >
+                            {ct.name || "—"}
+                          </td>
+                          <td
+                            style={{ padding: "8px", fontFamily: "monospace" }}
+                            data-testid={`developer-tpl-ct-guid-${i}`}
+                          >
+                            {ct.guid?.stringValue ||
+                              (ct.guid?.uuid != null ? String(ct.guid.uuid) : "—")}
+                          </td>
+                          <td style={{ padding: "8px" }}>
+                            <button
+                              type="button"
+                              data-testid={`developer-tpl-ct-remove-${i}`}
+                              aria-label={`${DEV_MSG.TPL_CT_REMOVE} ${
+                                ct.name || ct.label || `row ${i}`
+                              }`}
+                              disabled={busy || !heldLock}
+                              onClick={() => removeContentType(i)}
+                              style={{
+                                background: "transparent",
+                                border: `1px solid ${catalogColors.softBorder}`,
+                                borderRadius: "4px",
+                                padding: "4px 8px",
+                                cursor: busy || !heldLock ? "not-allowed" : "pointer",
+                              }}
+                            >
+                              {DEV_MSG.TPL_CT_REMOVE}
+                            </button>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+              <div
+                style={{
+                  marginTop: "12px",
+                  display: "grid",
+                  gridTemplateColumns: "1fr auto",
+                  gap: "8px",
+                  alignItems: "end",
+                }}
+              >
+                <label style={{ display: "block" }}>
+                  <span style={{ display: "block", marginBottom: 4, fontSize: "0.85rem" }}>
+                    {DEV_MSG.TPL_CT_ADD}
+                  </span>
+                  <input
+                    data-testid="developer-tpl-ct-input"
+                    ref={ctInputRef}
+                    style={inputStyle}
+                    value={newCtName}
+                    disabled={busy || !heldLock}
+                    placeholder={DEV_MSG.TPL_CT_NAME_PLACEHOLDER}
+                    onChange={(e) => {
+                      setNewCtName(e.target.value);
+                      setCtError(null);
+                    }}
+                    onKeyDown={handleCtInputKeyDown}
+                  />
+                </label>
+                <button
+                  type="button"
+                  data-testid="developer-tpl-ct-add"
+                  disabled={!canAddContentType}
+                  onClick={addContentType}
+                  style={{
+                    padding: "8px 12px",
+                    background: canAddContentType ? catalogColors.accent : catalogColors.disabled,
+                    color: "#fff",
+                    border: "none",
+                    borderRadius: "4px",
+                    cursor: canAddContentType ? "pointer" : "not-allowed",
+                  }}
+                >
+                  {DEV_MSG.TPL_CT_ADD}
+                </button>
+              </div>
+            </section>
+          ),
+        },
+        {
+          id: "sites",
+          label: DEV_MSG.TPL_TAB_SITES,
+          count: (detail.associatedSites ?? []).length,
+          content: (
+            <section data-testid="developer-tpl-sites">
+              <p style={{ color: catalogColors.muted, fontSize: "0.9rem", marginTop: 0 }}>
+                {DEV_MSG.TPL_SITES_HINT}
+              </p>
+              {(detail?.associatedSites ?? []).length === 0 ? (
+                <p style={{ color: catalogColors.empty }} data-testid="developer-tpl-sites-empty">
+                  {DEV_MSG.TPL_SITES_EMPTY}
+                </p>
+              ) : (
+                <div style={{ overflowX: "auto" }}>
+                  <table
+                    data-testid="developer-tpl-sites-table"
+                    style={{
+                      width: "100%",
+                      borderCollapse: "collapse",
+                      fontSize: "0.95rem",
+                    }}
+                  >
+                    <thead>
+                      <tr style={tableHeaderRow}>
+                        <th style={{ padding: "8px" }}>{DEV_MSG.TPL_COL_LABEL}</th>
+                        <th style={{ padding: "8px" }}>{DEV_MSG.TPL_COL_NAME}</th>
+                        <th style={{ padding: "8px" }}>{DEV_MSG.TPL_CT_COL_GUID}</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {(detail?.associatedSites ?? []).map((site, i) => (
+                        <tr
+                          key={refKey(site, i)}
+                          style={tableRow}
+                          data-testid={`developer-tpl-sites-row-${i}`}
+                        >
+                          <td style={{ padding: "8px" }}>{site.label || "—"}</td>
+                          <td
+                            style={{ padding: "8px", fontFamily: "monospace" }}
+                            data-testid={`developer-tpl-sites-name-${i}`}
+                          >
+                            {site.name || "—"}
+                          </td>
+                          <td
+                            style={{ padding: "8px", fontFamily: "monospace" }}
+                            data-testid={`developer-tpl-sites-guid-${i}`}
+                          >
+                            {site.guid?.stringValue ||
+                              (site.guid?.uuid != null ? String(site.guid.uuid) : "—")}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </section>
+          ),
+        },
+        {
+          id: "security",
+          label: DEV_MSG.TPL_TAB_SECURITY,
+          content: (
+            <ObjectAclSection
+              objectGuid={objectGuid}
+              objectKind="template"
+              testIdPrefix="developer-tpl-acl"
+            />
+          ),
+        },
+      ]
+    : [];
 
-          <SnippetLibraryDialog
-            open={snippetOpen}
-            onCancel={() => setSnippetOpen(false)}
-            onInsert={(text) => handleInsertSnippet(text)}
-          />
-          <CatalogConfirmDialog
-            open={pendingUnassign != null}
-            busy={unassignBusy}
-            message={
-              pendingUnassign
-                ? `${DEV_MSG.TPL_SLOT_UNASSIGN_CONFIRM} (${pendingUnassign.replace(/^name:|^guid:/, "")})`
-                : ""
-            }
-            onCancel={cancelUnassign}
-            onConfirm={() => void handleUnassignConfirm()}
-          />
-        </>
-      ) : null}
-    </div>
+  return (
+    <DeveloperObjectEditor
+      testId="developer-tpl-detail"
+      testIdPrefix="developer-tpl"
+      backLabel={DEV_MSG.TPL_BACK}
+      backTestId="developer-tpl-back"
+      onBack={() => void handleBack()}
+      title={detail ? label || detail.name || idOrName : undefined}
+      titleTestId="developer-tpl-detail-title"
+      subtitle={
+        detail ? (
+          <>
+            <span data-testid="developer-tpl-detail-name">{detail.name}</span>
+            {detail.templateId != null ? ` · ${detail.templateId}` : ""}
+            {" · "}
+            <span data-testid="developer-tpl-detail-guid">{objectGuid || "—"}</span>
+          </>
+        ) : undefined
+      }
+      toolbar={lockToolbar}
+      banners={banners}
+      loading={
+        detail == null ? (
+          loading ? (
+            <div data-testid="developer-tpl-detail-loading">
+              {DEV_MSG.TPL_DETAIL_LOADING}
+            </div>
+          ) : (
+            <></>
+          )
+        ) : undefined
+      }
+      tabs={tabs}
+      activeTab={activeTab}
+      onTabChange={setSelectedTab}
+      tabListLabel={DEV_MSG.TPL_TABS_LABEL}
+      extra={
+        detail ? (
+          <>
+            <SnippetLibraryDialog
+              open={snippetOpen}
+              onCancel={() => setSnippetOpen(false)}
+              onInsert={(text) => handleInsertSnippet(text)}
+            />
+            <CatalogConfirmDialog
+              open={pendingUnassign != null}
+              busy={unassignBusy}
+              message={
+                pendingUnassign
+                  ? `${DEV_MSG.TPL_SLOT_UNASSIGN_CONFIRM} (${pendingUnassign.replace(/^name:|^guid:/, "")})`
+                  : ""
+              }
+              onCancel={cancelUnassign}
+              onConfirm={() => void handleUnassignConfirm()}
+            />
+          </>
+        ) : undefined
+      }
+    />
   );
 }

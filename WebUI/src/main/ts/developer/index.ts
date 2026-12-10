@@ -22,3 +22,8 @@ export {
   type DeveloperShellProps,
 } from "./DeveloperShell";
 export { DeveloperRelatedLinks } from "./DeveloperRelatedLinks";
+export {
+  DeveloperObjectEditor,
+  type DeveloperObjectEditorProps,
+  type DeveloperObjectTab,
+} from "./DeveloperObjectEditor";

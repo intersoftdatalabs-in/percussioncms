@@ -135,6 +135,7 @@ test.describe("Developer template DB publishing targets (#7572 AS-05)", () => {
     await expect(
       page.locator('[data-testid="developer-tpl-detail"]'),
     ).toBeVisible({ timeout: 20_000 });
+    await page.locator('[data-testid="developer-tpl-tab-bindings"]').click();
     await expect(
       page.locator('[data-testid="developer-tpl-bindings"]'),
     ).toBeVisible();

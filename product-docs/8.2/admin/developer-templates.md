@@ -22,7 +22,27 @@ into template source. Create and delete of modern templates stay on
 1. Sign in as **Admin** (export and import require the Admin role).
 2. Open **Developer → Templates**, or deep-link
    `spa.jsp?entry=developer&section=templates`.
-3. The catalog lists label, name, id, and description. Open a row to edit.
+3. The catalog lists label, name, id, and description. Use the **Search** filter
+   or **Show legacy variants only** to narrow the list, then open a row to edit.
+
+## Editor tabs
+
+Opening a template opens a Workbench-style multi-tab editor (auto-collapsing the
+shell's right context rail for full editing width):
+
+| Tab | Contents |
+|-----|----------|
+| **Source** | Velocity/XSL source editor with line-number gutter, syntax preview, **Insert snippet**, and **Copy source** (default tab when a non-variant template has source; omitted for legacy variants). |
+| **General** | **Label** and **Description** (plus inline **Set label** / **Set description** quick saves), assembler, output format, template type, active assembly format, MIME type, legacy variant indicator, and any design gaps. |
+| **Bindings** | Ordered JEXL variable bindings table and read-only **Database publishing** (`$db.*`) targets (omitted for legacy variants). |
+| **Slots** | Filterable contained-slots table (assigned slots sorted first) with **Unassign** confirmation. |
+| **Content Types** | Associated content types table and add input. |
+| **Sites** | Read-only associated sites table. |
+| **Security** | Object ACL permissions. |
+
+**Lock**, **Save template**, **Unlock**, and **Export XML** stay pinned in the
+sticky header toolbar across all tabs, and unsaved edits persist when switching
+tabs.
 
 If the catalog is empty, **Import XML** is still available so you can create the
 first template from a design document. The empty state itself stays a neutral

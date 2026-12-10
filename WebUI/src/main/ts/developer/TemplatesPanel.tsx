@@ -20,6 +20,7 @@ import { resolveTemplateObjectGuid } from "../api/displayFormatGuid";
 import { listTemplates, listVariantTemplates } from "../api/developer/assemblyApi";
 import type { TemplateSummary } from "../api/developer/types";
 import { CatalogHint, CatalogStatus, SimpleCatalogTable } from "./CatalogTable";
+import { CatalogSearchFilter, matchesCatalogQuery } from "./CatalogSearchFilter";
 import { catalogColors, monoCell, mutedCell, openButtonStyle } from "./catalogStyles";
 import { panelErrMsg } from "./errors";
 import { DEV_MSG } from "./messages";
@@ -46,6 +47,7 @@ export function TemplatesPanel(): React.ReactElement {
   const [reloadToken, setReloadToken] = useState(0);
   /** AS-10 (#7494): legacy-variant filter; loads GET /services/templates/variants. */
   const [variantsOnly, setVariantsOnly] = useState(false);
+  const [query, setQuery] = useState("");
 
   const reloadCatalog = useCallback(() => {
     setReloadToken((n) => n + 1);
@@ -81,6 +83,17 @@ export function TemplatesPanel(): React.ReactElement {
     );
   }, [items]);
 
+  const filtered = useMemo(
+    () =>
+      sorted.filter((t) =>
+        matchesCatalogQuery(
+          [t.templateLabel, t.templateName, t.templateId, t.templateDescription],
+          query,
+        ),
+      ),
+    [sorted, query],
+  );
+
   function openTemplate(t: TemplateSummary) {
     const idOrName = selectionKey(t);
     if (!idOrName) return;
@@ -110,23 +123,38 @@ export function TemplatesPanel(): React.ReactElement {
     <div data-testid="developer-tpl-panel">
       <CatalogHint>{DEV_MSG.TPL_HINT}</CatalogHint>
       <TemplateImportWizard onImported={() => reloadCatalog()} />
-      <label
+      <div
         style={{
-          display: "inline-flex",
+          display: "flex",
+          flexWrap: "wrap",
           alignItems: "center",
-          gap: "6px",
+          gap: "12px",
           margin: "8px 0",
-          fontSize: "0.9rem",
         }}
       >
-        <input
-          type="checkbox"
-          data-testid="developer-tpl-variants-only"
-          checked={variantsOnly}
-          onChange={(ev) => setVariantsOnly(ev.target.checked)}
+        <CatalogSearchFilter
+          testId="developer-tpl-search"
+          query={query}
+          onQueryChange={setQuery}
         />
-        {DEV_MSG.TPL_VARIANTS_ONLY}
-      </label>
+        <label
+          style={{
+            display: "inline-flex",
+            alignItems: "center",
+            gap: "6px",
+            marginBottom: "12px",
+            fontSize: "0.9rem",
+          }}
+        >
+          <input
+            type="checkbox"
+            data-testid="developer-tpl-variants-only"
+            checked={variantsOnly}
+            onChange={(ev) => setVariantsOnly(ev.target.checked)}
+          />
+          {DEV_MSG.TPL_VARIANTS_ONLY}
+        </label>
+      </div>
       {error ? (
         <>
           <CatalogStatus testId="developer-tpl-error" error>
@@ -168,7 +196,7 @@ export function TemplatesPanel(): React.ReactElement {
             DEV_MSG.TPL_COL_ID,
             DEV_MSG.TPL_COL_DESCRIPTION,
           ]}
-          rows={sorted.map((t, index) => {
+          rows={filtered.map((t, index) => {
             const openKey = selectionKey(t);
             return {
               key: String(t.templateId ?? t.templateName ?? `tpl-${index}`),

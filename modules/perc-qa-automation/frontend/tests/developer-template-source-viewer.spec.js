@@ -126,6 +126,7 @@ test.describe("Developer template source viewer (#2088 UI-SRC-01)", () => {
     ).toBeVisible({
       timeout: 20_000,
     });
+    await page.locator('[data-testid="developer-tpl-tab-source"]').click();
     await expect(
       page.locator('[data-testid="developer-tpl-source"]'),
     ).toBeVisible();
