@@ -66,7 +66,7 @@ gh issue list --repo intersoftdatalabs-in/percussioncms \
 
 Filter:
 
-- **Skip** if any label matches `not safe for agents`, `in progress`, `in-progress` — **except** issues listed `claimed` in `scratch/claims.json` for the current `NIGHT_CYCLE_ID`: those are this run's own queue claims, keep them. The host claims every row you add to `slotted_for_work` before Work and releases rows you drop (command file "Queue claims").
+- **Skip** if any label matches `not safe for agents`, `blocked`, `in progress`, `in-progress` — **except** issues listed `claimed` in `scratch/claims.json` for the current `NIGHT_CYCLE_ID`: those are this run's own queue claims, keep them (`blocked` issues stay skipped until a human removes the label, matching `scripts/night-decision-front.py`). The host claims every row you add to `slotted_for_work` before Work and releases rows you drop (command file "Queue claims").
 - **`qa task` / `QA (#N)` tickets are implement-eligible** like any other issue when unassigned and maintainer-authored (operator direction 2026-11-14: agents do QA work). Assigned ones stay out via `unassigned_only`. Do NOT use rationale `qa_ticket_human_owned`.
 - **Skip** if assignee is non-empty AND `unassigned_only=true`.
 - **Skip** if author is not in `maintainer_logins` AND `maintainer_authors_only=true`.
@@ -161,7 +161,7 @@ Stopping with free slots while unwalked product epics remain is a defect
 (observed: 5 queued + 3 seats empty with epics unwalked and no per-epic record).
 
 - While implement slots remain (`slotted + prequeued < max_issues`) AND
-  unwalked open p1–p6 PRODUCT epics exist, keep walking: next epic in pN
+  unwalked open, non-`blocked` p1–p6 PRODUCT epics exist, keep walking: next epic in pN
   order → 1 fat vertical next-phase slice (max 2 only when genuinely oversized) → queue one as implement (or record
   why not). Never stop early because the "obvious" epics are done.
 - Emit an `epics_walked` array — one row per open p1–p6 product epic you
@@ -193,7 +193,7 @@ or the pool is genuinely exhausted:
    them before claiming exhaustion. One-per-parent still applies: a
    deferred sibling of an already-seated parent stays deferred; deferred
    siblings of UNseated parents are first in line.
-2. **Fresh epic expansion next.** Continue the §5B walk: unwalked epics
+2. **Fresh epic expansion next.** Continue the §5B walk: unwalked, non-`blocked` epics
    → 1–2 fat vertical slices → seat one.
 3. **Debt overflow last.** When no actionable product remains (every
    walked epic carries a typed why) and product seats still sit free,
