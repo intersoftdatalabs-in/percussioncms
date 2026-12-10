@@ -20,6 +20,13 @@ path characters. Name cannot be renamed after create.
 be updated or deleted from this catalog. A mutate or delete attempt is **409**;
 the product does not steal the design lock (`overrideLock=false`).
 
+## Editor tabs
+
+Opening an action menu opens a Workbench-style multi-tab editor with outer
+sections for **Usage** (name/label/description plus **Usage / Command /
+Visibility** sub-tabs), **Children** (cascading menu composition), and
+**Security** (Object ACL and design gaps).
+
 On a **user cascading MENU** (menu type `MENU` and a blank URL), the editor
 **Children** section composes ordered child menus (add, remove, reorder, Save).
 That write calls `PUT /services/actions/{idOrName}/children`; identity Save

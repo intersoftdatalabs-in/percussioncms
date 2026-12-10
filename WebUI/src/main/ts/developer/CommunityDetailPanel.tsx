@@ -16,6 +16,9 @@
  */
 
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { detailSectionGroup } from "./catalogStyles";
+import { DeveloperObjectEditor, type DeveloperObjectTab } from "./DeveloperObjectEditor";
+import { useDeveloperDetailActive } from "./DeveloperShellContext";
 import { captureDialogOpener } from "../architecture/useDialogEscape";
 import { isApiError } from "../api/client";
 import {
@@ -297,6 +300,7 @@ export function CommunityDetailPanel({
   const [notice, setNotice] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [confirmOpen, setConfirmOpen] = useState(false);
+  const [activeTab, setActiveTab] = useState<string>("general");
   const [visibleObjects, setVisibleObjects] = useState<CommunityVisibleObject[]>([]);
   const [visibilityLoading, setVisibilityLoading] = useState(false);
   const [visibilityError, setVisibilityError] = useState<string | null>(null);
@@ -798,35 +802,25 @@ export function CommunityDetailPanel({
   const rolesForTable = allRoles.length > 0 ? allRoles : asRoles(detail);
   const guidLabel = communityGuidForWrite(detail)?.stringValue;
 
-  return (
-    <div data-testid="developer-comm-detail">
-      {!isNew ? (
-        <button
-          type="button"
-          onClick={onBack}
-          data-testid="developer-comm-back"
-          style={backButton}
-        >
-          ← {DEV_MSG.COMM_BACK}
-        </button>
-      ) : null}
+  useDeveloperDetailActive(true);
 
-      {error ? (
-        <div role="alert" data-testid="developer-comm-detail-error" style={errorAlert}>
-          {error}
-        </div>
-      ) : null}
-      {notice ? (
-        <div
-          role="status"
-          data-testid="developer-comm-detail-notice"
-          style={successNoticeStyle}
-        >
-          {notice}
-        </div>
-      ) : null}
+  useEffect(() => {
+    setActiveTab("general");
+  }, [idOrName]);
 
-      {isNew ? (
+  if (isNew) {
+    return (
+      <div data-testid="developer-comm-detail">
+        {error ? (
+          <div role="alert" data-testid="developer-comm-detail-error" style={errorAlert}>
+            {error}
+          </div>
+        ) : null}
+        {notice ? (
+          <div data-testid="developer-comm-detail-notice" style={{ color: "#276749" }}>
+            {notice}
+          </div>
+        ) : null}
         <DeveloperCreateWizardShell
           testIdPrefix="developer-comm-create"
           title={DEV_MSG.COMM_NEW}
@@ -919,20 +913,41 @@ export function CommunityDetailPanel({
             </>
           )}
         </DeveloperCreateWizardShell>
-      ) : null}
+      <CatalogConfirmDialog
+        open={confirmOpen}
+        busy={busy}
+        message={DEV_MSG.COMM_DELETE_CONFIRM}
+        onCancel={() => setConfirmOpen(false)}
+        onConfirm={() => void handleDelete()}
+      />
+      </div>
+    );
+  }
 
-      {!isNew && !error && detail == null ? (
-        <div data-testid="developer-comm-detail-loading">
-          {DEV_MSG.COMM_DETAIL_LOADING}
+  const commBanners = (
+    <>
+      {error ? (
+        <div role="alert" data-testid="developer-comm-detail-error" style={errorAlert}>
+          {error}
         </div>
       ) : null}
+      {notice ? (
+        <div role="status" data-testid="developer-comm-detail-notice" style={{ color: "#276749" }}>
+          {notice}
+        </div>
+      ) : null}
+    </>
+  );
 
-      {!isNew && detail ? (
-        <>
+  const commTabs: DeveloperObjectTab[] = detail
+    ? [
+        {
+          id: "general",
+          label: DEV_MSG.COMM_TAB_GENERAL,
+          content: (
+            <div style={{ display: "flex", flexDirection: "column", gap: "16px" }}>
+              <div style={{ ...detailSectionGroup, padding: "16px" }}>
           <header style={{ marginBottom: "16px" }}>
-            <h2 style={{ margin: "0 0 4px" }} data-testid="developer-comm-detail-title">
-              {detail.label || detail.name || idOrName}
-            </h2>
             <div style={{ fontFamily: "monospace", color: catalogColors.muted }}>
               {detail.name}
               {detail.id != null ? ` · id ${detail.id}` : ""}
@@ -1171,84 +1186,8 @@ export function CommunityDetailPanel({
               </button>
             </div>
           </header>
-
-          <section style={{ marginBottom: "16px" }} data-testid="developer-comm-roles">
-            <h3 style={{ fontSize: "1rem" }}>{DEV_MSG.COMM_ROLES}</h3>
-            <p style={{ color: catalogColors.muted, fontSize: "0.9rem" }}>{DEV_MSG.COMM_ROLES_HINT}</p>
-            {dirty ? (
-              <div data-testid="developer-comm-roles-dirty" style={dirtyNoticeStyle}>
-                {DEV_MSG.COMM_ROLES_DIRTY}
               </div>
-            ) : null}
-            {rolesForTable.length === 0 ? (
-              <p style={{ color: catalogColors.empty }}>
-                {allRoles.length === 0 && asRoles(detail).length === 0
-                  ? DEV_MSG.COMM_NO_ROLES_SYSTEM
-                  : DEV_MSG.COMM_NO_ROLES}
-              </p>
-            ) : (
-              <div style={{ overflowX: "auto" }}>
-                <table
-                  data-testid="developer-comm-roles-table"
-                  style={{
-                    width: "100%",
-                    borderCollapse: "collapse",
-                    fontSize: "0.95rem",
-                  }}
-                >
-                  <thead>
-                    <tr style={tableHeaderRow}>
-                      <th style={{ padding: "8px" }}>{DEV_MSG.COMM_COL_MEMBER}</th>
-                      <th style={{ padding: "8px" }}>{DEV_MSG.COMM_COL_ROLE_NAME}</th>
-                      <th style={{ padding: "8px" }}>{DEV_MSG.COMM_COL_ROLE_ID}</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {rolesForTable.map((r, i) => {
-                      const key = roleKey(r, i);
-                      const checked = selectedKeys.has(key);
-                      return (
-                        <tr key={key} style={tableRow}>
-                          <td style={{ padding: "8px" }}>
-                            <input
-                              type="checkbox"
-                              data-testid={`developer-comm-role-check-${key}`}
-                              checked={checked}
-                              onChange={() => toggle(key)}
-                              aria-label={`Include role ${r.roleName || key}`}
-                            />
-                          </td>
-                          <td style={{ padding: "8px" }}>{r.roleName || "—"}</td>
-                          <td style={{ padding: "8px", fontFamily: "monospace" }}>
-                            {r.roleId != null ? String(r.roleId) : "—"}
-                          </td>
-                        </tr>
-                      );
-                    })}
-                  </tbody>
-                </table>
-              </div>
-            )}
-            <div style={{ marginTop: "12px", display: "flex", gap: "8px", alignItems: "center" }}>
-              <button
-                type="button"
-                data-testid="developer-comm-roles-save"
-                disabled={busy || !dirty}
-                onClick={() => void handleSave()}
-                style={{
-                  padding: "8px 16px",
-                  background: dirty ? catalogColors.accent : catalogColors.disabled,
-                  color: "#fff",
-                  border: "none",
-                  borderRadius: "4px",
-                  cursor: busy || !dirty ? "not-allowed" : "pointer",
-                }}
-              >
-                {DEV_MSG.COMM_ROLES_SAVE}
-              </button>
-            </div>
-          </section>
-
+              <div style={{ ...detailSectionGroup, padding: "16px" }}>
           <section style={{ marginBottom: "16px" }} data-testid="developer-comm-nsd">
             <h3 style={{ fontSize: "1rem" }}>{DEV_MSG.COMM_NSD}</h3>
             <p style={{ color: catalogColors.muted, fontSize: "0.9rem" }}>
@@ -1339,7 +1278,107 @@ export function CommunityDetailPanel({
               </button>
             </div>
           </section>
-
+              </div>
+              <div style={{ ...detailSectionGroup, padding: "16px" }}>
+          <section data-testid="developer-comm-gaps">
+            <h3 style={{ fontSize: "1rem" }}>{DEV_MSG.COMM_GAPS}</h3>
+            <ul style={{ color: catalogColors.muted, fontSize: "0.9rem" }}>
+              <li>{DEV_MSG.COMM_GAP_ACL}</li>
+            </ul>
+          </section>
+              </div>
+            </div>
+          ),
+        },
+        {
+          id: "roles",
+          label: DEV_MSG.COMM_TAB_ROLES,
+          content: (
+            <div style={{ ...detailSectionGroup, padding: "16px" }}>
+          <section style={{ marginBottom: "16px" }} data-testid="developer-comm-roles">
+            <h3 style={{ fontSize: "1rem" }}>{DEV_MSG.COMM_ROLES}</h3>
+            <p style={{ color: catalogColors.muted, fontSize: "0.9rem" }}>{DEV_MSG.COMM_ROLES_HINT}</p>
+            {dirty ? (
+              <div data-testid="developer-comm-roles-dirty" style={dirtyNoticeStyle}>
+                {DEV_MSG.COMM_ROLES_DIRTY}
+              </div>
+            ) : null}
+            {rolesForTable.length === 0 ? (
+              <p style={{ color: catalogColors.empty }}>
+                {allRoles.length === 0 && asRoles(detail).length === 0
+                  ? DEV_MSG.COMM_NO_ROLES_SYSTEM
+                  : DEV_MSG.COMM_NO_ROLES}
+              </p>
+            ) : (
+              <div style={{ overflowX: "auto" }}>
+                <table
+                  data-testid="developer-comm-roles-table"
+                  style={{
+                    width: "100%",
+                    borderCollapse: "collapse",
+                    fontSize: "0.95rem",
+                  }}
+                >
+                  <thead>
+                    <tr style={tableHeaderRow}>
+                      <th style={{ padding: "8px" }}>{DEV_MSG.COMM_COL_MEMBER}</th>
+                      <th style={{ padding: "8px" }}>{DEV_MSG.COMM_COL_ROLE_NAME}</th>
+                      <th style={{ padding: "8px" }}>{DEV_MSG.COMM_COL_ROLE_ID}</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {rolesForTable.map((r, i) => {
+                      const key = roleKey(r, i);
+                      const checked = selectedKeys.has(key);
+                      return (
+                        <tr key={key} style={tableRow}>
+                          <td style={{ padding: "8px" }}>
+                            <input
+                              type="checkbox"
+                              data-testid={`developer-comm-role-check-${key}`}
+                              checked={checked}
+                              onChange={() => toggle(key)}
+                              aria-label={`Include role ${r.roleName || key}`}
+                            />
+                          </td>
+                          <td style={{ padding: "8px" }}>{r.roleName || "—"}</td>
+                          <td style={{ padding: "8px", fontFamily: "monospace" }}>
+                            {r.roleId != null ? String(r.roleId) : "—"}
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            )}
+            <div style={{ marginTop: "12px", display: "flex", gap: "8px", alignItems: "center" }}>
+              <button
+                type="button"
+                data-testid="developer-comm-roles-save"
+                disabled={busy || !dirty}
+                onClick={() => void handleSave()}
+                style={{
+                  padding: "8px 16px",
+                  background: dirty ? catalogColors.accent : catalogColors.disabled,
+                  color: "#fff",
+                  border: "none",
+                  borderRadius: "4px",
+                  cursor: busy || !dirty ? "not-allowed" : "pointer",
+                }}
+              >
+                {DEV_MSG.COMM_ROLES_SAVE}
+              </button>
+            </div>
+          </section>
+            </div>
+          ),
+        },
+        {
+          id: "visibility",
+          label: DEV_MSG.COMM_TAB_VISIBILITY,
+          content: (
+            <div style={{ ...detailSectionGroup, padding: "16px" }}>
           <section style={{ marginBottom: "16px" }} data-testid="developer-comm-visibility">
             <h3 style={{ fontSize: "1rem" }}>{DEV_MSG.COMM_VISIBILITY}</h3>
             <p style={{ color: catalogColors.muted, fontSize: "0.9rem" }}>
@@ -1479,15 +1518,39 @@ export function CommunityDetailPanel({
               </div>
             ) : null}
           </section>
+            </div>
+          ),
+        },
+      ]
+    : [];
 
-          <section data-testid="developer-comm-gaps">
-            <h3 style={{ fontSize: "1rem" }}>{DEV_MSG.COMM_GAPS}</h3>
-            <ul style={{ color: catalogColors.muted, fontSize: "0.9rem" }}>
-              <li>{DEV_MSG.COMM_GAP_ACL}</li>
-            </ul>
-          </section>
-        </>
-      ) : null}
+  return (
+    <DeveloperObjectEditor
+      testId="developer-comm-detail"
+      testIdPrefix="developer-comm"
+      backLabel={DEV_MSG.COMM_BACK}
+      backTestId="developer-comm-back"
+      onBack={onBack}
+      title={detail ? detail.label || detail.name || idOrName : undefined}
+      titleTestId={detail ? "developer-comm-detail-title" : undefined}
+      banners={commBanners}
+      loading={
+        !detail ? (
+          !error ? (
+            <div data-testid="developer-comm-detail-loading">
+              {DEV_MSG.COMM_DETAIL_LOADING}
+            </div>
+          ) : (
+            <></>
+          )
+        ) : undefined
+      }
+      tabs={commTabs}
+      activeTab={activeTab}
+      onTabChange={setActiveTab}
+      tabListLabel={DEV_MSG.COMM_TABS_LABEL}
+      extra={
+        <>
       <CatalogConfirmDialog
         open={confirmOpen}
         busy={busy}
@@ -1495,6 +1558,8 @@ export function CommunityDetailPanel({
         onCancel={() => setConfirmOpen(false)}
         onConfirm={() => void handleDelete()}
       />
-    </div>
+        </>
+      }
+    />
   );
 }

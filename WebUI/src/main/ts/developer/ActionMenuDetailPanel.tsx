@@ -15,6 +15,9 @@
  */
 
 import React, { useEffect, useRef, useState } from "react";
+import { detailSectionGroup } from "./catalogStyles";
+import { DeveloperObjectEditor, type DeveloperObjectTab } from "./DeveloperObjectEditor";
+import { useDeveloperDetailActive } from "./DeveloperShellContext";
 import { captureDialogOpener } from "../architecture/useDialogEscape";
 import { extractRestErrorMessage, isApiError } from "../api/client";
 import {
@@ -301,6 +304,7 @@ export function ActionMenuDetailPanel({
   const [notice, setNotice] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [confirmOpen, setConfirmOpen] = useState(false);
+  const [editorTab, setEditorTab] = useState<string>("general");
   const [loading, setLoading] = useState(idOrName != null);
   const [draftChildren, setDraftChildren] = useState<ActionMenuChildRef[]>([]);
   const [catalog, setCatalog] = useState<ActionMenu[]>([]);
@@ -1335,39 +1339,25 @@ export function ActionMenuDetailPanel({
       : DEV_MSG.AM_CHILDREN_NEED_CASCADE;
 
 
-  return (
-    <div data-testid="developer-am-detail">
-      {!isNew ? (
-      <button
-        type="button"
-        onClick={onBack}
-        data-testid="developer-am-back"
-        aria-label={DEV_MSG.AM_BACK}
-        style={backButton}
-      >
-        ← {DEV_MSG.AM_BACK}
-      </button>
-      ) : null}
+  useDeveloperDetailActive(true);
 
-      {error ? (
-        <div role="alert" data-testid="developer-am-detail-error" style={errorAlert}>
-          {error}
-        </div>
-      ) : null}
+  useEffect(() => {
+    setEditorTab("general");
+  }, [idOrName]);
 
-      {notice ? (
-        <div data-testid="developer-am-editor-notice" style={{ color: "#276749" }}>
-          {notice}
-        </div>
-      ) : null}
-
-      {loading ? (
-        <div data-testid="developer-am-detail-loading">{DEV_MSG.AM_DETAIL_LOADING}</div>
-      ) : null}
-
-      {!loading && (isNew || detail) ? (
-        <>
-          {isNew ? (
+  if (isNew) {
+    return (
+      <div data-testid="developer-am-detail">
+        {error ? (
+          <div role="alert" data-testid="developer-am-detail-error" style={errorAlert}>
+            {error}
+          </div>
+        ) : null}
+        {notice ? (
+          <div data-testid="developer-am-editor-notice" style={{ color: "#276749" }}>
+            {notice}
+          </div>
+        ) : null}
             <DeveloperCreateWizardShell
               testIdPrefix="developer-am-create"
               title={DEV_MSG.AM_NEW}
@@ -1391,12 +1381,41 @@ export function ActionMenuDetailPanel({
                 </>
               )}
             </DeveloperCreateWizardShell>
-          ) : (
-            <>
+      <CatalogConfirmDialog
+        open={confirmOpen}
+        busy={busy}
+        message={DEV_MSG.AM_DELETE_CONFIRM}
+        onCancel={() => setConfirmOpen(false)}
+        onConfirm={() => void handleDelete()}
+      />
+      </div>
+    );
+  }
+
+  const amBanners = (
+    <>
+      {error ? (
+        <div role="alert" data-testid="developer-am-detail-error" style={errorAlert}>
+          {error}
+        </div>
+      ) : null}
+      {notice ? (
+        <div data-testid="developer-am-editor-notice" style={{ color: "#276749" }}>
+          {notice}
+        </div>
+      ) : null}
+    </>
+  );
+
+  const amTabs: DeveloperObjectTab[] = !loading && detail
+    ? [
+        {
+          id: "general",
+          label: DEV_MSG.AM_TAB_USAGE,
+          content: (
+            <div style={{ display: "flex", flexDirection: "column", gap: "16px" }}>
+              <div style={{ ...detailSectionGroup, padding: "16px" }}>
           <header style={{ marginBottom: "16px" }}>
-            <h2 style={{ margin: "0 0 4px" }} data-testid="developer-am-detail-title">
-              {title}
-            </h2>
             {!isNew && detail?.description && !dirty ? (
               <p style={{ marginTop: "8px", color: catalogColors.muted }}>{detail.description}</p>
             ) : null}
@@ -1430,13 +1449,18 @@ export function ActionMenuDetailPanel({
               </dl>
             ) : null}
           </header>
-
-          {identityFields}
-          {detailsFields}
-          {saveRow}
-
-          {detail ? (
-            <>
+                {identityFields}
+                {detailsFields}
+              </div>
+              {saveRow}
+            </div>
+          ),
+        },
+        {
+          id: "children",
+          label: DEV_MSG.AM_TAB_CHILDREN,
+          content: (
+            <div style={{ ...detailSectionGroup, padding: "16px" }}>
               <section data-testid="developer-am-children">
                 <h3 style={{ fontSize: "1rem" }}>{DEV_MSG.AM_CHILDREN}</h3>
                 <p
@@ -1623,12 +1647,22 @@ export function ActionMenuDetailPanel({
                   </button>
                 )}
               </section>
+            </div>
+          ),
+        },
+        {
+          id: "security",
+          label: DEV_MSG.AM_TAB_SECURITY,
+          content: (
+            <div style={{ display: "flex", flexDirection: "column", gap: "16px" }}>
+              <div style={{ ...detailSectionGroup, padding: "16px" }}>
               <ObjectAclSection
                 objectGuid={objectGuid}
                 objectKind="action-menu"
                 testIdPrefix="developer-am-acl"
               />
-
+              </div>
+              <div style={{ ...detailSectionGroup, padding: "16px" }}>
               <section style={{ marginTop: "16px" }} data-testid="developer-am-gaps">
                 <h3 style={{ fontSize: "1rem" }}>{DEV_MSG.AM_GAPS}</h3>
                 <ul style={{ color: catalogColors.muted, fontSize: "0.9rem" }}>
@@ -1637,12 +1671,39 @@ export function ActionMenuDetailPanel({
                   ))}
                 </ul>
               </section>
-            </>
-          ) : null}
-            </>
-          )}
-        </>
-      ) : null}
+              </div>
+            </div>
+          ),
+        },
+      ]
+    : [];
+
+  return (
+    <DeveloperObjectEditor
+      testId="developer-am-detail"
+      testIdPrefix="developer-am-editor"
+      backLabel={DEV_MSG.AM_BACK}
+      backAriaLabel={DEV_MSG.AM_BACK}
+      backTestId="developer-am-back"
+      onBack={onBack}
+      title={!loading && detail ? title : undefined}
+      titleTestId={!loading && detail ? "developer-am-detail-title" : undefined}
+      banners={amBanners}
+      loading={
+        loading || !detail ? (
+          loading ? (
+            <div data-testid="developer-am-detail-loading">{DEV_MSG.AM_DETAIL_LOADING}</div>
+          ) : (
+            <></>
+          )
+        ) : undefined
+      }
+      tabs={amTabs}
+      activeTab={editorTab}
+      onTabChange={setEditorTab}
+      tabListLabel={DEV_MSG.AM_TABS_LABEL}
+      extra={
+        <>
       <CatalogConfirmDialog
         open={confirmOpen}
         busy={busy}
@@ -1650,6 +1711,8 @@ export function ActionMenuDetailPanel({
         onCancel={() => setConfirmOpen(false)}
         onConfirm={() => void handleDelete()}
       />
-    </div>
+        </>
+      }
+    />
   );
 }

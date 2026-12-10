@@ -77,6 +77,7 @@ test.describe("Developer workflow step write (#4705)", () => {
     if (await stepErr.isVisible()) {
       throw new Error(`step save failed: ${(await stepErr.innerText()).trim()}`);
     }
+    await page.locator('[data-testid="developer-wf-tab-steps"]').click();
     await expect(page.locator('[data-testid="developer-wf-steps-table"]')).toContainText(
       stepName,
     );

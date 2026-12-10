@@ -87,6 +87,7 @@ test.describe("Developer community visibility polish (#2250)", () => {
     await expect(page.locator('[data-testid="developer-comm-detail"]')).toBeVisible({
       timeout: 20_000,
     });
+    await page.locator('[data-testid="developer-comm-tab-visibility"]').click();
     await expect(
       page.locator('[data-testid="developer-comm-visibility"]'),
     ).toBeVisible();

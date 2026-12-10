@@ -20,6 +20,15 @@ characters. Name cannot be renamed after create.
 
 **Packaged/system** formats (`Default`, `By_Author`, `CM1_Default`, and the
 other installer catalog names) stay **read-only** for columns, default sort, and
+
+## Editor tabs
+
+Opening a display format opens a Workbench-style multi-tab editor:
+
+- **General** — internal name, label/description (with inline **Set label** / **Set description**), and display options.
+- **Columns** — column list, ordering, and default sort column/direction.
+- **Communities** — allowed communities selection.
+- **Security** — Object ACL permissions.
 allowed communities.
 
 ## Filter the catalog

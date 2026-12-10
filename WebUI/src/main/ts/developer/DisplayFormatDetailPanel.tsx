@@ -15,6 +15,9 @@
  */
 
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { detailSectionGroup } from "./catalogStyles";
+import { DeveloperObjectEditor, type DeveloperObjectTab } from "./DeveloperObjectEditor";
+import { useDeveloperDetailActive } from "./DeveloperShellContext";
 import { captureDialogOpener } from "../architecture/useDialogEscape";
 import { isApiError } from "../api/client";
 import { listCommunities } from "../api/developer/assemblyApi";
@@ -162,6 +165,7 @@ export function DisplayFormatDetailPanel({
   const [notice, setNotice] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [confirmOpen, setConfirmOpen] = useState(false);
+  const [activeTab, setActiveTab] = useState<string>("general");
   const [loading, setLoading] = useState(idOrName != null);
   const [draftColumns, setDraftColumns] = useState<DisplayFormatColumn[]>([]);
   const [sortSource, setSortSource] = useState("");
@@ -854,9 +858,6 @@ export function DisplayFormatDetailPanel({
     : detail?.label || detail?.displayName || detail?.name || idOrName || DEV_MSG.DF_EDIT;
   const dfHeader = (
     <header style={{ marginBottom: "16px" }}>
-      <h2 style={{ margin: "0 0 4px" }} data-testid="developer-df-detail-title">
-        {title}
-      </h2>
       {!isNew && detail?.description && !dirty ? (
         <p style={{ marginTop: "8px", color: catalogColors.muted }}>{detail.description}</p>
       ) : null}
@@ -1469,50 +1470,30 @@ export function DisplayFormatDetailPanel({
         </div>
       )}
     </section>
-
-    <ObjectAclSection
-      objectGuid={objectGuid}
-      objectKind="display-format"
-      testIdPrefix="developer-df-acl"
-    />
     </>
     ) : null}
     </>
   );
 
-  return (
-    <div data-testid="developer-df-detail">
-      {!isNew ? (
-        <button
-          type="button"
-          onClick={onBack}
-          data-testid="developer-df-back"
-          aria-label={DEV_MSG.DF_BACK}
-          style={backButton}
-        >
-          ← {DEV_MSG.DF_BACK}
-        </button>
-      ) : null}
+  useDeveloperDetailActive(true);
 
-      {error ? (
-        <div role="alert" data-testid="developer-df-detail-error" style={errorAlert}>
-          {error}
-        </div>
-      ) : null}
+  useEffect(() => {
+    setActiveTab("general");
+  }, [idOrName]);
 
-      {notice ? (
-        <div data-testid="developer-df-editor-notice" style={{ color: "#276749" }}>
-          {notice}
-        </div>
-      ) : null}
-
-      {loading ? (
-        <div data-testid="developer-df-detail-loading">{DEV_MSG.DF_DETAIL_LOADING}</div>
-      ) : null}
-
-      {!loading && (isNew || detail) ? (
-        <>
-          {isNew ? (
+  if (isNew) {
+    return (
+      <div data-testid="developer-df-detail">
+        {error ? (
+          <div role="alert" data-testid="developer-df-detail-error" style={errorAlert}>
+            {error}
+          </div>
+        ) : null}
+        {notice ? (
+          <div data-testid="developer-df-editor-notice" style={{ color: "#276749" }}>
+            {notice}
+          </div>
+        ) : null}
             <DeveloperCreateWizardShell
               testIdPrefix="developer-df-create"
               title={DEV_MSG.DF_NEW}
@@ -1536,18 +1517,6 @@ export function DisplayFormatDetailPanel({
                 </>
               )}
             </DeveloperCreateWizardShell>
-          ) : (
-            <>
-              {dfHeader}
-              {identityFields}
-              {editOnlySections}
-              {saveRow}
-              {columnsSection}
-              {communitySection}
-            </>
-          )}
-        </>
-      ) : null}
       <CatalogConfirmDialog
         open={confirmOpen}
         busy={busy}
@@ -1555,6 +1524,110 @@ export function DisplayFormatDetailPanel({
         onCancel={() => setConfirmOpen(false)}
         onConfirm={() => void handleDelete()}
       />
-    </div>
+      </div>
+    );
+  }
+
+  const dfBanners = (
+    <>
+      {error ? (
+        <div role="alert" data-testid="developer-df-detail-error" style={errorAlert}>
+          {error}
+        </div>
+      ) : null}
+      {notice ? (
+        <div data-testid="developer-df-editor-notice" style={{ color: "#276749" }}>
+          {notice}
+        </div>
+      ) : null}
+    </>
+  );
+
+  const dfTabs: DeveloperObjectTab[] = !loading && detail
+    ? [
+        {
+          id: "general",
+          label: DEV_MSG.DF_TAB_GENERAL,
+          content: (
+            <div style={{ display: "flex", flexDirection: "column", gap: "16px" }}>
+              <div style={{ ...detailSectionGroup, padding: "16px" }}>
+                {dfHeader}
+                {identityFields}
+                {editOnlySections}
+              </div>
+              {saveRow}
+            </div>
+          ),
+        },
+        {
+          id: "columns",
+          label: DEV_MSG.DF_TAB_COLUMNS,
+          count: draftColumns.length,
+          content: (
+            <div style={{ ...detailSectionGroup, padding: "16px" }}>
+              {columnsSection}
+            </div>
+          ),
+        },
+        {
+          id: "communities",
+          label: DEV_MSG.DF_TAB_COMMUNITIES,
+          content: (
+            <div style={{ ...detailSectionGroup, padding: "16px" }}>
+              {communitySection}
+            </div>
+          ),
+        },
+        {
+          id: "security",
+          label: DEV_MSG.DF_TAB_SECURITY,
+          content: (
+            <div style={{ ...detailSectionGroup, padding: "16px" }}>
+    <ObjectAclSection
+      objectGuid={objectGuid}
+      objectKind="display-format"
+      testIdPrefix="developer-df-acl"
+    />
+            </div>
+          ),
+        },
+      ]
+    : [];
+
+  return (
+    <DeveloperObjectEditor
+      testId="developer-df-detail"
+      testIdPrefix="developer-df"
+      backLabel={DEV_MSG.DF_BACK}
+      backTestId="developer-df-back"
+      onBack={onBack}
+      title={!loading && detail ? title : undefined}
+      titleTestId={!loading && detail ? "developer-df-detail-title" : undefined}
+      banners={dfBanners}
+      loading={
+        loading || !detail ? (
+          loading ? (
+            <div data-testid="developer-df-detail-loading">{DEV_MSG.DF_DETAIL_LOADING}</div>
+          ) : (
+            <></>
+          )
+        ) : undefined
+      }
+      tabs={dfTabs}
+      activeTab={activeTab}
+      onTabChange={setActiveTab}
+      tabListLabel={DEV_MSG.DF_TABS_LABEL}
+      extra={
+        <>
+      <CatalogConfirmDialog
+        open={confirmOpen}
+        busy={busy}
+        message={DEV_MSG.DF_DELETE_CONFIRM}
+        onCancel={() => setConfirmOpen(false)}
+        onConfirm={() => void handleDelete()}
+      />
+        </>
+      }
+    />
   );
 }

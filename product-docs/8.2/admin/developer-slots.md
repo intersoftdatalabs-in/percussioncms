@@ -21,6 +21,15 @@ arguments**, and **content-type / template associations** (by **name** or GUID)
 on an existing slot and **Save**. Create does not write finder fields or
 associations. Unlock releases the design session without saving.
 
+## Editor tabs
+
+Opening a slot opens a Workbench-style multi-tab editor (auto-collapsing the
+shell's right context rail):
+
+- **General** — name, label/description (with inline **Set label** / **Set description**), slot type, finder, relationship, and design gaps.
+- **Finder arguments** — slot finder argument pairs.
+- **Allowed types & templates** — content-type and template associations.
+
 **Set slot label** on an existing slot saves the label only. The update does
 not send the name, description, slot type, or finder, so those stay. The new
 label shows only after that save succeeds. A blank label does not clear the

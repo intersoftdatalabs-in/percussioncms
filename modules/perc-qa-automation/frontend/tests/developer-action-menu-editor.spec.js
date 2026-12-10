@@ -397,6 +397,7 @@ test.describe("Developer action menu editor (#4112 / UI-02)", () => {
     await openActionMenusCatalog(page);
     await createdRow(page, "Edit").click();
     await expect(page.locator('[data-testid="developer-am-detail"]')).toBeVisible();
+    await page.locator('[data-testid="developer-am-editor-tab-children"]').click();
     await expect(page.locator('[data-testid="developer-am-children"]')).toBeVisible();
     await expect(page.locator('[data-testid="developer-am-children-save"]')).toBeDisabled();
     await expect(page.locator('[data-testid="developer-am-children-readonly"]')).toBeVisible();

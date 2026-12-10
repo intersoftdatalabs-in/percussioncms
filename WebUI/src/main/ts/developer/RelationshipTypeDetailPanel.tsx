@@ -16,6 +16,8 @@
  */
 
 import React, { useEffect, useMemo, useRef, useState } from "react";
+import { DeveloperObjectEditor, type DeveloperObjectTab } from "./DeveloperObjectEditor";
+import { useDeveloperDetailActive } from "./DeveloperShellContext";
 import { captureDialogOpener } from "../architecture/useDialogEscape";
 import { isApiError } from "../api/client";
 import {
@@ -41,6 +43,7 @@ import type {
 import {
   backButton,
   catalogColors,
+  detailSectionGroup,
   errorAlert,
   monoCell,
   tableHeaderRow,
@@ -504,6 +507,7 @@ export function RelationshipTypeDetailPanel({
   const [notice, setNotice] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [confirmOpen, setConfirmOpen] = useState(false);
+  const [activeTab, setActiveTab] = useState<string>("general");
   const [loading, setLoading] = useState(idOrName != null);
   const inflight = useRef(false);
 
@@ -726,9 +730,6 @@ export function RelationshipTypeDetailPanel({
   // same blocks flat below, so panel testids never change between modes.
   const rtHeader = (
     <header style={{ marginBottom: "16px" }}>
-      <h2 style={{ margin: "0 0 4px" }} data-testid="developer-rt-detail-title">
-        {title}
-      </h2>
       {!isNew && detail?.name ? (
         <div style={{ fontFamily: "monospace", color: catalogColors.muted }}>
           {detail.name}
@@ -1345,10 +1346,159 @@ export function RelationshipTypeDetailPanel({
       )}
     </section>
   );
-  const detailSections = (
+  useDeveloperDetailActive(true);
+
+  useEffect(() => {
+    setActiveTab("general");
+  }, [idOrName]);
+
+  if (isNew) {
+    return (
+      <div data-testid="developer-rt-detail">
+        {error ? (
+          <div role="alert" data-testid="developer-rt-detail-error" style={errorAlert}>
+            {error}
+          </div>
+        ) : null}
+        {notice ? (
+          <div
+            role="status"
+            aria-live="polite"
+            data-testid="developer-rt-editor-notice"
+            style={{ color: "#276749" }}
+          >
+            {notice}
+          </div>
+        ) : null}
+            <DeveloperCreateWizardShell
+              testIdPrefix="developer-rt-create"
+              title={DEV_MSG.RT_NEW}
+              titleTestId="developer-rt-detail-title"
+              exitLabel={DEV_MSG.RT_BACK}
+              exitTestId="developer-rt-back"
+              exitAriaLabel={DEV_MSG.RT_BACK}
+              onExit={onBack}
+              steps={RT_CREATE_STEPS}
+              stepIndex={createStep}
+              onStepChange={setCreateStep}
+              canAdvance={canAdvanceCreate}
+              busy={busy}
+            >
+              {createStep === 0 ? (
+                identityFields
+              ) : (
+                <>
+                  {cloneSection}
+                  {userPropsSection}
+                  {saveRow}
+                </>
+              )}
+            </DeveloperCreateWizardShell>
+      <CatalogConfirmDialog
+        open={confirmOpen}
+        busy={busy}
+        message={DEV_MSG.RT_DELETE_CONFIRM}
+        onCancel={() => setConfirmOpen(false)}
+        onConfirm={() => void handleDelete()}
+      />
+      </div>
+    );
+  }
+
+  const rtBanners = (
     <>
-    {!isNew && detail ? (
-      <>
+      {error ? (
+        <div role="alert" data-testid="developer-rt-detail-error" style={errorAlert}>
+          {error}
+        </div>
+      ) : null}
+      {notice ? (
+        <div
+          role="status"
+          aria-live="polite"
+          data-testid="developer-rt-editor-notice"
+          style={{ color: "#276749" }}
+        >
+          {notice}
+        </div>
+      ) : null}
+    </>
+  );
+
+  const rtTabs: DeveloperObjectTab[] = !loading && detail
+    ? [
+        {
+          id: "general",
+          label: DEV_MSG.RT_TAB_GENERAL,
+          content: (
+            <div style={{ display: "flex", flexDirection: "column", gap: "16px" }}>
+              <div style={{ ...detailSectionGroup, padding: "16px" }}>
+                {rtHeader}
+                {identityFields}
+              </div>
+              <div style={{ ...detailSectionGroup, padding: "16px" }}>
+        <section style={{ marginTop: "16px" }} data-testid="developer-rt-sysprops">
+          <h3 style={{ fontSize: "1rem" }}>{DEV_MSG.RT_SYS_PROPS}</h3>
+          {sysProps.length === 0 ? (
+            <p style={{ color: catalogColors.empty }}>{DEV_MSG.RT_NONE}</p>
+          ) : (
+            <div style={{ overflowX: "auto" }}>
+              <table
+                data-testid="developer-rt-sysprops-table"
+                style={{ width: "100%", borderCollapse: "collapse", fontSize: "0.9rem" }}
+              >
+                <thead>
+                  <tr style={tableHeaderRow}>
+                    <th style={{ padding: "8px" }}>{DEV_MSG.RT_COL_PROP}</th>
+                    <th style={{ padding: "8px" }}>{DEV_MSG.RT_COL_VALUE}</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {sysProps.map((p, i) => (
+                    <tr key={`${p.name ?? "p"}-${i}`} style={tableRow}>
+                      <td style={{ padding: "8px", fontFamily: "monospace" }}>
+                        {p.name || "—"}
+                      </td>
+                      <td style={{ padding: "8px" }}>{p.value ?? "—"}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </section>
+              </div>
+        {gaps.length > 0 ? (
+        <section style={{ marginTop: "16px" }} data-testid="developer-rt-gaps">
+          <h3 style={{ fontSize: "1rem" }}>{DEV_MSG.RT_GAPS}</h3>
+          <ul style={{ color: catalogColors.muted, fontSize: "0.9rem" }}>
+            {gaps.map((g) => (
+              <li key={g}>{g}</li>
+            ))}
+          </ul>
+        </section>
+        ) : null}
+            </div>
+          ),
+        },
+        {
+          id: "cloning",
+          label: DEV_MSG.RT_TAB_CLONING,
+          content: (
+            <div style={{ display: "flex", flexDirection: "column", gap: "16px" }}>
+              <div style={{ ...detailSectionGroup, padding: "16px" }}>
+                {cloneSection}
+              </div>
+            </div>
+          ),
+        },
+        {
+          id: "effects",
+          label: DEV_MSG.RT_TAB_EFFECTS,
+          count: effects.length,
+          content: (
+            <div style={{ display: "flex", flexDirection: "column", gap: "16px" }}>
+              <div style={{ ...detailSectionGroup, padding: "16px" }}>
         <section data-testid="developer-rt-effects">
           <h3 style={{ fontSize: "1rem" }}>{DEV_MSG.RT_EFFECTS}</h3>
           <p style={{ color: catalogColors.muted, fontSize: "0.85rem" }}>
@@ -1722,129 +1872,51 @@ export function RelationshipTypeDetailPanel({
             </p>
           ) : null}
         </section>
-
-        <section style={{ marginTop: "16px" }} data-testid="developer-rt-sysprops">
-          <h3 style={{ fontSize: "1rem" }}>{DEV_MSG.RT_SYS_PROPS}</h3>
-          {sysProps.length === 0 ? (
-            <p style={{ color: catalogColors.empty }}>{DEV_MSG.RT_NONE}</p>
-          ) : (
-            <div style={{ overflowX: "auto" }}>
-              <table
-                data-testid="developer-rt-sysprops-table"
-                style={{ width: "100%", borderCollapse: "collapse", fontSize: "0.9rem" }}
-              >
-                <thead>
-                  <tr style={tableHeaderRow}>
-                    <th style={{ padding: "8px" }}>{DEV_MSG.RT_COL_PROP}</th>
-                    <th style={{ padding: "8px" }}>{DEV_MSG.RT_COL_VALUE}</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {sysProps.map((p, i) => (
-                    <tr key={`${p.name ?? "p"}-${i}`} style={tableRow}>
-                      <td style={{ padding: "8px", fontFamily: "monospace" }}>
-                        {p.name || "—"}
-                      </td>
-                      <td style={{ padding: "8px" }}>{p.value ?? "—"}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
+              </div>
             </div>
-          )}
-        </section>
-
-        {userPropsSection}
-
-        {gaps.length > 0 ? (
-        <section style={{ marginTop: "16px" }} data-testid="developer-rt-gaps">
-          <h3 style={{ fontSize: "1rem" }}>{DEV_MSG.RT_GAPS}</h3>
-          <ul style={{ color: catalogColors.muted, fontSize: "0.9rem" }}>
-            {gaps.map((g) => (
-              <li key={g}>{g}</li>
-            ))}
-          </ul>
-        </section>
-        ) : null}
-      </>
-    ) : null}
-    </>
-  );
+          ),
+        },
+        {
+          id: "properties",
+          label: DEV_MSG.RT_TAB_USERPROPS,
+          count: userProps.length,
+          content: (
+            <div style={{ display: "flex", flexDirection: "column", gap: "16px" }}>
+              <div style={{ ...detailSectionGroup, padding: "16px" }}>
+                {userPropsSection}
+              </div>
+            </div>
+          ),
+        },
+      ]
+    : [];
 
   return (
-    <div data-testid="developer-rt-detail">
-      {!isNew ? (
-        <button
-          type="button"
-          onClick={onBack}
-          data-testid="developer-rt-back"
-          aria-label={DEV_MSG.RT_BACK}
-          style={backButton}
-        >
-          ← {DEV_MSG.RT_BACK}
-        </button>
-      ) : null}
-
-      {error ? (
-        <div role="alert" data-testid="developer-rt-detail-error" style={errorAlert}>
-          {error}
-        </div>
-      ) : null}
-
-      {notice ? (
-        <div
-          role="status"
-          aria-live="polite"
-          data-testid="developer-rt-editor-notice"
-          style={{ color: "#276749" }}
-        >
-          {notice}
-        </div>
-      ) : null}
-
-      {loading ? (
-        <div data-testid="developer-rt-detail-loading">{DEV_MSG.RT_DETAIL_LOADING}</div>
-      ) : null}
-
-      {!loading && (isNew || detail) ? (
-        <>
-          {isNew ? (
-            <DeveloperCreateWizardShell
-              testIdPrefix="developer-rt-create"
-              title={DEV_MSG.RT_NEW}
-              titleTestId="developer-rt-detail-title"
-              exitLabel={DEV_MSG.RT_BACK}
-              exitTestId="developer-rt-back"
-              exitAriaLabel={DEV_MSG.RT_BACK}
-              onExit={onBack}
-              steps={RT_CREATE_STEPS}
-              stepIndex={createStep}
-              onStepChange={setCreateStep}
-              canAdvance={canAdvanceCreate}
-              busy={busy}
-            >
-              {createStep === 0 ? (
-                identityFields
-              ) : (
-                <>
-                  {cloneSection}
-                  {userPropsSection}
-                  {saveRow}
-                </>
-              )}
-            </DeveloperCreateWizardShell>
+    <DeveloperObjectEditor
+      testId="developer-rt-detail"
+      testIdPrefix="developer-rt"
+      backLabel={DEV_MSG.RT_BACK}
+      backTestId="developer-rt-back"
+      onBack={onBack}
+      title={!loading && detail ? title : undefined}
+      titleTestId={!loading && detail ? "developer-rt-detail-title" : undefined}
+      toolbar={!loading && detail ? saveRow : undefined}
+      banners={rtBanners}
+      loading={
+        loading || !detail ? (
+          loading ? (
+            <div data-testid="developer-rt-detail-loading">{DEV_MSG.RT_DETAIL_LOADING}</div>
           ) : (
-            <>
-              {rtHeader}
-              {identityFields}
-              {cloneSection}
-              {saveRow}
-              {detailSections}
-            </>
-          )}
-        </>
-      ) : null}
-
+            <></>
+          )
+        ) : undefined
+      }
+      tabs={rtTabs}
+      activeTab={activeTab}
+      onTabChange={setActiveTab}
+      tabListLabel={DEV_MSG.RT_TABS_LABEL}
+      extra={
+        <>
       <CatalogConfirmDialog
         open={confirmOpen}
         busy={busy}
@@ -1852,6 +1924,8 @@ export function RelationshipTypeDetailPanel({
         onCancel={() => setConfirmOpen(false)}
         onConfirm={() => void handleDelete()}
       />
-    </div>
+        </>
+      }
+    />
   );
 }
