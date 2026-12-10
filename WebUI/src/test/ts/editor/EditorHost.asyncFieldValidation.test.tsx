@@ -230,4 +230,69 @@ describe("EditorHost async field validation (#7960)", () => {
     ).toBeNull();
     expect(screen.queryByTestId("editor-field-error-summary")).toBeNull();
   });
+
+  it("keeps both errors when two fields resolve in the same frame", async () => {
+    const twoFields: ItemEditorFields = {
+      ...fields,
+      fields: [
+        { name: "sys_title", value: "Home" },
+        { name: "displaytitle", value: "Sub" },
+      ],
+    };
+    const releases = new Map<string, (message: string | null) => void>();
+    const validateField: AsyncFieldValidateFn = (_itemId, field) =>
+      new Promise<string | null>((resolve) => {
+        releases.set(field.name, resolve);
+      });
+    render(
+      <MemoryRouter initialEntries={["/editor?contentId=42&mode=edit"]}>
+        <Routes>
+          <Route
+            path="/editor"
+            element={
+              <EditorHost
+                checkout={vi.fn().mockResolvedValue(undefined)}
+                loadFields={vi.fn().mockResolvedValue(twoFields)}
+                loadType={vi.fn().mockResolvedValue({
+                  fields: [
+                    ...schemaFields,
+                    {
+                      name: "displaytitle",
+                      label: "Display title",
+                      control: "sys_EditBox",
+                    },
+                  ],
+                })}
+                loadTransitions={vi.fn().mockResolvedValue({ transitionTriggers: [] })}
+                loadTemplates={vi.fn().mockResolvedValue([])}
+                validateField={validateField}
+              />
+            }
+          />
+        </Routes>
+      </MemoryRouter>,
+    );
+    await waitFor(() => {
+      expect(screen.getByTestId("editor-field-displaytitle")).toBeTruthy();
+    });
+
+    fireEvent.change(screen.getByTestId("editor-field-sys_title"), {
+      target: { value: "bad-one" },
+    });
+    fireEvent.change(screen.getByTestId("editor-field-displaytitle"), {
+      target: { value: "bad-two" },
+    });
+    await new Promise((resolve) => setTimeout(resolve, 600));
+    // Resolve both in the same frame: neither may clobber the other.
+    releases.get("sys_title")?.("First rejected.");
+    releases.get("displaytitle")?.("Second rejected.");
+    await waitFor(() => {
+      expect(
+        screen.getByTestId("editor-field-error-sys_title"),
+      ).toHaveTextContent("First rejected.");
+      expect(
+        screen.getByTestId("editor-field-error-displaytitle"),
+      ).toHaveTextContent("Second rejected.");
+    });
+  });
 });

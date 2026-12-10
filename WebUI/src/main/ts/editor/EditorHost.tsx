@@ -83,6 +83,7 @@ import {
   scheduleAsyncValidation,
   type AsyncFieldValidateFn,
   type AsyncFieldValidationTarget,
+  type AsyncValidationTracker,
 } from "./editorAsyncFieldValidation";
 import {
   collectInvalidHtmlFieldErrors,
@@ -1427,9 +1428,6 @@ export function EditorHost({
   /** Latest draft mirror so a debounced check drops when the value moved on. */
   const draftRef = useRef(draft);
   draftRef.current = draft;
-  /** Latest error-map mirror so an async result merges without a stale read. */
-  const fieldErrorsRef = useRef(fieldErrors);
-  fieldErrorsRef.current = fieldErrors;
   /** Latest check mirror so a pending timer never calls a stale seam. */
   const validateFieldRef = useRef(validateField);
   validateFieldRef.current = validateField;
@@ -2598,6 +2596,7 @@ export function EditorHost({
     itemId: string,
     field: AsyncFieldValidationTarget,
     seq: number,
+    tracker: AsyncValidationTracker,
   ): Promise<void> {
     let failure: string | null = null;
     try {
@@ -2612,7 +2611,8 @@ export function EditorHost({
       failure = asyncFieldRejectionMessage(err);
     }
     if (
-      !isLatestAsyncValidation(asyncValidationTrackerRef.current, field.name, seq)
+      asyncValidationTrackerRef.current !== tracker ||
+      !isLatestAsyncValidation(tracker, field.name, seq)
     ) {
       return;
     }
@@ -2622,13 +2622,14 @@ export function EditorHost({
     if (contentId == null || String(contentId) !== itemId) {
       return;
     }
-    const merged = mergeAsyncFieldError(
-      fieldErrorsRef.current,
-      field.name,
-      failure,
-    );
-    setFieldErrors(merged);
-    persistFieldErrorAnchors(merged);
+    // Functional merge: two fields resolving in the same frame must not
+    // clobber each other (#7960 Codex review). The storage write is
+    // idempotent, so repeating it under StrictMode double-invoke is safe.
+    setFieldErrors((prev) => {
+      const merged = mergeAsyncFieldError(prev, field.name, failure);
+      persistFieldErrorAnchors(merged);
+      return merged;
+    });
   }
 
   /**
@@ -2661,9 +2662,13 @@ export function EditorHost({
       asyncValidationTrackerRef.current,
       name,
     );
+    // Tracker identity permanently invalidates this check when a later
+    // cancel replaces the tracker, even if sequence numbers repeat (#7960
+    // Codex review: save-then-retype must not resurrect the old response).
+    const tracker = asyncValidationTrackerRef.current;
     timers[name] = setTimeout(() => {
       delete asyncValidationTimersRef.current[name];
-      void runAsyncFieldValidation(itemId, field, seq);
+      void runAsyncFieldValidation(itemId, field, seq, tracker);
     }, ASYNC_FIELD_VALIDATION_DEBOUNCE_MS);
   }
 
