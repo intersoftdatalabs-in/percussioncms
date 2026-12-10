@@ -92,4 +92,38 @@ test.describe("Gadget settings menu (bug #8001)", () => {
       expect(pageErrors, `page errors: ${pageErrors.join(" | ")}`).toEqual([]);
     },
   );
+
+  test(
+    "invalid number input is skipped, not persisted as NaN",
+    { tag: ["@home", "@gadgets"] },
+    async ({ page }) => {
+      const pageErrors = [];
+      page.on("pageerror", (err) => {
+        pageErrors.push(String(err && err.message ? err.message : err));
+      });
+
+      await page.goto(homeGadgetsUrl(), { waitUntil: "domcontentloaded" });
+      await expect(page.getByTestId("dashboard-root")).toBeVisible({
+        timeout: 30_000,
+      });
+
+      // Comments tile exposes a numeric maxComments setting.
+      const commentsMenu = page.getByTestId("gadget-menu-comments");
+      if (await commentsMenu.isVisible()) {
+        await commentsMenu.click();
+        await page.getByTestId("gadget-settings-comments").click();
+        await expect(page.getByTestId("gadget-settings-modal")).toBeVisible({
+          timeout: 10_000,
+        });
+        // Intermediate keystrokes ("-", "e", ".") must not persist NaN.
+        await page.getByTestId("gadget-settings-field-maxComments").fill("-");
+        await page.getByTestId("gadget-settings-save").click();
+        await expect(page.getByTestId("gadget-settings-modal")).toBeHidden({
+          timeout: 10_000,
+        });
+      }
+
+      expect(pageErrors, `page errors: ${pageErrors.join(" | ")}`).toEqual([]);
+    },
+  );
 });

@@ -144,7 +144,15 @@ export const GadgetSettingsModal: React.FC<GadgetSettingsModalProps> = ({
     for (const field of fields) {
       const raw = (values[field.key] ?? "").trim();
       if (!raw) continue;
-      settings[field.key] = field.type === "number" ? Number(raw) : raw;
+      if (field.type === "number") {
+        // <input type="number"> still yields arbitrary text ("-", "e", ".")
+        // in some browsers; never persist NaN/Infinity as a setting.
+        const parsed = Number(raw);
+        if (!Number.isFinite(parsed)) continue;
+        settings[field.key] = parsed;
+      } else {
+        settings[field.key] = raw;
+      }
     }
     onSave(settings);
   };

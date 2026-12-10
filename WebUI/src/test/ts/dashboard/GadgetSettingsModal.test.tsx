@@ -93,6 +93,31 @@ describe("GadgetSettingsModal", () => {
     expect(mockOnSave).toHaveBeenCalledWith({ title: "My Comments", maxComments: 25 });
   });
 
+  it("should skip non-finite number input instead of persisting NaN", () => {
+    render(
+      <GadgetSettingsModal
+        isOpen={true}
+        gadgetId="comments"
+        gadgetName="Comments"
+        onSave={mockOnSave}
+        onClose={mockOnClose}
+      />,
+    );
+    fireEvent.change(screen.getByTestId("gadget-settings-field-title"), {
+      target: { value: "My Comments" },
+    });
+    // Partial/intermediate number keystrokes ("-", "e", ".") parse to NaN
+    // via Number(); "Infinity" parses but is not finite. None may persist.
+    for (const bad of ["-", "e", ".", "NaN", "Infinity"]) {
+      fireEvent.change(screen.getByTestId("gadget-settings-field-maxComments"), {
+        target: { value: bad },
+      });
+      fireEvent.click(screen.getByTestId("gadget-settings-save"));
+      expect(mockOnSave).toHaveBeenLastCalledWith({ title: "My Comments" });
+      expect(mockOnSave.mock.calls.at(-1)[0]).not.toHaveProperty("maxComments");
+    }
+  });
+
   it("should close without saving", () => {
     render(
       <GadgetSettingsModal
