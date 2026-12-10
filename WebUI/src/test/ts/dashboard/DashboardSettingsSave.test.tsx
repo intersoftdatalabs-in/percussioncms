@@ -129,4 +129,40 @@ describe("Dashboard gadget settings persistence (issue #8011)", () => {
     const persisted = mockState.updateWidget.mock.calls[0][1].settings;
     expect(persisted).not.toHaveProperty("title");
   });
+
+  it("preserves theme/refreshInterval when seeding the empty config", async () => {
+    mockState.config = {
+      userId: "Admin",
+      widgets: [],
+      theme: "dark",
+      refreshInterval: 300,
+      createdAt: nowIso(),
+      updatedAt: nowIso(),
+    };
+    render(<Dashboard userId="Admin" />);
+
+    const menuButton = await screen.findByTestId("gadget-menu-blogs");
+    fireEvent.click(menuButton);
+    fireEvent.click(screen.getByTestId("gadget-settings-blogs"));
+    expect(screen.getByTestId("gadget-settings-modal")).toBeDefined();
+
+    fireEvent.change(screen.getByTestId("gadget-settings-field-title"), {
+      target: { value: "Seeded Title" },
+    });
+    fireEvent.click(screen.getByTestId("gadget-settings-save"));
+
+    await waitFor(() => {
+      expect(mockState.saveConfig).toHaveBeenCalled();
+    });
+    expect(mockState.updateWidget).not.toHaveBeenCalled();
+    const saved = mockState.saveConfig.mock.calls[0][0];
+    expect(saved.theme).toBe("dark");
+    expect(saved.refreshInterval).toBe(300);
+    const blogs = saved.widgets.find(
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      (w: any) => w.widgetKey === "blogs",
+    );
+    expect(blogs).toBeDefined();
+    expect(blogs.settings.title).toBe("Seeded Title");
+  });
 });

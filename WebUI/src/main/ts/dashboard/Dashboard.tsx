@@ -447,6 +447,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
           }
           const now = new Date().toISOString();
           await saveConfig({
+            ...(config ?? {}),
             userId,
             widgets: seeded,
             createdAt: config?.createdAt ?? now,
