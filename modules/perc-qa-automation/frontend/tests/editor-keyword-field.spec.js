@@ -192,6 +192,77 @@ test.describe("React Content Editor keyword field", () => {
   );
 
   test(
+    "loads the keyword catalog once per editor open (#7986)",
+    { tag: ["@explorer-content-editor", "@editor"] },
+    async ({ page }) => {
+      // Regression: the keyword widget's default loader used to be a new
+      // function identity on every render, so the catalog fetch effect
+      // re-ran in a loop (thousands of GET /services/keywords per open).
+      let keywordGets = 0;
+      const pageErrors = [];
+      page.on("pageerror", (err) => pageErrors.push(String(err)));
+      await page.route("**/services/itemmanagement/workflow/checkOut/**", (route) =>
+        route.fulfill({ status: 200, contentType: "application/json", body: "{}" }),
+      );
+      await page.route("**/rest/editor/items/**/checkout", (route) =>
+        route.fulfill({ status: 200, contentType: "application/json", body: "{}" }),
+      );
+      await page.route("**/services/itemmanagement/workflow/getTransitions/**", (route) =>
+        route.fulfill({
+          status: 200,
+          contentType: "application/json",
+          body: JSON.stringify({
+            ItemStateTransition: {
+              itemId: "42",
+              stateName: "Draft",
+              transitionTriggers: ["Submit"],
+            },
+          }),
+        }),
+      );
+      await page.route("**/rest/content-explorer/translations/**", (route) =>
+        route.fulfill({
+          status: 200,
+          contentType: "application/json",
+          body: JSON.stringify({ itemId: 42, locale: "en-us", variants: [] }),
+        }),
+      );
+      await page.route("**/services/keywords**", (route) => {
+        keywordGets += 1;
+        return route.fulfill({
+          status: 200,
+          contentType: "application/json",
+          body: JSON.stringify(KEYWORDS),
+        });
+      });
+      await page.route("**/services/contenttypes/**", (route) =>
+        route.fulfill({
+          status: 200,
+          contentType: "application/json",
+          body: JSON.stringify(TYPE),
+        }),
+      );
+      await page.route("**/services/itemmanagement/item/fields/**", async (route) =>
+        route.fulfill({
+          status: 200,
+          contentType: "application/json",
+          body: JSON.stringify(fieldsPayload("news")),
+        }),
+      );
+
+      await page.goto(editorSpaUrl(BASE_URL, "contentId=42&mode=edit"));
+      const select = page.locator('[data-testid="editor-field-keywords"]');
+      await expect(select).toBeVisible({ timeout: 20_000 });
+      await expect(select).toHaveValue("news");
+      await select.selectOption("events");
+      // Give a render-loop regression time to fire extra requests.
+      await page.waitForTimeout(2000);
+      expect(keywordGets, "keyword catalog must load once, not in a loop").toBe(1);
+      expect(pageErrors, `console/page errors: ${pageErrors.join(" | ")}`).toEqual([]);
+    },
+  );
+
+  test(
     "rejects a keyword value outside the loaded catalog and still saves a catalog choice",
     { tag: ["@explorer-content-editor", "@editor"] },
     async ({ page }) => {
