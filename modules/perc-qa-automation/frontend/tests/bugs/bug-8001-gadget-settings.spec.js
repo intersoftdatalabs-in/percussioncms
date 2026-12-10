@@ -116,7 +116,16 @@ test.describe("Gadget settings menu (bug #8001)", () => {
           timeout: 10_000,
         });
         // Intermediate keystrokes ("-", "e", ".") must not persist NaN.
-        await page.getByTestId("gadget-settings-field-maxComments").fill("-");
+        // NOTE (issue #8022): Playwright's fill() rejects non-numeric text
+        // for <input type="number"> ("Cannot type text into
+        // input[type=number]"), so drive this keystroke through the keyboard
+        // the way a real user would instead of fill().
+        const maxCommentsField = page.getByTestId(
+          "gadget-settings-field-maxComments",
+        );
+        await maxCommentsField.click();
+        await maxCommentsField.fill("");
+        await maxCommentsField.pressSequentially("-");
         await page.getByTestId("gadget-settings-save").click();
         await expect(page.getByTestId("gadget-settings-modal")).toBeHidden({
           timeout: 10_000,
