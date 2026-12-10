@@ -469,8 +469,6 @@ export function TemplateDetailPanel({
   const [contentTypes, setContentTypes] = useState<NamedObjectRef[]>([]);
   const [newCtName, setNewCtName] = useState("");
   const [ctError, setCtError] = useState<string | null>(null);
-  /** When true, show editable textarea; otherwise highlighted preview. */
-  const [sourceEditing, setSourceEditing] = useState(true);
   const [copyFeedback, setCopyFeedback] = useState<"idle" | "ok" | "err">("idle");
   const [snippetOpen, setSnippetOpen] = useState(false);
   const [selectedTab, setSelectedTab] = useState<string | null>(null);
@@ -538,6 +536,8 @@ export function TemplateDetailPanel({
   const copyFeedbackTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const gutterRef = useRef<HTMLDivElement | null>(null);
   const sourceEditRef = useRef<HTMLTextAreaElement | null>(null);
+  /** Highlight mirror layered behind the transparent edit textarea (#8004). */
+  const sourcePreviewRef = useRef<HTMLPreElement | null>(null);
 
   useEffect(() => {
     return () => {
@@ -601,7 +601,7 @@ export function TemplateDetailPanel({
 
   useEffect(() => {
     const caret = pendingCaretRef.current;
-    if (caret == null || !sourceEditing) {
+    if (caret == null) {
       return;
     }
     const ta = sourceEditRef.current;
@@ -615,7 +615,7 @@ export function TemplateDetailPanel({
     } catch {
       // jsdom / older hosts may not support setSelectionRange
     }
-  }, [source, sourceEditing]);
+  }, [source]);
 
   // #7390: when an inline set-label / set-description editor closes (Escape,
   // Cancel, or save), the input unmounts and focus would fall back to
@@ -1391,15 +1391,17 @@ export function TemplateDetailPanel({
   const dbTargetBindings = useMemo(() => selectDbTargetBindings(bindings), [bindings]);
 
   const sourceLines = useMemo(() => lineNumbersForSource(source), [source]);
-  const highlighted = useMemo(
-    () => (sourceEditing ? null : highlightTemplateSource(source)),
-    [source, sourceEditing],
-  );
+  /** Live highlight mirror — always computed so highlighting stays active while editing (#8004). */
+  const highlighted = useMemo(() => highlightTemplateSource(source), [source]);
   const gutterDigits = lineNumberGutterWidth(sourceLines.length);
 
-  function syncSourceScroll(scrollTop: number) {
+  function syncSourceScroll(scrollTop: number, scrollLeft: number) {
     if (gutterRef.current) {
       gutterRef.current.scrollTop = scrollTop;
+    }
+    if (sourcePreviewRef.current) {
+      sourcePreviewRef.current.scrollTop = scrollTop;
+      sourcePreviewRef.current.scrollLeft = scrollLeft;
     }
   }
 
@@ -1422,7 +1424,6 @@ export function TemplateDetailPanel({
     const start = ta?.selectionStart ?? source.length;
     const end = ta?.selectionEnd ?? start;
     const { next, caret } = insertTextAtSelection(source, insertText, start, end);
-    setSourceEditing(true);
     setSource(next);
     setNotice(DEV_MSG.TPL_SNIPPET_INSERTED);
     setSnippetOpen(false);
@@ -1578,14 +1579,6 @@ export function TemplateDetailPanel({
                 <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
                   <button
                     type="button"
-                    data-testid="developer-tpl-source-mode"
-                    onClick={() => setSourceEditing((v) => !v)}
-                    style={sourceToolbarBtn}
-                  >
-                    {sourceEditing ? DEV_MSG.TPL_SOURCE_PREVIEW : DEV_MSG.TPL_SOURCE_EDIT}
-                  </button>
-                  <button
-                    type="button"
                     data-testid="developer-tpl-snippet-open"
                     onClick={handleOpenSnippetLibrary}
                     disabled={busy}
@@ -1648,22 +1641,62 @@ export function TemplateDetailPanel({
                     </div>
                   ))}
                 </div>
-                {sourceEditing ? (
+                {/*
+                  Always-on live highlight (#8004): the highlighted <pre> is a
+                  decorative mirror layered behind a transparent-text
+                  <textarea>. Both layers share font/padding/line-height so
+                  caret and gutter scroll stay aligned. The mirror duplicates
+                  the textarea value, so it is hidden from assistive tech.
+                */}
+                <div
+                  style={{
+                    position: "relative",
+                    flex: 1,
+                    minWidth: 0,
+                    minHeight: "55vh",
+                  }}
+                >
+                  <pre
+                    ref={sourcePreviewRef}
+                    data-testid="developer-tpl-source-preview"
+                    aria-hidden="true"
+                    style={{
+                      position: "absolute",
+                      inset: 0,
+                      margin: 0,
+                      padding: "12px",
+                      overflow: "hidden",
+                      font: "inherit",
+                      lineHeight: 1.45,
+                      whiteSpace: "pre",
+                      background: "transparent",
+                      pointerEvents: "none",
+                    }}
+                  >
+                    {highlighted.map((line) => (
+                      <div key={line.lineNumber} data-testid={`developer-tpl-source-hl-${line.lineNumber}`}>
+                        {renderSourceTokens(line.tokens)}
+                      </div>
+                    ))}
+                  </pre>
                   <textarea
                     ref={sourceEditRef}
                     data-testid="developer-tpl-source-edit"
                     aria-labelledby="developer-tpl-source-heading"
                     style={{
-                      flex: 1,
-                      minWidth: 0,
+                      position: "absolute",
+                      inset: 0,
+                      width: "100%",
+                      height: "100%",
                       border: "none",
                       outline: "none",
-                      resize: "vertical",
+                      resize: "none",
                       padding: "12px",
                       background: "transparent",
+                      color: "transparent",
+                      caretColor: "#1a202c",
                       font: "inherit",
                       lineHeight: 1.45,
-                      minHeight: "55vh",
                       boxSizing: "border-box",
                       whiteSpace: "pre",
                       overflow: "auto",
@@ -1673,35 +1706,16 @@ export function TemplateDetailPanel({
                       setSource(e.target.value);
                       setNotice(null);
                     }}
-                    onScroll={(e) => syncSourceScroll(e.currentTarget.scrollTop)}
+                    onScroll={(e) =>
+                      syncSourceScroll(
+                        e.currentTarget.scrollTop,
+                        e.currentTarget.scrollLeft,
+                      )
+                    }
                     spellCheck={false}
                     disabled={busy}
                   />
-                ) : (
-                  <pre
-                    data-testid="developer-tpl-source-preview"
-                    role="region"
-                    aria-labelledby="developer-tpl-source-heading"
-                    tabIndex={0}
-                    style={{
-                      flex: 1,
-                      minWidth: 0,
-                      margin: 0,
-                      padding: "12px",
-                      overflow: "auto",
-                      lineHeight: 1.45,
-                      whiteSpace: "pre",
-                      font: "inherit",
-                    }}
-                    onScroll={(e) => syncSourceScroll(e.currentTarget.scrollTop)}
-                  >
-                    {(highlighted || []).map((line) => (
-                      <div key={line.lineNumber} data-testid={`developer-tpl-source-hl-${line.lineNumber}`}>
-                        {renderSourceTokens(line.tokens)}
-                      </div>
-                    ))}
-                  </pre>
-                )}
+                </div>
               </div>
             </section>
           ),
