@@ -114,6 +114,35 @@ export async function saveItemEditorFields(
   return unwrapFields(res);
 }
 
+/**
+ * Advisory per-field server validation (#7960, parent #4532). POSTs one
+ * field to {@code …/fields/validate/{id}}; resolves to the normalized value
+ * on success and throws the server rejection (HTTP 400/404 naming the
+ * field) otherwise. Never persists, never requires a checkout.
+ */
+export async function validateItemEditorField(
+  itemId: string,
+  field: ItemEditorField,
+): Promise<ItemEditorField> {
+  const res = await post<unknown>(
+    `${PATHS.ITEM_EDITOR_FIELDS}/validate/${encodeURIComponent(itemId)}`,
+    { ...field },
+  );
+  const root = asRecord(res);
+  const body =
+    asRecord(root?.ItemEditorField ?? root?.itemEditorField) ?? root ?? {};
+  const name = String(body.name ?? body.Name ?? field.name ?? "").trim();
+  return {
+    name: name || field.name,
+    value: String(body.value ?? body.Value ?? field.value ?? ""),
+    ...(typeof body.dataType === "string" || typeof body.DataType === "string"
+      ? { dataType: String(body.dataType ?? body.DataType) }
+      : field.dataType != null
+        ? { dataType: field.dataType }
+        : {}),
+  };
+}
+
 function unwrapUserInfo(payload: unknown): EditorCheckoutUserInfo {
   const root = asRecord(payload);
   const body =

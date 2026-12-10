@@ -61,6 +61,8 @@ For each candidate, classify into one of four buckets per the rhai
 | Bucket | Close? | File residual? |
 |--------|--------|----------------|
 | **100% done — has merged covering PR** | **Close** with comment + merged-PR link | No |
+| **Verified-shipped child slice (`verified_no_change`)** with live proof on `main` + no open PR | **Close** with comment citing shipped PRs/verification | No |
+| **100%-complete umbrella / epic** (all criteria/slices shipped on `main`, 0 open children/PRs, no pending human gate) | **Close** with per-criterion evidence summary | No |
 | **Unassigned `QA: Failed` whose residual merged + fail steps addressed** | **Close** | No |
 | **Unassigned `QA: Failed` residual merged but other fail steps remain** | No | **Yes — file new implement residual** |
 | **Assigned `QA: To Be Tested`** | **Leave open** (human owns it) | No |
@@ -81,8 +83,12 @@ gh issue close <N> --repo <repo> \
   --comment "Closing: PR #<PR> merged. ${summary}"
 ```
 
-**Hard ban**: do not close an issue whose parent has any open child
-issue or open linked PR — the parent must stay open while children
+Also close:
+- Any **verified-shipped child slice** (`verified_no_change` comment with live proof on `main` and no open PR) so it neither re-seats nor blocks its parent.
+- Any **100%-complete umbrella / epic** once every acceptance criterion / phased slice is verified shipped on `main`, zero open child issues or open linked PRs remain (after closing any verified-shipped children), and no unresolved human-only gate remains — include a per-criterion evidence summary so Triage §5B stops re-expanding a finished epic.
+
+**Hard ban**: do not close an issue whose parent has any **unshipped** open child
+issue or open linked PR — the parent must stay open while active children
 exist.
 
 ### 3. Detect QA: Failed close-vs-residual

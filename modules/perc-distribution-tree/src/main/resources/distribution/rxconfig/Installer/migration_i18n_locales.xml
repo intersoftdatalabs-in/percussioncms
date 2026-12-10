@@ -4,7 +4,14 @@
 	after updateConfiguration (post-setupDB). Targets: * PSX_PERSISTEDPROPERTYVALUES.PROPERTYVALUE
 	where PROPERTYNAME='sys_lang' - hi → hi-in; underscore/legacy tags → lower-case
 	hyphen; es stays es * CONTENTSTATUS.LOCALE (issue text may say CT_LOCALE)
-	- es → es-es; other tags normalized only; never deletes rows Dry-run: -Di18n.locale.migration.dryRun=true
+	- es → es-es; other tags normalized only; never deletes user content rows
+	GH-7987: after the code rewrites, pre-existing enabled locales
+	(STATUS=1, CONTENTUSABLE IS NULL) are stamped content-enabled (=1) so
+	previously configured locales keep working with content, while
+	upgrade-added seed rows keep their out-of-box default (disabled except
+	en-us); then RXLOCALE rows sharing a language string are merged onto the
+	pre-existing row (property values carried, duplicate removed).
+	Dry-run: -Di18n.locale.migration.dryRun=true
 	or dryRun="true" on the task. GH-2011: Nested <ant inheritRefs="true"> applies
 	parent references only AFTER this build file is configured. A project-level
 	classpathref="ant.deps" that depends solely on the parent path id therefore

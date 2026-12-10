@@ -211,31 +211,45 @@ this step. Nested headless runs can die on the first shell permission
    `## Pre-push local code review`.
 6. If the gate BLOCKs: fix the findings, re-run the CLI, and do not open the
    PR until it is clean.
-6a. **Codex review (after the Erlang static gate, operator direction 2026-11-22).**
+6a. **Independent LLM review — `agy` primary (`gemini-pro-orchestrator-neon`), `codex` fallback (after the Erlang static gate).**
     Only once the `mkd-code-review --machine-only` gate is clean (fix static
-    BLOCKs first; don't spend Codex on a diff that fails them), run the Codex
-    CLI as the LLM reviewer from the same checkout:
+    BLOCKs first; don't spend LLM tokens on a diff that fails them), run `agy`
+    in read-only plan mode from the same checkout:
 
     ```bash
     mkdir -p scratch
+    timeout 900 agy --print --mode plan --model gemini-pro-orchestrator-neon --effort low \
+      --print-timeout 15m --output-format text --disable-slash-commands \
+      "Review the diff against origin/${NIGHT_BASE_BRANCH} (run git diff origin/${NIGHT_BASE_BRANCH}...HEAD) per repo AGENTS.md. Report prioritized [P0]..[P3] in-diff findings with file:line, or 'no actionable regressions'." \
+      > scratch/agy-review-<N>.md 2> scratch/agy-review-<N>.log
+    ```
+
+    If `agy` is unavailable (not on `PATH`, not logged in, quota/rate-limited,
+    or `timeout` hits), fall back to `codex review`:
+
+    ```bash
     timeout 900 codex review --base "origin/${NIGHT_BASE_BRANCH}" -c model_reasoning_effort=medium \
       > scratch/codex-review-<N>.md 2> scratch/codex-review-<N>.log
     ```
 
-    - `codex review` is read-only. `--base` cannot be combined with a custom
-      prompt argument, so pass none; Codex reads the repo `AGENTS.md`.
+    - `agy --mode plan` and `codex review` are read-only (`--base` on
+      `codex review` cannot be combined with a custom prompt argument, so pass
+      none; both read the repo `AGENTS.md`).
     - Stdout is the final review: prioritized findings (`[P0]`..`[P3]` with
       file:line) or a "no actionable regressions" summary.
     - BLOCK on real **in-diff** `[P0]`/`[P1]` findings: fix them, re-run the
-      static gate and Codex. `[P2]`/`[P3]` and preexisting issues are recorded,
-      not blocking (file genuine leftovers as issues per the usual rules).
-    - If Codex is unavailable (not on `PATH`, not logged in, rate-limited, or
-      `timeout` hits), record `Codex review: unavailable (<reason>)` and do not
-      block when the static gate is clean. Never print or read
-      `~/.codex/auth.json` or any token, and never run `codex login`.
+      static gate and LLM review. `[P2]`/`[P3]` and preexisting issues are
+      recorded, not blocking (file genuine leftovers as issues per the usual
+      rules).
+    - If both `agy` and `codex` are unavailable (not on `PATH`, not logged in,
+      rate-limited, or `timeout` hits), record
+      `LLM review (agy/codex): unavailable (<reason>)` and do not block when
+      the static gate is clean. Never print or read `~/.codex/auth.json` or any
+      auth/token file, and never run `agy login` or `codex login`.
     - Never start or call a local Ollama server for this step.
-    - Pipe the Codex stdout through `python3 scripts/sanitize-erlang-review.py`
-      and append it under a `### Codex review` subsection of the same
+    - Pipe the LLM review stdout through `python3 scripts/sanitize-erlang-review.py`
+      and append it under a `### LLM review (agy / gemini-pro-orchestrator-neon)`
+      subsection (or `### Codex review` on fallback) of the same
       `## Pre-push local code review` PR-body section and to `docs/ai-generated/code-reviews/issue-<N>-erlang.md`.
 7. If `mkd-code-review` is not on `PATH`, stop with `status=failed` and
    `blocked=erlang_cli_unavailable`. Do not fall back to a nested agent, and do
@@ -257,7 +271,7 @@ gh pr create \
   --label "model:<work-model-slug>"   # use Work's own model (e.g. muse-spark-1.3-contributor), NOT a free host orchestrator slug
 ```
 
-(When `NIGHT_MODEL_ID` is unset or reflects the host orchestrator rather than `work`, stamp Work's actual running model slug so own-model / peer-review merge gates remain accurate.)
+(Use Work's own running model slug, e.g. `muse-spark-1.3-contributor`. **Never** copy a host orchestrator slug such as `iceman-contributor-free` from `$NIGHT_MODEL_ID` when Work runs on a different model, so own-model / peer-review merge gates remain accurate.)
 
 Create labels if missing (`gh label create <name> --color <hex> --description ...`).
 
@@ -331,6 +345,10 @@ python3 scripts/night-queue-claim.py --repo intersoftdatalabs-in/percussioncms \
   release --issues <N> --reason work_<status>
 ```
 
+- On `verified_no_change` for a **non-umbrella** issue (do not leave it open and unlabeled to bounce back into the queue):
+  - If 100% already shipped on `main` (live proof recorded, no open PR, no pending human gate) → **close immediately** (`gh issue close <N> --comment "..."` citing the proof) after releasing the claim.
+  - If blocked on an external/human gate (e.g., live DTS/RDBMS cell, upstream dependency, human UAT) → **add the `blocked` label** (`gh issue edit <N> --add-label blocked`) + one gate comment naming the gate and owner, then release the claim.
+
 The release removes the label only when no other runner holds a claim. Never
 `gh issue edit --remove-label "in progress"` directly — on 2026-11-20 that
 stripped mayank-intsof's live claim on #6651.
@@ -344,15 +362,16 @@ Otherwise leave the issue open (or file an explicit residual) per the table:
 | Situation | Action |
 |-----------|--------|
 | All acceptance criteria met by this PR, evidence in PR body | `Fixes #N` allowed |
-| Umbrella / tracker (`[8.2]`, `epic`, module-wide warnings) with remaining scope | Leave open (repo convention: *umbrella stays open*); record progress in `## Agent progress` |
+| Non-umbrella issue verified 100% already shipped on `main` (`verified_no_change`, no open PR, no pending human gate) | Close immediately (`gh issue close <N> --comment "..."` with live proof) |
+| Non-umbrella issue `verified_no_change` only because an external/human gate blocks remaining proof | Add `blocked` label (`gh issue edit <N> --add-label blocked`) + gate comment naming gate & owner |
+| Umbrella / tracker (`[8.2]`, `epic`, module-wide warnings) with remaining scope or open children | Leave open (repo convention: *umbrella stays open while scope remains*); record progress in `## Agent progress` |
+| Umbrella / tracker with **ALL** acceptance criteria verified on `main`, zero open children/PRs, and no pending human gate | Close with per-criterion evidence (`Fixes #N` or `gh issue close`) |
 | Slice PR with known leftovers | Leave open **and** file a residual issue for the leftover scope (link both ways) |
 | Research spike whose Success section requires a follow-on issue | File the follow-on issue **before** the spike PR merges; link it in the PR body |
 | Issue requires human sign-off (ops review, UAT, legal, soak) with none recorded | **Do not close.** Docs that *propose* a decision are not the decision. Leave open for the human gate |
 | Quantitative acceptance (zero warnings, counts, coverage) | The number must appear in `build_evidence` from a reproducible command. A bare `BUILD SUCCESS` without the count does not close |
 
-**Never `gh issue close` a tracker/umbrella/spike manually** to "finish" a
-slice — a manual close bypasses every check above and the host treats it as a
-defect. If you believe the issue is done but the criteria are ambiguous, leave
+**Never `gh issue close` a tracker/umbrella/spike manually while scope, open children, or human gates remain** — an unverified partial-slice close bypasses every check above and the host treats it as a defect. (Closing a 100%-complete umbrella with per-criterion evidence on `main` and zero open children/PRs is expected.) If you believe the issue is done but the criteria are ambiguous, leave
 it open and say so in `downstream_notes`; the host decides in the Report phase.
 
 Record the verdict in the structured output (`close_verdict`: `fixes` /
@@ -396,11 +415,11 @@ Record the verdict in the structured output (`close_verdict`: `fixes` /
   issues via `Parent: #<P>` + keyword search; link instead of filing on a
   match) and record the URLs in `residuals_filed`. A claimed parent with
   unfiled proposals is an incomplete Work output.
-- **Fat vertical slices.** One complete increment per PR (never REST / SPA / Playwright layer-splits); split a parent into 2 PRs only past reviewable size or across disjoint modules.
+- **Fat vertical slices.** One complete increment per PR (never REST / SPA / Playwright layer-splits). Do **not** split work under ~20 files / ~1,500–2,000 net LOC or mechanical fan-outs onto an existing shared component; group sibling screens/actions on the same surface together, and never split 1-panel pilot + N-panel remainder (ship all or split ~50/50 into at most 2 PRs only past reviewable size or across disjoint modules).
 - **Run the Erlang skill CLI before opening the PR.** Never spawn a nested
   reviewer from Work, and never APPROVE or merge your own PR.
 - **No unverified closes.** Never `gh issue close` a tracker/umbrella/spike
-  manually (see step 10). A `Fixes #N` keyword is a claim that every
+  manually while scope, open children, or human gates remain (see step 10). A `Fixes #N` keyword is a claim that every
   acceptance criterion is met with evidence in the PR body.
 - **Complete the turn (HARD — 2.2.10-draft).** Work is one turn,
   end-to-end: implement → gates → PR → parent table → structured output.

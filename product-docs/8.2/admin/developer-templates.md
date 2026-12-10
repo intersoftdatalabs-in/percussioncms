@@ -333,15 +333,17 @@ Automated H2 surface coverage lives in
 
 ## Edit template source
 
-**Template source** is a plain-text editor with line numbers, syntax
+**Template source** is a live-highlighted editor with line numbers, syntax
 highlighting, and copy/snippet actions — no CodeMirror dependency
 ([un-vendor CodeMirror](https://github.com/intersoftdatalabs-in/percussioncms/issues/5626)).
-Choose **Preview highlight** to switch from the edit textarea to a read-only
-highlighted preview, and **Edit source** to switch back. The preview is a
-labelled region you can move keyboard focus into with **Tab** (it scrolls
-independently of the line-number gutter), and both panes expose the
-**Template source** accessible name to screen readers. The line-number gutter
-itself is decorative and hidden from assistive technology.
+Syntax highlighting is always on: the highlighted preview is layered directly
+behind the edit area, so HTML, Velocity directives/variables, comments, and
+strings stay highlighted continuously while you type. There is no preview
+toggle button. The highlight layer scrolls in lockstep with the edit area and
+the line-number gutter, and both are decorative mirrors hidden from assistive
+technology — screen readers work with the labelled **Template source** edit
+field itself. Snippet insertion drops text at the caret and copy copies the
+full source.
 
 Automated H2 surface coverage lives in
 `modules/perc-qa-automation/frontend/tests/developer-template-source-a11y.spec.js`

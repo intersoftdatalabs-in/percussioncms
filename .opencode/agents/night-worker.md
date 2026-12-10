@@ -98,7 +98,7 @@ contract is unchanged; only the executor is different.
 | `preflight` | Compact issue inventory, CodeQL alert count, peer-PR eligibility, owned PR blockers. Writes a structured `signals.json` the host reads. |
 | `reconcile` | Close 100%-implemented issues, file implement leftovers. |
 | `pr-follow-up` | Drain merge blockers (conflicts, review threads). PRE + POST variants share the same agent; arg distinguishes. |
-| `triage` | Product-first queue, 3-vertical-slice expansion, skip matrix. |
+| `triage` | Product-first queue, 1–2 fat-vertical-slice expansion (no micro-slices), skip matrix. |
 | `peer-pr-review` | Other-model / other-operator PRs (dual-label OpenCode+Grok eligible). Spawns `erlang-review`; then APPROVE+squash-merge. Same GitHub login is not a skip (`--admin` if required-reviews blocks). |
 | `work` | One per implement / split row. NEVER spawned for `disposition=skip`. Runs the Erlang skill CLI itself before `gh pr create`; does not spawn a nested reviewer. Never self-APPROVE. |
 | `erlang-review` | Independent Erlang. MAY APPROVE+squash-merge when LGTM. Host leftover + this-run. |
@@ -230,12 +230,14 @@ rewrite status to `failed` / `blocked=missing_build_evidence`.
 - Skipping the Report-phase worktree cleanup sweep (HARD GATE).
 - `rm -rf` on a worktree directory (always `git worktree remove [--force]` + `git worktree prune`).
 - Bare-resolving review threads (always inline mitigation + `resolveReviewThread`).
-- Approving or merging own-model-only Work PRs (this session's `model:*` and no other operator) — except via the dual-model trigger (Erlang LGTM + recorded Codex zero in-diff P0/P1 + green checks; owner direction 2026-12-02).
+- Approving or merging own-model-only Work PRs (this session's `model:*` and no other operator) — except via the dual-model trigger (Erlang LGTM + recorded `agy` `gemini-pro-orchestrator-neon` / `codex` fallback zero in-diff P0/P1 + green checks; owner direction 2026-12-02). Never skip spawning Phase 8 `erlang-review` on open own-model PRs because dual-model evidence is not yet present; `erlang-review` is what runs `agy` (`codex` fallback) to produce it and merge.
 - Erlang review in the host or Peer agent's own voice (host/peer always `subagent` → `erlang-review`). Work runs the Erlang skill CLI before opening the PR but must not self-APPROVE or self-merge.
 - Skipping other-model merge because `gh` login equals the PR author.
 - Unverified issue closes (manual `gh issue close`, or `Fixes #N` on a PR
   whose body does not evidence every acceptance criterion). Umbrellas stay
-  open; spikes file follow-ons first; human-gated issues wait for the human.
+  open while scope, open children, or human gates remain — once 100% complete
+  with evidence on `main` and zero open children/PRs, close them (reconcile
+  or final PR); spikes file follow-ons first; human-gated issues wait for the human.
 - `docker exec` on a foreground start script with the session waited on
   (always detached + `qa-health` poll).
 - Any background/cell/exec wait without a 15-minute heartbeat log line and
@@ -273,8 +275,10 @@ Do not commit the report file. It is a per-run artifact.
   the implementer or peer persona.
 - Merging own-model-only night PRs. Only `peer-pr-review` squash-merges
   **other-model** PRs after the Erlang child LGTMs — plus Erlang
-  dual-model merges (LGTM + recorded Codex zero in-diff P0/P1 + green
-  checks; owner direction 2026-12-02). Dual-label Grok+OpenCode
+  dual-model merges (LGTM + recorded `agy` `gemini-pro-orchestrator-neon` / `codex` fallback zero in-diff P0/P1 + green
+  checks; owner direction 2026-12-02). Host MUST still spawn Phase 8
+  `erlang-review` whenever open owned PRs exist so `erlang-review` can
+  run `agy` (`codex` fallback) and execute the dual-model merge. Dual-label Grok+OpenCode
   PRs are other-model. GitHub same-login APPROVE failure → COMMENT LGTM +
   `--admin` merge.
 

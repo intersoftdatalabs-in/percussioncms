@@ -219,14 +219,7 @@ public class PSCategoryService implements IPSCategoryService {
     if (StringUtils.isBlank(categoryString)) {
       throw new IllegalArgumentException("categorystring parameter must not be null or empty");
     }
-    PSCategory categoryWithJson = null;
-    try {
-      var mapper = JsonMapper.builder().build();
-      categoryWithJson = mapper.readValue(categoryString, PSCategory.class);
-    } catch (JacksonException ex) {
-      log.error("Error while parsing json to {} Error: {}", categoryString, ex.getMessage());
-      log.debug(ex.getMessage(), ex);
-    }
+    PSCategory categoryWithJson = parseCategoryTree(categoryString);
     return updateCategories(categoryWithJson, sitename).toJSON();
   }
 
@@ -239,15 +232,47 @@ public class PSCategoryService implements IPSCategoryService {
     if (StringUtils.isBlank(categoryString)) {
       throw new IllegalArgumentException("categorystring parameter must not be null or empty");
     }
-    PSCategory categoryWithJson = null;
-    try {
-      var mapper = JsonMapper.builder().build();
-      categoryWithJson = mapper.readValue(categoryString, PSCategory.class);
-    } catch (JacksonException ex) {
-      log.error("Error while parsing json to {} Error: {}", categoryString, ex.getMessage());
-      log.debug(ex.getMessage(), ex);
-    }
+    PSCategory categoryWithJson = parseCategoryTree(categoryString);
     return updateCategories(categoryWithJson, null).toJSON();
+  }
+
+  /**
+   * Parses a category-tree JSON payload into a {@link PSCategory}.
+   *
+   * <p>Tolerates a double-encoded payload (a JSON string literal wrapping the tree object, as
+   * produced when a client stringifies an already-stringified body — issue #7989) by unwrapping
+   * one string layer before parsing the tree.
+   *
+   * @param categoryString the raw payload, never blank
+   * @return the parsed category tree, never null
+   * @throws PSDataServiceException when the payload cannot be parsed as a category tree
+   */
+  static PSCategory parseCategoryTree(String categoryString) throws PSDataServiceException {
+    if (StringUtils.isBlank(categoryString)) {
+      throw new IllegalArgumentException("categorystring parameter must not be null or empty");
+    }
+    var mapper = JsonMapper.builder().build();
+    try {
+      return mapper.readValue(categoryString, PSCategory.class);
+    } catch (JacksonException first) {
+      // Double-encoded callers send a JSON string literal wrapping the tree object.
+      // Unwrap one layer and parse the inner document (issue #7989).
+      var trimmed = categoryString.trim();
+      if (trimmed.startsWith("\"")) {
+        try {
+          String inner = mapper.readValue(categoryString, String.class);
+          if (!StringUtils.isBlank(inner)) {
+            return mapper.readValue(inner, PSCategory.class);
+          }
+        } catch (JacksonException unwrap) {
+          log.debug("Payload is not a wrapped JSON string: {}", unwrap.getMessage());
+        }
+      }
+      log.error("Error while parsing json to {} Error: {}", categoryString, first.getMessage());
+      log.debug(first.getMessage(), first);
+      throw new PSDataServiceException(
+          "Could not parse category tree JSON: " + first.getMessage(), first);
+    }
   }
 
   public PSCategory updateCategories(PSCategory category) throws PSDataServiceException {

@@ -46,41 +46,58 @@ Read the canonical spec at:
    (`models.openrouter-free.toml`) is an opt-in alternative only when its
    provider key is already present; never require it.
 4. Enforce the strict gate from the persona spec.
-4a. **Codex review (after the Erlang static gate, operator direction 2026-11-22).**
+4a. **Independent LLM review — `agy` primary (`gemini-pro-orchestrator-neon`), `codex` fallback (after the Erlang static gate).**
     Only once the `mkd-code-review --machine-only` gate is clean (fix static
-    BLOCKs first; don't spend Codex on a diff that fails them), run the Codex
-    CLI as the LLM reviewer from the same checkout:
+    BLOCKs first; don't spend LLM tokens on a diff that fails them), run `agy`
+    in read-only plan mode from the same checkout:
 
     ```bash
     mkdir -p scratch
+    timeout 900 agy --print --mode plan --model gemini-pro-orchestrator-neon --effort low \
+      --print-timeout 15m --output-format text --disable-slash-commands \
+      "Review the diff against origin/main (run git diff origin/main...HEAD) per repo AGENTS.md. Report prioritized [P0]..[P3] in-diff findings with file:line, or 'no actionable regressions'." \
+      > scratch/agy-review-<N>.md 2> scratch/agy-review-<N>.log
+    ```
+
+    If `agy` is unavailable (not on `PATH`, not logged in, quota/rate-limited,
+    or `timeout` hits), fall back to `codex review`:
+
+    ```bash
     timeout 900 codex review --base origin/main -c model_reasoning_effort=medium \
       > scratch/codex-review-<N>.md 2> scratch/codex-review-<N>.log
     ```
 
-    - `codex review` is read-only. `--base` cannot be combined with a custom
-      prompt argument, so pass none; Codex reads the repo `AGENTS.md`.
+    - `agy --mode plan` and `codex review` are read-only (`--base` on
+      `codex review` cannot be combined with a custom prompt argument, so pass
+      none; both read the repo `AGENTS.md`).
     - Stdout is the final review: prioritized findings (`[P0]`..`[P3]` with
       file:line) or a "no actionable regressions" summary.
     - BLOCK on real **in-diff** `[P0]`/`[P1]` findings: fix them, re-run the
-      static gate and Codex. `[P2]`/`[P3]` and preexisting issues are recorded,
-      not blocking (file genuine leftovers as issues per the usual rules).
-    - If Codex is unavailable (not on `PATH`, not logged in, rate-limited, or
-      `timeout` hits), record `Codex review: unavailable (<reason>)` and do not
-      block when the static gate is clean. Never print or read
-      `~/.codex/auth.json` or any token, and never run `codex login`.
+      static gate and LLM review. `[P2]`/`[P3]` and preexisting issues are
+      recorded, not blocking (file genuine leftovers as issues per the usual
+      rules).
+    - If both `agy` and `codex` are unavailable (not on `PATH`, not logged in,
+      rate-limited, or `timeout` hits), record
+      `LLM review (agy/codex): unavailable (<reason>)` and do not block when
+      the static gate is clean. Never print or read `~/.codex/auth.json` or any
+      auth/token file, and never run `agy login` or `codex login`.
     - Never start or call a local Ollama server for this step.
-    - Pipe the Codex stdout through `python3 scripts/sanitize-erlang-review.py`
-      and append it under a `### Codex review` subsection of the same
-      `## Pre-push local code review` PR-body section and to `docs/ai-generated/code-reviews/pr-<N>-erlang.md`.
-    A Codex BLOCK is a BLOCK verdict (hand the findings to `erlang-fix`
-    like any hard-gate bug); do not approve or merge over it.
-    Conversely, a recorded Codex review with zero in-diff P0/P1 IS the
-    Codex approval: Codex runs as its own CLI session handed the PR diff
-    (operator direction 2026-12-02 — separate models is the requirement;
-    separate human operators are not). Dual-model approval = Erlang LGTM
-    + Codex approval; with green checks it authorizes merge, including
-    own-model Work PRs (overrides the own-model merge ban when all three
-    hold; record the Codex verdict line in the PR body).
+    - Pipe the LLM review stdout through `python3 scripts/sanitize-erlang-review.py`
+      and append it under a `### LLM review (agy / gemini-pro-orchestrator-neon)`
+      subsection (or `### Codex review` on fallback) of the same
+      `## Pre-push local code review` PR-body section and to
+      `docs/ai-generated/code-reviews/pr-<N>-erlang.md`.
+    A `[P0]`/`[P1]` BLOCK from `agy` (or `codex` fallback) is a BLOCK verdict
+    (hand the findings to `erlang-fix` like any hard-gate bug); do not approve
+    or merge over it.
+    Conversely, a recorded `agy` (`gemini-pro-orchestrator-neon`) or `codex` review with
+    zero in-diff P0/P1 IS the independent LLM approval: it runs as its own CLI
+    session handed the PR diff (operator direction 2026-12-02 — separate models
+    is the requirement; separate human operators are not). Dual-model approval =
+    Erlang LGTM + independent LLM (`agy` / `codex` fallback) approval; with
+    green checks it authorizes merge, including own-model Work PRs (overrides
+    the own-model merge ban when all three hold; record the LLM verdict line
+    in the PR body).
 5. **Pre-push local code review:** pipe the FULL CLI markdown through
    `scripts/sanitize-erlang-review.py` FIRST (it redacts home-directory
    paths, the provider key env var name, provider route ids, and stray
@@ -93,7 +110,7 @@ Read the canonical spec at:
 ## Open PR + LGTM + checks green
 
 Precondition for own-model Work PRs: recorded dual-model approval
-(Erlang LGTM + Codex zero in-diff P0/P1, §4a) plus green checks.
+(Erlang LGTM + `agy` `gemini-pro-orchestrator-neon` / `codex` fallback zero in-diff P0/P1, §4a) plus green checks.
 Other-model PRs follow peer-review rules.
 
 ```bash
@@ -132,16 +149,23 @@ not evaporate either. After the gate verdict:
    **complexity / cognitive-complexity** warnings whose file is in the PR
    diff file list (hunk outside the diff still counts when the file is
    touched by this PR).
-2. Dedupe first (`gh issue list --state open --search "<file> <rule>"` plus
-   a Parent-linked search when the PR has a parent). Reuse-and-link on a
-   match; never file a duplicate.
-3. File at most `max_erlang_residuals` (default **3**) new issues per PR:
-   unassigned, labels `tech-debt` + operator + `model:*` **plus exactly one
+2. Batch and dedupe by `(module, rule)` first (`gh issue list --state open --search "Residual: <module> <rule>"` plus
+   a Parent-linked search when the PR has a parent). If an open
+   module-level residual issue for that `(module, rule)` already exists,
+   **append a comment** with the newly observed `file:line` rows and PR
+   link instead of creating a new issue.
+3. File at most `max_erlang_residuals` (default **3**) new batched issues
+   per PR: group all qualifying findings for the same `(module, rule)`
+   from this PR into **one** issue (rather than 1 issue per single-file
+   `paths.hardcoded_sep` FP or single-method complexity warning).
+   Unassigned, labels `tech-debt` + operator + `model:*` **plus exactly one
    priority label by severity** — `p7` for preexisting machine **bug** rows,
    `p8` for **complexity / cognitive-complexity / maintainability
    suggestion** rows (`nit` rows never file). Title
-   `Residual: <file>: <rule/sink>`, body cites the PR number, CLI rule id,
-   file:line, severity → priority mapping, and why it is out of scope here.
+   `Residual: <module>: <rule>` (or `Residual: <file>: <rule>` only when
+   single-file), body cites the PR number, CLI rule id,
+   every `file:line` in the batch, severity → priority mapping, and why it
+   is out of scope here.
 4. Record every URL in `residual_issue_urls`; keep `bugs_found` for
    **in-diff** blockers only. Zero qualifying rows → empty residuals is fine.
 5. Never block or delay the merge for these residuals; never expand the PR

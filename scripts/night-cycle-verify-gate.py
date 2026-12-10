@@ -67,7 +67,7 @@ import time
 from pathlib import Path
 
 DONE_RE = re.compile(
-    r"^CYCLE_VERIFY_DONE\s+tip=\S+\s+modules=\S*\s+status=(passed|failed|failures_filed|partial|skipped)\b",
+    r"^CYCLE_VERIFY_DONE\s+tip=\S+\s+modules=\S*\s+status=(passed|failed|failures_filed|partial|skipped|blocked_environment)\b",
     re.MULTILINE,
 )
 
@@ -155,6 +155,9 @@ def check_turn(
                 f"dispatch {dispatched_at.isoformat()}: predates this turn."
             ),
         }
+    contract_err = _check_cycle_verify_contract(payload)
+    if contract_err is not None:
+        return contract_err
     return {
         "ok": True,
         "reason": "",
@@ -164,6 +167,58 @@ def check_turn(
         ),
         "status": str(payload.get("status", "")),
     }
+
+
+def _check_cycle_verify_contract(payload: dict) -> dict | None:
+    """Enforce #8005 fail-closed reactor/deploy/lead-filing invariants."""
+    playwright = payload.get("playwright")
+    if isinstance(playwright, dict) and playwright.get("ran") is True:
+        reactor = payload.get("reactor_build")
+        if (
+            isinstance(reactor, dict)
+            and reactor.get("result") != "BUILD SUCCESS"
+        ):
+            return {
+                "ok": False,
+                "reason": "invalid_playwright_proof",
+                "detail": (
+                    "playwright.ran is true while reactor_build.result="
+                    f"{reactor.get('result')!r}; surface proof is invalid "
+                    "without a passing root reactor build."
+                ),
+            }
+        qa_deploy = payload.get("qa_deploy")
+        if isinstance(qa_deploy, dict) and (
+            qa_deploy.get("fresh_install") is False
+            or qa_deploy.get("result") not in (None, "OK", "PASS", "passed")
+        ):
+            return {
+                "ok": False,
+                "reason": "invalid_playwright_proof",
+                "detail": (
+                    "playwright.ran is true without a fresh, healthy QA cell "
+                    f"install (qa_deploy={qa_deploy!r})."
+                ),
+            }
+
+    status = str(payload.get("status", ""))
+    if status in ("failed", "blocked_environment") and "issues_filed" in payload:
+        tracked = 0
+        for key in ("issues_filed", "issues_reused", "failures_deferred"):
+            val = payload.get(key)
+            if isinstance(val, list):
+                tracked += len(val)
+        if tracked == 0:
+            return {
+                "ok": False,
+                "reason": "unfiled_failure",
+                "detail": (
+                    f"status={status!r} with zero entries in issues_filed, "
+                    "issues_reused, or failures_deferred; failures must be "
+                    "tracked as lead issues."
+                ),
+            }
+    return None
 
 
 def wait_for_sentinel(sentinel: Path, timeout: float, poll: float) -> dict:

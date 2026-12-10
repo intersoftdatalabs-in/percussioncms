@@ -166,20 +166,25 @@ test.describe("Developer template source viewer (#2088 UI-SRC-01)", () => {
       page.locator('[data-testid="developer-tpl-source-copy-feedback"]'),
     ).toBeVisible({ timeout: 5_000 });
 
-    // Preview highlight mode
-    const modeBtn = page.locator('[data-testid="developer-tpl-source-mode"]');
-    await modeBtn.click();
+    // Always-on live highlight (#8004): no toggle button; the highlight
+    // mirror renders together with the editor and stays active while editing.
+    await expect(
+      page.locator('[data-testid="developer-tpl-source-mode"]'),
+    ).toHaveCount(0);
     await expect(
       page.locator('[data-testid="developer-tpl-source-preview"]'),
     ).toBeVisible({ timeout: 5_000 });
     await expect(
-      page.locator('[data-testid="developer-tpl-source-edit"]'),
-    ).toHaveCount(0);
-
-    // Back to edit
-    await modeBtn.click();
+      page.locator('[data-testid="developer-tpl-source-hl-1"]'),
+    ).toBeVisible({ timeout: 5_000 });
     await expect(
       page.locator('[data-testid="developer-tpl-source-edit"]'),
+    ).toBeVisible();
+
+    // Typing keeps the highlight mirror mounted and in sync.
+    await sourceEdit.fill(`${serverSource}#8004live()`);
+    await expect(
+      page.locator('[data-testid="developer-tpl-source-hl-1"]'),
     ).toBeVisible();
   });
 });

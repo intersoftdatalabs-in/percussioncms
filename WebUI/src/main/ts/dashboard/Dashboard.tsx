@@ -29,6 +29,7 @@
 import React, { useEffect, useState, useCallback, useMemo } from "react";
 import { DashboardLayout, type DashboardWidget } from "./DashboardLayout";
 import { AddGadgetModal } from "./AddGadgetModal";
+import { GadgetSettingsModal, type GadgetSettings } from "./GadgetSettingsModal";
 import { useDashboardConfig, type WidgetConfig } from "./hooks/useDashboardConfig";
 import {
   GADGET_CATALOG,
@@ -226,13 +227,12 @@ export const Dashboard: React.FC<DashboardProps> = ({
 }) => {
   const [gadgets, setGadgets] = useState<DashboardWidget[]>(() => initialGadgets());
   const [isModalOpen, setIsModalOpen] = useState(false);
+  const [settingsGadgetId, setSettingsGadgetId] = useState<string | null>(null);
   const [, setIsSaving] = useState(false);
 
   // Load dashboard configuration from server
-  const { config, isLoading, error: configError, addWidget, removeWidget } = useDashboardConfig(
-    userId,
-    true // autoRefresh
-  );
+  const { config, isLoading, error: configError, addWidget, removeWidget, updateWidget } =
+    useDashboardConfig(userId, true /* autoRefresh */);
 
   // Session layout prefs from Widget Configuration gadget
   useEffect(() => {
@@ -384,6 +384,44 @@ export const Dashboard: React.FC<DashboardProps> = ({
     }
   };
 
+  /**
+   * Handle saving gadget settings from the Edit Settings dialog.
+   *
+   * <p>The dialog only edits schema fields, so the persisted settings merge
+   * over the tile's current props — non-editable keys (e.g. Activity's
+   * {@code durationType}, {@code refreshInterval}) survive a save instead of
+   * being silently discarded when tiles rebuild from config.</p>
+   */
+  const handleSaveGadgetSettings = async (gadgetId: string, settings: GadgetSettings) => {
+    try {
+      setIsSaving(true);
+
+      const current = gadgets.find((g) => g.id === gadgetId);
+      const merged = { ...((current?.props as Record<string, unknown>) ?? {}), ...settings };
+
+      // Merge into local state so the gadget re-renders with new props
+      setGadgets((prev) =>
+        prev.map((g) => (g.id === gadgetId ? { ...g, props: merged } : g)),
+      );
+
+      // Persist to server if userId is present
+      if (userId && updateWidget) {
+        await updateWidget(gadgetId, { settings: merged });
+      }
+
+      setSettingsGadgetId(null);
+    } catch (err) {
+      console.error("Failed to save gadget settings:", err);
+      // TODO: Show user-friendly error message
+    } finally {
+      setIsSaving(false);
+    }
+  };
+
+  const settingsGadget = settingsGadgetId
+    ? gadgets.find((g) => g.id === settingsGadgetId) ?? null
+    : null;
+
   // Show loading state while fetching configuration (never block forever on error)
   if (isLoading && userId) {
     return (
@@ -458,7 +496,25 @@ export const Dashboard: React.FC<DashboardProps> = ({
       </div>
 
       {/* Dashboard Layout */}
-      <DashboardLayout widgets={gadgets} onRemoveGadget={handleRemoveGadget} />
+      <DashboardLayout
+        widgets={gadgets}
+        onRemoveGadget={handleRemoveGadget}
+        onSettingsGadget={setSettingsGadgetId}
+      />
+
+      {/* Gadget Settings Modal */}
+      <GadgetSettingsModal
+        isOpen={settingsGadget !== null}
+        gadgetId={settingsGadget?.id ?? ""}
+        gadgetName={settingsGadget?.name ?? ""}
+        initialSettings={(settingsGadget?.props as Record<string, unknown>) ?? {}}
+        onSave={(settings) => {
+          if (settingsGadget) {
+            void handleSaveGadgetSettings(settingsGadget.id, settings);
+          }
+        }}
+        onClose={() => setSettingsGadgetId(null)}
+      />
 
       {/* Add Gadget Modal */}
       <AddGadgetModal
