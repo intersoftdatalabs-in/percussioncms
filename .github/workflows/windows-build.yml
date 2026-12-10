@@ -40,7 +40,7 @@ permissions:
 
 concurrency:
   group: windows-build-${{ github.workflow }}-${{ github.ref }}-${{ github.event_name }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   windows-jdk25-build:
@@ -54,6 +54,15 @@ jobs:
 
       - name: Checkout
         uses: actions/checkout@v4
+        with:
+          lfs: true
+
+      - name: Fetch and checkout Git LFS objects
+        shell: cmd
+        run: |
+          git lfs version
+          git lfs fetch --all
+          git lfs checkout
 
       - name: Set up Temurin JDK 25
         uses: actions/setup-java@v4
