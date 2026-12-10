@@ -1,7 +1,7 @@
 ---
 id: admin-developer-content-types
 title: Developer Content Types
-description: Create, rename, or delete a content type from Developer chrome, lock, set a label, set or clear the description, mark or clear required on one local field, mark or clear searchable on one field, enable or disable, toggle type-level search indexing, set icon strategy, add or delete local fields from Developer Content Type detail, include system or shared fields from Developer detail, detach one shared field from Developer detail, export or import design XML from Developer Content Types chrome, save allowed workflows, templates, item-level exits, control property values, field choice catalogs, and field-rule expressions, and unlock a content type from Developer detail chrome
+description: Create, rename, or delete a content type from Developer chrome, edit (design lock), set a label, set or clear the description, mark or clear required on one local field, mark or clear searchable on one field, enable or disable, toggle type-level search indexing, set icon strategy, add or delete local fields from Developer Content Type detail, include system or shared fields from Developer detail, detach one shared field from Developer detail, export or import design XML from Developer Content Types chrome, save allowed workflows, templates, item-level exits, control property values, field choice catalogs, and field-rule expressions, and save or cancel a content type edit from Developer detail chrome
 version: "8.2"
 order: 42
 tags: [admin, developer, content-types]
@@ -10,7 +10,7 @@ tags: [admin, developer, content-types]
 # Developer Content Types
 
 **Developer → Content types** lists design content types (with client-side **Search** filtering), **creates** a new type,
-and opens a Workbench-style multi-tab detail editor (auto-collapsing the shell's right context rail for full editing width). Design edits and **delete** use an explicit **design-session lock** pinned in the sticky header toolbar alongside **Export XML** and **Rename content type** so two Admins cannot overwrite or remove the same type at once.
+and opens a Workbench-style multi-tab detail editor (auto-collapsing the shell's right context rail for full editing width). Design edits and **delete** use an **Edit / Save / Cancel** workflow over an explicit **design-session lock**: **Edit** acquires the lock, **Save** persists and releases it, **Cancel** discards and releases it, and a lock-status icon shows lock user, lock time, and last-save details. The toolbar sits in the sticky header alongside **Export XML** and **Rename content type** so two Admins cannot overwrite or remove the same type at once.
 
 ## Editor tabs
 
@@ -96,23 +96,23 @@ types** chrome exposes the same pair: **Export XML** on the detail toolbar and
 
 This is **not** the full Workbench field-rule editor. The detail table still
 shows rule **flags** (validation / visibility / transforms present). After
-**Lock**, **Field rule expressions** lets you edit validation, visibility,
+**Edit**, **Field rule expressions** lets you edit validation, visibility,
 input translation, output translation, and field-validation **apply-when**
 **text** (one expression per line)
-and save with the same **Save content type** control. Integrators can also
+and save with the same **Save** control. Integrators can also
 call REST
 `GET`/`PUT /services/contenttypes/{idOrName}/fields/{fieldName}/ruleExpressions`
 (held design lock for PUT). Item-level pre/post exits and validations (CD-09)
-are edited from this detail chrome after **Lock** (see below), or via
+are edited from this detail chrome after **Edit** (see below), or via
 `GET`/`PUT /services/contenttypes/{idOrName}/itemExits` after a held design
 lock. Item-level input translations must be request pre-processors (for
 example `sys_cleanReservedHtmlClasses` or `sys_itemHTMLEncodeTransformer`),
 not field UDFs such as `sys_ToUpperCase` (those stay on field rule
 expressions). Omitting `preExits`/`postExits` leaves pipe extensions
 unchanged. Apply-when conditions on item-level translations and validations
-are writable after **Lock** (see **Item-level exits**). Field **choice catalogs**
+are writable after **Edit** (see **Item-level exits**). Field **choice catalogs**
 (source, local entries, filter, null-entry, default-selected) are edited
-from **Control property values** after **Lock** (see **Field choice catalog**
+from **Control property values** after **Edit** (see **Field choice catalog**
 below).
 
 ## Readback
@@ -203,10 +203,10 @@ source is not locked or changed.
 ## Product path — rename a content type
 
 Admins rename a type from Developer Content Type **detail** after holding the
-design-session lock. **Save content type** does **not** change the internal
+design-session lock. **Save** does **not** change the internal
 name (bulk `PUT /services/contenttypes/{idOrName}` still does not rename).
 
-1. Open the type and click **Lock**. Status becomes **Locked by you**.
+1. Open the type and click **Lock**. the lock icon shows the locked state.
 2. Change **Name** (letters, digits, underscore, and period; no spaces) and
    click **Rename content type**. The product calls
    `PUT /services/contenttypes/{idOrName}/name` (Jackson root `ContentTypeName`)
@@ -221,24 +221,23 @@ name (bulk `PUT /services/contenttypes/{idOrName}` still does not rename).
 5. Without a lock, Name stays read-only and Rename stays **disabled**. An
    unlocked REST `PUT .../name` is **409** and does not acquire the lock.
 
-## Product path — lock, save, unlock
+## Product path — edit, save, cancel
 
 1. Sign in as **Admin** (or another user with Developer access and Admin REST
-   rights for design lock/save).
+   rights for design lock/save). Edit acquires the design-session lock;
+   Save persists and releases it; Cancel releases it without saving.
 2. Open **Developer → Content types**, or deep-link
    `spa.jsp?entry=developer&section=content-types`.
 3. Click **Open** on a catalog row (the type label), or create a type (above).
    The detail panel includes
    **Object ACL** as soon as the type opens, including while the field catalog
    is still loading.
-4. The **detail toolbar at the top of the panel** (sticky) shows **Lock**,
-   **Save content type**, **Unlock**, **Export XML**, **Rename content type**,
-   **Delete content type**, the **Enabled** checkbox, **Hide from menu**,
-   and
-   **Icon strategy**. The type name and
+4. The **detail toolbar at the top of the panel** (sticky) shows a
+   lock-status icon plus **Edit**, **Save**, **Cancel**, **Export XML**,
+   **Rename content type**, and **Delete content type**. The
    **Allowed templates** add/remove chrome are visible immediately (add/remove
    stay **disabled** until the type body has loaded and you hold the lock). The
-   status line starts as **Not locked**. Label, description, enabled,
+   lock icon starts in the unlocked state (**Not locked** tooltip). Label, description, enabled,
    hide-from-menu, type-level
    search indexing, icon strategy, field flags, local field display labels, and
    association editors stay
@@ -247,15 +246,18 @@ name (bulk `PUT /services/contenttypes/{idOrName}` still does not rename).
    stay disabled until you hold the lock; a failed lock (**409**) does not steal
    another user's lock or enable the checkboxes, icon source/value, template
    add/remove, control property value editors, or Save.
-5. Click **Lock**. Status becomes **Locked by you**. If another user already
-   holds the lock, the panel shows an error and Save stays disabled (the product
+5. Click **Edit**. The lock icon shows the locked state (hover it for the
+   lock user and lock time; click it for a toast with lock user, lock time,
+   and last-save details). If another user already
+   holds the lock, the panel shows an error naming the holder, **Edit** stays
+   disabled, and a **Retry** button appears (the product
    does **not** steal the lock).
 6. Change the **Description**, **Enabled** checkbox, **Hide from menu**
    checkbox, **Search indexing**
    checkbox, **Icon strategy**, a **local** field display label on the Fields
    table, and any other unlocked fields, then click
-   **Save content type**. Save writes while the lock is still held. It does
-   **not** unlock. **Enabled** is written with a dedicated
+   **Save**. Save persists every section and releases the lock, returning
+   the form to read-only. **Enabled** is written with a dedicated
    `PUT /services/contenttypes/{idOrName}/enabled` (CD-13), not the bulk
    content-type save. **Hide from menu** is the Workbench content-type
    visibility flag: hidden types stay out of runtime content menus. It is
@@ -278,12 +280,13 @@ name (bulk `PUT /services/contenttypes/{idOrName}` still does not rename).
    error. If `GET .../searchIndexing` fails (403 / 404 / 5xx), the checkbox
    stays at the Workbench default (**on**) and the panel shows a non-blocking
    load notice. A failed search-indexing save restores the last loaded value.
-7. To change **Allowed templates**, follow **Allowed templates (after lock)**
-   below. Save does **not** unlock.
-8. Click **Unlock** when you are done. Status returns to **Not locked** and the
-   form is read-only again. **Back to list** also releases a lock you hold.
+7. To change **Allowed templates**, follow **Allowed templates (after Edit)**
+   below. Save persists and releases the lock in the same step.
+8. Click **Cancel** to discard unsaved edits instead of saving: the lock is
+   released without persisting and the form returns to its last saved state.
+   **Back to list** also releases a lock you hold.
 
-### Set a description (after lock)
+### Set a description (after Edit)
 
 **Set content type description** writes the description only. The label and the
 **Enabled** flag stay. The control is on the detail header and stays disabled
@@ -292,7 +295,7 @@ until you hold the lock.
 1. Open the type. The stored description is shown under **Set content type
    description**. Typing in the main **Description** field does not change that
    text.
-2. Click **Lock**, then **Set content type description**. Enter the new
+2. Click **Edit**, then **Set content type description**. Enter the new
    description, or leave it blank to clear the stored description. **Cancel**
    closes the editor and does not call the server. Saving the same description
    does not call the server. The input autofocuses when the editor opens;
@@ -308,7 +311,7 @@ until you hold the lock.
    and 409 leave the previous description on the page and do not show success.
    The lock stays held.
 
-### Set a label (after lock)
+### Set a label (after Edit)
 
 **Set content type label** writes the label only. The description and the
 **Enabled** flag stay. The internal name stays. The control is on the detail
@@ -317,7 +320,7 @@ header and stays disabled until you hold the lock.
 1. Open the type. The stored label is shown under **Set content type label**.
    Typing in the main **Label** field does not change that text. A blank stored
    label shows the internal name.
-2. Click **Lock**, then **Set content type label**. Enter the new label, or
+2. Click **Edit**, then **Set content type label**. Enter the new label, or
    leave it blank. **Cancel** closes the editor and does not call the server.
    Saving the same label does not call the server. The input autofocuses when
    the editor opens; **Escape** cancels without saving, same as **Cancel**.
@@ -332,32 +335,32 @@ header and stays disabled until you hold the lock.
    and 409 leave the previous label on the page and do not show success. The
    lock stays held.
 
-### Icon strategy (after lock)
+### Icon strategy (after Edit)
 
 The **Icon strategy** control is read-only until you hold the lock. **Source**
-and **Value** stay **disabled** while status is **Not locked**. After **Lock**:
+and **Value** stay **disabled** while the lock icon shows **Not locked**. After **Edit**:
 
 1. Choose **None**, **Specified file**, or **From file field**.
 2. For **Specified file**, enter a file path or name (for example
    `rx_resources/images/ContentTypeIcons/page.gif`). For **From file field**,
    enter the file field name (for example `item_file_attachment`). **None**
    clears the value; the value field is disabled.
-3. Click **Save content type**. Save writes
+3. Click **Save**. Save writes
    `PUT /services/contenttypes/{idOrName}/icon` while the lock is still held.
    A blank value when source is not **None** is **400**. Unlocked or another
    user's lock is **409**. This chrome does **not** upload icon binaries.
 
-### Allowed workflows (after lock)
+### Allowed workflows (after Edit)
 
 The **Allowed workflows** list is read-only until you hold the lock. Add,
 Remove, and the workflow-name field stay **disabled** while status is **Not
-locked**. After **Lock**:
+locked**. After **Edit**:
 
 1. Add a workflow by its existing name (for example **Standard Workflow**) and
    click **Add**, click **Browse…** to pick one workflow from the server
    catalog dialog, or **Remove** a row. Use **Default** to choose the default
    workflow.
-2. Click **Save content type**. The product replaces the allowed-workflow set
+2. Click **Save**. The product replaces the allowed-workflow set
    (`PUT /services/contenttypes/{idOrName}/allowedWorkflows`). Save does **not**
    unlock. Reloading the type (or GET detail) lists the new set.
 3. Without a lock, Add / Browse / Remove / Save stay **disabled**. The product
@@ -378,14 +381,14 @@ To associate the **same** content-type ↔ workflow links from the workflow side
 [Developer Workflows](id:admin-developer-workflows) **Allowed content types**
 (SY-06).
 
-### Allowed templates (after lock)
+### Allowed templates (after Edit)
 
 The **Allowed templates** list and add field are **disabled** until you hold
-the lock (including while the type is still loading). After **Lock**:
+the lock (including while the type is still loading). After **Edit**:
 
 1. Add a template by its existing name or GUID (`type-host-uuid`, for example
    `0-10-347`) and click **Add**, or **Remove** a row.
-2. Click **Save content type**. The product replaces the whole allowed-template
+2. Click **Save**. The product replaces the whole allowed-template
    set (`PUT /services/contenttypes/{idOrName}/allowedTemplates`). Save does
    **not** unlock. A following `GET .../allowedTemplates` lists the new set.
 3. Without a lock, Add / Remove / Save stay **disabled**. The product does
@@ -394,7 +397,7 @@ the lock (including while the type is still loading). After **Lock**:
 
 This is not the full Workbench template picker.
 
-### Local fields (add / delete after lock)
+### Local fields (add / delete after Edit)
 
 The **Fields** catalog lists local, system, and shared fields. **Add local
 field** and **Delete** on a local row stay **disabled** until you hold the
@@ -403,7 +406,7 @@ system or shared field uses the detail **Include system or shared field**
 picker (see **Include a shared field** below); the same call is available to
 integrators as `POST .../fields/include`.
 
-After **Lock**:
+After **Edit**:
 
 1. Enter a unique field **name** (letter, then letters, digits, or underscore),
    optional **label**, **data type** (default `text`), and **control** (default
@@ -412,7 +415,7 @@ After **Lock**:
    held and does **not** unlock. The field catalog shows the new row. A
    following `GET /services/contenttypes/{idOrName}` includes it.
 2. Duplicate names return **409**. The lock is still held. Fix the name and
-   retry, or **Unlock**.
+   retry (re-acquire with **Edit**), or **Cancel**.
 3. Click **Delete** on a **local** field and confirm in the in-app dialog
    (not a browser prompt). The product DELETEs
    `DELETE /services/contenttypes/{idOrName}/fields/{fieldName}` (`204`). The
@@ -422,13 +425,13 @@ After **Lock**:
    steal another user's lock (lock failure is **409**). An unlocked add or
    delete does not persist.
 
-### Include a shared field (after lock)
+### Include a shared field (after Edit)
 
 The detail **Include system or shared field** picker adds one existing catalog
 field to the type without copying it as local. The picker lists catalog
 fields the type does not already include; already-included fields are omitted.
 
-After **Lock**:
+After **Edit**:
 
 1. Set **origin** to **shared**. Pick one shared field from the picker (or
    type its exact name), then click **Include**. The product POSTs
@@ -451,14 +454,14 @@ After **Lock**:
 4. Clearing the pick (back to the placeholder) disables **Include**;
    cancelling the pick writes nothing.
 
-### Detach a shared field (after lock)
+### Detach a shared field (after Edit)
 
 A field row with origin **shared** shows a **Detach** button once the type
 is locked. Detaching removes that one shared field from the type without
 touching origin-local fields, other shared fields, the type label, or the
 type description. The shared group itself stays included.
 
-After **Lock**:
+After **Edit**:
 
 1. Click **Detach** on the shared field row, then confirm. The product
    sends `DELETE
@@ -473,14 +476,14 @@ After **Lock**:
    again and retry. Detaching a local or system field is **400**; an
    unknown field is **404**.
 
-### Local field display labels (after lock)
+### Local field display labels (after Edit)
 
 The **Fields** table shows each field's display label. **System** and **shared**
-rows stay read-only. After **Lock**, a **local** field's label is an editable
+rows stay read-only. After **Edit**, a **local** field's label is an editable
 text box.
 
 1. Change the local field display label (for example **Headline**).
-2. Click **Save content type**. The product writes the label on
+2. Click **Save**. The product writes the label on
    `PUT /services/contenttypes/{idOrName}` (`fields[].label`) while the lock is
    still held and does **not** unlock. A following
    `GET /services/contenttypes/{idOrName}` returns the new label (Workbench
@@ -491,13 +494,13 @@ text box.
 4. Without a lock, the label box stays **disabled**. An unlocked save does not
    persist.
 
-### Local field required (after lock)
+### Local field required (after Edit)
 
 **Mark field required** sets or clears the required flag on **one local field**.
 Shared and system fields have no required editor. The content-type label, the
 description, and every other field stay.
 
-1. Click **Lock**.
+1. Click **Edit**.
 2. Click **Mark field required**, choose one local field, check or clear
    **Required**, then click **Save required**. The product writes only that
    field on `PUT /services/contenttypes/{idOrName}`
@@ -512,14 +515,14 @@ description, and every other field stay.
    Those errors leave the previous required flag on the page.
 5. Without a lock, **Mark field required** stays **disabled**.
 
-### Field searchable (after lock)
+### Field searchable (after Edit)
 
 **Mark field searchable** sets or clears the searchable flag on **one field**.
 Local, shared, and system fields can be changed. Other fields stay. The
 type-level **Search indexing** checkbox stays. This save does not write that
 flag.
 
-1. Click **Lock**.
+1. Click **Edit**.
 2. Click **Mark field searchable**, choose one field, check or clear
    **Searchable**, then click **Save searchable**. The product writes only that
    field on `PUT /services/contenttypes/{idOrName}`
@@ -536,17 +539,17 @@ flag.
    checkbox stays as it was.
 5. Without a lock, **Mark field searchable** stays **disabled**.
 
-### Parent field order (after lock)
+### Parent field order (after Edit)
 
 The Fields table lists parent fields in display order (`sequence` on GET).
 **System** and **shared** labels stay read-only. **Move up** / **Move down**
 reorder parent fields only. Child field-set rows have per-set move controls
 (see below).
 
-1. Click **Lock**.
+1. Click **Edit**.
 2. Move a parent field. **Reset order** restores the last loaded order and does
    not call save.
-3. Click **Save content type**. The product writes `fields[].sequence` on
+3. Click **Save**. The product writes `fields[].sequence` on
    `PUT /services/contenttypes/{idOrName}` and does **not** unlock. Reopen or
    GET shows the new order.
 4. Unknown field is **404**. Unlocked or another user's lock is **409**.
@@ -554,17 +557,17 @@ reorder parent fields only. Child field-set rows have per-set move controls
    cleared by that error.
 5. Without a lock, Move up / Move down / Reset order stay **disabled**.
 
-### Child field-set order (after lock)
+### Child field-set order (after Edit)
 
 Fields that belong to a named complex child set render under that set in the
 Fields table in display order (`sequence` on GET within the set). **Move up** /
 **Move down** on a child row reorder that field inside its own set only; other
 sets and parent fields are untouched.
 
-1. Click **Lock**.
+1. Click **Edit**.
 2. Move a child field within its set. **Reset order** restores the last loaded
    parent and child orders and does not call save.
-3. Click **Save content type**. The product writes `fields[].sequence` together
+3. Click **Save**. The product writes `fields[].sequence` together
    with `fields[].fieldSet` on `PUT /services/contenttypes/{idOrName}` and
    does **not** unlock. Reopen or GET shows the new order.
 4. An unknown child set is **400**. Unknown field is **404**. Unlocked or
@@ -575,11 +578,11 @@ sets and parent fields are untouched.
 This is not the full Workbench field editor. Include of system/shared fields
 is a separate control on this page.
 
-### Item-level exits (after lock)
+### Item-level exits (after Edit)
 
 The **Item-level exits** lists (input translations, output translations,
 validations, pipe pre-exits, and post-exits) are **read-only** until you hold
-the lock. After **Lock**:
+the lock. After **Edit**:
 
 1. Add an extension by its fully-qualified name (for example
    `Java/global/percussion/content/sys_cleanReservedHtmlClasses`) and an optional
@@ -589,7 +592,7 @@ the lock. After **Lock**:
    translation, or validation (one expression per line, same syntax as field
    visibility rules, for example `sys_communityid = 1001`). Leave the box empty
    so the exit always runs. Pipe pre/post exits have no apply-when.
-3. Click **Save content type**. The product replaces the item-level exits set
+3. Click **Save**. The product replaces the item-level exits set
    (`PUT /services/contenttypes/{idOrName}/itemExits`), including `applyWhen` on
    translations and validations. Save does **not** unlock. A following
    `GET .../itemExits` lists the new set and round-trips apply-when. An empty
@@ -601,19 +604,19 @@ the lock. After **Lock**:
 
 This is not the full Workbench Properties-tab condition editor.
 
-### Control property values (after lock)
+### Control property values (after Edit)
 
 The **Control property values** list is at the top of the detail panel with
 **Allowed templates**. Pick a field to view its display-control parameter
 **name and value** pairs (not names only). Value editors, Add, and Remove stay
 **disabled** until you hold the lock.
 
-After **Lock**:
+After **Edit**:
 
 1. Select the field. The product loads
    `GET /services/contenttypes/{idOrName}/fields/{fieldName}/controlProperties`.
 2. Edit a value, **Add** a parameter name/value, or **Remove** a row.
-3. Click **Save content type**. The product replaces the property list
+3. Click **Save**. The product replaces the property list
    (`PUT .../fields/{fieldName}/controlProperties`) while the lock is still
    held. If you did **not** change the choice catalog, Save omits `choices` so
    existing choices stay unchanged. A following GET on the same path lists the
@@ -622,13 +625,13 @@ After **Lock**:
    **not** steal another user's lock (lock failure is **409**). An unlocked
    edit does not persist.
 
-### Field choice catalog (after lock)
+### Field choice catalog (after Edit)
 
 The **Choice catalog** editor is under **Control property values** for the same
 selected field. Source, local entries, keyword id, lookup, table, null-entry,
 default-selected, and filter stay **disabled** until you hold the lock.
 
-After **Lock**:
+After **Edit**:
 
 1. Select the field. The product loads the current catalog from the same
    `GET .../controlProperties` response (`choices` is omitted when the field
@@ -647,11 +650,11 @@ After **Lock**:
    * **Table** — set table name, label column, and value column.
 3. Optionally include a **null entry**, **default selected** rows, and a
    **choice filter** (lookup href plus dependent fields).
-4. Click **Save content type**. When the catalog changed, the product sends
+4. Click **Save**. When the catalog changed, the product sends
    `choices` on `PUT .../fields/{fieldName}/controlProperties` while the lock
    is still held. A following GET lists the new catalog. A properties-only
    save still omits `choices`, so the catalog is not cleared.
-5. **Unlock** without saving (cancel) writes nothing: unsaved added,
+5. **Cancel** without saving writes nothing: unsaved added,
    removed, or reordered entries revert to the last saved catalog.
    Without a lock, choice editors and Save stay **disabled**. The product does
    **not** steal another user's lock (lock failure is **409**). A choices
@@ -661,14 +664,14 @@ This is not the full Workbench Properties visual chooser. Shared-field choice
 editors are a separate surface. Integrator notes:
 [REST API — Content types](id:developer-rest).
 
-### Field rule expressions (after lock)
+### Field rule expressions (after Edit)
 
 The **Field rule expressions** section lists the type's fields. Choose a field
 to load its current validation, visibility, input translation, and output
 translation expressions. The text areas are **read-only** until you hold the
 lock.
 
-1. Click **Lock**. Status becomes **Locked by you**.
+1. Click **Edit**. the lock icon shows the locked state.
 2. Select a field. Each list is one expression per line:
    * Validation / visibility **conditionals**: `variable operator value` (for
      example `sys_title <> ""`). Operator `!=` is stored as `<>`.
@@ -682,7 +685,7 @@ lock.
      flag.
    * Input / output translation: one extension FQN per line, optional
      `| parameter`.
-3. Click **Save content type**. The product replaces that field's four lists
+3. Click **Save**. The product replaces that field's four lists
    and apply-when
    (`PUT /services/contenttypes/{idOrName}/fields/{fieldName}/ruleExpressions`).
    Empty text clears that list. Save does **not** unlock. A following GET of
@@ -705,7 +708,7 @@ extension validation rule on a trial type: **Lock**, add an `ext:` line
 (for example `ext:Java/global/percussion/generic/sys_ToUpperCase` — the
 server builds a `PSExtensionRef` from the line, so the
 `handler/context/name` shape is required and a bare class name is a
-**400**), **Save content type**, and confirm a following GET of the same
+**400**), **Save**, and confirm a following GET of the same
 `ruleExpressions` path round-trips the extension reference. The trial then
 proves the rule fires on item save: saving an item of the rule-bearing
 type is rejected and persists nothing (the registered extension runs and
@@ -755,7 +758,7 @@ The **Enabled** checkbox on Developer Content Type detail controls whether the
 type is available for runtime use.
 
 1. Hold the design-session **Lock**. The checkbox is read-only until you do.
-2. Toggle **Enabled**, then **Save content type**. The SPA calls
+2. Toggle **Enabled**, then **Save**. The SPA calls
    `PUT /services/contenttypes/{idOrName}/enabled` (Jackson root
    `ContentTypeEnabled`) while the lock is still held.
 3. A following `GET /services/contenttypes/{idOrName}` reflects the new
@@ -788,7 +791,7 @@ Admins delete a type from Developer Content Type **detail** after holding the
 design-session lock. The catalog **Delete** control stays disabled until **Lock**
 succeeds. The product does **not** steal another user's lock.
 
-1. Open the type and click **Lock**. Status becomes **Locked by you**.
+1. Open the type and click **Lock**. the lock icon shows the locked state.
 2. Click **Delete content type** and confirm in the in-app dialog (not a
    browser prompt). The product calls
    `DELETE /services/contenttypes/{idOrName}`. Success is **204**; the catalog

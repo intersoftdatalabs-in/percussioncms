@@ -72,7 +72,7 @@ async function openPercPageDetail(page) {
   await expect(page.locator('[data-testid="developer-ct-detail"]')).toBeVisible({
     timeout: 20_000,
   });
-  await expect(page.locator('[data-testid="developer-ct-lock"]')).toBeEnabled({
+  await expect(page.locator('[data-testid="developer-ct-lock-edit"]')).toBeEnabled({
     timeout: 20_000,
   });
   await page.locator('[data-testid="developer-ct-tab-properties"]').click();
@@ -178,9 +178,8 @@ test.describe("Developer content type rename (#4058 / CD-01)", () => {
     await expect(renameBtn).toBeDisabled();
     await expect(nameInput).toBeDisabled();
 
-    await page.locator('[data-testid="developer-ct-lock"]').click();
-    await expect(page.locator('[data-testid="developer-ct-lock-status"]')).toHaveText(
-      /Locked by you/i,
+    await page.locator('[data-testid="developer-ct-lock-edit"]').click();
+    await expect(page.locator('[data-testid="developer-ct-lock-icon"]')).toHaveAttribute("title", /Locked by/i,
       { timeout: 20_000 },
     );
     await expect(nameInput).toBeEnabled();
@@ -216,9 +215,8 @@ test.describe("Developer content type rename (#4058 / CD-01)", () => {
       200,
     );
 
-    await page.locator('[data-testid="developer-ct-unlock"]').click();
-    await expect(page.locator('[data-testid="developer-ct-lock-status"]')).toHaveText(
-      /Not locked/i,
+    await page.locator('[data-testid="developer-ct-lock-cancel"]').click();
+    await expect(page.locator('[data-testid="developer-ct-lock-icon"]')).toHaveAttribute("title", "Not locked",
       { timeout: 20_000 },
     );
     await expect(renameBtn).toBeDisabled();

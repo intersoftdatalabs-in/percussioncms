@@ -159,9 +159,8 @@ test.describe("Create wizard Journey A: type-to-model (#7493)", () => {
     expect(await inPageGetStatus(page, typeName)).toBe(200);
 
     // Cleanup: lock-held delete removes the trial type again.
-    await page.locator('[data-testid="developer-ct-lock"]').click();
-    await expect(page.locator('[data-testid="developer-ct-lock-status"]')).toHaveText(
-      /Locked by you/i,
+    await page.locator('[data-testid="developer-ct-lock-edit"]').click();
+    await expect(page.locator('[data-testid="developer-ct-lock-icon"]')).toHaveAttribute("title", /Locked by/i,
       { timeout: 20_000 },
     );
     await page.locator('[data-testid="developer-ct-delete"]').click();

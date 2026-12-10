@@ -112,7 +112,7 @@ async function openContentTypeDetail(page, namePattern) {
   await expect(page.locator('[data-testid="developer-ct-lock-toolbar"]')).toBeVisible({
     timeout: 30_000,
   });
-  await expect(page.locator('[data-testid="developer-ct-lock"]')).toBeEnabled({
+  await expect(page.locator('[data-testid="developer-ct-lock-edit"]')).toBeEnabled({
     timeout: 30_000,
   });
   await expect(page.locator('[data-testid="developer-ct-hide-from-menu"]')).toBeDisabled({
@@ -160,12 +160,12 @@ test.describe("Developer content type hide-from-menu chrome (#6935)", () => {
     await openContentTypeDetail(page);
 
     const box = page.locator('[data-testid="developer-ct-hide-from-menu"]');
-    const saveBtn = page.locator('[data-testid="developer-ct-save"]');
-    const status = page.locator('[data-testid="developer-ct-lock-status"]');
+    const saveBtn = page.locator('[data-testid="developer-ct-lock-save"]');
+    const status = page.locator('[data-testid="developer-ct-lock-icon"]');
 
     await expect(box).toBeDisabled();
     await expect(saveBtn).toBeDisabled();
-    await expect(status).toHaveText(/Not locked/i);
+    await expect(status).toHaveAttribute("title", "Not locked");
     // Native disabled guard — do not use force:true (that bypasses the browser).
     await expect(box.click({ timeout: 2_000 })).rejects.toThrow(/not enabled/i);
     await expect(saveBtn).toBeDisabled();
@@ -203,18 +203,23 @@ test.describe("Developer content type hide-from-menu chrome (#6935)", () => {
     );
 
     const box = page.locator('[data-testid="developer-ct-hide-from-menu"]');
-    const lockBtn = page.locator('[data-testid="developer-ct-lock"]');
-    const saveBtn = page.locator('[data-testid="developer-ct-save"]');
-    const unlockBtn = page.locator('[data-testid="developer-ct-unlock"]');
-    const status = page.locator('[data-testid="developer-ct-lock-status"]');
+    const lockBtn = page.locator('[data-testid="developer-ct-lock-edit"]');
+    const saveBtn = page.locator('[data-testid="developer-ct-lock-save"]');
+    const unlockBtn = page.locator('[data-testid="developer-ct-lock-cancel"]');
+    const status = page.locator('[data-testid="developer-ct-lock-icon"]');
     const notice = page.locator('[data-testid="developer-ct-detail-notice"]');
     const saveError = page.locator('[data-testid="developer-ct-detail-error"]');
+
+    const editAndExpectLocked = async () => {
+      await expect(lockBtn).toBeEnabled();
+      await lockBtn.click();
+      await expect(status).toHaveAttribute("title", /Locked by/i, { timeout: 20_000 });
+    };
 
     await expect(box).toBeDisabled();
     await expect(saveBtn).toBeDisabled();
 
-    await lockBtn.click();
-    await expect(status).toHaveText(/Locked by you/i, { timeout: 20_000 });
+    await editAndExpectLocked();
     await expect(box).toBeEnabled();
 
     const original = await box.isChecked();
@@ -250,6 +255,8 @@ test.describe("Developer content type hide-from-menu chrome (#6935)", () => {
         );
       }
       await expect(notice).toContainText(/saved/i);
+      // Save persists and releases the lock (#8000).
+      await expect(status).toHaveAttribute("title", "Not locked", { timeout: 20_000 });
       return { status: resp.status(), putBody };
     };
 
@@ -271,6 +278,8 @@ test.describe("Developer content type hide-from-menu chrome (#6935)", () => {
         path: "test-results/live-proof-6935-hide-from-menu.png",
       });
 
+      // Save releases the lock (#8000) — re-acquire before the restore toggle.
+      await editAndExpectLocked();
       await box.click();
       await saveHideFromMenu("Hide-from-menu restore failed");
       const restored = await getContentTypeHideFromMenu(page, typeName);
@@ -279,6 +288,10 @@ test.describe("Developer content type hide-from-menu chrome (#6935)", () => {
       restoreErr = e;
     } finally {
       try {
+        if (!(await box.isEnabled())) {
+          // A successful save released the lock (#8000) — re-acquire to restore.
+          await editAndExpectLocked();
+        }
         if (await box.isEnabled()) {
           if ((await box.isChecked()) !== original) {
             await box.click();
@@ -291,7 +304,7 @@ test.describe("Developer content type hide-from-menu chrome (#6935)", () => {
       try {
         if (await unlockBtn.isEnabled()) {
           await unlockBtn.click();
-          await expect(status).toHaveText(/Not locked/i, { timeout: 20_000 });
+          await expect(status).toHaveAttribute("title", "Not locked", { timeout: 20_000 });
         }
       } catch (e) {
         restoreErr = restoreErr || e;
@@ -333,13 +346,13 @@ test.describe("Developer content type hide-from-menu chrome (#6935)", () => {
     });
 
     const box = page.locator('[data-testid="developer-ct-hide-from-menu"]');
-    const lockBtn = page.locator('[data-testid="developer-ct-lock"]');
-    const saveBtn = page.locator('[data-testid="developer-ct-save"]');
-    const status = page.locator('[data-testid="developer-ct-lock-status"]');
+    const lockBtn = page.locator('[data-testid="developer-ct-lock-edit"]');
+    const saveBtn = page.locator('[data-testid="developer-ct-lock-save"]');
+    const status = page.locator('[data-testid="developer-ct-lock-icon"]');
 
     await expect(box).toBeDisabled();
     await lockBtn.click();
-    await expect(status).toHaveText(/Locked by you/i, { timeout: 20_000 });
+    await expect(status).toHaveAttribute("title", /Locked by/i, { timeout: 20_000 });
     await expect(box).toBeEnabled();
     await box.click();
     await expect(saveBtn).toBeEnabled();
@@ -347,7 +360,7 @@ test.describe("Developer content type hide-from-menu chrome (#6935)", () => {
     await expect(page.locator('[data-testid="developer-ct-detail-error"]')).toBeVisible({
       timeout: 20_000,
     });
-    await expect(status).toHaveText(/Not locked/i);
+    await expect(status).toHaveAttribute("title", "Not locked");
     await expect(box).toBeDisabled();
     await expect(saveBtn).toBeDisabled();
   });

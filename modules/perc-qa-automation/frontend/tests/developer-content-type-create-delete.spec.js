@@ -166,15 +166,13 @@ test.describe("Developer content type create/delete (#4055 / CD-01)", () => {
     });
     const deleteBtn = page.locator('[data-testid="developer-ct-delete"]');
     await expect(deleteBtn).toBeDisabled();
-    await page.locator('[data-testid="developer-ct-lock"]').click();
-    await expect(page.locator('[data-testid="developer-ct-lock-status"]')).toHaveText(
-      /Locked by you/i,
+    await page.locator('[data-testid="developer-ct-lock-edit"]').click();
+    await expect(page.locator('[data-testid="developer-ct-lock-icon"]')).toHaveAttribute("title", /Locked by/i,
       { timeout: 20_000 },
     );
     await expect(deleteBtn).toBeEnabled();
-    await page.locator('[data-testid="developer-ct-unlock"]').click();
-    await expect(page.locator('[data-testid="developer-ct-lock-status"]')).toHaveText(
-      /Not locked/i,
+    await page.locator('[data-testid="developer-ct-lock-cancel"]').click();
+    await expect(page.locator('[data-testid="developer-ct-lock-icon"]')).toHaveAttribute("title", "Not locked",
       { timeout: 20_000 },
     );
     await expect(deleteBtn).toBeDisabled();

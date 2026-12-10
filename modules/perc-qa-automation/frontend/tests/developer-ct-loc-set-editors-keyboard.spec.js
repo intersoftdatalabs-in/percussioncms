@@ -133,9 +133,8 @@ async function openPercPage(page) {
   await expect(page.locator('[data-testid="developer-ct-set-label"]')).toBeVisible({
     timeout: 30_000,
   });
-  await page.locator('[data-testid="developer-ct-lock"]').click();
-  await expect(page.locator('[data-testid="developer-ct-lock-status"]')).toHaveText(
-    /Locked by you/i,
+  await page.locator('[data-testid="developer-ct-lock-edit"]').click();
+  await expect(page.locator('[data-testid="developer-ct-lock-icon"]')).toHaveAttribute("title", /Locked by/i,
     { timeout: 20_000 },
   );
   await expect(page.locator('[data-testid="developer-ct-set-label-edit"]')).toBeEnabled();

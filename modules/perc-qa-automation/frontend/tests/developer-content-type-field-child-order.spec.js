@@ -122,9 +122,9 @@ test.describe("Developer content type child field-set order (#6464)", () => {
     await expect(down).toBeDisabled();
     await expect(reset).toBeDisabled();
 
-    await page.locator('[data-testid="developer-ct-lock"]').click();
-    await expect(page.locator('[data-testid="developer-ct-lock-status"]')).toHaveText(
-      "Locked by you",
+    await page.locator('[data-testid="developer-ct-lock-edit"]').click();
+    await expect(page.locator('[data-testid="developer-ct-lock-icon"]')).toHaveAttribute("title", 
+      /Locked by/i,
       { timeout: 20_000 },
     );
     await expect(down).toBeEnabled();
@@ -145,13 +145,12 @@ test.describe("Developer content type child field-set order (#6464)", () => {
     expect(savePuts).toBe(putsAfterMove);
 
     await down.click();
-    await page.locator('[data-testid="developer-ct-save"]').click();
+    await page.locator('[data-testid="developer-ct-lock-save"]').click();
     await expect(page.locator('[data-testid="developer-ct-detail-notice"]')).toBeVisible({
       timeout: 60_000,
     });
-    await page.locator('[data-testid="developer-ct-unlock"]').click();
-    await expect(page.locator('[data-testid="developer-ct-lock-status"]')).toHaveText(
-      "Not locked",
+    // Save persists and releases the lock (#8000) — already unlocked.
+    await expect(page.locator('[data-testid="developer-ct-lock-icon"]')).toHaveAttribute("title", "Not locked",
       { timeout: 20_000 },
     );
     await page.locator('[data-testid="developer-ct-back"]').click();
@@ -164,22 +163,28 @@ test.describe("Developer content type child field-set order (#6464)", () => {
     await proofScreenshot(page, "issue-6464-child-fieldset-order.png");
 
     // Restore the saved order.
-    await page.locator('[data-testid="developer-ct-lock"]').click();
-    await expect(page.locator('[data-testid="developer-ct-lock-status"]')).toHaveText(
-      "Locked by you",
+    await page.locator('[data-testid="developer-ct-lock-edit"]').click();
+    await expect(page.locator('[data-testid="developer-ct-lock-icon"]')).toHaveAttribute("title", 
+      /Locked by/i,
       { timeout: 20_000 },
     );
     const restore = page.locator(`[data-testid="developer-ct-child-field-up-${firstName}"]`);
     await expect(restore).toBeEnabled();
     await restore.click();
     expect(await aclNames(page)).toEqual(initial);
-    await page.locator('[data-testid="developer-ct-save"]').click();
+    await page.locator('[data-testid="developer-ct-lock-save"]').click();
     await expect(page.locator('[data-testid="developer-ct-detail-notice"]')).toBeVisible({
       timeout: 60_000,
     });
     expect(await aclNames(page)).toEqual(initial);
 
     // Forced 403: error stays, unsaved child order is not reverted, lock held.
+    // Re-acquire the lock first: the restore save above already released it (#8000).
+    await page.locator('[data-testid="developer-ct-lock-edit"]').click();
+    await expect(page.locator('[data-testid="developer-ct-lock-icon"]')).toHaveAttribute("title",
+      /Locked by/i,
+      { timeout: 20_000 },
+    );
     await page.locator(`[data-testid="developer-ct-child-field-down-${firstName}"]`).click();
     await page.route("**/services/contenttypes/**", async (route) => {
       const req = route.request();
@@ -194,21 +199,20 @@ test.describe("Developer content type child field-set order (#6464)", () => {
       }
       await route.continue();
     });
-    await page.locator('[data-testid="developer-ct-save"]').click();
+    await page.locator('[data-testid="developer-ct-lock-save"]').click();
     await expect(page.locator('[data-testid="developer-ct-detail-error"]')).toBeVisible({
       timeout: 20_000,
     });
     expect(await aclNames(page)).toEqual([secondName, firstName, initial[2]]);
-    await expect(page.locator('[data-testid="developer-ct-lock-status"]')).toHaveText(
-      "Locked by you",
+    await expect(page.locator('[data-testid="developer-ct-lock-icon"]')).toHaveAttribute("title", 
+      /Locked by/i,
     );
 
     await page.unroute("**/services/contenttypes/**");
     await page.locator('[data-testid="developer-ct-field-order-reset"]').click();
     expect(await aclNames(page)).toEqual(initial);
-    await page.locator('[data-testid="developer-ct-unlock"]').click();
-    await expect(page.locator('[data-testid="developer-ct-lock-status"]')).toHaveText(
-      "Not locked",
+    await page.locator('[data-testid="developer-ct-lock-cancel"]').click();
+    await expect(page.locator('[data-testid="developer-ct-lock-icon"]')).toHaveAttribute("title", "Not locked",
       { timeout: 20_000 },
     );
 

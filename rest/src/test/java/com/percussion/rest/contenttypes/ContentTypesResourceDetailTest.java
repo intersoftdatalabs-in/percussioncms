@@ -20,6 +20,7 @@ package com.percussion.rest.contenttypes;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
@@ -593,6 +594,23 @@ public class ContentTypesResourceDetailTest {
     assertEquals("Admin", out.getLocker());
     assertEquals("sess-1", out.getSession());
     assertEquals(30, out.getRemainingTime());
+    // #8000: server stamps the acquisition instant on the lock response.
+    assertNotNull(out.getLockAcquiredTime());
+    assertFalse(out.getLockAcquiredTime().isBlank());
+    // Reserved for future server population; clients track saves locally.
+    assertNull(out.getLastSaveTime());
+  }
+
+  @Test
+  public void lockContentTypePreservesAdaptorStampedAcquiredTime() {
+    ObjectLockSummary summary = new ObjectLockSummary();
+    summary.setLocker("Admin");
+    summary.setSession("sess-1");
+    summary.setRemainingTime(30);
+    summary.setLockAcquiredTime("2026-12-10T04:00:00Z");
+    when(adaptor.lockContentType(any(), eq("percPage"))).thenReturn(summary);
+    ObjectLockSummary out = resource.lockContentType("percPage");
+    assertEquals("2026-12-10T04:00:00Z", out.getLockAcquiredTime());
   }
 
   @Test

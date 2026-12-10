@@ -171,11 +171,10 @@ async function getRuleExpressions(page, typeName, fieldName) {
 }
 
 async function releaseDesignLock(page) {
-  const unlockBtn = page.locator('[data-testid="developer-ct-unlock"]');
+  const unlockBtn = page.locator('[data-testid="developer-ct-lock-cancel"]');
   if (await unlockBtn.isEnabled()) {
     await unlockBtn.click();
-    await expect(page.locator('[data-testid="developer-ct-lock-status"]')).toHaveText(
-      /Not locked/i,
+    await expect(page.locator('[data-testid="developer-ct-lock-icon"]')).toHaveAttribute("title", "Not locked",
       { timeout: 20_000 },
     );
   }
@@ -192,9 +191,9 @@ test.describe("Developer content type field-rule expressions (CD-05-07 / #3896)"
     await openContentTypeDetail(page);
 
     const validation = page.locator('[data-testid="developer-ct-fr-validation"]');
-    const saveBtn = page.locator('[data-testid="developer-ct-save"]');
-    const lockBtn = page.locator('[data-testid="developer-ct-lock"]');
-    const status = page.locator('[data-testid="developer-ct-lock-status"]');
+    const saveBtn = page.locator('[data-testid="developer-ct-lock-save"]');
+    const lockBtn = page.locator('[data-testid="developer-ct-lock-edit"]');
+    const status = page.locator('[data-testid="developer-ct-lock-icon"]');
 
     await expect(validation).toBeVisible({ timeout: 20_000 });
     await expect(validation).toBeDisabled();
@@ -226,7 +225,7 @@ test.describe("Developer content type field-rule expressions (CD-05-07 / #3896)"
     await expect(page.locator('[data-testid="developer-ct-detail-error"]')).toBeVisible({
       timeout: 20_000,
     });
-    await expect(status).toHaveText(/Not locked/i);
+    await expect(status).toHaveAttribute("title", "Not locked");
     await expect(validation).toBeDisabled();
     await expect(saveBtn).toBeDisabled();
     expect(putUrls).toEqual([]);
@@ -260,10 +259,10 @@ test.describe("Developer content type field-rule expressions (CD-05-07 / #3896)"
       timeout: 20_000,
     });
 
-    const lockBtn = page.locator('[data-testid="developer-ct-lock"]');
-    const saveBtn = page.locator('[data-testid="developer-ct-save"]');
-    const unlockBtn = page.locator('[data-testid="developer-ct-unlock"]');
-    const status = page.locator('[data-testid="developer-ct-lock-status"]');
+    const lockBtn = page.locator('[data-testid="developer-ct-lock-edit"]');
+    const saveBtn = page.locator('[data-testid="developer-ct-lock-save"]');
+    const unlockBtn = page.locator('[data-testid="developer-ct-lock-cancel"]');
+    const status = page.locator('[data-testid="developer-ct-lock-icon"]');
     const notice = page.locator('[data-testid="developer-ct-detail-notice"]');
     const saveError = page.locator('[data-testid="developer-ct-detail-error"]');
     const frError = page.locator('[data-testid="developer-ct-fr-error"]');
@@ -282,7 +281,7 @@ test.describe("Developer content type field-rule expressions (CD-05-07 / #3896)"
     if (await saveError.isVisible()) {
       throw new Error(`Lock failed: ${(await saveError.innerText()).trim()}`);
     }
-    await expect(status).toHaveText(/Locked by you/i, { timeout: 20_000 });
+    await expect(status).toHaveAttribute("title", /Locked by/i, { timeout: 20_000 });
     await expect(validation).toBeEnabled();
 
     const originalText = await validation.inputValue();
@@ -309,7 +308,8 @@ test.describe("Developer content type field-rule expressions (CD-05-07 / #3896)"
       }
       expect(putRes.status(), `PUT ruleExpressions HTTP ${putRes.status()}`).toBe(200);
       await expect(notice).toContainText(/saved/i);
-      await expect(status).toHaveText(/Locked by you/i);
+      // Save persists and releases the lock (#8000).
+      await expect(status).toHaveAttribute("title", "Not locked");
 
       const after = await getRuleExpressions(page, typeName, fieldName);
       const afterValues = validationValues(after);
@@ -318,6 +318,9 @@ test.describe("Developer content type field-rule expressions (CD-05-07 / #3896)"
         `GET validation should include marker ${MARKER}; got ${JSON.stringify(afterValues)}`,
       ).toBe(true);
 
+      // Save releases the lock (#8000) — re-acquire before editing.
+      await lockBtn.click();
+      await expect(status).toHaveAttribute("title", /Locked by/i, { timeout: 20_000 });
       await validation.fill(originalText);
       if (originalText !== markerLine) {
         await expect(saveBtn).toBeEnabled();
@@ -339,8 +342,8 @@ test.describe("Developer content type field-rule expressions (CD-05-07 / #3896)"
         `GET after restore must not keep marker; got ${JSON.stringify(restoredValues)}`,
       ).toBe(false);
 
-      await unlockBtn.click();
-      await expect(status).toHaveText(/Not locked/i, { timeout: 20_000 });
+      // Save already released the lock (#8000) — already unlocked.
+      await expect(status).toHaveAttribute("title", "Not locked", { timeout: 20_000 });
       await expect(validation).toBeDisabled();
       await expect(saveBtn).toBeDisabled();
     } finally {
@@ -377,10 +380,10 @@ test.describe("Developer content type field-rule expressions (CD-05-07 / #3896)"
       timeout: 20_000,
     });
 
-    const lockBtn = page.locator('[data-testid="developer-ct-lock"]');
-    const saveBtn = page.locator('[data-testid="developer-ct-save"]');
-    const unlockBtn = page.locator('[data-testid="developer-ct-unlock"]');
-    const status = page.locator('[data-testid="developer-ct-lock-status"]');
+    const lockBtn = page.locator('[data-testid="developer-ct-lock-edit"]');
+    const saveBtn = page.locator('[data-testid="developer-ct-lock-save"]');
+    const unlockBtn = page.locator('[data-testid="developer-ct-lock-cancel"]');
+    const status = page.locator('[data-testid="developer-ct-lock-icon"]');
     const notice = page.locator('[data-testid="developer-ct-detail-notice"]');
     const saveError = page.locator('[data-testid="developer-ct-detail-error"]');
     const frError = page.locator('[data-testid="developer-ct-fr-error"]');
@@ -396,7 +399,7 @@ test.describe("Developer content type field-rule expressions (CD-05-07 / #3896)"
       const body = await lockRes.text();
       throw new Error(`Lock HTTP ${lockRes.status()} ${body}`);
     }
-    await expect(status).toHaveText(/Locked by you/i, { timeout: 20_000 });
+    await expect(status).toHaveAttribute("title", /Locked by/i, { timeout: 20_000 });
     await expect(applyWhen).toBeEnabled();
 
     const originalApply = await applyWhen.inputValue();
@@ -435,7 +438,8 @@ test.describe("Developer content type field-rule expressions (CD-05-07 / #3896)"
       }
       expect(putRes.status(), `PUT ruleExpressions HTTP ${putRes.status()}`).toBe(200);
       await expect(notice).toContainText(/saved/i);
-      await expect(status).toHaveText(/Locked by you/i);
+      // Save persists and releases the lock (#8000).
+      await expect(status).toHaveAttribute("title", "Not locked");
 
       const after = await getRuleExpressions(page, typeName, fieldName);
       expect(
@@ -471,6 +475,9 @@ test.describe("Developer content type field-rule expressions (CD-05-07 / #3896)"
         `GET applyWhen should include marker ${applyMarker}; got ${JSON.stringify(after.applyWhen)}`,
       ).toBe(true);
 
+      // Save releases the lock (#8000) — re-acquire before editing.
+      await lockBtn.click();
+      await expect(status).toHaveAttribute("title", /Locked by/i, { timeout: 20_000 });
       await applyWhen.fill("");
       await expect(saveBtn).toBeEnabled();
       await saveBtn.click();
@@ -491,6 +498,9 @@ test.describe("Developer content type field-rule expressions (CD-05-07 / #3896)"
           : [];
       expect(clearedRules.length, "GET applyWhen after clear must be empty").toBe(0);
 
+      // Save releases the lock (#8000) — re-acquire before editing.
+      await lockBtn.click();
+      await expect(status).toHaveAttribute("title", /Locked by/i, { timeout: 20_000 });
       await validation.fill(originalValidation);
       await applyWhen.fill(originalApply);
       if (originalValidation !== validationLine || originalApply) {
@@ -499,8 +509,8 @@ test.describe("Developer content type field-rule expressions (CD-05-07 / #3896)"
         await expect(notice.or(saveError).or(frError).first()).toBeVisible({ timeout: 20_000 });
       }
 
-      await unlockBtn.click();
-      await expect(status).toHaveText(/Not locked/i, { timeout: 20_000 });
+      // Save already released the lock (#8000) — already unlocked.
+      await expect(status).toHaveAttribute("title", "Not locked", { timeout: 20_000 });
       await expect(applyWhen).toBeDisabled();
     } finally {
       await releaseDesignLock(page);

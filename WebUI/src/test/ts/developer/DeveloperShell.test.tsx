@@ -1043,7 +1043,7 @@ describe("DeveloperShell", () => {
     expect(screen.getByTestId("developer-ct-workflows")).toBeTruthy();
     expect(screen.getByTestId("developer-ct-templates")).toBeTruthy();
     expect(screen.getByTestId("developer-ct-label")).toBeTruthy();
-    expect(screen.getByTestId("developer-ct-save")).toBeTruthy();
+    expect(screen.getByTestId("developer-ct-lock-save")).toBeTruthy();
     await waitFor(() => {
       expect(screen.getByTestId("developer-ct-acl-table")).toBeTruthy();
     });
@@ -1121,9 +1121,9 @@ it("loads views catalog section", async () => {
     await waitFor(() => {
       expect(screen.getByTestId("developer-ct-field-search-page_title")).toBeTruthy();
     });
-    const saveBtn = screen.getByTestId("developer-ct-save");
+    const saveBtn = screen.getByTestId("developer-ct-lock-save");
     expect((saveBtn as HTMLButtonElement).disabled).toBe(true);
-    fireEvent.click(screen.getByTestId("developer-ct-lock"));
+    fireEvent.click(screen.getByTestId("developer-ct-lock-edit"));
     await waitFor(() => {
       expect((screen.getByTestId("developer-ct-field-search-page_title") as HTMLInputElement).disabled).toBe(
         false,
@@ -1323,7 +1323,7 @@ it("loads views catalog section", async () => {
     await waitFor(() => {
       expect(screen.getByTestId("developer-ct-wf-row-0")).toBeTruthy();
     });
-    fireEvent.click(screen.getByTestId("developer-ct-lock"));
+    fireEvent.click(screen.getByTestId("developer-ct-lock-edit"));
     await waitFor(() => {
       expect((screen.getByTestId("developer-ct-wf-add-name") as HTMLInputElement).disabled).toBe(
         false,
@@ -1343,7 +1343,7 @@ it("loads views catalog section", async () => {
     await waitFor(() => {
       expect(screen.getByTestId("developer-ct-tpl-row-1")).toBeTruthy();
     });
-    fireEvent.click(screen.getByTestId("developer-ct-save"));
+    fireEvent.click(screen.getByTestId("developer-ct-lock-save"));
     await waitFor(() => {
       expect(setContentTypeAllowedWorkflows).toHaveBeenCalled();
     });

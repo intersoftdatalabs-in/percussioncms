@@ -138,7 +138,7 @@ async function openContentTypeDetail(page, namePattern) {
     timeout: 15_000,
   });
   try {
-    await expect(page.locator('[data-testid="developer-ct-lock"]')).toBeEnabled({
+    await expect(page.locator('[data-testid="developer-ct-lock-edit"]')).toBeEnabled({
       timeout: 30_000,
     });
   } catch (err) {
@@ -214,16 +214,16 @@ test.describe("Developer content type control property values (CD-07 / #3894)", 
     const addName = page.locator('[data-testid="developer-ct-cp-add-name"]');
     const addValue = page.locator('[data-testid="developer-ct-cp-add-value"]');
     const addBtn = page.locator('[data-testid="developer-ct-cp-add"]');
-    const saveBtn = page.locator('[data-testid="developer-ct-save"]');
-    const lockBtn = page.locator('[data-testid="developer-ct-lock"]');
-    const status = page.locator('[data-testid="developer-ct-lock-status"]');
+    const saveBtn = page.locator('[data-testid="developer-ct-lock-save"]');
+    const lockBtn = page.locator('[data-testid="developer-ct-lock-edit"]');
+    const status = page.locator('[data-testid="developer-ct-lock-icon"]');
 
     await expect(page.locator('[data-testid="developer-ct-control-props"]')).toBeVisible();
     await expect(addName).toBeDisabled();
     await expect(addValue).toBeDisabled();
     await expect(addBtn).toBeDisabled();
     await expect(saveBtn).toBeDisabled();
-    await expect(status).toHaveText(/Not locked/i);
+    await expect(status).toHaveAttribute("title", "Not locked");
 
     await page.route("**/services/contenttypes/**/lock", async (route) => {
       await route.fulfill({
@@ -237,7 +237,7 @@ test.describe("Developer content type control property values (CD-07 / #3894)", 
     await expect(page.locator('[data-testid="developer-ct-detail-error"]')).toBeVisible({
       timeout: 20_000,
     });
-    await expect(status).toHaveText(/Not locked/i);
+    await expect(status).toHaveAttribute("title", "Not locked");
     await expect(addName).toBeDisabled();
     await expect(saveBtn).toBeDisabled();
 
@@ -255,10 +255,10 @@ test.describe("Developer content type control property values (CD-07 / #3894)", 
     const addName = page.locator('[data-testid="developer-ct-cp-add-name"]');
     const addValue = page.locator('[data-testid="developer-ct-cp-add-value"]');
     const addBtn = page.locator('[data-testid="developer-ct-cp-add"]');
-    const lockBtn = page.locator('[data-testid="developer-ct-lock"]');
-    const saveBtn = page.locator('[data-testid="developer-ct-save"]');
-    const unlockBtn = page.locator('[data-testid="developer-ct-unlock"]');
-    const status = page.locator('[data-testid="developer-ct-lock-status"]');
+    const lockBtn = page.locator('[data-testid="developer-ct-lock-edit"]');
+    const saveBtn = page.locator('[data-testid="developer-ct-lock-save"]');
+    const unlockBtn = page.locator('[data-testid="developer-ct-lock-cancel"]');
+    const status = page.locator('[data-testid="developer-ct-lock-icon"]');
     const notice = page.locator('[data-testid="developer-ct-detail-notice"]');
     const saveError = page.locator('[data-testid="developer-ct-detail-error"]');
 
@@ -302,10 +302,14 @@ test.describe("Developer content type control property values (CD-07 / #3894)", 
         .or(page.locator('[data-testid="developer-ct-cp-row-0"]')),
     ).toBeVisible({ timeout: 20_000 });
 
+    const editAndExpectLocked = async () => {
+      await expect(lockBtn).toBeEnabled();
+      await lockBtn.click();
+      await expect(status).toHaveAttribute("title", /Locked by/i, { timeout: 20_000 });
+    };
+
     await expect(addName).toBeDisabled();
-    await expect(lockBtn).toBeEnabled();
-    await lockBtn.click();
-    await expect(status).toHaveText(/Locked by you/i, { timeout: 20_000 });
+    await editAndExpectLocked();
     await expect(addName).toBeEnabled();
     await expect(addName).toBeEditable();
     await expect(unlockBtn).toBeEnabled();
@@ -347,6 +351,8 @@ test.describe("Developer content type control property values (CD-07 / #3894)", 
         expect(afterEdit.properties.length).toBeGreaterThan(0);
         expect(afterEdit.properties[0].value).toBe(nextValue);
 
+        // Save releases the lock (#8000) — re-acquire before the next change.
+        await editAndExpectLocked();
         await valueInput.fill(originalValue);
       } else {
         await addName.fill("height");
@@ -356,9 +362,13 @@ test.describe("Developer content type control property values (CD-07 / #3894)", 
         const height = afterAdd.properties.find((p) => p.name === "height");
         expect(height, "GET includes added height").toBeTruthy();
         expect(height.value).toBe(MARKER);
+        // Save releases the lock (#8000) — re-acquire before the next change.
+        await editAndExpectLocked();
         await page.locator('[data-testid="developer-ct-cp-remove-0"]').click();
       }
 
+      // Save releases the lock (#8000) — re-acquire before the restore save.
+      await editAndExpectLocked();
       const restored = await saveControlProps("Restore property save failed");
       expect(restored.properties.map((p) => `${p.name}=${p.value}`).sort()).toEqual(
         original.properties.map((p) => `${p.name}=${p.value}`).sort(),
@@ -366,7 +376,7 @@ test.describe("Developer content type control property values (CD-07 / #3894)", 
     } finally {
       if (await unlockBtn.isEnabled()) {
         await unlockBtn.click();
-        await expect(status).toHaveText(/Not locked/i, { timeout: 20_000 });
+        await expect(status).toHaveAttribute("title", "Not locked", { timeout: 20_000 });
       }
     }
 
