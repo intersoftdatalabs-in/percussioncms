@@ -27,6 +27,7 @@ import {
 } from "../api/developer/contentTypesApi";
 import type { ContentTypeDetail, ContentTypeSummary } from "../api/developer/types";
 import { CatalogHint, CatalogStatus, SimpleCatalogTable } from "./CatalogTable";
+import { CatalogSearchFilter, matchesCatalogQuery } from "./CatalogSearchFilter";
 import { catalogColors, monoCell, mutedCell, openButtonStyle } from "./catalogStyles";
 import { ContentTypeCreatePanel } from "./ContentTypeCreatePanel";
 import { ContentTypeDetailPanel } from "./ContentTypeDetailPanel";
@@ -89,6 +90,7 @@ export function ContentTypesPanel(): React.ReactElement {
   const [copyReview, setCopyReview] = useState<string | null>(null);
   const [copyError, setCopyError] = useState<string | null>(null);
   const [copying, setCopying] = useState(false);
+  const [query, setQuery] = useState("");
   const mountedRef = useRef(true);
   /** Copy source whose form just closed; drives #7344 focus return. */
   const prevCopyOfRef = useRef<string | null>(null);
@@ -304,6 +306,18 @@ export function ContentTypesPanel(): React.ReactElement {
       ? applyObjectSorter(items, catalogSorterRow, loadObjectSorterPreference())
       : [];
 
+  const filtered = sorted.filter((ct) =>
+    matchesCatalogQuery(
+      [
+        asCatalogText(ct.label),
+        asCatalogText(ct.name),
+        asCatalogText(ct.description),
+        displayId(ct),
+      ],
+      query,
+    ),
+  );
+
   return (
     <div data-testid="developer-ct-panel">
       <div
@@ -336,6 +350,11 @@ export function ContentTypesPanel(): React.ReactElement {
       <ContentTypeImportWizard
         onImported={() => void reload()}
         existingNames={(items ?? []).map((ct) => asCatalogText(ct.name)).filter((n) => n.length > 0)}
+      />
+      <CatalogSearchFilter
+        testId="developer-ct-search"
+        query={query}
+        onQueryChange={setQuery}
       />
       {copyOf ? (
         copyReview != null ? (
@@ -498,7 +517,7 @@ export function ContentTypesPanel(): React.ReactElement {
           DEV_MSG.CT_COL_DESCRIPTION,
           DEV_MSG.CT_COPY,
         ]}
-        rows={sorted.map((ct) => {
+        rows={filtered.map((ct) => {
           const resolved = resolveContentTypeObjectGuid(ct);
           const label = asCatalogText(ct.label);
           const name = asCatalogText(ct.name);

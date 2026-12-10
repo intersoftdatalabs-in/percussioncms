@@ -162,6 +162,7 @@ async function openContentTypeDetail(page, namePattern) {
   if (await detailError.isVisible()) {
     throw new Error(`Content type detail error: ${(await detailError.innerText()).trim()}`);
   }
+  await page.locator('[data-testid="developer-ct-tab-field-config"]').click();
   return detail;
 }
 

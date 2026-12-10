@@ -9,11 +9,19 @@ tags: [admin, developer, content-types]
 
 # Developer Content Types
 
-**Developer → Content types** lists design content types, **creates** a new type,
-and opens a detail panel
-for fields, allowed workflows, allowed templates, **icon strategy**, **item-level exits**, **control property values**,
-the **choice catalog**, **field-rule expressions**, and Object ACL. Design edits and **delete** use an explicit **design-session lock** so two
-Admins cannot overwrite or remove the same type at once.
+**Developer → Content types** lists design content types (with client-side **Search** filtering), **creates** a new type,
+and opens a Workbench-style multi-tab detail editor (auto-collapsing the shell's right context rail for full editing width). Design edits and **delete** use an explicit **design-session lock** pinned in the sticky header toolbar alongside **Export XML** and **Rename content type** so two Admins cannot overwrite or remove the same type at once.
+
+## Editor tabs
+
+| Tab | Contents |
+|-----|----------|
+| **Fields** | Default tab: local fields table and add form, **Include system or shared field**, and inline **Field required** / **Field searchable** quick-save controls. |
+| **Field config** | **Control properties**, **Field choices**, and **Field rules**. |
+| **Child sets** | Child field sets associated with the content type. |
+| **Templates & Workflows** | **Allowed templates** and **Allowed workflows** associations. |
+| **Properties** | **Enabled**, **Hidden from menu**, and **Search indexing** toggles, **Icon strategy**, **Name** / **Label** / **Description** (plus inline **Set label** / **Set description**), and any design gaps. |
+| **Exits & Security** | **Item-level exits** and **Object ACL** permissions. |
 
 Admins can **create** a content type from this catalog (**New content type**) or with
 `POST /services/contenttypes`

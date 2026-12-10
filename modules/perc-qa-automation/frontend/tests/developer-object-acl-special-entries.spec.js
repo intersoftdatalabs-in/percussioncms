@@ -92,6 +92,7 @@ test.describe("Developer Object ACL Default/AnyCommunity specials (#2281)", () =
     await expect(page.locator('[data-testid="developer-ct-detail"]')).toBeVisible({
       timeout: 20_000,
     });
+    await page.locator('[data-testid="developer-ct-tab-security"]').click();
 
     const aclSection = page.locator('[data-testid="developer-ct-acl-section"]');
     await expect(aclSection).toBeVisible({ timeout: 15_000 });

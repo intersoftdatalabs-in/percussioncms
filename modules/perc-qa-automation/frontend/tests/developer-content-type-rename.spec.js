@@ -75,6 +75,7 @@ async function openPercPageDetail(page) {
   await expect(page.locator('[data-testid="developer-ct-lock"]')).toBeEnabled({
     timeout: 20_000,
   });
+  await page.locator('[data-testid="developer-ct-tab-properties"]').click();
 }
 
 function attachConsoleGuards(page) {

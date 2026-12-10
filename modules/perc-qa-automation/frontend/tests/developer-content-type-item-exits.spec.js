@@ -332,6 +332,7 @@ async function openContentTypeDetail(page, namePattern) {
   await expect(page.locator('[data-testid="developer-ct-detail-loading"]')).toBeHidden({
     timeout: 15_000,
   });
+  await page.locator('[data-testid="developer-ct-tab-security"]').click();
   return detail;
 }
 

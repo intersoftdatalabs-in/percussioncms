@@ -116,6 +116,7 @@ async function openContentTypeDetail(page, namePattern) {
   await expect(page.locator('[data-testid="developer-ct-enabled"]')).toBeDisabled({
     timeout: 15_000,
   });
+  await page.locator('[data-testid="developer-ct-tab-properties"]').click();
   return detail;
 }
 

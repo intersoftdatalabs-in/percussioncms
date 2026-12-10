@@ -614,4 +614,23 @@ describe("ContentTypesPanel", () => {
     expect(screen.queryByTestId("developer-ct-detail")).toBeNull();
     expect(screen.getByTestId("developer-ct-table").textContent).toContain("percPage");
   });
+
+  it("filters content types client-side via developer-ct-search without refetching", async () => {
+    listContentTypes.mockResolvedValue([
+      { name: "percPage", label: "Page", description: "Standard page", id: 301 },
+      { name: "percEvent", label: "Event", description: "Calendar event", id: 302 },
+    ]);
+    render(<ContentTypesPanel />);
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-ct-table")).toBeTruthy();
+    });
+    expect(listContentTypes).toHaveBeenCalledTimes(1);
+
+    fireEvent.change(screen.getByTestId("developer-ct-search"), {
+      target: { value: "event" },
+    });
+    expect(screen.getByTestId("developer-ct-table").textContent).toContain("Event");
+    expect(screen.getByTestId("developer-ct-table").textContent).not.toContain("Standard page");
+    expect(listContentTypes).toHaveBeenCalledTimes(1);
+  });
 });
