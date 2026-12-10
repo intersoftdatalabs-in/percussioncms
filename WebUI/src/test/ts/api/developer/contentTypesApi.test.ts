@@ -382,6 +382,26 @@ describe("unwrapObjectLockSummary", () => {
     ).toEqual({ locker: "Admin", remainingTime: 15 });
   });
 
+  it("passes through lock timestamps when present (#8000)", () => {
+    expect(
+      unwrapObjectLockSummary({
+        locker: "Admin",
+        lockAcquiredTime: "2026-12-10T04:00:00Z",
+        lastSaveTime: "2026-12-10T05:00:00Z",
+      }),
+    ).toEqual({
+      locker: "Admin",
+      lockAcquiredTime: "2026-12-10T04:00:00Z",
+      lastSaveTime: "2026-12-10T05:00:00Z",
+    });
+  });
+
+  it("tolerates lock bodies without timestamps (#8000)", () => {
+    expect(unwrapObjectLockSummary({ locker: "Admin" })).toEqual({
+      locker: "Admin",
+    });
+  });
+
   it("returns empty object for null", () => {
     expect(unwrapObjectLockSummary(null)).toEqual({});
   });

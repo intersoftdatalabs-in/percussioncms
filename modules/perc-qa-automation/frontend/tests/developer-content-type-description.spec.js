@@ -141,7 +141,7 @@ async function openPercPage(page) {
     timeout: 30_000,
   });
   await expect(descriptionText(page)).toBeAttached();
-  await expect(page.locator('[data-testid="developer-ct-lock"]')).toBeEnabled({
+  await expect(page.locator('[data-testid="developer-ct-lock-edit"]')).toBeEnabled({
     timeout: 30_000,
   });
 }
@@ -173,9 +173,8 @@ test.describe("Developer set a content type description (#5433)", () => {
 
     await expect(page.locator('[data-testid="developer-ct-set-description-edit"]')).toBeDisabled();
 
-    await page.locator('[data-testid="developer-ct-lock"]').click();
-    await expect(page.locator('[data-testid="developer-ct-lock-status"]')).toHaveText(
-      /Locked by you/i,
+    await page.locator('[data-testid="developer-ct-lock-edit"]').click();
+    await expect(page.locator('[data-testid="developer-ct-lock-icon"]')).toHaveAttribute("title", /Locked by/i,
       { timeout: 20_000 },
     );
     await expect(page.locator('[data-testid="developer-ct-set-description-edit"]')).toBeEnabled();
@@ -241,13 +240,11 @@ test.describe("Developer set a content type description (#5433)", () => {
     ).toHaveAttribute("data-ct-description", nextDescription);
     await page.locator('[data-testid="developer-ct-open"][data-ct-name="percPage"]').click();
     await expect(descriptionText(page)).toHaveAttribute("data-ct-description", nextDescription);
-    await expect(page.locator('[data-testid="developer-ct-lock-status"]')).toHaveText(
-      /Not locked/i,
+    await expect(page.locator('[data-testid="developer-ct-lock-icon"]')).toHaveAttribute("title", "Not locked",
       { timeout: 20_000 },
     );
-    await page.locator('[data-testid="developer-ct-lock"]').click();
-    await expect(page.locator('[data-testid="developer-ct-lock-status"]')).toHaveText(
-      /Locked by you/i,
+    await page.locator('[data-testid="developer-ct-lock-edit"]').click();
+    await expect(page.locator('[data-testid="developer-ct-lock-icon"]')).toHaveAttribute("title", /Locked by/i,
       { timeout: 20_000 },
     );
 
@@ -299,8 +296,7 @@ test.describe("Developer set a content type description (#5433)", () => {
       } else {
         await expect(enabled).not.toBeChecked();
       }
-      await expect(page.locator('[data-testid="developer-ct-lock-status"]')).toHaveText(
-        /Locked by you/i,
+      await expect(page.locator('[data-testid="developer-ct-lock-icon"]')).toHaveAttribute("title", /Locked by/i,
       );
     }
     expect(updateUrls.length).toBe(beforeForced + statuses.length);
@@ -336,9 +332,8 @@ test.describe("Developer set a content type description (#5433)", () => {
       await expect(descriptionText(page)).toHaveAttribute("data-ct-description", original);
     }
 
-    await page.locator('[data-testid="developer-ct-unlock"]').click();
-    await expect(page.locator('[data-testid="developer-ct-lock-status"]')).toHaveText(
-      /Not locked/i,
+    await page.locator('[data-testid="developer-ct-lock-cancel"]').click();
+    await expect(page.locator('[data-testid="developer-ct-lock-icon"]')).toHaveAttribute("title", "Not locked",
       { timeout: 20_000 },
     );
 

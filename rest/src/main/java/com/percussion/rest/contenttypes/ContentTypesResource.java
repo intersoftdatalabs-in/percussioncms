@@ -35,6 +35,8 @@ import jakarta.ws.rs.core.Response;
 import jakarta.ws.rs.core.UriInfo;
 import jakarta.xml.bind.annotation.XmlRootElement;
 import java.nio.charset.StandardCharsets;
+import java.time.OffsetDateTime;
+import java.time.ZoneOffset;
 import java.util.List;
 import java.util.Locale;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -1243,7 +1245,9 @@ public class ContentTypesResource {
               + " design web service (IPSContentDesignWs.loadContentTypes with lock=true,"
               + " overrideLock=false). Does not save. Locks expire after 30 minutes"
               + " (PSObjectLock.LOCK_INTERVAL). Re-lock by the same session user extends the lock."
-              + " remainingTime is the actual remaining minutes from the lock service.",
+              + " remainingTime is the actual remaining minutes from the lock service."
+              + " lockAcquiredTime is the server-stamped acquisition instant (#8000);"
+              + " lastSaveTime is reserved and currently null — clients track saves locally.",
       responses = {
         @ApiResponse(
             responseCode = "200",
@@ -1261,6 +1265,12 @@ public class ContentTypesResource {
           requireAdaptor().lockContentType(uriInfo.getBaseUri(), idOrName);
       if (summary == null) {
         throw new WebApplicationException("Content type not found: " + idOrName, 404);
+      }
+      // #8000: stamp the acquisition instant so lock-status chrome can show
+      // lock user + lock date/time without trusting client clocks.
+      if (summary.getLockAcquiredTime() == null
+          || summary.getLockAcquiredTime().isBlank()) {
+        summary.setLockAcquiredTime(OffsetDateTime.now(ZoneOffset.UTC).toString());
       }
       return summary;
     } catch (RuntimeException e) {

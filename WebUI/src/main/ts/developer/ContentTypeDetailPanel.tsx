@@ -115,6 +115,12 @@ import {
 import { extractRestErrorMessage, isApiError } from "../api/client";
 import { CatalogConfirmDialog } from "./CatalogConfirmDialog";
 import {
+  DeveloperLockToolbar,
+  fillLockTemplate,
+  type DeveloperLockConflict,
+  type DeveloperLockInfo,
+} from "./DeveloperLockToolbar";
+import {
   WorkflowAssociationDialog,
 } from "./WorkflowAssociationDialog";
 import {
@@ -633,6 +639,8 @@ export function ContentTypeDetailPanel({
   const [newFieldControl, setNewFieldControl] = useState(DEFAULT_LOCAL_FIELD_CONTROL);
   const [heldLock, setHeldLock] = useState(false);
   const heldLockRef = useRef(false);
+  const [lockInfo, setLockInfo] = useState<DeveloperLockInfo | null>(null);
+  const [lockConflict, setLockConflict] = useState<DeveloperLockConflict | null>(null);
   const [activeKey, setActiveKey] = useState(idOrName);
   const activeKeyRef = useRef(idOrName);
   const [iconSource, setIconSource] = useState<ContentTypeIconSource>(CONTENT_TYPE_ICON_NONE);
@@ -722,6 +730,8 @@ export function ContentTypeDetailPanel({
     searchableInflight.current = false;
     setHeldLock(false);
     heldLockRef.current = false;
+    setLockInfo(null);
+    setLockConflict(null);
     setHideFromMenu(false);
     setSearchIndexing(true);
     setSavedSearchIndexing(true);
@@ -1356,19 +1366,95 @@ export function ContentTypeDetailPanel({
     setNotice(null);
   }
 
-  async function handleLock() {
+  /**
+   * Best-effort locker name from a failed lock/save call (#8000): the REST
+   * layer reports 409 with the holder in the body ({@code locker} or a
+   * "locked by …" message). Returns null when the holder is unknown.
+   */
+  function extractLockLocker(err: unknown): string | null {
+    const fromText = (text: string): string | null => {
+      const m = /locked by ([^.}\]]+)/i.exec(text);
+      const name = (m?.[1] || "").trim().replace(/["']+$/g, "").trim();
+      return name || null;
+    };
+    if (isApiError(err)) {
+      const body = err.body as unknown;
+      if (body != null && typeof body === "object") {
+        const rec = body as Record<string, unknown>;
+        for (const key of ["locker", "lockedBy", "lockOwner", "user"]) {
+          const v = rec[key];
+          if (typeof v === "string" && v.trim()) {
+            return v.trim();
+          }
+        }
+        if (typeof rec.message === "string") {
+          const found = fromText(rec.message);
+          if (found) {
+            return found;
+          }
+        }
+        const found = fromText(JSON.stringify(body));
+        if (found) {
+          return found;
+        }
+      } else if (typeof body === "string") {
+        const found = fromText(body);
+        if (found) {
+          return found;
+        }
+      }
+    }
+    if (err instanceof Error) {
+      return fromText(err.message);
+    }
+    return null;
+  }
+
+  /**
+   * Record a successful persist for the lock toast's last-save row (#8000).
+   * Inline section saves persist while the lock is held without releasing it.
+   */
+  function touchLastSave(): void {
+    const savedAt = new Date().toISOString();
+    setLockInfo((prev) => ({ ...(prev ?? {}), lastSaveTime: savedAt }));
+  }
+
+  async function handleEdit() {
     setBusy(true);
     setError(null);
     setNotice(null);
     try {
-      await lockContentType(activeKeyRef.current);
+      const summary = await lockContentType(activeKeyRef.current);
       heldLockRef.current = true;
       setHeldLock(true);
-      setNotice(DEV_MSG.CT_LOCKED);
+      setLockConflict(null);
+      setLockInfo((prev) => ({
+        locker: summary.locker ?? null,
+        lockAcquiredTime: summary.lockAcquiredTime ?? null,
+        // The server reserves lastSaveTime; keep the session-tracked value
+        // across re-locks so the toast never forgets a known save (#8000).
+        lastSaveTime: summary.lastSaveTime ?? prev?.lastSaveTime ?? null,
+      }));
     } catch (err: unknown) {
       heldLockRef.current = false;
       setHeldLock(false);
-      setError(panelErrMsg(err, DEV_MSG.CT_LOCK_ERROR));
+      if (isApiError(err) && err.status === 409) {
+        const locker = extractLockLocker(err);
+        setLockConflict({ locker });
+        // Keep the established lock-failure copy when the holder is unknown
+        // so existing chrome/tests keep reading "Could not lock…".
+        setError(
+          panelErrMsg(
+            err,
+            locker
+              ? fillLockTemplate(DEV_MSG.LOCK_EDIT_CONFLICT_ERROR, [locker])
+              : DEV_MSG.CT_LOCK_ERROR,
+          ),
+        );
+      } else {
+        setLockConflict(null);
+        setError(panelErrMsg(err, DEV_MSG.CT_LOCK_ERROR));
+      }
     } finally {
       setBusy(false);
     }
@@ -1398,7 +1484,7 @@ export function ContentTypeDetailPanel({
     }
   }
 
-  async function handleUnlock() {
+  async function handleCancel() {
     setBusy(true);
     setError(null);
     setNotice(null);
@@ -1406,19 +1492,55 @@ export function ContentTypeDetailPanel({
       await unlockContentType(activeKeyRef.current);
       heldLockRef.current = false;
       setHeldLock(false);
-      setControlProps(cloneControlProperties(controlPropsInitial));
-      setChoiceCatalog(cloneChoiceCatalog(choiceCatalogInitial));
-      setNewPropName("");
-      setNewPropValue("");
-      const restored = applyIconEnvelope(savedIcon);
-      setIconSource(restored.source);
-      setIconValue(restored.value);
-      setNotice(DEV_MSG.CT_UNLOCKED_NOTICE);
+      setLockInfo(null);
+      setLockConflict(null);
+      discardLocalEdits();
+      setNotice(DEV_MSG.CT_EDIT_DISCARDED);
     } catch (err: unknown) {
       setError(panelErrMsg(err, DEV_MSG.CT_UNLOCK_ERROR));
     } finally {
       setBusy(false);
     }
+  }
+
+  /**
+   * Restore every reachable draft from the last loaded/saved snapshot so
+   * Cancel truly discards unsaved local edits (#8000). Field-rule expression
+   * drafts live inside the child section (no reset handle), so only the dirty
+   * gate flag is cleared there; the section re-reads on the next edit pass.
+   */
+  function discardLocalEdits(): void {
+    if (detail != null) {
+      applyLoadedDetail(detail);
+    }
+    setSearchIndexing(savedSearchIndexing);
+    setItemExits(cloneContentTypeItemExits(savedItemExits));
+    setControlProps(cloneControlProperties(controlPropsInitial));
+    setChoiceCatalog(cloneChoiceCatalog(choiceCatalogInitial));
+    setNewPropName("");
+    setNewPropValue("");
+    setNewFieldName("");
+    setNewFieldLabel("");
+    setNewFieldDataType("text");
+    setNewFieldControl(DEFAULT_LOCAL_FIELD_CONTROL);
+    setNewWfName("");
+    setNewTplName("");
+    const restored = applyIconEnvelope(savedIcon);
+    setIconSource(restored.source);
+    setIconValue(restored.value);
+    setLabelEditing(false);
+    setLabelDraft("");
+    setLabelError(null);
+    setDescriptionEditing(false);
+    setDescriptionDraft("");
+    setDescriptionError(null);
+    setRequiredEditing(false);
+    setRequiredError(null);
+    setRequiredNotice(null);
+    setSearchableEditing(false);
+    setSearchableError(null);
+    setSearchableNotice(null);
+    setFieldRulesDirty(false);
   }
 
   async function handleBack() {
@@ -1993,10 +2115,27 @@ export function ContentTypeDetailPanel({
       await saveContentTypeControlSection(progress, pre.current);
       await saveContentTypeFieldRulesSection(progress, pre.current);
       finalizeContentTypeSave(progress, pre.current);
+      // #8000 Edit / Save / Cancel: a successful save persists and releases
+      // the lock, returning the screen to read-only. The save instant is
+      // tracked locally until the server populates lastSaveTime.
+      const savedAt = new Date().toISOString();
+      try {
+        await unlockContentType(activeKeyRef.current);
+      } catch {
+        // Best-effort release: the lock may have expired server-side, but the
+        // save already succeeded, so still leave edit mode.
+      }
+      heldLockRef.current = false;
+      setHeldLock(false);
+      setLockConflict(null);
+      setLockInfo((prev) => ({ ...(prev ?? {}), lastSaveTime: savedAt }));
+      setNotice(DEV_MSG.LOCK_SAVED_RELEASED);
     } catch (err: unknown) {
       if (isApiError(err) && err.status === 409) {
         heldLockRef.current = false;
         setHeldLock(false);
+        setLockInfo(null);
+        setLockConflict({ locker: extractLockLocker(err) });
       }
       setError(panelErrMsg(err, progress.saveFallback));
     } finally {
@@ -2111,6 +2250,7 @@ export function ContentTypeDetailPanel({
       setLabelEditing(false);
       setLabelDraft("");
       setLabelNotice(sent.label ? CT_LABEL_MSG.SAVED : CT_LABEL_MSG.CLEARED);
+      touchLastSave();
       onSaved?.();
     } catch (err: unknown) {
       setLabel(previousLabel);
@@ -2216,6 +2356,7 @@ export function ContentTypeDetailPanel({
       setDescriptionEditing(false);
       setDescriptionDraft("");
       setDescriptionNotice(accepted ? CT_DESC_MSG.SAVED : CT_DESC_MSG.CLEARED);
+      touchLastSave();
       onSaved?.();
     } catch (err: unknown) {
       setDescriptionShown(previousShown);
@@ -2341,6 +2482,7 @@ export function ContentTypeDetailPanel({
       setRequiredDraft(accepted.required);
       setRequiredEditing(false);
       setRequiredNotice(accepted.required ? CT_FIELD_REQUIRED_MSG.SAVED : CT_FIELD_REQUIRED_MSG.CLEARED);
+      touchLastSave();
       onSaved?.();
     } catch (err: unknown) {
       setRequiredError(panelErrMsg(err, requiredSaveFallback(err)));
@@ -2462,6 +2604,7 @@ export function ContentTypeDetailPanel({
       setSearchableNotice(
         accepted.searchable ? CT_FIELD_SEARCHABLE_MSG.SAVED : CT_FIELD_SEARCHABLE_MSG.CLEARED,
       );
+      touchLastSave();
       onSaved?.();
     } catch (err: unknown) {
       setSearchableError(panelErrMsg(err, searchableSaveFallback(err)));
@@ -2478,139 +2621,76 @@ export function ContentTypeDetailPanel({
   }, [idOrName]);
 
   const lockToolbar = (
-    <div
-      role="toolbar"
-      aria-label={DEV_MSG.CT_LOCK_TOOLBAR}
-      data-testid="developer-ct-lock-toolbar"
-      style={{
-        display: "flex",
-        flexWrap: "wrap",
-        gap: "8px",
-        alignItems: "center",
-        background: catalogColors.surface,
-      }}
-    >
-      <span
-        role="status"
-        aria-live="polite"
-        data-testid="developer-ct-lock-status"
-        title={DEV_MSG.CT_LOCK_HINT}
-        style={{
-          padding: "4px 10px",
-          borderRadius: "12px",
-          fontSize: "0.82rem",
-          fontWeight: 600,
-          background: heldLock ? "#e6fffa" : "#edf2f7",
-          color: heldLock ? "#234e52" : catalogColors.muted,
-          border: `1px solid ${heldLock ? "#81e6d9" : catalogColors.headerBorder}`,
-        }}
-      >
-        {heldLock ? DEV_MSG.CT_LOCKED : DEV_MSG.CT_UNLOCKED}
-      </span>
-        <button
-          type="button"
-          data-testid="developer-ct-lock"
-          aria-label={DEV_MSG.CT_LOCK}
-          disabled={busy || heldLock || detail == null}
-          onClick={() => void handleLock()}
-          style={{
-            padding: "8px 16px",
-            background: heldLock ? catalogColors.disabled : catalogColors.accent,
-            color: "#fff",
-            border: "none",
-            borderRadius: "4px",
-            cursor: busy || heldLock || detail == null ? "not-allowed" : "pointer",
-          }}
-        >
-          {DEV_MSG.CT_LOCK}
-        </button>
-        <button
-          type="button"
-          data-testid="developer-ct-save"
-          aria-label={DEV_MSG.CT_SAVE}
-          disabled={busy || !heldLock || !dirty}
-          onClick={() => void handleSave()}
-          style={{
-            padding: "8px 16px",
-            background: heldLock && dirty ? catalogColors.accent : catalogColors.disabled,
-            color: "#fff",
-            border: "none",
-            borderRadius: "4px",
-            cursor: busy || !heldLock || !dirty ? "not-allowed" : "pointer",
-          }}
-        >
-          {DEV_MSG.CT_SAVE}
-        </button>
-        <button
-          type="button"
-          data-testid="developer-ct-unlock"
-          aria-label={DEV_MSG.CT_UNLOCK}
-          disabled={busy || !heldLock}
-          onClick={() => void handleUnlock()}
-          style={{
-            padding: "8px 16px",
-            background: "transparent",
-            color: "inherit",
-            border: `1px solid ${catalogColors.softBorder}`,
-            borderRadius: "4px",
-            cursor: busy || !heldLock ? "not-allowed" : "pointer",
-          }}
-        >
-          {DEV_MSG.CT_UNLOCK}
-        </button>
-        <button
-          type="button"
-          data-testid="developer-ct-export"
-          aria-label={DEV_MSG.CT_EXPORT}
-          disabled={busy}
-          onClick={() => void handleExport()}
-          style={{
-            padding: "8px 16px",
-            background: "transparent",
-            color: "inherit",
-            border: `1px solid ${catalogColors.softBorder}`,
-            borderRadius: "4px",
-            cursor: busy ? "not-allowed" : "pointer",
-          }}
-        >
-          {DEV_MSG.CT_EXPORT}
-        </button>
-        <button
-          type="button"
-          data-testid="developer-ct-rename"
-          aria-label={DEV_MSG.CT_RENAME}
-          disabled={!canRename}
-          onClick={() => void handleRename()}
-          style={{
-            padding: "8px 16px",
-            background: canRename ? catalogColors.accent : catalogColors.disabled,
-            color: "#fff",
-            border: "none",
-            borderRadius: "4px",
-            cursor: canRename ? "pointer" : "not-allowed",
-          }}
-        >
-          {DEV_MSG.CT_RENAME}
-        </button>
-        <button
-          type="button"
-          data-testid="developer-ct-delete"
-          aria-label={DEV_MSG.CT_DELETE}
-          disabled={busy || !heldLock || detail == null}
-          onClick={requestDeleteType}
-          style={{
-            padding: "8px 16px",
-            background: heldLock && detail != null ? "#c53030" : catalogColors.disabled,
-            color: "#fff",
-            border: "none",
-            borderRadius: "4px",
-            cursor: busy || !heldLock || detail == null ? "not-allowed" : "pointer",
-            marginLeft: "auto",
-          }}
-        >
-          {DEV_MSG.CT_DELETE}
-        </button>
-    </div>
+    <DeveloperLockToolbar
+      prefix="developer-ct"
+      toolbarLabel={DEV_MSG.CT_LOCK_TOOLBAR}
+      locked={heldLock}
+      lockInfo={lockInfo}
+      conflict={lockConflict}
+      busy={busy}
+      dirty={dirty}
+      canEdit={detail != null}
+      onEdit={() => void handleEdit()}
+      onSave={() => void handleSave()}
+      onCancel={() => void handleCancel()}
+      onRetry={() => void handleEdit()}
+      extra={
+        <>
+          <button
+            type="button"
+            data-testid="developer-ct-export"
+            aria-label={DEV_MSG.CT_EXPORT}
+            disabled={busy}
+            onClick={() => void handleExport()}
+            style={{
+              padding: "8px 16px",
+              background: "transparent",
+              color: "inherit",
+              border: `1px solid ${catalogColors.softBorder}`,
+              borderRadius: "4px",
+              cursor: busy ? "not-allowed" : "pointer",
+            }}
+          >
+            {DEV_MSG.CT_EXPORT}
+          </button>
+          <button
+            type="button"
+            data-testid="developer-ct-rename"
+            aria-label={DEV_MSG.CT_RENAME}
+            disabled={!canRename}
+            onClick={() => void handleRename()}
+            style={{
+              padding: "8px 16px",
+              background: canRename ? catalogColors.accent : catalogColors.disabled,
+              color: "#fff",
+              border: "none",
+              borderRadius: "4px",
+              cursor: canRename ? "pointer" : "not-allowed",
+            }}
+          >
+            {DEV_MSG.CT_RENAME}
+          </button>
+          <button
+            type="button"
+            data-testid="developer-ct-delete"
+            aria-label={DEV_MSG.CT_DELETE}
+            disabled={busy || !heldLock || detail == null}
+            onClick={requestDeleteType}
+            style={{
+              padding: "8px 16px",
+              background: heldLock && detail != null ? "#c53030" : catalogColors.disabled,
+              color: "#fff",
+              border: "none",
+              borderRadius: "4px",
+              cursor: busy || !heldLock || detail == null ? "not-allowed" : "pointer",
+              marginLeft: "auto",
+            }}
+          >
+            {DEV_MSG.CT_DELETE}
+          </button>
+        </>
+      }
+    />
   );
 
   const banners = (

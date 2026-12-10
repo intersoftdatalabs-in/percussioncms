@@ -50,6 +50,20 @@ public class ObjectLockSummary {
           "The date and time that the API client last checked this lock.  Can be used for retries.")
   private String callerAccessTime;
 
+  @Schema(
+      description =
+          "ISO-8601 timestamp (UTC) when this lock was acquired by the current locker. "
+              + "Stamped by the server when the lock is granted (#8000). Null when the lock "
+              + "predates this field or the timestamp is unavailable.")
+  private String lockAcquiredTime;
+
+  @Schema(
+      description =
+          "ISO-8601 timestamp (UTC) of the last save persisted while the lock was held. "
+              + "Reserved for server population; currently unset (#8000) — clients track the "
+              + "last save locally and must tolerate null.")
+  private String lastSaveTime;
+
   /**
    * @return lock session id, or {@code null} if unset
    */
@@ -89,6 +103,28 @@ public class ObjectLockSummary {
 
   public void setCallerAccessTime(String callerAccessTime) {
     this.callerAccessTime = callerAccessTime;
+  }
+
+  /**
+   * @return ISO-8601 lock acquisition timestamp, or {@code null} if unavailable
+   */
+  public String getLockAcquiredTime() {
+    return lockAcquiredTime;
+  }
+
+  public void setLockAcquiredTime(String lockAcquiredTime) {
+    this.lockAcquiredTime = lockAcquiredTime;
+  }
+
+  /**
+   * @return ISO-8601 last-save timestamp, or {@code null} when unknown
+   */
+  public String getLastSaveTime() {
+    return lastSaveTime;
+  }
+
+  public void setLastSaveTime(String lastSaveTime) {
+    this.lastSaveTime = lastSaveTime;
   }
 
   public ObjectLockSummary() {}

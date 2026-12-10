@@ -284,8 +284,8 @@ describe("ContentTypeDetailPanel", () => {
     render(<ContentTypeDetailPanel idOrName="percPage" onBack={() => undefined} />);
     expect(screen.getByTestId("developer-ct-lock-toolbar")).toBeTruthy();
     expect(screen.getByTestId("developer-ct-control-props")).toBeTruthy();
-    expect((screen.getByTestId("developer-ct-lock") as HTMLButtonElement).disabled).toBe(true);
-    expect((screen.getByTestId("developer-ct-save") as HTMLButtonElement).disabled).toBe(true);
+    expect((screen.getByTestId("developer-ct-lock-edit") as HTMLButtonElement).disabled).toBe(true);
+    expect((screen.getByTestId("developer-ct-lock-save") as HTMLButtonElement).disabled).toBe(true);
     expect((screen.getByTestId("developer-ct-cp-add-name") as HTMLInputElement).disabled).toBe(
       true,
     );
@@ -296,13 +296,13 @@ describe("ContentTypeDetailPanel", () => {
       defaultWorkflow: { name: "Simple Workflow", isDefault: true },
     });
     await waitFor(() => {
-      expect((screen.getByTestId("developer-ct-lock") as HTMLButtonElement).disabled).toBe(false);
+      expect((screen.getByTestId("developer-ct-lock-edit") as HTMLButtonElement).disabled).toBe(false);
     });
     expect((screen.getByTestId("developer-ct-wf-add-name") as HTMLInputElement).disabled).toBe(
       true,
     );
     expect((screen.getByTestId("developer-ct-wf-add") as HTMLButtonElement).disabled).toBe(true);
-    expect(screen.getByTestId("developer-ct-lock-status").textContent).toBe("Not locked");
+    expect(screen.getByTestId("developer-ct-lock-icon").getAttribute("title")).toBe("Not locked");
     expect(screen.getByTestId("developer-ct-export")).toBeTruthy();
   });
 
@@ -587,24 +587,22 @@ describe("ContentTypeDetailPanel", () => {
     expect((screen.getByTestId("developer-ct-description") as HTMLInputElement).disabled).toBe(
       true,
     );
-    expect((screen.getByTestId("developer-ct-save") as HTMLButtonElement).disabled).toBe(true);
-    expect((screen.getByTestId("developer-ct-unlock") as HTMLButtonElement).disabled).toBe(true);
-    expect((screen.getByTestId("developer-ct-lock") as HTMLButtonElement).disabled).toBe(false);
-    expect(screen.getByTestId("developer-ct-lock-status").textContent).toBe("Not locked");
-    expect(screen.getByTestId("developer-ct-lock").getAttribute("aria-label")).toBe("Lock");
-    expect(screen.getByTestId("developer-ct-unlock").getAttribute("aria-label")).toBe("Unlock");
-    expect(screen.getByTestId("developer-ct-save").getAttribute("aria-label")).toBe(
-      "Save content type",
-    );
+    expect((screen.getByTestId("developer-ct-lock-save") as HTMLButtonElement).disabled).toBe(true);
+    expect((screen.getByTestId("developer-ct-lock-cancel") as HTMLButtonElement).disabled).toBe(true);
+    expect((screen.getByTestId("developer-ct-lock-edit") as HTMLButtonElement).disabled).toBe(false);
+    expect(screen.getByTestId("developer-ct-lock-icon").getAttribute("title")).toBe("Not locked");
+    expect(screen.getByTestId("developer-ct-lock-edit").getAttribute("aria-label")).toBe("Edit");
+    expect(screen.getByTestId("developer-ct-lock-cancel").getAttribute("aria-label")).toBe("Cancel");
+    expect(screen.getByTestId("developer-ct-lock-save").getAttribute("aria-label")).toBe("Save");
   });
 
   it("locks, saves a description, then unlocks without wrapping PUT (#3744)", async () => {
     getContentTypeDetail.mockResolvedValue(sampleDetail);
     render(<ContentTypeDetailPanel idOrName="percPage" onBack={() => undefined} />);
     await waitFor(() => {
-      expect((screen.getByTestId("developer-ct-lock") as HTMLButtonElement).disabled).toBe(false);
+      expect((screen.getByTestId("developer-ct-lock-edit") as HTMLButtonElement).disabled).toBe(false);
     });
-    fireEvent.click(screen.getByTestId("developer-ct-lock"));
+    fireEvent.click(screen.getByTestId("developer-ct-lock-edit"));
     await waitFor(() => {
       expect(lockContentType).toHaveBeenCalledWith("percPage");
     });
@@ -613,12 +611,12 @@ describe("ContentTypeDetailPanel", () => {
         false,
       );
     });
-    expect(screen.getByTestId("developer-ct-lock-status").textContent).toBe("Locked by you");
+    expect(screen.getByTestId("developer-ct-lock-icon").getAttribute("title")).toMatch(/Locked by Admin/i);
     fireEvent.change(screen.getByTestId("developer-ct-description"), {
       target: { value: "Updated description" },
     });
-    expect((screen.getByTestId("developer-ct-save") as HTMLButtonElement).disabled).toBe(false);
-    fireEvent.click(screen.getByTestId("developer-ct-save"));
+    expect((screen.getByTestId("developer-ct-lock-save") as HTMLButtonElement).disabled).toBe(false);
+    fireEvent.click(screen.getByTestId("developer-ct-lock-save"));
     await waitFor(() => {
       expect(updateContentTypeDetail).toHaveBeenCalled();
     });
@@ -634,16 +632,18 @@ describe("ContentTypeDetailPanel", () => {
     expect(saveBody.allowedTemplates).toBeUndefined();
     expect(setContentTypeEnabled).not.toHaveBeenCalled();
     expect(replaceContentTypeAllowedTemplates).not.toHaveBeenCalled();
-    expect(unlockContentType).not.toHaveBeenCalled();
-    await waitFor(() => {
-      expect(screen.getByTestId("developer-ct-detail-notice").textContent).toMatch(/saved/i);
-    });
-    fireEvent.click(screen.getByTestId("developer-ct-unlock"));
     await waitFor(() => {
       expect(unlockContentType).toHaveBeenCalledWith("percPage");
     });
     await waitFor(() => {
-      expect(screen.getByTestId("developer-ct-lock-status").textContent).toBe("Not locked");
+      expect(screen.getByTestId("developer-ct-detail-notice").textContent).toMatch(/saved/i);
+    });
+    fireEvent.click(screen.getByTestId("developer-ct-lock-cancel"));
+    await waitFor(() => {
+      expect(unlockContentType).toHaveBeenCalledWith("percPage");
+    });
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-ct-lock-icon").getAttribute("title")).toBe("Not locked");
     });
     expect((screen.getByTestId("developer-ct-description") as HTMLInputElement).disabled).toBe(
       true,
@@ -655,17 +655,17 @@ describe("ContentTypeDetailPanel", () => {
     lockContentType.mockRejectedValueOnce({ status: 409, statusText: "Conflict", body: null });
     render(<ContentTypeDetailPanel idOrName="percPage" onBack={() => undefined} />);
     await waitFor(() => {
-      expect((screen.getByTestId("developer-ct-lock") as HTMLButtonElement).disabled).toBe(false);
+      expect((screen.getByTestId("developer-ct-lock-edit") as HTMLButtonElement).disabled).toBe(false);
     });
-    fireEvent.click(screen.getByTestId("developer-ct-lock"));
+    fireEvent.click(screen.getByTestId("developer-ct-lock-edit"));
     await waitFor(() => {
       expect(screen.getByTestId("developer-ct-detail-error").textContent).toContain(
         "Could not lock content type.",
       );
     });
-    expect((screen.getByTestId("developer-ct-save") as HTMLButtonElement).disabled).toBe(true);
+    expect((screen.getByTestId("developer-ct-lock-save") as HTMLButtonElement).disabled).toBe(true);
     expect((screen.getByTestId("developer-ct-enabled") as HTMLInputElement).disabled).toBe(true);
-    expect(screen.getByTestId("developer-ct-lock-status").textContent).toBe("Not locked");
+    expect(screen.getByTestId("developer-ct-lock-icon").getAttribute("title")).toBe("Not locked");
     fireEvent.click(screen.getByTestId("developer-ct-enabled"));
     expect((screen.getByTestId("developer-ct-enabled") as HTMLInputElement).checked).toBe(true);
     expect((screen.getByTestId("developer-ct-search-indexing") as HTMLInputElement).disabled).toBe(
@@ -686,9 +686,9 @@ describe("ContentTypeDetailPanel", () => {
     });
     render(<ContentTypeDetailPanel idOrName="percPage" onBack={() => undefined} />);
     await waitFor(() => {
-      expect((screen.getByTestId("developer-ct-lock") as HTMLButtonElement).disabled).toBe(false);
+      expect((screen.getByTestId("developer-ct-lock-edit") as HTMLButtonElement).disabled).toBe(false);
     });
-    fireEvent.click(screen.getByTestId("developer-ct-lock"));
+    fireEvent.click(screen.getByTestId("developer-ct-lock-edit"));
     await waitFor(() => {
       expect((screen.getByTestId("developer-ct-description") as HTMLInputElement).disabled).toBe(
         false,
@@ -697,13 +697,13 @@ describe("ContentTypeDetailPanel", () => {
     fireEvent.change(screen.getByTestId("developer-ct-description"), {
       target: { value: "Will fail" },
     });
-    fireEvent.click(screen.getByTestId("developer-ct-save"));
+    fireEvent.click(screen.getByTestId("developer-ct-lock-save"));
     await waitFor(() => {
       expect(screen.getByTestId("developer-ct-detail-error").textContent).toContain(
         "Could not save content type.",
       );
     });
-    expect(screen.getByTestId("developer-ct-lock-status").textContent).toBe("Not locked");
+    expect(screen.getByTestId("developer-ct-lock-icon").getAttribute("title")).toBe("Not locked");
     expect((screen.getByTestId("developer-ct-description") as HTMLInputElement).disabled).toBe(
       true,
     );
@@ -723,8 +723,8 @@ describe("ContentTypeDetailPanel", () => {
     expect((screen.getByTestId("developer-ct-tpl-add-name") as HTMLInputElement).disabled).toBe(
       true,
     );
-    expect((screen.getByTestId("developer-ct-save") as HTMLButtonElement).disabled).toBe(true);
-    fireEvent.click(screen.getByTestId("developer-ct-lock"));
+    expect((screen.getByTestId("developer-ct-lock-save") as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.click(screen.getByTestId("developer-ct-lock-edit"));
     await waitFor(() => {
       expect((screen.getByTestId("developer-ct-tpl-add-name") as HTMLInputElement).disabled).toBe(
         false,
@@ -734,8 +734,8 @@ describe("ContentTypeDetailPanel", () => {
     await waitFor(() => {
       expect(screen.getByTestId("developer-ct-tpl-empty")).toBeTruthy();
     });
-    expect((screen.getByTestId("developer-ct-save") as HTMLButtonElement).disabled).toBe(false);
-    fireEvent.click(screen.getByTestId("developer-ct-save"));
+    expect((screen.getByTestId("developer-ct-lock-save") as HTMLButtonElement).disabled).toBe(false);
+    fireEvent.click(screen.getByTestId("developer-ct-lock-save"));
     await waitFor(() => {
       expect(replaceContentTypeAllowedTemplates).toHaveBeenCalledWith("percPage", []);
     });
@@ -744,7 +744,7 @@ describe("ContentTypeDetailPanel", () => {
     await waitFor(() => {
       expect(screen.getByTestId("developer-ct-detail-notice").textContent).toMatch(/saved/i);
     });
-    expect(screen.getByTestId("developer-ct-lock-status").textContent).toBe("Locked by you");
+    expect(screen.getByTestId("developer-ct-lock-icon").getAttribute("title")).toBe("Not locked");
   });
 
   it("adds an existing template id after lock and PUTs the new set (#3783)", async () => {
@@ -762,7 +762,7 @@ describe("ContentTypeDetailPanel", () => {
     await waitFor(() => {
       expect(screen.getByTestId("developer-ct-tpl-row-0")).toBeTruthy();
     });
-    fireEvent.click(screen.getByTestId("developer-ct-lock"));
+    fireEvent.click(screen.getByTestId("developer-ct-lock-edit"));
     await waitFor(() => {
       expect((screen.getByTestId("developer-ct-tpl-add-name") as HTMLInputElement).disabled).toBe(
         false,
@@ -775,7 +775,7 @@ describe("ContentTypeDetailPanel", () => {
     await waitFor(() => {
       expect(screen.getByTestId("developer-ct-tpl-row-1")).toBeTruthy();
     });
-    fireEvent.click(screen.getByTestId("developer-ct-save"));
+    fireEvent.click(screen.getByTestId("developer-ct-lock-save"));
     await waitFor(() => {
       expect(replaceContentTypeAllowedTemplates).toHaveBeenCalled();
     });
@@ -809,20 +809,20 @@ describe("ContentTypeDetailPanel", () => {
     await waitFor(() => {
       expect(screen.getByTestId("developer-ct-tpl-row-0")).toBeTruthy();
     });
-    fireEvent.click(screen.getByTestId("developer-ct-lock"));
+    fireEvent.click(screen.getByTestId("developer-ct-lock-edit"));
     await waitFor(() => {
       expect((screen.getByTestId("developer-ct-tpl-remove-0") as HTMLButtonElement).disabled).toBe(
         false,
       );
     });
     fireEvent.click(screen.getByTestId("developer-ct-tpl-remove-0"));
-    fireEvent.click(screen.getByTestId("developer-ct-save"));
+    fireEvent.click(screen.getByTestId("developer-ct-lock-save"));
     await waitFor(() => {
       expect(screen.getByTestId("developer-ct-detail-error").textContent).toContain(
         "Could not save content type.",
       );
     });
-    expect(screen.getByTestId("developer-ct-lock-status").textContent).toBe("Not locked");
+    expect(screen.getByTestId("developer-ct-lock-icon").getAttribute("title")).toBe("Not locked");
     expect((screen.getByTestId("developer-ct-tpl-add-name") as HTMLInputElement).disabled).toBe(
       true,
     );
@@ -851,21 +851,21 @@ describe("ContentTypeDetailPanel", () => {
       true,
     );
     expect((screen.getByTestId("developer-ct-tpl-add") as HTMLButtonElement).disabled).toBe(true);
-    expect((screen.getByTestId("developer-ct-save") as HTMLButtonElement).disabled).toBe(true);
-    expect((screen.getByTestId("developer-ct-lock") as HTMLButtonElement).disabled).toBe(true);
+    expect((screen.getByTestId("developer-ct-lock-save") as HTMLButtonElement).disabled).toBe(true);
+    expect((screen.getByTestId("developer-ct-lock-edit") as HTMLButtonElement).disabled).toBe(true);
     resolveDetail({
       ...sampleDetail,
       allowedTemplates: [{ name: "perc.page", label: "Page" }],
     });
     await waitFor(() => {
-      expect((screen.getByTestId("developer-ct-lock") as HTMLButtonElement).disabled).toBe(false);
+      expect((screen.getByTestId("developer-ct-lock-edit") as HTMLButtonElement).disabled).toBe(false);
     });
     expect(screen.getByTestId("developer-ct-tpl-row-0")).toBeTruthy();
     expect(screen.queryByTestId("developer-ct-tpl-empty")).toBeNull();
     expect((screen.getByTestId("developer-ct-tpl-add-name") as HTMLInputElement).disabled).toBe(
       true,
     );
-    expect(screen.getByTestId("developer-ct-lock-status").textContent).toBe("Not locked");
+    expect(screen.getByTestId("developer-ct-lock-icon").getAttribute("title")).toBe("Not locked");
   });
 
   it("ignores template add/remove while unlocked (#3836)", async () => {
@@ -884,7 +884,7 @@ describe("ContentTypeDetailPanel", () => {
     fireEvent.click(screen.getByTestId("developer-ct-tpl-remove-0"));
     expect(screen.queryByTestId("developer-ct-tpl-row-1")).toBeNull();
     expect(screen.getByTestId("developer-ct-tpl-row-0").textContent).toContain("perc.page");
-    expect((screen.getByTestId("developer-ct-save") as HTMLButtonElement).disabled).toBe(true);
+    expect((screen.getByTestId("developer-ct-lock-save") as HTMLButtonElement).disabled).toBe(true);
   });
 
   it("keeps template editors disabled after 409 lock and does not steal (#3836)", async () => {
@@ -895,22 +895,22 @@ describe("ContentTypeDetailPanel", () => {
     lockContentType.mockRejectedValueOnce({ status: 409, statusText: "Conflict", body: null });
     render(<ContentTypeDetailPanel idOrName="percPage" onBack={() => undefined} />);
     await waitFor(() => {
-      expect((screen.getByTestId("developer-ct-lock") as HTMLButtonElement).disabled).toBe(false);
+      expect((screen.getByTestId("developer-ct-lock-edit") as HTMLButtonElement).disabled).toBe(false);
     });
     expect((screen.getByTestId("developer-ct-tpl-add-name") as HTMLInputElement).disabled).toBe(
       true,
     );
-    fireEvent.click(screen.getByTestId("developer-ct-lock"));
+    fireEvent.click(screen.getByTestId("developer-ct-lock-edit"));
     await waitFor(() => {
       expect(screen.getByTestId("developer-ct-detail-error").textContent).toContain(
         "Could not lock content type.",
       );
     });
-    expect(screen.getByTestId("developer-ct-lock-status").textContent).toBe("Not locked");
+    expect(screen.getByTestId("developer-ct-lock-icon").getAttribute("title")).toBe("Not locked");
     expect((screen.getByTestId("developer-ct-tpl-add-name") as HTMLInputElement).disabled).toBe(
       true,
     );
-    expect((screen.getByTestId("developer-ct-save") as HTMLButtonElement).disabled).toBe(true);
+    expect((screen.getByTestId("developer-ct-lock-save") as HTMLButtonElement).disabled).toBe(true);
   });
 
   it("unlocks on back when the session holds the lock (#3744)", async () => {
@@ -918,9 +918,9 @@ describe("ContentTypeDetailPanel", () => {
     const onBack = vi.fn();
     render(<ContentTypeDetailPanel idOrName="percPage" onBack={onBack} />);
     await waitFor(() => {
-      expect((screen.getByTestId("developer-ct-lock") as HTMLButtonElement).disabled).toBe(false);
+      expect((screen.getByTestId("developer-ct-lock-edit") as HTMLButtonElement).disabled).toBe(false);
     });
-    fireEvent.click(screen.getByTestId("developer-ct-lock"));
+    fireEvent.click(screen.getByTestId("developer-ct-lock-edit"));
     await waitFor(() => {
       expect(lockContentType).toHaveBeenCalled();
     });
@@ -948,11 +948,11 @@ describe("ContentTypeDetailPanel", () => {
     expect(
       (screen.getByTestId("developer-ct-search-indexing") as HTMLInputElement).disabled,
     ).toBe(true);
-    expect((screen.getByTestId("developer-ct-lock") as HTMLButtonElement).disabled).toBe(true);
-    expect((screen.getByTestId("developer-ct-save") as HTMLButtonElement).disabled).toBe(true);
+    expect((screen.getByTestId("developer-ct-lock-edit") as HTMLButtonElement).disabled).toBe(true);
+    expect((screen.getByTestId("developer-ct-lock-save") as HTMLButtonElement).disabled).toBe(true);
     resolveDetail(sampleDetail);
     await waitFor(() => {
-      expect((screen.getByTestId("developer-ct-lock") as HTMLButtonElement).disabled).toBe(false);
+      expect((screen.getByTestId("developer-ct-lock-edit") as HTMLButtonElement).disabled).toBe(false);
     });
     expect((screen.getByTestId("developer-ct-enabled") as HTMLInputElement).disabled).toBe(true);
   });
@@ -966,7 +966,7 @@ describe("ContentTypeDetailPanel", () => {
     const box = screen.getByTestId("developer-ct-enabled") as HTMLInputElement;
     expect(box.disabled).toBe(true);
     expect(box.checked).toBe(true);
-    expect((screen.getByTestId("developer-ct-save") as HTMLButtonElement).disabled).toBe(true);
+    expect((screen.getByTestId("developer-ct-lock-save") as HTMLButtonElement).disabled).toBe(true);
     expect(setContentTypeEnabled).not.toHaveBeenCalled();
     expect(updateContentTypeDetail).not.toHaveBeenCalled();
   });
@@ -975,9 +975,9 @@ describe("ContentTypeDetailPanel", () => {
     getContentTypeDetail.mockResolvedValue(sampleDetail);
     render(<ContentTypeDetailPanel idOrName="percPage" onBack={() => undefined} />);
     await waitFor(() => {
-      expect((screen.getByTestId("developer-ct-lock") as HTMLButtonElement).disabled).toBe(false);
+      expect((screen.getByTestId("developer-ct-lock-edit") as HTMLButtonElement).disabled).toBe(false);
     });
-    fireEvent.click(screen.getByTestId("developer-ct-lock"));
+    fireEvent.click(screen.getByTestId("developer-ct-lock-edit"));
     await waitFor(() => {
       expect((screen.getByTestId("developer-ct-enabled") as HTMLInputElement).disabled).toBe(
         false,
@@ -985,17 +985,19 @@ describe("ContentTypeDetailPanel", () => {
     });
     fireEvent.click(screen.getByTestId("developer-ct-enabled"));
     expect((screen.getByTestId("developer-ct-enabled") as HTMLInputElement).checked).toBe(false);
-    expect((screen.getByTestId("developer-ct-save") as HTMLButtonElement).disabled).toBe(false);
-    fireEvent.click(screen.getByTestId("developer-ct-save"));
+    expect((screen.getByTestId("developer-ct-lock-save") as HTMLButtonElement).disabled).toBe(false);
+    fireEvent.click(screen.getByTestId("developer-ct-lock-save"));
     await waitFor(() => {
       expect(setContentTypeEnabled).toHaveBeenCalledWith("percPage", false);
     });
     expect(updateContentTypeDetail).not.toHaveBeenCalled();
-    expect(unlockContentType).not.toHaveBeenCalled();
+    await waitFor(() => {
+      expect(unlockContentType).toHaveBeenCalledWith("percPage");
+    });
     await waitFor(() => {
       expect(screen.getByTestId("developer-ct-detail-notice").textContent).toMatch(/saved/i);
     });
-    expect(screen.getByTestId("developer-ct-lock-status").textContent).toBe("Locked by you");
+    expect(screen.getByTestId("developer-ct-lock-icon").getAttribute("title")).toBe("Not locked");
   });
 
   it("keeps the hide-from-menu toggle disabled until lock (#6935)", async () => {
@@ -1007,7 +1009,7 @@ describe("ContentTypeDetailPanel", () => {
     const box = screen.getByTestId("developer-ct-hide-from-menu") as HTMLInputElement;
     expect(box.disabled).toBe(true);
     expect(box.checked).toBe(false);
-    expect((screen.getByTestId("developer-ct-save") as HTMLButtonElement).disabled).toBe(true);
+    expect((screen.getByTestId("developer-ct-lock-save") as HTMLButtonElement).disabled).toBe(true);
     expect(setContentTypeHideFromMenu).not.toHaveBeenCalled();
     expect(updateContentTypeDetail).not.toHaveBeenCalled();
   });
@@ -1016,9 +1018,9 @@ describe("ContentTypeDetailPanel", () => {
     getContentTypeDetail.mockResolvedValue(sampleDetail);
     render(<ContentTypeDetailPanel idOrName="percPage" onBack={() => undefined} />);
     await waitFor(() => {
-      expect((screen.getByTestId("developer-ct-lock") as HTMLButtonElement).disabled).toBe(false);
+      expect((screen.getByTestId("developer-ct-lock-edit") as HTMLButtonElement).disabled).toBe(false);
     });
-    fireEvent.click(screen.getByTestId("developer-ct-lock"));
+    fireEvent.click(screen.getByTestId("developer-ct-lock-edit"));
     await waitFor(() => {
       expect(
         (screen.getByTestId("developer-ct-hide-from-menu") as HTMLInputElement).disabled,
@@ -1028,26 +1030,28 @@ describe("ContentTypeDetailPanel", () => {
     expect((screen.getByTestId("developer-ct-hide-from-menu") as HTMLInputElement).checked).toBe(
       true,
     );
-    expect((screen.getByTestId("developer-ct-save") as HTMLButtonElement).disabled).toBe(false);
-    fireEvent.click(screen.getByTestId("developer-ct-save"));
+    expect((screen.getByTestId("developer-ct-lock-save") as HTMLButtonElement).disabled).toBe(false);
+    fireEvent.click(screen.getByTestId("developer-ct-lock-save"));
     await waitFor(() => {
       expect(setContentTypeHideFromMenu).toHaveBeenCalledWith("percPage", true);
     });
     expect(updateContentTypeDetail).not.toHaveBeenCalled();
-    expect(unlockContentType).not.toHaveBeenCalled();
+    await waitFor(() => {
+      expect(unlockContentType).toHaveBeenCalledWith("percPage");
+    });
     await waitFor(() => {
       expect(screen.getByTestId("developer-ct-detail-notice").textContent).toMatch(/saved/i);
     });
-    expect(screen.getByTestId("developer-ct-lock-status").textContent).toBe("Locked by you");
+    expect(screen.getByTestId("developer-ct-lock-icon").getAttribute("title")).toBe("Not locked");
   });
 
   it("saves enabled with dedicated PUT first then description with bulk PUT (#3781)", async () => {
     getContentTypeDetail.mockResolvedValue(sampleDetail);
     render(<ContentTypeDetailPanel idOrName="percPage" onBack={() => undefined} />);
     await waitFor(() => {
-      expect((screen.getByTestId("developer-ct-lock") as HTMLButtonElement).disabled).toBe(false);
+      expect((screen.getByTestId("developer-ct-lock-edit") as HTMLButtonElement).disabled).toBe(false);
     });
-    fireEvent.click(screen.getByTestId("developer-ct-lock"));
+    fireEvent.click(screen.getByTestId("developer-ct-lock-edit"));
     await waitFor(() => {
       expect((screen.getByTestId("developer-ct-description") as HTMLInputElement).disabled).toBe(
         false,
@@ -1057,7 +1061,7 @@ describe("ContentTypeDetailPanel", () => {
       target: { value: "Updated description" },
     });
     fireEvent.click(screen.getByTestId("developer-ct-enabled"));
-    fireEvent.click(screen.getByTestId("developer-ct-save"));
+    fireEvent.click(screen.getByTestId("developer-ct-lock-save"));
     await waitFor(() => {
       expect(setContentTypeEnabled).toHaveBeenCalledWith("percPage", false);
     });
@@ -1083,9 +1087,9 @@ describe("ContentTypeDetailPanel", () => {
     });
     render(<ContentTypeDetailPanel idOrName="percPage" onBack={() => undefined} />);
     await waitFor(() => {
-      expect((screen.getByTestId("developer-ct-lock") as HTMLButtonElement).disabled).toBe(false);
+      expect((screen.getByTestId("developer-ct-lock-edit") as HTMLButtonElement).disabled).toBe(false);
     });
-    fireEvent.click(screen.getByTestId("developer-ct-lock"));
+    fireEvent.click(screen.getByTestId("developer-ct-lock-edit"));
     await waitFor(() => {
       expect((screen.getByTestId("developer-ct-description") as HTMLInputElement).disabled).toBe(
         false,
@@ -1095,7 +1099,7 @@ describe("ContentTypeDetailPanel", () => {
       target: { value: "Updated description" },
     });
     fireEvent.click(screen.getByTestId("developer-ct-enabled"));
-    fireEvent.click(screen.getByTestId("developer-ct-save"));
+    fireEvent.click(screen.getByTestId("developer-ct-lock-save"));
     await waitFor(() => {
       expect(screen.getByTestId("developer-ct-detail-error").textContent).toContain(
         "Could not save content type.",
@@ -1114,9 +1118,9 @@ describe("ContentTypeDetailPanel", () => {
     });
     render(<ContentTypeDetailPanel idOrName="percPage" onBack={() => undefined} />);
     await waitFor(() => {
-      expect((screen.getByTestId("developer-ct-lock") as HTMLButtonElement).disabled).toBe(false);
+      expect((screen.getByTestId("developer-ct-lock-edit") as HTMLButtonElement).disabled).toBe(false);
     });
-    fireEvent.click(screen.getByTestId("developer-ct-lock"));
+    fireEvent.click(screen.getByTestId("developer-ct-lock-edit"));
     await waitFor(() => {
       expect((screen.getByTestId("developer-ct-description") as HTMLInputElement).disabled).toBe(
         false,
@@ -1126,7 +1130,7 @@ describe("ContentTypeDetailPanel", () => {
       target: { value: "Updated description" },
     });
     fireEvent.click(screen.getByTestId("developer-ct-enabled"));
-    fireEvent.click(screen.getByTestId("developer-ct-save"));
+    fireEvent.click(screen.getByTestId("developer-ct-lock-save"));
     await waitFor(() => {
       expect(screen.getByTestId("developer-ct-detail-error").textContent).toContain(
         "Could not save content type.",
@@ -1149,22 +1153,22 @@ describe("ContentTypeDetailPanel", () => {
     });
     render(<ContentTypeDetailPanel idOrName="percPage" onBack={() => undefined} />);
     await waitFor(() => {
-      expect((screen.getByTestId("developer-ct-lock") as HTMLButtonElement).disabled).toBe(false);
+      expect((screen.getByTestId("developer-ct-lock-edit") as HTMLButtonElement).disabled).toBe(false);
     });
-    fireEvent.click(screen.getByTestId("developer-ct-lock"));
+    fireEvent.click(screen.getByTestId("developer-ct-lock-edit"));
     await waitFor(() => {
       expect((screen.getByTestId("developer-ct-enabled") as HTMLInputElement).disabled).toBe(
         false,
       );
     });
     fireEvent.click(screen.getByTestId("developer-ct-enabled"));
-    fireEvent.click(screen.getByTestId("developer-ct-save"));
+    fireEvent.click(screen.getByTestId("developer-ct-lock-save"));
     await waitFor(() => {
       expect(screen.getByTestId("developer-ct-detail-error").textContent).toContain(
         "Could not save content type.",
       );
     });
-    expect(screen.getByTestId("developer-ct-lock-status").textContent).toBe("Not locked");
+    expect(screen.getByTestId("developer-ct-lock-icon").getAttribute("title")).toBe("Not locked");
     expect((screen.getByTestId("developer-ct-enabled") as HTMLInputElement).disabled).toBe(true);
   });
 
@@ -1179,7 +1183,7 @@ describe("ContentTypeDetailPanel", () => {
     expect(box.checked).toBe(true);
     fireEvent.click(box);
     expect(box.checked).toBe(true);
-    expect((screen.getByTestId("developer-ct-save") as HTMLButtonElement).disabled).toBe(true);
+    expect((screen.getByTestId("developer-ct-lock-save") as HTMLButtonElement).disabled).toBe(true);
     expect(setContentTypeSearchIndexing).not.toHaveBeenCalled();
     expect(updateContentTypeDetail).not.toHaveBeenCalled();
   });
@@ -1200,9 +1204,9 @@ describe("ContentTypeDetailPanel", () => {
     getContentTypeDetail.mockResolvedValue(sampleDetail);
     render(<ContentTypeDetailPanel idOrName="percPage" onBack={() => undefined} />);
     await waitFor(() => {
-      expect((screen.getByTestId("developer-ct-lock") as HTMLButtonElement).disabled).toBe(false);
+      expect((screen.getByTestId("developer-ct-lock-edit") as HTMLButtonElement).disabled).toBe(false);
     });
-    fireEvent.click(screen.getByTestId("developer-ct-lock"));
+    fireEvent.click(screen.getByTestId("developer-ct-lock-edit"));
     await waitFor(() => {
       expect(
         (screen.getByTestId("developer-ct-search-indexing") as HTMLInputElement).disabled,
@@ -1212,18 +1216,20 @@ describe("ContentTypeDetailPanel", () => {
     expect(
       (screen.getByTestId("developer-ct-search-indexing") as HTMLInputElement).checked,
     ).toBe(false);
-    expect((screen.getByTestId("developer-ct-save") as HTMLButtonElement).disabled).toBe(false);
-    fireEvent.click(screen.getByTestId("developer-ct-save"));
+    expect((screen.getByTestId("developer-ct-lock-save") as HTMLButtonElement).disabled).toBe(false);
+    fireEvent.click(screen.getByTestId("developer-ct-lock-save"));
     await waitFor(() => {
       expect(setContentTypeSearchIndexing).toHaveBeenCalledWith("percPage", false);
     });
     expect(updateContentTypeDetail).not.toHaveBeenCalled();
     expect(setContentTypeEnabled).not.toHaveBeenCalled();
-    expect(unlockContentType).not.toHaveBeenCalled();
+    await waitFor(() => {
+      expect(unlockContentType).toHaveBeenCalledWith("percPage");
+    });
     await waitFor(() => {
       expect(screen.getByTestId("developer-ct-detail-notice").textContent).toMatch(/saved/i);
     });
-    expect(screen.getByTestId("developer-ct-lock-status").textContent).toBe("Locked by you");
+    expect(screen.getByTestId("developer-ct-lock-icon").getAttribute("title")).toBe("Not locked");
   });
 
   it("does not bulk PUT when search indexing PUT fails (#4035 CD-10)", async () => {
@@ -1235,9 +1241,9 @@ describe("ContentTypeDetailPanel", () => {
     });
     render(<ContentTypeDetailPanel idOrName="percPage" onBack={() => undefined} />);
     await waitFor(() => {
-      expect((screen.getByTestId("developer-ct-lock") as HTMLButtonElement).disabled).toBe(false);
+      expect((screen.getByTestId("developer-ct-lock-edit") as HTMLButtonElement).disabled).toBe(false);
     });
-    fireEvent.click(screen.getByTestId("developer-ct-lock"));
+    fireEvent.click(screen.getByTestId("developer-ct-lock-edit"));
     await waitFor(() => {
       expect((screen.getByTestId("developer-ct-description") as HTMLInputElement).disabled).toBe(
         false,
@@ -1247,7 +1253,7 @@ describe("ContentTypeDetailPanel", () => {
       target: { value: "Updated description" },
     });
     fireEvent.click(screen.getByTestId("developer-ct-search-indexing"));
-    fireEvent.click(screen.getByTestId("developer-ct-save"));
+    fireEvent.click(screen.getByTestId("developer-ct-lock-save"));
     await waitFor(() => {
       expect(screen.getByTestId("developer-ct-detail-error").textContent).toContain(
         "Could not save search indexing.",
@@ -1267,9 +1273,9 @@ describe("ContentTypeDetailPanel", () => {
     });
     render(<ContentTypeDetailPanel idOrName="percPage" onBack={() => undefined} />);
     await waitFor(() => {
-      expect((screen.getByTestId("developer-ct-lock") as HTMLButtonElement).disabled).toBe(false);
+      expect((screen.getByTestId("developer-ct-lock-edit") as HTMLButtonElement).disabled).toBe(false);
     });
-    fireEvent.click(screen.getByTestId("developer-ct-lock"));
+    fireEvent.click(screen.getByTestId("developer-ct-lock-edit"));
     await waitFor(() => {
       expect(
         (screen.getByTestId("developer-ct-search-indexing") as HTMLInputElement).disabled,
@@ -1279,7 +1285,7 @@ describe("ContentTypeDetailPanel", () => {
     expect(
       (screen.getByTestId("developer-ct-search-indexing") as HTMLInputElement).checked,
     ).toBe(false);
-    fireEvent.click(screen.getByTestId("developer-ct-save"));
+    fireEvent.click(screen.getByTestId("developer-ct-lock-save"));
     await waitFor(() => {
       expect(screen.getByTestId("developer-ct-detail-error").textContent).toContain(
         "Could not save search indexing.",
@@ -1288,7 +1294,7 @@ describe("ContentTypeDetailPanel", () => {
     expect(
       (screen.getByTestId("developer-ct-search-indexing") as HTMLInputElement).checked,
     ).toBe(true);
-    expect((screen.getByTestId("developer-ct-save") as HTMLButtonElement).disabled).toBe(true);
+    expect((screen.getByTestId("developer-ct-lock-save") as HTMLButtonElement).disabled).toBe(true);
   });
 
   it("surfaces a non-blocking notice when GET searchIndexing fails (#4035 CD-10)", async () => {
@@ -1320,22 +1326,22 @@ describe("ContentTypeDetailPanel", () => {
     });
     render(<ContentTypeDetailPanel idOrName="percPage" onBack={() => undefined} />);
     await waitFor(() => {
-      expect((screen.getByTestId("developer-ct-lock") as HTMLButtonElement).disabled).toBe(false);
+      expect((screen.getByTestId("developer-ct-lock-edit") as HTMLButtonElement).disabled).toBe(false);
     });
-    fireEvent.click(screen.getByTestId("developer-ct-lock"));
+    fireEvent.click(screen.getByTestId("developer-ct-lock-edit"));
     await waitFor(() => {
       expect(
         (screen.getByTestId("developer-ct-search-indexing") as HTMLInputElement).disabled,
       ).toBe(false);
     });
     fireEvent.click(screen.getByTestId("developer-ct-search-indexing"));
-    fireEvent.click(screen.getByTestId("developer-ct-save"));
+    fireEvent.click(screen.getByTestId("developer-ct-lock-save"));
     await waitFor(() => {
       expect(screen.getByTestId("developer-ct-detail-error").textContent).toContain(
         "Could not save search indexing.",
       );
     });
-    expect(screen.getByTestId("developer-ct-lock-status").textContent).toBe("Not locked");
+    expect(screen.getByTestId("developer-ct-lock-icon").getAttribute("title")).toBe("Not locked");
     expect(
       (screen.getByTestId("developer-ct-search-indexing") as HTMLInputElement).disabled,
     ).toBe(true);
@@ -1358,7 +1364,7 @@ describe("ContentTypeDetailPanel", () => {
     fireEvent.click(screen.getByTestId("developer-ct-wf-remove-0"));
     expect(screen.queryByTestId("developer-ct-wf-row-1")).toBeNull();
     expect(screen.getByTestId("developer-ct-wf-row-0").textContent).toContain("Simple Workflow");
-    expect((screen.getByTestId("developer-ct-save") as HTMLButtonElement).disabled).toBe(true);
+    expect((screen.getByTestId("developer-ct-lock-save") as HTMLButtonElement).disabled).toBe(true);
   });
 
   it("dialog re-associate restores row text after remove (label is name, #6289)", async () => {
@@ -1381,9 +1387,9 @@ describe("ContentTypeDetailPanel", () => {
     ]);
     render(<ContentTypeDetailPanel idOrName="percPage" onBack={() => undefined} />);
     await waitFor(() => {
-      expect((screen.getByTestId("developer-ct-lock") as HTMLButtonElement).disabled).toBe(false);
+      expect((screen.getByTestId("developer-ct-lock-edit") as HTMLButtonElement).disabled).toBe(false);
     });
-    fireEvent.click(screen.getByTestId("developer-ct-lock"));
+    fireEvent.click(screen.getByTestId("developer-ct-lock-edit"));
     await waitFor(() => {
       expect(
         (screen.getByTestId("developer-ct-wf-remove-0") as HTMLButtonElement).disabled,
@@ -1419,7 +1425,7 @@ describe("ContentTypeDetailPanel", () => {
     // Order, label, and default flag all round-trip: no staged draft remains.
     expect(screen.getByTestId("developer-ct-wf-row-0").textContent).toBe(initialRowTexts[0]);
     expect(screen.getByTestId("developer-ct-wf-row-1").textContent).toBe(initialRowTexts[1]);
-    expect((screen.getByTestId("developer-ct-save") as HTMLButtonElement).disabled).toBe(true);
+    expect((screen.getByTestId("developer-ct-lock-save") as HTMLButtonElement).disabled).toBe(true);
   });
 
   it("keeps workflow editors disabled until lock (#3782)", async () => {
@@ -1439,10 +1445,10 @@ describe("ContentTypeDetailPanel", () => {
     expect((screen.getByTestId("developer-ct-wf-remove-0") as HTMLButtonElement).disabled).toBe(
       true,
     );
-    expect((screen.getByTestId("developer-ct-save") as HTMLButtonElement).disabled).toBe(true);
+    expect((screen.getByTestId("developer-ct-lock-save") as HTMLButtonElement).disabled).toBe(true);
   });
 
-  it("saves allowed workflows via CD-08 PUT without bulk PUT or unlock (#3782)", async () => {
+  it("saves allowed workflows via CD-08 PUT without bulk PUT and releases the lock (#3782)", async () => {
     getContentTypeDetail.mockResolvedValue({
       ...sampleDetail,
       allowedWorkflows: [{ name: "Simple Workflow", label: "Simple Workflow", isDefault: true }],
@@ -1450,9 +1456,9 @@ describe("ContentTypeDetailPanel", () => {
     });
     render(<ContentTypeDetailPanel idOrName="percPage" onBack={() => undefined} />);
     await waitFor(() => {
-      expect((screen.getByTestId("developer-ct-lock") as HTMLButtonElement).disabled).toBe(false);
+      expect((screen.getByTestId("developer-ct-lock-edit") as HTMLButtonElement).disabled).toBe(false);
     });
-    fireEvent.click(screen.getByTestId("developer-ct-lock"));
+    fireEvent.click(screen.getByTestId("developer-ct-lock-edit"));
     await waitFor(() => {
       expect((screen.getByTestId("developer-ct-wf-add-name") as HTMLInputElement).disabled).toBe(
         false,
@@ -1465,7 +1471,7 @@ describe("ContentTypeDetailPanel", () => {
     await waitFor(() => {
       expect(screen.getByTestId("developer-ct-wf-row-1")).toBeTruthy();
     });
-    fireEvent.click(screen.getByTestId("developer-ct-save"));
+    fireEvent.click(screen.getByTestId("developer-ct-lock-save"));
     await waitFor(() => {
       expect(setContentTypeAllowedWorkflows).toHaveBeenCalled();
     });
@@ -1480,20 +1486,22 @@ describe("ContentTypeDetailPanel", () => {
       }),
     );
     expect(updateContentTypeDetail).not.toHaveBeenCalled();
-    expect(unlockContentType).not.toHaveBeenCalled();
+    await waitFor(() => {
+      expect(unlockContentType).toHaveBeenCalledWith("percPage");
+    });
     await waitFor(() => {
       expect(screen.getByTestId("developer-ct-detail-notice").textContent).toMatch(/saved/i);
     });
-    expect(screen.getByTestId("developer-ct-lock-status").textContent).toBe("Locked by you");
+    expect(screen.getByTestId("developer-ct-lock-icon").getAttribute("title")).toBe("Not locked");
   });
 
   it("blocks save without a held lock (#3782)", async () => {
     getContentTypeDetail.mockResolvedValue(sampleDetail);
     render(<ContentTypeDetailPanel idOrName="percPage" onBack={() => undefined} />);
     await waitFor(() => {
-      expect(screen.getByTestId("developer-ct-save")).toBeTruthy();
+      expect(screen.getByTestId("developer-ct-lock-save")).toBeTruthy();
     });
-    fireEvent.click(screen.getByTestId("developer-ct-save"));
+    fireEvent.click(screen.getByTestId("developer-ct-lock-save"));
     expect(setContentTypeAllowedWorkflows).not.toHaveBeenCalled();
     expect(updateContentTypeDetail).not.toHaveBeenCalled();
     expect(lockContentType).not.toHaveBeenCalled();
@@ -1511,9 +1519,9 @@ describe("ContentTypeDetailPanel", () => {
     });
     render(<ContentTypeDetailPanel idOrName="percPage" onBack={() => undefined} />);
     await waitFor(() => {
-      expect((screen.getByTestId("developer-ct-lock") as HTMLButtonElement).disabled).toBe(false);
+      expect((screen.getByTestId("developer-ct-lock-edit") as HTMLButtonElement).disabled).toBe(false);
     });
-    fireEvent.click(screen.getByTestId("developer-ct-lock"));
+    fireEvent.click(screen.getByTestId("developer-ct-lock-edit"));
     await waitFor(() => {
       expect((screen.getByTestId("developer-ct-wf-add-name") as HTMLInputElement).disabled).toBe(
         false,
@@ -1523,13 +1531,13 @@ describe("ContentTypeDetailPanel", () => {
       target: { value: "Standard Workflow" },
     });
     fireEvent.click(screen.getByTestId("developer-ct-wf-add"));
-    fireEvent.click(screen.getByTestId("developer-ct-save"));
+    fireEvent.click(screen.getByTestId("developer-ct-lock-save"));
     await waitFor(() => {
       expect(screen.getByTestId("developer-ct-detail-error").textContent).toContain(
         "Could not save content type.",
       );
     });
-    expect(screen.getByTestId("developer-ct-lock-status").textContent).toBe("Not locked");
+    expect(screen.getByTestId("developer-ct-lock-icon").getAttribute("title")).toBe("Not locked");
     expect(lockContentType).toHaveBeenCalledTimes(1);
   });
 
@@ -1553,7 +1561,7 @@ describe("ContentTypeDetailPanel", () => {
       fields: [{ name: "sys_title", label: "Title", control: "sys_EditBox" }],
     });
     await waitFor(() => {
-      expect((screen.getByTestId("developer-ct-lock") as HTMLButtonElement).disabled).toBe(false);
+      expect((screen.getByTestId("developer-ct-lock-edit") as HTMLButtonElement).disabled).toBe(false);
     });
     await waitFor(() => {
       expect(getFieldControlProperties).toHaveBeenCalledWith("percPage", "sys_title");
@@ -1581,7 +1589,7 @@ describe("ContentTypeDetailPanel", () => {
       "Could not load control property values.",
     );
     expect(screen.queryByTestId("developer-ct-detail-error")).toBeNull();
-    expect((screen.getByTestId("developer-ct-lock") as HTMLButtonElement).disabled).toBe(false);
+    expect((screen.getByTestId("developer-ct-lock-edit") as HTMLButtonElement).disabled).toBe(false);
   });
 
   it("keeps control property editors disabled until lock (#3894)", async () => {
@@ -1608,7 +1616,7 @@ describe("ContentTypeDetailPanel", () => {
     expect((screen.getByTestId("developer-ct-cp-remove-0") as HTMLButtonElement).disabled).toBe(
       true,
     );
-    expect((screen.getByTestId("developer-ct-save") as HTMLButtonElement).disabled).toBe(true);
+    expect((screen.getByTestId("developer-ct-lock-save") as HTMLButtonElement).disabled).toBe(true);
   });
 
   it("ignores control property edits while unlocked (#3894)", async () => {
@@ -1633,7 +1641,7 @@ describe("ContentTypeDetailPanel", () => {
     fireEvent.click(screen.getByTestId("developer-ct-cp-remove-0"));
     expect((screen.getByTestId("developer-ct-cp-value-0") as HTMLInputElement).value).toBe("200");
     expect(screen.queryByTestId("developer-ct-cp-row-1")).toBeNull();
-    expect((screen.getByTestId("developer-ct-save") as HTMLButtonElement).disabled).toBe(true);
+    expect((screen.getByTestId("developer-ct-lock-save") as HTMLButtonElement).disabled).toBe(true);
   });
 
   it("saves control property values via CD-07 PUT then GET without bulk PUT (#3894)", async () => {
@@ -1659,7 +1667,7 @@ describe("ContentTypeDetailPanel", () => {
     await waitFor(() => {
       expect(screen.getByTestId("developer-ct-cp-row-0")).toBeTruthy();
     });
-    fireEvent.click(screen.getByTestId("developer-ct-lock"));
+    fireEvent.click(screen.getByTestId("developer-ct-lock-edit"));
     await waitFor(() => {
       expect((screen.getByTestId("developer-ct-cp-value-0") as HTMLInputElement).disabled).toBe(
         false,
@@ -1668,7 +1676,7 @@ describe("ContentTypeDetailPanel", () => {
     fireEvent.change(screen.getByTestId("developer-ct-cp-value-0"), {
       target: { value: "201" },
     });
-    fireEvent.click(screen.getByTestId("developer-ct-save"));
+    fireEvent.click(screen.getByTestId("developer-ct-lock-save"));
     await waitFor(() => {
       expect(replaceFieldControlProperties).toHaveBeenCalledWith("percPage", "sys_title", [
         { name: "height", value: "201" },
@@ -1676,11 +1684,13 @@ describe("ContentTypeDetailPanel", () => {
     });
     expect(getFieldControlProperties).toHaveBeenCalledWith("percPage", "sys_title");
     expect(updateContentTypeDetail).not.toHaveBeenCalled();
-    expect(unlockContentType).not.toHaveBeenCalled();
+    await waitFor(() => {
+      expect(unlockContentType).toHaveBeenCalledWith("percPage");
+    });
     await waitFor(() => {
       expect(screen.getByTestId("developer-ct-detail-notice").textContent).toMatch(/saved/i);
     });
-    expect(screen.getByTestId("developer-ct-lock-status").textContent).toBe("Locked by you");
+    expect(screen.getByTestId("developer-ct-lock-icon").getAttribute("title")).toBe("Not locked");
     expect((screen.getByTestId("developer-ct-cp-value-0") as HTMLInputElement).value).toBe("201");
   });
 
@@ -1701,7 +1711,7 @@ describe("ContentTypeDetailPanel", () => {
     await waitFor(() => {
       expect(screen.getByTestId("developer-ct-cp-row-0")).toBeTruthy();
     });
-    fireEvent.click(screen.getByTestId("developer-ct-lock"));
+    fireEvent.click(screen.getByTestId("developer-ct-lock-edit"));
     await waitFor(() => {
       expect((screen.getByTestId("developer-ct-cp-add-name") as HTMLInputElement).disabled).toBe(
         false,
@@ -1717,7 +1727,7 @@ describe("ContentTypeDetailPanel", () => {
     await waitFor(() => {
       expect(screen.getByTestId("developer-ct-cp-row-1")).toBeTruthy();
     });
-    fireEvent.click(screen.getByTestId("developer-ct-save"));
+    fireEvent.click(screen.getByTestId("developer-ct-lock-save"));
     await waitFor(() => {
       expect(replaceFieldControlProperties).toHaveBeenCalledWith("percPage", "sys_title", [
         { name: "height", value: "200" },
@@ -1741,9 +1751,9 @@ describe("ContentTypeDetailPanel", () => {
     });
     render(<ContentTypeDetailPanel idOrName="percPage" onBack={() => undefined} />);
     await waitFor(() => {
-      expect((screen.getByTestId("developer-ct-lock") as HTMLButtonElement).disabled).toBe(false);
+      expect((screen.getByTestId("developer-ct-lock-edit") as HTMLButtonElement).disabled).toBe(false);
     });
-    fireEvent.click(screen.getByTestId("developer-ct-lock"));
+    fireEvent.click(screen.getByTestId("developer-ct-lock-edit"));
     await waitFor(() => {
       expect((screen.getByTestId("developer-ct-cp-value-0") as HTMLInputElement).disabled).toBe(
         false,
@@ -1752,13 +1762,13 @@ describe("ContentTypeDetailPanel", () => {
     fireEvent.change(screen.getByTestId("developer-ct-cp-value-0"), {
       target: { value: "201" },
     });
-    fireEvent.click(screen.getByTestId("developer-ct-save"));
+    fireEvent.click(screen.getByTestId("developer-ct-lock-save"));
     await waitFor(() => {
       expect(screen.getByTestId("developer-ct-detail-error").textContent).toContain(
         "Could not save content type.",
       );
     });
-    expect(screen.getByTestId("developer-ct-lock-status").textContent).toBe("Not locked");
+    expect(screen.getByTestId("developer-ct-lock-icon").getAttribute("title")).toBe("Not locked");
     expect((screen.getByTestId("developer-ct-cp-value-0") as HTMLInputElement).disabled).toBe(
       true,
     );
@@ -1784,7 +1794,7 @@ describe("ContentTypeDetailPanel", () => {
     );
     fireEvent.change(screen.getByTestId("developer-ct-ch-type"), { target: { value: "none" } });
     expect((screen.getByTestId("developer-ct-ch-type") as HTMLSelectElement).value).toBe("local");
-    expect((screen.getByTestId("developer-ct-save") as HTMLButtonElement).disabled).toBe(true);
+    expect((screen.getByTestId("developer-ct-lock-save") as HTMLButtonElement).disabled).toBe(true);
   });
 
   it("omits choices on a properties-only save so the catalog is not wiped (#4046)", async () => {
@@ -1809,7 +1819,7 @@ describe("ContentTypeDetailPanel", () => {
     await waitFor(() => {
       expect(screen.getByTestId("developer-ct-ch-entry-0")).toBeTruthy();
     });
-    fireEvent.click(screen.getByTestId("developer-ct-lock"));
+    fireEvent.click(screen.getByTestId("developer-ct-lock-edit"));
     await waitFor(() => {
       expect((screen.getByTestId("developer-ct-cp-value-0") as HTMLInputElement).disabled).toBe(
         false,
@@ -1818,7 +1828,7 @@ describe("ContentTypeDetailPanel", () => {
     fireEvent.change(screen.getByTestId("developer-ct-cp-value-0"), {
       target: { value: "201" },
     });
-    fireEvent.click(screen.getByTestId("developer-ct-save"));
+    fireEvent.click(screen.getByTestId("developer-ct-lock-save"));
     await waitFor(() => {
       expect(replaceFieldControlProperties).toHaveBeenCalledWith("percPage", "sys_title", [
         { name: "height", value: "201" },
@@ -1855,9 +1865,9 @@ describe("ContentTypeDetailPanel", () => {
     });
     render(<ContentTypeDetailPanel idOrName="percPage" onBack={() => undefined} />);
     await waitFor(() => {
-      expect((screen.getByTestId("developer-ct-lock") as HTMLButtonElement).disabled).toBe(false);
+      expect((screen.getByTestId("developer-ct-lock-edit") as HTMLButtonElement).disabled).toBe(false);
     });
-    fireEvent.click(screen.getByTestId("developer-ct-lock"));
+    fireEvent.click(screen.getByTestId("developer-ct-lock-edit"));
     await waitFor(() => {
       expect((screen.getByTestId("developer-ct-ch-type") as HTMLSelectElement).disabled).toBe(false);
     });
@@ -1874,7 +1884,7 @@ describe("ContentTypeDetailPanel", () => {
       target: { value: "nullEntry" },
     });
     fireEvent.click(screen.getByTestId("developer-ct-ch-ds-add"));
-    fireEvent.click(screen.getByTestId("developer-ct-save"));
+    fireEvent.click(screen.getByTestId("developer-ct-lock-save"));
     await waitFor(() => {
       expect(replaceFieldControlProperties).toHaveBeenCalled();
     });
@@ -1910,12 +1920,12 @@ describe("ContentTypeDetailPanel", () => {
     await waitFor(() => {
       expect(screen.getByTestId("developer-ct-ch-entry-0")).toBeTruthy();
     });
-    fireEvent.click(screen.getByTestId("developer-ct-lock"));
+    fireEvent.click(screen.getByTestId("developer-ct-lock-edit"));
     await waitFor(() => {
       expect((screen.getByTestId("developer-ct-ch-type") as HTMLSelectElement).disabled).toBe(false);
     });
     fireEvent.change(screen.getByTestId("developer-ct-ch-type"), { target: { value: "none" } });
-    fireEvent.click(screen.getByTestId("developer-ct-save"));
+    fireEvent.click(screen.getByTestId("developer-ct-lock-save"));
     await waitFor(() => {
       expect(replaceFieldControlProperties).toHaveBeenCalledWith("percPage", "sys_title", [], {
         type: "none",
@@ -1941,18 +1951,18 @@ describe("ContentTypeDetailPanel", () => {
     await waitFor(() => {
       expect(screen.getByTestId("developer-ct-ch-entry-0")).toBeTruthy();
     });
-    fireEvent.click(screen.getByTestId("developer-ct-lock"));
+    fireEvent.click(screen.getByTestId("developer-ct-lock-edit"));
     await waitFor(() => {
       expect((screen.getByTestId("developer-ct-ch-type") as HTMLSelectElement).disabled).toBe(false);
     });
     fireEvent.change(screen.getByTestId("developer-ct-ch-type"), { target: { value: "none" } });
-    fireEvent.click(screen.getByTestId("developer-ct-save"));
+    fireEvent.click(screen.getByTestId("developer-ct-lock-save"));
     await waitFor(() => {
       expect(screen.getByTestId("developer-ct-detail-error").textContent).toContain(
         "Could not save content type.",
       );
     });
-    expect(screen.getByTestId("developer-ct-lock-status").textContent).toBe("Not locked");
+    expect(screen.getByTestId("developer-ct-lock-icon").getAttribute("title")).toBe("Not locked");
     expect((screen.getByTestId("developer-ct-ch-type") as HTMLSelectElement).disabled).toBe(true);
     expect(lockContentType).toHaveBeenCalledTimes(1);
   });
@@ -1962,7 +1972,7 @@ describe("ContentTypeDetailPanel", () => {
     render(<ContentTypeDetailPanel idOrName="percPage" onBack={() => undefined} />);
     expect(screen.getByTestId("developer-ct-item-exits")).toBeTruthy();
     await waitFor(() => {
-      expect((screen.getByTestId("developer-ct-lock") as HTMLButtonElement).disabled).toBe(false);
+      expect((screen.getByTestId("developer-ct-lock-edit") as HTMLButtonElement).disabled).toBe(false);
     });
     expect((screen.getByTestId("developer-ct-ie-in-add-fqn") as HTMLInputElement).disabled).toBe(
       true,
@@ -1990,7 +2000,7 @@ describe("ContentTypeDetailPanel", () => {
     fireEvent.click(screen.getByTestId("developer-ct-ie-in-remove-0"));
     expect(screen.queryByTestId("developer-ct-ie-in-row-1")).toBeNull();
     expect(screen.getByTestId("developer-ct-ie-in-row-0").textContent).toContain("sys_ToUpperCase");
-    expect((screen.getByTestId("developer-ct-save") as HTMLButtonElement).disabled).toBe(true);
+    expect((screen.getByTestId("developer-ct-lock-save") as HTMLButtonElement).disabled).toBe(true);
     expect(replaceContentTypeItemExits).not.toHaveBeenCalled();
   });
 
@@ -2009,9 +2019,9 @@ describe("ContentTypeDetailPanel", () => {
     replaceContentTypeItemExits.mockResolvedValueOnce(next);
     render(<ContentTypeDetailPanel idOrName="percPage" onBack={() => undefined} />);
     await waitFor(() => {
-      expect((screen.getByTestId("developer-ct-lock") as HTMLButtonElement).disabled).toBe(false);
+      expect((screen.getByTestId("developer-ct-lock-edit") as HTMLButtonElement).disabled).toBe(false);
     });
-    fireEvent.click(screen.getByTestId("developer-ct-lock"));
+    fireEvent.click(screen.getByTestId("developer-ct-lock-edit"));
     await waitFor(() => {
       expect((screen.getByTestId("developer-ct-ie-in-add-fqn") as HTMLInputElement).disabled).toBe(
         false,
@@ -2027,7 +2037,7 @@ describe("ContentTypeDetailPanel", () => {
     await waitFor(() => {
       expect(screen.getByTestId("developer-ct-ie-in-row-0")).toBeTruthy();
     });
-    fireEvent.click(screen.getByTestId("developer-ct-save"));
+    fireEvent.click(screen.getByTestId("developer-ct-lock-save"));
     await waitFor(() => {
       expect(replaceContentTypeItemExits).toHaveBeenCalled();
     });
@@ -2038,14 +2048,16 @@ describe("ContentTypeDetailPanel", () => {
       "Java/global/percussion/generic/sys_ToUpperCase",
     );
     expect(updateContentTypeDetail).not.toHaveBeenCalled();
-    expect(unlockContentType).not.toHaveBeenCalled();
+    await waitFor(() => {
+      expect(unlockContentType).toHaveBeenCalledWith("percPage");
+    });
     await waitFor(() => {
       expect(screen.getByTestId("developer-ct-detail-notice").textContent).toMatch(/saved/i);
     });
-    expect(screen.getByTestId("developer-ct-lock-status").textContent).toBe("Locked by you");
+    expect(screen.getByTestId("developer-ct-lock-icon").getAttribute("title")).toBe("Not locked");
   });
 
-  it("locks, writes item-exit apply-when, save keeps the lock (#4447)", async () => {
+  it("locks, writes item-exit apply-when, save releases the lock (#4447)", async () => {
     getContentTypeDetail.mockResolvedValue(sampleDetail);
     getContentTypeItemExits.mockResolvedValue({
       ...emptyItemExits,
@@ -2060,12 +2072,12 @@ describe("ContentTypeDetailPanel", () => {
     replaceContentTypeItemExits.mockImplementation(async (_id, body) => body);
     render(<ContentTypeDetailPanel idOrName="percPage" onBack={() => undefined} />);
     await waitFor(() => {
-      expect((screen.getByTestId("developer-ct-lock") as HTMLButtonElement).disabled).toBe(false);
+      expect((screen.getByTestId("developer-ct-lock-edit") as HTMLButtonElement).disabled).toBe(false);
     });
     expect((screen.getByTestId("developer-ct-ie-in-apply-when-0") as HTMLTextAreaElement).disabled).toBe(
       true,
     );
-    fireEvent.click(screen.getByTestId("developer-ct-lock"));
+    fireEvent.click(screen.getByTestId("developer-ct-lock-edit"));
     await waitFor(() => {
       expect(
         (screen.getByTestId("developer-ct-ie-in-apply-when-0") as HTMLTextAreaElement).disabled,
@@ -2074,7 +2086,7 @@ describe("ContentTypeDetailPanel", () => {
     fireEvent.change(screen.getByTestId("developer-ct-ie-in-apply-when-0"), {
       target: { value: "sys_communityid = 1001" },
     });
-    fireEvent.click(screen.getByTestId("developer-ct-save"));
+    fireEvent.click(screen.getByTestId("developer-ct-lock-save"));
     await waitFor(() => {
       expect(replaceContentTypeItemExits).toHaveBeenCalled();
     });
@@ -2082,8 +2094,10 @@ describe("ContentTypeDetailPanel", () => {
       inputTranslations?: Array<{ applyWhenText?: string }>;
     };
     expect(putBody.inputTranslations?.[0]?.applyWhenText).toBe("sys_communityid = 1001");
-    expect(unlockContentType).not.toHaveBeenCalled();
-    expect(screen.getByTestId("developer-ct-lock-status").textContent).toBe("Locked by you");
+    await waitFor(() => {
+      expect(unlockContentType).toHaveBeenCalledWith("percPage");
+    });
+    expect(screen.getByTestId("developer-ct-lock-icon").getAttribute("title")).toBe("Not locked");
   });
 
   it("clears the held lock when itemExits PUT returns 409 (#3895)", async () => {
@@ -2095,9 +2109,9 @@ describe("ContentTypeDetailPanel", () => {
     });
     render(<ContentTypeDetailPanel idOrName="percPage" onBack={() => undefined} />);
     await waitFor(() => {
-      expect((screen.getByTestId("developer-ct-lock") as HTMLButtonElement).disabled).toBe(false);
+      expect((screen.getByTestId("developer-ct-lock-edit") as HTMLButtonElement).disabled).toBe(false);
     });
-    fireEvent.click(screen.getByTestId("developer-ct-lock"));
+    fireEvent.click(screen.getByTestId("developer-ct-lock-edit"));
     await waitFor(() => {
       expect((screen.getByTestId("developer-ct-ie-in-add-fqn") as HTMLInputElement).disabled).toBe(
         false,
@@ -2107,13 +2121,13 @@ describe("ContentTypeDetailPanel", () => {
       target: { value: "Java/global/percussion/generic/sys_ToUpperCase" },
     });
     fireEvent.click(screen.getByTestId("developer-ct-ie-in-add"));
-    fireEvent.click(screen.getByTestId("developer-ct-save"));
+    fireEvent.click(screen.getByTestId("developer-ct-lock-save"));
     await waitFor(() => {
       expect(screen.getByTestId("developer-ct-detail-error").textContent).toContain(
         "Could not save content type.",
       );
     });
-    expect(screen.getByTestId("developer-ct-lock-status").textContent).toBe("Not locked");
+    expect(screen.getByTestId("developer-ct-lock-icon").getAttribute("title")).toBe("Not locked");
     expect((screen.getByTestId("developer-ct-ie-in-add-fqn") as HTMLInputElement).disabled).toBe(
       true,
     );
@@ -2137,7 +2151,7 @@ describe("ContentTypeDetailPanel", () => {
     expect(validation.disabled).toBe(true);
     fireEvent.change(validation, { target: { value: 'sys_title <> "#nope"' } });
     expect(validation.value).toBe("");
-    expect((screen.getByTestId("developer-ct-save") as HTMLButtonElement).disabled).toBe(true);
+    expect((screen.getByTestId("developer-ct-lock-save") as HTMLButtonElement).disabled).toBe(true);
     expect(replaceContentTypeFieldRuleExpressions).not.toHaveBeenCalled();
     expect((screen.getByTestId("developer-ct-fr-apply-when") as HTMLTextAreaElement).disabled).toBe(
       true,
@@ -2151,9 +2165,9 @@ describe("ContentTypeDetailPanel", () => {
     getContentTypeDetail.mockResolvedValue(sampleWithField);
     render(<ContentTypeDetailPanel idOrName="percPage" onBack={() => undefined} />);
     await waitFor(() => {
-      expect((screen.getByTestId("developer-ct-lock") as HTMLButtonElement).disabled).toBe(false);
+      expect((screen.getByTestId("developer-ct-lock-edit") as HTMLButtonElement).disabled).toBe(false);
     });
-    fireEvent.click(screen.getByTestId("developer-ct-lock"));
+    fireEvent.click(screen.getByTestId("developer-ct-lock-edit"));
     await waitFor(() => {
       expect(getContentTypeFieldRuleExpressions).toHaveBeenCalledWith("percPage", "sys_title");
     });
@@ -2165,8 +2179,8 @@ describe("ContentTypeDetailPanel", () => {
     fireEvent.change(screen.getByTestId("developer-ct-fr-validation"), {
       target: { value: 'sys_title <> "#3896-field-rule"' },
     });
-    expect((screen.getByTestId("developer-ct-save") as HTMLButtonElement).disabled).toBe(false);
-    fireEvent.click(screen.getByTestId("developer-ct-save"));
+    expect((screen.getByTestId("developer-ct-lock-save") as HTMLButtonElement).disabled).toBe(false);
+    fireEvent.click(screen.getByTestId("developer-ct-lock-save"));
     await waitFor(() => {
       expect(replaceContentTypeFieldRuleExpressions).toHaveBeenCalled();
     });
@@ -2177,20 +2191,22 @@ describe("ContentTypeDetailPanel", () => {
     expect(call?.[2].applyWhen).toEqual([]);
     expect(call?.[2].applyWhenIfFieldEmpty).toBe(false);
     expect(updateContentTypeDetail).not.toHaveBeenCalled();
-    expect(unlockContentType).not.toHaveBeenCalled();
+    await waitFor(() => {
+      expect(unlockContentType).toHaveBeenCalledWith("percPage");
+    });
     await waitFor(() => {
       expect(screen.getByTestId("developer-ct-detail-notice").textContent).toMatch(/saved/i);
     });
-    expect(screen.getByTestId("developer-ct-lock-status").textContent).toBe("Locked by you");
+    expect(screen.getByTestId("developer-ct-lock-icon").getAttribute("title")).toBe("Not locked");
   });
 
   it("saves field-rule apply-when after lock (#4446)", async () => {
     getContentTypeDetail.mockResolvedValue(sampleWithField);
     render(<ContentTypeDetailPanel idOrName="percPage" onBack={() => undefined} />);
     await waitFor(() => {
-      expect((screen.getByTestId("developer-ct-lock") as HTMLButtonElement).disabled).toBe(false);
+      expect((screen.getByTestId("developer-ct-lock-edit") as HTMLButtonElement).disabled).toBe(false);
     });
-    fireEvent.click(screen.getByTestId("developer-ct-lock"));
+    fireEvent.click(screen.getByTestId("developer-ct-lock-edit"));
     await waitFor(() => {
       expect((screen.getByTestId("developer-ct-fr-apply-when") as HTMLTextAreaElement).disabled).toBe(
         false,
@@ -2200,7 +2216,7 @@ describe("ContentTypeDetailPanel", () => {
       target: { value: "sys_workflowid = 5" },
     });
     fireEvent.click(screen.getByTestId("developer-ct-fr-apply-when-if-empty"));
-    fireEvent.click(screen.getByTestId("developer-ct-save"));
+    fireEvent.click(screen.getByTestId("developer-ct-lock-save"));
     await waitFor(() => {
       expect(replaceContentTypeFieldRuleExpressions).toHaveBeenCalled();
     });
@@ -2211,7 +2227,9 @@ describe("ContentTypeDetailPanel", () => {
       value: "5",
     });
     expect(call?.[2].applyWhenIfFieldEmpty).toBe(true);
-    expect(unlockContentType).not.toHaveBeenCalled();
+    await waitFor(() => {
+      expect(unlockContentType).toHaveBeenCalledWith("percPage");
+    });
   });
 
   it("clears the held lock when field-rule PUT returns 409 (#3896)", async () => {
@@ -2223,9 +2241,9 @@ describe("ContentTypeDetailPanel", () => {
     });
     render(<ContentTypeDetailPanel idOrName="percPage" onBack={() => undefined} />);
     await waitFor(() => {
-      expect((screen.getByTestId("developer-ct-lock") as HTMLButtonElement).disabled).toBe(false);
+      expect((screen.getByTestId("developer-ct-lock-edit") as HTMLButtonElement).disabled).toBe(false);
     });
-    fireEvent.click(screen.getByTestId("developer-ct-lock"));
+    fireEvent.click(screen.getByTestId("developer-ct-lock-edit"));
     await waitFor(() => {
       expect((screen.getByTestId("developer-ct-fr-validation") as HTMLTextAreaElement).disabled).toBe(
         false,
@@ -2234,7 +2252,7 @@ describe("ContentTypeDetailPanel", () => {
     fireEvent.change(screen.getByTestId("developer-ct-fr-validation"), {
       target: { value: 'sys_title <> "#3896"' },
     });
-    fireEvent.click(screen.getByTestId("developer-ct-save"));
+    fireEvent.click(screen.getByTestId("developer-ct-lock-save"));
     await waitFor(() => {
       expect(screen.getByTestId("developer-ct-fr-error").textContent).toMatch(
         /Could not save field rule expressions/i,
@@ -2243,7 +2261,7 @@ describe("ContentTypeDetailPanel", () => {
     expect(screen.getByTestId("developer-ct-detail-error").textContent).toMatch(
       /Could not save content type/i,
     );
-    expect(screen.getByTestId("developer-ct-lock-status").textContent).toBe("Not locked");
+    expect(screen.getByTestId("developer-ct-lock-icon").getAttribute("title")).toBe("Not locked");
     expect((screen.getByTestId("developer-ct-fr-validation") as HTMLTextAreaElement).disabled).toBe(
       true,
     );
@@ -2281,11 +2299,11 @@ describe("ContentTypeDetailPanel", () => {
       />,
     );
     await waitFor(() => {
-      expect((screen.getByTestId("developer-ct-lock") as HTMLButtonElement).disabled).toBe(false);
+      expect((screen.getByTestId("developer-ct-lock-edit") as HTMLButtonElement).disabled).toBe(false);
     });
-    fireEvent.click(screen.getByTestId("developer-ct-lock"));
+    fireEvent.click(screen.getByTestId("developer-ct-lock-edit"));
     await waitFor(() => {
-      expect(screen.getByTestId("developer-ct-lock-status").textContent).toBe("Locked by you");
+      expect(screen.getByTestId("developer-ct-lock-icon").getAttribute("title")).toMatch(/Locked by Admin/i);
     });
     fireEvent.click(screen.getByTestId("developer-ct-delete"));
     fireEvent.click(screen.getByTestId("developer-catalog-confirm-submit"));
@@ -2307,17 +2325,17 @@ describe("ContentTypeDetailPanel", () => {
       />,
     );
     await waitFor(() => {
-      expect((screen.getByTestId("developer-ct-lock") as HTMLButtonElement).disabled).toBe(false);
+      expect((screen.getByTestId("developer-ct-lock-edit") as HTMLButtonElement).disabled).toBe(false);
     });
-    fireEvent.click(screen.getByTestId("developer-ct-lock"));
+    fireEvent.click(screen.getByTestId("developer-ct-lock-edit"));
     await waitFor(() => {
-      expect(screen.getByTestId("developer-ct-lock-status").textContent).toBe("Locked by you");
+      expect(screen.getByTestId("developer-ct-lock-icon").getAttribute("title")).toMatch(/Locked by Admin/i);
     });
     fireEvent.click(screen.getByTestId("developer-ct-delete"));
     expect(screen.getByTestId("developer-catalog-confirm-dialog")).toBeTruthy();
-    fireEvent.click(screen.getByTestId("developer-ct-unlock"));
+    fireEvent.click(screen.getByTestId("developer-ct-lock-cancel"));
     await waitFor(() => {
-      expect(screen.getByTestId("developer-ct-lock-status").textContent).toBe("Not locked");
+      expect(screen.getByTestId("developer-ct-lock-icon").getAttribute("title")).toBe("Not locked");
     });
     fireEvent.click(screen.getByTestId("developer-catalog-confirm-submit"));
     await waitFor(() => {
@@ -2346,9 +2364,9 @@ describe("ContentTypeDetailPanel", () => {
       />,
     );
     await waitFor(() => {
-      expect((screen.getByTestId("developer-ct-lock") as HTMLButtonElement).disabled).toBe(false);
+      expect((screen.getByTestId("developer-ct-lock-edit") as HTMLButtonElement).disabled).toBe(false);
     });
-    fireEvent.click(screen.getByTestId("developer-ct-lock"));
+    fireEvent.click(screen.getByTestId("developer-ct-lock-edit"));
     await waitFor(() => {
       expect((screen.getByTestId("developer-ct-delete") as HTMLButtonElement).disabled).toBe(false);
     });
@@ -2375,9 +2393,9 @@ describe("ContentTypeDetailPanel", () => {
     });
     render(<ContentTypeDetailPanel idOrName="percPage" onBack={() => undefined} />);
     await waitFor(() => {
-      expect((screen.getByTestId("developer-ct-lock") as HTMLButtonElement).disabled).toBe(false);
+      expect((screen.getByTestId("developer-ct-lock-edit") as HTMLButtonElement).disabled).toBe(false);
     });
-    fireEvent.click(screen.getByTestId("developer-ct-lock"));
+    fireEvent.click(screen.getByTestId("developer-ct-lock-edit"));
     await waitFor(() => {
       expect((screen.getByTestId("developer-ct-delete") as HTMLButtonElement).disabled).toBe(false);
     });
@@ -2450,9 +2468,9 @@ describe("ContentTypeDetailPanel", () => {
     getContentTypeDetail.mockResolvedValue(sampleDetail);
     render(<ContentTypeDetailPanel idOrName="percPage" onBack={() => undefined} />);
     await waitFor(() => {
-      expect((screen.getByTestId("developer-ct-lock") as HTMLButtonElement).disabled).toBe(false);
+      expect((screen.getByTestId("developer-ct-lock-edit") as HTMLButtonElement).disabled).toBe(false);
     });
-    fireEvent.click(screen.getByTestId("developer-ct-lock"));
+    fireEvent.click(screen.getByTestId("developer-ct-lock-edit"));
     await waitFor(() => {
       expect((screen.getByTestId("developer-ct-include-name") as HTMLInputElement).disabled).toBe(
         false,
@@ -2476,7 +2494,7 @@ describe("ContentTypeDetailPanel", () => {
     });
     expect(screen.getByTestId("developer-ct-field-origin-sys_suffix").textContent).toBe("system");
     expect(unlockContentType).not.toHaveBeenCalled();
-    expect(screen.getByTestId("developer-ct-lock-status").textContent).toBe("Locked by you");
+    expect(screen.getByTestId("developer-ct-lock-icon").getAttribute("title")).toMatch(/Locked by Admin/i);
   });
 
   it("includes a shared field after lock and keeps origin shared (#4036 CD-04)", async () => {
@@ -2487,9 +2505,9 @@ describe("ContentTypeDetailPanel", () => {
     });
     render(<ContentTypeDetailPanel idOrName="percPage" onBack={() => undefined} />);
     await waitFor(() => {
-      expect((screen.getByTestId("developer-ct-lock") as HTMLButtonElement).disabled).toBe(false);
+      expect((screen.getByTestId("developer-ct-lock-edit") as HTMLButtonElement).disabled).toBe(false);
     });
-    fireEvent.click(screen.getByTestId("developer-ct-lock"));
+    fireEvent.click(screen.getByTestId("developer-ct-lock-edit"));
     await waitFor(() => {
       expect((screen.getByTestId("developer-ct-include-name") as HTMLInputElement).disabled).toBe(
         false,
@@ -2527,9 +2545,9 @@ describe("ContentTypeDetailPanel", () => {
     });
     render(<ContentTypeDetailPanel idOrName="percPage" onBack={() => undefined} />);
     await waitFor(() => {
-      expect((screen.getByTestId("developer-ct-lock") as HTMLButtonElement).disabled).toBe(false);
+      expect((screen.getByTestId("developer-ct-lock-edit") as HTMLButtonElement).disabled).toBe(false);
     });
-    fireEvent.click(screen.getByTestId("developer-ct-lock"));
+    fireEvent.click(screen.getByTestId("developer-ct-lock-edit"));
     await waitFor(() => {
       expect((screen.getByTestId("developer-ct-include-name") as HTMLInputElement).disabled).toBe(
         false,
@@ -2547,7 +2565,7 @@ describe("ContentTypeDetailPanel", () => {
     expect(screen.getByTestId("developer-ct-detail-error").textContent).toMatch(
       /already included/i,
     );
-    expect(screen.getByTestId("developer-ct-lock-status").textContent).toBe("Locked by you");
+    expect(screen.getByTestId("developer-ct-lock-icon").getAttribute("title")).toMatch(/Locked by Admin/i);
     expect((screen.getByTestId("developer-ct-include-submit") as HTMLButtonElement).disabled).toBe(
       false,
     );
@@ -2562,9 +2580,9 @@ describe("ContentTypeDetailPanel", () => {
     });
     render(<ContentTypeDetailPanel idOrName="percPage" onBack={() => undefined} />);
     await waitFor(() => {
-      expect((screen.getByTestId("developer-ct-lock") as HTMLButtonElement).disabled).toBe(false);
+      expect((screen.getByTestId("developer-ct-lock-edit") as HTMLButtonElement).disabled).toBe(false);
     });
-    fireEvent.click(screen.getByTestId("developer-ct-lock"));
+    fireEvent.click(screen.getByTestId("developer-ct-lock-edit"));
     await waitFor(() => {
       expect((screen.getByTestId("developer-ct-include-name") as HTMLInputElement).disabled).toBe(
         false,
@@ -2580,7 +2598,7 @@ describe("ContentTypeDetailPanel", () => {
       );
     });
     expect(screen.getByTestId("developer-ct-detail-error").textContent).toMatch(/Unknown system field/i);
-    expect(screen.getByTestId("developer-ct-lock-status").textContent).toBe("Locked by you");
+    expect(screen.getByTestId("developer-ct-lock-icon").getAttribute("title")).toMatch(/Locked by Admin/i);
   });
 
   it("surfaces unlocked include 409 and clears the local lock (#4036 CD-04)", async () => {
@@ -2592,9 +2610,9 @@ describe("ContentTypeDetailPanel", () => {
     });
     render(<ContentTypeDetailPanel idOrName="percPage" onBack={() => undefined} />);
     await waitFor(() => {
-      expect((screen.getByTestId("developer-ct-lock") as HTMLButtonElement).disabled).toBe(false);
+      expect((screen.getByTestId("developer-ct-lock-edit") as HTMLButtonElement).disabled).toBe(false);
     });
-    fireEvent.click(screen.getByTestId("developer-ct-lock"));
+    fireEvent.click(screen.getByTestId("developer-ct-lock-edit"));
     await waitFor(() => {
       expect((screen.getByTestId("developer-ct-include-name") as HTMLInputElement).disabled).toBe(
         false,
@@ -2609,7 +2627,7 @@ describe("ContentTypeDetailPanel", () => {
         /Could not include field/i,
       );
     });
-    expect(screen.getByTestId("developer-ct-lock-status").textContent).toBe("Not locked");
+    expect(screen.getByTestId("developer-ct-lock-icon").getAttribute("title")).toBe("Not locked");
     expect((screen.getByTestId("developer-ct-include-name") as HTMLInputElement).disabled).toBe(
       true,
     );
@@ -2658,9 +2676,9 @@ describe("ContentTypeDetailPanel", () => {
     });
     render(<ContentTypeDetailPanel idOrName="percPage" onBack={() => undefined} />);
     await waitFor(() => {
-      expect((screen.getByTestId("developer-ct-lock") as HTMLButtonElement).disabled).toBe(false);
+      expect((screen.getByTestId("developer-ct-lock-edit") as HTMLButtonElement).disabled).toBe(false);
     });
-    fireEvent.click(screen.getByTestId("developer-ct-lock"));
+    fireEvent.click(screen.getByTestId("developer-ct-lock-edit"));
     await waitFor(() => {
       expect((screen.getByTestId("developer-ct-field-add-name") as HTMLInputElement).disabled).toBe(
         false,
@@ -2686,7 +2704,7 @@ describe("ContentTypeDetailPanel", () => {
     });
     expect(screen.getByTestId("developer-ct-detail-notice").textContent).toMatch(/Local field added/i);
     expect(unlockContentType).not.toHaveBeenCalled();
-    expect(screen.getByTestId("developer-ct-lock-status").textContent).toBe("Locked by you");
+    expect(screen.getByTestId("developer-ct-lock-icon").getAttribute("title")).toMatch(/Locked by Admin/i);
   });
 
   it("surfaces unlocked/lock 409 on POST and does not persist the field (#4045)", async () => {
@@ -2698,9 +2716,9 @@ describe("ContentTypeDetailPanel", () => {
     });
     render(<ContentTypeDetailPanel idOrName="percPage" onBack={() => undefined} />);
     await waitFor(() => {
-      expect((screen.getByTestId("developer-ct-lock") as HTMLButtonElement).disabled).toBe(false);
+      expect((screen.getByTestId("developer-ct-lock-edit") as HTMLButtonElement).disabled).toBe(false);
     });
-    fireEvent.click(screen.getByTestId("developer-ct-lock"));
+    fireEvent.click(screen.getByTestId("developer-ct-lock-edit"));
     await waitFor(() => {
       expect((screen.getByTestId("developer-ct-field-add-name") as HTMLInputElement).disabled).toBe(
         false,
@@ -2716,7 +2734,7 @@ describe("ContentTypeDetailPanel", () => {
       );
     });
     expect(screen.queryByTestId("developer-ct-field-delete-rx_note")).toBeNull();
-    expect(screen.getByTestId("developer-ct-lock-status").textContent).toBe("Not locked");
+    expect(screen.getByTestId("developer-ct-lock-icon").getAttribute("title")).toBe("Not locked");
   });
 
   it("surfaces duplicate name 409 without dropping the held lock (#4045)", async () => {
@@ -2731,9 +2749,9 @@ describe("ContentTypeDetailPanel", () => {
     });
     render(<ContentTypeDetailPanel idOrName="percPage" onBack={() => undefined} />);
     await waitFor(() => {
-      expect((screen.getByTestId("developer-ct-lock") as HTMLButtonElement).disabled).toBe(false);
+      expect((screen.getByTestId("developer-ct-lock-edit") as HTMLButtonElement).disabled).toBe(false);
     });
-    fireEvent.click(screen.getByTestId("developer-ct-lock"));
+    fireEvent.click(screen.getByTestId("developer-ct-lock-edit"));
     await waitFor(() => {
       expect((screen.getByTestId("developer-ct-field-add-name") as HTMLInputElement).disabled).toBe(
         false,
@@ -2748,7 +2766,7 @@ describe("ContentTypeDetailPanel", () => {
         /already exists/i,
       );
     });
-    expect(screen.getByTestId("developer-ct-lock-status").textContent).toBe("Locked by you");
+    expect(screen.getByTestId("developer-ct-lock-icon").getAttribute("title")).toMatch(/Locked by Admin/i);
     expect(screen.getAllByTestId("developer-ct-field-delete-rx_note")).toHaveLength(1);
   });
 
@@ -2769,7 +2787,7 @@ describe("ContentTypeDetailPanel", () => {
     await waitFor(() => {
       expect(screen.getByTestId("developer-ct-field-delete-rx_note")).toBeTruthy();
     });
-    fireEvent.click(screen.getByTestId("developer-ct-lock"));
+    fireEvent.click(screen.getByTestId("developer-ct-lock-edit"));
     await waitFor(() => {
       expect(
         (screen.getByTestId("developer-ct-field-delete-rx_note") as HTMLButtonElement).disabled,
@@ -2798,7 +2816,7 @@ describe("ContentTypeDetailPanel", () => {
     await waitFor(() => {
       expect(screen.getByTestId("developer-ct-field-delete-rx_note")).toBeTruthy();
     });
-    fireEvent.click(screen.getByTestId("developer-ct-lock"));
+    fireEvent.click(screen.getByTestId("developer-ct-lock-edit"));
     await waitFor(() => {
       expect(
         (screen.getByTestId("developer-ct-field-delete-rx_note") as HTMLButtonElement).disabled,
@@ -2806,9 +2824,9 @@ describe("ContentTypeDetailPanel", () => {
     });
     fireEvent.click(screen.getByTestId("developer-ct-field-delete-rx_note"));
     expect(screen.getByTestId("developer-catalog-confirm-dialog")).toBeTruthy();
-    fireEvent.click(screen.getByTestId("developer-ct-unlock"));
+    fireEvent.click(screen.getByTestId("developer-ct-lock-cancel"));
     await waitFor(() => {
-      expect(screen.getByTestId("developer-ct-lock-status").textContent).toBe("Not locked");
+      expect(screen.getByTestId("developer-ct-lock-icon").getAttribute("title")).toBe("Not locked");
     });
     fireEvent.click(screen.getByTestId("developer-catalog-confirm-submit"));
     await waitFor(() => {
@@ -2840,9 +2858,9 @@ describe("ContentTypeDetailPanel", () => {
     getContentTypeDetail.mockResolvedValue(sampleDetail);
     render(<ContentTypeDetailPanel idOrName="percPage" onBack={() => undefined} />);
     await waitFor(() => {
-      expect((screen.getByTestId("developer-ct-lock") as HTMLButtonElement).disabled).toBe(false);
+      expect((screen.getByTestId("developer-ct-lock-edit") as HTMLButtonElement).disabled).toBe(false);
     });
-    fireEvent.click(screen.getByTestId("developer-ct-lock"));
+    fireEvent.click(screen.getByTestId("developer-ct-lock-edit"));
     await waitFor(() => {
       expect((screen.getByTestId("developer-ct-icon-source") as HTMLSelectElement).disabled).toBe(
         false,
@@ -2854,7 +2872,7 @@ describe("ContentTypeDetailPanel", () => {
     fireEvent.change(screen.getByTestId("developer-ct-icon-value"), {
       target: { value: "rx_resources/images/page.gif" },
     });
-    fireEvent.click(screen.getByTestId("developer-ct-save"));
+    fireEvent.click(screen.getByTestId("developer-ct-lock-save"));
     await waitFor(() => {
       expect(setContentTypeIcon).toHaveBeenCalledWith(
         "percPage",
@@ -2863,11 +2881,13 @@ describe("ContentTypeDetailPanel", () => {
       );
     });
     expect(updateContentTypeDetail).not.toHaveBeenCalled();
-    expect(unlockContentType).not.toHaveBeenCalled();
+    await waitFor(() => {
+      expect(unlockContentType).toHaveBeenCalledWith("percPage");
+    });
     await waitFor(() => {
       expect(screen.getByTestId("developer-ct-detail-notice").textContent).toMatch(/saved/i);
     });
-    expect(screen.getByTestId("developer-ct-lock-status").textContent).toBe("Locked by you");
+    expect(screen.getByTestId("developer-ct-lock-icon").getAttribute("title")).toBe("Not locked");
   });
 
   it("none clears the icon value on save (#4047)", async () => {
@@ -2882,7 +2902,7 @@ describe("ContentTypeDetailPanel", () => {
         "specified",
       );
     });
-    fireEvent.click(screen.getByTestId("developer-ct-lock"));
+    fireEvent.click(screen.getByTestId("developer-ct-lock-edit"));
     await waitFor(() => {
       expect((screen.getByTestId("developer-ct-icon-source") as HTMLSelectElement).disabled).toBe(
         false,
@@ -2892,7 +2912,7 @@ describe("ContentTypeDetailPanel", () => {
       target: { value: "none" },
     });
     expect((screen.getByTestId("developer-ct-icon-value") as HTMLInputElement).value).toBe("");
-    fireEvent.click(screen.getByTestId("developer-ct-save"));
+    fireEvent.click(screen.getByTestId("developer-ct-lock-save"));
     await waitFor(() => {
       expect(setContentTypeIcon).toHaveBeenCalledWith("percPage", "none", "");
     });
@@ -2902,9 +2922,9 @@ describe("ContentTypeDetailPanel", () => {
     getContentTypeDetail.mockResolvedValue(sampleDetail);
     render(<ContentTypeDetailPanel idOrName="percPage" onBack={() => undefined} />);
     await waitFor(() => {
-      expect((screen.getByTestId("developer-ct-lock") as HTMLButtonElement).disabled).toBe(false);
+      expect((screen.getByTestId("developer-ct-lock-edit") as HTMLButtonElement).disabled).toBe(false);
     });
-    fireEvent.click(screen.getByTestId("developer-ct-lock"));
+    fireEvent.click(screen.getByTestId("developer-ct-lock-edit"));
     await waitFor(() => {
       expect((screen.getByTestId("developer-ct-icon-source") as HTMLSelectElement).disabled).toBe(
         false,
@@ -2913,14 +2933,14 @@ describe("ContentTypeDetailPanel", () => {
     fireEvent.change(screen.getByTestId("developer-ct-icon-source"), {
       target: { value: "specified" },
     });
-    fireEvent.click(screen.getByTestId("developer-ct-save"));
+    fireEvent.click(screen.getByTestId("developer-ct-lock-save"));
     await waitFor(() => {
       expect(screen.getByTestId("developer-ct-detail-error").textContent).toMatch(
         /value is required when source is not none/i,
       );
     });
     expect(setContentTypeIcon).not.toHaveBeenCalled();
-    expect(screen.getByTestId("developer-ct-lock-status").textContent).toBe("Locked by you");
+    expect(screen.getByTestId("developer-ct-lock-icon").getAttribute("title")).toMatch(/Locked by Admin/i);
   });
 
   it("clears the held lock when icon PUT returns 409 (#4047)", async () => {
@@ -2932,9 +2952,9 @@ describe("ContentTypeDetailPanel", () => {
     });
     render(<ContentTypeDetailPanel idOrName="percPage" onBack={() => undefined} />);
     await waitFor(() => {
-      expect((screen.getByTestId("developer-ct-lock") as HTMLButtonElement).disabled).toBe(false);
+      expect((screen.getByTestId("developer-ct-lock-edit") as HTMLButtonElement).disabled).toBe(false);
     });
-    fireEvent.click(screen.getByTestId("developer-ct-lock"));
+    fireEvent.click(screen.getByTestId("developer-ct-lock-edit"));
     await waitFor(() => {
       expect((screen.getByTestId("developer-ct-icon-source") as HTMLSelectElement).disabled).toBe(
         false,
@@ -2946,7 +2966,7 @@ describe("ContentTypeDetailPanel", () => {
     fireEvent.change(screen.getByTestId("developer-ct-icon-value"), {
       target: { value: "item_file_attachment" },
     });
-    fireEvent.click(screen.getByTestId("developer-ct-save"));
+    fireEvent.click(screen.getByTestId("developer-ct-lock-save"));
     await waitFor(() => {
       expect(screen.getByTestId("developer-ct-detail-error").textContent).toContain(
         "Could not save icon strategy.",
@@ -2957,7 +2977,7 @@ describe("ContentTypeDetailPanel", () => {
       "fromFileField",
       "item_file_attachment",
     );
-    expect(screen.getByTestId("developer-ct-lock-status").textContent).toBe("Not locked");
+    expect(screen.getByTestId("developer-ct-lock-icon").getAttribute("title")).toBe("Not locked");
     expect((screen.getByTestId("developer-ct-icon-source") as HTMLSelectElement).disabled).toBe(
       true,
     );
@@ -3003,9 +3023,9 @@ describe("ContentTypeDetailPanel", () => {
     });
     render(<ContentTypeDetailPanel idOrName="percPage" onBack={() => undefined} />);
     await waitFor(() => {
-      expect((screen.getByTestId("developer-ct-lock") as HTMLButtonElement).disabled).toBe(false);
+      expect((screen.getByTestId("developer-ct-lock-edit") as HTMLButtonElement).disabled).toBe(false);
     });
-    fireEvent.click(screen.getByTestId("developer-ct-lock"));
+    fireEvent.click(screen.getByTestId("developer-ct-lock-edit"));
     await waitFor(() => {
       expect((screen.getByTestId("developer-ct-icon-source") as HTMLSelectElement).disabled).toBe(
         false,
@@ -3017,7 +3037,7 @@ describe("ContentTypeDetailPanel", () => {
     fireEvent.change(screen.getByTestId("developer-ct-icon-value"), {
       target: { value: "rx_resources/images/page.gif" },
     });
-    fireEvent.click(screen.getByTestId("developer-ct-save"));
+    fireEvent.click(screen.getByTestId("developer-ct-lock-save"));
     await waitFor(() => {
       expect(screen.getByTestId("developer-ct-detail-error").textContent).toContain(
         "Could not save icon strategy.",
@@ -3030,7 +3050,7 @@ describe("ContentTypeDetailPanel", () => {
     expect((screen.getByTestId("developer-ct-icon-value") as HTMLInputElement).value).toBe(
       "rx_resources/images/page.gif",
     );
-    expect(screen.getByTestId("developer-ct-lock-status").textContent).toBe("Locked by you");
+    expect(screen.getByTestId("developer-ct-lock-icon").getAttribute("title")).toMatch(/Locked by Admin/i);
     expect((screen.getByTestId("developer-ct-icon-source") as HTMLSelectElement).disabled).toBe(
       false,
     );
@@ -3057,26 +3077,24 @@ describe("ContentTypeDetailPanel", () => {
     getContentTypeDetail.mockResolvedValue(sampleDetail);
     render(<ContentTypeDetailPanel idOrName="percPage" onBack={() => undefined} />);
     await waitFor(() => {
-      expect((screen.getByTestId("developer-ct-lock") as HTMLButtonElement).disabled).toBe(
+      expect((screen.getByTestId("developer-ct-lock-edit") as HTMLButtonElement).disabled).toBe(
         false,
       );
     });
-    fireEvent.click(screen.getByTestId("developer-ct-lock"));
+    fireEvent.click(screen.getByTestId("developer-ct-lock-edit"));
     await waitFor(() => {
-      expect(screen.getByTestId("developer-ct-lock-status").textContent).toBe(
-        "Locked by you",
-      );
+      expect(screen.getByTestId("developer-ct-lock-icon").getAttribute("title")).toMatch(/Locked by Admin/i);
     });
     fireEvent.change(screen.getByTestId("developer-ct-name"), {
       target: { value: "percRenamedPage" },
     });
-    expect((screen.getByTestId("developer-ct-save") as HTMLButtonElement).disabled).toBe(
+    expect((screen.getByTestId("developer-ct-lock-save") as HTMLButtonElement).disabled).toBe(
       true,
     );
     expect((screen.getByTestId("developer-ct-rename") as HTMLButtonElement).disabled).toBe(
       false,
     );
-    fireEvent.click(screen.getByTestId("developer-ct-save"));
+    fireEvent.click(screen.getByTestId("developer-ct-lock-save"));
     expect(updateContentTypeDetail).not.toHaveBeenCalled();
   });
 
@@ -3084,11 +3102,11 @@ describe("ContentTypeDetailPanel", () => {
     getContentTypeDetail.mockResolvedValue(sampleDetail);
     render(<ContentTypeDetailPanel idOrName="percPage" onBack={() => undefined} />);
     await waitFor(() => {
-      expect((screen.getByTestId("developer-ct-lock") as HTMLButtonElement).disabled).toBe(
+      expect((screen.getByTestId("developer-ct-lock-edit") as HTMLButtonElement).disabled).toBe(
         false,
       );
     });
-    fireEvent.click(screen.getByTestId("developer-ct-lock"));
+    fireEvent.click(screen.getByTestId("developer-ct-lock-edit"));
     await waitFor(() => {
       expect((screen.getByTestId("developer-ct-name") as HTMLInputElement).disabled).toBe(
         false,
@@ -3120,15 +3138,13 @@ describe("ContentTypeDetailPanel", () => {
       />,
     );
     await waitFor(() => {
-      expect((screen.getByTestId("developer-ct-lock") as HTMLButtonElement).disabled).toBe(
+      expect((screen.getByTestId("developer-ct-lock-edit") as HTMLButtonElement).disabled).toBe(
         false,
       );
     });
-    fireEvent.click(screen.getByTestId("developer-ct-lock"));
+    fireEvent.click(screen.getByTestId("developer-ct-lock-edit"));
     await waitFor(() => {
-      expect(screen.getByTestId("developer-ct-lock-status").textContent).toBe(
-        "Locked by you",
-      );
+      expect(screen.getByTestId("developer-ct-lock-icon").getAttribute("title")).toMatch(/Locked by Admin/i);
     });
     fireEvent.change(screen.getByTestId("developer-ct-name"), {
       target: { value: "percRenamedPage" },
@@ -3144,9 +3160,7 @@ describe("ContentTypeDetailPanel", () => {
     expect(screen.getByTestId("developer-ct-detail-name").textContent).toContain(
       "percRenamedPage",
     );
-    expect(screen.getByTestId("developer-ct-lock-status").textContent).toBe(
-      "Locked by you",
-    );
+    expect(screen.getByTestId("developer-ct-lock-icon").getAttribute("title")).toMatch(/Locked by Admin/i);
     expect(lockContentType).toHaveBeenCalledTimes(1);
   });
 
@@ -3159,11 +3173,11 @@ describe("ContentTypeDetailPanel", () => {
     });
     render(<ContentTypeDetailPanel idOrName="percPage" onBack={() => undefined} />);
     await waitFor(() => {
-      expect((screen.getByTestId("developer-ct-lock") as HTMLButtonElement).disabled).toBe(
+      expect((screen.getByTestId("developer-ct-lock-edit") as HTMLButtonElement).disabled).toBe(
         false,
       );
     });
-    fireEvent.click(screen.getByTestId("developer-ct-lock"));
+    fireEvent.click(screen.getByTestId("developer-ct-lock-edit"));
     await waitFor(() => {
       expect((screen.getByTestId("developer-ct-name") as HTMLInputElement).disabled).toBe(
         false,
@@ -3193,11 +3207,11 @@ describe("ContentTypeDetailPanel", () => {
     });
     render(<ContentTypeDetailPanel idOrName="percPage" onBack={() => undefined} />);
     await waitFor(() => {
-      expect((screen.getByTestId("developer-ct-lock") as HTMLButtonElement).disabled).toBe(
+      expect((screen.getByTestId("developer-ct-lock-edit") as HTMLButtonElement).disabled).toBe(
         false,
       );
     });
-    fireEvent.click(screen.getByTestId("developer-ct-lock"));
+    fireEvent.click(screen.getByTestId("developer-ct-lock-edit"));
     await waitFor(() => {
       expect((screen.getByTestId("developer-ct-name") as HTMLInputElement).disabled).toBe(
         false,
@@ -3227,11 +3241,11 @@ describe("ContentTypeDetailPanel", () => {
     });
     render(<ContentTypeDetailPanel idOrName="percPage" onBack={() => undefined} />);
     await waitFor(() => {
-      expect((screen.getByTestId("developer-ct-lock") as HTMLButtonElement).disabled).toBe(
+      expect((screen.getByTestId("developer-ct-lock-edit") as HTMLButtonElement).disabled).toBe(
         false,
       );
     });
-    fireEvent.click(screen.getByTestId("developer-ct-lock"));
+    fireEvent.click(screen.getByTestId("developer-ct-lock-edit"));
     await waitFor(() => {
       expect((screen.getByTestId("developer-ct-name") as HTMLInputElement).disabled).toBe(
         false,
@@ -3258,11 +3272,11 @@ describe("ContentTypeDetailPanel", () => {
     });
     render(<ContentTypeDetailPanel idOrName="percPage" onBack={() => undefined} />);
     await waitFor(() => {
-      expect((screen.getByTestId("developer-ct-lock") as HTMLButtonElement).disabled).toBe(
+      expect((screen.getByTestId("developer-ct-lock-edit") as HTMLButtonElement).disabled).toBe(
         false,
       );
     });
-    fireEvent.click(screen.getByTestId("developer-ct-lock"));
+    fireEvent.click(screen.getByTestId("developer-ct-lock-edit"));
     await waitFor(() => {
       expect((screen.getByTestId("developer-ct-name") as HTMLInputElement).disabled).toBe(
         false,
@@ -3294,11 +3308,11 @@ describe("ContentTypeDetailPanel", () => {
     expect(input.value).toBe("Note:");
     fireEvent.change(input, { target: { value: "Headline" } });
     expect(input.value).toBe("Note:");
-    expect((screen.getByTestId("developer-ct-save") as HTMLButtonElement).disabled).toBe(true);
+    expect((screen.getByTestId("developer-ct-lock-save") as HTMLButtonElement).disabled).toBe(true);
     expect(updateContentTypeDetail).not.toHaveBeenCalled();
   });
 
-  it("saves a local field display label after lock and keeps the lock (#4463)", async () => {
+  it("saves a local field display label after lock and releases the lock (#4463)", async () => {
     getContentTypeDetail.mockResolvedValue({
       ...sampleDetail,
       fields: [{ name: "rx_note", fieldType: "local", label: "Note:", searchable: true }],
@@ -3310,9 +3324,9 @@ describe("ContentTypeDetailPanel", () => {
     }));
     render(<ContentTypeDetailPanel idOrName="percPage" onBack={() => undefined} />);
     await waitFor(() => {
-      expect((screen.getByTestId("developer-ct-lock") as HTMLButtonElement).disabled).toBe(false);
+      expect((screen.getByTestId("developer-ct-lock-edit") as HTMLButtonElement).disabled).toBe(false);
     });
-    fireEvent.click(screen.getByTestId("developer-ct-lock"));
+    fireEvent.click(screen.getByTestId("developer-ct-lock-edit"));
     await waitFor(() => {
       expect(
         (screen.getByTestId("developer-ct-field-label-rx_note") as HTMLInputElement).disabled,
@@ -3321,7 +3335,7 @@ describe("ContentTypeDetailPanel", () => {
     fireEvent.change(screen.getByTestId("developer-ct-field-label-rx_note"), {
       target: { value: "Headline" },
     });
-    fireEvent.click(screen.getByTestId("developer-ct-save"));
+    fireEvent.click(screen.getByTestId("developer-ct-lock-save"));
     await waitFor(() => {
       expect(updateContentTypeDetail).toHaveBeenCalledWith(
         "percPage",
@@ -3330,11 +3344,13 @@ describe("ContentTypeDetailPanel", () => {
         }),
       );
     });
-    expect(unlockContentType).not.toHaveBeenCalled();
+    await waitFor(() => {
+      expect(unlockContentType).toHaveBeenCalledWith("percPage");
+    });
     await waitFor(() => {
       expect(screen.getByTestId("developer-ct-detail-notice").textContent).toMatch(/saved/i);
     });
-    expect(screen.getByTestId("developer-ct-lock-status").textContent).toBe("Locked by you");
+    expect(screen.getByTestId("developer-ct-lock-icon").getAttribute("title")).toBe("Not locked");
     expect(
       (screen.getByTestId("developer-ct-field-label-rx_note") as HTMLInputElement).value,
     ).toBe("Headline:");
@@ -3347,9 +3363,9 @@ describe("ContentTypeDetailPanel", () => {
     });
     render(<ContentTypeDetailPanel idOrName="percPage" onBack={() => undefined} />);
     await waitFor(() => {
-      expect((screen.getByTestId("developer-ct-lock") as HTMLButtonElement).disabled).toBe(false);
+      expect((screen.getByTestId("developer-ct-lock-edit") as HTMLButtonElement).disabled).toBe(false);
     });
-    fireEvent.click(screen.getByTestId("developer-ct-lock"));
+    fireEvent.click(screen.getByTestId("developer-ct-lock-edit"));
     await waitFor(() => {
       expect(
         (screen.getByTestId("developer-ct-field-label-rx_note") as HTMLInputElement).disabled,
@@ -3358,14 +3374,14 @@ describe("ContentTypeDetailPanel", () => {
     fireEvent.change(screen.getByTestId("developer-ct-field-label-rx_note"), {
       target: { value: "   " },
     });
-    fireEvent.click(screen.getByTestId("developer-ct-save"));
+    fireEvent.click(screen.getByTestId("developer-ct-lock-save"));
     await waitFor(() => {
       expect(screen.getByTestId("developer-ct-detail-error").textContent).toContain(
         DEV_MSG.CT_FIELD_LABEL_BLANK,
       );
     });
     expect(updateContentTypeDetail).not.toHaveBeenCalled();
-    expect(screen.getByTestId("developer-ct-lock-status").textContent).toBe("Locked by you");
+    expect(screen.getByTestId("developer-ct-lock-icon").getAttribute("title")).toMatch(/Locked by Admin/i);
   });
 
   it("does not expose an editable label on system fields (#4463)", async () => {
@@ -3375,9 +3391,9 @@ describe("ContentTypeDetailPanel", () => {
     });
     render(<ContentTypeDetailPanel idOrName="percPage" onBack={() => undefined} />);
     await waitFor(() => {
-      expect((screen.getByTestId("developer-ct-lock") as HTMLButtonElement).disabled).toBe(false);
+      expect((screen.getByTestId("developer-ct-lock-edit") as HTMLButtonElement).disabled).toBe(false);
     });
-    fireEvent.click(screen.getByTestId("developer-ct-lock"));
+    fireEvent.click(screen.getByTestId("developer-ct-lock-edit"));
     await waitFor(() => {
       expect(screen.getByTestId("developer-ct-field-origin-sys_title").textContent).toBe("system");
     });
@@ -3396,7 +3412,7 @@ describe("ContentTypeDetailPanel", () => {
         true,
       );
     });
-    fireEvent.click(screen.getByTestId("developer-ct-lock"));
+    fireEvent.click(screen.getByTestId("developer-ct-lock-edit"));
     await waitFor(() => {
       expect((screen.getByTestId("developer-ct-field-down-sys_title") as HTMLButtonElement).disabled).toBe(
         false,
@@ -3420,7 +3436,7 @@ describe("ContentTypeDetailPanel", () => {
       label: body.label,
       description: body.description,
     }));
-    fireEvent.click(screen.getByTestId("developer-ct-save"));
+    fireEvent.click(screen.getByTestId("developer-ct-lock-save"));
     await waitFor(() => {
       expect(updateContentTypeDetail).toHaveBeenCalled();
     });
@@ -3446,23 +3462,23 @@ describe("ContentTypeDetailPanel", () => {
     updateContentTypeDetail.mockRejectedValue({ status: 403, statusText: "Forbidden", body: null });
     render(<ContentTypeDetailPanel idOrName="percPage" onBack={() => undefined} />);
     await waitFor(() => {
-      expect((screen.getByTestId("developer-ct-lock") as HTMLButtonElement).disabled).toBe(false);
+      expect((screen.getByTestId("developer-ct-lock-edit") as HTMLButtonElement).disabled).toBe(false);
     });
-    fireEvent.click(screen.getByTestId("developer-ct-lock"));
+    fireEvent.click(screen.getByTestId("developer-ct-lock-edit"));
     await waitFor(() => {
       expect((screen.getByTestId("developer-ct-field-down-sys_title") as HTMLButtonElement).disabled).toBe(
         false,
       );
     });
     fireEvent.click(screen.getByTestId("developer-ct-field-down-sys_title"));
-    fireEvent.click(screen.getByTestId("developer-ct-save"));
+    fireEvent.click(screen.getByTestId("developer-ct-lock-save"));
     await waitFor(() => {
       expect(screen.getByTestId("developer-ct-detail-error").textContent).toContain("403");
     });
     expect(
       screen.getAllByTestId("developer-ct-field-row").map((row) => row.getAttribute("data-field-name")),
     ).toEqual(["rx_note", "sys_title"]);
-    expect(screen.getByTestId("developer-ct-lock-status").textContent).toBe("Locked by you");
+    expect(screen.getByTestId("developer-ct-lock-icon").getAttribute("title")).toMatch(/Locked by Admin/i);
   });
 
   it("reorders child field-set fields on save with fieldSet sequences (#6464)", async () => {
@@ -3496,7 +3512,7 @@ describe("ContentTypeDetailPanel", () => {
         (screen.getByTestId("developer-ct-child-field-down-rx_ka") as HTMLButtonElement).disabled,
       ).toBe(true);
     });
-    fireEvent.click(screen.getByTestId("developer-ct-lock"));
+    fireEvent.click(screen.getByTestId("developer-ct-lock-edit"));
     await waitFor(() => {
       expect(
         (screen.getByTestId("developer-ct-child-field-down-rx_ka") as HTMLButtonElement).disabled,
@@ -3524,7 +3540,7 @@ describe("ContentTypeDetailPanel", () => {
       label: body.label,
       description: body.description,
     }));
-    fireEvent.click(screen.getByTestId("developer-ct-save"));
+    fireEvent.click(screen.getByTestId("developer-ct-lock-save"));
     await waitFor(() => {
       expect(updateContentTypeDetail).toHaveBeenCalled();
     });
@@ -3562,7 +3578,7 @@ describe("ContentTypeDetailPanel", () => {
     expect(screen.queryByTestId("developer-ct-set-description-editor")).toBeNull();
     expect(updateContentTypeDetail).not.toHaveBeenCalled();
 
-    fireEvent.click(screen.getByTestId("developer-ct-lock"));
+    fireEvent.click(screen.getByTestId("developer-ct-lock-edit"));
     await waitFor(() => {
       expect((screen.getByTestId("developer-ct-set-description-edit") as HTMLButtonElement).disabled).toBe(
         false,
@@ -3617,9 +3633,9 @@ describe("ContentTypeDetailPanel", () => {
     updateContentTypeDetail.mockResolvedValue({ ...sampleDetail, description: "" });
     render(<ContentTypeDetailPanel idOrName="percPage" onBack={() => undefined} />);
     await waitFor(() => {
-      expect((screen.getByTestId("developer-ct-lock") as HTMLButtonElement).disabled).toBe(false);
+      expect((screen.getByTestId("developer-ct-lock-edit") as HTMLButtonElement).disabled).toBe(false);
     });
-    fireEvent.click(screen.getByTestId("developer-ct-lock"));
+    fireEvent.click(screen.getByTestId("developer-ct-lock-edit"));
     await waitFor(() => {
       expect((screen.getByTestId("developer-ct-set-description-edit") as HTMLButtonElement).disabled).toBe(
         false,
@@ -3660,7 +3676,7 @@ describe("ContentTypeDetailPanel", () => {
       );
       expect((screen.getByTestId("developer-ct-description") as HTMLInputElement).value).toBe("");
       expect((screen.getByTestId("developer-ct-label") as HTMLInputElement).value).toBe("Page");
-      expect(screen.getByTestId("developer-ct-lock-status").textContent).toBe("Locked by you");
+      expect(screen.getByTestId("developer-ct-lock-icon").getAttribute("title")).toMatch(/Locked by Admin/i);
       fireEvent.click(screen.getByTestId("developer-ct-set-description-cancel"));
     }
   });
@@ -3678,9 +3694,9 @@ describe("ContentTypeDetailPanel", () => {
     });
     render(<ContentTypeDetailPanel idOrName="percPage" onBack={() => undefined} />);
     await waitFor(() => {
-      expect((screen.getByTestId("developer-ct-lock") as HTMLButtonElement).disabled).toBe(false);
+      expect((screen.getByTestId("developer-ct-lock-edit") as HTMLButtonElement).disabled).toBe(false);
     });
-    fireEvent.click(screen.getByTestId("developer-ct-lock"));
+    fireEvent.click(screen.getByTestId("developer-ct-lock-edit"));
     await waitFor(() => {
       expect((screen.getByTestId("developer-ct-set-description-edit") as HTMLButtonElement).disabled).toBe(
         false,
@@ -3723,7 +3739,7 @@ describe("ContentTypeDetailPanel", () => {
     expect(screen.queryByTestId("developer-ct-set-label-editor")).toBeNull();
     expect(updateContentTypeDetail).not.toHaveBeenCalled();
 
-    fireEvent.click(screen.getByTestId("developer-ct-lock"));
+    fireEvent.click(screen.getByTestId("developer-ct-lock-edit"));
     await waitFor(() => {
       expect((screen.getByTestId("developer-ct-set-label-edit") as HTMLButtonElement).disabled).toBe(
         false,
@@ -3778,9 +3794,9 @@ describe("ContentTypeDetailPanel", () => {
     updateContentTypeDetail.mockResolvedValue({ ...sampleDetail, label: "" });
     render(<ContentTypeDetailPanel idOrName="percPage" onBack={() => undefined} />);
     await waitFor(() => {
-      expect((screen.getByTestId("developer-ct-lock") as HTMLButtonElement).disabled).toBe(false);
+      expect((screen.getByTestId("developer-ct-lock-edit") as HTMLButtonElement).disabled).toBe(false);
     });
-    fireEvent.click(screen.getByTestId("developer-ct-lock"));
+    fireEvent.click(screen.getByTestId("developer-ct-lock-edit"));
     await waitFor(() => {
       expect((screen.getByTestId("developer-ct-set-label-edit") as HTMLButtonElement).disabled).toBe(
         false,
@@ -3829,7 +3845,7 @@ describe("ContentTypeDetailPanel", () => {
       expect((screen.getByTestId("developer-ct-description") as HTMLInputElement).value).toBe(
         "Page type",
       );
-      expect(screen.getByTestId("developer-ct-lock-status").textContent).toBe("Locked by you");
+      expect(screen.getByTestId("developer-ct-lock-icon").getAttribute("title")).toMatch(/Locked by Admin/i);
       fireEvent.click(screen.getByTestId("developer-ct-set-label-cancel"));
     }
   });
@@ -3848,9 +3864,9 @@ describe("ContentTypeDetailPanel", () => {
     });
     render(<ContentTypeDetailPanel idOrName="percPage" onBack={() => undefined} />);
     await waitFor(() => {
-      expect((screen.getByTestId("developer-ct-lock") as HTMLButtonElement).disabled).toBe(false);
+      expect((screen.getByTestId("developer-ct-lock-edit") as HTMLButtonElement).disabled).toBe(false);
     });
-    fireEvent.click(screen.getByTestId("developer-ct-lock"));
+    fireEvent.click(screen.getByTestId("developer-ct-lock-edit"));
     await waitFor(() => {
       expect((screen.getByTestId("developer-ct-set-label-edit") as HTMLButtonElement).disabled).toBe(
         false,
@@ -3917,7 +3933,7 @@ describe("ContentTypeDetailPanel", () => {
     expect(screen.queryByTestId("developer-ct-field-required-editor")).toBeNull();
     expect(updateContentTypeDetail).not.toHaveBeenCalled();
 
-    fireEvent.click(screen.getByTestId("developer-ct-lock"));
+    fireEvent.click(screen.getByTestId("developer-ct-lock-edit"));
     await waitFor(() => {
       expect((screen.getByTestId("developer-ct-field-required-edit") as HTMLButtonElement).disabled).toBe(
         false,
@@ -3999,9 +4015,9 @@ describe("ContentTypeDetailPanel", () => {
     });
     render(<ContentTypeDetailPanel idOrName="percPage" onBack={() => undefined} />);
     await waitFor(() => {
-      expect((screen.getByTestId("developer-ct-lock") as HTMLButtonElement).disabled).toBe(false);
+      expect((screen.getByTestId("developer-ct-lock-edit") as HTMLButtonElement).disabled).toBe(false);
     });
-    fireEvent.click(screen.getByTestId("developer-ct-lock"));
+    fireEvent.click(screen.getByTestId("developer-ct-lock-edit"));
     await waitFor(() => {
       expect((screen.getByTestId("developer-ct-field-required-edit") as HTMLButtonElement).disabled).toBe(
         false,
@@ -4048,7 +4064,7 @@ describe("ContentTypeDetailPanel", () => {
       expect((screen.getByTestId("developer-ct-description") as HTMLInputElement).value).toBe(
         "Page type",
       );
-      expect(screen.getByTestId("developer-ct-lock-status").textContent).toBe("Locked by you");
+      expect(screen.getByTestId("developer-ct-lock-icon").getAttribute("title")).toMatch(/Locked by Admin/i);
       fireEvent.click(screen.getByTestId("developer-ct-field-required-cancel"));
     }
   });
@@ -4067,9 +4083,9 @@ describe("ContentTypeDetailPanel", () => {
     });
     render(<ContentTypeDetailPanel idOrName="percPage" onBack={() => undefined} />);
     await waitFor(() => {
-      expect((screen.getByTestId("developer-ct-lock") as HTMLButtonElement).disabled).toBe(false);
+      expect((screen.getByTestId("developer-ct-lock-edit") as HTMLButtonElement).disabled).toBe(false);
     });
-    fireEvent.click(screen.getByTestId("developer-ct-lock"));
+    fireEvent.click(screen.getByTestId("developer-ct-lock-edit"));
     await waitFor(() => {
       expect((screen.getByTestId("developer-ct-field-required-edit") as HTMLButtonElement).disabled).toBe(
         false,
@@ -4160,7 +4176,7 @@ describe("ContentTypeDetailPanel", () => {
     expect(screen.queryByTestId("developer-ct-field-searchable-editor")).toBeNull();
     expect(updateContentTypeDetail).not.toHaveBeenCalled();
 
-    fireEvent.click(screen.getByTestId("developer-ct-lock"));
+    fireEvent.click(screen.getByTestId("developer-ct-lock-edit"));
     await waitFor(() => {
       expect((screen.getByTestId("developer-ct-field-searchable-edit") as HTMLButtonElement).disabled).toBe(
         false,
@@ -4272,9 +4288,9 @@ describe("ContentTypeDetailPanel", () => {
     });
     render(<ContentTypeDetailPanel idOrName="percPage" onBack={() => undefined} />);
     await waitFor(() => {
-      expect((screen.getByTestId("developer-ct-lock") as HTMLButtonElement).disabled).toBe(false);
+      expect((screen.getByTestId("developer-ct-lock-edit") as HTMLButtonElement).disabled).toBe(false);
     });
-    fireEvent.click(screen.getByTestId("developer-ct-lock"));
+    fireEvent.click(screen.getByTestId("developer-ct-lock-edit"));
     await waitFor(() => {
       expect((screen.getByTestId("developer-ct-field-searchable-edit") as HTMLButtonElement).disabled).toBe(
         false,
@@ -4324,7 +4340,7 @@ describe("ContentTypeDetailPanel", () => {
       expect((screen.getByTestId("developer-ct-description") as HTMLInputElement).value).toBe(
         "Page type",
       );
-      expect(screen.getByTestId("developer-ct-lock-status").textContent).toBe("Locked by you");
+      expect(screen.getByTestId("developer-ct-lock-icon").getAttribute("title")).toMatch(/Locked by Admin/i);
       fireEvent.click(screen.getByTestId("developer-ct-field-searchable-cancel"));
     }
   });
@@ -4357,9 +4373,9 @@ describe("ContentTypeDetailPanel", () => {
     });
     render(<ContentTypeDetailPanel idOrName="percPage" onBack={() => undefined} />);
     await waitFor(() => {
-      expect((screen.getByTestId("developer-ct-lock") as HTMLButtonElement).disabled).toBe(false);
+      expect((screen.getByTestId("developer-ct-lock-edit") as HTMLButtonElement).disabled).toBe(false);
     });
-    fireEvent.click(screen.getByTestId("developer-ct-lock"));
+    fireEvent.click(screen.getByTestId("developer-ct-lock-edit"));
     await waitFor(() => {
       expect((screen.getByTestId("developer-ct-field-searchable-edit") as HTMLButtonElement).disabled).toBe(
         false,
@@ -4396,7 +4412,7 @@ describe("ContentTypeDetailPanel", () => {
     await waitFor(() => {
       expect(screen.getByTestId("developer-ct-set-label-text")).toBeTruthy();
     });
-    fireEvent.click(screen.getByTestId("developer-ct-lock"));
+    fireEvent.click(screen.getByTestId("developer-ct-lock-edit"));
     await waitFor(() => {
       expect(
         (screen.getByTestId("developer-ct-set-label-edit") as HTMLButtonElement).disabled,
@@ -4554,9 +4570,9 @@ describe("ContentTypeDetailPanel", () => {
     expect(screen.getByTestId("developer-ct-tab-properties")).toBeTruthy();
     expect(screen.getByTestId("developer-ct-tab-security")).toBeTruthy();
 
-    fireEvent.click(screen.getByTestId("developer-ct-lock"));
+    fireEvent.click(screen.getByTestId("developer-ct-lock-edit"));
     await waitFor(() => {
-      expect(screen.getByTestId("developer-ct-lock-status").textContent).toMatch(/Locked by you/i);
+      expect(screen.getByTestId("developer-ct-lock-icon").getAttribute("title")).toMatch(/Locked by /i);
     });
 
     fireEvent.click(screen.getByTestId("developer-ct-tab-properties"));
@@ -4570,6 +4586,140 @@ describe("ContentTypeDetailPanel", () => {
     fireEvent.click(screen.getByTestId("developer-ct-tab-properties"));
     expect((screen.getByTestId("developer-ct-label") as HTMLInputElement).value).toBe(
       "Edited Label",
+    );
+  });
+});
+
+describe("ContentTypeDetailPanel Edit / Save / Cancel workflow (#8000)", () => {
+  it("surfaces the lock holder, disables Edit, and retries after conflict", async () => {
+    getContentTypeDetail.mockResolvedValue(sampleDetail);
+    lockContentType.mockRejectedValueOnce({
+      status: 409,
+      statusText: "Conflict",
+      body: { message: "Locked by editor2" },
+    });
+    render(<ContentTypeDetailPanel idOrName="percPage" onBack={() => undefined} />);
+    await waitFor(() => {
+      expect((screen.getByTestId("developer-ct-lock-edit") as HTMLButtonElement).disabled).toBe(
+        false,
+      );
+    });
+    fireEvent.click(screen.getByTestId("developer-ct-lock-edit"));
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-ct-detail-error").textContent).toContain("editor2");
+    });
+    expect((screen.getByTestId("developer-ct-lock-edit") as HTMLButtonElement).disabled).toBe(
+      true,
+    );
+    expect(screen.getByTestId("developer-ct-lock-retry")).toBeTruthy();
+    fireEvent.click(screen.getByTestId("developer-ct-lock-retry"));
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-ct-lock-icon").getAttribute("title")).toMatch(
+        /Locked by Admin/i,
+      );
+    });
+    expect((screen.getByTestId("developer-ct-lock-edit") as HTMLButtonElement).disabled).toBe(
+      true,
+    );
+    expect(screen.queryByTestId("developer-ct-lock-retry")).toBeNull();
+  });
+
+  it("shows lock user, lock time, and last save in the icon toast", async () => {
+    getContentTypeDetail.mockResolvedValue(sampleDetail);
+    lockContentType.mockResolvedValueOnce({
+      locker: "Admin",
+      remainingTime: 30,
+      lockAcquiredTime: "2026-12-10T04:00:00Z",
+    });
+    render(<ContentTypeDetailPanel idOrName="percPage" onBack={() => undefined} />);
+    await waitFor(() => {
+      expect((screen.getByTestId("developer-ct-lock-edit") as HTMLButtonElement).disabled).toBe(
+        false,
+      );
+    });
+    fireEvent.click(screen.getByTestId("developer-ct-lock-edit"));
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-ct-lock-icon").getAttribute("title")).toMatch(
+        /Locked by Admin/i,
+      );
+    });
+    fireEvent.click(screen.getByTestId("developer-ct-lock-icon"));
+    expect(screen.getByTestId("developer-ct-lock-toast-user").textContent).toContain("Admin");
+    expect(screen.getByTestId("developer-ct-lock-toast-at").textContent).toContain("2026");
+    expect(screen.getByTestId("developer-ct-lock-toast-saved").textContent).toContain(
+      "Not saved yet",
+    );
+  });
+
+  it("releases the lock on Save and records the save in the toast", async () => {
+    getContentTypeDetail.mockResolvedValue(sampleDetail);
+    render(<ContentTypeDetailPanel idOrName="percPage" onBack={() => undefined} />);
+    await waitFor(() => {
+      expect((screen.getByTestId("developer-ct-lock-edit") as HTMLButtonElement).disabled).toBe(
+        false,
+      );
+    });
+    fireEvent.click(screen.getByTestId("developer-ct-lock-edit"));
+    await waitFor(() => {
+      expect((screen.getByTestId("developer-ct-description") as HTMLInputElement).disabled).toBe(
+        false,
+      );
+    });
+    fireEvent.change(screen.getByTestId("developer-ct-description"), {
+      target: { value: "Saved description" },
+    });
+    fireEvent.click(screen.getByTestId("developer-ct-lock-save"));
+    await waitFor(() => {
+      expect(unlockContentType).toHaveBeenCalledWith("percPage");
+    });
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-ct-detail-notice").textContent).toMatch(
+        /Saved\. Lock released/i,
+      );
+    });
+    expect(screen.getByTestId("developer-ct-lock-icon").getAttribute("title")).toBe("Not locked");
+    fireEvent.click(screen.getByTestId("developer-ct-lock-edit"));
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-ct-lock-icon").getAttribute("title")).toMatch(
+        /Locked by Admin/i,
+      );
+    });
+    fireEvent.click(screen.getByTestId("developer-ct-lock-icon"));
+    expect(screen.getByTestId("developer-ct-lock-toast-saved").textContent).not.toContain(
+      "Not saved yet",
+    );
+  });
+
+  it("discards unsaved edits and releases the lock on Cancel", async () => {
+    getContentTypeDetail.mockResolvedValue(sampleDetail);
+    render(<ContentTypeDetailPanel idOrName="percPage" onBack={() => undefined} />);
+    await waitFor(() => {
+      expect((screen.getByTestId("developer-ct-lock-edit") as HTMLButtonElement).disabled).toBe(
+        false,
+      );
+    });
+    fireEvent.click(screen.getByTestId("developer-ct-lock-edit"));
+    await waitFor(() => {
+      expect((screen.getByTestId("developer-ct-description") as HTMLInputElement).disabled).toBe(
+        false,
+      );
+    });
+    fireEvent.change(screen.getByTestId("developer-ct-description"), {
+      target: { value: "Discarded description" },
+    });
+    fireEvent.click(screen.getByTestId("developer-ct-lock-cancel"));
+    await waitFor(() => {
+      expect(unlockContentType).toHaveBeenCalledWith("percPage");
+    });
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-ct-detail-notice").textContent).toMatch(/discarded/i);
+    });
+    expect(screen.getByTestId("developer-ct-lock-icon").getAttribute("title")).toBe("Not locked");
+    expect((screen.getByTestId("developer-ct-description") as HTMLInputElement).disabled).toBe(
+      true,
+    );
+    expect((screen.getByTestId("developer-ct-description") as HTMLInputElement).value).toBe(
+      "Page type",
     );
   });
 });

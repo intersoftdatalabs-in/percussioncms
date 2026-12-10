@@ -494,6 +494,10 @@ export type ContentTypeLockSummary = {
   locker?: string;
   remainingTime?: number;
   callerAccessTime?: string;
+  /** ISO-8601 server-stamped acquisition instant (#8000). Absent on older servers. */
+  lockAcquiredTime?: string;
+  /** ISO-8601 last-save instant; reserved, currently unset server-side (#8000). */
+  lastSaveTime?: string;
 };
 
 /** Jackson {@code WRAP_ROOT_VALUE} root for {@code ObjectLockSummary}. */
@@ -521,6 +525,12 @@ export function unwrapObjectLockSummary(payload: unknown): ContentTypeLockSummar
   }
   if (typeof body.callerAccessTime === "string") {
     out.callerAccessTime = body.callerAccessTime;
+  }
+  if (typeof body.lockAcquiredTime === "string") {
+    out.lockAcquiredTime = body.lockAcquiredTime;
+  }
+  if (typeof body.lastSaveTime === "string") {
+    out.lastSaveTime = body.lastSaveTime;
   }
   return out;
 }

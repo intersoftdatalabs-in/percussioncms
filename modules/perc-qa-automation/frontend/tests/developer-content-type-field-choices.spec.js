@@ -158,7 +158,7 @@ async function openContentTypeDetail(page, namePattern) {
     timeout: 15_000,
   });
   try {
-    await expect(page.locator('[data-testid="developer-ct-lock"]')).toBeEnabled({
+    await expect(page.locator('[data-testid="developer-ct-lock-edit"]')).toBeEnabled({
       timeout: 30_000,
     });
   } catch (err) {
@@ -259,14 +259,14 @@ test.describe("Developer content type field choice catalog (CD-07 / #4046)", () 
     await openContentTypeDetail(page);
 
     const typeSelect = page.locator('[data-testid="developer-ct-ch-type"]');
-    const saveBtn = page.locator('[data-testid="developer-ct-save"]');
-    const lockBtn = page.locator('[data-testid="developer-ct-lock"]');
-    const status = page.locator('[data-testid="developer-ct-lock-status"]');
+    const saveBtn = page.locator('[data-testid="developer-ct-lock-save"]');
+    const lockBtn = page.locator('[data-testid="developer-ct-lock-edit"]');
+    const status = page.locator('[data-testid="developer-ct-lock-icon"]');
 
     await expect(page.locator('[data-testid="developer-ct-choices"]')).toBeVisible();
     await expect(typeSelect).toBeDisabled();
     await expect(saveBtn).toBeDisabled();
-    await expect(status).toHaveText(/Not locked/i);
+    await expect(status).toHaveAttribute("title", "Not locked");
 
     await page.route("**/services/contenttypes/**/lock", async (route) => {
       await route.fulfill({
@@ -280,7 +280,7 @@ test.describe("Developer content type field choice catalog (CD-07 / #4046)", () 
     await expect(page.locator('[data-testid="developer-ct-detail-error"]')).toBeVisible({
       timeout: 20_000,
     });
-    await expect(status).toHaveText(/Not locked/i);
+    await expect(status).toHaveAttribute("title", "Not locked");
     await expect(typeSelect).toBeDisabled();
     await expect(saveBtn).toBeDisabled();
 
@@ -298,10 +298,10 @@ test.describe("Developer content type field choice catalog (CD-07 / #4046)", () 
 
     const fieldSelect = page.locator('[data-testid="developer-ct-cp-field"]');
     const typeSelect = page.locator('[data-testid="developer-ct-ch-type"]');
-    const lockBtn = page.locator('[data-testid="developer-ct-lock"]');
-    const saveBtn = page.locator('[data-testid="developer-ct-save"]');
-    const unlockBtn = page.locator('[data-testid="developer-ct-unlock"]');
-    const status = page.locator('[data-testid="developer-ct-lock-status"]');
+    const lockBtn = page.locator('[data-testid="developer-ct-lock-edit"]');
+    const saveBtn = page.locator('[data-testid="developer-ct-lock-save"]');
+    const unlockBtn = page.locator('[data-testid="developer-ct-lock-cancel"]');
+    const status = page.locator('[data-testid="developer-ct-lock-icon"]');
     const notice = page.locator('[data-testid="developer-ct-detail-notice"]');
     const saveError = page.locator('[data-testid="developer-ct-detail-error"]');
 
@@ -340,7 +340,7 @@ test.describe("Developer content type field choice catalog (CD-07 / #4046)", () 
     await expect(typeSelect).toBeDisabled();
     await expect(lockBtn).toBeEnabled();
     await lockBtn.click();
-    await expect(status).toHaveText(/Locked by you/i, { timeout: 20_000 });
+    await expect(status).toHaveAttribute("title", /Locked by/i, { timeout: 20_000 });
     await expect(typeSelect).toBeEnabled();
     await expect(unlockBtn).toBeEnabled();
 
@@ -427,7 +427,7 @@ test.describe("Developer content type field choice catalog (CD-07 / #4046)", () 
       }
       if (await unlockBtn.isEnabled()) {
         await unlockBtn.click();
-        await expect(status).toHaveText(/Not locked/i, { timeout: 20_000 });
+        await expect(status).toHaveAttribute("title", "Not locked", { timeout: 20_000 });
       }
     }
 

@@ -15,11 +15,12 @@
  */
 
 /**
- * Developer Content Type detail lock / save / unlock / enable chrome
- * (#3744 / #3772 / #3781 CD-13 / parent #1690).
+ * Developer Content Type detail Edit / Save / Cancel + lock-status icon
+ * chrome (#8000 slice 1; supersedes #3744 / #3772 / #3781 CD-13 lock model).
  *
- * Admin locks a type, saves a description, toggles enabled via dedicated PUT,
- * then unlocks. Surface-filtered QA:
+ * Admin edits a type (acquires the lock), inspects the lock-status icon
+ * tooltip + toast, saves a description (releases the lock), and cancels an
+ * edit (discards + releases). Surface-filtered QA:
  * <pre>
  *   perc-devctl qa-up
  *   cd modules/perc-qa-automation/frontend
@@ -33,7 +34,7 @@ const { test, expect } = require("@playwright/test");
 const { loginAsAdmin, BASE_URL } = require("./helpers/auth");
 const { catalogRowSelector } = require("./helpers/developer-catalog-selectors");
 
-const MARKER = " [#3744-lock-save]";
+const MARKER = " [#8000-edit-save-cancel]";
 
 function developerContentTypesUrl() {
   const q = new URLSearchParams({
@@ -58,7 +59,7 @@ function unwrapEnabled(payload) {
 }
 
 async function openContentTypeDetail(page, namePattern) {
-  await page.goto(developerContentTypesUrl(), { waitUntil: "networkidle" });
+  await page.goto(developerContentTypesUrl(), { waitFor: "networkidle" });
 
   await expect(page.locator('[data-testid="nav-developer"]')).toBeVisible({
     timeout: 20_000,
@@ -110,7 +111,7 @@ async function openContentTypeDetail(page, namePattern) {
   await expect(page.locator('[data-testid="developer-ct-lock-toolbar"]')).toBeVisible({
     timeout: 30_000,
   });
-  await expect(page.locator('[data-testid="developer-ct-lock"]')).toBeEnabled({
+  await expect(page.locator('[data-testid="developer-ct-lock-edit"]')).toBeEnabled({
     timeout: 30_000,
   });
   await expect(page.locator('[data-testid="developer-ct-enabled"]')).toBeDisabled({
@@ -128,8 +129,10 @@ async function getContentTypeEnabled(page, idOrName) {
   return unwrapEnabled(await res.json());
 }
 
-test.describe("Developer content type lock/save chrome (#3744 / #3772 / #3781)", () => {
-  test("Admin can lock, save a description, and unlock", async ({ page }) => {
+test.describe("Developer content type Edit/Save/Cancel chrome (#8000)", () => {
+  test("Admin can edit, inspect the lock icon toast, save, and cancel-discards", async ({
+    page,
+  }) => {
     test.setTimeout(120_000);
     const pageErrors = [];
     const consoleErrors = [];
@@ -147,24 +150,37 @@ test.describe("Developer content type lock/save chrome (#3744 / #3772 / #3781)",
 
     const desc = page.locator('[data-testid="developer-ct-description"]');
     const enabledBox = page.locator('[data-testid="developer-ct-enabled"]');
-    const lockBtn = page.locator('[data-testid="developer-ct-lock"]');
-    const saveBtn = page.locator('[data-testid="developer-ct-save"]');
-    const unlockBtn = page.locator('[data-testid="developer-ct-unlock"]');
-    const status = page.locator('[data-testid="developer-ct-lock-status"]');
+    const editBtn = page.locator('[data-testid="developer-ct-lock-edit"]');
+    const saveBtn = page.locator('[data-testid="developer-ct-lock-save"]');
+    const cancelBtn = page.locator('[data-testid="developer-ct-lock-cancel"]');
+    const icon = page.locator('[data-testid="developer-ct-lock-icon"]');
+    const toast = page.locator('[data-testid="developer-ct-lock-toast"]');
 
     await expect(page.locator('[data-testid="developer-ct-lock-toolbar"]')).toBeVisible();
-    await expect(lockBtn).toBeEnabled();
+    await expect(editBtn).toBeEnabled();
     await expect(saveBtn).toBeDisabled();
-    await expect(unlockBtn).toBeDisabled();
+    await expect(cancelBtn).toBeDisabled();
     await expect(desc).toBeDisabled();
     await expect(enabledBox).toBeDisabled();
-    await expect(status).toHaveText(/Not locked/i);
+    await expect(icon).toHaveAttribute("title", "Not locked");
 
-    await lockBtn.click();
-    await expect(status).toHaveText(/Locked by you/i, { timeout: 20_000 });
+    await editBtn.click();
+    await expect(icon).toHaveAttribute("title", /Locked by/i, { timeout: 20_000 });
     await expect(desc).toBeEnabled();
     await expect(enabledBox).toBeEnabled();
-    await expect(unlockBtn).toBeEnabled();
+    await expect(cancelBtn).toBeEnabled();
+
+    await icon.click();
+    await expect(toast).toBeVisible({ timeout: 15_000 });
+    await expect(page.locator('[data-testid="developer-ct-lock-toast-user"]')).toContainText(
+      /Admin/i,
+    );
+    await expect(page.locator('[data-testid="developer-ct-lock-toast-at"]')).not.toBeEmpty();
+    await page.screenshot({
+      path: "test-results/live-proof-8007-edit-save-cancel-toast.png",
+    });
+    await page.locator('[data-testid="developer-ct-lock-toast-close"]').click();
+    await expect(toast).toBeHidden();
 
     const original = (await desc.inputValue()).replace(MARKER, "");
     await desc.fill(`${original}${MARKER}`);
@@ -177,7 +193,14 @@ test.describe("Developer content type lock/save chrome (#3744 / #3772 / #3781)",
       throw new Error(`Save failed: ${(await saveError.innerText()).trim()}`);
     }
     await expect(notice).toContainText(/saved/i);
+    await expect(icon).toHaveAttribute("title", "Not locked", { timeout: 20_000 });
+    await expect(desc).toBeDisabled();
+    await expect(enabledBox).toBeDisabled();
+    await expect(saveBtn).toBeDisabled();
+    await expect(editBtn).toBeEnabled();
 
+    await editBtn.click();
+    await expect(icon).toHaveAttribute("title", /Locked by/i, { timeout: 20_000 });
     await desc.fill(original);
     await saveBtn.click();
     await expect(notice.or(saveError).first()).toBeVisible({ timeout: 20_000 });
@@ -185,13 +208,16 @@ test.describe("Developer content type lock/save chrome (#3744 / #3772 / #3781)",
       throw new Error(`Restore save failed: ${(await saveError.innerText()).trim()}`);
     }
     await expect(notice).toContainText(/saved/i);
+    await expect(icon).toHaveAttribute("title", "Not locked", { timeout: 20_000 });
 
-    await unlockBtn.click();
-    await expect(status).toHaveText(/Not locked/i, { timeout: 20_000 });
+    await editBtn.click();
+    await expect(icon).toHaveAttribute("title", /Locked by/i, { timeout: 20_000 });
+    await desc.fill(`${original}${MARKER}`);
+    await cancelBtn.click();
+    await expect(icon).toHaveAttribute("title", "Not locked", { timeout: 20_000 });
     await expect(desc).toBeDisabled();
-    await expect(enabledBox).toBeDisabled();
-    await expect(saveBtn).toBeDisabled();
-    await expect(lockBtn).toBeEnabled();
+    await expect(notice).toContainText(/discard/i);
+    expect(await desc.inputValue()).toBe(original);
 
     expect(pageErrors, `pageerror: ${pageErrors.join(" | ")}`).toEqual([]);
     const unexpectedConsole = consoleErrors.filter(
@@ -203,7 +229,7 @@ test.describe("Developer content type lock/save chrome (#3744 / #3772 / #3781)",
     ).toEqual([]);
   });
 
-  test("Admin lock then toggle enabled persists on GET (#3781 CD-13)", async ({
+  test("Admin edit then toggle enabled persists on GET (#3781 CD-13)", async ({
     page,
   }) => {
     test.setTimeout(120_000);
@@ -225,19 +251,23 @@ test.describe("Developer content type lock/save chrome (#3744 / #3772 / #3781)",
     );
 
     const enabledBox = page.locator('[data-testid="developer-ct-enabled"]');
-    const lockBtn = page.locator('[data-testid="developer-ct-lock"]');
-    const saveBtn = page.locator('[data-testid="developer-ct-save"]');
-    const unlockBtn = page.locator('[data-testid="developer-ct-unlock"]');
-    const status = page.locator('[data-testid="developer-ct-lock-status"]');
+    const editBtn = page.locator('[data-testid="developer-ct-lock-edit"]');
+    const saveBtn = page.locator('[data-testid="developer-ct-lock-save"]');
+    const cancelBtn = page.locator('[data-testid="developer-ct-lock-cancel"]');
+    const icon = page.locator('[data-testid="developer-ct-lock-icon"]');
     const notice = page.locator('[data-testid="developer-ct-detail-notice"]');
     const saveError = page.locator('[data-testid="developer-ct-detail-error"]');
 
     await expect(enabledBox).toBeDisabled();
     await expect(saveBtn).toBeDisabled();
 
-    await lockBtn.click();
-    await expect(status).toHaveText(/Locked by you/i, { timeout: 20_000 });
-    await expect(enabledBox).toBeEnabled();
+    const editAndExpectLocked = async () => {
+      await editBtn.click();
+      await expect(icon).toHaveAttribute("title", /Locked by/i, { timeout: 20_000 });
+      await expect(enabledBox).toBeEnabled();
+    };
+
+    await editAndExpectLocked();
 
     const originalEnabled = await enabledBox.isChecked();
     const typeName = (
@@ -272,6 +302,7 @@ test.describe("Developer content type lock/save chrome (#3744 / #3772 / #3781)",
         );
       }
       await expect(notice).toContainText(/saved/i);
+      await expect(icon).toHaveAttribute("title", "Not locked", { timeout: 20_000 });
       return { status: resp.status(), putBody };
     };
 
@@ -291,6 +322,7 @@ test.describe("Developer content type lock/save chrome (#3744 / #3772 / #3781)",
         `GET enabled after toggle ${putResult.putBody} getEnabled=${afterToggle}`,
       ).toBe(!originalEnabled);
 
+      await editAndExpectLocked();
       await enabledBox.click();
       await saveEnabled("Enable restore failed");
       const restored = await getContentTypeEnabled(page, typeName);
@@ -305,9 +337,9 @@ test.describe("Developer content type lock/save chrome (#3744 / #3772 / #3781)",
             // Best-effort restore so a failed assert does not leave the type disabled.
           }
         }
-        if (await unlockBtn.isEnabled()) {
-          await unlockBtn.click();
-          await expect(status).toHaveText(/Not locked/i, { timeout: 20_000 });
+        if (await cancelBtn.isEnabled()) {
+          await cancelBtn.click();
+          await expect(icon).toHaveAttribute("title", "Not locked", { timeout: 20_000 });
         }
       }
     }
@@ -324,7 +356,7 @@ test.describe("Developer content type lock/save chrome (#3744 / #3772 / #3781)",
     ).toEqual([]);
   });
 
-  test("other-user lock is 409; enabled toggle stays disabled (#3781)", async ({
+  test("other-user lock is 409; edit stays disabled with retry (#3781)", async ({
     page,
   }) => {
     test.setTimeout(120_000);
@@ -340,16 +372,18 @@ test.describe("Developer content type lock/save chrome (#3744 / #3772 / #3781)",
     });
 
     const enabledBox = page.locator('[data-testid="developer-ct-enabled"]');
-    const lockBtn = page.locator('[data-testid="developer-ct-lock"]');
-    const saveBtn = page.locator('[data-testid="developer-ct-save"]');
-    const status = page.locator('[data-testid="developer-ct-lock-status"]');
+    const editBtn = page.locator('[data-testid="developer-ct-lock-edit"]');
+    const saveBtn = page.locator('[data-testid="developer-ct-lock-save"]');
+    const icon = page.locator('[data-testid="developer-ct-lock-icon"]');
 
     await expect(enabledBox).toBeDisabled();
-    await lockBtn.click();
+    await editBtn.click();
     await expect(page.locator('[data-testid="developer-ct-detail-error"]')).toBeVisible({
       timeout: 20_000,
     });
-    await expect(status).toHaveText(/Not locked/i);
+    await expect(icon).toHaveAttribute("title", "Not locked");
+    await expect(editBtn).toBeDisabled();
+    await expect(page.locator('[data-testid="developer-ct-lock-retry"]')).toBeVisible();
     await expect(enabledBox).toBeDisabled();
     await expect(saveBtn).toBeDisabled();
   });

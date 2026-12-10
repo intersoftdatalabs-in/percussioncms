@@ -26,11 +26,14 @@ describe("Developer DEV_MSG i18n keys", () => {
     expect(DEV_MSG.TAB_PROBLEMS).toBe("Problems");
     expect(DEV_MSG.TAB_OBJECT_SORTER).toBe("Object Sorter");
     expect(DEV_MSG.ACL_SAVED).toBe("Object ACL saved.");
-    expect(DEV_MSG.CT_LOCK).toBe("Lock");
+    expect(DEV_MSG.LOCK_EDIT).toBe("Edit");
+    expect(DEV_MSG.LOCK_SAVE).toBe("Save");
+    expect(DEV_MSG.LOCK_CANCEL).toBe("Cancel");
+    expect(DEV_MSG.LOCK_ICON_LOCKED_LABEL).toBe("Locked. Activate for lock details.");
+    expect(DEV_MSG.LOCK_ICON_UNLOCKED_LABEL).toBe("Not locked");
     expect(DEV_MSG.CT_RETRY).toBe("Retry");
     expect(DEV_MSG.TPL_RETRY).toBe("Retry");
-    expect(DEV_MSG.CT_UNLOCK).toBe("Unlock");
-    expect(DEV_MSG.CT_LOCKED).toBe("Locked by you");
+    expect(DEV_MSG.CT_EDIT_DISCARDED).toBe("Changes discarded. Lock released.");
     expect(DEV_MSG.CT_FORM_SEARCH_INDEXING).toBe("Search indexing");
     expect(DEV_MSG.CT_FORM_HIDE_FROM_MENU).toBe("Hide from menu");
     expect(DEV_MSG.CT_SI_LOAD_ERROR).toBe("Could not load search indexing. Default is on.");
