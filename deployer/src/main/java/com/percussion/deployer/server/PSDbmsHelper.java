@@ -56,6 +56,7 @@ import com.percussion.utils.jndi.PSServerJdbcDbmsDef;
 import com.percussion.xml.PSXmlDocumentBuilder;
 import java.io.File;
 import java.io.FileInputStream;
+import java.nio.file.Path;
 import java.sql.Connection;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
@@ -982,6 +983,21 @@ public class PSDbmsHelper {
   }
 
   /**
+   * Resolves the system table schema file under the given server root directory.
+   *
+   * @param rxDir the server root directory, may not be {@code null}.
+   * @return the resolved {@code sys_cmsTableDef.xml} file, never {@code null}.
+   */
+  static File getSystemTableSchemaFile(File rxDir) {
+    if (rxDir == null) {
+      throw new IllegalArgumentException("rxDir may not be null");
+    }
+    Path schemaPath =
+        rxDir.toPath().resolve(PSServer.SERVER_DIR).resolve(SYSTEM_TABLE_SCHEMA_FILE);
+    return schemaPath.toFile();
+  }
+
+  /**
    * Loads the system table defintions if they have not yet been loaded.
    *
    * @throws PSDeployException if there are any errors.
@@ -989,10 +1005,7 @@ public class PSDbmsHelper {
   private void loadSystemTableDefs() throws PSDeployException {
     if (m_systemTables == null) {
       m_systemTables = new HashSet<>();
-      File schemaFile =
-          new File(
-              PSServer.getRxDir().getAbsolutePath() + "/" + PSServer.SERVER_DIR,
-              SYSTEM_TABLE_SCHEMA_FILE);
+      File schemaFile = getSystemTableSchemaFile(PSServer.getRxDir());
       Document schemaDoc = getXmlDocumentFromFile(schemaFile);
       try {
         PSJdbcTableSchemaCollection schemaColl =
