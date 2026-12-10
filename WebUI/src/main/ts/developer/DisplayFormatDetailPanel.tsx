@@ -17,6 +17,7 @@
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { detailSectionGroup } from "./catalogStyles";
 import { DeveloperObjectEditor, type DeveloperObjectTab } from "./DeveloperObjectEditor";
+import { DeveloperSlushBucket } from "./DeveloperSlushBucket";
 import { useDeveloperDetailActive } from "./DeveloperShellContext";
 import { captureDialogOpener } from "../architecture/useDialogEscape";
 import { isApiError } from "../api/client";
@@ -1424,31 +1425,45 @@ export function DisplayFormatDetailPanel({
             />
             {DEV_MSG.DF_COMMUNITIES_ALL}
           </label>
-          <ul style={{ listStyle: "none", margin: 0, padding: 0 }}>
-            {communityCatalog.map((c, i) => {
+          <DeveloperSlushBucket
+            testIdPrefix="developer-df-comm-slush"
+            items={communityCatalog.map((c, i) => {
               const key = communityWireKey(c) || `comm-${i}`;
               const checked =
                 !allCommunities &&
                 [...selectedCommunityKeys].some(
                   (k) => k === key || k === c.name || (c.id != null && k === String(c.id)),
                 );
-              return (
-                <li key={key} style={{ marginBottom: "4px" }}>
-                  <label style={{ display: "flex", alignItems: "center", gap: "8px" }}>
-                    <input
-                      type="checkbox"
-                      data-testid={`developer-df-community-${c.name || key}`}
-                      data-community-key={key}
-                      checked={checked}
-                      disabled={busy || allCommunities}
-                      onChange={(e) => handleToggleCommunity(c, e.target.checked)}
-                    />
-                    {c.label || c.name || key}
-                  </label>
-                </li>
-              );
+              return {
+                key,
+                label: c.label || c.name || key,
+                subtitle: c.name || undefined,
+                selected: checked,
+                checkboxTestId: `developer-df-community-${c.name || key}`,
+                checkboxAriaLabel: c.label || c.name || key,
+                dataAttributes: { "data-community-key": key },
+              };
             })}
-          </ul>
+            disabled={busy || allCommunities}
+            onToggle={(key, nextSelected) => {
+              const idx = communityCatalog.findIndex(
+                (c, i) => (communityWireKey(c) || `comm-${i}`) === key,
+              );
+              if (idx >= 0) {
+                handleToggleCommunity(communityCatalog[idx], nextSelected);
+              }
+            }}
+            onToggleMany={(keys, nextSelected) => {
+              for (const k of keys) {
+                const idx = communityCatalog.findIndex(
+                  (c, i) => (communityWireKey(c) || `comm-${i}`) === k,
+                );
+                if (idx >= 0) {
+                  handleToggleCommunity(communityCatalog[idx], nextSelected);
+                }
+              }
+            }}
+          />
           <button
             type="button"
             data-testid="developer-df-communities-save"

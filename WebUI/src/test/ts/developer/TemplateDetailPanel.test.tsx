@@ -2187,8 +2187,10 @@ describe("TemplateDetailPanel", () => {
     fireEvent.click(screen.getByTestId("developer-tpl-tab-slots"));
     const filter = screen.getByTestId("developer-tpl-slot-filter");
     fireEvent.change(filter, { target: { value: "does-not-exist" } });
-    expect(screen.queryByTestId("developer-tpl-slots-table")).toBeNull();
+    expect(screen.getByTestId("developer-tpl-slot-slush-available-empty")).toBeTruthy();
+    expect(screen.getByTestId("developer-tpl-slot-slush-selected-empty")).toBeTruthy();
     fireEvent.change(filter, { target: { value: "target" } });
+    expect(screen.queryByTestId("developer-tpl-slot-slush-selected-empty")).toBeNull();
     expect(screen.getByTestId("developer-tpl-slots-table")).toBeTruthy();
   });
 });

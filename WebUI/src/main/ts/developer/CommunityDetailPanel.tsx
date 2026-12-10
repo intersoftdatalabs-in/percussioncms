@@ -18,6 +18,7 @@
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { detailSectionGroup } from "./catalogStyles";
 import { DeveloperObjectEditor, type DeveloperObjectTab } from "./DeveloperObjectEditor";
+import { DeveloperSlushBucket } from "./DeveloperSlushBucket";
 import { useDeveloperDetailActive } from "./DeveloperShellContext";
 import { captureDialogOpener } from "../architecture/useDialogEscape";
 import { isApiError } from "../api/client";
@@ -1216,47 +1217,48 @@ export function CommunityDetailPanel({
               </p>
             ) : null}
             {!nsdLoading && !nsdError && searchCatalog.length > 0 ? (
-              <div style={{ overflowX: "auto" }}>
-                <table
-                  data-testid="developer-comm-nsd-table"
-                  style={{
-                    width: "100%",
-                    borderCollapse: "collapse",
-                    fontSize: "0.95rem",
-                  }}
-                >
-                  <thead>
-                    <tr style={tableHeaderRow}>
-                      <th style={{ padding: "8px" }}>{DEV_MSG.COMM_NSD_COL_INCLUDE}</th>
-                      <th style={{ padding: "8px" }}>{DEV_MSG.COMM_NSD_COL_NAME}</th>
-                      <th style={{ padding: "8px" }}>{DEV_MSG.COMM_NSD_COL_LABEL}</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {searchCatalog.map((row, i) => {
-                      const key = searchRefPrimaryKey(row) || `nsd-idx:${i}`;
-                      const checked = searchRefIsSelected(row, nsdSelectedKeys);
-                      return (
-                        <tr key={key} style={tableRow}>
-                          <td style={{ padding: "8px" }}>
-                            <input
-                              type="checkbox"
-                              data-testid={`developer-comm-nsd-check-${key}`}
-                              checked={checked}
-                              onChange={() => toggleNsd(row)}
-                              aria-label={`Include search ${row.name || row.label || key}`}
-                            />
-                          </td>
-                          <td style={{ padding: "8px", fontFamily: "monospace" }}>
-                            {row.name || "—"}
-                          </td>
-                          <td style={{ padding: "8px" }}>{row.label || "—"}</td>
-                        </tr>
+              <DeveloperSlushBucket
+                testId="developer-comm-nsd-table"
+                testIdPrefix="developer-comm-nsd-slush"
+                items={searchCatalog.map((row, i) => {
+                  const key = searchRefPrimaryKey(row) || `nsd-idx:${i}`;
+                  return {
+                    key,
+                    label: row.label || row.name || key,
+                    subtitle: row.name || undefined,
+                    selected: searchRefIsSelected(row, nsdSelectedKeys),
+                    checkboxTestId: `developer-comm-nsd-check-${key}`,
+                    checkboxAriaLabel: `Include search ${row.name || row.label || key}`,
+                  };
+                })}
+                onToggle={(key) => {
+                  const idx = searchCatalog.findIndex(
+                    (r, i) => (searchRefPrimaryKey(r) || `nsd-idx:${i}`) === key,
+                  );
+                  if (idx >= 0) {
+                    toggleNsd(searchCatalog[idx]);
+                  }
+                }}
+                onToggleMany={(keys, nextSelected) => {
+                  setNsdSelectedKeys((prev) => {
+                    let next = prev;
+                    for (const k of keys) {
+                      const idx = searchCatalog.findIndex(
+                        (r, i) => (searchRefPrimaryKey(r) || `nsd-idx:${i}`) === k,
                       );
-                    })}
-                  </tbody>
-                </table>
-              </div>
+                      if (idx >= 0) {
+                        const row = searchCatalog[idx];
+                        const isSel = searchRefIsSelected(row, next);
+                        if (isSel !== nextSelected) {
+                          next = toggleSearchRefSelection(row, next);
+                        }
+                      }
+                    }
+                    return next;
+                  });
+                  setNotice(null);
+                }}
+              />
             ) : null}
             <div style={{ marginTop: "12px", display: "flex", gap: "8px", alignItems: "center" }}>
               <button
@@ -1310,47 +1312,33 @@ export function CommunityDetailPanel({
                   : DEV_MSG.COMM_NO_ROLES}
               </p>
             ) : (
-              <div style={{ overflowX: "auto" }}>
-                <table
-                  data-testid="developer-comm-roles-table"
-                  style={{
-                    width: "100%",
-                    borderCollapse: "collapse",
-                    fontSize: "0.95rem",
-                  }}
-                >
-                  <thead>
-                    <tr style={tableHeaderRow}>
-                      <th style={{ padding: "8px" }}>{DEV_MSG.COMM_COL_MEMBER}</th>
-                      <th style={{ padding: "8px" }}>{DEV_MSG.COMM_COL_ROLE_NAME}</th>
-                      <th style={{ padding: "8px" }}>{DEV_MSG.COMM_COL_ROLE_ID}</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {rolesForTable.map((r, i) => {
-                      const key = roleKey(r, i);
-                      const checked = selectedKeys.has(key);
-                      return (
-                        <tr key={key} style={tableRow}>
-                          <td style={{ padding: "8px" }}>
-                            <input
-                              type="checkbox"
-                              data-testid={`developer-comm-role-check-${key}`}
-                              checked={checked}
-                              onChange={() => toggle(key)}
-                              aria-label={`Include role ${r.roleName || key}`}
-                            />
-                          </td>
-                          <td style={{ padding: "8px" }}>{r.roleName || "—"}</td>
-                          <td style={{ padding: "8px", fontFamily: "monospace" }}>
-                            {r.roleId != null ? String(r.roleId) : "—"}
-                          </td>
-                        </tr>
-                      );
-                    })}
-                  </tbody>
-                </table>
-              </div>
+              <DeveloperSlushBucket
+                testId="developer-comm-roles-table"
+                testIdPrefix="developer-comm-role-slush"
+                items={rolesForTable.map((r, i) => {
+                  const key = roleKey(r, i);
+                  return {
+                    key,
+                    label: r.roleName || key,
+                    subtitle: r.roleId != null ? `id ${r.roleId}` : undefined,
+                    selected: selectedKeys.has(key),
+                    checkboxTestId: `developer-comm-role-check-${key}`,
+                    checkboxAriaLabel: `Include role ${r.roleName || key}`,
+                  };
+                })}
+                onToggle={(key) => toggle(key)}
+                onToggleMany={(keys, nextSelected) => {
+                  setSelectedKeys((prev) => {
+                    const next = new Set(prev);
+                    for (const k of keys) {
+                      if (nextSelected) next.add(k);
+                      else next.delete(k);
+                    }
+                    return next;
+                  });
+                  setNotice(null);
+                }}
+              />
             )}
             <div style={{ marginTop: "12px", display: "flex", gap: "8px", alignItems: "center" }}>
               <button

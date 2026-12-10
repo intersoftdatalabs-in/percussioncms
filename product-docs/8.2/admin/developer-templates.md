@@ -35,7 +35,7 @@ shell's right context rail for full editing width):
 | **Source** | Velocity/XSL source editor with line-number gutter, syntax preview, **Insert snippet**, and **Copy source** (default tab when a non-variant template has source; omitted for legacy variants). |
 | **General** | **Label** and **Description** (plus inline **Set label** / **Set description** quick saves), assembler, output format, template type, active assembly format, MIME type, legacy variant indicator, and any design gaps. |
 | **Bindings** | Ordered JEXL variable bindings table and read-only **Database publishing** (`$db.*`) targets (omitted for legacy variants). |
-| **Slots** | Filterable contained-slots table (assigned slots sorted first) with **Unassign** confirmation. |
+| **Slots** | Dual-list **Available** / **Selected** slush-bucket picker with per-pane filtering, bulk **Add all** / **Remove all**, and **Unassign** confirmation. |
 | **Content Types** | Associated content types table and add input. |
 | **Sites** | Read-only associated sites table. |
 | **Security** | Object ACL permissions. |

@@ -49,11 +49,11 @@ import {
   tableHeaderRow,
   tableRow,
 } from "./catalogStyles";
-import { matchesCatalogQuery } from "./CatalogSearchFilter";
 import {
   DeveloperObjectEditor,
   type DeveloperObjectTab,
 } from "./DeveloperObjectEditor";
+import { DeveloperSlushBucket } from "./DeveloperSlushBucket";
 import { panelErrMsg } from "./errors";
 import { DEV_MSG } from "./messages";
 import { ObjectAclSection } from "./ObjectAclSection";
@@ -1376,20 +1376,15 @@ export function TemplateDetailPanel({
       slot: s,
       key: slotKey(s) || `idx:${idx}`,
     }));
-    indexed.sort((a, b) => {
-      const aChecked = slotKeys.has(a.key) ? 0 : 1;
-      const bChecked = slotKeys.has(b.key) ? 0 : 1;
-      if (aChecked !== bChecked) return aChecked - bChecked;
-      return (a.slot.label || a.slot.name || "").localeCompare(
+    indexed.sort((a, b) =>
+      (a.slot.label || a.slot.name || "").localeCompare(
         b.slot.label || b.slot.name || "",
         undefined,
         { sensitivity: "base" },
-      );
-    });
-    return indexed.filter(({ slot }) =>
-      matchesCatalogQuery([slot.label, slot.name, slot.description], slotFilter),
+      ),
     );
-  }, [allSlots, detail?.slots, slotKeys, slotFilter]);
+    return indexed;
+  }, [allSlots, detail?.slots]);
 
   // #7572 (AS-05): derived read-only Database publishing targets from the
   // $db.* binding rows. Empty for non-DB templates (no section rendered).
@@ -2233,95 +2228,62 @@ export function TemplateDetailPanel({
           count: slotKeys.size,
           content: (
             <section data-testid="developer-tpl-slots">
-              <div
-                style={{
-                  display: "flex",
-                  flexWrap: "wrap",
-                  alignItems: "center",
-                  justifyContent: "space-between",
-                  gap: "8px 12px",
-                  marginBottom: "8px",
-                }}
-              >
-                <p style={{ color: catalogColors.muted, fontSize: "0.9rem", margin: 0 }}>
-                  {DEV_MSG.TPL_SLOTS_HINT}
-                </p>
-                <input
-                  type="search"
-                  data-testid="developer-tpl-slot-filter"
-                  aria-label={DEV_MSG.TPL_SLOT_FILTER_LABEL}
-                  placeholder={DEV_MSG.TPL_SLOT_FILTER_PLACEHOLDER}
-                  value={slotFilter}
-                  onChange={(e) => setSlotFilter(e.target.value)}
-                  style={{ ...inputStyle, width: "240px", padding: "6px 8px" }}
-                />
-              </div>
+              <p style={{ color: catalogColors.muted, fontSize: "0.9rem", margin: "0 0 8px" }}>
+                {DEV_MSG.TPL_SLOTS_HINT}
+              </p>
               {slotsForTable.length === 0 ? (
                 <p style={{ color: catalogColors.empty }}>{DEV_MSG.TPL_NONE}</p>
               ) : (
-                <div style={{ overflowX: "auto" }}>
-                  <table
-                    data-testid="developer-tpl-slots-table"
-                    style={{
-                      width: "100%",
-                      borderCollapse: "collapse",
-                      fontSize: "0.95rem",
-                    }}
-                  >
-                    <thead>
-                      <tr style={tableHeaderRow}>
-                        <th style={{ padding: "8px" }}>{DEV_MSG.TPL_COL_MEMBER}</th>
-                        <th style={{ padding: "8px" }}>{DEV_MSG.TPL_COL_LABEL}</th>
-                        <th style={{ padding: "8px" }}>{DEV_MSG.TPL_COL_NAME}</th>
-                        <th style={{ padding: "8px" }}>{DEV_MSG.TPL_COL_ACTIONS}</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {slotsForTable.map(({ slot: s, key }) => {
-                        const checked = slotKeys.has(key);
-                        return (
-                          <tr key={key} style={tableRow}>
-                            <td style={{ padding: "8px" }}>
-                              <input
-                                type="checkbox"
-                                data-testid={`developer-tpl-slot-check-${key}`}
-                                checked={checked}
-                                disabled={busy}
-                                onChange={() => toggleSlot(key)}
-                                aria-label={`Include slot ${s.label || s.name || key}`}
-                              />
-                            </td>
-                            <td style={{ padding: "8px" }}>{s.label || "—"}</td>
-                            <td style={{ padding: "8px", fontFamily: "monospace" }}>
-                              {s.name || "—"}
-                            </td>
-                            <td style={{ padding: "8px" }}>
-                              {checked ? (
-                                <button
-                                  type="button"
-                                  data-testid={`developer-tpl-slot-unassign-${key}`}
-                                  disabled={busy || unassignBusy || !heldLock}
-                                  onClick={() => openUnassign(key)}
-                                  aria-label={`${DEV_MSG.TPL_SLOT_UNASSIGN} ${s.label || s.name || key}`}
-                                  style={{
-                                    background: "transparent",
-                                    border: `1px solid ${catalogColors.softBorder}`,
-                                    borderRadius: "4px",
-                                    padding: "4px 8px",
-                                    cursor:
-                                      busy || unassignBusy || !heldLock ? "not-allowed" : "pointer",
-                                  }}
-                                >
-                                  {DEV_MSG.TPL_SLOT_UNASSIGN}
-                                </button>
-                              ) : null}
-                            </td>
-                          </tr>
-                        );
-                      })}
-                    </tbody>
-                  </table>
-                </div>
+                <DeveloperSlushBucket
+                  testId="developer-tpl-slots-table"
+                  testIdPrefix="developer-tpl-slot-slush"
+                  items={slotsForTable.map(({ slot: s, key }) => ({
+                    key,
+                    label: s.label || s.name || key,
+                    subtitle: s.name || undefined,
+                    selected: slotKeys.has(key),
+                    checkboxTestId: `developer-tpl-slot-check-${key}`,
+                    checkboxAriaLabel: `Include slot ${s.label || s.name || key}`,
+                  }))}
+                  onToggle={(key) => toggleSlot(key)}
+                  onToggleMany={(keys, nextSelected) => {
+                    setSlotKeys((prev) => {
+                      const next = new Set(prev);
+                      for (const k of keys) {
+                        if (nextSelected) next.add(k);
+                        else next.delete(k);
+                      }
+                      return next;
+                    });
+                    setNotice(null);
+                  }}
+                  disabled={busy}
+                  availableFilter={slotFilter}
+                  onAvailableFilterChange={setSlotFilter}
+                  availableFilterTestId="developer-tpl-slot-filter"
+                  availableFilterAriaLabel={DEV_MSG.TPL_SLOT_FILTER_LABEL}
+                  availableFilterPlaceholder={DEV_MSG.TPL_SLOT_FILTER_PLACEHOLDER}
+                  filterBothPanes={true}
+                  renderSelectedAction={(item) => (
+                    <button
+                      type="button"
+                      data-testid={`developer-tpl-slot-unassign-${item.key}`}
+                      disabled={busy || unassignBusy || !heldLock}
+                      onClick={() => openUnassign(item.key)}
+                      aria-label={`${DEV_MSG.TPL_SLOT_UNASSIGN} ${item.label}`}
+                      style={{
+                        background: "transparent",
+                        border: `1px solid ${catalogColors.softBorder}`,
+                        borderRadius: "4px",
+                        padding: "4px 8px",
+                        cursor:
+                          busy || unassignBusy || !heldLock ? "not-allowed" : "pointer",
+                      }}
+                    >
+                      {DEV_MSG.TPL_SLOT_UNASSIGN}
+                    </button>
+                  )}
+                />
               )}
             </section>
           ),
