@@ -220,7 +220,7 @@ this step. Nested headless runs can die on the first shell permission
     mkdir -p scratch
     timeout 900 agy --print --mode plan --model gemini-pro-orchestrator-neon --effort low \
       --print-timeout 15m --output-format text --disable-slash-commands \
-      "Review the diff against origin/${NIGHT_BASE_BRANCH} (run git diff origin/${NIGHT_BASE_BRANCH}...HEAD) per repo AGENTS.md. Report prioritized [P0]..[P3] in-diff findings with file:line, or 'no actionable regressions'." \
+      "Review the diff against origin/${NIGHT_BASE_BRANCH} (run git diff origin/${NIGHT_BASE_BRANCH}...HEAD) per repo AGENTS.md. Report each in-diff finding with file:line as either [BLOCK] (any real in-diff bug, data loss, security/path portability defect, broken contract, or missing/vacuous behavioral test) or [NON-BLOCKING] (pure style/naming nit or preexisting/out-of-scope issue), or 'no actionable regressions'." \
       > scratch/agy-review-<N>.md 2> scratch/agy-review-<N>.log
     ```
 
@@ -235,12 +235,14 @@ this step. Nested headless runs can die on the first shell permission
     - `agy --mode plan` and `codex review` are read-only (`--base` on
       `codex review` cannot be combined with a custom prompt argument, so pass
       none; both read the repo `AGENTS.md`).
-    - Stdout is the final review: prioritized findings (`[P0]`..`[P3]` with
-      file:line) or a "no actionable regressions" summary.
-    - BLOCK on real **in-diff** `[P0]`/`[P1]` findings: fix them, re-run the
-      static gate and LLM review. `[P2]`/`[P3]` and preexisting issues are
-      recorded, not blocking (file genuine leftovers as issues per the usual
-      rules).
+    - Stdout is the final review: binary `[BLOCK]` / `[NON-BLOCKING]` findings
+      with file:line (or a "no actionable regressions" summary).
+    - **Gate:** every real **in-diff** `[BLOCK]` finding blocks PR creation —
+      fix all of them, then re-run the static gate and LLM review.
+      `[NON-BLOCKING]` and preexisting issues are recorded, not blocking (file
+      genuine leftovers as issues per the usual rules). When using the `codex`
+      fallback (which emits `[P0]..[P3]`), treat `[P0]`/`[P1]` and any real
+      in-diff correctness or vacuous-test `[P2]` as `[BLOCK]`.
     - If both `agy` and `codex` are unavailable (not on `PATH`, not logged in,
       rate-limited, or `timeout` hits), record
       `LLM review (agy/codex): unavailable (<reason>)` and do not block when

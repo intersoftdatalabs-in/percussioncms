@@ -55,7 +55,7 @@ Read the canonical spec at:
     mkdir -p scratch
     timeout 900 agy --print --mode plan --model gemini-pro-orchestrator-neon --effort low \
       --print-timeout 15m --output-format text --disable-slash-commands \
-      "Review the diff against origin/main (run git diff origin/main...HEAD) per repo AGENTS.md. Report prioritized [P0]..[P3] in-diff findings with file:line, or 'no actionable regressions'." \
+      "Review the diff against origin/main (run git diff origin/main...HEAD) per repo AGENTS.md. Report each in-diff finding with file:line as either [BLOCK] (any real in-diff bug, data loss, security/path portability defect, broken contract, or missing/vacuous behavioral test) or [NON-BLOCKING] (pure style/naming nit or preexisting/out-of-scope issue), or 'no actionable regressions'." \
       > scratch/agy-review-<N>.md 2> scratch/agy-review-<N>.log
     ```
 
@@ -70,12 +70,14 @@ Read the canonical spec at:
     - `agy --mode plan` and `codex review` are read-only (`--base` on
       `codex review` cannot be combined with a custom prompt argument, so pass
       none; both read the repo `AGENTS.md`).
-    - Stdout is the final review: prioritized findings (`[P0]`..`[P3]` with
-      file:line) or a "no actionable regressions" summary.
-    - BLOCK on real **in-diff** `[P0]`/`[P1]` findings: fix them, re-run the
-      static gate and LLM review. `[P2]`/`[P3]` and preexisting issues are
-      recorded, not blocking (file genuine leftovers as issues per the usual
-      rules).
+    - Stdout is the final review: binary `[BLOCK]` / `[NON-BLOCKING]` findings
+      with file:line (or a "no actionable regressions" summary).
+    - **Gate:** every real **in-diff** `[BLOCK]` finding blocks merge — fix
+      all of them, then re-run the static gate and LLM review. `[NON-BLOCKING]`
+      and preexisting issues are recorded, not blocking (file genuine
+      leftovers as issues per the usual rules). When using the `codex`
+      fallback (which emits `[P0]..[P3]`), treat `[P0]`/`[P1]` and any real
+      in-diff correctness or vacuous-test `[P2]` as `[BLOCK]`.
     - If both `agy` and `codex` are unavailable (not on `PATH`, not logged in,
       rate-limited, or `timeout` hits), record
       `LLM review (agy/codex): unavailable (<reason>)` and do not block when
@@ -87,30 +89,33 @@ Read the canonical spec at:
       subsection (or `### Codex review` on fallback) of the same
       `## Pre-push local code review` PR-body section and to
       `docs/ai-generated/code-reviews/pr-<N>-erlang.md`.
-    A `[P0]`/`[P1]` BLOCK from `agy` (or `codex` fallback) is a BLOCK verdict
+    Any `[BLOCK]` finding from `agy` (or `codex` fallback) is a BLOCK verdict
     (hand the findings to `erlang-fix` like any hard-gate bug); do not approve
     or merge over it.
-    Conversely, a recorded `agy` (`gemini-pro-orchestrator-neon`) or `codex` review with
-    zero in-diff P0/P1 IS the independent LLM approval: it runs as its own CLI
-    session handed the PR diff (operator direction 2026-12-02 — separate models
-    is the requirement; separate human operators are not). Dual-model approval =
-    Erlang LGTM + independent LLM (`agy` / `codex` fallback) approval; with
-    green checks it authorizes merge, including own-model Work PRs (overrides
-    the own-model merge ban when all three hold; record the LLM verdict line
-    in the PR body).
+    Conversely, a recorded `agy` (`gemini-pro-orchestrator-neon`) or `codex`
+    review with zero in-diff `[BLOCK]` findings IS the independent LLM approval:
+    it runs as its own CLI session handed the PR diff (operator direction
+    2026-12-02 — separate models is the requirement; separate human operators
+    are not). Dual-model approval = Erlang LGTM + independent LLM (`agy` /
+    `codex` fallback) approval; with green checks it authorizes merge, including
+    own-model Work PRs (overrides the own-model merge ban when all three hold;
+    record the LLM verdict line in the PR body).
 5. **Pre-push local code review:** pipe the FULL CLI markdown through
    `scripts/sanitize-erlang-review.py` FIRST (it redacts home-directory
    paths, the provider key env var name, provider route ids, and stray
    `residual model=` lines — never commit or paste raw CLI stdout), then
    write the sanitized output to
-   `docs/ai-generated/code-reviews/pr-<N>-erlang.md` and replace the PR body
-   section `## Pre-push local code review` with that sanitized report (`gh pr edit
-   --body-file`). Do not leave only a two-line LGTM comment.
+   `docs/ai-generated/code-reviews/pr-<N>-erlang.md` and **replace the entire
+   existing** `## Pre-push local code review` section in the PR body (from
+   `## Pre-push local code review` up to the next `## ` heading) with that
+   sanitized report (`gh pr edit --body-file`) — never prepend or stack a
+   second `## Summary` / prior-round review block. Do not leave only a two-line
+   LGTM comment.
 
 ## Open PR + LGTM + checks green
 
 Precondition for own-model Work PRs: recorded dual-model approval
-(Erlang LGTM + `agy` `gemini-pro-orchestrator-neon` / `codex` fallback zero in-diff P0/P1, §4a) plus green checks.
+(Erlang LGTM + `agy` `gemini-pro-orchestrator-neon` / `codex` fallback zero in-diff `[BLOCK]` findings, §4a) plus green checks.
 Other-model PRs follow peer-review rules.
 
 ```bash
