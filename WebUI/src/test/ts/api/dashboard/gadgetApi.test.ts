@@ -131,6 +131,38 @@ describe("gadgetApi", () => {
     expect(items).toHaveLength(3);
   });
 
+  it("fetchPagesByStatusSummary falls back when workflow metadata fails (#8002)", async () => {
+    vi.mocked(client.get).mockRejectedValueOnce(new Error("Server Error"));
+    vi.mocked(client.post).mockResolvedValue({
+      ItemProperties: [
+        { id: "1", name: "Home", status: "Draft", path: "/Sites/Demo/Home" },
+      ],
+    });
+    const result = await fetchPagesByStatusSummary({});
+    expect(result.workflow).toBe("Default Workflow");
+    expect(result.path).toBe("/Sites/Demo");
+    expect(result.totalItems).toBe(1);
+    expect(result.buckets).toHaveLength(1);
+    expect(client.post).toHaveBeenCalledWith(
+      PATHS.PATH_ITEM_BY_WF_STATE,
+      expect.objectContaining({
+        ItemByWfStateRequest: expect.objectContaining({
+          workflow: "Default Workflow",
+        }),
+      }),
+    );
+  });
+
+  it("fetchPagesByStatusSummary uses default workflow label (#8002)", async () => {
+    vi.mocked(client.get).mockResolvedValue({
+      EnumVals: { entries: [{ value: "Default Workflow", displayValue: "1" }] },
+    });
+    vi.mocked(client.post).mockResolvedValue({ ItemProperties: [] });
+    const result = await fetchPagesByStatusSummary({});
+    expect(result.workflow).toBe("Default Workflow");
+    expect(result.totalItems).toBe(0);
+  });
+
   it("groupItemsByStatus aggregates counts", () => {
     const buckets = groupItemsByStatus([
       { name: "a", status: "Draft" },

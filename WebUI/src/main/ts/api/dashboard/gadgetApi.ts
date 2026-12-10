@@ -285,7 +285,12 @@ export async function fetchPagesByStatusSummary(options?: {
   }
   let workflow = options?.workflow?.trim() || "";
   if (!workflow) {
-    workflow = (await fetchDefaultWorkflowName()) || "Default Workflow";
+    try {
+      workflow = (await fetchDefaultWorkflowName()) || "Default Workflow";
+    } catch {
+      // Workflow metadata lookup must not take the whole gadget down (#8002).
+      workflow = "Default Workflow";
+    }
   }
   const items = await fetchItemsByWorkflowState(path, workflow, "");
   const buckets = groupItemsByStatus(items);
