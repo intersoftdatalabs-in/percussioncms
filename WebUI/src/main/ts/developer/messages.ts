@@ -3466,6 +3466,16 @@ export const DEV_MSG_KEYS = {
   SITE_VIRT_PUBLISH_DEST: "perc.ui.developer@Destination path",
   PLACEHOLDER_TITLE: "perc.ui.developer@Not implemented yet",
   PLACEHOLDER_BODY: "perc.ui.developer@This section is planned for Developer P0. See docs/ai-generated/tasks/developer-module-p0 and docs/developer-module.",
+  SLUSH_AVAILABLE: "perc.ui.developer@Available",
+  SLUSH_SELECTED: "perc.ui.developer@Selected",
+  SLUSH_FILTER_AVAILABLE: "perc.ui.developer@Filter available…",
+  SLUSH_FILTER_SELECTED: "perc.ui.developer@Filter selected…",
+  SLUSH_EMPTY_AVAILABLE: "perc.ui.developer@No available items.",
+  SLUSH_EMPTY_SELECTED: "perc.ui.developer@No selected items.",
+  SLUSH_ADD_ALL: "perc.ui.developer@Add all",
+  SLUSH_REMOVE_ALL: "perc.ui.developer@Remove all",
+  SLUSH_ADD_ITEM: "perc.ui.developer@Add",
+  SLUSH_REMOVE_ITEM: "perc.ui.developer@Remove",
 } as const;
 
 export type DevMsgKey = keyof typeof DEV_MSG_KEYS;

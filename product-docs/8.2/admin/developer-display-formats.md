@@ -27,7 +27,7 @@ Opening a display format opens a Workbench-style multi-tab editor:
 
 - **General** — internal name, label/description (with inline **Set label** / **Set description**), and display options.
 - **Columns** — column list, ordering, and default sort column/direction.
-- **Communities** — allowed communities selection.
+- **Communities** — allowed communities selection (All communities toggle plus dual-list **Available** / **Selected** slush-bucket picker).
 - **Security** — Object ACL permissions.
 allowed communities.
 

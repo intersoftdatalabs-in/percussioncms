@@ -21,8 +21,8 @@ change the description. Description save does not change the name or roles.
 
 Opening a community opens a Workbench-style multi-tab editor:
 
-- **General** — name/rename, label/description, Content Explorer new-search defaults, and known gaps.
-- **Roles** — community role membership.
+- **General** — name/rename, label/description, Content Explorer new-search defaults (dual-list **Available** / **Selected** slush-bucket picker), and known gaps.
+- **Roles** — community role membership (dual-list **Available** / **Selected** slush-bucket picker).
 - **Visibility** — visible design objects by type.
 
 ## Readback
