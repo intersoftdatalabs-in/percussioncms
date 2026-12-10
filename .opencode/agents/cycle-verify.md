@@ -55,18 +55,23 @@ leave exactly such tips behind. On a green run, record `verified_tip`
 
 ### 1. Build and check out the integration tip (do not pick one PR)
 
+Create the merge branch `local-verify/night-verify-<cycle>` from
+`origin/<base_branch>`, where `<cycle>` is the `cycle_id` passed in the
+host prompt (e.g. `local-verify/night-verify-stonemonkey-20261210T042612Z`).
+This naming is standard — do not invent date-based or per-PR variants.
+
 ```bash
 cd "$worktree_path"
 git fetch origin "$base_branch"
-git checkout -B "night-verify-$(date -u +%Y%m%d)" "origin/$base_branch"
+git checkout -B "local-verify/night-verify-<cycle>" "origin/$base_branch"
 ```
 
-Then merge, oldest first with `--no-ff`, every OPEN PR from this run
-(plus the cluster branch if `pr-cluster.json` has
+Then merge, oldest first with `--no-ff`, every pending candidate PR for
+this cycle (plus the cluster branch if `pr-cluster.json` has
 `status: cluster_opened`): one `git merge --no-ff <headRefName>` per PR.
-On conflict: stop, record `integration_conflict` naming the pair, verify
-`origin/<base_branch>` instead, and file a next-cycle lead for the
-conflict. The resulting branch IS the tip (`tip-parent` =
+On conflict: stop, record `integration_conflict` naming the conflicting
+pair, file a next-cycle lead issue for the conflict, and do not proceed
+with a broken merge. The resulting branch IS the tip (`tip-parent` =
 `origin/<base_branch>`).
 
 Capture `modules_built` from the tip's diff:
@@ -75,64 +80,89 @@ Capture `modules_built` from the tip's diff:
 git diff --name-only "<tip-parent>..<tip>" | awk -F/ '{print $1}' | sort -u
 ```
 
-### 3. Maven clean-install (HARD — no skipTests)
+### 2. Full root reactor build (HARD — no skipTests, fail closed)
 
-For each module in `modules_built`:
+Run a FULL reactor `clean install` from the project root — not per-module
+affected scope. Every module's `target/` must exist afterwards, and
+`modules/perc-distribution-tree/target/perc-distribution-tree.jar` must be
+freshly assembled with zero SNAPSHOT skew (`perc-distribution-tree` is a
+packaging module that only builds in a full-reactor context; its
+`installDistributionFiles.xml` requires reactor-assembled distribution
+artifacts and fails standalone — see issue #8005. Never build it
+standalone and never treat a standalone failure as a verify result).
 
 ```bash
-cd <module> && ../mvnw clean install
-cd <module> && ../../mvnw clean install
+cd "$worktree_path"
+./mvnw clean install
 ```
 
-(No `-DskipTests`. No `-Dmaven.test.skip`. No compile-only. No single-
-class `-Dtest`.)
+(No `-DskipTests`. No `-Dmaven.test.skip`. No `-Dtest`. No compile-only.)
 
-Capture `BUILD SUCCESS` + `Tests run: N, Failures: 0` per module.
+Ensure the third-party license inventory prerequisite
+(`license:aggregate-add-third-party`, invoked without `-N`, writing
+`target/generated-sources/license/THIRD-PARTY-MAVEN.txt`) is satisfied so
+`perc-distribution-tree` does not fail closed on a missing inventory.
 
-This full-tip run is the backstop for tiered per-seat verification:
-per-seat affected-scope passes are sufficient for PR opening because this
-gate re-proves every changed module in full.
-
-If a module fails:
-
-- **Do NOT abort the tip proof.** This phase exists to **find** failures,
-  not to silently pass them — keep verifying the remaining modules (a
-  system failure must not skip the WebUI proof).
-- File the failure as a **P0 fix-forward lead** (step 6), attributing the
-  offending merged PR(s) by module from the tip diff — not a routine
-  next-cycle lead.
-- Record a **scoped merge freeze** in the report: no further merges
-  touching the failed module(s) until a green re-verify. PRE enforces it.
-  Merging through red is how a tiered miss becomes main-line breakage.
-- Continue to step 4 (Playwright) only if the failure is UI-surface-
-  related; otherwise skip Playwright.
-
-### 4. Playwright + qa-up (only when WebUI or perc-qa-automation is in `modules_built`)
-
-If `modules_built` includes `WebUI/` or `modules/perc-qa-automation/`:
+Use the foreground sentinel wait pattern for the long chain (never detach
+with `&`, `nohup`, `setsid`):
 
 ```bash
-# Bring up an H2 QA cell (per AGENTS.md "Unattended Playwright path").
+( ./mvnw clean install; touch scratch/cv-maven-chain.done ) # then, SAME turn:
+python3 scripts/night-cycle-verify-gate.py wait --sentinel scratch/cv-maven-chain.done --timeout 7200 --poll 15
+```
+
+Capture `BUILD SUCCESS` + `Tests run: N, Failures: 0` for the reactor.
+
+**Fail closed:** if the reactor build or the
+`perc-distribution-tree.jar` assembly fails, do **not** proceed to Steps
+3–4 against a stale jar or a warm cell. Mixing newly built jars onto an
+older server image guarantees modern-UI bootstrap failure and makes the
+result uninterpretable. Instead:
+
+- File the failure as Maven lead issue(s) with affected-PR attribution
+  (step 6).
+- Record `playwright.ran: false` and `status: failed` in
+  `scratch/cycle-verify.json`, plus an explicit environment/deploy
+  failure disposition (never a misleading Playwright failure).
+- Record a **scoped merge freeze**: no further merges touching the
+  failed module(s) until a green re-verify. PRE enforces it. Merging
+  through red is how a tiered miss becomes main-line breakage.
+
+### 3. Fresh QA cell install from the built distribution jar
+
+Provision a FRESH H2 QA cell from the distribution jar Step 2 just built
+(`modules/perc-distribution-tree/target/perc-distribution-tree.jar`).
+Tear down any existing cell first, then provision — never reuse a warm
+cell and never mix new jars/bundles onto an older server image:
+
+```bash
+python docker/scripts/perc-devctl.py qa-down
 python docker/scripts/perc-devctl.py qa-up
 python docker/scripts/perc-devctl.py qa-health
 ```
 
-**Deploy jars to `webapps/Rhythmyx/WEB-INF/lib/`** (not
-`deploy-jar --target cms` / `jetty/base/lib`). Restart Jetty inside
-the cell:
+Rules for this step (no exceptions):
 
-```bash
-# per `docker/scripts/perc-devctl.py` documentation — varies by repo
-perc-devctl deploy-jar \
-  --source <module>/target/*.jar \
-  --target webapps/Rhythmyx/WEB-INF/lib/
-perc-devctl restart
-```
+- **No `--skip-image-build`.**
+- **No warm-cell reuse.**
+- **No partial `deploy-jar` or `perc-modern-ui.js` hot-copy** onto an
+  older server image (that mix guarantees modern-UI bootstrap failure —
+  observed: #8005).
+- `qa-health` must report `RESULT:OK` / `HEALTH:healthy` before
+  launching Playwright.
+- Run **`perc-devctl qa-down` in teardown, always, even on failure.**
 
-Re-run `qa-health`. **Never HTTP-poll `/Rhythmyx/login`** after
-`server.log` shows `Failed startup of context` / `NoClassDefFoundError`.
+If this step fails (no fresh cell, `qa-health` unhealthy), record an
+explicit environment/deploy failure disposition, file a lead issue so the
+gap never evaporates silently (`issues_filed: []` is forbidden on
+failure), and do not report a Playwright result — there is no valid C5
+surface proof without a fresh cell.
 
-Run surface-filtered Playwright:
+### 4. Surface-filtered Playwright proof & strict validity gate
+
+Run only when `modules_built` includes `WebUI/` or
+`modules/perc-qa-automation/`, and only against the fresh cell from Step
+3:
 
 ```bash
 # Default: golden + login + this-run surfaces
@@ -142,7 +172,13 @@ TEST_CMS_URL=$TEST_CMS_URL npm run test:surface -- --path <surface>
 TEST_CMS_URL=$TEST_CMS_URL npm run test:surface -- --allow-full
 ```
 
-Then **`perc-devctl qa-down`** (always, even on failure).
+**Never** HTTP-poll `/Rhythmyx/login` after `server.log` shows
+`Failed startup of context` / `NoClassDefFoundError` — use `qa-health`
+and stop.
+
+The surface proof is **only valid** if Steps 1–3 all succeeded. Steps 2
+or 3 failing means `playwright.ran: false` and an explicit
+environment/deploy disposition — not a Playwright failure count.
 
 ### 5. Record the run
 
@@ -151,11 +187,14 @@ Capture:
 - Zero JS console errors? (yes/no per surface)
 - `server.log` ERROR / FATAL lines during the run? (count + first 3)
 - Playwright pass counts per spec.
-- All C1 modules' `BUILD SUCCESS` + `Tests run`.
+- Reactor `BUILD SUCCESS` + `Tests run`.
+- Fresh-cell provenance: distribution jar path + build timestamp,
+  `qa-up` / `qa-health` outcome, and — when Step 2 or 3 failed — the
+  explicit environment/deploy failure disposition.
 
 ### 6. File next-cycle lead issues on failure
 
-For each Maven module failure:
+For each Maven / reactor failure:
 
 ```bash
 gh issue create --repo <repo> \
@@ -175,7 +214,8 @@ gh issue create --repo <repo> \
 ## Reproduction
 
 \`\`\`bash
-cd <module> && ../mvnw clean install
+./mvnw clean install
+# then confirm modules/perc-distribution-tree/target/perc-distribution-tree.jar exists
 \`\`\`
 
 ## Expected
@@ -239,24 +279,23 @@ stamping any other cycle or predating the dispatch):
     "ref": "cluster/night-issue-...|refs/pull/456/head|origin/main",
     "pr_number": 456  // omitted for cluster/base kinds
   },
+  "merge_branch": "local-verify/night-verify-<cycle>",
   "modules_built": ["rest", "projects/sitemanage"],
+  "distribution_jar": "modules/perc-distribution-tree/target/perc-distribution-tree.jar",
   "build_evidence": [
     {
-      "module": "rest",
-      "command": "cd rest && ../mvnw clean install",
+      "module": "reactor",
+      "command": "./mvnw clean install",
       "result": "BUILD SUCCESS",
       "tests_run": 142,
       "failures": 0
-    },
-    {
-      "module": "projects/sitemanage",
-      "command": "cd projects/sitemanage && ../../mvnw clean install",
-      "result": "BUILD FAILURE",
-      "tests_run": 47,
-      "failures": 3,
-      "tail_log": "..."
     }
   ],
+  "qa_cell": {
+    "fresh": true,
+    "image_rebuilt": true,
+    "qa_health": "RESULT:OK"
+  },
   "playwright": {
     "ran": true,
     "specs_run": 8,
@@ -268,12 +307,17 @@ stamping any other cycle or predating the dispatch):
   },
   "build_failures": [
     {
-      "module": "projects/sitemanage",
-      "summary": "3 test failures",
+      "module": "reactor|perc-distribution-tree",
+      "summary": "reactor BUILD FAILURE | distribution jar missing",
       "tail_log": "...",
       "affected_pr_numbers": [456, 458]
     }
   ],
+  "deploy_failure": null,  // or {"stage": "reactor|distribution-jar|qa-cell",
+                           //     "summary": "...", "blocked_environment": true}
+                           // when Steps 2-3 fail: playwright.ran MUST be false
+                           // and this object MUST be set (never a Playwright
+                           // failure count against a stale jar / warm cell).
   "playwright_failures": [
     {
       "spec": "modules/perc-qa-automation/tests/.../developer-catalog.spec.js",
@@ -309,10 +353,30 @@ For each failed spec, populate `affected_pr_numbers` by intersecting
 spec path with PR file paths. These arrays feed the next cycle's
 Discover/Triage LEAD queue directly.
 
+**Failure accounting:** a run with `status: failed` MUST file (or reuse)
+at least one lead issue — `issues_filed: []` together with empty
+`issues_reused` and empty `failures_deferred` is forbidden on failure, so
+an environment/deploy gap can never evaporate unwritten. When
+`max_cycle_verify_residuals` forces deferral (cap reached or zero),
+recording the failure explicitly in `failures_deferred` satisfies this;
+silence does not. The turn-closure gate
+(`scripts/night-cycle-verify-gate.py check`) enforces this.
+
 ### 8. Hard rules
 
 - **No `-DskipTests` / `-Dmaven.test.skip`** anywhere.
 - **No single-class `-Dtest`** in the cycle-verify build.
+- **Full reactor only.** `./mvnw clean install` from the repo root —
+  never per-module standalone for the tip proof, and never a standalone
+  `modules/perc-distribution-tree` build (it requires reactor-assembled
+  artifacts; #8005).
+- **Fail closed.** Reactor or `perc-distribution-tree.jar` failure ends
+  the proof: no Steps 3–4, `playwright.ran: false`, `status: failed`,
+  `deploy_failure` set, lead issue(s) filed.
+- **Fresh cell only.** `qa-down` → `qa-up` (no `--skip-image-build`) →
+  `qa-health` `RESULT:OK` on the newly built distribution jar. No
+  warm-cell reuse, no partial `deploy-jar` / `perc-modern-ui.js`
+  hot-copy onto an older server image.
 - **No HTTP-poll `/Rhythmyx/login`** after `server.log` shows
   `Failed startup of context` — use `qa-health`.
 - **`qa-down` always**, even on failure.

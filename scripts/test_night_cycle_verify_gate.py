@@ -73,10 +73,16 @@ def _write_json(work_dir: Path, payload: dict,
 
 def _fresh_json(work_dir: Path, cycle: str = CYCLE,
                 status: str = "failed") -> Path:
-    return _write_json(work_dir,
-                       {"phase": "cycle-verify", "cycle_id": cycle,
-                        "status": status},
-                       _utcnow())
+    payload: dict = {"phase": "cycle-verify", "cycle_id": cycle,
+                     "status": status}
+    if status == "failed":
+        # A failed verify must file (or reuse) at least one lead issue
+        # (#8005); the default fixture complies so pass-path tests stay
+        # focused on freshness, not accounting.
+        payload["issues_filed"] = [
+            {"number": 700, "kind": "maven",
+             "title": "[night-issues: Cycle Verify] Maven: rest"}]
+    return _write_json(work_dir, payload, _utcnow())
 
 
 def test_check_pass_accepts_done_line_and_fresh_matching_json(tmp_path):
@@ -152,6 +158,65 @@ def test_check_rejects_missing_and_unstamped_json(tmp_path):
                           _utcnow() - dt.timedelta(minutes=5))
     assert bad["ok"] is False
     assert bad["reason"] == "bad_json"
+
+
+def test_check_rejects_failed_turn_with_no_lead_issue(tmp_path):
+    # Issue #8005: status=failed with empty issues_filed AND empty
+    # issues_reused evaporates the gap unwritten — the gate rejects it.
+    _write_json(tmp_path,
+                {"phase": "cycle-verify", "cycle_id": CYCLE,
+                 "status": "failed", "issues_filed": [],
+                 "failures_deferred": [],
+                 "playwright": {"ran": False}},
+                _utcnow())
+    verdict = gate.check_turn(
+        DONE, tmp_path / "scratch" / "cycle-verify.json", CYCLE,
+        _utcnow() - dt.timedelta(minutes=5))
+    assert verdict["ok"] is False
+    assert verdict["reason"] == "failure_without_issue"
+
+
+def test_check_accepts_failed_turn_with_deferred_only_under_cap(tmp_path):
+    # Codex review on #8005: when max_cycle_verify_residuals forces
+    # deferral (cap reached or zero), an explicitly recorded
+    # failures_deferred entry satisfies failure accounting — silence
+    # does not.
+    _write_json(tmp_path,
+                {"phase": "cycle-verify", "cycle_id": CYCLE,
+                 "status": "failed", "issues_filed": [],
+                 "issues_reused": [],
+                 "failures_deferred": [
+                     {"module": "reactor",
+                      "reason": "cap_reached"}]},
+                _utcnow())
+
+
+def test_check_accepts_failed_turn_with_reused_issue_only(tmp_path):
+    # Reusing an already-open lead issue counts: no duplicate filing
+    # required, but the gap is still tracked.
+    _write_json(tmp_path,
+                {"phase": "cycle-verify", "cycle_id": CYCLE,
+                 "status": "failed", "issues_filed": [],
+                 "issues_reused": [701]},
+                _utcnow())
+    verdict = gate.check_turn(
+        DONE, tmp_path / "scratch" / "cycle-verify.json", CYCLE,
+        _utcnow() - dt.timedelta(minutes=5))
+    assert verdict["ok"] is True, verdict
+
+
+def test_check_accepts_passed_turn_with_no_issues(tmp_path):
+    # The filing requirement applies to failed runs only; a green run
+    # with no issues stays green.
+    _write_json(tmp_path,
+                {"phase": "cycle-verify", "cycle_id": CYCLE,
+                 "status": "passed"},
+                _utcnow())
+    passed_done = DONE.replace("status=failed", "status=passed")
+    verdict = gate.check_turn(
+        passed_done, tmp_path / "scratch" / "cycle-verify.json", CYCLE,
+        _utcnow() - dt.timedelta(minutes=5))
+    assert verdict["ok"] is True, verdict
 
 
 def test_wait_blocks_until_background_job_finishes(tmp_path):

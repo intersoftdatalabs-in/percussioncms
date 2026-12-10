@@ -42,6 +42,8 @@ platform-specific code, so no ``.cmd`` counterpart is needed):
   chain step that produces the deliverable creates it); the agent blocks
   on this command with a long tool timeout instead of ending its turn.
   Timeout expiry is concrete blocked evidence, not a silent stall.
+* ``check`` additionally enforces issue #8005: a turn stamping
+  ``status=failed`` must file (or reuse) at least one lead issue.
 
 Usage (from the night worktree)::
 
@@ -143,6 +145,23 @@ def check_turn(
                 f"expected {cycle_id!r}: leftover from a previous cycle."
             ),
         }
+    if str(payload.get("status", "")) == "failed":
+        filed = payload.get("issues_filed") or []
+        reused = payload.get("issues_reused") or []
+        deferred = payload.get("failures_deferred") or []
+        if not filed and not reused and not deferred:
+            return {
+                "ok": False,
+                "reason": "failure_without_issue",
+                "detail": (
+                    f"{json_path} stamps status=failed with empty "
+                    "issues_filed, issues_reused, and "
+                    "failures_deferred: a failed verify must file, "
+                    "reuse, or explicitly defer at least one lead "
+                    "issue so the gap never evaporates unwritten "
+                    "(#8005)."
+                ),
+            }
     mtime = _dt.datetime.fromtimestamp(
         json_path.stat().st_mtime, tz=_dt.timezone.utc
     )
