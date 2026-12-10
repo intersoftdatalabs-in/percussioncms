@@ -76,6 +76,17 @@ import {
   writePersistedEditorFieldErrors,
 } from "./editorFieldErrors";
 import {
+  ASYNC_FIELD_VALIDATION_DEBOUNCE_MS,
+  asyncValidationTargetForRow,
+  createAsyncValidationTracker,
+  isLatestAsyncValidation,
+  mergeAsyncFieldError,
+  scheduleAsyncValidation,
+  type AsyncFieldValidateFn,
+  type AsyncFieldValidationTarget,
+  type AsyncValidationTracker,
+} from "./editorAsyncFieldValidation";
+import {
   collectInvalidHtmlFieldErrors,
   collectUnsafeHtmlFieldErrors,
 } from "./htmlField";
@@ -339,6 +350,7 @@ import {
   checkoutEditorItem,
   fetchItemEditorFields,
   saveItemEditorFields,
+  validateItemEditorField,
   visibleEditorRevision,
   type ItemEditorFields,
 } from "./itemFieldsApi";
@@ -526,6 +538,42 @@ export function fieldValueAsString(value: unknown): string {
 }
 
 /**
+ * Default async per-field server check (#7960, parent #4532): one field to
+ * {@code POST …/itemmanagement/item/fields/validate/{id}}. Resolves to the
+ * server rejection message, or {@code null} when the value validates. A
+ * session redirect resolves as valid — the global session handler owns that
+ * navigation, not the field row. A transport failure (no HTTP response)
+ * also resolves as valid so offline typing never flags the row; save
+ * remains the source of truth.
+ */
+async function defaultAsyncFieldValidate(
+  itemId: string,
+  field: AsyncFieldValidationTarget,
+): Promise<string | null> {
+  try {
+    await validateItemEditorField(itemId, field);
+    return null;
+  } catch (err) {
+    if (isSessionRedirectError(err)) {
+      return null;
+    }
+    if (isApiError(err)) {
+      return asyncFieldRejectionMessage(err);
+    }
+    return null;
+  }
+}
+
+/**
+ * Rejection text for an async field check that threw. The validate endpoint
+ * names the field in the 400/404 body, so the body text is the inline
+ * message; an empty body falls back to the generic save failure.
+ */
+export function asyncFieldRejectionMessage(err: unknown): string {
+  return formatApiError(err, "") || message(EDITOR_MSG.SAVE_FAILED);
+}
+
+/**
  * Save-time binary upload failure copy (#5794). A missing entry (generic
  * failures) means the error is rethrown for the generic save-failure path.
  */
@@ -659,6 +707,12 @@ export interface EditorHostProps {
     itemId: string,
     payload: ItemEditorFields,
   ) => Promise<ItemEditorFields>;
+  /**
+   * Test seam: async per-field server check (#7960). Defaults to the
+   * {@code fields/validate/{id}} endpoint; resolves to the rejection message
+   * or {@code null} when the value validates.
+   */
+  validateField?: AsyncFieldValidateFn;
   checkout?: (itemId: string) => Promise<EditorCheckoutUserInfo | void>;
   checkin?: (itemId: string, comment?: string) => Promise<void>;
   /** Admin force check-in of another user's checkout ({@code forceCheckIn/{id}}). */
@@ -1186,6 +1240,7 @@ function EditorFieldControl({
 export function EditorHost({
   loadFields = fetchItemEditorFields,
   saveFields = saveItemEditorFields,
+  validateField = defaultAsyncFieldValidate,
   checkout = checkoutEditorItem,
   checkin = checkinEditorItem,
   forceCheckin = forceCheckInItem,
@@ -1371,6 +1426,22 @@ export function EditorHost({
     keywordChoicesRef.current[name] = options;
   };
   const focusInvalidRef = useRef<Record<string, string> | null>(null);
+  /**
+   * Async per-field server validation state (#7960, parent #4532). The
+   * tracker guards out-of-order responses per field; the timers map holds
+   * one pending debounce per edited field. Both reset when the item
+   * changes, on save commit, and on unmount.
+   */
+  const asyncValidationTrackerRef = useRef(createAsyncValidationTracker());
+  const asyncValidationTimersRef = useRef<
+    Record<string, ReturnType<typeof setTimeout>>
+  >({});
+  /** Latest draft mirror so a debounced check drops when the value moved on. */
+  const draftRef = useRef(draft);
+  draftRef.current = draft;
+  /** Latest check mirror so a pending timer never calls a stale seam. */
+  const validateFieldRef = useRef(validateField);
+  validateFieldRef.current = validateField;
   const [workflowTriggers, setWorkflowTriggers] = useState<string[]>([]);
   const [workflowState, setWorkflowState] = useState<string>("");
   const [workflowComment, setWorkflowComment] = useState("");
@@ -1823,6 +1894,14 @@ export function EditorHost({
     window.addEventListener("beforeunload", onBeforeUnload);
     return () => window.removeEventListener("beforeunload", onBeforeUnload);
   }, [payload, draft, pendingFiles, pendingClears, schemaReadOnlyNames]);
+
+  useEffect(() => {
+    // Pending async checks belong to the previous item: cancel on item
+    // change and on unmount so a late response never writes another item's
+    // rows (#7960).
+    cancelPendingAsyncValidation();
+    return () => cancelPendingAsyncValidation();
+  }, [contentId]);
 
   useEffect(() => {
     // Drop binaries from the previous item or mode. A confirmed leave and a
@@ -2498,6 +2577,110 @@ export function EditorHost({
       return next;
     });
     dropPersistedFieldErrorAnchor(name);
+    scheduleAsyncFieldCheck(name, value);
+  }
+
+  /**
+   * Drop every pending async field check without writing errors (#7960).
+   * Save commit, item change, and unmount share this: a newer validation
+   * (save) or a different item owns the rows afterwards, so late responses
+   * must not write. Clearing the timers plus resetting the tracker drops
+   * both unsent and in-flight checks.
+   */
+  function cancelPendingAsyncValidation(): void {
+    for (const timer of Object.values(asyncValidationTimersRef.current)) {
+      clearTimeout(timer);
+    }
+    asyncValidationTimersRef.current = {};
+    asyncValidationTrackerRef.current = createAsyncValidationTracker();
+  }
+
+  /**
+   * Resolve one debounced async check and merge it into the field errors
+   * (#7960). Drops (without writing) when a newer check superseded it, the
+   * draft moved on, the item changed, or the transport failed — save
+   * remains the source of truth for those. A rejection renders through the
+   * same inline message + summary plumbing as save-time errors, without
+   * stealing focus.
+   */
+  async function runAsyncFieldValidation(
+    itemId: string,
+    field: AsyncFieldValidationTarget,
+    seq: number,
+    tracker: AsyncValidationTracker,
+  ): Promise<void> {
+    let failure: string | null = null;
+    try {
+      failure = await validateFieldRef.current(itemId, field);
+    } catch (err) {
+      if (isSessionRedirectError(err)) {
+        return;
+      }
+      if (!isApiError(err)) {
+        return;
+      }
+      failure = asyncFieldRejectionMessage(err);
+    }
+    if (
+      asyncValidationTrackerRef.current !== tracker ||
+      !isLatestAsyncValidation(tracker, field.name, seq)
+    ) {
+      return;
+    }
+    if (draftRef.current[field.name] !== field.value) {
+      return;
+    }
+    if (contentId == null || String(contentId) !== itemId) {
+      return;
+    }
+    // Functional merge: two fields resolving in the same frame must not
+    // clobber each other (#7960 Codex review). The storage write is
+    // idempotent, so repeating it under StrictMode double-invoke is safe.
+    setFieldErrors((prev) => {
+      const merged = mergeAsyncFieldError(prev, field.name, failure);
+      persistFieldErrorAnchors(merged);
+      return merged;
+    });
+  }
+
+  /**
+   * Schedule the debounced async server check for one edited field (#7960).
+   * Blanks skip: required-ness and optional clears stay save-time concerns.
+   * Read-only and unknown rows skip. Re-scheduling replaces the pending
+   * timer so only the latest value per field is ever checked.
+   */
+  function scheduleAsyncFieldCheck(name: string, value: string): void {
+    if (contentId == null || !canEdit) {
+      return;
+    }
+    if (value.trim().length === 0) {
+      return;
+    }
+    const row = rows.find((candidate) => candidate.name === name);
+    if (!row || row.readOnly) {
+      return;
+    }
+    const itemId = String(contentId);
+    const field: AsyncFieldValidationTarget = {
+      ...asyncValidationTargetForRow({ ...row, value }),
+    };
+    const timers = asyncValidationTimersRef.current;
+    const pending = timers[name];
+    if (pending !== undefined) {
+      clearTimeout(pending);
+    }
+    const seq = scheduleAsyncValidation(
+      asyncValidationTrackerRef.current,
+      name,
+    );
+    // Tracker identity permanently invalidates this check when a later
+    // cancel replaces the tracker, even if sequence numbers repeat (#7960
+    // Codex review: save-then-retype must not resurrect the old response).
+    const tracker = asyncValidationTrackerRef.current;
+    timers[name] = setTimeout(() => {
+      delete asyncValidationTimersRef.current[name];
+      void runAsyncFieldValidation(itemId, field, seq, tracker);
+    }, ASYNC_FIELD_VALIDATION_DEBOUNCE_MS);
   }
 
   function setFile(name: string, file: File | null): void {
@@ -3131,6 +3314,8 @@ export function EditorHost({
       // persisted anchors too, or a reload would resurrect the obsolete
       // validation summary from the prior blocked save.
       clearPersistedFieldErrorAnchors();
+      // A stale revision also invalidates pending async checks (#7960).
+      cancelPendingAsyncValidation();
       setSaveErrorKey(EDITOR_MSG.SAVE_STALE);
       setSaveErrorDetail("");
       return;
@@ -3212,6 +3397,9 @@ export function EditorHost({
     );
     clearAutosavedEditorDraft(browserAutosaveStorage(), itemId);
     clearPersistedFieldErrorAnchors();
+    // Stored values replaced the draft: pending async checks describe the
+    // pre-save draft and must not write afterwards (#7960).
+    cancelPendingAsyncValidation();
     setAutosaveNotice(null);
     setAutosaveDiscardConfirm(false);
     setAutosaveDiscarded(false);
@@ -3238,6 +3426,8 @@ export function EditorHost({
     setSaveErrorKey(null);
     setSaveErrorDetail("");
     setSaving(true);
+    // Same save-owns-validation contract as handleSave (#7960).
+    cancelPendingAsyncValidation();
     const validationFailure = firstSaveValidationFailure();
     if (validationFailure != null) {
       if (validationFailure.focusFirst) {
@@ -3364,6 +3554,9 @@ export function EditorHost({
     setSaveErrorDetail("");
     setSaveReloadErrorKey(null);
     setSaveReloadErrorDetail("");
+    // A save owns validation from here: drop pending async checks so a late
+    // response cannot clobber the save-time errors below (#7960).
+    cancelPendingAsyncValidation();
     const validationFailure = firstSaveValidationFailure();
     if (validationFailure != null) {
       if (validationFailure.focusFirst) {

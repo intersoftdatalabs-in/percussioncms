@@ -152,19 +152,19 @@ async function workflowRowNames(section) {
 }
 
 async function releaseLockIfHeld(page) {
-  const status = page.locator('[data-testid="developer-ct-lock-status"]');
+  const status = page.locator('[data-testid="developer-ct-lock-icon"]');
   if ((await status.count()) === 0) {
     return;
   }
   if (!/Locked by you/i.test((await status.innerText()).trim())) {
     return;
   }
-  const unlock = page.locator('[data-testid="developer-ct-unlock"]');
+  const unlock = page.locator('[data-testid="developer-ct-lock-cancel"]');
   if ((await unlock.count()) === 0) {
     return;
   }
   await unlock.click();
-  await expect(status).toHaveText(/Not locked/i, { timeout: 20_000 });
+  await expect(status).toHaveAttribute("title", "Not locked", { timeout: 20_000 });
 }
 
 test.describe("Developer workflow association dialog (#6062 / FR §5.5)", () => {
@@ -234,15 +234,15 @@ test.describe("Developer workflow association dialog (#6062 / FR §5.5)", () => 
       await expect(page.locator('[data-testid="developer-ct-detail"]')).toBeVisible({
         timeout: 30_000,
       });
-      await expect(page.locator('[data-testid="developer-ct-lock"]')).toBeEnabled({
+      await expect(page.locator('[data-testid="developer-ct-lock-edit"]')).toBeEnabled({
         timeout: 30_000,
       });
       await page.locator('[data-testid="developer-ct-tab-associations"]').click();
-      await page.locator('[data-testid="developer-ct-lock"]').click();
+      await page.locator('[data-testid="developer-ct-lock-edit"]').click();
       const locked = await expect(
-        page.locator('[data-testid="developer-ct-lock-status"]'),
+        page.locator('[data-testid="developer-ct-lock-icon"]'),
       )
-        .toHaveText(/Locked by you/i, { timeout: 20_000 })
+        .toHaveAttribute("title", /Locked by/i, { timeout: 20_000 })
         .then(
           () => true,
           () => false,
@@ -342,7 +342,7 @@ test.describe("Developer workflow association dialog (#6062 / FR §5.5)", () => 
       }
 
       // No draft left behind: save stays disabled, nothing was persisted.
-      await expect(page.locator('[data-testid="developer-ct-save"]')).toBeDisabled();
+      await expect(page.locator('[data-testid="developer-ct-lock-save"]')).toBeDisabled();
     } finally {
       await releaseLockIfHeld(page);
     }

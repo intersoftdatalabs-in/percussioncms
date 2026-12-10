@@ -427,6 +427,16 @@ item's error anchors on that browser tab, so reloading re-shows the same
 summary entries and returns focus to the first invalid field without
 calling the server. Editing a field drops its stored anchor, and a
 successful save, revert, draft restore, or revision restore clears them.
+While editing, the host also checks each field against the server shortly
+after typing pauses (`POST /services/itemmanagement/item/fields/validate/{id}`
+with that field's name, value, and data type). The check is advisory and
+never saves: a rejection (for example a number outside its allowed range,
+or a link whose target does not exist) appears on the same inline message
+and in the same error summary as save-time errors, without moving focus,
+and a corrected value clears it. A check that cannot reach the server is
+dropped silently — saving remains the source of truth. Starting a save, a
+successful save, or a stale-revision conflict cancels pending checks so a
+late response cannot overwrite the save result.
 After a successful fields PUT the host
 reloads the item (`GET /services/itemmanagement/item/fields/{id}`) so the
 form shows the stored values. When that refresh fails, the host keeps the

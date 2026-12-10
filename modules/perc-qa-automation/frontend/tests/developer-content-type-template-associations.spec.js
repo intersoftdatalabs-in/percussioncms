@@ -140,7 +140,7 @@ async function openContentTypeDetail(page, namePattern) {
   });
   // GET detail finished: Lock is enabled only after the type body is present.
   try {
-    await expect(page.locator('[data-testid="developer-ct-lock"]')).toBeEnabled({
+    await expect(page.locator('[data-testid="developer-ct-lock-edit"]')).toBeEnabled({
       timeout: 30_000,
     });
   } catch (err) {
@@ -219,16 +219,16 @@ test.describe("Developer content type template associations (CD-12 / #3783)", ()
 
     const addName = page.locator('[data-testid="developer-ct-tpl-add-name"]');
     const addBtn = page.locator('[data-testid="developer-ct-tpl-add"]');
-    const saveBtn = page.locator('[data-testid="developer-ct-save"]');
-    const lockBtn = page.locator('[data-testid="developer-ct-lock"]');
-    const status = page.locator('[data-testid="developer-ct-lock-status"]');
+    const saveBtn = page.locator('[data-testid="developer-ct-lock-save"]');
+    const lockBtn = page.locator('[data-testid="developer-ct-lock-edit"]');
+    const status = page.locator('[data-testid="developer-ct-lock-icon"]');
 
     await expect(page.locator('[data-testid="developer-ct-templates"]')).toBeVisible();
     await expect(addName).toBeDisabled();
     await expect(addName).toHaveAttribute("readonly", "");
     await expect(addBtn).toBeDisabled();
     await expect(saveBtn).toBeDisabled();
-    await expect(status).toHaveText(/Not locked/i);
+    await expect(status).toHaveAttribute("title", "Not locked");
 
     await page.route("**/services/contenttypes/**/lock", async (route) => {
       await route.fulfill({
@@ -242,7 +242,7 @@ test.describe("Developer content type template associations (CD-12 / #3783)", ()
     await expect(page.locator('[data-testid="developer-ct-detail-error"]')).toBeVisible({
       timeout: 20_000,
     });
-    await expect(status).toHaveText(/Not locked/i);
+    await expect(status).toHaveAttribute("title", "Not locked");
     await expect(addName).toBeDisabled();
     await expect(saveBtn).toBeDisabled();
 
@@ -258,10 +258,10 @@ test.describe("Developer content type template associations (CD-12 / #3783)", ()
 
     const addName = page.locator('[data-testid="developer-ct-tpl-add-name"]');
     const addBtn = page.locator('[data-testid="developer-ct-tpl-add"]');
-    const lockBtn = page.locator('[data-testid="developer-ct-lock"]');
-    const saveBtn = page.locator('[data-testid="developer-ct-save"]');
-    const unlockBtn = page.locator('[data-testid="developer-ct-unlock"]');
-    const status = page.locator('[data-testid="developer-ct-lock-status"]');
+    const lockBtn = page.locator('[data-testid="developer-ct-lock-edit"]');
+    const saveBtn = page.locator('[data-testid="developer-ct-lock-save"]');
+    const unlockBtn = page.locator('[data-testid="developer-ct-lock-cancel"]');
+    const status = page.locator('[data-testid="developer-ct-lock-icon"]');
     const notice = page.locator('[data-testid="developer-ct-detail-notice"]');
     const saveError = page.locator('[data-testid="developer-ct-detail-error"]');
 
@@ -275,10 +275,14 @@ test.describe("Developer content type template associations (CD-12 / #3783)", ()
 
     const original = await getAllowedTemplatesViaRest(page, typeName);
 
+    const editAndExpectLocked = async () => {
+      await expect(lockBtn).toBeEnabled();
+      await lockBtn.click();
+      await expect(status).toHaveAttribute("title", /Locked by/i, { timeout: 20_000 });
+    };
+
     await expect(addName).toBeDisabled();
-    await expect(lockBtn).toBeEnabled();
-    await lockBtn.click();
-    await expect(status).toHaveText(/Locked by you/i, { timeout: 20_000 });
+    await editAndExpectLocked();
     await expect(addName).toBeEnabled();
     await expect(addName).toBeEditable();
     await expect(unlockBtn).toBeEnabled();
@@ -307,6 +311,8 @@ test.describe("Developer content type template associations (CD-12 / #3783)", ()
       expect(putRes.status(), `${label} PUT allowedTemplates ${putBody}`).toBe(200);
       expect(putBody, `${label} PUT wrap`).toContain("NamedObjectRefList");
       await expect(notice).toContainText(/saved/i);
+      // Save persists and releases the lock (#8000).
+      await expect(status).toHaveAttribute("title", "Not locked", { timeout: 20_000 });
       return getAllowedTemplatesViaRest(page, typeName);
     };
 
@@ -323,19 +329,27 @@ test.describe("Developer content type template associations (CD-12 / #3783)", ()
         expect(restGet.length).toBe(original.length - 1);
 
         if (removedName) {
+          // Save releases the lock (#8000) — re-acquire before editing.
+          await editAndExpectLocked();
           await addName.fill(removedName);
           await addBtn.click();
         }
       } else {
+        // Save releases the lock (#8000) — re-acquire before editing.
+        await editAndExpectLocked();
         await addName.fill("perc.page");
         await addBtn.click();
         const afterAdd = await saveTemplates("Add perc.page save failed");
         const restGet = await getAllowedTemplatesViaRest(page, typeName);
         expect(restGet).toEqual(afterAdd);
         expect(restGet).toContain("perc.page");
+        // Save releases the lock (#8000) — re-acquire before editing.
+        await editAndExpectLocked();
         await page.locator('[data-testid="developer-ct-tpl-remove-0"]').click();
       }
 
+      // Save releases the lock (#8000) — re-acquire before the restore save.
+      await editAndExpectLocked();
       const restoredUi = await saveTemplates("Restore template save failed");
       const restored = await getAllowedTemplatesViaRest(page, typeName);
       expect(restored).toEqual(restoredUi);
@@ -343,7 +357,7 @@ test.describe("Developer content type template associations (CD-12 / #3783)", ()
     } finally {
       if (await unlockBtn.isEnabled()) {
         await unlockBtn.click();
-        await expect(status).toHaveText(/Not locked/i, { timeout: 20_000 });
+        await expect(status).toHaveAttribute("title", "Not locked", { timeout: 20_000 });
       }
     }
 

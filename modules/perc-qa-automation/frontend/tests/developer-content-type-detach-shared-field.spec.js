@@ -183,26 +183,25 @@ async function openContentTypeDetail(page, namePattern) {
 }
 
 async function unlockIfHeld(page) {
-  const unlock = page.locator('[data-testid="developer-ct-unlock"]');
+  const unlock = page.locator('[data-testid="developer-ct-lock-cancel"]');
   if ((await unlock.count()) && (await unlock.isEnabled())) {
     await unlock.click();
-    await expect(page.locator('[data-testid="developer-ct-lock-status"]')).toHaveText(
-      /Not locked/i,
+    await expect(page.locator('[data-testid="developer-ct-lock-icon"]')).toHaveAttribute("title", "Not locked",
       { timeout: 20_000 },
     );
   }
 }
 
 async function lockType(page) {
-  const lockBtn = page.locator('[data-testid="developer-ct-lock"]');
-  const status = page.locator('[data-testid="developer-ct-lock-status"]');
+  const lockBtn = page.locator('[data-testid="developer-ct-lock-edit"]');
+  const status = page.locator('[data-testid="developer-ct-lock-icon"]');
   const err = page.locator('[data-testid="developer-ct-detail-error"]');
   await lockBtn.click();
   await expect(status.or(err).first()).toBeVisible({ timeout: 20_000 });
   if ((await err.count()) && (await err.isVisible())) {
     throw new Error(`Lock failed: ${(await err.innerText()).trim()}`);
   }
-  await expect(status).toHaveText(/Locked by you/i, { timeout: 20_000 });
+  await expect(status).toHaveAttribute("title", /Locked by/i, { timeout: 20_000 });
 }
 
 async function getJson(page, path) {

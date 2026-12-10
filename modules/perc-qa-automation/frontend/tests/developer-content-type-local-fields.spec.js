@@ -115,7 +115,7 @@ async function openContentTypeDetail(page, namePattern) {
       continue;
     }
     try {
-      await expect(page.locator('[data-testid="developer-ct-lock"]')).toBeEnabled({
+      await expect(page.locator('[data-testid="developer-ct-lock-edit"]')).toBeEnabled({
         timeout: 30_000,
       });
     } catch (err) {
@@ -166,15 +166,15 @@ test.describe("Developer content type local field create/delete (CD-03 / #4045)"
 
     const addName = page.locator('[data-testid="developer-ct-field-add-name"]');
     const addBtn = page.locator('[data-testid="developer-ct-field-add"]');
-    const saveBtn = page.locator('[data-testid="developer-ct-save"]');
-    const lockBtn = page.locator('[data-testid="developer-ct-lock"]');
-    const status = page.locator('[data-testid="developer-ct-lock-status"]');
+    const saveBtn = page.locator('[data-testid="developer-ct-lock-save"]');
+    const lockBtn = page.locator('[data-testid="developer-ct-lock-edit"]');
+    const status = page.locator('[data-testid="developer-ct-lock-icon"]');
 
     await expect(page.locator('[data-testid="developer-ct-fields"]')).toBeVisible();
     await expect(addName).toBeDisabled();
     await expect(addBtn).toBeDisabled();
     await expect(saveBtn).toBeDisabled();
-    await expect(status).toHaveText(/Not locked/i);
+    await expect(status).toHaveAttribute("title", "Not locked");
 
     await page.route("**/services/contenttypes/**/lock", async (route) => {
       await route.fulfill({
@@ -188,7 +188,7 @@ test.describe("Developer content type local field create/delete (CD-03 / #4045)"
     await expect(page.locator('[data-testid="developer-ct-detail-error"]')).toBeVisible({
       timeout: 20_000,
     });
-    await expect(status).toHaveText(/Not locked/i);
+    await expect(status).toHaveAttribute("title", "Not locked");
     await expect(addName).toBeDisabled();
     await expect(addBtn).toBeDisabled();
 
@@ -207,9 +207,9 @@ test.describe("Developer content type local field create/delete (CD-03 / #4045)"
     const addName = page.locator('[data-testid="developer-ct-field-add-name"]');
     const addLabel = page.locator('[data-testid="developer-ct-field-add-label"]');
     const addBtn = page.locator('[data-testid="developer-ct-field-add"]');
-    const lockBtn = page.locator('[data-testid="developer-ct-lock"]');
-    const unlockBtn = page.locator('[data-testid="developer-ct-unlock"]');
-    const status = page.locator('[data-testid="developer-ct-lock-status"]');
+    const lockBtn = page.locator('[data-testid="developer-ct-lock-edit"]');
+    const unlockBtn = page.locator('[data-testid="developer-ct-lock-cancel"]');
+    const status = page.locator('[data-testid="developer-ct-lock-icon"]');
     const notice = page.locator('[data-testid="developer-ct-detail-notice"]');
     const detailError = page.locator('[data-testid="developer-ct-detail-error"]');
 
@@ -280,7 +280,7 @@ test.describe("Developer content type local field create/delete (CD-03 / #4045)"
     await expect(addName).toBeDisabled();
     await expect(lockBtn).toBeEnabled();
     await lockBtn.click();
-    await expect(status).toHaveText(/Locked by you/i, { timeout: 20_000 });
+    await expect(status).toHaveAttribute("title", /Locked by/i, { timeout: 20_000 });
     await addName.scrollIntoViewIfNeeded();
     await expect(addName).toBeEnabled();
     await expect(unlockBtn).toBeEnabled();
@@ -298,7 +298,7 @@ test.describe("Developer content type local field create/delete (CD-03 / #4045)"
       await addBtn.click();
       await expect(detailError).toBeVisible({ timeout: 20_000 });
       await expect(detailError).toContainText(/already exists|Could not add local field/i);
-      await expect(status).toHaveText(/Locked by you/i);
+      await expect(status).toHaveAttribute("title", /Locked by/i);
       expect(fieldPosts).toBe(2);
 
       await expect(deleteBtn).toBeEnabled();
@@ -309,7 +309,7 @@ test.describe("Developer content type local field create/delete (CD-03 / #4045)"
     } finally {
       if (await unlockBtn.isEnabled()) {
         await unlockBtn.click();
-        await expect(status).toHaveText(/Not locked/i, { timeout: 20_000 });
+        await expect(status).toHaveAttribute("title", "Not locked", { timeout: 20_000 });
       }
     }
 

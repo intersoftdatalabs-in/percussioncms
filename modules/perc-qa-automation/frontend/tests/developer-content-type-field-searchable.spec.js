@@ -158,7 +158,7 @@ async function openPercPage(page) {
   await expect(page.locator('[data-testid="developer-ct-field-searchable"]')).toBeVisible({
     timeout: 30_000,
   });
-  await expect(page.locator('[data-testid="developer-ct-lock"]')).toBeEnabled({
+  await expect(page.locator('[data-testid="developer-ct-lock-edit"]')).toBeEnabled({
     timeout: 30_000,
   });
 }
@@ -242,9 +242,8 @@ test.describe("Developer mark one field searchable (#5466)", () => {
     } else {
       await expect(page.locator('[data-testid="developer-ct-field-searchable-none"]')).toBeVisible();
     }
-    await page.locator('[data-testid="developer-ct-lock"]').click();
-    await expect(page.locator('[data-testid="developer-ct-lock-status"]')).toHaveText(
-      /Locked by you/i,
+    await page.locator('[data-testid="developer-ct-lock-edit"]').click();
+    await expect(page.locator('[data-testid="developer-ct-lock-icon"]')).toHaveAttribute("title", /Locked by/i,
       { timeout: 20_000 },
     );
     expect(await indexing.isChecked()).toBe(indexingBefore);
@@ -321,9 +320,8 @@ test.describe("Developer mark one field searchable (#5466)", () => {
       await expect(page.locator('[data-testid="developer-ct-field-searchable"]')).toBeVisible({
         timeout: 30_000,
       });
-      await page.locator('[data-testid="developer-ct-lock"]').click();
-      await expect(page.locator('[data-testid="developer-ct-lock-status"]')).toHaveText(
-        /Locked by you/i,
+      await page.locator('[data-testid="developer-ct-lock-edit"]').click();
+      await expect(page.locator('[data-testid="developer-ct-lock-icon"]')).toHaveAttribute("title", /Locked by/i,
         { timeout: 20_000 },
       );
       await selectField(page, fieldName);
@@ -376,8 +374,7 @@ test.describe("Developer mark one field searchable (#5466)", () => {
         expect(await page.locator('[data-testid="developer-ct-search-indexing"]').isChecked()).toBe(
           indexingBefore,
         );
-        await expect(page.locator('[data-testid="developer-ct-lock-status"]')).toHaveText(
-          /Locked by you/i,
+        await expect(page.locator('[data-testid="developer-ct-lock-icon"]')).toHaveAttribute("title", /Locked by/i,
         );
         await page.locator('[data-testid="developer-ct-field-searchable-cancel"]').click();
       }
@@ -422,20 +419,19 @@ test.describe("Developer mark one field searchable (#5466)", () => {
         `[data-testid="developer-ct-field-row"][data-field-name="${fieldName}"]`,
       );
       if (await row.count()) {
-        const status = page.locator('[data-testid="developer-ct-lock-status"]');
+        const status = page.locator('[data-testid="developer-ct-lock-icon"]');
         if (!(await status.innerText()).match(/Locked by you/i)) {
-          await page.locator('[data-testid="developer-ct-lock"]').click();
-          await expect(status).toHaveText(/Locked by you/i, { timeout: 20_000 });
+          await page.locator('[data-testid="developer-ct-lock-edit"]').click();
+          await expect(status).toHaveAttribute("title", /Locked by/i, { timeout: 20_000 });
         }
         await page.locator(`[data-testid="developer-ct-field-delete-${fieldName}"]`).click();
         await confirmDeveloperCatalogDelete(page);
         await expect(row).toHaveCount(0, { timeout: 20_000 });
       }
-      const unlock = page.locator('[data-testid="developer-ct-unlock"]');
+      const unlock = page.locator('[data-testid="developer-ct-lock-cancel"]');
       if (await unlock.count() && (await unlock.isEnabled())) {
         await unlock.click();
-        await expect(page.locator('[data-testid="developer-ct-lock-status"]')).toHaveText(
-          /Not locked/i,
+        await expect(page.locator('[data-testid="developer-ct-lock-icon"]')).toHaveAttribute("title", "Not locked",
           { timeout: 20_000 },
         );
       }

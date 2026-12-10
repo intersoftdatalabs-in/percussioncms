@@ -170,6 +170,30 @@ export const DEV_MSG_KEYS = {
   ACL_TEMPLATE_APPLIED: "perc.ui.developer@Object ACL created and default template applied.",
   ACL_TEMPLATE_APPLY_ERROR:
     "perc.ui.developer@ACL created, but could not apply the default ACL template.",
+  /**
+   * Shared Edit / Save / Cancel + lock-status icon toolbar (#8000).
+   * Used by every lockable Developer detail panel through
+   * {@code DeveloperLockToolbar}. Args: {0} lock user, {1} lock date/time,
+   * {2} last-save date/time.
+   */
+  LOCK_EDIT: "perc.ui.developer@Edit",
+  LOCK_SAVE: "perc.ui.developer@Save",
+  LOCK_CANCEL: "perc.ui.developer@Cancel",
+  LOCK_RETRY: "perc.ui.developer@Retry",
+  LOCK_ICON_LOCKED_LABEL: "perc.ui.developer@Locked. Activate for lock details.",
+  LOCK_ICON_UNLOCKED_LABEL: "perc.ui.developer@Not locked",
+  LOCK_TIP_LOCKED: "perc.ui.developer@Locked by {0} at {1}",
+  LOCK_TIP_UNLOCKED: "perc.ui.developer@Not locked",
+  LOCK_TIP_UNKNOWN_TIME: "perc.ui.developer@time unknown",
+  LOCK_TOAST_TITLE: "perc.ui.developer@Lock details",
+  LOCK_TOAST_LOCKED_BY: "perc.ui.developer@Locked by {0}",
+  LOCK_TOAST_LOCKED_AT: "perc.ui.developer@Lock acquired {0}",
+  LOCK_TOAST_LAST_SAVE: "perc.ui.developer@Last saved {0}",
+  LOCK_TOAST_LAST_SAVE_UNKNOWN: "perc.ui.developer@Not saved yet in this session",
+  LOCK_TOAST_CLOSE: "perc.ui.developer@Close lock details",
+  LOCK_CONFLICT_UNKNOWN_USER: "perc.ui.developer@another user",
+  LOCK_EDIT_CONFLICT_ERROR: "perc.ui.developer@Could not start editing: locked by {0}.",
+  LOCK_SAVED_RELEASED: "perc.ui.developer@Saved. Lock released.",
   CT_LOADING: "perc.ui.developer@Loading content types...",
   CT_EMPTY: "perc.ui.developer@No content types returned.",
   CT_EMPTY_HINT:
@@ -266,13 +290,9 @@ export const DEV_MSG_KEYS = {
   CT_LOCK: "perc.ui.developer@Lock",
   CT_UNLOCK: "perc.ui.developer@Unlock",
   CT_LOCK_TOOLBAR: "perc.ui.developer@Content type design session",
-  CT_LOCKED: "perc.ui.developer@Locked by you",
-  CT_UNLOCKED: "perc.ui.developer@Not locked",
-  CT_LOCK_HINT:
-    "perc.ui.developer@Lock to edit, save while the lock is held, then unlock. Save does not release the lock.",
   CT_LOCK_ERROR: "perc.ui.developer@Could not lock content type.",
   CT_UNLOCK_ERROR: "perc.ui.developer@Could not unlock content type.",
-  CT_UNLOCKED_NOTICE: "perc.ui.developer@Content type unlocked.",
+  CT_EDIT_DISCARDED: "perc.ui.developer@Changes discarded. Lock released.",
   CT_LOCK_REQUIRED: "perc.ui.developer@Lock this content type before saving.",
   CT_SAVE: "perc.ui.developer@Save content type",
   CT_SAVED: "perc.ui.developer@Content type saved.",
@@ -683,8 +703,6 @@ export const DEV_MSG_KEYS = {
   TPL_SOURCE_COPY: "perc.ui.developer@Copy source",
   TPL_SOURCE_COPIED: "perc.ui.developer@Copied",
   TPL_SOURCE_COPY_FAILED: "perc.ui.developer@Copy failed",
-  TPL_SOURCE_EDIT: "perc.ui.developer@Edit source",
-  TPL_SOURCE_PREVIEW: "perc.ui.developer@Preview highlight",
   TPL_SNIPPET_OPEN: "perc.ui.developer@Insert snippet",
   TPL_SNIPPET_TITLE: "perc.ui.developer@Snippet library",
   TPL_SNIPPET_HINT:

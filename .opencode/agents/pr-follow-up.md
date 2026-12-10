@@ -122,7 +122,8 @@ If rebase conflicts:
 # Resolve file-by-file, preserving intent.
 # After resolution:
 git add -A
-git rebase --continue
+# GIT_EDITOR=true prevents git rebase --continue from hanging on an editor in headless shells
+GIT_EDITOR=true git rebase --continue
 # Pre-push gate (HARD — #6809): non-zero → do NOT push.
 python3 scripts/verify-signed-commits.py check --base "origin/$base_branch"
 git push --force-with-lease origin HEAD

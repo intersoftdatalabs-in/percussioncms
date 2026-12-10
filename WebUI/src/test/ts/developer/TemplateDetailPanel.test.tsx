@@ -300,7 +300,7 @@ describe("TemplateDetailPanel", () => {
     expect(screen.queryByTestId("developer-tpl-db-targets")).toBeNull();
   });
 
-  it("toggles preview highlight and copy feedback", async () => {
+  it("shows live highlight alongside the editor with no toggle, plus copy feedback (#8004)", async () => {
     getTemplateDetailMock.mockResolvedValue({
       name: "perc.page",
       label: "Page",
@@ -312,12 +312,11 @@ describe("TemplateDetailPanel", () => {
       expect(screen.getByTestId("developer-tpl-source-edit")).toBeTruthy();
     });
 
-    fireEvent.click(screen.getByTestId("developer-tpl-source-mode"));
-    await waitFor(() => {
-      expect(screen.getByTestId("developer-tpl-source-preview")).toBeTruthy();
-    });
+    // Highlighting is active automatically: preview mirror and first
+    // highlighted line render together with the always-mounted editor.
+    expect(screen.queryByTestId("developer-tpl-source-mode")).toBeNull();
+    expect(screen.getByTestId("developer-tpl-source-preview")).toBeTruthy();
     expect(screen.getByTestId("developer-tpl-source-hl-1")).toBeTruthy();
-    expect(screen.queryByTestId("developer-tpl-source-edit")).toBeNull();
 
     fireEvent.click(screen.getByTestId("developer-tpl-source-copy"));
     await waitFor(() => {
@@ -327,13 +326,18 @@ describe("TemplateDetailPanel", () => {
     });
     expect(copySpy).toHaveBeenCalledWith(multiLineSource);
 
-    fireEvent.click(screen.getByTestId("developer-tpl-source-mode"));
+    // Editing keeps the highlight mirror mounted and in sync.
+    const ta = screen.getByTestId("developer-tpl-source-edit") as HTMLTextAreaElement;
+    fireEvent.change(ta, { target: { value: "$newVar" } });
     await waitFor(() => {
-      expect(screen.getByTestId("developer-tpl-source-edit")).toBeTruthy();
+      expect(screen.getByTestId("developer-tpl-source-hl-1").textContent).toContain(
+        "$newVar",
+      );
     });
+    expect(screen.getByTestId("developer-tpl-source-edit")).toBeTruthy();
   });
 
-  it("labels the source editor and preview for assistive tech (#5626)", async () => {
+  it("labels the source editor and hides the highlight mirror from assistive tech (#5626, #8004)", async () => {
     getTemplateDetailMock.mockResolvedValue({
       name: "perc.page",
       label: "Page",
@@ -348,17 +352,11 @@ describe("TemplateDetailPanel", () => {
     const editBox = screen.getByRole("textbox", { name: "Template source" });
     expect(editBox.getAttribute("data-testid")).toBe("developer-tpl-source-edit");
 
-    fireEvent.click(screen.getByTestId("developer-tpl-source-mode"));
-    await waitFor(() => {
-      expect(screen.getByTestId("developer-tpl-source-preview")).toBeTruthy();
-    });
-
-    // Highlight preview is a labelled, keyboard-focusable scroll region.
-    const preview = screen.getByRole("region", { name: "Template source" });
-    expect(preview.getAttribute("data-testid")).toBe("developer-tpl-source-preview");
-    expect(preview.getAttribute("tabindex")).toBe("0");
-    preview.focus();
-    expect(document.activeElement).toBe(preview);
+    // The highlight mirror duplicates the textarea value, so it stays
+    // decorative: hidden from assistive tech, never a labelled region.
+    const preview = screen.getByTestId("developer-tpl-source-preview");
+    expect(preview.getAttribute("aria-hidden")).toBe("true");
+    expect(screen.queryByRole("region", { name: "Template source" })).toBeNull();
   });
 
   it("mounts ObjectAclSection with template kind and object guid (#3319)", async () => {

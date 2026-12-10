@@ -139,7 +139,7 @@ async function openPercPageDetail(page) {
   await expect(page.locator('[data-testid="developer-ct-lock-toolbar"]')).toBeVisible({
     timeout: 30_000,
   });
-  await expect(page.locator('[data-testid="developer-ct-lock"]')).toBeEnabled({
+  await expect(page.locator('[data-testid="developer-ct-lock-edit"]')).toBeEnabled({
     timeout: 30_000,
   });
   await page.locator('[data-testid="developer-ct-tab-associations"]').click();
@@ -184,17 +184,16 @@ test.describe("Developer content type allowed workflows (CD-08 / #3782)", () => 
     await loginAsAdmin(page);
     await openPercPageDetail(page);
 
-    const saveBtn = page.locator('[data-testid="developer-ct-save"]');
+    const saveBtn = page.locator('[data-testid="developer-ct-lock-save"]');
     const addName = page.locator('[data-testid="developer-ct-wf-add-name"]');
     const addBtn = page.locator('[data-testid="developer-ct-wf-add"]');
-    const lockBtn = page.locator('[data-testid="developer-ct-lock"]');
+    const lockBtn = page.locator('[data-testid="developer-ct-lock-edit"]');
     await expect(page.locator('[data-testid="developer-ct-lock-toolbar"]')).toBeVisible();
     await expect(lockBtn).toBeEnabled();
     await expect(saveBtn).toBeDisabled();
     await expect(addName).toBeDisabled();
     await expect(addBtn).toBeDisabled();
-    await expect(page.locator('[data-testid="developer-ct-lock-status"]')).toHaveText(
-      /Not locked/i,
+    await expect(page.locator('[data-testid="developer-ct-lock-icon"]')).toHaveAttribute("title", "Not locked",
     );
     const remove0 = page.locator('[data-testid="developer-ct-wf-remove-0"]');
     if ((await remove0.count()) > 0) {
@@ -229,10 +228,10 @@ test.describe("Developer content type allowed workflows (CD-08 / #3782)", () => 
       originalNames.find((n) => n && n !== original.defaultName) ||
       originalNames[originalNames.length - 1];
 
-    const lockBtn = page.locator('[data-testid="developer-ct-lock"]');
-    const saveBtn = page.locator('[data-testid="developer-ct-save"]');
-    const unlockBtn = page.locator('[data-testid="developer-ct-unlock"]');
-    const status = page.locator('[data-testid="developer-ct-lock-status"]');
+    const lockBtn = page.locator('[data-testid="developer-ct-lock-edit"]');
+    const saveBtn = page.locator('[data-testid="developer-ct-lock-save"]');
+    const unlockBtn = page.locator('[data-testid="developer-ct-lock-cancel"]');
+    const status = page.locator('[data-testid="developer-ct-lock-icon"]');
     const notice = page.locator('[data-testid="developer-ct-detail-notice"]');
     const saveError = page.locator('[data-testid="developer-ct-detail-error"]');
 
@@ -250,7 +249,7 @@ test.describe("Developer content type allowed workflows (CD-08 / #3782)", () => 
     if (await saveError.isVisible()) {
       throw new Error(`Lock failed: ${(await saveError.innerText()).trim()}`);
     }
-    await expect(status).toHaveText(/Locked by you/i, { timeout: 20_000 });
+    await expect(status).toHaveAttribute("title", /Locked by/i, { timeout: 20_000 });
     await expect(page.locator('[data-testid="developer-ct-wf-add-name"]')).toBeEnabled();
 
     const removeRow = page
@@ -267,7 +266,8 @@ test.describe("Developer content type allowed workflows (CD-08 / #3782)", () => 
       throw new Error(`Workflow save failed: ${(await saveError.innerText()).trim()}`);
     }
     await expect(notice).toContainText(/saved/i);
-    await expect(status).toHaveText(/Locked by you/i);
+    // Save persists and releases the lock (#8000).
+    await expect(status).toHaveAttribute("title", "Not locked", { timeout: 20_000 });
 
     const workflowPuts = putUrls.filter((u) => /\/allowedWorkflows(?:\?|$)/.test(u));
     expect(
@@ -278,6 +278,9 @@ test.describe("Developer content type allowed workflows (CD-08 / #3782)", () => 
     const afterNames = (await getAllowedWorkflowState(request, typeName)).names;
     expect(afterNames, "GET after save should omit the removed workflow").not.toContain(toRemove);
 
+    // Save releases the lock (#8000) — re-acquire before the restore edit.
+    await lockBtn.click();
+    await expect(status).toHaveAttribute("title", /Locked by/i, { timeout: 20_000 });
     await page.locator('[data-testid="developer-ct-wf-add-name"]').fill(toRemove);
     await page.locator('[data-testid="developer-ct-wf-add"]').click();
     await expect(page.locator('[data-testid="developer-ct-workflows"]')).toContainText(toRemove);
@@ -290,8 +293,8 @@ test.describe("Developer content type allowed workflows (CD-08 / #3782)", () => 
     const restored = (await getAllowedWorkflowState(request, typeName)).names;
     expect(restored.sort()).toEqual([...originalNames].sort());
 
-    await unlockBtn.click();
-    await expect(status).toHaveText(/Not locked/i, { timeout: 20_000 });
+    // Save already released the lock (#8000) — already unlocked.
+    await expect(status).toHaveAttribute("title", "Not locked", { timeout: 20_000 });
     await expect(saveBtn).toBeDisabled();
     await expect(page.locator('[data-testid="developer-ct-wf-add-name"]')).toBeDisabled();
 

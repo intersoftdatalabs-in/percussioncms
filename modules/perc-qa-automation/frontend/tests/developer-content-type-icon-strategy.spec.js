@@ -184,7 +184,7 @@ async function openContentTypeDetail(page, namePattern) {
   await expect(page.locator('[data-testid="developer-ct-icon"]')).toBeVisible({
     timeout: 30_000,
   });
-  await expect(page.locator('[data-testid="developer-ct-lock"]')).toBeEnabled({
+  await expect(page.locator('[data-testid="developer-ct-lock-edit"]')).toBeEnabled({
     timeout: 30_000,
   });
   await expect(page.locator('[data-testid="developer-ct-icon-source"]')).toBeDisabled({
@@ -195,7 +195,9 @@ async function openContentTypeDetail(page, namePattern) {
 }
 
 async function saveAndExpectOk(page) {
-  const saveBtn = page.locator('[data-testid="developer-ct-save"]');
+  const saveBtn = page.locator('[data-testid="developer-ct-lock-save"]');
+  const lockBtn = page.locator('[data-testid="developer-ct-lock-edit"]');
+  const status = page.locator('[data-testid="developer-ct-lock-icon"]');
   await expect(saveBtn).toBeEnabled();
   await saveBtn.click();
   const notice = page.locator('[data-testid="developer-ct-detail-notice"]');
@@ -205,6 +207,10 @@ async function saveAndExpectOk(page) {
     throw new Error(`Save failed: ${(await saveError.innerText()).trim()}`);
   }
   await expect(notice).toContainText(/saved/i);
+  // Save persists and releases the lock (#8000) — re-acquire for the next round.
+  await expect(status).toHaveAttribute("title", "Not locked", { timeout: 20_000 });
+  await lockBtn.click();
+  await expect(status).toHaveAttribute("title", /Locked by/i, { timeout: 20_000 });
 }
 
 test.describe("Developer content type icon strategy (CD-11 / #4047)", () => {
@@ -217,14 +223,14 @@ test.describe("Developer content type icon strategy (CD-11 / #4047)", () => {
 
     const source = page.locator('[data-testid="developer-ct-icon-source"]');
     const value = page.locator('[data-testid="developer-ct-icon-value"]');
-    const saveBtn = page.locator('[data-testid="developer-ct-save"]');
-    const lockBtn = page.locator('[data-testid="developer-ct-lock"]');
-    const status = page.locator('[data-testid="developer-ct-lock-status"]');
+    const saveBtn = page.locator('[data-testid="developer-ct-lock-save"]');
+    const lockBtn = page.locator('[data-testid="developer-ct-lock-edit"]');
+    const status = page.locator('[data-testid="developer-ct-lock-icon"]');
 
     await expect(source).toBeDisabled();
     await expect(value).toBeDisabled();
     await expect(saveBtn).toBeDisabled();
-    await expect(status).toHaveText(/Not locked/i);
+    await expect(status).toHaveAttribute("title", "Not locked");
 
     await page.route("**/services/contenttypes/**/lock", async (route) => {
       await route.fulfill({
@@ -238,7 +244,7 @@ test.describe("Developer content type icon strategy (CD-11 / #4047)", () => {
     await expect(page.locator('[data-testid="developer-ct-detail-error"]')).toBeVisible({
       timeout: 20_000,
     });
-    await expect(status).toHaveText(/Not locked/i);
+    await expect(status).toHaveAttribute("title", "Not locked");
     await expect(source).toBeDisabled();
     await expect(saveBtn).toBeDisabled();
 
@@ -275,12 +281,12 @@ test.describe("Developer content type icon strategy (CD-11 / #4047)", () => {
 
     const source = page.locator('[data-testid="developer-ct-icon-source"]');
     const value = page.locator('[data-testid="developer-ct-icon-value"]');
-    const lockBtn = page.locator('[data-testid="developer-ct-lock"]');
-    const saveBtn = page.locator('[data-testid="developer-ct-save"]');
-    const status = page.locator('[data-testid="developer-ct-lock-status"]');
+    const lockBtn = page.locator('[data-testid="developer-ct-lock-edit"]');
+    const saveBtn = page.locator('[data-testid="developer-ct-lock-save"]');
+    const status = page.locator('[data-testid="developer-ct-lock-icon"]');
 
     await lockBtn.click();
-    await expect(status).toHaveText(/Locked by you/i, { timeout: 20_000 });
+    await expect(status).toHaveAttribute("title", /Locked by/i, { timeout: 20_000 });
     await expect(source).toBeEnabled();
 
     await source.selectOption("specified");
@@ -291,13 +297,13 @@ test.describe("Developer content type icon strategy (CD-11 / #4047)", () => {
       /value is required when source is not none/i,
       { timeout: 20_000 },
     );
-    await expect(status).toHaveText(/Locked by you/i);
+    await expect(status).toHaveAttribute("title", /Locked by/i);
 
     const after = await getIconViaRest(page, typeName);
     expect(after).toEqual(before);
 
-    await page.locator('[data-testid="developer-ct-unlock"]').click();
-    await expect(status).toHaveText(/Not locked/i, { timeout: 20_000 });
+    await page.locator('[data-testid="developer-ct-lock-cancel"]').click();
+    await expect(status).toHaveAttribute("title", "Not locked", { timeout: 20_000 });
 
     assertConsoleClean(pageErrors, consoleErrors);
   });
@@ -317,12 +323,12 @@ test.describe("Developer content type icon strategy (CD-11 / #4047)", () => {
 
     const source = page.locator('[data-testid="developer-ct-icon-source"]');
     const value = page.locator('[data-testid="developer-ct-icon-value"]');
-    const lockBtn = page.locator('[data-testid="developer-ct-lock"]');
-    const unlockBtn = page.locator('[data-testid="developer-ct-unlock"]');
-    const status = page.locator('[data-testid="developer-ct-lock-status"]');
+    const lockBtn = page.locator('[data-testid="developer-ct-lock-edit"]');
+    const unlockBtn = page.locator('[data-testid="developer-ct-lock-cancel"]');
+    const status = page.locator('[data-testid="developer-ct-lock-icon"]');
 
     await lockBtn.click();
-    await expect(status).toHaveText(/Locked by you/i, { timeout: 20_000 });
+    await expect(status).toHaveAttribute("title", /Locked by/i, { timeout: 20_000 });
     await expect(source).toBeEnabled();
 
     try {
@@ -361,7 +367,7 @@ test.describe("Developer content type icon strategy (CD-11 / #4047)", () => {
     } finally {
       if (await unlockBtn.isEnabled()) {
         await unlockBtn.click();
-        await expect(status).toHaveText(/Not locked/i, { timeout: 20_000 });
+        await expect(status).toHaveAttribute("title", "Not locked", { timeout: 20_000 });
       }
     }
 
@@ -393,9 +399,9 @@ test.describe("Developer content type icon strategy (CD-11 / #4047)", () => {
     const source = page.locator('[data-testid="developer-ct-icon-source"]');
     const value = page.locator('[data-testid="developer-ct-icon-value"]');
     const loadError = page.locator('[data-testid="developer-ct-icon-error"]');
-    const lockBtn = page.locator('[data-testid="developer-ct-lock"]');
-    const unlockBtn = page.locator('[data-testid="developer-ct-unlock"]');
-    const status = page.locator('[data-testid="developer-ct-lock-status"]');
+    const lockBtn = page.locator('[data-testid="developer-ct-lock-edit"]');
+    const unlockBtn = page.locator('[data-testid="developer-ct-lock-cancel"]');
+    const status = page.locator('[data-testid="developer-ct-lock-icon"]');
 
     // Non-blocking load notice with the fallback-to-none state.
     await expect(loadError).toBeVisible({ timeout: 20_000 });
@@ -408,7 +414,7 @@ test.describe("Developer content type icon strategy (CD-11 / #4047)", () => {
     await expect(source).toBeDisabled();
     try {
       await lockBtn.click();
-      await expect(status).toHaveText(/Locked by you/i, { timeout: 20_000 });
+      await expect(status).toHaveAttribute("title", /Locked by/i, { timeout: 20_000 });
       await expect(source).toBeEnabled();
       await expect(source).toHaveAttribute(
         "aria-describedby",
@@ -420,7 +426,7 @@ test.describe("Developer content type icon strategy (CD-11 / #4047)", () => {
       );
 
       await unlockBtn.click();
-      await expect(status).toHaveText(/Not locked/i, { timeout: 20_000 });
+      await expect(status).toHaveAttribute("title", "Not locked", { timeout: 20_000 });
     } finally {
       // Cleanup (#7140 review): the try opens right after lockBtn.click()
       // so a failed assertion above cannot leak the real lock on
@@ -430,7 +436,7 @@ test.describe("Developer content type icon strategy (CD-11 / #4047)", () => {
       try {
         if (await unlockBtn.isEnabled()) {
           await unlockBtn.click();
-          await expect(status).toHaveText(/Not locked/i, { timeout: 20_000 });
+          await expect(status).toHaveAttribute("title", "Not locked", { timeout: 20_000 });
         }
       } catch (e) {
         try {
