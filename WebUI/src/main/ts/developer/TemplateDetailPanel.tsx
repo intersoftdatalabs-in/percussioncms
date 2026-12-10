@@ -995,7 +995,9 @@ export function TemplateDetailPanel({
       await unlockTemplate(idOrName);
       heldLockRef.current = false;
       setHeldLock(false);
-      setLockInfo(null);
+      setLockInfo((prev) =>
+        prev?.lastSaveTime ? { lastSaveTime: prev.lastSaveTime } : null,
+      );
       setLockConflict(null);
       discardTemplateDrafts(detail);
       setNotice(DEV_MSG.LOCK_EDIT_DISCARDED);
@@ -1016,7 +1018,9 @@ export function TemplateDetailPanel({
       }
       heldLockRef.current = false;
       setHeldLock(false);
-      setLockInfo(null);
+      setLockInfo((prev) =>
+        prev?.lastSaveTime ? { lastSaveTime: prev.lastSaveTime } : null,
+      );
       setLockConflict(null);
     }
     onBack();
@@ -1440,8 +1444,16 @@ export function TemplateDetailPanel({
       // the lock, returning the screen to read-only. The save instant is
       // tracked locally until the server populates lastSaveTime.
       const savedAt = new Date().toISOString();
+      const savedName = saved.name?.trim();
+      const savedGuid =
+        saved.guid?.stringValue?.trim() || saved.guidString?.trim();
+      const renamedDuringSave =
+        Boolean(savedName) && savedName !== idOrName && savedGuid !== idOrName;
+      const unlockKey = renamedDuringSave
+        ? savedGuid || savedName || idOrName
+        : idOrName;
       try {
-        await unlockTemplate(idOrName);
+        await unlockTemplate(unlockKey);
         heldLockRef.current = false;
         setHeldLock(false);
         setLockConflict(null);
@@ -1450,8 +1462,10 @@ export function TemplateDetailPanel({
       } catch (unlockErr: unknown) {
         // Save succeeded but the release failed: the server may still hold
         // the lock, so stay in edit mode — Cancel retries the release.
-        // A 404 means the lock is already gone: treat as released.
-        if (isApiError(unlockErr) && unlockErr.status === 404) {
+        // A 404 on the unchanged key means the lock is already gone; after a
+        // rename, do not treat 404 as released so a lock on the renamed
+        // template is never silently leaked.
+        if (!renamedDuringSave && isApiError(unlockErr) && unlockErr.status === 404) {
           heldLockRef.current = false;
           setHeldLock(false);
           setLockConflict(null);

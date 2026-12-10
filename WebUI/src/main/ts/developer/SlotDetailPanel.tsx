@@ -562,7 +562,9 @@ export function SlotDetailPanel({
       await unlockSlot(writeKey);
       heldLockRef.current = false;
       setHeldLock(false);
-      setLockInfo(null);
+      setLockInfo((prev) =>
+        prev?.lastSaveTime ? { lastSaveTime: prev.lastSaveTime } : null,
+      );
       setLockConflict(null);
       discardSlotDrafts(detail);
       setNotice(DEV_MSG.LOCK_EDIT_DISCARDED);
@@ -583,7 +585,9 @@ export function SlotDetailPanel({
       }
       heldLockRef.current = false;
       setHeldLock(false);
-      setLockInfo(null);
+      setLockInfo((prev) =>
+        prev?.lastSaveTime ? { lastSaveTime: prev.lastSaveTime } : null,
+      );
       setLockConflict(null);
     }
     onBack();
@@ -928,8 +932,15 @@ export function SlotDetailPanel({
         // the lock, returning the screen to read-only. The save instant is
         // tracked locally until the server populates lastSaveTime.
         const savedAt = new Date().toISOString();
+        const savedName = saved.name?.trim();
+        const savedGuid = saved.guid?.stringValue?.trim();
+        const renamedDuringSave =
+          Boolean(savedName) && savedName !== writeKey && savedGuid !== writeKey;
+        const unlockKey = renamedDuringSave
+          ? savedGuid || savedName || writeKey
+          : writeKey;
         try {
-          await unlockSlot(writeKey);
+          await unlockSlot(unlockKey);
           heldLockRef.current = false;
           setHeldLock(false);
           setLockConflict(null);
@@ -938,8 +949,10 @@ export function SlotDetailPanel({
         } catch (unlockErr: unknown) {
           // Save succeeded but the release failed: the server may still hold
           // the lock, so stay in edit mode — Cancel retries the release.
-          // A 404 means the lock is already gone: treat as released.
-          if (isApiError(unlockErr) && unlockErr.status === 404) {
+          // A 404 on the pre-rename/unchanged key means the lock is already
+          // gone; after a rename, do not treat 404 as released so a lock on
+          // the renamed slot is never silently leaked.
+          if (!renamedDuringSave && isApiError(unlockErr) && unlockErr.status === 404) {
             heldLockRef.current = false;
             setHeldLock(false);
             setLockConflict(null);
@@ -994,15 +1007,15 @@ export function SlotDetailPanel({
       type="button"
       data-testid="developer-slot-delete"
       aria-label={DEV_MSG.SLOT_DELETE}
-      disabled={busy || !heldLock}
+      disabled={busy}
       onClick={requestDelete}
       style={{
         padding: "8px 16px",
-        background: busy || !heldLock ? catalogColors.disabled : "#c53030",
+        background: busy ? catalogColors.disabled : "#c53030",
         color: "#fff",
         border: "none",
         borderRadius: "4px",
-        cursor: busy || !heldLock ? "not-allowed" : "pointer",
+        cursor: busy ? "not-allowed" : "pointer",
         marginLeft: "auto",
       }}
     >

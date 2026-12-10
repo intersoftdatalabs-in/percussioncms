@@ -156,21 +156,20 @@ async function createSlot(page, name) {
 }
 
 async function saveFinder(page) {
-  await page.locator('[data-testid="developer-slot-lock"]').click();
+  await page.locator('[data-testid="developer-slot-lock-edit"]').click();
   await expect(page.locator('[data-testid="developer-slot-finder"]')).toBeEnabled({
     timeout: 20_000,
   });
   await page.locator('[data-testid="developer-slot-finder"]').fill(VALID_FINDER);
   await page.locator('[data-testid="developer-slot-relationship"]').fill(VALID_RELATIONSHIP);
   const saved = page.waitForResponse((response) => isSlotWrite(response.request()));
-  await page.locator('[data-testid="developer-slot-save"]').click();
+  await page.locator('[data-testid="developer-slot-lock-save"]').click();
   const response = await saved;
   expect(response.status(), await response.text()).toBe(200);
   await expect(page.locator('[data-testid="developer-slot-finder"]')).toHaveValue(VALID_FINDER);
   await expect(page.locator('[data-testid="developer-slot-relationship"]')).toHaveValue(
     VALID_RELATIONSHIP,
   );
-  await page.locator('[data-testid="developer-slot-unlock"]').click();
   await expect(page.locator('[data-testid="developer-slot-finder"]')).toBeDisabled({
     timeout: 20_000,
   });

@@ -216,10 +216,10 @@ test.describe("Developer template content-type associations (#4461)", () => {
       );
     }
 
-    const lockBtn = page.locator('[data-testid="developer-tpl-lock"]');
-    const saveBtn = page.locator('[data-testid="developer-tpl-save"]');
-    const unlockBtn = page.locator('[data-testid="developer-tpl-unlock"]');
-    const status = page.locator('[data-testid="developer-tpl-lock-status"]');
+    const lockBtn = page.locator('[data-testid="developer-tpl-lock-edit"]');
+    const saveBtn = page.locator('[data-testid="developer-tpl-lock-save"]');
+    const cancelBtn = page.locator('[data-testid="developer-tpl-lock-cancel"]');
+    const status = page.locator('[data-testid="developer-tpl-lock-icon"]');
 
     const putBodies = [];
     page.on("request", (req) => {
@@ -258,8 +258,8 @@ test.describe("Developer template content-type associations (#4461)", () => {
       lockHttp = await lockWait;
     }
     expect(lockHttp.status(), `lock HTTP ${lockHttp.status()}`).toBe(200);
-    await expect(status).toHaveText(/Locked by you/i, { timeout: 20_000 });
-    await expect(unlockBtn).toBeEnabled();
+    await expect(status).toHaveAttribute("title", /Locked by/i, { timeout: 20_000 });
+    await expect(cancelBtn).toBeEnabled();
 
     await page.locator('[data-testid="developer-tpl-ct-input"]').fill(addName);
     await page.locator('[data-testid="developer-tpl-ct-add"]').click();
@@ -288,6 +288,11 @@ test.describe("Developer template content-type associations (#4461)", () => {
       addedRow.guid && (addedRow.guid.stringValue || addedRow.guid.uuid != null),
       "added association must include guid",
     ).toBeTruthy();
+
+    // Save released the lock; re-acquire Edit before removing the added row.
+    await expect(status).toHaveAttribute("title", "Not locked", { timeout: 20_000 });
+    await lockBtn.click();
+    await expect(status).toHaveAttribute("title", /Locked by/i, { timeout: 20_000 });
 
     const row = page.locator('[data-testid^="developer-tpl-ct-row-"]').filter({
       hasText: addName,
@@ -335,8 +340,7 @@ test.describe("Developer template content-type associations (#4461)", () => {
     const restored = assocNames(await afterRestore.json()).map((n) => n.toLowerCase());
     expect(restored).not.toContain(addName.toLowerCase());
 
-    await unlockBtn.click();
-    await expect(status).toHaveText(/Not locked/i, { timeout: 20_000 });
+    await expect(status).toHaveAttribute("title", "Not locked", { timeout: 20_000 });
     await expect(page.locator('[data-testid="developer-tpl-ct-add"]')).toBeDisabled();
 
     expect(pageErrors, `pageerror: ${pageErrors.join(" | ")}`).toEqual([]);

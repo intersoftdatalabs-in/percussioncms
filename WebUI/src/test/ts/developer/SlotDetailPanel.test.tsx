@@ -1584,4 +1584,87 @@ describe("SlotDetailPanel", () => {
     ).toBe(true);
     expect(updateSlotDetail).not.toHaveBeenCalled();
   });
+
+  it("save after rename unlocks with saved slot identity and does not treat 404 as released (#8008)", async () => {
+    await renderLoadedSlot();
+    await lockSlotPanel();
+    updateSlotDetail.mockResolvedValueOnce({
+      ...sampleDetail,
+      name: "qaRenamed",
+    });
+    fireEvent.change(screen.getByTestId("developer-slot-name"), {
+      target: { value: "qaRenamed" },
+    });
+    fireEvent.click(screen.getByTestId("developer-slot-lock-save"));
+    await waitFor(() => {
+      expect(unlockSlot).toHaveBeenCalledWith("0-1-20");
+    });
+    expect(screen.getByTestId("developer-slot-detail-notice").textContent).toBe(
+      DEV_MSG.LOCK_SAVED_RELEASED,
+    );
+
+    // Re-lock and rename again, but simulate 404 on unlock: must NOT treat 404
+    // as released after a rename, keeping edit mode and surfacing unlock error.
+    await lockSlotPanel();
+    updateSlotDetail.mockResolvedValueOnce({
+      ...sampleDetail,
+      guid: undefined,
+      name: "qaRenamedTwice",
+    });
+    unlockSlot.mockRejectedValueOnce({
+      status: 404,
+      statusText: "Not Found",
+      body: null,
+    });
+    fireEvent.change(screen.getByTestId("developer-slot-name"), {
+      target: { value: "qaRenamedTwice" },
+    });
+    fireEvent.click(screen.getByTestId("developer-slot-lock-save"));
+    await waitFor(() => {
+      expect(unlockSlot).toHaveBeenCalledWith("qaRenamedTwice");
+    });
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-slot-detail-error")).toBeTruthy();
+    });
+    expect(
+      screen.getByTestId("developer-slot-lock-icon").getAttribute("title"),
+    ).toMatch(/Locked by/i);
+  });
+
+  it("allows unlocked slot delete without requiring Edit lock (#8008)", async () => {
+    await renderLoadedSlot();
+    const deleteBtn = screen.getByTestId("developer-slot-delete") as HTMLButtonElement;
+    expect(deleteBtn.disabled).toBe(false);
+    deleteSlot.mockResolvedValue(undefined);
+    fireEvent.click(deleteBtn);
+    fireEvent.click(screen.getByTestId("developer-catalog-confirm-submit"));
+    await waitFor(() => {
+      expect(deleteSlot).toHaveBeenCalledWith("rffList");
+    });
+  });
+
+  it("preserves lastSaveTime across Save -> Edit -> Cancel -> Edit (#8008)", async () => {
+    await renderLoadedSlot();
+    await lockSlotPanel();
+    updateSlotDetail.mockResolvedValueOnce({ ...sampleDetail, label: "List v2" });
+    fireEvent.change(screen.getByTestId("developer-slot-label"), {
+      target: { value: "List v2" },
+    });
+    fireEvent.click(screen.getByTestId("developer-slot-lock-save"));
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-slot-detail-notice").textContent).toBe(
+        DEV_MSG.LOCK_SAVED_RELEASED,
+      );
+    });
+    await lockSlotPanel();
+    fireEvent.click(screen.getByTestId("developer-slot-lock-cancel"));
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-slot-detail-notice").textContent).toBe(
+        DEV_MSG.LOCK_EDIT_DISCARDED,
+      );
+    });
+    await lockSlotPanel();
+    fireEvent.click(screen.getByTestId("developer-slot-lock-icon"));
+    expect(screen.getByTestId("developer-slot-lock-toast-saved")).toBeTruthy();
+  });
 });

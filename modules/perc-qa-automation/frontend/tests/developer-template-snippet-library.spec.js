@@ -227,7 +227,7 @@ test.describe("Developer AS-09 template snippet library (#4307)", () => {
     ).toContainText(/Snippet inserted/i);
 
     await expect(
-      page.locator('[data-testid="developer-tpl-save"]'),
+      page.locator('[data-testid="developer-tpl-lock-save"]'),
     ).toBeVisible();
     expect(
       mutating,

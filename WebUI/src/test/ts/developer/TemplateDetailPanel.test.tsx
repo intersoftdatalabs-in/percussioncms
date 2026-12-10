@@ -2443,4 +2443,67 @@ describe("TemplateDetailPanel", () => {
       "Not locked",
     );
   });
+
+  it("save after server rename unlocks with saved identity and does not treat 404 as released (#8008)", async () => {
+    getTemplateDetailMock.mockResolvedValue(sampleDetail);
+    render(<TemplateDetailPanel idOrName="perc.page" onBack={() => undefined} />);
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-tpl-lock-edit")).toBeTruthy();
+    });
+    fireEvent.click(screen.getByTestId("developer-tpl-lock-edit"));
+    await waitFor(() => {
+      expect(
+        screen.getByTestId("developer-tpl-lock-icon").getAttribute("title"),
+      ).toMatch(/Locked by/i);
+    });
+    updateTemplateDetailMock.mockResolvedValueOnce({
+      ...sampleDetail,
+      name: "perc.page.renamed",
+      guid: { stringValue: "0-4-999" },
+      description: "Updated",
+    });
+    fireEvent.change(screen.getByTestId("developer-tpl-description"), {
+      target: { value: "Updated" },
+    });
+    fireEvent.click(screen.getByTestId("developer-tpl-lock-save"));
+    await waitFor(() => {
+      expect(unlockTemplateMock).toHaveBeenCalledWith("0-4-999");
+    });
+    expect(screen.getByTestId("developer-tpl-detail-notice").textContent).toBe(
+      DEV_MSG.LOCK_SAVED_RELEASED,
+    );
+
+    // Re-lock and simulate 404 on unlock after rename: must NOT treat 404 as released.
+    fireEvent.click(screen.getByTestId("developer-tpl-lock-edit"));
+    await waitFor(() => {
+      expect(
+        screen.getByTestId("developer-tpl-lock-icon").getAttribute("title"),
+      ).toMatch(/Locked by/i);
+    });
+    updateTemplateDetailMock.mockResolvedValueOnce({
+      ...sampleDetail,
+      name: "perc.page.renamed2",
+      guid: undefined,
+      guidString: undefined,
+      description: "Updated 2",
+    });
+    unlockTemplateMock.mockRejectedValueOnce({
+      status: 404,
+      statusText: "Not Found",
+      body: null,
+    });
+    fireEvent.change(screen.getByTestId("developer-tpl-description"), {
+      target: { value: "Updated 2" },
+    });
+    fireEvent.click(screen.getByTestId("developer-tpl-lock-save"));
+    await waitFor(() => {
+      expect(unlockTemplateMock).toHaveBeenCalledWith("perc.page.renamed2");
+    });
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-tpl-detail-error")).toBeTruthy();
+    });
+    expect(
+      screen.getByTestId("developer-tpl-lock-icon").getAttribute("title"),
+    ).toMatch(/Locked by/i);
+  });
 });

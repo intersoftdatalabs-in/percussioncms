@@ -229,18 +229,24 @@ test.describe("Developer slot editor (#4056 / #5043)", () => {
     await expect(page.locator('[data-testid="developer-slot-committed-name"]')).toContainText(
       name,
     );
-    await page.locator('[data-testid="developer-slot-cancel"]').click();
+    await page.locator('[data-testid="developer-slot-back"]').click();
     page.off("request", onRequest);
     expect(slotPuts).toBe(0);
     await expect(page.locator(`[data-testid="developer-slot-open"][data-slot-name="${name}"]`)).toBeVisible({ timeout: 20_000 });
     await expect(page.locator(`[data-slot-name="${renamed}"]`)).toHaveCount(0);
 
     await page.locator(`[data-testid="developer-slot-open"][data-slot-name="${name}"]`).click();
+    await page.locator('[data-testid="developer-slot-lock-edit"]').click();
+    await expect(page.locator('[data-testid="developer-slot-lock-icon"]')).toHaveAttribute(
+      "title",
+      /Locked by/i,
+      { timeout: 20_000 },
+    );
     await page.locator('[data-testid="developer-slot-name"]').fill("bad name");
-    await expect(page.locator('[data-testid="developer-slot-save"]')).toBeDisabled();
+    await expect(page.locator('[data-testid="developer-slot-lock-save"]')).toBeDisabled();
     await page.locator('[data-testid="developer-slot-name"]').fill(renamed);
-    await expect(page.locator('[data-testid="developer-slot-save"]')).toBeEnabled();
-    await page.locator('[data-testid="developer-slot-save"]').click();
+    await expect(page.locator('[data-testid="developer-slot-lock-save"]')).toBeEnabled();
+    await page.locator('[data-testid="developer-slot-lock-save"]').click();
     await expect(page.locator('[data-testid="developer-slot-committed-name"]')).toContainText(
       renamed,
       { timeout: 20_000 },

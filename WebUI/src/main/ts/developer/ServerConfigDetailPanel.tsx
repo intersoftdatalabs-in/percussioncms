@@ -201,7 +201,9 @@ export function ServerConfigDetailPanel({
       await unlockServerConfig(name);
       heldLockRef.current = false;
       setHeldLock(false);
-      setLockInfo(null);
+      setLockInfo((prev) =>
+        prev?.lastSaveTime ? { lastSaveTime: prev.lastSaveTime } : null,
+      );
       setLockConflict(null);
       if (detail) {
         setContent(detail.content ?? "");

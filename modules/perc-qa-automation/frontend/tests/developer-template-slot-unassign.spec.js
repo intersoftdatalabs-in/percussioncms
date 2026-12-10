@@ -187,10 +187,9 @@ test.describe("Developer template slot unassignment (#6067)", () => {
     expect(getRes.status(), `GET template ${getRes.status()}`).toBe(200);
     const beforeNames = slotNames(await getRes.json()).map((n) => n.toLowerCase());
 
-    const lockBtn = page.locator('[data-testid="developer-tpl-lock"]');
-    const saveBtn = page.locator('[data-testid="developer-tpl-save"]');
-    const unlockBtn = page.locator('[data-testid="developer-tpl-unlock"]');
-    const status = page.locator('[data-testid="developer-tpl-lock-status"]');
+    const lockBtn = page.locator('[data-testid="developer-tpl-lock-edit"]');
+    const saveBtn = page.locator('[data-testid="developer-tpl-lock-save"]');
+    const status = page.locator('[data-testid="developer-tpl-lock-icon"]');
     const notice = page.locator('[data-testid="developer-tpl-detail-notice"]');
     const saveError = page.locator('[data-testid="developer-tpl-detail-error"]');
 
@@ -211,7 +210,7 @@ test.describe("Developer template slot unassignment (#6067)", () => {
         lockHttp = await lockWait;
       }
       expect(lockHttp.status(), `lock HTTP ${lockHttp.status()}`).toBe(200);
-      await expect(status).toHaveText(/Locked by you/i, { timeout: 20_000 });
+      await expect(status).toHaveAttribute("title", /Locked by/i, { timeout: 20_000 });
     }
 
     async function putTemplate() {
@@ -268,6 +267,8 @@ test.describe("Developer template slot unassignment (#6067)", () => {
       await expect(notice).toContainText(/saved/i);
       targetKey = seedKey;
       seeded = true;
+      // Seeding Save released the lock; re-acquire Edit before unassigning.
+      await lockHeld();
     } else {
       await lockHeld();
     }
@@ -358,8 +359,7 @@ test.describe("Developer template slot unassignment (#6067)", () => {
       await expect(notice).toContainText(/saved/i);
       const restoredNames = slotNames(await restorePut.json()).map((n) => n.toLowerCase());
       expect(restoredNames).toContain(targetName);
-      await unlockBtn.click();
-      await expect(status).toHaveText(/Not locked/i, { timeout: 20_000 });
+      await expect(status).toHaveAttribute("title", "Not locked", { timeout: 20_000 });
     } else {
       // Seeded member removed again: the template is back to its found state.
       const finalGet = await page.request.get(templateUrl);

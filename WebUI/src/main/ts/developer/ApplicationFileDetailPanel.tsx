@@ -336,7 +336,9 @@ export function ApplicationFileDetailPanel({
       }
       heldLockRef.current = false;
       setHeldLock(false);
-      setLockInfo(null);
+      setLockInfo((prev) =>
+        prev?.lastSaveTime ? { lastSaveTime: prev.lastSaveTime } : null,
+      );
       setLockConflict(null);
     }
     onBack();
@@ -441,7 +443,9 @@ export function ApplicationFileDetailPanel({
       await unlockApplicationFile(applicationName, path);
       heldLockRef.current = false;
       setHeldLock(false);
-      setLockInfo(null);
+      setLockInfo((prev) =>
+        prev?.lastSaveTime ? { lastSaveTime: prev.lastSaveTime } : null,
+      );
       setLockConflict(null);
       if (detail && !detail.binary) {
         setContent(detail.content ?? "");
