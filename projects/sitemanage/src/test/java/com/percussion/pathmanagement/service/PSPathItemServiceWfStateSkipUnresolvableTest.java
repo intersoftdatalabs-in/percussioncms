@@ -120,6 +120,9 @@ class PSPathItemServiceWfStateSkipUnresolvableTest {
     when(rowIter.hasNext()).thenReturn(true, true, true, false);
     when(rowIter.nextRow()).thenReturn(goodHome, stale, goodAbout);
 
+    // mkd-code-review[paths.hardcoded_sep]: adjudicated FP (issue #8002) — "/"
+    // joins the CMS logical finder path, mirroring PSFolderPathUtils.concatPath,
+    // not an OS filesystem path.
     when(folderHelper.concatPath(anyString(), anyString()))
         .thenAnswer(inv -> inv.getArgument(0) + "/" + inv.getArgument(1));
     when(folderHelper.findItemProperties(anyString()))
