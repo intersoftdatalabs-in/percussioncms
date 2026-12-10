@@ -86,7 +86,7 @@ test.describe("Developer template source editor a11y (#5626)", () => {
     await loginAsAdmin(page);
   });
 
-  test("Source edit textarea and highlight preview are labelled; preview is keyboard-focusable @developer-templates @a11y @smoke @ui", async ({
+  test("Source edit textarea is labelled; live highlight mirror is always on and decorative @developer-templates @a11y @smoke @ui", async ({
     page,
   }) => {
     const { pageErrors, consoleErrors } = attachConsoleGuards(page);
