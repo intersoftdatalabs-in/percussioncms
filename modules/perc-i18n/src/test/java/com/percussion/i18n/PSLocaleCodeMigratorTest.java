@@ -125,6 +125,25 @@ class PSLocaleCodeMigratorTest {
           "CREATE TABLE CONTENTSTATUS ("
               + "CONTENTID INT NOT NULL PRIMARY KEY,"
               + "LOCALE VARCHAR(50))");
+      // GH-7987 steps read these tables; empty means stamp/merge are no-ops here.
+      st.execute(
+          "CREATE TABLE RXLOCALE ("
+              + "LOCALEID INT NOT NULL PRIMARY KEY,"
+              + "LANGUAGESTRING VARCHAR(16),"
+              + "DISPLAYNAME VARCHAR(50),"
+              + "SORTORDER INT,"
+              + "DESCRIPTION VARCHAR(255),"
+              + "STATUS INT,"
+              + "ISBASE INT,"
+              + "CONTENTUSABLE INT,"
+              + "VERSION INT DEFAULT 0)");
+      st.execute(
+          "CREATE TABLE RXLOCALEPROPERTY ("
+              + "LOCALEID INT NOT NULL,"
+              + "PROPERTYNAME VARCHAR(50) NOT NULL,"
+              + "PROPERTYVALUE VARCHAR(50),"
+              + "DESCRIPTION VARCHAR(255),"
+              + "PRIMARY KEY (LOCALEID, PROPERTYNAME))");
     }
   }
 

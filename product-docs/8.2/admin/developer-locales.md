@@ -26,6 +26,16 @@ locales keep current behavior (usable) until an admin clears the flag.
 **Cancel** does not write. HTTP 400, 403, and 409 are not success and leave
 the previous flag.
 
+**Out-of-box content default on install and upgrade.** Fresh installs and
+locales added by an upgrade ship usable-for-content **off** (only US English
+`en-us` is usable for content out of the box) so unused locales do not
+clutter the content editing UI. The added locales stay visible in this
+catalog — enable any of them per locale with **Set locale usable for
+content**. Upgrading from a version before 8.2 keeps previously enabled
+locales usable for content automatically; when a previously configured
+locale has the same name as a newly added one, its existing property values
+stay with it and no duplicate locale is kept.
+
 **Default locale for content with no stored locale.** When an item has no
 stored locale (for example sample content seeded without one), the Content
 Explorer Translations panel reports the detected system language — the JVM
