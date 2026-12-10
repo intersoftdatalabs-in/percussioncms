@@ -306,4 +306,33 @@ describe("TemplatesPanel", () => {
       `${DEV_MSG.TPL_ERROR} network down`,
     );
   });
+
+  it("filters templates client-side via developer-tpl-search without refetching", async () => {
+    listTemplates.mockResolvedValue([
+      {
+        templateId: 1,
+        templateName: "perc.page",
+        templateLabel: "Page",
+        templateDescription: "Standard page",
+      },
+      {
+        templateId: 2,
+        templateName: "perc.banner",
+        templateLabel: "Banner",
+        templateDescription: "Hero banner",
+      },
+    ]);
+    render(<TemplatesPanel />);
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-tpl-table")).toBeTruthy();
+    });
+    expect(listTemplates).toHaveBeenCalledTimes(1);
+
+    fireEvent.change(screen.getByTestId("developer-tpl-search"), {
+      target: { value: "banner" },
+    });
+    expect(screen.getByTestId("developer-tpl-table").textContent).toContain("Banner");
+    expect(screen.getByTestId("developer-tpl-table").textContent).not.toContain("Standard page");
+    expect(listTemplates).toHaveBeenCalledTimes(1);
+  });
 });

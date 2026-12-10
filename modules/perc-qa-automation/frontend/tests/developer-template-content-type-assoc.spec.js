@@ -191,6 +191,7 @@ test.describe("Developer template content-type associations (#4461)", () => {
     await loginAsAdmin(page);
     await releaseLeftoverTemplateLocks(page);
     await openTemplateDetail(page);
+    await page.locator('[data-testid="developer-tpl-tab-content-types"]').click();
 
     const assoc = page.locator('[data-testid="developer-tpl-ct-assoc"]');
     await expect(assoc).toBeVisible({ timeout: 20_000 });

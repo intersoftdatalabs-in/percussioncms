@@ -15,7 +15,7 @@
  * limitations under the License.
  */
 
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import {
   normalizeDeveloperSection as normalizeFromAllowlist,
   type DeveloperSection,
@@ -55,6 +55,10 @@ import { DeveloperDomainTree } from "./DeveloperDomainTree";
 import { domainLabel, domainOf } from "./developerDomains";
 import { DeveloperRelatedLinks } from "./DeveloperRelatedLinks";
 import { DeveloperSectionErrorBoundary } from "./DeveloperSectionErrorBoundary";
+import {
+  DeveloperShellProvider,
+  useDeveloperShellContext,
+} from "./DeveloperShellContext";
 
 /** Navigator-owned sections (#7491) render placeholder slots in the shell. */
 const NAVIGATOR_SLOT_SECTIONS: ReadonlySet<string> = new Set([
@@ -180,15 +184,24 @@ const DeveloperDetailRail: React.FC<{
  * (Content/Assembly/UI/Security/System + Pipeline Apps), center catalog
  * (existing section panels; testids + deep links stable), right detail rail.
  */
-export const DeveloperShell: React.FC<DeveloperShellProps> = ({
+function DeveloperShellInner({
   initialSection = "content-types",
   embedded = false,
-}) => {
+}: DeveloperShellProps): React.ReactElement {
   const [active, setActive] = useState<DeveloperSection>(() =>
     normalizeDeveloperSection(initialSection),
   );
   const [density, setDensity] = useState<DeveloperDensity>("comfortable");
+  const [railOverride, setRailOverride] = useState<boolean | null>(null);
+  const shellCtx = useDeveloperShellContext();
+  const detailOpen = shellCtx?.detailOpen ?? false;
   const tokens = densityTokens[density];
+
+  useEffect(() => {
+    setRailOverride(null);
+  }, [detailOpen, active]);
+
+  const railVisible = railOverride ?? !detailOpen;
 
   return (
     <div
@@ -199,7 +212,7 @@ export const DeveloperShell: React.FC<DeveloperShellProps> = ({
       style={{
         fontFamily: "var(--perc-font-family, sans-serif)",
         padding: embedded ? "8px 12px 20px" : "20px",
-        maxWidth: "1400px",
+        maxWidth: "100%",
         margin: "0 auto",
       }}
     >
@@ -216,7 +229,9 @@ export const DeveloperShell: React.FC<DeveloperShellProps> = ({
         data-testid="perc-developer-shell-panes"
         style={{
           display: "grid",
-          gridTemplateColumns: "240px minmax(320px, 1fr) 280px",
+          gridTemplateColumns: railVisible
+            ? "240px minmax(320px, 1fr) 260px"
+            : "240px minmax(0, 1fr)",
           gap: "0",
           border: `1px solid ${catalogColors.headerBorder}`,
           borderRadius: "8px",
@@ -303,6 +318,23 @@ export const DeveloperShell: React.FC<DeveloperShellProps> = ({
               </option>
               <option value="compact">{DEV_MSG.SHELL_DENSITY_COMPACT}</option>
             </select>
+            <button
+              type="button"
+              data-testid="developer-rail-toggle"
+              aria-pressed={railVisible}
+              onClick={() => setRailOverride(!railVisible)}
+              style={{
+                border: `1px solid ${catalogColors.softBorder}`,
+                borderRadius: "4px",
+                padding: "4px 8px",
+                fontSize: "0.85rem",
+                background: railVisible ? "#ebf8ff" : "transparent",
+                color: catalogColors.text,
+                cursor: "pointer",
+              }}
+            >
+              {railVisible ? DEV_MSG.SHELL_RAIL_HIDE : DEV_MSG.SHELL_RAIL_SHOW}
+            </button>
           </div>
           <div
             role="tabpanel"
@@ -377,8 +409,21 @@ export const DeveloperShell: React.FC<DeveloperShellProps> = ({
           </div>
         </div>
 
-        <DeveloperDetailRail active={active} density={density} />
+        {railVisible ? (
+          <DeveloperDetailRail active={active} density={density} />
+        ) : null}
       </div>
     </div>
   );
-};
+}
+
+/**
+ * Developer module shell — 3-pane IA (#7498): left domain tree
+ * (Content/Assembly/UI/Security/System + Pipeline Apps), center catalog
+ * (existing section panels; testids + deep links stable), collapsible right detail rail.
+ */
+export const DeveloperShell: React.FC<DeveloperShellProps> = (props) => (
+  <DeveloperShellProvider>
+    <DeveloperShellInner {...props} />
+  </DeveloperShellProvider>
+);

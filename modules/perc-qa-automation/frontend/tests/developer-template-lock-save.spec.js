@@ -142,6 +142,7 @@ test.describe("Developer template lock/save chrome (#4454)", () => {
     await loginAsAdmin(page);
     await releaseLeftoverTemplateLocks(page);
     await openTemplateDetail(page);
+    await page.locator('[data-testid="developer-tpl-tab-general"]').click();
 
     const desc = page.locator('[data-testid="developer-tpl-description"]');
     const lockBtn = page.locator('[data-testid="developer-tpl-lock"]');

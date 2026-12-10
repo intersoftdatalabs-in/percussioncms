@@ -794,6 +794,7 @@ describe("TemplateDetailPanel", () => {
     await waitFor(() => {
       expect(screen.getByTestId("developer-tpl-ct-assoc")).toBeTruthy();
     });
+    fireEvent.click(screen.getByTestId("developer-tpl-tab-content-types"));
     fireEvent.click(screen.getByTestId("developer-tpl-lock"));
     await waitFor(() => {
       expect(screen.getByTestId("developer-tpl-lock-status").textContent).toMatch(/Locked by you/i);
@@ -840,6 +841,7 @@ describe("TemplateDetailPanel", () => {
     await waitFor(() => {
       expect(screen.getByTestId("developer-tpl-ct-assoc")).toBeTruthy();
     });
+    fireEvent.click(screen.getByTestId("developer-tpl-tab-content-types"));
     fireEvent.click(screen.getByTestId("developer-tpl-lock"));
     await waitFor(() => {
       expect(screen.getByTestId("developer-tpl-lock-status").textContent).toMatch(/Locked by you/i);
@@ -881,6 +883,7 @@ describe("TemplateDetailPanel", () => {
     await waitFor(() => {
       expect(screen.getByTestId("developer-tpl-ct-assoc")).toBeTruthy();
     });
+    fireEvent.click(screen.getByTestId("developer-tpl-tab-content-types"));
     fireEvent.click(screen.getByTestId("developer-tpl-lock"));
     await waitFor(() => {
       expect(screen.getByTestId("developer-tpl-lock-status").textContent).toMatch(/Locked by you/i);
@@ -905,6 +908,7 @@ describe("TemplateDetailPanel", () => {
     await waitFor(() => {
       expect(screen.getByTestId("developer-tpl-ct-assoc")).toBeTruthy();
     });
+    fireEvent.click(screen.getByTestId("developer-tpl-tab-content-types"));
     fireEvent.click(screen.getByTestId("developer-tpl-lock"));
     await waitFor(() => {
       expect(screen.getByTestId("developer-tpl-lock-status").textContent).toMatch(/Locked by you/i);
@@ -936,6 +940,7 @@ describe("TemplateDetailPanel", () => {
     await waitFor(() => {
       expect(screen.getByTestId("developer-tpl-ct-assoc")).toBeTruthy();
     });
+    fireEvent.click(screen.getByTestId("developer-tpl-tab-content-types"));
     fireEvent.click(screen.getByTestId("developer-tpl-lock"));
     await waitFor(() => {
       expect(screen.getByTestId("developer-tpl-lock-status").textContent).toMatch(/Locked by you/i);
@@ -965,6 +970,7 @@ describe("TemplateDetailPanel", () => {
     await waitFor(() => {
       expect(screen.getByTestId("developer-tpl-ct-assoc")).toBeTruthy();
     });
+    fireEvent.click(screen.getByTestId("developer-tpl-tab-content-types"));
     fireEvent.click(screen.getByTestId("developer-tpl-lock"));
     await waitFor(() => {
       expect(screen.getByTestId("developer-tpl-lock-status").textContent).toMatch(/Locked by you/i);
@@ -995,6 +1001,7 @@ describe("TemplateDetailPanel", () => {
     await waitFor(() => {
       expect(screen.getByTestId("developer-tpl-ct-assoc")).toBeTruthy();
     });
+    fireEvent.click(screen.getByTestId("developer-tpl-tab-content-types"));
     fireEvent.click(screen.getByTestId("developer-tpl-lock"));
     await waitFor(() => {
       expect(screen.getByTestId("developer-tpl-lock-status").textContent).toMatch(/Locked by you/i);
@@ -1016,6 +1023,7 @@ describe("TemplateDetailPanel", () => {
     await waitFor(() => {
       expect(screen.getByTestId("developer-tpl-ct-assoc")).toBeTruthy();
     });
+    fireEvent.click(screen.getByTestId("developer-tpl-tab-content-types"));
     fireEvent.click(screen.getByTestId("developer-tpl-lock"));
     await waitFor(() => {
       expect(screen.getByTestId("developer-tpl-lock-status").textContent).toMatch(/Locked by you/i);
@@ -1790,6 +1798,7 @@ describe("TemplateDetailPanel", () => {
     await waitFor(() => {
       expect(screen.getByTestId("developer-tpl-set-label-edit")).toBeTruthy();
     });
+    fireEvent.click(screen.getByTestId("developer-tpl-tab-general"));
     fireEvent.click(screen.getByTestId("developer-tpl-set-label-edit"));
     expect(screen.getByTestId("developer-tpl-set-label-input")).toHaveFocus();
   });
@@ -1820,8 +1829,11 @@ describe("TemplateDetailPanel", () => {
     await waitFor(() => {
       expect(screen.getByTestId("developer-tpl-set-description-edit")).toBeTruthy();
     });
+    fireEvent.click(screen.getByTestId("developer-tpl-tab-general"));
     fireEvent.click(screen.getByTestId("developer-tpl-set-description-edit"));
-    expect(screen.getByTestId("developer-tpl-set-description-input")).toHaveFocus();
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-tpl-set-description-input")).toHaveFocus();
+    });
   });
 
   it("Escape cancels the description edit without calling save (#7390)", async () => {
@@ -1850,6 +1862,7 @@ describe("TemplateDetailPanel", () => {
     await waitFor(() => {
       expect(screen.getByTestId("developer-tpl-set-label-edit")).toBeTruthy();
     });
+    fireEvent.click(screen.getByTestId("developer-tpl-tab-general"));
     fireEvent.click(screen.getByTestId("developer-tpl-set-label-edit"));
     fireEvent.change(screen.getByTestId("developer-tpl-set-label-input"), {
       target: { value: "not-saved" },
@@ -1867,6 +1880,7 @@ describe("TemplateDetailPanel", () => {
     await waitFor(() => {
       expect(screen.getByTestId("developer-tpl-set-label-edit")).toBeTruthy();
     });
+    fireEvent.click(screen.getByTestId("developer-tpl-tab-general"));
     fireEvent.click(screen.getByTestId("developer-tpl-set-label-edit"));
     fireEvent.change(screen.getByTestId("developer-tpl-set-label-input"), {
       target: { value: "not-saved" },
@@ -1884,6 +1898,7 @@ describe("TemplateDetailPanel", () => {
     await waitFor(() => {
       expect(screen.getByTestId("developer-tpl-set-label-edit")).toBeTruthy();
     });
+    fireEvent.click(screen.getByTestId("developer-tpl-tab-general"));
     fireEvent.click(screen.getByTestId("developer-tpl-lock"));
     await waitFor(() => {
       expect(screen.getByTestId("developer-tpl-lock-status").textContent).toMatch(/Locked by you/i);
@@ -1897,7 +1912,9 @@ describe("TemplateDetailPanel", () => {
       expect(screen.queryByTestId("developer-tpl-set-label-editor")).toBeNull();
     });
     expect(updateTemplateDetailMock).toHaveBeenCalledWith("perc.page", { label: "note" });
-    expect(screen.getByTestId("developer-tpl-set-label-edit")).toHaveFocus();
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-tpl-set-label-edit")).toHaveFocus();
+    });
     expect(screen.getByTestId("developer-tpl-set-label-notice")).toHaveAttribute("role", "status");
   });
 
@@ -1907,6 +1924,7 @@ describe("TemplateDetailPanel", () => {
     await waitFor(() => {
       expect(screen.getByTestId("developer-tpl-set-description-edit")).toBeTruthy();
     });
+    fireEvent.click(screen.getByTestId("developer-tpl-tab-general"));
     fireEvent.click(screen.getByTestId("developer-tpl-set-description-edit"));
     fireEvent.change(screen.getByTestId("developer-tpl-set-description-input"), {
       target: { value: "not-saved" },
@@ -1924,6 +1942,7 @@ describe("TemplateDetailPanel", () => {
     await waitFor(() => {
       expect(screen.getByTestId("developer-tpl-set-description-edit")).toBeTruthy();
     });
+    fireEvent.click(screen.getByTestId("developer-tpl-tab-general"));
     fireEvent.click(screen.getByTestId("developer-tpl-set-description-edit"));
     fireEvent.change(screen.getByTestId("developer-tpl-set-description-input"), {
       target: { value: "not-saved" },
@@ -1941,6 +1960,7 @@ describe("TemplateDetailPanel", () => {
     await waitFor(() => {
       expect(screen.getByTestId("developer-tpl-set-description-edit")).toBeTruthy();
     });
+    fireEvent.click(screen.getByTestId("developer-tpl-tab-general"));
     fireEvent.click(screen.getByTestId("developer-tpl-lock"));
     await waitFor(() => {
       expect(screen.getByTestId("developer-tpl-lock-status").textContent).toMatch(/Locked by you/i);
@@ -1967,6 +1987,7 @@ describe("TemplateDetailPanel", () => {
     await waitFor(() => {
       expect(screen.getByTestId("developer-tpl-bindings-table")).toBeTruthy();
     });
+    fireEvent.click(screen.getByTestId("developer-tpl-tab-bindings"));
     fireEvent.click(screen.getByTestId("developer-tpl-binding-add"));
     await waitFor(() => {
       expect(screen.getByTestId("developer-tpl-binding-var-1")).toBeTruthy();
@@ -2020,6 +2041,7 @@ describe("TemplateDetailPanel", () => {
     await waitFor(() => {
       expect(screen.getByTestId("developer-tpl-bindings-table")).toBeTruthy();
     });
+    fireEvent.click(screen.getByTestId("developer-tpl-tab-bindings"));
     fireEvent.click(screen.getByTestId("developer-tpl-binding-add"));
     await waitFor(() => {
       expect(screen.getByTestId("developer-tpl-binding-var-1")).toBeTruthy();
@@ -2044,6 +2066,7 @@ describe("TemplateDetailPanel", () => {
     await waitFor(() => {
       expect(screen.getByTestId("developer-tpl-binding-remove-0")).toBeTruthy();
     });
+    fireEvent.click(screen.getByTestId("developer-tpl-tab-bindings"));
     fireEvent.click(screen.getByTestId("developer-tpl-binding-remove-0"));
     await waitFor(() => {
       expect(screen.queryByTestId("developer-tpl-binding-row-0")).toBeNull();
@@ -2097,6 +2120,7 @@ describe("TemplateDetailPanel", () => {
     await waitFor(() => {
       expect(screen.getByTestId("developer-tpl-binding-remove-0")).toBeTruthy();
     });
+    fireEvent.click(screen.getByTestId("developer-tpl-tab-bindings"));
     // Stable row keys unmount the removed row's own controls, so focus is
     // lost to <body> and returns to Add instead of landing on the next
     // row's Remove button.
@@ -2109,5 +2133,62 @@ describe("TemplateDetailPanel", () => {
     });
     expect(screen.getByTestId("developer-tpl-binding-add")).toHaveFocus();
     expect(updateTemplateDetailMock).not.toHaveBeenCalled();
+  });
+
+  it("defaults to Source tab when non-variant has source, and General when empty or variant", async () => {
+    getTemplateDetailMock.mockResolvedValue(sampleDetail);
+    const { unmount } = render(
+      <TemplateDetailPanel idOrName="perc.page" onBack={() => undefined} />,
+    );
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-tpl-tab-source")).toHaveAttribute(
+        "aria-selected",
+        "true",
+      );
+    });
+    unmount();
+
+    getTemplateDetailMock.mockResolvedValue({
+      ...sampleDetail,
+      templateSource: "",
+    });
+    const { unmount: unmountEmpty } = render(
+      <TemplateDetailPanel idOrName="perc.empty" onBack={() => undefined} />,
+    );
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-tpl-tab-general")).toHaveAttribute(
+        "aria-selected",
+        "true",
+      );
+    });
+    unmountEmpty();
+
+    getTemplateDetailMock.mockResolvedValue({
+      ...sampleDetail,
+      variant: true,
+    });
+    render(<TemplateDetailPanel idOrName="perc.variant" onBack={() => undefined} />);
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-tpl-tab-general")).toHaveAttribute(
+        "aria-selected",
+        "true",
+      );
+    });
+    expect(screen.queryByTestId("developer-tpl-tab-source")).toBeNull();
+    expect(screen.queryByTestId("developer-tpl-tab-bindings")).toBeNull();
+  });
+
+  it("filters slots table via developer-tpl-slot-filter", async () => {
+    getTemplateDetailMock.mockResolvedValue(sampleDetail);
+    render(<TemplateDetailPanel idOrName="perc.page" onBack={() => undefined} />);
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-tpl-slots-table")).toBeTruthy();
+    });
+    fireEvent.click(screen.getByTestId("developer-tpl-tab-slots"));
+    const filter = screen.getByTestId("developer-tpl-slot-filter");
+    fireEvent.change(filter, { target: { value: "does-not-exist" } });
+    expect(screen.queryByTestId("developer-tpl-slots-table")).toBeNull();
+    fireEvent.change(filter, { target: { value: "target" } });
+    expect(screen.getByTestId("developer-tpl-slots-table")).toBeTruthy();
   });
 });

@@ -94,6 +94,7 @@ test.describe("Developer template binding expression show-more (#2901 UI-SRC-02)
     ).toBeVisible({
       timeout: 20_000,
     });
+    await page.locator('[data-testid="developer-tpl-tab-bindings"]').click();
     await expect(
       page.locator('[data-testid="developer-tpl-bindings"]'),
     ).toBeVisible();

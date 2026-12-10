@@ -128,6 +128,7 @@ test.describe("Developer AS-09 template snippet library (#4307)", () => {
     await expect(
       page.locator('[data-testid="developer-tpl-detail"]'),
     ).toBeVisible({ timeout: 20_000 });
+    await page.locator('[data-testid="developer-tpl-tab-source"]').click();
     await expect(
       page.locator('[data-testid="developer-tpl-source"]'),
     ).toBeVisible();

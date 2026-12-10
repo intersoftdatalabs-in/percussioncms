@@ -127,6 +127,7 @@ test.describe("Developer template source editor a11y (#5626)", () => {
     await expect(
       page.locator('[data-testid="developer-tpl-detail"]'),
     ).toBeVisible({ timeout: 20_000 });
+    await page.locator('[data-testid="developer-tpl-tab-source"]').click();
     await expect(
       page.locator('[data-testid="developer-tpl-source"]'),
     ).toBeVisible({ timeout: 15_000 });

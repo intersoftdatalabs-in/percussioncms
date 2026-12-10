@@ -19,13 +19,14 @@ uses a 3-pane shell: a left **domain tree**, a center **catalog** pane, and a ri
 |------|----------|
 | **Domain tree** | Design objects grouped as Content, Assembly, UI, Security, System, plus Pipeline Apps. A filter box narrows sections by name. |
 | **Catalog** | The existing per-section catalog table (content types, templates, slots, and so on). Deep links (`section=<slug>`) and catalog selectors are unchanged. |
-| **Detail rail** | Section context (domain breadcrumb) plus navigator panels. Database Explorer, Problems, and Object Sorter plug into placeholder slots here. |
+| **Detail rail** | Section context (domain breadcrumb) plus navigator panels. Database Explorer, Problems, and Object Sorter plug into placeholder slots here. The rail auto-collapses when an object detail editor opens so editors get full width, and can be toggled manually from the toolbar (**Show / Hide context rail**). |
 
 ## Keyboard
 
 - **Up / Down** move between visible tree items; **Home / End** jump to the first / last item.
 - **Left / Right** collapse or expand a domain group; **Enter** or **Space** selects.
 - **Escape** returns focus to whatever held it before the tree took focus.
+- Inside tabbed object editors (such as Templates), **Left / Right / Home / End** move between editor tabs.
 
 ## Density
 

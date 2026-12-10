@@ -154,6 +154,7 @@ async function openTemplateDetail(page, namePattern) {
   await expect(page.locator('[data-testid="developer-tpl-lock-toolbar"]')).toBeVisible({
     timeout: 30_000,
   });
+  await page.locator('[data-testid="developer-tpl-tab-slots"]').click();
   const nameEl = page.locator('[data-testid="developer-tpl-detail-name"]');
   if ((await nameEl.count()) > 0) {
     const name = (await nameEl.innerText()).trim();

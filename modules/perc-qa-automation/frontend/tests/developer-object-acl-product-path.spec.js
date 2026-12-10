@@ -366,6 +366,7 @@ test.describe("Developer Object ACL product path (#2642 / #2605 B5) @object-acl-
     const guidCell = page.locator('[data-testid="developer-tpl-detail-guid"]');
     await expect(guidCell).toBeVisible({ timeout: 15_000 });
     const guidText = (await guidCell.innerText()).trim();
+    await page.locator('[data-testid="developer-tpl-tab-security"]').click();
     const mode = await assertLayeredObjectAcl(page, "developer-tpl-acl", "template");
     // templateId / Guid / catalog fallback (#3319): when a GUID is present, ACL must load.
     if (guidText && guidText !== "—" && guidText !== "-") {
@@ -455,6 +456,7 @@ test.describe("Developer Object ACL product path (#2642 / #2605 B5) @object-acl-
       '[data-testid="developer-tpl-detail-loading"]',
     );
     await expect(detailLoading).toBeHidden({ timeout: 30_000 }).catch(() => {});
+    await page.locator('[data-testid="developer-tpl-tab-security"]').click();
 
     await expect(page.locator('[data-testid="perc-developer-shell"]')).toBeVisible();
     await expect(page.locator('[data-testid="route-error"]')).toHaveCount(0);

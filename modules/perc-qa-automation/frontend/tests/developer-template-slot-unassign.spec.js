@@ -154,6 +154,7 @@ async function openTemplateDetail(page, namePattern) {
   await expect(page.locator('[data-testid="developer-tpl-lock-toolbar"]')).toBeVisible({
     timeout: 30_000,
   });
+  await page.locator('[data-testid="developer-tpl-tab-slots"]').click();
   return detail;
 }
 
