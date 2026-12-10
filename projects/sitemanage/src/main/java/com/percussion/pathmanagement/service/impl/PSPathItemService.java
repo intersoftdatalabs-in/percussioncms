@@ -79,6 +79,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import javax.jcr.query.Query;
+import javax.jcr.query.Row;
 import org.apache.commons.lang3.StringUtils;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
@@ -259,37 +260,70 @@ public abstract class PSPathItemService implements IPSPathService {
     }
 
     var props = new ArrayList<PSItemProperties>();
+    var skipped = 0;
     try {
       var query = contentMgr.createQuery(jcrQuery.toString(), Query.SQL);
       var queryResult = contentMgr.executeQuery(query, -1, new HashMap<>(), null);
       var rowIter = queryResult.getRows();
       while (rowIter.hasNext()) {
         var r = rowIter.nextRow();
-        var itemName = r.getValue("rx:sys_title").getString();
-        var itemPath = r.getValue("jcr:path").getString();
-        var fullItemPath = folderHelper.concatPath(itemPath, itemName);
-
-        if (!StringUtils.containsIgnoreCase(fullItemPath, CATALOG_FOLDERS)) {
-          var itemProps = folderHelper.findItemProperties(fullItemPath);
-          itemProps.setPath(PSPathUtils.getFinderPath(fullItemPath));
-          PSPage page = null;
-          try {
-            page = pageService.findPageByPath(fullItemPath);
-          } catch (Exception e) {
-            log.warn("Error occurred while finding the page by path : " + fullItemPath, e);
-          }
-          if (page == null) {
-            throw new PSPathNotFoundServiceException(
-                "The page: '" + fullItemPath + "' could not be found.");
-          }
-          itemProps.setSummary(page.getSummary());
+        // GH-8002: one stale or inaccessible row must not fail the whole
+        // Pages By Status summary with HTTP 500 — skip it and keep the rest.
+        var itemProps = toWfStateItemProperties(r);
+        if (itemProps == null) {
+          skipped++;
+        } else {
           props.add(itemProps);
         }
       }
     } catch (Exception e) {
       throw new PSPathServiceException("Failed to get item properties for path: " + path, e);
     }
+    if (skipped > 0) {
+      log.warn(
+          "Skipped {} unresolvable item(s) under path '{}' in workflow '{}' status summary",
+          skipped,
+          path,
+          workflowName);
+    }
     return props;
+  }
+
+  /**
+   * Resolve one JCR query row to item properties for the workflow-state summary.
+   *
+   * @param row the current query row, assumed not <code>null</code>.
+   * @return the resolved properties, or <code>null</code> when the row no longer resolves to an
+   *     accessible page (stale index entry, moved item, permission gap). Callers skip
+   *     <code>null</code> rows so a single bad row cannot fail the whole summary (GH-8002).
+   */
+  private PSItemProperties toWfStateItemProperties(Row row) {
+    try {
+      var itemName = row.getValue("rx:sys_title").getString();
+      var itemPath = row.getValue("jcr:path").getString();
+      var fullItemPath = folderHelper.concatPath(itemPath, itemName);
+
+      if (StringUtils.containsIgnoreCase(fullItemPath, CATALOG_FOLDERS)) {
+        return null;
+      }
+      var itemProps = folderHelper.findItemProperties(fullItemPath);
+      itemProps.setPath(PSPathUtils.getFinderPath(fullItemPath));
+      PSPage page = null;
+      try {
+        page = pageService.findPageByPath(fullItemPath);
+      } catch (Exception e) {
+        log.warn("Error occurred while finding the page by path : " + fullItemPath, e);
+      }
+      if (page == null) {
+        log.warn("Skipping workflow status row with no resolvable page: {}", fullItemPath);
+        return null;
+      }
+      itemProps.setSummary(page.getSummary());
+      return itemProps;
+    } catch (Exception e) {
+      log.warn("Skipping unresolvable workflow status row", e);
+      return null;
+    }
   }
 
   @Override
