@@ -9,7 +9,7 @@
 #
 # Unix-only (automation host). Env overrides:
 #   NIGHT_WORKTREE_PATH   dedicated worktree (default below)
-#   NIGHT_LOOP_MAX_ISSUES --max-issues for the cycle (default 5)
+#   NIGHT_LOOP_MAX_ISSUES --max-issues for the cycle (default 12)
 #   NIGHT_LOOP_STATE_DIR  stable fallback for lock/state when the worktree
 #                         is not yet a git work tree (default XDG cache)
 #   NIGHT_LOOP_HEARTBEAT_SECS alive-line interval proving the iteration is
@@ -26,7 +26,7 @@ LOCK="$STATEDIR/night-loop.lock"
 STATE="$STATEDIR/night-loop.state"
 ZERO_YIELD_FILE="$STATEDIR/night-loop.zero-yield"
 LAST_TIP_FILE="$STATEDIR/night-loop.last-tip"
-MAX_ISSUES="${NIGHT_LOOP_MAX_ISSUES:-5}"
+MAX_ISSUES="${NIGHT_LOOP_MAX_ISSUES:-12}"
 
 mkdir -p "$LOCK"
 echo $$ > "$LOCK/pid"
