@@ -51,7 +51,7 @@ Every run classifies candidates as **PRODUCT** or **DEBT** before ranking.
 
 | Rule | Behavior |
 |------|----------|
-| **Phase A — product seats** | Fill `priority_slots = max_issues` from PRODUCT only, p1 → p6 → Unset (debt rides **on top** — product seats never shrink for the tax). Implement-ready items **and** 3 PR-sized **next-phase slices** of open epics. A prior child PR + assigned QA ticket does **not** finish the parent. **Never** queue p7/p8 while any eligible product item remains. Product overflow must never eat a reserved debt seat |
+| **Phase A — product seats** | Fill `priority_slots = max_issues` from PRODUCT only, p1 → p6 → Unset (debt rides **on top** — product seats never shrink for the tax). Implement-ready items **and** 1–2 fat PR-sized **next-phase slices** of open epics. A prior child PR + assigned QA ticket does **not** finish the parent. **Never** queue p7/p8 while any eligible product item remains. Product overflow must never eat a reserved debt seat |
 | **Phase A — QA: Failed** | Not a skip. File or reuse an unassigned implement residual and queue it. Do not work the assigned `qa task` itself |
 | **Phase B — debt seats (ADDITIVE tax + BACKFILL)** | Fill **`low_slots` first** (`low_slots = ceil(max_issues × low_priority_quota_pct / 100)`, min 1 when quota>0; host invokes decision-front with `--max-issues (max_issues + low_slots)` so product keeps its full seats), **then backfill every seat product left empty** with implement-ready debt (same filters + rotation) up to the effective queue max. Ceil: `max_issues=12` at default 20% → 3 debt (queue of 15); small `max_issues=3` → 1. Seats stay empty only when NO actionable product AND NO actionable debt remains. The explicit **tech-debt count** knob is `min_debt_slots` (e.g. `min_debt_slots=1` guarantees one debt seat regardless of percentage math). Default quota=20 → the tax is always on; pass quota=0 (`no debt`) for a product-only run. Report `priority_slots / low_slots / debt_candidates / debt_queued` every run so zero-debt is auditable |
 | **Phase B — rotation (2.2.8-draft, cross-tier 2.2.9-draft)** | Lowest-number-first reseats the same blocked debt nightly. Recently-blocked debt (prior no-progress verdicts) sorts **after ALL fresh debt regardless of pN tier** — a blocked p2 yields to a fresh p8 for one cycle (observed: tier-first ordering seated #1820/#1978 a third time while 20 fresh p8s waited). Same-flag ties break by pN, then **randomly** (seeded, `YYYYMMDD`), never lowest-number-first. Rotation **reorders, never starves** the seat |
@@ -83,12 +83,12 @@ Hard bans:
 * `docker exec` on a foreground start script with the session waited on (always detached + `qa-health` poll).
 * Any background/cell/exec wait without a 15-minute heartbeat line and a 20-minute kill/fail deadline (carve-outs: Maven module builds, end-of-cycle integration).
 
-### Oversized priority work → 3 **vertical** slices into the pool
+### Oversized priority work → 1–2 fat **vertical** slices into the pool
 
 When a **p1–p6/Unset PRODUCT** issue is too big for one PR, **or** an **open product epic** has no children for its **next** phase (Phase 1 shipped ≠ epic done), and it is still eligible (agent-safe, not hard-skip, not In Progress, this slice not blocked by a covering open PR):
 
 1. Prefer **existing** open unassigned children of that parent. If the parent already has an **OPEN** covering PR, **do not** queue another child tonight.
-2. Else define **1–2 fat** PR-sized **vertical** slices — prefer one complete user-visible increment (browse+write+delete together when they ship one capability); split into 2 only past reviewable size or across disjoint modules. **Not** REST vs SPA vs Playwright layers, and not one mega-PR for the whole epic.
+2. Else define **1–2 fat** PR-sized **vertical** slices — prefer one complete user-visible increment (browse+write+delete together, or sibling screens/actions on the same surface grouped together). Do **not** split work under ~20 files / ~1,500–2,000 net LOC or mechanical fan-outs onto an existing shared component, and never split 1-panel pilot + N-panel remainder; split into 2 (~50/50) only past reviewable size or across disjoint modules. **Not** REST vs SPA vs Playwright layers, and not one mega-PR for the whole epic.
 3. **Live run:** create the 1–2 fat child issues (`gh issue create`), copy parent `pN`, leave **unassigned**, update parent `## Agent progress (night-issue-prs)`.
 4. **Queue at most one** child as `disposition=implement`. Any other stays backlog (`skip` / omitted). Do not implement the oversized parent as one mega-PR.
 5. Fill remaining `max_issues` slots from **other parents / surfaces**. Empty slots beat same-parent parallel PRs.
@@ -170,7 +170,7 @@ Overnight work must not follow issues filed by random users or bots.
 | **LargeI18n?** | Bulk multi-locale TMX / 3+ locale matrix jobs (HARD SKIP B). |
 | **InProgress?** | Label **In Progress** / `in progress`. |
 
-Host install, customer env, and human UAT are **capability skips for that issue’s implement row**. They must not starve **3-slice expansion** of a different p1–p6 product epic.
+Host install, customer env, and human UAT are **capability skips for that issue’s implement row**. They must not starve **fat-slice expansion** of a different p1–p6 product epic.
 
 ### Primary overnight product (HARD — 2.0.6)
 

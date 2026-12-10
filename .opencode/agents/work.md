@@ -396,7 +396,7 @@ Record the verdict in the structured output (`close_verdict`: `fixes` /
   issues via `Parent: #<P>` + keyword search; link instead of filing on a
   match) and record the URLs in `residuals_filed`. A claimed parent with
   unfiled proposals is an incomplete Work output.
-- **Fat vertical slices.** One complete increment per PR (never REST / SPA / Playwright layer-splits); split a parent into 2 PRs only past reviewable size or across disjoint modules.
+- **Fat vertical slices.** One complete increment per PR (never REST / SPA / Playwright layer-splits). Do **not** split work under ~20 files / ~1,500–2,000 net LOC or mechanical fan-outs onto an existing shared component; group sibling screens/actions on the same surface together, and never split 1-panel pilot + N-panel remainder (ship all or split ~50/50 into at most 2 PRs only past reviewable size or across disjoint modules).
 - **Run the Erlang skill CLI before opening the PR.** Never spawn a nested
   reviewer from Work, and never APPROVE or merge your own PR.
 - **No unverified closes.** Never `gh issue close` a tracker/umbrella/spike
