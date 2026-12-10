@@ -10,8 +10,10 @@ import { DEFAULT_SPA_BOOTSTRAP } from "../../../main/ts/app/bootstrap/types";
 import * as appFilesApi from "../../../main/ts/api/developer/applicationFilesApi";
 import {
   ApplicationFileDetailPanel,
+  confirmMalformedXmlSave,
   formatBytes,
   hasXmlParseError,
+  mapAppFileWriteError,
   stripXmlCommentsCdataAndPi,
 } from "../../../main/ts/developer/ApplicationFileDetailPanel";
 import { DEV_MSG } from "../../../main/ts/developer/messages";
@@ -579,5 +581,52 @@ describe("ApplicationFileDetailPanel", () => {
         DEV_MSG.APPFILE_NOT_FOUND,
       );
     });
+  });
+
+  it("mapAppFileWriteError maps 403/404/409 and falls back to default", () => {
+    expect(mapAppFileWriteError({ status: 403, statusText: "Forbidden", body: null }, "def")).toContain(
+      DEV_MSG.APPFILE_FORBIDDEN,
+    );
+    expect(mapAppFileWriteError({ status: 404, statusText: "Not Found", body: null }, "def")).toContain(
+      DEV_MSG.APPFILE_NOT_FOUND,
+    );
+    expect(mapAppFileWriteError({ status: 409, statusText: "Conflict", body: null }, "def")).toContain(
+      DEV_MSG.APPFILE_LOCK_CONFLICT,
+    );
+    expect(mapAppFileWriteError({ status: 500, statusText: "Err", body: null }, "def")).toContain(
+      "def",
+    );
+  });
+
+  it("confirmMalformedXmlSave blocks when confirm is unavailable and prompts when available", () => {
+    expect(confirmMalformedXmlSave("a.css", "not xml")).toEqual({ proceed: true });
+    expect(confirmMalformedXmlSave("a.xml", "<root/>")).toEqual({ proceed: true });
+
+    const confirmSpy = vi.spyOn(window, "confirm").mockReturnValue(false);
+    expect(confirmMalformedXmlSave("a.xml", "<broken")).toEqual({ proceed: false });
+    expect(confirmSpy).toHaveBeenCalledWith(DEV_MSG.APPFILE_XML_CONFIRM);
+
+    confirmSpy.mockReturnValue(true);
+    expect(confirmMalformedXmlSave("a.xsl", "<broken")).toEqual({ proceed: true });
+
+    const hadOwn = Object.prototype.hasOwnProperty.call(window, "confirm");
+    const desc = Object.getOwnPropertyDescriptor(window, "confirm");
+    Object.defineProperty(window, "confirm", {
+      value: undefined,
+      configurable: true,
+      writable: true,
+    });
+    try {
+      expect(confirmMalformedXmlSave("a.xml", "<broken")).toEqual({
+        proceed: false,
+        blockedError: DEV_MSG.APPFILE_XML_BLOCKED,
+      });
+    } finally {
+      if (hadOwn && desc) {
+        Object.defineProperty(window, "confirm", desc);
+      } else {
+        delete (window as unknown as { confirm?: unknown }).confirm;
+      }
+    }
   });
 });

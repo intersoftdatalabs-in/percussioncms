@@ -52,6 +52,38 @@ function looksLikeXmlPath(path: string): boolean {
   return lower.endsWith(".xml") || lower.endsWith(".xsl") || lower.endsWith(".xslt");
 }
 
+const WRITE_ERROR_BY_STATUS: Record<number, string> = {
+  403: DEV_MSG.APPFILE_FORBIDDEN,
+  404: DEV_MSG.APPFILE_NOT_FOUND,
+  409: DEV_MSG.APPFILE_LOCK_CONFLICT,
+};
+
+/** Map REST write errors (403/404/409) to user-facing messages, preserving API details. */
+export function mapAppFileWriteError(err: unknown, defaultFallback: string): string {
+  const fallback = isApiError(err)
+    ? (WRITE_ERROR_BY_STATUS[err.status] ?? defaultFallback)
+    : defaultFallback;
+  return panelErrMsg(err, fallback);
+}
+
+/**
+ * Guard saving malformed XML-like files behind an operator confirmation prompt
+ * (or block when {@code window.confirm} is unavailable).
+ */
+export function confirmMalformedXmlSave(
+  path: string,
+  content: string,
+): { proceed: boolean; blockedError?: string } {
+  if (!looksLikeXmlPath(path) || !hasXmlParseError(content)) {
+    return { proceed: true };
+  }
+  if (typeof window !== "undefined" && typeof window.confirm === "function") {
+    return { proceed: window.confirm(DEV_MSG.APPFILE_XML_CONFIRM) };
+  }
+  // No confirm available (tests / embedded hosts): block rather than silent bypass.
+  return { proceed: false, blockedError: DEV_MSG.APPFILE_XML_BLOCKED };
+}
+
 /** Human-readable byte count for the file meta grid (portable, locale-free). */
 export function formatBytes(bytes: number | null | undefined): string {
   if (bytes == null || !Number.isFinite(bytes) || bytes < 0) {
@@ -344,16 +376,12 @@ export function ApplicationFileDetailPanel({
       return;
     }
     if (!canSave || inflight.current) return;
-    if (looksLikeXmlPath(path) && hasXmlParseError(content)) {
-      if (typeof window !== "undefined" && typeof window.confirm === "function") {
-        if (!window.confirm(DEV_MSG.APPFILE_XML_CONFIRM)) {
-          return;
-        }
-      } else {
-        // No confirm available (tests / embedded hosts): block rather than silent bypass.
-        setError(DEV_MSG.APPFILE_XML_BLOCKED);
-        return;
+    const xmlCheck = confirmMalformedXmlSave(path, content);
+    if (!xmlCheck.proceed) {
+      if (xmlCheck.blockedError) {
+        setError(xmlCheck.blockedError);
       }
+      return;
     }
     inflight.current = true;
     setBusy(true);
@@ -366,15 +394,7 @@ export function ApplicationFileDetailPanel({
       setNotice(DEV_MSG.APPFILE_SAVED);
       onSaved?.(saved);
     } catch (err: unknown) {
-      const fallback =
-        isApiError(err) && err.status === 403
-          ? DEV_MSG.APPFILE_FORBIDDEN
-          : isApiError(err) && err.status === 409
-            ? DEV_MSG.APPFILE_LOCK_CONFLICT
-            : isApiError(err) && err.status === 404
-              ? DEV_MSG.APPFILE_NOT_FOUND
-              : DEV_MSG.APPFILE_SAVE_ERROR;
-      setError(panelErrMsg(err, fallback));
+      setError(mapAppFileWriteError(err, DEV_MSG.APPFILE_SAVE_ERROR));
     } finally {
       inflight.current = false;
       setBusy(false);
@@ -445,15 +465,7 @@ export function ApplicationFileDetailPanel({
       setNotice(DEV_MSG.APPFILE_REPLACED);
       onSaved?.(saved);
     } catch (err: unknown) {
-      const fallback =
-        isApiError(err) && err.status === 403
-          ? DEV_MSG.APPFILE_FORBIDDEN
-          : isApiError(err) && err.status === 409
-            ? DEV_MSG.APPFILE_LOCK_CONFLICT
-            : isApiError(err) && err.status === 404
-              ? DEV_MSG.APPFILE_NOT_FOUND
-              : DEV_MSG.APPFILE_REPLACE_ERROR;
-      setError(panelErrMsg(err, fallback));
+      setError(mapAppFileWriteError(err, DEV_MSG.APPFILE_REPLACE_ERROR));
     } finally {
       inflight.current = false;
       setBusy(false);
