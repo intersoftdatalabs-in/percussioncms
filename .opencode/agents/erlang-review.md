@@ -132,16 +132,23 @@ not evaporate either. After the gate verdict:
    **complexity / cognitive-complexity** warnings whose file is in the PR
    diff file list (hunk outside the diff still counts when the file is
    touched by this PR).
-2. Dedupe first (`gh issue list --state open --search "<file> <rule>"` plus
-   a Parent-linked search when the PR has a parent). Reuse-and-link on a
-   match; never file a duplicate.
-3. File at most `max_erlang_residuals` (default **3**) new issues per PR:
-   unassigned, labels `tech-debt` + operator + `model:*` **plus exactly one
+2. Batch and dedupe by `(module, rule)` first (`gh issue list --state open --search "Residual: <module> <rule>"` plus
+   a Parent-linked search when the PR has a parent). If an open
+   module-level residual issue for that `(module, rule)` already exists,
+   **append a comment** with the newly observed `file:line` rows and PR
+   link instead of creating a new issue.
+3. File at most `max_erlang_residuals` (default **3**) new batched issues
+   per PR: group all qualifying findings for the same `(module, rule)`
+   from this PR into **one** issue (rather than 1 issue per single-file
+   `paths.hardcoded_sep` FP or single-method complexity warning).
+   Unassigned, labels `tech-debt` + operator + `model:*` **plus exactly one
    priority label by severity** — `p7` for preexisting machine **bug** rows,
    `p8` for **complexity / cognitive-complexity / maintainability
    suggestion** rows (`nit` rows never file). Title
-   `Residual: <file>: <rule/sink>`, body cites the PR number, CLI rule id,
-   file:line, severity → priority mapping, and why it is out of scope here.
+   `Residual: <module>: <rule>` (or `Residual: <file>: <rule>` only when
+   single-file), body cites the PR number, CLI rule id,
+   every `file:line` in the batch, severity → priority mapping, and why it
+   is out of scope here.
 4. Record every URL in `residual_issue_urls`; keep `bugs_found` for
    **in-diff** blockers only. Zero qualifying rows → empty residuals is fine.
 5. Never block or delay the merge for these residuals; never expand the PR

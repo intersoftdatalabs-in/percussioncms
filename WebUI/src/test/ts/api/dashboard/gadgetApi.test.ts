@@ -5,7 +5,9 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import {
   fetchContentActivity,
+  fetchDefaultWorkflowName,
   fetchItemsByWorkflowState,
+  fetchPagesByStatusSummary,
   fetchProcessMonitors,
   fetchGlobalVariables,
   fetchFormsForSite,
@@ -288,6 +290,85 @@ describe("gadgetApi", () => {
       }),
     );
     expect(rows[0].name).toBe("A");
+  });
+
+  it("fetchDefaultWorkflowName reads the default workflow label", async () => {
+    vi.mocked(client.get).mockResolvedValue({
+      EnumVals: { entries: [{ value: "Default Workflow", displayValue: "5" }] },
+    });
+    await expect(fetchDefaultWorkflowName()).resolves.toBe("Default Workflow");
+    expect(client.get).toHaveBeenCalledWith(PATHS.WORKFLOW_METADATA_DEFAULT);
+  });
+
+  it("fetchDefaultWorkflowName tolerates a flat entries envelope", async () => {
+    vi.mocked(client.get).mockResolvedValue({
+      entries: [{ value: "Simple Workflow", displayValue: "6" }],
+    });
+    await expect(fetchDefaultWorkflowName()).resolves.toBe("Simple Workflow");
+  });
+
+  it("fetchPagesByStatusSummary resolves defaults then aggregates buckets", async () => {
+    vi.mocked(client.get).mockResolvedValue({
+      EnumVals: { entries: [{ value: "Default Workflow", displayValue: "5" }] },
+    });
+    vi.mocked(client.post).mockResolvedValue({
+      ItemProperties: [
+        { id: "1", name: "Home", status: "Draft", path: "/Sites/Demo/Home" },
+        { id: "2", name: "About", status: "Live", path: "/Sites/Demo/About" },
+      ],
+    });
+    const summary = await fetchPagesByStatusSummary();
+    expect(client.post).toHaveBeenCalledWith(
+      PATHS.PATH_ITEM_BY_WF_STATE,
+      expect.objectContaining({
+        ItemByWfStateRequest: {
+          path: "/Sites/Demo",
+          workflow: "Default Workflow",
+          state: "",
+        },
+      }),
+    );
+    expect(summary.path).toBe("/Sites/Demo");
+    expect(summary.workflow).toBe("Default Workflow");
+    expect(summary.totalItems).toBe(2);
+    expect(summary.buckets.find((b) => b.state === "Draft")?.count).toBe(1);
+  });
+
+  it("fetchPagesByStatusSummary falls back when metadata is empty", async () => {
+    vi.mocked(client.get).mockResolvedValue({ EnumVals: { entries: [] } });
+    vi.mocked(client.post).mockResolvedValue({ ItemProperties: [] });
+    const summary = await fetchPagesByStatusSummary({ path: "/Sites/Demo" });
+    expect(client.post).toHaveBeenCalledWith(
+      PATHS.PATH_ITEM_BY_WF_STATE,
+      expect.objectContaining({
+        ItemByWfStateRequest: {
+          path: "/Sites/Demo",
+          workflow: "Default Workflow",
+          state: "",
+        },
+      }),
+    );
+    expect(summary.buckets).toEqual([]);
+    expect(summary.totalItems).toBe(0);
+  });
+
+  it("fetchPagesByStatusSummary honors explicit path and workflow", async () => {
+    vi.mocked(client.post).mockResolvedValue({ ItemProperties: [] });
+    await fetchPagesByStatusSummary({
+      path: "/Sites/Other",
+      workflow: "Simple Workflow",
+    });
+    expect(client.get).not.toHaveBeenCalled();
+    expect(client.post).toHaveBeenCalledWith(
+      PATHS.PATH_ITEM_BY_WF_STATE,
+      expect.objectContaining({
+        ItemByWfStateRequest: {
+          path: "/Sites/Other",
+          workflow: "Simple Workflow",
+          state: "",
+        },
+      }),
+    );
   });
 });
 

@@ -18,6 +18,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { get, post, put } from "../../../../main/ts/api/client";
 import {
+  clearKeywordsCache,
   createKeyword,
   getKeyword,
   listKeywords,
@@ -46,9 +47,32 @@ const flat = {
 
 describe("keywordsApi wire root", () => {
   beforeEach(() => {
+    clearKeywordsCache();
     getMock.mockReset();
     postMock.mockReset();
     putMock.mockReset();
+  });
+
+  it("shares one GET across concurrent catalog readers (#7986)", async () => {
+    let release!: (rows: unknown) => void;
+    const gate = new Promise<unknown>((resolve) => {
+      release = resolve;
+    });
+    getMock.mockReturnValueOnce(gate);
+    const first = listKeywords(true);
+    const second = listKeywords(true);
+    expect(getMock).toHaveBeenCalledTimes(1);
+    release([]);
+    await expect(first).resolves.toEqual([]);
+    await expect(second).resolves.toEqual([]);
+    expect(getMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("issues a fresh GET once the previous catalog request settles (#7986)", async () => {
+    getMock.mockResolvedValue([]);
+    await listKeywords(true);
+    await listKeywords(true);
+    expect(getMock).toHaveBeenCalledTimes(2);
   });
 
   it("wraps create and update under Keyword and unwraps the response", async () => {

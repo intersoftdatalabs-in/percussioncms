@@ -1,0 +1,108 @@
+---
+name: night-backlog-audit
+description: >-
+  Audit and clean up night-issue-prs / OpenCode PRs, micro-slices, and zombie
+  issues on intersoftdatalabs-in/percussioncms. Use when inspecting conflicting
+  night PRs, reviewing slice sizing, scanning for thrashing verified_no_change
+  loops, or consolidating backlog issues.
+---
+
+# Night Backlog Audit
+
+Use this runbook when diagnosing or cleaning up `night-issue-prs` / OpenCode
+PRs and issues on `intersoftdatalabs-in/percussioncms`.
+
+## 1. Forge Auth & Repo Safety
+
+- Verify read-only `gh auth status --no-refresh` matches `natechadwick-intsof`
+  (per `AGENTS.local.md`; never run `gh auth switch` or print tokens).
+- Never modify `.opencode/**`, `.grok/**`, or `AGENTS.md` and commit without
+  explicit human review/approval first (root `AGENTS.md` *Human review of agent
+  rules* gate).
+
+## 2. Conflicting PR Triage (Check for Superseded Duplicates First)
+
+Before resolving merge conflicts on a `CONFLICTING` / `DIRTY` PR (especially
+when **Auto-merge** is enabled):
+
+1. Inspect PR metadata and check `origin/main` for recent commits touching the
+   same files or closing the same issue:
+   ```bash
+   gh pr view <PR> --repo intersoftdatalabs-in/percussioncms \
+     --json number,state,mergeable,mergeStateStatus,headRefName,files,closingIssuesReferences
+   git merge-tree --write-tree --messages origin/main origin/<headRefName> || true
+   gh issue view <ISSUE> --repo intersoftdatalabs-in/percussioncms \
+     --json state,closedByPullRequestsReferences
+   ```
+2. If an earlier PR already merged the fix to `main` and closed the issue,
+   **close the duplicate PR** (`gh pr close <PR> --delete-branch`) instead of
+   resolving conflicts and triggering auto-merge.
+
+## 3. Active-Lane Safety Check
+
+Before consolidating, closing, or relabeling any issue, list active work so
+live `night-lane-*` workers are not disrupted:
+
+```bash
+gh issue list --repo intersoftdatalabs-in/percussioncms \
+  --label "in progress" --state open -L 30 --json number,title
+gh pr list --repo intersoftdatalabs-in/percussioncms \
+  --state open -L 30 --json number,title,headRefName,labels
+```
+
+Leave issues with active `in progress` claims or open PRs untouched unless
+explicitly asked.
+
+## 4. Scan for Zombie & Thrashing Issues
+
+Find open issues bouncing between `night-claim`, `verified_no_change`, and
+`dropped_by_triage`:
+
+```bash
+gh issue list --repo intersoftdatalabs-in/percussioncms --state open -L 100 \
+  --json number,title,labels,comments --jq '
+  .[]
+  | {
+      number,
+      title,
+      labels: (.labels | map(.name)),
+      claims: ([.comments[].body | select(contains("night-claim:v1 action=claim"))] | length),
+      vnc: ([.comments[].body | select(test("verified_no_change|already ships|already shipped"; "i"))] | length),
+      dropped: ([.comments[].body | select(contains("dropped_by_triage"))] | length)
+    }
+  | select(.claims >= 2 or .vnc >= 1)
+  | "#\(.number) claims=\(.claims) vnc=\(.vnc) drop=\(.dropped) [\(.labels | join(","))] \(.title)"
+'
+```
+
+- **100% shipped on `main`** (`verified_no_change` + no open PR/gate): close with
+  proof comment.
+- **Externally / human-gated** (waiting on live DTS/RDBMS cell, upstream PR,
+  or human UAT): add `blocked` label + gate comment naming the gate and owner.
+- **Completed umbrella**: close once all acceptance criteria are verified on
+  `main` and zero open children/PRs remain.
+
+## 5. Verify Shipped Deletions in Git (Not Untracked Disk Leftovers)
+
+Before assuming a module or file still exists in the product, check tracked git
+state rather than directory listings (`node_modules/` and `target/` can linger
+locally after a module is deleted):
+
+```bash
+git ls-files <path>
+git grep -n -i "<symbol>" -- "*.java" "*.ts" "*.tsx" "*.js" "*.jsp" "*.xml" ":!docs/**" ":!product-docs/**"
+```
+
+Only `rm -rf <path>` after confirming `git ls-files <path>` is empty.
+
+## 6. Audit Slice Sizing & Micro-PRs
+
+```bash
+gh pr list --repo intersoftdatalabs-in/percussioncms --label "operator:opencode" \
+  --state all -L 30 \
+  --json number,title,state,additions,deletions,changedFiles \
+  --jq '.[] | "#\(.number) [\(.state)] \(.changedFiles)f +\(.additions)/-\(.deletions) \(.title)"'
+```
+
+Look for 1-screen/1-panel splits, single-file `paths.hardcoded_sep` / complexity
+micro-PRs, and `3-slice` drift in `.opencode/agents/` or `.grok/workflows/`.

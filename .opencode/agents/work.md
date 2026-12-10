@@ -331,6 +331,10 @@ python3 scripts/night-queue-claim.py --repo intersoftdatalabs-in/percussioncms \
   release --issues <N> --reason work_<status>
 ```
 
+- On `verified_no_change` for a **non-umbrella** issue (do not leave it open and unlabeled to bounce back into the queue):
+  - If 100% already shipped on `main` (live proof recorded, no open PR, no pending human gate) → **close immediately** (`gh issue close <N> --comment "..."` citing the proof) after releasing the claim.
+  - If blocked on an external/human gate (e.g., live DTS/RDBMS cell, upstream dependency, human UAT) → **add the `blocked` label** (`gh issue edit <N> --add-label blocked`) + one gate comment naming the gate and owner, then release the claim.
+
 The release removes the label only when no other runner holds a claim. Never
 `gh issue edit --remove-label "in progress"` directly — on 2026-11-20 that
 stripped mayank-intsof's live claim on #6651.
@@ -344,15 +348,16 @@ Otherwise leave the issue open (or file an explicit residual) per the table:
 | Situation | Action |
 |-----------|--------|
 | All acceptance criteria met by this PR, evidence in PR body | `Fixes #N` allowed |
-| Umbrella / tracker (`[8.2]`, `epic`, module-wide warnings) with remaining scope | Leave open (repo convention: *umbrella stays open*); record progress in `## Agent progress` |
+| Non-umbrella issue verified 100% already shipped on `main` (`verified_no_change`, no open PR, no pending human gate) | Close immediately (`gh issue close <N> --comment "..."` with live proof) |
+| Non-umbrella issue `verified_no_change` only because an external/human gate blocks remaining proof | Add `blocked` label (`gh issue edit <N> --add-label blocked`) + gate comment naming gate & owner |
+| Umbrella / tracker (`[8.2]`, `epic`, module-wide warnings) with remaining scope or open children | Leave open (repo convention: *umbrella stays open while scope remains*); record progress in `## Agent progress` |
+| Umbrella / tracker with **ALL** acceptance criteria verified on `main`, zero open children/PRs, and no pending human gate | Close with per-criterion evidence (`Fixes #N` or `gh issue close`) |
 | Slice PR with known leftovers | Leave open **and** file a residual issue for the leftover scope (link both ways) |
 | Research spike whose Success section requires a follow-on issue | File the follow-on issue **before** the spike PR merges; link it in the PR body |
 | Issue requires human sign-off (ops review, UAT, legal, soak) with none recorded | **Do not close.** Docs that *propose* a decision are not the decision. Leave open for the human gate |
 | Quantitative acceptance (zero warnings, counts, coverage) | The number must appear in `build_evidence` from a reproducible command. A bare `BUILD SUCCESS` without the count does not close |
 
-**Never `gh issue close` a tracker/umbrella/spike manually** to "finish" a
-slice — a manual close bypasses every check above and the host treats it as a
-defect. If you believe the issue is done but the criteria are ambiguous, leave
+**Never `gh issue close` a tracker/umbrella/spike manually while scope, open children, or human gates remain** — an unverified partial-slice close bypasses every check above and the host treats it as a defect. (Closing a 100%-complete umbrella with per-criterion evidence on `main` and zero open children/PRs is expected.) If you believe the issue is done but the criteria are ambiguous, leave
 it open and say so in `downstream_notes`; the host decides in the Report phase.
 
 Record the verdict in the structured output (`close_verdict`: `fixes` /
@@ -396,11 +401,11 @@ Record the verdict in the structured output (`close_verdict`: `fixes` /
   issues via `Parent: #<P>` + keyword search; link instead of filing on a
   match) and record the URLs in `residuals_filed`. A claimed parent with
   unfiled proposals is an incomplete Work output.
-- **Fat vertical slices.** One complete increment per PR (never REST / SPA / Playwright layer-splits); split a parent into 2 PRs only past reviewable size or across disjoint modules.
+- **Fat vertical slices.** One complete increment per PR (never REST / SPA / Playwright layer-splits). Do **not** split work under ~20 files / ~1,500–2,000 net LOC or mechanical fan-outs onto an existing shared component; group sibling screens/actions on the same surface together, and never split 1-panel pilot + N-panel remainder (ship all or split ~50/50 into at most 2 PRs only past reviewable size or across disjoint modules).
 - **Run the Erlang skill CLI before opening the PR.** Never spawn a nested
   reviewer from Work, and never APPROVE or merge your own PR.
 - **No unverified closes.** Never `gh issue close` a tracker/umbrella/spike
-  manually (see step 10). A `Fixes #N` keyword is a claim that every
+  manually while scope, open children, or human gates remain (see step 10). A `Fixes #N` keyword is a claim that every
   acceptance criterion is met with evidence in the PR body.
 - **Complete the turn (HARD — 2.2.10-draft).** Work is one turn,
   end-to-end: implement → gates → PR → parent table → structured output.

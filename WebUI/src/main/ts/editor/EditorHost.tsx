@@ -26,6 +26,7 @@ import {
   getContentTypeDetail,
   listContentTypes,
 } from "../api/developer/contentTypesApi";
+import { listKeywords } from "../api/developer/keywordsApi";
 import type {
   CommunitySummary,
   ContentTypeFieldSummary,
@@ -642,6 +643,16 @@ function saveFailureMessageKey(
   return rule.badRequestKey;
 }
 
+/**
+ * Stable default keyword-catalog loader (#7986). The content editor route
+ * renders `<EditorHost />` with no `loadKeywords` seam, so without a
+ * module-level default every keyword widget would fall back to its own
+ * per-render loader identity and refetch the catalog in a loop.
+ */
+function defaultLoadKeywords(): Promise<KeywordSummary[]> {
+  return listKeywords(true);
+}
+
 export interface EditorHostProps {
   loadFields?: (itemId: string) => Promise<ItemEditorFields>;
   saveFields?: (
@@ -1182,7 +1193,7 @@ export function EditorHost({
   loadType = getContentTypeDetail,
   uploadBinary = uploadItemEditorBinary,
   clearBinary = clearItemEditorBinary,
-  loadKeywords,
+  loadKeywords = defaultLoadKeywords,
   loadCommunities,
   loadBinaryMeta,
   downloadBinary = downloadItemEditorBinary,
