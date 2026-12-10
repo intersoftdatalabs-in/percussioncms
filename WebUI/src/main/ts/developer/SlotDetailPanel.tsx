@@ -47,6 +47,12 @@ import {
 } from "../api/developer/designGaps";
 import type { SlotAssociationSummary, SlotDetail } from "../api/developer/types";
 import { catalogColors, backButton, errorAlert, metaGrid, monoCell, tableHeaderRow, tableRow } from "./catalogStyles";
+import {
+  DeveloperLockToolbar,
+  fillLockTemplate,
+  type DeveloperLockConflict,
+  type DeveloperLockInfo,
+} from "./DeveloperLockToolbar";
 import { CatalogConfirmDialog } from "./CatalogConfirmDialog";
 import {
   DeveloperCreateWizardShell,
@@ -244,6 +250,8 @@ export function SlotDetailPanel({
   const [newArgKey, setNewArgKey] = useState("");
   const [newArgValue, setNewArgValue] = useState("");
   const [heldLock, setHeldLock] = useState(false);
+  const [lockInfo, setLockInfo] = useState<DeveloperLockInfo | null>(null);
+  const [lockConflict, setLockConflict] = useState<DeveloperLockConflict | null>(null);
   const inflight = useRef(false);
   const descriptionInflight = useRef(false);
   const labelInflight = useRef(false);
@@ -265,6 +273,8 @@ export function SlotDetailPanel({
     setNewTplGuid("");
     setNewArgKey("");
     setNewArgValue("");
+    setLockInfo(null);
+    setLockConflict(null);
     heldLockRef.current = false;
     setHeldLock(false);
     setLoading(true);
@@ -421,50 +431,93 @@ export function SlotDetailPanel({
     setArgRows(restored.argRows);
   }
 
-  async function handleLock() {
+  async function handleEdit() {
     if (isNew || !writeKey || inflight.current) return;
     inflight.current = true;
     setBusy(true);
     setError(null);
     setNotice(null);
     try {
-      await lockSlot(writeKey);
+      const summary = await lockSlot(writeKey);
       heldLockRef.current = true;
       setHeldLock(true);
-      setNotice(DEV_MSG.SLOT_LOCKED);
+      setLockConflict(null);
+      setLockInfo((prev) => ({
+        locker: summary.locker ?? null,
+        lockAcquiredTime: summary.lockAcquiredTime ?? null,
+        // The server reserves lastSaveTime; keep the session-tracked value
+        // across re-locks so the toast never forgets a known save (#8000).
+        lastSaveTime: summary.lastSaveTime ?? prev?.lastSaveTime ?? null,
+      }));
     } catch (err: unknown) {
       heldLockRef.current = false;
       setHeldLock(false);
-      setError(panelErrMsg(err, DEV_MSG.SLOT_LOCK_ERROR));
+      if (isApiError(err) && err.status === 409) {
+        const locker = extractSlotLockLocker(err);
+        setLockConflict({ locker });
+        setError(
+          panelErrMsg(
+            err,
+            locker
+              ? fillLockTemplate(DEV_MSG.LOCK_EDIT_CONFLICT_ERROR, [locker])
+              : DEV_MSG.SLOT_LOCK_ERROR,
+          ),
+        );
+      } else {
+        setLockConflict(null);
+        setError(panelErrMsg(err, DEV_MSG.SLOT_LOCK_ERROR));
+      }
     } finally {
       inflight.current = false;
       setBusy(false);
     }
   }
 
-  async function handleUnlock() {
-    if (isNew || !writeKey || inflight.current) return;
-    inflight.current = true;
-    setBusy(true);
-    setError(null);
-    setNotice(null);
-    try {
-      await unlockSlot(writeKey);
-      heldLockRef.current = false;
-      setHeldLock(false);
-      applyFinderFromDetail(detail);
-      setAssociations(cloneAssociations(detail?.associations));
-      setNewCtGuid("");
-      setNewTplGuid("");
-      setNewArgKey("");
-      setNewArgValue("");
-      setNotice(DEV_MSG.SLOT_UNLOCKED_NOTICE);
-    } catch (err: unknown) {
-      setError(panelErrMsg(err, DEV_MSG.SLOT_UNLOCK_ERROR));
-    } finally {
-      inflight.current = false;
-      setBusy(false);
+  function touchSlotLastSave(): void {
+    const savedAt = new Date().toISOString();
+    setLockInfo((prev) => ({ ...(prev ?? {}), lastSaveTime: savedAt }));
+  }
+
+  function slotLockerFromText(text: string): string | null {
+    const m = /locked by ([A-Za-z0-9_@.\-]+)/i.exec(text || "");
+    return m ? m[1] : null;
+  }
+
+  function slotLockerFromRecord(rec: Record<string, unknown>): string | null {
+    for (const key of ["locker", "lockedBy", "user", "owner"]) {
+      const v = rec[key];
+      if (typeof v === "string" && v.trim()) {
+        return v.trim();
+      }
     }
+    for (const v of Object.values(rec)) {
+      if (typeof v === "string") {
+        const found = slotLockerFromText(v);
+        if (found) {
+          return found;
+        }
+      } else if (v != null && typeof v === "object" && !Array.isArray(v)) {
+        const found = slotLockerFromRecord(v as Record<string, unknown>);
+        if (found) {
+          return found;
+        }
+      }
+    }
+    return null;
+  }
+
+  function extractSlotLockLocker(err: unknown): string | null {
+    if (!isApiError(err)) {
+      return err instanceof Error ? slotLockerFromText(err.message) : null;
+    }
+    const body = err.body as unknown;
+    if (typeof body === "string") {
+      return slotLockerFromText(body);
+    }
+    if (body != null && typeof body === "object" && !Array.isArray(body)) {
+      return slotLockerFromRecord(body as Record<string, unknown>);
+    }
+    return null;
   }
 
   function revertDraftName(): void {
@@ -473,9 +526,52 @@ export function SlotDetailPanel({
     }
   }
 
+  function discardSlotDrafts(next: SlotDetail | null): void {
+    if (next == null) {
+      return;
+    }
+    setName(next.name || "");
+    setLabel(next.label || "");
+    setLabelShown(storedSlotLabel(next.label));
+    clearLabelEditor();
+    const savedDescription = next.description || "";
+    setDescription(savedDescription);
+    setDescriptionShown(storedSlotDescription(savedDescription));
+    clearDescriptionEditor();
+    setSlotType((next.slotType || "REGULAR").toUpperCase());
+    setAssociations(cloneAssociations(next.associations));
+    applyFinderFromDetail(next);
+    setNewCtGuid("");
+    setNewTplGuid("");
+    setNewArgKey("");
+    setNewArgValue("");
+  }
+
   async function handleCancel() {
-    revertDraftName();
-    await handleBack();
+    if (isNew) {
+      revertDraftName();
+      await handleBack();
+      return;
+    }
+    if (inflight.current) return;
+    inflight.current = true;
+    setBusy(true);
+    setError(null);
+    setNotice(null);
+    try {
+      await unlockSlot(writeKey);
+      heldLockRef.current = false;
+      setHeldLock(false);
+      setLockInfo(null);
+      setLockConflict(null);
+      discardSlotDrafts(detail);
+      setNotice(DEV_MSG.LOCK_EDIT_DISCARDED);
+    } catch (err: unknown) {
+      setError(panelErrMsg(err, DEV_MSG.SLOT_UNLOCK_ERROR));
+    } finally {
+      inflight.current = false;
+      setBusy(false);
+    }
   }
 
   async function handleBack() {
@@ -487,6 +583,8 @@ export function SlotDetailPanel({
       }
       heldLockRef.current = false;
       setHeldLock(false);
+      setLockInfo(null);
+      setLockConflict(null);
     }
     onBack();
   }
@@ -571,6 +669,7 @@ export function SlotDetailPanel({
     setDescriptionEditing(false);
     setDescriptionDraft("");
     setDescriptionNotice(accepted ? SLOT_DESC_MSG.SAVED : SLOT_DESC_MSG.CLEARED);
+    touchSlotLastSave();
     onSaved?.(nextDetail);
   }
 
@@ -695,6 +794,7 @@ export function SlotDetailPanel({
     setLabelEditing(false);
     setLabelDraft("");
     setLabelNotice(sentLabel ? SLOT_LABEL_MSG.SAVED : SLOT_LABEL_MSG.CLEARED);
+    touchSlotLastSave();
     onSaved?.(nextDetail);
   }
 
@@ -797,7 +897,7 @@ export function SlotDetailPanel({
 
   async function handleSave() {
     if (!canSave || slotPropertyWriteOpen()) return;
-    if (!isNew && (finderDirty || assocDirty) && !heldLock) {
+    if (!isNew && !heldLock) {
       setError(DEV_MSG.SLOT_LOCK_REQUIRED);
       return;
     }
@@ -823,6 +923,34 @@ export function SlotDetailPanel({
           })
         : await updateSlotDetail(writeKey, putPreview as NonNullable<typeof putPreview>);
       applySavedSlot(saved);
+      if (!isNew) {
+        // #8000 Edit / Save / Cancel: a successful save persists and releases
+        // the lock, returning the screen to read-only. The save instant is
+        // tracked locally until the server populates lastSaveTime.
+        const savedAt = new Date().toISOString();
+        try {
+          await unlockSlot(writeKey);
+          heldLockRef.current = false;
+          setHeldLock(false);
+          setLockConflict(null);
+          setLockInfo((prev) => ({ ...(prev ?? {}), lastSaveTime: savedAt }));
+          setNotice(DEV_MSG.LOCK_SAVED_RELEASED);
+        } catch (unlockErr: unknown) {
+          // Save succeeded but the release failed: the server may still hold
+          // the lock, so stay in edit mode — Cancel retries the release.
+          // A 404 means the lock is already gone: treat as released.
+          if (isApiError(unlockErr) && unlockErr.status === 404) {
+            heldLockRef.current = false;
+            setHeldLock(false);
+            setLockConflict(null);
+            setLockInfo((prev) => ({ ...(prev ?? {}), lastSaveTime: savedAt }));
+            setNotice(DEV_MSG.LOCK_SAVED_RELEASED);
+          } else {
+            touchSlotLastSave();
+            setError(panelErrMsg(unlockErr, DEV_MSG.SLOT_UNLOCK_ERROR));
+          }
+        }
+      }
     } catch (err: unknown) {
       const fallback = isNew ? createSaveFallback(err) : updateSaveFallback(err);
       setError(panelErrMsg(err, fallback));
@@ -860,6 +988,55 @@ export function SlotDetailPanel({
   const gaps = slotDesignGaps(detail?.designGaps);
   const finderEditable = !isNew && heldLock && !busy;
   const assocEditable = finderEditable;
+
+  const slotDeleteExtra = !isNew && writeKey ? (
+    <button
+      type="button"
+      data-testid="developer-slot-delete"
+      aria-label={DEV_MSG.SLOT_DELETE}
+      disabled={busy || !heldLock}
+      onClick={requestDelete}
+      style={{
+        padding: "8px 16px",
+        background: busy || !heldLock ? catalogColors.disabled : "#c53030",
+        color: "#fff",
+        border: "none",
+        borderRadius: "4px",
+        cursor: busy || !heldLock ? "not-allowed" : "pointer",
+        marginLeft: "auto",
+      }}
+    >
+      {DEV_MSG.SLOT_DELETE}
+    </button>
+  ) : null;
+
+  const slotLockToolbar = (
+    <DeveloperLockToolbar
+      prefix="developer-slot"
+      toolbarLabel={DEV_MSG.SLOT_LOCK_TOOLBAR}
+      locked={heldLock}
+      lockInfo={lockInfo}
+      conflict={lockConflict}
+      busy={busy}
+      // Mirror the pre-migration Save guards (#8008 agy P1): the toolbar
+      // enables Save on locked && dirty, so fold name-validity, system-slot
+      // rename, and inline-editor guards into dirty to avoid an enabled Save
+      // that would silently no-op in handleSave.
+      dirty={
+        dirty &&
+        !nameInvalid &&
+        !(nameDirty && detail?.systemSlot) &&
+        !descriptionEditing &&
+        !labelEditing
+      }
+      canEdit={detail != null}
+      onEdit={() => void handleEdit()}
+      onSave={() => void handleSave()}
+      onCancel={() => void handleCancel()}
+      onRetry={() => void handleEdit()}
+      extra={slotDeleteExtra}
+    />
+  );
   // Shared step bodies: edit mode renders them flat; create mode renders
   // them inside the wizard shell (#7641, parent #1690). Testids unchanged.
   const nameLabelFields = (
@@ -1657,69 +1834,7 @@ export function SlotDetailPanel({
           </span>
         ) : undefined
       }
-      toolbar={
-        <div style={{ display: "flex", flexWrap: "wrap", gap: "8px", alignItems: "center" }}>
-        <div
-          role="toolbar"
-          aria-label={DEV_MSG.SLOT_LOCK_TOOLBAR}
-          data-testid="developer-slot-lock-toolbar"
-          style={{
-            marginBottom: "16px",
-            display: "flex",
-            flexWrap: "wrap",
-            gap: "8px",
-            alignItems: "center",
-          }}
-        >
-          <p style={{ margin: 0, width: "100%", color: catalogColors.muted, fontSize: "0.9rem" }}>
-            {DEV_MSG.SLOT_LOCK_HINT}
-          </p>
-          <div
-            role="status"
-            aria-live="polite"
-            data-testid="developer-slot-lock-status"
-            style={{ marginRight: "8px", fontSize: "0.9rem" }}
-          >
-            {heldLock ? DEV_MSG.SLOT_LOCKED : DEV_MSG.SLOT_UNLOCKED}
-          </div>
-          <button
-            type="button"
-            data-testid="developer-slot-lock"
-            aria-label={DEV_MSG.SLOT_LOCK}
-            disabled={busy || heldLock || detail == null}
-            onClick={() => void handleLock()}
-            style={{
-              padding: "8px 16px",
-              background: heldLock ? catalogColors.disabled : catalogColors.accent,
-              color: "#fff",
-              border: "none",
-              borderRadius: "4px",
-              cursor: busy || heldLock || detail == null ? "not-allowed" : "pointer",
-            }}
-          >
-            {DEV_MSG.SLOT_LOCK}
-          </button>
-          <button
-            type="button"
-            data-testid="developer-slot-unlock"
-            aria-label={DEV_MSG.SLOT_UNLOCK}
-            disabled={busy || !heldLock}
-            onClick={() => void handleUnlock()}
-            style={{
-              padding: "8px 16px",
-              background: "transparent",
-              color: "inherit",
-              border: `1px solid ${catalogColors.softBorder}`,
-              borderRadius: "4px",
-              cursor: busy || !heldLock ? "not-allowed" : "pointer",
-            }}
-          >
-            {DEV_MSG.SLOT_UNLOCK}
-          </button>
-        </div>
-          {showForm ? saveRow : null}
-        </div>
-      }
+      toolbar={slotLockToolbar}
       banners={slotBanners}
       loading={
         !showForm ? (

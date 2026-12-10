@@ -16,6 +16,12 @@ import {
 } from "../api/developer/applicationFilesApi";
 import type { ApplicationFileSummary } from "../api/developer/types";
 import { catalogColors, errorAlert, metaGrid, monoCell } from "./catalogStyles";
+import {
+  DeveloperLockToolbar,
+  fillLockTemplate,
+  type DeveloperLockConflict,
+  type DeveloperLockInfo,
+} from "./DeveloperLockToolbar";
 import { panelErrMsg } from "./errors";
 import { DEV_MSG } from "./messages";
 import {
@@ -239,6 +245,8 @@ export function ApplicationFileDetailPanel({
   const [loading, setLoading] = useState(true);
   const [tooLarge, setTooLarge] = useState(false);
   const [heldLock, setHeldLock] = useState(false);
+  const [lockInfo, setLockInfo] = useState<DeveloperLockInfo | null>(null);
+  const [lockConflict, setLockConflict] = useState<DeveloperLockConflict | null>(null);
   const inflight = useRef(false);
   const heldLockRef = useRef(false);
 
@@ -251,6 +259,8 @@ export function ApplicationFileDetailPanel({
     setTooLarge(false);
     setHeldLock(false);
     heldLockRef.current = false;
+    setLockInfo(null);
+    setLockConflict(null);
     setLoading(true);
     getApplicationFileDetail(applicationName, path)
       .then((d) => {
@@ -326,32 +336,102 @@ export function ApplicationFileDetailPanel({
       }
       heldLockRef.current = false;
       setHeldLock(false);
+      setLockInfo(null);
+      setLockConflict(null);
     }
     onBack();
   }
 
-  async function handleLock(): Promise<void> {
+  function touchLastSave(): void {
+    const savedAt = new Date().toISOString();
+    setLockInfo((prev) => ({ ...(prev ?? {}), lastSaveTime: savedAt }));
+  }
+
+  function lockerFromText(text: string): string | null {
+    const m = /locked by ([A-Za-z0-9_@.\-]+)/i.exec(text || "");
+    return m ? m[1] : null;
+  }
+
+  function lockerFromRecord(rec: Record<string, unknown>): string | null {
+    for (const key of ["locker", "lockedBy", "user", "owner"]) {
+      const v = rec[key];
+      if (typeof v === "string" && v.trim()) {
+        return v.trim();
+      }
+    }
+    for (const v of Object.values(rec)) {
+      if (typeof v === "string") {
+        const found = lockerFromText(v);
+        if (found) {
+          return found;
+        }
+      } else if (v != null && typeof v === "object" && !Array.isArray(v)) {
+        const found = lockerFromRecord(v as Record<string, unknown>);
+        if (found) {
+          return found;
+        }
+      }
+    }
+    return null;
+  }
+
+  function extractLockLocker(err: unknown): string | null {
+    if (!isApiError(err)) {
+      return err instanceof Error ? lockerFromText(err.message) : null;
+    }
+    const body = err.body as unknown;
+    if (typeof body === "string") {
+      return lockerFromText(body);
+    }
+    if (body != null && typeof body === "object" && !Array.isArray(body)) {
+      return lockerFromRecord(body as Record<string, unknown>);
+    }
+    return null;
+  }
+
+  async function handleEdit(): Promise<void> {
     if (inflight.current) return;
     inflight.current = true;
     setBusy(true);
     setError(null);
     setNotice(null);
     try {
-      await lockApplicationFile(applicationName, path);
+      const summary = await lockApplicationFile(applicationName, path);
       heldLockRef.current = true;
       setHeldLock(true);
-      setNotice(DEV_MSG.APPFILE_LOCKED_NOTICE);
+      setLockConflict(null);
+      setLockInfo((prev) => ({
+        locker: summary.locker ?? null,
+        lockAcquiredTime: summary.lockAcquiredTime ?? null,
+        // The server reserves lastSaveTime; keep the session-tracked value
+        // across re-locks so the toast never forgets a known save (#8000).
+        lastSaveTime: summary.lastSaveTime ?? prev?.lastSaveTime ?? null,
+      }));
     } catch (err: unknown) {
       heldLockRef.current = false;
       setHeldLock(false);
-      setError(panelErrMsg(err, DEV_MSG.APPFILE_LOCK_ERROR));
+      if (isApiError(err) && err.status === 409) {
+        const locker = extractLockLocker(err);
+        setLockConflict({ locker });
+        setError(
+          panelErrMsg(
+            err,
+            locker
+              ? fillLockTemplate(DEV_MSG.LOCK_EDIT_CONFLICT_ERROR, [locker])
+              : DEV_MSG.APPFILE_LOCK_CONFLICT,
+          ),
+        );
+      } else {
+        setLockConflict(null);
+        setError(panelErrMsg(err, DEV_MSG.APPFILE_LOCK_ERROR));
+      }
     } finally {
       inflight.current = false;
       setBusy(false);
     }
   }
 
-  async function handleUnlock(): Promise<void> {
+  async function handleCancel(): Promise<void> {
     if (inflight.current) return;
     inflight.current = true;
     setBusy(true);
@@ -361,7 +441,12 @@ export function ApplicationFileDetailPanel({
       await unlockApplicationFile(applicationName, path);
       heldLockRef.current = false;
       setHeldLock(false);
-      setNotice(DEV_MSG.APPFILE_UNLOCKED_NOTICE);
+      setLockInfo(null);
+      setLockConflict(null);
+      if (detail && !detail.binary) {
+        setContent(detail.content ?? "");
+      }
+      setNotice(DEV_MSG.LOCK_EDIT_DISCARDED);
     } catch (err: unknown) {
       setError(panelErrMsg(err, DEV_MSG.APPFILE_UNLOCK_ERROR));
     } finally {
@@ -391,8 +476,33 @@ export function ApplicationFileDetailPanel({
       const saved = await updateApplicationFile(applicationName, path, { content });
       setDetail(saved);
       setContent(saved.content ?? content);
-      setNotice(DEV_MSG.APPFILE_SAVED);
       onSaved?.(saved);
+      // #8000 Edit / Save / Cancel: a successful save persists and releases
+      // the lock, returning the screen to read-only. The save instant is
+      // tracked locally until the server populates lastSaveTime.
+      const savedAt = new Date().toISOString();
+      try {
+        await unlockApplicationFile(applicationName, path);
+        heldLockRef.current = false;
+        setHeldLock(false);
+        setLockConflict(null);
+        setLockInfo((prev) => ({ ...(prev ?? {}), lastSaveTime: savedAt }));
+        setNotice(DEV_MSG.LOCK_SAVED_RELEASED);
+      } catch (unlockErr: unknown) {
+        // Save succeeded but the release failed: the server may still hold
+        // the lock, so stay in edit mode — Cancel retries the release.
+        // A 404 means the lock is already gone: treat as released.
+        if (isApiError(unlockErr) && unlockErr.status === 404) {
+          heldLockRef.current = false;
+          setHeldLock(false);
+          setLockConflict(null);
+          setLockInfo((prev) => ({ ...(prev ?? {}), lastSaveTime: savedAt }));
+          setNotice(DEV_MSG.LOCK_SAVED_RELEASED);
+        } else {
+          touchLastSave();
+          setError(panelErrMsg(unlockErr, DEV_MSG.APPFILE_UNLOCK_ERROR));
+        }
+      }
     } catch (err: unknown) {
       setError(mapAppFileWriteError(err, DEV_MSG.APPFILE_SAVE_ERROR));
     } finally {
@@ -474,94 +584,20 @@ export function ApplicationFileDetailPanel({
 
   const lockToolbar =
     !loading && detail ? (
-      <div
-        role="toolbar"
-        aria-label={DEV_MSG.APPFILE_LOCK_TOOLBAR}
-        data-testid="developer-appfile-lock-toolbar"
-        style={{ display: "flex", gap: "8px", flexWrap: "wrap", alignItems: "center" }}
-      >
-        <p style={{ margin: 0, width: "100%", color: catalogColors.muted, fontSize: "0.9rem" }}>
-          {DEV_MSG.APPFILE_LOCK_HINT}
-        </p>
-        <div
-          role="status"
-          aria-live="polite"
-          data-testid="developer-appfile-lock-status"
-          style={{ marginRight: "8px", fontSize: "0.9rem" }}
-        >
-          {heldLock ? DEV_MSG.APPFILE_LOCKED : DEV_MSG.APPFILE_UNLOCKED}
-        </div>
-        <button
-          type="button"
-          data-testid="developer-appfile-lock"
-          aria-label={DEV_MSG.APPFILE_LOCK}
-          disabled={busy || heldLock || !isAdmin}
-          onClick={() => void handleLock()}
-          style={{
-            padding: "8px 16px",
-            background: heldLock || !isAdmin ? catalogColors.disabled : catalogColors.accent,
-            color: "#fff",
-            border: "none",
-            borderRadius: "4px",
-            cursor: busy || heldLock || !isAdmin ? "not-allowed" : "pointer",
-          }}
-        >
-          {DEV_MSG.APPFILE_LOCK}
-        </button>
-        {!isBinary ? (
-          <button
-            type="button"
-            data-testid="developer-appfile-save"
-            aria-label={DEV_MSG.APPFILE_SAVE}
-            disabled={!canSave}
-            title={!isAdmin ? DEV_MSG.APPFILE_SAVE_ADMIN_ONLY : undefined}
-            onClick={() => void handleSave()}
-            style={{
-              padding: "8px 16px",
-              background: canSave ? catalogColors.accent : catalogColors.disabled,
-              color: "#fff",
-              border: "none",
-              borderRadius: "4px",
-              cursor: canSave ? "pointer" : "not-allowed",
-            }}
-          >
-            {DEV_MSG.APPFILE_SAVE}
-          </button>
-        ) : null}
-        <button
-          type="button"
-          data-testid="developer-appfile-unlock"
-          aria-label={DEV_MSG.APPFILE_UNLOCK}
-          disabled={busy || !heldLock}
-          onClick={() => void handleUnlock()}
-          style={{
-            padding: "8px 16px",
-            background: "transparent",
-            color: catalogColors.text,
-            border: `1px solid ${catalogColors.softBorder}`,
-            borderRadius: "4px",
-            cursor: busy || !heldLock ? "not-allowed" : "pointer",
-          }}
-        >
-          {DEV_MSG.APPFILE_UNLOCK}
-        </button>
-        <button
-          type="button"
-          data-testid="developer-appfile-cancel"
-          disabled={busy}
-          onClick={() => void handleBack()}
-          style={{
-            padding: "8px 16px",
-            background: "transparent",
-            color: catalogColors.text,
-            border: `1px solid ${catalogColors.softBorder}`,
-            borderRadius: "4px",
-            cursor: busy ? "not-allowed" : "pointer",
-          }}
-        >
-          {DEV_MSG.APPFILE_CANCEL}
-        </button>
-      </div>
+      <DeveloperLockToolbar
+        prefix="developer-appfile"
+        toolbarLabel={DEV_MSG.APPFILE_LOCK_TOOLBAR}
+        locked={heldLock}
+        lockInfo={lockInfo}
+        conflict={lockConflict}
+        busy={busy}
+        dirty={dirty}
+        canEdit={detail != null && Boolean(isAdmin) && !tooLarge}
+        onEdit={() => void handleEdit()}
+        onSave={() => void handleSave()}
+        onCancel={() => void handleCancel()}
+        onRetry={() => void handleEdit()}
+      />
     ) : undefined;
 
   const tabs: DeveloperObjectTab[] =

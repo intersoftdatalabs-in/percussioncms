@@ -23,6 +23,8 @@ import jakarta.ws.rs.WebApplicationException;
 import jakarta.ws.rs.core.MediaType;
 import jakarta.ws.rs.core.Response;
 import jakarta.xml.bind.annotation.XmlRootElement;
+import java.time.OffsetDateTime;
+import java.time.ZoneOffset;
 import java.util.List;
 import org.springframework.beans.factory.annotation.Autowired;
 
@@ -184,6 +186,11 @@ public class ServerConfigsResource {
       ObjectLockSummary summary = requireAdaptor().lockConfig(name);
       if (summary == null) {
         throw new WebApplicationException("Configuration not found", 404);
+      }
+      // #8000 slice 2: stamp the acquisition instant so lock-status chrome can show
+      // lock user + lock date/time without trusting client clocks.
+      if (summary.getLockAcquiredTime() == null || summary.getLockAcquiredTime().isBlank()) {
+        summary.setLockAcquiredTime(OffsetDateTime.now(ZoneOffset.UTC).toString());
       }
       return summary;
     } catch (RuntimeException e) {

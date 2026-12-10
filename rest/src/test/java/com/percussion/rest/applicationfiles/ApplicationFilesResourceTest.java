@@ -18,6 +18,9 @@
 package com.percussion.rest.applicationfiles;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.eq;
@@ -338,7 +341,22 @@ public class ApplicationFilesResourceTest {
     when(adaptor.lockFile(eq("sys_resources"), eq("ApplicationFiles/a.txt"))).thenReturn(summary);
     ObjectLockSummary out = resource.lockFile("sys_resources", "ApplicationFiles/a.txt");
     assertEquals("Admin", out.getLocker());
+    // #8008 slice 2: server stamps the acquisition instant on the lock response.
+    assertNotNull(out.getLockAcquiredTime());
+    assertFalse(out.getLockAcquiredTime().isBlank());
+    // Reserved for future server population; clients track saves locally.
+    assertNull(out.getLastSaveTime());
     verify(adaptor).lockFile("sys_resources", "ApplicationFiles/a.txt");
+  }
+
+  @Test
+  public void lockFilePreservesAdaptorStampedAcquiredTime() {
+    ObjectLockSummary summary = new ObjectLockSummary();
+    summary.setLocker("Admin");
+    summary.setLockAcquiredTime("2026-12-10T04:00:00Z");
+    when(adaptor.lockFile(eq("sys_resources"), eq("ApplicationFiles/a.txt"))).thenReturn(summary);
+    ObjectLockSummary out = resource.lockFile("sys_resources", "ApplicationFiles/a.txt");
+    assertEquals("2026-12-10T04:00:00Z", out.getLockAcquiredTime());
   }
 
   @Test

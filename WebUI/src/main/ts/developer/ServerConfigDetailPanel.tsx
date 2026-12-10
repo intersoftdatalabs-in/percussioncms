@@ -14,6 +14,12 @@ import {
 } from "../api/developer/serverConfigsApi";
 import type { ServerConfigDef } from "../api/developer/types";
 import { catalogColors, errorAlert, metaGrid, monoCell } from "./catalogStyles";
+import {
+  DeveloperLockToolbar,
+  fillLockTemplate,
+  type DeveloperLockConflict,
+  type DeveloperLockInfo,
+} from "./DeveloperLockToolbar";
 import { panelErrMsg } from "./errors";
 import { DEV_MSG } from "./messages";
 import {
@@ -60,6 +66,8 @@ export function ServerConfigDetailPanel({
   const [busy, setBusy] = useState(false);
   const [loading, setLoading] = useState(true);
   const [heldLock, setHeldLock] = useState(false);
+  const [lockInfo, setLockInfo] = useState<DeveloperLockInfo | null>(null);
+  const [lockConflict, setLockConflict] = useState<DeveloperLockConflict | null>(null);
   const inflight = useRef(false);
   const heldLockRef = useRef(false);
 
@@ -77,6 +85,8 @@ export function ServerConfigDetailPanel({
         setContent(d.content ?? "");
         setHeldLock(false);
         heldLockRef.current = false;
+        setLockInfo(null);
+        setLockConflict(null);
         setLoading(false);
       })
       .catch((err: unknown) => {
@@ -92,32 +102,96 @@ export function ServerConfigDetailPanel({
   const dirty = detail != null && content !== (detail.content ?? "");
   const canSave = !busy && !loading && detail != null && dirty && heldLock;
 
-  async function handleLock(): Promise<void> {
+  function touchLastSave(): void {
+    const savedAt = new Date().toISOString();
+    setLockInfo((prev) => ({ ...(prev ?? {}), lastSaveTime: savedAt }));
+  }
+
+  function extractLockLocker(err: unknown): string | null {
+    if (!isApiError(err)) {
+      return err instanceof Error ? lockerFromText(err.message) : null;
+    }
+    const body = err.body as unknown;
+    if (typeof body === "string") {
+      return lockerFromText(body);
+    }
+    if (body != null && typeof body === "object" && !Array.isArray(body)) {
+      return lockerFromRecord(body as Record<string, unknown>);
+    }
+    return null;
+  }
+
+  function lockerFromText(text: string): string | null {
+    const m = /locked by ([A-Za-z0-9_@.\-]+)/i.exec(text || "");
+    return m ? m[1] : null;
+  }
+
+  function lockerFromRecord(rec: Record<string, unknown>): string | null {
+    for (const key of ["locker", "lockedBy", "user", "owner"]) {
+      const v = rec[key];
+      if (typeof v === "string" && v.trim()) {
+        return v.trim();
+      }
+    }
+    for (const v of Object.values(rec)) {
+      if (typeof v === "string") {
+        const found = lockerFromText(v);
+        if (found) {
+          return found;
+        }
+      } else if (v != null && typeof v === "object" && !Array.isArray(v)) {
+        const found = lockerFromRecord(v as Record<string, unknown>);
+        if (found) {
+          return found;
+        }
+      }
+    }
+    return null;
+  }
+
+  async function handleEdit(): Promise<void> {
     if (inflight.current) return;
     inflight.current = true;
     setBusy(true);
     setError(null);
     setNotice(null);
     try {
-      await lockServerConfig(name);
+      const summary = await lockServerConfig(name);
       heldLockRef.current = true;
       setHeldLock(true);
-      setNotice(DEV_MSG.CFG_LOCKED);
+      setLockConflict(null);
+      setLockInfo((prev) => ({
+        locker: summary.locker ?? null,
+        lockAcquiredTime: summary.lockAcquiredTime ?? null,
+        // The server reserves lastSaveTime; keep the session-tracked value
+        // across re-locks so the toast never forgets a known save (#8000).
+        lastSaveTime: summary.lastSaveTime ?? prev?.lastSaveTime ?? null,
+      }));
     } catch (err: unknown) {
       heldLockRef.current = false;
       setHeldLock(false);
-      const fallback =
-        isApiError(err) && err.status === 409
-          ? DEV_MSG.CFG_LOCK_CONFLICT
-          : DEV_MSG.CFG_LOCK_ERROR;
-      setError(panelErrMsg(err, fallback));
+      if (isApiError(err) && err.status === 409) {
+        const locker = extractLockLocker(err);
+        setLockConflict({ locker });
+        setError(
+          panelErrMsg(
+            err,
+            locker
+              ? fillLockTemplate(DEV_MSG.LOCK_EDIT_CONFLICT_ERROR, [locker])
+              : DEV_MSG.CFG_LOCK_CONFLICT,
+          ),
+        );
+      } else {
+        setLockConflict(null);
+        setError(panelErrMsg(err, DEV_MSG.CFG_LOCK_ERROR));
+      }
     } finally {
       inflight.current = false;
       setBusy(false);
     }
   }
 
-  async function handleUnlock(): Promise<void> {
+  async function handleCancel(): Promise<void> {
     if (inflight.current) return;
     inflight.current = true;
     setBusy(true);
@@ -127,10 +201,12 @@ export function ServerConfigDetailPanel({
       await unlockServerConfig(name);
       heldLockRef.current = false;
       setHeldLock(false);
+      setLockInfo(null);
+      setLockConflict(null);
       if (detail) {
         setContent(detail.content ?? "");
       }
-      setNotice(DEV_MSG.CFG_UNLOCKED_NOTICE);
+      setNotice(DEV_MSG.LOCK_EDIT_DISCARDED);
     } catch (err: unknown) {
       const fallback =
         isApiError(err) && err.status === 409
@@ -170,8 +246,33 @@ export function ServerConfigDetailPanel({
       const saved = await updateServerConfig(name, { content });
       setDetail(saved);
       setContent(saved.content ?? content);
-      setNotice(DEV_MSG.CFG_SAVED);
       onSaved?.(saved);
+      // #8000 Edit / Save / Cancel: a successful save persists and releases
+      // the lock, returning the screen to read-only. The save instant is
+      // tracked locally until the server populates lastSaveTime.
+      const savedAt = new Date().toISOString();
+      try {
+        await unlockServerConfig(name);
+        heldLockRef.current = false;
+        setHeldLock(false);
+        setLockConflict(null);
+        setLockInfo((prev) => ({ ...(prev ?? {}), lastSaveTime: savedAt }));
+        setNotice(DEV_MSG.LOCK_SAVED_RELEASED);
+      } catch (unlockErr: unknown) {
+        // Save succeeded but the release failed: the server may still hold
+        // the lock, so stay in edit mode — Cancel retries the release.
+        // A 404 means the lock is already gone: treat as released.
+        if (isApiError(unlockErr) && unlockErr.status === 404) {
+          heldLockRef.current = false;
+          setHeldLock(false);
+          setLockConflict(null);
+          setLockInfo((prev) => ({ ...(prev ?? {}), lastSaveTime: savedAt }));
+          setNotice(DEV_MSG.LOCK_SAVED_RELEASED);
+        } else {
+          touchLastSave();
+          setError(panelErrMsg(unlockErr, DEV_MSG.CFG_UNLOCK_ERROR));
+        }
+      }
     } catch (err: unknown) {
       const fallback =
         isApiError(err) && err.status === 403
@@ -201,75 +302,20 @@ export function ServerConfigDetailPanel({
 
   const actionToolbar =
     !loading && detail ? (
-      <div style={{ display: "flex", gap: "8px", flexWrap: "wrap" }}>
-        <button
-          type="button"
-          data-testid="developer-cfg-lock"
-          aria-label={DEV_MSG.CFG_LOCK}
-          disabled={busy || heldLock}
-          onClick={() => void handleLock()}
-          style={{
-            padding: "8px 16px",
-            background: !busy && !heldLock ? catalogColors.accent : catalogColors.disabled,
-            color: "#fff",
-            border: "none",
-            borderRadius: "4px",
-            cursor: !busy && !heldLock ? "pointer" : "not-allowed",
-          }}
-        >
-          {DEV_MSG.CFG_LOCK}
-        </button>
-        <button
-          type="button"
-          data-testid="developer-cfg-unlock"
-          aria-label={DEV_MSG.CFG_UNLOCK}
-          disabled={busy || !heldLock}
-          onClick={() => void handleUnlock()}
-          style={{
-            padding: "8px 16px",
-            background: "transparent",
-            color: catalogColors.text,
-            border: `1px solid ${catalogColors.softBorder}`,
-            borderRadius: "4px",
-            cursor: busy || !heldLock ? "not-allowed" : "pointer",
-          }}
-        >
-          {DEV_MSG.CFG_UNLOCK}
-        </button>
-        <button
-          type="button"
-          data-testid="developer-cfg-save"
-          aria-label={DEV_MSG.CFG_SAVE}
-          disabled={!canSave}
-          onClick={() => void handleSave()}
-          style={{
-            padding: "8px 16px",
-            background: canSave ? catalogColors.accent : catalogColors.disabled,
-            color: "#fff",
-            border: "none",
-            borderRadius: "4px",
-            cursor: canSave ? "pointer" : "not-allowed",
-          }}
-        >
-          {DEV_MSG.CFG_SAVE}
-        </button>
-        <button
-          type="button"
-          data-testid="developer-cfg-cancel"
-          disabled={busy}
-          onClick={() => void handleBack()}
-          style={{
-            padding: "8px 16px",
-            background: "transparent",
-            color: catalogColors.text,
-            border: `1px solid ${catalogColors.softBorder}`,
-            borderRadius: "4px",
-            cursor: busy ? "not-allowed" : "pointer",
-          }}
-        >
-          {DEV_MSG.CFG_CANCEL}
-        </button>
-      </div>
+      <DeveloperLockToolbar
+        prefix="developer-cfg"
+        toolbarLabel={DEV_MSG.CFG_LOCK_TOOLBAR}
+        locked={heldLock}
+        lockInfo={lockInfo}
+        conflict={lockConflict}
+        busy={busy}
+        dirty={dirty}
+        canEdit={detail != null}
+        onEdit={() => void handleEdit()}
+        onSave={() => void handleSave()}
+        onCancel={() => void handleCancel()}
+        onRetry={() => void handleEdit()}
+      />
     ) : undefined;
 
   const tabs: DeveloperObjectTab[] =
@@ -307,10 +353,6 @@ export function ServerConfigDetailPanel({
                     {DEV_MSG.CFG_CONTENT_HINT}
                   </span>
                 </section>
-
-                <p data-testid="developer-cfg-lock-status" style={{ color: catalogColors.muted }}>
-                  {heldLock ? DEV_MSG.CFG_LOCKED : DEV_MSG.CFG_LOCK_REQUIRED}
-                </p>
 
                 <section style={{ marginTop: "16px" }} data-testid="developer-cfg-gaps">
                   <h3 style={{ fontSize: "1rem" }}>{DEV_MSG.CFG_GAPS}</h3>

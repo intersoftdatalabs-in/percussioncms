@@ -129,8 +129,11 @@ current filter"; clearing the box restores the full list.
 ## Product path — finder, relationship, and arguments
 
 1. Open an existing slot. Finder, relationship, and finder arguments are
-   **read-only** until you hold the design lock.
-2. Click **Lock**. Locked-by-another-user is **409**. Non-Admin is **403**.
+   **read-only** until you click **Edit** to hold the design lock. The
+   lock-status icon shows locked/unlocked; hover it for the lock user and
+   lock time, click it for a toast with lock user, lock time, and last save.
+2. Click **Edit**. Locked-by-another-user is **409** (Edit stays disabled with
+   a **Retry** option naming the holder). Non-Admin is **403**.
 3. Edit **Finder** (content-finder extension, for example
    `Java/global/percussion/slotcontentfinder/sys_RelationshipContentFinder`),
    **Relationship** (allowed relationship type, for example
@@ -141,24 +144,26 @@ current filter"; clearing the box restores the full list.
    label/description/association-only save does not wipe catalog finder
    values. Invalid finder extension is **400**. Unknown relationship type is
    **400**. Unlocked or locked-by-another-user is **409**. Non-Admin is
-   **403**. Save does **not** release the lock.
-5. Click **Unlock** when finished (or **Back**, which releases a lock you
-   hold).
+   **403**. **Save** persists every section and releases the lock, returning
+   to read-only.
+5. Click **Cancel** to discard unsaved edits instead of saving: the lock is
+   released and drafts revert. (**Back** also releases a lock you hold.)
 
 ## Product path — content-type / template associations
 
 1. Open an existing slot. Association add/remove is **read-only** until you
-   hold the design lock. Rows show the content-type and template **names**
-   (GUID is used only as a fallback when a name is missing).
-2. Click **Lock**. Locked-by-another-user is **409**. Non-Admin is **403**.
+   click **Edit** to hold the design lock. Rows show the content-type and
+   template **names** (GUID is used only as a fallback when a name is missing).
+2. Click **Edit**. Locked-by-another-user is **409**. Non-Admin is **403**.
 3. Enter a content-type **name or GUID** and a template **name or GUID**, then
    **Add association**. Remove a row with **Remove**. Save applies a **full
    replace** of the association list.
-4. Click **Save slot**. Unknown names or GUIDs are **400**. Unlocked or
+4. Click **Save**. Unknown names or GUIDs are **400**. Unlocked or
    locked-by-another-user is **409**. Non-Admin is **403**. Missing slot is
    **404**. Following GET round-trips names and guids. Unchanged associations
-   are omitted on a properties-only save so they are not wiped.
-5. Click **Unlock** when finished.
+   are omitted on a properties-only save so they are not wiped. Save releases
+   the lock.
+5. Click **Cancel** to discard instead of saving (lock released, drafts revert).
 
 ## Product path — rename
 

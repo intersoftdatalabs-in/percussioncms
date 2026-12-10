@@ -103,14 +103,14 @@ describe("ServerConfigDetailPanel", () => {
     await waitFor(() => {
       expect(screen.getByTestId("developer-cfg-content-editor")).toBeTruthy();
     });
-    fireEvent.click(screen.getByTestId("developer-cfg-lock"));
+    fireEvent.click(screen.getByTestId("developer-cfg-lock-edit"));
     await waitFor(() => {
       expect(lockServerConfig).toHaveBeenCalledWith("LOG_CONFIG");
     });
     fireEvent.change(screen.getByTestId("developer-cfg-content-editor"), {
       target: { value: "<Configuration updated/>" },
     });
-    fireEvent.click(screen.getByTestId("developer-cfg-save"));
+    fireEvent.click(screen.getByTestId("developer-cfg-lock-save"));
     await waitFor(() => {
       expect(updateServerConfig).toHaveBeenCalledWith("LOG_CONFIG", {
         content: "<Configuration updated/>",
@@ -118,7 +118,7 @@ describe("ServerConfigDetailPanel", () => {
     });
     await waitFor(() => {
       expect(screen.getByTestId("developer-cfg-editor-notice").textContent).toBe(
-        DEV_MSG.CFG_SAVED,
+        DEV_MSG.LOCK_SAVED_RELEASED,
       );
     });
     expect(screen.getByTestId("developer-cfg-editor-notice").getAttribute("role")).toBe(
@@ -134,10 +134,10 @@ describe("ServerConfigDetailPanel", () => {
     getServerConfigDetail.mockResolvedValue(sampleDetail);
     render(<ServerConfigDetailPanel name="LOG_CONFIG" onBack={() => undefined} />);
     await waitFor(() => {
-      expect(screen.getByTestId("developer-cfg-save")).toBeTruthy();
+      expect(screen.getByTestId("developer-cfg-lock-save")).toBeTruthy();
     });
-    expect((screen.getByTestId("developer-cfg-save") as HTMLButtonElement).disabled).toBe(true);
-    fireEvent.click(screen.getByTestId("developer-cfg-save"));
+    expect((screen.getByTestId("developer-cfg-lock-save") as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.click(screen.getByTestId("developer-cfg-lock-save"));
     expect(updateServerConfig).not.toHaveBeenCalled();
   });
 
@@ -152,12 +152,12 @@ describe("ServerConfigDetailPanel", () => {
     await waitFor(() => {
       expect(screen.getByTestId("developer-cfg-content-editor")).toBeTruthy();
     });
-    fireEvent.click(screen.getByTestId("developer-cfg-lock"));
+    fireEvent.click(screen.getByTestId("developer-cfg-lock-edit"));
     await waitFor(() => expect(lockServerConfig).toHaveBeenCalled());
     fireEvent.change(screen.getByTestId("developer-cfg-content-editor"), {
       target: { value: "<Configuration boom/>" },
     });
-    fireEvent.click(screen.getByTestId("developer-cfg-save"));
+    fireEvent.click(screen.getByTestId("developer-cfg-lock-save"));
     await waitFor(() => {
       expect(screen.getByTestId("developer-cfg-detail-error")).toBeTruthy();
     });
@@ -177,12 +177,12 @@ describe("ServerConfigDetailPanel", () => {
     await waitFor(() => {
       expect(screen.getByTestId("developer-cfg-content-editor")).toBeTruthy();
     });
-    fireEvent.click(screen.getByTestId("developer-cfg-lock"));
+    fireEvent.click(screen.getByTestId("developer-cfg-lock-edit"));
     await waitFor(() => expect(lockServerConfig).toHaveBeenCalled());
     fireEvent.change(screen.getByTestId("developer-cfg-content-editor"), {
       target: { value: "<Configuration forbidden/>" },
     });
-    fireEvent.click(screen.getByTestId("developer-cfg-save"));
+    fireEvent.click(screen.getByTestId("developer-cfg-lock-save"));
     await waitFor(() => {
       expect(screen.getByTestId("developer-cfg-detail-error").textContent).toContain(
         DEV_MSG.CFG_FORBIDDEN,
@@ -211,23 +211,23 @@ describe("ServerConfigDetailPanel", () => {
     getServerConfigDetail.mockResolvedValue(sampleDetail);
     render(<ServerConfigDetailPanel name="LOG_CONFIG" onBack={() => undefined} />);
     await waitFor(() => {
-      expect(screen.getByTestId("developer-cfg-save")).toBeTruthy();
+      expect(screen.getByTestId("developer-cfg-lock-save")).toBeTruthy();
     });
     fireEvent.change(screen.getByTestId("developer-cfg-content-editor"), {
       target: { value: "<Configuration dirty/>" },
     });
-    expect((screen.getByTestId("developer-cfg-save") as HTMLButtonElement).disabled).toBe(true);
-    fireEvent.click(screen.getByTestId("developer-cfg-lock"));
+    expect((screen.getByTestId("developer-cfg-lock-save") as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.click(screen.getByTestId("developer-cfg-lock-edit"));
     await waitFor(() => {
-      expect(screen.getByTestId("developer-cfg-lock-status").textContent).toContain(
-        "Locked by you",
+      expect(screen.getByTestId("developer-cfg-lock-icon").getAttribute("title")).toMatch(
+        /Locked by/i,
       );
     });
     fireEvent.change(screen.getByTestId("developer-cfg-content-editor"), {
       target: { value: "<Configuration dirty/>" },
     });
-    expect((screen.getByTestId("developer-cfg-save") as HTMLButtonElement).disabled).toBe(false);
-    fireEvent.click(screen.getByTestId("developer-cfg-unlock"));
+    expect((screen.getByTestId("developer-cfg-lock-save") as HTMLButtonElement).disabled).toBe(false);
+    fireEvent.click(screen.getByTestId("developer-cfg-lock-cancel"));
     await waitFor(() => {
       expect(unlockServerConfig).toHaveBeenCalledWith("LOG_CONFIG");
     });
@@ -242,9 +242,9 @@ describe("ServerConfigDetailPanel", () => {
     });
     render(<ServerConfigDetailPanel name="LOG_CONFIG" onBack={() => undefined} />);
     await waitFor(() => {
-      expect(screen.getByTestId("developer-cfg-lock")).toBeTruthy();
+      expect(screen.getByTestId("developer-cfg-lock-edit")).toBeTruthy();
     });
-    fireEvent.click(screen.getByTestId("developer-cfg-lock"));
+    fireEvent.click(screen.getByTestId("developer-cfg-lock-edit"));
     await waitFor(() => {
       expect(screen.getByTestId("developer-cfg-detail-error").textContent).toContain(
         DEV_MSG.CFG_LOCK_CONFLICT,

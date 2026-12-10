@@ -5,6 +5,9 @@
 package com.percussion.rest.serverconfigs;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -201,8 +204,24 @@ public class ServerConfigsResourceTest {
     com.percussion.rest.ObjectLockSummary summary = new com.percussion.rest.ObjectLockSummary();
     summary.setLocker("Admin");
     when(adaptor.lockConfig(eq("LOG_CONFIG"))).thenReturn(summary);
-    assertEquals("Admin", resource.lockConfig("LOG_CONFIG").getLocker());
+    com.percussion.rest.ObjectLockSummary out = resource.lockConfig("LOG_CONFIG");
+    assertEquals("Admin", out.getLocker());
+    // #8008 slice 2: server stamps the acquisition instant on the lock response.
+    assertNotNull(out.getLockAcquiredTime());
+    assertFalse(out.getLockAcquiredTime().isBlank());
+    // Reserved for future server population; clients track saves locally.
+    assertNull(out.getLastSaveTime());
     verify(adaptor).lockConfig("LOG_CONFIG");
+  }
+
+  @Test
+  public void lockConfigPreservesAdaptorStampedAcquiredTime() {
+    com.percussion.rest.ObjectLockSummary summary = new com.percussion.rest.ObjectLockSummary();
+    summary.setLocker("Admin");
+    summary.setLockAcquiredTime("2026-12-10T04:00:00Z");
+    when(adaptor.lockConfig(eq("LOG_CONFIG"))).thenReturn(summary);
+    com.percussion.rest.ObjectLockSummary out = resource.lockConfig("LOG_CONFIG");
+    assertEquals("2026-12-10T04:00:00Z", out.getLockAcquiredTime());
   }
 
   @Test

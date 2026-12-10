@@ -62,7 +62,6 @@ describe("SlotDetailPanel", () => {
     lockSlot.mockResolvedValue({ locker: "Admin" });
     unlockSlot.mockResolvedValue(undefined);
   });
-
   it("loads detail on success and supports back", async () => {
     getSlotDetail.mockResolvedValue(sampleDetail);
     const onBack = vi.fn();
@@ -75,7 +74,6 @@ describe("SlotDetailPanel", () => {
     fireEvent.click(screen.getByTestId("developer-slot-back"));
     expect(onBack).toHaveBeenCalled();
   });
-
   it("shows empty associations section when detail has none", async () => {
     getSlotDetail.mockResolvedValue({ ...sampleDetail, associations: [] });
     render(<SlotDetailPanel idOrName="rffList" onBack={() => undefined} />);
@@ -84,7 +82,6 @@ describe("SlotDetailPanel", () => {
     });
     expect(screen.queryByTestId("developer-slot-assoc-table")).toBeNull();
   });
-
   it("shows session-redirect message via panelErrMsg", async () => {
     getSlotDetail.mockRejectedValue(new SessionRedirectError());
     render(<SlotDetailPanel idOrName="rffList" onBack={() => undefined} />);
@@ -97,7 +94,6 @@ describe("SlotDetailPanel", () => {
     expect(screen.queryByTestId("developer-slot-detail-loading")).toBeNull();
     expect(screen.queryByTestId("developer-slot-detail-title")).toBeNull();
   });
-
   it("shows ApiError status via panelErrMsg", async () => {
     getSlotDetail.mockRejectedValue({
       status: 500,
@@ -112,7 +108,6 @@ describe("SlotDetailPanel", () => {
       `${DEV_MSG.SLOT_DETAIL_ERROR} (500)`,
     );
   });
-
   it("shows Error.message via panelErrMsg", async () => {
     getSlotDetail.mockRejectedValue(new Error("network down"));
     render(<SlotDetailPanel idOrName="rffList" onBack={() => undefined} />);
@@ -124,7 +119,6 @@ describe("SlotDetailPanel", () => {
     );
     expect(screen.queryByTestId("developer-slot-detail-title")).toBeNull();
   });
-
   it("shows fallback when rejection has no message", async () => {
     getSlotDetail.mockRejectedValue("boom");
     render(<SlotDetailPanel idOrName="rffList" onBack={() => undefined} />);
@@ -135,7 +129,6 @@ describe("SlotDetailPanel", () => {
       DEV_MSG.SLOT_DETAIL_ERROR,
     );
   });
-
   it("does not throw when associations is a Jackson empty bean (#3554)", async () => {
     getSlotDetail.mockResolvedValue({
       ...sampleDetail,
@@ -160,7 +153,6 @@ describe("SlotDetailPanel", () => {
     ).toBeTruthy();
     expect(screen.queryByTestId("developer-slot-detail-error")).toBeNull();
   });
-
   it("renders JAXB finderArguments entries as readable strings (#3554)", async () => {
     getSlotDetail.mockResolvedValue({
       ...sampleDetail,
@@ -201,7 +193,6 @@ describe("SlotDetailPanel", () => {
     );
     expect(screen.queryByTestId("developer-slot-detail-error")).toBeNull();
   });
-
   it("unwraps a single association object and JAXB DesignGap envelope (#3554)", async () => {
     getSlotDetail.mockResolvedValue({
       ...sampleDetail,
@@ -227,7 +218,6 @@ describe("SlotDetailPanel", () => {
       ),
     ).toBeTruthy();
   });
-
   it("gates Continue on a valid name and shows save only on the type step", () => {
     render(<SlotDetailPanel idOrName={null} onBack={() => undefined} />);
     // Save lives on the type step — the identity step offers Continue.
@@ -256,7 +246,6 @@ describe("SlotDetailPanel", () => {
     );
     expect(createSlot).not.toHaveBeenCalled();
   });
-
   it("walks the wizard: identity then type then back", () => {
     render(<SlotDetailPanel idOrName={null} onBack={() => undefined} />);
     expect(screen.getByTestId("developer-slot-create-wizard-step-0")).toBeTruthy();
@@ -270,7 +259,6 @@ describe("SlotDetailPanel", () => {
     expect(screen.getByTestId("developer-slot-create-wizard-step-0")).toBeTruthy();
     expect(screen.getByTestId("developer-slot-name")).toBeTruthy();
   });
-
   it("surfaces 400 invalid slotType from create", async () => {
     createSlot.mockRejectedValue({
       status: 400,
@@ -293,7 +281,6 @@ describe("SlotDetailPanel", () => {
       "slotType",
     );
   });
-
   it("surfaces 400 invalid name from create", async () => {
     createSlot.mockRejectedValue({
       status: 400,
@@ -313,7 +300,6 @@ describe("SlotDetailPanel", () => {
       DEV_MSG.SLOT_NAME_INVALID,
     );
   });
-
   it("does not treat a name 400 as slotType when the message only mentions slotType", async () => {
     createSlot.mockRejectedValue({
       status: 400,
@@ -336,7 +322,6 @@ describe("SlotDetailPanel", () => {
       DEV_MSG.SLOT_TYPE_INVALID,
     );
   });
-
   it("trims label and description on update", async () => {
     getSlotDetail.mockResolvedValue(sampleDetail);
     updateSlotDetail.mockResolvedValue({
@@ -348,13 +333,17 @@ describe("SlotDetailPanel", () => {
     await waitFor(() => {
       expect(screen.getByTestId("developer-slot-label")).toBeTruthy();
     });
+    fireEvent.click(screen.getByTestId("developer-slot-lock-edit"));
+    await waitFor(() => {
+      expect(lockSlot).toHaveBeenCalledWith("rffList");
+    });
     fireEvent.change(screen.getByTestId("developer-slot-label"), {
       target: { value: "  QA Slot  " },
     });
     const description = screen.getByTestId("developer-slot-description") as HTMLTextAreaElement
       | HTMLInputElement;
     fireEvent.change(description, { target: { value: "  Trimmed  " } });
-    fireEvent.click(screen.getByTestId("developer-slot-save"));
+    fireEvent.click(screen.getByTestId("developer-slot-lock-save"));
     await waitFor(() => {
       expect(updateSlotDetail).toHaveBeenCalled();
     });
@@ -370,7 +359,6 @@ describe("SlotDetailPanel", () => {
     expect(body).not.toHaveProperty("relationshipName");
     expect(body).not.toHaveProperty("finderArguments");
   });
-
   it("surfaces 409 duplicate name on create", async () => {
     createSlot.mockRejectedValue({
       status: 409,
@@ -395,7 +383,6 @@ describe("SlotDetailPanel", () => {
     );
     expect(onSaved).not.toHaveBeenCalled();
   });
-
   it("surfaces 403 non-Admin on create", async () => {
     createSlot.mockRejectedValue({
       status: 403,
@@ -415,7 +402,6 @@ describe("SlotDetailPanel", () => {
       DEV_MSG.SLOT_FORBIDDEN,
     );
   });
-
   it("creates a slot when name is valid", async () => {
     createSlot.mockResolvedValue({
       name: "qaSlot",
@@ -452,7 +438,6 @@ describe("SlotDetailPanel", () => {
     );
     expect(screen.getByTestId("developer-slot-delete")).toBeTruthy();
   });
-
   it("does not POST create twice when save is clicked twice", async () => {
     let resolveCreate: (value: typeof sampleDetail) => void = () => undefined;
     createSlot.mockImplementation(
@@ -474,12 +459,10 @@ describe("SlotDetailPanel", () => {
       expect(screen.getByTestId("developer-slot-detail-notice")).toBeTruthy();
     });
   });
-
   it("does not show delete on create", () => {
     render(<SlotDetailPanel idOrName={null} onBack={() => undefined} />);
     expect(screen.queryByTestId("developer-slot-delete")).toBeNull();
   });
-
   it("deletes after confirm", async () => {
     getSlotDetail.mockResolvedValue(sampleDetail);
     deleteSlot.mockResolvedValue(undefined);
@@ -490,6 +473,10 @@ describe("SlotDetailPanel", () => {
     await waitFor(() => {
       expect(screen.getByTestId("developer-slot-delete")).toBeTruthy();
     });
+    fireEvent.click(screen.getByTestId("developer-slot-lock-edit"));
+    await waitFor(() => {
+      expect(lockSlot).toHaveBeenCalled();
+    });
     fireEvent.click(screen.getByTestId("developer-slot-delete"));
     fireEvent.click(screen.getByTestId("developer-catalog-confirm-submit"));
     await waitFor(() => {
@@ -497,7 +484,6 @@ describe("SlotDetailPanel", () => {
     });
     expect(deleteSlot).toHaveBeenCalledWith("rffList");
   });
-
   it("surfaces 409 system-slot delete", async () => {
     getSlotDetail.mockResolvedValue({
       ...sampleDetail,
@@ -520,6 +506,10 @@ describe("SlotDetailPanel", () => {
     await waitFor(() => {
       expect(screen.getByTestId("developer-slot-delete")).toBeTruthy();
     });
+    fireEvent.click(screen.getByTestId("developer-slot-lock-edit"));
+    await waitFor(() => {
+      expect(lockSlot).toHaveBeenCalled();
+    });
     fireEvent.click(screen.getByTestId("developer-slot-delete"));
     fireEvent.click(screen.getByTestId("developer-catalog-confirm-submit"));
     await waitFor(() => {
@@ -531,7 +521,6 @@ describe("SlotDetailPanel", () => {
     );
     expect(onDeleted).not.toHaveBeenCalled();
   });
-
   it("does not treat a generic 409 containing system as a system-slot delete", async () => {
     getSlotDetail.mockResolvedValue(sampleDetail);
     deleteSlot.mockRejectedValue({
@@ -546,6 +535,10 @@ describe("SlotDetailPanel", () => {
     await waitFor(() => {
       expect(screen.getByTestId("developer-slot-delete")).toBeTruthy();
     });
+    fireEvent.click(screen.getByTestId("developer-slot-lock-edit"));
+    await waitFor(() => {
+      expect(lockSlot).toHaveBeenCalled();
+    });
     fireEvent.click(screen.getByTestId("developer-slot-delete"));
     fireEvent.click(screen.getByTestId("developer-catalog-confirm-submit"));
     await waitFor(() => {
@@ -559,7 +552,6 @@ describe("SlotDetailPanel", () => {
     );
     expect(onDeleted).not.toHaveBeenCalled();
   });
-
   it("surfaces 403 non-Admin on delete", async () => {
     getSlotDetail.mockResolvedValue(sampleDetail);
     deleteSlot.mockRejectedValue({
@@ -570,6 +562,10 @@ describe("SlotDetailPanel", () => {
     render(<SlotDetailPanel idOrName="rffList" onBack={() => undefined} />);
     await waitFor(() => {
       expect(screen.getByTestId("developer-slot-delete")).toBeTruthy();
+    });
+    fireEvent.click(screen.getByTestId("developer-slot-lock-edit"));
+    await waitFor(() => {
+      expect(lockSlot).toHaveBeenCalled();
     });
     fireEvent.click(screen.getByTestId("developer-slot-delete"));
     fireEvent.click(screen.getByTestId("developer-catalog-confirm-submit"));
@@ -590,7 +586,7 @@ describe("SlotDetailPanel", () => {
   }
 
   async function lockSlotPanel() {
-    fireEvent.click(screen.getByTestId("developer-slot-lock"));
+    fireEvent.click(screen.getByTestId("developer-slot-lock-edit"));
     await waitFor(() => {
       expect(lockSlot).toHaveBeenCalledWith("rffList");
     });
@@ -600,7 +596,6 @@ describe("SlotDetailPanel", () => {
       ).toBe(false);
     });
   }
-
   it("keeps finder fields read-only until lock", async () => {
     await renderLoadedSlot();
     expect(
@@ -609,11 +604,10 @@ describe("SlotDetailPanel", () => {
     expect(
       (screen.getByTestId("developer-slot-relationship") as HTMLInputElement).disabled,
     ).toBe(true);
-    expect(screen.getByTestId("developer-slot-lock-status").textContent).toBe(
-      DEV_MSG.SLOT_UNLOCKED,
+    expect(screen.getByTestId("developer-slot-lock-icon").getAttribute("title")).toBe(
+      DEV_MSG.LOCK_TIP_UNLOCKED,
     );
   });
-
   it("omits unchanged finder fields on a properties-only save", async () => {
     await renderLoadedSlot();
     updateSlotDetail.mockResolvedValue({
@@ -623,11 +617,11 @@ describe("SlotDetailPanel", () => {
     fireEvent.change(screen.getByTestId("developer-slot-label"), {
       target: { value: "List edited" },
     });
-    fireEvent.click(screen.getByTestId("developer-slot-save"));
+    await lockSlotPanel();
+    fireEvent.click(screen.getByTestId("developer-slot-lock-save"));
     await waitFor(() => {
       expect(updateSlotDetail).toHaveBeenCalled();
     });
-    expect(lockSlot).not.toHaveBeenCalled();
     const body = updateSlotDetail.mock.calls.at(-1)?.[1] as Record<string, unknown>;
     expect(body.label).toBe("List edited");
     expect(body).not.toHaveProperty("finderName");
@@ -635,7 +629,6 @@ describe("SlotDetailPanel", () => {
     expect(body).not.toHaveProperty("finderArguments");
     expect(body).not.toHaveProperty("associations");
   });
-
   it("sends empty relationshipName to clear after lock", async () => {
     await renderLoadedSlot();
     await lockSlotPanel();
@@ -646,7 +639,7 @@ describe("SlotDetailPanel", () => {
     fireEvent.change(screen.getByTestId("developer-slot-relationship"), {
       target: { value: "" },
     });
-    fireEvent.click(screen.getByTestId("developer-slot-save"));
+    fireEvent.click(screen.getByTestId("developer-slot-lock-save"));
     await waitFor(() => {
       expect(updateSlotDetail).toHaveBeenCalled();
     });
@@ -657,7 +650,6 @@ describe("SlotDetailPanel", () => {
     const body = updateSlotDetail.mock.calls.at(-1)?.[1] as Record<string, unknown>;
     expect(body).not.toHaveProperty("finderName");
   });
-
   it("surfaces unlocked PUT 409", async () => {
     await renderLoadedSlot();
     await lockSlotPanel();
@@ -669,7 +661,7 @@ describe("SlotDetailPanel", () => {
     fireEvent.change(screen.getByTestId("developer-slot-finder"), {
       target: { value: "Java/global/percussion/slotcontentfinder/sys_RelationshipContentFinder" },
     });
-    fireEvent.click(screen.getByTestId("developer-slot-save"));
+    fireEvent.click(screen.getByTestId("developer-slot-lock-save"));
     await waitFor(() => {
       expect(screen.getByTestId("developer-slot-detail-error")).toBeTruthy();
     });
@@ -677,7 +669,6 @@ describe("SlotDetailPanel", () => {
       DEV_MSG.SLOT_LOCK_REQUIRED,
     );
   });
-
   it("surfaces invalid finder 400 from loadFinder wording", async () => {
     await renderLoadedSlot();
     await lockSlotPanel();
@@ -689,7 +680,7 @@ describe("SlotDetailPanel", () => {
     fireEvent.change(screen.getByTestId("developer-slot-finder"), {
       target: { value: "nope" },
     });
-    fireEvent.click(screen.getByTestId("developer-slot-save"));
+    fireEvent.click(screen.getByTestId("developer-slot-lock-save"));
     await waitFor(() => {
       expect(screen.getByTestId("developer-slot-detail-error")).toBeTruthy();
     });
@@ -697,7 +688,6 @@ describe("SlotDetailPanel", () => {
       DEV_MSG.SLOT_FINDER_INVALID,
     );
   });
-
   it("surfaces invalid relationship 400", async () => {
     await renderLoadedSlot();
     await lockSlotPanel();
@@ -709,7 +699,7 @@ describe("SlotDetailPanel", () => {
     fireEvent.change(screen.getByTestId("developer-slot-relationship"), {
       target: { value: "Missing Rel" },
     });
-    fireEvent.click(screen.getByTestId("developer-slot-save"));
+    fireEvent.click(screen.getByTestId("developer-slot-lock-save"));
     await waitFor(() => {
       expect(screen.getByTestId("developer-slot-detail-error")).toBeTruthy();
     });
@@ -717,7 +707,6 @@ describe("SlotDetailPanel", () => {
       DEV_MSG.SLOT_RELATIONSHIP_INVALID,
     );
   });
-
   it("renders association names instead of GUID-only rows (#4462)", async () => {
     getSlotDetail.mockResolvedValue({
       ...sampleDetail,
@@ -745,7 +734,6 @@ describe("SlotDetailPanel", () => {
       (screen.getByTestId("developer-slot-assoc-remove-0") as HTMLButtonElement).disabled,
     ).toBe(true);
   });
-
   it("lock then add association by name PUTs names (#4462)", async () => {
     await renderLoadedSlot();
     await lockSlotPanel();
@@ -767,7 +755,7 @@ describe("SlotDetailPanel", () => {
       target: { value: "perc.page" },
     });
     fireEvent.click(screen.getByTestId("developer-slot-assoc-add"));
-    fireEvent.click(screen.getByTestId("developer-slot-save"));
+    fireEvent.click(screen.getByTestId("developer-slot-lock-save"));
     await waitFor(() => {
       expect(updateSlotDetail).toHaveBeenCalled();
     });
@@ -779,7 +767,6 @@ describe("SlotDetailPanel", () => {
     ]);
     expect(screen.getByTestId("developer-slot-assoc-ct-name-0").textContent).toBe("percPage");
   });
-
   it("surfaces unknown association pair 400 (#4462)", async () => {
     await renderLoadedSlot();
     await lockSlotPanel();
@@ -795,7 +782,7 @@ describe("SlotDetailPanel", () => {
       target: { value: "perc.page" },
     });
     fireEvent.click(screen.getByTestId("developer-slot-assoc-add"));
-    fireEvent.click(screen.getByTestId("developer-slot-save"));
+    fireEvent.click(screen.getByTestId("developer-slot-lock-save"));
     await waitFor(() => {
       expect(screen.getByTestId("developer-slot-detail-error")).toBeTruthy();
     });
@@ -803,7 +790,6 @@ describe("SlotDetailPanel", () => {
       DEV_MSG.SLOT_ASSOC_UNKNOWN,
     );
   });
-
   it("renames a user slot only after a successful save (#5043)", async () => {
     await renderLoadedSlot();
     expect(
@@ -819,7 +805,8 @@ describe("SlotDetailPanel", () => {
     expect(screen.getByTestId("developer-slot-committed-name").textContent).toContain(
       "rffList",
     );
-    fireEvent.click(screen.getByTestId("developer-slot-save"));
+    await lockSlotPanel();
+    fireEvent.click(screen.getByTestId("developer-slot-lock-save"));
     await waitFor(() => {
       expect(updateSlotDetail).toHaveBeenCalledWith(
         "rffList",
@@ -833,10 +820,9 @@ describe("SlotDetailPanel", () => {
       "qaRenamed",
     );
     expect(screen.getByTestId("developer-slot-detail-notice").textContent).toBe(
-      DEV_MSG.SLOT_SAVED,
+      DEV_MSG.LOCK_SAVED_RELEASED,
     );
   });
-
   it("cancel reverts a draft name and does not PUT (#5043)", async () => {
     const onBack = vi.fn();
     const onSaved = vi.fn();
@@ -850,32 +836,41 @@ describe("SlotDetailPanel", () => {
     fireEvent.change(screen.getByTestId("developer-slot-name"), {
       target: { value: "qaRenamed" },
     });
-    fireEvent.click(screen.getByTestId("developer-slot-cancel"));
+    fireEvent.click(screen.getByTestId("developer-slot-lock-edit"));
+    await waitFor(() => {
+      expect(lockSlot).toHaveBeenCalledWith("rffList");
+    });
+    fireEvent.change(screen.getByTestId("developer-slot-name"), {
+      target: { value: "qaRenamed" },
+    });
+    fireEvent.click(screen.getByTestId("developer-slot-lock-cancel"));
+    await waitFor(() => {
+      expect(unlockSlot).toHaveBeenCalledWith("rffList");
+    });
     expect(updateSlotDetail).not.toHaveBeenCalled();
     expect(onSaved).not.toHaveBeenCalled();
-    expect(onBack).toHaveBeenCalled();
+    expect(onBack).not.toHaveBeenCalled();
+    expect(screen.getByTestId("developer-slot-name")).toBeTruthy();
   });
-
   it("does not PUT a blank or wildcard rename (#5043)", async () => {
     await renderLoadedSlot();
     fireEvent.change(screen.getByTestId("developer-slot-name"), {
       target: { value: "   " },
     });
     expect(
-      (screen.getByTestId("developer-slot-save") as HTMLButtonElement).disabled,
+      (screen.getByTestId("developer-slot-lock-save") as HTMLButtonElement).disabled,
     ).toBe(true);
     fireEvent.change(screen.getByTestId("developer-slot-name"), {
       target: { value: "qa*slot" },
     });
     expect(
-      (screen.getByTestId("developer-slot-save") as HTMLButtonElement).disabled,
+      (screen.getByTestId("developer-slot-lock-save") as HTMLButtonElement).disabled,
     ).toBe(true);
     expect(updateSlotDetail).not.toHaveBeenCalled();
     expect(screen.getByTestId("developer-slot-committed-name").textContent).toContain(
       "rffList",
     );
   });
-
   it("does not claim success on rename 409, 403, or 400 (#5043)", async () => {
     await renderLoadedSlot();
     const onSaved = vi.fn();
@@ -898,7 +893,8 @@ describe("SlotDetailPanel", () => {
       fireEvent.change(screen.getByTestId("developer-slot-name"), {
         target: { value: "qaRenamed" },
       });
-      fireEvent.click(screen.getByTestId("developer-slot-save"));
+      await lockSlotPanel();
+    fireEvent.click(screen.getByTestId("developer-slot-lock-save"));
       await waitFor(() => {
         expect(screen.getByTestId("developer-slot-detail-error").textContent).toContain(
           c.text,
@@ -911,7 +907,6 @@ describe("SlotDetailPanel", () => {
     }
     expect(onSaved).not.toHaveBeenCalled();
   });
-
   it("keeps system slot names read-only (#5043)", async () => {
     getSlotDetail.mockResolvedValue({
       ...sampleDetail,
@@ -927,13 +922,11 @@ describe("SlotDetailPanel", () => {
     ).toBe(true);
     expect(screen.getByText(DEV_MSG.SLOT_NAME_READONLY)).toBeTruthy();
   });
-
   it("does not offer set-description chrome before a slot exists", () => {
     render(<SlotDetailPanel idOrName={null} onBack={() => undefined} />);
     expect(screen.queryByTestId("developer-slot-set-description")).toBeNull();
     expect(screen.queryByTestId("developer-slot-set-label")).toBeNull();
   });
-
   it("sets the description only after success and leaves name, label, type, and finder", async () => {
     const userDetail = {
       ...sampleDetail,
@@ -999,7 +992,6 @@ describe("SlotDetailPanel", () => {
       "ActiveAssembly",
     );
   });
-
   it("clears a blank description and keeps the previous description on 400, 403, and 409", async () => {
     const userDetail = {
       ...sampleDetail,
@@ -1057,7 +1049,6 @@ describe("SlotDetailPanel", () => {
       fireEvent.click(screen.getByTestId("developer-slot-set-description-cancel"));
     }
   });
-
   it("does not show a description when the update changes the finder", async () => {
     const userDetail = {
       ...sampleDetail,
@@ -1097,7 +1088,6 @@ describe("SlotDetailPanel", () => {
     );
     expect(screen.queryByTestId("developer-slot-set-description-notice")).toBeNull();
   });
-
   it("sets the label only after success and leaves name, description, type, and finder", async () => {
     const userDetail = {
       ...sampleDetail,
@@ -1166,7 +1156,6 @@ describe("SlotDetailPanel", () => {
       "ActiveAssembly",
     );
   });
-
   it("keeps the name when a blank label echoes it, and 400, 403, and 409 are not success", async () => {
     const userDetail = {
       ...sampleDetail,
@@ -1233,7 +1222,6 @@ describe("SlotDetailPanel", () => {
       fireEvent.click(screen.getByTestId("developer-slot-set-label-cancel"));
     }
   });
-
   it("does not show a label when the update changes the name or description", async () => {
     const userDetail = {
       ...sampleDetail,
@@ -1275,7 +1263,6 @@ describe("SlotDetailPanel", () => {
     );
     expect(screen.queryByTestId("developer-slot-set-label-notice")).toBeNull();
   });
-
   it("focuses the label input when the editor opens", async () => {
     getSlotDetail.mockResolvedValue(sampleDetail);
     render(<SlotDetailPanel idOrName="rffList" onBack={() => undefined} />);
@@ -1285,7 +1272,6 @@ describe("SlotDetailPanel", () => {
     fireEvent.click(screen.getByTestId("developer-slot-set-label-edit"));
     expect(screen.getByTestId("developer-slot-set-label-input")).toHaveFocus();
   });
-
   it("Escape cancels the label edit without calling save", async () => {
     getSlotDetail.mockResolvedValue(sampleDetail);
     render(<SlotDetailPanel idOrName="rffList" onBack={() => undefined} />);
@@ -1305,7 +1291,6 @@ describe("SlotDetailPanel", () => {
       "List",
     );
   });
-
   it("focuses the description input when the editor opens", async () => {
     getSlotDetail.mockResolvedValue(sampleDetail);
     render(<SlotDetailPanel idOrName="rffList" onBack={() => undefined} />);
@@ -1315,7 +1300,6 @@ describe("SlotDetailPanel", () => {
     fireEvent.click(screen.getByTestId("developer-slot-set-description-edit"));
     expect(screen.getByTestId("developer-slot-set-description-input")).toHaveFocus();
   });
-
   it("Escape cancels the description edit without calling save", async () => {
     getSlotDetail.mockResolvedValue(sampleDetail);
     render(<SlotDetailPanel idOrName="rffList" onBack={() => undefined} />);
@@ -1335,7 +1319,6 @@ describe("SlotDetailPanel", () => {
       screen.getByTestId("developer-slot-set-description-text").getAttribute("data-slot-description"),
     ).toBe("List slot");
   });
-
   it("returns focus to the label edit button after Escape (#6733)", async () => {
     getSlotDetail.mockResolvedValue(sampleDetail);
     render(<SlotDetailPanel idOrName="rffList" onBack={() => undefined} />);
@@ -1352,7 +1335,6 @@ describe("SlotDetailPanel", () => {
     expect(screen.queryByTestId("developer-slot-set-label-editor")).toBeNull();
     expect(screen.getByTestId("developer-slot-set-label-edit")).toHaveFocus();
   });
-
   it("returns focus to the label edit button after Cancel (#6733)", async () => {
     getSlotDetail.mockResolvedValue(sampleDetail);
     render(<SlotDetailPanel idOrName="rffList" onBack={() => undefined} />);
@@ -1368,7 +1350,6 @@ describe("SlotDetailPanel", () => {
     expect(screen.queryByTestId("developer-slot-set-label-editor")).toBeNull();
     expect(screen.getByTestId("developer-slot-set-label-edit")).toHaveFocus();
   });
-
   it("returns focus to the label edit button after save (#6733)", async () => {
     getSlotDetail.mockResolvedValue(sampleDetail);
     updateSlotDetail.mockResolvedValue({ ...sampleDetail, label: "note" });
@@ -1388,7 +1369,6 @@ describe("SlotDetailPanel", () => {
     expect(screen.getByTestId("developer-slot-set-label-edit")).toHaveFocus();
     expect(screen.getByTestId("developer-slot-set-label-notice")).toHaveAttribute("role", "status");
   });
-
   it("returns focus to the description edit button after Escape (#6733)", async () => {
     getSlotDetail.mockResolvedValue(sampleDetail);
     render(<SlotDetailPanel idOrName="rffList" onBack={() => undefined} />);
@@ -1405,7 +1385,6 @@ describe("SlotDetailPanel", () => {
     expect(screen.queryByTestId("developer-slot-set-description-editor")).toBeNull();
     expect(screen.getByTestId("developer-slot-set-description-edit")).toHaveFocus();
   });
-
   it("returns focus to the description edit button after Cancel (#6733)", async () => {
     getSlotDetail.mockResolvedValue(sampleDetail);
     render(<SlotDetailPanel idOrName="rffList" onBack={() => undefined} />);
@@ -1421,7 +1400,6 @@ describe("SlotDetailPanel", () => {
     expect(screen.queryByTestId("developer-slot-set-description-editor")).toBeNull();
     expect(screen.getByTestId("developer-slot-set-description-edit")).toHaveFocus();
   });
-
   it("returns focus to the description edit button after save (#6733)", async () => {
     getSlotDetail.mockResolvedValue(sampleDetail);
     updateSlotDetail.mockResolvedValue({ ...sampleDetail, description: "note" });

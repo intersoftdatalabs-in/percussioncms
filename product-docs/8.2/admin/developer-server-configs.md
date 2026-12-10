@@ -17,7 +17,7 @@ configuration**. The catalog key and on-disk file name stay read-only; clients
 never supply a filesystem path.
 
 The detail view uses the shared Workbench-style editor frame with a sticky
-header, sticky Lock/Unlock/Save/Cancel toolbar, and a **Content** tab containing
+header, sticky Edit/Save/Cancel toolbar with a lock-status icon, and a **Content** tab containing
 configuration metadata, body editor, lock status, and design gaps.
 
 Configuration **create** (adding new types outside the allow-list) remains a
@@ -32,15 +32,18 @@ held design-session lock; another user's lock is a **409** conflict.
 3. Open a listed row (for example **Logging configuration** / `LOG_CONFIG`).
    Metadata (key, file name, MIME type, encoding) is shown read-only. The
    **Content** editor shows the current file text (empty is allowed).
-4. Click **Lock configuration**. The chrome sends
+4. Click **Edit**. The chrome sends
    `POST /services/serverconfigs/{name}/lock`. If another user holds the lock
-   the panel shows a conflict (HTTP **409**) and does not enable save.
-5. Edit the content and click **Save configuration**. The chrome sends
+   the panel shows a conflict (HTTP **409**) with a **Retry** option. The
+   lock-status icon shows locked/unlocked; hover it for the lock user and
+   lock time, click it for a toast with lock user, lock time, and last save.
+5. Edit the content and click **Save**. The chrome sends
    `PUT /services/serverconfigs/{name}` with `{ "content": "…" }` only while
-   the lock is held. Unlocked save is **409**. On success the detail refreshes
+   the lock is held, then releases the lock and returns to read-only.
+   Unlocked save is **409**. On success the detail refreshes
    from the server response and shows a saved notice.
-6. Click **Unlock configuration** (or **Back**) to release the lock
-   (`POST /services/serverconfigs/{name}/unlock`).
+6. Click **Cancel** to discard instead of saving (lock released, content
+   reverts), or **Back** to leave (best-effort unlock).
 7. Non-Admin sessions see **403**. Unknown or non-allow-listed names are
    **404**. Missing content on the wire is **400**.
 

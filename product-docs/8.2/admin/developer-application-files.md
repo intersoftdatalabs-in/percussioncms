@@ -18,7 +18,7 @@ relative under the application root — clients never supply an absolute filesys
 path.
 
 The file detail view uses the shared Workbench-style editor frame with a sticky
-header, sticky Lock/Save/Unlock/Cancel toolbar, and a **Content** tab containing
+header, sticky Edit/Save/Cancel toolbar with a lock-status icon, and a **Content** tab containing
 file metadata, text or binary editor, and design gaps.
 
 This surface is **distinct from Developer → Server Configs** (SY-02), which edits a
@@ -48,14 +48,18 @@ relative folder, rename/move a path, or delete a file or folder (recursive).
    files (non-UTF-8 bodies) instead show a **Download** button and a **Replace
    file** picker — the raw bytes are fetched/sent as octet-stream and are never
    loaded into the text editor.
-5. Click **Lock** (Admin). Save stays disabled until the lock is held. Edit the
-   content and click **Save file**. The chrome sends
+5. Click **Edit** (Admin). Save stays disabled until the lock is held. The
+   lock-status icon shows locked/unlocked; hover it for the lock user and
+   lock time, click it for a toast with lock user, lock time, and last save.
+   Edit the content and click **Save**. The chrome sends
    `PUT /services/applicationfiles/{app}/content?path=` with
-   `{ "ApplicationFile": { "content": "…" } }` while the lock is held. On success
+   `{ "ApplicationFile": { "content": "…" } }` while the lock is held, then
+   releases the lock and returns to read-only. On success
    the detail refreshes from the server response and shows a saved notice. Saving
    to a path that does not yet exist under the application root **creates** that
-   file (Admin only). Click **Unlock** to release the design session (or **Back**,
-   which best-effort unlocks). A stale or missing lock on PUT is **409**.
+   file (Admin only). Click **Cancel** to discard instead of saving (lock
+   released, content reverts), or **Back** to leave (best-effort unlock).
+   A stale or missing lock on PUT is **409**.
 6. From the file list, Admins can enter a relative **file** path and click
    **Create file** (the chrome **Locks**, **PUTs** empty UTF-8 content, then
    opens the editor — missing paths are created, not a silent 200). Enter a
@@ -63,7 +67,7 @@ relative folder, rename/move a path, or delete a file or folder (recursive).
    new relative path, or **Delete** a file or folder (confirm dialog). The list
    refreshes after each action.
 7. **Binary files**: click **Download** to fetch the raw body through the browser
-   (the suggested filename matches the file name). Click **Lock**, then **Replace
+   (the suggested filename matches the file name). Click **Edit**, then **Replace
    file** to pick a local file and send its raw bytes (requires the same held
    lock as Save). If the replacement body is valid UTF-8 text, the file flips
    back to the text editor for subsequent edits.

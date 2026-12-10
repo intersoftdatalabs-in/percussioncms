@@ -158,16 +158,16 @@ describe("ApplicationFileDetailPanel", () => {
     await waitFor(() => {
       expect(screen.getByTestId("developer-appfile-content-editor")).toBeTruthy();
     });
-    fireEvent.click(screen.getByTestId("developer-appfile-lock"));
+    fireEvent.click(screen.getByTestId("developer-appfile-lock-edit"));
     await waitFor(() => {
-      expect(screen.getByTestId("developer-appfile-lock-status").textContent).toContain(
-        DEV_MSG.APPFILE_LOCKED,
-      );
+      expect(
+        screen.getByTestId("developer-appfile-lock-icon").getAttribute("title"),
+      ).toMatch(/Locked by/i);
     });
     fireEvent.change(screen.getByTestId("developer-appfile-content-editor"), {
       target: { value: "body{color:red}" },
     });
-    fireEvent.click(screen.getByTestId("developer-appfile-save"));
+    fireEvent.click(screen.getByTestId("developer-appfile-lock-save"));
     await waitFor(() => {
       expect(screen.getByTestId("developer-appfile-detail-error").textContent).toContain(
         DEV_MSG.APPFILE_FORBIDDEN,
@@ -192,16 +192,16 @@ describe("ApplicationFileDetailPanel", () => {
     await waitFor(() => {
       expect(screen.getByTestId("developer-appfile-content-editor")).toBeTruthy();
     });
-    fireEvent.click(screen.getByTestId("developer-appfile-lock"));
+    fireEvent.click(screen.getByTestId("developer-appfile-lock-edit"));
     await waitFor(() => {
-      expect(screen.getByTestId("developer-appfile-lock-status").textContent).toContain(
-        DEV_MSG.APPFILE_LOCKED,
-      );
+      expect(
+        screen.getByTestId("developer-appfile-lock-icon").getAttribute("title"),
+      ).toMatch(/Locked by/i);
     });
     fireEvent.change(screen.getByTestId("developer-appfile-content-editor"), {
       target: { value: "body{color:red}" },
     });
-    fireEvent.click(screen.getByTestId("developer-appfile-save"));
+    fireEvent.click(screen.getByTestId("developer-appfile-lock-save"));
     await waitFor(() => {
       expect(screen.getByTestId("developer-appfile-detail-error").textContent).toContain(
         DEV_MSG.APPFILE_SAVE_ERROR,
@@ -219,10 +219,10 @@ describe("ApplicationFileDetailPanel", () => {
     });
     renderDetail(false);
     await waitFor(() => {
-      expect(screen.getByTestId("developer-appfile-save")).toBeTruthy();
+      expect(screen.getByTestId("developer-appfile-lock-save")).toBeTruthy();
     });
     expect(
-      (screen.getByTestId("developer-appfile-save") as HTMLButtonElement).disabled,
+      (screen.getByTestId("developer-appfile-lock-save") as HTMLButtonElement).disabled,
     ).toBe(true);
     expect(screen.getByTestId("developer-appfile-admin-hint").textContent).toBe(
       DEV_MSG.APPFILE_SAVE_ADMIN_ONLY,
@@ -266,16 +266,16 @@ describe("ApplicationFileDetailPanel", () => {
       await waitFor(() => {
         expect(screen.getByTestId("developer-appfile-content-editor")).toBeTruthy();
       });
-      fireEvent.click(screen.getByTestId("developer-appfile-lock"));
+      fireEvent.click(screen.getByTestId("developer-appfile-lock-edit"));
       await waitFor(() => {
-        expect(screen.getByTestId("developer-appfile-lock-status").textContent).toContain(
-          DEV_MSG.APPFILE_LOCKED,
-        );
+        expect(
+          screen.getByTestId("developer-appfile-lock-icon").getAttribute("title"),
+        ).toMatch(/Locked by/i);
       });
       fireEvent.change(screen.getByTestId("developer-appfile-content-editor"), {
         target: { value: "<root><unclosed>" },
       });
-      fireEvent.click(screen.getByTestId("developer-appfile-save"));
+      fireEvent.click(screen.getByTestId("developer-appfile-lock-save"));
       await waitFor(() => {
         expect(screen.getByTestId("developer-appfile-detail-error").textContent).toBe(
           DEV_MSG.APPFILE_XML_BLOCKED,
@@ -306,12 +306,12 @@ describe("ApplicationFileDetailPanel", () => {
     });
     renderDetail(true);
     await waitFor(() => {
-      expect(screen.getByTestId("developer-appfile-save")).toBeTruthy();
+      expect(screen.getByTestId("developer-appfile-lock-save")).toBeTruthy();
     });
-    expect((screen.getByTestId("developer-appfile-save") as HTMLButtonElement).disabled).toBe(
+    expect((screen.getByTestId("developer-appfile-lock-save") as HTMLButtonElement).disabled).toBe(
       true,
     );
-    fireEvent.click(screen.getByTestId("developer-appfile-lock"));
+    fireEvent.click(screen.getByTestId("developer-appfile-lock-edit"));
     await waitFor(() => {
       expect(lockApplicationFile).toHaveBeenCalledWith(
         "sys_resources",
@@ -321,14 +321,60 @@ describe("ApplicationFileDetailPanel", () => {
     fireEvent.change(screen.getByTestId("developer-appfile-content-editor"), {
       target: { value: "body{color:red}" },
     });
-    fireEvent.click(screen.getByTestId("developer-appfile-save"));
+    fireEvent.click(screen.getByTestId("developer-appfile-lock-save"));
     await waitFor(() => {
       expect(updateApplicationFile).toHaveBeenCalled();
     });
-    fireEvent.click(screen.getByTestId("developer-appfile-unlock"));
+    // Save releases the lock (#8008): Cancel is disabled once unlocked.
     await waitFor(() => {
-      expect(unlockApplicationFile).toHaveBeenCalled();
+      expect(unlockApplicationFile).toHaveBeenCalledWith(
+        "sys_resources",
+        "ApplicationFiles/a.css",
+      );
     });
+    await waitFor(() => {
+      expect(
+        screen.getByTestId("developer-appfile-lock-icon").getAttribute("title"),
+      ).toBe("Not locked");
+    });
+    expect(
+      (screen.getByTestId("developer-appfile-lock-cancel") as HTMLButtonElement).disabled,
+    ).toBe(true);
+  });
+
+  it("cancel discards edits and releases the lock without saving", async () => {
+    getApplicationFileDetail.mockResolvedValue({
+      applicationName: "sys_resources",
+      path: "ApplicationFiles/a.css",
+      name: "a.css",
+      content: "body{}",
+      designGaps: ["gap-binary"],
+    });
+    renderDetail(true);
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-appfile-content-editor")).toBeTruthy();
+    });
+    fireEvent.click(screen.getByTestId("developer-appfile-lock-edit"));
+    await waitFor(() => {
+      expect(lockApplicationFile).toHaveBeenCalledWith(
+        "sys_resources",
+        "ApplicationFiles/a.css",
+      );
+    });
+    fireEvent.change(screen.getByTestId("developer-appfile-content-editor"), {
+      target: { value: "body{color:blue}" },
+    });
+    fireEvent.click(screen.getByTestId("developer-appfile-lock-cancel"));
+    await waitFor(() => {
+      expect(unlockApplicationFile).toHaveBeenCalledWith(
+        "sys_resources",
+        "ApplicationFiles/a.css",
+      );
+    });
+    expect(updateApplicationFile).not.toHaveBeenCalled();
+    expect(
+      (screen.getByTestId("developer-appfile-content-editor") as HTMLTextAreaElement).value,
+    ).toBe("body{}");
   });
 
   it("formatBytes renders portable human-readable sizes", () => {
@@ -352,7 +398,8 @@ describe("ApplicationFileDetailPanel", () => {
       expect(screen.getByTestId("developer-appfile-binary")).toBeTruthy();
     });
     expect(screen.queryByTestId("developer-appfile-content-editor")).toBeNull();
-    expect(screen.queryByTestId("developer-appfile-save")).toBeNull();
+    // Shared toolbar always renders Save (disabled for binary: no text dirty).
+    expect((screen.getByTestId("developer-appfile-lock-save") as HTMLButtonElement).disabled).toBe(true);
     expect(screen.getByTestId("developer-appfile-download")).toBeTruthy();
     expect(screen.getByTestId("developer-appfile-replace")).toBeTruthy();
     // Binary view is not a text-too-large error: the >2MB gate is bypassed.
@@ -445,7 +492,7 @@ describe("ApplicationFileDetailPanel", () => {
     expect(
       (screen.getByTestId("developer-appfile-replace") as HTMLInputElement).disabled,
     ).toBe(true);
-    fireEvent.click(screen.getByTestId("developer-appfile-lock"));
+    fireEvent.click(screen.getByTestId("developer-appfile-lock-edit"));
     await waitFor(() => {
       expect(
         (screen.getByTestId("developer-appfile-replace") as HTMLInputElement).disabled,
@@ -474,7 +521,7 @@ describe("ApplicationFileDetailPanel", () => {
     await waitFor(() => {
       expect(screen.getByTestId("developer-appfile-replace")).toBeTruthy();
     });
-    fireEvent.click(screen.getByTestId("developer-appfile-lock"));
+    fireEvent.click(screen.getByTestId("developer-appfile-lock-edit"));
     await waitFor(() => {
       expect(
         (screen.getByTestId("developer-appfile-replace") as HTMLInputElement).disabled,
@@ -525,7 +572,7 @@ describe("ApplicationFileDetailPanel", () => {
     await waitFor(() => {
       expect(screen.getByTestId("developer-appfile-replace")).toBeTruthy();
     });
-    fireEvent.click(screen.getByTestId("developer-appfile-lock"));
+    fireEvent.click(screen.getByTestId("developer-appfile-lock-edit"));
     await waitFor(() => {
       expect(
         (screen.getByTestId("developer-appfile-replace") as HTMLInputElement).disabled,
@@ -563,7 +610,7 @@ describe("ApplicationFileDetailPanel", () => {
     await waitFor(() => {
       expect(screen.getByTestId("developer-appfile-replace")).toBeTruthy();
     });
-    fireEvent.click(screen.getByTestId("developer-appfile-lock"));
+    fireEvent.click(screen.getByTestId("developer-appfile-lock-edit"));
     await waitFor(() => {
       expect(
         (screen.getByTestId("developer-appfile-replace") as HTMLInputElement).disabled,

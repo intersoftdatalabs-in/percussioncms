@@ -1440,7 +1440,7 @@ it("loads views catalog section", async () => {
     expect(screen.getByTestId("developer-slot-args")).toBeTruthy();
     expect(screen.getByTestId("developer-slot-associations")).toBeTruthy();
     expect(screen.getByTestId("developer-slot-label")).toBeTruthy();
-    expect(screen.getByTestId("developer-slot-save")).toBeTruthy();
+    expect(screen.getByTestId("developer-slot-lock-save")).toBeTruthy();
     fireEvent.click(screen.getByTestId("developer-slot-back"));
     await waitFor(() => {
       expect(screen.getByTestId("developer-slot-table")).toBeTruthy();
@@ -1572,7 +1572,7 @@ it("loads views catalog section", async () => {
     expect(screen.getByTestId("developer-tpl-slots-table")).toBeTruthy();
     expect(screen.getByTestId("developer-tpl-source")).toBeTruthy();
     expect(screen.getByTestId("developer-tpl-source-edit")).toBeTruthy();
-    expect(screen.getByTestId("developer-tpl-save")).toBeTruthy();
+    expect(screen.getByTestId("developer-tpl-lock-save")).toBeTruthy();
     expect(screen.getByTestId("developer-tpl-binding-add")).toBeTruthy();
     expect(screen.getByTestId("developer-tpl-gaps")).toBeTruthy();
     fireEvent.click(screen.getByTestId("developer-tpl-back"));
@@ -1591,12 +1591,12 @@ it("loads views catalog section", async () => {
     await waitFor(() => {
       expect(screen.getByTestId("developer-tpl-binding-var-0")).toBeTruthy();
     });
-    const saveBtn = screen.getByTestId("developer-tpl-save");
+    const saveBtn = screen.getByTestId("developer-tpl-lock-save");
     expect((saveBtn as HTMLButtonElement).disabled).toBe(true);
 
-    fireEvent.click(screen.getByTestId("developer-tpl-lock"));
+    fireEvent.click(screen.getByTestId("developer-tpl-lock-edit"));
     await waitFor(() => {
-      expect(screen.getByTestId("developer-tpl-lock-status").textContent).toMatch(/Locked by you/i);
+      expect(screen.getByTestId("developer-tpl-lock-icon").getAttribute("title")).toMatch(/Locked by/i);
     });
 
     fireEvent.change(screen.getByTestId("developer-tpl-binding-expr-0"), {
@@ -1629,10 +1629,10 @@ it("loads views catalog section", async () => {
     await waitFor(() => {
       expect(screen.getByTestId("developer-slot-assoc-table")).toBeTruthy();
     });
-    const saveBtn = screen.getByTestId("developer-slot-save");
+    const saveBtn = screen.getByTestId("developer-slot-lock-save");
     expect((saveBtn as HTMLButtonElement).disabled).toBe(true);
 
-    fireEvent.click(screen.getByTestId("developer-slot-lock"));
+    fireEvent.click(screen.getByTestId("developer-slot-lock-edit"));
     await waitFor(() => {
       expect(
         (screen.getByTestId("developer-slot-assoc-ct") as HTMLInputElement).disabled,

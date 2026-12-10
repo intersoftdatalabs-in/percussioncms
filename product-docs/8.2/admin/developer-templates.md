@@ -129,16 +129,20 @@ list). Automated H2 surface coverage lives in
 `modules/perc-qa-automation/frontend/tests/developer-create-wizard-journeys-bcd.spec.js`
 (`npm run test:surface -- --path tests/developer-create-wizard-journeys-bcd.spec.js`).
 
-## Lock, save, and unlock
+## Edit, save, and cancel (design lock)
 
 Template PUT requires a design-session lock owned by the current Admin user
-(the same pattern as content types). Save does **not** release the lock.
+(the same pattern as content types). The toolbar uses **Edit / Save / Cancel**
+with a lock-status icon: hover the icon for the lock user and lock time,
+click it for a toast with lock user, lock time, and last save.
 
 1. Open a template from the catalog.
-2. Choose **Lock**. Status shows **Locked by you**.
+2. Choose **Edit** to acquire the lock. The icon shows the locked state.
+   Another user's lock disables **Edit** with a **Retry** option.
 3. Change label, description, source, bindings, slots, or **content-type associations**, then
-   **Save template**.
-4. Choose **Unlock** when you are done. **Back** also releases a lock you still hold.
+   **Save**. Save persists and releases the lock, returning to read-only.
+4. Choose **Cancel** to discard unsaved edits instead of saving: the lock is
+   released and drafts revert. **Back** also releases a lock you still hold.
 
 Unlocked save is refused (**409**). A lock held by another designer is **409** and is not
 stolen. Non-Admin sessions are **403**. Unknown names are **404**.

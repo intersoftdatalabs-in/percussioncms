@@ -18,6 +18,8 @@
 package com.percussion.rest.slots;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -500,6 +502,22 @@ public class SlotsResourceDetailTest {
     ObjectLockSummary out = resource.lockSlot("target");
     assertEquals("Admin", out.getLocker());
     assertEquals(30, out.getRemainingTime());
+    // #8008 slice 2: server stamps the acquisition instant on the lock response.
+    assertNotNull(out.getLockAcquiredTime());
+    assertFalse(out.getLockAcquiredTime().isBlank());
+    // Reserved for future server population; clients track saves locally.
+    assertNull(out.getLastSaveTime());
+  }
+
+  @Test
+  public void lockSlotPreservesAdaptorStampedAcquiredTime() {
+    ObjectLockSummary summary = new ObjectLockSummary();
+    summary.setLocker("Admin");
+    summary.setRemainingTime(30);
+    summary.setLockAcquiredTime("2026-12-10T04:00:00Z");
+    when(adaptor.lockSlot(any(), eq("target"))).thenReturn(summary);
+    ObjectLockSummary out = resource.lockSlot("target");
+    assertEquals("2026-12-10T04:00:00Z", out.getLockAcquiredTime());
   }
 
   @Test
