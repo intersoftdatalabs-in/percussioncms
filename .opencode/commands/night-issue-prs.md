@@ -154,7 +154,7 @@ absent (count `-1` is unknown, not zero).
 | 6 | Triage | `triage` | decision-front filled `max_issues` **with zero unadjudicated flags** (`gate_hints_needed == 0` and `reseats_needed == 0`) |
 | 6b | Triage follow-up | `triage` (one bounded retry) | queue full after Triage, or Triage emitted a complete `epics_walked` audit |
 | 7 | Peer PR review | `peer-pr-review` (spawns `erlang-review`; merge if LGTM) | no other-model eligible PRs |
-| 8 | Erlang leftover | `erlang-review` then `erlang-fix` if BLOCK | `include_erlang_review: false` or `owned_pr_count == 0` (NEVER skip for "own-model-only" or "no dual-model evidence yet" — spawning `erlang-review` is what runs `codex review` to produce dual-model approval and squash-merge) |
+| 8 | Erlang leftover | `erlang-review` then `erlang-fix` if BLOCK | `include_erlang_review: false` or `owned_pr_count == 0` (NEVER skip for "own-model-only" or "no dual-model evidence yet" — spawning `erlang-review` is what runs `agy` (`gemini-pro-orchestrator-neon`, `codex` fallback) to produce dual-model approval and squash-merge) |
 | 9 | Work | `work` (×N; each runs Erlang skill CLI before PR) | no implement / split rows |
 | 10 | Erlang review | `erlang-review` then `erlang-fix` if BLOCK | no this-run PRs |
 | 11 | PR follow-up POST | `pr-follow-up` | no PRs opened + no PRE blockers |
@@ -471,7 +471,7 @@ Create labels if missing (`gh label create`).
 - Skipping the Report-phase worktree cleanup sweep (HARD GATE — merged/closed PR worktrees must be removed in-run, not left for later).
 - `rm -rf` on a worktree directory (always `git worktree remove [--force]` + `git worktree prune`).
 - Approving your own review threads (always inline reply + `resolveReviewThread`).
-- Approving or merging your own-model-only Work PRs (same `model:*`, no other operator) — except via the dual-model trigger (Erlang LGTM + recorded Codex zero in-diff P0/P1 + green checks; owner direction 2026-12-02). Never skip spawning Phase 8 `erlang-review` on open own-model PRs: `erlang-review` runs `codex review` to produce that dual-model evidence.
+- Approving or merging your own-model-only Work PRs (same `model:*`, no other operator) — except via the dual-model trigger (Erlang LGTM + recorded `agy` `gemini-pro-orchestrator-neon` / `codex` fallback zero in-diff P0/P1 + green checks; owner direction 2026-12-02). Never skip spawning Phase 8 `erlang-review` on open own-model PRs: `erlang-review` runs `agy` (`codex` fallback) to produce that dual-model evidence.
 - Performing Erlang in the host or Peer agent's own voice (always spawn `erlang-review`). Work runs the Erlang CLI before opening a PR but must not self-APPROVE or self-merge.
 - Skipping other-model merge because GitHub login equals the PR author.
 
