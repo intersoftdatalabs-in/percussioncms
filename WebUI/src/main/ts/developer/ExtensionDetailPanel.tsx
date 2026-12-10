@@ -62,7 +62,6 @@ import type {
 } from "../api/developer/types";
 import {
   catalogColors,
-  backButton,
   errorAlert,
   metaGrid,
   monoCell,
@@ -74,6 +73,11 @@ import {
   DeveloperCreateWizardShell,
   type DeveloperCreateWizardStep,
 } from "./DeveloperCreateWizardShell";
+import {
+  DeveloperObjectEditor,
+  type DeveloperObjectTab,
+} from "./DeveloperObjectEditor";
+import { useDeveloperDetailActive } from "./DeveloperShellContext";
 
 const EX_CREATE_STEPS: readonly DeveloperCreateWizardStep[] = [
   { id: "identity", title: DEV_MSG.EX_WIZ_STEP_IDENTITY },
@@ -109,6 +113,8 @@ export function ExtensionDetailPanel({
   const [createdKey, setCreatedKey] = useState<string | null>(null);
   const isNew = idOrName == null && createdKey == null;
   const [createStep, setCreateStep] = useState(0);
+  const [activeTab, setActiveTab] = useState<string>("general");
+  useDeveloperDetailActive(true);
   const [detail, setDetail] = useState<ExtensionDef | null>(null);
   const [name, setName] = useState("");
   const [handlerName, setHandlerName] = useState(DEFAULT_EXTENSION_HANDLER);
@@ -127,6 +133,7 @@ export function ExtensionDetailPanel({
   const inflight = useRef(false);
 
   useEffect(() => {
+    setActiveTab("general");
     if (idOrName == null) {
       return;
     }
@@ -557,8 +564,7 @@ export function ExtensionDetailPanel({
       ) : null}
     </div>
   );
-  const configSections = (
-    <>
+  const methodsSection = (
     <section data-testid="developer-ex-methods" style={{ marginBottom: "16px" }}>
       <h3 style={{ fontSize: "1rem" }}>{DEV_MSG.EX_METHODS}</h3>
       <p style={{ color: catalogColors.muted, fontSize: "0.85rem" }}>
@@ -712,7 +718,10 @@ export function ExtensionDetailPanel({
         {DEV_MSG.EX_METHOD_ADD}
       </button>
     </section>
+  );
 
+  const paramsSections = (
+    <>
     <section data-testid="developer-ex-init" style={{ marginBottom: "16px" }}>
       <h3 style={{ fontSize: "1rem" }}>{DEV_MSG.EX_INIT_SECTION}</h3>
       <p style={{ color: catalogColors.muted, fontSize: "0.85rem" }}>
@@ -830,8 +839,11 @@ export function ExtensionDetailPanel({
         {DEV_MSG.EX_RTPARAM_ADD}
       </button>
     </section>
+    </>
+  );
 
-    {detail && gapList.length > 0 ? (
+  const gapsSection =
+    detail && gapList.length > 0 ? (
       <section style={{ marginTop: "16px" }} data-testid="developer-ex-gaps">
         <h3 style={{ fontSize: "1rem" }}>{DEV_MSG.EX_GAPS}</h3>
         <ul style={{ color: catalogColors.muted, fontSize: "0.9rem" }}>
@@ -840,78 +852,165 @@ export function ExtensionDetailPanel({
           ))}
         </ul>
       </section>
-    ) : null}
+    ) : null;
+
+  const configSections = (
+    <>
+      {methodsSection}
+      {paramsSections}
+      {gapsSection}
     </>
   );
 
+  if (isNew) {
+    return (
+      <div data-testid="developer-ex-detail">
+        {error ? (
+          <div role="alert" data-testid="developer-ex-detail-error" style={errorAlert}>
+            {error}
+          </div>
+        ) : null}
+
+        {notice ? (
+          <div data-testid="developer-ex-editor-notice" style={{ color: "#276749" }}>
+            {notice}
+          </div>
+        ) : null}
+
+        {loading ? (
+          <div data-testid="developer-ex-detail-loading">{DEV_MSG.EX_DETAIL_LOADING}</div>
+        ) : null}
+
+        {!loading ? (
+          <DeveloperCreateWizardShell
+            testIdPrefix="developer-ex-create"
+            title={DEV_MSG.EX_NEW}
+            titleTestId="developer-ex-detail-title"
+            exitLabel={DEV_MSG.EX_BACK}
+            exitTestId="developer-ex-back"
+            exitAriaLabel={DEV_MSG.EX_BACK}
+            onExit={onBack}
+            steps={EX_CREATE_STEPS}
+            stepIndex={createStep}
+            onStepChange={setCreateStep}
+            canAdvance={canAdvanceCreate}
+            busy={busy}
+          >
+            {createStep === 0 ? (
+              identityFields
+            ) : (
+              <>
+                {detailsFields}
+                {saveRow}
+                {configSections}
+              </>
+            )}
+          </DeveloperCreateWizardShell>
+        ) : null}
+        <CatalogConfirmDialog
+          open={confirmOpen}
+          busy={busy}
+          message={DEV_MSG.EX_DELETE_CONFIRM}
+          onCancel={() => setConfirmOpen(false)}
+          onConfirm={() => void handleDelete()}
+        />
+        <ExtensionInitParamDialog
+          open={initDialogOpen}
+          readOnly={readOnly}
+          rows={initRows}
+          onCancel={() => setInitDialogOpen(false)}
+          onApply={(rows) => {
+            setInitRows(rows);
+            setInitDialogOpen(false);
+          }}
+        />
+      </div>
+    );
+  }
+
+  const tabs: DeveloperObjectTab[] =
+    !loading && detail
+      ? [
+          {
+            id: "general",
+            label: DEV_MSG.EX_TAB_GENERAL,
+            content: (
+              <>
+                {immutable ? (
+                  <p
+                    data-testid="developer-ex-immutable-hint"
+                    style={{ color: catalogColors.muted, fontSize: "0.9rem" }}
+                  >
+                    {DEV_MSG.EX_IMMUTABLE_HINT}
+                  </p>
+                ) : null}
+                <dl style={metaGrid}>
+                  <dt>{DEV_MSG.EX_COL_FQN}</dt>
+                  <dd style={{ margin: 0, ...monoCell }}>{detail.fqn || "—"}</dd>
+                  <dt>{DEV_MSG.EX_COL_CONTEXT}</dt>
+                  <dd style={{ margin: 0, ...monoCell }}>{detail.context || "—"}</dd>
+                  <dt>{DEV_MSG.EX_COL_VERSION}</dt>
+                  <dd style={{ margin: 0 }}>
+                    {detail.version != null ? String(detail.version) : "—"}
+                  </dd>
+                </dl>
+                {identityFields}
+                {detailsFields}
+                {gapsSection}
+              </>
+            ),
+          },
+          {
+            id: "methods",
+            label: DEV_MSG.EX_TAB_METHODS,
+            count: methodRows.length,
+            content: methodsSection,
+          },
+          {
+            id: "params",
+            label: DEV_MSG.EX_TAB_PARAMS,
+            content: paramsSections,
+          },
+        ]
+      : [];
+
   return (
-    <div data-testid="developer-ex-detail">
-      {!isNew ? (
-        <button
-          type="button"
-          onClick={onBack}
-          data-testid="developer-ex-back"
-          aria-label={DEV_MSG.EX_BACK}
-          style={backButton}
-        >
-          ← {DEV_MSG.EX_BACK}
-        </button>
-      ) : null}
+    <>
+      <DeveloperObjectEditor
+        testId="developer-ex-detail"
+        testIdPrefix="developer-ex"
+        title={!loading && detail ? title : undefined}
+        titleTestId="developer-ex-detail-title"
+        backLabel={DEV_MSG.EX_BACK}
+        backAriaLabel={DEV_MSG.EX_BACK}
+        backTestId="developer-ex-back"
+        onBack={onBack}
+        toolbar={!loading && detail ? saveRow : undefined}
+        banners={
+          <>
+            {error ? (
+              <div role="alert" data-testid="developer-ex-detail-error" style={errorAlert}>
+                {error}
+              </div>
+            ) : null}
 
-      {error ? (
-        <div role="alert" data-testid="developer-ex-detail-error" style={errorAlert}>
-          {error}
-        </div>
-      ) : null}
-
-      {notice ? (
-        <div data-testid="developer-ex-editor-notice" style={{ color: "#276749" }}>
-          {notice}
-        </div>
-      ) : null}
-
-      {loading ? (
-        <div data-testid="developer-ex-detail-loading">{DEV_MSG.EX_DETAIL_LOADING}</div>
-      ) : null}
-
-      {!loading && (isNew || detail) ? (
-        <>
-          {isNew ? (
-            <DeveloperCreateWizardShell
-              testIdPrefix="developer-ex-create"
-              title={DEV_MSG.EX_NEW}
-              titleTestId="developer-ex-detail-title"
-              exitLabel={DEV_MSG.EX_BACK}
-              exitTestId="developer-ex-back"
-              exitAriaLabel={DEV_MSG.EX_BACK}
-              onExit={onBack}
-              steps={EX_CREATE_STEPS}
-              stepIndex={createStep}
-              onStepChange={setCreateStep}
-              canAdvance={canAdvanceCreate}
-              busy={busy}
-            >
-              {createStep === 0 ? (
-                identityFields
-              ) : (
-                <>
-                  {detailsFields}
-                  {saveRow}
-                  {configSections}
-                </>
-              )}
-            </DeveloperCreateWizardShell>
-          ) : (
-            <>
-              {exHeader}
-              {identityFields}
-              {detailsFields}
-              {saveRow}
-              {configSections}
-            </>
-          )}
-        </>
-      ) : null}
+            {notice ? (
+              <div data-testid="developer-ex-editor-notice" style={{ color: "#276749" }}>
+                {notice}
+              </div>
+            ) : null}
+          </>
+        }
+        loading={
+          loading ? (
+            <div data-testid="developer-ex-detail-loading">{DEV_MSG.EX_DETAIL_LOADING}</div>
+          ) : undefined
+        }
+        tabListLabel={DEV_MSG.EX_TABS_LABEL}
+        tabs={tabs}
+        activeTab={activeTab}
+        onTabChange={setActiveTab}
+      />
       <CatalogConfirmDialog
         open={confirmOpen}
         busy={busy}
@@ -929,6 +1028,6 @@ export function ExtensionDetailPanel({
           setInitDialogOpen(false);
         }}
       />
-    </div>
+    </>
   );
 }

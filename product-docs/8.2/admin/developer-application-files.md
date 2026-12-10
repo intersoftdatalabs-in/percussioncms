@@ -17,6 +17,10 @@ body** (or **Download / Replace** a binary body), **Save file**, **Unlock**,
 relative under the application root — clients never supply an absolute filesystem
 path.
 
+The file detail view uses the shared Workbench-style editor frame with a sticky
+header, sticky Lock/Save/Unlock/Cancel toolbar, and a **Content** tab containing
+file metadata, text or binary editor, and design gaps.
+
 This surface is **distinct from Developer → Server Configs** (SY-02), which edits a
 fixed allow-list of named server configuration descriptors (`LOG_CONFIG`,
 `NAV_CONFIG`, and peers). Application Files never writes those keys.

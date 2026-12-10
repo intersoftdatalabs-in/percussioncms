@@ -53,7 +53,6 @@ import {
 } from "./viewFieldCriteria";
 import {
   catalogColors,
-  backButton,
   errorAlert,
   metaGrid,
   monoCell,
@@ -65,6 +64,11 @@ import {
   DeveloperCreateWizardShell,
   type DeveloperCreateWizardStep,
 } from "./DeveloperCreateWizardShell";
+import {
+  DeveloperObjectEditor,
+  type DeveloperObjectTab,
+} from "./DeveloperObjectEditor";
+import { useDeveloperDetailActive } from "./DeveloperShellContext";
 import { panelErrMsg } from "./errors";
 import { FieldSourcePicker } from "./FieldSourcePicker";
 import { DEV_MSG } from "./messages";
@@ -145,6 +149,8 @@ export function ViewDetailPanel({
   const [confirmOpen, setConfirmOpen] = useState(false);
   /** Create-flow wizard step (0 = identity, 1 = details and create). */
   const [createStep, setCreateStep] = useState(0);
+  const [activeTab, setActiveTab] = useState<string>("general");
+  useDeveloperDetailActive(true);
   const [executeResult, setExecuteResult] = useState<ViewExecuteResult | null>(null);
   const [executing, setExecuting] = useState(false);
   const [draftFields, setDraftFields] = useState<ViewFieldSummary[]>([]);
@@ -155,6 +161,7 @@ export function ViewDetailPanel({
   const inflight = useRef(false);
 
   useEffect(() => {
+    setActiveTab("general");
     if (idOrName == null) {
       return;
     }
@@ -640,70 +647,71 @@ export function ViewDetailPanel({
       ? detail.designGaps
       : [DEV_MSG.VW_GAP_PROTECTED, DEV_MSG.VW_GAP_SEARCHES];
 
-  return (
-    <div data-testid="developer-vw-detail">
-      {!isNew ? (
-        <button
-          type="button"
-          onClick={onBack}
-          data-testid="developer-vw-back"
-          aria-label={DEV_MSG.VW_BACK}
-          style={backButton}
-        >
-          ← {DEV_MSG.VW_BACK}
-        </button>
-      ) : null}
+  if (isNew) {
+    return (
+      <div data-testid="developer-vw-detail">
+        {error ? (
+          <div role="alert" data-testid="developer-vw-detail-error" style={errorAlert}>
+            {error}
+          </div>
+        ) : null}
 
-      {error ? (
-        <div role="alert" data-testid="developer-vw-detail-error" style={errorAlert}>
-          {error}
-        </div>
-      ) : null}
+        {notice ? (
+          <div data-testid="developer-vw-editor-notice" style={{ color: "#276749" }}>
+            {notice}
+          </div>
+        ) : null}
 
-      {notice ? (
-        <div data-testid="developer-vw-editor-notice" style={{ color: "#276749" }}>
-          {notice}
-        </div>
-      ) : null}
+        {loading ? (
+          <div data-testid="developer-vw-detail-loading">{DEV_MSG.VW_DETAIL_LOADING}</div>
+        ) : null}
 
-      {loading ? (
-        <div data-testid="developer-vw-detail-loading">{DEV_MSG.VW_DETAIL_LOADING}</div>
-      ) : null}
+        {!loading ? (
+          <DeveloperCreateWizardShell
+            testIdPrefix="developer-vw-create"
+            title={DEV_MSG.VW_NEW}
+            titleTestId="developer-vw-detail-title"
+            exitLabel={DEV_MSG.VW_BACK}
+            exitTestId="developer-vw-back"
+            exitAriaLabel={DEV_MSG.VW_BACK}
+            onExit={onBack}
+            steps={VW_CREATE_STEPS}
+            stepIndex={createStep}
+            onStepChange={setCreateStep}
+            canAdvance={canAdvanceCreate}
+            busy={busy}
+          >
+            {createStep === 0 ? (
+              identityFields
+            ) : (
+              <>
+                {detailsFields}
+                {saveRow}
+              </>
+            )}
+          </DeveloperCreateWizardShell>
+        ) : null}
+        <CatalogConfirmDialog
+          open={confirmOpen}
+          busy={busy}
+          message={DEV_MSG.VW_DELETE_CONFIRM}
+          onCancel={() => setConfirmOpen(false)}
+          onConfirm={() => void handleDelete()}
+        />
+      </div>
+    );
+  }
 
-      {!loading && (isNew || detail) ? (
-        <>
-          {isNew ? (
-            <DeveloperCreateWizardShell
-              testIdPrefix="developer-vw-create"
-              title={DEV_MSG.VW_NEW}
-              titleTestId="developer-vw-detail-title"
-              exitLabel={DEV_MSG.VW_BACK}
-              exitTestId="developer-vw-back"
-              exitAriaLabel={DEV_MSG.VW_BACK}
-              onExit={onBack}
-              steps={VW_CREATE_STEPS}
-              stepIndex={createStep}
-              onStepChange={setCreateStep}
-              canAdvance={canAdvanceCreate}
-              busy={busy}
-            >
-              {createStep === 0 ? (
-                identityFields
-              ) : (
-                <>
-                  {detailsFields}
-                  {saveRow}
-                </>
-              )}
-            </DeveloperCreateWizardShell>
-          ) : (
-            <>
-              <header style={{ marginBottom: "16px" }}>
-                <h2 style={{ margin: "0 0 4px" }} data-testid="developer-vw-detail-title">
-                  {title}
-                </h2>
+  const tabs: DeveloperObjectTab[] =
+    !loading && detail
+      ? [
+          {
+            id: "general",
+            label: DEV_MSG.VW_TAB_GENERAL,
+            content: (
+              <>
                 {detail?.description && !dirty ? (
-                  <p style={{ marginTop: "8px", color: catalogColors.muted }}>{detail.description}</p>
+                  <p style={{ marginTop: 0, color: catalogColors.muted }}>{detail.description}</p>
                 ) : null}
                 <dl style={metaGrid}>
                   <dt>{DEV_MSG.VW_COL_GUID}</dt>
@@ -722,18 +730,11 @@ export function ViewDetailPanel({
                     {detail?.caseSensitive ? DEV_MSG.YES : DEV_MSG.NO}
                   </dd>
                 </dl>
-              </header>
 
-              {identityFields}
-              {detailsFields}
+                {identityFields}
+                {detailsFields}
 
-              {saveRow}
-            </>
-          )}
-
-          {detail ? (
-            <>
-              <section data-testid="developer-vw-fields">
+                <section data-testid="developer-vw-fields">
                 <h3 style={{ fontSize: "1rem" }}>{DEV_MSG.VW_FIELDS}</h3>
                 <p
                   style={{ color: catalogColors.muted, fontSize: "0.9rem" }}
@@ -1025,12 +1026,6 @@ export function ViewDetailPanel({
                 </section>
               ) : null}
 
-              <ObjectAclSection
-                objectGuid={objectGuid}
-                objectKind="view"
-                testIdPrefix="developer-vw-acl"
-              />
-
               <section style={{ marginTop: "16px" }} data-testid="developer-vw-gaps">
                 <h3 style={{ fontSize: "1rem" }}>{DEV_MSG.VW_GAPS}</h3>
                 <ul style={{ color: catalogColors.muted, fontSize: "0.9rem" }}>
@@ -1040,9 +1035,59 @@ export function ViewDetailPanel({
                 </ul>
               </section>
             </>
-          ) : null}
-        </>
-      ) : null}
+          ),
+        },
+        {
+          id: "security",
+          label: DEV_MSG.VW_TAB_SECURITY,
+          content: (
+            <ObjectAclSection
+              objectGuid={objectGuid}
+              objectKind="view"
+              testIdPrefix="developer-vw-acl"
+            />
+          ),
+        },
+      ]
+      : [];
+
+  return (
+    <>
+      <DeveloperObjectEditor
+        testId="developer-vw-detail"
+        testIdPrefix="developer-vw"
+        title={!loading && detail ? title : undefined}
+        titleTestId="developer-vw-detail-title"
+        backLabel={DEV_MSG.VW_BACK}
+        backAriaLabel={DEV_MSG.VW_BACK}
+        backTestId="developer-vw-back"
+        onBack={onBack}
+        toolbar={!loading && detail ? saveRow : undefined}
+        banners={
+          <>
+            {error ? (
+              <div role="alert" data-testid="developer-vw-detail-error" style={errorAlert}>
+                {error}
+              </div>
+            ) : null}
+
+            {notice ? (
+              <div data-testid="developer-vw-editor-notice" style={{ color: "#276749" }}>
+                {notice}
+              </div>
+            ) : null}
+          </>
+        }
+        loading={
+          loading ? (
+            <div data-testid="developer-vw-detail-loading">{DEV_MSG.VW_DETAIL_LOADING}</div>
+          ) : undefined
+        }
+        tabListLabel={DEV_MSG.VW_TABS_LABEL}
+        tabs={tabs}
+        activeTab={activeTab}
+        onTabChange={setActiveTab}
+      />
       <CatalogConfirmDialog
         open={confirmOpen}
         busy={busy}
@@ -1050,6 +1095,6 @@ export function ViewDetailPanel({
         onCancel={() => setConfirmOpen(false)}
         onConfirm={() => void handleDelete()}
       />
-    </div>
+    </>
   );
 }

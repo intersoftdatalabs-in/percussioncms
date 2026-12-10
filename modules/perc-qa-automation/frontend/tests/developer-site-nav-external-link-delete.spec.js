@@ -72,6 +72,7 @@ async function openFirstEditableSite(page) {
     await expect(page.locator('[data-testid="developer-site-detail"]')).toBeVisible({
       timeout: 20_000,
     });
+    await page.locator('[data-testid="developer-site-tab-source"]').click();
     const add = page.locator('[data-testid="developer-site-nav-ext-delete-confirm"]');
     if (await add.isVisible().catch(() => false)) {
       return siteName;

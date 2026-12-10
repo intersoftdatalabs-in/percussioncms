@@ -36,7 +36,6 @@ import {
 import type { SearchDef, SearchFieldSummary } from "../api/developer/types";
 import {
   catalogColors,
-  backButton,
   errorAlert,
   metaGrid,
   tableHeaderRow,
@@ -47,6 +46,11 @@ import {
   DeveloperCreateWizardShell,
   type DeveloperCreateWizardStep,
 } from "./DeveloperCreateWizardShell";
+import {
+  DeveloperObjectEditor,
+  type DeveloperObjectTab,
+} from "./DeveloperObjectEditor";
+import { useDeveloperDetailActive } from "./DeveloperShellContext";
 import { panelErrMsg } from "./errors";
 import { FieldSourcePicker } from "./FieldSourcePicker";
 import { DEV_MSG } from "./messages";
@@ -145,9 +149,12 @@ export function SearchDetailPanel({
   const [confirmOpen, setConfirmOpen] = useState(false);
   /** Create-flow wizard step (0 = identity, 1 = details and create). */
   const [createStep, setCreateStep] = useState(0);
+  const [activeTab, setActiveTab] = useState<string>("general");
+  useDeveloperDetailActive(true);
   const inflight = useRef(false);
 
   useEffect(() => {
+    setActiveTab("general");
     if (idOrName == null) {
       return;
     }
@@ -540,70 +547,71 @@ export function SearchDetailPanel({
       ? detail.designGaps
       : [DEV_MSG.SR_GAP_VIEWS];
 
-  return (
-    <div data-testid="developer-sr-detail">
-      {!isNew ? (
-        <button
-          type="button"
-          onClick={onBack}
-          data-testid="developer-sr-back"
-          aria-label={DEV_MSG.SR_BACK}
-          style={backButton}
-        >
-          ← {DEV_MSG.SR_BACK}
-        </button>
-      ) : null}
+  if (isNew) {
+    return (
+      <div data-testid="developer-sr-detail">
+        {error ? (
+          <div role="alert" data-testid="developer-sr-detail-error" style={errorAlert}>
+            {error}
+          </div>
+        ) : null}
 
-      {error ? (
-        <div role="alert" data-testid="developer-sr-detail-error" style={errorAlert}>
-          {error}
-        </div>
-      ) : null}
+        {notice ? (
+          <div data-testid="developer-sr-editor-notice" style={{ color: "#276749" }}>
+            {notice}
+          </div>
+        ) : null}
 
-      {notice ? (
-        <div data-testid="developer-sr-editor-notice" style={{ color: "#276749" }}>
-          {notice}
-        </div>
-      ) : null}
+        {loading ? (
+          <div data-testid="developer-sr-detail-loading">{DEV_MSG.SR_DETAIL_LOADING}</div>
+        ) : null}
 
-      {loading ? (
-        <div data-testid="developer-sr-detail-loading">{DEV_MSG.SR_DETAIL_LOADING}</div>
-      ) : null}
+        {!loading ? (
+          <DeveloperCreateWizardShell
+            testIdPrefix="developer-sr-create"
+            title={DEV_MSG.SR_NEW}
+            titleTestId="developer-sr-detail-title"
+            exitLabel={DEV_MSG.SR_BACK}
+            exitTestId="developer-sr-back"
+            exitAriaLabel={DEV_MSG.SR_BACK}
+            onExit={onBack}
+            steps={SR_CREATE_STEPS}
+            stepIndex={createStep}
+            onStepChange={setCreateStep}
+            canAdvance={canAdvanceCreate}
+            busy={busy}
+          >
+            {createStep === 0 ? (
+              identityFields
+            ) : (
+              <>
+                {detailsFields}
+                {saveRow}
+              </>
+            )}
+          </DeveloperCreateWizardShell>
+        ) : null}
+        <CatalogConfirmDialog
+          open={confirmOpen}
+          busy={busy}
+          message={DEV_MSG.SR_DELETE_CONFIRM}
+          onCancel={() => setConfirmOpen(false)}
+          onConfirm={() => void handleDelete()}
+        />
+      </div>
+    );
+  }
 
-      {!loading && (isNew || detail) ? (
-        <>
-          {isNew ? (
-            <DeveloperCreateWizardShell
-              testIdPrefix="developer-sr-create"
-              title={DEV_MSG.SR_NEW}
-              titleTestId="developer-sr-detail-title"
-              exitLabel={DEV_MSG.SR_BACK}
-              exitTestId="developer-sr-back"
-              exitAriaLabel={DEV_MSG.SR_BACK}
-              onExit={onBack}
-              steps={SR_CREATE_STEPS}
-              stepIndex={createStep}
-              onStepChange={setCreateStep}
-              canAdvance={canAdvanceCreate}
-              busy={busy}
-            >
-              {createStep === 0 ? (
-                identityFields
-              ) : (
-                <>
-                  {detailsFields}
-                  {saveRow}
-                </>
-              )}
-            </DeveloperCreateWizardShell>
-          ) : (
-            <>
-              <header style={{ marginBottom: "16px" }}>
-                <h2 style={{ margin: "0 0 4px" }} data-testid="developer-sr-detail-title">
-                  {title}
-                </h2>
+  const tabs: DeveloperObjectTab[] =
+    !loading && detail
+      ? [
+          {
+            id: "general",
+            label: DEV_MSG.SR_TAB_GENERAL,
+            content: (
+              <>
                 {detail?.description && !dirty ? (
-                  <p style={{ marginTop: "8px", color: catalogColors.muted }}>{detail.description}</p>
+                  <p style={{ marginTop: 0, color: catalogColors.muted }}>{detail.description}</p>
                 ) : null}
                 {detail?.guid?.stringValue ? (
                   <dl style={metaGrid}>
@@ -615,18 +623,11 @@ export function SearchDetailPanel({
                     <dd style={{ margin: 0 }}>{detail.caseSensitive ? DEV_MSG.YES : DEV_MSG.NO}</dd>
                   </dl>
                 ) : null}
-              </header>
 
-              {identityFields}
-              {detailsFields}
+                {identityFields}
+                {detailsFields}
 
-              {saveRow}
-            </>
-          )}
-
-          {detail ? (
-            <>
-              <section data-testid="developer-sr-fields">
+                <section data-testid="developer-sr-fields">
                 <h3 style={{ fontSize: "1rem" }}>{DEV_MSG.SR_FIELDS}</h3>
                 <p
                   style={{ color: catalogColors.muted, fontSize: "0.9rem" }}
@@ -853,12 +854,6 @@ export function SearchDetailPanel({
                 ) : null}
               </section>
 
-              <ObjectAclSection
-                objectGuid={detail.guid?.stringValue}
-                objectKind="search"
-                testIdPrefix="developer-sr-acl"
-              />
-
               <section style={{ marginTop: "16px" }} data-testid="developer-sr-gaps">
                 <h3 style={{ fontSize: "1rem" }}>{DEV_MSG.SR_GAPS}</h3>
                 <ul style={{ color: catalogColors.muted, fontSize: "0.9rem" }}>
@@ -868,9 +863,59 @@ export function SearchDetailPanel({
                 </ul>
               </section>
             </>
-          ) : null}
-        </>
-      ) : null}
+          ),
+        },
+        {
+          id: "security",
+          label: DEV_MSG.SR_TAB_SECURITY,
+          content: (
+            <ObjectAclSection
+              objectGuid={detail.guid?.stringValue}
+              objectKind="search"
+              testIdPrefix="developer-sr-acl"
+            />
+          ),
+        },
+      ]
+      : [];
+
+  return (
+    <>
+      <DeveloperObjectEditor
+        testId="developer-sr-detail"
+        testIdPrefix="developer-sr"
+        title={!loading && detail ? title : undefined}
+        titleTestId="developer-sr-detail-title"
+        backLabel={DEV_MSG.SR_BACK}
+        backAriaLabel={DEV_MSG.SR_BACK}
+        backTestId="developer-sr-back"
+        onBack={onBack}
+        toolbar={!loading && detail ? saveRow : undefined}
+        banners={
+          <>
+            {error ? (
+              <div role="alert" data-testid="developer-sr-detail-error" style={errorAlert}>
+                {error}
+              </div>
+            ) : null}
+
+            {notice ? (
+              <div data-testid="developer-sr-editor-notice" style={{ color: "#276749" }}>
+                {notice}
+              </div>
+            ) : null}
+          </>
+        }
+        loading={
+          loading ? (
+            <div data-testid="developer-sr-detail-loading">{DEV_MSG.SR_DETAIL_LOADING}</div>
+          ) : undefined
+        }
+        tabListLabel={DEV_MSG.SR_TABS_LABEL}
+        tabs={tabs}
+        activeTab={activeTab}
+        onTabChange={setActiveTab}
+      />
       <CatalogConfirmDialog
         open={confirmOpen}
         busy={busy}
@@ -878,6 +923,6 @@ export function SearchDetailPanel({
         onCancel={() => setConfirmOpen(false)}
         onConfirm={() => void handleDelete()}
       />
-    </div>
+    </>
   );
 }

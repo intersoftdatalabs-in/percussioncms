@@ -178,6 +178,7 @@ test.describe("Developer item filter editor (#4438 / AS-07)", () => {
     if (await saveError.isVisible()) {
       throw new Error(`Create with rules failed: ${(await saveError.innerText()).trim()}`);
     }
+    await page.locator('[data-testid="developer-if-tab-rules"]').click();
     await expect(page.locator('[data-testid="developer-if-rule-name-0"]')).toHaveValue(RULE_NAME);
     await expect(page.locator('[data-testid="developer-if-rule-param-value-0-0"]')).toHaveValue(
       "y",
@@ -191,6 +192,7 @@ test.describe("Developer item filter editor (#4438 / AS-07)", () => {
     await expect(page.locator('[data-testid="developer-if-detail"]')).toBeVisible({
       timeout: 20_000,
     });
+    await page.locator('[data-testid="developer-if-tab-rules"]').click();
     await expect(page.locator('[data-testid="developer-if-rule-name-0"]')).toHaveValue(RULE_NAME, {
       timeout: 20_000,
     });

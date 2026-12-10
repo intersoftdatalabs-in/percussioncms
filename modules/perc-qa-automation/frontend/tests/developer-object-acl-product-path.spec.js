@@ -505,6 +505,7 @@ test.describe("Developer Object ACL product path (#2642 / #2605 B5) @object-acl-
     const guidCell = page.locator('[data-testid="developer-site-detail-guid"]');
     await expect(guidCell).toBeVisible({ timeout: 15_000 });
     const guidText = (await guidCell.innerText()).trim();
+    await page.locator('[data-testid="developer-site-tab-security"]').click();
     const mode = await assertLayeredObjectAcl(page, "developer-site-acl", "site");
     // Site list GUID is normalized (stringValue or host-type-uuid). When a GUID
     // is present, Object ACL must load — no-guid is only valid if the catalog
@@ -701,6 +702,7 @@ test.describe("Developer Object ACL product path (#2642 / #2605 B5) @object-acl-
       guidText && guidText !== "—" && guidText !== "-",
       `view detail GUID must be present (got "${guidText}")`,
     ).toBeTruthy();
+    await page.locator('[data-testid="developer-vw-tab-security"]').click();
     const mode = await assertLayeredObjectAcl(page, "developer-vw-acl", "view");
     expect(
       ["table", "empty", "no-entries"],

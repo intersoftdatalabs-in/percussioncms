@@ -49,7 +49,6 @@ import type {
 } from "../api/developer/types";
 import {
   catalogColors,
-  backButton,
   errorAlert,
   metaGrid,
   monoCell,
@@ -61,6 +60,11 @@ import {
   DeveloperCreateWizardShell,
   type DeveloperCreateWizardStep,
 } from "./DeveloperCreateWizardShell";
+import {
+  DeveloperObjectEditor,
+  type DeveloperObjectTab,
+} from "./DeveloperObjectEditor";
+import { useDeveloperDetailActive } from "./DeveloperShellContext";
 import {
   cloneControlProperties,
   controlPropertiesEqual,
@@ -144,6 +148,8 @@ export function SharedFieldGroupDetailPanel({
   const isNew = name == null && pathKey == null;
   /** Create-flow wizard step (0 = name, 1 = file and create). */
   const [createStep, setCreateStep] = useState(0);
+  const [activeTab, setActiveTab] = useState<string>("fields");
+  useDeveloperDetailActive(true);
   const [detail, setDetail] = useState<SharedFieldGroupDetail | null>(null);
   const [groupName, setGroupName] = useState("");
   const [filename, setFilename] = useState("");
@@ -186,6 +192,7 @@ export function SharedFieldGroupDetailPanel({
   }
 
   useEffect(() => {
+    setActiveTab("fields");
     setPathKey(name);
     if (name == null) {
       return;
@@ -624,85 +631,92 @@ export function SharedFieldGroupDetailPanel({
   const fields = detail?.fields || [];
   const confirmOpenAny = confirmOpen || pendingDeleteField != null;
 
-  return (
-    <div data-testid="developer-sf-detail">
-      {!isNew ? (
-      <button
-        type="button"
-        onClick={onBack}
-        data-testid="developer-sf-back"
-        aria-label={DEV_MSG.SF_BACK}
-        style={backButton}
-      >
-        ← {DEV_MSG.SF_BACK}
-      </button>
-      ) : null}
+  if (isNew) {
+    return (
+      <div data-testid="developer-sf-detail">
+        {error ? (
+          <div role="alert" data-testid="developer-sf-detail-error" style={errorAlert}>
+            {error}
+          </div>
+        ) : null}
 
-      {error ? (
-        <div role="alert" data-testid="developer-sf-detail-error" style={errorAlert}>
-          {error}
-        </div>
-      ) : null}
+        {notice ? (
+          <div data-testid="developer-sf-editor-notice" style={{ color: "#276749" }}>
+            {notice}
+          </div>
+        ) : null}
 
-      {notice ? (
-        <div data-testid="developer-sf-editor-notice" style={{ color: "#276749" }}>
-          {notice}
-        </div>
-      ) : null}
+        {loading ? (
+          <div data-testid="developer-sf-detail-loading">{DEV_MSG.SF_DETAIL_LOADING}</div>
+        ) : null}
 
-      {loading ? (
-        <div data-testid="developer-sf-detail-loading">{DEV_MSG.SF_DETAIL_LOADING}</div>
-      ) : null}
+        {!loading ? (
+          <DeveloperCreateWizardShell
+            testIdPrefix="developer-sf-create"
+            title={DEV_MSG.SF_NEW}
+            titleTestId="developer-sf-detail-title"
+            exitLabel={DEV_MSG.SF_BACK}
+            exitTestId="developer-sf-back"
+            exitAriaLabel={DEV_MSG.SF_BACK}
+            onExit={onBack}
+            steps={SF_CREATE_STEPS}
+            stepIndex={createStep}
+            onStepChange={setCreateStep}
+            canAdvance={canAdvanceCreate}
+            busy={busy}
+          >
+            {createStep === 0 ? (
+              <>{identityFields}</>
+            ) : (
+              <>
+                {detailsFields}
+                {saveRow}
+              </>
+            )}
+          </DeveloperCreateWizardShell>
+        ) : null}
+        <CatalogConfirmDialog
+          open={confirmOpenAny}
+          busy={busy}
+          message={
+            pendingDeleteField != null
+              ? DEV_MSG.SF_FIELD_DELETE_CONFIRM
+              : DEV_MSG.SF_DELETE_CONFIRM
+          }
+          onCancel={() => {
+            setConfirmOpen(false);
+            setPendingDeleteField(null);
+          }}
+          onConfirm={() =>
+            pendingDeleteField != null ? void handleDeleteField() : void handleDelete()
+          }
+        />
+      </div>
+    );
+  }
 
-      {!loading && (isNew || detail) ? (
-        <>
-          {isNew ? (
-            <DeveloperCreateWizardShell
-              testIdPrefix="developer-sf-create"
-              title={DEV_MSG.SF_NEW}
-              titleTestId="developer-sf-detail-title"
-              exitLabel={DEV_MSG.SF_BACK}
-              exitTestId="developer-sf-back"
-              exitAriaLabel={DEV_MSG.SF_BACK}
-              onExit={onBack}
-              steps={SF_CREATE_STEPS}
-              stepIndex={createStep}
-              onStepChange={setCreateStep}
-              canAdvance={canAdvanceCreate}
-              busy={busy}
-            >
-              {createStep === 0 ? (
-                <>{identityFields}</>
-              ) : (
-                <>
-                  {detailsFields}
-                  {saveRow}
-                </>
-              )}
-            </DeveloperCreateWizardShell>
-          ) : (
-            <>
-          <header style={{ marginBottom: "16px" }}>
-            <h2 style={{ margin: "0 0 4px" }} data-testid="developer-sf-detail-title">
-              {title}
-            </h2>
-            {!isNew && detail?.filename ? (
-              <dl style={metaGrid}>
-                <dt>{DEV_MSG.SF_COL_FILENAME}</dt>
-                <dd style={{ margin: 0, ...monoCell }}>{detail.filename}</dd>
-              </dl>
-            ) : null}
-          </header>
+  const tabs: DeveloperObjectTab[] =
+    !loading && detail
+      ? [
+          {
+            id: "fields",
+            label: DEV_MSG.SF_TAB_FIELDS,
+            count: (detail.fields || []).length,
+            content: (
+              <>
+                {detail?.filename ? (
+                  <dl style={metaGrid}>
+                    <dt>{DEV_MSG.SF_COL_FILENAME}</dt>
+                    <dd style={{ margin: 0, ...monoCell }}>{detail.filename}</dd>
+                  </dl>
+                ) : null}
 
-          {identityFields}
-          {detailsFields}
-          {saveRow}
+                {identityFields}
+                {detailsFields}
 
-          {detail ? (
-            <>
-              <section
-                data-testid="developer-sf-add"
-                style={{
+                <section
+                  data-testid="developer-sf-add"
+                  style={{
                   marginBottom: "16px",
                   padding: "12px",
                   border: `1px solid ${catalogColors.headerBorder}`,
@@ -876,87 +890,6 @@ export function SharedFieldGroupDetailPanel({
                     </table>
                   </div>
                 )}
-              </section>
-
-              <section
-                data-testid="developer-sf-usage"
-                style={{
-                  marginBottom: "16px",
-                  padding: "12px",
-                  border: `1px solid ${catalogColors.headerBorder}`,
-                  borderRadius: "4px",
-                }}
-              >
-                <h3 style={{ fontSize: "1rem", marginTop: 0 }}>{DEV_MSG.SF_USAGE}</h3>
-                <p style={{ color: catalogColors.muted, fontSize: "0.9rem" }}>
-                  {DEV_MSG.SF_USAGE_HINT}
-                </p>
-                <p
-                  data-testid="developer-sf-usage-field"
-                  style={{ fontFamily: "monospace", fontSize: "0.9rem" }}
-                >
-                  {DEV_MSG.SF_USAGE_FIELD}: {selectedFieldName}
-                  {!usageLoading && !usageError && usage?.usedBy
-                    ? usage.usedBy.length === 1
-                      ? ` — ${DEV_MSG.SF_USAGE_COUNT_SINGULAR}`
-                      : ` — ${usage.usedBy.length} ${DEV_MSG.SF_USAGE_COUNT_PLURAL}`
-                    : null}
-                </p>
-                {usageLoading ? (
-                  <p data-testid="developer-sf-usage-loading" style={{ color: catalogColors.muted }}>
-                    {DEV_MSG.SF_USAGE_LOADING}
-                  </p>
-                ) : null}
-                {usageError ? (
-                  <p
-                    role="status"
-                    data-testid="developer-sf-usage-error"
-                    style={{ color: catalogColors.error }}
-                  >
-                    {usageError}
-                  </p>
-                ) : null}
-                {!usageLoading && !usageError && usage?.usedBy?.length === 0 ? (
-                  <p style={{ color: catalogColors.empty }} data-testid="developer-sf-usage-empty">
-                    {DEV_MSG.SF_USAGE_EMPTY}
-                  </p>
-                ) : null}
-                {!usageLoading && !usageError && (usage?.usedBy?.length || 0) > 0 ? (
-                  <div style={{ overflowX: "auto" }}>
-                    <table
-                      data-testid="developer-sf-usage-table"
-                      style={{
-                        width: "100%",
-                        borderCollapse: "collapse",
-                        fontSize: "0.9rem",
-                      }}
-                    >
-                      <thead>
-                        <tr style={tableHeaderRow}>
-                          <th style={{ padding: "8px" }}>{DEV_MSG.SF_USAGE_COL_TYPE}</th>
-                          <th style={{ padding: "8px" }}>{DEV_MSG.SF_USAGE_COL_ID}</th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {(usage?.usedBy || []).map((entry, i) => (
-                          <tr
-                            key={entry.contentTypeName || `u-${i}`}
-                            data-testid={`developer-sf-usage-row-${i}`}
-                            data-ct-name={entry.contentTypeName || undefined}
-                            style={tableRow}
-                          >
-                            <td style={{ padding: "8px", fontFamily: "monospace" }}>
-                              {entry.contentTypeName || "—"}
-                            </td>
-                            <td style={{ padding: "8px" }}>
-                              {entry.contentTypeId != null ? entry.contentTypeId : "—"}
-                            </td>
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                  </div>
-                ) : null}
               </section>
 
               <section
@@ -1206,11 +1139,134 @@ export function SharedFieldGroupDetailPanel({
                 </section>
               ) : null}
             </>
-          ) : null}
-            </>
-          )}
-        </>
-      ) : null}
+          ),
+        },
+        {
+          id: "usage",
+          label: DEV_MSG.SF_TAB_USAGE,
+          content: (
+            <section
+              data-testid="developer-sf-usage"
+              style={{
+                marginBottom: "16px",
+                padding: "12px",
+                border: `1px solid ${catalogColors.headerBorder}`,
+                borderRadius: "4px",
+              }}
+            >
+              <h3 style={{ fontSize: "1rem", marginTop: 0 }}>{DEV_MSG.SF_USAGE}</h3>
+              <p style={{ color: catalogColors.muted, fontSize: "0.9rem" }}>
+                {DEV_MSG.SF_USAGE_HINT}
+              </p>
+              <p
+                data-testid="developer-sf-usage-field"
+                style={{ fontFamily: "monospace", fontSize: "0.9rem" }}
+              >
+                {DEV_MSG.SF_USAGE_FIELD}: {selectedFieldName}
+                {!usageLoading && !usageError && usage?.usedBy
+                  ? usage.usedBy.length === 1
+                    ? ` — ${DEV_MSG.SF_USAGE_COUNT_SINGULAR}`
+                    : ` — ${usage.usedBy.length} ${DEV_MSG.SF_USAGE_COUNT_PLURAL}`
+                  : null}
+              </p>
+              {usageLoading ? (
+                <p data-testid="developer-sf-usage-loading" style={{ color: catalogColors.muted }}>
+                  {DEV_MSG.SF_USAGE_LOADING}
+                </p>
+              ) : null}
+              {usageError ? (
+                <p
+                  role="status"
+                  data-testid="developer-sf-usage-error"
+                  style={{ color: catalogColors.error }}
+                >
+                  {usageError}
+                </p>
+              ) : null}
+              {!usageLoading && !usageError && usage?.usedBy?.length === 0 ? (
+                <p style={{ color: catalogColors.empty }} data-testid="developer-sf-usage-empty">
+                  {DEV_MSG.SF_USAGE_EMPTY}
+                </p>
+              ) : null}
+              {!usageLoading && !usageError && (usage?.usedBy?.length || 0) > 0 ? (
+                <div style={{ overflowX: "auto" }}>
+                  <table
+                    data-testid="developer-sf-usage-table"
+                    style={{
+                      width: "100%",
+                      borderCollapse: "collapse",
+                      fontSize: "0.9rem",
+                    }}
+                  >
+                    <thead>
+                      <tr style={tableHeaderRow}>
+                        <th style={{ padding: "8px" }}>{DEV_MSG.SF_USAGE_COL_TYPE}</th>
+                        <th style={{ padding: "8px" }}>{DEV_MSG.SF_USAGE_COL_ID}</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {(usage?.usedBy || []).map((entry, i) => (
+                        <tr
+                          key={entry.contentTypeName || `u-${i}`}
+                          data-testid={`developer-sf-usage-row-${i}`}
+                          data-ct-name={entry.contentTypeName || undefined}
+                          style={tableRow}
+                        >
+                          <td style={{ padding: "8px", fontFamily: "monospace" }}>
+                            {entry.contentTypeName || "—"}
+                          </td>
+                          <td style={{ padding: "8px" }}>
+                            {entry.contentTypeId != null ? entry.contentTypeId : "—"}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              ) : null}
+            </section>
+          ),
+        },
+      ]
+      : [];
+
+  return (
+    <>
+      <DeveloperObjectEditor
+        testId="developer-sf-detail"
+        testIdPrefix="developer-sf"
+        title={!loading && detail ? title : undefined}
+        titleTestId="developer-sf-detail-title"
+        backLabel={DEV_MSG.SF_BACK}
+        backAriaLabel={DEV_MSG.SF_BACK}
+        backTestId="developer-sf-back"
+        onBack={onBack}
+        toolbar={!loading && detail ? saveRow : undefined}
+        banners={
+          <>
+            {error ? (
+              <div role="alert" data-testid="developer-sf-detail-error" style={errorAlert}>
+                {error}
+              </div>
+            ) : null}
+
+            {notice ? (
+              <div data-testid="developer-sf-editor-notice" style={{ color: "#276749" }}>
+                {notice}
+              </div>
+            ) : null}
+          </>
+        }
+        loading={
+          loading ? (
+            <div data-testid="developer-sf-detail-loading">{DEV_MSG.SF_DETAIL_LOADING}</div>
+          ) : undefined
+        }
+        tabListLabel={DEV_MSG.SF_TABS_LABEL}
+        tabs={tabs}
+        activeTab={activeTab}
+        onTabChange={setActiveTab}
+      />
       <CatalogConfirmDialog
         open={confirmOpenAny}
         busy={busy}
@@ -1227,6 +1283,6 @@ export function SharedFieldGroupDetailPanel({
           pendingDeleteField != null ? void handleDeleteField() : void handleDelete()
         }
       />
-    </div>
+    </>
   );
 }

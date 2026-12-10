@@ -277,6 +277,7 @@ test.describe("Developer shared-field where-used inspector (#6479)", () => {
 
     try {
       await openSharedGroupDetail(page, groupName);
+      await page.locator('[data-testid="developer-sf-tab-usage"]').click();
 
       // Where-used section renders for the selected field with the empty state.
       const usage = page.locator('[data-testid="developer-sf-usage"]');
@@ -403,6 +404,7 @@ test.describe("Developer shared-field where-used inspector (#6479)", () => {
 
       // Shell: the Where used section shows the content-type row.
       await openSharedGroupDetail(page, target.group);
+      await page.locator('[data-testid="developer-sf-tab-usage"]').click();
       const usage = page.locator('[data-testid="developer-sf-usage"]');
       await expect(usage).toBeVisible({ timeout: 20_000 });
       const usageError = page.locator('[data-testid="developer-sf-usage-error"]');

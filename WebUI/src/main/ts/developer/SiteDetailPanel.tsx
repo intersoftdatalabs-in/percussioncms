@@ -14,12 +14,16 @@ import type { SiteDef } from "../api/developer/types";
 import { listWorkflows } from "../api/developer/workflowsApi";
 import {
   catalogColors,
-  backButton,
   errorAlert,
   metaGrid,
   monoCell,
 } from "./catalogStyles";
 import { CatalogConfirmDialog } from "./CatalogConfirmDialog";
+import {
+  DeveloperObjectEditor,
+  type DeveloperObjectTab,
+} from "./DeveloperObjectEditor";
+import { useDeveloperDetailActive } from "./DeveloperShellContext";
 import { panelErrMsg } from "./errors";
 import { DEV_MSG } from "./messages";
 import { ObjectAclSection } from "./ObjectAclSection";
@@ -65,6 +69,8 @@ export function SiteDetailPanel({
   const [saveBusy, setSaveBusy] = useState(false);
   const [deleteError, setDeleteError] = useState<string | null>(null);
   const [deleteBusy, setDeleteBusy] = useState(false);
+  const [activeTab, setActiveTab] = useState<string>("general");
+  useDeveloperDetailActive(true);
   const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false);
   const inflight = useRef(false);
 
@@ -155,162 +161,190 @@ export function SiteDetailPanel({
     }
   }
 
-  return (
-    <div data-testid="developer-site-detail">
+  const toolbar = (
+    <div style={{ display: "flex", gap: "8px", flexWrap: "wrap" }}>
       <button
         type="button"
-        onClick={onBack}
-        data-testid="developer-site-back"
-        aria-label={DEV_MSG.SITE_BACK}
-        style={backButton}
+        data-testid="developer-site-save"
+        disabled={saveBusy || deleteBusy || !siteKey}
+        onClick={() => void handleSave()}
+        style={{
+          padding: "8px 14px",
+          background: catalogColors.accent,
+          color: "#fff",
+          border: "none",
+          borderRadius: "4px",
+          cursor: "pointer",
+        }}
       >
-        ← {DEV_MSG.SITE_BACK}
+        {saveBusy ? DEV_MSG.SITE_SAVING : DEV_MSG.SITE_SAVE}
       </button>
+      <button
+        type="button"
+        data-testid="developer-site-delete"
+        disabled={saveBusy || deleteBusy || !siteKey}
+        onClick={() => setConfirmDeleteOpen(true)}
+      >
+        {deleteBusy ? DEV_MSG.SITE_DELETING : DEV_MSG.SITE_DELETE}
+      </button>
+    </div>
+  );
 
-      {saveError ? (
-        <div role="alert" data-testid="developer-site-save-error" style={errorAlert}>
-          {saveError}
-        </div>
-      ) : null}
-      {saveNotice ? (
-        <div data-testid="developer-site-save-notice" style={{ color: "#276749" }}>
-          {saveNotice}
-        </div>
-      ) : null}
-      {deleteError ? (
-        <div role="alert" data-testid="developer-site-delete-error" style={errorAlert}>
-          {deleteError}
-        </div>
-      ) : null}
-
-      <header style={{ marginBottom: "16px" }}>
-        <h2 style={{ margin: "0 0 4px" }} data-testid="developer-site-detail-title">
-          {name}
-        </h2>
-        <dl style={metaGrid}>
-          <dt>{DEV_MSG.SITE_COL_NAME}</dt>
-          <dd style={{ margin: 0, ...monoCell }}>{name}</dd>
-          <dt>{DEV_MSG.SITE_COL_GUID}</dt>
-          <dd
-            style={{ margin: 0, ...monoCell }}
-            data-testid="developer-site-detail-guid"
-          >
-            {objectGuid || "—"}
-          </dd>
-          <dt>{DEV_MSG.SITE_COL_DESC}</dt>
-          <dd style={{ margin: 0 }}>
-            <input
-              data-testid="developer-site-description-input"
-              style={inputStyle}
-              value={description}
-              disabled={saveBusy || deleteBusy}
-              onChange={(e) => setDescription(e.target.value)}
-            />
-          </dd>
-          <dt>{DEV_MSG.SITE_COL_URL}</dt>
-          <dd style={{ margin: 0 }}>
-            <input
-              data-testid="developer-site-base-url-input"
-              style={{ ...inputStyle, fontFamily: "monospace" }}
-              value={baseUrl}
-              disabled={saveBusy || deleteBusy}
-              onChange={(e) => setBaseUrl(e.target.value)}
-            />
-          </dd>
-          <dt>{DEV_MSG.SITE_COL_PROTOCOL}</dt>
-          <dd style={{ margin: 0 }}>{site.siteProtocol || "—"}</dd>
-          <dt>{DEV_MSG.SITE_COL_DEFAULT_DOC}</dt>
-          <dd style={{ margin: 0, ...monoCell }}>{site.defaultDocument || "—"}</dd>
-          <dt>{DEV_MSG.SITE_COL_EXT}</dt>
-          <dd style={{ margin: 0 }}>{site.defaultFileExtention || "—"}</dd>
-          <dt>{DEV_MSG.SITE_COL_PAGE_BASED}</dt>
-          <dd style={{ margin: 0 }}>
-            {site.pageBasedSite ? DEV_MSG.SITE_YES : DEV_MSG.SITE_NO}
-          </dd>
-          <dt>{DEV_MSG.SITE_COL_WORKFLOW}</dt>
-          <dd style={{ margin: 0 }}>
-            <select
-              data-testid="developer-site-workflow"
-              style={inputStyle}
-              value={workflowName}
-              disabled={saveBusy || deleteBusy || workflowLoading}
-              aria-label={DEV_MSG.SITE_COL_WORKFLOW}
-              aria-busy={workflowLoading || undefined}
-              aria-describedby={
-                workflowLoading ? "developer-site-workflow-loading" : undefined
-              }
-              onChange={(e) => setWorkflowName(e.target.value)}
+  const tabs: DeveloperObjectTab[] = [
+    {
+      id: "general",
+      label: DEV_MSG.SITE_TAB_GENERAL,
+      content: (
+        <>
+          <dl style={metaGrid}>
+            <dt>{DEV_MSG.SITE_COL_NAME}</dt>
+            <dd style={{ margin: 0, ...monoCell }}>{name}</dd>
+            <dt>{DEV_MSG.SITE_COL_GUID}</dt>
+            <dd
+              style={{ margin: 0, ...monoCell }}
+              data-testid="developer-site-detail-guid"
             >
-              <option value="">{DEV_MSG.SITE_WF_PLACEHOLDER}</option>
-              {workflowName && !workflowOptions.includes(workflowName) ? (
-                <option value={workflowName}>{workflowName}</option>
-              ) : null}
-              {workflowOptions.map((name) => (
-                <option key={name} value={name}>
-                  {name}
-                </option>
-              ))}
-            </select>
-            {workflowLoading ? (
-              <div
-                id="developer-site-workflow-loading"
-                role="status"
-                data-testid="developer-site-workflow-loading"
+              {objectGuid || "—"}
+            </dd>
+            <dt>{DEV_MSG.SITE_COL_DESC}</dt>
+            <dd style={{ margin: 0 }}>
+              <input
+                data-testid="developer-site-description-input"
+                style={inputStyle}
+                value={description}
+                disabled={saveBusy || deleteBusy}
+                onChange={(e) => setDescription(e.target.value)}
+              />
+            </dd>
+            <dt>{DEV_MSG.SITE_COL_URL}</dt>
+            <dd style={{ margin: 0 }}>
+              <input
+                data-testid="developer-site-base-url-input"
+                style={{ ...inputStyle, fontFamily: "monospace" }}
+                value={baseUrl}
+                disabled={saveBusy || deleteBusy}
+                onChange={(e) => setBaseUrl(e.target.value)}
+              />
+            </dd>
+            <dt>{DEV_MSG.SITE_COL_PROTOCOL}</dt>
+            <dd style={{ margin: 0 }}>{site.siteProtocol || "—"}</dd>
+            <dt>{DEV_MSG.SITE_COL_DEFAULT_DOC}</dt>
+            <dd style={{ margin: 0, ...monoCell }}>{site.defaultDocument || "—"}</dd>
+            <dt>{DEV_MSG.SITE_COL_EXT}</dt>
+            <dd style={{ margin: 0 }}>{site.defaultFileExtention || "—"}</dd>
+            <dt>{DEV_MSG.SITE_COL_PAGE_BASED}</dt>
+            <dd style={{ margin: 0 }}>
+              {site.pageBasedSite ? DEV_MSG.SITE_YES : DEV_MSG.SITE_NO}
+            </dd>
+            <dt>{DEV_MSG.SITE_COL_WORKFLOW}</dt>
+            <dd style={{ margin: 0 }}>
+              <select
+                data-testid="developer-site-workflow"
+                style={inputStyle}
+                value={workflowName}
+                disabled={saveBusy || deleteBusy || workflowLoading}
+                aria-label={DEV_MSG.SITE_COL_WORKFLOW}
+                aria-busy={workflowLoading || undefined}
+                aria-describedby={
+                  workflowLoading ? "developer-site-workflow-loading" : undefined
+                }
+                onChange={(e) => setWorkflowName(e.target.value)}
               >
-                {DEV_MSG.SITE_WF_LOADING}
+                <option value="">{DEV_MSG.SITE_WF_PLACEHOLDER}</option>
+                {workflowName && !workflowOptions.includes(workflowName) ? (
+                  <option value={workflowName}>{workflowName}</option>
+                ) : null}
+                {workflowOptions.map((name) => (
+                  <option key={name} value={name}>
+                    {name}
+                  </option>
+                ))}
+              </select>
+              {workflowLoading ? (
+                <div
+                  id="developer-site-workflow-loading"
+                  role="status"
+                  data-testid="developer-site-workflow-loading"
+                >
+                  {DEV_MSG.SITE_WF_LOADING}
+                </div>
+              ) : null}
+              {workflowLoadError ? (
+                <div data-testid="developer-site-workflow-error">{workflowLoadError}</div>
+              ) : null}
+            </dd>
+          </dl>
+
+          <section data-testid="developer-site-gaps">
+            <h3 style={{ fontSize: "1rem" }}>{DEV_MSG.SITE_GAPS}</h3>
+            <ul style={{ color: catalogColors.muted, fontSize: "0.9rem" }}>
+              {gaps.map((g, i) => (
+                <li key={`${g}-${i}`}>{g}</li>
+              ))}
+            </ul>
+          </section>
+        </>
+      ),
+    },
+    {
+      id: "source",
+      label: DEV_MSG.SITE_TAB_SOURCE,
+      content: (
+        <>
+          {siteKey ? <VirtualSiteSourcePanel siteName={siteKey} /> : null}
+          {siteKey ? <SiteNavSections site={site} /> : null}
+        </>
+      ),
+    },
+    {
+      id: "security",
+      label: DEV_MSG.SITE_TAB_SECURITY,
+      content: (
+        <ObjectAclSection
+          objectGuid={objectGuid}
+          objectKind="site"
+          testIdPrefix="developer-site-acl"
+        />
+      ),
+    },
+  ];
+
+  return (
+    <>
+      <DeveloperObjectEditor
+        testId="developer-site-detail"
+        testIdPrefix="developer-site"
+        title={name}
+        titleTestId="developer-site-detail-title"
+        backLabel={DEV_MSG.SITE_BACK}
+        backAriaLabel={DEV_MSG.SITE_BACK}
+        backTestId="developer-site-back"
+        onBack={onBack}
+        toolbar={toolbar}
+        banners={
+          <>
+            {saveError ? (
+              <div role="alert" data-testid="developer-site-save-error" style={errorAlert}>
+                {saveError}
               </div>
             ) : null}
-            {workflowLoadError ? (
-              <div data-testid="developer-site-workflow-error">{workflowLoadError}</div>
+            {saveNotice ? (
+              <div data-testid="developer-site-save-notice" style={{ color: "#276749" }}>
+                {saveNotice}
+              </div>
             ) : null}
-          </dd>
-        </dl>
-        <div style={{ display: "flex", gap: "8px", flexWrap: "wrap", marginTop: "12px" }}>
-          <button
-            type="button"
-            data-testid="developer-site-save"
-            disabled={saveBusy || deleteBusy || !siteKey}
-            onClick={() => void handleSave()}
-            style={{
-              padding: "8px 14px",
-              background: catalogColors.accent,
-              color: "#fff",
-              border: "none",
-              borderRadius: "4px",
-              cursor: "pointer",
-            }}
-          >
-            {saveBusy ? DEV_MSG.SITE_SAVING : DEV_MSG.SITE_SAVE}
-          </button>
-          <button
-            type="button"
-            data-testid="developer-site-delete"
-            disabled={saveBusy || deleteBusy || !siteKey}
-            onClick={() => setConfirmDeleteOpen(true)}
-          >
-            {deleteBusy ? DEV_MSG.SITE_DELETING : DEV_MSG.SITE_DELETE}
-          </button>
-        </div>
-      </header>
-
-      {siteKey ? <VirtualSiteSourcePanel siteName={siteKey} /> : null}
-
-      {siteKey ? <SiteNavSections site={site} /> : null}
-
-      <ObjectAclSection
-        objectGuid={objectGuid}
-        objectKind="site"
-        testIdPrefix="developer-site-acl"
+            {deleteError ? (
+              <div role="alert" data-testid="developer-site-delete-error" style={errorAlert}>
+                {deleteError}
+              </div>
+            ) : null}
+          </>
+        }
+        tabListLabel={DEV_MSG.SITE_TABS_LABEL}
+        tabs={tabs}
+        activeTab={activeTab}
+        onTabChange={setActiveTab}
       />
-
-      <section data-testid="developer-site-gaps">
-        <h3 style={{ fontSize: "1rem" }}>{DEV_MSG.SITE_GAPS}</h3>
-        <ul style={{ color: catalogColors.muted, fontSize: "0.9rem" }}>
-          {gaps.map((g, i) => (
-            <li key={`${g}-${i}`}>{g}</li>
-          ))}
-        </ul>
-      </section>
 
       <CatalogConfirmDialog
         open={confirmDeleteOpen}
@@ -319,6 +353,6 @@ export function SiteDetailPanel({
         onCancel={() => setConfirmDeleteOpen(false)}
         onConfirm={() => void handleDelete()}
       />
-    </div>
+    </>
   );
 }

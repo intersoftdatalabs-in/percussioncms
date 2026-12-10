@@ -15,6 +15,14 @@ a group from this chrome. On group **detail**, Admins can **add** or **delete**
 nested fields and **save control properties** (and optional **choices**) for a
 selected field.
 
+When editing an existing group, the detail view uses a Workbench-style
+multi-tab editor with a sticky header, sticky Save/Cancel/Delete toolbar, and
+two tabs:
+
+- **Fields** — Filename metadata, group identity fields, **Add field** form,
+  fields table, **Control properties**, and design gaps.
+- **Where used** — Content types referencing the selected shared field.
+
 The group **name** is required, must be unique (case-insensitive), and must not
 contain spaces or path characters. Optional **filename** defaults to
 `{name}.xml`. Nested field **name** must start with a letter and may contain

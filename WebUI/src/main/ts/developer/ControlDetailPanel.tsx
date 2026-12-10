@@ -30,7 +30,6 @@ import {
 } from "../api/developer/controlsApi";
 import type { ControlDef } from "../api/developer/types";
 import {
-  backButton,
   catalogColors,
   emptyStateText,
   errorAlert,
@@ -40,6 +39,11 @@ import {
 import { CatalogConfirmDialog } from "./CatalogConfirmDialog";
 import { SimpleCatalogTable } from "./CatalogTable";
 import { CTL_PROP_REQUIRED_MSG } from "./controlPropRequiredMessages";
+import {
+  DeveloperObjectEditor,
+  type DeveloperObjectTab,
+} from "./DeveloperObjectEditor";
+import { useDeveloperDetailActive } from "./DeveloperShellContext";
 import { panelErrMsg } from "./errors";
 import { DEV_MSG } from "./messages";
 
@@ -113,6 +117,8 @@ export function ControlDetailPanel({
   onSaved?: (detail: ControlDef) => void | Promise<void>;
   onDeleted?: () => void | Promise<void>;
 }): React.ReactElement {
+  const [activeTab, setActiveTab] = useState<string>("general");
+  useDeveloperDetailActive(true);
   const [detail, setDetail] = useState<ControlDef | null>(null);
   const [displayName, setDisplayName] = useState("");
   const [description, setDescription] = useState("");
@@ -127,6 +133,7 @@ export function ControlDetailPanel({
   const inflight = useRef(false);
 
   useEffect(() => {
+    setActiveTab("general");
     let cancelled = false;
     setDetail(null);
     setError(null);
@@ -283,55 +290,62 @@ export function ControlDetailPanel({
       ? detail.designGaps
       : [DEV_MSG.CTL_GAP_SYS];
 
-  return (
-    <div data-testid="developer-ctl-detail">
-      <button
-        type="button"
-        onClick={onBack}
-        data-testid="developer-ctl-back"
-        aria-label={DEV_MSG.CTL_BACK}
-        style={backButton}
-      >
-        ← {DEV_MSG.CTL_BACK}
-      </button>
-
-      {error ? (
-        <div role="alert" data-testid="developer-ctl-detail-error" style={errorAlert}>
-          {error}
-        </div>
-      ) : null}
-
-      {notice ? (
-        <div
-          role="status"
-          aria-live="polite"
-          aria-atomic="true"
-          data-testid="developer-ctl-detail-notice"
-          style={{ color: "#276749" }}
+  const saveToolbar =
+    detail && userWritable ? (
+      <div style={{ display: "flex", gap: "8px", flexWrap: "wrap" }}>
+        <button
+          type="button"
+          data-testid="developer-ctl-save"
+          disabled={!canSave}
+          onClick={() => void handleSave()}
+          style={{
+            padding: "8px 16px",
+            background: canSave ? catalogColors.accent : catalogColors.disabled,
+            color: "#fff",
+            border: "none",
+            borderRadius: "4px",
+            cursor: canSave ? "pointer" : "not-allowed",
+          }}
         >
-          {notice}
-        </div>
-      ) : null}
+          {DEV_MSG.CTL_SAVE}
+        </button>
+        <button
+          type="button"
+          data-testid="developer-ctl-delete"
+          disabled={busy}
+          onClick={requestDelete}
+          style={{
+            padding: "8px 16px",
+            background: "#c53030",
+            color: "#fff",
+            border: "none",
+            borderRadius: "4px",
+            cursor: busy ? "wait" : "pointer",
+            marginLeft: "auto",
+          }}
+        >
+          {DEV_MSG.CTL_DELETE}
+        </button>
+      </div>
+    ) : undefined;
 
-      {!error && detail == null ? (
-        <div data-testid="developer-ctl-detail-loading">{DEV_MSG.CTL_DETAIL_LOADING}</div>
-      ) : null}
-
-      {detail ? (
-        <>
-          <header style={{ marginBottom: "16px" }}>
-            <h2 style={{ margin: "0 0 4px" }} data-testid="developer-ctl-detail-title">
-              {detail.displayName || detail.name || name}
-            </h2>
-            {system ? (
-              <p
-                data-testid="developer-ctl-system-readonly"
-                style={{ color: catalogColors.muted, fontSize: "0.9rem", margin: "0 0 8px" }}
-              >
-                {DEV_MSG.CTL_SYSTEM_READONLY}
-              </p>
-            ) : null}
-            <dl style={metaGrid}>
+  const tabs: DeveloperObjectTab[] = detail
+    ? [
+        {
+          id: "general",
+          label: DEV_MSG.CTL_TAB_GENERAL,
+          content: (
+            <>
+              <div style={{ marginBottom: "16px" }}>
+                {system ? (
+                  <p
+                    data-testid="developer-ctl-system-readonly"
+                    style={{ color: catalogColors.muted, fontSize: "0.9rem", margin: "0 0 8px" }}
+                  >
+                    {DEV_MSG.CTL_SYSTEM_READONLY}
+                  </p>
+                ) : null}
+                <dl style={metaGrid}>
               <dt>{DEV_MSG.CTL_COL_NAME}</dt>
               <dd data-testid="developer-ctl-detail-name" style={{ margin: 0, ...monoCell }}>
                 {detail.name || "—"}
@@ -349,7 +363,7 @@ export function ControlDetailPanel({
                 </>
               ) : null}
             </dl>
-          </header>
+          </div>
 
           {system && (detail.xslSource || xslSource) ? (
             <div style={fieldStyle}>
@@ -459,48 +473,29 @@ export function ControlDetailPanel({
               <p style={{ color: catalogColors.muted, fontSize: "0.85rem", marginTop: 0 }}>
                 {DEV_MSG.CTL_NAME_READONLY}
               </p>
-              <p style={{ color: catalogColors.muted, fontSize: "0.85rem", marginTop: 0 }}>
-                {DEV_MSG.CTL_SAVE_HINT}
-              </p>
-              <div style={{ display: "flex", gap: "8px", flexWrap: "wrap", marginBottom: "16px" }}>
-                <button
-                  type="button"
-                  data-testid="developer-ctl-save"
-                  disabled={!canSave}
-                  onClick={() => void handleSave()}
-                  style={{
-                    padding: "8px 16px",
-                    background: canSave ? catalogColors.accent : catalogColors.disabled,
-                    color: "#fff",
-                    border: "none",
-                    borderRadius: "4px",
-                    cursor: canSave ? "pointer" : "not-allowed",
-                  }}
-                >
-                  {DEV_MSG.CTL_SAVE}
-                </button>
-                <button
-                  type="button"
-                  data-testid="developer-ctl-delete"
-                  disabled={busy}
-                  onClick={requestDelete}
-                  style={{
-                    padding: "8px 16px",
-                    background: "#c53030",
-                    color: "#fff",
-                    border: "none",
-                    borderRadius: "4px",
-                    cursor: busy ? "wait" : "pointer",
-                    marginLeft: "auto",
-                  }}
-                >
-                  {DEV_MSG.CTL_DELETE}
-                </button>
-              </div>
-            </>
-          ) : null}
+                <p style={{ color: catalogColors.muted, fontSize: "0.85rem", marginTop: 0 }}>
+                  {DEV_MSG.CTL_SAVE_HINT}
+                </p>
+              </>
+            ) : null}
 
-          <section data-testid="developer-ctl-params">
+              <section style={{ marginTop: "16px" }} data-testid="developer-ctl-gaps">
+                <h3 style={{ fontSize: "1rem" }}>{DEV_MSG.CTL_GAPS}</h3>
+                <ul style={{ color: catalogColors.muted, fontSize: "0.9rem" }}>
+                  {gaps.map((g, i) => (
+                    <li key={`${g}-${i}`}>{g}</li>
+                  ))}
+                </ul>
+              </section>
+            </>
+          ),
+        },
+        {
+          id: "params",
+          label: DEV_MSG.CTL_TAB_PARAMS,
+          count: params.length,
+          content: (
+            <section data-testid="developer-ctl-params">
             <h3 style={{ fontSize: "1rem" }}>{DEV_MSG.CTL_PARAMS}</h3>
             {params.length === 0 ? (
               <p style={emptyStateText}>{DEV_MSG.CTL_NONE}</p>
@@ -526,17 +521,54 @@ export function ControlDetailPanel({
               />
             )}
           </section>
+        ),
+      },
+    ]
+    : [];
 
-          <section style={{ marginTop: "16px" }} data-testid="developer-ctl-gaps">
-            <h3 style={{ fontSize: "1rem" }}>{DEV_MSG.CTL_GAPS}</h3>
-            <ul style={{ color: catalogColors.muted, fontSize: "0.9rem" }}>
-              {gaps.map((g, i) => (
-                <li key={`${g}-${i}`}>{g}</li>
-              ))}
-            </ul>
-          </section>
-        </>
-      ) : null}
+  return (
+    <>
+      <DeveloperObjectEditor
+        testId="developer-ctl-detail"
+        testIdPrefix="developer-ctl"
+        title={detail ? detail.displayName || detail.name || name : undefined}
+        titleTestId="developer-ctl-detail-title"
+        backLabel={DEV_MSG.CTL_BACK}
+        backAriaLabel={DEV_MSG.CTL_BACK}
+        backTestId="developer-ctl-back"
+        onBack={onBack}
+        toolbar={saveToolbar}
+        banners={
+          <>
+            {error ? (
+              <div role="alert" data-testid="developer-ctl-detail-error" style={errorAlert}>
+                {error}
+              </div>
+            ) : null}
+
+            {notice ? (
+              <div
+                role="status"
+                aria-live="polite"
+                aria-atomic="true"
+                data-testid="developer-ctl-detail-notice"
+                style={{ color: "#276749" }}
+              >
+                {notice}
+              </div>
+            ) : null}
+          </>
+        }
+        loading={
+          !error && detail == null ? (
+            <div data-testid="developer-ctl-detail-loading">{DEV_MSG.CTL_DETAIL_LOADING}</div>
+          ) : undefined
+        }
+        tabListLabel={DEV_MSG.CTL_TABS_LABEL}
+        tabs={tabs}
+        activeTab={activeTab}
+        onTabChange={setActiveTab}
+      />
       <CatalogConfirmDialog
         open={confirmOpen}
         busy={busy}
@@ -544,6 +576,6 @@ export function ControlDetailPanel({
         onCancel={() => setConfirmOpen(false)}
         onConfirm={() => void handleDelete()}
       />
-    </div>
+    </>
   );
 }

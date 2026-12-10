@@ -30,7 +30,6 @@ import {
 import type { ItemFilter, ItemFilterRule } from "../api/developer/types";
 import {
   catalogColors,
-  backButton,
   errorAlert,
   metaGrid,
   monoCell,
@@ -42,6 +41,11 @@ import {
   DeveloperCreateWizardShell,
   type DeveloperCreateWizardStep,
 } from "./DeveloperCreateWizardShell";
+import {
+  DeveloperObjectEditor,
+  type DeveloperObjectTab,
+} from "./DeveloperObjectEditor";
+import { useDeveloperDetailActive } from "./DeveloperShellContext";
 import { panelErrMsg } from "./errors";
 import {
   cloneRules,
@@ -121,9 +125,12 @@ export function ItemFilterDetailPanel({
   const [confirmOpen, setConfirmOpen] = useState(false);
   /** Create-flow wizard step (0 = identity, 1 = rules and create). */
   const [createStep, setCreateStep] = useState(0);
+  const [activeTab, setActiveTab] = useState<string>("general");
+  useDeveloperDetailActive(true);
   const inflight = useRef(false);
 
   useEffect(() => {
+    setActiveTab("general");
     if (idOrName == null) {
       setDraftRules([]);
       setLoadedRulesFp(rulesFingerprint([]));
@@ -606,85 +613,125 @@ export function ItemFilterDetailPanel({
     ? DEV_MSG.IF_NEW
     : detail?.name || idOrName || DEV_MSG.IF_EDIT;
 
-  return (
-    <div data-testid="developer-if-detail">
-      {!isNew ? (
-        <button
-          type="button"
-          onClick={onBack}
-          data-testid="developer-if-back"
-          aria-label={DEV_MSG.IF_BACK}
-          style={backButton}
-        >
-          ← {DEV_MSG.IF_BACK}
-        </button>
-      ) : null}
+  if (isNew) {
+    return (
+      <div data-testid="developer-if-detail">
+        {error ? (
+          <div role="alert" data-testid="developer-if-detail-error" style={errorAlert}>
+            {error}
+          </div>
+        ) : null}
 
-      {error ? (
-        <div role="alert" data-testid="developer-if-detail-error" style={errorAlert}>
-          {error}
-        </div>
-      ) : null}
+        {notice ? (
+          <div data-testid="developer-if-editor-notice" style={{ color: "#276749" }}>
+            {notice}
+          </div>
+        ) : null}
 
-      {notice ? (
-        <div data-testid="developer-if-editor-notice" style={{ color: "#276749" }}>
-          {notice}
-        </div>
-      ) : null}
+        {loading ? (
+          <div data-testid="developer-if-detail-loading">{DEV_MSG.IF_DETAIL_LOADING}</div>
+        ) : null}
 
-      {loading ? (
-        <div data-testid="developer-if-detail-loading">{DEV_MSG.IF_DETAIL_LOADING}</div>
-      ) : null}
+        {!loading ? (
+          <DeveloperCreateWizardShell
+            testIdPrefix="developer-if-create"
+            title={DEV_MSG.IF_NEW}
+            titleTestId="developer-if-detail-title"
+            exitLabel={DEV_MSG.IF_BACK}
+            exitTestId="developer-if-back"
+            exitAriaLabel={DEV_MSG.IF_BACK}
+            onExit={onBack}
+            steps={IF_CREATE_STEPS}
+            stepIndex={createStep}
+            onStepChange={setCreateStep}
+            canAdvance={canAdvanceCreate}
+            busy={busy}
+          >
+            {createStep === 0 ? (
+              identityFields
+            ) : (
+              <>
+                {rulesSection}
+                {saveRow}
+              </>
+            )}
+          </DeveloperCreateWizardShell>
+        ) : null}
+        <CatalogConfirmDialog
+          open={confirmOpen}
+          busy={busy}
+          message={DEV_MSG.IF_DELETE_CONFIRM}
+          onCancel={() => setConfirmOpen(false)}
+          onConfirm={() => void handleDelete()}
+        />
+      </div>
+    );
+  }
 
-      {!loading && (isNew || detail) ? (
-        <>
-          {isNew ? (
-            <DeveloperCreateWizardShell
-              testIdPrefix="developer-if-create"
-              title={DEV_MSG.IF_NEW}
-              titleTestId="developer-if-detail-title"
-              exitLabel={DEV_MSG.IF_BACK}
-              exitTestId="developer-if-back"
-              exitAriaLabel={DEV_MSG.IF_BACK}
-              onExit={onBack}
-              steps={IF_CREATE_STEPS}
-              stepIndex={createStep}
-              onStepChange={setCreateStep}
-              canAdvance={canAdvanceCreate}
-              busy={busy}
-            >
-              {createStep === 0 ? (
-                identityFields
-              ) : (
-                <>
-                  {rulesSection}
-                  {saveRow}
-                </>
-              )}
-            </DeveloperCreateWizardShell>
-          ) : (
-            <>
-              <header style={{ marginBottom: "16px" }}>
-                <h2 style={{ margin: "0 0 4px" }} data-testid="developer-if-detail-title">
-                  {title}
-                </h2>
+  const tabs: DeveloperObjectTab[] =
+    !loading && detail
+      ? [
+          {
+            id: "general",
+            label: DEV_MSG.IF_TAB_GENERAL,
+            content: (
+              <>
                 {detail?.filterId?.stringValue ? (
                   <dl style={metaGrid}>
                     <dt>{DEV_MSG.IF_COL_GUID}</dt>
                     <dd style={{ margin: 0, ...monoCell }}>{detail.filterId.stringValue}</dd>
                   </dl>
                 ) : null}
-              </header>
+                {identityFields}
+              </>
+            ),
+          },
+          {
+            id: "rules",
+            label: DEV_MSG.IF_TAB_RULES,
+            count: draftRules.length,
+            content: rulesSection,
+          },
+        ]
+      : [];
 
-              {identityFields}
+  return (
+    <>
+      <DeveloperObjectEditor
+        testId="developer-if-detail"
+        testIdPrefix="developer-if"
+        title={!loading && detail ? title : undefined}
+        titleTestId="developer-if-detail-title"
+        backLabel={DEV_MSG.IF_BACK}
+        backAriaLabel={DEV_MSG.IF_BACK}
+        backTestId="developer-if-back"
+        onBack={onBack}
+        toolbar={!loading && detail ? saveRow : undefined}
+        banners={
+          <>
+            {error ? (
+              <div role="alert" data-testid="developer-if-detail-error" style={errorAlert}>
+                {error}
+              </div>
+            ) : null}
 
-              {saveRow}
-
-              {rulesSection}
-            </>
-          )}
-        </>
-      ) : null}
+            {notice ? (
+              <div data-testid="developer-if-editor-notice" style={{ color: "#276749" }}>
+                {notice}
+              </div>
+            ) : null}
+          </>
+        }
+        loading={
+          loading ? (
+            <div data-testid="developer-if-detail-loading">{DEV_MSG.IF_DETAIL_LOADING}</div>
+          ) : undefined
+        }
+        tabListLabel={DEV_MSG.IF_TABS_LABEL}
+        tabs={tabs}
+        activeTab={activeTab}
+        onTabChange={setActiveTab}
+      />
       <CatalogConfirmDialog
         open={confirmOpen}
         busy={busy}
@@ -692,6 +739,6 @@ export function ItemFilterDetailPanel({
         onCancel={() => setConfirmOpen(false)}
         onConfirm={() => void handleDelete()}
       />
-    </div>
+    </>
   );
 }
