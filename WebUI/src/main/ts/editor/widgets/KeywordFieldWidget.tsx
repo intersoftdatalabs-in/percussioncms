@@ -164,6 +164,18 @@ export interface KeywordFieldWidgetProps {
   onChoices?: (options: KeywordOption[]) => void;
 }
 
+/**
+ * Stable default catalog loader (#7986). A destructured inline arrow would
+ * be a new function identity on every render, re-triggering the
+ * `useEffect(..., [loadKeywords])` fetch below into a render → fetch →
+ * render loop (thousands of `GET /services/keywords` per editor open).
+ * A module-level reference keeps the default identity stable, matching
+ * {@code CommunityFieldWidget}'s `loadCommunities = listCommunities`.
+ */
+function defaultLoadKeywords(): Promise<KeywordSummary[]> {
+  return listKeywords(true);
+}
+
 export function KeywordFieldWidget({
   name,
   value,
@@ -172,7 +184,7 @@ export function KeywordFieldWidget({
   describedById,
   required,
   onChange,
-  loadKeywords = () => listKeywords(true),
+  loadKeywords = defaultLoadKeywords,
   onChoices,
 }: KeywordFieldWidgetProps): React.ReactElement {
   const [keywords, setKeywords] = useState<KeywordSummary[]>([]);

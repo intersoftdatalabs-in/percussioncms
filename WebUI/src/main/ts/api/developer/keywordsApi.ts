@@ -114,8 +114,48 @@ export async function listKeywords(
   includeChoices = true,
 ): Promise<KeywordSummary[]> {
   const q = includeChoices ? "?includeChoices=true" : "?includeChoices=false";
-  const payload = await get<unknown>(`${PATHS.KEYWORDS}${q}`);
-  return asKeywordList(payload);
+  return dedupedListKeywords(q);
+}
+
+/**
+ * Concurrent keyword-catalog readers (one editor widget per keyword field,
+ * plus the assembly overlay) share a single in-flight request so mounting N
+ * keyword fields issues one GET instead of N (#7986). Only the in-flight
+ * promise is shared — a settled request is never replayed — so catalog
+ * edits are still visible on the next mount and sequential test doubles
+ * still observe one GET per call.
+ */
+const inflightKeywordLists = new Map<string, Promise<KeywordSummary[]>>();
+
+async function dedupedListKeywords(q: string): Promise<KeywordSummary[]> {
+  const running = inflightKeywordLists.get(q);
+  if (running) {
+    return running;
+  }
+  const settle = (): void => {
+    if (inflightKeywordLists.get(q) === request) {
+      inflightKeywordLists.delete(q);
+    }
+  };
+  const request: Promise<KeywordSummary[]> = get<unknown>(
+    `${PATHS.KEYWORDS}${q}`,
+  ).then(
+    (payload) => {
+      settle();
+      return asKeywordList(payload);
+    },
+    (error: unknown) => {
+      settle();
+      throw error;
+    },
+  );
+  inflightKeywordLists.set(q, request);
+  return request;
+}
+
+/** Test seam: drop any shared in-flight catalog request (#7986). */
+export function clearKeywordsCache(): void {
+  inflightKeywordLists.clear();
 }
 
 /** GET /services/keywords/{idOrValue} */

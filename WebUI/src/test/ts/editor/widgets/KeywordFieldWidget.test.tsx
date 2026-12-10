@@ -17,7 +17,9 @@
 
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import React from "react";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { get } from "../../../../main/ts/api/client";
+import { clearKeywordsCache } from "../../../../main/ts/api/developer/keywordsApi";
 import type { KeywordSummary } from "../../../../main/ts/api/developer/types";
 import {
   catalogText,
@@ -30,6 +32,15 @@ import {
   KeywordFieldWidget,
   type KeywordOption,
 } from "../../../../main/ts/editor/widgets/KeywordFieldWidget";
+
+vi.mock("../../../../main/ts/api/client", () => ({
+  get: vi.fn(),
+  post: vi.fn(),
+  put: vi.fn(),
+  del: vi.fn(),
+}));
+
+const getMock = get as unknown as ReturnType<typeof vi.fn>;
 
 const catalog: KeywordSummary[] = [
   {
@@ -170,8 +181,73 @@ describe("keywordChoicesForField", () => {
 });
 
 describe("KeywordFieldWidget", () => {
+  beforeEach(() => {
+    clearKeywordsCache();
+    getMock.mockReset();
+  });
+
   afterEach(() => {
     cleanup();
+  });
+
+  it("fetches the catalog once for the default loader across re-renders (#7986)", async () => {
+    // Two default-loader widgets mount concurrently (one editor field each)
+    // while the first GET is still in flight: they must share it and never
+    // refetch on re-render. Before the fix the default loader was a new
+    // arrow identity per render, so the fetch effect re-ran in a loop.
+    let release!: (rows: unknown) => void;
+    const gate = new Promise<unknown>((resolve) => {
+      release = resolve;
+    });
+    getMock.mockReturnValue(gate);
+    const view = render(
+      <>
+        <KeywordFieldWidget
+          name="keywords-a"
+          value=""
+          readOnly={false}
+          onChange={vi.fn()}
+        />
+        <KeywordFieldWidget
+          name="keywords-b"
+          value=""
+          readOnly={false}
+          onChange={vi.fn()}
+        />
+      </>,
+    );
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(getMock).toHaveBeenCalledTimes(1);
+    await act(async () => {
+      release(catalog);
+      await gate;
+    });
+    await waitFor(() => {
+      expect(screen.getByTestId("editor-field-keywords-a")).toBeTruthy();
+    });
+    expect(screen.getAllByText("News").length).toBeGreaterThan(0);
+    view.rerender(
+      <>
+        <KeywordFieldWidget
+          name="keywords-a"
+          value="news"
+          readOnly={false}
+          onChange={vi.fn()}
+        />
+        <KeywordFieldWidget
+          name="keywords-b"
+          value=""
+          readOnly={false}
+          onChange={vi.fn()}
+        />
+      </>,
+    );
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(getMock).toHaveBeenCalledTimes(1);
   });
 
   it("does not publish choices when the catalog request fails", async () => {
