@@ -130,6 +130,7 @@ test.describe("Developer extension init parameters (#4624)", () => {
     await page.locator('[data-testid="developer-ex-init-value-0"]').fill("qa4624 dialog");
     await page.locator('[data-testid="developer-ex-init-apply"]').click();
     await expect(page.locator('[data-testid="developer-ex-init-dialog"]')).toHaveCount(0);
+    await page.locator('[data-testid="developer-ex-tab-params"]').click();
     await expect(page.locator('[data-testid="developer-ex-init-summary-0"]')).toContainText(
       "com.percussion.user.description",
     );

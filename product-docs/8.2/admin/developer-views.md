@@ -15,6 +15,13 @@ a classic custom URL). Admins can **create** a standard (field-criteria) view
 or a **user custom URL** view (`CustomView`), **delete** a user view, **edit
 field criteria** on a user/standard view, **update the URL** on a user
 custom URL view, and **execute** a user custom URL view from this chrome. The **name** is required, must be unique
+
+When editing an existing view, the detail view uses a Workbench-style multi-tab
+editor with a sticky header, sticky Save/Cancel/Delete toolbar, and two tabs:
+
+- **General** — View metadata, properties, field criteria (or custom URL),
+  **Execute** results panel, and design gaps.
+- **Security** — Object ACL permissions for the view.
 across views **and** searches (case-insensitive), and must not contain
 spaces, wildcards (`*` / `%`), or path characters. Name cannot be renamed
 after create. Searches stay on **Developer → Searches**. Inbox-family and

@@ -17,6 +17,14 @@ name/value pairs) on the detail panel. The **name** is required, must be
 unique (case-insensitive), and must not contain spaces, wildcards (`*` / `%`),
 or path characters. Name cannot be renamed after create.
 
+When editing an existing item filter, the detail view uses a Workbench-style
+multi-tab editor with a sticky header, sticky Save/Cancel/Delete toolbar, and
+two tabs:
+
+- **General** — GUID metadata, filter name, description, legacy authtype, and
+  parent filter.
+- **Rules** — Item-filter rule rows and per-rule parameters.
+
 Rule names are extension references (typically
 `Java/global/percussion/itemfilter/…`). This chrome is a row editor over the
 Admin REST contract — it is **not** the classic Workbench rule-builder UI.

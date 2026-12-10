@@ -278,6 +278,7 @@ test.describe("Developer Site Virtual Site source panel (#2956 / #3020)", () => 
       timeout: 15_000,
     });
 
+    await page.locator('[data-testid="developer-site-tab-source"]').click();
     const virtualSection = page.locator('[data-testid="developer-site-virtual"]');
     await expect(virtualSection).toBeVisible({ timeout: 15_000 });
     await expect(page.locator('[data-testid="developer-site-virtual-title"]')).toBeVisible();
@@ -685,6 +686,7 @@ test.describe("Developer Site Virtual Site source panel (#2956 / #3020)", () => 
       const rows = page.locator(catalogRowsSelector("developer-site-row"));
       await expect(rows.first()).toBeVisible({ timeout: 15_000 });
       await rows.first().locator('[data-testid="developer-site-open"]').click();
+      await page.locator('[data-testid="developer-site-tab-source"]').click();
       await expect(page.locator('[data-testid="developer-site-virtual-form"]')).toBeVisible({
         timeout: 20_000,
       });
@@ -762,6 +764,7 @@ test.describe("Developer Site Virtual Site source panel (#2956 / #3020)", () => 
       const rows = page.locator(catalogRowsSelector("developer-site-row"));
       await expect(rows.first()).toBeVisible({ timeout: 15_000 });
       await rows.first().locator('[data-testid="developer-site-open"]').click();
+      await page.locator('[data-testid="developer-site-tab-source"]').click();
       await expect(page.locator('[data-testid="developer-site-virtual-form"]')).toBeVisible({
         timeout: 20_000,
       });
@@ -846,6 +849,7 @@ test.describe("Developer Site Virtual Site source panel (#2956 / #3020)", () => 
       const rows = page.locator(catalogRowsSelector("developer-site-row"));
       await expect(rows.first()).toBeVisible({ timeout: 15_000 });
       await rows.first().locator('[data-testid="developer-site-open"]').click();
+      await page.locator('[data-testid="developer-site-tab-source"]').click();
       await expect(page.locator('[data-testid="developer-site-virtual-form"]')).toBeVisible({
         timeout: 20_000,
       });
@@ -933,6 +937,7 @@ test.describe("Developer Site Virtual Site source panel (#2956 / #3020)", () => 
       const rows = page.locator(catalogRowsSelector("developer-site-row"));
       await expect(rows.first()).toBeVisible({ timeout: 15_000 });
       await rows.first().locator('[data-testid="developer-site-open"]').click();
+      await page.locator('[data-testid="developer-site-tab-source"]').click();
       await expect(page.locator('[data-testid="developer-site-virtual-form"]')).toBeVisible({
         timeout: 20_000,
       });
@@ -1198,6 +1203,7 @@ test.describe("Developer Site Virtual Site source panel (#2956 / #3020)", () => 
       const rows = page.locator(catalogRowsSelector("developer-site-row"));
       await expect(rows.first()).toBeVisible({ timeout: 15_000 });
       await rows.first().locator('[data-testid="developer-site-open"]').click();
+      await page.locator('[data-testid="developer-site-tab-source"]').click();
       await expect(page.locator('[data-testid="developer-site-virtual-form"]')).toBeVisible({
         timeout: 20_000,
       });
@@ -1459,6 +1465,7 @@ test.describe("Developer Site Virtual Site source panel (#2956 / #3020)", () => 
       const rows = page.locator(catalogRowsSelector("developer-site-row"));
       await expect(rows.first()).toBeVisible({ timeout: 15_000 });
       await rows.first().locator('[data-testid="developer-site-open"]').click();
+      await page.locator('[data-testid="developer-site-tab-source"]').click();
       await expect(page.locator('[data-testid="developer-site-virtual-form"]')).toBeVisible({
         timeout: 20_000,
       });
@@ -1721,6 +1728,7 @@ test.describe("Developer Site Virtual Site source panel (#2956 / #3020)", () => 
       const rows = page.locator(catalogRowsSelector("developer-site-row"));
       await expect(rows.first()).toBeVisible({ timeout: 15_000 });
       await rows.first().locator('[data-testid="developer-site-open"]').click();
+      await page.locator('[data-testid="developer-site-tab-source"]').click();
       await expect(page.locator('[data-testid="developer-site-virtual-form"]')).toBeVisible({
         timeout: 20_000,
       });
@@ -1977,6 +1985,7 @@ test.describe("Developer Site Virtual Site source panel (#2956 / #3020)", () => 
       const rows = page.locator(catalogRowsSelector("developer-site-row"));
       await expect(rows.first()).toBeVisible({ timeout: 15_000 });
       await rows.first().locator('[data-testid="developer-site-open"]').click();
+      await page.locator('[data-testid="developer-site-tab-source"]').click();
       await expect(page.locator('[data-testid="developer-site-virtual-form"]')).toBeVisible({
         timeout: 20_000,
       });
@@ -2232,6 +2241,7 @@ test.describe("Developer Site Virtual Site source panel (#2956 / #3020)", () => 
       const rows = page.locator(catalogRowsSelector("developer-site-row"));
       await expect(rows.first()).toBeVisible({ timeout: 15_000 });
       await rows.first().locator('[data-testid="developer-site-open"]').click();
+      await page.locator('[data-testid="developer-site-tab-source"]').click();
       await expect(page.locator('[data-testid="developer-site-virtual-form"]')).toBeVisible({
         timeout: 20_000,
       });
@@ -2477,6 +2487,7 @@ test.describe("Developer Site Virtual Site source panel (#2956 / #3020)", () => 
       const rows = page.locator(catalogRowsSelector("developer-site-row"));
       await expect(rows.first()).toBeVisible({ timeout: 15_000 });
       await rows.first().locator('[data-testid="developer-site-open"]').click();
+      await page.locator('[data-testid="developer-site-tab-source"]').click();
       await expect(page.locator('[data-testid="developer-site-virtual-form"]')).toBeVisible({
         timeout: 20_000,
       });
@@ -3052,6 +3063,7 @@ test.describe("Developer Site Virtual Site source panel (#2956 / #3020)", () => 
       const rows = page.locator(catalogRowsSelector("developer-site-row"));
       await expect(rows.first()).toBeVisible({ timeout: 15_000 });
       await rows.first().locator('[data-testid="developer-site-open"]').click();
+      await page.locator('[data-testid="developer-site-tab-source"]').click();
       await expect(page.locator('[data-testid="developer-site-virtual-form"]')).toBeVisible({
         timeout: 20_000,
       });
@@ -3131,6 +3143,7 @@ test.describe("Developer Site Virtual Site source panel (#2956 / #3020)", () => 
       const rows = page.locator(catalogRowsSelector("developer-site-row"));
       await expect(rows.first()).toBeVisible({ timeout: 15_000 });
       await rows.first().locator('[data-testid="developer-site-open"]').click();
+      await page.locator('[data-testid="developer-site-tab-source"]').click();
       await expect(page.locator('[data-testid="developer-site-virtual-form"]')).toBeVisible({
         timeout: 20_000,
       });
@@ -3210,6 +3223,7 @@ test.describe("Developer Site Virtual Site source panel (#2956 / #3020)", () => 
       const rows = page.locator(catalogRowsSelector("developer-site-row"));
       await expect(rows.first()).toBeVisible({ timeout: 15_000 });
       await rows.first().locator('[data-testid="developer-site-open"]').click();
+      await page.locator('[data-testid="developer-site-tab-source"]').click();
       await expect(page.locator('[data-testid="developer-site-virtual-form"]')).toBeVisible({
         timeout: 20_000,
       });

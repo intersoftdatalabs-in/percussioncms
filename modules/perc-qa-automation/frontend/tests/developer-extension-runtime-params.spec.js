@@ -156,6 +156,7 @@ test.describe("Developer extension runtime parameters (#4607)", () => {
     await expect(page.locator('[data-testid="developer-ex-detail-loading"]')).toHaveCount(0, {
       timeout: 20_000,
     });
+    await page.locator('[data-testid="developer-ex-tab-params"]').click();
     await expect(page.locator('[data-testid="developer-ex-rtparam-name-0"]')).toHaveValue(
       "htmlParams",
     );

@@ -208,6 +208,7 @@ test.describe("Developer dialog keyboard path (#7822)", () => {
       await openExtensionsCatalog(page);
       await createExtension(page, name);
 
+      await page.locator('[data-testid="developer-ex-tab-params"]').click();
       await page.locator('[data-testid="developer-ex-init-open"]').click();
       const dialog = page.locator('[data-testid="developer-ex-init-dialog"]');
       await expect(dialog).toBeVisible({ timeout: 10_000 });

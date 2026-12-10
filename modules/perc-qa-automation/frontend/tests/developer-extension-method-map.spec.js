@@ -116,6 +116,7 @@ test.describe("Developer extension method map (#4543)", () => {
     if ((await byImmutable.count()) > 0) {
       await byImmutable.first().click();
       await expect(page.locator('[data-testid="developer-ex-detail"]')).toBeVisible();
+      await page.locator('[data-testid="developer-ex-tab-methods"]').click();
       await expect(page.locator('[data-testid="developer-ex-method-add"]')).toBeDisabled();
       await page.locator('[data-testid="developer-ex-back"]').click();
       await expect(page.locator('[data-testid="developer-ex-panel"]')).toBeVisible({
@@ -173,6 +174,7 @@ test.describe("Developer extension method map (#4543)", () => {
     await expect(page.locator('[data-testid="developer-ex-detail-loading"]')).toHaveCount(0, {
       timeout: 20_000,
     });
+    await page.locator('[data-testid="developer-ex-tab-methods"]').click();
     await expect(page.locator('[data-testid="developer-ex-method-name-0"]')).toHaveValue(
       "productVersion",
     );

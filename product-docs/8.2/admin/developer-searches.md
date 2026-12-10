@@ -12,6 +12,14 @@ tags: [admin, developer, searches]
 **Developer → Searches** lists Content Explorer search definitions (Workbench
 **Search** editor: unique name, label, type, and display format). Admins can
 **create** a standard search and **delete** a user search from this chrome.
+
+When editing an existing search, the detail view uses a Workbench-style
+multi-tab editor with a sticky header, sticky Save/Cancel/Delete toolbar, and
+two tabs:
+
+- **General** — Search metadata, properties, field criteria (or custom URL),
+  and design gaps.
+- **Security** — Object ACL permissions for the search.
 The **name** is required, must be unique across searches and views
 (case-insensitive), and must not contain spaces, wildcards (`*` / `%`), or
 path characters. Name cannot be renamed after create. Views stay on

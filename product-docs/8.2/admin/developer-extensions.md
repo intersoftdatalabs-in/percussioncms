@@ -16,6 +16,16 @@ and runtime parameters. Admins can **create**, **update**, and **delete**
 forced under `user/`. The **name** must be a valid Java identifier and is unique
 with the handler and context (duplicate FQN is **409**).
 
+When editing an existing extension, the detail view uses a Workbench-style
+multi-tab editor with a sticky header, sticky Save/Cancel/Delete toolbar, and
+three tabs:
+
+- **General** — FQN/context/version metadata, interfaces, class name,
+  deprecated flag, and design gaps.
+- **Methods** — Extension method map and per-method parameters.
+- **Parameters** — Extra initialization parameters dialog and runtime
+  parameters table.
+
 **System** extensions (`global/percussion/...`) and **handler-owned** extensions
 (`ExtensionHandler` / `Handlers`) are listed but **cannot** be updated or
 deleted here. Save and Delete stay **disabled** on those rows; a mutate or

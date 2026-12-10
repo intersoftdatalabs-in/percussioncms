@@ -100,6 +100,15 @@ See [Site configuration](id:reference-site-config) for the YAML contract.
 ### Browse Sites in Developer
 
 **Developer → Sites** lists **all** CMS Sites from `GET /services/sites` (traditional repository
+and Virtual Sites).
+
+When a site is opened, the detail view uses a Workbench-style multi-tab editor
+with a sticky header, sticky Save/Delete toolbar, and three tabs:
+
+- **General** — Site metadata, description, base URL, workflow, and design
+  gaps.
+- **Source & Nav** — Virtual Site source settings and navigation sections.
+- **Security** — Object ACL permissions for the site.
 Sites, CM1 page-based Sites, and Virtual Sites). The JSON envelope is a Jackson root-wrapped
 array (`{"SiteList":[{"name":"…",…}]}`), not an `{empty:false}` bean. Sample / demo Sites
 appear when they exist on the server (for example after **Install sample sites**). If that

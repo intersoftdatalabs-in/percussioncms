@@ -16,6 +16,13 @@ control from this chrome. The **name** is required, must be unique across
 system **and** user controls (case-insensitive), and must not contain spaces or
 wildcards (`*` / `%`). Name cannot be renamed after create.
 
+The control detail view uses a Workbench-style multi-tab editor with a sticky
+header, sticky Save/Delete toolbar (for user controls), and two tabs:
+
+- **General** — Control metadata, dimension/choice set, XSL source editor, and
+  design gaps.
+- **Parameters** — Declared control parameters table.
+
 **System** controls (packaged defaults such as `sys_EditBox`) are listed but
 **cannot** be created, edited, or deleted from this catalog. A write that
 targets a system control is **409** (packaged files are not mutated).

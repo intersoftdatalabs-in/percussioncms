@@ -13,9 +13,14 @@ import {
   withoutStaleServerConfigWriteGap,
 } from "../api/developer/serverConfigsApi";
 import type { ServerConfigDef } from "../api/developer/types";
-import { catalogColors, backButton, errorAlert, metaGrid, monoCell } from "./catalogStyles";
+import { catalogColors, errorAlert, metaGrid, monoCell } from "./catalogStyles";
 import { panelErrMsg } from "./errors";
 import { DEV_MSG } from "./messages";
+import {
+  DeveloperObjectEditor,
+  type DeveloperObjectTab,
+} from "./DeveloperObjectEditor";
+import { useDeveloperDetailActive } from "./DeveloperShellContext";
 
 const fieldStyle: React.CSSProperties = {
   display: "flex",
@@ -46,6 +51,8 @@ export function ServerConfigDetailPanel({
   onBack: () => void;
   onSaved?: (detail: ServerConfigDef) => void;
 }): React.ReactElement {
+  const [activeTab, setActiveTab] = useState<string>("content");
+  useDeveloperDetailActive(true);
   const [detail, setDetail] = useState<ServerConfigDef | null>(null);
   const [content, setContent] = useState("");
   const [error, setError] = useState<string | null>(null);
@@ -192,157 +199,172 @@ export function ServerConfigDetailPanel({
         })()
       : [];
 
-  return (
-    <div data-testid="developer-cfg-detail">
-      <button
-        type="button"
-        data-testid="developer-cfg-back"
-        aria-label={DEV_MSG.CFG_BACK}
-        style={backButton}
-        onClick={() => void handleBack()}
-      >
-        ← {DEV_MSG.CFG_BACK}
-      </button>
-
-      {error ? (
-        <div role="alert" data-testid="developer-cfg-detail-error" style={errorAlert}>
-          {error}
-        </div>
-      ) : null}
-
-      {notice ? (
-        <div
-          role="status"
-          data-testid="developer-cfg-editor-notice"
-          style={{ color: "#276749" }}
+  const actionToolbar =
+    !loading && detail ? (
+      <div style={{ display: "flex", gap: "8px", flexWrap: "wrap" }}>
+        <button
+          type="button"
+          data-testid="developer-cfg-lock"
+          aria-label={DEV_MSG.CFG_LOCK}
+          disabled={busy || heldLock}
+          onClick={() => void handleLock()}
+          style={{
+            padding: "8px 16px",
+            background: !busy && !heldLock ? catalogColors.accent : catalogColors.disabled,
+            color: "#fff",
+            border: "none",
+            borderRadius: "4px",
+            cursor: !busy && !heldLock ? "pointer" : "not-allowed",
+          }}
         >
-          {notice}
-        </div>
-      ) : null}
+          {DEV_MSG.CFG_LOCK}
+        </button>
+        <button
+          type="button"
+          data-testid="developer-cfg-unlock"
+          aria-label={DEV_MSG.CFG_UNLOCK}
+          disabled={busy || !heldLock}
+          onClick={() => void handleUnlock()}
+          style={{
+            padding: "8px 16px",
+            background: "transparent",
+            color: catalogColors.text,
+            border: `1px solid ${catalogColors.softBorder}`,
+            borderRadius: "4px",
+            cursor: busy || !heldLock ? "not-allowed" : "pointer",
+          }}
+        >
+          {DEV_MSG.CFG_UNLOCK}
+        </button>
+        <button
+          type="button"
+          data-testid="developer-cfg-save"
+          aria-label={DEV_MSG.CFG_SAVE}
+          disabled={!canSave}
+          onClick={() => void handleSave()}
+          style={{
+            padding: "8px 16px",
+            background: canSave ? catalogColors.accent : catalogColors.disabled,
+            color: "#fff",
+            border: "none",
+            borderRadius: "4px",
+            cursor: canSave ? "pointer" : "not-allowed",
+          }}
+        >
+          {DEV_MSG.CFG_SAVE}
+        </button>
+        <button
+          type="button"
+          data-testid="developer-cfg-cancel"
+          disabled={busy}
+          onClick={() => void handleBack()}
+          style={{
+            padding: "8px 16px",
+            background: "transparent",
+            color: catalogColors.text,
+            border: `1px solid ${catalogColors.softBorder}`,
+            borderRadius: "4px",
+            cursor: busy ? "not-allowed" : "pointer",
+          }}
+        >
+          {DEV_MSG.CFG_CANCEL}
+        </button>
+      </div>
+    ) : undefined;
 
-      {loading ? (
-        <div data-testid="developer-cfg-detail-loading">{DEV_MSG.CFG_DETAIL_LOADING}</div>
-      ) : null}
+  const tabs: DeveloperObjectTab[] =
+    !loading && detail
+      ? [
+          {
+            id: "content",
+            label: DEV_MSG.CFG_TAB_CONTENT,
+            content: (
+              <>
+                <dl style={metaGrid}>
+                  <dt>{DEV_MSG.CFG_COL_KEY}</dt>
+                  <dd style={{ margin: 0, ...monoCell }}>{detail.name || "—"}</dd>
+                  <dt>{DEV_MSG.CFG_COL_FILE}</dt>
+                  <dd style={{ margin: 0, ...monoCell }}>{detail.fileName || "—"}</dd>
+                  <dt>{DEV_MSG.CFG_COL_MIME}</dt>
+                  <dd style={{ margin: 0 }}>{detail.mimeType || "—"}</dd>
+                  <dt>{DEV_MSG.CFG_COL_ENC}</dt>
+                  <dd style={{ margin: 0 }}>{detail.characterEncoding || "—"}</dd>
+                </dl>
 
-      {!loading && detail ? (
+                <section data-testid="developer-cfg-content" style={fieldStyle}>
+                  <label htmlFor="cfg-content">{DEV_MSG.CFG_CONTENT}</label>
+                  <textarea
+                    id="cfg-content"
+                    data-testid="developer-cfg-content-editor"
+                    aria-label={DEV_MSG.CFG_CONTENT}
+                    style={textareaStyle}
+                    value={content}
+                    disabled={busy || !heldLock}
+                    onChange={(e) => setContent(e.target.value)}
+                    spellCheck={false}
+                  />
+                  <span style={{ color: catalogColors.muted, fontSize: "0.85rem" }}>
+                    {DEV_MSG.CFG_CONTENT_HINT}
+                  </span>
+                </section>
+
+                <p data-testid="developer-cfg-lock-status" style={{ color: catalogColors.muted }}>
+                  {heldLock ? DEV_MSG.CFG_LOCKED : DEV_MSG.CFG_LOCK_REQUIRED}
+                </p>
+
+                <section style={{ marginTop: "16px" }} data-testid="developer-cfg-gaps">
+                  <h3 style={{ fontSize: "1rem" }}>{DEV_MSG.CFG_GAPS}</h3>
+                  <ul style={{ color: catalogColors.muted, fontSize: "0.9rem" }}>
+                    {gaps.map((g, i) => (
+                      <li key={`${g}-${i}`}>{g}</li>
+                    ))}
+                  </ul>
+                </section>
+              </>
+            ),
+          },
+        ]
+      : [];
+
+  return (
+    <DeveloperObjectEditor
+      testId="developer-cfg-detail"
+      testIdPrefix="developer-cfg"
+      title={!loading && detail ? detail.displayName || detail.name || name : undefined}
+      titleTestId="developer-cfg-detail-title"
+      backLabel={DEV_MSG.CFG_BACK}
+      backAriaLabel={DEV_MSG.CFG_BACK}
+      backTestId="developer-cfg-back"
+      onBack={() => void handleBack()}
+      toolbar={actionToolbar}
+      banners={
         <>
-          <header style={{ marginBottom: "16px" }}>
-            <h2 style={{ margin: "0 0 4px" }} data-testid="developer-cfg-detail-title">
-              {detail.displayName || detail.name || name}
-            </h2>
-            <dl style={metaGrid}>
-              <dt>{DEV_MSG.CFG_COL_KEY}</dt>
-              <dd style={{ margin: 0, ...monoCell }}>{detail.name || "—"}</dd>
-              <dt>{DEV_MSG.CFG_COL_FILE}</dt>
-              <dd style={{ margin: 0, ...monoCell }}>{detail.fileName || "—"}</dd>
-              <dt>{DEV_MSG.CFG_COL_MIME}</dt>
-              <dd style={{ margin: 0 }}>{detail.mimeType || "—"}</dd>
-              <dt>{DEV_MSG.CFG_COL_ENC}</dt>
-              <dd style={{ margin: 0 }}>{detail.characterEncoding || "—"}</dd>
-            </dl>
-          </header>
+          {error ? (
+            <div role="alert" data-testid="developer-cfg-detail-error" style={errorAlert}>
+              {error}
+            </div>
+          ) : null}
 
-          <section data-testid="developer-cfg-content" style={fieldStyle}>
-            <label htmlFor="cfg-content">{DEV_MSG.CFG_CONTENT}</label>
-            <textarea
-              id="cfg-content"
-              data-testid="developer-cfg-content-editor"
-              aria-label={DEV_MSG.CFG_CONTENT}
-              style={textareaStyle}
-              value={content}
-              disabled={busy || !heldLock}
-              onChange={(e) => setContent(e.target.value)}
-              spellCheck={false}
-            />
-            <span style={{ color: catalogColors.muted, fontSize: "0.85rem" }}>
-              {DEV_MSG.CFG_CONTENT_HINT}
-            </span>
-          </section>
-
-          <p data-testid="developer-cfg-lock-status" style={{ color: catalogColors.muted }}>
-            {heldLock ? DEV_MSG.CFG_LOCKED : DEV_MSG.CFG_LOCK_REQUIRED}
-          </p>
-
-          <div style={{ display: "flex", gap: "8px", flexWrap: "wrap", marginBottom: "16px" }}>
-            <button
-              type="button"
-              data-testid="developer-cfg-lock"
-              aria-label={DEV_MSG.CFG_LOCK}
-              disabled={busy || heldLock}
-              onClick={() => void handleLock()}
-              style={{
-                padding: "8px 16px",
-                background: !busy && !heldLock ? catalogColors.accent : catalogColors.disabled,
-                color: "#fff",
-                border: "none",
-                borderRadius: "4px",
-                cursor: !busy && !heldLock ? "pointer" : "not-allowed",
-              }}
+          {notice ? (
+            <div
+              role="status"
+              data-testid="developer-cfg-editor-notice"
+              style={{ color: "#276749" }}
             >
-              {DEV_MSG.CFG_LOCK}
-            </button>
-            <button
-              type="button"
-              data-testid="developer-cfg-unlock"
-              aria-label={DEV_MSG.CFG_UNLOCK}
-              disabled={busy || !heldLock}
-              onClick={() => void handleUnlock()}
-              style={{
-                padding: "8px 16px",
-                background: "transparent",
-                color: catalogColors.text,
-                border: `1px solid ${catalogColors.softBorder}`,
-                borderRadius: "4px",
-                cursor: busy || !heldLock ? "not-allowed" : "pointer",
-              }}
-            >
-              {DEV_MSG.CFG_UNLOCK}
-            </button>
-            <button
-              type="button"
-              data-testid="developer-cfg-save"
-              aria-label={DEV_MSG.CFG_SAVE}
-              disabled={!canSave}
-              onClick={() => void handleSave()}
-              style={{
-                padding: "8px 16px",
-                background: canSave ? catalogColors.accent : catalogColors.disabled,
-                color: "#fff",
-                border: "none",
-                borderRadius: "4px",
-                cursor: canSave ? "pointer" : "not-allowed",
-              }}
-            >
-              {DEV_MSG.CFG_SAVE}
-            </button>
-            <button
-              type="button"
-              data-testid="developer-cfg-cancel"
-              disabled={busy}
-              onClick={() => void handleBack()}
-              style={{
-                padding: "8px 16px",
-                background: "transparent",
-                color: catalogColors.text,
-                border: `1px solid ${catalogColors.softBorder}`,
-                borderRadius: "4px",
-                cursor: busy ? "not-allowed" : "pointer",
-              }}
-            >
-              {DEV_MSG.CFG_CANCEL}
-            </button>
-          </div>
-
-          <section style={{ marginTop: "16px" }} data-testid="developer-cfg-gaps">
-            <h3 style={{ fontSize: "1rem" }}>{DEV_MSG.CFG_GAPS}</h3>
-            <ul style={{ color: catalogColors.muted, fontSize: "0.9rem" }}>
-              {gaps.map((g, i) => (
-                <li key={`${g}-${i}`}>{g}</li>
-              ))}
-            </ul>
-          </section>
+              {notice}
+            </div>
+          ) : null}
         </>
-      ) : null}
-    </div>
+      }
+      loading={
+        loading ? (
+          <div data-testid="developer-cfg-detail-loading">{DEV_MSG.CFG_DETAIL_LOADING}</div>
+        ) : undefined
+      }
+      tabListLabel={DEV_MSG.CFG_TABS_LABEL}
+      tabs={tabs}
+      activeTab={activeTab}
+      onTabChange={setActiveTab}
+    />
   );
 }

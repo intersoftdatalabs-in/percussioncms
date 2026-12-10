@@ -16,6 +16,10 @@ navigation, workflow, velocity macros, auth types, and related). Admins can
 configuration**. The catalog key and on-disk file name stay read-only; clients
 never supply a filesystem path.
 
+The detail view uses the shared Workbench-style editor frame with a sticky
+header, sticky Lock/Unlock/Save/Cancel toolbar, and a **Content** tab containing
+configuration metadata, body editor, lock status, and design gaps.
+
 Configuration **create** (adding new types outside the allow-list) remains a
 design gap on this surface. Locking prevents silent overwrite: save requires a
 held design-session lock; another user's lock is a **409** conflict.

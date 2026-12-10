@@ -15,9 +15,14 @@ import {
   updateApplicationFile,
 } from "../api/developer/applicationFilesApi";
 import type { ApplicationFileSummary } from "../api/developer/types";
-import { catalogColors, backButton, errorAlert, metaGrid, monoCell } from "./catalogStyles";
+import { catalogColors, errorAlert, metaGrid, monoCell } from "./catalogStyles";
 import { panelErrMsg } from "./errors";
 import { DEV_MSG } from "./messages";
+import {
+  DeveloperObjectEditor,
+  type DeveloperObjectTab,
+} from "./DeveloperObjectEditor";
+import { useDeveloperDetailActive } from "./DeveloperShellContext";
 
 /** Soft ceiling for in-browser text editing (bytes). Larger files stay read-blocked. */
 export const APPFILE_MAX_EDIT_BYTES = 2 * 1024 * 1024;
@@ -192,6 +197,8 @@ export function ApplicationFileDetailPanel({
   onSaved?: (detail: ApplicationFileSummary) => void;
 }): React.ReactElement {
   const { isAdmin } = useSpaBootstrap();
+  const [activeTab, setActiveTab] = useState<string>("content");
+  useDeveloperDetailActive(true);
   const [detail, setDetail] = useState<ApplicationFileSummary | null>(null);
   const [content, setContent] = useState("");
   const [error, setError] = useState<string | null>(null);
@@ -453,63 +460,122 @@ export function ApplicationFileDetailPanel({
     }
   }
 
-  return (
-    <div data-testid="developer-appfile-detail">
-      <button
-        type="button"
-        onClick={handleBack}
-        data-testid="developer-appfile-back"
-        aria-label={DEV_MSG.APPFILE_BACK_FILES}
-        style={backButton}
+  const lockToolbar =
+    !loading && detail ? (
+      <div
+        role="toolbar"
+        aria-label={DEV_MSG.APPFILE_LOCK_TOOLBAR}
+        data-testid="developer-appfile-lock-toolbar"
+        style={{ display: "flex", gap: "8px", flexWrap: "wrap", alignItems: "center" }}
       >
-        ← {DEV_MSG.APPFILE_BACK_FILES}
-      </button>
-
-      {error ? (
-        <div role="alert" data-testid="developer-appfile-detail-error" style={errorAlert}>
-          {error}
-        </div>
-      ) : null}
-
-      {notice ? (
+        <p style={{ margin: 0, width: "100%", color: catalogColors.muted, fontSize: "0.9rem" }}>
+          {DEV_MSG.APPFILE_LOCK_HINT}
+        </p>
         <div
           role="status"
-          data-testid="developer-appfile-editor-notice"
-          style={{ color: "#276749" }}
+          aria-live="polite"
+          data-testid="developer-appfile-lock-status"
+          style={{ marginRight: "8px", fontSize: "0.9rem" }}
         >
-          {notice}
+          {heldLock ? DEV_MSG.APPFILE_LOCKED : DEV_MSG.APPFILE_UNLOCKED}
         </div>
-      ) : null}
+        <button
+          type="button"
+          data-testid="developer-appfile-lock"
+          aria-label={DEV_MSG.APPFILE_LOCK}
+          disabled={busy || heldLock || !isAdmin}
+          onClick={() => void handleLock()}
+          style={{
+            padding: "8px 16px",
+            background: heldLock || !isAdmin ? catalogColors.disabled : catalogColors.accent,
+            color: "#fff",
+            border: "none",
+            borderRadius: "4px",
+            cursor: busy || heldLock || !isAdmin ? "not-allowed" : "pointer",
+          }}
+        >
+          {DEV_MSG.APPFILE_LOCK}
+        </button>
+        {!isBinary ? (
+          <button
+            type="button"
+            data-testid="developer-appfile-save"
+            aria-label={DEV_MSG.APPFILE_SAVE}
+            disabled={!canSave}
+            title={!isAdmin ? DEV_MSG.APPFILE_SAVE_ADMIN_ONLY : undefined}
+            onClick={() => void handleSave()}
+            style={{
+              padding: "8px 16px",
+              background: canSave ? catalogColors.accent : catalogColors.disabled,
+              color: "#fff",
+              border: "none",
+              borderRadius: "4px",
+              cursor: canSave ? "pointer" : "not-allowed",
+            }}
+          >
+            {DEV_MSG.APPFILE_SAVE}
+          </button>
+        ) : null}
+        <button
+          type="button"
+          data-testid="developer-appfile-unlock"
+          aria-label={DEV_MSG.APPFILE_UNLOCK}
+          disabled={busy || !heldLock}
+          onClick={() => void handleUnlock()}
+          style={{
+            padding: "8px 16px",
+            background: "transparent",
+            color: catalogColors.text,
+            border: `1px solid ${catalogColors.softBorder}`,
+            borderRadius: "4px",
+            cursor: busy || !heldLock ? "not-allowed" : "pointer",
+          }}
+        >
+          {DEV_MSG.APPFILE_UNLOCK}
+        </button>
+        <button
+          type="button"
+          data-testid="developer-appfile-cancel"
+          disabled={busy}
+          onClick={() => void handleBack()}
+          style={{
+            padding: "8px 16px",
+            background: "transparent",
+            color: catalogColors.text,
+            border: `1px solid ${catalogColors.softBorder}`,
+            borderRadius: "4px",
+            cursor: busy ? "not-allowed" : "pointer",
+          }}
+        >
+          {DEV_MSG.APPFILE_CANCEL}
+        </button>
+      </div>
+    ) : undefined;
 
-      {loading ? (
-        <div data-testid="developer-appfile-detail-loading">
-          {DEV_MSG.APPFILE_DETAIL_LOADING}
-        </div>
-      ) : null}
+  const tabs: DeveloperObjectTab[] =
+    !loading && detail
+      ? [
+          {
+            id: "content",
+            label: DEV_MSG.APPFILE_TAB_CONTENT,
+            content: (
+              <>
+                <dl style={metaGrid}>
+                  <dt>{DEV_MSG.APPFILE_COL_APP}</dt>
+                  <dd style={{ margin: 0, ...monoCell }}>
+                    {detail.applicationName || applicationName}
+                  </dd>
+                  <dt>{DEV_MSG.APPFILE_COL_PATH}</dt>
+                  <dd style={{ margin: 0, ...monoCell }}>{detail.path || path}</dd>
+                  <dt>{DEV_MSG.APPFILE_COL_MIME}</dt>
+                  <dd style={{ margin: 0 }}>{detail.mimeType || "—"}</dd>
+                  <dt>{DEV_MSG.APPFILE_COL_ENC}</dt>
+                  <dd style={{ margin: 0 }}>{detail.characterEncoding || "—"}</dd>
+                  <dt>{DEV_MSG.APPFILE_COL_SIZE}</dt>
+                  <dd style={{ margin: 0 }}>{formatBytes(detail.contentLength)}</dd>
+                </dl>
 
-      {!loading && detail ? (
-        <>
-          <header style={{ marginBottom: "16px" }}>
-            <h2 style={{ margin: "0 0 4px" }} data-testid="developer-appfile-detail-title">
-              {detail.name || detail.path || path}
-            </h2>
-            <dl style={metaGrid}>
-              <dt>{DEV_MSG.APPFILE_COL_APP}</dt>
-              <dd style={{ margin: 0, ...monoCell }}>
-                {detail.applicationName || applicationName}
-              </dd>
-              <dt>{DEV_MSG.APPFILE_COL_PATH}</dt>
-              <dd style={{ margin: 0, ...monoCell }}>{detail.path || path}</dd>
-              <dt>{DEV_MSG.APPFILE_COL_MIME}</dt>
-              <dd style={{ margin: 0 }}>{detail.mimeType || "—"}</dd>
-              <dt>{DEV_MSG.APPFILE_COL_ENC}</dt>
-              <dd style={{ margin: 0 }}>{detail.characterEncoding || "—"}</dd>
-              <dt>{DEV_MSG.APPFILE_COL_SIZE}</dt>
-              <dd style={{ margin: 0 }}>{formatBytes(detail.contentLength)}</dd>
-            </dl>
-          </header>
-
-          {!tooLarge && !isBinary ? (
+                {!tooLarge && !isBinary ? (
             <section data-testid="developer-appfile-content" style={fieldStyle}>
               <label htmlFor="appfile-content">{DEV_MSG.APPFILE_CONTENT}</label>
               <textarea
@@ -593,115 +659,71 @@ export function ApplicationFileDetailPanel({
             </section>
           ) : null}
 
-          <div
-            role="toolbar"
-            aria-label={DEV_MSG.APPFILE_LOCK_TOOLBAR}
-            data-testid="developer-appfile-lock-toolbar"
-            style={{ display: "flex", gap: "8px", flexWrap: "wrap", marginBottom: "16px", alignItems: "center" }}
-          >
-            <p style={{ margin: 0, width: "100%", color: catalogColors.muted, fontSize: "0.9rem" }}>
-              {DEV_MSG.APPFILE_LOCK_HINT}
-            </p>
-            <div
-              role="status"
-              aria-live="polite"
-              data-testid="developer-appfile-lock-status"
-              style={{ marginRight: "8px", fontSize: "0.9rem" }}
-            >
-              {heldLock ? DEV_MSG.APPFILE_LOCKED : DEV_MSG.APPFILE_UNLOCKED}
-            </div>
-            <button
-              type="button"
-              data-testid="developer-appfile-lock"
-              aria-label={DEV_MSG.APPFILE_LOCK}
-              disabled={busy || heldLock || !isAdmin}
-              onClick={() => void handleLock()}
-              style={{
-                padding: "8px 16px",
-                background: heldLock || !isAdmin ? catalogColors.disabled : catalogColors.accent,
-                color: "#fff",
-                border: "none",
-                borderRadius: "4px",
-                cursor: busy || heldLock || !isAdmin ? "not-allowed" : "pointer",
-              }}
-            >
-              {DEV_MSG.APPFILE_LOCK}
-            </button>
-            {!isBinary ? (
-              <button
-                type="button"
-                data-testid="developer-appfile-save"
-                aria-label={DEV_MSG.APPFILE_SAVE}
-                disabled={!canSave}
-                title={!isAdmin ? DEV_MSG.APPFILE_SAVE_ADMIN_ONLY : undefined}
-                onClick={() => void handleSave()}
-                style={{
-                  padding: "8px 16px",
-                  background: canSave ? catalogColors.accent : catalogColors.disabled,
-                  color: "#fff",
-                  border: "none",
-                  borderRadius: "4px",
-                  cursor: canSave ? "pointer" : "not-allowed",
-                }}
-              >
-                {DEV_MSG.APPFILE_SAVE}
-              </button>
-            ) : null}
-            <button
-              type="button"
-              data-testid="developer-appfile-unlock"
-              aria-label={DEV_MSG.APPFILE_UNLOCK}
-              disabled={busy || !heldLock}
-              onClick={() => void handleUnlock()}
-              style={{
-                padding: "8px 16px",
-                background: "transparent",
-                color: catalogColors.text,
-                border: `1px solid ${catalogColors.softBorder}`,
-                borderRadius: "4px",
-                cursor: busy || !heldLock ? "not-allowed" : "pointer",
-              }}
-            >
-              {DEV_MSG.APPFILE_UNLOCK}
-            </button>
-            <button
-              type="button"
-              data-testid="developer-appfile-cancel"
-              disabled={busy}
-              onClick={() => void handleBack()}
-              style={{
-                padding: "8px 16px",
-                background: "transparent",
-                color: catalogColors.text,
-                border: `1px solid ${catalogColors.softBorder}`,
-                borderRadius: "4px",
-                cursor: busy ? "not-allowed" : "pointer",
-              }}
-            >
-              {DEV_MSG.APPFILE_CANCEL}
-            </button>
-          </div>
+                {!isAdmin ? (
+                  <div
+                    role="status"
+                    data-testid="developer-appfile-admin-hint"
+                    style={{ color: catalogColors.muted, fontSize: "0.9rem", marginBottom: "12px" }}
+                  >
+                    {DEV_MSG.APPFILE_SAVE_ADMIN_ONLY}
+                  </div>
+                ) : null}
 
-          {!isAdmin ? (
-            <div
-              role="status"
-              data-testid="developer-appfile-admin-hint"
-              style={{ color: catalogColors.muted, fontSize: "0.9rem", marginBottom: "12px" }}
-            >
-              {DEV_MSG.APPFILE_SAVE_ADMIN_ONLY}
+                <section style={{ marginTop: "16px" }} data-testid="developer-appfile-gaps">
+                  <h3 style={{ fontSize: "1rem" }}>{DEV_MSG.APPFILE_GAPS}</h3>
+                  <ul style={{ color: catalogColors.muted, fontSize: "0.9rem" }}>
+                    {gaps.map((g, i) => (
+                      <li key={`${g}-${i}`}>{g}</li>
+                    ))}
+                  </ul>
+                </section>
+              </>
+            ),
+          },
+        ]
+      : [];
+
+  return (
+    <DeveloperObjectEditor
+      testId="developer-appfile-detail"
+      testIdPrefix="developer-appfile"
+      title={!loading && detail ? detail.name || detail.path || path : undefined}
+      titleTestId="developer-appfile-detail-title"
+      backLabel={DEV_MSG.APPFILE_BACK_FILES}
+      backAriaLabel={DEV_MSG.APPFILE_BACK_FILES}
+      backTestId="developer-appfile-back"
+      onBack={() => void handleBack()}
+      toolbar={lockToolbar}
+      banners={
+        <>
+          {error ? (
+            <div role="alert" data-testid="developer-appfile-detail-error" style={errorAlert}>
+              {error}
             </div>
           ) : null}
 
-          <section style={{ marginTop: "16px" }} data-testid="developer-appfile-gaps">
-            <h3 style={{ fontSize: "1rem" }}>{DEV_MSG.APPFILE_GAPS}</h3>
-            <ul style={{ color: catalogColors.muted, fontSize: "0.9rem" }}>
-              {gaps.map((g, i) => (
-                <li key={`${g}-${i}`}>{g}</li>
-              ))}
-            </ul>
-          </section>
+          {notice ? (
+            <div
+              role="status"
+              data-testid="developer-appfile-editor-notice"
+              style={{ color: "#276749" }}
+            >
+              {notice}
+            </div>
+          ) : null}
         </>
-      ) : null}
-    </div>
+      }
+      loading={
+        loading ? (
+          <div data-testid="developer-appfile-detail-loading">
+            {DEV_MSG.APPFILE_DETAIL_LOADING}
+          </div>
+        ) : undefined
+      }
+      tabListLabel={DEV_MSG.APPFILE_TABS_LABEL}
+      tabs={tabs}
+      activeTab={activeTab}
+      onTabChange={setActiveTab}
+    />
   );
 }

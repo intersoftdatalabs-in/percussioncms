@@ -135,6 +135,7 @@ test.describe("Developer CE control update/delete (#4214 / UI-01)", () => {
     );
     await expect(page.locator('[data-testid="developer-ctl-system-readonly"]')).toBeVisible();
     // UI-TABLE-01 residual (#6715): params render via shared SimpleCatalogTable.
+    await page.locator('[data-testid="developer-ctl-tab-params"]').click();
     await expect(page.locator('[data-testid="developer-ctl-params-table"]')).toBeVisible();
     await expect(page.locator('[data-testid="developer-ctl-param-row-0"]')).toBeVisible();
     await page
