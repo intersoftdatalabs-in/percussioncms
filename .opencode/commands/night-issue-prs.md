@@ -471,7 +471,7 @@ Create labels if missing (`gh label create`).
 - Skipping the Report-phase worktree cleanup sweep (HARD GATE — merged/closed PR worktrees must be removed in-run, not left for later).
 - `rm -rf` on a worktree directory (always `git worktree remove [--force]` + `git worktree prune`).
 - Approving your own review threads (always inline reply + `resolveReviewThread`).
-- Approving or merging your own-model-only Work PRs (same `model:*`, no other operator) — except via the dual-model trigger (Erlang LGTM + recorded `agy` `gemini-pro-orchestrator-neon` / `codex` fallback zero in-diff P0/P1 + green checks; owner direction 2026-12-02). Never skip spawning Phase 8 `erlang-review` on open own-model PRs: `erlang-review` runs `agy` (`codex` fallback) to produce that dual-model evidence.
+- Approving or merging your own-model-only Work PRs (same `model:*`, no other operator) — except via the dual-model trigger (Erlang LGTM + recorded `agy` `gemini-pro-orchestrator-neon` / `codex` fallback zero in-diff `[BLOCK]` findings + green checks; owner direction 2026-12-02). Never skip spawning Phase 8 `erlang-review` on open own-model PRs: `erlang-review` runs `agy` (`codex` fallback) to produce that dual-model evidence.
 - Performing Erlang in the host or Peer agent's own voice (always spawn `erlang-review`). Work runs the Erlang CLI before opening a PR but must not self-APPROVE or self-merge.
 - Skipping other-model merge because GitHub login equals the PR author.
 
