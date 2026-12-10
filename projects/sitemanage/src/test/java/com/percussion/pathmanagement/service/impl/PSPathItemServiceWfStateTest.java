@@ -38,6 +38,7 @@ import com.percussion.pathmanagement.service.IPSPathService.PSPathServiceExcepti
 import com.percussion.services.contentmgr.IPSContentMgr;
 import com.percussion.services.workflow.IPSWorkflowService;
 import com.percussion.share.dao.IPSFolderHelper;
+import com.percussion.share.dao.PSFolderPathUtils;
 import com.percussion.share.data.PSItemProperties;
 import com.percussion.share.service.IPSIdMapper;
 import com.percussion.ui.service.IPSListViewHelper;
@@ -181,7 +182,10 @@ class PSPathItemServiceWfStateTest {
     when(itemWorkflowService.getWorkflowId("Default Workflow")).thenReturn(5);
     when(itemWorkflowService.getStateId("Default Workflow", "")).thenReturn(-1);
     when(folderHelper.concatPath(anyString(), anyString()))
-        .thenAnswer(inv -> inv.getArgument(0, String.class) + "/" + inv.getArgument(1, String.class));
+        .thenAnswer(
+            inv ->
+                PSFolderPathUtils.concatPath(
+                    inv.getArgument(0, String.class), inv.getArgument(1, String.class)));
   }
 
   private static PSItemByWfStateRequest request() {
