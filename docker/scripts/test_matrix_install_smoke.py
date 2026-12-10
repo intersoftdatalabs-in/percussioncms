@@ -2386,6 +2386,7 @@ class SqlServerDatabaseInitTests(unittest.TestCase):
         joined = " ".join(argv)
         self.assertIn("IF DB_ID(N'percdb') IS NULL CREATE DATABASE [percdb]", joined)
         self.assertIn("$MSSQL_SA_PASSWORD", joined)
+        self.assertIn(" -b ", joined)
 
     def test_ensure_sqlserver_database_rejects_invalid_db_name(self):
         with self.assertRaises(ValueError):

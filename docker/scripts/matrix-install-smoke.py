@@ -884,7 +884,7 @@ def _ensure_sqlserver_database(
         container,
         "/bin/sh",
         "-c",
-        '/opt/mssql-tools18/bin/sqlcmd -S localhost -U "$1" -P "$MSSQL_SA_PASSWORD" -C -Q "$2"',
+        '/opt/mssql-tools18/bin/sqlcmd -S localhost -U "$1" -P "$MSSQL_SA_PASSWORD" -C -b -Q "$2"',
         "_",
         db_user,
         sql,

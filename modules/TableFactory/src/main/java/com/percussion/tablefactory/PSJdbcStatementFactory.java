@@ -1579,26 +1579,26 @@ public class PSJdbcStatementFactory {
       coldef = coldef.replace(column.getName(), "");
       buf.append(coldef);
     } else if (PSSqlHelper.isPostgres(dbmsDef.getDriver())) {
-      // ALTER TABLE [table] ALTER COLUMN [column] TYPE [type] (without NULL/NOT NULL)
-      String coldef = column.getSqlDef(dbmsDef);
-      String prefix = column.getName();
-      if (coldef.regionMatches(true, 0, prefix, 0, prefix.length())) {
-        coldef = coldef.substring(prefix.length()).trim();
-      }
-      String upper = coldef.toUpperCase(java.util.Locale.ROOT);
-      if (upper.endsWith(" NOT NULL")) {
-        coldef = coldef.substring(0, coldef.length() - " NOT NULL".length()).trim();
-      } else if (upper.endsWith(" NULL")) {
-        coldef = coldef.substring(0, coldef.length() - " NULL".length()).trim();
-      }
-      buf.append("ALTER TABLE ");
-      buf.append(tableName);
-      buf.append(" ALTER COLUMN ");
-      buf.append(column.getName());
-      buf.append(" TYPE ");
-      buf.append(coldef);
+      return buildPostgresAlterColumnSql(dbmsDef, tableName, column);
     }
     return buf.toString();
+  }
+
+  private static String buildPostgresAlterColumnSql(
+      PSJdbcDbmsDef dbmsDef, String tableName, PSJdbcColumnDef column) {
+    // ALTER TABLE [table] ALTER COLUMN [column] TYPE [type] (without NULL/NOT NULL)
+    String coldef = column.getSqlDef(dbmsDef);
+    String prefix = column.getName();
+    if (coldef.regionMatches(true, 0, prefix, 0, prefix.length())) {
+      coldef = coldef.substring(prefix.length()).trim();
+    }
+    String upper = coldef.toUpperCase(java.util.Locale.ROOT);
+    if (upper.endsWith(" NOT NULL")) {
+      coldef = coldef.substring(0, coldef.length() - " NOT NULL".length()).trim();
+    } else if (upper.endsWith(" NULL")) {
+      coldef = coldef.substring(0, coldef.length() - " NULL".length()).trim();
+    }
+    return "ALTER TABLE " + tableName + " ALTER COLUMN " + column.getName() + " TYPE " + coldef;
   }
 
   /**
