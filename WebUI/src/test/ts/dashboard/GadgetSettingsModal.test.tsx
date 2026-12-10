@@ -56,6 +56,20 @@ describe("GadgetSettingsModal", () => {
     expect(screen.getByTestId("gadget-settings-field-title")).toBeDefined();
   });
 
+  it("should offer Title for the Welcome tile (consumed by WelcomeWidget, issue #8020)", () => {
+    render(
+      <GadgetSettingsModal
+        isOpen={true}
+        gadgetId="welcome"
+        gadgetName="Welcome"
+        onSave={mockOnSave}
+        onClose={mockOnClose}
+      />,
+    );
+    expect(screen.getByTestId("gadget-settings-modal")).toBeDefined();
+    expect(screen.getByTestId("gadget-settings-field-title")).toBeDefined();
+  });
+
   it("should render site field for forms-tracker with the saved value", () => {
     render(
       <GadgetSettingsModal

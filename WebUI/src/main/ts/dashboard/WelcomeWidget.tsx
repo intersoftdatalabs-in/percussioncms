@@ -28,20 +28,23 @@ import { styles } from "./dashboard.styles";
 
 export interface WelcomeWidgetProps {
   userName?: string;
+  title?: string;
 }
 
 export const WelcomeWidget: React.FC<WelcomeWidgetProps> = ({
   userName = message(MSG.USER_DEFAULT_NAME),
+  title,
 }) => {
   const now = new Date();
   const hour = now.getHours();
   let greetingKey: string = MSG.WELCOME_GREETING_MORNING;
   if (hour >= 12 && hour < 18) greetingKey = MSG.WELCOME_GREETING_AFTERNOON;
   if (hour >= 18) greetingKey = MSG.WELCOME_GREETING_EVENING;
+  const heading = title ?? message(MSG.GADGET_WELCOME);
 
   return (
     <div style={styles.widget}>
-      <h3 style={styles.widgetTitle}>{message(MSG.GADGET_WELCOME)}</h3>
+      <h3 style={styles.widgetTitle}>{heading}</h3>
       <div style={styles.widgetContent}>
         <p>
           {message(greetingKey)}, <strong>{userName}</strong>!
