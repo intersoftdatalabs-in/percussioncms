@@ -22,6 +22,7 @@ import com.percussion.itemmanagement.data.PSItemDates;
 import com.percussion.itemmanagement.data.PSItemCreateRequest;
 import com.percussion.itemmanagement.data.PSItemCreateResult;
 import com.percussion.itemmanagement.data.PSItemEditorBinaryMeta;
+import com.percussion.itemmanagement.data.PSItemEditorField;
 import com.percussion.itemmanagement.data.PSItemEditorFields;
 import com.percussion.itemmanagement.data.PSItemRevisionCompareResult;
 import com.percussion.itemmanagement.data.PSRevisionsSummary;
@@ -59,6 +60,23 @@ public interface IPSItemService {
    * positive and does not match the live tip, the implementation throws HTTP 409.
    */
   PSItemEditorFields saveEditorFields(String id, PSItemEditorFields req)
+      throws PSItemServiceException;
+
+  /**
+   * Advisory per-field server validation for the React editor async
+   * field check (#7960, parent #4532). Runs the same save-time guards as
+   * {@link #saveEditorFields} for one submitted field — embedded NUL,
+   * numeric / yes-no shape, and link-target resolution — without persisting
+   * anything, without requiring a checkout, and without a revision check.
+   * Required-ness stays a save-time concern; a blank value validates so
+   * optional clears never raise a server error here.
+   *
+   * @param id item id or GUID, must not be blank; the item must exist
+   * @param req single field to validate (name, value, dataType); must not be null
+   * @return the submitted field, link values normalized as on save
+   * @throws PSItemServiceException (HTTP 400/404) when the value is rejected
+   */
+  PSItemEditorField validateEditorField(String id, PSItemEditorField req)
       throws PSItemServiceException;
 
   /**
