@@ -4402,6 +4402,7 @@ describe("ContentTypeDetailPanel", () => {
         (screen.getByTestId("developer-ct-set-label-edit") as HTMLButtonElement).disabled,
       ).toBe(false);
     });
+    fireEvent.click(screen.getByTestId("developer-ct-tab-properties"));
   }
 
   it("focuses the label input when the editor opens (#6747)", async () => {
@@ -4462,7 +4463,9 @@ describe("ContentTypeDetailPanel", () => {
       expect(screen.queryByTestId("developer-ct-set-label-editor")).toBeNull();
     });
     expect(updateContentTypeDetail).toHaveBeenCalledWith("percPage", { label: "note" });
-    expect(screen.getByTestId("developer-ct-set-label-edit")).toHaveFocus();
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-ct-set-label-edit")).toHaveFocus();
+    });
     expect(screen.getByTestId("developer-ct-set-label-notice")).toHaveAttribute(
       "role",
       "status",
@@ -4529,10 +4532,44 @@ describe("ContentTypeDetailPanel", () => {
     expect(updateContentTypeDetail).toHaveBeenCalledWith("percPage", {
       description: "note",
     });
-    expect(screen.getByTestId("developer-ct-set-description-edit")).toHaveFocus();
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-ct-set-description-edit")).toHaveFocus();
+    });
     expect(screen.getByTestId("developer-ct-set-description-notice")).toHaveAttribute(
       "role",
       "status",
+    );
+  });
+
+  it("defaults to Fields tab and preserves unsaved edits across tab switches", async () => {
+    getContentTypeDetail.mockResolvedValue(sampleDetail);
+    render(<ContentTypeDetailPanel idOrName="percPage" onBack={() => undefined} />);
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-ct-fields-table")).toBeTruthy();
+    });
+    expect(screen.getByTestId("developer-ct-tab-fields")).toHaveAttribute("aria-selected", "true");
+    expect(screen.getByTestId("developer-ct-tab-field-config")).toBeTruthy();
+    expect(screen.getByTestId("developer-ct-tab-child-sets")).toBeTruthy();
+    expect(screen.getByTestId("developer-ct-tab-associations")).toBeTruthy();
+    expect(screen.getByTestId("developer-ct-tab-properties")).toBeTruthy();
+    expect(screen.getByTestId("developer-ct-tab-security")).toBeTruthy();
+
+    fireEvent.click(screen.getByTestId("developer-ct-lock"));
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-ct-lock-status").textContent).toMatch(/Locked by you/i);
+    });
+
+    fireEvent.click(screen.getByTestId("developer-ct-tab-properties"));
+    const labelInput = screen.getByTestId("developer-ct-label") as HTMLInputElement;
+    fireEvent.change(labelInput, { target: { value: "Edited Label" } });
+
+    fireEvent.click(screen.getByTestId("developer-ct-tab-fields"));
+    expect(screen.getByTestId("developer-ct-tabpanel-fields")).not.toHaveAttribute("hidden");
+    expect(screen.getByTestId("developer-ct-tabpanel-properties")).toHaveAttribute("hidden");
+
+    fireEvent.click(screen.getByTestId("developer-ct-tab-properties"));
+    expect((screen.getByTestId("developer-ct-label") as HTMLInputElement).value).toBe(
+      "Edited Label",
     );
   });
 });

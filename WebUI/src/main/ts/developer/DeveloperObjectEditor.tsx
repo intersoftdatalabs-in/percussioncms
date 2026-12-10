@@ -160,6 +160,7 @@ export function DeveloperObjectEditor({
           <button
             type="button"
             data-testid={backTestId}
+            aria-label={backLabel}
             onClick={onBack}
             style={{ ...backButton, marginBottom: 0 }}
           >

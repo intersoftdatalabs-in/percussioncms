@@ -126,6 +126,7 @@ test.describe("Developer content type detail non-array lists (#3712)", () => {
 
       if (await detail.isVisible()) {
         await expect(page.locator('[data-testid="developer-ct-fields-table"]')).toBeVisible();
+        await page.locator('[data-testid="developer-ct-tab-properties"]').click();
         const gaps = page.locator('[data-testid="developer-ct-gaps"]');
         if (await gaps.isVisible()) {
           const text = (await gaps.innerText()).trim();

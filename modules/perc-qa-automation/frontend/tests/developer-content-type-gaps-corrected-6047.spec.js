@@ -144,6 +144,7 @@ async function openPackagedContentTypeDetail(page) {
   await expect(page.locator('[data-testid="developer-ct-detail"]')).toBeVisible({
     timeout: 20_000,
   });
+  await page.locator('[data-testid="developer-ct-tab-properties"]').click();
   return rowName;
 }
 

@@ -320,6 +320,7 @@ test.describe("Developer Object ACL product path (#2642 / #2605 B5) @object-acl-
     const guidCell = page.locator('[data-testid="developer-ct-detail-guid"]');
     await expect(guidCell).toBeVisible({ timeout: 15_000 });
     const guidText = (await guidCell.innerText()).trim();
+    await page.locator('[data-testid="developer-ct-tab-security"]').click();
     const mode = await assertLayeredObjectAcl(
       page,
       "developer-ct-acl",

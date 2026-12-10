@@ -142,6 +142,7 @@ async function openPercPageDetail(page) {
   await expect(page.locator('[data-testid="developer-ct-lock"]')).toBeEnabled({
     timeout: 30_000,
   });
+  await page.locator('[data-testid="developer-ct-tab-associations"]').click();
   await expect(page.locator('[data-testid="developer-ct-workflows"]')).toBeVisible({
     timeout: 30_000,
   });

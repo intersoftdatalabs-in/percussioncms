@@ -112,6 +112,7 @@ async function openFirstContentTypeDetail(page) {
       `Content type detail error: ${(await detailError.innerText()).trim()}`,
     );
   }
+  await page.locator('[data-testid="developer-ct-tab-properties"]').click();
   return detail;
 }
 

@@ -149,7 +149,16 @@ import {
 import { CT_FIELD_SEARCHABLE_MSG } from "./contentTypeFieldSearchableMessages";
 import { panelErrMsg } from "./errors";
 import { DEV_MSG } from "./messages";
-import { catalogColors, tableHeaderRow, tableRow } from "./catalogStyles";
+import {
+  catalogColors,
+  detailSectionGroup,
+  tableHeaderRow,
+  tableRow,
+} from "./catalogStyles";
+import {
+  DeveloperObjectEditor,
+  type DeveloperObjectTab,
+} from "./DeveloperObjectEditor";
 
 
 const inputStyle: React.CSSProperties = {
@@ -542,6 +551,7 @@ export function ContentTypeDetailPanel({
   onSaved?: () => void;
 }): React.ReactElement {
   const [detail, setDetail] = useState<ContentTypeDetail | null>(null);
+  const [activeTab, setActiveTab] = useState<string>("fields");
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -2463,67 +2473,40 @@ export function ContentTypeDetailPanel({
     }
   }
 
-  return (
-    <div data-testid="developer-ct-detail">
-      <button
-        type="button"
-        onClick={() => void handleBack()}
-        data-testid="developer-ct-back"
-        aria-label={DEV_MSG.CT_BACK}
+  useEffect(() => {
+    setActiveTab("fields");
+  }, [idOrName]);
+
+  const lockToolbar = (
+    <div
+      role="toolbar"
+      aria-label={DEV_MSG.CT_LOCK_TOOLBAR}
+      data-testid="developer-ct-lock-toolbar"
+      style={{
+        display: "flex",
+        flexWrap: "wrap",
+        gap: "8px",
+        alignItems: "center",
+        background: catalogColors.surface,
+      }}
+    >
+      <span
+        role="status"
+        aria-live="polite"
+        data-testid="developer-ct-lock-status"
+        title={DEV_MSG.CT_LOCK_HINT}
         style={{
-          marginBottom: "12px",
-          background: "transparent",
-          border: `1px solid ${catalogColors.softBorder}`,
-          borderRadius: "4px",
-          padding: "6px 12px",
-          cursor: "pointer",
+          padding: "4px 10px",
+          borderRadius: "12px",
+          fontSize: "0.82rem",
+          fontWeight: 600,
+          background: heldLock ? "#e6fffa" : "#edf2f7",
+          color: heldLock ? "#234e52" : catalogColors.muted,
+          border: `1px solid ${heldLock ? "#81e6d9" : catalogColors.headerBorder}`,
         }}
       >
-        ← {DEV_MSG.CT_BACK}
-      </button>
-
-      {error ? (
-        <div role="alert" data-testid="developer-ct-detail-error" style={{ color: catalogColors.error }}>
-          {error}
-        </div>
-      ) : null}
-      {notice ? (
-        <div data-testid="developer-ct-detail-notice" style={{ color: "#276749" }}>
-          {notice}
-        </div>
-      ) : null}
-
-      {/* Always mount lock/enabled/hide-from-menu/search-indexing/template chrome so Playwright
-          and operators see it before GET detail finishes and without scrolling
-          past the fields table (#3834 #3835 #3836 #4035 #6935). */}
-      <div
-        role="toolbar"
-        aria-label={DEV_MSG.CT_LOCK_TOOLBAR}
-        data-testid="developer-ct-lock-toolbar"
-        style={{
-          marginBottom: "16px",
-          display: "flex",
-          flexWrap: "wrap",
-          gap: "8px",
-          alignItems: "center",
-          position: "sticky",
-          top: 0,
-          zIndex: 2,
-          background: catalogColors.surface,
-          padding: "8px 0",
-        }}
-      >
-        <p style={{ margin: 0, width: "100%", color: catalogColors.muted, fontSize: "0.9rem" }}>
-          {DEV_MSG.CT_LOCK_HINT}
-        </p>
-        <div
-          role="status"
-          aria-live="polite"
-          data-testid="developer-ct-lock-status"
-          style={{ marginRight: "8px", fontSize: "0.9rem" }}
-        >
-          {heldLock ? DEV_MSG.CT_LOCKED : DEV_MSG.CT_UNLOCKED}
-        </div>
+        {heldLock ? DEV_MSG.CT_LOCKED : DEV_MSG.CT_UNLOCKED}
+      </span>
         <button
           type="button"
           data-testid="developer-ct-lock"
@@ -2627,985 +2610,34 @@ export function ContentTypeDetailPanel({
         >
           {DEV_MSG.CT_DELETE}
         </button>
-        <label style={{ display: "flex", alignItems: "center", gap: 8, marginLeft: "8px" }}>
-          <input
-            type="checkbox"
-            data-testid="developer-ct-enabled"
-            aria-label={DEV_MSG.CT_FORM_ENABLED}
-            checked={enabled}
-            onChange={() => {
-              if (!canEdit) {
-                return;
-              }
-              setEnabled((v) => !v);
-            }}
-            disabled={!canEdit}
-          />
-          {DEV_MSG.CT_FORM_ENABLED}
-        </label>
-        <label style={{ display: "flex", alignItems: "center", gap: 8, marginLeft: "8px" }}>
-          <input
-            type="checkbox"
-            data-testid="developer-ct-hide-from-menu"
-            aria-label={DEV_MSG.CT_FORM_HIDE_FROM_MENU}
-            checked={hideFromMenu}
-            onChange={() => {
-              if (!canEdit) {
-                return;
-              }
-              setHideFromMenu((v) => !v);
-            }}
-            disabled={!canEdit}
-          />
-          {DEV_MSG.CT_FORM_HIDE_FROM_MENU}
-        </label>
-        <label style={{ display: "flex", alignItems: "center", gap: 8 }}>
-          <input
-            type="checkbox"
-            data-testid="developer-ct-search-indexing"
-            aria-label={DEV_MSG.CT_FORM_SEARCH_INDEXING}
-            checked={searchIndexing}
-            onChange={() => {
-              if (!canEdit) {
-                return;
-              }
-              setSearchIndexing((v) => !v);
-            }}
-            disabled={!canEdit}
-          />
-          {DEV_MSG.CT_FORM_SEARCH_INDEXING}
-        </label>
-        {searchIndexingLoadError ? (
-          <span
-            data-testid="developer-ct-search-indexing-load-error"
-            role="status"
-            style={{ color: catalogColors.error, fontSize: "0.85rem" }}
-          >
-            {searchIndexingLoadError}
-          </span>
-        ) : null}
-      </div>
+    </div>
+  );
 
-      <section style={{ marginBottom: "16px" }} data-testid="developer-ct-icon">
-        <h3 style={{ fontSize: "1rem" }}>{DEV_MSG.CT_ICON}</h3>
-        <p style={{ color: catalogColors.muted, fontSize: "0.9rem" }}>{DEV_MSG.CT_ICON_HINT}</p>
-        {iconError ? (
-          <p
-            id="developer-ct-icon-load-error-text"
-            role="status"
-            data-testid="developer-ct-icon-error"
-            style={{ color: catalogColors.error }}
-          >
-            {iconError}
-          </p>
-        ) : null}
-        <div
-          style={{
-            display: "grid",
-            gridTemplateColumns: "minmax(12rem, 16rem) 1fr",
-            gap: "8px",
-            alignItems: "end",
-          }}
-        >
-          <div>
-            <label htmlFor="ct-icon-source" style={{ display: "block", marginBottom: 4 }}>
-              {DEV_MSG.CT_ICON_SOURCE}
-            </label>
-            <select
-              id="ct-icon-source"
-              data-testid="developer-ct-icon-source"
-              aria-label={DEV_MSG.CT_ICON_SOURCE}
-              aria-describedby={iconError ? "developer-ct-icon-load-error-text" : undefined}
-              style={inputStyle}
-              value={iconSource}
-              disabled={!canEdit}
-              onChange={(e) => {
-                if (!canEdit) {
-                  return;
-                }
-                const next = normalizeContentTypeIconSource(e.target.value);
-                iconTouchedRef.current = true;
-                setIconSource(next);
-                if (next === CONTENT_TYPE_ICON_NONE) {
-                  setIconValue("");
-                }
-                setNotice(null);
-              }}
-            >
-              <option value={CONTENT_TYPE_ICON_NONE}>{DEV_MSG.CT_ICON_NONE}</option>
-              <option value={CONTENT_TYPE_ICON_SPECIFIED}>{DEV_MSG.CT_ICON_SPECIFIED}</option>
-              <option value={CONTENT_TYPE_ICON_FROM_FILE_FIELD}>
-                {DEV_MSG.CT_ICON_FROM_FILE_FIELD}
-              </option>
-            </select>
-          </div>
-          <div>
-            <label htmlFor="ct-icon-value" style={{ display: "block", marginBottom: 4 }}>
-              {DEV_MSG.CT_ICON_VALUE}
-            </label>
-            <input
-              id="ct-icon-value"
-              type="text"
-              autoComplete="off"
-              list="ct-icon-file-fields"
-              data-testid="developer-ct-icon-value"
-              aria-label={DEV_MSG.CT_ICON_VALUE}
-              aria-describedby={iconError ? "developer-ct-icon-load-error-text" : undefined}
-              style={inputStyle}
-              placeholder={DEV_MSG.CT_ICON_VALUE_PLACEHOLDER}
-              value={iconValue}
-              disabled={!canEdit || iconSource === CONTENT_TYPE_ICON_NONE}
-              readOnly={!canEdit || iconSource === CONTENT_TYPE_ICON_NONE}
-              onChange={(e) => {
-                if (!canEdit || iconSource === CONTENT_TYPE_ICON_NONE) {
-                  return;
-                }
-                iconTouchedRef.current = true;
-                setIconValue(e.target.value);
-                setNotice(null);
-              }}
-            />
-            <datalist id="ct-icon-file-fields">
-              {fieldRows
-                .filter((f) => {
-                  if (!f.name) return false;
-                  const dt = (f.dataType || "").toLowerCase();
-                  const control = (f.control || "").toLowerCase();
-                  return (
-                    dt === "binary" ||
-                    dt === "image" ||
-                    dt === "file" ||
-                    control.includes("file") ||
-                    control.includes("image")
-                  );
-                })
-                .map((f) => (
-                  <option key={fieldKey(f)} value={f.name || ""}>
-                    {f.label || f.name}
-                  </option>
-                ))}
-            </datalist>
-          </div>
+  const banners = (
+    <>
+      {error ? (
+        <div role="alert" data-testid="developer-ct-detail-error" style={{ color: catalogColors.error }}>
+          {error}
         </div>
-      </section>
-
-      <div style={{ fontFamily: "monospace", color: catalogColors.muted, marginBottom: "12px" }}>
-        <span data-testid="developer-ct-detail-name">
-          {asContentTypeText(detail?.name) || activeKey}
-        </span>
-        {detail ? (
-          <>
-            {" · "}
-            <span data-testid="developer-ct-detail-guid">{objectGuid || "—"}</span>
-          </>
-        ) : null}
-      </div>
-
-      <section style={{ marginBottom: "16px" }} data-testid="developer-ct-templates">
-        <h3 style={{ fontSize: "1rem" }}>{DEV_MSG.CT_TEMPLATES}</h3>
-        <p style={{ color: catalogColors.muted, fontSize: "0.9rem" }}>{DEV_MSG.CT_TEMPLATES_HINT}</p>
-        {detail == null ? null : templates.length === 0 ? (
-          <p style={{ color: catalogColors.empty }} data-testid="developer-ct-tpl-empty">
-            {DEV_MSG.CT_NONE}
-          </p>
-        ) : (
-          <ul style={{ listStyle: "none", padding: 0, margin: 0 }}>
-            {templates.map((t, i) => (
-              <li
-                key={refKey(t, i)}
-                data-testid={`developer-ct-tpl-row-${i}`}
-                style={{
-                  ...tableRow,
-                  display: "flex",
-                  alignItems: "center",
-                  gap: 12,
-                  padding: "6px 0",
-                }}
-              >
-                <span>
-                  {t.label || t.name}
-                  {t.name ? (
-                    <span
-                      style={{
-                        fontFamily: "monospace",
-                        color: catalogColors.empty,
-                        marginLeft: "8px",
-                        fontSize: "0.85rem",
-                      }}
-                    >
-                      {t.name}
-                    </span>
-                  ) : null}
-                </span>
-                <button
-                  type="button"
-                  data-testid={`developer-ct-tpl-remove-${i}`}
-                  aria-label={`Remove template ${t.name || t.label}`}
-                  disabled={!canEdit}
-                  onClick={() => removeTemplate(i)}
-                  style={{
-                    ...smallBtnStyle,
-                    marginLeft: "auto",
-                    cursor: canEdit ? "pointer" : "not-allowed",
-                  }}
-                >
-                  {DEV_MSG.CT_ASSOC_REMOVE}
-                </button>
-              </li>
-            ))}
-          </ul>
-        )}
-        <div
-          style={{
-            marginTop: "12px",
-            display: "grid",
-            gridTemplateColumns: "1fr auto",
-            gap: "8px",
-            alignItems: "end",
-          }}
-        >
-          <div>
-            <label htmlFor="ct-tpl-add" style={{ display: "block", marginBottom: 4 }}>
-              {DEV_MSG.CT_TEMPLATES}
-            </label>
-            <input
-              id="ct-tpl-add"
-              type="text"
-              autoComplete="off"
-              data-testid="developer-ct-tpl-add-name"
-              style={inputStyle}
-              placeholder={DEV_MSG.CT_TPL_NAME_PLACEHOLDER}
-              value={newTplName}
-              onChange={(e) => {
-                if (!canEdit) {
-                  return;
-                }
-                setNewTplName(e.target.value);
-              }}
-              disabled={!canEdit}
-              aria-disabled={canEdit ? undefined : true}
-              readOnly={!canEdit}
-              onKeyDown={(e) => {
-                if (e.key === "Enter") {
-                  e.preventDefault();
-                  if (canEdit) {
-                    addTemplate();
-                  }
-                }
-              }}
-            />
-          </div>
-          <button
-            type="button"
-            data-testid="developer-ct-tpl-add"
-            disabled={!canEdit || !newTplName.trim()}
-            onClick={addTemplate}
-            style={{
-              ...smallBtnStyle,
-              padding: "8px 12px",
-              cursor: !canEdit || !newTplName.trim() ? "not-allowed" : "pointer",
-            }}
-          >
-            {DEV_MSG.CT_ASSOC_ADD}
-          </button>
+      ) : null}
+      {notice ? (
+        <div data-testid="developer-ct-detail-notice" style={{ color: "#276749" }}>
+          {notice}
         </div>
-      </section>
-
-      <ContentTypeItemExitsSection
-        value={itemExits}
-        canEdit={canEditItemExits}
-        loadError={itemExitsError}
-        onChange={(next) => {
-          if (!canEditItemExits) {
-            return;
-          }
-          setItemExits(next);
-          setNotice(null);
-        }}
-      />
-
-      <section style={{ marginBottom: "16px" }} data-testid="developer-ct-control-props">
-        <h3 style={{ fontSize: "1rem" }}>{DEV_MSG.CT_CONTROL_PROPS}</h3>
-        <p style={{ color: catalogColors.muted, fontSize: "0.9rem" }}>
-          {DEV_MSG.CT_CONTROL_PROPS_HINT}
-        </p>
-        <div style={{ marginBottom: "12px" }}>
-          <label htmlFor="ct-cp-field" style={{ display: "block", marginBottom: 4 }}>
-            {DEV_MSG.CT_CONTROL_PROPS_FIELD}
-          </label>
-          <select
-            id="ct-cp-field"
-            data-testid="developer-ct-cp-field"
-            aria-label={DEV_MSG.CT_CONTROL_PROPS_FIELD}
-            style={inputStyle}
-            value={selectedFieldName}
-            disabled={busy || detail == null || controlSectionDirty}
-            onChange={(e) => {
-              if (busy || detail == null || controlSectionDirty) {
-                return;
-              }
-              setSelectedFieldName(e.target.value);
-              setNotice(null);
-            }}
-          >
-            {fieldRows.filter((f) => !!f.name).length === 0 ? (
-              <option value="">{DEV_MSG.CT_CONTROL_PROPS_NO_FIELD}</option>
-            ) : (
-              fieldRows
-                .filter((f) => !!f.name)
-                .map((f) => (
-                  <option key={fieldKey(f)} value={f.name}>
-                    {f.label ? `${f.label} (${f.name})` : f.name}
-                  </option>
-                ))
-            )}
-          </select>
-        </div>
-        {controlName ? (
-          <p
-            data-testid="developer-ct-cp-control"
-            style={{ color: catalogColors.muted, fontSize: "0.9rem", fontFamily: "monospace" }}
-          >
-            {DEV_MSG.CT_CONTROL_PROPS_CONTROL}: {controlName}
-          </p>
-        ) : null}
-        {controlPropsError ? (
-          <p
-            role="status"
-            data-testid="developer-ct-cp-error"
-            style={{ color: catalogColors.error }}
-          >
-            {controlPropsError}
-          </p>
-        ) : null}
-        {controlPropsLoading ? (
-          <p data-testid="developer-ct-cp-loading" style={{ color: catalogColors.muted }}>
-            {DEV_MSG.CT_CONTROL_PROPS_LOADING}
-          </p>
-        ) : null}
-        {!controlPropsLoading && selectedFieldName && controlProps.length === 0 ? (
-          <p style={{ color: catalogColors.empty }} data-testid="developer-ct-cp-empty">
-            {DEV_MSG.CT_CONTROL_PROPS_EMPTY}
-          </p>
-        ) : null}
-        {!controlPropsLoading && controlProps.length > 0 ? (
-          <ul style={{ listStyle: "none", padding: 0, margin: 0 }}>
-            {controlProps.map((p, i) => (
-              <li
-                key={`${p.name || "prop"}-${i}`}
-                data-testid={`developer-ct-cp-row-${i}`}
-                style={{
-                  ...tableRow,
-                  display: "grid",
-                  gridTemplateColumns: "1fr 1fr auto",
-                  gap: 8,
-                  alignItems: "center",
-                  padding: "6px 0",
-                }}
-              >
-                <span
-                  data-testid={`developer-ct-cp-name-${i}`}
-                  style={{ fontFamily: "monospace" }}
-                >
-                  {p.name}
-                </span>
-                <input
-                  type="text"
-                  data-testid={`developer-ct-cp-value-${i}`}
-                  aria-label={`${DEV_MSG.CT_CONTROL_PROPS_VALUE} ${p.name || i}`}
-                  style={inputStyle}
-                  value={p.value || ""}
-                  disabled={!canEdit}
-                  readOnly={!canEdit}
-                  onChange={(e) => setControlPropValue(i, e.target.value)}
-                />
-                <button
-                  type="button"
-                  data-testid={`developer-ct-cp-remove-${i}`}
-                  aria-label={`${DEV_MSG.CT_ASSOC_REMOVE} ${p.name || i}`}
-                  disabled={!canEdit}
-                  onClick={() => removeControlProp(i)}
-                  style={{
-                    ...smallBtnStyle,
-                    cursor: canEdit ? "pointer" : "not-allowed",
-                  }}
-                >
-                  {DEV_MSG.CT_ASSOC_REMOVE}
-                </button>
-              </li>
-            ))}
-          </ul>
-        ) : null}
-        <div
-          style={{
-            marginTop: "12px",
-            display: "grid",
-            gridTemplateColumns: "1fr 1fr auto",
-            gap: "8px",
-            alignItems: "end",
-          }}
-        >
-          <div>
-            <label htmlFor="ct-cp-add-name" style={{ display: "block", marginBottom: 4 }}>
-              {DEV_MSG.CT_CONTROL_PROPS_NAME}
-            </label>
-            <input
-              id="ct-cp-add-name"
-              type="text"
-              autoComplete="off"
-              data-testid="developer-ct-cp-add-name"
-              style={inputStyle}
-              placeholder={DEV_MSG.CT_CONTROL_PROPS_NAME_PLACEHOLDER}
-              value={newPropName}
-              disabled={!canEdit}
-              readOnly={!canEdit}
-              aria-disabled={canEdit ? undefined : true}
-              onChange={(e) => {
-                if (!canEdit) {
-                  return;
-                }
-                setNewPropName(e.target.value);
-              }}
-              onKeyDown={(e) => {
-                if (e.key === "Enter") {
-                  e.preventDefault();
-                  if (canEdit) {
-                    addControlProp();
-                  }
-                }
-              }}
-            />
-          </div>
-          <div>
-            <label htmlFor="ct-cp-add-value" style={{ display: "block", marginBottom: 4 }}>
-              {DEV_MSG.CT_CONTROL_PROPS_VALUE}
-            </label>
-            <input
-              id="ct-cp-add-value"
-              type="text"
-              autoComplete="off"
-              data-testid="developer-ct-cp-add-value"
-              style={inputStyle}
-              placeholder={DEV_MSG.CT_CONTROL_PROPS_VALUE_PLACEHOLDER}
-              value={newPropValue}
-              disabled={!canEdit}
-              readOnly={!canEdit}
-              aria-disabled={canEdit ? undefined : true}
-              onChange={(e) => {
-                if (!canEdit) {
-                  return;
-                }
-                setNewPropValue(e.target.value);
-              }}
-              onKeyDown={(e) => {
-                if (e.key === "Enter") {
-                  e.preventDefault();
-                  if (canEdit) {
-                    addControlProp();
-                  }
-                }
-              }}
-            />
-          </div>
-          <button
-            type="button"
-            data-testid="developer-ct-cp-add"
-            disabled={!canEdit || !newPropName.trim()}
-            onClick={addControlProp}
-            style={{
-              ...smallBtnStyle,
-              padding: "8px 12px",
-              cursor: !canEdit || !newPropName.trim() ? "not-allowed" : "pointer",
-            }}
-          >
-            {DEV_MSG.CT_ASSOC_ADD}
-          </button>
-        </div>
-        <ContentTypeFieldChoicesSection
-          catalog={choiceCatalog}
-          canEdit={canEdit}
-          onChange={(next) => {
-            if (!canEdit) {
-              return;
-            }
-            setChoiceCatalog(next);
-            setNotice(null);
-          }}
-        />
-      </section>
-
+      ) : null}
       {!error && detail == null ? (
         <div data-testid="developer-ct-detail-loading">{DEV_MSG.CT_DETAIL_LOADING}</div>
       ) : null}
+    </>
+  );
 
-      {detail ? (
-        <>
-          <header style={{ marginBottom: "16px" }}>
-            <h2 style={{ margin: "0 0 4px" }} data-testid="developer-ct-detail-title">
-              {label || asContentTypeText(detail.name) || activeKey}
-            </h2>
-            <div style={{ marginTop: "12px" }}>
-              <label htmlFor="ct-name" style={{ display: "block", marginBottom: 4 }}>
-                {DEV_MSG.CT_FORM_NAME}
-              </label>
-              <input
-                id="ct-name"
-                data-testid="developer-ct-name"
-                style={{ ...inputStyle, fontFamily: "monospace" }}
-                value={nameDraft}
-                autoComplete="off"
-                onChange={(e) => {
-                  if (!canEdit) {
-                    return;
-                  }
-                  setNameDraft(e.target.value);
-                  setNotice(null);
-                }}
-                disabled={!canEdit}
-              />
-              <span style={{ color: catalogColors.muted, fontSize: "0.85rem" }}>
-                {DEV_MSG.CT_RENAME_HINT}
-              </span>
-            </div>
-            <div style={{ marginTop: "12px" }}>
-              <label htmlFor="ct-label" style={{ display: "block", marginBottom: 4 }}>
-                {DEV_MSG.CT_FORM_LABEL}
-              </label>
-              <input
-                id="ct-label"
-                data-testid="developer-ct-label"
-                style={inputStyle}
-                value={label}
-                onChange={(e) => setLabel(e.target.value)}
-                disabled={!canEdit}
-              />
-            </div>
-            <section
-              data-testid="developer-ct-set-label"
-              aria-label={CT_LABEL_MSG.ACTION}
-              style={{ marginTop: "12px" }}
-            >
-              <h3 style={{ fontSize: "1rem", marginBottom: "8px" }}>{CT_LABEL_MSG.ACTION}</h3>
-              <p style={{ color: catalogColors.muted, marginTop: 0, fontSize: "0.9rem" }}>
-                {CT_LABEL_MSG.HINT}
-              </p>
-              <p
-                data-testid="developer-ct-set-label-text"
-                data-ct-label={labelShown}
-                style={{ marginTop: 0 }}
-              >
-                {labelShown}
-              </p>
-              {labelError ? (
-                <div
-                  role="alert"
-                  data-testid="developer-ct-set-label-error"
-                  style={{ color: catalogColors.error }}
-                >
-                  {labelError}
-                </div>
-              ) : null}
-              {labelNotice ? (
-                <div
-                  role="status"
-                  data-testid="developer-ct-set-label-notice"
-                  style={{ color: "#276749" }}
-                >
-                  {labelNotice}
-                </div>
-              ) : null}
-              {labelEditing ? (
-                <div data-testid="developer-ct-set-label-editor">
-                  <label htmlFor="ct-set-label-input" style={{ display: "block", marginBottom: 4 }}>
-                    {CT_LABEL_MSG.FIELD}
-                  </label>
-                  <input
-                    id="ct-set-label-input"
-                    data-testid="developer-ct-set-label-input"
-                    style={inputStyle}
-                    value={labelDraft}
-                    disabled={labelBusy}
-                    autoFocus
-                    onChange={(e) => setLabelDraft(e.target.value)}
-                    onKeyDown={handleLabelKeyDown}
-                  />
-                  <div style={{ display: "flex", gap: "8px", flexWrap: "wrap", marginTop: "8px" }}>
-                    <button
-                      type="button"
-                      data-testid="developer-ct-set-label-save"
-                      aria-label={CT_LABEL_MSG.SAVE}
-                      disabled={labelBusy}
-                      onClick={() => void handleLabelSave()}
-                      style={{
-                        padding: "8px 16px",
-                        background: catalogColors.accent,
-                        color: "#fff",
-                        border: "none",
-                        borderRadius: "4px",
-                        cursor: labelBusy ? "wait" : "pointer",
-                      }}
-                    >
-                      {CT_LABEL_MSG.SAVE}
-                    </button>
-                    <button
-                      type="button"
-                      data-testid="developer-ct-set-label-cancel"
-                      disabled={labelBusy}
-                      onClick={cancelLabelEdit}
-                      style={smallBtnStyle}
-                    >
-                      {CT_LABEL_MSG.CANCEL}
-                    </button>
-                  </div>
-                </div>
-              ) : (
-                <button
-                  type="button"
-                  ref={labelEditButtonRef}
-                  data-testid="developer-ct-set-label-edit"
-                  aria-label={CT_LABEL_MSG.ACTION}
-                  disabled={
-                    !heldLock ||
-                    busy ||
-                    labelBusy ||
-                    descriptionEditing ||
-                    descriptionBusy ||
-                    requiredEditing ||
-                    requiredBusy ||
-                    searchableEditing ||
-                    searchableBusy
-                  }
-                  onClick={startLabelEdit}
-                  style={{
-                    ...smallBtnStyle,
-                    cursor: !heldLock || busy || descriptionEditing ? "not-allowed" : "pointer",
-                  }}
-                >
-                  {CT_LABEL_MSG.ACTION}
-                </button>
-              )}
-            </section>
-            <div style={{ marginTop: "12px" }}>
-              <label htmlFor="ct-desc" style={{ display: "block", marginBottom: 4 }}>
-                {DEV_MSG.CT_FORM_DESCRIPTION}
-              </label>
-              <input
-                id="ct-desc"
-                data-testid="developer-ct-description"
-                style={inputStyle}
-                value={description}
-                onChange={(e) => setDescription(e.target.value)}
-                disabled={!canEdit}
-              />
-            </div>
-            <section
-              data-testid="developer-ct-set-description"
-              aria-label={CT_DESC_MSG.ACTION}
-              style={{ marginTop: "12px" }}
-            >
-              <h3 style={{ fontSize: "1rem", marginBottom: "8px" }}>{CT_DESC_MSG.ACTION}</h3>
-              <p style={{ color: catalogColors.muted, marginTop: 0, fontSize: "0.9rem" }}>
-                {CT_DESC_MSG.HINT}
-              </p>
-              <p
-                data-testid="developer-ct-set-description-text"
-                data-ct-description={descriptionShown}
-                style={{ marginTop: 0 }}
-              >
-                {descriptionShown}
-              </p>
-              {descriptionError ? (
-                <div
-                  role="alert"
-                  data-testid="developer-ct-set-description-error"
-                  style={{ color: catalogColors.error }}
-                >
-                  {descriptionError}
-                </div>
-              ) : null}
-              {descriptionNotice ? (
-                <div
-                  role="status"
-                  data-testid="developer-ct-set-description-notice"
-                  style={{ color: "#276749" }}
-                >
-                  {descriptionNotice}
-                </div>
-              ) : null}
-              {descriptionEditing ? (
-                <div data-testid="developer-ct-set-description-editor">
-                  <label htmlFor="ct-set-description-input" style={{ display: "block", marginBottom: 4 }}>
-                    {CT_DESC_MSG.FIELD}
-                  </label>
-                  <input
-                    id="ct-set-description-input"
-                    data-testid="developer-ct-set-description-input"
-                    style={inputStyle}
-                    value={descriptionDraft}
-                    disabled={descriptionBusy}
-                    autoFocus
-                    onChange={(e) => setDescriptionDraft(e.target.value)}
-                    onKeyDown={handleDescriptionKeyDown}
-                  />
-                  <div style={{ display: "flex", gap: "8px", flexWrap: "wrap", marginTop: "8px" }}>
-                    <button
-                      type="button"
-                      data-testid="developer-ct-set-description-save"
-                      aria-label={CT_DESC_MSG.SAVE}
-                      disabled={descriptionBusy}
-                      onClick={() => void handleDescriptionSave()}
-                      style={{
-                        padding: "8px 16px",
-                        background: catalogColors.accent,
-                        color: "#fff",
-                        border: "none",
-                        borderRadius: "4px",
-                        cursor: descriptionBusy ? "wait" : "pointer",
-                      }}
-                    >
-                      {CT_DESC_MSG.SAVE}
-                    </button>
-                    <button
-                      type="button"
-                      data-testid="developer-ct-set-description-cancel"
-                      disabled={descriptionBusy}
-                      onClick={cancelDescriptionEdit}
-                      style={smallBtnStyle}
-                    >
-                      {CT_DESC_MSG.CANCEL}
-                    </button>
-                  </div>
-                </div>
-              ) : (
-                <button
-                  type="button"
-                  ref={descriptionEditButtonRef}
-                  data-testid="developer-ct-set-description-edit"
-                  aria-label={CT_DESC_MSG.ACTION}
-                  disabled={
-                    !heldLock ||
-                    busy ||
-                    descriptionBusy ||
-                    labelEditing ||
-                    labelBusy ||
-                    requiredEditing ||
-                    requiredBusy ||
-                    searchableEditing ||
-                    searchableBusy
-                  }
-                  onClick={startDescriptionEdit}
-                  style={{
-                    ...smallBtnStyle,
-                    cursor: !heldLock || busy ? "not-allowed" : "pointer",
-                  }}
-                >
-                  {CT_DESC_MSG.ACTION}
-                </button>
-              )}
-            </section>
-            <dl
-              style={{
-                display: "grid",
-                gridTemplateColumns: "auto 1fr",
-                gap: "4px 16px",
-                marginTop: "12px",
-                fontSize: "0.9rem",
-              }}
-            >
-              <dt>{DEV_MSG.CT_META_HIDDEN}</dt>
-              <dd style={{ margin: 0 }}>
-                {detail.hideFromMenu ? DEV_MSG.YES : DEV_MSG.NO}
-              </dd>
-              <dt>{DEV_MSG.CT_META_APP}</dt>
-              <dd style={{ margin: 0, fontFamily: "monospace" }}>
-                {detail.appName || "—"}
-              </dd>
-            </dl>
-          </header>
-
-          {childSets.length > 0 ? (
-            <section style={{ marginBottom: "16px" }}>
-              <h3 style={{ fontSize: "1rem" }}>{DEV_MSG.CT_CHILD_SETS}</h3>
-              <ul data-testid="developer-ct-child-sets">
-                {childSets.map((n) => (
-                  <li key={n} style={{ fontFamily: "monospace" }}>
-                    {n}
-                  </li>
-                ))}
-              </ul>
-            </section>
-          ) : null}
-
-          <section style={{ marginBottom: "16px" }} data-testid="developer-ct-workflows">
-            <h3 style={{ fontSize: "1rem" }}>{DEV_MSG.CT_WORKFLOWS}</h3>
-            <p style={{ color: catalogColors.muted, fontSize: "0.9rem" }}>{DEV_MSG.CT_WORKFLOWS_HINT}</p>
-            {workflows.length === 0 ? (
-              <p style={{ color: catalogColors.empty }} data-testid="developer-ct-wf-empty">
-                {DEV_MSG.CT_NONE}
-              </p>
-            ) : (
-              <ul style={{ listStyle: "none", padding: 0, margin: 0 }}>
-                {workflows.map((w, i) => (
-                  <li
-                    key={refKey(w, i)}
-                    data-testid={`developer-ct-wf-row-${i}`}
-                    style={{ ...tableRow, display: "flex",
-                      alignItems: "center",
-                      gap: 12,
-                      padding: "6px 0"  }}
-                  >
-                    <label style={{ display: "flex", alignItems: "center", gap: 6 }}>
-                      <input
-                        type="radio"
-                        name="ct-default-wf"
-                        data-testid={`developer-ct-wf-default-${i}`}
-                        checked={!!w.isDefault}
-                        disabled={!canEdit}
-                        onChange={() => setDefaultWorkflow(i)}
-                        aria-label={`${DEV_MSG.CT_SET_DEFAULT} ${w.label || w.name}`}
-                      />
-                      <span style={{ fontSize: "0.85rem", color: catalogColors.muted }}>
-                        {DEV_MSG.CT_SET_DEFAULT}
-                      </span>
-                    </label>
-                    <span>
-                      {w.label || w.name}
-                      {w.name ? (
-                        <span
-                          style={{
-                            fontFamily: "monospace",
-                            color: catalogColors.empty,
-                            marginLeft: "8px",
-                            fontSize: "0.85rem",
-                          }}
-                        >
-                          {w.name}
-                        </span>
-                      ) : null}
-                    </span>
-                    <button
-                      type="button"
-                      data-testid={`developer-ct-wf-remove-${i}`}
-                      aria-label={`Remove workflow ${w.name || w.label}`}
-                      disabled={!canEdit}
-                      onClick={() => removeWorkflow(i)}
-                      style={{
-                        ...smallBtnStyle,
-                        marginLeft: "auto",
-                        cursor: canEdit ? "pointer" : "not-allowed",
-                      }}
-                    >
-                      {DEV_MSG.CT_ASSOC_REMOVE}
-                    </button>
-                  </li>
-                ))}
-              </ul>
-            )}
-            <div
-              style={{
-                marginTop: "12px",
-                display: "grid",
-                gridTemplateColumns: "1fr auto",
-                gap: "8px",
-                alignItems: "end",
-              }}
-            >
-              <div>
-                <label htmlFor="ct-wf-add" style={{ display: "block", marginBottom: 4 }}>
-                  {DEV_MSG.CT_WORKFLOWS}
-                </label>
-                <input
-                  id="ct-wf-add"
-                  data-testid="developer-ct-wf-add-name"
-                  style={inputStyle}
-                  placeholder={DEV_MSG.CT_WF_NAME_PLACEHOLDER}
-                  value={newWfName}
-                  onChange={(e) => {
-                    if (!canEdit) {
-                      return;
-                    }
-                    setNewWfName(e.target.value);
-                  }}
-                  disabled={!canEdit}
-                  aria-disabled={!canEdit}
-                  onKeyDown={(e) => {
-                    if (!canEdit) {
-                      return;
-                    }
-                    if (e.key === "Enter") {
-                      e.preventDefault();
-                      addWorkflow();
-                    }
-                  }}
-                />
-              </div>
-              <button
-                type="button"
-                data-testid="developer-ct-wf-browse"
-                disabled={!canEdit}
-                onClick={(ev) => {
-                  if (!canEdit) {
-                    return;
-                  }
-                  captureDialogOpener(ev.currentTarget);
-                  setWfDialogOpen(true);
-                }}
-                style={{
-                  ...smallBtnStyle,
-                  padding: "8px 12px",
-                  cursor: canEdit ? "pointer" : "not-allowed",
-                }}
-              >
-                {DEV_MSG.CT_WF_BROWSE}
-              </button>
-              <button
-                type="button"
-                data-testid="developer-ct-wf-add"
-                disabled={!canEdit || !newWfName.trim()}
-                onClick={addWorkflow}
-                style={{
-                  ...smallBtnStyle,
-                  padding: "8px 12px",
-                  cursor: !canEdit || !newWfName.trim() ? "not-allowed" : "pointer",
-                }}
-              >
-                {DEV_MSG.CT_ASSOC_ADD}
-              </button>
-            </div>
-          </section>
-
-          <ContentTypeIncludeFieldSection
-            idOrName={activeKey}
-            existingFields={fieldRows}
-            canEdit={canEdit}
-            onBusy={setBusy}
-            onIncluded={(updated) => {
-              const normalized = normalizeDetailLists(updated);
-              setDetail((prev) =>
-                prev
-                  ? {
-                      ...prev,
-                      fields: normalized.fields,
-                      childFieldSets: normalized.childFieldSets,
-                    }
-                  : normalized,
-              );
-              setFieldDrafts(toDrafts(normalized.fields));
-              const firstIncluded = normalizeContentTypeFields(normalized.fields).find(
-                (f) => !!f.name,
-              )?.name;
-              if (firstIncluded && !selectedFieldName) {
-                setSelectedFieldName(firstIncluded);
-              }
-            }}
-            onError={setError}
-            onNotice={setNotice}
-            onLockLost={() => {
-              heldLockRef.current = false;
-              setHeldLock(false);
-            }}
-          />
-
+  const tabs: DeveloperObjectTab[] = [
+    {
+      id: "fields",
+      label: DEV_MSG.CT_TAB_FIELDS,
+      count: detail ? fieldRows.length : undefined,
+      content: detail ? (
+        <div style={{ display: "flex", flexDirection: "column", gap: "16px" }}>
           <section style={{ marginBottom: "16px" }} data-testid="developer-ct-fields">
             <h3 style={{ fontSize: "1rem" }}>{DEV_MSG.CT_FIELDS}</h3>
             <p style={{ color: catalogColors.muted, fontSize: "0.9rem" }}>{DEV_MSG.CT_FIELDS_HINT}</p>
@@ -4022,7 +3054,15 @@ export function ContentTypeDetailPanel({
               </table>
             </div>
           </section>
-
+          <div
+            style={{
+              ...detailSectionGroup,
+              padding: "16px",
+              display: "grid",
+              gridTemplateColumns: "repeat(auto-fit, minmax(280px, 1fr))",
+              gap: "16px",
+            }}
+          >
           <section
             data-testid="developer-ct-field-required"
             aria-label={CT_FIELD_REQUIRED_MSG.ACTION}
@@ -4149,7 +3189,6 @@ export function ContentTypeDetailPanel({
               </button>
             ) : null}
           </section>
-
           <section
             data-testid="developer-ct-field-searchable"
             aria-label={CT_FIELD_SEARCHABLE_MSG.ACTION}
@@ -4279,7 +3318,226 @@ export function ContentTypeDetailPanel({
               </button>
             ) : null}
           </section>
-
+          </div>
+        </div>
+      ) : null,
+    },
+    {
+      id: "field-config",
+      label: DEV_MSG.CT_TAB_FIELD_CONFIG,
+      content: (
+        <div style={{ display: "flex", flexDirection: "column", gap: "16px" }}>
+      <section style={{ marginBottom: "16px" }} data-testid="developer-ct-control-props">
+        <h3 style={{ fontSize: "1rem" }}>{DEV_MSG.CT_CONTROL_PROPS}</h3>
+        <p style={{ color: catalogColors.muted, fontSize: "0.9rem" }}>
+          {DEV_MSG.CT_CONTROL_PROPS_HINT}
+        </p>
+        <div style={{ marginBottom: "12px" }}>
+          <label htmlFor="ct-cp-field" style={{ display: "block", marginBottom: 4 }}>
+            {DEV_MSG.CT_CONTROL_PROPS_FIELD}
+          </label>
+          <select
+            id="ct-cp-field"
+            data-testid="developer-ct-cp-field"
+            aria-label={DEV_MSG.CT_CONTROL_PROPS_FIELD}
+            style={inputStyle}
+            value={selectedFieldName}
+            disabled={busy || detail == null || controlSectionDirty}
+            onChange={(e) => {
+              if (busy || detail == null || controlSectionDirty) {
+                return;
+              }
+              setSelectedFieldName(e.target.value);
+              setNotice(null);
+            }}
+          >
+            {fieldRows.filter((f) => !!f.name).length === 0 ? (
+              <option value="">{DEV_MSG.CT_CONTROL_PROPS_NO_FIELD}</option>
+            ) : (
+              fieldRows
+                .filter((f) => !!f.name)
+                .map((f) => (
+                  <option key={fieldKey(f)} value={f.name}>
+                    {f.label ? `${f.label} (${f.name})` : f.name}
+                  </option>
+                ))
+            )}
+          </select>
+        </div>
+        {controlName ? (
+          <p
+            data-testid="developer-ct-cp-control"
+            style={{ color: catalogColors.muted, fontSize: "0.9rem", fontFamily: "monospace" }}
+          >
+            {DEV_MSG.CT_CONTROL_PROPS_CONTROL}: {controlName}
+          </p>
+        ) : null}
+        {controlPropsError ? (
+          <p
+            role="status"
+            data-testid="developer-ct-cp-error"
+            style={{ color: catalogColors.error }}
+          >
+            {controlPropsError}
+          </p>
+        ) : null}
+        {controlPropsLoading ? (
+          <p data-testid="developer-ct-cp-loading" style={{ color: catalogColors.muted }}>
+            {DEV_MSG.CT_CONTROL_PROPS_LOADING}
+          </p>
+        ) : null}
+        {!controlPropsLoading && selectedFieldName && controlProps.length === 0 ? (
+          <p style={{ color: catalogColors.empty }} data-testid="developer-ct-cp-empty">
+            {DEV_MSG.CT_CONTROL_PROPS_EMPTY}
+          </p>
+        ) : null}
+        {!controlPropsLoading && controlProps.length > 0 ? (
+          <ul style={{ listStyle: "none", padding: 0, margin: 0 }}>
+            {controlProps.map((p, i) => (
+              <li
+                key={`${p.name || "prop"}-${i}`}
+                data-testid={`developer-ct-cp-row-${i}`}
+                style={{
+                  ...tableRow,
+                  display: "grid",
+                  gridTemplateColumns: "1fr 1fr auto",
+                  gap: 8,
+                  alignItems: "center",
+                  padding: "6px 0",
+                }}
+              >
+                <span
+                  data-testid={`developer-ct-cp-name-${i}`}
+                  style={{ fontFamily: "monospace" }}
+                >
+                  {p.name}
+                </span>
+                <input
+                  type="text"
+                  data-testid={`developer-ct-cp-value-${i}`}
+                  aria-label={`${DEV_MSG.CT_CONTROL_PROPS_VALUE} ${p.name || i}`}
+                  style={inputStyle}
+                  value={p.value || ""}
+                  disabled={!canEdit}
+                  readOnly={!canEdit}
+                  onChange={(e) => setControlPropValue(i, e.target.value)}
+                />
+                <button
+                  type="button"
+                  data-testid={`developer-ct-cp-remove-${i}`}
+                  aria-label={`${DEV_MSG.CT_ASSOC_REMOVE} ${p.name || i}`}
+                  disabled={!canEdit}
+                  onClick={() => removeControlProp(i)}
+                  style={{
+                    ...smallBtnStyle,
+                    cursor: canEdit ? "pointer" : "not-allowed",
+                  }}
+                >
+                  {DEV_MSG.CT_ASSOC_REMOVE}
+                </button>
+              </li>
+            ))}
+          </ul>
+        ) : null}
+        <div
+          style={{
+            marginTop: "12px",
+            display: "grid",
+            gridTemplateColumns: "1fr 1fr auto",
+            gap: "8px",
+            alignItems: "end",
+          }}
+        >
+          <div>
+            <label htmlFor="ct-cp-add-name" style={{ display: "block", marginBottom: 4 }}>
+              {DEV_MSG.CT_CONTROL_PROPS_NAME}
+            </label>
+            <input
+              id="ct-cp-add-name"
+              type="text"
+              autoComplete="off"
+              data-testid="developer-ct-cp-add-name"
+              style={inputStyle}
+              placeholder={DEV_MSG.CT_CONTROL_PROPS_NAME_PLACEHOLDER}
+              value={newPropName}
+              disabled={!canEdit}
+              readOnly={!canEdit}
+              aria-disabled={canEdit ? undefined : true}
+              onChange={(e) => {
+                if (!canEdit) {
+                  return;
+                }
+                setNewPropName(e.target.value);
+              }}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") {
+                  e.preventDefault();
+                  if (canEdit) {
+                    addControlProp();
+                  }
+                }
+              }}
+            />
+          </div>
+          <div>
+            <label htmlFor="ct-cp-add-value" style={{ display: "block", marginBottom: 4 }}>
+              {DEV_MSG.CT_CONTROL_PROPS_VALUE}
+            </label>
+            <input
+              id="ct-cp-add-value"
+              type="text"
+              autoComplete="off"
+              data-testid="developer-ct-cp-add-value"
+              style={inputStyle}
+              placeholder={DEV_MSG.CT_CONTROL_PROPS_VALUE_PLACEHOLDER}
+              value={newPropValue}
+              disabled={!canEdit}
+              readOnly={!canEdit}
+              aria-disabled={canEdit ? undefined : true}
+              onChange={(e) => {
+                if (!canEdit) {
+                  return;
+                }
+                setNewPropValue(e.target.value);
+              }}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") {
+                  e.preventDefault();
+                  if (canEdit) {
+                    addControlProp();
+                  }
+                }
+              }}
+            />
+          </div>
+          <button
+            type="button"
+            data-testid="developer-ct-cp-add"
+            disabled={!canEdit || !newPropName.trim()}
+            onClick={addControlProp}
+            style={{
+              ...smallBtnStyle,
+              padding: "8px 12px",
+              cursor: !canEdit || !newPropName.trim() ? "not-allowed" : "pointer",
+            }}
+          >
+            {DEV_MSG.CT_ASSOC_ADD}
+          </button>
+        </div>
+        <ContentTypeFieldChoicesSection
+          catalog={choiceCatalog}
+          canEdit={canEdit}
+          onChange={(next) => {
+            if (!canEdit) {
+              return;
+            }
+            setChoiceCatalog(next);
+            setNotice(null);
+          }}
+        />
+      </section>
+          {detail ? (
+            <>
           <ContentTypeFieldRulesSection
             ref={fieldRulesRef}
             idOrName={activeKey}
@@ -4291,7 +3549,783 @@ export function ContentTypeDetailPanel({
               setHeldLock(false);
             }}
           />
+            </>
+          ) : null}
+        </div>
+      ),
+    },
+    {
+      id: "child-sets",
+      label: DEV_MSG.CT_TAB_CHILD_SETS,
+      count: detail ? childSets.length : undefined,
+      content: detail ? (
+        <section style={{ ...detailSectionGroup, padding: "16px" }}>
+          <h3 style={{ fontSize: "1rem", marginTop: 0 }}>{DEV_MSG.CT_CHILD_SETS}</h3>
+          {childSets.length === 0 ? (
+            <p style={{ color: catalogColors.empty, margin: 0 }}>{DEV_MSG.CT_NONE}</p>
+          ) : (
+            <ul data-testid="developer-ct-child-sets" style={{ margin: 0 }}>
+              {childSets.map((n) => (
+                <li key={n} style={{ fontFamily: "monospace" }}>
+                  {n}
+                </li>
+              ))}
+            </ul>
+          )}
+        </section>
+      ) : null,
+    },
+    {
+      id: "associations",
+      label: DEV_MSG.CT_TAB_ASSOCIATIONS,
+      count: templates.length + (detail ? workflows.length : 0),
+      content: (
+        <div style={{ display: "flex", flexDirection: "column", gap: "16px" }}>
+          <div style={{ ...detailSectionGroup, padding: "16px" }}>
+      <section style={{ marginBottom: "16px" }} data-testid="developer-ct-templates">
+        <h3 style={{ fontSize: "1rem" }}>{DEV_MSG.CT_TEMPLATES}</h3>
+        <p style={{ color: catalogColors.muted, fontSize: "0.9rem" }}>{DEV_MSG.CT_TEMPLATES_HINT}</p>
+        {detail == null ? null : templates.length === 0 ? (
+          <p style={{ color: catalogColors.empty }} data-testid="developer-ct-tpl-empty">
+            {DEV_MSG.CT_NONE}
+          </p>
+        ) : (
+          <ul style={{ listStyle: "none", padding: 0, margin: 0 }}>
+            {templates.map((t, i) => (
+              <li
+                key={refKey(t, i)}
+                data-testid={`developer-ct-tpl-row-${i}`}
+                style={{
+                  ...tableRow,
+                  display: "flex",
+                  alignItems: "center",
+                  gap: 12,
+                  padding: "6px 0",
+                }}
+              >
+                <span>
+                  {t.label || t.name}
+                  {t.name ? (
+                    <span
+                      style={{
+                        fontFamily: "monospace",
+                        color: catalogColors.empty,
+                        marginLeft: "8px",
+                        fontSize: "0.85rem",
+                      }}
+                    >
+                      {t.name}
+                    </span>
+                  ) : null}
+                </span>
+                <button
+                  type="button"
+                  data-testid={`developer-ct-tpl-remove-${i}`}
+                  aria-label={`Remove template ${t.name || t.label}`}
+                  disabled={!canEdit}
+                  onClick={() => removeTemplate(i)}
+                  style={{
+                    ...smallBtnStyle,
+                    marginLeft: "auto",
+                    cursor: canEdit ? "pointer" : "not-allowed",
+                  }}
+                >
+                  {DEV_MSG.CT_ASSOC_REMOVE}
+                </button>
+              </li>
+            ))}
+          </ul>
+        )}
+        <div
+          style={{
+            marginTop: "12px",
+            display: "grid",
+            gridTemplateColumns: "1fr auto",
+            gap: "8px",
+            alignItems: "end",
+          }}
+        >
+          <div>
+            <label htmlFor="ct-tpl-add" style={{ display: "block", marginBottom: 4 }}>
+              {DEV_MSG.CT_TEMPLATES}
+            </label>
+            <input
+              id="ct-tpl-add"
+              type="text"
+              autoComplete="off"
+              data-testid="developer-ct-tpl-add-name"
+              style={inputStyle}
+              placeholder={DEV_MSG.CT_TPL_NAME_PLACEHOLDER}
+              value={newTplName}
+              onChange={(e) => {
+                if (!canEdit) {
+                  return;
+                }
+                setNewTplName(e.target.value);
+              }}
+              disabled={!canEdit}
+              aria-disabled={canEdit ? undefined : true}
+              readOnly={!canEdit}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") {
+                  e.preventDefault();
+                  if (canEdit) {
+                    addTemplate();
+                  }
+                }
+              }}
+            />
+          </div>
+          <button
+            type="button"
+            data-testid="developer-ct-tpl-add"
+            disabled={!canEdit || !newTplName.trim()}
+            onClick={addTemplate}
+            style={{
+              ...smallBtnStyle,
+              padding: "8px 12px",
+              cursor: !canEdit || !newTplName.trim() ? "not-allowed" : "pointer",
+            }}
+          >
+            {DEV_MSG.CT_ASSOC_ADD}
+          </button>
+        </div>
+      </section>
+          </div>
+          {detail ? (
+            <div style={{ ...detailSectionGroup, padding: "16px" }}>
+          <section style={{ marginBottom: "16px" }} data-testid="developer-ct-workflows">
+            <h3 style={{ fontSize: "1rem" }}>{DEV_MSG.CT_WORKFLOWS}</h3>
+            <p style={{ color: catalogColors.muted, fontSize: "0.9rem" }}>{DEV_MSG.CT_WORKFLOWS_HINT}</p>
+            {workflows.length === 0 ? (
+              <p style={{ color: catalogColors.empty }} data-testid="developer-ct-wf-empty">
+                {DEV_MSG.CT_NONE}
+              </p>
+            ) : (
+              <ul style={{ listStyle: "none", padding: 0, margin: 0 }}>
+                {workflows.map((w, i) => (
+                  <li
+                    key={refKey(w, i)}
+                    data-testid={`developer-ct-wf-row-${i}`}
+                    style={{ ...tableRow, display: "flex",
+                      alignItems: "center",
+                      gap: 12,
+                      padding: "6px 0"  }}
+                  >
+                    <label style={{ display: "flex", alignItems: "center", gap: 6 }}>
+                      <input
+                        type="radio"
+                        name="ct-default-wf"
+                        data-testid={`developer-ct-wf-default-${i}`}
+                        checked={!!w.isDefault}
+                        disabled={!canEdit}
+                        onChange={() => setDefaultWorkflow(i)}
+                        aria-label={`${DEV_MSG.CT_SET_DEFAULT} ${w.label || w.name}`}
+                      />
+                      <span style={{ fontSize: "0.85rem", color: catalogColors.muted }}>
+                        {DEV_MSG.CT_SET_DEFAULT}
+                      </span>
+                    </label>
+                    <span>
+                      {w.label || w.name}
+                      {w.name ? (
+                        <span
+                          style={{
+                            fontFamily: "monospace",
+                            color: catalogColors.empty,
+                            marginLeft: "8px",
+                            fontSize: "0.85rem",
+                          }}
+                        >
+                          {w.name}
+                        </span>
+                      ) : null}
+                    </span>
+                    <button
+                      type="button"
+                      data-testid={`developer-ct-wf-remove-${i}`}
+                      aria-label={`Remove workflow ${w.name || w.label}`}
+                      disabled={!canEdit}
+                      onClick={() => removeWorkflow(i)}
+                      style={{
+                        ...smallBtnStyle,
+                        marginLeft: "auto",
+                        cursor: canEdit ? "pointer" : "not-allowed",
+                      }}
+                    >
+                      {DEV_MSG.CT_ASSOC_REMOVE}
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            )}
+            <div
+              style={{
+                marginTop: "12px",
+                display: "grid",
+                gridTemplateColumns: "1fr auto",
+                gap: "8px",
+                alignItems: "end",
+              }}
+            >
+              <div>
+                <label htmlFor="ct-wf-add" style={{ display: "block", marginBottom: 4 }}>
+                  {DEV_MSG.CT_WORKFLOWS}
+                </label>
+                <input
+                  id="ct-wf-add"
+                  data-testid="developer-ct-wf-add-name"
+                  style={inputStyle}
+                  placeholder={DEV_MSG.CT_WF_NAME_PLACEHOLDER}
+                  value={newWfName}
+                  onChange={(e) => {
+                    if (!canEdit) {
+                      return;
+                    }
+                    setNewWfName(e.target.value);
+                  }}
+                  disabled={!canEdit}
+                  aria-disabled={!canEdit}
+                  onKeyDown={(e) => {
+                    if (!canEdit) {
+                      return;
+                    }
+                    if (e.key === "Enter") {
+                      e.preventDefault();
+                      addWorkflow();
+                    }
+                  }}
+                />
+              </div>
+              <button
+                type="button"
+                data-testid="developer-ct-wf-browse"
+                disabled={!canEdit}
+                onClick={(ev) => {
+                  if (!canEdit) {
+                    return;
+                  }
+                  captureDialogOpener(ev.currentTarget);
+                  setWfDialogOpen(true);
+                }}
+                style={{
+                  ...smallBtnStyle,
+                  padding: "8px 12px",
+                  cursor: canEdit ? "pointer" : "not-allowed",
+                }}
+              >
+                {DEV_MSG.CT_WF_BROWSE}
+              </button>
+              <button
+                type="button"
+                data-testid="developer-ct-wf-add"
+                disabled={!canEdit || !newWfName.trim()}
+                onClick={addWorkflow}
+                style={{
+                  ...smallBtnStyle,
+                  padding: "8px 12px",
+                  cursor: !canEdit || !newWfName.trim() ? "not-allowed" : "pointer",
+                }}
+              >
+                {DEV_MSG.CT_ASSOC_ADD}
+              </button>
+            </div>
+          </section>
 
+          <ContentTypeIncludeFieldSection
+            idOrName={activeKey}
+            existingFields={fieldRows}
+            canEdit={canEdit}
+            onBusy={setBusy}
+            onIncluded={(updated) => {
+              const normalized = normalizeDetailLists(updated);
+              setDetail((prev) =>
+                prev
+                  ? {
+                      ...prev,
+                      fields: normalized.fields,
+                      childFieldSets: normalized.childFieldSets,
+                    }
+                  : normalized,
+              );
+              setFieldDrafts(toDrafts(normalized.fields));
+              const firstIncluded = normalizeContentTypeFields(normalized.fields).find(
+                (f) => !!f.name,
+              )?.name;
+              if (firstIncluded && !selectedFieldName) {
+                setSelectedFieldName(firstIncluded);
+              }
+            }}
+            onError={setError}
+            onNotice={setNotice}
+            onLockLost={() => {
+              heldLockRef.current = false;
+              setHeldLock(false);
+            }}
+          />
+            </div>
+          ) : null}
+        </div>
+      ),
+    },
+    {
+      id: "properties",
+      label: DEV_MSG.CT_TAB_PROPERTIES,
+      content: (
+        <div style={{ display: "flex", flexDirection: "column", gap: "16px" }}>
+          <div
+            style={{
+              ...detailSectionGroup,
+              padding: "16px",
+              display: "flex",
+              flexWrap: "wrap",
+              gap: "12px 24px",
+              alignItems: "center",
+            }}
+          >
+        <label style={{ display: "flex", alignItems: "center", gap: 8, marginLeft: "8px" }}>
+          <input
+            type="checkbox"
+            data-testid="developer-ct-enabled"
+            aria-label={DEV_MSG.CT_FORM_ENABLED}
+            checked={enabled}
+            onChange={() => {
+              if (!canEdit) {
+                return;
+              }
+              setEnabled((v) => !v);
+            }}
+            disabled={!canEdit}
+          />
+          {DEV_MSG.CT_FORM_ENABLED}
+        </label>
+        <label style={{ display: "flex", alignItems: "center", gap: 8, marginLeft: "8px" }}>
+          <input
+            type="checkbox"
+            data-testid="developer-ct-hide-from-menu"
+            aria-label={DEV_MSG.CT_FORM_HIDE_FROM_MENU}
+            checked={hideFromMenu}
+            onChange={() => {
+              if (!canEdit) {
+                return;
+              }
+              setHideFromMenu((v) => !v);
+            }}
+            disabled={!canEdit}
+          />
+          {DEV_MSG.CT_FORM_HIDE_FROM_MENU}
+        </label>
+        <label style={{ display: "flex", alignItems: "center", gap: 8 }}>
+          <input
+            type="checkbox"
+            data-testid="developer-ct-search-indexing"
+            aria-label={DEV_MSG.CT_FORM_SEARCH_INDEXING}
+            checked={searchIndexing}
+            onChange={() => {
+              if (!canEdit) {
+                return;
+              }
+              setSearchIndexing((v) => !v);
+            }}
+            disabled={!canEdit}
+          />
+          {DEV_MSG.CT_FORM_SEARCH_INDEXING}
+        </label>
+        {searchIndexingLoadError ? (
+          <span
+            data-testid="developer-ct-search-indexing-load-error"
+            role="status"
+            style={{ color: catalogColors.error, fontSize: "0.85rem" }}
+          >
+            {searchIndexingLoadError}
+          </span>
+        ) : null}
+          </div>
+          <div style={{ ...detailSectionGroup, padding: "16px" }}>
+      <section style={{ marginBottom: "16px" }} data-testid="developer-ct-icon">
+        <h3 style={{ fontSize: "1rem" }}>{DEV_MSG.CT_ICON}</h3>
+        <p style={{ color: catalogColors.muted, fontSize: "0.9rem" }}>{DEV_MSG.CT_ICON_HINT}</p>
+        {iconError ? (
+          <p
+            id="developer-ct-icon-load-error-text"
+            role="status"
+            data-testid="developer-ct-icon-error"
+            style={{ color: catalogColors.error }}
+          >
+            {iconError}
+          </p>
+        ) : null}
+        <div
+          style={{
+            display: "grid",
+            gridTemplateColumns: "minmax(12rem, 16rem) 1fr",
+            gap: "8px",
+            alignItems: "end",
+          }}
+        >
+          <div>
+            <label htmlFor="ct-icon-source" style={{ display: "block", marginBottom: 4 }}>
+              {DEV_MSG.CT_ICON_SOURCE}
+            </label>
+            <select
+              id="ct-icon-source"
+              data-testid="developer-ct-icon-source"
+              aria-label={DEV_MSG.CT_ICON_SOURCE}
+              aria-describedby={iconError ? "developer-ct-icon-load-error-text" : undefined}
+              style={inputStyle}
+              value={iconSource}
+              disabled={!canEdit}
+              onChange={(e) => {
+                if (!canEdit) {
+                  return;
+                }
+                const next = normalizeContentTypeIconSource(e.target.value);
+                iconTouchedRef.current = true;
+                setIconSource(next);
+                if (next === CONTENT_TYPE_ICON_NONE) {
+                  setIconValue("");
+                }
+                setNotice(null);
+              }}
+            >
+              <option value={CONTENT_TYPE_ICON_NONE}>{DEV_MSG.CT_ICON_NONE}</option>
+              <option value={CONTENT_TYPE_ICON_SPECIFIED}>{DEV_MSG.CT_ICON_SPECIFIED}</option>
+              <option value={CONTENT_TYPE_ICON_FROM_FILE_FIELD}>
+                {DEV_MSG.CT_ICON_FROM_FILE_FIELD}
+              </option>
+            </select>
+          </div>
+          <div>
+            <label htmlFor="ct-icon-value" style={{ display: "block", marginBottom: 4 }}>
+              {DEV_MSG.CT_ICON_VALUE}
+            </label>
+            <input
+              id="ct-icon-value"
+              type="text"
+              autoComplete="off"
+              list="ct-icon-file-fields"
+              data-testid="developer-ct-icon-value"
+              aria-label={DEV_MSG.CT_ICON_VALUE}
+              aria-describedby={iconError ? "developer-ct-icon-load-error-text" : undefined}
+              style={inputStyle}
+              placeholder={DEV_MSG.CT_ICON_VALUE_PLACEHOLDER}
+              value={iconValue}
+              disabled={!canEdit || iconSource === CONTENT_TYPE_ICON_NONE}
+              readOnly={!canEdit || iconSource === CONTENT_TYPE_ICON_NONE}
+              onChange={(e) => {
+                if (!canEdit || iconSource === CONTENT_TYPE_ICON_NONE) {
+                  return;
+                }
+                iconTouchedRef.current = true;
+                setIconValue(e.target.value);
+                setNotice(null);
+              }}
+            />
+            <datalist id="ct-icon-file-fields">
+              {fieldRows
+                .filter((f) => {
+                  if (!f.name) return false;
+                  const dt = (f.dataType || "").toLowerCase();
+                  const control = (f.control || "").toLowerCase();
+                  return (
+                    dt === "binary" ||
+                    dt === "image" ||
+                    dt === "file" ||
+                    control.includes("file") ||
+                    control.includes("image")
+                  );
+                })
+                .map((f) => (
+                  <option key={fieldKey(f)} value={f.name || ""}>
+                    {f.label || f.name}
+                  </option>
+                ))}
+            </datalist>
+          </div>
+        </div>
+      </section>
+          </div>
+          {detail ? (
+            <>
+              <div style={{ ...detailSectionGroup, padding: "16px" }}>
+            <div style={{ marginTop: "12px" }}>
+              <label htmlFor="ct-name" style={{ display: "block", marginBottom: 4 }}>
+                {DEV_MSG.CT_FORM_NAME}
+              </label>
+              <input
+                id="ct-name"
+                data-testid="developer-ct-name"
+                style={{ ...inputStyle, fontFamily: "monospace" }}
+                value={nameDraft}
+                autoComplete="off"
+                onChange={(e) => {
+                  if (!canEdit) {
+                    return;
+                  }
+                  setNameDraft(e.target.value);
+                  setNotice(null);
+                }}
+                disabled={!canEdit}
+              />
+              <span style={{ color: catalogColors.muted, fontSize: "0.85rem" }}>
+                {DEV_MSG.CT_RENAME_HINT}
+              </span>
+            </div>
+            <div style={{ marginTop: "12px" }}>
+              <label htmlFor="ct-label" style={{ display: "block", marginBottom: 4 }}>
+                {DEV_MSG.CT_FORM_LABEL}
+              </label>
+              <input
+                id="ct-label"
+                data-testid="developer-ct-label"
+                style={inputStyle}
+                value={label}
+                onChange={(e) => setLabel(e.target.value)}
+                disabled={!canEdit}
+              />
+            </div>
+            <section
+              data-testid="developer-ct-set-label"
+              aria-label={CT_LABEL_MSG.ACTION}
+              style={{ marginTop: "12px" }}
+            >
+              <h3 style={{ fontSize: "1rem", marginBottom: "8px" }}>{CT_LABEL_MSG.ACTION}</h3>
+              <p style={{ color: catalogColors.muted, marginTop: 0, fontSize: "0.9rem" }}>
+                {CT_LABEL_MSG.HINT}
+              </p>
+              <p
+                data-testid="developer-ct-set-label-text"
+                data-ct-label={labelShown}
+                style={{ marginTop: 0 }}
+              >
+                {labelShown}
+              </p>
+              {labelError ? (
+                <div
+                  role="alert"
+                  data-testid="developer-ct-set-label-error"
+                  style={{ color: catalogColors.error }}
+                >
+                  {labelError}
+                </div>
+              ) : null}
+              {labelNotice ? (
+                <div
+                  role="status"
+                  data-testid="developer-ct-set-label-notice"
+                  style={{ color: "#276749" }}
+                >
+                  {labelNotice}
+                </div>
+              ) : null}
+              {labelEditing ? (
+                <div data-testid="developer-ct-set-label-editor">
+                  <label htmlFor="ct-set-label-input" style={{ display: "block", marginBottom: 4 }}>
+                    {CT_LABEL_MSG.FIELD}
+                  </label>
+                  <input
+                    id="ct-set-label-input"
+                    data-testid="developer-ct-set-label-input"
+                    style={inputStyle}
+                    value={labelDraft}
+                    disabled={labelBusy}
+                    autoFocus
+                    onChange={(e) => setLabelDraft(e.target.value)}
+                    onKeyDown={handleLabelKeyDown}
+                  />
+                  <div style={{ display: "flex", gap: "8px", flexWrap: "wrap", marginTop: "8px" }}>
+                    <button
+                      type="button"
+                      data-testid="developer-ct-set-label-save"
+                      aria-label={CT_LABEL_MSG.SAVE}
+                      disabled={labelBusy}
+                      onClick={() => void handleLabelSave()}
+                      style={{
+                        padding: "8px 16px",
+                        background: catalogColors.accent,
+                        color: "#fff",
+                        border: "none",
+                        borderRadius: "4px",
+                        cursor: labelBusy ? "wait" : "pointer",
+                      }}
+                    >
+                      {CT_LABEL_MSG.SAVE}
+                    </button>
+                    <button
+                      type="button"
+                      data-testid="developer-ct-set-label-cancel"
+                      disabled={labelBusy}
+                      onClick={cancelLabelEdit}
+                      style={smallBtnStyle}
+                    >
+                      {CT_LABEL_MSG.CANCEL}
+                    </button>
+                  </div>
+                </div>
+              ) : (
+                <button
+                  type="button"
+                  ref={labelEditButtonRef}
+                  data-testid="developer-ct-set-label-edit"
+                  aria-label={CT_LABEL_MSG.ACTION}
+                  disabled={
+                    !heldLock ||
+                    busy ||
+                    labelBusy ||
+                    descriptionEditing ||
+                    descriptionBusy ||
+                    requiredEditing ||
+                    requiredBusy ||
+                    searchableEditing ||
+                    searchableBusy
+                  }
+                  onClick={startLabelEdit}
+                  style={{
+                    ...smallBtnStyle,
+                    cursor: !heldLock || busy || descriptionEditing ? "not-allowed" : "pointer",
+                  }}
+                >
+                  {CT_LABEL_MSG.ACTION}
+                </button>
+              )}
+            </section>
+            <div style={{ marginTop: "12px" }}>
+              <label htmlFor="ct-desc" style={{ display: "block", marginBottom: 4 }}>
+                {DEV_MSG.CT_FORM_DESCRIPTION}
+              </label>
+              <input
+                id="ct-desc"
+                data-testid="developer-ct-description"
+                style={inputStyle}
+                value={description}
+                onChange={(e) => setDescription(e.target.value)}
+                disabled={!canEdit}
+              />
+            </div>
+            <section
+              data-testid="developer-ct-set-description"
+              aria-label={CT_DESC_MSG.ACTION}
+              style={{ marginTop: "12px" }}
+            >
+              <h3 style={{ fontSize: "1rem", marginBottom: "8px" }}>{CT_DESC_MSG.ACTION}</h3>
+              <p style={{ color: catalogColors.muted, marginTop: 0, fontSize: "0.9rem" }}>
+                {CT_DESC_MSG.HINT}
+              </p>
+              <p
+                data-testid="developer-ct-set-description-text"
+                data-ct-description={descriptionShown}
+                style={{ marginTop: 0 }}
+              >
+                {descriptionShown}
+              </p>
+              {descriptionError ? (
+                <div
+                  role="alert"
+                  data-testid="developer-ct-set-description-error"
+                  style={{ color: catalogColors.error }}
+                >
+                  {descriptionError}
+                </div>
+              ) : null}
+              {descriptionNotice ? (
+                <div
+                  role="status"
+                  data-testid="developer-ct-set-description-notice"
+                  style={{ color: "#276749" }}
+                >
+                  {descriptionNotice}
+                </div>
+              ) : null}
+              {descriptionEditing ? (
+                <div data-testid="developer-ct-set-description-editor">
+                  <label htmlFor="ct-set-description-input" style={{ display: "block", marginBottom: 4 }}>
+                    {CT_DESC_MSG.FIELD}
+                  </label>
+                  <input
+                    id="ct-set-description-input"
+                    data-testid="developer-ct-set-description-input"
+                    style={inputStyle}
+                    value={descriptionDraft}
+                    disabled={descriptionBusy}
+                    autoFocus
+                    onChange={(e) => setDescriptionDraft(e.target.value)}
+                    onKeyDown={handleDescriptionKeyDown}
+                  />
+                  <div style={{ display: "flex", gap: "8px", flexWrap: "wrap", marginTop: "8px" }}>
+                    <button
+                      type="button"
+                      data-testid="developer-ct-set-description-save"
+                      aria-label={CT_DESC_MSG.SAVE}
+                      disabled={descriptionBusy}
+                      onClick={() => void handleDescriptionSave()}
+                      style={{
+                        padding: "8px 16px",
+                        background: catalogColors.accent,
+                        color: "#fff",
+                        border: "none",
+                        borderRadius: "4px",
+                        cursor: descriptionBusy ? "wait" : "pointer",
+                      }}
+                    >
+                      {CT_DESC_MSG.SAVE}
+                    </button>
+                    <button
+                      type="button"
+                      data-testid="developer-ct-set-description-cancel"
+                      disabled={descriptionBusy}
+                      onClick={cancelDescriptionEdit}
+                      style={smallBtnStyle}
+                    >
+                      {CT_DESC_MSG.CANCEL}
+                    </button>
+                  </div>
+                </div>
+              ) : (
+                <button
+                  type="button"
+                  ref={descriptionEditButtonRef}
+                  data-testid="developer-ct-set-description-edit"
+                  aria-label={CT_DESC_MSG.ACTION}
+                  disabled={
+                    !heldLock ||
+                    busy ||
+                    descriptionBusy ||
+                    labelEditing ||
+                    labelBusy ||
+                    requiredEditing ||
+                    requiredBusy ||
+                    searchableEditing ||
+                    searchableBusy
+                  }
+                  onClick={startDescriptionEdit}
+                  style={{
+                    ...smallBtnStyle,
+                    cursor: !heldLock || busy ? "not-allowed" : "pointer",
+                  }}
+                >
+                  {CT_DESC_MSG.ACTION}
+                </button>
+              )}
+            </section>
+            <dl
+              style={{
+                display: "grid",
+                gridTemplateColumns: "auto 1fr",
+                gap: "4px 16px",
+                marginTop: "12px",
+                fontSize: "0.9rem",
+              }}
+            >
+              <dt>{DEV_MSG.CT_META_HIDDEN}</dt>
+              <dd style={{ margin: 0 }}>
+                {detail.hideFromMenu ? DEV_MSG.YES : DEV_MSG.NO}
+              </dd>
+              <dt>{DEV_MSG.CT_META_APP}</dt>
+              <dd style={{ margin: 0, fontFamily: "monospace" }}>
+                {detail.appName || "—"}
+              </dd>
+            </dl>
+              </div>
           {gapRows.length > 0 ? (
             <section data-testid="developer-ct-gaps">
               <h3 style={{ fontSize: "1rem" }}>{DEV_MSG.CT_GAPS}</h3>
@@ -4304,15 +4338,72 @@ export function ContentTypeDetailPanel({
               </ul>
             </section>
           ) : null}
-        </>
-      ) : null}
-
-      {/* Mount Object ACL from catalogGuid before GET detail finishes (#3810). */}
+            </>
+          ) : null}
+        </div>
+      ),
+    },
+    {
+      id: "security",
+      label: DEV_MSG.CT_TAB_SECURITY,
+      content: (
+        <div style={{ display: "flex", flexDirection: "column", gap: "16px" }}>
+          <div style={{ ...detailSectionGroup, padding: "16px" }}>
+      <ContentTypeItemExitsSection
+        value={itemExits}
+        canEdit={canEditItemExits}
+        loadError={itemExitsError}
+        onChange={(next) => {
+          if (!canEditItemExits) {
+            return;
+          }
+          setItemExits(next);
+          setNotice(null);
+        }}
+      />
+          </div>
+          <div style={{ ...detailSectionGroup, padding: "16px" }}>
       <ObjectAclSection
         objectGuid={objectGuid}
         objectKind="content-type"
         testIdPrefix="developer-ct-acl"
       />
+          </div>
+        </div>
+      ),
+    },
+  ];
+
+  return (
+    <DeveloperObjectEditor
+      testId="developer-ct-detail"
+      testIdPrefix="developer-ct"
+      backLabel={DEV_MSG.CT_BACK}
+      backTestId="developer-ct-back"
+      onBack={() => void handleBack()}
+      title={detail ? label || asContentTypeText(detail.name) || activeKey : asContentTypeText(activeKey)}
+      titleTestId={detail ? "developer-ct-detail-title" : undefined}
+      subtitle={
+        <>
+          <span data-testid="developer-ct-detail-name">
+            {asContentTypeText(detail?.name) || activeKey}
+          </span>
+          {detail ? (
+            <>
+              {" · "}
+              <span data-testid="developer-ct-detail-guid">{objectGuid || "—"}</span>
+            </>
+          ) : null}
+        </>
+      }
+      toolbar={lockToolbar}
+      banners={banners}
+      tabs={tabs}
+      activeTab={activeTab}
+      onTabChange={setActiveTab}
+      tabListLabel={DEV_MSG.CT_TABS_LABEL}
+      extra={
+        <>
       <CatalogConfirmDialog
         open={pendingDelete != null}
         busy={busy}
@@ -4340,6 +4431,8 @@ export function ContentTypeDetailPanel({
         onAssociate={associateWorkflow}
         onCancel={() => setWfDialogOpen(false)}
       />
-    </div>
+        </>
+      }
+    />
   );
 }

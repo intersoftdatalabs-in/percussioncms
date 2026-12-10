@@ -134,6 +134,7 @@ async function openPercPage(page) {
   if (await detailError.isVisible()) {
     throw new Error(`Content type detail error: ${(await detailError.innerText()).trim()}`);
   }
+  await page.locator('[data-testid="developer-ct-tab-properties"]').click();
   // A blank stored description is an empty paragraph. Playwright treats that
   // as hidden, so wait for the section and the attached text node.
   await expect(page.locator('[data-testid="developer-ct-set-description"]')).toBeVisible({

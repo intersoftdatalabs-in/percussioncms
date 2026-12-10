@@ -237,6 +237,7 @@ test.describe("Developer workflow association dialog (#6062 / FR §5.5)", () => 
       await expect(page.locator('[data-testid="developer-ct-lock"]')).toBeEnabled({
         timeout: 30_000,
       });
+      await page.locator('[data-testid="developer-ct-tab-associations"]').click();
       await page.locator('[data-testid="developer-ct-lock"]').click();
       const locked = await expect(
         page.locator('[data-testid="developer-ct-lock-status"]'),
