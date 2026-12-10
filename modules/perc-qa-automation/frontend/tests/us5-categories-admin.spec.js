@@ -180,10 +180,10 @@ test.describe("Workflow Administration - Categories Admin (993 US6)", () => {
       await expect(section).toContainText(title, { timeout: 30_000 });
 
       // Reload: the category must come back from the server (not just local state).
+      // A reload lands back on the entry page, so re-open the Categories tab.
       await page.reload({ waitUntil: "domcontentloaded" });
-      await expect(
-        page.locator("[data-testid='perc-categories-section']"),
-      ).toBeVisible({ timeout: 30_000 });
+      const reloadedErrors = await gotoCategoriesTab(page);
+      pageErrors.push(...reloadedErrors);
       await expect(
         page.locator("[data-testid='perc-categories-section']"),
       ).toContainText(title, { timeout: 30_000 });
