@@ -43,7 +43,8 @@ This section covers how to obtain, install, upgrade, and take first steps with P
    **Remove gadget** deletes the tile. Use **Add Gadget** on the dashboard
    toolbar to add tiles back. If a tile only offers delete with no settings
    entry, report it as a bug — every migrated gadget is expected to expose
-   its settings.
+   its settings. The **Welcome** tile's **Title** setting renames the tile
+   heading (it falls back to the default greeting heading when unset).
 6. Open **Developer → Design** to list assembly templates and edit source, JEXL bindings, assembler,
    and slots. New templates default to **HTML-first**; prefer HTML-first, Markdown, or Velocity
    over Legacy / XSL. See [Design templates](id:admin-design-templates). Existing XSL /

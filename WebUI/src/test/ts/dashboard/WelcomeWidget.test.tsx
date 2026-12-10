@@ -1,0 +1,49 @@
+/*
+ * Copyright (c) 2026 Intersoft Data Labs, Inc.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ *
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+import { afterEach, describe, expect, it } from "vitest";
+import { render, screen } from "@testing-library/react";
+import { WelcomeWidget } from "@/dashboard/WelcomeWidget";
+import { message, MSG } from "@/i18n/message";
+
+describe("WelcomeWidget", () => {
+  afterEach(() => {
+    delete (window as { I18N?: unknown }).I18N;
+  });
+
+  it("renders the default greeting heading when no title is set (issue #8020)", () => {
+    render(<WelcomeWidget userName="Admin" />);
+    expect(screen.getByText(message(MSG.GADGET_WELCOME))).toBeDefined();
+    expect(screen.getByText("Admin")).toBeDefined();
+  });
+
+  it("renders a custom title from gadget settings instead of the default (issue #8020)", () => {
+    render(<WelcomeWidget userName="Admin" title="My Start Page" />);
+    expect(screen.getByText("My Start Page")).toBeDefined();
+    expect(screen.queryByText(message(MSG.GADGET_WELCOME))).toBeNull();
+    // Greeting body still renders alongside the custom heading.
+    expect(screen.getByText("Admin")).toBeDefined();
+  });
+
+  it("localizes default title via I18N when key resolves", () => {
+    (window as unknown as { I18N: { message: (k: string) => string } }).I18N = {
+      message: (k: string) => (k === MSG.GADGET_WELCOME ? "स्वागत" : k),
+    };
+    render(<WelcomeWidget userName="Admin" />);
+    expect(screen.getByText("स्वागत")).toBeDefined();
+  });
+});
