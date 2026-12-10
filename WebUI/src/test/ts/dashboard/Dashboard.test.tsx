@@ -16,7 +16,7 @@
  */
 
 import { describe, it, expect, beforeEach, afterEach } from "vitest";
-import { render, screen, waitFor } from "@testing-library/react";
+import { render, screen, waitFor, fireEvent } from "@testing-library/react";
 import { Dashboard } from "@/dashboard";
 
 describe("Dashboard Component", () => {
@@ -49,6 +49,21 @@ describe("Dashboard Component", () => {
     const { container } = render(<Dashboard />);
     const gridContainer = container.querySelector("div[style*='grid']");
     expect(gridContainer).toBeDefined();
+  });
+
+  it("should open Edit Settings from the gadget menu (issue #8001)", async () => {
+    render(<Dashboard />);
+    const menuButton = await screen.findByTestId("gadget-menu-blogs");
+    fireEvent.click(menuButton);
+    fireEvent.click(screen.getByTestId("gadget-settings-blogs"));
+    expect(screen.getByTestId("gadget-settings-modal")).toBeDefined();
+    fireEvent.change(screen.getByTestId("gadget-settings-field-title"), {
+      target: { value: "My Blogs" },
+    });
+    fireEvent.click(screen.getByTestId("gadget-settings-save"));
+    await waitFor(() => {
+      expect(screen.queryByTestId("gadget-settings-modal")).toBeNull();
+    });
   });
 
   it("should detect legacy dashboard flag and navigate via location.href", async () => {
