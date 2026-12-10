@@ -65,7 +65,7 @@ describe("ServerConfigsPanel", () => {
     expect(
       (screen.getByTestId("developer-cfg-content-editor") as HTMLTextAreaElement).value,
     ).toContain("Configuration");
-    expect(screen.getByTestId("developer-cfg-save")).toBeTruthy();
+    expect(screen.getByTestId("developer-cfg-lock-save")).toBeTruthy();
   });
 
   it("shows empty state when API returns no configs", async () => {

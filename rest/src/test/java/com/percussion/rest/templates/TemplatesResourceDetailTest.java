@@ -18,6 +18,8 @@
 package com.percussion.rest.templates;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -195,6 +197,22 @@ public class TemplatesResourceDetailTest {
     ObjectLockSummary out = resource.lockTemplate("perc.page");
     assertEquals("Admin", out.getLocker());
     assertEquals(30L, out.getRemainingTime());
+    // #8008 slice 2: server stamps the acquisition instant on the lock response.
+    assertNotNull(out.getLockAcquiredTime());
+    assertFalse(out.getLockAcquiredTime().isBlank());
+    // Reserved for future server population; clients track saves locally.
+    assertNull(out.getLastSaveTime());
+  }
+
+  @Test
+  public void lockTemplatePreservesAdaptorStampedAcquiredTime() {
+    ObjectLockSummary summary = new ObjectLockSummary();
+    summary.setLocker("Admin");
+    summary.setRemainingTime(30L);
+    summary.setLockAcquiredTime("2026-12-10T04:00:00Z");
+    when(adaptor.lockTemplate(any(), eq("perc.page"))).thenReturn(summary);
+    ObjectLockSummary out = resource.lockTemplate("perc.page");
+    assertEquals("2026-12-10T04:00:00Z", out.getLockAcquiredTime());
   }
 
   @Test

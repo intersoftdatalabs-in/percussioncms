@@ -164,8 +164,8 @@ async function openTemplate(page, name) {
 }
 
 async function lockTemplate(page) {
-  const lockBtn = page.locator('[data-testid="developer-tpl-lock"]');
-  const status = page.locator('[data-testid="developer-tpl-lock-status"]');
+  const lockBtn = page.locator('[data-testid="developer-tpl-lock-edit"]');
+  const status = page.locator('[data-testid="developer-tpl-lock-icon"]');
   const waitLock = () =>
     page.waitForResponse(
       (res) =>
@@ -183,7 +183,7 @@ async function lockTemplate(page) {
     lockHttp = await lockWait;
   }
   expect(lockHttp.status(), `lock HTTP ${lockHttp.status()}`).toBe(200);
-  await expect(status).toHaveText(/Locked by you/i, { timeout: 20_000 });
+  await expect(status).toHaveAttribute("title", /Locked by/i, { timeout: 20_000 });
 }
 
 test.describe("Developer template bindings-row keyboard path (#7425)", () => {
@@ -243,12 +243,14 @@ test.describe("Developer template bindings-row keyboard path (#7425)", () => {
       await page.locator('[data-testid="developer-tpl-binding-var-0"]').fill(STORED_VAR);
       await page.locator('[data-testid="developer-tpl-binding-expr-0"]').fill("1");
       const saved = page.waitForResponse((response) => isTemplateWrite(response.request()));
-      await page.locator('[data-testid="developer-tpl-save"]').click();
+      await page.locator('[data-testid="developer-tpl-lock-save"]').click();
       const saveResponse = await saved;
       expect(saveResponse.status(), await saveResponse.text()).toBe(200);
       const writesAfterSave = writes.length;
       expect(writesAfterSave).toBeGreaterThan(0);
 
+      // Save releases the lock; re-acquire Edit before editing the binding row.
+      await lockTemplate(page);
       // Escape discards the draft edit and restores the stored values.
       const varInput = page.locator('[data-testid="developer-tpl-binding-var-0"]');
       await varInput.fill("$edited");
@@ -324,12 +326,14 @@ test.describe("Developer template bindings-row keyboard path (#7425)", () => {
       await page.locator('[data-testid="developer-tpl-binding-var-1"]').fill("$rowB");
       await page.locator('[data-testid="developer-tpl-binding-expr-1"]').fill("2");
       const saved = page.waitForResponse((response) => isTemplateWrite(response.request()));
-      await page.locator('[data-testid="developer-tpl-save"]').click();
+      await page.locator('[data-testid="developer-tpl-lock-save"]').click();
       const saveResponse = await saved;
       expect(saveResponse.status(), await saveResponse.text()).toBe(200);
       const writesAfterSave = writes.length;
       expect(writesAfterSave).toBeGreaterThan(0);
 
+      // Save releases the lock; re-acquire Edit before removing/editing rows.
+      await lockTemplate(page);
       // Remove the first stored row without saving, then Escape in the
       // survivor: it must revert to its own ($rowB) stored values and
       // focus must return to Add — never to the next row's Remove.

@@ -223,10 +223,10 @@ test.describe("Developer template slot assignment (#5786)", () => {
       );
     }
 
-    const lockBtn = page.locator('[data-testid="developer-tpl-lock"]');
-    const saveBtn = page.locator('[data-testid="developer-tpl-save"]');
-    const unlockBtn = page.locator('[data-testid="developer-tpl-unlock"]');
-    const status = page.locator('[data-testid="developer-tpl-lock-status"]');
+    const lockBtn = page.locator('[data-testid="developer-tpl-lock-edit"]');
+    const saveBtn = page.locator('[data-testid="developer-tpl-lock-save"]');
+    const cancelBtn = page.locator('[data-testid="developer-tpl-lock-cancel"]');
+    const status = page.locator('[data-testid="developer-tpl-lock-icon"]');
 
     const waitLock = () =>
       page.waitForResponse(
@@ -246,8 +246,8 @@ test.describe("Developer template slot assignment (#5786)", () => {
       lockHttp = await lockWait;
     }
     expect(lockHttp.status(), `lock HTTP ${lockHttp.status()}`).toBe(200);
-    await expect(status).toHaveText(/Locked by you/i, { timeout: 20_000 });
-    await expect(unlockBtn).toBeEnabled();
+    await expect(status).toHaveAttribute("title", /Locked by/i, { timeout: 20_000 });
+    await expect(cancelBtn).toBeEnabled();
 
     const targetBox = page.locator(`[data-testid="${targetKey}"]`);
     await targetBox.check();
@@ -282,7 +282,10 @@ test.describe("Developer template slot assignment (#5786)", () => {
     const afterAddNames = slotNames(await afterAdd.json()).map((n) => n.toLowerCase());
     expect(afterAddNames).toContain(addedName);
 
-    // Restore: uncheck the same slot, save, confirm it leaves the membership.
+    // Restore: Save released the lock, so re-acquire Edit before unchecking.
+    await expect(status).toHaveAttribute("title", "Not locked", { timeout: 20_000 });
+    await lockBtn.click();
+    await expect(status).toHaveAttribute("title", /Locked by/i, { timeout: 20_000 });
     await targetBox.uncheck();
     await expect(saveBtn).toBeEnabled();
     const restorePutWait = page.waitForResponse(
@@ -309,8 +312,7 @@ test.describe("Developer template slot assignment (#5786)", () => {
     const restored = slotNames(await afterRestore.json()).map((n) => n.toLowerCase());
     expect(restored).not.toContain(addedName);
 
-    await unlockBtn.click();
-    await expect(status).toHaveText(/Not locked/i, { timeout: 20_000 });
+    await expect(status).toHaveAttribute("title", "Not locked", { timeout: 20_000 });
 
     expect(pageErrors, `pageerror: ${pageErrors.join(" | ")}`).toEqual([]);
     expect(consoleErrors, `console error: ${consoleErrors.join(" | ")}`).toEqual([]);
@@ -345,9 +347,9 @@ test.describe("Developer template slot assignment (#5786)", () => {
       }
     });
 
-    const saveBtn = page.locator('[data-testid="developer-tpl-save"]');
-    const status = page.locator('[data-testid="developer-tpl-lock-status"]');
-    await expect(status).toHaveText(/Not locked/i, { timeout: 20_000 });
+    const saveBtn = page.locator('[data-testid="developer-tpl-lock-save"]');
+    const status = page.locator('[data-testid="developer-tpl-lock-icon"]');
+    await expect(status).toHaveAttribute("title", "Not locked", { timeout: 20_000 });
     // Force the button enabled path is lock-gated; without a lock the panel
     // must refuse the save with the lock error and no template PUT.
     await expect(saveBtn).toBeDisabled();

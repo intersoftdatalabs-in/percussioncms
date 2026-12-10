@@ -128,12 +128,12 @@ describe("ApplicationFilesPanel", () => {
       "developer-appfile-content-editor",
     ) as HTMLTextAreaElement;
     expect(editor.value).toContain("body{}");
-    fireEvent.click(screen.getByTestId("developer-appfile-lock"));
+    fireEvent.click(screen.getByTestId("developer-appfile-lock-edit"));
     await waitFor(() => {
       expect(lockApplicationFile).toHaveBeenCalled();
     });
     fireEvent.change(editor, { target: { value: "body{color:red}" } });
-    fireEvent.click(screen.getByTestId("developer-appfile-save"));
+    fireEvent.click(screen.getByTestId("developer-appfile-lock-save"));
     await waitFor(() => {
       expect(updateApplicationFile).toHaveBeenCalledWith(
         "sys_resources",
@@ -143,7 +143,7 @@ describe("ApplicationFilesPanel", () => {
     });
     await waitFor(() => {
       expect(screen.getByTestId("developer-appfile-editor-notice").textContent).toBe(
-        DEV_MSG.APPFILE_SAVED,
+        DEV_MSG.LOCK_SAVED_RELEASED,
       );
     });
   });

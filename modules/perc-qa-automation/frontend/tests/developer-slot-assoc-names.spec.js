@@ -172,7 +172,7 @@ async function createSlot(page, name, label) {
 }
 
 async function lockSlot(page) {
-  await page.locator('[data-testid="developer-slot-lock"]').click();
+  await page.locator('[data-testid="developer-slot-lock-edit"]').click();
   await expect(page.locator('[data-testid="developer-slot-assoc-ct"]')).toBeEnabled({
     timeout: 20_000,
   });
@@ -187,9 +187,9 @@ async function deleteCurrentSlot(page, name) {
     const err = page.locator('[data-testid="developer-slot-detail-error"]');
     await expect(panel.or(err).first()).toBeVisible({ timeout: 20_000 });
     if (await err.isVisible()) {
-      const unlock = page.locator('[data-testid="developer-slot-unlock"]');
-      if (await unlock.isEnabled()) {
-        await unlock.click();
+      const cancel = page.locator('[data-testid="developer-slot-lock-cancel"]');
+      if (await cancel.isEnabled()) {
+        await cancel.click();
         await page.locator('[data-testid="developer-slot-delete"]').click();
         await confirmDeveloperCatalogDelete(page);
         await expect(page.locator('[data-testid="developer-slot-panel"]')).toBeVisible({
@@ -261,7 +261,7 @@ test.describe("Developer slot association names (#4462 / AS-01)", () => {
       tpl,
     );
 
-    await page.locator('[data-testid="developer-slot-save"]').click();
+    await page.locator('[data-testid="developer-slot-lock-save"]').click();
     const notice = page.locator('[data-testid="developer-slot-detail-notice"]');
     const saveError = page.locator('[data-testid="developer-slot-detail-error"]');
     await expect(notice.or(saveError).first()).toBeVisible({ timeout: 20_000 });
@@ -298,16 +298,18 @@ test.describe("Developer slot association names (#4462 / AS-01)", () => {
       `designGaps still has SLOT_ASSOC_GUIDS_ONLY: ${JSON.stringify(gapList)}`,
     ).toBeTruthy();
 
+    // Save released the lock; re-acquire Edit before testing invalid association.
+    await lockSlot(page);
     await page.locator('[data-testid="developer-slot-assoc-ct"]').fill("qaNoSuchType4462");
     await page.locator('[data-testid="developer-slot-assoc-tpl"]').fill(tpl);
     await page.locator('[data-testid="developer-slot-assoc-add"]').click();
-    await page.locator('[data-testid="developer-slot-save"]').click();
+    await page.locator('[data-testid="developer-slot-lock-save"]').click();
     await expect(page.locator('[data-testid="developer-slot-detail-error"]')).toBeVisible({
       timeout: 20_000,
     });
 
-    if (await page.locator('[data-testid="developer-slot-unlock"]').isEnabled()) {
-      await page.locator('[data-testid="developer-slot-unlock"]').click();
+    if (await page.locator('[data-testid="developer-slot-lock-cancel"]').isEnabled()) {
+      await page.locator('[data-testid="developer-slot-lock-cancel"]').click();
     }
     await deleteCurrentSlot(page, name);
     assertConsoleClean(pageErrors, consoleErrors);

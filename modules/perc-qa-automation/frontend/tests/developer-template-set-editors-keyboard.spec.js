@@ -163,8 +163,8 @@ async function openTemplate(page, name) {
 }
 
 async function lockTemplate(page) {
-  const lockBtn = page.locator('[data-testid="developer-tpl-lock"]');
-  const status = page.locator('[data-testid="developer-tpl-lock-status"]');
+  const lockBtn = page.locator('[data-testid="developer-tpl-lock-edit"]');
+  const status = page.locator('[data-testid="developer-tpl-lock-icon"]');
   const waitLock = () =>
     page.waitForResponse(
       (res) =>
@@ -182,7 +182,7 @@ async function lockTemplate(page) {
     lockHttp = await lockWait;
   }
   expect(lockHttp.status(), `lock HTTP ${lockHttp.status()}`).toBe(200);
-  await expect(status).toHaveText(/Locked by you/i, { timeout: 20_000 });
+  await expect(status).toHaveAttribute("title", /Locked by/i, { timeout: 20_000 });
 }
 
 test.describe("Developer template set-label/set-description keyboard path (#7390)", () => {

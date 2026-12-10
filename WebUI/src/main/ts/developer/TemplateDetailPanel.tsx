@@ -54,6 +54,12 @@ import {
   type DeveloperObjectTab,
 } from "./DeveloperObjectEditor";
 import { DeveloperSlushBucket } from "./DeveloperSlushBucket";
+import {
+  DeveloperLockToolbar,
+  fillLockTemplate,
+  type DeveloperLockConflict,
+  type DeveloperLockInfo,
+} from "./DeveloperLockToolbar";
 import { panelErrMsg } from "./errors";
 import { DEV_MSG } from "./messages";
 import { ObjectAclSection } from "./ObjectAclSection";
@@ -477,6 +483,8 @@ export function TemplateDetailPanel({
   const [pendingUnassign, setPendingUnassign] = useState<string | null>(null);
   const [unassignBusy, setUnassignBusy] = useState(false);
   const [heldLock, setHeldLock] = useState(false);
+  const [lockInfo, setLockInfo] = useState<DeveloperLockInfo | null>(null);
+  const [lockConflict, setLockConflict] = useState<DeveloperLockConflict | null>(null);
   const heldLockRef = useRef(false);
   const inflight = useRef(false);
   const descriptionInflight = useRef(false);
@@ -552,6 +560,10 @@ export function TemplateDetailPanel({
     setLoading(true);
     setError(null);
     setNotice(null);
+    setLockInfo(null);
+    setLockConflict(null);
+    heldLockRef.current = false;
+    setHeldLock(false);
     Promise.all([getTemplateDetail(idOrName), listSlots().catch(() => [] as SlotSummary[])])
       .then(([d, slots]) => {
         if (cancelled) return;
@@ -852,28 +864,128 @@ export function TemplateDetailPanel({
     setContentTypes((prev) => prev.filter((_, i) => i !== index));
   }
 
-  async function handleLock() {
+  function touchTemplateLastSave(): void {
+    const savedAt = new Date().toISOString();
+    setLockInfo((prev) => ({ ...(prev ?? {}), lastSaveTime: savedAt }));
+  }
+
+  function templateLockerFromText(text: string): string | null {
+    const m = /locked by ([A-Za-z0-9_@.\-]+)/i.exec(text || "");
+    return m ? m[1] : null;
+  }
+
+  function templateLockerFromRecord(rec: Record<string, unknown>): string | null {
+    for (const key of ["locker", "lockedBy", "user", "owner"]) {
+      const v = rec[key];
+      if (typeof v === "string" && v.trim()) {
+        return v.trim();
+      }
+    }
+    for (const v of Object.values(rec)) {
+      if (typeof v === "string") {
+        const found = templateLockerFromText(v);
+        if (found) {
+          return found;
+        }
+      } else if (v != null && typeof v === "object" && !Array.isArray(v)) {
+        const found = templateLockerFromRecord(v as Record<string, unknown>);
+        if (found) {
+          return found;
+        }
+      }
+    }
+    return null;
+  }
+
+  function extractTemplateLockLocker(err: unknown): string | null {
+    if (!isApiError(err)) {
+      return err instanceof Error ? templateLockerFromText(err.message) : null;
+    }
+    const body = err.body as unknown;
+    if (typeof body === "string") {
+      return templateLockerFromText(body);
+    }
+    if (body != null && typeof body === "object" && !Array.isArray(body)) {
+      return templateLockerFromRecord(body as Record<string, unknown>);
+    }
+    return null;
+  }
+
+  function discardTemplateDrafts(next: TemplateDetail | null): void {
+    if (next == null) {
+      return;
+    }
+    setLabel(next.label || "");
+    setLabelShown(storedTemplateLabel(next.label));
+    setLabelEditing(false);
+    setLabelDraft("");
+    setLabelError(null);
+    setLabelNotice(null);
+    setDescription(next.description || "");
+    setDescriptionShown(storedTemplateDescription(next.description));
+    setDescriptionEditing(false);
+    setDescriptionDraft("");
+    setDescriptionError(null);
+    setDescriptionNotice(null);
+    setSource(asSourceText(next.templateSource));
+    setBindings(baselineBindingRows(next.bindings));
+    setExpandedExprRows(new Set());
+    setSlotKeys(
+      new Set(
+        asSlotList(next.slots)
+          .map((s) => slotKey(s))
+          .filter((x) => x.length > 0),
+      ),
+    );
+    setContentTypes(cloneNamedObjectRefs(next.associatedContentTypes));
+    setNewCtName("");
+    setCtError(null);
+    setPendingUnassign(null);
+  }
+
+  async function handleEdit() {
     if (inflight.current) return;
     inflight.current = true;
     setBusy(true);
     setError(null);
     setNotice(null);
     try {
-      await lockTemplate(idOrName);
+      const summary = await lockTemplate(idOrName);
       heldLockRef.current = true;
       setHeldLock(true);
-      setNotice(DEV_MSG.TPL_LOCKED);
+      setLockConflict(null);
+      setLockInfo((prev) => ({
+        locker: summary.locker ?? null,
+        lockAcquiredTime: summary.lockAcquiredTime ?? null,
+        // The server reserves lastSaveTime; keep the session-tracked value
+        // across re-locks so the toast never forgets a known save (#8000).
+        lastSaveTime: summary.lastSaveTime ?? prev?.lastSaveTime ?? null,
+      }));
     } catch (err: unknown) {
       heldLockRef.current = false;
       setHeldLock(false);
-      setError(panelErrMsg(err, DEV_MSG.TPL_LOCK_ERROR));
+      if (isApiError(err) && err.status === 409) {
+        const locker = extractTemplateLockLocker(err);
+        setLockConflict({ locker });
+        setError(
+          panelErrMsg(
+            err,
+            locker
+              ? fillLockTemplate(DEV_MSG.LOCK_EDIT_CONFLICT_ERROR, [locker])
+              : DEV_MSG.TPL_LOCK_ERROR,
+          ),
+        );
+      } else {
+        setLockConflict(null);
+        setError(panelErrMsg(err, DEV_MSG.TPL_LOCK_ERROR));
+      }
     } finally {
       inflight.current = false;
       setBusy(false);
     }
   }
 
-  async function handleUnlock() {
+  async function handleCancel() {
     if (inflight.current) return;
     inflight.current = true;
     setBusy(true);
@@ -883,7 +995,12 @@ export function TemplateDetailPanel({
       await unlockTemplate(idOrName);
       heldLockRef.current = false;
       setHeldLock(false);
-      setNotice(DEV_MSG.TPL_UNLOCKED_NOTICE);
+      setLockInfo((prev) =>
+        prev?.lastSaveTime ? { lastSaveTime: prev.lastSaveTime } : null,
+      );
+      setLockConflict(null);
+      discardTemplateDrafts(detail);
+      setNotice(DEV_MSG.LOCK_EDIT_DISCARDED);
     } catch (err: unknown) {
       setError(panelErrMsg(err, DEV_MSG.TPL_UNLOCK_ERROR));
     } finally {
@@ -901,6 +1018,10 @@ export function TemplateDetailPanel({
       }
       heldLockRef.current = false;
       setHeldLock(false);
+      setLockInfo((prev) =>
+        prev?.lastSaveTime ? { lastSaveTime: prev.lastSaveTime } : null,
+      );
+      setLockConflict(null);
     }
     onBack();
   }
@@ -1023,6 +1144,7 @@ export function TemplateDetailPanel({
       setLabelEditing(false);
       setLabelDraft("");
       setLabelNotice(sent.label ? TPL_LABEL_MSG.SAVED : TPL_LABEL_MSG.CLEARED);
+      touchTemplateLastSave();
       onSaved?.(nextDetail);
     } catch (err: unknown) {
       setLabel(previousLabel);
@@ -1069,6 +1191,7 @@ export function TemplateDetailPanel({
     setDescriptionEditing(false);
     setDescriptionDraft("");
     setDescriptionNotice(accepted ? TPL_DESC_MSG.SAVED : TPL_DESC_MSG.CLEARED);
+    touchTemplateLastSave();
     onSaved?.(nextDetail);
   }
 
@@ -1280,6 +1403,7 @@ export function TemplateDetailPanel({
       const saved = await updateTemplateDetail(idOrName, templateSavePayload(nextKeys));
       applySavedTemplate(saved);
       setPendingUnassign(null);
+      touchTemplateLastSave();
       setNotice(DEV_MSG.TPL_SAVED);
       onSaved?.(saved);
     } catch (err: unknown) {
@@ -1315,8 +1439,43 @@ export function TemplateDetailPanel({
     try {
       const saved = await updateTemplateDetail(idOrName, templateSavePayload(slotKeys));
       applySavedTemplate(saved);
-      setNotice(DEV_MSG.TPL_SAVED);
       onSaved?.(saved);
+      // #8000 Edit / Save / Cancel: a successful save persists and releases
+      // the lock, returning the screen to read-only. The save instant is
+      // tracked locally until the server populates lastSaveTime.
+      const savedAt = new Date().toISOString();
+      const savedName = saved.name?.trim();
+      const savedGuid =
+        saved.guid?.stringValue?.trim() || saved.guidString?.trim();
+      const renamedDuringSave =
+        Boolean(savedName) && savedName !== idOrName && savedGuid !== idOrName;
+      const unlockKey = renamedDuringSave
+        ? savedGuid || savedName || idOrName
+        : idOrName;
+      try {
+        await unlockTemplate(unlockKey);
+        heldLockRef.current = false;
+        setHeldLock(false);
+        setLockConflict(null);
+        setLockInfo((prev) => ({ ...(prev ?? {}), lastSaveTime: savedAt }));
+        setNotice(DEV_MSG.LOCK_SAVED_RELEASED);
+      } catch (unlockErr: unknown) {
+        // Save succeeded but the release failed: the server may still hold
+        // the lock, so stay in edit mode — Cancel retries the release.
+        // A 404 on the unchanged key means the lock is already gone; after a
+        // rename, do not treat 404 as released so a lock on the renamed
+        // template is never silently leaked.
+        if (!renamedDuringSave && isApiError(unlockErr) && unlockErr.status === 404) {
+          heldLockRef.current = false;
+          setHeldLock(false);
+          setLockConflict(null);
+          setLockInfo((prev) => ({ ...(prev ?? {}), lastSaveTime: savedAt }));
+          setNotice(DEV_MSG.LOCK_SAVED_RELEASED);
+        } else {
+          touchTemplateLastSave();
+          setError(panelErrMsg(unlockErr, DEV_MSG.TPL_UNLOCK_ERROR));
+        }
+      }
     } catch (err: unknown) {
       // 400/403/409 keep the slot mapping: restore the server membership so a
       // failed unassign (or assign) never renders unassigned before success.
@@ -1431,109 +1590,42 @@ export function TemplateDetailPanel({
   }
 
   const lockToolbar = (
-    <div
-      role="toolbar"
-      aria-label={DEV_MSG.TPL_LOCK_TOOLBAR}
-      data-testid="developer-tpl-lock-toolbar"
-      style={{
-        display: "flex",
-        flexWrap: "wrap",
-        gap: "8px",
-        alignItems: "center",
-      }}
-    >
-      <span
-        role="status"
-        aria-live="polite"
-        data-testid="developer-tpl-lock-status"
-        title={DEV_MSG.TPL_LOCK_HINT}
-        style={{
-          padding: "4px 10px",
-          borderRadius: "12px",
-          fontSize: "0.82rem",
-          fontWeight: 600,
-          background: heldLock ? "#e6fffa" : "#edf2f7",
-          color: heldLock ? "#234e52" : catalogColors.muted,
-          border: `1px solid ${heldLock ? "#81e6d9" : catalogColors.headerBorder}`,
-        }}
-      >
-        {heldLock ? DEV_MSG.TPL_LOCKED : DEV_MSG.TPL_UNLOCKED}
-      </span>
-      <button
-        type="button"
-        data-testid="developer-tpl-lock"
-        aria-label={DEV_MSG.TPL_LOCK}
-        disabled={busy || heldLock || detail == null}
-        onClick={() => void handleLock()}
-        style={{
-          padding: "6px 12px",
-          background: heldLock ? catalogColors.disabled : catalogColors.accent,
-          color: "#fff",
-          border: "none",
-          borderRadius: "4px",
-          cursor: busy || heldLock || detail == null ? "not-allowed" : "pointer",
-        }}
-      >
-        {DEV_MSG.TPL_LOCK}
-      </button>
-      <button
-        type="button"
-        data-testid="developer-tpl-save"
-        aria-label={DEV_MSG.TPL_SAVE}
-        disabled={busy || !heldLock || !dirty || descriptionEditing || labelEditing}
-        onClick={() => void handleSave()}
-        style={{
-          padding: "6px 12px",
-          background:
-            heldLock && dirty && !descriptionEditing && !labelEditing
-              ? catalogColors.accent
-              : catalogColors.disabled,
-          color: "#fff",
-          border: "none",
-          borderRadius: "4px",
-          cursor:
-            busy || !heldLock || !dirty || descriptionEditing || labelEditing
-              ? "not-allowed"
-              : "pointer",
-        }}
-      >
-        {DEV_MSG.TPL_SAVE}
-      </button>
-      <button
-        type="button"
-        data-testid="developer-tpl-unlock"
-        aria-label={DEV_MSG.TPL_UNLOCK}
-        disabled={busy || !heldLock}
-        onClick={() => void handleUnlock()}
-        style={{
-          padding: "6px 12px",
-          background: "transparent",
-          color: "inherit",
-          border: `1px solid ${catalogColors.softBorder}`,
-          borderRadius: "4px",
-          cursor: busy || !heldLock ? "not-allowed" : "pointer",
-        }}
-      >
-        {DEV_MSG.TPL_UNLOCK}
-      </button>
-      <button
-        type="button"
-        data-testid="developer-tpl-export"
-        aria-label={DEV_MSG.TPL_EXPORT}
-        disabled={busy || detail == null}
-        onClick={() => void handleExport()}
-        style={{
-          padding: "6px 12px",
-          background: "transparent",
-          color: "inherit",
-          border: `1px solid ${catalogColors.softBorder}`,
-          borderRadius: "4px",
-          cursor: busy || detail == null ? "not-allowed" : "pointer",
-        }}
-      >
-        {DEV_MSG.TPL_EXPORT}
-      </button>
-    </div>
+    <DeveloperLockToolbar
+      prefix="developer-tpl"
+      toolbarLabel={DEV_MSG.TPL_LOCK_TOOLBAR}
+      locked={heldLock}
+      lockInfo={lockInfo}
+      conflict={lockConflict}
+      busy={busy}
+      // Mirror the pre-migration Save guards (#8008 agy P1): the toolbar
+      // enables Save on locked && dirty, so fold the inline-editor guards
+      // into dirty to avoid an enabled Save that would silently no-op.
+      dirty={dirty && !descriptionEditing && !labelEditing}
+      canEdit={detail != null}
+      onEdit={() => void handleEdit()}
+      onSave={() => void handleSave()}
+      onCancel={() => void handleCancel()}
+      onRetry={() => void handleEdit()}
+      extra={
+        <button
+          type="button"
+          data-testid="developer-tpl-export"
+          aria-label={DEV_MSG.TPL_EXPORT}
+          disabled={busy || detail == null}
+          onClick={() => void handleExport()}
+          style={{
+            padding: "6px 12px",
+            background: "transparent",
+            color: "inherit",
+            border: `1px solid ${catalogColors.softBorder}`,
+            borderRadius: "4px",
+            cursor: busy || detail == null ? "not-allowed" : "pointer",
+          }}
+        >
+          {DEV_MSG.TPL_EXPORT}
+        </button>
+      }
+    />
   );
 
   const banners = (

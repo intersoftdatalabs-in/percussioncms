@@ -109,7 +109,7 @@ async function openTemplateDetail(page, namePattern) {
   await expect(page.locator('[data-testid="developer-tpl-lock-toolbar"]')).toBeVisible({
     timeout: 30_000,
   });
-  await expect(page.locator('[data-testid="developer-tpl-lock"]')).toBeEnabled({
+  await expect(page.locator('[data-testid="developer-tpl-lock-edit"]')).toBeEnabled({
     timeout: 30_000,
   });
   const nameEl = page.locator('[data-testid="developer-tpl-detail-name"]');
@@ -145,16 +145,16 @@ test.describe("Developer template lock/save chrome (#4454)", () => {
     await page.locator('[data-testid="developer-tpl-tab-general"]').click();
 
     const desc = page.locator('[data-testid="developer-tpl-description"]');
-    const lockBtn = page.locator('[data-testid="developer-tpl-lock"]');
-    const saveBtn = page.locator('[data-testid="developer-tpl-save"]');
-    const unlockBtn = page.locator('[data-testid="developer-tpl-unlock"]');
-    const status = page.locator('[data-testid="developer-tpl-lock-status"]');
+    const lockBtn = page.locator('[data-testid="developer-tpl-lock-edit"]');
+    const saveBtn = page.locator('[data-testid="developer-tpl-lock-save"]');
+    const cancelBtn = page.locator('[data-testid="developer-tpl-lock-cancel"]');
+    const status = page.locator('[data-testid="developer-tpl-lock-icon"]');
 
     await expect(page.locator('[data-testid="developer-tpl-lock-toolbar"]')).toBeVisible();
     await expect(lockBtn).toBeEnabled();
     await expect(saveBtn).toBeDisabled();
-    await expect(unlockBtn).toBeDisabled();
-    await expect(status).toHaveText(/Not locked/i);
+    await expect(cancelBtn).toBeDisabled();
+    await expect(status).toHaveAttribute("title", "Not locked");
 
     const waitLock = () =>
       page.waitForResponse(
@@ -175,8 +175,8 @@ test.describe("Developer template lock/save chrome (#4454)", () => {
       lockHttp = await lockWait;
     }
     expect(lockHttp.status(), `lock HTTP ${lockHttp.status()}`).toBe(200);
-    await expect(status).toHaveText(/Locked by you/i, { timeout: 20_000 });
-    await expect(unlockBtn).toBeEnabled();
+    await expect(status).toHaveAttribute("title", /Locked by/i, { timeout: 20_000 });
+    await expect(cancelBtn).toBeEnabled();
 
     const original = (await desc.inputValue()).replace(MARKER, "");
     await desc.fill(`${original}${MARKER}`);
@@ -189,7 +189,11 @@ test.describe("Developer template lock/save chrome (#4454)", () => {
       throw new Error(`Save failed: ${(await saveError.innerText()).trim()}`);
     }
     await expect(notice).toContainText(/saved/i);
+    await expect(status).toHaveAttribute("title", "Not locked", { timeout: 20_000 });
 
+    // Save releases the lock; re-acquire Edit before restoring original description.
+    await lockBtn.click();
+    await expect(status).toHaveAttribute("title", /Locked by/i, { timeout: 20_000 });
     await desc.fill(original);
     await saveBtn.click();
     await expect(notice.or(saveError).first()).toBeVisible({ timeout: 20_000 });
@@ -197,9 +201,7 @@ test.describe("Developer template lock/save chrome (#4454)", () => {
       throw new Error(`Restore save failed: ${(await saveError.innerText()).trim()}`);
     }
     await expect(notice).toContainText(/saved/i);
-
-    await unlockBtn.click();
-    await expect(status).toHaveText(/Not locked/i, { timeout: 20_000 });
+    await expect(status).toHaveAttribute("title", "Not locked", { timeout: 20_000 });
     await expect(saveBtn).toBeDisabled();
     await expect(lockBtn).toBeEnabled();
 
@@ -227,15 +229,15 @@ test.describe("Developer template lock/save chrome (#4454)", () => {
       });
     });
 
-    const lockBtn = page.locator('[data-testid="developer-tpl-lock"]');
-    const saveBtn = page.locator('[data-testid="developer-tpl-save"]');
-    const status = page.locator('[data-testid="developer-tpl-lock-status"]');
+    const lockBtn = page.locator('[data-testid="developer-tpl-lock-edit"]');
+    const saveBtn = page.locator('[data-testid="developer-tpl-lock-save"]');
+    const status = page.locator('[data-testid="developer-tpl-lock-icon"]');
 
     await lockBtn.click();
     await expect(page.locator('[data-testid="developer-tpl-detail-error"]')).toBeVisible({
       timeout: 20_000,
     });
-    await expect(status).toHaveText(/Not locked/i);
+    await expect(status).toHaveAttribute("title", "Not locked");
     await expect(saveBtn).toBeDisabled();
   });
 });

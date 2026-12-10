@@ -738,13 +738,12 @@ test.describe("Create wizard Journeys B-D trials (#7529)", () => {
 
       // Associate the trial type (lock → add → save), mirroring the
       // content-type-assoc surface.
-      const lockBtn = page.locator('[data-testid="developer-tpl-lock"]');
-      const saveBtn = page.locator('[data-testid="developer-tpl-save"]');
-      const unlockBtn = page.locator('[data-testid="developer-tpl-unlock"]');
-      const status = page.locator('[data-testid="developer-tpl-lock-status"]');
+      const lockBtn = page.locator('[data-testid="developer-tpl-lock-edit"]');
+      const saveBtn = page.locator('[data-testid="developer-tpl-lock-save"]');
+      const status = page.locator('[data-testid="developer-tpl-lock-icon"]');
       await expect(lockBtn).toBeEnabled();
       await lockBtn.click();
-      await expect(status).toHaveText(/Locked by you/i, { timeout: 20_000 });
+      await expect(status).toHaveAttribute("title", /Locked by/i, { timeout: 20_000 });
       await page.locator('[data-testid="developer-tpl-ct-input"]').fill(typeName);
       await page.locator('[data-testid="developer-tpl-ct-add"]').click();
       await expect(saveBtn).toBeEnabled();
@@ -770,7 +769,10 @@ test.describe("Create wizard Journeys B-D trials (#7529)", () => {
       expect(await slotsTable.locator("tbody tr").count()).toBeGreaterThan(0);
       await page.screenshot({ path: "test-results/live-proof-7529-journey-b.png" });
 
-      // Restore: remove the association, save, unlock.
+      // Restore: Save released the lock, so re-acquire Edit before removing.
+      await expect(status).toHaveAttribute("title", "Not locked", { timeout: 20_000 });
+      await lockBtn.click();
+      await expect(status).toHaveAttribute("title", /Locked by/i, { timeout: 20_000 });
       await assocRow
         .first()
         .locator('button[data-testid^="developer-tpl-ct-remove-"]')
@@ -781,8 +783,7 @@ test.describe("Create wizard Journeys B-D trials (#7529)", () => {
       if (await detailError.isVisible()) {
         throw new Error(`Assoc restore failed: ${(await detailError.innerText()).trim()}`);
       }
-      await unlockBtn.click();
-      await expect(status).toHaveText(/Not locked/i, { timeout: 20_000 });
+      await expect(status).toHaveAttribute("title", "Not locked", { timeout: 20_000 });
 
       // Cleanup: REST DELETE the imported template (Developer detail ships
       // no delete control), then lock-held UI delete of the trial type.

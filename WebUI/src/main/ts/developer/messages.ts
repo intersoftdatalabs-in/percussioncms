@@ -194,6 +194,7 @@ export const DEV_MSG_KEYS = {
   LOCK_CONFLICT_UNKNOWN_USER: "perc.ui.developer@another user",
   LOCK_EDIT_CONFLICT_ERROR: "perc.ui.developer@Could not start editing: locked by {0}.",
   LOCK_SAVED_RELEASED: "perc.ui.developer@Saved. Lock released.",
+  LOCK_EDIT_DISCARDED: "perc.ui.developer@Changes discarded. Lock released.",
   CT_LOADING: "perc.ui.developer@Loading content types...",
   CT_EMPTY: "perc.ui.developer@No content types returned.",
   CT_EMPTY_HINT:
@@ -2977,6 +2978,7 @@ export const DEV_MSG_KEYS = {
     "perc.ui.developer@Locking and concurrent edit are not exposed on this Developer surface",
   CFG_LOCK: "perc.ui.developer@Lock configuration",
   CFG_UNLOCK: "perc.ui.developer@Unlock configuration",
+  CFG_LOCK_TOOLBAR: "perc.ui.developer@Server configuration design session",
   CFG_LOCKED: "perc.ui.developer@Locked by you",
   CFG_LOCK_REQUIRED: "perc.ui.developer@Lock the configuration before saving.",
   CFG_LOCK_ERROR: "perc.ui.developer@Could not lock configuration.",

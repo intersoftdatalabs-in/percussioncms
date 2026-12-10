@@ -114,7 +114,7 @@ async function createSlot(page, name, label) {
 }
 
 async function lockSlot(page) {
-  await page.locator('[data-testid="developer-slot-lock"]').click();
+  await page.locator('[data-testid="developer-slot-lock-edit"]').click();
   await expect(page.locator('[data-testid="developer-slot-finder"]')).toBeEnabled({
     timeout: 20_000,
   });
@@ -129,9 +129,9 @@ async function deleteCurrentSlot(page, name) {
     const err = page.locator('[data-testid="developer-slot-detail-error"]');
     await expect(panel.or(err).first()).toBeVisible({ timeout: 20_000 });
     if (await err.isVisible()) {
-      const unlock = page.locator('[data-testid="developer-slot-unlock"]');
-      if (await unlock.isEnabled()) {
-        await unlock.click();
+      const cancel = page.locator('[data-testid="developer-slot-lock-cancel"]');
+      if (await cancel.isEnabled()) {
+        await cancel.click();
         await page.locator('[data-testid="developer-slot-delete"]').click();
         await confirmDeveloperCatalogDelete(page);
         await expect(page.locator('[data-testid="developer-slot-panel"]')).toBeVisible({
@@ -177,7 +177,7 @@ test.describe("Developer slot finder editor (#4059 / AS-01)", () => {
       "type",
     );
 
-    await page.locator('[data-testid="developer-slot-save"]').click();
+    await page.locator('[data-testid="developer-slot-lock-save"]').click();
     const finderNotice = page.locator('[data-testid="developer-slot-detail-notice"]');
     const saveError = page.locator('[data-testid="developer-slot-detail-error"]');
     await expect(finderNotice.or(saveError).first()).toBeVisible({ timeout: 20_000 });
@@ -191,7 +191,6 @@ test.describe("Developer slot finder editor (#4059 / AS-01)", () => {
       VALID_RELATIONSHIP,
     );
 
-    await page.locator('[data-testid="developer-slot-unlock"]').click();
     await expect(page.locator('[data-testid="developer-slot-finder"]')).toBeDisabled({
       timeout: 20_000,
     });
@@ -212,9 +211,10 @@ test.describe("Developer slot finder editor (#4059 / AS-01)", () => {
     expect(finderPut, "finder PUT should include relationshipName").toMatch(/ActiveAssembly/);
     expect(finderPut, "finder PUT should include finder argument type=qa4059").toMatch(/qa4059/);
 
+    await lockSlot(page);
     const nextLabel = `${label} props`;
     await page.locator('[data-testid="developer-slot-label"]').fill(nextLabel);
-    await page.locator('[data-testid="developer-slot-save"]').click();
+    await page.locator('[data-testid="developer-slot-lock-save"]').click();
     const propsNotice = page.locator('[data-testid="developer-slot-detail-notice"]');
     const propsError = page.locator('[data-testid="developer-slot-detail-error"]');
     await expect(propsNotice.or(propsError).first()).toBeVisible({ timeout: 20_000 });
@@ -231,7 +231,7 @@ test.describe("Developer slot finder editor (#4059 / AS-01)", () => {
 
     await lockSlot(page);
     await page.locator('[data-testid="developer-slot-relationship"]').fill("");
-    await page.locator('[data-testid="developer-slot-save"]').click();
+    await page.locator('[data-testid="developer-slot-lock-save"]').click();
     await expect(page.locator('[data-testid="developer-slot-detail-notice"]')).toBeVisible({
       timeout: 20_000,
     });
@@ -239,16 +239,17 @@ test.describe("Developer slot finder editor (#4059 / AS-01)", () => {
       "",
     );
 
+    await lockSlot(page);
     await page.locator('[data-testid="developer-slot-finder"]').fill("nope");
-    await page.locator('[data-testid="developer-slot-save"]').click();
+    await page.locator('[data-testid="developer-slot-lock-save"]').click();
     const finderErr = page.locator('[data-testid="developer-slot-detail-error"]');
     await expect(finderErr).toBeVisible({ timeout: 20_000 });
     await expect(finderErr).toContainText(
       /invalid finder|400|extension name not valid/i,
     );
 
-    if (await page.locator('[data-testid="developer-slot-unlock"]').isEnabled()) {
-      await page.locator('[data-testid="developer-slot-unlock"]').click();
+    if (await page.locator('[data-testid="developer-slot-lock-cancel"]').isEnabled()) {
+      await page.locator('[data-testid="developer-slot-lock-cancel"]').click();
     }
     await deleteCurrentSlot(page, name);
 

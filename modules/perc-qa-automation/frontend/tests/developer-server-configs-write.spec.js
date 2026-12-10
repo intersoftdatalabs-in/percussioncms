@@ -135,12 +135,12 @@ async function openConfigByKey(page, key) {
     throw new Error(`Config detail error: ${(await detailError.innerText()).trim()}`);
   }
   await expect(page.locator('[data-testid="developer-cfg-content-editor"]')).toBeVisible();
-  await expect(page.locator('[data-testid="developer-cfg-save"]')).toBeVisible();
-  await expect(page.locator('[data-testid="developer-cfg-lock"]')).toBeVisible();
+  await expect(page.locator('[data-testid="developer-cfg-lock-save"]')).toBeVisible();
+  await expect(page.locator('[data-testid="developer-cfg-lock-edit"]')).toBeVisible();
 }
 
 async function lockConfig(page) {
-  const lockBtn = page.locator('[data-testid="developer-cfg-lock"]');
+  const lockBtn = page.locator('[data-testid="developer-cfg-lock-edit"]');
   if (await lockBtn.isEnabled()) {
     const lockWait = page.waitForResponse(
       (r) =>
@@ -151,8 +151,9 @@ async function lockConfig(page) {
     await lockBtn.click();
     const lockResp = await lockWait;
     expect(lockResp.status(), `POST lock ${lockResp.status()}`).toBe(200);
-    await expect(page.locator('[data-testid="developer-cfg-lock-status"]')).toContainText(
-      /Locked by you/i,
+    await expect(page.locator('[data-testid="developer-cfg-lock-icon"]')).toHaveAttribute(
+      "title",
+      /Locked by/i,
     );
   }
 }
@@ -161,7 +162,7 @@ async function saveConfigContent(page, content) {
   await lockConfig(page);
   const editor = page.locator('[data-testid="developer-cfg-content-editor"]');
   await editor.fill(content);
-  const saveBtn = page.locator('[data-testid="developer-cfg-save"]');
+  const saveBtn = page.locator('[data-testid="developer-cfg-lock-save"]');
   await expect(saveBtn).toBeEnabled();
   const putWait = page.waitForResponse(
     (r) =>

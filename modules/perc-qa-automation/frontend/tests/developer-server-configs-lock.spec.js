@@ -99,10 +99,10 @@ test.describe("Developer server configs locking (#4623)", () => {
     await expect(page.locator('[data-testid="developer-cfg-content-editor"]')).toBeVisible({
       timeout: 20_000,
     });
-    await expect(page.locator('[data-testid="developer-cfg-lock"]')).toBeVisible({
+    await expect(page.locator('[data-testid="developer-cfg-lock-edit"]')).toBeVisible({
       timeout: 20_000,
     });
-    await expect(page.locator('[data-testid="developer-cfg-save"]')).toBeDisabled();
+    await expect(page.locator('[data-testid="developer-cfg-lock-save"]')).toBeDisabled();
 
     const lockWait = page.waitForResponse(
       (r) =>
@@ -110,11 +110,12 @@ test.describe("Developer server configs locking (#4623)", () => {
         r.request().method() === "POST",
       { timeout: 30_000 },
     );
-    await page.locator('[data-testid="developer-cfg-lock"]').click();
+    await page.locator('[data-testid="developer-cfg-lock-edit"]').click();
     const lockResp = await lockWait;
     expect(lockResp.status(), `POST lock ${await lockResp.text()}`).toBe(200);
-    await expect(page.locator('[data-testid="developer-cfg-lock-status"]')).toContainText(
-      /Locked by you/i,
+    await expect(page.locator('[data-testid="developer-cfg-lock-icon"]')).toHaveAttribute(
+      "title",
+      /Locked by/i,
     );
 
     const unlockWait = page.waitForResponse(
@@ -123,11 +124,12 @@ test.describe("Developer server configs locking (#4623)", () => {
         r.request().method() === "POST",
       { timeout: 30_000 },
     );
-    await page.locator('[data-testid="developer-cfg-unlock"]').click();
+    await page.locator('[data-testid="developer-cfg-lock-cancel"]').click();
     const unlockResp = await unlockWait;
     expect(unlockResp.status(), `POST unlock`).toBe(204);
-    await expect(page.locator('[data-testid="developer-cfg-lock-status"]')).toContainText(
-      /Lock the configuration before saving/i,
+    await expect(page.locator('[data-testid="developer-cfg-lock-icon"]')).toHaveAttribute(
+      "title",
+      "Not locked",
     );
 
     assertConsoleClean(pageErrors, consoleErrors);

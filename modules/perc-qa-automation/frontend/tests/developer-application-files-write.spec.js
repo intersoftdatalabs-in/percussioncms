@@ -163,7 +163,7 @@ async function openFileRow(page, preferredPath) {
     throw new Error(`File detail error: ${(await detailError.innerText()).trim()}`);
   }
   await expect(page.locator('[data-testid="developer-appfile-content-editor"]')).toBeVisible();
-  await expect(page.locator('[data-testid="developer-appfile-save"]')).toBeVisible();
+  await expect(page.locator('[data-testid="developer-appfile-lock-save"]')).toBeVisible();
   const lockTb = page.locator('[data-testid="developer-appfile-lock-toolbar"]');
   if ((await lockTb.count()) > 0) {
     await expect(lockTb).toBeVisible();
@@ -171,8 +171,8 @@ async function openFileRow(page, preferredPath) {
 }
 
 async function lockFileForEdit(page) {
-  const lockBtn = page.locator('[data-testid="developer-appfile-lock"]');
-  const status = page.locator('[data-testid="developer-appfile-lock-status"]');
+  const lockBtn = page.locator('[data-testid="developer-appfile-lock-edit"]');
+  const status = page.locator('[data-testid="developer-appfile-lock-icon"]');
   await expect(lockBtn).toBeEnabled({ timeout: 20_000 });
   const lockWait = page.waitForResponse(
     (r) =>
@@ -183,21 +183,21 @@ async function lockFileForEdit(page) {
   await lockBtn.click();
   const lockResp = await lockWait;
   expect(lockResp.status(), `lock status`).toBe(200);
-  await expect(status).toContainText(/Locked/i);
+  await expect(status).toHaveAttribute("title", /Locked by/i);
 }
 
 async function saveFileContent(page, content) {
   const editor = page.locator('[data-testid="developer-appfile-content-editor"]');
-  const status = page.locator('[data-testid="developer-appfile-lock-status"]');
-  const lockBtn = page.locator('[data-testid="developer-appfile-lock"]');
+  const status = page.locator('[data-testid="developer-appfile-lock-icon"]');
+  const lockBtn = page.locator('[data-testid="developer-appfile-lock-edit"]');
   if ((await lockBtn.count()) > 0) {
-    const txt = (await status.innerText().catch(() => "")) || "";
-    if (!/Locked/i.test(txt)) {
+    const title = (await status.getAttribute("title").catch(() => "")) || "";
+    if (!/Locked by/i.test(title)) {
       await lockFileForEdit(page);
     }
   }
   await editor.fill(content);
-  const saveBtn = page.locator('[data-testid="developer-appfile-save"]');
+  const saveBtn = page.locator('[data-testid="developer-appfile-lock-save"]');
   await expect(saveBtn).toBeEnabled();
   const putWait = page.waitForResponse(
     (r) =>
@@ -252,14 +252,10 @@ test.describe("Developer application files write (#4289 / SY-05)", () => {
     await saveFileContent(page, original);
     await expect(editor).toHaveValue(original);
 
-    const unlockBtn = page.locator('[data-testid="developer-appfile-unlock"]');
-    if ((await unlockBtn.count()) > 0) {
-      await expect(unlockBtn).toBeEnabled();
-      await unlockBtn.click();
-      await expect(page.locator('[data-testid="developer-appfile-lock-status"]')).toContainText(
-        /Unlocked/i,
-      );
-    }
+    await expect(page.locator('[data-testid="developer-appfile-lock-icon"]')).toHaveAttribute(
+      "title",
+      "Not locked",
+    );
 
     assertConsoleClean(pageErrors, consoleErrors);
   });
@@ -280,7 +276,7 @@ test.describe("Developer application files write (#4289 / SY-05)", () => {
       if (await appOpen.isVisible({ timeout: 15_000 }).catch(() => false)) {
         await openAppByName(page, APP_NAME);
         await openFileRow(page, FILE_PATH);
-        const saveBtn = page.locator('[data-testid="developer-appfile-save"]');
+        const saveBtn = page.locator('[data-testid="developer-appfile-lock-save"]');
         await expect(saveBtn).toBeVisible();
         await expect(saveBtn).toBeDisabled();
         await expect(page.locator('[data-testid="developer-appfile-admin-hint"]')).toBeVisible();

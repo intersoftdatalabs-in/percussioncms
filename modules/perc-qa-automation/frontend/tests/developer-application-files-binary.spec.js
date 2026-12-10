@@ -225,7 +225,7 @@ test.describe("Developer application files binary (#4563 / SY-05)", () => {
     expect(suggested).not.toMatch(/[\\/]/);
 
     // Lock, replace with a different binary body, assert refresh.
-    const lockBtn = page.locator('[data-testid="developer-appfile-lock"]');
+    const lockBtn = page.locator('[data-testid="developer-appfile-lock-edit"]');
     await expect(lockBtn).toBeEnabled();
     const lockWait = page.waitForResponse(
       (r) =>
@@ -236,8 +236,8 @@ test.describe("Developer application files binary (#4563 / SY-05)", () => {
     await lockBtn.click();
     expect((await lockWait).status(), `lock status`).toBe(200);
     await expect(
-      page.locator('[data-testid="developer-appfile-lock-status"]'),
-    ).toContainText(/Locked/i);
+      page.locator('[data-testid="developer-appfile-lock-icon"]'),
+    ).toHaveAttribute("title", /Locked by/i);
     await expect(replaceInput).toBeEnabled();
 
     const putWait = page.waitForResponse(
@@ -258,12 +258,13 @@ test.describe("Developer application files binary (#4563 / SY-05)", () => {
     );
     await expect(detail).toContainText(String(REPLACEMENT_BYTES.length));
 
-    // Cleanup: unlock, delete the fixture so the cell stays clean.
-    const unlockBtn = page.locator('[data-testid="developer-appfile-unlock"]');
-    await expect(unlockBtn).toBeEnabled();
-    await unlockBtn.click();
-    await expect(page.locator('[data-testid="developer-appfile-lock-status"]')).toContainText(
-      /Unlocked/i,
+    // Cleanup: cancel/release lock, delete the fixture so the cell stays clean.
+    const cancelBtn = page.locator('[data-testid="developer-appfile-lock-cancel"]');
+    await expect(cancelBtn).toBeEnabled();
+    await cancelBtn.click();
+    await expect(page.locator('[data-testid="developer-appfile-lock-icon"]')).toHaveAttribute(
+      "title",
+      "Not locked",
     );
     const delResp = await page.request.delete(
       `${binaryApi}/content?path=${encodeURIComponent(filePath)}`,
