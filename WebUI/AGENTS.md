@@ -127,10 +127,11 @@ See [`docs/developer-module/workbench-rest-and-qa-modes.md`](../docs/developer-m
 
 ```bash
 # Paths: use your DEV_PERCUSSION_INSTALL (e.g. /opt/Percussion or C:\Installs\…)
-cp WebUI/target/generated-webui/cm/modern/assets/perc-modern-ui.js \
-   "$DEV_PERCUSSION_INSTALL/jetty/base/webapps/Rhythmyx/cm/modern/assets/perc-modern-ui.js"
-cp WebUI/target/generated-webui/cm/modern/assets/perc-modern-ui.css \
-   "$DEV_PERCUSSION_INSTALL/jetty/base/webapps/Rhythmyx/cm/modern/assets/perc-modern-ui.css"
+# Vite code-splits lazy routes into hashed chunks under assets/; sync the whole
+# directory (removing stale chunks first) rather than only perc-modern-ui.js/.css.
+rm -rf "$DEV_PERCUSSION_INSTALL/jetty/base/webapps/Rhythmyx/cm/modern/assets/"* && \
+cp -r WebUI/target/generated-webui/cm/modern/assets/* \
+   "$DEV_PERCUSSION_INSTALL/jetty/base/webapps/Rhythmyx/cm/modern/assets/"
 # Path routes: spa.jsp + filter are on the server; rebuild WAR or copy JSP/filter classes as needed
 ```
 
