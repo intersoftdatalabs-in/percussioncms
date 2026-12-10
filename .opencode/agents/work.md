@@ -331,6 +331,10 @@ python3 scripts/night-queue-claim.py --repo intersoftdatalabs-in/percussioncms \
   release --issues <N> --reason work_<status>
 ```
 
+- On `verified_no_change` for a **non-umbrella** issue (do not leave it open and unlabeled to bounce back into the queue):
+  - If 100% already shipped on `main` (live proof recorded, no open PR, no pending human gate) → **close immediately** (`gh issue close <N> --comment "..."` citing the proof) after releasing the claim.
+  - If blocked on an external/human gate (e.g., live DTS/RDBMS cell, upstream dependency, human UAT) → **add the `blocked` label** (`gh issue edit <N> --add-label blocked`) + one gate comment naming the gate and owner, then release the claim.
+
 The release removes the label only when no other runner holds a claim. Never
 `gh issue edit --remove-label "in progress"` directly — on 2026-11-20 that
 stripped mayank-intsof's live claim on #6651.
@@ -344,6 +348,8 @@ Otherwise leave the issue open (or file an explicit residual) per the table:
 | Situation | Action |
 |-----------|--------|
 | All acceptance criteria met by this PR, evidence in PR body | `Fixes #N` allowed |
+| Non-umbrella issue verified 100% already shipped on `main` (`verified_no_change`, no open PR, no pending human gate) | Close immediately (`gh issue close <N> --comment "..."` with live proof) |
+| Non-umbrella issue `verified_no_change` only because an external/human gate blocks remaining proof | Add `blocked` label (`gh issue edit <N> --add-label blocked`) + gate comment naming gate & owner |
 | Umbrella / tracker (`[8.2]`, `epic`, module-wide warnings) with remaining scope or open children | Leave open (repo convention: *umbrella stays open while scope remains*); record progress in `## Agent progress` |
 | Umbrella / tracker with **ALL** acceptance criteria verified on `main`, zero open children/PRs, and no pending human gate | Close with per-criterion evidence (`Fixes #N` or `gh issue close`) |
 | Slice PR with known leftovers | Leave open **and** file a residual issue for the leftover scope (link both ways) |
