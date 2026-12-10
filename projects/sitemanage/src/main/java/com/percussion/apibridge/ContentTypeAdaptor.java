@@ -6081,6 +6081,25 @@ public class ContentTypeAdaptor implements IContentTypesAdaptor {
     }
     PSCollection<PSRule> rules = new PSCollection<>(PSRule.class);
     PSCollection<String> refs = new PSCollection<>(String.class);
+    partitionValidationItems(items, rules, refs);
+    if (rules.isEmpty() && refs.isEmpty() && applyWhen == null) {
+      return null;
+    }
+    PSFieldValidationRules out = newValidationRules(rules, refs, applyWhen);
+    applyValidationMaxErrors(out, body.getMaxErrorsToStop());
+    applyValidationErrorMessage(out, body.getErrorMessage());
+    return out;
+  }
+
+  /**
+   * Splits validation items into inline rules and named rule references.
+   *
+   * @param items field validation DTOs with {@code validation[<i>]} error paths
+   * @param rules collects converted inline rules
+   * @param refs collects trimmed named rule references
+   */
+  static void partitionValidationItems(
+      List<ContentTypeFieldRule> items, PSCollection<PSRule> rules, PSCollection<String> refs) {
     int i = 0;
     for (ContentTypeFieldRule item : items) {
       String field = "validation[" + i + "]";
@@ -6095,28 +6114,40 @@ public class ContentTypeAdaptor implements IContentTypesAdaptor {
       }
       i++;
     }
-    if (rules.isEmpty() && refs.isEmpty() && applyWhen == null) {
-      return null;
-    }
+  }
+
+  /** Assembles converted rules, references, and apply-when into field validation rules. */
+  static PSFieldValidationRules newValidationRules(
+      PSCollection<PSRule> rules, PSCollection<String> refs, PSApplyWhen applyWhen) {
     PSFieldValidationRules out = new PSFieldValidationRules();
     out.setRules(rules);
     out.setRuleReferences(refs);
     out.setApplyWhen(applyWhen);
-    if (body.getMaxErrorsToStop() != null) {
-      int max = body.getMaxErrorsToStop();
-      if (max <= 0) {
+    return out;
+  }
+
+  /** Applies the optional max-errors stop; non-positive values are rejected. */
+  static void applyValidationMaxErrors(PSFieldValidationRules out, Integer maxErrorsToStop) {
+    if (maxErrorsToStop != null) {
+      if (maxErrorsToStop <= 0) {
         throw new IllegalArgumentException("maxErrorsToStop must be greater than 0");
       }
-      out.setMaxErrorsToStop(max);
+      out.setMaxErrorsToStop(maxErrorsToStop);
     }
-    if (body.getErrorMessage() != null) {
-      if (StringUtils.isBlank(body.getErrorMessage())) {
+  }
+
+  /**
+   * Applies the optional validation error message; blank clears a previously set message and
+   * non-blank values are trimmed.
+   */
+  static void applyValidationErrorMessage(PSFieldValidationRules out, String errorMessage) {
+    if (errorMessage != null) {
+      if (StringUtils.isBlank(errorMessage)) {
         out.setErrorMessage(null);
       } else {
-        out.setErrorMessage(new PSDisplayText(body.getErrorMessage().trim()));
+        out.setErrorMessage(new PSDisplayText(errorMessage.trim()));
       }
     }
-    return out;
   }
 
   @SuppressWarnings("unchecked")
