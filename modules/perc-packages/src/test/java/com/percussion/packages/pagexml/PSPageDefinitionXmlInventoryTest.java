@@ -24,10 +24,13 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.percussion.packages.inventory.PSDefinitionXmlShipPathInventory;
+import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.Comparator;
 import java.util.Set;
+import java.util.stream.Stream;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -101,28 +104,48 @@ class PSPageDefinitionXmlInventoryTest {
 
   @Test
   void findingXmlPath_relativePackagesRoot_isAbsoluteUnderPagesDir() throws Exception {
-    Path packages = tempDir.resolve("Packages");
-    Path pages =
-        packages
-            .resolve("perc.Test")
-            .resolve("sys__UserDependency--rxconfig")
-            .resolve("Pages");
-    Files.createDirectories(pages);
-    Path xmlFile = pages.resolve("PSPage_TestProperties.xml");
-    Files.writeString(xmlFile, "<Page/>", StandardCharsets.UTF_8);
+    Path targetDir = Path.of("target");
+    Files.createDirectories(targetDir);
+    Path workRoot = Files.createTempDirectory(targetDir, "rel-page-test-");
+    try {
+      Path packages = workRoot.resolve("Packages");
+      Path pages =
+          packages
+              .resolve("perc.Test")
+              .resolve("sys__UserDependency--rxconfig")
+              .resolve("Pages");
+      Files.createDirectories(pages);
+      Path xmlFile = pages.resolve("PSPage_TestProperties.xml");
+      Files.writeString(xmlFile, "<Page/>", StandardCharsets.UTF_8);
 
-    Path relativePackages =
-        Path.of(".").toAbsolutePath().normalize().relativize(packages.toAbsolutePath().normalize());
-    assertFalse(relativePackages.isAbsolute(), "precondition: packages root is relative");
+      Path relativePackages =
+          Path.of(".")
+              .toAbsolutePath()
+              .normalize()
+              .relativize(packages.toAbsolutePath().normalize());
+      assertFalse(relativePackages.isAbsolute(), "precondition: packages root is relative");
 
-    PSDefinitionXmlShipPathInventory.Report report =
-        PSPageDefinitionXmlInventory.scan(relativePackages);
-    assertEquals(1, report.all().size());
-    Path found = report.all().get(0).xmlPath();
-    assertTrue(found.isAbsolute());
-    assertEquals(xmlFile.toAbsolutePath().normalize(), found);
-    assertTrue(found.startsWith(pages.toAbsolutePath().normalize()));
-    assertTrue(Files.isRegularFile(found));
+      PSDefinitionXmlShipPathInventory.Report report =
+          PSPageDefinitionXmlInventory.scan(relativePackages);
+      assertEquals(1, report.all().size());
+      Path found = report.all().get(0).xmlPath();
+      assertTrue(found.isAbsolute());
+      assertEquals(xmlFile.toAbsolutePath().normalize(), found);
+      assertTrue(found.startsWith(pages.toAbsolutePath().normalize()));
+      assertTrue(Files.isRegularFile(found));
+    } finally {
+      try (Stream<Path> walk = Files.walk(workRoot)) {
+        walk.sorted(Comparator.reverseOrder())
+            .forEach(
+                p -> {
+                  try {
+                    Files.deleteIfExists(p);
+                  } catch (IOException ignored) {
+                    // best-effort cleanup under target/
+                  }
+                });
+      }
+    }
   }
 
   @Test

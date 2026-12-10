@@ -24,12 +24,15 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.Comparator;
 import java.util.List;
 import java.util.Optional;
 import java.util.Set;
+import java.util.stream.Stream;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -280,22 +283,42 @@ class PSDualShipPageTemplateDefInventoryTest {
 
   @Test
   void findingPackageDir_relativePackagesRoot_isAbsolute() throws Exception {
-    Path packages = tempDir.resolve("Packages");
-    Path pkg = packages.resolve("perc.Test");
-    writeModernPage(pkg, "PSPage_TestProperties");
-    writeDualShipInstallProps(pkg);
+    Path targetDir = Path.of("target");
+    Files.createDirectories(targetDir);
+    Path workRoot = Files.createTempDirectory(targetDir, "rel-dualship-test-");
+    try {
+      Path packages = workRoot.resolve("Packages");
+      Path pkg = packages.resolve("perc.Test");
+      writeModernPage(pkg, "PSPage_TestProperties");
+      writeDualShipInstallProps(pkg);
 
-    Path relativePackages =
-        Path.of(".").toAbsolutePath().normalize().relativize(packages.toAbsolutePath().normalize());
-    assertFalse(relativePackages.isAbsolute(), "precondition: packages root is relative");
+      Path relativePackages =
+          Path.of(".")
+              .toAbsolutePath()
+              .normalize()
+              .relativize(packages.toAbsolutePath().normalize());
+      assertFalse(relativePackages.isAbsolute(), "precondition: packages root is relative");
 
-    PSDualShipPageTemplateDefInventory.Report report =
-        PSDualShipPageTemplateDefInventory.scan(relativePackages);
-    assertEquals(1, report.all().size());
-    Path found = report.all().get(0).packageDir();
-    assertTrue(found.isAbsolute());
-    assertEquals(pkg.toAbsolutePath().normalize(), found);
-    assertTrue(Files.isDirectory(found));
+      PSDualShipPageTemplateDefInventory.Report report =
+          PSDualShipPageTemplateDefInventory.scan(relativePackages);
+      assertEquals(1, report.all().size());
+      Path found = report.all().get(0).packageDir();
+      assertTrue(found.isAbsolute());
+      assertEquals(pkg.toAbsolutePath().normalize(), found);
+      assertTrue(Files.isDirectory(found));
+    } finally {
+      try (Stream<Path> walk = Files.walk(workRoot)) {
+        walk.sorted(Comparator.reverseOrder())
+            .forEach(
+                p -> {
+                  try {
+                    Files.deleteIfExists(p);
+                  } catch (IOException ignored) {
+                    // best-effort cleanup under target/
+                  }
+                });
+      }
+    }
   }
 
   @Test
