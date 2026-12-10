@@ -128,29 +128,28 @@ describe("SiteWorkspace item takedown (#5930)", () => {
     await waitFor(() => {
       expect(loadLinked).toHaveBeenCalledWith("42");
     });
-    expect(screen.getByTestId("item-takedown-linked").textContent).toContain(
-      "/Sites/Demo/Home",
-    );
+    const linkedList = await screen.findByTestId("item-takedown-linked");
+    expect(linkedList.textContent).toContain("/Sites/Demo/Home");
   });
 
   it("takes down the selected item through the existing takedown route", async () => {
     renderWorkspace("42");
     await waitFor(() => expect(loadLinked).toHaveBeenCalledWith("42"));
-    fireEvent.click(screen.getByTestId("item-takedown-submit"));
+    fireEvent.click(await screen.findByTestId("item-takedown-submit"));
     await waitFor(() => {
       expect(takeDown).toHaveBeenCalled();
     });
     const item = takeDown.mock.calls[0]?.[0];
     expect(item?.id).toBe("42");
     expect(item?.path).toMatch(/\/Sites\//);
-    expect(screen.getByTestId("item-takedown-success")).toBeTruthy();
+    expect(await screen.findByTestId("item-takedown-success")).toBeTruthy();
   });
 
   it("keeps a failed takedown on the confirm as an error, not success", async () => {
     takeDown.mockRejectedValue(new Error("HTTP 409"));
     renderWorkspace("42");
     await waitFor(() => expect(loadLinked).toHaveBeenCalledWith("42"));
-    fireEvent.click(screen.getByTestId("item-takedown-submit"));
+    fireEvent.click(await screen.findByTestId("item-takedown-submit"));
     await waitFor(() => {
       expect(screen.getByTestId("item-takedown-error")).toBeTruthy();
     });
