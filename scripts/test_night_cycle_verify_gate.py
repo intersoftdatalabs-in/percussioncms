@@ -212,3 +212,110 @@ def test_cli_check_fail_end_to_end_stale_cycle(tmp_path, capsys):
                     "--output-text", DONE])
     assert rc == 1
     assert "stale_cycle_id" in capsys.readouterr().out
+
+
+def test_check_accepts_blocked_environment_with_filed_issue(tmp_path):
+    done = ("CYCLE_VERIFY_DONE tip=base:origin/main "
+            "modules=WebUI status=blocked_environment issues_filed=1")
+    _write_json(
+        tmp_path,
+        {
+            "phase": "cycle-verify",
+            "cycle_id": CYCLE,
+            "status": "blocked_environment",
+            "reactor_build": {"result": "BUILD SUCCESS"},
+            "qa_deploy": {"ran": True, "fresh_install": True, "result": "FAIL"},
+            "playwright": {"ran": False},
+            "issues_filed": [{"number": 8006, "kind": "qa_deploy"}],
+        },
+        _utcnow(),
+    )
+    verdict = gate.check_turn(
+        done, tmp_path / "scratch" / "cycle-verify.json", CYCLE,
+        _utcnow() - dt.timedelta(minutes=5))
+    assert verdict["ok"] is True, verdict
+
+
+def test_check_rejects_playwright_when_reactor_failed(tmp_path):
+    _write_json(
+        tmp_path,
+        {
+            "phase": "cycle-verify",
+            "cycle_id": CYCLE,
+            "status": "failed",
+            "reactor_build": {"result": "BUILD FAILURE"},
+            "qa_deploy": {"ran": True, "fresh_install": True, "result": "OK"},
+            "playwright": {"ran": True},
+            "issues_filed": [{"number": 8006, "kind": "maven"}],
+        },
+        _utcnow(),
+    )
+    verdict = gate.check_turn(
+        DONE, tmp_path / "scratch" / "cycle-verify.json", CYCLE,
+        _utcnow() - dt.timedelta(minutes=5))
+    assert verdict["ok"] is False
+    assert verdict["reason"] == "invalid_playwright_proof"
+
+
+def test_check_rejects_playwright_when_warm_cell_reused(tmp_path):
+    _write_json(
+        tmp_path,
+        {
+            "phase": "cycle-verify",
+            "cycle_id": CYCLE,
+            "status": "failed",
+            "reactor_build": {"result": "BUILD SUCCESS"},
+            "qa_deploy": {"ran": True, "fresh_install": False, "result": "OK"},
+            "playwright": {"ran": True},
+            "issues_filed": [{"number": 8006, "kind": "playwright"}],
+        },
+        _utcnow(),
+    )
+    verdict = gate.check_turn(
+        DONE, tmp_path / "scratch" / "cycle-verify.json", CYCLE,
+        _utcnow() - dt.timedelta(minutes=5))
+    assert verdict["ok"] is False
+    assert verdict["reason"] == "invalid_playwright_proof"
+
+
+def test_check_rejects_failed_or_blocked_with_zero_issues_filed(tmp_path):
+    for status in ("failed", "blocked_environment"):
+        _write_json(
+            tmp_path,
+            {
+                "phase": "cycle-verify",
+                "cycle_id": CYCLE,
+                "status": status,
+                "issues_filed": [],
+                "issues_reused": [],
+                "failures_deferred": [],
+            },
+            _utcnow(),
+        )
+        verdict = gate.check_turn(
+            DONE, tmp_path / "scratch" / "cycle-verify.json", CYCLE,
+            _utcnow() - dt.timedelta(minutes=5))
+        assert verdict["ok"] is False
+        assert verdict["reason"] == "unfiled_failure"
+
+
+def test_check_accepts_full_green_contract(tmp_path):
+    done = ("CYCLE_VERIFY_DONE tip=cluster:local-verify/night-verify-c1 "
+            "modules=WebUI status=passed issues_filed=0")
+    _write_json(
+        tmp_path,
+        {
+            "phase": "cycle-verify",
+            "cycle_id": CYCLE,
+            "status": "passed",
+            "reactor_build": {"result": "BUILD SUCCESS"},
+            "qa_deploy": {"ran": True, "fresh_install": True, "result": "OK"},
+            "playwright": {"ran": True, "specs_run": 9, "specs_passed": 9},
+            "issues_filed": [],
+        },
+        _utcnow(),
+    )
+    verdict = gate.check_turn(
+        done, tmp_path / "scratch" / "cycle-verify.json", CYCLE,
+        _utcnow() - dt.timedelta(minutes=5))
+    assert verdict["ok"] is True, verdict
