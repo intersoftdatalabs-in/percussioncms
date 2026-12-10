@@ -521,6 +521,49 @@ public class PSItemService implements IPSItemService {
     }
   }
 
+  /**
+   * Advisory per-field server validation for the React editor async field
+   * check (#7960, parent #4532). Same guards as the fields PUT for one
+   * field — embedded NUL, numeric / yes-no shape, link-target resolution —
+   * with no persistence, no checkout requirement, and no revision check.
+   * A blank value validates: required-ness stays save-time, so optional
+   * clears never raise here. Returns the submitted field (link values
+   * normalized as on save); a rejected value throws HTTP 400/404 naming
+   * the field, mirroring the save mapping.
+   */
+  @POST
+  @Path("fields/validate/{id}")
+  @Consumes({MediaType.APPLICATION_JSON, MediaType.APPLICATION_XML})
+  @Produces({MediaType.APPLICATION_JSON, MediaType.APPLICATION_XML})
+  @Override
+  public PSItemEditorField validateEditorField(
+      @PathParam("id") String id, PSItemEditorField req) throws PSItemServiceException {
+    try {
+      rejectIfBlank("validateEditorField", "id", id);
+      if (req == null || StringUtils.isBlank(req.getName())) {
+        throw new PSItemServiceException("Field name is required.");
+      }
+      String guid = PSLegacyExtensionUtils.getGUID(id);
+      PSContentItem item = contentItemDao.find(guid, false);
+      if (item == null) {
+        throw new PSItemServiceException("The item no longer exists in the system.");
+      }
+      PSItemEditorFields probe = new PSItemEditorFields();
+      probe.setFields(List.of(req));
+      rejectInvalidFieldValues(probe);
+      rejectUnresolvedLinks(probe.getFields());
+      return req;
+    } catch (WebApplicationException e) {
+      throw e;
+    } catch (PSItemServiceException e) {
+      throw e;
+    } catch (PSValidationException e) {
+      throw new WebApplicationException(e);
+    } catch (Exception e) {
+      throw new PSItemServiceException("Could not validate the field.", e);
+    }
+  }
+
   /** Guard: another user's checkout blocks the save and names the editor. */
   private void rejectCheckoutConflict(String guid, PSComponentSummary sum)
       throws PSItemServiceException, PSValidationException {
