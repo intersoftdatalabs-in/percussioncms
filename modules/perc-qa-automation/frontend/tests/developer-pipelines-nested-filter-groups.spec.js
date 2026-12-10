@@ -132,6 +132,7 @@ async function openPipelineDetail(page, name) {
   if (await detailError.isVisible()) {
     throw new Error(`Pipeline detail error: ${(await detailError.innerText()).trim()}`);
   }
+  await page.locator('[data-testid="developer-pipe-tab-processing"]').click();
   await expect(page.locator('[data-testid="developer-pipe-filter"]')).toBeVisible({
     timeout: 15_000,
   });
@@ -139,6 +140,7 @@ async function openPipelineDetail(page, name) {
 
 async function ensureInvokeResource(page) {
   const preferred = (process.env.PIPELINE_RESOURCE_NAME || "").trim();
+  await page.locator('[data-testid="developer-pipe-tab-runtime"]').click();
   const input = page.locator('[data-testid="developer-pipe-invoke-resource"]');
   await expect(input).toBeVisible({ timeout: 10_000 });
   if (preferred) {
@@ -177,6 +179,7 @@ test.describe("Developer Pipelines nested filter groups (#4394 / Slice C leftove
 
       const resource = await ensureInvokeResource(page);
 
+      await page.locator('[data-testid="developer-pipe-tab-processing"]').click();
       const predLeft = page.locator('[data-testid="developer-pipe-filter-pred-0-left"]');
       await expect(predLeft).toBeVisible();
       await predLeft.fill("");
@@ -202,6 +205,7 @@ test.describe("Developer Pipelines nested filter groups (#4394 / Slice C leftove
           ) && r.request().method() === "PUT",
         { timeout: 45_000 },
       );
+      await page.locator('[data-testid="developer-pipe-tab-processing"]').click();
       await page.locator('[data-testid="developer-pipe-filter-save"]').click();
       const saveResp = await saveWait;
       expect(saveResp.status(), `filter group save status ${saveResp.status()}`).toBe(200);
@@ -209,6 +213,7 @@ test.describe("Developer Pipelines nested filter groups (#4394 / Slice C leftove
         timeout: 15_000,
       });
 
+      await page.locator('[data-testid="developer-pipe-tab-io"]').click();
       const adapter = page.locator('[data-testid="developer-pipe-http-adapter"]');
       await expect(adapter).toBeVisible();
       await adapter.selectOption("HTTP");
@@ -220,6 +225,7 @@ test.describe("Developer Pipelines nested filter groups (#4394 / Slice C leftove
           ) && r.request().method() === "PUT",
         { timeout: 45_000 },
       );
+      await page.locator('[data-testid="developer-pipe-tab-io"]').click();
       await page.locator('[data-testid="developer-pipe-http-save"]').click();
       const tankResp = await tankWait;
       expect(tankResp.status(), `HTTP tank save status ${tankResp.status()}`).toBe(200);
@@ -230,6 +236,7 @@ test.describe("Developer Pipelines nested filter groups (#4394 / Slice C leftove
           r.request().method() === "POST",
         { timeout: 45_000 },
       );
+      await page.locator('[data-testid="developer-pipe-tab-runtime"]').click();
       await page.locator('[data-testid="developer-pipe-invoke-run"]').click();
       const executeResp = await executeWait;
       expect(executeResp.status(), `execute status ${executeResp.status()}`).toBe(200);

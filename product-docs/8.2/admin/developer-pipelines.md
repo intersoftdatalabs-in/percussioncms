@@ -16,6 +16,19 @@ metadata, the **data set** catalog (request pages / content editors), and a
 imported **result pages**) so operators can inspect structure without the Swing
 E2Designer.
 
+The detail view uses a Workbench-style multi-tab editor with a sticky header,
+sticky Admin lifecycle toolbar (**Start**, **Stop**, **Enable**, **Disable**,
+**Export**, **Delete**), and four tabs:
+
+- **Overview** — Application metadata, **data set** catalog, **pipe IR**
+  summary, **OpenAPI** viewer/exporter/publisher, and design gaps.
+- **Endpoints & I/O** — **HTTP datasource**, **JDBC datasource backend**,
+  **HTTP webhook hooks**, **binary resource**, and **result page (HTML)**.
+- **Processing & Data** — **Nested filter groups**, **field mappings**,
+  **updater**, **transaction scope**, and **results paging**.
+- **Runtime & Diagnostics** — **Request tracing** (and last trace), **Test
+  invoke**, and **Problems** validation table.
+
 **Admins** can **Start** or **Stop** a non-hidden application from the detail
 toolbar, **Enable** or **Disable** it via the same toolbar, and **Delete** it
 (with confirm) from the same toolbar. Those

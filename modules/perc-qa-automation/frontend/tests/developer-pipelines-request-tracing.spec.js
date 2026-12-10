@@ -134,6 +134,7 @@ async function openPipelineDetail(page, name) {
   if (await detailError.isVisible()) {
     throw new Error(`Pipeline detail error: ${(await detailError.innerText()).trim()}`);
   }
+  await page.locator('[data-testid="developer-pipe-tab-runtime"]').click();
   await expect(page.locator('[data-testid="developer-pipe-tracing"]')).toBeVisible({
     timeout: 15_000,
   });
@@ -141,6 +142,7 @@ async function openPipelineDetail(page, name) {
 
 async function ensureInvokeResource(page) {
   const preferred = (process.env.PIPELINE_RESOURCE_NAME || "").trim();
+  await page.locator('[data-testid="developer-pipe-tab-runtime"]').click();
   const input = page.locator('[data-testid="developer-pipe-invoke-resource"]');
   await expect(input).toBeVisible({ timeout: 10_000 });
   if (preferred) {
@@ -178,6 +180,7 @@ test.describe("Developer Pipelines request tracing (#4396 / Slice D)", () => {
       await openPipelineDetail(page, appName);
       await ensureInvokeResource(page);
 
+      await page.locator('[data-testid="developer-pipe-tab-runtime"]').click();
       const enabled = page.locator('[data-testid="developer-pipe-tracing-enabled"]');
       await expect(enabled).toBeVisible();
       await enabled.check();
@@ -187,6 +190,7 @@ test.describe("Developer Pipelines request tracing (#4396 / Slice D)", () => {
           r.request().method() === "PUT",
         { timeout: 45_000 },
       );
+      await page.locator('[data-testid="developer-pipe-tab-runtime"]').click();
       await page.locator('[data-testid="developer-pipe-tracing-save"]').click();
       const tracingResp = await tracingWait;
       expect(tracingResp.status(), `tracing save status ${tracingResp.status()}`).toBe(200);
@@ -194,6 +198,7 @@ test.describe("Developer Pipelines request tracing (#4396 / Slice D)", () => {
         timeout: 15_000,
       });
 
+      await page.locator('[data-testid="developer-pipe-tab-io"]').click();
       const adapter = page.locator('[data-testid="developer-pipe-http-adapter"]');
       await expect(adapter).toBeVisible();
       await adapter.selectOption("HTTP");
@@ -205,6 +210,7 @@ test.describe("Developer Pipelines request tracing (#4396 / Slice D)", () => {
           ) && r.request().method() === "PUT",
         { timeout: 45_000 },
       );
+      await page.locator('[data-testid="developer-pipe-tab-io"]').click();
       await page.locator('[data-testid="developer-pipe-http-save"]').click();
       const tankResp = await tankWait;
       expect(tankResp.status(), `HTTP tank save status ${tankResp.status()}`).toBe(200);
@@ -216,6 +222,7 @@ test.describe("Developer Pipelines request tracing (#4396 / Slice D)", () => {
           Authorization: SECRET_AUTH,
         },
       });
+      await page.locator('[data-testid="developer-pipe-tab-runtime"]').click();
       await page.locator('[data-testid="developer-pipe-invoke-body"]').fill(invokeBody);
 
       const executeWait = page.waitForResponse(
@@ -230,6 +237,7 @@ test.describe("Developer Pipelines request tracing (#4396 / Slice D)", () => {
           r.request().method() === "GET",
         { timeout: 45_000 },
       );
+      await page.locator('[data-testid="developer-pipe-tab-runtime"]').click();
       await page.locator('[data-testid="developer-pipe-invoke-run"]').click();
       const executeResp = await executeWait;
       expect(executeResp.status(), `execute status ${executeResp.status()}`).toBe(200);

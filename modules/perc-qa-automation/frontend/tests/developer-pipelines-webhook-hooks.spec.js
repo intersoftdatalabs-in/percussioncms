@@ -134,6 +134,7 @@ async function openPipelineDetail(page, name) {
   if (await detailError.isVisible()) {
     throw new Error(`Pipeline detail error: ${(await detailError.innerText()).trim()}`);
   }
+  await page.locator('[data-testid="developer-pipe-tab-io"]').click();
   await expect(page.locator('[data-testid="developer-pipe-webhook"]')).toBeVisible({
     timeout: 15_000,
   });
@@ -141,6 +142,7 @@ async function openPipelineDetail(page, name) {
 
 async function ensureInvokeResource(page) {
   const preferred = (process.env.PIPELINE_RESOURCE_NAME || "").trim();
+  await page.locator('[data-testid="developer-pipe-tab-runtime"]').click();
   const input = page.locator('[data-testid="developer-pipe-invoke-resource"]');
   await expect(input).toBeVisible({ timeout: 10_000 });
   if (preferred) {
@@ -179,6 +181,7 @@ test.describe("Developer Pipelines webhook hooks (#4367 / Slice C)", () => {
 
       const resource = await ensureInvokeResource(page);
 
+      await page.locator('[data-testid="developer-pipe-tab-io"]').click();
       const preInput = page.locator('[data-testid="developer-pipe-webhook-pre"]');
       await expect(preInput).toBeVisible();
       await preInput.fill(CLOUD_URL);
@@ -190,6 +193,7 @@ test.describe("Developer Pipelines webhook hooks (#4367 / Slice C)", () => {
           ) && r.request().method() === "PUT",
         { timeout: 45_000 },
       );
+      await page.locator('[data-testid="developer-pipe-tab-io"]').click();
       await page.locator('[data-testid="developer-pipe-webhook-save"]').click();
       const cloudResp = await cloudWait;
       expect(cloudResp.status(), "cloud webhook URL must be 400").toBe(400);
@@ -209,6 +213,7 @@ test.describe("Developer Pipelines webhook hooks (#4367 / Slice C)", () => {
           ) && r.request().method() === "PUT",
         { timeout: 45_000 },
       );
+      await page.locator('[data-testid="developer-pipe-tab-io"]').click();
       await page.locator('[data-testid="developer-pipe-webhook-save"]').click();
       const saveResp = await saveWait;
       expect(saveResp.status(), `webhook save status ${saveResp.status()}`).toBe(200);
@@ -227,6 +232,7 @@ test.describe("Developer Pipelines webhook hooks (#4367 / Slice C)", () => {
           ) && r.request().method() === "PUT",
         { timeout: 45_000 },
       );
+      await page.locator('[data-testid="developer-pipe-tab-io"]').click();
       await page.locator('[data-testid="developer-pipe-http-save"]').click();
       const tankResp = await tankWait;
       expect(tankResp.status(), `HTTP tank save status ${tankResp.status()}`).toBe(200);
@@ -237,6 +243,7 @@ test.describe("Developer Pipelines webhook hooks (#4367 / Slice C)", () => {
           r.request().method() === "POST",
         { timeout: 45_000 },
       );
+      await page.locator('[data-testid="developer-pipe-tab-runtime"]').click();
       await page.locator('[data-testid="developer-pipe-invoke-run"]').click();
       const executeResp = await executeWait;
       expect(executeResp.status(), `execute status ${executeResp.status()}`).toBe(200);

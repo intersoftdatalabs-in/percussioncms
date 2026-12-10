@@ -15,6 +15,23 @@ profile exists). Admins can **create**, **save**, and **delete** a locale
 from this chrome. The language string is required on create and **cannot be
 renamed** later.
 
+When editing an existing locale, the detail view uses a Workbench-style
+multi-tab editor with a sticky header, sticky Save/Cancel/Delete toolbar, and
+three tabs:
+
+- **General** — Language string (read-only), label, description, enabled
+  status, base-locale and content-usable flags, inline property editors for
+  label/description/enabled status, and design gaps.
+- **Formatting** — Format profile (`RXLOCALEFORMAT`) toggle and grid, plus
+  inline property editors for date/time/date-time patterns, text direction,
+  decimal/grouping separators, currency code/pattern, first day of week,
+  measurement system, default timezone, numbering system, and calendar.
+- **Translations & Fallback** — Auto-translation content-type/workflow set and
+  ordered locale fallback chain.
+
+New locales still use the two-step creation wizard (**Identity** and
+**Details**).
+
 **Set locale usable for content** on an existing locale saves the flag only.
 The update sends `contentUsable` and does not send the language string, label,
 description, enabled status, or format profile, so those stay. The language

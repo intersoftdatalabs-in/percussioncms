@@ -204,6 +204,7 @@ test.describe("Developer locale editor (#4005 / CD-18)", () => {
     if (await saveError.isVisible()) {
       throw new Error(`Create with format failed: ${(await saveError.innerText()).trim()}`);
     }
+    await page.locator('[data-testid="developer-loc-tab-formatting"]').click();
     await expect(page.locator('[data-testid="developer-loc-fmt-date"]')).toHaveValue(
       "yyyy-MM-dd",
     );

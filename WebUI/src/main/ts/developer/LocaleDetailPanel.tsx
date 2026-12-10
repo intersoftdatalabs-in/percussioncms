@@ -28,7 +28,7 @@ import {
   type LocaleWriteBody,
 } from "../api/developer/localesApi";
 import type { LocaleDetail, LocaleFormatSummary } from "../api/developer/types";
-import { catalogColors, backButton, errorAlert } from "./catalogStyles";
+import { catalogColors, errorAlert } from "./catalogStyles";
 import { CatalogConfirmDialog } from "./CatalogConfirmDialog";
 import { panelErrMsg } from "./errors";
 import {
@@ -153,6 +153,11 @@ import {
   DeveloperCreateWizardShell,
   type DeveloperCreateWizardStep,
 } from "./DeveloperCreateWizardShell";
+import {
+  DeveloperObjectEditor,
+  type DeveloperObjectTab,
+} from "./DeveloperObjectEditor";
+import { useDeveloperDetailActive } from "./DeveloperShellContext";
 
 const LOC_CREATE_STEPS: readonly DeveloperCreateWizardStep[] = [
   { id: "identity", title: DEV_MSG.LOC_WIZ_STEP_IDENTITY },
@@ -263,6 +268,8 @@ export function LocaleDetailPanel({
   const [createdKey, setCreatedKey] = useState<string | null>(null);
   const isNew = idOrLang == null && createdKey == null;
   const [createStep, setCreateStep] = useState(0);
+  const [activeTab, setActiveTab] = useState<string>("general");
+  useDeveloperDetailActive(true);
   const [detail, setDetail] = useState<LocaleDetail | null>(null);
   const [language, setLanguage] = useState("");
   const [label, setLabel] = useState("");
@@ -398,6 +405,7 @@ export function LocaleDetailPanel({
   const descriptionWasEditingRef = useRef(false);
 
   useEffect(() => {
+    setActiveTab("general");
     if (idOrLang == null) {
       return;
     }
@@ -2486,21 +2494,8 @@ export function LocaleDetailPanel({
     : detail?.label || detail?.languageString || idOrLang || DEV_MSG.LOC_EDIT;
 
   // Create-wizard step bodies (#7530, parent #1690). Edit mode renders the
-  // same blocks flat below, so every panel-specific field/action testid is
-  // unchanged between modes.
-  const locHeader = (
-    <header style={{ marginBottom: "16px" }}>
-      <h2 style={{ margin: "0 0 4px" }} data-testid="developer-loc-detail-title">
-        {title}
-      </h2>
-      {!isNew && detail ? (
-        <div style={{ fontFamily: "monospace", color: catalogColors.muted }}>
-          {detail.languageString || ""}
-          {detail.id != null ? ` · id ${detail.id}` : ""}
-        </div>
-      ) : null}
-    </header>
-  );
+  // same blocks inside DeveloperObjectEditor tabs below, so every
+  // panel-specific field/action testid is unchanged between modes.
   const locLanguageInput = (
     <div style={fieldStyle}>
       <label htmlFor="loc-language">{DEV_MSG.LOC_FORM_LANG}</label>
@@ -2861,75 +2856,79 @@ export function LocaleDetailPanel({
     </section>
   );
 
-  return (
-    <div data-testid="developer-loc-detail">
-      {!isNew ? (
-        <button
-          type="button"
-          onClick={onBack}
-          data-testid="developer-loc-back"
-          aria-label={DEV_MSG.LOC_BACK}
-          style={backButton}
-        >
-          ← {DEV_MSG.LOC_BACK}
-        </button>
-      ) : null}
+  if (isNew) {
+    return (
+      <div data-testid="developer-loc-detail">
+        {error ? (
+          <div role="alert" data-testid="developer-loc-detail-error" style={errorAlert}>
+            {error}
+          </div>
+        ) : null}
 
-      {error ? (
-        <div role="alert" data-testid="developer-loc-detail-error" style={errorAlert}>
-          {error}
-        </div>
-      ) : null}
+        {notice ? (
+          <div data-testid="developer-loc-editor-notice" style={{ color: "#276749" }}>
+            {notice}
+          </div>
+        ) : null}
 
-      {notice ? (
-        <div data-testid="developer-loc-editor-notice" style={{ color: "#276749" }}>
-          {notice}
-        </div>
-      ) : null}
+        {loading ? (
+          <div data-testid="developer-loc-detail-loading">{DEV_MSG.LOC_DETAIL_LOADING}</div>
+        ) : null}
 
-      {loading ? (
-        <div data-testid="developer-loc-detail-loading">{DEV_MSG.LOC_DETAIL_LOADING}</div>
-      ) : null}
+        {!loading ? (
+          <DeveloperCreateWizardShell
+            testIdPrefix="developer-loc-create"
+            title={title}
+            titleTestId="developer-loc-detail-title"
+            exitLabel={DEV_MSG.LOC_BACK}
+            exitTestId="developer-loc-back"
+            exitAriaLabel={DEV_MSG.LOC_BACK}
+            onExit={onBack}
+            steps={LOC_CREATE_STEPS}
+            stepIndex={createStep}
+            onStepChange={setCreateStep}
+            canAdvance={canAdvanceCreate}
+            busy={busy}
+          >
+            {createStep === 0 ? (
+              <>
+                {locLanguageInput}
+                {locLabelInput}
+              </>
+            ) : (
+              <>
+                {locDescriptionInput}
+                {locStatusField}
+                {locBaseFlag}
+                {locContentUsableFlag}
+                {locFormatSection}
+                {locSaveRow}
+              </>
+            )}
+          </DeveloperCreateWizardShell>
+        ) : null}
+        <CatalogConfirmDialog
+          open={confirmOpen}
+          busy={busy}
+          message={DEV_MSG.LOC_DELETE_CONFIRM}
+          onCancel={() => setConfirmOpen(false)}
+          onConfirm={() => void handleDelete()}
+        />
+      </div>
+    );
+  }
 
-      {!loading && (isNew || detail) ? (
-        <>
-          {isNew ? (
-            <DeveloperCreateWizardShell
-              testIdPrefix="developer-loc-create"
-              title={title}
-              titleTestId="developer-loc-detail-title"
-              exitLabel={DEV_MSG.LOC_BACK}
-              exitTestId="developer-loc-back"
-              exitAriaLabel={DEV_MSG.LOC_BACK}
-              onExit={onBack}
-              steps={LOC_CREATE_STEPS}
-              stepIndex={createStep}
-              onStepChange={setCreateStep}
-              canAdvance={canAdvanceCreate}
-              busy={busy}
-            >
-              {createStep === 0 ? (
-                <>
-                  {locLanguageInput}
-                  {locLabelInput}
-                </>
-              ) : (
-                <>
-                  {locDescriptionInput}
-                  {locStatusField}
-                  {locBaseFlag}
-                  {locContentUsableFlag}
-                  {locFormatSection}
-                  {locSaveRow}
-                </>
-              )}
-            </DeveloperCreateWizardShell>
-          ) : (
-            <>
-              {locHeader}
-              {locLanguageInput}
-              {locLabelInput}
-              {!isNew && detail ? (
+  const tabs: DeveloperObjectTab[] =
+    !loading && detail
+      ? [
+          {
+            id: "general",
+            label: DEV_MSG.LOC_TAB_GENERAL,
+            content: (
+              <>
+                {locLanguageInput}
+                {locLabelInput}
+                {!isNew && detail ? (
                 <section
                   data-testid="developer-loc-set-label"
                   aria-label={LOC_LABEL_MSG.ACTION}
@@ -3329,7 +3328,24 @@ export function LocaleDetailPanel({
               ) : null}
               {locBaseFlag}
               {locContentUsableFlag}
-              {locSaveRow}
+              {formatGapList(detail).length > 0 ? (
+                <section data-testid="developer-loc-gaps">
+                  <h3 style={{ fontSize: "1rem" }}>{DEV_MSG.LOC_GAPS}</h3>
+                  <ul style={{ color: catalogColors.muted, fontSize: "0.9rem" }}>
+                    {formatGapList(detail).map((g) => (
+                      <li key={g}>{g}</li>
+                    ))}
+                  </ul>
+                </section>
+              ) : null}
+            </>
+          ),
+        },
+        {
+          id: "formatting",
+          label: DEV_MSG.LOC_TAB_FORMATTING,
+          content: (
+            <>
               {locFormatSection}
               {!isNew && detail ? (
                 <section
@@ -5069,7 +5085,14 @@ export function LocaleDetailPanel({
                   )}
                 </section>
               ) : null}
-
+            </>
+          ),
+        },
+        {
+          id: "translations",
+          label: DEV_MSG.LOC_TAB_TRANSLATIONS,
+          content: (
+            <>
               {!isNew && detail && detail.languageString ? (
                 <LocaleAutoTranslationsSection
                   key={detail.languageString}
@@ -5085,21 +5108,54 @@ export function LocaleDetailPanel({
                   detail={detail}
                 />
               ) : null}
-
-              {formatGapList(detail).length > 0 ? (
-                <section data-testid="developer-loc-gaps">
-                  <h3 style={{ fontSize: "1rem" }}>{DEV_MSG.LOC_GAPS}</h3>
-                  <ul style={{ color: catalogColors.muted, fontSize: "0.9rem" }}>
-                    {formatGapList(detail).map((g) => (
-                      <li key={g}>{g}</li>
-                    ))}
-                  </ul>
-                </section>
-              ) : null}
             </>
-          )}
-        </>
-      ) : null}
+          ),
+        },
+      ]
+      : [];
+
+  return (
+    <>
+      <DeveloperObjectEditor
+        testId="developer-loc-detail"
+        testIdPrefix="developer-loc"
+        title={!loading && detail ? title : undefined}
+        titleTestId="developer-loc-detail-title"
+        subtitle={
+          !isNew && detail
+            ? `${detail.languageString || ""}${detail.id != null ? ` · id ${detail.id}` : ""}`
+            : undefined
+        }
+        backLabel={DEV_MSG.LOC_BACK}
+        backAriaLabel={DEV_MSG.LOC_BACK}
+        backTestId="developer-loc-back"
+        onBack={onBack}
+        toolbar={!loading && detail ? locSaveRow : undefined}
+        banners={
+          <>
+            {error ? (
+              <div role="alert" data-testid="developer-loc-detail-error" style={errorAlert}>
+                {error}
+              </div>
+            ) : null}
+
+            {notice ? (
+              <div data-testid="developer-loc-editor-notice" style={{ color: "#276749" }}>
+                {notice}
+              </div>
+            ) : null}
+          </>
+        }
+        loading={
+          loading ? (
+            <div data-testid="developer-loc-detail-loading">{DEV_MSG.LOC_DETAIL_LOADING}</div>
+          ) : undefined
+        }
+        tabListLabel={DEV_MSG.LOC_TABS_LABEL}
+        tabs={tabs}
+        activeTab={activeTab}
+        onTabChange={setActiveTab}
+      />
       <CatalogConfirmDialog
         open={confirmOpen}
         busy={busy}
@@ -5107,6 +5163,6 @@ export function LocaleDetailPanel({
         onCancel={() => setConfirmOpen(false)}
         onConfirm={() => void handleDelete()}
       />
-    </div>
+    </>
   );
 }

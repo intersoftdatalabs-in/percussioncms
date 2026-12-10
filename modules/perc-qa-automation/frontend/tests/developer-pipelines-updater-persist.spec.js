@@ -135,6 +135,7 @@ async function openPipelineDetail(page, name) {
   if (await detailError.isVisible()) {
     throw new Error(`Pipeline detail error: ${(await detailError.innerText()).trim()}`);
   }
+  await page.locator('[data-testid="developer-pipe-tab-processing"]').click();
   await expect(page.locator('[data-testid="developer-pipe-updater"]')).toBeVisible({
     timeout: 15_000,
   });
@@ -154,11 +155,13 @@ test.describe("Developer Pipelines update policy (#7427)", () => {
       await openPipelineDetail(page, appName);
 
       // Point every resource-scoped editor at the dedicated update resource.
+      await page.locator('[data-testid="developer-pipe-tab-runtime"]').click();
       await page.locator('[data-testid="developer-pipe-invoke-resource"]').fill(
         UPDATER_RESOURCE,
       );
 
       // Normalize to insert-only (idempotent across reruns).
+      await page.locator('[data-testid="developer-pipe-tab-processing"]').click();
       await page.locator('[data-testid="developer-pipe-updater-allow-insert"]').setChecked(true);
       await page.locator('[data-testid="developer-pipe-updater-allow-update"]').setChecked(false);
       await page.locator('[data-testid="developer-pipe-updater-allow-delete"]').setChecked(false);
@@ -170,6 +173,7 @@ test.describe("Developer Pipelines update policy (#7427)", () => {
           ) && r.request().method() === "PUT",
         { timeout: 45_000 },
       );
+      await page.locator('[data-testid="developer-pipe-tab-processing"]').click();
       await page.locator('[data-testid="developer-pipe-updater-save"]').click();
       const saveResp = await saveWait;
       expect(saveResp.status(), `updater save status ${saveResp.status()}`).toBe(200);
@@ -181,9 +185,11 @@ test.describe("Developer Pipelines update policy (#7427)", () => {
       // through native IR — reload alone drops in-app detail selection state).
       await openPipelinesCatalog(page);
       await openPipelineDetail(page, appName);
+      await page.locator('[data-testid="developer-pipe-tab-runtime"]').click();
       await page.locator('[data-testid="developer-pipe-invoke-resource"]').fill(
         UPDATER_RESOURCE,
       );
+      await page.locator('[data-testid="developer-pipe-tab-processing"]').click();
       await expect(
         page.locator('[data-testid="developer-pipe-updater-allow-insert"]'),
       ).toBeChecked({ timeout: 15_000 });
@@ -195,6 +201,7 @@ test.describe("Developer Pipelines update policy (#7427)", () => {
       ).not.toBeChecked();
 
       // Disallowed mutation fails closed before any backend write.
+      await page.locator('[data-testid="developer-pipe-tab-runtime"]').click();
       await page.locator('[data-testid="developer-pipe-invoke-body"]').fill(
         JSON.stringify({ operation: "delete" }),
       );
@@ -204,6 +211,7 @@ test.describe("Developer Pipelines update policy (#7427)", () => {
           r.request().method() === "POST",
         { timeout: 45_000 },
       );
+      await page.locator('[data-testid="developer-pipe-tab-runtime"]').click();
       await page.locator('[data-testid="developer-pipe-invoke-run"]').click();
       const executeResp = await executeWait;
       expect(executeResp.status(), `execute status ${executeResp.status()}`).toBe(400);

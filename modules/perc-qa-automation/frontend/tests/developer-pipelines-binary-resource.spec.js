@@ -134,6 +134,7 @@ async function openPipelineDetail(page, name) {
   if (await detailError.isVisible()) {
     throw new Error(`Pipeline detail error: ${(await detailError.innerText()).trim()}`);
   }
+  await page.locator('[data-testid="developer-pipe-tab-io"]').click();
   await expect(page.locator('[data-testid="developer-pipe-binary"]')).toBeVisible({
     timeout: 15_000,
   });
@@ -152,10 +153,12 @@ test.describe("Developer Pipelines binary resource (#4395 / Slice D)", () => {
       const appName = await resolvePipelineAppName(page);
       await openPipelineDetail(page, appName);
 
+      await page.locator('[data-testid="developer-pipe-tab-runtime"]').click();
       const resourceInput = page.locator('[data-testid="developer-pipe-invoke-resource"]');
       await expect(resourceInput).toBeVisible({ timeout: 10_000 });
       await resourceInput.fill(BINARY_RESOURCE);
 
+      await page.locator('[data-testid="developer-pipe-tab-io"]').click();
       const pathInput = page.locator('[data-testid="developer-pipe-binary-path"]');
       await expect(pathInput).toBeVisible();
       await pathInput.fill(CLOUD_PATH);
@@ -167,6 +170,7 @@ test.describe("Developer Pipelines binary resource (#4395 / Slice D)", () => {
           ) && r.request().method() === "PUT",
         { timeout: 45_000 },
       );
+      await page.locator('[data-testid="developer-pipe-tab-io"]').click();
       await page.locator('[data-testid="developer-pipe-binary-save"]').click();
       const cloudResp = await cloudWait;
       expect(cloudResp.status(), "cloud binary path must be 400").toBe(400);
@@ -186,6 +190,7 @@ test.describe("Developer Pipelines binary resource (#4395 / Slice D)", () => {
           ) && r.request().method() === "PUT",
         { timeout: 45_000 },
       );
+      await page.locator('[data-testid="developer-pipe-tab-io"]').click();
       await page.locator('[data-testid="developer-pipe-binary-save"]').click();
       const saveResp = await saveWait;
       expect(saveResp.status(), `binary save status ${saveResp.status()}`).toBe(200);
@@ -199,6 +204,7 @@ test.describe("Developer Pipelines binary resource (#4395 / Slice D)", () => {
           r.request().method() === "GET",
         { timeout: 45_000 },
       );
+      await page.locator('[data-testid="developer-pipe-tab-io"]').click();
       await page.locator('[data-testid="developer-pipe-binary-retrieve"]').click();
       const retrieveResp = await retrieveWait;
       expect(retrieveResp.status(), `binary retrieve status ${retrieveResp.status()}`).toBe(200);

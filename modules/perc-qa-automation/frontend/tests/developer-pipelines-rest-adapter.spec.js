@@ -134,6 +134,7 @@ async function openPipelineDetail(page, name) {
   if (await detailError.isVisible()) {
     throw new Error(`Pipeline detail error: ${(await detailError.innerText()).trim()}`);
   }
+  await page.locator('[data-testid="developer-pipe-tab-io"]').click();
   await expect(page.locator('[data-testid="developer-pipe-http"]')).toBeVisible({
     timeout: 15_000,
   });
@@ -141,6 +142,7 @@ async function openPipelineDetail(page, name) {
 
 async function ensureInvokeResource(page) {
   const preferred = (process.env.PIPELINE_RESOURCE_NAME || "").trim();
+  await page.locator('[data-testid="developer-pipe-tab-runtime"]').click();
   const input = page.locator('[data-testid="developer-pipe-invoke-resource"]');
   await expect(input).toBeVisible({ timeout: 10_000 });
   if (preferred) {
@@ -178,6 +180,7 @@ test.describe("Developer Pipelines REST adapter fields + test-invoke (#7495)", (
       await openPipelineDetail(page, appName);
 
       const resource = await ensureInvokeResource(page);
+      await page.locator('[data-testid="developer-pipe-tab-io"]').click();
       const urlInput = page.locator('[data-testid="developer-pipe-http-url"]');
       await urlInput.fill(BUNDLED_FIXTURE);
 
@@ -196,6 +199,7 @@ test.describe("Developer Pipelines REST adapter fields + test-invoke (#7495)", (
           ) && r.request().method() === "PUT",
         { timeout: 45_000 },
       );
+      await page.locator('[data-testid="developer-pipe-tab-io"]').click();
       await page.locator('[data-testid="developer-pipe-http-save"]').click();
       let tankResp = await tankWait;
       expect(tankResp.status(), "credential header must be 400").toBe(400);
@@ -218,6 +222,7 @@ test.describe("Developer Pipelines REST adapter fields + test-invoke (#7495)", (
           ) && r.request().method() === "PUT",
         { timeout: 45_000 },
       );
+      await page.locator('[data-testid="developer-pipe-tab-io"]').click();
       await page.locator('[data-testid="developer-pipe-http-save"]').click();
       tankResp = await tankWait;
       expect(tankResp.status(), `HTTP tank save status ${tankResp.status()}`).toBe(200);
@@ -233,6 +238,7 @@ test.describe("Developer Pipelines REST adapter fields + test-invoke (#7495)", (
           ) && r.request().method() === "POST",
         { timeout: 45_000 },
       );
+      await page.locator('[data-testid="developer-pipe-tab-runtime"]').click();
       await page.locator('[data-testid="developer-pipe-invoke-test"]').click();
       const testInvokeResp = await testInvokeWait;
       expect(testInvokeResp.status(), `testInvoke status ${testInvokeResp.status()}`).toBe(

@@ -80,7 +80,6 @@ import {
 } from "./pipelineFilterGroup";
 import {
   catalogColors,
-  backButton,
   errorAlert,
   metaGrid,
   monoCell,
@@ -90,6 +89,11 @@ import {
 import { panelErrMsg } from "./errors";
 import { DEV_MSG } from "./messages";
 import { CatalogConfirmDialog } from "./CatalogConfirmDialog";
+import {
+  DeveloperObjectEditor,
+  type DeveloperObjectTab,
+} from "./DeveloperObjectEditor";
+import { useDeveloperDetailActive } from "./DeveloperShellContext";
 import { captureDialogOpener } from "../architecture/useDialogEscape";
 
 const DEFAULT_INVOKE_BODY = '{\n  "params": {}\n}\n';
@@ -771,6 +775,8 @@ export function PipelineDetailPanel({
   onDeleted?: (name: string) => void;
 }): React.ReactElement {
   const { isAdmin } = useSpaBootstrap();
+  const [activeTab, setActiveTab] = useState<string>("overview");
+  useDeveloperDetailActive(true);
   const [detail, setDetail] = useState<ApplicationDetail | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
@@ -882,6 +888,7 @@ export function PipelineDetailPanel({
   const mountedRef = useRef(true);
 
   useEffect(() => {
+    setActiveTab("overview");
     let cancelled = false;
     mountedRef.current = true;
     setDetail(null);
@@ -1140,6 +1147,7 @@ export function PipelineDetailPanel({
   }, [ir, resourceName]);
 
   useEffect(() => {
+    setActiveTab("overview");
     let cancelled = false;
     setOpenApiText(null);
     setOpenApiError(null);
@@ -2236,174 +2244,128 @@ export function PipelineDetailPanel({
     problems.status === "ready" ? problems.result.problems || [] : [];
   const irResources = ir?.resources || [];
 
-  return (
-    <div data-testid="developer-pipe-detail">
-      <button
-        type="button"
-        onClick={onBack}
-        data-testid="developer-pipe-back"
-        aria-label={DEV_MSG.PIPE_BACK}
-        style={backButton}
+  const lifecycleToolbar =
+    detail && isAdmin ? (
+      <div
+        role="toolbar"
+        aria-label="Pipeline application lifecycle"
+        data-testid="developer-pipe-lifecycle"
+        style={toolbarStyle}
       >
-        ← {DEV_MSG.PIPE_BACK}
-      </button>
+        <button
+          type="button"
+          data-testid="developer-pipe-start"
+          aria-label={DEV_MSG.PIPE_START}
+          title={
+            startEnabled ? DEV_MSG.PIPE_START : DEV_MSG.PIPE_START_DISABLED_HINT
+          }
+          disabled={!startEnabled}
+          onClick={() => void onStart()}
+          style={startEnabled ? primaryButton : disabledPrimary}
+        >
+          {lifecycleAction === "start" ? DEV_MSG.PIPE_STARTING : DEV_MSG.PIPE_START}
+        </button>
+        <button
+          type="button"
+          data-testid="developer-pipe-stop"
+          aria-label={DEV_MSG.PIPE_STOP}
+          title={stopEnabled ? DEV_MSG.PIPE_STOP : DEV_MSG.PIPE_STOP_DISABLED_HINT}
+          disabled={!stopEnabled}
+          onClick={() => void onStop()}
+          style={stopEnabled ? secondaryButton : disabledSecondary}
+        >
+          {lifecycleAction === "stop" ? DEV_MSG.PIPE_STOPPING : DEV_MSG.PIPE_STOP}
+        </button>
+        <button
+          type="button"
+          data-testid="developer-pipe-enable"
+          aria-label={DEV_MSG.PIPE_ENABLE}
+          title={enableEnabled ? DEV_MSG.PIPE_ENABLE : DEV_MSG.PIPE_ENABLE_DISABLED_HINT}
+          disabled={!enableEnabled}
+          onClick={() => void onSetEnabled(true)}
+          style={enableEnabled ? primaryButton : disabledPrimary}
+        >
+          {lifecycleAction === "enable" ? DEV_MSG.PIPE_ENABLING : DEV_MSG.PIPE_ENABLE}
+        </button>
+        <button
+          type="button"
+          data-testid="developer-pipe-disable"
+          aria-label={DEV_MSG.PIPE_DISABLE}
+          title={disableEnabled ? DEV_MSG.PIPE_DISABLE : DEV_MSG.PIPE_DISABLE_DISABLED_HINT}
+          disabled={!disableEnabled}
+          onClick={() => void onSetEnabled(false)}
+          style={disableEnabled ? secondaryButton : disabledSecondary}
+        >
+          {lifecycleAction === "disable" ? DEV_MSG.PIPE_DISABLING : DEV_MSG.PIPE_DISABLE}
+        </button>
+        <button
+          type="button"
+          data-testid="developer-pipe-export"
+          aria-label={DEV_MSG.PIPE_EXPORT}
+          title={exportEnabled ? DEV_MSG.PIPE_EXPORT : DEV_MSG.PIPE_EXPORT_DISABLED_HINT}
+          disabled={!exportEnabled}
+          onClick={() => void onExport()}
+          style={exportEnabled ? secondaryButton : disabledSecondary}
+        >
+          {exporting ? DEV_MSG.PIPE_EXPORTING : DEV_MSG.PIPE_EXPORT}
+        </button>
+        <button
+          type="button"
+          data-testid="developer-pipe-delete"
+          aria-label={DEV_MSG.PIPE_DELETE}
+          title={deleteEnabled ? DEV_MSG.PIPE_DELETE : DEV_MSG.PIPE_DELETE_DISABLED_HINT}
+          disabled={!deleteEnabled}
+          onClick={requestDelete}
+          style={deleteEnabled ? secondaryButton : disabledSecondary}
+        >
+          {deleting ? DEV_MSG.PIPE_DELETING : DEV_MSG.PIPE_DELETE}
+        </button>
+      </div>
+    ) : undefined;
 
-      {error ? (
-        <div role="alert" data-testid="developer-pipe-detail-error" style={errorAlert}>
-          {error}
-        </div>
-      ) : null}
+  const tabs: DeveloperObjectTab[] = detail
+    ? [
+        {
+          id: "overview",
+          label: DEV_MSG.PIPE_TAB_OVERVIEW,
+          count: (detail.dataSets || []).length,
+          content: (
+            <>
+              <div style={{ marginBottom: "16px" }}>
+                {detail.description ? (
+                  <p style={{ marginTop: 0, color: catalogColors.muted }}>{detail.description}</p>
+                ) : null}
+                <dl style={metaGrid}>
+                  <dt>{DEV_MSG.PIPE_COL_TYPE}</dt>
+                  <dd style={{ margin: 0 }}>{detail.appType || "—"}</dd>
+                  <dt>{DEV_MSG.PIPE_COL_ENABLED}</dt>
+                  <dd style={{ margin: 0 }} data-testid="developer-pipe-meta-enabled">
+                    {detail.enabled == null
+                      ? "—"
+                      : detail.enabled
+                        ? DEV_MSG.YES
+                        : DEV_MSG.NO}
+                  </dd>
+                  <dt>{DEV_MSG.PIPE_META_RUNNING}</dt>
+                  <dd style={{ margin: 0 }} data-testid="developer-pipe-meta-running">
+                    {detail.active == null
+                      ? "—"
+                      : detail.active
+                        ? DEV_MSG.YES
+                        : DEV_MSG.NO}
+                  </dd>
+                  <dt>{DEV_MSG.PIPE_META_HIDDEN}</dt>
+                  <dd style={{ margin: 0 }}>
+                    {detail.hidden == null ? "—" : detail.hidden ? DEV_MSG.YES : DEV_MSG.NO}
+                  </dd>
+                  <dt>{DEV_MSG.PIPE_META_VERSION}</dt>
+                  <dd style={{ margin: 0, ...monoCell }}>{detail.version || "—"}</dd>
+                  <dt>{DEV_MSG.PIPE_COL_ROOT}</dt>
+                  <dd style={{ margin: 0, ...monoCell }}>{detail.appRoot || "—"}</dd>
+                </dl>
+              </div>
 
-      {!error && detail == null ? (
-        <div data-testid="developer-pipe-detail-loading">{DEV_MSG.PIPE_DETAIL_LOADING}</div>
-      ) : null}
-
-      {detail ? (
-        <>
-          <header style={{ marginBottom: "16px" }}>
-            <h2 style={{ margin: "0 0 4px" }} data-testid="developer-pipe-detail-title">
-              {detail.name || idOrName}
-            </h2>
-            <div style={{ fontFamily: "monospace", color: catalogColors.muted }}>
-              {detail.id != null ? `id ${detail.id}` : ""}
-              {detail.appRoot ? ` · ${detail.appRoot}` : ""}
-            </div>
-            {detail.description ? (
-              <p style={{ marginTop: "8px", color: catalogColors.muted }}>{detail.description}</p>
-            ) : null}
-            <dl style={metaGrid}>
-              <dt>{DEV_MSG.PIPE_COL_TYPE}</dt>
-              <dd style={{ margin: 0 }}>{detail.appType || "—"}</dd>
-              <dt>{DEV_MSG.PIPE_COL_ENABLED}</dt>
-              <dd style={{ margin: 0 }} data-testid="developer-pipe-meta-enabled">
-                {detail.enabled == null
-                  ? "—"
-                  : detail.enabled
-                    ? DEV_MSG.YES
-                    : DEV_MSG.NO}
-              </dd>
-              <dt>{DEV_MSG.PIPE_META_RUNNING}</dt>
-              <dd style={{ margin: 0 }} data-testid="developer-pipe-meta-running">
-                {detail.active == null
-                  ? "—"
-                  : detail.active
-                    ? DEV_MSG.YES
-                    : DEV_MSG.NO}
-              </dd>
-              <dt>{DEV_MSG.PIPE_META_HIDDEN}</dt>
-              <dd style={{ margin: 0 }}>
-                {detail.hidden == null ? "—" : detail.hidden ? DEV_MSG.YES : DEV_MSG.NO}
-              </dd>
-              <dt>{DEV_MSG.PIPE_META_VERSION}</dt>
-              <dd style={{ margin: 0, ...monoCell }}>{detail.version || "—"}</dd>
-              <dt>{DEV_MSG.PIPE_COL_ROOT}</dt>
-              <dd style={{ margin: 0, ...monoCell }}>{detail.appRoot || "—"}</dd>
-            </dl>
-          </header>
-
-          {isAdmin ? (
-            <div
-              role="toolbar"
-              aria-label="Pipeline application lifecycle"
-              data-testid="developer-pipe-lifecycle"
-              style={toolbarStyle}
-            >
-              <button
-                type="button"
-                data-testid="developer-pipe-start"
-                aria-label={DEV_MSG.PIPE_START}
-                title={
-                  startEnabled ? DEV_MSG.PIPE_START : DEV_MSG.PIPE_START_DISABLED_HINT
-                }
-                disabled={!startEnabled}
-                onClick={() => void onStart()}
-                style={startEnabled ? primaryButton : disabledPrimary}
-              >
-                {lifecycleAction === "start" ? DEV_MSG.PIPE_STARTING : DEV_MSG.PIPE_START}
-              </button>
-              <button
-                type="button"
-                data-testid="developer-pipe-stop"
-                aria-label={DEV_MSG.PIPE_STOP}
-                title={stopEnabled ? DEV_MSG.PIPE_STOP : DEV_MSG.PIPE_STOP_DISABLED_HINT}
-                disabled={!stopEnabled}
-                onClick={() => void onStop()}
-                style={stopEnabled ? secondaryButton : disabledSecondary}
-              >
-                {lifecycleAction === "stop" ? DEV_MSG.PIPE_STOPPING : DEV_MSG.PIPE_STOP}
-              </button>
-              <button
-                type="button"
-                data-testid="developer-pipe-enable"
-                aria-label={DEV_MSG.PIPE_ENABLE}
-                title={enableEnabled ? DEV_MSG.PIPE_ENABLE : DEV_MSG.PIPE_ENABLE_DISABLED_HINT}
-                disabled={!enableEnabled}
-                onClick={() => void onSetEnabled(true)}
-                style={enableEnabled ? primaryButton : disabledPrimary}
-              >
-                {lifecycleAction === "enable" ? DEV_MSG.PIPE_ENABLING : DEV_MSG.PIPE_ENABLE}
-              </button>
-              <button
-                type="button"
-                data-testid="developer-pipe-disable"
-                aria-label={DEV_MSG.PIPE_DISABLE}
-                title={disableEnabled ? DEV_MSG.PIPE_DISABLE : DEV_MSG.PIPE_DISABLE_DISABLED_HINT}
-                disabled={!disableEnabled}
-                onClick={() => void onSetEnabled(false)}
-                style={disableEnabled ? secondaryButton : disabledSecondary}
-              >
-                {lifecycleAction === "disable" ? DEV_MSG.PIPE_DISABLING : DEV_MSG.PIPE_DISABLE}
-              </button>
-              <button
-                type="button"
-                data-testid="developer-pipe-export"
-                aria-label={DEV_MSG.PIPE_EXPORT}
-                title={exportEnabled ? DEV_MSG.PIPE_EXPORT : DEV_MSG.PIPE_EXPORT_DISABLED_HINT}
-                disabled={!exportEnabled}
-                onClick={() => void onExport()}
-                style={exportEnabled ? secondaryButton : disabledSecondary}
-              >
-                {exporting ? DEV_MSG.PIPE_EXPORTING : DEV_MSG.PIPE_EXPORT}
-              </button>
-              <button
-                type="button"
-                data-testid="developer-pipe-delete"
-                aria-label={DEV_MSG.PIPE_DELETE}
-                title={deleteEnabled ? DEV_MSG.PIPE_DELETE : DEV_MSG.PIPE_DELETE_DISABLED_HINT}
-                disabled={!deleteEnabled}
-                onClick={requestDelete}
-                style={deleteEnabled ? secondaryButton : disabledSecondary}
-              >
-                {deleting ? DEV_MSG.PIPE_DELETING : DEV_MSG.PIPE_DELETE}
-              </button>
-            </div>
-          ) : null}
-
-          <CatalogConfirmDialog
-            open={deleteConfirmOpen}
-            busy={busy}
-            message={DEV_MSG.PIPE_DELETE_CONFIRM}
-            onCancel={() => setDeleteConfirmOpen(false)}
-            onConfirm={() => void handleDelete()}
-          />
-
-          {notice ? (
-            <div role="status" data-testid="developer-pipe-lifecycle-notice" style={successNotice}>
-              {notice}
-            </div>
-          ) : null}
-
-          {actionError ? (
-            <div
-              role="alert"
-              data-testid="developer-pipe-lifecycle-error"
-              style={{ ...errorAlert, marginBottom: "12px" }}
-            >
-              {actionError}
-            </div>
-          ) : null}
-
-          <section style={{ marginBottom: "16px" }} data-testid="developer-pipe-datasets">
+              <section style={{ marginBottom: "16px" }} data-testid="developer-pipe-datasets">
             <h3 style={{ fontSize: "1rem" }}>{DEV_MSG.PIPE_DATASETS}</h3>
             <p style={{ color: catalogColors.muted, fontSize: "0.9rem" }}>{DEV_MSG.PIPE_DATASETS_HINT}</p>
             {(detail.dataSets || []).length === 0 ? (
@@ -2601,8 +2563,26 @@ export function PipelineDetailPanel({
             ) : null}
           </section>
 
-          {isAdmin ? (
-            <section style={{ marginBottom: "16px" }} data-testid="developer-pipe-http">
+              {detail.designGaps && detail.designGaps.length > 0 ? (
+                <section data-testid="developer-pipe-gaps">
+                  <h3 style={{ fontSize: "1rem" }}>{DEV_MSG.PIPE_GAPS}</h3>
+                  <ul style={{ color: catalogColors.muted, fontSize: "0.9rem" }}>
+                    {detail.designGaps.map((g) => (
+                      <li key={g}>{g}</li>
+                    ))}
+                  </ul>
+                </section>
+              ) : null}
+            </>
+          ),
+        },
+        {
+          id: "io",
+          label: DEV_MSG.PIPE_TAB_IO,
+          content: (
+            <>
+              {isAdmin ? (
+                <section style={{ marginBottom: "16px" }} data-testid="developer-pipe-http">
               <h3 style={{ fontSize: "1rem" }}>{DEV_MSG.PIPE_HTTP}</h3>
               <p style={{ color: catalogColors.muted, fontSize: "0.9rem" }}>
                 {DEV_MSG.PIPE_HTTP_HINT}
@@ -3063,11 +3043,18 @@ export function PipelineDetailPanel({
                   {resultPageError}
                 </div>
               ) : null}
-            </section>
-          ) : null}
-
-          {isAdmin ? (
-            <section style={{ marginBottom: "16px" }} data-testid="developer-pipe-filter">
+                </section>
+              ) : null}
+            </>
+          ),
+        },
+        {
+          id: "processing",
+          label: DEV_MSG.PIPE_TAB_PROCESSING,
+          content: (
+            <>
+              {isAdmin ? (
+                <section style={{ marginBottom: "16px" }} data-testid="developer-pipe-filter">
               <h3 style={{ fontSize: "1rem" }}>{DEV_MSG.PIPE_FILTER}</h3>
               <p style={{ color: catalogColors.muted, fontSize: "0.9rem" }}>
                 {DEV_MSG.PIPE_FILTER_HINT}
@@ -3662,11 +3649,19 @@ export function PipelineDetailPanel({
                   {DEV_MSG.PIPE_PAGER_SORT_EMPTY}
                 </p>
               ) : null}
-            </section>
-          ) : null}
-
-          {isAdmin ? (
-            <section style={{ marginBottom: "16px" }} data-testid="developer-pipe-tracing">
+                </section>
+              ) : null}
+            </>
+          ),
+        },
+        {
+          id: "runtime",
+          label: DEV_MSG.PIPE_TAB_RUNTIME,
+          count: problemRows.length > 0 ? problemRows.length : undefined,
+          content: (
+            <>
+              {isAdmin ? (
+                <section style={{ marginBottom: "16px" }} data-testid="developer-pipe-tracing">
               <h3 style={{ fontSize: "1rem" }}>{DEV_MSG.PIPE_TRACING}</h3>
               <p style={{ color: catalogColors.muted, fontSize: "0.9rem" }}>
                 {DEV_MSG.PIPE_TRACING_HINT}
@@ -4065,21 +4060,73 @@ export function PipelineDetailPanel({
                   </table>
                 </div>
               ) : null}
-            </section>
-          ) : null}
+                </section>
+              ) : null}
+            </>
+          ),
+        },
+      ]
+    : [];
 
-          {detail.designGaps && detail.designGaps.length > 0 ? (
-            <section data-testid="developer-pipe-gaps">
-              <h3 style={{ fontSize: "1rem" }}>{DEV_MSG.PIPE_GAPS}</h3>
-              <ul style={{ color: catalogColors.muted, fontSize: "0.9rem" }}>
-                {detail.designGaps.map((g) => (
-                  <li key={g}>{g}</li>
-                ))}
-              </ul>
-            </section>
-          ) : null}
-        </>
-      ) : null}
-    </div>
+  return (
+    <>
+      <DeveloperObjectEditor
+        testId="developer-pipe-detail"
+        testIdPrefix="developer-pipe"
+        title={detail ? detail.name || idOrName : undefined}
+        titleTestId="developer-pipe-detail-title"
+        subtitle={
+          detail
+            ? `${detail.id != null ? `id ${detail.id}` : ""}${detail.appRoot ? ` · ${detail.appRoot}` : ""}`
+            : undefined
+        }
+        backLabel={DEV_MSG.PIPE_BACK}
+        backAriaLabel={DEV_MSG.PIPE_BACK}
+        backTestId="developer-pipe-back"
+        onBack={onBack}
+        toolbar={lifecycleToolbar}
+        banners={
+          <>
+            {error ? (
+              <div role="alert" data-testid="developer-pipe-detail-error" style={errorAlert}>
+                {error}
+              </div>
+            ) : null}
+
+            {notice ? (
+              <div role="status" data-testid="developer-pipe-lifecycle-notice" style={successNotice}>
+                {notice}
+              </div>
+            ) : null}
+
+            {actionError ? (
+              <div
+                role="alert"
+                data-testid="developer-pipe-lifecycle-error"
+                style={{ ...errorAlert, marginBottom: "12px" }}
+              >
+                {actionError}
+              </div>
+            ) : null}
+          </>
+        }
+        loading={
+          !error && detail == null ? (
+            <div data-testid="developer-pipe-detail-loading">{DEV_MSG.PIPE_DETAIL_LOADING}</div>
+          ) : undefined
+        }
+        tabListLabel={DEV_MSG.PIPE_TABS_LABEL}
+        tabs={tabs}
+        activeTab={activeTab}
+        onTabChange={setActiveTab}
+      />
+      <CatalogConfirmDialog
+        open={deleteConfirmOpen}
+        busy={busy}
+        message={DEV_MSG.PIPE_DELETE_CONFIRM}
+        onCancel={() => setDeleteConfirmOpen(false)}
+        onConfirm={() => void handleDelete()}
+      />
+    </>
   );
 }

@@ -211,6 +211,7 @@ test.describe("Developer locale auto-translations (#5704)", () => {
     });
 
     await createLocale(page, lang, label);
+    await page.locator('[data-testid="developer-loc-tab-translations"]').click();
 
     await expect(page.locator('[data-testid="developer-loc-set-at"]')).toBeVisible({
       timeout: 20_000,
