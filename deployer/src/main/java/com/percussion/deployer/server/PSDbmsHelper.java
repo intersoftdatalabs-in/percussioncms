@@ -138,18 +138,18 @@ public class PSDbmsHelper {
       Iterator<PSJdbcRowData> rows = data.getRows();
       while (rows.hasNext()) {
         PSJdbcRowData row = rows.next();
-        PSJdbcColumnData id = row.getColumn(idCol);
-        PSJdbcColumnData name = row.getColumn(nameCol);
+        PSJdbcColumnData id = row.getColumn(idCol, true);
+        PSJdbcColumnData name = row.getColumn(nameCol, true);
 
         if (id == null || id.getValue() == null || id.getValue().isBlank()) {
           throw new PSDeployException(
               DeploymentErrorCodes.INVALID_REPOSITORY_COLUMN_VALUE,
-              new Object[] {table, idCol, id.getValue()});
+              new Object[] {table, idCol, id == null ? null : id.getValue()});
         }
         if (name == null || name.getValue() == null || name.getValue().isBlank()) {
           throw new PSDeployException(
               DeploymentErrorCodes.INVALID_REPOSITORY_COLUMN_VALUE,
-              new Object[] {table, nameCol, name.getValue()});
+              new Object[] {table, nameCol, name == null ? null : name.getValue()});
         }
 
         result.add(new PSEntrySet<>(id.getValue(), name.getValue()));
@@ -557,10 +557,12 @@ public class PSDbmsHelper {
       throw new IllegalArgumentException("column may not be null or empty");
     if (row == null) throw new IllegalArgumentException("row may not be null or empty");
 
-    PSJdbcColumnData cdata = row.getColumn(column);
+    PSJdbcColumnData cdata = row.getColumn(column, true);
 
     if (cdata == null || cdata.getValue() == null || cdata.getValue().trim().length() == 0) {
-      Object[] args = {table, column, cdata.getValue() == null ? "null" : cdata.getValue()};
+      Object[] args = {
+        table, column, (cdata == null || cdata.getValue() == null) ? "null" : cdata.getValue()
+      };
       throw new PSDeployException(DeploymentErrorCodes.INVALID_REPOSITORY_COLUMN_VALUE, args);
     }
 

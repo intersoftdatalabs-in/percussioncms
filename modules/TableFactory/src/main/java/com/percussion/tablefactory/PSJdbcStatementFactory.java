@@ -617,7 +617,7 @@ public class PSJdbcStatementFactory {
         String childTableColName = col[0];
         String parentTableColName = col[2];
 
-        PSJdbcColumnData parentColData = parentRowData.getColumn(parentTableColName);
+        PSJdbcColumnData parentColData = parentRowData.getColumn(parentTableColName, true);
         if (parentColData != null && parentColData.getValue() != null) {
           continue;
         }
@@ -650,7 +650,7 @@ public class PSJdbcStatementFactory {
     Iterator<String> it = pkey.getColumnNames();
     while (it.hasNext()) {
       String pkColName = it.next();
-      PSJdbcColumnData pkColData = parentRowData.getColumn(pkColName);
+      PSJdbcColumnData pkColData = parentRowData.getColumn(pkColName, true);
       if (pkColData == null) {
         return null;
       }
@@ -676,7 +676,7 @@ public class PSJdbcStatementFactory {
         str.append(" AND ");
       }
       str.append(parentTableName).append(".").append(upColName).append(" = ");
-      PSJdbcColumnData upColData = parentRowData.getColumn(upColName);
+      PSJdbcColumnData upColData = parentRowData.getColumn(upColName, true);
       if (upColData != null && upColData.getValue() != null) {
         str.append(upColData.getValue());
       }
@@ -926,7 +926,8 @@ public class PSJdbcStatementFactory {
         continue;
       }
 
-      if (keyCols.contains(colName)) {
+      boolean isKey = keyCols.stream().anyMatch(colName::equalsIgnoreCase);
+      if (isKey) {
         appendUpdateKeyColumn(colName, dataCol, schemaCol, keyBuf, keyColBuf, keyValues);
       } else if (appendUpdateNonKeyColumn(
           colName,
@@ -1119,7 +1120,7 @@ public class PSJdbcStatementFactory {
     while (columns.hasNext()) {
       PSJdbcColumnData dataCol = columns.next();
       PSJdbcColumnDef schemaCol = tableSchema.getColumn(dataCol.getName());
-      boolean isKey = keyCols.contains(dataCol.getName());
+      boolean isKey = keyCols.stream().anyMatch(dataCol.getName()::equalsIgnoreCase);
 
       // skip if not a key value
       if (!isKey) continue;
@@ -1543,6 +1544,11 @@ public class PSJdbcStatementFactory {
    */
   private static PSJdbcSqlStatement getAlterColumnStatement(
       PSJdbcDbmsDef dbmsDef, String tableName, PSJdbcColumnDef column) {
+    return new PSJdbcSqlStatement(buildAlterColumnSql(dbmsDef, tableName, column));
+  }
+
+  static String buildAlterColumnSql(
+      PSJdbcDbmsDef dbmsDef, String tableName, PSJdbcColumnDef column) {
 
     StringBuilder buf = new StringBuilder();
 
@@ -1572,8 +1578,27 @@ public class PSJdbcStatementFactory {
       String coldef = column.getSqlDef(dbmsDef);
       coldef = coldef.replace(column.getName(), "");
       buf.append(coldef);
+    } else if (PSSqlHelper.isPostgres(dbmsDef.getDriver())) {
+      // ALTER TABLE [table] ALTER COLUMN [column] TYPE [type] (without NULL/NOT NULL)
+      String coldef = column.getSqlDef(dbmsDef);
+      String prefix = column.getName();
+      if (coldef.regionMatches(true, 0, prefix, 0, prefix.length())) {
+        coldef = coldef.substring(prefix.length()).trim();
+      }
+      String upper = coldef.toUpperCase(java.util.Locale.ROOT);
+      if (upper.endsWith(" NOT NULL")) {
+        coldef = coldef.substring(0, coldef.length() - " NOT NULL".length()).trim();
+      } else if (upper.endsWith(" NULL")) {
+        coldef = coldef.substring(0, coldef.length() - " NULL".length()).trim();
+      }
+      buf.append("ALTER TABLE ");
+      buf.append(tableName);
+      buf.append(" ALTER COLUMN ");
+      buf.append(column.getName());
+      buf.append(" TYPE ");
+      buf.append(coldef);
     }
-    return new PSJdbcSqlStatement(buf.toString());
+    return buf.toString();
   }
 
   /**

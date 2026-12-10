@@ -47,6 +47,7 @@ import javax.jcr.nodetype.NodeType;
 import jakarta.persistence.Basic;
 import jakarta.persistence.CascadeType;
 import jakarta.persistence.Column;
+import jakarta.persistence.Convert;
 import jakarta.persistence.Entity;
 import jakarta.persistence.FetchType;
 import jakarta.persistence.Id;
@@ -61,6 +62,7 @@ import org.hibernate.annotations.Cache;
 import org.hibernate.annotations.CacheConcurrencyStrategy;
 import org.hibernate.annotations.Fetch;
 import org.hibernate.annotations.FetchMode;
+import org.hibernate.type.NumericBooleanConverter;
 import org.hibernate.annotations.NaturalId;
 import org.hibernate.annotations.NaturalIdCache;
 import org.xml.sax.SAXException;
@@ -153,6 +155,7 @@ public class PSNodeDefinition implements IPSNodeDefinition {
 
    @Basic
    @Column(name = "HIDEFROMMENU")
+   @Convert(converter = NumericBooleanConverter.class)
    private Boolean m_hideFromMenu = Boolean.FALSE;
 
    @OneToMany(targetEntity = PSContentTemplateDesc.class, cascade =

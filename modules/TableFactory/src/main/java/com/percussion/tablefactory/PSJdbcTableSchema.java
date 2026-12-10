@@ -1082,7 +1082,7 @@ public class PSJdbcTableSchema implements Comparable<PSJdbcTableSchema> {
         PSJdbcRowData row = updateRows.next();
 
         for (String keyCol : keyCols) {
-          PSJdbcColumnData colData = row.getColumn(keyCol);
+          PSJdbcColumnData colData = row.getColumn(keyCol, true);
           if (colData == null || colData.getValue() == null) {
             Object[] args = {getName(), keyCol};
             throw new PSJdbcTableFactoryException(

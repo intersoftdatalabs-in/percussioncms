@@ -220,6 +220,7 @@ _DB_SERVICE_BASE: Dict[str, Dict[str, str]] = {
         "user": "sa",
         "password_env": "MSSQL_SA_PASSWORD",
         "name": "percdb",
+        "healthy_timeout": "120",
     },
     # Oracle XE (gvenzl/oracle-xe): --db.name is service name XEPDB1 (Easy Connect
     # service form; not a SID). APP_USER is CMS user/schema. Password from
@@ -865,6 +866,32 @@ def _start_db_compose_argv(
     return argv
 
 
+def _ensure_sqlserver_database(
+    container: str,
+    db_meta: Mapping[str, str],
+    *,
+    dry_run: bool,
+) -> None:
+    """Create the target SQL Server database if it does not already exist."""
+    db_name = (db_meta.get("name") or "percdb").strip()
+    if not db_name or not all(ch.isalnum() or ch == "_" for ch in db_name):
+        raise ValueError(f"Unsupported SQL Server database name: {db_name!r}")
+    db_user = (db_meta.get("user") or "sa").strip()
+    sql = f"IF DB_ID(N'{db_name}') IS NULL CREATE DATABASE [{db_name}]"
+    argv = [
+        "docker",
+        "exec",
+        container,
+        "/bin/sh",
+        "-c",
+        '/opt/mssql-tools18/bin/sqlcmd -S localhost -U "$1" -P "$MSSQL_SA_PASSWORD" -C -Q "$2"',
+        "_",
+        db_user,
+        sql,
+    ]
+    _run(argv, dry_run=dry_run, check=not dry_run)
+
+
 def _start_db_wait_healthy(
     container: str,
     db_type: str,
@@ -950,7 +977,7 @@ def start_db(
         dry_run=dry_run,
         check=False,
     )
-    # Heavy DBs (Oracle XE) may report TCP open before PDB/APP_USER is ready.
+    # Heavy DBs (Oracle XE, SQL Server) may report TCP open before DB is ready.
     # Wait for compose healthcheck when the service defines one.
     _start_db_wait_healthy(
         container,
@@ -958,6 +985,8 @@ def start_db(
         meta.get("healthy_timeout") or "",
         dry_run=dry_run,
     )
+    if db_type == "sqlserver":
+        _ensure_sqlserver_database(container, meta, dry_run=dry_run)
     return started_by_matrix
 
 

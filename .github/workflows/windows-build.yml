@@ -1,0 +1,73 @@
+# Windows JDK 25 build & test CI workflow (#7667 / epic #7663).
+#
+# Verifies that the Percussion CMS monorepo compiles and passes unit/integration
+# tests on Windows (windows-latest) with Eclipse Temurin JDK 25 via mvnw.cmd.
+#
+# Triggers:
+#   - push to main (Java/Maven/Windows-build changes)
+#   - pull_request to main (Java/Maven/Windows-build changes)
+#   - weekly schedule + manual workflow_dispatch
+
+name: Windows JDK 25 Build
+
+on:
+  push:
+    branches: ["main"]
+    paths:
+      - "**/*.java"
+      - "**/pom.xml"
+      - "**/.mvn/**"
+      - "mvnw.cmd"
+      - "WebUI/**"
+      - "modules/perc-common-ui-bundle/**"
+      - ".github/workflows/windows-build.yml"
+  pull_request:
+    branches: ["main"]
+    paths:
+      - "**/*.java"
+      - "**/pom.xml"
+      - "**/.mvn/**"
+      - "mvnw.cmd"
+      - "WebUI/**"
+      - "modules/perc-common-ui-bundle/**"
+      - ".github/workflows/windows-build.yml"
+  schedule:
+    - cron: "30 4 * * 0" # Weekly Sunday 04:30 UTC
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-build-${{ github.workflow }}-${{ github.ref }}-${{ github.event_name }}
+  cancel-in-progress: true
+
+jobs:
+  windows-jdk25-build:
+    name: Windows JDK 25 (mvnw.cmd clean install)
+    runs-on: windows-latest
+    timeout-minutes: 180
+    steps:
+      - name: Enable Git long paths
+        shell: cmd
+        run: git config --global core.longpaths true
+
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Temurin JDK 25
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "25"
+          cache: maven
+
+      - name: Verify JDK 25 and Maven Wrapper
+        shell: cmd
+        run: |
+          java -version
+          call mvnw.cmd -v
+
+      - name: Build and test monorepo (mvnw.cmd clean install)
+        shell: cmd
+        run: call mvnw.cmd -B -Dstyle.color=never clean install

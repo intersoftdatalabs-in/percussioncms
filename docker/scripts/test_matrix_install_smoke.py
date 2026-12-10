@@ -2353,5 +2353,48 @@ class PlaceholderVocabularyGuardTests(unittest.TestCase):
             )
 
 
+class SqlServerDatabaseInitTests(unittest.TestCase):
+    """Tests for SQL Server percdb initialization (#7667)."""
+
+    def test_sqlserver_meta_has_healthy_timeout(self):
+        self.assertGreater(
+            int(smoke._DB_SERVICE_BASE["sqlserver"].get("healthy_timeout") or "0"),
+            0,
+        )
+
+    def test_ensure_sqlserver_database_invokes_sqlcmd_without_password_in_argv(self):
+        import subprocess as _subprocess
+        from unittest import mock
+
+        captured = []
+
+        def fake_run(argv, **kwargs):
+            captured.append((list(argv), kwargs))
+            return _subprocess.CompletedProcess(argv, 0, stdout="", stderr="")
+
+        with mock.patch.object(smoke, "_run", side_effect=fake_run):
+            smoke._ensure_sqlserver_database(
+                "percussion-sqlserver",
+                {"name": "percdb", "user": "sa"},
+                dry_run=False,
+            )
+
+        self.assertEqual(len(captured), 1)
+        argv, kwargs = captured[0]
+        self.assertEqual(argv[:3], ["docker", "exec", "percussion-sqlserver"])
+        self.assertTrue(kwargs.get("check"))
+        joined = " ".join(argv)
+        self.assertIn("IF DB_ID(N'percdb') IS NULL CREATE DATABASE [percdb]", joined)
+        self.assertIn("$MSSQL_SA_PASSWORD", joined)
+
+    def test_ensure_sqlserver_database_rejects_invalid_db_name(self):
+        with self.assertRaises(ValueError):
+            smoke._ensure_sqlserver_database(
+                "percussion-sqlserver",
+                {"name": "percdb; DROP TABLE x", "user": "sa"},
+                dry_run=True,
+            )
+
+
 if __name__ == "__main__":
     unittest.main()
