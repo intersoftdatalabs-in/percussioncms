@@ -40,7 +40,9 @@ This section covers how to obtain, install, upgrade, and take first steps with P
 5. Open **Home → Gadgets** to see the dashboard tiles. Every tile has a gadget
    menu (⋮): **Edit Settings** opens that gadget's settings (title, site or
    path, workflow, and gadget-specific defaults such as days range) and
-   **Remove gadget** deletes the tile. Use **Add Gadget** on the dashboard
+   **Remove gadget** deletes the tile. Clearing a settings field and saving
+   restores that gadget's default for the field. An External Content (iframe)
+   URL saved in settings loads in the tile immediately. Use **Add Gadget** on the dashboard
    toolbar to add tiles back. If a tile only offers delete with no settings
    entry, report it as a bug — every migrated gadget is expected to expose
    its settings.

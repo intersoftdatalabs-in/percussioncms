@@ -126,4 +126,104 @@ test.describe("Gadget settings menu (bug #8001)", () => {
       expect(pageErrors, `page errors: ${pageErrors.join(" | ")}`).toEqual([]);
     },
   );
+
+  test(
+    "cleared settings fields reset to defaults on reopen (issue #8011)",
+    { tag: ["@home", "@gadgets"] },
+    async ({ page }) => {
+      const pageErrors = [];
+      page.on("pageerror", (err) => {
+        pageErrors.push(String(err && err.message ? err.message : err));
+      });
+
+      await page.goto(homeGadgetsUrl(), { waitUntil: "domcontentloaded" });
+      await expect(page.getByTestId("dashboard-root")).toBeVisible({
+        timeout: 30_000,
+      });
+
+      const blogsMenu = page.getByTestId("gadget-menu-blogs");
+      if (await blogsMenu.isVisible()) {
+        // Set a distinctive title first so the reset is observable.
+        await blogsMenu.click();
+        await page.getByTestId("gadget-settings-blogs").click();
+        await expect(page.getByTestId("gadget-settings-modal")).toBeVisible({
+          timeout: 10_000,
+        });
+        await page.getByTestId("gadget-settings-field-title").fill("Reset Probe Title");
+        await page.getByTestId("gadget-settings-save").click();
+        await expect(page.getByTestId("gadget-settings-modal")).toBeHidden({
+          timeout: 10_000,
+        });
+
+        // Clearing the title must remove the persisted prop (explicit reset),
+        // so reopening shows an empty field instead of the old value.
+        await blogsMenu.click();
+        await page.getByTestId("gadget-settings-blogs").click();
+        await expect(page.getByTestId("gadget-settings-modal")).toBeVisible({
+          timeout: 10_000,
+        });
+        await page.getByTestId("gadget-settings-field-title").fill("");
+        await page.getByTestId("gadget-settings-save").click();
+        await expect(page.getByTestId("gadget-settings-modal")).toBeHidden({
+          timeout: 10_000,
+        });
+
+        await blogsMenu.click();
+        await page.getByTestId("gadget-settings-blogs").click();
+        await expect(page.getByTestId("gadget-settings-modal")).toBeVisible({
+          timeout: 10_000,
+        });
+        await expect(page.getByTestId("gadget-settings-field-title")).toHaveValue("");
+        await page.getByTestId("gadget-settings-close").click();
+        await expect(page.getByTestId("gadget-settings-modal")).toBeHidden({
+          timeout: 10_000,
+        });
+      }
+
+      expect(pageErrors, `page errors: ${pageErrors.join(" | ")}`).toEqual([]);
+    },
+  );
+
+  test(
+    "iframe URL save updates the mounted tile without remount (issue #8011)",
+    { tag: ["@home", "@gadgets"] },
+    async ({ page }) => {
+      const pageErrors = [];
+      page.on("pageerror", (err) => {
+        pageErrors.push(String(err && err.message ? err.message : err));
+      });
+
+      await page.goto(homeGadgetsUrl(), { waitUntil: "domcontentloaded" });
+      await expect(page.getByTestId("dashboard-root")).toBeVisible({
+        timeout: 30_000,
+      });
+
+      // The iframe (External Content) tile is opt-in via Add Gadget; only
+      // assert the live sync when the tile is already on the dashboard.
+      // The prop-sync contract itself is covered by Vitest rerender tests.
+      const iframeMenu = page.getByTestId("gadget-menu-iframe");
+      if (await iframeMenu.isVisible()) {
+        await iframeMenu.click();
+        await page.getByTestId("gadget-settings-iframe").click();
+        await expect(page.getByTestId("gadget-settings-modal")).toBeVisible({
+          timeout: 10_000,
+        });
+        await page
+          .getByTestId("gadget-settings-field-src")
+          .fill("https://example.com/8011-sync");
+        await page.getByTestId("gadget-settings-save").click();
+        await expect(page.getByTestId("gadget-settings-modal")).toBeHidden({
+          timeout: 10_000,
+        });
+
+        const tile = page.getByTestId("gadget-tile-iframe");
+        await expect(tile.getByTestId("iframe-src-input")).toHaveValue(
+          "https://example.com/8011-sync",
+          { timeout: 10_000 },
+        );
+      }
+
+      expect(pageErrors, `page errors: ${pageErrors.join(" | ")}`).toEqual([]);
+    },
+  );
 });
