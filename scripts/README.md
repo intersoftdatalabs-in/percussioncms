@@ -272,6 +272,14 @@ stacking.
   `gh` auth for `natechadwick-intsof`, network for `git fetch`). Run as your
   user (user units), never root.
 
+### `night-loop-tick.sh` / `night-loop-iteration.sh`
+
+Automation loop poll + single-iteration runner (Unix-only automation host),
+invoked every 15 minutes by the OpenCode automation trigger:
+
+- `night-loop-tick.sh`: checks lock/cooldown/adaptive idle backoff (`~/.cache/night-issue-prs`) and spawns `night-loop-iteration.sh` detached when eligible.
+- `night-loop-iteration.sh`: owns the single-cycle lock/heartbeat/zero-yield tracking and invokes `opencode-night-issue-prs.py --max-issues "$NIGHT_LOOP_MAX_ISSUES"` (**default `12`**; was temporarily `5` in `#7981`). Override via `NIGHT_LOOP_MAX_ISSUES`.
+
 ### `night-cycle-notify.py`
 
 Fail-open webhook at the end of a `night-issue-prs` cycle. POSTs a small JSON
