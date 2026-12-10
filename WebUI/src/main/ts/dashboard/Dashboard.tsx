@@ -386,21 +386,27 @@ export const Dashboard: React.FC<DashboardProps> = ({
 
   /**
    * Handle saving gadget settings from the Edit Settings dialog.
+   *
+   * <p>The dialog only edits schema fields, so the persisted settings merge
+   * over the tile's current props — non-editable keys (e.g. Activity's
+   * {@code durationType}, {@code refreshInterval}) survive a save instead of
+   * being silently discarded when tiles rebuild from config.</p>
    */
   const handleSaveGadgetSettings = async (gadgetId: string, settings: GadgetSettings) => {
     try {
       setIsSaving(true);
 
+      const current = gadgets.find((g) => g.id === gadgetId);
+      const merged = { ...((current?.props as Record<string, unknown>) ?? {}), ...settings };
+
       // Merge into local state so the gadget re-renders with new props
       setGadgets((prev) =>
-        prev.map((g) =>
-          g.id === gadgetId ? { ...g, props: { ...(g.props || {}), ...settings } } : g,
-        ),
+        prev.map((g) => (g.id === gadgetId ? { ...g, props: merged } : g)),
       );
 
       // Persist to server if userId is present
       if (userId && updateWidget) {
-        await updateWidget(gadgetId, { settings });
+        await updateWidget(gadgetId, { settings: merged });
       }
 
       setSettingsGadgetId(null);
