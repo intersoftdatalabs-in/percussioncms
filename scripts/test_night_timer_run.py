@@ -82,11 +82,13 @@ def test_model_omitted_by_default_for_agent_routing(tmp_path: Path) -> None:
     assert "--model" not in combined
 
 
-def test_cmd_pins_model_and_forwards_it() -> None:
+def test_cmd_omits_model_by_default_and_forwards_when_set() -> None:
     """Static parity check for the Windows entry point (runs everywhere)."""
     text = TIMER_RUN_CMD.read_text(encoding="utf-8")
-    assert f'set "MODEL={PINNED_DEFAULT}"' in text
+    assert 'if "%MODEL%"=="" set "MODEL="' in text
+    assert 'if not "%MODEL%"==""' in text
     assert "--model %MODEL%" in text
+    assert PINNED_DEFAULT not in text
 
 
 @WINDOWS_ONLY

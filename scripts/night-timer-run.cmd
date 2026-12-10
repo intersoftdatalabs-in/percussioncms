@@ -10,7 +10,7 @@ set "REPO_ROOT=%SCRIPT_DIR%.."
 set "LOCK_DIR=%REPO_ROOT%\tmp\night-issue-prs.lock"
 if "%MAX_ISSUES%"=="" set "MAX_ISSUES=5"
 if "%MAX_PARALLEL_WORK%"=="" set "MAX_PARALLEL_WORK=1"
-if "%MODEL%"=="" set "MODEL=opencode-go/muse-spark-1.3-contributor#medium"
+if "%MODEL%"=="" set "MODEL="
 
 if not exist "%REPO_ROOT%\tmp" mkdir "%REPO_ROOT%\tmp" 2>nul
 mkdir "%LOCK_DIR%" 2>nul
@@ -23,7 +23,11 @@ if "%NIGHT_WORKTREE_PATH%"=="" set "NIGHT_WORKTREE_PATH=%USERPROFILE%\.opencode\
 for /f %%t in ('powershell -NoProfile -Command "Get-Date -AsUTC -Format yyyyMMddTHHmmssZ"') do set "STAMP=%%t"
 set "NIGHT_REPORT_PATH=%NIGHT_WORKTREE_PATH%\scratch\night-report-%STAMP%.md"
 pushd "%REPO_ROOT%" || (rmdir "%LOCK_DIR%" & exit /b 1)
-python scripts\opencode-night-issue-prs.py --max-issues %MAX_ISSUES% --max-parallel-work %MAX_PARALLEL_WORK% --model %MODEL% %*
+if not "%MODEL%"=="" (
+  python scripts\opencode-night-issue-prs.py --max-issues %MAX_ISSUES% --max-parallel-work %MAX_PARALLEL_WORK% --model %MODEL% %*
+) else (
+  python scripts\opencode-night-issue-prs.py --max-issues %MAX_ISSUES% --max-parallel-work %MAX_PARALLEL_WORK% %*
+)
 set "RC=%ERRORLEVEL%"
 popd
 rmdir "%LOCK_DIR%"
