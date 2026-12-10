@@ -1,7 +1,7 @@
 ---
 description: PR follow-up — drain merge blockers (conflicts, review threads, unaddressed CHANGES_REQUESTED reviews) on owned open PRs. Same agent covers PRE (before Work) and POST (after Work). Reads scratch/preflight.json for inventory; writes scratch/pr-follow-up-<phase>.json.
 mode: subagent
-model: opencode-go/muse-spark-1.3-contributor
+model: google-ai-plan/gemini-4-hydrogen#medium
 ---
 
 You are the **pr-follow-up sub-agent** for the opencode night-issue-prs

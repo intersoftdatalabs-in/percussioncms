@@ -131,6 +131,21 @@ DEFAULT_BASE_BRANCH = "main"
 AGENT_NAME = "night-worker"
 COMMAND_DIR = Path(".opencode") / "commands"
 ARGUMENTS_PLACEHOLDER = "$ARGUMENTS"
+PRIMARY_WORK_MODEL_ID = "gemini-4-hydrogen"
+FALLBACK_WORK_MODEL_ID = "muse-spark-1.3-contributor"
+QUOTA_MARKER_FILENAME = "google-ai-plan-quota.json"
+
+# Per-agent OpenCode config overrides when google-ai-plan quota is met or
+# unavailable. Matches `.opencode/plugins/night/index.ts`
+# (`GOOGLE_PLAN_FALLBACK_MODELS`).
+GOOGLE_PLAN_FALLBACK_AGENTS: dict[str, dict[str, dict[str, str]]] = {
+    "work": {"model": {"providerID": "opencode-go", "model": FALLBACK_WORK_MODEL_ID, "variant": "medium"}},
+    "security-audit": {"model": {"providerID": "opencode-go", "model": FALLBACK_WORK_MODEL_ID, "variant": "medium"}},
+    "pr-follow-up": {"model": {"providerID": "opencode-go", "model": FALLBACK_WORK_MODEL_ID, "variant": "medium"}},
+    "pr-cluster": {"model": {"providerID": "opencode-go", "model": FALLBACK_WORK_MODEL_ID, "variant": "medium"}},
+    "erlang-fix": {"model": {"providerID": "opencode-go", "model": FALLBACK_WORK_MODEL_ID, "variant": "medium"}},
+    "triage": {"model": {"providerID": "opencode-go", "model": "iceman-contributor-free"}},
+}
 
 # Per-worktree Maven local repository segment (#6707). The layout mirrors
 # docker/scripts/maven_local_repo.worktree_local_repository so the launcher
@@ -671,7 +686,37 @@ def build_opencode_command(args: argparse.Namespace, repo_root: Path | None = No
     return cmd
 
 
-def build_env(args: argparse.Namespace, worktree: Path, base_branch: str, report: Path) -> dict[str, str]:
+def quota_marker_path(worktree: Path) -> Path:
+    """Return the path to the google-ai-plan quota-cooldown marker file."""
+    return worktree / "scratch" / QUOTA_MARKER_FILENAME
+
+
+def google_quota_cooldown_active(worktree: Path, now_ms: int | None = None) -> bool:
+    """Return True when the worktree holds an unexpired google-ai-plan cooldown."""
+    marker = quota_marker_path(worktree)
+    if not marker.is_file():
+        return False
+    try:
+        data = json.loads(marker.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return False
+    if not isinstance(data, dict):
+        return False
+    cooldown_until = data.get("cooldown_until")
+    if not isinstance(cooldown_until, (int, float)) or isinstance(cooldown_until, bool):
+        return False
+    current_ms = int(datetime.now(timezone.utc).timestamp() * 1000) if now_ms is None else now_ms
+    return cooldown_until > current_ms
+
+
+def build_env(
+    args: argparse.Namespace,
+    worktree: Path,
+    base_branch: str,
+    report: Path,
+    *,
+    fallback_to_muse: bool = False,
+) -> dict[str, str]:
     env = os.environ.copy()
     env["NIGHT_WORKTREE_PATH"] = str(worktree)
     env["NIGHT_BASE_BRANCH"] = base_branch
@@ -679,6 +724,12 @@ def build_env(args: argparse.Namespace, worktree: Path, base_branch: str, report
     env["NIGHT_OPERATOR"] = "opencode"
     env["NIGHT_MAX_PARALLEL_WORK"] = str(getattr(args, "max_parallel_work", 2))
     env.setdefault("NIGHT_CODING_TOOL", "OpenCode")
+    if fallback_to_muse:
+        env["NIGHT_GOOGLE_PLAN_FALLBACK"] = "1"
+        env["NIGHT_WORK_MODEL_ID"] = FALLBACK_WORK_MODEL_ID
+    else:
+        env.setdefault("NIGHT_GOOGLE_PLAN_FALLBACK", "0")
+        env.setdefault("NIGHT_WORK_MODEL_ID", PRIMARY_WORK_MODEL_ID)
     if getattr(args, "m2_isolate", True):
         # Per-worktree Maven local repo (#6707): night agents used to share
         # ~/.m2 across shards, so a `clean install` from a feature branch
@@ -702,10 +753,25 @@ def build_env(args: argparse.Namespace, worktree: Path, base_branch: str, report
     # PWD from the actual cwd on each bash invocation, so this is a
     # best-effort sync for POSIX shells and most modern Windows tools.
     env["PWD"] = str(worktree)
-    if not getattr(args, "keep_mcp", False) and "OPENCODE_CONFIG_CONTENT" not in env:
-        # Enable background compaction in unattended runs unless the operator
-        # already supplied OPENCODE_CONFIG_CONTENT or passed --keep-mcp.
-        env["OPENCODE_CONFIG_CONTENT"] = json.dumps({"compaction": {"background": True}})
+    keep_mcp = getattr(args, "keep_mcp", False)
+    if "OPENCODE_CONFIG_CONTENT" not in env:
+        config_override: dict[str, object] = {}
+        if not keep_mcp:
+            # Enable background compaction in unattended runs unless the operator
+            # already supplied OPENCODE_CONFIG_CONTENT or passed --keep-mcp.
+            config_override["compaction"] = {"background": True}
+        if fallback_to_muse:
+            config_override["agents"] = GOOGLE_PLAN_FALLBACK_AGENTS
+        if config_override:
+            env["OPENCODE_CONFIG_CONTENT"] = json.dumps(config_override)
+    elif fallback_to_muse:
+        try:
+            caller_cfg = json.loads(env["OPENCODE_CONFIG_CONTENT"])
+        except ValueError:
+            caller_cfg = None
+        if isinstance(caller_cfg, dict) and "agents" not in caller_cfg:
+            caller_cfg["agents"] = GOOGLE_PLAN_FALLBACK_AGENTS
+            env["OPENCODE_CONFIG_CONTENT"] = json.dumps(caller_cfg)
     return env
 
 
@@ -992,7 +1058,14 @@ def main(argv: list[str] | None = None) -> int:
 
     LOGGER.info("repo_root=%s worktree=%s base_branch=%s report=%s", repo_root, worktree, base_branch, report)
 
-    env = build_env(args, worktree, base_branch, report)
+    cooldown_active = (not args.model) and google_quota_cooldown_active(worktree)
+    if cooldown_active:
+        LOGGER.warning(
+            "google-ai-plan quota cooldown active (%s); launching with %s fallback",
+            quota_marker_path(worktree),
+            FALLBACK_WORK_MODEL_ID,
+        )
+    env = build_env(args, worktree, base_branch, report, fallback_to_muse=cooldown_active)
 
     try:
         cmd = build_opencode_command(args, repo_root)
@@ -1065,6 +1138,27 @@ def main(argv: list[str] | None = None) -> int:
             env=env,
         )
         returncode = completed.returncode
+        if (
+            returncode != 0
+            and not cooldown_active
+            and not args.model
+            and google_quota_cooldown_active(worktree)
+        ):
+            LOGGER.warning(
+                "opencode exited %d after google-ai-plan quota exhaustion; retrying once with %s fallback",
+                returncode,
+                FALLBACK_WORK_MODEL_ID,
+            )
+            fallback_env = build_env(args, worktree, base_branch, report, fallback_to_muse=True)
+            completed = subprocess.run(
+                cmd,
+                cwd=worktree,
+                shell=False,
+                check=False,
+                timeout=None,
+                env=fallback_env,
+            )
+            returncode = completed.returncode
     finally:
         if args.cleanup:
             # End-of-run sweep (HARD GATE): runs even when the agent run

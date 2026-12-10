@@ -1,7 +1,7 @@
 ---
 description: Implement ONE triaged issue end-to-end: branch → code → Erlang skill CLI → build evidence → PR. Mirrors the rhai workflow's Phase 8 Work (v2.2.5). Reads triage.json for its candidate. Writes structured JSON to scratch/work.json.
 mode: subagent
-model: opencode-go/muse-spark-1.3-contributor
+model: google-ai-plan/gemini-4-hydrogen#medium
 ---
 
 You are the **work sub-agent** for the opencode night-issue-prs workflow
@@ -270,10 +270,10 @@ gh pr create \
   --body-file scratch/work-<N>-body.md \
   --label "operator:opencode" \
   --label "operator:night-issue-prs" \
-  --label "model:<work-model-slug>"   # use Work's own model (e.g. muse-spark-1.3-contributor), NOT a free host orchestrator slug
+  --label "model:<work-model-slug>"   # use Work's actual running model (e.g. gemini-4-hydrogen, or muse-spark-1.3-contributor when google-ai-plan fallback is active; check $NIGHT_WORK_MODEL_ID), NOT a free host orchestrator slug
 ```
 
-(Use Work's own running model slug, e.g. `muse-spark-1.3-contributor`. **Never** copy a host orchestrator slug such as `iceman-contributor-free` from `$NIGHT_MODEL_ID` when Work runs on a different model, so own-model / peer-review merge gates remain accurate.)
+(Use Work's own running model slug, e.g. `gemini-4-hydrogen` or `muse-spark-1.3-contributor` on quota fallback — check `$NIGHT_WORK_MODEL_ID` / your session model. **Never** copy a host orchestrator slug such as `iceman-contributor-free` from `$NIGHT_MODEL_ID` when Work runs on a different model, so own-model / peer-review merge gates remain accurate.)
 
 Create labels if missing (`gh label create <name> --color <hex> --description ...`).
 

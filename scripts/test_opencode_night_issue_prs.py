@@ -1298,3 +1298,95 @@ def test_ensure_worktree_recovers_with_stale_registration(tmp_path):
     assert mod.worktree_exists(wt)
     assert (wt / "README.md").read_text() == "hi"
     assert len(list(tmp_path.glob("wt-orphan-*"))) == 1
+
+
+# --- Google AI Ultra quota fallback to Muse Spark ---------------------------
+
+
+def test_google_quota_cooldown_active_respects_expiry_and_corrupt_files(tmp_path):
+    mod = _load_module()
+    wt = tmp_path / "wt"
+    assert mod.google_quota_cooldown_active(wt, now_ms=1000) is False
+
+    marker = mod.quota_marker_path(wt)
+    marker.parent.mkdir(parents=True)
+    marker.write_text("{not json", encoding="utf-8")
+    assert mod.google_quota_cooldown_active(wt, now_ms=1000) is False
+
+    marker.write_text(json.dumps({"cooldown_until": 5000}), encoding="utf-8")
+    assert mod.google_quota_cooldown_active(wt, now_ms=4000) is True
+    assert mod.google_quota_cooldown_active(wt, now_ms=5000) is False
+
+
+def test_build_env_sets_google_plan_primary_and_muse_fallback(tmp_path, monkeypatch):
+    mod = _load_module()
+    monkeypatch.delenv("OPENCODE_CONFIG_CONTENT", raising=False)
+    monkeypatch.delenv("NIGHT_WORK_MODEL_ID", raising=False)
+    monkeypatch.delenv("NIGHT_GOOGLE_PLAN_FALLBACK", raising=False)
+
+    wt = tmp_path / "wt"
+    args = mod.parse_args([])
+    normal = mod.build_env(args, wt, "main", wt / "scratch" / "night-report.md", fallback_to_muse=False)
+    assert normal["NIGHT_GOOGLE_PLAN_FALLBACK"] == "0"
+    assert normal["NIGHT_WORK_MODEL_ID"] == "gemini-4-hydrogen"
+    assert "agents" not in json.loads(normal["OPENCODE_CONFIG_CONTENT"])
+
+    fallback = mod.build_env(args, wt, "main", wt / "scratch" / "night-report.md", fallback_to_muse=True)
+    assert fallback["NIGHT_GOOGLE_PLAN_FALLBACK"] == "1"
+    assert fallback["NIGHT_WORK_MODEL_ID"] == "muse-spark-1.3-contributor"
+    cfg = json.loads(fallback["OPENCODE_CONFIG_CONTENT"])
+    assert cfg["compaction"]["background"] is True
+    assert cfg["agents"]["work"]["model"]["providerID"] == "opencode-go"
+    assert cfg["agents"]["work"]["model"]["model"] == "muse-spark-1.3-contributor"
+    assert cfg["agents"]["triage"]["model"]["model"] == "iceman-contributor-free"
+
+
+def test_build_env_fallback_merges_caller_opencode_config_content(tmp_path, monkeypatch):
+    mod = _load_module()
+    monkeypatch.setenv("OPENCODE_CONFIG_CONTENT", json.dumps({"compaction": {"background": False}}))
+    wt = tmp_path / "wt"
+    args = mod.parse_args([])
+    env = mod.build_env(args, wt, "main", wt / "scratch" / "night-report.md", fallback_to_muse=True)
+    cfg = json.loads(env["OPENCODE_CONFIG_CONTENT"])
+    assert cfg["compaction"]["background"] is False
+    assert cfg["agents"]["work"]["model"]["model"] == "muse-spark-1.3-contributor"
+
+
+def test_main_retries_once_on_mid_run_google_quota_exhaustion(tmp_path, monkeypatch):
+    mod = _load_module()
+    seed = _seed_repo(tmp_path)
+    wt = tmp_path / "wt"
+    mod.ensure_worktree(wt, "main", seed, sync_from_local=True)
+
+    monkeypatch.delenv("OPENCODE_CONFIG_CONTENT", raising=False)
+    monkeypatch.delenv("NIGHT_WORK_MODEL_ID", raising=False)
+    monkeypatch.delenv("NIGHT_GOOGLE_PLAN_FALLBACK", raising=False)
+
+    invocations: list[dict[str, str]] = []
+    real_run = subprocess.run
+
+    def fake_run(cmd, *args, **kwargs):
+        if cmd and cmd[0] == "opencode":
+            invocations.append(dict(kwargs.get("env", {})))
+            if len(invocations) == 1:
+                marker = mod.quota_marker_path(wt)
+                marker.parent.mkdir(parents=True, exist_ok=True)
+                marker.write_text(json.dumps({"cooldown_until": 9_999_999_999_999}), encoding="utf-8")
+                return subprocess.CompletedProcess(cmd, 1, stdout="", stderr="quota")
+            return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+        return real_run(cmd, *args, **kwargs)
+
+    monkeypatch.setattr(mod.subprocess, "run", fake_run)
+    rc = mod.main([
+        "--worktree", str(wt),
+        "--no-worktree-create",
+        "--no-cleanup",
+        "--no-m2-isolate",
+    ])
+    assert rc == 0
+    assert len(invocations) == 2
+    assert invocations[0]["NIGHT_GOOGLE_PLAN_FALLBACK"] == "0"
+    assert invocations[0]["NIGHT_WORK_MODEL_ID"] == "gemini-4-hydrogen"
+    assert invocations[1]["NIGHT_GOOGLE_PLAN_FALLBACK"] == "1"
+    assert invocations[1]["NIGHT_WORK_MODEL_ID"] == "muse-spark-1.3-contributor"
+    assert json.loads(invocations[1]["OPENCODE_CONFIG_CONTENT"])["agents"]["work"]["model"]["model"] == "muse-spark-1.3-contributor"

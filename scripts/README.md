@@ -105,6 +105,19 @@ vars actually reach the plugin and the bash tool.
   `maven_local_repo.resolve_m2_repository`) fails fast on stale or poisoned
   jars before the matrix run. The one-shot manual equivalent remains
   `python3 docker/scripts/maven_local_repo.py --repo-root <worktree>`.
+- **Model routing & quota fallback**: `.opencode/agents/*.md`
+  frontmatter routes editing agents (`work`, `security-audit`, `pr-follow-up`,
+  `pr-cluster`, `erlang-fix`) to `google-ai-plan/gemini-4-hydrogen`, `triage`
+  to `google-ai-plan/gemini-4-neon#low`, and orchestration/verify/review hosts
+  to `opencode-go/iceman-contributor-free` (while `erlang-review` shells out to
+  `agy` `gemini-pro-orchestrator-neon` with `codex` fallback). If
+  `google-ai-plan` quota is met (or the provider is unavailable on the host),
+  `.opencode/plugins/night/index.ts` records a cooldown marker at
+  `<worktree>/scratch/google-ai-plan-quota.json` and switches editing agents
+  to `opencode-go/muse-spark-1.3-contributor#medium` (and `triage` to
+  `opencode-go/iceman-contributor-free`); the launcher also honors that
+  marker via `OPENCODE_CONFIG_CONTENT` and retries once if a cycle aborts on
+  quota exhaustion.
 - **Usage**:
 
   ```bash
@@ -231,11 +244,11 @@ stacking.
   `.cmd` runs exit 0 (skip treated as success so the Scheduler doesn't alert).
   Worktree untouched either way. Also guards timer-vs-manual overlap.
   `LOCK_FILE` env overrides the lock path (used by tests).
-- **Model**: pinned via `MODEL` env (default
-  `opencode-go/muse-spark-1.3-contributor#medium`, the
-  `opencode run --model provider/model#variant` format) — the default model
-  slot is too slow for unattended cycles. An explicit `--model` CLI arg still
-  wins over the env value.
+- **Model**: `MODEL` env is empty by default on both `.sh` and `.cmd` so
+  per-agent `.opencode/agents/<name>.md` frontmatter routing (and the `night`
+  plugin's `google-ai-plan` → `opencode-go/muse-spark-1.3-contributor`
+  quota fallback) takes effect. Set `MODEL="<provider>/<model>#<variant>"`
+  (or pass `--model`) to pin all agents to a single model.
 - **Report rotation**: stamps `NIGHT_REPORT_PATH` per run
   (`<worktree>/scratch/night-report-<UTC>.md`) so consecutive cycles don't
   overwrite `scratch/night-report.md`.

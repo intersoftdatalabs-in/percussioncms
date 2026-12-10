@@ -455,7 +455,7 @@ The script already honors `$NIGHT_REPORT_PATH` and `$NIGHT_REPO`.
 |-------|------|
 | `operator:opencode` | Every agent PR |
 | `operator:night-issue-prs` | Every agent PR (in addition to `operator:opencode`) |
-| `model:${NIGHT_MODEL_ID}` | Every agent PR (for Work PRs, use Work's own running model slug, e.g. `model:muse-spark-1.3-contributor`, NOT the host orchestrator's slug) |
+| `model:${NIGHT_MODEL_ID}` | Every agent PR (for Work PRs, use Work's actual running model slug, e.g. `model:gemini-4-hydrogen` or `model:muse-spark-1.3-contributor` on quota fallback — check `$NIGHT_WORK_MODEL_ID`, NOT the host orchestrator's slug) |
 
 `gh pr create --label operator:opencode --label operator:night-issue-prs --label model:<id>`.
 Create labels if missing (`gh label create`).
