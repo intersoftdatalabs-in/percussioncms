@@ -1002,7 +1002,7 @@ export function SlotDetailPanel({
   const finderEditable = !isNew && heldLock && !busy;
   const assocEditable = finderEditable;
 
-  const slotDeleteExtra = !isNew && writeKey ? (
+  const slotDeleteExtra = !isNew && !loading && detail != null && writeKey ? (
     <button
       type="button"
       data-testid="developer-slot-delete"

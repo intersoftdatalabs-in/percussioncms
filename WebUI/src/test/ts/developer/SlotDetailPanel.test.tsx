@@ -1667,4 +1667,27 @@ describe("SlotDetailPanel", () => {
     fireEvent.click(screen.getByTestId("developer-slot-lock-icon"));
     expect(screen.getByTestId("developer-slot-lock-toast-saved")).toBeTruthy();
   });
+
+  it("does not render delete while loading or after detail fetch failure (#8008)", async () => {
+    let rejectDetail: (err: unknown) => void = () => undefined;
+    getSlotDetail.mockImplementationOnce(
+      () =>
+        new Promise((_, reject) => {
+          rejectDetail = reject;
+        }),
+    );
+    render(<SlotDetailPanel idOrName="rffList" onBack={() => undefined} />);
+    expect(screen.getByTestId("developer-slot-detail-loading")).toBeTruthy();
+    expect(screen.queryByTestId("developer-slot-delete")).toBeNull();
+
+    rejectDetail({
+      status: 500,
+      statusText: "Internal Server Error",
+      body: null,
+    });
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-slot-detail-error")).toBeTruthy();
+    });
+    expect(screen.queryByTestId("developer-slot-delete")).toBeNull();
+  });
 });
