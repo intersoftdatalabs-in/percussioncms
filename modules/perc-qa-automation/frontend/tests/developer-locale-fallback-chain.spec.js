@@ -193,6 +193,7 @@ test.describe("Developer edit the fallback chain for one locale (#5788)", () => 
     const langB = uniqueLang("xy");
     const labelA = `QA 5788 ${langA}`;
     await createLocale(page, langA, labelA);
+    await page.locator('[data-testid="developer-loc-tab-translations"]').click();
     // createLocale leaves the new detail open; ensure the fallback section is ready.
     await expect(fallbackText(page)).toBeVisible({ timeout: 20_000 });
     await expect(fallbackText(page)).toHaveAttribute("data-loc-fallback", "");

@@ -143,6 +143,7 @@ async function openPipelineDetail(page, name) {
     throw new Error(`Pipeline detail error: ${(await detailError.innerText()).trim()}`);
   }
   await expect(page.locator('[data-testid="developer-pipe-detail-title"]')).toBeVisible();
+  await page.locator('[data-testid="developer-pipe-tab-runtime"]').click();
   await expect(page.locator('[data-testid="developer-pipe-invoke"]')).toBeVisible({
     timeout: 15_000,
   });
@@ -156,6 +157,7 @@ async function openPipelineDetail(page, name) {
  */
 async function ensureInvokeResource(page) {
   const preferred = (process.env.PIPELINE_RESOURCE_NAME || "").trim();
+  await page.locator('[data-testid="developer-pipe-tab-runtime"]').click();
   const input = page.locator('[data-testid="developer-pipe-invoke-resource"]');
   await expect(input).toBeVisible({ timeout: 10_000 });
 
@@ -188,6 +190,7 @@ async function ensureInvokeResource(page) {
  * empty, table, or transient error — never hang on loading.
  */
 async function assertProblemsSoft(page) {
+  await page.locator('[data-testid="developer-pipe-tab-runtime"]').click();
   const section = page.locator('[data-testid="developer-pipe-problems"]');
   await expect(section).toBeVisible({ timeout: 15_000 });
   await expect(page.locator('[data-testid="developer-pipe-problems-loading"]')).toHaveCount(0, {
@@ -223,6 +226,7 @@ test.describe("Developer Pipelines test-invoke (#4324 / Slice B wave 3)", () => 
       await openPipelineDetail(page, appName);
 
       // Client-side: blank resource must not POST.
+      await page.locator('[data-testid="developer-pipe-tab-runtime"]').click();
       const resourceInput = page.locator('[data-testid="developer-pipe-invoke-resource"]');
       await resourceInput.fill("");
       await page.locator('[data-testid="developer-pipe-invoke-run"]').click();
@@ -249,6 +253,7 @@ test.describe("Developer Pipelines test-invoke (#4324 / Slice B wave 3)", () => 
         { timeout: 45_000 },
       );
 
+      await page.locator('[data-testid="developer-pipe-tab-runtime"]').click();
       await page.locator('[data-testid="developer-pipe-invoke-run"]').click();
       const executeResp = await executeWait;
       const status = executeResp.status();

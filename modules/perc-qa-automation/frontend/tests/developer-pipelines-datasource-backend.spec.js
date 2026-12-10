@@ -158,6 +158,7 @@ async function openPipelineDetail(page, name) {
   if (await detailError.isVisible()) {
     throw new Error(`Pipeline detail error: ${(await detailError.innerText()).trim()}`);
   }
+  await page.locator('[data-testid="developer-pipe-tab-io"]').click();
   await expect(page.locator('[data-testid="developer-pipe-datasource"]')).toBeVisible({
     timeout: 15_000,
   });
@@ -180,11 +181,13 @@ test.describe("Developer Pipelines datasource backend (#6066 / #1690)", () => {
       const resource =
         (process.env.PIPELINE_RESOURCE_NAME || "").trim() ||
         `dsbe${String(Date.now() % 100000).padStart(5, "0")}`;
+      await page.locator('[data-testid="developer-pipe-tab-runtime"]').click();
       const invokeInput = page.locator('[data-testid="developer-pipe-invoke-resource"]');
       if (await invokeInput.count()) {
         await invokeInput.fill(resource);
       }
 
+      await page.locator('[data-testid="developer-pipe-tab-io"]').click();
       const idInput = page.locator('[data-testid="developer-pipe-datasource-id"]');
       await expect(idInput).toBeVisible();
       await idInput.fill(SHADOW_ID);
@@ -195,6 +198,7 @@ test.describe("Developer Pipelines datasource backend (#6066 / #1690)", () => {
           ) && r.request().method() === "PUT",
         { timeout: 45_000 },
       );
+      await page.locator('[data-testid="developer-pipe-tab-io"]').click();
       await page.locator('[data-testid="developer-pipe-datasource-save"]').click();
       const shadowResp = await shadowWait;
       expect(shadowResp.status(), "unknown datasource id must be 400").toBe(400);
@@ -213,6 +217,7 @@ test.describe("Developer Pipelines datasource backend (#6066 / #1690)", () => {
           ) && r.request().method() === "POST",
         { timeout: 45_000 },
       );
+      await page.locator('[data-testid="developer-pipe-tab-io"]').click();
       await page.locator('[data-testid="developer-pipe-datasource-test"]').click();
       const testResp = await testWait;
       expect(testResp.status(), `connection test status ${testResp.status()}`).toBe(200);
@@ -234,6 +239,7 @@ test.describe("Developer Pipelines datasource backend (#6066 / #1690)", () => {
           ) && r.request().method() === "PUT",
         { timeout: 45_000 },
       );
+      await page.locator('[data-testid="developer-pipe-tab-io"]').click();
       await page.locator('[data-testid="developer-pipe-datasource-save"]').click();
       const saveResp = await saveWait;
       expect(saveResp.status(), `datasource save status ${saveResp.status()}`).toBe(200);
@@ -248,6 +254,7 @@ test.describe("Developer Pipelines datasource backend (#6066 / #1690)", () => {
           ) && r.request().method() === "DELETE",
         { timeout: 45_000 },
       );
+      await page.locator('[data-testid="developer-pipe-tab-io"]').click();
       await page.locator('[data-testid="developer-pipe-datasource-delete"]').click();
       const deleteResp = await deleteWait;
       expect(deleteResp.status(), `datasource delete status ${deleteResp.status()}`).toBe(200);
@@ -262,6 +269,7 @@ test.describe("Developer Pipelines datasource backend (#6066 / #1690)", () => {
           ) && r.request().method() === "DELETE",
         { timeout: 45_000 },
       );
+      await page.locator('[data-testid="developer-pipe-tab-io"]').click();
       await page.locator('[data-testid="developer-pipe-datasource-delete"]').click();
       const deleteAgainResp = await deleteAgainWait;
       expect(deleteAgainResp.status(), "second remove must be 404").toBe(404);

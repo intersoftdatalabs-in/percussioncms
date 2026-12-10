@@ -166,6 +166,7 @@ async function createLocaleWithFormat(page, lang, label) {
     timeout: 20_000,
   });
   await expect(page.locator('[data-testid="developer-loc-language"]')).toHaveValue(lang);
+  await page.locator('[data-testid="developer-loc-tab-formatting"]').click();
   await expect(currencyCodeText(page)).toHaveAttribute("data-loc-currency-code", "USD");
   await expect(page.locator('[data-testid="developer-loc-fmt-date"]')).toHaveValue("yyyy-MM-dd");
   await expect(page.locator('[data-testid="developer-loc-fmt-grouping"]')).toHaveValue(",");

@@ -135,6 +135,7 @@ async function openPipelineDetail(page, name) {
   if (await detailError.isVisible()) {
     throw new Error(`Pipeline detail error: ${(await detailError.innerText()).trim()}`);
   }
+  await page.locator('[data-testid="developer-pipe-tab-io"]').click();
   await expect(page.locator('[data-testid="developer-pipe-result-page"]')).toBeVisible({
     timeout: 15_000,
   });
@@ -153,10 +154,12 @@ test.describe("Developer Pipelines result-page HTML apply (#4428 / Slice D)", ()
       const appName = await resolvePipelineAppName(page);
       await openPipelineDetail(page, appName);
 
+      await page.locator('[data-testid="developer-pipe-tab-runtime"]').click();
       const resourceInput = page.locator('[data-testid="developer-pipe-invoke-resource"]');
       await expect(resourceInput).toBeVisible({ timeout: 10_000 });
       await resourceInput.fill(HTML_RESOURCE);
 
+      await page.locator('[data-testid="developer-pipe-tab-io"]').click();
       const uriInput = page.locator('[data-testid="developer-pipe-result-page-uri"]');
       await expect(uriInput).toBeVisible();
       await uriInput.fill(CLOUD_URI);
@@ -168,6 +171,7 @@ test.describe("Developer Pipelines result-page HTML apply (#4428 / Slice D)", ()
           ) && r.request().method() === "PUT",
         { timeout: 45_000 },
       );
+      await page.locator('[data-testid="developer-pipe-tab-io"]').click();
       await page.locator('[data-testid="developer-pipe-result-page-save"]').click();
       const cloudResp = await cloudWait;
       expect(cloudResp.status(), "cloud stylesheet URI must be 400").toBe(400);
@@ -186,6 +190,7 @@ test.describe("Developer Pipelines result-page HTML apply (#4428 / Slice D)", ()
           ) && r.request().method() === "PUT",
         { timeout: 45_000 },
       );
+      await page.locator('[data-testid="developer-pipe-tab-io"]').click();
       await page.locator('[data-testid="developer-pipe-result-page-save"]').click();
       const saveResp = await saveWait;
       expect(saveResp.status(), `result page save status ${saveResp.status()}`).toBe(200);
@@ -203,6 +208,7 @@ test.describe("Developer Pipelines result-page HTML apply (#4428 / Slice D)", ()
             ) && r.request().method() === "PUT",
           { timeout: 45_000 },
         );
+        await page.locator('[data-testid="developer-pipe-tab-io"]').click();
         await page.locator('[data-testid="developer-pipe-http-save"]').click();
         const tankResp = await tankWait;
         expect(tankResp.status(), `HTTP tank save status ${tankResp.status()}`).toBe(200);
@@ -214,6 +220,7 @@ test.describe("Developer Pipelines result-page HTML apply (#4428 / Slice D)", ()
           r.request().method() === "POST",
         { timeout: 45_000 },
       );
+      await page.locator('[data-testid="developer-pipe-tab-runtime"]').click();
       await page.locator('[data-testid="developer-pipe-invoke-html"]').click();
       const htmlResp = await htmlWait;
       expect(htmlResp.status(), `HTML execute status ${htmlResp.status()}`).toBe(200);

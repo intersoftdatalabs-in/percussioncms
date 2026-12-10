@@ -2557,4 +2557,27 @@ describe("PipelineDetailPanel", () => {
     expect(screen.queryByTestId("developer-pipe-pager")).toBeNull();
     expect(getPager).not.toHaveBeenCalled();
   });
+
+  it("switches between Overview, Endpoints & I/O, Processing & Data, and Runtime & Diagnostics tabs", async () => {
+    getApplicationDetail.mockResolvedValue(sampleDetail);
+    renderDetail(true);
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-pipe-detail-title")).toBeTruthy();
+    });
+
+    expect(screen.getByTestId("developer-pipe-tabpanel-overview")).not.toHaveAttribute("hidden");
+    expect(screen.getByTestId("developer-pipe-tabpanel-io")).toHaveAttribute("hidden");
+    expect(screen.getByTestId("developer-pipe-tabpanel-processing")).toHaveAttribute("hidden");
+    expect(screen.getByTestId("developer-pipe-tabpanel-runtime")).toHaveAttribute("hidden");
+
+    fireEvent.click(screen.getByTestId("developer-pipe-tab-io"));
+    expect(screen.getByTestId("developer-pipe-tabpanel-overview")).toHaveAttribute("hidden");
+    expect(screen.getByTestId("developer-pipe-tabpanel-io")).not.toHaveAttribute("hidden");
+
+    fireEvent.click(screen.getByTestId("developer-pipe-tab-processing"));
+    expect(screen.getByTestId("developer-pipe-tabpanel-processing")).not.toHaveAttribute("hidden");
+
+    fireEvent.click(screen.getByTestId("developer-pipe-tab-runtime"));
+    expect(screen.getByTestId("developer-pipe-tabpanel-runtime")).not.toHaveAttribute("hidden");
+  });
 });

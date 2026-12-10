@@ -133,6 +133,7 @@ async function openPipelineDetail(page, name) {
   if (await detailError.isVisible()) {
     throw new Error(`Pipeline detail error: ${(await detailError.innerText()).trim()}`);
   }
+  await page.locator('[data-testid="developer-pipe-tab-processing"]').click();
   await expect(page.locator('[data-testid="developer-pipe-mapper"]')).toBeVisible({
     timeout: 15_000,
   });
@@ -140,6 +141,7 @@ async function openPipelineDetail(page, name) {
 
 async function ensureInvokeResource(page) {
   const preferred = (process.env.PIPELINE_RESOURCE_NAME || "").trim();
+  await page.locator('[data-testid="developer-pipe-tab-runtime"]').click();
   const input = page.locator('[data-testid="developer-pipe-invoke-resource"]');
   await expect(input).toBeVisible({ timeout: 10_000 });
   if (preferred) {
@@ -178,6 +180,7 @@ test.describe("Developer Pipelines field mappings (#6714)", () => {
 
       const resource = await ensureInvokeResource(page);
 
+      await page.locator('[data-testid="developer-pipe-tab-processing"]').click();
       await expect(page.locator('[data-testid="developer-pipe-mapper-doc-0"]')).toBeVisible();
       // Normalize to exactly two rows: drop leftovers from an earlier run.
       // Prefill only fires on IR/resource changes, so removals below stick.
@@ -217,6 +220,7 @@ test.describe("Developer Pipelines field mappings (#6714)", () => {
           ) && r.request().method() === "PUT",
         { timeout: 45_000 },
       );
+      await page.locator('[data-testid="developer-pipe-tab-processing"]').click();
       await page.locator('[data-testid="developer-pipe-mapper-save"]').click();
       const saveResp = await saveWait;
       expect(saveResp.status(), `mapper save status ${saveResp.status()}`).toBe(200);
@@ -224,6 +228,7 @@ test.describe("Developer Pipelines field mappings (#6714)", () => {
         timeout: 15_000,
       });
 
+      await page.locator('[data-testid="developer-pipe-tab-io"]').click();
       const adapter = page.locator('[data-testid="developer-pipe-http-adapter"]');
       await expect(adapter).toBeVisible();
       await adapter.selectOption("HTTP");
@@ -235,6 +240,7 @@ test.describe("Developer Pipelines field mappings (#6714)", () => {
           ) && r.request().method() === "PUT",
         { timeout: 45_000 },
       );
+      await page.locator('[data-testid="developer-pipe-tab-io"]').click();
       await page.locator('[data-testid="developer-pipe-http-save"]').click();
       const tankResp = await tankWait;
       expect(tankResp.status(), `HTTP tank save status ${tankResp.status()}`).toBe(200);
@@ -245,6 +251,7 @@ test.describe("Developer Pipelines field mappings (#6714)", () => {
           r.request().method() === "POST",
         { timeout: 45_000 },
       );
+      await page.locator('[data-testid="developer-pipe-tab-runtime"]').click();
       await page.locator('[data-testid="developer-pipe-invoke-run"]').click();
       const executeResp = await executeWait;
       expect(executeResp.status(), `execute status ${executeResp.status()}`).toBe(200);

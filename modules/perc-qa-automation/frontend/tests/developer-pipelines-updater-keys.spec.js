@@ -136,6 +136,7 @@ async function openPipelineDetail(page, name) {
   if (await detailError.isVisible()) {
     throw new Error(`Pipeline detail error: ${(await detailError.innerText()).trim()}`);
   }
+  await page.locator('[data-testid="developer-pipe-tab-processing"]').click();
   await expect(page.locator('[data-testid="developer-pipe-updater"]')).toBeVisible({
     timeout: 15_000,
   });
@@ -155,11 +156,13 @@ test.describe("Developer Pipelines updater key columns (#7457)", () => {
       await openPipelineDetail(page, appName);
 
       // Point every resource-scoped editor at the dedicated update resource.
+      await page.locator('[data-testid="developer-pipe-tab-runtime"]').click();
       await page.locator('[data-testid="developer-pipe-invoke-resource"]').fill(
         KEYS_RESOURCE,
       );
 
       // Backbone universe: exactly two COLUMN mappings (idempotent reruns).
+      await page.locator('[data-testid="developer-pipe-tab-processing"]').click();
       await expect(page.locator('[data-testid="developer-pipe-mapper-doc-0"]')).toBeVisible({
         timeout: 15_000,
       });
@@ -189,6 +192,7 @@ test.describe("Developer Pipelines updater key columns (#7457)", () => {
           ) && r.request().method() === "PUT",
         { timeout: 45_000 },
       );
+      await page.locator('[data-testid="developer-pipe-tab-processing"]').click();
       await page.locator('[data-testid="developer-pipe-mapper-save"]').click();
       const mapperResp = await mapperWait;
       expect(mapperResp.status(), `mapper save status ${mapperResp.status()}`).toBe(200);
@@ -199,12 +203,14 @@ test.describe("Developer Pipelines updater key columns (#7457)", () => {
       // Settle the post-save IR refresh before touching updater controls: its
       // silent reload re-runs the updater prefill effect, which would clobber
       // keys typed into the form first.
+      await page.locator('[data-testid="developer-pipe-tab-overview"]').click();
       await expect(page.locator('[data-testid="developer-pipe-ir"]')).toContainText(
         "itemSku",
         { timeout: 15_000 },
       );
 
       // Persist the updater policy with ordered key columns.
+      await page.locator('[data-testid="developer-pipe-tab-processing"]').click();
       await page.locator('[data-testid="developer-pipe-updater-allow-update"]').setChecked(true);
       await page.locator('[data-testid="developer-pipe-updater-key-columns"]').fill("sku, name");
       const saveWait = page.waitForResponse(
@@ -214,6 +220,7 @@ test.describe("Developer Pipelines updater key columns (#7457)", () => {
           ) && r.request().method() === "PUT",
         { timeout: 45_000 },
       );
+      await page.locator('[data-testid="developer-pipe-tab-processing"]').click();
       await page.locator('[data-testid="developer-pipe-updater-save"]').click();
       const saveResp = await saveWait;
       expect(saveResp.status(), `updater save status ${saveResp.status()}`).toBe(200);
@@ -224,9 +231,11 @@ test.describe("Developer Pipelines updater key columns (#7457)", () => {
       // Keys prefill across a fresh catalog load (native IR round-trip).
       await openPipelinesCatalog(page);
       await openPipelineDetail(page, appName);
+      await page.locator('[data-testid="developer-pipe-tab-runtime"]').click();
       await page.locator('[data-testid="developer-pipe-invoke-resource"]').fill(
         KEYS_RESOURCE,
       );
+      await page.locator('[data-testid="developer-pipe-tab-processing"]').click();
       await expect(page.locator('[data-testid="developer-pipe-updater-key-columns"]')).toHaveValue(
         "sku, name",
         { timeout: 15_000 },
@@ -243,6 +252,7 @@ test.describe("Developer Pipelines updater key columns (#7457)", () => {
           ) && r.request().method() === "PUT",
         { timeout: 45_000 },
       );
+      await page.locator('[data-testid="developer-pipe-tab-processing"]').click();
       await page.locator('[data-testid="developer-pipe-updater-save"]').click();
       const badResp = await badWait;
       expect(badResp.status(), `updater save status ${badResp.status()}`).toBe(400);
@@ -270,6 +280,7 @@ test.describe("Developer Pipelines updater key columns (#7457)", () => {
         }
       };
       page.on("request", blankPutListener);
+      await page.locator('[data-testid="developer-pipe-tab-processing"]').click();
       await page.locator('[data-testid="developer-pipe-updater-save"]').click();
       await expect(page.locator('[data-testid="developer-pipe-updater-error"]')).toBeVisible({
         timeout: 15_000,
@@ -303,6 +314,7 @@ test.describe("Developer Pipelines updater key columns (#7457)", () => {
       // at a name that exists nowhere in native IR. The prefill effect must
       // fall back to the default locked policy instead of carrying the old
       // flags over — and must not fire any updater PUT on its own.
+      await page.locator('[data-testid="developer-pipe-tab-processing"]').click();
       await page.locator('[data-testid="developer-pipe-updater-allow-insert"]').setChecked(true);
       await page.locator('[data-testid="developer-pipe-updater-allow-update"]').setChecked(true);
       await page.locator('[data-testid="developer-pipe-updater-allow-delete"]').setChecked(true);
@@ -319,7 +331,9 @@ test.describe("Developer Pipelines updater key columns (#7457)", () => {
         }
       };
       page.on("request", updaterPutListener);
+      await page.locator('[data-testid="developer-pipe-tab-runtime"]').click();
       await page.locator('[data-testid="developer-pipe-invoke-resource"]').fill(ghost);
+      await page.locator('[data-testid="developer-pipe-tab-processing"]').click();
       await expect(
         page.locator('[data-testid="developer-pipe-updater-allow-insert"]'),
       ).not.toBeChecked({ timeout: 15_000 });

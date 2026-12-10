@@ -136,6 +136,7 @@ async function openPipelineDetail(page, name) {
   if (await detailError.isVisible()) {
     throw new Error(`Pipeline detail error: ${(await detailError.innerText()).trim()}`);
   }
+  await page.locator('[data-testid="developer-pipe-tab-processing"]').click();
   await expect(page.locator('[data-testid="developer-pipe-tx-scope"]')).toBeVisible({
     timeout: 15_000,
   });
@@ -155,11 +156,13 @@ test.describe("Developer Pipelines transaction scope (#7458)", () => {
       await openPipelineDetail(page, appName);
 
       // Point every resource-scoped editor at the dedicated update resource.
+      await page.locator('[data-testid="developer-pipe-tab-runtime"]').click();
       await page.locator('[data-testid="developer-pipe-invoke-resource"]').fill(
         TX_RESOURCE,
       );
 
       // Persist transaction scope `all` (TXN-01/TXN-02, native IR only).
+      await page.locator('[data-testid="developer-pipe-tab-processing"]').click();
       await page.locator('[data-testid="developer-pipe-tx-scope-mode"]').selectOption("all");
       const saveWait = page.waitForResponse(
         (r) =>
@@ -168,6 +171,7 @@ test.describe("Developer Pipelines transaction scope (#7458)", () => {
           ) && r.request().method() === "PUT",
         { timeout: 45_000 },
       );
+      await page.locator('[data-testid="developer-pipe-tab-processing"]').click();
       await page.locator('[data-testid="developer-pipe-tx-scope-save"]').click();
       const saveResp = await saveWait;
       expect(saveResp.status(), `tx save status ${saveResp.status()}`).toBe(200);
@@ -178,9 +182,11 @@ test.describe("Developer Pipelines transaction scope (#7458)", () => {
       // Scope prefills across a fresh catalog load (native IR round-trip).
       await openPipelinesCatalog(page);
       await openPipelineDetail(page, appName);
+      await page.locator('[data-testid="developer-pipe-tab-runtime"]').click();
       await page.locator('[data-testid="developer-pipe-invoke-resource"]').fill(
         TX_RESOURCE,
       );
+      await page.locator('[data-testid="developer-pipe-tab-processing"]').click();
       await expect(page.locator('[data-testid="developer-pipe-tx-scope-mode"]')).toHaveValue(
         "all",
         { timeout: 15_000 },
@@ -188,9 +194,11 @@ test.describe("Developer Pipelines transaction scope (#7458)", () => {
 
       // Make a query-kind resource via one mapper row, then prove the kind
       // guard: transaction scope on it fails closed (400) with an inline alert.
+      await page.locator('[data-testid="developer-pipe-tab-runtime"]').click();
       await page.locator('[data-testid="developer-pipe-invoke-resource"]').fill(
         TX_QUERY_RESOURCE,
       );
+      await page.locator('[data-testid="developer-pipe-tab-processing"]').click();
       await expect(page.locator('[data-testid="developer-pipe-mapper-doc-0"]')).toBeVisible({
         timeout: 15_000,
       });
@@ -204,6 +212,7 @@ test.describe("Developer Pipelines transaction scope (#7458)", () => {
           ) && r.request().method() === "PUT",
         { timeout: 45_000 },
       );
+      await page.locator('[data-testid="developer-pipe-tab-processing"]').click();
       await page.locator('[data-testid="developer-pipe-mapper-save"]').click();
       const mapperResp = await mapperWait;
       expect(mapperResp.status(), `mapper save status ${mapperResp.status()}`).toBe(200);
@@ -218,6 +227,7 @@ test.describe("Developer Pipelines transaction scope (#7458)", () => {
           ) && r.request().method() === "PUT",
         { timeout: 45_000 },
       );
+      await page.locator('[data-testid="developer-pipe-tab-processing"]').click();
       await page.locator('[data-testid="developer-pipe-tx-scope-save"]').click();
       const badResp = await badWait;
       expect(badResp.status(), `tx save status ${badResp.status()}`).toBe(400);

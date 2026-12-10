@@ -133,6 +133,7 @@ async function openPipelineDetail(page, name) {
   if (await detailError.isVisible()) {
     throw new Error(`Pipeline detail error: ${(await detailError.innerText()).trim()}`);
   }
+  await page.locator('[data-testid="developer-pipe-tab-io"]').click();
   await expect(page.locator('[data-testid="developer-pipe-result-page"]')).toBeVisible({
     timeout: 15_000,
   });
@@ -151,10 +152,12 @@ test.describe("Developer Pipelines result-page raw JSON/XML (#4430 / Slice D)", 
       const appName = await resolvePipelineAppName(page);
       await openPipelineDetail(page, appName);
 
+      await page.locator('[data-testid="developer-pipe-tab-runtime"]').click();
       const resourceInput = page.locator('[data-testid="developer-pipe-invoke-resource"]');
       await expect(resourceInput).toBeVisible({ timeout: 10_000 });
       await resourceInput.fill(RAW_RESOURCE);
 
+      await page.locator('[data-testid="developer-pipe-tab-io"]').click();
       const uriInput = page.locator('[data-testid="developer-pipe-result-page-uri"]');
       await expect(uriInput).toBeVisible();
       await uriInput.fill(BUNDLED_URI);
@@ -165,6 +168,7 @@ test.describe("Developer Pipelines result-page raw JSON/XML (#4430 / Slice D)", 
           ) && r.request().method() === "PUT",
         { timeout: 45_000 },
       );
+      await page.locator('[data-testid="developer-pipe-tab-io"]').click();
       await page.locator('[data-testid="developer-pipe-result-page-save"]').click();
       const saveResp = await saveWait;
       expect(saveResp.status(), `result page save status ${saveResp.status()}`).toBe(200);
@@ -179,6 +183,7 @@ test.describe("Developer Pipelines result-page raw JSON/XML (#4430 / Slice D)", 
             ) && r.request().method() === "PUT",
           { timeout: 45_000 },
         );
+        await page.locator('[data-testid="developer-pipe-tab-io"]').click();
         await page.locator('[data-testid="developer-pipe-http-save"]').click();
         const tankResp = await tankWait;
         expect(tankResp.status(), `HTTP tank save status ${tankResp.status()}`).toBe(200);
@@ -190,6 +195,7 @@ test.describe("Developer Pipelines result-page raw JSON/XML (#4430 / Slice D)", 
           r.request().method() === "POST",
         { timeout: 45_000 },
       );
+      await page.locator('[data-testid="developer-pipe-tab-runtime"]').click();
       await page.locator('[data-testid="developer-pipe-invoke-json"]').click();
       const jsonResp = await jsonWait;
       expect(jsonResp.status(), `JSON execute status ${jsonResp.status()}`).toBe(200);
@@ -212,6 +218,7 @@ test.describe("Developer Pipelines result-page raw JSON/XML (#4430 / Slice D)", 
           ) && r.request().method() === "PUT",
         { timeout: 45_000 },
       );
+      await page.locator('[data-testid="developer-pipe-tab-io"]').click();
       await page.locator('[data-testid="developer-pipe-result-page-clear"]').click();
       const clearResp = await clearWait;
       expect(clearResp.status(), `clear presentation status ${clearResp.status()}`).toBe(200);
@@ -225,6 +232,7 @@ test.describe("Developer Pipelines result-page raw JSON/XML (#4430 / Slice D)", 
           r.request().method() === "POST",
         { timeout: 45_000 },
       );
+      await page.locator('[data-testid="developer-pipe-tab-runtime"]').click();
       await page.locator('[data-testid="developer-pipe-invoke-html"]').click();
       const htmlResp = await htmlWait;
       expect(htmlResp.status(), `HTML execute status ${htmlResp.status()}`).toBe(200);
@@ -241,6 +249,7 @@ test.describe("Developer Pipelines result-page raw JSON/XML (#4430 / Slice D)", 
           r.request().method() === "POST",
         { timeout: 45_000 },
       );
+      await page.locator('[data-testid="developer-pipe-tab-runtime"]').click();
       await page.locator('[data-testid="developer-pipe-invoke-xml"]').click();
       const xmlResp = await xmlWait;
       expect(xmlResp.status(), `XML execute status ${xmlResp.status()}`).toBe(200);

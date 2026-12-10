@@ -139,6 +139,7 @@ async function openPipelineDetail(page, name) {
 
 async function ensureInvokeResource(page) {
   const preferred = (process.env.PIPELINE_RESOURCE_NAME || "").trim();
+  await page.locator('[data-testid="developer-pipe-tab-runtime"]').click();
   const input = page.locator('[data-testid="developer-pipe-invoke-resource"]');
   await expect(input).toBeVisible({ timeout: 10_000 });
   if (preferred) {
@@ -180,6 +181,7 @@ test.describe("Developer Pipelines paging metadata on execute (#7937)", () => {
 
       // Self-seed: bind the bundled loopback HTTP fixture so the resource exists
       // as an executable native query (mirrors developer-pipelines-http-execute).
+      await page.locator('[data-testid="developer-pipe-tab-io"]').click();
       const adapter = page.locator('[data-testid="developer-pipe-http-adapter"]');
       await expect(adapter).toBeVisible({ timeout: 15_000 });
       await adapter.selectOption("HTTP");
@@ -192,6 +194,7 @@ test.describe("Developer Pipelines paging metadata on execute (#7937)", () => {
           ) && r.request().method() === "PUT",
         { timeout: 45_000 },
       );
+      await page.locator('[data-testid="developer-pipe-tab-io"]').click();
       await page.locator('[data-testid="developer-pipe-http-save"]').click();
       const saveResp = await saveWait;
       expect(saveResp.status(), `HTTP tank save status ${saveResp.status()}`).toBe(200);
@@ -199,6 +202,7 @@ test.describe("Developer Pipelines paging metadata on execute (#7937)", () => {
         timeout: 15_000,
       });
 
+      await page.locator('[data-testid="developer-pipe-tab-runtime"]').click();
       const body = page.locator('[data-testid="developer-pipe-invoke-body"]');
       await expect(body).toBeVisible({ timeout: 10_000 });
       await body.fill('{\n  "params": {},\n  "page": 1,\n  "pageSize": 1\n}');
@@ -209,6 +213,7 @@ test.describe("Developer Pipelines paging metadata on execute (#7937)", () => {
           r.request().method() === "POST",
         { timeout: 45_000 },
       );
+      await page.locator('[data-testid="developer-pipe-tab-runtime"]').click();
       await page.locator('[data-testid="developer-pipe-invoke-run"]').click();
       const executeResp = await executeWait;
       expect(executeResp.status(), `execute status ${executeResp.status()}`).toBe(200);

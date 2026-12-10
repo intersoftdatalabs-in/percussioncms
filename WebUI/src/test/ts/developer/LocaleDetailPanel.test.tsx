@@ -3559,4 +3559,19 @@ describe("LocaleDetailPanel", () => {
       "status",
     );
   });
+
+  it("switches between General, Formatting, and Translations tabs", async () => {
+    await openLocalePanel();
+    expect(screen.getByTestId("developer-loc-tabpanel-general")).not.toHaveAttribute("hidden");
+    expect(screen.getByTestId("developer-loc-tabpanel-formatting")).toHaveAttribute("hidden");
+    expect(screen.getByTestId("developer-loc-tabpanel-translations")).toHaveAttribute("hidden");
+
+    fireEvent.click(screen.getByTestId("developer-loc-tab-formatting"));
+    expect(screen.getByTestId("developer-loc-tabpanel-general")).toHaveAttribute("hidden");
+    expect(screen.getByTestId("developer-loc-tabpanel-formatting")).not.toHaveAttribute("hidden");
+
+    fireEvent.click(screen.getByTestId("developer-loc-tab-translations"));
+    expect(screen.getByTestId("developer-loc-tabpanel-translations")).not.toHaveAttribute("hidden");
+    expect(screen.getByTestId("developer-loc-tabpanel-formatting")).toHaveAttribute("hidden");
+  });
 });

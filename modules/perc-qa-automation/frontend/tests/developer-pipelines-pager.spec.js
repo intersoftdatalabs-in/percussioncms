@@ -136,6 +136,7 @@ async function openPipelineDetail(page, name) {
 
 async function ensurePagerResource(page) {
   const preferred = (process.env.PIPELINE_RESOURCE_NAME || "").trim();
+  await page.locator('[data-testid="developer-pipe-tab-runtime"]').click();
   const input = page.locator('[data-testid="developer-pipe-invoke-resource"]');
   await expect(input).toBeVisible({ timeout: 10_000 });
   if (preferred) {
@@ -185,6 +186,7 @@ test.describe("Developer Pipelines results paging read (#7812)", () => {
       expect(pagerResp.status(), `pager status ${pagerResp.status()}`).toBe(200);
       expect(resource.length).toBeGreaterThan(0);
 
+      await page.locator('[data-testid="developer-pipe-tab-processing"]').click();
       const section = page.locator('[data-testid="developer-pipe-pager"]');
       await expect(section).toBeVisible({ timeout: 15_000 });
       const values = page.locator('[data-testid="developer-pipe-pager-values"]');
