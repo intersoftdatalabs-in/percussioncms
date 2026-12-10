@@ -22,7 +22,9 @@
  * {@code sys_default_richtext_editor} control from the shared-group content-type
  * definition, and ancient types may still carry {@code sys_eWebEditPro}. Both
  * must render the TipTap editor ({@code data-editor-engine="tiptap"}), not a
- * plain single-line edit box showing raw XHTML.</p>
+ * plain single-line edit box showing raw XHTML. The detail lists nested shared
+ * rows with their group name ({@code fieldSet: "shared"}); the editor must
+ * still classify them as rich text.</p>
  *
  * <p>Tags: {@code @explorer-content-editor} {@code @editor}</p>
  *
@@ -46,8 +48,18 @@ const TYPE = {
     name: "rffGeneric",
     fields: [
       { name: "sys_title", label: "Title:", control: "sys_EditBox" },
-      { name: "callout", label: "Callout:", control: "sys_default_richtext_editor" },
-      { name: "body", label: "Body:", control: "sys_default_richtext_editor" },
+      {
+        name: "callout",
+        label: "Callout:",
+        control: "sys_default_richtext_editor",
+        fieldSet: "shared",
+      },
+      {
+        name: "body",
+        label: "Body:",
+        control: "sys_default_richtext_editor",
+        fieldSet: "shared",
+      },
       { name: "legacy_notes", label: "Legacy notes:", control: "sys_eWebEditPro" },
     ],
   },
