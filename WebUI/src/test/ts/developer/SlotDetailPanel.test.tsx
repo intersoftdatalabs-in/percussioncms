@@ -1422,4 +1422,166 @@ describe("SlotDetailPanel", () => {
       "status",
     );
   });
+
+  it("shows 409 locker name with retry and recovers on retry (#8008)", async () => {
+    getSlotDetail.mockResolvedValue(sampleDetail);
+    lockSlot
+      .mockRejectedValueOnce({
+        status: 409,
+        statusText: "Conflict",
+        body: { lockedBy: "Mallory" },
+      })
+      .mockResolvedValueOnce({ locker: "Admin" });
+    render(<SlotDetailPanel idOrName="rffList" onBack={() => undefined} />);
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-slot-lock-edit")).toBeTruthy();
+    });
+    fireEvent.click(screen.getByTestId("developer-slot-lock-edit"));
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-slot-detail-error").textContent).toContain(
+        "Mallory",
+      );
+    });
+    expect(
+      (screen.getByTestId("developer-slot-lock-edit") as HTMLButtonElement).disabled,
+    ).toBe(true);
+    expect(screen.getByTestId("developer-slot-lock-retry")).toBeTruthy();
+    fireEvent.click(screen.getByTestId("developer-slot-lock-retry"));
+    await waitFor(() => {
+      expect(lockSlot).toHaveBeenCalledTimes(2);
+    });
+    await waitFor(() => {
+      expect(
+        screen.getByTestId("developer-slot-lock-icon").getAttribute("title"),
+      ).toMatch(/Locked by/i);
+    });
+    expect(screen.queryByTestId("developer-slot-lock-retry")).toBeNull();
+  });
+
+  it("lock toast shows locker and last save after save (#8008)", async () => {
+    getSlotDetail.mockResolvedValue(sampleDetail);
+    updateSlotDetail.mockResolvedValue({ ...sampleDetail, label: "List edited" });
+    lockSlot.mockResolvedValue({
+      locker: "Admin",
+      lockAcquiredTime: "2026-01-01T00:00:00.000Z",
+    });
+    render(<SlotDetailPanel idOrName="rffList" onBack={() => undefined} />);
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-slot-label")).toBeTruthy();
+    });
+    fireEvent.click(screen.getByTestId("developer-slot-lock-edit"));
+    await waitFor(() => {
+      expect(
+        screen.getByTestId("developer-slot-lock-icon").getAttribute("title"),
+      ).toMatch(/Locked by/i);
+    });
+    fireEvent.click(screen.getByTestId("developer-slot-lock-icon"));
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-slot-lock-toast")).toBeTruthy();
+    });
+    expect(screen.getByTestId("developer-slot-lock-toast-user").textContent).toContain(
+      "Admin",
+    );
+    expect(screen.getByTestId("developer-slot-lock-toast-at")).toBeTruthy();
+    expect(screen.getByTestId("developer-slot-lock-toast-saved").textContent).toContain(
+      "Not saved yet",
+    );
+    fireEvent.click(screen.getByTestId("developer-slot-lock-toast-close"));
+  });
+
+  it("save-release 404 is treated as released (#8008)", async () => {
+    await renderLoadedSlot();
+    updateSlotDetail.mockResolvedValue({ ...sampleDetail, label: "List edited" });
+    unlockSlot.mockRejectedValueOnce({
+      status: 404,
+      statusText: "Not Found",
+      body: null,
+    });
+    fireEvent.change(screen.getByTestId("developer-slot-label"), {
+      target: { value: "List edited" },
+    });
+    await lockSlotPanel();
+    fireEvent.click(screen.getByTestId("developer-slot-lock-save"));
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-slot-detail-notice").textContent).toBe(
+        DEV_MSG.LOCK_SAVED_RELEASED,
+      );
+    });
+    expect(screen.getByTestId("developer-slot-lock-icon").getAttribute("title")).toBe(
+      "Not locked",
+    );
+  });
+
+  it("save-release failure keeps edit mode and surfaces unlock error (#8008)", async () => {
+    await renderLoadedSlot();
+    updateSlotDetail.mockResolvedValue({ ...sampleDetail, label: "List edited" });
+    unlockSlot.mockRejectedValueOnce({
+      status: 500,
+      statusText: "Server Error",
+      body: null,
+    });
+    fireEvent.change(screen.getByTestId("developer-slot-label"), {
+      target: { value: "List edited" },
+    });
+    await lockSlotPanel();
+    fireEvent.click(screen.getByTestId("developer-slot-lock-save"));
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-slot-detail-error").textContent).toContain(
+        DEV_MSG.SLOT_UNLOCK_ERROR,
+      );
+    });
+    // Still holds the lock so Cancel can retry the release.
+    expect(screen.getByTestId("developer-slot-lock-icon").getAttribute("title")).toMatch(
+      /Locked by/i,
+    );
+    expect(
+      (screen.getByTestId("developer-slot-lock-cancel") as HTMLButtonElement).disabled,
+    ).toBe(false);
+  });
+
+  it("cancel discards label and description drafts with notice (#8008)", async () => {
+    getSlotDetail.mockResolvedValue(sampleDetail);
+    render(<SlotDetailPanel idOrName="rffList" onBack={() => undefined} />);
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-slot-label")).toBeTruthy();
+    });
+    fireEvent.click(screen.getByTestId("developer-slot-lock-edit"));
+    await waitFor(() => {
+      expect(
+        screen.getByTestId("developer-slot-lock-icon").getAttribute("title"),
+      ).toMatch(/Locked by/i);
+    });
+    fireEvent.change(screen.getByTestId("developer-slot-label"), {
+      target: { value: "Dirty label" },
+    });
+    fireEvent.change(screen.getByTestId("developer-slot-description"), {
+      target: { value: "Dirty description" },
+    });
+    fireEvent.click(screen.getByTestId("developer-slot-lock-cancel"));
+    await waitFor(() => {
+      expect(unlockSlot).toHaveBeenCalledWith("rffList");
+    });
+    expect(updateSlotDetail).not.toHaveBeenCalled();
+    expect(
+      (screen.getByTestId("developer-slot-label") as HTMLInputElement).value,
+    ).toBe("List");
+    expect(screen.getByTestId("developer-slot-detail-notice").textContent).toBe(
+      DEV_MSG.LOCK_EDIT_DISCARDED,
+    );
+    expect(screen.getByTestId("developer-slot-lock-icon").getAttribute("title")).toBe(
+      "Not locked",
+    );
+  });
+
+  it("dirty Save stays disabled for an invalid name while locked (#8008)", async () => {
+    await renderLoadedSlot();
+    await lockSlotPanel();
+    fireEvent.change(screen.getByTestId("developer-slot-name"), {
+      target: { value: "qa*slot" },
+    });
+    expect(
+      (screen.getByTestId("developer-slot-lock-save") as HTMLButtonElement).disabled,
+    ).toBe(true);
+    expect(updateSlotDetail).not.toHaveBeenCalled();
+  });
 });

@@ -676,4 +676,200 @@ describe("ApplicationFileDetailPanel", () => {
       }
     }
   });
+
+  it("shows 409 locker name with retry and recovers on retry (#8008)", async () => {
+    getApplicationFileDetail.mockResolvedValue({
+      applicationName: "sys_resources",
+      path: "ApplicationFiles/a.css",
+      name: "a.css",
+      content: "body{}",
+      designGaps: ["gap-binary"],
+    });
+    lockApplicationFile
+      .mockRejectedValueOnce({
+        status: 409,
+        statusText: "Conflict",
+        body: { locker: "Mallory" },
+      })
+      .mockResolvedValueOnce({ locker: "Admin", session: "s1" });
+    renderDetail(true);
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-appfile-lock-edit")).toBeTruthy();
+    });
+    fireEvent.click(screen.getByTestId("developer-appfile-lock-edit"));
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-appfile-detail-error").textContent).toContain(
+        "Mallory",
+      );
+    });
+    expect(
+      (screen.getByTestId("developer-appfile-lock-edit") as HTMLButtonElement).disabled,
+    ).toBe(true);
+    expect(screen.getByTestId("developer-appfile-lock-retry")).toBeTruthy();
+    fireEvent.click(screen.getByTestId("developer-appfile-lock-retry"));
+    await waitFor(() => {
+      expect(
+        screen.getByTestId("developer-appfile-lock-icon").getAttribute("title"),
+      ).toMatch(/Locked by/i);
+    });
+    expect(screen.queryByTestId("developer-appfile-lock-retry")).toBeNull();
+  });
+
+  it("lock toast shows locker, lock time, and last save (#8008)", async () => {
+    getApplicationFileDetail.mockResolvedValue({
+      applicationName: "sys_resources",
+      path: "ApplicationFiles/a.css",
+      name: "a.css",
+      content: "body{}",
+      designGaps: ["gap-binary"],
+    });
+    lockApplicationFile.mockResolvedValue({
+      locker: "Admin",
+      session: "s1",
+      lockAcquiredTime: "2026-01-01T00:00:00.000Z",
+    });
+    updateApplicationFile.mockResolvedValue({
+      applicationName: "sys_resources",
+      path: "ApplicationFiles/a.css",
+      name: "a.css",
+      content: "body{color:red}",
+      designGaps: ["gap-binary"],
+    });
+    renderDetail(true);
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-appfile-content-editor")).toBeTruthy();
+    });
+    fireEvent.click(screen.getByTestId("developer-appfile-lock-edit"));
+    await waitFor(() => {
+      expect(
+        screen.getByTestId("developer-appfile-lock-icon").getAttribute("title"),
+      ).toMatch(/Locked by/i);
+    });
+    fireEvent.click(screen.getByTestId("developer-appfile-lock-icon"));
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-appfile-lock-toast")).toBeTruthy();
+    });
+    expect(screen.getByTestId("developer-appfile-lock-toast-user").textContent).toContain(
+      "Admin",
+    );
+    expect(screen.getByTestId("developer-appfile-lock-toast-at")).toBeTruthy();
+    expect(screen.getByTestId("developer-appfile-lock-toast-saved").textContent).toContain(
+      "Not saved yet",
+    );
+    fireEvent.click(screen.getByTestId("developer-appfile-lock-toast-close"));
+    // Save, then re-lock: the toast remembers the last save.
+    fireEvent.change(screen.getByTestId("developer-appfile-content-editor"), {
+      target: { value: "body{color:red}" },
+    });
+    fireEvent.click(screen.getByTestId("developer-appfile-lock-save"));
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-appfile-editor-notice").textContent).toBe(
+        DEV_MSG.LOCK_SAVED_RELEASED,
+      );
+    });
+    fireEvent.click(screen.getByTestId("developer-appfile-lock-edit"));
+    await waitFor(() => {
+      expect(
+        screen.getByTestId("developer-appfile-lock-icon").getAttribute("title"),
+      ).toMatch(/Locked by/i);
+    });
+    fireEvent.click(screen.getByTestId("developer-appfile-lock-icon"));
+    await waitFor(() => {
+      expect(
+        screen.getByTestId("developer-appfile-lock-toast-saved").textContent,
+      ).toContain("Last saved");
+    });
+  });
+
+  it("save-release 404 is treated as released (#8008)", async () => {
+    getApplicationFileDetail.mockResolvedValue({
+      applicationName: "sys_resources",
+      path: "ApplicationFiles/a.css",
+      name: "a.css",
+      content: "body{}",
+      designGaps: ["gap-binary"],
+    });
+    updateApplicationFile.mockResolvedValue({
+      applicationName: "sys_resources",
+      path: "ApplicationFiles/a.css",
+      name: "a.css",
+      content: "body{color:red}",
+      designGaps: ["gap-binary"],
+    });
+    unlockApplicationFile.mockRejectedValueOnce({
+      status: 404,
+      statusText: "Not Found",
+      body: null,
+    });
+    renderDetail(true);
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-appfile-content-editor")).toBeTruthy();
+    });
+    fireEvent.click(screen.getByTestId("developer-appfile-lock-edit"));
+    await waitFor(() => {
+      expect(
+        screen.getByTestId("developer-appfile-lock-icon").getAttribute("title"),
+      ).toMatch(/Locked by/i);
+    });
+    fireEvent.change(screen.getByTestId("developer-appfile-content-editor"), {
+      target: { value: "body{color:red}" },
+    });
+    fireEvent.click(screen.getByTestId("developer-appfile-lock-save"));
+    await waitFor(() => {
+      expect(
+        screen.getByTestId("developer-appfile-lock-icon").getAttribute("title"),
+      ).toBe("Not locked");
+    });
+    expect(screen.getByTestId("developer-appfile-editor-notice").textContent).toBe(
+      DEV_MSG.LOCK_SAVED_RELEASED,
+    );
+  });
+
+  it("save-release failure keeps edit mode and surfaces unlock error (#8008)", async () => {
+    getApplicationFileDetail.mockResolvedValue({
+      applicationName: "sys_resources",
+      path: "ApplicationFiles/a.css",
+      name: "a.css",
+      content: "body{}",
+      designGaps: ["gap-binary"],
+    });
+    updateApplicationFile.mockResolvedValue({
+      applicationName: "sys_resources",
+      path: "ApplicationFiles/a.css",
+      name: "a.css",
+      content: "body{color:red}",
+      designGaps: ["gap-binary"],
+    });
+    unlockApplicationFile.mockRejectedValueOnce({
+      status: 500,
+      statusText: "Server Error",
+      body: null,
+    });
+    renderDetail(true);
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-appfile-content-editor")).toBeTruthy();
+    });
+    fireEvent.click(screen.getByTestId("developer-appfile-lock-edit"));
+    await waitFor(() => {
+      expect(
+        screen.getByTestId("developer-appfile-lock-icon").getAttribute("title"),
+      ).toMatch(/Locked by/i);
+    });
+    fireEvent.change(screen.getByTestId("developer-appfile-content-editor"), {
+      target: { value: "body{color:red}" },
+    });
+    fireEvent.click(screen.getByTestId("developer-appfile-lock-save"));
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-appfile-detail-error").textContent).toContain(
+        DEV_MSG.APPFILE_UNLOCK_ERROR,
+      );
+    });
+    // Still holds the lock so Cancel can retry the release.
+    expect(
+      screen.getByTestId("developer-appfile-lock-icon").getAttribute("title"),
+    ).toMatch(/Locked by/i);
+    expect(
+      (screen.getByTestId("developer-appfile-lock-cancel") as HTMLButtonElement).disabled,
+    ).toBe(false);
+  });
 });

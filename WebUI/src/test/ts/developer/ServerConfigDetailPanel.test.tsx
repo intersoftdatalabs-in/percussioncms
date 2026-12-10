@@ -302,4 +302,208 @@ describe("ServerConfigDetailPanel", () => {
       DEV_MSG.CFG_DETAIL_ERROR,
     );
   });
+
+  it("shows 409 locker name with retry and recovers on retry (#8008)", async () => {
+    getServerConfigDetail.mockResolvedValue(sampleDetail);
+    lockServerConfig
+      .mockRejectedValueOnce({
+        status: 409,
+        statusText: "Conflict",
+        body: { locker: "Mallory" },
+      })
+      .mockResolvedValueOnce({
+        locker: "Admin",
+        lockAcquiredTime: "2026-01-01T00:00:00.000Z",
+      });
+    render(<ServerConfigDetailPanel name="LOG_CONFIG" onBack={() => undefined} />);
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-cfg-lock-edit")).toBeTruthy();
+    });
+    fireEvent.click(screen.getByTestId("developer-cfg-lock-edit"));
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-cfg-detail-error").textContent).toContain(
+        "Mallory",
+      );
+    });
+    // Conflict disables Edit and offers Retry; the icon stays unlocked.
+    expect(
+      (screen.getByTestId("developer-cfg-lock-edit") as HTMLButtonElement).disabled,
+    ).toBe(true);
+    expect(screen.getByTestId("developer-cfg-lock-retry")).toBeTruthy();
+    expect(screen.getByTestId("developer-cfg-lock-icon").getAttribute("title")).toBe(
+      "Not locked",
+    );
+    fireEvent.click(screen.getByTestId("developer-cfg-lock-retry"));
+    await waitFor(() => {
+      expect(
+        screen.getByTestId("developer-cfg-lock-icon").getAttribute("title"),
+      ).toMatch(/Locked by/i);
+    });
+    expect(screen.queryByTestId("developer-cfg-lock-retry")).toBeNull();
+    expect(
+      (screen.getByTestId("developer-cfg-lock-edit") as HTMLButtonElement).disabled,
+    ).toBe(true);
+  });
+
+  it("lock toast shows locker, lock time, and last save (#8008)", async () => {
+    getServerConfigDetail.mockResolvedValue(sampleDetail);
+    lockServerConfig.mockResolvedValue({
+      locker: "Admin",
+      lockAcquiredTime: "2026-01-01T00:00:00.000Z",
+    });
+    updateServerConfig.mockResolvedValue({
+      ...sampleDetail,
+      content: "<Configuration updated/>",
+    });
+    render(<ServerConfigDetailPanel name="LOG_CONFIG" onBack={() => undefined} />);
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-cfg-content-editor")).toBeTruthy();
+    });
+    fireEvent.click(screen.getByTestId("developer-cfg-lock-edit"));
+    await waitFor(() => {
+      expect(
+        screen.getByTestId("developer-cfg-lock-icon").getAttribute("title"),
+      ).toMatch(/Locked by/i);
+    });
+    fireEvent.click(screen.getByTestId("developer-cfg-lock-icon"));
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-cfg-lock-toast")).toBeTruthy();
+    });
+    expect(screen.getByTestId("developer-cfg-lock-toast-user").textContent).toContain(
+      "Admin",
+    );
+    expect(screen.getByTestId("developer-cfg-lock-toast-at")).toBeTruthy();
+    // No save yet in this session.
+    expect(screen.getByTestId("developer-cfg-lock-toast-saved").textContent).toContain(
+      "Not saved yet",
+    );
+    fireEvent.click(screen.getByTestId("developer-cfg-lock-toast-close"));
+    // Save, then re-lock: the toast remembers the last save.
+    fireEvent.change(screen.getByTestId("developer-cfg-content-editor"), {
+      target: { value: "<Configuration updated/>" },
+    });
+    fireEvent.click(screen.getByTestId("developer-cfg-lock-save"));
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-cfg-editor-notice").textContent).toBe(
+        DEV_MSG.LOCK_SAVED_RELEASED,
+      );
+    });
+    fireEvent.click(screen.getByTestId("developer-cfg-lock-edit"));
+    await waitFor(() => {
+      expect(
+        screen.getByTestId("developer-cfg-lock-icon").getAttribute("title"),
+      ).toMatch(/Locked by/i);
+    });
+    fireEvent.click(screen.getByTestId("developer-cfg-lock-icon"));
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-cfg-lock-toast-saved").textContent).toContain(
+        "Last saved",
+      );
+    });
+  });
+
+  it("save-release 404 is treated as released (#8008)", async () => {
+    getServerConfigDetail.mockResolvedValue(sampleDetail);
+    updateServerConfig.mockResolvedValue({
+      ...sampleDetail,
+      content: "<Configuration updated/>",
+    });
+    unlockServerConfig.mockRejectedValueOnce({
+      status: 404,
+      statusText: "Not Found",
+      body: null,
+    });
+    render(<ServerConfigDetailPanel name="LOG_CONFIG" onBack={() => undefined} />);
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-cfg-content-editor")).toBeTruthy();
+    });
+    fireEvent.click(screen.getByTestId("developer-cfg-lock-edit"));
+    await waitFor(() => {
+      expect(
+        screen.getByTestId("developer-cfg-lock-icon").getAttribute("title"),
+      ).toMatch(/Locked by/i);
+    });
+    fireEvent.change(screen.getByTestId("developer-cfg-content-editor"), {
+      target: { value: "<Configuration updated/>" },
+    });
+    fireEvent.click(screen.getByTestId("developer-cfg-lock-save"));
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-cfg-lock-icon").getAttribute("title")).toBe(
+        "Not locked",
+      );
+    });
+    expect(screen.getByTestId("developer-cfg-editor-notice").textContent).toBe(
+      DEV_MSG.LOCK_SAVED_RELEASED,
+    );
+  });
+
+  it("save-release failure keeps edit mode and surfaces unlock error (#8008)", async () => {
+    getServerConfigDetail.mockResolvedValue(sampleDetail);
+    updateServerConfig.mockResolvedValue({
+      ...sampleDetail,
+      content: "<Configuration updated/>",
+    });
+    unlockServerConfig.mockRejectedValueOnce({
+      status: 500,
+      statusText: "Server Error",
+      body: null,
+    });
+    render(<ServerConfigDetailPanel name="LOG_CONFIG" onBack={() => undefined} />);
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-cfg-content-editor")).toBeTruthy();
+    });
+    fireEvent.click(screen.getByTestId("developer-cfg-lock-edit"));
+    await waitFor(() => {
+      expect(
+        screen.getByTestId("developer-cfg-lock-icon").getAttribute("title"),
+      ).toMatch(/Locked by/i);
+    });
+    fireEvent.change(screen.getByTestId("developer-cfg-content-editor"), {
+      target: { value: "<Configuration updated/>" },
+    });
+    fireEvent.click(screen.getByTestId("developer-cfg-lock-save"));
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-cfg-detail-error").textContent).toContain(
+        DEV_MSG.CFG_UNLOCK_ERROR,
+      );
+    });
+    // Still holds the lock so Cancel can retry the release.
+    expect(screen.getByTestId("developer-cfg-lock-icon").getAttribute("title")).toMatch(
+      /Locked by/i,
+    );
+    expect(
+      (screen.getByTestId("developer-cfg-lock-cancel") as HTMLButtonElement).disabled,
+    ).toBe(false);
+  });
+
+  it("cancel discards edits and releases the lock (#8008)", async () => {
+    getServerConfigDetail.mockResolvedValue(sampleDetail);
+    render(<ServerConfigDetailPanel name="LOG_CONFIG" onBack={() => undefined} />);
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-cfg-content-editor")).toBeTruthy();
+    });
+    fireEvent.click(screen.getByTestId("developer-cfg-lock-edit"));
+    await waitFor(() => {
+      expect(
+        screen.getByTestId("developer-cfg-lock-icon").getAttribute("title"),
+      ).toMatch(/Locked by/i);
+    });
+    fireEvent.change(screen.getByTestId("developer-cfg-content-editor"), {
+      target: { value: "<Configuration dirty/>" },
+    });
+    fireEvent.click(screen.getByTestId("developer-cfg-lock-cancel"));
+    await waitFor(() => {
+      expect(unlockServerConfig).toHaveBeenCalledWith("LOG_CONFIG");
+    });
+    expect(updateServerConfig).not.toHaveBeenCalled();
+    expect(
+      (screen.getByTestId("developer-cfg-content-editor") as HTMLTextAreaElement).value,
+    ).toBe(sampleDetail.content);
+    expect(screen.getByTestId("developer-cfg-editor-notice").textContent).toBe(
+      DEV_MSG.LOCK_EDIT_DISCARDED,
+    );
+    expect(screen.getByTestId("developer-cfg-lock-icon").getAttribute("title")).toBe(
+      "Not locked",
+    );
+  });
 });

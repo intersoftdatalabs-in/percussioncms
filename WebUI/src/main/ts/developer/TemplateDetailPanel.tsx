@@ -560,6 +560,10 @@ export function TemplateDetailPanel({
     setLoading(true);
     setError(null);
     setNotice(null);
+    setLockInfo(null);
+    setLockConflict(null);
+    heldLockRef.current = false;
+    setHeldLock(false);
     Promise.all([getTemplateDetail(idOrName), listSlots().catch(() => [] as SlotSummary[])])
       .then(([d, slots]) => {
         if (cancelled) return;

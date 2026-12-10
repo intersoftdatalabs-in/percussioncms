@@ -2197,4 +2197,250 @@ describe("TemplateDetailPanel", () => {
     expect(screen.queryByTestId("developer-tpl-slot-slush-selected-empty")).toBeNull();
     expect(screen.getByTestId("developer-tpl-slots-table")).toBeTruthy();
   });
+
+  it("extracts a 409 locker from a string body and retries to lock (#8008)", async () => {
+    getTemplateDetailMock.mockResolvedValue(sampleDetail);
+    lockTemplateMock
+      .mockRejectedValueOnce({
+        status: 409,
+        statusText: "Conflict",
+        body: "Locked by Mallory at 2026-01-01",
+      })
+      .mockResolvedValueOnce({
+        locker: "Admin",
+        lockAcquiredTime: "2026-01-01T00:00:00.000Z",
+      });
+    render(<TemplateDetailPanel idOrName="perc.page" onBack={() => undefined} />);
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-tpl-lock-edit")).toBeTruthy();
+    });
+    fireEvent.click(screen.getByTestId("developer-tpl-lock-edit"));
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-tpl-detail-error").textContent).toContain(
+        "Mallory",
+      );
+    });
+    expect(
+      (screen.getByTestId("developer-tpl-lock-edit") as HTMLButtonElement).disabled,
+    ).toBe(true);
+    expect(screen.getByTestId("developer-tpl-lock-retry")).toBeTruthy();
+    fireEvent.click(screen.getByTestId("developer-tpl-lock-retry"));
+    await waitFor(() => {
+      expect(
+        screen.getByTestId("developer-tpl-lock-icon").getAttribute("title"),
+      ).toMatch(/Locked by/i);
+    });
+    expect(screen.queryByTestId("developer-tpl-lock-retry")).toBeNull();
+  });
+
+  it("lock toast shows locker, lock time, and last save (#8008)", async () => {
+    getTemplateDetailMock.mockResolvedValue(sampleDetail);
+    lockTemplateMock.mockResolvedValue({
+      locker: "Admin",
+      lockAcquiredTime: "2026-01-01T00:00:00.000Z",
+    });
+    render(<TemplateDetailPanel idOrName="perc.page" onBack={() => undefined} />);
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-tpl-lock-edit")).toBeTruthy();
+    });
+    fireEvent.click(screen.getByTestId("developer-tpl-lock-edit"));
+    await waitFor(() => {
+      expect(
+        screen.getByTestId("developer-tpl-lock-icon").getAttribute("title"),
+      ).toMatch(/Locked by/i);
+    });
+    fireEvent.click(screen.getByTestId("developer-tpl-lock-icon"));
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-tpl-lock-toast")).toBeTruthy();
+    });
+    expect(screen.getByTestId("developer-tpl-lock-toast-user").textContent).toContain(
+      "Admin",
+    );
+    expect(screen.getByTestId("developer-tpl-lock-toast-at")).toBeTruthy();
+    expect(screen.getByTestId("developer-tpl-lock-toast-saved").textContent).toContain(
+      "Not saved yet",
+    );
+    fireEvent.click(screen.getByTestId("developer-tpl-lock-toast-close"));
+    // Save, then re-lock: the toast remembers the last save.
+    fireEvent.change(screen.getByTestId("developer-tpl-description"), {
+      target: { value: "Page template locked" },
+    });
+    fireEvent.click(screen.getByTestId("developer-tpl-lock-save"));
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-tpl-detail-notice").textContent).toMatch(
+        /saved/i,
+      );
+    });
+    fireEvent.click(screen.getByTestId("developer-tpl-lock-edit"));
+    await waitFor(() => {
+      expect(
+        screen.getByTestId("developer-tpl-lock-icon").getAttribute("title"),
+      ).toMatch(/Locked by/i);
+    });
+    fireEvent.click(screen.getByTestId("developer-tpl-lock-icon"));
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-tpl-lock-toast-saved").textContent).toContain(
+        "Last saved",
+      );
+    });
+  });
+
+  it("save-release 404 is treated as released (#8008)", async () => {
+    getTemplateDetailMock.mockResolvedValue(sampleDetail);
+    unlockTemplateMock.mockRejectedValueOnce({
+      status: 404,
+      statusText: "Not Found",
+      body: null,
+    });
+    render(<TemplateDetailPanel idOrName="perc.page" onBack={() => undefined} />);
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-tpl-lock-edit")).toBeTruthy();
+    });
+    fireEvent.click(screen.getByTestId("developer-tpl-lock-edit"));
+    await waitFor(() => {
+      expect(
+        screen.getByTestId("developer-tpl-lock-icon").getAttribute("title"),
+      ).toMatch(/Locked by/i);
+    });
+    fireEvent.change(screen.getByTestId("developer-tpl-description"), {
+      target: { value: "Page template locked" },
+    });
+    fireEvent.click(screen.getByTestId("developer-tpl-lock-save"));
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-tpl-lock-icon").getAttribute("title")).toBe(
+        "Not locked",
+      );
+    });
+    expect(screen.getByTestId("developer-tpl-detail-notice").textContent).toBe(
+      DEV_MSG.LOCK_SAVED_RELEASED,
+    );
+  });
+
+  it("save-release failure keeps edit mode and surfaces unlock error (#8008)", async () => {
+    getTemplateDetailMock.mockResolvedValue(sampleDetail);
+    unlockTemplateMock.mockRejectedValueOnce({
+      status: 500,
+      statusText: "Server Error",
+      body: null,
+    });
+    render(<TemplateDetailPanel idOrName="perc.page" onBack={() => undefined} />);
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-tpl-lock-edit")).toBeTruthy();
+    });
+    fireEvent.click(screen.getByTestId("developer-tpl-lock-edit"));
+    await waitFor(() => {
+      expect(
+        screen.getByTestId("developer-tpl-lock-icon").getAttribute("title"),
+      ).toMatch(/Locked by/i);
+    });
+    fireEvent.change(screen.getByTestId("developer-tpl-description"), {
+      target: { value: "Page template locked" },
+    });
+    fireEvent.click(screen.getByTestId("developer-tpl-lock-save"));
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-tpl-detail-error").textContent).toContain(
+        DEV_MSG.TPL_UNLOCK_ERROR,
+      );
+    });
+    // Still holds the lock so Cancel can retry the release.
+    expect(screen.getByTestId("developer-tpl-lock-icon").getAttribute("title")).toMatch(
+      /Locked by/i,
+    );
+    expect(
+      (screen.getByTestId("developer-tpl-lock-cancel") as HTMLButtonElement).disabled,
+    ).toBe(false);
+  });
+
+  it("cancel discards description drafts with notice (#8008)", async () => {
+    getTemplateDetailMock.mockResolvedValue(sampleDetail);
+    render(<TemplateDetailPanel idOrName="perc.page" onBack={() => undefined} />);
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-tpl-lock-edit")).toBeTruthy();
+    });
+    fireEvent.click(screen.getByTestId("developer-tpl-lock-edit"));
+    await waitFor(() => {
+      expect(
+        screen.getByTestId("developer-tpl-lock-icon").getAttribute("title"),
+      ).toMatch(/Locked by/i);
+    });
+    fireEvent.change(screen.getByTestId("developer-tpl-description"), {
+      target: { value: "Dirty description" },
+    });
+    fireEvent.click(screen.getByTestId("developer-tpl-lock-cancel"));
+    await waitFor(() => {
+      expect(unlockTemplateMock).toHaveBeenCalledWith("perc.page");
+    });
+    expect(updateTemplateDetailMock).not.toHaveBeenCalled();
+    expect(
+      (screen.getByTestId("developer-tpl-description") as HTMLInputElement).value,
+    ).toBe("Page template");
+    expect(screen.getByTestId("developer-tpl-detail-notice").textContent).toBe(
+      DEV_MSG.LOCK_EDIT_DISCARDED,
+    );
+    expect(screen.getByTestId("developer-tpl-lock-icon").getAttribute("title")).toBe(
+      "Not locked",
+    );
+  });
+
+  it("Save stays disabled while the inline label editor is open (#8008)", async () => {
+    getTemplateDetailMock.mockResolvedValue(sampleDetail);
+    render(<TemplateDetailPanel idOrName="perc.page" onBack={() => undefined} />);
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-tpl-lock-edit")).toBeTruthy();
+    });
+    fireEvent.click(screen.getByTestId("developer-tpl-lock-edit"));
+    await waitFor(() => {
+      expect(
+        screen.getByTestId("developer-tpl-lock-icon").getAttribute("title"),
+      ).toMatch(/Locked by/i);
+    });
+    fireEvent.click(screen.getByTestId("developer-tpl-set-label-edit"));
+    // Dirty via the main description, but the open inline editor folds Save off.
+    fireEvent.change(screen.getByTestId("developer-tpl-description"), {
+      target: { value: "Page template locked" },
+    });
+    expect(
+      (screen.getByTestId("developer-tpl-lock-save") as HTMLButtonElement).disabled,
+    ).toBe(true);
+    fireEvent.click(screen.getByTestId("developer-tpl-lock-save"));
+    expect(updateTemplateDetailMock).not.toHaveBeenCalled();
+  });
+
+  it("switching templates resets stale lock and conflict state (#8008)", async () => {
+    getTemplateDetailMock.mockResolvedValue(sampleDetail);
+    lockTemplateMock.mockRejectedValueOnce({
+      status: 409,
+      statusText: "Conflict",
+      body: { locker: "Mallory" },
+    });
+    const { rerender } = render(
+      <TemplateDetailPanel idOrName="perc.page" onBack={() => undefined} />,
+    );
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-tpl-lock-edit")).toBeTruthy();
+    });
+    fireEvent.click(screen.getByTestId("developer-tpl-lock-edit"));
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-tpl-lock-retry")).toBeTruthy();
+    });
+    getTemplateDetailMock.mockResolvedValue({
+      ...sampleDetail,
+      name: "perc.other",
+      label: "Other",
+    });
+    rerender(<TemplateDetailPanel idOrName="perc.other" onBack={() => undefined} />);
+    await waitFor(() => {
+      expect(
+        (screen.getByTestId("developer-tpl-label") as HTMLInputElement).value,
+      ).toBe("Other");
+    });
+    // Stale conflict is gone: Retry hidden, Edit enabled, icon unlocked.
+    expect(screen.queryByTestId("developer-tpl-lock-retry")).toBeNull();
+    expect(
+      (screen.getByTestId("developer-tpl-lock-edit") as HTMLButtonElement).disabled,
+    ).toBe(false);
+    expect(screen.getByTestId("developer-tpl-lock-icon").getAttribute("title")).toBe(
+      "Not locked",
+    );
+  });
 });

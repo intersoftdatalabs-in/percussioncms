@@ -93,7 +93,7 @@ test.describe("Developer remaining panels Edit/Save/Cancel (#8008)", () => {
 
     await loginAsAdmin(page);
     await page.goto(developerSectionUrl("server-configs"), {
-      waitFor: "networkidle",
+      waitUntil: "networkidle",
     });
     await expect(page.locator('[data-testid="nav-developer"]')).toBeVisible({
       timeout: 20_000,
@@ -136,26 +136,56 @@ test.describe("Developer remaining panels Edit/Save/Cancel (#8008)", () => {
       .click();
 
     // Save releases the lock. Restore the original content afterwards so
-    // later QA specs see a clean server config.
+    // later QA specs see a clean server config. The mutation is guarded by
+    // try/finally so a mid-test failure cannot leave the QA host dirty.
     const editor = page.locator(
       '[data-testid="developer-cfg-content-editor"]',
     );
     const before = (await editor.inputValue()) || "";
-    await editor.fill(`${before}${MARKER}`);
-    await page.locator('[data-testid="developer-cfg-lock-save"]').click();
-    await expect(
-      page.locator('[data-testid="developer-cfg-lock-icon"]'),
-    ).toHaveAttribute("title", "Not locked", { timeout: 15_000 });
-    // Restore original content (second Edit/Save cycle).
-    await page.locator('[data-testid="developer-cfg-lock-edit"]').click();
-    await expect(
-      page.locator('[data-testid="developer-cfg-lock-icon"]'),
-    ).toHaveAttribute("title", /Locked by/i, { timeout: 15_000 });
-    await editor.fill(before);
-    await page.locator('[data-testid="developer-cfg-lock-save"]').click();
-    await expect(
-      page.locator('[data-testid="developer-cfg-lock-icon"]'),
-    ).toHaveAttribute("title", "Not locked", { timeout: 15_000 });
+    try {
+      await editor.fill(`${before}${MARKER}`);
+      await page.locator('[data-testid="developer-cfg-lock-save"]').click();
+      await expect(
+        page.locator('[data-testid="developer-cfg-lock-icon"]'),
+      ).toHaveAttribute("title", "Not locked", { timeout: 15_000 });
+      // Restore original content (second Edit/Save cycle).
+      await page.locator('[data-testid="developer-cfg-lock-edit"]').click();
+      await expect(
+        page.locator('[data-testid="developer-cfg-lock-icon"]'),
+      ).toHaveAttribute("title", /Locked by/i, { timeout: 15_000 });
+      await editor.fill(before);
+      await page.locator('[data-testid="developer-cfg-lock-save"]').click();
+      await expect(
+        page.locator('[data-testid="developer-cfg-lock-icon"]'),
+      ).toHaveAttribute("title", "Not locked", { timeout: 15_000 });
+    } finally {
+      // Best-effort restore: if the content still differs (assertion or
+      // save failed mid-cycle), re-acquire the lock when needed and save
+      // the original bytes back. Never fails the test on its own.
+      try {
+        const current = await editor.inputValue();
+        if (current !== before) {
+          const title =
+            (await page
+              .locator('[data-testid="developer-cfg-lock-icon"]')
+              .getAttribute("title")) || "";
+          if (!/Locked by/i.test(title)) {
+            await page.locator('[data-testid="developer-cfg-lock-edit"]').click();
+            await expect(
+              page.locator('[data-testid="developer-cfg-lock-icon"]'),
+            ).toHaveAttribute("title", /Locked by/i, { timeout: 15_000 });
+          }
+          await editor.fill(before);
+          await page.locator('[data-testid="developer-cfg-lock-save"]').click();
+          await expect(
+            page.locator('[data-testid="developer-cfg-lock-icon"]'),
+          ).toHaveAttribute("title", "Not locked", { timeout: 15_000 });
+        }
+      } catch {
+        // Best effort only — the primary assertions above already failed
+        // if the host is still dirty; surface that instead of a cleanup error.
+      }
+    }
 
     assertConsoleClean(pageErrors, consoleErrors);
   });
@@ -168,7 +198,7 @@ test.describe("Developer remaining panels Edit/Save/Cancel (#8008)", () => {
 
     await loginAsAdmin(page);
     await page.goto(developerSectionUrl("slots"), {
-      waitFor: "networkidle",
+      waitUntil: "networkidle",
     });
     await expect(page.locator('[data-testid="nav-developer"]')).toBeVisible({
       timeout: 20_000,
@@ -205,7 +235,7 @@ test.describe("Developer remaining panels Edit/Save/Cancel (#8008)", () => {
 
     await loginAsAdmin(page);
     await page.goto(developerSectionUrl("templates"), {
-      waitFor: "networkidle",
+      waitUntil: "networkidle",
     });
     await expect(page.locator('[data-testid="nav-developer"]')).toBeVisible({
       timeout: 20_000,
