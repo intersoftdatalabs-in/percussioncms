@@ -1371,41 +1371,38 @@ export function ContentTypeDetailPanel({
    * layer reports 409 with the holder in the body ({@code locker} or a
    * "locked by …" message). Returns null when the holder is unknown.
    */
-  function extractLockLocker(err: unknown): string | null {
-    const fromText = (text: string): string | null => {
-      const m = /locked by ([^.}\]]+)/i.exec(text);
-      const name = (m?.[1] || "").trim().replace(/["']+$/g, "").trim();
-      return name || null;
-    };
-    if (isApiError(err)) {
-      const body = err.body as unknown;
-      if (body != null && typeof body === "object") {
-        const rec = body as Record<string, unknown>;
-        for (const key of ["locker", "lockedBy", "lockOwner", "user"]) {
-          const v = rec[key];
-          if (typeof v === "string" && v.trim()) {
-            return v.trim();
-          }
-        }
-        if (typeof rec.message === "string") {
-          const found = fromText(rec.message);
-          if (found) {
-            return found;
-          }
-        }
-        const found = fromText(JSON.stringify(body));
-        if (found) {
-          return found;
-        }
-      } else if (typeof body === "string") {
-        const found = fromText(body);
-        if (found) {
-          return found;
-        }
+  function lockerFromText(text: string): string | null {
+    const m = /locked by ([^.}\]]+)/i.exec(text);
+    const name = (m?.[1] || "").trim().replace(/["']+$/g, "").trim();
+    return name || null;
+  }
+
+  function lockerFromRecord(rec: Record<string, unknown>): string | null {
+    for (const key of ["locker", "lockedBy", "lockOwner", "user"]) {
+      const v = rec[key];
+      if (typeof v === "string" && v.trim()) {
+        return v.trim();
       }
     }
-    if (err instanceof Error) {
-      return fromText(err.message);
+    if (typeof rec.message === "string") {
+      const found = lockerFromText(rec.message);
+      if (found) {
+        return found;
+      }
+    }
+    return lockerFromText(JSON.stringify(rec));
+  }
+
+  function extractLockLocker(err: unknown): string | null {
+    if (!isApiError(err)) {
+      return err instanceof Error ? lockerFromText(err.message) : null;
+    }
+    const body = err.body as unknown;
+    if (typeof body === "string") {
+      return lockerFromText(body);
+    }
+    if (body != null && typeof body === "object" && !Array.isArray(body)) {
+      return lockerFromRecord(body as Record<string, unknown>);
     }
     return null;
   }
