@@ -235,7 +235,9 @@ rewrite status to `failed` / `blocked=missing_build_evidence`.
 - Skipping other-model merge because `gh` login equals the PR author.
 - Unverified issue closes (manual `gh issue close`, or `Fixes #N` on a PR
   whose body does not evidence every acceptance criterion). Umbrellas stay
-  open; spikes file follow-ons first; human-gated issues wait for the human.
+  open while scope, open children, or human gates remain — once 100% complete
+  with evidence on `main` and zero open children/PRs, close them (reconcile
+  or final PR); spikes file follow-ons first; human-gated issues wait for the human.
 - `docker exec` on a foreground start script with the session waited on
   (always detached + `qa-health` poll).
 - Any background/cell/exec wait without a 15-minute heartbeat log line and
