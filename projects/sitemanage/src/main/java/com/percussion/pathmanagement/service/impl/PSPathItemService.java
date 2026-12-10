@@ -269,6 +269,12 @@ public abstract class PSPathItemService implements IPSPathService {
         var r = rowIter.nextRow();
         // GH-8002: one stale or inaccessible row must not fail the whole
         // Pages By Status summary with HTTP 500 — skip it and keep the rest.
+        if (isCatalogFolderRow(r)) {
+          // Page-catalog folders never belong in the workflow summary.
+          // Intentional pre-existing filter: silent skip, not an
+          // unresolvable row, so it must not inflate the skip count/warning.
+          continue;
+        }
         var itemProps = toWfStateItemProperties(r);
         if (itemProps == null) {
           skipped++;
@@ -290,6 +296,28 @@ public abstract class PSPathItemService implements IPSPathService {
   }
 
   /**
+   * Checks whether a JCR query row points into a page-catalog folder, which is intentionally
+   * excluded from the workflow-state summary (pre-existing filter). Catalog rows are not
+   * unresolvable rows: callers skip them silently so they never inflate the skip warning/count
+   * (GH-8002).
+   *
+   * @param row the current query row, assumed not <code>null</code>.
+   * @return <code>true</code> when the row is a catalog-folder row and should be silently skipped;
+   *     <code>false</code> otherwise — including when the row cannot be classified, in which case
+   *     the resolver handles it as a genuinely unresolvable row.
+   */
+  private boolean isCatalogFolderRow(Row row) {
+    try {
+      var itemName = row.getValue("rx:sys_title").getString();
+      var itemPath = row.getValue("jcr:path").getString();
+      return StringUtils.containsIgnoreCase(
+          folderHelper.concatPath(itemPath, itemName), CATALOG_FOLDERS);
+    } catch (Exception e) {
+      return false;
+    }
+  }
+
+  /**
    * Resolve one JCR query row to item properties for the workflow-state summary.
    *
    * @param row the current query row, assumed not <code>null</code>.
@@ -303,9 +331,6 @@ public abstract class PSPathItemService implements IPSPathService {
       var itemPath = row.getValue("jcr:path").getString();
       var fullItemPath = folderHelper.concatPath(itemPath, itemName);
 
-      if (StringUtils.containsIgnoreCase(fullItemPath, CATALOG_FOLDERS)) {
-        return null;
-      }
       var itemProps = folderHelper.findItemProperties(fullItemPath);
       itemProps.setPath(PSPathUtils.getFinderPath(fullItemPath));
       PSPage page = null;

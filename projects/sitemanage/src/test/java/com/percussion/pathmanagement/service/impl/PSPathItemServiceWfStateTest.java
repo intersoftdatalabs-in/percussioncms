@@ -25,6 +25,8 @@ import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import com.percussion.assetmanagement.service.IPSAssetService;
@@ -43,8 +45,20 @@ import com.percussion.share.data.PSItemProperties;
 import com.percussion.share.service.IPSIdMapper;
 import com.percussion.ui.service.IPSListViewHelper;
 import com.percussion.user.service.IPSUserService;
+import java.util.ArrayList;
 import java.util.List;
 import javax.jcr.Value;
+import javax.jcr.query.Query;
+import javax.jcr.query.QueryResult;
+import javax.jcr.query.Row;
+import javax.jcr.query.RowIterator;
+import org.apache.logging.log4j.Level;
+import org.apache.logging.log4j.LogManager;
+import org.apache.logging.log4j.core.LogEvent;
+import org.apache.logging.log4j.core.Logger;
+import org.apache.logging.log4j.core.appender.AbstractAppender;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
 import javax.jcr.query.Query;
 import javax.jcr.query.QueryResult;
 import javax.jcr.query.Row;
@@ -77,6 +91,9 @@ class PSPathItemServiceWfStateTest {
   @Mock private IPSUserService userService;
 
   private PSPathItemService service;
+  private CapturingAppender logAppender;
+  private Logger logger;
+  private Level previousLevel;
 
   /** Minimal concrete subclass exposing the abstract path hooks. */
   private static class TestPathItemService extends PSPathItemService {
@@ -144,6 +161,23 @@ class PSPathItemServiceWfStateTest {
             pageService,
             listViewHelper,
             userService);
+    logAppender = new CapturingAppender("PSPathItemServiceWfStateTest");
+    logAppender.start();
+    logger = (Logger) LogManager.getLogger(PSPathItemService.class);
+    previousLevel = logger.getLevel();
+    logger.addAppender(logAppender);
+    logger.setLevel(Level.WARN);
+  }
+
+  @AfterEach
+  void tearDownLogs() {
+    if (logger != null) {
+      logger.removeAppender(logAppender);
+      logger.setLevel(previousLevel);
+    }
+    if (logAppender != null) {
+      logAppender.stop();
+    }
   }
 
   private static Row row(String title, String path) throws Exception {
@@ -223,6 +257,44 @@ class PSPathItemServiceWfStateTest {
     assertEquals("Home", props.get(0).getName());
     assertEquals("home summary", props.get(0).getSummary());
     assertTrue(props.get(0).getPath().contains("Demo"));
+    // Genuinely unresolvable rows keep their skip-and-warn behavior.
+    assertTrue(
+        logAppender.getEvents().stream()
+            .anyMatch(e -> e.getMessage().getFormattedMessage().contains("unresolvable item(s)")),
+        "expected the aggregate unresolvable-skip warning for genuinely bad rows");
+  }
+
+  @Test
+  void catalogRowsAreFilteredSilently() throws Exception {
+    stubQuery(
+        row("CatalogPage", "//Sites/Demo/.system/PageCatalog"),
+        row("Home", "//Sites/Demo"));
+
+    var homeProps = new PSItemProperties();
+    homeProps.setName("Home");
+    when(folderHelper.findItemProperties("//Sites/Demo/Home")).thenReturn(homeProps);
+
+    var homePage = new PSPage();
+    homePage.setSummary("home summary");
+    when(pageService.findPageByPath("//Sites/Demo/Home")).thenReturn(homePage);
+
+    List<PSItemProperties> props = service.findItemProperties(request());
+
+    assertEquals(1, props.size());
+    assertEquals("Home", props.get(0).getName());
+    // Catalog rows are an intentional pre-existing filter, not unresolvable
+    // rows: they must never reach resolution, so they cannot inflate the
+    // unresolvable skip warning/count (GH-8002 follow-up).
+    verify(folderHelper, never())
+        .findItemProperties("//Sites/Demo/.system/PageCatalog/CatalogPage");
+    verify(pageService, never())
+        .findPageByPath("//Sites/Demo/.system/PageCatalog/CatalogPage");
+    // The catalog row must not inflate the unresolvable skip warning either:
+    // no "unresolvable" warning may be logged for an intentional filter skip.
+    assertTrue(
+        logAppender.getEvents().stream()
+            .noneMatch(e -> e.getMessage().getFormattedMessage().contains("unresolvable")),
+        "catalog-filter skips must stay silent and uncounted");
   }
 
   @Test
@@ -246,5 +318,27 @@ class PSPathItemServiceWfStateTest {
         PSPathServiceException.class,
         () -> service.findItemProperties(request()),
         "a broken query is systemic and must still surface, not silently empty");
+  }
+
+  /** Log4j2 appender capturing warn events for skip-behavior assertions. */
+  static final class CapturingAppender extends AbstractAppender {
+    private final List<LogEvent> events = new ArrayList<>();
+
+    CapturingAppender(String name) {
+      super(name, null, null, true);
+    }
+
+    @Override
+    public void append(LogEvent event) {
+      synchronized (events) {
+        events.add(event.toImmutable());
+      }
+    }
+
+    List<LogEvent> getEvents() {
+      synchronized (events) {
+        return new ArrayList<>(events);
+      }
+    }
   }
 }
