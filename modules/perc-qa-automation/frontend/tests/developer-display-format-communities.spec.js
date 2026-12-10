@@ -195,6 +195,7 @@ test.describe("Developer display format communities (#4098 / UI-05)", () => {
     await expect(page.locator('[data-testid="developer-df-detail"]')).toBeVisible({
       timeout: 20_000,
     });
+    await page.locator('[data-testid="developer-df-tab-communities"]').click();
     await expect(page.locator('[data-testid="developer-df-communities-readonly"]')).toBeVisible({
       timeout: 20_000,
     });
@@ -281,6 +282,7 @@ test.describe("Developer display format communities (#4098 / UI-05)", () => {
     await expect(page.locator('[data-testid="developer-df-detail"]')).toBeVisible({
       timeout: 20_000,
     });
+    await page.locator('[data-testid="developer-df-tab-communities"]').click();
     await expect(page.locator('[data-testid="developer-df-community-editor"]')).toBeVisible();
     await expect(page.locator('[data-testid="developer-df-communities-readonly"]')).toHaveCount(0);
 

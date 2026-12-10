@@ -17,6 +17,14 @@ defaults**, and inspect **object visibility**. Per-object COMMUNITY ACL entries
 stay on object detail panels (for example content types). Rename does not
 change the description. Description save does not change the name or roles.
 
+## Editor tabs
+
+Opening a community opens a Workbench-style multi-tab editor:
+
+- **General** — name/rename, label/description, Content Explorer new-search defaults, and known gaps.
+- **Roles** — community role membership.
+- **Visibility** — visible design objects by type.
+
 ## Readback
 
 The catalog table is a thin read: it lists label, unique name, id, and

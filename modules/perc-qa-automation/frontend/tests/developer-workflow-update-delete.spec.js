@@ -237,6 +237,7 @@ test.describe("Developer workflow update / delete (slice 21 / #4606)", () => {
       page.locator('[data-testid="developer-wf-detail"]'),
     ).toBeVisible({ timeout: 30_000 });
 
+    await page.locator('[data-testid="developer-wf-tab-general"]').click();
     await page.locator('[data-testid="developer-wf-delete"]').click();
     await expect(
       page.locator('[data-testid="developer-catalog-confirm-dialog"]'),

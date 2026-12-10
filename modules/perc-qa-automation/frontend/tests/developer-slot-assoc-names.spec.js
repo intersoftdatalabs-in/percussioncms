@@ -158,6 +158,7 @@ function assertConsoleClean(pageErrors, consoleErrors) {
 async function createSlot(page, name, label) {
   await page.locator('[data-testid="developer-slot-new"]').click();
   await expect(page.locator('[data-testid="developer-slot-detail"]')).toBeVisible();
+  await page.locator('[data-testid="developer-slot-tab-associations"]').click();
   await page.locator('[data-testid="developer-slot-name"]').fill(name);
   await page.locator('[data-testid="developer-slot-label"]').fill(label);
   await page.locator('[data-testid="developer-slot-create-wizard-next"]').click();

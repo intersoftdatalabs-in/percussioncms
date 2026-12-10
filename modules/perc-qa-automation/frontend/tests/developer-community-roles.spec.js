@@ -110,7 +110,8 @@ async function createCommunity(page, name) {
   if (await saveError.isVisible()) {
     throw new Error(`Create failed: ${(await saveError.innerText()).trim()}`);
   }
-  await expect(page.locator('[data-testid="developer-comm-roles-save"]')).toBeVisible({
+  await page.locator('[data-testid="developer-comm-tab-roles"]').click();
+    await expect(page.locator('[data-testid="developer-comm-roles-save"]')).toBeVisible({
     timeout: 20_000,
   });
   await expect(page.locator('[data-testid="developer-comm-roles-table"]')).toBeVisible({

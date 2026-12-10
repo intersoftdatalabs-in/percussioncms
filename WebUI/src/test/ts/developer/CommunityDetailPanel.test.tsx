@@ -1247,6 +1247,7 @@ describe("CommunityDetailPanel", () => {
     expect(
       screen.getByRole("button", { name: /Back to list/ }),
     ).toBe(back);
+    fireEvent.click(screen.getByTestId("developer-comm-tab-roles"));
     const rolesSave = screen.getByTestId("developer-comm-roles-save");
     expect(rolesSave.getAttribute("aria-label")).toBeNull();
     expect(

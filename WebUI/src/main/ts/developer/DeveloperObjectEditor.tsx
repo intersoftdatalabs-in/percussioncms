@@ -37,6 +37,7 @@ export interface DeveloperObjectEditorProps {
   testId: string;
   testIdPrefix: string;
   backLabel: string;
+  backAriaLabel?: string;
   backTestId: string;
   onBack: () => void;
   title?: React.ReactNode;
@@ -89,6 +90,7 @@ export function DeveloperObjectEditor({
   testId,
   testIdPrefix,
   backLabel,
+  backAriaLabel,
   backTestId,
   onBack,
   title,
@@ -160,7 +162,7 @@ export function DeveloperObjectEditor({
           <button
             type="button"
             data-testid={backTestId}
-            aria-label={backLabel}
+            aria-label={backAriaLabel}
             onClick={onBack}
             style={{ ...backButton, marginBottom: 0 }}
           >

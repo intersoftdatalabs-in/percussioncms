@@ -16,6 +16,9 @@
  */
 
 import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { detailSectionGroup } from "./catalogStyles";
+import { DeveloperObjectEditor, type DeveloperObjectTab } from "./DeveloperObjectEditor";
+import { useDeveloperDetailActive } from "./DeveloperShellContext";
 import { captureDialogOpener } from "../architecture/useDialogEscape";
 import { extractRestErrorMessage, isApiError } from "../api/client";
 import {
@@ -214,6 +217,7 @@ export function SlotDetailPanel({
   const [notice, setNotice] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [confirmOpen, setConfirmOpen] = useState(false);
+  const [activeTab, setActiveTab] = useState<string>("general");
   const [loading, setLoading] = useState(idOrName != null);
   const [name, setName] = useState("");
   const [label, setLabel] = useState("");
@@ -993,99 +997,25 @@ export function SlotDetailPanel({
     : label || detail?.name || idOrName || DEV_MSG.SLOT_NEW;
   const showForm = isNew || (!loading && detail != null);
 
-  return (
-    <div data-testid="developer-slot-detail">
-      {!isNew ? (
-      <button
-        type="button"
-        onClick={() => void handleBack()}
-        data-testid="developer-slot-back"
-        aria-label="Back to slots list"
-        style={backButton}
-      >
-        ← {DEV_MSG.SLOT_BACK}
-      </button>
-      ) : null}
+  useDeveloperDetailActive(true);
 
-      {error ? (
-        <div role="alert" data-testid="developer-slot-detail-error" style={errorAlert}>
-          {error}
-        </div>
-      ) : null}
-      {notice ? (
-        <div data-testid="developer-slot-detail-notice" style={{ color: "#276749" }}>
-          {notice}
-        </div>
-      ) : null}
+  useEffect(() => {
+    setActiveTab("general");
+  }, [idOrName]);
 
-      {!isNew && (detail != null || loading) ? (
-        <div
-          role="toolbar"
-          aria-label={DEV_MSG.SLOT_LOCK_TOOLBAR}
-          data-testid="developer-slot-lock-toolbar"
-          style={{
-            marginBottom: "16px",
-            display: "flex",
-            flexWrap: "wrap",
-            gap: "8px",
-            alignItems: "center",
-          }}
-        >
-          <p style={{ margin: 0, width: "100%", color: catalogColors.muted, fontSize: "0.9rem" }}>
-            {DEV_MSG.SLOT_LOCK_HINT}
-          </p>
-          <div
-            role="status"
-            aria-live="polite"
-            data-testid="developer-slot-lock-status"
-            style={{ marginRight: "8px", fontSize: "0.9rem" }}
-          >
-            {heldLock ? DEV_MSG.SLOT_LOCKED : DEV_MSG.SLOT_UNLOCKED}
+  if (isNew) {
+    return (
+      <div data-testid="developer-slot-detail">
+        {error ? (
+          <div role="alert" data-testid="developer-slot-detail-error" style={errorAlert}>
+            {error}
           </div>
-          <button
-            type="button"
-            data-testid="developer-slot-lock"
-            aria-label={DEV_MSG.SLOT_LOCK}
-            disabled={busy || heldLock || detail == null}
-            onClick={() => void handleLock()}
-            style={{
-              padding: "8px 16px",
-              background: heldLock ? catalogColors.disabled : catalogColors.accent,
-              color: "#fff",
-              border: "none",
-              borderRadius: "4px",
-              cursor: busy || heldLock || detail == null ? "not-allowed" : "pointer",
-            }}
-          >
-            {DEV_MSG.SLOT_LOCK}
-          </button>
-          <button
-            type="button"
-            data-testid="developer-slot-unlock"
-            aria-label={DEV_MSG.SLOT_UNLOCK}
-            disabled={busy || !heldLock}
-            onClick={() => void handleUnlock()}
-            style={{
-              padding: "8px 16px",
-              background: "transparent",
-              color: "inherit",
-              border: `1px solid ${catalogColors.softBorder}`,
-              borderRadius: "4px",
-              cursor: busy || !heldLock ? "not-allowed" : "pointer",
-            }}
-          >
-            {DEV_MSG.SLOT_UNLOCK}
-          </button>
-        </div>
-      ) : null}
-
-      {loading && !isNew ? (
-        <div data-testid="developer-slot-detail-loading">{DEV_MSG.SLOT_DETAIL_LOADING}</div>
-      ) : null}
-
-      {showForm ? (
-        <>
-          {isNew ? (
+        ) : null}
+        {notice ? (
+          <div data-testid="developer-slot-detail-notice" style={{ color: "#276749" }}>
+            {notice}
+          </div>
+        ) : null}
             <DeveloperCreateWizardShell
               testIdPrefix="developer-slot-create"
               title={DEV_MSG.SLOT_NEW}
@@ -1112,21 +1042,40 @@ export function SlotDetailPanel({
                 </>
               )}
             </DeveloperCreateWizardShell>
-          ) : (
-            <>
-          <header style={{ marginBottom: "16px" }}>
-            <h2 style={{ margin: "0 0 4px" }} data-testid="developer-slot-detail-title">
-              {title}
-            </h2>
-            {!isNew && detail ? (
-              <div
-                data-testid="developer-slot-committed-name"
-                style={{ fontFamily: "monospace", color: catalogColors.muted }}
-              >
-                {detail.name}
-                {detail.guid?.stringValue ? ` · ${detail.guid.stringValue}` : ""}
-              </div>
-            ) : null}
+      <CatalogConfirmDialog
+        open={confirmOpen}
+        busy={busy}
+        message={DEV_MSG.SLOT_DELETE_CONFIRM}
+        onCancel={() => setConfirmOpen(false)}
+        onConfirm={() => void handleDelete()}
+      />
+      </div>
+    );
+  }
+
+  const slotBanners = (
+    <>
+      {error ? (
+        <div role="alert" data-testid="developer-slot-detail-error" style={errorAlert}>
+          {error}
+        </div>
+      ) : null}
+      {notice ? (
+        <div data-testid="developer-slot-detail-notice" style={{ color: "#276749" }}>
+          {notice}
+        </div>
+      ) : null}
+    </>
+  );
+
+  const slotTabs: DeveloperObjectTab[] = showForm && detail
+    ? [
+        {
+          id: "general",
+          label: DEV_MSG.SLOT_TAB_GENERAL,
+          content: (
+            <div style={{ display: "flex", flexDirection: "column", gap: "16px" }}>
+              <div style={{ ...detailSectionGroup, padding: "16px" }}>
             {nameLabelFields}
             {!isNew && detail ? (
               <section
@@ -1382,10 +1331,29 @@ export function SlotDetailPanel({
                 </div>
               </>
             ) : null}
-          </header>
-
-          {!isNew && detail ? (
-            <>
+              </div>
+          {!isNew && gaps.length > 0 ? (
+            <section data-testid="developer-slot-gaps">
+              <h3 style={{ fontSize: "1rem" }}>{DEV_MSG.SLOT_GAPS}</h3>
+              <ul style={{ color: catalogColors.muted, fontSize: "0.9rem" }}>
+                {gaps.map((g, i) => (
+                  <li key={designGapKey(g, i)} data-gap-code={designGapCode(g)}>
+                    {formatDesignGap(g)}
+                  </li>
+                ))}
+              </ul>
+            </section>
+          ) : null}
+            </div>
+          ),
+        },
+        {
+          id: "args",
+          label: DEV_MSG.SLOT_TAB_ARGS,
+          count: argRows.length,
+          content: (
+            <div style={{ display: "flex", flexDirection: "column", gap: "16px" }}>
+              <div style={{ ...detailSectionGroup, padding: "16px" }}>
               <section style={{ marginBottom: "16px" }} data-testid="developer-slot-args">
                 <h3 style={{ fontSize: "1rem" }}>{DEV_MSG.SLOT_ARGS}</h3>
                 {argRows.length === 0 ? (
@@ -1513,7 +1481,16 @@ export function SlotDetailPanel({
                   </button>
                 </div>
               </section>
-
+              </div>
+            </div>
+          ),
+        },
+        {
+          id: "associations",
+          label: DEV_MSG.SLOT_TAB_ASSOCIATIONS,
+          content: (
+            <div style={{ display: "flex", flexDirection: "column", gap: "16px" }}>
+              <div style={{ ...detailSectionGroup, padding: "16px" }}>
               <section style={{ marginBottom: "16px" }} data-testid="developer-slot-associations">
                 <h3 style={{ fontSize: "1rem" }}>{DEV_MSG.SLOT_ASSOCIATIONS}</h3>
                 <p style={{ color: catalogColors.muted, fontSize: "0.9rem" }}>{DEV_MSG.SLOT_ASSOCIATIONS_HINT}</p>
@@ -1656,26 +1633,109 @@ export function SlotDetailPanel({
                   </button>
                 </div>
               </section>
-            </>
-          ) : null}
+              </div>
+            </div>
+          ),
+        },
+      ]
+    : [];
 
-          {saveRow}
-          {!isNew && gaps.length > 0 ? (
-            <section data-testid="developer-slot-gaps">
-              <h3 style={{ fontSize: "1rem" }}>{DEV_MSG.SLOT_GAPS}</h3>
-              <ul style={{ color: catalogColors.muted, fontSize: "0.9rem" }}>
-                {gaps.map((g, i) => (
-                  <li key={designGapKey(g, i)} data-gap-code={designGapCode(g)}>
-                    {formatDesignGap(g)}
-                  </li>
-                ))}
-              </ul>
-            </section>
-          ) : null}
-            </>
-          )}
-        </>
-      ) : null}
+  return (
+    <DeveloperObjectEditor
+      testId="developer-slot-detail"
+      testIdPrefix="developer-slot"
+      backLabel={DEV_MSG.SLOT_BACK}
+      backTestId="developer-slot-back"
+      onBack={() => void handleBack()}
+      title={showForm ? title : undefined}
+      titleTestId={showForm ? "developer-slot-detail-title" : undefined}
+      subtitle={
+        showForm && detail ? (
+          <span data-testid="developer-slot-committed-name">
+            {detail.name}
+            {detail.guid?.stringValue ? ` · ${detail.guid.stringValue}` : ""}
+          </span>
+        ) : undefined
+      }
+      toolbar={
+        <div style={{ display: "flex", flexWrap: "wrap", gap: "8px", alignItems: "center" }}>
+        <div
+          role="toolbar"
+          aria-label={DEV_MSG.SLOT_LOCK_TOOLBAR}
+          data-testid="developer-slot-lock-toolbar"
+          style={{
+            marginBottom: "16px",
+            display: "flex",
+            flexWrap: "wrap",
+            gap: "8px",
+            alignItems: "center",
+          }}
+        >
+          <p style={{ margin: 0, width: "100%", color: catalogColors.muted, fontSize: "0.9rem" }}>
+            {DEV_MSG.SLOT_LOCK_HINT}
+          </p>
+          <div
+            role="status"
+            aria-live="polite"
+            data-testid="developer-slot-lock-status"
+            style={{ marginRight: "8px", fontSize: "0.9rem" }}
+          >
+            {heldLock ? DEV_MSG.SLOT_LOCKED : DEV_MSG.SLOT_UNLOCKED}
+          </div>
+          <button
+            type="button"
+            data-testid="developer-slot-lock"
+            aria-label={DEV_MSG.SLOT_LOCK}
+            disabled={busy || heldLock || detail == null}
+            onClick={() => void handleLock()}
+            style={{
+              padding: "8px 16px",
+              background: heldLock ? catalogColors.disabled : catalogColors.accent,
+              color: "#fff",
+              border: "none",
+              borderRadius: "4px",
+              cursor: busy || heldLock || detail == null ? "not-allowed" : "pointer",
+            }}
+          >
+            {DEV_MSG.SLOT_LOCK}
+          </button>
+          <button
+            type="button"
+            data-testid="developer-slot-unlock"
+            aria-label={DEV_MSG.SLOT_UNLOCK}
+            disabled={busy || !heldLock}
+            onClick={() => void handleUnlock()}
+            style={{
+              padding: "8px 16px",
+              background: "transparent",
+              color: "inherit",
+              border: `1px solid ${catalogColors.softBorder}`,
+              borderRadius: "4px",
+              cursor: busy || !heldLock ? "not-allowed" : "pointer",
+            }}
+          >
+            {DEV_MSG.SLOT_UNLOCK}
+          </button>
+        </div>
+          {showForm ? saveRow : null}
+        </div>
+      }
+      banners={slotBanners}
+      loading={
+        !showForm ? (
+          loading ? (
+            <div data-testid="developer-slot-detail-loading">{DEV_MSG.SLOT_DETAIL_LOADING}</div>
+          ) : (
+            <></>
+          )
+        ) : undefined
+      }
+      tabs={slotTabs}
+      activeTab={activeTab}
+      onTabChange={setActiveTab}
+      tabListLabel={DEV_MSG.SLOT_TABS_LABEL}
+      extra={
+        <>
       <CatalogConfirmDialog
         open={confirmOpen}
         busy={busy}
@@ -1683,6 +1743,8 @@ export function SlotDetailPanel({
         onCancel={() => setConfirmOpen(false)}
         onConfirm={() => void handleDelete()}
       />
-    </div>
+        </>
+      }
+    />
   );
 }

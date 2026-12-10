@@ -17,6 +17,15 @@ from this chrome. Packaged **system** types remain **read-only** — open them
 to inspect effects, properties, and cloning field overrides, then create a
 user type (optionally **Copy from** a system type) to customize.
 
+## Editor tabs
+
+Opening a relationship type opens a Workbench-style multi-tab editor:
+
+- **General** — name, label, description, category, system properties, and design gaps.
+- **Cloning** — cloning flags and cloning field overrides.
+- **Effects** — relationship effects and conditions.
+- **Properties** — user properties.
+
 ## Readback
 
 The catalog table is a thin read: it lists name, label, category, type,

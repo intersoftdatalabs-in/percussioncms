@@ -79,6 +79,7 @@ test.describe("Developer set default workflow (#4843)", () => {
     await expect(page.locator('[data-testid="developer-wf-new"]')).toBeVisible();
 
     await createWorkflow(page, second);
+    await page.locator('[data-testid="developer-wf-tab-general"]').click();
     const setDefault = page.locator('[data-testid="developer-wf-set-default"]');
     const already = page.locator('[data-testid="developer-wf-default-current"]');
     await expect(setDefault.or(already).first()).toBeVisible({ timeout: 20_000 });

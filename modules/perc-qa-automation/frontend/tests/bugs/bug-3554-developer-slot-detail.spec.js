@@ -127,6 +127,7 @@ test.describe("Developer slot detail non-array lists (#3554)", () => {
       await expect(page.getByText("Unable to load Developer")).toHaveCount(0);
 
       if (await detail.isVisible()) {
+        await page.locator('[data-testid="developer-slot-tab-associations"]').click();
         await expect(page.locator('[data-testid="developer-slot-associations"]')).toBeVisible();
         const gaps = page.locator('[data-testid="developer-slot-gaps"]');
         if (await gaps.isVisible()) {

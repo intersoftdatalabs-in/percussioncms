@@ -4379,6 +4379,7 @@ export function ContentTypeDetailPanel({
       testId="developer-ct-detail"
       testIdPrefix="developer-ct"
       backLabel={DEV_MSG.CT_BACK}
+      backAriaLabel={DEV_MSG.CT_BACK}
       backTestId="developer-ct-back"
       onBack={() => void handleBack()}
       title={detail ? label || asContentTypeText(detail.name) || activeKey : asContentTypeText(activeKey)}

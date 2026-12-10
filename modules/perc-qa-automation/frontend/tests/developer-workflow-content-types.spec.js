@@ -198,7 +198,8 @@ async function openPreferredWorkflowDetail(page) {
     );
   }
 
-  await expect(page.locator('[data-testid="developer-wf-content-types"]')).toBeVisible({
+  await page.locator('[data-testid="developer-wf-tab-general"]').click();
+    await expect(page.locator('[data-testid="developer-wf-content-types"]')).toBeVisible({
     timeout: 30_000,
   });
   const ctLoading = page.locator('[data-testid="developer-wf-ct-loading"]');

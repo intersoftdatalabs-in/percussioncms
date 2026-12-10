@@ -171,6 +171,7 @@ test.describe("Developer display format columns (#4097 / UI-08)", () => {
     await expect(page.locator('[data-testid="developer-df-detail"]')).toBeVisible({
       timeout: 20_000,
     });
+    await page.locator('[data-testid="developer-df-tab-columns"]').click();
     await expect(page.locator('[data-testid="developer-df-columns-readonly"]')).toBeVisible({
       timeout: 20_000,
     });
@@ -247,6 +248,7 @@ test.describe("Developer display format columns (#4097 / UI-08)", () => {
     await expect(page.locator('[data-testid="developer-df-detail"]')).toBeVisible({
       timeout: 20_000,
     });
+    await page.locator('[data-testid="developer-df-tab-columns"]').click();
     await expect(page.locator('[data-testid="developer-df-column-editor"]')).toBeVisible();
     await expect(page.locator('[data-testid="developer-df-columns-readonly"]')).toHaveCount(0);
 
@@ -301,6 +303,7 @@ test.describe("Developer display format columns (#4097 / UI-08)", () => {
     await expect(page.locator('[data-testid="developer-df-detail"]')).toBeVisible({
       timeout: 20_000,
     });
+    await page.locator('[data-testid="developer-df-tab-columns"]').click();
     await expect(
       page.locator(`[data-df-column-source="${addSource}"]`).first(),
     ).toBeVisible();
@@ -318,6 +321,7 @@ test.describe("Developer display format columns (#4097 / UI-08)", () => {
     await expect(page.locator('[data-testid="developer-df-detail"]')).toBeVisible({
       timeout: 20_000,
     });
+    await page.locator('[data-testid="developer-df-tab-columns"]').click();
     await expect(page.locator(`[data-df-column-source="${addSource}"]`)).toHaveCount(0);
     const titleCol = page.locator('[data-df-column-source="sys_title"]');
     const emptyCols = page.locator('[data-testid="developer-df-columns-empty"]');

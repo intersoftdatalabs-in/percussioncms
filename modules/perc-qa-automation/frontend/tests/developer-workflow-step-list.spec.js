@@ -123,6 +123,7 @@ test.describe("Developer workflow step list (#4670)", () => {
       throw new Error(`Workflow detail failed for "${target}": ${msg}`);
     }
 
+    await page.locator('[data-testid="developer-wf-tab-steps"]').click();
     await expect(page.locator('[data-testid="developer-wf-steps"]')).toBeVisible();
     const stepsTable = page.locator('[data-testid="developer-wf-steps-table"]');
     const stepsEmpty = page.locator('[data-testid="developer-wf-steps"]');

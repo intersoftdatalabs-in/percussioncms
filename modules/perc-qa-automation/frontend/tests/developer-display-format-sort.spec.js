@@ -185,6 +185,7 @@ test.describe("Developer display format default sort (#4221 / UI-05)", () => {
     await expect(page.locator('[data-testid="developer-df-detail"]')).toBeVisible({
       timeout: 20_000,
     });
+    await page.locator('[data-testid="developer-df-tab-columns"]').click();
     await expect(page.locator('[data-testid="developer-df-columns-readonly"]')).toBeVisible({
       timeout: 20_000,
     });
@@ -232,6 +233,7 @@ test.describe("Developer display format default sort (#4221 / UI-05)", () => {
     await expect(page.locator('[data-testid="developer-df-detail"]')).toBeVisible({
       timeout: 20_000,
     });
+    await page.locator('[data-testid="developer-df-tab-columns"]').click();
     await expect(page.locator('[data-testid="developer-df-column-editor"]')).toBeVisible();
 
     const sourceSelect = page.locator('[data-testid="developer-df-column-source"]');
@@ -278,6 +280,7 @@ test.describe("Developer display format default sort (#4221 / UI-05)", () => {
     await expect(page.locator('[data-testid="developer-df-detail"]')).toBeVisible({
       timeout: 20_000,
     });
+    await page.locator('[data-testid="developer-df-tab-columns"]').click();
     const reloaded = page.locator(`[data-df-column-source="${addSource}"]`).first();
     await expect(reloaded).toBeVisible();
     await expect(

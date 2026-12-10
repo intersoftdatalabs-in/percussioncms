@@ -20,6 +20,14 @@ that already exists is rejected and does not overwrite.
 **Developer → Workflows** detail shows a step list and a graph of states and transitions
 (`GET .../workflows/{id}/graph`). On a **custom** workflow an Admin can
 **add or update one transition** between existing steps, **add one absolute
+
+## Editor tabs
+
+Opening a workflow opens a Workbench-style multi-tab editor:
+
+- **Graph** (default) — interactive state/transition graph, transition editor, approvals, and aging transitions.
+- **Steps** — workflow steps table and step role assignments (notify, inbox, ad-hoc).
+- **General** — default workflow flag, description, rename, delete, **Allowed content types**, and design gaps.
 aging transition** (interval in minutes), **add one repeated aging
 transition** (interval in minutes), **add one system-field aging
 transition**, **change that absolute minute interval**, **change the date

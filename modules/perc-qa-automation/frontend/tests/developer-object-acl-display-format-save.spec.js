@@ -110,6 +110,7 @@ async function openDisplayFormatDetail(page) {
   });
   const detailLoading = page.locator('[data-testid="developer-df-detail-loading"]');
   await expect(detailLoading).toBeHidden({ timeout: 30_000 }).catch(() => {});
+  await page.locator('[data-testid="developer-df-tab-security"]').click();
   const detailError = page.locator('[data-testid="developer-df-detail-error"]');
   if (await detailError.isVisible()) {
     throw new Error(`Display format detail error: ${(await detailError.innerText()).trim()}`);

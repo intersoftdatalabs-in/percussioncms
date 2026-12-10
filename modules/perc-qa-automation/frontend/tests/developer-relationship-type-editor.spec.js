@@ -247,6 +247,7 @@ test.describe("Developer relationship type editor (#4253 / SY-03 H2)", () => {
       allowCloning: true,
     });
 
+    await page.locator('[data-testid="developer-rt-tab-cloning"]').click();
     await expect(page.locator('[data-testid="developer-rt-clone-overrides"]')).toBeVisible();
     await expect(page.locator('[data-testid="developer-rt-clone-empty"]')).toBeVisible();
     await page.locator('[data-testid="developer-rt-clone-add"]').click();
@@ -274,6 +275,7 @@ test.describe("Developer relationship type editor (#4253 / SY-03 H2)", () => {
 
     await page.locator('[data-testid="developer-rt-back"]').click();
     await rtOpen(page, name).click();
+    await page.locator('[data-testid="developer-rt-tab-cloning"]').click();
     await expect(page.locator('[data-testid="developer-rt-clone-field-0"]')).toHaveValue(
       "sys_title",
     );
@@ -294,6 +296,7 @@ test.describe("Developer relationship type editor (#4253 / SY-03 H2)", () => {
 
     await page.locator('[data-testid="developer-rt-back"]').click();
     await rtOpen(page, name).click();
+    await page.locator('[data-testid="developer-rt-tab-cloning"]').click();
     await expect(page.locator('[data-testid="developer-rt-clone-empty"]')).toBeVisible();
     await expect(page.locator('[data-testid="developer-rt-clone-field-0"]')).toHaveCount(0);
 
@@ -321,6 +324,7 @@ test.describe("Developer relationship type editor (#4253 / SY-03 H2)", () => {
     const notice = page.locator('[data-testid="developer-rt-editor-notice"]');
     const saveError = page.locator('[data-testid="developer-rt-detail-error"]');
 
+    await page.locator('[data-testid="developer-rt-tab-properties"]').click();
     await expect(page.locator('[data-testid="developer-rt-userprops"]')).toBeVisible();
     await expect(page.locator('[data-testid="developer-rt-userprop-empty"]')).toBeVisible();
     await page.locator('[data-testid="developer-rt-userprop-add"]').click();

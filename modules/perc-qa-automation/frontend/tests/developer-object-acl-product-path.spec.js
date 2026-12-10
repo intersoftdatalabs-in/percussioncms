@@ -560,6 +560,7 @@ test.describe("Developer Object ACL product path (#2642 / #2605 B5) @object-acl-
     ).toBeTruthy();
     expect(guidText.length).toBeGreaterThan(2);
 
+    await page.locator('[data-testid="developer-df-tab-security"]').click();
     const mode = await assertLayeredObjectAcl(
       page,
       "developer-df-acl",
@@ -665,7 +666,8 @@ test.describe("Developer Object ACL product path (#2642 / #2605 B5) @object-acl-
       guidText && guidText !== "—" && guidText !== "-",
       `action-menu detail GUID must be present (got "${guidText}")`,
     ).toBeTruthy();
-    const mode = await assertLayeredObjectAcl(page, "developer-am-acl", "action-menu");
+    const mode = await page.locator('[data-testid="developer-am-editor-tab-security"]').click();
+    await assertLayeredObjectAcl(page, "developer-am-acl", "action-menu");
     expect(
       ["table", "empty", "no-entries"],
       `action-menu Object ACL must load with GUID "${guidText}" (got mode=${mode})`,

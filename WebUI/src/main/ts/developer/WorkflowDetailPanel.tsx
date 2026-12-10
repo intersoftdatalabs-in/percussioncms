@@ -3,6 +3,7 @@
  */
 
 import React, { useEffect, useMemo, useRef, useState } from "react";
+import { detailSectionGroup } from "./catalogStyles";
 import { isApiError } from "../api/client";
 import { isValidContentTypeName } from "../api/developer/contentTypesApi";
 import {
@@ -39,6 +40,7 @@ import { DEV_MSG } from "./messages";
 import { buildAllowedContentTypesReplaceBody } from "./workflowContentTypes";
 import { formatStepTransitionNames } from "./workflowStepTransitions";
 import { canOfferWorkflowRename, isWorkflowRenameReady } from "./workflowRename";
+import { DeveloperObjectEditor, type DeveloperObjectTab } from "./DeveloperObjectEditor";
 import { WorkflowGraphView } from "./WorkflowGraphView";
 import { WorkflowStepRoleAssignmentSection } from "./WorkflowStepRoleAssignmentSection";
 
@@ -125,6 +127,7 @@ export function WorkflowDetailPanel({
   const [defaultError, setDefaultError] = useState<string | null>(null);
   const [defaultNotice, setDefaultNotice] = useState<string | null>(null);
   const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false);
+  const [activeTab, setActiveTab] = useState<string>("graph");
   const [deleteBusy, setDeleteBusy] = useState(false);
   const [deleteError, setDeleteError] = useState<string | null>(null);
   const [stepNameDraft, setStepNameDraft] = useState("");
@@ -598,34 +601,234 @@ export function WorkflowDetailPanel({
     }
   }
 
-  return (
-    <div data-testid="developer-wf-detail">
-      <button
-        type="button"
-        onClick={onBack}
-        data-testid="developer-wf-back"
-        aria-label={DEV_MSG.WF_BACK}
-        style={backButton}
-      >
-        ← {DEV_MSG.WF_BACK}
-      </button>
+  useEffect(() => {
+    setActiveTab("graph");
+  }, [name]);
 
-      {error ? (
-        <div role="alert" data-testid="developer-wf-detail-error" style={errorAlert}>
-          {error}
-        </div>
-      ) : null}
+  const wfBanners = error ? (
+    <div role="alert" data-testid="developer-wf-detail-error" style={errorAlert}>
+      {error}
+    </div>
+  ) : null;
 
-      {!error && detail == null ? (
-        <div data-testid="developer-wf-detail-loading">{DEV_MSG.WF_DETAIL_LOADING}</div>
-      ) : null}
+  const wfTabs: DeveloperObjectTab[] = detail
+    ? [
+        {
+          id: "steps",
+          label: DEV_MSG.WF_TAB_STEPS,
+          count: steps.length,
+          content: (
+            <div style={{ display: "flex", flexDirection: "column", gap: "16px" }}>
+          <section data-testid="developer-wf-steps">
+            <h3 style={{ fontSize: "1rem" }}>{DEV_MSG.WF_STEPS}</h3>
+            {steps.length === 0 ? (
+              <p style={{ color: catalogColors.empty }}>{DEV_MSG.WF_NONE}</p>
+            ) : (
+              <div style={{ overflowX: "auto" }}>
+                <table
+                  data-testid="developer-wf-steps-table"
+                  style={{ width: "100%", borderCollapse: "collapse", fontSize: "0.9rem" }}
+                >
+                  <thead>
+                    <tr style={tableHeaderRow}>
+                      <th style={{ padding: "8px" }}>{DEV_MSG.WF_COL_STEP}</th>
+                      <th style={{ padding: "8px" }}>{DEV_MSG.WF_COL_PERMS}</th>
+                      <th style={{ padding: "8px" }}>{DEV_MSG.WF_COL_ROLES}</th>
+                      <th style={{ padding: "8px" }}>{DEV_MSG.WF_COL_TRANSITIONS}</th>
+                      <th style={{ padding: "8px" }} />
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {steps.map((s, i) => {
+                      const roles = Array.isArray(s.stepRoles)
+                        ? s.stepRoles
+                            .map((r) => r.roleName)
+                            .filter(Boolean)
+                            .join(", ")
+                        : "";
+                      const perms = Array.isArray(s.permissionNames)
+                        ? s.permissionNames.join(", ")
+                        : "";
+                      const transitions = formatStepTransitionNames(s);
+                      return (
+                        <tr
+                          key={`${s.stepName ?? "s"}-${i}`}
+                          data-testid={`developer-wf-step-row-${i}`}
+                          style={tableRow}
+                        >
+                          <td
+                            style={{ padding: "8px", fontFamily: "monospace" }}
+                            data-testid={`developer-wf-step-name-${i}`}
+                          >
+                            {s.stepName || "—"}
+                          </td>
+                          <td style={{ padding: "8px" }}>{perms || "—"}</td>
+                          <td style={{ padding: "8px" }}>{roles || "—"}</td>
+                          <td
+                            style={{ padding: "8px" }}
+                            data-testid={`developer-wf-step-transitions-${i}`}
+                          >
+                            {transitions || "—"}
+                          </td>
+                          <td style={{ padding: "8px" }}>
+                            {s.stepName ? (
+                              <button
+                                type="button"
+                                data-testid={`developer-wf-step-edit-${i}`}
+                                style={smallBtnStyle}
+                                onClick={() => beginEditStep(s.stepName as string)}
+                              >
+                                {DEV_MSG.WF_STEP_EDIT}
+                              </button>
+                            ) : null}
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            )}
+            <div
+              style={{ marginTop: "12px" }}
+              data-testid="developer-wf-step-editor"
+            >
+              <p
+                style={{
+                  color: catalogColors.muted,
+                  fontSize: "0.9rem",
+                  margin: "0 0 8px",
+                }}
+              >
+                {DEV_MSG.WF_STEP_HINT}
+              </p>
+              {stepError ? (
+                <div
+                  role="alert"
+                  data-testid="developer-wf-step-error"
+                  style={{ ...errorAlert, marginBottom: "8px" }}
+                >
+                  {stepError}
+                </div>
+              ) : null}
+              {stepNotice ? (
+                <div
+                  role="status"
+                  aria-live="polite"
+                  data-testid="developer-wf-step-notice"
+                  style={{ color: catalogColors.accent, marginBottom: "8px" }}
+                >
+                  {stepNotice}
+                </div>
+              ) : null}
+              <label htmlFor="wf-step-name" style={{ display: "block", marginBottom: 4 }}>
+                {DEV_MSG.WF_STEP_NAME_LABEL}
+              </label>
+              <input
+                id="wf-step-name"
+                data-testid="developer-wf-step-name"
+                style={inputStyle}
+                value={stepNameDraft}
+                disabled={stepBusy}
+                onChange={(e) => {
+                  setStepNameDraft(e.target.value);
+                  if (stepError) {
+                    setStepError(null);
+                  }
+                }}
+                aria-label={DEV_MSG.WF_STEP_NAME_LABEL}
+              />
+              {!editingStep ? (
+                <>
+                  <label
+                    htmlFor="wf-step-after"
+                    style={{ display: "block", margin: "8px 0 4px" }}
+                  >
+                    {DEV_MSG.WF_STEP_AFTER_LABEL}
+                  </label>
+                  <select
+                    id="wf-step-after"
+                    data-testid="developer-wf-step-after"
+                    style={inputStyle}
+                    value={stepAfter}
+                    disabled={stepBusy}
+                    onChange={(e) => setStepAfter(e.target.value)}
+                    aria-label={DEV_MSG.WF_STEP_AFTER_LABEL}
+                  >
+                    {steps.map((s, i) =>
+                      s.stepName ? (
+                        <option key={`${s.stepName}-${i}`} value={s.stepName}>
+                          {s.stepName}
+                        </option>
+                      ) : null,
+                    )}
+                  </select>
+                </>
+              ) : null}
+              <label
+                htmlFor="wf-step-roles"
+                style={{ display: "block", margin: "8px 0 4px" }}
+              >
+                {DEV_MSG.WF_STEP_ROLES_LABEL}
+              </label>
+              <input
+                id="wf-step-roles"
+                data-testid="developer-wf-step-roles"
+                style={inputStyle}
+                value={stepRolesDraft}
+                disabled={stepBusy}
+                onChange={(e) => setStepRolesDraft(e.target.value)}
+                aria-label={DEV_MSG.WF_STEP_ROLES_LABEL}
+              />
+              <div style={{ marginTop: "8px" }}>
+                <button
+                  type="button"
+                  data-testid="developer-wf-step-save"
+                  disabled={stepBusy || !stepNameDraft.trim()}
+                  onClick={() => void handleStepSave()}
+                  style={{
+                    ...primaryBtnStyle,
+                    background:
+                      stepBusy || !stepNameDraft.trim()
+                        ? catalogColors.disabled
+                        : catalogColors.accent,
+                    cursor:
+                      stepBusy || !stepNameDraft.trim() ? "not-allowed" : "pointer",
+                  }}
+                >
+                  {stepBusy
+                    ? DEV_MSG.WF_STEP_SAVING
+                    : editingStep
+                      ? DEV_MSG.WF_STEP_SAVE
+                      : DEV_MSG.WF_STEP_ADD}
+                </button>
+              </div>
+            </div>
+          </section>
 
-      {detail ? (
-        <>
+          <WorkflowStepRoleAssignmentSection
+            workflowName={(detail.workflowName || name).trim()}
+            defaultWorkflow={detail.defaultWorkflow === true}
+          />
+            </div>
+          ),
+        },
+        {
+          id: "graph",
+          label: DEV_MSG.WF_TAB_GRAPH,
+          content: (
+            <div style={{ ...detailSectionGroup, padding: "16px" }}>
+              <WorkflowGraphView workflowName={name} />
+            </div>
+          ),
+        },
+        {
+          id: "general",
+          label: DEV_MSG.WF_TAB_GENERAL,
+          content: (
+            <div style={{ display: "flex", flexDirection: "column", gap: "16px" }}>
+              <div style={{ ...detailSectionGroup, padding: "16px" }}>
           <header style={{ marginBottom: "16px" }}>
-            <h2 style={{ margin: "0 0 4px" }} data-testid="developer-wf-detail-title">
-              {detail.workflowName || name}
-            </h2>
             <dl style={metaGrid}>
               <dt>{DEV_MSG.WF_COL_NAME}</dt>
               <dd style={{ margin: 0, ...monoCell }}>{detail.workflowName || "—"}</dd>
@@ -878,209 +1081,8 @@ export function WorkflowDetailPanel({
               {DEV_MSG.WF_DETAIL_DELETE}
             </button>
           </div>
-
-          <CatalogConfirmDialog
-            open={confirmDeleteOpen}
-            busy={deleteBusy}
-            message={DEV_MSG.WF_DETAIL_DELETE_CONFIRM}
-            onCancel={() => setConfirmDeleteOpen(false)}
-            onConfirm={() => void handleDelete()}
-          />
-
-          <WorkflowGraphView workflowName={name} />
-
-          <section data-testid="developer-wf-steps">
-            <h3 style={{ fontSize: "1rem" }}>{DEV_MSG.WF_STEPS}</h3>
-            {steps.length === 0 ? (
-              <p style={{ color: catalogColors.empty }}>{DEV_MSG.WF_NONE}</p>
-            ) : (
-              <div style={{ overflowX: "auto" }}>
-                <table
-                  data-testid="developer-wf-steps-table"
-                  style={{ width: "100%", borderCollapse: "collapse", fontSize: "0.9rem" }}
-                >
-                  <thead>
-                    <tr style={tableHeaderRow}>
-                      <th style={{ padding: "8px" }}>{DEV_MSG.WF_COL_STEP}</th>
-                      <th style={{ padding: "8px" }}>{DEV_MSG.WF_COL_PERMS}</th>
-                      <th style={{ padding: "8px" }}>{DEV_MSG.WF_COL_ROLES}</th>
-                      <th style={{ padding: "8px" }}>{DEV_MSG.WF_COL_TRANSITIONS}</th>
-                      <th style={{ padding: "8px" }} />
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {steps.map((s, i) => {
-                      const roles = Array.isArray(s.stepRoles)
-                        ? s.stepRoles
-                            .map((r) => r.roleName)
-                            .filter(Boolean)
-                            .join(", ")
-                        : "";
-                      const perms = Array.isArray(s.permissionNames)
-                        ? s.permissionNames.join(", ")
-                        : "";
-                      const transitions = formatStepTransitionNames(s);
-                      return (
-                        <tr
-                          key={`${s.stepName ?? "s"}-${i}`}
-                          data-testid={`developer-wf-step-row-${i}`}
-                          style={tableRow}
-                        >
-                          <td
-                            style={{ padding: "8px", fontFamily: "monospace" }}
-                            data-testid={`developer-wf-step-name-${i}`}
-                          >
-                            {s.stepName || "—"}
-                          </td>
-                          <td style={{ padding: "8px" }}>{perms || "—"}</td>
-                          <td style={{ padding: "8px" }}>{roles || "—"}</td>
-                          <td
-                            style={{ padding: "8px" }}
-                            data-testid={`developer-wf-step-transitions-${i}`}
-                          >
-                            {transitions || "—"}
-                          </td>
-                          <td style={{ padding: "8px" }}>
-                            {s.stepName ? (
-                              <button
-                                type="button"
-                                data-testid={`developer-wf-step-edit-${i}`}
-                                style={smallBtnStyle}
-                                onClick={() => beginEditStep(s.stepName as string)}
-                              >
-                                {DEV_MSG.WF_STEP_EDIT}
-                              </button>
-                            ) : null}
-                          </td>
-                        </tr>
-                      );
-                    })}
-                  </tbody>
-                </table>
               </div>
-            )}
-            <div
-              style={{ marginTop: "12px" }}
-              data-testid="developer-wf-step-editor"
-            >
-              <p
-                style={{
-                  color: catalogColors.muted,
-                  fontSize: "0.9rem",
-                  margin: "0 0 8px",
-                }}
-              >
-                {DEV_MSG.WF_STEP_HINT}
-              </p>
-              {stepError ? (
-                <div
-                  role="alert"
-                  data-testid="developer-wf-step-error"
-                  style={{ ...errorAlert, marginBottom: "8px" }}
-                >
-                  {stepError}
-                </div>
-              ) : null}
-              {stepNotice ? (
-                <div
-                  role="status"
-                  aria-live="polite"
-                  data-testid="developer-wf-step-notice"
-                  style={{ color: catalogColors.accent, marginBottom: "8px" }}
-                >
-                  {stepNotice}
-                </div>
-              ) : null}
-              <label htmlFor="wf-step-name" style={{ display: "block", marginBottom: 4 }}>
-                {DEV_MSG.WF_STEP_NAME_LABEL}
-              </label>
-              <input
-                id="wf-step-name"
-                data-testid="developer-wf-step-name"
-                style={inputStyle}
-                value={stepNameDraft}
-                disabled={stepBusy}
-                onChange={(e) => {
-                  setStepNameDraft(e.target.value);
-                  if (stepError) {
-                    setStepError(null);
-                  }
-                }}
-                aria-label={DEV_MSG.WF_STEP_NAME_LABEL}
-              />
-              {!editingStep ? (
-                <>
-                  <label
-                    htmlFor="wf-step-after"
-                    style={{ display: "block", margin: "8px 0 4px" }}
-                  >
-                    {DEV_MSG.WF_STEP_AFTER_LABEL}
-                  </label>
-                  <select
-                    id="wf-step-after"
-                    data-testid="developer-wf-step-after"
-                    style={inputStyle}
-                    value={stepAfter}
-                    disabled={stepBusy}
-                    onChange={(e) => setStepAfter(e.target.value)}
-                    aria-label={DEV_MSG.WF_STEP_AFTER_LABEL}
-                  >
-                    {steps.map((s, i) =>
-                      s.stepName ? (
-                        <option key={`${s.stepName}-${i}`} value={s.stepName}>
-                          {s.stepName}
-                        </option>
-                      ) : null,
-                    )}
-                  </select>
-                </>
-              ) : null}
-              <label
-                htmlFor="wf-step-roles"
-                style={{ display: "block", margin: "8px 0 4px" }}
-              >
-                {DEV_MSG.WF_STEP_ROLES_LABEL}
-              </label>
-              <input
-                id="wf-step-roles"
-                data-testid="developer-wf-step-roles"
-                style={inputStyle}
-                value={stepRolesDraft}
-                disabled={stepBusy}
-                onChange={(e) => setStepRolesDraft(e.target.value)}
-                aria-label={DEV_MSG.WF_STEP_ROLES_LABEL}
-              />
-              <div style={{ marginTop: "8px" }}>
-                <button
-                  type="button"
-                  data-testid="developer-wf-step-save"
-                  disabled={stepBusy || !stepNameDraft.trim()}
-                  onClick={() => void handleStepSave()}
-                  style={{
-                    ...primaryBtnStyle,
-                    background:
-                      stepBusy || !stepNameDraft.trim()
-                        ? catalogColors.disabled
-                        : catalogColors.accent,
-                    cursor:
-                      stepBusy || !stepNameDraft.trim() ? "not-allowed" : "pointer",
-                  }}
-                >
-                  {stepBusy
-                    ? DEV_MSG.WF_STEP_SAVING
-                    : editingStep
-                      ? DEV_MSG.WF_STEP_SAVE
-                      : DEV_MSG.WF_STEP_ADD}
-                </button>
-              </div>
-            </div>
-          </section>
-
-          <WorkflowStepRoleAssignmentSection
-            workflowName={(detail.workflowName || name).trim()}
-            defaultWorkflow={detail.defaultWorkflow === true}
-          />
-
+              <div style={{ ...detailSectionGroup, padding: "16px" }}>
           <section
             style={{ marginTop: "16px", marginBottom: "16px" }}
             data-testid="developer-wf-content-types"
@@ -1238,7 +1240,8 @@ export function WorkflowDetailPanel({
               </button>
             </div>
           </section>
-
+              </div>
+              <div style={{ ...detailSectionGroup, padding: "16px" }}>
           <section style={{ marginTop: "16px" }} data-testid="developer-wf-gaps">
             <h3 style={{ fontSize: "1rem" }}>{DEV_MSG.WF_GAPS}</h3>
             <ul style={{ color: catalogColors.muted, fontSize: "0.9rem" }}>
@@ -1250,8 +1253,50 @@ export function WorkflowDetailPanel({
               ))}
             </ul>
           </section>
-        </>
-      ) : null}
-    </div>
+              </div>
+            </div>
+          ),
+        },
+      ]
+    : [];
+
+  return (
+    <DeveloperObjectEditor
+      testId="developer-wf-detail"
+      testIdPrefix="developer-wf"
+      backLabel={DEV_MSG.WF_BACK}
+      backAriaLabel={DEV_MSG.WF_BACK}
+      backTestId="developer-wf-back"
+      onBack={onBack}
+      title={detail ? detail.workflowName || name : undefined}
+      titleTestId={detail ? "developer-wf-detail-title" : undefined}
+      banners={wfBanners}
+      loading={
+        !detail ? (
+          !error ? (
+            <div data-testid="developer-wf-detail-loading">{DEV_MSG.WF_DETAIL_LOADING}</div>
+          ) : (
+            <></>
+          )
+        ) : undefined
+      }
+      tabs={wfTabs}
+      activeTab={activeTab}
+      onTabChange={setActiveTab}
+      tabListLabel={DEV_MSG.WF_TABS_LABEL}
+      extra={
+        detail ? (
+          <>
+          <CatalogConfirmDialog
+            open={confirmDeleteOpen}
+            busy={deleteBusy}
+            message={DEV_MSG.WF_DETAIL_DELETE_CONFIRM}
+            onCancel={() => setConfirmDeleteOpen(false)}
+            onConfirm={() => void handleDelete()}
+          />
+          </>
+        ) : undefined
+      }
+    />
   );
 }
