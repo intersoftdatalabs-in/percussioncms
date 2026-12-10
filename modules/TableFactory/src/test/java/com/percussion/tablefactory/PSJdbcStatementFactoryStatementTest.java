@@ -37,13 +37,15 @@ import org.junit.jupiter.api.Test;
 @Tag("UnitTest")
 public class PSJdbcStatementFactoryStatementTest {
 
-  private final List<String> registeredTables = new ArrayList<>();
+  private final List<PSJdbcTableSchema> registeredTables = new ArrayList<>();
 
   @AfterEach
   void cleanupSchemaCollection() {
     PSJdbcTableSchemaCollection coll = PSJdbcTableFactory.getTableSchemaCollection();
-    for (String tableName : registeredTables) {
-      coll.remove(tableName);
+    for (PSJdbcTableSchema schema : registeredTables) {
+      if (schema != null) {
+        coll.remove(schema);
+      }
     }
     registeredTables.clear();
   }
@@ -245,7 +247,7 @@ public class PSJdbcStatementFactoryStatementTest {
             List.of("PARENT_ID"),
             List.of("CODE"));
     PSJdbcTableFactory.getTableSchemaCollection().add(parentSchema);
-    registeredTables.add("PARENT_TBL");
+    registeredTables.add(parentSchema);
 
     PSJdbcTableSchema childSchema =
         createTableSchema(
@@ -261,18 +263,7 @@ public class PSJdbcStatementFactoryStatementTest {
             "PARENT_REF", "PARENT_TBL", "PARENT_ID", PSJdbcTableComponent.ACTION_CREATE));
     childSchema.setForeignKeys(fkeys, false);
 
-    // Case 1: Parent PK present in parentRowData -> WHERE uses PK
-    PSJdbcRowData parentWithPk =
-        new PSJdbcRowData(
-            List.of(
-                    new PSJdbcColumnData("PARENT_ID", "99"),
-                    new PSJdbcColumnData("CODE", "'ABC'"))
-                .iterator(),
-            PSJdbcRowData.ACTION_INSERT);
-    parentWithPk.setTableName("PARENT_TBL");
-    // Wait: getInsertSelectString only adds ref col when parentColData == null || value == null.
-    // Test when parentColData is null (e.g., identity column not yet populated) and updateKey is
-    // used:
+    // Case 1: Parent PK column missing from parentRowData -> falls back to updateKey
     PSJdbcRowData parentMissingPk =
         new PSJdbcRowData(
             List.of(new PSJdbcColumnData("CODE", "'ABC'")).iterator(),
@@ -306,6 +297,14 @@ public class PSJdbcStatementFactoryStatementTest {
         pkStmt.m_statement);
 
     // Case 3: Parent column already has non-null value -> no ref cols, returns empty suffix
+    PSJdbcRowData parentWithPk =
+        new PSJdbcRowData(
+            List.of(
+                    new PSJdbcColumnData("PARENT_ID", "99"),
+                    new PSJdbcColumnData("CODE", "'ABC'"))
+                .iterator(),
+            PSJdbcRowData.ACTION_INSERT);
+    parentWithPk.setTableName("PARENT_TBL");
     PSJdbcRowData childRowNoRef = new PSJdbcRowData("CHILD_TBL", parentWithPk);
     childRowNoRef.addColumn(new PSJdbcColumnData("CHILD_ID", "1"));
     childRowNoRef.setUseInsertIntoSelectStmt(true);
