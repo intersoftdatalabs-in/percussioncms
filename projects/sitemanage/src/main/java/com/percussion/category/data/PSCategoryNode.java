@@ -80,6 +80,7 @@ public class PSCategoryNode extends PSAbstractDataObject
   @JsonProperty private boolean deleted = false;
 
   @JsonProperty("children")
+  @JsonAlias("childNodes")
   private ArrayList<PSCategoryNode> childNodes = new ArrayList<>();
 
   @JsonProperty private boolean selected = false;

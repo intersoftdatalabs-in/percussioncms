@@ -148,4 +148,62 @@ test.describe("Workflow Administration - Categories Admin (993 US6)", () => {
       );
     },
   );
+
+  test(
+    "added root category persists across reload (#7989)",
+    { tag: ["@workflow-admin", "@administration"] },
+    async ({ page }) => {
+      const pageErrors = await gotoCategoriesTab(page);
+
+      const addRootBtn = page.locator("[data-testid='add-root-category']");
+      if (!(await addRootBtn.isVisible())) {
+        // Locked by another session: adding is correctly unavailable.
+        await expect(page.locator("[data-testid='lock-banner']")).toBeVisible();
+        expect(pageErrors, `console/page errors: ${pageErrors.join(" | ")}`).toEqual(
+          [],
+        );
+        return;
+      }
+
+      // #7989: the save payload was double-encoded (stringify in the
+      // component plus stringify in the shared post() helper), so the
+      // server rejected every save. Persist + reload proves the round trip.
+      const title = `E2E Root ${Date.now()}`;
+      await addRootBtn.click();
+      const dialog = page.locator("[data-testid='add-category-dialog']");
+      await expect(dialog).toBeVisible({ timeout: 30_000 });
+      await page.locator("[data-testid='new-category-title-input']").fill(title);
+      await page.locator("[data-testid='save-category-btn']").click();
+      await expect(dialog).toHaveCount(0);
+
+      const section = page.locator("[data-testid='perc-categories-section']");
+      await expect(section).toContainText(title, { timeout: 30_000 });
+
+      // Reload: the category must come back from the server (not just local state).
+      await page.reload({ waitUntil: "domcontentloaded" });
+      await expect(
+        page.locator("[data-testid='perc-categories-section']"),
+      ).toBeVisible({ timeout: 30_000 });
+      await expect(
+        page.locator("[data-testid='perc-categories-section']"),
+      ).toContainText(title, { timeout: 30_000 });
+
+      // Cleanup: remove the category created by this run. The delete flow
+      // confirms via window.confirm.
+      const node = page
+        .locator("[data-testid^='category-node-']")
+        .filter({ hasText: title })
+        .first();
+      const nodeTestId = await node.getAttribute("data-testid");
+      const nodeId = String(nodeTestId).replace(/^category-node-/, "");
+      page.once("dialog", (dialog) => dialog.accept());
+      await page.locator(`[data-testid='delete-node-${nodeId}']`).click();
+      await expect(
+        page.locator("[data-testid='perc-categories-section']"),
+      ).not.toContainText(title, { timeout: 30_000 });
+      expect(pageErrors, `console/page errors: ${pageErrors.join(" | ")}`).toEqual(
+        [],
+      );
+    },
+  );
 });

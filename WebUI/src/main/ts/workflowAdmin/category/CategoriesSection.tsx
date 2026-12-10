@@ -44,14 +44,49 @@ export interface LockInfo {
 
 export function normalizeCategoryNode(raw: unknown): CategoryNode {
   const o = asJsonRecord(raw) ?? {};
-  const children = Array.isArray(o.childNodes) ? o.childNodes : [];
+  // Canonical wire name is `children` (server PSCategoryNode); accept the
+  // legacy/fallback `childNodes` key so older payloads still normalize (#7989).
+  const rawChildren = Array.isArray(o.children)
+    ? o.children
+    : Array.isArray(o.childNodes)
+      ? o.childNodes
+      : [];
   return {
     id: o.id != null ? String(o.id) : "",
     title: o.title != null ? String(o.title) : "",
     selectable: Boolean(o.selectable),
-    childNodes: children.map((child) => normalizeCategoryNode(child)),
+    childNodes: rawChildren.map((child) => normalizeCategoryNode(child)),
     deleted: typeof o.deleted === "boolean" ? o.deleted : undefined,
     createdBy: typeof o.createdBy === "string" ? o.createdBy : undefined,
+  };
+}
+
+/**
+ * Translate the internal tree model to the server wire shape.
+ *
+ * <p>The server serializes nested nodes under `children` (PSCategoryNode
+ * {@code @JsonProperty("children")}); the component keeps them under
+ * `childNodes` internally. Sending `childNodes` would silently drop nested
+ * nodes server-side, so map the key on the way out (#7989).
+ */
+export function toWireNode(node: CategoryNode): Record<string, unknown> {
+  return {
+    id: node.id,
+    title: node.title,
+    selectable: node.selectable,
+    children: (node.childNodes ?? []).map((child) => toWireNode(child)),
+    ...(node.deleted !== undefined ? { deleted: node.deleted } : {}),
+    ...(node.createdBy !== undefined ? { createdBy: node.createdBy } : {}),
+  };
+}
+
+export function toWireTree(tree: CategoryTree): Record<string, unknown> {
+  return {
+    title: tree.title,
+    ...(tree.allowedSites !== undefined
+      ? { allowedSites: tree.allowedSites }
+      : {}),
+    topLevelNodes: (tree.topLevelNodes ?? []).map((node) => toWireNode(node)),
   };
 }
 
@@ -145,9 +180,9 @@ export const CategoriesSection: React.FC = () => {
   const saveTree = async (updatedTree: CategoryTree) => {
     setError(null);
     try {
-      // API expects form param or string payload
-      const payloadString = JSON.stringify(updatedTree);
-      await post(PATHS.CATEGORY_UPDATE, payloadString, {
+      // post() stringifies once: pass the object (never a pre-stringified
+      // string, which double-encodes and breaks server parsing — #7989).
+      await post(PATHS.CATEGORY_UPDATE, toWireTree(updatedTree), {
         "Content-Type": "application/json"
       });
       setTree(updatedTree);
