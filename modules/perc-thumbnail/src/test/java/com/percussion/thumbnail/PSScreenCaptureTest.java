@@ -49,10 +49,11 @@ public class PSScreenCaptureTest {
       throw new IOException(
           "Could not create server config directory: " + serverDir.getAbsolutePath());
     }
-    // write a basic server.properties file that uses touch to generate thumbnails
+    // write a basic server.properties file with a file-creating stand-in for the
+    // screenshot tool (`touch` is not on PATH on Windows)
     File propsFile = new File(serverDir, "server.properties");
     try (java.io.PrintWriter pw = new java.io.PrintWriter(propsFile)) {
-      pw.println("screenshotCommandLine=touch @@file@@");
+      pw.println("screenshotCommandLine=" + captureCommand());
     }
     System.setProperty(PathUtils.DEPLOY_DIR_PROP, temp.getAbsolutePath());
     log.info("Temp folder set to " + System.getProperty(PathUtils.DEPLOY_DIR_PROP));
@@ -83,6 +84,18 @@ public class PSScreenCaptureTest {
     capture(1024, 2048);
     capture(1024, 512);
     capture(100, 100);
+  }
+
+  /**
+   * Stand-in capture command that creates an empty file at {@code @@file@@} and exits 0. Uses
+   * {@code touch} on Unix; Windows has no {@code touch} on PATH, so the equivalent {@code cmd}
+   * invocation is used instead.
+   */
+  private static String captureCommand() {
+    if (System.getProperty("os.name", "").toLowerCase(java.util.Locale.ROOT).contains("win")) {
+      return "cmd /c copy /y nul @@file@@";
+    }
+    return "touch @@file@@";
   }
 
   public void capture(int height, int width) throws IOException {
