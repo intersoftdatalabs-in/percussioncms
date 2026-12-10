@@ -122,7 +122,7 @@ Percussion CMS developer skills rely on your shell environment — there is no b
 | `GITHUB_REPO`     | `intersoftdatalabs-in/percussioncms`     | GitHub org/repo used for release downloads       |
 | `CMS_INSTALL_DIR` | `~/percussioncms-install`                | CMS installation directory                       |
 | `DTS_INSTALL_DIR` | `~/percussiondts-install`                | DTS installation directory                       |
-| `JAVA_HOME`       | `JAVA_HOME_21` or another JDK 21 install | Used for installers and runtime                  |
+| `JAVA_HOME`       | `JAVA_HOME_25` or another JDK 25 install | Used for installers and runtime                  |
 | `PROJECT_ROOT`    | Auto-detected from `git rev-parse`       | Root of this workspace (used to find build jars) |
 | `CMS_USER`        | `Admin`                                  | Default CMS admin username                       |
 | `CMS_PASSWORD`    | (prompt or secret manager)               | CMS admin password (never commit hardcoded)      |
@@ -315,7 +315,7 @@ Pages are returned as part of folder responses. Use `/pages/by-path/MySite/MyPag
 
 ## 5. Troubleshooting
 
-- **CMS won't start:** Ensure `JRE` points at a JDK 21 installation (`JAVA_HOME`).
+- **CMS won't start:** Ensure `JRE` points at a JDK 25 installation (`JAVA_HOME`).
 - **API returns 401/403:** Re-run `api-client.py --login-form --user ... --password ...` to refresh the cookie jar, then retry the call.
   -- **Local build JAR missing:** Run `./mvnw clean install` to produce the artifacts.
 - **Port conflict:** CMS defaults to 9992. Check `lsof` (Linux/macOS) or `netstat` (Windows) for other services.
