@@ -4,15 +4,20 @@ Agent skill and CLI helper (`scripts/perc_cms.py`) for inspecting, updating, app
 
 ## Quick Setup
 
-Create a `chmod 600` profile file (for example `~/.config/percussion-cms/prod.env`):
+Create a `chmod 600` profile file (for example `~/.config/percussion-cms/prod.env`) using `PERC_CMS_PASS_CMD` so plaintext passwords are never stored on disk or exported in shell environments:
 
 ```ini
+# Linux / macOS (pass, mkd-secrets, op, etc.)
 PERC_CMS_URL=https://cms.example.com:9991/Rhythmyx
 PERC_CMS_USER=your-username
-PERC_CMS_PASS=your-password
+PERC_CMS_PASS_CMD=pass show percussion/cms
+
+# Windows (PowerShell SecretManagement or DPAPI Import-Clixml)
+# PERC_CMS_PASS_CMD=pwsh -NoProfile -Command "Get-Secret -Name percussion-cms -AsPlainText"
+# PERC_CMS_PASS_CMD=powershell -NoProfile -Command "(Import-Clixml $env:USERPROFILE\.config\percussion-cms\prod.cred.xml).GetNetworkCredential().Password"
 ```
 
-Or export `PERC_CMS_URL`, `PERC_CMS_USER`, and `PERC_CMS_PASS` in your environment.
+Alternatively, `perc_cms.py` also supports `~/.netrc` (`~/_netrc` on Windows) and interactive `getpass` prompts in a TTY (`PERC_CMS_PASS` env var is a last-resort CI/headless fallback).
 
 > **Important:** Percussion CMS requires the `RX_USEBASICAUTH: true` header for HTTP Basic Auth on `/Rhythmyx/rest/*` endpoints (`scripts/perc_cms.py` sends this automatically).
 
@@ -38,4 +43,4 @@ Or export `PERC_CMS_URL`, `PERC_CMS_USER`, and `PERC_CMS_PASS` in your environme
 ./scripts/perc_cms.py --profile prod page publish MySite/Folder/page.html
 ```
 
-Pre-write JSON backups are automatically saved to `/tmp/perc-cms-backups/`.
+Pre-write JSON backups are automatically saved to `perc-cms-backups` under the OS temp directory.

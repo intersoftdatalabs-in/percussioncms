@@ -4,11 +4,16 @@
 import argparse
 import base64
 import difflib
+import getpass
 import json
 import mimetypes
+import netrc
 import os
+import shlex
 import ssl
+import subprocess
 import sys
+import tempfile
 import time
 import urllib.error
 import urllib.parse
@@ -17,7 +22,7 @@ import uuid
 from pathlib import Path
 
 
-DEFAULT_BACKUP_DIR = "/tmp/perc-cms-backups"
+DEFAULT_BACKUP_DIR = str(Path(tempfile.gettempdir()) / "perc-cms-backups")
 
 
 def load_profile(profile_name):
@@ -610,6 +615,45 @@ def build_parser():
     return parser
 
 
+def resolve_password(base_url, username, cfg):
+    """Resolve CMS password without requiring plaintext env vars or .env storage."""
+    pass_cmd = cfg.get("PERC_CMS_PASS_CMD") or os.environ.get("PERC_CMS_PASS_CMD")
+    if pass_cmd:
+        argv = shlex.split(pass_cmd, posix=(os.name != "nt"))
+        if os.name == "nt":
+            argv = [
+                tok[1:-1] if len(tok) >= 2 and tok[0] == tok[-1] and tok[0] in ("'", '"') else tok
+                for tok in argv
+            ]
+        try:
+            proc = subprocess.run(argv, capture_output=True, text=True, check=True)
+        except (OSError, subprocess.CalledProcessError) as exc:
+            raise SystemExit(f"Failed to execute PERC_CMS_PASS_CMD: {exc}") from exc
+        secret = proc.stdout.splitlines()[0].strip() if proc.stdout else ""
+        if secret:
+            return secret
+
+    host = urllib.parse.urlparse(base_url).hostname
+    if host:
+        for netrc_name in (".netrc", "_netrc"):
+            netrc_path = Path.home() / netrc_name
+            if netrc_path.is_file():
+                try:
+                    auth = netrc.netrc(str(netrc_path)).authenticators(host)
+                except (OSError, netrc.NetrcParseError):
+                    auth = None
+                if auth and auth[2]:
+                    return auth[2]
+
+    env_pass = cfg.get("PERC_CMS_PASS") or os.environ.get("PERC_CMS_PASS")
+    if env_pass:
+        return env_pass
+
+    if sys.stdin.isatty():
+        return getpass.getpass(f"Password for {username}@{host or base_url}: ")
+    return None
+
+
 def main():
     parser = build_parser()
     args = parser.parse_args()
@@ -620,14 +664,21 @@ def main():
 
     base_url = args.url or cfg.get("PERC_CMS_URL") or os.environ.get("PERC_CMS_URL")
     username = args.user or cfg.get("PERC_CMS_USER") or os.environ.get("PERC_CMS_USER")
-    password = cfg.get("PERC_CMS_PASS") or os.environ.get("PERC_CMS_PASS")
     insecure = args.insecure or (cfg.get("PERC_CMS_INSECURE", "").lower() == "true")
 
-    missing = [k for k, v in [("PERC_CMS_URL", base_url), ("PERC_CMS_USER", username), ("PERC_CMS_PASS", password)] if not v]
+    missing = [k for k, v in [("PERC_CMS_URL", base_url), ("PERC_CMS_USER", username)] if not v]
     if missing:
         raise SystemExit(
-            f"Missing required credentials ({', '.join(missing)}). "
+            f"Missing required settings ({', '.join(missing)}). "
             "Set environment variables or pass --profile <name>."
+        )
+
+    password = resolve_password(base_url, username, cfg)
+    if not password:
+        raise SystemExit(
+            "Missing CMS password. Configure PERC_CMS_PASS_CMD in your profile, "
+            "add an entry to ~/.netrc (or ~/_netrc), run in an interactive TTY, "
+            "or set PERC_CMS_PASS in CI."
         )
 
     client = PercClient(base_url, username, password, insecure=insecure, backup_dir=args.backup_dir)

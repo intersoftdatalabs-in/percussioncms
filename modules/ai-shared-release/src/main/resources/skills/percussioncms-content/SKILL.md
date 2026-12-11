@@ -16,28 +16,38 @@ For full endpoint paths, JSON DTO schemas, and API caveats, see [rest-api.md](./
 
 ## Authentication & Profiles
 
-[perc_cms.py](./scripts/perc_cms.py) reads connection settings from either:
+[perc_cms.py](./scripts/perc_cms.py) reads connection settings from a named profile (`--profile <name>` at `~/.config/percussion-cms/<name>.env`, `chmod 600`) or environment variables (`PERC_CMS_URL`, `PERC_CMS_USER`, plus optional `--url` / `--user` CLI flags).
 
-1. **Named profile (`--profile <name>`):** `~/.config/percussion-cms/<name>.env` (`chmod 600`), with `KEY=VALUE` lines:
-   ```ini
-   PERC_CMS_URL=https://percussioncms.example.com:8443/Rhythmyx
-   PERC_CMS_USER=admin1
-   PERC_CMS_PASS=your-password
-   # Optional for dev/self-signed certs only:
-   # PERC_CMS_INSECURE=true
-   ```
-2. **Environment variables:** `PERC_CMS_URL`, `PERC_CMS_USER`, and `PERC_CMS_PASS` (plus optional `--url` and `--user` CLI flags; password is never passed on the command line).
+Password resolution order (in-memory only; never passed on CLI or logged):
+1. **`PERC_CMS_PASS_CMD`** *(recommended)* — runs a secret-store command and reads the first line:
+   - **Linux / macOS (`pass`, `mkd-secrets`, `op`):**
+     ```ini
+     PERC_CMS_URL=https://percussioncms.example.com:9991/Rhythmyx
+     PERC_CMS_USER=admin1
+     PERC_CMS_PASS_CMD=pass show percussion/cms
+     ```
+   - **Windows (PowerShell `SecretManagement` or DPAPI `Import-Clixml`):**
+     ```ini
+     PERC_CMS_PASS_CMD=pwsh -NoProfile -Command "Get-Secret -Name percussion-cms -AsPlainText"
+     # Or built-in DPAPI (one-time: Get-Credential | Export-Clixml "$env:USERPROFILE\.config\percussion-cms\prod.cred.xml"):
+     # PERC_CMS_PASS_CMD=powershell -NoProfile -Command "(Import-Clixml $env:USERPROFILE\.config\percussion-cms\prod.cred.xml).GetNetworkCredential().Password"
+     ```
+2. **`~/.netrc` / `~/_netrc`** (`chmod 600`, matched by CMS hostname).
+3. **Interactive `getpass` prompt** when running in a TTY.
+4. **`PERC_CMS_PASS`** env var (last-resort CI/headless fallback only).
 
 **Rules:**
-- Never print, echo, log, or commit `PERC_CMS_PASS` or `.env` profile contents.
-- If credentials are not configured, ask the user to export `PERC_CMS_URL`/`PERC_CMS_USER`/`PERC_CMS_PASS` or create `~/.config/percussion-cms/<name>.env` with `chmod 600`.
+- Prefer `PERC_CMS_PASS_CMD`, `~/.netrc`, or `getpass`—do **not** store plaintext passwords in `.env` files or export `PERC_CMS_PASS` in interactive shells.
+- Never print, echo, log, or commit secrets or `.env` profile contents.
+- If credentials are not configured, ask the user to set up `~/.config/percussion-cms/<name>.env` (`chmod 600`) with `PERC_CMS_PASS_CMD` or `~/.netrc`.
 
 ## Safety Guardrails (Mandatory)
 
 1. **Inspect before editing:** Always `GET` the existing page or asset first (`page inspect` / `page get` / `asset get`) and check `workflow.checkedOut` and `workflow.checkedOutUser`. Do not overwrite an item checked out by another user without explicit confirmation.
 2. **Dry-run first:** Always run `page set-meta`, `page set-code`, `page set-widget`, `page put`, or `asset put` with `--dry-run` first and review the unified diff before writing.
-3. **Automatic backups:** Every non-dry-run `PUT` automatically saves a pre-write JSON backup to `/tmp/perc-cms-backups/` (override with `--backup-dir`).
-4. **Confirm bulk or publishing actions:** Require explicit user confirmation before running bulk workflow transitions (`page approve-folder`, `page submit-folder`), `DELETE` operations, or `edition publish`.
+3. **Automatic backups:** Every non-dry-run `PUT` automatically saves a pre-write JSON backup to `perc-cms-backups` under the OS temp directory (`tempfile.gettempdir()`, override with `--backup-dir`).
+4. **Check active theme CSS for `<code>` and custom classes:** Some Percussion themes (e.g. `modern.css`) style `code` as `display: block; overflow: hidden; padding: 1rem;`, which clips inline `<code>` tags, and custom classes (`.perc-ver`, `.perc-callout`) render unstyled unless defined. When injecting HTML into `percRawHtml` widgets, inspect the live page's stylesheets and add scoped overrides in `code.head` if needed.
+5. **Confirm bulk or publishing actions:** Require explicit user confirmation before running bulk workflow transitions (`page approve-folder`, `page submit-folder`), `DELETE` operations, or `edition publish`.
 
 ## Common Workflows
 
