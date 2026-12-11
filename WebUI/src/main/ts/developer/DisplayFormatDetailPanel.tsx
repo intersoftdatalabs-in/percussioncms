@@ -452,22 +452,101 @@ export function DisplayFormatDetailPanel({
     setNotice(DEV_MSG.LOCK_EDIT_DISCARDED);
   }
 
+  function applySavedFormatState(saved: DisplayFormat): void {
+    setDetail(saved);
+    if (isNew) {
+      setCreatedKey(saved.name || saved.internalName || normalizeDisplayFormatName(name));
+    }
+    setName(saved.name || saved.internalName || name);
+    setLabel(saved.label || saved.displayName || "");
+    setLabelShown(storedDisplayFormatLabel(saved.label || saved.displayName));
+    setLabelEditing(false);
+    setLabelDraft("");
+    const savedDescription = storedDisplayFormatDescription(saved.description);
+    setDescription(savedDescription);
+    setDescriptionShown(savedDescription);
+    setDescriptionEditing(false);
+    setDescriptionDraft("");
+    const cols = reindexColumns(normalizeColumns(saved.columns));
+    setDraftColumns(cols);
+    setSortSource(defaultSortSource(cols, saved.sortedColumnNames));
+    setAddSource(catalogFieldsNotInUse(cols)[0]?.source || "");
+    const communities = normalizeAllowedCommunities(saved.allowedCommunities);
+    setLoadedCommunityMap(communities);
+    setAllCommunities(isAllCommunities(communities));
+    setSelectedCommunityKeys(selectedKeysFromMap(communities, communityCatalog));
+  }
+
+  async function persistDisplayFormatChanges(): Promise<DisplayFormat | null> {
+    let saved: DisplayFormat | null = null;
+    if (isNew || !writeKey || dirty) {
+      saved =
+        isNew || !writeKey
+          ? await createDisplayFormat(writeBody())
+          : await saveDisplayFormat(writeKey, writeBody());
+    }
+    const targetKey =
+      writeKey ||
+      saved?.name ||
+      saved?.internalName ||
+      normalizeDisplayFormatName(name);
+    if (isNew || !targetKey) {
+      return saved;
+    }
+    const baseMeta = {
+      name: detail?.name || detail?.internalName || targetKey,
+      label: detail?.label || detail?.displayName,
+      displayName: detail?.displayName || detail?.label,
+      description: detail?.description,
+    };
+    if (columnsDirty) {
+      const persistedColumns = reindexColumns(draftColumns);
+      const defaultSource = defaultSortSource(persistedColumns, sortSource);
+      const sortCol = persistedColumns.find(
+        (c) => columnSourceKey(c.source) === columnSourceKey(defaultSource),
+      );
+      const ascending = sortCol != null ? isColumnAscendingSort(sortCol) : true;
+      saved = await updateDisplayFormat(targetKey, {
+        ...baseMeta,
+        columns: persistedColumns,
+        sortedColumnNames: defaultSource || undefined,
+        ascendingSort: ascending,
+        descendingSort: !ascending,
+      });
+    }
+    if (communitiesDirty) {
+      saved = await updateDisplayFormat(targetKey, {
+        ...baseMeta,
+        allowedCommunities: toAllowedCommunitiesWriteBody(
+          allCommunities,
+          communityCatalog,
+          selectedCommunityKeys,
+        ),
+      });
+    }
+    return saved;
+  }
+
+  function isSaveReady(): boolean {
+    if (inflight.current || descriptionInflight.current || labelInflight.current) {
+      return false;
+    }
+    if (isNew) {
+      return canSave;
+    }
+    return (
+      !busy &&
+      !packaged &&
+      heldLock &&
+      anyDirty &&
+      !labelEditing &&
+      !descriptionEditing &&
+      isDisplayFormatWriteReady({ isNew: false, name })
+    );
+  }
+
   async function handleSave(): Promise<void> {
-    const canSaveAny = isNew
-      ? canSave
-      : !busy &&
-        !packaged &&
-        heldLock &&
-        anyDirty &&
-        !labelEditing &&
-        !descriptionEditing &&
-        isDisplayFormatWriteReady({ isNew: false, name });
-    if (
-      !canSaveAny ||
-      inflight.current ||
-      descriptionInflight.current ||
-      labelInflight.current
-    ) {
+    if (!isSaveReady()) {
       return;
     }
     inflight.current = true;
@@ -475,72 +554,9 @@ export function DisplayFormatDetailPanel({
     setError(null);
     setNotice(null);
     try {
-      let saved: DisplayFormat | null = null;
-      if (isNew || !writeKey || dirty) {
-        saved =
-          isNew || !writeKey
-            ? await createDisplayFormat(writeBody())
-            : await saveDisplayFormat(writeKey, writeBody());
-      }
-      const targetKey =
-        writeKey ||
-        saved?.name ||
-        saved?.internalName ||
-        normalizeDisplayFormatName(name);
-      if (!isNew && columnsDirty && targetKey) {
-        const persistedColumns = reindexColumns(draftColumns);
-        const defaultSource = defaultSortSource(persistedColumns, sortSource);
-        const sortCol = persistedColumns.find(
-          (c) => columnSourceKey(c.source) === columnSourceKey(defaultSource),
-        );
-        const ascending = sortCol != null ? isColumnAscendingSort(sortCol) : true;
-        saved = await updateDisplayFormat(targetKey, {
-          name: detail?.name || detail?.internalName || targetKey,
-          label: detail?.label || detail?.displayName,
-          displayName: detail?.displayName || detail?.label,
-          description: detail?.description,
-          columns: persistedColumns,
-          sortedColumnNames: defaultSource || undefined,
-          ascendingSort: ascending,
-          descendingSort: !ascending,
-        });
-      }
-      if (!isNew && communitiesDirty && targetKey) {
-        saved = await updateDisplayFormat(targetKey, {
-          name: detail?.name || detail?.internalName || targetKey,
-          label: detail?.label || detail?.displayName,
-          displayName: detail?.displayName || detail?.label,
-          description: detail?.description,
-          allowedCommunities: toAllowedCommunitiesWriteBody(
-            allCommunities,
-            communityCatalog,
-            selectedCommunityKeys,
-          ),
-        });
-      }
+      const saved = await persistDisplayFormatChanges();
       if (saved) {
-        setDetail(saved);
-        if (isNew) {
-          setCreatedKey(saved.name || saved.internalName || normalizeDisplayFormatName(name));
-        }
-        setName(saved.name || saved.internalName || name);
-        setLabel(saved.label || saved.displayName || "");
-        setLabelShown(storedDisplayFormatLabel(saved.label || saved.displayName));
-        setLabelEditing(false);
-        setLabelDraft("");
-        const savedDescription = storedDisplayFormatDescription(saved.description);
-        setDescription(savedDescription);
-        setDescriptionShown(savedDescription);
-        setDescriptionEditing(false);
-        setDescriptionDraft("");
-        const cols = reindexColumns(normalizeColumns(saved.columns));
-        setDraftColumns(cols);
-        setSortSource(defaultSortSource(cols, saved.sortedColumnNames));
-        setAddSource(catalogFieldsNotInUse(cols)[0]?.source || "");
-        const communities = normalizeAllowedCommunities(saved.allowedCommunities);
-        setLoadedCommunityMap(communities);
-        setAllCommunities(isAllCommunities(communities));
-        setSelectedCommunityKeys(selectedKeysFromMap(communities, communityCatalog));
+        applySavedFormatState(saved);
         if (isNew) {
           setNotice(DEV_MSG.DF_SAVED);
         } else {
