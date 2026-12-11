@@ -125,6 +125,16 @@ export const PackagesSection: React.FC = () => {
   const [modal, setModal] = useState<ActiveModal | null>(null);
 
   const mountedRef = useRef<boolean>(true);
+  const dialogRef = useRef<HTMLDivElement | null>(null);
+  const previousFocusRef = useRef<HTMLElement | null>(null);
+  const wasModalOpenRef = useRef<boolean>(false);
+
+  const isModalBusy =
+    modal !== null &&
+    ((modal.kind === "verify" && modal.loading) ||
+      (modal.kind === "uninstall" &&
+        (modal.step === "checking" || modal.step === "uninstalling")) ||
+      (modal.kind === "convert" && modal.step === "converting"));
 
   const loadPackages = useCallback(async () => {
     setLoading(true);
@@ -160,17 +170,61 @@ export const PackagesSection: React.FC = () => {
   }, [loadPackages]);
 
   useEffect(() => {
+    if (modal && !wasModalOpenRef.current) {
+      previousFocusRef.current =
+        document.activeElement instanceof HTMLElement
+          ? document.activeElement
+          : null;
+      wasModalOpenRef.current = true;
+      dialogRef.current?.focus();
+    } else if (!modal && wasModalOpenRef.current) {
+      wasModalOpenRef.current = false;
+      previousFocusRef.current?.focus();
+      previousFocusRef.current = null;
+    }
+  }, [modal]);
+
+  useEffect(() => {
     if (!modal) {
       return;
     }
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
-        setModal(null);
+        if (!isModalBusy) {
+          setModal(null);
+        }
+        return;
+      }
+      if (e.key === "Tab" && dialogRef.current) {
+        const focusables = Array.from(
+          dialogRef.current.querySelectorAll<HTMLElement>(
+            'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])',
+          ),
+        );
+        if (focusables.length === 0) {
+          e.preventDefault();
+          dialogRef.current.focus();
+          return;
+        }
+        const first = focusables[0];
+        const last = focusables[focusables.length - 1];
+        if (e.shiftKey) {
+          if (
+            document.activeElement === first ||
+            document.activeElement === dialogRef.current
+          ) {
+            e.preventDefault();
+            last.focus();
+          }
+        } else if (document.activeElement === last) {
+          e.preventDefault();
+          first.focus();
+        }
       }
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [modal]);
+  }, [modal, isModalBusy]);
 
   const filteredAndSorted = useMemo(() => {
     const q = filterText.trim().toLowerCase();
@@ -771,6 +825,8 @@ export const PackagesSection: React.FC = () => {
       {modal && modal.kind === "verify" && (
         <div className={styles.modalBackdrop}>
           <div
+            ref={dialogRef}
+            tabIndex={-1}
             role="dialog"
             aria-modal="true"
             aria-labelledby="packages-verify-title"
@@ -828,6 +884,8 @@ export const PackagesSection: React.FC = () => {
       {modal && modal.kind === "uninstall" && (
         <div className={styles.modalBackdrop}>
           <div
+            ref={dialogRef}
+            tabIndex={-1}
             role="dialog"
             aria-modal="true"
             aria-labelledby="packages-uninstall-title"
@@ -965,6 +1023,8 @@ export const PackagesSection: React.FC = () => {
       {modal && modal.kind === "convert" && (
         <div className={styles.modalBackdrop}>
           <div
+            ref={dialogRef}
+            tabIndex={-1}
             role="dialog"
             aria-modal="true"
             aria-labelledby="packages-convert-title"

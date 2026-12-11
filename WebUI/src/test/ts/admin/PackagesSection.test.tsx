@@ -243,4 +243,55 @@ describe("PackagesSection", () => {
       expect(screen.getByText("Converted to source.")).toBeDefined();
     });
   });
+
+  it("moves focus into dialog, restores focus on close, and blocks Escape while uninstall is busy", async () => {
+    let resolveDeps!: (val: packagesApi.UninstallMessages) => void;
+    vi.mocked(packagesApi.checkPackageDependencies).mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          resolveDeps = resolve;
+        }),
+    );
+    vi.mocked(packagesApi.uninstallPackage).mockResolvedValue({
+      status: 0,
+      messages: [
+        {
+          packageName: "acme.custom.widget",
+          type: "Success",
+          body: "Removed.",
+        },
+      ],
+    });
+
+    render(<PackagesSection />);
+    await waitFor(() => {
+      expect(screen.getByTestId("packages-table")).toBeDefined();
+    });
+
+    fireEvent.click(screen.getByTestId("package-select-acme.custom.widget"));
+    const uninstallBtn = screen.getByTestId("packages-uninstall-btn");
+    uninstallBtn.focus();
+    fireEvent.click(uninstallBtn);
+
+    const dialog = screen.getByTestId("packages-uninstall-dialog");
+    expect(document.activeElement).toBe(dialog);
+
+    // Start dependency check (remains pending)
+    fireEvent.click(screen.getByTestId("packages-uninstall-confirm"));
+
+    // Escape must NOT dismiss while checking dependencies
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(screen.getByTestId("packages-uninstall-dialog")).toBeDefined();
+
+    // Resolve dependencies with no warnings -> runs uninstall -> done
+    resolveDeps({ status: 0, messages: [] });
+    await waitFor(() => {
+      expect(screen.getByText("Removed.")).toBeDefined();
+    });
+
+    // Escape now dismisses and restores focus to the opener button
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(screen.queryByTestId("packages-uninstall-dialog")).toBeNull();
+    expect(document.activeElement).toBe(uninstallBtn);
+  });
 });
