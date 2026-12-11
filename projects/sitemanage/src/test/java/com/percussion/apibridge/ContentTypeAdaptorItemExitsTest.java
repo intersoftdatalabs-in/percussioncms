@@ -669,6 +669,70 @@ class ContentTypeAdaptorItemExitsTest {
     assertEquals(1, reused.getCondition().size());
   }
 
+  @Test
+  void validateReplaceItemExitsArgs_trimsValidInput() {
+    assertEquals("percPage", ContentTypeAdaptor.validateReplaceItemExitsArgs("  percPage  ", emptyBody()));
+  }
+
+  @Test
+  void validateReplaceItemExitsArgs_rejectsBlankAndWildcards() {
+    assertThrows(
+        IllegalArgumentException.class,
+        () -> ContentTypeAdaptor.validateReplaceItemExitsArgs("  ", emptyBody()));
+    assertThrows(
+        IllegalArgumentException.class,
+        () -> ContentTypeAdaptor.validateReplaceItemExitsArgs("perc*", emptyBody()));
+  }
+
+  @Test
+  void applyItemValidationRules_setsMaxErrorsAndRejectsNonPositive() {
+    when(editor.getValidationRules()).thenReturn(Collections.emptyIterator());
+    ContentTypeItemExits body = emptyBody();
+    body.setMaxErrorsToStopValidation(7);
+
+    ContentTypeAdaptor.applyItemValidationRules(editor, body);
+
+    ArgumentCaptor<PSValidationRules> cap = ArgumentCaptor.forClass(PSValidationRules.class);
+    verify(editor).setValidationRules(cap.capture());
+    assertEquals(7, cap.getValue().getMaxErrorsToStop());
+
+    body.setMaxErrorsToStopValidation(0);
+    assertThrows(
+        IllegalArgumentException.class,
+        () -> ContentTypeAdaptor.applyItemValidationRules(editor, body));
+  }
+
+  @Test
+  void applyPipeExits_nullPipeThrowsOnlyWhenNonEmptyExitsProvided() {
+    when(editor.getPipe()).thenReturn(null);
+    ContentTypeItemExits emptyExits = emptyBody();
+    emptyExits.setPreExits(List.of());
+    emptyExits.setPostExits(List.of());
+    ContentTypeAdaptor.applyPipeExits(editor, emptyExits);
+
+    ContentTypeItemExits withPost = emptyBody();
+    ContentTypeItemExit post = new ContentTypeItemExit();
+    post.setExtension("Java/global/percussion/generic/sys_PostProcess");
+    withPost.setPostExits(List.of(post));
+    assertThrows(
+        IllegalStateException.class, () -> ContentTypeAdaptor.applyPipeExits(editor, withPost));
+  }
+
+  @Test
+  void applyPipeExits_updatesPostExitsWhenPipePresent() {
+    PSPipe pipe = mock(PSPipe.class);
+    when(editor.getPipe()).thenReturn(pipe);
+    ContentTypeItemExits body = emptyBody();
+    ContentTypeItemExit post = new ContentTypeItemExit();
+    post.setExtension("Java/global/percussion/generic/sys_PostProcess");
+    body.setPostExits(List.of(post));
+
+    ContentTypeAdaptor.applyPipeExits(editor, body);
+
+    verify(pipe).setResultDataExtensions(any(PSExtensionCallSet.class));
+    verify(pipe, never()).setInputDataExtensions(any());
+  }
+
   private void stubHeldLock() throws Exception {
     PSObjectSummary summary = new PSObjectSummary();
     summary.setLocked(new PSObjectLockSummary("test-session", "test-user", 30));
