@@ -869,4 +869,35 @@ describe("WorkflowDetailPanel", () => {
     expect(afterSelect.value).toBe("Draft");
     expect(rolesInput.value).toBe("Admin");
   });
+
+  it("disables description input and save button while aggregate toolbar save is in flight", async () => {
+    getWorkflowDetail.mockResolvedValue(sampleDetail);
+    getWorkflowAllowedContentTypes.mockResolvedValue([]);
+    let resolveSave!: (value: { workflowName: string; workflowDescription: string }) => void;
+    updateWorkflowMock.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolveSave = resolve;
+        }),
+    );
+
+    render(<WorkflowDetailPanel name="Simple Workflow" onBack={() => undefined} />);
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-wf-lock-edit")).toBeTruthy();
+    });
+    fireEvent.click(screen.getByTestId("developer-wf-lock-edit"));
+    fireEvent.change(screen.getByTestId("developer-wf-description-input"), {
+      target: { value: "In-flight desc" },
+    });
+    fireEvent.click(screen.getByTestId("developer-wf-lock-save"));
+
+    expect(screen.getByTestId("developer-wf-description-input")).toBeDisabled();
+    expect(screen.getByTestId("developer-wf-description-save")).toBeDisabled();
+
+    resolveSave({ workflowName: "Simple Workflow", workflowDescription: "In-flight desc" });
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-wf-lock-edit")).not.toBeDisabled();
+    });
+    expect(screen.getByTestId("developer-wf-description-input")).toHaveValue("In-flight desc");
+  });
 });

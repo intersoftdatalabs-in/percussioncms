@@ -562,15 +562,28 @@ export function ActionMenuDetailPanel({
     setNotice(null);
     try {
       const creating = isNew || !writeKey;
+      let propsSaved: ActionMenu | null = null;
       let saved: ActionMenu | null = null;
       if (creating) {
         saved = await createActionMenu(identityBody());
       } else {
         if (dirty) {
-          saved = await saveActionMenu(writeKey, ui03Body());
+          propsSaved = await saveActionMenu(writeKey, ui03Body());
+          saved = propsSaved;
         }
         if (childrenDirty) {
-          saved = await saveActionMenuChildren(writeKey, toChildWriteBody(draftChildren));
+          try {
+            saved = await saveActionMenuChildren(writeKey, toChildWriteBody(draftChildren));
+          } catch (childErr: unknown) {
+            if (propsSaved) {
+              const propsPersistedName = (propsSaved.name || "").trim() || name;
+              setDetail(propsSaved);
+              hydrate(propsSaved, propsPersistedName, true);
+              onSaved?.(propsSaved);
+              setNotice(DEV_MSG.AM_PARTIAL_PROPS_SAVED);
+            }
+            throw childErr;
+          }
         }
       }
       if (!saved) {

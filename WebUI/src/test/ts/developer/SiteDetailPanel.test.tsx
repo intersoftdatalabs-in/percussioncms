@@ -319,4 +319,33 @@ describe("SiteDetailPanel", () => {
     });
     expect(screen.getByTestId("developer-site-description-input")).toBeDisabled();
   });
+
+  it("preserves unsaved edits across parent prop refresh while locked and resets on siteKey change", () => {
+    const { rerender } = render(
+      <SiteDetailPanel site={sampleSite} onBack={() => undefined} />,
+    );
+    fireEvent.click(screen.getByTestId("developer-site-lock-edit"));
+    fireEvent.change(screen.getByTestId("developer-site-description-input"), {
+      target: { value: "Unsaved local edit" },
+    });
+
+    rerender(
+      <SiteDetailPanel
+        site={{ ...sampleSite, description: "Parent refreshed desc" }}
+        onBack={() => undefined}
+      />,
+    );
+    expect(screen.getByTestId("developer-site-description-input")).toHaveValue(
+      "Unsaved local edit",
+    );
+
+    rerender(
+      <SiteDetailPanel
+        site={{ ...sampleSite, siteId: 99, name: "OtherSite", description: "Other desc" }}
+        onBack={() => undefined}
+      />,
+    );
+    expect(screen.getByTestId("developer-site-description-input")).toHaveValue("Other desc");
+    expect(screen.getByTestId("developer-site-description-input")).toBeDisabled();
+  });
 });

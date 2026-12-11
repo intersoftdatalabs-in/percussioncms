@@ -2095,6 +2095,8 @@ export const DEV_MSG_KEYS = {
     "perc.ui.developer@Required. Unique, no spaces, wildcards, or path characters.",
   AM_NAME_READONLY: "perc.ui.developer@Name cannot be changed after the action menu is created.",
   AM_SAVE_ERROR: "perc.ui.developer@Could not save action menu.",
+  AM_PARTIAL_PROPS_SAVED:
+    "perc.ui.developer@Action menu properties were saved, but saving child menus failed.",
   AM_DELETE_ERROR: "perc.ui.developer@Could not delete action menu.",
   AM_DELETE_CONFIRM: "perc.ui.developer@Delete this action menu?",
   AM_SAVED: "perc.ui.developer@Action menu saved.",

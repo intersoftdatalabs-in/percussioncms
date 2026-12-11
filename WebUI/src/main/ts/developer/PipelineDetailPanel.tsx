@@ -1594,6 +1594,7 @@ export function PipelineDetailPanel({
       return true;
     } catch (err: unknown) {
       if (isApiError(err) && err.status === 409) {
+        draftSnapshotRef.current = null;
         setHeldLock(false);
         setLockInfo(null);
         setLockConflict({ locker: extractLockLocker(err) });
@@ -1652,6 +1653,7 @@ export function PipelineDetailPanel({
       return true;
     } catch (err: unknown) {
       if (isApiError(err) && err.status === 409) {
+        draftSnapshotRef.current = null;
         setHeldLock(false);
         setLockInfo(null);
         setLockConflict({ locker: extractLockLocker(err) });
@@ -1790,6 +1792,7 @@ export function PipelineDetailPanel({
       return true;
     } catch (err: unknown) {
       if (isApiError(err) && err.status === 409) {
+        draftSnapshotRef.current = null;
         setHeldLock(false);
         setLockInfo(null);
         setLockConflict({ locker: extractLockLocker(err) });
@@ -1841,6 +1844,7 @@ export function PipelineDetailPanel({
       return true;
     } catch (err: unknown) {
       if (isApiError(err) && err.status === 409) {
+        draftSnapshotRef.current = null;
         setHeldLock(false);
         setLockInfo(null);
         setLockConflict({ locker: extractLockLocker(err) });
@@ -1913,6 +1917,7 @@ export function PipelineDetailPanel({
       return true;
     } catch (err: unknown) {
       if (isApiError(err) && err.status === 409) {
+        draftSnapshotRef.current = null;
         setHeldLock(false);
         setLockInfo(null);
         setLockConflict({ locker: extractLockLocker(err) });
@@ -1971,6 +1976,7 @@ export function PipelineDetailPanel({
       return true;
     } catch (err: unknown) {
       if (isApiError(err) && err.status === 409) {
+        draftSnapshotRef.current = null;
         setHeldLock(false);
         setLockInfo(null);
         setLockConflict({ locker: extractLockLocker(err) });
@@ -2018,6 +2024,7 @@ export function PipelineDetailPanel({
       return true;
     } catch (err: unknown) {
       if (isApiError(err) && err.status === 409) {
+        draftSnapshotRef.current = null;
         setHeldLock(false);
         setLockInfo(null);
         setLockConflict({ locker: extractLockLocker(err) });
@@ -2074,6 +2081,7 @@ export function PipelineDetailPanel({
       return true;
     } catch (err: unknown) {
       if (isApiError(err) && err.status === 409) {
+        draftSnapshotRef.current = null;
         setHeldLock(false);
         setLockInfo(null);
         setLockConflict({ locker: extractLockLocker(err) });
@@ -2182,6 +2190,7 @@ export function PipelineDetailPanel({
       return true;
     } catch (err: unknown) {
       if (isApiError(err) && err.status === 409) {
+        draftSnapshotRef.current = null;
         setHeldLock(false);
         setLockInfo(null);
         setLockConflict({ locker: extractLockLocker(err) });
@@ -2273,6 +2282,7 @@ export function PipelineDetailPanel({
       return true;
     } catch (err: unknown) {
       if (isApiError(err) && err.status === 409) {
+        draftSnapshotRef.current = null;
         setHeldLock(false);
         setLockInfo(null);
         setLockConflict({ locker: extractLockLocker(err) });

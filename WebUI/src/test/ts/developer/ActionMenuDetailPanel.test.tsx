@@ -1110,4 +1110,51 @@ describe("ActionMenuDetailPanel", () => {
     });
     expect(screen.getByTestId("developer-am-label")).toBeDisabled();
   });
+
+  it("applies persisted properties when properties save succeeds and children save fails", async () => {
+    const parentMenu = {
+      name: "ParentMenu",
+      label: "Old Label",
+      menuType: "MENU",
+      url: "",
+      properties: [],
+      children: [],
+    };
+    listActionMenusMock.mockResolvedValue([parentMenu, { name: "ChildA", label: "Child A" }]);
+    getActionMenuDetailMock.mockResolvedValue(parentMenu);
+    saveActionMenuMock.mockResolvedValueOnce({ ...parentMenu, label: "New Label" });
+    saveActionMenuChildrenMock.mockRejectedValueOnce({
+      status: 500,
+      statusText: "Server Error",
+      body: { message: "Children write failed" },
+    });
+    const onSaved = vi.fn();
+
+    render(
+      <ActionMenuDetailPanel idOrName="ParentMenu" onBack={() => undefined} onSaved={onSaved} />,
+    );
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-am-lock-edit")).toBeTruthy();
+    });
+    fireEvent.click(screen.getByTestId("developer-am-lock-edit"));
+    fireEvent.change(screen.getByTestId("developer-am-label"), {
+      target: { value: "New Label" },
+    });
+    fireEvent.change(screen.getByTestId("developer-am-child-source"), {
+      target: { value: "ChildA" },
+    });
+    fireEvent.click(screen.getByTestId("developer-am-child-add"));
+    fireEvent.click(screen.getByTestId("developer-am-lock-save"));
+
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-am-detail-error").textContent).toContain(
+        "Children write failed",
+      );
+    });
+    expect(screen.getByText(DEV_MSG.AM_PARTIAL_PROPS_SAVED)).toBeTruthy();
+    expect(onSaved).toHaveBeenCalledWith(expect.objectContaining({ label: "New Label" }));
+
+    fireEvent.click(screen.getByTestId("developer-am-lock-cancel"));
+    expect(screen.getByTestId("developer-am-label")).toHaveValue("New Label");
+  });
 });

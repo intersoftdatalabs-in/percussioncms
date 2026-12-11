@@ -88,7 +88,18 @@ export function SiteDetailPanel({
   const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false);
   const inflight = useRef(false);
 
+  const prevSiteKeyRef = useRef(siteKey);
+
   useEffect(() => {
+    const keyChanged = prevSiteKeyRef.current !== siteKey;
+    prevSiteKeyRef.current = siteKey;
+    if (keyChanged) {
+      setHeldLock(false);
+      setLockInfo(null);
+      setLockConflict(null);
+    } else if (heldLock) {
+      return;
+    }
     setDescription(site.description || "");
     setBaseUrl(site.baseUrl || "");
     setWorkflowName(site.workflowName || "");
@@ -96,12 +107,6 @@ export function SiteDetailPanel({
     setBaselineBaseUrl(site.baseUrl || "");
     setBaselineWorkflowName(site.workflowName || "");
   }, [site.description, site.baseUrl, site.workflowName, siteKey]);
-
-  useEffect(() => {
-    setHeldLock(false);
-    setLockInfo(null);
-    setLockConflict(null);
-  }, [siteKey]);
 
   useEffect(() => {
     let cancelled = false;
