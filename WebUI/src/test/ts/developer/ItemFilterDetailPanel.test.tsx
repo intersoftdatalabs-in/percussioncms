@@ -359,12 +359,15 @@ describe("ItemFilterDetailPanel", () => {
       />,
     );
     await waitFor(() => {
-      expect(screen.getByTestId("developer-if-description")).toBeTruthy();
+      expect(screen.getByTestId("developer-if-lock-edit")).toBeTruthy();
     });
+    expect((screen.getByTestId("developer-if-description") as HTMLInputElement).disabled).toBe(true);
+    fireEvent.click(screen.getByTestId("developer-if-lock-edit"));
+    expect((screen.getByTestId("developer-if-description") as HTMLInputElement).disabled).toBe(false);
     fireEvent.change(screen.getByTestId("developer-if-description"), {
       target: { value: "Updated public" },
     });
-    fireEvent.click(screen.getByTestId("developer-if-save"));
+    fireEvent.click(screen.getByTestId("developer-if-lock-save"));
     await waitFor(() => {
       expect(onSaved).toHaveBeenCalled();
     });
@@ -405,8 +408,9 @@ describe("ItemFilterDetailPanel", () => {
       />,
     );
     await waitFor(() => {
-      expect(screen.getByTestId("developer-if-rules-empty")).toBeTruthy();
+      expect(screen.getByTestId("developer-if-lock-edit")).toBeTruthy();
     });
+    fireEvent.click(screen.getByTestId("developer-if-lock-edit"));
     fireEvent.click(screen.getByTestId("developer-if-rule-add"));
     expect(screen.getByTestId("developer-if-rule-row-0")).toBeTruthy();
     fireEvent.change(screen.getByTestId("developer-if-rule-name-0"), {
@@ -421,7 +425,7 @@ describe("ItemFilterDetailPanel", () => {
     fireEvent.change(screen.getByTestId("developer-if-rule-param-value-0-0"), {
       target: { value: "y" },
     });
-    fireEvent.click(screen.getByTestId("developer-if-save"));
+    fireEvent.click(screen.getByTestId("developer-if-lock-save"));
     await waitFor(() => {
       expect(onSaved).toHaveBeenCalled();
     });
@@ -439,9 +443,10 @@ describe("ItemFilterDetailPanel", () => {
 
     onSaved.mockClear();
     updateItemFilter.mockResolvedValue({ ...sampleDetail, rules: [] });
+    fireEvent.click(screen.getByTestId("developer-if-lock-edit"));
     fireEvent.click(screen.getByTestId("developer-if-rules-clear"));
     expect(screen.getByTestId("developer-if-rules-empty")).toBeTruthy();
-    fireEvent.click(screen.getByTestId("developer-if-save"));
+    fireEvent.click(screen.getByTestId("developer-if-lock-save"));
     await waitFor(() => {
       expect(onSaved).toHaveBeenCalled();
     });
@@ -458,11 +463,12 @@ describe("ItemFilterDetailPanel", () => {
       <ItemFilterDetailPanel idOrName="publicItems" onBack={() => undefined} />,
     );
     await waitFor(() => {
-      expect(screen.getByTestId("developer-if-rule-row-0")).toBeTruthy();
+      expect(screen.getByTestId("developer-if-lock-edit")).toBeTruthy();
     });
+    fireEvent.click(screen.getByTestId("developer-if-lock-edit"));
     fireEvent.click(screen.getByTestId("developer-if-rule-remove-0"));
     expect(screen.getByTestId("developer-if-rules-empty")).toBeTruthy();
-    fireEvent.click(screen.getByTestId("developer-if-save"));
+    fireEvent.click(screen.getByTestId("developer-if-lock-save"));
     await waitFor(() => {
       expect(updateItemFilter).toHaveBeenCalledWith(
         "publicItems",
@@ -496,5 +502,57 @@ describe("ItemFilterDetailPanel", () => {
   it("does not show delete on create", () => {
     render(<ItemFilterDetailPanel idOrName={null} onBack={() => undefined} />);
     expect(screen.queryByTestId("developer-if-delete")).toBeNull();
+  });
+
+  it("discards unsaved description and rule edits on Cancel and shows lock toast", async () => {
+    getItemFilterDetail.mockResolvedValue(sampleDetail);
+    render(<ItemFilterDetailPanel idOrName="publicItems" onBack={() => undefined} />);
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-if-lock-edit")).toBeTruthy();
+    });
+    fireEvent.click(screen.getByTestId("developer-if-lock-edit"));
+    fireEvent.click(screen.getByTestId("developer-if-lock-icon"));
+    expect(screen.getByTestId("developer-if-lock-toast")).toBeTruthy();
+    fireEvent.change(screen.getByTestId("developer-if-description"), {
+      target: { value: "Unsaved desc" },
+    });
+    fireEvent.click(screen.getByTestId("developer-if-rules-clear"));
+    expect(screen.getByTestId("developer-if-rules-empty")).toBeTruthy();
+    fireEvent.click(screen.getByTestId("developer-if-lock-cancel"));
+    expect((screen.getByTestId("developer-if-description") as HTMLInputElement).value).toBe(
+      "Public content filter",
+    );
+    expect((screen.getByTestId("developer-if-description") as HTMLInputElement).disabled).toBe(
+      true,
+    );
+    expect(screen.getByTestId("developer-if-rule-row-0")).toBeTruthy();
+    expect(screen.getByTestId("developer-if-editor-notice").textContent).toBe(
+      DEV_MSG.LOCK_EDIT_DISCARDED,
+    );
+  });
+
+  it("releases lock and offers Retry on 409 conflict", async () => {
+    getItemFilterDetail.mockResolvedValue(sampleDetail);
+    updateItemFilter.mockRejectedValueOnce({ status: 409, statusText: "Conflict", body: { locker: "editor2" } });
+    render(<ItemFilterDetailPanel idOrName="publicItems" onBack={() => undefined} />);
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-if-lock-edit")).toBeTruthy();
+    });
+    fireEvent.click(screen.getByTestId("developer-if-lock-edit"));
+    fireEvent.change(screen.getByTestId("developer-if-description"), {
+      target: { value: "Updated desc" },
+    });
+    fireEvent.click(screen.getByTestId("developer-if-lock-save"));
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-if-lock-retry")).toBeTruthy();
+    });
+    expect((screen.getByTestId("developer-if-lock-edit") as HTMLButtonElement).disabled).toBe(
+      true,
+    );
+    fireEvent.click(screen.getByTestId("developer-if-lock-retry"));
+    expect(screen.queryByTestId("developer-if-lock-retry")).toBeNull();
+    expect((screen.getByTestId("developer-if-lock-cancel") as HTMLButtonElement).disabled).toBe(
+      false,
+    );
   });
 });

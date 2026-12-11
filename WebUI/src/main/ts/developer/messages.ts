@@ -195,6 +195,12 @@ export const DEV_MSG_KEYS = {
   LOCK_EDIT_CONFLICT_ERROR: "perc.ui.developer@Could not start editing: locked by {0}.",
   LOCK_SAVED_RELEASED: "perc.ui.developer@Saved. Lock released.",
   LOCK_EDIT_DISCARDED: "perc.ui.developer@Changes discarded. Lock released.",
+  COMM_LOCK_TOOLBAR: "perc.ui.developer@Community edit session",
+  CTL_LOCK_TOOLBAR: "perc.ui.developer@Control edit session",
+  DF_LOCK_TOOLBAR: "perc.ui.developer@Display format edit session",
+  EX_LOCK_TOOLBAR: "perc.ui.developer@Extension edit session",
+  IF_LOCK_TOOLBAR: "perc.ui.developer@Item filter edit session",
+  LOC_LOCK_TOOLBAR: "perc.ui.developer@Locale edit session",
   CT_LOADING: "perc.ui.developer@Loading content types...",
   CT_EMPTY: "perc.ui.developer@No content types returned.",
   CT_EMPTY_HINT:

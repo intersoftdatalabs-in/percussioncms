@@ -83,7 +83,7 @@ describe("ItemFiltersPanel", () => {
     expect(
       (screen.getByTestId("developer-if-rule-name-0") as HTMLInputElement).value,
     ).toBe("sys_IsPublic");
-    expect(screen.getByTestId("developer-if-save")).toBeTruthy();
+    expect(screen.getByTestId("developer-if-lock-save")).toBeTruthy();
     expect(screen.getByTestId("developer-if-delete")).toBeTruthy();
   });
 

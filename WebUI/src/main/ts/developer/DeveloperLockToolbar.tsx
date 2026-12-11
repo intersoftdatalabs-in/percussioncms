@@ -15,6 +15,7 @@
  */
 
 import React, { useState } from "react";
+import { isApiError } from "../api/client";
 import { catalogColors } from "./catalogStyles";
 import { DEV_MSG } from "./messages";
 
@@ -104,6 +105,49 @@ export function fillLockTemplate(template: string, args: unknown[]): string {
     }
     return token;
   });
+}
+
+function lockerFromText(text: string): string | null {
+  const m = /locked by ([A-Za-z0-9_@.\-]+)/i.exec(text || "");
+  return m ? m[1] : null;
+}
+
+function lockerFromRecord(rec: Record<string, unknown>): string | null {
+  for (const key of ["locker", "lockedBy", "user", "owner"]) {
+    const v = rec[key];
+    if (typeof v === "string" && v.trim()) {
+      return v.trim();
+    }
+  }
+  for (const v of Object.values(rec)) {
+    if (typeof v === "string") {
+      const found = lockerFromText(v);
+      if (found) {
+        return found;
+      }
+    } else if (v != null && typeof v === "object" && !Array.isArray(v)) {
+      const found = lockerFromRecord(v as Record<string, unknown>);
+      if (found) {
+        return found;
+      }
+    }
+  }
+  return null;
+}
+
+/** Extract lock-owner name from a 409 lock-conflict error when present. */
+export function extractLockLocker(err: unknown): string | null {
+  if (!isApiError(err)) {
+    return err instanceof Error ? lockerFromText(err.message) : null;
+  }
+  const body = err.body as unknown;
+  if (typeof body === "string") {
+    return lockerFromText(body);
+  }
+  if (body != null && typeof body === "object" && !Array.isArray(body)) {
+    return lockerFromRecord(body as Record<string, unknown>);
+  }
+  return null;
 }
 
 function LockGlyph({ locked }: { locked: boolean }): React.ReactElement {

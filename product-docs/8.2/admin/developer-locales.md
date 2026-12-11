@@ -16,8 +16,9 @@ from this chrome. The language string is required on create and **cannot be
 renamed** later.
 
 When editing an existing locale, the detail view uses a Workbench-style
-multi-tab editor with a sticky header, sticky Save/Cancel/Delete toolbar, and
-three tabs:
+multi-tab editor with a sticky header, sticky **Edit / Save / Cancel** toolbar
+with an interactive lock-status icon (hover for lock user and time, click for a
+toast with lock user, lock time, and last-save timestamp), and three tabs:
 
 - **General** — Language string (read-only), label, description, enabled
   status, base-locale and content-usable flags, inline property editors for

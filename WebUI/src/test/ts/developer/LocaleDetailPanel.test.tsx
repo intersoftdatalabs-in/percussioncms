@@ -251,8 +251,11 @@ describe("LocaleDetailPanel", () => {
     expect((screen.getByTestId("developer-loc-language") as HTMLInputElement).disabled).toBe(
       true,
     );
-    expect((screen.getByTestId("developer-loc-save") as HTMLButtonElement).disabled).toBe(
+    expect((screen.getByTestId("developer-loc-lock-edit") as HTMLButtonElement).disabled).toBe(
       false,
+    );
+    expect((screen.getByTestId("developer-loc-lock-save") as HTMLButtonElement).disabled).toBe(
+      true,
     );
   });
 
@@ -434,8 +437,9 @@ describe("LocaleDetailPanel", () => {
       "developer-loc-content-usable",
     )) as HTMLInputElement;
     expect(box.checked).toBe(true);
+    fireEvent.click(screen.getByTestId("developer-loc-lock-edit"));
     fireEvent.click(box);
-    fireEvent.click(screen.getByTestId("developer-loc-save"));
+    fireEvent.click(screen.getByTestId("developer-loc-lock-save"));
     await waitFor(() => {
       expect(updateLocale).toHaveBeenCalled();
     });
@@ -470,10 +474,11 @@ describe("LocaleDetailPanel", () => {
     await waitFor(() => {
       expect(screen.getByTestId("developer-loc-label")).toBeTruthy();
     });
+    fireEvent.click(screen.getByTestId("developer-loc-lock-edit"));
     fireEvent.change(screen.getByTestId("developer-loc-label"), {
       target: { value: "US English" },
     });
-    fireEvent.click(screen.getByTestId("developer-loc-save"));
+    fireEvent.click(screen.getByTestId("developer-loc-lock-save"));
     await waitFor(() => {
       expect(onSaved).toHaveBeenCalled();
     });
@@ -501,6 +506,7 @@ describe("LocaleDetailPanel", () => {
     await waitFor(() => {
       expect(screen.getByTestId("developer-loc-set-label-edit")).toBeTruthy();
     });
+    fireEvent.click(screen.getByTestId("developer-loc-lock-edit"));
     fireEvent.click(screen.getByTestId("developer-loc-set-label-edit"));
     fireEvent.change(screen.getByTestId("developer-loc-set-label-input"), {
       target: { value: "Blocked Gate" },
@@ -540,6 +546,7 @@ describe("LocaleDetailPanel", () => {
     await waitFor(() => {
       expect(screen.getByTestId("developer-loc-format-enable")).toBeTruthy();
     });
+    fireEvent.click(screen.getByTestId("developer-loc-lock-edit"));
     fireEvent.click(screen.getByTestId("developer-loc-format-enable"));
     fireEvent.change(screen.getByTestId("developer-loc-fmt-date"), {
       target: { value: "yyyy-MM-dd" },
@@ -547,7 +554,7 @@ describe("LocaleDetailPanel", () => {
     fireEvent.change(screen.getByTestId("developer-loc-fmt-dir"), {
       target: { value: "ltr" },
     });
-    fireEvent.click(screen.getByTestId("developer-loc-save"));
+    fireEvent.click(screen.getByTestId("developer-loc-lock-save"));
     await waitFor(() => {
       expect(onSaved).toHaveBeenCalled();
     });
@@ -574,8 +581,9 @@ describe("LocaleDetailPanel", () => {
     await waitFor(() => {
       expect(screen.getByTestId("developer-loc-format-enable")).toBeTruthy();
     });
+    fireEvent.click(screen.getByTestId("developer-loc-lock-edit"));
     fireEvent.click(screen.getByTestId("developer-loc-format-enable"));
-    fireEvent.click(screen.getByTestId("developer-loc-save"));
+    fireEvent.click(screen.getByTestId("developer-loc-lock-save"));
     await waitFor(() => {
       expect(updateLocale).toHaveBeenCalled();
     });
@@ -596,9 +604,11 @@ describe("LocaleDetailPanel", () => {
     });
     render(<LocaleDetailPanel idOrLang="en-us" onBack={() => undefined} />);
     await waitFor(() => {
-      expect(screen.getByTestId("developer-loc-save")).toBeTruthy();
+      expect(screen.getByTestId("developer-loc-lock-save")).toBeTruthy();
     });
-    fireEvent.click(screen.getByTestId("developer-loc-save"));
+    fireEvent.click(screen.getByTestId("developer-loc-lock-edit"));
+    fireEvent.change(screen.getByTestId("developer-loc-label"), { target: { value: "English (US)" } });
+    fireEvent.click(screen.getByTestId("developer-loc-lock-save"));
     await waitFor(() => {
       expect(screen.getByTestId("developer-loc-detail-error")).toBeTruthy();
     });
@@ -617,9 +627,11 @@ describe("LocaleDetailPanel", () => {
     });
     render(<LocaleDetailPanel idOrLang="en-us" onBack={() => undefined} />);
     await waitFor(() => {
-      expect(screen.getByTestId("developer-loc-save")).toBeTruthy();
+      expect(screen.getByTestId("developer-loc-lock-save")).toBeTruthy();
     });
-    fireEvent.click(screen.getByTestId("developer-loc-save"));
+    fireEvent.click(screen.getByTestId("developer-loc-lock-edit"));
+    fireEvent.change(screen.getByTestId("developer-loc-label"), { target: { value: "English (US)" } });
+    fireEvent.click(screen.getByTestId("developer-loc-lock-save"));
     await waitFor(() => {
       expect(screen.getByTestId("developer-loc-detail-error")).toBeTruthy();
     });
@@ -638,9 +650,11 @@ describe("LocaleDetailPanel", () => {
     });
     render(<LocaleDetailPanel idOrLang="en-us" onBack={() => undefined} />);
     await waitFor(() => {
-      expect(screen.getByTestId("developer-loc-save")).toBeTruthy();
+      expect(screen.getByTestId("developer-loc-lock-save")).toBeTruthy();
     });
-    fireEvent.click(screen.getByTestId("developer-loc-save"));
+    fireEvent.click(screen.getByTestId("developer-loc-lock-edit"));
+    fireEvent.change(screen.getByTestId("developer-loc-label"), { target: { value: "English (US)" } });
+    fireEvent.click(screen.getByTestId("developer-loc-lock-save"));
     await waitFor(() => {
       expect(screen.getByTestId("developer-loc-detail-error")).toBeTruthy();
     });
@@ -790,6 +804,7 @@ describe("LocaleDetailPanel", () => {
         screen.getByTestId("developer-loc-set-description-text").getAttribute("data-loc-description"),
       ).toBe("US English");
     });
+    fireEvent.click(screen.getByTestId("developer-loc-lock-edit"));
     fireEvent.click(screen.getByTestId("developer-loc-set-description-edit"));
     fireEvent.click(screen.getByTestId("developer-loc-set-description-save"));
     expect(updateLocale).not.toHaveBeenCalled();
@@ -844,6 +859,7 @@ describe("LocaleDetailPanel", () => {
     await waitFor(() => {
       expect(screen.getByTestId("developer-loc-set-description-edit")).toBeTruthy();
     });
+    fireEvent.click(screen.getByTestId("developer-loc-lock-edit"));
     fireEvent.click(screen.getByTestId("developer-loc-set-description-edit"));
     fireEvent.change(screen.getByTestId("developer-loc-set-description-input"), {
       target: { value: "   " },
@@ -900,6 +916,7 @@ describe("LocaleDetailPanel", () => {
     await waitFor(() => {
       expect(screen.getByTestId("developer-loc-set-description-edit")).toBeTruthy();
     });
+    fireEvent.click(screen.getByTestId("developer-loc-lock-edit"));
     fireEvent.click(screen.getByTestId("developer-loc-set-description-edit"));
     fireEvent.change(screen.getByTestId("developer-loc-set-description-input"), {
       target: { value: "note" },
@@ -931,6 +948,7 @@ describe("LocaleDetailPanel", () => {
         "English",
       );
     });
+    fireEvent.click(screen.getByTestId("developer-loc-lock-edit"));
     fireEvent.click(screen.getByTestId("developer-loc-set-label-edit"));
     fireEvent.click(screen.getByTestId("developer-loc-set-label-save"));
     expect(updateLocale).not.toHaveBeenCalled();
@@ -986,6 +1004,7 @@ describe("LocaleDetailPanel", () => {
     await waitFor(() => {
       expect(screen.getByTestId("developer-loc-set-label-edit")).toBeTruthy();
     });
+    fireEvent.click(screen.getByTestId("developer-loc-lock-edit"));
     fireEvent.click(screen.getByTestId("developer-loc-set-label-edit"));
     fireEvent.change(screen.getByTestId("developer-loc-set-label-input"), {
       target: { value: "   " },
@@ -1036,6 +1055,7 @@ describe("LocaleDetailPanel", () => {
     await waitFor(() => {
       expect(screen.getByTestId("developer-loc-set-label-edit")).toBeTruthy();
     });
+    fireEvent.click(screen.getByTestId("developer-loc-lock-edit"));
     fireEvent.click(screen.getByTestId("developer-loc-set-label-edit"));
     fireEvent.change(screen.getByTestId("developer-loc-set-label-input"), {
       target: { value: "US English" },
@@ -1074,6 +1094,7 @@ describe("LocaleDetailPanel", () => {
           .getAttribute("data-loc-date-pattern"),
       ).toBe("MM/dd/yyyy");
     });
+    fireEvent.click(screen.getByTestId("developer-loc-lock-edit"));
     fireEvent.click(screen.getByTestId("developer-loc-set-date-pattern-edit"));
     fireEvent.click(screen.getByTestId("developer-loc-set-date-pattern-save"));
     expect(updateLocale).not.toHaveBeenCalled();
@@ -1146,6 +1167,7 @@ describe("LocaleDetailPanel", () => {
     await waitFor(() => {
       expect(screen.getByTestId("developer-loc-set-date-pattern-edit")).toBeTruthy();
     });
+    fireEvent.click(screen.getByTestId("developer-loc-lock-edit"));
     fireEvent.click(screen.getByTestId("developer-loc-set-date-pattern-edit"));
     fireEvent.change(screen.getByTestId("developer-loc-set-date-pattern-input"), {
       target: { value: "   " },
@@ -1204,6 +1226,7 @@ describe("LocaleDetailPanel", () => {
     await waitFor(() => {
       expect(screen.getByTestId("developer-loc-set-date-pattern-edit")).toBeTruthy();
     });
+    fireEvent.click(screen.getByTestId("developer-loc-lock-edit"));
     fireEvent.click(screen.getByTestId("developer-loc-set-date-pattern-edit"));
     fireEvent.change(screen.getByTestId("developer-loc-set-date-pattern-input"), {
       target: { value: "yyyy-MM-dd" },
@@ -1242,6 +1265,7 @@ describe("LocaleDetailPanel", () => {
           .getAttribute("data-loc-time-pattern"),
       ).toBe("HH:mm:ss");
     });
+    fireEvent.click(screen.getByTestId("developer-loc-lock-edit"));
     fireEvent.click(screen.getByTestId("developer-loc-set-time-pattern-edit"));
     fireEvent.click(screen.getByTestId("developer-loc-set-time-pattern-save"));
     expect(updateLocale).not.toHaveBeenCalled();
@@ -1317,6 +1341,7 @@ describe("LocaleDetailPanel", () => {
     await waitFor(() => {
       expect(screen.getByTestId("developer-loc-set-time-pattern-edit")).toBeTruthy();
     });
+    fireEvent.click(screen.getByTestId("developer-loc-lock-edit"));
     fireEvent.click(screen.getByTestId("developer-loc-set-time-pattern-edit"));
     fireEvent.change(screen.getByTestId("developer-loc-set-time-pattern-input"), {
       target: { value: "   " },
@@ -1377,6 +1402,7 @@ describe("LocaleDetailPanel", () => {
     await waitFor(() => {
       expect(screen.getByTestId("developer-loc-set-time-pattern-edit")).toBeTruthy();
     });
+    fireEvent.click(screen.getByTestId("developer-loc-lock-edit"));
     fireEvent.click(screen.getByTestId("developer-loc-set-time-pattern-edit"));
     fireEvent.change(screen.getByTestId("developer-loc-set-time-pattern-input"), {
       target: { value: "hh:mm a" },
@@ -1418,6 +1444,7 @@ describe("LocaleDetailPanel", () => {
           .getAttribute("data-loc-date-time-pattern"),
       ).toBe("MM/dd/yyyy HH:mm:ss");
     });
+    fireEvent.click(screen.getByTestId("developer-loc-lock-edit"));
     fireEvent.click(screen.getByTestId("developer-loc-set-date-time-pattern-edit"));
     fireEvent.click(screen.getByTestId("developer-loc-set-date-time-pattern-save"));
     expect(updateLocale).not.toHaveBeenCalled();
@@ -1496,6 +1523,7 @@ describe("LocaleDetailPanel", () => {
     await waitFor(() => {
       expect(screen.getByTestId("developer-loc-set-date-time-pattern-edit")).toBeTruthy();
     });
+    fireEvent.click(screen.getByTestId("developer-loc-lock-edit"));
     fireEvent.click(screen.getByTestId("developer-loc-set-date-time-pattern-edit"));
     fireEvent.change(screen.getByTestId("developer-loc-set-date-time-pattern-input"), {
       target: { value: "   " },
@@ -1564,6 +1592,7 @@ describe("LocaleDetailPanel", () => {
     await waitFor(() => {
       expect(screen.getByTestId("developer-loc-set-date-time-pattern-edit")).toBeTruthy();
     });
+    fireEvent.click(screen.getByTestId("developer-loc-lock-edit"));
     fireEvent.click(screen.getByTestId("developer-loc-set-date-time-pattern-edit"));
     fireEvent.change(screen.getByTestId("developer-loc-set-date-time-pattern-input"), {
       target: { value: "yyyy-MM-dd HH:mm:ss" },
@@ -1603,6 +1632,7 @@ describe("LocaleDetailPanel", () => {
         screen.getByTestId("developer-loc-set-decimal-sep-text").getAttribute("data-loc-decimal-sep"),
       ).toBe(".");
     });
+    fireEvent.click(screen.getByTestId("developer-loc-lock-edit"));
     fireEvent.click(screen.getByTestId("developer-loc-set-decimal-sep-edit"));
     fireEvent.click(screen.getByTestId("developer-loc-set-decimal-sep-save"));
     expect(updateLocale).not.toHaveBeenCalled();
@@ -1677,6 +1707,7 @@ describe("LocaleDetailPanel", () => {
     await waitFor(() => {
       expect(screen.getByTestId("developer-loc-set-decimal-sep-edit")).toBeTruthy();
     });
+    fireEvent.click(screen.getByTestId("developer-loc-lock-edit"));
     fireEvent.click(screen.getByTestId("developer-loc-set-decimal-sep-edit"));
     fireEvent.change(screen.getByTestId("developer-loc-set-decimal-sep-input"), {
       target: { value: "   " },
@@ -1738,6 +1769,7 @@ describe("LocaleDetailPanel", () => {
     await waitFor(() => {
       expect(screen.getByTestId("developer-loc-set-decimal-sep-edit")).toBeTruthy();
     });
+    fireEvent.click(screen.getByTestId("developer-loc-lock-edit"));
     fireEvent.click(screen.getByTestId("developer-loc-set-decimal-sep-edit"));
     fireEvent.change(screen.getByTestId("developer-loc-set-decimal-sep-input"), {
       target: { value: "," },
@@ -1771,6 +1803,7 @@ describe("LocaleDetailPanel", () => {
         screen.getByTestId("developer-loc-set-grouping-sep-text").getAttribute("data-loc-grouping-sep"),
       ).toBe(",");
     });
+    fireEvent.click(screen.getByTestId("developer-loc-lock-edit"));
     fireEvent.click(screen.getByTestId("developer-loc-set-grouping-sep-edit"));
     fireEvent.click(screen.getByTestId("developer-loc-set-grouping-sep-save"));
     expect(updateLocale).not.toHaveBeenCalled();
@@ -1845,6 +1878,7 @@ describe("LocaleDetailPanel", () => {
     await waitFor(() => {
       expect(screen.getByTestId("developer-loc-set-grouping-sep-edit")).toBeTruthy();
     });
+    fireEvent.click(screen.getByTestId("developer-loc-lock-edit"));
     fireEvent.click(screen.getByTestId("developer-loc-set-grouping-sep-edit"));
     fireEvent.change(screen.getByTestId("developer-loc-set-grouping-sep-input"), {
       target: { value: "   " },
@@ -1906,6 +1940,7 @@ describe("LocaleDetailPanel", () => {
     await waitFor(() => {
       expect(screen.getByTestId("developer-loc-set-grouping-sep-edit")).toBeTruthy();
     });
+    fireEvent.click(screen.getByTestId("developer-loc-lock-edit"));
     fireEvent.click(screen.getByTestId("developer-loc-set-grouping-sep-edit"));
     fireEvent.change(screen.getByTestId("developer-loc-set-grouping-sep-input"), {
       target: { value: "." },
@@ -1939,6 +1974,7 @@ describe("LocaleDetailPanel", () => {
         screen.getByTestId("developer-loc-set-currency-code-text").getAttribute("data-loc-currency-code"),
       ).toBe("USD");
     });
+    fireEvent.click(screen.getByTestId("developer-loc-lock-edit"));
     fireEvent.click(screen.getByTestId("developer-loc-set-currency-code-edit"));
     fireEvent.click(screen.getByTestId("developer-loc-set-currency-code-save"));
     expect(updateLocale).not.toHaveBeenCalled();
@@ -2013,6 +2049,7 @@ describe("LocaleDetailPanel", () => {
     await waitFor(() => {
       expect(screen.getByTestId("developer-loc-set-currency-code-edit")).toBeTruthy();
     });
+    fireEvent.click(screen.getByTestId("developer-loc-lock-edit"));
     fireEvent.click(screen.getByTestId("developer-loc-set-currency-code-edit"));
     fireEvent.change(screen.getByTestId("developer-loc-set-currency-code-input"), {
       target: { value: "   " },
@@ -2076,6 +2113,7 @@ describe("LocaleDetailPanel", () => {
     await waitFor(() => {
       expect(screen.getByTestId("developer-loc-set-currency-code-edit")).toBeTruthy();
     });
+    fireEvent.click(screen.getByTestId("developer-loc-lock-edit"));
     fireEvent.click(screen.getByTestId("developer-loc-set-currency-code-edit"));
     fireEvent.change(screen.getByTestId("developer-loc-set-currency-code-input"), {
       target: { value: "EUR" },
@@ -2117,6 +2155,7 @@ describe("LocaleDetailPanel", () => {
           .getAttribute("data-loc-currency-pattern"),
       ).toBe("¤#,##0.00");
     });
+    fireEvent.click(screen.getByTestId("developer-loc-lock-edit"));
     fireEvent.click(screen.getByTestId("developer-loc-set-currency-pattern-edit"));
     fireEvent.click(screen.getByTestId("developer-loc-set-currency-pattern-save"));
     expect(updateLocale).not.toHaveBeenCalled();
@@ -2204,6 +2243,7 @@ describe("LocaleDetailPanel", () => {
     await waitFor(() => {
       expect(screen.getByTestId("developer-loc-set-currency-pattern-edit")).toBeTruthy();
     });
+    fireEvent.click(screen.getByTestId("developer-loc-lock-edit"));
     fireEvent.click(screen.getByTestId("developer-loc-set-currency-pattern-edit"));
     fireEvent.change(screen.getByTestId("developer-loc-set-currency-pattern-input"), {
       target: { value: "   " },
@@ -2279,6 +2319,7 @@ describe("LocaleDetailPanel", () => {
     await waitFor(() => {
       expect(screen.getByTestId("developer-loc-set-currency-pattern-edit")).toBeTruthy();
     });
+    fireEvent.click(screen.getByTestId("developer-loc-lock-edit"));
     fireEvent.click(screen.getByTestId("developer-loc-set-currency-pattern-edit"));
     fireEvent.change(screen.getByTestId("developer-loc-set-currency-pattern-input"), {
       target: { value: "#,##0.00¤" },
@@ -2318,6 +2359,7 @@ describe("LocaleDetailPanel", () => {
         screen.getByTestId("developer-loc-set-text-dir-text").getAttribute("data-loc-text-dir"),
       ).toBe("ltr");
     });
+    fireEvent.click(screen.getByTestId("developer-loc-lock-edit"));
     fireEvent.click(screen.getByTestId("developer-loc-set-text-dir-edit"));
     fireEvent.click(screen.getByTestId("developer-loc-set-text-dir-save"));
     expect(updateLocale).not.toHaveBeenCalled();
@@ -2392,6 +2434,7 @@ describe("LocaleDetailPanel", () => {
     await waitFor(() => {
       expect(screen.getByTestId("developer-loc-set-text-dir-edit")).toBeTruthy();
     });
+    fireEvent.click(screen.getByTestId("developer-loc-lock-edit"));
     fireEvent.click(screen.getByTestId("developer-loc-set-text-dir-edit"));
     fireEvent.change(screen.getByTestId("developer-loc-set-text-dir-input"), {
       target: { value: "" },
@@ -2453,6 +2496,7 @@ describe("LocaleDetailPanel", () => {
     await waitFor(() => {
       expect(screen.getByTestId("developer-loc-set-text-dir-edit")).toBeTruthy();
     });
+    fireEvent.click(screen.getByTestId("developer-loc-lock-edit"));
     fireEvent.click(screen.getByTestId("developer-loc-set-text-dir-edit"));
     fireEvent.change(screen.getByTestId("developer-loc-set-text-dir-input"), {
       target: { value: "rtl" },
@@ -2486,6 +2530,7 @@ describe("LocaleDetailPanel", () => {
         screen.getByTestId("developer-loc-set-first-day-text").getAttribute("data-loc-first-day"),
       ).toBe("1");
     });
+    fireEvent.click(screen.getByTestId("developer-loc-lock-edit"));
     fireEvent.click(screen.getByTestId("developer-loc-set-first-day-edit"));
     fireEvent.click(screen.getByTestId("developer-loc-set-first-day-save"));
     expect(updateLocale).not.toHaveBeenCalled();
@@ -2553,6 +2598,7 @@ describe("LocaleDetailPanel", () => {
     await waitFor(() => {
       expect(screen.getByTestId("developer-loc-set-first-day-edit")).toBeTruthy();
     });
+    fireEvent.click(screen.getByTestId("developer-loc-lock-edit"));
     fireEvent.click(screen.getByTestId("developer-loc-set-first-day-edit"));
     fireEvent.change(screen.getByTestId("developer-loc-set-first-day-input"), {
       target: { value: "8" },
@@ -2628,6 +2674,7 @@ describe("LocaleDetailPanel", () => {
     await waitFor(() => {
       expect(screen.getByTestId("developer-loc-set-first-day-edit")).toBeTruthy();
     });
+    fireEvent.click(screen.getByTestId("developer-loc-lock-edit"));
     fireEvent.click(screen.getByTestId("developer-loc-set-first-day-edit"));
     fireEvent.change(screen.getByTestId("developer-loc-set-first-day-input"), {
       target: { value: "2" },
@@ -2665,6 +2712,7 @@ describe("LocaleDetailPanel", () => {
           .getAttribute("data-loc-measurement"),
       ).toBe("us");
     });
+    fireEvent.click(screen.getByTestId("developer-loc-lock-edit"));
     fireEvent.click(screen.getByTestId("developer-loc-set-measurement-edit"));
     fireEvent.click(screen.getByTestId("developer-loc-set-measurement-save"));
     expect(updateLocale).not.toHaveBeenCalled();
@@ -2735,6 +2783,7 @@ describe("LocaleDetailPanel", () => {
     await waitFor(() => {
       expect(screen.getByTestId("developer-loc-set-measurement-edit")).toBeTruthy();
     });
+    fireEvent.click(screen.getByTestId("developer-loc-lock-edit"));
     fireEvent.click(screen.getByTestId("developer-loc-set-measurement-edit"));
     fireEvent.change(screen.getByTestId("developer-loc-set-measurement-input"), {
       target: { value: "imperial" },
@@ -2808,6 +2857,7 @@ describe("LocaleDetailPanel", () => {
     await waitFor(() => {
       expect(screen.getByTestId("developer-loc-set-measurement-edit")).toBeTruthy();
     });
+    fireEvent.click(screen.getByTestId("developer-loc-lock-edit"));
     fireEvent.click(screen.getByTestId("developer-loc-set-measurement-edit"));
     fireEvent.change(screen.getByTestId("developer-loc-set-measurement-input"), {
       target: { value: "metric" },
@@ -2843,6 +2893,7 @@ describe("LocaleDetailPanel", () => {
         screen.getByTestId("developer-loc-set-enabled-status-text").getAttribute("data-loc-enabled-status"),
       ).toBe("active");
     });
+    fireEvent.click(screen.getByTestId("developer-loc-lock-edit"));
     fireEvent.click(screen.getByTestId("developer-loc-set-enabled-status-edit"));
     fireEvent.click(screen.getByTestId("developer-loc-set-enabled-status-save"));
     expect(updateLocale).not.toHaveBeenCalled();
@@ -2903,6 +2954,7 @@ describe("LocaleDetailPanel", () => {
     await waitFor(() => {
       expect(screen.getByTestId("developer-loc-set-enabled-status-edit")).toBeTruthy();
     });
+    fireEvent.click(screen.getByTestId("developer-loc-lock-edit"));
 
     for (const status of [400, 403, 409]) {
       updateLocale.mockRejectedValueOnce({
@@ -2944,6 +2996,7 @@ describe("LocaleDetailPanel", () => {
     await waitFor(() => {
       expect(screen.getByTestId("developer-loc-set-enabled-status-edit")).toBeTruthy();
     });
+    fireEvent.click(screen.getByTestId("developer-loc-lock-edit"));
     fireEvent.click(screen.getByTestId("developer-loc-set-enabled-status-edit"));
     fireEvent.change(screen.getByTestId("developer-loc-set-enabled-status-input"), {
       target: { value: "inactive" },
@@ -2982,6 +3035,7 @@ describe("LocaleDetailPanel", () => {
           .getAttribute("data-loc-default-tz"),
       ).toBe("America/New_York");
     });
+    fireEvent.click(screen.getByTestId("developer-loc-lock-edit"));
     fireEvent.click(screen.getByTestId("developer-loc-set-default-tz-edit"));
     fireEvent.click(screen.getByTestId("developer-loc-set-default-tz-save"));
     expect(updateLocale).not.toHaveBeenCalled();
@@ -3053,6 +3107,7 @@ describe("LocaleDetailPanel", () => {
     await waitFor(() => {
       expect(screen.getByTestId("developer-loc-set-default-tz-edit")).toBeTruthy();
     });
+    fireEvent.click(screen.getByTestId("developer-loc-lock-edit"));
 
     fireEvent.click(screen.getByTestId("developer-loc-set-default-tz-edit"));
     fireEvent.change(screen.getByTestId("developer-loc-set-default-tz-input"), {
@@ -3127,6 +3182,7 @@ describe("LocaleDetailPanel", () => {
           .getAttribute("data-loc-numbering-system"),
       ).toBe("latn");
     });
+    fireEvent.click(screen.getByTestId("developer-loc-lock-edit"));
     fireEvent.click(screen.getByTestId("developer-loc-set-numbering-system-edit"));
     fireEvent.click(screen.getByTestId("developer-loc-set-numbering-system-save"));
     expect(updateLocale).not.toHaveBeenCalled();
@@ -3204,6 +3260,7 @@ describe("LocaleDetailPanel", () => {
     await waitFor(() => {
       expect(screen.getByTestId("developer-loc-set-numbering-system-edit")).toBeTruthy();
     });
+    fireEvent.click(screen.getByTestId("developer-loc-lock-edit"));
 
     fireEvent.click(screen.getByTestId("developer-loc-set-numbering-system-edit"));
     fireEvent.change(screen.getByTestId("developer-loc-set-numbering-system-input"), {
@@ -3284,6 +3341,7 @@ describe("LocaleDetailPanel", () => {
           .getAttribute("data-loc-calendar"),
       ).toBe("gregory");
     });
+    fireEvent.click(screen.getByTestId("developer-loc-lock-edit"));
     fireEvent.click(screen.getByTestId("developer-loc-set-calendar-edit"));
     fireEvent.click(screen.getByTestId("developer-loc-set-calendar-save"));
     expect(updateLocale).not.toHaveBeenCalled();
@@ -3361,6 +3419,7 @@ describe("LocaleDetailPanel", () => {
     await waitFor(() => {
       expect(screen.getByTestId("developer-loc-set-calendar-edit")).toBeTruthy();
     });
+    fireEvent.click(screen.getByTestId("developer-loc-lock-edit"));
 
     fireEvent.click(screen.getByTestId("developer-loc-set-calendar-edit"));
     fireEvent.change(screen.getByTestId("developer-loc-set-calendar-input"), {
@@ -3424,8 +3483,9 @@ describe("LocaleDetailPanel", () => {
     getLocaleDetail.mockResolvedValue(sampleDetail);
     render(<LocaleDetailPanel idOrLang="en-us" onBack={() => undefined} />);
     await waitFor(() => {
-      expect(screen.getByTestId("developer-loc-set-label-edit")).toBeTruthy();
+      expect(screen.getByTestId("developer-loc-lock-edit")).toBeTruthy();
     });
+    fireEvent.click(screen.getByTestId("developer-loc-lock-edit"));
   }
 
   it("focuses the label input when the editor opens (#6747)", async () => {
@@ -3573,5 +3633,33 @@ describe("LocaleDetailPanel", () => {
     fireEvent.click(screen.getByTestId("developer-loc-tab-translations"));
     expect(screen.getByTestId("developer-loc-tabpanel-translations")).not.toHaveAttribute("hidden");
     expect(screen.getByTestId("developer-loc-tabpanel-formatting")).toHaveAttribute("hidden");
+  });
+
+  it("releases lock and offers Retry on 409 conflict and normalizes status dirty check", async () => {
+    getLocaleDetail.mockResolvedValue({ ...sampleDetail, status: "ACTIVE" });
+    updateLocale.mockRejectedValueOnce({ status: 409, statusText: "Conflict", body: "Locked without owner" });
+    render(<LocaleDetailPanel idOrLang="en-us" onBack={() => undefined} />);
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-loc-lock-edit")).toBeTruthy();
+    });
+    fireEvent.click(screen.getByTestId("developer-loc-lock-edit"));
+    // Non-lowercase backend status ("ACTIVE") should not spuriously mark dirty
+    expect((screen.getByTestId("developer-loc-lock-save") as HTMLButtonElement).disabled).toBe(true);
+
+    fireEvent.change(screen.getByTestId("developer-loc-description"), {
+      target: { value: "Edited desc" },
+    });
+    fireEvent.click(screen.getByTestId("developer-loc-lock-save"));
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-loc-lock-retry")).toBeTruthy();
+    });
+    expect((screen.getByTestId("developer-loc-lock-edit") as HTMLButtonElement).disabled).toBe(
+      true,
+    );
+    fireEvent.click(screen.getByTestId("developer-loc-lock-retry"));
+    expect(screen.queryByTestId("developer-loc-lock-retry")).toBeNull();
+    expect((screen.getByTestId("developer-loc-lock-cancel") as HTMLButtonElement).disabled).toBe(
+      false,
+    );
   });
 });

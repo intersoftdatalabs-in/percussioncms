@@ -23,13 +23,19 @@ other installer catalog names) stay **read-only** for columns, default sort, and
 
 ## Editor tabs
 
-Opening a display format opens a Workbench-style multi-tab editor:
+Opening a display format opens a Workbench-style multi-tab editor with a sticky
+header and sticky **Edit / Save / Cancel** toolbar with an interactive
+lock-status icon (hover for lock user and time, click for a toast with lock
+user, lock time, and last-save timestamp):
 
 - **General** — internal name, label/description (with inline **Set label** / **Set description**), and display options.
 - **Columns** — column list, ordering, and default sort column/direction.
 - **Communities** — allowed communities selection (All communities toggle plus dual-list **Available** / **Selected** slush-bucket picker).
 - **Security** — Object ACL permissions.
-allowed communities.
+
+For user formats, click **Edit** to unlock fields across tabs, **Save** to
+persist changes and return to read-only, or **Cancel** to discard unsaved edits
+and return to read-only. Packaged formats remain read-only.
 
 ## Filter the catalog
 

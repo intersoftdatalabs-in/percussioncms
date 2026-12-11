@@ -16,7 +16,14 @@
  */
 
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useSpaBootstrap } from "../app/bootstrap/BootstrapContext";
 import { detailSectionGroup } from "./catalogStyles";
+import {
+  DeveloperLockToolbar,
+  extractLockLocker,
+  type DeveloperLockConflict,
+  type DeveloperLockInfo,
+} from "./DeveloperLockToolbar";
 import { DeveloperObjectEditor, type DeveloperObjectTab } from "./DeveloperObjectEditor";
 import { DeveloperSlushBucket } from "./DeveloperSlushBucket";
 import { useDeveloperDetailActive } from "./DeveloperShellContext";
@@ -279,6 +286,7 @@ export function CommunityDetailPanel({
   /** Fired only after a description POST succeeds. */
   onDescriptionSaved?: (communityName: string, description: string) => void;
 }): React.ReactElement {
+  const bootstrap = useSpaBootstrap();
   const [createdKey, setCreatedKey] = useState<string | null>(null);
   const isNew = idOrName == null && createdKey == null;
   /** Create-flow wizard step (0 = name, 1 = review and create). */
@@ -316,6 +324,9 @@ export function CommunityDetailPanel({
   const [nsdInitialKeys, setNsdInitialKeys] = useState<Set<string>>(new Set());
   const [nsdLoading, setNsdLoading] = useState(false);
   const [nsdError, setNsdError] = useState<string | null>(null);
+  const [heldLock, setHeldLock] = useState(false);
+  const [lockInfo, setLockInfo] = useState<DeveloperLockInfo | null>(null);
+  const [lockConflict, setLockConflict] = useState<DeveloperLockConflict | null>(null);
   const inflight = useRef(false);
 
   const applyNewSearchDefaults = useCallback(
@@ -807,7 +818,107 @@ export function CommunityDetailPanel({
 
   useEffect(() => {
     setActiveTab("general");
+    setHeldLock(false);
+    setLockInfo(null);
+    setLockConflict(null);
   }, [idOrName]);
+
+  function handleEdit(): void {
+    if (isNew || detail == null || busy || inflight.current) return;
+    setError(null);
+    setNotice(null);
+    setLockConflict(null);
+    setHeldLock(true);
+    setLockInfo((prev) => ({
+      locker: (bootstrap.userName || "").trim() || null,
+      lockAcquiredTime: new Date().toISOString(),
+      lastSaveTime: prev?.lastSaveTime ?? null,
+    }));
+  }
+
+  function handleCancelEdit(): void {
+    if (isNew || busy || inflight.current) return;
+    setHeldLock(false);
+    setLockConflict(null);
+    setLockInfo((prev) =>
+      prev?.lastSaveTime ? { lastSaveTime: prev.lastSaveTime } : null,
+    );
+    setRenameEditing(false);
+    setRenameDraft("");
+    setDescriptionEditing(false);
+    setDescriptionDraft("");
+    if (detail) {
+      const nextRoles = asRoles(detail);
+      setSelectedKeys(
+        new Set(nextRoles.map((r, i) => roleKey(r, i)).filter((k) => k.length > 0)),
+      );
+    }
+    setNsdSelectedKeys(new Set(nsdInitialKeys));
+    setError(null);
+    setNotice(DEV_MSG.LOCK_EDIT_DISCARDED);
+  }
+
+  async function handleToolbarSave(): Promise<void> {
+    if (
+      isNew ||
+      !writeKey ||
+      !heldLock ||
+      inflight.current ||
+      renameEditing ||
+      descriptionEditing ||
+      (!dirty && !nsdDirty)
+    ) {
+      return;
+    }
+    inflight.current = true;
+    setBusy(true);
+    setError(null);
+    setNotice(null);
+    setNsdError(null);
+    let savingPhase: "roles" | "nsd" = dirty ? "roles" : "nsd";
+    try {
+      if (dirty) {
+        savingPhase = "roles";
+        const body = allRoles.filter((r, i) => selectedKeys.has(roleKey(r, i)));
+        const saved = await updateCommunityRoles(writeKey, body);
+        setDetail(saved);
+        const nextRoles = asRoles(saved);
+        setSelectedKeys(
+          new Set(nextRoles.map((r, i) => roleKey(r, i)).filter((k) => k.length > 0)),
+        );
+        onSaved?.(saved);
+      }
+      if (nsdDirty) {
+        savingPhase = "nsd";
+        const nsdBody = toNewSearchWriteRefs(searchCatalog, nsdSelectedKeys);
+        const savedNsd = await replaceCommunityNewSearchDefaults(writeKey, nsdBody);
+        const assigned = asCommunityNewSearchRefs(savedNsd.searches);
+        const selected = collectSearchRefKeys(assigned);
+        setNsdSelectedKeys(selected);
+        setNsdInitialKeys(selectedPickerPrimaryKeys(searchCatalog, selected));
+      }
+      const savedAt = new Date().toISOString();
+      setHeldLock(false);
+      setLockConflict(null);
+      setLockInfo((prev) => ({ ...(prev ?? {}), lastSaveTime: savedAt }));
+      setNotice(DEV_MSG.LOCK_SAVED_RELEASED);
+    } catch (err: unknown) {
+      if (isApiError(err) && err.status === 409) {
+        setHeldLock(false);
+        setLockInfo(null);
+        setLockConflict({ locker: extractLockLocker(err) });
+      }
+      setError(
+        panelErrMsg(
+          err,
+          savingPhase === "roles" ? DEV_MSG.COMM_ROLES_SAVE_ERROR : nsdSaveFallback(err),
+        ),
+      );
+    } finally {
+      inflight.current = false;
+      setBusy(false);
+    }
+  }
 
   if (isNew) {
     return (
@@ -1047,7 +1158,7 @@ export function CommunityDetailPanel({
                   ref={descriptionEditButtonRef}
                   data-testid="developer-comm-description-edit"
                   aria-label={COMM_EDIT_MSG.DESCRIPTION_EDIT}
-                  disabled={busy}
+                  disabled={busy || !heldLock}
                   onClick={openDescriptionEdit}
                   style={{
                     padding: "8px 16px",
@@ -1153,7 +1264,7 @@ export function CommunityDetailPanel({
                   ref={renameEditButtonRef}
                   data-testid="developer-comm-rename-edit"
                   aria-label={COMM_EDIT_MSG.RENAME_EDIT}
-                  disabled={busy}
+                  disabled={busy || !heldLock}
                   onClick={openRenameEdit}
                   style={{
                     padding: "8px 16px",
@@ -1167,25 +1278,6 @@ export function CommunityDetailPanel({
                 </button>
               )}
             </section>
-            <div style={{ marginTop: "12px" }}>
-              <button
-                type="button"
-                data-testid="developer-comm-delete"
-                aria-label={DEV_MSG.COMM_DELETE}
-                disabled={busy}
-                onClick={requestDelete}
-                style={{
-                  padding: "8px 16px",
-                  background: "#c53030",
-                  color: "#fff",
-                  border: "none",
-                  borderRadius: "4px",
-                  cursor: busy ? "wait" : "pointer",
-                }}
-              >
-                {DEV_MSG.COMM_DELETE}
-              </button>
-            </div>
           </header>
               </div>
               <div style={{ ...detailSectionGroup, padding: "16px" }}>
@@ -1220,6 +1312,7 @@ export function CommunityDetailPanel({
               <DeveloperSlushBucket
                 testId="developer-comm-nsd-table"
                 testIdPrefix="developer-comm-nsd-slush"
+                disabled={busy || nsdLoading || !heldLock}
                 items={searchCatalog.map((row, i) => {
                   const key = searchRefPrimaryKey(row) || `nsd-idx:${i}`;
                   return {
@@ -1265,7 +1358,7 @@ export function CommunityDetailPanel({
                 type="button"
                 data-testid="developer-comm-nsd-save"
                 aria-label={DEV_MSG.COMM_NSD_SAVE}
-                disabled={busy || nsdLoading || !nsdDirty}
+                disabled={busy || nsdLoading || !nsdDirty || !heldLock}
                 onClick={() => void handleSaveNsd()}
                 style={{
                   padding: "8px 16px",
@@ -1315,6 +1408,7 @@ export function CommunityDetailPanel({
               <DeveloperSlushBucket
                 testId="developer-comm-roles-table"
                 testIdPrefix="developer-comm-role-slush"
+                disabled={busy || !heldLock}
                 items={rolesForTable.map((r, i) => {
                   const key = roleKey(r, i);
                   return {
@@ -1344,7 +1438,7 @@ export function CommunityDetailPanel({
               <button
                 type="button"
                 data-testid="developer-comm-roles-save"
-                disabled={busy || !dirty}
+                disabled={busy || !dirty || !heldLock}
                 onClick={() => void handleSave()}
                 style={{
                   padding: "8px 16px",
@@ -1512,6 +1606,46 @@ export function CommunityDetailPanel({
       ]
     : [];
 
+  const deleteExtra =
+    detail != null && writeKey ? (
+      <button
+        type="button"
+        data-testid="developer-comm-delete"
+        aria-label={DEV_MSG.COMM_DELETE}
+        disabled={busy}
+        onClick={requestDelete}
+        style={{
+          padding: "8px 16px",
+          background: "#c53030",
+          color: "#fff",
+          border: "none",
+          borderRadius: "4px",
+          cursor: busy ? "wait" : "pointer",
+          marginLeft: "auto",
+        }}
+      >
+        {DEV_MSG.COMM_DELETE}
+      </button>
+    ) : null;
+
+  const lockToolbar = detail ? (
+    <DeveloperLockToolbar
+      prefix="developer-comm"
+      toolbarLabel={DEV_MSG.COMM_LOCK_TOOLBAR}
+      locked={heldLock}
+      lockInfo={lockInfo}
+      conflict={lockConflict}
+      busy={busy}
+      dirty={(dirty || nsdDirty) && !renameEditing && !descriptionEditing}
+      canEdit={detail != null}
+      onEdit={handleEdit}
+      onSave={() => void handleToolbarSave()}
+      onCancel={handleCancelEdit}
+      onRetry={handleEdit}
+      extra={deleteExtra}
+    />
+  ) : undefined;
+
   return (
     <DeveloperObjectEditor
       testId="developer-comm-detail"
@@ -1519,6 +1653,7 @@ export function CommunityDetailPanel({
       backLabel={DEV_MSG.COMM_BACK}
       backTestId="developer-comm-back"
       onBack={onBack}
+      toolbar={lockToolbar}
       title={detail ? detail.label || detail.name || idOrName : undefined}
       titleTestId={detail ? "developer-comm-detail-title" : undefined}
       banners={commBanners}

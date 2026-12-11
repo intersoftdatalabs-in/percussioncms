@@ -17,8 +17,9 @@ forced under `user/`. The **name** must be a valid Java identifier and is unique
 with the handler and context (duplicate FQN is **409**).
 
 When editing an existing extension, the detail view uses a Workbench-style
-multi-tab editor with a sticky header, sticky Save/Cancel/Delete toolbar, and
-three tabs:
+multi-tab editor with a sticky header, sticky **Edit / Save / Cancel** toolbar
+with an interactive lock-status icon (hover for lock user and time, click for a
+toast with lock user, lock time, and last-save timestamp), and three tabs:
 
 - **General** — FQN/context/version metadata, interfaces, class name,
   deprecated flag, and design gaps.

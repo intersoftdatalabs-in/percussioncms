@@ -19,11 +19,18 @@ change the description. Description save does not change the name or roles.
 
 ## Editor tabs
 
-Opening a community opens a Workbench-style multi-tab editor:
+Opening a community opens a Workbench-style multi-tab editor with a sticky
+header and sticky **Edit / Save / Cancel** toolbar with an interactive
+lock-status icon (hover for lock user and time, click for a toast with lock
+user, lock time, and last-save timestamp):
 
 - **General** — name/rename, label/description, Content Explorer new-search defaults (dual-list **Available** / **Selected** slush-bucket picker), and known gaps.
 - **Roles** — community role membership (dual-list **Available** / **Selected** slush-bucket picker).
 - **Visibility** — visible design objects by type.
+
+Click **Edit** to unlock fields and inline editors across tabs, **Save** to
+persist changes and return to read-only, or **Cancel** to discard unsaved edits
+and return to read-only.
 
 ## Readback
 
