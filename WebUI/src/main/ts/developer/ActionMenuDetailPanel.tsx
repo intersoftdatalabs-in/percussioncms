@@ -557,6 +557,125 @@ export function ActionMenuDetailPanel({
     setNotice(DEV_MSG.LOCK_EDIT_DISCARDED);
   }
 
+function resolvePersistKey(saved: ActionMenu, persistedName: string): string {
+  if (saved.id != null && saved.id > 0) return String(saved.id);
+  return resolveActionMenuObjectGuid(saved) || persistedName;
+}
+
+function hasFollowUpUi03(
+  followUp: ActionMenuWriteBody,
+  textFields: readonly string[],
+): boolean {
+  return (
+    followUp.handler === "SERVER" ||
+    (followUp.parameters?.length ?? 0) > 0 ||
+    (followUp.visibilityContexts?.length ?? 0) > 0 ||
+    (followUp.uiContexts?.length ?? 0) > 0 ||
+    textFields.some((v) => v.trim() !== "")
+  );
+}
+
+  async function saveExistingActionMenu(): Promise<ActionMenu | null> {
+    let propsSaved: ActionMenu | null = null;
+    let saved: ActionMenu | null = null;
+    if (dirty) {
+      propsSaved = await saveActionMenu(writeKey, ui03Body());
+      saved = propsSaved;
+    }
+    if (!childrenDirty) return saved;
+    try {
+      return await saveActionMenuChildren(writeKey, toChildWriteBody(draftChildren));
+    } catch (childErr: unknown) {
+      if (propsSaved) {
+        const propsPersistedName = (propsSaved.name || "").trim() || name;
+        setDetail(propsSaved);
+        hydrate(propsSaved, propsPersistedName, true);
+        onSaved?.(propsSaved);
+        setNotice(DEV_MSG.AM_PARTIAL_PROPS_SAVED);
+      }
+      throw childErr;
+    }
+  }
+
+  async function saveFollowUpWithRollback(
+    persistKey: string,
+    followUp: ActionMenuWriteBody,
+  ): Promise<ActionMenu> {
+    try {
+      return await saveActionMenu(persistKey, followUp);
+    } catch (followUpErr: unknown) {
+      try {
+        await deleteActionMenu(persistKey);
+      } catch (rollbackErr: unknown) {
+        console.error("Action menu create rollback DELETE failed", rollbackErr);
+        setNotice(DEV_MSG.AM_CREATE_ROLLBACK_FAILED);
+      }
+      throw followUpErr;
+    }
+  }
+
+  async function saveCreatedActionMenu(): Promise<{
+    saved: ActionMenu;
+    persistedName: string;
+  } | null> {
+    let saved = await createActionMenu(identityBody());
+    const persistedName = (saved.name || "").trim();
+    if (!persistedName) {
+      setError(DEV_MSG.AM_MISSING_PERSISTED_NAME);
+      return null;
+    }
+    const persistKey = resolvePersistKey(saved, persistedName);
+    setCreatedKey(persistKey);
+    const followUp = ui03Body();
+    followUp.name = persistedName;
+    if (
+      hasFollowUpUi03(followUp, [
+        accel,
+        mnem,
+        tooltip,
+        icon,
+        launch,
+        multi,
+        refresh,
+        target,
+        targetStyle,
+      ])
+    ) {
+      saved = await saveFollowUpWithRollback(persistKey, followUp);
+    }
+    return { saved, persistedName };
+  }
+
+  function applySaveSuccess(
+    saved: ActionMenu,
+    persistedName: string,
+    creating: boolean,
+  ): void {
+    setDetail(saved);
+    hydrate(saved, persistedName, true);
+    setDraftChildren(childrenFromDetail(saved));
+    if (creating) {
+      setNotice(DEV_MSG.AM_SAVED);
+    } else {
+      const savedAt = new Date().toISOString();
+      setHeldLock(false);
+      setLockConflict(null);
+      setLockInfo((prev) => ({ ...(prev ?? {}), lastSaveTime: savedAt }));
+      setNotice(DEV_MSG.LOCK_SAVED_RELEASED);
+    }
+    onSaved?.(saved);
+  }
+
+  function handleSaveError(err: unknown): void {
+    const isConflict = isApiError(err) && err.status === 409;
+    if (isConflict && !isNew) {
+      setHeldLock(false);
+      setLockInfo(null);
+      setLockConflict({ locker: extractLockLocker(err) });
+    }
+    setError(isConflict ? saveFallback(err) : panelErrMsg(err, saveFallback(err)));
+  }
+
   async function handleSave(): Promise<void> {
     if (!canSave || inflight.current) return;
     inflight.current = true;
@@ -565,98 +684,22 @@ export function ActionMenuDetailPanel({
     setNotice(null);
     try {
       const creating = isNew || !writeKey;
-      let propsSaved: ActionMenu | null = null;
-      let saved: ActionMenu | null = null;
       if (creating) {
-        saved = await createActionMenu(identityBody());
-      } else {
-        if (dirty) {
-          propsSaved = await saveActionMenu(writeKey, ui03Body());
-          saved = propsSaved;
-        }
-        if (childrenDirty) {
-          try {
-            saved = await saveActionMenuChildren(writeKey, toChildWriteBody(draftChildren));
-          } catch (childErr: unknown) {
-            if (propsSaved) {
-              const propsPersistedName = (propsSaved.name || "").trim() || name;
-              setDetail(propsSaved);
-              hydrate(propsSaved, propsPersistedName, true);
-              onSaved?.(propsSaved);
-              setNotice(DEV_MSG.AM_PARTIAL_PROPS_SAVED);
-            }
-            throw childErr;
-          }
-        }
-      }
-      if (!saved) {
+        const created = await saveCreatedActionMenu();
+        if (!created) return;
+        applySaveSuccess(created.saved, created.persistedName, true);
         return;
       }
+      const saved = await saveExistingActionMenu();
+      if (!saved) return;
       const persistedName = (saved.name || "").trim();
       if (!persistedName) {
         setError(DEV_MSG.AM_MISSING_PERSISTED_NAME);
         return;
       }
-      const persistKey =
-        saved.id != null && saved.id > 0
-          ? String(saved.id)
-          : resolveActionMenuObjectGuid(saved) || persistedName;
-      if (creating) {
-        setCreatedKey(persistKey);
-        const followUp = ui03Body();
-        followUp.name = persistedName;
-        const hasUi03 =
-          followUp.handler === "SERVER" ||
-          (followUp.parameters != null && followUp.parameters.length > 0) ||
-          (followUp.visibilityContexts != null && followUp.visibilityContexts.length > 0) ||
-          (followUp.uiContexts != null && followUp.uiContexts.length > 0) ||
-          accel.trim() !== "" ||
-          mnem.trim() !== "" ||
-          tooltip.trim() !== "" ||
-          icon.trim() !== "" ||
-          launch.trim() !== "" ||
-          multi.trim() !== "" ||
-          refresh.trim() !== "" ||
-          target.trim() !== "" ||
-          targetStyle.trim() !== "";
-        if (hasUi03) {
-          try {
-            saved = await saveActionMenu(persistKey, followUp);
-          } catch (followUpErr: unknown) {
-            try {
-              await deleteActionMenu(persistKey);
-            } catch (rollbackErr: unknown) {
-              console.error("Action menu create rollback DELETE failed", rollbackErr);
-              setNotice(DEV_MSG.AM_CREATE_ROLLBACK_FAILED);
-            }
-            throw followUpErr;
-          }
-        }
-      }
-      setDetail(saved);
-      hydrate(saved, persistedName, true);
-      setDraftChildren(childrenFromDetail(saved));
-      if (creating) {
-        setNotice(DEV_MSG.AM_SAVED);
-      } else {
-        const savedAt = new Date().toISOString();
-        setHeldLock(false);
-        setLockConflict(null);
-        setLockInfo((prev) => ({ ...(prev ?? {}), lastSaveTime: savedAt }));
-        setNotice(DEV_MSG.LOCK_SAVED_RELEASED);
-      }
-      onSaved?.(saved);
+      applySaveSuccess(saved, persistedName, false);
     } catch (err: unknown) {
-      if (!isNew && isApiError(err) && err.status === 409) {
-        setHeldLock(false);
-        setLockInfo(null);
-        setLockConflict({ locker: extractLockLocker(err) });
-      }
-      if (isApiError(err) && err.status === 409) {
-        setError(saveFallback(err));
-      } else {
-        setError(panelErrMsg(err, saveFallback(err)));
-      }
+      handleSaveError(err);
     } finally {
       inflight.current = false;
       setBusy(false);
