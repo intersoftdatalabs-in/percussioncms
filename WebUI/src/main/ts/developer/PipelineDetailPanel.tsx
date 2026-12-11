@@ -811,6 +811,7 @@ export function PipelineDetailPanel({
   const [lockInfo, setLockInfo] = useState<DeveloperLockInfo | null>(null);
   const [lockConflict, setLockConflict] = useState<DeveloperLockConflict | null>(null);
   const draftSnapshotRef = useRef<PipelineDraftSnapshot | null>(null);
+  const suppressIrSyncRef = useRef(false);
   const [activeTab, setActiveTab] = useState<string>("overview");
   useDeveloperDetailActive(true);
   const [detail, setDetail] = useState<ApplicationDetail | null>(null);
@@ -1091,6 +1092,7 @@ export function PipelineDetailPanel({
   // input never shows a binding that belongs to a different resource. A
   // selected resource without a datasource backend clears the input.
   useEffect(() => {
+    if (suppressIrSyncRef.current) return;
     const key = resourceName.trim();
     if (!ir || !key) return;
     const match = (ir.resources || []).find((r) => (r.name || "").trim() === key);
@@ -1105,6 +1107,7 @@ export function PipelineDetailPanel({
   // without stored values clears the inputs; an unknown resource name keeps
   // the current text so a brand-new resource starts blank-friendly.
   useEffect(() => {
+    if (suppressIrSyncRef.current) return;
     const key = resourceName.trim();
     if (!ir || !key) return;
     const match = (ir.resources || []).find((r) => (r.name || "").trim() === key);
@@ -1119,6 +1122,7 @@ export function PipelineDetailPanel({
   }, [ir, resourceName]);
 
   useEffect(() => {
+    if (suppressIrSyncRef.current) return;
     const key = resourceName.trim();
     if (!ir || !key) return;
     const match = (ir.resources || []).find((r) => (r.name || "").trim() === key);
@@ -1144,6 +1148,7 @@ export function PipelineDetailPanel({
   }, [ir, resourceName]);
 
   useEffect(() => {
+    if (suppressIrSyncRef.current) return;
     const key = resourceName.trim();
     if (!ir || !key) return;
     const match = (ir.resources || []).find((r) => (r.name || "").trim() === key);
@@ -1175,6 +1180,7 @@ export function PipelineDetailPanel({
   }, [ir, resourceName]);
 
   useEffect(() => {
+    if (suppressIrSyncRef.current) return;
     const key = resourceName.trim();
     if (!ir || !key) return;
     const match = (ir.resources || []).find((r) => (r.name || "").trim() === key);
@@ -2610,6 +2616,7 @@ export function PipelineDetailPanel({
     if (!heldLock || !anyStageDirty || toolbarBusy || inflight.current) return;
     inflight.current = true;
     setBusy(true);
+    suppressIrSyncRef.current = true;
     try {
       if (httpDirty && !(await onSaveHttpTank())) return;
       if (dsDirty && !(await onSaveDatasourceBackend())) return;
@@ -2629,6 +2636,7 @@ export function PipelineDetailPanel({
       setLockInfo((prev) => ({ ...(prev ?? {}), lastSaveTime: savedAt }));
       setNotice(DEV_MSG.LOCK_SAVED_RELEASED);
     } finally {
+      suppressIrSyncRef.current = false;
       inflight.current = false;
       setBusy(false);
     }

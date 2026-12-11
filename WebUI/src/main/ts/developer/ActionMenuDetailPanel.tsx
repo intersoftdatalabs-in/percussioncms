@@ -417,7 +417,6 @@ export function ActionMenuDetailPanel({
     !actionMenuRowsEqual(uiContexts, loaded.uiContexts);
   const fieldsLocked = !isNew && !heldLock;
   const fieldDisabled = busy || fieldsLocked;
-  const canSave = !busy && dirty && (isNew || heldLock) && isActionMenuWriteReady({ isNew, name });
   // Step-0 Continue gate mirrors the identity half of canSave: name readiness.
   const canAdvanceCreate =
     !busy && isActionMenuWriteReady({ isNew: true, name });
@@ -436,6 +435,8 @@ export function ActionMenuDetailPanel({
   const loadedChildren = childrenFromDetail(detail);
   const children = childrenWritable ? draftChildren : loadedChildren;
   const childrenDirty = childrenWritable && !childrenOrderEqual(draftChildren, loadedChildren);
+  const anyDirty = dirty || childrenDirty;
+  const canSave = !busy && (isNew ? dirty : anyDirty) && (isNew || heldLock) && isActionMenuWriteReady({ isNew, name });
   const canSaveChildren = !fieldDisabled && childrenDirty && Boolean(writeKey);
   const availableChildren = catalogsNotInChildren(catalog, draftChildren, {
     name: writeKey,
@@ -556,9 +557,20 @@ export function ActionMenuDetailPanel({
     setNotice(null);
     try {
       const creating = isNew || !writeKey;
-      let saved = creating
-        ? await createActionMenu(identityBody())
-        : await saveActionMenu(writeKey, ui03Body());
+      let saved: ActionMenu | null = null;
+      if (creating) {
+        saved = await createActionMenu(identityBody());
+      } else {
+        if (dirty) {
+          saved = await saveActionMenu(writeKey, ui03Body());
+        }
+        if (childrenDirty) {
+          saved = await saveActionMenuChildren(writeKey, toChildWriteBody(draftChildren));
+        }
+      }
+      if (!saved) {
+        return;
+      }
       const persistedName = (saved.name || "").trim();
       if (!persistedName) {
         setError(DEV_MSG.AM_MISSING_PERSISTED_NAME);
@@ -1761,7 +1773,7 @@ export function ActionMenuDetailPanel({
       lockInfo={lockInfo}
       conflict={lockConflict}
       busy={busy}
-      dirty={dirty && isActionMenuWriteReady({ isNew: false, name })}
+      dirty={anyDirty && isActionMenuWriteReady({ isNew: false, name })}
       canEdit={detail != null}
       onEdit={handleEdit}
       onSave={() => void handleSave()}

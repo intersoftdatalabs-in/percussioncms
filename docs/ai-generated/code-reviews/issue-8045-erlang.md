@@ -43,7 +43,7 @@ approve
 
 ### Issue 3 -- Severity: suggestion
 
-- File: WebUI/src/main/ts/developer/PipelineDetailPanel.tsx:1496 (in-diff)
+- File: WebUI/src/main/ts/developer/PipelineDetailPanel.tsx:1518 (in-diff)
 - Rule: `complexity.cognitive`
 - Tool: `arborist-metrics`
 - Description: Function `onSaveHttpTank` cognitive=24 (max 20), cyclomatic=25 (max 20)
@@ -52,7 +52,7 @@ approve
 
 ### Issue 4 -- Severity: suggestion
 
-- File: WebUI/src/main/ts/developer/PipelineDetailPanel.tsx:2585 (in-diff)
+- File: WebUI/src/main/ts/developer/PipelineDetailPanel.tsx:2609 (in-diff)
 - Rule: `complexity.cognitive`
 - Tool: `arborist-metrics`
 - Description: Function `handleToolbarSave` cognitive=22 (max 20), cyclomatic=25 (max 20)
