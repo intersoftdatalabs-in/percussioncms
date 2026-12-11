@@ -811,7 +811,6 @@ export function PipelineDetailPanel({
   const [lockInfo, setLockInfo] = useState<DeveloperLockInfo | null>(null);
   const [lockConflict, setLockConflict] = useState<DeveloperLockConflict | null>(null);
   const draftSnapshotRef = useRef<PipelineDraftSnapshot | null>(null);
-  const pendingRebaseRef = useRef(false);
   const [activeTab, setActiveTab] = useState<string>("overview");
   useDeveloperDetailActive(true);
   const [detail, setDetail] = useState<ApplicationDetail | null>(null);
@@ -1188,17 +1187,40 @@ export function PipelineDetailPanel({
   }, [ir, resourceName]);
 
   useEffect(() => {
-    if (heldLock) {
-      pendingRebaseRef.current = true;
+    if (!heldLock) return;
+    const key = resourceName.trim();
+    const match = ir && key ? (ir.resources || []).find((r) => (r.name || "").trim() === key) : undefined;
+    const base = draftSnapshotRef.current ?? captureDraftSnapshot();
+    if (!match) {
+      draftSnapshotRef.current = {
+        ...base,
+        updaterInsert: false,
+        updaterUpdate: false,
+        updaterDelete: false,
+        updaterKeyColumns: "",
+      };
+      return;
     }
-  }, [resourceName, heldLock]);
-
-  useEffect(() => {
-    if (heldLock && pendingRebaseRef.current) {
-      pendingRebaseRef.current = false;
-      draftSnapshotRef.current = captureDraftSnapshot();
-    }
-  });
+    const storedTank = match.stages?.backendTank;
+    const storedUpdater = match.stages?.updater;
+    const rawTx = (match.transactionMode || "").trim().toLowerCase();
+    draftSnapshotRef.current = {
+      ...base,
+      httpHeadersText: formatNameValueLines(storedTank?.httpHeaders ?? null, ":"),
+      httpParamsText: formatNameValueLines(storedTank?.httpParams ?? null, "="),
+      responsePath: storedTank?.responsePath?.trim() || "",
+      dsId: storedTank?.datasourceId?.trim() || "",
+      mapperRows: savedMapperRows(match.stages?.mapper).map((r) => ({ ...r })),
+      mapperAllowEmpty: match.stages?.mapper?.allowEmptyDocReturn === true,
+      updaterInsert: storedUpdater?.allowInsert === true,
+      updaterUpdate: storedUpdater?.allowUpdate === true,
+      updaterDelete: storedUpdater?.allowDelete === true,
+      updaterKeyColumns: Array.isArray(storedUpdater?.keyColumns)
+        ? storedUpdater.keyColumns.filter((k) => typeof k === "string" && k.trim() !== "").join(", ")
+        : "",
+      txMode: (PIPELINE_TRANSACTION_MODES as readonly string[]).includes(rawTx) ? rawTx : "none",
+    };
+  }, [resourceName, ir, heldLock]);
 
   useEffect(() => {
     setActiveTab("overview");
@@ -2536,7 +2558,9 @@ export function PipelineDetailPanel({
     setNotice(null);
     setActionError(null);
     setLockConflict(null);
-    draftSnapshotRef.current = captureDraftSnapshot();
+    if (!draftSnapshotRef.current) {
+      draftSnapshotRef.current = captureDraftSnapshot();
+    }
     setHeldLock(true);
     setLockInfo((prev) => ({
       locker: (bootstrap.userName || "").trim() || null,
