@@ -526,7 +526,7 @@ public class PSLogHandler {
    */
   private IPSDeployComponent getColumnClobNullable(
       String table, String column, PSJdbcRowData row, Class<?> compClass) throws PSDeployException {
-    var cdata = row.getColumn(column);
+    var cdata = row.getColumn(column, true);
     if (cdata == null) {
       Object[] args = {table, column, "null"};
       throw new PSDeployException(DeploymentErrorCodes.INVALID_REPOSITORY_COLUMN_VALUE, args);

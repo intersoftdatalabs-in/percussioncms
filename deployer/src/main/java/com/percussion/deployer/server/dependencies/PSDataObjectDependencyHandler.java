@@ -1132,7 +1132,7 @@ public abstract class PSDataObjectDependencyHandler extends PSDependencyHandler 
     if (table == null || table.trim().length() == 0)
       throw new IllegalArgumentException("table may not be null or empty");
 
-    PSJdbcColumnData cdata = row.getColumn(col);
+    PSJdbcColumnData cdata = row.getColumn(col, true);
     if (cdata == null) // the column not exist
     {
       Object[] args = {table, col, "null"};
