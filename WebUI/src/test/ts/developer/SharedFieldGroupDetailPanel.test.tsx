@@ -657,8 +657,10 @@ describe("SharedFieldGroupDetailPanel", () => {
     await waitFor(() => {
       expect(screen.getByTestId("developer-sf-lock-edit")).toBeTruthy();
     });
+    expect(screen.getByTestId("developer-sf-name")).toBeDisabled();
     expect(screen.getByTestId("developer-sf-filename")).toBeDisabled();
     fireEvent.click(screen.getByTestId("developer-sf-lock-edit"));
+    expect(screen.getByTestId("developer-sf-name")).not.toBeDisabled();
     expect(screen.getByTestId("developer-sf-filename")).not.toBeDisabled();
 
     fireEvent.click(screen.getByTestId("developer-sf-lock-icon"));
@@ -669,6 +671,7 @@ describe("SharedFieldGroupDetailPanel", () => {
     });
     fireEvent.click(screen.getByTestId("developer-sf-lock-cancel"));
     expect(screen.getByTestId("developer-sf-filename")).toHaveValue("shared.xml");
+    expect(screen.getByTestId("developer-sf-name")).toBeDisabled();
     expect(screen.getByTestId("developer-sf-filename")).toBeDisabled();
   });
 
@@ -700,5 +703,38 @@ describe("SharedFieldGroupDetailPanel", () => {
       expect(updateSharedFieldGroup).toHaveBeenCalledTimes(2);
     });
     expect(screen.getByTestId("developer-sf-filename")).toBeDisabled();
+  });
+
+  it("uses updated group name for control properties save after rename (#8056)", async () => {
+    getSharedFieldGroupDetail.mockResolvedValue(sampleDetail);
+    updateSharedFieldGroup.mockResolvedValue({ ...sampleDetail, name: "shared_renamed" });
+
+    render(<SharedFieldGroupDetailPanel name="shared" onBack={() => undefined} />);
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-sf-cp-value-0")).toBeTruthy();
+    });
+
+    fireEvent.click(screen.getByTestId("developer-sf-lock-edit"));
+    fireEvent.change(screen.getByTestId("developer-sf-name"), {
+      target: { value: "shared_renamed" },
+    });
+    fireEvent.change(screen.getByTestId("developer-sf-cp-value-0"), {
+      target: { value: "240" },
+    });
+    fireEvent.click(screen.getByTestId("developer-sf-lock-save"));
+
+    await waitFor(() => {
+      expect(replaceSharedFieldControlProperties).toHaveBeenCalledWith(
+        "shared_renamed",
+        "rx_title",
+        {
+          properties: [{ name: "height", value: "240" }],
+        },
+      );
+    });
+    expect(updateSharedFieldGroup).toHaveBeenCalledWith(
+      "shared",
+      expect.objectContaining({ name: "shared_renamed" }),
+    );
   });
 });

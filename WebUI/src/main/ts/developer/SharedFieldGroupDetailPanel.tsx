@@ -412,6 +412,7 @@ export function SharedFieldGroupDetailPanel({
     setNotice(null);
     try {
       const wasNew = isNew;
+      let activeKey = writeKey;
       if (wasNew || !writeKey || dirty) {
         const saved =
           wasNew || !writeKey
@@ -419,12 +420,13 @@ export function SharedFieldGroupDetailPanel({
             : await updateSharedFieldGroup(writeKey, writeBody());
         applyDetail(saved);
         const savedName = saved.name || normalizeGroupName(groupName);
+        activeKey = savedName;
         setPathKey(savedName);
         setGroupName(savedName);
         setFilename(saved.filename || filename);
         onSaved?.(saved);
       }
-      if (!wasNew && writeKey && selectedFieldName && (controlPropsDirty || choicesDirty)) {
+      if (!wasNew && activeKey && selectedFieldName && (controlPropsDirty || choicesDirty)) {
         const body: {
           properties: ReturnType<typeof toControlPropertyPayload>;
           choices?: ContentTypeChoiceCatalog;
@@ -433,7 +435,7 @@ export function SharedFieldGroupDetailPanel({
           body.choices = toChoiceCatalogPayload(choiceCatalog);
         }
         const savedCtrl = await replaceSharedFieldControlProperties(
-          writeKey,
+          activeKey,
           selectedFieldName,
           body,
         );
@@ -659,7 +661,7 @@ export function SharedFieldGroupDetailPanel({
               data-testid="developer-sf-name"
               style={{ ...inputStyle, fontFamily: "monospace" }}
               value={groupName}
-              disabled={busy}
+              disabled={fieldDisabled}
               onChange={(e) => setGroupName(e.target.value)}
               autoComplete="off"
             />

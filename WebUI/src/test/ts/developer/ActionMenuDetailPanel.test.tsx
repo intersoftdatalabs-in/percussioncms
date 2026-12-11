@@ -1157,4 +1157,45 @@ describe("ActionMenuDetailPanel", () => {
     fireEvent.click(screen.getByTestId("developer-am-lock-cancel"));
     expect(screen.getByTestId("developer-am-label")).toHaveValue("New Label");
   });
+
+  it("resets lock, edit, and conflict state when idOrName changes (#8056)", async () => {
+    const otherMenu = {
+      ...sampleDetail,
+      name: "OtherMenu",
+      label: "Other Item",
+    };
+    listActionMenusMock.mockResolvedValue([sampleDetail, otherMenu]);
+    getActionMenuDetailMock
+      .mockResolvedValueOnce(sampleDetail)
+      .mockResolvedValueOnce(otherMenu);
+    saveActionMenuMock.mockRejectedValueOnce({
+      status: 409,
+      statusText: "Conflict",
+      body: { locker: "bob" },
+    });
+
+    const { rerender } = render(
+      <ActionMenuDetailPanel idOrName="MyMenu" onBack={() => undefined} />,
+    );
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-am-lock-edit")).toBeTruthy();
+    });
+
+    fireEvent.click(screen.getByTestId("developer-am-lock-edit"));
+    fireEvent.change(screen.getByTestId("developer-am-label"), {
+      target: { value: "Dirty Label" },
+    });
+    fireEvent.click(screen.getByTestId("developer-am-lock-save"));
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-am-lock-retry")).toBeTruthy();
+    });
+
+    rerender(<ActionMenuDetailPanel idOrName="OtherMenu" onBack={() => undefined} />);
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-am-label")).toHaveValue("Other Item");
+    });
+    expect(screen.getByTestId("developer-am-label")).toBeDisabled();
+    expect(screen.queryByTestId("developer-am-lock-retry")).toBeNull();
+    expect(screen.getByTestId("developer-am-lock-edit")).not.toBeDisabled();
+  });
 });

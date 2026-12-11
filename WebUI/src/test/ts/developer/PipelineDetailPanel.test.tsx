@@ -2660,7 +2660,7 @@ describe("PipelineDetailPanel", () => {
     expect(screen.getByTestId("developer-pipe-http-save")).toBeDisabled();
   });
 
-  it("clears draftSnapshotRef on 409 lock conflict so Retry captures a fresh baseline", async () => {
+  it("preserves draftSnapshotRef on 409 lock conflict so Retry keeps Save enabled and Cancel restores pre-edit value", async () => {
     getApplicationDetail.mockResolvedValue(sampleDetail);
     putHttpBackendTank.mockRejectedValueOnce({
       status: 409,
@@ -2683,14 +2683,14 @@ describe("PipelineDetailPanel", () => {
     });
 
     fireEvent.click(screen.getByTestId("developer-pipe-lock-retry"));
-    expect(screen.getByTestId("developer-pipe-lock-save")).toBeDisabled();
+    expect(screen.getByTestId("developer-pipe-lock-save")).not.toBeDisabled();
 
     fireEvent.change(screen.getByTestId("developer-pipe-http-url"), {
       target: { value: "http://127.0.0.1/second-draft" },
     });
     fireEvent.click(screen.getByTestId("developer-pipe-lock-cancel"));
     expect(screen.getByTestId("developer-pipe-http-url")).toHaveValue(
-      "http://127.0.0.1/conflict-draft",
+      "http://127.0.0.1/pipeline-http-fixture",
     );
   });
 });

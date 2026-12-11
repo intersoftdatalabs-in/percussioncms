@@ -363,6 +363,9 @@ export function ActionMenuDetailPanel({
   }
 
   useEffect(() => {
+    setHeldLock(false);
+    setLockInfo(null);
+    setLockConflict(null);
     if (idOrName == null) {
       return;
     }
