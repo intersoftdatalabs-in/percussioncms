@@ -1541,4 +1541,60 @@ describe("DisplayFormatDetailPanel", () => {
       "status",
     );
   });
+
+  it("preserves updated label and description when saving metadata and columns together", async () => {
+    const userDetail = {
+      ...sampleDetail,
+      name: "User_Format",
+      internalName: "User_Format",
+      label: "Old label",
+      description: "Old desc",
+      columns: [{ source: "sys_title", displayName: "Title", position: 0 }],
+    };
+    const afterMeta = {
+      ...userDetail,
+      label: "New label",
+      displayName: "New label",
+      description: "New desc",
+    };
+    const afterCols = {
+      ...afterMeta,
+      columns: [
+        { source: "sys_title", displayName: "Title", position: 0 },
+        { source: "sys_contentid", displayName: "ID", position: 1 },
+      ],
+    };
+    getDisplayFormatDetail.mockResolvedValue(userDetail);
+    saveDisplayFormat.mockResolvedValue(afterMeta);
+    updateDisplayFormat.mockResolvedValue(afterCols);
+
+    render(<DisplayFormatDetailPanel idOrName="User_Format" onBack={() => undefined} />);
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-df-lock-edit")).toBeTruthy();
+    });
+    fireEvent.click(screen.getByTestId("developer-df-lock-edit"));
+    fireEvent.change(screen.getByTestId("developer-df-label"), {
+      target: { value: "New label" },
+    });
+    fireEvent.change(screen.getByTestId("developer-df-description"), {
+      target: { value: "New desc" },
+    });
+    fireEvent.change(screen.getByTestId("developer-df-column-source"), {
+      target: { value: "sys_contentid" },
+    });
+    fireEvent.click(screen.getByTestId("developer-df-column-add"));
+    fireEvent.click(screen.getByTestId("developer-df-lock-save"));
+
+    await waitFor(() => {
+      expect(updateDisplayFormat).toHaveBeenCalled();
+    });
+    expect(updateDisplayFormat).toHaveBeenCalledWith(
+      "User_Format",
+      expect.objectContaining({
+        label: "New label",
+        displayName: "New label",
+        description: "New desc",
+      }),
+    );
+  });
 });

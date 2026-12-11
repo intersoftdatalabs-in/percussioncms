@@ -493,11 +493,12 @@ export function DisplayFormatDetailPanel({
     if (isNew || !targetKey) {
       return saved;
     }
+    const current = saved ?? detail;
     const baseMeta = {
-      name: detail?.name || detail?.internalName || targetKey,
-      label: detail?.label || detail?.displayName,
-      displayName: detail?.displayName || detail?.label,
-      description: detail?.description,
+      name: current?.name || current?.internalName || targetKey,
+      label: current?.label || current?.displayName,
+      displayName: current?.displayName || current?.label,
+      description: current?.description,
     };
     if (columnsDirty) {
       const persistedColumns = reindexColumns(draftColumns);
