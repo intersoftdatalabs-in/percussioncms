@@ -1624,6 +1624,33 @@ public class ContentTypeAdaptor implements IContentTypesAdaptor {
   public ContentTypeItemExits replaceItemExits(
       URI baseUri, String idOrName, ContentTypeItemExits body) {
     requireAdmin();
+    String trimmed = validateReplaceItemExitsArgs(idOrName, body);
+    requireSessionUserForLock();
+    String session = currentSession();
+    String user = currentUser();
+    try {
+      IPSGuid ctGuid = resolveExistingContentTypeGuid(trimmed);
+      if (ctGuid == null) {
+        return null;
+      }
+      requireHeldLock(ctGuid);
+      PSItemDefinition def = loadLockedItemDefForExits(ctGuid, session, user);
+      if (def == null) {
+        return null;
+      }
+      applyItemExits(def, body);
+      saveItemExitsDefinition(def, idOrName, session, user);
+      PSItemDefinition reloaded = reloadItemDef(trimmed);
+      return reloaded != null ? toItemExits(reloaded) : toItemExits(def);
+    } catch (IllegalStateException | IllegalArgumentException | WebApplicationException e) {
+      throw e;
+    } catch (Exception e) {
+      log.error("Failed to replace item-level exits for {}: {}", idOrName, e.getMessage(), e);
+      throw new IllegalStateException("Failed to replace content type item-level exits", e);
+    }
+  }
+
+  static String validateReplaceItemExitsArgs(String idOrName, ContentTypeItemExits body) {
     if (StringUtils.isBlank(idOrName)) {
       throw new IllegalArgumentException("idOrName is required");
     }
@@ -1638,55 +1665,45 @@ public class ContentTypeAdaptor implements IContentTypesAdaptor {
     if (trimmed.contains("*")) {
       throw new IllegalArgumentException("idOrName must not contain wildcards");
     }
-    requireSessionUserForLock();
-    String session = currentSession();
-    String user = currentUser();
+    return trimmed;
+  }
+
+  private PSItemDefinition loadLockedItemDefForExits(
+      IPSGuid ctGuid, String session, String user) throws PSErrorException {
+    List<PSItemDefinition> locked;
     try {
-      IPSGuid ctGuid = resolveExistingContentTypeGuid(trimmed);
-      if (ctGuid == null) {
-        return null;
-      }
-      requireHeldLock(ctGuid);
-      List<PSItemDefinition> locked;
-      try {
-        locked =
-            designSvc.loadContentTypes(
-                Collections.singletonList(ctGuid), true, false, session, user);
-      } catch (PSErrorResultsException e) {
+      locked =
+          designSvc.loadContentTypes(
+              Collections.singletonList(ctGuid), true, false, session, user);
+    } catch (PSErrorResultsException e) {
+      throw lockConflict(e, "Could not update content type item-level exits");
+    }
+    if (locked == null || locked.isEmpty()) {
+      return null;
+    }
+    return locked.get(0);
+  }
+
+  private void saveItemExitsDefinition(
+      PSItemDefinition def, String idOrName, String session, String user) {
+    try {
+      designSvc.saveContentTypes(Collections.singletonList(def), false, session, user);
+    } catch (PSErrorsException e) {
+      if (hasLockError(e.getErrors())) {
         throw lockConflict(e, "Could not update content type item-level exits");
       }
-      if (locked == null || locked.isEmpty() || locked.get(0) == null) {
-        return null;
+      String detail = formatSaveErrors(e);
+      log.error("Failed to save content type item-level exits {}: {}", idOrName, detail, e);
+      for (Object err : e.getErrors().values()) {
+        if (err instanceof PSErrorException pe && StringUtils.isNotBlank(pe.getStack())) {
+          log.error("saveContentTypes error map stack: {}", pe.getStack());
+        }
       }
-      PSItemDefinition def = locked.get(0);
-      applyItemExits(def, body);
-      try {
-        designSvc.saveContentTypes(Collections.singletonList(def), false, session, user);
-      } catch (PSErrorsException e) {
-        if (hasLockError(e.getErrors())) {
-          throw lockConflict(e, "Could not update content type item-level exits");
-        }
-        String detail = formatSaveErrors(e);
-        log.error(
-            "Failed to save content type item-level exits {}: {}", idOrName, detail, e);
-        for (Object err : e.getErrors().values()) {
-          if (err instanceof PSErrorException pe && StringUtils.isNotBlank(pe.getStack())) {
-            log.error("saveContentTypes error map stack: {}", pe.getStack());
-          }
-        }
-        String message = "Failed to save content type item-level exits: " + detail;
-        if (isValidationSaveFailure(e)) {
-          throw new IllegalArgumentException(message, e);
-        }
-        throw new IllegalStateException(message, e);
+      String message = "Failed to save content type item-level exits: " + detail;
+      if (isValidationSaveFailure(e)) {
+        throw new IllegalArgumentException(message, e);
       }
-      PSItemDefinition reloaded = reloadItemDef(trimmed);
-      return reloaded != null ? toItemExits(reloaded) : toItemExits(def);
-    } catch (IllegalStateException | IllegalArgumentException | WebApplicationException e) {
-      throw e;
-    } catch (Exception e) {
-      log.error("Failed to replace item-level exits for {}: {}", idOrName, e.getMessage(), e);
-      throw new IllegalStateException("Failed to replace content type item-level exits", e);
+      throw new IllegalStateException(message, e);
     }
   }
 
@@ -3881,13 +3898,18 @@ public class ContentTypeAdaptor implements IContentTypesAdaptor {
         copyConditionalExits(editor.getInputTranslations());
     List<PSConditionalExit> existingOutput =
         copyConditionalExits(editor.getOutputTranslations());
-    List<PSConditionalExit> existingValidations =
-        copyConditionalExits(editor.getValidationRules());
     editor.setInputTranslation(
         toInputTranslations(body.getInputTranslations(), existingInput, "inputTranslations"));
     editor.setOutputTranslation(
         toOutputTranslations(
             body.getOutputTranslations(), existingOutput, "outputTranslations"));
+    applyItemValidationRules(editor, body);
+    applyPipeExits(editor, body);
+  }
+
+  static void applyItemValidationRules(PSContentEditor editor, ContentTypeItemExits body) {
+    List<PSConditionalExit> existingValidations =
+        copyConditionalExits(editor.getValidationRules());
     PSValidationRules validations =
         toValidationRules(body.getValidations(), existingValidations, "validations");
     if (body.getMaxErrorsToStopValidation() != null) {
@@ -3898,23 +3920,27 @@ public class ContentTypeAdaptor implements IContentTypesAdaptor {
       validations.setMaxErrorsToStop(max);
     }
     editor.setValidationRules(validations);
-    if (body.getPreExits() != null || body.getPostExits() != null) {
-      PSPipe pipe = editor.getPipe();
-      if (pipe == null) {
-        boolean hasPre = body.getPreExits() != null && !body.getPreExits().isEmpty();
-        boolean hasPost = body.getPostExits() != null && !body.getPostExits().isEmpty();
-        if (hasPre || hasPost) {
-          throw new IllegalStateException(
-              "Could not update pipe pre/post exits; content editor pipe missing");
-        }
-      } else {
-        if (body.getPreExits() != null) {
-          setPipeInputDataExtensions(pipe, toCallSet(body.getPreExits(), "preExits"));
-        }
-        if (body.getPostExits() != null) {
-          pipe.setResultDataExtensions(toCallSet(body.getPostExits(), "postExits"));
-        }
+  }
+
+  static void applyPipeExits(PSContentEditor editor, ContentTypeItemExits body) {
+    if (body.getPreExits() == null && body.getPostExits() == null) {
+      return;
+    }
+    PSPipe pipe = editor.getPipe();
+    if (pipe == null) {
+      boolean hasPre = body.getPreExits() != null && !body.getPreExits().isEmpty();
+      boolean hasPost = body.getPostExits() != null && !body.getPostExits().isEmpty();
+      if (hasPre || hasPost) {
+        throw new IllegalStateException(
+            "Could not update pipe pre/post exits; content editor pipe missing");
       }
+      return;
+    }
+    if (body.getPreExits() != null) {
+      setPipeInputDataExtensions(pipe, toCallSet(body.getPreExits(), "preExits"));
+    }
+    if (body.getPostExits() != null) {
+      pipe.setResultDataExtensions(toCallSet(body.getPostExits(), "postExits"));
     }
   }
 
