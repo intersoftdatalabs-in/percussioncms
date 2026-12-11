@@ -2646,7 +2646,7 @@ describe("PipelineDetailPanel", () => {
     });
     expect(screen.getByTestId("developer-pipe-http-save")).toBeDisabled();
     expect(screen.getByTestId("developer-pipe-lifecycle-notice").textContent).toBe(
-      DEV_MSG.LOCK_SAVED_RELEASED,
+      DEV_MSG.LOCK_SAVED_LOCAL,
     );
 
     fireEvent.click(screen.getByTestId("developer-pipe-lock-edit"));
@@ -2737,5 +2737,39 @@ describe("PipelineDetailPanel", () => {
     expect(screen.getByTestId("developer-pipe-mapper-doc-0")).toHaveValue("unsaved_doc_field");
     expect(screen.getByTestId("developer-pipe-tx-scope-mode")).toHaveValue("row");
     expect(screen.getByTestId("developer-pipe-lock-save")).not.toBeDisabled();
+  });
+
+  it("disables all stage editors while toolbar save is in flight (#8045)", async () => {
+    getApplicationDetail.mockResolvedValue(sampleDetail);
+    let resolvePut!: (v: unknown) => void;
+    putHttpBackendTank.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolvePut = resolve;
+        }),
+    );
+
+    renderDetail(true);
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-pipe-lock-edit")).toBeTruthy();
+    });
+
+    fireEvent.click(screen.getByTestId("developer-pipe-lock-edit"));
+    fireEvent.change(screen.getByTestId("developer-pipe-http-url"), {
+      target: { value: "http://127.0.0.1/in-flight" },
+    });
+    expect(screen.getByTestId("developer-pipe-mapper-doc-0")).not.toBeDisabled();
+
+    fireEvent.click(screen.getByTestId("developer-pipe-lock-save"));
+    await waitFor(() => {
+      expect(putHttpBackendTank).toHaveBeenCalledTimes(1);
+    });
+    expect(screen.getByTestId("developer-pipe-mapper-doc-0")).toBeDisabled();
+    expect(screen.getByTestId("developer-pipe-tx-scope-mode")).toBeDisabled();
+
+    resolvePut({ ok: true });
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-pipe-lock-edit")).not.toBeDisabled();
+    });
   });
 });

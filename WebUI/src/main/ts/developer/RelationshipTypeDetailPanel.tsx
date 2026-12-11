@@ -701,7 +701,7 @@ export function RelationshipTypeDetailPanel({
       applySaved(detail);
     }
     setError(null);
-    setNotice(DEV_MSG.LOCK_EDIT_DISCARDED);
+    setNotice(DEV_MSG.LOCK_EDIT_DISCARDED_LOCAL);
   }
 
   async function handleSave(): Promise<void> {
@@ -728,7 +728,7 @@ export function RelationshipTypeDetailPanel({
         setHeldLock(false);
         setLockConflict(null);
         setLockInfo((prev) => ({ ...(prev ?? {}), lastSaveTime: savedAt }));
-        setNotice(DEV_MSG.LOCK_SAVED_RELEASED);
+        setNotice(DEV_MSG.LOCK_SAVED_LOCAL);
       }
       await onSaved?.(saved);
     } catch (err: unknown) {
@@ -1980,6 +1980,7 @@ export function RelationshipTypeDetailPanel({
       prefix="developer-rt"
       toolbarLabel={DEV_MSG.RT_LOCK_TOOLBAR}
       locked={heldLock}
+      localEditMode
       lockInfo={lockInfo}
       conflict={lockConflict}
       busy={busy}

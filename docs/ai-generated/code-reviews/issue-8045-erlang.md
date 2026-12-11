@@ -84,3 +84,11 @@ Full review comments:
 
 - [P2] Restore collection drafts unconditionally when cancelling — ~/.opencode/worktrees/intersoft-workspace-percussioncms/night-lane-b-20261211/WebUI/src/main/ts/developer/ActionMenuDetailPanel.tsx:544-546
   When action-menu detail has `partialOverlay=true` and empty collections, adding a parameter and pressing Cancel leaves that parameter in the editor. `hydrate(..., false)` still enables `keepCollections` for partial overlays, so it preserves the draft instead of restoring the loaded state; visibility and UI-context rows have the same problem. A focused regression reproduced this. Restore the exact pre-edit collections on Cancel independently of save-response hydration rules.
+
+### Resolution status (erlang-fix on PR #8056)
+
+All 3 Codex P2 regressions above are resolved on PR #8056:
+
+1. **Local edit mode presentation:** Added `localEditMode` prop to `DeveloperLockToolbar` and enabled it on all 8 slice-4 panels (`ActionMenuDetailPanel`, `PipelineDetailPanel`, `RelationshipTypeDetailPanel`, `SearchDetailPanel`, `SharedFieldGroupDetailPanel`, `SiteDetailPanel`, `ViewDetailPanel`, `WorkflowDetailPanel`), so the toolbar, tooltip, toast, and Save/Cancel notices present local edit mode ("Editing locally as ... (no exclusive server lock)", "Saved.", "Changes discarded.") rather than claiming exclusive server lock ownership.
+2. **Pipeline toolbar-save race:** `PipelineDetailPanel` disables all stage editors during `handleToolbarSave` via `fieldsLocked = !heldLock || busy` and defers IR refresh/sync cleanup across partial multi-stage saves, backed by regression tests in `PipelineDetailPanel.test.tsx`.
+3. **ActionMenu cancel draft restoration:** `ActionMenuDetailPanel.handleCancelEdit` unconditionally restores `loaded.parameters`, `loaded.visibility`, and `loaded.uiContexts` on Cancel, backed by a regression test for `partialOverlay: true` + empty collections in `ActionMenuDetailPanel.test.tsx`.

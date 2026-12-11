@@ -773,7 +773,7 @@ describe("ActionMenuDetailPanel", () => {
     );
     await waitFor(() => {
       expect(screen.getByTestId("developer-am-editor-notice").textContent).toBe(
-        DEV_MSG.LOCK_SAVED_RELEASED,
+        DEV_MSG.LOCK_SAVED_LOCAL,
       );
     });
     fireEvent.click(screen.getByTestId("developer-am-tab-usage"));
@@ -1197,5 +1197,33 @@ describe("ActionMenuDetailPanel", () => {
     expect(screen.getByTestId("developer-am-label")).toBeDisabled();
     expect(screen.queryByTestId("developer-am-lock-retry")).toBeNull();
     expect(screen.getByTestId("developer-am-lock-edit")).not.toBeDisabled();
+  });
+
+  it("restores empty collections unconditionally on Cancel when partialOverlay is true (#8045)", async () => {
+    const partialMenu = {
+      ...sampleDetail,
+      name: "PartialMenu",
+      partialOverlay: true,
+      parameters: [],
+      visibilityContexts: [],
+      uiContexts: [],
+    };
+    listActionMenusMock.mockResolvedValue([partialMenu]);
+    getActionMenuDetailMock.mockResolvedValue(partialMenu);
+
+    render(<ActionMenuDetailPanel idOrName="PartialMenu" onBack={() => undefined} />);
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-am-lock-edit")).toBeTruthy();
+    });
+    fireEvent.click(screen.getByTestId("developer-am-lock-edit"));
+    fireEvent.click(screen.getByTestId("developer-am-tab-command"));
+    fireEvent.click(screen.getByTestId("developer-am-param-add"));
+    expect(screen.getByTestId("developer-am-param-name-0")).toBeTruthy();
+
+    fireEvent.click(screen.getByTestId("developer-am-lock-cancel"));
+    expect(screen.queryByTestId("developer-am-param-name-0")).toBeNull();
+    expect(screen.getByTestId("developer-am-editor-notice").textContent).toBe(
+      DEV_MSG.LOCK_EDIT_DISCARDED_LOCAL,
+    );
   });
 });

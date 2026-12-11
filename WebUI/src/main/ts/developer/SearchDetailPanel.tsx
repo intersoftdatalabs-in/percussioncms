@@ -380,7 +380,7 @@ export function SearchDetailPanel({
       applySaved(detail);
     }
     setError(null);
-    setNotice(DEV_MSG.LOCK_EDIT_DISCARDED);
+    setNotice(DEV_MSG.LOCK_EDIT_DISCARDED_LOCAL);
   }
 
   async function handleSave(): Promise<void> {
@@ -410,7 +410,7 @@ export function SearchDetailPanel({
         setHeldLock(false);
         setLockConflict(null);
         setLockInfo((prev) => ({ ...(prev ?? {}), lastSaveTime: savedAt }));
-        setNotice(DEV_MSG.LOCK_SAVED_RELEASED);
+        setNotice(DEV_MSG.LOCK_SAVED_LOCAL);
       }
       onSaved?.(saved);
     } catch (err: unknown) {
@@ -983,6 +983,7 @@ export function SearchDetailPanel({
       prefix="developer-sr"
       toolbarLabel={DEV_MSG.SR_LOCK_TOOLBAR}
       locked={heldLock}
+      localEditMode
       lockInfo={lockInfo}
       conflict={lockConflict}
       busy={busy}

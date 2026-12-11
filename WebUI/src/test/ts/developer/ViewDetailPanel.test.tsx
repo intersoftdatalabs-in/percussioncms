@@ -368,7 +368,7 @@ describe("ViewDetailPanel", () => {
     );
     await waitFor(() => {
       expect(screen.getByTestId("developer-vw-editor-notice").textContent).toBe(
-        DEV_MSG.LOCK_SAVED_RELEASED,
+        DEV_MSG.LOCK_SAVED_LOCAL,
       );
     });
   });

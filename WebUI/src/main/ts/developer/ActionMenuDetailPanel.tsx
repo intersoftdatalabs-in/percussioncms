@@ -554,7 +554,7 @@ export function ActionMenuDetailPanel({
       setDraftChildren(childrenFromDetail(detail));
     }
     setError(null);
-    setNotice(DEV_MSG.LOCK_EDIT_DISCARDED);
+    setNotice(DEV_MSG.LOCK_EDIT_DISCARDED_LOCAL);
   }
 
 function resolvePersistKey(saved: ActionMenu, persistedName: string): string {
@@ -661,7 +661,7 @@ function hasFollowUpUi03(
       setHeldLock(false);
       setLockConflict(null);
       setLockInfo((prev) => ({ ...(prev ?? {}), lastSaveTime: savedAt }));
-      setNotice(DEV_MSG.LOCK_SAVED_RELEASED);
+      setNotice(DEV_MSG.LOCK_SAVED_LOCAL);
     }
     onSaved?.(saved);
   }
@@ -1834,6 +1834,7 @@ function hasFollowUpUi03(
       prefix="developer-am"
       toolbarLabel={DEV_MSG.AM_LOCK_TOOLBAR}
       locked={heldLock}
+      localEditMode
       lockInfo={lockInfo}
       conflict={lockConflict}
       busy={busy}

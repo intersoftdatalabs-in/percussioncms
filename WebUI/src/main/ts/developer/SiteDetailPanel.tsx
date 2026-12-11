@@ -177,7 +177,7 @@ export function SiteDetailPanel({
     setBaseUrl(baselineBaseUrl);
     setWorkflowName(baselineWorkflowName);
     setSaveError(null);
-    setSaveNotice(DEV_MSG.LOCK_EDIT_DISCARDED);
+    setSaveNotice(DEV_MSG.LOCK_EDIT_DISCARDED_LOCAL);
   }
 
   async function handleSave(): Promise<void> {
@@ -207,7 +207,7 @@ export function SiteDetailPanel({
       setHeldLock(false);
       setLockConflict(null);
       setLockInfo((prev) => ({ ...(prev ?? {}), lastSaveTime: savedAt }));
-      setSaveNotice(DEV_MSG.LOCK_SAVED_RELEASED);
+      setSaveNotice(DEV_MSG.LOCK_SAVED_LOCAL);
       onUpdated?.(saved);
     } catch (err: unknown) {
       if (isApiError(err) && err.status === 409) {
@@ -264,6 +264,7 @@ export function SiteDetailPanel({
       prefix="developer-site"
       toolbarLabel={DEV_MSG.SITE_LOCK_TOOLBAR}
       locked={heldLock}
+      localEditMode
       lockInfo={lockInfo}
       conflict={lockConflict}
       busy={saveBusy || deleteBusy}

@@ -424,7 +424,7 @@ export function ViewDetailPanel({
       applySaved(detail);
     }
     setError(null);
-    setNotice(DEV_MSG.LOCK_EDIT_DISCARDED);
+    setNotice(DEV_MSG.LOCK_EDIT_DISCARDED_LOCAL);
   }
 
   async function handleSave(): Promise<void> {
@@ -454,7 +454,7 @@ export function ViewDetailPanel({
         setHeldLock(false);
         setLockConflict(null);
         setLockInfo((prev) => ({ ...(prev ?? {}), lastSaveTime: savedAt }));
-        setNotice(DEV_MSG.LOCK_SAVED_RELEASED);
+        setNotice(DEV_MSG.LOCK_SAVED_LOCAL);
       }
       onSaved?.(saved);
     } catch (err: unknown) {
@@ -1176,6 +1176,7 @@ export function ViewDetailPanel({
       prefix="developer-vw"
       toolbarLabel={DEV_MSG.VW_LOCK_TOOLBAR}
       locked={heldLock}
+      localEditMode
       lockInfo={lockInfo}
       conflict={lockConflict}
       busy={busy}

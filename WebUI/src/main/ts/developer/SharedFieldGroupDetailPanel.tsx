@@ -377,7 +377,7 @@ export function SharedFieldGroupDetailPanel({
     setNewPropName("");
     setNewPropValue("");
     setError(null);
-    setNotice(DEV_MSG.LOCK_EDIT_DISCARDED);
+    setNotice(DEV_MSG.LOCK_EDIT_DISCARDED_LOCAL);
   }
 
   async function handleSave(): Promise<void> {
@@ -454,7 +454,7 @@ export function SharedFieldGroupDetailPanel({
         setHeldLock(false);
         setLockConflict(null);
         setLockInfo((prev) => ({ ...(prev ?? {}), lastSaveTime: savedAt }));
-        setNotice(DEV_MSG.LOCK_SAVED_RELEASED);
+        setNotice(DEV_MSG.LOCK_SAVED_LOCAL);
       }
     } catch (err: unknown) {
       if (!isNew && isApiError(err) && err.status === 409) {
@@ -1379,6 +1379,7 @@ export function SharedFieldGroupDetailPanel({
       prefix="developer-sf"
       toolbarLabel={DEV_MSG.SF_LOCK_TOOLBAR}
       locked={heldLock}
+      localEditMode
       lockInfo={lockInfo}
       conflict={lockConflict}
       busy={busy}

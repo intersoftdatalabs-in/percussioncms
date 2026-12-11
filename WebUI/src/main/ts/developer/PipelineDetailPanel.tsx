@@ -2606,7 +2606,7 @@ export function PipelineDetailPanel({
       prev?.lastSaveTime ? { lastSaveTime: prev.lastSaveTime } : null,
     );
     setActionError(null);
-    setNotice(DEV_MSG.LOCK_EDIT_DISCARDED);
+    setNotice(DEV_MSG.LOCK_EDIT_DISCARDED_LOCAL);
   }
 
   async function handleToolbarSave(): Promise<void> {
@@ -2634,7 +2634,7 @@ export function PipelineDetailPanel({
       setHeldLock(false);
       setLockConflict(null);
       setLockInfo((prev) => ({ ...(prev ?? {}), lastSaveTime: savedAt }));
-      setNotice(DEV_MSG.LOCK_SAVED_RELEASED);
+      setNotice(DEV_MSG.LOCK_SAVED_LOCAL);
     } finally {
       inflight.current = false;
       setBusy(false);
@@ -4472,6 +4472,7 @@ export function PipelineDetailPanel({
           prefix="developer-pipe"
           toolbarLabel={DEV_MSG.PIPE_LOCK_TOOLBAR}
           locked={heldLock}
+          localEditMode
           lockInfo={lockInfo}
           conflict={lockConflict}
           busy={toolbarBusy}

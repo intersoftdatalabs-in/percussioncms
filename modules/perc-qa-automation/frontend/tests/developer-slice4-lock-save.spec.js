@@ -118,7 +118,7 @@ test.describe("Developer slice-4 panels Edit/Save/Cancel (#8045)", () => {
     ).toBeEnabled();
     await expect(
       page.locator('[data-testid="developer-wf-lock-icon"]'),
-    ).toHaveAttribute("title", /Locked by /);
+    ).toHaveAttribute("title", /Local edit mode by /);
 
     await page.locator('[data-testid="developer-wf-lock-icon"]').click();
     await expect(
@@ -126,10 +126,10 @@ test.describe("Developer slice-4 panels Edit/Save/Cancel (#8045)", () => {
     ).toBeVisible();
     await expect(
       page.locator('[data-testid="developer-wf-lock-toast-user"]'),
-    ).toContainText("Locked by");
+    ).toContainText("Editing locally as");
     await expect(
       page.locator('[data-testid="developer-wf-lock-toast-at"]'),
-    ).toContainText("Lock acquired");
+    ).toContainText("Edit started");
 
     await page.screenshot({
       path: "test-results/live-proof-8045-slice4-lock-save.png",
@@ -176,7 +176,7 @@ test.describe("Developer slice-4 panels Edit/Save/Cancel (#8045)", () => {
       await page.locator('[data-testid="developer-site-lock-save"]').click();
       await expect(
         page.locator('[data-testid="developer-site-save-notice"]'),
-      ).toContainText("Saved. Lock released.", { timeout: 15_000 });
+      ).toContainText("Saved.", { timeout: 15_000 });
       await expect(descInput).toBeDisabled();
 
       // Re-edit and verify last-save timestamp appears in lock toast
