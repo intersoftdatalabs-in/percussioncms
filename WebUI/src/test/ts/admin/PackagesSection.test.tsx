@@ -289,9 +289,43 @@ describe("PackagesSection", () => {
       expect(screen.getByText("Removed.")).toBeDefined();
     });
 
-    // Escape now dismisses and restores focus to the opener button
+    // Escape now dismisses and restores focus to the opener button, refreshing the list
     fireEvent.keyDown(window, { key: "Escape" });
     expect(screen.queryByTestId("packages-uninstall-dialog")).toBeNull();
     expect(document.activeElement).toBe(uninstallBtn);
+    expect(packagesApi.fetchPackages).toHaveBeenCalledTimes(2);
+  });
+
+  it("surfaces application-level Error messages returned by uninstall", async () => {
+    vi.mocked(packagesApi.checkPackageDependencies).mockResolvedValue({
+      status: 0,
+      messages: [],
+    });
+    vi.mocked(packagesApi.uninstallPackage).mockResolvedValue({
+      status: 1,
+      messages: [
+        {
+          packageName: "acme.custom.widget",
+          type: "Error",
+          body: "Failed to delete design object.",
+        },
+      ],
+    });
+
+    render(<PackagesSection />);
+    await waitFor(() => {
+      expect(screen.getByTestId("packages-table")).toBeDefined();
+    });
+
+    fireEvent.click(screen.getByTestId("package-select-acme.custom.widget"));
+    fireEvent.click(screen.getByTestId("packages-uninstall-btn"));
+    fireEvent.click(screen.getByTestId("packages-uninstall-confirm"));
+
+    await waitFor(() => {
+      expect(screen.getByRole("alert").textContent).toContain(
+        "Uninstall completed with errors",
+      );
+      expect(screen.getByText("Failed to delete design object.")).toBeDefined();
+    });
   });
 });

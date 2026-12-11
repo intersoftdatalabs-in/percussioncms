@@ -213,6 +213,8 @@ export const ADMIN_MSG = {
   PKG_UNINSTALL_PROCEED: "perc.ui.admin.packages@Confirm Uninstall",
   PKG_UNINSTALL_CONTINUE: "perc.ui.admin.packages@Uninstall Anyway",
   PKG_UNINSTALL_DONE: "perc.ui.admin.packages@Uninstall completed.",
+  PKG_UNINSTALL_FAILED:
+    "perc.ui.admin.packages@Uninstall completed with errors. Review the messages below.",
   PKG_CONVERT_TITLE: "perc.ui.admin.packages@Convert to Source: {0}",
   PKG_CONVERT_LOCKED_GUARD:
     "perc.ui.admin.packages@{0} is locked and cannot be converted to source.",

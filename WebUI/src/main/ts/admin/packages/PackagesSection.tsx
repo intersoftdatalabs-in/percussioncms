@@ -184,6 +184,16 @@ export const PackagesSection: React.FC = () => {
     }
   }, [modal]);
 
+  const closeModalAndMaybeRefresh = useCallback(
+    (shouldRefresh: boolean) => {
+      setModal(null);
+      if (shouldRefresh) {
+        void loadPackages();
+      }
+    },
+    [loadPackages],
+  );
+
   useEffect(() => {
     if (!modal) {
       return;
@@ -191,7 +201,10 @@ export const PackagesSection: React.FC = () => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
         if (!isModalBusy) {
-          setModal(null);
+          const shouldRefresh =
+            (modal.kind === "uninstall" || modal.kind === "convert") &&
+            modal.step === "done";
+          closeModalAndMaybeRefresh(shouldRefresh);
         }
         return;
       }
@@ -224,7 +237,7 @@ export const PackagesSection: React.FC = () => {
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [modal, isModalBusy]);
+  }, [modal, isModalBusy, closeModalAndMaybeRefresh]);
 
   const filteredAndSorted = useMemo(() => {
     const q = filterText.trim().toLowerCase();
@@ -374,9 +387,19 @@ export const PackagesSection: React.FC = () => {
       if (!mountedRef.current) {
         return;
       }
+      const hasErrorMsg = res.messages.some(
+        (m) => m.type.trim().toLowerCase() === "error",
+      );
       setModal((prev) =>
         prev && prev.kind === "uninstall"
-          ? { ...prev, step: "done", messages: res.messages }
+          ? {
+              ...prev,
+              step: "done",
+              messages: res.messages,
+              error: hasErrorMsg
+                ? message(ADMIN_MSG.PKG_UNINSTALL_FAILED)
+                : null,
+            }
           : prev,
       );
     } catch (err) {
@@ -526,13 +549,6 @@ export const PackagesSection: React.FC = () => {
       if (mountedRef.current) {
         setBusyAction(false);
       }
-    }
-  };
-
-  const closeModalAndMaybeRefresh = (shouldRefresh: boolean) => {
-    setModal(null);
-    if (shouldRefresh) {
-      void loadPackages();
     }
   };
 
