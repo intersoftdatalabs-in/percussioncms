@@ -573,8 +573,6 @@ public class PSJdbcStatementFactory {
    */
   private static String getInsertSelectString(
       PSJdbcDbmsDef dbmsDef, PSJdbcTableSchema tableSchema, PSJdbcRowData row, String valueBuf) {
-    String selString = "";
-
     PSJdbcRowData parentRowData = row.getParentRowData();
     String parentTableName =
         PSSqlHelper.qualifyTableName(
@@ -582,8 +580,35 @@ public class PSJdbcStatementFactory {
             dbmsDef.getDataBase(),
             dbmsDef.getSchema(),
             dbmsDef.getDriver());
-    String colNames = "";
-    String colValues = "";
+
+    StringBuilder colNames = new StringBuilder();
+    StringBuilder colValues = new StringBuilder();
+    if (!collectInsertSelectRefColumns(
+        tableSchema, parentRowData, parentTableName, colNames, colValues)) {
+      return "";
+    }
+
+    PSJdbcTableSchema parentTableSchema =
+        PSJdbcTableFactory.getTableSchemaCollection().getTableSchema(parentTableName);
+    String whereClause = buildParentWhereClause(parentTableSchema, parentRowData, parentTableName);
+
+    return colNames
+        + " ) SELECT "
+        + valueBuf
+        + ", "
+        + colValues
+        + " FROM "
+        + parentTableName
+        + " WHERE "
+        + whereClause;
+  }
+
+  private static boolean collectInsertSelectRefColumns(
+      PSJdbcTableSchema tableSchema,
+      PSJdbcRowData parentRowData,
+      String parentTableName,
+      StringBuilder colNames,
+      StringBuilder colValues) {
     boolean hasRefCols = false;
     for (PSJdbcForeignKey fkey : tableSchema.getForeignKeys()) {
       Iterator<String[]> cols = fkey.getColumns(parentRowData.getTableName());
@@ -593,70 +618,70 @@ public class PSJdbcStatementFactory {
         String parentTableColName = col[2];
 
         PSJdbcColumnData parentColData = parentRowData.getColumn(parentTableColName);
+        if (parentColData != null && parentColData.getValue() != null) {
+          continue;
+        }
 
-        if (!(parentColData == null || parentColData.getValue() == null)) continue;
-
-        colNames += "," + childTableColName;
-        colValues += "," + parentTableName + "." + parentTableColName;
+        colNames.append(",").append(childTableColName);
+        colValues.append(",").append(parentTableName).append(".").append(parentTableColName);
         hasRefCols = true;
       }
     }
-    if (hasRefCols) {
-      PSJdbcTableSchema parentTableSchema =
-          PSJdbcTableFactory.getTableSchemaCollection().getTableSchema(parentTableName);
+    return hasRefCols;
+  }
 
-      boolean bUseUpdateKey = false;
-      String str = "";
-      PSJdbcPrimaryKey pkey = parentTableSchema.getPrimaryKey();
-      if (pkey != null) {
-        Iterator<String> it = pkey.getColumnNames();
-        int i = 0;
-        while (it.hasNext()) {
-          String pkColName = it.next();
-          if (i != 0) str += " AND ";
-          else i++;
-          str += parentTableName + ".";
-          str += pkColName;
-          str += " = ";
-          PSJdbcColumnData pkColData = parentRowData.getColumn(pkColName);
-          if (pkColData == null) {
-            bUseUpdateKey = true;
-            break;
-          }
-          str += pkColData.getValue();
-        }
-      }
-      if (bUseUpdateKey) {
-        str = "";
-        PSJdbcUpdateKey ukey = parentTableSchema.getUpdateKey();
-        if (ukey != null) {
-          Iterator<String> it = ukey.getColumnNames();
-          int i = 0;
-          while (it.hasNext()) {
-            String upColName = it.next();
-            if (i != 0) str += " AND ";
-            else i++;
-            str += parentTableName + ".";
-            str += upColName;
-            str += " = ";
-            PSJdbcColumnData upColData = parentRowData.getColumn(upColName);
-            if (!(upColData == null || upColData.getValue() == null)) str += upColData.getValue();
-          }
-        }
-      }
-
-      selString =
-          colNames
-              + " ) SELECT "
-              + valueBuf
-              + ", "
-              + colValues
-              + " FROM "
-              + parentTableName
-              + " WHERE "
-              + str;
+  private static String buildParentWhereClause(
+      PSJdbcTableSchema parentTableSchema, PSJdbcRowData parentRowData, String parentTableName) {
+    String pkClause =
+        buildPrimaryKeyWhereClause(parentTableSchema.getPrimaryKey(), parentRowData, parentTableName);
+    if (pkClause != null) {
+      return pkClause;
     }
-    return selString;
+    return buildUpdateKeyWhereClause(
+        parentTableSchema.getUpdateKey(), parentRowData, parentTableName);
+  }
+
+  private static String buildPrimaryKeyWhereClause(
+      PSJdbcPrimaryKey pkey, PSJdbcRowData parentRowData, String parentTableName) {
+    if (pkey == null) {
+      return "";
+    }
+    StringBuilder str = new StringBuilder();
+    Iterator<String> it = pkey.getColumnNames();
+    while (it.hasNext()) {
+      String pkColName = it.next();
+      PSJdbcColumnData pkColData = parentRowData.getColumn(pkColName);
+      if (pkColData == null) {
+        return null;
+      }
+      if (str.length() > 0) {
+        str.append(" AND ");
+      }
+      str.append(parentTableName).append(".").append(pkColName).append(" = ");
+      str.append(pkColData.getValue());
+    }
+    return str.toString();
+  }
+
+  private static String buildUpdateKeyWhereClause(
+      PSJdbcUpdateKey ukey, PSJdbcRowData parentRowData, String parentTableName) {
+    if (ukey == null) {
+      return "";
+    }
+    StringBuilder str = new StringBuilder();
+    Iterator<String> it = ukey.getColumnNames();
+    while (it.hasNext()) {
+      String upColName = it.next();
+      if (str.length() > 0) {
+        str.append(" AND ");
+      }
+      str.append(parentTableName).append(".").append(upColName).append(" = ");
+      PSJdbcColumnData upColData = parentRowData.getColumn(upColName);
+      if (upColData != null && upColData.getValue() != null) {
+        str.append(upColData.getValue());
+      }
+    }
+    return str.toString();
   }
 
   /**
@@ -860,11 +885,13 @@ public class PSJdbcStatementFactory {
    */
   public static PSJdbcExecutionStep getUpdateStatement(
       PSJdbcDbmsDef dbmsDef, PSJdbcTableSchema tableSchema, PSJdbcRowData row) {
-    if (dbmsDef == null) throw new IllegalArgumentException("dbmsDef may not be null");
+    validateStatementArgs(dbmsDef, tableSchema, row);
 
-    if (tableSchema == null) throw new IllegalArgumentException("tableSchema may not be null");
-
-    if (row == null) throw new IllegalArgumentException("row may not be null");
+    List<String> keyCols = tableSchema.getKeyColumns();
+    if (keyCols.isEmpty()) {
+      throw new IllegalArgumentException(
+          "primary or update keys must be defined for update statements");
+    }
 
     String fullName =
         PSSqlHelper.qualifyTableName(
@@ -877,24 +904,13 @@ public class PSJdbcStatementFactory {
     List<Integer> lobValuesEncoding = new ArrayList<>();
     boolean isDummyUpdate = true;
 
-    StringBuilder buf = new StringBuilder();
+    StringBuilder buf = new StringBuilder("UPDATE ").append(fullName).append(" SET ");
     PSCollection<PSJdbcStatementColumn> values =
         new PSCollection<>(PSJdbcStatementColumn.class);
     StringBuilder keyBuf = new StringBuilder();
     StringBuilder keyColBuf = new StringBuilder();
     PSCollection<PSJdbcStatementColumn> keyValues =
         new PSCollection<>(PSJdbcStatementColumn.class);
-
-    buf.append("UPDATE ");
-    buf.append(fullName);
-    buf.append(" SET ");
-
-    boolean firstCol = true;
-    boolean firstKey = true;
-    List<String> keyCols = tableSchema.getKeyColumns();
-    if (keyCols.isEmpty())
-      throw new IllegalArgumentException(
-          "primary or update keys must be defined for update statements");
 
     Iterator<PSJdbcColumnData> columns = row.getColumns();
     while (columns.hasNext()) {
@@ -905,55 +921,112 @@ public class PSJdbcStatementFactory {
         throw new RuntimeException(
             "Undefined Table.Column: " + tableSchema.getName() + "." + colName);
       }
-      int colType = schemaCol.getType();
       // sequence columns may not have any data
-      if (schemaCol.isSequence()) {
-        if (dataCol == null) continue;
-        if (dataCol.getValue() == null) continue;
+      if (schemaCol.isSequence() && dataCol.getValue() == null) {
+        continue;
       }
 
-      boolean isKey = keyCols.contains(colName);
-
-      // add the column to the statement, building WHERE clause as we go
-      if (isKey) {
-        if (!firstKey) {
-          keyBuf.append(" AND ");
-          keyColBuf.append(",");
-          keyColBuf.append(colName);
-          keyColBuf.append("=?");
-        } else {
-          firstKey = false;
-          keyColBuf.append(colName);
-          keyColBuf.append("=?");
-        }
-        keyBuf.append(colName);
-        keyBuf.append("=?");
-        keyValues.add(new PSJdbcStatementColumn(dataCol.getValue(), schemaCol.getType()));
-      } else {
-        if ((colType == Types.CLOB || colType == Types.BLOB) && isDBOracle) {
-          selLobString.append(colName);
-          selLobString.append(",");
-          lobTypes.add(colType);
-          lobValues.add(dataCol.getValue());
-          lobValuesEncoding.add(dataCol.getEncoding());
-        } else {
-          if (!firstCol) buf.append(", ");
-          else firstCol = false;
-
-          isDummyUpdate = false;
-          buf.append(colName);
-          buf.append("=?");
-          values.add(
-              new PSJdbcStatementColumn(
-                  dataCol.getValue(), schemaCol.getType(), dataCol.getEncoding()));
-        }
+      if (keyCols.contains(colName)) {
+        appendUpdateKeyColumn(colName, dataCol, schemaCol, keyBuf, keyColBuf, keyValues);
+      } else if (appendUpdateNonKeyColumn(
+          colName,
+          dataCol,
+          schemaCol,
+          isDBOracle,
+          buf,
+          values,
+          selLobString,
+          lobTypes,
+          lobValues,
+          lobValuesEncoding)) {
+        isDummyUpdate = false;
       }
     }
 
+    return finalizeUpdateStatement(
+        fullName,
+        isDBOracle,
+        isDummyUpdate,
+        buf,
+        values,
+        keyBuf,
+        keyColBuf,
+        keyValues,
+        selLobString,
+        lobTypes,
+        lobValues,
+        lobValuesEncoding);
+  }
+
+  private static void validateStatementArgs(
+      PSJdbcDbmsDef dbmsDef, PSJdbcTableSchema tableSchema, PSJdbcRowData row) {
+    if (dbmsDef == null) throw new IllegalArgumentException("dbmsDef may not be null");
+    if (tableSchema == null) throw new IllegalArgumentException("tableSchema may not be null");
+    if (row == null) throw new IllegalArgumentException("row may not be null");
+  }
+
+  private static void appendUpdateKeyColumn(
+      String colName,
+      PSJdbcColumnData dataCol,
+      PSJdbcColumnDef schemaCol,
+      StringBuilder keyBuf,
+      StringBuilder keyColBuf,
+      PSCollection<PSJdbcStatementColumn> keyValues) {
+    if (keyBuf.length() > 0) {
+      keyBuf.append(" AND ");
+      keyColBuf.append(",");
+    }
+    keyColBuf.append(colName).append("=?");
+    keyBuf.append(colName).append("=?");
+    keyValues.add(new PSJdbcStatementColumn(dataCol.getValue(), schemaCol.getType()));
+  }
+
+  private static boolean appendUpdateNonKeyColumn(
+      String colName,
+      PSJdbcColumnData dataCol,
+      PSJdbcColumnDef schemaCol,
+      boolean isDBOracle,
+      StringBuilder buf,
+      PSCollection<PSJdbcStatementColumn> values,
+      StringBuilder selLobString,
+      List<Integer> lobTypes,
+      List<String> lobValues,
+      List<Integer> lobValuesEncoding) {
+    int colType = schemaCol.getType();
+    if (isDBOracle && (colType == Types.CLOB || colType == Types.BLOB)) {
+      selLobString.append(colName).append(",");
+      lobTypes.add(colType);
+      lobValues.add(dataCol.getValue());
+      lobValuesEncoding.add(dataCol.getEncoding());
+      return false;
+    }
+
+    if (!values.isEmpty()) {
+      buf.append(", ");
+    }
+    buf.append(colName).append("=?");
+    values.add(
+        new PSJdbcStatementColumn(
+            dataCol.getValue(), schemaCol.getType(), dataCol.getEncoding()));
+    return true;
+  }
+
+  private static PSJdbcExecutionStep finalizeUpdateStatement(
+      String fullName,
+      boolean isDBOracle,
+      boolean isDummyUpdate,
+      StringBuilder buf,
+      PSCollection<PSJdbcStatementColumn> values,
+      StringBuilder keyBuf,
+      StringBuilder keyColBuf,
+      PSCollection<PSJdbcStatementColumn> keyValues,
+      StringBuilder selLobString,
+      List<Integer> lobTypes,
+      List<String> lobValues,
+      List<Integer> lobValuesEncoding) {
     if (isDummyUpdate) {
       // this line fails if key contains more than 1 column
       // UPDATE animesh.CCML_VCON SET VCON=? AND DOC_ID=? WHERE VCON=? AND DOC_ID=?
-      // buf.append(keyBuf.toString());
       buf.append(keyColBuf);
       buf.append(" WHERE ");
       buf.append(keyBuf);
@@ -965,7 +1038,7 @@ public class PSJdbcStatementFactory {
       values.addAll(keyValues);
     }
 
-    if (isDBOracle && lobValues.size() > 0) {
+    if (isDBOracle && !lobValues.isEmpty()) {
       selLobString.setCharAt(selLobString.length() - 1, ' ');
       selLobString.append(" FROM ");
       selLobString.append(fullName);
@@ -973,8 +1046,10 @@ public class PSJdbcStatementFactory {
       selLobString.append(keyBuf);
       selLobString.append(" FOR UPDATE");
 
-      int stmtType = PSJdbcOracleSqlStatement.ORACLE_UPDATE;
-      if (isDummyUpdate) stmtType = PSJdbcOracleSqlStatement.ORACLE_DUMMY_UPDATE;
+      int stmtType =
+          isDummyUpdate
+              ? PSJdbcOracleSqlStatement.ORACLE_DUMMY_UPDATE
+              : PSJdbcOracleSqlStatement.ORACLE_UPDATE;
       return new PSJdbcOracleSqlStatement(
           stmtType,
           buf.toString(),
