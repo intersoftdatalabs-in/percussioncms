@@ -15,7 +15,14 @@
  */
 
 import React, { useEffect, useRef, useState } from "react";
+import { useSpaBootstrap } from "../app/bootstrap/BootstrapContext";
 import { detailSectionGroup } from "./catalogStyles";
+import {
+  DeveloperLockToolbar,
+  extractLockLocker,
+  type DeveloperLockConflict,
+  type DeveloperLockInfo,
+} from "./DeveloperLockToolbar";
 import { DeveloperObjectEditor, type DeveloperObjectTab } from "./DeveloperObjectEditor";
 import { useDeveloperDetailActive } from "./DeveloperShellContext";
 import { captureDialogOpener } from "../architecture/useDialogEscape";
@@ -275,11 +282,15 @@ export function ActionMenuDetailPanel({
   onSaved?: (detail: ActionMenu) => void;
   onDeleted?: () => void;
 }): React.ReactElement {
+  const bootstrap = useSpaBootstrap();
   const [createdKey, setCreatedKey] = useState<string | null>(null);
   const isNew = idOrName == null && createdKey == null;
   /** Create-flow wizard step (0 = identity, 1 = details and create). */
   const [createStep, setCreateStep] = useState(0);
   const [detail, setDetail] = useState<ActionMenu | null>(null);
+  const [heldLock, setHeldLock] = useState(false);
+  const [lockInfo, setLockInfo] = useState<DeveloperLockInfo | null>(null);
+  const [lockConflict, setLockConflict] = useState<DeveloperLockConflict | null>(null);
   const [name, setName] = useState("");
   const [label, setLabel] = useState("");
   const [description, setDescription] = useState("");
@@ -352,6 +363,9 @@ export function ActionMenuDetailPanel({
   }
 
   useEffect(() => {
+    setHeldLock(false);
+    setLockInfo(null);
+    setLockConflict(null);
     if (idOrName == null) {
       return;
     }
@@ -404,7 +418,8 @@ export function ActionMenuDetailPanel({
     !actionMenuRowsEqual(parameters, loaded.parameters) ||
     !actionMenuRowsEqual(visibility, loaded.visibility) ||
     !actionMenuRowsEqual(uiContexts, loaded.uiContexts);
-  const canSave = !busy && dirty && isActionMenuWriteReady({ isNew, name });
+  const fieldsLocked = !isNew && !heldLock;
+  const fieldDisabled = busy || fieldsLocked;
   // Step-0 Continue gate mirrors the identity half of canSave: name readiness.
   const canAdvanceCreate =
     !busy && isActionMenuWriteReady({ isNew: true, name });
@@ -423,7 +438,9 @@ export function ActionMenuDetailPanel({
   const loadedChildren = childrenFromDetail(detail);
   const children = childrenWritable ? draftChildren : loadedChildren;
   const childrenDirty = childrenWritable && !childrenOrderEqual(draftChildren, loadedChildren);
-  const canSaveChildren = !busy && childrenDirty && Boolean(writeKey);
+  const anyDirty = dirty || childrenDirty;
+  const canSave = !busy && (isNew ? dirty : anyDirty) && (isNew || heldLock) && isActionMenuWriteReady({ isNew, name });
+  const canSaveChildren = !fieldDisabled && childrenDirty && Boolean(writeKey);
   const availableChildren = catalogsNotInChildren(catalog, draftChildren, {
     name: writeKey,
     id: detail?.id,
@@ -507,6 +524,158 @@ export function ActionMenuDetailPanel({
     return DEV_MSG.AM_SAVE_ERROR;
   }
 
+  function handleEdit(): void {
+    if (isNew || detail == null || busy || inflight.current) return;
+    setError(null);
+    setNotice(null);
+    setLockConflict(null);
+    setHeldLock(true);
+    setLockInfo((prev) => ({
+      locker: (bootstrap.userName || "").trim() || null,
+      lockAcquiredTime: new Date().toISOString(),
+      lastSaveTime: prev?.lastSaveTime ?? null,
+    }));
+  }
+
+  function handleCancelEdit(): void {
+    if (isNew || busy || inflight.current) return;
+    setHeldLock(false);
+    setLockConflict(null);
+    setLockInfo((prev) =>
+      prev?.lastSaveTime ? { lastSaveTime: prev.lastSaveTime } : null,
+    );
+    if (detail) {
+      hydrate(detail, detail.name || name, false);
+      if (loaded) {
+        setParameters(loaded.parameters);
+        setVisibility(loaded.visibility);
+        setUiContexts(loaded.uiContexts);
+      }
+      setDraftChildren(childrenFromDetail(detail));
+    }
+    setError(null);
+    setNotice(DEV_MSG.LOCK_EDIT_DISCARDED_LOCAL);
+  }
+
+function resolvePersistKey(saved: ActionMenu, persistedName: string): string {
+  if (saved.id != null && saved.id > 0) return String(saved.id);
+  return resolveActionMenuObjectGuid(saved) || persistedName;
+}
+
+function hasFollowUpUi03(
+  followUp: ActionMenuWriteBody,
+  textFields: readonly string[],
+): boolean {
+  return (
+    followUp.handler === "SERVER" ||
+    (followUp.parameters?.length ?? 0) > 0 ||
+    (followUp.visibilityContexts?.length ?? 0) > 0 ||
+    (followUp.uiContexts?.length ?? 0) > 0 ||
+    textFields.some((v) => v.trim() !== "")
+  );
+}
+
+  async function saveExistingActionMenu(): Promise<ActionMenu | null> {
+    let propsSaved: ActionMenu | null = null;
+    let saved: ActionMenu | null = null;
+    if (dirty) {
+      propsSaved = await saveActionMenu(writeKey, ui03Body());
+      saved = propsSaved;
+    }
+    if (!childrenDirty) return saved;
+    try {
+      return await saveActionMenuChildren(writeKey, toChildWriteBody(draftChildren));
+    } catch (childErr: unknown) {
+      if (propsSaved) {
+        const propsPersistedName = (propsSaved.name || "").trim() || name;
+        setDetail(propsSaved);
+        hydrate(propsSaved, propsPersistedName, true);
+        onSaved?.(propsSaved);
+        setNotice(DEV_MSG.AM_PARTIAL_PROPS_SAVED);
+      }
+      throw childErr;
+    }
+  }
+
+  async function saveFollowUpWithRollback(
+    persistKey: string,
+    followUp: ActionMenuWriteBody,
+  ): Promise<ActionMenu> {
+    try {
+      return await saveActionMenu(persistKey, followUp);
+    } catch (followUpErr: unknown) {
+      try {
+        await deleteActionMenu(persistKey);
+      } catch (rollbackErr: unknown) {
+        console.error("Action menu create rollback DELETE failed", rollbackErr);
+        setNotice(DEV_MSG.AM_CREATE_ROLLBACK_FAILED);
+      }
+      throw followUpErr;
+    }
+  }
+
+  async function saveCreatedActionMenu(): Promise<{
+    saved: ActionMenu;
+    persistedName: string;
+  } | null> {
+    let saved = await createActionMenu(identityBody());
+    const persistedName = (saved.name || "").trim();
+    if (!persistedName) {
+      setError(DEV_MSG.AM_MISSING_PERSISTED_NAME);
+      return null;
+    }
+    const persistKey = resolvePersistKey(saved, persistedName);
+    setCreatedKey(persistKey);
+    const followUp = ui03Body();
+    followUp.name = persistedName;
+    if (
+      hasFollowUpUi03(followUp, [
+        accel,
+        mnem,
+        tooltip,
+        icon,
+        launch,
+        multi,
+        refresh,
+        target,
+        targetStyle,
+      ])
+    ) {
+      saved = await saveFollowUpWithRollback(persistKey, followUp);
+    }
+    return { saved, persistedName };
+  }
+
+  function applySaveSuccess(
+    saved: ActionMenu,
+    persistedName: string,
+    creating: boolean,
+  ): void {
+    setDetail(saved);
+    hydrate(saved, persistedName, true);
+    setDraftChildren(childrenFromDetail(saved));
+    if (creating) {
+      setNotice(DEV_MSG.AM_SAVED);
+    } else {
+      const savedAt = new Date().toISOString();
+      setHeldLock(false);
+      setLockConflict(null);
+      setLockInfo((prev) => ({ ...(prev ?? {}), lastSaveTime: savedAt }));
+      setNotice(DEV_MSG.LOCK_SAVED_LOCAL);
+    }
+    onSaved?.(saved);
+  }
+
+  function handleSaveError(err: unknown): void {
+    const isConflict = isApiError(err) && err.status === 409;
+    if (isConflict && !isNew) {
+      setHeldLock(false);
+      setLockInfo(null);
+      setLockConflict({ locker: extractLockLocker(err) });
+    }
+    setError(isConflict ? saveFallback(err) : panelErrMsg(err, saveFallback(err)));
+  }
+
   async function handleSave(): Promise<void> {
     if (!canSave || inflight.current) return;
     inflight.current = true;
@@ -515,61 +684,22 @@ export function ActionMenuDetailPanel({
     setNotice(null);
     try {
       const creating = isNew || !writeKey;
-      let saved = creating
-        ? await createActionMenu(identityBody())
-        : await saveActionMenu(writeKey, ui03Body());
+      if (creating) {
+        const created = await saveCreatedActionMenu();
+        if (!created) return;
+        applySaveSuccess(created.saved, created.persistedName, true);
+        return;
+      }
+      const saved = await saveExistingActionMenu();
+      if (!saved) return;
       const persistedName = (saved.name || "").trim();
       if (!persistedName) {
         setError(DEV_MSG.AM_MISSING_PERSISTED_NAME);
         return;
       }
-      const persistKey =
-        saved.id != null && saved.id > 0
-          ? String(saved.id)
-          : resolveActionMenuObjectGuid(saved) || persistedName;
-      if (creating) {
-        setCreatedKey(persistKey);
-        const followUp = ui03Body();
-        followUp.name = persistedName;
-        const hasUi03 =
-          followUp.handler === "SERVER" ||
-          (followUp.parameters != null && followUp.parameters.length > 0) ||
-          (followUp.visibilityContexts != null && followUp.visibilityContexts.length > 0) ||
-          (followUp.uiContexts != null && followUp.uiContexts.length > 0) ||
-          accel.trim() !== "" ||
-          mnem.trim() !== "" ||
-          tooltip.trim() !== "" ||
-          icon.trim() !== "" ||
-          launch.trim() !== "" ||
-          multi.trim() !== "" ||
-          refresh.trim() !== "" ||
-          target.trim() !== "" ||
-          targetStyle.trim() !== "";
-        if (hasUi03) {
-          try {
-            saved = await saveActionMenu(persistKey, followUp);
-          } catch (followUpErr: unknown) {
-            try {
-              await deleteActionMenu(persistKey);
-            } catch (rollbackErr: unknown) {
-              console.error("Action menu create rollback DELETE failed", rollbackErr);
-              setNotice(DEV_MSG.AM_CREATE_ROLLBACK_FAILED);
-            }
-            throw followUpErr;
-          }
-        }
-      }
-      setDetail(saved);
-      hydrate(saved, persistedName, true);
-      setDraftChildren(childrenFromDetail(saved));
-      setNotice(DEV_MSG.AM_SAVED);
-      onSaved?.(saved);
+      applySaveSuccess(saved, persistedName, false);
     } catch (err: unknown) {
-      if (isApiError(err) && err.status === 409) {
-        setError(saveFallback(err));
-      } else {
-        setError(panelErrMsg(err, saveFallback(err)));
-      }
+      handleSaveError(err);
     } finally {
       inflight.current = false;
       setBusy(false);
@@ -688,7 +818,7 @@ export function ActionMenuDetailPanel({
               data-testid="developer-am-label"
               style={inputStyle}
               value={label}
-              disabled={busy}
+              disabled={fieldDisabled}
               onChange={(e) => setLabel(e.target.value)}
             />
           </div>
@@ -699,7 +829,7 @@ export function ActionMenuDetailPanel({
               data-testid="developer-am-description"
               style={inputStyle}
               value={description}
-              disabled={busy}
+              disabled={fieldDisabled}
               onChange={(e) => setDescription(e.target.value)}
             />
           </div>
@@ -715,7 +845,7 @@ export function ActionMenuDetailPanel({
               data-testid="developer-am-type"
               style={inputStyle}
               value={menuType}
-              disabled={busy}
+              disabled={fieldDisabled}
               onChange={(e) => setMenuType(e.target.value)}
             >
               {ACTION_MENU_TYPES.map((opt) => (
@@ -770,7 +900,7 @@ export function ActionMenuDetailPanel({
                   data-testid="developer-am-handler"
                   style={inputStyle}
                   value={handler}
-                  disabled={busy}
+                  disabled={fieldDisabled}
                   onChange={(e) => setHandler(e.target.value)}
                 >
                   {ACTION_MENU_HANDLERS.map((opt) => (
@@ -787,7 +917,7 @@ export function ActionMenuDetailPanel({
                   data-testid="developer-am-accel"
                   style={inputStyle}
                   value={accel}
-                  disabled={busy}
+                  disabled={fieldDisabled}
                   onChange={(e) => setAccel(e.target.value)}
                   autoComplete="off"
                 />
@@ -799,7 +929,7 @@ export function ActionMenuDetailPanel({
                   data-testid="developer-am-mnem"
                   style={inputStyle}
                   value={mnem}
-                  disabled={busy}
+                  disabled={fieldDisabled}
                   onChange={(e) => setMnem(e.target.value)}
                   autoComplete="off"
                 />
@@ -811,7 +941,7 @@ export function ActionMenuDetailPanel({
                   data-testid="developer-am-tooltip"
                   style={inputStyle}
                   value={tooltip}
-                  disabled={busy}
+                  disabled={fieldDisabled}
                   onChange={(e) => setTooltip(e.target.value)}
                 />
               </div>
@@ -822,7 +952,7 @@ export function ActionMenuDetailPanel({
                   data-testid="developer-am-icon"
                   style={{ ...inputStyle, fontFamily: "monospace" }}
                   value={icon}
-                  disabled={busy}
+                  disabled={fieldDisabled}
                   onChange={(e) => setIcon(e.target.value)}
                   autoComplete="off"
                 />
@@ -836,7 +966,7 @@ export function ActionMenuDetailPanel({
                   data-testid="developer-am-refresh"
                   style={inputStyle}
                   value={refresh}
-                  disabled={busy}
+                  disabled={fieldDisabled}
                   onChange={(e) => setRefresh(e.target.value)}
                 >
                   <option value="">{DEV_MSG.AM_UNSET}</option>
@@ -867,7 +997,7 @@ export function ActionMenuDetailPanel({
                   data-testid="developer-am-url"
                   style={{ ...inputStyle, fontFamily: "monospace" }}
                   value={url}
-                  disabled={busy}
+                  disabled={fieldDisabled}
                   onChange={(e) => setUrl(e.target.value)}
                   autoComplete="off"
                 />
@@ -879,7 +1009,7 @@ export function ActionMenuDetailPanel({
                   data-testid="developer-am-target"
                   style={inputStyle}
                   value={target}
-                  disabled={busy}
+                  disabled={fieldDisabled}
                   onChange={(e) => setTarget(e.target.value)}
                   autoComplete="off"
                 />
@@ -891,7 +1021,7 @@ export function ActionMenuDetailPanel({
                   data-testid="developer-am-target-style"
                   style={inputStyle}
                   value={targetStyle}
-                  disabled={busy}
+                  disabled={fieldDisabled}
                   onChange={(e) => setTargetStyle(e.target.value)}
                   autoComplete="off"
                 />
@@ -929,7 +1059,7 @@ export function ActionMenuDetailPanel({
                                 aria-label={DEV_MSG.AM_COL_PARAM}
                                 style={{ ...inputStyle, fontFamily: "monospace", width: "100%" }}
                                 value={p.name || ""}
-                                disabled={busy}
+                                disabled={fieldDisabled}
                                 onChange={(e) => {
                                   const next = [...parameters];
                                   next[i] = { ...p, name: e.target.value };
@@ -943,7 +1073,7 @@ export function ActionMenuDetailPanel({
                                 aria-label={DEV_MSG.AM_COL_VALUE}
                                 style={{ ...inputStyle, width: "100%" }}
                                 value={p.value || ""}
-                                disabled={busy}
+                                disabled={fieldDisabled}
                                 onChange={(e) => {
                                   const next = [...parameters];
                                   next[i] = { ...p, value: e.target.value };
@@ -956,7 +1086,7 @@ export function ActionMenuDetailPanel({
                                 type="button"
                                 data-testid={`developer-am-param-remove-${i}`}
                                 aria-label={DEV_MSG.AM_REMOVE_PARAM}
-                                disabled={busy}
+                                disabled={fieldDisabled}
                                 onClick={() => setParameters(parameters.filter((_, j) => j !== i))}
                               >
                                 {DEV_MSG.AM_REMOVE_PARAM}
@@ -971,7 +1101,7 @@ export function ActionMenuDetailPanel({
                 <button
                   type="button"
                   data-testid="developer-am-param-add"
-                  disabled={busy}
+                  disabled={fieldDisabled}
                   onClick={() => setParameters([...parameters, { name: "", value: "" }])}
                   style={{ marginTop: "8px" }}
                 >
@@ -1059,7 +1189,7 @@ export function ActionMenuDetailPanel({
                               aria-label={DEV_MSG.AM_COL_CONTEXT}
                               style={inputStyle}
                               value={row.name || ""}
-                              disabled={busy}
+                              disabled={fieldDisabled}
                               onChange={(e) => {
                                 const next = [...visibility];
                                 next[i] = { ...row, name: e.target.value };
@@ -1087,7 +1217,7 @@ export function ActionMenuDetailPanel({
                               aria-label={DEV_MSG.AM_COL_VALUE}
                               style={inputStyle}
                               value={row.value || ""}
-                              disabled={busy}
+                              disabled={fieldDisabled}
                               onChange={(e) => {
                                 const next = [...visibility];
                                 next[i] = { ...row, value: e.target.value };
@@ -1100,7 +1230,7 @@ export function ActionMenuDetailPanel({
                               type="button"
                               data-testid={`developer-am-vis-remove-${i}`}
                               aria-label={DEV_MSG.AM_REMOVE_VIS}
-                              disabled={busy}
+                              disabled={fieldDisabled}
                               onClick={() => setVisibility(visibility.filter((_, j) => j !== i))}
                             >
                               {DEV_MSG.AM_REMOVE_VIS}
@@ -1115,7 +1245,7 @@ export function ActionMenuDetailPanel({
               <button
                 type="button"
                 data-testid="developer-am-vis-add"
-                disabled={busy}
+                disabled={fieldDisabled}
                 onClick={() => setVisibility([...visibility, { name: "community", value: "" }])}
                 style={{ marginTop: "8px" }}
               >
@@ -1156,7 +1286,7 @@ export function ActionMenuDetailPanel({
                               aria-label={DEV_MSG.AM_COL_MODE_ID}
                               style={{ ...inputStyle, fontFamily: "monospace" }}
                               value={row.modeId || ""}
-                              disabled={busy}
+                              disabled={fieldDisabled}
                               onChange={(e) => {
                                 const next = [...uiContexts];
                                 next[i] = { ...row, modeId: e.target.value };
@@ -1170,7 +1300,7 @@ export function ActionMenuDetailPanel({
                               aria-label={DEV_MSG.AM_COL_MODE_NAME}
                               style={inputStyle}
                               value={row.modeName || ""}
-                              disabled={busy}
+                              disabled={fieldDisabled}
                               onChange={(e) => {
                                 const next = [...uiContexts];
                                 next[i] = { ...row, modeName: e.target.value };
@@ -1184,7 +1314,7 @@ export function ActionMenuDetailPanel({
                               aria-label={DEV_MSG.AM_COL_CTX_ID}
                               style={{ ...inputStyle, fontFamily: "monospace" }}
                               value={row.contextId || ""}
-                              disabled={busy}
+                              disabled={fieldDisabled}
                               onChange={(e) => {
                                 const next = [...uiContexts];
                                 next[i] = { ...row, contextId: e.target.value };
@@ -1198,7 +1328,7 @@ export function ActionMenuDetailPanel({
                               aria-label={DEV_MSG.AM_COL_CTX_NAME}
                               style={inputStyle}
                               value={row.contextName || ""}
-                              disabled={busy}
+                              disabled={fieldDisabled}
                               onChange={(e) => {
                                 const next = [...uiContexts];
                                 next[i] = { ...row, contextName: e.target.value };
@@ -1211,7 +1341,7 @@ export function ActionMenuDetailPanel({
                               type="button"
                               data-testid={`developer-am-uictx-remove-${i}`}
                               aria-label={DEV_MSG.AM_REMOVE_UI}
-                              disabled={busy}
+                              disabled={fieldDisabled}
                               onClick={() => setUiContexts(uiContexts.filter((_, j) => j !== i))}
                             >
                               {DEV_MSG.AM_REMOVE_UI}
@@ -1226,7 +1356,7 @@ export function ActionMenuDetailPanel({
               <button
                 type="button"
                 data-testid="developer-am-uictx-add"
-                disabled={busy}
+                disabled={fieldDisabled}
                 onClick={() =>
                   setUiContexts([...uiContexts, { modeId: "", contextId: "", modeName: "", contextName: "" }])
                 }
@@ -1321,7 +1451,7 @@ export function ActionMenuDetailPanel({
           data-testid={testId}
           style={inputStyle}
           value={value}
-          disabled={busy}
+          disabled={fieldDisabled}
           onChange={(e) => onChange(e.target.value)}
         >
           <option value="">{DEV_MSG.AM_UNSET}</option>
@@ -1452,7 +1582,6 @@ export function ActionMenuDetailPanel({
                 {identityFields}
                 {detailsFields}
               </div>
-              {saveRow}
             </div>
           ),
         },
@@ -1515,7 +1644,7 @@ export function ActionMenuDetailPanel({
                                     type="button"
                                     data-testid={`developer-am-child-up-${i}`}
                                     aria-label={DEV_MSG.AM_CHILDREN_MOVE_UP}
-                                    disabled={busy || i === 0}
+                                    disabled={fieldDisabled || i === 0}
                                     onClick={() =>
                                       setDraftChildren(moveActionMenuChild(draftChildren, i, -1))
                                     }
@@ -1527,7 +1656,7 @@ export function ActionMenuDetailPanel({
                                     type="button"
                                     data-testid={`developer-am-child-down-${i}`}
                                     aria-label={DEV_MSG.AM_CHILDREN_MOVE_DOWN}
-                                    disabled={busy || i === children.length - 1}
+                                    disabled={fieldDisabled || i === children.length - 1}
                                     onClick={() =>
                                       setDraftChildren(moveActionMenuChild(draftChildren, i, 1))
                                     }
@@ -1539,7 +1668,7 @@ export function ActionMenuDetailPanel({
                                     type="button"
                                     data-testid={`developer-am-child-remove-${i}`}
                                     aria-label={DEV_MSG.AM_CHILDREN_REMOVE}
-                                    disabled={busy}
+                                    disabled={fieldDisabled}
                                     onClick={() =>
                                       setDraftChildren(removeActionMenuChild(draftChildren, i))
                                     }
@@ -1577,7 +1706,7 @@ export function ActionMenuDetailPanel({
                         data-testid="developer-am-child-source"
                         style={inputStyle}
                         value={addChildName}
-                        disabled={busy || availableChildren.length === 0}
+                        disabled={fieldDisabled || availableChildren.length === 0}
                         onChange={(e) => setAddChildName(e.target.value)}
                       >
                         <option value="">
@@ -1594,7 +1723,7 @@ export function ActionMenuDetailPanel({
                       type="button"
                       data-testid="developer-am-child-add"
                       aria-label={DEV_MSG.AM_CHILDREN_ADD}
-                      disabled={busy || !addChildName.trim()}
+                      disabled={fieldDisabled || !addChildName.trim()}
                       onClick={handleAddChild}
                       style={{
                         ...actionButton,
@@ -1678,6 +1807,47 @@ export function ActionMenuDetailPanel({
       ]
     : [];
 
+  const deleteExtra =
+    !isNew && writeKey ? (
+      <button
+        type="button"
+        data-testid="developer-am-delete"
+        aria-label={DEV_MSG.AM_DELETE}
+        disabled={busy}
+        onClick={requestDelete}
+        style={{
+          padding: "8px 16px",
+          background: "#c53030",
+          color: "#fff",
+          border: "none",
+          borderRadius: "4px",
+          cursor: busy ? "wait" : "pointer",
+          marginLeft: "auto",
+        }}
+      >
+        {DEV_MSG.AM_DELETE}
+      </button>
+    ) : null;
+
+  const lockToolbar = (
+    <DeveloperLockToolbar
+      prefix="developer-am"
+      toolbarLabel={DEV_MSG.AM_LOCK_TOOLBAR}
+      locked={heldLock}
+      localEditMode
+      lockInfo={lockInfo}
+      conflict={lockConflict}
+      busy={busy}
+      dirty={anyDirty && isActionMenuWriteReady({ isNew: false, name })}
+      canEdit={detail != null}
+      onEdit={handleEdit}
+      onSave={() => void handleSave()}
+      onCancel={handleCancelEdit}
+      onRetry={handleEdit}
+      extra={deleteExtra}
+    />
+  );
+
   return (
     <DeveloperObjectEditor
       testId="developer-am-detail"
@@ -1688,6 +1858,7 @@ export function ActionMenuDetailPanel({
       onBack={onBack}
       title={!loading && detail ? title : undefined}
       titleTestId={!loading && detail ? "developer-am-detail-title" : undefined}
+      toolbar={!loading && detail ? lockToolbar : undefined}
       banners={amBanners}
       loading={
         loading || !detail ? (

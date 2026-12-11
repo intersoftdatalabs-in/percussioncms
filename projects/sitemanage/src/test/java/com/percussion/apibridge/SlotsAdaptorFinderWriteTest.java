@@ -244,6 +244,8 @@ class SlotsAdaptorFinderWriteTest {
     ObjectLockSummary locked = adaptor.lockSlot(null, "rffList");
     assertEquals("Admin", locked.getLocker());
     assertEquals("test-session", locked.getSession());
+    org.junit.jupiter.api.Assertions.assertNotNull(locked.getLockAcquiredTime());
+    java.time.Instant.parse(locked.getLockAcquiredTime());
 
     SlotDetail body = new SlotDetail();
     body.setFinderName(FINDER);

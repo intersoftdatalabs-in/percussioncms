@@ -130,6 +130,33 @@ describe("DeveloperLockToolbar", () => {
     expect(screen.queryByTestId("developer-ct-lock-toast")).toBeNull();
   });
 
+  it("renders local-edit-mode labels and toast when localEditMode is true", () => {
+    renderToolbar({
+      locked: true,
+      localEditMode: true,
+      lockInfo: {
+        locker: "Admin",
+        lockAcquiredTime: "2026-12-10T04:00:00Z",
+        lastSaveTime: null,
+      },
+      formatDateTime: (iso: string) => iso,
+    });
+    const icon = screen.getByTestId("developer-ct-lock-icon");
+    expect(icon.getAttribute("title")).toBe(
+      "Local edit mode by Admin at 2026-12-10T04:00:00Z (lock checked on save)",
+    );
+    fireEvent.click(icon);
+    expect(screen.getByTestId("developer-ct-lock-toast").textContent).toContain(
+      "Local edit session",
+    );
+    expect(screen.getByTestId("developer-ct-lock-toast-user").textContent).toContain(
+      "Editing locally as Admin (no exclusive server lock)",
+    );
+    expect(screen.getByTestId("developer-ct-lock-toast-at").textContent).toContain(
+      "Edit started 2026-12-10T04:00:00Z",
+    );
+  });
+
   it("shows the last-save instant in the toast once a save is recorded", () => {
     renderToolbar({
       locked: true,

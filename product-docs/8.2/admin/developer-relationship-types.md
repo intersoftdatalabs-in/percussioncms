@@ -19,7 +19,10 @@ user type (optionally **Copy from** a system type) to customize.
 
 ## Editor tabs
 
-Opening a relationship type opens a Workbench-style multi-tab editor:
+Opening a relationship type opens a Workbench-style multi-tab editor with a
+sticky header, sticky **Edit / Save / Cancel** toolbar with an interactive
+lock-status icon (hover for lock user and time, click for a toast with lock
+user, lock time, and last-save timestamp), and four tabs:
 
 - **General** — name, label, description, category, system properties, and design gaps.
 - **Cloning** — cloning flags and cloning field overrides.

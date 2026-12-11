@@ -152,13 +152,14 @@ describe("SiteDetailPanel", () => {
       baseUrl: "https://n.example",
     });
     render(<SiteDetailPanel site={sampleSite} onBack={() => undefined} />);
+    fireEvent.click(screen.getByTestId("developer-site-lock-edit"));
     fireEvent.change(screen.getByTestId("developer-site-description-input"), {
       target: { value: "New" },
     });
     fireEvent.change(screen.getByTestId("developer-site-base-url-input"), {
       target: { value: "https://n.example" },
     });
-    fireEvent.click(screen.getByTestId("developer-site-save"));
+    fireEvent.click(screen.getByTestId("developer-site-lock-save"));
     await waitFor(() => {
       expect(updateSite).toHaveBeenCalledWith("Corporate", {
         name: "Corporate",
@@ -167,7 +168,7 @@ describe("SiteDetailPanel", () => {
       });
     });
     expect(screen.getByTestId("developer-site-save-notice").textContent).toBe(
-      DEV_MSG.SITE_SAVED,
+      DEV_MSG.LOCK_SAVED_LOCAL,
     );
   });
 
@@ -180,6 +181,7 @@ describe("SiteDetailPanel", () => {
         }),
     );
     render(<SiteDetailPanel site={sampleSite} onBack={() => undefined} />);
+    fireEvent.click(screen.getByTestId("developer-site-lock-edit"));
     const select = screen.getByTestId("developer-site-workflow") as HTMLSelectElement;
     expect(select.disabled).toBe(true);
     expect(select.getAttribute("aria-busy")).toBe("true");
@@ -200,6 +202,7 @@ describe("SiteDetailPanel", () => {
   it("clears the loading state and shows the error when workflows fail (#6574)", async () => {
     listWorkflows.mockRejectedValueOnce(new Error("boom"));
     render(<SiteDetailPanel site={sampleSite} onBack={() => undefined} />);
+    fireEvent.click(screen.getByTestId("developer-site-lock-edit"));
     expect(screen.getByTestId("developer-site-workflow-loading")).toBeTruthy();
     await screen.findByTestId("developer-site-workflow-error");
     expect(screen.queryByTestId("developer-site-workflow-loading")).toBeNull();
@@ -219,6 +222,7 @@ describe("SiteDetailPanel", () => {
       workflowName: "Simple Workflow",
     });
     render(<SiteDetailPanel site={sampleSite} onBack={() => undefined} />);
+    fireEvent.click(screen.getByTestId("developer-site-lock-edit"));
     // Wait for the async workflow options to load before interacting: a
     // change event for a value with no matching <option> resolves to "" in
     // jsdom, which drops workflowName from the save payload (#6572 — flaked
@@ -230,7 +234,7 @@ describe("SiteDetailPanel", () => {
     expect(
       (screen.getByTestId("developer-site-workflow") as HTMLSelectElement).value,
     ).toBe("Simple Workflow");
-    fireEvent.click(screen.getByTestId("developer-site-save"));
+    fireEvent.click(screen.getByTestId("developer-site-lock-save"));
     await waitFor(() => {
       expect(updateSite).toHaveBeenCalledWith(
         "Corporate",
@@ -246,7 +250,11 @@ describe("SiteDetailPanel", () => {
     updateSite.mockRejectedValue({ status: 400, statusText: "Bad Request", body: "Unknown workflow: Nope" });
     const site = { ...sampleSite, workflowName: "Nope" };
     render(<SiteDetailPanel site={site} onBack={() => undefined} />);
-    fireEvent.click(screen.getByTestId("developer-site-save"));
+    fireEvent.click(screen.getByTestId("developer-site-lock-edit"));
+    fireEvent.change(screen.getByTestId("developer-site-description-input"), {
+      target: { value: "Changed" },
+    });
+    fireEvent.click(screen.getByTestId("developer-site-lock-save"));
     await waitFor(() => {
       expect(screen.getByTestId("developer-site-save-error").textContent).toContain(
         DEV_MSG.SITE_UNKNOWN_WORKFLOW,
@@ -267,5 +275,77 @@ describe("SiteDetailPanel", () => {
       expect(deleteSite).toHaveBeenCalledWith("Corporate");
     });
     expect(onDeleted).toHaveBeenCalled();
+  });
+
+  it("gates fields behind Edit, opens lock toast, and discards edits on Cancel (#8045)", async () => {
+    render(<SiteDetailPanel site={sampleSite} onBack={() => undefined} />);
+    expect(screen.getByTestId("developer-site-description-input")).toBeDisabled();
+    fireEvent.click(screen.getByTestId("developer-site-lock-edit"));
+    expect(screen.getByTestId("developer-site-description-input")).not.toBeDisabled();
+
+    fireEvent.click(screen.getByTestId("developer-site-lock-icon"));
+    expect(screen.getByTestId("developer-site-lock-toast")).toBeTruthy();
+
+    fireEvent.change(screen.getByTestId("developer-site-description-input"), {
+      target: { value: "Temporary Desc" },
+    });
+    fireEvent.click(screen.getByTestId("developer-site-lock-cancel"));
+    expect(screen.getByTestId("developer-site-description-input")).toHaveValue("Main site");
+    expect(screen.getByTestId("developer-site-description-input")).toBeDisabled();
+  });
+
+  it("handles 409 lock conflict on Save and allows Retry (#8045)", async () => {
+    updateSite
+      .mockRejectedValueOnce({ status: 409, statusText: "Conflict", body: { locker: "bob" } })
+      .mockResolvedValueOnce({ ...sampleSite, description: "After Retry" });
+
+    render(<SiteDetailPanel site={sampleSite} onBack={() => undefined} />);
+    fireEvent.click(screen.getByTestId("developer-site-lock-edit"));
+    fireEvent.change(screen.getByTestId("developer-site-description-input"), {
+      target: { value: "After Retry" },
+    });
+    fireEvent.click(screen.getByTestId("developer-site-lock-save"));
+
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-site-lock-retry")).toBeTruthy();
+    });
+    expect(screen.getByTestId("developer-site-lock-edit")).toBeDisabled();
+
+    fireEvent.click(screen.getByTestId("developer-site-lock-retry"));
+    expect(screen.getByTestId("developer-site-description-input")).not.toBeDisabled();
+    fireEvent.click(screen.getByTestId("developer-site-lock-save"));
+    await waitFor(() => {
+      expect(updateSite).toHaveBeenCalledTimes(2);
+    });
+    expect(screen.getByTestId("developer-site-description-input")).toBeDisabled();
+  });
+
+  it("preserves unsaved edits across parent prop refresh while locked and resets on siteKey change", () => {
+    const { rerender } = render(
+      <SiteDetailPanel site={sampleSite} onBack={() => undefined} />,
+    );
+    fireEvent.click(screen.getByTestId("developer-site-lock-edit"));
+    fireEvent.change(screen.getByTestId("developer-site-description-input"), {
+      target: { value: "Unsaved local edit" },
+    });
+
+    rerender(
+      <SiteDetailPanel
+        site={{ ...sampleSite, description: "Parent refreshed desc" }}
+        onBack={() => undefined}
+      />,
+    );
+    expect(screen.getByTestId("developer-site-description-input")).toHaveValue(
+      "Unsaved local edit",
+    );
+
+    rerender(
+      <SiteDetailPanel
+        site={{ ...sampleSite, siteId: 99, name: "OtherSite", description: "Other desc" }}
+        onBack={() => undefined}
+      />,
+    );
+    expect(screen.getByTestId("developer-site-description-input")).toHaveValue("Other desc");
+    expect(screen.getByTestId("developer-site-description-input")).toBeDisabled();
   });
 });

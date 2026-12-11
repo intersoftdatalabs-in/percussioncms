@@ -83,7 +83,7 @@ describe("ViewsPanel", () => {
       expect(screen.getByTestId("developer-vw-detail")).toBeTruthy();
     });
     expect(screen.getByTestId("developer-vw-fields-table")).toBeTruthy();
-    expect(screen.getByTestId("developer-vw-save")).toBeTruthy();
+    expect(screen.getByTestId("developer-vw-lock-save")).toBeTruthy();
     expect(screen.getByTestId("developer-vw-delete")).toBeTruthy();
     fireEvent.click(screen.getByTestId("developer-vw-back"));
     await waitFor(() => {

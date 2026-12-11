@@ -180,6 +180,7 @@ test.describe("Developer Pipelines results paging read (#7812)", () => {
         { timeout: 45_000 },
       );
       await openPipelineDetail(page, appName);
+      await page.locator('[data-testid="developer-pipe-lock-edit"]').click();
 
       const resource = await ensurePagerResource(page);
       const pagerResp = await pagerWait;

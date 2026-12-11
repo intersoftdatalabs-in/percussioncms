@@ -7328,6 +7328,7 @@ public class ContentTypeAdaptor implements IContentTypesAdaptor {
     summary.setSession(session);
     summary.setLocker(user);
     summary.setRemainingTime(remainingMinutes);
+    summary.setLockAcquiredTime(java.time.Instant.now().toString());
     return summary;
   }
 }

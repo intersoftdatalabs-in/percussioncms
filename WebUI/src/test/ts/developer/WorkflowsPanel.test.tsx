@@ -328,6 +328,7 @@ describe("WorkflowsPanel", () => {
     await waitFor(() => {
       expect(screen.getByTestId("developer-wf-rename-name")).toBeTruthy();
     });
+    fireEvent.click(screen.getByTestId("developer-wf-lock-edit"));
     fireEvent.change(screen.getByTestId("developer-wf-rename-name"), {
       target: { value: "Nightly QA 2" },
     });
@@ -343,6 +344,7 @@ describe("WorkflowsPanel", () => {
     await waitFor(() => {
       expect(screen.getByTestId("developer-wf-rename-name")).toBeTruthy();
     });
+    fireEvent.click(screen.getByTestId("developer-wf-lock-edit"));
     fireEvent.change(screen.getByTestId("developer-wf-rename-name"), {
       target: { value: "Nightly QA 2" },
     });

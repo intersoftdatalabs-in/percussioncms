@@ -99,8 +99,20 @@ function WorkflowContentTypesList({
 
 export function WorkflowContentTypesSection({
   name,
+  fieldsLocked = false,
+  toolbarBusy = false,
+  cancelToken = 0,
+  onDirtyChange,
+  onBusyChange,
+  saveRef,
 }: {
   name: string;
+  fieldsLocked?: boolean;
+  toolbarBusy?: boolean;
+  cancelToken?: number;
+  onDirtyChange?: (dirty: boolean) => void;
+  onBusyChange?: (busy: boolean) => void;
+  saveRef?: React.MutableRefObject<(() => Promise<void>) | null>;
 }): React.ReactElement {
   const [contentTypes, setContentTypes] = useState<NamedObjectRef[]>([]);
   const [baselineContentTypes, setBaselineContentTypes] = useState<NamedObjectRef[]>([]);
@@ -152,10 +164,44 @@ export function WorkflowContentTypesSection({
     [contentTypes, baselineContentTypes],
   );
 
+  useEffect(() => {
+    onDirtyChange?.(dirty);
+  }, [dirty, onDirtyChange]);
+
+  useEffect(() => {
+    onBusyChange?.(busy);
+  }, [busy, onBusyChange]);
+
+  useEffect(() => {
+    if (cancelToken > 0) {
+      setContentTypes(cloneNamedObjectRefs(baselineContentTypes));
+      setNewCtName("");
+      setCtError(null);
+      setNotice(null);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [cancelToken]);
+
+  if (saveRef) {
+    saveRef.current = async () => {
+      if (!dirty) {
+        return;
+      }
+      const saved = await setWorkflowAllowedContentTypes(
+        name,
+        buildAllowedContentTypesReplaceBody(contentTypes),
+      );
+      const cloned = cloneNamedObjectRefs(saved);
+      setContentTypes(cloned);
+      setBaselineContentTypes(cloneNamedObjectRefs(cloned));
+    };
+  }
+
   const trimmedCtInput = newCtName.trim();
   const ctInputValid = !trimmedCtInput || isAllowedContentTypeInput(trimmedCtInput);
-  const canAddContentType = !!trimmedCtInput && ctInputValid && !busy && !ctLoading;
-  const saveDisabled = !dirty || busy || ctLoading;
+  const canAddContentType =
+    !fieldsLocked && !!trimmedCtInput && ctInputValid && !busy && !ctLoading && !toolbarBusy;
+  const saveDisabled = fieldsLocked || !dirty || busy || ctLoading || toolbarBusy;
 
   function addContentType(): void {
     const trimmed = newCtName.trim();
@@ -261,7 +307,7 @@ export function WorkflowContentTypesSection({
       ) : (
         <WorkflowContentTypesList
           contentTypes={contentTypes}
-          busy={busy}
+          busy={fieldsLocked || busy || toolbarBusy}
           onRemove={removeContentType}
         />
       )}
@@ -285,7 +331,7 @@ export function WorkflowContentTypesSection({
             placeholder={DEV_MSG.WF_CT_NAME_PLACEHOLDER}
             value={newCtName}
             onChange={(e) => handleCtInputChange(e.target.value)}
-            disabled={busy || ctLoading}
+            disabled={fieldsLocked || busy || ctLoading || toolbarBusy}
             onKeyDown={(e) => {
               if (e.key === "Enter") {
                 e.preventDefault();

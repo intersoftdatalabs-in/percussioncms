@@ -127,9 +127,11 @@ test.describe("Developer shared field group editor (#4029 / CD-15)", () => {
 
     await expect(page.locator('[data-testid="developer-sf-name"]')).toHaveValue(groupName);
 
+    await page.locator('[data-testid="developer-sf-lock-edit"]').click();
     await page.locator('[data-testid="developer-sf-filename"]').fill(savedFilename);
-    await expect(saveBtn).toBeEnabled();
-    await saveBtn.click();
+    const lockSaveBtn = page.locator('[data-testid="developer-sf-lock-save"]');
+    await expect(lockSaveBtn).toBeEnabled();
+    await lockSaveBtn.click();
     await expect(notice.or(saveError).first()).toBeVisible({ timeout: 20_000 });
     if (await saveError.isVisible()) {
       throw new Error(`Save failed: ${(await saveError.innerText()).trim()}`);
@@ -379,6 +381,7 @@ test.describe("Developer shared nested field editor (#4439 / CD-15)", () => {
 
     const addBtn = page.locator('[data-testid="developer-sf-add-btn"]');
     await expect(addBtn).toBeDisabled();
+    await page.locator('[data-testid="developer-sf-lock-edit"]').click();
     await page.locator('[data-testid="developer-sf-new-name"]').fill(fieldName);
     await page.locator('[data-testid="developer-sf-new-datatype"]').selectOption("text");
     await page.locator('[data-testid="developer-sf-new-occurrence"]').selectOption("optional");

@@ -200,13 +200,14 @@ describe("RelationshipTypeDetailPanel", () => {
       <RelationshipTypeDetailPanel idOrName="MyUserRel" onBack={() => undefined} />,
     );
     await waitFor(() => {
-      expect(screen.getByTestId("developer-rt-save")).toBeTruthy();
+      expect(screen.getByTestId("developer-rt-lock-edit")).toBeTruthy();
     });
-    expect(screen.getByTestId("developer-rt-save")).toBeDisabled();
+    fireEvent.click(screen.getByTestId("developer-rt-lock-edit"));
+    expect(screen.getByTestId("developer-rt-lock-save")).toBeDisabled();
     fireEvent.change(screen.getByTestId("developer-rt-label"), {
       target: { value: "Changed" },
     });
-    expect(screen.getByTestId("developer-rt-save")).not.toBeDisabled();
+    expect(screen.getByTestId("developer-rt-lock-save")).not.toBeDisabled();
   });
 
   it("updates and deletes a user relationship type", async () => {
@@ -225,15 +226,16 @@ describe("RelationshipTypeDetailPanel", () => {
       />,
     );
     await waitFor(() => {
-      expect(screen.getByTestId("developer-rt-save")).toBeTruthy();
+      expect(screen.getByTestId("developer-rt-lock-save")).toBeTruthy();
     });
+    fireEvent.click(screen.getByTestId("developer-rt-lock-edit"));
     expect(screen.queryByTestId("developer-rt-system-readonly")).toBeNull();
-    expect(screen.getByTestId("developer-rt-save")).toBeDisabled();
+    expect(screen.getByTestId("developer-rt-lock-save")).toBeDisabled();
     fireEvent.change(screen.getByTestId("developer-rt-label"), {
       target: { value: "Updated" },
     });
-    expect(screen.getByTestId("developer-rt-save")).not.toBeDisabled();
-    fireEvent.click(screen.getByTestId("developer-rt-save"));
+    expect(screen.getByTestId("developer-rt-lock-save")).not.toBeDisabled();
+    fireEvent.click(screen.getByTestId("developer-rt-lock-save"));
     await waitFor(() => {
       expect(updateRelationshipType).toHaveBeenCalledWith(
         "MyUserRel",
@@ -280,6 +282,7 @@ describe("RelationshipTypeDetailPanel", () => {
     await waitFor(() => {
       expect(screen.getByTestId("developer-rt-effect-cond-add-0")).toBeTruthy();
     });
+    fireEvent.click(screen.getByTestId("developer-rt-lock-edit"));
     fireEvent.click(screen.getByTestId("developer-rt-effect-cond-add-0"));
     fireEvent.change(screen.getByTestId("developer-rt-effect-cond-var-0-0"), {
       target: { value: "sys_title" },
@@ -288,7 +291,7 @@ describe("RelationshipTypeDetailPanel", () => {
       target: { value: "yes" },
     });
     fireEvent.click(screen.getByTestId("developer-rt-effect-ctx-0-PreConstruction"));
-    fireEvent.click(screen.getByTestId("developer-rt-save"));
+    fireEvent.click(screen.getByTestId("developer-rt-lock-save"));
     await waitFor(() => {
       expect(updateRelationshipType).toHaveBeenCalled();
     });
@@ -321,12 +324,13 @@ describe("RelationshipTypeDetailPanel", () => {
     await waitFor(() => {
       expect(screen.getByTestId("developer-rt-effect-cond-add-0")).toBeTruthy();
     });
+    fireEvent.click(screen.getByTestId("developer-rt-lock-edit"));
     fireEvent.click(screen.getByTestId("developer-rt-effect-cond-add-0"));
     fireEvent.change(screen.getByTestId("developer-rt-effect-cond-value-0-0"), {
       target: { value: "yes" },
     });
     expect(screen.getByTestId("developer-rt-effect-incomplete")).toBeTruthy();
-    expect(screen.getByTestId("developer-rt-save")).toBeDisabled();
+    expect(screen.getByTestId("developer-rt-lock-save")).toBeDisabled();
   });
 
   it("shows empty effects/props sections when detail has none", async () => {
@@ -415,6 +419,7 @@ describe("RelationshipTypeDetailPanel", () => {
     await waitFor(() => {
       expect(screen.getByTestId("developer-rt-clone-add")).toBeTruthy();
     });
+    fireEvent.click(screen.getByTestId("developer-rt-lock-edit"));
     fireEvent.click(screen.getByTestId("developer-rt-clone-add"));
     fireEvent.change(screen.getByTestId("developer-rt-clone-field-0"), {
       target: { value: "sys_title" },
@@ -425,8 +430,8 @@ describe("RelationshipTypeDetailPanel", () => {
     fireEvent.change(screen.getByTestId("developer-rt-clone-params-0"), {
       target: { value: "cloned" },
     });
-    expect(screen.getByTestId("developer-rt-save")).not.toBeDisabled();
-    fireEvent.click(screen.getByTestId("developer-rt-save"));
+    expect(screen.getByTestId("developer-rt-lock-save")).not.toBeDisabled();
+    fireEvent.click(screen.getByTestId("developer-rt-lock-save"));
     await waitFor(() => {
       expect(updateRelationshipType).toHaveBeenCalledWith(
         "MyUserRel",
@@ -465,10 +470,11 @@ describe("RelationshipTypeDetailPanel", () => {
     await waitFor(() => {
       expect(screen.getByTestId("developer-rt-clone-field-0")).toBeTruthy();
     });
+    fireEvent.click(screen.getByTestId("developer-rt-lock-edit"));
     fireEvent.click(screen.getByTestId("developer-rt-clone-remove-0"));
     expect(screen.getByTestId("developer-rt-clone-empty")).toBeTruthy();
-    expect(screen.getByTestId("developer-rt-save")).not.toBeDisabled();
-    fireEvent.click(screen.getByTestId("developer-rt-save"));
+    expect(screen.getByTestId("developer-rt-lock-save")).not.toBeDisabled();
+    fireEvent.click(screen.getByTestId("developer-rt-lock-save"));
     await waitFor(() => {
       expect(updateRelationshipType).toHaveBeenCalledWith(
         "MyUserRel",
@@ -495,12 +501,13 @@ describe("RelationshipTypeDetailPanel", () => {
     await waitFor(() => {
       expect(screen.getByTestId("developer-rt-userprop-name-0")).toBeTruthy();
     });
+    fireEvent.click(screen.getByTestId("developer-rt-lock-edit"));
     expect(screen.getByTestId("developer-rt-userprop-name-0")).toHaveValue("slotid");
     expect(screen.getByTestId("developer-rt-userprop-value-0")).toHaveValue("0");
     fireEvent.change(screen.getByTestId("developer-rt-label"), {
       target: { value: "Updated" },
     });
-    fireEvent.click(screen.getByTestId("developer-rt-save"));
+    fireEvent.click(screen.getByTestId("developer-rt-lock-save"));
     await waitFor(() => {
       expect(updateRelationshipType).toHaveBeenCalledWith(
         "MyUserRel",
@@ -521,6 +528,7 @@ describe("RelationshipTypeDetailPanel", () => {
     await waitFor(() => {
       expect(screen.getByTestId("developer-rt-userprop-add")).toBeTruthy();
     });
+    fireEvent.click(screen.getByTestId("developer-rt-lock-edit"));
     expect(screen.getByTestId("developer-rt-userprop-empty")).toBeTruthy();
     fireEvent.click(screen.getByTestId("developer-rt-userprop-add"));
     fireEvent.change(screen.getByTestId("developer-rt-userprop-name-0"), {
@@ -529,8 +537,8 @@ describe("RelationshipTypeDetailPanel", () => {
     fireEvent.change(screen.getByTestId("developer-rt-userprop-value-0"), {
       target: { value: "7" },
     });
-    expect(screen.getByTestId("developer-rt-save")).not.toBeDisabled();
-    fireEvent.click(screen.getByTestId("developer-rt-save"));
+    expect(screen.getByTestId("developer-rt-lock-save")).not.toBeDisabled();
+    fireEvent.click(screen.getByTestId("developer-rt-lock-save"));
     await waitFor(() => {
       expect(updateRelationshipType).toHaveBeenCalledWith(
         "MyUserRel",
@@ -554,10 +562,11 @@ describe("RelationshipTypeDetailPanel", () => {
     await waitFor(() => {
       expect(screen.getByTestId("developer-rt-userprop-name-0")).toBeTruthy();
     });
+    fireEvent.click(screen.getByTestId("developer-rt-lock-edit"));
     fireEvent.click(screen.getByTestId("developer-rt-userprop-remove-0"));
     expect(screen.getByTestId("developer-rt-userprop-empty")).toBeTruthy();
-    expect(screen.getByTestId("developer-rt-save")).not.toBeDisabled();
-    fireEvent.click(screen.getByTestId("developer-rt-save"));
+    expect(screen.getByTestId("developer-rt-lock-save")).not.toBeDisabled();
+    fireEvent.click(screen.getByTestId("developer-rt-lock-save"));
     await waitFor(() => {
       expect(updateRelationshipType).toHaveBeenCalledWith(
         "MyUserRel",
@@ -574,6 +583,7 @@ describe("RelationshipTypeDetailPanel", () => {
     await waitFor(() => {
       expect(screen.getByTestId("developer-rt-userprop-add")).toBeTruthy();
     });
+    fireEvent.click(screen.getByTestId("developer-rt-lock-edit"));
     fireEvent.click(screen.getByTestId("developer-rt-userprop-add"));
     fireEvent.change(screen.getByTestId("developer-rt-userprop-value-0"), {
       target: { value: "7" },
@@ -581,7 +591,7 @@ describe("RelationshipTypeDetailPanel", () => {
     expect(screen.getByTestId("developer-rt-userprop-incomplete").textContent).toContain(
       DEV_MSG.RT_USER_PROP_INCOMPLETE,
     );
-    expect(screen.getByTestId("developer-rt-save")).toBeDisabled();
+    expect(screen.getByTestId("developer-rt-lock-save")).toBeDisabled();
     fireEvent.change(screen.getByTestId("developer-rt-userprop-name-0"), {
       target: { value: "qa_prop" },
     });
@@ -592,13 +602,13 @@ describe("RelationshipTypeDetailPanel", () => {
     expect(screen.getByTestId("developer-rt-userprop-incomplete").textContent).toContain(
       DEV_MSG.RT_USER_PROP_DUP,
     );
-    expect(screen.getByTestId("developer-rt-save")).toBeDisabled();
+    expect(screen.getByTestId("developer-rt-lock-save")).toBeDisabled();
     // Case differs → distinct names server-side (PSPropertySet.equals): editable.
     fireEvent.change(screen.getByTestId("developer-rt-userprop-name-1"), {
       target: { value: "QA_PROP" },
     });
     expect(screen.queryByTestId("developer-rt-userprop-incomplete")).toBeNull();
-    expect(screen.getByTestId("developer-rt-save")).not.toBeDisabled();
+    expect(screen.getByTestId("developer-rt-lock-save")).not.toBeDisabled();
   });
 
   it("creates a user type with a user property from the wizard", async () => {
@@ -637,6 +647,7 @@ describe("RelationshipTypeDetailPanel", () => {
         }),
       );
     });
+    fireEvent.click(screen.getByTestId("developer-rt-lock-edit"));
   });
 
   it("keeps user properties read-only on system types", async () => {
@@ -647,7 +658,8 @@ describe("RelationshipTypeDetailPanel", () => {
     });
     expect(screen.queryByTestId("developer-rt-userprop-add")).toBeNull();
     expect(screen.queryByTestId("developer-rt-userprop-empty")).toBeNull();
-    expect(screen.queryByTestId("developer-rt-save")).toBeNull();
+    expect(screen.getByTestId("developer-rt-lock-edit")).toBeDisabled();
+    expect(screen.getByTestId("developer-rt-lock-save")).toBeDisabled();
   });
 
   it("saves clone override conditions on a user type", async () => {
@@ -677,6 +689,7 @@ describe("RelationshipTypeDetailPanel", () => {
     await waitFor(() => {
       expect(screen.getByTestId("developer-rt-clone-cond-add-0")).toBeTruthy();
     });
+    fireEvent.click(screen.getByTestId("developer-rt-lock-edit"));
     expect(screen.getByTestId("developer-rt-clone-cond-empty-0")).toBeTruthy();
     fireEvent.click(screen.getByTestId("developer-rt-clone-cond-add-0"));
     fireEvent.change(screen.getByTestId("developer-rt-clone-cond-var-0-0"), {
@@ -686,8 +699,8 @@ describe("RelationshipTypeDetailPanel", () => {
       target: { value: "yes" },
     });
     expect(screen.queryByTestId("developer-rt-clone-cond-incomplete")).toBeNull();
-    expect(screen.getByTestId("developer-rt-save")).not.toBeDisabled();
-    fireEvent.click(screen.getByTestId("developer-rt-save"));
+    expect(screen.getByTestId("developer-rt-lock-save")).not.toBeDisabled();
+    fireEvent.click(screen.getByTestId("developer-rt-lock-save"));
     await waitFor(() => {
       expect(updateRelationshipType).toHaveBeenCalledWith(
         "MyUserRel",
@@ -726,11 +739,12 @@ describe("RelationshipTypeDetailPanel", () => {
     await waitFor(() => {
       expect(screen.getByTestId("developer-rt-clone-cond-var-0-0")).toBeTruthy();
     });
+    fireEvent.click(screen.getByTestId("developer-rt-lock-edit"));
     // Touch an unrelated field; the stored OR connector must survive the save.
     fireEvent.change(screen.getByTestId("developer-rt-label"), {
       target: { value: "Relabeled" },
     });
-    fireEvent.click(screen.getByTestId("developer-rt-save"));
+    fireEvent.click(screen.getByTestId("developer-rt-lock-save"));
     await waitFor(() => {
       expect(updateRelationshipType).toHaveBeenCalledWith(
         "MyUserRel",
@@ -753,6 +767,7 @@ describe("RelationshipTypeDetailPanel", () => {
     await waitFor(() => {
       expect(screen.getByTestId("developer-rt-clone-add")).toBeTruthy();
     });
+    fireEvent.click(screen.getByTestId("developer-rt-lock-edit"));
     fireEvent.click(screen.getByTestId("developer-rt-clone-add"));
     fireEvent.change(screen.getByTestId("developer-rt-clone-field-0"), {
       target: { value: "sys_title" },
@@ -767,7 +782,7 @@ describe("RelationshipTypeDetailPanel", () => {
     expect(screen.getByTestId("developer-rt-clone-cond-incomplete").textContent).toContain(
       DEV_MSG.RT_CLONE_COND_INCOMPLETE,
     );
-    expect(screen.getByTestId("developer-rt-save")).toBeDisabled();
+    expect(screen.getByTestId("developer-rt-lock-save")).toBeDisabled();
   });
 
   it("adds a new effect with function params via addEffect", async () => {
@@ -803,9 +818,10 @@ describe("RelationshipTypeDetailPanel", () => {
     await waitFor(() => {
       expect(screen.getByTestId("developer-rt-effect-add")).toBeTruthy();
     });
+    fireEvent.click(screen.getByTestId("developer-rt-lock-edit"));
     fireEvent.click(screen.getByTestId("developer-rt-effect-add"));
     expect(screen.getByTestId("developer-rt-effect-identity-incomplete")).toBeTruthy();
-    expect(screen.getByTestId("developer-rt-save")).toBeDisabled();
+    expect(screen.getByTestId("developer-rt-lock-save")).toBeDisabled();
     fireEvent.change(screen.getByTestId("developer-rt-effect-ext-1"), {
       target: { value: "Java/global/percussion/generic/sys_CopyField" },
     });
@@ -814,8 +830,8 @@ describe("RelationshipTypeDetailPanel", () => {
       target: { value: "fn1" },
     });
     expect(screen.queryByTestId("developer-rt-effect-identity-incomplete")).toBeNull();
-    expect(screen.getByTestId("developer-rt-save")).not.toBeDisabled();
-    fireEvent.click(screen.getByTestId("developer-rt-save"));
+    expect(screen.getByTestId("developer-rt-lock-save")).not.toBeDisabled();
+    fireEvent.click(screen.getByTestId("developer-rt-lock-save"));
     await waitFor(() => {
       expect(updateRelationshipType).toHaveBeenCalled();
     });
@@ -857,14 +873,15 @@ describe("RelationshipTypeDetailPanel", () => {
     await waitFor(() => {
       expect(screen.getByTestId("developer-rt-effect-remove-0")).toBeTruthy();
     });
+    fireEvent.click(screen.getByTestId("developer-rt-lock-edit"));
     // Remove the persisted row, then re-add the same extension ref in session.
     fireEvent.click(screen.getByTestId("developer-rt-effect-remove-0"));
     fireEvent.click(screen.getByTestId("developer-rt-effect-add"));
     fireEvent.change(screen.getByTestId("developer-rt-effect-ext-0"), {
       target: { value: extRef },
     });
-    expect(screen.getByTestId("developer-rt-save")).not.toBeDisabled();
-    fireEvent.click(screen.getByTestId("developer-rt-save"));
+    expect(screen.getByTestId("developer-rt-lock-save")).not.toBeDisabled();
+    fireEvent.click(screen.getByTestId("developer-rt-lock-save"));
     await waitFor(() => {
       expect(updateRelationshipType).toHaveBeenCalled();
     });
@@ -907,10 +924,11 @@ describe("RelationshipTypeDetailPanel", () => {
     await waitFor(() => {
       expect(screen.getByTestId("developer-rt-effect-remove-0")).toBeTruthy();
     });
+    fireEvent.click(screen.getByTestId("developer-rt-lock-edit"));
     fireEvent.click(screen.getByTestId("developer-rt-effect-remove-0"));
     expect(screen.queryByTestId("developer-rt-effects-table")).toBeNull();
-    expect(screen.getByTestId("developer-rt-save")).not.toBeDisabled();
-    fireEvent.click(screen.getByTestId("developer-rt-save"));
+    expect(screen.getByTestId("developer-rt-lock-save")).not.toBeDisabled();
+    fireEvent.click(screen.getByTestId("developer-rt-lock-save"));
     await waitFor(() => {
       expect(updateRelationshipType).toHaveBeenCalledWith(
         "MyUserRel",
@@ -925,5 +943,55 @@ describe("RelationshipTypeDetailPanel", () => {
         }),
       );
     });
+  });
+  it("gates fields behind Edit, opens lock toast, and discards edits on Cancel (#8045)", async () => {
+    getRelationshipTypeDetail.mockResolvedValue(sampleUserDetail);
+    render(<RelationshipTypeDetailPanel idOrName="MyUserRel" onBack={() => undefined} />);
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-rt-lock-edit")).toBeTruthy();
+    });
+    expect(screen.getByTestId("developer-rt-label")).toBeDisabled();
+    fireEvent.click(screen.getByTestId("developer-rt-lock-edit"));
+    expect(screen.getByTestId("developer-rt-label")).not.toBeDisabled();
+
+    fireEvent.click(screen.getByTestId("developer-rt-lock-icon"));
+    expect(screen.getByTestId("developer-rt-lock-toast")).toBeTruthy();
+
+    fireEvent.change(screen.getByTestId("developer-rt-label"), {
+      target: { value: "Temporary Edit" },
+    });
+    fireEvent.click(screen.getByTestId("developer-rt-lock-cancel"));
+    expect(screen.getByTestId("developer-rt-label")).toHaveValue("My User Rel");
+    expect(screen.getByTestId("developer-rt-label")).toBeDisabled();
+  });
+
+  it("handles 409 lock conflict on Save and allows Retry (#8045)", async () => {
+    getRelationshipTypeDetail.mockResolvedValue(sampleUserDetail);
+    updateRelationshipType
+      .mockRejectedValueOnce({ status: 409, statusText: "Conflict", body: { locker: "bob" } })
+      .mockResolvedValueOnce({ ...sampleUserDetail, label: "After Retry" });
+
+    render(<RelationshipTypeDetailPanel idOrName="MyUserRel" onBack={() => undefined} />);
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-rt-lock-edit")).toBeTruthy();
+    });
+    fireEvent.click(screen.getByTestId("developer-rt-lock-edit"));
+    fireEvent.change(screen.getByTestId("developer-rt-label"), {
+      target: { value: "After Retry" },
+    });
+    fireEvent.click(screen.getByTestId("developer-rt-lock-save"));
+
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-rt-lock-retry")).toBeTruthy();
+    });
+    expect(screen.getByTestId("developer-rt-lock-edit")).toBeDisabled();
+
+    fireEvent.click(screen.getByTestId("developer-rt-lock-retry"));
+    expect(screen.getByTestId("developer-rt-label")).not.toBeDisabled();
+    fireEvent.click(screen.getByTestId("developer-rt-lock-save"));
+    await waitFor(() => {
+      expect(updateRelationshipType).toHaveBeenCalledTimes(2);
+    });
+    expect(screen.getByTestId("developer-rt-label")).toBeDisabled();
   });
 });

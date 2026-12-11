@@ -43,8 +43,13 @@ export interface DeveloperLockToolbarProps {
   prefix: string;
   /** Accessible label for the toolbar region. */
   toolbarLabel: string;
-  /** True while the current user holds the server lock. */
+  /** True while the current user holds the server lock (or is in local edit mode). */
   locked: boolean;
+  /**
+   * True when the panel uses local edit mode (no backend lock endpoint is
+   * acquired on Edit; server-side lock conflicts are checked on Save).
+   */
+  localEditMode?: boolean;
   /** Ownership snapshot shown on the icon tooltip / toast. */
   lockInfo?: DeveloperLockInfo | null;
   /** Set when another user holds the lock. Disables Edit. */
@@ -210,6 +215,7 @@ export function DeveloperLockToolbar({
   prefix,
   toolbarLabel,
   locked,
+  localEditMode = false,
   lockInfo,
   conflict,
   busy,
@@ -232,14 +238,16 @@ export function DeveloperLockToolbar({
   const hasSaveMoment = (lockInfo?.lastSaveTime || "").trim() !== "";
 
   const tooltip = locked
-    ? fillLockTemplate(DEV_MSG.LOCK_TIP_LOCKED, [
-        locker || DEV_MSG.LOCK_CONFLICT_UNKNOWN_USER,
-        lockMoment,
-      ])
+    ? fillLockTemplate(
+        localEditMode ? DEV_MSG.LOCK_TIP_LOCAL : DEV_MSG.LOCK_TIP_LOCKED,
+        [locker || DEV_MSG.LOCK_CONFLICT_UNKNOWN_USER, lockMoment],
+      )
     : DEV_MSG.LOCK_TIP_UNLOCKED;
 
   const iconLabel = locked
-    ? DEV_MSG.LOCK_ICON_LOCKED_LABEL
+    ? localEditMode
+      ? DEV_MSG.LOCK_ICON_LOCAL_LABEL
+      : DEV_MSG.LOCK_ICON_LOCKED_LABEL
     : DEV_MSG.LOCK_ICON_UNLOCKED_LABEL;
 
   const editDisabled = busy || locked || !canEdit || activeConflict;
@@ -391,7 +399,9 @@ export function DeveloperLockToolbar({
           }}
         >
           <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
-            <strong style={{ fontSize: "0.85rem" }}>{DEV_MSG.LOCK_TOAST_TITLE}</strong>
+            <strong style={{ fontSize: "0.85rem" }}>
+              {localEditMode ? DEV_MSG.LOCK_TOAST_LOCAL_TITLE : DEV_MSG.LOCK_TOAST_TITLE}
+            </strong>
             <button
               type="button"
               data-testid={`${prefix}-lock-toast-close`}
@@ -413,15 +423,19 @@ export function DeveloperLockToolbar({
             data-testid={`${prefix}-lock-toast-user`}
             style={{ marginTop: "8px", fontSize: "0.82rem" }}
           >
-            {fillLockTemplate(DEV_MSG.LOCK_TOAST_LOCKED_BY, [
-              locker || DEV_MSG.LOCK_CONFLICT_UNKNOWN_USER,
-            ])}
+            {fillLockTemplate(
+              localEditMode ? DEV_MSG.LOCK_TOAST_LOCAL_USER : DEV_MSG.LOCK_TOAST_LOCKED_BY,
+              [locker || DEV_MSG.LOCK_CONFLICT_UNKNOWN_USER],
+            )}
           </div>
           <div
             data-testid={`${prefix}-lock-toast-at`}
             style={{ marginTop: "4px", fontSize: "0.82rem" }}
           >
-            {fillLockTemplate(DEV_MSG.LOCK_TOAST_LOCKED_AT, [lockMoment])}
+            {fillLockTemplate(
+              localEditMode ? DEV_MSG.LOCK_TOAST_LOCAL_AT : DEV_MSG.LOCK_TOAST_LOCKED_AT,
+              [lockMoment],
+            )}
           </div>
           <div
             data-testid={`${prefix}-lock-toast-saved`}

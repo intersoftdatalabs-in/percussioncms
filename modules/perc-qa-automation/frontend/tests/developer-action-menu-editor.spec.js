@@ -297,6 +297,7 @@ test.describe("Developer action menu editor (#4112 / UI-02)", () => {
     }
     await expect(page.locator('[data-testid="developer-am-name"]')).toHaveValue(menuName);
     await expect(page.locator('[data-testid="developer-am-name"]')).toBeDisabled();
+    await page.locator('[data-testid="developer-am-lock-edit"]').click();
 
     await expect(page.locator('[data-testid="developer-am-tabs"]')).toBeVisible();
     await page.locator('[data-testid="developer-am-tab-usage"]').click();
@@ -318,7 +319,7 @@ test.describe("Developer action menu editor (#4112 / UI-02)", () => {
     await visSelect.selectOption("community");
     await page.locator('[data-testid="developer-am-vis-value-0"]').fill("100");
 
-    await page.locator('[data-testid="developer-am-save"]').click();
+    await page.locator('[data-testid="developer-am-lock-save"]').click();
     await expect(notice.or(saveError).first()).toBeVisible({ timeout: 20_000 });
     if (await saveError.isVisible()) {
       throw new Error(`UI-03 save failed: ${(await saveError.innerText()).trim()}`);
@@ -373,9 +374,10 @@ test.describe("Developer action menu editor (#4112 / UI-02)", () => {
 
     await createdRow(page, "Edit").click();
     await expect(page.locator('[data-testid="developer-am-detail"]')).toBeVisible();
+    await page.locator('[data-testid="developer-am-lock-edit"]').click();
     await page.locator('[data-testid="developer-am-tab-usage"]').click();
     await page.locator('[data-testid="developer-am-accel"]').fill("Q");
-    await page.locator('[data-testid="developer-am-save"]').click();
+    await page.locator('[data-testid="developer-am-lock-save"]').click();
     const err = page.locator('[data-testid="developer-am-detail-error"]');
     await expect(err).toBeVisible({ timeout: 20_000 });
     await expect(err).toContainText(/system|409|not found|403|Admin/i);

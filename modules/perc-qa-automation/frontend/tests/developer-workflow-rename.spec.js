@@ -295,6 +295,7 @@ test.describe("Developer workflow rename (slice 60 / #5139)", () => {
     await expect(page.locator('[data-testid="developer-wf-rename-name"]')).toBeVisible({
       timeout: 30_000,
     });
+    await page.locator('[data-testid="developer-wf-lock-edit"]').click();
     await page.locator('[data-testid="developer-wf-rename-name"]').fill(other);
     const duplicate = page.waitForResponse(
       (res) =>

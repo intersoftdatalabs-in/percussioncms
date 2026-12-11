@@ -45,6 +45,9 @@ function WorkflowDesignGapsSection({
 export function WorkflowGeneralTabSection({
   name,
   detail,
+  fieldsLocked = false,
+  toolbarBusy = false,
+  cancelToken = 0,
   inflight,
   deleteBusy,
   deleteError,
@@ -53,9 +56,17 @@ export function WorkflowGeneralTabSection({
   onDefaultChanged,
   onDescriptionUpdated,
   onRenamedSuccess,
+  onDescriptionDirtyChange,
+  descriptionSaveRef,
+  onCtDirtyChange,
+  onCtBusyChange,
+  ctSaveRef,
 }: {
   name: string;
   detail: WorkflowDef;
+  fieldsLocked?: boolean;
+  toolbarBusy?: boolean;
+  cancelToken?: number;
   inflight: React.MutableRefObject<boolean>;
   deleteBusy: boolean;
   deleteError: string | null;
@@ -64,6 +75,11 @@ export function WorkflowGeneralTabSection({
   onDefaultChanged?: (workflowName: string) => void;
   onDescriptionUpdated: (workflowName: string | undefined, description: string) => void;
   onRenamedSuccess: (previousName: string, newName: string) => void;
+  onDescriptionDirtyChange?: (dirty: boolean) => void;
+  descriptionSaveRef?: React.MutableRefObject<(() => Promise<void>) | null>;
+  onCtDirtyChange?: (dirty: boolean) => void;
+  onCtBusyChange?: (busy: boolean) => void;
+  ctSaveRef?: React.MutableRefObject<(() => Promise<void>) | null>;
 }): React.ReactElement {
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: "16px" }}>
@@ -80,14 +96,21 @@ export function WorkflowGeneralTabSection({
           name={name}
           detailName={detail.workflowName || name}
           initialDescription={detail.workflowDescription ?? ""}
+          fieldsLocked={fieldsLocked}
+          toolbarBusy={toolbarBusy}
+          cancelToken={cancelToken}
           inflight={inflight}
           onDescriptionUpdated={onDescriptionUpdated}
+          onDirtyChange={onDescriptionDirtyChange}
+          saveRef={descriptionSaveRef}
         />
 
         <WorkflowRenameSection
           name={name}
           detailName={detail.workflowName || name}
           defaultWorkflow={detail.defaultWorkflow}
+          fieldsLocked={fieldsLocked}
+          cancelToken={cancelToken}
           inflight={inflight}
           onRenamedSuccess={onRenamedSuccess}
         />
@@ -123,7 +146,15 @@ export function WorkflowGeneralTabSection({
       </div>
 
       <div style={{ ...detailSectionGroup, padding: "16px" }}>
-        <WorkflowContentTypesSection name={name} />
+        <WorkflowContentTypesSection
+          name={name}
+          fieldsLocked={fieldsLocked}
+          toolbarBusy={toolbarBusy}
+          cancelToken={cancelToken}
+          onDirtyChange={onCtDirtyChange}
+          onBusyChange={onCtBusyChange}
+          saveRef={ctSaveRef}
+        />
       </div>
 
       <div style={{ ...detailSectionGroup, padding: "16px" }}>

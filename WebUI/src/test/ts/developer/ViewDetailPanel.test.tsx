@@ -349,12 +349,13 @@ describe("ViewDetailPanel", () => {
     await waitFor(() => {
       expect(screen.getByTestId("developer-vw-url")).toBeTruthy();
     });
+    fireEvent.click(screen.getByTestId("developer-vw-lock-edit"));
     expect(screen.getByTestId("developer-vw-fields-custom-url")).toBeTruthy();
     expect(screen.queryByTestId("developer-vw-field-editor")).toBeNull();
     fireEvent.change(screen.getByTestId("developer-vw-url"), {
       target: { value: "../sys_cxViews/new.xml" },
     });
-    fireEvent.click(screen.getByTestId("developer-vw-save"));
+    fireEvent.click(screen.getByTestId("developer-vw-lock-save"));
     await waitFor(() => {
       expect(saveView).toHaveBeenCalled();
     });
@@ -366,7 +367,9 @@ describe("ViewDetailPanel", () => {
       }),
     );
     await waitFor(() => {
-      expect(screen.getByTestId("developer-vw-editor-notice").textContent).toBe(DEV_MSG.VW_SAVED);
+      expect(screen.getByTestId("developer-vw-editor-notice").textContent).toBe(
+        DEV_MSG.LOCK_SAVED_LOCAL,
+      );
     });
   });
 
@@ -673,10 +676,11 @@ describe("ViewDetailPanel", () => {
     await waitFor(() => {
       expect(screen.getByTestId("developer-vw-label")).toBeTruthy();
     });
+    fireEvent.click(screen.getByTestId("developer-vw-lock-edit"));
     fireEvent.change(screen.getByTestId("developer-vw-label"), {
       target: { value: "Updated label" },
     });
-    fireEvent.click(screen.getByTestId("developer-vw-save"));
+    fireEvent.click(screen.getByTestId("developer-vw-lock-save"));
     await waitFor(() => {
       expect(onSaved).toHaveBeenCalled();
     });
@@ -749,7 +753,7 @@ describe("ViewDetailPanel", () => {
       expect(screen.getByTestId("developer-vw-protected-hint")).toBeTruthy();
     });
     expect(screen.queryByTestId("developer-vw-delete")).toBeNull();
-    expect((screen.getByTestId("developer-vw-save") as HTMLButtonElement).disabled).toBe(true);
+    expect((screen.getByTestId("developer-vw-lock-save") as HTMLButtonElement).disabled).toBe(true);
     expect((screen.getByTestId("developer-vw-url") as HTMLInputElement).disabled).toBe(true);
     expect(deleteView).not.toHaveBeenCalled();
   });
@@ -801,6 +805,7 @@ describe("ViewDetailPanel", () => {
     await waitFor(() => {
       expect(screen.getByTestId("developer-vw-field-editor")).toBeTruthy();
     });
+    fireEvent.click(screen.getByTestId("developer-vw-lock-edit"));
     fireEvent.change(screen.getByTestId("developer-vw-field-source"), {
       target: { value: "sys_title" },
     });
@@ -834,6 +839,7 @@ describe("ViewDetailPanel", () => {
     await waitFor(() => {
       expect(screen.getByTestId("developer-vw-field-editor")).toBeTruthy();
     });
+    fireEvent.click(screen.getByTestId("developer-vw-lock-edit"));
     fireEvent.change(screen.getByTestId("developer-vw-field-source"), {
       target: { value: "sys_title" },
     });
@@ -878,6 +884,7 @@ describe("ViewDetailPanel", () => {
     await waitFor(() => {
       expect(screen.getByTestId("developer-vw-field-editor")).toBeTruthy();
     });
+    fireEvent.click(screen.getByTestId("developer-vw-lock-edit"));
     fireEvent.change(screen.getByTestId("developer-vw-field-source"), {
       target: { value: "sys_title" },
     });
@@ -904,6 +911,7 @@ describe("ViewDetailPanel", () => {
     await waitFor(() => {
       expect(screen.getByTestId("developer-vw-field-editor")).toBeTruthy();
     });
+    fireEvent.click(screen.getByTestId("developer-vw-lock-edit"));
     fireEvent.change(screen.getByTestId("developer-vw-field-source"), {
       target: { value: "sys_title" },
     });
@@ -929,6 +937,7 @@ describe("ViewDetailPanel", () => {
     await waitFor(() => {
       expect(screen.getByTestId("developer-vw-field-editor")).toBeTruthy();
     });
+    fireEvent.click(screen.getByTestId("developer-vw-lock-edit"));
     fireEvent.change(screen.getByTestId("developer-vw-field-source"), {
       target: { value: "sys_title" },
     });
@@ -956,5 +965,55 @@ describe("ViewDetailPanel", () => {
     expect(screen.queryByTestId("developer-vw-field-editor")).toBeNull();
     expect(screen.queryByTestId("developer-vw-fields-save")).toBeNull();
     expect(saveView).not.toHaveBeenCalled();
+  });
+  it("gates fields behind Edit, opens lock toast, and discards edits on Cancel (#8045)", async () => {
+    getViewDetail.mockResolvedValue(sampleDetail);
+    render(<ViewDetailPanel idOrName="MyView" onBack={() => undefined} />);
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-vw-lock-edit")).toBeTruthy();
+    });
+    expect(screen.getByTestId("developer-vw-label")).toBeDisabled();
+    fireEvent.click(screen.getByTestId("developer-vw-lock-edit"));
+    expect(screen.getByTestId("developer-vw-label")).not.toBeDisabled();
+
+    fireEvent.click(screen.getByTestId("developer-vw-lock-icon"));
+    expect(screen.getByTestId("developer-vw-lock-toast")).toBeTruthy();
+
+    fireEvent.change(screen.getByTestId("developer-vw-label"), {
+      target: { value: "Temporary Label" },
+    });
+    fireEvent.click(screen.getByTestId("developer-vw-lock-cancel"));
+    expect(screen.getByTestId("developer-vw-label")).toHaveValue("My View");
+    expect(screen.getByTestId("developer-vw-label")).toBeDisabled();
+  });
+
+  it("handles 409 lock conflict on Save and allows Retry (#8045)", async () => {
+    getViewDetail.mockResolvedValue(sampleDetail);
+    saveView
+      .mockRejectedValueOnce({ status: 409, statusText: "Conflict", body: { locker: "bob" } })
+      .mockResolvedValueOnce({ ...sampleDetail, label: "After Retry" });
+
+    render(<ViewDetailPanel idOrName="MyView" onBack={() => undefined} />);
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-vw-lock-edit")).toBeTruthy();
+    });
+    fireEvent.click(screen.getByTestId("developer-vw-lock-edit"));
+    fireEvent.change(screen.getByTestId("developer-vw-label"), {
+      target: { value: "After Retry" },
+    });
+    fireEvent.click(screen.getByTestId("developer-vw-lock-save"));
+
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-vw-lock-retry")).toBeTruthy();
+    });
+    expect(screen.getByTestId("developer-vw-lock-edit")).toBeDisabled();
+
+    fireEvent.click(screen.getByTestId("developer-vw-lock-retry"));
+    expect(screen.getByTestId("developer-vw-label")).not.toBeDisabled();
+    fireEvent.click(screen.getByTestId("developer-vw-lock-save"));
+    await waitFor(() => {
+      expect(saveView).toHaveBeenCalledTimes(2);
+    });
+    expect(screen.getByTestId("developer-vw-label")).toBeDisabled();
   });
 });

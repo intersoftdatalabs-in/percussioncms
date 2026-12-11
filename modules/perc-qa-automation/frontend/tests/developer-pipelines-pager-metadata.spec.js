@@ -175,6 +175,7 @@ test.describe("Developer Pipelines paging metadata on execute (#7937)", () => {
       await openPipelinesCatalog(page);
       const appName = await resolvePipelineAppName(page);
       await openPipelineDetail(page, appName);
+      await page.locator('[data-testid="developer-pipe-lock-edit"]').click();
 
       const resource = await ensureInvokeResource(page);
       expect(resource.length).toBeGreaterThan(0);

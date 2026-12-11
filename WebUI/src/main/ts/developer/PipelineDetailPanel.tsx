@@ -90,6 +90,12 @@ import { panelErrMsg } from "./errors";
 import { DEV_MSG } from "./messages";
 import { CatalogConfirmDialog } from "./CatalogConfirmDialog";
 import {
+  DeveloperLockToolbar,
+  extractLockLocker,
+  type DeveloperLockConflict,
+  type DeveloperLockInfo,
+} from "./DeveloperLockToolbar";
+import {
   DeveloperObjectEditor,
   type DeveloperObjectTab,
 } from "./DeveloperObjectEditor";
@@ -764,6 +770,31 @@ type ProblemsState =
   | { status: "error"; message: string }
   | { status: "ready"; result: ApplicationValidationResult };
 
+interface PipelineDraftSnapshot {
+  httpAdapter: string;
+  httpUrl: string;
+  httpHeadersText: string;
+  httpParamsText: string;
+  responsePath: string;
+  dsId: string;
+  webhookPreUrl: string;
+  webhookPostUrl: string;
+  filterGroup: PipelineFilterGroup;
+  mapperRows: PipelineMapperEntry[];
+  mapperAllowEmpty: boolean;
+  updaterInsert: boolean;
+  updaterUpdate: boolean;
+  updaterDelete: boolean;
+  updaterKeyColumns: string;
+  txMode: string;
+  binaryPath: string;
+  binaryContentType: string;
+  resultPageUri: string;
+  resultPageExtension: string;
+  resultPageMime: string;
+  tracingEnabled: boolean;
+}
+
 export function PipelineDetailPanel({
   idOrName,
   onBack,
@@ -774,7 +805,17 @@ export function PipelineDetailPanel({
   /** Optional catalog-sync hook: drops the deleted row without a refetch. */
   onDeleted?: (name: string) => void;
 }): React.ReactElement {
-  const { isAdmin } = useSpaBootstrap();
+  const bootstrap = useSpaBootstrap();
+  const isAdmin = bootstrap.isAdmin;
+  const [heldLock, setHeldLock] = useState(false);
+  const [lockInfo, setLockInfo] = useState<DeveloperLockInfo | null>(null);
+  const [lockConflict, setLockConflict] = useState<DeveloperLockConflict | null>(null);
+  const draftSnapshotRef = useRef<PipelineDraftSnapshot | null>(null);
+  const suppressIrSyncForRef = useRef<PipelineIrDocument | null>(null);
+  const lastSnapshotSyncRef = useRef<{
+    ir: PipelineIrDocument | null;
+    resourceKey: string;
+  } | null>(null);
   const [activeTab, setActiveTab] = useState<string>("overview");
   useDeveloperDetailActive(true);
   const [detail, setDetail] = useState<ApplicationDetail | null>(null);
@@ -892,6 +933,11 @@ export function PipelineDetailPanel({
     let cancelled = false;
     mountedRef.current = true;
     setDetail(null);
+    setHeldLock(false);
+    setLockInfo(null);
+    setLockConflict(null);
+    draftSnapshotRef.current = null;
+    lastSnapshotSyncRef.current = null;
     setError(null);
     setActionError(null);
     setNotice(null);
@@ -1051,6 +1097,7 @@ export function PipelineDetailPanel({
   // input never shows a binding that belongs to a different resource. A
   // selected resource without a datasource backend clears the input.
   useEffect(() => {
+    if (suppressIrSyncForRef.current === ir) return;
     const key = resourceName.trim();
     if (!ir || !key) return;
     const match = (ir.resources || []).find((r) => (r.name || "").trim() === key);
@@ -1065,6 +1112,7 @@ export function PipelineDetailPanel({
   // without stored values clears the inputs; an unknown resource name keeps
   // the current text so a brand-new resource starts blank-friendly.
   useEffect(() => {
+    if (suppressIrSyncForRef.current === ir) return;
     const key = resourceName.trim();
     if (!ir || !key) return;
     const match = (ir.resources || []).find((r) => (r.name || "").trim() === key);
@@ -1079,6 +1127,7 @@ export function PipelineDetailPanel({
   }, [ir, resourceName]);
 
   useEffect(() => {
+    if (suppressIrSyncForRef.current === ir) return;
     const key = resourceName.trim();
     if (!ir || !key) return;
     const match = (ir.resources || []).find((r) => (r.name || "").trim() === key);
@@ -1104,6 +1153,7 @@ export function PipelineDetailPanel({
   }, [ir, resourceName]);
 
   useEffect(() => {
+    if (suppressIrSyncForRef.current === ir) return;
     const key = resourceName.trim();
     if (!ir || !key) return;
     const match = (ir.resources || []).find((r) => (r.name || "").trim() === key);
@@ -1135,6 +1185,7 @@ export function PipelineDetailPanel({
   }, [ir, resourceName]);
 
   useEffect(() => {
+    if (suppressIrSyncForRef.current === ir) return;
     const key = resourceName.trim();
     if (!ir || !key) return;
     const match = (ir.resources || []).find((r) => (r.name || "").trim() === key);
@@ -1145,6 +1196,55 @@ export function PipelineDetailPanel({
       : "none";
     setTxMode((current) => (current === stored ? current : stored));
   }, [ir, resourceName]);
+
+  // Clear IR-sync suppression only after the [ir, resourceName] effects above
+  // have observed the exact refreshed IR snapshot, so unrelated renders while
+  // getPipelineIr() is in flight cannot clear suppression early.
+  useEffect(() => {
+    if (suppressIrSyncForRef.current !== null && suppressIrSyncForRef.current === ir) {
+      suppressIrSyncForRef.current = null;
+    }
+  }, [ir, resourceName]);
+
+  useEffect(() => {
+    if (!heldLock) return;
+    if (suppressIrSyncForRef.current === ir) return;
+    const key = resourceName.trim();
+    const last = lastSnapshotSyncRef.current;
+    if (last && last.ir === ir && last.resourceKey === key) return;
+    lastSnapshotSyncRef.current = { ir, resourceKey: key };
+    const match = ir && key ? (ir.resources || []).find((r) => (r.name || "").trim() === key) : undefined;
+    const base = draftSnapshotRef.current ?? captureDraftSnapshot();
+    if (!match) {
+      draftSnapshotRef.current = {
+        ...base,
+        updaterInsert: false,
+        updaterUpdate: false,
+        updaterDelete: false,
+        updaterKeyColumns: "",
+      };
+      return;
+    }
+    const storedTank = match.stages?.backendTank;
+    const storedUpdater = match.stages?.updater;
+    const rawTx = (match.transactionMode || "").trim().toLowerCase();
+    draftSnapshotRef.current = {
+      ...base,
+      httpHeadersText: formatNameValueLines(storedTank?.httpHeaders ?? null, ":"),
+      httpParamsText: formatNameValueLines(storedTank?.httpParams ?? null, "="),
+      responsePath: storedTank?.responsePath?.trim() || "",
+      dsId: storedTank?.datasourceId?.trim() || "",
+      mapperRows: savedMapperRows(match.stages?.mapper).map((r) => ({ ...r })),
+      mapperAllowEmpty: match.stages?.mapper?.allowEmptyDocReturn === true,
+      updaterInsert: storedUpdater?.allowInsert === true,
+      updaterUpdate: storedUpdater?.allowUpdate === true,
+      updaterDelete: storedUpdater?.allowDelete === true,
+      updaterKeyColumns: Array.isArray(storedUpdater?.keyColumns)
+        ? storedUpdater.keyColumns.filter((k) => typeof k === "string" && k.trim() !== "").join(", ")
+        : "",
+      txMode: (PIPELINE_TRANSACTION_MODES as readonly string[]).includes(rawTx) ? rawTx : "none",
+    };
+  }, [resourceName, ir, heldLock]);
 
   useEffect(() => {
     setActiveTab("overview");
@@ -1439,25 +1539,33 @@ export function PipelineDetailPanel({
     }
   }
 
-  async function onSaveHttpTank(): Promise<void> {
-    if (!detail || httpInflight.current) return;
+  function handleStageLockConflict(err: unknown): void {
+    if (isApiError(err) && err.status === 409) {
+      setHeldLock(false);
+      setLockInfo(null);
+      setLockConflict({ locker: extractLockLocker(err) });
+    }
+  }
+
+  async function onSaveHttpTank(options?: { skipIrRefresh?: boolean }): Promise<boolean> {
+    if (!detail || httpInflight.current) return false;
     const resource = resourceName.trim();
     if (!resource) {
       setHttpError(DEV_MSG.PIPE_HTTP_RESOURCE_REQUIRED);
       setHttpNotice(null);
-      return;
+      return false;
     }
     const url = httpUrl.trim();
     if (!url) {
       setHttpError(DEV_MSG.PIPE_HTTP_URL_REQUIRED);
       setHttpNotice(null);
-      return;
+      return false;
     }
     const adapter = httpAdapter.trim().toUpperCase();
     if (adapter !== "HTTP" && adapter !== "REST") {
       setHttpError(DEV_MSG.PIPE_HTTP_SAVE_ERROR);
       setHttpNotice(null);
-      return;
+      return false;
     }
     httpInflight.current = true;
     setHttpBusy(true);
@@ -1468,14 +1576,14 @@ export function PipelineDetailPanel({
       setHttpError(parsedHeaders.error);
       httpInflight.current = false;
       setHttpBusy(false);
-      return;
+      return false;
     }
     const parsedParams = parseNameValueLines(httpParamsText, "=");
     if (!parsedParams.ok) {
       setHttpError(parsedParams.error);
       httpInflight.current = false;
       setHttpBusy(false);
-      return;
+      return false;
     }
     try {
       const saved = await putHttpBackendTank(idOrName, resource, {
@@ -1486,41 +1594,56 @@ export function PipelineDetailPanel({
         httpParams: parsedParams.entries,
         responsePath: responsePath.trim(),
       });
-      if (!mountedRef.current) return;
+      if (!mountedRef.current) return false;
       if (saved.url) setHttpUrl(saved.url);
       if (saved.adapterType) setHttpAdapter(saved.adapterType);
       setHttpHeadersText(formatNameValueLines(saved.httpHeaders ?? null, ":"));
       setHttpParamsText(formatNameValueLines(saved.httpParams ?? null, "="));
       setResponsePath(saved.responsePath?.trim() || "");
       setHttpNotice(DEV_MSG.PIPE_HTTP_SAVED);
-      try {
-        const nextIr = await getPipelineIr(idOrName);
-        if (mountedRef.current) setIr(nextIr);
-      } catch {
-        // persist succeeded; IR refresh is best-effort
+      if (draftSnapshotRef.current) {
+        draftSnapshotRef.current = {
+          ...draftSnapshotRef.current,
+          httpAdapter: saved.adapterType || httpAdapter,
+          httpUrl: saved.url || httpUrl,
+          httpHeadersText: formatNameValueLines(saved.httpHeaders ?? null, ":"),
+          httpParamsText: formatNameValueLines(saved.httpParams ?? null, "="),
+          responsePath: saved.responsePath?.trim() || "",
+        };
       }
+      if (!options?.skipIrRefresh) {
+        try {
+          const nextIr = await getPipelineIr(idOrName);
+          if (mountedRef.current) setIr(nextIr);
+        } catch {
+          // persist succeeded; IR refresh is best-effort
+        }
+      }
+      return true;
     } catch (err: unknown) {
-      if (!mountedRef.current) return;
+      handleStageLockConflict(err);
+      if (!mountedRef.current) return false;
       setHttpError(lifecycleErrMsg(err, DEV_MSG.PIPE_HTTP_SAVE_ERROR));
+      return false;
     } finally {
       httpInflight.current = false;
       if (mountedRef.current) setHttpBusy(false);
     }
   }
 
-  async function onSaveDatasourceBackend(): Promise<void> {
-    if (!detail || dsInflight.current) return;
+  async function onSaveDatasourceBackend(options?: { skipIrRefresh?: boolean }): Promise<boolean> {
+    if (!detail || dsInflight.current) return false;
     const resource = resourceName.trim();
     if (!resource) {
       setDsError(DEV_MSG.PIPE_DATASOURCE_RESOURCE_REQUIRED);
       setDsNotice(null);
-      return;
+      return false;
     }
     const id = dsId.trim();
     if (!id) {
       setDsError(DEV_MSG.PIPE_DATASOURCE_ID_REQUIRED);
       setDsNotice(null);
-      return;
+      return false;
     }
     dsInflight.current = true;
     setDsBusy(true);
@@ -1531,22 +1654,33 @@ export function PipelineDetailPanel({
         adapterType: "JDBC",
         datasourceId: id,
       });
-      if (!mountedRef.current) return;
+      if (!mountedRef.current) return false;
       if (saved.datasourceId) setDsId(saved.datasourceId);
       setDsNotice(
         saved.connectionMessage && saved.connectionMessage.trim()
           ? saved.connectionMessage
           : DEV_MSG.PIPE_DATASOURCE_SAVED,
       );
-      try {
-        const nextIr = await getPipelineIr(idOrName);
-        if (mountedRef.current) setIr(nextIr);
-      } catch {
-        // persist succeeded; IR refresh is best-effort
+      if (draftSnapshotRef.current) {
+        draftSnapshotRef.current = {
+          ...draftSnapshotRef.current,
+          dsId: saved.datasourceId || dsId,
+        };
       }
+      if (!options?.skipIrRefresh) {
+        try {
+          const nextIr = await getPipelineIr(idOrName);
+          if (mountedRef.current) setIr(nextIr);
+        } catch {
+          // persist succeeded; IR refresh is best-effort
+        }
+      }
+      return true;
     } catch (err: unknown) {
-      if (!mountedRef.current) return;
+      handleStageLockConflict(err);
+      if (!mountedRef.current) return false;
       setDsError(lifecycleErrMsg(err, DEV_MSG.PIPE_DATASOURCE_SAVE_ERROR));
+      return false;
     } finally {
       dsInflight.current = false;
       if (mountedRef.current) setDsBusy(false);
@@ -1633,20 +1767,20 @@ export function PipelineDetailPanel({
     }
   }
 
-  async function onSaveWebhookHooks(): Promise<void> {
-    if (!detail || webhookInflight.current) return;
+  async function onSaveWebhookHooks(options?: { skipIrRefresh?: boolean }): Promise<boolean> {
+    if (!detail || webhookInflight.current) return false;
     const resource = resourceName.trim();
     if (!resource) {
       setWebhookError(DEV_MSG.PIPE_WEBHOOK_RESOURCE_REQUIRED);
       setWebhookNotice(null);
-      return;
+      return false;
     }
     const preUrl = webhookPreUrl.trim();
     const postUrl = webhookPostUrl.trim();
     if (!preUrl && !postUrl) {
       setWebhookError(DEV_MSG.PIPE_WEBHOOK_URL_REQUIRED);
       setWebhookNotice(null);
-      return;
+      return false;
     }
     webhookInflight.current = true;
     setWebhookBusy(true);
@@ -1658,38 +1792,50 @@ export function PipelineDetailPanel({
         postUrl: postUrl || undefined,
         httpMethod: "POST",
       });
-      if (!mountedRef.current) return;
+      if (!mountedRef.current) return false;
       setWebhookPreUrl(saved.preUrl ?? "");
       setWebhookPostUrl(saved.postUrl ?? "");
       setWebhookNotice(DEV_MSG.PIPE_WEBHOOK_SAVED);
-      try {
-        const nextIr = await getPipelineIr(idOrName);
-        if (mountedRef.current) setIr(nextIr);
-      } catch {
-        // persist succeeded; IR refresh is best-effort
+      if (draftSnapshotRef.current) {
+        draftSnapshotRef.current = {
+          ...draftSnapshotRef.current,
+          webhookPreUrl: saved.preUrl ?? "",
+          webhookPostUrl: saved.postUrl ?? "",
+        };
       }
+      if (!options?.skipIrRefresh) {
+        try {
+          const nextIr = await getPipelineIr(idOrName);
+          if (mountedRef.current) setIr(nextIr);
+        } catch {
+          // persist succeeded; IR refresh is best-effort
+        }
+      }
+      return true;
     } catch (err: unknown) {
-      if (!mountedRef.current) return;
+      handleStageLockConflict(err);
+      if (!mountedRef.current) return false;
       setWebhookError(lifecycleErrMsg(err, DEV_MSG.PIPE_WEBHOOK_SAVE_ERROR));
+      return false;
     } finally {
       webhookInflight.current = false;
       if (mountedRef.current) setWebhookBusy(false);
     }
   }
 
-  async function onSaveFilterGroup(): Promise<void> {
-    if (!detail || filterInflight.current) return;
+  async function onSaveFilterGroup(options?: { skipIrRefresh?: boolean }): Promise<boolean> {
+    if (!detail || filterInflight.current) return false;
     const resource = resourceName.trim();
     if (!resource) {
       setFilterError(DEV_MSG.PIPE_FILTER_RESOURCE_REQUIRED);
       setFilterNotice(null);
-      return;
+      return false;
     }
     const invalid = clientFilterGroupError(filterGroup);
     if (invalid) {
       setFilterError(invalid);
       setFilterNotice(null);
-      return;
+      return false;
     }
     filterInflight.current = true;
     setFilterBusy(true);
@@ -1697,18 +1843,29 @@ export function PipelineDetailPanel({
     setFilterNotice(null);
     try {
       const saved = await putFilterGroup(idOrName, resource, filterGroup);
-      if (!mountedRef.current) return;
+      if (!mountedRef.current) return false;
       setFilterGroup(saved);
       setFilterNotice(DEV_MSG.PIPE_FILTER_SAVED);
-      try {
-        const nextIr = await getPipelineIr(idOrName);
-        if (mountedRef.current) setIr(nextIr);
-      } catch {
-        // persist succeeded; IR refresh is best-effort
+      if (draftSnapshotRef.current) {
+        draftSnapshotRef.current = {
+          ...draftSnapshotRef.current,
+          filterGroup: JSON.parse(JSON.stringify(saved)) as PipelineFilterGroup,
+        };
       }
+      if (!options?.skipIrRefresh) {
+        try {
+          const nextIr = await getPipelineIr(idOrName);
+          if (mountedRef.current) setIr(nextIr);
+        } catch {
+          // persist succeeded; IR refresh is best-effort
+        }
+      }
+      return true;
     } catch (err: unknown) {
-      if (!mountedRef.current) return;
+      handleStageLockConflict(err);
+      if (!mountedRef.current) return false;
       setFilterError(lifecycleErrMsg(err, DEV_MSG.PIPE_FILTER_SAVE_ERROR));
+      return false;
     } finally {
       filterInflight.current = false;
       if (mountedRef.current) setFilterBusy(false);
@@ -1732,19 +1889,19 @@ export function PipelineDetailPanel({
     });
   }
 
-  async function onSaveMapper(): Promise<void> {
-    if (!detail || mapperInflight.current) return;
+  async function onSaveMapper(options?: { skipIrRefresh?: boolean }): Promise<boolean> {
+    if (!detail || mapperInflight.current) return false;
     const resource = resourceName.trim();
     if (!resource) {
       setMapperError(DEV_MSG.PIPE_MAPPER_RESOURCE_REQUIRED);
       setMapperNotice(null);
-      return;
+      return false;
     }
     const invalid = clientMapperRowError(mapperRows);
     if (invalid) {
       setMapperError(invalid);
       setMapperNotice(null);
-      return;
+      return false;
     }
     mapperInflight.current = true;
     setMapperBusy(true);
@@ -1759,33 +1916,45 @@ export function PipelineDetailPanel({
         })),
         allowEmptyDocReturn: mapperAllowEmpty,
       });
-      if (!mountedRef.current) return;
+      if (!mountedRef.current) return false;
       setMapperRows(savedMapperRows(saved));
       setMapperAllowEmpty(saved.allowEmptyDocReturn === true);
       setMapperNotice(DEV_MSG.PIPE_MAPPER_SAVED);
-      await refreshIrSilently();
+      if (draftSnapshotRef.current) {
+        draftSnapshotRef.current = {
+          ...draftSnapshotRef.current,
+          mapperRows: savedMapperRows(saved).map((r) => ({ ...r })),
+          mapperAllowEmpty: saved.allowEmptyDocReturn === true,
+        };
+      }
+      if (!options?.skipIrRefresh) {
+        await refreshIrSilently();
+      }
+      return true;
     } catch (err: unknown) {
-      if (!mountedRef.current) return;
+      handleStageLockConflict(err);
+      if (!mountedRef.current) return false;
       setMapperError(lifecycleErrMsg(err, DEV_MSG.PIPE_MAPPER_SAVE_ERROR));
+      return false;
     } finally {
       mapperInflight.current = false;
       if (mountedRef.current) setMapperBusy(false);
     }
   }
 
-  async function onSaveUpdater(): Promise<void> {
-    if (!detail || updaterInflight.current) return;
+  async function onSaveUpdater(options?: { skipIrRefresh?: boolean }): Promise<boolean> {
+    if (!detail || updaterInflight.current) return false;
     const resource = resourceName.trim();
     if (!resource) {
       setUpdaterError(DEV_MSG.PIPE_UPDATER_RESOURCE_REQUIRED);
       setUpdaterNotice(null);
-      return;
+      return false;
     }
     const parsedKeys = resolveUpdaterKeyColumns(updaterKeyColumns);
     if (!parsedKeys.ok) {
       setUpdaterError(parsedKeys.error);
       setUpdaterNotice(null);
-      return;
+      return false;
     }
     updaterInflight.current = true;
     setUpdaterBusy(true);
@@ -1799,29 +1968,43 @@ export function PipelineDetailPanel({
         allowDelete: updaterDelete,
         keyColumns,
       });
-      if (!mountedRef.current) return;
+      if (!mountedRef.current) return false;
       setUpdaterInsert(saved.allowInsert === true);
       setUpdaterUpdate(saved.allowUpdate === true);
       setUpdaterDelete(saved.allowDelete === true);
       setUpdaterKeyColumns((saved.keyColumns ?? []).join(", "));
       setUpdaterNotice(DEV_MSG.PIPE_UPDATER_SAVED);
-      await refreshIrSilently();
+      if (draftSnapshotRef.current) {
+        draftSnapshotRef.current = {
+          ...draftSnapshotRef.current,
+          updaterInsert: saved.allowInsert === true,
+          updaterUpdate: saved.allowUpdate === true,
+          updaterDelete: saved.allowDelete === true,
+          updaterKeyColumns: (saved.keyColumns ?? []).join(", "),
+        };
+      }
+      if (!options?.skipIrRefresh) {
+        await refreshIrSilently();
+      }
+      return true;
     } catch (err: unknown) {
-      if (!mountedRef.current) return;
+      handleStageLockConflict(err);
+      if (!mountedRef.current) return false;
       setUpdaterError(lifecycleErrMsg(err, DEV_MSG.PIPE_UPDATER_SAVE_ERROR));
+      return false;
     } finally {
       updaterInflight.current = false;
       if (mountedRef.current) setUpdaterBusy(false);
     }
   }
 
-  async function onSaveTransactionMode(): Promise<void> {
-    if (!detail || txInflight.current) return;
+  async function onSaveTransactionMode(options?: { skipIrRefresh?: boolean }): Promise<boolean> {
+    if (!detail || txInflight.current) return false;
     const resource = resourceName.trim();
     if (!resource) {
       setTxError(DEV_MSG.PIPE_TX_SCOPE_RESOURCE_REQUIRED);
       setTxNotice(null);
-      return;
+      return false;
     }
     txInflight.current = true;
     setTxBusy(true);
@@ -1831,34 +2014,48 @@ export function PipelineDetailPanel({
       const saved: PipelineTransactionMode = await putTransactionMode(idOrName, resource, {
         mode: txMode,
       });
-      if (!mountedRef.current) return;
+      if (!mountedRef.current) return false;
       if (typeof saved.mode === "string" && saved.mode.trim() !== "") {
         setTxMode(saved.mode.trim().toLowerCase());
       }
       setTxNotice(DEV_MSG.PIPE_TX_SCOPE_SAVED);
-      await refreshIrSilently();
+      if (draftSnapshotRef.current) {
+        draftSnapshotRef.current = {
+          ...draftSnapshotRef.current,
+          txMode:
+            typeof saved.mode === "string" && saved.mode.trim() !== ""
+              ? saved.mode.trim().toLowerCase()
+              : txMode,
+        };
+      }
+      if (!options?.skipIrRefresh) {
+        await refreshIrSilently();
+      }
+      return true;
     } catch (err: unknown) {
-      if (!mountedRef.current) return;
+      handleStageLockConflict(err);
+      if (!mountedRef.current) return false;
       setTxError(lifecycleErrMsg(err, DEV_MSG.PIPE_TX_SCOPE_SAVE_ERROR));
+      return false;
     } finally {
       txInflight.current = false;
       if (mountedRef.current) setTxBusy(false);
     }
   }
 
-  async function onSaveBinaryResource(): Promise<void> {
-    if (!detail || binaryInflight.current) return;
+  async function onSaveBinaryResource(options?: { skipIrRefresh?: boolean }): Promise<boolean> {
+    if (!detail || binaryInflight.current) return false;
     const resource = resourceName.trim();
     if (!resource) {
       setBinaryError(DEV_MSG.PIPE_BINARY_RESOURCE_REQUIRED);
       setBinaryNotice(null);
-      return;
+      return false;
     }
     const path = binaryPath.trim();
     if (!path) {
       setBinaryError(DEV_MSG.PIPE_BINARY_PATH_REQUIRED);
       setBinaryNotice(null);
-      return;
+      return false;
     }
     binaryInflight.current = true;
     setBinaryBusy(true);
@@ -1869,19 +2066,31 @@ export function PipelineDetailPanel({
         path,
         contentType: binaryContentType.trim() || "application/octet-stream",
       });
-      if (!mountedRef.current) return;
+      if (!mountedRef.current) return false;
       if (saved.path) setBinaryPath(saved.path);
       if (saved.contentType) setBinaryContentType(saved.contentType);
       setBinaryNotice(DEV_MSG.PIPE_BINARY_SAVED);
-      try {
-        const nextIr = await getPipelineIr(idOrName);
-        if (mountedRef.current) setIr(nextIr);
-      } catch {
-        // persist succeeded; IR refresh is best-effort
+      if (draftSnapshotRef.current) {
+        draftSnapshotRef.current = {
+          ...draftSnapshotRef.current,
+          binaryPath: saved.path || binaryPath,
+          binaryContentType: saved.contentType || binaryContentType,
+        };
       }
+      if (!options?.skipIrRefresh) {
+        try {
+          const nextIr = await getPipelineIr(idOrName);
+          if (mountedRef.current) setIr(nextIr);
+        } catch {
+          // persist succeeded; IR refresh is best-effort
+        }
+      }
+      return true;
     } catch (err: unknown) {
-      if (!mountedRef.current) return;
+      handleStageLockConflict(err);
+      if (!mountedRef.current) return false;
       setBinaryError(lifecycleErrMsg(err, DEV_MSG.PIPE_BINARY_SAVE_ERROR));
+      return false;
     } finally {
       binaryInflight.current = false;
       if (mountedRef.current) setBinaryBusy(false);
@@ -1934,10 +2143,15 @@ export function PipelineDetailPanel({
   }
 
   /** Best-effort IR refresh after a successful persist; never fails the save. */
-  async function refreshIrSilently(): Promise<void> {
+  async function refreshIrSilently(options?: { suppressSync?: boolean }): Promise<void> {
     try {
       const nextIr = await getPipelineIr(idOrName);
-      if (mountedRef.current) setIr(nextIr);
+      if (mountedRef.current) {
+        if (options?.suppressSync) {
+          suppressIrSyncForRef.current = nextIr;
+        }
+        setIr(nextIr);
+      }
     } catch {
       // persist succeeded; IR refresh is best-effort
     }
@@ -1949,13 +2163,13 @@ export function PipelineDetailPanel({
     if (saved.mimeType) setResultPageMime(saved.mimeType);
   }
 
-  async function onSaveResultPage(): Promise<void> {
-    if (!detail || resultPageInflight.current) return;
+  async function onSaveResultPage(options?: { skipIrRefresh?: boolean }): Promise<boolean> {
+    if (!detail || resultPageInflight.current) return false;
     const inputs = resolveResultPageSaveInputs(resourceName, resultPageUri);
     if (!inputs.ok) {
       setResultPageError(inputs.error);
       setResultPageNotice(null);
-      return;
+      return false;
     }
     resultPageInflight.current = true;
     setResultPageBusy(true);
@@ -1968,13 +2182,26 @@ export function PipelineDetailPanel({
         mimeType: resultPageMime.trim() || "text/html",
         presentation: "html",
       });
-      if (!mountedRef.current) return;
+      if (!mountedRef.current) return false;
       applySavedResultPage(saved);
       setResultPageNotice(DEV_MSG.PIPE_RESULT_PAGE_SAVED);
-      await refreshIrSilently();
+      if (draftSnapshotRef.current) {
+        draftSnapshotRef.current = {
+          ...draftSnapshotRef.current,
+          resultPageUri: saved.stylesheetUri || resultPageUri,
+          resultPageExtension: saved.requestExtension || resultPageExtension,
+          resultPageMime: saved.mimeType || resultPageMime,
+        };
+      }
+      if (!options?.skipIrRefresh) {
+        await refreshIrSilently();
+      }
+      return true;
     } catch (err: unknown) {
-      if (!mountedRef.current) return;
+      handleStageLockConflict(err);
+      if (!mountedRef.current) return false;
       setResultPageError(lifecycleErrMsg(err, DEV_MSG.PIPE_RESULT_PAGE_SAVE_ERROR));
+      return false;
     } finally {
       resultPageInflight.current = false;
       if (mountedRef.current) setResultPageBusy(false);
@@ -2030,29 +2257,40 @@ export function PipelineDetailPanel({
     }
   }
 
-  async function onSaveTracing(): Promise<void> {
-    if (!detail || tracingInflight.current) return;
+  async function onSaveTracing(options?: { skipIrRefresh?: boolean }): Promise<boolean> {
+    if (!detail || tracingInflight.current) return false;
     tracingInflight.current = true;
     setTracingBusy(true);
     setTracingError(null);
     setTracingNotice(null);
     try {
       const saved = await putTracing(idOrName, { enabled: tracingEnabled });
-      if (!mountedRef.current) return;
+      if (!mountedRef.current) return false;
       setTracingEnabled(saved.enabled === true);
       setTracingNotice(DEV_MSG.PIPE_TRACING_SAVED);
+      if (draftSnapshotRef.current) {
+        draftSnapshotRef.current = {
+          ...draftSnapshotRef.current,
+          tracingEnabled: saved.enabled === true,
+        };
+      }
       if (saved.enabled !== true) {
         setLastTrace(null);
       }
-      try {
-        const nextIr = await getPipelineIr(idOrName);
-        if (mountedRef.current) setIr(nextIr);
-      } catch {
-        // persist succeeded; IR refresh is best-effort
+      if (!options?.skipIrRefresh) {
+        try {
+          const nextIr = await getPipelineIr(idOrName);
+          if (mountedRef.current) setIr(nextIr);
+        } catch {
+          // persist succeeded; IR refresh is best-effort
+        }
       }
+      return true;
     } catch (err: unknown) {
-      if (!mountedRef.current) return;
+      handleStageLockConflict(err);
+      if (!mountedRef.current) return false;
       setTracingError(lifecycleErrMsg(err, DEV_MSG.PIPE_TRACING_SAVE_ERROR));
+      return false;
     } finally {
       tracingInflight.current = false;
       if (mountedRef.current) setTracingBusy(false);
@@ -2243,6 +2481,181 @@ export function PipelineDetailPanel({
   const problemRows: ApplicationValidationProblem[] =
     problems.status === "ready" ? problems.result.problems || [] : [];
   const irResources = ir?.resources || [];
+
+  const stageBusy =
+    httpBusy ||
+    dsBusy ||
+    webhookBusy ||
+    filterBusy ||
+    mapperBusy ||
+    updaterBusy ||
+    txBusy ||
+    binaryBusy ||
+    resultPageBusy ||
+    tracingBusy;
+  const toolbarBusy = busy || stageBusy;
+  const fieldsLocked = !heldLock || busy;
+
+  function captureDraftSnapshot(): PipelineDraftSnapshot {
+    return {
+      httpAdapter,
+      httpUrl,
+      httpHeadersText,
+      httpParamsText,
+      responsePath,
+      dsId,
+      webhookPreUrl,
+      webhookPostUrl,
+      filterGroup: JSON.parse(JSON.stringify(filterGroup)) as PipelineFilterGroup,
+      mapperRows: mapperRows.map((r) => ({ ...r })),
+      mapperAllowEmpty,
+      updaterInsert,
+      updaterUpdate,
+      updaterDelete,
+      updaterKeyColumns,
+      txMode,
+      binaryPath,
+      binaryContentType,
+      resultPageUri,
+      resultPageExtension,
+      resultPageMime,
+      tracingEnabled,
+    };
+  }
+
+  const snap = draftSnapshotRef.current;
+  const httpDirty =
+    snap != null &&
+    (httpAdapter !== snap.httpAdapter ||
+      httpUrl !== snap.httpUrl ||
+      httpHeadersText !== snap.httpHeadersText ||
+      httpParamsText !== snap.httpParamsText ||
+      responsePath !== snap.responsePath);
+  const dsDirty = snap != null && dsId !== snap.dsId;
+  const webhookDirty =
+    snap != null &&
+    (webhookPreUrl !== snap.webhookPreUrl || webhookPostUrl !== snap.webhookPostUrl);
+  const filterDirty =
+    snap != null && JSON.stringify(filterGroup) !== JSON.stringify(snap.filterGroup);
+  const mapperDirty =
+    snap != null &&
+    (JSON.stringify(mapperRows) !== JSON.stringify(snap.mapperRows) ||
+      mapperAllowEmpty !== snap.mapperAllowEmpty);
+  const updaterDirty =
+    snap != null &&
+    (updaterInsert !== snap.updaterInsert ||
+      updaterUpdate !== snap.updaterUpdate ||
+      updaterDelete !== snap.updaterDelete ||
+      updaterKeyColumns !== snap.updaterKeyColumns);
+  const txDirty = snap != null && txMode !== snap.txMode;
+  const binaryDirty =
+    snap != null &&
+    (binaryPath !== snap.binaryPath || binaryContentType !== snap.binaryContentType);
+  const resultPageDirty =
+    snap != null &&
+    (resultPageUri !== snap.resultPageUri ||
+      resultPageExtension !== snap.resultPageExtension ||
+      resultPageMime !== snap.resultPageMime);
+  const tracingDirty = snap != null && tracingEnabled !== snap.tracingEnabled;
+  const anyStageDirty =
+    httpDirty ||
+    dsDirty ||
+    webhookDirty ||
+    filterDirty ||
+    mapperDirty ||
+    updaterDirty ||
+    txDirty ||
+    binaryDirty ||
+    resultPageDirty ||
+    tracingDirty;
+
+  function handleEdit(): void {
+    if (!isAdmin || detail == null || irLoading || toolbarBusy || inflight.current) return;
+    setError(null);
+    setNotice(null);
+    setActionError(null);
+    setLockConflict(null);
+    if (!draftSnapshotRef.current) {
+      draftSnapshotRef.current = captureDraftSnapshot();
+      lastSnapshotSyncRef.current = { ir, resourceKey: resourceName.trim() };
+    }
+    setHeldLock(true);
+    setLockInfo((prev) => ({
+      locker: (bootstrap.userName || "").trim() || null,
+      lockAcquiredTime: new Date().toISOString(),
+      lastSaveTime: prev?.lastSaveTime ?? null,
+    }));
+  }
+
+  function handleCancelEdit(): void {
+    if (toolbarBusy || inflight.current) return;
+    const savedSnap = draftSnapshotRef.current;
+    if (savedSnap) {
+      setHttpAdapter(savedSnap.httpAdapter);
+      setHttpUrl(savedSnap.httpUrl);
+      setHttpHeadersText(savedSnap.httpHeadersText);
+      setHttpParamsText(savedSnap.httpParamsText);
+      setResponsePath(savedSnap.responsePath);
+      setDsId(savedSnap.dsId);
+      setWebhookPreUrl(savedSnap.webhookPreUrl);
+      setWebhookPostUrl(savedSnap.webhookPostUrl);
+      setFilterGroup(savedSnap.filterGroup);
+      setMapperRows(savedSnap.mapperRows);
+      setMapperAllowEmpty(savedSnap.mapperAllowEmpty);
+      setUpdaterInsert(savedSnap.updaterInsert);
+      setUpdaterUpdate(savedSnap.updaterUpdate);
+      setUpdaterDelete(savedSnap.updaterDelete);
+      setUpdaterKeyColumns(savedSnap.updaterKeyColumns);
+      setTxMode(savedSnap.txMode);
+      setBinaryPath(savedSnap.binaryPath);
+      setBinaryContentType(savedSnap.binaryContentType);
+      setResultPageUri(savedSnap.resultPageUri);
+      setResultPageExtension(savedSnap.resultPageExtension);
+      setResultPageMime(savedSnap.resultPageMime);
+      setTracingEnabled(savedSnap.tracingEnabled);
+    }
+    draftSnapshotRef.current = null;
+    lastSnapshotSyncRef.current = null;
+    setHeldLock(false);
+    setLockConflict(null);
+    setLockInfo((prev) =>
+      prev?.lastSaveTime ? { lastSaveTime: prev.lastSaveTime } : null,
+    );
+    setActionError(null);
+    setNotice(DEV_MSG.LOCK_EDIT_DISCARDED_LOCAL);
+  }
+
+  async function handleToolbarSave(): Promise<void> {
+    if (!heldLock || !anyStageDirty || toolbarBusy || inflight.current) return;
+    inflight.current = true;
+    setBusy(true);
+    try {
+      const opts = { skipIrRefresh: true };
+      if (httpDirty && !(await onSaveHttpTank(opts))) return;
+      if (dsDirty && !(await onSaveDatasourceBackend(opts))) return;
+      if (webhookDirty && !(await onSaveWebhookHooks(opts))) return;
+      if (filterDirty && !(await onSaveFilterGroup(opts))) return;
+      if (mapperDirty && !(await onSaveMapper(opts))) return;
+      if (updaterDirty && !(await onSaveUpdater(opts))) return;
+      if (txDirty && !(await onSaveTransactionMode(opts))) return;
+      if (binaryDirty && !(await onSaveBinaryResource(opts))) return;
+      if (resultPageDirty && !(await onSaveResultPage(opts))) return;
+      if (tracingDirty && !(await onSaveTracing(opts))) return;
+
+      await refreshIrSilently({ suppressSync: true });
+
+      draftSnapshotRef.current = null;
+      lastSnapshotSyncRef.current = null;
+      const savedAt = new Date().toISOString();
+      setHeldLock(false);
+      setLockConflict(null);
+      setLockInfo((prev) => ({ ...(prev ?? {}), lastSaveTime: savedAt }));
+      setNotice(DEV_MSG.LOCK_SAVED_LOCAL);
+    } finally {
+      inflight.current = false;
+      setBusy(false);
+    }
+  }
 
   const lifecycleToolbar =
     detail && isAdmin ? (
@@ -2596,7 +3009,7 @@ export function PipelineDetailPanel({
                   data-testid="developer-pipe-http-adapter"
                   value={httpAdapter}
                   onChange={(e) => setHttpAdapter(e.target.value)}
-                  disabled={httpBusy}
+                  disabled={fieldsLocked || httpBusy}
                   style={{ ...textInput, maxWidth: "240px" }}
                 >
                   <option value="HTTP">{DEV_MSG.PIPE_HTTP_ADAPTER_HTTP}</option>
@@ -2612,7 +3025,7 @@ export function PipelineDetailPanel({
                   data-testid="developer-pipe-http-url"
                   value={httpUrl}
                   onChange={(e) => setHttpUrl(e.target.value)}
-                  disabled={httpBusy}
+                  disabled={fieldsLocked || httpBusy}
                   style={textInput}
                   placeholder={DEV_MSG.PIPE_HTTP_URL_PLACEHOLDER}
                   autoComplete="off"
@@ -2627,7 +3040,7 @@ export function PipelineDetailPanel({
                   data-testid="developer-pipe-http-headers"
                   value={httpHeadersText}
                   onChange={(e) => setHttpHeadersText(e.target.value)}
-                  disabled={httpBusy}
+                  disabled={fieldsLocked || httpBusy}
                   style={jsonTextarea}
                   placeholder={DEV_MSG.PIPE_HTTP_HEADERS_PLACEHOLDER}
                   spellCheck={false}
@@ -2645,7 +3058,7 @@ export function PipelineDetailPanel({
                   data-testid="developer-pipe-http-params"
                   value={httpParamsText}
                   onChange={(e) => setHttpParamsText(e.target.value)}
-                  disabled={httpBusy}
+                  disabled={fieldsLocked || httpBusy}
                   style={jsonTextarea}
                   placeholder={DEV_MSG.PIPE_HTTP_PARAMS_PLACEHOLDER}
                   spellCheck={false}
@@ -2663,7 +3076,7 @@ export function PipelineDetailPanel({
                   data-testid="developer-pipe-http-response-path"
                   value={responsePath}
                   onChange={(e) => setResponsePath(e.target.value)}
-                  disabled={httpBusy}
+                  disabled={fieldsLocked || httpBusy}
                   style={textInput}
                   placeholder={DEV_MSG.PIPE_HTTP_RESPONSE_PATH_PLACEHOLDER}
                   autoComplete="off"
@@ -2676,7 +3089,7 @@ export function PipelineDetailPanel({
                 type="button"
                 data-testid="developer-pipe-http-save"
                 aria-label={DEV_MSG.PIPE_HTTP_SAVE}
-                disabled={httpBusy}
+                disabled={fieldsLocked || httpBusy}
                 onClick={() => void onSaveHttpTank()}
                 style={httpBusy ? disabledPrimary : primaryButton}
               >
@@ -2718,7 +3131,7 @@ export function PipelineDetailPanel({
                   data-testid="developer-pipe-datasource-id"
                   value={dsId}
                   onChange={(e) => setDsId(e.target.value)}
-                  disabled={dsBusy}
+                  disabled={fieldsLocked || dsBusy}
                   style={textInput}
                   placeholder={DEV_MSG.PIPE_DATASOURCE_ID_PLACEHOLDER}
                   autoComplete="off"
@@ -2729,7 +3142,7 @@ export function PipelineDetailPanel({
                   type="button"
                   data-testid="developer-pipe-datasource-save"
                   aria-label={DEV_MSG.PIPE_DATASOURCE_SAVE}
-                  disabled={dsBusy}
+                  disabled={fieldsLocked || dsBusy}
                   onClick={() => void onSaveDatasourceBackend()}
                   style={dsBusy ? disabledPrimary : primaryButton}
                 >
@@ -2739,7 +3152,7 @@ export function PipelineDetailPanel({
                   type="button"
                   data-testid="developer-pipe-datasource-test"
                   aria-label={DEV_MSG.PIPE_DATASOURCE_TEST}
-                  disabled={dsBusy}
+                  disabled={fieldsLocked || dsBusy}
                   onClick={() => void onTestDatasourceBackend()}
                   style={dsBusy ? disabledPrimary : primaryButton}
                 >
@@ -2749,7 +3162,7 @@ export function PipelineDetailPanel({
                   type="button"
                   data-testid="developer-pipe-datasource-delete"
                   aria-label={DEV_MSG.PIPE_DATASOURCE_DELETE}
-                  disabled={dsBusy}
+                  disabled={fieldsLocked || dsBusy}
                   onClick={() => void onDeleteDatasourceBackend()}
                   style={dsBusy ? disabledPrimary : primaryButton}
                 >
@@ -2792,7 +3205,7 @@ export function PipelineDetailPanel({
                   data-testid="developer-pipe-webhook-pre"
                   value={webhookPreUrl}
                   onChange={(e) => setWebhookPreUrl(e.target.value)}
-                  disabled={webhookBusy}
+                  disabled={fieldsLocked || webhookBusy}
                   style={textInput}
                   placeholder={DEV_MSG.PIPE_WEBHOOK_URL_PLACEHOLDER}
                   autoComplete="off"
@@ -2807,7 +3220,7 @@ export function PipelineDetailPanel({
                   data-testid="developer-pipe-webhook-post"
                   value={webhookPostUrl}
                   onChange={(e) => setWebhookPostUrl(e.target.value)}
-                  disabled={webhookBusy}
+                  disabled={fieldsLocked || webhookBusy}
                   style={textInput}
                   placeholder={DEV_MSG.PIPE_WEBHOOK_URL_PLACEHOLDER}
                   autoComplete="off"
@@ -2817,7 +3230,7 @@ export function PipelineDetailPanel({
                 type="button"
                 data-testid="developer-pipe-webhook-save"
                 aria-label={DEV_MSG.PIPE_WEBHOOK_SAVE}
-                disabled={webhookBusy}
+                disabled={fieldsLocked || webhookBusy}
                 onClick={() => void onSaveWebhookHooks()}
                 style={webhookBusy ? disabledPrimary : primaryButton}
               >
@@ -2859,7 +3272,7 @@ export function PipelineDetailPanel({
                   data-testid="developer-pipe-binary-path"
                   value={binaryPath}
                   onChange={(e) => setBinaryPath(e.target.value)}
-                  disabled={binaryBusy}
+                  disabled={fieldsLocked || binaryBusy}
                   style={textInput}
                   placeholder={DEV_MSG.PIPE_BINARY_PATH_PLACEHOLDER}
                   autoComplete="off"
@@ -2874,7 +3287,7 @@ export function PipelineDetailPanel({
                   data-testid="developer-pipe-binary-type"
                   value={binaryContentType}
                   onChange={(e) => setBinaryContentType(e.target.value)}
-                  disabled={binaryBusy}
+                  disabled={fieldsLocked || binaryBusy}
                   style={textInput}
                   autoComplete="off"
                 />
@@ -2883,7 +3296,7 @@ export function PipelineDetailPanel({
                 type="button"
                 data-testid="developer-pipe-binary-save"
                 aria-label={DEV_MSG.PIPE_BINARY_SAVE}
-                disabled={binaryBusy}
+                disabled={fieldsLocked || binaryBusy}
                 onClick={() => void onSaveBinaryResource()}
                 style={binaryBusy ? disabledPrimary : primaryButton}
               >
@@ -2893,7 +3306,7 @@ export function PipelineDetailPanel({
                 type="button"
                 data-testid="developer-pipe-binary-retrieve"
                 aria-label={DEV_MSG.PIPE_BINARY_RETRIEVE}
-                disabled={binaryBusy}
+                disabled={fieldsLocked || binaryBusy}
                 onClick={() => void onRetrieveBinary()}
                 style={{
                   ...(binaryBusy ? disabledPrimary : primaryButton),
@@ -2907,7 +3320,7 @@ export function PipelineDetailPanel({
                   type="button"
                   data-testid="developer-pipe-binary-download"
                   aria-label={DEV_MSG.PIPE_BINARY_DOWNLOAD}
-                  disabled={binaryBusy}
+                  disabled={fieldsLocked || binaryBusy}
                   onClick={onDownloadBinary}
                   style={{
                     ...(binaryBusy ? disabledPrimary : primaryButton),
@@ -2968,7 +3381,7 @@ export function PipelineDetailPanel({
                   data-testid="developer-pipe-result-page-uri"
                   value={resultPageUri}
                   onChange={(e) => setResultPageUri(e.target.value)}
-                  disabled={resultPageBusy}
+                  disabled={fieldsLocked || resultPageBusy}
                   style={textInput}
                   placeholder={DEV_MSG.PIPE_RESULT_PAGE_STYLESHEET_PLACEHOLDER}
                   autoComplete="off"
@@ -2983,7 +3396,7 @@ export function PipelineDetailPanel({
                   data-testid="developer-pipe-result-page-extension"
                   value={resultPageExtension}
                   onChange={(e) => setResultPageExtension(e.target.value)}
-                  disabled={resultPageBusy}
+                  disabled={fieldsLocked || resultPageBusy}
                   style={textInput}
                   autoComplete="off"
                 />
@@ -2997,7 +3410,7 @@ export function PipelineDetailPanel({
                   data-testid="developer-pipe-result-page-mime"
                   value={resultPageMime}
                   onChange={(e) => setResultPageMime(e.target.value)}
-                  disabled={resultPageBusy}
+                  disabled={fieldsLocked || resultPageBusy}
                   style={textInput}
                   autoComplete="off"
                 />
@@ -3006,7 +3419,7 @@ export function PipelineDetailPanel({
                 type="button"
                 data-testid="developer-pipe-result-page-save"
                 aria-label={DEV_MSG.PIPE_RESULT_PAGE_SAVE}
-                disabled={resultPageBusy}
+                disabled={fieldsLocked || resultPageBusy}
                 onClick={() => void onSaveResultPage()}
                 style={resultPageBusy ? disabledPrimary : primaryButton}
               >
@@ -3016,7 +3429,7 @@ export function PipelineDetailPanel({
                 type="button"
                 data-testid="developer-pipe-result-page-clear"
                 aria-label={DEV_MSG.PIPE_RESULT_PAGE_CLEAR}
-                disabled={resultPageBusy}
+                disabled={fieldsLocked || resultPageBusy}
                 onClick={() => void onClearResultPage()}
                 style={{
                   ...(resultPageBusy ? disabledPrimary : primaryButton),
@@ -3070,7 +3483,7 @@ export function PipelineDetailPanel({
                   onChange={(e) =>
                     setFilterGroup((g) => rebuildFilterGroup(g, { rootOp: e.target.value }))
                   }
-                  disabled={filterBusy}
+                  disabled={fieldsLocked || filterBusy}
                   style={{ ...textInput, maxWidth: "160px" }}
                 >
                   <option value="AND">AND</option>
@@ -3087,7 +3500,7 @@ export function PipelineDetailPanel({
                     onChange={(e) =>
                       setFilterGroup((g) => rebuildFilterGroup(g, { pred: { left: e.target.value } }))
                     }
-                    disabled={filterBusy}
+                    disabled={fieldsLocked || filterBusy}
                     style={{ ...textInput, maxWidth: "160px" }}
                   />
                   <select
@@ -3099,7 +3512,7 @@ export function PipelineDetailPanel({
                         rebuildFilterGroup(g, { pred: { operator: e.target.value } }),
                       )
                     }
-                    disabled={filterBusy}
+                    disabled={fieldsLocked || filterBusy}
                     style={{ ...textInput, maxWidth: "120px" }}
                   >
                     <option value="=">=</option>
@@ -3115,7 +3528,7 @@ export function PipelineDetailPanel({
                         rebuildFilterGroup(g, { pred: { right: e.target.value } }),
                       )
                     }
-                    disabled={filterBusy}
+                    disabled={fieldsLocked || filterBusy}
                     style={{ ...textInput, maxWidth: "180px" }}
                   />
                 </div>
@@ -3131,7 +3544,7 @@ export function PipelineDetailPanel({
                   onChange={(e) =>
                     setFilterGroup((g) => rebuildFilterGroup(g, { nestedOp: e.target.value }))
                   }
-                  disabled={filterBusy}
+                  disabled={fieldsLocked || filterBusy}
                   style={{ ...textInput, maxWidth: "160px" }}
                 >
                   <option value="AND">AND</option>
@@ -3152,7 +3565,7 @@ export function PipelineDetailPanel({
                         }),
                       )
                     }
-                    disabled={filterBusy}
+                    disabled={fieldsLocked || filterBusy}
                     style={{ ...textInput, maxWidth: "160px" }}
                   />
                   <select
@@ -3167,7 +3580,7 @@ export function PipelineDetailPanel({
                         }),
                       )
                     }
-                    disabled={filterBusy}
+                    disabled={fieldsLocked || filterBusy}
                     style={{ ...textInput, maxWidth: "120px" }}
                   >
                     <option value="=">=</option>
@@ -3186,7 +3599,7 @@ export function PipelineDetailPanel({
                         }),
                       )
                     }
-                    disabled={filterBusy}
+                    disabled={fieldsLocked || filterBusy}
                     style={{ ...textInput, maxWidth: "180px" }}
                   />
                 </div>
@@ -3195,7 +3608,7 @@ export function PipelineDetailPanel({
                 type="button"
                 data-testid="developer-pipe-filter-save"
                 aria-label={DEV_MSG.PIPE_FILTER_SAVE}
-                disabled={filterBusy}
+                disabled={fieldsLocked || filterBusy}
                 onClick={() => void onSaveFilterGroup()}
                 style={filterBusy ? disabledPrimary : primaryButton}
               >
@@ -3238,7 +3651,7 @@ export function PipelineDetailPanel({
                     aria-label={`${DEV_MSG.PIPE_MAPPER_DOC} ${i + 1}`}
                     value={row.documentField || ""}
                     onChange={(e) => updateMapperRow(i, { documentField: e.target.value })}
-                    disabled={mapperBusy}
+                    disabled={fieldsLocked || mapperBusy}
                     style={{ ...textInput, maxWidth: "180px" }}
                     autoComplete="off"
                   />
@@ -3247,7 +3660,7 @@ export function PipelineDetailPanel({
                     aria-label={`${DEV_MSG.PIPE_MAPPER_BACKEND} ${i + 1}`}
                     value={row.backend || ""}
                     onChange={(e) => updateMapperRow(i, { backend: e.target.value })}
-                    disabled={mapperBusy}
+                    disabled={fieldsLocked || mapperBusy}
                     style={{ ...textInput, maxWidth: "180px" }}
                     autoComplete="off"
                   />
@@ -3256,7 +3669,7 @@ export function PipelineDetailPanel({
                     aria-label={`${DEV_MSG.PIPE_MAPPER_KIND} ${i + 1}`}
                     value={row.backendKind || "OTHER"}
                     onChange={(e) => updateMapperRow(i, { backendKind: e.target.value })}
-                    disabled={mapperBusy}
+                    disabled={fieldsLocked || mapperBusy}
                     style={{ ...textInput, maxWidth: "140px" }}
                   >
                     <option value="COLUMN">COLUMN</option>
@@ -3267,7 +3680,7 @@ export function PipelineDetailPanel({
                     type="button"
                     data-testid={`developer-pipe-mapper-up-${i}`}
                     aria-label={`${DEV_MSG.PIPE_MAPPER_MOVE_UP} ${i + 1}`}
-                    disabled={mapperBusy || i === 0}
+                    disabled={fieldsLocked || mapperBusy || i === 0}
                     onClick={() => moveMapperRow(i, -1)}
                     style={mapperBusy || i === 0 ? disabledSecondary : secondaryButton}
                   >
@@ -3277,7 +3690,7 @@ export function PipelineDetailPanel({
                     type="button"
                     data-testid={`developer-pipe-mapper-down-${i}`}
                     aria-label={`${DEV_MSG.PIPE_MAPPER_MOVE_DOWN} ${i + 1}`}
-                    disabled={mapperBusy || i === mapperRows.length - 1}
+                    disabled={fieldsLocked || mapperBusy || i === mapperRows.length - 1}
                     onClick={() => moveMapperRow(i, 1)}
                     style={
                       mapperBusy || i === mapperRows.length - 1
@@ -3291,7 +3704,7 @@ export function PipelineDetailPanel({
                     type="button"
                     data-testid={`developer-pipe-mapper-remove-${i}`}
                     aria-label={`${DEV_MSG.PIPE_MAPPER_REMOVE_ROW} ${i + 1}`}
-                    disabled={mapperBusy}
+                    disabled={fieldsLocked || mapperBusy}
                     onClick={() =>
                       setMapperRows((rows) => rows.filter((_, ri) => ri !== i))
                     }
@@ -3306,7 +3719,7 @@ export function PipelineDetailPanel({
                   type="button"
                   data-testid="developer-pipe-mapper-add"
                   aria-label={DEV_MSG.PIPE_MAPPER_ADD_ROW}
-                  disabled={mapperBusy}
+                  disabled={fieldsLocked || mapperBusy}
                   onClick={() => setMapperRows((rows) => [...rows, emptyMapperRow()])}
                   style={mapperBusy ? disabledSecondary : secondaryButton}
                 >
@@ -3329,7 +3742,7 @@ export function PipelineDetailPanel({
                     type="checkbox"
                     checked={mapperAllowEmpty}
                     onChange={(e) => setMapperAllowEmpty(e.target.checked)}
-                    disabled={mapperBusy}
+                    disabled={fieldsLocked || mapperBusy}
                   />
                   {DEV_MSG.PIPE_MAPPER_ALLOW_EMPTY}
                 </label>
@@ -3338,7 +3751,7 @@ export function PipelineDetailPanel({
                 type="button"
                 data-testid="developer-pipe-mapper-save"
                 aria-label={DEV_MSG.PIPE_MAPPER_SAVE}
-                disabled={mapperBusy}
+                disabled={fieldsLocked || mapperBusy}
                 onClick={() => void onSaveMapper()}
                 style={mapperBusy ? disabledPrimary : primaryButton}
               >
@@ -3388,7 +3801,7 @@ export function PipelineDetailPanel({
                     type="checkbox"
                     checked={updaterInsert}
                     onChange={(e) => setUpdaterInsert(e.target.checked)}
-                    disabled={updaterBusy}
+                    disabled={fieldsLocked || updaterBusy}
                   />
                   {DEV_MSG.PIPE_UPDATER_ALLOW_INSERT}
                 </label>
@@ -3408,7 +3821,7 @@ export function PipelineDetailPanel({
                     type="checkbox"
                     checked={updaterUpdate}
                     onChange={(e) => setUpdaterUpdate(e.target.checked)}
-                    disabled={updaterBusy}
+                    disabled={fieldsLocked || updaterBusy}
                   />
                   {DEV_MSG.PIPE_UPDATER_ALLOW_UPDATE}
                 </label>
@@ -3427,7 +3840,7 @@ export function PipelineDetailPanel({
                     type="checkbox"
                     checked={updaterDelete}
                     onChange={(e) => setUpdaterDelete(e.target.checked)}
-                    disabled={updaterBusy}
+                    disabled={fieldsLocked || updaterBusy}
                   />
                   {DEV_MSG.PIPE_UPDATER_ALLOW_DELETE}
                 </label>
@@ -3449,7 +3862,7 @@ export function PipelineDetailPanel({
                   type="text"
                   value={updaterKeyColumns}
                   onChange={(e) => setUpdaterKeyColumns(e.target.value)}
-                  disabled={updaterBusy}
+                  disabled={fieldsLocked || updaterBusy}
                   placeholder={DEV_MSG.PIPE_UPDATER_KEY_COLUMNS_PLACEHOLDER}
                   style={{ width: "100%", maxWidth: "28rem" }}
                 />
@@ -3461,7 +3874,7 @@ export function PipelineDetailPanel({
                 type="button"
                 data-testid="developer-pipe-updater-save"
                 aria-label={DEV_MSG.PIPE_UPDATER_SAVE}
-                disabled={updaterBusy}
+                disabled={fieldsLocked || updaterBusy}
                 onClick={() => void onSaveUpdater()}
                 style={updaterBusy ? disabledPrimary : primaryButton}
               >
@@ -3506,7 +3919,7 @@ export function PipelineDetailPanel({
                   data-testid="developer-pipe-tx-scope-mode"
                   value={txMode}
                   onChange={(e) => setTxMode(e.target.value)}
-                  disabled={txBusy}
+                  disabled={fieldsLocked || txBusy}
                   style={{ maxWidth: "28rem" }}
                 >
                   <option value="none">{DEV_MSG.PIPE_TX_SCOPE_MODE_NONE}</option>
@@ -3518,7 +3931,7 @@ export function PipelineDetailPanel({
                 type="button"
                 data-testid="developer-pipe-tx-scope-save"
                 aria-label={DEV_MSG.PIPE_TX_SCOPE_SAVE}
-                disabled={txBusy}
+                disabled={fieldsLocked || txBusy}
                 onClick={() => void onSaveTransactionMode()}
                 style={txBusy ? disabledPrimary : primaryButton}
               >
@@ -3682,7 +4095,7 @@ export function PipelineDetailPanel({
                   type="checkbox"
                   checked={tracingEnabled}
                   onChange={(e) => setTracingEnabled(e.target.checked)}
-                  disabled={tracingBusy}
+                  disabled={fieldsLocked || tracingBusy}
                 />
                 {DEV_MSG.PIPE_TRACING_ENABLED}
               </label>
@@ -3690,7 +4103,7 @@ export function PipelineDetailPanel({
                 type="button"
                 data-testid="developer-pipe-tracing-save"
                 aria-label={DEV_MSG.PIPE_TRACING_SAVE}
-                disabled={tracingBusy}
+                disabled={fieldsLocked || tracingBusy}
                 onClick={() => void onSaveTracing()}
                 style={tracingBusy ? disabledPrimary : primaryButton}
               >
@@ -3804,8 +4217,11 @@ export function PipelineDetailPanel({
                   data-testid="developer-pipe-invoke-resource"
                   list="developer-pipe-invoke-resource-list"
                   value={resourceName}
-                  onChange={(e) => setResourceName(e.target.value)}
-                  disabled={invokeBusy}
+                  onChange={(e) => {
+                    if (invokeBusy || toolbarBusy || inflight.current) return;
+                    setResourceName(e.target.value);
+                  }}
+                  disabled={invokeBusy || toolbarBusy}
                   style={textInput}
                   autoComplete="off"
                 />
@@ -4068,6 +4484,28 @@ export function PipelineDetailPanel({
       ]
     : [];
 
+  const combinedToolbar =
+    detail && isAdmin ? (
+      <div style={{ display: "flex", flexWrap: "wrap", gap: "8px", alignItems: "center" }}>
+        <DeveloperLockToolbar
+          prefix="developer-pipe"
+          toolbarLabel={DEV_MSG.PIPE_LOCK_TOOLBAR}
+          locked={heldLock}
+          localEditMode
+          lockInfo={lockInfo}
+          conflict={lockConflict}
+          busy={toolbarBusy}
+          dirty={anyStageDirty}
+          canEdit={detail != null && isAdmin && !irLoading}
+          onEdit={handleEdit}
+          onSave={() => void handleToolbarSave()}
+          onCancel={handleCancelEdit}
+          onRetry={handleEdit}
+        />
+        {lifecycleToolbar}
+      </div>
+    ) : undefined;
+
   return (
     <>
       <DeveloperObjectEditor
@@ -4084,7 +4522,7 @@ export function PipelineDetailPanel({
         backAriaLabel={DEV_MSG.PIPE_BACK}
         backTestId="developer-pipe-back"
         onBack={onBack}
-        toolbar={lifecycleToolbar}
+        toolbar={combinedToolbar}
         banners={
           <>
             {error ? (

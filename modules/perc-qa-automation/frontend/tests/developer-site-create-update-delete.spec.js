@@ -88,8 +88,9 @@ test.describe("Developer site create update delete (#4617)", () => {
     await expect(page.locator('[data-testid="developer-site-detail"]')).toBeVisible({
       timeout: 20_000,
     });
+    await page.locator('[data-testid="developer-site-lock-edit"]').click();
     await page.locator('[data-testid="developer-site-description-input"]').fill("Updated");
-    await page.locator('[data-testid="developer-site-save"]').click();
+    await page.locator('[data-testid="developer-site-lock-save"]').click();
     await expect(page.locator('[data-testid="developer-site-save-notice"]')).toBeVisible({
       timeout: 15_000,
     });

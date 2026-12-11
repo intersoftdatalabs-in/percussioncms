@@ -227,6 +227,8 @@ class ServerConfigAdaptorWriteTest {
     var summary = adaptor.lockConfig("LOG_CONFIG");
     assertNotNull(summary);
     assertEquals("Admin", summary.getLocker());
+    assertNotNull(summary.getLockAcquiredTime());
+    java.time.Instant.parse(summary.getLockAcquiredTime());
     assertEquals(Boolean.TRUE, adaptor.unlockConfig("LOG_CONFIG"));
   }
 

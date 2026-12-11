@@ -153,6 +153,7 @@ function WorkflowStepEditorForm({
   stepAfter,
   stepRolesDraft,
   editingStep,
+  fieldsLocked,
   stepBusy,
   stepError,
   stepNotice,
@@ -166,6 +167,7 @@ function WorkflowStepEditorForm({
   stepAfter: string;
   stepRolesDraft: string;
   editingStep: string | null;
+  fieldsLocked: boolean;
   stepBusy: boolean;
   stepError: string | null;
   stepNotice: string | null;
@@ -174,7 +176,7 @@ function WorkflowStepEditorForm({
   onStepRolesChange: (next: string) => void;
   onSave: () => void;
 }): React.ReactElement {
-  const saveDisabled = stepBusy || !stepNameDraft.trim();
+  const saveDisabled = fieldsLocked || stepBusy || !stepNameDraft.trim();
 
   return (
     <div style={{ marginTop: "12px" }} data-testid="developer-wf-step-editor">
@@ -208,7 +210,7 @@ function WorkflowStepEditorForm({
         data-testid="developer-wf-step-name"
         style={detailInputStyle}
         value={stepNameDraft}
-        disabled={stepBusy}
+        disabled={fieldsLocked || stepBusy}
         onChange={(e) => onStepNameChange(e.target.value)}
         aria-label={DEV_MSG.WF_STEP_NAME_LABEL}
       />
@@ -222,7 +224,7 @@ function WorkflowStepEditorForm({
             data-testid="developer-wf-step-after"
             style={detailInputStyle}
             value={stepAfter}
-            disabled={stepBusy}
+            disabled={fieldsLocked || stepBusy}
             onChange={(e) => onStepAfterChange(e.target.value)}
             aria-label={DEV_MSG.WF_STEP_AFTER_LABEL}
           >
@@ -244,7 +246,7 @@ function WorkflowStepEditorForm({
         data-testid="developer-wf-step-roles"
         style={detailInputStyle}
         value={stepRolesDraft}
-        disabled={stepBusy}
+        disabled={fieldsLocked || stepBusy}
         onChange={(e) => onStepRolesChange(e.target.value)}
         aria-label={DEV_MSG.WF_STEP_ROLES_LABEL}
       />
@@ -272,6 +274,8 @@ export function WorkflowStepsTabSection({
   detailName,
   defaultWorkflow,
   steps,
+  fieldsLocked = false,
+  cancelToken = 0,
   inflight,
   onDetailReloaded,
 }: {
@@ -279,6 +283,8 @@ export function WorkflowStepsTabSection({
   detailName: string;
   defaultWorkflow: boolean;
   steps: WorkflowStepSummary[];
+  fieldsLocked?: boolean;
+  cancelToken?: number;
   inflight: React.MutableRefObject<boolean>;
   onDetailReloaded: (detail: WorkflowDef) => void;
 }): React.ReactElement {
@@ -291,13 +297,15 @@ export function WorkflowStepsTabSection({
   const [stepNotice, setStepNotice] = useState<string | null>(null);
 
   useEffect(() => {
+    const firstStep = steps.find((s) => s.stepName)?.stepName ?? "";
     setStepNameDraft("");
-    setStepAfter("");
+    setStepAfter(firstStep);
     setStepRolesDraft("Admin");
     setEditingStep(null);
     setStepError(null);
     setStepNotice(null);
-  }, [name]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [name, cancelToken]);
 
   useEffect(() => {
     const firstStep = steps.find((s) => s.stepName)?.stepName;
@@ -361,6 +369,7 @@ export function WorkflowStepsTabSection({
           stepAfter={stepAfter}
           stepRolesDraft={stepRolesDraft}
           editingStep={editingStep}
+          fieldsLocked={fieldsLocked}
           stepBusy={stepBusy}
           stepError={stepError}
           stepNotice={stepNotice}

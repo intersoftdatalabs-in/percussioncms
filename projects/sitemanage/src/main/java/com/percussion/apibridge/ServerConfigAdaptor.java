@@ -193,7 +193,11 @@ public class ServerConfigAdaptor implements IServerConfigAdaptor {
     String lockName = designLockName(type);
     try {
       lockStore.acquire(lockName, userName(), sessionId(), 30);
-      return currentLockSummary(type);
+      ObjectLockSummary summary = currentLockSummary(type);
+      if (summary != null) {
+        summary.setLockAcquiredTime(java.time.Instant.now().toString());
+      }
+      return summary;
     } catch (PSLockedException e) {
       throw new WebApplicationException(LOCK_HELD_BY_OTHER, Response.Status.CONFLICT);
     } catch (WebApplicationException e) {

@@ -269,6 +269,8 @@ class ApplicationFileAdaptorTest {
     var summary = adaptor.lockFile("sys_resources", "ApplicationFiles/a.css");
     assertEquals("Admin", summary.getLocker());
     assertEquals("test-session", summary.getSession());
+    assertNotNull(summary.getLockAcquiredTime());
+    java.time.Instant.parse(summary.getLockAcquiredTime());
     assertEquals("Admin", adaptor.getFile("sys_resources", "ApplicationFiles/a.css").getLock().getLocker());
     assertTrue(adaptor.unlockFile("sys_resources", "ApplicationFiles/a.css"));
     assertNull(adaptor.getFile("sys_resources", "ApplicationFiles/a.css").getLock());

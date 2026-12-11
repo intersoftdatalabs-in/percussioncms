@@ -23,7 +23,10 @@ that already exists is rejected and does not overwrite.
 
 ## Editor tabs
 
-Opening a workflow opens a Workbench-style multi-tab editor:
+Opening a workflow opens a Workbench-style multi-tab editor with a sticky
+header, sticky **Edit / Save / Cancel** toolbar with an interactive lock-status
+icon (hover for lock user and time, click for a toast with lock user, lock
+time, and last-save timestamp), and three tabs:
 
 - **Graph** (default) — interactive state/transition graph, transition editor, approvals, and aging transitions.
 - **Steps** — workflow steps table and step role assignments (notify, inbox, ad-hoc).

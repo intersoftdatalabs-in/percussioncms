@@ -178,6 +178,7 @@ test.describe("Developer Pipelines webhook hooks (#4367 / Slice C)", () => {
       await openPipelinesCatalog(page);
       const appName = await resolvePipelineAppName(page);
       await openPipelineDetail(page, appName);
+      await page.locator('[data-testid="developer-pipe-lock-edit"]').click();
 
       const resource = await ensureInvokeResource(page);
 

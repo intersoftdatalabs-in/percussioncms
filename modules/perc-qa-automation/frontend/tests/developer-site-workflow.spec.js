@@ -86,8 +86,9 @@ test.describe("Developer site workflow (#4892)", () => {
     const options = await select.locator("option").allTextContents();
     const choice = options.map((t) => t.trim()).find((t) => t && t !== "Select a workflow");
     expect(choice, `workflow options: ${options.join(" | ")}`).toBeTruthy();
+    await page.locator('[data-testid="developer-site-lock-edit"]').click();
     await select.selectOption({ label: choice });
-    await page.locator('[data-testid="developer-site-save"]').click();
+    await page.locator('[data-testid="developer-site-lock-save"]').click();
     await expect(page.locator('[data-testid="developer-site-save-notice"]')).toBeVisible({
       timeout: 20_000,
     });
@@ -147,6 +148,7 @@ test.describe("Developer site workflow (#4892)", () => {
     await expect(
       page.locator('[data-testid="developer-site-workflow-loading"]'),
     ).toHaveCount(0);
+    await page.locator('[data-testid="developer-site-lock-edit"]').click();
     await expect(select).toBeEnabled();
     await page.unroute("**/services/workflowmanagement/workflows/metadata");
     guards.assertClean();

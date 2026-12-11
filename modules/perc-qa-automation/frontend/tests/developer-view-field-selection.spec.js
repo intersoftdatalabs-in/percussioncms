@@ -203,6 +203,7 @@ test.describe("Developer view field-selection (#4111 / UI-08)", () => {
     await expect(page.locator('[data-testid="developer-vw-field-editor"]')).toBeVisible({
       timeout: 20_000,
     });
+    await page.locator('[data-testid="developer-vw-lock-edit"]').click();
 
     const sourceSelect = page.locator('[data-testid="developer-vw-field-source"]');
     const addSource = await sourceSelect.evaluate((el) => {

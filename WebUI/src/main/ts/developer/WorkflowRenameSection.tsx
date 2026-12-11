@@ -32,12 +32,16 @@ export function WorkflowRenameSection({
   name,
   detailName,
   defaultWorkflow,
+  fieldsLocked = false,
+  cancelToken = 0,
   inflight,
   onRenamedSuccess,
 }: {
   name: string;
   detailName: string;
   defaultWorkflow?: boolean;
+  fieldsLocked?: boolean;
+  cancelToken?: number;
   inflight: React.MutableRefObject<boolean>;
   onRenamedSuccess: (previousName: string, newName: string) => void;
 }): React.ReactElement {
@@ -55,6 +59,15 @@ export function WorkflowRenameSection({
     setRenameError(null);
     setRenameNotice(null);
   }, [name]);
+
+  useEffect(() => {
+    if (cancelToken > 0) {
+      setRenameDraft(currentName);
+      setRenameError(null);
+      setRenameNotice(null);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [cancelToken]);
 
   if (!canOfferWorkflowRename({ name: detailName || name, defaultWorkflow })) {
     return (
@@ -105,7 +118,9 @@ export function WorkflowRenameSection({
   }
 
   const saveDisabled =
-    renameBusy || !isWorkflowRenameReady(detailName || name, renameDraft);
+    fieldsLocked ||
+    renameBusy ||
+    !isWorkflowRenameReady(detailName || name, renameDraft);
 
   return (
     <section style={{ marginBottom: "16px" }} data-testid="developer-wf-rename">
@@ -140,7 +155,7 @@ export function WorkflowRenameSection({
         data-testid="developer-wf-rename-name"
         style={detailInputStyle}
         value={renameDraft}
-        disabled={renameBusy}
+        disabled={fieldsLocked || renameBusy}
         onChange={(e) => {
           setRenameDraft(e.target.value);
           if (renameError) {
