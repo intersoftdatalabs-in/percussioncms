@@ -507,4 +507,59 @@ describe("FileFieldWidget", () => {
     expect(screen.getByTestId("editor-file-name-fileB").textContent).toBe("b.txt");
     expect(onFile).toHaveBeenCalledWith(pickedFile);
   });
+
+  it("restores stored filename when a pending pick is cancelled before loadMeta resolves (#8050)", async () => {
+    let resolveMeta!: (meta: {
+      contentId: string;
+      field: string;
+      filename: string;
+      contentType: string;
+      present: boolean;
+    }) => void;
+    const loadMeta = vi.fn(
+      () =>
+        new Promise<{
+          contentId: string;
+          field: string;
+          filename: string;
+          contentType: string;
+          present: boolean;
+        }>((resolve) => {
+          resolveMeta = resolve;
+        }),
+    );
+    const onFile = vi.fn();
+    render(
+      <FileFieldWidget
+        itemId="42"
+        name="fileB"
+        readOnly={false}
+        loadMeta={loadMeta}
+        onFile={onFile}
+      />,
+    );
+
+    const input = screen.getByTestId("editor-file-fileB") as HTMLInputElement;
+    const pickedFile = new File(["b-bytes"], "b.txt", { type: "text/plain" });
+    fireEvent.change(input, { target: { files: [pickedFile] } });
+    await waitFor(() => {
+      expect(screen.getByTestId("editor-file-name-fileB").textContent).toBe("b.txt");
+    });
+
+    // Cancel / clear selection to empty before loadMeta resolves.
+    fireEvent.change(input, { target: { files: [] } });
+    expect(onFile).toHaveBeenLastCalledWith(null);
+
+    resolveMeta({
+      contentId: "42",
+      field: "fileB",
+      filename: "saved.pdf",
+      contentType: "application/pdf",
+      present: true,
+    });
+
+    await waitFor(() => {
+      expect(screen.getByTestId("editor-file-name-fileB").textContent).toBe("saved.pdf");
+    });
+  });
 });

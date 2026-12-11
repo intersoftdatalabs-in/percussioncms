@@ -362,9 +362,7 @@ export function FileFieldWidget({
         aria-describedby={describedById}
         onChange={(e) => {
           const file = e.target.files?.[0] ?? null;
-          if (file) {
-            userTouchedRef.current = true;
-          }
+          userTouchedRef.current = file !== null || cleared;
           applyFileInputChange({
             file,
             preview,
