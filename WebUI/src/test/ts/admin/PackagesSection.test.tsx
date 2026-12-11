@@ -141,8 +141,9 @@ describe("PackagesSection", () => {
 
   it("opens Verify dialog and displays validation results", async () => {
     vi.mocked(packagesApi.getPackageValidationResults).mockResolvedValue({
-      type: "SUCCESS",
-      message: "All objects validated.",
+      type: "FAILURE",
+      message:
+        "<b>Modified Design Objects</b><br/> The following objects were modified.<br/><br/>TemplateA",
     });
 
     render(<PackagesSection />);
@@ -155,7 +156,13 @@ describe("PackagesSection", () => {
 
     await waitFor(() => {
       expect(screen.getByTestId("packages-verify-dialog")).toBeDefined();
-      expect(screen.getByText("All objects validated.")).toBeDefined();
+      const pre = screen
+        .getByTestId("packages-verify-dialog")
+        .querySelector("pre");
+      expect(pre?.textContent).toContain("Modified Design Objects");
+      expect(pre?.textContent).toContain("TemplateA");
+      expect(pre?.textContent).not.toContain("<b>");
+      expect(pre?.textContent).not.toContain("<br/>");
     });
     expect(packagesApi.getPackageValidationResults).toHaveBeenCalledWith(
       "acme.custom.widget",

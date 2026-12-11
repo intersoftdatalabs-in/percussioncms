@@ -82,6 +82,22 @@ function formatMessage(template: string, ...args: (string | number)[]): string {
   return out;
 }
 
+/**
+ * Converts legacy SmartGWT HTML snippets ({@code <br/>}, {@code <br />},
+ * {@code <b>...</b>}) from {@code PSPackageServiceHelper} /
+ * {@code PSPackageUninstall} into readable plain text with preserved newlines.
+ */
+export function formatServerReportText(raw: string): string {
+  if (!raw) {
+    return "";
+  }
+  return raw
+    .replace(/<br\s*\/?>/gi, "\n")
+    .replace(/<\/?b>/gi, "")
+    .replace(/\n{3,}/g, "\n\n")
+    .trim();
+}
+
 function formatInstallDate(raw: string | number | null): string {
   if (raw == null || raw === "") {
     return "—";
@@ -885,8 +901,9 @@ export const PackagesSection: React.FC = () => {
                     </span>
                   </div>
                   <pre className={styles.resultPre}>
-                    {modal.result.message ||
-                      message(ADMIN_MSG.PKG_VERIFY_SUCCESS_DEFAULT)}
+                    {modal.result.message
+                      ? formatServerReportText(modal.result.message)
+                      : message(ADMIN_MSG.PKG_VERIFY_SUCCESS_DEFAULT)}
                   </pre>
                 </>
               )}
@@ -990,7 +1007,11 @@ export const PackagesSection: React.FC = () => {
                                 {m.type || "Info"}
                               </span>
                             </td>
-                            <td>{m.body}</td>
+                            <td>
+                              <pre className={styles.resultPre}>
+                                {formatServerReportText(m.body)}
+                              </pre>
+                            </td>
                           </tr>
                         ))}
                       </tbody>
