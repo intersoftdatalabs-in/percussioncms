@@ -630,4 +630,27 @@ describe("ExtensionDetailPanel", () => {
       DEV_MSG.LOCK_EDIT_DISCARDED,
     );
   });
+
+  it("releases lock and offers Retry on 409 conflict", async () => {
+    getExtensionDetailMock.mockResolvedValue(sampleUserDetail);
+    saveExtensionMock.mockRejectedValueOnce({ status: 409, statusText: "Conflict", body: { locker: "editor2" } });
+    render(<ExtensionDetailPanel idOrName="my_user_ext" onBack={() => undefined} />);
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-ex-lock-edit")).toBeTruthy();
+    });
+    fireEvent.click(screen.getByTestId("developer-ex-lock-edit"));
+    fireEvent.click(screen.getByTestId("developer-ex-deprecated"));
+    fireEvent.click(screen.getByTestId("developer-ex-lock-save"));
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-ex-lock-retry")).toBeTruthy();
+    });
+    expect((screen.getByTestId("developer-ex-lock-edit") as HTMLButtonElement).disabled).toBe(
+      true,
+    );
+    fireEvent.click(screen.getByTestId("developer-ex-lock-retry"));
+    expect(screen.queryByTestId("developer-ex-lock-retry")).toBeNull();
+    expect((screen.getByTestId("developer-ex-lock-cancel") as HTMLButtonElement).disabled).toBe(
+      false,
+    );
+  });
 });

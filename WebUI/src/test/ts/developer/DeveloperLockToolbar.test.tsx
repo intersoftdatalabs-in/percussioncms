@@ -5,8 +5,10 @@
 import { fireEvent, render, screen } from "@testing-library/react";
 import React from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import type { ApiError } from "../../../main/ts/api/client";
 import {
   DeveloperLockToolbar,
+  extractLockLocker,
   fillLockTemplate,
   formatLockDateTime,
 } from "../../../main/ts/developer/DeveloperLockToolbar";
@@ -177,5 +179,30 @@ describe("DeveloperLockToolbar", () => {
     expect(formatLockDateTime("")).toBe("");
     expect(formatLockDateTime("not-a-date")).toBe("not-a-date");
     expect(formatLockDateTime("2026-12-10T04:00:00Z")).toContain("2026");
+  });
+
+  it("extractLockLocker parses locker from ApiError records, nested text, and plain Errors", () => {
+    const apiErr = (body: unknown): ApiError => ({
+      status: 409,
+      statusText: "Conflict",
+      body,
+    });
+    expect(extractLockLocker(apiErr({ locker: "  alice  " }))).toBe("alice");
+    expect(extractLockLocker(apiErr({ lockedBy: "bob" }))).toBe("bob");
+    expect(extractLockLocker(apiErr({ user: "carol" }))).toBe("carol");
+    expect(extractLockLocker(apiErr({ owner: "dave" }))).toBe("dave");
+    expect(
+      extractLockLocker(
+        apiErr({
+          detail: { message: "Resource is locked by editor_1@intsof.com" },
+        }),
+      ),
+    ).toBe("editor_1@intsof.com");
+    expect(extractLockLocker(apiErr("Object is locked by admin-2."))).toBe("admin-2.");
+    expect(extractLockLocker(apiErr("Conflict without owner"))).toBeNull();
+    expect(extractLockLocker(apiErr(["ignored"]))).toBeNull();
+    expect(extractLockLocker(new Error("Item locked by reviewer99"))).toBe("reviewer99");
+    expect(extractLockLocker(new Error("Generic error"))).toBeNull();
+    expect(extractLockLocker(null)).toBeNull();
   });
 });

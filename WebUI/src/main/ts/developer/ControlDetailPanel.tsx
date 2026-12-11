@@ -311,8 +311,9 @@ export function ControlDetailPanel({
       await onSaved?.(saved);
     } catch (err: unknown) {
       if (isApiError(err) && err.status === 409) {
-        const locker = extractLockLocker(err);
-        setLockConflict(locker ? { locker } : null);
+        setHeldLock(false);
+        setLockInfo(null);
+        setLockConflict({ locker: extractLockLocker(err) });
       }
       setError(panelErrMsg(err, writeErrorFallback(err)));
     } finally {

@@ -331,6 +331,8 @@ export function DisplayFormatDetailPanel({
       (!allCommunities &&
         (selectedCommunityKeys.size !== loadedCommunityKeys.size ||
           [...selectedCommunityKeys].some((k) => !loadedCommunityKeys.has(k)))));
+  const communitiesValid =
+    !communitiesDirty || allCommunities || selectedCommunityKeys.size > 0;
   const canSaveCommunities =
     !busy && communitiesDirty && detail != null && (allCommunities || selectedCommunityKeys.size > 0);
   const fieldsLocked = !isNew && (packaged || !heldLock);
@@ -452,7 +454,7 @@ export function DisplayFormatDetailPanel({
     setNotice(DEV_MSG.LOCK_EDIT_DISCARDED);
   }
 
-  function applySavedFormatState(saved: DisplayFormat): void {
+  function applySavedMetaState(saved: DisplayFormat): void {
     setDetail(saved);
     if (isNew) {
       setCreatedKey(saved.name || saved.internalName || normalizeDisplayFormatName(name));
@@ -467,23 +469,51 @@ export function DisplayFormatDetailPanel({
     setDescriptionShown(savedDescription);
     setDescriptionEditing(false);
     setDescriptionDraft("");
+  }
+
+  function applySavedColumnsState(saved: DisplayFormat): void {
+    setDetail(saved);
     const cols = reindexColumns(normalizeColumns(saved.columns));
     setDraftColumns(cols);
     setSortSource(defaultSortSource(cols, saved.sortedColumnNames));
     setAddSource(catalogFieldsNotInUse(cols)[0]?.source || "");
+  }
+
+  function applySavedCommunitiesState(saved: DisplayFormat): void {
+    setDetail(saved);
     const communities = normalizeAllowedCommunities(saved.allowedCommunities);
     setLoadedCommunityMap(communities);
     setAllCommunities(isAllCommunities(communities));
     setSelectedCommunityKeys(selectedKeysFromMap(communities, communityCatalog));
   }
 
-  async function persistDisplayFormatChanges(): Promise<DisplayFormat | null> {
+  function applySavedFormatState(saved: DisplayFormat): void {
+    applySavedMetaState(saved);
+    applySavedColumnsState(saved);
+    applySavedCommunitiesState(saved);
+  }
+
+  async function persistDisplayFormatChanges(
+    onStepSaved?: (saved: DisplayFormat) => void,
+  ): Promise<DisplayFormat | null> {
     let saved: DisplayFormat | null = null;
     if (isNew || !writeKey || dirty) {
       saved =
         isNew || !writeKey
           ? await createDisplayFormat(writeBody())
           : await saveDisplayFormat(writeKey, writeBody());
+      if (isNew) {
+        applySavedFormatState(saved);
+        return saved;
+      }
+      applySavedMetaState(saved);
+      if (!columnsDirty) {
+        applySavedColumnsState(saved);
+      }
+      if (!communitiesDirty) {
+        applySavedCommunitiesState(saved);
+      }
+      onStepSaved?.(saved);
     }
     const targetKey =
       writeKey ||
@@ -514,6 +544,11 @@ export function DisplayFormatDetailPanel({
         ascendingSort: ascending,
         descendingSort: !ascending,
       });
+      applySavedColumnsState(saved);
+      if (!communitiesDirty) {
+        applySavedCommunitiesState(saved);
+      }
+      onStepSaved?.(saved);
     }
     if (communitiesDirty) {
       saved = await updateDisplayFormat(targetKey, {
@@ -524,6 +559,8 @@ export function DisplayFormatDetailPanel({
           selectedCommunityKeys,
         ),
       });
+      applySavedCommunitiesState(saved);
+      onStepSaved?.(saved);
     }
     return saved;
   }
@@ -540,6 +577,7 @@ export function DisplayFormatDetailPanel({
       !packaged &&
       heldLock &&
       anyDirty &&
+      communitiesValid &&
       !labelEditing &&
       !descriptionEditing &&
       isDisplayFormatWriteReady({ isNew: false, name })
@@ -554,10 +592,12 @@ export function DisplayFormatDetailPanel({
     setBusy(true);
     setError(null);
     setNotice(null);
+    let lastSaved: DisplayFormat | null = null;
     try {
-      const saved = await persistDisplayFormatChanges();
+      const saved = await persistDisplayFormatChanges((stepSaved) => {
+        lastSaved = stepSaved;
+      });
       if (saved) {
-        applySavedFormatState(saved);
         if (isNew) {
           setNotice(DEV_MSG.DF_SAVED);
         } else {
@@ -570,9 +610,13 @@ export function DisplayFormatDetailPanel({
         onSaved?.(saved);
       }
     } catch (err: unknown) {
+      if (lastSaved) {
+        onSaved?.(lastSaved);
+      }
       if (!isNew && isApiError(err) && err.status === 409) {
-        const locker = extractLockLocker(err);
-        setLockConflict(locker ? { locker } : null);
+        setHeldLock(false);
+        setLockInfo(null);
+        setLockConflict({ locker: extractLockLocker(err) });
       }
       setError(panelErrMsg(err, saveFallback(err)));
     } finally {
@@ -1782,6 +1826,7 @@ export function DisplayFormatDetailPanel({
         busy={busy}
         dirty={
           anyDirty &&
+          communitiesValid &&
           !labelEditing &&
           !descriptionEditing &&
           isDisplayFormatWriteReady({ isNew: false, name })

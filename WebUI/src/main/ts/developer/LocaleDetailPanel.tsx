@@ -563,7 +563,8 @@ export function LocaleDetailPanel({
     detail != null &&
     (label.trim() !== (detail.label || "").trim() ||
       description !== (detail.description || "") ||
-      status !== (storedLocaleEnabledStatus(detail.status) || "active") ||
+      (storedLocaleEnabledStatus(status) || "active") !==
+        (storedLocaleEnabledStatus(detail.status) || "active") ||
       baseLocale !== Boolean(detail.baseLocale) ||
       contentUsable !== (detail.contentUsable !== false) ||
       storeFormat !== (Boolean(detail.hasFormatProfile) || Boolean(detail.format)) ||
@@ -2524,8 +2525,9 @@ export function LocaleDetailPanel({
       onSaved?.(saved);
     } catch (err: unknown) {
       if (!isNew && isApiError(err) && err.status === 409) {
-        const locker = extractLockLocker(err);
-        setLockConflict(locker ? { locker } : null);
+        setHeldLock(false);
+        setLockInfo(null);
+        setLockConflict({ locker: extractLockLocker(err) });
       }
       setError(panelErrMsg(err, localeSaveFallback(err, isNew)));
     } finally {

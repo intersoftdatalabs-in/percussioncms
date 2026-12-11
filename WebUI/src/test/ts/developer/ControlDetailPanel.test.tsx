@@ -682,4 +682,29 @@ describe("ControlDetailPanel", () => {
       DEV_MSG.LOCK_TOAST_LAST_SAVE_UNKNOWN,
     );
   });
+
+  it("releases lock and offers Retry on 409 lock conflict", async () => {
+    getControlDetail.mockResolvedValue({ ...sampleDetail, scope: "user" });
+    updateControl.mockRejectedValueOnce({ status: 409, statusText: "Conflict", body: { locker: "editor2" } });
+    render(<ControlDetailPanel name="sys_EditBox" onBack={() => undefined} />);
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-ctl-lock-edit")).toBeTruthy();
+    });
+    fireEvent.click(screen.getByTestId("developer-ctl-lock-edit"));
+    fireEvent.change(screen.getByTestId("developer-ctl-edit-description"), {
+      target: { value: "Changed" },
+    });
+    fireEvent.click(screen.getByTestId("developer-ctl-lock-save"));
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-ctl-lock-retry")).toBeTruthy();
+    });
+    expect((screen.getByTestId("developer-ctl-lock-edit") as HTMLButtonElement).disabled).toBe(
+      true,
+    );
+    fireEvent.click(screen.getByTestId("developer-ctl-lock-retry"));
+    expect(screen.queryByTestId("developer-ctl-lock-retry")).toBeNull();
+    expect((screen.getByTestId("developer-ctl-lock-cancel") as HTMLButtonElement).disabled).toBe(
+      false,
+    );
+  });
 });

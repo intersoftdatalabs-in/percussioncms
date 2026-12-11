@@ -1279,4 +1279,107 @@ describe("CommunityDetailPanel", () => {
       screen.getByRole("button", { name: /Save roles/ }),
     ).toBe(rolesSave);
   });
+
+  it("saves combined roles and new-search-defaults via toolbar Save and reports NSD error phase", async () => {
+    getCommunityDetail.mockResolvedValue(sampleDetail);
+    updateCommunityRoles.mockResolvedValue({
+      ...sampleDetail,
+      roleList: sampleRoles,
+    });
+    replaceCommunityNewSearchDefaults.mockRejectedValueOnce(new Error("nsd boom"));
+
+    render(<CommunityDetailPanel idOrName="Default" onBack={() => undefined} />);
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-comm-lock-edit")).toBeTruthy();
+    });
+    fireEvent.click(screen.getByTestId("developer-comm-lock-edit"));
+
+    fireEvent.click(screen.getByTestId("developer-comm-tab-roles"));
+    const roleCheckboxes = screen
+      .getByTestId("developer-comm-roles-table")
+      .querySelectorAll<HTMLInputElement>('input[type="checkbox"]');
+    fireEvent.click(roleCheckboxes[1]);
+    fireEvent.click(screen.getByTestId("developer-comm-tab-general"));
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-comm-nsd-table")).toBeTruthy();
+    });
+    const nsdCheckboxes = screen
+      .getByTestId("developer-comm-nsd-table")
+      .querySelectorAll<HTMLInputElement>('input[type="checkbox"]');
+    fireEvent.click(nsdCheckboxes[0]);
+
+    fireEvent.click(screen.getByTestId("developer-comm-lock-save"));
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-comm-detail-error")).toBeTruthy();
+    });
+    expect(updateCommunityRoles).toHaveBeenCalledTimes(1);
+    expect(replaceCommunityNewSearchDefaults).toHaveBeenCalledTimes(1);
+    expect(screen.getByTestId("developer-comm-detail-error").textContent).toContain("nsd boom");
+    expect(screen.getByTestId("developer-comm-detail-error").textContent).not.toContain(
+      DEV_MSG.COMM_ROLES_SAVE_ERROR,
+    );
+
+    replaceCommunityNewSearchDefaults.mockResolvedValueOnce({
+      searches: [{ id: 42, name: "SimpleSearch" }],
+    });
+    fireEvent.click(screen.getByTestId("developer-comm-lock-save"));
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-comm-detail-notice").textContent).toBe(
+        DEV_MSG.LOCK_SAVED_RELEASED,
+      );
+    });
+  });
+
+  it("releases lock and offers Retry on 409 conflict (with or without locker)", async () => {
+    getCommunityDetail.mockResolvedValue(sampleDetail);
+    updateCommunityRoles.mockRejectedValueOnce({
+      status: 409,
+      statusText: "Conflict",
+      body: { message: "Locked" },
+    });
+    render(<CommunityDetailPanel idOrName="Default" onBack={() => undefined} />);
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-comm-lock-edit")).toBeTruthy();
+    });
+    fireEvent.click(screen.getByTestId("developer-comm-lock-edit"));
+    fireEvent.click(screen.getByTestId("developer-comm-tab-roles"));
+    const roleCheckboxes = screen
+      .getByTestId("developer-comm-roles-table")
+      .querySelectorAll<HTMLInputElement>('input[type="checkbox"]');
+    fireEvent.click(roleCheckboxes[1]);
+    fireEvent.click(screen.getByTestId("developer-comm-lock-save"));
+
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-comm-lock-retry")).toBeTruthy();
+    });
+    expect((screen.getByTestId("developer-comm-lock-edit") as HTMLButtonElement).disabled).toBe(
+      true,
+    );
+    fireEvent.click(screen.getByTestId("developer-comm-lock-retry"));
+    expect(screen.queryByTestId("developer-comm-lock-retry")).toBeNull();
+    expect((screen.getByTestId("developer-comm-lock-cancel") as HTMLButtonElement).disabled).toBe(
+      false,
+    );
+  });
+
+  it("clears inline rename/description errors on Cancel", async () => {
+    getCommunityDetail.mockResolvedValue(sampleDetail);
+    render(<CommunityDetailPanel idOrName="Default" onBack={() => undefined} />);
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-comm-rename-edit")).toBeTruthy();
+    });
+    fireEvent.click(screen.getByTestId("developer-comm-lock-edit"));
+    fireEvent.click(screen.getByTestId("developer-comm-rename-edit"));
+    fireEvent.change(screen.getByTestId("developer-comm-rename-name"), {
+      target: { value: "x".repeat(60) },
+    });
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-comm-rename-error")).toBeTruthy();
+    });
+    fireEvent.click(screen.getByTestId("developer-comm-lock-cancel"));
+    expect(screen.queryByTestId("developer-comm-rename-error")).toBeNull();
+    expect(screen.getByTestId("developer-comm-detail-notice").textContent).toBe(
+      DEV_MSG.LOCK_EDIT_DISCARDED,
+    );
+  });
 });

@@ -304,8 +304,9 @@ export function ItemFilterDetailPanel({
       onSaved?.(saved);
     } catch (err: unknown) {
       if (!isNew && isApiError(err) && err.status === 409) {
-        const locker = extractLockLocker(err);
-        setLockConflict(locker ? { locker } : null);
+        setHeldLock(false);
+        setLockInfo(null);
+        setLockConflict({ locker: extractLockLocker(err) });
       }
       setError(panelErrMsg(err, saveFallback(err)));
     } finally {

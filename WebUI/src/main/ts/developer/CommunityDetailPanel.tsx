@@ -875,8 +875,10 @@ export function CommunityDetailPanel({
     setError(null);
     setNotice(null);
     setNsdError(null);
+    let savingPhase: "roles" | "nsd" = dirty ? "roles" : "nsd";
     try {
       if (dirty) {
+        savingPhase = "roles";
         const body = allRoles.filter((r, i) => selectedKeys.has(roleKey(r, i)));
         const saved = await updateCommunityRoles(writeKey, body);
         setDetail(saved);
@@ -887,6 +889,7 @@ export function CommunityDetailPanel({
         onSaved?.(saved);
       }
       if (nsdDirty) {
+        savingPhase = "nsd";
         const nsdBody = toNewSearchWriteRefs(searchCatalog, nsdSelectedKeys);
         const savedNsd = await replaceCommunityNewSearchDefaults(writeKey, nsdBody);
         const assigned = asCommunityNewSearchRefs(savedNsd.searches);
@@ -901,10 +904,16 @@ export function CommunityDetailPanel({
       setNotice(DEV_MSG.LOCK_SAVED_RELEASED);
     } catch (err: unknown) {
       if (isApiError(err) && err.status === 409) {
-        const locker = extractLockLocker(err);
-        setLockConflict(locker ? { locker } : null);
+        setHeldLock(false);
+        setLockInfo(null);
+        setLockConflict({ locker: extractLockLocker(err) });
       }
-      setError(panelErrMsg(err, dirty ? DEV_MSG.COMM_ROLES_SAVE_ERROR : nsdSaveFallback(err)));
+      setError(
+        panelErrMsg(
+          err,
+          savingPhase === "roles" ? DEV_MSG.COMM_ROLES_SAVE_ERROR : nsdSaveFallback(err),
+        ),
+      );
     } finally {
       inflight.current = false;
       setBusy(false);

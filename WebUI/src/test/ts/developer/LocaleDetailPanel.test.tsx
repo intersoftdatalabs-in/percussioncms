@@ -3634,4 +3634,32 @@ describe("LocaleDetailPanel", () => {
     expect(screen.getByTestId("developer-loc-tabpanel-translations")).not.toHaveAttribute("hidden");
     expect(screen.getByTestId("developer-loc-tabpanel-formatting")).toHaveAttribute("hidden");
   });
+
+  it("releases lock and offers Retry on 409 conflict and normalizes status dirty check", async () => {
+    getLocaleDetail.mockResolvedValue({ ...sampleDetail, status: "ACTIVE" });
+    updateLocale.mockRejectedValueOnce({ status: 409, statusText: "Conflict", body: "Locked without owner" });
+    render(<LocaleDetailPanel idOrLang="en-us" onBack={() => undefined} />);
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-loc-lock-edit")).toBeTruthy();
+    });
+    fireEvent.click(screen.getByTestId("developer-loc-lock-edit"));
+    // Non-lowercase backend status ("ACTIVE") should not spuriously mark dirty
+    expect((screen.getByTestId("developer-loc-lock-save") as HTMLButtonElement).disabled).toBe(true);
+
+    fireEvent.change(screen.getByTestId("developer-loc-description"), {
+      target: { value: "Edited desc" },
+    });
+    fireEvent.click(screen.getByTestId("developer-loc-lock-save"));
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-loc-lock-retry")).toBeTruthy();
+    });
+    expect((screen.getByTestId("developer-loc-lock-edit") as HTMLButtonElement).disabled).toBe(
+      true,
+    );
+    fireEvent.click(screen.getByTestId("developer-loc-lock-retry"));
+    expect(screen.queryByTestId("developer-loc-lock-retry")).toBeNull();
+    expect((screen.getByTestId("developer-loc-lock-cancel") as HTMLButtonElement).disabled).toBe(
+      false,
+    );
+  });
 });

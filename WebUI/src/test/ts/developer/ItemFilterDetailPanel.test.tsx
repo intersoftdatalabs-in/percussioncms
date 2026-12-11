@@ -530,4 +530,29 @@ describe("ItemFilterDetailPanel", () => {
       DEV_MSG.LOCK_EDIT_DISCARDED,
     );
   });
+
+  it("releases lock and offers Retry on 409 conflict", async () => {
+    getItemFilterDetail.mockResolvedValue(sampleDetail);
+    updateItemFilter.mockRejectedValueOnce({ status: 409, statusText: "Conflict", body: { locker: "editor2" } });
+    render(<ItemFilterDetailPanel idOrName="publicItems" onBack={() => undefined} />);
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-if-lock-edit")).toBeTruthy();
+    });
+    fireEvent.click(screen.getByTestId("developer-if-lock-edit"));
+    fireEvent.change(screen.getByTestId("developer-if-description"), {
+      target: { value: "Updated desc" },
+    });
+    fireEvent.click(screen.getByTestId("developer-if-lock-save"));
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-if-lock-retry")).toBeTruthy();
+    });
+    expect((screen.getByTestId("developer-if-lock-edit") as HTMLButtonElement).disabled).toBe(
+      true,
+    );
+    fireEvent.click(screen.getByTestId("developer-if-lock-retry"));
+    expect(screen.queryByTestId("developer-if-lock-retry")).toBeNull();
+    expect((screen.getByTestId("developer-if-lock-cancel") as HTMLButtonElement).disabled).toBe(
+      false,
+    );
+  });
 });
