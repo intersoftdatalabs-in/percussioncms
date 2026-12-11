@@ -421,6 +421,22 @@ export async function postText<T>(
 }
 
 /**
+ * POST with {@code application/x-www-form-urlencoded} content type.
+ * Used by legacy CXF JAX-RS endpoints such as {@code /services/pkgmgt/*.json}
+ * that declare {@code @Consumes("application/x-www-form-urlencoded")}.
+ */
+export async function postForm<T>(
+  url: string,
+  body = "",
+  headers?: HeadersInit,
+): Promise<T> {
+  return postText<T>(url, body, {
+    "Content-Type": "application/x-www-form-urlencoded",
+    ...headers,
+  });
+}
+
+/**
  * GET raw bytes (pipeline binary retrieve, similar octet-stream downloads).
  * Does not JSON-parse the body. Failures still use {@link ApiError}.
  */

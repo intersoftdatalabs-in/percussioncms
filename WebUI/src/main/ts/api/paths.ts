@@ -1010,4 +1010,26 @@ export const PATHS = {
   get AUTH_ADMIN_RECOVERY() {
     return `${SERVICES_ROOT}/auth/admin/recovery`;
   },
+  /** Package Manager CXF JAX-RS endpoints (deployer PSPackageService, #8046 / #8052). */
+  get PKGMGT_PACKAGES() {
+    return `${SERVICES_ROOT}/pkgmgt/packages.json`;
+  },
+  get PKGMGT_REAPPLY_VISIBILITY() {
+    return `${SERVICES_ROOT}/pkgmgt/reapplyVisibility.json`;
+  },
+  get PKGMGT_REAPPLY_CONFIGS() {
+    return `${SERVICES_ROOT}/pkgmgt/reapplyConfigs.json`;
+  },
+  get PKGMGT_VALIDATION_RESULTS() {
+    return `${SERVICES_ROOT}/pkgmgt/validationResults.json`;
+  },
+  get PKGMGT_CHECK_DEPENDENCIES() {
+    return `${SERVICES_ROOT}/pkgmgt/checkPackageDependencies.json`;
+  },
+  get PKGMGT_UNINSTALL() {
+    return `${SERVICES_ROOT}/pkgmgt/uninstallPackage.json`;
+  },
+  get PKGMGT_CONVERT_TO_SOURCE() {
+    return `${SERVICES_ROOT}/pkgmgt/convertPackage.json`;
+  },
 } as const;

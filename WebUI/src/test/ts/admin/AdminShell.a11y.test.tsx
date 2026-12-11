@@ -42,13 +42,17 @@ import { renderA11yGate } from "../contentExplorer/a11y";
 vi.mock("../../../main/ts/api/client", () => ({
   get: vi.fn(),
   post: vi.fn(),
+  postForm: vi.fn(),
   put: vi.fn(),
   del: vi.fn(),
+  isSessionRedirectError: vi.fn(() => false),
+  formatApiError: vi.fn((_err: unknown, fallback = "Request failed") => fallback),
 }));
 
 beforeEach(() => {
   vi.mocked(client.get).mockResolvedValue([]);
   vi.mocked(client.post).mockResolvedValue({});
+  vi.mocked(client.postForm).mockResolvedValue({});
   vi.mocked(client.put).mockResolvedValue({});
   vi.mocked(client.del).mockResolvedValue({});
 });
@@ -58,6 +62,7 @@ const TABS: readonly { tab: AdminTab; sectionTestId: string }[] = [
   { tab: "logs", sectionTestId: "perc-task-logs-section" },
   { tab: "notifications", sectionTestId: "perc-task-notifications" },
   { tab: "tools", sectionTestId: "perc-tools-section" },
+  { tab: "packages", sectionTestId: "perc-packages-section" },
   { tab: "workflow", sectionTestId: "perc-workflow-section" },
   { tab: "roles", sectionTestId: "perc-roles-section" },
   { tab: "users", sectionTestId: "perc-users-section" },

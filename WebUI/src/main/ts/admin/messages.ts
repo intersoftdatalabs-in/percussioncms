@@ -161,4 +161,70 @@ export const ADMIN_MSG = {
     "perc.ui.admin.authreadiness@Reset MFA factors immediately without sending email link",
   AUTH_RECOVERY_SUBMIT: "perc.ui.admin.authreadiness@Initiate break-glass recovery",
   AUTH_RECOVERY_SUBMITTING: "perc.ui.admin.authreadiness@Processing recovery…",
+
+  /** Package Manager tab & grid (#8046 / #8052) */
+  TAB_PACKAGES: "perc.ui.admin@Packages",
+  PKG_TITLE: "perc.ui.admin.packages@Package Manager",
+  PKG_DESCRIPTION:
+    "perc.ui.admin.packages@Inspect installed CMS packages, verify integrity, reapply configuration or community visibility, convert unlocked packages to source, or uninstall user packages.",
+  PKG_FILTER_LABEL: "perc.ui.admin.packages@Filter packages",
+  PKG_FILTER_PLACEHOLDER:
+    "perc.ui.admin.packages@Filter by name, publisher, or description...",
+  PKG_CATEGORY_FILTER: "perc.ui.admin.packages@Category",
+  PKG_CATEGORY_ALL: "perc.ui.admin.packages@All categories",
+  PKG_CATEGORY_USER: "perc.ui.admin.packages@User",
+  PKG_CATEGORY_SYSTEM: "perc.ui.admin.packages@System",
+  PKG_REFRESH: "perc.ui.admin.packages@Refresh",
+  PKG_VERIFY: "perc.ui.admin.packages@Verify",
+  PKG_UNINSTALL: "perc.ui.admin.packages@Uninstall",
+  PKG_CONVERT_TO_SOURCE: "perc.ui.admin.packages@Convert to Source",
+  PKG_REAPPLY_CONFIG: "perc.ui.admin.packages@Reapply Configuration",
+  PKG_REAPPLY_VISIBILITY: "perc.ui.admin.packages@Reapply Visibility",
+  PKG_SELECTED_COUNT: "perc.ui.admin.packages@{0} selected",
+  PKG_SELECT_ALL: "perc.ui.admin.packages@Select all selectable packages",
+  PKG_SELECT_ROW: "perc.ui.admin.packages@Select package {0}",
+  PKG_COL_NAME: "perc.ui.admin.packages@Name",
+  PKG_COL_DESC: "perc.ui.admin.packages@Description",
+  PKG_COL_PUBLISHER: "perc.ui.admin.packages@Publisher",
+  PKG_COL_VERSION: "perc.ui.admin.packages@Version",
+  PKG_COL_INSTALL_DATE: "perc.ui.admin.packages@Install Date",
+  PKG_COL_INSTALLER: "perc.ui.admin.packages@Installer",
+  PKG_COL_PACKAGE_STATUS: "perc.ui.admin.packages@Package Status",
+  PKG_COL_CONFIG_STATUS: "perc.ui.admin.packages@Config Status",
+  PKG_COL_CATEGORY: "perc.ui.admin.packages@Category",
+  PKG_COL_LOCK_STATUS: "perc.ui.admin.packages@Lock Status",
+  PKG_EMPTY: "perc.ui.admin.packages@No packages match the current filter.",
+  PKG_DISMISS: "perc.ui.admin.packages@Dismiss",
+  PKG_CLOSE: "perc.ui.admin.packages@Close",
+  PKG_VERIFY_TITLE: "perc.ui.admin.packages@Verify Package: {0}",
+  PKG_VERIFY_LOADING: "perc.ui.admin.packages@Verifying package...",
+  PKG_VERIFY_SUCCESS_DEFAULT:
+    "perc.ui.admin.packages@Package verification completed with no issues.",
+  PKG_UNINSTALL_TITLE: "perc.ui.admin.packages@Uninstall Package: {0}",
+  PKG_UNINSTALL_SYSTEM_GUARD:
+    "perc.ui.admin.packages@{0} is a System package and cannot be uninstalled.",
+  PKG_UNINSTALL_CONFIRM:
+    "perc.ui.admin.packages@Are you sure you want to completely remove {0} and all of its components and configuration files?",
+  PKG_UNINSTALL_CHECKING_DEPS:
+    "perc.ui.admin.packages@Checking package dependencies...",
+  PKG_UNINSTALL_DEPS_FOUND:
+    "perc.ui.admin.packages@Dependencies were found for {0}. Review the warnings below before proceeding:",
+  PKG_UNINSTALL_RUNNING: "perc.ui.admin.packages@Uninstalling package...",
+  PKG_UNINSTALL_PROCEED: "perc.ui.admin.packages@Confirm Uninstall",
+  PKG_UNINSTALL_CONTINUE: "perc.ui.admin.packages@Uninstall Anyway",
+  PKG_UNINSTALL_DONE: "perc.ui.admin.packages@Uninstall completed.",
+  PKG_CONVERT_TITLE: "perc.ui.admin.packages@Convert to Source: {0}",
+  PKG_CONVERT_LOCKED_GUARD:
+    "perc.ui.admin.packages@{0} is locked and cannot be converted to source.",
+  PKG_CONVERT_CONFIRM:
+    "perc.ui.admin.packages@Convert {0} to a source package? This allows editing its definition in Developer tools.",
+  PKG_CONVERT_RUNNING: "perc.ui.admin.packages@Converting package to source...",
+  PKG_CONVERT_SUBMIT: "perc.ui.admin.packages@Convert to Source",
+  PKG_REAPPLY_RUNNING: "perc.ui.admin.packages@Applying...",
+  PKG_REAPPLY_CONFIG_OK:
+    "perc.ui.admin.packages@Configuration reapplied successfully.",
+  PKG_REAPPLY_VISIBILITY_OK:
+    "perc.ui.admin.packages@Visibility reapplied successfully.",
+  PKG_MSG_TYPE: "perc.ui.admin.packages@Type",
+  PKG_MSG_BODY: "perc.ui.admin.packages@Message",
 } as const;

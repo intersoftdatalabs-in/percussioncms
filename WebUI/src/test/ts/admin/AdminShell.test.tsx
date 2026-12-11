@@ -42,6 +42,12 @@ vi.mock("../../../main/ts/admin/tools/ToolsSection", () => ({
   ToolsSection: () => <div data-testid="mock-tools-section">Tools Content</div>,
 }));
 
+vi.mock("../../../main/ts/admin/packages/PackagesSection", () => ({
+  PackagesSection: () => (
+    <div data-testid="mock-packages-section">Packages Content</div>
+  ),
+}));
+
 vi.mock("../../../main/ts/workflowAdmin/workflow/WorkflowSection", () => ({
   WorkflowSection: () => (
     <div data-testid="mock-workflow-section">Workflow Content</div>
@@ -98,6 +104,7 @@ describe("AdminShell", () => {
     expect(screen.getByTestId("tab-logs")).toBeDefined();
     expect(screen.getByTestId("tab-notifications")).toBeDefined();
     expect(screen.getByTestId("tab-tools")).toBeDefined();
+    expect(screen.getByTestId("tab-packages")).toBeDefined();
     expect(screen.getByTestId("tab-workflow")).toBeDefined();
     expect(screen.getByTestId("tab-roles")).toBeDefined();
     expect(screen.getByTestId("tab-users")).toBeDefined();
