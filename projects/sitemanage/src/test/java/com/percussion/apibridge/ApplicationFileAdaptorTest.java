@@ -180,6 +180,7 @@ class ApplicationFileAdaptorTest {
   void get_rejectsUnsafePathsWithoutRead() throws Exception {
     assertNull(adaptor.getFile("sys_resources", "../escape.txt"));
     assertNull(adaptor.getFile("sys_resources", "/etc/passwd"));
+    // mkd-code-review[paths.hardcoded_sep]: adjudicated intentional (issue #8060, same as #6823) — Windows drive-letter security test vector, not an OS path join.
     assertNull(adaptor.getFile("sys_resources", "C:\\Windows\\win.ini"));
     assertNull(adaptor.getFile("sys_resources", "a/../../b.txt"));
     assertNull(adaptor.getFile("sys_resources", ""));
