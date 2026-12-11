@@ -749,7 +749,7 @@
     };
     /** Unified Admin shell tabs (#3088) — includes former Workflow admin tabs. */
     private static final String[] ADMIN_TABS = new String[]{
-            "tasks", "logs", "notifications", "tools",
+            "tasks", "logs", "notifications", "tools", "packages",
             "workflow", "roles", "users", "categories"
     };
     private static final String[] DEVELOPER_SECTIONS = new String[]{

@@ -128,6 +128,7 @@ export const PackagesSection: React.FC = () => {
   const dialogRef = useRef<HTMLDivElement | null>(null);
   const previousFocusRef = useRef<HTMLElement | null>(null);
   const wasModalOpenRef = useRef<boolean>(false);
+  const verifyRequestIdRef = useRef<number>(0);
 
   const isModalBusy =
     modal !== null &&
@@ -330,6 +331,9 @@ export const PackagesSection: React.FC = () => {
     if (!singleSelected) {
       return;
     }
+    const reqId = verifyRequestIdRef.current + 1;
+    verifyRequestIdRef.current = reqId;
+    const targetName = singleSelected.name;
     setModal({
       kind: "verify",
       pkg: singleSelected,
@@ -338,21 +342,25 @@ export const PackagesSection: React.FC = () => {
       error: null,
     });
     try {
-      const res = await getPackageValidationResults(singleSelected.name);
-      if (!mountedRef.current) {
+      const res = await getPackageValidationResults(targetName);
+      if (!mountedRef.current || verifyRequestIdRef.current !== reqId) {
         return;
       }
       setModal((prev) =>
-        prev && prev.kind === "verify"
+        prev && prev.kind === "verify" && prev.pkg.name === targetName
           ? { ...prev, loading: false, result: res }
           : prev,
       );
     } catch (err) {
-      if (isSessionRedirectError(err) || !mountedRef.current) {
+      if (
+        isSessionRedirectError(err) ||
+        !mountedRef.current ||
+        verifyRequestIdRef.current !== reqId
+      ) {
         return;
       }
       setModal((prev) =>
-        prev && prev.kind === "verify"
+        prev && prev.kind === "verify" && prev.pkg.name === targetName
           ? {
               ...prev,
               loading: false,
