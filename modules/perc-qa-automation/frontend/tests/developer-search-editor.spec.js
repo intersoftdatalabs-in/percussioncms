@@ -114,7 +114,7 @@ test.describe("Developer search editor (#4076 / UI-06)", () => {
     await nextBtn.click();
 
     await page.locator('[data-testid="developer-sr-description"]').fill("SPA UI-06 create");
-    const saveBtn = page.locator('[data-testid="developer-sr-save"]');
+    const saveBtn = page.locator('[data-testid="developer-sr-lock-save"]');
     await expect(saveBtn).toBeEnabled();
     await saveBtn.click();
 
@@ -162,7 +162,7 @@ test.describe("Developer search editor (#4076 / UI-06)", () => {
     await expect(page.locator('[data-testid="developer-sr-detail"]')).toBeVisible();
     await page.locator('[data-testid="developer-sr-name"]').fill(searchName);
     await page.locator('[data-testid="developer-sr-create-wizard-next"]').click();
-    await page.locator('[data-testid="developer-sr-save"]').click();
+    await page.locator('[data-testid="developer-sr-lock-save"]').click();
 
     const notice = page.locator('[data-testid="developer-sr-editor-notice"]');
     const err = page.locator('[data-testid="developer-sr-detail-error"]');
@@ -180,7 +180,7 @@ test.describe("Developer search editor (#4076 / UI-06)", () => {
     await expect(page.locator('[data-testid="developer-sr-detail"]')).toBeVisible();
     await page.locator('[data-testid="developer-sr-name"]').fill(searchName);
     await page.locator('[data-testid="developer-sr-create-wizard-next"]').click();
-    await page.locator('[data-testid="developer-sr-save"]').click();
+    await page.locator('[data-testid="developer-sr-lock-save"]').click();
     await expect(err).toBeVisible({ timeout: 20_000 });
     await expect(err).toContainText(/already exists|409|duplicate/i);
 

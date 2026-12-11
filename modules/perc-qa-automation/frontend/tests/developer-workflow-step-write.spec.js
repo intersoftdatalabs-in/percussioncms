@@ -69,6 +69,7 @@ test.describe("Developer workflow step write (#4705)", () => {
 
     const stepName = "QA Gate";
     await page.locator('[data-testid="developer-wf-step-name"]').fill(stepName);
+    await page.locator('[data-testid="developer-wf-lock-edit"]').click();
     await page.locator('[data-testid="developer-wf-step-save"]').click();
 
     const notice = page.locator('[data-testid="developer-wf-step-notice"]');

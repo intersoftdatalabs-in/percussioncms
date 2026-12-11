@@ -113,7 +113,7 @@ test.describe("Developer view custom URL execute (#4472 / UI-07)", () => {
     await expect(page.locator('[data-testid="developer-vw-detail"]')).toBeVisible();
     await page.locator('[data-testid="developer-vw-name"]').fill(viewName);
     await page.locator('[data-testid="developer-vw-create-wizard-next"]').click();
-    const saveBtn = page.locator('[data-testid="developer-vw-save"]');
+    const saveBtn = page.locator('[data-testid="developer-vw-lock-save"]');
     await page.locator('[data-testid="developer-vw-type"]').selectOption("CustomView");
     await expect(page.locator('[data-testid="developer-vw-url"]')).toBeVisible();
     await page.locator('[data-testid="developer-vw-url"]').fill(viewUrl);

@@ -541,7 +541,7 @@ export function ActionMenuDetailPanel({
       prev?.lastSaveTime ? { lastSaveTime: prev.lastSaveTime } : null,
     );
     if (detail) {
-      hydrate(detail, detail.name || name, true);
+      hydrate(detail, detail.name || name, false);
       setDraftChildren(childrenFromDetail(detail));
     }
     setError(null);

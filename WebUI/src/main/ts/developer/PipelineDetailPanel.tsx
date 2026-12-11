@@ -770,6 +770,31 @@ type ProblemsState =
   | { status: "error"; message: string }
   | { status: "ready"; result: ApplicationValidationResult };
 
+interface PipelineDraftSnapshot {
+  httpAdapter: string;
+  httpUrl: string;
+  httpHeadersText: string;
+  httpParamsText: string;
+  responsePath: string;
+  dsId: string;
+  webhookPreUrl: string;
+  webhookPostUrl: string;
+  filterGroup: PipelineFilterGroup;
+  mapperRows: PipelineMapperEntry[];
+  mapperAllowEmpty: boolean;
+  updaterInsert: boolean;
+  updaterUpdate: boolean;
+  updaterDelete: boolean;
+  updaterKeyColumns: string;
+  txMode: string;
+  binaryPath: string;
+  binaryContentType: string;
+  resultPageUri: string;
+  resultPageExtension: string;
+  resultPageMime: string;
+  tracingEnabled: boolean;
+}
+
 export function PipelineDetailPanel({
   idOrName,
   onBack,
@@ -785,6 +810,7 @@ export function PipelineDetailPanel({
   const [heldLock, setHeldLock] = useState(false);
   const [lockInfo, setLockInfo] = useState<DeveloperLockInfo | null>(null);
   const [lockConflict, setLockConflict] = useState<DeveloperLockConflict | null>(null);
+  const draftSnapshotRef = useRef<PipelineDraftSnapshot | null>(null);
   const [activeTab, setActiveTab] = useState<string>("overview");
   useDeveloperDetailActive(true);
   const [detail, setDetail] = useState<ApplicationDetail | null>(null);
@@ -905,6 +931,7 @@ export function PipelineDetailPanel({
     setHeldLock(false);
     setLockInfo(null);
     setLockConflict(null);
+    draftSnapshotRef.current = null;
     setError(null);
     setActionError(null);
     setNotice(null);
@@ -1452,25 +1479,25 @@ export function PipelineDetailPanel({
     }
   }
 
-  async function onSaveHttpTank(): Promise<void> {
-    if (!detail || httpInflight.current) return;
+  async function onSaveHttpTank(): Promise<boolean> {
+    if (!detail || httpInflight.current) return false;
     const resource = resourceName.trim();
     if (!resource) {
       setHttpError(DEV_MSG.PIPE_HTTP_RESOURCE_REQUIRED);
       setHttpNotice(null);
-      return;
+      return false;
     }
     const url = httpUrl.trim();
     if (!url) {
       setHttpError(DEV_MSG.PIPE_HTTP_URL_REQUIRED);
       setHttpNotice(null);
-      return;
+      return false;
     }
     const adapter = httpAdapter.trim().toUpperCase();
     if (adapter !== "HTTP" && adapter !== "REST") {
       setHttpError(DEV_MSG.PIPE_HTTP_SAVE_ERROR);
       setHttpNotice(null);
-      return;
+      return false;
     }
     httpInflight.current = true;
     setHttpBusy(true);
@@ -1481,14 +1508,14 @@ export function PipelineDetailPanel({
       setHttpError(parsedHeaders.error);
       httpInflight.current = false;
       setHttpBusy(false);
-      return;
+      return false;
     }
     const parsedParams = parseNameValueLines(httpParamsText, "=");
     if (!parsedParams.ok) {
       setHttpError(parsedParams.error);
       httpInflight.current = false;
       setHttpBusy(false);
-      return;
+      return false;
     }
     try {
       const saved = await putHttpBackendTank(idOrName, resource, {
@@ -1499,7 +1526,7 @@ export function PipelineDetailPanel({
         httpParams: parsedParams.entries,
         responsePath: responsePath.trim(),
       });
-      if (!mountedRef.current) return;
+      if (!mountedRef.current) return false;
       if (saved.url) setHttpUrl(saved.url);
       if (saved.adapterType) setHttpAdapter(saved.adapterType);
       setHttpHeadersText(formatNameValueLines(saved.httpHeaders ?? null, ":"));
@@ -1512,28 +1539,35 @@ export function PipelineDetailPanel({
       } catch {
         // persist succeeded; IR refresh is best-effort
       }
+      return true;
     } catch (err: unknown) {
-      if (!mountedRef.current) return;
+      if (isApiError(err) && err.status === 409) {
+        setHeldLock(false);
+        setLockInfo(null);
+        setLockConflict({ locker: extractLockLocker(err) });
+      }
+      if (!mountedRef.current) return false;
       setHttpError(lifecycleErrMsg(err, DEV_MSG.PIPE_HTTP_SAVE_ERROR));
+      return false;
     } finally {
       httpInflight.current = false;
       if (mountedRef.current) setHttpBusy(false);
     }
   }
 
-  async function onSaveDatasourceBackend(): Promise<void> {
-    if (!detail || dsInflight.current) return;
+  async function onSaveDatasourceBackend(): Promise<boolean> {
+    if (!detail || dsInflight.current) return false;
     const resource = resourceName.trim();
     if (!resource) {
       setDsError(DEV_MSG.PIPE_DATASOURCE_RESOURCE_REQUIRED);
       setDsNotice(null);
-      return;
+      return false;
     }
     const id = dsId.trim();
     if (!id) {
       setDsError(DEV_MSG.PIPE_DATASOURCE_ID_REQUIRED);
       setDsNotice(null);
-      return;
+      return false;
     }
     dsInflight.current = true;
     setDsBusy(true);
@@ -1544,7 +1578,7 @@ export function PipelineDetailPanel({
         adapterType: "JDBC",
         datasourceId: id,
       });
-      if (!mountedRef.current) return;
+      if (!mountedRef.current) return false;
       if (saved.datasourceId) setDsId(saved.datasourceId);
       setDsNotice(
         saved.connectionMessage && saved.connectionMessage.trim()
@@ -1557,9 +1591,16 @@ export function PipelineDetailPanel({
       } catch {
         // persist succeeded; IR refresh is best-effort
       }
+      return true;
     } catch (err: unknown) {
-      if (!mountedRef.current) return;
+      if (isApiError(err) && err.status === 409) {
+        setHeldLock(false);
+        setLockInfo(null);
+        setLockConflict({ locker: extractLockLocker(err) });
+      }
+      if (!mountedRef.current) return false;
       setDsError(lifecycleErrMsg(err, DEV_MSG.PIPE_DATASOURCE_SAVE_ERROR));
+      return false;
     } finally {
       dsInflight.current = false;
       if (mountedRef.current) setDsBusy(false);
@@ -1646,20 +1687,20 @@ export function PipelineDetailPanel({
     }
   }
 
-  async function onSaveWebhookHooks(): Promise<void> {
-    if (!detail || webhookInflight.current) return;
+  async function onSaveWebhookHooks(): Promise<boolean> {
+    if (!detail || webhookInflight.current) return false;
     const resource = resourceName.trim();
     if (!resource) {
       setWebhookError(DEV_MSG.PIPE_WEBHOOK_RESOURCE_REQUIRED);
       setWebhookNotice(null);
-      return;
+      return false;
     }
     const preUrl = webhookPreUrl.trim();
     const postUrl = webhookPostUrl.trim();
     if (!preUrl && !postUrl) {
       setWebhookError(DEV_MSG.PIPE_WEBHOOK_URL_REQUIRED);
       setWebhookNotice(null);
-      return;
+      return false;
     }
     webhookInflight.current = true;
     setWebhookBusy(true);
@@ -1671,7 +1712,7 @@ export function PipelineDetailPanel({
         postUrl: postUrl || undefined,
         httpMethod: "POST",
       });
-      if (!mountedRef.current) return;
+      if (!mountedRef.current) return false;
       setWebhookPreUrl(saved.preUrl ?? "");
       setWebhookPostUrl(saved.postUrl ?? "");
       setWebhookNotice(DEV_MSG.PIPE_WEBHOOK_SAVED);
@@ -1681,28 +1722,35 @@ export function PipelineDetailPanel({
       } catch {
         // persist succeeded; IR refresh is best-effort
       }
+      return true;
     } catch (err: unknown) {
-      if (!mountedRef.current) return;
+      if (isApiError(err) && err.status === 409) {
+        setHeldLock(false);
+        setLockInfo(null);
+        setLockConflict({ locker: extractLockLocker(err) });
+      }
+      if (!mountedRef.current) return false;
       setWebhookError(lifecycleErrMsg(err, DEV_MSG.PIPE_WEBHOOK_SAVE_ERROR));
+      return false;
     } finally {
       webhookInflight.current = false;
       if (mountedRef.current) setWebhookBusy(false);
     }
   }
 
-  async function onSaveFilterGroup(): Promise<void> {
-    if (!detail || filterInflight.current) return;
+  async function onSaveFilterGroup(): Promise<boolean> {
+    if (!detail || filterInflight.current) return false;
     const resource = resourceName.trim();
     if (!resource) {
       setFilterError(DEV_MSG.PIPE_FILTER_RESOURCE_REQUIRED);
       setFilterNotice(null);
-      return;
+      return false;
     }
     const invalid = clientFilterGroupError(filterGroup);
     if (invalid) {
       setFilterError(invalid);
       setFilterNotice(null);
-      return;
+      return false;
     }
     filterInflight.current = true;
     setFilterBusy(true);
@@ -1710,7 +1758,7 @@ export function PipelineDetailPanel({
     setFilterNotice(null);
     try {
       const saved = await putFilterGroup(idOrName, resource, filterGroup);
-      if (!mountedRef.current) return;
+      if (!mountedRef.current) return false;
       setFilterGroup(saved);
       setFilterNotice(DEV_MSG.PIPE_FILTER_SAVED);
       try {
@@ -1719,9 +1767,16 @@ export function PipelineDetailPanel({
       } catch {
         // persist succeeded; IR refresh is best-effort
       }
+      return true;
     } catch (err: unknown) {
-      if (!mountedRef.current) return;
+      if (isApiError(err) && err.status === 409) {
+        setHeldLock(false);
+        setLockInfo(null);
+        setLockConflict({ locker: extractLockLocker(err) });
+      }
+      if (!mountedRef.current) return false;
       setFilterError(lifecycleErrMsg(err, DEV_MSG.PIPE_FILTER_SAVE_ERROR));
+      return false;
     } finally {
       filterInflight.current = false;
       if (mountedRef.current) setFilterBusy(false);
@@ -1745,19 +1800,19 @@ export function PipelineDetailPanel({
     });
   }
 
-  async function onSaveMapper(): Promise<void> {
-    if (!detail || mapperInflight.current) return;
+  async function onSaveMapper(): Promise<boolean> {
+    if (!detail || mapperInflight.current) return false;
     const resource = resourceName.trim();
     if (!resource) {
       setMapperError(DEV_MSG.PIPE_MAPPER_RESOURCE_REQUIRED);
       setMapperNotice(null);
-      return;
+      return false;
     }
     const invalid = clientMapperRowError(mapperRows);
     if (invalid) {
       setMapperError(invalid);
       setMapperNotice(null);
-      return;
+      return false;
     }
     mapperInflight.current = true;
     setMapperBusy(true);
@@ -1772,33 +1827,40 @@ export function PipelineDetailPanel({
         })),
         allowEmptyDocReturn: mapperAllowEmpty,
       });
-      if (!mountedRef.current) return;
+      if (!mountedRef.current) return false;
       setMapperRows(savedMapperRows(saved));
       setMapperAllowEmpty(saved.allowEmptyDocReturn === true);
       setMapperNotice(DEV_MSG.PIPE_MAPPER_SAVED);
       await refreshIrSilently();
+      return true;
     } catch (err: unknown) {
-      if (!mountedRef.current) return;
+      if (isApiError(err) && err.status === 409) {
+        setHeldLock(false);
+        setLockInfo(null);
+        setLockConflict({ locker: extractLockLocker(err) });
+      }
+      if (!mountedRef.current) return false;
       setMapperError(lifecycleErrMsg(err, DEV_MSG.PIPE_MAPPER_SAVE_ERROR));
+      return false;
     } finally {
       mapperInflight.current = false;
       if (mountedRef.current) setMapperBusy(false);
     }
   }
 
-  async function onSaveUpdater(): Promise<void> {
-    if (!detail || updaterInflight.current) return;
+  async function onSaveUpdater(): Promise<boolean> {
+    if (!detail || updaterInflight.current) return false;
     const resource = resourceName.trim();
     if (!resource) {
       setUpdaterError(DEV_MSG.PIPE_UPDATER_RESOURCE_REQUIRED);
       setUpdaterNotice(null);
-      return;
+      return false;
     }
     const parsedKeys = resolveUpdaterKeyColumns(updaterKeyColumns);
     if (!parsedKeys.ok) {
       setUpdaterError(parsedKeys.error);
       setUpdaterNotice(null);
-      return;
+      return false;
     }
     updaterInflight.current = true;
     setUpdaterBusy(true);
@@ -1812,29 +1874,36 @@ export function PipelineDetailPanel({
         allowDelete: updaterDelete,
         keyColumns,
       });
-      if (!mountedRef.current) return;
+      if (!mountedRef.current) return false;
       setUpdaterInsert(saved.allowInsert === true);
       setUpdaterUpdate(saved.allowUpdate === true);
       setUpdaterDelete(saved.allowDelete === true);
       setUpdaterKeyColumns((saved.keyColumns ?? []).join(", "));
       setUpdaterNotice(DEV_MSG.PIPE_UPDATER_SAVED);
       await refreshIrSilently();
+      return true;
     } catch (err: unknown) {
-      if (!mountedRef.current) return;
+      if (isApiError(err) && err.status === 409) {
+        setHeldLock(false);
+        setLockInfo(null);
+        setLockConflict({ locker: extractLockLocker(err) });
+      }
+      if (!mountedRef.current) return false;
       setUpdaterError(lifecycleErrMsg(err, DEV_MSG.PIPE_UPDATER_SAVE_ERROR));
+      return false;
     } finally {
       updaterInflight.current = false;
       if (mountedRef.current) setUpdaterBusy(false);
     }
   }
 
-  async function onSaveTransactionMode(): Promise<void> {
-    if (!detail || txInflight.current) return;
+  async function onSaveTransactionMode(): Promise<boolean> {
+    if (!detail || txInflight.current) return false;
     const resource = resourceName.trim();
     if (!resource) {
       setTxError(DEV_MSG.PIPE_TX_SCOPE_RESOURCE_REQUIRED);
       setTxNotice(null);
-      return;
+      return false;
     }
     txInflight.current = true;
     setTxBusy(true);
@@ -1844,34 +1913,41 @@ export function PipelineDetailPanel({
       const saved: PipelineTransactionMode = await putTransactionMode(idOrName, resource, {
         mode: txMode,
       });
-      if (!mountedRef.current) return;
+      if (!mountedRef.current) return false;
       if (typeof saved.mode === "string" && saved.mode.trim() !== "") {
         setTxMode(saved.mode.trim().toLowerCase());
       }
       setTxNotice(DEV_MSG.PIPE_TX_SCOPE_SAVED);
       await refreshIrSilently();
+      return true;
     } catch (err: unknown) {
-      if (!mountedRef.current) return;
+      if (isApiError(err) && err.status === 409) {
+        setHeldLock(false);
+        setLockInfo(null);
+        setLockConflict({ locker: extractLockLocker(err) });
+      }
+      if (!mountedRef.current) return false;
       setTxError(lifecycleErrMsg(err, DEV_MSG.PIPE_TX_SCOPE_SAVE_ERROR));
+      return false;
     } finally {
       txInflight.current = false;
       if (mountedRef.current) setTxBusy(false);
     }
   }
 
-  async function onSaveBinaryResource(): Promise<void> {
-    if (!detail || binaryInflight.current) return;
+  async function onSaveBinaryResource(): Promise<boolean> {
+    if (!detail || binaryInflight.current) return false;
     const resource = resourceName.trim();
     if (!resource) {
       setBinaryError(DEV_MSG.PIPE_BINARY_RESOURCE_REQUIRED);
       setBinaryNotice(null);
-      return;
+      return false;
     }
     const path = binaryPath.trim();
     if (!path) {
       setBinaryError(DEV_MSG.PIPE_BINARY_PATH_REQUIRED);
       setBinaryNotice(null);
-      return;
+      return false;
     }
     binaryInflight.current = true;
     setBinaryBusy(true);
@@ -1882,7 +1958,7 @@ export function PipelineDetailPanel({
         path,
         contentType: binaryContentType.trim() || "application/octet-stream",
       });
-      if (!mountedRef.current) return;
+      if (!mountedRef.current) return false;
       if (saved.path) setBinaryPath(saved.path);
       if (saved.contentType) setBinaryContentType(saved.contentType);
       setBinaryNotice(DEV_MSG.PIPE_BINARY_SAVED);
@@ -1892,9 +1968,16 @@ export function PipelineDetailPanel({
       } catch {
         // persist succeeded; IR refresh is best-effort
       }
+      return true;
     } catch (err: unknown) {
-      if (!mountedRef.current) return;
+      if (isApiError(err) && err.status === 409) {
+        setHeldLock(false);
+        setLockInfo(null);
+        setLockConflict({ locker: extractLockLocker(err) });
+      }
+      if (!mountedRef.current) return false;
       setBinaryError(lifecycleErrMsg(err, DEV_MSG.PIPE_BINARY_SAVE_ERROR));
+      return false;
     } finally {
       binaryInflight.current = false;
       if (mountedRef.current) setBinaryBusy(false);
@@ -1962,13 +2045,13 @@ export function PipelineDetailPanel({
     if (saved.mimeType) setResultPageMime(saved.mimeType);
   }
 
-  async function onSaveResultPage(): Promise<void> {
-    if (!detail || resultPageInflight.current) return;
+  async function onSaveResultPage(): Promise<boolean> {
+    if (!detail || resultPageInflight.current) return false;
     const inputs = resolveResultPageSaveInputs(resourceName, resultPageUri);
     if (!inputs.ok) {
       setResultPageError(inputs.error);
       setResultPageNotice(null);
-      return;
+      return false;
     }
     resultPageInflight.current = true;
     setResultPageBusy(true);
@@ -1981,13 +2064,20 @@ export function PipelineDetailPanel({
         mimeType: resultPageMime.trim() || "text/html",
         presentation: "html",
       });
-      if (!mountedRef.current) return;
+      if (!mountedRef.current) return false;
       applySavedResultPage(saved);
       setResultPageNotice(DEV_MSG.PIPE_RESULT_PAGE_SAVED);
       await refreshIrSilently();
+      return true;
     } catch (err: unknown) {
-      if (!mountedRef.current) return;
+      if (isApiError(err) && err.status === 409) {
+        setHeldLock(false);
+        setLockInfo(null);
+        setLockConflict({ locker: extractLockLocker(err) });
+      }
+      if (!mountedRef.current) return false;
       setResultPageError(lifecycleErrMsg(err, DEV_MSG.PIPE_RESULT_PAGE_SAVE_ERROR));
+      return false;
     } finally {
       resultPageInflight.current = false;
       if (mountedRef.current) setResultPageBusy(false);
@@ -2043,15 +2133,15 @@ export function PipelineDetailPanel({
     }
   }
 
-  async function onSaveTracing(): Promise<void> {
-    if (!detail || tracingInflight.current) return;
+  async function onSaveTracing(): Promise<boolean> {
+    if (!detail || tracingInflight.current) return false;
     tracingInflight.current = true;
     setTracingBusy(true);
     setTracingError(null);
     setTracingNotice(null);
     try {
       const saved = await putTracing(idOrName, { enabled: tracingEnabled });
-      if (!mountedRef.current) return;
+      if (!mountedRef.current) return false;
       setTracingEnabled(saved.enabled === true);
       setTracingNotice(DEV_MSG.PIPE_TRACING_SAVED);
       if (saved.enabled !== true) {
@@ -2063,9 +2153,16 @@ export function PipelineDetailPanel({
       } catch {
         // persist succeeded; IR refresh is best-effort
       }
+      return true;
     } catch (err: unknown) {
-      if (!mountedRef.current) return;
+      if (isApiError(err) && err.status === 409) {
+        setHeldLock(false);
+        setLockInfo(null);
+        setLockConflict({ locker: extractLockLocker(err) });
+      }
+      if (!mountedRef.current) return false;
       setTracingError(lifecycleErrMsg(err, DEV_MSG.PIPE_TRACING_SAVE_ERROR));
+      return false;
     } finally {
       tracingInflight.current = false;
       if (mountedRef.current) setTracingBusy(false);
@@ -2259,12 +2356,86 @@ export function PipelineDetailPanel({
 
   const fieldsLocked = !heldLock;
 
+  function captureDraftSnapshot(): PipelineDraftSnapshot {
+    return {
+      httpAdapter,
+      httpUrl,
+      httpHeadersText,
+      httpParamsText,
+      responsePath,
+      dsId,
+      webhookPreUrl,
+      webhookPostUrl,
+      filterGroup: JSON.parse(JSON.stringify(filterGroup)) as PipelineFilterGroup,
+      mapperRows: mapperRows.map((r) => ({ ...r })),
+      mapperAllowEmpty,
+      updaterInsert,
+      updaterUpdate,
+      updaterDelete,
+      updaterKeyColumns,
+      txMode,
+      binaryPath,
+      binaryContentType,
+      resultPageUri,
+      resultPageExtension,
+      resultPageMime,
+      tracingEnabled,
+    };
+  }
+
+  const snap = draftSnapshotRef.current;
+  const httpDirty =
+    snap != null &&
+    (httpAdapter !== snap.httpAdapter ||
+      httpUrl !== snap.httpUrl ||
+      httpHeadersText !== snap.httpHeadersText ||
+      httpParamsText !== snap.httpParamsText ||
+      responsePath !== snap.responsePath);
+  const dsDirty = snap != null && dsId !== snap.dsId;
+  const webhookDirty =
+    snap != null &&
+    (webhookPreUrl !== snap.webhookPreUrl || webhookPostUrl !== snap.webhookPostUrl);
+  const filterDirty =
+    snap != null && JSON.stringify(filterGroup) !== JSON.stringify(snap.filterGroup);
+  const mapperDirty =
+    snap != null &&
+    (JSON.stringify(mapperRows) !== JSON.stringify(snap.mapperRows) ||
+      mapperAllowEmpty !== snap.mapperAllowEmpty);
+  const updaterDirty =
+    snap != null &&
+    (updaterInsert !== snap.updaterInsert ||
+      updaterUpdate !== snap.updaterUpdate ||
+      updaterDelete !== snap.updaterDelete ||
+      updaterKeyColumns !== snap.updaterKeyColumns);
+  const txDirty = snap != null && txMode !== snap.txMode;
+  const binaryDirty =
+    snap != null &&
+    (binaryPath !== snap.binaryPath || binaryContentType !== snap.binaryContentType);
+  const resultPageDirty =
+    snap != null &&
+    (resultPageUri !== snap.resultPageUri ||
+      resultPageExtension !== snap.resultPageExtension ||
+      resultPageMime !== snap.resultPageMime);
+  const tracingDirty = snap != null && tracingEnabled !== snap.tracingEnabled;
+  const anyStageDirty =
+    httpDirty ||
+    dsDirty ||
+    webhookDirty ||
+    filterDirty ||
+    mapperDirty ||
+    updaterDirty ||
+    txDirty ||
+    binaryDirty ||
+    resultPageDirty ||
+    tracingDirty;
+
   function handleEdit(): void {
     if (!isAdmin || detail == null || busy || inflight.current) return;
     setError(null);
     setNotice(null);
     setActionError(null);
     setLockConflict(null);
+    draftSnapshotRef.current = captureDraftSnapshot();
     setHeldLock(true);
     setLockInfo((prev) => ({
       locker: (bootstrap.userName || "").trim() || null,
@@ -2275,6 +2446,32 @@ export function PipelineDetailPanel({
 
   function handleCancelEdit(): void {
     if (busy || inflight.current) return;
+    const savedSnap = draftSnapshotRef.current;
+    if (savedSnap) {
+      setHttpAdapter(savedSnap.httpAdapter);
+      setHttpUrl(savedSnap.httpUrl);
+      setHttpHeadersText(savedSnap.httpHeadersText);
+      setHttpParamsText(savedSnap.httpParamsText);
+      setResponsePath(savedSnap.responsePath);
+      setDsId(savedSnap.dsId);
+      setWebhookPreUrl(savedSnap.webhookPreUrl);
+      setWebhookPostUrl(savedSnap.webhookPostUrl);
+      setFilterGroup(savedSnap.filterGroup);
+      setMapperRows(savedSnap.mapperRows);
+      setMapperAllowEmpty(savedSnap.mapperAllowEmpty);
+      setUpdaterInsert(savedSnap.updaterInsert);
+      setUpdaterUpdate(savedSnap.updaterUpdate);
+      setUpdaterDelete(savedSnap.updaterDelete);
+      setUpdaterKeyColumns(savedSnap.updaterKeyColumns);
+      setTxMode(savedSnap.txMode);
+      setBinaryPath(savedSnap.binaryPath);
+      setBinaryContentType(savedSnap.binaryContentType);
+      setResultPageUri(savedSnap.resultPageUri);
+      setResultPageExtension(savedSnap.resultPageExtension);
+      setResultPageMime(savedSnap.resultPageMime);
+      setTracingEnabled(savedSnap.tracingEnabled);
+    }
+    draftSnapshotRef.current = null;
     setHeldLock(false);
     setLockConflict(null);
     setLockInfo((prev) =>
@@ -2284,8 +2481,20 @@ export function PipelineDetailPanel({
     setNotice(DEV_MSG.LOCK_EDIT_DISCARDED);
   }
 
-  function handleToolbarSave(): void {
-    if (!heldLock || busy || inflight.current) return;
+  async function handleToolbarSave(): Promise<void> {
+    if (!heldLock || !anyStageDirty || busy || inflight.current) return;
+    if (httpDirty && !(await onSaveHttpTank())) return;
+    if (dsDirty && !(await onSaveDatasourceBackend())) return;
+    if (webhookDirty && !(await onSaveWebhookHooks())) return;
+    if (filterDirty && !(await onSaveFilterGroup())) return;
+    if (mapperDirty && !(await onSaveMapper())) return;
+    if (updaterDirty && !(await onSaveUpdater())) return;
+    if (txDirty && !(await onSaveTransactionMode())) return;
+    if (binaryDirty && !(await onSaveBinaryResource())) return;
+    if (resultPageDirty && !(await onSaveResultPage())) return;
+    if (tracingDirty && !(await onSaveTracing())) return;
+
+    draftSnapshotRef.current = null;
     const savedAt = new Date().toISOString();
     setHeldLock(false);
     setLockConflict(null);
@@ -4127,10 +4336,10 @@ export function PipelineDetailPanel({
           lockInfo={lockInfo}
           conflict={lockConflict}
           busy={busy}
-          dirty={heldLock}
+          dirty={anyStageDirty}
           canEdit={detail != null && isAdmin}
           onEdit={handleEdit}
-          onSave={handleToolbarSave}
+          onSave={() => void handleToolbarSave()}
           onCancel={handleCancelEdit}
           onRetry={handleEdit}
         />

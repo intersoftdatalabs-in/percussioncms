@@ -111,7 +111,7 @@ test.describe("Developer view custom URL editor (#4237 / UI-07)", () => {
     await expect(page.locator('[data-testid="developer-vw-detail"]')).toBeVisible();
     await page.locator('[data-testid="developer-vw-name"]').fill(viewName);
     await page.locator('[data-testid="developer-vw-create-wizard-next"]').click();
-    const saveBtn = page.locator('[data-testid="developer-vw-save"]');
+    const saveBtn = page.locator('[data-testid="developer-vw-lock-save"]');
     await page.locator('[data-testid="developer-vw-type"]').selectOption("CustomView");
     await expect(page.locator('[data-testid="developer-vw-url"]')).toBeVisible();
     await expect(saveBtn).toBeDisabled();
@@ -166,7 +166,7 @@ test.describe("Developer view custom URL editor (#4237 / UI-07)", () => {
     await expect(page.locator('[data-testid="developer-vw-detail"]')).toBeVisible();
     await expect(page.locator('[data-testid="developer-vw-protected-hint"]')).toBeVisible();
     await expect(page.locator('[data-testid="developer-vw-delete"]')).toHaveCount(0);
-    await expect(page.locator('[data-testid="developer-vw-save"]')).toBeDisabled();
+    await expect(page.locator('[data-testid="developer-vw-lock-save"]')).toBeDisabled();
     const urlField = page.locator('[data-testid="developer-vw-url"]');
     if ((await urlField.count()) > 0) {
       await expect(urlField).toBeDisabled();

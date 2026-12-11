@@ -2610,28 +2610,53 @@ describe("PipelineDetailPanel", () => {
     fireEvent.click(screen.getByTestId("developer-pipe-tab-runtime"));
     expect(screen.getByTestId("developer-pipe-tabpanel-runtime")).not.toHaveAttribute("hidden");
   });
-  it("gates stage editors behind Edit, opens lock toast, and releases on Save/Cancel (#8045)", async () => {
+  it("gates stage editors behind Edit, persists on Save, and discards drafts on Cancel (#8045)", async () => {
     getApplicationDetail.mockResolvedValue(sampleDetail);
+    putHttpBackendTank.mockResolvedValue({
+      adapterType: "HTTP",
+      url: "http://127.0.0.1/updated-via-toolbar",
+      httpMethod: "GET",
+    });
     renderDetail(true);
     await waitFor(() => {
       expect(screen.getByTestId("developer-pipe-lock-edit")).toBeTruthy();
     });
     expect(screen.getByTestId("developer-pipe-http-save")).toBeDisabled();
+    expect(screen.getByTestId("developer-pipe-lock-save")).toBeDisabled();
+
     fireEvent.click(screen.getByTestId("developer-pipe-lock-edit"));
     expect(screen.getByTestId("developer-pipe-http-save")).not.toBeDisabled();
+    expect(screen.getByTestId("developer-pipe-lock-save")).toBeDisabled();
 
     fireEvent.click(screen.getByTestId("developer-pipe-lock-icon"));
     expect(screen.getByTestId("developer-pipe-lock-toast")).toBeTruthy();
 
+    fireEvent.change(screen.getByTestId("developer-pipe-http-url"), {
+      target: { value: "http://127.0.0.1/updated-via-toolbar" },
+    });
+    expect(screen.getByTestId("developer-pipe-lock-save")).not.toBeDisabled();
     fireEvent.click(screen.getByTestId("developer-pipe-lock-save"));
+
+    await waitFor(() => {
+      expect(putHttpBackendTank).toHaveBeenCalledWith(
+        "sys_cmpDocuments",
+        "contenteditor",
+        expect.objectContaining({ url: "http://127.0.0.1/updated-via-toolbar" }),
+      );
+    });
     expect(screen.getByTestId("developer-pipe-http-save")).toBeDisabled();
     expect(screen.getByTestId("developer-pipe-lifecycle-notice").textContent).toBe(
       DEV_MSG.LOCK_SAVED_RELEASED,
     );
 
     fireEvent.click(screen.getByTestId("developer-pipe-lock-edit"));
-    expect(screen.getByTestId("developer-pipe-http-save")).not.toBeDisabled();
+    fireEvent.change(screen.getByTestId("developer-pipe-http-url"), {
+      target: { value: "http://127.0.0.1/discard-me" },
+    });
     fireEvent.click(screen.getByTestId("developer-pipe-lock-cancel"));
+    expect(screen.getByTestId("developer-pipe-http-url")).toHaveValue(
+      "http://127.0.0.1/updated-via-toolbar",
+    );
     expect(screen.getByTestId("developer-pipe-http-save")).toBeDisabled();
   });
 });

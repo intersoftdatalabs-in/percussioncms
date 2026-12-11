@@ -152,6 +152,7 @@ async function openPipelineDetailAndWaitForIr(page, name) {
     throw new Error(`Pipeline detail error: ${(await detailError.innerText()).trim()}`);
   }
   await expect(page.locator('[data-testid="developer-pipe-detail-title"]')).toBeVisible();
+      await page.locator('[data-testid="developer-pipe-lock-edit"]').click();
 
   const section = page.locator('[data-testid="developer-pipe-ir"]');
   await expect(section).toBeVisible({ timeout: 20_000 });

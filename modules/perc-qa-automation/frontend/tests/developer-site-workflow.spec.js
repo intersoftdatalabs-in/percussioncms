@@ -87,7 +87,7 @@ test.describe("Developer site workflow (#4892)", () => {
     const choice = options.map((t) => t.trim()).find((t) => t && t !== "Select a workflow");
     expect(choice, `workflow options: ${options.join(" | ")}`).toBeTruthy();
     await select.selectOption({ label: choice });
-    await page.locator('[data-testid="developer-site-save"]').click();
+    await page.locator('[data-testid="developer-site-lock-save"]').click();
     await expect(page.locator('[data-testid="developer-site-save-notice"]')).toBeVisible({
       timeout: 20_000,
     });

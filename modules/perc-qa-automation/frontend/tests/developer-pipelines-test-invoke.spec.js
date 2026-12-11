@@ -143,6 +143,7 @@ async function openPipelineDetail(page, name) {
     throw new Error(`Pipeline detail error: ${(await detailError.innerText()).trim()}`);
   }
   await expect(page.locator('[data-testid="developer-pipe-detail-title"]')).toBeVisible();
+      await page.locator('[data-testid="developer-pipe-lock-edit"]').click();
   await page.locator('[data-testid="developer-pipe-tab-runtime"]').click();
   await expect(page.locator('[data-testid="developer-pipe-invoke"]')).toBeVisible({
     timeout: 15_000,

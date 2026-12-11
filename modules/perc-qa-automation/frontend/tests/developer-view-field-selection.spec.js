@@ -192,7 +192,7 @@ test.describe("Developer view field-selection (#4111 / UI-08)", () => {
     await page.locator('[data-testid="developer-vw-name"]').fill(viewName);
     await page.locator('[data-testid="developer-vw-label"]').fill(`${viewName} label`);
     await page.locator('[data-testid="developer-vw-create-wizard-next"]').click();
-    await page.locator('[data-testid="developer-vw-save"]').click();
+    await page.locator('[data-testid="developer-vw-lock-save"]').click();
     const notice = page.locator('[data-testid="developer-vw-editor-notice"]');
     const err = page.locator('[data-testid="developer-vw-detail-error"]');
     await expect(notice.or(err).first()).toBeVisible({ timeout: 20_000 });
