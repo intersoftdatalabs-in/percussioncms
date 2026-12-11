@@ -15,7 +15,7 @@
  * limitations under the License.
  */
 
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { updateWorkflow, type WorkflowCreateResult } from "../api/developer/workflowsApi";
 import { catalogColors, errorAlert } from "./catalogStyles";
 import { panelErrMsg } from "./errors";
@@ -46,10 +46,18 @@ export function WorkflowDescriptionSection({
   const [descriptionError, setDescriptionError] = useState<string | null>(null);
   const [descriptionNotice, setDescriptionNotice] = useState<string | null>(null);
 
+  const prevNameRef = useRef(name);
+  const dirtyRef = useRef(descriptionDirty);
+  dirtyRef.current = descriptionDirty;
+
   useEffect(() => {
-    setDescriptionDraft(initialDescription);
-    setBaselineDescription(initialDescription);
-    setDescriptionDirty(false);
+    const nameChanged = prevNameRef.current !== name;
+    prevNameRef.current = name;
+    if (nameChanged || !dirtyRef.current) {
+      setDescriptionDraft(initialDescription);
+      setBaselineDescription(initialDescription);
+      setDescriptionDirty(false);
+    }
   }, [name, initialDescription]);
 
   useEffect(() => {
