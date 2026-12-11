@@ -451,4 +451,60 @@ describe("FileFieldWidget", () => {
     clearFileField({ ...base, hadStored: false });
     expect(onClear).toHaveBeenLastCalledWith(false);
   });
+
+  it("keeps a locally picked filename when loadMeta resolves afterwards (#8050)", async () => {
+    let resolveMeta!: (meta: {
+      contentId: string;
+      field: string;
+      filename: string;
+      contentType: string;
+      present: boolean;
+    }) => void;
+    const loadMeta = vi.fn(
+      () =>
+        new Promise<{
+          contentId: string;
+          field: string;
+          filename: string;
+          contentType: string;
+          present: boolean;
+        }>((resolve) => {
+          resolveMeta = resolve;
+        }),
+    );
+    const onFile = vi.fn();
+    render(
+      <FileFieldWidget
+        itemId="42"
+        name="fileB"
+        readOnly={false}
+        loadMeta={loadMeta}
+        onFile={onFile}
+      />,
+    );
+
+    const input = screen.getByTestId("editor-file-fileB") as HTMLInputElement;
+    const pickedFile = new File(["b-bytes"], "b.txt", { type: "text/plain" });
+    fireEvent.change(input, { target: { files: [pickedFile] } });
+
+    await waitFor(() => {
+      expect(screen.getByTestId("editor-file-name-fileB").textContent).toBe("b.txt");
+    });
+
+    resolveMeta({
+      contentId: "42",
+      field: "fileB",
+      filename: "",
+      contentType: "",
+      present: false,
+    });
+
+    await waitFor(() => {
+      expect(
+        (screen.getByTestId("editor-file-download-fileB") as HTMLButtonElement).disabled,
+      ).toBe(false);
+    });
+    expect(screen.getByTestId("editor-file-name-fileB").textContent).toBe("b.txt");
+    expect(onFile).toHaveBeenCalledWith(pickedFile);
+  });
 });

@@ -289,30 +289,37 @@ export function FileFieldWidget({
   const nameEl = useRef<HTMLSpanElement>(null);
   const inputEl = useRef<HTMLInputElement>(null);
   const storedPresent = useRef(false);
+  const userTouchedRef = useRef(false);
 
   useEffect(() => {
     let cancelled = false;
+    userTouchedRef.current = false;
     void loadMeta(itemId, name)
       .then((meta) => {
         if (!cancelled) {
           const hasStored = Boolean(meta.present);
+          const storedDisplay = displayBinaryFileName(meta.filename);
           storedPresent.current = hasStored;
-          setFilename(displayBinaryFileName(meta.filename));
-          setStoredName(displayBinaryFileName(meta.filename));
+          setStoredName(storedDisplay);
           setPresent(hasStored);
-          setPicked(false);
-          setCleared(false);
+          if (!userTouchedRef.current) {
+            setFilename(storedDisplay);
+            setPicked(false);
+            setCleared(false);
+          }
           setReady(true);
         }
       })
       .catch(() => {
         if (!cancelled) {
           storedPresent.current = false;
-          setFilename("");
           setStoredName("");
           setPresent(false);
-          setPicked(false);
-          setCleared(false);
+          if (!userTouchedRef.current) {
+            setFilename("");
+            setPicked(false);
+            setCleared(false);
+          }
           setReady(true);
         }
       });
@@ -354,8 +361,12 @@ export function FileFieldWidget({
         aria-invalid={invalid ? true : undefined}
         aria-describedby={describedById}
         onChange={(e) => {
+          const file = e.target.files?.[0] ?? null;
+          if (file) {
+            userTouchedRef.current = true;
+          }
           applyFileInputChange({
-            file: e.target.files?.[0] ?? null,
+            file,
             preview,
             previousPreviewUrl: previewUrl,
             storedHasBinary: storedPresent.current,
@@ -409,6 +420,7 @@ export function FileFieldWidget({
           data-testid={`editor-file-clear-${name}`}
           aria-label={message(EDITOR_MSG.FILE_CLEAR)}
           onClick={() => {
+            userTouchedRef.current = true;
             clearFileField({
               input: inputEl.current,
               previewUrl,
