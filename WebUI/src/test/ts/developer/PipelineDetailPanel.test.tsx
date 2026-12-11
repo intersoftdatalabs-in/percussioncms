@@ -2772,4 +2772,83 @@ describe("PipelineDetailPanel", () => {
       expect(screen.getByTestId("developer-pipe-lock-edit")).not.toBeDisabled();
     });
   });
+
+  it("keeps suppressIrSyncForRef intact across unrelated renders while refreshIrSilently awaits getPipelineIr (#8056)", async () => {
+    getApplicationDetail.mockResolvedValue(sampleDetail);
+    getPipelineIr.mockResolvedValueOnce({
+      irVersion: "1.0",
+      source: "NATIVE",
+      resources: [
+        {
+          name: "contenteditor",
+          transactionMode: "none",
+          stages: {
+            backendTank: {
+              httpHeaders: { "X-Initial": "1" },
+            },
+          },
+        },
+      ],
+    });
+    putHttpBackendTank.mockResolvedValue({
+      adapterType: "HTTP",
+      url: "http://127.0.0.1/pipeline-http-fixture",
+      httpMethod: "GET",
+      httpHeaders: { "X-Saved": "2" },
+    });
+
+    renderDetail(true);
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-pipe-lock-edit")).toBeTruthy();
+    });
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-pipe-http-headers")).toHaveValue("X-Initial: 1");
+    });
+
+    let resolveRefreshIr!: (v: unknown) => void;
+    getPipelineIr.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolveRefreshIr = resolve;
+        }),
+    );
+
+    fireEvent.click(screen.getByTestId("developer-pipe-lock-edit"));
+    fireEvent.change(screen.getByTestId("developer-pipe-http-headers"), {
+      target: { value: "X-Saved: 2" },
+    });
+    fireEvent.click(screen.getByTestId("developer-pipe-lock-save"));
+
+    await waitFor(() => {
+      expect(typeof resolveRefreshIr).toBe("function");
+    });
+
+    // Commit an unrelated render while getPipelineIr() is in flight.
+    fireEvent.click(screen.getByTestId("developer-pipe-tab-runtime"));
+    fireEvent.click(screen.getByTestId("developer-pipe-tab-overview"));
+
+    // Resolve with stale IR; suppression must still hold for this nextIr commit.
+    resolveRefreshIr({
+      irVersion: "1.0",
+      source: "NATIVE",
+      resources: [
+        {
+          name: "contenteditor",
+          transactionMode: "none",
+          stages: {
+            backendTank: {
+              httpHeaders: { "X-Stale": "999" },
+            },
+          },
+        },
+      ],
+    });
+
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-pipe-lifecycle-notice").textContent).toBe(
+        DEV_MSG.LOCK_SAVED_LOCAL,
+      );
+    });
+    expect(screen.getByTestId("developer-pipe-http-headers")).toHaveValue("X-Saved: 2");
+  });
 });

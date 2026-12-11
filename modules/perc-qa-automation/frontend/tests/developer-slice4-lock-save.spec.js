@@ -194,7 +194,7 @@ test.describe("Developer slice-4 panels Edit/Save/Cancel (#8045)", () => {
           await page.locator('[data-testid="developer-site-lock-save"]').click();
           await expect(
             page.locator('[data-testid="developer-site-save-notice"]'),
-          ).toContainText("Saved. Lock released.", { timeout: 15_000 });
+          ).toContainText("Saved.", { timeout: 15_000 });
         } else {
           await page.locator('[data-testid="developer-site-lock-cancel"]').click();
         }

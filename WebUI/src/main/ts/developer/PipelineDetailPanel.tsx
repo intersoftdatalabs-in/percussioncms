@@ -811,7 +811,7 @@ export function PipelineDetailPanel({
   const [lockInfo, setLockInfo] = useState<DeveloperLockInfo | null>(null);
   const [lockConflict, setLockConflict] = useState<DeveloperLockConflict | null>(null);
   const draftSnapshotRef = useRef<PipelineDraftSnapshot | null>(null);
-  const suppressIrSyncRef = useRef(false);
+  const suppressIrSyncForRef = useRef<PipelineIrDocument | null>(null);
   const [activeTab, setActiveTab] = useState<string>("overview");
   useDeveloperDetailActive(true);
   const [detail, setDetail] = useState<ApplicationDetail | null>(null);
@@ -1092,7 +1092,7 @@ export function PipelineDetailPanel({
   // input never shows a binding that belongs to a different resource. A
   // selected resource without a datasource backend clears the input.
   useEffect(() => {
-    if (suppressIrSyncRef.current) return;
+    if (suppressIrSyncForRef.current === ir) return;
     const key = resourceName.trim();
     if (!ir || !key) return;
     const match = (ir.resources || []).find((r) => (r.name || "").trim() === key);
@@ -1107,7 +1107,7 @@ export function PipelineDetailPanel({
   // without stored values clears the inputs; an unknown resource name keeps
   // the current text so a brand-new resource starts blank-friendly.
   useEffect(() => {
-    if (suppressIrSyncRef.current) return;
+    if (suppressIrSyncForRef.current === ir) return;
     const key = resourceName.trim();
     if (!ir || !key) return;
     const match = (ir.resources || []).find((r) => (r.name || "").trim() === key);
@@ -1122,7 +1122,7 @@ export function PipelineDetailPanel({
   }, [ir, resourceName]);
 
   useEffect(() => {
-    if (suppressIrSyncRef.current) return;
+    if (suppressIrSyncForRef.current === ir) return;
     const key = resourceName.trim();
     if (!ir || !key) return;
     const match = (ir.resources || []).find((r) => (r.name || "").trim() === key);
@@ -1148,7 +1148,7 @@ export function PipelineDetailPanel({
   }, [ir, resourceName]);
 
   useEffect(() => {
-    if (suppressIrSyncRef.current) return;
+    if (suppressIrSyncForRef.current === ir) return;
     const key = resourceName.trim();
     if (!ir || !key) return;
     const match = (ir.resources || []).find((r) => (r.name || "").trim() === key);
@@ -1180,7 +1180,7 @@ export function PipelineDetailPanel({
   }, [ir, resourceName]);
 
   useEffect(() => {
-    if (suppressIrSyncRef.current) return;
+    if (suppressIrSyncForRef.current === ir) return;
     const key = resourceName.trim();
     if (!ir || !key) return;
     const match = (ir.resources || []).find((r) => (r.name || "").trim() === key);
@@ -1192,14 +1192,14 @@ export function PipelineDetailPanel({
     setTxMode((current) => (current === stored ? current : stored));
   }, [ir, resourceName]);
 
-  // Clear IR-sync suppression only after React commits and flushes the passive
-  // effects above, so a single toolbar-end refreshIrSilently() cannot race ahead
-  // of effect execution and overwrite inputs.
+  // Clear IR-sync suppression only after the [ir, resourceName] effects above
+  // have observed the exact refreshed IR snapshot, so unrelated renders while
+  // getPipelineIr() is in flight cannot clear suppression early.
   useEffect(() => {
-    if (suppressIrSyncRef.current) {
-      suppressIrSyncRef.current = false;
+    if (suppressIrSyncForRef.current !== null && suppressIrSyncForRef.current === ir) {
+      suppressIrSyncForRef.current = null;
     }
-  });
+  }, [ir, resourceName]);
 
   useEffect(() => {
     if (!heldLock) return;
@@ -2134,10 +2134,15 @@ export function PipelineDetailPanel({
   }
 
   /** Best-effort IR refresh after a successful persist; never fails the save. */
-  async function refreshIrSilently(): Promise<void> {
+  async function refreshIrSilently(options?: { suppressSync?: boolean }): Promise<void> {
     try {
       const nextIr = await getPipelineIr(idOrName);
-      if (mountedRef.current) setIr(nextIr);
+      if (mountedRef.current) {
+        if (options?.suppressSync) {
+          suppressIrSyncForRef.current = nextIr;
+        }
+        setIr(nextIr);
+      }
     } catch {
       // persist succeeded; IR refresh is best-effort
     }
@@ -2626,8 +2631,7 @@ export function PipelineDetailPanel({
       if (resultPageDirty && !(await onSaveResultPage(opts))) return;
       if (tracingDirty && !(await onSaveTracing(opts))) return;
 
-      suppressIrSyncRef.current = true;
-      await refreshIrSilently();
+      await refreshIrSilently({ suppressSync: true });
 
       draftSnapshotRef.current = null;
       const savedAt = new Date().toISOString();
