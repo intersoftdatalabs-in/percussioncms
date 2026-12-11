@@ -3036,4 +3036,50 @@ describe("PipelineDetailPanel", () => {
       "http://127.0.0.1/loaded-from-ir",
     );
   });
+
+  it("disables resource selector and ignores resource changes while toolbar save is in flight (#8056)", async () => {
+    getApplicationDetail.mockResolvedValue(sampleDetail);
+    let resolvePut!: (v: unknown) => void;
+    putHttpBackendTank.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolvePut = resolve;
+        }),
+    );
+
+    renderDetail(true);
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-pipe-lock-edit")).not.toBeDisabled();
+    });
+
+    const resourceInput = screen.getByTestId("developer-pipe-invoke-resource");
+    expect(resourceInput).not.toBeDisabled();
+    expect(resourceInput).toHaveValue("contenteditor");
+
+    fireEvent.click(screen.getByTestId("developer-pipe-lock-edit"));
+    expect(resourceInput).not.toBeDisabled();
+
+    fireEvent.change(screen.getByTestId("developer-pipe-http-url"), {
+      target: { value: "http://127.0.0.1/in-flight-resource-guard" },
+    });
+    fireEvent.click(screen.getByTestId("developer-pipe-lock-save"));
+
+    await waitFor(() => {
+      expect(putHttpBackendTank).toHaveBeenCalledTimes(1);
+    });
+    expect(resourceInput).toBeDisabled();
+
+    // Even a programmatic change event during in-flight save must not switch resources.
+    fireEvent.change(resourceInput, { target: { value: "other-resource" } });
+    expect(resourceInput).toHaveValue("contenteditor");
+
+    resolvePut({ ok: true });
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-pipe-lifecycle-notice").textContent).toBe(
+        DEV_MSG.LOCK_SAVED_LOCAL,
+      );
+    });
+    expect(resourceInput).not.toBeDisabled();
+    expect(resourceInput).toHaveValue("contenteditor");
+  });
 });

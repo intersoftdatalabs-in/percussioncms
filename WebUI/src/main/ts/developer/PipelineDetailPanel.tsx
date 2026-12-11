@@ -4217,8 +4217,11 @@ export function PipelineDetailPanel({
                   data-testid="developer-pipe-invoke-resource"
                   list="developer-pipe-invoke-resource-list"
                   value={resourceName}
-                  onChange={(e) => setResourceName(e.target.value)}
-                  disabled={invokeBusy}
+                  onChange={(e) => {
+                    if (invokeBusy || toolbarBusy || inflight.current) return;
+                    setResourceName(e.target.value);
+                  }}
+                  disabled={invokeBusy || toolbarBusy}
                   style={textInput}
                   autoComplete="off"
                 />
