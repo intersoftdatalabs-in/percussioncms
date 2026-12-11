@@ -48,9 +48,12 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 180
     steps:
-      - name: Enable Git long paths
+      - name: Configure Git for cross-platform checkout
         shell: cmd
-        run: git config --global core.longpaths true
+        run: |
+          git config --global core.longpaths true
+          git config --global core.autocrlf false
+          git config --global core.eol lf
 
       - name: Checkout
         uses: actions/checkout@v4
