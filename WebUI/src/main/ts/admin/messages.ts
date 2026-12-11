@@ -200,6 +200,8 @@ export const ADMIN_MSG = {
   PKG_VERIFY_LOADING: "perc.ui.admin.packages@Verifying package...",
   PKG_VERIFY_SUCCESS_DEFAULT:
     "perc.ui.admin.packages@Package verification completed with no issues.",
+  PKG_VERIFY_FAILURE_DEFAULT:
+    "perc.ui.admin.packages@Package verification failed with no additional details.",
   PKG_UNINSTALL_TITLE: "perc.ui.admin.packages@Uninstall Package: {0}",
   PKG_UNINSTALL_SYSTEM_GUARD:
     "perc.ui.admin.packages@{0} is a System package and cannot be uninstalled.",

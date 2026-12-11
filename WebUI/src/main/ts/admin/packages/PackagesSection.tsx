@@ -550,13 +550,16 @@ export const PackagesSection: React.FC = () => {
       if (!mountedRef.current) {
         return;
       }
-      const fallbackOk =
-        mode === "config"
-          ? message(ADMIN_MSG.PKG_REAPPLY_CONFIG_OK)
-          : message(ADMIN_MSG.PKG_REAPPLY_VISIBILITY_OK);
+      const formattedMessage = formatServerReportText(res.message);
+      const fallbackText =
+        res.type === "SUCCESS"
+          ? mode === "config"
+            ? message(ADMIN_MSG.PKG_REAPPLY_CONFIG_OK)
+            : message(ADMIN_MSG.PKG_REAPPLY_VISIBILITY_OK)
+          : message(ADMIN_MSG.ERROR_GENERIC);
       setFeedback({
         kind: res.type === "SUCCESS" ? "success" : "error",
-        text: res.message || fallbackOk,
+        text: formattedMessage || fallbackText,
       });
       if (res.type === "SUCCESS") {
         await loadPackages();
@@ -723,7 +726,7 @@ export const PackagesSection: React.FC = () => {
           }`}
           data-testid="packages-feedback-banner"
         >
-          <span>{feedback.text}</span>
+          <span className={styles.bannerText}>{feedback.text}</span>
           <button
             type="button"
             className={styles.btn}
@@ -901,9 +904,10 @@ export const PackagesSection: React.FC = () => {
                     </span>
                   </div>
                   <pre className={styles.resultPre}>
-                    {modal.result.message
-                      ? formatServerReportText(modal.result.message)
-                      : message(ADMIN_MSG.PKG_VERIFY_SUCCESS_DEFAULT)}
+                    {formatServerReportText(modal.result.message) ||
+                      (modal.result.type.trim().toUpperCase() === "SUCCESS"
+                        ? message(ADMIN_MSG.PKG_VERIFY_SUCCESS_DEFAULT)
+                        : message(ADMIN_MSG.PKG_VERIFY_FAILURE_DEFAULT))}
                   </pre>
                 </>
               )}

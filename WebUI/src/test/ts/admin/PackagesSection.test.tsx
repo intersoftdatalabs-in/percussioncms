@@ -335,4 +335,56 @@ describe("PackagesSection", () => {
       expect(screen.getByText("Failed to delete design object.")).toBeDefined();
     });
   });
+
+  it("shows failure fallback (not success default) when Verify returns FAILURE with empty message", async () => {
+    vi.mocked(packagesApi.getPackageValidationResults).mockResolvedValue({
+      type: "FAILURE",
+      message: "",
+    });
+
+    render(<PackagesSection />);
+    await waitFor(() => {
+      expect(screen.getByTestId("packages-table")).toBeDefined();
+    });
+
+    fireEvent.click(screen.getByTestId("package-select-acme.custom.widget"));
+    fireEvent.click(screen.getByTestId("packages-verify-btn"));
+
+    await waitFor(() => {
+      const dialog = screen.getByTestId("packages-verify-dialog");
+      expect(dialog.textContent).toContain("FAILURE");
+      const pre = dialog.querySelector("pre");
+      expect(pre?.textContent).toContain(
+        "Package verification failed with no additional details.",
+      );
+      expect(pre?.textContent).not.toContain(
+        "Package verification completed with no issues.",
+      );
+    });
+  });
+
+  it("normalizes <br/> markup in reapply FAILURE banner instead of rendering raw HTML", async () => {
+    vi.mocked(packagesApi.reapplyPackageConfig).mockResolvedValue({
+      type: "FAILURE",
+      message: "<b>Reapply failed</b><br/>Missing config item<br/>Check logs",
+    });
+
+    render(<PackagesSection />);
+    await waitFor(() => {
+      expect(screen.getByTestId("packages-table")).toBeDefined();
+    });
+
+    fireEvent.click(screen.getByTestId("package-select-acme.custom.widget"));
+    fireEvent.click(screen.getByTestId("packages-reapply-config-btn"));
+
+    await waitFor(() => {
+      const banner = screen.getByTestId("packages-feedback-banner");
+      expect(banner.getAttribute("role")).toBe("alert");
+      expect(banner.textContent).toContain(
+        "Reapply failed\nMissing config item\nCheck logs",
+      );
+      expect(banner.textContent).not.toContain("<br/>");
+      expect(banner.textContent).not.toContain("<b>");
+    });
+  });
 });

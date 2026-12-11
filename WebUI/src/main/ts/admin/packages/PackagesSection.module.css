@@ -145,6 +145,11 @@
   color: #991b1b;
 }
 
+.bannerText {
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
 .tableWrap {
   width: 100%;
   overflow-x: auto;
