@@ -34,7 +34,7 @@ approve
 
 ### Issue 2 -- Severity: suggestion
 
-- File: WebUI/src/main/ts/developer/ActionMenuDetailPanel.tsx:552 (in-diff)
+- File: WebUI/src/main/ts/developer/ActionMenuDetailPanel.tsx:557 (in-diff)
 - Rule: `complexity.cognitive`
 - Tool: `arborist-metrics`
 - Description: Function `handleSave` cognitive=29 (max 20), cyclomatic=39 (max 20)
@@ -69,3 +69,18 @@ approve
 - Status: open
 
 > Tip: To suppress false positives, add `// mkd-code-review[<rule_id>] <reason>` (e.g. `// mkd-code-review[paths.hardcoded_sep] web url join`) or `// codeql[<rule_id>] <reason>` on or above the line, or add an entry in `.mkd-code-review.toml`.
+
+### Codex review (codex review)
+
+The new toolbar reports lock ownership without acquiring locks, can leave concurrent edits unpersisted during bulk saves, and does not reliably discard collection drafts. Existing focused suites passed, but targeted regressions reproduced the latter two defects.
+
+Full review comments:
+
+- [P2] Acquire a server lock before reporting lock ownership — ~/.opencode/worktrees/intersoft-workspace-percussioncms/night-lane-b-20261211/WebUI/src/main/ts/developer/ActionMenuDetailPanel.tsx:529-532
+  When two administrators edit the same object, both handlers immediately report ownership without making any server request. The save endpoints acquire request-scoped locks, so sequential saves can overwrite each other's changes despite both editors displaying “Locked by” their current user. This pattern appears across the eight panels. Acquire and release an actual backend lock, or present this as local edit mode rather than exclusive lock ownership.
+
+- [P2] Disable all stage editors during a toolbar save — ~/.opencode/worktrees/intersoft-workspace-percussioncms/night-lane-b-20261211/WebUI/src/main/ts/developer/PipelineDetailPanel.tsx:2485-2486
+  While a toolbar save awaits an HTTP backend write, other stage fields remain editable because they check only their own busy flags. If the user changes a previously clean mapper during that wait, `handleToolbarSave` uses its captured `mapperDirty=false`, skips the mapper write, and then clears the snapshot and reports success. Re-entering Edit treats the unpersisted text as the baseline, leaving Save disabled. A focused regression reproduced this; include `toolbarBusy` in the shared field-disable condition.
+
+- [P2] Restore collection drafts unconditionally when cancelling — ~/.opencode/worktrees/intersoft-workspace-percussioncms/night-lane-b-20261211/WebUI/src/main/ts/developer/ActionMenuDetailPanel.tsx:544-546
+  When action-menu detail has `partialOverlay=true` and empty collections, adding a parameter and pressing Cancel leaves that parameter in the editor. `hydrate(..., false)` still enables `keepCollections` for partial overlays, so it preserves the draft instead of restoring the loaded state; visibility and UI-context rows have the same problem. A focused regression reproduced this. Restore the exact pre-edit collections on Cancel independently of save-response hydration rules.
