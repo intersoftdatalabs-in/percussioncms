@@ -695,4 +695,48 @@ describe("WorkflowDetailPanel", () => {
     expect(screen.queryByTestId("developer-wf-rename-notice")).toBeNull();
     expect(screen.getByTestId("developer-wf-detail-title").textContent).toContain("Nightly QA");
   });
+
+  it("preserves unsaved description draft when a step save reloads workflow detail", async () => {
+    getWorkflowDetail
+      .mockResolvedValueOnce(customDetail)
+      .mockResolvedValueOnce({
+        ...customDetail,
+        workflowDescription: "Reloaded server description",
+        workflowSteps: [
+          ...customDetail.workflowSteps,
+          { stepName: "Review", stepRoles: [{ roleName: "Admin" }] },
+        ],
+      });
+    render(<WorkflowDetailPanel name="Nightly QA" onBack={() => undefined} />);
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-wf-description-input")).toBeTruthy();
+    });
+
+    fireEvent.change(screen.getByTestId("developer-wf-description-input"), {
+      target: { value: "Unsaved draft" },
+    });
+    expect(screen.getByTestId("developer-wf-description-save")).not.toBeDisabled();
+
+    fireEvent.change(screen.getByTestId("developer-wf-step-name"), {
+      target: { value: "Review" },
+    });
+    fireEvent.click(screen.getByTestId("developer-wf-step-save"));
+
+    await waitFor(() => {
+      expect(createWorkflowStepMock).toHaveBeenCalledTimes(1);
+    });
+    await waitFor(() => {
+      expect(getWorkflowDetail).toHaveBeenCalledTimes(2);
+    });
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-wf-step-notice").textContent).toContain(
+        DEV_MSG.WF_STEP_SAVED,
+      );
+    });
+
+    expect((screen.getByTestId("developer-wf-description-input") as HTMLInputElement).value).toBe(
+      "Unsaved draft",
+    );
+    expect(screen.getByTestId("developer-wf-description-save")).not.toBeDisabled();
+  });
 });
