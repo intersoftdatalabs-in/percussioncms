@@ -1523,7 +1523,6 @@ export function PipelineDetailPanel({
 
   function handleStageLockConflict(err: unknown): void {
     if (isApiError(err) && err.status === 409) {
-      draftSnapshotRef.current = null;
       setHeldLock(false);
       setLockInfo(null);
       setLockConflict({ locker: extractLockLocker(err) });
