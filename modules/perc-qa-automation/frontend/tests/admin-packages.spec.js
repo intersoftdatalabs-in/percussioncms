@@ -120,6 +120,82 @@ test.describe("Admin Package Manager @packages @admin", () => {
     await expect(page.getByTestId("admin-section-error")).toHaveCount(0);
   });
 
+  test("Admin can switch to Package Visibility sub-view, toggle By Package / By Community, and use dual-list transfer", async ({
+    page,
+  }) => {
+    const consoleErrors = [];
+    page.on("console", (msg) => {
+      if (msg.type() === "error") {
+        consoleErrors.push(msg.text());
+      }
+    });
+
+    await loginAsAdmin(page);
+    await openPackagesTab(page);
+
+    await page.getByTestId("packages-subtab-visibility").click();
+    await expect(page.getByTestId("perc-package-visibility")).toBeVisible({
+      timeout: 15_000,
+    });
+    await expect(page.getByTestId("visibility-master-list")).toBeVisible({
+      timeout: 20_000,
+    });
+    await expect(page.getByTestId("visibility-dual-list")).toBeVisible();
+
+    const masterItems = page.locator('[data-testid^="visibility-master-item-"]');
+    expect(await masterItems.count()).toBeGreaterThan(0);
+
+    // Capture live proof screenshot of Package Visibility sub-view
+    const proofDir = path.join(process.cwd(), "test-results");
+    fs.mkdirSync(proofDir, { recursive: true });
+    await page.screenshot({
+      path: path.join(proofDir, "live-proof-8053-package-visibility.png"),
+      fullPage: false,
+    });
+
+    // Switch to By Community mode and verify communities render
+    await page.getByTestId("visibility-mode-community").click();
+    await expect(page.getByTestId("visibility-mode-community")).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
+    expect(await masterItems.count()).toBeGreaterThan(0);
+
+    // Switch back to By Package mode and test dual-list dirty-state + discard
+    await page.getByTestId("visibility-mode-package").click();
+    await expect(page.getByTestId("visibility-mode-package")).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
+    await expect(page.getByTestId("visibility-editing-heading")).toContainText(
+      "Communities for package:",
+    );
+
+    const availSelect = page.getByTestId("visibility-available-select");
+    const assignedSelect = page.getByTestId("visibility-assigned-select");
+    const availCount = await availSelect.locator("option").count();
+    const assignedCount = await assignedSelect.locator("option").count();
+
+    if (availCount > 0) {
+      await availSelect.selectOption({ index: 0 });
+      await page.getByTestId("visibility-add-btn").click();
+      await expect(page.getByTestId("visibility-dirty-badge")).toBeVisible();
+      await expect(page.getByTestId("visibility-save-btn")).toBeEnabled();
+      await page.getByTestId("visibility-reset-btn").click();
+      await expect(page.getByTestId("visibility-dirty-badge")).toHaveCount(0);
+    } else if (assignedCount > 0) {
+      await assignedSelect.selectOption({ index: 0 });
+      await page.getByTestId("visibility-remove-btn").click();
+      await expect(page.getByTestId("visibility-dirty-badge")).toBeVisible();
+      await expect(page.getByTestId("visibility-save-btn")).toBeEnabled();
+      await page.getByTestId("visibility-reset-btn").click();
+      await expect(page.getByTestId("visibility-dirty-badge")).toHaveCount(0);
+    }
+
+    expect(consoleErrors).toEqual([]);
+    await expect(page.getByTestId("visibility-error")).toHaveCount(0);
+  });
+
   test("non-Admin cannot access Admin Packages tab", async ({ page }) => {
     await loginAsEditor(page);
     await page.goto(adminPackagesUrl(), { waitUntil: "domcontentloaded" });

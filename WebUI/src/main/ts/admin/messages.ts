@@ -231,4 +231,37 @@ export const ADMIN_MSG = {
     "perc.ui.admin.packages@Visibility reapplied successfully.",
   PKG_MSG_TYPE: "perc.ui.admin.packages@Type",
   PKG_MSG_BODY: "perc.ui.admin.packages@Message",
+  PKG_SUBTAB_PACKAGES: "perc.ui.admin.packages@Installed Packages",
+  PKG_SUBTAB_VISIBILITY: "perc.ui.admin.packages@Visibility",
+  PKG_VIS_MODE_LABEL: "perc.ui.admin.packages@Visibility view mode",
+  PKG_VIS_BY_PACKAGE: "perc.ui.admin.packages@By Package",
+  PKG_VIS_BY_COMMUNITY: "perc.ui.admin.packages@By Community",
+  PKG_VIS_MASTER_FILTER: "perc.ui.admin.packages@Filter items",
+  PKG_VIS_MASTER_FILTER_PKG_PLACEHOLDER:
+    "perc.ui.admin.packages@Filter packages...",
+  PKG_VIS_MASTER_FILTER_COMM_PLACEHOLDER:
+    "perc.ui.admin.packages@Filter communities...",
+  PKG_VIS_PACKAGES_LIST: "perc.ui.admin.packages@Packages",
+  PKG_VIS_COMMUNITIES_LIST: "perc.ui.admin.packages@Communities",
+  PKG_VIS_NO_MASTER_MATCH: "perc.ui.admin.packages@No matching items.",
+  PKG_VIS_SELECT_PROMPT:
+    "perc.ui.admin.packages@Select an item from the list to manage its visibility assignments.",
+  PKG_VIS_EDITING_PACKAGE:
+    "perc.ui.admin.packages@Communities for package: {0}",
+  PKG_VIS_EDITING_COMMUNITY:
+    "perc.ui.admin.packages@Packages for community: {0}",
+  PKG_VIS_AVAILABLE_COMMS: "perc.ui.admin.packages@Available communities",
+  PKG_VIS_ASSIGNED_COMMS: "perc.ui.admin.packages@Assigned communities",
+  PKG_VIS_AVAILABLE_PKGS: "perc.ui.admin.packages@Available packages",
+  PKG_VIS_ASSIGNED_PKGS: "perc.ui.admin.packages@Assigned packages",
+  PKG_VIS_ADD: "perc.ui.admin.packages@Add",
+  PKG_VIS_ADD_ALL: "perc.ui.admin.packages@Add all",
+  PKG_VIS_REMOVE: "perc.ui.admin.packages@Remove",
+  PKG_VIS_REMOVE_ALL: "perc.ui.admin.packages@Remove all",
+  PKG_VIS_DIRTY_INDICATOR: "perc.ui.admin.packages@Unsaved changes",
+  PKG_VIS_SAVE: "perc.ui.admin.packages@Save Visibility",
+  PKG_VIS_SAVING: "perc.ui.admin.packages@Saving...",
+  PKG_VIS_RESET: "perc.ui.admin.packages@Discard Changes",
+  PKG_VIS_SAVE_OK:
+    "perc.ui.admin.packages@Visibility associations saved successfully.",
 } as const;

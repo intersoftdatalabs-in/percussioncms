@@ -91,8 +91,6 @@
 	<property name="sysAdminSupportdir"
 		location="${basedir}/applications/Administration/ApplicationFiles" />
 	<property name="designerdir" location="${basedir}/Designer" />
-	<property name="pcm-pkgmgtui.dir"
-		location="${basedir}/../PCM-PkgMgtUI/www" />
 	<property name="deployer.dir"
 		location="${basedir}/../deployer" />
 	<property name="packagesdir" location="${distdir}/Packages" />

@@ -293,3 +293,38 @@
   font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
   font-size: 0.82rem;
 }
+
+.subViewBar {
+  display: flex;
+  gap: 8px;
+  border-bottom: 1px solid var(--perc-border-color, #e2e8f0);
+  padding-bottom: 8px;
+}
+
+.subViewBtn {
+  padding: 6px 14px;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--perc-text-muted, #475569);
+  font: inherit;
+  font-size: 0.9rem;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.subViewBtn:hover {
+  background: var(--perc-surface-hover, #f1f5f9);
+  color: var(--perc-text-color, #0f172a);
+}
+
+.subViewBtnActive {
+  background: var(--perc-primary, #0284c7);
+  color: #ffffff;
+  font-weight: 600;
+}
+
+.subViewBtnActive:hover {
+  background: var(--perc-primary-hover, #0369a1);
+  color: #ffffff;
+}

@@ -50,7 +50,6 @@
         <module>modules/extensions-workflow</module>
         <module>modules/extensions-linkback</module>
         <module>modules/extensions-serverutils</module>
-        <module>PCM-PkgMgtUI</module>
         <module>modules/perc-common-ui-bundle</module>
         <module>modules/perc-openapi-generator-plugin</module>
         <module>WebUI</module>
@@ -147,7 +146,6 @@
              perc-tomcat-common (and peers) converge. 1.0.1 is documentation /
              jar-layout only; no semantic annotation change vs 1.0.0. -->
         <jspecify.version>1.0.1</jspecify.version>
-        <gwt.maven.plugin.version>2.10.0</gwt.maven.plugin.version>
         <!-- #548 default embedded replacement (bake-off primary); Derby retained for migration window -->
         <h2.version>2.4.240</h2.version>
         <hibernate.validator.version>8.0.1.Final</hibernate.validator.version>
@@ -508,32 +506,6 @@
                 <artifactId>mockito-junit-jupiter</artifactId>
                 <version>${mockito.version}</version>
                 <scope>test</scope>
-            </dependency>
-            <dependency>
-                <groupId>org.gwtproject</groupId>
-                <artifactId>gwt-servlet</artifactId>
-                <version>2.13.1</version>
-                <scope>runtime</scope>
-            </dependency>
-            <dependency>
-                <groupId>org.gwtproject</groupId>
-                <artifactId>gwt-user</artifactId>
-                <version>2.13.1</version>
-                <scope>provided</scope>
-            </dependency>
-            <dependency>
-                <groupId>com.smartgwt</groupId>
-                <artifactId>smartgwt</artifactId>
-                <version>14.1p</version>
-                <scope>system</scope>
-                <systemPath>${maven.multiModuleProjectDirectory}/PCM-PkgMgtUI/lib/smartgwt/smartgwt.jar</systemPath>
-            </dependency>
-            <dependency>
-                <groupId>com.smartgwt</groupId>
-                <artifactId>smartgwt-skins</artifactId>
-                <version>14.1p</version>
-                <scope>system</scope>
-                <systemPath>${maven.multiModuleProjectDirectory}/PCM-PkgMgtUI/lib/smartgwt/smartgwt-skins.jar</systemPath>
             </dependency>
             <dependency>
                 <groupId>cglib</groupId>
@@ -2272,11 +2244,6 @@
                     <groupId>org.apache.maven.plugins</groupId>
                     <artifactId>maven-war-plugin</artifactId>
                     <version>${maven.war.plugin.version}</version>
-                </plugin>
-                <plugin>
-                    <groupId>org.codehaus.mojo</groupId>
-                    <artifactId>gwt-maven-plugin</artifactId>
-                    <version>${gwt.maven.plugin.version}</version>
                 </plugin>
                 <plugin>
                     <groupId>org.codehaus.mojo</groupId>

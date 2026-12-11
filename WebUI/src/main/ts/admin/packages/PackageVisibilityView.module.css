@@ -1,0 +1,268 @@
+/*
+ * Copyright (c) 2026 Intersoft Data Labs, Inc.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+.container {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.topBar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.modeGroup {
+  display: inline-flex;
+  border: 1px solid var(--perc-border-color, #cbd5e1);
+  border-radius: 4px;
+  overflow: hidden;
+}
+
+.modeBtn {
+  padding: 6px 14px;
+  border: 0;
+  background: var(--perc-surface-bg, #ffffff);
+  color: var(--perc-text-color, #0f172a);
+  font: inherit;
+  font-size: 0.875rem;
+  cursor: pointer;
+}
+
+.modeBtn + .modeBtn {
+  border-left: 1px solid var(--perc-border-color, #cbd5e1);
+}
+
+.modeBtnActive {
+  background: var(--perc-primary, #0284c7);
+  color: #ffffff;
+  font-weight: 600;
+}
+
+.saveActions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.dirtyBadge {
+  display: inline-block;
+  padding: 3px 8px;
+  border-radius: 999px;
+  font-size: 0.78rem;
+  font-weight: 600;
+  background: #fef3c7;
+  color: #92400e;
+}
+
+.btn {
+  padding: 6px 12px;
+  border: 1px solid var(--perc-border-color, #cbd5e1);
+  border-radius: 4px;
+  background: var(--perc-surface-bg, #ffffff);
+  color: var(--perc-text-color, #0f172a);
+  font: inherit;
+  font-size: 0.875rem;
+  cursor: pointer;
+}
+
+.btn:hover:not(:disabled) {
+  background: var(--perc-surface-hover, #f1f5f9);
+}
+
+.btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.btnPrimary {
+  background: var(--perc-primary, #0284c7);
+  border-color: var(--perc-primary, #0284c7);
+  color: #ffffff;
+}
+
+.btnPrimary:hover:not(:disabled) {
+  background: var(--perc-primary-hover, #0369a1);
+}
+
+.feedbackSuccess,
+.feedbackError {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 14px;
+  border-radius: 4px;
+  font-size: 0.875rem;
+}
+
+.feedbackSuccess {
+  background: #ecfdf5;
+  border: 1px solid #a7f3d0;
+  color: #065f46;
+}
+
+.feedbackError {
+  background: #fef2f2;
+  border: 1px solid #fecaca;
+  color: #991b1b;
+}
+
+.splitLayout {
+  display: grid;
+  grid-template-columns: minmax(220px, 280px) 1fr;
+  gap: 16px;
+  align-items: start;
+}
+
+@media (max-width: 780px) {
+  .splitLayout {
+    grid-template-columns: 1fr;
+  }
+}
+
+.masterPane {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  border: 1px solid var(--perc-border-color, #cbd5e1);
+  border-radius: 4px;
+  padding: 10px;
+  background: var(--perc-surface-bg, #ffffff);
+}
+
+.paneHeading {
+  margin: 0;
+  font-size: 0.92rem;
+  font-weight: 600;
+}
+
+.filterInput {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 6px 10px;
+  border: 1px solid var(--perc-border-color, #cbd5e1);
+  border-radius: 4px;
+  font: inherit;
+  font-size: 0.875rem;
+}
+
+.masterList {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  max-height: 360px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.masterItemBtn {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  text-align: left;
+  padding: 7px 10px;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--perc-text-color, #0f172a);
+  font: inherit;
+  font-size: 0.875rem;
+  cursor: pointer;
+}
+
+.masterItemBtn:hover {
+  background: var(--perc-surface-hover, #f1f5f9);
+}
+
+.masterItemSelected {
+  background: #e0f2fe;
+  border-color: #7dd3fc;
+  font-weight: 600;
+}
+
+.countBadge {
+  font-size: 0.78rem;
+  color: var(--perc-text-muted, #475569);
+  background: #f1f5f9;
+  padding: 1px 6px;
+  border-radius: 999px;
+}
+
+.detailPane {
+  border: 1px solid var(--perc-border-color, #cbd5e1);
+  border-radius: 4px;
+  padding: 14px;
+  background: var(--perc-surface-bg, #ffffff);
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.dualList {
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
+  gap: 12px;
+  align-items: center;
+}
+
+@media (max-width: 680px) {
+  .dualList {
+    grid-template-columns: 1fr;
+  }
+}
+
+.listColumn {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.listLabel {
+  font-size: 0.85rem;
+  font-weight: 600;
+}
+
+.selectBox {
+  width: 100%;
+  min-height: 260px;
+  padding: 4px;
+  border: 1px solid var(--perc-border-color, #cbd5e1);
+  border-radius: 4px;
+  font: inherit;
+  font-size: 0.875rem;
+  background: var(--perc-surface-bg, #ffffff);
+}
+
+.transferControls {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.emptyText {
+  margin: 0;
+  color: var(--perc-text-muted, #475569);
+  font-size: 0.875rem;
+}
