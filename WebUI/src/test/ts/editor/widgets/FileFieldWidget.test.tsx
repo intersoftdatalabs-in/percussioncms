@@ -19,13 +19,16 @@ import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/re
 import React from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
+  applyFailedBinaryMeta,
   applyFileInputChange,
+  applyLoadedBinaryMeta,
   blobPreviewSrc,
   clearFileField,
   displayBinaryFileName,
   FileFieldWidget,
   previewUrlForPick,
   requestStoredDownload,
+  resolveInputTouchKind,
   saveBinaryDownload,
 } from "../../../../main/ts/editor/widgets/FileFieldWidget";
 import { ImageFieldWidget } from "../../../../main/ts/editor/widgets/ImageFieldWidget";
@@ -685,5 +688,53 @@ describe("FileFieldWidget", () => {
     fireEvent.click(screen.getByTestId("editor-file-download-fileB"));
     expect(downloadBinary).not.toHaveBeenCalled();
     expect(screen.getByTestId("editor-file-download-error-fileB")).toBeTruthy();
+  });
+
+  it("resolveInputTouchKind transitions pick, cancel, and clear states", () => {
+    const file = new File(["x"], "x.txt", { type: "text/plain" });
+    expect(resolveInputTouchKind(file, "none", false)).toBe("pick");
+    expect(resolveInputTouchKind(null, "pick", false)).toBe("none");
+    expect(resolveInputTouchKind(null, "clear", true)).toBe("clear");
+    expect(resolveInputTouchKind(null, "none", true)).toBe("none");
+  });
+
+  it("applyLoadedBinaryMeta and applyFailedBinaryMeta respect touchKindRef", () => {
+    const makeTargets = (touchKind: "none" | "pick" | "clear") => ({
+      storedPresent: { current: false },
+      touchKindRef: { current: touchKind },
+      onClearRef: { current: vi.fn() },
+      setStoredName: vi.fn(),
+      setPresent: vi.fn(),
+      setFilename: vi.fn(),
+      setPicked: vi.fn(),
+      setCleared: vi.fn(),
+      setReady: vi.fn(),
+    });
+
+    const tNone = makeTargets("none");
+    applyLoadedBinaryMeta(
+      { contentId: "1", field: "f", filename: "a<b>.pdf", contentType: "application/pdf", present: true },
+      tNone,
+    );
+    expect(tNone.storedPresent.current).toBe(true);
+    expect(tNone.setStoredName).toHaveBeenCalledWith("ab.pdf");
+    expect(tNone.setFilename).toHaveBeenCalledWith("ab.pdf");
+    expect(tNone.setReady).toHaveBeenCalledWith(true);
+
+    const tClear = makeTargets("clear");
+    applyLoadedBinaryMeta(
+      { contentId: "1", field: "f", filename: "a.pdf", contentType: "application/pdf", present: true },
+      tClear,
+    );
+    expect(tClear.onClearRef.current).toHaveBeenCalledWith(true);
+    expect(tClear.setFilename).not.toHaveBeenCalled();
+    expect(tClear.setReady).toHaveBeenCalledWith(true);
+
+    const tFailPick = makeTargets("pick");
+    applyFailedBinaryMeta(tFailPick);
+    expect(tFailPick.storedPresent.current).toBe(false);
+    expect(tFailPick.setStoredName).toHaveBeenCalledWith("");
+    expect(tFailPick.setFilename).not.toHaveBeenCalled();
+    expect(tFailPick.setReady).toHaveBeenCalledWith(true);
   });
 });

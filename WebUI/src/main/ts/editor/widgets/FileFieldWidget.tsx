@@ -265,6 +265,133 @@ export interface FileFieldWidgetProps {
   onClear?: (hadStored: boolean) => void;
 }
 
+export type BinaryTouchKind = "none" | "pick" | "clear";
+
+export interface BinaryMetaSyncTargets {
+  storedPresent: React.RefObject<boolean>;
+  touchKindRef: React.RefObject<BinaryTouchKind>;
+  onClearRef: React.RefObject<((hadStored: boolean) => void) | undefined>;
+  setStoredName: (value: string) => void;
+  setPresent: (value: boolean) => void;
+  setFilename: (value: string) => void;
+  setPicked: (value: boolean) => void;
+  setCleared: (value: boolean) => void;
+  setReady: (value: boolean) => void;
+}
+
+/**
+ * Applies resolved binary metadata into widget state without clobbering
+ * earlier local user picks or clears (#8050, #8054).
+ */
+export function applyLoadedBinaryMeta(
+  meta: ItemEditorBinaryMeta,
+  targets: BinaryMetaSyncTargets,
+): void {
+  const hasStored = Boolean(meta.present);
+  const storedDisplay = displayBinaryFileName(meta.filename);
+  targets.storedPresent.current = hasStored;
+  if (targets.touchKindRef.current === "clear") {
+    if (hasStored) {
+      targets.onClearRef.current?.(true);
+    }
+    targets.setReady(true);
+    return;
+  }
+  targets.setStoredName(storedDisplay);
+  targets.setPresent(hasStored);
+  if (targets.touchKindRef.current === "none") {
+    targets.setFilename(storedDisplay);
+    targets.setPicked(false);
+    targets.setCleared(false);
+  }
+  targets.setReady(true);
+}
+
+/**
+ * Resets stored-binary metadata when {@code loadMeta} fails while preserving
+ * any local user pick or clear (#8050, #8054).
+ */
+export function applyFailedBinaryMeta(targets: BinaryMetaSyncTargets): void {
+  targets.storedPresent.current = false;
+  targets.setStoredName("");
+  targets.setPresent(false);
+  if (targets.touchKindRef.current === "none") {
+    targets.setFilename("");
+    targets.setPicked(false);
+    targets.setCleared(false);
+  }
+  targets.setReady(true);
+}
+
+/**
+ * Computes the next local touch kind when the file input changes.
+ */
+export function resolveInputTouchKind(
+  file: File | null,
+  currentKind: BinaryTouchKind,
+  cleared: boolean,
+): BinaryTouchKind {
+  if (file !== null) {
+    return "pick";
+  }
+  if (currentKind !== "clear" && !cleared) {
+    return "none";
+  }
+  return currentKind;
+}
+
+function useBinaryMetaLoader(
+  itemId: string,
+  name: string,
+  loadMeta: (itemId: string, field: string) => Promise<ItemEditorBinaryMeta>,
+  targets: BinaryMetaSyncTargets,
+): void {
+  const targetsRef = useRef(targets);
+  targetsRef.current = targets;
+
+  useEffect(() => {
+    let cancelled = false;
+    targetsRef.current.touchKindRef.current = "none";
+    void loadMeta(itemId, name)
+      .then((meta) => {
+        if (!cancelled) {
+          applyLoadedBinaryMeta(meta, targetsRef.current);
+        }
+      })
+      .catch(() => {
+        if (!cancelled) {
+          applyFailedBinaryMeta(targetsRef.current);
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [itemId, name, loadMeta]);
+}
+
+function usePreviewUrlRevoke(previewUrl: string | null): void {
+  useEffect(() => {
+    return () => {
+      if (previewUrl) {
+        URL.revokeObjectURL(previewUrl);
+      }
+    };
+  }, [previewUrl]);
+}
+
+function useDomTextSync(
+  elRef: React.RefObject<HTMLSpanElement | null>,
+  text: string,
+): void {
+  useEffect(() => {
+    const el = elRef.current;
+    if (el) {
+      // textContent, not JSX/HTML — closes js/xss-through-dom on File.name
+      el.textContent = text; // codeql[js/xss-through-dom]
+    }
+  }, [elRef, text]);
+}
+
 export function FileFieldWidget({
   itemId,
   name,
@@ -289,71 +416,76 @@ export function FileFieldWidget({
   const nameEl = useRef<HTMLSpanElement>(null);
   const inputEl = useRef<HTMLInputElement>(null);
   const storedPresent = useRef(false);
-  const touchKindRef = useRef<"none" | "pick" | "clear">("none");
+  const touchKindRef = useRef<BinaryTouchKind>("none");
   const onClearRef = useRef(onClear);
   onClearRef.current = onClear;
 
-  useEffect(() => {
-    let cancelled = false;
-    touchKindRef.current = "none";
-    void loadMeta(itemId, name)
-      .then((meta) => {
-        if (!cancelled) {
-          const hasStored = Boolean(meta.present);
-          const storedDisplay = displayBinaryFileName(meta.filename);
-          storedPresent.current = hasStored;
-          if (touchKindRef.current === "clear") {
-            if (hasStored) {
-              onClearRef.current?.(true);
-            }
-          } else {
-            setStoredName(storedDisplay);
-            setPresent(hasStored);
-            if (touchKindRef.current === "none") {
-              setFilename(storedDisplay);
-              setPicked(false);
-              setCleared(false);
-            }
-          }
-          setReady(true);
-        }
-      })
-      .catch(() => {
-        if (!cancelled) {
-          storedPresent.current = false;
-          setStoredName("");
-          setPresent(false);
-          if (touchKindRef.current === "none") {
-            setFilename("");
-            setPicked(false);
-            setCleared(false);
-          }
-          setReady(true);
-        }
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [itemId, name, loadMeta]);
+  useBinaryMetaLoader(itemId, name, loadMeta, {
+    storedPresent,
+    touchKindRef,
+    onClearRef,
+    setStoredName,
+    setPresent,
+    setFilename,
+    setPicked,
+    setCleared,
+    setReady,
+  });
+  usePreviewUrlRevoke(previewUrl);
 
-  useEffect(() => {
-    return () => {
-      if (previewUrl) {
-        URL.revokeObjectURL(previewUrl);
-      }
-    };
-  }, [previewUrl]);
-
-  const nameLabel =
-    filename || message(preview ? EDITOR_MSG.IMAGE_NONE : EDITOR_MSG.FILE_NONE);
+  const emptyLabel = message(preview ? EDITOR_MSG.IMAGE_NONE : EDITOR_MSG.FILE_NONE);
+  const nameLabel = filename || emptyLabel;
   const showClear = !readOnly && ((present && !cleared) || picked);
-  useEffect(() => {
-    const el = nameEl.current;
-    if (el) {
-      // textContent, not JSX/HTML — closes js/xss-through-dom on File.name
-      el.textContent = nameLabel; // codeql[js/xss-through-dom]
-    }
-  }, [nameLabel]);
+  const safePreviewSrc = blobPreviewSrc(previewUrl);
+  useDomTextSync(nameEl, nameLabel);
+
+  const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>): void => {
+    const file = e.target.files?.[0] ?? null;
+    touchKindRef.current = resolveInputTouchKind(file, touchKindRef.current, cleared);
+    applyFileInputChange({
+      file,
+      preview,
+      previousPreviewUrl: previewUrl,
+      storedHasBinary: storedPresent.current,
+      cleared,
+      storedName,
+      onFile,
+      setFilename,
+      setPicked,
+      setCleared,
+      setPreviewUrl,
+    });
+  };
+
+  const handleDownloadClick = (): void => {
+    requestStoredDownload({
+      itemId,
+      field: name,
+      storedName,
+      filename,
+      present,
+      downloadBinary,
+      setDownloadError,
+    });
+  };
+
+  const handleClearClick = (): void => {
+    touchKindRef.current = "clear";
+    clearFileField({
+      input: inputEl.current,
+      previewUrl,
+      hadStored: storedPresent.current && !cleared,
+      onFile,
+      onClear,
+      setFilename,
+      setStoredName,
+      setPresent,
+      setPicked,
+      setCleared,
+      setDownloadError,
+      setPreviewUrl,
+    });
+  };
 
   return (
     <div className={styles.binary} data-testid={`editor-field-${name}`} data-editor-kind={preview ? "image" : "file"}>
@@ -368,38 +500,18 @@ export function FileFieldWidget({
         aria-label={message(preview ? EDITOR_MSG.IMAGE_CHOOSE : EDITOR_MSG.FILE_CHOOSE)}
         aria-invalid={invalid ? true : undefined}
         aria-describedby={describedById}
-        onChange={(e) => {
-          const file = e.target.files?.[0] ?? null;
-          if (file !== null) {
-            touchKindRef.current = "pick";
-          } else if (touchKindRef.current !== "clear" && !cleared) {
-            touchKindRef.current = "none";
-          }
-          applyFileInputChange({
-            file,
-            preview,
-            previousPreviewUrl: previewUrl,
-            storedHasBinary: storedPresent.current,
-            cleared,
-            storedName,
-            onFile,
-            setFilename,
-            setPicked,
-            setCleared,
-            setPreviewUrl,
-          });
-        }}
+        onChange={handleFileChange}
       />
       <span
         ref={nameEl}
         className={styles.fileName}
         data-testid={`editor-file-name-${name}`}
       />
-      {blobPreviewSrc(previewUrl) ? (
+      {safePreviewSrc ? (
         <img
           className={styles.imagePreview}
           data-testid={`editor-image-preview-${name}`}
-          src={blobPreviewSrc(previewUrl)} // codeql[js/xss-through-dom]
+          src={safePreviewSrc} // codeql[js/xss-through-dom]
           alt=""
         />
       ) : null}
@@ -409,17 +521,7 @@ export function FileFieldWidget({
         data-testid={`editor-file-download-${name}`}
         disabled={!ready}
         aria-label={message(EDITOR_MSG.FILE_DOWNLOAD)}
-        onClick={() => {
-          requestStoredDownload({
-            itemId,
-            field: name,
-            storedName,
-            filename,
-            present,
-            downloadBinary,
-            setDownloadError,
-          });
-        }}
+        onClick={handleDownloadClick}
       >
         {message(EDITOR_MSG.FILE_DOWNLOAD)}
       </button>
@@ -429,23 +531,7 @@ export function FileFieldWidget({
           className={styles.fileClear}
           data-testid={`editor-file-clear-${name}`}
           aria-label={message(EDITOR_MSG.FILE_CLEAR)}
-          onClick={() => {
-            touchKindRef.current = "clear";
-            clearFileField({
-              input: inputEl.current,
-              previewUrl,
-              hadStored: storedPresent.current && !cleared,
-              onFile,
-              onClear,
-              setFilename,
-              setStoredName,
-              setPresent,
-              setPicked,
-              setCleared,
-              setDownloadError,
-              setPreviewUrl,
-            });
-          }}
+          onClick={handleClearClick}
         >
           {message(EDITOR_MSG.FILE_CLEAR)}
         </button>
