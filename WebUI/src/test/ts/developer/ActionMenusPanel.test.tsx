@@ -96,7 +96,7 @@ describe("ActionMenusPanel", () => {
     // load the single-shot getBy raced the render (#7338).
     await waitFor(() => {
       expect(screen.getByTestId("developer-am-params-table")).toBeTruthy();
-      expect(screen.getByTestId("developer-am-save")).toBeTruthy();
+      expect(screen.getByTestId("developer-am-lock-save")).toBeTruthy();
       expect(screen.getByTestId("developer-am-delete")).toBeTruthy();
     });
     fireEvent.click(screen.getByTestId("developer-am-back"));

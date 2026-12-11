@@ -811,6 +811,7 @@ describe("PipelineDetailPanel", () => {
     await waitFor(() => {
       expect(screen.getByTestId("developer-pipe-http")).toBeTruthy();
     });
+    fireEvent.click(screen.getByTestId("developer-pipe-lock-edit"));
     const url = screen.getByTestId("developer-pipe-http-url") as HTMLInputElement;
     expect(url.value).toContain("pipeline-http-fixture");
     fireEvent.click(screen.getByTestId("developer-pipe-http-save"));
@@ -841,6 +842,7 @@ describe("PipelineDetailPanel", () => {
     await waitFor(() => {
       expect(screen.getByTestId("developer-pipe-http-url")).toBeTruthy();
     });
+    fireEvent.click(screen.getByTestId("developer-pipe-lock-edit"));
     fireEvent.change(screen.getByTestId("developer-pipe-http-url"), {
       target: { value: "   " },
     });
@@ -896,6 +898,7 @@ describe("PipelineDetailPanel", () => {
     await waitFor(() => {
       expect(screen.getByTestId("developer-pipe-http-headers")).toBeTruthy();
     });
+    fireEvent.click(screen.getByTestId("developer-pipe-lock-edit"));
     fireEvent.change(screen.getByTestId("developer-pipe-http-headers"), {
       target: { value: "X-Pipe-Test: yes" },
     });
@@ -1004,6 +1007,7 @@ describe("PipelineDetailPanel", () => {
     await waitFor(() => {
       expect(screen.getByTestId("developer-pipe-datasource")).toBeTruthy();
     });
+    fireEvent.click(screen.getByTestId("developer-pipe-lock-edit"));
     fireEvent.change(screen.getByTestId("developer-pipe-datasource-id"), {
       target: { value: "cms" },
     });
@@ -1027,6 +1031,7 @@ describe("PipelineDetailPanel", () => {
     await waitFor(() => {
       expect(screen.getByTestId("developer-pipe-datasource-id")).toBeTruthy();
     });
+    fireEvent.click(screen.getByTestId("developer-pipe-lock-edit"));
     fireEvent.change(screen.getByTestId("developer-pipe-datasource-id"), {
       target: { value: "   " },
     });
@@ -1060,6 +1065,7 @@ describe("PipelineDetailPanel", () => {
     await waitFor(() => {
       expect(screen.getByTestId("developer-pipe-datasource-test")).toBeTruthy();
     });
+    fireEvent.click(screen.getByTestId("developer-pipe-lock-edit"));
     fireEvent.change(screen.getByTestId("developer-pipe-datasource-id"), {
       target: { value: "cms" },
     });
@@ -1091,6 +1097,7 @@ describe("PipelineDetailPanel", () => {
     await waitFor(() => {
       expect(screen.getByTestId("developer-pipe-datasource-delete")).toBeTruthy();
     });
+    fireEvent.click(screen.getByTestId("developer-pipe-lock-edit"));
     fireEvent.click(screen.getByTestId("developer-pipe-datasource-delete"));
     await waitFor(() => {
       expect(deleteDatasourceBackend).toHaveBeenCalledWith(
@@ -1141,6 +1148,7 @@ describe("PipelineDetailPanel", () => {
     await waitFor(() => {
       expect(screen.getByTestId("developer-pipe-webhook")).toBeTruthy();
     });
+    fireEvent.click(screen.getByTestId("developer-pipe-lock-edit"));
     const pre = screen.getByTestId("developer-pipe-webhook-pre") as HTMLInputElement;
     expect(pre.value).toContain("pipeline-webhook-fixture");
     fireEvent.click(screen.getByTestId("developer-pipe-webhook-save"));
@@ -1164,6 +1172,7 @@ describe("PipelineDetailPanel", () => {
     await waitFor(() => {
       expect(screen.getByTestId("developer-pipe-webhook-pre")).toBeTruthy();
     });
+    fireEvent.click(screen.getByTestId("developer-pipe-lock-edit"));
     fireEvent.change(screen.getByTestId("developer-pipe-webhook-pre"), {
       target: { value: "   " },
     });
@@ -1223,6 +1232,7 @@ describe("PipelineDetailPanel", () => {
     await waitFor(() => {
       expect(screen.getByTestId("developer-pipe-mapper")).toBeTruthy();
     });
+    fireEvent.click(screen.getByTestId("developer-pipe-lock-edit"));
     fireEvent.change(screen.getByTestId("developer-pipe-mapper-doc-0"), {
       target: { value: "itemSku" },
     });
@@ -1271,6 +1281,7 @@ describe("PipelineDetailPanel", () => {
         (screen.getByTestId("developer-pipe-mapper-doc-0") as HTMLInputElement).value,
       ).toBe("itemSku");
     });
+    fireEvent.click(screen.getByTestId("developer-pipe-lock-edit"));
     expect(
       (screen.getByTestId("developer-pipe-mapper-backend-1") as HTMLInputElement).value,
     ).toBe("name");
@@ -1300,6 +1311,7 @@ describe("PipelineDetailPanel", () => {
     await waitFor(() => {
       expect(screen.getByTestId("developer-pipe-mapper-doc-0")).toBeTruthy();
     });
+    fireEvent.click(screen.getByTestId("developer-pipe-lock-edit"));
     fireEvent.click(screen.getByTestId("developer-pipe-mapper-save"));
     await waitFor(() => {
       expect(screen.getByTestId("developer-pipe-mapper-error").textContent).toBe(
@@ -1315,6 +1327,7 @@ describe("PipelineDetailPanel", () => {
     await waitFor(() => {
       expect(screen.getByTestId("developer-pipe-updater")).toBeTruthy();
     });
+    fireEvent.click(screen.getByTestId("developer-pipe-lock-edit"));
     // IR-settle gate (#7580): the updater flags reset when the pipeline IR
     // arrives after detail, so toggling before the IR sync flushes risks a
     // late sync wiping the toggles under full-suite load (the cycle-verify
@@ -1418,6 +1431,7 @@ describe("PipelineDetailPanel", () => {
           .checked,
       ).toBe(true);
     });
+    fireEvent.click(screen.getByTestId("developer-pipe-lock-edit"));
     expect(
       (screen.getByTestId("developer-pipe-updater-key-columns") as HTMLInputElement)
         .value,
@@ -1473,6 +1487,7 @@ describe("PipelineDetailPanel", () => {
     await waitFor(() => {
       expect(screen.getByTestId("developer-pipe-updater")).toBeTruthy();
     });
+    fireEvent.click(screen.getByTestId("developer-pipe-lock-edit"));
     // IR-settle gate (#7580): same late-sync wipe risk as the updater-policy
     // save above — the flags reset when the pipeline IR arrives, so gate on
     // the IR meta before toggling and read back before saving.
@@ -1550,6 +1565,7 @@ describe("PipelineDetailPanel", () => {
     await waitFor(() => {
       expect(screen.getByTestId("developer-pipe-updater")).toBeTruthy();
     });
+    fireEvent.click(screen.getByTestId("developer-pipe-lock-edit"));
     fireEvent.change(screen.getByTestId("developer-pipe-updater-key-columns"), {
       target: { value: "nope_col" },
     });
@@ -1588,6 +1604,7 @@ describe("PipelineDetailPanel", () => {
     await waitFor(() => {
       expect(screen.getByTestId("developer-pipe-updater")).toBeTruthy();
     });
+    fireEvent.click(screen.getByTestId("developer-pipe-lock-edit"));
     fireEvent.change(screen.getByTestId("developer-pipe-updater-key-columns"), {
       target: { value: "sku,,name" },
     });
@@ -1606,6 +1623,7 @@ describe("PipelineDetailPanel", () => {
     await waitFor(() => {
       expect(screen.getByTestId("developer-pipe-updater")).toBeTruthy();
     });
+    fireEvent.click(screen.getByTestId("developer-pipe-lock-edit"));
     fireEvent.change(screen.getByTestId("developer-pipe-updater-key-columns"), {
       target: { value: "," },
     });
@@ -1630,6 +1648,7 @@ describe("PipelineDetailPanel", () => {
     await waitFor(() => {
       expect(screen.getByTestId("developer-pipe-updater")).toBeTruthy();
     });
+    fireEvent.click(screen.getByTestId("developer-pipe-lock-edit"));
     fireEvent.change(screen.getByTestId("developer-pipe-updater-key-columns"), {
       target: { value: "   " },
     });
@@ -1651,6 +1670,7 @@ describe("PipelineDetailPanel", () => {
     await waitFor(() => {
       expect(screen.getByTestId("developer-pipe-tx-scope")).toBeTruthy();
     });
+    fireEvent.click(screen.getByTestId("developer-pipe-lock-edit"));
     fireEvent.change(screen.getByTestId("developer-pipe-tx-scope-mode"), {
       target: { value: "all" },
     });
@@ -1701,6 +1721,7 @@ describe("PipelineDetailPanel", () => {
     await waitFor(() => {
       expect(screen.getByTestId("developer-pipe-tx-scope")).toBeTruthy();
     });
+    fireEvent.click(screen.getByTestId("developer-pipe-lock-edit"));
     fireEvent.click(screen.getByTestId("developer-pipe-tx-scope-save"));
     await waitFor(() => {
       expect(screen.getByTestId("developer-pipe-tx-scope-error").textContent).toContain(
@@ -1715,6 +1736,7 @@ describe("PipelineDetailPanel", () => {
     await waitFor(() => {
       expect(screen.getByTestId("developer-pipe-binary")).toBeTruthy();
     });
+    fireEvent.click(screen.getByTestId("developer-pipe-lock-edit"));
     const path = screen.getByTestId("developer-pipe-binary-path") as HTMLInputElement;
     expect(path.value).toBe("pipeline-binary-fixture");
     fireEvent.click(screen.getByTestId("developer-pipe-binary-save"));
@@ -1749,6 +1771,7 @@ describe("PipelineDetailPanel", () => {
     await waitFor(() => {
       expect(screen.getByTestId("developer-pipe-binary-path")).toBeTruthy();
     });
+    fireEvent.click(screen.getByTestId("developer-pipe-lock-edit"));
     fireEvent.change(screen.getByTestId("developer-pipe-binary-path"), {
       target: { value: "   " },
     });
@@ -1788,6 +1811,7 @@ describe("PipelineDetailPanel", () => {
     await waitFor(() => {
       expect(screen.getByTestId("developer-pipe-result-page")).toBeTruthy();
     });
+    fireEvent.click(screen.getByTestId("developer-pipe-lock-edit"));
     const uri = screen.getByTestId("developer-pipe-result-page-uri") as HTMLInputElement;
     fireEvent.change(uri, { target: { value: "file:pages/result.xsl" } });
     fireEvent.click(screen.getByTestId("developer-pipe-result-page-save"));
@@ -1820,6 +1844,7 @@ describe("PipelineDetailPanel", () => {
     await waitFor(() => {
       expect(screen.getByTestId("developer-pipe-result-page")).toBeTruthy();
     });
+    fireEvent.click(screen.getByTestId("developer-pipe-lock-edit"));
     const uri = screen.getByTestId("developer-pipe-result-page-uri") as HTMLInputElement;
     expect(uri.value).toBe("pipeline-xsl-result-fixture");
     fireEvent.click(screen.getByTestId("developer-pipe-result-page-save"));
@@ -1866,6 +1891,7 @@ describe("PipelineDetailPanel", () => {
     await waitFor(() => {
       expect(screen.getByTestId("developer-pipe-result-page-clear")).toBeTruthy();
     });
+    fireEvent.click(screen.getByTestId("developer-pipe-lock-edit"));
     fireEvent.click(screen.getByTestId("developer-pipe-result-page-clear"));
     await waitFor(() => {
       expect(putResultPage).toHaveBeenCalledWith("sys_cmpDocuments", "contenteditor", {
@@ -1969,6 +1995,7 @@ describe("PipelineDetailPanel", () => {
     await waitFor(() => {
       expect(screen.getByTestId("developer-pipe-result-page-uri")).toBeTruthy();
     });
+    fireEvent.click(screen.getByTestId("developer-pipe-lock-edit"));
     fireEvent.change(screen.getByTestId("developer-pipe-result-page-uri"), {
       target: { value: "   " },
     });
@@ -2017,6 +2044,7 @@ describe("PipelineDetailPanel", () => {
     await waitFor(() => {
       expect(screen.getByTestId("developer-pipe-tracing")).toBeTruthy();
     });
+    fireEvent.click(screen.getByTestId("developer-pipe-lock-edit"));
     // IR-settle gate (#7580): the tracing flag is derived from the pipeline
     // IR when it arrives, so the same late-sync wipe applies — gate on the
     // IR meta before toggling and read back before saving.
@@ -2062,6 +2090,7 @@ describe("PipelineDetailPanel", () => {
     await waitFor(() => {
       expect(screen.getByTestId("developer-pipe-filter")).toBeTruthy();
     });
+    fireEvent.click(screen.getByTestId("developer-pipe-lock-edit"));
     fireEvent.click(screen.getByTestId("developer-pipe-filter-save"));
     await waitFor(() => {
       expect(putFilterGroup).toHaveBeenCalledWith(
@@ -2086,6 +2115,7 @@ describe("PipelineDetailPanel", () => {
     await waitFor(() => {
       expect(screen.getByTestId("developer-pipe-filter-pred-0-left")).toBeTruthy();
     });
+    fireEvent.click(screen.getByTestId("developer-pipe-lock-edit"));
     fireEvent.change(screen.getByTestId("developer-pipe-filter-pred-0-left"), {
       target: { value: "   " },
     });
@@ -2497,8 +2527,8 @@ describe("PipelineDetailPanel", () => {
     renderDetail(true);
     await waitFor(() => {
       expect(screen.getByTestId("developer-pipe-pager")).toBeTruthy();
+      expect(getPager).toHaveBeenCalledWith("sys_cmpDocuments", "contenteditor");
     });
-    expect(getPager).toHaveBeenCalledWith("sys_cmpDocuments", "contenteditor");
     await waitFor(() => {
       expect(screen.getByTestId("developer-pipe-pager-values")).toBeTruthy();
     });
@@ -2579,5 +2609,29 @@ describe("PipelineDetailPanel", () => {
 
     fireEvent.click(screen.getByTestId("developer-pipe-tab-runtime"));
     expect(screen.getByTestId("developer-pipe-tabpanel-runtime")).not.toHaveAttribute("hidden");
+  });
+  it("gates stage editors behind Edit, opens lock toast, and releases on Save/Cancel (#8045)", async () => {
+    getApplicationDetail.mockResolvedValue(sampleDetail);
+    renderDetail(true);
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-pipe-lock-edit")).toBeTruthy();
+    });
+    expect(screen.getByTestId("developer-pipe-http-save")).toBeDisabled();
+    fireEvent.click(screen.getByTestId("developer-pipe-lock-edit"));
+    expect(screen.getByTestId("developer-pipe-http-save")).not.toBeDisabled();
+
+    fireEvent.click(screen.getByTestId("developer-pipe-lock-icon"));
+    expect(screen.getByTestId("developer-pipe-lock-toast")).toBeTruthy();
+
+    fireEvent.click(screen.getByTestId("developer-pipe-lock-save"));
+    expect(screen.getByTestId("developer-pipe-http-save")).toBeDisabled();
+    expect(screen.getByTestId("developer-pipe-lifecycle-notice").textContent).toBe(
+      DEV_MSG.LOCK_SAVED_RELEASED,
+    );
+
+    fireEvent.click(screen.getByTestId("developer-pipe-lock-edit"));
+    expect(screen.getByTestId("developer-pipe-http-save")).not.toBeDisabled();
+    fireEvent.click(screen.getByTestId("developer-pipe-lock-cancel"));
+    expect(screen.getByTestId("developer-pipe-http-save")).toBeDisabled();
   });
 });

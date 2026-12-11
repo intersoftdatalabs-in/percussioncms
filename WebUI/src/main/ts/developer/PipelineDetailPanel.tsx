@@ -90,6 +90,12 @@ import { panelErrMsg } from "./errors";
 import { DEV_MSG } from "./messages";
 import { CatalogConfirmDialog } from "./CatalogConfirmDialog";
 import {
+  DeveloperLockToolbar,
+  extractLockLocker,
+  type DeveloperLockConflict,
+  type DeveloperLockInfo,
+} from "./DeveloperLockToolbar";
+import {
   DeveloperObjectEditor,
   type DeveloperObjectTab,
 } from "./DeveloperObjectEditor";
@@ -774,7 +780,11 @@ export function PipelineDetailPanel({
   /** Optional catalog-sync hook: drops the deleted row without a refetch. */
   onDeleted?: (name: string) => void;
 }): React.ReactElement {
-  const { isAdmin } = useSpaBootstrap();
+  const bootstrap = useSpaBootstrap();
+  const isAdmin = bootstrap.isAdmin;
+  const [heldLock, setHeldLock] = useState(false);
+  const [lockInfo, setLockInfo] = useState<DeveloperLockInfo | null>(null);
+  const [lockConflict, setLockConflict] = useState<DeveloperLockConflict | null>(null);
   const [activeTab, setActiveTab] = useState<string>("overview");
   useDeveloperDetailActive(true);
   const [detail, setDetail] = useState<ApplicationDetail | null>(null);
@@ -892,6 +902,9 @@ export function PipelineDetailPanel({
     let cancelled = false;
     mountedRef.current = true;
     setDetail(null);
+    setHeldLock(false);
+    setLockInfo(null);
+    setLockConflict(null);
     setError(null);
     setActionError(null);
     setNotice(null);
@@ -2244,6 +2257,42 @@ export function PipelineDetailPanel({
     problems.status === "ready" ? problems.result.problems || [] : [];
   const irResources = ir?.resources || [];
 
+  const fieldsLocked = !heldLock;
+
+  function handleEdit(): void {
+    if (!isAdmin || detail == null || busy || inflight.current) return;
+    setError(null);
+    setNotice(null);
+    setActionError(null);
+    setLockConflict(null);
+    setHeldLock(true);
+    setLockInfo((prev) => ({
+      locker: (bootstrap.userName || "").trim() || null,
+      lockAcquiredTime: new Date().toISOString(),
+      lastSaveTime: prev?.lastSaveTime ?? null,
+    }));
+  }
+
+  function handleCancelEdit(): void {
+    if (busy || inflight.current) return;
+    setHeldLock(false);
+    setLockConflict(null);
+    setLockInfo((prev) =>
+      prev?.lastSaveTime ? { lastSaveTime: prev.lastSaveTime } : null,
+    );
+    setActionError(null);
+    setNotice(DEV_MSG.LOCK_EDIT_DISCARDED);
+  }
+
+  function handleToolbarSave(): void {
+    if (!heldLock || busy || inflight.current) return;
+    const savedAt = new Date().toISOString();
+    setHeldLock(false);
+    setLockConflict(null);
+    setLockInfo((prev) => ({ ...(prev ?? {}), lastSaveTime: savedAt }));
+    setNotice(DEV_MSG.LOCK_SAVED_RELEASED);
+  }
+
   const lifecycleToolbar =
     detail && isAdmin ? (
       <div
@@ -2596,7 +2645,7 @@ export function PipelineDetailPanel({
                   data-testid="developer-pipe-http-adapter"
                   value={httpAdapter}
                   onChange={(e) => setHttpAdapter(e.target.value)}
-                  disabled={httpBusy}
+                  disabled={fieldsLocked || httpBusy}
                   style={{ ...textInput, maxWidth: "240px" }}
                 >
                   <option value="HTTP">{DEV_MSG.PIPE_HTTP_ADAPTER_HTTP}</option>
@@ -2612,7 +2661,7 @@ export function PipelineDetailPanel({
                   data-testid="developer-pipe-http-url"
                   value={httpUrl}
                   onChange={(e) => setHttpUrl(e.target.value)}
-                  disabled={httpBusy}
+                  disabled={fieldsLocked || httpBusy}
                   style={textInput}
                   placeholder={DEV_MSG.PIPE_HTTP_URL_PLACEHOLDER}
                   autoComplete="off"
@@ -2627,7 +2676,7 @@ export function PipelineDetailPanel({
                   data-testid="developer-pipe-http-headers"
                   value={httpHeadersText}
                   onChange={(e) => setHttpHeadersText(e.target.value)}
-                  disabled={httpBusy}
+                  disabled={fieldsLocked || httpBusy}
                   style={jsonTextarea}
                   placeholder={DEV_MSG.PIPE_HTTP_HEADERS_PLACEHOLDER}
                   spellCheck={false}
@@ -2645,7 +2694,7 @@ export function PipelineDetailPanel({
                   data-testid="developer-pipe-http-params"
                   value={httpParamsText}
                   onChange={(e) => setHttpParamsText(e.target.value)}
-                  disabled={httpBusy}
+                  disabled={fieldsLocked || httpBusy}
                   style={jsonTextarea}
                   placeholder={DEV_MSG.PIPE_HTTP_PARAMS_PLACEHOLDER}
                   spellCheck={false}
@@ -2663,7 +2712,7 @@ export function PipelineDetailPanel({
                   data-testid="developer-pipe-http-response-path"
                   value={responsePath}
                   onChange={(e) => setResponsePath(e.target.value)}
-                  disabled={httpBusy}
+                  disabled={fieldsLocked || httpBusy}
                   style={textInput}
                   placeholder={DEV_MSG.PIPE_HTTP_RESPONSE_PATH_PLACEHOLDER}
                   autoComplete="off"
@@ -2676,7 +2725,7 @@ export function PipelineDetailPanel({
                 type="button"
                 data-testid="developer-pipe-http-save"
                 aria-label={DEV_MSG.PIPE_HTTP_SAVE}
-                disabled={httpBusy}
+                disabled={fieldsLocked || httpBusy}
                 onClick={() => void onSaveHttpTank()}
                 style={httpBusy ? disabledPrimary : primaryButton}
               >
@@ -2718,7 +2767,7 @@ export function PipelineDetailPanel({
                   data-testid="developer-pipe-datasource-id"
                   value={dsId}
                   onChange={(e) => setDsId(e.target.value)}
-                  disabled={dsBusy}
+                  disabled={fieldsLocked || dsBusy}
                   style={textInput}
                   placeholder={DEV_MSG.PIPE_DATASOURCE_ID_PLACEHOLDER}
                   autoComplete="off"
@@ -2729,7 +2778,7 @@ export function PipelineDetailPanel({
                   type="button"
                   data-testid="developer-pipe-datasource-save"
                   aria-label={DEV_MSG.PIPE_DATASOURCE_SAVE}
-                  disabled={dsBusy}
+                  disabled={fieldsLocked || dsBusy}
                   onClick={() => void onSaveDatasourceBackend()}
                   style={dsBusy ? disabledPrimary : primaryButton}
                 >
@@ -2739,7 +2788,7 @@ export function PipelineDetailPanel({
                   type="button"
                   data-testid="developer-pipe-datasource-test"
                   aria-label={DEV_MSG.PIPE_DATASOURCE_TEST}
-                  disabled={dsBusy}
+                  disabled={fieldsLocked || dsBusy}
                   onClick={() => void onTestDatasourceBackend()}
                   style={dsBusy ? disabledPrimary : primaryButton}
                 >
@@ -2749,7 +2798,7 @@ export function PipelineDetailPanel({
                   type="button"
                   data-testid="developer-pipe-datasource-delete"
                   aria-label={DEV_MSG.PIPE_DATASOURCE_DELETE}
-                  disabled={dsBusy}
+                  disabled={fieldsLocked || dsBusy}
                   onClick={() => void onDeleteDatasourceBackend()}
                   style={dsBusy ? disabledPrimary : primaryButton}
                 >
@@ -2792,7 +2841,7 @@ export function PipelineDetailPanel({
                   data-testid="developer-pipe-webhook-pre"
                   value={webhookPreUrl}
                   onChange={(e) => setWebhookPreUrl(e.target.value)}
-                  disabled={webhookBusy}
+                  disabled={fieldsLocked || webhookBusy}
                   style={textInput}
                   placeholder={DEV_MSG.PIPE_WEBHOOK_URL_PLACEHOLDER}
                   autoComplete="off"
@@ -2807,7 +2856,7 @@ export function PipelineDetailPanel({
                   data-testid="developer-pipe-webhook-post"
                   value={webhookPostUrl}
                   onChange={(e) => setWebhookPostUrl(e.target.value)}
-                  disabled={webhookBusy}
+                  disabled={fieldsLocked || webhookBusy}
                   style={textInput}
                   placeholder={DEV_MSG.PIPE_WEBHOOK_URL_PLACEHOLDER}
                   autoComplete="off"
@@ -2817,7 +2866,7 @@ export function PipelineDetailPanel({
                 type="button"
                 data-testid="developer-pipe-webhook-save"
                 aria-label={DEV_MSG.PIPE_WEBHOOK_SAVE}
-                disabled={webhookBusy}
+                disabled={fieldsLocked || webhookBusy}
                 onClick={() => void onSaveWebhookHooks()}
                 style={webhookBusy ? disabledPrimary : primaryButton}
               >
@@ -2859,7 +2908,7 @@ export function PipelineDetailPanel({
                   data-testid="developer-pipe-binary-path"
                   value={binaryPath}
                   onChange={(e) => setBinaryPath(e.target.value)}
-                  disabled={binaryBusy}
+                  disabled={fieldsLocked || binaryBusy}
                   style={textInput}
                   placeholder={DEV_MSG.PIPE_BINARY_PATH_PLACEHOLDER}
                   autoComplete="off"
@@ -2874,7 +2923,7 @@ export function PipelineDetailPanel({
                   data-testid="developer-pipe-binary-type"
                   value={binaryContentType}
                   onChange={(e) => setBinaryContentType(e.target.value)}
-                  disabled={binaryBusy}
+                  disabled={fieldsLocked || binaryBusy}
                   style={textInput}
                   autoComplete="off"
                 />
@@ -2883,7 +2932,7 @@ export function PipelineDetailPanel({
                 type="button"
                 data-testid="developer-pipe-binary-save"
                 aria-label={DEV_MSG.PIPE_BINARY_SAVE}
-                disabled={binaryBusy}
+                disabled={fieldsLocked || binaryBusy}
                 onClick={() => void onSaveBinaryResource()}
                 style={binaryBusy ? disabledPrimary : primaryButton}
               >
@@ -2893,7 +2942,7 @@ export function PipelineDetailPanel({
                 type="button"
                 data-testid="developer-pipe-binary-retrieve"
                 aria-label={DEV_MSG.PIPE_BINARY_RETRIEVE}
-                disabled={binaryBusy}
+                disabled={fieldsLocked || binaryBusy}
                 onClick={() => void onRetrieveBinary()}
                 style={{
                   ...(binaryBusy ? disabledPrimary : primaryButton),
@@ -2907,7 +2956,7 @@ export function PipelineDetailPanel({
                   type="button"
                   data-testid="developer-pipe-binary-download"
                   aria-label={DEV_MSG.PIPE_BINARY_DOWNLOAD}
-                  disabled={binaryBusy}
+                  disabled={fieldsLocked || binaryBusy}
                   onClick={onDownloadBinary}
                   style={{
                     ...(binaryBusy ? disabledPrimary : primaryButton),
@@ -2968,7 +3017,7 @@ export function PipelineDetailPanel({
                   data-testid="developer-pipe-result-page-uri"
                   value={resultPageUri}
                   onChange={(e) => setResultPageUri(e.target.value)}
-                  disabled={resultPageBusy}
+                  disabled={fieldsLocked || resultPageBusy}
                   style={textInput}
                   placeholder={DEV_MSG.PIPE_RESULT_PAGE_STYLESHEET_PLACEHOLDER}
                   autoComplete="off"
@@ -2983,7 +3032,7 @@ export function PipelineDetailPanel({
                   data-testid="developer-pipe-result-page-extension"
                   value={resultPageExtension}
                   onChange={(e) => setResultPageExtension(e.target.value)}
-                  disabled={resultPageBusy}
+                  disabled={fieldsLocked || resultPageBusy}
                   style={textInput}
                   autoComplete="off"
                 />
@@ -2997,7 +3046,7 @@ export function PipelineDetailPanel({
                   data-testid="developer-pipe-result-page-mime"
                   value={resultPageMime}
                   onChange={(e) => setResultPageMime(e.target.value)}
-                  disabled={resultPageBusy}
+                  disabled={fieldsLocked || resultPageBusy}
                   style={textInput}
                   autoComplete="off"
                 />
@@ -3006,7 +3055,7 @@ export function PipelineDetailPanel({
                 type="button"
                 data-testid="developer-pipe-result-page-save"
                 aria-label={DEV_MSG.PIPE_RESULT_PAGE_SAVE}
-                disabled={resultPageBusy}
+                disabled={fieldsLocked || resultPageBusy}
                 onClick={() => void onSaveResultPage()}
                 style={resultPageBusy ? disabledPrimary : primaryButton}
               >
@@ -3016,7 +3065,7 @@ export function PipelineDetailPanel({
                 type="button"
                 data-testid="developer-pipe-result-page-clear"
                 aria-label={DEV_MSG.PIPE_RESULT_PAGE_CLEAR}
-                disabled={resultPageBusy}
+                disabled={fieldsLocked || resultPageBusy}
                 onClick={() => void onClearResultPage()}
                 style={{
                   ...(resultPageBusy ? disabledPrimary : primaryButton),
@@ -3070,7 +3119,7 @@ export function PipelineDetailPanel({
                   onChange={(e) =>
                     setFilterGroup((g) => rebuildFilterGroup(g, { rootOp: e.target.value }))
                   }
-                  disabled={filterBusy}
+                  disabled={fieldsLocked || filterBusy}
                   style={{ ...textInput, maxWidth: "160px" }}
                 >
                   <option value="AND">AND</option>
@@ -3087,7 +3136,7 @@ export function PipelineDetailPanel({
                     onChange={(e) =>
                       setFilterGroup((g) => rebuildFilterGroup(g, { pred: { left: e.target.value } }))
                     }
-                    disabled={filterBusy}
+                    disabled={fieldsLocked || filterBusy}
                     style={{ ...textInput, maxWidth: "160px" }}
                   />
                   <select
@@ -3099,7 +3148,7 @@ export function PipelineDetailPanel({
                         rebuildFilterGroup(g, { pred: { operator: e.target.value } }),
                       )
                     }
-                    disabled={filterBusy}
+                    disabled={fieldsLocked || filterBusy}
                     style={{ ...textInput, maxWidth: "120px" }}
                   >
                     <option value="=">=</option>
@@ -3115,7 +3164,7 @@ export function PipelineDetailPanel({
                         rebuildFilterGroup(g, { pred: { right: e.target.value } }),
                       )
                     }
-                    disabled={filterBusy}
+                    disabled={fieldsLocked || filterBusy}
                     style={{ ...textInput, maxWidth: "180px" }}
                   />
                 </div>
@@ -3131,7 +3180,7 @@ export function PipelineDetailPanel({
                   onChange={(e) =>
                     setFilterGroup((g) => rebuildFilterGroup(g, { nestedOp: e.target.value }))
                   }
-                  disabled={filterBusy}
+                  disabled={fieldsLocked || filterBusy}
                   style={{ ...textInput, maxWidth: "160px" }}
                 >
                   <option value="AND">AND</option>
@@ -3152,7 +3201,7 @@ export function PipelineDetailPanel({
                         }),
                       )
                     }
-                    disabled={filterBusy}
+                    disabled={fieldsLocked || filterBusy}
                     style={{ ...textInput, maxWidth: "160px" }}
                   />
                   <select
@@ -3167,7 +3216,7 @@ export function PipelineDetailPanel({
                         }),
                       )
                     }
-                    disabled={filterBusy}
+                    disabled={fieldsLocked || filterBusy}
                     style={{ ...textInput, maxWidth: "120px" }}
                   >
                     <option value="=">=</option>
@@ -3186,7 +3235,7 @@ export function PipelineDetailPanel({
                         }),
                       )
                     }
-                    disabled={filterBusy}
+                    disabled={fieldsLocked || filterBusy}
                     style={{ ...textInput, maxWidth: "180px" }}
                   />
                 </div>
@@ -3195,7 +3244,7 @@ export function PipelineDetailPanel({
                 type="button"
                 data-testid="developer-pipe-filter-save"
                 aria-label={DEV_MSG.PIPE_FILTER_SAVE}
-                disabled={filterBusy}
+                disabled={fieldsLocked || filterBusy}
                 onClick={() => void onSaveFilterGroup()}
                 style={filterBusy ? disabledPrimary : primaryButton}
               >
@@ -3238,7 +3287,7 @@ export function PipelineDetailPanel({
                     aria-label={`${DEV_MSG.PIPE_MAPPER_DOC} ${i + 1}`}
                     value={row.documentField || ""}
                     onChange={(e) => updateMapperRow(i, { documentField: e.target.value })}
-                    disabled={mapperBusy}
+                    disabled={fieldsLocked || mapperBusy}
                     style={{ ...textInput, maxWidth: "180px" }}
                     autoComplete="off"
                   />
@@ -3247,7 +3296,7 @@ export function PipelineDetailPanel({
                     aria-label={`${DEV_MSG.PIPE_MAPPER_BACKEND} ${i + 1}`}
                     value={row.backend || ""}
                     onChange={(e) => updateMapperRow(i, { backend: e.target.value })}
-                    disabled={mapperBusy}
+                    disabled={fieldsLocked || mapperBusy}
                     style={{ ...textInput, maxWidth: "180px" }}
                     autoComplete="off"
                   />
@@ -3256,7 +3305,7 @@ export function PipelineDetailPanel({
                     aria-label={`${DEV_MSG.PIPE_MAPPER_KIND} ${i + 1}`}
                     value={row.backendKind || "OTHER"}
                     onChange={(e) => updateMapperRow(i, { backendKind: e.target.value })}
-                    disabled={mapperBusy}
+                    disabled={fieldsLocked || mapperBusy}
                     style={{ ...textInput, maxWidth: "140px" }}
                   >
                     <option value="COLUMN">COLUMN</option>
@@ -3267,7 +3316,7 @@ export function PipelineDetailPanel({
                     type="button"
                     data-testid={`developer-pipe-mapper-up-${i}`}
                     aria-label={`${DEV_MSG.PIPE_MAPPER_MOVE_UP} ${i + 1}`}
-                    disabled={mapperBusy || i === 0}
+                    disabled={fieldsLocked || mapperBusy || i === 0}
                     onClick={() => moveMapperRow(i, -1)}
                     style={mapperBusy || i === 0 ? disabledSecondary : secondaryButton}
                   >
@@ -3277,7 +3326,7 @@ export function PipelineDetailPanel({
                     type="button"
                     data-testid={`developer-pipe-mapper-down-${i}`}
                     aria-label={`${DEV_MSG.PIPE_MAPPER_MOVE_DOWN} ${i + 1}`}
-                    disabled={mapperBusy || i === mapperRows.length - 1}
+                    disabled={fieldsLocked || mapperBusy || i === mapperRows.length - 1}
                     onClick={() => moveMapperRow(i, 1)}
                     style={
                       mapperBusy || i === mapperRows.length - 1
@@ -3291,7 +3340,7 @@ export function PipelineDetailPanel({
                     type="button"
                     data-testid={`developer-pipe-mapper-remove-${i}`}
                     aria-label={`${DEV_MSG.PIPE_MAPPER_REMOVE_ROW} ${i + 1}`}
-                    disabled={mapperBusy}
+                    disabled={fieldsLocked || mapperBusy}
                     onClick={() =>
                       setMapperRows((rows) => rows.filter((_, ri) => ri !== i))
                     }
@@ -3306,7 +3355,7 @@ export function PipelineDetailPanel({
                   type="button"
                   data-testid="developer-pipe-mapper-add"
                   aria-label={DEV_MSG.PIPE_MAPPER_ADD_ROW}
-                  disabled={mapperBusy}
+                  disabled={fieldsLocked || mapperBusy}
                   onClick={() => setMapperRows((rows) => [...rows, emptyMapperRow()])}
                   style={mapperBusy ? disabledSecondary : secondaryButton}
                 >
@@ -3329,7 +3378,7 @@ export function PipelineDetailPanel({
                     type="checkbox"
                     checked={mapperAllowEmpty}
                     onChange={(e) => setMapperAllowEmpty(e.target.checked)}
-                    disabled={mapperBusy}
+                    disabled={fieldsLocked || mapperBusy}
                   />
                   {DEV_MSG.PIPE_MAPPER_ALLOW_EMPTY}
                 </label>
@@ -3338,7 +3387,7 @@ export function PipelineDetailPanel({
                 type="button"
                 data-testid="developer-pipe-mapper-save"
                 aria-label={DEV_MSG.PIPE_MAPPER_SAVE}
-                disabled={mapperBusy}
+                disabled={fieldsLocked || mapperBusy}
                 onClick={() => void onSaveMapper()}
                 style={mapperBusy ? disabledPrimary : primaryButton}
               >
@@ -3388,7 +3437,7 @@ export function PipelineDetailPanel({
                     type="checkbox"
                     checked={updaterInsert}
                     onChange={(e) => setUpdaterInsert(e.target.checked)}
-                    disabled={updaterBusy}
+                    disabled={fieldsLocked || updaterBusy}
                   />
                   {DEV_MSG.PIPE_UPDATER_ALLOW_INSERT}
                 </label>
@@ -3408,7 +3457,7 @@ export function PipelineDetailPanel({
                     type="checkbox"
                     checked={updaterUpdate}
                     onChange={(e) => setUpdaterUpdate(e.target.checked)}
-                    disabled={updaterBusy}
+                    disabled={fieldsLocked || updaterBusy}
                   />
                   {DEV_MSG.PIPE_UPDATER_ALLOW_UPDATE}
                 </label>
@@ -3427,7 +3476,7 @@ export function PipelineDetailPanel({
                     type="checkbox"
                     checked={updaterDelete}
                     onChange={(e) => setUpdaterDelete(e.target.checked)}
-                    disabled={updaterBusy}
+                    disabled={fieldsLocked || updaterBusy}
                   />
                   {DEV_MSG.PIPE_UPDATER_ALLOW_DELETE}
                 </label>
@@ -3449,7 +3498,7 @@ export function PipelineDetailPanel({
                   type="text"
                   value={updaterKeyColumns}
                   onChange={(e) => setUpdaterKeyColumns(e.target.value)}
-                  disabled={updaterBusy}
+                  disabled={fieldsLocked || updaterBusy}
                   placeholder={DEV_MSG.PIPE_UPDATER_KEY_COLUMNS_PLACEHOLDER}
                   style={{ width: "100%", maxWidth: "28rem" }}
                 />
@@ -3461,7 +3510,7 @@ export function PipelineDetailPanel({
                 type="button"
                 data-testid="developer-pipe-updater-save"
                 aria-label={DEV_MSG.PIPE_UPDATER_SAVE}
-                disabled={updaterBusy}
+                disabled={fieldsLocked || updaterBusy}
                 onClick={() => void onSaveUpdater()}
                 style={updaterBusy ? disabledPrimary : primaryButton}
               >
@@ -3506,7 +3555,7 @@ export function PipelineDetailPanel({
                   data-testid="developer-pipe-tx-scope-mode"
                   value={txMode}
                   onChange={(e) => setTxMode(e.target.value)}
-                  disabled={txBusy}
+                  disabled={fieldsLocked || txBusy}
                   style={{ maxWidth: "28rem" }}
                 >
                   <option value="none">{DEV_MSG.PIPE_TX_SCOPE_MODE_NONE}</option>
@@ -3518,7 +3567,7 @@ export function PipelineDetailPanel({
                 type="button"
                 data-testid="developer-pipe-tx-scope-save"
                 aria-label={DEV_MSG.PIPE_TX_SCOPE_SAVE}
-                disabled={txBusy}
+                disabled={fieldsLocked || txBusy}
                 onClick={() => void onSaveTransactionMode()}
                 style={txBusy ? disabledPrimary : primaryButton}
               >
@@ -3682,7 +3731,7 @@ export function PipelineDetailPanel({
                   type="checkbox"
                   checked={tracingEnabled}
                   onChange={(e) => setTracingEnabled(e.target.checked)}
-                  disabled={tracingBusy}
+                  disabled={fieldsLocked || tracingBusy}
                 />
                 {DEV_MSG.PIPE_TRACING_ENABLED}
               </label>
@@ -3690,7 +3739,7 @@ export function PipelineDetailPanel({
                 type="button"
                 data-testid="developer-pipe-tracing-save"
                 aria-label={DEV_MSG.PIPE_TRACING_SAVE}
-                disabled={tracingBusy}
+                disabled={fieldsLocked || tracingBusy}
                 onClick={() => void onSaveTracing()}
                 style={tracingBusy ? disabledPrimary : primaryButton}
               >
@@ -4068,6 +4117,27 @@ export function PipelineDetailPanel({
       ]
     : [];
 
+  const combinedToolbar =
+    detail && isAdmin ? (
+      <div style={{ display: "flex", flexWrap: "wrap", gap: "8px", alignItems: "center" }}>
+        <DeveloperLockToolbar
+          prefix="developer-pipe"
+          toolbarLabel={DEV_MSG.PIPE_LOCK_TOOLBAR}
+          locked={heldLock}
+          lockInfo={lockInfo}
+          conflict={lockConflict}
+          busy={busy}
+          dirty={heldLock}
+          canEdit={detail != null && isAdmin}
+          onEdit={handleEdit}
+          onSave={handleToolbarSave}
+          onCancel={handleCancelEdit}
+          onRetry={handleEdit}
+        />
+        {lifecycleToolbar}
+      </div>
+    ) : undefined;
+
   return (
     <>
       <DeveloperObjectEditor
@@ -4084,7 +4154,7 @@ export function PipelineDetailPanel({
         backAriaLabel={DEV_MSG.PIPE_BACK}
         backTestId="developer-pipe-back"
         onBack={onBack}
-        toolbar={lifecycleToolbar}
+        toolbar={combinedToolbar}
         banners={
           <>
             {error ? (

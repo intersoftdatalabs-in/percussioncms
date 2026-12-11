@@ -16,6 +16,7 @@
  */
 
 import React, { useEffect, useRef, useState } from "react";
+import { useSpaBootstrap } from "../app/bootstrap/BootstrapContext";
 import { captureDialogOpener } from "../architecture/useDialogEscape";
 import { isApiError } from "../api/client";
 import {
@@ -60,6 +61,12 @@ import {
   DeveloperCreateWizardShell,
   type DeveloperCreateWizardStep,
 } from "./DeveloperCreateWizardShell";
+import {
+  DeveloperLockToolbar,
+  extractLockLocker,
+  type DeveloperLockConflict,
+  type DeveloperLockInfo,
+} from "./DeveloperLockToolbar";
 import {
   DeveloperObjectEditor,
   type DeveloperObjectTab,
@@ -144,6 +151,7 @@ export function SharedFieldGroupDetailPanel({
   onSaved?: (detail: SharedFieldGroupDetail) => void;
   onDeleted?: () => void;
 }): React.ReactElement {
+  const bootstrap = useSpaBootstrap();
   const [pathKey, setPathKey] = useState<string | null>(name);
   const isNew = name == null && pathKey == null;
   /** Create-flow wizard step (0 = name, 1 = file and create). */
@@ -151,6 +159,9 @@ export function SharedFieldGroupDetailPanel({
   const [activeTab, setActiveTab] = useState<string>("fields");
   useDeveloperDetailActive(true);
   const [detail, setDetail] = useState<SharedFieldGroupDetail | null>(null);
+  const [heldLock, setHeldLock] = useState(false);
+  const [lockInfo, setLockInfo] = useState<DeveloperLockInfo | null>(null);
+  const [lockConflict, setLockConflict] = useState<DeveloperLockConflict | null>(null);
   const [groupName, setGroupName] = useState("");
   const [filename, setFilename] = useState("");
   const [error, setError] = useState<string | null>(null);
@@ -199,6 +210,9 @@ export function SharedFieldGroupDetailPanel({
     }
     let cancelled = false;
     setDetail(null);
+    setHeldLock(false);
+    setLockInfo(null);
+    setLockConflict(null);
     setError(null);
     setNotice(null);
     setLoading(true);
@@ -231,16 +245,20 @@ export function SharedFieldGroupDetailPanel({
   // readiness only (filename stays optional until the details step).
   const canAdvanceCreate = !busy && isValidGroupName(groupName);
 
+  const fieldsLocked = !isNew && !heldLock;
+  const fieldDisabled = busy || fieldsLocked;
+  const controlPropsDirty = !controlPropertiesEqual(controlProps, controlPropsInitial);
+  const choicesDirty = !choiceCatalogsEqual(choiceCatalog, choiceCatalogInitial);
+  const anyDirty = dirty || controlPropsDirty || choicesDirty;
   const canSave =
     !busy &&
+    (isNew || heldLock) &&
     dirty &&
     isSharedFieldGroupWriteReady({ name: groupName, filename });
   const writeKey = pathKey || normalizeGroupName(groupName);
-  const canAdd = !isNew && !!writeKey && !busy && isSharedFieldAddReady(newName);
-  const controlPropsDirty = !controlPropertiesEqual(controlProps, controlPropsInitial);
-  const choicesDirty = !choiceCatalogsEqual(choiceCatalog, choiceCatalogInitial);
+  const canAdd = !isNew && !!writeKey && !fieldDisabled && isSharedFieldAddReady(newName);
   const canSaveControl =
-    !busy &&
+    !fieldDisabled &&
     !controlPropsLoading &&
     !!writeKey &&
     !!selectedFieldName &&
@@ -328,25 +346,120 @@ export function SharedFieldGroupDetailPanel({
     return body;
   }
 
+  function handleEdit(): void {
+    if (isNew || detail == null || busy || inflight.current) return;
+    setError(null);
+    setNotice(null);
+    setLockConflict(null);
+    setHeldLock(true);
+    setLockInfo((prev) => ({
+      locker: (bootstrap.userName || "").trim() || null,
+      lockAcquiredTime: new Date().toISOString(),
+      lastSaveTime: prev?.lastSaveTime ?? null,
+    }));
+  }
+
+  function handleCancelEdit(): void {
+    if (isNew || busy || inflight.current) return;
+    setHeldLock(false);
+    setLockConflict(null);
+    setLockInfo((prev) =>
+      prev?.lastSaveTime ? { lastSaveTime: prev.lastSaveTime } : null,
+    );
+    if (detail) {
+      applyDetail(detail);
+      setGroupName(detail.name || name || "");
+      setFilename(detail.filename || "");
+    }
+    setControlProps(cloneControlProperties(controlPropsInitial));
+    setChoiceCatalog(cloneChoiceCatalog(choiceCatalogInitial));
+    setNewName("");
+    setNewPropName("");
+    setNewPropValue("");
+    setError(null);
+    setNotice(DEV_MSG.LOCK_EDIT_DISCARDED);
+  }
+
   async function handleSave(): Promise<void> {
-    if (!canSave || inflight.current) return;
+    if (isNew) {
+      if (!canSave || inflight.current) return;
+    } else {
+      if (busy || !heldLock || !anyDirty || inflight.current) return;
+      if (dirty && !isSharedFieldGroupWriteReady({ name: groupName, filename })) return;
+    }
+    if (!isNew && (controlPropsDirty || choicesDirty) && choicesDirty) {
+      const payloadErr = choiceCatalogPayloadError(choiceCatalog);
+      if (payloadErr === "local-entries") {
+        setError(DEV_MSG.CT_CHOICES_INVALID_LOCAL);
+        return;
+      }
+      if (payloadErr === "global-id") {
+        setError(DEV_MSG.CT_CHOICES_INVALID_GLOBAL);
+        return;
+      }
+      if (payloadErr === "lookup-href") {
+        setError(DEV_MSG.CT_CHOICES_INVALID_LOOKUP);
+        return;
+      }
+      if (payloadErr === "table") {
+        setError(DEV_MSG.CT_CHOICES_INVALID_TABLE);
+        return;
+      }
+    }
     inflight.current = true;
     setBusy(true);
     setError(null);
     setNotice(null);
     try {
-      const saved =
-        isNew || !writeKey
-          ? await createSharedFieldGroup(writeBody())
-          : await updateSharedFieldGroup(writeKey, writeBody());
-      applyDetail(saved);
-      const savedName = saved.name || normalizeGroupName(groupName);
-      setPathKey(savedName);
-      setGroupName(savedName);
-      setFilename(saved.filename || filename);
-      setNotice(DEV_MSG.SF_SAVED);
-      onSaved?.(saved);
+      const wasNew = isNew;
+      if (wasNew || !writeKey || dirty) {
+        const saved =
+          wasNew || !writeKey
+            ? await createSharedFieldGroup(writeBody())
+            : await updateSharedFieldGroup(writeKey, writeBody());
+        applyDetail(saved);
+        const savedName = saved.name || normalizeGroupName(groupName);
+        setPathKey(savedName);
+        setGroupName(savedName);
+        setFilename(saved.filename || filename);
+        onSaved?.(saved);
+      }
+      if (!wasNew && writeKey && selectedFieldName && (controlPropsDirty || choicesDirty)) {
+        const body: {
+          properties: ReturnType<typeof toControlPropertyPayload>;
+          choices?: ContentTypeChoiceCatalog;
+        } = { properties: toControlPropertyPayload(controlProps) };
+        if (choicesDirty) {
+          body.choices = toChoiceCatalogPayload(choiceCatalog);
+        }
+        const savedCtrl = await replaceSharedFieldControlProperties(
+          writeKey,
+          selectedFieldName,
+          body,
+        );
+        const nextProps = cloneControlProperties(savedCtrl.properties);
+        setControlProps(nextProps);
+        setControlPropsInitial(cloneControlProperties(nextProps));
+        const nextChoices = cloneChoiceCatalog(savedCtrl.choices ?? choiceCatalog);
+        setChoiceCatalog(nextChoices);
+        setChoiceCatalogInitial(cloneChoiceCatalog(nextChoices));
+        setControlName(savedCtrl.control || null);
+      }
+      if (wasNew) {
+        setNotice(DEV_MSG.SF_SAVED);
+      } else {
+        const savedAt = new Date().toISOString();
+        setHeldLock(false);
+        setLockConflict(null);
+        setLockInfo((prev) => ({ ...(prev ?? {}), lastSaveTime: savedAt }));
+        setNotice(DEV_MSG.LOCK_SAVED_RELEASED);
+      }
     } catch (err: unknown) {
+      if (!isNew && isApiError(err) && err.status === 409) {
+        setHeldLock(false);
+        setLockInfo(null);
+        setLockConflict({ locker: extractLockLocker(err) });
+      }
       const fallback =
         isApiError(err) && err.status === 409 && isNew
           ? DEV_MSG.SF_DUPLICATE
@@ -449,8 +562,15 @@ export function SharedFieldGroupDetailPanel({
       setChoiceCatalog(nextChoices);
       setChoiceCatalogInitial(cloneChoiceCatalog(nextChoices));
       setControlName(saved.control || null);
+      const savedAt = new Date().toISOString();
+      setLockInfo((prev) => ({ ...(prev ?? {}), lastSaveTime: savedAt }));
       setNotice(DEV_MSG.SF_CONTROL_PROPS_SAVED);
     } catch (err: unknown) {
+      if (isApiError(err) && err.status === 409) {
+        setHeldLock(false);
+        setLockInfo(null);
+        setLockConflict({ locker: extractLockLocker(err) });
+      }
       setError(
         panelErrMsg(err, writeFallback(err, false, false, DEV_MSG.SF_CONTROL_PROPS_SAVE_ERROR)),
       );
@@ -556,7 +676,7 @@ export function SharedFieldGroupDetailPanel({
               data-testid="developer-sf-filename"
               style={{ ...inputStyle, fontFamily: "monospace" }}
               value={filename}
-              disabled={busy}
+              disabled={fieldDisabled}
               onChange={(e) => setFilename(e.target.value)}
               autoComplete="off"
             />
@@ -739,7 +859,7 @@ export function SharedFieldGroupDetailPanel({
                       data-testid="developer-sf-new-name"
                       style={{ ...inputStyle, fontFamily: "monospace" }}
                       value={newName}
-                      disabled={busy}
+                      disabled={fieldDisabled}
                       onChange={(e) => setNewName(e.target.value)}
                       autoComplete="off"
                     />
@@ -751,7 +871,7 @@ export function SharedFieldGroupDetailPanel({
                       data-testid="developer-sf-new-datatype"
                       style={inputStyle}
                       value={newDataType}
-                      disabled={busy}
+                      disabled={fieldDisabled}
                       onChange={(e) => setNewDataType(e.target.value)}
                     >
                       {DATA_TYPE_OPTIONS.map((dt) => (
@@ -768,7 +888,7 @@ export function SharedFieldGroupDetailPanel({
                       data-testid="developer-sf-new-occurrence"
                       style={inputStyle}
                       value={newOccurrence}
-                      disabled={busy}
+                      disabled={fieldDisabled}
                       onChange={(e) => setNewOccurrence(e.target.value)}
                     >
                       {OCCURRENCE_OPTIONS.map((opt) => (
@@ -870,7 +990,7 @@ export function SharedFieldGroupDetailPanel({
                                 type="button"
                                 data-testid="developer-sf-field-delete"
                                 aria-label={`${DEV_MSG.SF_FIELD_DELETE} ${f.name || ""}`}
-                                disabled={busy || !f.name}
+                                disabled={fieldDisabled || !f.name}
                                 onClick={(ev) => requestDeleteField(ev, f.name || "")}
                                 style={{
                                   padding: "4px 10px",
@@ -1019,14 +1139,14 @@ export function SharedFieldGroupDetailPanel({
                           aria-label={`${DEV_MSG.SF_CONTROL_PROPS_VALUE} ${p.name || i}`}
                           style={inputStyle}
                           value={p.value || ""}
-                          disabled={busy}
+                          disabled={fieldDisabled}
                           onChange={(e) => setControlPropValue(i, e.target.value)}
                         />
                         <button
                           type="button"
                           data-testid={`developer-sf-cp-remove-${i}`}
                           aria-label={`${DEV_MSG.SF_CONTROL_PROPS_REMOVE} ${p.name || i}`}
-                          disabled={busy}
+                          disabled={fieldDisabled}
                           onClick={() => removeControlProp(i)}
                           style={{
                             padding: "4px 10px",
@@ -1064,7 +1184,7 @@ export function SharedFieldGroupDetailPanel({
                       style={inputStyle}
                       placeholder={DEV_MSG.SF_CONTROL_PROPS_NAME_PLACEHOLDER}
                       value={newPropName}
-                      disabled={busy || !selectedFieldName}
+                      disabled={fieldDisabled || !selectedFieldName}
                       onChange={(e) => setNewPropName(e.target.value)}
                       onKeyDown={(e) => {
                         if (e.key === "Enter") {
@@ -1086,7 +1206,7 @@ export function SharedFieldGroupDetailPanel({
                       style={inputStyle}
                       placeholder={DEV_MSG.SF_CONTROL_PROPS_VALUE_PLACEHOLDER}
                       value={newPropValue}
-                      disabled={busy || !selectedFieldName}
+                      disabled={fieldDisabled || !selectedFieldName}
                       onChange={(e) => setNewPropValue(e.target.value)}
                       onKeyDown={(e) => {
                         if (e.key === "Enter") {
@@ -1099,7 +1219,7 @@ export function SharedFieldGroupDetailPanel({
                   <button
                     type="button"
                     data-testid="developer-sf-cp-add"
-                    disabled={busy || !selectedFieldName || !newPropName.trim()}
+                    disabled={fieldDisabled || !selectedFieldName || !newPropName.trim()}
                     onClick={addControlProp}
                     style={{
                       padding: "8px 16px",
@@ -1121,7 +1241,7 @@ export function SharedFieldGroupDetailPanel({
                 </div>
                 <ContentTypeFieldChoicesSection
                   catalog={choiceCatalog}
-                  canEdit={!busy && !!selectedFieldName && !controlPropsLoading}
+                  canEdit={!fieldDisabled && !!selectedFieldName && !controlPropsLoading}
                   onChange={setChoiceCatalog}
                 />
               </section>
@@ -1230,6 +1350,46 @@ export function SharedFieldGroupDetailPanel({
       ]
       : [];
 
+  const deleteExtra =
+    !isNew && writeKey ? (
+      <button
+        type="button"
+        data-testid="developer-sf-delete"
+        aria-label={DEV_MSG.SF_DELETE}
+        disabled={busy}
+        onClick={requestDelete}
+        style={{
+          padding: "8px 16px",
+          background: "#c53030",
+          color: "#fff",
+          border: "none",
+          borderRadius: "4px",
+          cursor: busy ? "wait" : "pointer",
+          marginLeft: "auto",
+        }}
+      >
+        {DEV_MSG.SF_DELETE}
+      </button>
+    ) : null;
+
+  const lockToolbar = (
+    <DeveloperLockToolbar
+      prefix="developer-sf"
+      toolbarLabel={DEV_MSG.SF_LOCK_TOOLBAR}
+      locked={heldLock}
+      lockInfo={lockInfo}
+      conflict={lockConflict}
+      busy={busy}
+      dirty={anyDirty && (!dirty || isSharedFieldGroupWriteReady({ name: groupName, filename }))}
+      canEdit={detail != null}
+      onEdit={handleEdit}
+      onSave={() => void handleSave()}
+      onCancel={handleCancelEdit}
+      onRetry={handleEdit}
+      extra={deleteExtra}
+    />
+  );
+
   return (
     <>
       <DeveloperObjectEditor
@@ -1241,7 +1401,7 @@ export function SharedFieldGroupDetailPanel({
         backAriaLabel={DEV_MSG.SF_BACK}
         backTestId="developer-sf-back"
         onBack={onBack}
-        toolbar={!loading && detail ? saveRow : undefined}
+        toolbar={!loading && detail ? lockToolbar : undefined}
         banners={
           <>
             {error ? (

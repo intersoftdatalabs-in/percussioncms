@@ -15,6 +15,7 @@
  */
 
 import React, { useEffect, useRef, useState } from "react";
+import { useSpaBootstrap } from "../app/bootstrap/BootstrapContext";
 import { captureDialogOpener } from "../architecture/useDialogEscape";
 import { isApiError } from "../api/client";
 import {
@@ -46,6 +47,12 @@ import {
   DeveloperCreateWizardShell,
   type DeveloperCreateWizardStep,
 } from "./DeveloperCreateWizardShell";
+import {
+  DeveloperLockToolbar,
+  extractLockLocker,
+  type DeveloperLockConflict,
+  type DeveloperLockInfo,
+} from "./DeveloperLockToolbar";
 import {
   DeveloperObjectEditor,
   type DeveloperObjectTab,
@@ -129,9 +136,13 @@ export function SearchDetailPanel({
   onSaved?: (detail: SearchDef) => void;
   onDeleted?: () => void;
 }): React.ReactElement {
+  const bootstrap = useSpaBootstrap();
   const [createdKey, setCreatedKey] = useState<string | null>(null);
   const isNew = idOrName == null && createdKey == null;
   const [detail, setDetail] = useState<SearchDef | null>(null);
+  const [heldLock, setHeldLock] = useState(false);
+  const [lockInfo, setLockInfo] = useState<DeveloperLockInfo | null>(null);
+  const [lockConflict, setLockConflict] = useState<DeveloperLockConflict | null>(null);
   const [name, setName] = useState("");
   const [label, setLabel] = useState("");
   const [description, setDescription] = useState("");
@@ -160,6 +171,9 @@ export function SearchDetailPanel({
     }
     let cancelled = false;
     setDetail(null);
+    setHeldLock(false);
+    setLockInfo(null);
+    setLockConflict(null);
     setError(null);
     setNotice(null);
     setLoading(true);
@@ -206,18 +220,26 @@ export function SearchDetailPanel({
     canonicalSearchType(type) !== canonicalSearchType(loadedType) ||
     normalizeSearchUrl(url) !== normalizeSearchUrl(loadedUrl) ||
     displayFormatId !== loadedDf;
-  const canSave =
-    !busy && dirty && !packaged && isSearchWriteReady({ isNew, name, type, url });
-  // Step-0 Continue gate mirrors the identity half of canSave: name readiness
-  // only (type/URL live on step 1 and the save button enforces full readiness).
-  const canAdvanceCreate = !busy && !packaged && isValidSearchName(name);
   const loadedFields = normalizeSearchFields(detail?.fields);
   const hideFieldEditor = packaged || customUrl;
   const fields = hideFieldEditor ? loadedFields : draftFields;
   const availableFields = catalogFieldsNotInUse(draftFields);
   const fieldsDirty =
     !hideFieldEditor && !isNew && !fieldCriteriaEqual(draftFields, loadedFields);
-  const canSaveFields = !busy && fieldsDirty && detail != null;
+  const anyDirty = dirty || fieldsDirty;
+  const fieldsLocked = !isNew && !heldLock;
+  const fieldDisabled = busy || packaged || fieldsLocked;
+  const fieldsTabDisabled = busy || fieldsLocked;
+  const canSave =
+    !busy &&
+    anyDirty &&
+    !packaged &&
+    (isNew || heldLock) &&
+    isSearchWriteReady({ isNew, name, type, url });
+  // Step-0 Continue gate mirrors the identity half of canSave: name readiness
+  // only (type/URL live on step 1 and the save button enforces full readiness).
+  const canAdvanceCreate = !busy && !packaged && isValidSearchName(name);
+  const canSaveFields = !busy && heldLock && fieldsDirty && detail != null;
 
   function writeBody(): SearchWriteBody {
     const body: SearchWriteBody = {
@@ -232,6 +254,8 @@ export function SearchDetailPanel({
     if (customUrl) {
       body.customSearch = true;
       body.url = normalizeSearchUrl(url);
+    } else if (!isNew && !hideFieldEditor && fieldsDirty) {
+      body.fields = draftFields;
     }
     return body;
   }
@@ -301,14 +325,62 @@ export function SearchDetailPanel({
       const savedFields = normalizeSearchFields(saved.fields);
       setDraftFields(savedFields);
       setAddSource(catalogFieldsNotInUse(savedFields)[0]?.source || "");
+      const savedAt = new Date().toISOString();
+      setLockInfo((prev) => ({ ...(prev ?? {}), lastSaveTime: savedAt }));
       setNotice(DEV_MSG.SR_FIELDS_SAVED);
       onSaved?.(saved);
     } catch (err: unknown) {
+      if (isApiError(err) && err.status === 409) {
+        setHeldLock(false);
+        setLockInfo(null);
+        setLockConflict({ locker: extractLockLocker(err) });
+      }
       setError(panelErrMsg(err, fieldsSaveFallback(err)));
     } finally {
       inflight.current = false;
       setBusy(false);
     }
+  }
+
+  function applySaved(saved: SearchDef): void {
+    setDetail(saved);
+    setName(saved.name || name);
+    setLabel(saved.label || "");
+    setDescription(saved.description || "");
+    setType(typeFromDetail(saved, SEARCH_TYPE_STANDARD));
+    setUrl(saved.url || "");
+    setDisplayFormatId(saved.displayFormatId || "");
+    const savedFields = normalizeSearchFields(saved.fields);
+    setDraftFields(savedFields);
+    setAddSource(catalogFieldsNotInUse(savedFields)[0]?.source || "");
+    setAddValue("");
+  }
+
+  function handleEdit(): void {
+    if (isNew || packaged || detail == null || busy || inflight.current) return;
+    setError(null);
+    setNotice(null);
+    setLockConflict(null);
+    setHeldLock(true);
+    setLockInfo((prev) => ({
+      locker: (bootstrap.userName || "").trim() || null,
+      lockAcquiredTime: new Date().toISOString(),
+      lastSaveTime: prev?.lastSaveTime ?? null,
+    }));
+  }
+
+  function handleCancelEdit(): void {
+    if (isNew || busy || inflight.current) return;
+    setHeldLock(false);
+    setLockConflict(null);
+    setLockInfo((prev) =>
+      prev?.lastSaveTime ? { lastSaveTime: prev.lastSaveTime } : null,
+    );
+    if (detail) {
+      applySaved(detail);
+    }
+    setError(null);
+    setNotice(DEV_MSG.LOCK_EDIT_DISCARDED);
   }
 
   async function handleSave(): Promise<void> {
@@ -326,22 +398,27 @@ export function SearchDetailPanel({
         isNew || !writeKey
           ? await createSearch(writeBody())
           : await saveSearch(writeKey, writeBody());
-      setDetail(saved);
+      const wasNew = isNew;
       if (isNew) {
         setCreatedKey(saved.name || normalizeSearchName(name));
       }
-      setName(saved.name || name);
-      setLabel(saved.label || "");
-      setDescription(saved.description || "");
-      setType(typeFromDetail(saved, type));
-      setUrl(saved.url || url);
-      setDisplayFormatId(saved.displayFormatId || "");
-      const savedFields = normalizeSearchFields(saved.fields);
-      setDraftFields(savedFields);
-      setAddSource(catalogFieldsNotInUse(savedFields)[0]?.source || "");
-      setNotice(DEV_MSG.SR_SAVED);
+      applySaved(saved);
+      if (wasNew) {
+        setNotice(DEV_MSG.SR_SAVED);
+      } else {
+        const savedAt = new Date().toISOString();
+        setHeldLock(false);
+        setLockConflict(null);
+        setLockInfo((prev) => ({ ...(prev ?? {}), lastSaveTime: savedAt }));
+        setNotice(DEV_MSG.LOCK_SAVED_RELEASED);
+      }
       onSaved?.(saved);
     } catch (err: unknown) {
+      if (!isNew && isApiError(err) && err.status === 409) {
+        setHeldLock(false);
+        setLockInfo(null);
+        setLockConflict({ locker: extractLockLocker(err) });
+      }
       setError(panelErrMsg(err, saveFallback(err)));
     } finally {
       inflight.current = false;
@@ -412,7 +489,7 @@ export function SearchDetailPanel({
           data-testid="developer-sr-label"
           style={inputStyle}
           value={label}
-          disabled={busy || packaged}
+          disabled={fieldDisabled}
           onChange={(e) => setLabel(e.target.value)}
         />
       </div>
@@ -428,7 +505,7 @@ export function SearchDetailPanel({
           data-testid="developer-sr-description"
           style={inputStyle}
           value={description}
-          disabled={busy || packaged}
+          disabled={fieldDisabled}
           onChange={(e) => setDescription(e.target.value)}
         />
       </div>
@@ -439,7 +516,7 @@ export function SearchDetailPanel({
           data-testid="developer-sr-type"
           style={inputStyle}
           value={type}
-          disabled={busy || packaged}
+          disabled={fieldDisabled}
           onChange={(e) => setType(e.target.value)}
         >
           {TYPE_OPTIONS.map((opt) => (
@@ -457,7 +534,7 @@ export function SearchDetailPanel({
             data-testid="developer-sr-url"
             style={{ ...inputStyle, fontFamily: "monospace" }}
             value={url}
-            disabled={busy || packaged}
+            disabled={fieldDisabled}
             onChange={(e) => setUrl(e.target.value)}
             autoComplete="off"
           />
@@ -473,7 +550,7 @@ export function SearchDetailPanel({
           data-testid="developer-sr-display-format"
           style={{ ...inputStyle, fontFamily: "monospace" }}
           value={displayFormatId}
-          disabled={busy || packaged}
+          disabled={fieldDisabled}
           onChange={(e) => setDisplayFormatId(e.target.value)}
           autoComplete="off"
         />
@@ -683,7 +760,7 @@ export function SearchDetailPanel({
                                   data-testid={`developer-sr-field-op-${i}`}
                                   style={inputStyle}
                                   value={f.operator || "like"}
-                                  disabled={busy}
+                                  disabled={fieldsTabDisabled}
                                   onChange={(e) =>
                                     setDraftFields(
                                       updateSearchFieldCriterion(draftFields, i, {
@@ -708,7 +785,7 @@ export function SearchDetailPanel({
                                   data-testid={`developer-sr-field-value-${i}`}
                                   style={inputStyle}
                                   value={f.fieldValue || ""}
-                                  disabled={busy}
+                                  disabled={fieldsTabDisabled}
                                   onChange={(e) =>
                                     setDraftFields(
                                       updateSearchFieldCriterion(draftFields, i, {
@@ -729,7 +806,7 @@ export function SearchDetailPanel({
                                     type="button"
                                     data-testid={`developer-sr-field-up-${i}`}
                                     aria-label={DEV_MSG.SR_FIELDS_MOVE_UP}
-                                    disabled={busy || i === 0}
+                                    disabled={fieldsTabDisabled || i === 0}
                                     onClick={() =>
                                       setDraftFields(moveSearchFieldCriterion(draftFields, i, -1))
                                     }
@@ -741,7 +818,7 @@ export function SearchDetailPanel({
                                     type="button"
                                     data-testid={`developer-sr-field-down-${i}`}
                                     aria-label={DEV_MSG.SR_FIELDS_MOVE_DOWN}
-                                    disabled={busy || i === fields.length - 1}
+                                    disabled={fieldsTabDisabled || i === fields.length - 1}
                                     onClick={() =>
                                       setDraftFields(moveSearchFieldCriterion(draftFields, i, 1))
                                     }
@@ -753,7 +830,7 @@ export function SearchDetailPanel({
                                     type="button"
                                     data-testid={`developer-sr-field-remove-${i}`}
                                     aria-label={DEV_MSG.SR_FIELDS_REMOVE}
-                                    disabled={busy}
+                                    disabled={fieldsTabDisabled}
                                     onClick={() =>
                                       setDraftFields(removeSearchFieldCriterion(draftFields, i))
                                     }
@@ -790,8 +867,8 @@ export function SearchDetailPanel({
                       noneLabel={DEV_MSG.SR_NONE}
                       options={availableFields}
                       value={addSource}
-                      busy={busy}
-                      canAdd={isValidSearchFieldName(addSource)}
+                      busy={fieldsTabDisabled}
+                      canAdd={!fieldsLocked && isValidSearchFieldName(addSource)}
                       onChange={setAddSource}
                       onAdd={handleAddField}
                       renderExtras={() => (
@@ -806,7 +883,7 @@ export function SearchDetailPanel({
                               data-testid="developer-sr-field-add-op"
                               style={inputStyle}
                               value={addOperator}
-                              disabled={busy}
+                              disabled={fieldsTabDisabled}
                               onChange={(e) => setAddOperator(e.target.value)}
                             >
                               {SEARCH_FIELD_OPERATORS.map((op) => (
@@ -826,7 +903,7 @@ export function SearchDetailPanel({
                               data-testid="developer-sr-field-add-value"
                               style={inputStyle}
                               value={addValue}
-                              disabled={busy}
+                              disabled={fieldsTabDisabled}
                               onChange={(e) => setAddValue(e.target.value)}
                             />
                           </label>
@@ -879,6 +956,46 @@ export function SearchDetailPanel({
       ]
       : [];
 
+  const deleteExtra =
+    !isNew && writeKey ? (
+      <button
+        type="button"
+        data-testid="developer-sr-delete"
+        aria-label={DEV_MSG.SR_DELETE}
+        disabled={busy}
+        onClick={requestDelete}
+        style={{
+          padding: "8px 16px",
+          background: "#c53030",
+          color: "#fff",
+          border: "none",
+          borderRadius: "4px",
+          cursor: busy ? "wait" : "pointer",
+          marginLeft: "auto",
+        }}
+      >
+        {DEV_MSG.SR_DELETE}
+      </button>
+    ) : null;
+
+  const lockToolbar = (
+    <DeveloperLockToolbar
+      prefix="developer-sr"
+      toolbarLabel={DEV_MSG.SR_LOCK_TOOLBAR}
+      locked={heldLock}
+      lockInfo={lockInfo}
+      conflict={lockConflict}
+      busy={busy}
+      dirty={anyDirty && !packaged && isSearchWriteReady({ isNew: false, name, type, url })}
+      canEdit={!packaged && detail != null}
+      onEdit={handleEdit}
+      onSave={() => void handleSave()}
+      onCancel={handleCancelEdit}
+      onRetry={handleEdit}
+      extra={deleteExtra}
+    />
+  );
+
   return (
     <>
       <DeveloperObjectEditor
@@ -890,7 +1007,7 @@ export function SearchDetailPanel({
         backAriaLabel={DEV_MSG.SR_BACK}
         backTestId="developer-sr-back"
         onBack={onBack}
-        toolbar={!loading && detail ? saveRow : undefined}
+        toolbar={!loading && detail ? lockToolbar : undefined}
         banners={
           <>
             {error ? (

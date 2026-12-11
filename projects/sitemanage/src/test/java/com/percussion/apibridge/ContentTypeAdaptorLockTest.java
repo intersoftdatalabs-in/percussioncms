@@ -254,5 +254,7 @@ class ContentTypeAdaptorLockTest {
     assertEquals("s", summary.getSession());
     assertEquals("Admin", summary.getLocker());
     assertEquals(30, summary.getRemainingTime());
+    assertNotNull(summary.getLockAcquiredTime());
+    java.time.Instant.parse(summary.getLockAcquiredTime());
   }
 }

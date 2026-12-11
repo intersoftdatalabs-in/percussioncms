@@ -16,8 +16,9 @@ nested fields and **save control properties** (and optional **choices**) for a
 selected field.
 
 When editing an existing group, the detail view uses a Workbench-style
-multi-tab editor with a sticky header, sticky Save/Cancel/Delete toolbar, and
-two tabs:
+multi-tab editor with a sticky header, sticky **Edit / Save / Cancel** toolbar
+with an interactive lock-status icon (hover for lock user and time, click for a
+toast with lock user, lock time, and last-save timestamp), and two tabs:
 
 - **Fields** — Filename metadata, group identity fields, **Add field** form,
   fields table, **Control properties**, and design gaps.

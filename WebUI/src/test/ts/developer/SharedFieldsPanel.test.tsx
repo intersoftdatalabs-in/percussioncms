@@ -94,7 +94,7 @@ describe("SharedFieldsPanel", () => {
       screen.getByTestId("developer-sf-fields-table").querySelector('[data-sf-field="rx_title"]'),
     ).toBeTruthy();
     expect(screen.getByTestId("developer-sf-gaps")).toBeTruthy();
-    expect(screen.getByTestId("developer-sf-save")).toBeTruthy();
+    expect(screen.getByTestId("developer-sf-lock-save")).toBeTruthy();
     expect(screen.getByTestId("developer-sf-delete")).toBeTruthy();
 
     fireEvent.click(screen.getByTestId("developer-sf-back"));

@@ -781,6 +781,7 @@ public class TemplateAdaptor implements ITemplatesAdaptor {
     summary.setSession(session);
     summary.setLocker(user);
     summary.setRemainingTime(remainingMinutes);
+    summary.setLockAcquiredTime(java.time.Instant.now().toString());
     return summary;
   }
 

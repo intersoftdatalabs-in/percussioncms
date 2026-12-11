@@ -17,7 +17,9 @@ field criteria** on a user/standard view, **update the URL** on a user
 custom URL view, and **execute** a user custom URL view from this chrome. The **name** is required, must be unique
 
 When editing an existing view, the detail view uses a Workbench-style multi-tab
-editor with a sticky header, sticky Save/Cancel/Delete toolbar, and two tabs:
+editor with a sticky header, sticky **Edit / Save / Cancel** toolbar with an
+interactive lock-status icon (hover for lock user and time, click for a toast
+with lock user, lock time, and last-save timestamp), and two tabs:
 
 - **General** — View metadata, properties, field criteria (or custom URL),
   **Execute** results panel, and design gaps.

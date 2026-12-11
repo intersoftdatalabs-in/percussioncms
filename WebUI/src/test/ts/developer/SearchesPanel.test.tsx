@@ -88,7 +88,7 @@ describe("SearchesPanel", () => {
       expect(screen.getByTestId("developer-sr-detail")).toBeTruthy();
     });
     expect(screen.getByTestId("developer-sr-fields-table")).toBeTruthy();
-    expect(screen.getByTestId("developer-sr-save")).toBeTruthy();
+    expect(screen.getByTestId("developer-sr-lock-save")).toBeTruthy();
     expect(screen.getByTestId("developer-sr-delete")).toBeTruthy();
     fireEvent.click(screen.getByTestId("developer-sr-back"));
     await waitFor(() => {

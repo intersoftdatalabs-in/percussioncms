@@ -138,6 +138,7 @@ describe("WorkflowDetailPanel", () => {
     await waitFor(() => {
       expect(screen.getByTestId("developer-wf-ct-row-0")).toBeTruthy();
     });
+    fireEvent.click(screen.getByTestId("developer-wf-lock-edit"));
     expect(getWorkflowAllowedContentTypes).toHaveBeenCalledWith("Simple Workflow");
     expect(screen.getByTestId("developer-wf-ct-row-0").textContent).toContain("percPage");
     expect(screen.getByTestId("developer-wf-ct-save")).toBeDisabled();
@@ -172,6 +173,7 @@ describe("WorkflowDetailPanel", () => {
     await waitFor(() => {
       expect(screen.getByTestId("developer-wf-ct-row-0")).toBeTruthy();
     });
+    fireEvent.click(screen.getByTestId("developer-wf-lock-edit"));
     fireEvent.click(screen.getByTestId("developer-wf-ct-remove-0"));
     await waitFor(() => {
       expect(screen.getByTestId("developer-wf-ct-empty")).toBeTruthy();
@@ -324,6 +326,7 @@ describe("WorkflowDetailPanel", () => {
     await waitFor(() => {
       expect(screen.getByTestId("developer-wf-ct-row-0")).toBeTruthy();
     });
+    fireEvent.click(screen.getByTestId("developer-wf-lock-edit"));
     fireEvent.change(screen.getByTestId("developer-wf-ct-add-name"), {
       target: { value: "2-1-100" },
     });
@@ -340,6 +343,7 @@ describe("WorkflowDetailPanel", () => {
     await waitFor(() => {
       expect(screen.getByTestId("developer-wf-ct-row-0")).toBeTruthy();
     });
+    fireEvent.click(screen.getByTestId("developer-wf-lock-edit"));
     expect(screen.getByLabelText(`${DEV_MSG.CT_ASSOC_REMOVE} percPage`)).toBeTruthy();
     expect(screen.getByLabelText(DEV_MSG.WF_CT_ADD_LABEL)).toBeTruthy();
 
@@ -402,6 +406,7 @@ describe("WorkflowDetailPanel", () => {
     await waitFor(() => {
       expect(screen.getByTestId("developer-wf-description-save")).toBeTruthy();
     });
+    fireEvent.click(screen.getByTestId("developer-wf-lock-edit"));
     expect(
       screen.getByTestId("developer-wf-description-input").getAttribute("value") ??
         (screen.getByTestId("developer-wf-description-input") as HTMLInputElement).value,
@@ -425,6 +430,7 @@ describe("WorkflowDetailPanel", () => {
     await waitFor(() => {
       expect(screen.getByTestId("developer-wf-description-save")).toBeTruthy();
     });
+    fireEvent.click(screen.getByTestId("developer-wf-lock-edit"));
 
     fireEvent.change(screen.getByTestId("developer-wf-description-input"), {
       target: { value: "Edited" },
@@ -457,6 +463,7 @@ describe("WorkflowDetailPanel", () => {
     await waitFor(() => {
       expect(screen.getByTestId("developer-wf-description-input")).toBeTruthy();
     });
+    fireEvent.click(screen.getByTestId("developer-wf-lock-edit"));
     fireEvent.change(screen.getByTestId("developer-wf-description-input"), {
       target: { value: "Edited" },
     });
@@ -547,6 +554,7 @@ describe("WorkflowDetailPanel", () => {
     await waitFor(() => {
       expect(screen.getByTestId("developer-wf-step-editor")).toBeTruthy();
     });
+    fireEvent.click(screen.getByTestId("developer-wf-lock-edit"));
     fireEvent.change(screen.getByTestId("developer-wf-step-name"), {
       target: { value: "Review" },
     });
@@ -577,6 +585,7 @@ describe("WorkflowDetailPanel", () => {
     await waitFor(() => {
       expect(screen.getByTestId("developer-wf-step-name")).toBeTruthy();
     });
+    fireEvent.click(screen.getByTestId("developer-wf-lock-edit"));
     fireEvent.change(screen.getByTestId("developer-wf-step-name"), {
       target: { value: "Review" },
     });
@@ -595,6 +604,7 @@ describe("WorkflowDetailPanel", () => {
     await waitFor(() => {
       expect(screen.getByTestId("developer-wf-step-edit-0")).toBeTruthy();
     });
+    fireEvent.click(screen.getByTestId("developer-wf-lock-edit"));
     fireEvent.click(screen.getByTestId("developer-wf-step-edit-0"));
     fireEvent.change(screen.getByTestId("developer-wf-step-name"), {
       target: { value: "Draft 2" },
@@ -640,6 +650,7 @@ describe("WorkflowDetailPanel", () => {
     await waitFor(() => {
       expect(screen.getByTestId("developer-wf-rename-name")).toBeTruthy();
     });
+    fireEvent.click(screen.getByTestId("developer-wf-lock-edit"));
     expect(screen.getByTestId("developer-wf-rename-save")).toBeDisabled();
     fireEvent.change(screen.getByTestId("developer-wf-rename-name"), {
       target: { value: "Nightly QA 2" },
@@ -682,6 +693,7 @@ describe("WorkflowDetailPanel", () => {
     await waitFor(() => {
       expect(screen.getByTestId("developer-wf-rename-name")).toBeTruthy();
     });
+    fireEvent.click(screen.getByTestId("developer-wf-lock-edit"));
     fireEvent.change(screen.getByTestId("developer-wf-rename-name"), {
       target: { value: "Simple Workflow" },
     });
@@ -695,7 +707,6 @@ describe("WorkflowDetailPanel", () => {
     expect(screen.queryByTestId("developer-wf-rename-notice")).toBeNull();
     expect(screen.getByTestId("developer-wf-detail-title").textContent).toContain("Nightly QA");
   });
-
   it("preserves unsaved description draft when a step save reloads workflow detail", async () => {
     getWorkflowDetail
       .mockResolvedValueOnce(customDetail)
@@ -711,6 +722,7 @@ describe("WorkflowDetailPanel", () => {
     await waitFor(() => {
       expect(screen.getByTestId("developer-wf-description-input")).toBeTruthy();
     });
+    fireEvent.click(screen.getByTestId("developer-wf-lock-edit"));
 
     fireEvent.change(screen.getByTestId("developer-wf-description-input"), {
       target: { value: "Unsaved draft" },
@@ -738,5 +750,123 @@ describe("WorkflowDetailPanel", () => {
       "Unsaved draft",
     );
     expect(screen.getByTestId("developer-wf-description-save")).not.toBeDisabled();
+  });
+
+  it("gates fields behind Edit, opens lock toast, and discards edits on Cancel (#8045)", async () => {
+    getWorkflowDetail.mockResolvedValue(sampleDetail);
+    getWorkflowAllowedContentTypes.mockResolvedValue([]);
+    render(<WorkflowDetailPanel name="Simple Workflow" onBack={() => undefined} />);
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-wf-lock-edit")).toBeTruthy();
+    });
+    expect(screen.getByTestId("developer-wf-description-input")).toBeDisabled();
+    fireEvent.click(screen.getByTestId("developer-wf-lock-edit"));
+    expect(screen.getByTestId("developer-wf-description-input")).not.toBeDisabled();
+
+    fireEvent.click(screen.getByTestId("developer-wf-lock-icon"));
+    expect(screen.getByTestId("developer-wf-lock-toast")).toBeTruthy();
+
+    fireEvent.change(screen.getByTestId("developer-wf-description-input"), {
+      target: { value: "Temporary Desc" },
+    });
+    fireEvent.click(screen.getByTestId("developer-wf-lock-cancel"));
+    expect(screen.getByTestId("developer-wf-description-input")).toHaveValue(
+      sampleDetail.workflowDescription ?? "",
+    );
+    expect(screen.getByTestId("developer-wf-description-input")).toBeDisabled();
+    expect(screen.getByTestId("developer-wf-detail-notice").textContent).toBe(
+      DEV_MSG.LOCK_EDIT_DISCARDED_LOCAL,
+    );
+  });
+
+  it("handles 409 lock conflict on toolbar Save and allows Retry (#8045)", async () => {
+    getWorkflowDetail.mockResolvedValue(sampleDetail);
+    getWorkflowAllowedContentTypes.mockResolvedValue([]);
+    updateWorkflowMock
+      .mockRejectedValueOnce({ status: 409, statusText: "Conflict", body: { locker: "bob" } })
+      .mockResolvedValueOnce({ workflowName: "Simple Workflow", workflowDescription: "Saved Desc" });
+
+    render(<WorkflowDetailPanel name="Simple Workflow" onBack={() => undefined} />);
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-wf-lock-edit")).toBeTruthy();
+    });
+    fireEvent.click(screen.getByTestId("developer-wf-lock-edit"));
+    fireEvent.change(screen.getByTestId("developer-wf-description-input"), {
+      target: { value: "Saved Desc" },
+    });
+    fireEvent.click(screen.getByTestId("developer-wf-lock-save"));
+
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-wf-lock-retry")).toBeTruthy();
+    });
+    expect(screen.getByTestId("developer-wf-lock-edit")).toBeDisabled();
+
+    fireEvent.click(screen.getByTestId("developer-wf-lock-retry"));
+    expect(screen.getByTestId("developer-wf-description-input")).not.toBeDisabled();
+    fireEvent.click(screen.getByTestId("developer-wf-lock-save"));
+    await waitFor(() => {
+      expect(updateWorkflowMock).toHaveBeenCalledTimes(2);
+    });
+    expect(screen.getByTestId("developer-wf-description-input")).toBeDisabled();
+    expect(screen.getByTestId("developer-wf-detail-notice").textContent).toBe(
+      DEV_MSG.LOCK_SAVED_LOCAL,
+    );
+  });
+
+  it("disables description input and save button while aggregate toolbar save is in flight", async () => {
+    getWorkflowDetail.mockResolvedValue(sampleDetail);
+    getWorkflowAllowedContentTypes.mockResolvedValue([]);
+    let resolveSave!: (value: { workflowName: string; workflowDescription: string }) => void;
+    updateWorkflowMock.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolveSave = resolve;
+        }),
+    );
+
+    render(<WorkflowDetailPanel name="Simple Workflow" onBack={() => undefined} />);
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-wf-lock-edit")).toBeTruthy();
+    });
+    fireEvent.click(screen.getByTestId("developer-wf-lock-edit"));
+    fireEvent.change(screen.getByTestId("developer-wf-description-input"), {
+      target: { value: "In-flight desc" },
+    });
+    fireEvent.click(screen.getByTestId("developer-wf-lock-save"));
+
+    expect(screen.getByTestId("developer-wf-description-input")).toBeDisabled();
+    expect(screen.getByTestId("developer-wf-description-save")).toBeDisabled();
+
+    resolveSave({ workflowName: "Simple Workflow", workflowDescription: "In-flight desc" });
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-wf-lock-edit")).not.toBeDisabled();
+    });
+    expect(screen.getByTestId("developer-wf-description-input")).toHaveValue("In-flight desc");
+  });
+
+  it("resets stepRolesDraft and stepAfter on Cancel so stale step drafts do not leak (#8056)", async () => {
+    getWorkflowDetail.mockResolvedValue(sampleDetail);
+    getWorkflowAllowedContentTypes.mockResolvedValue([]);
+
+    render(<WorkflowDetailPanel name="Simple Workflow" onBack={() => undefined} />);
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-wf-lock-edit")).toBeTruthy();
+    });
+    fireEvent.click(screen.getByTestId("developer-wf-lock-edit"));
+    fireEvent.click(screen.getByTestId("developer-wf-tab-steps"));
+
+    const afterSelect = screen.getByTestId("developer-wf-step-after") as HTMLSelectElement;
+    const rolesInput = screen.getByTestId("developer-wf-step-roles") as HTMLInputElement;
+    expect(afterSelect.value).toBe("Draft");
+    expect(rolesInput.value).toBe("Admin");
+
+    fireEvent.change(afterSelect, { target: { value: "Approved" } });
+    fireEvent.change(rolesInput, { target: { value: "Editor, Reviewer" } });
+    expect(afterSelect.value).toBe("Approved");
+    expect(rolesInput.value).toBe("Editor, Reviewer");
+
+    fireEvent.click(screen.getByTestId("developer-wf-lock-cancel"));
+    expect(afterSelect.value).toBe("Draft");
+    expect(rolesInput.value).toBe("Admin");
   });
 });

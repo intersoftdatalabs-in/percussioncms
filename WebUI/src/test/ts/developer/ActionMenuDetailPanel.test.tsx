@@ -444,10 +444,11 @@ describe("ActionMenuDetailPanel", () => {
     await waitFor(() => {
       expect(screen.getByTestId("developer-am-editor-notice")).toBeTruthy();
     });
+    fireEvent.click(screen.getByTestId("developer-am-lock-edit"));
     fireEvent.change(screen.getByTestId("developer-am-handler"), {
       target: { value: "SERVER" },
     });
-    fireEvent.click(screen.getByTestId("developer-am-save"));
+    fireEvent.click(screen.getByTestId("developer-am-lock-save"));
     await waitFor(() => {
       expect(saveActionMenuMock).toHaveBeenCalled();
     });
@@ -644,10 +645,11 @@ describe("ActionMenuDetailPanel", () => {
     await waitFor(() => {
       expect(screen.getByTestId("developer-am-label")).toBeTruthy();
     });
+    fireEvent.click(screen.getByTestId("developer-am-lock-edit"));
     fireEvent.change(screen.getByTestId("developer-am-label"), {
       target: { value: "Changed label" },
     });
-    fireEvent.click(screen.getByTestId("developer-am-save"));
+    fireEvent.click(screen.getByTestId("developer-am-lock-save"));
     await waitFor(() => {
       expect(screen.getByTestId("developer-am-detail-error")).toBeTruthy();
     });
@@ -728,6 +730,7 @@ describe("ActionMenuDetailPanel", () => {
     await waitFor(() => {
       expect(screen.getByTestId("developer-am-handler")).toBeTruthy();
     });
+    fireEvent.click(screen.getByTestId("developer-am-lock-edit"));
     fireEvent.change(screen.getByTestId("developer-am-handler"), {
       target: { value: "SERVER" },
     });
@@ -750,7 +753,7 @@ describe("ActionMenuDetailPanel", () => {
     fireEvent.change(screen.getByTestId("developer-am-vis-value-0"), {
       target: { value: "1001" },
     });
-    fireEvent.click(screen.getByTestId("developer-am-save"));
+    fireEvent.click(screen.getByTestId("developer-am-lock-save"));
     await waitFor(() => {
       expect(saveActionMenuMock).toHaveBeenCalled();
     });
@@ -769,7 +772,9 @@ describe("ActionMenuDetailPanel", () => {
       true,
     );
     await waitFor(() => {
-      expect(screen.getByTestId("developer-am-editor-notice").textContent).toBe(DEV_MSG.AM_SAVED);
+      expect(screen.getByTestId("developer-am-editor-notice").textContent).toBe(
+        DEV_MSG.LOCK_SAVED_RELEASED,
+      );
     });
     fireEvent.click(screen.getByTestId("developer-am-tab-usage"));
     expect((screen.getByTestId("developer-am-handler") as HTMLSelectElement).value).toBe("SERVER");
@@ -793,12 +798,13 @@ describe("ActionMenuDetailPanel", () => {
     });
     render(<ActionMenuDetailPanel idOrName="UserMenu" onBack={() => undefined} />);
     await waitFor(() => {
-      expect(screen.getByTestId("developer-am-save")).toBeTruthy();
+      expect(screen.getByTestId("developer-am-lock-save")).toBeTruthy();
     });
+    fireEvent.click(screen.getByTestId("developer-am-lock-edit"));
     fireEvent.change(screen.getByTestId("developer-am-label"), {
       target: { value: "Updated label" },
     });
-    fireEvent.click(screen.getByTestId("developer-am-save"));
+    fireEvent.click(screen.getByTestId("developer-am-lock-save"));
     await waitFor(() => {
       expect(saveActionMenuMock).toHaveBeenCalled();
     });
@@ -823,10 +829,11 @@ describe("ActionMenuDetailPanel", () => {
     await waitFor(() => {
       expect(screen.getByTestId("developer-am-handler")).toBeTruthy();
     });
+    fireEvent.click(screen.getByTestId("developer-am-lock-edit"));
     fireEvent.change(screen.getByTestId("developer-am-accel"), {
       target: { value: "Q" },
     });
-    fireEvent.click(screen.getByTestId("developer-am-save"));
+    fireEvent.click(screen.getByTestId("developer-am-lock-save"));
     await waitFor(() => {
       expect(screen.getByTestId("developer-am-detail-error")).toBeTruthy();
     });
@@ -847,10 +854,11 @@ describe("ActionMenuDetailPanel", () => {
     await waitFor(() => {
       expect(screen.getByTestId("developer-am-handler")).toBeTruthy();
     });
+    fireEvent.click(screen.getByTestId("developer-am-lock-edit"));
     fireEvent.change(screen.getByTestId("developer-am-handler"), {
       target: { value: "SERVER" },
     });
-    fireEvent.click(screen.getByTestId("developer-am-save"));
+    fireEvent.click(screen.getByTestId("developer-am-lock-save"));
     await waitFor(() => {
       expect(screen.getByTestId("developer-am-detail-error")).toBeTruthy();
     });
@@ -870,9 +878,10 @@ describe("ActionMenuDetailPanel", () => {
     await waitFor(() => {
       expect(screen.getByTestId("developer-am-tab-visibility")).toBeTruthy();
     });
+    fireEvent.click(screen.getByTestId("developer-am-lock-edit"));
     fireEvent.click(screen.getByTestId("developer-am-tab-visibility"));
     fireEvent.click(screen.getByTestId("developer-am-vis-add"));
-    fireEvent.click(screen.getByTestId("developer-am-save"));
+    fireEvent.click(screen.getByTestId("developer-am-lock-save"));
     await waitFor(() => {
       expect(screen.getByTestId("developer-am-detail-error")).toBeTruthy();
     });
@@ -953,6 +962,7 @@ describe("ActionMenuDetailPanel", () => {
     await waitFor(() => {
       expect(screen.getByTestId("developer-am-children-editor")).toBeTruthy();
     });
+    fireEvent.click(screen.getByTestId("developer-am-lock-edit"));
     fireEvent.change(screen.getByTestId("developer-am-child-source"), {
       target: { value: "ChildA" },
     });
@@ -1002,6 +1012,7 @@ describe("ActionMenuDetailPanel", () => {
     await waitFor(() => {
       expect(screen.getByTestId("developer-am-children-editor")).toBeTruthy();
     });
+    fireEvent.click(screen.getByTestId("developer-am-lock-edit"));
     fireEvent.change(screen.getByTestId("developer-am-child-source"), {
       target: { value: "ChildA" },
     });
@@ -1034,6 +1045,7 @@ describe("ActionMenuDetailPanel", () => {
     await waitFor(() => {
       expect(screen.getByTestId("developer-am-children-editor")).toBeTruthy();
     });
+    fireEvent.click(screen.getByTestId("developer-am-lock-edit"));
     fireEvent.change(screen.getByTestId("developer-am-child-source"), {
       target: { value: "ChildA" },
     });
@@ -1045,5 +1057,57 @@ describe("ActionMenuDetailPanel", () => {
     expect(screen.getByTestId("developer-am-detail-error").textContent).toContain(
       "Child association would create a cycle",
     );
+  });
+  it("gates fields behind Edit, opens lock toast, and discards edits on Cancel (#8045)", async () => {
+    listActionMenusMock.mockResolvedValue([sampleDetail]);
+    getActionMenuDetailMock.mockResolvedValue(sampleDetail);
+    render(<ActionMenuDetailPanel idOrName="MyMenu" onBack={() => undefined} />);
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-am-lock-edit")).toBeTruthy();
+    });
+    expect(screen.getByTestId("developer-am-label")).toBeDisabled();
+    fireEvent.click(screen.getByTestId("developer-am-lock-edit"));
+    expect(screen.getByTestId("developer-am-label")).not.toBeDisabled();
+
+    fireEvent.click(screen.getByTestId("developer-am-lock-icon"));
+    expect(screen.getByTestId("developer-am-lock-toast")).toBeTruthy();
+
+    fireEvent.change(screen.getByTestId("developer-am-label"), {
+      target: { value: "Temporary Label" },
+    });
+    fireEvent.click(screen.getByTestId("developer-am-lock-cancel"));
+    expect(screen.getByTestId("developer-am-label")).toHaveValue("Edit Item");
+    expect(screen.getByTestId("developer-am-label")).toBeDisabled();
+  });
+
+  it("handles 409 lock conflict on Save and allows Retry (#8045)", async () => {
+    listActionMenusMock.mockResolvedValue([sampleDetail]);
+    getActionMenuDetailMock.mockResolvedValue(sampleDetail);
+    saveActionMenuMock
+      .mockRejectedValueOnce({ status: 409, statusText: "Conflict", body: { locker: "bob" } })
+      .mockResolvedValueOnce({ ...sampleDetail, label: "After Retry" });
+
+    render(<ActionMenuDetailPanel idOrName="MyMenu" onBack={() => undefined} />);
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-am-lock-edit")).toBeTruthy();
+    });
+    fireEvent.click(screen.getByTestId("developer-am-lock-edit"));
+    fireEvent.change(screen.getByTestId("developer-am-label"), {
+      target: { value: "After Retry" },
+    });
+    fireEvent.click(screen.getByTestId("developer-am-lock-save"));
+
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-am-lock-retry")).toBeTruthy();
+    });
+    expect(screen.getByTestId("developer-am-lock-edit")).toBeDisabled();
+
+    fireEvent.click(screen.getByTestId("developer-am-lock-retry"));
+    expect(screen.getByTestId("developer-am-label")).not.toBeDisabled();
+    fireEvent.click(screen.getByTestId("developer-am-lock-save"));
+    await waitFor(() => {
+      expect(saveActionMenuMock).toHaveBeenCalledTimes(2);
+    });
+    expect(screen.getByTestId("developer-am-label")).toBeDisabled();
   });
 });

@@ -16,6 +16,13 @@
  */
 
 import React, { useEffect, useMemo, useRef, useState } from "react";
+import { useSpaBootstrap } from "../app/bootstrap/BootstrapContext";
+import {
+  DeveloperLockToolbar,
+  extractLockLocker,
+  type DeveloperLockConflict,
+  type DeveloperLockInfo,
+} from "./DeveloperLockToolbar";
 import { DeveloperObjectEditor, type DeveloperObjectTab } from "./DeveloperObjectEditor";
 import { useDeveloperDetailActive } from "./DeveloperShellContext";
 import { captureDialogOpener } from "../architecture/useDialogEscape";
@@ -484,10 +491,14 @@ export function RelationshipTypeDetailPanel({
   onSaved?: (detail: RelationshipTypeDef) => void | Promise<void>;
   onDeleted?: () => void | Promise<void>;
 }): React.ReactElement {
+  const bootstrap = useSpaBootstrap();
   const [createdKey, setCreatedKey] = useState<string | null>(null);
   const isNew = idOrName == null && createdKey == null;
   const [createStep, setCreateStep] = useState(0);
   const [detail, setDetail] = useState<RelationshipTypeDef | null>(null);
+  const [heldLock, setHeldLock] = useState(false);
+  const [lockInfo, setLockInfo] = useState<DeveloperLockInfo | null>(null);
+  const [lockConflict, setLockConflict] = useState<DeveloperLockConflict | null>(null);
   const [name, setName] = useState("");
   const [label, setLabel] = useState("");
   const [description, setDescription] = useState("");
@@ -518,6 +529,9 @@ export function RelationshipTypeDetailPanel({
     }
     let cancelled = false;
     setDetail(null);
+    setHeldLock(false);
+    setLockInfo(null);
+    setLockConflict(null);
     setError(null);
     setNotice(null);
     setConfirmOpen(false);
@@ -589,6 +603,7 @@ export function RelationshipTypeDetailPanel({
     userWritable &&
     !busy &&
     dirty &&
+    (isNew || heldLock) &&
     !cloneIncomplete &&
     !cloneCondIncomplete &&
     !effectsIncomplete &&
@@ -646,6 +661,49 @@ export function RelationshipTypeDetailPanel({
     return body;
   }
 
+  function applySaved(saved: RelationshipTypeDef): void {
+    setDetail(saved);
+    const savedName = saved.name || normalizeRelationshipTypeName(name);
+    setName(savedName);
+    setLabel(saved.label || "");
+    setDescription(saved.description || "");
+    setCategory(saved.category || "");
+    setAllowCloning(Boolean(saved.allowCloning));
+    setUseOwnerRevision(Boolean(saved.useOwnerRevision));
+    setUseDependentRevision(Boolean(saved.useDependentRevision));
+    setCloneRows(rowsFromDetail(saved.cloneOverrides));
+    setEffectRows(effectRowsFromDetail(saved.effects));
+    setRemovedEffects([]);
+    setUserPropRows(userPropRowsFromDetail(saved.userProperties));
+  }
+
+  function handleEdit(): void {
+    if (isNew || !userWritable || detail == null || busy || inflight.current) return;
+    setError(null);
+    setNotice(null);
+    setLockConflict(null);
+    setHeldLock(true);
+    setLockInfo((prev) => ({
+      locker: (bootstrap.userName || "").trim() || null,
+      lockAcquiredTime: new Date().toISOString(),
+      lastSaveTime: prev?.lastSaveTime ?? null,
+    }));
+  }
+
+  function handleCancelEdit(): void {
+    if (isNew || busy || inflight.current) return;
+    setHeldLock(false);
+    setLockConflict(null);
+    setLockInfo((prev) =>
+      prev?.lastSaveTime ? { lastSaveTime: prev.lastSaveTime } : null,
+    );
+    if (detail) {
+      applySaved(detail);
+    }
+    setError(null);
+    setNotice(DEV_MSG.LOCK_EDIT_DISCARDED);
+  }
+
   async function handleSave(): Promise<void> {
     if (!canSave || inflight.current) return;
     inflight.current = true;
@@ -657,25 +715,28 @@ export function RelationshipTypeDetailPanel({
         isNew || !writeKey
           ? await createRelationshipType(writeBody())
           : await updateRelationshipType(writeKey, writeBody());
-      setDetail(saved);
+      const wasNew = isNew;
       const savedName = saved.name || normalizeRelationshipTypeName(name);
       if (isNew) {
         setCreatedKey(savedName);
       }
-      setName(savedName);
-      setLabel(saved.label || label);
-      setDescription(saved.description || "");
-      setCategory(saved.category || category);
-      setAllowCloning(Boolean(saved.allowCloning));
-      setUseOwnerRevision(Boolean(saved.useOwnerRevision));
-      setUseDependentRevision(Boolean(saved.useDependentRevision));
-      setCloneRows(rowsFromDetail(saved.cloneOverrides));
-      setEffectRows(effectRowsFromDetail(saved.effects));
-      setRemovedEffects([]);
-      setUserPropRows(userPropRowsFromDetail(saved.userProperties));
-      setNotice(DEV_MSG.RT_SAVED);
+      applySaved(saved);
+      if (wasNew) {
+        setNotice(DEV_MSG.RT_SAVED);
+      } else {
+        const savedAt = new Date().toISOString();
+        setHeldLock(false);
+        setLockConflict(null);
+        setLockInfo((prev) => ({ ...(prev ?? {}), lastSaveTime: savedAt }));
+        setNotice(DEV_MSG.LOCK_SAVED_RELEASED);
+      }
       await onSaved?.(saved);
     } catch (err: unknown) {
+      if (!isNew && isApiError(err) && err.status === 409) {
+        setHeldLock(false);
+        setLockInfo(null);
+        setLockConflict({ locker: extractLockLocker(err) });
+      }
       setError(panelErrMsg(err, writeErrorFallback(err, isNew)));
     } finally {
       inflight.current = false;
@@ -724,7 +785,8 @@ export function RelationshipTypeDetailPanel({
     ? DEV_MSG.RT_NEW
     : detail?.label || detail?.name || idOrName || DEV_MSG.RT_EDIT;
 
-  const fieldsDisabled = busy || !userWritable;
+  const fieldsLocked = !isNew && !heldLock;
+  const fieldsDisabled = busy || !userWritable || fieldsLocked;
 
   // Create-wizard step bodies (#7530, parent #1690). Edit mode renders the
   // same blocks flat below, so panel testids never change between modes.
@@ -1030,7 +1092,7 @@ export function RelationshipTypeDetailPanel({
                               <button
                                 type="button"
                                 data-testid={`developer-rt-clone-cond-remove-${i}-${ci}`}
-                                disabled={busy}
+                                disabled={fieldsDisabled}
                                 onClick={() => {
                                   const next = [...cloneRows];
                                   next[i] = {
@@ -1052,7 +1114,7 @@ export function RelationshipTypeDetailPanel({
                         <button
                           type="button"
                           data-testid={`developer-rt-clone-cond-add-${i}`}
-                          disabled={busy}
+                          disabled={fieldsDisabled}
                           onClick={() => {
                             const next = [...cloneRows];
                             next[i] = {
@@ -1638,7 +1700,7 @@ export function RelationshipTypeDetailPanel({
                                 <button
                                   type="button"
                                   data-testid={`developer-rt-effect-cond-remove-${i}-${ci}`}
-                                  disabled={busy}
+                                  disabled={fieldsDisabled}
                                   onClick={() => {
                                     const next = [...effectRows];
                                     next[i] = {
@@ -1660,7 +1722,7 @@ export function RelationshipTypeDetailPanel({
                           <button
                             type="button"
                             data-testid={`developer-rt-effect-cond-add-${i}`}
-                            disabled={busy}
+                            disabled={fieldsDisabled}
                             onClick={() => {
                               const next = [...effectRows];
                               next[i] = {
@@ -1759,7 +1821,7 @@ export function RelationshipTypeDetailPanel({
                                   <button
                                     type="button"
                                     data-testid={`developer-rt-effect-param-remove-${i}-${pi}`}
-                                    disabled={busy}
+                                    disabled={fieldsDisabled}
                                     onClick={() => {
                                       const next = [...effectRows];
                                       next[i] = {
@@ -1781,7 +1843,7 @@ export function RelationshipTypeDetailPanel({
                             <button
                               type="button"
                               data-testid={`developer-rt-effect-param-add-${i}`}
-                              disabled={busy}
+                              disabled={fieldsDisabled}
                               onClick={() => {
                                 const next = [...effectRows];
                                 next[i] = {
@@ -1891,6 +1953,55 @@ export function RelationshipTypeDetailPanel({
       ]
     : [];
 
+  const deleteExtra =
+    !isNew && userWritable && writeKey ? (
+      <button
+        type="button"
+        data-testid="developer-rt-delete"
+        aria-label={DEV_MSG.RT_DELETE}
+        disabled={busy}
+        onClick={requestDelete}
+        style={{
+          padding: "8px 16px",
+          background: "#c53030",
+          color: "#fff",
+          border: "none",
+          borderRadius: "4px",
+          cursor: busy ? "wait" : "pointer",
+          marginLeft: "auto",
+        }}
+      >
+        {DEV_MSG.RT_DELETE}
+      </button>
+    ) : null;
+
+  const lockToolbar = (
+    <DeveloperLockToolbar
+      prefix="developer-rt"
+      toolbarLabel={DEV_MSG.RT_LOCK_TOOLBAR}
+      locked={heldLock}
+      lockInfo={lockInfo}
+      conflict={lockConflict}
+      busy={busy}
+      dirty={
+        dirty &&
+        userWritable &&
+        !cloneIncomplete &&
+        !cloneCondIncomplete &&
+        !effectsIncomplete &&
+        !effectsIdentityIncomplete &&
+        !userPropsBlocked &&
+        isRelationshipTypeWriteReady({ isNew: false, name, category, copyFrom })
+      }
+      canEdit={userWritable && detail != null}
+      onEdit={handleEdit}
+      onSave={() => void handleSave()}
+      onCancel={handleCancelEdit}
+      onRetry={handleEdit}
+      extra={deleteExtra}
+    />
+  );
+
   return (
     <DeveloperObjectEditor
       testId="developer-rt-detail"
@@ -1900,7 +2011,7 @@ export function RelationshipTypeDetailPanel({
       onBack={onBack}
       title={!loading && detail ? title : undefined}
       titleTestId={!loading && detail ? "developer-rt-detail-title" : undefined}
-      toolbar={!loading && detail ? saveRow : undefined}
+      toolbar={!loading && detail ? lockToolbar : undefined}
       banners={rtBanners}
       loading={
         loading || !detail ? (

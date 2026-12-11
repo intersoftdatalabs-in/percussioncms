@@ -30,14 +30,24 @@ export function WorkflowDescriptionSection({
   name,
   detailName,
   initialDescription,
+  fieldsLocked = false,
+  toolbarBusy = false,
+  cancelToken = 0,
   inflight,
   onDescriptionUpdated,
+  onDirtyChange,
+  saveRef,
 }: {
   name: string;
   detailName: string;
   initialDescription: string;
+  fieldsLocked?: boolean;
+  toolbarBusy?: boolean;
+  cancelToken?: number;
   inflight: React.MutableRefObject<boolean>;
   onDescriptionUpdated: (workflowName: string | undefined, description: string) => void;
+  onDirtyChange?: (dirty: boolean) => void;
+  saveRef?: React.MutableRefObject<(() => Promise<void>) | null>;
 }): React.ReactElement {
   const [descriptionDraft, setDescriptionDraft] = useState(initialDescription);
   const [baselineDescription, setBaselineDescription] = useState(initialDescription);
@@ -64,6 +74,38 @@ export function WorkflowDescriptionSection({
     setDescriptionError(null);
     setDescriptionNotice(null);
   }, [name]);
+
+  useEffect(() => {
+    onDirtyChange?.(descriptionDirty);
+  }, [descriptionDirty, onDirtyChange]);
+
+  useEffect(() => {
+    if (cancelToken > 0) {
+      setDescriptionDraft(baselineDescription);
+      setDescriptionDirty(false);
+      setDescriptionError(null);
+      setDescriptionNotice(null);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [cancelToken]);
+
+  if (saveRef) {
+    saveRef.current = async () => {
+      if (!descriptionDirty) {
+        return;
+      }
+      const targetName = (detailName || name).trim();
+      const updated: WorkflowCreateResult = await updateWorkflow(targetName, {
+        name: targetName,
+        description: descriptionDraft,
+      });
+      const next = updated.workflowDescription ?? "";
+      onDescriptionUpdated(updated.workflowName, next);
+      setDescriptionDraft(next);
+      setBaselineDescription(next);
+      setDescriptionDirty(false);
+    };
+  }
 
   function handleDescriptionChange(next: string): void {
     setDescriptionDraft(next);
@@ -108,7 +150,8 @@ export function WorkflowDescriptionSection({
     }
   }
 
-  const saveDisabled = !descriptionDirty || descriptionBusy;
+  const saveDisabled =
+    fieldsLocked || !descriptionDirty || descriptionBusy || toolbarBusy;
 
   return (
     <section
@@ -145,7 +188,7 @@ export function WorkflowDescriptionSection({
         data-testid="developer-wf-description-input"
         style={detailInputStyle}
         value={descriptionDraft}
-        disabled={descriptionBusy}
+        disabled={fieldsLocked || descriptionBusy || toolbarBusy}
         onChange={(e) => handleDescriptionChange(e.target.value)}
         aria-label={DEV_MSG.WF_DETAIL_DESCRIPTION_EDIT_LABEL}
       />

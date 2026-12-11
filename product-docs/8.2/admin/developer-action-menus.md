@@ -22,10 +22,13 @@ the product does not steal the design lock (`overrideLock=false`).
 
 ## Editor tabs
 
-Opening an action menu opens a Workbench-style multi-tab editor with outer
-sections for **Usage** (name/label/description plus **Usage / Command /
-Visibility** sub-tabs), **Children** (cascading menu composition), and
-**Security** (Object ACL and design gaps).
+Opening an action menu opens a Workbench-style multi-tab editor with a sticky
+header, sticky **Edit / Save / Cancel** toolbar with an interactive lock-status
+icon (hover for lock user and time, click for a toast with lock user, lock
+time, and last-save timestamp), and outer sections for **Usage**
+(name/label/description plus **Usage / Command / Visibility** sub-tabs),
+**Children** (cascading menu composition), and **Security** (Object ACL and
+design gaps).
 
 On a **user cascading MENU** (menu type `MENU` and a blank URL), the editor
 **Children** section composes ordered child menus (add, remove, reorder, Save).

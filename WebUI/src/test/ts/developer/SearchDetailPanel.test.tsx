@@ -366,10 +366,11 @@ describe("SearchDetailPanel", () => {
     await waitFor(() => {
       expect(screen.getByTestId("developer-sr-label")).toBeTruthy();
     });
+    fireEvent.click(screen.getByTestId("developer-sr-lock-edit"));
     fireEvent.change(screen.getByTestId("developer-sr-label"), {
       target: { value: "Updated label" },
     });
-    fireEvent.click(screen.getByTestId("developer-sr-save"));
+    fireEvent.click(screen.getByTestId("developer-sr-lock-save"));
     await waitFor(() => {
       expect(onSaved).toHaveBeenCalled();
     });
@@ -475,6 +476,7 @@ describe("SearchDetailPanel", () => {
     await waitFor(() => {
       expect(screen.getByTestId("developer-sr-field-editor")).toBeTruthy();
     });
+    fireEvent.click(screen.getByTestId("developer-sr-lock-edit"));
     fireEvent.change(screen.getByTestId("developer-sr-field-source"), {
       target: { value: "sys_contentid" },
     });
@@ -507,6 +509,7 @@ describe("SearchDetailPanel", () => {
     await waitFor(() => {
       expect(screen.getByTestId("developer-sr-field-editor")).toBeTruthy();
     });
+    fireEvent.click(screen.getByTestId("developer-sr-lock-edit"));
     fireEvent.change(screen.getByTestId("developer-sr-field-source"), {
       target: { value: "sys_contentid" },
     });
@@ -532,6 +535,7 @@ describe("SearchDetailPanel", () => {
     await waitFor(() => {
       expect(screen.getByTestId("developer-sr-field-editor")).toBeTruthy();
     });
+    fireEvent.click(screen.getByTestId("developer-sr-lock-edit"));
     fireEvent.change(screen.getByTestId("developer-sr-field-source"), {
       target: { value: "sys_workflow" },
     });
@@ -559,7 +563,8 @@ describe("SearchDetailPanel", () => {
     expect(screen.queryByTestId("developer-sr-fields-save")).toBeNull();
     expect((screen.getByTestId("developer-sr-label") as HTMLInputElement).disabled).toBe(true);
     expect((screen.getByTestId("developer-sr-type") as HTMLSelectElement).disabled).toBe(true);
-    expect((screen.getByTestId("developer-sr-save") as HTMLButtonElement).disabled).toBe(true);
+    expect((screen.getByTestId("developer-sr-lock-edit") as HTMLButtonElement).disabled).toBe(true);
+    expect((screen.getByTestId("developer-sr-lock-save") as HTMLButtonElement).disabled).toBe(true);
     expect(saveSearch).not.toHaveBeenCalled();
   });
 
@@ -692,10 +697,11 @@ describe("SearchDetailPanel", () => {
       "/Rhythmyx/old.xml",
     );
     expect(screen.queryByTestId("developer-sr-field-editor")).toBeNull();
+    fireEvent.click(screen.getByTestId("developer-sr-lock-edit"));
     fireEvent.change(screen.getByTestId("developer-sr-url"), {
       target: { value: "/Rhythmyx/new.xml" },
     });
-    fireEvent.click(screen.getByTestId("developer-sr-save"));
+    fireEvent.click(screen.getByTestId("developer-sr-lock-save"));
     await waitFor(() => {
       expect(onSaved).toHaveBeenCalled();
     });
@@ -708,5 +714,56 @@ describe("SearchDetailPanel", () => {
         url: "/Rhythmyx/new.xml",
       }),
     );
+  });
+
+  it("gates fields behind Edit, opens lock toast, and discards edits on Cancel (#8045)", async () => {
+    getSearchDetail.mockResolvedValue(sampleDetail);
+    render(<SearchDetailPanel idOrName="All Content" onBack={() => undefined} />);
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-sr-lock-edit")).toBeTruthy();
+    });
+    expect(screen.getByTestId("developer-sr-label")).toBeDisabled();
+    fireEvent.click(screen.getByTestId("developer-sr-lock-edit"));
+    expect(screen.getByTestId("developer-sr-label")).not.toBeDisabled();
+
+    fireEvent.click(screen.getByTestId("developer-sr-lock-icon"));
+    expect(screen.getByTestId("developer-sr-lock-toast")).toBeTruthy();
+
+    fireEvent.change(screen.getByTestId("developer-sr-label"), {
+      target: { value: "Temporary Label" },
+    });
+    fireEvent.click(screen.getByTestId("developer-sr-lock-cancel"));
+    expect(screen.getByTestId("developer-sr-label")).toHaveValue("All Content");
+    expect(screen.getByTestId("developer-sr-label")).toBeDisabled();
+  });
+
+  it("handles 409 lock conflict on Save and allows Retry (#8045)", async () => {
+    getSearchDetail.mockResolvedValue(sampleDetail);
+    saveSearch
+      .mockRejectedValueOnce({ status: 409, statusText: "Conflict", body: { locker: "bob" } })
+      .mockResolvedValueOnce({ ...sampleDetail, label: "After Retry" });
+
+    render(<SearchDetailPanel idOrName="All Content" onBack={() => undefined} />);
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-sr-lock-edit")).toBeTruthy();
+    });
+    fireEvent.click(screen.getByTestId("developer-sr-lock-edit"));
+    fireEvent.change(screen.getByTestId("developer-sr-label"), {
+      target: { value: "After Retry" },
+    });
+    fireEvent.click(screen.getByTestId("developer-sr-lock-save"));
+
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-sr-lock-retry")).toBeTruthy();
+    });
+    expect(screen.getByTestId("developer-sr-lock-edit")).toBeDisabled();
+
+    fireEvent.click(screen.getByTestId("developer-sr-lock-retry"));
+    expect(screen.getByTestId("developer-sr-label")).not.toBeDisabled();
+    fireEvent.click(screen.getByTestId("developer-sr-lock-save"));
+    await waitFor(() => {
+      expect(saveSearch).toHaveBeenCalledTimes(2);
+    });
+    expect(screen.getByTestId("developer-sr-label")).toBeDisabled();
   });
 });

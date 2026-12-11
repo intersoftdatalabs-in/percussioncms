@@ -96,6 +96,8 @@ class TemplateAdaptorLockTest {
     ObjectLockSummary locked = adaptor.lockTemplate(null, "perc.page");
     assertEquals("Admin", locked.getLocker());
     assertEquals("test-session", locked.getSession());
+    org.junit.jupiter.api.Assertions.assertNotNull(locked.getLockAcquiredTime());
+    java.time.Instant.parse(locked.getLockAcquiredTime());
 
     TemplateDetail body = new TemplateDetail();
     body.setLabel("Page locked");

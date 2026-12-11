@@ -17,8 +17,10 @@ imported **result pages**) so operators can inspect structure without the Swing
 E2Designer.
 
 The detail view uses a Workbench-style multi-tab editor with a sticky header,
-sticky Admin lifecycle toolbar (**Start**, **Stop**, **Enable**, **Disable**,
-**Export**, **Delete**), and four tabs:
+sticky **Edit / Save / Cancel** toolbar with an interactive lock-status icon
+(hover for lock user and time, click for a toast with lock user, lock time, and
+last-save timestamp) alongside the Admin lifecycle toolbar (**Start**, **Stop**,
+**Enable**, **Disable**, **Export**, **Delete**), and four tabs:
 
 - **Overview** — Application metadata, **data set** catalog, **pipe IR**
   summary, **OpenAPI** viewer/exporter/publisher, and design gaps.

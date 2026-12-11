@@ -14,8 +14,9 @@ tags: [admin, developer, searches]
 **create** a standard search and **delete** a user search from this chrome.
 
 When editing an existing search, the detail view uses a Workbench-style
-multi-tab editor with a sticky header, sticky Save/Cancel/Delete toolbar, and
-two tabs:
+multi-tab editor with a sticky header, sticky **Edit / Save / Cancel** toolbar
+with an interactive lock-status icon (hover for lock user and time, click for a
+toast with lock user, lock time, and last-save timestamp), and two tabs:
 
 - **General** — Search metadata, properties, field criteria (or custom URL),
   and design gaps.

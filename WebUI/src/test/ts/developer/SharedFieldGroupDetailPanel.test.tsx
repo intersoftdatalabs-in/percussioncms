@@ -355,13 +355,14 @@ describe("SharedFieldGroupDetailPanel", () => {
     getSharedFieldGroupDetail.mockResolvedValue(sampleDetail);
     render(<SharedFieldGroupDetailPanel name="shared" onBack={() => undefined} />);
     await waitFor(() => {
-      expect(screen.getByTestId("developer-sf-save")).toBeTruthy();
+      expect(screen.getByTestId("developer-sf-lock-save")).toBeTruthy();
     });
-    expect((screen.getByTestId("developer-sf-save") as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.click(screen.getByTestId("developer-sf-lock-edit"));
+    expect((screen.getByTestId("developer-sf-lock-save") as HTMLButtonElement).disabled).toBe(true);
     fireEvent.change(screen.getByTestId("developer-sf-filename"), {
       target: { value: "shared-renamed.xml" },
     });
-    expect((screen.getByTestId("developer-sf-save") as HTMLButtonElement).disabled).toBe(false);
+    expect((screen.getByTestId("developer-sf-lock-save") as HTMLButtonElement).disabled).toBe(false);
   });
 
   it("saves filename changes on an existing group", async () => {
@@ -377,10 +378,11 @@ describe("SharedFieldGroupDetailPanel", () => {
     await waitFor(() => {
       expect(screen.getByTestId("developer-sf-filename")).toBeTruthy();
     });
+    fireEvent.click(screen.getByTestId("developer-sf-lock-edit"));
     fireEvent.change(screen.getByTestId("developer-sf-filename"), {
       target: { value: "shared-renamed.xml" },
     });
-    fireEvent.click(screen.getByTestId("developer-sf-save"));
+    fireEvent.click(screen.getByTestId("developer-sf-lock-save"));
     await waitFor(() => {
       expect(onSaved).toHaveBeenCalled();
     });
@@ -404,6 +406,7 @@ describe("SharedFieldGroupDetailPanel", () => {
     await waitFor(() => {
       expect(screen.getByTestId("developer-sf-delete")).toBeTruthy();
     });
+    fireEvent.click(screen.getByTestId("developer-sf-lock-edit"));
     fireEvent.click(screen.getByTestId("developer-sf-delete"));
     fireEvent.click(screen.getByTestId("developer-catalog-confirm-submit"));
     await waitFor(() => {
@@ -423,6 +426,7 @@ describe("SharedFieldGroupDetailPanel", () => {
     await waitFor(() => {
       expect(screen.getByTestId("developer-sf-add-btn")).toBeTruthy();
     });
+    fireEvent.click(screen.getByTestId("developer-sf-lock-edit"));
     const add = screen.getByTestId("developer-sf-add-btn") as HTMLButtonElement;
     expect(add.disabled).toBe(true);
     fireEvent.change(screen.getByTestId("developer-sf-new-name"), {
@@ -448,6 +452,7 @@ describe("SharedFieldGroupDetailPanel", () => {
     await waitFor(() => {
       expect(screen.getByTestId("developer-sf-new-name")).toBeTruthy();
     });
+    fireEvent.click(screen.getByTestId("developer-sf-lock-edit"));
     fireEvent.change(screen.getByTestId("developer-sf-new-name"), {
       target: { value: "rx_note" },
     });
@@ -476,6 +481,7 @@ describe("SharedFieldGroupDetailPanel", () => {
     await waitFor(() => {
       expect(screen.getByTestId("developer-sf-new-name")).toBeTruthy();
     });
+    fireEvent.click(screen.getByTestId("developer-sf-lock-edit"));
     fireEvent.change(screen.getByTestId("developer-sf-new-name"), {
       target: { value: "rx_title" },
     });
@@ -497,6 +503,7 @@ describe("SharedFieldGroupDetailPanel", () => {
     await waitFor(() => {
       expect(screen.getByTestId("developer-sf-field-delete")).toBeTruthy();
     });
+    fireEvent.click(screen.getByTestId("developer-sf-lock-edit"));
     fireEvent.click(screen.getByTestId("developer-sf-field-delete"));
     fireEvent.click(screen.getByTestId("developer-catalog-confirm-submit"));
     await waitFor(() => {
@@ -521,6 +528,7 @@ describe("SharedFieldGroupDetailPanel", () => {
     await waitFor(() => {
       expect(screen.getByTestId("developer-sf-field-delete")).toBeTruthy();
     });
+    fireEvent.click(screen.getByTestId("developer-sf-lock-edit"));
     fireEvent.click(screen.getByTestId("developer-sf-field-delete"));
     fireEvent.click(screen.getByTestId("developer-catalog-confirm-submit"));
     await waitFor(() => {
@@ -537,6 +545,7 @@ describe("SharedFieldGroupDetailPanel", () => {
     await waitFor(() => {
       expect(screen.getByTestId("developer-sf-cp-value-0")).toBeTruthy();
     });
+    fireEvent.click(screen.getByTestId("developer-sf-lock-edit"));
     expect(getSharedFieldControlProperties).toHaveBeenCalledWith("shared", "rx_title");
     fireEvent.change(screen.getByTestId("developer-sf-cp-value-0"), {
       target: { value: "240" },
@@ -569,8 +578,11 @@ describe("SharedFieldGroupDetailPanel", () => {
       properties: [{ name: "height", value: "200" }],
     });
     render(<SharedFieldGroupDetailPanel name="shared" onBack={() => undefined} />);
-    // Type select is mounted (disabled) before GET controlProperties returns; wait until
-    // the catalog is loaded so canSaveControl sees choicesDirty after clearing.
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-sf-lock-edit")).toBeTruthy();
+    });
+    fireEvent.click(screen.getByTestId("developer-sf-lock-edit"));
+    // Wait until the catalog is loaded and unlocked so canSaveControl sees choicesDirty after clearing.
     await waitFor(() => {
       const typeSelect = screen.getByTestId("developer-ct-ch-type") as HTMLSelectElement;
       expect(typeSelect.disabled).toBe(false);
@@ -606,6 +618,7 @@ describe("SharedFieldGroupDetailPanel", () => {
     await waitFor(() => {
       expect(screen.getByTestId("developer-sf-usage-table")).toBeTruthy();
     });
+    fireEvent.click(screen.getByTestId("developer-sf-lock-edit"));
     expect(getSharedFieldUsage).toHaveBeenCalledWith("shared", "rx_title");
     expect(screen.getByTestId("developer-sf-usage-row-0")).toBeTruthy();
     expect(screen.getByTestId("developer-sf-usage-row-0").textContent).toContain("percPage");
@@ -622,6 +635,7 @@ describe("SharedFieldGroupDetailPanel", () => {
     await waitFor(() => {
       expect(screen.getByTestId("developer-sf-usage-empty")).toBeTruthy();
     });
+    fireEvent.click(screen.getByTestId("developer-sf-lock-edit"));
     expect(screen.getByTestId("developer-sf-usage-empty").textContent).toBe(
       DEV_MSG.SF_USAGE_EMPTY,
     );
@@ -634,6 +648,57 @@ describe("SharedFieldGroupDetailPanel", () => {
     await waitFor(() => {
       expect(screen.getByTestId("developer-sf-usage-error")).toBeTruthy();
     });
+    fireEvent.click(screen.getByTestId("developer-sf-lock-edit"));
     expect(screen.getByTestId("developer-sf-fields-table")).toBeTruthy();
+  });
+  it("gates fields behind Edit, opens lock toast, and discards edits on Cancel (#8045)", async () => {
+    getSharedFieldGroupDetail.mockResolvedValue(sampleDetail);
+    render(<SharedFieldGroupDetailPanel name="shared" onBack={() => undefined} />);
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-sf-lock-edit")).toBeTruthy();
+    });
+    expect(screen.getByTestId("developer-sf-filename")).toBeDisabled();
+    fireEvent.click(screen.getByTestId("developer-sf-lock-edit"));
+    expect(screen.getByTestId("developer-sf-filename")).not.toBeDisabled();
+
+    fireEvent.click(screen.getByTestId("developer-sf-lock-icon"));
+    expect(screen.getByTestId("developer-sf-lock-toast")).toBeTruthy();
+
+    fireEvent.change(screen.getByTestId("developer-sf-filename"), {
+      target: { value: "temp-shared.xml" },
+    });
+    fireEvent.click(screen.getByTestId("developer-sf-lock-cancel"));
+    expect(screen.getByTestId("developer-sf-filename")).toHaveValue("shared.xml");
+    expect(screen.getByTestId("developer-sf-filename")).toBeDisabled();
+  });
+
+  it("handles 409 lock conflict on Save and allows Retry (#8045)", async () => {
+    getSharedFieldGroupDetail.mockResolvedValue(sampleDetail);
+    updateSharedFieldGroup
+      .mockRejectedValueOnce({ status: 409, statusText: "Conflict", body: { locker: "bob" } })
+      .mockResolvedValueOnce({ ...sampleDetail, filename: "rx_shared_v2.xml" });
+
+    render(<SharedFieldGroupDetailPanel name="shared" onBack={() => undefined} />);
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-sf-lock-edit")).toBeTruthy();
+    });
+    fireEvent.click(screen.getByTestId("developer-sf-lock-edit"));
+    fireEvent.change(screen.getByTestId("developer-sf-filename"), {
+      target: { value: "rx_shared_v2.xml" },
+    });
+    fireEvent.click(screen.getByTestId("developer-sf-lock-save"));
+
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-sf-lock-retry")).toBeTruthy();
+    });
+    expect(screen.getByTestId("developer-sf-lock-edit")).toBeDisabled();
+
+    fireEvent.click(screen.getByTestId("developer-sf-lock-retry"));
+    expect(screen.getByTestId("developer-sf-filename")).not.toBeDisabled();
+    fireEvent.click(screen.getByTestId("developer-sf-lock-save"));
+    await waitFor(() => {
+      expect(updateSharedFieldGroup).toHaveBeenCalledTimes(2);
+    });
+    expect(screen.getByTestId("developer-sf-filename")).toBeDisabled();
   });
 });

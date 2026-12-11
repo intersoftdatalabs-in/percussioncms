@@ -16,6 +16,7 @@
  */
 
 import React, { useEffect, useMemo, useRef, useState } from "react";
+import { useSpaBootstrap } from "../app/bootstrap/BootstrapContext";
 import { captureDialogOpener } from "../architecture/useDialogEscape";
 import { isApiError } from "../api/client";
 import { resolveViewObjectGuid } from "../api/displayFormatGuid";
@@ -64,6 +65,12 @@ import {
   DeveloperCreateWizardShell,
   type DeveloperCreateWizardStep,
 } from "./DeveloperCreateWizardShell";
+import {
+  DeveloperLockToolbar,
+  extractLockLocker,
+  type DeveloperLockConflict,
+  type DeveloperLockInfo,
+} from "./DeveloperLockToolbar";
 import {
   DeveloperObjectEditor,
   type DeveloperObjectTab,
@@ -133,9 +140,13 @@ export function ViewDetailPanel({
   onSaved?: (detail: ViewDef) => void;
   onDeleted?: () => void;
 }): React.ReactElement {
+  const bootstrap = useSpaBootstrap();
   const [createdKey, setCreatedKey] = useState<string | null>(null);
   const isNew = idOrName == null && createdKey == null;
   const [detail, setDetail] = useState<ViewDef | null>(null);
+  const [heldLock, setHeldLock] = useState(false);
+  const [lockInfo, setLockInfo] = useState<DeveloperLockInfo | null>(null);
+  const [lockConflict, setLockConflict] = useState<DeveloperLockConflict | null>(null);
   const [name, setName] = useState("");
   const [label, setLabel] = useState("");
   const [description, setDescription] = useState("");
@@ -167,6 +178,9 @@ export function ViewDetailPanel({
     }
     let cancelled = false;
     setDetail(null);
+    setHeldLock(false);
+    setLockInfo(null);
+    setLockConflict(null);
     setError(null);
     setNotice(null);
     setDraftFields([]);
@@ -222,14 +236,6 @@ export function ViewDetailPanel({
     canonicalViewType(type) !== canonicalViewType(loadedType) ||
     normalizeViewUrl(url) !== normalizeViewUrl(loadedUrl) ||
     displayFormatId !== loadedDf;
-  const canSave =
-    !busy &&
-    !protectedWrite &&
-    dirty &&
-    isViewWriteReady({ isNew, name, type, url });
-  // Step-0 Continue gate mirrors the identity half of canSave: name readiness
-  // only (type/URL live on step 1 and the save button enforces full readiness).
-  const canAdvanceCreate = !busy && !protectedWrite && isValidViewName(name);
   const objectGuid = resolveViewObjectGuid(detail, catalogGuid);
   const writeKey = objectGuid || idOrName || createdKey || normalizeViewName(name);
   const loadedFields = useMemo(
@@ -241,7 +247,20 @@ export function ViewDetailPanel({
   const fields = fieldsEditable ? draftFields : loadedFields;
   const availableFields = catalogViewFieldsNotInUse(draftFields);
   const fieldsDirty = fieldsEditable && !viewFieldsEqual(draftFields, loadedFields);
-  const canSaveFields = !busy && fieldsDirty;
+  const anyDirty = dirty || fieldsDirty;
+  const fieldsLocked = !isNew && !heldLock;
+  const fieldDisabled = busy || protectedWrite || fieldsLocked;
+  const fieldsTabDisabled = busy || fieldsLocked;
+  const canSave =
+    !busy &&
+    !protectedWrite &&
+    anyDirty &&
+    (isNew || heldLock) &&
+    isViewWriteReady({ isNew, name, type, url });
+  // Step-0 Continue gate mirrors the identity half of canSave: name readiness
+  // only (type/URL live on step 1 and the save button enforces full readiness).
+  const canAdvanceCreate = !busy && !protectedWrite && isValidViewName(name);
+  const canSaveFields = !busy && heldLock && fieldsDirty;
   const canExecute = !isNew && Boolean(writeKey) && customUrl && !busy && !loading;
 
   function writeBody(): ViewWriteBody {
@@ -258,6 +277,8 @@ export function ViewDetailPanel({
     if (isCustomViewType(type)) {
       body.customView = true;
       body.url = normalizeViewUrl(url);
+    } else if (!isNew && !hideFieldEditor && fieldsDirty) {
+      body.fields = draftFields;
     }
     return body;
   }
@@ -346,14 +367,64 @@ export function ViewDetailPanel({
       const nextFields = normalizeViewFields(saved.fields);
       setDraftFields(nextFields);
       setAddFieldName(catalogViewFieldsNotInUse(nextFields)[0]?.source || "");
+      const savedAt = new Date().toISOString();
+      setLockInfo((prev) => ({ ...(prev ?? {}), lastSaveTime: savedAt }));
       setNotice(DEV_MSG.VW_FIELDS_SAVED);
       onSaved?.(saved);
     } catch (err: unknown) {
+      if (isApiError(err) && err.status === 409) {
+        setHeldLock(false);
+        setLockInfo(null);
+        setLockConflict({ locker: extractLockLocker(err) });
+      }
       setError(panelErrMsg(err, fieldsSaveFallback(err)));
     } finally {
       inflight.current = false;
       setBusy(false);
     }
+  }
+
+  function applySaved(saved: ViewDef): void {
+    setDetail(saved);
+    setName(saved.name || name);
+    setLabel(saved.label || "");
+    setDescription(saved.description || "");
+    setType(typeFromDetail(saved, VIEW_TYPE_STANDARD));
+    setUrl(saved.url || "");
+    setDisplayFormatId(saved.displayFormatId || "");
+    const nextFields = normalizeViewFields(saved.fields);
+    setDraftFields(nextFields);
+    setAddFieldName(catalogViewFieldsNotInUse(nextFields)[0]?.source || "");
+    setAddOperator("equal");
+    setAddValue("");
+    setAddType("Text");
+  }
+
+  function handleEdit(): void {
+    if (isNew || protectedWrite || detail == null || busy || inflight.current) return;
+    setError(null);
+    setNotice(null);
+    setLockConflict(null);
+    setHeldLock(true);
+    setLockInfo((prev) => ({
+      locker: (bootstrap.userName || "").trim() || null,
+      lockAcquiredTime: new Date().toISOString(),
+      lastSaveTime: prev?.lastSaveTime ?? null,
+    }));
+  }
+
+  function handleCancelEdit(): void {
+    if (isNew || busy || inflight.current) return;
+    setHeldLock(false);
+    setLockConflict(null);
+    setLockInfo((prev) =>
+      prev?.lastSaveTime ? { lastSaveTime: prev.lastSaveTime } : null,
+    );
+    if (detail) {
+      applySaved(detail);
+    }
+    setError(null);
+    setNotice(DEV_MSG.LOCK_EDIT_DISCARDED);
   }
 
   async function handleSave(): Promise<void> {
@@ -371,22 +442,27 @@ export function ViewDetailPanel({
         isNew || !writeKey
           ? await createView(writeBody())
           : await saveView(writeKey, writeBody());
-      setDetail(saved);
+      const wasNew = isNew;
       if (isNew) {
         setCreatedKey(saved.name || normalizeViewName(name));
       }
-      setName(saved.name || name);
-      setLabel(saved.label || "");
-      setDescription(saved.description || "");
-      setType(typeFromDetail(saved, type));
-      setUrl(saved.url || url);
-      setDisplayFormatId(saved.displayFormatId || "");
-      const nextFields = normalizeViewFields(saved.fields);
-      setDraftFields(nextFields);
-      setAddFieldName(catalogViewFieldsNotInUse(nextFields)[0]?.source || "");
-      setNotice(DEV_MSG.VW_SAVED);
+      applySaved(saved);
+      if (wasNew) {
+        setNotice(DEV_MSG.VW_SAVED);
+      } else {
+        const savedAt = new Date().toISOString();
+        setHeldLock(false);
+        setLockConflict(null);
+        setLockInfo((prev) => ({ ...(prev ?? {}), lastSaveTime: savedAt }));
+        setNotice(DEV_MSG.LOCK_SAVED_RELEASED);
+      }
       onSaved?.(saved);
     } catch (err: unknown) {
+      if (!isNew && isApiError(err) && err.status === 409) {
+        setHeldLock(false);
+        setLockInfo(null);
+        setLockConflict({ locker: extractLockLocker(err) });
+      }
       setError(panelErrMsg(err, saveFallback(err)));
     } finally {
       inflight.current = false;
@@ -487,7 +563,7 @@ export function ViewDetailPanel({
           data-testid="developer-vw-label"
           style={inputStyle}
           value={label}
-          disabled={busy || protectedWrite}
+          disabled={fieldDisabled}
           onChange={(e) => setLabel(e.target.value)}
         />
       </div>
@@ -503,7 +579,7 @@ export function ViewDetailPanel({
           data-testid="developer-vw-description"
           style={inputStyle}
           value={description}
-          disabled={busy || protectedWrite}
+          disabled={fieldDisabled}
           onChange={(e) => setDescription(e.target.value)}
         />
       </div>
@@ -529,7 +605,7 @@ export function ViewDetailPanel({
             data-testid="developer-vw-url"
             style={{ ...inputStyle, fontFamily: "monospace" }}
             value={url}
-            disabled={busy || protectedWrite}
+            disabled={fieldDisabled}
             onChange={(e) => setUrl(e.target.value)}
             autoComplete="off"
           />
@@ -545,7 +621,7 @@ export function ViewDetailPanel({
           data-testid="developer-vw-display-format"
           style={{ ...inputStyle, fontFamily: "monospace" }}
           value={displayFormatId}
-          disabled={busy || protectedWrite}
+          disabled={fieldDisabled}
           onChange={(e) => setDisplayFormatId(e.target.value)}
           autoComplete="off"
         />
@@ -788,7 +864,7 @@ export function ViewDetailPanel({
                                   data-testid={`developer-vw-field-op-${i}`}
                                   style={inputStyle}
                                   value={f.operator || "equal"}
-                                  disabled={busy}
+                                  disabled={fieldsTabDisabled}
                                   onChange={(e) =>
                                     setDraftFields(
                                       patchViewFieldCriterion(draftFields, i, {
@@ -813,7 +889,7 @@ export function ViewDetailPanel({
                                   data-testid={`developer-vw-field-value-${i}`}
                                   style={inputStyle}
                                   value={f.fieldValue || ""}
-                                  disabled={busy}
+                                  disabled={fieldsTabDisabled}
                                   onChange={(e) =>
                                     setDraftFields(
                                       patchViewFieldCriterion(draftFields, i, {
@@ -834,7 +910,7 @@ export function ViewDetailPanel({
                                     type="button"
                                     data-testid={`developer-vw-field-up-${i}`}
                                     aria-label={DEV_MSG.VW_FIELDS_MOVE_UP}
-                                    disabled={busy || i === 0}
+                                    disabled={fieldsTabDisabled || i === 0}
                                     onClick={() =>
                                       setDraftFields(moveViewFieldCriterion(draftFields, i, -1))
                                     }
@@ -846,7 +922,7 @@ export function ViewDetailPanel({
                                     type="button"
                                     data-testid={`developer-vw-field-down-${i}`}
                                     aria-label={DEV_MSG.VW_FIELDS_MOVE_DOWN}
-                                    disabled={busy || i === fields.length - 1}
+                                    disabled={fieldsTabDisabled || i === fields.length - 1}
                                     onClick={() =>
                                       setDraftFields(moveViewFieldCriterion(draftFields, i, 1))
                                     }
@@ -858,7 +934,7 @@ export function ViewDetailPanel({
                                     type="button"
                                     data-testid={`developer-vw-field-remove-${i}`}
                                     aria-label={DEV_MSG.VW_FIELDS_REMOVE}
-                                    disabled={busy}
+                                    disabled={fieldsTabDisabled}
                                     onClick={() =>
                                       setDraftFields(removeViewFieldCriterion(draftFields, i))
                                     }
@@ -896,8 +972,8 @@ export function ViewDetailPanel({
                       noneLabel={DEV_MSG.VW_NONE}
                       options={availableFields}
                       value={addFieldName}
-                      busy={busy}
-                      canAdd={isValidViewFieldName(addFieldName)}
+                      busy={fieldsTabDisabled}
+                      canAdd={!fieldsLocked && isValidViewFieldName(addFieldName)}
                       onChange={setAddFieldName}
                       onAdd={handleAddField}
                       renderExtras={() => (
@@ -912,7 +988,7 @@ export function ViewDetailPanel({
                               data-testid="developer-vw-field-add-op"
                               style={inputStyle}
                               value={addOperator}
-                              disabled={busy}
+                              disabled={fieldsTabDisabled}
                               onChange={(e) => setAddOperator(e.target.value)}
                             >
                               {VIEW_FIELD_OPERATORS.map((op) => (
@@ -932,7 +1008,7 @@ export function ViewDetailPanel({
                               data-testid="developer-vw-field-add-value"
                               style={inputStyle}
                               value={addValue}
-                              disabled={busy}
+                              disabled={fieldsTabDisabled}
                               onChange={(e) => setAddValue(e.target.value)}
                             />
                           </label>
@@ -946,7 +1022,7 @@ export function ViewDetailPanel({
                               data-testid="developer-vw-field-add-type"
                               style={inputStyle}
                               value={addType}
-                              disabled={busy}
+                              disabled={fieldsTabDisabled}
                               onChange={(e) => setAddType(e.target.value)}
                             >
                               {VIEW_FIELD_TYPES.map((t) => (
@@ -1051,6 +1127,68 @@ export function ViewDetailPanel({
       ]
       : [];
 
+  const toolbarExtras = (
+    <>
+      {customUrl && !isNew ? (
+        <button
+          type="button"
+          data-testid="developer-vw-execute"
+          aria-label={DEV_MSG.VW_EXECUTE}
+          disabled={!canExecute}
+          onClick={() => void handleExecute()}
+          style={{
+            padding: "8px 16px",
+            background: canExecute ? catalogColors.accent : catalogColors.disabled,
+            color: "#fff",
+            border: "none",
+            borderRadius: "4px",
+            cursor: canExecute ? "pointer" : "not-allowed",
+          }}
+        >
+          {executing ? DEV_MSG.VW_EXECUTING : DEV_MSG.VW_EXECUTE}
+        </button>
+      ) : null}
+      {!isNew && writeKey && !protectedWrite ? (
+        <button
+          type="button"
+          data-testid="developer-vw-delete"
+          aria-label={DEV_MSG.VW_DELETE}
+          disabled={busy}
+          onClick={requestDelete}
+          style={{
+            padding: "8px 16px",
+            background: "#c53030",
+            color: "#fff",
+            border: "none",
+            borderRadius: "4px",
+            cursor: busy ? "wait" : "pointer",
+            marginLeft: "auto",
+          }}
+        >
+          {DEV_MSG.VW_DELETE}
+        </button>
+      ) : null}
+    </>
+  );
+
+  const lockToolbar = (
+    <DeveloperLockToolbar
+      prefix="developer-vw"
+      toolbarLabel={DEV_MSG.VW_LOCK_TOOLBAR}
+      locked={heldLock}
+      lockInfo={lockInfo}
+      conflict={lockConflict}
+      busy={busy}
+      dirty={anyDirty && !protectedWrite && isViewWriteReady({ isNew: false, name, type, url })}
+      canEdit={!protectedWrite && detail != null}
+      onEdit={handleEdit}
+      onSave={() => void handleSave()}
+      onCancel={handleCancelEdit}
+      onRetry={handleEdit}
+      extra={toolbarExtras}
+    />
+  );
+
   return (
     <>
       <DeveloperObjectEditor
@@ -1062,7 +1200,7 @@ export function ViewDetailPanel({
         backAriaLabel={DEV_MSG.VW_BACK}
         backTestId="developer-vw-back"
         onBack={onBack}
-        toolbar={!loading && detail ? saveRow : undefined}
+        toolbar={!loading && detail ? lockToolbar : undefined}
         banners={
           <>
             {error ? (

@@ -392,7 +392,11 @@ public class ApplicationFileAdaptor implements IApplicationFileAdaptor {
     String lockName = designLockName(resolved.trustedName(), safePath);
     try {
       lockStore.acquire(lockName, userName(), sessionId(), 30);
-      return currentLockSummary(resolved, safePath);
+      ObjectLockSummary summary = currentLockSummary(resolved, safePath);
+      if (summary != null) {
+        summary.setLockAcquiredTime(java.time.Instant.now().toString());
+      }
+      return summary;
     } catch (PSLockedException e) {
       throw new WebApplicationException(LOCK_HELD_BY_OTHER, Response.Status.CONFLICT);
     } catch (WebApplicationException e) {
