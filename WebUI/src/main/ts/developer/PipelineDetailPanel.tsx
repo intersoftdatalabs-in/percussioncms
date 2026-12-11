@@ -1521,6 +1521,15 @@ export function PipelineDetailPanel({
     }
   }
 
+  function handleStageLockConflict(err: unknown): void {
+    if (isApiError(err) && err.status === 409) {
+      draftSnapshotRef.current = null;
+      setHeldLock(false);
+      setLockInfo(null);
+      setLockConflict({ locker: extractLockLocker(err) });
+    }
+  }
+
   async function onSaveHttpTank(): Promise<boolean> {
     if (!detail || httpInflight.current) return false;
     const resource = resourceName.trim();
@@ -1593,11 +1602,7 @@ export function PipelineDetailPanel({
       }
       return true;
     } catch (err: unknown) {
-      if (isApiError(err) && err.status === 409) {
-        setHeldLock(false);
-        setLockInfo(null);
-        setLockConflict({ locker: extractLockLocker(err) });
-      }
+      handleStageLockConflict(err);
       if (!mountedRef.current) return false;
       setHttpError(lifecycleErrMsg(err, DEV_MSG.PIPE_HTTP_SAVE_ERROR));
       return false;
@@ -1651,11 +1656,7 @@ export function PipelineDetailPanel({
       }
       return true;
     } catch (err: unknown) {
-      if (isApiError(err) && err.status === 409) {
-        setHeldLock(false);
-        setLockInfo(null);
-        setLockConflict({ locker: extractLockLocker(err) });
-      }
+      handleStageLockConflict(err);
       if (!mountedRef.current) return false;
       setDsError(lifecycleErrMsg(err, DEV_MSG.PIPE_DATASOURCE_SAVE_ERROR));
       return false;
@@ -1789,11 +1790,7 @@ export function PipelineDetailPanel({
       }
       return true;
     } catch (err: unknown) {
-      if (isApiError(err) && err.status === 409) {
-        setHeldLock(false);
-        setLockInfo(null);
-        setLockConflict({ locker: extractLockLocker(err) });
-      }
+      handleStageLockConflict(err);
       if (!mountedRef.current) return false;
       setWebhookError(lifecycleErrMsg(err, DEV_MSG.PIPE_WEBHOOK_SAVE_ERROR));
       return false;
@@ -1840,11 +1837,7 @@ export function PipelineDetailPanel({
       }
       return true;
     } catch (err: unknown) {
-      if (isApiError(err) && err.status === 409) {
-        setHeldLock(false);
-        setLockInfo(null);
-        setLockConflict({ locker: extractLockLocker(err) });
-      }
+      handleStageLockConflict(err);
       if (!mountedRef.current) return false;
       setFilterError(lifecycleErrMsg(err, DEV_MSG.PIPE_FILTER_SAVE_ERROR));
       return false;
@@ -1912,11 +1905,7 @@ export function PipelineDetailPanel({
       await refreshIrSilently();
       return true;
     } catch (err: unknown) {
-      if (isApiError(err) && err.status === 409) {
-        setHeldLock(false);
-        setLockInfo(null);
-        setLockConflict({ locker: extractLockLocker(err) });
-      }
+      handleStageLockConflict(err);
       if (!mountedRef.current) return false;
       setMapperError(lifecycleErrMsg(err, DEV_MSG.PIPE_MAPPER_SAVE_ERROR));
       return false;
@@ -1970,11 +1959,7 @@ export function PipelineDetailPanel({
       await refreshIrSilently();
       return true;
     } catch (err: unknown) {
-      if (isApiError(err) && err.status === 409) {
-        setHeldLock(false);
-        setLockInfo(null);
-        setLockConflict({ locker: extractLockLocker(err) });
-      }
+      handleStageLockConflict(err);
       if (!mountedRef.current) return false;
       setUpdaterError(lifecycleErrMsg(err, DEV_MSG.PIPE_UPDATER_SAVE_ERROR));
       return false;
@@ -2017,11 +2002,7 @@ export function PipelineDetailPanel({
       await refreshIrSilently();
       return true;
     } catch (err: unknown) {
-      if (isApiError(err) && err.status === 409) {
-        setHeldLock(false);
-        setLockInfo(null);
-        setLockConflict({ locker: extractLockLocker(err) });
-      }
+      handleStageLockConflict(err);
       if (!mountedRef.current) return false;
       setTxError(lifecycleErrMsg(err, DEV_MSG.PIPE_TX_SCOPE_SAVE_ERROR));
       return false;
@@ -2073,11 +2054,7 @@ export function PipelineDetailPanel({
       }
       return true;
     } catch (err: unknown) {
-      if (isApiError(err) && err.status === 409) {
-        setHeldLock(false);
-        setLockInfo(null);
-        setLockConflict({ locker: extractLockLocker(err) });
-      }
+      handleStageLockConflict(err);
       if (!mountedRef.current) return false;
       setBinaryError(lifecycleErrMsg(err, DEV_MSG.PIPE_BINARY_SAVE_ERROR));
       return false;
@@ -2181,11 +2158,7 @@ export function PipelineDetailPanel({
       await refreshIrSilently();
       return true;
     } catch (err: unknown) {
-      if (isApiError(err) && err.status === 409) {
-        setHeldLock(false);
-        setLockInfo(null);
-        setLockConflict({ locker: extractLockLocker(err) });
-      }
+      handleStageLockConflict(err);
       if (!mountedRef.current) return false;
       setResultPageError(lifecycleErrMsg(err, DEV_MSG.PIPE_RESULT_PAGE_SAVE_ERROR));
       return false;
@@ -2272,11 +2245,7 @@ export function PipelineDetailPanel({
       }
       return true;
     } catch (err: unknown) {
-      if (isApiError(err) && err.status === 409) {
-        setHeldLock(false);
-        setLockInfo(null);
-        setLockConflict({ locker: extractLockLocker(err) });
-      }
+      handleStageLockConflict(err);
       if (!mountedRef.current) return false;
       setTracingError(lifecycleErrMsg(err, DEV_MSG.PIPE_TRACING_SAVE_ERROR));
       return false;
