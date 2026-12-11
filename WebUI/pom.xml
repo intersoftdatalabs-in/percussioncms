@@ -171,11 +171,6 @@
         </dependency>
         <dependency>
             <groupId>com.percussion</groupId>
-            <artifactId>perc-package-manager</artifactId>
-            <version>${project.parent.version}</version>
-        </dependency>
-        <dependency>
-            <groupId>com.percussion</groupId>
             <artifactId>perc-jetty-logging</artifactId>
             <version>${project.parent.version}</version>
             <scope>provided</scope>

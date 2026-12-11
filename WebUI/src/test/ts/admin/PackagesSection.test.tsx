@@ -29,6 +29,10 @@ vi.mock("../../../main/ts/api/packages", () => ({
   checkPackageDependencies: vi.fn(),
   uninstallPackage: vi.fn(),
   convertPackageToSource: vi.fn(),
+  fetchPackageCommunities: vi.fn(),
+  fetchCommunityPackages: vi.fn(),
+  updatePackageCommunities: vi.fn(),
+  updateCommunityPackages: vi.fn(),
 }));
 
 const SAMPLE_PACKAGES: packagesApi.PackageInfo[] = [
@@ -385,6 +389,50 @@ describe("PackagesSection", () => {
       );
       expect(banner.textContent).not.toContain("<br/>");
       expect(banner.textContent).not.toContain("<b>");
+    });
+  });
+
+  it("switches to the Visibility sub-view and back to Installed Packages while preserving drafts", async () => {
+    vi.mocked(packagesApi.fetchPackageCommunities).mockResolvedValue({
+      items: [{ packageName: "perc.system.core", communities: ["Default"] }],
+      allCommunities: ["Default", "Enterprise"],
+    });
+    vi.mocked(packagesApi.fetchCommunityPackages).mockResolvedValue({
+      items: [
+        { communityName: "Default", packages: ["perc.system.core"] },
+        { communityName: "Enterprise", packages: [] },
+      ],
+      allPackages: ["perc.system.core"],
+    });
+
+    render(<PackagesSection />);
+    await waitFor(() => {
+      expect(screen.getByTestId("packages-table")).toBeDefined();
+    });
+
+    fireEvent.click(screen.getByTestId("packages-subtab-visibility"));
+    await waitFor(() => {
+      expect(screen.getByTestId("visibility-available-select")).toBeDefined();
+    });
+
+    const availSelect = screen.getByTestId(
+      "visibility-available-select",
+    ) as HTMLSelectElement;
+    for (const opt of Array.from(availSelect.options)) {
+      opt.selected = opt.value === "Enterprise";
+    }
+    fireEvent.change(availSelect);
+    fireEvent.click(screen.getByTestId("visibility-add-btn"));
+    expect(screen.getByTestId("visibility-dirty-badge")).toBeDefined();
+
+    fireEvent.click(screen.getByTestId("packages-subtab-packages"));
+    await waitFor(() => {
+      expect(screen.getByTestId("packages-table")).toBeDefined();
+    });
+
+    fireEvent.click(screen.getByTestId("packages-subtab-visibility"));
+    await waitFor(() => {
+      expect(screen.getByTestId("visibility-dirty-badge")).toBeDefined();
     });
   });
 });

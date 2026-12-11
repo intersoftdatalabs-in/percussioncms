@@ -19,14 +19,20 @@ import * as client from "../../../main/ts/api/client";
 import {
   checkPackageDependencies,
   convertPackageToSource,
+  fetchCommunityPackages,
+  fetchPackageCommunities,
   fetchPackages,
   getPackageValidationResults,
+  parseCommunityPackagesPayload,
+  parsePackageCommunitiesPayload,
   parsePackagesPayload,
   parsePkgUiResponse,
   parseUninstallMessages,
   reapplyPackageConfig,
   reapplyPackageVisibility,
   uninstallPackage,
+  updateCommunityPackages,
+  updatePackageCommunities,
 } from "../../../main/ts/api/packages";
 
 vi.mock("../../../main/ts/api/client", () => ({
@@ -127,6 +133,67 @@ describe("api/packages", () => {
     await convertPackageToSource("pkg1");
     expect(client.postForm).toHaveBeenCalledWith(
       "/services/pkgmgt/convertPackage.json?packageName=pkg1",
+    );
+  });
+
+  it("parses packageCommunities payloads across wrapped and single-item shapes", () => {
+    const wrapped = parsePackageCommunitiesPayload({
+      Packages: {
+        allcommunities: "Default,Enterprise,Publishing",
+        package: { package: "perc.widget.form", communities: "Default,Publishing" },
+      },
+    });
+    expect(wrapped.allCommunities).toEqual(["Default", "Enterprise", "Publishing"]);
+    expect(wrapped.items).toEqual([
+      { packageName: "perc.widget.form", communities: ["Default", "Publishing"] },
+    ]);
+
+    const flat = parsePackageCommunitiesPayload({
+      packages: [{ pkg: "p1", communities: "Default" }],
+    });
+    expect(flat.items).toEqual([{ packageName: "p1", communities: ["Default"] }]);
+    expect(flat.allCommunities).toEqual(["Default"]);
+  });
+
+  it("parses communityPackages payloads across wrapped and single-item shapes", () => {
+    const wrapped = parseCommunityPackagesPayload({
+      Communities: {
+        allpackages: "perc.widget.form,perc.site.core",
+        community: [
+          { community: "Default", packages: "perc.widget.form" },
+          { community: "Enterprise", packages: "" },
+        ],
+      },
+    });
+    expect(wrapped.allPackages).toEqual(["perc.widget.form", "perc.site.core"]);
+    expect(wrapped.items).toEqual([
+      { communityName: "Default", packages: ["perc.widget.form"] },
+      { communityName: "Enterprise", packages: [] },
+    ]);
+  });
+
+  it("calls visibility fetch and update endpoints with encoded query params", async () => {
+    vi.mocked(client.get).mockResolvedValueOnce({
+      Packages: { allcommunities: "Default", package: [] },
+    });
+    await fetchPackageCommunities();
+    expect(client.get).toHaveBeenCalledWith("/services/pkgmgt/packageCommunities.json");
+
+    vi.mocked(client.get).mockResolvedValueOnce({
+      Communities: { allpackages: "p1", community: [] },
+    });
+    await fetchCommunityPackages();
+    expect(client.get).toHaveBeenCalledWith("/services/pkgmgt/communityPackages.json");
+
+    vi.mocked(client.postForm).mockResolvedValue({ type: "SUCCESS", message: "" });
+    await updatePackageCommunities("my pkg", ["Default", "Site A"]);
+    expect(client.postForm).toHaveBeenCalledWith(
+      "/services/pkgmgt/updatePackageCommunities.json?packageName=my%20pkg&selectedComms=Default%2CSite%20A",
+    );
+
+    await updateCommunityPackages("Site A", ["pkg1"]);
+    expect(client.postForm).toHaveBeenCalledWith(
+      "/services/pkgmgt/updateCommunityPackages.json?communityName=Site%20A&selectedPkgs=pkg1",
     );
   });
 });

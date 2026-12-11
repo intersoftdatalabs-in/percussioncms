@@ -1032,4 +1032,16 @@ export const PATHS = {
   get PKGMGT_CONVERT_TO_SOURCE() {
     return `${SERVICES_ROOT}/pkgmgt/convertPackage.json`;
   },
+  get PKGMGT_PACKAGE_COMMUNITIES() {
+    return `${SERVICES_ROOT}/pkgmgt/packageCommunities.json`;
+  },
+  get PKGMGT_COMMUNITY_PACKAGES() {
+    return `${SERVICES_ROOT}/pkgmgt/communityPackages.json`;
+  },
+  get PKGMGT_UPDATE_PACKAGE_COMMUNITIES() {
+    return `${SERVICES_ROOT}/pkgmgt/updatePackageCommunities.json`;
+  },
+  get PKGMGT_UPDATE_COMMUNITY_PACKAGES() {
+    return `${SERVICES_ROOT}/pkgmgt/updateCommunityPackages.json`;
+  },
 } as const;

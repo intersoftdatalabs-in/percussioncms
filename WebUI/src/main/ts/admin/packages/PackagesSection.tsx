@@ -30,7 +30,10 @@ import {
 } from "../../api/packages";
 import { message } from "../../i18n/message";
 import { ADMIN_MSG } from "../messages";
+import { PackageVisibilityView } from "./PackageVisibilityView";
 import styles from "./PackagesSection.module.css";
+
+type PackagesSubView = "packages" | "visibility";
 
 type SortKey =
   | "name"
@@ -128,6 +131,9 @@ function statusBadgeClass(status: string): string {
 }
 
 export const PackagesSection: React.FC = () => {
+  const [subView, setSubView] = useState<PackagesSubView>("packages");
+  const [hasOpenedVisibility, setHasOpenedVisibility] = useState<boolean>(false);
+  const [visibilityRefreshKey, setVisibilityRefreshKey] = useState<number>(0);
   const [packages, setPackages] = useState<PackageInfo[]>([]);
   const [loading, setLoading] = useState<boolean>(true);
   const [error, setError] = useState<string | null>(null);
@@ -162,6 +168,7 @@ export const PackagesSection: React.FC = () => {
         return;
       }
       setPackages(list);
+      setVisibilityRefreshKey((prev) => prev + 1);
       const validNames = new Set(
         list.filter(isSelectable).map((pkg) => pkg.name),
       );
@@ -619,7 +626,43 @@ export const PackagesSection: React.FC = () => {
         </p>
       </div>
 
-      <div className={styles.toolbar}>
+      <div
+        className={styles.subViewBar}
+        role="group"
+        aria-label={message(ADMIN_MSG.PKG_TITLE)}
+      >
+        <button
+          type="button"
+          className={`${styles.subViewBtn} ${subView === "packages" ? styles.subViewBtnActive : ""}`}
+          aria-pressed={subView === "packages"}
+          onClick={() => setSubView("packages")}
+          data-testid="packages-subtab-packages"
+        >
+          {message(ADMIN_MSG.PKG_SUBTAB_PACKAGES)}
+        </button>
+        <button
+          type="button"
+          className={`${styles.subViewBtn} ${subView === "visibility" ? styles.subViewBtnActive : ""}`}
+          aria-pressed={subView === "visibility"}
+          onClick={() => {
+            setHasOpenedVisibility(true);
+            setSubView("visibility");
+          }}
+          data-testid="packages-subtab-visibility"
+        >
+          {message(ADMIN_MSG.PKG_SUBTAB_VISIBILITY)}
+        </button>
+      </div>
+
+      {hasOpenedVisibility && (
+        <div hidden={subView !== "visibility"}>
+          <PackageVisibilityView refreshKey={visibilityRefreshKey} />
+        </div>
+      )}
+
+      {subView === "packages" && (
+        <>
+          <div className={styles.toolbar}>
         <div className={styles.filters}>
           <input
             type="search"
@@ -1169,6 +1212,8 @@ export const PackagesSection: React.FC = () => {
             </div>
           </div>
         </div>
+      )}
+        </>
       )}
     </section>
   );

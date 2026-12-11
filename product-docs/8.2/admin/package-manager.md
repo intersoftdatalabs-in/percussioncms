@@ -34,3 +34,11 @@ Select one or more packages using the row checkboxes to enable toolbar actions:
 | **Reapply Visibility** | One or more | Reapplies community visibility settings for all selected packages. |
 | **Convert to Source** | Single package | Disabled for `Locked` packages. Prompts for confirmation and converts the deployed package back to a source package. |
 | **Uninstall** | Single package | Disabled for `System` packages. Checks package dependencies first; if dependent objects exist, displays dependency warnings before confirming removal. |
+
+## Package Visibility
+
+Switch to the **Visibility** sub-tab under **Admin → Packages** to manage community visibility assignments for installed packages:
+
+- **By Package**: Select a package on the left and use the dual-list transfer controls (**Add**, **Add all**, **Remove**, **Remove all**) to assign or unassign communities.
+- **By Community**: Select a community on the left and assign or unassign which packages are visible to that community.
+- **Save & Discard**: Pending edits display an **Unsaved changes** indicator. Click **Save Visibility** to persist the updated associations (`updatePackageCommunities.json` / `updateCommunityPackages.json`) or **Discard Changes** to revert to the last saved state.

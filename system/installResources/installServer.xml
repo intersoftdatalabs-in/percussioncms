@@ -822,15 +822,6 @@
 		</PSCopy>
 		<defaultexcludes default="true" />
 
-		<!-- PCM-PkgMgtUI to sys_resources -->
-		<property name="pkgMgtUi.name"
-			value="com.percussion.gwt.pkgmgtui.PkgMgtUI" />
-		<mkdir dir="${install.sys_resources}/ui/gwt/${pkgMgtUi.name}" />
-		<PSCopy
-			todir="${install.sys_resources}/ui/gwt/${pkgMgtUi.name}">
-			<fileset dir="${pcm-pkgmgtui.dir}/${pkgMgtUi.name}" />
-		</PSCopy>
-
 		<!-- cmlite war to deploy folder -->
 		<mkdir dir="${install.deploy}/${webuiwarname}.war" />
 		<unzip src="${webui.wardir}/${webuiwarname}.war"

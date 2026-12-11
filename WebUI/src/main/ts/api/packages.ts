@@ -224,3 +224,164 @@ export async function convertPackageToSource(
   const payload = await postForm<unknown>(url);
   return parsePkgUiResponse(payload);
 }
+
+export interface PackageCommunityAssociation {
+  packageName: string;
+  communities: string[];
+}
+
+export interface PackageCommunitiesData {
+  items: PackageCommunityAssociation[];
+  allCommunities: string[];
+}
+
+export interface CommunityPackageAssociation {
+  communityName: string;
+  packages: string[];
+}
+
+export interface CommunityPackagesData {
+  items: CommunityPackageAssociation[];
+  allPackages: string[];
+}
+
+function parseCommaSeparatedList(raw: unknown): string[] {
+  const seen = new Set<string>();
+  const out: string[] = [];
+  const items = Array.isArray(raw)
+    ? raw.map((item) => asString(item))
+    : typeof raw === "string"
+      ? raw.split(",")
+      : [];
+  for (const item of items) {
+    const trimmed = item.trim();
+    if (trimmed && !seen.has(trimmed)) {
+      seen.add(trimmed);
+      out.push(trimmed);
+    }
+  }
+  return out;
+}
+
+/**
+ * Parses {@code GET /services/pkgmgt/packageCommunities.json} across Jackson and
+ * JAXB/Jettison root-wrapped or single-item JSON shapes.
+ */
+export function parsePackageCommunitiesPayload(
+  payload: unknown,
+): PackageCommunitiesData {
+  const root = asJsonRecord(payload);
+  const inner = root
+    ? (asJsonRecord(root.Packages ?? root.packages) ?? root)
+    : null;
+  const rawItems = Array.isArray(payload)
+    ? payload
+    : (inner?.package ??
+      inner?.packages ??
+      root?.Packages ??
+      root?.packages ??
+      []);
+  const items = toRecordArray(rawItems)
+    .map((rec) => ({
+      packageName: asString(
+        rec.package ?? rec.pkg ?? rec.packageName ?? rec.name,
+      ).trim(),
+      communities: parseCommaSeparatedList(rec.communities),
+    }))
+    .filter((item) => item.packageName.length > 0);
+
+  const rawAll =
+    inner?.allcommunities ??
+    inner?.allCommunities ??
+    root?.allcommunities ??
+    root?.allCommunities;
+  let allCommunities = parseCommaSeparatedList(rawAll);
+  if (allCommunities.length === 0) {
+    const fallback = new Set<string>();
+    for (const item of items) {
+      for (const comm of item.communities) {
+        fallback.add(comm);
+      }
+    }
+    allCommunities = Array.from(fallback).sort((a, b) => a.localeCompare(b));
+  }
+
+  return { items, allCommunities };
+}
+
+/**
+ * Parses {@code GET /services/pkgmgt/communityPackages.json} across Jackson and
+ * JAXB/Jettison root-wrapped or single-item JSON shapes.
+ */
+export function parseCommunityPackagesPayload(
+  payload: unknown,
+): CommunityPackagesData {
+  const root = asJsonRecord(payload);
+  const inner = root
+    ? (asJsonRecord(root.Communities ?? root.communities) ?? root)
+    : null;
+  const rawItems = Array.isArray(payload)
+    ? payload
+    : (inner?.community ??
+      inner?.communities ??
+      inner?.packages ??
+      root?.Communities ??
+      root?.communities ??
+      []);
+  const items = toRecordArray(rawItems)
+    .map((rec) => ({
+      communityName: asString(
+        rec.community ?? rec.communityName ?? rec.name,
+      ).trim(),
+      packages: parseCommaSeparatedList(rec.packages),
+    }))
+    .filter((item) => item.communityName.length > 0);
+
+  const rawAll =
+    inner?.allpackages ??
+    inner?.allPackages ??
+    root?.allpackages ??
+    root?.allPackages;
+  let allPackages = parseCommaSeparatedList(rawAll);
+  if (allPackages.length === 0) {
+    const fallback = new Set<string>();
+    for (const item of items) {
+      for (const pkg of item.packages) {
+        fallback.add(pkg);
+      }
+    }
+    allPackages = Array.from(fallback).sort((a, b) => a.localeCompare(b));
+  }
+
+  return { items, allPackages };
+}
+
+export async function fetchPackageCommunities(): Promise<PackageCommunitiesData> {
+  const payload = await get<unknown>(PATHS.PKGMGT_PACKAGE_COMMUNITIES);
+  return parsePackageCommunitiesPayload(payload);
+}
+
+export async function fetchCommunityPackages(): Promise<CommunityPackagesData> {
+  const payload = await get<unknown>(PATHS.PKGMGT_COMMUNITY_PACKAGES);
+  return parseCommunityPackagesPayload(payload);
+}
+
+export async function updatePackageCommunities(
+  packageName: string,
+  selectedComms: string[],
+): Promise<PkgUiResponse> {
+  const joined = selectedComms.join(",");
+  const url = `${PATHS.PKGMGT_UPDATE_PACKAGE_COMMUNITIES}?packageName=${encodeURIComponent(packageName)}&selectedComms=${encodeURIComponent(joined)}`;
+  const payload = await postForm<unknown>(url);
+  return parsePkgUiResponse(payload);
+}
+
+export async function updateCommunityPackages(
+  communityName: string,
+  selectedPkgs: string[],
+): Promise<PkgUiResponse> {
+  const joined = selectedPkgs.join(",");
+  const url = `${PATHS.PKGMGT_UPDATE_COMMUNITY_PACKAGES}?communityName=${encodeURIComponent(communityName)}&selectedPkgs=${encodeURIComponent(joined)}`;
+  const payload = await postForm<unknown>(url);
+  return parsePkgUiResponse(payload);
+}
