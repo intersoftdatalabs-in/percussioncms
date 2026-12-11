@@ -23,6 +23,7 @@ import { TaskLogsSection } from "./TaskLogsSection";
 import { TaskNotifications } from "./TaskNotifications";
 import { AdminSectionErrorBoundary } from "./AdminSectionErrorBoundary";
 import { ToolsSection } from "./tools/ToolsSection";
+import { PackagesSection } from "./packages/PackagesSection";
 import { WorkflowSection } from "../workflowAdmin/workflow/WorkflowSection";
 import { RolesSection } from "../workflowAdmin/role/RolesSection";
 import { UsersSection } from "../workflowAdmin/user/UsersSection";
@@ -41,6 +42,7 @@ export type AdminTab =
   | "logs"
   | "notifications"
   | "tools"
+  | "packages"
   | "workflow"
   | "roles"
   | "users"
@@ -51,6 +53,7 @@ const ADMIN_TABS: readonly AdminTab[] = [
   "logs",
   "notifications",
   "tools",
+  "packages",
   "workflow",
   "roles",
   "users",
@@ -167,6 +170,19 @@ export const AdminShell: React.FC<AdminShellProps> = ({
         <button
           type="button"
           role="tab"
+          id="tab-packages"
+          aria-selected={activeTab === "packages"}
+          aria-controls="panel-packages"
+          onClick={() => setActiveTab("packages")}
+          className={tabClass("packages")}
+          data-testid="tab-packages"
+        >
+          {message(ADMIN_MSG.TAB_PACKAGES)}
+        </button>
+
+        <button
+          type="button"
+          role="tab"
           id="tab-workflow"
           aria-selected={activeTab === "workflow"}
           aria-controls="panel-workflow"
@@ -228,6 +244,8 @@ export const AdminShell: React.FC<AdminShellProps> = ({
         {activeTab === "notifications" &&
           tabPanel("notifications", <TaskNotifications />)}
         {activeTab === "tools" && tabPanel("tools", <ToolsSection />)}
+        {activeTab === "packages" &&
+          tabPanel("packages", <PackagesSection />)}
         {activeTab === "workflow" && tabPanel("workflow", <WorkflowSection />)}
         {activeTab === "roles" && tabPanel("roles", <RolesSection />)}
         {activeTab === "users" && tabPanel("users", <UsersSection />)}

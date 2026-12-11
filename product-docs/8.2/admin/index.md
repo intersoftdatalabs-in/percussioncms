@@ -88,6 +88,7 @@ title is **Admin tools**, with tabs for:
 | Execution Logs | Review task run history |
 | Notification Settings | Task email notification templates |
 | System Tools | Security audit log, consistency checker, auth & MFA readiness |
+| Packages | Inspect, verify, reapply, convert to source, and uninstall CMS packages |
 | Workflow | Workflow definitions and site/folder assignment |
 | Roles | Role membership |
 | Users | User accounts and default landing |

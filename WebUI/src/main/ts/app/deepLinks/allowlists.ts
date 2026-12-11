@@ -92,6 +92,7 @@ export const ADMIN_TABS = [
   "logs",
   "notifications",
   "tools",
+  "packages",
   "workflow",
   "roles",
   "users",
