@@ -154,6 +154,7 @@ test.describe("Developer Pipelines updater key columns (#7457)", () => {
       await openPipelinesCatalog(page);
       const appName = await resolvePipelineAppName(page);
       await openPipelineDetail(page, appName);
+      await page.locator('[data-testid="developer-pipe-lock-edit"]').click();
 
       // Point every resource-scoped editor at the dedicated update resource.
       await page.locator('[data-testid="developer-pipe-tab-runtime"]').click();
@@ -231,6 +232,7 @@ test.describe("Developer Pipelines updater key columns (#7457)", () => {
       // Keys prefill across a fresh catalog load (native IR round-trip).
       await openPipelinesCatalog(page);
       await openPipelineDetail(page, appName);
+      await page.locator('[data-testid="developer-pipe-lock-edit"]').click();
       await page.locator('[data-testid="developer-pipe-tab-runtime"]').click();
       await page.locator('[data-testid="developer-pipe-invoke-resource"]').fill(
         KEYS_RESOURCE,
@@ -309,6 +311,7 @@ test.describe("Developer Pipelines updater key columns (#7457)", () => {
       await openPipelinesCatalog(page);
       const appName = await resolvePipelineAppName(page);
       await openPipelineDetail(page, appName);
+      await page.locator('[data-testid="developer-pipe-lock-edit"]').click();
 
       // Arm the form with every flag on, then point the shared resource input
       // at a name that exists nowhere in native IR. The prefill effect must

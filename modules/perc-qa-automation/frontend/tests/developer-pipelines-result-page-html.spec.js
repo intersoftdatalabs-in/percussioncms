@@ -153,6 +153,7 @@ test.describe("Developer Pipelines result-page HTML apply (#4428 / Slice D)", ()
       await openPipelinesCatalog(page);
       const appName = await resolvePipelineAppName(page);
       await openPipelineDetail(page, appName);
+      await page.locator('[data-testid="developer-pipe-lock-edit"]').click();
 
       await page.locator('[data-testid="developer-pipe-tab-runtime"]').click();
       const resourceInput = page.locator('[data-testid="developer-pipe-invoke-resource"]');

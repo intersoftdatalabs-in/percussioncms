@@ -411,7 +411,7 @@ test.describe("Developer extensions + relationship-types catalog readback (#5918
     await expect(
       page.locator('[data-testid="developer-rt-system-readonly"]'),
     ).toBeVisible({ timeout: 15_000 });
-    await expect(page.locator('[data-testid="developer-rt-lock-save"]')).toHaveCount(0);
+    await expect(page.locator('[data-testid="developer-rt-save"]')).toHaveCount(0);
     await expect(page.locator('[data-testid="developer-rt-delete"]')).toHaveCount(0);
 
     assertConsoleClean(pageErrors, consoleErrors);
@@ -436,7 +436,7 @@ test.describe("Developer extensions + relationship-types catalog readback (#5918
     await page.locator('[data-testid="developer-rt-label"]').fill(label);
     await page.locator('[data-testid="developer-rt-category"]').selectOption("rs_generic");
     await page.locator('[data-testid="developer-rt-create-wizard-next"]').click();
-    await page.locator('[data-testid="developer-rt-lock-save"]').click();
+    await page.locator('[data-testid="developer-rt-save"]').click();
 
     const notice = page.locator('[data-testid="developer-rt-editor-notice"]');
     const saveError = page.locator('[data-testid="developer-rt-detail-error"]');

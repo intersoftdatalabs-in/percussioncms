@@ -153,6 +153,7 @@ test.describe("Developer Pipelines update policy (#7427)", () => {
       await openPipelinesCatalog(page);
       const appName = await resolvePipelineAppName(page);
       await openPipelineDetail(page, appName);
+      await page.locator('[data-testid="developer-pipe-lock-edit"]').click();
 
       // Point every resource-scoped editor at the dedicated update resource.
       await page.locator('[data-testid="developer-pipe-tab-runtime"]').click();
@@ -185,6 +186,7 @@ test.describe("Developer Pipelines update policy (#7427)", () => {
       // through native IR — reload alone drops in-app detail selection state).
       await openPipelinesCatalog(page);
       await openPipelineDetail(page, appName);
+      await page.locator('[data-testid="developer-pipe-lock-edit"]').click();
       await page.locator('[data-testid="developer-pipe-tab-runtime"]').click();
       await page.locator('[data-testid="developer-pipe-invoke-resource"]').fill(
         UPDATER_RESOURCE,

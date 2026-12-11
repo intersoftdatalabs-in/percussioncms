@@ -266,11 +266,11 @@ test.describe("Developer shared-fields catalog readback (#5955)", () => {
     ).toBeVisible();
     const nextBtn = page.locator('[data-testid="developer-sf-create-wizard-next"]');
     await expect(nextBtn).toBeDisabled();
-    await expect(page.locator('[data-testid="developer-sf-lock-save"]')).toHaveCount(0);
+    await expect(page.locator('[data-testid="developer-sf-save"]')).toHaveCount(0);
     await page.locator('[data-testid="developer-sf-name"]').fill(name);
     await expect(nextBtn).toBeEnabled();
     await nextBtn.click();
-    const saveBtn = page.locator('[data-testid="developer-sf-lock-save"]');
+    const saveBtn = page.locator('[data-testid="developer-sf-save"]');
     await saveBtn.click();
     const notice = page.locator('[data-testid="developer-sf-editor-notice"]');
     const saveError = page.locator('[data-testid="developer-sf-detail-error"]');

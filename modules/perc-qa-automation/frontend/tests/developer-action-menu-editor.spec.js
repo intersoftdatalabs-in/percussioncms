@@ -170,7 +170,7 @@ test.describe("Developer action menu editor (#4112 / UI-02)", () => {
     ).toBeVisible();
     const nextBtn = page.locator('[data-testid="developer-am-create-wizard-next"]');
     await expect(nextBtn).toBeDisabled();
-    await expect(page.locator('[data-testid="developer-am-lock-save"]')).toHaveCount(0);
+    await expect(page.locator('[data-testid="developer-am-save"]')).toHaveCount(0);
     await expect(page.locator('[data-testid="developer-am-delete"]')).toHaveCount(0);
 
     await page.locator('[data-testid="developer-am-name"]').fill("has space");
@@ -194,7 +194,7 @@ test.describe("Developer action menu editor (#4112 / UI-02)", () => {
     await page.locator('[data-testid="developer-am-label"]').fill(`${menuName} label`);
     await page.locator('[data-testid="developer-am-description"]').fill("SPA UI-02 create");
     await page.locator('[data-testid="developer-am-create-wizard-next"]').click();
-    await page.locator('[data-testid="developer-am-lock-save"]').click();
+    await page.locator('[data-testid="developer-am-save"]').click();
 
     const notice = page.locator('[data-testid="developer-am-editor-notice"]');
     const saveError = page.locator('[data-testid="developer-am-detail-error"]');
@@ -288,7 +288,7 @@ test.describe("Developer action menu editor (#4112 / UI-02)", () => {
     await page.locator('[data-testid="developer-am-name"]').fill(menuName);
     await page.locator('[data-testid="developer-am-label"]').fill(`${menuName} label`);
     await page.locator('[data-testid="developer-am-create-wizard-next"]').click();
-    await page.locator('[data-testid="developer-am-lock-save"]').click();
+    await page.locator('[data-testid="developer-am-save"]').click();
     const notice = page.locator('[data-testid="developer-am-editor-notice"]');
     const saveError = page.locator('[data-testid="developer-am-detail-error"]');
     await expect(notice.or(saveError).first()).toBeVisible({ timeout: 20_000 });
@@ -297,6 +297,7 @@ test.describe("Developer action menu editor (#4112 / UI-02)", () => {
     }
     await expect(page.locator('[data-testid="developer-am-name"]')).toHaveValue(menuName);
     await expect(page.locator('[data-testid="developer-am-name"]')).toBeDisabled();
+    await page.locator('[data-testid="developer-am-lock-edit"]').click();
 
     await expect(page.locator('[data-testid="developer-am-tabs"]')).toBeVisible();
     await page.locator('[data-testid="developer-am-tab-usage"]').click();
@@ -373,6 +374,7 @@ test.describe("Developer action menu editor (#4112 / UI-02)", () => {
 
     await createdRow(page, "Edit").click();
     await expect(page.locator('[data-testid="developer-am-detail"]')).toBeVisible();
+    await page.locator('[data-testid="developer-am-lock-edit"]').click();
     await page.locator('[data-testid="developer-am-tab-usage"]').click();
     await page.locator('[data-testid="developer-am-accel"]').fill("Q");
     await page.locator('[data-testid="developer-am-lock-save"]').click();
@@ -425,7 +427,7 @@ test.describe("Developer action menu editor (#4112 / UI-02)", () => {
       await page.locator('[data-testid="developer-am-label"]').fill(`${name} label`);
       await page.locator('[data-testid="developer-am-create-wizard-next"]').click();
       await page.locator('[data-testid="developer-am-type"]').selectOption(menuType);
-      await page.locator('[data-testid="developer-am-lock-save"]').click();
+      await page.locator('[data-testid="developer-am-save"]').click();
       const notice = page.locator('[data-testid="developer-am-editor-notice"]');
       const saveError = page.locator('[data-testid="developer-am-detail-error"]');
       await expect(notice.or(saveError).first()).toBeVisible({ timeout: 20_000 });

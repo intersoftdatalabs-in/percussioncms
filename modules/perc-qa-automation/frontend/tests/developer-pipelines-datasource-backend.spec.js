@@ -177,6 +177,7 @@ test.describe("Developer Pipelines datasource backend (#6066 / #1690)", () => {
       await openPipelinesCatalog(page);
       const appName = await resolvePipelineAppName(page);
       await openPipelineDetail(page, appName);
+      await page.locator('[data-testid="developer-pipe-lock-edit"]').click();
 
       const resource =
         (process.env.PIPELINE_RESOURCE_NAME || "").trim() ||

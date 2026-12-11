@@ -178,6 +178,7 @@ test.describe("Developer Pipelines request tracing (#4396 / Slice D)", () => {
       await openPipelinesCatalog(page);
       const appName = await resolvePipelineAppName(page);
       await openPipelineDetail(page, appName);
+      await page.locator('[data-testid="developer-pipe-lock-edit"]').click();
       await ensureInvokeResource(page);
 
       await page.locator('[data-testid="developer-pipe-tab-runtime"]').click();

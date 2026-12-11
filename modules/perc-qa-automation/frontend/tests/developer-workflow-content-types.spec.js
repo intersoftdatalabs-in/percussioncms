@@ -212,6 +212,7 @@ async function openPreferredWorkflowDetail(page) {
     );
   }
   await expect(page.locator('[data-testid="developer-wf-ct-add-name"]')).toBeVisible();
+  await page.locator('[data-testid="developer-wf-lock-edit"]').click();
   await expect(page.locator('[data-testid="developer-wf-ct-save"]')).toBeVisible();
 
   return target;

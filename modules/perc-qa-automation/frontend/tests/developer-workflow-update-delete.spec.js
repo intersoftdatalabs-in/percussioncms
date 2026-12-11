@@ -166,6 +166,7 @@ test.describe("Developer workflow update / delete (slice 21 / #4606)", () => {
     await expect(
       page.locator('[data-testid="developer-wf-detail"]'),
     ).toBeVisible({ timeout: 30_000 });
+    await page.locator('[data-testid="developer-wf-lock-edit"]').click();
 
     // The workflowmanagement read does not surface stored descriptions
     // (PSUiWorkflow ignores PSWorkflow.getDescription()); the slice 21 update path
@@ -236,6 +237,7 @@ test.describe("Developer workflow update / delete (slice 21 / #4606)", () => {
     await expect(
       page.locator('[data-testid="developer-wf-detail"]'),
     ).toBeVisible({ timeout: 30_000 });
+    await page.locator('[data-testid="developer-wf-lock-edit"]').click();
 
     await page.locator('[data-testid="developer-wf-tab-general"]').click();
     await page.locator('[data-testid="developer-wf-delete"]').click();

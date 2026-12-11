@@ -177,6 +177,7 @@ test.describe("Developer Pipelines HTTP execute (#4365 / Slice C)", () => {
       await openPipelinesCatalog(page);
       const appName = await resolvePipelineAppName(page);
       await openPipelineDetail(page, appName);
+      await page.locator('[data-testid="developer-pipe-lock-edit"]').click();
 
       const resource = await ensureInvokeResource(page);
       await page.locator('[data-testid="developer-pipe-tab-io"]').click();

@@ -1187,6 +1187,12 @@ export function PipelineDetailPanel({
   }, [ir, resourceName]);
 
   useEffect(() => {
+    if (heldLock) {
+      draftSnapshotRef.current = captureDraftSnapshot();
+    }
+  }, [resourceName, heldLock]);
+
+  useEffect(() => {
     setActiveTab("overview");
     let cancelled = false;
     setOpenApiText(null);
@@ -1533,6 +1539,16 @@ export function PipelineDetailPanel({
       setHttpParamsText(formatNameValueLines(saved.httpParams ?? null, "="));
       setResponsePath(saved.responsePath?.trim() || "");
       setHttpNotice(DEV_MSG.PIPE_HTTP_SAVED);
+      if (draftSnapshotRef.current) {
+        draftSnapshotRef.current = {
+          ...draftSnapshotRef.current,
+          httpAdapter: saved.adapterType || httpAdapter,
+          httpUrl: saved.url || httpUrl,
+          httpHeadersText: formatNameValueLines(saved.httpHeaders ?? null, ":"),
+          httpParamsText: formatNameValueLines(saved.httpParams ?? null, "="),
+          responsePath: saved.responsePath?.trim() || "",
+        };
+      }
       try {
         const nextIr = await getPipelineIr(idOrName);
         if (mountedRef.current) setIr(nextIr);
@@ -1585,6 +1601,12 @@ export function PipelineDetailPanel({
           ? saved.connectionMessage
           : DEV_MSG.PIPE_DATASOURCE_SAVED,
       );
+      if (draftSnapshotRef.current) {
+        draftSnapshotRef.current = {
+          ...draftSnapshotRef.current,
+          dsId: saved.datasourceId || dsId,
+        };
+      }
       try {
         const nextIr = await getPipelineIr(idOrName);
         if (mountedRef.current) setIr(nextIr);
@@ -1716,6 +1738,13 @@ export function PipelineDetailPanel({
       setWebhookPreUrl(saved.preUrl ?? "");
       setWebhookPostUrl(saved.postUrl ?? "");
       setWebhookNotice(DEV_MSG.PIPE_WEBHOOK_SAVED);
+      if (draftSnapshotRef.current) {
+        draftSnapshotRef.current = {
+          ...draftSnapshotRef.current,
+          webhookPreUrl: saved.preUrl ?? "",
+          webhookPostUrl: saved.postUrl ?? "",
+        };
+      }
       try {
         const nextIr = await getPipelineIr(idOrName);
         if (mountedRef.current) setIr(nextIr);
@@ -1761,6 +1790,12 @@ export function PipelineDetailPanel({
       if (!mountedRef.current) return false;
       setFilterGroup(saved);
       setFilterNotice(DEV_MSG.PIPE_FILTER_SAVED);
+      if (draftSnapshotRef.current) {
+        draftSnapshotRef.current = {
+          ...draftSnapshotRef.current,
+          filterGroup: JSON.parse(JSON.stringify(saved)) as PipelineFilterGroup,
+        };
+      }
       try {
         const nextIr = await getPipelineIr(idOrName);
         if (mountedRef.current) setIr(nextIr);
@@ -1831,6 +1866,13 @@ export function PipelineDetailPanel({
       setMapperRows(savedMapperRows(saved));
       setMapperAllowEmpty(saved.allowEmptyDocReturn === true);
       setMapperNotice(DEV_MSG.PIPE_MAPPER_SAVED);
+      if (draftSnapshotRef.current) {
+        draftSnapshotRef.current = {
+          ...draftSnapshotRef.current,
+          mapperRows: savedMapperRows(saved).map((r) => ({ ...r })),
+          mapperAllowEmpty: saved.allowEmptyDocReturn === true,
+        };
+      }
       await refreshIrSilently();
       return true;
     } catch (err: unknown) {
@@ -1880,6 +1922,15 @@ export function PipelineDetailPanel({
       setUpdaterDelete(saved.allowDelete === true);
       setUpdaterKeyColumns((saved.keyColumns ?? []).join(", "));
       setUpdaterNotice(DEV_MSG.PIPE_UPDATER_SAVED);
+      if (draftSnapshotRef.current) {
+        draftSnapshotRef.current = {
+          ...draftSnapshotRef.current,
+          updaterInsert: saved.allowInsert === true,
+          updaterUpdate: saved.allowUpdate === true,
+          updaterDelete: saved.allowDelete === true,
+          updaterKeyColumns: (saved.keyColumns ?? []).join(", "),
+        };
+      }
       await refreshIrSilently();
       return true;
     } catch (err: unknown) {
@@ -1918,6 +1969,15 @@ export function PipelineDetailPanel({
         setTxMode(saved.mode.trim().toLowerCase());
       }
       setTxNotice(DEV_MSG.PIPE_TX_SCOPE_SAVED);
+      if (draftSnapshotRef.current) {
+        draftSnapshotRef.current = {
+          ...draftSnapshotRef.current,
+          txMode:
+            typeof saved.mode === "string" && saved.mode.trim() !== ""
+              ? saved.mode.trim().toLowerCase()
+              : txMode,
+        };
+      }
       await refreshIrSilently();
       return true;
     } catch (err: unknown) {
@@ -1962,6 +2022,13 @@ export function PipelineDetailPanel({
       if (saved.path) setBinaryPath(saved.path);
       if (saved.contentType) setBinaryContentType(saved.contentType);
       setBinaryNotice(DEV_MSG.PIPE_BINARY_SAVED);
+      if (draftSnapshotRef.current) {
+        draftSnapshotRef.current = {
+          ...draftSnapshotRef.current,
+          binaryPath: saved.path || binaryPath,
+          binaryContentType: saved.contentType || binaryContentType,
+        };
+      }
       try {
         const nextIr = await getPipelineIr(idOrName);
         if (mountedRef.current) setIr(nextIr);
@@ -2067,6 +2134,14 @@ export function PipelineDetailPanel({
       if (!mountedRef.current) return false;
       applySavedResultPage(saved);
       setResultPageNotice(DEV_MSG.PIPE_RESULT_PAGE_SAVED);
+      if (draftSnapshotRef.current) {
+        draftSnapshotRef.current = {
+          ...draftSnapshotRef.current,
+          resultPageUri: saved.stylesheetUri || resultPageUri,
+          resultPageExtension: saved.requestExtension || resultPageExtension,
+          resultPageMime: saved.mimeType || resultPageMime,
+        };
+      }
       await refreshIrSilently();
       return true;
     } catch (err: unknown) {
@@ -2144,6 +2219,12 @@ export function PipelineDetailPanel({
       if (!mountedRef.current) return false;
       setTracingEnabled(saved.enabled === true);
       setTracingNotice(DEV_MSG.PIPE_TRACING_SAVED);
+      if (draftSnapshotRef.current) {
+        draftSnapshotRef.current = {
+          ...draftSnapshotRef.current,
+          tracingEnabled: saved.enabled === true,
+        };
+      }
       if (saved.enabled !== true) {
         setLastTrace(null);
       }
@@ -2483,23 +2564,30 @@ export function PipelineDetailPanel({
 
   async function handleToolbarSave(): Promise<void> {
     if (!heldLock || !anyStageDirty || busy || inflight.current) return;
-    if (httpDirty && !(await onSaveHttpTank())) return;
-    if (dsDirty && !(await onSaveDatasourceBackend())) return;
-    if (webhookDirty && !(await onSaveWebhookHooks())) return;
-    if (filterDirty && !(await onSaveFilterGroup())) return;
-    if (mapperDirty && !(await onSaveMapper())) return;
-    if (updaterDirty && !(await onSaveUpdater())) return;
-    if (txDirty && !(await onSaveTransactionMode())) return;
-    if (binaryDirty && !(await onSaveBinaryResource())) return;
-    if (resultPageDirty && !(await onSaveResultPage())) return;
-    if (tracingDirty && !(await onSaveTracing())) return;
+    inflight.current = true;
+    setBusy(true);
+    try {
+      if (httpDirty && !(await onSaveHttpTank())) return;
+      if (dsDirty && !(await onSaveDatasourceBackend())) return;
+      if (webhookDirty && !(await onSaveWebhookHooks())) return;
+      if (filterDirty && !(await onSaveFilterGroup())) return;
+      if (mapperDirty && !(await onSaveMapper())) return;
+      if (updaterDirty && !(await onSaveUpdater())) return;
+      if (txDirty && !(await onSaveTransactionMode())) return;
+      if (binaryDirty && !(await onSaveBinaryResource())) return;
+      if (resultPageDirty && !(await onSaveResultPage())) return;
+      if (tracingDirty && !(await onSaveTracing())) return;
 
-    draftSnapshotRef.current = null;
-    const savedAt = new Date().toISOString();
-    setHeldLock(false);
-    setLockConflict(null);
-    setLockInfo((prev) => ({ ...(prev ?? {}), lastSaveTime: savedAt }));
-    setNotice(DEV_MSG.LOCK_SAVED_RELEASED);
+      draftSnapshotRef.current = null;
+      const savedAt = new Date().toISOString();
+      setHeldLock(false);
+      setLockConflict(null);
+      setLockInfo((prev) => ({ ...(prev ?? {}), lastSaveTime: savedAt }));
+      setNotice(DEV_MSG.LOCK_SAVED_RELEASED);
+    } finally {
+      inflight.current = false;
+      setBusy(false);
+    }
   }
 
   const lifecycleToolbar =

@@ -176,6 +176,7 @@ test.describe("Developer Pipelines nested filter groups (#4394 / Slice C leftove
       await openPipelinesCatalog(page);
       const appName = await resolvePipelineAppName(page);
       await openPipelineDetail(page, appName);
+      await page.locator('[data-testid="developer-pipe-lock-edit"]').click();
 
       const resource = await ensureInvokeResource(page);
 
