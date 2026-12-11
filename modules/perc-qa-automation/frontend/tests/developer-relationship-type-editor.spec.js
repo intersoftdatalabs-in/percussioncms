@@ -200,13 +200,14 @@ test.describe("Developer relationship type editor (#4253 / SY-03 H2)", () => {
     });
 
     await expect(page.locator('[data-testid="developer-rt-allow-cloning"]')).toBeChecked();
+    await page.locator('[data-testid="developer-rt-lock-edit"]').click();
     // Save stays disabled until a field actually changes (dirty gate).
-    await expect(page.locator('[data-testid="developer-rt-save"]')).toBeDisabled();
+    await expect(page.locator('[data-testid="developer-rt-lock-save"]')).toBeDisabled();
     await page.locator('[data-testid="developer-rt-label"]').fill(savedLabel);
     await page.locator('[data-testid="developer-rt-allow-cloning"]').uncheck();
     await page.locator('[data-testid="developer-rt-owner-revision"]').check();
-    await expect(page.locator('[data-testid="developer-rt-save"]')).toBeEnabled();
-    await page.locator('[data-testid="developer-rt-save"]').click();
+    await expect(page.locator('[data-testid="developer-rt-lock-save"]')).toBeEnabled();
+    await page.locator('[data-testid="developer-rt-lock-save"]').click();
 
     const notice = page.locator('[data-testid="developer-rt-editor-notice"]');
     const saveError = page.locator('[data-testid="developer-rt-detail-error"]');
@@ -250,14 +251,15 @@ test.describe("Developer relationship type editor (#4253 / SY-03 H2)", () => {
     await page.locator('[data-testid="developer-rt-tab-cloning"]').click();
     await expect(page.locator('[data-testid="developer-rt-clone-overrides"]')).toBeVisible();
     await expect(page.locator('[data-testid="developer-rt-clone-empty"]')).toBeVisible();
+    await page.locator('[data-testid="developer-rt-lock-edit"]').click();
     await page.locator('[data-testid="developer-rt-clone-add"]').click();
     await page.locator('[data-testid="developer-rt-clone-field-0"]').fill("sys_title");
     await page
       .locator('[data-testid="developer-rt-clone-ext-0"]')
       .fill("Java/global/percussion/generic/sys_Literal");
     await page.locator('[data-testid="developer-rt-clone-params-0"]').fill("cloned");
-    await expect(page.locator('[data-testid="developer-rt-save"]')).toBeEnabled();
-    await page.locator('[data-testid="developer-rt-save"]').click();
+    await expect(page.locator('[data-testid="developer-rt-lock-save"]')).toBeEnabled();
+    await page.locator('[data-testid="developer-rt-lock-save"]').click();
 
     const notice = page.locator('[data-testid="developer-rt-editor-notice"]');
     const saveError = page.locator('[data-testid="developer-rt-detail-error"]');
@@ -283,10 +285,11 @@ test.describe("Developer relationship type editor (#4253 / SY-03 H2)", () => {
       /cloned/,
     );
 
+    await page.locator('[data-testid="developer-rt-lock-edit"]').click();
     await page.locator('[data-testid="developer-rt-clone-remove-0"]').click();
     await expect(page.locator('[data-testid="developer-rt-clone-empty"]')).toBeVisible();
-    await expect(page.locator('[data-testid="developer-rt-save"]')).toBeEnabled();
-    await page.locator('[data-testid="developer-rt-save"]').click();
+    await expect(page.locator('[data-testid="developer-rt-lock-save"]')).toBeEnabled();
+    await page.locator('[data-testid="developer-rt-lock-save"]').click();
     await expect(notice.or(saveError).first()).toBeVisible({ timeout: 30_000 });
     if (await saveError.isVisible()) {
       throw new Error(`Clone override clear failed: ${(await saveError.innerText()).trim()}`);
@@ -327,11 +330,12 @@ test.describe("Developer relationship type editor (#4253 / SY-03 H2)", () => {
     await page.locator('[data-testid="developer-rt-tab-properties"]').click();
     await expect(page.locator('[data-testid="developer-rt-userprops"]')).toBeVisible();
     await expect(page.locator('[data-testid="developer-rt-userprop-empty"]')).toBeVisible();
+    await page.locator('[data-testid="developer-rt-lock-edit"]').click();
     await page.locator('[data-testid="developer-rt-userprop-add"]').click();
     await page.locator('[data-testid="developer-rt-userprop-name-0"]').fill("qa_slotid");
     await page.locator('[data-testid="developer-rt-userprop-value-0"]').fill("7");
-    await expect(page.locator('[data-testid="developer-rt-save"]')).toBeEnabled();
-    await page.locator('[data-testid="developer-rt-save"]').click();
+    await expect(page.locator('[data-testid="developer-rt-lock-save"]')).toBeEnabled();
+    await page.locator('[data-testid="developer-rt-lock-save"]').click();
     await expect(notice.or(saveError).first()).toBeVisible({ timeout: 30_000 });
     if (await saveError.isVisible()) {
       throw new Error(`User property save failed: ${(await saveError.innerText()).trim()}`);
@@ -344,14 +348,15 @@ test.describe("Developer relationship type editor (#4253 / SY-03 H2)", () => {
     );
 
     // Blank name blocks save until the row is fixed or removed.
+    await page.locator('[data-testid="developer-rt-lock-edit"]').click();
     await page.locator('[data-testid="developer-rt-userprop-add"]').click();
     await page.locator('[data-testid="developer-rt-userprop-value-1"]').fill("orphan");
     await expect(
       page.locator('[data-testid="developer-rt-userprop-incomplete"]'),
     ).toBeVisible();
-    await expect(page.locator('[data-testid="developer-rt-save"]')).toBeDisabled();
+    await expect(page.locator('[data-testid="developer-rt-lock-save"]')).toBeDisabled();
     await page.locator('[data-testid="developer-rt-userprop-remove-1"]').click();
-    await expect(page.locator('[data-testid="developer-rt-save"]')).toBeDisabled();
+    await expect(page.locator('[data-testid="developer-rt-lock-save"]')).toBeDisabled();
 
     // Reload round-trips the saved property (edit save must not wipe it).
     await page.locator('[data-testid="developer-rt-back"]').click();
@@ -363,10 +368,11 @@ test.describe("Developer relationship type editor (#4253 / SY-03 H2)", () => {
       "7",
     );
 
+    await page.locator('[data-testid="developer-rt-lock-edit"]').click();
     await page.locator('[data-testid="developer-rt-userprop-remove-0"]').click();
     await expect(page.locator('[data-testid="developer-rt-userprop-empty"]')).toBeVisible();
-    await expect(page.locator('[data-testid="developer-rt-save"]')).toBeEnabled();
-    await page.locator('[data-testid="developer-rt-save"]').click();
+    await expect(page.locator('[data-testid="developer-rt-lock-save"]')).toBeEnabled();
+    await page.locator('[data-testid="developer-rt-lock-save"]').click();
     await expect(notice.or(saveError).first()).toBeVisible({ timeout: 30_000 });
     if (await saveError.isVisible()) {
       throw new Error(`User property clear failed: ${(await saveError.innerText()).trim()}`);
@@ -413,6 +419,7 @@ test.describe("Developer relationship type editor (#4253 / SY-03 H2)", () => {
       );
     }
     // Copied system types may already have condition rows — start from empty.
+    await page.locator('[data-testid="developer-rt-lock-edit"]').click();
     while ((await page.locator('[data-testid="developer-rt-effect-cond-remove-0-0"]').count()) > 0) {
       await page.locator('[data-testid="developer-rt-effect-cond-remove-0-0"]').click();
     }
@@ -423,8 +430,8 @@ test.describe("Developer relationship type editor (#4253 / SY-03 H2)", () => {
         await ctxBoxes.nth(i).uncheck();
       }
     }
-    if (await page.locator('[data-testid="developer-rt-save"]').isEnabled()) {
-      await page.locator('[data-testid="developer-rt-save"]').click();
+    if (await page.locator('[data-testid="developer-rt-lock-save"]').isEnabled()) {
+      await page.locator('[data-testid="developer-rt-lock-save"]').click();
       const resetNotice = page.locator('[data-testid="developer-rt-editor-notice"]');
       const resetError = page.locator('[data-testid="developer-rt-detail-error"]');
       await expect(resetNotice.or(resetError).first()).toBeVisible({ timeout: 30_000 });
@@ -435,13 +442,16 @@ test.describe("Developer relationship type editor (#4253 / SY-03 H2)", () => {
       }
     }
 
+    if (await page.locator('[data-testid="developer-rt-lock-edit"]').isVisible()) {
+      await page.locator('[data-testid="developer-rt-lock-edit"]').click();
+    }
     await addCond.click();
     await page.locator('[data-testid="developer-rt-effect-cond-var-0-0"]').fill("sys_title");
     await page.locator('[data-testid="developer-rt-effect-cond-op-0-0"]').fill("=");
     await page.locator('[data-testid="developer-rt-effect-cond-value-0-0"]').fill("yes");
     await page.locator('[data-testid="developer-rt-effect-ctx-0-PreConstruction"]').check();
-    await expect(page.locator('[data-testid="developer-rt-save"]')).toBeEnabled();
-    await page.locator('[data-testid="developer-rt-save"]').click();
+    await expect(page.locator('[data-testid="developer-rt-lock-save"]')).toBeEnabled();
+    await page.locator('[data-testid="developer-rt-lock-save"]').click();
 
     const notice = page.locator('[data-testid="developer-rt-editor-notice"]');
     const saveError = page.locator('[data-testid="developer-rt-detail-error"]');
@@ -461,10 +471,11 @@ test.describe("Developer relationship type editor (#4253 / SY-03 H2)", () => {
     );
     await expect(page.locator('[data-testid="developer-rt-effect-ctx-0-PreConstruction"]')).toBeChecked();
 
+    await page.locator('[data-testid="developer-rt-lock-edit"]').click();
     await page.locator('[data-testid="developer-rt-effect-cond-remove-0-0"]').click();
     await page.locator('[data-testid="developer-rt-effect-ctx-0-PreConstruction"]').uncheck();
-    await expect(page.locator('[data-testid="developer-rt-save"]')).toBeEnabled();
-    await page.locator('[data-testid="developer-rt-save"]').click();
+    await expect(page.locator('[data-testid="developer-rt-lock-save"]')).toBeEnabled();
+    await page.locator('[data-testid="developer-rt-lock-save"]').click();
     await expect(notice.or(saveError).first()).toBeVisible({ timeout: 30_000 });
     if (await saveError.isVisible()) {
       throw new Error(`Effect condition clear failed: ${(await saveError.innerText()).trim()}`);
@@ -583,19 +594,20 @@ test.describe("Developer relationship type editor (#4253 / SY-03 H2)", () => {
 
     // Fresh user types ship no effects: add one with a function property.
     await expect(page.locator('[data-testid="developer-rt-effect-add"]')).toBeVisible();
+    await page.locator('[data-testid="developer-rt-lock-edit"]').click();
     await page.locator('[data-testid="developer-rt-effect-add"]').click();
     await expect(
       page.locator('[data-testid="developer-rt-effect-identity-incomplete"]'),
     ).toBeVisible();
-    await expect(page.locator('[data-testid="developer-rt-save"]')).toBeDisabled();
+    await expect(page.locator('[data-testid="developer-rt-lock-save"]')).toBeDisabled();
     await page.locator('[data-testid="developer-rt-effect-ext-0"]').fill(extRef);
     await expect(page.locator('[data-testid="developer-rt-effect-endpoint-0"]')).toHaveValue(
       "either",
     );
     await page.locator('[data-testid="developer-rt-effect-param-add-0"]').click();
     await page.locator('[data-testid="developer-rt-effect-param-0-0"]').fill("fn1");
-    await expect(page.locator('[data-testid="developer-rt-save"]')).toBeEnabled();
-    await page.locator('[data-testid="developer-rt-save"]').click();
+    await expect(page.locator('[data-testid="developer-rt-lock-save"]')).toBeEnabled();
+    await page.locator('[data-testid="developer-rt-lock-save"]').click();
     await expect(notice.or(saveError).first()).toBeVisible({ timeout: 30_000 });
     if (await saveError.isVisible()) {
       throw new Error(`Effect add failed: ${(await saveError.innerText()).trim()}`);
@@ -615,10 +627,11 @@ test.describe("Developer relationship type editor (#4253 / SY-03 H2)", () => {
     );
 
     // Remove the effect again (tombstone → removeEffect:true).
+    await page.locator('[data-testid="developer-rt-lock-edit"]').click();
     await page.locator('[data-testid="developer-rt-effect-remove-0"]').click();
     await expect(page.locator('[data-testid="developer-rt-effects-table"]')).toHaveCount(0);
-    await expect(page.locator('[data-testid="developer-rt-save"]')).toBeEnabled();
-    await page.locator('[data-testid="developer-rt-save"]').click();
+    await expect(page.locator('[data-testid="developer-rt-lock-save"]')).toBeEnabled();
+    await page.locator('[data-testid="developer-rt-lock-save"]').click();
     await expect(notice.or(saveError).first()).toBeVisible({ timeout: 30_000 });
     if (await saveError.isVisible()) {
       throw new Error(`Effect remove failed: ${(await saveError.innerText()).trim()}`);
@@ -652,6 +665,7 @@ test.describe("Developer relationship type editor (#4253 / SY-03 H2)", () => {
     const saveError = page.locator('[data-testid="developer-rt-detail-error"]');
 
     await expect(page.locator('[data-testid="developer-rt-clone-overrides"]')).toBeVisible();
+    await page.locator('[data-testid="developer-rt-lock-edit"]').click();
     await page.locator('[data-testid="developer-rt-clone-add"]').click();
     await page.locator('[data-testid="developer-rt-clone-field-0"]').fill("sys_title");
     await page
@@ -661,8 +675,8 @@ test.describe("Developer relationship type editor (#4253 / SY-03 H2)", () => {
     await page.locator('[data-testid="developer-rt-clone-cond-add-0"]').click();
     await page.locator('[data-testid="developer-rt-clone-cond-var-0-0"]').fill("sys_title");
     await page.locator('[data-testid="developer-rt-clone-cond-value-0-0"]').fill("yes");
-    await expect(page.locator('[data-testid="developer-rt-save"]')).toBeEnabled();
-    await page.locator('[data-testid="developer-rt-save"]').click();
+    await expect(page.locator('[data-testid="developer-rt-lock-save"]')).toBeEnabled();
+    await page.locator('[data-testid="developer-rt-lock-save"]').click();
     await expect(notice.or(saveError).first()).toBeVisible({ timeout: 30_000 });
     if (await saveError.isVisible()) {
       throw new Error(
@@ -684,10 +698,11 @@ test.describe("Developer relationship type editor (#4253 / SY-03 H2)", () => {
     ).toHaveValue("yes");
 
     // Removing the only condition row clears the rule list on save.
+    await page.locator('[data-testid="developer-rt-lock-edit"]').click();
     await page.locator('[data-testid="developer-rt-clone-cond-remove-0-0"]').click();
     await expect(page.locator('[data-testid="developer-rt-clone-cond-empty-0"]')).toBeVisible();
-    await expect(page.locator('[data-testid="developer-rt-save"]')).toBeEnabled();
-    await page.locator('[data-testid="developer-rt-save"]').click();
+    await expect(page.locator('[data-testid="developer-rt-lock-save"]')).toBeEnabled();
+    await page.locator('[data-testid="developer-rt-lock-save"]').click();
     await expect(notice.or(saveError).first()).toBeVisible({ timeout: 30_000 });
     if (await saveError.isVisible()) {
       throw new Error(
@@ -724,11 +739,12 @@ test.describe("Developer relationship type editor (#4253 / SY-03 H2)", () => {
     const saveError = page.locator('[data-testid="developer-rt-detail-error"]');
 
     // Persist an effect first so the replace targets a stored row.
+    await page.locator('[data-testid="developer-rt-lock-edit"]').click();
     await page.locator('[data-testid="developer-rt-effect-add"]').click();
     await page.locator('[data-testid="developer-rt-effect-ext-0"]').fill(extRef);
     await page.locator('[data-testid="developer-rt-effect-param-add-0"]').click();
     await page.locator('[data-testid="developer-rt-effect-param-0-0"]').fill("fn1");
-    await page.locator('[data-testid="developer-rt-save"]').click();
+    await page.locator('[data-testid="developer-rt-lock-save"]').click();
     await expect(notice.or(saveError).first()).toBeVisible({ timeout: 30_000 });
     if (await saveError.isVisible()) {
       throw new Error(`Effect add failed: ${(await saveError.innerText()).trim()}`);
@@ -736,14 +752,15 @@ test.describe("Developer relationship type editor (#4253 / SY-03 H2)", () => {
 
     // Remove + re-add the same extension ref in one edit session: the PUT
     // must send the removeEffect tombstone before the addEffect row (#7928).
+    await page.locator('[data-testid="developer-rt-lock-edit"]').click();
     await page.locator('[data-testid="developer-rt-effect-remove-0"]').click();
     await expect(page.locator('[data-testid="developer-rt-effects-table"]')).toHaveCount(0);
     await page.locator('[data-testid="developer-rt-effect-add"]').click();
     await page.locator('[data-testid="developer-rt-effect-ext-0"]').fill(extRef);
     await page.locator('[data-testid="developer-rt-effect-param-add-0"]').click();
     await page.locator('[data-testid="developer-rt-effect-param-0-0"]').fill("fn2");
-    await expect(page.locator('[data-testid="developer-rt-save"]')).toBeEnabled();
-    await page.locator('[data-testid="developer-rt-save"]').click();
+    await expect(page.locator('[data-testid="developer-rt-lock-save"]')).toBeEnabled();
+    await page.locator('[data-testid="developer-rt-lock-save"]').click();
     await expect(notice.or(saveError).first()).toBeVisible({ timeout: 30_000 });
     if (await saveError.isVisible()) {
       throw new Error(`Effect replace failed: ${(await saveError.innerText()).trim()}`);
@@ -761,8 +778,9 @@ test.describe("Developer relationship type editor (#4253 / SY-03 H2)", () => {
     );
 
     // Cleanup: remove the effect, save, delete the type.
+    await page.locator('[data-testid="developer-rt-lock-edit"]').click();
     await page.locator('[data-testid="developer-rt-effect-remove-0"]').click();
-    await page.locator('[data-testid="developer-rt-save"]').click();
+    await page.locator('[data-testid="developer-rt-lock-save"]').click();
     await expect(notice.or(saveError).first()).toBeVisible({ timeout: 30_000 });
     if (await saveError.isVisible()) {
       throw new Error(`Effect remove failed: ${(await saveError.innerText()).trim()}`);

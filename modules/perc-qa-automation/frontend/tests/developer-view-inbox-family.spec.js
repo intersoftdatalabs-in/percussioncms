@@ -125,7 +125,7 @@ test.describe("Developer Inbox-family view mutate (#4625 / UI-07)", () => {
     await page.locator('[data-testid="developer-vw-type"]').selectOption("CustomView");
     await page.locator('[data-testid="developer-vw-url"]').fill("../sys_cxViews/inbox.xml");
     await expect(page.locator('[data-testid="developer-vw-protected-hint"]')).toBeVisible();
-    await expect(page.locator('[data-testid="developer-vw-lock-save"]')).toBeDisabled();
+    await expect(page.locator('[data-testid="developer-vw-save"]')).toBeDisabled();
     await expect(page.locator('[data-testid="developer-vw-delete"]')).toHaveCount(0);
 
     assertConsoleClean(pageErrors, consoleErrors);
