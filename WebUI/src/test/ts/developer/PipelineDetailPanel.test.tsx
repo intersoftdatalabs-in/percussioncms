@@ -2695,4 +2695,47 @@ describe("PipelineDetailPanel", () => {
       "http://127.0.0.1/pipeline-http-fixture",
     );
   });
+
+  it("preserves unsaved drafts across stages when an earlier stage saves and a later stage fails client validation", async () => {
+    getApplicationDetail.mockResolvedValue(sampleDetail);
+    putHttpBackendTank.mockResolvedValue({
+      adapterType: "HTTP",
+      url: "http://127.0.0.1/stage1-saved",
+      httpMethod: "GET",
+    });
+    renderDetail(true);
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-pipe-lock-edit")).toBeTruthy();
+    });
+    const irCallsAfterMount = getPipelineIr.mock.calls.length;
+
+    fireEvent.click(screen.getByTestId("developer-pipe-lock-edit"));
+    // Stage 1 (HTTP) valid edit
+    fireEvent.change(screen.getByTestId("developer-pipe-http-url"), {
+      target: { value: "http://127.0.0.1/stage1-saved" },
+    });
+    // Stage 2 (Mapper) invalid edit (doc field without backend mapping fails client validation)
+    fireEvent.change(screen.getByTestId("developer-pipe-mapper-doc-0"), {
+      target: { value: "unsaved_doc_field" },
+    });
+    // Stage 3 (Transaction scope) unsaved edit
+    fireEvent.change(screen.getByTestId("developer-pipe-tx-scope-mode"), {
+      target: { value: "row" },
+    });
+
+    fireEvent.click(screen.getByTestId("developer-pipe-lock-save"));
+
+    await waitFor(() => {
+      expect(putHttpBackendTank).toHaveBeenCalledTimes(1);
+    });
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-pipe-mapper-error")).toBeTruthy();
+    });
+
+    // No per-stage IR refresh during partial toolbar save; unsaved drafts must remain intact.
+    expect(getPipelineIr).toHaveBeenCalledTimes(irCallsAfterMount);
+    expect(screen.getByTestId("developer-pipe-mapper-doc-0")).toHaveValue("unsaved_doc_field");
+    expect(screen.getByTestId("developer-pipe-tx-scope-mode")).toHaveValue("row");
+    expect(screen.getByTestId("developer-pipe-lock-save")).not.toBeDisabled();
+  });
 });

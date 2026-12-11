@@ -1192,6 +1192,15 @@ export function PipelineDetailPanel({
     setTxMode((current) => (current === stored ? current : stored));
   }, [ir, resourceName]);
 
+  // Clear IR-sync suppression only after React commits and flushes the passive
+  // effects above, so a single toolbar-end refreshIrSilently() cannot race ahead
+  // of effect execution and overwrite inputs.
+  useEffect(() => {
+    if (suppressIrSyncRef.current) {
+      suppressIrSyncRef.current = false;
+    }
+  });
+
   useEffect(() => {
     if (!heldLock) return;
     const key = resourceName.trim();
@@ -1529,7 +1538,7 @@ export function PipelineDetailPanel({
     }
   }
 
-  async function onSaveHttpTank(): Promise<boolean> {
+  async function onSaveHttpTank(options?: { skipIrRefresh?: boolean }): Promise<boolean> {
     if (!detail || httpInflight.current) return false;
     const resource = resourceName.trim();
     if (!resource) {
@@ -1593,11 +1602,13 @@ export function PipelineDetailPanel({
           responsePath: saved.responsePath?.trim() || "",
         };
       }
-      try {
-        const nextIr = await getPipelineIr(idOrName);
-        if (mountedRef.current) setIr(nextIr);
-      } catch {
-        // persist succeeded; IR refresh is best-effort
+      if (!options?.skipIrRefresh) {
+        try {
+          const nextIr = await getPipelineIr(idOrName);
+          if (mountedRef.current) setIr(nextIr);
+        } catch {
+          // persist succeeded; IR refresh is best-effort
+        }
       }
       return true;
     } catch (err: unknown) {
@@ -1611,7 +1622,7 @@ export function PipelineDetailPanel({
     }
   }
 
-  async function onSaveDatasourceBackend(): Promise<boolean> {
+  async function onSaveDatasourceBackend(options?: { skipIrRefresh?: boolean }): Promise<boolean> {
     if (!detail || dsInflight.current) return false;
     const resource = resourceName.trim();
     if (!resource) {
@@ -1647,11 +1658,13 @@ export function PipelineDetailPanel({
           dsId: saved.datasourceId || dsId,
         };
       }
-      try {
-        const nextIr = await getPipelineIr(idOrName);
-        if (mountedRef.current) setIr(nextIr);
-      } catch {
-        // persist succeeded; IR refresh is best-effort
+      if (!options?.skipIrRefresh) {
+        try {
+          const nextIr = await getPipelineIr(idOrName);
+          if (mountedRef.current) setIr(nextIr);
+        } catch {
+          // persist succeeded; IR refresh is best-effort
+        }
       }
       return true;
     } catch (err: unknown) {
@@ -1745,7 +1758,7 @@ export function PipelineDetailPanel({
     }
   }
 
-  async function onSaveWebhookHooks(): Promise<boolean> {
+  async function onSaveWebhookHooks(options?: { skipIrRefresh?: boolean }): Promise<boolean> {
     if (!detail || webhookInflight.current) return false;
     const resource = resourceName.trim();
     if (!resource) {
@@ -1781,11 +1794,13 @@ export function PipelineDetailPanel({
           webhookPostUrl: saved.postUrl ?? "",
         };
       }
-      try {
-        const nextIr = await getPipelineIr(idOrName);
-        if (mountedRef.current) setIr(nextIr);
-      } catch {
-        // persist succeeded; IR refresh is best-effort
+      if (!options?.skipIrRefresh) {
+        try {
+          const nextIr = await getPipelineIr(idOrName);
+          if (mountedRef.current) setIr(nextIr);
+        } catch {
+          // persist succeeded; IR refresh is best-effort
+        }
       }
       return true;
     } catch (err: unknown) {
@@ -1799,7 +1814,7 @@ export function PipelineDetailPanel({
     }
   }
 
-  async function onSaveFilterGroup(): Promise<boolean> {
+  async function onSaveFilterGroup(options?: { skipIrRefresh?: boolean }): Promise<boolean> {
     if (!detail || filterInflight.current) return false;
     const resource = resourceName.trim();
     if (!resource) {
@@ -1828,11 +1843,13 @@ export function PipelineDetailPanel({
           filterGroup: JSON.parse(JSON.stringify(saved)) as PipelineFilterGroup,
         };
       }
-      try {
-        const nextIr = await getPipelineIr(idOrName);
-        if (mountedRef.current) setIr(nextIr);
-      } catch {
-        // persist succeeded; IR refresh is best-effort
+      if (!options?.skipIrRefresh) {
+        try {
+          const nextIr = await getPipelineIr(idOrName);
+          if (mountedRef.current) setIr(nextIr);
+        } catch {
+          // persist succeeded; IR refresh is best-effort
+        }
       }
       return true;
     } catch (err: unknown) {
@@ -1863,7 +1880,7 @@ export function PipelineDetailPanel({
     });
   }
 
-  async function onSaveMapper(): Promise<boolean> {
+  async function onSaveMapper(options?: { skipIrRefresh?: boolean }): Promise<boolean> {
     if (!detail || mapperInflight.current) return false;
     const resource = resourceName.trim();
     if (!resource) {
@@ -1901,7 +1918,9 @@ export function PipelineDetailPanel({
           mapperAllowEmpty: saved.allowEmptyDocReturn === true,
         };
       }
-      await refreshIrSilently();
+      if (!options?.skipIrRefresh) {
+        await refreshIrSilently();
+      }
       return true;
     } catch (err: unknown) {
       handleStageLockConflict(err);
@@ -1914,7 +1933,7 @@ export function PipelineDetailPanel({
     }
   }
 
-  async function onSaveUpdater(): Promise<boolean> {
+  async function onSaveUpdater(options?: { skipIrRefresh?: boolean }): Promise<boolean> {
     if (!detail || updaterInflight.current) return false;
     const resource = resourceName.trim();
     if (!resource) {
@@ -1955,7 +1974,9 @@ export function PipelineDetailPanel({
           updaterKeyColumns: (saved.keyColumns ?? []).join(", "),
         };
       }
-      await refreshIrSilently();
+      if (!options?.skipIrRefresh) {
+        await refreshIrSilently();
+      }
       return true;
     } catch (err: unknown) {
       handleStageLockConflict(err);
@@ -1968,7 +1989,7 @@ export function PipelineDetailPanel({
     }
   }
 
-  async function onSaveTransactionMode(): Promise<boolean> {
+  async function onSaveTransactionMode(options?: { skipIrRefresh?: boolean }): Promise<boolean> {
     if (!detail || txInflight.current) return false;
     const resource = resourceName.trim();
     if (!resource) {
@@ -1998,7 +2019,9 @@ export function PipelineDetailPanel({
               : txMode,
         };
       }
-      await refreshIrSilently();
+      if (!options?.skipIrRefresh) {
+        await refreshIrSilently();
+      }
       return true;
     } catch (err: unknown) {
       handleStageLockConflict(err);
@@ -2011,7 +2034,7 @@ export function PipelineDetailPanel({
     }
   }
 
-  async function onSaveBinaryResource(): Promise<boolean> {
+  async function onSaveBinaryResource(options?: { skipIrRefresh?: boolean }): Promise<boolean> {
     if (!detail || binaryInflight.current) return false;
     const resource = resourceName.trim();
     if (!resource) {
@@ -2045,11 +2068,13 @@ export function PipelineDetailPanel({
           binaryContentType: saved.contentType || binaryContentType,
         };
       }
-      try {
-        const nextIr = await getPipelineIr(idOrName);
-        if (mountedRef.current) setIr(nextIr);
-      } catch {
-        // persist succeeded; IR refresh is best-effort
+      if (!options?.skipIrRefresh) {
+        try {
+          const nextIr = await getPipelineIr(idOrName);
+          if (mountedRef.current) setIr(nextIr);
+        } catch {
+          // persist succeeded; IR refresh is best-effort
+        }
       }
       return true;
     } catch (err: unknown) {
@@ -2124,7 +2149,7 @@ export function PipelineDetailPanel({
     if (saved.mimeType) setResultPageMime(saved.mimeType);
   }
 
-  async function onSaveResultPage(): Promise<boolean> {
+  async function onSaveResultPage(options?: { skipIrRefresh?: boolean }): Promise<boolean> {
     if (!detail || resultPageInflight.current) return false;
     const inputs = resolveResultPageSaveInputs(resourceName, resultPageUri);
     if (!inputs.ok) {
@@ -2154,7 +2179,9 @@ export function PipelineDetailPanel({
           resultPageMime: saved.mimeType || resultPageMime,
         };
       }
-      await refreshIrSilently();
+      if (!options?.skipIrRefresh) {
+        await refreshIrSilently();
+      }
       return true;
     } catch (err: unknown) {
       handleStageLockConflict(err);
@@ -2216,7 +2243,7 @@ export function PipelineDetailPanel({
     }
   }
 
-  async function onSaveTracing(): Promise<boolean> {
+  async function onSaveTracing(options?: { skipIrRefresh?: boolean }): Promise<boolean> {
     if (!detail || tracingInflight.current) return false;
     tracingInflight.current = true;
     setTracingBusy(true);
@@ -2236,11 +2263,13 @@ export function PipelineDetailPanel({
       if (saved.enabled !== true) {
         setLastTrace(null);
       }
-      try {
-        const nextIr = await getPipelineIr(idOrName);
-        if (mountedRef.current) setIr(nextIr);
-      } catch {
-        // persist succeeded; IR refresh is best-effort
+      if (!options?.skipIrRefresh) {
+        try {
+          const nextIr = await getPipelineIr(idOrName);
+          if (mountedRef.current) setIr(nextIr);
+        } catch {
+          // persist succeeded; IR refresh is best-effort
+        }
       }
       return true;
     } catch (err: unknown) {
@@ -2584,18 +2613,21 @@ export function PipelineDetailPanel({
     if (!heldLock || !anyStageDirty || toolbarBusy || inflight.current) return;
     inflight.current = true;
     setBusy(true);
-    suppressIrSyncRef.current = true;
     try {
-      if (httpDirty && !(await onSaveHttpTank())) return;
-      if (dsDirty && !(await onSaveDatasourceBackend())) return;
-      if (webhookDirty && !(await onSaveWebhookHooks())) return;
-      if (filterDirty && !(await onSaveFilterGroup())) return;
-      if (mapperDirty && !(await onSaveMapper())) return;
-      if (updaterDirty && !(await onSaveUpdater())) return;
-      if (txDirty && !(await onSaveTransactionMode())) return;
-      if (binaryDirty && !(await onSaveBinaryResource())) return;
-      if (resultPageDirty && !(await onSaveResultPage())) return;
-      if (tracingDirty && !(await onSaveTracing())) return;
+      const opts = { skipIrRefresh: true };
+      if (httpDirty && !(await onSaveHttpTank(opts))) return;
+      if (dsDirty && !(await onSaveDatasourceBackend(opts))) return;
+      if (webhookDirty && !(await onSaveWebhookHooks(opts))) return;
+      if (filterDirty && !(await onSaveFilterGroup(opts))) return;
+      if (mapperDirty && !(await onSaveMapper(opts))) return;
+      if (updaterDirty && !(await onSaveUpdater(opts))) return;
+      if (txDirty && !(await onSaveTransactionMode(opts))) return;
+      if (binaryDirty && !(await onSaveBinaryResource(opts))) return;
+      if (resultPageDirty && !(await onSaveResultPage(opts))) return;
+      if (tracingDirty && !(await onSaveTracing(opts))) return;
+
+      suppressIrSyncRef.current = true;
+      await refreshIrSilently();
 
       draftSnapshotRef.current = null;
       const savedAt = new Date().toISOString();
@@ -2604,7 +2636,6 @@ export function PipelineDetailPanel({
       setLockInfo((prev) => ({ ...(prev ?? {}), lastSaveTime: savedAt }));
       setNotice(DEV_MSG.LOCK_SAVED_RELEASED);
     } finally {
-      suppressIrSyncRef.current = false;
       inflight.current = false;
       setBusy(false);
     }
