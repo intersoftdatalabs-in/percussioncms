@@ -812,6 +812,10 @@ export function PipelineDetailPanel({
   const [lockConflict, setLockConflict] = useState<DeveloperLockConflict | null>(null);
   const draftSnapshotRef = useRef<PipelineDraftSnapshot | null>(null);
   const suppressIrSyncForRef = useRef<PipelineIrDocument | null>(null);
+  const lastSnapshotSyncRef = useRef<{
+    ir: PipelineIrDocument | null;
+    resourceKey: string;
+  } | null>(null);
   const [activeTab, setActiveTab] = useState<string>("overview");
   useDeveloperDetailActive(true);
   const [detail, setDetail] = useState<ApplicationDetail | null>(null);
@@ -933,6 +937,7 @@ export function PipelineDetailPanel({
     setLockInfo(null);
     setLockConflict(null);
     draftSnapshotRef.current = null;
+    lastSnapshotSyncRef.current = null;
     setError(null);
     setActionError(null);
     setNotice(null);
@@ -1203,7 +1208,11 @@ export function PipelineDetailPanel({
 
   useEffect(() => {
     if (!heldLock) return;
+    if (suppressIrSyncForRef.current === ir) return;
     const key = resourceName.trim();
+    const last = lastSnapshotSyncRef.current;
+    if (last && last.ir === ir && last.resourceKey === key) return;
+    lastSnapshotSyncRef.current = { ir, resourceKey: key };
     const match = ir && key ? (ir.resources || []).find((r) => (r.name || "").trim() === key) : undefined;
     const base = draftSnapshotRef.current ?? captureDraftSnapshot();
     if (!match) {
@@ -2561,13 +2570,14 @@ export function PipelineDetailPanel({
     tracingDirty;
 
   function handleEdit(): void {
-    if (!isAdmin || detail == null || toolbarBusy || inflight.current) return;
+    if (!isAdmin || detail == null || irLoading || toolbarBusy || inflight.current) return;
     setError(null);
     setNotice(null);
     setActionError(null);
     setLockConflict(null);
     if (!draftSnapshotRef.current) {
       draftSnapshotRef.current = captureDraftSnapshot();
+      lastSnapshotSyncRef.current = { ir, resourceKey: resourceName.trim() };
     }
     setHeldLock(true);
     setLockInfo((prev) => ({
@@ -2605,6 +2615,7 @@ export function PipelineDetailPanel({
       setTracingEnabled(savedSnap.tracingEnabled);
     }
     draftSnapshotRef.current = null;
+    lastSnapshotSyncRef.current = null;
     setHeldLock(false);
     setLockConflict(null);
     setLockInfo((prev) =>
@@ -2634,6 +2645,7 @@ export function PipelineDetailPanel({
       await refreshIrSilently({ suppressSync: true });
 
       draftSnapshotRef.current = null;
+      lastSnapshotSyncRef.current = null;
       const savedAt = new Date().toISOString();
       setHeldLock(false);
       setLockConflict(null);
@@ -4481,7 +4493,7 @@ export function PipelineDetailPanel({
           conflict={lockConflict}
           busy={toolbarBusy}
           dirty={anyStageDirty}
-          canEdit={detail != null && isAdmin}
+          canEdit={detail != null && isAdmin && !irLoading}
           onEdit={handleEdit}
           onSave={() => void handleToolbarSave()}
           onCancel={handleCancelEdit}

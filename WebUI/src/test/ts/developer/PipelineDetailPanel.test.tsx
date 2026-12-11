@@ -2851,4 +2851,189 @@ describe("PipelineDetailPanel", () => {
     });
     expect(screen.getByTestId("developer-pipe-http-headers")).toHaveValue("X-Saved: 2");
   });
+
+  it("does not rebase draftSnapshotRef from stale IR on Retry after partial multi-stage save 409 (#8056)", async () => {
+    getApplicationDetail.mockResolvedValue(sampleDetail);
+    getPipelineIr.mockResolvedValue({
+      irVersion: "1.0",
+      source: "NATIVE",
+      resources: [
+        {
+          name: "contenteditor",
+          transactionMode: "none",
+          stages: {
+            backendTank: {
+              adapterType: "HTTP",
+              url: "http://127.0.0.1/pipeline-http-fixture",
+              httpHeaders: { "X-Initial": "1" },
+              datasourceId: "ds-initial",
+            },
+          },
+        },
+      ],
+    });
+    putHttpBackendTank.mockResolvedValue({
+      adapterType: "HTTP",
+      url: "http://127.0.0.1/pipeline-http-fixture",
+      httpMethod: "GET",
+      httpHeaders: { "X-Saved": "2" },
+    });
+    putDatasourceBackend
+      .mockRejectedValueOnce({ status: 409, statusText: "Conflict", body: { locker: "alice" } })
+      .mockResolvedValueOnce({ adapterType: "JDBC", datasourceId: "ds-updated" });
+
+    renderDetail(true);
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-pipe-lock-edit")).not.toBeDisabled();
+    });
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-pipe-http-headers")).toHaveValue("X-Initial: 1");
+      expect(screen.getByTestId("developer-pipe-datasource-id")).toHaveValue("ds-initial");
+    });
+
+    fireEvent.click(screen.getByTestId("developer-pipe-lock-edit"));
+    fireEvent.change(screen.getByTestId("developer-pipe-http-headers"), {
+      target: { value: "X-Saved: 2" },
+    });
+    fireEvent.change(screen.getByTestId("developer-pipe-datasource-id"), {
+      target: { value: "ds-updated" },
+    });
+
+    // Stage A (HTTP tank) succeeds, Stage B (datasource) fails with 409.
+    fireEvent.click(screen.getByTestId("developer-pipe-lock-save"));
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-pipe-lock-retry")).toBeTruthy();
+    });
+    expect(putHttpBackendTank).toHaveBeenCalledTimes(1);
+    expect(putDatasourceBackend).toHaveBeenCalledTimes(1);
+
+    // Retry re-acquires the lock; stale IR must not overwrite Stage A's saved snapshot.
+    fireEvent.click(screen.getByTestId("developer-pipe-lock-retry"));
+    expect(screen.getByTestId("developer-pipe-http-headers")).toHaveValue("X-Saved: 2");
+    expect(screen.getByTestId("developer-pipe-datasource-id")).toHaveValue("ds-updated");
+
+    // Saving on Retry must only persist Stage B, without redundantly re-saving Stage A.
+    fireEvent.click(screen.getByTestId("developer-pipe-lock-save"));
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-pipe-lifecycle-notice").textContent).toBe(
+        DEV_MSG.LOCK_SAVED_LOCAL,
+      );
+    });
+    expect(putHttpBackendTank).toHaveBeenCalledTimes(1);
+    expect(putDatasourceBackend).toHaveBeenCalledTimes(2);
+  });
+
+  it("preserves already-persisted Stage A values on Cancel after Retry from partial 409 (#8056)", async () => {
+    getApplicationDetail.mockResolvedValue(sampleDetail);
+    getPipelineIr.mockResolvedValue({
+      irVersion: "1.0",
+      source: "NATIVE",
+      resources: [
+        {
+          name: "contenteditor",
+          transactionMode: "none",
+          stages: {
+            backendTank: {
+              adapterType: "HTTP",
+              url: "http://127.0.0.1/pipeline-http-fixture",
+              httpHeaders: { "X-Initial": "1" },
+              datasourceId: "ds-initial",
+            },
+          },
+        },
+      ],
+    });
+    putHttpBackendTank.mockResolvedValue({
+      adapterType: "HTTP",
+      url: "http://127.0.0.1/pipeline-http-fixture",
+      httpMethod: "GET",
+      httpHeaders: { "X-Saved": "2" },
+    });
+    putDatasourceBackend.mockRejectedValueOnce({
+      status: 409,
+      statusText: "Conflict",
+      body: { locker: "alice" },
+    });
+
+    renderDetail(true);
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-pipe-lock-edit")).not.toBeDisabled();
+    });
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-pipe-http-headers")).toHaveValue("X-Initial: 1");
+      expect(screen.getByTestId("developer-pipe-datasource-id")).toHaveValue("ds-initial");
+    });
+
+    fireEvent.click(screen.getByTestId("developer-pipe-lock-edit"));
+    fireEvent.change(screen.getByTestId("developer-pipe-http-headers"), {
+      target: { value: "X-Saved: 2" },
+    });
+    fireEvent.change(screen.getByTestId("developer-pipe-datasource-id"), {
+      target: { value: "ds-unsaved" },
+    });
+
+    fireEvent.click(screen.getByTestId("developer-pipe-lock-save"));
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-pipe-lock-retry")).toBeTruthy();
+    });
+
+    fireEvent.click(screen.getByTestId("developer-pipe-lock-retry"));
+    fireEvent.click(screen.getByTestId("developer-pipe-lock-cancel"));
+
+    // Persisted Stage A stays at X-Saved: 2; unsaved Stage B reverts to ds-initial.
+    expect(screen.getByTestId("developer-pipe-http-headers")).toHaveValue("X-Saved: 2");
+    expect(screen.getByTestId("developer-pipe-datasource-id")).toHaveValue("ds-initial");
+  });
+
+  it("disables Edit until getPipelineIr completes so Cancel never restores placeholders over loaded IR (#8056)", async () => {
+    getApplicationDetail.mockResolvedValue(sampleDetail);
+    let resolveIr!: (v: unknown) => void;
+    getPipelineIr.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolveIr = resolve;
+        }),
+    );
+
+    renderDetail(true);
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-pipe-lock-edit")).toBeTruthy();
+    });
+    expect(screen.getByTestId("developer-pipe-lock-edit")).toBeDisabled();
+
+    resolveIr({
+      irVersion: "1.0",
+      source: "NATIVE",
+      resources: [
+        {
+          name: "contenteditor",
+          transactionMode: "none",
+          stages: {
+            backendTank: {
+              adapterType: "HTTP",
+              url: "http://127.0.0.1/loaded-from-ir",
+              httpHeaders: { "X-Loaded": "yes" },
+            },
+          },
+        },
+      ],
+    });
+
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-pipe-lock-edit")).not.toBeDisabled();
+      expect(screen.getByTestId("developer-pipe-http-url")).toHaveValue(
+        "http://127.0.0.1/loaded-from-ir",
+      );
+    });
+
+    fireEvent.click(screen.getByTestId("developer-pipe-lock-edit"));
+    fireEvent.change(screen.getByTestId("developer-pipe-http-url"), {
+      target: { value: "http://127.0.0.1/edited" },
+    });
+    fireEvent.click(screen.getByTestId("developer-pipe-lock-cancel"));
+
+    expect(screen.getByTestId("developer-pipe-http-url")).toHaveValue(
+      "http://127.0.0.1/loaded-from-ir",
+    );
+  });
 });
