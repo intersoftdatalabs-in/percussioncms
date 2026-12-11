@@ -101,8 +101,10 @@ export default defineConfig({
     // at 3-4x oversubscription. isolate stays pinned so spec files never
     // share module state even if Vitest defaults drift (no cross-file
     // leakage: each file keeps a fresh registry + jsdom).
+    // Honors VITEST_MAX_WORKERS so Windows CI (4 vCPUs, #8059) can halve
+    // workers without slowing Linux defaults.
     isolate: true,
-    maxWorkers: 8,
+    maxWorkers: Number(process.env.VITEST_MAX_WORKERS ?? 8),
     setupFiles: [resolve(__dirname, "vitest.setup.ts")],
     include: [
       "src/test/ts/**/*.{test,spec}.{ts,tsx}",

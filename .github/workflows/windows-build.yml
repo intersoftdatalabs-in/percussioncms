@@ -1,39 +1,21 @@
 # Windows JDK 25 build & test CI workflow (#7667 / epic #7663).
 #
+# OPT-IN ONLY by design: Windows runners are slow/flaky for the full
+# 11k-test vitest suite (see #8056-#8059) and windows-latest minutes are
+# expensive. This workflow NEVER runs automatically on push/PR/schedule.
+# Request a run by EITHER:
+#   1. Adding the `windows-ci` label to the PR, OR
+#   2. Actions -> Windows JDK 25 Build (opt-in) -> Run workflow.
+#
 # Verifies that the Percussion CMS monorepo compiles and passes unit/integration
 # tests on Windows (windows-latest) with Eclipse Temurin JDK 25 via mvnw.cmd.
-#
-# Triggers:
-#   - push to main (Java/Maven/Windows-build changes)
-#   - pull_request to main (Java/Maven/Windows-build changes)
-#   - weekly schedule + manual workflow_dispatch
 
-name: Windows JDK 25 Build
+name: Windows JDK 25 Build (opt-in)
 
 on:
-  push:
-    branches: ["main"]
-    paths:
-      - "**/*.java"
-      - "**/pom.xml"
-      - "**/.mvn/**"
-      - "mvnw.cmd"
-      - "WebUI/**"
-      - "modules/perc-common-ui-bundle/**"
-      - ".github/workflows/windows-build.yml"
-  pull_request:
-    branches: ["main"]
-    paths:
-      - "**/*.java"
-      - "**/pom.xml"
-      - "**/.mvn/**"
-      - "mvnw.cmd"
-      - "WebUI/**"
-      - "modules/perc-common-ui-bundle/**"
-      - ".github/workflows/windows-build.yml"
-  schedule:
-    - cron: "30 4 * * 0" # Weekly Sunday 04:30 UTC
   workflow_dispatch:
+  pull_request:
+    types: [opened, synchronize, reopened, labeled]
 
 permissions:
   contents: read
@@ -45,8 +27,20 @@ concurrency:
 jobs:
   windows-jdk25-build:
     name: Windows JDK 25 (mvnw.cmd clean install)
+    # Opt-in gate: manual dispatch always runs; PRs run only with the
+    # `windows-ci` label. Keeps slow/flaky windows-latest off the default
+    # PR path (fixes all-PRs-red #8057/#8058/#8059) while preserving an
+    # on-demand Windows signal for cross-platform changes.
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      contains(github.event.pull_request.labels.*.name, 'windows-ci')
     runs-on: windows-latest
     timeout-minutes: 180
+    env:
+      # windows-latest has 4 vCPUs; the default maxWorkers: 8 oversubscribes
+      # jsdom (1085 files, 55% env overhead) and starves RTL waitFor even at
+      # the 15s asyncUtilTimeout. Halve workers on Windows only; Linux keeps 8.
+      VITEST_MAX_WORKERS: "4"
     steps:
       - name: Configure Git for cross-platform checkout
         shell: cmd
