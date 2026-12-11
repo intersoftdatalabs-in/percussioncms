@@ -169,8 +169,8 @@ export function WorkflowContentTypesSection({
   }, [dirty, onDirtyChange]);
 
   useEffect(() => {
-    onBusyChange?.(busy || ctLoading);
-  }, [busy, ctLoading, onBusyChange]);
+    onBusyChange?.(busy);
+  }, [busy, onBusyChange]);
 
   useEffect(() => {
     if (cancelToken > 0) {
