@@ -17,7 +17,9 @@ system **and** user controls (case-insensitive), and must not contain spaces or
 wildcards (`*` / `%`). Name cannot be renamed after create.
 
 The control detail view uses a Workbench-style multi-tab editor with a sticky
-header, sticky Save/Delete toolbar (for user controls), and two tabs:
+header, sticky **Edit / Save / Cancel** toolbar with an interactive lock-status
+icon (for user controls; hover for lock user and time, click for a toast with
+lock user, lock time, and last-save timestamp), and two tabs:
 
 - **General** — Control metadata, dimension/choice set, XSL source editor, and
   design gaps.

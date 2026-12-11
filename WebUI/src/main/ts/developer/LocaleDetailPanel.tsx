@@ -16,6 +16,7 @@
  */
 
 import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useSpaBootstrap } from "../app/bootstrap/BootstrapContext";
 import { captureDialogOpener } from "../architecture/useDialogEscape";
 import { extractRestErrorMessage, isApiError } from "../api/client";
 import {
@@ -154,6 +155,12 @@ import {
   type DeveloperCreateWizardStep,
 } from "./DeveloperCreateWizardShell";
 import {
+  DeveloperLockToolbar,
+  extractLockLocker,
+  type DeveloperLockConflict,
+  type DeveloperLockInfo,
+} from "./DeveloperLockToolbar";
+import {
   DeveloperObjectEditor,
   type DeveloperObjectTab,
 } from "./DeveloperObjectEditor";
@@ -265,10 +272,14 @@ export function LocaleDetailPanel({
   onSaved?: (detail: LocaleDetail) => void;
   onDeleted?: () => void;
 }): React.ReactElement {
+  const bootstrap = useSpaBootstrap();
   const [createdKey, setCreatedKey] = useState<string | null>(null);
   const isNew = idOrLang == null && createdKey == null;
   const [createStep, setCreateStep] = useState(0);
   const [activeTab, setActiveTab] = useState<string>("general");
+  const [heldLock, setHeldLock] = useState(false);
+  const [lockInfo, setLockInfo] = useState<DeveloperLockInfo | null>(null);
+  const [lockConflict, setLockConflict] = useState<DeveloperLockConflict | null>(null);
   useDeveloperDetailActive(true);
   const [detail, setDetail] = useState<LocaleDetail | null>(null);
   const [language, setLanguage] = useState("");
@@ -406,6 +417,9 @@ export function LocaleDetailPanel({
 
   useEffect(() => {
     setActiveTab("general");
+    setHeldLock(false);
+    setLockInfo(null);
+    setLockConflict(null);
     if (idOrLang == null) {
       return;
     }
@@ -543,8 +557,23 @@ export function LocaleDetailPanel({
     descriptionWasEditingRef.current = descriptionEditing;
   }, [descriptionEditing]);
 
+  const fieldsLocked = !isNew && !heldLock;
+
+  const editDirty =
+    detail != null &&
+    (label.trim() !== (detail.label || "").trim() ||
+      description !== (detail.description || "") ||
+      status !== (storedLocaleEnabledStatus(detail.status) || "active") ||
+      baseLocale !== Boolean(detail.baseLocale) ||
+      contentUsable !== (detail.contentUsable !== false) ||
+      storeFormat !== (Boolean(detail.hasFormatProfile) || Boolean(detail.format)) ||
+      (storeFormat &&
+        JSON.stringify(compactFormat(fmt)) !==
+          JSON.stringify(compactFormat(formatFromDetail(detail)))));
+
   const canSave =
     !busy &&
+    (isNew || heldLock) &&
     !descriptionBusy &&
     !descriptionEditing &&
     !labelBusy &&
@@ -821,6 +850,7 @@ export function LocaleDetailPanel({
   function dedicatedWriteBlocked(): boolean {
     return (
       busy ||
+      fieldsLocked ||
       inflight.current ||
       textFieldsBlocked() ||
       patternFieldsBlocked() ||
@@ -2433,6 +2463,33 @@ export function LocaleDetailPanel({
     setFmt(formatFromDetail(saved));
   }
 
+  function handleEdit(): void {
+    if (isNew || detail == null || busy || inflight.current) return;
+    setError(null);
+    setNotice(null);
+    setLockConflict(null);
+    setHeldLock(true);
+    setLockInfo((prev) => ({
+      locker: (bootstrap.userName || "").trim() || null,
+      lockAcquiredTime: new Date().toISOString(),
+      lastSaveTime: prev?.lastSaveTime ?? null,
+    }));
+  }
+
+  function handleCancelEdit(): void {
+    if (isNew || busy || inflight.current) return;
+    setHeldLock(false);
+    setLockConflict(null);
+    setLockInfo((prev) =>
+      prev?.lastSaveTime ? { lastSaveTime: prev.lastSaveTime } : null,
+    );
+    if (detail) {
+      applySavedLocaleEditor(detail);
+    }
+    setError(null);
+    setNotice(DEV_MSG.LOCK_EDIT_DISCARDED);
+  }
+
   async function handleSave(): Promise<void> {
     if (!canSave || inflight.current || dedicatedInflight()) {
       return;
@@ -2442,6 +2499,7 @@ export function LocaleDetailPanel({
     setError(null);
     setNotice(null);
     try {
+      const wasNew = isNew;
       const saved =
         isNew || !writeKey
           ? await createLocale(writeBody())
@@ -2454,9 +2512,21 @@ export function LocaleDetailPanel({
         );
       }
       applySavedLocaleEditor(saved);
-      setNotice(DEV_MSG.LOC_SAVED);
+      if (wasNew) {
+        setNotice(DEV_MSG.LOC_SAVED);
+      } else {
+        const savedAt = new Date().toISOString();
+        setHeldLock(false);
+        setLockConflict(null);
+        setLockInfo((prev) => ({ ...(prev ?? {}), lastSaveTime: savedAt }));
+        setNotice(DEV_MSG.LOCK_SAVED_RELEASED);
+      }
       onSaved?.(saved);
     } catch (err: unknown) {
+      if (!isNew && isApiError(err) && err.status === 409) {
+        const locker = extractLockLocker(err);
+        setLockConflict(locker ? { locker } : null);
+      }
       setError(panelErrMsg(err, localeSaveFallback(err, isNew)));
     } finally {
       inflight.current = false;
@@ -2523,7 +2593,7 @@ export function LocaleDetailPanel({
         data-testid="developer-loc-label"
         style={inputStyle}
         value={label}
-        disabled={busy || labelBusy}
+        disabled={busy || fieldsLocked || labelBusy}
         onChange={(e) => setLabel(e.target.value)}
       />
     </div>
@@ -2536,7 +2606,7 @@ export function LocaleDetailPanel({
         data-testid="developer-loc-description"
         style={inputStyle}
         value={description}
-        disabled={busy || descriptionBusy}
+        disabled={busy || fieldsLocked || descriptionBusy}
         onChange={(e) => setDescription(e.target.value)}
       />
     </div>
@@ -2549,7 +2619,7 @@ export function LocaleDetailPanel({
         data-testid="developer-loc-status"
         style={inputStyle}
         value={status}
-        disabled={busy}
+        disabled={busy || fieldsLocked}
         onChange={(e) => setStatus(e.target.value)}
       >
         <option value="active">{DEV_MSG.LOC_STATUS_ACTIVE}</option>
@@ -2571,7 +2641,7 @@ export function LocaleDetailPanel({
         type="checkbox"
         data-testid="developer-loc-base"
         checked={baseLocale}
-        disabled={busy}
+        disabled={busy || fieldsLocked}
         onChange={(e) => setBaseLocale(e.target.checked)}
       />
       <label htmlFor="loc-base">{DEV_MSG.LOC_FORM_BASE}</label>
@@ -2591,7 +2661,7 @@ export function LocaleDetailPanel({
         type="checkbox"
         data-testid="developer-loc-content-usable"
         checked={contentUsable}
-        disabled={busy}
+        disabled={busy || fieldsLocked}
         onChange={(e) => setContentUsable(e.target.checked)}
       />
       <label htmlFor="loc-content-usable">
@@ -2674,7 +2744,7 @@ export function LocaleDetailPanel({
           type="checkbox"
           data-testid="developer-loc-format-enable"
           checked={storeFormat}
-          disabled={busy}
+          disabled={busy || fieldsLocked}
           onChange={(e) => setStoreFormat(e.target.checked)}
         />
         <label htmlFor="loc-format-enable">{DEV_MSG.LOC_FORMAT_ENABLE}</label>
@@ -2688,7 +2758,7 @@ export function LocaleDetailPanel({
               data-testid="developer-loc-fmt-dir"
               style={inputStyle}
               value={fmt.textDir || ""}
-              disabled={busy}
+              disabled={busy || fieldsLocked}
               onChange={(e) => setFmt({ ...fmt, textDir: e.target.value })}
             >
               <option value=""></option>
@@ -2703,7 +2773,7 @@ export function LocaleDetailPanel({
               data-testid="developer-loc-fmt-date"
               style={{ ...inputStyle, fontFamily: "monospace" }}
               value={fmt.datePattern || ""}
-              disabled={busy}
+              disabled={busy || fieldsLocked}
               onChange={(e) => setFmt({ ...fmt, datePattern: e.target.value })}
             />
           </div>
@@ -2714,7 +2784,7 @@ export function LocaleDetailPanel({
               data-testid="developer-loc-fmt-time"
               style={{ ...inputStyle, fontFamily: "monospace" }}
               value={fmt.timePattern || ""}
-              disabled={busy}
+              disabled={busy || fieldsLocked}
               onChange={(e) => setFmt({ ...fmt, timePattern: e.target.value })}
             />
           </div>
@@ -2725,7 +2795,7 @@ export function LocaleDetailPanel({
               data-testid="developer-loc-fmt-datetime"
               style={{ ...inputStyle, fontFamily: "monospace" }}
               value={fmt.dateTimePattern || ""}
-              disabled={busy}
+              disabled={busy || fieldsLocked}
               onChange={(e) => setFmt({ ...fmt, dateTimePattern: e.target.value })}
             />
           </div>
@@ -2736,7 +2806,7 @@ export function LocaleDetailPanel({
               data-testid="developer-loc-fmt-decimal"
               style={{ ...inputStyle, fontFamily: "monospace" }}
               value={fmt.decimalSep || ""}
-              disabled={busy}
+              disabled={busy || fieldsLocked}
               onChange={(e) => setFmt({ ...fmt, decimalSep: e.target.value })}
             />
           </div>
@@ -2747,7 +2817,7 @@ export function LocaleDetailPanel({
               data-testid="developer-loc-fmt-grouping"
               style={{ ...inputStyle, fontFamily: "monospace" }}
               value={fmt.groupingSep || ""}
-              disabled={busy}
+              disabled={busy || fieldsLocked}
               onChange={(e) => setFmt({ ...fmt, groupingSep: e.target.value })}
             />
           </div>
@@ -2758,7 +2828,7 @@ export function LocaleDetailPanel({
               data-testid="developer-loc-fmt-currency-code"
               style={{ ...inputStyle, fontFamily: "monospace" }}
               value={fmt.currencyCode || ""}
-              disabled={busy}
+              disabled={busy || fieldsLocked}
               onChange={(e) => setFmt({ ...fmt, currencyCode: e.target.value })}
             />
           </div>
@@ -2771,7 +2841,7 @@ export function LocaleDetailPanel({
               data-testid="developer-loc-fmt-currency-pattern"
               style={{ ...inputStyle, fontFamily: "monospace" }}
               value={fmt.currencyPattern || ""}
-              disabled={busy}
+              disabled={busy || fieldsLocked}
               onChange={(e) => setFmt({ ...fmt, currencyPattern: e.target.value })}
             />
           </div>
@@ -2785,7 +2855,7 @@ export function LocaleDetailPanel({
               max={7}
               style={inputStyle}
               value={fmt.firstDayOfWeek != null ? String(fmt.firstDayOfWeek) : ""}
-              disabled={busy}
+              disabled={busy || fieldsLocked}
               onChange={(e) => {
                 const raw = e.target.value;
                 setFmt({
@@ -2802,7 +2872,7 @@ export function LocaleDetailPanel({
               data-testid="developer-loc-fmt-measure"
               style={inputStyle}
               value={fmt.measurementSystem || ""}
-              disabled={busy}
+              disabled={busy || fieldsLocked}
               onChange={(e) => setFmt({ ...fmt, measurementSystem: e.target.value })}
             >
               <option value=""></option>
@@ -2818,7 +2888,7 @@ export function LocaleDetailPanel({
               data-testid="developer-loc-fmt-tz"
               style={{ ...inputStyle, fontFamily: "monospace" }}
               value={fmt.defaultTz || ""}
-              disabled={busy}
+              disabled={busy || fieldsLocked}
               onChange={(e) => setFmt({ ...fmt, defaultTz: e.target.value })}
             />
           </div>
@@ -2829,7 +2899,7 @@ export function LocaleDetailPanel({
               data-testid="developer-loc-fmt-numbering"
               style={inputStyle}
               value={fmt.numberingSystem || ""}
-              disabled={busy}
+              disabled={busy || fieldsLocked}
               onChange={(e) => setFmt({ ...fmt, numberingSystem: e.target.value })}
             />
           </div>
@@ -2840,7 +2910,7 @@ export function LocaleDetailPanel({
               data-testid="developer-loc-fmt-calendar"
               style={inputStyle}
               value={fmt.calendar || ""}
-              disabled={busy}
+              disabled={busy || fieldsLocked}
               onChange={(e) => setFmt({ ...fmt, calendar: e.target.value })}
             />
           </div>
@@ -3019,6 +3089,7 @@ export function LocaleDetailPanel({
                       aria-label={LOC_LABEL_MSG.ACTION}
                       disabled={
                         busy ||
+                        fieldsLocked ||
                         labelBusy ||
                         descriptionBusy ||
                         datePatternBusy ||
@@ -3154,6 +3225,7 @@ export function LocaleDetailPanel({
                       aria-label={LOC_DESC_MSG.ACTION}
                       disabled={
                         busy ||
+                        fieldsLocked ||
                         descriptionBusy ||
                         labelBusy ||
                         datePatternBusy ||
@@ -3288,6 +3360,7 @@ export function LocaleDetailPanel({
                       aria-label={LOC_STATUS_MSG.ACTION}
                       disabled={
                         busy ||
+                        fieldsLocked ||
                         statusBusy ||
                         currencyCodeBusy ||
                         currencyPatternBusy ||
@@ -3434,6 +3507,7 @@ export function LocaleDetailPanel({
                       aria-label={LOC_DATE_MSG.ACTION}
                       disabled={
                         busy ||
+                        fieldsLocked ||
                         datePatternBusy ||
                         timePatternBusy ||
                         dateTimePatternBusy ||
@@ -3564,6 +3638,7 @@ export function LocaleDetailPanel({
                       aria-label={LOC_TIME_MSG.ACTION}
                       disabled={
                         busy ||
+                        fieldsLocked ||
                         timePatternBusy ||
                         datePatternBusy ||
                         dateTimePatternBusy ||
@@ -3696,6 +3771,7 @@ export function LocaleDetailPanel({
                       aria-label={LOC_DATETIME_MSG.ACTION}
                       disabled={
                         busy ||
+                        fieldsLocked ||
                         dateTimePatternBusy ||
                         decimalSepBusy ||
                         groupingSepBusy ||
@@ -3834,6 +3910,7 @@ export function LocaleDetailPanel({
                       aria-label={LOC_TEXT_DIR_MSG.ACTION}
                       disabled={
                         busy ||
+                        fieldsLocked ||
                         textDirBusy ||
                         firstDayBusy ||
                         measurementBusy ||
@@ -3959,6 +4036,7 @@ export function LocaleDetailPanel({
                       aria-label={LOC_DECIMAL_MSG.ACTION}
                       disabled={
                         busy ||
+                        fieldsLocked ||
                         decimalSepBusy ||
                         groupingSepBusy ||
                         currencyCodeBusy ||
@@ -4089,6 +4167,7 @@ export function LocaleDetailPanel({
                       aria-label={LOC_GROUPING_MSG.ACTION}
                       disabled={
                         busy ||
+                        fieldsLocked ||
                         groupingSepBusy ||
                         currencyCodeBusy ||
                         currencyPatternBusy ||
@@ -4219,6 +4298,7 @@ export function LocaleDetailPanel({
                       aria-label={LOC_CURRENCY_MSG.ACTION}
                       disabled={
                         busy ||
+                        fieldsLocked ||
                         currencyCodeBusy ||
                         currencyPatternBusy ||
                         textDirBusy ||
@@ -4351,6 +4431,7 @@ export function LocaleDetailPanel({
                       aria-label={LOC_CUR_PAT_MSG.ACTION}
                       disabled={
                         busy ||
+                        fieldsLocked ||
                         currencyPatternBusy ||
                         currencyCodeBusy ||
                         textDirBusy ||
@@ -4484,6 +4565,7 @@ export function LocaleDetailPanel({
                       aria-label={LOC_FIRST_DAY_MSG.ACTION}
                       disabled={
                         busy ||
+                        fieldsLocked ||
                         firstDayBusy ||
                         measurementBusy ||
                         currencyPatternBusy ||
@@ -4619,6 +4701,7 @@ export function LocaleDetailPanel({
                       aria-label={LOC_MEASURE_MSG.ACTION}
                       disabled={
                         busy ||
+                        fieldsLocked ||
                         measurementBusy ||
                         firstDayBusy ||
                         currencyPatternBusy ||
@@ -4752,6 +4835,7 @@ export function LocaleDetailPanel({
                       aria-label={LOC_DEFAULT_TZ_MSG.ACTION}
                       disabled={
                         busy ||
+                        fieldsLocked ||
                         defaultTzBusy ||
                         numberingSystemBusy ||
                         calendarBusy ||
@@ -4895,6 +4979,7 @@ export function LocaleDetailPanel({
                       aria-label={LOC_NUMBERING_SYSTEM_MSG.ACTION}
                       disabled={
                         busy ||
+                        fieldsLocked ||
                         numberingSystemBusy ||
                         calendarBusy ||
                         defaultTzBusy ||
@@ -5038,6 +5123,7 @@ export function LocaleDetailPanel({
                       aria-label={LOC_CALENDAR_MSG.ACTION}
                       disabled={
                         busy ||
+                        fieldsLocked ||
                         calendarBusy ||
                         numberingSystemBusy ||
                         defaultTzBusy ||
@@ -5114,6 +5200,46 @@ export function LocaleDetailPanel({
       ]
       : [];
 
+  const deleteExtra =
+    !isNew && !loading && detail != null && writeKey ? (
+      <button
+        type="button"
+        data-testid="developer-loc-delete"
+        aria-label={DEV_MSG.LOC_DELETE}
+        disabled={busy}
+        onClick={requestDelete}
+        style={{
+          padding: "8px 16px",
+          background: "#c53030",
+          color: "#fff",
+          border: "none",
+          borderRadius: "4px",
+          cursor: busy ? "wait" : "pointer",
+          marginLeft: "auto",
+        }}
+      >
+        {DEV_MSG.LOC_DELETE}
+      </button>
+    ) : null;
+
+  const lockToolbar = (
+    <DeveloperLockToolbar
+      prefix="developer-loc"
+      toolbarLabel={DEV_MSG.LOC_LOCK_TOOLBAR}
+      locked={heldLock}
+      lockInfo={lockInfo}
+      conflict={lockConflict}
+      busy={busy}
+      dirty={editDirty && canSave}
+      canEdit={detail != null}
+      onEdit={handleEdit}
+      onSave={() => void handleSave()}
+      onCancel={handleCancelEdit}
+      onRetry={handleEdit}
+      extra={deleteExtra}
+    />
+  );
+
   return (
     <>
       <DeveloperObjectEditor
@@ -5130,7 +5256,7 @@ export function LocaleDetailPanel({
         backAriaLabel={DEV_MSG.LOC_BACK}
         backTestId="developer-loc-back"
         onBack={onBack}
-        toolbar={!loading && detail ? locSaveRow : undefined}
+        toolbar={!loading && detail ? lockToolbar : undefined}
         banners={
           <>
             {error ? (

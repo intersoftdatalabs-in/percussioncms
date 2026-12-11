@@ -75,7 +75,8 @@ describe("ControlDetailPanel", () => {
     expect(screen.getByTestId("developer-ctl-system-readonly").textContent).toBe(
       DEV_MSG.CTL_SYSTEM_READONLY,
     );
-    expect(screen.queryByTestId("developer-ctl-save")).toBeNull();
+    expect(screen.queryByTestId("developer-ctl-lock-toolbar")).toBeNull();
+    expect(screen.queryByTestId("developer-ctl-lock-save")).toBeNull();
     expect(screen.queryByTestId("developer-ctl-delete")).toBeNull();
   });
 
@@ -92,7 +93,9 @@ describe("ControlDetailPanel", () => {
     });
     expect(screen.queryByTestId("developer-ctl-system-readonly")).toBeNull();
     expect(screen.queryByTestId("developer-ctl-create-save")).toBeNull();
-    expect(screen.getByTestId("developer-ctl-save")).toBeTruthy();
+    expect(screen.getByTestId("developer-ctl-lock-toolbar")).toBeTruthy();
+    expect(screen.getByTestId("developer-ctl-lock-edit")).toBeTruthy();
+    expect(screen.getByTestId("developer-ctl-lock-save")).toBeTruthy();
     expect(screen.getByTestId("developer-ctl-delete")).toBeTruthy();
   });
 
@@ -230,8 +233,11 @@ describe("ControlDetailPanel", () => {
     const onSaved = vi.fn();
     render(<ControlDetailPanel name="qaCtl" onBack={() => undefined} onSaved={onSaved} />);
     await waitFor(() => {
-      expect(screen.getByTestId("developer-ctl-edit-display")).toBeTruthy();
+      expect(screen.getByTestId("developer-ctl-lock-edit")).toBeTruthy();
     });
+    expect((screen.getByTestId("developer-ctl-edit-display") as HTMLInputElement).disabled).toBe(true);
+    fireEvent.click(screen.getByTestId("developer-ctl-lock-edit"));
+    expect((screen.getByTestId("developer-ctl-edit-display") as HTMLInputElement).disabled).toBe(false);
     fireEvent.change(screen.getByTestId("developer-ctl-edit-display"), {
       target: { value: "QA updated" },
     });
@@ -244,7 +250,7 @@ describe("ControlDetailPanel", () => {
     fireEvent.change(screen.getByTestId("developer-ctl-edit-choiceset"), {
       target: { value: "required" },
     });
-    fireEvent.click(screen.getByTestId("developer-ctl-save"));
+    fireEvent.click(screen.getByTestId("developer-ctl-lock-save"));
     await waitFor(() => {
       expect(onSaved).toHaveBeenCalled();
     });
@@ -260,7 +266,7 @@ describe("ControlDetailPanel", () => {
     );
     expect(updateControl.mock.calls[0][1].xslSource).toBeUndefined();
     const notice = screen.getByTestId("developer-ctl-detail-notice");
-    expect(notice.textContent).toBe(DEV_MSG.CTL_SAVED);
+    expect(notice.textContent).toBe(DEV_MSG.LOCK_SAVED_RELEASED);
     expect(notice.getAttribute("role")).toBe("status");
     expect(notice.getAttribute("aria-live")).toBe("polite");
   });
@@ -285,8 +291,9 @@ describe("ControlDetailPanel", () => {
     });
     render(<ControlDetailPanel name="qaCtl" onBack={() => undefined} />);
     await waitFor(() => {
-      expect(screen.getByTestId("developer-ctl-edit-description")).toBeTruthy();
+      expect(screen.getByTestId("developer-ctl-lock-edit")).toBeTruthy();
     });
+    fireEvent.click(screen.getByTestId("developer-ctl-lock-edit"));
     fireEvent.change(screen.getByTestId("developer-ctl-edit-display"), {
       target: { value: "QA " },
     });
@@ -299,7 +306,7 @@ describe("ControlDetailPanel", () => {
     fireEvent.change(screen.getByTestId("developer-ctl-edit-choiceset"), {
       target: { value: "" },
     });
-    fireEvent.click(screen.getByTestId("developer-ctl-save"));
+    fireEvent.click(screen.getByTestId("developer-ctl-lock-save"));
     await waitFor(() => {
       expect(updateControl).toHaveBeenCalled();
     });
@@ -322,12 +329,13 @@ describe("ControlDetailPanel", () => {
     const onSaved = vi.fn();
     render(<ControlDetailPanel name="qaCtl" onBack={() => undefined} onSaved={onSaved} />);
     await waitFor(() => {
-      expect(screen.getByTestId("developer-ctl-edit-display")).toBeTruthy();
+      expect(screen.getByTestId("developer-ctl-lock-edit")).toBeTruthy();
     });
+    fireEvent.click(screen.getByTestId("developer-ctl-lock-edit"));
     fireEvent.change(screen.getByTestId("developer-ctl-edit-display"), {
       target: { value: "   " },
     });
-    fireEvent.click(screen.getByTestId("developer-ctl-save"));
+    fireEvent.click(screen.getByTestId("developer-ctl-lock-save"));
     await waitFor(() => {
       expect(screen.getByTestId("developer-ctl-prop-required-error")).toBeTruthy();
     });
@@ -376,12 +384,13 @@ describe("ControlDetailPanel", () => {
     });
     render(<ControlDetailPanel name="qaCtl" onBack={() => undefined} />);
     await waitFor(() => {
-      expect(screen.getByTestId("developer-ctl-edit-display")).toBeTruthy();
+      expect(screen.getByTestId("developer-ctl-lock-edit")).toBeTruthy();
     });
+    fireEvent.click(screen.getByTestId("developer-ctl-lock-edit"));
     fireEvent.change(screen.getByTestId("developer-ctl-edit-display"), {
       target: { value: "   " },
     });
-    fireEvent.click(screen.getByTestId("developer-ctl-save"));
+    fireEvent.click(screen.getByTestId("developer-ctl-lock-save"));
     await waitFor(() => {
       expect(screen.getByTestId("developer-ctl-prop-required-error")).toBeTruthy();
     });
@@ -432,15 +441,16 @@ describe("ControlDetailPanel", () => {
     });
     render(<ControlDetailPanel name="qaCtl" onBack={() => undefined} />);
     await waitFor(() => {
-      expect(screen.getByTestId("developer-ctl-edit-xsl")).toBeTruthy();
+      expect(screen.getByTestId("developer-ctl-lock-edit")).toBeTruthy();
     });
+    fireEvent.click(screen.getByTestId("developer-ctl-lock-edit"));
     expect((screen.getByTestId("developer-ctl-edit-xsl") as HTMLTextAreaElement).value).toBe(
       "<xsl:stylesheet/>",
     );
     fireEvent.change(screen.getByTestId("developer-ctl-edit-xsl"), {
       target: { value: "   " },
     });
-    fireEvent.click(screen.getByTestId("developer-ctl-save"));
+    fireEvent.click(screen.getByTestId("developer-ctl-lock-save"));
     await waitFor(() => {
       expect(updateControl).toHaveBeenCalled();
     });
@@ -465,10 +475,15 @@ describe("ControlDetailPanel", () => {
     });
     render(<ControlDetailPanel name="qaCtl" onBack={() => undefined} />);
     await waitFor(() => {
-      expect(screen.getByTestId("developer-ctl-edit-xsl")).toBeTruthy();
+      expect(screen.getByTestId("developer-ctl-lock-edit")).toBeTruthy();
     });
+    fireEvent.click(screen.getByTestId("developer-ctl-lock-edit"));
     expect((screen.getByTestId("developer-ctl-edit-xsl") as HTMLTextAreaElement).value).toBe(xsl);
-    fireEvent.click(screen.getByTestId("developer-ctl-save"));
+    const updatedXsl = `${xsl} `;
+    fireEvent.change(screen.getByTestId("developer-ctl-edit-xsl"), {
+      target: { value: updatedXsl },
+    });
+    fireEvent.click(screen.getByTestId("developer-ctl-lock-save"));
     await waitFor(() => {
       expect(updateControl).toHaveBeenCalled();
     });
@@ -488,7 +503,7 @@ describe("ControlDetailPanel", () => {
       true,
     );
     expect(screen.queryByTestId("developer-ctl-edit-xsl")).toBeNull();
-    expect(screen.queryByTestId("developer-ctl-save")).toBeNull();
+    expect(screen.queryByTestId("developer-ctl-lock-save")).toBeNull();
   });
 
   it("falls back to system-control honesty gap without XSL-editor gap", async () => {
@@ -527,9 +542,13 @@ describe("ControlDetailPanel", () => {
       });
       const { unmount } = render(<ControlDetailPanel name="qaCtl" onBack={() => undefined} />);
       await waitFor(() => {
-        expect(screen.getByTestId("developer-ctl-save")).toBeTruthy();
+        expect(screen.getByTestId("developer-ctl-lock-edit")).toBeTruthy();
       });
-      fireEvent.click(screen.getByTestId("developer-ctl-save"));
+      fireEvent.click(screen.getByTestId("developer-ctl-lock-edit"));
+      fireEvent.change(screen.getByTestId("developer-ctl-edit-description"), {
+        target: { value: "Changed" },
+      });
+      fireEvent.click(screen.getByTestId("developer-ctl-lock-save"));
       await waitFor(() => {
         expect(screen.getByTestId("developer-ctl-detail-error").textContent).toBe(
           `${c.fallback} (${c.status})`,
@@ -608,5 +627,59 @@ describe("ControlDetailPanel", () => {
         `${DEV_MSG.CTL_SYSTEM_CONFLICT} (409)`,
       );
     });
+  });
+
+  it("discards unsaved edits on Cancel and shows lock toast with lastSaveTime after Save", async () => {
+    getControlDetail.mockResolvedValue({
+      ...sampleDetail,
+      name: "qaCtl",
+      displayName: "QA",
+      description: "Original",
+      scope: "user",
+    });
+    updateControl.mockResolvedValue({
+      ...sampleDetail,
+      name: "qaCtl",
+      displayName: "QA",
+      description: "Updated",
+      scope: "user",
+    });
+    render(<ControlDetailPanel name="qaCtl" onBack={() => undefined} />);
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-ctl-lock-edit")).toBeTruthy();
+    });
+    fireEvent.click(screen.getByTestId("developer-ctl-lock-edit"));
+    fireEvent.change(screen.getByTestId("developer-ctl-edit-description"), {
+      target: { value: "Unsaved" },
+    });
+    fireEvent.click(screen.getByTestId("developer-ctl-lock-cancel"));
+    expect((screen.getByTestId("developer-ctl-edit-description") as HTMLInputElement).value).toBe(
+      "Original",
+    );
+    expect((screen.getByTestId("developer-ctl-edit-description") as HTMLInputElement).disabled).toBe(
+      true,
+    );
+    expect(screen.getByTestId("developer-ctl-detail-notice").textContent).toBe(
+      DEV_MSG.LOCK_EDIT_DISCARDED,
+    );
+
+    fireEvent.click(screen.getByTestId("developer-ctl-lock-edit"));
+    fireEvent.click(screen.getByTestId("developer-ctl-lock-icon"));
+    expect(screen.getByTestId("developer-ctl-lock-toast")).toBeTruthy();
+    fireEvent.click(screen.getByTestId("developer-ctl-lock-toast-close"));
+    fireEvent.change(screen.getByTestId("developer-ctl-edit-description"), {
+      target: { value: "Updated" },
+    });
+    fireEvent.click(screen.getByTestId("developer-ctl-lock-save"));
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-ctl-detail-notice").textContent).toBe(
+        DEV_MSG.LOCK_SAVED_RELEASED,
+      );
+    });
+    fireEvent.click(screen.getByTestId("developer-ctl-lock-edit"));
+    fireEvent.click(screen.getByTestId("developer-ctl-lock-icon"));
+    expect(screen.getByTestId("developer-ctl-lock-toast-saved").textContent).not.toBe(
+      DEV_MSG.LOCK_TOAST_LAST_SAVE_UNKNOWN,
+    );
   });
 });

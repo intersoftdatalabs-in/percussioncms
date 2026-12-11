@@ -15,6 +15,7 @@
  */
 
 import React, { useEffect, useRef, useState } from "react";
+import { useSpaBootstrap } from "../app/bootstrap/BootstrapContext";
 import { captureDialogOpener } from "../architecture/useDialogEscape";
 import { extractRestErrorMessage, isApiError } from "../api/client";
 import {
@@ -74,6 +75,12 @@ import {
   type DeveloperCreateWizardStep,
 } from "./DeveloperCreateWizardShell";
 import {
+  DeveloperLockToolbar,
+  extractLockLocker,
+  type DeveloperLockConflict,
+  type DeveloperLockInfo,
+} from "./DeveloperLockToolbar";
+import {
   DeveloperObjectEditor,
   type DeveloperObjectTab,
 } from "./DeveloperObjectEditor";
@@ -110,6 +117,7 @@ export function ExtensionDetailPanel({
   onSaved?: (detail: ExtensionDef) => void;
   onDeleted?: () => void;
 }): React.ReactElement {
+  const bootstrap = useSpaBootstrap();
   const [createdKey, setCreatedKey] = useState<string | null>(null);
   const isNew = idOrName == null && createdKey == null;
   const [createStep, setCreateStep] = useState(0);
@@ -130,10 +138,16 @@ export function ExtensionDetailPanel({
   const [busy, setBusy] = useState(false);
   const [confirmOpen, setConfirmOpen] = useState(false);
   const [loading, setLoading] = useState(idOrName != null);
+  const [heldLock, setHeldLock] = useState(false);
+  const [lockInfo, setLockInfo] = useState<DeveloperLockInfo | null>(null);
+  const [lockConflict, setLockConflict] = useState<DeveloperLockConflict | null>(null);
   const inflight = useRef(false);
 
   useEffect(() => {
     setActiveTab("general");
+    setHeldLock(false);
+    setLockInfo(null);
+    setLockConflict(null);
     if (idOrName == null) {
       return;
     }
@@ -167,7 +181,7 @@ export function ExtensionDetailPanel({
   }, [idOrName]);
 
   const immutable = !isNew && isImmutableExtension(detail);
-  const readOnly = immutable || busy;
+  const readOnly = immutable || busy || (!isNew && !heldLock);
   const interfaces = parseExtensionInterfaces(interfacesText);
   const loadedName = normalizeExtensionName(detail?.extensionName || idOrName || "");
   const loadedHandler = detail?.handlerName || DEFAULT_EXTENSION_HANDLER;
@@ -193,6 +207,7 @@ export function ExtensionDetailPanel({
   const canSave =
     !busy &&
     dirty &&
+    (isNew || heldLock) &&
     isExtensionWriteReady({
       isNew,
       name,
@@ -307,6 +322,40 @@ export function ExtensionDetailPanel({
     return DEV_MSG.EX_SAVE_ERROR;
   }
 
+  function handleEdit(): void {
+    if (isNew || immutable || detail == null || busy || inflight.current) return;
+    setError(null);
+    setNotice(null);
+    setLockConflict(null);
+    setHeldLock(true);
+    setLockInfo((prev) => ({
+      locker: (bootstrap.userName || "").trim() || null,
+      lockAcquiredTime: new Date().toISOString(),
+      lastSaveTime: prev?.lastSaveTime ?? null,
+    }));
+  }
+
+  function handleCancelEdit(): void {
+    if (isNew || busy || inflight.current) return;
+    setHeldLock(false);
+    setLockConflict(null);
+    setLockInfo((prev) =>
+      prev?.lastSaveTime ? { lastSaveTime: prev.lastSaveTime } : null,
+    );
+    if (detail) {
+      setName(detail.extensionName || idOrName || "");
+      setHandlerName(detail.handlerName || DEFAULT_EXTENSION_HANDLER);
+      setInterfacesText(formatExtensionInterfaces(detail.supportedInterfaces));
+      setClassName(extensionClassName(detail.initParameters));
+      setMethodRows(methodsToRows(detail.methods));
+      setParamRows(runtimeParamsToRows(detail.runtimeParameters));
+      setInitRows(initParamsToRows(detail.initParameters));
+      setDeprecated(Boolean(detail.deprecated));
+    }
+    setError(null);
+    setNotice(DEV_MSG.LOCK_EDIT_DISCARDED);
+  }
+
   async function handleSave(): Promise<void> {
     if (!canSave || inflight.current) return;
     inflight.current = true;
@@ -314,6 +363,7 @@ export function ExtensionDetailPanel({
     setError(null);
     setNotice(null);
     try {
+      const wasNew = isNew;
       const saved =
         isNew || !writeKey
           ? await createExtension(writeBody())
@@ -335,10 +385,22 @@ export function ExtensionDetailPanel({
       setParamRows(runtimeParamsToRows(saved.runtimeParameters));
       setInitRows(initParamsToRows(saved.initParameters));
       setDeprecated(Boolean(saved.deprecated));
-      setNotice(DEV_MSG.EX_SAVED);
+      if (wasNew) {
+        setNotice(DEV_MSG.EX_SAVED);
+      } else {
+        const savedAt = new Date().toISOString();
+        setHeldLock(false);
+        setLockConflict(null);
+        setLockInfo((prev) => ({ ...(prev ?? {}), lastSaveTime: savedAt }));
+        setNotice(DEV_MSG.LOCK_SAVED_RELEASED);
+      }
       onSaved?.(saved);
     } catch (err: unknown) {
       if (isApiError(err) && err.status === 409) {
+        if (!isNew) {
+          const locker = extractLockLocker(err);
+          setLockConflict(locker ? { locker } : null);
+        }
         setError(saveFallback(err));
       } else {
         setError(panelErrMsg(err, saveFallback(err)));
@@ -974,6 +1036,56 @@ export function ExtensionDetailPanel({
         ]
       : [];
 
+  const deleteExtra =
+    !isNew && !loading && detail != null && writeKey ? (
+      <button
+        type="button"
+        data-testid="developer-ex-delete"
+        aria-label={DEV_MSG.EX_DELETE}
+        disabled={!canDelete}
+        onClick={requestDelete}
+        style={{
+          padding: "8px 16px",
+          background: canDelete ? "#c53030" : catalogColors.disabled,
+          color: "#fff",
+          border: "none",
+          borderRadius: "4px",
+          cursor: canDelete ? "pointer" : "not-allowed",
+          marginLeft: "auto",
+        }}
+      >
+        {DEV_MSG.EX_DELETE}
+      </button>
+    ) : null;
+
+  const lockToolbar = (
+    <DeveloperLockToolbar
+      prefix="developer-ex"
+      toolbarLabel={DEV_MSG.EX_LOCK_TOOLBAR}
+      locked={heldLock}
+      lockInfo={lockInfo}
+      conflict={lockConflict}
+      busy={busy}
+      dirty={
+        dirty &&
+        isExtensionWriteReady({
+          isNew: false,
+          name,
+          interfaces,
+          className,
+          handlerName,
+          immutable,
+        })
+      }
+      canEdit={detail != null && !immutable}
+      onEdit={handleEdit}
+      onSave={() => void handleSave()}
+      onCancel={handleCancelEdit}
+      onRetry={handleEdit}
+      extra={deleteExtra}
+    />
+  );
+
   return (
     <>
       <DeveloperObjectEditor
@@ -985,7 +1097,7 @@ export function ExtensionDetailPanel({
         backAriaLabel={DEV_MSG.EX_BACK}
         backTestId="developer-ex-back"
         onBack={onBack}
-        toolbar={!loading && detail ? saveRow : undefined}
+        toolbar={!loading && detail ? lockToolbar : undefined}
         banners={
           <>
             {error ? (

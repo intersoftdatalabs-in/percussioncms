@@ -15,7 +15,14 @@
  */
 
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useSpaBootstrap } from "../app/bootstrap/BootstrapContext";
 import { detailSectionGroup } from "./catalogStyles";
+import {
+  DeveloperLockToolbar,
+  extractLockLocker,
+  type DeveloperLockConflict,
+  type DeveloperLockInfo,
+} from "./DeveloperLockToolbar";
 import { DeveloperObjectEditor, type DeveloperObjectTab } from "./DeveloperObjectEditor";
 import { DeveloperSlushBucket } from "./DeveloperSlushBucket";
 import { useDeveloperDetailActive } from "./DeveloperShellContext";
@@ -167,7 +174,11 @@ export function DisplayFormatDetailPanel({
   const [busy, setBusy] = useState(false);
   const [confirmOpen, setConfirmOpen] = useState(false);
   const [activeTab, setActiveTab] = useState<string>("general");
+  const bootstrap = useSpaBootstrap();
   const [loading, setLoading] = useState(idOrName != null);
+  const [heldLock, setHeldLock] = useState(false);
+  const [lockInfo, setLockInfo] = useState<DeveloperLockInfo | null>(null);
+  const [lockConflict, setLockConflict] = useState<DeveloperLockConflict | null>(null);
   const [draftColumns, setDraftColumns] = useState<DisplayFormatColumn[]>([]);
   const [sortSource, setSortSource] = useState("");
   const [addSource, setAddSource] = useState("");
@@ -186,6 +197,9 @@ export function DisplayFormatDetailPanel({
   const descriptionWasEditingRef = useRef(false);
 
   useEffect(() => {
+    setHeldLock(false);
+    setLockInfo(null);
+    setLockConflict(null);
     if (idOrName == null) {
       return;
     }
@@ -319,6 +333,8 @@ export function DisplayFormatDetailPanel({
           [...selectedCommunityKeys].some((k) => !loadedCommunityKeys.has(k)))));
   const canSaveCommunities =
     !busy && communitiesDirty && detail != null && (allCommunities || selectedCommunityKeys.size > 0);
+  const fieldsLocked = !isNew && (packaged || !heldLock);
+  const anyDirty = dirty || columnsDirty || communitiesDirty;
 
   useEffect(() => {
     if (packaged || isNew) {
@@ -390,9 +406,64 @@ export function DisplayFormatDetailPanel({
     return DEV_MSG.DF_COMMUNITIES_SAVE_ERROR;
   }
 
+  function handleEdit(): void {
+    if (isNew || packaged || detail == null || busy || inflight.current) return;
+    setError(null);
+    setNotice(null);
+    setLockConflict(null);
+    setHeldLock(true);
+    setLockInfo((prev) => ({
+      locker: (bootstrap.userName || "").trim() || null,
+      lockAcquiredTime: new Date().toISOString(),
+      lastSaveTime: prev?.lastSaveTime ?? null,
+    }));
+  }
+
+  function handleCancelEdit(): void {
+    if (isNew || busy || inflight.current) return;
+    setHeldLock(false);
+    setLockConflict(null);
+    setLockInfo((prev) =>
+      prev?.lastSaveTime ? { lastSaveTime: prev.lastSaveTime } : null,
+    );
+    if (detail) {
+      setName(detail.name || detail.internalName || idOrName || "");
+      setLabel(detail.label || detail.displayName || "");
+      setLabelShown(storedDisplayFormatLabel(detail.label || detail.displayName));
+      setLabelEditing(false);
+      setLabelDraft("");
+      setLabelError(null);
+      const savedDesc = storedDisplayFormatDescription(detail.description);
+      setDescription(savedDesc);
+      setDescriptionShown(savedDesc);
+      setDescriptionEditing(false);
+      setDescriptionDraft("");
+      setDescriptionError(null);
+      const cols = reindexColumns(normalizeColumns(detail.columns));
+      setDraftColumns(cols);
+      setSortSource(defaultSortSource(cols, detail.sortedColumnNames));
+      setAddSource(catalogFieldsNotInUse(cols)[0]?.source || "");
+      const communities = normalizeAllowedCommunities(detail.allowedCommunities);
+      setLoadedCommunityMap(communities);
+      setAllCommunities(isAllCommunities(communities));
+      setSelectedCommunityKeys(selectedKeysFromMap(communities, communityCatalog));
+    }
+    setError(null);
+    setNotice(DEV_MSG.LOCK_EDIT_DISCARDED);
+  }
+
   async function handleSave(): Promise<void> {
+    const canSaveAny = isNew
+      ? canSave
+      : !busy &&
+        !packaged &&
+        heldLock &&
+        anyDirty &&
+        !labelEditing &&
+        !descriptionEditing &&
+        isDisplayFormatWriteReady({ isNew: false, name });
     if (
-      !canSave ||
+      !canSaveAny ||
       inflight.current ||
       descriptionInflight.current ||
       labelInflight.current
@@ -404,35 +475,88 @@ export function DisplayFormatDetailPanel({
     setError(null);
     setNotice(null);
     try {
-      const saved =
-        isNew || !writeKey
-          ? await createDisplayFormat(writeBody())
-          : await saveDisplayFormat(writeKey, writeBody());
-      setDetail(saved);
-      if (isNew) {
-        setCreatedKey(saved.name || saved.internalName || normalizeDisplayFormatName(name));
+      let saved: DisplayFormat | null = null;
+      if (isNew || !writeKey || dirty) {
+        saved =
+          isNew || !writeKey
+            ? await createDisplayFormat(writeBody())
+            : await saveDisplayFormat(writeKey, writeBody());
       }
-      setName(saved.name || saved.internalName || name);
-      setLabel(saved.label || saved.displayName || "");
-      setLabelShown(storedDisplayFormatLabel(saved.label || saved.displayName));
-      setLabelEditing(false);
-      setLabelDraft("");
-      const savedDescription = storedDisplayFormatDescription(saved.description);
-      setDescription(savedDescription);
-      setDescriptionShown(savedDescription);
-      setDescriptionEditing(false);
-      setDescriptionDraft("");
-      const cols = reindexColumns(normalizeColumns(saved.columns));
-      setDraftColumns(cols);
-      setSortSource(defaultSortSource(cols, saved.sortedColumnNames));
-      setAddSource(catalogFieldsNotInUse(cols)[0]?.source || "");
-      const communities = normalizeAllowedCommunities(saved.allowedCommunities);
-      setLoadedCommunityMap(communities);
-      setAllCommunities(isAllCommunities(communities));
-      setSelectedCommunityKeys(selectedKeysFromMap(communities, communityCatalog));
-      setNotice(DEV_MSG.DF_SAVED);
-      onSaved?.(saved);
+      const targetKey =
+        writeKey ||
+        saved?.name ||
+        saved?.internalName ||
+        normalizeDisplayFormatName(name);
+      if (!isNew && columnsDirty && targetKey) {
+        const persistedColumns = reindexColumns(draftColumns);
+        const defaultSource = defaultSortSource(persistedColumns, sortSource);
+        const sortCol = persistedColumns.find(
+          (c) => columnSourceKey(c.source) === columnSourceKey(defaultSource),
+        );
+        const ascending = sortCol != null ? isColumnAscendingSort(sortCol) : true;
+        saved = await updateDisplayFormat(targetKey, {
+          name: detail?.name || detail?.internalName || targetKey,
+          label: detail?.label || detail?.displayName,
+          displayName: detail?.displayName || detail?.label,
+          description: detail?.description,
+          columns: persistedColumns,
+          sortedColumnNames: defaultSource || undefined,
+          ascendingSort: ascending,
+          descendingSort: !ascending,
+        });
+      }
+      if (!isNew && communitiesDirty && targetKey) {
+        saved = await updateDisplayFormat(targetKey, {
+          name: detail?.name || detail?.internalName || targetKey,
+          label: detail?.label || detail?.displayName,
+          displayName: detail?.displayName || detail?.label,
+          description: detail?.description,
+          allowedCommunities: toAllowedCommunitiesWriteBody(
+            allCommunities,
+            communityCatalog,
+            selectedCommunityKeys,
+          ),
+        });
+      }
+      if (saved) {
+        setDetail(saved);
+        if (isNew) {
+          setCreatedKey(saved.name || saved.internalName || normalizeDisplayFormatName(name));
+        }
+        setName(saved.name || saved.internalName || name);
+        setLabel(saved.label || saved.displayName || "");
+        setLabelShown(storedDisplayFormatLabel(saved.label || saved.displayName));
+        setLabelEditing(false);
+        setLabelDraft("");
+        const savedDescription = storedDisplayFormatDescription(saved.description);
+        setDescription(savedDescription);
+        setDescriptionShown(savedDescription);
+        setDescriptionEditing(false);
+        setDescriptionDraft("");
+        const cols = reindexColumns(normalizeColumns(saved.columns));
+        setDraftColumns(cols);
+        setSortSource(defaultSortSource(cols, saved.sortedColumnNames));
+        setAddSource(catalogFieldsNotInUse(cols)[0]?.source || "");
+        const communities = normalizeAllowedCommunities(saved.allowedCommunities);
+        setLoadedCommunityMap(communities);
+        setAllCommunities(isAllCommunities(communities));
+        setSelectedCommunityKeys(selectedKeysFromMap(communities, communityCatalog));
+        if (isNew) {
+          setNotice(DEV_MSG.DF_SAVED);
+        } else {
+          const savedAt = new Date().toISOString();
+          setHeldLock(false);
+          setLockConflict(null);
+          setLockInfo((prev) => ({ ...(prev ?? {}), lastSaveTime: savedAt }));
+          setNotice(DEV_MSG.LOCK_SAVED_RELEASED);
+        }
+        onSaved?.(saved);
+      }
     } catch (err: unknown) {
+      if (!isNew && isApiError(err) && err.status === 409) {
+        const locker = extractLockLocker(err);
+        setLockConflict(locker ? { locker } : null);
+      }
       setError(panelErrMsg(err, saveFallback(err)));
     } finally {
       inflight.current = false;
@@ -915,7 +1039,7 @@ export function DisplayFormatDetailPanel({
           data-testid="developer-df-label"
           style={inputStyle}
           value={label}
-          disabled={busy}
+          disabled={busy || fieldsLocked}
           onChange={(e) => setLabel(e.target.value)}
         />
       </div>
@@ -926,7 +1050,7 @@ export function DisplayFormatDetailPanel({
           data-testid="developer-df-description"
           style={inputStyle}
           value={description}
-          disabled={busy}
+          disabled={busy || fieldsLocked}
           onChange={(e) => setDescription(e.target.value)}
         />
       </div>
@@ -1015,7 +1139,7 @@ export function DisplayFormatDetailPanel({
               ref={labelEditButtonRef}
               data-testid="developer-df-set-label-edit"
               aria-label={DF_LABEL_MSG.ACTION}
-              disabled={busy || labelBusy}
+              disabled={busy || labelBusy || fieldsLocked}
               onClick={startLabelEdit}
               style={{
                 padding: "4px 10px",
@@ -1120,7 +1244,7 @@ export function DisplayFormatDetailPanel({
               ref={descriptionEditButtonRef}
               data-testid="developer-df-set-description-edit"
               aria-label={DF_DESC_MSG.ACTION}
-              disabled={busy || descriptionBusy}
+              disabled={busy || descriptionBusy || fieldsLocked}
               onClick={startDescriptionEdit}
               style={{
                 padding: "4px 10px",
@@ -1270,7 +1394,7 @@ export function DisplayFormatDetailPanel({
                           checked={
                             columnSourceKey(c.source) === columnSourceKey(sortSource)
                           }
-                          disabled={busy || !c.source}
+                          disabled={busy || fieldsLocked || !c.source}
                           onChange={() => handleSetDefaultSort(c.source || "")}
                         />
                         {DEV_MSG.DF_SORT_DEFAULT}
@@ -1290,7 +1414,7 @@ export function DisplayFormatDetailPanel({
                         aria-label={DEV_MSG.DF_COL_SORT_DIR}
                         style={inputStyle}
                         value={isColumnAscendingSort(c) ? "asc" : "desc"}
-                        disabled={busy}
+                        disabled={busy || fieldsLocked}
                         onChange={(e) =>
                           handleSetSortDirection(c.source || "", e.target.value === "asc")
                         }
@@ -1307,7 +1431,7 @@ export function DisplayFormatDetailPanel({
                           type="button"
                           data-testid={`developer-df-column-up-${i}`}
                           aria-label={DEV_MSG.DF_COLUMNS_MOVE_UP}
-                          disabled={busy || i === 0}
+                          disabled={busy || fieldsLocked || i === 0}
                           onClick={() =>
                             setDraftColumns(moveDisplayFormatColumn(draftColumns, i, -1))
                           }
@@ -1319,7 +1443,7 @@ export function DisplayFormatDetailPanel({
                           type="button"
                           data-testid={`developer-df-column-down-${i}`}
                           aria-label={DEV_MSG.DF_COLUMNS_MOVE_DOWN}
-                          disabled={busy || i === columns.length - 1}
+                          disabled={busy || fieldsLocked || i === columns.length - 1}
                           onClick={() =>
                             setDraftColumns(moveDisplayFormatColumn(draftColumns, i, 1))
                           }
@@ -1331,7 +1455,7 @@ export function DisplayFormatDetailPanel({
                           type="button"
                           data-testid={`developer-df-column-remove-${i}`}
                           aria-label={DEV_MSG.DF_COLUMNS_REMOVE}
-                          disabled={busy || isSysTitleColumn(c)}
+                          disabled={busy || fieldsLocked || isSysTitleColumn(c)}
                           onClick={() => handleRemoveColumn(i)}
                           style={actionButton}
                         >
@@ -1367,7 +1491,7 @@ export function DisplayFormatDetailPanel({
             noneLabel={DEV_MSG.DF_NONE}
             options={availableFields}
             value={addSource}
-            busy={busy}
+            busy={busy || fieldsLocked}
             canAdd={isValidColumnSource(addSource)}
             onChange={setAddSource}
             onAdd={handleAddColumn}
@@ -1377,7 +1501,7 @@ export function DisplayFormatDetailPanel({
             type="button"
             data-testid="developer-df-columns-save"
             aria-label={DEV_MSG.DF_COLUMNS_SAVE}
-            disabled={!canSaveColumns}
+            disabled={!canSaveColumns || fieldsLocked}
             onClick={() => void handleSaveColumns()}
             style={{
               padding: "8px 16px",
@@ -1420,7 +1544,7 @@ export function DisplayFormatDetailPanel({
               type="checkbox"
               data-testid="developer-df-communities-all"
               checked={allCommunities}
-              disabled={busy}
+              disabled={busy || fieldsLocked}
               onChange={(e) => handleToggleAllCommunities(e.target.checked)}
             />
             {DEV_MSG.DF_COMMUNITIES_ALL}
@@ -1444,7 +1568,7 @@ export function DisplayFormatDetailPanel({
                 dataAttributes: { "data-community-key": key },
               };
             })}
-            disabled={busy || allCommunities}
+            disabled={busy || fieldsLocked || allCommunities}
             onToggle={(key, nextSelected) => {
               const idx = communityCatalog.findIndex(
                 (c, i) => (communityWireKey(c) || `comm-${i}`) === key,
@@ -1468,7 +1592,7 @@ export function DisplayFormatDetailPanel({
             type="button"
             data-testid="developer-df-communities-save"
             aria-label={DEV_MSG.DF_COMMUNITIES_SAVE}
-            disabled={!canSaveCommunities}
+            disabled={!canSaveCommunities || fieldsLocked}
             onClick={() => void handleSaveCommunities()}
             style={{
               marginTop: "12px",
@@ -1570,7 +1694,6 @@ export function DisplayFormatDetailPanel({
                 {identityFields}
                 {editOnlySections}
               </div>
-              {saveRow}
             </div>
           ),
         },
@@ -1609,6 +1732,52 @@ export function DisplayFormatDetailPanel({
       ]
     : [];
 
+  const deleteExtra =
+    !isNew && !loading && detail != null && writeKey ? (
+      <button
+        type="button"
+        data-testid="developer-df-delete"
+        aria-label={DEV_MSG.DF_DELETE}
+        disabled={busy}
+        onClick={requestDelete}
+        style={{
+          padding: "8px 16px",
+          background: "#c53030",
+          color: "#fff",
+          border: "none",
+          borderRadius: "4px",
+          cursor: busy ? "wait" : "pointer",
+          marginLeft: "auto",
+        }}
+      >
+        {DEV_MSG.DF_DELETE}
+      </button>
+    ) : null;
+
+  const lockToolbar =
+    !loading && detail ? (
+      <DeveloperLockToolbar
+        prefix="developer-df"
+        toolbarLabel={DEV_MSG.DF_LOCK_TOOLBAR}
+        locked={heldLock}
+        lockInfo={lockInfo}
+        conflict={lockConflict}
+        busy={busy}
+        dirty={
+          anyDirty &&
+          !labelEditing &&
+          !descriptionEditing &&
+          isDisplayFormatWriteReady({ isNew: false, name })
+        }
+        canEdit={detail != null && !packaged}
+        onEdit={handleEdit}
+        onSave={() => void handleSave()}
+        onCancel={handleCancelEdit}
+        onRetry={handleEdit}
+        extra={deleteExtra}
+      />
+    ) : undefined;
+
   return (
     <DeveloperObjectEditor
       testId="developer-df-detail"
@@ -1616,6 +1785,7 @@ export function DisplayFormatDetailPanel({
       backLabel={DEV_MSG.DF_BACK}
       backTestId="developer-df-back"
       onBack={onBack}
+      toolbar={lockToolbar}
       title={!loading && detail ? title : undefined}
       titleTestId={!loading && detail ? "developer-df-detail-title" : undefined}
       banners={dfBanners}

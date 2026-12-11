@@ -16,6 +16,7 @@
  */
 
 import React, { useEffect, useRef, useState } from "react";
+import { useSpaBootstrap } from "../app/bootstrap/BootstrapContext";
 import { captureDialogOpener } from "../architecture/useDialogEscape";
 import { isApiError } from "../api/client";
 import {
@@ -41,6 +42,12 @@ import {
   DeveloperCreateWizardShell,
   type DeveloperCreateWizardStep,
 } from "./DeveloperCreateWizardShell";
+import {
+  DeveloperLockToolbar,
+  extractLockLocker,
+  type DeveloperLockConflict,
+  type DeveloperLockInfo,
+} from "./DeveloperLockToolbar";
 import {
   DeveloperObjectEditor,
   type DeveloperObjectTab,
@@ -109,6 +116,7 @@ export function ItemFilterDetailPanel({
   onSaved?: (detail: ItemFilter) => void;
   onDeleted?: () => void;
 }): React.ReactElement {
+  const bootstrap = useSpaBootstrap();
   const [createdKey, setCreatedKey] = useState<string | null>(null);
   const isNew = idOrName == null && createdKey == null;
   const [detail, setDetail] = useState<ItemFilter | null>(null);
@@ -123,6 +131,9 @@ export function ItemFilterDetailPanel({
   const [busy, setBusy] = useState(false);
   const [loading, setLoading] = useState(idOrName != null);
   const [confirmOpen, setConfirmOpen] = useState(false);
+  const [heldLock, setHeldLock] = useState(false);
+  const [lockInfo, setLockInfo] = useState<DeveloperLockInfo | null>(null);
+  const [lockConflict, setLockConflict] = useState<DeveloperLockConflict | null>(null);
   /** Create-flow wizard step (0 = identity, 1 = rules and create). */
   const [createStep, setCreateStep] = useState(0);
   const [activeTab, setActiveTab] = useState<string>("general");
@@ -131,6 +142,9 @@ export function ItemFilterDetailPanel({
 
   useEffect(() => {
     setActiveTab("general");
+    setHeldLock(false);
+    setLockInfo(null);
+    setLockConflict(null);
     if (idOrName == null) {
       setDraftRules([]);
       setLoadedRulesFp(rulesFingerprint([]));
@@ -177,7 +191,12 @@ export function ItemFilterDetailPanel({
     legacyAuthtype !== loadedAuthtype ||
     rulesDirty;
   const canSave =
-    !busy && dirty && isItemFilterWriteReady({ isNew, name });
+    !busy &&
+    dirty &&
+    isItemFilterWriteReady({ isNew, name }) &&
+    (isNew || heldLock);
+  const fieldsLocked = !isNew && !heldLock;
+  const fieldDisabled = busy || fieldsLocked;
   // Step-0 Continue gate mirrors the identity half of canSave: name readiness
   // only (rules live on step 1 and may stay empty — empty clears on write).
   const canAdvanceCreate =
@@ -230,6 +249,33 @@ export function ItemFilterDetailPanel({
     return DEV_MSG.IF_SAVE_ERROR;
   }
 
+  function handleEdit(): void {
+    if (isNew || detail == null || busy || inflight.current) return;
+    setError(null);
+    setNotice(null);
+    setLockConflict(null);
+    setHeldLock(true);
+    setLockInfo((prev) => ({
+      locker: (bootstrap.userName || "").trim() || null,
+      lockAcquiredTime: new Date().toISOString(),
+      lastSaveTime: prev?.lastSaveTime ?? null,
+    }));
+  }
+
+  function handleCancelEdit(): void {
+    if (isNew || busy || inflight.current) return;
+    setHeldLock(false);
+    setLockConflict(null);
+    setLockInfo((prev) =>
+      prev?.lastSaveTime ? { lastSaveTime: prev.lastSaveTime } : null,
+    );
+    if (detail) {
+      applySaved(detail);
+    }
+    setError(null);
+    setNotice(DEV_MSG.LOCK_EDIT_DISCARDED);
+  }
+
   async function handleSave(): Promise<void> {
     if (!canSave || inflight.current) return;
     inflight.current = true;
@@ -241,13 +287,26 @@ export function ItemFilterDetailPanel({
         isNew || !writeKey
           ? await createItemFilter(writeBody())
           : await updateItemFilter(writeKey, writeBody());
+      const wasNew = isNew;
       if (isNew) {
         setCreatedKey(saved.name || normalizeFilterName(name));
       }
       applySaved(saved);
-      setNotice(DEV_MSG.IF_SAVED);
+      if (wasNew) {
+        setNotice(DEV_MSG.IF_SAVED);
+      } else {
+        const savedAt = new Date().toISOString();
+        setHeldLock(false);
+        setLockConflict(null);
+        setLockInfo((prev) => ({ ...(prev ?? {}), lastSaveTime: savedAt }));
+        setNotice(DEV_MSG.LOCK_SAVED_RELEASED);
+      }
       onSaved?.(saved);
     } catch (err: unknown) {
+      if (!isNew && isApiError(err) && err.status === 409) {
+        const locker = extractLockLocker(err);
+        setLockConflict(locker ? { locker } : null);
+      }
       setError(panelErrMsg(err, saveFallback(err)));
     } finally {
       inflight.current = false;
@@ -339,7 +398,7 @@ export function ItemFilterDetailPanel({
           data-testid="developer-if-description"
           style={inputStyle}
           value={description}
-          disabled={busy}
+          disabled={fieldDisabled}
           onChange={(e) => setDescription(e.target.value)}
         />
       </div>
@@ -350,7 +409,7 @@ export function ItemFilterDetailPanel({
           data-testid="developer-if-parent"
           style={{ ...inputStyle, fontFamily: "monospace" }}
           value={parentName}
-          disabled={busy}
+          disabled={fieldDisabled}
           onChange={(e) => setParentName(e.target.value)}
           autoComplete="off"
         />
@@ -362,7 +421,7 @@ export function ItemFilterDetailPanel({
           data-testid="developer-if-authtype"
           style={inputStyle}
           value={legacyAuthtype}
-          disabled={busy}
+          disabled={fieldDisabled}
           onChange={(e) => setLegacyAuthtype(e.target.value)}
         >
           {AUTHTYPE_OPTIONS.map((opt) => (
@@ -474,7 +533,7 @@ export function ItemFilterDetailPanel({
                       data-testid={`developer-if-rule-name-${i}`}
                       style={{ ...inputStyle, fontFamily: "monospace", width: "100%" }}
                       value={r.name ?? ""}
-                      disabled={busy}
+                      disabled={fieldDisabled}
                       onChange={(e) => updateRule(i, { name: e.target.value })}
                       autoComplete="off"
                       aria-label={DEV_MSG.IF_COL_RULE}
@@ -498,7 +557,7 @@ export function ItemFilterDetailPanel({
                             data-testid={`developer-if-rule-param-name-${i}-${pi}`}
                             style={{ ...inputStyle, fontFamily: "monospace", flex: "1 1 100px" }}
                             value={p.name ?? ""}
-                            disabled={busy}
+                            disabled={fieldDisabled}
                             placeholder={DEV_MSG.IF_PARAM_NAME}
                             onChange={(e) =>
                               updateRuleParam(i, pi, { name: e.target.value })
@@ -509,7 +568,7 @@ export function ItemFilterDetailPanel({
                             data-testid={`developer-if-rule-param-value-${i}-${pi}`}
                             style={{ ...inputStyle, flex: "1 1 100px" }}
                             value={p.value ?? ""}
-                            disabled={busy}
+                            disabled={fieldDisabled}
                             placeholder={DEV_MSG.IF_PARAM_VALUE}
                             onChange={(e) =>
                               updateRuleParam(i, pi, { value: e.target.value })
@@ -520,7 +579,7 @@ export function ItemFilterDetailPanel({
                             type="button"
                             data-testid={`developer-if-rule-param-remove-${i}-${pi}`}
                             aria-label={DEV_MSG.IF_PARAM_REMOVE}
-                            disabled={busy}
+                            disabled={fieldDisabled}
                             onClick={() =>
                               updateRule(i, {
                                 params: (r.params || []).filter((_, idx) => idx !== pi),
@@ -536,7 +595,7 @@ export function ItemFilterDetailPanel({
                         type="button"
                         data-testid={`developer-if-rule-param-add-${i}`}
                         aria-label={DEV_MSG.IF_PARAM_ADD}
-                        disabled={busy}
+                        disabled={fieldDisabled}
                         onClick={() =>
                           updateRule(i, {
                             params: [...(r.params || []), emptyParam()],
@@ -553,7 +612,7 @@ export function ItemFilterDetailPanel({
                       type="button"
                       data-testid={`developer-if-rule-remove-${i}`}
                       aria-label={DEV_MSG.IF_RULE_REMOVE}
-                      disabled={busy}
+                      disabled={fieldDisabled}
                       onClick={() =>
                         setDraftRules((prev) => prev.filter((_, idx) => idx !== i))
                       }
@@ -580,15 +639,15 @@ export function ItemFilterDetailPanel({
           type="button"
           data-testid="developer-if-rule-add"
           aria-label={DEV_MSG.IF_RULE_ADD}
-          disabled={busy}
+          disabled={fieldDisabled}
           onClick={() => setDraftRules((prev) => [...prev, emptyRule()])}
           style={{
             ...actionButton,
             padding: "8px 12px",
-            background: catalogColors.accent,
+            background: fieldDisabled ? catalogColors.disabled : catalogColors.accent,
             color: "#fff",
             border: "none",
-            cursor: busy ? "wait" : "pointer",
+            cursor: fieldDisabled ? "not-allowed" : "pointer",
           }}
         >
           {DEV_MSG.IF_RULE_ADD}
@@ -598,7 +657,7 @@ export function ItemFilterDetailPanel({
             type="button"
             data-testid="developer-if-rules-clear"
             aria-label={DEV_MSG.IF_RULES_CLEAR}
-            disabled={busy}
+            disabled={fieldDisabled}
             onClick={() => setDraftRules([])}
             style={actionButton}
           >
@@ -695,6 +754,46 @@ export function ItemFilterDetailPanel({
         ]
       : [];
 
+  const deleteExtra =
+    !isNew && !loading && detail != null && writeKey ? (
+      <button
+        type="button"
+        data-testid="developer-if-delete"
+        aria-label={DEV_MSG.IF_DELETE}
+        disabled={busy}
+        onClick={requestDelete}
+        style={{
+          padding: "8px 16px",
+          background: "#c53030",
+          color: "#fff",
+          border: "none",
+          borderRadius: "4px",
+          cursor: busy ? "wait" : "pointer",
+          marginLeft: "auto",
+        }}
+      >
+        {DEV_MSG.IF_DELETE}
+      </button>
+    ) : null;
+
+  const lockToolbar = (
+    <DeveloperLockToolbar
+      prefix="developer-if"
+      toolbarLabel={DEV_MSG.IF_LOCK_TOOLBAR}
+      locked={heldLock}
+      lockInfo={lockInfo}
+      conflict={lockConflict}
+      busy={busy}
+      dirty={dirty && isItemFilterWriteReady({ isNew: false, name })}
+      canEdit={detail != null}
+      onEdit={handleEdit}
+      onSave={() => void handleSave()}
+      onCancel={handleCancelEdit}
+      onRetry={handleEdit}
+      extra={deleteExtra}
+    />
+  );
+
   return (
     <>
       <DeveloperObjectEditor
@@ -706,7 +805,7 @@ export function ItemFilterDetailPanel({
         backAriaLabel={DEV_MSG.IF_BACK}
         backTestId="developer-if-back"
         onBack={onBack}
-        toolbar={!loading && detail ? saveRow : undefined}
+        toolbar={!loading && detail ? lockToolbar : undefined}
         banners={
           <>
             {error ? (

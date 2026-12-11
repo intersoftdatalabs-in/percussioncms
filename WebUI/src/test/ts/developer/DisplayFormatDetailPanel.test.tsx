@@ -484,33 +484,35 @@ describe("DisplayFormatDetailPanel", () => {
   });
 
   it("saves label changes on an existing display format", async () => {
-    getDisplayFormatDetail.mockResolvedValue(sampleDetail);
+    const userFormat = { ...sampleDetail, name: "User_Format", internalName: "User_Format" };
+    getDisplayFormatDetail.mockResolvedValue(userFormat);
     saveDisplayFormat.mockResolvedValue({
-      ...sampleDetail,
+      ...userFormat,
       label: "Updated label",
     });
     const onSaved = vi.fn();
     render(
       <DisplayFormatDetailPanel
-        idOrName="Default"
+        idOrName="User_Format"
         onBack={() => undefined}
         onSaved={onSaved}
       />,
     );
     await waitFor(() => {
-      expect(screen.getByTestId("developer-df-label")).toBeTruthy();
+      expect(screen.getByTestId("developer-df-lock-edit")).toBeTruthy();
     });
+    fireEvent.click(screen.getByTestId("developer-df-lock-edit"));
     fireEvent.change(screen.getByTestId("developer-df-label"), {
       target: { value: "Updated label" },
     });
-    fireEvent.click(screen.getByTestId("developer-df-save"));
+    fireEvent.click(screen.getByTestId("developer-df-lock-save"));
     await waitFor(() => {
       expect(onSaved).toHaveBeenCalled();
     });
     expect(saveDisplayFormat).toHaveBeenCalledWith(
-      "Default",
+      "User_Format",
       expect.objectContaining({
-        name: "Default",
+        name: "User_Format",
         label: "Updated label",
         description: "System default",
       }),
@@ -583,6 +585,7 @@ describe("DisplayFormatDetailPanel", () => {
     await waitFor(() => {
       expect(screen.getByTestId("developer-df-column-editor")).toBeTruthy();
     });
+    fireEvent.click(screen.getByTestId("developer-df-lock-edit"));
     fireEvent.change(screen.getByTestId("developer-df-column-source"), {
       target: { value: "sys_contentid" },
     });
@@ -615,6 +618,7 @@ describe("DisplayFormatDetailPanel", () => {
     await waitFor(() => {
       expect(screen.getByTestId("developer-df-column-editor")).toBeTruthy();
     });
+    fireEvent.click(screen.getByTestId("developer-df-lock-edit"));
     fireEvent.change(screen.getByTestId("developer-df-column-source"), {
       target: { value: "sys_contentid" },
     });
@@ -640,6 +644,7 @@ describe("DisplayFormatDetailPanel", () => {
     await waitFor(() => {
       expect(screen.getByTestId("developer-df-column-editor")).toBeTruthy();
     });
+    fireEvent.click(screen.getByTestId("developer-df-lock-edit"));
     fireEvent.change(screen.getByTestId("developer-df-column-source"), {
       target: { value: "sys_workflow" },
     });
@@ -672,6 +677,7 @@ describe("DisplayFormatDetailPanel", () => {
     await waitFor(() => {
       expect(screen.getByTestId("developer-df-column-editor")).toBeTruthy();
     });
+    fireEvent.click(screen.getByTestId("developer-df-lock-edit"));
     fireEvent.change(screen.getByTestId("developer-df-column-source"), {
       target: { value: "sys_contentid" },
     });
@@ -722,6 +728,7 @@ describe("DisplayFormatDetailPanel", () => {
     await waitFor(() => {
       expect(screen.getByTestId("developer-df-column-remove-1")).toBeTruthy();
     });
+    fireEvent.click(screen.getByTestId("developer-df-lock-edit"));
     fireEvent.click(screen.getByTestId("developer-df-column-remove-1"));
     fireEvent.click(screen.getByTestId("developer-df-columns-save"));
     await waitFor(() => {
@@ -780,6 +787,7 @@ describe("DisplayFormatDetailPanel", () => {
     await waitFor(() => {
       expect(screen.getByTestId("developer-df-column-down-0")).toBeTruthy();
     });
+    fireEvent.click(screen.getByTestId("developer-df-lock-edit"));
     fireEvent.click(screen.getByTestId("developer-df-column-down-0"));
     fireEvent.click(screen.getByTestId("developer-df-columns-save"));
     await waitFor(() => {
@@ -854,6 +862,7 @@ describe("DisplayFormatDetailPanel", () => {
     await waitFor(() => {
       expect(screen.getByTestId("developer-df-column-sort-1")).toBeTruthy();
     });
+    fireEvent.click(screen.getByTestId("developer-df-lock-edit"));
     fireEvent.click(screen.getByTestId("developer-df-column-sort-1"));
     fireEvent.change(screen.getByTestId("developer-df-column-sort-dir-1"), {
       target: { value: "desc" },
@@ -889,6 +898,7 @@ describe("DisplayFormatDetailPanel", () => {
     await waitFor(() => {
       expect(screen.getByTestId("developer-df-community-Default")).toBeTruthy();
     });
+    fireEvent.click(screen.getByTestId("developer-df-lock-edit"));
     fireEvent.click(screen.getByTestId("developer-df-communities-all"));
     fireEvent.click(screen.getByTestId("developer-df-community-Default"));
     fireEvent.click(screen.getByTestId("developer-df-communities-save"));
@@ -917,6 +927,7 @@ describe("DisplayFormatDetailPanel", () => {
     await waitFor(() => {
       expect(screen.getByTestId("developer-df-community-Default")).toBeTruthy();
     });
+    fireEvent.click(screen.getByTestId("developer-df-lock-edit"));
     fireEvent.click(screen.getByTestId("developer-df-communities-all"));
     fireEvent.click(screen.getByTestId("developer-df-community-Default"));
     fireEvent.click(screen.getByTestId("developer-df-communities-save"));
@@ -943,6 +954,7 @@ describe("DisplayFormatDetailPanel", () => {
     await waitFor(() => {
       expect(screen.getByTestId("developer-df-community-Default")).toBeTruthy();
     });
+    fireEvent.click(screen.getByTestId("developer-df-lock-edit"));
     fireEvent.click(screen.getByTestId("developer-df-communities-all"));
     fireEvent.click(screen.getByTestId("developer-df-community-Default"));
     fireEvent.click(screen.getByTestId("developer-df-communities-save"));
@@ -983,6 +995,7 @@ describe("DisplayFormatDetailPanel", () => {
         "Folder list",
       );
     });
+    fireEvent.click(screen.getByTestId("developer-df-lock-edit"));
     fireEvent.click(screen.getByTestId("developer-df-set-description-edit"));
     fireEvent.click(screen.getByTestId("developer-df-set-description-save"));
     expect(updateDisplayFormat).not.toHaveBeenCalled();
@@ -1037,6 +1050,7 @@ describe("DisplayFormatDetailPanel", () => {
     await waitFor(() => {
       expect(screen.getByTestId("developer-df-set-description-edit")).toBeTruthy();
     });
+    fireEvent.click(screen.getByTestId("developer-df-lock-edit"));
     fireEvent.click(screen.getByTestId("developer-df-set-description-edit"));
     fireEvent.change(screen.getByTestId("developer-df-set-description-input"), {
       target: { value: "   " },
@@ -1097,6 +1111,7 @@ describe("DisplayFormatDetailPanel", () => {
     await waitFor(() => {
       expect(screen.getByTestId("developer-df-set-description-edit")).toBeTruthy();
     });
+    fireEvent.click(screen.getByTestId("developer-df-lock-edit"));
     fireEvent.click(screen.getByTestId("developer-df-set-description-edit"));
     fireEvent.change(screen.getByTestId("developer-df-set-description-input"), {
       target: { value: "note" },
@@ -1135,6 +1150,7 @@ describe("DisplayFormatDetailPanel", () => {
         "QA format",
       );
     });
+    fireEvent.click(screen.getByTestId("developer-df-lock-edit"));
     fireEvent.click(screen.getByTestId("developer-df-set-label-edit"));
     fireEvent.click(screen.getByTestId("developer-df-set-label-save"));
     expect(updateDisplayFormat).not.toHaveBeenCalled();
@@ -1190,6 +1206,7 @@ describe("DisplayFormatDetailPanel", () => {
     await waitFor(() => {
       expect(screen.getByTestId("developer-df-set-label-edit")).toBeTruthy();
     });
+    fireEvent.click(screen.getByTestId("developer-df-lock-edit"));
     fireEvent.click(screen.getByTestId("developer-df-set-label-edit"));
     fireEvent.change(screen.getByTestId("developer-df-set-label-input"), {
       target: { value: "   " },
@@ -1257,6 +1274,7 @@ describe("DisplayFormatDetailPanel", () => {
     await waitFor(() => {
       expect(screen.getByTestId("developer-df-set-label-edit")).toBeTruthy();
     });
+    fireEvent.click(screen.getByTestId("developer-df-lock-edit"));
     fireEvent.click(screen.getByTestId("developer-df-set-label-edit"));
     fireEvent.change(screen.getByTestId("developer-df-set-label-input"), {
       target: { value: "note" },
@@ -1288,6 +1306,7 @@ describe("DisplayFormatDetailPanel", () => {
     await waitFor(() => {
       expect(screen.getByTestId("developer-df-set-description-edit")).toBeTruthy();
     });
+    fireEvent.click(screen.getByTestId("developer-df-lock-edit"));
     fireEvent.click(screen.getByTestId("developer-df-set-description-edit"));
     expect(screen.getByTestId("developer-df-set-description-input")).toHaveFocus();
   });
@@ -1305,6 +1324,7 @@ describe("DisplayFormatDetailPanel", () => {
     await waitFor(() => {
       expect(screen.getByTestId("developer-df-set-description-edit")).toBeTruthy();
     });
+    fireEvent.click(screen.getByTestId("developer-df-lock-edit"));
     fireEvent.click(screen.getByTestId("developer-df-set-description-edit"));
     fireEvent.change(screen.getByTestId("developer-df-set-description-input"), {
       target: { value: "not-saved" },
@@ -1332,6 +1352,7 @@ describe("DisplayFormatDetailPanel", () => {
     await waitFor(() => {
       expect(screen.getByTestId("developer-df-set-label-edit")).toBeTruthy();
     });
+    fireEvent.click(screen.getByTestId("developer-df-lock-edit"));
     fireEvent.click(screen.getByTestId("developer-df-set-label-edit"));
     expect(screen.getByTestId("developer-df-set-label-input")).toHaveFocus();
   });
@@ -1349,6 +1370,7 @@ describe("DisplayFormatDetailPanel", () => {
     await waitFor(() => {
       expect(screen.getByTestId("developer-df-set-label-edit")).toBeTruthy();
     });
+    fireEvent.click(screen.getByTestId("developer-df-lock-edit"));
     fireEvent.click(screen.getByTestId("developer-df-set-label-edit"));
     fireEvent.change(screen.getByTestId("developer-df-set-label-input"), {
       target: { value: "not-saved" },
@@ -1376,6 +1398,7 @@ describe("DisplayFormatDetailPanel", () => {
     await waitFor(() => {
       expect(screen.getByTestId("developer-df-set-label-edit")).toBeTruthy();
     });
+    fireEvent.click(screen.getByTestId("developer-df-lock-edit"));
     fireEvent.click(screen.getByTestId("developer-df-set-label-edit"));
     fireEvent.change(screen.getByTestId("developer-df-set-label-input"), {
       target: { value: "not-saved" },
@@ -1400,6 +1423,7 @@ describe("DisplayFormatDetailPanel", () => {
     await waitFor(() => {
       expect(screen.getByTestId("developer-df-set-label-edit")).toBeTruthy();
     });
+    fireEvent.click(screen.getByTestId("developer-df-lock-edit"));
     fireEvent.click(screen.getByTestId("developer-df-set-label-edit"));
     fireEvent.change(screen.getByTestId("developer-df-set-label-input"), {
       target: { value: "not-saved" },
@@ -1424,6 +1448,7 @@ describe("DisplayFormatDetailPanel", () => {
     await waitFor(() => {
       expect(screen.getByTestId("developer-df-set-label-edit")).toBeTruthy();
     });
+    fireEvent.click(screen.getByTestId("developer-df-lock-edit"));
     fireEvent.click(screen.getByTestId("developer-df-set-label-edit"));
     fireEvent.change(screen.getByTestId("developer-df-set-label-input"), {
       target: { value: " note " },
@@ -1450,6 +1475,7 @@ describe("DisplayFormatDetailPanel", () => {
     await waitFor(() => {
       expect(screen.getByTestId("developer-df-set-description-edit")).toBeTruthy();
     });
+    fireEvent.click(screen.getByTestId("developer-df-lock-edit"));
     fireEvent.click(screen.getByTestId("developer-df-set-description-edit"));
     fireEvent.change(screen.getByTestId("developer-df-set-description-input"), {
       target: { value: "not-saved" },
@@ -1474,6 +1500,7 @@ describe("DisplayFormatDetailPanel", () => {
     await waitFor(() => {
       expect(screen.getByTestId("developer-df-set-description-edit")).toBeTruthy();
     });
+    fireEvent.click(screen.getByTestId("developer-df-lock-edit"));
     fireEvent.click(screen.getByTestId("developer-df-set-description-edit"));
     fireEvent.change(screen.getByTestId("developer-df-set-description-input"), {
       target: { value: "not-saved" },
@@ -1498,6 +1525,7 @@ describe("DisplayFormatDetailPanel", () => {
     await waitFor(() => {
       expect(screen.getByTestId("developer-df-set-description-edit")).toBeTruthy();
     });
+    fireEvent.click(screen.getByTestId("developer-df-lock-edit"));
     fireEvent.click(screen.getByTestId("developer-df-set-description-edit"));
     fireEvent.change(screen.getByTestId("developer-df-set-description-input"), {
       target: { value: " note " },

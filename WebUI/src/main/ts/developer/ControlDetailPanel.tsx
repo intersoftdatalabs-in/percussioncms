@@ -16,6 +16,7 @@
  */
 
 import React, { useEffect, useRef, useState } from "react";
+import { useSpaBootstrap } from "../app/bootstrap/BootstrapContext";
 import { captureDialogOpener } from "../architecture/useDialogEscape";
 import { isApiError } from "../api/client";
 import {
@@ -39,6 +40,12 @@ import {
 import { CatalogConfirmDialog } from "./CatalogConfirmDialog";
 import { SimpleCatalogTable } from "./CatalogTable";
 import { CTL_PROP_REQUIRED_MSG } from "./controlPropRequiredMessages";
+import {
+  DeveloperLockToolbar,
+  extractLockLocker,
+  type DeveloperLockConflict,
+  type DeveloperLockInfo,
+} from "./DeveloperLockToolbar";
 import {
   DeveloperObjectEditor,
   type DeveloperObjectTab,
@@ -117,6 +124,7 @@ export function ControlDetailPanel({
   onSaved?: (detail: ControlDef) => void | Promise<void>;
   onDeleted?: () => void | Promise<void>;
 }): React.ReactElement {
+  const bootstrap = useSpaBootstrap();
   const [activeTab, setActiveTab] = useState<string>("general");
   useDeveloperDetailActive(true);
   const [detail, setDetail] = useState<ControlDef | null>(null);
@@ -130,6 +138,9 @@ export function ControlDetailPanel({
   const [propError, setPropError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [confirmOpen, setConfirmOpen] = useState(false);
+  const [heldLock, setHeldLock] = useState(false);
+  const [lockInfo, setLockInfo] = useState<DeveloperLockInfo | null>(null);
+  const [lockConflict, setLockConflict] = useState<DeveloperLockConflict | null>(null);
   const inflight = useRef(false);
 
   useEffect(() => {
@@ -140,6 +151,9 @@ export function ControlDetailPanel({
     setNotice(null);
     setPropError(null);
     setConfirmOpen(false);
+    setHeldLock(false);
+    setLockInfo(null);
+    setLockConflict(null);
     getControlDetail(name)
       .then((d) => {
         if (cancelled) {
@@ -164,7 +178,19 @@ export function ControlDetailPanel({
 
   const system = isSystemControl(detail?.scope);
   const userWritable = detail != null && !system;
-  const canSave = userWritable && !busy && isControlSaveReady({ dimension, choiceSet });
+  const dirty =
+    detail != null &&
+    (displayName !== (detail.displayName || "") ||
+      description !== (detail.description || "") ||
+      dimension !== (detail.dimension || "").trim().toLowerCase() ||
+      choiceSet !== (detail.choiceSet || "").trim().toLowerCase() ||
+      xslSource !== (detail.xslSource || ""));
+  const canSave =
+    userWritable &&
+    heldLock &&
+    !busy &&
+    dirty &&
+    isControlSaveReady({ dimension, choiceSet });
 
   function writeBody(): ControlWriteBody {
     const body: ControlWriteBody = {
@@ -211,6 +237,42 @@ export function ControlDetailPanel({
     }
   }
 
+  function handleEdit(): void {
+    if (!userWritable || busy || inflight.current) {
+      return;
+    }
+    setError(null);
+    setNotice(null);
+    setLockConflict(null);
+    setHeldLock(true);
+    setLockInfo((prev) => ({
+      locker: (bootstrap.userName || "").trim() || null,
+      lockAcquiredTime: new Date().toISOString(),
+      lastSaveTime: prev?.lastSaveTime ?? null,
+    }));
+  }
+
+  function handleCancel(): void {
+    if (busy || inflight.current) {
+      return;
+    }
+    setHeldLock(false);
+    setLockConflict(null);
+    setLockInfo((prev) =>
+      prev?.lastSaveTime ? { lastSaveTime: prev.lastSaveTime } : null,
+    );
+    if (detail) {
+      setDisplayName(detail.displayName || "");
+      setDescription(detail.description || "");
+      setDimension((detail.dimension || "").trim().toLowerCase());
+      setChoiceSet((detail.choiceSet || "").trim().toLowerCase());
+      setXslSource(detail.xslSource || "");
+    }
+    setPropError(null);
+    setError(null);
+    setNotice(DEV_MSG.LOCK_EDIT_DISCARDED);
+  }
+
   async function handleSave(): Promise<void> {
     if (!canSave || inflight.current) {
       return;
@@ -241,9 +303,17 @@ export function ControlDetailPanel({
       } else if (!body.xslSource) {
         setXslSource("");
       }
-      setNotice(DEV_MSG.CTL_SAVED);
+      const savedAt = new Date().toISOString();
+      setHeldLock(false);
+      setLockConflict(null);
+      setLockInfo((prev) => ({ ...(prev ?? {}), lastSaveTime: savedAt }));
+      setNotice(DEV_MSG.LOCK_SAVED_RELEASED);
       await onSaved?.(saved);
     } catch (err: unknown) {
+      if (isApiError(err) && err.status === 409) {
+        const locker = extractLockLocker(err);
+        setLockConflict(locker ? { locker } : null);
+      }
       setError(panelErrMsg(err, writeErrorFallback(err)));
     } finally {
       inflight.current = false;
@@ -290,43 +360,44 @@ export function ControlDetailPanel({
       ? detail.designGaps
       : [DEV_MSG.CTL_GAP_SYS];
 
+  const deleteExtra =
+    detail && userWritable ? (
+      <button
+        type="button"
+        data-testid="developer-ctl-delete"
+        disabled={busy}
+        onClick={requestDelete}
+        style={{
+          padding: "8px 16px",
+          background: "#c53030",
+          color: "#fff",
+          border: "none",
+          borderRadius: "4px",
+          cursor: busy ? "wait" : "pointer",
+          marginLeft: "auto",
+        }}
+      >
+        {DEV_MSG.CTL_DELETE}
+      </button>
+    ) : null;
+
   const saveToolbar =
     detail && userWritable ? (
-      <div style={{ display: "flex", gap: "8px", flexWrap: "wrap" }}>
-        <button
-          type="button"
-          data-testid="developer-ctl-save"
-          disabled={!canSave}
-          onClick={() => void handleSave()}
-          style={{
-            padding: "8px 16px",
-            background: canSave ? catalogColors.accent : catalogColors.disabled,
-            color: "#fff",
-            border: "none",
-            borderRadius: "4px",
-            cursor: canSave ? "pointer" : "not-allowed",
-          }}
-        >
-          {DEV_MSG.CTL_SAVE}
-        </button>
-        <button
-          type="button"
-          data-testid="developer-ctl-delete"
-          disabled={busy}
-          onClick={requestDelete}
-          style={{
-            padding: "8px 16px",
-            background: "#c53030",
-            color: "#fff",
-            border: "none",
-            borderRadius: "4px",
-            cursor: busy ? "wait" : "pointer",
-            marginLeft: "auto",
-          }}
-        >
-          {DEV_MSG.CTL_DELETE}
-        </button>
-      </div>
+      <DeveloperLockToolbar
+        prefix="developer-ctl"
+        toolbarLabel={DEV_MSG.CTL_LOCK_TOOLBAR}
+        locked={heldLock}
+        lockInfo={lockInfo}
+        conflict={lockConflict}
+        busy={busy}
+        dirty={dirty && isControlSaveReady({ dimension, choiceSet })}
+        canEdit={userWritable}
+        onEdit={handleEdit}
+        onSave={() => void handleSave()}
+        onCancel={handleCancel}
+        onRetry={handleEdit}
+        extra={deleteExtra}
+      />
     ) : undefined;
 
   const tabs: DeveloperObjectTab[] = detail
@@ -388,7 +459,7 @@ export function ControlDetailPanel({
                   data-testid="developer-ctl-edit-display"
                   style={inputStyle}
                   value={displayName}
-                  disabled={busy}
+                  disabled={busy || !heldLock}
                   onChange={(e) => {
                     setDisplayName(e.target.value);
                     setPropError(null);
@@ -413,7 +484,7 @@ export function ControlDetailPanel({
                   data-testid="developer-ctl-edit-description"
                   style={inputStyle}
                   value={description}
-                  disabled={busy}
+                  disabled={busy || !heldLock}
                   onChange={(e) => setDescription(e.target.value)}
                   onKeyDown={handleDescriptionKeyDown}
                 />
@@ -425,7 +496,7 @@ export function ControlDetailPanel({
                   data-testid="developer-ctl-edit-dimension"
                   style={inputStyle}
                   value={dimension}
-                  disabled={busy}
+                  disabled={busy || !heldLock}
                   onChange={(e) => setDimension(e.target.value)}
                 >
                   <option value="">{DEV_MSG.CTL_DIM_DEFAULT}</option>
@@ -443,7 +514,7 @@ export function ControlDetailPanel({
                   data-testid="developer-ctl-edit-choiceset"
                   style={inputStyle}
                   value={choiceSet}
-                  disabled={busy}
+                  disabled={busy || !heldLock}
                   onChange={(e) => setChoiceSet(e.target.value)}
                 >
                   <option value="">{DEV_MSG.CTL_CHOICE_DEFAULT}</option>
@@ -461,7 +532,7 @@ export function ControlDetailPanel({
                   data-testid="developer-ctl-edit-xsl"
                   style={{ ...inputStyle, fontFamily: "monospace", minHeight: "240px" }}
                   value={xslSource}
-                  disabled={busy}
+                  disabled={busy || !heldLock}
                   onChange={(e) => setXslSource(e.target.value)}
                   spellCheck={false}
                   aria-label={DEV_MSG.CTL_FORM_XSL}

@@ -162,7 +162,7 @@ describe("LocalesPanel", () => {
       "MM/dd/yyyy",
     );
     expect(screen.getByTestId("developer-loc-gaps")).toBeTruthy();
-    expect(screen.getByTestId("developer-loc-save")).toBeTruthy();
+    expect(screen.getByTestId("developer-loc-lock-save")).toBeTruthy();
     expect(screen.getByTestId("developer-loc-delete")).toBeTruthy();
   });
 

@@ -204,6 +204,7 @@ describe("CommunityDetailPanel", () => {
     await waitFor(() => {
       expect(screen.getByTestId("developer-comm-roles-table")).toBeTruthy();
     });
+    fireEvent.click(screen.getByTestId("developer-comm-lock-edit"));
     expect(screen.queryByTestId("developer-comm-roles-dirty")).toBeNull();
 
     // Keys prefer roleGuid.stringValue when present (see roleKey in panel).
@@ -238,6 +239,7 @@ describe("CommunityDetailPanel", () => {
     await waitFor(() => {
       expect(screen.getByTestId("developer-comm-roles-table")).toBeTruthy();
     });
+    fireEvent.click(screen.getByTestId("developer-comm-lock-edit"));
     fireEvent.click(screen.getByTestId("developer-comm-role-check-0-6-2"));
     fireEvent.click(screen.getByTestId("developer-comm-roles-save"));
     await waitFor(() => {
@@ -270,6 +272,7 @@ describe("CommunityDetailPanel", () => {
     await waitFor(() => {
       expect(screen.getByTestId("developer-comm-roles-table")).toBeTruthy();
     });
+    fireEvent.click(screen.getByTestId("developer-comm-lock-edit"));
 
     // Unassign Admin (was checked from detail membership).
     fireEvent.click(screen.getByTestId("developer-comm-role-check-0-6-1"));
@@ -679,6 +682,7 @@ describe("CommunityDetailPanel", () => {
     await waitFor(() => {
       expect(screen.getByTestId("developer-comm-nsd-table")).toBeTruthy();
     });
+    fireEvent.click(screen.getByTestId("developer-comm-lock-edit"));
     fireEvent.click(screen.getByTestId("developer-comm-nsd-check-name:othersearch"));
     expect(screen.getByTestId("developer-comm-nsd-dirty")).toBeTruthy();
     fireEvent.click(screen.getByTestId("developer-comm-nsd-save"));
@@ -703,6 +707,7 @@ describe("CommunityDetailPanel", () => {
     await waitFor(() => {
       expect(screen.getByTestId("developer-comm-nsd-check-name:simplesearch")).toBeTruthy();
     });
+    fireEvent.click(screen.getByTestId("developer-comm-lock-edit"));
     fireEvent.click(screen.getByTestId("developer-comm-nsd-check-name:simplesearch"));
     fireEvent.click(screen.getByTestId("developer-comm-nsd-save"));
     await waitFor(() => {
@@ -724,6 +729,7 @@ describe("CommunityDetailPanel", () => {
     await waitFor(() => {
       expect(screen.getByTestId("developer-comm-nsd-table")).toBeTruthy();
     });
+    fireEvent.click(screen.getByTestId("developer-comm-lock-edit"));
     fireEvent.click(screen.getByTestId("developer-comm-nsd-check-name:simplesearch"));
     fireEvent.click(screen.getByTestId("developer-comm-nsd-save"));
     await waitFor(() => {
@@ -761,6 +767,7 @@ describe("CommunityDetailPanel", () => {
     await waitFor(() => {
       expect(screen.getByTestId("developer-comm-nsd-table")).toBeTruthy();
     });
+    fireEvent.click(screen.getByTestId("developer-comm-lock-edit"));
     fireEvent.click(screen.getByTestId("developer-comm-nsd-check-name:simplesearch"));
     fireEvent.click(screen.getByTestId("developer-comm-nsd-save"));
     await waitFor(() => {
@@ -786,6 +793,7 @@ describe("CommunityDetailPanel", () => {
         "Default Community",
       );
     });
+    fireEvent.click(screen.getByTestId("developer-comm-lock-edit"));
     fireEvent.click(screen.getByTestId("developer-comm-rename-edit"));
     const save = screen.getByTestId("developer-comm-rename-save") as HTMLButtonElement;
     expect(save.disabled).toBe(true);
@@ -815,6 +823,7 @@ describe("CommunityDetailPanel", () => {
     await waitFor(() => {
       expect(screen.getByTestId("developer-comm-rename-edit")).toBeTruthy();
     });
+    fireEvent.click(screen.getByTestId("developer-comm-lock-edit"));
     fireEvent.click(screen.getByTestId("developer-comm-rename-edit"));
     fireEvent.change(screen.getByTestId("developer-comm-rename-name"), {
       target: { value: "Enterprise" },
@@ -837,6 +846,7 @@ describe("CommunityDetailPanel", () => {
     await waitFor(() => {
       expect(screen.getByTestId("developer-comm-rename-edit")).toBeTruthy();
     });
+    fireEvent.click(screen.getByTestId("developer-comm-lock-edit"));
     fireEvent.click(screen.getByTestId("developer-comm-rename-edit"));
     fireEvent.change(screen.getByTestId("developer-comm-rename-name"), {
       target: { value: "   " },
@@ -868,6 +878,7 @@ describe("CommunityDetailPanel", () => {
     await waitFor(() => {
       expect(screen.getByTestId("developer-comm-rename-edit")).toBeTruthy();
     });
+    fireEvent.click(screen.getByTestId("developer-comm-lock-edit"));
     fireEvent.click(screen.getByTestId("developer-comm-rename-edit"));
     for (const [status, message] of [
       [400, DEV_MSG.COMM_NAME_INVALID],
@@ -918,6 +929,7 @@ describe("CommunityDetailPanel", () => {
         "System default",
       );
     });
+    fireEvent.click(screen.getByTestId("developer-comm-lock-edit"));
     fireEvent.click(screen.getByTestId("developer-comm-description-edit"));
     const save = screen.getByTestId("developer-comm-description-save") as HTMLButtonElement;
     expect(save.disabled).toBe(true);
@@ -980,6 +992,7 @@ describe("CommunityDetailPanel", () => {
     await waitFor(() => {
       expect(screen.getByTestId("developer-comm-description-edit")).toBeTruthy();
     });
+    fireEvent.click(screen.getByTestId("developer-comm-lock-edit"));
     fireEvent.click(screen.getByTestId("developer-comm-description-edit"));
     fireEvent.change(screen.getByTestId("developer-comm-description-input"), {
       target: { value: "Draft only" },
@@ -1002,6 +1015,7 @@ describe("CommunityDetailPanel", () => {
     await waitFor(() => {
       expect(screen.getByTestId("developer-comm-description-edit")).toBeTruthy();
     });
+    fireEvent.click(screen.getByTestId("developer-comm-lock-edit"));
     fireEvent.click(screen.getByTestId("developer-comm-description-edit"));
     fireEvent.change(screen.getByTestId("developer-comm-description-input"), {
       target: { value: "D".repeat(256) },
@@ -1032,6 +1046,7 @@ describe("CommunityDetailPanel", () => {
     await waitFor(() => {
       expect(screen.getByTestId("developer-comm-description-edit")).toBeTruthy();
     });
+    fireEvent.click(screen.getByTestId("developer-comm-lock-edit"));
     fireEvent.click(screen.getByTestId("developer-comm-description-edit"));
     for (const [status, message] of [
       [400, DEV_MSG.COMM_DESCRIPTION_ERROR],
@@ -1067,6 +1082,7 @@ describe("CommunityDetailPanel", () => {
     await waitFor(() => {
       expect(screen.getByTestId("developer-comm-rename-edit")).toBeTruthy();
     });
+    fireEvent.click(screen.getByTestId("developer-comm-lock-edit"));
     fireEvent.click(screen.getByTestId("developer-comm-rename-edit"));
     expect(screen.getByTestId("developer-comm-rename-name")).toHaveFocus();
   });
@@ -1077,6 +1093,7 @@ describe("CommunityDetailPanel", () => {
     await waitFor(() => {
       expect(screen.getByTestId("developer-comm-description-edit")).toBeTruthy();
     });
+    fireEvent.click(screen.getByTestId("developer-comm-lock-edit"));
     fireEvent.click(screen.getByTestId("developer-comm-description-edit"));
     expect(screen.getByTestId("developer-comm-description-input")).toHaveFocus();
   });
@@ -1087,6 +1104,7 @@ describe("CommunityDetailPanel", () => {
     await waitFor(() => {
       expect(screen.getByTestId("developer-comm-rename-edit")).toBeTruthy();
     });
+    fireEvent.click(screen.getByTestId("developer-comm-lock-edit"));
     fireEvent.click(screen.getByTestId("developer-comm-rename-edit"));
     fireEvent.change(screen.getByTestId("developer-comm-rename-name"), {
       target: { value: "Not saved" },
@@ -1110,6 +1128,7 @@ describe("CommunityDetailPanel", () => {
     await waitFor(() => {
       expect(screen.getByTestId("developer-comm-description-edit")).toBeTruthy();
     });
+    fireEvent.click(screen.getByTestId("developer-comm-lock-edit"));
     fireEvent.click(screen.getByTestId("developer-comm-description-edit"));
     fireEvent.change(screen.getByTestId("developer-comm-description-input"), {
       target: { value: "Not saved" },
@@ -1133,6 +1152,7 @@ describe("CommunityDetailPanel", () => {
     await waitFor(() => {
       expect(screen.getByTestId("developer-comm-rename-edit")).toBeTruthy();
     });
+    fireEvent.click(screen.getByTestId("developer-comm-lock-edit"));
     fireEvent.click(screen.getByTestId("developer-comm-rename-edit"));
     fireEvent.change(screen.getByTestId("developer-comm-rename-name"), {
       target: { value: "Not saved" },
@@ -1150,6 +1170,7 @@ describe("CommunityDetailPanel", () => {
     await waitFor(() => {
       expect(screen.getByTestId("developer-comm-rename-edit")).toBeTruthy();
     });
+    fireEvent.click(screen.getByTestId("developer-comm-lock-edit"));
     fireEvent.click(screen.getByTestId("developer-comm-rename-edit"));
     fireEvent.change(screen.getByTestId("developer-comm-rename-name"), {
       target: { value: "Not saved" },
@@ -1166,6 +1187,7 @@ describe("CommunityDetailPanel", () => {
     await waitFor(() => {
       expect(screen.getByTestId("developer-comm-description-edit")).toBeTruthy();
     });
+    fireEvent.click(screen.getByTestId("developer-comm-lock-edit"));
     fireEvent.click(screen.getByTestId("developer-comm-description-edit"));
     fireEvent.change(screen.getByTestId("developer-comm-description-input"), {
       target: { value: "Not saved" },
@@ -1188,6 +1210,7 @@ describe("CommunityDetailPanel", () => {
     await waitFor(() => {
       expect(screen.getByTestId("developer-comm-description-edit")).toBeTruthy();
     });
+    fireEvent.click(screen.getByTestId("developer-comm-lock-edit"));
     fireEvent.click(screen.getByTestId("developer-comm-description-edit"));
     fireEvent.change(screen.getByTestId("developer-comm-description-input"), {
       target: { value: "Updated notes" },
@@ -1218,6 +1241,7 @@ describe("CommunityDetailPanel", () => {
     await waitFor(() => {
       expect(screen.getByTestId("developer-comm-rename-edit")).toBeTruthy();
     });
+    fireEvent.click(screen.getByTestId("developer-comm-lock-edit"));
     fireEvent.click(screen.getByTestId("developer-comm-rename-edit"));
     fireEvent.change(screen.getByTestId("developer-comm-rename-name"), {
       target: { value: "Enterprise" },
@@ -1240,6 +1264,7 @@ describe("CommunityDetailPanel", () => {
     await waitFor(() => {
       expect(screen.getByTestId("developer-comm-roles-save")).toBeTruthy();
     });
+    fireEvent.click(screen.getByTestId("developer-comm-lock-edit"));
     // label-content-name-mismatch: no contradicting aria-label; the
     // accessible name must contain the visible label text.
     const back = screen.getByTestId("developer-comm-back");

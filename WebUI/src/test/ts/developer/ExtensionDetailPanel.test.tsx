@@ -123,7 +123,8 @@ describe("ExtensionDetailPanel", () => {
     await waitFor(() => {
       expect(screen.getByTestId("developer-ex-immutable-hint")).toBeTruthy();
     });
-    expect((screen.getByTestId("developer-ex-save") as HTMLButtonElement).disabled).toBe(true);
+    expect((screen.getByTestId("developer-ex-lock-edit") as HTMLButtonElement).disabled).toBe(true);
+    expect((screen.getByTestId("developer-ex-lock-save") as HTMLButtonElement).disabled).toBe(true);
     expect((screen.getByTestId("developer-ex-delete") as HTMLButtonElement).disabled).toBe(true);
     expect((screen.getByTestId("developer-ex-name") as HTMLInputElement).disabled).toBe(true);
     expect((screen.getByTestId("developer-ex-interfaces") as HTMLTextAreaElement).disabled).toBe(
@@ -226,8 +227,9 @@ describe("ExtensionDetailPanel", () => {
       <ExtensionDetailPanel idOrName="my_user_ext" onBack={() => undefined} onSaved={onSaved} />,
     );
     await waitFor(() => {
-      expect(screen.getByTestId("developer-ex-method-add")).toBeTruthy();
+      expect(screen.getByTestId("developer-ex-lock-edit")).toBeTruthy();
     });
+    fireEvent.click(screen.getByTestId("developer-ex-lock-edit"));
     fireEvent.click(screen.getByTestId("developer-ex-method-add"));
     fireEvent.change(screen.getByTestId("developer-ex-method-name-0"), {
       target: { value: "productVersion" },
@@ -238,7 +240,7 @@ describe("ExtensionDetailPanel", () => {
     fireEvent.change(screen.getByTestId("developer-ex-method-desc-0"), {
       target: { value: "ver" },
     });
-    fireEvent.click(screen.getByTestId("developer-ex-save"));
+    fireEvent.click(screen.getByTestId("developer-ex-lock-save"));
     await waitFor(() => {
       expect(onSaved).toHaveBeenCalled();
     });
@@ -270,8 +272,9 @@ describe("ExtensionDetailPanel", () => {
       <ExtensionDetailPanel idOrName="my_user_ext" onBack={() => undefined} onSaved={onSaved} />,
     );
     await waitFor(() => {
-      expect(screen.getByTestId("developer-ex-init-open")).toBeTruthy();
+      expect(screen.getByTestId("developer-ex-lock-edit")).toBeTruthy();
     });
+    fireEvent.click(screen.getByTestId("developer-ex-lock-edit"));
     expect(screen.getByTestId("developer-ex-init-empty")).toBeTruthy();
     fireEvent.click(screen.getByTestId("developer-ex-init-open"));
     expect(screen.getByTestId("developer-ex-init-dialog")).toBeTruthy();
@@ -289,7 +292,7 @@ describe("ExtensionDetailPanel", () => {
     expect(screen.getByTestId("developer-ex-init-summary-0").textContent).toContain(
       "com.percussion.user.description",
     );
-    fireEvent.click(screen.getByTestId("developer-ex-save"));
+    fireEvent.click(screen.getByTestId("developer-ex-lock-save"));
     await waitFor(() => {
       expect(onSaved).toHaveBeenCalled();
     });
@@ -318,12 +321,13 @@ describe("ExtensionDetailPanel", () => {
       <ExtensionDetailPanel idOrName="my_user_ext" onBack={() => undefined} onSaved={onSaved} />,
     );
     await waitFor(() => {
-      expect(screen.getByTestId("developer-ex-init-summary-0")).toBeTruthy();
+      expect(screen.getByTestId("developer-ex-lock-edit")).toBeTruthy();
     });
+    fireEvent.click(screen.getByTestId("developer-ex-lock-edit"));
     fireEvent.click(screen.getByTestId("developer-ex-init-open"));
     fireEvent.click(screen.getByTestId("developer-ex-init-remove-0"));
     fireEvent.click(screen.getByTestId("developer-ex-init-apply"));
-    fireEvent.click(screen.getByTestId("developer-ex-save"));
+    fireEvent.click(screen.getByTestId("developer-ex-lock-save"));
     await waitFor(() => {
       expect(onSaved).toHaveBeenCalled();
     });
@@ -347,8 +351,9 @@ describe("ExtensionDetailPanel", () => {
       <ExtensionDetailPanel idOrName="my_user_ext" onBack={() => undefined} onSaved={onSaved} />,
     );
     await waitFor(() => {
-      expect(screen.getByTestId("developer-ex-rtparam-add")).toBeTruthy();
+      expect(screen.getByTestId("developer-ex-lock-edit")).toBeTruthy();
     });
+    fireEvent.click(screen.getByTestId("developer-ex-lock-edit"));
     fireEvent.click(screen.getByTestId("developer-ex-rtparam-add"));
     fireEvent.change(screen.getByTestId("developer-ex-rtparam-name-0"), {
       target: { value: "htmlParams" },
@@ -359,7 +364,7 @@ describe("ExtensionDetailPanel", () => {
     fireEvent.change(screen.getByTestId("developer-ex-rtparam-desc-0"), {
       target: { value: "params" },
     });
-    fireEvent.click(screen.getByTestId("developer-ex-save"));
+    fireEvent.click(screen.getByTestId("developer-ex-lock-save"));
     await waitFor(() => {
       expect(onSaved).toHaveBeenCalled();
     });
@@ -384,13 +389,14 @@ describe("ExtensionDetailPanel", () => {
       <ExtensionDetailPanel idOrName="my_user_ext" onBack={() => undefined} onSaved={onSaved} />,
     );
     await waitFor(() => {
-      expect(screen.getByTestId("developer-ex-rtparam-row-0")).toBeTruthy();
+      expect(screen.getByTestId("developer-ex-lock-edit")).toBeTruthy();
     });
+    fireEvent.click(screen.getByTestId("developer-ex-lock-edit"));
     fireEvent.click(screen.getByTestId("developer-ex-rtparam-remove-0"));
     await waitFor(() => {
       expect(screen.getByTestId("developer-ex-params-empty")).toBeTruthy();
     });
-    fireEvent.click(screen.getByTestId("developer-ex-save"));
+    fireEvent.click(screen.getByTestId("developer-ex-lock-save"));
     await waitFor(() => {
       expect(onSaved).toHaveBeenCalled();
     });
@@ -410,10 +416,11 @@ describe("ExtensionDetailPanel", () => {
       <ExtensionDetailPanel idOrName="my_user_ext" onBack={() => undefined} onSaved={onSaved} />,
     );
     await waitFor(() => {
-      expect(screen.getByTestId("developer-ex-deprecated")).toBeTruthy();
+      expect(screen.getByTestId("developer-ex-lock-edit")).toBeTruthy();
     });
+    fireEvent.click(screen.getByTestId("developer-ex-lock-edit"));
     fireEvent.click(screen.getByTestId("developer-ex-deprecated"));
-    fireEvent.click(screen.getByTestId("developer-ex-save"));
+    fireEvent.click(screen.getByTestId("developer-ex-lock-save"));
     await waitFor(() => {
       expect(onSaved).toHaveBeenCalled();
     });
@@ -541,10 +548,11 @@ describe("ExtensionDetailPanel", () => {
     });
     render(<ExtensionDetailPanel idOrName="my_user_ext" onBack={() => undefined} />);
     await waitFor(() => {
-      expect(screen.getByTestId("developer-ex-deprecated")).toBeTruthy();
+      expect(screen.getByTestId("developer-ex-lock-edit")).toBeTruthy();
     });
+    fireEvent.click(screen.getByTestId("developer-ex-lock-edit"));
     fireEvent.click(screen.getByTestId("developer-ex-deprecated"));
-    fireEvent.click(screen.getByTestId("developer-ex-save"));
+    fireEvent.click(screen.getByTestId("developer-ex-lock-save"));
     await waitFor(() => {
       expect(screen.getByTestId("developer-ex-detail-error")).toBeTruthy();
     });
@@ -601,6 +609,25 @@ describe("ExtensionDetailPanel", () => {
     });
     expect(screen.getByTestId("developer-ex-detail-error").textContent).toBe(
       DEV_MSG.EX_DETAIL_ERROR,
+    );
+  });
+
+  it("discards unsaved edits on Cancel and shows lock toast", async () => {
+    getExtensionDetailMock.mockResolvedValue(sampleUserDetail);
+    render(<ExtensionDetailPanel idOrName="my_user_ext" onBack={() => undefined} />);
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-ex-lock-edit")).toBeTruthy();
+    });
+    fireEvent.click(screen.getByTestId("developer-ex-lock-edit"));
+    fireEvent.click(screen.getByTestId("developer-ex-lock-icon"));
+    expect(screen.getByTestId("developer-ex-lock-toast")).toBeTruthy();
+    fireEvent.click(screen.getByTestId("developer-ex-deprecated"));
+    expect((screen.getByTestId("developer-ex-deprecated") as HTMLInputElement).checked).toBe(true);
+    fireEvent.click(screen.getByTestId("developer-ex-lock-cancel"));
+    expect((screen.getByTestId("developer-ex-deprecated") as HTMLInputElement).checked).toBe(false);
+    expect((screen.getByTestId("developer-ex-deprecated") as HTMLInputElement).disabled).toBe(true);
+    expect(screen.getByTestId("developer-ex-editor-notice").textContent).toBe(
+      DEV_MSG.LOCK_EDIT_DISCARDED,
     );
   });
 });
