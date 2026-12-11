@@ -543,6 +543,11 @@ export function ActionMenuDetailPanel({
     );
     if (detail) {
       hydrate(detail, detail.name || name, false);
+      if (loaded) {
+        setParameters(loaded.parameters);
+        setVisibility(loaded.visibility);
+        setUiContexts(loaded.uiContexts);
+      }
       setDraftChildren(childrenFromDetail(detail));
     }
     setError(null);

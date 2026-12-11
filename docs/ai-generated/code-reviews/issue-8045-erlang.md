@@ -34,16 +34,16 @@ approve
 
 ### Issue 2 -- Severity: suggestion
 
-- File: WebUI/src/main/ts/developer/ActionMenuDetailPanel.tsx:551 (in-diff)
+- File: WebUI/src/main/ts/developer/ActionMenuDetailPanel.tsx:552 (in-diff)
 - Rule: `complexity.cognitive`
 - Tool: `arborist-metrics`
-- Description: Function `handleSave` cognitive=23 (max 20), cyclomatic=36 (max 20)
+- Description: Function `handleSave` cognitive=29 (max 20), cyclomatic=39 (max 20)
 - Suggestion: Extract helpers, reduce nesting, use guard clauses (see CODE_STANDARDS).
 - Status: open
 
 ### Issue 3 -- Severity: suggestion
 
-- File: WebUI/src/main/ts/developer/PipelineDetailPanel.tsx:1518 (in-diff)
+- File: WebUI/src/main/ts/developer/PipelineDetailPanel.tsx:1524 (in-diff)
 - Rule: `complexity.cognitive`
 - Tool: `arborist-metrics`
 - Description: Function `onSaveHttpTank` cognitive=24 (max 20), cyclomatic=25 (max 20)
@@ -52,7 +52,7 @@ approve
 
 ### Issue 4 -- Severity: suggestion
 
-- File: WebUI/src/main/ts/developer/PipelineDetailPanel.tsx:2609 (in-diff)
+- File: WebUI/src/main/ts/developer/PipelineDetailPanel.tsx:2615 (in-diff)
 - Rule: `complexity.cognitive`
 - Tool: `arborist-metrics`
 - Description: Function `handleToolbarSave` cognitive=22 (max 20), cyclomatic=25 (max 20)

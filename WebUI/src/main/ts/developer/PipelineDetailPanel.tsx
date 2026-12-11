@@ -2483,7 +2483,7 @@ export function PipelineDetailPanel({
     resultPageBusy ||
     tracingBusy;
   const toolbarBusy = busy || stageBusy;
-  const fieldsLocked = !heldLock;
+  const fieldsLocked = !heldLock || busy;
 
   function captureDraftSnapshot(): PipelineDraftSnapshot {
     return {
