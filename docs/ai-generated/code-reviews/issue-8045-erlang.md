@@ -6,7 +6,7 @@ Machine analysis found **5** finding(s), **0** blocking bug(s). LLM skipped (mac
 
 - Base: origin/main
 - Head: HEAD
-- Files: 60 analyzed
+- Files: 68 analyzed
 - In-diff: 4 finding(s); preexisting: 1
 - Persona: erlang 0.1.1
 - Persona source: ~/.local/share/mkd/agents/erlang
@@ -43,16 +43,16 @@ approve
 
 ### Issue 3 -- Severity: suggestion
 
-- File: WebUI/src/main/ts/developer/PipelineDetailPanel.tsx:1482 (in-diff)
+- File: WebUI/src/main/ts/developer/PipelineDetailPanel.tsx:1488 (in-diff)
 - Rule: `complexity.cognitive`
 - Tool: `arborist-metrics`
-- Description: Function `onSaveHttpTank` cognitive=20 (max 20), cyclomatic=21 (max 20)
+- Description: Function `onSaveHttpTank` cognitive=24 (max 20), cyclomatic=25 (max 20)
 - Suggestion: Extract helpers, reduce nesting, use guard clauses (see CODE_STANDARDS).
 - Status: open
 
 ### Issue 4 -- Severity: suggestion
 
-- File: WebUI/src/main/ts/developer/PipelineDetailPanel.tsx:2484 (in-diff)
+- File: WebUI/src/main/ts/developer/PipelineDetailPanel.tsx:2565 (in-diff)
 - Rule: `complexity.cognitive`
 - Tool: `arborist-metrics`
 - Description: Function `handleToolbarSave` cognitive=22 (max 20), cyclomatic=25 (max 20)

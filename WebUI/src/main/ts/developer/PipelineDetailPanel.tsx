@@ -811,6 +811,7 @@ export function PipelineDetailPanel({
   const [lockInfo, setLockInfo] = useState<DeveloperLockInfo | null>(null);
   const [lockConflict, setLockConflict] = useState<DeveloperLockConflict | null>(null);
   const draftSnapshotRef = useRef<PipelineDraftSnapshot | null>(null);
+  const pendingRebaseRef = useRef(false);
   const [activeTab, setActiveTab] = useState<string>("overview");
   useDeveloperDetailActive(true);
   const [detail, setDetail] = useState<ApplicationDetail | null>(null);
@@ -1188,9 +1189,16 @@ export function PipelineDetailPanel({
 
   useEffect(() => {
     if (heldLock) {
-      draftSnapshotRef.current = captureDraftSnapshot();
+      pendingRebaseRef.current = true;
     }
   }, [resourceName, heldLock]);
+
+  useEffect(() => {
+    if (heldLock && pendingRebaseRef.current) {
+      pendingRebaseRef.current = false;
+      draftSnapshotRef.current = captureDraftSnapshot();
+    }
+  });
 
   useEffect(() => {
     setActiveTab("overview");
@@ -2435,6 +2443,18 @@ export function PipelineDetailPanel({
     problems.status === "ready" ? problems.result.problems || [] : [];
   const irResources = ir?.resources || [];
 
+  const stageBusy =
+    httpBusy ||
+    dsBusy ||
+    webhookBusy ||
+    filterBusy ||
+    mapperBusy ||
+    updaterBusy ||
+    txBusy ||
+    binaryBusy ||
+    resultPageBusy ||
+    tracingBusy;
+  const toolbarBusy = busy || stageBusy;
   const fieldsLocked = !heldLock;
 
   function captureDraftSnapshot(): PipelineDraftSnapshot {
@@ -2511,7 +2531,7 @@ export function PipelineDetailPanel({
     tracingDirty;
 
   function handleEdit(): void {
-    if (!isAdmin || detail == null || busy || inflight.current) return;
+    if (!isAdmin || detail == null || toolbarBusy || inflight.current) return;
     setError(null);
     setNotice(null);
     setActionError(null);
@@ -2526,7 +2546,7 @@ export function PipelineDetailPanel({
   }
 
   function handleCancelEdit(): void {
-    if (busy || inflight.current) return;
+    if (toolbarBusy || inflight.current) return;
     const savedSnap = draftSnapshotRef.current;
     if (savedSnap) {
       setHttpAdapter(savedSnap.httpAdapter);
@@ -2563,7 +2583,7 @@ export function PipelineDetailPanel({
   }
 
   async function handleToolbarSave(): Promise<void> {
-    if (!heldLock || !anyStageDirty || busy || inflight.current) return;
+    if (!heldLock || !anyStageDirty || toolbarBusy || inflight.current) return;
     inflight.current = true;
     setBusy(true);
     try {
@@ -4423,7 +4443,7 @@ export function PipelineDetailPanel({
           locked={heldLock}
           lockInfo={lockInfo}
           conflict={lockConflict}
-          busy={busy}
+          busy={toolbarBusy}
           dirty={anyStageDirty}
           canEdit={detail != null && isAdmin}
           onEdit={handleEdit}
