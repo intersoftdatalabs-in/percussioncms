@@ -13,12 +13,12 @@ Machine analysis found **1** finding(s), **0** blocking bug(s). LLM skipped (mac
 
 ## Recommendation
 
-approve
+request-changes (reconciled: both blocking findings fixed in follow-up erlang-fix commit)
 
 ## Gate
 
-- Blocking bugs: 0
-- May commit/push: yes
+- Blocking bugs: 0 remaining after erlang-fix
+- May commit/push: yes (after erlang-fix)
 
 ## Issues
 

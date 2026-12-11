@@ -289,23 +289,31 @@ export function FileFieldWidget({
   const nameEl = useRef<HTMLSpanElement>(null);
   const inputEl = useRef<HTMLInputElement>(null);
   const storedPresent = useRef(false);
-  const userTouchedRef = useRef(false);
+  const touchKindRef = useRef<"none" | "pick" | "clear">("none");
+  const onClearRef = useRef(onClear);
+  onClearRef.current = onClear;
 
   useEffect(() => {
     let cancelled = false;
-    userTouchedRef.current = false;
+    touchKindRef.current = "none";
     void loadMeta(itemId, name)
       .then((meta) => {
         if (!cancelled) {
           const hasStored = Boolean(meta.present);
           const storedDisplay = displayBinaryFileName(meta.filename);
           storedPresent.current = hasStored;
-          setStoredName(storedDisplay);
-          setPresent(hasStored);
-          if (!userTouchedRef.current) {
-            setFilename(storedDisplay);
-            setPicked(false);
-            setCleared(false);
+          if (touchKindRef.current === "clear") {
+            if (hasStored) {
+              onClearRef.current?.(true);
+            }
+          } else {
+            setStoredName(storedDisplay);
+            setPresent(hasStored);
+            if (touchKindRef.current === "none") {
+              setFilename(storedDisplay);
+              setPicked(false);
+              setCleared(false);
+            }
           }
           setReady(true);
         }
@@ -315,7 +323,7 @@ export function FileFieldWidget({
           storedPresent.current = false;
           setStoredName("");
           setPresent(false);
-          if (!userTouchedRef.current) {
+          if (touchKindRef.current === "none") {
             setFilename("");
             setPicked(false);
             setCleared(false);
@@ -362,7 +370,11 @@ export function FileFieldWidget({
         aria-describedby={describedById}
         onChange={(e) => {
           const file = e.target.files?.[0] ?? null;
-          userTouchedRef.current = file !== null || cleared;
+          if (file !== null) {
+            touchKindRef.current = "pick";
+          } else if (touchKindRef.current !== "clear" && !cleared) {
+            touchKindRef.current = "none";
+          }
           applyFileInputChange({
             file,
             preview,
@@ -418,7 +430,7 @@ export function FileFieldWidget({
           data-testid={`editor-file-clear-${name}`}
           aria-label={message(EDITOR_MSG.FILE_CLEAR)}
           onClick={() => {
-            userTouchedRef.current = true;
+            touchKindRef.current = "clear";
             clearFileField({
               input: inputEl.current,
               previewUrl,
