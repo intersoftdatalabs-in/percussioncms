@@ -29,7 +29,7 @@ const COMPONENT = "night-issue-prs"
 const PLUGIN_ID = "intersoft.percussioncms.night"
 
 export const GOOGLE_PLAN_PROVIDER_ID = "google-ai-plan"
-export const PRIMARY_WORK_MODEL_ID = "gemini-4-hydrogen"
+export const PRIMARY_WORK_MODEL_ID = "muse-spark-1.3-contributor"
 export const FALLBACK_WORK_MODEL_ID = "muse-spark-1.3-contributor"
 export const QUOTA_MARKER_FILENAME = "google-ai-plan-quota.json"
 export const DEFAULT_QUOTA_COOLDOWN_MS = 6 * 60 * 60 * 1000
@@ -55,18 +55,18 @@ export interface QuotaMarker {
  * triage falls back to Muse Ember 1.1 Free.
  */
 export const GOOGLE_PLAN_FALLBACK_MODELS: Readonly<Record<string, FallbackModelSpec>> = {
-  work: { providerID: "opencode-go", id: FALLBACK_WORK_MODEL_ID, variant: "medium" },
-  "security-audit": { providerID: "opencode-go", id: FALLBACK_WORK_MODEL_ID, variant: "medium" },
-  "pr-follow-up": { providerID: "opencode-go", id: FALLBACK_WORK_MODEL_ID, variant: "medium" },
-  "pr-cluster": { providerID: "opencode-go", id: FALLBACK_WORK_MODEL_ID, variant: "medium" },
-  "erlang-fix": { providerID: "opencode-go", id: FALLBACK_WORK_MODEL_ID, variant: "medium" },
+  work: { providerID: "opencode-go", id: FALLBACK_WORK_MODEL_ID, variant: "high" },
+  "security-audit": { providerID: "opencode-go", id: FALLBACK_WORK_MODEL_ID, variant: "high" },
+  "pr-follow-up": { providerID: "opencode-go", id: FALLBACK_WORK_MODEL_ID, variant: "high" },
+  "pr-cluster": { providerID: "opencode-go", id: FALLBACK_WORK_MODEL_ID, variant: "high" },
+  "erlang-fix": { providerID: "opencode-go", id: FALLBACK_WORK_MODEL_ID, variant: "high" },
   triage: { providerID: "opencode-go", id: "muse-ember-1.1-free" },
 }
 
 const DEFAULT_FALLBACK_MODEL: FallbackModelSpec = {
   providerID: "opencode-go",
   id: FALLBACK_WORK_MODEL_ID,
-  variant: "medium",
+  variant: "high",
 }
 
 const EXPLICIT_QUOTA_EXHAUSTED_RE =
@@ -243,7 +243,7 @@ export function shouldPreemptivelyFallbackFromCatalog(
   const hasGoogleHydrogen = models.some(
     (m) =>
       m.providerID === GOOGLE_PLAN_PROVIDER_ID &&
-      m.id === PRIMARY_WORK_MODEL_ID &&
+      m.id === "gemini-4-hydrogen" &&
       m.enabled !== false,
   )
   if (hasGoogleHydrogen) return false

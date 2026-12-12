@@ -1,7 +1,7 @@
 ---
 description: Triage the open GitHub issue backlog and return a ranked list of work candidates (product-first, max N). Mirrors the rhai workflow's Phase 6 Triage. Read-only — never edits files or modifies issues. Emits structured JSON to scratch/triage.json.
 mode: subagent
-model: google-ai-plan/gemini-4-neon#low
+model: opencode-go/muse-ember-1.1-free
 ---
 
 You are the **triage sub-agent** for the opencode night-issue-prs workflow

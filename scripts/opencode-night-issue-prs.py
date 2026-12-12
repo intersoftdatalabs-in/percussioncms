@@ -131,7 +131,7 @@ DEFAULT_BASE_BRANCH = "main"
 AGENT_NAME = "night-worker"
 COMMAND_DIR = Path(".opencode") / "commands"
 ARGUMENTS_PLACEHOLDER = "$ARGUMENTS"
-PRIMARY_WORK_MODEL_ID = "gemini-4-hydrogen"
+PRIMARY_WORK_MODEL_ID = "muse-spark-1.3-contributor"
 FALLBACK_WORK_MODEL_ID = "muse-spark-1.3-contributor"
 QUOTA_MARKER_FILENAME = "google-ai-plan-quota.json"
 
@@ -139,11 +139,11 @@ QUOTA_MARKER_FILENAME = "google-ai-plan-quota.json"
 # unavailable. Matches `.opencode/plugins/night/index.ts`
 # (`GOOGLE_PLAN_FALLBACK_MODELS`).
 GOOGLE_PLAN_FALLBACK_AGENTS: dict[str, dict[str, dict[str, str]]] = {
-    "work": {"model": {"providerID": "opencode-go", "model": FALLBACK_WORK_MODEL_ID, "variant": "medium"}},
-    "security-audit": {"model": {"providerID": "opencode-go", "model": FALLBACK_WORK_MODEL_ID, "variant": "medium"}},
-    "pr-follow-up": {"model": {"providerID": "opencode-go", "model": FALLBACK_WORK_MODEL_ID, "variant": "medium"}},
-    "pr-cluster": {"model": {"providerID": "opencode-go", "model": FALLBACK_WORK_MODEL_ID, "variant": "medium"}},
-    "erlang-fix": {"model": {"providerID": "opencode-go", "model": FALLBACK_WORK_MODEL_ID, "variant": "medium"}},
+    "work": {"model": {"providerID": "opencode-go", "model": FALLBACK_WORK_MODEL_ID, "variant": "high"}},
+    "security-audit": {"model": {"providerID": "opencode-go", "model": FALLBACK_WORK_MODEL_ID, "variant": "high"}},
+    "pr-follow-up": {"model": {"providerID": "opencode-go", "model": FALLBACK_WORK_MODEL_ID, "variant": "high"}},
+    "pr-cluster": {"model": {"providerID": "opencode-go", "model": FALLBACK_WORK_MODEL_ID, "variant": "high"}},
+    "erlang-fix": {"model": {"providerID": "opencode-go", "model": FALLBACK_WORK_MODEL_ID, "variant": "high"}},
     "triage": {"model": {"providerID": "opencode-go", "model": "muse-ember-1.1-free"}},
 }
 
