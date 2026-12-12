@@ -57,12 +57,12 @@ public class UserFoldersAdaptorTest {
     uiService = mock(IPSUiService.class);
     adaptor = new UserFoldersAdaptor(uiService, () -> true);
     rootGuid = new PSDesignGuid(new PSGuid(PSTypeEnum.HIERARCHY_NODE, 100L));
-    rootNode = new PSHierarchyNode("ContentTypes", rootGuid, PSHierarchyNode.NodeType.FOLDER);
+    rootNode = new PSHierarchyNode("contentTypes", rootGuid, PSHierarchyNode.NodeType.FOLDER);
   }
 
   @Test
   void listNodesEmptyWhenDomainRootMissing() {
-    when(uiService.findHierarchyNodes("ContentTypes", null, PSHierarchyNode.NodeType.FOLDER))
+    when(uiService.findHierarchyNodes("contentTypes", null, PSHierarchyNode.NodeType.FOLDER))
         .thenReturn(List.of());
     assertEquals(List.of(), adaptor.listNodes("content-types"));
   }
@@ -85,7 +85,7 @@ public class UserFoldersAdaptorTest {
     PSHierarchyNode otherRoot =
         new PSHierarchyNode("Slots", otherGuid, PSHierarchyNode.NodeType.FOLDER);
 
-    when(uiService.findHierarchyNodes("ContentTypes", null, PSHierarchyNode.NodeType.FOLDER))
+    when(uiService.findHierarchyNodes("contentTypes", null, PSHierarchyNode.NodeType.FOLDER))
         .thenReturn(List.of(rootNode));
     when(uiService.getAllHierarchyNodes()).thenReturn(List.of(rootNode, folder, item, otherRoot));
     when(uiService.findHierarchyNode(itemGuid)).thenReturn(Optional.of(item));
@@ -109,11 +109,11 @@ public class UserFoldersAdaptorTest {
         new PSHierarchyNode("Landing Pages", createdGuid, PSHierarchyNode.NodeType.FOLDER);
     created.setParentId(rootGuid);
 
-    when(uiService.findHierarchyNodes("Templates", null, PSHierarchyNode.NodeType.FOLDER))
+    when(uiService.findHierarchyNodes("templates", null, PSHierarchyNode.NodeType.FOLDER))
         .thenReturn(List.of());
     PSHierarchyNode tplRoot =
-        new PSHierarchyNode("Templates", rootGuid, PSHierarchyNode.NodeType.FOLDER);
-    when(uiService.createHierarchyNode("Templates", null, PSHierarchyNode.NodeType.FOLDER))
+        new PSHierarchyNode("templates", rootGuid, PSHierarchyNode.NodeType.FOLDER);
+    when(uiService.createHierarchyNode("templates", null, PSHierarchyNode.NodeType.FOLDER))
         .thenReturn(tplRoot);
     when(uiService.findHierarchyNodes("%", rootGuid, null)).thenReturn(List.of());
     when(uiService.createHierarchyNode("Landing Pages", rootGuid, PSHierarchyNode.NodeType.FOLDER))
@@ -135,7 +135,7 @@ public class UserFoldersAdaptorTest {
         new PSHierarchyNode("Editorial", existingGuid, PSHierarchyNode.NodeType.FOLDER);
     existing.setParentId(rootGuid);
 
-    when(uiService.findHierarchyNodes("ContentTypes", null, PSHierarchyNode.NodeType.FOLDER))
+    when(uiService.findHierarchyNodes("contentTypes", null, PSHierarchyNode.NodeType.FOLDER))
         .thenReturn(List.of(rootNode));
     when(uiService.findHierarchyNodes("%", rootGuid, null)).thenReturn(List.of(existing));
 
@@ -151,13 +151,13 @@ public class UserFoldersAdaptorTest {
   @Test
   void renameFolderUpdatesName() throws Exception {
     PSHierarchyNode slotsRoot =
-        new PSHierarchyNode("Slots", rootGuid, PSHierarchyNode.NodeType.FOLDER);
+        new PSHierarchyNode("slots", rootGuid, PSHierarchyNode.NodeType.FOLDER);
     IPSGuid folderGuid = new PSDesignGuid(new PSGuid(PSTypeEnum.HIERARCHY_NODE, 107L));
     PSHierarchyNode folder =
         new PSHierarchyNode("OldName", folderGuid, PSHierarchyNode.NodeType.FOLDER);
     folder.setParentId(rootGuid);
 
-    when(uiService.findHierarchyNodes("Slots", null, PSHierarchyNode.NodeType.FOLDER))
+    when(uiService.findHierarchyNodes("slots", null, PSHierarchyNode.NodeType.FOLDER))
         .thenReturn(List.of(slotsRoot));
     when(uiService.findHierarchyNode(folderGuid)).thenReturn(Optional.of(folder));
     when(uiService.getAllHierarchyNodes()).thenReturn(List.of(slotsRoot, folder));
@@ -173,13 +173,13 @@ public class UserFoldersAdaptorTest {
   @Test
   void renameFolderAcceptsNumericDesignGuidString() throws Exception {
     PSHierarchyNode slotsRoot =
-        new PSHierarchyNode("Slots", rootGuid, PSHierarchyNode.NodeType.FOLDER);
+        new PSHierarchyNode("slots", rootGuid, PSHierarchyNode.NodeType.FOLDER);
     IPSGuid folderGuid = new PSDesignGuid(new PSGuid(PSTypeEnum.HIERARCHY_NODE, 111L));
     PSHierarchyNode folder =
         new PSHierarchyNode("Before", folderGuid, PSHierarchyNode.NodeType.FOLDER);
     folder.setParentId(rootGuid);
 
-    when(uiService.findHierarchyNodes("Slots", null, PSHierarchyNode.NodeType.FOLDER))
+    when(uiService.findHierarchyNodes("slots", null, PSHierarchyNode.NodeType.FOLDER))
         .thenReturn(List.of(slotsRoot));
     when(uiService.findHierarchyNode(any(IPSGuid.class))).thenReturn(Optional.of(folder));
     when(uiService.getAllHierarchyNodes()).thenReturn(List.of(slotsRoot, folder));
@@ -195,13 +195,13 @@ public class UserFoldersAdaptorTest {
   @Test
   void deleteFolderCallsServiceDelete() {
     PSHierarchyNode slotsRoot =
-        new PSHierarchyNode("Slots", rootGuid, PSHierarchyNode.NodeType.FOLDER);
+        new PSHierarchyNode("slots", rootGuid, PSHierarchyNode.NodeType.FOLDER);
     IPSGuid folderGuid = new PSDesignGuid(new PSGuid(PSTypeEnum.HIERARCHY_NODE, 108L));
     PSHierarchyNode folder =
         new PSHierarchyNode("Temp", folderGuid, PSHierarchyNode.NodeType.FOLDER);
     folder.setParentId(rootGuid);
 
-    when(uiService.findHierarchyNodes("Slots", null, PSHierarchyNode.NodeType.FOLDER))
+    when(uiService.findHierarchyNodes("slots", null, PSHierarchyNode.NodeType.FOLDER))
         .thenReturn(List.of(slotsRoot));
     when(uiService.findHierarchyNode(folderGuid)).thenReturn(Optional.of(folder));
     when(uiService.getAllHierarchyNodes()).thenReturn(List.of(slotsRoot, folder));
@@ -223,7 +223,7 @@ public class UserFoldersAdaptorTest {
   @Test
   void assignItemCreatesPlaceholderAndUnfileDeletesIt() throws Exception {
     PSHierarchyNode slotsRoot =
-        new PSHierarchyNode("Slots", rootGuid, PSHierarchyNode.NodeType.FOLDER);
+        new PSHierarchyNode("slots", rootGuid, PSHierarchyNode.NodeType.FOLDER);
     IPSGuid folderGuid = new PSDesignGuid(new PSGuid(PSTypeEnum.HIERARCHY_NODE, 109L));
     PSHierarchyNode folder =
         new PSHierarchyNode("MyFolder", folderGuid, PSHierarchyNode.NodeType.FOLDER);
@@ -234,7 +234,7 @@ public class UserFoldersAdaptorTest {
         new PSHierarchyNode("Slot A", phGuid, PSHierarchyNode.NodeType.PLACEHOLDER);
     placeholder.setParentId(folderGuid);
 
-    when(uiService.findHierarchyNodes("Slots", null, PSHierarchyNode.NodeType.FOLDER))
+    when(uiService.findHierarchyNodes("slots", null, PSHierarchyNode.NodeType.FOLDER))
         .thenReturn(List.of(slotsRoot));
     when(uiService.getAllHierarchyNodes()).thenReturn(List.of(slotsRoot, folder));
     when(uiService.findHierarchyNode(folderGuid)).thenReturn(Optional.of(folder));

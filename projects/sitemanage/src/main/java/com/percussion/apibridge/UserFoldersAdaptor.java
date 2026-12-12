@@ -71,9 +71,9 @@ public class UserFoldersAdaptor implements IUserFoldersAdaptor {
 
   private static final Map<String, String> DOMAIN_ROOT_NAMES =
       Map.of(
-          "content-types", "ContentTypes",
-          "templates", "Templates",
-          "slots", "Slots");
+          "content-types", "contentTypes",
+          "templates", "templates",
+          "slots", "slots");
 
   private final Supplier<IPSUiService> uiServiceSupplier;
   private final IPSUserService userService;

@@ -155,11 +155,12 @@ export function removeDbTargetBinding<T extends TemplateBindingSummary>(
       out.push(idx > removedIndex ? { ...b, variable: `$db.child[${idx - 1}]` } : b);
       continue;
     }
-    const dataChild = /^\$child\[(\d+)\]$/i.exec(v);
+    const dataChild = /^\$child\[(\d+)\](.*)$/i.exec(v);
     if (dataChild) {
       const idx = Number(dataChild[1]);
       if (idx === removedIndex) continue;
-      out.push(idx > removedIndex ? { ...b, variable: `$child[${idx - 1}]` } : b);
+      const suffix = dataChild[2] ?? "";
+      out.push(idx > removedIndex ? { ...b, variable: `$child[${idx - 1}]${suffix}` } : b);
       continue;
     }
     out.push(b);
