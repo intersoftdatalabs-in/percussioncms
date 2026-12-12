@@ -24,16 +24,20 @@
  * {@code npm run test:surface -- --path tests/classic-loader-misc-npm.spec.js}</p>
  *
  * <p>Covers the vendored-copy removal without depending on the classic
- * dashboard application session (which cannot establish in the H2 QA cell —
+ * classic host application session (which cannot establish in the H2 QA cell —
  * "Welcome, null" — identically on the pristine baseline, peer #5660 spec
  * included): classic pages that include
- * {@code cm/app/includes/common_js.jsp} (dashboard, adminWorkflow, webmgt,
+ * {@code cm/app/includes/common_js.jsp} (importTemplate,
  * …) load popper.js + bowser es5.js from the npm-backed files
  * (@popperjs/core 2.11.x + bowser 2.15.x, Dependabot-tracked in
  * {@code WebUI/src/main/frontend/package.json}, synced into
  * target/generated-webui by build-legacy-bundles Phase 0), json2.js is gone
  * (native JSON), and the deleted dead trees (requirejs/, mousetrap/,
  * modernizr, vendored animate.css) no longer resolve.</p>
+ * <p>#8074 host note: the retired dashboard.jsp bookmark 301s to SPA Home; this
+ * spec fetches the npm-backed bytes over HTTP and executes them in-browser, so it
+ * never depended on the retired host (see below).</p>
+ *
  */
 
 const { test, expect } = require("@playwright/test");
@@ -68,11 +72,11 @@ test.describe("Classic-UI loader/misc infra from npm (issue #5667)", () => {
       });
 
       // Session-independent execution: fetch the exact served bytes over
-      // HTTP, then execute them in a real browser. (The classic dashboard
-      // itself cannot establish its application session in the H2 QA cell —
+      // HTTP, then execute them in a real browser. (No classic host page
+      // can establish its application session in the H2 QA cell —
       // "Welcome, null" — which fails identically on the pristine baseline,
-      // peer #5660 spec included; so this spec does not depend on dashboard
-      // login. JSP serving itself works after login, covered below.)
+      // peer #5660 spec included; so this spec does not depend on classic
+      // host login. JSP serving itself works after login, covered below.)
       await loginAsAdmin(page);
       const popperResp = await page.goto(
         `${BASE_URL}/Rhythmyx/cm/jslib/profiles/3x/libraries/popper/popper.js`,

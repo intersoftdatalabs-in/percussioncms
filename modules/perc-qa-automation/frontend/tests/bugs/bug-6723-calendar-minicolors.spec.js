@@ -101,7 +101,10 @@ test.describe("percCalendarTwo editor added-row color pickers (issue #6723)", ()
         }
       });
 
-      await page.goto(`${BASE_URL}/Rhythmyx/cm/app/dashboard.jsp`, {
+      // Retired classic host (#8074: dashboard.jsp 301s to SPA Home, and no
+      // surviving classic page includes the Finder chrome), so this probe
+      // uses the surviving classic host that still includes common_js.jsp.
+      await page.goto(`${BASE_URL}/Rhythmyx/cm/app/importTemplate.jsp`, {
         waitUntil: "domcontentloaded",
       });
       await expect

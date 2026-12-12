@@ -20,7 +20,7 @@
  *
  *    This widget generates and handles user interaction of the Site Template UI.
  *    The widget is located at the bottom of the administration section accessible through
- *    http://localhost:9992/cm/app/admin.jsp
+ *    http://localhost:9992/cm/app/spa.jsp?entry=design (retired admin.jsp 301s here, #8074)
  *
  *    +-------------------------------------------------+
  *    |                                                 |

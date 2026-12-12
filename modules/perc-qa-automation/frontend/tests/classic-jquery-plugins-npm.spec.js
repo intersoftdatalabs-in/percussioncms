@@ -24,8 +24,7 @@
  * {@code npm run test:surface -- --path tests/classic-jquery-plugins-npm.spec.js}</p>
  *
  * <p>Covers the vendored-copy removal: classic pages that include
- * {@code cm/app/includes/common_js.jsp} / {@code common_css.jsp} (dashboard,
- * adminWorkflow, webmgt, …) must load the plugin cluster from the
+ * {@code cm/app/includes/common_js.jsp} / {@code common_css.jsp} (importTemplate, …) must load the plugin cluster from the
  * npm-backed files (form 4.3.0, validation 1.22.x, jeditable 2.0.x,
  * superfish 1.7.10, timeago 1.6.7, multiselect 3.0.x, hoverintent 2.2.x,
  * claviska dropdown 2.0.3 (issue #7176), malsup blockUI 2.70.1 +
@@ -37,6 +36,11 @@
  * metadata/text-overflow/caret (issue #7178)) must no longer resolve.
  * Autocomplete widgets run from the already-loaded jQuery UI bundle, so no
  * per-URL autocomplete file remains.</p>
+ * <p>#8074 host note: the retired dashboard.jsp bookmark 301s to SPA Home, so page-load
+ * coverage moved to importTemplate.jsp — the surviving classic host including common_js.jsp.
+ * Dashboard gadget-tray markers elsewhere in this spec predate the retirement and no longer
+ * fire on this host; the jslib failure scoping below is unchanged.</p>
+ *
  */
 
 const { test, expect } = require("@playwright/test");
@@ -96,7 +100,7 @@ const REMOVED_DEAD = [
 
 test.describe("Classic-UI jQuery plugin cluster from npm (issue #5663)", () => {
   test(
-    "dashboard loads npm plugin cluster with zero script 404s @ui",
+    "importTemplate host loads npm plugin cluster with zero script 404s @ui",
     { tag: ["@classic-ui", "@ui"] },
     async ({ page }) => {
       test.setTimeout(120_000);
@@ -140,7 +144,7 @@ test.describe("Classic-UI jQuery plugin cluster from npm (issue #5663)", () => {
       });
 
       await loginAsAdmin(page);
-      await page.goto(`${BASE_URL}/Rhythmyx/cm/app/dashboard.jsp`, {
+      await page.goto(`${BASE_URL}/Rhythmyx/cm/app/importTemplate.jsp`, {
         waitUntil: "networkidle",
       });
 
@@ -209,16 +213,16 @@ test.describe("Classic-UI jQuery plugin cluster from npm (issue #5663)", () => {
           ),
       }));
 
-      expect(plugins.ajaxForm, "jquery-form missing on dashboard").toBe(true);
-      expect(plugins.validate, "jquery-validation missing on dashboard").toBe(
+      expect(plugins.ajaxForm, "jquery-form missing on the importTemplate host").toBe(true);
+      expect(plugins.validate, "jquery-validation missing on the importTemplate host").toBe(
         true,
       );
-      expect(plugins.editable, "jeditable missing on dashboard").toBe(true);
-      expect(plugins.superfish, "superfish missing on dashboard").toBe(true);
-      expect(plugins.hoverIntent, "hoverIntent missing on dashboard").toBe(
+      expect(plugins.editable, "jeditable missing on the importTemplate host").toBe(true);
+      expect(plugins.superfish, "superfish missing on the importTemplate host").toBe(true);
+      expect(plugins.hoverIntent, "hoverIntent missing on the importTemplate host").toBe(
         true,
       );
-      expect(plugins.multiselect, "multiselect missing on dashboard").toBe(
+      expect(plugins.multiselect, "multiselect missing on the importTemplate host").toBe(
         true,
       );
       expect(plugins.jqDropdown, "dropdown regressed (npm-served #7176)").toBe(
@@ -263,7 +267,7 @@ test.describe("Classic-UI jQuery plugin cluster from npm (issue #5663)", () => {
     async ({ page }) => {
       test.setTimeout(120_000);
       await loginAsAdmin(page);
-      await page.goto(`${BASE_URL}/Rhythmyx/cm/app/dashboard.jsp`, {
+      await page.goto(`${BASE_URL}/Rhythmyx/cm/app/importTemplate.jsp`, {
         waitUntil: "networkidle",
       });
 

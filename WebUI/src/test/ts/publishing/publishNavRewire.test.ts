@@ -22,13 +22,25 @@ describe("publish nav rewire (US8) — SPA cutover", () => {
     expect(text).not.toMatch(/views\.put\("publish",\s*"publish\.jsp"\)/);
   });
 
-  it("war/app/publish.jsp redirects to modern shell (Erlang S1)", () => {
-    const warPublish = resolve(__dirname, "../../../../war/app/publish.jsp");
-    const text = readFileSync(warPublish, "utf8");
-    expect(text).toContain("301");
-    expect(text).toContain("/cm/app/");
-    expect(text).toContain("view=publish");
-    expect(text).not.toContain("PercPublishMinuetView");
+  it("publish.jsp bridge hosts are retired; servlet+filter keep bookmark 301 (#8074)", () => {
+    // Pure React SPA wave: the publish.jsp stub (and the war mirror) are
+    // deleted. Bookmarks 301 to SPA Publish via the exact servlet mapping
+    // (PSRetiredPublishRedirect → ?view=publish) and the fallback filter.
+    for (const rel of [
+      "../../../main/webapp/cm/app/publish.jsp",
+      "../../../main/webapp/cm/pages/app/publish.jsp",
+      "../../../../war/app/publish.jsp",
+    ]) {
+      expect(existsSync(resolve(__dirname, rel)), rel).toBe(false);
+    }
+    const webXml = readFileSync(
+      resolve(__dirname, "../../../main/webapp/WEB-INF/web.xml"),
+      "utf8",
+    );
+    expect(webXml).toContain("PSRetiredPublishRedirect");
+    expect(webXml).toContain("/cm/app/publish.jsp");
+    expect(webXml).toContain("/cm/pages/app/publish.jsp");
+    expect(webXml).toContain("<param-value>publish</param-value>");
   });
 
   it("publishModern.jsp product host is removed (PR-8)", () => {

@@ -157,10 +157,84 @@ public class PSWebUiSpaFallbackFilterTest {
         "/cm/app/?view=arch&site=Site1",
         PSWebUiSpaFallbackFilter.buildRetiredJspRedirectLocation(
             "/cm/app/SiteArchitecture.jsp", "view=arch&site=Site1"));
-    assertNull(
-        PSWebUiSpaFallbackFilter.buildRetiredJspRedirectLocation("/cm/app/admin.jsp", null));
     assertNull(PSWebUiSpaFallbackFilter.buildRetiredJspRedirectLocation("/cm/app/home", null));
     assertNull(PSWebUiSpaFallbackFilter.buildRetiredJspRedirectLocation(null, "site=1"));
+  }
+
+  @Test
+  public void retiredPrimaryMountBridgesRedirectToSpaViews() {
+    // #8074: six primary PercModernUI.mount bridge hosts retired (app + pages trees).
+    assertEquals(
+        "/cm/app/?view=design",
+        PSWebUiSpaFallbackFilter.buildRetiredJspRedirectLocation("/cm/app/admin.jsp", null));
+    assertEquals(
+        "/cm/app/?view=design",
+        PSWebUiSpaFallbackFilter.buildRetiredJspRedirectLocation(
+            "/cm/pages/app/admin.jsp", ""));
+    assertEquals(
+        "/cm/app/?view=design&site=Site1",
+        PSWebUiSpaFallbackFilter.buildRetiredJspRedirectLocation(
+            "/cm/app/editTemplate.jsp", "site=Site1"));
+    assertEquals(
+        "/cm/app/?view=design",
+        PSWebUiSpaFallbackFilter.buildRetiredJspRedirectLocation(
+            "/cm/pages/app/editTemplate.jsp", null));
+    assertEquals(
+        "/cm/app/?view=publish",
+        PSWebUiSpaFallbackFilter.buildRetiredJspRedirectLocation("/cm/app/publish.jsp", null));
+    assertEquals(
+        "/cm/app/?view=publish",
+        PSWebUiSpaFallbackFilter.buildRetiredJspRedirectLocation(
+            "/cm/pages/app/publish.jsp", ""));
+    // Gadgets live on Home: section=gadgets default unless the bookmark
+    // already carries a section (mirrors ?view=dash).
+    assertEquals(
+        "/cm/app/?view=home&section=gadgets",
+        PSWebUiSpaFallbackFilter.buildRetiredJspRedirectLocation(
+            "/cm/app/dashboard.jsp", null));
+    assertEquals(
+        "/cm/app/?view=home&section=gadgets",
+        PSWebUiSpaFallbackFilter.buildRetiredJspRedirectLocation(
+            "/cm/pages/app/dashboard.jsp", ""));
+    assertEquals(
+        "/cm/app/?view=home&section=library",
+        PSWebUiSpaFallbackFilter.buildRetiredJspRedirectLocation(
+            "/cm/app/dashboard.jsp", "section=library"));
+    // Users live in AdminShell: tab=users default unless already present.
+    assertEquals(
+        "/cm/app/?view=admin&tab=users",
+        PSWebUiSpaFallbackFilter.buildRetiredJspRedirectLocation("/cm/app/users.jsp", null));
+    assertEquals(
+        "/cm/app/?view=admin&tab=users",
+        PSWebUiSpaFallbackFilter.buildRetiredJspRedirectLocation(
+            "/cm/pages/app/users.jsp", ""));
+    assertEquals(
+        "/cm/app/?view=admin&tab=roles",
+        PSWebUiSpaFallbackFilter.buildRetiredJspRedirectLocation(
+            "/cm/app/users.jsp", "tab=roles"));
+    assertEquals(
+        "/cm/app/?view=editor",
+        PSWebUiSpaFallbackFilter.buildRetiredJspRedirectLocation("/cm/app/webmgt.jsp", null));
+    assertEquals(
+        "/cm/app/?view=editor",
+        PSWebUiSpaFallbackFilter.buildRetiredJspRedirectLocation(
+            "/cm/pages/app/webmgt.jsp", ""));
+    // Incoming view= is forced to the SPA key; context-prefixed paths still match.
+    assertEquals(
+        "/cm/app/?view=admin&tab=users&site=Site1",
+        PSWebUiSpaFallbackFilter.buildRetiredJspRedirectLocation(
+            "/cm/app/Users.jsp", "view=users&site=Site1"));
+    assertEquals(
+        "/cm/app/?view=editor",
+        PSWebUiSpaFallbackFilter.buildRetiredJspRedirectLocation(
+            "/Rhythmyx/cm/app/webmgt.jsp", null));
+    assertTrue(PSWebUiSpaFallbackFilter.isRetiredDesignJsp("/cm/app/admin.jsp"));
+    assertTrue(PSWebUiSpaFallbackFilter.isRetiredPublishJsp("/cm/pages/app/publish.jsp"));
+    assertTrue(PSWebUiSpaFallbackFilter.isRetiredDashboardJsp("/cm/app/dashboard.jsp"));
+    assertTrue(PSWebUiSpaFallbackFilter.isRetiredUsersJsp("/cm/app/users.jsp"));
+    assertTrue(PSWebUiSpaFallbackFilter.isRetiredWebmgtJsp("/cm/app/webmgt.jsp"));
+    // admin.jsp is a Design redirect, not a workflow-admin redirect.
+    assertFalse(PSWebUiSpaFallbackFilter.isRetiredWorkflowAdminJsp("/cm/app/admin.jsp"));
   }
 
   @Test
@@ -208,7 +282,7 @@ public class PSWebUiSpaFallbackFilterTest {
     }
     // Untouched hosts still pass through; near-miss names are not false positives.
     assertNull(
-        PSWebUiSpaFallbackFilter.buildRetiredJspRedirectLocation("/cm/app/admin.jsp", null));
+        PSWebUiSpaFallbackFilter.buildRetiredJspRedirectLocation("/cm/app/console.jsp", null));
     assertNull(
         PSWebUiSpaFallbackFilter.buildRetiredJspRedirectLocation(
             "/cm/app/adminWorkflow.jspx", null));

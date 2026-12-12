@@ -29,6 +29,11 @@ import java.io.IOException;
  * <p>Jetty's {@code *.jsp} mapping still owns missing JSP files and 404s them. An exact servlet
  * mapping wins over the extension mapping so bookmarks such as {@code
  * /cm/app/siteArchitecture.jsp} 301 to SPA {@code ?view=} without shipping the JSP.
+ *
+ * <p>An optional {@code appendQuery} init-param ({@code name=value}) supplies a default the
+ * bookmark query lacks — e.g. {@code section=gadgets} for retired dashboard hosts (#8074) or
+ * {@code tab=users} for retired users hosts — mirroring {@link
+ * PSWebUiSpaFallbackFilter#withDefaultParam}.
  */
 public class PSRetiredJspRedirectServlet extends HttpServlet {
 
@@ -37,8 +42,14 @@ public class PSRetiredJspRedirectServlet extends HttpServlet {
   /** Init-param name for the SPA {@code view} key. */
   public static final String PARAM_VIEW = "view";
 
+  /** Init-param name for an optional {@code name=value} query default. */
+  public static final String PARAM_APPEND_QUERY = "appendQuery";
+
   /** SPA {@code view} key from {@code view} init-param; defaults to home if missing. */
   private String view = "home";
+
+  /** Optional {@code name=value} query default; null when unconfigured. */
+  private String appendQuery;
 
   /** Default constructor for servlet container instantiation. */
   public PSRetiredJspRedirectServlet() {}
@@ -48,6 +59,10 @@ public class PSRetiredJspRedirectServlet extends HttpServlet {
     String configured = getInitParameter(PARAM_VIEW);
     if (configured != null && !configured.isBlank()) {
       view = configured.trim();
+    }
+    String extra = getInitParameter(PARAM_APPEND_QUERY);
+    if (extra != null && !extra.isBlank() && extra.contains("=")) {
+      appendQuery = extra.trim();
     }
   }
 
@@ -62,7 +77,14 @@ public class PSRetiredJspRedirectServlet extends HttpServlet {
   }
 
   private void sendMoved(HttpServletRequest req, HttpServletResponse resp) {
-    String location = PSLegacyViewRedirect.buildLocation(view, req.getQueryString());
+    String qs = req.getQueryString();
+    if (appendQuery != null) {
+      int eq = appendQuery.indexOf('=');
+      qs =
+          PSWebUiSpaFallbackFilter.withDefaultParam(
+              qs, appendQuery.substring(0, eq), appendQuery.substring(eq + 1));
+    }
+    String location = PSLegacyViewRedirect.buildLocation(view, qs);
     location = PSWebUiSpaFallbackFilter.withContextPath(req.getContextPath(), location);
     resp.setStatus(HttpServletResponse.SC_MOVED_PERMANENTLY);
     resp.setHeader("Location", location);

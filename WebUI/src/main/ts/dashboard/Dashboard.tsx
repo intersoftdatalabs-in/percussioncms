@@ -22,8 +22,9 @@
  * a modern React/TypeScript implementation. Loads user's saved dashboard
  * layout and renders widgets accordingly.</p>
  *
- * <p>Features fallback to legacy dashboard via feature flag (URL param
- * {@code ?legacyDashboard=true}).</p>
+ * <p>Features fallback to the SPA Home route via feature flag (URL param
+ * {@code ?legacyDashboard=true}); the retired {@code dashboard.jsp} host 301s
+ * there as well (#8074).</p>
  */
 
 import React, { useEffect, useState, useCallback, useMemo } from "react";
@@ -215,13 +216,15 @@ export interface DashboardProps {
 /**
  * Dashboard gadget host — React widgets formerly shown on the peer dash page.
  * Product placement is Home → Gadgets (PR-7); this component remains reusable.
+ * The retired {@code dashboard.jsp} bookmark 301s to SPA Home (#8074), so the
+ * legacy fallback below resolves to the SPA Home route, never a shipped JSP.
  *
- * @param legacyDashboardUrl - Optional URL to legacy dashboard for fallback
+ * @param legacyDashboardUrl - Optional fallback URL (defaults to SPA Home)
  * @param userId - Optional user ID for loading/saving dashboard configuration
  * @param embedded - Home section embed (compact loading, no peer-page framing)
  */
 export const Dashboard: React.FC<DashboardProps> = ({
-  legacyDashboardUrl = "/cm/app/dashboard.jsp?legacy=true",
+  legacyDashboardUrl = "/cm/app/home",
   userId,
   embedded = false,
 }) => {
@@ -310,7 +313,8 @@ export const Dashboard: React.FC<DashboardProps> = ({
     []
   );
 
-  // Check for feature flag to use legacy dashboard
+  // Check for feature flag to reload SPA Home (retired dashboard.jsp
+  // bookmarks 301 here as well — #8074).
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
     if (params.get("legacyDashboard") === "true") {

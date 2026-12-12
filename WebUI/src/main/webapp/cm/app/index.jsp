@@ -4,6 +4,7 @@
 <%@ page import="com.percussion.user.data.PSCurrentUser" %>
 <%@ page import="com.percussion.user.service.impl.PSUserService" %>
 <%@ page import="com.percussion.webui.util.PSDefaultLandingView" %>
+<%@ page import="com.percussion.webui.util.PSDesignDeepLink" %>
 <%@ page import="com.percussion.webui.util.PSEditorHostRedirect" %>
 
 <%@ page import="com.percussion.utils.PSSpringBeanProvider" %>
@@ -65,15 +66,20 @@
     // Legacy full-page exits only. Modern views redirect to spa.jsp?entry=…
     // PR-7: dash is no longer legacy — gadgets live on Home (see dash → SPA below).
     // #3473: editor / editAsset are SPA (not webmgt.jsp / editAsset.jsp).
+    // #8074: no legacy JSP forwards remain — the six primary mount bridges
+    // (admin, editTemplate, users, webmgt, publish, dashboard) are retired;
+    // their ?view= keys map to SPA entries in buildSpaEntryRedirect below and
+    // their bookmark URLs 301 via PSRetiredJspRedirectServlet + filter.
     Map<String, String> legacyViews = new HashMap<String, String>();
-    // design → SPA entry=design (#3306); admin.jsp hard-redirects (editTemplate.jsp stays)
+    // design → SPA entry=design (#3306); admin.jsp retired (#8074)
     // arch / Architecture → SPA entry=architecture (#3094); siteArchitecture.jsp retired (#3587)
-    legacyViews.put("editTemplate", "editTemplate.jsp");
 
     // Modern SPA entries (query contract — never hash). *Modern.jsp is not product path.
     // "dash" is handled as SPA Home gadgets (PR-7 product lock).
     // "arch" / "architecture" → Architecture SPA shell (#3094).
     // "design" → Design SPA template library (#3306 / parent #2631).
+    // #8074: retired-bridge aliases — dashboard → Home, users → Admin,
+    // webmgt → Editor, editTemplate → Design.
     String[] spaViews = new String[]{
             "home",
             "publish",
@@ -87,7 +93,11 @@
             "navigation",
             "design",
             "dash",
-            "editor"
+            "editor",
+            "dashboard",
+            "users",
+            "webmgt",
+            "editTemplate"
     };
 
     // List of views requiring admin role.
@@ -102,7 +112,9 @@
             "workflow",
             "widgetbuilder",
             "developer",
-            "admin"
+            "admin",
+            "users",
+            "editTemplate"
     };
 
     // Subset of adminViews that Designer may open. Only consulted inside the
@@ -114,7 +126,8 @@
             "navigation",
             "publish",
             "widgetbuilder",
-            "developer"
+            "developer",
+            "editTemplate"
     };
 
     boolean isAdminView = (view != null && ArrayUtils.contains(adminViews, view));
@@ -248,7 +261,16 @@
             entry = "widget-builder";
         else if ("unavailable".equals(view))
             entry = "unavailable";
-        else if ("dash".equals(view))
+        else if ("users".equals(view))
+            // #8074: retired users.jsp bridge → unified Admin shell
+            entry = "admin";
+        else if ("webmgt".equals(view))
+            // #8074: retired webmgt.jsp bridge → SPA Editor host
+            entry = "editor";
+        else if ("editTemplate".equals(view))
+            // #8074: retired editTemplate.jsp bridge → Design template library
+            entry = "design";
+        else if ("dash".equals(view) || "dashboard".equals(view))
             // PR-7: former peer dashboard → Home gadgets (not spa entry=dashboard)
             entry = "home";
         else if ("workflow".equals(view))
@@ -273,8 +295,9 @@
         StringBuilder qs = new StringBuilder();
         qs.append("entry=").append(URLEncoder.encode(entry, "UTF-8"));
 
-        if ("dash".equals(view))
+        if ("dash".equals(view) || "dashboard".equals(view))
         {
+            // #8074: retired dashboard.jsp bridge defaults to Home gadgets (same as dash)
             qs.append("&section=").append(URLEncoder.encode("gadgets", "UTF-8"));
         }
         else if ("home".equals(view))
@@ -315,13 +338,16 @@
                 tab = "workflow";
             qs.append("&tab=").append(URLEncoder.encode(tab, "UTF-8"));
         }
-        else if ("admin".equals(view))
+        else if ("admin".equals(view) || "users".equals(view))
         {
             String tab = firstAllowlisted(
                     request.getParameter("tab"),
                     request.getParameter("section"),
                     ADMIN_TABS,
                     null);
+            if (tab == null && "users".equals(view))
+                // #8074: retired users.jsp bridge lands on the Admin users tab
+                tab = "users";
             if (tab != null)
                 qs.append("&tab=").append(URLEncoder.encode(tab, "UTF-8"));
         }
@@ -346,7 +372,7 @@
                 qs.append("&site=").append(URLEncoder.encode(site.trim(), "UTF-8"));
             }
         }
-        else if ("design".equals(view))
+        else if ("design".equals(view) || "editTemplate".equals(view))
         {
             // #3306: optional Design section (templates is the accepted list)
             String section = firstAllowlisted(
@@ -356,8 +382,21 @@
                     DESIGN_SECTION_ALIASES);
             if (section != null)
                 qs.append("&section=").append(URLEncoder.encode(section, "UTF-8"));
+            // #8074: retired editTemplate bridge → Design template library.
+            // Preserve the selected template from the legacy memento
+            // (?view=editTemplate bookmarks embed templateId/pageId/view JSON
+            // via PercNavigationManager.buildParams) or a direct templateId/id
+            // param, so the SPA opens the template instead of an unselected
+            // library. pageId/view are legacy-catalog concepts with no slice-1
+            // shell equivalent and are intentionally dropped (see PSDesignDeepLink).
+            String designTemplateId = PSDesignDeepLink.resolveDesignTemplateId(
+                    request.getParameter("templateId"),
+                    request.getParameter("id"),
+                    request.getParameter("memento"));
+            if (designTemplateId != null)
+                qs.append("&templateId=").append(URLEncoder.encode(designTemplateId, "UTF-8"));
         }
-        else if ("editor".equals(view))
+        else if ("editor".equals(view) || "webmgt".equals(view))
         {
             // #3473: leftover ?view=editor → React editor host (not webmgt.jsp)
             String contentId = PSEditorHostRedirect.parseContentId(

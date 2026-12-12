@@ -140,24 +140,109 @@ describe("PR-5 aggressive index.jsp SPA cutover (retained)", () => {
     }
   });
 
-  it("admin.jsp hard-redirects to SPA Design (#3306)", () => {
-    const hosts = [
-      resolve(webappRoot, "cm/app/admin.jsp"),
-      resolve(webappRoot, "cm/pages/app/admin.jsp"),
+  it("primary mount bridges are retired; filter+servlet keep bookmark 301 (#8074)", () => {
+    // Pure React SPA wave: admin/editTemplate → design, publish → publish,
+    // dashboard → home, users → admin, webmgt → editor.
+    const retired: Array<{ file: string; view: string }> = [
+      { file: "admin.jsp", view: "design" },
+      { file: "editTemplate.jsp", view: "design" },
+      { file: "publish.jsp", view: "publish" },
+      { file: "dashboard.jsp", view: "home" },
+      { file: "users.jsp", view: "admin" },
+      { file: "webmgt.jsp", view: "editor" },
     ];
-    for (const jsp of hosts) {
-      expect(existsSync(jsp), jsp).toBe(true);
-      const text = read(jsp);
-      expect(text).toMatch(/setStatus\s*\(\s*301\s*\)/);
-      expect(text).toContain("PSLegacyViewRedirect");
-      expect(text).toContain('buildLocation("design"');
-      expect(text).toContain("escapeHtmlAttribute");
-      expect(text).toContain("htmlTarget");
-      expect(text).toContain("Location");
-      expect(text).not.toMatch(/target\s*=\s*"\/cm\/app\/\?"\s*\+\s*qs/);
-      expect(text).not.toContain("PercTemplateLibraryWidget");
-      expect(text).not.toContain("perc-assigned-templates");
+    for (const { file } of retired) {
+      for (const tree of ["cm/app", "cm/pages/app"]) {
+        expect(existsSync(resolve(webappRoot, `${tree}/${file}`)), `${tree}/${file}`).toBe(
+          false,
+        );
+      }
+      expect(existsSync(resolve(__dirname, `../../../../war/app/${file}`)), `war/app/${file}`).toBe(
+        false,
+      );
     }
+    const filter = read(
+      resolve(
+        __dirname,
+        "../../../main/java/com/percussion/webui/filter/PSWebUiSpaFallbackFilter.java",
+      ),
+    );
+    for (const name of [
+      "isRetiredDesignJsp",
+      "isRetiredPublishJsp",
+      "isRetiredDashboardJsp",
+      "isRetiredUsersJsp",
+      "isRetiredWebmgtJsp",
+    ]) {
+      expect(filter).toContain(name);
+    }
+    const redirect = read(
+      resolve(
+        __dirname,
+        "../../../main/java/com/percussion/webui/util/PSEditorHostRedirect.java",
+      ),
+    );
+    for (const token of [
+      "admin.jsp",
+      "edittemplate.jsp",
+      "publish.jsp",
+      "dashboard.jsp",
+      "users.jsp",
+      "webmgt.jsp",
+    ]) {
+      expect(redirect).toContain(token);
+    }
+    const webXml = read(resolve(webappRoot, "WEB-INF/web.xml"));
+    expect(webXml).toContain("PSRetiredJspRedirectServlet");
+    for (const { file, view } of retired) {
+      expect(webXml).toContain(`/cm/app/${file}`);
+      expect(webXml).toContain(`/cm/pages/app/${file}`);
+      expect(webXml).toContain(`<param-value>${view}</param-value>`);
+    }
+    // No legacy JSP forwards remain in the dispatcher.
+    for (const indexPath of [appIndex, pagesIndex]) {
+      const text = read(indexPath);
+      expect(text).not.toMatch(/legacyViews\.put\(/);
+    }
+    // Retired-bridge ?view= aliases route to SPA entries.
+    const appText = read(appIndex);
+    for (const view of ["dashboard", "users", "webmgt", "editTemplate"]) {
+      expect(appText).toContain(`"${view}"`);
+    }
+    expect(appText).toMatch(/"dashboard"\.equals\(view\)/);
+    expect(appText).toMatch(/"users"\.equals\(view\)/);
+    expect(appText).toMatch(/"webmgt"\.equals\(view\)/);
+    expect(appText).toMatch(/"editTemplate"\.equals\(view\)/);
+    // Destination fidelity (Codex review): dashboard shares the dash Home
+    // gadgets branch, webmgt shares editor item-param forwarding, and users
+    // defaults to the Admin users tab.
+    expect(appText).toMatch(/"dash"\.equals\(view\) \|\| "dashboard"\.equals\(view\)/);
+    expect(appText).toMatch(/"editor"\.equals\(view\) \|\| "webmgt"\.equals\(view\)/);
+    expect(appText).toMatch(/"users"\.equals\(view\)\)[\s\S]*?tab = "users"/);
+    // #8074 fix: no dead early `else if ("dashboard") entry="home"` branch —
+    // dashboard must reach the shared dash gadgets section block below.
+    expect(appText).toMatch(
+      /if \("dash"\.equals\(view\) \|\| "dashboard"\.equals\(view\)\)[\s\S]*?gadgets/,
+    );
+    expect(appText.match(/"dashboard"\.equals\(view\)/g)).toHaveLength(2);
+    // #8074 fix: the admin tab branch must also fire for ?view=users so the
+    // users-tab default is reachable (not stranded inside admin-only code).
+    expect(appText).toMatch(/"admin"\.equals\(view\) \|\| "users"\.equals\(view\)/);
+    expect(appText.match(/"users"\.equals\(view\)/g)).toHaveLength(3);
+    // #8074 fix: ?view=editTemplate preserves the selected template — the
+    // legacy memento (or a direct templateId/id param) is translated to
+    // ?entry=design&templateId= via PSDesignDeepLink so the SPA opens the
+    // template instead of an unselected library.
+    expect(appText).toContain("PSDesignDeepLink");
+    expect(appText).toMatch(
+      /"design"\.equals\(view\) \|\| "editTemplate"\.equals\(view\)/,
+    );
+    expect(appText).toMatch(/resolveDesignTemplateId/);
+    expect(appText).toMatch(/"&templateId="\)/);
+    // Exact servlet mappings carry the same defaults for direct bookmarks.
+    expect(webXml).toContain("<param-name>appendQuery</param-name>");
+    expect(webXml).toContain("<param-value>section=gadgets</param-value>");
+    expect(webXml).toContain("<param-value>tab=users</param-value>");
   });
 
   it("siteArchitecture.jsp host is retired; filter keeps bookmark 301 (#3587)", () => {
@@ -428,6 +513,27 @@ describe("PR-5 aggressive index.jsp SPA cutover (retained)", () => {
 
   it("dual-tree index.jsp files stay aligned for SPA cutover", () => {
     expect(read(appIndex)).toBe(read(pagesIndex));
+  });
+
+  it("retired-bridge aliases stay behind the admin/designer role gates (#8074)", () => {
+    for (const indexPath of [appIndex, pagesIndex]) {
+      const text = read(indexPath);
+      const spa = extractStringArray(text, "spaViews");
+      const admin = extractStringArray(text, "adminViews");
+      const designer = extractStringArray(text, "designerViews");
+      // users/editTemplate are SPA entries but must stay role-gated so a
+      // non-Admin cannot reach entry=admin via ?view=users and a Contributor
+      // cannot reach entry=design via ?view=editTemplate.
+      expect(spa).toContain("users");
+      expect(spa).toContain("editTemplate");
+      expect(admin).toContain("users");
+      expect(admin).toContain("editTemplate");
+      expect(designer).toContain("editTemplate");
+      expect(designer).not.toContain("users");
+      // home / dash stay ungated (issue #3536).
+      expect(admin).not.toContain("home");
+      expect(admin).not.toContain("dash");
+    }
   });
 
   it("explorer is an ungated spaView (not adminViews) so Designer landings are not reset", () => {

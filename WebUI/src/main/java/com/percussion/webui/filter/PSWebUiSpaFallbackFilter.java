@@ -45,7 +45,10 @@ import java.util.Set;
  * <p>Retired Architecture hosts {@code /cm/app/siteArchitecture.jsp} and {@code
  * /cm/pages/app/siteArchitecture.jsp} are not shipped (#3587). GET bookmarks 301 to SPA {@code
  * ?view=arch} so operators keep the old URL. Retired {@code editAsset.jsp} hosts (#3473) 301 to
- * {@code ?view=editor}, which the dispatcher maps to {@code spa.jsp?entry=editor}.
+ * {@code ?view=editor}, which the dispatcher maps to {@code spa.jsp?entry=editor}. Retired primary
+ * mount bridges (#8074) — {@code admin.jsp}/{@code editTemplate.jsp} to design, {@code
+ * publish.jsp} to publish, {@code dashboard.jsp} to home, {@code users.jsp} to admin, {@code
+ * webmgt.jsp} to editor — 301 the same way via exact servlet mappings plus this filter.
  *
  * <p>Misplaced editor/chrome images under {@code /cm/app/images/**} or {@code
  * /cm/pages/app/images/**} are remapped to {@code /cm/images/**} so those URLs return 200 instead
@@ -184,7 +187,8 @@ public class PSWebUiSpaFallbackFilter implements Filter {
 
   /**
    * 301 Location for retired classic JSP bookmarks (#3587 Architecture, #3473 editAsset, #6095
-   * legacy workflow/admin hosts, #6140 scheduler console, #6139 workflow dialog panes).
+   * legacy workflow/admin hosts, #6140 scheduler console, #6139 workflow dialog panes, #8074
+   * primary mount bridges).
    *
    * <p>The JSP hosts are no longer in the WAR. Bookmarks still land on the SPA via {@link
    * PSLegacyViewRedirect}. Other JSPs return {@code null} (pass through).
@@ -214,7 +218,52 @@ public class PSWebUiSpaFallbackFilter implements Filter {
     if (PSEditorHostRedirect.isRetiredWorkflowDialogJsp(lower)) {
       return PSLegacyViewRedirect.buildLocation("editor", queryString);
     }
+    if (PSEditorHostRedirect.isRetiredDesignJsp(lower)) {
+      return PSLegacyViewRedirect.buildLocation("design", queryString);
+    }
+    if (PSEditorHostRedirect.isRetiredPublishJsp(lower)) {
+      return PSLegacyViewRedirect.buildLocation("publish", queryString);
+    }
+    if (PSEditorHostRedirect.isRetiredDashboardJsp(lower)) {
+      // PR-7: gadgets live on Home; default section=gadgets when the bookmark
+      // carries no section (mirrors the ?view=dash dispatcher branch, #8074).
+      return PSLegacyViewRedirect.buildLocation(
+          "home", withDefaultParam(queryString, "section", "gadgets"));
+    }
+    if (PSEditorHostRedirect.isRetiredUsersJsp(lower)) {
+      // #8074: users live in AdminShell; default tab=users when absent.
+      return PSLegacyViewRedirect.buildLocation(
+          "admin", withDefaultParam(queryString, "tab", "users"));
+    }
+    if (PSEditorHostRedirect.isRetiredWebmgtJsp(lower)) {
+      return PSLegacyViewRedirect.buildLocation("editor", queryString);
+    }
     return null;
+  }
+
+  /**
+   * Query string with a {@code name=value} default prepended when no {@code name=} parameter is
+   * present. Preserves an explicit caller value (e.g. a {@code section=} the bookmark already
+   * carries); never null.
+   *
+   * @param queryString raw query without {@code ?}; may be null
+   * @param name parameter name to default; never null
+   * @param value default value; never null
+   * @return defaulted query string
+   */
+  public static String withDefaultParam(String queryString, String name, String value) {
+    String extra = name + "=" + value;
+    if (queryString == null || queryString.isEmpty()) {
+      return extra;
+    }
+    for (String pair : queryString.split("&")) {
+      int eq = pair.indexOf('=');
+      String key = eq < 0 ? pair : pair.substring(0, eq);
+      if (key.equalsIgnoreCase(name)) {
+        return queryString;
+      }
+    }
+    return extra + "&" + queryString;
   }
 
   /**
@@ -233,6 +282,46 @@ public class PSWebUiSpaFallbackFilter implements Filter {
    */
   static boolean isRetiredWorkflowAdminJsp(String lowerPath) {
     return PSEditorHostRedirect.isRetiredWorkflowAdminJsp(lowerPath);
+  }
+
+  /**
+   * True when {@code lowerPath} is a retired primary mount-bridge Design JSP (#8074): {@code
+   * admin.jsp} or {@code editTemplate.jsp} in the app or pages tree. Bookmarks 301 to SPA Design.
+   */
+  static boolean isRetiredDesignJsp(String lowerPath) {
+    return PSEditorHostRedirect.isRetiredDesignJsp(lowerPath);
+  }
+
+  /**
+   * True when {@code lowerPath} is the retired {@code publish.jsp} bridge JSP (#8074, app or pages
+   * tree). Bookmarks 301 to SPA Publish.
+   */
+  static boolean isRetiredPublishJsp(String lowerPath) {
+    return PSEditorHostRedirect.isRetiredPublishJsp(lowerPath);
+  }
+
+  /**
+   * True when {@code lowerPath} is the retired {@code dashboard.jsp} bridge JSP (#8074, app or
+   * pages tree). Gadgets live on SPA Home (PR-7); bookmarks 301 to {@code ?view=home}.
+   */
+  static boolean isRetiredDashboardJsp(String lowerPath) {
+    return PSEditorHostRedirect.isRetiredDashboardJsp(lowerPath);
+  }
+
+  /**
+   * True when {@code lowerPath} is the retired {@code users.jsp} bridge JSP (#8074, app or pages
+   * tree). User/role management lives in SPA Admin; bookmarks 301 to {@code ?view=admin}.
+   */
+  static boolean isRetiredUsersJsp(String lowerPath) {
+    return PSEditorHostRedirect.isRetiredUsersJsp(lowerPath);
+  }
+
+  /**
+   * True when {@code lowerPath} is the retired {@code webmgt.jsp} bridge JSP (#8074, app or pages
+   * tree). Page editing lives in the SPA Editor host; bookmarks 301 to {@code ?view=editor}.
+   */
+  static boolean isRetiredWebmgtJsp(String lowerPath) {
+    return PSEditorHostRedirect.isRetiredWebmgtJsp(lowerPath);
   }
 
   /**

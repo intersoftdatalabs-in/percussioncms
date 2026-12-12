@@ -14,8 +14,9 @@ administrators list existing templates, **create new templates**, and **delete**
 using the public REST catalog (`/services/templates`). Create and delete do **not** author
 Widget definition XML.
 
-In Percussion CMS 8.2 the primary template-list entry is the SPA shell. The classic
-`admin.jsp` Design page and `?view=design` bookmarks hard-redirect into the SPA.
+In Percussion CMS 8.2 the primary template-list entry is the SPA shell. The retired
+classic hosts (`admin.jsp`, `editTemplate.jsp`) and `?view=design|editTemplate`
+bookmarks 301-redirect into the SPA (#8074).
 
 ## Open Design (SPA)
 
@@ -24,10 +25,11 @@ In Percussion CMS 8.2 the primary template-list entry is the SPA shell. The clas
    library). Design is not a top-nav item. You can also open:
    - Query contract: `spa.jsp?entry=design&section=templates`
    - Path route: `/cm/app/design` or `/cm/app/design/templates`
-   - Legacy bookmarks: `/cm/app/?view=design` and `/cm/app/admin.jsp` always
-     redirect here. `admin.jsp` forces `view=design` (a bookmark such as
-     `admin.jsp?view=admin` still opens Design, not Admin). The classic CM1
-     Design list is not a product entry for these bookmarks.
+   - Legacy bookmarks: `/cm/app/?view=design`, `/cm/app/admin.jsp`, and
+     `/cm/app/editTemplate.jsp` always redirect here. The retired hosts force
+     `view=design` (a bookmark such as `admin.jsp?view=admin` still opens
+     Design, not Admin). The classic CM1 Design list is not a product entry
+     for these bookmarks.
 3. The **Templates** tab lists assembly templates (label, name, id, description).
    The shell loads under the same product top nav as Explorer, Navigation, Developer, Publish, and Admin.
 
@@ -293,9 +295,12 @@ re-sent.
 For the built-in **Velocity snippet library** (AS-09 insert into source), use
 **Developer → Templates** — see [Developer Templates](id:admin-developer-templates).
 
-The visual layout editor may still open residual classic hosts (`editTemplate.jsp` and
-related upgrade-only JSPs) until those flows are signed off on the SPA. Bookmarks to the
-**list** still land on the SPA.
+The retired `editTemplate.jsp` host 301-redirects to this SPA shell (#8074);
+visual layout editing continues in the SPA template editor. Bookmarks to the
+**list** still land on the SPA, and template-editor bookmarks keep their
+selection: the legacy `memento` (or a direct `templateId` parameter) is
+translated to `spa.jsp?entry=design&templateId=`, so the SPA opens the same
+template instead of an unselected library.
 
 ### Stale-assembly warning banner
 

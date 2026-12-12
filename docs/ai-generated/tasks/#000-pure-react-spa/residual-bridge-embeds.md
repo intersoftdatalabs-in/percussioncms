@@ -15,14 +15,27 @@ Prefer SPA routes/dialogs; when a surface is accepted in React, **delete** its r
 
 |              Host (cm/app, often mirrored under cm/pages/app)               |                   Component(s)                   |             Elimination path              |
 |-----------------------------------------------------------------------------|--------------------------------------------------|-------------------------------------------|
-| `admin.jsp` (Design legacy)                                                 | `ContentExplorerShell`                           | Design SPA or retire exit                 |
 | `adminWorkflow.jsp`                                                         | `ContentExplorerShell`                           | SPA workflow already; remove classic page |
-| `editAsset.jsp` / `editTemplate.jsp`                                        | `ContentExplorerShell`                           | Editor SPA wave                           |
-| `users.jsp`                                                                 | `ContentExplorerShell`                           | SPA users / admin                         |
+| `editAsset.jsp`                                                             | `ContentExplorerShell`                           | Editor SPA wave                           |
 | `assetPickerModern.jsp` / `pagePickerModern.jsp` / `folderPickerModern.jsp` | `ContentBrowser`                                 | SPA dialogs from openers                  |
 | `searchModern.jsp`                                                          | `SearchPanel`                                    | SPA search                                |
 | `actionMenuModern.jsp`                                                      | `ActionToolbar`, `ContextMenu`                   | SPA explorer chrome                       |
 | `us7AdvancedModern.jsp`                                                     | Clipboard / wizards / dependency / relationships | SPA advanced tools                        |
+
+## Retired (#8074 — no bridge, no host)
+
+The six primary `PercModernUI.mount` bridges are deleted (app + pages + war
+trees). Bookmark URLs 301 to native SPA routes via `PSRetiredJspRedirectServlet`
++ `PSWebUiSpaFallbackFilter`; `?view=` aliases (`dashboard`, `users`,
+`webmgt`, `editTemplate`) route to SPA entries in `cm/app/index.jsp`.
+
+|              Retired host               |        SPA landing         |
+|-----------------------------------------|----------------------------|
+| `admin.jsp` / `editTemplate.jsp`        | SPA Design (`entry=design`) |
+| `publish.jsp`                           | SPA Publish (`entry=publish`) |
+| `dashboard.jsp`                         | SPA Home (`entry=home`)     |
+| `users.jsp`                             | SPA Admin (`entry=admin`)    |
+| `webmgt.jsp`                            | SPA Editor (`entry=editor`)  |
 
 ## Eliminated (#8075 slice 1)
 

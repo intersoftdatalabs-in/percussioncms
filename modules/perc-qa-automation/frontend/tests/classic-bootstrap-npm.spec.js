@@ -26,7 +26,7 @@
  * <p>Covers the vendored-copy removal: the Bootstrap 4.6.2 tree (EOL January
  * 2023) under cm/jslib, cm/vendor/js/legacy, and war/jslib was deleted, and
  * classic pages that include {@code cm/app/includes/common_js.jsp}
- * (dashboard, adminWorkflow, webmgt, …) now load Bootstrap 5 from the same
+ * (importTemplate, …) now load Bootstrap 5 from the same
  * stable versionless jslib URLs, served out of npm
  * (bootstrap ^5.3.8, Dependabot-tracked in
  * {@code WebUI/src/main/frontend/package.json}) via the generated-webui
@@ -34,6 +34,11 @@
  * ({@code $.fn.modal}, {@code $.fn.tooltip}, …) are bridged by the
  * {@code /cm/assets/js/bootstrap5-compat.js} shim loaded right after the
  * bundle in those pages.</p>
+ * <p>#8074 host note: the retired dashboard.jsp bookmark 301s to SPA Home, so page-load
+ * coverage moved to importTemplate.jsp — the surviving classic host including common_js.jsp.
+ * Dashboard gadget-tray markers elsewhere in this spec predate the retirement and no longer
+ * fire on this host; the jslib failure scoping below is unchanged.</p>
+ *
  */
 
 const { test, expect } = require("@playwright/test");
@@ -49,7 +54,7 @@ const SHIM_SERVED = ["/Rhythmyx/cm/assets/js/bootstrap5-compat.js"];
 
 test.describe("Classic-UI Bootstrap 5 from npm (issue #5661)", () => {
   test(
-    "dashboard loads npm Bootstrap 5 with zero jslib 404s @ui",
+    "importTemplate host loads npm Bootstrap 5 with zero jslib 404s @ui",
     { tag: ["@classic-ui", "@ui"] },
     async ({ page }) => {
       test.setTimeout(120_000);
@@ -83,7 +88,7 @@ test.describe("Classic-UI Bootstrap 5 from npm (issue #5661)", () => {
       });
 
       await loginAsAdmin(page);
-      await page.goto(`${BASE_URL}/Rhythmyx/cm/app/dashboard.jsp`, {
+      await page.goto(`${BASE_URL}/Rhythmyx/cm/app/importTemplate.jsp`, {
         waitUntil: "networkidle",
       });
 
@@ -99,12 +104,12 @@ test.describe("Classic-UI Bootstrap 5 from npm (issue #5661)", () => {
           typeof window.jQuery.fn.tooltip === "function",
       }));
 
-      expect(flags.bootstrap, "npm Bootstrap 5 missing on dashboard").toBe(
+      expect(flags.bootstrap, "npm Bootstrap 5 missing on the importTemplate host").toBe(
         true,
       );
       expect(
         flags.jqueryBridge,
-        "bootstrap5-compat jQuery bridge missing on dashboard",
+        "bootstrap5-compat jQuery bridge missing on the importTemplate host",
       ).toBe(true);
 
       expect(
@@ -147,7 +152,7 @@ test.describe("Classic-UI Bootstrap 5 from npm (issue #5661)", () => {
   );
 
   // #6095 FR-002: legacy adminWorkflow.jsp host retired (301 to SPA Admin);
-  // classic Bootstrap page-load coverage remains on dashboard.jsp above.
+  // classic Bootstrap page-load coverage remains on importTemplate.jsp above.
 
   test(
     "branded 404 page loads npm Bootstrap 5 CSS, never the retired 4.0.0 copy @ui",

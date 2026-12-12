@@ -52,16 +52,20 @@ const { expectNoSeriousA11yViolations } = require("./helpers/a11y");
  */
 const SHELLS = [
   {
-    name: "webmgt (primary editor)",
+    name: "webmgt (retired primary editor bridge)",
+    // #8074: webmgt.jsp 301s to the SPA Editor host (not explorer mount).
     path: "/Rhythmyx/cm/app/webmgt.jsp",
-    asserted: true, // T031 complete on 2026-07-19
-    expectModernShell: true, // modern explorer mounts in the main panel
+    asserted: true, // T031 complete on 2026-07-19; bridge retired #8074
+    expectModernShell: false,
+    expectEditorSpa: true,
   },
   {
-    name: "dashboard",
+    name: "dashboard (retired primary bridge)",
+    // #8074: dashboard.jsp 301s to SPA Home gadgets (not explorer mount).
     path: "/Rhythmyx/cm/app/dashboard.jsp",
-    asserted: true, // T031 complete on 2026-07-19
-    expectModernShell: true,
+    asserted: true, // T031 complete on 2026-07-19; bridge retired #8074
+    expectModernShell: false,
+    expectHomeSpa: true,
   },
   {
     name: "admin",
@@ -80,10 +84,12 @@ const SHELLS = [
     expectEditorSpa: true,
   },
   {
-    name: "editTemplate",
+    name: "editTemplate (retired primary bridge)",
+    // #8074: editTemplate.jsp 301s to SPA Design (not explorer mount).
     path: "/Rhythmyx/cm/app/editTemplate.jsp",
-    asserted: true, // T031 complete on 2026-07-19
-    expectModernShell: true,
+    asserted: true, // T031 complete on 2026-07-19; bridge retired #8074
+    expectModernShell: false,
+    expectDesignSpa: true,
   },
   {
     name: "adminWorkflow",
@@ -119,10 +125,12 @@ const SHELLS = [
     expectAdminSpa: true,
   },
   {
-    name: "users",
+    name: "users (retired primary bridge)",
+    // #8074: users.jsp 301s to SPA Admin users tab (not explorer mount).
     path: "/Rhythmyx/cm/app/users.jsp",
-    asserted: true, // T031 complete on 2026-07-19
-    expectModernShell: true,
+    asserted: true, // T031 complete on 2026-07-19; bridge retired #8074
+    expectModernShell: false,
+    expectAdminSpa: true,
   },
   {
     name: "siteArchitecture",
@@ -185,13 +193,21 @@ test.describe("US6 hard cut — no miller-column Finder chrome (SC-006)", () => 
       }
       if (shell.expectDesignSpa) {
         // #3306: admin.jsp → SPA Design template library (multi-hop redirect)
+        // #8074: editTemplate.jsp → SPA Design template library
         await expect(page.getByTestId("perc-design-shell")).toBeVisible({
           timeout: 30_000,
         });
       }
       if (shell.expectEditorSpa) {
         // #3473: editAsset.jsp bookmark → React Content Editor host
+        // #8074: webmgt.jsp bookmark → SPA Editor host
         await expect(page.getByTestId("editor-host")).toBeVisible({
+          timeout: 30_000,
+        });
+      }
+      if (shell.expectHomeSpa) {
+        // PR-7 / #8074: dashboard.jsp bookmark → SPA Home gadgets
+        await expect(page.getByTestId("home-shell")).toBeVisible({
           timeout: 30_000,
         });
       }
@@ -205,31 +221,24 @@ test.describe("US6 hard cut — cutover inventory evidence (FR-022)", () => {
     await loginAsAdmin(page);
   });
 
-  test("primary-nav entry points are modern-only after US6", async ({
+  test("retired primary bridges land on SPA shells, never Finder (FR-022)", async ({
     page,
   }) => {
-    // After T031 (webmgt.jsp rewired to mount ContentExplorerShell,
-    // STOP including miller Finder for primary exploration), the
-    // hard-cut evidence is the absence of any Finder widget in the
-    // primary nav region. For webmgt, the page still has an editor
-    // iframe (that's T031's intentional split), so the assertion is
-    // scoped to the Finder chrome.
+    // #8074: the primary bridges are gone — webmgt.jsp 301s to the SPA
+    // Editor host. The hard-cut evidence is the redirect target (SPA
+    // shell, no Finder chrome), not an explorer mount on a retired JSP.
     await page.goto(`${BASE_URL}/Rhythmyx/cm/app/webmgt.jsp?_=${Date.now()}`, {
       waitUntil: "networkidle",
     });
 
     // Do not treat a login snapshot as a pass: wait for the signed-in
-    // explorer mount, then assert miller Finder chrome is gone.
-    await expect(
-      page.locator('[data-testid="content-explorer-shell"]'),
-    ).toBeVisible({ timeout: 15_000 });
+    // SPA shell, then assert miller Finder chrome is gone.
+    await expect(page.getByTestId("editor-host")).toBeVisible({
+      timeout: 30_000,
+    });
 
     // The legacy Finder exposes a specific DOM signature (`.perc-mcol`).
-    // After T031, only the legacy Finder chrome is gone — the modern
-    // ContentExplorerShell mounts in its place. The `#perc-web-management`
-    // wrapper div is intentionally retained (it hosts the modern explorer
-    // in webmgt), so the per-shell loop no longer asserts on it; the
-    // cutover-inventory block uses the same scoped assertion.
+    // The retired bridge redirects to the SPA host, so none is present.
     await expect(page.locator(".perc-mcol")).toHaveCount(0);
   });
 

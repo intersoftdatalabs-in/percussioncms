@@ -77,23 +77,6 @@ const SURFACE_TAGS = Object.freeze([
 ]);
 
 /**
- * Classic Finder shell URL (dashboard still loads finder_js + Actions menu).
- * Cache-bust query avoids stale dashboard chrome after deploy.
- *
- * @param {string} baseUrl CMS base (no trailing slash required)
- * @param {number} [nowMs]
- * @returns {string}
- */
-function classicFinderDashboardUrl(baseUrl, nowMs) {
-  const base = String(baseUrl || "").replace(/\/+$/, "");
-  const ts =
-    nowMs != null && Number.isFinite(Number(nowMs))
-      ? Number(nowMs)
-      : Date.now();
-  return `${base}/Rhythmyx/cm/app/dashboard.jsp?_=${ts}`;
-}
-
-/**
  * True when a finder control class list looks enabled (not permanently disabled).
  * Matches #2207 enablement polling: ui-enabled present or ui-disabled absent.
  *
@@ -452,7 +435,6 @@ function chooseRestoreOrEmptyBranch(flags = {}) {
 module.exports = {
   SELECTORS,
   SURFACE_TAGS,
-  classicFinderDashboardUrl,
   isFinderControlEnabled,
   normalizeFinderPathInput,
   finderPathSegments,

@@ -2967,7 +2967,7 @@ describe("classic-UI tree widgets from npm (issue #5662)", () => {
  *      (NPM_LIBRARY_MAPPINGS), covering both the full bundle and the
  *      non-bundle bootstrap.js used by shared-common-minuet.js.
  *   2. Directly loaded jslib URLs are present in STANDALONE_NPM_COPIES and
- *      marked required (common_js.jsp, dashboard.jsp, test/logs.jsp).
+ *      marked required (common_js.jsp, importTemplate.jsp, test/logs.jsp).
  *   3. Synced bytes are byte-identical to the npm dist files and carry the
  *      Bootstrap 5 banner (not the deleted 4.6.2).
  *   4. The deleted 4.6.2 vendored files resolve nowhere (no mapping, no
@@ -3061,10 +3061,10 @@ describe("classic-UI Bootstrap 5 from npm (issue #5661)", () => {
  * and the CC-BY-4.0 webfonts shipped with no explicit redistribution nod.
  * The single npm 5.15.4 (5.x-final, exact-pinned in frontend package.json:
  * 6.x renames the `Font Awesome 5` font families the delivery widget CSS
- * references) is now the only FontAwesome source. Classic pages
- * (dashboard/editTemplate/importTemplate/pageNotFound/users/webmgt.jsp in
- * both cm/app and cm/pages/app, plus PercMobilePreview.js) load only
- * all.css at the stable versionless jslib URL and use FA5-native
+ * references) is now the only FontAwesome source. Remaining classic pages
+ * (importTemplate/pageNotFound.jsp in both cm/app and cm/pages/app — #8074
+ * retired dashboard/editTemplate/users/webmgt.jsp — plus PercMobilePreview.js)
+ * load only all.css at the stable versionless jslib URL and use FA5-native
  * `fas fa-*` classes, so the `.css` + `../webfonts/` sibling layout is
  * preserved by the generated-webui overlay. The vendored JS pair had zero
  * in-repo consumers (no bundle config or page loads it) and the npm 5.15.4
@@ -3158,19 +3158,13 @@ describe("classic-UI FontAwesome from npm (issue #6321)", () => {
     ...FA_WEBFONTS.map((w) => w.dest),
   ];
 
+  // #8074: dashboard/editTemplate/users/webmgt retired — remaining classic
+  // hosts keep loading the stable versionless all.css URL.
   const FA_JSP_CONSUMERS = [
-    "app/dashboard.jsp",
-    "app/editTemplate.jsp",
     "app/importTemplate.jsp",
     "app/pageNotFound.jsp",
-    "app/users.jsp",
-    "app/webmgt.jsp",
-    "pages/app/dashboard.jsp",
-    "pages/app/editTemplate.jsp",
     "pages/app/importTemplate.jsp",
     "pages/app/pageNotFound.jsp",
-    "pages/app/users.jsp",
-    "pages/app/webmgt.jsp",
   ];
   const FA_STABLE_URL =
     "/cm/jslib/profiles/3x/libraries/fontawesome/css/all.css";
@@ -3346,18 +3340,11 @@ describe("classic-UI jQuery-UI smoothness theme from npm (issue #7381)", () => {
     })),
   ];
 
-  // Four legacy JSPs (+ pages twins) plus the PercPageModel.js twins that
-  // inject the theme <link> into preview documents.
-  const THEME_CONSUMERS = [
-    "app/editTemplate.jsp",
-    "app/users.jsp",
-    "app/webmgt.jsp",
-    "app/dashboard.jsp",
-    "pages/app/editTemplate.jsp",
-    "pages/app/users.jsp",
-    "pages/app/webmgt.jsp",
-    "pages/app/dashboard.jsp",
-  ];
+  // #8074: the four legacy theme JSPs (editTemplate/users/webmgt/dashboard
+  // + pages twins) are retired. No shipped JSP consumes the npm theme link;
+  // the PercPageModel.js twins that inject the theme <link> into preview
+  // documents remain covered below.
+  const THEME_CONSUMERS = [];
   const THEME_JS_CONSUMERS = [
     "models/PercPageModel.js",
     "app/js/legacy/models/PercPageModel.js",

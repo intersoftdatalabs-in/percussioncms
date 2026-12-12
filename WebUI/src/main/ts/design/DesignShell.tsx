@@ -41,6 +41,12 @@ export function normalizeDesignSection(
 export interface DesignShellProps {
   initialSection?: DesignSection | string;
   /**
+   * Template to open on mount — the retired editTemplate bridge selection
+   * (#8074), translated to {@code ?entry=design&templateId=} by the dispatcher.
+   * When the id is unknown to the library the list still renders (no crash).
+   */
+  initialTemplateId?: string | null;
+  /**
    * When true (SPA AppLayout), shell is under product chrome — tighter padding.
    */
   embedded?: boolean;
@@ -64,6 +70,7 @@ const tabStyle = (active: boolean): React.CSSProperties => ({
  */
 export const DesignShell: React.FC<DesignShellProps> = ({
   initialSection = "templates",
+  initialTemplateId = null,
   embedded = false,
 }) => {
   const [active, setActive] = useState<DesignSection>(() =>
@@ -129,7 +136,9 @@ export const DesignShell: React.FC<DesignShellProps> = ({
         aria-labelledby={`tab-design-${active}`}
         data-testid={`panel-design-${active}`}
       >
-        {active === "templates" ? <TemplateLibraryPanel /> : null}
+        {active === "templates" ? (
+          <TemplateLibraryPanel initialSelected={initialTemplateId} />
+        ) : null}
       </div>
     </div>
   );

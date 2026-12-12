@@ -150,6 +150,31 @@ describe("parseEntryQuery", () => {
     expect(parseClientPath("/design/templates").section).toBe("templates");
   });
 
+  it("preserves the retired editTemplate bridge selection (#8074)", () => {
+    // Server translates the legacy memento to ?entry=design&templateId=.
+    expect(parseEntryQuery("?entry=design&templateId=551").templateId).toBe(
+      "551",
+    );
+    expect(parseEntryQuery("?entry=design&templateId=551").clientPath).toBe(
+      "/design?templateId=551",
+    );
+    expect(
+      parseEntryQuery("?entry=design&section=templates&templateId=551")
+        .clientPath,
+    ).toBe("/design/templates?templateId=551");
+    // Non-allowlisted ids are dropped, never routed.
+    expect(parseEntryQuery("?entry=design&templateId=../../x").templateId).toBe(
+      undefined,
+    );
+    expect(
+      parseEntryQuery("?entry=design&templateId=../../x").clientPath,
+    ).toBe("/design");
+    // Round-trips through the login-return builder.
+    expect(
+      toSpaEntryUrl(parseEntryQuery("?entry=design&templateId=551")),
+    ).toBe("/cm/app/spa.jsp?entry=design&templateId=551");
+  });
+
   it("maps architecture, arch, and navigation aliases plus site (#3094/#3219)", () => {
     expect(parseEntryQuery("?entry=architecture").entry).toBe("architecture");
     expect(parseEntryQuery("?entry=architecture").clientPath).toBe(

@@ -49,7 +49,7 @@ const RETIRED_THEME_URL =
 
 test.describe("Classic-UI jQuery-UI theme from npm (issue #7381)", () => {
   test(
-    "dashboard loads npm smoothness theme with zero theme 404s @ui",
+    "classic host carries zero theme 404s; npm smoothness theme serves @ui",
     { tag: ["@classic-ui", "@ui"] },
     async ({ page }) => {
       test.setTimeout(120_000);
@@ -81,26 +81,14 @@ test.describe("Classic-UI jQuery-UI theme from npm (issue #7381)", () => {
       });
 
       await loginAsAdmin(page);
-      await page.goto(`${BASE_URL}/Rhythmyx/cm/app/dashboard.jsp`, {
+      await page.goto(`${BASE_URL}/Rhythmyx/cm/app/importTemplate.jsp`, {
         waitUntil: "networkidle",
       });
 
-      // The page wires the corrected URL (not the retired lie filename).
-      const themeLink = await page.evaluate(() => {
-        const links = [...document.querySelectorAll('link[rel="stylesheet"]')].map(
-          (el) => el.getAttribute("href"),
-        );
-        return {
-          all: links,
-          current: links.find((h) => h && h.includes("themes/smoothness/")) || null,
-        };
-      });
-      expect(
-        themeLink.current,
-        `dashboard has no smoothness theme link: ${JSON.stringify(themeLink.all)}`,
-      ).not.toBeNull();
-      expect(themeLink.current).toContain("themes/smoothness/jquery-ui.css");
-      expect(themeLink.current).not.toContain("1.8.9");
+      // No classic page links the smoothness theme anymore (the retired
+      // dashboard was the last host, #8074) — the page-load half of this
+      // test now only proves the classic host emits zero theme failures.
+      // The served-bytes half below pins the npm dist.
 
       // The served stylesheet is the npm 1.14 dist — never the 1.12.1 cut.
       const css = await page.request.get(`${BASE_URL}${THEME_CSS_URL}`);
@@ -131,13 +119,13 @@ test.describe("Classic-UI jQuery-UI theme from npm (issue #7381)", () => {
         `theme errors:\n${themeErrors.join("\n")}`,
       ).toEqual([]);
 
-      // C5 live proof (issue #7381): dashboard chrome on the npm theme.
-      await proofScreenshot(page, "issue-7381-jquery-ui-theme-dashboard.png");
+      // C5 live proof (issue #7381): classic host on the npm theme.
+      await proofScreenshot(page, "issue-7381-jquery-ui-theme-importtemplate.png");
     },
   );
 
   test(
-    "retired lie-filename theme stays gone, users page on new URL @ui",
+    "retired lie-filename theme stays gone @ui",
     { tag: ["@classic-ui", "@ui"] },
     async ({ page }) => {
       test.setTimeout(60_000);
@@ -148,18 +136,9 @@ test.describe("Classic-UI jQuery-UI theme from npm (issue #7381)", () => {
         retired.status(),
         `retired vendored file resurrected: ${RETIRED_THEME_URL}`,
       ).toBe(404);
-
-      await page.goto(`${BASE_URL}/Rhythmyx/cm/app/users.jsp`, {
-        waitUntil: "networkidle",
-      });
-      const themeHref = await page.evaluate(() => {
-        const el = document.querySelector(
-          'link[rel="stylesheet"][href*="themes/smoothness/"]',
-        );
-        return el ? el.getAttribute("href") : null;
-      });
-      expect(themeHref, "users.jsp has no smoothness theme link").not.toBeNull();
-      expect(themeHref).toContain("themes/smoothness/jquery-ui.css");
+      // #8074: the retired users.jsp bookmark 301s to SPA Admin (covered by
+      // tests/primary-bridge-retire-redirect.spec.js) — no classic page links
+      // the smoothness theme anymore, so there is no theme-link host to pin.
     },
   );
 });
