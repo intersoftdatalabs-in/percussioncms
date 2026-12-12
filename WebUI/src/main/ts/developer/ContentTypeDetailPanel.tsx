@@ -551,6 +551,34 @@ export function withoutRetiredContentTypeDesignGaps(
   );
 }
 
+/**
+ * Builds a same-origin {@code /Rhythmyx/...} preview URL for a specified content-type
+ * icon value, encoding every path segment and rejecting traversal, backslashes, or
+ * scheme-like colons so DOM text cannot be reinterpreted as unsafe HTML/URLs.
+ */
+export function safeContentTypeIconPreviewSrc(rawValue: string): string | null {
+  const trimmed = rawValue.trim();
+  if (!trimmed || trimmed.includes("\\") || trimmed.includes(":")) {
+    return null;
+  }
+  if (!trimmed.includes("/")) {
+    if (trimmed === "." || trimmed === "..") {
+      return null;
+    }
+    return `/Rhythmyx/rx_resources/images/ContentTypeIcons/${encodeURIComponent(trimmed)}`;
+  }
+  const stripped = trimmed.replace(/^\/+/, "");
+  if (!stripped) {
+    return null;
+  }
+  const segments = stripped.split("/");
+  if (segments.some((seg) => !seg || seg === "." || seg === "..")) {
+    return null;
+  }
+  const encodedPath = segments.map((seg) => encodeURIComponent(seg)).join("/");
+  return `/Rhythmyx/${encodedPath}`;
+}
+
 function normalizeDetailLists(d: ContentTypeDetail): ContentTypeDetail {
   return {
     ...d,
@@ -4476,18 +4504,23 @@ export function ContentTypeDetailPanel({
           >
             {iconUploading ? DEV_MSG.CT_ICON_UPLOADING : DEV_MSG.CT_ICON_UPLOAD_BTN}
           </button>
-          {iconSource === CONTENT_TYPE_ICON_SPECIFIED && iconValue.trim() ? (
-            <img
-              data-testid="developer-ct-icon-preview"
-              alt={DEV_MSG.CT_ICON_PREVIEW_ALT}
-              src={
-                iconValue.trim().includes("/")
-                  ? `/Rhythmyx/${iconValue.trim().replace(/^\/+/, "")}`
-                  : `/Rhythmyx/rx_resources/images/ContentTypeIcons/${encodeURIComponent(iconValue.trim())}`
-              }
-              style={{ width: "20px", height: "20px", objectFit: "contain" }}
-            />
-          ) : null}
+          {(() => {
+            if (iconSource !== CONTENT_TYPE_ICON_SPECIFIED) {
+              return null;
+            }
+            const previewSrc = safeContentTypeIconPreviewSrc(iconValue);
+            if (!previewSrc) {
+              return null;
+            }
+            return (
+              <img
+                data-testid="developer-ct-icon-preview"
+                alt={DEV_MSG.CT_ICON_PREVIEW_ALT}
+                src={previewSrc}
+                style={{ width: "20px", height: "20px", objectFit: "contain" }}
+              />
+            );
+          })()}
         </div>
         {iconUploadNotice ? (
           <p

@@ -17,6 +17,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { uploadContentTypeIcon } from "../../../main/ts/api/developer/contentTypesApi";
 import { normalizeContentTypeFields } from "../../../main/ts/api/developer/contentTypeLists";
+import { safeContentTypeIconPreviewSrc } from "../../../main/ts/developer/ContentTypeDetailPanel";
 
 describe("CD-05 field properties normalization", () => {
   it("preserves all CD-05 Workbench field properties from GET detail", () => {
@@ -112,5 +113,42 @@ describe("CD-11 uploadContentTypeIcon", () => {
       status: 409,
       message: "Design lock required",
     });
+  });
+});
+
+describe("CD-11 safeContentTypeIconPreviewSrc", () => {
+  it("resolves bare filenames under /Rhythmyx/rx_resources/images/ContentTypeIcons/", () => {
+    expect(safeContentTypeIconPreviewSrc("custom.png")).toBe(
+      "/Rhythmyx/rx_resources/images/ContentTypeIcons/custom.png",
+    );
+    expect(safeContentTypeIconPreviewSrc("  my icon.png  ")).toBe(
+      "/Rhythmyx/rx_resources/images/ContentTypeIcons/my%20icon.png",
+    );
+  });
+
+  it("resolves relative paths with slashes under /Rhythmyx/ and encodes each segment", () => {
+    expect(safeContentTypeIconPreviewSrc("rx_resources/images/ContentTypeIcons/custom.png")).toBe(
+      "/Rhythmyx/rx_resources/images/ContentTypeIcons/custom.png",
+    );
+    expect(safeContentTypeIconPreviewSrc("/sys_resources/images/my icon.gif")).toBe(
+      "/Rhythmyx/sys_resources/images/my%20icon.gif",
+    );
+    expect(safeContentTypeIconPreviewSrc("rx_resources/<img src=x>.png")).toBe(
+      "/Rhythmyx/rx_resources/%3Cimg%20src%3Dx%3E.png",
+    );
+  });
+
+  it("rejects empty, traversal, backslash, and scheme-colon inputs", () => {
+    expect(safeContentTypeIconPreviewSrc("")).toBeNull();
+    expect(safeContentTypeIconPreviewSrc("   ")).toBeNull();
+    expect(safeContentTypeIconPreviewSrc("/")).toBeNull();
+    expect(safeContentTypeIconPreviewSrc(".")).toBeNull();
+    expect(safeContentTypeIconPreviewSrc("..")).toBeNull();
+    expect(safeContentTypeIconPreviewSrc("../secret.png")).toBeNull();
+    expect(safeContentTypeIconPreviewSrc("rx_resources/../secret.png")).toBeNull();
+    expect(safeContentTypeIconPreviewSrc("rx_resources//custom.png")).toBeNull();
+    expect(safeContentTypeIconPreviewSrc("rx_resources\\custom.png")).toBeNull();
+    expect(safeContentTypeIconPreviewSrc("javascript:alert(1)/x")).toBeNull();
+    expect(safeContentTypeIconPreviewSrc("http://evil.com/icon.png")).toBeNull();
   });
 });
