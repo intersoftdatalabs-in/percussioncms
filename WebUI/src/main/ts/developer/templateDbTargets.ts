@@ -124,27 +124,45 @@ export function upsertDbTargetBinding<T extends TemplateBindingSummary>(
 
 /**
  * Removes the matching {@code $db.*} binding (case-insensitive) from the list.
- * When a {@code $db.child[n]} binding is removed, remaining {@code $db.child[n]}
- * bindings are renumbered contiguously from {@code 0} so {@code PSDatabaseAssembler}
- * never stops early on a sparse index gap.
+ * When a {@code $db.child[k]} binding is removed, both {@code $db.child[k]} and
+ * its paired {@code $child[k]} data binding are removed, and remaining
+ * {@code $db.child[n]} / {@code $child[n]} bindings are renumbered contiguously
+ * from {@code 0} so {@code PSDatabaseAssembler} stays aligned.
  */
 export function removeDbTargetBinding<T extends TemplateBindingSummary>(
   bindings: readonly T[],
   variable: string,
 ): T[] {
   const norm = variable.trim().toLowerCase();
-  const filtered = bindings.filter(
-    (b) => !b || typeof b.variable !== "string" || b.variable.trim().toLowerCase() !== norm,
-  );
-  if (!/^\$db\.child\[\d+\]$/.test(norm)) {
-    return filtered;
+  const childMatch = /^\$db\.child\[(\d+)\]$/.exec(norm);
+  if (!childMatch) {
+    return bindings.filter(
+      (b) => !b || typeof b.variable !== "string" || b.variable.trim().toLowerCase() !== norm,
+    );
   }
-  let childIdx = 0;
-  return filtered.map((b) => {
-    if (!b || typeof b.variable !== "string") return b;
-    if (/^\$db\.child\[\d+\]$/i.test(b.variable.trim())) {
-      return { ...b, variable: `$db.child[${childIdx++}]` };
+  const removedIndex = Number(childMatch[1]);
+  const out: T[] = [];
+  for (const b of bindings) {
+    if (!b || typeof b.variable !== "string") {
+      out.push(b);
+      continue;
     }
-    return b;
-  });
+    const v = b.variable.trim();
+    const dbChild = /^\$db\.child\[(\d+)\]$/i.exec(v);
+    if (dbChild) {
+      const idx = Number(dbChild[1]);
+      if (idx === removedIndex) continue;
+      out.push(idx > removedIndex ? { ...b, variable: `$db.child[${idx - 1}]` } : b);
+      continue;
+    }
+    const dataChild = /^\$child\[(\d+)\]$/i.exec(v);
+    if (dataChild) {
+      const idx = Number(dataChild[1]);
+      if (idx === removedIndex) continue;
+      out.push(idx > removedIndex ? { ...b, variable: `$child[${idx - 1}]` } : b);
+      continue;
+    }
+    out.push(b);
+  }
+  return out;
 }

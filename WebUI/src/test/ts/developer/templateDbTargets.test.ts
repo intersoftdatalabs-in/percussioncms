@@ -126,17 +126,20 @@ describe("editable DB target binding helpers", () => {
     expect(removed.map((r) => r.variable)).toEqual(["$sys.template", "$db.parent"]);
   });
 
-  it("renumbers surviving $db.child[n] bindings contiguously when removing an earlier child", () => {
+  it("renumbers surviving $db.child[n] and paired $child[n] bindings contiguously when removing an earlier child", () => {
     const base = [
       mkRow(1, "$db.parent", "RXS_PARENT"),
       mkRow(2, "$db.child[0]", "RXS_CHILD_0"),
-      mkRow(3, "$db.child[1]", "RXS_CHILD_1"),
-      mkRow(4, "$db.child[2]", "RXS_CHILD_2"),
+      mkRow(3, "$child[0]", "$row.child0"),
+      mkRow(4, "$db.child[1]", "RXS_CHILD_1"),
+      mkRow(5, "$child[1]", "$row.child1"),
+      mkRow(6, "$db.child[2]", "RXS_CHILD_2"),
     ];
     const removed = removeDbTargetBinding(base, "$db.child[0]");
     expect(removed.map((r) => [r.variable, r.expression])).toEqual([
       ["$db.parent", "RXS_PARENT"],
       ["$db.child[0]", "RXS_CHILD_1"],
+      ["$child[0]", "$row.child1"],
       ["$db.child[1]", "RXS_CHILD_2"],
     ]);
   });

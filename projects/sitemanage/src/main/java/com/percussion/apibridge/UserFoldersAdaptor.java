@@ -34,6 +34,8 @@ import com.percussion.user.data.PSCurrentUser;
 import com.percussion.user.service.IPSUserService;
 import com.percussion.utils.guid.IPSGuid;
 import com.percussion.utils.request.PSRequestInfo;
+import com.percussion.webservices.ui.PSUiWsLocator;
+import com.percussion.webservices.ui.impl.PSUiDesignWs;
 import jakarta.ws.rs.WebApplicationException;
 import jakarta.ws.rs.core.Response;
 import java.util.ArrayList;
@@ -76,18 +78,21 @@ public class UserFoldersAdaptor implements IUserFoldersAdaptor {
   private final Supplier<IPSUiService> uiServiceSupplier;
   private final IPSUserService userService;
   private final BooleanSupplier adminChecker;
+  private final Runnable hierarchyCacheRefresher;
 
   @Autowired
   public UserFoldersAdaptor(IPSUserService userService) {
     this.uiServiceSupplier = PSUiServiceLocator::getUiService;
     this.userService = userService;
     this.adminChecker = this::isCurrentUserAdmin;
+    this.hierarchyCacheRefresher = UserFoldersAdaptor::refreshDesignWsHierarchyMaps;
   }
 
   UserFoldersAdaptor(IPSUiService uiService, BooleanSupplier adminChecker) {
     this.uiServiceSupplier = () -> uiService;
     this.userService = null;
     this.adminChecker = adminChecker != null ? adminChecker : () -> true;
+    this.hierarchyCacheRefresher = () -> {};
   }
 
   @Override
@@ -167,6 +172,7 @@ public class UserFoldersAdaptor implements IUserFoldersAdaptor {
           uiService.createHierarchyNode(
               folderName, parentGuid, PSHierarchyNode.NodeType.FOLDER);
       uiService.saveHierarchyNode(created);
+      hierarchyCacheRefresher.run();
       String dtoParent = guidKey(parentGuid).equals(guidKey(root.getGUID())) ? null : guidKey(parentGuid);
       return toDto(created, normalizedDomain, dtoParent);
     } catch (PSUiException e) {
@@ -202,6 +208,7 @@ public class UserFoldersAdaptor implements IUserFoldersAdaptor {
     target.setName(folderName);
     try {
       uiService.saveHierarchyNode(target);
+      hierarchyCacheRefresher.run();
       String dtoParent =
           target.getParentId() == null || guidKey(target.getParentId()).equals(guidKey(root.getGUID()))
               ? null
@@ -226,6 +233,7 @@ public class UserFoldersAdaptor implements IUserFoldersAdaptor {
       throw new WebApplicationException(Response.Status.NOT_FOUND);
     }
     uiService.deleteHierarchyNode(target.getGUID());
+    hierarchyCacheRefresher.run();
   }
 
   @Override
@@ -260,6 +268,7 @@ public class UserFoldersAdaptor implements IUserFoldersAdaptor {
     if (targetFolderGuidStr == null) {
       if (existingPlaceholder != null) {
         uiService.deleteHierarchyNode(existingPlaceholder.getGUID());
+        hierarchyCacheRefresher.run();
       }
       return null;
     }
@@ -277,6 +286,7 @@ public class UserFoldersAdaptor implements IUserFoldersAdaptor {
               targetFolder.getGUID(),
               List.of(existingPlaceholder.getGUID()));
           existingPlaceholder.setParentId(targetFolder.getGUID());
+          hierarchyCacheRefresher.run();
         }
         return toDto(existingPlaceholder, normalizedDomain, guidKey(targetFolder.getGUID()));
       }
@@ -289,6 +299,7 @@ public class UserFoldersAdaptor implements IUserFoldersAdaptor {
         created.addProperty(PROP_GUID, objectGuid);
       }
       uiService.saveHierarchyNode(created);
+      hierarchyCacheRefresher.run();
       return toDto(created, normalizedDomain, guidKey(targetFolder.getGUID()));
     } catch (PSUiException e) {
       throw new WebApplicationException(e.getMessage(), Response.Status.INTERNAL_SERVER_ERROR);
@@ -489,6 +500,16 @@ public class UserFoldersAdaptor implements IUserFoldersAdaptor {
         domain,
         objectKey,
         objectGuid);
+  }
+
+  private static void refreshDesignWsHierarchyMaps() {
+    try {
+      if (PSUiWsLocator.getUiDesignWebservice() instanceof PSUiDesignWs designWs) {
+        designWs.initializeHierarchyNodeMaps();
+      }
+    } catch (Exception e) {
+      log.debug("Unable to refresh PSUiDesignWs hierarchy maps: {}", e.getMessage());
+    }
   }
 
   private void requireAdmin() {
