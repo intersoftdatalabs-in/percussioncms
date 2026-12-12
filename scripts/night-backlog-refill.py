@@ -1,0 +1,407 @@
+#!/usr/bin/env python3
+# Copyright (c) 2026 Intersoft Data Labs, Inc.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+"""Low-water-mark OpenSpec backlog refill runner via `agy`."""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import re
+import subprocess
+import sys
+import time
+from pathlib import Path
+from typing import Any, Callable
+
+DEFAULT_REPO = "intersoftdatalabs-in/percussioncms"
+DEFAULT_LOW_WATER = 12
+DEFAULT_TARGET = 24
+DEFAULT_MAX_ISSUES = 18
+DEFAULT_COOLDOWN_SECS = 21600
+DEFAULT_MODEL = "gemini-pro-orchestrator-neon"
+DEFAULT_EFFORT = "high"
+DEFAULT_TIMEOUT_SECS = 1800
+DEFAULT_PRINT_TIMEOUT = "25m"
+DEFAULT_EXPECTED_GH_ACCOUNT = "natechadwick-intsof"
+
+SKIP_LABELS = frozenset(
+    {
+        "blocked",
+        "in progress",
+        "in-progress",
+        "not safe for agents",
+        "migrated",
+        "epic",
+    }
+)
+
+EPIC_TITLE_RE = re.compile(
+    r"(?:\bepic\b|post-p0\s+follow-ons|next\s+product\s+increments)",
+    re.IGNORECASE,
+)
+
+
+def _label_names(issue: dict[str, Any]) -> set[str]:
+    out: set[str] = set()
+    for lbl in issue.get("labels") or []:
+        if isinstance(lbl, dict):
+            name = lbl.get("name")
+        else:
+            name = str(lbl)
+        if name:
+            out.add(name.strip().lower())
+    return out
+
+
+def is_epic_issue(issue: dict[str, Any]) -> bool:
+    """Return True if an open issue represents a non-blocked epic/tracker."""
+    labels = _label_names(issue)
+    if "blocked" in labels or "migrated" in labels:
+        return False
+    if "epic" in labels:
+        return True
+    title = str(issue.get("title") or "")
+    return bool(EPIC_TITLE_RE.search(title))
+
+
+def is_actionable_issue(issue: dict[str, Any]) -> bool:
+    """Return True if an open issue is eligible for immediate agent pickup."""
+    labels = _label_names(issue)
+    if labels & SKIP_LABELS:
+        return False
+    if issue.get("assignees"):
+        return False
+    title = str(issue.get("title") or "")
+    if EPIC_TITLE_RE.search(title):
+        return False
+    return True
+
+
+def compute_refill_deficit(
+    actionable_count: int,
+    low_water: int,
+    target: int,
+    max_issues: int,
+) -> int:
+    """Return how many new FAT issues to file, or 0 if above low-water."""
+    if actionable_count >= low_water:
+        return 0
+    needed = max(0, target - actionable_count)
+    return min(max(0, max_issues), needed)
+
+
+def is_in_cooldown(
+    state_file: Path,
+    cooldown_secs: int,
+    now: float | None = None,
+) -> tuple[bool, int]:
+    """Check whether a recent refill run is still within cooldown."""
+    if cooldown_secs <= 0 or not state_file.is_file():
+        return False, 0
+    try:
+        raw = state_file.read_text(encoding="utf-8").strip()
+        last = int(float(raw))
+    except (OSError, ValueError):
+        return False, 0
+    current = time.time() if now is None else now
+    elapsed = int(current - last)
+    if elapsed < 0:
+        return False, 0
+    remaining = cooldown_secs - elapsed
+    if remaining > 0:
+        return True, remaining
+    return False, 0
+
+
+def verify_gh_active_account(output: str, expected_account: str) -> bool:
+    """Verify expected_account has `Active account: true` in untruncated gh output."""
+    if not output or not expected_account:
+        return False
+    account_re = re.compile(r"Logged in to [^\s]+ account (\S+)")
+    active_re = re.compile(r"Active account:\s*(true|false)", re.IGNORECASE)
+    current_account: str | None = None
+    for line in output.splitlines():
+        acc_match = account_re.search(line)
+        if acc_match:
+            current_account = acc_match.group(1).strip()
+            continue
+        act_match = active_re.search(line)
+        if act_match and current_account == expected_account:
+            return act_match.group(1).lower() == "true"
+    return False
+
+
+def build_refill_prompt(
+    repo: str,
+    deficit: int,
+    epics: list[dict[str, Any]],
+    actionable_count: int,
+) -> str:
+    """Build the self-contained OpenSpec backlog refill prompt for `agy`."""
+    epic_lines = "\n".join(
+        f"- #{e['number']}: {e.get('title', '')}" for e in epics[:20]
+    ) or "- (none listed — audit specs/*/tasks.md and docs/ai-generated/tasks/#000-unified-ui-plan/)"
+
+    return (
+        f"You are running an automated OpenSpec backlog refill for `{repo}`.\n"
+        f"Current actionable unblocked backlog: {actionable_count}. "
+        f"Target refill count: up to {deficit} FAT vertical-slice GitHub issues.\n\n"
+        f"Open non-blocked epics/trackers:\n{epic_lines}\n\n"
+        "Instructions (strictly follow AGENTS.md and AGENTS.local.md):\n"
+        "1. Verify `gh auth status --no-refresh` untruncated shows `natechadwick-intsof` active. "
+        "Never run auth write/switch/login/token commands.\n"
+        "2. Fan out parallel `research` subagents to audit the open epics above, `specs/*/tasks.md`, "
+        "and modernization trackers (`docs/ai-generated/tasks/#000-unified-ui-plan/`) against `origin/main` "
+        "using `git ls-files`, `git grep`, and `file:line` checks.\n"
+        "3. Deduplicate every candidate against BOTH open AND recently closed issues/PRs. "
+        "If a bullet under `## Planned children` in a parent epic is already shipped on `main`, strike it through.\n"
+        "4. Draft an OpenSpec change under `openspec/changes/refill-<YYYYMMDD>-<slug>/` "
+        "(`proposal.md`, `design.md`, `tasks.md`) grouping real remaining gaps into FAT vertical slices "
+        "(backend + UI + unit/Playwright tests + `product-docs` check). "
+        "Do NOT edit production source files and do NOT commit or push rule files.\n"
+        f"5. File up to {deficit} FAT GitHub issues via `gh issue create --repo {repo}` "
+        "(`--milestone 8.2`, unassigned, unblocked, `p2`, labeled `backlog-refill`), citing `Parent: #<epic>`, "
+        "exact `file:line` scope, acceptance criteria, verification commands, and ending with:\n"
+        "`> Co-Authored by Antigravity CLI using Gemini 4 Neon (Medium) with agent Antigravity.`\n"
+        "6. If zero genuine gaps remain, print `backlog_exhausted` instead of inventing filler.\n"
+    )
+
+
+def build_agy_command(
+    prompt: str,
+    model: str = DEFAULT_MODEL,
+    effort: str = DEFAULT_EFFORT,
+    print_timeout: str = DEFAULT_PRINT_TIMEOUT,
+) -> list[str]:
+    """Construct the non-interactive `agy` CLI invocation."""
+    return [
+        "agy",
+        "--print",
+        "--mode",
+        "auto",
+        "--model",
+        model,
+        "--effort",
+        effort,
+        "--print-timeout",
+        print_timeout,
+        "--output-format",
+        "text",
+        prompt,
+    ]
+
+
+def _default_state_dir() -> Path:
+    xdg = os.environ.get("XDG_CACHE_HOME")
+    base = Path(xdg) if xdg else Path.home() / ".cache"
+    return Path(os.environ.get("NIGHT_LOOP_STATE_DIR") or (base / "night-issue-prs"))
+
+
+def _default_worktree() -> Path:
+    env_wt = os.environ.get("NIGHT_WORKTREE_PATH")
+    if env_wt:
+        return Path(env_wt)
+    return Path.home() / ".opencode" / "worktrees" / "intersoft-workspace-percussioncms" / "night-issue-prs"
+
+
+def _env_int(name: str, default: int) -> int:
+    raw = os.environ.get(name)
+    if not raw:
+        return default
+    try:
+        return int(raw)
+    except ValueError:
+        return default
+
+
+def run_refill(
+    *,
+    repo: str,
+    low_water: int,
+    target: int,
+    max_issues: int,
+    cooldown_secs: int,
+    state_dir: Path,
+    worktree: Path,
+    model: str,
+    effort: str,
+    timeout_secs: int,
+    expected_gh_account: str,
+    dry_run: bool = False,
+    force: bool = False,
+    get_auth_output: Callable[[], str] | None = None,
+    fetch_open_issues: Callable[[str], list[dict[str, Any]]] | None = None,
+    invoke_agy: Callable[[list[str], Path, int, Path], int] | None = None,
+    now_fn: Callable[[], float] = time.time,
+) -> tuple[int, dict[str, Any]]:
+    """Evaluate low-water-mark, cooldown, and auth; run `agy` refill if needed."""
+    if get_auth_output is None:
+        def get_auth_output() -> str:
+            proc = subprocess.run(
+                ["gh", "auth", "status", "--no-refresh"],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            return f"{proc.stdout}\n{proc.stderr}"
+
+    auth_out = get_auth_output()
+    if not verify_gh_active_account(auth_out, expected_gh_account):
+        return 2, {
+            "status": "auth_blocked",
+            "expected_account": expected_gh_account,
+        }
+
+    state_file = state_dir / "night-refill.state"
+    log_file = state_dir / "night-refill.log"
+
+    if not force:
+        in_cd, remaining = is_in_cooldown(state_file, cooldown_secs, now=now_fn())
+        if in_cd:
+            return 0, {
+                "status": "skipped_cooldown",
+                "remaining_secs": remaining,
+            }
+
+    if fetch_open_issues is None:
+        def fetch_open_issues(r: str) -> list[dict[str, Any]]:
+            proc = subprocess.run(
+                [
+                    "gh",
+                    "issue",
+                    "list",
+                    "--repo",
+                    r,
+                    "--state",
+                    "open",
+                    "--limit",
+                    "200",
+                    "--json",
+                    "number,title,labels,assignees",
+                ],
+                capture_output=True,
+                text=True,
+                check=True,
+            )
+            return json.loads(proc.stdout or "[]")
+
+    issues = fetch_open_issues(repo)
+    actionable = [i for i in issues if is_actionable_issue(i)]
+    epics = [i for i in issues if is_epic_issue(i)]
+    deficit = compute_refill_deficit(len(actionable), low_water, target, max_issues)
+
+    if deficit <= 0:
+        return 0, {
+            "status": "above_low_water",
+            "actionable_count": len(actionable),
+            "low_water": low_water,
+            "open_issues": len(issues),
+        }
+
+    prompt = build_refill_prompt(repo, deficit, epics, len(actionable))
+    cmd = build_agy_command(prompt, model=model, effort=effort)
+    cwd = worktree if worktree.is_dir() else Path(__file__).resolve().parent.parent
+
+    if dry_run:
+        return 0, {
+            "status": "dry_run_would_refill",
+            "actionable_count": len(actionable),
+            "low_water": low_water,
+            "target": target,
+            "deficit": deficit,
+            "epics": [e["number"] for e in epics],
+            "cwd": str(cwd),
+            "agy_cmd_preview": cmd[:-1] + ["<prompt>"],
+        }
+
+    state_dir.mkdir(parents=True, exist_ok=True)
+    state_file.write_text(f"{int(now_fn())}\n", encoding="utf-8")
+
+    if invoke_agy is None:
+        def invoke_agy(c: list[str], run_cwd: Path, t_secs: int, lf: Path) -> int:
+            with lf.open("a", encoding="utf-8") as fh:
+                fh.write(f"\n=== night-backlog-refill start {int(now_fn())} deficit={deficit} ===\n")
+                fh.flush()
+                try:
+                    proc = subprocess.run(
+                        c,
+                        cwd=str(run_cwd),
+                        stdout=fh,
+                        stderr=subprocess.STDOUT,
+                        timeout=t_secs,
+                        check=False,
+                    )
+                    return proc.returncode
+                except subprocess.TimeoutExpired:
+                    fh.write(f"\n=== night-backlog-refill timeout after {t_secs}s ===\n")
+                    return 124
+
+    rc = invoke_agy(cmd, cwd, timeout_secs, log_file)
+    return (0 if rc == 0 else rc), {
+        "status": "refill_completed" if rc == 0 else "refill_failed",
+        "exit_code": rc,
+        "actionable_count": len(actionable),
+        "deficit": deficit,
+        "model": model,
+        "effort": effort,
+        "log_file": str(log_file),
+    }
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(
+        description="Trigger agy OpenSpec backlog refill when actionable issues fall below low-water mark."
+    )
+    parser.add_argument("--repo", default=os.environ.get("NIGHT_REPO", DEFAULT_REPO))
+    parser.add_argument("--low-water", type=int, default=_env_int("NIGHT_REFILL_LOW_WATER", DEFAULT_LOW_WATER))
+    parser.add_argument("--target", type=int, default=_env_int("NIGHT_REFILL_TARGET", DEFAULT_TARGET))
+    parser.add_argument("--max-issues", type=int, default=_env_int("NIGHT_REFILL_MAX_ISSUES", DEFAULT_MAX_ISSUES))
+    parser.add_argument("--cooldown-secs", type=int, default=_env_int("NIGHT_REFILL_COOLDOWN_SECS", DEFAULT_COOLDOWN_SECS))
+    parser.add_argument("--state-dir", type=Path, default=_default_state_dir())
+    parser.add_argument("--worktree", type=Path, default=_default_worktree())
+    parser.add_argument("--model", default=os.environ.get("NIGHT_REFILL_MODEL", DEFAULT_MODEL))
+    parser.add_argument("--effort", default=os.environ.get("NIGHT_REFILL_EFFORT", DEFAULT_EFFORT))
+    parser.add_argument("--timeout-secs", type=int, default=_env_int("NIGHT_REFILL_TIMEOUT_SECS", DEFAULT_TIMEOUT_SECS))
+    parser.add_argument(
+        "--expected-gh-account",
+        default=os.environ.get("NIGHT_EXPECTED_GH_ACCOUNT", DEFAULT_EXPECTED_GH_ACCOUNT),
+    )
+    parser.add_argument("--dry-run", action="store_true")
+    parser.add_argument("--force", action="store_true")
+    args = parser.parse_args(argv)
+
+    rc, payload = run_refill(
+        repo=args.repo,
+        low_water=args.low_water,
+        target=args.target,
+        max_issues=args.max_issues,
+        cooldown_secs=args.cooldown_secs,
+        state_dir=args.state_dir,
+        worktree=args.worktree,
+        model=args.model,
+        effort=args.effort,
+        timeout_secs=args.timeout_secs,
+        expected_gh_account=args.expected_gh_account,
+        dry_run=args.dry_run,
+        force=args.force,
+    )
+    print(json.dumps(payload, indent=2))
+    return rc
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -93,4 +93,11 @@ trap 'finish $?' EXIT
 
 CYCLE_START="$(date +%s)"
 echo "night-loop-iteration: starting cycle (max-issues $MAX_ISSUES) at $(date -u +%Y-%m-%dT%H:%M:%SZ)"
+if [ "${NIGHT_REFILL_ENABLED:-1}" = "1" ] && command -v python3 >/dev/null 2>&1; then
+    python3 "$REPO_ROOT/scripts/night-backlog-refill.py" \
+        --repo "${NIGHT_REPO:-intersoftdatalabs-in/percussioncms}" \
+        --worktree "$WORKTREE" \
+        --state-dir "$STATEDIR" \
+        || echo "night-loop-iteration: backlog refill exited non-zero (non-fatal), continuing cycle"
+fi
 python3 "$REPO_ROOT/scripts/opencode-night-issue-prs.py" --max-issues "$MAX_ISSUES"
