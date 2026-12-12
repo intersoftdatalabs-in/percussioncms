@@ -115,7 +115,7 @@ public class UserFoldersAdaptorTest {
         new PSHierarchyNode("Templates", rootGuid, PSHierarchyNode.NodeType.FOLDER);
     when(uiService.createHierarchyNode("Templates", null, PSHierarchyNode.NodeType.FOLDER))
         .thenReturn(tplRoot);
-    when(uiService.findHierarchyNodes("Landing Pages", rootGuid, null)).thenReturn(List.of());
+    when(uiService.findHierarchyNodes("%", rootGuid, null)).thenReturn(List.of());
     when(uiService.createHierarchyNode("Landing Pages", rootGuid, PSHierarchyNode.NodeType.FOLDER))
         .thenReturn(created);
 
@@ -137,7 +137,7 @@ public class UserFoldersAdaptorTest {
 
     when(uiService.findHierarchyNodes("ContentTypes", null, PSHierarchyNode.NodeType.FOLDER))
         .thenReturn(List.of(rootNode));
-    when(uiService.findHierarchyNodes("Editorial", rootGuid, null)).thenReturn(List.of(existing));
+    when(uiService.findHierarchyNodes("%", rootGuid, null)).thenReturn(List.of(existing));
 
     WebApplicationException ex =
         assertThrows(
@@ -161,7 +161,7 @@ public class UserFoldersAdaptorTest {
         .thenReturn(List.of(slotsRoot));
     when(uiService.findHierarchyNode(folderGuid)).thenReturn(Optional.of(folder));
     when(uiService.getAllHierarchyNodes()).thenReturn(List.of(slotsRoot, folder));
-    when(uiService.findHierarchyNodes("NewName", rootGuid, null)).thenReturn(List.of());
+    when(uiService.findHierarchyNodes("%", rootGuid, null)).thenReturn(List.of());
 
     UserFolderNode updated =
         adaptor.renameFolder("slots", folderGuid.toString(), new RenameUserFolderRequest("NewName"));
@@ -183,7 +183,7 @@ public class UserFoldersAdaptorTest {
         .thenReturn(List.of(slotsRoot));
     when(uiService.findHierarchyNode(any(IPSGuid.class))).thenReturn(Optional.of(folder));
     when(uiService.getAllHierarchyNodes()).thenReturn(List.of(slotsRoot, folder));
-    when(uiService.findHierarchyNodes("After", rootGuid, null)).thenReturn(List.of());
+    when(uiService.findHierarchyNodes("%", rootGuid, null)).thenReturn(List.of());
 
     String numericDesignGuid = String.valueOf(new PSDesignGuid(folderGuid).getValue());
     UserFolderNode updated =

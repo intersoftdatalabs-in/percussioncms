@@ -81,10 +81,12 @@ export function UserFolderAssignSelect({
   onMoved,
 }: UserFolderAssignSelectProps): React.ReactElement {
   const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
   const folders = buildFolderOptions(nodes);
 
   async function handleChange(nextFolderGuid: string) {
     setBusy(true);
+    setError(null);
     try {
       const { moveItemToUserFolder } = await import("../api/developer/userFoldersApi");
       await moveItemToUserFolder(domain, {
@@ -94,34 +96,47 @@ export function UserFolderAssignSelect({
         targetFolderGuid: nextFolderGuid || null,
       });
       await onMoved();
+    } catch (err: unknown) {
+      setError(panelErrMsg(err, DEV_MSG.FOLDER_ERROR));
     } finally {
       setBusy(false);
     }
   }
 
   return (
-    <select
-      data-testid={testId}
-      aria-label={`${DEV_MSG.FOLDER_COL} ${objectName || objectKey}`}
-      value={currentFolderGuid}
-      disabled={busy}
-      onClick={(e) => e.stopPropagation()}
-      onChange={(e) => void handleChange(e.target.value)}
-      style={{
-        padding: "3px 6px",
-        border: `1px solid ${catalogColors.softBorder}`,
-        borderRadius: "4px",
-        fontSize: "0.85rem",
-        maxWidth: "180px",
-      }}
-    >
-      <option value="">{DEV_MSG.FOLDER_UNFILED}</option>
-      {folders.map((f) => (
-        <option key={f.guid} value={f.guid}>
-          {f.path}
-        </option>
-      ))}
-    </select>
+    <div style={{ display: "inline-flex", flexDirection: "column", gap: "2px" }}>
+      <select
+        data-testid={testId}
+        aria-label={`${DEV_MSG.FOLDER_COL} ${objectName || objectKey}`}
+        value={currentFolderGuid}
+        disabled={busy}
+        onClick={(e) => e.stopPropagation()}
+        onChange={(e) => void handleChange(e.target.value)}
+        style={{
+          padding: "3px 6px",
+          border: `1px solid ${catalogColors.softBorder}`,
+          borderRadius: "4px",
+          fontSize: "0.85rem",
+          maxWidth: "180px",
+        }}
+      >
+        <option value="">{DEV_MSG.FOLDER_UNFILED}</option>
+        {folders.map((f) => (
+          <option key={f.guid} value={f.guid}>
+            {f.path}
+          </option>
+        ))}
+      </select>
+      {error ? (
+        <span
+          role="alert"
+          data-testid={`${testId}-error`}
+          style={{ color: catalogColors.error, fontSize: "0.78rem" }}
+        >
+          {error}
+        </span>
+      ) : null}
+    </div>
   );
 }
 

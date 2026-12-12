@@ -157,7 +157,7 @@ public class UserFoldersAdaptor implements IUserFoldersAdaptor {
     PSHierarchyNode root = getOrCreateDomainRoot(uiService, DOMAIN_ROOT_NAMES.get(normalizedDomain));
     IPSGuid parentGuid = resolveParentFolderGuid(uiService, root, request.getParentGuid());
 
-    if (!uiService.findHierarchyNodes(folderName, parentGuid, null).isEmpty()) {
+    if (hasLiteralSibling(uiService, parentGuid, folderName, null)) {
       throw new WebApplicationException(
           "A folder named '" + folderName + "' already exists.", Response.Status.CONFLICT);
     }
@@ -193,15 +193,10 @@ public class UserFoldersAdaptor implements IUserFoldersAdaptor {
       return null;
     }
 
-    if (!target.getName().equalsIgnoreCase(folderName)) {
-      List<PSHierarchyNode> siblings =
-          uiService.findHierarchyNodes(folderName, target.getParentId(), null);
-      for (PSHierarchyNode s : siblings) {
-        if (!guidKey(s.getGUID()).equals(guidKey(target.getGUID()))) {
-          throw new WebApplicationException(
-              "A folder named '" + folderName + "' already exists.", Response.Status.CONFLICT);
-        }
-      }
+    if (!target.getName().equalsIgnoreCase(folderName)
+        && hasLiteralSibling(uiService, target.getParentId(), folderName, target.getGUID())) {
+      throw new WebApplicationException(
+          "A folder named '" + folderName + "' already exists.", Response.Status.CONFLICT);
     }
 
     target.setName(folderName);
@@ -259,22 +254,8 @@ public class UserFoldersAdaptor implements IUserFoldersAdaptor {
         rootOpt.orElseGet(
             () -> getOrCreateDomainRoot(uiService, DOMAIN_ROOT_NAMES.get(normalizedDomain)));
 
-    // Find any existing placeholder for this item in this domain
-    List<PSHierarchyNode> domainNodes = listDomainHierarchyNodes(uiService, root);
-    PSHierarchyNode existingPlaceholder = null;
-    for (PSHierarchyNode n : domainNodes) {
-      if (n.getNodeType() != PSHierarchyNode.NodeType.PLACEHOLDER) continue;
-      PSHierarchyNode loaded = loadWithProperties(uiService, n);
-      Map<String, String> props = loaded.getProperties();
-      String pKey = props != null ? props.get(PROP_OBJECT_KEY) : null;
-      String pGuid = props != null ? props.get(PROP_GUID) : null;
-      if (objectKey.equalsIgnoreCase(pKey)
-          || (objectGuid != null && objectGuid.equalsIgnoreCase(pGuid))
-          || objectKey.equalsIgnoreCase(loaded.getName())) {
-        existingPlaceholder = loaded;
-        break;
-      }
-    }
+    PSHierarchyNode existingPlaceholder =
+        findExistingPlaceholder(uiService, root, objectKey, objectGuid);
 
     if (targetFolderGuidStr == null) {
       if (existingPlaceholder != null) {
@@ -312,6 +293,37 @@ public class UserFoldersAdaptor implements IUserFoldersAdaptor {
     } catch (PSUiException e) {
       throw new WebApplicationException(e.getMessage(), Response.Status.INTERNAL_SERVER_ERROR);
     }
+  }
+
+  private boolean hasLiteralSibling(
+      IPSUiService uiService, IPSGuid parentGuid, String folderName, IPSGuid excludeGuid) {
+    String excludeKey = excludeGuid != null ? guidKey(excludeGuid) : null;
+    for (PSHierarchyNode sibling : uiService.findHierarchyNodes("%", parentGuid, null)) {
+      if (excludeKey != null && excludeKey.equals(guidKey(sibling.getGUID()))) {
+        continue;
+      }
+      if (folderName.equalsIgnoreCase(sibling.getName())) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  private PSHierarchyNode findExistingPlaceholder(
+      IPSUiService uiService, PSHierarchyNode root, String objectKey, String objectGuid) {
+    for (PSHierarchyNode n : listDomainHierarchyNodes(uiService, root)) {
+      if (n.getNodeType() != PSHierarchyNode.NodeType.PLACEHOLDER) continue;
+      PSHierarchyNode loaded = loadWithProperties(uiService, n);
+      Map<String, String> props = loaded.getProperties();
+      String pKey = props != null ? props.get(PROP_OBJECT_KEY) : null;
+      String pGuid = props != null ? props.get(PROP_GUID) : null;
+      if (objectKey.equalsIgnoreCase(pKey)
+          || (objectGuid != null && objectGuid.equalsIgnoreCase(pGuid))
+          || objectKey.equalsIgnoreCase(loaded.getName())) {
+        return loaded;
+      }
+    }
+    return null;
   }
 
   private static String normalizeDomain(String domain) {

@@ -124,13 +124,27 @@ export function upsertDbTargetBinding<T extends TemplateBindingSummary>(
 
 /**
  * Removes the matching {@code $db.*} binding (case-insensitive) from the list.
+ * When a {@code $db.child[n]} binding is removed, remaining {@code $db.child[n]}
+ * bindings are renumbered contiguously from {@code 0} so {@code PSDatabaseAssembler}
+ * never stops early on a sparse index gap.
  */
 export function removeDbTargetBinding<T extends TemplateBindingSummary>(
   bindings: readonly T[],
   variable: string,
 ): T[] {
   const norm = variable.trim().toLowerCase();
-  return bindings.filter(
+  const filtered = bindings.filter(
     (b) => !b || typeof b.variable !== "string" || b.variable.trim().toLowerCase() !== norm,
   );
+  if (!/^\$db\.child\[\d+\]$/.test(norm)) {
+    return filtered;
+  }
+  let childIdx = 0;
+  return filtered.map((b) => {
+    if (!b || typeof b.variable !== "string") return b;
+    if (/^\$db\.child\[\d+\]$/i.test(b.variable.trim())) {
+      return { ...b, variable: `$db.child[${childIdx++}]` };
+    }
+    return b;
+  });
 }
