@@ -2879,6 +2879,9 @@ public class ContentTypeAdaptor implements IContentTypesAdaptor {
       return;
     }
     PSField field = findField(def, patch.getName());
+    if (field == null && def.getFieldSet() != null) {
+      field = def.getFieldSet().findFieldByName(patch.getName(), true);
+    }
     if (field == null) {
       // System-mod fields are listed on GET (getAllFields) but findFieldByName(false)
       // skips them. Sequence-only patches still reorder the display mapping.
