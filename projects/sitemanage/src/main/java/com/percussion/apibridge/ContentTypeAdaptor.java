@@ -3459,7 +3459,7 @@ public class ContentTypeAdaptor implements IContentTypesAdaptor {
       }
     }
     if (patch.getDefaultValue() != null) {
-      String dv = patch.getDefaultValue().trim();
+      String dv = patch.getDefaultValue();
       field.setDefault(dv.isEmpty() ? null : new PSTextLiteral(dv));
     }
     if (patch.getMimeTypeMode() != null || patch.getMimeTypeValue() != null) {
@@ -3952,7 +3952,7 @@ public class ContentTypeAdaptor implements IContentTypesAdaptor {
     f.setStorageSize(StringUtils.trimToNull(field.getDataFormat()));
     f.setDefaultValue(
         field.getDefault() != null
-            ? StringUtils.trimToNull(field.getDefault().getValueText())
+            ? field.getDefault().getValueText()
             : null);
     PSField.PSMimeTypeModeEnum mimeMode = field.getMimeTypeMode();
     f.setMimeTypeMode(mimeMode != null ? mapMimeTypeMode(mimeMode) : "default");

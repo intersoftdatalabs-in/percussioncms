@@ -19,7 +19,14 @@ import {
   normalizeDesignObjectGuid,
   resolveContentTypeObjectGuid,
 } from "../displayFormatGuid";
-import { del, get, post, put } from "../client";
+import {
+  del,
+  get,
+  post,
+  put,
+  SessionRedirectError,
+} from "../client";
+import { redirectToLoginOnUnauthorized } from "../../app/auth/sessionHandlers";
 import { getCsrfToken } from "../csrf";
 import { PATHS } from "../paths";
 import {
@@ -1290,11 +1297,22 @@ export async function uploadContentTypeIcon(
     credentials: "same-origin",
     body: form,
   });
+  if (
+    response.status === 401 ||
+    (response.redirected && /rxlogin|\/login(\?|$)/i.test(response.url))
+  ) {
+    redirectToLoginOnUnauthorized({ reason: "api-401" });
+    throw new SessionRedirectError();
+  }
   const text = await response.text();
   let parsed: unknown;
   try {
     parsed = text ? JSON.parse(text) : undefined;
   } catch {
+    if (response.ok && /<html|<!doctype/i.test(text)) {
+      redirectToLoginOnUnauthorized({ reason: "api-session-html" });
+      throw new SessionRedirectError();
+    }
     parsed = text;
   }
   if (!response.ok) {

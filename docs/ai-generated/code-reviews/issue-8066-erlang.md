@@ -33,7 +33,7 @@ approve
 
 ### Issue 2 -- Severity: suggestion
 
-- File: projects/sitemanage/src/main/java/com/percussion/apibridge/ContentTypeAdaptor.java:3427 (in-diff)
+- File: projects/sitemanage/src/main/java/com/percussion/apibridge/ContentTypeAdaptor.java:3433 (in-diff)
 - Rule: `complexity.cognitive`
 - Tool: `arborist-metrics`
 - Description: Function `applyLocalFieldWorkbenchProperties` cognitive=15 (max 20), cyclomatic=22 (max 20)
