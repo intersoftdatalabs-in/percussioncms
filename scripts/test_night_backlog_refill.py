@@ -92,17 +92,20 @@ def test_verify_gh_active_account_reads_full_multi_account_output():
 def test_build_agy_command_uses_neon_orchestrator_high():
     mod = _load_module()
     cmd = mod.build_agy_command("hello")
-    assert cmd[:8] == [
+    assert cmd == [
         "agy",
-        "--print",
         "--mode",
         "auto",
         "--model",
         "gemini-pro-orchestrator-neon",
         "--effort",
         "high",
+        "--print-timeout",
+        "25m",
+        "--output-format",
+        "text",
+        "--print=hello",
     ]
-    assert cmd[-1] == "hello"
 
 
 def test_run_refill_orchestration_gates_and_dry_run(tmp_path):
@@ -174,3 +177,31 @@ def test_run_refill_orchestration_gates_and_dry_run(tmp_path):
     assert payload["status"] == "refill_completed"
     assert len(invoked) == 1
     assert (tmp_path / "night-refill.state").read_text(encoding="utf-8").strip() == "500000"
+
+
+def test_run_refill_does_not_stamp_cooldown_on_failure(tmp_path):
+    mod = _load_module()
+    ok_auth = lambda: "✓ Logged in to github.com account natechadwick-intsof\n- Active account: true\n"
+    issues = [{"number": 1, "title": "Task 1", "labels": [], "assignees": []}]
+
+    rc, payload = mod.run_refill(
+        repo="org/repo",
+        low_water=12,
+        target=24,
+        max_issues=18,
+        cooldown_secs=21600,
+        state_dir=tmp_path,
+        worktree=tmp_path,
+        model="gemini-pro-orchestrator-neon",
+        effort="high",
+        timeout_secs=1800,
+        expected_gh_account="natechadwick-intsof",
+        dry_run=False,
+        get_auth_output=ok_auth,
+        fetch_open_issues=lambda r: issues,
+        invoke_agy=lambda c, w, t, l: 1,
+        now_fn=lambda: 600000.0,
+    )
+    assert rc == 1
+    assert payload["status"] == "refill_failed"
+    assert not (tmp_path / "night-refill.state").exists()
