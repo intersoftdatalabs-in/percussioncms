@@ -293,10 +293,13 @@ public class UserFoldersAdaptor implements IUserFoldersAdaptor {
 
       PSHierarchyNode created =
           uiService.createHierarchyNode(
-              objectName, targetFolder.getGUID(), PSHierarchyNode.NodeType.PLACEHOLDER);
+              objectKey, targetFolder.getGUID(), PSHierarchyNode.NodeType.PLACEHOLDER);
       created.addProperty(PROP_OBJECT_KEY, objectKey);
       if (objectGuid != null) {
         created.addProperty(PROP_GUID, objectGuid);
+      }
+      if (!objectName.equals(objectKey)) {
+        created.addProperty("label", objectName);
       }
       uiService.saveHierarchyNode(created);
       hierarchyCacheRefresher.run();
@@ -328,9 +331,11 @@ public class UserFoldersAdaptor implements IUserFoldersAdaptor {
       Map<String, String> props = loaded.getProperties();
       String pKey = props != null ? props.get(PROP_OBJECT_KEY) : null;
       String pGuid = props != null ? props.get(PROP_GUID) : null;
+      boolean hasIdentityProps =
+          StringUtils.isNotBlank(pKey) || StringUtils.isNotBlank(pGuid);
       if (objectKey.equalsIgnoreCase(pKey)
           || (objectGuid != null && objectGuid.equalsIgnoreCase(pGuid))
-          || objectKey.equalsIgnoreCase(loaded.getName())) {
+          || (!hasIdentityProps && objectKey.equalsIgnoreCase(loaded.getName()))) {
         return loaded;
       }
     }

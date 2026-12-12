@@ -239,7 +239,7 @@ public class UserFoldersAdaptorTest {
     when(uiService.getAllHierarchyNodes()).thenReturn(List.of(slotsRoot, folder));
     when(uiService.findHierarchyNode(folderGuid)).thenReturn(Optional.of(folder));
     when(uiService.createHierarchyNode(
-            "Slot A", folderGuid, PSHierarchyNode.NodeType.PLACEHOLDER))
+            "slotA", folderGuid, PSHierarchyNode.NodeType.PLACEHOLDER))
         .thenReturn(placeholder);
 
     UserFolderNode assigned =
