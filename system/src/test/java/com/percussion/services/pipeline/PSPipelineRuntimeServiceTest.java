@@ -1883,4 +1883,83 @@ class PSPipelineRuntimeServiceTest {
     runtime.execute(doc, qRes, PipelineExecuteRequest.ofParams(Map.of("TYPE", "t-269")));
     assertEquals(callsAfterFill + 1, queryCalls.get());
   }
+
+  @Test
+  @DisplayName("execute: mutation invalidation scrubs evicted keys from selfTarget and sibling dependency buckets")
+  @SuppressWarnings("unchecked")
+  void execute_mutationInvalidationScrubsAllDependencyBuckets() throws Exception {
+    PipelineIrDocument doc = nativeQueryDoc("scrubApp", "Q1");
+    PipelineResourceIr q1Res = doc.findResource("Q1");
+    q1Res.getStages().getCache().setPresent(true);
+    q1Res.getStages().getCache().setEnabled(true);
+    q1Res.getStages().getCache().setDependencies(List.of("scrubApp/Upd1", "scrubApp/Upd2"));
+
+    PipelineIrDocument q2Doc = nativeQueryDoc("scrubApp", "Q2");
+    PipelineResourceIr q2Res = q2Doc.findResource("Q2");
+    q2Res.getStages().getCache().setPresent(true);
+    q2Res.getStages().getCache().setEnabled(true);
+    q2Res.getStages().getCache().setDependencies(List.of("scrubApp/Upd2"));
+    doc.getResources().add(q2Res);
+
+    PipelineResourceIr upd1Res = nativeUpdateDocFlags("scrubApp", "Upd1", true, false, false).findResource("Upd1");
+    PipelineResourceIr upd2Res = nativeUpdateDocFlags("scrubApp", "Upd2", true, false, false).findResource("Upd2");
+    doc.getResources().add(upd1Res);
+    doc.getResources().add(upd2Res);
+
+    AtomicInteger queryCalls = new AtomicInteger();
+    com.percussion.services.pipeline.sql.IPSPipelineSqlAdapter countingAdapter =
+        new com.percussion.services.pipeline.sql.IPSPipelineSqlAdapter() {
+          @Override
+          public List<Map<String, Object>> query(PSPipelineSqlPlan plan) {
+            int n = queryCalls.incrementAndGet();
+            return List.of(Map.of("NAME", "call-" + n));
+          }
+
+          @Override
+          public int update(PSPipelineSqlPlan plan) {
+            return 1;
+          }
+
+          @Override
+          public int updateAll(List<PSPipelineSqlPlan> plans, String txMode) {
+            return plans != null ? plans.size() : 0;
+          }
+        };
+
+    PSPipelineRuntimeService runtime = new PSPipelineRuntimeService(irService, countingAdapter);
+    runtime.execute(doc, q1Res, PipelineExecuteRequest.ofParams(Map.of("TYPE", "workflow")));
+    runtime.execute(doc, q2Res, PipelineExecuteRequest.ofParams(Map.of("TYPE", "locale")));
+    assertEquals(2, queryCalls.get());
+
+    java.lang.reflect.Field depsField =
+        PSPipelineRuntimeService.class.getDeclaredField("cacheDependencies");
+    depsField.setAccessible(true);
+    Map<String, java.util.Set<?>> deps = (Map<String, java.util.Set<?>>) depsField.get(runtime);
+
+    assertTrue(deps.containsKey("scrubApp:Q1"));
+    assertTrue(deps.containsKey("scrubApp:Q2"));
+    assertTrue(deps.containsKey("scrubApp:Upd1"));
+    assertEquals(2, deps.get("scrubApp:Upd2").size());
+
+    // Mutate Upd1: Q1's key must be scrubbed from scrubApp:Q1 (selfTarget) and scrubApp:Upd2,
+    // while Q2's key in scrubApp:Q2 and scrubApp:Upd2 remains intact.
+    PipelineExecuteRequest updReq = new PipelineExecuteRequest();
+    updReq.setRows(List.of(Map.of("TYPE", "workflow", "NAME", "wf3", "LOOKUPVALUE", "99")));
+    runtime.execute(doc, upd1Res, updReq);
+
+    assertFalse(deps.containsKey("scrubApp:Upd1"), "invalidated target bucket must be removed");
+    assertFalse(deps.containsKey("scrubApp:Q1"), "selfTarget bucket for Q1 must be scrubbed");
+    assertTrue(deps.containsKey("scrubApp:Q2"), "unrelated Q2 selfTarget must remain");
+    assertEquals(1, deps.get("scrubApp:Upd2").size(), "shared Upd2 bucket must retain only Q2 key");
+
+    // Q2 is still a cache hit; Q1 was invalidated and re-queries.
+    runtime.execute(doc, q2Res, PipelineExecuteRequest.ofParams(Map.of("TYPE", "locale")));
+    assertEquals(2, queryCalls.get(), "Q2 must still hit cache after Upd1 mutation");
+    runtime.execute(doc, q1Res, PipelineExecuteRequest.ofParams(Map.of("TYPE", "workflow")));
+    assertEquals(3, queryCalls.get(), "Q1 must miss cache after Upd1 mutation");
+
+    // Mutate Upd2: both Q1 and Q2 depend on Upd2, so all dependency buckets must become empty.
+    runtime.execute(doc, upd2Res, updReq);
+    assertTrue(deps.isEmpty(), "all cacheDependencies buckets must be empty after Upd2 mutation");
+  }
 }

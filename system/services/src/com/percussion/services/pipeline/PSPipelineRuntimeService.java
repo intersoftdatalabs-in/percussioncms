@@ -651,10 +651,12 @@ public class PSPipelineRuntimeService implements IPSPipelineRuntimeService {
     synchronized (queryCache) {
       String target = (appName != null ? appName : "") + ":" + resourceName;
       Set<QueryCacheKey> keys = cacheDependencies.remove(target);
-      if (keys != null) {
+      if (keys != null && !keys.isEmpty()) {
         for (QueryCacheKey k : keys) {
           queryCache.remove(k);
         }
+        cacheDependencies.values().forEach(set -> set.removeAll(keys));
+        cacheDependencies.values().removeIf(Set::isEmpty);
       }
     }
   }
