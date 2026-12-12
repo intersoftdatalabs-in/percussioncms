@@ -84,12 +84,12 @@ test("applyGooglePlanFallbacks switches google-ai-plan agents to muse spark / mu
   assert.deepEqual(store.get("work")?.model, {
     providerID: "opencode-go",
     id: "muse-spark-1.3-contributor",
-    variant: "medium",
+    variant: "high",
   })
   assert.deepEqual(store.get("security-audit")?.model, {
     providerID: "opencode-go",
     id: "muse-spark-1.3-contributor",
-    variant: "medium",
+    variant: "high",
   })
   assert.deepEqual(store.get("triage")?.model, {
     providerID: "opencode-go",
@@ -104,7 +104,7 @@ test("applyNightDefaults tracks primary vs fallback work model env vars", () => 
   const normalEnv: Record<string, string | undefined> = {}
   applyNightDefaults(normalEnv, false)
   assert.equal(normalEnv.NIGHT_GOOGLE_PLAN_FALLBACK, "0")
-  assert.equal(normalEnv.NIGHT_WORK_MODEL_ID, "gemini-4-hydrogen")
+  assert.equal(normalEnv.NIGHT_WORK_MODEL_ID, "muse-spark-1.3-contributor")
 
   const fallbackEnv: Record<string, string | undefined> = {}
   applyNightDefaults(fallbackEnv, true)
