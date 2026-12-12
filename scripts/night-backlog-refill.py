@@ -33,7 +33,7 @@ DEFAULT_TARGET = 24
 DEFAULT_MAX_ISSUES = 18
 DEFAULT_COOLDOWN_SECS = 21600
 DEFAULT_MODEL = "gemini-pro-orchestrator-neon"
-DEFAULT_EFFORT = "high"
+DEFAULT_EFFORT = ""
 DEFAULT_TIMEOUT_SECS = 1800
 DEFAULT_PRINT_TIMEOUT = "25m"
 DEFAULT_EXPECTED_GH_ACCOUNT = "natechadwick-intsof"
@@ -188,20 +188,25 @@ def build_agy_command(
     print_timeout: str = DEFAULT_PRINT_TIMEOUT,
 ) -> list[str]:
     """Construct the non-interactive `agy` CLI invocation."""
-    return [
+    cmd = [
         "agy",
         "--mode",
         "auto",
         "--model",
         model,
-        "--effort",
-        effort,
-        "--print-timeout",
-        print_timeout,
-        "--output-format",
-        "text",
-        f"--print={prompt}",
     ]
+    if effort:
+        cmd.extend(["--effort", effort])
+    cmd.extend(
+        [
+            "--print-timeout",
+            print_timeout,
+            "--output-format",
+            "text",
+            f"--print={prompt}",
+        ]
+    )
+    return cmd
 
 
 def _default_state_dir() -> Path:
