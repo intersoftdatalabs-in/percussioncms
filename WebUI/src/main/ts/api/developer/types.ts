@@ -74,6 +74,26 @@ export interface ContentTypeFieldSummary {
   sequence?: number;
   /** Control parameters when the content-type GET includes them (numeric min/max). */
   controlProperties?: ContentTypeControlProperty[];
+  /** Backend storage size / data format (CD-05). */
+  storageSize?: string;
+  /** Default value literal text (CD-05). */
+  defaultValue?: string;
+  /** Mime type mode: default | fromSelection | fromExtField | fromMimeTypeField (CD-05). */
+  mimeTypeMode?: string;
+  /** Mime type value or referenced field name (CD-05). */
+  mimeTypeValue?: string;
+  /** Single-character ALT shortcut mnemonic (CD-05). */
+  mnemonic?: string;
+  /** Validation error label text (CD-05). */
+  errorLabel?: string;
+  /** True when child field is shown in summary (CD-05). */
+  showInSummary?: boolean;
+  /** True when field is shown in preview (CD-05). */
+  showInPreview?: boolean;
+  /** True when binary field shows clear-field checkbox (CD-05). */
+  showClearBinary?: boolean;
+  /** True when field is included in full-text multi-field query (CD-05). */
+  includeInMultiFieldQuery?: boolean;
 }
 
 /** One control parameter name/value (CD-07 GET/PUT .../controlProperties). */

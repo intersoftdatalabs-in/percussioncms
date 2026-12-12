@@ -49,6 +49,9 @@ import com.percussion.webservices.PSLockErrorException;
 import com.percussion.webservices.content.IPSContentDesignWs;
 import com.percussion.webservices.system.IPSSystemDesignWs;
 import jakarta.ws.rs.WebApplicationException;
+import java.io.ByteArrayInputStream;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
@@ -56,6 +59,7 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 import org.mockito.ArgumentCaptor;
 
 /**
@@ -336,5 +340,99 @@ class ContentTypeAdaptorIconTest {
         .setContentTypeIcon(any(), any());
     when(def.getContentEditor()).thenReturn(editor);
     return def;
+  }
+
+  @Test
+  void uploadIcon_writesFileAndSetsSpecifiedWhenLockHeld(@TempDir Path tempDir) throws Exception {
+    adaptor.setRxDirSupplier(() -> tempDir);
+    stubHeldLock();
+    PSContentEditor editor = stubDefinition(PSContentEditor.ICON_SOURCE_NONE, null);
+    byte[] pngBytes = new byte[] {(byte) 0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A};
+
+    ContentTypeIcon out =
+        adaptor.uploadContentTypeIcon(
+            null, "311", "my-icon.png", new ByteArrayInputStream(pngBytes));
+
+    assertEquals(ContentTypeIcon.SOURCE_SPECIFIED, out.getSource());
+    assertEquals("my-icon.png", out.getValue());
+    Path written =
+        tempDir
+            .resolve("rx_resources")
+            .resolve("images")
+            .resolve("ContentTypeIcons")
+            .resolve("my-icon.png");
+    assertTrue(Files.exists(written));
+    assertEquals(pngBytes.length, Files.readAllBytes(written).length);
+    verify(editor).setContentTypeIcon(PSContentEditor.ICON_SOURCE_SPECIFIED, "my-icon.png");
+    verify(designWs).saveContentTypes(anyList(), eq(false), eq("test-session"), eq("Admin"));
+  }
+
+  @Test
+  void uploadIcon_rejectsPathTraversal(@TempDir Path tempDir) {
+    adaptor.setRxDirSupplier(() -> tempDir);
+    assertThrows(
+        IllegalArgumentException.class,
+        () ->
+            adaptor.uploadContentTypeIcon(
+                null, "311", "../evil.png", new ByteArrayInputStream(new byte[] {1, 2})));
+    verify(designWs, never()).saveContentTypes(anyList(), anyBoolean(), any(), any());
+  }
+
+  @Test
+  void uploadIcon_rejectsUnsupportedExtension(@TempDir Path tempDir) {
+    adaptor.setRxDirSupplier(() -> tempDir);
+    assertThrows(
+        IllegalArgumentException.class,
+        () ->
+            adaptor.uploadContentTypeIcon(
+                null, "311", "script.svg", new ByteArrayInputStream(new byte[] {1, 2})));
+    verify(designWs, never()).saveContentTypes(anyList(), anyBoolean(), any(), any());
+  }
+
+  @Test
+  void uploadIcon_rejectsEmptyFile(@TempDir Path tempDir) {
+    adaptor.setRxDirSupplier(() -> tempDir);
+    assertThrows(
+        IllegalArgumentException.class,
+        () ->
+            adaptor.uploadContentTypeIcon(
+                null, "311", "empty.png", new ByteArrayInputStream(new byte[0])));
+    verify(designWs, never()).saveContentTypes(anyList(), anyBoolean(), any(), any());
+  }
+
+  @Test
+  void uploadIcon_unlocked_throws409(@TempDir Path tempDir) throws Exception {
+    adaptor.setRxDirSupplier(() -> tempDir);
+    stubDefinition(PSContentEditor.ICON_SOURCE_NONE, null);
+    when(systemDesign.isLocked(anyList(), eq("Admin")))
+        .thenReturn(Collections.singletonList(null));
+
+    assertThrows(
+        ContentTypeDesignLockException.class,
+        () ->
+            adaptor.uploadContentTypeIcon(
+                null, "311", "valid.png", new ByteArrayInputStream(new byte[] {1, 2, 3})));
+    verify(designWs, never()).saveContentTypes(anyList(), anyBoolean(), any(), any());
+  }
+
+  @Test
+  void uploadIcon_collision_allocatesUniqueFilename(@TempDir Path tempDir) throws Exception {
+    adaptor.setRxDirSupplier(() -> tempDir);
+    stubHeldLock();
+    PSContentEditor editor = stubDefinition(PSContentEditor.ICON_SOURCE_NONE, null);
+    Path iconDir = tempDir.resolve("rx_resources").resolve("images").resolve("ContentTypeIcons");
+    Files.createDirectories(iconDir);
+    Files.write(iconDir.resolve("page.png"), new byte[] {1, 2, 3});
+
+    ContentTypeIcon out =
+        adaptor.uploadContentTypeIcon(
+            null, "311", "page.png", new ByteArrayInputStream(new byte[] {4, 5, 6}));
+
+    assertEquals(ContentTypeIcon.SOURCE_SPECIFIED, out.getSource());
+    assertEquals("page-1.png", out.getValue());
+    assertTrue(Files.exists(iconDir.resolve("page.png")));
+    assertEquals(3, Files.readAllBytes(iconDir.resolve("page.png")).length);
+    assertTrue(Files.exists(iconDir.resolve("page-1.png")));
+    verify(editor).setContentTypeIcon(PSContentEditor.ICON_SOURCE_SPECIFIED, "page-1.png");
   }
 }

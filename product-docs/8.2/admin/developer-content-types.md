@@ -17,7 +17,7 @@ and opens a Workbench-style multi-tab detail editor (auto-collapsing the shell's
 | Tab | Contents |
 |-----|----------|
 | **Fields** | Default tab: local fields table and add form, **Include system or shared field**, and inline **Field required** / **Field searchable** quick-save controls. |
-| **Field config** | **Control properties**, **Field choices**, and **Field rules**. |
+| **Field config** | **Field properties** (storage size, default value, mime type mode/value, mnemonic, error label, summary/preview/clear-binary/multi-field-query flags), **Control properties**, **Field choices**, and **Field rules**. |
 | **Child sets** | Child field sets associated with the content type. |
 | **Templates & Workflows** | **Allowed templates** and **Allowed workflows** associations. |
 | **Properties** | **Enabled**, **Hidden from menu**, and **Search indexing** toggles, **Icon strategy**, **Name** / **Label** / **Description** (plus inline **Set label** / **Set description**), and any design gaps. |
@@ -350,7 +350,13 @@ and **Value** stay **disabled** while the lock icon shows **Not locked**. After 
 3. Click **Save**. Save writes
    `PUT /services/contenttypes/{idOrName}/icon` while the lock is still held.
    A blank value when source is not **None** is **400**. Unlocked or another
-   user's lock is **409**. This chrome does **not** upload icon binaries.
+   user's lock is **409**.
+4. To upload an icon file directly, choose a `.png`, `.gif`, `.jpg`, `.jpeg`, or
+   `.ico` file (up to 1 MB) under **Upload icon binary** and click **Upload
+   icon**. The server stores the file under
+   `rx_resources/images/ContentTypeIcons/` (`POST /services/contenttypes/{idOrName}/icon/upload`),
+   sets **Source** to **Specified file** and **Value** to the uploaded filename,
+   and shows a preview.
 
 ### Allowed workflows (after Edit)
 

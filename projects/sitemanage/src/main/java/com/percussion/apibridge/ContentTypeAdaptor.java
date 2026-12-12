@@ -98,6 +98,7 @@ import com.percussion.rest.contenttypes.ContentTypeItemExits;
 import com.percussion.rest.contenttypes.ContentTypeSearchIndexing;
 import com.percussion.rest.contenttypes.IContentTypesAdaptor;
 import com.percussion.rest.contenttypes.NamedObjectRef;
+import com.percussion.server.PSServer;
 import com.percussion.services.assembly.IPSAssemblyService;
 import com.percussion.services.assembly.IPSAssemblyTemplate;
 import com.percussion.services.assembly.PSAssemblyException;
@@ -134,9 +135,16 @@ import com.percussion.webservices.system.PSSystemWsLocator;
 import com.percussion.xml.PSXmlDocumentBuilder;
 import jakarta.ws.rs.WebApplicationException;
 import jakarta.ws.rs.core.Response;
+import java.io.ByteArrayOutputStream;
+import java.io.File;
 import java.io.IOException;
+import java.io.InputStream;
 import java.io.StringReader;
 import java.net.URI;
+import java.nio.file.FileAlreadyExistsException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.StandardOpenOption;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
@@ -146,9 +154,12 @@ import java.util.HashSet;
 import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 import java.util.function.BooleanSupplier;
+import java.util.function.Supplier;
 import org.apache.commons.lang3.StringUtils;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
@@ -177,6 +188,9 @@ public class ContentTypeAdaptor implements IContentTypesAdaptor {
   static final String COMPLEX_CHILD_CONTAINER_CONTROL = "sys_Table";
 
   private static final int MAX_FIELD_NAME_LENGTH = 50;
+  private static final int MAX_ICON_BYTES = 1024 * 1024;
+  private static final Set<String> ALLOWED_ICON_EXTENSIONS =
+      Set.of(".png", ".gif", ".jpg", ".jpeg", ".ico");
 
   private final IPSContentDesignWs designSvc;
   private final PSItemDefManager itemDefManager;
@@ -185,6 +199,11 @@ public class ContentTypeAdaptor implements IContentTypesAdaptor {
   private final IPSAssemblyService assemblyService;
   private final IPSWorkflowService workflowService;
   private final ContentTypeLocalFieldColumnSchema localFieldColumnSchema;
+  private Supplier<Path> rxDirSupplier =
+      () -> {
+        File rx = PSServer.getRxDir();
+        return rx != null ? rx.toPath() : null;
+      };
 
   /** Injected by Spring in production; unused when {@link #adminChecker} is overridden in tests. */
   @Autowired(required = false)
@@ -199,6 +218,17 @@ public class ContentTypeAdaptor implements IContentTypesAdaptor {
         null,
         null,
         new JdbcContentTypeLocalFieldColumnSchema());
+  }
+
+  /** Package-visible test hook for overriding CMS root directory during icon upload tests. */
+  void setRxDirSupplier(Supplier<Path> rxDirSupplier) {
+    this.rxDirSupplier =
+        rxDirSupplier != null
+            ? rxDirSupplier
+            : () -> {
+              File rx = PSServer.getRxDir();
+              return rx != null ? rx.toPath() : null;
+            };
   }
 
   /** Package-visible for unit tests that inject design web services and Admin gate. */
@@ -880,7 +910,8 @@ public class ContentTypeAdaptor implements IContentTypesAdaptor {
     String user = currentUser();
 
     try {
-      IPSGuid ctGuid = resolveExistingContentTypeGuid(idOrName.trim());
+      String trimmed = idOrName.trim();
+      IPSGuid ctGuid = resolveExistingContentTypeGuid(trimmed);
       if (ctGuid == null) {
         return null;
       }
@@ -899,7 +930,7 @@ public class ContentTypeAdaptor implements IContentTypesAdaptor {
       }
       PSItemDefinition def = locked.get(0);
       applyMetaUpdates(def, body);
-      applyFieldUpdates(def, body.getFields());
+      applyFieldUpdates(def, trimmed, body.getFields());
       applyWorkflowUpdates(def, body);
       boolean needTemplates = body.getAllowedTemplates() != null;
       // Pre-validate template refs before the content-type save so an unknown
@@ -1397,6 +1428,155 @@ public class ContentTypeAdaptor implements IContentTypesAdaptor {
           ContentTypeIcon.SOURCE_FROM_FILE_FIELD, StringUtils.trimToNull(editor.getIconValue()));
     }
     return new ContentTypeIcon(ContentTypeIcon.SOURCE_NONE, null);
+  }
+
+  @Override
+  public ContentTypeIcon uploadContentTypeIcon(
+      URI baseUri, String idOrName, String filename, InputStream content) {
+    requireAdmin();
+    requireSessionUserForLock();
+    if (StringUtils.isBlank(idOrName)) {
+      throw new IllegalArgumentException("idOrName is required");
+    }
+    String trimmed = idOrName.trim();
+    if (trimmed.contains("*")) {
+      throw new IllegalArgumentException("idOrName must not contain wildcards");
+    }
+    String safeFilename = sanitizeIconFilename(filename);
+    if (content == null) {
+      throw new IllegalArgumentException("Icon file content is required");
+    }
+    byte[] bytes = readBoundedIconBytes(content);
+    Path rxDir = rxDirSupplier.get();
+    if (rxDir == null) {
+      throw new IllegalStateException("CMS root directory is unavailable");
+    }
+    Path iconDir =
+        rxDir.resolve("rx_resources").resolve("images").resolve("ContentTypeIcons").normalize();
+    Path initialTarget = iconDir.resolve(safeFilename).normalize();
+    if (!initialTarget.startsWith(iconDir) || !initialTarget.getParent().equals(iconDir)) {
+      throw new IllegalArgumentException("Invalid icon filename: " + filename);
+    }
+
+    String session = currentSession();
+    String user = currentUser();
+    try {
+      PSItemDefinition current = resolveItemDef(trimmed, true);
+      if (current == null) {
+        return null;
+      }
+      IPSGuid ctGuid = new PSGuid(PSTypeEnum.NODEDEF, current.getTypeId());
+      requireHeldLock(ctGuid, "Could not upload content type icon");
+      List<PSItemDefinition> locked;
+      try {
+        locked =
+            designSvc.loadContentTypes(
+                Collections.singletonList(ctGuid), true, false, session, user);
+      } catch (PSErrorResultsException e) {
+        throw lockConflict(e, "Could not upload content type icon");
+      }
+      if (locked == null || locked.isEmpty() || locked.get(0) == null) {
+        return null;
+      }
+      PSItemDefinition def = locked.get(0);
+      PSContentEditor editor = def.getContentEditor();
+      if (editor == null) {
+        throw new IllegalArgumentException("content type has no content editor");
+      }
+      Files.createDirectories(iconDir);
+      String storedFilename = writeUniqueIconFile(iconDir, safeFilename, bytes);
+      editor.setContentTypeIcon(PSContentEditor.ICON_SOURCE_SPECIFIED, storedFilename);
+      try {
+        designSvc.saveContentTypes(Collections.singletonList(def), false, session, user);
+      } catch (PSErrorsException e) {
+        if (hasLockError(e.getErrors())) {
+          throw lockConflict(e, "Could not upload content type icon");
+        }
+        log.error("Failed to save uploaded content type icon {}: {}", idOrName, e.getMessage(), e);
+        throw new IllegalStateException("Failed to save uploaded content type icon", e);
+      }
+      PSItemDefinition reloaded = reloadItemDef(trimmed);
+      if (reloaded != null && reloaded.getContentEditor() != null) {
+        return toIcon(reloaded.getContentEditor());
+      }
+      return toIcon(editor);
+    } catch (ContentTypeDesignLockException
+        | IllegalArgumentException
+        | WebApplicationException e) {
+      throw e;
+    } catch (PSInvalidContentTypeException e) {
+      log.debug("Content type not found for icon upload: {}", idOrName);
+      return null;
+    } catch (Exception e) {
+      log.error("Failed to upload content type icon {}: {}", idOrName, e.getMessage(), e);
+      throw new IllegalStateException("Failed to upload content type icon", e);
+    }
+  }
+
+  static String sanitizeIconFilename(String rawFilename) {
+    if (StringUtils.isBlank(rawFilename)) {
+      throw new IllegalArgumentException("Icon filename is required");
+    }
+    String normalized = rawFilename.trim().replace('\\', '/');
+    if (normalized.contains("..")) {
+      throw new IllegalArgumentException("Invalid icon filename: " + rawFilename);
+    }
+    Path leafPath = Path.of(normalized).getFileName();
+    String leaf = leafPath != null ? leafPath.toString().trim() : "";
+    if (leaf.isEmpty() || leaf.startsWith(".") || !leaf.matches("^[A-Za-z0-9._-]+$")) {
+      throw new IllegalArgumentException(
+          "Icon filename must use letters, digits, dots, underscores, or hyphens");
+    }
+    int dot = leaf.lastIndexOf('.');
+    String ext = dot >= 0 ? leaf.substring(dot).toLowerCase(Locale.ROOT) : "";
+    if (!ALLOWED_ICON_EXTENSIONS.contains(ext)) {
+      throw new IllegalArgumentException(
+          "Unsupported icon file type. Allowed: .png, .gif, .jpg, .jpeg, .ico");
+    }
+    return leaf;
+  }
+
+  static String writeUniqueIconFile(Path iconDir, String safeFilename, byte[] bytes)
+      throws IOException {
+    int dot = safeFilename.lastIndexOf('.');
+    String stem = dot > 0 ? safeFilename.substring(0, dot) : safeFilename;
+    String ext = dot > 0 ? safeFilename.substring(dot) : "";
+    for (int i = 0; i <= 1000; i++) {
+      String candidate = i == 0 ? safeFilename : stem + "-" + i + ext;
+      Path target = iconDir.resolve(candidate).normalize();
+      if (!target.startsWith(iconDir) || !target.getParent().equals(iconDir)) {
+        throw new IllegalArgumentException("Invalid icon filename: " + safeFilename);
+      }
+      try {
+        Files.write(target, bytes, StandardOpenOption.CREATE_NEW);
+        return candidate;
+      } catch (FileAlreadyExistsException e) {
+        // Retry with next numeric suffix
+      }
+    }
+    throw new IllegalStateException("Could not allocate unique icon filename for " + safeFilename);
+  }
+
+  private static byte[] readBoundedIconBytes(InputStream in) {
+    try (ByteArrayOutputStream out = new ByteArrayOutputStream()) {
+      byte[] buf = new byte[8192];
+      int total = 0;
+      int read;
+      while ((read = in.read(buf)) != -1) {
+        total += read;
+        if (total > MAX_ICON_BYTES) {
+          throw new IllegalArgumentException("Icon file exceeds maximum size of 1 MB");
+        }
+        out.write(buf, 0, read);
+      }
+      byte[] bytes = out.toByteArray();
+      if (bytes.length == 0) {
+        throw new IllegalArgumentException("Icon file is empty");
+      }
+      return bytes;
+    } catch (IOException e) {
+      throw new IllegalStateException("Failed to read uploaded icon file", e);
+    }
   }
 
   @Override
@@ -2681,12 +2861,13 @@ public class ContentTypeAdaptor implements IContentTypesAdaptor {
    * expressions use {@link #replaceFieldRuleExpressions}; control property names/values use {@link
    * #replaceFieldControlProperties}.
    */
-  private void applyFieldUpdates(PSItemDefinition def, List<ContentTypeField> fields) {
+  private void applyFieldUpdates(
+      PSItemDefinition def, String idOrName, List<ContentTypeField> fields) {
     if (fields == null || fields.isEmpty()) {
       return;
     }
     for (ContentTypeField patch : fields) {
-      applySingleFieldUpdate(def, patch);
+      applySingleFieldUpdate(def, idOrName, patch);
     }
     applyFieldOrder(def, fields);
   }
@@ -2695,17 +2876,26 @@ public class ContentTypeAdaptor implements IContentTypesAdaptor {
    * Apply one PUT detail field patch (label, searchable, occurrence/required). Unknown fields
    * are 404 unless the patch only sets display {@code sequence}.
    */
-  private static void applySingleFieldUpdate(PSItemDefinition def, ContentTypeField patch) {
+  private void applySingleFieldUpdate(
+      PSItemDefinition def, String idOrName, ContentTypeField patch) {
     if (patch == null || StringUtils.isBlank(patch.getName())) {
       return;
     }
     PSField field = findField(def, patch.getName());
+    if (field == null && def.getFieldSet() != null) {
+      field = def.getFieldSet().findFieldByName(patch.getName(), true);
+    }
     if (field == null) {
       // System-mod fields are listed on GET (getAllFields) but findFieldByName(false)
       // skips them. Sequence-only patches still reorder the display mapping.
       if (isSequenceOnlyPatch(patch)) {
         return;
       }
+      // Runtime-merged system/shared fields may not be materialized in the locked definition yet;
+      // materialize a per-type entry before failing 404 (matching resolveRuleTargetField).
+      field = materializeRuntimeField(def, idOrName, patch.getName());
+    }
+    if (field == null) {
       throw new WebApplicationException("Unknown field: " + patch.getName(), 404);
     }
     if (patch.getLabel() != null) {
@@ -2714,6 +2904,12 @@ public class ContentTypeAdaptor implements IContentTypesAdaptor {
     if (patch.getSearchable() != null) {
       field.setUserSearchable(patch.getSearchable());
     }
+    if (patch.getIncludeInMultiFieldQuery() != null) {
+      PSSearchProperties searchProps = field.getSearchProperties();
+      searchProps.setVisibleToGlobalQuery(patch.getIncludeInMultiFieldQuery());
+      field.setSearchProperties(searchProps);
+    }
+    applyLocalFieldWorkbenchProperties(def, field, patch);
     applyFieldOccurrenceOrRequired(field, patch);
   }
 
@@ -2748,7 +2944,17 @@ public class ContentTypeAdaptor implements IContentTypesAdaptor {
         && patch.getLabel() == null
         && patch.getSearchable() == null
         && patch.getRequired() == null
-        && StringUtils.isBlank(patch.getOccurrence());
+        && StringUtils.isBlank(patch.getOccurrence())
+        && patch.getStorageSize() == null
+        && patch.getDefaultValue() == null
+        && patch.getMimeTypeMode() == null
+        && patch.getMimeTypeValue() == null
+        && patch.getMnemonic() == null
+        && patch.getErrorLabel() == null
+        && patch.getShowInSummary() == null
+        && patch.getShowInPreview() == null
+        && patch.getShowClearBinary() == null
+        && patch.getIncludeInMultiFieldQuery() == null;
   }
 
   /**
@@ -3232,6 +3438,160 @@ public class ContentTypeAdaptor implements IContentTypesAdaptor {
   }
 
   /**
+   * Apply CD-05 Workbench field properties on local fields. Non-local fields reject edits to
+   * local-only properties with 400.
+   */
+  static void applyLocalFieldWorkbenchProperties(
+      PSItemDefinition def, PSField field, ContentTypeField patch) {
+    boolean hasLocalEdit =
+        patch.getStorageSize() != null
+            || patch.getDefaultValue() != null
+            || patch.getMimeTypeMode() != null
+            || patch.getMimeTypeValue() != null
+            || patch.getMnemonic() != null
+            || patch.getErrorLabel() != null
+            || patch.getShowInSummary() != null
+            || patch.getShowInPreview() != null
+            || patch.getShowClearBinary() != null;
+    if (!hasLocalEdit) {
+      return;
+    }
+    if (field.getType() != PSField.TYPE_LOCAL) {
+      throw new IllegalArgumentException(
+          "Field properties are writable only for local fields: " + field.getSubmitName());
+    }
+    if (patch.getStorageSize() != null) {
+      String currentSize = StringUtils.trimToNull(field.getDataFormat());
+      String requestedSize = StringUtils.trimToNull(patch.getStorageSize());
+      if (!Objects.equals(currentSize, requestedSize)) {
+        throw new IllegalArgumentException(
+            "storageSize cannot be modified on an existing field without schema migration: "
+                + field.getSubmitName());
+      }
+    }
+    if (patch.getDefaultValue() != null) {
+      String dv = patch.getDefaultValue();
+      field.setDefault(dv.isEmpty() ? null : new PSTextLiteral(dv));
+    }
+    if (patch.getMimeTypeMode() != null || patch.getMimeTypeValue() != null) {
+      applyMimeTypeProperties(field, patch.getMimeTypeMode(), patch.getMimeTypeValue());
+    }
+    if (patch.getShowInSummary() != null) {
+      field.setShowInSummary(patch.getShowInSummary());
+    }
+    if (patch.getShowInPreview() != null) {
+      field.setShowInPreview(patch.getShowInPreview());
+    }
+    if (patch.getShowClearBinary() != null) {
+      field.setClearBinaryParam(patch.getShowClearBinary());
+    }
+    if (patch.getMnemonic() != null || patch.getErrorLabel() != null) {
+      applyDisplayUiProperties(def, field, patch.getMnemonic(), patch.getErrorLabel());
+    }
+  }
+
+  private static void applyMimeTypeProperties(
+      PSField field, String rawMode, String rawValue) {
+    String modeStr = StringUtils.trimToEmpty(rawMode);
+    if (modeStr.isEmpty()) {
+      PSField.PSMimeTypeModeEnum existing = field.getMimeTypeMode();
+      if (existing == null || existing == PSField.PSMimeTypeModeEnum.DEFAULT) {
+        field.clearMimeTypeProperty();
+        return;
+      }
+      String val = StringUtils.trimToNull(rawValue);
+      if (val == null) {
+        throw new IllegalArgumentException(
+            "mimeTypeValue is required for mimeTypeMode " + mapMimeTypeMode(existing));
+      }
+      field.setMimeType(existing, val);
+      return;
+    }
+    PSField.PSMimeTypeModeEnum mode = parseMimeTypeMode(modeStr);
+    if (mode == PSField.PSMimeTypeModeEnum.DEFAULT) {
+      field.clearMimeTypeProperty();
+      return;
+    }
+    String val = StringUtils.trimToNull(rawValue);
+    if (val == null) {
+      throw new IllegalArgumentException(
+          "mimeTypeValue is required for mimeTypeMode " + mapMimeTypeMode(mode));
+    }
+    field.setMimeType(mode, val);
+  }
+
+  static PSField.PSMimeTypeModeEnum parseMimeTypeMode(String rawMode) {
+    String normalized = rawMode.trim();
+    if ("default".equalsIgnoreCase(normalized)) {
+      return PSField.PSMimeTypeModeEnum.DEFAULT;
+    }
+    if ("fromSelection".equalsIgnoreCase(normalized)
+        || "from_selection".equalsIgnoreCase(normalized)
+        || "From Selection".equalsIgnoreCase(normalized)) {
+      return PSField.PSMimeTypeModeEnum.FROM_SELECTION;
+    }
+    if ("fromExtField".equalsIgnoreCase(normalized)
+        || "from_ext_field".equalsIgnoreCase(normalized)
+        || "From Extension Field".equalsIgnoreCase(normalized)) {
+      return PSField.PSMimeTypeModeEnum.FROM_EXT_FIELD;
+    }
+    if ("fromMimeTypeField".equalsIgnoreCase(normalized)
+        || "from_mimetype_field".equalsIgnoreCase(normalized)
+        || "From Mime Type Field".equalsIgnoreCase(normalized)) {
+      return PSField.PSMimeTypeModeEnum.FROM_MIMETYPE_FIELD;
+    }
+    throw new IllegalArgumentException("Invalid mimeTypeMode: " + rawMode);
+  }
+
+  static String mapMimeTypeMode(PSField.PSMimeTypeModeEnum mode) {
+    if (mode == null) {
+      return null;
+    }
+    return switch (mode) {
+      case DEFAULT -> "default";
+      case FROM_SELECTION -> "fromSelection";
+      case FROM_EXT_FIELD -> "fromExtField";
+      case FROM_MIMETYPE_FIELD -> "fromMimeTypeField";
+    };
+  }
+
+  private static void applyDisplayUiProperties(
+      PSItemDefinition def, PSField field, String mnemonic, String errorLabel) {
+    PSDisplayMapper mapper = displayMapperOfStatic(def);
+    if (mapper == null) {
+      throw new IllegalArgumentException("Content type has no display mapper");
+    }
+    PSDisplayMapping mapping = findDisplayMapping(mapper, field.getSubmitName());
+    if (mapping == null) {
+      ContentTypeField body = new ContentTypeField();
+      body.setName(field.getSubmitName());
+      body.setLabel(field.getSubmitName());
+      appendDefaultDisplayMapping(mapper, field.getSubmitName(), body);
+      mapping = findDisplayMapping(mapper, field.getSubmitName());
+    }
+    if (mapping == null) {
+      return;
+    }
+    PSUISet ui = mapping.getUISet();
+    if (ui == null) {
+      ui = new PSUISet();
+      mapping.setUISet(ui);
+    }
+    if (mnemonic != null) {
+      String trimmedMnemonic = mnemonic.trim();
+      if (trimmedMnemonic.length() > 1) {
+        throw new IllegalArgumentException(
+            "Mnemonic must be at most 1 character for field " + field.getSubmitName());
+      }
+      ui.setAccessKey(trimmedMnemonic);
+    }
+    if (errorLabel != null) {
+      String trimmedErrorLabel = errorLabel.trim();
+      ui.setErrorLabel(trimmedErrorLabel.isEmpty() ? null : new PSDisplayText(trimmedErrorLabel));
+    }
+  }
+
+  /**
    * Set or clear the required flag on one field. An unchanged flag does not rewrite occurrence, so
    * a one-or-more field stays one-or-more and a system or shared field can be saved with its
    * current flag. Changing the flag is local-only: required stores {@code required}, and clearing
@@ -3600,6 +3960,21 @@ public class ContentTypeAdaptor implements IContentTypesAdaptor {
         controlByField.containsKey(field.getSubmitName() + ":label")
             ? controlByField.get(field.getSubmitName() + ":label")
             : field.getSubmitName());
+    f.setStorageSize(StringUtils.trimToNull(field.getDataFormat()));
+    f.setDefaultValue(
+        field.getDefault() != null
+            ? field.getDefault().getValueText()
+            : null);
+    PSField.PSMimeTypeModeEnum mimeMode = field.getMimeTypeMode();
+    f.setMimeTypeMode(mimeMode != null ? mapMimeTypeMode(mimeMode) : "default");
+    f.setMimeTypeValue(StringUtils.trimToNull(field.getMimeTypeValue()));
+    f.setMnemonic(StringUtils.trimToNull(controlByField.get(field.getSubmitName() + ":mnemonic")));
+    f.setErrorLabel(
+        StringUtils.trimToNull(controlByField.get(field.getSubmitName() + ":errorLabel")));
+    f.setShowInSummary(field.isShowInSummary());
+    f.setShowInPreview(field.isShowInPreview());
+    f.setShowClearBinary(field.getClearBinaryParam() != null);
+    f.setIncludeInMultiFieldQuery(field.getSearchProperties().isVisibleToGlobalQuery());
     int occurrence = field.getOccurrenceDimension(null);
     f.setRequired(
         occurrence == PSField.OCCURRENCE_DIMENSION_REQUIRED
@@ -4734,7 +5109,10 @@ public class ContentTypeAdaptor implements IContentTypesAdaptor {
    */
   private PSField materializeRuntimeField(
       PSItemDefinition lockedDef, String idOrName, String fieldName) {
-    if (lockedDef == null || StringUtils.isBlank(idOrName) || StringUtils.isBlank(fieldName)) {
+    if (lockedDef == null
+        || itemDefManager == null
+        || StringUtils.isBlank(idOrName)
+        || StringUtils.isBlank(fieldName)) {
       return null;
     }
     PSItemDefinition cached;
@@ -6432,6 +6810,12 @@ public class ContentTypeAdaptor implements IContentTypesAdaptor {
       return;
     }
     mapEntryLabel(fieldRef, ui, map);
+    if (StringUtils.isNotBlank(ui.getAccessKey())) {
+      map.put(fieldRef + ":mnemonic", ui.getAccessKey().trim());
+    }
+    if (ui.getErrorLabel() != null && StringUtils.isNotBlank(ui.getErrorLabel().getText())) {
+      map.put(fieldRef + ":errorLabel", ui.getErrorLabel().getText().trim());
+    }
     mapEntryControlRef(fieldRef, ui, map, controlPropsByField);
   }
 
@@ -6656,6 +7040,14 @@ public class ContentTypeAdaptor implements IContentTypesAdaptor {
         && ui.getLabel() != null
         && StringUtils.isNotBlank(ui.getLabel().getText())) {
       field.setLabel(ui.getLabel().getText().trim());
+    }
+    if (StringUtils.isBlank(field.getMnemonic()) && StringUtils.isNotBlank(ui.getAccessKey())) {
+      field.setMnemonic(ui.getAccessKey().trim());
+    }
+    if (StringUtils.isBlank(field.getErrorLabel())
+        && ui.getErrorLabel() != null
+        && StringUtils.isNotBlank(ui.getErrorLabel().getText())) {
+      field.setErrorLabel(ui.getErrorLabel().getText().trim());
     }
   }
 

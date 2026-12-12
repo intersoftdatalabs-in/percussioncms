@@ -50,6 +50,7 @@ import {
   setContentTypeSearchIndexing,
   unlockContentType,
   updateContentTypeDetail,
+  uploadContentTypeIcon,
   unwrapContentTypeIcon,
   type ContentTypeIconSource,
   type ContentTypeUpdateBody,
@@ -191,6 +192,16 @@ type FieldDraft = {
   required: boolean;
   label: string;
   local: boolean;
+  storageSize: string;
+  defaultValue: string;
+  mimeTypeMode: string;
+  mimeTypeValue: string;
+  mnemonic: string;
+  errorLabel: string;
+  showInSummary: boolean;
+  showInPreview: boolean;
+  showClearBinary: boolean;
+  includeInMultiFieldQuery: boolean;
 };
 
 function fieldKey(f: ContentTypeFieldSummary): string {
@@ -208,6 +219,16 @@ function toDrafts(fields: unknown): Record<string, FieldDraft> {
       required: !!f.required,
       label: f.label || "",
       local: (f.fieldType || "").toLowerCase() === "local",
+      storageSize: f.storageSize || "",
+      defaultValue: f.defaultValue || "",
+      mimeTypeMode: f.mimeTypeMode || "default",
+      mimeTypeValue: f.mimeTypeValue || "",
+      mnemonic: f.mnemonic || "",
+      errorLabel: f.errorLabel || "",
+      showInSummary: !!f.showInSummary,
+      showInPreview: !!f.showInPreview,
+      showClearBinary: !!f.showClearBinary,
+      includeInMultiFieldQuery: !!f.includeInMultiFieldQuery,
     };
   }
   return out;
@@ -224,6 +245,16 @@ type ContentTypeFieldPatch = {
   required?: boolean;
   label?: string;
   sequence?: number;
+  storageSize?: string;
+  defaultValue?: string;
+  mimeTypeMode?: string;
+  mimeTypeValue?: string;
+  mnemonic?: string;
+  errorLabel?: string;
+  showInSummary?: boolean;
+  showInPreview?: boolean;
+  showClearBinary?: boolean;
+  includeInMultiFieldQuery?: boolean;
 };
 
 function findInitialFieldDraft(
@@ -243,7 +274,17 @@ function isFieldDraftPatchNeeded(
   return (
     initial.searchable !== draft.searchable ||
     initial.required !== draft.required ||
-    (draft.local && initial.label !== draft.label)
+    initial.includeInMultiFieldQuery !== draft.includeInMultiFieldQuery ||
+    (draft.local &&
+      (initial.label !== draft.label ||
+        initial.defaultValue !== draft.defaultValue ||
+        initial.mimeTypeMode !== draft.mimeTypeMode ||
+        initial.mimeTypeValue !== draft.mimeTypeValue ||
+        initial.mnemonic !== draft.mnemonic ||
+        initial.errorLabel !== draft.errorLabel ||
+        initial.showInSummary !== draft.showInSummary ||
+        initial.showInPreview !== draft.showInPreview ||
+        initial.showClearBinary !== draft.showClearBinary))
   );
 }
 
@@ -259,8 +300,38 @@ function toContentTypeFieldPatch(
   if (draft.fieldSet) {
     patch.fieldSet = draft.fieldSet;
   }
-  if (draft.local && initial && initial.label !== draft.label) {
-    patch.label = draft.label.trim();
+  if (!initial || initial.includeInMultiFieldQuery !== draft.includeInMultiFieldQuery) {
+    patch.includeInMultiFieldQuery = draft.includeInMultiFieldQuery;
+  }
+  if (draft.local && initial) {
+    if (initial.label !== draft.label) {
+      patch.label = draft.label.trim();
+    }
+    if (initial.defaultValue !== draft.defaultValue) {
+      patch.defaultValue = draft.defaultValue;
+    }
+    if (
+      initial.mimeTypeMode !== draft.mimeTypeMode ||
+      initial.mimeTypeValue !== draft.mimeTypeValue
+    ) {
+      patch.mimeTypeMode = draft.mimeTypeMode;
+      patch.mimeTypeValue = draft.mimeTypeValue;
+    }
+    if (initial.mnemonic !== draft.mnemonic) {
+      patch.mnemonic = draft.mnemonic;
+    }
+    if (initial.errorLabel !== draft.errorLabel) {
+      patch.errorLabel = draft.errorLabel;
+    }
+    if (initial.showInSummary !== draft.showInSummary) {
+      patch.showInSummary = draft.showInSummary;
+    }
+    if (initial.showInPreview !== draft.showInPreview) {
+      patch.showInPreview = draft.showInPreview;
+    }
+    if (initial.showClearBinary !== draft.showClearBinary) {
+      patch.showClearBinary = draft.showClearBinary;
+    }
   }
   return patch;
 }
@@ -480,6 +551,34 @@ export function withoutRetiredContentTypeDesignGaps(
   );
 }
 
+/**
+ * Builds a same-origin {@code /Rhythmyx/...} preview URL for a specified content-type
+ * icon value, encoding every path segment and rejecting traversal, backslashes, or
+ * scheme-like colons so DOM text cannot be reinterpreted as unsafe HTML/URLs.
+ */
+export function safeContentTypeIconPreviewSrc(rawValue: string): string | null {
+  const trimmed = rawValue.trim();
+  if (!trimmed || trimmed.includes("\\") || trimmed.includes(":")) {
+    return null;
+  }
+  if (!trimmed.includes("/")) {
+    if (trimmed === "." || trimmed === "..") {
+      return null;
+    }
+    return `/Rhythmyx/rx_resources/images/ContentTypeIcons/${encodeURIComponent(trimmed)}`;
+  }
+  const stripped = trimmed.replace(/^\/+/, "");
+  if (!stripped) {
+    return null;
+  }
+  const segments = stripped.split("/");
+  if (segments.some((seg) => !seg || seg === "." || seg === "..")) {
+    return null;
+  }
+  const encodedPath = segments.map((seg) => encodeURIComponent(seg)).join("/");
+  return `/Rhythmyx/${encodedPath}`;
+}
+
 function normalizeDetailLists(d: ContentTypeDetail): ContentTypeDetail {
   return {
     ...d,
@@ -648,6 +747,9 @@ export function ContentTypeDetailPanel({
   const [savedIcon, setSavedIcon] = useState<ContentTypeIcon>(() => emptyIcon());
   const [iconLoaded, setIconLoaded] = useState(false);
   const [iconError, setIconError] = useState<string | null>(null);
+  const [selectedIconFile, setSelectedIconFile] = useState<File | null>(null);
+  const [iconUploading, setIconUploading] = useState(false);
+  const [iconUploadNotice, setIconUploadNotice] = useState<string | null>(null);
   const iconTouchedRef = useRef(false);
   const fieldRulesRef = useRef<ContentTypeFieldRulesHandle | null>(null);
   const [fieldRulesDirty, setFieldRulesDirty] = useState(false);
@@ -930,11 +1032,7 @@ export function ContentTypeDetailPanel({
       const d = fieldDrafts[k];
       const i = initialDrafts[k];
       if (!d || !i) return false;
-      return (
-        d.searchable !== i.searchable ||
-        d.required !== i.required ||
-        (d.local && d.label !== i.label)
-      );
+      return isFieldDraftPatchNeeded(d, i);
     });
 
   const initialWorkflows = withDefaultWorkflowFlags(
@@ -1077,6 +1175,42 @@ export function ContentTypeDetailPanel({
       return { ...prev, [key]: { ...cur, label: value } };
     });
     setNotice(null);
+  }
+
+  function updateFieldDraft(key: string, patch: Partial<FieldDraft>) {
+    setFieldDrafts((prev) => {
+      const cur = prev[key];
+      if (!cur) return prev;
+      return { ...prev, [key]: { ...cur, ...patch } };
+    });
+    setNotice(null);
+  }
+
+  async function handleUploadIcon(): Promise<void> {
+    if (!heldLockRef.current || !selectedIconFile || iconUploading || busy) {
+      return;
+    }
+    setBusy(true);
+    setIconUploading(true);
+    setIconError(null);
+    setIconUploadNotice(null);
+    try {
+      const uploaded = await uploadContentTypeIcon(activeKeyRef.current, selectedIconFile);
+      const applied = applyIconEnvelope(uploaded);
+      iconTouchedRef.current = false;
+      setIconSource(applied.source);
+      setIconValue(applied.value);
+      setSavedIcon({ source: applied.source, value: applied.value });
+      setSelectedIconFile(null);
+      setIconUploadNotice(DEV_MSG.CT_ICON_UPLOAD_SUCCESS);
+      touchLastSave();
+      onSaved?.();
+    } catch (err) {
+      setIconError(panelErrMsg(err, DEV_MSG.CT_ICON_UPLOAD_ERROR));
+    } finally {
+      setIconUploading(false);
+      setBusy(false);
+    }
   }
 
   function removeWorkflow(index: number) {
@@ -3453,6 +3587,211 @@ export function ContentTypeDetailPanel({
             )}
           </select>
         </div>
+        {(() => {
+          const selField = fieldRows.find((f) => f.name === selectedFieldName);
+          const selKey = selField ? fieldKey(selField) : "";
+          const selDraft = selKey ? fieldDrafts[selKey] : undefined;
+          if (!selField || !selDraft) return null;
+          const localEdit = canEdit && selDraft.local;
+          return (
+            <section
+              data-testid="developer-ct-field-properties"
+              style={{
+                marginBottom: "16px",
+                padding: "12px",
+                border: "1px solid var(--border-subtle, #334155)",
+                borderRadius: "6px",
+              }}
+            >
+              <h4 style={{ fontSize: "0.95rem", marginTop: 0 }}>{DEV_MSG.CT_FIELD_PROPS}</h4>
+              <p style={{ color: catalogColors.muted, fontSize: "0.85rem" }}>
+                {DEV_MSG.CT_FIELD_PROPS_HINT}
+              </p>
+              <div
+                style={{
+                  display: "grid",
+                  gridTemplateColumns: "repeat(auto-fit, minmax(12rem, 1fr))",
+                  gap: "10px",
+                  marginBottom: "10px",
+                }}
+              >
+                <div>
+                  <label htmlFor="ct-fp-storage-size" style={{ display: "block", marginBottom: 4 }}>
+                    {DEV_MSG.CT_FIELD_PROP_STORAGE_SIZE}
+                  </label>
+                  <input
+                    id="ct-fp-storage-size"
+                    type="text"
+                    autoComplete="off"
+                    data-testid="developer-ct-field-prop-storage-size"
+                    style={inputStyle}
+                    value={selDraft.storageSize}
+                    disabled
+                    readOnly
+                  />
+                </div>
+                <div>
+                  <label htmlFor="ct-fp-default-value" style={{ display: "block", marginBottom: 4 }}>
+                    {DEV_MSG.CT_FIELD_PROP_DEFAULT_VALUE}
+                  </label>
+                  <input
+                    id="ct-fp-default-value"
+                    type="text"
+                    autoComplete="off"
+                    data-testid="developer-ct-field-prop-default-value"
+                    style={inputStyle}
+                    value={selDraft.defaultValue}
+                    disabled={!localEdit}
+                    readOnly={!localEdit}
+                    onChange={(e) => {
+                      if (!localEdit) return;
+                      updateFieldDraft(selKey, { defaultValue: e.target.value });
+                    }}
+                  />
+                </div>
+                <div>
+                  <label htmlFor="ct-fp-mime-mode" style={{ display: "block", marginBottom: 4 }}>
+                    {DEV_MSG.CT_FIELD_PROP_MIME_MODE}
+                  </label>
+                  <select
+                    id="ct-fp-mime-mode"
+                    data-testid="developer-ct-field-prop-mime-mode"
+                    style={inputStyle}
+                    value={selDraft.mimeTypeMode}
+                    disabled={!localEdit}
+                    onChange={(e) => {
+                      if (!localEdit) return;
+                      const nextMode = e.target.value;
+                      updateFieldDraft(selKey, {
+                        mimeTypeMode: nextMode,
+                        mimeTypeValue: nextMode === "default" ? "" : selDraft.mimeTypeValue,
+                      });
+                    }}
+                  >
+                    <option value="default">{DEV_MSG.CT_FIELD_PROP_MIME_DEFAULT}</option>
+                    <option value="fromSelection">{DEV_MSG.CT_FIELD_PROP_MIME_SELECTION}</option>
+                    <option value="fromExtField">{DEV_MSG.CT_FIELD_PROP_MIME_EXT_FIELD}</option>
+                    <option value="fromMimeTypeField">
+                      {DEV_MSG.CT_FIELD_PROP_MIME_TYPE_FIELD}
+                    </option>
+                  </select>
+                </div>
+                <div>
+                  <label htmlFor="ct-fp-mime-value" style={{ display: "block", marginBottom: 4 }}>
+                    {DEV_MSG.CT_FIELD_PROP_MIME_VALUE}
+                  </label>
+                  <input
+                    id="ct-fp-mime-value"
+                    type="text"
+                    autoComplete="off"
+                    data-testid="developer-ct-field-prop-mime-value"
+                    style={inputStyle}
+                    value={selDraft.mimeTypeValue}
+                    disabled={!localEdit || selDraft.mimeTypeMode === "default"}
+                    readOnly={!localEdit || selDraft.mimeTypeMode === "default"}
+                    onChange={(e) => {
+                      if (!localEdit) return;
+                      updateFieldDraft(selKey, { mimeTypeValue: e.target.value });
+                    }}
+                  />
+                </div>
+                <div>
+                  <label htmlFor="ct-fp-mnemonic" style={{ display: "block", marginBottom: 4 }}>
+                    {DEV_MSG.CT_FIELD_PROP_MNEMONIC}
+                  </label>
+                  <input
+                    id="ct-fp-mnemonic"
+                    type="text"
+                    maxLength={1}
+                    autoComplete="off"
+                    data-testid="developer-ct-field-prop-mnemonic"
+                    style={inputStyle}
+                    value={selDraft.mnemonic}
+                    disabled={!localEdit}
+                    readOnly={!localEdit}
+                    onChange={(e) => {
+                      if (!localEdit) return;
+                      updateFieldDraft(selKey, { mnemonic: e.target.value.slice(0, 1) });
+                    }}
+                  />
+                </div>
+                <div>
+                  <label htmlFor="ct-fp-error-label" style={{ display: "block", marginBottom: 4 }}>
+                    {DEV_MSG.CT_FIELD_PROP_ERROR_LABEL}
+                  </label>
+                  <input
+                    id="ct-fp-error-label"
+                    type="text"
+                    autoComplete="off"
+                    data-testid="developer-ct-field-prop-error-label"
+                    style={inputStyle}
+                    value={selDraft.errorLabel}
+                    disabled={!localEdit}
+                    readOnly={!localEdit}
+                    onChange={(e) => {
+                      if (!localEdit) return;
+                      updateFieldDraft(selKey, { errorLabel: e.target.value });
+                    }}
+                  />
+                </div>
+              </div>
+              <div style={{ display: "flex", flexWrap: "wrap", gap: "16px" }}>
+                <label style={{ display: "inline-flex", alignItems: "center", gap: "6px" }}>
+                  <input
+                    type="checkbox"
+                    data-testid="developer-ct-field-prop-show-summary"
+                    checked={selDraft.showInSummary}
+                    disabled={!localEdit}
+                    onChange={(e) => {
+                      if (!localEdit) return;
+                      updateFieldDraft(selKey, { showInSummary: e.target.checked });
+                    }}
+                  />
+                  {DEV_MSG.CT_FIELD_PROP_SHOW_SUMMARY}
+                </label>
+                <label style={{ display: "inline-flex", alignItems: "center", gap: "6px" }}>
+                  <input
+                    type="checkbox"
+                    data-testid="developer-ct-field-prop-show-preview"
+                    checked={selDraft.showInPreview}
+                    disabled={!localEdit}
+                    onChange={(e) => {
+                      if (!localEdit) return;
+                      updateFieldDraft(selKey, { showInPreview: e.target.checked });
+                    }}
+                  />
+                  {DEV_MSG.CT_FIELD_PROP_SHOW_PREVIEW}
+                </label>
+                <label style={{ display: "inline-flex", alignItems: "center", gap: "6px" }}>
+                  <input
+                    type="checkbox"
+                    data-testid="developer-ct-field-prop-show-clear-binary"
+                    checked={selDraft.showClearBinary}
+                    disabled={!localEdit}
+                    onChange={(e) => {
+                      if (!localEdit) return;
+                      updateFieldDraft(selKey, { showClearBinary: e.target.checked });
+                    }}
+                  />
+                  {DEV_MSG.CT_FIELD_PROP_SHOW_CLEAR_BINARY}
+                </label>
+                <label style={{ display: "inline-flex", alignItems: "center", gap: "6px" }}>
+                  <input
+                    type="checkbox"
+                    data-testid="developer-ct-field-prop-multi-field-query"
+                    checked={selDraft.includeInMultiFieldQuery}
+                    disabled={!canEdit}
+                    onChange={(e) => {
+                      if (!canEdit) return;
+                      updateFieldDraft(selKey, { includeInMultiFieldQuery: e.target.checked });
+                    }}
+                  />
+                  {DEV_MSG.CT_FIELD_PROP_MULTI_FIELD_QUERY}
+                </label>
+              </div>
+            </section>
+          );
+        })()}
         {controlName ? (
           <p
             data-testid="developer-ct-cp-control"
@@ -4132,6 +4471,66 @@ export function ContentTypeDetailPanel({
             </datalist>
           </div>
         </div>
+        <div
+          style={{
+            marginTop: "12px",
+            display: "flex",
+            flexWrap: "wrap",
+            gap: "8px",
+            alignItems: "center",
+          }}
+        >
+          <label htmlFor="ct-icon-upload" style={{ fontSize: "0.9rem" }}>
+            {DEV_MSG.CT_ICON_UPLOAD_LABEL}
+          </label>
+          <input
+            id="ct-icon-upload"
+            type="file"
+            accept=".png,.gif,.jpg,.jpeg,.ico"
+            data-testid="developer-ct-icon-upload-input"
+            disabled={!canEdit || iconUploading}
+            onChange={(e) => {
+              setSelectedIconFile(e.target.files?.[0] ?? null);
+              setIconUploadNotice(null);
+              setIconError(null);
+            }}
+          />
+          <button
+            type="button"
+            data-testid="developer-ct-icon-upload-btn"
+            style={smallBtnStyle}
+            disabled={!canEdit || !selectedIconFile || iconUploading}
+            onClick={() => void handleUploadIcon()}
+          >
+            {iconUploading ? DEV_MSG.CT_ICON_UPLOADING : DEV_MSG.CT_ICON_UPLOAD_BTN}
+          </button>
+          {(() => {
+            if (iconSource !== CONTENT_TYPE_ICON_SPECIFIED) {
+              return null;
+            }
+            const previewSrc = safeContentTypeIconPreviewSrc(iconValue);
+            if (!previewSrc) {
+              return null;
+            }
+            return (
+              <img
+                data-testid="developer-ct-icon-preview"
+                alt={DEV_MSG.CT_ICON_PREVIEW_ALT}
+                src={previewSrc}
+                style={{ width: "20px", height: "20px", objectFit: "contain" }}
+              />
+            );
+          })()}
+        </div>
+        {iconUploadNotice ? (
+          <p
+            role="status"
+            data-testid="developer-ct-icon-upload-notice"
+            style={{ color: catalogColors.accent, marginTop: "6px", fontSize: "0.85rem" }}
+          >
+            {iconUploadNotice}
+          </p>
+        ) : null}
       </section>
           </div>
           {detail ? (

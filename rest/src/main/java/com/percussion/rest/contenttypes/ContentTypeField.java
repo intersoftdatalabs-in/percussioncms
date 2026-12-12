@@ -137,6 +137,67 @@ public class ContentTypeField {
               + " unchanged.")
   private Integer sequence;
 
+  @Schema(
+      description =
+          "Backend storage size / data format (e.g. 255, max). Writable on PUT detail for local"
+              + " fields (held design lock). Blank clears.")
+  private String storageSize;
+
+  @Schema(
+      description =
+          "Default value literal text. Writable on PUT detail for local fields (held design"
+              + " lock). Blank clears.")
+  private String defaultValue;
+
+  @Schema(
+      description =
+          "Mime type mode: default | fromSelection | fromExtField | fromMimeTypeField. Writable"
+              + " on PUT detail for local fields (held design lock).",
+      allowableValues = {"default", "fromSelection", "fromExtField", "fromMimeTypeField"})
+  private String mimeTypeMode;
+
+  @Schema(
+      description =
+          "Mime type string (for fromSelection) or field name (for fromExtField /"
+              + " fromMimeTypeField). Writable on PUT detail for local fields (held design lock).")
+  private String mimeTypeValue;
+
+  @Schema(
+      description =
+          "Single-character ALT shortcut mnemonic (access key). Writable on PUT detail for local"
+              + " fields (held design lock). Blank clears.")
+  private String mnemonic;
+
+  @Schema(
+      description =
+          "Validation error label text. Writable on PUT detail for local fields (held design"
+              + " lock). Blank clears.")
+  private String errorLabel;
+
+  @Schema(
+      description =
+          "True when child field is shown in summary. Writable on PUT detail for local fields"
+              + " (held design lock).")
+  private Boolean showInSummary;
+
+  @Schema(
+      description =
+          "True when field is shown in preview. Writable on PUT detail for local fields (held"
+              + " design lock).")
+  private Boolean showInPreview;
+
+  @Schema(
+      description =
+          "True when binary field shows the clear-field checkbox. Writable on PUT detail for"
+              + " local fields (held design lock).")
+  private Boolean showClearBinary;
+
+  @Schema(
+      description =
+          "True when field is included in full-text multi-field query (visible to global query)."
+              + " Writable on PUT detail (held design lock).")
+  private Boolean includeInMultiFieldQuery;
+
   public ContentTypeField() {}
 
   public String getName() {
@@ -305,5 +366,85 @@ public class ContentTypeField {
 
   public void setSequence(Integer sequence) {
     this.sequence = sequence;
+  }
+
+  public String getStorageSize() {
+    return storageSize;
+  }
+
+  public void setStorageSize(String storageSize) {
+    this.storageSize = storageSize;
+  }
+
+  public String getDefaultValue() {
+    return defaultValue;
+  }
+
+  public void setDefaultValue(String defaultValue) {
+    this.defaultValue = defaultValue;
+  }
+
+  public String getMimeTypeMode() {
+    return mimeTypeMode;
+  }
+
+  public void setMimeTypeMode(String mimeTypeMode) {
+    this.mimeTypeMode = mimeTypeMode;
+  }
+
+  public String getMimeTypeValue() {
+    return mimeTypeValue;
+  }
+
+  public void setMimeTypeValue(String mimeTypeValue) {
+    this.mimeTypeValue = mimeTypeValue;
+  }
+
+  public String getMnemonic() {
+    return mnemonic;
+  }
+
+  public void setMnemonic(String mnemonic) {
+    this.mnemonic = mnemonic;
+  }
+
+  public String getErrorLabel() {
+    return errorLabel;
+  }
+
+  public void setErrorLabel(String errorLabel) {
+    this.errorLabel = errorLabel;
+  }
+
+  public Boolean getShowInSummary() {
+    return showInSummary;
+  }
+
+  public void setShowInSummary(Boolean showInSummary) {
+    this.showInSummary = showInSummary;
+  }
+
+  public Boolean getShowInPreview() {
+    return showInPreview;
+  }
+
+  public void setShowInPreview(Boolean showInPreview) {
+    this.showInPreview = showInPreview;
+  }
+
+  public Boolean getShowClearBinary() {
+    return showClearBinary;
+  }
+
+  public void setShowClearBinary(Boolean showClearBinary) {
+    this.showClearBinary = showClearBinary;
+  }
+
+  public Boolean getIncludeInMultiFieldQuery() {
+    return includeInMultiFieldQuery;
+  }
+
+  public void setIncludeInMultiFieldQuery(Boolean includeInMultiFieldQuery) {
+    this.includeInMultiFieldQuery = includeInMultiFieldQuery;
   }
 }
