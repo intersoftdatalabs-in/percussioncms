@@ -103,10 +103,13 @@ See [Site configuration](id:reference-site-config) for the YAML contract.
 and Virtual Sites).
 
 When a site is opened, the detail view uses a Workbench-style multi-tab editor
-with a sticky header, sticky Save/Delete toolbar, and three tabs:
-
+with a sticky header, sticky **Edit / Save / Cancel** toolbar with an interactive
+lock-status icon (hover for lock user and time, click for a toast with lock user,
+lock time, and last save) plus **Delete**, and three tabs:
 - **General** — Site metadata, description, base URL, workflow, and design
-  gaps.
+  gaps. Click **Edit** to unlock **Description**, **Base URL**, and **Workflow**
+  for editing, **Save** to persist changes and return to read-only, or **Cancel**
+  to discard unsaved edits.
 - **Source & Nav** — Virtual Site source settings and navigation sections.
 - **Security** — Object ACL permissions for the site.
 Sites, CM1 page-based Sites, and Virtual Sites). The JSON envelope is a Jackson root-wrapped

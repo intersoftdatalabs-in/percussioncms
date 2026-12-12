@@ -40,7 +40,7 @@ shell's right context rail for full editing width):
 | **Sites** | Read-only associated sites table. |
 | **Security** | Object ACL permissions. |
 
-**Lock**, **Save template**, **Unlock**, and **Export XML** stay pinned in the
+**Edit**, **Save**, **Cancel** (with the interactive lock-status icon), and **Export XML** stay pinned in the
 sticky header toolbar across all tabs, and unsaved edits persist when switching
 tabs.
 
@@ -119,8 +119,8 @@ Integrators can also call `POST /services/templates/import` with
 
 The template-assembly journey trial (parent #1690) strings the shipped
 surfaces together: export an assembly template, import it under a unique
-name, **Lock** the imported template, add a content type under
-[Content-type associations](#content-type-associations), **Save template**,
+name, click **Edit** on the imported template, add a content type under
+[Content-type associations](#content-type-associations), click **Save**,
 and confirm the [Contained slots](#contained-slots) table renders. Removing
 the association and saving again restores the template; deleting the
 imported template is `DELETE /services/templates/{idOrName}` (the Developer
@@ -154,7 +154,7 @@ Integrators can call `POST /services/templates/{idOrName}/lock`, `PUT
 
 **Save description** writes the description only. Lock the template first.
 
-1. Open an existing template and choose **Lock**.
+1. Open an existing template and click **Edit** to acquire the design lock.
 2. Choose **Set template description**. The input is focused on open. The description on the page stays the stored value until save succeeds.
 3. Enter a new description, or leave it blank to clear the stored description. **Cancel** (or **Escape**) closes the editor and does not call the server. Saving the same description does not call the server. When the editor closes (Escape, Cancel, or a successful save), focus returns to the **Set template description** button, and the save confirmation is announced via a live region.
 4. Choose **Save description**. The request is `PUT /services/templates/{idOrName}` with the description only. Name, label, bindings, slots, content-type associations, and source are omitted, so they stay. After a successful save, the detail and the catalog description show the new value. HTTP 400, 403, and 409 leave the previous description.
@@ -165,7 +165,7 @@ Integrators can call `POST /services/templates/{idOrName}/lock`, `PUT
 
 **Save label** writes the label only. Lock the template first.
 
-1. Open an existing template and choose **Lock**.
+1. Open an existing template and click **Edit** to acquire the design lock.
 2. Choose **Set template label**. The input is focused on open. The label on the page stays the stored value until save succeeds.
 3. Enter a new label. **Cancel** (or **Escape**) closes the editor and does not call the server. Saving the same label does not call the server. When the editor closes (Escape, Cancel, or a successful save), focus returns to the **Set template label** button, and the save confirmation is announced via a live region.
 4. Choose **Save label**. The request is `PUT /services/templates/{idOrName}` with the label only. Name, description, bindings, slots, content-type associations, and source are omitted, so they stay. After a successful save, the detail and the catalog label show the new value. HTTP 400, 403, and 409 leave the previous label.
@@ -175,8 +175,8 @@ Integrators can call `POST /services/templates/{idOrName}/lock`, `PUT
 
 ## Edit from detail
 
-Open a template row to **Lock**, then change label, description, template source, JEXL
-bindings, contained slots, and **content-type associations**, then **Save template**.
+Open a template row and click **Edit** to acquire the design lock, then change label, description, template source, JEXL
+bindings, contained slots, and **content-type associations**, then click **Save**.
 **Export XML** is available on the same toolbar. Object ACL for the template is on the
 detail panel.
 
@@ -197,7 +197,7 @@ Automated H2 surface coverage lives in
 ### Content-type associations
 
 The **Content types** section lists each associated content type with **name** and **GUID**.
-Browse is available without a lock. After **Lock**:
+Browse is available without a lock. After clicking **Edit** to acquire the lock:
 
 1. Enter a content type **name** (for example `percImage`) or a GUID (`0-6-311`) and choose
    **Add content type**. Pressing **Enter** in the name field stages the same way
@@ -246,7 +246,7 @@ Automated H2 surface coverage lives in
 
 The **Slots** section lists every catalog slot with a **Member** checkbox for
 whether the template contains it. Browse is available without a lock. After
-**Lock**:
+clicking **Edit** to acquire the lock:
 
 1. Check one unassigned slot to assign it to the template (or uncheck a member
    to remove it). Other members, label, description, source, bindings, and

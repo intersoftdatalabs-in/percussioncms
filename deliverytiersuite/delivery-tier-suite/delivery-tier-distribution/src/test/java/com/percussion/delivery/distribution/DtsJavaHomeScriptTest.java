@@ -155,7 +155,7 @@ class DtsJavaHomeScriptTest {
    */
   @Test
   void tomcatScriptsDoNotPassJavaEndorsedDirs() throws Exception {
-    // Java 9+ removed endorsed standards override; Java 21 treats
+    // Java 9+ removed endorsed standards override; Java 25 treats
     // -Djava.endorsed.dirs=... as a fatal JVM option.
     for (Path p :
         List.of(
@@ -169,20 +169,20 @@ class DtsJavaHomeScriptTest {
       // Match the JVM option form only — comments may mention the removed flag.
       assertFalse(
           s.contains("-Djava.endorsed.dirs"),
-          p.getFileName() + " must not set -Djava.endorsed.dirs (fatal on Java 21)");
+          p.getFileName() + " must not set -Djava.endorsed.dirs (fatal on Java 25)");
     }
   }
 
   @Test
   void tomcatScriptsDoNotPassRemovedCmsGc() throws Exception {
-    // CMS collector was removed in Java 14; Java 21 rejects the flag at JVM start
+    // CMS collector was removed in Java 14; Java 25 rejects the flag at JVM start
     // ("Unrecognized VM option 'UseConcMarkSweepGC'"). Match the -XX: form only —
     // REM/comment lines may mention the collector name for operators.
     for (Path p : List.of(TOMCAT_START_SH, TOMCAT_STOP_SH, TOMCAT_START_BAT, TOMCAT_STOP_BAT)) {
       String s = Files.readString(p, StandardCharsets.UTF_8);
       assertFalse(
           s.contains("-XX:+UseConcMarkSweepGC"),
-          p.getFileName() + " must not set -XX:+UseConcMarkSweepGC (fatal on Java 21)");
+          p.getFileName() + " must not set -XX:+UseConcMarkSweepGC (fatal on Java 25)");
     }
   }
 

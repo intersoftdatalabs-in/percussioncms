@@ -16,10 +16,12 @@ can be saved on an existing user slot without a design lock. The catalog and
 the committed name show the new name only after a successful save. **Cancel**
 discards a typed name and does not call the server.
 
-After **Lock**, Admins can edit **finder**, **relationship**, **finder
-arguments**, and **content-type / template associations** (by **name** or GUID)
-on an existing slot and **Save**. Create does not write finder fields or
-associations. Unlock releases the design session without saving.
+Click **Edit** (acquires the design lock) in the sticky **Edit / Save / Cancel**
+toolbar (with interactive lock-status icon) to edit **finder**, **relationship**,
+**finder arguments**, and **content-type / template associations** (by **name**
+or GUID) on an existing slot, then click **Save** (persists and releases the
+lock). Create does not write finder fields or associations. **Cancel** releases
+the design session without saving.
 
 ## Editor tabs
 
