@@ -19,11 +19,14 @@ import React, { useEffect, useRef, useState } from "react";
 import { useSpaBootstrap } from "../app/bootstrap/BootstrapContext";
 import { isApiError } from "../api/client";
 import {
+  createPipelineResource,
   deleteDatasourceBackend,
   deletePipelineApplication,
+  deletePipelineResource,
   executeResource,
   getApplicationDetail,
   getApplicationValidation,
+  getCacheConfig,
   getLastTrace,
   getPager,
   getPipelineIr,
@@ -32,9 +35,11 @@ import {
   openApiDownloadFilename,
   publishPipelineOpenApi,
   putBinaryResource,
+  putCacheConfig,
   putDatasourceBackend,
   putFilterGroup,
   putMapper,
+  putPager,
   putResultPage,
   putHttpBackendTank,
   putTracing,
@@ -47,6 +52,7 @@ import {
   stopApplication,
   testDatasourceBackendConnection,
   testInvokeResource,
+  updatePipelineResource,
 } from "../api/developer/pipelinesApi";
 import { downloadXmlFile } from "../api/developer/contentTypeImportExport";
 import {
@@ -57,6 +63,8 @@ import type {
   ApplicationDetail,
   ApplicationValidationProblem,
   ApplicationValidationResult,
+  PipelineBinaryResource,
+  PipelineCacheConfig,
   PipelineExecuteRequest,
   PipelineExecuteResult,
   PipelineFilterGroup,
@@ -793,6 +801,13 @@ interface PipelineDraftSnapshot {
   resultPageExtension: string;
   resultPageMime: string;
   tracingEnabled: boolean;
+  pagerRowsInput: string;
+  pagerPagesInput: string;
+  pagerLinksInput: string;
+  pagerSortInput: string;
+  cacheEnabled: boolean;
+  cacheKeysInput: string;
+  cacheDepsInput: string;
 }
 
 export function PipelineDetailPanel({
@@ -883,6 +898,28 @@ export function PipelineDetailPanel({
   const [pager, setPager] = useState<PipelinePager | null>(null);
   const [pagerLoading, setPagerLoading] = useState(false);
   const [pagerError, setPagerError] = useState<string | null>(null);
+  const [pagerRowsInput, setPagerRowsInput] = useState("-1");
+  const [pagerPagesInput, setPagerPagesInput] = useState("-1");
+  const [pagerLinksInput, setPagerLinksInput] = useState("10");
+  const [pagerSortInput, setPagerSortInput] = useState("");
+  const [pagerBusy, setPagerBusy] = useState(false);
+  const [pagerSaveError, setPagerSaveError] = useState<string | null>(null);
+  const [pagerNotice, setPagerNotice] = useState<string | null>(null);
+  const [cacheConfig, setCacheConfig] = useState<PipelineCacheConfig | null>(null);
+  const [cacheLoading, setCacheLoading] = useState(false);
+  const [cacheError, setCacheError] = useState<string | null>(null);
+  const [cacheEnabled, setCacheEnabled] = useState(false);
+  const [cacheKeysInput, setCacheKeysInput] = useState("");
+  const [cacheDepsInput, setCacheDepsInput] = useState("");
+  const [cacheBusy, setCacheBusy] = useState(false);
+  const [cacheSaveError, setCacheSaveError] = useState<string | null>(null);
+  const [cacheNotice, setCacheNotice] = useState<string | null>(null);
+  const [resNewName, setResNewName] = useState("");
+  const [resNewKind, setResNewKind] = useState("QUERY");
+  const [resNewDesc, setResNewDesc] = useState("");
+  const [resCrudBusy, setResCrudBusy] = useState(false);
+  const [resCrudError, setResCrudError] = useState<string | null>(null);
+  const [resCrudNotice, setResCrudNotice] = useState<string | null>(null);
   const [binaryPath, setBinaryPath] = useState("pipeline-binary-fixture");
   const [binaryContentType, setBinaryContentType] = useState("text/plain");
   const [binaryBusy, setBinaryBusy] = useState(false);
@@ -923,6 +960,8 @@ export function PipelineDetailPanel({
   const updaterInflight = useRef(false);
   const txInflight = useRef(false);
   const pagerInflight = useRef(false);
+  const cacheInflight = useRef(false);
+  const resCrudInflight = useRef(false);
   const binaryInflight = useRef(false);
   const resultPageInflight = useRef(false);
   const tracingInflight = useRef(false);
@@ -1303,6 +1342,14 @@ export function PipelineDetailPanel({
 
   useEffect(() => {
     const key = resourceName.trim();
+    const matched = (ir?.resources || []).find((r) => r.name === key);
+    if (matched?.kind) {
+      setResNewKind(matched.kind);
+    }
+  }, [ir, resourceName]);
+
+  useEffect(() => {
+    const key = resourceName.trim();
     if (!isAdmin || detail == null || !key) {
       setPager(null);
       setPagerError(null);
@@ -1316,7 +1363,27 @@ export function PipelineDetailPanel({
     getPager(detail.name || idOrName, key)
       .then((result) => {
         if (cancelled) return;
+        const rowsStr = String(result.maxRowsPerPage ?? -1);
+        const pagesStr = String(result.maxPages ?? -1);
+        const linksStr = String(result.maxPageLinks ?? 10);
+        const sortStr = (result.sort || [])
+          .map((s) => `${s.column || ""}:${s.ascending === false ? "desc" : "asc"}`)
+          .filter((line) => !line.startsWith(":"))
+          .join("\n");
         setPager(result);
+        setPagerRowsInput(rowsStr);
+        setPagerPagesInput(pagesStr);
+        setPagerLinksInput(linksStr);
+        setPagerSortInput(sortStr);
+        if (draftSnapshotRef.current && suppressIrSyncForRef.current == null) {
+          draftSnapshotRef.current = {
+            ...draftSnapshotRef.current,
+            pagerRowsInput: rowsStr,
+            pagerPagesInput: pagesStr,
+            pagerLinksInput: linksStr,
+            pagerSortInput: sortStr,
+          };
+        }
         setPagerLoading(false);
       })
       .catch((err: unknown) => {
@@ -1325,6 +1392,10 @@ export function PipelineDetailPanel({
         // page-level failure; other failures surface as a named section error.
         if (isApiError(err) && err.status === 404) {
           setPager(null);
+          setPagerRowsInput("-1");
+          setPagerPagesInput("-1");
+          setPagerLinksInput("10");
+          setPagerSortInput("");
           setPagerError(null);
           setPagerLoading(false);
           return;
@@ -1333,10 +1404,265 @@ export function PipelineDetailPanel({
         setPagerError(panelErrMsg(err, DEV_MSG.PIPE_PAGER_ERROR));
         setPagerLoading(false);
       });
+
+    setCacheConfig(null);
+    setCacheError(null);
+    setCacheLoading(true);
+    getCacheConfig(detail.name || idOrName, key)
+      .then((result) => {
+        if (cancelled) return;
+        const en = Boolean(result.enabled);
+        const keysStr = (result.additionalKeys || []).join("\n");
+        const depsStr = (result.dependencies || []).join("\n");
+        setCacheConfig(result);
+        setCacheEnabled(en);
+        setCacheKeysInput(keysStr);
+        setCacheDepsInput(depsStr);
+        if (draftSnapshotRef.current && suppressIrSyncForRef.current == null) {
+          draftSnapshotRef.current = {
+            ...draftSnapshotRef.current,
+            cacheEnabled: en,
+            cacheKeysInput: keysStr,
+            cacheDepsInput: depsStr,
+          };
+        }
+        setCacheLoading(false);
+      })
+      .catch((err: unknown) => {
+        if (cancelled) return;
+        if (isApiError(err) && err.status === 404) {
+          setCacheConfig(null);
+          setCacheEnabled(false);
+          setCacheKeysInput("");
+          setCacheDepsInput("");
+          setCacheError(null);
+          setCacheLoading(false);
+          return;
+        }
+        setCacheConfig(null);
+        setCacheError(panelErrMsg(err, DEV_MSG.PIPE_CACHE_ERROR));
+        setCacheLoading(false);
+      });
     return () => {
       cancelled = true;
     };
   }, [isAdmin, idOrName, resourceName, detail]);
+
+  async function onCreateResource(): Promise<void> {
+    if (!detail || resCrudInflight.current) return;
+    const name = resNewName.trim();
+    if (!name) {
+      setResCrudError(DEV_MSG.PIPE_RES_CRUD_ERROR);
+      setResCrudNotice(null);
+      return;
+    }
+    resCrudInflight.current = true;
+    setResCrudBusy(true);
+    setResCrudError(null);
+    setResCrudNotice(null);
+    try {
+      const created = await createPipelineResource(detail.name || idOrName, {
+        name,
+        kind: resNewKind,
+        description: resNewDesc.trim() || undefined,
+      });
+      setResNewName("");
+      setResNewDesc("");
+      setResCrudNotice(
+        created.name ? `${DEV_MSG.PIPE_RES_ADDED} (${created.name})` : DEV_MSG.PIPE_RES_ADDED,
+      );
+      if (created.name) {
+        setResourceName(created.name);
+      }
+      await refreshIrSilently({ suppressSync: true });
+    } catch (err) {
+      setResCrudError(panelErrMsg(err, DEV_MSG.PIPE_RES_CRUD_ERROR));
+    } finally {
+      resCrudInflight.current = false;
+      setResCrudBusy(false);
+    }
+  }
+
+  async function onUpdateResource(): Promise<void> {
+    if (!detail || resCrudInflight.current) return;
+    const current = resourceName.trim();
+    const targetName = resNewName.trim() || current;
+    if (!current || !targetName) {
+      setResCrudError(DEV_MSG.PIPE_RES_CRUD_ERROR);
+      setResCrudNotice(null);
+      return;
+    }
+    resCrudInflight.current = true;
+    setResCrudBusy(true);
+    setResCrudError(null);
+    setResCrudNotice(null);
+    try {
+      const updated = await updatePipelineResource(detail.name || idOrName, current, {
+        name: targetName,
+        kind: resNewKind,
+        description: resNewDesc.trim() || undefined,
+      });
+      setResNewName("");
+      setResNewDesc("");
+      if (updated.name) {
+        setResourceName(updated.name);
+      }
+      setResCrudNotice(
+        updated.name
+          ? `${DEV_MSG.PIPE_RES_UPDATED} (${updated.name})`
+          : DEV_MSG.PIPE_RES_UPDATED,
+      );
+      await refreshIrSilently({ suppressSync: true });
+    } catch (err) {
+      setResCrudError(panelErrMsg(err, DEV_MSG.PIPE_RES_CRUD_ERROR));
+    } finally {
+      resCrudInflight.current = false;
+      setResCrudBusy(false);
+    }
+  }
+
+  async function onDeleteResource(): Promise<void> {
+    if (!detail || resCrudInflight.current) return;
+    const current = resourceName.trim();
+    if (!current) {
+      setResCrudError(DEV_MSG.PIPE_RES_CRUD_ERROR);
+      setResCrudNotice(null);
+      return;
+    }
+    resCrudInflight.current = true;
+    setResCrudBusy(true);
+    setResCrudError(null);
+    setResCrudNotice(null);
+    try {
+      await deletePipelineResource(detail.name || idOrName, current);
+      setResCrudNotice(`${DEV_MSG.PIPE_RES_DELETED} (${current})`);
+      await refreshIrSilently({ suppressSync: true });
+    } catch (err) {
+      setResCrudError(panelErrMsg(err, DEV_MSG.PIPE_RES_CRUD_ERROR));
+    } finally {
+      resCrudInflight.current = false;
+      setResCrudBusy(false);
+    }
+  }
+
+  async function onSavePager(options?: { skipIrRefresh?: boolean }): Promise<boolean> {
+    if (!detail || pagerInflight.current) return false;
+    const targetRes = resourceName.trim();
+    if (!targetRes) {
+      setPagerSaveError(DEV_MSG.PIPE_PAGER_RESOURCE_REQUIRED);
+      setPagerNotice(null);
+      return false;
+    }
+    const maxRowsPerPage = Number.parseInt(pagerRowsInput.trim() || "-1", 10);
+    const maxPages = Number.parseInt(pagerPagesInput.trim() || "-1", 10);
+    const maxPageLinks = Number.parseInt(pagerLinksInput.trim() || "10", 10);
+    if (Number.isNaN(maxRowsPerPage) || Number.isNaN(maxPages) || Number.isNaN(maxPageLinks)) {
+      setPagerSaveError(DEV_MSG.PIPE_PAGER_SAVE_ERROR);
+      setPagerNotice(null);
+      return false;
+    }
+    const sort = pagerSortInput
+      .split(/\r?\n/)
+      .map((line) => line.trim())
+      .filter((line) => line.length > 0)
+      .map((line) => {
+        const idx = line.lastIndexOf(":");
+        if (idx > 0) {
+          const col = line.slice(0, idx).trim();
+          const dir = line.slice(idx + 1).trim().toLowerCase();
+          return { column: col, ascending: dir !== "desc" };
+        }
+        return { column: line, ascending: true };
+      });
+    pagerInflight.current = true;
+    setPagerBusy(true);
+    setPagerSaveError(null);
+    setPagerNotice(null);
+    try {
+      const saved = await putPager(detail.name || idOrName, targetRes, {
+        present: true,
+        maxRowsPerPage,
+        maxPages,
+        maxPageLinks,
+        sort,
+      });
+      setPager(saved);
+      if (draftSnapshotRef.current) {
+        draftSnapshotRef.current = {
+          ...draftSnapshotRef.current,
+          pagerRowsInput: String(saved.maxRowsPerPage ?? maxRowsPerPage),
+          pagerPagesInput: String(saved.maxPages ?? maxPages),
+          pagerLinksInput: String(saved.maxPageLinks ?? maxPageLinks),
+          pagerSortInput: sort
+            .map((s) => `${s.column}:${s.ascending ? "asc" : "desc"}`)
+            .join("\n"),
+        };
+      }
+      setPagerNotice(DEV_MSG.PIPE_PAGER_SAVED);
+      if (!options?.skipIrRefresh) {
+        await refreshIrSilently();
+      }
+      return true;
+    } catch (err) {
+      setPagerSaveError(panelErrMsg(err, DEV_MSG.PIPE_PAGER_SAVE_ERROR));
+      handleStageLockConflict(err);
+      return false;
+    } finally {
+      pagerInflight.current = false;
+      setPagerBusy(false);
+    }
+  }
+
+  async function onSaveCache(options?: { skipIrRefresh?: boolean }): Promise<boolean> {
+    if (!detail || cacheInflight.current) return false;
+    const targetRes = resourceName.trim();
+    if (!targetRes) {
+      setCacheSaveError(DEV_MSG.PIPE_CACHE_RESOURCE_REQUIRED);
+      setCacheNotice(null);
+      return false;
+    }
+    const additionalKeys = cacheKeysInput
+      .split(/\r?\n/)
+      .map((s) => s.trim())
+      .filter((s) => s.length > 0);
+    const dependencies = cacheDepsInput
+      .split(/\r?\n/)
+      .map((s) => s.trim())
+      .filter((s) => s.length > 0);
+    cacheInflight.current = true;
+    setCacheBusy(true);
+    setCacheSaveError(null);
+    setCacheNotice(null);
+    try {
+      const saved = await putCacheConfig(detail.name || idOrName, targetRes, {
+        present: true,
+        enabled: cacheEnabled,
+        additionalKeys,
+        dependencies,
+      });
+      setCacheConfig(saved);
+      if (draftSnapshotRef.current) {
+        draftSnapshotRef.current = {
+          ...draftSnapshotRef.current,
+          cacheEnabled: Boolean(saved.enabled),
+          cacheKeysInput: (saved.additionalKeys || []).join("\n"),
+          cacheDepsInput: (saved.dependencies || []).join("\n"),
+        };
+      }
+      setCacheNotice(DEV_MSG.PIPE_CACHE_SAVED);
+      if (!options?.skipIrRefresh) {
+        await refreshIrSilently();
+      }
+      return true;
+    } catch (err) {
+      setCacheSaveError(panelErrMsg(err, DEV_MSG.PIPE_CACHE_SAVE_ERROR));
+      handleStageLockConflict(err);
+      return false;
+    } finally {
+      cacheInflight.current = false;
+      setCacheBusy(false);
+    }
+  }
 
   async function onViewOpenApi(): Promise<void> {
     if (openApiInflight.current) return;
@@ -2520,6 +2846,13 @@ export function PipelineDetailPanel({
       resultPageExtension,
       resultPageMime,
       tracingEnabled,
+      pagerRowsInput,
+      pagerPagesInput,
+      pagerLinksInput,
+      pagerSortInput,
+      cacheEnabled,
+      cacheKeysInput,
+      cacheDepsInput,
     };
   }
 
@@ -2557,6 +2890,17 @@ export function PipelineDetailPanel({
       resultPageExtension !== snap.resultPageExtension ||
       resultPageMime !== snap.resultPageMime);
   const tracingDirty = snap != null && tracingEnabled !== snap.tracingEnabled;
+  const pagerDirty =
+    snap != null &&
+    (pagerRowsInput !== snap.pagerRowsInput ||
+      pagerPagesInput !== snap.pagerPagesInput ||
+      pagerLinksInput !== snap.pagerLinksInput ||
+      pagerSortInput !== snap.pagerSortInput);
+  const cacheDirty =
+    snap != null &&
+    (cacheEnabled !== snap.cacheEnabled ||
+      cacheKeysInput !== snap.cacheKeysInput ||
+      cacheDepsInput !== snap.cacheDepsInput);
   const anyStageDirty =
     httpDirty ||
     dsDirty ||
@@ -2567,7 +2911,9 @@ export function PipelineDetailPanel({
     txDirty ||
     binaryDirty ||
     resultPageDirty ||
-    tracingDirty;
+    tracingDirty ||
+    pagerDirty ||
+    cacheDirty;
 
   function handleEdit(): void {
     if (!isAdmin || detail == null || irLoading || toolbarBusy || inflight.current) return;
@@ -2613,6 +2959,13 @@ export function PipelineDetailPanel({
       setResultPageExtension(savedSnap.resultPageExtension);
       setResultPageMime(savedSnap.resultPageMime);
       setTracingEnabled(savedSnap.tracingEnabled);
+      setPagerRowsInput(savedSnap.pagerRowsInput);
+      setPagerPagesInput(savedSnap.pagerPagesInput);
+      setPagerLinksInput(savedSnap.pagerLinksInput);
+      setPagerSortInput(savedSnap.pagerSortInput);
+      setCacheEnabled(savedSnap.cacheEnabled);
+      setCacheKeysInput(savedSnap.cacheKeysInput);
+      setCacheDepsInput(savedSnap.cacheDepsInput);
     }
     draftSnapshotRef.current = null;
     lastSnapshotSyncRef.current = null;
@@ -2641,6 +2994,8 @@ export function PipelineDetailPanel({
       if (binaryDirty && !(await onSaveBinaryResource(opts))) return;
       if (resultPageDirty && !(await onSaveResultPage(opts))) return;
       if (tracingDirty && !(await onSaveTracing(opts))) return;
+      if (pagerDirty && !(await onSavePager(opts))) return;
+      if (cacheDirty && !(await onSaveCache(opts))) return;
 
       await refreshIrSilently({ suppressSync: true });
 
@@ -2854,6 +3209,103 @@ export function PipelineDetailPanel({
                 <h4 style={{ fontSize: "0.95rem", margin: "0 0 8px" }}>
                   {DEV_MSG.PIPE_IR_RESOURCES}
                 </h4>
+                {isAdmin ? (
+                  <div
+                    data-testid="developer-pipe-resource-crud"
+                    style={{
+                      marginBottom: "12px",
+                      padding: "10px",
+                      border: `1px solid ${catalogColors.softBorder}`,
+                      borderRadius: "4px",
+                    }}
+                  >
+                    <div style={{ fontWeight: 600, fontSize: "0.9rem", marginBottom: "4px" }}>
+                      {DEV_MSG.PIPE_RES_CRUD}
+                    </div>
+                    <p style={{ color: catalogColors.muted, fontSize: "0.85rem", margin: "0 0 8px" }}>
+                      {DEV_MSG.PIPE_RES_CRUD_HINT}
+                    </p>
+                    <div style={{ display: "flex", flexWrap: "wrap", gap: "8px", alignItems: "center" }}>
+                      <input
+                        type="text"
+                        data-testid="developer-pipe-res-name"
+                        aria-label={DEV_MSG.PIPE_RES_NEW_NAME}
+                        placeholder={DEV_MSG.PIPE_RES_NEW_NAME_PLACEHOLDER}
+                        value={resNewName}
+                        disabled={resCrudBusy}
+                        onChange={(e) => setResNewName(e.target.value)}
+                        style={{ ...textInput, maxWidth: "180px" }}
+                      />
+                      <select
+                        data-testid="developer-pipe-res-kind"
+                        aria-label={DEV_MSG.PIPE_RES_KIND}
+                        value={resNewKind}
+                        disabled={resCrudBusy}
+                        onChange={(e) => setResNewKind(e.target.value)}
+                        style={{ ...textInput, maxWidth: "130px" }}
+                      >
+                        <option value="QUERY">QUERY</option>
+                        <option value="UPDATE">UPDATE</option>
+                        <option value="BINARY">BINARY</option>
+                      </select>
+                      <input
+                        type="text"
+                        data-testid="developer-pipe-res-desc"
+                        aria-label={DEV_MSG.PIPE_RES_DESC}
+                        placeholder={DEV_MSG.PIPE_RES_DESC}
+                        value={resNewDesc}
+                        disabled={resCrudBusy}
+                        onChange={(e) => setResNewDesc(e.target.value)}
+                        style={{ ...textInput, maxWidth: "200px" }}
+                      />
+                      <button
+                        type="button"
+                        data-testid="developer-pipe-res-add"
+                        disabled={resCrudBusy}
+                        onClick={() => void onCreateResource()}
+                        style={resCrudBusy ? disabledPrimary : primaryButton}
+                      >
+                        {resCrudBusy ? DEV_MSG.PIPE_RES_ADDING : DEV_MSG.PIPE_RES_ADD}
+                      </button>
+                      <button
+                        type="button"
+                        data-testid="developer-pipe-res-rename"
+                        disabled={resCrudBusy || !resourceName.trim()}
+                        onClick={() => void onUpdateResource()}
+                        style={resCrudBusy || !resourceName.trim() ? disabledSecondary : secondaryButton}
+                      >
+                        {resCrudBusy ? DEV_MSG.PIPE_RES_RENAMING : DEV_MSG.PIPE_RES_RENAME}
+                      </button>
+                      <button
+                        type="button"
+                        data-testid="developer-pipe-res-delete"
+                        disabled={resCrudBusy || !resourceName.trim()}
+                        onClick={() => void onDeleteResource()}
+                        style={resCrudBusy || !resourceName.trim() ? disabledSecondary : secondaryButton}
+                      >
+                        {resCrudBusy ? DEV_MSG.PIPE_RES_DELETING : DEV_MSG.PIPE_RES_DELETE}
+                      </button>
+                    </div>
+                    {resCrudNotice ? (
+                      <div
+                        role="status"
+                        data-testid="developer-pipe-res-notice"
+                        style={{ ...successNotice, marginTop: "8px" }}
+                      >
+                        {resCrudNotice}
+                      </div>
+                    ) : null}
+                    {resCrudError ? (
+                      <div
+                        role="alert"
+                        data-testid="developer-pipe-res-error"
+                        style={{ ...errorAlert, marginTop: "8px" }}
+                      >
+                        {resCrudError}
+                      </div>
+                    ) : null}
+                  </div>
+                ) : null}
                 {irResources.length === 0 ? (
                   <p
                     style={{ color: catalogColors.empty }}
@@ -4062,8 +4514,187 @@ export function PipelineDetailPanel({
                   {DEV_MSG.PIPE_PAGER_SORT_EMPTY}
                 </p>
               ) : null}
+              <div style={{ marginTop: "12px", paddingTop: "10px", borderTop: `1px solid ${catalogColors.softBorder}` }}>
+                <div style={{ display: "flex", flexWrap: "wrap", gap: "12px", marginBottom: "8px" }}>
+                  <label style={{ fontSize: "0.85rem" }}>
+                    {DEV_MSG.PIPE_PAGER_SIZE}:{" "}
+                    <input
+                      type="number"
+                      data-testid="developer-pipe-pager-rows"
+                      value={pagerRowsInput}
+                      disabled={fieldsLocked || pagerBusy}
+                      onChange={(e) => setPagerRowsInput(e.target.value)}
+                      style={{ ...textInput, maxWidth: "90px" }}
+                    />
+                  </label>
+                  <label style={{ fontSize: "0.85rem" }}>
+                    {DEV_MSG.PIPE_PAGER_MAX_PAGES}:{" "}
+                    <input
+                      type="number"
+                      data-testid="developer-pipe-pager-pages"
+                      value={pagerPagesInput}
+                      disabled={fieldsLocked || pagerBusy}
+                      onChange={(e) => setPagerPagesInput(e.target.value)}
+                      style={{ ...textInput, maxWidth: "90px" }}
+                    />
+                  </label>
+                  <label style={{ fontSize: "0.85rem" }}>
+                    {DEV_MSG.PIPE_PAGER_MAX_LINKS}:{" "}
+                    <input
+                      type="number"
+                      data-testid="developer-pipe-pager-links"
+                      value={pagerLinksInput}
+                      disabled={fieldsLocked || pagerBusy}
+                      onChange={(e) => setPagerLinksInput(e.target.value)}
+                      style={{ ...textInput, maxWidth: "90px" }}
+                    />
+                  </label>
+                </div>
+                <div style={{ marginBottom: "8px" }}>
+                  <label htmlFor="developer-pipe-pager-sort-input" style={fieldLabel}>
+                    {DEV_MSG.PIPE_PAGER_SORT_LINES}
+                  </label>
+                  <textarea
+                    id="developer-pipe-pager-sort-input"
+                    data-testid="developer-pipe-pager-sort-input"
+                    value={pagerSortInput}
+                    disabled={fieldsLocked || pagerBusy}
+                    onChange={(e) => setPagerSortInput(e.target.value)}
+                    placeholder={DEV_MSG.PIPE_PAGER_SORT_PLACEHOLDER}
+                    style={{ ...jsonTextarea, minHeight: "56px" }}
+                    spellCheck={false}
+                  />
+                </div>
+                <button
+                  type="button"
+                  data-testid="developer-pipe-pager-save"
+                  aria-label={DEV_MSG.PIPE_PAGER_SAVE}
+                  disabled={fieldsLocked || pagerBusy}
+                  onClick={() => void onSavePager()}
+                  style={pagerBusy ? disabledPrimary : primaryButton}
+                >
+                  {pagerBusy ? DEV_MSG.PIPE_PAGER_SAVING : DEV_MSG.PIPE_PAGER_SAVE}
+                </button>
+                {pagerNotice ? (
+                  <div
+                    role="status"
+                    data-testid="developer-pipe-pager-notice"
+                    style={{ ...successNotice, marginTop: "8px" }}
+                  >
+                    {pagerNotice}
+                  </div>
+                ) : null}
+                {pagerSaveError ? (
+                  <div
+                    role="alert"
+                    data-testid="developer-pipe-pager-save-error"
+                    style={{ ...errorAlert, marginTop: "8px" }}
+                  >
+                    {pagerSaveError}
+                  </div>
+                ) : null}
+              </div>
                 </section>
               ) : null}
+          {isAdmin ? (
+            <section style={{ marginBottom: "16px" }} data-testid="developer-pipe-cache">
+              <h3 style={{ fontSize: "1rem" }}>{DEV_MSG.PIPE_CACHE}</h3>
+              <p style={{ color: catalogColors.muted, fontSize: "0.9rem" }}>
+                {DEV_MSG.PIPE_CACHE_HINT}
+              </p>
+              {cacheLoading ? (
+                <p
+                  style={{ color: catalogColors.muted, fontSize: "0.9rem" }}
+                  data-testid="developer-pipe-cache-loading"
+                >
+                  {DEV_MSG.PIPE_CACHE_LOADING}
+                </p>
+              ) : null}
+              {cacheError ? (
+                <div
+                  role="alert"
+                  data-testid="developer-pipe-cache-error"
+                  style={errorAlert}
+                >
+                  {cacheError}
+                </div>
+              ) : null}
+              {!cacheLoading && !cacheError ? (
+                <>
+                  <div style={{ marginBottom: "8px" }}>
+                    <label style={{ fontSize: "0.9rem", display: "inline-flex", alignItems: "center", gap: "6px" }}>
+                      <input
+                        type="checkbox"
+                        data-testid="developer-pipe-cache-enabled"
+                        checked={cacheEnabled}
+                        disabled={fieldsLocked || cacheBusy}
+                        onChange={(e) => setCacheEnabled(e.target.checked)}
+                      />
+                      {DEV_MSG.PIPE_CACHE_ENABLED}
+                    </label>
+                  </div>
+                  <div style={{ marginBottom: "8px" }}>
+                    <label htmlFor="developer-pipe-cache-keys" style={fieldLabel}>
+                      {DEV_MSG.PIPE_CACHE_KEYS}
+                    </label>
+                    <textarea
+                      id="developer-pipe-cache-keys"
+                      data-testid="developer-pipe-cache-keys"
+                      value={cacheKeysInput}
+                      disabled={fieldsLocked || cacheBusy}
+                      onChange={(e) => setCacheKeysInput(e.target.value)}
+                      placeholder={DEV_MSG.PIPE_CACHE_KEYS_PLACEHOLDER}
+                      style={{ ...jsonTextarea, minHeight: "56px" }}
+                      spellCheck={false}
+                    />
+                  </div>
+                  <div style={{ marginBottom: "8px" }}>
+                    <label htmlFor="developer-pipe-cache-deps" style={fieldLabel}>
+                      {DEV_MSG.PIPE_CACHE_DEPS}
+                    </label>
+                    <textarea
+                      id="developer-pipe-cache-deps"
+                      data-testid="developer-pipe-cache-deps"
+                      value={cacheDepsInput}
+                      disabled={fieldsLocked || cacheBusy}
+                      onChange={(e) => setCacheDepsInput(e.target.value)}
+                      placeholder={DEV_MSG.PIPE_CACHE_DEPS_PLACEHOLDER}
+                      style={{ ...jsonTextarea, minHeight: "56px" }}
+                      spellCheck={false}
+                    />
+                  </div>
+                  <button
+                    type="button"
+                    data-testid="developer-pipe-cache-save"
+                    aria-label={DEV_MSG.PIPE_CACHE_SAVE}
+                    disabled={fieldsLocked || cacheBusy}
+                    onClick={() => void onSaveCache()}
+                    style={cacheBusy ? disabledPrimary : primaryButton}
+                  >
+                    {cacheBusy ? DEV_MSG.PIPE_CACHE_SAVING : DEV_MSG.PIPE_CACHE_SAVE}
+                  </button>
+                  {cacheNotice ? (
+                    <div
+                      role="status"
+                      data-testid="developer-pipe-cache-notice"
+                      style={{ ...successNotice, marginTop: "8px" }}
+                    >
+                      {cacheNotice}
+                    </div>
+                  ) : null}
+                  {cacheSaveError ? (
+                    <div
+                      role="alert"
+                      data-testid="developer-pipe-cache-save-error"
+                      style={{ ...errorAlert, marginTop: "8px" }}
+                    >
+                      {cacheSaveError}
+                    </div>
+                  ) : null}
+                </>
+              ) : null}
+            </section>
+          ) : null}
             </>
           ),
         },

@@ -31,18 +31,27 @@ last-save timestamp) alongside the Admin lifecycle toolbar (**Start**, **Stop**,
 - **Runtime & Diagnostics** — **Request tracing** (and last trace), **Test
   invoke**, and **Problems** validation table.
 
-**Admins** can **Start** or **Stop** a non-hidden application from the detail
-toolbar, **Enable** or **Disable** it via the same toolbar, and **Delete** it
-(with confirm) from the same toolbar. Those
-actions peer the server console `start application` /
+**Admins** can **Create** a blank pipeline application from scratch
+(`POST /services/pipelines`) on the catalog page without importing XML, **Start**
+or **Stop** a non-hidden application from the detail toolbar, **Enable** or
+**Disable** it via the same toolbar, and **Delete** it (with confirm) from the
+same toolbar. Those actions peer the server console `start application` /
 `stop application` commands, the classic save-with-`setEnabled` behavior, and
 the classic `delete application` behavior,
-calling Admin REST `POST /services/pipelines/{idOrName}/start`,
+calling Admin REST `POST /services/pipelines`,
+`POST /services/pipelines/{idOrName}/start`,
 `POST /services/pipelines/{idOrName}/stop`,
 `PUT /services/pipelines/{idOrName}/enabled`, and
 `DELETE /services/pipelines/{idOrName}`. Disabling a running application
 stops it on save; enabling starts it on save. Non-Admin sessions do not see the
 lifecycle controls.
+
+In the **Overview → Pipe IR** section, **Admins** can also **Add**, **Update /
+rename**, and **Delete** native IR resources (`QUERY`, `UPDATE`, `BINARY`) via
+`POST /services/pipelines/{app}/resources`,
+`PUT /services/pipelines/{app}/resources/{resource}`, and
+`DELETE /services/pipelines/{app}/resources/{resource}` without rewriting classic
+XML Applications.
 
 The IR section calls `GET /services/pipelines/{idOrName}/ir`. When a native IR
 file exists under `ObjectStore/pipeline-ir/`, that document is shown (`source`
@@ -184,6 +193,14 @@ stays on `GET …/openapi`.
   while a `QUERY` resource is promoted to `UPDATE` on save like the update
   policy above. The saved mode shows in the Pipe IR summary and drives execute-time batching. Saving never touches
   classic XML Applications.
+- **Results paging** configures `maxRowsPerPage`, `maxPages`, `maxPageLinks`
+  (`-1` = all), and ordered sort columns (`column:asc|desc`) on the selected
+  native resource via `PUT /services/pipelines/{app}/resources/{resource}/pager`
+  (read via `GET …/pager`). Binary and content-editor resources are **400**.
+- **Resource cache** enables or disables query result caching, additional cache
+  keys, and cache dependencies (`appName/resourceName`) on the selected native
+  `QUERY` resource via `GET/PUT /services/pipelines/{app}/resources/{resource}/cache`.
+  Non-`QUERY` resources and path traversal in dependencies return **400**.
 - **Request tracing** turns last-trace capture on or off for the application
   via `PUT /services/pipelines/{idOrName}/tracing`. After **Test invoke**,
   **Last trace** loads `GET …/lastTrace` and shows stages with timings.

@@ -17,6 +17,8 @@
 
 package com.percussion.services.pipeline.model;
 
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Objects;
 
 /** Result pager stage (classic {@code PSResultPager}). */
@@ -26,6 +28,7 @@ public class PagerStageIr {
   private int maxRowsPerPage;
   private int maxPages;
   private int maxPageLinks;
+  private List<PagerSortIr> sort = new ArrayList<>();
 
   public boolean isPresent() {
     return present;
@@ -59,6 +62,14 @@ public class PagerStageIr {
     this.maxPageLinks = maxPageLinks;
   }
 
+  public List<PagerSortIr> getSort() {
+    return sort;
+  }
+
+  public void setSort(List<PagerSortIr> sort) {
+    this.sort = sort != null ? sort : new ArrayList<>();
+  }
+
   @Override
   public boolean equals(Object o) {
     if (this == o) {
@@ -70,11 +81,12 @@ public class PagerStageIr {
     return present == that.present
         && maxRowsPerPage == that.maxRowsPerPage
         && maxPages == that.maxPages
-        && maxPageLinks == that.maxPageLinks;
+        && maxPageLinks == that.maxPageLinks
+        && Objects.equals(sort, that.sort);
   }
 
   @Override
   public int hashCode() {
-    return Objects.hash(present, maxRowsPerPage, maxPages, maxPageLinks);
+    return Objects.hash(present, maxRowsPerPage, maxPages, maxPageLinks, sort);
   }
 }

@@ -47,8 +47,12 @@ import com.percussion.rest.pipelines.ApplicationSummary;
 import com.percussion.rest.pipelines.ApplicationValidationProblem;
 import com.percussion.rest.pipelines.ApplicationValidationResult;
 import com.percussion.rest.pipelines.PipelineBinaryResource;
+import com.percussion.rest.pipelines.PipelineCacheConfig;
+import com.percussion.rest.pipelines.PipelineCreateRequest;
 import com.percussion.rest.pipelines.PipelineDatasourceBackend;
 import com.percussion.rest.pipelines.PipelineFilterGroup;
+import com.percussion.rest.pipelines.PipelinePagerSort;
+import com.percussion.rest.pipelines.PipelineResourceRequest;
 import com.percussion.rest.pipelines.PipelineResultPage;
 import com.percussion.rest.pipelines.PipelineHttpBackendTank;
 import com.percussion.rest.pipelines.PipelineTestInvokeRequest;
@@ -5122,4 +5126,221 @@ class PipelinesAdaptorTest {
     assertFalse(PipelinesAdaptor.isDatasourceAdapterType("  "));
   }
 
+  @Test
+  void createApplication_savesBlankAppAndRejectsDuplicate() throws Exception {
+    PSApplicationSummary existing = summary(7, "existing_app", "desc", true, "r", false, false);
+    PSApplication createdHolder = mock(PSApplication.class);
+    AtomicBoolean savedFlag = new AtomicBoolean(false);
+    PipelinesAdaptor.ApplicationPersistOps ops =
+        new PipelinesAdaptor.ApplicationPersistOps() {
+          @Override
+          public PSApplication createEmptyApplication() {
+            return createdHolder;
+          }
+
+          @Override
+          public void saveNewApplication(PSApplication app, PSSecurityToken token) {
+            savedFlag.set(true);
+          }
+        };
+
+    PipelinesAdaptor adaptor =
+        new PipelinesAdaptor(
+            tok -> new PSApplicationSummary[] {existing},
+            () -> mock(IPSPipelineRuntimeService.class),
+            () -> mock(IPSPipelineIrService.class),
+            (name, tok) -> null,
+            () -> true,
+            noopLifecycle(),
+            (name, tok) -> detailNamed(name, false),
+            null,
+            ops);
+
+    try (MockedStatic<PSSecurityFilter> security = mockStatic(PSSecurityFilter.class)) {
+      stubCurrentRequest(security);
+      PipelineCreateRequest req = new PipelineCreateRequest();
+      req.setName("brand_new_app");
+      req.setDescription("Fresh pipeline");
+      ApplicationDetail detail =
+          adaptor.createApplication(URI.create("http://localhost/"), req);
+      assertEquals("brand_new_app", detail.getName());
+      assertTrue(savedFlag.get());
+      verify(createdHolder).setName("brand_new_app");
+      verify(createdHolder).setRequestRoot("brand_new_app");
+      verify(createdHolder).setDescription("Fresh pipeline");
+      verify(createdHolder).setEnabled(false);
+
+      PipelineCreateRequest dup = new PipelineCreateRequest();
+      dup.setName("existing_app");
+      WebApplicationException dupEx =
+          assertThrows(
+              WebApplicationException.class,
+              () -> adaptor.createApplication(URI.create("http://localhost/"), dup));
+      assertEquals(409, dupEx.getResponse().getStatus());
+    }
+  }
+
+  @Test
+  void resourceCrud_createRenameAndDeleteNativeResources() throws Exception {
+    PSApplicationSummary sum = summary(7, "app_one", "desc", true, "r", false, false);
+    IPSPipelineIrService ir = mock(IPSPipelineIrService.class);
+    PipelineIrDocument doc = new PipelineIrDocument();
+    doc.setSource(PipelineIrDocument.SOURCE_NATIVE);
+    doc.getApp().setName("app_one");
+    when(ir.load("app_one")).thenReturn(Optional.of(doc));
+
+    PipelinesAdaptor adaptor =
+        new PipelinesAdaptor(
+            tok -> new PSApplicationSummary[] {sum},
+            () -> mock(IPSPipelineRuntimeService.class),
+            () -> ir,
+            (name, tok) -> null,
+            () -> true,
+            noopLifecycle(),
+            (name, tok) -> detailNamed(name, true),
+            null);
+
+    try (MockedStatic<PSSecurityFilter> security = mockStatic(PSSecurityFilter.class)) {
+      stubCurrentRequest(security);
+
+      PipelineResourceRequest createReq = new PipelineResourceRequest();
+      createReq.setName("items");
+      createReq.setKind("QUERY");
+      createReq.setDescription("Item list");
+      PipelineResourceIr created =
+          adaptor.createResource(URI.create("http://localhost/"), "app_one", createReq);
+      assertEquals("items", created.getName());
+      assertEquals("QUERY", created.getKind());
+
+      PipelineResourceRequest renameReq = new PipelineResourceRequest();
+      renameReq.setName("items_v2");
+      renameReq.setKind("UPDATE");
+      PipelineResourceIr updated =
+          adaptor.updateResource(URI.create("http://localhost/"), "app_one", "items", renameReq);
+      assertEquals("items_v2", updated.getName());
+      assertEquals("UPDATE", updated.getKind());
+
+      assertTrue(adaptor.deleteResource(URI.create("http://localhost/"), "app_one", "items_v2"));
+      assertFalse(adaptor.deleteResource(URI.create("http://localhost/"), "app_one", "items_v2"));
+      verify(ir, org.mockito.Mockito.times(3)).save(doc);
+    }
+  }
+
+  @Test
+  void putPager_persistsLimitsAndSortColumns_andReadsBack() throws Exception {
+    PSApplicationSummary sum = summary(7, "app_one", "desc", true, "r", false, false);
+    IPSPipelineIrService ir = mock(IPSPipelineIrService.class);
+    PipelineIrDocument doc = new PipelineIrDocument();
+    doc.setSource(PipelineIrDocument.SOURCE_NATIVE);
+    doc.getApp().setName("app_one");
+    PipelineResourceIr res = new PipelineResourceIr();
+    res.setName("items");
+    res.setKind(PipelineResourceIr.KIND_QUERY);
+    doc.getResources().add(res);
+    when(ir.load("app_one")).thenReturn(Optional.of(doc));
+
+    PipelinesAdaptor adaptor =
+        new PipelinesAdaptor(
+            tok -> new PSApplicationSummary[] {sum},
+            () -> mock(IPSPipelineRuntimeService.class),
+            () -> ir,
+            (name, tok) -> null,
+            () -> true,
+            noopLifecycle(),
+            (name, tok) -> detailNamed(name, true),
+            null);
+
+    try (MockedStatic<PSSecurityFilter> security = mockStatic(PSSecurityFilter.class)) {
+      stubCurrentRequest(security);
+
+      PipelinePager body = new PipelinePager();
+      body.setPresent(true);
+      body.setMaxRowsPerPage(25);
+      body.setMaxPages(10);
+      body.setMaxPageLinks(5);
+      PipelinePagerSort sort = new PipelinePagerSort();
+      sort.setColumn("ITEMS.NAME");
+      sort.setAscending(false);
+      body.setSort(List.of(sort));
+
+      PipelinePager saved =
+          adaptor.putPager(URI.create("http://localhost/"), "app_one", "items", body);
+      assertTrue(saved.isPresent());
+      assertEquals(25, saved.getMaxRowsPerPage());
+      assertEquals(1, saved.getSort().size());
+      assertEquals("ITEMS.NAME", saved.getSort().get(0).getColumn());
+      assertFalse(saved.getSort().get(0).isAscending());
+
+      PipelinePager loaded =
+          adaptor.getPager(URI.create("http://localhost/"), "app_one", "items");
+      assertEquals(25, loaded.getMaxRowsPerPage());
+      assertEquals(1, loaded.getSort().size());
+      assertEquals("ITEMS.NAME", loaded.getSort().get(0).getColumn());
+
+      // Clearing sort on native pager must persist empty sort without classic fallback.
+      body.setSort(List.of());
+      adaptor.putPager(URI.create("http://localhost/"), "app_one", "items", body);
+      PipelinePager cleared =
+          adaptor.getPager(URI.create("http://localhost/"), "app_one", "items");
+      assertTrue(cleared.getSort().isEmpty());
+    }
+  }
+
+  @Test
+  void putCacheConfig_persistsOnQueryAndRejectsUpdateResource() throws Exception {
+    PSApplicationSummary sum = summary(7, "app_one", "desc", true, "r", false, false);
+    IPSPipelineIrService ir = mock(IPSPipelineIrService.class);
+    PipelineIrDocument doc = new PipelineIrDocument();
+    doc.setSource(PipelineIrDocument.SOURCE_NATIVE);
+    doc.getApp().setName("app_one");
+    PipelineResourceIr queryRes = new PipelineResourceIr();
+    queryRes.setName("items");
+    queryRes.setKind(PipelineResourceIr.KIND_QUERY);
+    PipelineResourceIr updateRes = new PipelineResourceIr();
+    updateRes.setName("mutate");
+    updateRes.setKind(PipelineResourceIr.KIND_UPDATE);
+    doc.getResources().add(queryRes);
+    doc.getResources().add(updateRes);
+    when(ir.load("app_one")).thenReturn(Optional.of(doc));
+
+    PipelinesAdaptor adaptor =
+        new PipelinesAdaptor(
+            tok -> new PSApplicationSummary[] {sum},
+            () -> mock(IPSPipelineRuntimeService.class),
+            () -> ir,
+            (name, tok) -> null,
+            () -> true,
+            noopLifecycle(),
+            (name, tok) -> detailNamed(name, true),
+            null);
+
+    try (MockedStatic<PSSecurityFilter> security = mockStatic(PSSecurityFilter.class)) {
+      stubCurrentRequest(security);
+
+      PipelineCacheConfig cfg = new PipelineCacheConfig();
+      cfg.setEnabled(true);
+      cfg.setAdditionalKeys(List.of("PSXUserContext/User/Name"));
+      cfg.setDependencies(List.of("otherApp/otherRes"));
+
+      PipelineCacheConfig saved =
+          adaptor.putCacheConfig(URI.create("http://localhost/"), "app_one", "items", cfg);
+      assertTrue(saved.isPresent());
+      assertTrue(saved.isEnabled());
+      assertEquals(List.of("PSXUserContext/User/Name"), saved.getAdditionalKeys());
+      assertEquals(List.of("otherApp/otherRes"), saved.getDependencies());
+
+      PipelineCacheConfig loaded =
+          adaptor.getCacheConfig(URI.create("http://localhost/"), "app_one", "items");
+      assertTrue(loaded.isEnabled());
+      assertEquals(List.of("otherApp/otherRes"), loaded.getDependencies());
+
+      WebApplicationException badKind =
+          assertThrows(
+              WebApplicationException.class,
+              () ->
+                  adaptor.putCacheConfig(
+                      URI.create("http://localhost/"), "app_one", "mutate", cfg));
+      assertEquals(400, badKind.getResponse().getStatus());
+    }
+  }
 }

@@ -22,6 +22,7 @@ import com.percussion.services.pipeline.model.PipelineExecuteRequest;
 import com.percussion.services.pipeline.model.PipelineExecuteResult;
 import com.percussion.services.pipeline.model.PipelineIrDocument;
 import com.percussion.services.pipeline.model.PipelineRequestTrace;
+import com.percussion.services.pipeline.model.PipelineResourceIr;
 import java.net.URI;
 import java.util.List;
 import java.util.Map;
@@ -340,4 +341,62 @@ public interface IPipelinesAdaptor {
    * @return created detail; name round-trips from the XML
    */
   ApplicationDetail importApplication(URI baseUri, String xml);
+
+  /**
+   * Admin: create a blank pipeline application from scratch (APP-01). Create-only: duplicate names
+   * return 409.
+   *
+   * @param baseUri request base URI (reserved for HATEOAS)
+   * @param request name, optional description, requestRoot, enabled flag
+   * @return created application detail
+   */
+  ApplicationDetail createApplication(URI baseUri, PipelineCreateRequest request);
+
+  /**
+   * Admin: add a native IR resource (query, update, or binary) to a pipeline application (APP-03).
+   *
+   * @return created IR resource
+   */
+  PipelineResourceIr createResource(
+      URI baseUri, String appName, PipelineResourceRequest request);
+
+  /**
+   * Admin: edit or rename an existing native IR resource (APP-03).
+   *
+   * @return updated IR resource
+   */
+  PipelineResourceIr updateResource(
+      URI baseUri, String appName, String resourceName, PipelineResourceRequest request);
+
+  /**
+   * Admin: remove a native IR resource from a pipeline application (APP-03).
+   *
+   * @return {@code true} when deleted, {@code false} when app/resource not found
+   */
+  boolean deleteResource(URI baseUri, String appName, String resourceName);
+
+  /**
+   * Admin: persist result-pager settings and sort columns on a native pipeline resource (PAG-01 /
+   * PAG-02). Classic XML Applications are not mutated.
+   *
+   * @return saved pager settings
+   */
+  PipelinePager putPager(URI baseUri, String appName, String resourceName, PipelinePager body);
+
+  /**
+   * Admin: read resource cache configuration for one pipeline resource (CCH-01 / CCH-02). Native
+   * IR cache stage wins; classic {@code PSQueryPipe#getCacheSettings()} fills the gap.
+   *
+   * @return cache configuration, or {@code null} when app/resource not found
+   */
+  PipelineCacheConfig getCacheConfig(URI baseUri, String appName, String resourceName);
+
+  /**
+   * Admin: persist resource cache configuration on a native query pipeline resource (CCH-01 /
+   * CCH-02). Classic XML Applications are not mutated.
+   *
+   * @return saved cache configuration
+   */
+  PipelineCacheConfig putCacheConfig(
+      URI baseUri, String appName, String resourceName, PipelineCacheConfig body);
 }

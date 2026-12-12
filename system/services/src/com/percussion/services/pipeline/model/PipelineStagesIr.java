@@ -28,6 +28,7 @@ public class PipelineStagesIr {
   private SelectorStageIr selector = new SelectorStageIr();
   private PagerStageIr pager = new PagerStageIr();
   private UpdaterStageIr updater = new UpdaterStageIr();
+  private CacheStageIr cache = new CacheStageIr();
 
   public PageTankStageIr getPageTank() {
     return pageTank;
@@ -77,6 +78,14 @@ public class PipelineStagesIr {
     this.updater = updater != null ? updater : new UpdaterStageIr();
   }
 
+  public CacheStageIr getCache() {
+    return cache;
+  }
+
+  public void setCache(CacheStageIr cache) {
+    this.cache = cache != null ? cache : new CacheStageIr();
+  }
+
   @Override
   public boolean equals(Object o) {
     if (this == o) {
@@ -90,11 +99,12 @@ public class PipelineStagesIr {
         && Objects.equals(mapper, that.mapper)
         && Objects.equals(selector, that.selector)
         && Objects.equals(pager, that.pager)
-        && Objects.equals(updater, that.updater);
+        && Objects.equals(updater, that.updater)
+        && Objects.equals(cache, that.cache);
   }
 
   @Override
   public int hashCode() {
-    return Objects.hash(pageTank, backendTank, mapper, selector, pager, updater);
+    return Objects.hash(pageTank, backendTank, mapper, selector, pager, updater, cache);
   }
 }

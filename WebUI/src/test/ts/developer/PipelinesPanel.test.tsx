@@ -21,6 +21,7 @@ import {
 } from "../../../main/ts/developer/PipelinesPanel";
 
 vi.mock("../../../main/ts/api/developer/pipelinesApi", () => ({
+  createPipelineApplication: vi.fn(),
   listApplications: vi.fn(),
   getApplicationDetail: vi.fn(),
   startApplication: vi.fn(),

@@ -25,7 +25,9 @@ import com.percussion.services.pipeline.hooks.PSPipelineHttpWebhookInvoker;
 import com.percussion.services.pipeline.http.IPSPipelineHttpAdapter;
 import com.percussion.services.pipeline.http.PSPipelineHttpAdapter;
 import com.percussion.services.pipeline.model.BackendTankStageIr;
+import com.percussion.services.pipeline.model.CacheStageIr;
 import com.percussion.services.pipeline.model.FilterGroupIr;
+import com.percussion.services.pipeline.model.PagerSortIr;
 import com.percussion.services.pipeline.model.PipelineBinaryPayload;
 import com.percussion.services.pipeline.model.PagerStageIr;
 import com.percussion.services.pipeline.model.PipelineExecuteRequest;
@@ -44,11 +46,16 @@ import com.percussion.services.pipeline.sql.PSPipelineSqlPlanner;
 import java.time.Instant;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.Collections;
+import java.util.Comparator;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * Default {@link IPSPipelineRuntimeService}: load IR → pre hooks → HTTP or SQL adapter → post
@@ -62,8 +69,31 @@ public class PSPipelineRuntimeService implements IPSPipelineRuntimeService {
   private final PSPipelineBinaryAdapter binaryAdapter;
   private final List<IPSPipelinePreExecuteHook> preHooks;
   private final List<IPSPipelinePostExecuteHook> postHooks;
+  private record QueryCacheKey(
+      String appName,
+      String resourceName,
+      int resourceFingerprint,
+      Map<String, Object> params,
+      List<Object> additionalKeyValues) {}
+
   private final PSPipelineHttpWebhookInvoker webhookInvoker;
   private final PSPipelineRequestTraceStore traceStore;
+  private final Map<String, Set<QueryCacheKey>> cacheDependencies = new ConcurrentHashMap<>();
+  private final Map<QueryCacheKey, List<Map<String, Object>>> queryCache =
+      Collections.synchronizedMap(
+          new LinkedHashMap<>(64, 0.75f, true) {
+            @Override
+            protected boolean removeEldestEntry(
+                Map.Entry<QueryCacheKey, List<Map<String, Object>>> eldest) {
+              if (size() > 256) {
+                QueryCacheKey evicted = eldest.getKey();
+                cacheDependencies.values().forEach(set -> set.remove(evicted));
+                cacheDependencies.values().removeIf(Set::isEmpty);
+                return true;
+              }
+              return false;
+            }
+          });
 
   public PSPipelineRuntimeService(IPSPipelineIrService irService, IPSPipelineSqlAdapter sqlAdapter) {
     this(irService, sqlAdapter, new PSPipelineHttpAdapter(), List.of(), List.of());
@@ -179,13 +209,35 @@ public class PSPipelineRuntimeService implements IPSPipelineRuntimeService {
       runPreExecute(ctx, clock);
 
       PipelineExecuteResult result = newInitialResult(appName, resource);
-      executeAdapter(resource, req, appName, result);
-      if (clock != null) {
-        clock.stage("adapter", "ok", result.getOperation());
+      boolean isQueryResource = PipelineResourceIr.KIND_QUERY.equalsIgnoreCase(resource.getKind());
+      QueryCacheKey cacheKey =
+          isQueryResource && isQueryCachingEnabled(resource)
+              ? buildQueryCacheKey(appName, resource, req)
+              : null;
+      List<Map<String, Object>> cachedRows = cacheKey != null ? queryCache.get(cacheKey) : null;
+      if (cachedRows != null) {
+        result.setOperation("query");
+        result.setRows(copyRows(cachedRows));
+        if (clock != null) {
+          clock.stage("adapter", "ok", "cache-hit");
+        }
+      } else {
+        executeAdapter(resource, req, appName, result);
+        if (clock != null) {
+          clock.stage("adapter", "ok", result.getOperation());
+        }
+        if (cacheKey != null
+            && ("query".equals(result.getOperation()) || "http-query".equals(result.getOperation()))
+            && result.getRows() != null) {
+          queryCache.put(cacheKey, copyRows(result.getRows()));
+          registerCacheDependencies(appName, resource, cacheKey);
+        } else if (!isQueryResource) {
+          invalidateCacheForMutation(appName, resource.getName());
+        }
       }
-      // PAG-03: paged query reads slice rows + expose counts/links before XSL merge so the
-      // merged page reflects the served page. Binary/update kinds never page.
+      // PAG-02/03: sort before paging so page boundaries match configured sort order.
       if ("query".equals(result.getOperation()) || "http-query".equals(result.getOperation())) {
+        applyPagerSort(result, resource);
         applyPaging(result, resource, req);
       }
       applyResultPageHtml(resource, req, result, clock);
@@ -504,6 +556,156 @@ public class PSPipelineRuntimeService implements IPSPipelineRuntimeService {
     if (clock != null) {
       clock.stage("resultPage", "ok", page.resolvedMimeType());
     }
+  }
+
+  private static boolean isQueryCachingEnabled(PipelineResourceIr resource) {
+    if (resource == null || resource.getStages() == null) {
+      return false;
+    }
+    CacheStageIr cache = resource.getStages().getCache();
+    return cache != null && cache.isPresent() && cache.isEnabled();
+  }
+
+  private static QueryCacheKey buildQueryCacheKey(
+      String appName, PipelineResourceIr resource, PipelineExecuteRequest req) {
+    int fingerprint =
+        Objects.hash(
+            resource.getKind(),
+            resource.getStages(),
+            resource.getWebhookHooks(),
+            resource.getResultPage());
+    Map<String, Object> rawParams = req.getParams();
+    Map<String, Object> typedParams =
+        rawParams != null ? Collections.unmodifiableMap(new LinkedHashMap<>(rawParams)) : Map.of();
+    List<Object> extraVals = new ArrayList<>();
+    CacheStageIr cache = resource.getStages().getCache();
+    if (cache != null && cache.getAdditionalKeys() != null) {
+      for (String key : cache.getAdditionalKeys()) {
+        extraVals.add(rawParams != null ? rawParams.get(key) : null);
+      }
+    }
+    return new QueryCacheKey(
+        appName != null ? appName : "",
+        resource.getName(),
+        fingerprint,
+        typedParams,
+        Collections.unmodifiableList(extraVals));
+  }
+
+  private static List<Map<String, Object>> copyRows(List<Map<String, Object>> rows) {
+    if (rows == null) {
+      return new ArrayList<>();
+    }
+    List<Map<String, Object>> copy = new ArrayList<>(rows.size());
+    for (Map<String, Object> row : rows) {
+      copy.add(row != null ? new LinkedHashMap<>(row) : null);
+    }
+    return copy;
+  }
+
+  private void registerCacheDependencies(
+      String appName, PipelineResourceIr resource, QueryCacheKey cacheKey) {
+    String selfTarget = (appName != null ? appName : "") + ":" + resource.getName();
+    cacheDependencies.computeIfAbsent(selfTarget, k -> ConcurrentHashMap.newKeySet()).add(cacheKey);
+    CacheStageIr cache =
+        resource.getStages() != null ? resource.getStages().getCache() : null;
+    if (cache != null && cache.getDependencies() != null) {
+      for (String dep : cache.getDependencies()) {
+        if (dep != null && !dep.isBlank()) {
+          String trimmed = dep.trim();
+          int sep = trimmed.indexOf('/');
+          String normalized =
+              sep > 0
+                  ? trimmed.substring(0, sep) + ":" + trimmed.substring(sep + 1)
+                  : trimmed;
+          cacheDependencies
+              .computeIfAbsent(normalized, k -> ConcurrentHashMap.newKeySet())
+              .add(cacheKey);
+        }
+      }
+    }
+  }
+
+  private void invalidateCacheForMutation(String appName, String resourceName) {
+    String target = (appName != null ? appName : "") + ":" + resourceName;
+    Set<QueryCacheKey> keys = cacheDependencies.remove(target);
+    if (keys != null) {
+      for (QueryCacheKey k : keys) {
+        queryCache.remove(k);
+      }
+    }
+  }
+
+  private static void applyPagerSort(PipelineExecuteResult result, PipelineResourceIr resource) {
+    PagerStageIr pager = resource.getStages() != null ? resource.getStages().getPager() : null;
+    if (pager == null || pager.getSort() == null || pager.getSort().isEmpty()) {
+      return;
+    }
+    List<Map<String, Object>> rows = result.getRows();
+    if (rows == null || rows.size() < 2) {
+      return;
+    }
+    List<Map<String, Object>> sorted = new ArrayList<>(rows);
+    Comparator<Map<String, Object>> cmp = null;
+    for (PagerSortIr spec : pager.getSort()) {
+      if (spec == null || spec.getColumn() == null || spec.getColumn().isBlank()) {
+        continue;
+      }
+      String col = spec.getColumn().trim();
+      int dot = col.lastIndexOf('.');
+      String shortCol = dot >= 0 && dot + 1 < col.length() ? col.substring(dot + 1) : col;
+      Comparator<Map<String, Object>> step =
+          (a, b) -> {
+            Object va = lookupSortValue(a, col, shortCol);
+            Object vb = lookupSortValue(b, col, shortCol);
+            int c = compareSortValues(va, vb);
+            return spec.isAscending() ? c : -c;
+          };
+      cmp = cmp == null ? step : cmp.thenComparing(step);
+    }
+    if (cmp != null) {
+      sorted.sort(cmp);
+      result.setRows(sorted);
+    }
+  }
+
+  private static Object lookupSortValue(Map<String, Object> row, String col, String shortCol) {
+    if (row == null) {
+      return null;
+    }
+    if (row.containsKey(col)) {
+      return row.get(col);
+    }
+    if (row.containsKey(shortCol)) {
+      return row.get(shortCol);
+    }
+    for (Map.Entry<String, Object> e : row.entrySet()) {
+      if (e.getKey() != null
+          && (e.getKey().equalsIgnoreCase(col) || e.getKey().equalsIgnoreCase(shortCol))) {
+        return e.getValue();
+      }
+    }
+    return null;
+  }
+
+  @SuppressWarnings("unchecked")
+  private static int compareSortValues(Object a, Object b) {
+    if (a == b) {
+      return 0;
+    }
+    if (a == null) {
+      return -1;
+    }
+    if (b == null) {
+      return 1;
+    }
+    if (a instanceof Number na && b instanceof Number nb) {
+      return Double.compare(na.doubleValue(), nb.doubleValue());
+    }
+    if (a instanceof Comparable<?> ca && a.getClass().equals(b.getClass())) {
+      return ((Comparable<Object>) ca).compareTo(b);
+    }
+    return String.valueOf(a).compareToIgnoreCase(String.valueOf(b));
   }
 
   /**

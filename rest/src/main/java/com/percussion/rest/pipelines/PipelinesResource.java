@@ -22,6 +22,7 @@ import com.percussion.services.pipeline.model.PipelineExecuteRequest;
 import com.percussion.services.pipeline.model.PipelineExecuteResult;
 import com.percussion.services.pipeline.model.PipelineIrDocument;
 import com.percussion.services.pipeline.model.PipelineRequestTrace;
+import com.percussion.services.pipeline.model.PipelineResourceIr;
 import com.percussion.system.utils.PSSiteManageBean;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.media.ArraySchema;
@@ -1221,6 +1222,251 @@ public class PipelinesResource {
       throw e;
     } catch (IllegalArgumentException e) {
       throw new WebApplicationException(e.getMessage(), 400);
+    } catch (Exception e) {
+      throw new WebApplicationException(e, 500);
+    }
+  }
+
+  /**
+   * Admin: persist result-pager settings and sort columns on a native pipeline resource (PAG-01 /
+   * PAG-02). Classic XML Applications stay read-only.
+   */
+  @PUT
+  @Path("/{app}/resources/{resource}/pager")
+  @Consumes({MediaType.APPLICATION_JSON})
+  @Produces({MediaType.APPLICATION_JSON})
+  @Operation(
+      summary = "Save result-pager settings for a pipeline resource",
+      description =
+          "Admin only. Persists page size, max pages, page-link count, and ordered sort columns"
+              + " on a native pipeline resource (PAG-01/PAG-02). Classic XML Applications are"
+              + " not mutated.",
+      responses = {
+        @ApiResponse(
+            responseCode = "200",
+            description = "Saved",
+            content = @Content(schema = @Schema(implementation = PipelinePager.class))),
+        @ApiResponse(responseCode = "400", description = "Invalid pager values or name"),
+        @ApiResponse(responseCode = "403", description = "Admin role required"),
+        @ApiResponse(responseCode = "404", description = "Application not found"),
+        @ApiResponse(responseCode = "500", description = "Error")
+      })
+  public PipelinePager putPager(
+      @PathParam("app") String app,
+      @PathParam("resource") String resource,
+      PipelinePager body) {
+    try {
+      return requireAdaptor().putPager(uriInfo.getBaseUri(), app, resource, body);
+    } catch (RuntimeException e) {
+      throw mapMutationFailure(e);
+    } catch (Exception e) {
+      throw new WebApplicationException(e, 500);
+    }
+  }
+
+  /**
+   * Admin: read resource cache configuration for one pipeline resource (CCH-01 / CCH-02). Native IR
+   * cache stage wins; classic {@code PSQueryPipe#getCacheSettings()} fills the gap.
+   */
+  @GET
+  @Path("/{app}/resources/{resource}/cache")
+  @Produces({MediaType.APPLICATION_JSON})
+  @Operation(
+      summary = "Get cache settings for a pipeline resource",
+      description =
+          "Admin only. Returns enabled flag, additional cache keys, and cache dependencies for"
+              + " one pipeline resource (CCH-01/CCH-02).",
+      responses = {
+        @ApiResponse(
+            responseCode = "200",
+            description = "OK",
+            content = @Content(schema = @Schema(implementation = PipelineCacheConfig.class))),
+        @ApiResponse(responseCode = "400", description = "Invalid name or path"),
+        @ApiResponse(responseCode = "403", description = "Admin role required"),
+        @ApiResponse(responseCode = "404", description = "Application or resource not found"),
+        @ApiResponse(responseCode = "500", description = "Error")
+      })
+  public PipelineCacheConfig getCacheConfig(
+      @PathParam("app") String app, @PathParam("resource") String resource) {
+    try {
+      PipelineCacheConfig cfg =
+          requireAdaptor().getCacheConfig(uriInfo.getBaseUri(), app, resource);
+      if (cfg == null) {
+        throw new WebApplicationException("Pipeline cache config not found", 404);
+      }
+      return cfg;
+    } catch (RuntimeException e) {
+      throw mapMutationFailure(e);
+    } catch (Exception e) {
+      throw new WebApplicationException(e, 500);
+    }
+  }
+
+  /**
+   * Admin: persist resource cache configuration on a native query pipeline resource (CCH-01 /
+   * CCH-02). Classic XML Applications are not mutated.
+   */
+  @PUT
+  @Path("/{app}/resources/{resource}/cache")
+  @Consumes({MediaType.APPLICATION_JSON})
+  @Produces({MediaType.APPLICATION_JSON})
+  @Operation(
+      summary = "Save cache settings for a pipeline resource",
+      description =
+          "Admin only. Persists cache enabled flag, additional keys, and dependencies on a native"
+              + " query pipeline resource (CCH-01/CCH-02). Classic XML Applications are not"
+              + " mutated.",
+      responses = {
+        @ApiResponse(
+            responseCode = "200",
+            description = "Saved",
+            content = @Content(schema = @Schema(implementation = PipelineCacheConfig.class))),
+        @ApiResponse(responseCode = "400", description = "Invalid cache config or resource kind"),
+        @ApiResponse(responseCode = "403", description = "Admin role required"),
+        @ApiResponse(responseCode = "404", description = "Application not found"),
+        @ApiResponse(responseCode = "500", description = "Error")
+      })
+  public PipelineCacheConfig putCacheConfig(
+      @PathParam("app") String app,
+      @PathParam("resource") String resource,
+      PipelineCacheConfig body) {
+    try {
+      return requireAdaptor().putCacheConfig(uriInfo.getBaseUri(), app, resource, body);
+    } catch (RuntimeException e) {
+      throw mapMutationFailure(e);
+    } catch (Exception e) {
+      throw new WebApplicationException(e, 500);
+    }
+  }
+
+  /**
+   * Admin: create a blank pipeline application from scratch (APP-01). Create-only: duplicate names
+   * return 409.
+   */
+  @POST
+  @Consumes({MediaType.APPLICATION_JSON})
+  @Produces({MediaType.APPLICATION_JSON})
+  @Operation(
+      summary = "Create a blank pipeline application",
+      description =
+          "Admin only. Creates a new blank classic XML Application from scratch (APP-01)."
+              + " Duplicate names return 409.",
+      responses = {
+        @ApiResponse(
+            responseCode = "200",
+            description = "Created",
+            content = @Content(schema = @Schema(implementation = ApplicationDetail.class))),
+        @ApiResponse(responseCode = "400", description = "Invalid application name or body"),
+        @ApiResponse(responseCode = "403", description = "Admin role required"),
+        @ApiResponse(responseCode = "409", description = "Application name already exists"),
+        @ApiResponse(responseCode = "500", description = "Error")
+      })
+  public ApplicationDetail createApplication(PipelineCreateRequest request) {
+    try {
+      ApplicationDetail detail =
+          requireAdaptor().createApplication(uriInfo.getBaseUri(), request);
+      if (detail == null) {
+        throw new WebApplicationException("Failed to create pipeline application", 500);
+      }
+      return detail;
+    } catch (RuntimeException e) {
+      throw mapMutationFailure(e);
+    } catch (Exception e) {
+      throw new WebApplicationException(e, 500);
+    }
+  }
+
+  /** Admin: add a native IR resource (query, update, or binary) to an application (APP-03). */
+  @POST
+  @Path("/{app}/resources")
+  @Consumes({MediaType.APPLICATION_JSON})
+  @Produces({MediaType.APPLICATION_JSON})
+  @Operation(
+      summary = "Create a native pipeline resource",
+      description =
+          "Admin only. Adds a query, update, or binary resource to the application's native"
+              + " pipeline IR (APP-03). Duplicate resource names return 409.",
+      responses = {
+        @ApiResponse(
+            responseCode = "200",
+            description = "Created",
+            content = @Content(schema = @Schema(implementation = PipelineResourceIr.class))),
+        @ApiResponse(responseCode = "400", description = "Invalid resource name or kind"),
+        @ApiResponse(responseCode = "403", description = "Admin role required"),
+        @ApiResponse(responseCode = "404", description = "Application not found"),
+        @ApiResponse(responseCode = "409", description = "Resource name already exists"),
+        @ApiResponse(responseCode = "500", description = "Error")
+      })
+  public PipelineResourceIr createResource(
+      @PathParam("app") String app, PipelineResourceRequest request) {
+    try {
+      return requireAdaptor().createResource(uriInfo.getBaseUri(), app, request);
+    } catch (RuntimeException e) {
+      throw mapMutationFailure(e);
+    } catch (Exception e) {
+      throw new WebApplicationException(e, 500);
+    }
+  }
+
+  /** Admin: edit or rename an existing native IR resource (APP-03). */
+  @PUT
+  @Path("/{app}/resources/{resource}")
+  @Consumes({MediaType.APPLICATION_JSON})
+  @Produces({MediaType.APPLICATION_JSON})
+  @Operation(
+      summary = "Update or rename a native pipeline resource",
+      description =
+          "Admin only. Updates metadata, kind, or name of an existing native pipeline resource"
+              + " (APP-03).",
+      responses = {
+        @ApiResponse(
+            responseCode = "200",
+            description = "Updated",
+            content = @Content(schema = @Schema(implementation = PipelineResourceIr.class))),
+        @ApiResponse(responseCode = "400", description = "Invalid resource name or kind"),
+        @ApiResponse(responseCode = "403", description = "Admin role required"),
+        @ApiResponse(responseCode = "404", description = "Application or resource not found"),
+        @ApiResponse(responseCode = "409", description = "Target resource name already exists"),
+        @ApiResponse(responseCode = "500", description = "Error")
+      })
+  public PipelineResourceIr updateResource(
+      @PathParam("app") String app,
+      @PathParam("resource") String resource,
+      PipelineResourceRequest request) {
+    try {
+      return requireAdaptor().updateResource(uriInfo.getBaseUri(), app, resource, request);
+    } catch (RuntimeException e) {
+      throw mapMutationFailure(e);
+    } catch (Exception e) {
+      throw new WebApplicationException(e, 500);
+    }
+  }
+
+  /** Admin: remove a native IR resource from an application (APP-03). */
+  @DELETE
+  @Path("/{app}/resources/{resource}")
+  @Operation(
+      summary = "Delete a native pipeline resource",
+      description =
+          "Admin only. Removes a resource from the application's native pipeline IR (APP-03)."
+              + " Classic XML Applications are not mutated.",
+      responses = {
+        @ApiResponse(responseCode = "204", description = "Deleted"),
+        @ApiResponse(responseCode = "400", description = "Invalid application or resource name"),
+        @ApiResponse(responseCode = "403", description = "Admin role required"),
+        @ApiResponse(responseCode = "404", description = "Application or resource not found"),
+        @ApiResponse(responseCode = "500", description = "Error")
+      })
+  public Response deleteResource(
+      @PathParam("app") String app, @PathParam("resource") String resource) {
+    try {
+      boolean deleted = requireAdaptor().deleteResource(uriInfo.getBaseUri(), app, resource);
+      if (!deleted) {
+        throw new WebApplicationException("Pipeline resource not found", 404);
+      }
+      return Response.noContent().build();
+    } catch (RuntimeException e) {
+      throw mapMutationFailure(e);
     } catch (Exception e) {
       throw new WebApplicationException(e, 500);
     }

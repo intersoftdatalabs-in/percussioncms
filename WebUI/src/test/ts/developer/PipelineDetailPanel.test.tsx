@@ -58,6 +58,12 @@ vi.mock("../../../main/ts/api/developer/pipelinesApi", async (importOriginal) =>
   putTracing: vi.fn(),
   getTracing: vi.fn(),
   getPager: vi.fn(),
+  putPager: vi.fn(),
+  getCacheConfig: vi.fn().mockResolvedValue({ present: false, enabled: false, additionalKeys: [], dependencies: [] }),
+  putCacheConfig: vi.fn(),
+  createPipelineResource: vi.fn(),
+  updatePipelineResource: vi.fn(),
+  deletePipelineResource: vi.fn(),
   getLastTrace: vi.fn(),
   deletePipelineApplication: vi.fn(),
 }));

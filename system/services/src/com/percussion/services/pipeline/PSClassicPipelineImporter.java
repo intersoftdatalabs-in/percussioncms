@@ -37,10 +37,12 @@ import com.percussion.design.objectstore.PSPageDataTank;
 import com.percussion.design.objectstore.PSPipe;
 import com.percussion.design.objectstore.PSQueryPipe;
 import com.percussion.design.objectstore.PSRequestor;
+import com.percussion.design.objectstore.PSResourceCacheSettings;
 import com.percussion.design.objectstore.PSResultPage;
 import com.percussion.design.objectstore.PSResultPageSet;
 import com.percussion.design.objectstore.PSResultPager;
 import com.percussion.design.objectstore.PSSingleHtmlParameter;
+import com.percussion.design.objectstore.PSSortedColumn;
 import com.percussion.design.objectstore.PSTextLiteral;
 import com.percussion.design.objectstore.PSUpdateColumn;
 import com.percussion.design.objectstore.PSUpdatePipe;
@@ -50,9 +52,11 @@ import com.percussion.design.objectstore.PSWhereClause;
 import com.percussion.services.pipeline.model.BackendJoinIr;
 import com.percussion.services.pipeline.model.BackendTableRefIr;
 import com.percussion.services.pipeline.model.BackendTankStageIr;
+import com.percussion.services.pipeline.model.CacheStageIr;
 import com.percussion.services.pipeline.model.MapperStageIr;
 import com.percussion.services.pipeline.model.MappingEntryIr;
 import com.percussion.services.pipeline.model.PageTankStageIr;
+import com.percussion.services.pipeline.model.PagerSortIr;
 import com.percussion.services.pipeline.model.PagerStageIr;
 import com.percussion.services.pipeline.model.PipelineAppMeta;
 import com.percussion.services.pipeline.model.PipelineIrDocument;
@@ -174,6 +178,7 @@ public final class PSClassicPipelineImporter {
       if (pipe instanceof PSQueryPipe queryPipe) {
         res.setKind(PipelineResourceIr.KIND_QUERY);
         stages.setSelector(mapSelector(queryPipe.getDataSelector()));
+        stages.setCache(mapCache(queryPipe.getCacheSettings()));
       } else if (pipe instanceof PSUpdatePipe updatePipe) {
         res.setKind(PipelineResourceIr.KIND_UPDATE);
         stages.setUpdater(mapUpdater(updatePipe.getDataSynchronizer()));
@@ -185,7 +190,7 @@ public final class PSClassicPipelineImporter {
     }
 
     stages.setPageTank(mapPageTank(ds.getPageDataTank()));
-    stages.setPager(mapPager(ds.getResultPager()));
+    stages.setPager(mapPager(ds.getResultPager(), pipe));
     List<PipelineResultPageIr> importedPages = mapResultPages(ds.getOutputResultPages());
     res.setResultPages(importedPages);
     res.setResultPage(firstHtmlApplyPage(importedPages));
@@ -508,15 +513,64 @@ public final class PSClassicPipelineImporter {
     return null;
   }
 
-  private static PagerStageIr mapPager(PSResultPager pager) {
+  private static PagerStageIr mapPager(PSResultPager pager, PSPipe pipe) {
     PagerStageIr stage = new PagerStageIr();
-    if (pager == null) {
+    if (pager != null) {
+      stage.setPresent(true);
+      stage.setMaxRowsPerPage(pager.getMaxRowsPerPage());
+      stage.setMaxPages(pager.getMaxPages());
+      stage.setMaxPageLinks(pager.getMaxPageLinks());
+    }
+    if (pipe instanceof PSQueryPipe qp && qp.getDataSelector() != null) {
+      PSCollection sorts = qp.getDataSelector().getSortedColumns();
+      if (sorts != null && !sorts.isEmpty()) {
+        List<PagerSortIr> sortIr = new ArrayList<>();
+        for (int i = 0; i < sorts.size(); i++) {
+          Object o = sorts.get(i);
+          if (o instanceof PSSortedColumn col) {
+            String colText = col.getValueText();
+            if (colText != null && !colText.isBlank()) {
+              sortIr.add(new PagerSortIr(colText, col.isAscending()));
+            }
+          }
+        }
+        stage.setSort(sortIr);
+      }
+    }
+    return stage;
+  }
+
+  private static CacheStageIr mapCache(PSResourceCacheSettings settings) {
+    CacheStageIr stage = new CacheStageIr();
+    if (settings == null) {
       return stage;
     }
     stage.setPresent(true);
-    stage.setMaxRowsPerPage(pager.getMaxRowsPerPage());
-    stage.setMaxPages(pager.getMaxPages());
-    stage.setMaxPageLinks(pager.getMaxPageLinks());
+    stage.setEnabled(settings.isCachingEnabled());
+    List<String> keys = new ArrayList<>();
+    var keyIt = settings.getAdditionalKeys();
+    while (keyIt != null && keyIt.hasNext()) {
+      Object k = keyIt.next();
+      if (k instanceof IPSReplacementValue val && val.getValueDisplayText() != null) {
+        String text = val.getValueDisplayText().trim();
+        if (!text.isEmpty()) {
+          keys.add(text);
+        }
+      }
+    }
+    stage.setAdditionalKeys(keys);
+    List<String> deps = new ArrayList<>();
+    var depIt = settings.getDependencies();
+    while (depIt != null && depIt.hasNext()) {
+      Object d = depIt.next();
+      if (d != null) {
+        String text = d.toString().trim();
+        if (!text.isEmpty()) {
+          deps.add(text);
+        }
+      }
+    }
+    stage.setDependencies(deps);
     return stage;
   }
 

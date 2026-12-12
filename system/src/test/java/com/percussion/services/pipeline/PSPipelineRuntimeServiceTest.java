@@ -1692,4 +1692,96 @@ class PSPipelineRuntimeServiceTest {
     m.setBackendKind(MappingEntryIr.BACKEND_KIND_COLUMN);
     return m;
   }
+
+  @Test
+  @DisplayName("execute: pager sort orders rows descending before paging")
+  void execute_sortsRowsByPagerSortBeforePaging() throws Exception {
+    PipelineIrDocument doc = nativeQueryDoc("qSorted", "Q");
+    PipelineResourceIr res = doc.findResource("Q");
+    res.getStages().getPager().setPresent(true);
+    res.getStages().getPager().setMaxRowsPerPage(2);
+    res.getStages().getPager().setMaxPages(5);
+    res.getStages()
+        .getPager()
+        .setSort(List.of(new com.percussion.services.pipeline.model.PagerSortIr("NAME", false)));
+
+    com.percussion.services.pipeline.sql.IPSPipelineSqlAdapter rowsAdapter =
+        new com.percussion.services.pipeline.sql.IPSPipelineSqlAdapter() {
+          @Override
+          public List<Map<String, Object>> query(PSPipelineSqlPlan plan) {
+            return List.of(
+                Map.of("NAME", "alpha"), Map.of("NAME", "charlie"), Map.of("NAME", "bravo"));
+          }
+
+          @Override
+          public int update(PSPipelineSqlPlan plan) {
+            return 0;
+          }
+
+          @Override
+          public int updateAll(List<PSPipelineSqlPlan> plans, String txMode) {
+            return 0;
+          }
+        };
+
+    IPSPipelineRuntimeService runtime = new PSPipelineRuntimeService(irService, rowsAdapter);
+    PipelineExecuteRequest req = PipelineExecuteRequest.empty();
+    req.setPage(1);
+    req.setPageSize(2);
+    PipelineExecuteResult result = runtime.execute(doc, res, req);
+    assertEquals(2, result.getRows().size());
+    assertEquals("charlie", result.getRows().get(0).get("NAME"));
+    assertEquals("bravo", result.getRows().get(1).get("NAME"));
+  }
+
+  @Test
+  @DisplayName("execute: query cache returns cached rows and invalidates on update")
+  void execute_cachesQueryResultsWhenEnabledAndInvalidatesOnUpdate() throws Exception {
+    PipelineIrDocument doc = nativeQueryDoc("qCached", "Q");
+    PipelineResourceIr qRes = doc.findResource("Q");
+    qRes.getStages().getCache().setPresent(true);
+    qRes.getStages().getCache().setEnabled(true);
+    qRes.getStages().getCache().setDependencies(List.of("qCached/Upd"));
+
+    PipelineIrDocument updDoc = nativeUpdateDocFlags("qCached", "Upd", true, false, false);
+    PipelineResourceIr updRes = updDoc.findResource("Upd");
+    doc.getResources().add(updRes);
+
+    com.percussion.services.pipeline.sql.IPSPipelineSqlAdapter countingAdapter =
+        new com.percussion.services.pipeline.sql.IPSPipelineSqlAdapter() {
+          int calls = 0;
+
+          @Override
+          public List<Map<String, Object>> query(PSPipelineSqlPlan plan) {
+            calls++;
+            return List.of(Map.of("NAME", "call-" + calls));
+          }
+
+          @Override
+          public int update(PSPipelineSqlPlan plan) {
+            return 1;
+          }
+
+          @Override
+          public int updateAll(List<PSPipelineSqlPlan> plans, String txMode) {
+            return plans != null ? plans.size() : 0;
+          }
+        };
+
+    IPSPipelineRuntimeService runtime = new PSPipelineRuntimeService(irService, countingAdapter);
+    PipelineExecuteResult first =
+        runtime.execute(doc, qRes, PipelineExecuteRequest.ofParams(Map.of("TYPE", "workflow")));
+    PipelineExecuteResult second =
+        runtime.execute(doc, qRes, PipelineExecuteRequest.ofParams(Map.of("TYPE", "workflow")));
+    assertEquals("call-1", first.getRows().get(0).get("NAME"));
+    assertEquals("call-1", second.getRows().get(0).get("NAME"));
+
+    PipelineExecuteRequest updReq = new PipelineExecuteRequest();
+    updReq.setRows(List.of(Map.of("TYPE", "workflow", "NAME", "wf3", "LOOKUPVALUE", "99")));
+    runtime.execute(doc, updRes, updReq);
+
+    PipelineExecuteResult afterUpd =
+        runtime.execute(doc, qRes, PipelineExecuteRequest.ofParams(Map.of("TYPE", "workflow")));
+    assertEquals("call-2", afterUpd.getRows().get(0).get("NAME"));
+  }
 }
