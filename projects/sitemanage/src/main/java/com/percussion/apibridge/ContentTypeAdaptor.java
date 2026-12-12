@@ -5854,10 +5854,13 @@ public class ContentTypeAdaptor implements IContentTypesAdaptor {
     return null;
   }
 
-  static PSBackEndTable tableForLocalFields(PSItemDefinition def) {
-    if (def == null) {
-      throw new IllegalArgumentException("content type is required");
-    }
+  /**
+   * First aliased backend table declared on the definition; {@code null} when the definition
+   * exposes no typed tables yet. Tolerates stubs that do not implement {@code getTypeTables}
+   * (issue #7890: extracted from {@link #tableForLocalFields} to cut cognitive complexity).
+   * Package-visible for unit tests.
+   */
+  static PSBackEndTable firstAliasedTypeTable(PSItemDefinition def) {
     try {
       List<PSBackEndTable> tables = def.getTypeTables();
       if (tables != null) {
@@ -5870,20 +5873,20 @@ public class ContentTypeAdaptor implements IContentTypesAdaptor {
     } catch (RuntimeException ignore) {
       // mocked defs may not implement getTypeTables
     }
-    PSFieldSet parent = def.getFieldSet();
-    if (parent != null) {
-      PSField[] all = parent.getAllFields();
-      if (all != null) {
-        for (PSField f : all) {
-          if (f != null
-              && f.getType() == PSField.TYPE_LOCAL
-              && f.getLocator() instanceof PSBackEndColumn col
-              && col.getTable() != null
-              && StringUtils.isNotBlank(col.getTable().getAlias())) {
-            return col.getTable();
-          }
-        }
-      }
+    return null;
+  }
+
+  static PSBackEndTable tableForLocalFields(PSItemDefinition def) {
+    if (def == null) {
+      throw new IllegalArgumentException("content type is required");
+    }
+    PSBackEndTable typed = firstAliasedTypeTable(def);
+    if (typed != null) {
+      return typed;
+    }
+    PSBackEndTable located = firstLocalFieldTable(def.getFieldSet());
+    if (located != null) {
+      return located;
     }
     String name = StringUtils.defaultIfBlank(def.getName(), "CONTENTTYPE");
     return new PSBackEndTable(columnNameForField(name));
