@@ -57,6 +57,29 @@ Root: `system/cms/content/applications/sys_resources/ApplicationFiles/ps/`
 | `ps.UserInfo` | UserInfo.js                                                                                                                                                                                              | User session info         |
 | `sos`         | manifest.js, charting/tooltip.js, charting/events.js                                                                                                                                                     | SOS charting module       |
 
+#### Retirement audit — issue #8076 (2026-12-12)
+
+The 40 `ps/*.js` files were audited for live references before any removal:
+
+- **All 40 files are still live** — loaded by `sys_aaPageHeader.html` (production via the
+  compressed `dojo.js` bundle; DEBUG_DOJO builds via explicit script tags), by
+  `sys_rcSupport/.../rceditor.xsl`, by `js/editorinline.js` (`ps.io.Actions`, `ps.util`), and
+  via `dojoType="ps:PSButton"` markup in `WebUI/src/main/webapp/ui/content/*.jsp` and
+  `singleFieldEdit.xsl`. Wholesale deletion would break Active Assembly / Content Explorer
+  surfaces, so the files were kept. `ps/compat.js` remains covered by
+  `WebUI/src/test/js/compat.test.js`.
+- **Retired (dead):** the `$appletparams` variable in
+  `sys_Compare/.../leftframe.xsl` (defined but never consumed by any template) and the
+  dangling `ps/widget/keyboard.js` script tag in `sys_aaPageHeader.html` (no such file exists
+  in the repository). Guarded by `PSLegacyUiRetirementTest` (`system` module), which also
+  asserts every `ps/*.js` script source declared by `sys_aaPageHeader.html` resolves to a
+  file on disk (zero broken references).
+- **Kept (live XML-app contracts):** the `<AppletParams>` blocks in `cxpage.xsl`,
+  `dependencytree.xsl`, and `itemassembly.xsl` are consumed by their `applet-body` templates
+  and served by live XML applications (`sys_cx`, `sys_cxDependencyTree`,
+  `sys_cxItemAssembly`). Removing them is a product decision for a follow-up, not a safe
+  mechanical deletion.
+
 ### Files Referencing Dojo (Outside Vendor Directory)
 
 #### XSL Files
