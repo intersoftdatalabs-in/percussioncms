@@ -179,18 +179,10 @@ replace gated rows product-first with one-per-parent, debt only into
 blockers are never filed — record `human_blocked_by` and yield the seat.
 Work claim-checks remain the backstop, not the plan.
 
-**`blocked` label (HARD, operator direction 2026-11-21):** an issue the
-gate-audit, Triage, or Work yields as gated (`soak_gate` / `customer_env` /
-`human_uat` / `maintainer_decision` / upstream-blocked / `human_blocked_by`)
-gets the `blocked` label plus one comment naming the gate and who clears it
-(`gh issue edit <N> --add-label blocked`), in the same step that releases its
-claim as `gated`. decision-front skips `blocked` issues (`blocked_label`), so
-they are never re-queued or re-checked; only a human removing the label
-returns them to the pool. Never remove `blocked` yourself. The same label
-on a PR (or on the issue it fixes) keeps that PR out of PR follow-up, peer
-review, host Erlang leftover review, and clustering: no rebases,
-merge-from-main, re-reviews, or deferral replies until a human removes it. Agent-actionable
-blockers still go through `blocker_proposals` instead of the label.
+**`blocked` label (HARD, revised 2026-12-12):** distinguish **human gates** from **issue/PR dependency blocks**:
+- **Human-gated** (`soak_gate` / `customer_env` / `human_uat` / `maintainer_decision` / `human_blocked_by`): add `blocked` plus a comment naming the gate and human owner (`gh issue edit <N> --add-label blocked`), in the same step that releases its claim as `gated`. Only a human removes `blocked` from human-gated issues.
+- **Issue/PR dependency-blocked** (blocked on an open upstream issue or PR `#<M>`): include `Blocked-by: #<M>` and `<!-- night-blocked:v1 blocked_by=#<M> -->` in the comment when adding `blocked`. In Phase 2 before `decision-front`, `python3 scripts/night-unblock-resolved.py --repo <repo>` automatically removes `blocked` once every cited `#<M>` is closed/merged (and never touches human-gated issues).
+- Otherwise, `decision-front` skips `blocked` issues (`blocked_label`), and the same label on a PR (or on the issue it fixes) keeps that PR out of PR follow-up, peer review, host Erlang leftover review, and clustering until `blocked` is removed. Agent-actionable blockers still go through `blocker_proposals` instead of the label.
 
 ## Queue claims (HARD — 2.2.13-draft, 2026-11-20)
 
@@ -212,8 +204,9 @@ worktree with `--repo <repo>`):
    sub-agent. A `claims.json` left by a crashed run is released first (rows
    whose `scratch/work-<N>.json` is not `pr_opened`). When resuming an
    interrupted run, pass `--cycle-id <old id>` so its claims stay.
-2. **Phase 2 — before fetching `scratch/issues-raw.json`:** when
-   `include_stale_in_progress_cleanup`, run
+2. **Phase 2 — before fetching `scratch/issues-raw.json`:**
+   - First run `python3 scripts/night-unblock-resolved.py --repo <repo>` so any dependency-blocked issues whose `Blocked-by: #<M>` / `<!-- night-blocked:v1 blocked_by=#<M> -->` prerequisites have closed/merged are automatically unblocked before decision-front runs.
+   - Then, when `include_stale_in_progress_cleanup`, run
    `... sweep-stale --stale-hours <stale_in_progress_hours>` (default 24). It
    clears a claim only when its last claim marker (label with no marker: the
    issue `updatedAt`) is older than the window **and** no open PR covers the
