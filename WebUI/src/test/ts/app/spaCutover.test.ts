@@ -81,16 +81,20 @@ const RESIDUAL_BRIDGE_HOSTS = [
   "cm/app/assetPickerModern.jsp",
   "cm/app/pagePickerModern.jsp",
   "cm/app/folderPickerModern.jsp",
-  "cm/app/folderSecurityModern.jsp",
   "cm/app/searchModern.jsp",
   "cm/app/actionMenuModern.jsp",
   "cm/app/us7AdvancedModern.jsp",
   "cm/pages/app/pagePickerModern.jsp",
   "cm/pages/app/folderPickerModern.jsp",
-  "cm/pages/app/folderSecurityModern.jsp",
   "cm/pages/app/searchModern.jsp",
   "cm/pages/app/actionMenuModern.jsp",
   "cm/pages/app/us7AdvancedModern.jsp",
+] as const;
+
+/** Bridge retired in #8075: FolderSecurityPanel ships in the Explorer SPA shell. */
+const RETIRED_BRIDGE_HOSTS = [
+  "cm/app/folderSecurityModern.jsp",
+  "cm/pages/app/folderSecurityModern.jsp",
 ] as const;
 
 describe("PR-5 aggressive index.jsp SPA cutover (retained)", () => {
@@ -456,6 +460,26 @@ describe("PR-8 delete obsolete product host JSPs", () => {
     for (const rel of RESIDUAL_BRIDGE_HOSTS) {
       expect(existsSync(resolve(webappRoot, rel)), rel).toBe(true);
     }
+  });
+
+  it("folderSecurityModern bridge is retired; Explorer SPA shell owns the panel (#8075)", () => {
+    for (const rel of RETIRED_BRIDGE_HOSTS) {
+      expect(existsSync(resolve(webappRoot, rel)), rel).toBe(false);
+    }
+    expect(
+      existsSync(resolve(__dirname, "../../../main/ts/contentExplorer/FolderSecurityHost.tsx")),
+      "FolderSecurityHost.tsx",
+    ).toBe(false);
+    expect(
+      existsSync(resolve(__dirname, "../contentExplorer/FolderSecurityHost.test.tsx")),
+      "FolderSecurityHost.test.tsx",
+    ).toBe(false);
+    // Registry no longer mounts the retired pilot host; the panel stays registered.
+    const registry = read(
+      resolve(__dirname, "../../../main/ts/registry.ts"),
+    );
+    expect(registry).not.toContain("FolderSecurityHost");
+    expect(registry).toContain("FolderSecurityPanel");
   });
 
   it("assetPickerModern.jsp loads a single perc-modern-ui.js module URL (#3438)", () => {

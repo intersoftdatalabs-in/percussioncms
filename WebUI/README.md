@@ -98,7 +98,6 @@ Modern React replacement for the legacy Miller-column Finder and the Desktop Con
 | Residual ContentBrowser dialog | `cm/app/pagePickerModern.jsp`     | `ContentBrowser` (page-only, single-select)                                                            |
 | Residual ContentBrowser dialog | `cm/app/folderPickerModern.jsp`   | `ContentBrowser` (folder-only, single-select)                                                          |
 | Residual action menu pilot     | `cm/app/actionMenuModern.jsp`     | `ContextMenu` + `ActionToolbar`                                                                        |
-| Residual folder security       | `cm/app/folderSecurityModern.jsp` | `FolderSecurityPanel`                                                                                  |
 | Residual search panel          | `cm/app/searchModern.jsp`         | `SearchPanel`                                                                                          |
 | Residual advanced CE pilot     | `cm/app/us7AdvancedModern.jsp`    | `ClipboardPanel` + `SiteCopyWizard` + `SubfolderCopyWizard` + `DependencyViewer` + `RelationshipsView` |
 
@@ -123,7 +122,7 @@ The legacy Miller-column Finder is hard-cut in 8.2:
 | `ReducedActions`       | inside Shell               | Per-item menu (open/preview/createFolder/rename/move/copy/delete)               |
 | `ContextMenu`          | inside Shell               | Right-click menu driven by server `actions/...` REST                            |
 | `ActionToolbar`        | inside Shell               | Top toolbar driven by the same server action set                                |
-| `FolderSecurityPanel`  | Explorer shell + `folderSecurityModern.jsp` | ACL + folder properties (community/locale/DF/workflow); `aclLockout.ts` + bootstrap identities |
+| `FolderSecurityPanel`  | Explorer shell + `FolderAclDialog` (sole hosts since #8075 pilot retirement) | ACL + folder properties (community/locale/DF/workflow); `aclLockout.ts` + bootstrap identities |
 | `SearchPanel`          | `searchModern.jsp`         | Extended search with retry / open / reveal                                      |
 | `ClipboardPanel`       | `us7AdvancedModern.jsp`    | Copy / cut / paste to a target folder                                           |
 | `SiteCopyWizard`       | same                       | 5-step site copy wizard                                                         |
