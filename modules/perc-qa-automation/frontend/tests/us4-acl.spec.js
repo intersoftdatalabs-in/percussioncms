@@ -59,6 +59,55 @@ function flattenPrincipals(raw) {
   return [];
 }
 
+/**
+ * Normalize a pathmanagement children response to a plain array. The
+ * `childFolders` / `folder` endpoints wrap as `{"PathItem":[...]}` while
+ * other surfaces may return a bare array or a single object.
+ */
+function asPathItemArray(body) {
+  if (!body) {
+    return [];
+  }
+  const wrapped = body.PathItem !== undefined ? body.PathItem : body;
+  if (Array.isArray(wrapped)) {
+    return wrapped;
+  }
+  return [wrapped];
+}
+
+/**
+ * Resolve a real folder content id for `folderProperties/{id}`.
+ *
+ * <p>Finder roots (`Sites`, `Folders`, …) are virtual aggregation nodes:
+ * `PSPathItemService.findRoot()` sets no id by design (clients must not
+ * probe `path/item/` for roots, #3468), and `folderProperties` requires a
+ * real folder GUID (`loadFolder(id)`). List the root's children and use
+ * the first child folder id instead (#8095).</p>
+ */
+async function resolveChildFolderId(request, base, headers, root, diag) {
+  const res = await request.get(
+    `${base}/Rhythmyx/services/pathmanagement/path/childFolders/${root}`,
+    { headers },
+  );
+  const text = await res.text();
+  if (diag) {
+    diag.push(`${root}: status=${res.status()} body=${text.slice(0, 200)}`);
+  }
+  if (res.status() !== 200) {
+    return null;
+  }
+  let body = null;
+  try {
+    body = JSON.parse(text);
+  } catch (e) {
+    return null;
+  }
+  const kids = asPathItemArray(body);
+  const folder = kids.find((e) => e && e.id && e.leaf === false)
+    || kids.find((e) => e && e.id);
+  return (folder && folder.id) || null;
+}
+
 test.describe("US4 P-ACL — folder security panel (SC-004)", () => {
   test.beforeEach(async ({ page }) => {
     test.setTimeout(60_000);
@@ -75,7 +124,10 @@ test.describe("US4 P-ACL — folder security panel (SC-004)", () => {
     await page.goto(explorerUrl, { waitUntil: "networkidle" });
     const shell = page.locator('[data-testid="content-explorer-shell"]');
     await expect(shell).toBeVisible({ timeout: 15_000 });
-    await page.locator('[data-testid="explorer-menu-view"]').click();
+    // The security toggle is an always-visible view-tools toolbar control
+    // (#3268 / #2410) — do NOT open the View menu first: the open dropdown
+    // overlays the toolbar and its items (e.g. explorer-toggle-recent)
+    // intercept the click (#8095).
     const toggle = page.locator('[data-testid="explorer-toggle-security"]');
     await expect(toggle).toBeVisible({ timeout: 10_000 });
     await toggle.click();
@@ -94,7 +146,8 @@ test.describe("US4 P-ACL — folder security panel (SC-004)", () => {
     await expect(
       page.locator('[data-testid="content-explorer-shell"]'),
     ).toBeVisible({ timeout: 15_000 });
-    await page.locator('[data-testid="explorer-menu-view"]').click();
+    // Always-visible toolbar toggle — opening the View menu overlays the
+    // toolbar and intercepts the click (#8095).
     await expect(page.locator('[data-testid="explorer-toggle-security"]')).toBeVisible({
       timeout: 10_000,
     });
@@ -123,7 +176,7 @@ test.describe("US4 P-ACL — folder security panel (SC-004)", () => {
     const anyRow = page.locator('[data-testid^="detail-row-"]');
     await expect(anyRow.first()).toBeVisible({ timeout: 15_000 });
     await anyRow.first().click();
-    await page.locator('[data-testid="explorer-menu-view"]').click();
+    // Toolbar toggle directly — the open View dropdown would overlay it (#8095).
     await page.locator('[data-testid="explorer-toggle-security"]').click();
     const panel = page.locator('[data-testid="folder-security-panel"]');
     await expect(panel).toBeVisible({ timeout: 25_000 });
@@ -143,20 +196,24 @@ test.describe("US4 P-ACL — folder security panel (SC-004)", () => {
   }) => {
     test.setTimeout(30_000);
     const headers = adminBasicAuthHeaders();
-    const itemRes = await request.get(
-      `${BASE_URL}/Rhythmyx/services/pathmanagement/path/item/Sites`,
-      { headers },
+    // Finder roots are virtual aggregation nodes with no folder id
+    // (findRoot sets none by design, #3468). Resolve a real child folder
+    // id first — Folders children are guaranteed by the seeded tree the
+    // Explorer test above navigates; Sites is the fallback.
+    const diag = [];
+    let folderId = await resolveChildFolderId(
+      request,
+      BASE_URL,
+      headers,
+      "Folders",
+      diag,
     );
-    const itemText = await itemRes.text();
-    expect(
-      itemRes.status(),
-      `findItemByPath Sites: ${itemText.slice(0, 400)}`,
-    ).toBe(200);
-    const itemBody = JSON.parse(itemText);
-    const item = itemBody.PathItem || itemBody;
-    expect(item.id, itemText.slice(0, 400)).toBeTruthy();
+    if (!folderId) {
+      folderId = await resolveChildFolderId(request, BASE_URL, headers, "Sites", diag);
+    }
+    expect(folderId, `childFolders should yield a real folder id | ${diag.join(" | ")}`).toBeTruthy();
     const propsRes = await request.get(
-      `${BASE_URL}/Rhythmyx/services/pathmanagement/path/folderProperties/${encodeURIComponent(item.id)}`,
+      `${BASE_URL}/Rhythmyx/services/pathmanagement/path/folderProperties/${encodeURIComponent(folderId)}`,
       { headers },
     );
     const propsText = await propsRes.text();
@@ -220,11 +277,10 @@ test.describe("US4 P-ACL — folder security panel (SC-004)", () => {
       await anyRow.first().click();
     }
 
-    await page.locator('[data-testid="explorer-menu-view"]').click();
+    // Toolbar toggle directly — the open View dropdown would overlay it (#8095).
     const toggle = page.locator('[data-testid="explorer-toggle-security"]');
     await expect(toggle).toBeVisible({ timeout: 10_000 });
     await toggle.click();
-
     const panel = page.locator('[data-testid="folder-security-panel"]');
     await expect(panel).toBeVisible({ timeout: 25_000 });
     await expect(page.locator('[data-testid="folder-properties"]')).toBeVisible();
