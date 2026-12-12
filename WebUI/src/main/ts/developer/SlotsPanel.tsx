@@ -17,7 +17,8 @@
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { listSlots } from "../api/developer/assemblyApi";
-import type { SlotSummary } from "../api/developer/types";
+import type { SlotSummary, UserFolderNode } from "../api/developer/types";
+import { listUserFolders } from "../api/developer/userFoldersApi";
 import { CatalogHint, CatalogStatus, SimpleCatalogTable } from "./CatalogTable";
 import { CatalogSearchFilter, matchesCatalogQuery } from "./CatalogSearchFilter";
 import { catalogColors, monoCell, mutedCell, openButtonStyle } from "./catalogStyles";
@@ -25,6 +26,13 @@ import { panelErrMsg } from "./errors";
 import { DEV_MSG } from "./messages";
 import { DeveloperSectionErrorBoundary } from "./DeveloperSectionErrorBoundary";
 import { SlotDetailPanel } from "./SlotDetailPanel";
+import { UserFolderAssignSelect, UserFolderBar } from "./UserFolderBar";
+import {
+  FOLDER_FILTER_ALL,
+  buildItemFolderMap,
+  findItemFolderGuid,
+  matchesFolderFilter,
+} from "./userFolders";
 
 /** Open-key for detail; null when the row is not selectable. */
 function selectionKey(s: SlotSummary): string | null {
@@ -43,6 +51,8 @@ export function SlotsPanel(): React.ReactElement {
   const [query, setQuery] = useState("");
   /** null = catalog; "new" = create; otherwise slot name or guid. */
   const [selected, setSelected] = useState<string | "new" | null>(null);
+  const [folderNodes, setFolderNodes] = useState<UserFolderNode[]>([]);
+  const [selectedFolder, setSelectedFolder] = useState(FOLDER_FILTER_ALL);
   const mountedRef = useRef(true);
 
   useEffect(() => {
@@ -72,9 +82,21 @@ export function SlotsPanel(): React.ReactElement {
       });
   }, []);
 
+  const reloadFolders = useCallback(() => {
+    if (!mountedRef.current) return Promise.resolve();
+    return listUserFolders("slots")
+      .then((nodes) => {
+        if (mountedRef.current) setFolderNodes(nodes);
+      })
+      .catch(() => {
+        // Non-fatal: keep catalog usable if folder service is unavailable
+      });
+  }, []);
+
   useEffect(() => {
     void reload({ showLoading: true });
-  }, [reload]);
+    void reloadFolders();
+  }, [reload, reloadFolders]);
 
   const sorted = useMemo(() => {
     if (!items) return [];
@@ -85,11 +107,18 @@ export function SlotsPanel(): React.ReactElement {
     );
   }, [items]);
 
+  const itemFolderMap = useMemo(() => buildItemFolderMap(folderNodes), [folderNodes]);
+
   const visible = useMemo(() => {
-    return sorted.filter((s) =>
-      matchesCatalogQuery([s.label, s.name, s.description], query),
-    );
-  }, [sorted, query]);
+    return sorted.filter((s) => {
+      if (!matchesCatalogQuery([s.label, s.name, s.description], query)) {
+        return false;
+      }
+      const openKey = selectionKey(s);
+      const assigned = findItemFolderGuid(itemFolderMap, openKey, s.guid?.stringValue);
+      return matchesFolderFilter(selectedFolder, assigned, folderNodes);
+    });
+  }, [sorted, query, itemFolderMap, selectedFolder, folderNodes]);
 
   function handleDeleted(): void {
     setSelected(null);
@@ -173,6 +202,14 @@ export function SlotsPanel(): React.ReactElement {
         <CatalogStatus testId="developer-slot-empty">{DEV_MSG.SLOT_EMPTY}</CatalogStatus>
       ) : (
         <>
+          <UserFolderBar
+            domain="slots"
+            testIdPrefix="developer-slot"
+            nodes={folderNodes}
+            selectedFolder={selectedFolder}
+            onSelectFolder={setSelectedFolder}
+            onChanged={reloadFolders}
+          />
           <CatalogSearchFilter
             testId="developer-slot-search"
             query={query}
@@ -186,7 +223,12 @@ export function SlotsPanel(): React.ReactElement {
         <SimpleCatalogTable
           tableTestId="developer-slot-table"
           rowTestId="developer-slot-row"
-          columns={[DEV_MSG.SLOT_COL_LABEL, DEV_MSG.SLOT_COL_NAME, DEV_MSG.SLOT_COL_DESCRIPTION]}
+          columns={[
+            DEV_MSG.SLOT_COL_LABEL,
+            DEV_MSG.SLOT_COL_NAME,
+            DEV_MSG.SLOT_COL_DESCRIPTION,
+            DEV_MSG.FOLDER_COL,
+          ]}
           rows={visible.map((s, index) => {
             const openKey = selectionKey(s);
             const interactive = openKey != null && openKey.length > 0;
@@ -225,6 +267,25 @@ export function SlotsPanel(): React.ReactElement {
                 >
                   {s.description || ""}
                 </span>,
+                openKey ? (
+                  <UserFolderAssignSelect
+                    key="folder"
+                    domain="slots"
+                    testId={`developer-slot-folder-assign-${index}`}
+                    nodes={folderNodes}
+                    objectKey={openKey}
+                    objectGuid={s.guid?.stringValue}
+                    objectName={s.label || s.name || openKey}
+                    currentFolderGuid={findItemFolderGuid(
+                      itemFolderMap,
+                      openKey,
+                      s.guid?.stringValue,
+                    )}
+                    onMoved={reloadFolders}
+                  />
+                ) : (
+                  <span key="folder-off">—</span>
+                ),
               ],
             };
           })}

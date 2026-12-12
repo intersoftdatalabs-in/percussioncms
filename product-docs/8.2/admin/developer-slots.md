@@ -10,7 +10,9 @@ tags: [admin, developer, slots]
 # Developer Slots
 
 **Developer → Slots** lists assembly slot definitions (label, unique name, and
-description). Admins can **create** a slot, **rename** a non-system slot, and
+description), with Workbench **User folders** organization (`USER_FILE` /
+`PSHierarchyNode`: create, rename, delete folders, filter by folder or **Unfiled**,
+and move slots between folders using the catalog **Folder** column). Admins can **create** a slot, **rename** a non-system slot, and
 **delete** a non-system slot from this chrome. Label, description, and name
 can be saved on an existing user slot without a design lock. The catalog and
 the committed name show the new name only after a successful save. **Cancel**

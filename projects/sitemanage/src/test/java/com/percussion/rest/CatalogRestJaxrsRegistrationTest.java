@@ -73,6 +73,8 @@ class CatalogRestJaxrsRegistrationTest {
     "restExplorerItemIdentityResource",
     // AS-09 / #4305 / #4307 Velocity tools + snippet catalog
     "restVelocityResource",
+    // #8068 CD-02 Workbench user folders
+    "restUserFoldersResource",
   };
 
   /** Inbox execute #3323 — must precede jacksonProvider on rest-jax-rs. */

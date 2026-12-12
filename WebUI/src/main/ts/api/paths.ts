@@ -1044,4 +1044,17 @@ export const PATHS = {
   get PKGMGT_UPDATE_COMMUNITY_PACKAGES() {
     return `${SERVICES_ROOT}/pkgmgt/updateCommunityPackages.json`;
   },
+  /** Workbench user folders (USER_FILE / PSHierarchyNode, CD-02). */
+  userFoldersList(domain: string) {
+    return `${SERVICES_ROOT}/user-folders/${encodeURIComponent(domain)}`;
+  },
+  userFoldersCreate(domain: string) {
+    return `${SERVICES_ROOT}/user-folders/${encodeURIComponent(domain)}/folders`;
+  },
+  userFoldersFolder(domain: string, folderGuid: string) {
+    return `${SERVICES_ROOT}/user-folders/${encodeURIComponent(domain)}/folders/${encodeURIComponent(folderGuid)}`;
+  },
+  userFoldersMoveItem(domain: string) {
+    return `${SERVICES_ROOT}/user-folders/${encodeURIComponent(domain)}/items/move`;
+  },
 } as const;

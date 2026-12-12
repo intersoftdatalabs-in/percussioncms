@@ -1751,3 +1751,17 @@ export interface VirtualSitePublishResult {
   linkProblems?: string[] | null;
 }
 
+/** Supported design domains for Workbench user folders (CD-02). */
+export type UserFolderDomain = "content-types" | "templates" | "slots";
+
+/** Workbench user folder or item placeholder node (PSHierarchyNode, CD-02). */
+export interface UserFolderNode {
+  guid?: string | null;
+  parentGuid?: string | null;
+  name?: string | null;
+  nodeType?: "FOLDER" | "PLACEHOLDER" | string | null;
+  domain?: string | null;
+  objectKey?: string | null;
+  objectGuid?: string | null;
+}
+

@@ -87,7 +87,13 @@ import {
   templateAssemblerLabel,
   templateAssemblerShortId,
 } from "./templateAssembler";
-import { selectDbTargetBindings } from "./templateDbTargets";
+import {
+  getDbBindingExpression,
+  nextDbChildVariable,
+  removeDbTargetBinding,
+  selectDbTargetBindings,
+  upsertDbTargetBinding,
+} from "./templateDbTargets";
 import {
   savedTemplateLabel,
   storedTemplateLabel,
@@ -1545,9 +1551,33 @@ export function TemplateDetailPanel({
     return indexed;
   }, [allSlots, detail?.slots]);
 
-  // #7572 (AS-05): derived read-only Database publishing targets from the
-  // $db.* binding rows. Empty for non-DB templates (no section rendered).
+  // #8068 (AS-05): editable Database publishing targets backed by $db.* bindings.
   const dbTargetBindings = useMemo(() => selectDbTargetBindings(bindings), [bindings]);
+
+  function setDbTargetField(variable: string, expression: string) {
+    setBindings((prev) =>
+      upsertDbTargetBinding(prev, variable, expression, (executionOrder, v, expr) => ({
+        executionOrder,
+        variable: v,
+        expression: expr,
+        rowId: `binding-${bindingRowSeqRef.current++}`,
+      })),
+    );
+    setNotice(null);
+  }
+
+  function removeDbTargetField(variable: string) {
+    setBindings((prev) => removeDbTargetBinding(prev, variable));
+    setNotice(null);
+  }
+
+  function addDbTargetRow() {
+    const hasParent = dbTargetBindings.some(
+      (b) => (b.variable || "").trim().toLowerCase() === "$db.parent",
+    );
+    const variable = hasParent ? nextDbChildVariable(bindings) : "$db.parent";
+    setDbTargetField(variable, "'RXS_CT_TABLE'");
+  }
 
   const sourceLines = useMemo(() => lineNumbersForSource(source), [source]);
   /** Live highlight mirror — always computed so highlighting stays active while editing (#8004). */
@@ -2275,17 +2305,122 @@ export function TemplateDetailPanel({
                   {DEV_MSG.TPL_BINDING_ADD}
                 </button>
               </section>
+            </div>
+          ),
+        },
+        {
+          id: "db-targets",
+          label: DEV_MSG.TPL_DB_TARGETS,
+          count: dbTargetBindings.length,
+          hidden: detail.variant === true,
+          content: (
+            <section
+              style={{ display: "flex", flexDirection: "column", gap: "16px" }}
+              data-testid="developer-tpl-db-targets"
+              aria-label={DEV_MSG.TPL_DB_TARGETS}
+            >
+              <p style={{ color: catalogColors.muted, fontSize: "0.9rem", margin: 0 }}>
+                {DEV_MSG.TPL_DB_TARGETS_HINT}
+              </p>
 
-              {dbTargetBindings.length > 0 ? (
-                <section
-                  style={{ ...detailSectionGroup, padding: "16px" }}
-                  data-testid="developer-tpl-db-targets"
-                  aria-label={DEV_MSG.TPL_DB_TARGETS}
+              <div style={{ ...detailSectionGroup, padding: "16px" }}>
+                <h3 style={cardHeadingStyle}>{DEV_MSG.TPL_DB_CONNECTION_HEADING}</h3>
+                <div
+                  style={{
+                    display: "grid",
+                    gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))",
+                    gap: "12px",
+                  }}
                 >
-                  <h3 style={cardHeadingStyle}>{DEV_MSG.TPL_DB_TARGETS}</h3>
-                  <p style={{ color: catalogColors.muted, fontSize: "0.9rem" }}>
-                    {DEV_MSG.TPL_DB_TARGETS_HINT}
+                  {(
+                    [
+                      {
+                        variable: "$db.database",
+                        label: DEV_MSG.TPL_DB_FIELD_DATABASE,
+                        testId: "developer-tpl-db-field-database",
+                      },
+                      {
+                        variable: "$db.drivertype",
+                        label: DEV_MSG.TPL_DB_FIELD_DRIVERTYPE,
+                        testId: "developer-tpl-db-field-drivertype",
+                      },
+                      {
+                        variable: "$db.resource",
+                        label: DEV_MSG.TPL_DB_FIELD_RESOURCE,
+                        testId: "developer-tpl-db-field-resource",
+                      },
+                      {
+                        variable: "$db.origin",
+                        label: DEV_MSG.TPL_DB_FIELD_ORIGIN,
+                        testId: "developer-tpl-db-field-origin",
+                      },
+                      {
+                        variable: "$db.action",
+                        label: DEV_MSG.TPL_DB_FIELD_ACTION,
+                        testId: "developer-tpl-db-field-action",
+                      },
+                      {
+                        variable: "$db.parent",
+                        label: DEV_MSG.TPL_DB_FIELD_PARENT,
+                        testId: "developer-tpl-db-field-parent",
+                      },
+                    ] as const
+                  ).map((field) => (
+                    <label
+                      key={field.variable}
+                      style={{ display: "flex", flexDirection: "column", gap: "4px", fontSize: "0.9rem" }}
+                    >
+                      <span>{field.label}</span>
+                      <input
+                        type="text"
+                        data-testid={field.testId}
+                        style={{ ...inputStyle, fontFamily: "monospace" }}
+                        value={getDbBindingExpression(bindings, field.variable)}
+                        disabled={busy}
+                        onChange={(e) => setDbTargetField(field.variable, e.target.value)}
+                      />
+                    </label>
+                  ))}
+                </div>
+              </div>
+
+              <div style={{ ...detailSectionGroup, padding: "16px" }}>
+                <div
+                  style={{
+                    display: "flex",
+                    alignItems: "center",
+                    justifyContent: "space-between",
+                    gap: "8px",
+                    marginBottom: "8px",
+                  }}
+                >
+                  <h3 style={{ ...cardHeadingStyle, margin: 0 }}>{DEV_MSG.TPL_DB_TABLES_HEADING}</h3>
+                  <button
+                    type="button"
+                    data-testid="developer-tpl-db-target-add"
+                    disabled={busy}
+                    onClick={addDbTargetRow}
+                    style={{
+                      padding: "6px 12px",
+                      background: catalogColors.accent,
+                      color: "#fff",
+                      border: "none",
+                      borderRadius: "4px",
+                      cursor: busy ? "not-allowed" : "pointer",
+                    }}
+                  >
+                    {dbTargetBindings.some(
+                      (b) => (b.variable || "").trim().toLowerCase() === "$db.parent",
+                    )
+                      ? DEV_MSG.TPL_DB_CHILD_ADD
+                      : DEV_MSG.TPL_DB_PARENT_ADD}
+                  </button>
+                </div>
+                {dbTargetBindings.length === 0 ? (
+                  <p style={{ color: catalogColors.empty, margin: 0 }}>
+                    {DEV_MSG.TPL_DB_TABLES_NONE}
                   </p>
+                ) : (
                   <div style={{ overflowX: "auto" }}>
                     <table
                       data-testid="developer-tpl-db-targets-table"
@@ -2300,12 +2435,13 @@ export function TemplateDetailPanel({
                           <th style={{ padding: "8px" }}>{DEV_MSG.TPL_COL_ORDER}</th>
                           <th style={{ padding: "8px" }}>{DEV_MSG.TPL_COL_VARIABLE}</th>
                           <th style={{ padding: "8px" }}>{DEV_MSG.TPL_COL_EXPRESSION}</th>
+                          <th style={{ padding: "8px" }}>{DEV_MSG.TPL_COL_ACTIONS}</th>
                         </tr>
                       </thead>
                       <tbody>
                         {dbTargetBindings.map((b, i) => (
                           <tr
-                            key={`${b.variable ?? ""}-${b.executionOrder ?? i}`}
+                            key={(b as BindingRow).rowId ?? `${b.variable ?? ""}-${i}`}
                             style={tableRow}
                             data-testid={`developer-tpl-db-target-row-${i}`}
                           >
@@ -2315,17 +2451,43 @@ export function TemplateDetailPanel({
                             <td style={{ padding: "8px", ...monoCell }}>
                               {b.variable || ""}
                             </td>
-                            <td style={{ padding: "8px", ...monoCell }}>
-                              {b.expression || ""}
+                            <td style={{ padding: "8px" }}>
+                              <input
+                                type="text"
+                                data-testid={`developer-tpl-db-target-expr-${i}`}
+                                style={{ ...inputStyle, fontFamily: "monospace", width: "100%" }}
+                                value={b.expression || ""}
+                                disabled={busy}
+                                onChange={(e) =>
+                                  setDbTargetField(b.variable || "", e.target.value)
+                                }
+                              />
+                            </td>
+                            <td style={{ padding: "8px" }}>
+                              <button
+                                type="button"
+                                data-testid={`developer-tpl-db-target-remove-${i}`}
+                                disabled={busy}
+                                onClick={() => removeDbTargetField(b.variable || "")}
+                                style={{
+                                  background: "transparent",
+                                  border: `1px solid ${catalogColors.softBorder}`,
+                                  borderRadius: "4px",
+                                  padding: "4px 8px",
+                                  cursor: busy ? "not-allowed" : "pointer",
+                                }}
+                              >
+                                {DEV_MSG.TPL_BINDING_REMOVE}
+                              </button>
                             </td>
                           </tr>
                         ))}
                       </tbody>
                     </table>
                   </div>
-                </section>
-              ) : null}
-            </div>
+                )}
+              </div>
+            </section>
           ),
         },
         {
