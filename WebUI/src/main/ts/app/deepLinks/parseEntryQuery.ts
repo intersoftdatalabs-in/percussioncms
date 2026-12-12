@@ -166,10 +166,17 @@ function buildDeveloperEntry(src: EntryFieldSource): ParsedSpaEntry {
 
 function buildDesignEntry(src: EntryFieldSource): ParsedSpaEntry {
   const section = normalizeDesignSection(src.section ?? src.tab);
+  // #8074: retired editTemplate bridge preserves the selected template
+  // (server translates the legacy memento to ?entry=design&templateId=).
+  const templateId = normalizeId(src.params.get("templateId"));
+  const qs = new URLSearchParams();
+  if (templateId) qs.set("templateId", templateId);
+  const base = section ? `/design/${section}` : "/design";
   return {
     entry: "design",
     section,
-    clientPath: section ? `/design/${section}` : "/design",
+    templateId,
+    clientPath: withQueryString(base, qs),
   };
 }
 

@@ -26,11 +26,16 @@
  * <p>Covers the vendored-copy removal: the vulnerable
  * {@code handlebars-v4.0.12.js} (template-escape CVEs fixed in >= 4.7.7) and
  * the duplicate {@code handlebars-v4.7.8.js} are deleted, and classic pages
- * that include {@code cm/app/includes/common_js.jsp} (dashboard, …) must load
+ * that include {@code cm/app/includes/common_js.jsp} (importTemplate, …) must load
  * Handlebars >= 4.7.7 from the npm-backed versioned URL (Dependabot-tracked
  * in {@code WebUI/src/main/frontend/package.json}). The deleted vendored
  * files must no longer resolve, and rendering a template on the page must
  * HTML-escape double-stash output (the CVE class).</p>
+ * <p>#8074 host note: the retired dashboard.jsp bookmark 301s to SPA Home, so page-load
+ * coverage moved to importTemplate.jsp — the surviving classic host including common_js.jsp.
+ * Dashboard gadget-tray markers elsewhere in this spec predate the retirement and no longer
+ * fire on this host; the jslib failure scoping below is unchanged.</p>
+ *
  */
 
 const { test, expect } = require("@playwright/test");
@@ -44,7 +49,7 @@ const REMOVED_VENDORED = [
 
 test.describe("Classic-UI Handlebars from npm (issue #5666)", () => {
   test(
-    "dashboard loads npm Handlebars >= 4.7.7 with zero script 404s @ui",
+    "importTemplate host loads npm Handlebars >= 4.7.7 with zero script 404s @ui",
     { tag: ["@classic-ui", "@ui"] },
     async ({ page }) => {
       test.setTimeout(120_000);
@@ -99,7 +104,7 @@ test.describe("Classic-UI Handlebars from npm (issue #5666)", () => {
       });
 
       await loginAsAdmin(page);
-      await page.goto(`${BASE_URL}/Rhythmyx/cm/app/dashboard.jsp`, {
+      await page.goto(`${BASE_URL}/Rhythmyx/cm/app/importTemplate.jsp`, {
         waitUntil: "networkidle",
       });
 
@@ -121,7 +126,7 @@ test.describe("Classic-UI Handlebars from npm (issue #5666)", () => {
         return { version, rendered, escaped };
       });
 
-      expect(result.version, "Handlebars missing on dashboard").not.toBeNull();
+      expect(result.version, "Handlebars missing on the importTemplate host").not.toBeNull();
       const parts = String(result.version).split(".").map(Number);
       const atLeast477 =
         parts[0] > 4 ||

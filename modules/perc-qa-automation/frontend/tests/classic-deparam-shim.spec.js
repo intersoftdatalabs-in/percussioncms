@@ -26,11 +26,16 @@
  * <p>Covers the dead-upstream BBQ removal: the vendored
  * {@code jquery.bbq.js} copy is deleted and the stable jslib URL now serves
  * the first-party {@code jquery.deparam.js} shim. The spec proves the shim
- * bytes load (200), the BBQ bytes are gone (404), the classic dashboard
+ * bytes load (200), the BBQ bytes are gone (404), the classic importTemplate host
  * wires the deparam surface with no plugin-attributed errors, and the live
  * page round-trips the exact query-string shapes the classic navigation
  * code uses ({@code $.deparam.querystring()} reads and
  * {@code $.param.querystring(base, params)} URL building).</p>
+ * <p>#8074 host note: the retired dashboard.jsp bookmark 301s to SPA Home, so page-load
+ * coverage moved to importTemplate.jsp — the surviving classic host including common_js.jsp.
+ * Dashboard gadget-tray markers elsewhere in this spec predate the retirement and no longer
+ * fire on this host; the jslib failure scoping below is unchanged.</p>
+ *
  */
 
 const { test, expect } = require("@playwright/test");
@@ -43,7 +48,7 @@ const BBQ_JS =
 
 test.describe("jQuery BBQ retirement, first-party deparam shim (issue #5663)", () => {
   test(
-    "classic dashboard serves the deparam shim with no bbq remnant @ui",
+    "classic importTemplate host serves the deparam shim with no bbq remnant @ui",
     { tag: ["@classic-ui", "@ui"] },
     async ({ page }) => {
       test.setTimeout(120_000);
@@ -90,7 +95,7 @@ test.describe("jQuery BBQ retirement, first-party deparam shim (issue #5663)", (
         404,
       );
 
-      await page.goto(`${BASE_URL}/Rhythmyx/cm/app/dashboard.jsp`, {
+      await page.goto(`${BASE_URL}/Rhythmyx/cm/app/importTemplate.jsp`, {
         waitUntil: "networkidle",
       });
 

@@ -70,11 +70,19 @@ function listErrMsg(err: unknown, fallback: string): string {
 /**
  * Design template library (#2808 list + #2809 source/JEXL + #2810 assembler/slots
  * + #3305 create + #3580 delete without Widget XML).
+ *
+ * @param initialSelected key of the template to open on mount — the retired
+ *   editTemplate bridge selection (#8074), translated to
+ *   {@code ?entry=design&templateId=} by the dispatcher.
  */
-export function TemplateLibraryPanel(): React.ReactElement {
+export function TemplateLibraryPanel({
+  initialSelected = null,
+}: {
+  initialSelected?: string | null;
+} = {}): React.ReactElement {
   const [items, setItems] = useState<TemplateSummary[] | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [selected, setSelected] = useState<string | null>(null);
+  const [selected, setSelected] = useState<string | null>(initialSelected);
   const [createOpen, setCreateOpen] = useState(false);
   const [createBusy, setCreateBusy] = useState(false);
   const [createError, setCreateError] = useState<string | null>(null);

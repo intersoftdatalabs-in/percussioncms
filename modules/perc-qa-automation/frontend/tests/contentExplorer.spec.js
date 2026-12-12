@@ -43,9 +43,9 @@ test.describe("modern React Content Explorer (US1) — feature 992", () => {
 
   test("CMS shell mounts the modern explorer placeholder", async ({ page }) => {
     // The PR #1386 US1 commit registers ContentExplorerShell in
-    // registry.ts; the modern component shell may be mounted in
-    // webmgt.jsp via PercModernUI.mount(...). For now we assert the
-    // modern CMS chrome (no miller-column Finder) is visible.
+    // registry.ts. The retired webmgt.jsp mount bridge (#8074: 301 to SPA
+    // Editor) is gone; the modern CMS chrome (no miller-column Finder) is
+    // what this spec asserts.
     const url = page.url();
     expect(url).toContain("/cm/app");
     expect(url).not.toContain("/error");

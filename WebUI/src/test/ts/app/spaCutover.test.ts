@@ -229,6 +229,16 @@ describe("PR-5 aggressive index.jsp SPA cutover (retained)", () => {
     // users-tab default is reachable (not stranded inside admin-only code).
     expect(appText).toMatch(/"admin"\.equals\(view\) \|\| "users"\.equals\(view\)/);
     expect(appText.match(/"users"\.equals\(view\)/g)).toHaveLength(3);
+    // #8074 fix: ?view=editTemplate preserves the selected template — the
+    // legacy memento (or a direct templateId/id param) is translated to
+    // ?entry=design&templateId= via PSDesignDeepLink so the SPA opens the
+    // template instead of an unselected library.
+    expect(appText).toContain("PSDesignDeepLink");
+    expect(appText).toMatch(
+      /"design"\.equals\(view\) \|\| "editTemplate"\.equals\(view\)/,
+    );
+    expect(appText).toMatch(/resolveDesignTemplateId/);
+    expect(appText).toMatch(/"&templateId="\)/);
     // Exact servlet mappings carry the same defaults for direct bookmarks.
     expect(webXml).toContain("<param-name>appendQuery</param-name>");
     expect(webXml).toContain("<param-value>section=gadgets</param-value>");

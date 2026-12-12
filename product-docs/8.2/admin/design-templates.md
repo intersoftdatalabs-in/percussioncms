@@ -297,7 +297,10 @@ For the built-in **Velocity snippet library** (AS-09 insert into source), use
 
 The retired `editTemplate.jsp` host 301-redirects to this SPA shell (#8074);
 visual layout editing continues in the SPA template editor. Bookmarks to the
-**list** still land on the SPA.
+**list** still land on the SPA, and template-editor bookmarks keep their
+selection: the legacy `memento` (or a direct `templateId` parameter) is
+translated to `spa.jsp?entry=design&templateId=`, so the SPA opens the same
+template instead of an unselected library.
 
 ### Stale-assembly warning banner
 

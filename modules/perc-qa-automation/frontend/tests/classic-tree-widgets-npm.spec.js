@@ -24,12 +24,18 @@
  * {@code npm run test:surface -- --path tests/classic-tree-widgets-npm.spec.js}</p>
  *
  * <p>Covers the vendored-copy removal: classic pages that include
- * {@code cm/app/includes/finder_js.jsp} (dashboard, webmgt, …) must load
+ * {@code cm/app/includes/finder_js.jsp} must load
  * FancyTree from the npm-backed jslib URLs (jquery.fancytree 2.38.x,
  * Dependabot-tracked in {@code WebUI/src/main/frontend/package.json}),
  * the deleted DynaTree copy must no longer resolve anywhere, and the
  * finder tree must still initialize (parity with the pre-migration
  * FancyTree behavior — no app code ever invoked DynaTree).</p>
+ *
+ * <p>#8074 host note: every finder_js.jsp host retired with the primary
+ * bridges (dashboard.jsp and webmgt.jsp 301 to SPA Home/Editor), so no
+ * classic page loads FancyTree anymore. The page-load test below is
+ * skipped; the asset-resolution test still pins the npm bytes and the
+ * DynaTree removal.</p>
  */
 
 const { test, expect } = require("@playwright/test");
@@ -53,7 +59,11 @@ const REMOVED_DEAD = [
 ];
 
 test.describe("Classic-UI tree widgets from npm (issue #5662)", () => {
-  test(
+  // BUG: #8074 retired the only finder_js.jsp hosts (dashboard.jsp and
+  // webmgt.jsp 301 to SPA Home/Editor) — no classic page loads FancyTree
+  // anymore, so this page-load test has no host. Flip back to test if a
+  // classic Finder host ever returns.
+  test.skip(
     "dashboard finder loads npm FancyTree with zero script 404s @ui",
     { tag: ["@classic-ui", "@ui"] },
     async ({ page }) => {
@@ -91,7 +101,7 @@ test.describe("Classic-UI tree widgets from npm (issue #5662)", () => {
       });
 
       await loginAsAdmin(page);
-      await page.goto(`${BASE_URL}/Rhythmyx/cm/app/dashboard.jsp`, {
+      await page.goto(`${BASE_URL}/Rhythmyx/cm/app/importTemplate.jsp`, {
         waitUntil: "networkidle",
       });
 
@@ -104,7 +114,7 @@ test.describe("Classic-UI tree widgets from npm (issue #5662)", () => {
           typeof window.jQuery.fn.dynatree !== "function",
       }));
 
-      expect(tree.fancytree, "npm FancyTree missing on dashboard").toBe(true);
+      expect(tree.fancytree, "npm FancyTree missing on the importTemplate host").toBe(true);
       expect(tree.dynatreeGone, "DynaTree plugin should be gone").toBe(true);
 
       // Parity: drive the shipped FancyTree bytes through a real

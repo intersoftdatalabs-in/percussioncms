@@ -148,4 +148,39 @@ test.describe("Primary mount-bridge retirement (#8074)", () => {
     }
     expect(consoleErrors).toEqual([]);
   });
+
+  test("retired ?view=editTemplate preserves the template selection @smoke @ui", async ({
+    page,
+  }) => {
+    // #8074 fix: legacy template-editor bookmarks embed the selection in the
+    // memento JSON (PercNavigationManager.buildParams). The dispatcher must
+    // translate it to ?entry=design&templateId= so the SPA opens the
+    // template instead of an unselected library.
+    const consoleErrors = attachConsoleGate(page);
+    const memento = encodeURIComponent(
+      JSON.stringify({
+        templateName: "Base",
+        templateId: 551,
+        pageId: 701,
+        view: "catalog",
+        tabId: "perc-tab-layout",
+      }),
+    );
+    await page.goto(
+      `${BASE_URL}/Rhythmyx/cm/app/?view=editTemplate&memento=${memento}&_=${Date.now()}`,
+      { waitUntil: "domcontentloaded" },
+    );
+    await expect(page.locator(tid("perc-spa-topnav"))).toBeVisible({
+      timeout: 30_000,
+    });
+    await expect(page.locator(tid("perc-design-shell"))).toBeVisible({
+      timeout: 30_000,
+    });
+    // pageId/view are legacy-catalog concepts with no SPA equivalent —
+    // only the template selection survives the bridge.
+    expect(page.url()).toContain("/cm/app/design");
+    expect(page.url()).toContain("templateId=551");
+    expect(page.url()).not.toContain("pageId=");
+    expect(consoleErrors).toEqual([]);
+  });
 });

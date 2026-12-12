@@ -29,7 +29,12 @@
  * bytes are DT 3.x with no fn* surface and exercises the migrated 1.10+ call
  * patterns (DataTable() constructor, row()/cell()/draw()/destroy(),
  * footerCallback, render, custom order plug-in via the dataTableExt alias,
- * header-click sorting) against a live grid in the dashboard page.</p>
+ * header-click sorting) against a live grid injected into the classic host page.</p>
+ * <p>#8074 host note: the retired dashboard.jsp bookmark 301s to SPA Home, so page-load
+ * coverage moved to importTemplate.jsp — the surviving classic host including common_js.jsp.
+ * Dashboard gadget-tray markers elsewhere in this spec predate the retirement and no longer
+ * fire on this host; the jslib failure scoping below is unchanged.</p>
+ *
  */
 
 const { test, expect } = require("@playwright/test");
@@ -42,7 +47,7 @@ const CORE_CSS =
 
 test.describe("DataTables 3.x core swap (issue #6002)", () => {
   test(
-    "dashboard serves DT 3.x with no legacy fn* surface @ui",
+    "importTemplate host serves DT 3.x with no legacy fn* surface @ui",
     { tag: ["@classic-ui", "@ui"] },
     async ({ page }) => {
       test.setTimeout(120_000);
@@ -78,7 +83,7 @@ test.describe("DataTables 3.x core swap (issue #6002)", () => {
         const resp = await page.request.get(`${BASE_URL}${asset}`);
         expect(resp.status(), `expected 200 for ${asset}`).toBe(200);
       }
-      await page.goto(`${BASE_URL}/Rhythmyx/cm/app/dashboard.jsp`, {
+      await page.goto(`${BASE_URL}/Rhythmyx/cm/app/importTemplate.jsp`, {
         waitUntil: "networkidle",
       });
 
@@ -123,7 +128,7 @@ test.describe("DataTables 3.x core swap (issue #6002)", () => {
       });
 
       await loginAsAdmin(page);
-      await page.goto(`${BASE_URL}/Rhythmyx/cm/app/dashboard.jsp`, {
+      await page.goto(`${BASE_URL}/Rhythmyx/cm/app/importTemplate.jsp`, {
         waitUntil: "networkidle",
       });
 

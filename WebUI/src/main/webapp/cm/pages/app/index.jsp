@@ -4,6 +4,7 @@
 <%@ page import="com.percussion.user.data.PSCurrentUser" %>
 <%@ page import="com.percussion.user.service.impl.PSUserService" %>
 <%@ page import="com.percussion.webui.util.PSDefaultLandingView" %>
+<%@ page import="com.percussion.webui.util.PSDesignDeepLink" %>
 <%@ page import="com.percussion.webui.util.PSEditorHostRedirect" %>
 
 <%@ page import="com.percussion.utils.PSSpringBeanProvider" %>
@@ -371,7 +372,7 @@
                 qs.append("&site=").append(URLEncoder.encode(site.trim(), "UTF-8"));
             }
         }
-        else if ("design".equals(view))
+        else if ("design".equals(view) || "editTemplate".equals(view))
         {
             // #3306: optional Design section (templates is the accepted list)
             String section = firstAllowlisted(
@@ -381,6 +382,19 @@
                     DESIGN_SECTION_ALIASES);
             if (section != null)
                 qs.append("&section=").append(URLEncoder.encode(section, "UTF-8"));
+            // #8074: retired editTemplate bridge → Design template library.
+            // Preserve the selected template from the legacy memento
+            // (?view=editTemplate bookmarks embed templateId/pageId/view JSON
+            // via PercNavigationManager.buildParams) or a direct templateId/id
+            // param, so the SPA opens the template instead of an unselected
+            // library. pageId/view are legacy-catalog concepts with no slice-1
+            // shell equivalent and are intentionally dropped (see PSDesignDeepLink).
+            String designTemplateId = PSDesignDeepLink.resolveDesignTemplateId(
+                    request.getParameter("templateId"),
+                    request.getParameter("id"),
+                    request.getParameter("memento"));
+            if (designTemplateId != null)
+                qs.append("&templateId=").append(URLEncoder.encode(designTemplateId, "UTF-8"));
         }
         else if ("editor".equals(view) || "webmgt".equals(view))
         {

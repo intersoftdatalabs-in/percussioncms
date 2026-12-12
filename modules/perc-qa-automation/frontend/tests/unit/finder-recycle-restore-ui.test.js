@@ -12,7 +12,6 @@ const assert = require("node:assert/strict");
 const {
   SELECTORS,
   SURFACE_TAGS,
-  classicFinderDashboardUrl,
   isFinderControlEnabled,
   normalizeFinderPathInput,
   finderPathSegments,
@@ -53,19 +52,6 @@ describe("finder-recycle-restore-ui helpers", () => {
     assert.ok(SURFACE_TAGS.includes("finder-recycle-restore"));
     assert.ok(SURFACE_TAGS.includes("folder-recycle"));
     assert.ok(SURFACE_TAGS.includes("smoke"));
-  });
-
-  it("classicFinderDashboardUrl joins base and cache-busts", () => {
-    assert.equal(
-      classicFinderDashboardUrl("http://127.0.0.1:9993/", 12345),
-      "http://127.0.0.1:9993/Rhythmyx/cm/app/dashboard.jsp?_=12345",
-    );
-    assert.equal(
-      classicFinderDashboardUrl("http://localhost:9992", 1),
-      "http://localhost:9992/Rhythmyx/cm/app/dashboard.jsp?_=1",
-    );
-    const live = classicFinderDashboardUrl("http://127.0.0.1:9993");
-    assert.match(live, /\/Rhythmyx\/cm\/app\/dashboard\.jsp\?_=\d+$/);
   });
 
   it("isFinderControlEnabled mirrors ui-enabled / ui-disabled rules", () => {
@@ -118,7 +104,7 @@ describe("finder-recycle-restore-ui helpers", () => {
       true,
     );
     assert.equal(
-      isStillOnLoginPage("http://127.0.0.1:9993/Rhythmyx/cm/app/dashboard.jsp"),
+      isStillOnLoginPage("http://127.0.0.1:9993/Rhythmyx/cm/app/spa.jsp?entry=explorer"),
       false,
     );
     assert.equal(isStillOnLoginPage(""), false);

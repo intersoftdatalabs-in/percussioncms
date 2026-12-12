@@ -37,6 +37,11 @@
  * (@claviska/jquery-dropdown 2.0.3 at the same stable URLs); the Dalman UI
  * Layout 1.6.3 pair left this file in #7175 (dead upstream, zero callers —
  * retired outright, pinned 404 in RETIRED_404 below).</p>
+ * <p>#8074 host note: the retired dashboard.jsp bookmark 301s to SPA Home, so page-load
+ * coverage moved to importTemplate.jsp — the surviving classic host including common_js.jsp.
+ * Dashboard gadget-tray markers elsewhere in this spec predate the retirement and no longer
+ * fire on this host; the jslib failure scoping below is unchanged.</p>
+ *
  */
 
 const { test, expect } = require("@playwright/test");
@@ -84,7 +89,7 @@ const PRUNED_404 = [
 
 test.describe("DataTables prune + keep-vendored (issue #6002)", () => {
   test(
-    "dashboard keeps DataTables core with zero jslib failures @ui",
+    "importTemplate host keeps DataTables core with zero jslib failures @ui",
     { tag: ["@classic-ui", "@ui"] },
     async ({ page }) => {
       test.setTimeout(120_000);
@@ -116,7 +121,7 @@ test.describe("DataTables prune + keep-vendored (issue #6002)", () => {
       });
 
       await loginAsAdmin(page);
-      await page.goto(`${BASE_URL}/Rhythmyx/cm/app/dashboard.jsp`, {
+      await page.goto(`${BASE_URL}/Rhythmyx/cm/app/importTemplate.jsp`, {
         waitUntil: "networkidle",
       });
 

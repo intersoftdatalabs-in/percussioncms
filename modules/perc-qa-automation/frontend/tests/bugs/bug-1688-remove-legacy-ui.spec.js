@@ -46,8 +46,10 @@ test.describe("Legacy UI removal (GH-1688)", () => {
     test.setTimeout(45_000);
     await loginAsAdmin(page);
 
-    // Legacy dashboard still includes header.jsp (React SPA shell / index.jsp does not).
-    await page.goto(`${BASE_URL}/Rhythmyx/cm/app/dashboard.jsp`);
+    // #8074: the legacy dashboard host retired (301 to SPA Home), so the
+    // post-login assertion runs on the SPA shell — which must not carry
+    // the legacy header's Rhythmyx UI link either.
+    await page.goto(`${BASE_URL}/Rhythmyx/cm/app`);
     await expect(page.locator("#perc-rhythmyx-ui")).toHaveCount(0);
     await expect(
       page.locator('a[href="/Rhythmyx/sys_cx/mainpage.html"]'),

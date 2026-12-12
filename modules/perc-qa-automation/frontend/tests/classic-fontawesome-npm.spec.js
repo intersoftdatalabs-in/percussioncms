@@ -25,7 +25,7 @@
  * <p>Covers the vendored-copy removal: the mismatched tree (all.css 5.6.1 vs
  * fontawesome-all.js + v4-shims.js 5.3.1) under cm/jslib,
  * cm/vendor/js/legacy, and war/jslib was deleted. Classic pages
- * (dashboard/editTemplate/importTemplate/pageNotFound/users/webmgt.jsp, plus
+ * (importTemplate.jsp, plus
  * PercMobilePreview.js) load only all.css at the same stable versionless
  * jslib URL, now served out of the single npm 5.15.4
  * (@fortawesome/fontawesome-free, exact-pinned, Dependabot-tracked in
@@ -33,6 +33,11 @@
  * overlay. The vendored JS pair had zero in-repo consumers and is retired
  * with no mapping. All in-repo icon usage is FA5-native
  * ({@code fas fa-*}), so no v4-shim coverage is needed.</p>
+ * <p>#8074 host note: the retired dashboard.jsp bookmark 301s to SPA Home, so page-load
+ * coverage moved to importTemplate.jsp — the surviving classic host including common_js.jsp.
+ * Dashboard gadget-tray markers elsewhere in this spec predate the retirement and no longer
+ * fire on this host; the jslib failure scoping below is unchanged.</p>
+ *
  */
 
 const { test, expect } = require("@playwright/test");
@@ -46,7 +51,7 @@ const FA_WOFF2_URL =
 
 test.describe("Classic-UI FontAwesome from npm (issue #6321)", () => {
   test(
-    "dashboard loads npm FontAwesome with zero jslib 404s @ui",
+    "importTemplate host loads npm FontAwesome with zero jslib 404s @ui",
     { tag: ["@classic-ui", "@ui"] },
     async ({ page }) => {
       test.setTimeout(120_000);
@@ -83,7 +88,7 @@ test.describe("Classic-UI FontAwesome from npm (issue #6321)", () => {
       });
 
       await loginAsAdmin(page);
-      await page.goto(`${BASE_URL}/Rhythmyx/cm/app/dashboard.jsp`, {
+      await page.goto(`${BASE_URL}/Rhythmyx/cm/app/importTemplate.jsp`, {
         waitUntil: "networkidle",
       });
 
@@ -107,8 +112,10 @@ test.describe("Classic-UI FontAwesome from npm (issue #6321)", () => {
       const woff2 = await page.request.get(`${BASE_URL}${FA_WOFF2_URL}`);
       expect(woff2.status(), "npm webfont status").toBe(200);
 
-      // The icon font itself must be usable by the page (not just served):
-      // dashboard gadget icons are `fas` (solid, weight 900).
+      // The icon font itself must be usable by the page (not just served).
+      // Probe with an injected fas icon: the retired dashboard rendered
+      // gadget icons, but this host ships no fas markup — inject a probe
+      // so the render check still proves the webfont resolves (#8074).
       const fontReady = await page.evaluate(async () => {
         try {
           await document.fonts.load('900 16px "Font Awesome 5 Free"');
@@ -123,8 +130,17 @@ test.describe("Classic-UI FontAwesome from npm (issue #6321)", () => {
         "ready",
       );
 
+      await page.evaluate(() => {
+        if (!document.querySelector("#fa-probe")) {
+          const probe = document.createElement("i");
+          probe.id = "fa-probe";
+          probe.className = "fas fa-check";
+          probe.setAttribute("aria-hidden", "true");
+          document.body.appendChild(probe);
+        }
+      });
       const iconBox = await page.evaluate(() => {
-        const el = document.querySelector("i.fas, span.fas");
+        const el = document.querySelector("#fa-probe");
         if (!el) {
           return null;
         }
@@ -132,7 +148,10 @@ test.describe("Classic-UI FontAwesome from npm (issue #6321)", () => {
         const family = getComputedStyle(el).fontFamily || "";
         return { width: rect.width, height: rect.height, family };
       });
-      expect(iconBox, "no rendered fas icon found on dashboard").not.toBeNull();
+      expect(
+        iconBox,
+        "no rendered fas icon on the importTemplate host",
+      ).not.toBeNull();
       expect(iconBox.width, "fas icon has zero width").toBeGreaterThan(0);
       expect(iconBox.height, "fas icon has zero height").toBeGreaterThan(0);
       expect(iconBox.family, "fas icon not set in Font Awesome").toMatch(
@@ -145,9 +164,9 @@ test.describe("Classic-UI FontAwesome from npm (issue #6321)", () => {
       ).toEqual([]);
       expect(faErrors, `fontawesome errors:\n${faErrors.join("\n")}`).toEqual([]);
 
-      // C5 live proof (issue #6321): dashboard with FA5-native icons
+      // C5 live proof (issue #6321): classic host with FA5-native icons
       // rendered from the single npm 5.15.4 webfonts.
-      await proofScreenshot(page, "issue-6321-fontawesome-dashboard.png");
+      await proofScreenshot(page, "issue-6321-fontawesome-importtemplate.png");
     },
   );
 

@@ -32,6 +32,11 @@
  * moment ^2.31.0, moment-jdateformatparser ^1.2.1). The deleted vendored
  * files must no longer resolve; the generated bundles served by the cell
  * must carry the npm moment bytes (version + locale data + plugin).</p>
+ * <p>#8074 host note: the retired dashboard.jsp bookmark 301s to SPA Home, so page-load
+ * coverage moved to importTemplate.jsp — the surviving classic host including common_js.jsp.
+ * Dashboard gadget-tray markers elsewhere in this spec predate the retirement and no longer
+ * fire on this host; the jslib failure scoping below is unchanged.</p>
+ *
  */
 
 const { test, expect } = require("@playwright/test");
@@ -50,7 +55,7 @@ const REMOVED_VENDORED = [
 
 test.describe("Classic-UI Moment.js from npm (issue #5665)", () => {
   test(
-    "dashboard loads with zero jslib 404s after vendored removal @ui",
+    "importTemplate host loads with zero jslib 404s after vendored removal @ui",
     { tag: ["@classic-ui", "@ui"] },
     async ({ page }) => {
       test.setTimeout(120_000);
@@ -105,7 +110,7 @@ test.describe("Classic-UI Moment.js from npm (issue #5665)", () => {
       });
 
       await loginAsAdmin(page);
-      await page.goto(`${BASE_URL}/Rhythmyx/cm/app/dashboard.jsp`, {
+      await page.goto(`${BASE_URL}/Rhythmyx/cm/app/importTemplate.jsp`, {
         waitUntil: "networkidle",
       });
 

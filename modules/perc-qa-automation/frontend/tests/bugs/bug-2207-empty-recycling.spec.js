@@ -67,8 +67,12 @@ const {
 } = require("../helpers/empty-recycling");
 
 /**
- * Classic Finder shell that still includes finder_js + Actions menu
- * (webmgt residual; scripts load even when modern explorer is primary).
+ * Classic Finder shell that still includes finder_js + Actions menu.
+ *
+ * <p>Retired (#8074): dashboard.jsp 301s to SPA Home and no surviving
+ * classic page includes the Finder chrome, so this URL has no live host.
+ * The two UI tests below stay skipped until a Finder host returns; the
+ * modern empty-recycling UI is covered by explorer-empty-recycle.spec.js.
  */
 function classicFinderUrl() {
   return `${BASE_URL}/Rhythmyx/cm/app/dashboard.jsp?_=${Date.now()}`;
@@ -231,7 +235,10 @@ test.describe("Empty Recycling (#2207 / parent #944 slice 3) @empty-recycling", 
     ).toBe(false);
   });
 
-  test("UI cancel: confirm dismiss leaves recycled content @empty-recycling", async ({
+  // BUG: #8074 retired the classic Finder host (dashboard.jsp 301s to SPA Home) —
+  // no page renders the Finder Actions menu anymore. Skipped; modern coverage in
+  // explorer-empty-recycle.spec.js. Flip back to test if a Finder host returns.
+  test.skip("UI cancel: confirm dismiss leaves recycled content @empty-recycling", async ({
     page,
     request,
   }) => {
@@ -297,7 +304,10 @@ test.describe("Empty Recycling (#2207 / parent #944 slice 3) @empty-recycling", 
     await emptyRecyclingViaApi(request, BASE_URL, headers);
   });
 
-  test("UI happy path: Empty Recycling confirm purges bin @empty-recycling", async ({
+  // BUG: #8074 retired the classic Finder host (dashboard.jsp 301s to SPA Home) —
+  // no page renders the Finder Actions menu anymore. Skipped; modern coverage in
+  // explorer-empty-recycle.spec.js. Flip back to test if a Finder host returns.
+  test.skip("UI happy path: Empty Recycling confirm purges bin @empty-recycling", async ({
     page,
     request,
   }) => {

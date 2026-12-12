@@ -31,9 +31,14 @@
  * consumers, so Backgrid is deleted with no replacement mapping and
  * DataTables (the grid classic pages actually load via
  * {@code cm/app/includes/common_js.jsp}) is the grid going forward. The
- * deleted vendored files must no longer resolve; the dashboard must load
+ * deleted vendored files must no longer resolve; the classic importTemplate host must load
  * with zero jslib failures; the DataTables plugin classic grids use must
  * still serve.</p>
+ * <p>#8074 host note: the retired dashboard.jsp bookmark 301s to SPA Home, so page-load
+ * coverage moved to importTemplate.jsp — the surviving classic host including common_js.jsp.
+ * Dashboard gadget-tray markers elsewhere in this spec predate the retirement and no longer
+ * fire on this host; the jslib failure scoping below is unchanged.</p>
+ *
  */
 
 const { test, expect } = require("@playwright/test");
@@ -60,7 +65,7 @@ const REMOVED_VENDORED = [
 
 test.describe("Classic-UI Backbone/Underscore from npm, Backgrid retired (issue #5664)", () => {
   test(
-    "dashboard loads with zero jslib 404s after vendored removal @ui",
+    "importTemplate host loads with zero jslib 404s after vendored removal @ui",
     { tag: ["@classic-ui", "@ui"] },
     async ({ page }) => {
       test.setTimeout(120_000);
@@ -115,7 +120,7 @@ test.describe("Classic-UI Backbone/Underscore from npm, Backgrid retired (issue 
       });
 
       await loginAsAdmin(page);
-      await page.goto(`${BASE_URL}/Rhythmyx/cm/app/dashboard.jsp`, {
+      await page.goto(`${BASE_URL}/Rhythmyx/cm/app/importTemplate.jsp`, {
         waitUntil: "networkidle",
       });
 

@@ -24,7 +24,7 @@
  * {@code npm run test:surface -- --path tests/classic-jquery-npm.spec.js}</p>
  *
  * <p>Covers the vendored-copy removal: classic pages that include
- * {@code cm/app/includes/common_js.jsp} (dashboard, adminWorkflow, webmgt,
+ * {@code cm/app/includes/common_js.jsp} (importTemplate,
  * …) must load jQuery core + Migrate + UI from the npm-backed versionless
  * mins (jQuery 4.x + Migrate 4.x + UI 1.14.x, Dependabot-tracked in
  * {@code WebUI/src/main/frontend/package.json}), and the deleted vendored
@@ -34,6 +34,11 @@
  * owns (issue #7294): the dashboard gadget tray probes never-shipped
  * {@code cm/gadgets/container/*} paths — pre-existing cell noise unrelated
  * to the trio, same scoping as the {@code #5663} plugins spec.</p>
+ * <p>#8074 host note: the retired dashboard.jsp bookmark 301s to SPA Home, so page-load
+ * coverage moved to importTemplate.jsp — the surviving classic host including common_js.jsp.
+ * Dashboard gadget-tray markers elsewhere in this spec predate the retirement and no longer
+ * fire on this host; the jslib failure scoping below is unchanged.</p>
+ *
  */
 
 const { test, expect } = require("@playwright/test");
@@ -54,7 +59,7 @@ const REMOVED_VENDORED = [
 
 test.describe("Classic-UI jQuery trio from npm (issue #5660)", () => {
   test(
-    "dashboard loads npm jQuery/Migrate/UI with zero script 404s @ui",
+    "importTemplate host loads npm jQuery/Migrate/UI with zero script 404s @ui",
     { tag: ["@classic-ui", "@ui"] },
     async ({ page }) => {
       test.setTimeout(120_000);
@@ -89,7 +94,7 @@ test.describe("Classic-UI jQuery trio from npm (issue #5660)", () => {
       });
 
       await loginAsAdmin(page);
-      await page.goto(`${BASE_URL}/Rhythmyx/cm/app/dashboard.jsp`, {
+      await page.goto(`${BASE_URL}/Rhythmyx/cm/app/importTemplate.jsp`, {
         waitUntil: "networkidle",
       });
 
@@ -108,11 +113,11 @@ test.describe("Classic-UI jQuery trio from npm (issue #5660)", () => {
             : null,
       }));
 
-      expect(versions.jquery, "jQuery core missing on dashboard").not.toBeNull();
+      expect(versions.jquery, "jQuery core missing on the importTemplate host").not.toBeNull();
       expect(versions.jquery).toMatch(/^4\./);
-      expect(versions.migrate, "jQuery Migrate missing on dashboard").not.toBeNull();
+      expect(versions.migrate, "jQuery Migrate missing on the importTemplate host").not.toBeNull();
       expect(versions.migrate).toMatch(/^4\./);
-      expect(versions.ui, "jQuery UI missing on dashboard").not.toBeNull();
+      expect(versions.ui, "jQuery UI missing on the importTemplate host").not.toBeNull();
       expect(versions.ui).toMatch(/^1\.14\./);
 
       expect(

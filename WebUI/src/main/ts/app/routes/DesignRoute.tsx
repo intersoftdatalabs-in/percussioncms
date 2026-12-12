@@ -16,9 +16,10 @@
  */
 
 import React, { lazy } from "react";
-import { useParams } from "react-router";
+import { useParams, useSearchParams } from "react-router";
 import { loadComponent } from "../../registry";
 import { DESIGN_MSG } from "../../design/messages";
+import { normalizeId } from "../deepLinks/allowlists";
 import { LazyRouteFrame } from "./RouteErrorBoundary";
 import { RequireRole } from "./RequireRole";
 
@@ -29,9 +30,13 @@ const DesignShellLazy = lazy(() =>
 /**
  * SPA Design module — Admin or Designer.
  * Slice 1 (#2808): template library list shell + read-only detail drawer.
+ * The retired editTemplate bridge selection (#8074) arrives as
+ * {@code ?entry=design&templateId=} and preselects the template.
  */
 export function DesignRoute(): React.ReactElement {
   const { section } = useParams();
+  const [searchParams] = useSearchParams();
+  const initialTemplateId = normalizeId(searchParams.get("templateId"));
 
   return (
     <RequireRole gate="adminOrDesigner">
@@ -43,7 +48,11 @@ export function DesignRoute(): React.ReactElement {
           </div>
         }
       >
-        <DesignShellLazy embedded initialSection={section} />
+        <DesignShellLazy
+          embedded
+          initialSection={section}
+          initialTemplateId={initialTemplateId ?? null}
+        />
       </LazyRouteFrame>
     </RequireRole>
   );
