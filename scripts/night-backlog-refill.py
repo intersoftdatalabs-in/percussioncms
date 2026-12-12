@@ -190,7 +190,6 @@ def build_agy_command(
     """Construct the non-interactive `agy` CLI invocation."""
     return [
         "agy",
-        "--print",
         "--mode",
         "auto",
         "--model",
@@ -201,7 +200,7 @@ def build_agy_command(
         print_timeout,
         "--output-format",
         "text",
-        prompt,
+        f"--print={prompt}",
     ]
 
 
@@ -325,11 +324,10 @@ def run_refill(
             "deficit": deficit,
             "epics": [e["number"] for e in epics],
             "cwd": str(cwd),
-            "agy_cmd_preview": cmd[:-1] + ["<prompt>"],
+            "agy_cmd_preview": cmd[:-1] + ["--print=<prompt>"],
         }
 
     state_dir.mkdir(parents=True, exist_ok=True)
-    state_file.write_text(f"{int(now_fn())}\n", encoding="utf-8")
 
     if invoke_agy is None:
         def invoke_agy(c: list[str], run_cwd: Path, t_secs: int, lf: Path) -> int:
@@ -351,6 +349,8 @@ def run_refill(
                     return 124
 
     rc = invoke_agy(cmd, cwd, timeout_secs, log_file)
+    if rc == 0:
+        state_file.write_text(f"{int(now_fn())}\n", encoding="utf-8")
     return (0 if rc == 0 else rc), {
         "status": "refill_completed" if rc == 0 else "refill_failed",
         "exit_code": rc,
