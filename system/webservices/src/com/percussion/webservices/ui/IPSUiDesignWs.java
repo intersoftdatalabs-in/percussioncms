@@ -661,6 +661,14 @@ public interface IPSUiDesignWs
     *    specified parent, not <code>null</code> or empty.
     */
    public void removeChildren(IPSGuid parent, List<IPSGuid> ids);
+
+   /**
+    * Unconditionally rebuild the cached hierarchy node path and object-to-node
+    * lookup maps from the UI service. Unlike lazy initialization, this refreshes
+    * the maps after out-of-band hierarchy node mutations.
+    */
+   @IPSWsMethod(ignore=true)
+   public void rebuildHierarchyNodeMaps();
    
    /**
     * Get the ids for all supplied hierarchy node paths.

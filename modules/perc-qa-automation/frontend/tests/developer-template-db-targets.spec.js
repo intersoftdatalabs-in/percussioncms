@@ -125,16 +125,17 @@ test.describe("Developer template editable DB publishing targets (#8068 AS-05)",
 
     // Acquire design lock, set $db.parent, save
     await page.locator('[data-testid="developer-tpl-lock-edit"]').click();
-    await expect(page.locator('[data-testid="developer-tpl-lock-save"]')).toBeVisible({
+    await expect(page.locator('[data-testid="developer-tpl-lock-cancel"]')).toBeEnabled({
       timeout: 10_000,
     });
+    await expect(parentInput).toBeEnabled({ timeout: 10_000 });
 
     const testTableExpr = "'RXS_CT_QA_DB_TARGET'";
     await parentInput.fill(testTableExpr);
     await expect(page.locator('[data-testid="developer-tpl-lock-save"]')).toBeEnabled();
     await page.locator('[data-testid="developer-tpl-lock-save"]').click();
 
-    await expect(page.locator('[data-testid="developer-tpl-lock-edit"]')).toBeVisible({
+    await expect(page.locator('[data-testid="developer-tpl-lock-edit"]')).toBeEnabled({
       timeout: 15_000,
     });
 
@@ -157,9 +158,10 @@ test.describe("Developer template editable DB publishing targets (#8068 AS-05)",
 
     // Restore original state
     await page.locator('[data-testid="developer-tpl-lock-edit"]').click();
-    await expect(page.locator('[data-testid="developer-tpl-lock-save"]')).toBeVisible({
+    await expect(page.locator('[data-testid="developer-tpl-lock-cancel"]')).toBeEnabled({
       timeout: 10_000,
     });
+    await expect(parentInput).toBeEnabled({ timeout: 10_000 });
     if (originalParent) {
       await parentInput.fill(originalParent);
     } else {
@@ -172,8 +174,9 @@ test.describe("Developer template editable DB publishing targets (#8068 AS-05)",
         }
       }
     }
+    await expect(page.locator('[data-testid="developer-tpl-lock-save"]')).toBeEnabled();
     await page.locator('[data-testid="developer-tpl-lock-save"]').click();
-    await expect(page.locator('[data-testid="developer-tpl-lock-edit"]')).toBeVisible({
+    await expect(page.locator('[data-testid="developer-tpl-lock-edit"]')).toBeEnabled({
       timeout: 15_000,
     });
 

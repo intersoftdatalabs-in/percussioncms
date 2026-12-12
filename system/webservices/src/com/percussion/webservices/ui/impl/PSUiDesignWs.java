@@ -638,6 +638,23 @@ public class PSUiDesignWs extends PSUiBaseWs implements IPSUiDesignWs
    }
    }
 
+   @Override
+   public void rebuildHierarchyNodeMaps()
+   {
+      synchronized (this)
+      {
+         initializing = true;
+         try
+         {
+            recreateStaticMaps();
+         }
+         finally
+         {
+            initializing = false;
+         }
+      }
+   }
+
    /**
     * Initialize the map - Map of node type and another map(map of node guid and
     * its path)

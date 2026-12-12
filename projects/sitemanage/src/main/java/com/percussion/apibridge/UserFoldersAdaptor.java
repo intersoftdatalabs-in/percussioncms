@@ -34,8 +34,8 @@ import com.percussion.user.data.PSCurrentUser;
 import com.percussion.user.service.IPSUserService;
 import com.percussion.utils.guid.IPSGuid;
 import com.percussion.utils.request.PSRequestInfo;
+import com.percussion.webservices.ui.IPSUiDesignWs;
 import com.percussion.webservices.ui.PSUiWsLocator;
-import com.percussion.webservices.ui.impl.PSUiDesignWs;
 import jakarta.ws.rs.WebApplicationException;
 import jakarta.ws.rs.core.Response;
 import java.util.ArrayList;
@@ -88,11 +88,19 @@ public class UserFoldersAdaptor implements IUserFoldersAdaptor {
     this.hierarchyCacheRefresher = UserFoldersAdaptor::refreshDesignWsHierarchyMaps;
   }
 
-  UserFoldersAdaptor(IPSUiService uiService, BooleanSupplier adminChecker) {
+  UserFoldersAdaptor(
+      IPSUiService uiService,
+      BooleanSupplier adminChecker,
+      Runnable hierarchyCacheRefresher) {
     this.uiServiceSupplier = () -> uiService;
     this.userService = null;
     this.adminChecker = adminChecker != null ? adminChecker : () -> true;
-    this.hierarchyCacheRefresher = () -> {};
+    this.hierarchyCacheRefresher =
+        hierarchyCacheRefresher != null ? hierarchyCacheRefresher : () -> {};
+  }
+
+  UserFoldersAdaptor(IPSUiService uiService, BooleanSupplier adminChecker) {
+    this(uiService, adminChecker, null);
   }
 
   @Override
@@ -509,8 +517,9 @@ public class UserFoldersAdaptor implements IUserFoldersAdaptor {
 
   private static void refreshDesignWsHierarchyMaps() {
     try {
-      if (PSUiWsLocator.getUiDesignWebservice() instanceof PSUiDesignWs designWs) {
-        designWs.initializeHierarchyNodeMaps();
+      IPSUiDesignWs designWs = PSUiWsLocator.getUiDesignWebservice();
+      if (designWs != null) {
+        designWs.rebuildHierarchyNodeMaps();
       }
     } catch (Exception e) {
       log.debug("Unable to refresh PSUiDesignWs hierarchy maps: {}", e.getMessage());

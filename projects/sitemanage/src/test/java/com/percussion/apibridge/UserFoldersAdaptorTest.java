@@ -41,6 +41,7 @@ import com.percussion.utils.guid.IPSGuid;
 import jakarta.ws.rs.WebApplicationException;
 import java.util.List;
 import java.util.Optional;
+import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
@@ -259,5 +260,63 @@ public class UserFoldersAdaptorTest {
             "slots", new AssignUserFolderItemRequest("slotA", "0-108-501", "Slot A", null));
     assertNull(unfiled);
     verify(uiService).deleteHierarchyNode(phGuid);
+  }
+
+  @Test
+  void mutationsInvokeHierarchyCacheRefresherIncludingMove() throws Exception {
+    AtomicInteger refreshCount = new AtomicInteger(0);
+    UserFoldersAdaptor refreshingAdaptor =
+        new UserFoldersAdaptor(uiService, () -> true, refreshCount::incrementAndGet);
+
+    PSHierarchyNode slotsRoot =
+        new PSHierarchyNode("slots", rootGuid, PSHierarchyNode.NodeType.FOLDER);
+    IPSGuid folderAGuid = new PSDesignGuid(new PSGuid(PSTypeEnum.HIERARCHY_NODE, 120L));
+    PSHierarchyNode folderA =
+        new PSHierarchyNode("FolderA", folderAGuid, PSHierarchyNode.NodeType.FOLDER);
+    folderA.setParentId(rootGuid);
+
+    IPSGuid folderBGuid = new PSDesignGuid(new PSGuid(PSTypeEnum.HIERARCHY_NODE, 121L));
+    PSHierarchyNode folderB =
+        new PSHierarchyNode("FolderB", folderBGuid, PSHierarchyNode.NodeType.FOLDER);
+    folderB.setParentId(rootGuid);
+
+    IPSGuid phGuid = new PSDesignGuid(new PSGuid(PSTypeEnum.HIERARCHY_NODE, 122L));
+    PSHierarchyNode placeholder =
+        new PSHierarchyNode("slotA", phGuid, PSHierarchyNode.NodeType.PLACEHOLDER);
+    placeholder.setParentId(folderAGuid);
+    placeholder.addProperty(UserFoldersAdaptor.PROP_OBJECT_KEY, "slotA");
+
+    when(uiService.findHierarchyNodes("slots", null, PSHierarchyNode.NodeType.FOLDER))
+        .thenReturn(List.of(slotsRoot));
+    when(uiService.findHierarchyNodes("%", rootGuid, null)).thenReturn(List.of());
+    when(uiService.createHierarchyNode("FolderA", rootGuid, PSHierarchyNode.NodeType.FOLDER))
+        .thenReturn(folderA);
+
+    refreshingAdaptor.createFolder("slots", new CreateUserFolderRequest("FolderA", null));
+    assertEquals(1, refreshCount.get());
+
+    when(uiService.findHierarchyNode(folderAGuid)).thenReturn(Optional.of(folderA));
+    when(uiService.getAllHierarchyNodes()).thenReturn(List.of(slotsRoot, folderA, folderB));
+    refreshingAdaptor.renameFolder(
+        "slots", folderAGuid.toString(), new RenameUserFolderRequest("FolderARenamed"));
+    assertEquals(2, refreshCount.get());
+
+    when(uiService.findHierarchyNode(folderBGuid)).thenReturn(Optional.of(folderB));
+    when(uiService.getAllHierarchyNodes())
+        .thenReturn(List.of(slotsRoot, folderA, folderB, placeholder));
+    when(uiService.findHierarchyNode(phGuid)).thenReturn(Optional.of(placeholder));
+    UserFolderNode moved =
+        refreshingAdaptor.assignItem(
+            "slots", new AssignUserFolderItemRequest("slotA", null, "Slot A", folderBGuid.toString()));
+    assertEquals(folderBGuid.toString(), moved.getParentGuid());
+    verify(uiService).moveChildren(folderAGuid, folderBGuid, List.of(phGuid));
+    assertEquals(3, refreshCount.get());
+
+    refreshingAdaptor.assignItem(
+        "slots", new AssignUserFolderItemRequest("slotA", null, "Slot A", null));
+    assertEquals(4, refreshCount.get());
+
+    refreshingAdaptor.deleteFolder("slots", folderAGuid.toString());
+    assertEquals(5, refreshCount.get());
   }
 }
