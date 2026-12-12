@@ -161,6 +161,12 @@ public class TestContentTypeAdaptor implements IContentTypesAdaptor {
   }
 
   @Override
+  public ContentTypeIcon uploadContentTypeIcon(
+      URI baseUri, String idOrName, String filename, java.io.InputStream content) {
+    return new ContentTypeIcon(ContentTypeIcon.SOURCE_SPECIFIED, filename);
+  }
+
+  @Override
   public ContentTypeDetail renameContentType(URI baseUri, String idOrName, String newName) {
     return null;
   }

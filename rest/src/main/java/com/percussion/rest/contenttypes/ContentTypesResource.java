@@ -34,11 +34,14 @@ import jakarta.ws.rs.core.MediaType;
 import jakarta.ws.rs.core.Response;
 import jakarta.ws.rs.core.UriInfo;
 import jakarta.xml.bind.annotation.XmlRootElement;
+import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.util.List;
 import java.util.Locale;
+import org.apache.cxf.jaxrs.ext.multipart.Attachment;
+import org.apache.cxf.jaxrs.ext.multipart.ContentDisposition;
 import org.springframework.beans.factory.annotation.Autowired;
 
 @PSSiteManageBean(value = "restContentTypesResource")
@@ -1594,6 +1597,64 @@ public class ContentTypesResource {
       ContentTypeIcon out =
           requireAdaptor()
               .setContentTypeIcon(uriInfo.getBaseUri(), idOrName, source, body.getValue());
+      if (out == null) {
+        throw new WebApplicationException("Content type not found: " + idOrName, 404);
+      }
+      return out;
+    } catch (RuntimeException e) {
+      throw mapEnabledFailure(e);
+    } catch (Exception e) {
+      throw new WebApplicationException(e, 500);
+    }
+  }
+
+  @POST
+  @Path("/{idOrName}/icon/upload")
+  @Consumes(MediaType.MULTIPART_FORM_DATA)
+  @Produces(MediaType.APPLICATION_JSON)
+  @Operation(
+      summary = "Upload content type icon binary",
+      description =
+          "CD-11 design action: uploads a binary icon image file (.png, .gif, .jpg, .jpeg, .ico)"
+              + " to rx_resources/images/ContentTypeIcons/ and sets icon source to specified."
+              + " Admin only. Requires a design-session lock already held by the current user"
+              + " (POST .../lock). Does not acquire or release the lock. Jackson root wrap is"
+              + " ContentTypeIcon.",
+      responses = {
+        @ApiResponse(
+            responseCode = "200",
+            description = "Uploaded and icon strategy updated (lock is still held)",
+            content = @Content(schema = @Schema(implementation = ContentTypeIcon.class))),
+        @ApiResponse(
+            responseCode = "400",
+            description = "No file sent, invalid filename/extension, or empty/oversized file"),
+        @ApiResponse(responseCode = "403", description = "Admin role required"),
+        @ApiResponse(responseCode = "404", description = "Content type not found"),
+        @ApiResponse(
+            responseCode = "409",
+            description = "Design lock required, or locked by another user"),
+        @ApiResponse(responseCode = "500", description = "Error")
+      })
+  public ContentTypeIcon uploadContentTypeIcon(
+      @PathParam("idOrName") String idOrName, List<Attachment> attachments) {
+    if (attachments == null || attachments.isEmpty()) {
+      throw new WebApplicationException("No icon file sent", 400);
+    }
+    Attachment att = attachments.get(0);
+    if (att == null) {
+      throw new WebApplicationException("No icon file sent", 400);
+    }
+    ContentDisposition cd = att.getContentDisposition();
+    String filename = cd != null ? cd.getFilename() : null;
+    if (filename == null || filename.trim().isEmpty()) {
+      throw new WebApplicationException("Icon filename is required", 400);
+    }
+    try (InputStream in = att.getObject(InputStream.class)) {
+      if (in == null) {
+        throw new WebApplicationException("Icon file content is required", 400);
+      }
+      ContentTypeIcon out =
+          requireAdaptor().uploadContentTypeIcon(uriInfo.getBaseUri(), idOrName, filename, in);
       if (out == null) {
         throw new WebApplicationException("Content type not found: " + idOrName, 404);
       }

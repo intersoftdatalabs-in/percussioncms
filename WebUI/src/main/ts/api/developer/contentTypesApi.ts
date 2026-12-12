@@ -20,6 +20,7 @@ import {
   resolveContentTypeObjectGuid,
 } from "../displayFormatGuid";
 import { del, get, post, put } from "../client";
+import { getCsrfToken } from "../csrf";
 import { PATHS } from "../paths";
 import {
   normalizeContentTypeControlProperties,
@@ -1264,4 +1265,49 @@ export async function setContentTypeIcon(
     wrapContentTypeIconForWire(source, value),
   );
   return unwrapContentTypeIcon(payload);
+}
+
+/**
+ * Upload a binary icon image file to {@code rx_resources/images/ContentTypeIcons/}
+ * and set icon source to {@code specified} (CD-11). Requires held design lock.
+ */
+export async function uploadContentTypeIcon(
+  idOrName: string,
+  file: File,
+): Promise<ContentTypeIcon> {
+  const key = encodeURIComponent(idOrName);
+  const form = new FormData();
+  form.append("file", file, file.name);
+  const headers = new Headers();
+  headers.set("Accept", "application/json");
+  const csrf = getCsrfToken();
+  if (csrf) {
+    headers.set(csrf.headerName, csrf.token);
+  }
+  const response = await fetch(`${PATHS.CONTENT_TYPES}/${key}/icon/upload`, {
+    method: "POST",
+    headers,
+    credentials: "same-origin",
+    body: form,
+  });
+  const text = await response.text();
+  let parsed: unknown;
+  try {
+    parsed = text ? JSON.parse(text) : undefined;
+  } catch {
+    parsed = text;
+  }
+  if (!response.ok) {
+    const rec = asRecord(parsed);
+    const msg =
+      (rec && typeof rec.message === "string" && rec.message) ||
+      (typeof parsed === "string" && parsed.trim()) ||
+      `HTTP ${response.status}`;
+    throw {
+      status: response.status,
+      message: msg,
+      body: parsed,
+    };
+  }
+  return unwrapContentTypeIcon(parsed);
 }

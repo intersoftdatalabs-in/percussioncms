@@ -230,6 +230,24 @@ public interface IContentTypesAdaptor {
   ContentTypeIcon setContentTypeIcon(URI baseUri, String idOrName, String source, String value);
 
   /**
+   * Upload a binary icon image file to {@code rx_resources/images/ContentTypeIcons/} and set the
+   * content type icon strategy to {@code specified} with the uploaded filename (CD-11). Requires a
+   * design-session lock already held by the current user. Does not acquire or release the lock.
+   *
+   * @param baseUri requesting URI
+   * @param idOrName content type uuid (numeric) or internal name
+   * @param filename uploaded filename (validated and sanitized)
+   * @param content binary image stream
+   * @return persisted icon envelope ({@code source="specified"}, {@code value=<filename>}), or
+   *     {@code null} when not found
+   * @throws ContentTypeDesignLockException when no lock is held or the lock is owned by another
+   *     user
+   * @throws IllegalArgumentException when filename, extension, or content is invalid
+   */
+  ContentTypeIcon uploadContentTypeIcon(
+      URI baseUri, String idOrName, String filename, java.io.InputStream content);
+
+  /**
    * Rename a content type (CD-01). Requires a design-session lock already held by the current
    * user. Does not acquire or release the lock. Bulk {@link #updateContentType} does not change
    * name. After a successful rename, GET by the previous name is not found; GET by id returns the
