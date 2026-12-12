@@ -66,6 +66,7 @@ import com.percussion.ui.service.IPSUiService;
 import com.percussion.ui.service.impl.PSCm1ListViewHelper;
 import com.percussion.user.service.IPSUserService;
 import com.percussion.utils.request.PSRequestInfo;
+import com.percussion.webservices.PSErrorException;
 import com.percussion.webservices.publishing.IPSPublishingWs;
 import jakarta.ws.rs.Consumes;
 import jakarta.ws.rs.GET;
@@ -710,13 +711,35 @@ public class PSPathService extends PSDispatchingPathService
           PSSiteCopyUtils.CAN_NOT_MOVE_FOLDER);
       stripLeadingSlashForPaths(request);
       return super.moveItem(request);
+    } catch (WebApplicationException e) {
+      throw e;
     } catch (PSPathServiceException
         | PSDataServiceException
-        | IPSItemWorkflowService.PSItemWorkflowServiceException e) {
+        | IPSItemWorkflowService.PSItemWorkflowServiceException
+        | PSErrorException e) {
       log.error(PSExceptionUtils.getMessageForLog(e));
       log.debug(PSExceptionUtils.getDebugMessageForLog(e));
+      if (isMoveConflictException(e)) {
+        throw new WebApplicationException(e.getMessage(), Response.Status.CONFLICT);
+      }
       throw new WebApplicationException(e.getMessage());
     }
+  }
+
+  private static boolean isMoveConflictException(Throwable error) {
+    Throwable t = error;
+    for (int i = 0; t != null && i < 16; i++) {
+      String msg = t.getMessage();
+      if (msg != null && msg.toLowerCase().contains("already exists")) {
+        return true;
+      }
+      Throwable next = t.getCause();
+      if (next == t) {
+        break;
+      }
+      t = next;
+    }
+    return false;
   }
 
   @GET

@@ -18,6 +18,9 @@ package com.percussion.pathmanagement.service.impl;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.mockito.ArgumentMatchers.anyBoolean;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -25,6 +28,9 @@ import com.percussion.pathmanagement.data.PSMoveFolderItem;
 import com.percussion.share.dao.IPSFolderHelper;
 import com.percussion.user.data.PSCurrentUser;
 import com.percussion.user.service.IPSUserService;
+import jakarta.ws.rs.WebApplicationException;
+import jakarta.ws.rs.core.Response;
+import java.util.List;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
@@ -89,6 +95,24 @@ class PSPathItemServiceMoveTest {
             "//Folders/$System$/Assets/qa3655_dst/",
             "//Folders/$System$/Assets/qa3655_src/",
             true);
+  }
+
+  @Test
+  void moveItemThrowsConflict409WhenTargetAlreadyHasChildWithSameName() throws Exception {
+    PSCurrentUser admin = new PSCurrentUser();
+    admin.setAdminUser(true);
+    when(userService.getCurrentUser()).thenReturn(admin);
+    when(folderHelper.findChildren("//Folders/$System$/Assets/qa3655_dst/"))
+        .thenReturn(List.of("other", "QA3655_SRC"));
+
+    PSMoveFolderItem request = new PSMoveFolderItem();
+    request.setItemPath("/Assets/qa3655_src");
+    request.setTargetFolderPath("/Assets/qa3655_dst");
+
+    WebApplicationException ex =
+        assertThrows(WebApplicationException.class, () -> service.moveItem(request));
+    assertEquals(Response.Status.CONFLICT.getStatusCode(), ex.getResponse().getStatus());
+    verify(folderHelper, never()).moveItem(anyString(), anyString(), anyBoolean());
   }
 
   private static final class TestFoldersPathItemService extends PSFoldersPathItemService {

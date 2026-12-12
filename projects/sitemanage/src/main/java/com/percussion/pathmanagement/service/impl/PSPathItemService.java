@@ -71,6 +71,8 @@ import com.percussion.utils.guid.IPSGuid;
 import com.percussion.utils.thread.PSThreadUtils;
 import com.percussion.webservices.PSErrorException;
 import com.percussion.webservices.PSErrorResultsException;
+import jakarta.ws.rs.WebApplicationException;
+import jakarta.ws.rs.core.Response;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
@@ -362,6 +364,7 @@ public abstract class PSPathItemService implements IPSPathService {
     var targetPath = toMoveRepositoryPath(request.getTargetFolderPath());
     var itemPath = toMoveRepositoryPath(request.getItemPath());
     validateUserAccessBeforeMove(itemPath, targetPath);
+    rejectCollidingChildInTarget(targetPath, itemPath);
     try {
       folderHelper.moveItem(targetPath, itemPath, true);
     } catch (org.springframework.transaction.UnexpectedRollbackException e) {
@@ -373,6 +376,40 @@ public abstract class PSPathItemService implements IPSPathService {
     }
 
     return new PSNoContent("moveItem");
+  }
+
+  /**
+   * Reject with HTTP 409 Conflict when the target folder already contains a
+   * child with the same name as the item being moved (#8070).
+   */
+  private void rejectCollidingChildInTarget(String targetPath, String itemPath) {
+    String trimmedItem = removeEnd(itemPath, "/");
+    int lastSlash = trimmedItem.lastIndexOf('/');
+    String itemName = lastSlash >= 0 ? trimmedItem.substring(lastSlash + 1) : trimmedItem;
+    if (StringUtils.isBlank(itemName)) {
+      return;
+    }
+    List<String> children;
+    try {
+      children = folderHelper.findChildren(targetPath);
+    } catch (Exception e) {
+      log.debug("Could not inspect target folder children for move conflict check: {}", targetPath, e);
+      return;
+    }
+    if (children == null || children.isEmpty()) {
+      return;
+    }
+    for (String child : children) {
+      if (child != null && child.equalsIgnoreCase(itemName)) {
+        throw new WebApplicationException(
+            "Cannot move item '"
+                + itemName
+                + "' to '"
+                + targetPath
+                + "' because a child item with the same name already exists in the folder.",
+            Response.Status.CONFLICT);
+      }
+    }
   }
 
   /**
