@@ -403,4 +403,39 @@ describe("Developer Pipelines APP-01, APP-03, PAG-01/02, CCH-01/02", () => {
       (screen.getByTestId("developer-pipe-cache-deps") as HTMLTextAreaElement).value,
     ).toBe("");
   });
+
+  it("normalizes Jackson-collapsed singular sort, additionalKeys, and dependencies in unwrap helpers", () => {
+    const pager = pipelinesApi.unwrapPipelinePager({
+      PipelinePager: {
+        present: true,
+        maxRowsPerPage: 25,
+        maxPages: 5,
+        maxPageLinks: 3,
+        sort: { column: "ITEMS.NAME", ascending: false },
+      },
+    });
+    expect(pager.sort).toEqual([{ column: "ITEMS.NAME", ascending: false }]);
+
+    const emptyPager = pipelinesApi.unwrapPipelinePager({
+      PipelinePager: { present: false, maxRowsPerPage: -1, maxPages: -1, maxPageLinks: 10 },
+    });
+    expect(emptyPager.sort).toEqual([]);
+
+    const cache = pipelinesApi.unwrapPipelineCacheConfig({
+      PipelineCacheConfig: {
+        present: true,
+        enabled: true,
+        additionalKeys: "PSXUserContext/User/Name",
+        dependencies: "otherApp/otherRes",
+      },
+    });
+    expect(cache.additionalKeys).toEqual(["PSXUserContext/User/Name"]);
+    expect(cache.dependencies).toEqual(["otherApp/otherRes"]);
+
+    const emptyCache = pipelinesApi.unwrapPipelineCacheConfig({
+      PipelineCacheConfig: { present: false, enabled: false },
+    });
+    expect(emptyCache.additionalKeys).toEqual([]);
+    expect(emptyCache.dependencies).toEqual([]);
+  });
 });

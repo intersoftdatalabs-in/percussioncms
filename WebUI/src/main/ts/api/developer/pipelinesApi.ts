@@ -83,6 +83,13 @@ export function jacksonSingularAsList<T>(raw: unknown): T[] {
   return [];
 }
 
+export function jacksonSingularAsStringList(raw: unknown): string[] {
+  if (raw == null) return [];
+  if (Array.isArray(raw)) return raw.map((item) => String(item));
+  if (typeof raw === "string") return [raw];
+  return [];
+}
+
 /**
  * Unwrap Jackson WRAP_ROOT_VALUE {@code {"ApplicationDetail":{…}}} so GET/POST
  * payloads bind the same as a flat ApplicationDetail.
@@ -853,10 +860,13 @@ export function unwrapPipelinePager(payload: unknown): PipelinePager {
   }
   const root = payload as Record<string, unknown>;
   const nested = root.PipelinePager ?? root.pipelinePager;
-  if (nested != null && typeof nested === "object" && !Array.isArray(nested)) {
-    return nested as PipelinePager;
-  }
-  return root as PipelinePager;
+  const pager = (nested != null && typeof nested === "object" && !Array.isArray(nested)
+    ? nested
+    : root) as PipelinePager;
+  return {
+    ...pager,
+    sort: jacksonSingularAsList(pager.sort),
+  };
 }
 
 /**
@@ -897,10 +907,14 @@ export function unwrapPipelineCacheConfig(payload: unknown): PipelineCacheConfig
   }
   const root = payload as Record<string, unknown>;
   const nested = root.PipelineCacheConfig ?? root.pipelineCacheConfig;
-  if (nested != null && typeof nested === "object" && !Array.isArray(nested)) {
-    return nested as PipelineCacheConfig;
-  }
-  return root as PipelineCacheConfig;
+  const cfg = (nested != null && typeof nested === "object" && !Array.isArray(nested)
+    ? nested
+    : root) as PipelineCacheConfig;
+  return {
+    ...cfg,
+    additionalKeys: jacksonSingularAsStringList(cfg.additionalKeys),
+    dependencies: jacksonSingularAsStringList(cfg.dependencies),
+  };
 }
 
 /** GET /services/pipelines/{app}/resources/{resource}/cache (CCH-01/CCH-02). */
