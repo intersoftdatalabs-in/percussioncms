@@ -6,7 +6,7 @@ Machine analysis found **0** finding(s), **0** blocking bug(s). LLM skipped (mac
 
 - Base: origin/main
 - Head: HEAD
-- Files: 5 analyzed
+- Files: 6 analyzed
 - Persona: erlang 0.1.1
 - Persona source: ~/.local/share/mkd/agents/erlang
 
@@ -22,3 +22,7 @@ approve
 ## Issues
 
 _No issues._
+
+### Codex review (fallback — agy CLI flag mismatch)
+
+No actionable regressions were identified. The collision check matches existing backend naming rules, and the exception mapping preserves HTTP 409 responses without changing non-conflict failures. Tests were inspected but not executed.
