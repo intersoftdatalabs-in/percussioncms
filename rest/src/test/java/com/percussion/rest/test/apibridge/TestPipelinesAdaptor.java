@@ -23,7 +23,10 @@ import com.percussion.rest.pipelines.ApplicationSummary;
 import com.percussion.rest.pipelines.ApplicationValidationResult;
 import com.percussion.rest.pipelines.IPipelinesAdaptor;
 import com.percussion.rest.pipelines.PipelineBinaryResource;
+import com.percussion.rest.pipelines.PipelineCacheConfig;
+import com.percussion.rest.pipelines.PipelineCreateRequest;
 import com.percussion.rest.pipelines.PipelineDatasourceBackend;
+import com.percussion.rest.pipelines.PipelineResourceRequest;
 import com.percussion.rest.pipelines.PipelineFilterGroup;
 import com.percussion.rest.pipelines.PipelineResultPage;
 import com.percussion.rest.pipelines.PipelineHttpBackendTank;
@@ -333,5 +336,44 @@ public class TestPipelinesAdaptor implements IPipelinesAdaptor {
   @Override
   public ApplicationDetail importApplication(URI baseUri, String xml) {
     return null;
+  }
+
+  @Override
+  public ApplicationDetail createApplication(URI baseUri, PipelineCreateRequest request) {
+    return null;
+  }
+
+  @Override
+  public com.percussion.services.pipeline.model.PipelineResourceIr createResource(
+      URI baseUri, String appName, PipelineResourceRequest request) {
+    return null;
+  }
+
+  @Override
+  public com.percussion.services.pipeline.model.PipelineResourceIr updateResource(
+      URI baseUri, String appName, String resourceName, PipelineResourceRequest request) {
+    return null;
+  }
+
+  @Override
+  public boolean deleteResource(URI baseUri, String appName, String resourceName) {
+    return false;
+  }
+
+  @Override
+  public PipelinePager putPager(
+      URI baseUri, String appName, String resourceName, PipelinePager body) {
+    return body != null ? body : new PipelinePager();
+  }
+
+  @Override
+  public PipelineCacheConfig getCacheConfig(URI baseUri, String appName, String resourceName) {
+    return new PipelineCacheConfig();
+  }
+
+  @Override
+  public PipelineCacheConfig putCacheConfig(
+      URI baseUri, String appName, String resourceName, PipelineCacheConfig body) {
+    return body != null ? body : new PipelineCacheConfig();
   }
 }

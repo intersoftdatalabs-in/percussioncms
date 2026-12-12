@@ -721,7 +721,31 @@ export interface PipelinePagerSort {
   ascending?: boolean;
 }
 
-/** Read-only result-pager settings (PAG-01 page size / max pages, PAG-02 sort spec). */
+/** Request payload for POST /services/pipelines (APP-01). */
+export interface PipelineCreateRequest {
+  name: string;
+  description?: string;
+  requestRoot?: string;
+  enabled?: boolean;
+}
+
+/** Request payload for POST/PUT /services/pipelines/{app}/resources (APP-03). */
+export interface PipelineResourceRequest {
+  name?: string;
+  description?: string;
+  kind?: string;
+  requestPage?: string;
+}
+
+/** Resource cache configuration (CCH-01/CCH-02). */
+export interface PipelineCacheConfig {
+  present?: boolean;
+  enabled?: boolean;
+  additionalKeys?: string[];
+  dependencies?: string[];
+}
+
+/** Result-pager settings (PAG-01 page size / max pages, PAG-02 sort spec). */
 export interface PipelinePager {
   present?: boolean;
   maxRowsPerPage?: number;
@@ -747,6 +771,7 @@ export interface PipelineIrStages {
   selector?: PipelineIrSelector;
   pager?: PipelineIrPager;
   updater?: PipelineIrUpdater;
+  cache?: PipelineCacheConfig;
 }
 
 /** One request resource in GET /services/pipelines/{idOrName}/ir. */

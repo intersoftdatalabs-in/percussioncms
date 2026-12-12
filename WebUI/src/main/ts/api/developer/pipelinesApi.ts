@@ -23,6 +23,8 @@ import type {
   ApplicationValidationResult,
   PipelineBinaryBytes,
   PipelineBinaryResource,
+  PipelineCacheConfig,
+  PipelineCreateRequest,
   PipelineDatasourceBackend,
   PipelineEnabledState,
   PipelineExecuteRequest,
@@ -34,6 +36,8 @@ import type {
   PipelineMapper,
   PipelinePager,
   PipelineRequestTrace,
+  PipelineResourceRequest,
+  PipelineIrResource,
   PipelineTestInvokeRequest,
   PipelineTestInvokeResult,
   PipelineTracingSettings,
@@ -76,6 +80,13 @@ export function jacksonSingularAsList<T>(raw: unknown): T[] {
   if (raw == null) return [];
   if (Array.isArray(raw)) return raw as T[];
   if (typeof raw === "object") return [raw as T];
+  return [];
+}
+
+export function jacksonSingularAsStringList(raw: unknown): string[] {
+  if (raw == null) return [];
+  if (Array.isArray(raw)) return raw.map((item) => String(item));
+  if (typeof raw === "string") return [raw];
   return [];
 }
 
@@ -849,10 +860,13 @@ export function unwrapPipelinePager(payload: unknown): PipelinePager {
   }
   const root = payload as Record<string, unknown>;
   const nested = root.PipelinePager ?? root.pipelinePager;
-  if (nested != null && typeof nested === "object" && !Array.isArray(nested)) {
-    return nested as PipelinePager;
-  }
-  return root as PipelinePager;
+  const pager = (nested != null && typeof nested === "object" && !Array.isArray(nested)
+    ? nested
+    : root) as PipelinePager;
+  return {
+    ...pager,
+    sort: jacksonSingularAsList(pager.sort),
+  };
 }
 
 /**
@@ -867,6 +881,127 @@ export async function getPager(app: string, resource: string): Promise<PipelineP
     `${PATHS.PIPELINES}/${appKey}/resources/${resourceKey}/pager`,
   );
   return unwrapPipelinePager(payload);
+}
+
+/** PUT /services/pipelines/{app}/resources/{resource}/pager (PAG-01/PAG-02). */
+export async function putPager(
+  app: string,
+  resource: string,
+  body: PipelinePager,
+): Promise<PipelinePager> {
+  const appKey = encodeURIComponent(app);
+  const resourceKey = encodeURIComponent(resource);
+  const payload = await put<unknown>(
+    `${PATHS.PIPELINES}/${appKey}/resources/${resourceKey}/pager`,
+    { [PIPELINE_PAGER_ROOT]: body },
+  );
+  return unwrapPipelinePager(payload);
+}
+
+/** Jackson WRAP/UNWRAP_ROOT_VALUE root for {@link PipelineCacheConfig}. */
+export const PIPELINE_CACHE_CONFIG_ROOT = "PipelineCacheConfig";
+
+export function unwrapPipelineCacheConfig(payload: unknown): PipelineCacheConfig {
+  if (payload == null || typeof payload !== "object" || Array.isArray(payload)) {
+    throw new Error("Pipeline cache config not found or empty response");
+  }
+  const root = payload as Record<string, unknown>;
+  const nested = root.PipelineCacheConfig ?? root.pipelineCacheConfig;
+  const cfg = (nested != null && typeof nested === "object" && !Array.isArray(nested)
+    ? nested
+    : root) as PipelineCacheConfig;
+  return {
+    ...cfg,
+    additionalKeys: jacksonSingularAsStringList(cfg.additionalKeys),
+    dependencies: jacksonSingularAsStringList(cfg.dependencies),
+  };
+}
+
+/** GET /services/pipelines/{app}/resources/{resource}/cache (CCH-01/CCH-02). */
+export async function getCacheConfig(
+  app: string,
+  resource: string,
+): Promise<PipelineCacheConfig> {
+  const appKey = encodeURIComponent(app);
+  const resourceKey = encodeURIComponent(resource);
+  const payload = await get<unknown>(
+    `${PATHS.PIPELINES}/${appKey}/resources/${resourceKey}/cache`,
+  );
+  return unwrapPipelineCacheConfig(payload);
+}
+
+/** PUT /services/pipelines/{app}/resources/{resource}/cache (CCH-01/CCH-02). */
+export async function putCacheConfig(
+  app: string,
+  resource: string,
+  body: PipelineCacheConfig,
+): Promise<PipelineCacheConfig> {
+  const appKey = encodeURIComponent(app);
+  const resourceKey = encodeURIComponent(resource);
+  const payload = await put<unknown>(
+    `${PATHS.PIPELINES}/${appKey}/resources/${resourceKey}/cache`,
+    { [PIPELINE_CACHE_CONFIG_ROOT]: body },
+  );
+  return unwrapPipelineCacheConfig(payload);
+}
+
+/** POST /services/pipelines — create blank pipeline application (APP-01). */
+export async function createPipelineApplication(
+  body: PipelineCreateRequest,
+): Promise<ApplicationDetail> {
+  const payload = await post<unknown>(PATHS.PIPELINES, {
+    PipelineCreateRequest: body,
+  });
+  return unwrapApplicationDetail(payload);
+}
+
+function unwrapPipelineIrResource(payload: unknown): PipelineIrResource {
+  if (payload == null || typeof payload !== "object" || Array.isArray(payload)) {
+    throw new Error("Pipeline resource response was empty");
+  }
+  const root = payload as Record<string, unknown>;
+  const nested = root.PipelineResourceIr ?? root.pipelineResourceIr;
+  if (nested != null && typeof nested === "object" && !Array.isArray(nested)) {
+    return nested as PipelineIrResource;
+  }
+  return root as PipelineIrResource;
+}
+
+/** POST /services/pipelines/{app}/resources — create native resource (APP-03). */
+export async function createPipelineResource(
+  app: string,
+  body: PipelineResourceRequest,
+): Promise<PipelineIrResource> {
+  const appKey = encodeURIComponent(app);
+  const payload = await post<unknown>(`${PATHS.PIPELINES}/${appKey}/resources`, {
+    PipelineResourceRequest: body,
+  });
+  return unwrapPipelineIrResource(payload);
+}
+
+/** PUT /services/pipelines/{app}/resources/{resource} — update/rename resource (APP-03). */
+export async function updatePipelineResource(
+  app: string,
+  resource: string,
+  body: PipelineResourceRequest,
+): Promise<PipelineIrResource> {
+  const appKey = encodeURIComponent(app);
+  const resourceKey = encodeURIComponent(resource);
+  const payload = await put<unknown>(
+    `${PATHS.PIPELINES}/${appKey}/resources/${resourceKey}`,
+    { PipelineResourceRequest: body },
+  );
+  return unwrapPipelineIrResource(payload);
+}
+
+/** DELETE /services/pipelines/{app}/resources/{resource} — delete native resource (APP-03). */
+export async function deletePipelineResource(
+  app: string,
+  resource: string,
+): Promise<void> {
+  const appKey = encodeURIComponent(app);
+  const resourceKey = encodeURIComponent(resource);
+  await del<unknown>(`${PATHS.PIPELINES}/${appKey}/resources/${resourceKey}`);
 }
 
 export async function getLastTrace(idOrName: string): Promise<PipelineRequestTrace> {

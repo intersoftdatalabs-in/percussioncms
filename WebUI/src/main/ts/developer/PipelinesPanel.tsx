@@ -18,7 +18,10 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { useSpaBootstrap } from "../app/bootstrap/BootstrapContext";
 import { isApiError } from "../api/client";
-import { listApplications } from "../api/developer/pipelinesApi";
+import {
+  createPipelineApplication,
+  listApplications,
+} from "../api/developer/pipelinesApi";
 import {
   importPipelineApplication,
   invalidPipelineApplicationImportName,
@@ -107,6 +110,11 @@ export function PipelinesPanel(): React.ReactElement {
   // selection too, otherwise re-picking the same file fires no change
   // event and Continue stays disabled (mirrors TemplateImportWizard).
   const [importFileKey, setImportFileKey] = useState(0);
+  const [createName, setCreateName] = useState("");
+  const [createDesc, setCreateDesc] = useState("");
+  const [createBusy, setCreateBusy] = useState(false);
+  const [createError, setCreateError] = useState<string | null>(null);
+  const [createNotice, setCreateNotice] = useState<string | null>(null);
   // Generation guard: reset() while a file read is pending must invalidate
   // the late completion, otherwise it repopulates the cleared wizard.
   const importReadGen = useRef(0);
@@ -222,6 +230,105 @@ export function PipelinesPanel(): React.ReactElement {
   // Step 0 (file) may advance once a design XML file has been read; the
   // final step keeps the caller's own Import action so its testid is stable.
   const canAdvanceImport = importXml.trim().length > 0;
+
+  async function handleCreateBlank(): Promise<void> {
+    if (createBusy) return;
+    const trimmedName = createName.trim();
+    if (!trimmedName || invalidPipelineApplicationImportName(trimmedName)) {
+      setCreateError(DEV_MSG.PIPE_CREATE_BAD_NAME);
+      setCreateNotice(null);
+      return;
+    }
+    setCreateBusy(true);
+    setCreateError(null);
+    setCreateNotice(null);
+    try {
+      const created = await createPipelineApplication({
+        name: trimmedName,
+        description: createDesc.trim() || undefined,
+      });
+      setCreateName("");
+      setCreateDesc("");
+      setCreateNotice(
+        created.name ? `${DEV_MSG.PIPE_CREATED} (${created.name})` : DEV_MSG.PIPE_CREATED,
+      );
+      await refresh();
+    } catch (err) {
+      if (isApiError(err) && err.status === 409) {
+        setCreateError(DEV_MSG.PIPE_CREATE_DUPLICATE);
+      } else {
+        setCreateError(panelErrMsg(err, DEV_MSG.PIPE_CREATE_ERROR));
+      }
+    } finally {
+      setCreateBusy(false);
+    }
+  }
+
+  const createSection = isAdmin ? (
+    <section
+      data-testid="developer-pipe-create"
+      style={{
+        marginBottom: "16px",
+        padding: "12px",
+        border: `1px solid ${catalogColors.softBorder}`,
+        borderRadius: "4px",
+      }}
+    >
+      <h3 style={{ fontSize: "1rem", margin: "0 0 4px" }}>{DEV_MSG.PIPE_CREATE_SECTION}</h3>
+      <p style={{ color: catalogColors.muted, fontSize: "0.9rem", margin: "0 0 8px" }}>
+        {DEV_MSG.PIPE_CREATE_HINT}
+      </p>
+      <div style={{ display: "flex", flexWrap: "wrap", gap: "8px", alignItems: "center" }}>
+        <label style={{ fontSize: "0.9rem" }}>
+          {DEV_MSG.PIPE_CREATE_NAME}:{" "}
+          <input
+            type="text"
+            data-testid="developer-pipe-create-name"
+            placeholder={DEV_MSG.PIPE_CREATE_NAME_PLACEHOLDER}
+            value={createName}
+            disabled={createBusy}
+            onChange={(e) => setCreateName(e.target.value)}
+            style={{ padding: "6px", font: "inherit" }}
+          />
+        </label>
+        <label style={{ fontSize: "0.9rem" }}>
+          {DEV_MSG.PIPE_CREATE_DESC}:{" "}
+          <input
+            type="text"
+            data-testid="developer-pipe-create-desc"
+            placeholder={DEV_MSG.PIPE_CREATE_DESC_PLACEHOLDER}
+            value={createDesc}
+            disabled={createBusy}
+            onChange={(e) => setCreateDesc(e.target.value)}
+            style={{ padding: "6px", font: "inherit" }}
+          />
+        </label>
+        <button
+          type="button"
+          data-testid="developer-pipe-create-submit"
+          disabled={createBusy}
+          onClick={() => void handleCreateBlank()}
+          style={openButtonStyle}
+        >
+          {createBusy ? DEV_MSG.PIPE_CREATING : DEV_MSG.PIPE_CREATE_SUBMIT}
+        </button>
+      </div>
+      {createNotice ? (
+        <div role="status" data-testid="developer-pipe-create-notice" style={{ marginTop: "8px" }}>
+          {createNotice}
+        </div>
+      ) : null}
+      {createError ? (
+        <div
+          role="alert"
+          data-testid="developer-pipe-create-error"
+          style={{ ...errorAlert, marginTop: "8px" }}
+        >
+          {createError}
+        </div>
+      ) : null}
+    </section>
+  ) : null;
 
   const importSection =
     isAdmin ? (
@@ -384,6 +491,7 @@ export function PipelinesPanel(): React.ReactElement {
   if (items.length === 0)
     return (
       <div data-testid="developer-pipe-panel">
+        {createSection}
         {importSection}
         <CatalogStatus testId="developer-pipe-empty">{DEV_MSG.PIPE_EMPTY}</CatalogStatus>
       </div>
@@ -391,6 +499,7 @@ export function PipelinesPanel(): React.ReactElement {
 
   return (
     <div data-testid="developer-pipe-panel">
+      {createSection}
       {importSection}
       <CatalogHint>{DEV_MSG.PIPE_HINT}</CatalogHint>
       <SimpleCatalogTable

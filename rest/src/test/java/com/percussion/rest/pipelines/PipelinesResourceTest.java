@@ -39,6 +39,7 @@ import com.percussion.services.pipeline.model.PipelineExecuteResult;
 import com.percussion.services.pipeline.model.PipelineIrDocument;
 import com.percussion.services.pipeline.model.PipelineRequestTrace;
 import com.percussion.services.pipeline.model.PipelineResourceIr;
+import com.percussion.services.pipeline.model.PipelineResourceIr;
 import com.percussion.services.pipeline.model.PipelineResultPageIr;
 import jakarta.ws.rs.WebApplicationException;
 import jakarta.ws.rs.core.MediaType;
@@ -1348,5 +1349,93 @@ public class PipelinesResourceTest {
     res.setKind(com.percussion.services.pipeline.model.PipelineResourceIr.KIND_QUERY);
     ir.getResources().add(res);
     return PipelineOpenApiGenerator.toSpec(ir);
+  }
+
+  @Test
+  public void createApplicationDelegatesToAdaptor() {
+    PipelineCreateRequest req = new PipelineCreateRequest();
+    req.setName("blank_app");
+    ApplicationDetail detail = new ApplicationDetail();
+    detail.setName("blank_app");
+    when(adaptor.createApplication(any(), eq(req))).thenReturn(detail);
+
+    ApplicationDetail out = resource.createApplication(req);
+    assertEquals("blank_app", out.getName());
+    verify(adaptor).createApplication(any(), eq(req));
+  }
+
+  @Test
+  public void createApplicationDuplicateMapsTo409() {
+    PipelineCreateRequest req = new PipelineCreateRequest();
+    req.setName("dup_app");
+    when(adaptor.createApplication(any(), eq(req)))
+        .thenThrow(new WebApplicationException("Application already exists: dup_app", 409));
+
+    WebApplicationException ex =
+        assertThrows(WebApplicationException.class, () -> resource.createApplication(req));
+    assertEquals(409, ex.getResponse().getStatus());
+  }
+
+  @Test
+  public void createUpdateDeleteResourceDelegateToAdaptor() {
+    PipelineResourceRequest req = new PipelineResourceRequest();
+    req.setName("items");
+    req.setKind("QUERY");
+    PipelineResourceIr resIr = new PipelineResourceIr();
+    resIr.setName("items");
+    resIr.setKind("QUERY");
+    when(adaptor.createResource(any(), eq("app"), eq(req))).thenReturn(resIr);
+    when(adaptor.updateResource(any(), eq("app"), eq("items"), eq(req))).thenReturn(resIr);
+    when(adaptor.deleteResource(any(), eq("app"), eq("items"))).thenReturn(true);
+
+    assertEquals("items", resource.createResource("app", req).getName());
+    assertEquals("items", resource.updateResource("app", "items", req).getName());
+    Response delResp = resource.deleteResource("app", "items");
+    assertEquals(204, delResp.getStatus());
+  }
+
+  @Test
+  public void deleteResourceNotFoundMapsTo404() {
+    when(adaptor.deleteResource(any(), eq("app"), eq("missing"))).thenReturn(false);
+
+    WebApplicationException ex =
+        assertThrows(WebApplicationException.class, () -> resource.deleteResource("app", "missing"));
+    assertEquals(404, ex.getResponse().getStatus());
+  }
+
+  @Test
+  public void putPagerDelegatesToAdaptor() {
+    PipelinePager pager = new PipelinePager();
+    pager.setPresent(true);
+    pager.setMaxRowsPerPage(20);
+    when(adaptor.putPager(any(), eq("app"), eq("items"), eq(pager))).thenReturn(pager);
+
+    PipelinePager out = resource.putPager("app", "items", pager);
+    assertEquals(20, out.getMaxRowsPerPage());
+    verify(adaptor).putPager(any(), eq("app"), eq("items"), eq(pager));
+  }
+
+  @Test
+  public void getAndPutCacheConfigDelegateToAdaptor() {
+    PipelineCacheConfig cfg = new PipelineCacheConfig();
+    cfg.setPresent(true);
+    cfg.setEnabled(true);
+    cfg.setAdditionalKeys(List.of("PSXUserContext/User/Name"));
+    cfg.setDependencies(List.of("otherApp/otherRes"));
+    when(adaptor.getCacheConfig(any(), eq("app"), eq("items"))).thenReturn(cfg);
+    when(adaptor.putCacheConfig(any(), eq("app"), eq("items"), eq(cfg))).thenReturn(cfg);
+
+    assertTrue(resource.getCacheConfig("app", "items").isEnabled());
+    assertTrue(resource.putCacheConfig("app", "items", cfg).isEnabled());
+  }
+
+  @Test
+  public void getCacheConfigMissingMapsTo404() {
+    when(adaptor.getCacheConfig(any(), eq("app"), eq("missing"))).thenReturn(null);
+
+    WebApplicationException ex =
+        assertThrows(
+            WebApplicationException.class, () -> resource.getCacheConfig("app", "missing"));
+    assertEquals(404, ex.getResponse().getStatus());
   }
 }

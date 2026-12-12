@@ -167,6 +167,9 @@ public class PipelineResourceIr {
     if (s.getUpdater() != null && s.getUpdater().isPresent()) {
       out.add("updater");
     }
+    if (s.getCache() != null && s.getCache().isPresent()) {
+      out.add("cache");
+    }
     if (webhookHooks != null && webhookHooks.isPresent()) {
       out.add("webhookHooks");
     }

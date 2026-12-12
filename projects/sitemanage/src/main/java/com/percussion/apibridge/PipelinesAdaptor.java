@@ -44,8 +44,11 @@ import com.percussion.rest.pipelines.ApplicationValidationProblem;
 import com.percussion.rest.pipelines.ApplicationValidationResult;
 import com.percussion.rest.pipelines.IPipelinesAdaptor;
 import com.percussion.rest.pipelines.PipelineBinaryResource;
+import com.percussion.rest.pipelines.PipelineCacheConfig;
+import com.percussion.rest.pipelines.PipelineCreateRequest;
 import com.percussion.rest.pipelines.PipelineDatasourceBackend;
 import com.percussion.rest.pipelines.PipelineFilterGroup;
+import com.percussion.rest.pipelines.PipelineResourceRequest;
 import com.percussion.rest.pipelines.PipelineResultPage;
 import com.percussion.rest.pipelines.PipelineHttpBackendTank;
 import com.percussion.rest.pipelines.PipelineTestInvokeRequest;
@@ -84,9 +87,11 @@ import com.percussion.services.pipeline.http.PSPipelineHttpAdapter;
 import com.percussion.services.pipeline.http.PSPipelineHttpHeaders;
 import com.percussion.services.pipeline.http.PSPipelineHttpUrl;
 import com.percussion.services.pipeline.model.BackendTankStageIr;
+import com.percussion.services.pipeline.model.CacheStageIr;
 import com.percussion.services.pipeline.model.FilterGroupIr;
 import com.percussion.services.pipeline.model.MapperStageIr;
 import com.percussion.services.pipeline.model.MappingEntryIr;
+import com.percussion.services.pipeline.model.PagerSortIr;
 import com.percussion.services.pipeline.model.PagerStageIr;
 import com.percussion.services.pipeline.model.PipelineBinaryPayload;
 import com.percussion.services.pipeline.model.PipelineBinaryResourceIr;
@@ -2202,7 +2207,6 @@ public class PipelinesAdaptor implements IPipelinesAdaptor {
     }
     PipelinePager out = new PipelinePager();
     fillPagerStages(out, nativeRes, classicDs);
-    out.setSort(classicSortSpec(classicDs));
     return out;
   }
 
@@ -2213,6 +2217,7 @@ public class PipelinesAdaptor implements IPipelinesAdaptor {
       return;
     }
     copyClassicPagerStage(out, classicDs);
+    out.setSort(classicSortSpec(classicDs));
   }
 
   /** Copies the native pager stage; returns false when no present native stage exists. */
@@ -2225,6 +2230,18 @@ public class PipelinesAdaptor implements IPipelinesAdaptor {
     out.setMaxRowsPerPage(nativePager.getMaxRowsPerPage());
     out.setMaxPages(nativePager.getMaxPages());
     out.setMaxPageLinks(nativePager.getMaxPageLinks());
+    List<PipelinePagerSort> sort = new ArrayList<>();
+    if (nativePager.getSort() != null) {
+      for (PagerSortIr entry : nativePager.getSort()) {
+        if (entry != null && StringUtils.isNotBlank(entry.getColumn())) {
+          PipelinePagerSort s = new PipelinePagerSort();
+          s.setColumn(entry.getColumn().trim());
+          s.setAscending(entry.isAscending());
+          sort.add(s);
+        }
+      }
+    }
+    out.setSort(sort);
     return true;
   }
 
@@ -2660,6 +2677,410 @@ public class PipelinesAdaptor implements IPipelinesAdaptor {
     }
     detail.setActive(lifecycleOps.isActive(name));
     return detail;
+  }
+
+  @Override
+  public ApplicationDetail createApplication(URI baseUri, PipelineCreateRequest request) {
+    requireAdmin();
+    if (request == null) {
+      throw new IllegalArgumentException("pipeline create request is required");
+    }
+    String name = validateNewApplicationName(request.getName());
+    String requestRoot =
+        StringUtils.isNotBlank(request.getRequestRoot())
+            ? validateNewApplicationName(request.getRequestRoot())
+            : name;
+    PSRequest req = PSSecurityFilter.getCurrentRequest();
+    if (req == null) {
+      throw new IllegalStateException("No current request for pipeline create");
+    }
+    PSSecurityToken tok = req.getSecurityToken();
+    assertApplicationNameUnique(name, summaryLoader.apply(tok));
+    PSApplication blank = persistOps.createEmptyApplication();
+    blank.setId(0);
+    blank.setName(name);
+    blank.setRequestRoot(requestRoot);
+    if (request.getDescription() != null) {
+      blank.setDescription(request.getDescription().trim());
+    }
+    blank.setEnabled(Boolean.TRUE.equals(request.getEnabled()));
+    try {
+      persistOps.saveNewApplication(blank, tok);
+    } catch (WebApplicationException | IllegalStateException e) {
+      rollbackPartialImport(name, tok);
+      throw mapImportSaveFailure(e, name);
+    } catch (PSNonUniqueException | PSLockedException e) {
+      throw new WebApplicationException("Application already exists: " + name, 409);
+    } catch (PSSystemValidationException e) {
+      rollbackPartialImport(name, tok);
+      String msg =
+          StringUtils.isNotBlank(e.getMessage())
+              ? e.getMessage()
+              : "Invalid pipeline application settings";
+      throw new WebApplicationException(msg, Response.Status.BAD_REQUEST);
+    } catch (PSAuthorizationException e) {
+      throw new WebApplicationException(ADMIN_REQUIRED, Response.Status.FORBIDDEN);
+    } catch (RuntimeException e) {
+      rollbackPartialImport(name, tok);
+      throw mapImportSaveFailure(e, name);
+    } catch (Exception e) {
+      rollbackPartialImport(name, tok);
+      log.error("Failed to create pipeline application {}", name, e);
+      throw new IllegalStateException("Failed to create pipeline application", e);
+    }
+    ApplicationDetail detail = detailLoader.load(name, tok);
+    if (detail == null) {
+      detail = toDetail(blank);
+    }
+    detail.setActive(lifecycleOps.isActive(name));
+    return detail;
+  }
+
+  @Override
+  public PipelineResourceIr createResource(
+      URI baseUri, String appName, PipelineResourceRequest request) {
+    requireAdmin();
+    String trimmedApp = requireValidApplicationName(appName);
+    if (request == null) {
+      throw new IllegalArgumentException("Pipeline resource request is required");
+    }
+    String resName = requireValidResourceName(request.getName());
+    String kind = normalizeCreatableResourceKind(request.getKind());
+    String requestPage = normalizeOptionalRequestPage(request.getRequestPage(), resName);
+    PSSecurityToken tok = currentPagerToken();
+    String name = resolveApplicationName(trimmedApp, summaryLoader.apply(tok));
+    if (name == null) {
+      throw new WebApplicationException("Application not found", 404);
+    }
+    try {
+      IPSPipelineIrService ir = irSupplier.get();
+      PipelineIrDocument doc = loadOrImportPipelineDocument(ir, name, tok);
+      if (doc.findResource(resName) != null) {
+        throw new WebApplicationException("Pipeline resource already exists: " + resName, 409);
+      }
+      PipelineResourceIr resource = new PipelineResourceIr();
+      resource.setName(resName);
+      resource.setKind(kind);
+      if (request.getDescription() != null) {
+        resource.setDescription(request.getDescription().trim());
+      }
+      resource.setRequestPage(requestPage);
+      doc.getResources().add(resource);
+      ir.save(doc);
+      return resource;
+    } catch (PSPipelineIrException e) {
+      throw new WebApplicationException(
+          e.getMessage() != null ? e.getMessage() : "Failed to create pipeline resource", 400);
+    }
+  }
+
+  @Override
+  public PipelineResourceIr updateResource(
+      URI baseUri, String appName, String resourceName, PipelineResourceRequest request) {
+    requireAdmin();
+    String trimmedApp = requireValidApplicationName(appName);
+    String safeResource = requireValidResourceName(resourceName);
+    if (request == null) {
+      throw new IllegalArgumentException("Pipeline resource request is required");
+    }
+    PSSecurityToken tok = currentPagerToken();
+    String name = resolveApplicationName(trimmedApp, summaryLoader.apply(tok));
+    if (name == null) {
+      throw new WebApplicationException("Application not found", 404);
+    }
+    try {
+      IPSPipelineIrService ir = irSupplier.get();
+      PipelineIrDocument doc = loadOrImportPipelineDocument(ir, name, tok);
+      PipelineResourceIr resource = doc.findResource(safeResource);
+      if (resource == null) {
+        throw new WebApplicationException("Pipeline resource not found", 404);
+      }
+      if (StringUtils.isNotBlank(request.getName())) {
+        String newName = requireValidResourceName(request.getName());
+        if (!newName.equals(safeResource) && doc.findResource(newName) != null) {
+          throw new WebApplicationException("Pipeline resource already exists: " + newName, 409);
+        }
+        resource.setName(newName);
+      }
+      if (request.getKind() != null) {
+        resource.setKind(normalizeCreatableResourceKind(request.getKind()));
+      }
+      if (request.getDescription() != null) {
+        resource.setDescription(request.getDescription().trim());
+      }
+      if (request.getRequestPage() != null) {
+        resource.setRequestPage(normalizeOptionalRequestPage(request.getRequestPage(), resource.getName()));
+      }
+      ir.save(doc);
+      return resource;
+    } catch (PSPipelineIrException e) {
+      throw new WebApplicationException(
+          e.getMessage() != null ? e.getMessage() : "Failed to update pipeline resource", 400);
+    }
+  }
+
+  @Override
+  public boolean deleteResource(URI baseUri, String appName, String resourceName) {
+    requireAdmin();
+    String trimmedApp = requireValidApplicationName(appName);
+    String safeResource = requireValidResourceName(resourceName);
+    PSSecurityToken tok = currentPagerToken();
+    String name = resolveApplicationName(trimmedApp, summaryLoader.apply(tok));
+    if (name == null) {
+      return false;
+    }
+    try {
+      IPSPipelineIrService ir = irSupplier.get();
+      PipelineIrDocument doc = loadOrImportPipelineDocument(ir, name, tok);
+      boolean removed =
+          doc.getResources().removeIf(r -> r != null && safeResource.equals(r.getName()));
+      if (!removed) {
+        return false;
+      }
+      ir.save(doc);
+      return true;
+    } catch (PSPipelineIrException e) {
+      throw new WebApplicationException(
+          e.getMessage() != null ? e.getMessage() : "Failed to delete pipeline resource", 400);
+    }
+  }
+
+  private static String normalizeCreatableResourceKind(String rawKind) {
+    if (StringUtils.isBlank(rawKind)) {
+      return PipelineResourceIr.KIND_QUERY;
+    }
+    String upper = rawKind.trim().toUpperCase(Locale.ROOT);
+    if (PipelineResourceIr.KIND_QUERY.equals(upper)
+        || PipelineResourceIr.KIND_UPDATE.equals(upper)
+        || PipelineResourceIr.KIND_BINARY.equals(upper)) {
+      return upper;
+    }
+    throw new IllegalArgumentException(
+        "Resource kind must be QUERY, UPDATE, or BINARY");
+  }
+
+  private static String normalizeOptionalRequestPage(String rawPage, String fallback) {
+    if (StringUtils.isBlank(rawPage)) {
+      return fallback;
+    }
+    String trimmed = rawPage.trim();
+    if (trimmed.contains("..")) {
+      throw new IllegalArgumentException("requestPage must not contain path traversal");
+    }
+    return trimmed;
+  }
+
+  @Override
+  public PipelinePager putPager(
+      URI baseUri, String appName, String resourceName, PipelinePager body) {
+    requireAdmin();
+    String trimmedApp = requireValidApplicationName(appName);
+    String safeResource = requireValidResourceName(resourceName);
+    if (body == null) {
+      throw new WebApplicationException("Pager body is required", 400);
+    }
+    validatePagerLimits(body);
+    List<PagerSortIr> sortIr = toPagerSortIr(body.getSort());
+    PSSecurityToken tok = currentPagerToken();
+    String name = resolveApplicationName(trimmedApp, summaryLoader.apply(tok));
+    if (name == null) {
+      throw new WebApplicationException("Application not found", 404);
+    }
+    try {
+      IPSPipelineIrService ir = irSupplier.get();
+      PipelineIrDocument doc = loadOrImportPipelineDocument(ir, name, tok);
+      PipelineResourceIr resource = findOrCreateQueryResource(doc, safeResource);
+      String kind = resource.getKind();
+      if (PipelineResourceIr.KIND_BINARY.equals(kind)
+          || PipelineResourceIr.KIND_CONTENT_EDITOR.equals(kind)) {
+        throw new WebApplicationException(
+            "Pager settings are not supported on " + kind + " resources", 400);
+      }
+      PagerStageIr stage = new PagerStageIr();
+      boolean hasValues =
+          body.isPresent()
+              || body.getMaxRowsPerPage() != 0
+              || body.getMaxPages() != 0
+              || body.getMaxPageLinks() != 0
+              || !sortIr.isEmpty();
+      stage.setPresent(hasValues);
+      stage.setMaxRowsPerPage(body.getMaxRowsPerPage());
+      stage.setMaxPages(body.getMaxPages());
+      stage.setMaxPageLinks(body.getMaxPageLinks());
+      stage.setSort(sortIr);
+      PipelineStagesIr stages =
+          resource.getStages() != null ? resource.getStages() : new PipelineStagesIr();
+      stages.setPager(stage);
+      resource.setStages(stages);
+      ir.save(doc);
+      PipelinePager out = new PipelinePager();
+      copyNativePagerStage(out, resource);
+      return out;
+    } catch (PSPipelineIrException e) {
+      throw new WebApplicationException(
+          e.getMessage() != null ? e.getMessage() : "Failed to save pipeline pager", 400);
+    }
+  }
+
+  private static void validatePagerLimits(PipelinePager body) {
+    if (body.getMaxRowsPerPage() < -1 || (body.isPresent() && body.getMaxRowsPerPage() == 0)) {
+      throw new IllegalArgumentException("maxRowsPerPage must be -1 (all) or >= 1");
+    }
+    if (body.getMaxPages() < -1 || (body.isPresent() && body.getMaxPages() == 0)) {
+      throw new IllegalArgumentException("maxPages must be -1 (all) or >= 1");
+    }
+    if (body.getMaxPageLinks() < -1) {
+      throw new IllegalArgumentException("maxPageLinks must be -1 (all) or >= 0");
+    }
+  }
+
+  private static List<PagerSortIr> toPagerSortIr(List<PipelinePagerSort> sort) {
+    List<PagerSortIr> out = new ArrayList<>();
+    if (sort == null) {
+      return out;
+    }
+    for (PipelinePagerSort entry : sort) {
+      if (entry == null || StringUtils.isBlank(entry.getColumn())) {
+        throw new IllegalArgumentException("Pager sort column must be non-blank");
+      }
+      out.add(new PagerSortIr(entry.getColumn().trim(), entry.isAscending()));
+    }
+    return out;
+  }
+
+  @Override
+  public PipelineCacheConfig getCacheConfig(URI baseUri, String appName, String resourceName) {
+    requireAdmin();
+    String trimmedApp = requireValidApplicationName(appName);
+    String safeResource = requireValidResourceName(resourceName);
+    PSSecurityToken tok = currentPagerToken();
+    String name = resolveApplicationName(trimmedApp, summaryLoader.apply(tok));
+    if (name == null) {
+      return null;
+    }
+    try {
+      IPSPipelineIrService ir = irSupplier.get();
+      PipelineIrDocument nativeDoc = ir.load(name).orElse(null);
+      PipelineResourceIr nativeRes =
+          nativeDoc != null ? nativeDoc.findResource(safeResource) : null;
+      PSApplication app = applicationLoader.apply(name, tok);
+      PSDataSet classicDs = findClassicDataSet(app, safeResource);
+      if (nativeRes == null && classicDs == null) {
+        return null;
+      }
+      if (nativeRes != null
+          && nativeRes.getStages() != null
+          && nativeRes.getStages().getCache() != null
+          && nativeRes.getStages().getCache().isPresent()) {
+        return fromCacheStageIr(nativeRes.getStages().getCache());
+      }
+      if (classicDs != null && classicDs.getPipe() instanceof PSQueryPipe qp
+          && qp.getCacheSettings() != null) {
+        var settings = qp.getCacheSettings();
+        PipelineCacheConfig out = new PipelineCacheConfig();
+        out.setPresent(true);
+        out.setEnabled(settings.isCachingEnabled());
+        List<String> keys = new ArrayList<>();
+        var keyIt = settings.getAdditionalKeys();
+        while (keyIt != null && keyIt.hasNext()) {
+          Object k = keyIt.next();
+          if (k instanceof com.percussion.design.objectstore.IPSReplacementValue val
+              && val.getValueDisplayText() != null) {
+            String t = val.getValueDisplayText().trim();
+            if (!t.isEmpty()) {
+              keys.add(t);
+            }
+          }
+        }
+        out.setAdditionalKeys(keys);
+        List<String> deps = new ArrayList<>();
+        var depIt = settings.getDependencies();
+        while (depIt != null && depIt.hasNext()) {
+          Object d = depIt.next();
+          if (d != null && StringUtils.isNotBlank(d.toString())) {
+            deps.add(d.toString().trim());
+          }
+        }
+        out.setDependencies(deps);
+        return out;
+      }
+      return new PipelineCacheConfig();
+    } catch (PSPipelineIrException e) {
+      String msg = e.getMessage() != null ? e.getMessage() : "Failed to load cache config";
+      if (isNotFoundMessage(msg)) {
+        return null;
+      }
+      throw new WebApplicationException(msg, 400);
+    }
+  }
+
+  @Override
+  public PipelineCacheConfig putCacheConfig(
+      URI baseUri, String appName, String resourceName, PipelineCacheConfig body) {
+    requireAdmin();
+    String trimmedApp = requireValidApplicationName(appName);
+    String safeResource = requireValidResourceName(resourceName);
+    if (body == null) {
+      throw new WebApplicationException("Cache config body is required", 400);
+    }
+    List<String> keys = normalizeCacheEntries(body.getAdditionalKeys(), "additionalKeys", false);
+    List<String> deps = normalizeCacheEntries(body.getDependencies(), "dependencies", true);
+    PSSecurityToken tok = currentPagerToken();
+    String name = resolveApplicationName(trimmedApp, summaryLoader.apply(tok));
+    if (name == null) {
+      throw new WebApplicationException("Application not found", 404);
+    }
+    try {
+      IPSPipelineIrService ir = irSupplier.get();
+      PipelineIrDocument doc = loadOrImportPipelineDocument(ir, name, tok);
+      PipelineResourceIr resource = findOrCreateQueryResource(doc, safeResource);
+      if (!PipelineResourceIr.KIND_QUERY.equals(resource.getKind())) {
+        throw new WebApplicationException(
+            "Cache settings require a QUERY resource (found " + resource.getKind() + ")", 400);
+      }
+      CacheStageIr stage = new CacheStageIr();
+      stage.setPresent(true);
+      stage.setEnabled(body.isEnabled());
+      stage.setAdditionalKeys(keys);
+      stage.setDependencies(deps);
+      PipelineStagesIr stages =
+          resource.getStages() != null ? resource.getStages() : new PipelineStagesIr();
+      stages.setCache(stage);
+      resource.setStages(stages);
+      ir.save(doc);
+      return fromCacheStageIr(stage);
+    } catch (PSPipelineIrException e) {
+      throw new WebApplicationException(
+          e.getMessage() != null ? e.getMessage() : "Failed to save cache config", 400);
+    }
+  }
+
+  private static List<String> normalizeCacheEntries(
+      List<String> raw, String field, boolean rejectTraversal) {
+    List<String> out = new ArrayList<>();
+    if (raw == null) {
+      return out;
+    }
+    for (String entry : raw) {
+      if (StringUtils.isBlank(entry)) {
+        throw new IllegalArgumentException(field + " entries must not be blank");
+      }
+      String trimmed = entry.trim();
+      if (rejectTraversal && trimmed.contains("..")) {
+        throw new IllegalArgumentException(field + " must not contain path traversal");
+      }
+      out.add(trimmed);
+    }
+    return out;
+  }
+
+  private static PipelineCacheConfig fromCacheStageIr(CacheStageIr stage) {
+    PipelineCacheConfig out = new PipelineCacheConfig();
+    out.setPresent(stage.isPresent());
+    out.setEnabled(stage.isEnabled());
+    out.setAdditionalKeys(new ArrayList<>(stage.getAdditionalKeys()));
+    out.setDependencies(new ArrayList<>(stage.getDependencies()));
+    return out;
   }
 
   /**
@@ -3239,6 +3660,11 @@ public class PipelinesAdaptor implements IPipelinesAdaptor {
    * another holder's lock (no lock steal).
    */
   interface ApplicationPersistOps {
+    /** Construct an empty classic application with default ACLs. */
+    default PSApplication createEmptyApplication() {
+      return PSServerXmlObjectStore.getInstance().createEmptyApplication();
+    }
+
     /** Persist a brand-new classic application from import XML. */
     void saveNewApplication(PSApplication app, PSSecurityToken token) throws Exception;
 

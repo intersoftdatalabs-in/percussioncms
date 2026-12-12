@@ -1692,4 +1692,274 @@ class PSPipelineRuntimeServiceTest {
     m.setBackendKind(MappingEntryIr.BACKEND_KIND_COLUMN);
     return m;
   }
+
+  @Test
+  @DisplayName("execute: pager sort orders rows descending before paging")
+  void execute_sortsRowsByPagerSortBeforePaging() throws Exception {
+    PipelineIrDocument doc = nativeQueryDoc("qSorted", "Q");
+    PipelineResourceIr res = doc.findResource("Q");
+    res.getStages().getPager().setPresent(true);
+    res.getStages().getPager().setMaxRowsPerPage(2);
+    res.getStages().getPager().setMaxPages(5);
+    res.getStages()
+        .getPager()
+        .setSort(List.of(new com.percussion.services.pipeline.model.PagerSortIr("NAME", false)));
+
+    com.percussion.services.pipeline.sql.IPSPipelineSqlAdapter rowsAdapter =
+        new com.percussion.services.pipeline.sql.IPSPipelineSqlAdapter() {
+          @Override
+          public List<Map<String, Object>> query(PSPipelineSqlPlan plan) {
+            return List.of(
+                Map.of("NAME", "alpha"), Map.of("NAME", "charlie"), Map.of("NAME", "bravo"));
+          }
+
+          @Override
+          public int update(PSPipelineSqlPlan plan) {
+            return 0;
+          }
+
+          @Override
+          public int updateAll(List<PSPipelineSqlPlan> plans, String txMode) {
+            return 0;
+          }
+        };
+
+    IPSPipelineRuntimeService runtime = new PSPipelineRuntimeService(irService, rowsAdapter);
+    PipelineExecuteRequest req = PipelineExecuteRequest.empty();
+    req.setPage(1);
+    req.setPageSize(2);
+    PipelineExecuteResult result = runtime.execute(doc, res, req);
+    assertEquals(2, result.getRows().size());
+    assertEquals("charlie", result.getRows().get(0).get("NAME"));
+    assertEquals("bravo", result.getRows().get(1).get("NAME"));
+  }
+
+  @Test
+  @DisplayName("execute: query cache returns cached rows and invalidates on update")
+  void execute_cachesQueryResultsWhenEnabledAndInvalidatesOnUpdate() throws Exception {
+    PipelineIrDocument doc = nativeQueryDoc("qCached", "Q");
+    PipelineResourceIr qRes = doc.findResource("Q");
+    qRes.getStages().getCache().setPresent(true);
+    qRes.getStages().getCache().setEnabled(true);
+    qRes.getStages().getCache().setDependencies(List.of("qCached/Upd"));
+
+    PipelineIrDocument updDoc = nativeUpdateDocFlags("qCached", "Upd", true, false, false);
+    PipelineResourceIr updRes = updDoc.findResource("Upd");
+    doc.getResources().add(updRes);
+
+    com.percussion.services.pipeline.sql.IPSPipelineSqlAdapter countingAdapter =
+        new com.percussion.services.pipeline.sql.IPSPipelineSqlAdapter() {
+          int calls = 0;
+
+          @Override
+          public List<Map<String, Object>> query(PSPipelineSqlPlan plan) {
+            calls++;
+            return List.of(Map.of("NAME", "call-" + calls));
+          }
+
+          @Override
+          public int update(PSPipelineSqlPlan plan) {
+            return 1;
+          }
+
+          @Override
+          public int updateAll(List<PSPipelineSqlPlan> plans, String txMode) {
+            return plans != null ? plans.size() : 0;
+          }
+        };
+
+    IPSPipelineRuntimeService runtime = new PSPipelineRuntimeService(irService, countingAdapter);
+    PipelineExecuteResult first =
+        runtime.execute(doc, qRes, PipelineExecuteRequest.ofParams(Map.of("TYPE", "workflow")));
+    PipelineExecuteResult second =
+        runtime.execute(doc, qRes, PipelineExecuteRequest.ofParams(Map.of("TYPE", "workflow")));
+    assertEquals("call-1", first.getRows().get(0).get("NAME"));
+    assertEquals("call-1", second.getRows().get(0).get("NAME"));
+
+    PipelineExecuteRequest updReq = new PipelineExecuteRequest();
+    updReq.setRows(List.of(Map.of("TYPE", "workflow", "NAME", "wf3", "LOOKUPVALUE", "99")));
+    runtime.execute(doc, updRes, updReq);
+
+    PipelineExecuteResult afterUpd =
+        runtime.execute(doc, qRes, PipelineExecuteRequest.ofParams(Map.of("TYPE", "workflow")));
+    assertEquals("call-2", afterUpd.getRows().get(0).get("NAME"));
+  }
+
+  @Test
+  @DisplayName("execute: HTTP query cache hit preserves operation and meta contract")
+  void execute_httpQueryCacheHitPreservesOperationAndMeta() throws Exception {
+    PipelineIrDocument doc = nativeQueryDoc("httpCached", "HttpQ");
+    PipelineResourceIr qRes = doc.findResource("HttpQ");
+    qRes.getStages().getBackendTank().setAdapterType(
+        com.percussion.services.pipeline.model.BackendTankStageIr.ADAPTER_HTTP);
+    qRes.getStages().getBackendTank().setUrl("http://127.0.0.1/items");
+    qRes.getStages().getCache().setPresent(true);
+    qRes.getStages().getCache().setEnabled(true);
+
+    java.util.concurrent.atomic.AtomicInteger calls = new java.util.concurrent.atomic.AtomicInteger();
+    com.percussion.services.pipeline.http.IPSPipelineHttpAdapter httpAdapter =
+        (resource, req) -> {
+          int n = calls.incrementAndGet();
+          return List.of(new java.util.LinkedHashMap<>(Map.of("TITLE", "item-" + n)));
+        };
+
+    IPSPipelineRuntimeService runtime =
+        new PSPipelineRuntimeService(irService, sqlAdapter, httpAdapter, List.of(), List.of());
+
+    PipelineExecuteResult first =
+        runtime.execute(doc, qRes, PipelineExecuteRequest.ofParams(Map.of("k", "v")));
+    assertEquals("http-query", first.getOperation());
+    assertEquals(
+        com.percussion.services.pipeline.model.BackendTankStageIr.ADAPTER_HTTP,
+        first.getMeta().get("adapterType"));
+    assertEquals("http://127.0.0.1/items", first.getMeta().get("httpUrl"));
+    assertEquals("item-1", first.getRows().get(0).get("TITLE"));
+
+    // Mutate first result defensively to ensure cached entry is isolated
+    first.getMeta().put("adapterType", "TAMPERED");
+    first.getRows().get(0).put("TITLE", "TAMPERED");
+
+    PipelineExecuteResult second =
+        runtime.execute(doc, qRes, PipelineExecuteRequest.ofParams(Map.of("k", "v")));
+    assertEquals(1, calls.get(), "second call must hit cache");
+    assertEquals("http-query", second.getOperation());
+    assertEquals(
+        com.percussion.services.pipeline.model.BackendTankStageIr.ADAPTER_HTTP,
+        second.getMeta().get("adapterType"));
+    assertEquals("http://127.0.0.1/items", second.getMeta().get("httpUrl"));
+    assertEquals("item-1", second.getRows().get(0).get("TITLE"));
+  }
+
+  @Test
+  @DisplayName("execute: LRU cache eviction keeps dependency invalidation intact for surviving entries")
+  void execute_cacheEvictionRetainsDependencyInvalidationForSurvivingEntries() throws Exception {
+    PipelineIrDocument doc = nativeQueryDoc("evictApp", "Q");
+    PipelineResourceIr qRes = doc.findResource("Q");
+    qRes.getStages().getCache().setPresent(true);
+    qRes.getStages().getCache().setEnabled(true);
+    qRes.getStages().getCache().setDependencies(List.of("evictApp/Upd"));
+
+    PipelineIrDocument updDoc = nativeUpdateDocFlags("evictApp", "Upd", true, false, false);
+    PipelineResourceIr updRes = updDoc.findResource("Upd");
+    doc.getResources().add(updRes);
+
+    java.util.concurrent.atomic.AtomicInteger queryCalls =
+        new java.util.concurrent.atomic.AtomicInteger();
+    com.percussion.services.pipeline.sql.IPSPipelineSqlAdapter countingAdapter =
+        new com.percussion.services.pipeline.sql.IPSPipelineSqlAdapter() {
+          @Override
+          public List<Map<String, Object>> query(PSPipelineSqlPlan plan) {
+            int n = queryCalls.incrementAndGet();
+            return List.of(Map.of("NAME", "call-" + n));
+          }
+
+          @Override
+          public int update(PSPipelineSqlPlan plan) {
+            return 1;
+          }
+
+          @Override
+          public int updateAll(List<PSPipelineSqlPlan> plans, String txMode) {
+            return plans != null ? plans.size() : 0;
+          }
+        };
+
+    IPSPipelineRuntimeService runtime = new PSPipelineRuntimeService(irService, countingAdapter);
+    for (int i = 0; i < 270; i++) {
+      runtime.execute(doc, qRes, PipelineExecuteRequest.ofParams(Map.of("TYPE", "t-" + i)));
+    }
+    int callsAfterFill = queryCalls.get();
+    assertEquals(270, callsAfterFill);
+
+    // Most recent entry must be a cache hit
+    runtime.execute(doc, qRes, PipelineExecuteRequest.ofParams(Map.of("TYPE", "t-269")));
+    assertEquals(callsAfterFill, queryCalls.get());
+
+    // Mutation must still invalidate the surviving cached entry
+    PipelineExecuteRequest updReq = new PipelineExecuteRequest();
+    updReq.setRows(List.of(Map.of("TYPE", "t-269", "NAME", "wf", "LOOKUPVALUE", "1")));
+    runtime.execute(doc, updRes, updReq);
+
+    runtime.execute(doc, qRes, PipelineExecuteRequest.ofParams(Map.of("TYPE", "t-269")));
+    assertEquals(callsAfterFill + 1, queryCalls.get());
+  }
+
+  @Test
+  @DisplayName("execute: mutation invalidation scrubs evicted keys from selfTarget and sibling dependency buckets")
+  @SuppressWarnings("unchecked")
+  void execute_mutationInvalidationScrubsAllDependencyBuckets() throws Exception {
+    PipelineIrDocument doc = nativeQueryDoc("scrubApp", "Q1");
+    PipelineResourceIr q1Res = doc.findResource("Q1");
+    q1Res.getStages().getCache().setPresent(true);
+    q1Res.getStages().getCache().setEnabled(true);
+    q1Res.getStages().getCache().setDependencies(List.of("scrubApp/Upd1", "scrubApp/Upd2"));
+
+    PipelineIrDocument q2Doc = nativeQueryDoc("scrubApp", "Q2");
+    PipelineResourceIr q2Res = q2Doc.findResource("Q2");
+    q2Res.getStages().getCache().setPresent(true);
+    q2Res.getStages().getCache().setEnabled(true);
+    q2Res.getStages().getCache().setDependencies(List.of("scrubApp/Upd2"));
+    doc.getResources().add(q2Res);
+
+    PipelineResourceIr upd1Res = nativeUpdateDocFlags("scrubApp", "Upd1", true, false, false).findResource("Upd1");
+    PipelineResourceIr upd2Res = nativeUpdateDocFlags("scrubApp", "Upd2", true, false, false).findResource("Upd2");
+    doc.getResources().add(upd1Res);
+    doc.getResources().add(upd2Res);
+
+    AtomicInteger queryCalls = new AtomicInteger();
+    com.percussion.services.pipeline.sql.IPSPipelineSqlAdapter countingAdapter =
+        new com.percussion.services.pipeline.sql.IPSPipelineSqlAdapter() {
+          @Override
+          public List<Map<String, Object>> query(PSPipelineSqlPlan plan) {
+            int n = queryCalls.incrementAndGet();
+            return List.of(Map.of("NAME", "call-" + n));
+          }
+
+          @Override
+          public int update(PSPipelineSqlPlan plan) {
+            return 1;
+          }
+
+          @Override
+          public int updateAll(List<PSPipelineSqlPlan> plans, String txMode) {
+            return plans != null ? plans.size() : 0;
+          }
+        };
+
+    PSPipelineRuntimeService runtime = new PSPipelineRuntimeService(irService, countingAdapter);
+    runtime.execute(doc, q1Res, PipelineExecuteRequest.ofParams(Map.of("TYPE", "workflow")));
+    runtime.execute(doc, q2Res, PipelineExecuteRequest.ofParams(Map.of("TYPE", "locale")));
+    assertEquals(2, queryCalls.get());
+
+    java.lang.reflect.Field depsField =
+        PSPipelineRuntimeService.class.getDeclaredField("cacheDependencies");
+    depsField.setAccessible(true);
+    Map<String, java.util.Set<?>> deps = (Map<String, java.util.Set<?>>) depsField.get(runtime);
+
+    assertTrue(deps.containsKey("scrubApp:Q1"));
+    assertTrue(deps.containsKey("scrubApp:Q2"));
+    assertTrue(deps.containsKey("scrubApp:Upd1"));
+    assertEquals(2, deps.get("scrubApp:Upd2").size());
+
+    // Mutate Upd1: Q1's key must be scrubbed from scrubApp:Q1 (selfTarget) and scrubApp:Upd2,
+    // while Q2's key in scrubApp:Q2 and scrubApp:Upd2 remains intact.
+    PipelineExecuteRequest updReq = new PipelineExecuteRequest();
+    updReq.setRows(List.of(Map.of("TYPE", "workflow", "NAME", "wf3", "LOOKUPVALUE", "99")));
+    runtime.execute(doc, upd1Res, updReq);
+
+    assertFalse(deps.containsKey("scrubApp:Upd1"), "invalidated target bucket must be removed");
+    assertFalse(deps.containsKey("scrubApp:Q1"), "selfTarget bucket for Q1 must be scrubbed");
+    assertTrue(deps.containsKey("scrubApp:Q2"), "unrelated Q2 selfTarget must remain");
+    assertEquals(1, deps.get("scrubApp:Upd2").size(), "shared Upd2 bucket must retain only Q2 key");
+
+    // Q2 is still a cache hit; Q1 was invalidated and re-queries.
+    runtime.execute(doc, q2Res, PipelineExecuteRequest.ofParams(Map.of("TYPE", "locale")));
+    assertEquals(2, queryCalls.get(), "Q2 must still hit cache after Upd1 mutation");
+    runtime.execute(doc, q1Res, PipelineExecuteRequest.ofParams(Map.of("TYPE", "workflow")));
+    assertEquals(3, queryCalls.get(), "Q1 must miss cache after Upd1 mutation");
+
+    // Mutate Upd2: both Q1 and Q2 depend on Upd2, so all dependency buckets must become empty.
+    runtime.execute(doc, upd2Res, updReq);
+    assertTrue(deps.isEmpty(), "all cacheDependencies buckets must be empty after Upd2 mutation");
+  }
 }
