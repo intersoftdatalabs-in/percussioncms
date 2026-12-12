@@ -20,10 +20,20 @@ Prefer SPA routes/dialogs; when a surface is accepted in React, **delete** its r
 | `editAsset.jsp` / `editTemplate.jsp`                                        | `ContentExplorerShell`                           | Editor SPA wave                           |
 | `users.jsp`                                                                 | `ContentExplorerShell`                           | SPA users / admin                         |
 | `assetPickerModern.jsp` / `pagePickerModern.jsp` / `folderPickerModern.jsp` | `ContentBrowser`                                 | SPA dialogs from openers                  |
-| `folderSecurityModern.jsp`                                                  | `FolderSecurityPanel`                            | Explorer SPA actions                      |
 | `searchModern.jsp`                                                          | `SearchPanel`                                    | SPA search                                |
 | `actionMenuModern.jsp`                                                      | `ActionToolbar`, `ContextMenu`                   | SPA explorer chrome                       |
 | `us7AdvancedModern.jsp`                                                     | Clipboard / wizards / dependency / relationships | SPA advanced tools                        |
+
+## Eliminated (#8075 slice 1)
+
+- `folderSecurityModern.jsp` (app + `cm/pages/app` mirror) **retired**:
+  `FolderSecurityPanel` ships in the Explorer SPA shell
+  (`spa.jsp?entry=explorer` → view-tools security toggle,
+  `explorer-security-panel` / `explorer-security-hint`), covered by
+  `us4-acl.spec.js` SPA tests + `FolderSecurityPanel.test.tsx`.
+  Residual pilot host `FolderSecurityHost.tsx`, its Vitest suite, and the
+  registry entry were removed with the JSPs. Remaining rows above keep
+  their bridges until their own SPA-home slices land.
 
 ## CSS contract
 
