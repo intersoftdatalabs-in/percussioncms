@@ -54,6 +54,12 @@ import {
   toggleStyle,
 } from "./styles";
 import { EXPLORER_MSG } from "./messages";
+import {
+  explorerDragOverAccepts,
+  explorerDropIsCopy,
+  parseExplorerItemDrag,
+  type ExplorerDragItem,
+} from "./explorerDragDrop";
 
 export interface ExplorerTreeProps {
   /** Roots to display (defaults to product root, fetched on first expand). */
@@ -95,6 +101,22 @@ export interface ExplorerTreeProps {
     clientX: number,
     clientY: number,
   ) => void;
+  /**
+   * In-explorer drag-and-drop (#8110). Fired when items are dropped onto
+   * a folder row ({@code targetPath} is that folder). {@code copy} is
+   * true when a modifier key (Ctrl / Cmd / Shift) was held.
+   */
+  onDropItems?: (
+    items: ExplorerDragItem[],
+    targetPath: string,
+    copy: boolean,
+    targetAccessLevel?: string | null,
+  ) => void;
+  /**
+   * OS file drop (#8110). Fired when files from outside the browser are
+   * dropped onto a folder row.
+   */
+  onDropFiles?: (files: File[], targetPath: string) => void;
 }
 
 /**
@@ -800,6 +822,21 @@ export interface ExplorerTreeNodeViewProps {
     clientX: number,
     clientY: number,
   ) => void;
+  /**
+   * In-explorer item drop on this row (#8110). Threaded through
+   * recursion so every depth accepts drops.
+   */
+  onDropItems?: (
+    items: ExplorerDragItem[],
+    targetPath: string,
+    copy: boolean,
+    targetAccessLevel?: string | null,
+  ) => void;
+  /**
+   * OS file drop on this row (#8110). Threaded through recursion so
+   * every depth accepts file uploads.
+   */
+  onDropFiles?: (files: File[], targetPath: string) => void;
 }
 
 /**
@@ -820,6 +857,8 @@ export function ExplorerTreeNodeView({
   inlineCreate = null,
   tabStopKey = null,
   onFolderContextMenu,
+  onDropItems,
+  onDropFiles,
 }: ExplorerTreeNodeViewProps): React.ReactElement {
   const path = folder.path;
   const pathKey = normalizeExplorerTreePathKey(path);
@@ -832,6 +871,58 @@ export function ExplorerTreeNodeView({
   const selected = isExplorerTreeNodeSelected(folder, pathKey, selectedPath);
   const nodeName = explorerSiteDisplayName(folder) || folder.name || "";
   const siteRoot = folderish && isExplorerSiteRootItem(folder);
+  /**
+   * Drop-target highlight (#8110). Local per row so hovering one folder
+   * does not repaint the tree; cleared on leave / drop.
+   */
+  const [dropOver, setDropOver] = useState(false);
+  const dropEnabled = folderish && (onDropItems != null || onDropFiles != null);
+
+  const acceptTreeDragOver = (e: React.DragEvent): boolean => {
+    if (!dropEnabled) {
+      return false;
+    }
+    let types: string[] = [];
+    try {
+      types = Array.from(e.dataTransfer.types ?? []).map((t) => String(t));
+    } catch {
+      types = [];
+    }
+    if (!explorerDragOverAccepts(types)) {
+      return false;
+    }
+    e.preventDefault();
+    e.stopPropagation();
+    try {
+      e.dataTransfer.dropEffect = explorerDropIsCopy(e) ? "copy" : "move";
+    } catch {
+      /* ignore */
+    }
+    return true;
+  };
+
+  const fireTreeDrop = (e: React.DragEvent): void => {
+    e.preventDefault();
+    e.stopPropagation();
+    setDropOver(false);
+    let files: File[] = [];
+    try {
+      files = Array.from(e.dataTransfer.files ?? []);
+    } catch {
+      files = [];
+    }
+    if (files.length > 0 && onDropFiles) {
+      onDropFiles(files, path);
+      return;
+    }
+    if (!onDropItems) {
+      return;
+    }
+    const items = parseExplorerItemDrag(e.dataTransfer);
+    if (items && items.length > 0) {
+      onDropItems(items, path, explorerDropIsCopy(e), folder.accessLevel);
+    }
+  };
 
   /**
    * Keyboard context-menu open (#6826): the context-menu key or
@@ -864,7 +955,33 @@ export function ExplorerTreeNodeView({
         aria-level={depth + 1}
         className="perc-explorer-tree-row"
         tabIndex={tabStopKey != null && pathKey === tabStopKey ? 0 : -1}
-        style={nodeRowStyle(selected, depth)}
+        data-drop-folder-path={folderish ? path : undefined}
+        style={
+          dropOver && folderish
+            ? {
+                ...nodeRowStyle(selected, depth),
+                outline: "2px solid #1a73e8",
+                outlineOffset: "-2px",
+              }
+            : nodeRowStyle(selected, depth)
+        }
+        onDragOver={
+          dropEnabled
+            ? (e) => {
+                if (acceptTreeDragOver(e)) {
+                  setDropOver(true);
+                }
+              }
+            : undefined
+        }
+        onDragLeave={
+          dropEnabled
+            ? () => {
+                setDropOver(false);
+              }
+            : undefined
+        }
+        onDrop={dropEnabled ? (e) => fireTreeDrop(e) : undefined}
         onClick={() => {
           onSelectFolder(path, folder);
           if (siteRoot && !isOpen) {
@@ -942,6 +1059,8 @@ export function ExplorerTreeNodeView({
               inlineCreate={inlineCreate}
               tabStopKey={tabStopKey}
               onFolderContextMenu={onFolderContextMenu}
+              onDropItems={onDropItems}
+              onDropFiles={onDropFiles}
             />
           ))}
       {folderish && isOpen && inlineCreate?.parentKey === pathKey ? (
@@ -1155,6 +1274,8 @@ export function ExplorerTree({
   childrenEpoch = 0,
   onFolderCreated,
   onFolderContextMenu,
+  onDropItems,
+  onDropFiles,
 }: ExplorerTreeProps): React.ReactElement {
   const [expanded, setExpanded] = useState<Record<string, boolean>>(() => ({
     [normalizeExplorerTreePathKey(initialPath)]: true,
@@ -1604,6 +1725,8 @@ export function ExplorerTree({
           inlineCreate={inlineCreate}
           tabStopKey={tabStopKey}
           onFolderContextMenu={onFolderContextMenu}
+          onDropItems={onDropItems}
+          onDropFiles={onDropFiles}
         />
       ))}
       {inlineCreate &&

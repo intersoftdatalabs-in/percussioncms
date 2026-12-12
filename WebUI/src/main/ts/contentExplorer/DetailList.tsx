@@ -550,6 +550,14 @@ import {
   finderDragMimeForItem,
   serializeFinderItemDrag,
 } from "../architecture/landingPageDrop";
+import {
+  EXPLORER_ITEMS_DRAG_MIME,
+  explorerDragOverAccepts,
+  explorerDropIsCopy,
+  parseExplorerItemDrag,
+  serializeExplorerItemDrag,
+  type ExplorerDragItem,
+} from "./explorerDragDrop";
 import { isPreviewableItem } from "./previewItem";
 import { explorerDetailRowIdKey } from "../api/contentExplorer/pathItemId";
 import { canRead, isFolder, sameExplorerItemId } from "./selection";
@@ -719,6 +727,23 @@ export interface DetailListProps {
    * status bar folder count (#6517) without lifting list state.
    */
   onRowCountChange?: (count: number | null) => void;
+  /**
+   * In-explorer drag-and-drop (#8110). Fired when items are dropped onto
+   * a subfolder row ({@code targetPath} is that folder) or onto the
+   * list background ({@code targetPath} is the open folder). {@code copy}
+   * is true when a modifier key (Ctrl / Cmd / Shift) was held.
+   */
+  onDropItems?: (
+    items: ExplorerDragItem[],
+    targetPath: string,
+    copy: boolean,
+    targetAccessLevel?: string | null,
+  ) => void;
+  /**
+   * OS file drop (#8110). Fired when files from outside the browser are
+   * dropped onto a subfolder row or the list background.
+   */
+  onDropFiles?: (files: File[], targetPath: string) => void;
 }
 
 export function DetailList({
@@ -741,6 +766,8 @@ export function DetailList({
   folderDisplayFormats,
   folderAllowedSites,
   onRowCountChange,
+  onDropItems,
+  onDropFiles,
 }: DetailListProps): React.ReactElement {
   const [page, setPage] = useState(0);
   const [data, setData] = useState<PSPagedResult | null>(null);
@@ -758,6 +785,12 @@ export function DetailList({
    * a folder switch.
    */
   const [retryNonce, setRetryNonce] = useState(0);
+  /**
+   * In-explorer drop-target highlight (#8110). Holds the drop key of the
+   * hovered folder row (its path) or the list-background key while a
+   * drag is over it; null when no drag is over the list.
+   */
+  const [dragOverKey, setDragOverKey] = useState<string | null>(null);
   /** Client-side column sort of the loaded page; null keeps server order (#5759). */
   const [sort, setSort] = useState<DetailSortState | null>(null);
   /**
@@ -1031,6 +1064,60 @@ export function DetailList({
   const someVisibleChecked =
     multiSelectEnabled && visibleCheckedCount > 0 && !allVisibleChecked;
 
+  /**
+   * In-explorer drag-and-drop (#8110). Accepts OS files and internal
+   * item drags on folder rows and the list background; the shell owns
+   * validation + transport via {@code onDropItems} / {@code onDropFiles}.
+   */
+  const acceptDetailDragOver = (e: React.DragEvent): boolean => {
+    if (!onDropItems && !onDropFiles) {
+      return false;
+    }
+    let types: string[] = [];
+    try {
+      types = Array.from(e.dataTransfer.types ?? []).map((t) => String(t));
+    } catch {
+      types = [];
+    }
+    if (!explorerDragOverAccepts(types)) {
+      return false;
+    }
+    e.preventDefault();
+    try {
+      e.dataTransfer.dropEffect = explorerDropIsCopy(e) ? "copy" : "move";
+    } catch {
+      /* ignore */
+    }
+    return true;
+  };
+
+  const fireDetailDrop = (
+    e: React.DragEvent,
+    targetPath: string,
+    targetAccessLevel?: string | null,
+  ): void => {
+    e.preventDefault();
+    e.stopPropagation();
+    setDragOverKey(null);
+    let files: File[] = [];
+    try {
+      files = Array.from(e.dataTransfer.files ?? []);
+    } catch {
+      files = [];
+    }
+    if (files.length > 0 && onDropFiles) {
+      onDropFiles(files, targetPath);
+      return;
+    }
+    if (!onDropItems) {
+      return;
+    }
+    const items = parseExplorerItemDrag(e.dataTransfer);
+    if (items && items.length > 0) {
+      onDropItems(items, targetPath, explorerDropIsCopy(e), targetAccessLevel);
+    }
+  };
+
   if (!folderPath) {
     return (
       <div {...detailListRootProps(folderPath, displayFormatId, density)}>
@@ -1117,7 +1204,25 @@ export function DetailList({
     // container, or assistive tech may defer its announcement until the
     // fetch completes (when the region unmounts and the announcement is
     // lost). Busy state lives on the table + pager only.
-    <div {...detailListRootProps(folderPath, displayFormatId, density)}>
+    <div
+      {...detailListRootProps(folderPath, displayFormatId, density)}
+      data-drop-folder-path={folderPath}
+      onDragOver={(e) => {
+        if (onDropItems || onDropFiles) {
+          if (acceptDetailDragOver(e)) {
+            setDragOverKey("__list__");
+          }
+        }
+      }}
+      onDragLeave={() => {
+        setDragOverKey((cur) => (cur === "__list__" ? null : cur));
+      }}
+      onDrop={(e) => {
+        if (onDropItems || onDropFiles) {
+          fireDetailDrop(e, folderPath);
+        }
+      }}
+    >
       <style>{DETAIL_ROW_FOCUS_CSS}</style>
       {/*
         * Page-turn announcement (#7089): stale rows stay mounted while
@@ -1412,8 +1517,17 @@ export function DetailList({
                 data-finder-mime={
                   visible ? finderDragMimeForItem(item) : undefined
                 }
+                data-drop-folder-path={folderish ? item.path : undefined}
                 draggable={visible}
-                style={rowStyle(selected)}
+                style={
+                  folderish && dragOverKey === item.path
+                    ? {
+                        ...rowStyle(selected),
+                        outline: "2px solid #1a73e8",
+                        outlineOffset: "-2px",
+                      }
+                    : rowStyle(selected)
+                }
                 role="row"
                 aria-rowindex={rowIndex + 1}
                 aria-selected={selected}
@@ -1423,6 +1537,33 @@ export function DetailList({
                     e.preventDefault();
                     return;
                   }
+                  // Multi-drag: when the dragged row is checked, drag the
+                  // whole checked set (#8110); otherwise just this row.
+                  const dragSources =
+                    multiSelectEnabled && isChecked
+                      ? sortedChildren.filter(
+                          (child) =>
+                            multiSelected.has(explorerDetailRowIdKey(child)) &&
+                            canRead(child),
+                        )
+                      : [item];
+                  const dragPayload = dragSources.map((source) => ({
+                    id: source.id,
+                    name: source.name,
+                    path: source.path,
+                    type: source.type,
+                    category: source.category,
+                  }));
+                  try {
+                    e.dataTransfer.setData(
+                      EXPLORER_ITEMS_DRAG_MIME,
+                      serializeExplorerItemDrag(dragPayload),
+                    );
+                  } catch {
+                    /* ignore */
+                  }
+                  // Single-item Finder MIME + text/plain stay for compat
+                  // (the architecture landing-page drop reads one payload).
                   const mime = finderDragMimeForItem(item);
                   const payload = serializeFinderItemDrag({
                     id: item.id,
@@ -1433,8 +1574,32 @@ export function DetailList({
                   });
                   e.dataTransfer.setData(mime, payload);
                   e.dataTransfer.setData("text/plain", payload);
-                  e.dataTransfer.effectAllowed = "copy";
+                  e.dataTransfer.effectAllowed = "copyMove";
                 }}
+                onDragOver={
+                  folderish && (onDropItems || onDropFiles)
+                    ? (e) => {
+                        e.stopPropagation();
+                        if (acceptDetailDragOver(e)) {
+                          setDragOverKey(item.path);
+                        }
+                      }
+                    : undefined
+                }
+                onDragLeave={
+                  folderish
+                    ? () => {
+                        setDragOverKey((cur) =>
+                          cur === item.path ? null : cur,
+                        );
+                      }
+                    : undefined
+                }
+                onDrop={
+                  folderish && (onDropItems || onDropFiles)
+                    ? (e) => fireDetailDrop(e, item.path, item.accessLevel)
+                    : undefined
+                }
                 onClick={() => visible && onSelectItem(item)}
                 onDoubleClick={() => visible && onActivateItem?.(item)}
                 onContextMenu={(e) => {

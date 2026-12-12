@@ -1,0 +1,288 @@
+/*
+ * Copyright (c) 2026 Intersoft Data Labs, Inc.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ *
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import type { ReactElement } from "react";
+import { describe, expect, it } from "vitest";
+import { BootstrapProvider } from "../../../main/ts/app/bootstrap/BootstrapContext";
+import type { SpaBootstrap } from "../../../main/ts/app/bootstrap/types";
+import { ContentExplorerShell } from "../../../main/ts/contentExplorer/ContentExplorerShell";
+import {
+  EXPLORER_ITEMS_DRAG_MIME,
+  serializeExplorerItemDrag,
+} from "../../../main/ts/contentExplorer/explorerDragDrop";
+import { renderA11yGate } from "./a11y";
+import { mockFetch } from "./setup";
+
+const DRAG_DROP_ROUND_TRIP_TIMEOUT = 15_000;
+const DRAG_DROP_TEST_TIMEOUT = 30_000;
+
+const adminBootstrap: SpaBootstrap = {
+  userName: "Admin",
+  locale: "en-us",
+  entry: "explorer",
+  isAdmin: true,
+  isDesigner: false,
+  isWidgetBuilderActive: false,
+  allowExternalAvatarFetch: true,
+};
+
+function renderShell(ui: ReactElement) {
+  return render(
+    <BootstrapProvider value={adminBootstrap}>{ui}</BootstrapProvider>,
+  );
+}
+
+const FILE_ITEM = {
+  id: "dd-file-1",
+  path: "/Assets/drag_src/item1",
+  name: "item1",
+  type: "percFileAsset",
+  category: "asset",
+  accessLevel: "WRITE" as const,
+  folderPath: "/Assets/drag_src",
+  leaf: true,
+};
+
+const DST_FOLDER = {
+  id: "dd-dst",
+  path: "/Assets/drag_src/dst",
+  name: "dst",
+  type: "folder",
+  category: "folder",
+  accessLevel: "WRITE" as const,
+  folderPath: "/Assets/drag_src",
+};
+
+function mockExplorerBackend(calls: {
+  move: string[];
+  copy: string[];
+  upload: string[];
+}) {
+  return mockFetch(async (input) => {
+    const url = typeof input === "string" ? input : (input as Request).url;
+    if (url.includes("/rest/folders/move/")) {
+      calls.move.push(url);
+      return new Response(JSON.stringify({ message: "Moved OK" }), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      });
+    }
+    if (url.includes("/rest/folders/copy/")) {
+      calls.copy.push(url);
+      return new Response(JSON.stringify({ message: "Copied OK" }), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      });
+    }
+    if (url.includes("uploadAssetFile")) {
+      calls.upload.push(url);
+      return new Response(JSON.stringify({ result: "dropped.png" }), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      });
+    }
+    const kids = [FILE_ITEM, DST_FOLDER];
+    if (url.includes("paginatedFolder") || url.includes("/folder/")) {
+      return new Response(
+        JSON.stringify({
+          PagedItemList: {
+            childrenInPage: kids,
+            childrenCount: kids.length,
+            startIndex: 0,
+          },
+          PathItem: kids,
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } },
+      );
+    }
+    return new Response("{}", {
+      status: 200,
+      headers: { "Content-Type": "application/json" },
+    });
+  });
+}
+
+function renderDragShell() {
+  return renderShell(
+    <ContentExplorerShell
+      initialPath="/Assets/drag_src"
+      loadDisplayFormats={async () => []}
+      loadMenuActions={async () => []}
+      loadWorkflowMenuActions={async () => null}
+      listViews={async () => []}
+      actionHandlers={{}}
+    />,
+  );
+}
+
+function itemDropTransfer(path: string, name = "item1") {
+  const payload = serializeExplorerItemDrag([
+    {
+      id: "dd-file-1",
+      name,
+      path,
+      type: "percFileAsset",
+      category: "asset",
+    },
+  ]);
+  return {
+    types: [EXPLORER_ITEMS_DRAG_MIME],
+    getData: (format: string) =>
+      format === EXPLORER_ITEMS_DRAG_MIME ? payload : "",
+    files: [] as File[],
+  };
+}
+
+describe("ContentExplorerShell drag-and-drop (#8110)", () => {
+  it("moves a list item onto a tree folder and refreshes", { timeout: DRAG_DROP_TEST_TIMEOUT }, async () => {
+    const calls = { move: [] as string[], copy: [] as string[], upload: [] as string[] };
+    mockExplorerBackend(calls);
+    const { container } = renderDragShell();
+
+    await screen.findByTestId("detail-row-dd-file-1", undefined, {
+      timeout: DRAG_DROP_ROUND_TRIP_TIMEOUT,
+    });
+    const treeRow = await screen.findByTestId(
+      "tree-node-/Assets/drag_src/dst",
+      undefined,
+      { timeout: DRAG_DROP_ROUND_TRIP_TIMEOUT },
+    );
+    const dropTarget = treeRow.querySelector('[role="treeitem"]') ?? treeRow;
+    fireEvent.drop(dropTarget, {
+      dataTransfer: itemDropTransfer("/Assets/drag_src/item1"),
+    });
+
+    await waitFor(
+      () => {
+        expect(
+          calls.move.some((u) => u.includes("/rest/folders/move/item")),
+        ).toBe(true);
+      },
+      { timeout: DRAG_DROP_ROUND_TRIP_TIMEOUT },
+    );
+    const banner = await screen.findByTestId("explorer-drop-result", undefined, {
+      timeout: DRAG_DROP_ROUND_TRIP_TIMEOUT,
+    });
+    expect(banner).toHaveAttribute("data-outcome", "success");
+    expect(banner).toHaveTextContent(/Moved 1 item\(s\) to \/Assets\/drag_src\/dst/);
+    await renderA11yGate(container);
+  });
+
+  it("copies onto a tree folder when Ctrl is held", { timeout: DRAG_DROP_TEST_TIMEOUT }, async () => {
+    const calls = { move: [] as string[], copy: [] as string[], upload: [] as string[] };
+    mockExplorerBackend(calls);
+    const { container } = renderDragShell();
+
+    await screen.findByTestId("detail-row-dd-file-1", undefined, {
+      timeout: DRAG_DROP_ROUND_TRIP_TIMEOUT,
+    });
+    const treeRow = await screen.findByTestId(
+      "tree-node-/Assets/drag_src/dst",
+      undefined,
+      { timeout: DRAG_DROP_ROUND_TRIP_TIMEOUT },
+    );
+    const dropTarget = treeRow.querySelector('[role="treeitem"]') ?? treeRow;
+    // jsdom has no DragEvent constructor and testing-library only
+    // special-cases dataTransfer: a ctrlKey passed through fireEvent init
+    // is silently dropped, so define it on the event (browsers deliver
+    // the real modifier on the native event).
+    const copyEvent = new Event("drop", {
+      bubbles: true,
+      cancelable: true,
+    });
+    Object.defineProperty(copyEvent, "ctrlKey", { value: true });
+    Object.defineProperty(copyEvent, "dataTransfer", {
+      value: itemDropTransfer("/Assets/drag_src/item1"),
+    });
+    fireEvent(dropTarget, copyEvent);
+
+    await waitFor(
+      () => {
+        expect(
+          calls.copy.some((u) => u.includes("/rest/folders/copy/item")),
+        ).toBe(true);
+      },
+      { timeout: DRAG_DROP_ROUND_TRIP_TIMEOUT },
+    );
+    expect(calls.move).toEqual([]);
+    const banner = await screen.findByTestId("explorer-drop-result", undefined, {
+      timeout: DRAG_DROP_ROUND_TRIP_TIMEOUT,
+    });
+    expect(banner).toHaveAttribute("data-outcome", "success");
+    await renderA11yGate(container);
+  });
+
+  it("rejects a drop onto the item's own folder with no POST", { timeout: DRAG_DROP_TEST_TIMEOUT }, async () => {
+    const calls = { move: [] as string[], copy: [] as string[], upload: [] as string[] };
+    mockExplorerBackend(calls);
+    const { container } = renderDragShell();
+
+    await screen.findByTestId("detail-row-dd-file-1", undefined, {
+      timeout: DRAG_DROP_ROUND_TRIP_TIMEOUT,
+    });
+    const list = await screen.findByTestId("detail-list", undefined, {
+      timeout: DRAG_DROP_ROUND_TRIP_TIMEOUT,
+    });
+    fireEvent.drop(list, {
+      dataTransfer: itemDropTransfer("/Assets/drag_src/item1"),
+    });
+
+    const banner = await screen.findByTestId("explorer-drop-result", undefined, {
+      timeout: DRAG_DROP_ROUND_TRIP_TIMEOUT,
+    });
+    expect(banner).toHaveAttribute("data-outcome", "none");
+    expect(banner).toHaveTextContent(/already in this folder/);
+    expect(calls.move).toEqual([]);
+    expect(calls.copy).toEqual([]);
+    await renderA11yGate(container);
+  });
+
+  it("uploads an OS file dropped onto a tree folder", { timeout: DRAG_DROP_TEST_TIMEOUT }, async () => {
+    const calls = { move: [] as string[], copy: [] as string[], upload: [] as string[] };
+    mockExplorerBackend(calls);
+    const { container } = renderDragShell();
+
+    const treeRow = await screen.findByTestId(
+      "tree-node-/Assets/drag_src/dst",
+      undefined,
+      { timeout: DRAG_DROP_ROUND_TRIP_TIMEOUT },
+    );
+    const dropTarget = treeRow.querySelector('[role="treeitem"]') ?? treeRow;
+    const file = new File(["hello"], "dropped.png", { type: "image/png" });
+    fireEvent.drop(dropTarget, {
+      dataTransfer: {
+        types: ["Files"],
+        getData: () => "",
+        files: [file],
+      },
+    });
+
+    await waitFor(
+      () => {
+        expect(calls.upload).toHaveLength(1);
+      },
+      { timeout: DRAG_DROP_ROUND_TRIP_TIMEOUT },
+    );
+    const banner = await screen.findByTestId("explorer-drop-result", undefined, {
+      timeout: DRAG_DROP_ROUND_TRIP_TIMEOUT,
+    });
+    expect(banner).toHaveAttribute("data-outcome", "success");
+    expect(banner).toHaveTextContent(/Uploaded 1 file\(s\) to \/Assets\/drag_src\/dst/);
+    await renderA11yGate(container);
+  });
+});

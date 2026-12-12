@@ -245,6 +245,22 @@ export const EXPLORER_MSG = {
     "perc.ui.explorer@No pages or assets were moved",
   MULTI_MOVE_SKIPPED: "perc.ui.explorer@Skipped folders: {names}",
   MULTI_MOVE_FAILURES: "perc.ui.explorer@Move failed for: {details}",
+  /** In-explorer drag-and-drop move/copy + OS file upload (#8110 / parent #4530). */
+  DROP_STATUS_REGION: "perc.ui.explorer@Drag and drop status",
+  DROP_INVALID_SELF:
+    "perc.ui.explorer@That drop would not move anything: the item is already in this folder",
+  DROP_INVALID_DESCENDANT:
+    "perc.ui.explorer@Cannot move a folder into itself or one of its subfolders: {path}",
+  DROP_INVALID_READONLY:
+    "perc.ui.explorer@You do not have permission to add items to {path}",
+  DROP_INVALID_EMPTY: "perc.ui.explorer@Nothing to drop",
+  DROP_UPLOAD_SUCCESS:
+    "perc.ui.explorer@Uploaded {count} file(s) to {path}",
+  DROP_UPLOAD_PARTIAL:
+    "perc.ui.explorer@Uploaded {count} file(s) to {path}; some files failed and were not uploaded",
+  DROP_UPLOAD_NONE:
+    "perc.ui.explorer@No files were uploaded",
+  DROP_UPLOAD_FAILURES: "perc.ui.explorer@Upload failed for: {details}",
   MULTI_RECYCLE: "perc.ui.explorer@Recycle selected",
   MULTI_RECYCLE_CONFIRM:
     "perc.ui.explorer@Recycle the checked items? Folders in the selection are skipped.",

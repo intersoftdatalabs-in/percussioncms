@@ -1108,6 +1108,37 @@ not reported as full success. A selection that is only folders moves nothing.
 This is not single-item **Move** of a folder, not **Copy selected to folder**,
 and not clipboard cut-and-paste.
 
+### Drag and drop move, copy, and file upload
+
+Drag one or more rows from the detail list and drop them onto a folder in the
+**folder tree** (or onto a subfolder row in the detail list) to move them there.
+Hold **Ctrl** (Windows/Linux) or **Cmd** (macOS), or **Shift**, while dropping
+to **copy** instead of moving. When the dragged row is checked, the whole
+checked set moves or copies together; otherwise just that row. Dropping onto
+the list background targets the open folder.
+
+Moves use the same calls as the dialogs: pages, files, and assets post
+`POST /rest/folders/move/item` (`MoveFolderItem`), folders post
+`POST /rest/folders/move/folder`. Copies post `POST /rest/folders/copy/item`
+and `POST /rest/folders/copy/folder` (`CopyFolderItemRequest`), with the same
+server-uniquified folder names on conflict. After anything lands, the tree and
+the list refresh without a manual **Refresh**.
+
+You can also drop **files from your computer** onto a folder to upload them
+there (multipart upload, image files are stored as image assets and other files
+as file assets). Each file reports on its own: **403** (not allowed), **404**
+(missing folder), and **409** (name conflict) name the file and are not
+reported as full success — a batch where some files failed is a partial
+result, never a success.
+
+Invalid drops are rejected before anything is sent: dropping an item onto its
+own folder (or a folder onto itself or one of its subfolders) explains that
+nothing would move, and dropping onto a folder you cannot write to names that
+folder. Every drop reports through one status region under the toolbars:
+success is a polite announcement, rejections and partial failures are alerts.
+This is not clipboard cut-and-paste, not **Site Copy**, and not bulk upload
+from Home.
+
 ### Recycle selected items
 
 **Content → Recycle selected** is enabled after you check one or more rows in

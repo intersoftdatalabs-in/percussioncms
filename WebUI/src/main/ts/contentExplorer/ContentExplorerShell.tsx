@@ -94,6 +94,7 @@ import {
   deleteFolderItem,
   findItemById,
   findItemByPath,
+  moveFolder,
   moveFolderItem,
   purgeRecycledItem,
   restoreRecycledItem,
@@ -307,6 +308,15 @@ import {
   multiCopyOutcome,
   type MultiFolderCopyOutcome,
 } from "./multiFolderCopy";
+import {
+  formatExplorerDropRejection,
+  runExplorerDropCopy,
+  runExplorerDropMove,
+  runExplorerDropUpload,
+  validateExplorerDrop,
+  type ExplorerDragItem,
+} from "./explorerDragDrop";
+import { uploadAssetFile } from "../api/dashboard/shellGadgetsApi";
 import {
   formatMultiFolderMoveStatus,
   moveCheckedItemsToFolder,
@@ -1339,6 +1349,15 @@ function ContentExplorerShellInner({
     text: string;
     outcome: MultiFolderMoveOutcome;
   } | null>(null);
+  /**
+   * Drag-and-drop operation report (#8110). One live region for item
+   * move/copy drops and OS file upload drops; success announces
+   * politely, rejections and partial failures assertively.
+   */
+  const [dropStatus, setDropStatus] = useState<{
+    text: string;
+    outcome: "success" | "partial" | "none";
+  } | null>(null);
   const [multiRecycleOpen, setMultiRecycleOpen] = useState(false);
   const [multiRecycleStatus, setMultiRecycleStatus] = useState<{
     text: string;
@@ -1457,6 +1476,125 @@ function ContentExplorerShellInner({
     handleRefreshList();
     handleRefreshFolderTree();
   }, [handleRefreshList, handleRefreshFolderTree]);
+
+  /**
+   * In-explorer item drop (#8110). Validates the target (self /
+   * descendant / read-only rejection with accessible feedback), then
+   * routes to the existing move or copy transports. Modifier-key drops
+   * copy; plain drops move. Refreshes list + tree when anything landed.
+   */
+  const handleDropItems = useCallback(
+    (
+      items: ExplorerDragItem[],
+      targetPath: string,
+      copy: boolean,
+      targetAccessLevel?: string | null,
+    ) => {
+      const target = (targetPath ?? "").trim();
+      const validation = validateExplorerDrop(items, {
+        targetPath: target,
+        targetAccessLevel,
+      });
+      if (!validation.ok) {
+        setDropStatus({
+          text: formatExplorerDropRejection(validation.reason, target),
+          outcome: "none",
+        });
+        return;
+      }
+      if (copy) {
+        void runExplorerDropCopy(
+          items,
+          target,
+          {
+            copyItem: (sourcePath, targetFolderPath) =>
+              copyFolderItem({ sourcePath, targetPath: targetFolderPath }),
+            copyFolder: (sourcePath, targetFolderPath) =>
+              copyFolder({ sourcePath, targetPath: targetFolderPath }),
+          },
+        ).then(
+          (result) => {
+            setDropStatus({
+              text: formatMultiFolderCopyStatus(result, target),
+              outcome: multiCopyOutcome(result),
+            });
+            if (result.copiedNames.length > 0) {
+              handleRefreshListAndTree();
+            }
+          },
+          (err: unknown) => {
+            setDropStatus({
+              text: formatApiError(err, message(EXPLORER_MSG.DROP_INVALID_EMPTY)),
+              outcome: "none",
+            });
+          },
+        );
+        return;
+      }
+      void runExplorerDropMove(
+        items,
+        target,
+        {
+          moveItem: (sourcePath, targetFolderPath) =>
+            moveFolderItem({ sourcePath, targetPath: targetFolderPath }),
+          moveFolder: (sourcePath, targetFolderPath) =>
+            moveFolder({ sourcePath, targetPath: targetFolderPath }),
+        },
+      ).then(
+        (result) => {
+          setDropStatus({
+            text: formatMultiFolderMoveStatus(result, target),
+            outcome: multiMoveOutcome(result),
+          });
+          if (result.movedNames.length > 0) {
+            handleRefreshListAndTree();
+          }
+        },
+        (err: unknown) => {
+          setDropStatus({
+            text: formatApiError(err, message(EXPLORER_MSG.DROP_INVALID_EMPTY)),
+            outcome: "none",
+          });
+        },
+      );
+    },
+    [handleRefreshListAndTree],
+  );
+
+  /**
+   * OS file drop (#8110). Uploads each file into the target folder via
+   * the bulk-upload transport; 403 / 404 / 409 failures are named per
+   * file and a partial batch never reads as success.
+   */
+  const handleDropFiles = useCallback(
+    (files: File[], targetPath: string) => {
+      const target = (targetPath ?? "").trim();
+      if (!target || files.length === 0) {
+        setDropStatus({
+          text: message(EXPLORER_MSG.DROP_INVALID_EMPTY),
+          outcome: "none",
+        });
+        return;
+      }
+      void runExplorerDropUpload(files, target, (file, folder) =>
+        uploadAssetFile({ file, folder }),
+      ).then(
+        (result) => {
+          setDropStatus({ text: result.text, outcome: result.outcome });
+          if (result.outcome !== "none") {
+            handleRefreshListAndTree();
+          }
+        },
+        (err: unknown) => {
+          setDropStatus({
+            text: formatApiError(err, message(EXPLORER_MSG.DROP_INVALID_EMPTY)),
+            outcome: "none",
+          });
+        },
+      );
+    },
+    [handleRefreshListAndTree],
+  );
 
   const stockReducedHandlers = useMemo(() => defaultReducedActionHandlers(), []);
 
@@ -5053,6 +5191,23 @@ function ContentExplorerShellInner({
           }
         />
       ) : null}
+      {dropStatus ? (
+        <div
+          data-testid="explorer-drop-result"
+          data-outcome={dropStatus.outcome}
+          role={dropStatus.outcome === "success" ? "status" : "alert"}
+          aria-live={dropStatus.outcome === "success" ? "polite" : "assertive"}
+          aria-label={message(EXPLORER_MSG.DROP_STATUS_REGION)}
+          style={{
+            gridColumn: "1 / -1",
+            padding: "8px 12px",
+            background: dropStatus.outcome === "success" ? "#ecfdf5" : "#fef2f2",
+            color: "#0f172a",
+          }}
+        >
+          {dropStatus.text}
+        </div>
+      ) : null}
       <div
         style={navColumnStyle}
         data-testid="explorer-nav"
@@ -5071,6 +5226,9 @@ function ContentExplorerShellInner({
           // Tree folder right-click / Shift+F10 (#6826): folder-scoped
           // server catalog menu, same popup as detail-row right-click.
           onFolderContextMenu={handleTreeFolderContextMenu}
+          // Tree folder drag-and-drop move/copy + OS file upload (#8110).
+          onDropItems={handleDropItems}
+          onDropFiles={handleDropFiles}
         />
         <ViewsCatalogTree
           listViews={listViews}
@@ -5123,6 +5281,10 @@ function ContentExplorerShellInner({
           folderAllowedSites={savedFolderAllowedSites}
           itemWorkflows={savedItemWorkflows}
           onRowCountChange={setFolderRowCount}
+          // Detail-list drag-and-drop move/copy + OS file upload (#8110):
+          // subfolder rows and the list background are drop targets.
+          onDropItems={handleDropItems}
+          onDropFiles={handleDropFiles}
         />
       )}
       {hasOpenSidePanel ? (
