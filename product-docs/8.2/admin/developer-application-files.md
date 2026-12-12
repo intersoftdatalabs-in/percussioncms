@@ -11,8 +11,10 @@ tags: [admin, developer, application-files]
 
 **Developer → Application Files** browses **CMS/resource files under a catalog XML
 application** (Workbench System Design → CMS / Resource File tree). Admins can
-**pick an application**, **open a relative file**, **Lock**, **edit the UTF-8
-body** (or **Download / Replace** a binary body), **Save file**, **Unlock**,
+**pick an application**, **open a relative file**, click **Edit** (acquires
+the design lock), **edit the UTF-8 body** (or **Download / Replace** a binary
+body), **Save** (persists and releases the lock) or **Cancel** (discards and
+releases the lock),
 **create/delete folders**, and **rename/move** files or folders. Paths are always
 relative under the application root — clients never supply an absolute filesystem
 path.

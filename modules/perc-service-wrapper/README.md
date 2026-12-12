@@ -64,7 +64,7 @@ removal until ops signs off init.d deprecation (GH-1976) after dual-ship soak
 
 ## Building
 
-From this module directory (JDK 21, repo Maven wrapper):
+From this module directory (JDK 25, repo Maven wrapper):
 
 ```bash
 ../../mvnw clean install

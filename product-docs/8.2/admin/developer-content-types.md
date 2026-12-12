@@ -39,7 +39,8 @@ Workbench-equivalent `ItemDefData` design XML with Admin
 `POST /services/contenttypes/import` (CD-14; create only; duplicate name **409**;
 invalid XML **400**; the new object's create lock is released and existing types
 are not stolen). This chrome includes **export** (detail **Export XML**) and **create-only import**
-(catalog **Import XML**). After a held **Lock**, operators can **rename** the type
+(catalog **Import XML**). After clicking **Edit** to hold the design lock,
+operators can **rename** the type
 (detail **Rename content type**), **add** and **delete local fields** from Content
 Type detail (see **Local fields** below).
 The add call creates the backend column **before** the content editor application is
@@ -206,7 +207,8 @@ Admins rename a type from Developer Content Type **detail** after holding the
 design-session lock. **Save** does **not** change the internal
 name (bulk `PUT /services/contenttypes/{idOrName}` still does not rename).
 
-1. Open the type and click **Lock**. the lock icon shows the locked state.
+1. Open the type and click **Edit** to acquire the design lock (the lock-status
+   icon shows the locked state).
 2. Change **Name** (letters, digits, underscore, and period; no spaces) and
    click **Rename content type**. The product calls
    `PUT /services/contenttypes/{idOrName}/name` (Jackson root `ContentTypeName`)
@@ -699,12 +701,12 @@ This is expression **text**, not the Workbench visual rule builder. Item-exit
 apply-when remains a separate surface.
 
 Locks expire after **30 minutes**. If Save fails because the lock expired,
-click **Lock** again and retry.
+click **Edit** again and retry.
 
 ### Journey D trial — extension field rule
 
 The extension-field-rule journey trial (parent #1690) registers an
-extension validation rule on a trial type: **Lock**, add an `ext:` line
+extension validation rule on a trial type: click **Edit**, add an `ext:` line
 (for example `ext:Java/global/percussion/generic/sys_ToUpperCase` — the
 server builds a `PSExtensionRef` from the line, so the
 `handler/context/name` shape is required and a bare class name is a
@@ -757,13 +759,13 @@ Automated H2 surface coverage lives in
 The **Enabled** checkbox on Developer Content Type detail controls whether the
 type is available for runtime use.
 
-1. Hold the design-session **Lock**. The checkbox is read-only until you do.
+1. Click **Edit** to hold the design-session lock. The checkbox is read-only until you do.
 2. Toggle **Enabled**, then **Save**. The SPA calls
    `PUT /services/contenttypes/{idOrName}/enabled` (Jackson root
    `ContentTypeEnabled`) while the lock is still held.
 3. A following `GET /services/contenttypes/{idOrName}` reflects the new
    `enabled` value.
-4. If another user already holds the lock, **Lock** returns **409**. The
+4. If another user already holds the lock, **Edit** returns **409**. The
    product does **not** steal the lock, Save stays disabled, and **Enabled**
    remains read-only.
 
@@ -788,10 +790,11 @@ exists) and **409** when the SPA maps a duplicate/reserved conflict.
 ## Delete a content type
 
 Admins delete a type from Developer Content Type **detail** after holding the
-design-session lock. The catalog **Delete** control stays disabled until **Lock**
-succeeds. The product does **not** steal another user's lock.
+design-session lock. The **Delete content type** control stays disabled until
+**Edit** acquires the lock. The product does **not** steal another user's lock.
 
-1. Open the type and click **Lock**. the lock icon shows the locked state.
+1. Open the type and click **Edit** to acquire the design lock (the lock-status
+   icon shows the locked state).
 2. Click **Delete content type** and confirm in the in-app dialog (not a
    browser prompt). The product calls
    `DELETE /services/contenttypes/{idOrName}`. Success is **204**; the catalog
@@ -799,7 +802,7 @@ succeeds. The product does **not** steal another user's lock.
    **404**.
 3. Without a lock, Delete stays **disabled**. An unlocked REST `DELETE` is
    **409** and does not acquire the lock.
-4. If another user already holds the lock, **Lock** and **Delete** are **409**.
+4. If another user already holds the lock, **Edit** and **Delete** are **409**.
    The lock is not stolen.
 5. Types that still have dependents fail with **400**. The product does **not**
    cascade-delete items. Non-Admin callers are **403**.

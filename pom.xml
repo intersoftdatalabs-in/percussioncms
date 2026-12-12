@@ -288,16 +288,15 @@
         <!-- minify-maven-plugin and other plugins; Dependabot #213 -->
         <plexus.utils.version>4.1.0</plexus.utils.version>
         <poi.version>5.4.0</poi.version>
-        <!-- #1500 external PostgreSQL repository backend (org.postgresql:postgresql, Java 21) -->
+        <!-- #1500 external PostgreSQL repository backend (org.postgresql:postgresql, Java 25) -->
         <postgresql.version>42.7.13</postgresql.version>
         <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
         <project.reporting.outputEncoding>UTF-8</project.reporting.outputEncoding>
         <quartz.version>2.5.2</quartz.version>
         <!-- RDF4J 4.x only. Semargl 0.7 RDFa is binary-incompatible with RDF4J 5
-             (RDFaParserSettings → NoSuchFieldError). RDF4J 6.x requires Java 25;
-             product baseline is Java 21. Dependabot #4493/#4504 (4.3.16 → 6.1.0)
-             broke maven-plugin-plugin descriptor generation (class file major 69)
-             and would fail at runtime on JDK 21. Stay on 4.3.x; majors frozen in
+             (RDFaParserSettings → NoSuchFieldError). RDF4J 6.x requires Java 25
+             and broke maven-plugin-plugin descriptor generation (class file major 69)
+             in Dependabot #4493/#4504 (4.3.16 → 6.1.0). Stay on 4.3.x; majors frozen in
              .github/dependabot.yml. 4.3.16 is the last 4.x line. -->
         <rdf4j.version>4.3.16</rdf4j.version>
         <rome.version>2.1.0</rome.version>
