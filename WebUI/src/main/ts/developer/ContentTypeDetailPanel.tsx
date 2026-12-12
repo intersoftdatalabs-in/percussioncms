@@ -185,7 +185,7 @@ const smallBtnStyle: React.CSSProperties = {
   cursor: "pointer",
 };
 
-type FieldDraft = {
+export type FieldDraft = {
   name: string;
   fieldSet: string;
   searchable: boolean;
@@ -238,7 +238,7 @@ function contentTypeFields(detail: ContentTypeDetail | null | undefined): Conten
   return normalizeContentTypeFields(detail?.fields);
 }
 
-type ContentTypeFieldPatch = {
+export type ContentTypeFieldPatch = {
   name: string;
   fieldSet?: string;
   searchable?: boolean;
@@ -288,7 +288,59 @@ function isFieldDraftPatchNeeded(
   );
 }
 
-function toContentTypeFieldPatch(
+function applySharedFieldPatchFlags(
+  patch: ContentTypeFieldPatch,
+  draft: FieldDraft,
+  initial: FieldDraft | undefined,
+): void {
+  if (!initial || initial.includeInMultiFieldQuery !== draft.includeInMultiFieldQuery) {
+    patch.includeInMultiFieldQuery = draft.includeInMultiFieldQuery;
+  }
+}
+
+function applyLocalFieldTextPatch(
+  patch: ContentTypeFieldPatch,
+  draft: FieldDraft,
+  initial: FieldDraft,
+): void {
+  if (initial.label !== draft.label) {
+    patch.label = draft.label.trim();
+  }
+  if (initial.defaultValue !== draft.defaultValue) {
+    patch.defaultValue = draft.defaultValue;
+  }
+  if (
+    initial.mimeTypeMode !== draft.mimeTypeMode ||
+    initial.mimeTypeValue !== draft.mimeTypeValue
+  ) {
+    patch.mimeTypeMode = draft.mimeTypeMode;
+    patch.mimeTypeValue = draft.mimeTypeValue;
+  }
+  if (initial.mnemonic !== draft.mnemonic) {
+    patch.mnemonic = draft.mnemonic;
+  }
+  if (initial.errorLabel !== draft.errorLabel) {
+    patch.errorLabel = draft.errorLabel;
+  }
+}
+
+function applyLocalFieldVisibilityPatch(
+  patch: ContentTypeFieldPatch,
+  draft: FieldDraft,
+  initial: FieldDraft,
+): void {
+  if (initial.showInSummary !== draft.showInSummary) {
+    patch.showInSummary = draft.showInSummary;
+  }
+  if (initial.showInPreview !== draft.showInPreview) {
+    patch.showInPreview = draft.showInPreview;
+  }
+  if (initial.showClearBinary !== draft.showClearBinary) {
+    patch.showClearBinary = draft.showClearBinary;
+  }
+}
+
+export function toContentTypeFieldPatch(
   draft: FieldDraft,
   initial: FieldDraft | undefined,
 ): ContentTypeFieldPatch {
@@ -300,38 +352,10 @@ function toContentTypeFieldPatch(
   if (draft.fieldSet) {
     patch.fieldSet = draft.fieldSet;
   }
-  if (!initial || initial.includeInMultiFieldQuery !== draft.includeInMultiFieldQuery) {
-    patch.includeInMultiFieldQuery = draft.includeInMultiFieldQuery;
-  }
+  applySharedFieldPatchFlags(patch, draft, initial);
   if (draft.local && initial) {
-    if (initial.label !== draft.label) {
-      patch.label = draft.label.trim();
-    }
-    if (initial.defaultValue !== draft.defaultValue) {
-      patch.defaultValue = draft.defaultValue;
-    }
-    if (
-      initial.mimeTypeMode !== draft.mimeTypeMode ||
-      initial.mimeTypeValue !== draft.mimeTypeValue
-    ) {
-      patch.mimeTypeMode = draft.mimeTypeMode;
-      patch.mimeTypeValue = draft.mimeTypeValue;
-    }
-    if (initial.mnemonic !== draft.mnemonic) {
-      patch.mnemonic = draft.mnemonic;
-    }
-    if (initial.errorLabel !== draft.errorLabel) {
-      patch.errorLabel = draft.errorLabel;
-    }
-    if (initial.showInSummary !== draft.showInSummary) {
-      patch.showInSummary = draft.showInSummary;
-    }
-    if (initial.showInPreview !== draft.showInPreview) {
-      patch.showInPreview = draft.showInPreview;
-    }
-    if (initial.showClearBinary !== draft.showClearBinary) {
-      patch.showClearBinary = draft.showClearBinary;
-    }
+    applyLocalFieldTextPatch(patch, draft, initial);
+    applyLocalFieldVisibilityPatch(patch, draft, initial);
   }
   return patch;
 }
