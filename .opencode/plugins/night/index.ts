@@ -52,7 +52,7 @@ export interface QuotaMarker {
 /**
  * Cross-provider fallbacks when `google-ai-plan` quota is met or the
  * provider is unavailable on the host. Editing phases fall back to Muse Spark;
- * triage falls back to Iceman free.
+ * triage falls back to Muse Ember 1.1 Free.
  */
 export const GOOGLE_PLAN_FALLBACK_MODELS: Readonly<Record<string, FallbackModelSpec>> = {
   work: { providerID: "opencode-go", id: FALLBACK_WORK_MODEL_ID, variant: "medium" },
@@ -60,7 +60,7 @@ export const GOOGLE_PLAN_FALLBACK_MODELS: Readonly<Record<string, FallbackModelS
   "pr-follow-up": { providerID: "opencode-go", id: FALLBACK_WORK_MODEL_ID, variant: "medium" },
   "pr-cluster": { providerID: "opencode-go", id: FALLBACK_WORK_MODEL_ID, variant: "medium" },
   "erlang-fix": { providerID: "opencode-go", id: FALLBACK_WORK_MODEL_ID, variant: "medium" },
-  triage: { providerID: "opencode-go", id: "iceman-contributor-free" },
+  triage: { providerID: "opencode-go", id: "muse-ember-1.1-free" },
 }
 
 const DEFAULT_FALLBACK_MODEL: FallbackModelSpec = {

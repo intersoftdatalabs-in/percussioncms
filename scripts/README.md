@@ -109,13 +109,13 @@ vars actually reach the plugin and the bash tool.
   frontmatter routes editing agents (`work`, `security-audit`, `pr-follow-up`,
   `pr-cluster`, `erlang-fix`) to `google-ai-plan/gemini-4-hydrogen`, `triage`
   to `google-ai-plan/gemini-4-neon#low`, and orchestration/verify/review hosts
-  to `opencode-go/iceman-contributor-free` (while `erlang-review` shells out to
+  to `opencode-go/muse-ember-1.1-free` (while `erlang-review` shells out to
   `agy` `gemini-pro-orchestrator-neon` with `codex` fallback). If
   `google-ai-plan` quota is met (or the provider is unavailable on the host),
   `.opencode/plugins/night/index.ts` records a cooldown marker at
   `<worktree>/scratch/google-ai-plan-quota.json` and switches editing agents
   to `opencode-go/muse-spark-1.3-contributor#medium` (and `triage` to
-  `opencode-go/iceman-contributor-free`); the launcher also honors that
+  `opencode-go/muse-ember-1.1-free`); the launcher also honors that
   marker via `OPENCODE_CONFIG_CONTENT` and retries once if a cycle aborts on
   quota exhaustion.
 - **Usage**:

@@ -1,7 +1,7 @@
 ---
 description: Host agent for the night-issue-prs unattended workflow (v2.2.5). Decision-front script skips empty Preflight/Reconcile/Triage walks. Mirrors .grok/workflows/night-issue-prs.rhai v2.2.5. Work implementers run the Erlang skill CLI directly before gh pr create; host/peer phases still spawn the erlang-review subagent.
 mode: primary
-model: opencode-go/iceman-contributor-free
+model: opencode-go/muse-ember-1.1-free
 permissions:
   - action: shell
     resource: "*"
@@ -96,7 +96,7 @@ If a `google-ai-plan` subagent (`work`, `triage`, `security-audit`,
 `google-ai-plan` quota is met, retry that `subagent` call **once** — the
 `night` plugin automatically switches subsequent spawns to the `opencode-go`
 fallback (`muse-spark-1.3-contributor` for editing agents,
-`iceman-contributor-free` for `triage`).
+`muse-ember-1.1-free` for `triage`).
 
 ## Sub-agent dispatch model
 
@@ -191,9 +191,11 @@ Footer template:
 Identity phase **must** populate both env vars before any PR body / label / report is emitted. If unset, detect from runtime:
 
 - `NIGHT_CODING_TOOL_VERSION` — run `opencode --version` and strip the leading `v` if present.
-- `NIGHT_MODEL_ID` — use the session model slug from the model that is actually running (never a hardcoded string). Under mixed-model routing (free host orchestrator such as `iceman-contributor-free`, Work implementer on `gemini-4-hydrogen` with `muse-spark-1.3-contributor` quota fallback), PRs opened by `work` MUST carry the **Work implementer's actual running model** (`model:gemini-4-hydrogen`, or `model:muse-spark-1.3-contributor` when fallback is active — check `$NIGHT_WORK_MODEL_ID`), NOT the host orchestrator's model, so own-model and peer-review merge gates stay accurate. The night report may note both host and work models.
+- `NIGHT_MODEL_ID` — use the session model slug from the model that is actually running (never a hardcoded string). Under mixed-model routing (free host orchestrator such as `muse-ember-1.1-free`, Work implementer on `gemini-4-hydrogen` with `muse-spark-1.3-contributor` quota fallback), PRs opened by `work` MUST carry the **Work implementer's actual running model** (`model:gemini-4-hydrogen`, or `model:muse-spark-1.3-contributor` when fallback is active — check `$NIGHT_WORK_MODEL_ID`), NOT the host orchestrator's model, so own-model and peer-review merge gates stay accurate. The night report may note both host and work models.
 
 Per the rhai lesson "Never hardcode `grok-4.5`," an empty value here is the failure mode, not a default slug.
+
+When checking `gh` auth per `AGENTS.local.md`, run `gh auth status --no-refresh` untruncated (never pipe through `tail` or `head`), because multi-account output lists the active `natechadwick-intsof` account first and inactive accounts last.
 
 ## Multi-phase status (NOT committed)
 

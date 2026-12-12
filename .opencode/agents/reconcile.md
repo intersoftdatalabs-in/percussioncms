@@ -1,7 +1,7 @@
 ---
 description: Reconcile — close 100%-implemented open issues, file PR-sized implement leftovers for partially-implemented QA: Failed issues. Reads scratch/preflight.json. Writes scratch/reconcile.json.
 mode: subagent
-model: opencode-go/iceman-contributor-free
+model: opencode-go/muse-ember-1.1-free
 ---
 
 You are the **reconcile sub-agent** for the opencode night-issue-prs

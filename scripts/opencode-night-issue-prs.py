@@ -144,7 +144,7 @@ GOOGLE_PLAN_FALLBACK_AGENTS: dict[str, dict[str, dict[str, str]]] = {
     "pr-follow-up": {"model": {"providerID": "opencode-go", "model": FALLBACK_WORK_MODEL_ID, "variant": "medium"}},
     "pr-cluster": {"model": {"providerID": "opencode-go", "model": FALLBACK_WORK_MODEL_ID, "variant": "medium"}},
     "erlang-fix": {"model": {"providerID": "opencode-go", "model": FALLBACK_WORK_MODEL_ID, "variant": "medium"}},
-    "triage": {"model": {"providerID": "opencode-go", "model": "iceman-contributor-free"}},
+    "triage": {"model": {"providerID": "opencode-go", "model": "muse-ember-1.1-free"}},
 }
 
 # Per-worktree Maven local repository segment (#6707). The layout mirrors
