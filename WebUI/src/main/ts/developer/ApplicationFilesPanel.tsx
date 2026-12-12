@@ -275,7 +275,7 @@ export function ApplicationFilesPanel(): React.ReactElement {
               setSelectedApp(null);
               setSelectedPath(null);
             }}
-            style={{ marginBottom: "12px", background: "transparent", border: "none", cursor: "pointer", color: "#007ea8" }}
+            style={{ marginBottom: "12px", background: "transparent", border: "none", cursor: "pointer", color: catalogColors.accent }}
           >
             ← {DEV_MSG.APPFILE_BACK_APPS}
           </button>
@@ -307,7 +307,7 @@ export function ApplicationFilesPanel(): React.ReactElement {
             background: "transparent",
             border: "none",
             cursor: "pointer",
-            color: "#007ea8",
+            color: catalogColors.accent,
           }}
         >
           ← {DEV_MSG.APPFILE_BACK_APPS}

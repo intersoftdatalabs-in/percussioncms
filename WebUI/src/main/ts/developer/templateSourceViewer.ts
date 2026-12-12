@@ -277,7 +277,7 @@ export const SOURCE_TOKEN_COLORS: Readonly<Record<SourceTokenKind, string>> = {
   tag: "#2b6cb0",
   attr: "#805ad5",
   string: "#c05621",
-  comment: "#718096",
+  comment: "#5b6b7c",
   directive: "#2f855a",
   variable: "#b83280",
 };
