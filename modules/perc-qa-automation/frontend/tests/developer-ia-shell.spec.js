@@ -20,7 +20,7 @@
  *
  * Left domain tree (Content/Assembly/UI/Security/System + Pipeline Apps),
  * center catalog (existing panels; deep links + testids stable per #6578),
- * right detail rail (section context + #7491 navigator slots).
+ * right detail rail (section context; navigator slot placeholders removed #8069).
  *
  * Tree keyboard mirrors #6713/#7390: arrows move, Enter selects, Escape
  * returns focus. Density toggle flips comfortable/compact tokens.
@@ -99,12 +99,18 @@ test.describe("developer IA shell (#7498)", () => {
     await expect(shell).toHaveAttribute("data-density", "compact");
   });
 
-  test("navigator slot placeholder renders for sibling-owned sections", async ({
+  test("navigator sections render real panels with the rail hint", async ({
     page,
   }) => {
     await openShell(page, "problems");
+    // No dashed rail slots (#8069): problems renders its real center-pane
+    // panel and the rail shows section context instead.
+    await expect(page.getByTestId("developer-prob-table")).toBeVisible();
     await expect(
       page.getByTestId("developer-navigator-slot-problems"),
+    ).toHaveCount(0);
+    await expect(
+      page.getByTestId("perc-developer-detail-rail"),
     ).toBeVisible();
   });
 

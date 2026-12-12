@@ -2,7 +2,7 @@
 
 **Parent**: #1690 · **Baseline**: `docs/developer-module/workbench-functional-inventory.md`
 **Evidence date**: 2026-12-12 · **Reconciled by**: #8069 (T001–T008) against `origin/main`
-**Shell surface**: all 29 sections in `WebUI/src/main/ts/developer/DeveloperShell.tsx:73-103`
+**Shell surface**: all 29 sections in `WebUI/src/main/ts/developer/DeveloperShell.tsx:65-95`
 (`SECTION_LABEL`) render dedicated center-pane panels — no placeholder panels remain
 (`PlaceholderPanel.tsx` deleted; `DeveloperDetailRail` navigator slots removed, #8069).
 
