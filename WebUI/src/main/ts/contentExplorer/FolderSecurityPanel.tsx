@@ -541,7 +541,9 @@ function FolderSecuritySaveBar(props: {
       <span
         role="status"
         data-testid="folder-security-dirty"
-        style={{ marginLeft: 8, color: dirty ? "#a00" : "#888" }}
+        // #595959 keeps the idle dot at 7:1 on white (axe serious gate);
+        // #888 was 3.5:1 (#8095).
+        style={{ marginLeft: 8, color: dirty ? "#a00" : "#595959" }}
       >
         {dirty ? "●" : "○"}
       </span>
@@ -651,7 +653,9 @@ function PrincipalListEditor(props: {
         <div
           role="status"
           data-testid={`folder-security-list-${draft.level}-empty`}
-          style={{ color: "#888" }}
+          // #595959 keeps the placeholder at 7:1 on white (axe serious
+          // gate); #888 was 3.5:1 (#8095).
+          style={{ color: "#595959" }}
         >
           (none)
         </div>
