@@ -27,12 +27,3 @@ export const US7_COMPONENTS: ReadonlyArray<string> = [
   "DependencyViewer",
   "RelationshipsView",
 ];
-
-/**
- * Placeholder barrel so the `contentExplorer/views/index.ts` path
- * resolves. Importing this file alone has no side effects beyond
- * typing the inventory above.
- */
-export function Us7Placeholder(): null {
-  return null;
-}
