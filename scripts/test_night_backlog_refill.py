@@ -89,15 +89,26 @@ def test_verify_gh_active_account_reads_full_multi_account_output():
     assert mod.verify_gh_active_account(bad_out, "natechadwick-intsof") is False
 
 
-def test_build_agy_command_uses_neon_orchestrator_high():
+def test_build_agy_command_omits_effort_by_default_and_supports_override():
     mod = _load_module()
-    cmd = mod.build_agy_command("hello")
-    assert cmd == [
+    assert mod.build_agy_command("hello") == [
         "agy",
         "--mode",
         "auto",
         "--model",
         "gemini-pro-orchestrator-neon",
+        "--print-timeout",
+        "25m",
+        "--output-format",
+        "text",
+        "--print=hello",
+    ]
+    assert mod.build_agy_command("hello", model="gemini-4-neon-high", effort="high") == [
+        "agy",
+        "--mode",
+        "auto",
+        "--model",
+        "gemini-4-neon-high",
         "--effort",
         "high",
         "--print-timeout",
