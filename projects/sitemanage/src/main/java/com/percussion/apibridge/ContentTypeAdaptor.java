@@ -910,7 +910,8 @@ public class ContentTypeAdaptor implements IContentTypesAdaptor {
     String user = currentUser();
 
     try {
-      IPSGuid ctGuid = resolveExistingContentTypeGuid(idOrName.trim());
+      String trimmed = idOrName.trim();
+      IPSGuid ctGuid = resolveExistingContentTypeGuid(trimmed);
       if (ctGuid == null) {
         return null;
       }
@@ -929,7 +930,7 @@ public class ContentTypeAdaptor implements IContentTypesAdaptor {
       }
       PSItemDefinition def = locked.get(0);
       applyMetaUpdates(def, body);
-      applyFieldUpdates(def, body.getFields());
+      applyFieldUpdates(def, trimmed, body.getFields());
       applyWorkflowUpdates(def, body);
       boolean needTemplates = body.getAllowedTemplates() != null;
       // Pre-validate template refs before the content-type save so an unknown
@@ -2860,12 +2861,13 @@ public class ContentTypeAdaptor implements IContentTypesAdaptor {
    * expressions use {@link #replaceFieldRuleExpressions}; control property names/values use {@link
    * #replaceFieldControlProperties}.
    */
-  private void applyFieldUpdates(PSItemDefinition def, List<ContentTypeField> fields) {
+  private void applyFieldUpdates(
+      PSItemDefinition def, String idOrName, List<ContentTypeField> fields) {
     if (fields == null || fields.isEmpty()) {
       return;
     }
     for (ContentTypeField patch : fields) {
-      applySingleFieldUpdate(def, patch);
+      applySingleFieldUpdate(def, idOrName, patch);
     }
     applyFieldOrder(def, fields);
   }
@@ -2874,7 +2876,8 @@ public class ContentTypeAdaptor implements IContentTypesAdaptor {
    * Apply one PUT detail field patch (label, searchable, occurrence/required). Unknown fields
    * are 404 unless the patch only sets display {@code sequence}.
    */
-  private static void applySingleFieldUpdate(PSItemDefinition def, ContentTypeField patch) {
+  private void applySingleFieldUpdate(
+      PSItemDefinition def, String idOrName, ContentTypeField patch) {
     if (patch == null || StringUtils.isBlank(patch.getName())) {
       return;
     }
@@ -2888,6 +2891,11 @@ public class ContentTypeAdaptor implements IContentTypesAdaptor {
       if (isSequenceOnlyPatch(patch)) {
         return;
       }
+      // Runtime-merged system/shared fields may not be materialized in the locked definition yet;
+      // materialize a per-type entry before failing 404 (matching resolveRuleTargetField).
+      field = materializeRuntimeField(def, idOrName, patch.getName());
+    }
+    if (field == null) {
       throw new WebApplicationException("Unknown field: " + patch.getName(), 404);
     }
     if (patch.getLabel() != null) {
@@ -5101,7 +5109,10 @@ public class ContentTypeAdaptor implements IContentTypesAdaptor {
    */
   private PSField materializeRuntimeField(
       PSItemDefinition lockedDef, String idOrName, String fieldName) {
-    if (lockedDef == null || StringUtils.isBlank(idOrName) || StringUtils.isBlank(fieldName)) {
+    if (lockedDef == null
+        || itemDefManager == null
+        || StringUtils.isBlank(idOrName)
+        || StringUtils.isBlank(fieldName)) {
       return null;
     }
     PSItemDefinition cached;

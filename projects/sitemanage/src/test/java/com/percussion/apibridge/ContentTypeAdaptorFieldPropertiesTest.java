@@ -25,6 +25,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -247,5 +248,93 @@ class ContentTypeAdaptorFieldPropertiesTest {
     body.setFields(List.of(patch));
 
     assertThrows(IllegalArgumentException.class, () -> adaptor.updateContentType(null, "311", body));
+  }
+
+  @Test
+  void cd05FieldProperties_includeInMultiFieldQueryOnRuntimeSystemField_materializesAndSaves()
+      throws Exception {
+    PSItemDefinition lockedDef = buildDefWithLocalField("summary");
+    PSItemDefinition cachedDef = buildDefWithLocalField("summary");
+    PSField sysTitle =
+        new PSField(
+            "sys_title",
+            new com.percussion.design.objectstore.PSBackEndColumn(
+                new PSBackEndTable("CONTENTSTATUS"), "TITLE"));
+    sysTitle.setType(PSField.TYPE_SYSTEM);
+    sysTitle.setDataType(PSField.DT_TEXT);
+    cachedDef.getFieldSet().add(sysTitle);
+
+    when(itemDefManager.getItemDef(eq("311"), eq(PSItemDefManager.COMMUNITY_ANY)))
+        .thenReturn(cachedDef);
+    when(itemDefManager.getItemDef(eq(311L), eq(PSItemDefManager.COMMUNITY_ANY)))
+        .thenReturn(cachedDef);
+    when(itemDefManager.getItemDef(eq("percPage"), eq(PSItemDefManager.COMMUNITY_ANY)))
+        .thenReturn(cachedDef);
+
+    PSObjectSummary lockedBySelf = new PSObjectSummary(guid, "percPage");
+    lockedBySelf.setLockedInfo("test-session", "Admin", 30);
+    when(systemDesign.isLocked(anyList(), eq("Admin"))).thenReturn(List.of(lockedBySelf));
+    when(designWs.loadContentTypes(anyList(), eq(false), eq(false), eq("test-session"), eq("Admin")))
+        .thenReturn(List.of(cachedDef));
+    when(designWs.loadContentTypes(anyList(), eq(true), eq(false), eq("test-session"), eq("Admin")))
+        .thenReturn(List.of(lockedDef));
+
+    ContentTypeField patch = new ContentTypeField();
+    patch.setName("sys_title");
+    patch.setIncludeInMultiFieldQuery(true);
+    ContentTypeDetail body = new ContentTypeDetail();
+    body.setFields(List.of(patch));
+
+    ContentTypeDetail updated = adaptor.updateContentType(null, "311", body);
+
+    verify(designWs).saveContentTypes(anyList(), eq(false), eq("test-session"), eq("Admin"));
+    PSField materialized = ContentTypeAdaptor.findField(lockedDef, "sys_title");
+    assertEquals(PSField.TYPE_SYSTEM, materialized.getType());
+    assertTrue(materialized.getSearchProperties().isVisibleToGlobalQuery());
+    ContentTypeField out =
+        updated.getFields().stream()
+            .filter(f -> "sys_title".equals(f.getName()))
+            .findFirst()
+            .orElseThrow();
+    assertTrue(out.getIncludeInMultiFieldQuery());
+  }
+
+  @Test
+  void cd05FieldProperties_localOnlyPropertyOnRuntimeSystemField_throws400() throws Exception {
+    PSItemDefinition lockedDef = buildDefWithLocalField("summary");
+    PSItemDefinition cachedDef = buildDefWithLocalField("summary");
+    PSField sysTitle =
+        new PSField(
+            "sys_title",
+            new com.percussion.design.objectstore.PSBackEndColumn(
+                new PSBackEndTable("CONTENTSTATUS"), "TITLE"));
+    sysTitle.setType(PSField.TYPE_SYSTEM);
+    sysTitle.setDataType(PSField.DT_TEXT);
+    cachedDef.getFieldSet().add(sysTitle);
+
+    when(itemDefManager.getItemDef(eq("311"), eq(PSItemDefManager.COMMUNITY_ANY)))
+        .thenReturn(cachedDef);
+    when(itemDefManager.getItemDef(eq(311L), eq(PSItemDefManager.COMMUNITY_ANY)))
+        .thenReturn(cachedDef);
+    when(itemDefManager.getItemDef(eq("percPage"), eq(PSItemDefManager.COMMUNITY_ANY)))
+        .thenReturn(cachedDef);
+
+    PSObjectSummary lockedBySelf = new PSObjectSummary(guid, "percPage");
+    lockedBySelf.setLockedInfo("test-session", "Admin", 30);
+    when(systemDesign.isLocked(anyList(), eq("Admin"))).thenReturn(List.of(lockedBySelf));
+    when(designWs.loadContentTypes(anyList(), eq(false), eq(false), eq("test-session"), eq("Admin")))
+        .thenReturn(List.of(cachedDef));
+    when(designWs.loadContentTypes(anyList(), eq(true), eq(false), eq("test-session"), eq("Admin")))
+        .thenReturn(List.of(lockedDef));
+
+    ContentTypeField patch = new ContentTypeField();
+    patch.setName("sys_title");
+    patch.setShowInSummary(true);
+    ContentTypeDetail body = new ContentTypeDetail();
+    body.setFields(List.of(patch));
+
+    assertThrows(IllegalArgumentException.class, () -> adaptor.updateContentType(null, "311", body));
+    verify(designWs, never())
+        .saveContentTypes(anyList(), eq(false), eq("test-session"), eq("Admin"));
   }
 }
