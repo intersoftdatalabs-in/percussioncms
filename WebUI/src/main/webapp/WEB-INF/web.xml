@@ -131,6 +131,108 @@
         <servlet-name>PSRetiredArchitectureRedirect</servlet-name>
         <url-pattern>/cm/pages/app/siteArchitecture.jsp</url-pattern>
     </servlet-mapping>
+    <!-- #8074: primary PercModernUI.mount bridge hosts retired — design/editor
+         admin/editTemplate → SPA Design; publish → SPA Publish. -->
+    <servlet>
+        <servlet-name>PSRetiredDesignRedirect</servlet-name>
+        <servlet-class>com.percussion.webui.servlet.PSRetiredJspRedirectServlet</servlet-class>
+        <init-param>
+            <param-name>view</param-name>
+            <param-value>design</param-value>
+        </init-param>
+    </servlet>
+    <servlet-mapping>
+        <servlet-name>PSRetiredDesignRedirect</servlet-name>
+        <url-pattern>/cm/app/admin.jsp</url-pattern>
+    </servlet-mapping>
+    <servlet-mapping>
+        <servlet-name>PSRetiredDesignRedirect</servlet-name>
+        <url-pattern>/cm/pages/app/admin.jsp</url-pattern>
+    </servlet-mapping>
+    <servlet-mapping>
+        <servlet-name>PSRetiredDesignRedirect</servlet-name>
+        <url-pattern>/cm/app/editTemplate.jsp</url-pattern>
+    </servlet-mapping>
+    <servlet-mapping>
+        <servlet-name>PSRetiredDesignRedirect</servlet-name>
+        <url-pattern>/cm/pages/app/editTemplate.jsp</url-pattern>
+    </servlet-mapping>
+    <!-- #8074: retired publish bridge → SPA Publish. -->
+    <servlet>
+        <servlet-name>PSRetiredPublishRedirect</servlet-name>
+        <servlet-class>com.percussion.webui.servlet.PSRetiredJspRedirectServlet</servlet-class>
+        <init-param>
+            <param-name>view</param-name>
+            <param-value>publish</param-value>
+        </init-param>
+    </servlet>
+    <servlet-mapping>
+        <servlet-name>PSRetiredPublishRedirect</servlet-name>
+        <url-pattern>/cm/app/publish.jsp</url-pattern>
+    </servlet-mapping>
+    <servlet-mapping>
+        <servlet-name>PSRetiredPublishRedirect</servlet-name>
+        <url-pattern>/cm/pages/app/publish.jsp</url-pattern>
+    </servlet-mapping>
+    <!-- #8074: retired dashboard bridge → SPA Home (gadgets live on Home, PR-7). -->
+    <servlet>
+        <servlet-name>PSRetiredHomeRedirect</servlet-name>
+        <servlet-class>com.percussion.webui.servlet.PSRetiredJspRedirectServlet</servlet-class>
+        <init-param>
+            <param-name>view</param-name>
+            <param-value>home</param-value>
+        </init-param>
+        <init-param>
+            <param-name>appendQuery</param-name>
+            <param-value>section=gadgets</param-value>
+        </init-param>
+    </servlet>
+    <servlet-mapping>
+        <servlet-name>PSRetiredHomeRedirect</servlet-name>
+        <url-pattern>/cm/app/dashboard.jsp</url-pattern>
+    </servlet-mapping>
+    <servlet-mapping>
+        <servlet-name>PSRetiredHomeRedirect</servlet-name>
+        <url-pattern>/cm/pages/app/dashboard.jsp</url-pattern>
+    </servlet-mapping>
+    <!-- #8074: retired users bridge → SPA Admin (users/roles live in AdminShell). -->
+    <servlet>
+        <servlet-name>PSRetiredUsersRedirect</servlet-name>
+        <servlet-class>com.percussion.webui.servlet.PSRetiredJspRedirectServlet</servlet-class>
+        <init-param>
+            <param-name>view</param-name>
+            <param-value>admin</param-value>
+        </init-param>
+        <init-param>
+            <param-name>appendQuery</param-name>
+            <param-value>tab=users</param-value>
+        </init-param>
+    </servlet>
+    <servlet-mapping>
+        <servlet-name>PSRetiredUsersRedirect</servlet-name>
+        <url-pattern>/cm/app/users.jsp</url-pattern>
+    </servlet-mapping>
+    <servlet-mapping>
+        <servlet-name>PSRetiredUsersRedirect</servlet-name>
+        <url-pattern>/cm/pages/app/users.jsp</url-pattern>
+    </servlet-mapping>
+    <!-- #8074: retired webmgt bridge → SPA Editor (page editing host). -->
+    <servlet>
+        <servlet-name>PSRetiredWebmgtRedirect</servlet-name>
+        <servlet-class>com.percussion.webui.servlet.PSRetiredJspRedirectServlet</servlet-class>
+        <init-param>
+            <param-name>view</param-name>
+            <param-value>editor</param-value>
+        </init-param>
+    </servlet>
+    <servlet-mapping>
+        <servlet-name>PSRetiredWebmgtRedirect</servlet-name>
+        <url-pattern>/cm/app/webmgt.jsp</url-pattern>
+    </servlet-mapping>
+    <servlet-mapping>
+        <servlet-name>PSRetiredWebmgtRedirect</servlet-name>
+        <url-pattern>/cm/pages/app/webmgt.jsp</url-pattern>
+    </servlet-mapping>
     <!-- #3473: leftover editAsset.jsp bookmarks 301 to SPA editor. -->
     <servlet>
         <servlet-name>PSRetiredEditAssetRedirect</servlet-name>

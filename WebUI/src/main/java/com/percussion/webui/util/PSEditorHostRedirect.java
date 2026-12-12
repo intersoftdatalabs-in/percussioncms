@@ -142,6 +142,66 @@ public final class PSEditorHostRedirect {
   }
 
   /**
+   * True when {@code lowerPath} is a retired primary {@code PercModernUI.mount} bridge JSP
+   * (#8074): {@code admin.jsp} or {@code editTemplate.jsp} in the app or pages tree. Both land on
+   * SPA Design — {@code admin.jsp} already hard-redirected there (#3306) and the visual template
+   * editor surface is owned by the Design SPA shell.
+   *
+   * @param lowerPath already lower-cased webapp path; may be null
+   * @return true when the path is an app or pages retired Design JSP
+   */
+  public static boolean isRetiredDesignJsp(String lowerPath) {
+    return isRetiredAppJsp(lowerPath, "admin.jsp")
+        || isRetiredAppJsp(lowerPath, "edittemplate.jsp");
+  }
+
+  /**
+   * True when {@code lowerPath} is the retired {@code publish.jsp} bridge JSP (#8074) in the app
+   * or pages tree. Lands on SPA Publish (the stub already hard-redirected to {@code ?view=publish}).
+   *
+   * @param lowerPath already lower-cased webapp path; may be null
+   * @return true when the path is an app or pages retired Publish JSP
+   */
+  public static boolean isRetiredPublishJsp(String lowerPath) {
+    return isRetiredAppJsp(lowerPath, "publish.jsp");
+  }
+
+  /**
+   * True when {@code lowerPath} is the retired {@code dashboard.jsp} bridge JSP (#8074) in the app
+   * or pages tree. Dashboard gadgets live on SPA Home (PR-7), so bookmarks land on {@code ?view=home}.
+   *
+   * @param lowerPath already lower-cased webapp path; may be null
+   * @return true when the path is an app or pages retired Dashboard JSP
+   */
+  public static boolean isRetiredDashboardJsp(String lowerPath) {
+    return isRetiredAppJsp(lowerPath, "dashboard.jsp");
+  }
+
+  /**
+   * True when {@code lowerPath} is the retired {@code users.jsp} bridge JSP (#8074) in the app or
+   * pages tree. User/role management lives in the unified SPA Admin shell (#6095 FR-002), so
+   * bookmarks land on {@code ?view=admin}.
+   *
+   * @param lowerPath already lower-cased webapp path; may be null
+   * @return true when the path is an app or pages retired Users JSP
+   */
+  public static boolean isRetiredUsersJsp(String lowerPath) {
+    return isRetiredAppJsp(lowerPath, "users.jsp");
+  }
+
+  /**
+   * True when {@code lowerPath} is the retired {@code webmgt.jsp} bridge JSP (#8074) in the app or
+   * pages tree. Page editing lives in the SPA Editor host (#3473), so bookmarks land on {@code
+   * ?view=editor}.
+   *
+   * @param lowerPath already lower-cased webapp path; may be null
+   * @return true when the path is an app or pages retired WebMgt JSP
+   */
+  public static boolean isRetiredWebmgtJsp(String lowerPath) {
+    return isRetiredAppJsp(lowerPath, "webmgt.jsp");
+  }
+
+  /**
    * True when {@code lowerPath} is a retired legacy workflow/admin host JSP (#6095, FR-002): {@code
    * adminWorkflow.jsp}, {@code percWorkflow.jsp}, {@code percRoles.jsp}, {@code percUsers.jsp}, or
    * {@code percCategories.jsp} in the app or pages tree.

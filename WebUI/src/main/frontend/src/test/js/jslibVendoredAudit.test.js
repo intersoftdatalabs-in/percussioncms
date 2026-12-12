@@ -1216,7 +1216,10 @@ describe("jslib vendored-JS slice-1 audit (issue #7165)", () => {
         false,
       );
     }
-    const NEW_URL = "themes/smoothness/jquery-ui.css";
+    // #8074: editTemplate/users/webmgt/dashboard (+ pages twins) are retired —
+    // no shipped JSP consumes the npm theme link anymore (PercPageModel.js
+    // twins below remain the only theme-link consumers). The retired hosts
+    // themselves must be gone from every tree.
     for (const tree of ["app", "pages/app"]) {
       for (const jspName of [
         "editTemplate.jsp",
@@ -1224,19 +1227,13 @@ describe("jslib vendored-JS slice-1 audit (issue #7165)", () => {
         "webmgt.jsp",
         "dashboard.jsp",
       ]) {
-        const content = fs.readFileSync(
-          path.join(WEBAPP_CM, tree, jspName),
-          "utf8",
-        );
-        expect(content, `${tree}/${jspName} lost npm theme load`).toContain(
-          NEW_URL,
-        );
         expect(
-          content,
-          `${tree}/${jspName} still loads the lie filename`,
-        ).not.toContain("jquery-ui-1.8.9.custom.css");
+          fs.existsSync(path.join(WEBAPP_CM, tree, jspName)),
+          `#8074 retired host still present: ${tree}/${jspName}`,
+        ).toBe(false);
       }
     }
+    const NEW_URL = "themes/smoothness/jquery-ui.css";
     for (const jsRel of [
       "models/PercPageModel.js",
       "app/js/legacy/models/PercPageModel.js",
