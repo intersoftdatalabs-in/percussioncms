@@ -389,9 +389,9 @@ public abstract class PSPathItemService implements IPSPathService {
     if (StringUtils.isBlank(itemName)) {
       return;
     }
-    List<String> children;
+    List<IPSItemSummary> children;
     try {
-      children = folderHelper.findChildren(targetPath);
+      children = folderHelper.findItems(targetPath);
     } catch (Exception e) {
       log.debug("Could not inspect target folder children for move conflict check: {}", targetPath, e);
       return;
@@ -399,8 +399,8 @@ public abstract class PSPathItemService implements IPSPathService {
     if (children == null || children.isEmpty()) {
       return;
     }
-    for (String child : children) {
-      if (child != null && child.equalsIgnoreCase(itemName)) {
+    for (IPSItemSummary child : children) {
+      if (child != null && child.getName() != null && child.getName().equalsIgnoreCase(itemName)) {
         throw new WebApplicationException(
             "Cannot move item '"
                 + itemName

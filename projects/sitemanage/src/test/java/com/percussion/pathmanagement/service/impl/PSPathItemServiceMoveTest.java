@@ -26,6 +26,7 @@ import static org.mockito.Mockito.when;
 
 import com.percussion.pathmanagement.data.PSMoveFolderItem;
 import com.percussion.share.dao.IPSFolderHelper;
+import com.percussion.share.data.IPSItemSummary;
 import com.percussion.user.data.PSCurrentUser;
 import com.percussion.user.service.IPSUserService;
 import jakarta.ws.rs.WebApplicationException;
@@ -36,6 +37,7 @@ import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
+import org.mockito.Mockito;
 import org.mockito.junit.jupiter.MockitoExtension;
 
 /**
@@ -102,8 +104,12 @@ class PSPathItemServiceMoveTest {
     PSCurrentUser admin = new PSCurrentUser();
     admin.setAdminUser(true);
     when(userService.getCurrentUser()).thenReturn(admin);
-    when(folderHelper.findChildren("//Folders/$System$/Assets/qa3655_dst/"))
-        .thenReturn(List.of("other", "QA3655_SRC"));
+    IPSItemSummary other = Mockito.mock(IPSItemSummary.class);
+    when(other.getName()).thenReturn("other");
+    IPSItemSummary colliding = Mockito.mock(IPSItemSummary.class);
+    when(colliding.getName()).thenReturn("QA3655_SRC");
+    when(folderHelper.findItems("//Folders/$System$/Assets/qa3655_dst/"))
+        .thenReturn(List.of(other, colliding));
 
     PSMoveFolderItem request = new PSMoveFolderItem();
     request.setItemPath("/Assets/qa3655_src");
