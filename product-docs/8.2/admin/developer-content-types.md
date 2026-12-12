@@ -9,7 +9,7 @@ tags: [admin, developer, content-types]
 
 # Developer Content Types
 
-**Developer → Content types** lists design content types (with client-side **Search** filtering), **creates** a new type,
+**Developer → Content types** lists design content types (with client-side **Search** filtering and Workbench **User folders** organization via `USER_FILE` / `PSHierarchyNode`: create, rename, delete folders, filter by folder or **Unfiled**, and move content types into folders from the catalog **Folder** column), **creates** a new type,
 and opens a Workbench-style multi-tab detail editor (auto-collapsing the shell's right context rail for full editing width). Design edits and **delete** use an **Edit / Save / Cancel** workflow over an explicit **design-session lock**: **Edit** acquires the lock, **Save** persists and releases it, **Cancel** discards and releases it, and a lock-status icon shows lock user, lock time, and last-save details. The toolbar sits in the sticky header alongside **Export XML** and **Rename content type** so two Admins cannot overwrite or remove the same type at once.
 
 ## Editor tabs

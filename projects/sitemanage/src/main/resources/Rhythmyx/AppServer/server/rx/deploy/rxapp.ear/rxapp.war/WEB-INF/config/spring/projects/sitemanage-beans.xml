@@ -122,6 +122,7 @@ http://cxf.apache.org/schemas/jaxrs.xsd">
             <ref bean="restPipelinesResource" />
             <ref bean="restWorkflowsResource" />
             <ref bean="restApplicationFilesResource" />
+            <ref bean="restUserFoldersResource" />
             <ref bean="restAuditLogResource" />
             <!-- #7569 durable template version history / compare / restore -->
             <ref bean="restTemplateVersionResource" />

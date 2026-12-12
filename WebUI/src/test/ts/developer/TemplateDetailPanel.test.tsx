@@ -252,7 +252,7 @@ describe("TemplateDetailPanel", () => {
     expect(sourceEdit.value).toBe("");
   });
 
-  it("renders the read-only Database publishing section for $db.* bindings (#7572)", async () => {
+  it("renders the editable Database publishing tab for $db.* bindings (#8068)", async () => {
     getTemplateDetailMock.mockResolvedValue({
       name: "perc.db",
       label: "DB template",
@@ -267,11 +267,12 @@ describe("TemplateDetailPanel", () => {
     });
     render(<TemplateDetailPanel idOrName="perc.db" onBack={() => {}} />);
     await waitFor(() => {
-      expect(screen.getByTestId("developer-tpl-db-targets")).toBeTruthy();
+      expect(screen.getByTestId("developer-tpl-tab-db-targets")).toBeTruthy();
     });
+    fireEvent.click(screen.getByTestId("developer-tpl-tab-db-targets"));
     const section = screen.getByTestId("developer-tpl-db-targets");
-    expect(section.textContent).toContain(DEV_MSG.TPL_DB_TARGETS);
-    // Exactly the $db.* rows: non-DB bindings stay out of the derived table.
+    expect(section.textContent).toContain(DEV_MSG.TPL_DB_CONNECTION_HEADING);
+    // Exactly the $db.* rows: non-DB bindings stay out of the DB targets table.
     expect(screen.getByTestId("developer-tpl-db-target-row-0").textContent).toContain(
       "$db.database",
     );
@@ -280,11 +281,12 @@ describe("TemplateDetailPanel", () => {
     );
     expect(screen.queryByTestId("developer-tpl-db-target-row-2")).toBeNull();
     expect(section.textContent).not.toContain("$sys.template");
-    // Read-only: derived rows render as text, never as editors.
-    expect(section.querySelectorAll("input, textarea, button").length).toBe(0);
+    expect(
+      (screen.getByTestId("developer-tpl-db-field-database") as HTMLInputElement).value,
+    ).toBe("pubdb");
   });
 
-  it("hides the Database publishing section when no $db.* bindings exist (#7572)", async () => {
+  it("allows adding and editing DB target tables in the Database publishing tab (#8068)", async () => {
     getTemplateDetailMock.mockResolvedValue({
       name: "perc.page",
       label: "Page",
@@ -295,9 +297,22 @@ describe("TemplateDetailPanel", () => {
     });
     render(<TemplateDetailPanel idOrName="perc.page" onBack={() => {}} />);
     await waitFor(() => {
-      expect(screen.getByTestId("developer-tpl-bindings-table")).toBeTruthy();
+      expect(screen.getByTestId("developer-tpl-tab-db-targets")).toBeTruthy();
     });
-    expect(screen.queryByTestId("developer-tpl-db-targets")).toBeNull();
+    fireEvent.click(screen.getByTestId("developer-tpl-tab-db-targets"));
+    expect(screen.getByTestId("developer-tpl-db-targets").textContent).toContain(
+      DEV_MSG.TPL_DB_TABLES_NONE,
+    );
+
+    // Add parent table ($db.parent), then edit its value
+    fireEvent.click(screen.getByTestId("developer-tpl-db-target-add"));
+    expect(screen.getByTestId("developer-tpl-db-target-row-0").textContent).toContain("$db.parent");
+    fireEvent.change(screen.getByTestId("developer-tpl-db-field-parent"), {
+      target: { value: "'RXS_CT_ARTICLE'" },
+    });
+    expect(
+      (screen.getByTestId("developer-tpl-db-target-expr-0") as HTMLInputElement).value,
+    ).toBe("'RXS_CT_ARTICLE'");
   });
 
   it("shows live highlight alongside the editor with no toggle, plus copy feedback (#8004)", async () => {

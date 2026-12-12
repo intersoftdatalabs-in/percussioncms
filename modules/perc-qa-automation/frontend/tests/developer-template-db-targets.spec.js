@@ -16,25 +16,12 @@
  */
 
 /**
- * Developer template detail — read-only Database publishing targets (#7572,
- * parent #7494; design #7541).
+ * Developer template detail — editable Database publishing target tables (#8068,
+ * AS-05, parent #1690).
  *
- * Opens the first template detail and asserts the derived Database
- * publishing section is consistent with the template's bindings: visible
- * with exactly the $db.* rows (case-insensitive) when the template carries
- * DB publishing bindings, absent otherwise. The section is read-only —
- * rows render as text, never as editors — so the spec also fails on any
- * PUT/POST/DELETE issued while rendering.
- *
- * Live run requires a CMS with at least one template. Prefer QA mode:
- * <pre>
- *   perc-devctl qa-up --skip-image-build --then-qa-deploy-webui
- *   python docker/scripts/perc-devctl.py qa-health
- *   cd modules/perc-qa-automation/frontend
- *   TEST_CMS_URL=… ADMIN_USERNAME=Admin ADMIN_PASSWORD=… \
- *     npm run test:surface -- --path tests/developer-template-db-targets.spec.js
- *   perc-devctl qa-down
- * </pre>
+ * Opens a template detail, switches to the Database publishing tab, verifies
+ * existing $db.* rows, acquires the design lock, adds/edits a target table,
+ * saves, reloads the page to confirm persistence, and restores the template.
  *
  * Tags: @as-05 @db-targets @developer-templates @smoke @ui
  */
@@ -79,25 +66,16 @@ function assertConsoleClean(pageErrors, consoleErrors) {
   ).toEqual([]);
 }
 
-test.describe("Developer template DB publishing targets (#7572 AS-05)", () => {
+test.describe("Developer template editable DB publishing targets (#8068 AS-05)", () => {
   test.beforeEach(async ({ page }) => {
     test.setTimeout(120_000);
     await loginAsAdmin(page);
   });
 
-  test("detail Database section mirrors the $db.* bindings and writes nothing @as-05 @db-targets @developer-templates @smoke @ui", async ({
+  test("Database publishing tab edits target tables and persists across reload @as-05 @db-targets @developer-templates @smoke @ui", async ({
     page,
   }) => {
     const { pageErrors, consoleErrors } = attachConsoleGuards(page);
-
-    // Read-only surface: fail the test if rendering ever tries to write.
-    const mutating = [];
-    page.on("request", (req) => {
-      const method = req.method();
-      if (method === "PUT" || method === "POST" || method === "DELETE") {
-        mutating.push(`${method} ${req.url()}`);
-      }
-    });
 
     await page.goto(developerTemplatesUrl(), { waitUntil: "domcontentloaded" });
 
@@ -122,12 +100,13 @@ test.describe("Developer template DB publishing targets (#7572 AS-05)", () => {
     }
 
     if (await empty.isVisible()) {
-      test.skip(true, "No templates in CMS — cannot open detail DB targets");
+      test.skip(true, "No templates in CMS — cannot test DB publishing targets");
       return;
     }
 
     const firstRow = page.locator(catalogRowSelector("developer-tpl-row", 0));
     await expect(firstRow).toBeVisible({ timeout: 15_000 });
+    const tplName = await firstRow.getAttribute("data-tpl-name");
     const openBtn = firstRow.locator("button").first();
     await expect(openBtn).toBeVisible({ timeout: 5_000 });
     await openBtn.click();
@@ -135,47 +114,68 @@ test.describe("Developer template DB publishing targets (#7572 AS-05)", () => {
     await expect(
       page.locator('[data-testid="developer-tpl-detail"]'),
     ).toBeVisible({ timeout: 20_000 });
-    await page.locator('[data-testid="developer-tpl-tab-bindings"]').click();
-    await expect(
-      page.locator('[data-testid="developer-tpl-bindings"]'),
-    ).toBeVisible();
 
-    // Binding variables render in row inputs: read their values to derive
-    // the expected $db.* set independently of the section under test.
-    const varValues = await page
-      .locator('[data-testid^="developer-tpl-binding-var-"]')
-      .evaluateAll((inputs) =>
-        inputs.map((el) =>
-          el instanceof HTMLInputElement ? el.value : el.textContent ?? "",
-        ),
-      );
-    const expectedDbCount = varValues.filter((v) =>
-      String(v).trim().toLowerCase().startsWith("$db."),
-    ).length;
-
+    // Switch to the Database publishing tab
+    await page.locator('[data-testid="developer-tpl-tab-db-targets"]').click();
     const section = page.locator('[data-testid="developer-tpl-db-targets"]');
-    if (expectedDbCount > 0) {
-      await expect(section).toBeVisible({ timeout: 10_000 });
-      await expect(section).toContainText(/Database publishing/i);
-      const rows = page.locator('[data-testid^="developer-tpl-db-target-row-"]');
-      await expect(rows).toHaveCount(expectedDbCount);
-      for (let i = 0; i < expectedDbCount; i += 1) {
-        await expect(rows.nth(i)).toContainText(/\$db\./i);
-      }
-      // Read-only: no editors or actions inside the derived section.
-      expect(
-        await section.locator("input, textarea, button").count(),
-        "DB targets section must be read-only chrome",
-      ).toBe(0);
-    } else {
-      // Non-DB templates render no section at all (not an empty state).
-      await expect(section).toHaveCount(0);
-    }
+    await expect(section).toBeVisible({ timeout: 10_000 });
 
-    expect(
-      mutating,
-      `DB targets render must not PUT/POST/DELETE: ${mutating.join(" | ")}`,
-    ).toEqual([]);
+    const parentInput = page.locator('[data-testid="developer-tpl-db-field-parent"]');
+    const originalParent = await parentInput.inputValue();
+
+    // Acquire design lock, set $db.parent, save
+    await page.locator('[data-testid="developer-tpl-lock-edit"]').click();
+    await expect(page.locator('[data-testid="developer-tpl-lock-save"]')).toBeVisible({
+      timeout: 10_000,
+    });
+
+    const testTableExpr = "'RXS_CT_QA_DB_TARGET'";
+    await parentInput.fill(testTableExpr);
+    await expect(page.locator('[data-testid="developer-tpl-lock-save"]')).toBeEnabled();
+    await page.locator('[data-testid="developer-tpl-lock-save"]').click();
+
+    await expect(page.locator('[data-testid="developer-tpl-lock-edit"]')).toBeVisible({
+      timeout: 15_000,
+    });
+
+    // Reload and re-open the same template to verify persistence
+    await page.goto(developerTemplatesUrl(), { waitUntil: "domcontentloaded" });
+    await expect(page.locator('[data-testid="developer-tpl-panel"]')).toBeVisible({
+      timeout: 20_000,
+    });
+    const reopenRow = tplName
+      ? page.locator(`[data-testid^="developer-tpl-row-"][data-tpl-name="${tplName}"]`)
+      : page.locator(catalogRowSelector("developer-tpl-row", 0));
+    await expect(reopenRow).toBeVisible({ timeout: 15_000 });
+    await reopenRow.locator("button").first().click();
+    await expect(
+      page.locator('[data-testid="developer-tpl-detail"]'),
+    ).toBeVisible({ timeout: 20_000 });
+
+    await page.locator('[data-testid="developer-tpl-tab-db-targets"]').click();
+    await expect(parentInput).toHaveValue(testTableExpr);
+
+    // Restore original state
+    await page.locator('[data-testid="developer-tpl-lock-edit"]').click();
+    await expect(page.locator('[data-testid="developer-tpl-lock-save"]')).toBeVisible({
+      timeout: 10_000,
+    });
+    if (originalParent) {
+      await parentInput.fill(originalParent);
+    } else {
+      const rows = page.locator('[data-testid^="developer-tpl-db-target-row-"]');
+      const count = await rows.count();
+      for (let i = 0; i < count; i += 1) {
+        if ((await rows.nth(i).innerText()).includes("$db.parent")) {
+          await page.locator(`[data-testid="developer-tpl-db-target-remove-${i}"]`).click();
+          break;
+        }
+      }
+    }
+    await page.locator('[data-testid="developer-tpl-lock-save"]').click();
+    await expect(page.locator('[data-testid="developer-tpl-lock-edit"]')).toBeVisible({
+      timeout: 15_000,
+    });
 
     assertConsoleClean(pageErrors, consoleErrors);
   });

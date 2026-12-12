@@ -18,9 +18,14 @@
 import { describe, expect, it } from "vitest";
 import {
   DB_BINDING_PREFIX,
+  getDbBindingExpression,
   isDbBindingVariable,
+  nextDbChildVariable,
+  removeDbTargetBinding,
   selectDbTargetBindings,
+  upsertDbTargetBinding,
 } from "../../../main/ts/developer/templateDbTargets";
+import type { TemplateBindingSummary } from "../../../main/ts/api/developer/types";
 
 describe("isDbBindingVariable", () => {
   it("matches the $db. prefix", () => {
@@ -83,5 +88,41 @@ describe("selectDbTargetBindings", () => {
     expect(selectDbTargetBindings([])).toEqual([]);
     expect(selectDbTargetBindings(null)).toEqual([]);
     expect(selectDbTargetBindings(void 0)).toEqual([]);
+  });
+});
+
+describe("editable DB target binding helpers", () => {
+  const mkRow = (
+    executionOrder: number,
+    variable: string,
+    expression: string,
+  ): TemplateBindingSummary => ({ executionOrder, variable, expression });
+
+  it("reads standard DB binding expression case-insensitively", () => {
+    const rows = [mkRow(1, "$DB.DATABASE", "rxdefault")];
+    expect(getDbBindingExpression(rows, "$db.database")).toBe("rxdefault");
+    expect(getDbBindingExpression(rows, "$db.parent")).toBe("");
+  });
+
+  it("computes the next $db.child[N] variable", () => {
+    expect(nextDbChildVariable([])).toBe("$db.child[0]");
+    expect(nextDbChildVariable([mkRow(1, "$db.child[0]", "T1"), mkRow(2, "$db.child[2]", "T2")])).toBe(
+      "$db.child[3]",
+    );
+  });
+
+  it("upserts existing or appends new DB binding and removes by variable", () => {
+    const base = [mkRow(1, "$sys.template", "x"), mkRow(2, "$db.parent", "RXS_CT_PAGE")];
+    const updated = upsertDbTargetBinding(base, "$DB.PARENT", "RXS_CT_ARTICLE", mkRow);
+    expect(updated).toHaveLength(2);
+    expect(updated[1].expression).toBe("RXS_CT_ARTICLE");
+
+    const added = upsertDbTargetBinding(updated, "$db.child[0]", "RXS_CT_CHILD", mkRow);
+    expect(added).toHaveLength(3);
+    expect(added[2]).toEqual({ executionOrder: 3, variable: "$db.child[0]", expression: "RXS_CT_CHILD" });
+
+    const removed = removeDbTargetBinding(added, "$db.child[0]");
+    expect(removed).toHaveLength(2);
+    expect(removed.map((r) => r.variable)).toEqual(["$sys.template", "$db.parent"]);
   });
 });

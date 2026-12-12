@@ -25,7 +25,8 @@ import {
   listContentTypes,
   unwrapContentTypeList,
 } from "../api/developer/contentTypesApi";
-import type { ContentTypeDetail, ContentTypeSummary } from "../api/developer/types";
+import type { ContentTypeDetail, ContentTypeSummary, UserFolderNode } from "../api/developer/types";
+import { listUserFolders } from "../api/developer/userFoldersApi";
 import { CatalogHint, CatalogStatus, SimpleCatalogTable } from "./CatalogTable";
 import { CatalogSearchFilter, matchesCatalogQuery } from "./CatalogSearchFilter";
 import { catalogColors, monoCell, mutedCell, openButtonStyle } from "./catalogStyles";
@@ -35,6 +36,13 @@ import { ContentTypeImportWizard } from "./ContentTypeImportWizard";
 import { DeveloperSectionErrorBoundary } from "./DeveloperSectionErrorBoundary";
 import { panelErrMsg } from "./errors";
 import { DEV_MSG } from "./messages";
+import { UserFolderAssignSelect, UserFolderBar } from "./UserFolderBar";
+import {
+  FOLDER_FILTER_ALL,
+  buildItemFolderMap,
+  findItemFolderGuid,
+  matchesFolderFilter,
+} from "./userFolders";
 import {
   applyObjectSorter,
   loadObjectSorterPreference,
@@ -91,6 +99,8 @@ export function ContentTypesPanel(): React.ReactElement {
   const [copyError, setCopyError] = useState<string | null>(null);
   const [copying, setCopying] = useState(false);
   const [query, setQuery] = useState("");
+  const [folderNodes, setFolderNodes] = useState<UserFolderNode[]>([]);
+  const [selectedFolder, setSelectedFolder] = useState(FOLDER_FILTER_ALL);
   const mountedRef = useRef(true);
   /** Copy source whose form just closed; drives #7344 focus return. */
   const prevCopyOfRef = useRef<string | null>(null);
@@ -149,9 +159,20 @@ export function ContentTypesPanel(): React.ReactElement {
       });
   }, []);
 
+  const reloadFolders = useCallback(() => {
+    return listUserFolders("content-types")
+      .then((nodes) => {
+        if (mountedRef.current) setFolderNodes(nodes);
+      })
+      .catch(() => {
+        // Non-fatal: keep catalog usable if folder service is unavailable
+      });
+  }, []);
+
   useEffect(() => {
     void reload({ showLoading: true });
-  }, [reload]);
+    void reloadFolders();
+  }, [reload, reloadFolders]);
 
   function openContentType(ct: ContentTypeSummary) {
     const idOrName = selectionKey(ct);
@@ -306,20 +327,37 @@ export function ContentTypesPanel(): React.ReactElement {
       ? applyObjectSorter(items, catalogSorterRow, loadObjectSorterPreference())
       : [];
 
-  const filtered = sorted.filter((ct) =>
-    matchesCatalogQuery(
-      [
-        asCatalogText(ct.label),
-        asCatalogText(ct.name),
-        asCatalogText(ct.description),
-        displayId(ct),
-      ],
-      query,
-    ),
-  );
+  const itemFolderMap = buildItemFolderMap(folderNodes);
+
+  const filtered = sorted.filter((ct) => {
+    if (
+      !matchesCatalogQuery(
+        [
+          asCatalogText(ct.label),
+          asCatalogText(ct.name),
+          asCatalogText(ct.description),
+          displayId(ct),
+        ],
+        query,
+      )
+    ) {
+      return false;
+    }
+    const openKey = selectionKey(ct);
+    const assigned = findItemFolderGuid(itemFolderMap, openKey, resolveContentTypeObjectGuid(ct));
+    return matchesFolderFilter(selectedFolder, assigned, folderNodes);
+  });
 
   return (
     <div data-testid="developer-ct-panel">
+      <UserFolderBar
+        domain="content-types"
+        testIdPrefix="developer-ct"
+        nodes={folderNodes}
+        selectedFolder={selectedFolder}
+        onSelectFolder={setSelectedFolder}
+        onChanged={reloadFolders}
+      />
       <div
         style={{
           display: "flex",
@@ -515,9 +553,10 @@ export function ContentTypesPanel(): React.ReactElement {
           DEV_MSG.CT_COL_NAME,
           DEV_MSG.CT_COL_ID,
           DEV_MSG.CT_COL_DESCRIPTION,
+          DEV_MSG.FOLDER_COL,
           DEV_MSG.CT_COPY,
         ]}
-        rows={filtered.map((ct) => {
+        rows={filtered.map((ct, index) => {
           const resolved = resolveContentTypeObjectGuid(ct);
           const label = asCatalogText(ct.label);
           const name = asCatalogText(ct.name);
@@ -563,6 +602,21 @@ export function ContentTypesPanel(): React.ReactElement {
               >
                 {asCatalogText(ct.description)}
               </span>,
+              openKey ? (
+                <UserFolderAssignSelect
+                  key="folder"
+                  domain="content-types"
+                  testId={`developer-ct-folder-assign-${index}`}
+                  nodes={folderNodes}
+                  objectKey={openKey}
+                  objectGuid={resolved}
+                  objectName={label || name || openKey}
+                  currentFolderGuid={findItemFolderGuid(itemFolderMap, openKey, resolved)}
+                  onMoved={reloadFolders}
+                />
+              ) : (
+                <span key="folder-off">—</span>
+              ),
               interactive ? (
                 <button
                   key="copy"

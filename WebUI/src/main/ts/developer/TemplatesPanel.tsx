@@ -18,7 +18,8 @@
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { resolveTemplateObjectGuid } from "../api/displayFormatGuid";
 import { listTemplates, listVariantTemplates } from "../api/developer/assemblyApi";
-import type { TemplateSummary } from "../api/developer/types";
+import type { TemplateSummary, UserFolderNode } from "../api/developer/types";
+import { listUserFolders } from "../api/developer/userFoldersApi";
 import { CatalogHint, CatalogStatus, SimpleCatalogTable } from "./CatalogTable";
 import { CatalogSearchFilter, matchesCatalogQuery } from "./CatalogSearchFilter";
 import { catalogColors, monoCell, mutedCell, openButtonStyle } from "./catalogStyles";
@@ -27,6 +28,13 @@ import { DEV_MSG } from "./messages";
 import { DeveloperSectionErrorBoundary } from "./DeveloperSectionErrorBoundary";
 import { TemplateDetailPanel } from "./TemplateDetailPanel";
 import { TemplateImportWizard } from "./TemplateImportWizard";
+import { UserFolderAssignSelect, UserFolderBar } from "./UserFolderBar";
+import {
+  FOLDER_FILTER_ALL,
+  buildItemFolderMap,
+  findItemFolderGuid,
+  matchesFolderFilter,
+} from "./userFolders";
 
 /** Open-key for detail route; null when the row is not selectable. */
 function selectionKey(t: TemplateSummary): string | null {
@@ -48,10 +56,25 @@ export function TemplatesPanel(): React.ReactElement {
   /** AS-10 (#7494): legacy-variant filter; loads GET /services/templates/variants. */
   const [variantsOnly, setVariantsOnly] = useState(false);
   const [query, setQuery] = useState("");
+  const [folderNodes, setFolderNodes] = useState<UserFolderNode[]>([]);
+  const [selectedFolder, setSelectedFolder] = useState(FOLDER_FILTER_ALL);
+
+  const reloadFolders = useCallback(() => {
+    return listUserFolders("templates")
+      .then((nodes) => setFolderNodes(nodes))
+      .catch(() => {
+        // Non-fatal: keep catalog usable if folder service is unavailable
+      });
+  }, []);
 
   const reloadCatalog = useCallback(() => {
     setReloadToken((n) => n + 1);
-  }, []);
+    void reloadFolders();
+  }, [reloadFolders]);
+
+  useEffect(() => {
+    void reloadFolders();
+  }, [reloadFolders]);
 
   useEffect(() => {
     let cancelled = false;
@@ -83,15 +106,28 @@ export function TemplatesPanel(): React.ReactElement {
     );
   }, [items]);
 
+  const itemFolderMap = useMemo(() => buildItemFolderMap(folderNodes), [folderNodes]);
+
   const filtered = useMemo(
     () =>
-      sorted.filter((t) =>
-        matchesCatalogQuery(
-          [t.templateLabel, t.templateName, t.templateId, t.templateDescription],
-          query,
-        ),
-      ),
-    [sorted, query],
+      sorted.filter((t) => {
+        if (
+          !matchesCatalogQuery(
+            [t.templateLabel, t.templateName, t.templateId, t.templateDescription],
+            query,
+          )
+        ) {
+          return false;
+        }
+        const openKey = selectionKey(t);
+        const assigned = findItemFolderGuid(
+          itemFolderMap,
+          openKey,
+          resolveTemplateObjectGuid(t),
+        );
+        return matchesFolderFilter(selectedFolder, assigned, folderNodes);
+      }),
+    [sorted, query, itemFolderMap, selectedFolder, folderNodes],
   );
 
   function openTemplate(t: TemplateSummary) {
@@ -123,6 +159,14 @@ export function TemplatesPanel(): React.ReactElement {
     <div data-testid="developer-tpl-panel">
       <CatalogHint>{DEV_MSG.TPL_HINT}</CatalogHint>
       <TemplateImportWizard onImported={() => reloadCatalog()} />
+      <UserFolderBar
+        domain="templates"
+        testIdPrefix="developer-tpl"
+        nodes={folderNodes}
+        selectedFolder={selectedFolder}
+        onSelectFolder={setSelectedFolder}
+        onChanged={reloadFolders}
+      />
       <div
         style={{
           display: "flex",
@@ -195,6 +239,7 @@ export function TemplatesPanel(): React.ReactElement {
             DEV_MSG.TPL_COL_NAME,
             DEV_MSG.TPL_COL_ID,
             DEV_MSG.TPL_COL_DESCRIPTION,
+            DEV_MSG.FOLDER_COL,
           ]}
           rows={filtered.map((t, index) => {
             const openKey = selectionKey(t);
@@ -249,6 +294,25 @@ export function TemplatesPanel(): React.ReactElement {
                 >
                   {t.templateDescription || ""}
                 </span>,
+                openKey ? (
+                  <UserFolderAssignSelect
+                    key="folder"
+                    domain="templates"
+                    testId={`developer-tpl-folder-assign-${index}`}
+                    nodes={folderNodes}
+                    objectKey={openKey}
+                    objectGuid={resolveTemplateObjectGuid(t)}
+                    objectName={t.templateLabel || t.templateName || openKey}
+                    currentFolderGuid={findItemFolderGuid(
+                      itemFolderMap,
+                      openKey,
+                      resolveTemplateObjectGuid(t),
+                    )}
+                    onMoved={reloadFolders}
+                  />
+                ) : (
+                  <span key="folder-off">—</span>
+                ),
               ],
             };
           })}

@@ -34,7 +34,8 @@ shell's right context rail for full editing width):
 |-----|----------|
 | **Source** | Velocity/XSL source editor with line-number gutter, syntax preview, **Insert snippet**, and **Copy source** (default tab when a non-variant template has source; omitted for legacy variants). |
 | **General** | **Label** and **Description** (plus inline **Set label** / **Set description** quick saves), assembler, output format, template type, active assembly format, MIME type, legacy variant indicator, and any design gaps. |
-| **Bindings** | Ordered JEXL variable bindings table and read-only **Database publishing** (`$db.*`) targets (omitted for legacy variants). |
+| **Bindings** | Ordered JEXL variable bindings table (omitted for legacy variants). |
+| **Database publishing** | Editable database publishing connection properties (`$db.database`, `$db.drivertype`, `$db.resource`, `$db.origin`, `$db.action`, `$db.parent`) and target table rows (`$db.parent`, `$db.child[n]`) persisted via template bindings (omitted for legacy variants). |
 | **Slots** | Dual-list **Available** / **Selected** slush-bucket picker with per-pane filtering, bulk **Add all** / **Remove all**, and **Unassign** confirmation. |
 | **Content Types** | Associated content types table and add input. |
 | **Sites** | Read-only associated sites table. |
@@ -321,15 +322,21 @@ Automated H2 surface coverage lives in
 
 ### Database publishing targets (AS-05)
 
-Database publishing targets are **binding-derived and read-only** in 8.2 —
-there is no separate target-table model. When a template carries `$db.*`
-bindings (`$db.database`, `$db.drivertype`, `$db.resource`, `$db.origin`,
-`$db.parent`, plus child-table expressions), the detail shows a
-**Database publishing** section listing exactly those rows in execution
-order. Templates without `$db.*` bindings are not DB-published and show no
-section. Binding edits ride the normal template save path (lock, edit the
-**Bindings** rows, then **Save template**); Results Pager / query-cache
-settings are legacy XML-application state and are not template state.
+The **Database publishing** tab exposes editable connection fields (`$db.database`,
+`$db.drivertype`, `$db.resource`, `$db.origin`, `$db.action`, `$db.parent`) and
+an editable **Target tables** table (`$db.parent` and `$db.child[n]`) backed by
+the template's `$db.*` bindings. Click **Edit** to acquire the design lock,
+update connection properties or add/edit/remove target table rows, and click
+**Save** to persist changes via `PUT /services/templates/{idOrName}`. Results
+Pager / query-cache settings are legacy XML-application state and are not
+template state.
+
+### User folders (CD-02)
+
+Use the **Folder** toolbar above the templates catalog to create, rename, or
+delete Workbench user folders (`USER_FILE` / `PSHierarchyNode`), filter the
+catalog by folder or **Unfiled**, and move templates between folders using the
+per-row **Folder** selector (`POST /services/user-folders/templates/items/move`).
 
 Automated H2 surface coverage lives in
 `modules/perc-qa-automation/frontend/tests/developer-template-db-targets.spec.js`
