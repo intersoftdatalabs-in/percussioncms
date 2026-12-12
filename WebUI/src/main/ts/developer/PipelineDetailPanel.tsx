@@ -1033,6 +1033,28 @@ export function PipelineDetailPanel({
     setPager(null);
     setPagerLoading(false);
     setPagerError(null);
+    setPagerRowsInput("-1");
+    setPagerPagesInput("-1");
+    setPagerLinksInput("10");
+    setPagerSortInput("");
+    setPagerBusy(false);
+    setPagerSaveError(null);
+    setPagerNotice(null);
+    setCacheConfig(null);
+    setCacheLoading(false);
+    setCacheError(null);
+    setCacheEnabled(false);
+    setCacheKeysInput("");
+    setCacheDepsInput("");
+    setCacheBusy(false);
+    setCacheSaveError(null);
+    setCacheNotice(null);
+    setResNewName("");
+    setResNewKind("QUERY");
+    setResNewDesc("");
+    setResCrudBusy(false);
+    setResCrudError(null);
+    setResCrudNotice(null);
     setBinaryPath("pipeline-binary-fixture");
     setBinaryContentType("text/plain");
     setBinaryBusy(false);
@@ -1071,6 +1093,8 @@ export function PipelineDetailPanel({
     resultPageInflight.current = false;
     tracingInflight.current = false;
     pagerInflight.current = false;
+    cacheInflight.current = false;
+    resCrudInflight.current = false;
     getApplicationDetail(idOrName)
       .then((d) => {
         if (!cancelled) {
@@ -1354,11 +1378,39 @@ export function PipelineDetailPanel({
       setPager(null);
       setPagerError(null);
       setPagerLoading(false);
+      setPagerRowsInput("-1");
+      setPagerPagesInput("-1");
+      setPagerLinksInput("10");
+      setPagerSortInput("");
+      setPagerSaveError(null);
+      setPagerNotice(null);
+      setCacheConfig(null);
+      setCacheError(null);
+      setCacheLoading(false);
+      setCacheEnabled(false);
+      setCacheKeysInput("");
+      setCacheDepsInput("");
+      setCacheSaveError(null);
+      setCacheNotice(null);
+      if (draftSnapshotRef.current && suppressIrSyncForRef.current == null) {
+        draftSnapshotRef.current = {
+          ...draftSnapshotRef.current,
+          pagerRowsInput: "-1",
+          pagerPagesInput: "-1",
+          pagerLinksInput: "10",
+          pagerSortInput: "",
+          cacheEnabled: false,
+          cacheKeysInput: "",
+          cacheDepsInput: "",
+        };
+      }
       return;
     }
     let cancelled = false;
     setPager(null);
     setPagerError(null);
+    setPagerSaveError(null);
+    setPagerNotice(null);
     setPagerLoading(true);
     getPager(detail.name || idOrName, key)
       .then((result) => {
@@ -1407,6 +1459,8 @@ export function PipelineDetailPanel({
 
     setCacheConfig(null);
     setCacheError(null);
+    setCacheSaveError(null);
+    setCacheNotice(null);
     setCacheLoading(true);
     getCacheConfig(detail.name || idOrName, key)
       .then((result) => {
@@ -1536,6 +1590,10 @@ export function PipelineDetailPanel({
     try {
       await deletePipelineResource(detail.name || idOrName, current);
       setResCrudNotice(`${DEV_MSG.PIPE_RES_DELETED} (${current})`);
+      const remaining = (ir?.resources || [])
+        .map((r) => (r.name || "").trim())
+        .filter((name) => name.length > 0 && name !== current);
+      setResourceName(remaining[0] || "");
       await refreshIrSilently({ suppressSync: true });
     } catch (err) {
       setResCrudError(panelErrMsg(err, DEV_MSG.PIPE_RES_CRUD_ERROR));
@@ -1586,16 +1644,25 @@ export function PipelineDetailPanel({
         maxPageLinks,
         sort,
       });
+      const normalizedRows = String(saved.maxRowsPerPage ?? maxRowsPerPage);
+      const normalizedPages = String(saved.maxPages ?? maxPages);
+      const normalizedLinks = String(saved.maxPageLinks ?? maxPageLinks);
+      const normalizedSort = (saved.sort ?? sort)
+        .map((s) => `${s.column || ""}:${s.ascending === false ? "desc" : "asc"}`)
+        .filter((line) => !line.startsWith(":"))
+        .join("\n");
       setPager(saved);
+      setPagerRowsInput(normalizedRows);
+      setPagerPagesInput(normalizedPages);
+      setPagerLinksInput(normalizedLinks);
+      setPagerSortInput(normalizedSort);
       if (draftSnapshotRef.current) {
         draftSnapshotRef.current = {
           ...draftSnapshotRef.current,
-          pagerRowsInput: String(saved.maxRowsPerPage ?? maxRowsPerPage),
-          pagerPagesInput: String(saved.maxPages ?? maxPages),
-          pagerLinksInput: String(saved.maxPageLinks ?? maxPageLinks),
-          pagerSortInput: sort
-            .map((s) => `${s.column}:${s.ascending ? "asc" : "desc"}`)
-            .join("\n"),
+          pagerRowsInput: normalizedRows,
+          pagerPagesInput: normalizedPages,
+          pagerLinksInput: normalizedLinks,
+          pagerSortInput: normalizedSort,
         };
       }
       setPagerNotice(DEV_MSG.PIPE_PAGER_SAVED);
@@ -1640,13 +1707,19 @@ export function PipelineDetailPanel({
         additionalKeys,
         dependencies,
       });
+      const normalizedEnabled = Boolean(saved.enabled);
+      const normalizedKeys = (saved.additionalKeys || []).join("\n");
+      const normalizedDeps = (saved.dependencies || []).join("\n");
       setCacheConfig(saved);
+      setCacheEnabled(normalizedEnabled);
+      setCacheKeysInput(normalizedKeys);
+      setCacheDepsInput(normalizedDeps);
       if (draftSnapshotRef.current) {
         draftSnapshotRef.current = {
           ...draftSnapshotRef.current,
-          cacheEnabled: Boolean(saved.enabled),
-          cacheKeysInput: (saved.additionalKeys || []).join("\n"),
-          cacheDepsInput: (saved.dependencies || []).join("\n"),
+          cacheEnabled: normalizedEnabled,
+          cacheKeysInput: normalizedKeys,
+          cacheDepsInput: normalizedDeps,
         };
       }
       setCacheNotice(DEV_MSG.PIPE_CACHE_SAVED);

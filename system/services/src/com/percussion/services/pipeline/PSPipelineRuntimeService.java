@@ -76,15 +76,18 @@ public class PSPipelineRuntimeService implements IPSPipelineRuntimeService {
       Map<String, Object> params,
       List<Object> additionalKeyValues) {}
 
+  private record CachedQueryEntry(
+      String operation, List<Map<String, Object>> rows, Map<String, Object> meta) {}
+
   private final PSPipelineHttpWebhookInvoker webhookInvoker;
   private final PSPipelineRequestTraceStore traceStore;
   private final Map<String, Set<QueryCacheKey>> cacheDependencies = new ConcurrentHashMap<>();
-  private final Map<QueryCacheKey, List<Map<String, Object>>> queryCache =
+  private final Map<QueryCacheKey, CachedQueryEntry> queryCache =
       Collections.synchronizedMap(
           new LinkedHashMap<>(64, 0.75f, true) {
             @Override
             protected boolean removeEldestEntry(
-                Map.Entry<QueryCacheKey, List<Map<String, Object>>> eldest) {
+                Map.Entry<QueryCacheKey, CachedQueryEntry> eldest) {
               if (size() > 256) {
                 QueryCacheKey evicted = eldest.getKey();
                 cacheDependencies.values().forEach(set -> set.remove(evicted));
@@ -214,10 +217,13 @@ public class PSPipelineRuntimeService implements IPSPipelineRuntimeService {
           isQueryResource && isQueryCachingEnabled(resource)
               ? buildQueryCacheKey(appName, resource, req)
               : null;
-      List<Map<String, Object>> cachedRows = cacheKey != null ? queryCache.get(cacheKey) : null;
-      if (cachedRows != null) {
-        result.setOperation("query");
-        result.setRows(copyRows(cachedRows));
+      CachedQueryEntry cached = cacheKey != null ? queryCache.get(cacheKey) : null;
+      if (cached != null) {
+        result.setOperation(cached.operation());
+        result.setRows(copyRows(cached.rows()));
+        if (cached.meta() != null && !cached.meta().isEmpty()) {
+          result.getMeta().putAll(cached.meta());
+        }
         if (clock != null) {
           clock.stage("adapter", "ok", "cache-hit");
         }
@@ -229,8 +235,15 @@ public class PSPipelineRuntimeService implements IPSPipelineRuntimeService {
         if (cacheKey != null
             && ("query".equals(result.getOperation()) || "http-query".equals(result.getOperation()))
             && result.getRows() != null) {
-          queryCache.put(cacheKey, copyRows(result.getRows()));
-          registerCacheDependencies(appName, resource, cacheKey);
+          CachedQueryEntry entry =
+              new CachedQueryEntry(
+                  result.getOperation(),
+                  copyRows(result.getRows()),
+                  result.getMeta() != null ? new LinkedHashMap<>(result.getMeta()) : Map.of());
+          synchronized (queryCache) {
+            queryCache.put(cacheKey, entry);
+            registerCacheDependencies(appName, resource, cacheKey);
+          }
         } else if (!isQueryResource) {
           invalidateCacheForMutation(appName, resource.getName());
         }
@@ -606,7 +619,7 @@ public class PSPipelineRuntimeService implements IPSPipelineRuntimeService {
   private void registerCacheDependencies(
       String appName, PipelineResourceIr resource, QueryCacheKey cacheKey) {
     String selfTarget = (appName != null ? appName : "") + ":" + resource.getName();
-    cacheDependencies.computeIfAbsent(selfTarget, k -> ConcurrentHashMap.newKeySet()).add(cacheKey);
+    addCacheDependency(selfTarget, cacheKey);
     CacheStageIr cache =
         resource.getStages() != null ? resource.getStages().getCache() : null;
     if (cache != null && cache.getDependencies() != null) {
@@ -618,20 +631,30 @@ public class PSPipelineRuntimeService implements IPSPipelineRuntimeService {
               sep > 0
                   ? trimmed.substring(0, sep) + ":" + trimmed.substring(sep + 1)
                   : trimmed;
-          cacheDependencies
-              .computeIfAbsent(normalized, k -> ConcurrentHashMap.newKeySet())
-              .add(cacheKey);
+          addCacheDependency(normalized, cacheKey);
         }
       }
     }
   }
 
+  private void addCacheDependency(String target, QueryCacheKey cacheKey) {
+    cacheDependencies.compute(
+        target,
+        (k, existing) -> {
+          Set<QueryCacheKey> set = existing != null ? existing : ConcurrentHashMap.newKeySet();
+          set.add(cacheKey);
+          return set;
+        });
+  }
+
   private void invalidateCacheForMutation(String appName, String resourceName) {
-    String target = (appName != null ? appName : "") + ":" + resourceName;
-    Set<QueryCacheKey> keys = cacheDependencies.remove(target);
-    if (keys != null) {
-      for (QueryCacheKey k : keys) {
-        queryCache.remove(k);
+    synchronized (queryCache) {
+      String target = (appName != null ? appName : "") + ":" + resourceName;
+      Set<QueryCacheKey> keys = cacheDependencies.remove(target);
+      if (keys != null) {
+        for (QueryCacheKey k : keys) {
+          queryCache.remove(k);
+        }
       }
     }
   }

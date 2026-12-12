@@ -217,4 +217,190 @@ describe("Developer Pipelines APP-01, APP-03, PAG-01/02, CCH-01/02", () => {
       }),
     );
   });
+
+  it("normalizes pager and cache inputs on save so dirty flag clears", async () => {
+    vi.mocked(pipelinesApi.getApplicationDetail).mockResolvedValue({
+      id: 102,
+      name: "norm_app",
+      enabled: false,
+      dataSets: [{ name: "items" }],
+    });
+    vi.mocked(pipelinesApi.getPipelineIr).mockResolvedValue({
+      irVersion: "1.0",
+      source: "NATIVE",
+      resources: [
+        {
+          name: "items",
+          kind: "QUERY",
+          requestPage: "items",
+          presentStages: [],
+        },
+      ],
+    });
+    vi.mocked(pipelinesApi.getPager).mockResolvedValue({
+      present: true,
+      maxRowsPerPage: 25,
+      maxPages: 10,
+      maxPageLinks: 5,
+      sort: [{ column: "ITEMS.NAME", ascending: true }],
+    });
+    vi.mocked(pipelinesApi.getCacheConfig).mockResolvedValue({
+      present: true,
+      enabled: true,
+      additionalKeys: ["PSXUserContext/User/Name"],
+      dependencies: ["otherApp/otherRes"],
+    });
+    vi.mocked(pipelinesApi.putPager).mockResolvedValue({
+      present: true,
+      maxRowsPerPage: 50,
+      maxPages: 10,
+      maxPageLinks: 5,
+      sort: [
+        { column: "ITEMS.ID", ascending: false },
+        { column: "ITEMS.NAME", ascending: true },
+      ],
+    });
+    vi.mocked(pipelinesApi.putCacheConfig).mockResolvedValue({
+      present: true,
+      enabled: true,
+      additionalKeys: ["PSXCookie/sid"],
+      dependencies: ["appB/resB"],
+    });
+
+    render(
+      <BootstrapProvider value={{ userName: "Admin", isAdmin: true }}>
+        <PipelineDetailPanel idOrName="norm_app" onBack={() => {}} />
+      </BootstrapProvider>,
+    );
+
+    await waitFor(() =>
+      expect(screen.getByTestId("developer-pipe-tab-processing")).toBeTruthy(),
+    );
+    fireEvent.click(screen.getByTestId("developer-pipe-tab-processing"));
+    fireEvent.click(screen.getByTestId("developer-pipe-lock-edit"));
+
+    // Un-normalized pager inputs: whitespace, uppercase :DESC, implicit :asc
+    fireEvent.change(screen.getByTestId("developer-pipe-pager-rows"), {
+      target: { value: " 50 " },
+    });
+    fireEvent.change(screen.getByTestId("developer-pipe-pager-sort-input"), {
+      target: { value: "ITEMS.ID : DESC\n\nITEMS.NAME" },
+    });
+    expect(screen.getByTestId("developer-pipe-lock-save")).not.toBeDisabled();
+    fireEvent.click(screen.getByTestId("developer-pipe-pager-save"));
+
+    await waitFor(() =>
+      expect(
+        (screen.getByTestId("developer-pipe-pager-rows") as HTMLInputElement).value,
+      ).toBe("50"),
+    );
+    expect(
+      (screen.getByTestId("developer-pipe-pager-sort-input") as HTMLTextAreaElement).value,
+    ).toBe("ITEMS.ID:desc\nITEMS.NAME:asc");
+    expect(screen.getByTestId("developer-pipe-lock-save")).toBeDisabled();
+
+    // Un-normalized cache inputs: extra blank lines / whitespace
+    fireEvent.change(screen.getByTestId("developer-pipe-cache-keys"), {
+      target: { value: "  PSXCookie/sid  \n\n" },
+    });
+    fireEvent.change(screen.getByTestId("developer-pipe-cache-deps"), {
+      target: { value: "\n  appB/resB \n" },
+    });
+    expect(screen.getByTestId("developer-pipe-lock-save")).not.toBeDisabled();
+    fireEvent.click(screen.getByTestId("developer-pipe-cache-save"));
+
+    await waitFor(() =>
+      expect(
+        (screen.getByTestId("developer-pipe-cache-keys") as HTMLTextAreaElement).value,
+      ).toBe("PSXCookie/sid"),
+    );
+    expect(
+      (screen.getByTestId("developer-pipe-cache-deps") as HTMLTextAreaElement).value,
+    ).toBe("appB/resB");
+    expect(screen.getByTestId("developer-pipe-lock-save")).toBeDisabled();
+  });
+
+  it("clears selected resource on delete and resets pager/cache/CRUD state on app switch", async () => {
+    vi.mocked(pipelinesApi.getApplicationDetail).mockImplementation(async (name) => ({
+      id: name === "app_one" ? 201 : 202,
+      name: String(name),
+      enabled: false,
+      dataSets: name === "app_one" ? [{ name: "onlyRes" }] : [],
+    }));
+    vi.mocked(pipelinesApi.getPipelineIr).mockImplementation(async (name) => ({
+      irVersion: "1.0",
+      source: "NATIVE",
+      resources:
+        name === "app_one"
+          ? [
+              {
+                name: "onlyRes",
+                kind: "QUERY",
+                requestPage: "onlyRes",
+                presentStages: [],
+              },
+            ]
+          : [],
+    }));
+    vi.mocked(pipelinesApi.getPager).mockResolvedValue({
+      present: true,
+      maxRowsPerPage: 42,
+      maxPages: 7,
+      maxPageLinks: 3,
+      sort: [{ column: "COL_A", ascending: true }],
+    });
+    vi.mocked(pipelinesApi.getCacheConfig).mockResolvedValue({
+      present: true,
+      enabled: true,
+      additionalKeys: ["k1"],
+      dependencies: ["d1"],
+    });
+    vi.mocked(pipelinesApi.deletePipelineResource).mockResolvedValue(undefined);
+
+    const { rerender } = render(
+      <BootstrapProvider value={{ userName: "Admin", isAdmin: true }}>
+        <PipelineDetailPanel idOrName="app_one" onBack={() => {}} />
+      </BootstrapProvider>,
+    );
+
+    await waitFor(() =>
+      expect(
+        (screen.getByTestId("developer-pipe-pager-rows") as HTMLInputElement).value,
+      ).toBe("42"),
+    );
+    expect(
+      (screen.getByTestId("developer-pipe-cache-keys") as HTMLTextAreaElement).value,
+    ).toBe("k1");
+
+    // Delete the only resource -> resourceName clears and delete/rename disable
+    fireEvent.click(screen.getByTestId("developer-pipe-res-delete"));
+    await waitFor(() =>
+      expect(pipelinesApi.deletePipelineResource).toHaveBeenCalledWith("app_one", "onlyRes"),
+    );
+    await waitFor(() =>
+      expect(screen.getByTestId("developer-pipe-res-delete")).toBeDisabled(),
+    );
+    expect(
+      (screen.getByTestId("developer-pipe-pager-rows") as HTMLInputElement).value,
+    ).toBe("-1");
+    expect(
+      (screen.getByTestId("developer-pipe-cache-keys") as HTMLTextAreaElement).value,
+    ).toBe("");
+
+    // Switch to blank app -> notices and inputs reset
+    rerender(
+      <BootstrapProvider value={{ userName: "Admin", isAdmin: true }}>
+        <PipelineDetailPanel idOrName="app_two" onBack={() => {}} />
+      </BootstrapProvider>,
+    );
+    await waitFor(() =>
+      expect(screen.queryByTestId("developer-pipe-res-notice")).toBeNull(),
+    );
+    expect(
+      (screen.getByTestId("developer-pipe-pager-rows") as HTMLInputElement).value,
+    ).toBe("-1");
+    expect(
+      (screen.getByTestId("developer-pipe-cache-deps") as HTMLTextAreaElement).value,
+    ).toBe("");
+  });
 });

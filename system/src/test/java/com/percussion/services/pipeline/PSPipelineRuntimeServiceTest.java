@@ -1784,4 +1784,103 @@ class PSPipelineRuntimeServiceTest {
         runtime.execute(doc, qRes, PipelineExecuteRequest.ofParams(Map.of("TYPE", "workflow")));
     assertEquals("call-2", afterUpd.getRows().get(0).get("NAME"));
   }
+
+  @Test
+  @DisplayName("execute: HTTP query cache hit preserves operation and meta contract")
+  void execute_httpQueryCacheHitPreservesOperationAndMeta() throws Exception {
+    PipelineIrDocument doc = nativeQueryDoc("httpCached", "HttpQ");
+    PipelineResourceIr qRes = doc.findResource("HttpQ");
+    qRes.getStages().getBackendTank().setAdapterType(
+        com.percussion.services.pipeline.model.BackendTankStageIr.ADAPTER_HTTP);
+    qRes.getStages().getBackendTank().setUrl("http://127.0.0.1/items");
+    qRes.getStages().getCache().setPresent(true);
+    qRes.getStages().getCache().setEnabled(true);
+
+    java.util.concurrent.atomic.AtomicInteger calls = new java.util.concurrent.atomic.AtomicInteger();
+    com.percussion.services.pipeline.http.IPSPipelineHttpAdapter httpAdapter =
+        (resource, req) -> {
+          int n = calls.incrementAndGet();
+          return List.of(new java.util.LinkedHashMap<>(Map.of("TITLE", "item-" + n)));
+        };
+
+    IPSPipelineRuntimeService runtime =
+        new PSPipelineRuntimeService(irService, sqlAdapter, httpAdapter, List.of(), List.of());
+
+    PipelineExecuteResult first =
+        runtime.execute(doc, qRes, PipelineExecuteRequest.ofParams(Map.of("k", "v")));
+    assertEquals("http-query", first.getOperation());
+    assertEquals(
+        com.percussion.services.pipeline.model.BackendTankStageIr.ADAPTER_HTTP,
+        first.getMeta().get("adapterType"));
+    assertEquals("http://127.0.0.1/items", first.getMeta().get("httpUrl"));
+    assertEquals("item-1", first.getRows().get(0).get("TITLE"));
+
+    // Mutate first result defensively to ensure cached entry is isolated
+    first.getMeta().put("adapterType", "TAMPERED");
+    first.getRows().get(0).put("TITLE", "TAMPERED");
+
+    PipelineExecuteResult second =
+        runtime.execute(doc, qRes, PipelineExecuteRequest.ofParams(Map.of("k", "v")));
+    assertEquals(1, calls.get(), "second call must hit cache");
+    assertEquals("http-query", second.getOperation());
+    assertEquals(
+        com.percussion.services.pipeline.model.BackendTankStageIr.ADAPTER_HTTP,
+        second.getMeta().get("adapterType"));
+    assertEquals("http://127.0.0.1/items", second.getMeta().get("httpUrl"));
+    assertEquals("item-1", second.getRows().get(0).get("TITLE"));
+  }
+
+  @Test
+  @DisplayName("execute: LRU cache eviction keeps dependency invalidation intact for surviving entries")
+  void execute_cacheEvictionRetainsDependencyInvalidationForSurvivingEntries() throws Exception {
+    PipelineIrDocument doc = nativeQueryDoc("evictApp", "Q");
+    PipelineResourceIr qRes = doc.findResource("Q");
+    qRes.getStages().getCache().setPresent(true);
+    qRes.getStages().getCache().setEnabled(true);
+    qRes.getStages().getCache().setDependencies(List.of("evictApp/Upd"));
+
+    PipelineIrDocument updDoc = nativeUpdateDocFlags("evictApp", "Upd", true, false, false);
+    PipelineResourceIr updRes = updDoc.findResource("Upd");
+    doc.getResources().add(updRes);
+
+    java.util.concurrent.atomic.AtomicInteger queryCalls =
+        new java.util.concurrent.atomic.AtomicInteger();
+    com.percussion.services.pipeline.sql.IPSPipelineSqlAdapter countingAdapter =
+        new com.percussion.services.pipeline.sql.IPSPipelineSqlAdapter() {
+          @Override
+          public List<Map<String, Object>> query(PSPipelineSqlPlan plan) {
+            int n = queryCalls.incrementAndGet();
+            return List.of(Map.of("NAME", "call-" + n));
+          }
+
+          @Override
+          public int update(PSPipelineSqlPlan plan) {
+            return 1;
+          }
+
+          @Override
+          public int updateAll(List<PSPipelineSqlPlan> plans, String txMode) {
+            return plans != null ? plans.size() : 0;
+          }
+        };
+
+    IPSPipelineRuntimeService runtime = new PSPipelineRuntimeService(irService, countingAdapter);
+    for (int i = 0; i < 270; i++) {
+      runtime.execute(doc, qRes, PipelineExecuteRequest.ofParams(Map.of("TYPE", "t-" + i)));
+    }
+    int callsAfterFill = queryCalls.get();
+    assertEquals(270, callsAfterFill);
+
+    // Most recent entry must be a cache hit
+    runtime.execute(doc, qRes, PipelineExecuteRequest.ofParams(Map.of("TYPE", "t-269")));
+    assertEquals(callsAfterFill, queryCalls.get());
+
+    // Mutation must still invalidate the surviving cached entry
+    PipelineExecuteRequest updReq = new PipelineExecuteRequest();
+    updReq.setRows(List.of(Map.of("TYPE", "t-269", "NAME", "wf", "LOOKUPVALUE", "1")));
+    runtime.execute(doc, updRes, updReq);
+
+    runtime.execute(doc, qRes, PipelineExecuteRequest.ofParams(Map.of("TYPE", "t-269")));
+    assertEquals(callsAfterFill + 1, queryCalls.get());
+  }
 }
