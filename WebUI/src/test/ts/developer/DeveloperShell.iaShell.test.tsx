@@ -16,6 +16,18 @@ vi.mock("../../../main/ts/api/developer/contentTypesApi", async (importOriginal)
   };
 });
 
+vi.mock("../../../main/ts/api/developer/problemsApi", () => ({
+  listDesignProblems: vi.fn().mockResolvedValue([
+    {
+      id: "invalid-session",
+      severity: "ERROR",
+      message: "Open editor is missing a required name.",
+      objectName: "Invalid open editor (fixture)",
+      navigateSection: "content-types",
+    },
+  ]),
+}));
+
 afterEach(() => {
   vi.clearAllMocks();
 });
@@ -70,13 +82,15 @@ describe("DeveloperShell IA (3-pane, #7498)", () => {
     ).toBe("developer-shell-section-title");
   });
 
-  it("shows navigator placeholder slots for sibling-owned sections", async () => {
+  it("renders navigator sections in the center pane with the rail hint", async () => {
     render(<DeveloperShell embedded initialSection="problems" />);
     await waitFor(() => {
-      expect(
-        screen.getByTestId("developer-navigator-slot-problems"),
-      ).toBeTruthy();
+      expect(screen.getByTestId("developer-prob-table")).toBeTruthy();
     });
+    // No dashed rail slots: database-explorer / problems / object-sorter all
+    // render real panels in the center pane (issue #8069 cleanup).
+    expect(screen.queryByTestId("developer-navigator-slot-problems")).toBeNull();
+    expect(screen.getByTestId("perc-developer-detail-rail")).toBeTruthy();
   });
 
   it("shows the rail hint for catalog-owned sections", async () => {

@@ -60,14 +60,6 @@ import {
   useDeveloperShellContext,
 } from "./DeveloperShellContext";
 
-/** Navigator-owned sections (#7491) render placeholder slots in the shell. */
-const NAVIGATOR_SLOT_SECTIONS: ReadonlySet<string> = new Set([
-  "database-explorer",
-  "problems",
-  "object-sorter",
-]);
-
-
 export type { DeveloperSection };
 
 const SECTION_LABEL: Record<DeveloperSection, string> = {
@@ -120,17 +112,15 @@ export interface DeveloperShellProps {
 /**
  * Right detail rail for the 3-pane shell (#7498).
  *
- * Shell chrome only: domain breadcrumb + section context. Navigator-owned
- * sections (database-explorer / problems / object-sorter, issue #7491) render
- * placeholder slots here that the sibling seat wires to real panels — the
- * shell never renders sibling panel content itself (thrash guard).
+ * Shell chrome only: domain breadcrumb + section context. All section panels
+ * (including database-explorer / problems / object-sorter) render in the
+ * center catalog pane — the rail never renders panel content itself.
  */
 const DeveloperDetailRail: React.FC<{
   active: DeveloperSection;
   density: DeveloperDensity;
 }> = ({ active, density }) => {
   const tokens = densityTokens[density];
-  const isNavigatorSlot = NAVIGATOR_SLOT_SECTIONS.has(active);
   return (
     <aside
       className="perc-developer-detail-rail"
@@ -158,23 +148,9 @@ const DeveloperDetailRail: React.FC<{
         {" / "}
         {SECTION_LABEL[active]}
       </p>
-      {isNavigatorSlot ? (
-        <div
-          data-testid={`developer-navigator-slot-${active}`}
-          style={{
-            border: `1px dashed ${catalogColors.softBorder}`,
-            borderRadius: "6px",
-            padding: tokens.sectionPadding,
-            color: catalogColors.muted,
-          }}
-        >
-          {DEV_MSG.SHELL_NAVIGATOR_SLOT_HINT}
-        </div>
-      ) : (
-        <p style={{ margin: 0, color: catalogColors.muted }}>
-          {DEV_MSG.SHELL_RAIL_HINT}
-        </p>
-      )}
+      <p style={{ margin: 0, color: catalogColors.muted }}>
+        {DEV_MSG.SHELL_RAIL_HINT}
+      </p>
     </aside>
   );
 };
