@@ -24,14 +24,17 @@ import type React from "react";
 export const catalogColors = {
   /** Secondary / muted body text (#4a5568). */
   muted: "#4a5568",
-  /** Empty-state and placeholder text (#718096). */
-  empty: "#718096",
+  /** Empty-state and placeholder text (#5b6b7c: 5.5:1 on white, 5.2:1 on
+   *  #f7fafc source-viewer fill — WCAG AA normal text, issue #8094). */
+  empty: "#5b6b7c",
   /** Table header bottom border (#e2e8f0). */
   headerBorder: "#e2e8f0",
   /** Table body row bottom border (#edf2f7). */
   rowBorder: "#edf2f7",
-  /** Open-link / accent / active chrome (#007ea8). */
-  accent: "#007ea8",
+  /** Open-link / accent / active chrome (#00617f: 7.0:1 on white, 6.4:1 on
+   *  the #ebf8ff selected-tree fill and 6.6:1 on #f7fafc — WCAG AA normal
+   *  text, issue #8094). */
+  accent: "#00617f",
   /** Error / alert text (#b00020). */
   error: "#b00020",
   /** Soft control borders (#cbd5e0). */

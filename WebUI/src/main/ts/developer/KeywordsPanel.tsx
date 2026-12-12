@@ -19,7 +19,7 @@ import React, { useCallback, useEffect, useState } from "react";
 import { listKeywords } from "../api/developer/keywordsApi";
 import type { KeywordSummary } from "../api/developer/types";
 import { CatalogStatus, SimpleCatalogTable } from "./CatalogTable";
-import { monoCell, mutedCell, openButtonStyle } from "./catalogStyles";
+import { catalogColors, monoCell, mutedCell, openButtonStyle } from "./catalogStyles";
 import { panelErrMsg } from "./errors";
 import { KeywordEditorPanel } from "./KeywordEditorPanel";
 import { DEV_MSG } from "./messages";
@@ -95,7 +95,7 @@ export function KeywordsPanel(): React.ReactElement {
           onClick={() => setEditing("new")}
           style={{
             padding: "8px 14px",
-            background: "#007ea8",
+            background: catalogColors.accent,
             color: "#fff",
             border: "none",
             borderRadius: "4px",
