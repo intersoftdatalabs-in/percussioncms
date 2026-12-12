@@ -414,4 +414,25 @@ class ContentTypeAdaptorIconTest {
                 null, "311", "valid.png", new ByteArrayInputStream(new byte[] {1, 2, 3})));
     verify(designWs, never()).saveContentTypes(anyList(), anyBoolean(), any(), any());
   }
+
+  @Test
+  void uploadIcon_collision_allocatesUniqueFilename(@TempDir Path tempDir) throws Exception {
+    adaptor.setRxDirSupplier(() -> tempDir);
+    stubHeldLock();
+    PSContentEditor editor = stubDefinition(PSContentEditor.ICON_SOURCE_NONE, null);
+    Path iconDir = tempDir.resolve("rx_resources").resolve("images").resolve("ContentTypeIcons");
+    Files.createDirectories(iconDir);
+    Files.write(iconDir.resolve("page.png"), new byte[] {1, 2, 3});
+
+    ContentTypeIcon out =
+        adaptor.uploadContentTypeIcon(
+            null, "311", "page.png", new ByteArrayInputStream(new byte[] {4, 5, 6}));
+
+    assertEquals(ContentTypeIcon.SOURCE_SPECIFIED, out.getSource());
+    assertEquals("page-1.png", out.getValue());
+    assertTrue(Files.exists(iconDir.resolve("page.png")));
+    assertEquals(3, Files.readAllBytes(iconDir.resolve("page.png")).length);
+    assertTrue(Files.exists(iconDir.resolve("page-1.png")));
+    verify(editor).setContentTypeIcon(PSContentEditor.ICON_SOURCE_SPECIFIED, "page-1.png");
+  }
 }

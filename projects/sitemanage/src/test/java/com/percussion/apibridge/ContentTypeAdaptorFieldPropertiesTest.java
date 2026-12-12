@@ -127,6 +127,7 @@ class ContentTypeAdaptorFieldPropertiesTest {
   @Test
   void cd05FieldProperties_roundTripUpdateAndGet() throws Exception {
     PSItemDefinition def = buildDefWithLocalField("summary");
+    ((PSField) def.getFieldSet().get("summary")).setDataFormat("255");
     when(itemDefManager.getItemDef(eq("311"), eq(PSItemDefManager.COMMUNITY_ANY))).thenReturn(def);
     when(itemDefManager.getItemDef(eq(311L), eq(PSItemDefManager.COMMUNITY_ANY))).thenReturn(def);
     when(itemDefManager.getItemDef(eq("percPage"), eq(PSItemDefManager.COMMUNITY_ANY))).thenReturn(def);
@@ -141,7 +142,7 @@ class ContentTypeAdaptorFieldPropertiesTest {
 
     ContentTypeField patch = new ContentTypeField();
     patch.setName("summary");
-    patch.setStorageSize("512");
+    patch.setStorageSize("255");
     patch.setDefaultValue("Default summary");
     patch.setMimeTypeMode("fromSelection");
     patch.setMimeTypeValue("text/plain");
@@ -163,7 +164,7 @@ class ContentTypeAdaptorFieldPropertiesTest {
             .filter(f -> "summary".equals(f.getName()))
             .findFirst()
             .orElseThrow();
-    assertEquals("512", out.getStorageSize());
+    assertEquals("255", out.getStorageSize());
     assertEquals("Default summary", out.getDefaultValue());
     assertEquals("fromSelection", out.getMimeTypeMode());
     assertEquals("text/plain", out.getMimeTypeValue());
@@ -223,5 +224,28 @@ class ContentTypeAdaptorFieldPropertiesTest {
     ContentTypeField out = updated.getFields().get(0);
     assertEquals("default", out.getMimeTypeMode());
     assertNull(out.getMimeTypeValue());
+  }
+
+  @Test
+  void cd05FieldProperties_storageSizeChangeRejected() throws Exception {
+    PSItemDefinition def = buildDefWithLocalField("summary");
+    ((PSField) def.getFieldSet().get("summary")).setDataFormat("255");
+    when(itemDefManager.getItemDef(eq(311L), eq(PSItemDefManager.COMMUNITY_ANY))).thenReturn(def);
+    when(itemDefManager.getItemDef(eq("311"), eq(PSItemDefManager.COMMUNITY_ANY))).thenReturn(def);
+    PSObjectSummary lockedBySelf = new PSObjectSummary(guid, "percPage");
+    lockedBySelf.setLockedInfo("test-session", "Admin", 30);
+    when(systemDesign.isLocked(anyList(), eq("Admin"))).thenReturn(List.of(lockedBySelf));
+    when(designWs.loadContentTypes(anyList(), eq(false), eq(false), eq("test-session"), eq("Admin")))
+        .thenReturn(List.of(def));
+    when(designWs.loadContentTypes(anyList(), eq(true), eq(false), eq("test-session"), eq("Admin")))
+        .thenReturn(List.of(def));
+
+    ContentTypeField patch = new ContentTypeField();
+    patch.setName("summary");
+    patch.setStorageSize("512");
+    ContentTypeDetail body = new ContentTypeDetail();
+    body.setFields(List.of(patch));
+
+    assertThrows(IllegalArgumentException.class, () -> adaptor.updateContentType(null, "311", body));
   }
 }

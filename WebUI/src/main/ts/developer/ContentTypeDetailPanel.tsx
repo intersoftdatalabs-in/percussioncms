@@ -277,7 +277,6 @@ function isFieldDraftPatchNeeded(
     initial.includeInMultiFieldQuery !== draft.includeInMultiFieldQuery ||
     (draft.local &&
       (initial.label !== draft.label ||
-        initial.storageSize !== draft.storageSize ||
         initial.defaultValue !== draft.defaultValue ||
         initial.mimeTypeMode !== draft.mimeTypeMode ||
         initial.mimeTypeValue !== draft.mimeTypeValue ||
@@ -307,9 +306,6 @@ function toContentTypeFieldPatch(
   if (draft.local && initial) {
     if (initial.label !== draft.label) {
       patch.label = draft.label.trim();
-    }
-    if (initial.storageSize !== draft.storageSize) {
-      patch.storageSize = draft.storageSize;
     }
     if (initial.defaultValue !== draft.defaultValue) {
       patch.defaultValue = draft.defaultValue;
@@ -1166,6 +1162,7 @@ export function ContentTypeDetailPanel({
     if (!heldLockRef.current || !selectedIconFile || iconUploading || busy) {
       return;
     }
+    setBusy(true);
     setIconUploading(true);
     setIconError(null);
     setIconUploadNotice(null);
@@ -1184,6 +1181,7 @@ export function ContentTypeDetailPanel({
       setIconError(panelErrMsg(err, DEV_MSG.CT_ICON_UPLOAD_ERROR));
     } finally {
       setIconUploading(false);
+      setBusy(false);
     }
   }
 
@@ -3600,12 +3598,8 @@ export function ContentTypeDetailPanel({
                     data-testid="developer-ct-field-prop-storage-size"
                     style={inputStyle}
                     value={selDraft.storageSize}
-                    disabled={!localEdit}
-                    readOnly={!localEdit}
-                    onChange={(e) => {
-                      if (!localEdit) return;
-                      updateFieldDraft(selKey, { storageSize: e.target.value });
-                    }}
+                    disabled
+                    readOnly
                   />
                 </div>
                 <div>

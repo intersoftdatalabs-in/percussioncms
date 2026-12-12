@@ -1450,7 +1450,8 @@ public class ContentTypeAdaptor implements IContentTypesAdaptor {
     }
     Path iconDir =
         rxDir.resolve("rx_resources").resolve("images").resolve("ContentTypeIcons").normalize();
-    Path target = iconDir.resolve(safeFilename).normalize();
+    String storedFilename = resolveUniqueIconFilename(iconDir, safeFilename);
+    Path target = iconDir.resolve(storedFilename).normalize();
     if (!target.startsWith(iconDir) || !target.getParent().equals(iconDir)) {
       throw new IllegalArgumentException("Invalid icon filename: " + filename);
     }
@@ -1482,7 +1483,7 @@ public class ContentTypeAdaptor implements IContentTypesAdaptor {
       }
       Files.createDirectories(iconDir);
       Files.write(target, bytes);
-      editor.setContentTypeIcon(PSContentEditor.ICON_SOURCE_SPECIFIED, safeFilename);
+      editor.setContentTypeIcon(PSContentEditor.ICON_SOURCE_SPECIFIED, storedFilename);
       try {
         designSvc.saveContentTypes(Collections.singletonList(def), false, session, user);
       } catch (PSErrorsException e) {
@@ -1531,6 +1532,22 @@ public class ContentTypeAdaptor implements IContentTypesAdaptor {
           "Unsupported icon file type. Allowed: .png, .gif, .jpg, .jpeg, .ico");
     }
     return leaf;
+  }
+
+  static String resolveUniqueIconFilename(Path iconDir, String safeFilename) {
+    if (!Files.exists(iconDir.resolve(safeFilename))) {
+      return safeFilename;
+    }
+    int dot = safeFilename.lastIndexOf('.');
+    String stem = dot > 0 ? safeFilename.substring(0, dot) : safeFilename;
+    String ext = dot > 0 ? safeFilename.substring(dot) : "";
+    for (int i = 1; i <= 1000; i++) {
+      String candidate = stem + "-" + i + ext;
+      if (!Files.exists(iconDir.resolve(candidate))) {
+        return candidate;
+      }
+    }
+    throw new IllegalStateException("Could not allocate unique icon filename for " + safeFilename);
   }
 
   private static byte[] readBoundedIconBytes(InputStream in) {
@@ -3427,7 +3444,13 @@ public class ContentTypeAdaptor implements IContentTypesAdaptor {
           "Field properties are writable only for local fields: " + field.getSubmitName());
     }
     if (patch.getStorageSize() != null) {
-      field.setDataFormat(StringUtils.trimToNull(patch.getStorageSize()));
+      String currentSize = StringUtils.trimToNull(field.getDataFormat());
+      String requestedSize = StringUtils.trimToNull(patch.getStorageSize());
+      if (!Objects.equals(currentSize, requestedSize)) {
+        throw new IllegalArgumentException(
+            "storageSize cannot be modified on an existing field without schema migration: "
+                + field.getSubmitName());
+      }
     }
     if (patch.getDefaultValue() != null) {
       String dv = patch.getDefaultValue().trim();
