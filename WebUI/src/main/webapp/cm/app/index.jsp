@@ -111,7 +111,9 @@
             "workflow",
             "widgetbuilder",
             "developer",
-            "admin"
+            "admin",
+            "users",
+            "editTemplate"
     };
 
     // Subset of adminViews that Designer may open. Only consulted inside the
@@ -123,7 +125,8 @@
             "navigation",
             "publish",
             "widgetbuilder",
-            "developer"
+            "developer",
+            "editTemplate"
     };
 
     boolean isAdminView = (view != null && ArrayUtils.contains(adminViews, view));
@@ -257,9 +260,6 @@
             entry = "widget-builder";
         else if ("unavailable".equals(view))
             entry = "unavailable";
-        else if ("dashboard".equals(view))
-            // #8074: retired dashboard.jsp bridge → Home gadgets (same as dash)
-            entry = "home";
         else if ("users".equals(view))
             // #8074: retired users.jsp bridge → unified Admin shell
             entry = "admin";
@@ -294,8 +294,9 @@
         StringBuilder qs = new StringBuilder();
         qs.append("entry=").append(URLEncoder.encode(entry, "UTF-8"));
 
-        if ("dash".equals(view))
+        if ("dash".equals(view) || "dashboard".equals(view))
         {
+            // #8074: retired dashboard.jsp bridge defaults to Home gadgets (same as dash)
             qs.append("&section=").append(URLEncoder.encode("gadgets", "UTF-8"));
         }
         else if ("home".equals(view))
@@ -336,7 +337,7 @@
                 tab = "workflow";
             qs.append("&tab=").append(URLEncoder.encode(tab, "UTF-8"));
         }
-        else if ("admin".equals(view))
+        else if ("admin".equals(view) || "users".equals(view))
         {
             String tab = firstAllowlisted(
                     request.getParameter("tab"),

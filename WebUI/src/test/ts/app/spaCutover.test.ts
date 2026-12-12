@@ -219,6 +219,16 @@ describe("PR-5 aggressive index.jsp SPA cutover (retained)", () => {
     expect(appText).toMatch(/"dash"\.equals\(view\) \|\| "dashboard"\.equals\(view\)/);
     expect(appText).toMatch(/"editor"\.equals\(view\) \|\| "webmgt"\.equals\(view\)/);
     expect(appText).toMatch(/"users"\.equals\(view\)\)[\s\S]*?tab = "users"/);
+    // #8074 fix: no dead early `else if ("dashboard") entry="home"` branch —
+    // dashboard must reach the shared dash gadgets section block below.
+    expect(appText).toMatch(
+      /if \("dash"\.equals\(view\) \|\| "dashboard"\.equals\(view\)\)[\s\S]*?gadgets/,
+    );
+    expect(appText.match(/"dashboard"\.equals\(view\)/g)).toHaveLength(2);
+    // #8074 fix: the admin tab branch must also fire for ?view=users so the
+    // users-tab default is reachable (not stranded inside admin-only code).
+    expect(appText).toMatch(/"admin"\.equals\(view\) \|\| "users"\.equals\(view\)/);
+    expect(appText.match(/"users"\.equals\(view\)/g)).toHaveLength(3);
     // Exact servlet mappings carry the same defaults for direct bookmarks.
     expect(webXml).toContain("<param-name>appendQuery</param-name>");
     expect(webXml).toContain("<param-value>section=gadgets</param-value>");
@@ -493,6 +503,27 @@ describe("PR-5 aggressive index.jsp SPA cutover (retained)", () => {
 
   it("dual-tree index.jsp files stay aligned for SPA cutover", () => {
     expect(read(appIndex)).toBe(read(pagesIndex));
+  });
+
+  it("retired-bridge aliases stay behind the admin/designer role gates (#8074)", () => {
+    for (const indexPath of [appIndex, pagesIndex]) {
+      const text = read(indexPath);
+      const spa = extractStringArray(text, "spaViews");
+      const admin = extractStringArray(text, "adminViews");
+      const designer = extractStringArray(text, "designerViews");
+      // users/editTemplate are SPA entries but must stay role-gated so a
+      // non-Admin cannot reach entry=admin via ?view=users and a Contributor
+      // cannot reach entry=design via ?view=editTemplate.
+      expect(spa).toContain("users");
+      expect(spa).toContain("editTemplate");
+      expect(admin).toContain("users");
+      expect(admin).toContain("editTemplate");
+      expect(designer).toContain("editTemplate");
+      expect(designer).not.toContain("users");
+      // home / dash stay ungated (issue #3536).
+      expect(admin).not.toContain("home");
+      expect(admin).not.toContain("dash");
+    }
   });
 
   it("explorer is an ungated spaView (not adminViews) so Designer landings are not reset", () => {

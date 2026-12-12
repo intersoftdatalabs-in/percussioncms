@@ -260,7 +260,7 @@
     URL_ADMIN: PERC_ROOT + "/app/?view=design",
     // #3099: classic siteArchitecture.jsp retired → SPA Architecture entry
     URL_ARCHITECTURE: PERC_ROOT + "/app/?view=arch",
-    URL_DASHBOARD: PERC_ROOT + "/app/?view=home", // #8074: retired dashboard.jsp bridge -> SPA Home gadgets
+    URL_DASHBOARD: PERC_ROOT + "/app/?view=home&section=gadgets", // #8074: retired dashboard.jsp bridge -> SPA Home gadgets
     URL_WEBMGT: PERC_ROOT + "/app/?view=editor", // #8074: retired webmgt.jsp bridge -> SPA Editor
     IMAGE_ROOT: PERC_ROOT + "/images",
 
