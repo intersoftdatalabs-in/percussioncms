@@ -63,7 +63,7 @@ test("isGoogleQuotaExhaustedError allows one transient 429 before triggering on 
   )
 })
 
-test("applyGooglePlanFallbacks switches google-ai-plan agents to muse spark / iceman and preserves overrides", () => {
+test("applyGooglePlanFallbacks switches google-ai-plan agents to muse spark / muse ember and preserves overrides", () => {
   const store = new Map<string, { model?: unknown }>([
     ["work", { model: { providerID: "google-ai-plan", id: "gemini-4-hydrogen", variant: "medium" } }],
     ["security-audit", { model: { providerID: "google-ai-plan", id: "gemini-4-hydrogen", variant: "high" } }],
@@ -93,7 +93,7 @@ test("applyGooglePlanFallbacks switches google-ai-plan agents to muse spark / ic
   })
   assert.deepEqual(store.get("triage")?.model, {
     providerID: "opencode-go",
-    id: "iceman-contributor-free",
+    id: "muse-ember-1.1-free",
   })
   assert.deepEqual(store.get("pr-follow-up")?.model, { providerID: "anthropic", id: "claude-sonnet-5-5" })
   assert.ok("pr-cluster" in GOOGLE_PLAN_FALLBACK_MODELS)

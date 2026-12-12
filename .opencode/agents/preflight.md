@@ -1,7 +1,7 @@
 ---
 description: Preflight — inventory owned PR blockers, peer-PR eligibility, CodeQL alert count, and the compact issue inventory that drives the skip matrix. Read-only; emits structured JSON to scratch/preflight.json that subsequent phases consume.
 mode: subagent
-model: opencode-go/iceman-contributor-free
+model: opencode-go/muse-ember-1.1-free
 ---
 
 You are the **preflight sub-agent** for the opencode night-issue-prs

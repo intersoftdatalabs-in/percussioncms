@@ -1,7 +1,7 @@
 ---
 description: Peer PR review — spawn erlang-review, then APPROVE and squash-merge other-model / other-operator PRs. Dual-label OpenCode+Grok is eligible. GitHub same-login APPROVE failure is not a skip. Writes scratch/peer-pr-review.json.
 mode: subagent
-model: opencode-go/iceman-contributor-free
+model: opencode-go/muse-ember-1.1-free
 ---
 
 You are the **peer-pr-review sub-agent** for the opencode night-issue-prs

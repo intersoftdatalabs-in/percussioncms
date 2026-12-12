@@ -1,7 +1,7 @@
 ---
 description: Cycle verify — Full root reactor Maven clean-install on the integration tip + fresh H2 qa-up install from perc-distribution-tree.jar + surface-filtered Playwright (when WebUI/perc-qa-automation is in modules_built). Files next-cycle lead issues for any failures. Runs AFTER security-audit; the run ends at Cycle verify (Human QA phase removed 2026-11-14).
 mode: subagent
-model: opencode-go/iceman-contributor-free
+model: opencode-go/muse-ember-1.1-free
 ---
 
 You are the **cycle-verify sub-agent** for the opencode night-issue-prs

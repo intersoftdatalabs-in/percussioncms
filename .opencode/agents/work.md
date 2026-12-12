@@ -273,7 +273,7 @@ gh pr create \
   --label "model:<work-model-slug>"   # use Work's actual running model (e.g. gemini-4-hydrogen, or muse-spark-1.3-contributor when google-ai-plan fallback is active; check $NIGHT_WORK_MODEL_ID), NOT a free host orchestrator slug
 ```
 
-(Use Work's own running model slug, e.g. `gemini-4-hydrogen` or `muse-spark-1.3-contributor` on quota fallback — check `$NIGHT_WORK_MODEL_ID` / your session model. **Never** copy a host orchestrator slug such as `iceman-contributor-free` from `$NIGHT_MODEL_ID` when Work runs on a different model, so own-model / peer-review merge gates remain accurate.)
+(Use Work's own running model slug, e.g. `gemini-4-hydrogen` or `muse-spark-1.3-contributor` on quota fallback — check `$NIGHT_WORK_MODEL_ID` / your session model. **Never** copy a host orchestrator slug such as `muse-ember-1.1-free` from `$NIGHT_MODEL_ID` when Work runs on a different model, so own-model / peer-review merge gates remain accurate.)
 
 Create labels if missing (`gh label create <name> --color <hex> --description ...`).
 

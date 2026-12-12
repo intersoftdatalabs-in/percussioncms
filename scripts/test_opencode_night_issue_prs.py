@@ -1338,7 +1338,7 @@ def test_build_env_sets_google_plan_primary_and_muse_fallback(tmp_path, monkeypa
     assert cfg["compaction"]["background"] is True
     assert cfg["agents"]["work"]["model"]["providerID"] == "opencode-go"
     assert cfg["agents"]["work"]["model"]["model"] == "muse-spark-1.3-contributor"
-    assert cfg["agents"]["triage"]["model"]["model"] == "iceman-contributor-free"
+    assert cfg["agents"]["triage"]["model"]["model"] == "muse-ember-1.1-free"
 
 
 def test_build_env_fallback_merges_caller_opencode_config_content(tmp_path, monkeypatch):
