@@ -16,6 +16,10 @@ PRs and issues on `intersoftdatalabs-in/percussioncms`.
 
 - Verify read-only `gh auth status --no-refresh` matches `natechadwick-intsof`
   (per `AGENTS.local.md`; never run `gh auth switch` or print tokens).
+  Read the **full** output (never pipe through `tail` or `head`), because
+  multi-account output lists active `natechadwick-intsof` first and inactive
+  accounts last. Note: `scripts/night-seed-worktree.py` skips existing files,
+  so copy updated `AGENTS.local.md` directly into existing worktrees.
 - Never modify `.opencode/**`, `.grok/**`, or `AGENTS.md` and commit without
   explicit human review/approval first (root `AGENTS.md` *Human review of agent
   rules* gate).
@@ -78,9 +82,16 @@ gh issue list --repo intersoftdatalabs-in/percussioncms --state open -L 100 \
 - **100% shipped on `main`** (`verified_no_change` + no open PR/gate): close with
   proof comment.
 - **Externally / human-gated** (waiting on live DTS/RDBMS cell, upstream PR,
-  or human UAT): add `blocked` label + gate comment naming the gate and owner.
+  or human UAT): add `blocked` label + gate comment naming the gate and owner;
+  for repo issue/PR dependencies, include `Blocked-by: #<M>` and
+  `<!-- night-blocked:v1 blocked_by=#<M> -->` so Phase 2 auto-unblocks once `#<M>`
+  resolves. Check for stale dependency blocks with:
+  `python3 scripts/night-unblock-resolved.py --repo intersoftdatalabs-in/percussioncms --dry-run`.
 - **Completed umbrella**: close once all acceptance criteria are verified on
   `main` and zero open children/PRs remain.
+- **Epic `## Planned children` hygiene**: when closing already-shipped child
+  slices under an open epic, strike them through in the parent epic body's
+  `## Planned children` list so `triage` does not re-file them on empty queues.
 
 ## 5. Verify Shipped Deletions in Git (Not Untracked Disk Leftovers)
 
@@ -106,3 +117,12 @@ gh pr list --repo intersoftdatalabs-in/percussioncms --label "operator:opencode"
 
 Look for 1-screen/1-panel splits, single-file `paths.hardcoded_sep` / complexity
 micro-PRs, and `3-slice` drift in `.opencode/agents/` or `.grok/workflows/`.
+
+## 7. Diagnosing Stalled Nightly Cycles
+
+When no PRs have merged for several hours, inspect the host loop state and
+worktree scratch artifacts before auditing GitHub:
+
+- Loop logs & state: `~/.cache/night-issue-prs/night-loop.log`, `night-loop.state`, `night-loop.zero-yield`
+- Latest cycle artifacts in `~/.opencode/worktrees/intersoft-workspace-percussioncms/night-issue-prs/scratch/`:
+  `decision-front.json`, `triage.json`, `night-report.md`
