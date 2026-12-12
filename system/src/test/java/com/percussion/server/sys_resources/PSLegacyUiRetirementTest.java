@@ -54,7 +54,7 @@ import org.junit.jupiter.api.Test;
 class PSLegacyUiRetirementTest {
 
   private static final Pattern PS_SCRIPT_SRC =
-      Pattern.compile("sys_resources/(ps/[A-Za-z0-9_/]+\\.js)");
+      Pattern.compile("sys_resources/(ps/[A-Za-z0-9_./-]+\\.js)");
 
   private static Path applicationsDir() {
     Path dir = Path.of(System.getProperty("user.dir")).toAbsolutePath().normalize();
@@ -62,6 +62,12 @@ class PSLegacyUiRetirementTest {
       Path candidate = dir.resolve("cms").resolve("content").resolve("applications");
       if (Files.isDirectory(candidate)) {
         return candidate;
+      }
+      // Fallback when tests run with the monorepo root as working directory (IDE runs).
+      Path nested =
+          dir.resolve("system").resolve("cms").resolve("content").resolve("applications");
+      if (Files.isDirectory(nested)) {
+        return nested;
       }
       dir = dir.getParent();
     }
