@@ -141,8 +141,10 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.StringReader;
 import java.net.URI;
+import java.nio.file.FileAlreadyExistsException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.StandardOpenOption;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
@@ -1450,9 +1452,8 @@ public class ContentTypeAdaptor implements IContentTypesAdaptor {
     }
     Path iconDir =
         rxDir.resolve("rx_resources").resolve("images").resolve("ContentTypeIcons").normalize();
-    String storedFilename = resolveUniqueIconFilename(iconDir, safeFilename);
-    Path target = iconDir.resolve(storedFilename).normalize();
-    if (!target.startsWith(iconDir) || !target.getParent().equals(iconDir)) {
+    Path initialTarget = iconDir.resolve(safeFilename).normalize();
+    if (!initialTarget.startsWith(iconDir) || !initialTarget.getParent().equals(iconDir)) {
       throw new IllegalArgumentException("Invalid icon filename: " + filename);
     }
 
@@ -1482,7 +1483,7 @@ public class ContentTypeAdaptor implements IContentTypesAdaptor {
         throw new IllegalArgumentException("content type has no content editor");
       }
       Files.createDirectories(iconDir);
-      Files.write(target, bytes);
+      String storedFilename = writeUniqueIconFile(iconDir, safeFilename, bytes);
       editor.setContentTypeIcon(PSContentEditor.ICON_SOURCE_SPECIFIED, storedFilename);
       try {
         designSvc.saveContentTypes(Collections.singletonList(def), false, session, user);
@@ -1534,17 +1535,22 @@ public class ContentTypeAdaptor implements IContentTypesAdaptor {
     return leaf;
   }
 
-  static String resolveUniqueIconFilename(Path iconDir, String safeFilename) {
-    if (!Files.exists(iconDir.resolve(safeFilename))) {
-      return safeFilename;
-    }
+  static String writeUniqueIconFile(Path iconDir, String safeFilename, byte[] bytes)
+      throws IOException {
     int dot = safeFilename.lastIndexOf('.');
     String stem = dot > 0 ? safeFilename.substring(0, dot) : safeFilename;
     String ext = dot > 0 ? safeFilename.substring(dot) : "";
-    for (int i = 1; i <= 1000; i++) {
-      String candidate = stem + "-" + i + ext;
-      if (!Files.exists(iconDir.resolve(candidate))) {
+    for (int i = 0; i <= 1000; i++) {
+      String candidate = i == 0 ? safeFilename : stem + "-" + i + ext;
+      Path target = iconDir.resolve(candidate).normalize();
+      if (!target.startsWith(iconDir) || !target.getParent().equals(iconDir)) {
+        throw new IllegalArgumentException("Invalid icon filename: " + safeFilename);
+      }
+      try {
+        Files.write(target, bytes, StandardOpenOption.CREATE_NEW);
         return candidate;
+      } catch (FileAlreadyExistsException e) {
+        // Retry with next numeric suffix
       }
     }
     throw new IllegalStateException("Could not allocate unique icon filename for " + safeFilename);

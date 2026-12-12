@@ -6,7 +6,7 @@ Machine analysis found **2** finding(s), **0** blocking bug(s). LLM skipped (mac
 
 - Base: origin/main
 - Head: HEAD
-- Files: 16 analyzed
+- Files: 17 analyzed
 - In-diff: 1 finding(s); preexisting: 1
 - Persona: erlang 0.1.1
 - Persona source: ~/.local/share/mkd/agents/erlang
@@ -24,19 +24,19 @@ approve
 
 ### Issue 1 -- Severity: suggestion
 
-- File: WebUI/src/main/ts/developer/ContentTypeDetailPanel.tsx:292 (preexisting)
+- File: WebUI/src/main/ts/developer/ContentTypeDetailPanel.tsx:291 (preexisting)
 - Rule: `complexity.cognitive`
 - Tool: `arborist-metrics`
-- Description: Function `toContentTypeFieldPatch` cognitive=24 (max 20), cyclomatic=16 (max 20)
+- Description: Function `toContentTypeFieldPatch` cognitive=22 (max 20), cyclomatic=15 (max 20)
 - Suggestion: Extract helpers, reduce nesting, use guard clauses (see CODE_STANDARDS).
 - Status: open
 
 ### Issue 2 -- Severity: suggestion
 
-- File: projects/sitemanage/src/main/java/com/percussion/apibridge/ContentTypeAdaptor.java:3410 (in-diff)
+- File: projects/sitemanage/src/main/java/com/percussion/apibridge/ContentTypeAdaptor.java:3427 (in-diff)
 - Rule: `complexity.cognitive`
 - Tool: `arborist-metrics`
-- Description: Function `applyLocalFieldWorkbenchProperties` cognitive=13 (max 20), cyclomatic=21 (max 20)
+- Description: Function `applyLocalFieldWorkbenchProperties` cognitive=15 (max 20), cyclomatic=22 (max 20)
 - Suggestion: Extract helpers, reduce nesting, use guard clauses (see CODE_STANDARDS).
 - Status: open
 

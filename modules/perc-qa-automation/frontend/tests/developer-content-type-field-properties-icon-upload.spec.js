@@ -105,8 +105,9 @@ test.describe("Developer Content Types CD-05 & CD-11 (#8066)", () => {
     });
 
     // 3. CD-11: Upload binary icon
+    const uploadFileName = `qa-proof-8066-${Date.now()}.png`;
     await page.locator('[data-testid="developer-ct-icon-upload-input"]').setInputFiles({
-      name: "qa-proof-8066.png",
+      name: uploadFileName,
       mimeType: "image/png",
       buffer: ONE_BY_ONE_PNG,
     });
@@ -119,7 +120,7 @@ test.describe("Developer Content Types CD-05 & CD-11 (#8066)", () => {
     });
     await expect(page.locator('[data-testid="developer-ct-icon-source"]')).toHaveValue("specified");
     await expect(page.locator('[data-testid="developer-ct-icon-value"]')).toHaveValue(
-      "qa-proof-8066.png",
+      uploadFileName,
     );
     await expect(page.locator('[data-testid="developer-ct-icon-preview"]')).toBeVisible();
 
