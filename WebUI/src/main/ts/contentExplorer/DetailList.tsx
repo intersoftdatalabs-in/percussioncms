@@ -40,6 +40,17 @@
  * reorders rows only — selection, checkboxes, and paging are preserved —
  * and issues no REST traffic. Switching folders restores server order.</p>
  *
+ * <p>#8111: columns with a server display-property key sort server-side
+ * across the whole folder — the header click sends {@code sortColumn} +
+ * {@code sortOrder} to {@link paginatedFolder} and resets to page 1, so
+ * multi-page folders sort globally instead of per page. Columns without
+ * a server key ({@code path}, {@code category}) keep the #5759
+ * client-side page sort. The filter bar above the list adds an
+ * in-folder quick filter: a name substring box (client-side, loaded
+ * page) plus type and category selects (server-side {@code type} /
+ * {@code category} query params, whole-folder) with a Clear control
+ * that resets all three and returns to page 1.</p>
+ *
  * <p>#5761: rows use roving tabindex with ArrowUp/ArrowDown/Home/End row
  * navigation. Arrow keys move DOM focus and selection together (wrapping
  * at the ends); Home/End jump to the first/last row. Pager or folder
@@ -213,6 +224,120 @@ export function sortDetailRows(
       return x.index - y.index;
     })
     .map((entry) => entry.item);
+}
+
+/**
+ * Server display-property sort key for a detail-list column (#8111,
+ * parent #4530). The paginated-folder endpoint sorts on the filled
+ * display properties ({@code IPSListViewHelper} keys such as
+ * {@code sys_title}); this maps each sortable column id to its key.
+ * Returns {@code null} for columns with no server key ({@code path},
+ * {@code category}) — those keep the #5759 client-side page sort and
+ * never send sort params. Pure so Vitest can drive it without rendering.
+ */
+export function detailSortColumnForServer(
+  column: DetailColumnId,
+): string | null {
+  switch (column) {
+    case "name":
+    case "title":
+      return "sys_title";
+    case "type":
+      return "sys_contenttypename";
+    case "modified":
+      return "sys_contentlastmodifieddate";
+    case "workflow":
+      return "sys_workflow";
+    case "path":
+    case "category":
+    default:
+      return null;
+  }
+}
+
+/**
+ * In-folder quick-filter state (#8111, parent #4530). {@code nameQuery}
+ * is a case-insensitive substring applied client-side to the loaded
+ * page (the paginated endpoint has no substring-search param — its
+ * {@code child} param is exact-reveal, not filtering). {@code typeFilter}
+ * and {@code categoryFilter} are exact values sent as the server
+ * {@code type} / {@code category} query params so they filter the whole
+ * folder. Empty strings mean "no restriction".
+ */
+export interface DetailFilterState {
+  nameQuery: string;
+  typeFilter: string;
+  categoryFilter: string;
+}
+
+/** Empty (inactive) quick-filter state. */
+export const EMPTY_DETAIL_FILTER: DetailFilterState = {
+  nameQuery: "",
+  typeFilter: "",
+  categoryFilter: "",
+};
+
+/**
+ * Whether any quick-filter restriction is active. Pure so Vitest can
+ * drive it without rendering.
+ */
+export function isDetailFilterActive(filter: DetailFilterState): boolean {
+  return (
+    filter.nameQuery.trim() !== "" ||
+    filter.typeFilter !== "" ||
+    filter.categoryFilter !== ""
+  );
+}
+
+/**
+ * Client-side pass of the quick filter over loaded rows (#8111). The
+ * name query matches substrings of the item name case-insensitively;
+ * type/category are exact matches (re-applying the server-side
+ * restriction idempotently so the visible rows are consistent even when
+ * the server ignores the params). Pure so Vitest can drive it without
+ * rendering.
+ */
+export function applyDetailRowFilter(
+  rows: PSPathItem[],
+  filter: DetailFilterState,
+): PSPathItem[] {
+  const query = filter.nameQuery.trim().toLowerCase();
+  if (!isDetailFilterActive(filter)) return rows;
+  return rows.filter((item) => {
+    if (query) {
+      const name = String(item.name ?? "").toLowerCase();
+      if (!name.includes(query)) return false;
+    }
+    if (filter.typeFilter && String(item.type ?? "") !== filter.typeFilter) {
+      return false;
+    }
+    if (
+      filter.categoryFilter &&
+      String(item.category ?? "") !== filter.categoryFilter
+    ) {
+      return false;
+    }
+    return true;
+  });
+}
+
+/**
+ * Distinct sorted type/category values present in the loaded rows, for
+ * the filter-bar select options (#8111). Blanks are dropped. Pure so
+ * Vitest can drive it without rendering.
+ */
+export function distinctDetailFilterValues(
+  rows: PSPathItem[],
+  field: "type" | "category",
+): string[] {
+  const seen = new Set<string>();
+  for (const item of rows) {
+    const value = String(field === "type" ? item.type : item.category ?? "").trim();
+    if (value) seen.add(value);
+  }
+  return [...seen].sort((a, b) =>
+    a.localeCompare(b, undefined, { sensitivity: "base" }),
+  );
 }
 
 /**
@@ -795,8 +920,19 @@ export function DetailList({
    * drag is over it; null when no drag is over the list.
    */
   const [dragOverKey, setDragOverKey] = useState<string | null>(null);
-  /** Client-side column sort of the loaded page; null keeps server order (#5759). */
+  /**
+   * Column sort (#5759 client-side page sort; #8111 server-side for
+   * columns with a {@link detailSortColumnForServer} key). The fetch
+   * effect derives the server params from this state; columns without a
+   * server key re-sort the loaded page only.
+   */
   const [sort, setSort] = useState<DetailSortState | null>(null);
+  /**
+   * In-folder quick filter (#8111). Name filters the loaded page
+   * client-side; type/category are sent as server query params so they
+   * filter the whole folder.
+   */
+  const [filter, setFilter] = useState<DetailFilterState>(EMPTY_DETAIL_FILTER);
   /**
    * Column visibility menu open state (#5881). The hidden-column set
    * below is the persisted per-operator preference.
@@ -851,6 +987,21 @@ export function DetailList({
   const pageRef = useRef(page);
   pageRef.current = page;
 
+  /**
+   * Server-side sort params derived from the column sort (#8111). Only
+   * columns with a {@link detailSortColumnForServer} key produce params;
+   * the effect depends on these scalars (not the whole sort object) so
+   * client-only sorts ({@code path}, {@code category}) never re-fetch.
+   */
+  const serverSortColumn = sort ? detailSortColumnForServer(sort.column) : null;
+  const serverSortOrder: DetailSortDirection | null = serverSortColumn && sort
+    ? sort.direction
+    : null;
+  /** Server-side filter params: exact type/category restrictions (#8111). */
+  const serverTypeFilter = filter.typeFilter !== "" ? filter.typeFilter : null;
+  const serverCategoryFilter =
+    filter.categoryFilter !== "" ? filter.categoryFilter : null;
+
   useEffect(() => {
     if (!folderPath) {
       setData(null);
@@ -858,6 +1009,7 @@ export function DetailList({
       setError(null);
       setErrorStatus(null);
       setSort(null);
+      setFilter(EMPTY_DETAIL_FILTER);
       lastLoadedPath.current = null;
       return;
     }
@@ -866,8 +1018,10 @@ export function DetailList({
     if (isNewFolder) {
       // Schedule the visible page reset; do not depend on it in this run.
       setPage(0);
-      // A new folder restores server order until the user sorts again (#5759).
+      // A new folder restores server order until the user sorts again (#5759)
+      // and clears the quick filter.
       setSort(null);
+      setFilter(EMPTY_DETAIL_FILTER);
       lastLoadedPath.current = folderPath;
       effectivePage = 0;
     }
@@ -882,6 +1036,16 @@ export function DetailList({
     };
     if (isNumericDisplayFormatId(displayFormatId)) {
       params.displayFormatId = String(displayFormatId).trim();
+    }
+    if (serverSortColumn && serverSortOrder) {
+      params.sortColumn = serverSortColumn;
+      params.sortOrder = serverSortOrder;
+    }
+    if (serverTypeFilter) {
+      params.type = serverTypeFilter;
+    }
+    if (serverCategoryFilter) {
+      params.category = serverCategoryFilter;
     }
     paginatedFolder(folderPath, params)
       .then((res) => {
@@ -909,14 +1073,24 @@ export function DetailList({
     return () => {
       cancelled = true;
     };
-  }, [folderPath, page, displayFormatId, retryNonce]);
+  }, [
+    folderPath,
+    page,
+    displayFormatId,
+    retryNonce,
+    serverSortColumn,
+    serverSortOrder,
+    serverTypeFilter,
+    serverCategoryFilter,
+  ]);
 
-  // Pager / folder changes reset row focus to the first row (#5761).
-  // Kept separate from the data-load effect so the anchor resets even
-  // when the new page resolves from cache without re-running the fetch.
+  // Pager / folder / server-sort / server-filter changes reset row focus
+  // to the first row (#5761). Kept separate from the data-load effect so
+  // the anchor resets even when the new page resolves from cache
+  // without re-running the fetch.
   useEffect(() => {
     setFocusIndex(0);
-  }, [folderPath, page]);
+  }, [folderPath, page, serverSortColumn, serverSortOrder, serverTypeFilter, serverCategoryFilter]);
 
   const children = useMemo<PSPathItem[]>(() => {
     if (!data) return [];
@@ -924,14 +1098,58 @@ export function DetailList({
   }, [data]);
 
   /**
-   * Rows in display order: server order untouched until the user sorts,
-   * then a stable client-side re-sort of the loaded page (#5759). Row
-   * identity (keys, selection, checkboxes) is unchanged — only order.
+   * Rows in display order (#5759 + #8111). When the active sort maps to
+   * a server key the rows already arrive sorted across the whole folder
+   * and are shown as-is; otherwise the loaded page is re-sorted
+   * client-side. The quick-filter name query then narrows the visible
+   * rows (type/category were already restricted server-side and are
+   * re-applied idempotently).
    */
-  const sortedChildren = useMemo<PSPathItem[]>(
-    () => sortDetailRows(children, sort),
-    [children, sort],
+  const sortedChildren = useMemo<PSPathItem[]>(() => {
+    if (serverSortColumn) return children;
+    return sortDetailRows(children, sort);
+  }, [children, sort, serverSortColumn]);
+  const visibleChildren = useMemo<PSPathItem[]>(
+    () => applyDetailRowFilter(sortedChildren, filter),
+    [sortedChildren, filter],
   );
+
+  /**
+   * Header click (#5759 + #8111): toggle the column sort; when the
+   * column maps to a server key the fetch effect re-queries from page 1
+   * so the sort spans the whole folder, otherwise the loaded page
+   * re-sorts client-side with no REST.
+   */
+  const onSortColumn = useCallback(
+    (column: DetailColumnId) => {
+      const next = nextDetailSort(sort, column);
+      setSort(next);
+      if (detailSortColumnForServer(column)) {
+        setPage(0);
+      }
+    },
+    [sort],
+  );
+
+  /**
+   * Server-side filter change (#8111): type/category restrict the whole
+   * folder, so the list re-queries from page 1.
+   */
+  const onServerFilterChange = useCallback(
+    (patch: Partial<Pick<DetailFilterState, "typeFilter" | "categoryFilter">>) => {
+      setFilter((prev) => ({ ...prev, ...patch }));
+      setPage(0);
+    },
+    [],
+  );
+
+  /** Clear every quick-filter restriction and return to page 1 (#8111). */
+  const clearFilter = useCallback(() => {
+    setFilter(EMPTY_DETAIL_FILTER);
+    setPage(0);
+  }, []);
+
+  const filterActive = isDetailFilterActive(filter);
 
   const totalCount = data?.totalCount;
   /**
@@ -950,7 +1168,7 @@ export function DetailList({
    * fall back to the loaded rows so the count never reads 0 on a
    * non-empty list.
    */
-  const gridRowCount = totalCount ?? sortedChildren.length;
+  const gridRowCount = totalCount ?? visibleChildren.length;
   const totalPages = totalCount
     ? Math.max(1, Math.ceil(totalCount / PAGE_SIZE))
     : null;
@@ -1010,25 +1228,39 @@ export function DetailList({
   );
 
   /**
-   * Export the current view to CSV (#6079). Uses the displayed rows in
-   * display order (active client-side sort included) and the visible
-   * columns only, so the file matches what the operator sees. The
-   * download is built from the already-loaded page — zero new REST —
-   * and covers that page only; paging stays server-side.
+   * Export the current view to CSV (#6079, #8111). Uses the displayed
+   * rows in display order (active sort + quick filter included) and the
+   * visible columns only, so the file matches what the operator sees.
+   * The download is built from the already-loaded page — zero new
+   * REST — and covers that page only; paging stays server-side.
    */
   const exportCurrentViewCsv = useCallback(() => {
     const headers = columnsToRender.map((c) =>
       columnHeaderLabel(c, EXPLORER_MSG),
     );
-    const rows = sortedChildren.map((item) =>
+    const rows = visibleChildren.map((item) =>
       columnsToRender.map((c) => renderDisplayFormatCell(c, item)),
     );
     downloadCsvFile(buildDetailCsv(headers, rows), folderPath ?? "");
-  }, [columnsToRender, sortedChildren, folderPath]);
+  }, [columnsToRender, visibleChildren, folderPath]);
 
   const hiddenColumnSet = useMemo(
     () => new Set<DetailColumnId>(hiddenColumns),
     [hiddenColumns],
+  );
+
+  /**
+   * Filter-bar select options (#8111): distinct type/category values on
+   * the loaded rows. Server-side filtering narrows these to the active
+   * restriction; clearing restores the full set.
+   */
+  const typeOptions = useMemo(
+    () => distinctDetailFilterValues(children, "type"),
+    [children],
+  );
+  const categoryOptions = useMemo(
+    () => distinctDetailFilterValues(children, "category"),
+    [children],
   );
 
   const multiSelectEnabled = onToggleSelectItem != null;
@@ -1039,9 +1271,9 @@ export function DetailList({
    * stop always lands on a rendered row (#5761).
    */
   const safeFocusIndex =
-    sortedChildren.length === 0
+    visibleChildren.length === 0
       ? 0
-      : Math.min(Math.max(0, focusIndex), sortedChildren.length - 1);
+      : Math.min(Math.max(0, focusIndex), visibleChildren.length - 1);
 
   /** Move DOM focus to the row at the given display index. */
   const focusDetailRow = useCallback((index: number) => {
@@ -1055,16 +1287,16 @@ export function DetailList({
   const visibleCheckedCount = useMemo(() => {
     if (!multiSelectEnabled) return 0;
     let n = 0;
-    for (const child of sortedChildren) {
+    for (const child of visibleChildren) {
       const id = explorerDetailRowIdKey(child);
       if (id && multiSelected.has(id)) n += 1;
     }
     return n;
-  }, [sortedChildren, multiSelectEnabled, multiSelected]);
+  }, [visibleChildren, multiSelectEnabled, multiSelected]);
   const allVisibleChecked =
     multiSelectEnabled &&
-    sortedChildren.length > 0 &&
-    visibleCheckedCount === sortedChildren.length;
+    visibleChildren.length > 0 &&
+    visibleCheckedCount === visibleChildren.length;
   const someVisibleChecked =
     multiSelectEnabled && visibleCheckedCount > 0 && !allVisibleChecked;
 
@@ -1187,7 +1419,12 @@ export function DetailList({
     // Polite announcement when the loaded folder resolves empty; the
     // testid pair stays stable for the H2 list-state spec (#7036). The
     // empty panel is a drop target for the open folder (#8110) so an
-    // empty folder still accepts item and OS file drops.
+    // empty folder still accepts item and OS file drops. When the quick
+    // filter is active the empty copy names the filter (#8111) since the
+    // folder itself may not be empty.
+    const emptyCopy = filterActive
+      ? message(EXPLORER_MSG.DETAIL_FILTER_EMPTY)
+      : message(EXPLORER_MSG.LIST_EMPTY);
     return (
       <div
         {...detailListRootProps(folderPath, displayFormatId, density)}
@@ -1208,11 +1445,24 @@ export function DetailList({
           role="status"
           data-testid="detail-list-empty"
         >
-          {message(EXPLORER_MSG.LIST_EMPTY)}
+          {emptyCopy}
         </div>
-        <div style={emptyHintStyle} data-testid="detail-list-empty-hint">
-          {message(EXPLORER_MSG.LIST_EMPTY_HINT)}
-        </div>
+        {filterActive ? (
+          <div style={emptyHintStyle} data-testid="detail-filter-empty-hint">
+            <button
+              type="button"
+              data-testid="detail-filter-clear-empty"
+              onClick={clearFilter}
+              style={detailColumnsToggleButtonStyle}
+            >
+              {message(EXPLORER_MSG.DETAIL_FILTER_CLEAR)}
+            </button>
+          </div>
+        ) : (
+          <div style={emptyHintStyle} data-testid="detail-list-empty-hint">
+            {message(EXPLORER_MSG.LIST_EMPTY_HINT)}
+          </div>
+        )}
       </div>
     );
   }
@@ -1260,6 +1510,78 @@ export function DetailList({
         {pageTurnLoading ? message(EXPLORER_MSG.LIST_LOADING) : null}
       </div>
       <div style={detailColumnsToolbarStyle} data-testid="detail-columns-toolbar">
+        <div
+          role="search"
+          data-testid="detail-quick-filter-bar"
+          aria-label={message(EXPLORER_MSG.DETAIL_QUICK_FILTER_LABEL)}
+          style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}
+        >
+          <input
+            type="search"
+            data-testid="detail-quick-filter"
+            aria-label={message(EXPLORER_MSG.DETAIL_QUICK_FILTER_LABEL)}
+            placeholder={message(EXPLORER_MSG.DETAIL_QUICK_FILTER_LABEL)}
+            value={filter.nameQuery}
+            onChange={(e) => {
+              const next = e.currentTarget.value;
+              setFilter((prev) => ({ ...prev, nameQuery: next }));
+            }}
+          />
+          <select
+            data-testid="detail-filter-type"
+            aria-label={message(EXPLORER_MSG.DETAIL_FILTER_TYPE_LABEL)}
+            value={filter.typeFilter}
+            onChange={(e) =>
+              onServerFilterChange({ typeFilter: e.currentTarget.value })
+            }
+          >
+            <option value="">
+              {message(EXPLORER_MSG.DETAIL_FILTER_ALL)}
+            </option>
+            {typeOptions.map((t) => (
+              <option key={t} value={t}>
+                {t}
+              </option>
+            ))}
+            {filter.typeFilter && !typeOptions.includes(filter.typeFilter) ? (
+              <option key={filter.typeFilter} value={filter.typeFilter}>
+                {filter.typeFilter}
+              </option>
+            ) : null}
+          </select>
+          <select
+            data-testid="detail-filter-category"
+            aria-label={message(EXPLORER_MSG.DETAIL_FILTER_CATEGORY_LABEL)}
+            value={filter.categoryFilter}
+            onChange={(e) =>
+              onServerFilterChange({ categoryFilter: e.currentTarget.value })
+            }
+          >
+            <option value="">
+              {message(EXPLORER_MSG.DETAIL_FILTER_ALL)}
+            </option>
+            {categoryOptions.map((t) => (
+              <option key={t} value={t}>
+                {t}
+              </option>
+            ))}
+            {filter.categoryFilter &&
+            !categoryOptions.includes(filter.categoryFilter) ? (
+              <option key={filter.categoryFilter} value={filter.categoryFilter}>
+                {filter.categoryFilter}
+              </option>
+            ) : null}
+          </select>
+          <button
+            type="button"
+            data-testid="detail-filter-clear"
+            disabled={!filterActive}
+            onClick={clearFilter}
+            style={detailColumnsToggleButtonStyle}
+          >
+            {message(EXPLORER_MSG.DETAIL_FILTER_CLEAR)}
+          </button>
+        </div>
         <button
           type="button"
           data-testid="detail-columns-toggle"
@@ -1377,7 +1699,7 @@ export function DetailList({
                   }}
                   onChange={(e) => {
                     const next = e.currentTarget.checked;
-                    for (const child of sortedChildren) {
+                    for (const child of visibleChildren) {
                       const id = explorerDetailRowIdKey(child);
                       if (!id) continue;
                       const isOn = multiSelected.has(id);
@@ -1411,7 +1733,7 @@ export function DetailList({
                     data-testid={`detail-col-sort-${c}`}
                     aria-label={`${label}: ${message(EXPLORER_MSG.SORT_COLUMN)}`}
                     title={`${label}: ${message(EXPLORER_MSG.SORT_COLUMN)}`}
-                    onClick={() => setSort(nextDetailSort(sort, c))}
+                    onClick={() => onSortColumn(c)}
                     style={sortHeaderButtonStyle}
                   >
                     <span>{label}</span>
@@ -1427,7 +1749,7 @@ export function DetailList({
           </tr>
         </thead>
         <tbody ref={bodyRef} {...{ [MKD_LANG_IGNORE_ATTR]: "1" as const }}>
-          {sortedChildren.map((item, rowIndex) => {
+          {visibleChildren.map((item, rowIndex) => {
             const selected = sameExplorerItemId(selectedItemId, item.id);
             const idKey = explorerDetailRowIdKey(item);
             const isChecked = multiSelectEnabled && multiSelected.has(idKey);
@@ -1560,7 +1882,7 @@ export function DetailList({
                   // whole checked set (#8110); otherwise just this row.
                   const dragSources =
                     multiSelectEnabled && isChecked
-                      ? sortedChildren.filter(
+                      ? visibleChildren.filter(
                           (child) =>
                             multiSelected.has(explorerDetailRowIdKey(child)) &&
                             canRead(child),
@@ -1657,12 +1979,12 @@ export function DetailList({
                   if (!move) return;
                   e.preventDefault();
                   const next = nextDetailRowIndex(
-                    sortedChildren.length,
+                    visibleChildren.length,
                     rowIndex,
                     move,
-                    sortedChildren.length,
+                    visibleChildren.length,
                   );
-                  const nextItem = sortedChildren[next];
+                  const nextItem = visibleChildren[next];
                   if (!nextItem) return;
                   setFocusIndex(next);
                   onSelectItem(nextItem);
@@ -1827,6 +2149,15 @@ export function DetailList({
           })}
         </tbody>
       </table>
+      {visibleChildren.length === 0 && children.length > 0 ? (
+        <div
+          style={emptyStateStyle}
+          role="status"
+          data-testid="detail-filter-empty"
+        >
+          {message(EXPLORER_MSG.DETAIL_FILTER_EMPTY)}
+        </div>
+      ) : null}
       <div
         style={{
           display: "flex",

@@ -28,6 +28,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
   DETAIL_COLUMN_VISIBILITY_STORAGE_KEY,
   DetailList,
+  sortDetailRows,
 } from "../../../main/ts/contentExplorer/DetailList";
 import {
   buildDetailCsv,
@@ -93,7 +94,24 @@ function listingResponse(rows: PSPathItem[]): Response {
 }
 
 async function renderListing(): Promise<void> {
-  mockFetch(async () => listingResponse(ROWS));
+  // URL-aware mock: the "server" honors sortColumn/sortOrder (#8111),
+  // like the paginated endpoint does.
+  mockFetch(async (input: RequestInfo | URL) => {
+    const url = String(
+      typeof input === "string"
+        ? input
+        : input instanceof Request
+          ? input.url
+          : input,
+    );
+    const params = new URLSearchParams(url.split("?")[1] ?? "");
+    let rows = [...ROWS];
+    if (params.get("sortColumn") === "sys_title") {
+      const dir = params.get("sortOrder") === "desc" ? "desc" : "asc";
+      rows = sortDetailRows(rows, { column: "name", direction: dir });
+    }
+    return listingResponse(rows);
+  });
   render(
     <DetailList
       folderPath="/Sites/Demo"

@@ -29618,6 +29618,57 @@ Osparade ändringar av '{1}' kan gå förlorade.</seg></tuv></tu>
     <tu tuid="perc.ui.explorer@Export CSV">
       <tuv xml:lang="en-us"><seg>Export CSV</seg></tuv>
     <tuv xml:lang="lou"><seg>Éksporté CSV</seg></tuv><tuv xml:lang="de"><seg>CSV exportieren</seg></tuv></tu>
+    <tu tuid="perc.ui.explorer@Filter items by name">
+      <tuv xml:lang="en-us"><seg>Filter items by name</seg></tuv>
+    <tuv xml:lang="lou"><seg>Filtré items pa non</seg></tuv><tuv xml:lang="de"><seg>Elemente nach Namen filtern</seg></tuv></tu>
+    <tu tuid="perc.ui.explorer@Filter by type">
+      <tuv xml:lang="en-us"><seg>Filter by type</seg></tuv>
+    <tuv xml:lang="lou"><seg>Filtré pa tip</seg></tuv><tuv xml:lang="de"><seg>Nach Typ filtern</seg></tuv></tu>
+    <tu tuid="perc.ui.explorer@Filter by category">
+      <tuv xml:lang="en-us"><seg>Filter by category</seg></tuv>
+    <tuv xml:lang="lou"><seg>Filtré pa katégori</seg></tuv><tuv xml:lang="de"><seg>Nach Kategorie filtern</seg></tuv></tu>
+    <tu tuid="perc.ui.explorer@All">
+      <tuv xml:lang="en-us"><seg>All</seg></tuv>
+    <tuv xml:lang="lou"><seg>Tout</seg></tuv><tuv xml:lang="de"><seg>Alle</seg></tuv></tu>
+    <tu tuid="perc.ui.explorer@Clear filter">
+      <tuv xml:lang="en-us"><seg>Clear filter</seg></tuv>
+    <tuv xml:lang="lou"><seg>Éfasé filtré</seg></tuv><tuv xml:lang="de"><seg>Filter löschen</seg></tuv></tu>
+    <tu tuid="perc.ui.explorer@No items match the current filter">
+      <tuv xml:lang="en-us"><seg>No items match the current filter</seg></tuv>
+    <tuv xml:lang="lou"><seg>Okenn item match filtré-a</seg></tuv><tuv xml:lang="de"><seg>Keine Elemente entsprechen dem aktuellen Filter</seg></tuv></tu>
+    <tu tuid="perc.ui.explorer@Drag and drop status">
+      <tuv xml:lang="en-us"><seg>Drag and drop status</seg></tuv>
+    <tuv xml:lang="lou"><seg>Drag and drop statu</seg></tuv><tuv xml:lang="de"><seg>Drag-and-Drop-Status</seg></tuv></tu>
+    <tu tuid="perc.ui.explorer@That drop would not move anything: the item is already in this folder">
+      <tuv xml:lang="en-us"><seg>That drop would not move anything: the item is already in this folder</seg></tuv>
+    <tuv xml:lang="lou"><seg>Sa-a drop pa déplacé anyen: item-a déjà nan dòsyé-a</seg></tuv><tuv xml:lang="de"><seg>Dieses Ablegen würde nichts verschieben: Das Element befindet sich bereits in diesem Ordner</seg></tuv></tu>
+    <tu tuid="perc.ui.explorer@That drop would not copy anything: the item is already in this folder">
+      <tuv xml:lang="en-us"><seg>That drop would not copy anything: the item is already in this folder</seg></tuv>
+    <tuv xml:lang="lou"><seg>Sa-a drop pa copié anyen: item-a déjà nan dòsyé-a</seg></tuv><tuv xml:lang="de"><seg>Dieses Ablegen würde nichts kopieren: Das Element befindet sich bereits in diesem Ordner</seg></tuv></tu>
+    <tu tuid="perc.ui.explorer@Cannot move a folder into itself or one of its subfolders: {path}">
+      <tuv xml:lang="en-us"><seg>Cannot move a folder into itself or one of its subfolders: {path}</seg></tuv>
+    <tuv xml:lang="lou"><seg>Pa kapab déplacé yon dòsyé nan li menm oswa yon sou-dòsyé: {path}</seg></tuv><tuv xml:lang="de"><seg>Ein Ordner kann nicht in sich selbst oder einen seiner Unterordner verschoben werden: {path}</seg></tuv></tu>
+    <tu tuid="perc.ui.explorer@Cannot copy a folder into itself or one of its subfolders: {path}">
+      <tuv xml:lang="en-us"><seg>Cannot copy a folder into itself or one of its subfolders: {path}</seg></tuv>
+    <tuv xml:lang="lou"><seg>Pa kapab copié yon dòsyé nan li menm oswa yon sou-dòsyé: {path}</seg></tuv><tuv xml:lang="de"><seg>Ein Ordner kann nicht in sich selbst oder einen seiner Unterordner kopiert werden: {path}</seg></tuv></tu>
+    <tu tuid="perc.ui.explorer@You do not have permission to add items to {path}">
+      <tuv xml:lang="en-us"><seg>You do not have permission to add items to {path}</seg></tuv>
+    <tuv xml:lang="lou"><seg>Ou pa gen pémision pou ajouté items nan {path}</seg></tuv><tuv xml:lang="de"><seg>Sie haben keine Berechtigung, Elemente zu {path} hinzuzufügen</seg></tuv></tu>
+    <tu tuid="perc.ui.explorer@Nothing to drop">
+      <tuv xml:lang="en-us"><seg>Nothing to drop</seg></tuv>
+    <tuv xml:lang="lou"><seg>Anyen pou drop</seg></tuv><tuv xml:lang="de"><seg>Nichts abzulegen</seg></tuv></tu>
+    <tu tuid="perc.ui.explorer@Uploaded {count} file(s) to {path}">
+      <tuv xml:lang="en-us"><seg>Uploaded {count} file(s) to {path}</seg></tuv>
+    <tuv xml:lang="lou"><seg>Upload {count} fichyé nan {path}</seg></tuv><tuv xml:lang="de"><seg>{count} Datei(en) nach {path} hochgeladen</seg></tuv></tu>
+    <tu tuid="perc.ui.explorer@Uploaded {count} file(s) to {path}; some files failed and were not uploaded">
+      <tuv xml:lang="en-us"><seg>Uploaded {count} file(s) to {path}; some files failed and were not uploaded</seg></tuv>
+    <tuv xml:lang="lou"><seg>Upload {count} fichyé nan {path}; kèk fichyé echwé</seg></tuv><tuv xml:lang="de"><seg>{count} Datei(en) nach {path} hochgeladen; einige Dateien sind fehlgeschlagen und wurden nicht hochgeladen</seg></tuv></tu>
+    <tu tuid="perc.ui.explorer@No files were uploaded">
+      <tuv xml:lang="en-us"><seg>No files were uploaded</seg></tuv>
+    <tuv xml:lang="lou"><seg>Okenn fichyé té upload</seg></tuv><tuv xml:lang="de"><seg>Es wurden keine Dateien hochgeladen</seg></tuv></tu>
+    <tu tuid="perc.ui.explorer@Upload failed for: {details}">
+      <tuv xml:lang="en-us"><seg>Upload failed for: {details}</seg></tuv>
+    <tuv xml:lang="lou"><seg>Upload echwé pou: {details}</seg></tuv><tuv xml:lang="de"><seg>Upload fehlgeschlagen für: {details}</seg></tuv></tu>
     <tu tuid="perc.ui.explorer@Comfortable">
       <tuv xml:lang="en-us"><seg>Comfortable</seg></tuv>
     <tuv xml:lang="lou"><seg>Comfortable</seg></tuv><tuv xml:lang="de"><seg>Komfortabel</seg></tuv></tu>

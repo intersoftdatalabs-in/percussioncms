@@ -10,17 +10,22 @@
  * Unless required by applicable law or agreed to in writing, software
  * distributed under the License is distributed on an "AS IS" BASIS,
  * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ *
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
 
 /**
- * Explorer detail-list column sorting (#5759 / parent #4530).
+ * Explorer detail-list server-side sorting + in-folder quick filter
+ * (#8111 / parent #4530; extends #5759).
  *
- * <p>Column headers re-sort the loaded page client-side: the first click
- * sorts ascending, the second toggles descending, and the active header
- * carries {@code aria-sort}. Sorting issues no new listing requests and
- * preserves the selected row.</p>
+ * <p>Clicking a column header with a server sort key (Name, Title,
+ * Type, Modified, Workflow) re-queries the paginated-folder endpoint
+ * with {@code sortColumn}/{@code sortOrder} from page 1; the active
+ * header carries {@code aria-sort}. The filter bar narrows the open
+ * folder: the name box filters the loaded page client-side, the type /
+ * category selects send server {@code type}/{@code category} params,
+ * and Clear resets all three to page 1.</p>
  *
  * <p>Run (QA mode after {@code perc-devctl qa-up}):
  * {@code npm run test:surface -- --path tests/explorer-detail-sort.spec.js}
@@ -32,57 +37,76 @@ const { loginAsAdmin, BASE_URL } = require("./helpers/auth");
 const { explorerSpaUrl } = require("./helpers/explorer-menu-bar");
 const { expectNoSeriousA11yViolations } = require("./helpers/a11y");
 
-const LISTING = {
-  PagedItemList: {
-    childrenInPage: [
-      {
-        id: "c-3",
-        name: "Cherry",
-        path: "/Sites/Demo/Cherry",
-        type: "percPage",
-        category: "page",
-        accessLevel: "WRITE",
-        leaf: true,
-      },
-      {
-        id: "a-1",
-        name: "apple",
-        path: "/Sites/Demo/apple",
-        type: "percPage",
-        category: "page",
-        accessLevel: "WRITE",
-        leaf: true,
-      },
-      {
-        id: "b-2",
-        name: "Banana",
-        path: "/Sites/Demo/Banana",
-        type: "percPage",
-        category: "page",
-        accessLevel: "WRITE",
-        leaf: true,
-      },
-    ],
-    childrenCount: 3,
-    startIndex: 0,
+const ROWS = [
+  {
+    id: "c-3",
+    name: "Cherry",
+    path: "/Sites/Demo/Cherry",
+    type: "percPage",
+    category: "page",
+    accessLevel: "WRITE",
+    leaf: true,
   },
-};
+  {
+    id: "a-1",
+    name: "apple",
+    path: "/Sites/Demo/apple",
+    type: "percPage",
+    category: "page",
+    accessLevel: "WRITE",
+    leaf: true,
+  },
+  {
+    id: "b-2",
+    name: "Banana",
+    path: "/Sites/Demo/Banana",
+    type: "percFileAsset",
+    category: "asset",
+    accessLevel: "WRITE",
+    leaf: true,
+  },
+];
 
 /**
  * @param {import('@playwright/test').Page} page
- * @returns {Promise<{ listingHits: () => number }>}
+ * @returns {Promise<{ listingUrls: () => string[] }>}
  */
 async function installSortRoutes(page) {
-  let listingHits = 0;
+  const urls = [];
   await page.route("**/pathmanagement/path/paginatedFolder**", async (route) => {
-    listingHits += 1;
+    const url = route.request().url();
+    urls.push(url);
+    const query = url.split("?")[1] ?? "";
+    const params = new URLSearchParams(query);
+    let rows = [...ROWS];
+    const sortColumn = params.get("sortColumn");
+    const sortOrder = params.get("sortOrder");
+    if (sortColumn === "sys_title") {
+      rows.sort((a, b) =>
+        String(a.name).localeCompare(String(b.name), undefined, {
+          numeric: true,
+          sensitivity: "base",
+        }),
+      );
+      if (sortOrder === "desc") rows.reverse();
+    }
+    const type = params.get("type");
+    if (type) rows = rows.filter((r) => r.type === type);
+    const category = params.get("category");
+    if (category) rows = rows.filter((r) => r.category === category);
     await route.fulfill({
       status: 200,
       contentType: "application/json",
-      body: JSON.stringify(LISTING),
+      body: JSON.stringify({
+        PagedItemList: {
+          childrenInPage: rows,
+          childrenCount: rows.length,
+          startIndex: 0,
+        },
+      }),
     });
   });
-  return { listingHits: () => listingHits };
+  return { listingUrls: () => [...urls] };
 }
 
 async function openListing(page) {
@@ -102,14 +126,14 @@ async function rowNames(page) {
     .evaluateAll((rows) => rows.map((r) => r.getAttribute("data-item-name") ?? ""));
 }
 
-test.describe("Explorer detail-list column sorting", () => {
+test.describe("Explorer detail-list server sorting and quick filter", () => {
   test.beforeEach(async ({ page }) => {
     test.setTimeout(90_000);
     await loginAsAdmin(page);
   });
 
   test(
-    "name header toggles ascending then descending with aria-sort",
+    "name header re-queries with sortColumn/sortOrder from page 1",
     {
       tag: ["@explorer", "@explorer-detail-sort"],
     },
@@ -131,6 +155,12 @@ test.describe("Explorer detail-list column sorting", () => {
         "ascending",
       );
       await expect.poll(() => rowNames(page)).toEqual(["apple", "Banana", "Cherry"]);
+      const urls = routes.listingUrls();
+      expect(urls.length).toBeGreaterThanOrEqual(2);
+      const sorted = urls[urls.length - 1];
+      expect(sorted).toContain("sortColumn=sys_title");
+      expect(sorted).toContain("sortOrder=asc");
+      expect(sorted).toContain("startIndex=0");
 
       await page.locator('[data-testid="detail-col-sort-name"]').click();
       await expect(page.locator('[data-testid="detail-col-header-name"]')).toHaveAttribute(
@@ -138,9 +168,11 @@ test.describe("Explorer detail-list column sorting", () => {
         "descending",
       );
       await expect.poll(() => rowNames(page)).toEqual(["Cherry", "Banana", "apple"]);
+      const urlsAfter = routes.listingUrls();
+      const resorted = urlsAfter[urlsAfter.length - 1];
+      expect(resorted).toContain("sortOrder=desc");
+      expect(resorted).toContain("startIndex=0");
 
-      // Client-side only: the folder listing was fetched exactly once.
-      expect(routes.listingHits()).toBe(1);
       await expectNoSeriousA11yViolations(page, {
         scope: '[data-testid="content-explorer-shell"]',
       });
@@ -177,6 +209,39 @@ test.describe("Explorer detail-list column sorting", () => {
       await expect(
         page.locator('[data-testid="content-explorer-shell"][data-selected-item-id="b-2"]'),
       ).toBeVisible({ timeout: 10_000 });
+
+      expect(pageErrors, pageErrors.join(" | ")).toEqual([]);
+    },
+  );
+
+  test(
+    "quick filter narrows rows and clear resets the listing",
+    {
+      tag: ["@explorer", "@explorer-detail-sort"],
+    },
+    async ({ page }) => {
+      const pageErrors = [];
+      page.on("pageerror", (err) => pageErrors.push(String(err)));
+      const routes = await installSortRoutes(page);
+      await openListing(page);
+
+      // Name box: client-side, no new listing fetch.
+      const before = routes.listingUrls().length;
+      await page.locator('[data-testid="detail-quick-filter"]').fill("ban");
+      await expect.poll(() => rowNames(page)).toEqual(["Banana"]);
+      expect(routes.listingUrls().length).toBe(before);
+
+      // Clear restores the loaded page and re-queries from page 1.
+      await page.locator('[data-testid="detail-filter-clear"]').click();
+      await expect.poll(() => rowNames(page)).toEqual(["Cherry", "apple", "Banana"]);
+      const afterClear = routes.listingUrls();
+      expect(afterClear[afterClear.length - 1]).toContain("startIndex=0");
+
+      // Type select: server-side type param.
+      await page.locator('[data-testid="detail-filter-type"]').selectOption("percPage");
+      await expect.poll(() => rowNames(page)).toEqual(["Cherry", "apple"]);
+      const urls = routes.listingUrls();
+      expect(urls[urls.length - 1]).toContain("type=percPage");
 
       expect(pageErrors, pageErrors.join(" | ")).toEqual([]);
     },
