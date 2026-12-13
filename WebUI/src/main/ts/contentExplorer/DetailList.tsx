@@ -1019,15 +1019,23 @@ export function DetailList({
     if (isNewFolder) {
       // A new folder restores server order and clears the quick filter
       // (#5759, #8111). Queue the resets first: when they change
-      // anything the reset run below performs the single clean fetch,
-      // so this run returns without fetching — otherwise the new
-      // folder's first fetch would carry the previous folder's sort /
-      // filter params and the list would load twice.
+      // server-tracked fetch params the reset run below performs the
+      // single clean fetch, so this run returns without fetching —
+      // otherwise the new folder's first fetch would carry the previous
+      // folder's sort / filter params and the list would load twice.
+      // Client-only state (path/category sort, name query) changes no
+      // fetch param, so the reset run would never trigger: fetch
+      // immediately in that case.
       lastLoadedPath.current = folderPath;
       setPage(0);
       setSort(null);
       setFilter(EMPTY_DETAIL_FILTER);
-      if (page !== 0 || sort !== null || isDetailFilterActive(filter)) {
+      if (
+        page !== 0 ||
+        serverSortColumn !== null ||
+        serverTypeFilter !== null ||
+        serverCategoryFilter !== null
+      ) {
         return;
       }
       effectivePage = 0;

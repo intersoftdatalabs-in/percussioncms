@@ -377,6 +377,49 @@ describe("DetailList quick-filter rendering", () => {
     expect(screen.getByTestId("detail-col-header-name")).toHaveAttribute("aria-sort", "none");
   });
 
+  it("switching folders still loads when only client-only state is active", { timeout: FILTER_TEST_TIMEOUT }, async () => {
+    const calls = mockFilteredListing();
+    const { rerender } = render(
+      <DetailList
+        folderPath="/Sites/Demo"
+        selectedItemId={null}
+        onSelectItem={() => undefined}
+      />,
+    );
+    await waitFor(() => expect(screen.getByTestId("detail-row-a-1")).toBeInTheDocument(), { timeout: FILTER_ROUND_TRIP_TIMEOUT });
+    // Client-only path sort: no server key, no new fetch.
+    fireEvent.click(screen.getByTestId("detail-col-sort-path"));
+    await waitFor(
+      () => expect(screen.getByTestId("detail-col-header-path")).toHaveAttribute("aria-sort", "ascending"),
+      { timeout: FILTER_ROUND_TRIP_TIMEOUT },
+    );
+    // Client-only name query: no new fetch either.
+    fireEvent.change(screen.getByTestId("detail-quick-filter"), {
+      target: { value: "a" },
+    });
+    await waitFor(() => expect(rowOrder()).toEqual(["apple", "Banana"]), {
+      timeout: FILTER_ROUND_TRIP_TIMEOUT,
+    });
+    const folderACalls = listingCalls(calls).length;
+    expect(folderACalls).toBe(1);
+
+    // The new folder must still load exactly once with clean params.
+    rerender(
+      <DetailList
+        folderPath="/Sites/Other"
+        selectedItemId={null}
+        onSelectItem={() => undefined}
+      />,
+    );
+    await waitFor(
+      () => expect(listingCalls(calls).length).toBe(folderACalls + 1),
+      { timeout: FILTER_ROUND_TRIP_TIMEOUT },
+    );
+    const last = listingCalls(calls).at(-1) ?? "";
+    expect(last).not.toContain("sortColumn=");
+    expect(last).toContain("startIndex=0");
+  });
+
   it("sort, type filter, and clear each return to page 1 from page 2", { timeout: FILTER_TEST_TIMEOUT }, async () => {
     // Multi-page fixture: 120 rows over 3 pages of 50.
     const calls: string[] = [];
@@ -432,6 +475,13 @@ describe("DetailList quick-filter rendering", () => {
       { timeout: FILTER_ROUND_TRIP_TIMEOUT },
     );
 
+    // Back to page 2: the next action must still return to page 1.
+    fireEvent.click(screen.getByTestId("detail-pager-next"));
+    await waitFor(
+      () => expect(listingCalls(calls).at(-1) ?? "").toContain("startIndex=50"),
+      { timeout: FILTER_ROUND_TRIP_TIMEOUT },
+    );
+
     // Clear drops the filter params and returns to page 1.
     fireEvent.click(screen.getByTestId("detail-filter-clear"));
     await waitFor(
@@ -440,6 +490,13 @@ describe("DetailList quick-filter rendering", () => {
         expect(last).not.toContain("type=");
         expect(last).toContain("startIndex=0");
       },
+      { timeout: FILTER_ROUND_TRIP_TIMEOUT },
+    );
+
+    // Back to page 2 again for the sort reset proof.
+    fireEvent.click(screen.getByTestId("detail-pager-next"));
+    await waitFor(
+      () => expect(listingCalls(calls).at(-1) ?? "").toContain("startIndex=50"),
       { timeout: FILTER_ROUND_TRIP_TIMEOUT },
     );
 
