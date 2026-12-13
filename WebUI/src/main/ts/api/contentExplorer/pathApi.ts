@@ -595,11 +595,36 @@ export function wrapItemPropertiesRequest(body: {
   };
 }
 
-function unwrapItemProperties(raw: unknown): {
+/** Full item metadata carried by {@code GET /rest/folders/item-properties} (#8113). */
+export interface ItemProperties {
   itemPath?: string;
   name?: string;
   displayTitle?: string | null;
-} {
+  contentType?: string;
+  contentTypeLabel?: string;
+  workflow?: string;
+  state?: string;
+  checkoutUser?: string;
+  author?: string;
+  lastModifier?: string;
+  createdDate?: string;
+  lastModifiedDate?: string;
+  lastPublishedDate?: string;
+  scheduledPublishDate?: string;
+  scheduledUnpublishDate?: string;
+  size?: string;
+  summary?: string;
+}
+
+function readOptionalString(src: Record<string, unknown>, key: string): string | undefined {
+  const value = src[key];
+  if (typeof value !== "string" || value.trim() === "") {
+    return undefined;
+  }
+  return value;
+}
+
+function unwrapItemProperties(raw: unknown): ItemProperties {
   if (raw == null || typeof raw !== "object") {
     return {};
   }
@@ -614,15 +639,25 @@ function unwrapItemProperties(raw: unknown): {
     name: typeof src.name === "string" ? src.name : undefined,
     displayTitle:
       typeof src.displayTitle === "string" ? src.displayTitle : null,
+    contentType: readOptionalString(src, "contentType"),
+    contentTypeLabel: readOptionalString(src, "contentTypeLabel"),
+    workflow: readOptionalString(src, "workflow"),
+    state: readOptionalString(src, "state"),
+    checkoutUser: readOptionalString(src, "checkoutUser"),
+    author: readOptionalString(src, "author"),
+    lastModifier: readOptionalString(src, "lastModifier"),
+    createdDate: readOptionalString(src, "createdDate"),
+    lastModifiedDate: readOptionalString(src, "lastModifiedDate"),
+    lastPublishedDate: readOptionalString(src, "lastPublishedDate"),
+    scheduledPublishDate: readOptionalString(src, "scheduledPublishDate"),
+    scheduledUnpublishDate: readOptionalString(src, "scheduledUnpublishDate"),
+    size: readOptionalString(src, "size"),
+    summary: readOptionalString(src, "summary"),
   };
 }
 
-/** GET {@code /folders/item/properties/{path}} (#4701). */
-export async function getItemProperties(itemPath: string): Promise<{
-  itemPath?: string;
-  name?: string;
-  displayTitle?: string | null;
-}> {
+/** GET {@code /rest/folders/item-properties/{path}} (#4701, #8113). */
+export async function getItemProperties(itemPath: string): Promise<ItemProperties> {
   const path = String(itemPath ?? "").trim();
   if (!path) {
     throw new Error("getItemProperties requires itemPath");
@@ -633,16 +668,12 @@ export async function getItemProperties(itemPath: string): Promise<{
   return unwrapItemProperties(raw);
 }
 
-/** POST {@code /folders/item/properties} (#4701). */
+/** POST {@code /rest/folders/item-properties} (#4701, #8113). */
 export async function saveItemProperties(body: {
   itemPath: string;
   name: string;
   displayTitle?: string | null;
-}): Promise<{
-  itemPath?: string;
-  name?: string;
-  displayTitle?: string | null;
-}> {
+}): Promise<ItemProperties> {
   const raw = await post<unknown>(
     PATHS.FOLDERS_ITEM_PROPERTIES,
     wrapItemPropertiesRequest(body),

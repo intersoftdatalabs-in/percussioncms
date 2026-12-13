@@ -919,6 +919,22 @@ export const EXPLORER_MSG = {
   ITEM_PROPS_NOT_FOUND: "perc.ui.explorer@Item not found.",
   ITEM_PROPS_CONFLICT:
     "perc.ui.explorer@Could not save properties (folder selected, name in use, or item locked).",
+  // Full metadata parity (#8113).
+  ITEM_PROPS_DETAILS_GROUP: "perc.ui.explorer@Details",
+  ITEM_PROPS_CONTENT_TYPE: "perc.ui.explorer@Content type",
+  ITEM_PROPS_WORKFLOW: "perc.ui.explorer@Workflow",
+  ITEM_PROPS_STATE: "perc.ui.explorer@State",
+  ITEM_PROPS_CHECKOUT_USER: "perc.ui.explorer@Checked out to",
+  ITEM_PROPS_AUTHOR: "perc.ui.explorer@Author",
+  ITEM_PROPS_LAST_MODIFIER: "perc.ui.explorer@Last modified by",
+  ITEM_PROPS_CREATED_DATE: "perc.ui.explorer@Created",
+  ITEM_PROPS_LAST_MODIFIED_DATE: "perc.ui.explorer@Last modified",
+  ITEM_PROPS_LAST_PUBLISHED_DATE: "perc.ui.explorer@Last published",
+  ITEM_PROPS_SCHEDULED_PUBLISH_DATE: "perc.ui.explorer@Scheduled publish",
+  ITEM_PROPS_SCHEDULED_UNPUBLISH_DATE: "perc.ui.explorer@Scheduled unpublish",
+  ITEM_PROPS_SIZE: "perc.ui.explorer@Size",
+  ITEM_PROPS_SUMMARY: "perc.ui.explorer@Summary",
+  ITEM_PROPS_EMPTY_VALUE: "perc.ui.explorer@—",
   // US7 P-Adv / multi-select + clipboard panel (FR-026, #2400 #2408).
   SELECT_COLUMN_HEADER: "perc.ui.explorer@Select",
   SELECT_ROW_LABEL: "perc.ui.explorer@Select item",

@@ -22,14 +22,18 @@ import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.mockito.Mockito.atLeastOnce;
 import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.doReturn;
+import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.spy;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -411,5 +415,219 @@ class FolderAdaptorSaveItemPropertiesTest {
 
     assertEquals("listed", loaded.getName());
     assertNull(loaded.getDisplayTitle());
+  }
+
+  @Test
+  void getItemPropertiesEnrichesFullMetadataForPages() throws Exception {
+    PSDataItemSummary source = new PSDataItemSummary();
+    source.setId("1-101-7");
+    source.setType("percPage");
+    source.setLabel("Page");
+    source.setName("listed");
+    when(folderHelper.findItem("//Folders/$System$/Assets/src/item")).thenReturn(source);
+    PSLegacyGuid guid = new PSLegacyGuid(101, 1);
+    when(idMapper.getGuid("1-101-7")).thenReturn(guid);
+    PSCoreItem core = mock(PSCoreItem.class);
+    PSItemField titleField = mock(PSItemField.class);
+    when(titleField.getValue()).thenReturn(new PSTextValue("Home page"));
+    when(core.getFieldByName("displaytitle")).thenReturn(titleField);
+    PSItemField summaryField = mock(PSItemField.class);
+    when(summaryField.getValue()).thenReturn(new PSTextValue("Welcome home"));
+    when(core.getFieldByName("page_summary")).thenReturn(summaryField);
+    when(contentService.loadItems(anyList(), eq(false), eq(false), eq(false), eq(false)))
+        .thenReturn(Collections.singletonList(core));
+    com.percussion.share.data.PSItemProperties rich =
+        new com.percussion.share.data.PSItemProperties();
+    rich.setWorkflow("Default Workflow");
+    rich.setStatus("Live");
+    rich.setLastModifier("editor1");
+    rich.setLastModifiedDate("2026-01-02T03:04:05.000+0000");
+    rich.setLastPublishedDate("2026-01-03T03:04:05.000+0000");
+    rich.setScheduledPublishDate("2026-02-01T00:00:00.000+0000");
+    rich.setScheduledUnpublishDate("2026-03-01T00:00:00.000+0000");
+    when(folderHelper.findItemProperties("//Folders/$System$/Assets/src/item"))
+        .thenReturn(rich);
+    // Static component-summary backend is unavailable in unit tests; the seam lets
+    // the positive checkout/author mapping be verified behaviorally (#8113).
+    FolderAdaptor spyAdaptor = spy(adaptor);
+    com.percussion.cms.objectstore.PSComponentSummary comp =
+        mock(com.percussion.cms.objectstore.PSComponentSummary.class);
+    when(comp.getCheckoutUserName()).thenReturn("editor2");
+    when(comp.getContentCreatedBy()).thenReturn("author1");
+    java.util.Date created = new java.util.Date(1767225600000L);
+    when(comp.getContentCreatedDate()).thenReturn(created);
+    // Lenient: the fallback read only happens when the rich lookup has no modifier.
+    lenient().when(comp.getContentLastModifier()).thenReturn("comp-mod");
+    doReturn(comp).when(spyAdaptor).loadComponentSummary(anyInt());
+
+    ItemProperties loaded = spyAdaptor.getItemProperties(base, "/Assets/src/item");
+
+    assertEquals("listed", loaded.getName());
+    assertEquals("Home page", loaded.getDisplayTitle());
+    assertEquals("percPage", loaded.getContentType());
+    assertEquals("Page", loaded.getContentTypeLabel());
+    assertEquals("Default Workflow", loaded.getWorkflow());
+    assertEquals("Live", loaded.getState());
+    assertEquals("Welcome home", loaded.getSummary());
+    assertEquals("editor2", loaded.getCheckoutUser());
+    assertEquals("author1", loaded.getAuthor());
+    assertEquals(
+        com.percussion.share.dao.PSDateUtils.getDateToString(created),
+        loaded.getCreatedDate());
+    // Rich lookup wins for the modifier; the component summary is the fallback.
+    assertEquals("editor1", loaded.getLastModifier());
+    // Pages have no binary size.
+    assertNull(loaded.getSize());
+  }
+
+  @Test
+  void getItemPropertiesFallsBackToComponentSummaryModifier() throws Exception {
+    PSDataItemSummary source = new PSDataItemSummary();
+    source.setId("1-101-7");
+    source.setType("percPage");
+    source.setLabel("Page");
+    source.setName("listed");
+    when(folderHelper.findItem("//Folders/$System$/Assets/src/item")).thenReturn(source);
+    PSLegacyGuid guid = new PSLegacyGuid(101, 1);
+    when(idMapper.getGuid("1-101-7")).thenReturn(guid);
+    PSCoreItem core = mock(PSCoreItem.class);
+    when(core.getFieldByName("displaytitle")).thenReturn(null);
+    when(core.getFieldByName("page_summary")).thenReturn(null);
+    when(contentService.loadItems(anyList(), eq(false), eq(false), eq(false), eq(false)))
+        .thenReturn(Collections.singletonList(core));
+    com.percussion.share.data.PSItemProperties rich =
+        new com.percussion.share.data.PSItemProperties();
+    rich.setWorkflow("Default Workflow");
+    rich.setStatus("Live");
+    when(folderHelper.findItemProperties("//Folders/$System$/Assets/src/item"))
+        .thenReturn(rich);
+    FolderAdaptor spyAdaptor = spy(adaptor);
+    com.percussion.cms.objectstore.PSComponentSummary comp =
+        mock(com.percussion.cms.objectstore.PSComponentSummary.class);
+    when(comp.getCheckoutUserName()).thenReturn("");
+    when(comp.getContentCreatedBy()).thenReturn(null);
+    when(comp.getContentCreatedDate()).thenReturn(null);
+    when(comp.getContentLastModifier()).thenReturn("comp-mod");
+    doReturn(comp).when(spyAdaptor).loadComponentSummary(anyInt());
+
+    ItemProperties loaded = spyAdaptor.getItemProperties(base, "/Assets/src/item");
+
+    assertEquals("comp-mod", loaded.getLastModifier());
+    assertNull(loaded.getCheckoutUser());
+    assertNull(loaded.getAuthor());
+    assertNull(loaded.getCreatedDate());
+  }
+
+  @Test
+  void getItemPropertiesDegradesWhenRichLookupFails() throws Exception {
+    PSDataItemSummary source = new PSDataItemSummary();
+    source.setId("1-101-7");
+    source.setType("percPage");
+    source.setLabel("Page");
+    source.setName("listed");
+    when(folderHelper.findItem("//Folders/$System$/Assets/src/item")).thenReturn(source);
+    PSLegacyGuid guid = new PSLegacyGuid(101, 1);
+    when(idMapper.getGuid("1-101-7")).thenReturn(guid);
+    PSCoreItem core = mock(PSCoreItem.class);
+    when(core.getFieldByName("displaytitle")).thenReturn(null);
+    when(core.getFieldByName("page_summary")).thenReturn(null);
+    when(contentService.loadItems(anyList(), eq(false), eq(false), eq(false), eq(false)))
+        .thenReturn(Collections.singletonList(core));
+    when(folderHelper.findItemProperties("//Folders/$System$/Assets/src/item"))
+        .thenThrow(new RuntimeException("workflow store down"));
+
+    ItemProperties loaded = adaptor.getItemProperties(base, "/Assets/src/item");
+
+    assertEquals("listed", loaded.getName());
+    assertNull(loaded.getDisplayTitle());
+    assertEquals("percPage", loaded.getContentType());
+    assertNull(loaded.getWorkflow());
+    assertNull(loaded.getState());
+    assertNull(loaded.getSummary());
+  }
+
+  @Test
+  void saveItemPropertiesEnrichesSavedMetadataForRenamedItem() throws Exception {
+    PSCoreItem core = stubSavableItemCore();
+    PSDataItemSummary savedSummary = new PSDataItemSummary();
+    savedSummary.setId("1-101-7");
+    savedSummary.setType("percPage");
+    savedSummary.setLabel("Page");
+    when(folderHelper.findItem("//Folders/$System$/Assets/src/qa-name"))
+        .thenReturn(savedSummary);
+    com.percussion.share.data.PSItemProperties rich =
+        new com.percussion.share.data.PSItemProperties();
+    rich.setWorkflow("Default Workflow");
+    rich.setStatus("Live");
+    when(folderHelper.findItemProperties("//Folders/$System$/Assets/src/qa-name"))
+        .thenReturn(rich);
+    PSItemField summaryField = mock(PSItemField.class);
+    when(summaryField.getValue()).thenReturn(new PSTextValue("Saved summary"));
+    // Lenient: the save flow also probes other core fields (e.g. sys_workflowid).
+    lenient().when(core.getFieldByName("page_summary")).thenReturn(summaryField);
+
+    ItemProperties saved =
+        adaptor.saveItemProperties(base, "/Assets/src/item", "qa-name", "qa-title");
+
+    assertEquals("qa-name", saved.getName());
+    assertEquals("qa-title", saved.getDisplayTitle());
+    assertEquals("percPage", saved.getContentType());
+    assertEquals("Page", saved.getContentTypeLabel());
+    assertEquals("Default Workflow", saved.getWorkflow());
+    assertEquals("Live", saved.getState());
+    assertEquals("Saved summary", saved.getSummary());
+  }
+
+  @Test
+  void getItemPropertiesReadsFileAssetSize() throws Exception {
+    PSDataItemSummary source = new PSDataItemSummary();
+    source.setId("1-101-7");
+    source.setType("percFileAsset");
+    source.setName("listed");
+    when(folderHelper.findItem("//Folders/$System$/Assets/src/item")).thenReturn(source);
+    PSLegacyGuid guid = new PSLegacyGuid(101, 1);
+    when(idMapper.getGuid("1-101-7")).thenReturn(guid);
+    PSCoreItem core = mock(PSCoreItem.class);
+    when(core.getFieldByName("displaytitle")).thenReturn(null);
+    PSItemField binaryField = mock(PSItemField.class);
+    when(binaryField.getValue())
+        .thenReturn(new com.percussion.cms.objectstore.PSBinaryValue(new byte[2048]));
+    when(core.getFieldByName("item_file_attachment")).thenReturn(binaryField);
+    when(contentService.loadItems(anyList(), eq(false), eq(false), eq(false), eq(false)))
+        .thenReturn(Collections.singletonList(core));
+    when(contentService.loadItems(anyList(), eq(true), eq(false), eq(false), eq(false)))
+        .thenReturn(Collections.singletonList(core));
+
+    ItemProperties loaded = adaptor.getItemProperties(base, "/Assets/src/item");
+
+    assertEquals("listed", loaded.getName());
+    assertEquals("2048", loaded.getSize());
+    assertEquals("percFileAsset", loaded.getContentType());
+  }
+
+  @Test
+  void getItemPropertiesReadsImageAssetSize() throws Exception {
+    PSDataItemSummary source = new PSDataItemSummary();
+    source.setId("1-101-7");
+    source.setType("percImageAsset");
+    source.setName("listed");
+    when(folderHelper.findItem("//Folders/$System$/Assets/src/item")).thenReturn(source);
+    PSLegacyGuid guid = new PSLegacyGuid(101, 1);
+    when(idMapper.getGuid("1-101-7")).thenReturn(guid);
+    PSCoreItem core = mock(PSCoreItem.class);
+    when(core.getFieldByName("displaytitle")).thenReturn(null);
+    PSItemField binaryField = mock(PSItemField.class);
+    when(binaryField.getValue())
+        .thenReturn(new com.percussion.cms.objectstore.PSBinaryValue(new byte[4096]));
+    when(core.getFieldByName("img")).thenReturn(binaryField);
+    when(contentService.loadItems(anyList(), eq(false), eq(false), eq(false), eq(false)))
+        .thenReturn(Collections.singletonList(core));
+    when(contentService.loadItems(anyList(), eq(true), eq(false), eq(false), eq(false)))
+        .thenReturn(Collections.singletonList(core));
+
+    ItemProperties loaded = adaptor.getItemProperties(base, "/Assets/src/item");
+
+    assertEquals("listed", loaded.getName());
+    assertEquals("4096", loaded.getSize());
   }
 }

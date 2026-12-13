@@ -2122,6 +2122,7 @@ public class FolderAdaptor implements IFolderAdaptor {
             "Use folder properties for folders", Response.Status.CONFLICT);
       }
       String displayTitle = null;
+      String summary = null;
       try {
         IPSGuid guid = idMapper.getGuid(sourceItem.getId());
         List<PSCoreItem> items =
@@ -2129,12 +2130,20 @@ public class FolderAdaptor implements IFolderAdaptor {
                 Collections.singletonList(guid), false, false, false, false);
         if (items != null && !items.isEmpty() && items.get(0) != null) {
           displayTitle = readTextField(items.get(0), "displaytitle");
+          if (sourceItem.isPage()) {
+            summary = readTextField(items.get(0), "page_summary");
+          }
         }
       } catch (Exception e) {
         log.debug("item properties displaytitle load skipped: {}", e.getMessage());
       }
       String name = StringUtils.defaultIfBlank(sourceItem.getName(), "");
-      return new com.percussion.rest.folders.ItemProperties(itemPath, name, displayTitle);
+      com.percussion.rest.folders.ItemProperties out =
+          new com.percussion.rest.folders.ItemProperties(itemPath, name, displayTitle);
+      out.setSummary(StringUtils.trimToNull(summary));
+      out.setSize(loadItemPropertiesSize(sourceItem));
+      enrichItemProperties(out, sourceItem, correctedItemPath);
+      return out;
     } catch (WebApplicationException e) {
       throw e;
     } catch (Exception e) {
@@ -2145,6 +2154,150 @@ public class FolderAdaptor implements IFolderAdaptor {
         throw fnf;
       }
       throw new BackendException(e);
+    }
+  }
+
+  /**
+   * Best-effort full metadata for the item-properties panel (#8113). Every source degrades to
+   * {@code null} independently so a missing workflow row, date, or binary never fails the panel
+   * load; the UI renders placeholders instead.
+   */
+  private void enrichItemProperties(
+      com.percussion.rest.folders.ItemProperties out,
+      PSDataItemSummary sourceItem,
+      String correctedItemPath) {
+    out.setContentType(StringUtils.trimToNull(sourceItem.getType()));
+    out.setContentTypeLabel(StringUtils.trimToNull(sourceItem.getLabel()));
+    try {
+      com.percussion.share.data.PSItemProperties rich =
+          this.folderHelper.findItemProperties(correctedItemPath);
+      if (rich != null) {
+        out.setWorkflow(StringUtils.trimToNull(rich.getWorkflow()));
+        out.setState(StringUtils.trimToNull(rich.getStatus()));
+        out.setLastModifier(StringUtils.trimToNull(rich.getLastModifier()));
+        out.setLastModifiedDate(StringUtils.trimToNull(rich.getLastModifiedDate()));
+        out.setLastPublishedDate(StringUtils.trimToNull(rich.getLastPublishedDate()));
+        out.setScheduledPublishDate(StringUtils.trimToNull(rich.getScheduledPublishDate()));
+        out.setScheduledUnpublishDate(StringUtils.trimToNull(rich.getScheduledUnpublishDate()));
+      }
+    } catch (Exception e) {
+      log.debug("item properties rich metadata skipped: {}", e.getMessage());
+    }
+    try {
+      IPSGuid guid = idMapper.getGuid(sourceItem.getId());
+      if (guid instanceof PSLegacyGuid legacy) {
+        PSComponentSummary comp = loadComponentSummary(legacy.getContentId());
+        if (comp != null) {
+          out.setCheckoutUser(StringUtils.trimToNull(comp.getCheckoutUserName()));
+          out.setAuthor(StringUtils.trimToNull(comp.getContentCreatedBy()));
+          out.setCreatedDate(
+              StringUtils.trimToNull(
+                  com.percussion.share.dao.PSDateUtils.getDateToString(
+                      comp.getContentCreatedDate())));
+          if (out.getLastModifier() == null) {
+            out.setLastModifier(StringUtils.trimToNull(comp.getContentLastModifier()));
+          }
+        }
+      }
+    } catch (Exception e) {
+      log.debug("item properties checkout/author metadata skipped: {}", e.getMessage());
+    }
+  }
+
+  /**
+   * Separated for tests: resolves the component summary for checkout/author metadata (#8113).
+   * The static backend is unavailable in unit tests, where spies stub this seam.
+   */
+  PSComponentSummary loadComponentSummary(int contentId) throws Exception {
+    return getItemSummary(contentId);
+  }
+
+  /**
+   * Page summary for the properties panel, {@code null} for non-pages or when the field is
+   * unavailable (#8113). Field name follows {@code PSPageDao} ({@code page_summary}).
+   */
+  private String readPageSummary(PSDataItemSummary sourceItem) {
+    if (!sourceItem.isPage()) {
+      return null;
+    }
+    try {
+      IPSGuid guid = idMapper.getGuid(sourceItem.getId());
+      if (guid == null) {
+        return null;
+      }
+      List<PSCoreItem> items =
+          contentService.loadItems(Collections.singletonList(guid), false, false, false, false);
+      if (items == null || items.isEmpty() || items.get(0) == null) {
+        return null;
+      }
+      return StringUtils.trimToNull(readTextField(items.get(0), "page_summary"));
+    } catch (Exception e) {
+      log.debug("item properties page summary skipped: {}", e.getMessage());
+      return null;
+    }
+  }
+
+  /**
+   * Byte size for file/image assets, {@code null} for pages and when the binary is unavailable
+   * (#8113). Binary field names follow {@code AssetAdaptor#getFileFieldByType}.
+   */
+  private String loadItemPropertiesSize(PSDataItemSummary sourceItem) {
+    try {
+      boolean isImage = "percImageAsset".equalsIgnoreCase(sourceItem.getType());
+      if (!isImage && !isFileAssetType(sourceItem.getType())) {
+        return null;
+      }
+      IPSGuid guid = idMapper.getGuid(sourceItem.getId());
+      if (guid == null) {
+        return null;
+      }
+      List<PSCoreItem> items =
+          contentService.loadItems(Collections.singletonList(guid), true, false, false, false);
+      if (items == null || items.isEmpty() || items.get(0) == null) {
+        return null;
+      }
+      String fieldName = isImage ? "img" : "item_file_attachment";
+      var field = items.get(0).getFieldByName(fieldName);
+      if (field == null || field.getValue() == null) {
+        return null;
+      }
+      if (field.getValue() instanceof com.percussion.cms.objectstore.PSBinaryValue bin) {
+        return String.valueOf(bin.getLength());
+      }
+      return null;
+    } catch (Exception e) {
+      log.debug("item properties size skipped: {}", e.getMessage());
+      return null;
+    }
+  }
+
+  /**
+   * Best-effort metadata for a freshly saved item (#8113). The save already committed; enrichment
+   * failures degrade to the basic saved properties.
+   */
+  private void enrichSavedItemProperties(
+      com.percussion.rest.folders.ItemProperties saved,
+      String correctedItemPath,
+      String wanted) {
+    try {
+      String savedParent = StringUtils.substringBeforeLast(correctedItemPath, "/");
+      String savedCorrected =
+          // mkd-code-review[paths.hardcoded_sep]: adjudicated intentional (issue #8113,
+          // same as #6257) — slashes join the CMS repository logical path, not an OS path.
+          StringUtils.isBlank(savedParent) ? "/" + wanted : savedParent + "/" + wanted;
+      PSDataItemSummary savedSummary =
+          (PSDataItemSummary) this.folderHelper.findItem(savedCorrected);
+      if (savedSummary != null) {
+        enrichItemProperties(saved, savedSummary, savedCorrected);
+        if (saved.getSummary() == null) {
+          saved.setSummary(readPageSummary(savedSummary));
+        }
+        if (saved.getSize() == null) {
+          saved.setSize(loadItemPropertiesSize(savedSummary));
+        }
+      }
+    } catch (Exception e) {
+      log.debug("item properties save enrichment skipped: {}", e.getMessage());
     }
   }
 
@@ -2166,7 +2319,10 @@ public class FolderAdaptor implements IFolderAdaptor {
       // update on that row (#5246).
       persistItemDisplayName(
           wanted, correctedItemPath, title, "Use folder properties for folders");
-      return new com.percussion.rest.folders.ItemProperties(itemPath, wanted, title);
+      com.percussion.rest.folders.ItemProperties saved =
+          new com.percussion.rest.folders.ItemProperties(itemPath, wanted, title);
+      enrichSavedItemProperties(saved, correctedItemPath, wanted);
+      return saved;
     } catch (WebApplicationException e) {
       throw e;
     } catch (PSValidationException e) {
