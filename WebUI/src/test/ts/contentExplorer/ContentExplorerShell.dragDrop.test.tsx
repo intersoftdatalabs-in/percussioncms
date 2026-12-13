@@ -17,7 +17,7 @@
 
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import type { ReactElement } from "react";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { BootstrapProvider } from "../../../main/ts/app/bootstrap/BootstrapContext";
 import type { SpaBootstrap } from "../../../main/ts/app/bootstrap/types";
 import { ContentExplorerShell } from "../../../main/ts/contentExplorer/ContentExplorerShell";
@@ -51,6 +51,17 @@ const FILE_ITEM = {
   id: "dd-file-1",
   path: "/Assets/drag_src/item1",
   name: "item1",
+  type: "percFileAsset",
+  category: "asset",
+  accessLevel: "WRITE" as const,
+  folderPath: "/Assets/drag_src",
+  leaf: true,
+};
+
+const FILE_ITEM2 = {
+  id: "dd-file-2",
+  path: "/Assets/drag_src/item2",
+  name: "item2",
   type: "percFileAsset",
   category: "asset",
   accessLevel: "WRITE" as const,
@@ -96,7 +107,7 @@ function mockExplorerBackend(calls: {
         headers: { "Content-Type": "application/json" },
       });
     }
-    const kids = [FILE_ITEM, DST_FOLDER];
+    const kids = [FILE_ITEM, FILE_ITEM2, DST_FOLDER];
     if (url.includes("paginatedFolder") || url.includes("/folder/")) {
       return new Response(
         JSON.stringify({
@@ -283,6 +294,83 @@ describe("ContentExplorerShell drag-and-drop (#8110)", () => {
     });
     expect(banner).toHaveAttribute("data-outcome", "success");
     expect(banner).toHaveTextContent(/Uploaded 1 file\(s\) to \/Assets\/drag_src\/dst/);
+    await renderA11yGate(container);
+  });
+
+  it("drags the whole checked set when the dragged row is checked", { timeout: DRAG_DROP_TEST_TIMEOUT }, async () => {
+    const calls = { move: [] as string[], copy: [] as string[], upload: [] as string[] };
+    mockExplorerBackend(calls);
+    renderDragShell();
+
+    await screen.findByTestId("detail-row-dd-file-1", undefined, {
+      timeout: DRAG_DROP_ROUND_TRIP_TIMEOUT,
+    });
+    // Check both file rows: the drag payload must carry the set, not
+    // just the dragged row.
+    fireEvent.click(screen.getByTestId("detail-select-dd-file-1"));
+    fireEvent.click(screen.getByTestId("detail-select-dd-file-2"));
+
+    const setData = vi.fn();
+    fireEvent.dragStart(screen.getByTestId("detail-row-dd-file-1"), {
+      dataTransfer: { setData, getData: () => "", types: [], files: [] },
+    });
+    const explorerCall = setData.mock.calls.find(
+      (call) => call[0] === EXPLORER_ITEMS_DRAG_MIME,
+    );
+    expect(explorerCall, "dragstart must write the Explorer MIME").toBeDefined();
+    const payload = JSON.parse(String(explorerCall![1])) as Array<{
+      path: string;
+    }>;
+    expect(payload.map((entry) => entry.path).sort()).toEqual([
+      "/Assets/drag_src/item1",
+      "/Assets/drag_src/item2",
+    ]);
+    // An unchecked drag carries just that row.
+    fireEvent.click(screen.getByTestId("detail-select-dd-file-2"));
+    fireEvent.click(screen.getByTestId("detail-select-dd-file-1"));
+    const singleSetData = vi.fn();
+    fireEvent.dragStart(screen.getByTestId("detail-row-dd-file-2"), {
+      dataTransfer: { setData: singleSetData, getData: () => "", types: [], files: [] },
+    });
+    const singleCall = singleSetData.mock.calls.find(
+      (call) => call[0] === EXPLORER_ITEMS_DRAG_MIME,
+    );
+    const singlePayload = JSON.parse(String(singleCall![1])) as Array<{
+      path: string;
+    }>;
+    expect(singlePayload.map((entry) => entry.path)).toEqual([
+      "/Assets/drag_src/item2",
+    ]);
+  });
+
+  it("moves a list row dropped onto a subfolder row", { timeout: DRAG_DROP_TEST_TIMEOUT }, async () => {
+    const calls = { move: [] as string[], copy: [] as string[], upload: [] as string[] };
+    mockExplorerBackend(calls);
+    const { container } = renderDragShell();
+
+    await screen.findByTestId("detail-row-dd-file-1", undefined, {
+      timeout: DRAG_DROP_ROUND_TRIP_TIMEOUT,
+    });
+    const subfolderRow = await screen.findByTestId("detail-row-dd-dst", undefined, {
+      timeout: DRAG_DROP_ROUND_TRIP_TIMEOUT,
+    });
+    fireEvent.drop(subfolderRow, {
+      dataTransfer: itemDropTransfer("/Assets/drag_src/item1"),
+    });
+
+    await waitFor(
+      () => {
+        expect(
+          calls.move.some((u) => u.includes("/rest/folders/move/item")),
+        ).toBe(true);
+      },
+      { timeout: DRAG_DROP_ROUND_TRIP_TIMEOUT },
+    );
+    const banner = await screen.findByTestId("explorer-drop-result", undefined, {
+      timeout: DRAG_DROP_ROUND_TRIP_TIMEOUT,
+    });
+    expect(banner).toHaveAttribute("data-outcome", "success");
+    expect(banner).toHaveTextContent(/Moved 1 item\(s\) to \/Assets\/drag_src\/dst/);
     await renderA11yGate(container);
   });
 });

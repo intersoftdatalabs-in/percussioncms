@@ -116,7 +116,11 @@ export interface ExplorerTreeProps {
    * OS file drop (#8110). Fired when files from outside the browser are
    * dropped onto a folder row.
    */
-  onDropFiles?: (files: File[], targetPath: string) => void;
+  onDropFiles?: (
+    files: File[],
+    targetPath: string,
+    targetAccessLevel?: string | null,
+  ) => void;
 }
 
 /**
@@ -836,7 +840,11 @@ export interface ExplorerTreeNodeViewProps {
    * OS file drop on this row (#8110). Threaded through recursion so
    * every depth accepts file uploads.
    */
-  onDropFiles?: (files: File[], targetPath: string) => void;
+  onDropFiles?: (
+    files: File[],
+    targetPath: string,
+    targetAccessLevel?: string | null,
+  ) => void;
 }
 
 /**
@@ -912,7 +920,7 @@ export function ExplorerTreeNodeView({
       files = [];
     }
     if (files.length > 0 && onDropFiles) {
-      onDropFiles(files, path);
+      onDropFiles(files, path, folder.accessLevel);
       return;
     }
     if (!onDropItems) {

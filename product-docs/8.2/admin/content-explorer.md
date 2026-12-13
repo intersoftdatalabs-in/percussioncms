@@ -1133,8 +1133,12 @@ result, never a success.
 
 Invalid drops are rejected before anything is sent: dropping an item onto its
 own folder (or a folder onto itself or one of its subfolders) explains that
-nothing would move, and dropping onto a folder you cannot write to names that
-folder. Every drop reports through one status region under the toolbars:
+nothing would move, and dropping onto a folder row you cannot write to names
+that folder. Drops onto the open-folder background carry no folder ACL, so
+the server checks those and reports **403** per file instead. Copying onto
+the item's own parent duplicates it there (the server uniquifies the name);
+a plain move onto the same parent is rejected as a no-op. Every drop reports
+through one status region under the toolbars:
 success is a polite announcement, rejections and partial failures are alerts.
 This is not clipboard cut-and-paste, not **Site Copy**, and not bulk upload
 from Home.

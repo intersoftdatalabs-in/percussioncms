@@ -309,11 +309,13 @@ import {
   type MultiFolderCopyOutcome,
 } from "./multiFolderCopy";
 import {
+  explorerUploadAssetTypeForFile,
   formatExplorerDropRejection,
   runExplorerDropCopy,
   runExplorerDropMove,
   runExplorerDropUpload,
   validateExplorerDrop,
+  validateExplorerUploadTarget,
   type ExplorerDragItem,
 } from "./explorerDragDrop";
 import { uploadAssetFile } from "../api/dashboard/shellGadgetsApi";
@@ -1494,10 +1496,11 @@ function ContentExplorerShellInner({
       const validation = validateExplorerDrop(items, {
         targetPath: target,
         targetAccessLevel,
+        copy,
       });
       if (!validation.ok) {
         setDropStatus({
-          text: formatExplorerDropRejection(validation.reason, target),
+          text: formatExplorerDropRejection(validation.reason, target, copy),
           outcome: "none",
         });
         return;
@@ -1567,17 +1570,32 @@ function ContentExplorerShellInner({
    * file and a partial batch never reads as success.
    */
   const handleDropFiles = useCallback(
-    (files: File[], targetPath: string) => {
+    (
+      files: File[],
+      targetPath: string,
+      targetAccessLevel?: string | null,
+    ) => {
       const target = (targetPath ?? "").trim();
-      if (!target || files.length === 0) {
+      const uploadValidation = validateExplorerUploadTarget({
+        targetPath: target,
+        targetAccessLevel,
+      });
+      if (!uploadValidation.ok || files.length === 0) {
         setDropStatus({
-          text: message(EXPLORER_MSG.DROP_INVALID_EMPTY),
+          text: formatExplorerDropRejection(
+            uploadValidation.ok ? "empty" : uploadValidation.reason,
+            target,
+          ),
           outcome: "none",
         });
         return;
       }
       void runExplorerDropUpload(files, target, (file, folder) =>
-        uploadAssetFile({ file, folder }),
+        uploadAssetFile({
+          file,
+          folder,
+          assetType: explorerUploadAssetTypeForFile(file),
+        }),
       ).then(
         (result) => {
           setDropStatus({ text: result.text, outcome: result.outcome });

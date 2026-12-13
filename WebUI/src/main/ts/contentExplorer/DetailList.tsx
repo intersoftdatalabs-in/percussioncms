@@ -743,7 +743,11 @@ export interface DetailListProps {
    * OS file drop (#8110). Fired when files from outside the browser are
    * dropped onto a subfolder row or the list background.
    */
-  onDropFiles?: (files: File[], targetPath: string) => void;
+  onDropFiles?: (
+    files: File[],
+    targetPath: string,
+    targetAccessLevel?: string | null,
+  ) => void;
 }
 
 export function DetailList({
@@ -1106,7 +1110,7 @@ export function DetailList({
       files = [];
     }
     if (files.length > 0 && onDropFiles) {
-      onDropFiles(files, targetPath);
+      onDropFiles(files, targetPath, targetAccessLevel);
       return;
     }
     if (!onDropItems) {
@@ -1181,9 +1185,24 @@ export function DetailList({
   }
   if (!loading && children.length === 0) {
     // Polite announcement when the loaded folder resolves empty; the
-    // testid pair stays stable for the H2 list-state spec (#7036).
+    // testid pair stays stable for the H2 list-state spec (#7036). The
+    // empty panel is a drop target for the open folder (#8110) so an
+    // empty folder still accepts item and OS file drops.
     return (
-      <div {...detailListRootProps(folderPath, displayFormatId, density)}>
+      <div
+        {...detailListRootProps(folderPath, displayFormatId, density)}
+        data-drop-folder-path={folderPath}
+        onDragOver={(e) => {
+          if (onDropItems || onDropFiles) {
+            acceptDetailDragOver(e);
+          }
+        }}
+        onDrop={(e) => {
+          if ((onDropItems || onDropFiles) && folderPath) {
+            fireDetailDrop(e, folderPath);
+          }
+        }}
+      >
         <div
           style={emptyStateStyle}
           role="status"

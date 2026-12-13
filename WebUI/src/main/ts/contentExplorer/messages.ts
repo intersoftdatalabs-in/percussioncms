@@ -249,8 +249,12 @@ export const EXPLORER_MSG = {
   DROP_STATUS_REGION: "perc.ui.explorer@Drag and drop status",
   DROP_INVALID_SELF:
     "perc.ui.explorer@That drop would not move anything: the item is already in this folder",
+  DROP_INVALID_SELF_COPY:
+    "perc.ui.explorer@That drop would not copy anything: the item is already in this folder",
   DROP_INVALID_DESCENDANT:
     "perc.ui.explorer@Cannot move a folder into itself or one of its subfolders: {path}",
+  DROP_INVALID_DESCENDANT_COPY:
+    "perc.ui.explorer@Cannot copy a folder into itself or one of its subfolders: {path}",
   DROP_INVALID_READONLY:
     "perc.ui.explorer@You do not have permission to add items to {path}",
   DROP_INVALID_EMPTY: "perc.ui.explorer@Nothing to drop",

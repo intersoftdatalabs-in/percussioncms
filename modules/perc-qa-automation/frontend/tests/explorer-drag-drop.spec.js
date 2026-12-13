@@ -218,6 +218,15 @@ test.describe("Explorer drag-and-drop move/copy and file upload (#8110)", () => 
         timeout: 20_000,
       });
 
+      // Open the seeded source folder so the asset row is genuinely
+      // rendered before the synthetic drag starts.
+      const srcNode = page.locator(`[data-testid="tree-node-/Assets/${srcName}"]`).first();
+      await expect(srcNode).toBeVisible({ timeout: 20_000 });
+      await srcNode.click({ force: true });
+      await expect(list.getByText(asset.name, { exact: true })).toBeVisible({
+        timeout: 20_000,
+      });
+
       const moveRespPromise = page.waitForResponse(
         (res) =>
           isFoldersMoveItemUrl(res.url()) &&
@@ -319,6 +328,15 @@ test.describe("Explorer drag-and-drop move/copy and file upload (#8110)", () => 
         timeout: 20_000,
       });
 
+      // Open the seeded source folder so the asset row is genuinely
+      // rendered before the synthetic drag starts.
+      const srcNode = page.locator(`[data-testid="tree-node-/Assets/${srcName}"]`).first();
+      await expect(srcNode).toBeVisible({ timeout: 20_000 });
+      await srcNode.click({ force: true });
+      await expect(list.getByText(asset.name, { exact: true })).toBeVisible({
+        timeout: 20_000,
+      });
+
       const copyRespPromise = page.waitForResponse(
         (res) =>
           isFoldersCopyItemUrl(res.url()) &&
@@ -395,6 +413,18 @@ test.describe("Explorer drag-and-drop move/copy and file upload (#8110)", () => 
       const list = page.locator(`[data-testid="${COPY_TEST_IDS.detailList}"]`);
       await list.waitFor({ timeout: 15_000 });
       await expect(list.getByText(srcName, { exact: true })).toBeVisible({
+        timeout: 20_000,
+      });
+
+      // Open the seeded folder itself so the list shows the asset row and
+      // the list background targets /Assets/<srcName> — the asset's own
+      // parent. Dropping the asset there must be rejected as a no-op.
+      const srcNode = page.locator(`[data-testid="tree-node-/Assets/${srcName}"]`).first();
+      await expect(srcNode, `seeded ${srcName} must appear in the tree`).toBeVisible({
+        timeout: 20_000,
+      });
+      await srcNode.click({ force: true });
+      await expect(list.getByText(asset.name, { exact: true })).toBeVisible({
         timeout: 20_000,
       });
 

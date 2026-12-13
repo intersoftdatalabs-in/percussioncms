@@ -20,6 +20,7 @@ import {
   EXPLORER_ITEMS_DRAG_MIME,
   explorerDragOverAccepts,
   explorerDropIsCopy,
+  explorerUploadAssetTypeForFile,
   formatExplorerDropRejection,
   formatExplorerUploadStatus,
   normalizeExplorerDropPathKey,
@@ -30,6 +31,7 @@ import {
   runExplorerDropUpload,
   serializeExplorerItemDrag,
   validateExplorerDrop,
+  validateExplorerUploadTarget,
 } from "../../../main/ts/contentExplorer/explorerDragDrop";
 import type { BulkUploadResult } from "../../../main/ts/api/dashboard/shellGadgetsApi";
 
@@ -196,6 +198,73 @@ describe("explorerDragDrop (#8110)", () => {
     );
     expect(formatExplorerDropRejection("readOnly", "/Sites")).toContain("/Sites");
     expect(formatExplorerDropRejection("empty", "/Assets")).toBeTruthy();
+    expect(
+      formatExplorerDropRejection("descendant", "/Assets/a/b", true),
+    ).toContain("Cannot copy a folder");
+    expect(formatExplorerDropRejection("self", "/Assets", true)).toContain(
+      "would not copy anything",
+    );
+  });
+
+  it("allows copies onto the source's own parent but not plain moves", () => {
+    const file = [{ path: "/Assets/a", type: "file", category: "asset" }];
+    expect(
+      validateExplorerDrop(file, { targetPath: "/Assets", copy: true }),
+    ).toEqual({ ok: true });
+    expect(
+      validateExplorerDrop(file, { targetPath: "/Assets", copy: false }),
+    ).toEqual({ ok: false, reason: "self" });
+    const folder = [{ path: "/Assets/a", type: "folder", category: "folder" }];
+    expect(
+      validateExplorerDrop(folder, { targetPath: "/Assets", copy: true }),
+    ).toEqual({ ok: true });
+    expect(
+      validateExplorerDrop(folder, { targetPath: "/Assets", copy: false }),
+    ).toEqual({ ok: false, reason: "self" });
+    expect(
+      validateExplorerDrop(folder, { targetPath: "/Assets/a", copy: true }),
+    ).toEqual({ ok: false, reason: "descendant" });
+    expect(
+      validateExplorerDrop(folder, {
+        targetPath: "/Assets/a/b",
+        copy: true,
+      }),
+    ).toEqual({ ok: false, reason: "descendant" });
+  });
+
+  it("validates OS file drop targets before anything is posted", () => {
+    expect(validateExplorerUploadTarget({ targetPath: "" })).toEqual({
+      ok: false,
+      reason: "empty",
+    });
+    expect(
+      validateExplorerUploadTarget({
+        targetPath: "/Sites",
+        targetAccessLevel: "READ",
+      }),
+    ).toEqual({ ok: false, reason: "readOnly" });
+    expect(
+      validateExplorerUploadTarget({
+        targetPath: "/Sites",
+        targetAccessLevel: "WRITE",
+      }),
+    ).toEqual({ ok: true });
+    expect(validateExplorerUploadTarget({ targetPath: "/Sites" })).toEqual({
+      ok: true,
+    });
+  });
+
+  it("derives image vs file asset types for uploads", () => {
+    expect(
+      explorerUploadAssetTypeForFile({ type: "image/png", name: "a.png" }),
+    ).toBe("image");
+    expect(explorerUploadAssetTypeForFile({ type: "", name: "b.JPG" })).toBe(
+      "image",
+    );
+    expect(
+      explorerUploadAssetTypeForFile({ type: "text/plain", name: "c.txt" }),
+    ).toBe("file");
+    expect(explorerUploadAssetTypeForFile({})).toBe("file");
   });
 
   it("routes folder drops to moveFolder and files to moveItem", async () => {

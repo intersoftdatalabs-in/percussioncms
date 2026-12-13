@@ -161,25 +161,12 @@ function readData(data: DropDataLike, format: string): string {
   }
 }
 
-function listDropTypes(data: DropDataLike | null | undefined): string[] {
-  if (!data?.types) {
-    return [];
-  }
-  try {
-    return Array.from(data.types as Iterable<unknown>).map((t) =>
-      String(t),
-    );
-  } catch {
-    return [];
-  }
-}
-
 /**
  * Parse an internal item drop. Prefers the multi-item Explorer MIME,
  * then the single-item Finder MIME / JSON / text fallbacks (compat with
  * drags started before this slice and with external Finder drags).
  * Returns {@code null} when no item payload is present (e.g. a pure
- * OS file drop — check {@link dropHasFiles} for that case).
+ * OS file drop — the file list is read from the drop event instead).
  */
 export function parseExplorerItemDrag(
   data: DropDataLike | null | undefined,
@@ -198,13 +185,6 @@ export function parseExplorerItemDrag(
   return (
     parsePayloadText(readData(data, "application/json")) ??
     parsePayloadText(readData(data, "text/plain"))
-  );
-}
-
-/** True when the drop carries OS files (DataTransfer files / Files type). */
-export function dropHasFiles(data: DropDataLike | null | undefined): boolean {
-  return listDropTypes(data).some(
-    (t) => t.toLowerCase() === "files",
   );
 }
 
@@ -251,6 +231,12 @@ export interface ExplorerDropTarget {
   targetPath: string | null | undefined;
   /** ACL token of the target folder ({@code ADMIN} / {@code WRITE} / {@code READ}). */
   targetAccessLevel?: string | null;
+  /**
+   * True when the drop copies (Ctrl / Cmd / Shift held). Copies may
+   * duplicate into the source's own parent (the server uniquifies);
+   * plain moves onto the same parent are rejected as no-ops.
+   */
+  copy?: boolean;
 }
 
 function dropTargetWritable(level: string | null | undefined): boolean {
@@ -295,8 +281,10 @@ export function validateExplorerDrop(
   }
   for (const item of list) {
     const sourceKey = normalizeExplorerDropPathKey(item.path);
+    const copy = target.copy === true;
     // A folder dropped onto itself or one of its descendants (the
     // itself case reads as a descendant rejection, naming the target).
+    // Copy or move alike: a folder cannot contain itself.
     if (isFolder(asPathItem(item))) {
       if (
         targetKey === sourceKey ||
@@ -304,14 +292,21 @@ export function validateExplorerDrop(
       ) {
         return { ok: false, reason: "descendant" };
       }
+      // A plain move onto the folder's own parent would not move
+      // anything; a copy there is an in-place duplicate (the server
+      // uniquifies) and is allowed.
+      if (!copy && parentExplorerDropPath(item.path) === targetKey) {
+        return { ok: false, reason: "self" };
+      }
       continue;
     }
-    // A file dropped onto its own row target or its own parent folder
-    // would not move anything.
-    if (
-      sourceKey === targetKey ||
-      parentExplorerDropPath(item.path) === targetKey
-    ) {
+    // A file dropped onto its own row target would not move anything.
+    // A plain move onto its own parent folder is the same no-op; a copy
+    // there is an in-place duplicate and is allowed.
+    if (sourceKey === targetKey) {
+      return { ok: false, reason: "self" };
+    }
+    if (!copy && parentExplorerDropPath(item.path) === targetKey) {
       return { ok: false, reason: "self" };
     }
   }
@@ -322,16 +317,19 @@ export function validateExplorerDrop(
 export function formatExplorerDropRejection(
   reason: ExplorerDropRejectReason,
   targetPath: string | null | undefined,
+  copy = false,
 ): string {
   const target = (targetPath ?? "").trim() || "/";
   switch (reason) {
     case "self":
-      return message(EXPLORER_MSG.DROP_INVALID_SELF);
+      return copy
+        ? message(EXPLORER_MSG.DROP_INVALID_SELF_COPY)
+        : message(EXPLORER_MSG.DROP_INVALID_SELF);
     case "descendant":
-      return message(EXPLORER_MSG.DROP_INVALID_DESCENDANT).replace(
-        "{path}",
-        target,
-      );
+      return (copy
+        ? message(EXPLORER_MSG.DROP_INVALID_DESCENDANT_COPY)
+        : message(EXPLORER_MSG.DROP_INVALID_DESCENDANT)
+      ).replace("{path}", target);
     case "readOnly":
       return message(EXPLORER_MSG.DROP_INVALID_READONLY).replace(
         "{path}",
@@ -341,6 +339,48 @@ export function formatExplorerDropRejection(
     default:
       return message(EXPLORER_MSG.DROP_INVALID_EMPTY);
   }
+}
+
+/**
+ * Validate an OS file drop target before anything is posted. Read-only
+ * folder rows (whose ACL the tree/list rows know) are rejected up front;
+ * the open-folder background carries no ACL, so the server 403/404/409 is
+ * surfaced per file by {@link formatExplorerUploadStatus} instead.
+ */
+export function validateExplorerUploadTarget(
+  target: ExplorerDropTarget,
+): { ok: true } | { ok: false; reason: ExplorerDropRejectReason } {
+  const targetPath = (target.targetPath ?? "").trim();
+  if (!targetPath) {
+    return { ok: false, reason: "empty" };
+  }
+  if (!dropTargetWritable(target.targetAccessLevel)) {
+    return { ok: false, reason: "readOnly" };
+  }
+  return { ok: true };
+}
+
+/** Bulk-upload asset type for a dropped file (images stay image assets). */
+export type ExplorerUploadAssetType = "file" | "image";
+
+/**
+ * Derive the bulk-upload {@code assetType} from a dropped file: MIME
+ * {@code image/*} wins, otherwise a known image extension, otherwise
+ * the {@code file} default. Pure so Vitest can drive it without a DOM.
+ */
+export function explorerUploadAssetTypeForFile(file: {
+  type?: string | null;
+  name?: string | null;
+}): ExplorerUploadAssetType {
+  const mime = String(file?.type ?? "").trim().toLowerCase();
+  if (mime.startsWith("image/")) {
+    return "image";
+  }
+  const name = String(file?.name ?? "").trim().toLowerCase();
+  if (/\.(png|jpe?g|gif|webp|svg|bmp|ico|avif|tiff?)$/.test(name)) {
+    return "image";
+  }
+  return "file";
 }
 
 export interface ExplorerDropMoveTransports {
@@ -372,8 +412,7 @@ export async function runExplorerDropMove(
   const failures = [...batch.failures];
   const target = targetPath.trim();
   for (const folder of folders) {
-    const name =
-      (folder.name || "").trim() || (folder.path || "").trim();
+    const name = explorerDropDisplayName(folder);
     try {
       await transports.moveFolder(String(folder.path), target);
       movedNames.push(name);
@@ -498,8 +537,11 @@ export async function runExplorerDropUpload(
   return formatExplorerUploadStatus(results, target);
 }
 
-/** Display name for a dropped item (used by copy-failure naming). */
-export function explorerDropDisplayName(item: ExplorerDragItem): string {
+/** Display name for a dropped row (a {@link PSPathItem} also satisfies this shape). */
+export function explorerDropDisplayName(item: {
+  name?: string | null;
+  path?: string | null;
+}): string {
   const name = (item.name || "").trim();
   if (name) return name;
   return (item.path || "").trim();
