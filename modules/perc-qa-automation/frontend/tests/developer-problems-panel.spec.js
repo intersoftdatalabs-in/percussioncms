@@ -182,7 +182,13 @@ test.describe("Developer Problems panel (#8119 / #1690)", () => {
         const rows = page.locator(catalogRowsSelector(TEST_IDS.row));
         await expect(rows.first()).toBeVisible({ timeout: 15_000 });
         for (const p of await unwrapDesignProblemsFromPage(page)) {
-          expect(p.code || "").not.toBe("FIXTURE");
+          expect(p.id).toMatch(SAFE_ID_RE);
+          expect(p.id).not.toBe("FIXTURE");
+          expect(["ERROR", "WARNING"]).toContain(
+            String(p.severity || "").toUpperCase(),
+          );
+          expect(String(p.message || "").trim().length).toBeGreaterThan(0);
+          expect(String(p.message || "")).not.toContain("FIXTURE");
         }
         const navigate = page.locator(`[data-testid="${TEST_IDS.navigate}"]`).first();
         if (await navigate.isVisible()) {
@@ -213,8 +219,19 @@ async function unwrapDesignProblemsFromPage(page) {
   const count = await rows.count();
   const out = [];
   for (let i = 0; i < count; i++) {
-    const id = (await rows.nth(i).getAttribute("data-prob-id")) || "";
-    out.push({ id, code: "" });
+    const row = rows.nth(i);
+    const id = (await row.getAttribute("data-prob-id")) || "";
+    const severity = (await row.getAttribute("data-prob-severity")) || "";
+    const objectType = (await row.getAttribute("data-prob-domain")) || "";
+    let message = "";
+    try {
+      message = (
+        (await row.locator('[data-testid="developer-prob-message"]').innerText()) || ""
+      ).trim();
+    } catch {
+      message = "";
+    }
+    out.push({ id, severity, objectType, message });
   }
   return out;
 }

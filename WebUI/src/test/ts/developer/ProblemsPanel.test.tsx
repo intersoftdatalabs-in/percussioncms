@@ -130,4 +130,40 @@ describe("ProblemsPanel", () => {
     });
     expect(screen.getByTestId("developer-prob-error").textContent).toBe(DEV_MSG.SESSION_REDIRECT);
   });
+
+  it("keeps filters and Re-scan mounted on error for in-panel recovery", async () => {
+    listDesignProblems.mockRejectedValueOnce(new Error("boom"));
+    render(<ProblemsPanel />);
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-prob-error")).toBeTruthy();
+    });
+    // Filters + Re-scan stay mounted (no early-return unmount) so Admin can retry.
+    expect(screen.getByTestId("developer-prob-filters")).toBeTruthy();
+    expect(screen.getByTestId("developer-prob-severity-filter")).toBeTruthy();
+    expect(screen.getByTestId("developer-prob-domain-filter")).toBeTruthy();
+    const refresh = screen.getByTestId("developer-prob-refresh");
+    expect(refresh).toBeTruthy();
+    listDesignProblems.mockResolvedValue([]);
+    fireEvent.click(refresh);
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-prob-empty")).toBeTruthy();
+    });
+    expect(screen.queryByTestId("developer-prob-error")).toBeNull();
+  });
+
+  it("offers every Developer section domain accepted by the server allowlist", async () => {
+    listDesignProblems.mockResolvedValue([]);
+    render(<ProblemsPanel />);
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-prob-domain-filter")).toBeTruthy();
+    });
+    const options = Array.from(
+      screen
+        .getByTestId("developer-prob-domain-filter")
+        .querySelectorAll("option"),
+    ).map((o) => (o as HTMLOptionElement).value);
+    for (const domain of ["templates", "slots", "object-sorter", "api-keys", "pipelines"]) {
+      expect(options).toContain(domain);
+    }
+  });
 });

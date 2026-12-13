@@ -58,6 +58,27 @@ export type ProblemsFilter = {
 
 const NAVIGATE_SET = new Set<string>(DEVELOPER_SECTIONS);
 
+/** Legacy/alternate spellings accepted by the server domain filter (mirrors ProblemsAdaptor). */
+const PROBLEMS_DOMAIN_ALIASES: Record<string, DeveloperSection> = {
+  contenttypes: "content-types",
+  contenttype: "content-types",
+  actionmenus: "action-menus",
+  actionmenu: "action-menus",
+};
+
+/** Canonical Developer section for a domain token, or undefined when unknown. */
+export function normalizeProblemsDomain(
+  raw: string | null | undefined,
+): DeveloperSection | undefined {
+  if (raw == null) return undefined;
+  const t = raw.trim().toLowerCase();
+  if (!t) return undefined;
+  if ((DEVELOPER_SECTIONS as readonly string[]).includes(t)) {
+    return t as DeveloperSection;
+  }
+  return PROBLEMS_DOMAIN_ALIASES[t];
+}
+
 export function isSafeProblemsFixture(fixture: string): boolean {
   return PROBLEMS_FIXTURE_RE.test(fixture);
 }
@@ -72,10 +93,7 @@ export function isSafeProblemsSeverity(severity: string): boolean {
 }
 
 export function isSafeProblemsDomain(domain: string): boolean {
-  const t = (domain ?? "").trim();
-  if (!t) return false;
-  if (!/^[A-Za-z][A-Za-z0-9_-]{0,63}$/.test(t)) return false;
-  return NAVIGATE_SET.has(t);
+  return normalizeProblemsDomain(domain) !== undefined;
 }
 
 function parseNamedList(payload: unknown, names: readonly string[]): unknown[] {
@@ -166,12 +184,13 @@ export function problemsListUrl(
     }
     params.set("severity", sevToken);
   }
-  const domToken = (dom ?? "").trim();
+  const domToken = (dom ?? "").trim().toLowerCase();
   if (domToken) {
-    if (!isSafeProblemsDomain(domToken)) {
+    const canonical = normalizeProblemsDomain(domToken);
+    if (!canonical) {
       throw new Error("Invalid Problems domain");
     }
-    params.set("domain", domToken);
+    params.set("domain", canonical);
   }
   const qs = params.toString();
   return qs ? `${PATHS.PROBLEMS}?${qs}` : PATHS.PROBLEMS;

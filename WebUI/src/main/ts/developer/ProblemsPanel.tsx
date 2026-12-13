@@ -94,19 +94,6 @@ export function ProblemsPanel({
     });
   }, [rows]);
 
-  if (error) {
-    return (
-      <CatalogStatus testId="developer-prob-error" error>
-        {error}
-      </CatalogStatus>
-    );
-  }
-  if (rows == null) {
-    return (
-      <CatalogStatus testId="developer-prob-loading">{DEV_MSG.PROB_LOADING}</CatalogStatus>
-    );
-  }
-
   const handleNavigate = (row: DesignProblem) => {
     if (!row.navigateSection) return;
     const section = row.navigateSection as DeveloperSection;
@@ -161,7 +148,13 @@ export function ProblemsPanel({
           {refreshing ? DEV_MSG.PROB_REFRESHING : DEV_MSG.PROB_REFRESH}
         </button>
       </div>
-      {sorted.length === 0 ? (
+      {error ? (
+        <CatalogStatus testId="developer-prob-error" error>
+          {error}
+        </CatalogStatus>
+      ) : rows == null ? (
+        <CatalogStatus testId="developer-prob-loading">{DEV_MSG.PROB_LOADING}</CatalogStatus>
+      ) : sorted.length === 0 ? (
         <CatalogStatus testId="developer-prob-empty">{DEV_MSG.PROB_EMPTY}</CatalogStatus>
       ) : (
         <SimpleCatalogTable

@@ -113,6 +113,35 @@ class ProblemsAdaptorTest {
   }
 
   @Test
+  void listProblems_acceptsEveryDeveloperSectionDomain() {
+    ProblemsAdaptor withLive =
+        new ProblemsAdaptor(
+            () -> true,
+            () ->
+                List.of(
+                    DesignProblemsScanner.problem(
+                        "tmpl-a-1", "WARNING", "MISSING_LABEL", "no label", "templates",
+                        "t", "t", "label", "templates")));
+    for (String domain :
+        List.of(
+            "templates",
+            "slots",
+            "content-types",
+            "workflows",
+            "extensions",
+            "action-menus",
+            "pipelines",
+            "object-sorter",
+            "api-keys",
+            "problems")) {
+      List<DesignProblem> filtered = withLive.listProblems(null, null, domain);
+      assertTrue(filtered != null, "domain must be accepted: " + domain);
+    }
+    assertEquals(1, withLive.listProblems(null, null, "templates").size());
+    assertTrue(withLive.listProblems(null, null, "object-sorter").isEmpty());
+  }
+
+  @Test
   void listProblems_nonAdminIs403() {
     adaptor = new ProblemsAdaptor(() -> false, List::of);
     WebApplicationException ex =

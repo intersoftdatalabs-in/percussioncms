@@ -81,4 +81,52 @@ class DesignProblemsScannerTest {
         IllegalArgumentException.class,
         () -> DesignProblemsScanner.filter(List.of(), "BOGUS", null));
   }
+
+  @Test
+  void safeProblemId_alwaysIncludesIndexForUniqueness() {
+    String first = DesignProblemsScanner.safeProblemId("tmpl-invalid-binding", "my-template", 0);
+    String second = DesignProblemsScanner.safeProblemId("tmpl-invalid-binding", "my-template", 1);
+    assertTrue(first.matches("[A-Za-z][A-Za-z0-9_-]{0,63}"));
+    assertTrue(second.matches("[A-Za-z][A-Za-z0-9_-]{0,63}"));
+    assertTrue(!first.equals(second), "repeated problems must not share an id");
+  }
+
+  @Test
+  void validateTemplate_repeatedBindingAndSlotProblemsHaveUniqueIds() {
+    List<DesignProblem> out =
+        DesignProblemsScanner.validateTemplate(
+            "my-template",
+            null,
+            null,
+            List.of("", ""),
+            List.of("", ""),
+            List.of("", ""));
+    long distinct =
+        out.stream().map(DesignProblem::getId).distinct().count();
+    assertEquals(out.size(), distinct, "every problem needs a unique id (React key safety)");
+    assertTrue(out.size() >= 4);
+  }
+
+  @Test
+  void validateTemplate_carriesObjectIdForIdentifiableObjects() {
+    List<DesignProblem> out =
+        DesignProblemsScanner.validateTemplate(
+            "my-template", null, null, List.of(), List.of(), List.of());
+    assertTrue(out.stream().anyMatch(p -> "my-template".equals(p.getObjectId())));
+    assertTrue(out.stream().anyMatch(p -> "my-template".equals(p.getObjectName())));
+  }
+
+  @Test
+  void validatePipeline_noDatasetsFiresOnlyOnRealZeroCount() {
+    List<DesignProblem> empty =
+        DesignProblemsScanner.validatePipeline("pipe-app", 0);
+    assertTrue(empty.stream().anyMatch(p -> "NO_DATASETS".equals(p.getCode())));
+    assertTrue(empty.stream().anyMatch(p -> "pipe-app".equals(p.getObjectId())));
+    List<DesignProblem> nonEmpty =
+        DesignProblemsScanner.validatePipeline("pipe-app", 2);
+    assertTrue(nonEmpty.stream().noneMatch(p -> "NO_DATASETS".equals(p.getCode())));
+    List<DesignProblem> unknown =
+        DesignProblemsScanner.validatePipeline("pipe-app", -1);
+    assertTrue(unknown.stream().noneMatch(p -> "NO_DATASETS".equals(p.getCode())));
+  }
 }

@@ -63,15 +63,29 @@ final class DesignProblemsScanner {
     return row;
   }
 
-  /** Catalog-safe problem id ({@code [A-Za-z][A-Za-z0-9_-]{0,63}}). */
+  /** Catalog-safe problem id ({@code [A-Za-z][A-Za-z0-9_-]{0,63}}, always index-qualified). */
   static String safeProblemId(String prefix, String name, int index) {
-    String base = (prefix == null ? "prob" : prefix) + "-" + (index + 1);
+    String p = prefix == null ? "prob" : prefix;
+    String suffix = "-" + (index + 1);
+    String slug = "";
     if (StringUtils.isNotBlank(name)) {
-      String slug =
+      slug =
           name.trim().toLowerCase(Locale.ROOT).replaceAll("[^a-z0-9_-]+", "-");
       slug = slug.replaceAll("^-+|-+$", "");
-      if (!slug.isEmpty()) {
-        base = (prefix == null ? "prob" : prefix) + "-" + slug;
+    }
+    String base;
+    if (slug.isEmpty()) {
+      base = p + suffix;
+    } else {
+      int maxSlug = 64 - p.length() - suffix.length() - 1;
+      if (maxSlug < 1) {
+        base = p + suffix;
+      } else {
+        if (slug.length() > maxSlug) {
+          slug = slug.substring(0, maxSlug);
+          slug = slug.replaceAll("-+$", "");
+        }
+        base = slug.isEmpty() ? p + suffix : p + "-" + slug + suffix;
       }
     }
     if (base.length() > 64) {
@@ -83,6 +97,11 @@ final class DesignProblemsScanner {
     return base;
   }
 
+  /** Catalog name token carried as {@code objectId}, or {@code null} when unidentifiable. */
+  static String objectIdOrNull(String name) {
+    return StringUtils.isBlank(name) ? null : name.trim();
+  }
+
   static List<DesignProblem> validateTemplate(
       String name,
       String label,
@@ -92,6 +111,7 @@ final class DesignProblemsScanner {
       List<String> slotNames) {
     List<DesignProblem> out = new ArrayList<>();
     String display = StringUtils.defaultIfBlank(name, "(unnamed-template)");
+    String objectId = objectIdOrNull(name);
     int n = 0;
     if (StringUtils.isBlank(name)) {
       out.add(
@@ -114,7 +134,7 @@ final class DesignProblemsScanner {
               "MISSING_LABEL",
               "Template '" + display + "' is missing a display label.",
               "templates",
-              null,
+              objectId,
               display,
               "label",
               "templates"));
@@ -127,66 +147,92 @@ final class DesignProblemsScanner {
               "MISSING_ASSEMBLER",
               "Template '" + display + "' has no assembler.",
               "templates",
-              null,
+              objectId,
               display,
               "assembler",
               "templates"));
     }
-    if (bindingVars != null) {
-      for (int i = 0; i < bindingVars.size(); i++) {
-        String var = bindingVars.get(i);
-        String expr =
-            bindingExprs != null && i < bindingExprs.size() ? bindingExprs.get(i) : null;
-        if (StringUtils.isBlank(var)) {
-          out.add(
-              problem(
-                  safeProblemId("tmpl-invalid-binding", name, n++),
-                  SEVERITY_ERROR,
-                  "INVALID_BINDING",
-                  "Template '" + display + "' has a binding with a blank variable name.",
-                  "templates",
-                  null,
-                  display,
-                  "bindings[" + i + "].variable",
-                  "templates"));
-        } else if (StringUtils.isBlank(expr)) {
-          out.add(
-              problem(
-                  safeProblemId("tmpl-empty-binding", name, n++),
-                  SEVERITY_WARNING,
-                  "EMPTY_BINDING_EXPR",
-                  "Template '" + display + "' binding '" + var.trim() + "' has an empty expression.",
-                  "templates",
-                  null,
-                  display,
-                  "bindings[" + i + "].expression",
-                  "templates"));
-        }
-      }
-    }
-    if (slotNames != null) {
-      for (int i = 0; i < slotNames.size(); i++) {
-        if (StringUtils.isBlank(slotNames.get(i))) {
-          out.add(
-              problem(
-                  safeProblemId("tmpl-broken-slot", name, n++),
-                  SEVERITY_WARNING,
-                  "BROKEN_SLOT_REF",
-                  "Template '" + display + "' references an unnamed slot.",
-                  "templates",
-                  null,
-                  display,
-                  "slots[" + i + "]",
-                  "templates"));
-        }
-      }
-    }
+    n = addBindingProblems(out, display, objectId, name, bindingVars, bindingExprs, n);
+    n = addSlotRefProblems(out, display, objectId, name, slotNames, n);
     return out;
+  }
+
+  private static int addBindingProblems(
+      List<DesignProblem> out,
+      String display,
+      String objectId,
+      String name,
+      List<String> bindingVars,
+      List<String> bindingExprs,
+      int n) {
+    if (bindingVars == null) {
+      return n;
+    }
+    for (int i = 0; i < bindingVars.size(); i++) {
+      String var = bindingVars.get(i);
+      String expr =
+          bindingExprs != null && i < bindingExprs.size() ? bindingExprs.get(i) : null;
+      if (StringUtils.isBlank(var)) {
+        out.add(
+            problem(
+                safeProblemId("tmpl-invalid-binding", name, n++),
+                SEVERITY_ERROR,
+                "INVALID_BINDING",
+                "Template '" + display + "' has a binding with a blank variable name.",
+                "templates",
+                objectId,
+                display,
+                "bindings[" + i + "].variable",
+                "templates"));
+      } else if (StringUtils.isBlank(expr)) {
+        out.add(
+            problem(
+                safeProblemId("tmpl-empty-binding", name, n++),
+                SEVERITY_WARNING,
+                "EMPTY_BINDING_EXPR",
+                "Template '" + display + "' binding '" + var.trim() + "' has an empty expression.",
+                "templates",
+                objectId,
+                display,
+                "bindings[" + i + "].expression",
+                "templates"));
+      }
+    }
+    return n;
+  }
+
+  private static int addSlotRefProblems(
+      List<DesignProblem> out,
+      String display,
+      String objectId,
+      String name,
+      List<String> slotNames,
+      int n) {
+    if (slotNames == null) {
+      return n;
+    }
+    for (int i = 0; i < slotNames.size(); i++) {
+      if (StringUtils.isBlank(slotNames.get(i))) {
+        out.add(
+            problem(
+                safeProblemId("tmpl-broken-slot", name, n++),
+                SEVERITY_WARNING,
+                "BROKEN_SLOT_REF",
+                "Template '" + display + "' references an unnamed slot.",
+                "templates",
+                objectId,
+                display,
+                "slots[" + i + "]",
+                "templates"));
+      }
+    }
+    return n;
   }
 
   static List<DesignProblem> validateSlot(String name, String label, String finderName) {
     List<DesignProblem> out = new ArrayList<>();
     String display = StringUtils.defaultIfBlank(name, "(unnamed-slot)");
+    String objectId = objectIdOrNull(name);
     int n = 0;
     if (StringUtils.isBlank(name)) {
       out.add(
@@ -209,7 +255,7 @@ final class DesignProblemsScanner {
               "MISSING_LABEL",
               "Slot '" + display + "' is missing a display label.",
               "slots",
-              null,
+              objectId,
               display,
               "label",
               "slots"));
@@ -222,7 +268,7 @@ final class DesignProblemsScanner {
               "MISSING_FINDER",
               "Slot '" + display + "' has no content finder.",
               "slots",
-              null,
+              objectId,
               display,
               "finder",
               "slots"));
@@ -233,6 +279,7 @@ final class DesignProblemsScanner {
   static List<DesignProblem> validateContentType(String name, String label) {
     List<DesignProblem> out = new ArrayList<>();
     String display = StringUtils.defaultIfBlank(name, "(unnamed-content-type)");
+    String objectId = objectIdOrNull(name);
     int n = 0;
     if (StringUtils.isBlank(name)) {
       out.add(
@@ -255,7 +302,7 @@ final class DesignProblemsScanner {
               "MISSING_LABEL",
               "Content type '" + display + "' is missing a display label.",
               "content-types",
-              null,
+              objectId,
               display,
               "label",
               "content-types"));
@@ -266,6 +313,7 @@ final class DesignProblemsScanner {
   static List<DesignProblem> validateWorkflow(String name, int stateCount) {
     List<DesignProblem> out = new ArrayList<>();
     String display = StringUtils.defaultIfBlank(name, "(unnamed-workflow)");
+    String objectId = objectIdOrNull(name);
     if (StringUtils.isBlank(name)) {
       out.add(
           problem(
@@ -287,7 +335,7 @@ final class DesignProblemsScanner {
               "NO_STATES",
               "Workflow '" + display + "' has no states.",
               "workflows",
-              null,
+              objectId,
               display,
               "states",
               "workflows"));
@@ -298,6 +346,7 @@ final class DesignProblemsScanner {
   static List<DesignProblem> validateExtension(String fqn, String handler) {
     List<DesignProblem> out = new ArrayList<>();
     String display = StringUtils.defaultIfBlank(fqn, "(unnamed-extension)");
+    String objectId = objectIdOrNull(fqn);
     if (StringUtils.isBlank(fqn)) {
       out.add(
           problem(
@@ -319,7 +368,7 @@ final class DesignProblemsScanner {
               "MISSING_HANDLER",
               "Extension '" + display + "' has no handler.",
               "extensions",
-              null,
+              objectId,
               display,
               "handler",
               "extensions"));
@@ -330,6 +379,7 @@ final class DesignProblemsScanner {
   static List<DesignProblem> validateActionMenu(String name, String label) {
     List<DesignProblem> out = new ArrayList<>();
     String display = StringUtils.defaultIfBlank(name, "(unnamed-action-menu)");
+    String objectId = objectIdOrNull(name);
     if (StringUtils.isBlank(name)) {
       out.add(
           problem(
@@ -351,7 +401,7 @@ final class DesignProblemsScanner {
               "MISSING_LABEL",
               "Action menu '" + display + "' is missing a display label.",
               "action-menus",
-              null,
+              objectId,
               display,
               "label",
               "action-menus"));
@@ -359,9 +409,17 @@ final class DesignProblemsScanner {
     return out;
   }
 
+  /**
+   * Validates a pipeline application.
+   *
+   * @param datasetCount real dataset count; negative means the catalog detail
+   *     was unavailable, in which case {@code NO_DATASETS} is skipped (unknown,
+   *     not empty) while the name check still applies
+   */
   static List<DesignProblem> validatePipeline(String name, int datasetCount) {
     List<DesignProblem> out = new ArrayList<>();
     String display = StringUtils.defaultIfBlank(name, "(unnamed-pipeline)");
+    String objectId = objectIdOrNull(name);
     if (StringUtils.isBlank(name)) {
       out.add(
           problem(
@@ -375,7 +433,7 @@ final class DesignProblemsScanner {
               "name",
               "pipelines"));
     }
-    if (datasetCount <= 0) {
+    if (datasetCount == 0) {
       out.add(
           problem(
               safeProblemId("pipe-no-datasets", name, 1),
@@ -383,7 +441,7 @@ final class DesignProblemsScanner {
               "NO_DATASETS",
               "Pipeline '" + display + "' has no datasets.",
               "pipelines",
-              null,
+              objectId,
               display,
               "datasets",
               "pipelines"));

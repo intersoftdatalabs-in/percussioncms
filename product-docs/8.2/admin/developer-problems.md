@@ -29,9 +29,15 @@ detail page (`GET /services/pipelines/{id}/validation`).
 4. Use the **Severity** filter (`All severities`, `Error`, `Warning`) and the
    **Object type** filter (`All object types`, `templates`, `slots`,
    `content-types`, `workflows`, `extensions`, `action-menus`, `pipelines`,
-   …) to narrow server-side. Use **Re-scan** to refresh after design changes.
-5. When a peer editor exists, **Open source** switches to that Developer tab
-   and, when the finding carries an object id, opens the offending object.
+   …) to narrow server-side. Every Developer section (including
+   `object-sorter` and `api-keys`) is accepted; sections without scanned
+   objects simply return no rows. Use **Re-scan** to refresh after design changes.
+   Filters and **Re-scan** stay on screen even when a scan fails, so a failed
+   load can be retried in place.
+5. When a peer editor exists, **Open source** switches to that Developer tab.
+   Each row's **Source** names the offending object (its catalog name, also
+   carried as `objectId` on the row). Object-scoped selection inside the peer
+   tab is not supported in this release — navigation is section-level.
 6. An empty table means the live scan found no problems on this server.
 
 Non-Admin users receive **403** from REST; the panel shows a load error.
@@ -46,10 +52,13 @@ Non-Admin users receive **403** from REST; the panel shows a load error.
 | Combined filters | `GET /services/problems?severity=WARNING&domain=slots` |
 | Legacy session token (default live list) | `GET /services/problems?fixture=invalid-session` |
 
-Severity accepts `ERROR` or `WARNING` (case-insensitive). Domain accepts a
-Developer section id such as `templates`, `slots`, `content-types`,
-`workflows`, `extensions`, `action-menus`, or `pipelines`. Unknown severity or
-domain values are **400**.
+Severity accepts `ERROR` or `WARNING` (case-insensitive). Domain accepts any
+Developer section id, such as `templates`, `slots`, `content-types`,
+`workflows`, `extensions`, `action-menus`, `pipelines`, `object-sorter`, or
+`api-keys` (legacy spellings `contenttypes`, `contenttype`, `actionmenus`,
+`actionmenu` are normalized to their canonical section). Unknown severity or
+domain values are **400**. A pipeline with no datasets surfaces a `NO_DATASETS`
+finding; pipelines whose catalog detail is unavailable skip that check.
 
 Unsafe fixture tokens (parent traversal, paths, JDBC-like text) are **400**.
 Error bodies do **not** echo filesystem paths or JDBC URLs.

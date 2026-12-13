@@ -99,14 +99,16 @@ public class ProblemsAdaptor implements IProblemsAdaptor {
           "application-files",
           "file-explorer",
           "database-explorer",
+          "problems",
+          "object-sorter",
           "ce-controls",
           "sites",
           "communities",
           "roles",
+          "api-keys",
           "community-visibility",
           "pipelines",
-          "preferences",
-          "problems");
+          "preferences");
 
   private final BooleanSupplier adminChecker;
   private final Supplier<List<DesignProblem>> liveScanner;
@@ -230,38 +232,40 @@ public class ProblemsAdaptor implements IProblemsAdaptor {
     if (t == null) {
       return;
     }
+    List<PSTemplateBinding> bindings = safeBindings(t);
     out.addAll(
         DesignProblemsScanner.validateTemplate(
-            t.getName(), t.getLabel(), t.getAssembler(),
-            bindingVariables(t), bindingExpressions(t), templateSlotNames(t)));
+            t.getName(),
+            t.getLabel(),
+            t.getAssembler(),
+            bindingVariables(bindings),
+            bindingExpressions(bindings),
+            templateSlotNames(t)));
   }
 
-  private static List<String> bindingVariables(IPSAssemblyTemplate t) {
-    List<String> vars = new ArrayList<>();
+  /** Single best-effort {@code getBindings()} pass shared by variable + expression extraction. */
+  private static List<PSTemplateBinding> safeBindings(IPSAssemblyTemplate t) {
     try {
       List<PSTemplateBinding> bindings = t.getBindings();
-      if (bindings != null) {
-        for (PSTemplateBinding b : bindings) {
-          vars.add(b == null ? null : b.getVariable());
-        }
-      }
+      return bindings != null ? bindings : List.of();
     } catch (Exception e) {
       log.debug("Template bindings unavailable for {}: {}", t.getName(), e.getMessage());
+      return List.of();
+    }
+  }
+
+  private static List<String> bindingVariables(List<PSTemplateBinding> bindings) {
+    List<String> vars = new ArrayList<>();
+    for (PSTemplateBinding b : bindings) {
+      vars.add(b == null ? null : b.getVariable());
     }
     return vars;
   }
 
-  private static List<String> bindingExpressions(IPSAssemblyTemplate t) {
+  private static List<String> bindingExpressions(List<PSTemplateBinding> bindings) {
     List<String> exprs = new ArrayList<>();
-    try {
-      List<PSTemplateBinding> bindings = t.getBindings();
-      if (bindings != null) {
-        for (PSTemplateBinding b : bindings) {
-          exprs.add(b == null ? null : b.getExpression());
-        }
-      }
-    } catch (Exception e) {
-      log.debug("Template binding expressions unavailable for {}: {}", t.getName(), e.getMessage());
+    for (PSTemplateBinding b : bindings) {
+      exprs.add(b == null ? null : b.getExpression());
     }
     return exprs;
   }
@@ -420,13 +424,35 @@ public class ProblemsAdaptor implements IProblemsAdaptor {
           if (app == null) {
             continue;
           }
-          out.addAll(DesignProblemsScanner.validatePipeline(app.getName(), 1));
+          out.addAll(
+              DesignProblemsScanner.validatePipeline(
+                  app.getName(), datasetCountFor(app.getName(), tok)));
         } catch (Exception e) {
           log.debug("Pipeline validation skipped for one entry: {}", e.getMessage());
         }
       }
     } catch (Exception e) {
       log.debug("Pipelines catalog unavailable for Problems scan: {}", e.getMessage());
+    }
+  }
+
+  /**
+   * Real dataset count for a pipeline application, loaded best-effort from the
+   * full application object. Returns {@code -1} when the catalog detail is
+   * unavailable (unknown — {@code NO_DATASETS} is skipped, not assumed).
+   */
+  private int datasetCountFor(
+      String appName, com.percussion.security.PSSecurityToken tok) {
+    try {
+      com.percussion.design.objectstore.PSApplication app =
+          PSServerXmlObjectStore.getInstance().getApplicationObject(appName, tok);
+      if (app == null || app.getDataSets() == null) {
+        return -1;
+      }
+      return app.getDataSets().size();
+    } catch (Exception e) {
+      log.debug("Pipeline datasets unavailable for {}: {}", appName, e.getMessage());
+      return -1;
     }
   }
 

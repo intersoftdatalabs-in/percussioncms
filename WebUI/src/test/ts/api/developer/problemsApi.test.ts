@@ -24,6 +24,7 @@ import {
   isSafeProblemsFixture,
   isSafeProblemsSeverity,
   listDesignProblems,
+  normalizeProblemsDomain,
   problemsListUrl,
   unwrapDesignProblems,
 } from "../../../../main/ts/api/developer/problemsApi";
@@ -163,7 +164,19 @@ describe("problemsListUrl", () => {
     expect(isSafeProblemsSeverity("error")).toBe(true);
     expect(isSafeProblemsSeverity("BOGUS")).toBe(false);
     expect(isSafeProblemsDomain("templates")).toBe(true);
+    expect(isSafeProblemsDomain("object-sorter")).toBe(true);
+    expect(isSafeProblemsDomain("api-keys")).toBe(true);
     expect(isSafeProblemsDomain("../admin")).toBe(false);
+  });
+
+  it("normalizes legacy domain aliases to canonical sections", () => {
+    expect(normalizeProblemsDomain("contenttypes")).toBe("content-types");
+    expect(normalizeProblemsDomain("actionmenus")).toBe("action-menus");
+    expect(normalizeProblemsDomain("templates")).toBe("templates");
+    expect(normalizeProblemsDomain("nope")).toBeUndefined();
+    expect(problemsListUrl({ domain: "contenttypes" })).toBe(
+      `${PATHS.PROBLEMS}?domain=content-types`,
+    );
   });
 });
 
