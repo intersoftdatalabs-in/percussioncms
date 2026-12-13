@@ -783,6 +783,18 @@
         <servlet-name>PSSiteImportLogViewer</servlet-name>
         <servlet-class>com.percussion.sitemanage.importer.PSSiteImportLogViewer</servlet-class>
     </servlet>
+    <!--
+      #8129: serve the install rx_resources / sys_resources trees statically.
+      Package installs deploy content-type icons, widget assets, and banners to
+      <RxDir>/rx_resources (and sys_resources), but the WAR document root has
+      neither tree, so PSDispatcherFilter forwards for those paths fell through
+      to the container default servlet and 404'd. Exact mappings win over the
+      /Rhythmyx/* catch-all (same pattern as the #6140 entries below).
+    -->
+    <servlet>
+        <servlet-name>PSRxResourcesServlet</servlet-name>
+        <servlet-class>com.percussion.webui.servlet.PSRxResourcesServlet</servlet-class>
+    </servlet>
     <!-- catch all other requests -->
     <servlet-mapping>
         <servlet-name>CXFServlet</servlet-name>
@@ -898,6 +910,25 @@
     <servlet-mapping>
         <servlet-name>textToImageServlet</servlet-name>
         <url-pattern>/textToImage/*</url-pattern>
+    </servlet-mapping>
+    <!-- #8129: PSDispatcherFilter strips /Rhythmyx before forwarding, so the
+         unprefixed mappings do the serving; the prefixed twins keep direct
+         hits on the exact mapping instead of the RhythmyxServlet catch-all. -->
+    <servlet-mapping>
+        <servlet-name>PSRxResourcesServlet</servlet-name>
+        <url-pattern>/rx_resources/*</url-pattern>
+    </servlet-mapping>
+    <servlet-mapping>
+        <servlet-name>PSRxResourcesServlet</servlet-name>
+        <url-pattern>/sys_resources/*</url-pattern>
+    </servlet-mapping>
+    <servlet-mapping>
+        <servlet-name>PSRxResourcesServlet</servlet-name>
+        <url-pattern>/Rhythmyx/rx_resources/*</url-pattern>
+    </servlet-mapping>
+    <servlet-mapping>
+        <servlet-name>PSRxResourcesServlet</servlet-name>
+        <url-pattern>/Rhythmyx/sys_resources/*</url-pattern>
     </servlet-mapping>
     <mime-mapping>
         <extension>wsdl</extension>
