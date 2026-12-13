@@ -2887,6 +2887,7 @@ export const DEV_MSG_KEYS = {
     "perc.ui.developer@Could not load notifications for that transition.",
   WF_NOTIF_NO_TRANSITIONS: "perc.ui.developer@No regular transitions on this workflow.",
   WF_NOTIF_NO_DEFS: "perc.ui.developer@Create a notification definition first.",
+  WF_NOTIF_SELECT_DEF: "perc.ui.developer@Choose a notification definition.",
   WF_AGING_TITLE: "perc.ui.developer@Aging transitions",
   WF_AGING_FROM: "perc.ui.developer@Aging from step",
   WF_AGING_TO: "perc.ui.developer@Aging to step",

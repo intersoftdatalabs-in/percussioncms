@@ -148,7 +148,7 @@ export function WorkflowNotificationsSection({
   const [attachTo, setAttachTo] = useState("");
   const [attachCc, setAttachCc] = useState("");
 
-  const locked = readOnly || graph?.packaged === true;
+  const locked = readOnly || graph?.packaged === true || (graph === null && defsLoading);
   const transitions = useMemo(() => regularTransitions(graph), [graph]);
   const selected = useMemo(
     () => transitions.find((option) => option.key === selectedKey) ?? null,
@@ -157,12 +157,21 @@ export function WorkflowNotificationsSection({
 
   useEffect(() => {
     let cancelled = false;
+    setDefs([]);
+    setGraph(null);
     setDefsLoading(true);
     setLoadError(null);
+    setError(null);
+    setNotice(null);
+    setPendingDelete(null);
     setEditorOpen(false);
     setEditingId(null);
     setAttachments([]);
     setSelectedKey("");
+    setAttachDefId("");
+    setAttachTo("");
+    setAttachCc("");
+    setAttachError(null);
     Promise.all([listWorkflowNotificationDefs(name), getWorkflowGraph(name)])
       .then(([loadedDefs, loadedGraph]) => {
         if (cancelled) {
@@ -316,11 +325,12 @@ export function WorkflowNotificationsSection({
         setEditorOpen(false);
         setEditingId(null);
       }
-      setPendingDelete(null);
       setNotice(DEV_MSG.WF_NOTIF_DELETED);
     } catch (err) {
       setError(mutationError(err, DEV_MSG.WF_NOTIF_DELETE_ERROR));
     } finally {
+      // Close the modal on every path so a failed delete does not leave it over the alert.
+      setPendingDelete(null);
       setBusy(false);
     }
   };
@@ -331,7 +341,9 @@ export function WorkflowNotificationsSection({
     }
     const parsed = Number(attachDefId);
     if (!Number.isFinite(parsed) || parsed <= 0) {
-      setAttachError(DEV_MSG.WF_NOTIF_NO_DEFS);
+      setAttachError(
+        defs.length === 0 ? DEV_MSG.WF_NOTIF_NO_DEFS : DEV_MSG.WF_NOTIF_SELECT_DEF,
+      );
       return;
     }
     setBusy(true);
@@ -725,7 +737,7 @@ export function WorkflowNotificationsSection({
                       type="button"
                       data-testid="developer-wf-notif-attach"
                       style={detailPrimaryBtnStyle}
-                      disabled={busy || defs.length === 0}
+                      disabled={busy || defs.length === 0 || !attachDefId}
                       onClick={() => void attach()}
                     >
                       {DEV_MSG.WF_NOTIF_ATTACH}

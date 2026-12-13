@@ -194,6 +194,22 @@ describe("WorkflowNotificationsSection", () => {
     });
   });
 
+  it("closes the confirm dialog when delete fails and keeps the row", async () => {
+    deleteDef.mockRejectedValue(new Error("nope"));
+    render(<WorkflowNotificationsSection name="Nightly QA" />);
+    await waitFor(() => screen.getByTestId("developer-wf-notif-delete-0"));
+    fireEvent.click(screen.getByTestId("developer-wf-notif-delete-0"));
+    await waitFor(() => screen.getByTestId("developer-catalog-confirm-submit"));
+    fireEvent.click(screen.getByTestId("developer-catalog-confirm-submit"));
+    await waitFor(() => {
+      expect(screen.queryByTestId("developer-catalog-confirm-submit")).toBeNull();
+    });
+    expect(screen.getByTestId("developer-wf-notif-error").textContent).toContain(
+      DEV_MSG.WF_NOTIF_DELETE_ERROR,
+    );
+    expect(screen.getByTestId("developer-wf-notif-row-0")).toBeTruthy();
+  });
+
   it("loads and attaches a notification on the selected transition", async () => {
     listAttachments.mockResolvedValue({ notifications: [] });
     setAttachment.mockResolvedValue({
