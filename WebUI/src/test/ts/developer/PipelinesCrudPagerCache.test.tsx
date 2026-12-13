@@ -380,9 +380,15 @@ describe("Developer Pipelines APP-01, APP-03, PAG-01/02, CCH-01/02", () => {
     await waitFor(() =>
       expect(screen.getByTestId("developer-pipe-res-delete")).toBeDisabled(),
     );
-    expect(
-      (screen.getByTestId("developer-pipe-pager-rows") as HTMLInputElement).value,
-    ).toBe("-1");
+    // The pager/cache reset rides the resourceName="" state update through
+    // the pager effect (async React flush), not the delete-button commit, so
+    // await it: under full-suite contention the synchronous read below raced
+    // the reset and saw the stale "42" (#8142).
+    await waitFor(() =>
+      expect(
+        (screen.getByTestId("developer-pipe-pager-rows") as HTMLInputElement).value,
+      ).toBe("-1"),
+    );
     expect(
       (screen.getByTestId("developer-pipe-cache-keys") as HTMLTextAreaElement).value,
     ).toBe("");
@@ -396,9 +402,14 @@ describe("Developer Pipelines APP-01, APP-03, PAG-01/02, CCH-01/02", () => {
     await waitFor(() =>
       expect(screen.queryByTestId("developer-pipe-res-notice")).toBeNull(),
     );
-    expect(
-      (screen.getByTestId("developer-pipe-pager-rows") as HTMLInputElement).value,
-    ).toBe("-1");
+    // Same async-flush rationale as the post-delete block above: the
+    // app-switch reset commits with the [idOrName] effect, so await the
+    // settled inputs instead of reading them synchronously (#8142).
+    await waitFor(() =>
+      expect(
+        (screen.getByTestId("developer-pipe-pager-rows") as HTMLInputElement).value,
+      ).toBe("-1"),
+    );
     expect(
       (screen.getByTestId("developer-pipe-cache-deps") as HTMLTextAreaElement).value,
     ).toBe("");
