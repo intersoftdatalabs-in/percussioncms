@@ -1,7 +1,7 @@
 ---
 id: admin-developer-api-keys
 title: Developer API Keys
-description: Register Developer API keys and edit their scope sets with least-privilege presets from Developer API Keys chrome
+description: Register, edit, and revoke Developer API keys with least-privilege presets from Developer API Keys chrome
 version: "8.2"
 order: 47
 tags: [admin, developer, api-keys, security]
@@ -57,6 +57,21 @@ does not match the path name, and any scope outside the catalog
 (`GET /services/developer/apikeys/scopes`), is **400** and nothing is
 stored. A key that was never registered reads back **404**.
 
+## Product path — revoke a key
+
+1. Open **Developer → API Keys** and select the key to revoke.
+2. Choose **Revoke key**. An in-app confirmation names the key and warns
+   that the action cannot be undone. **Cancel** closes the dialog and sends
+   no request; the key and its scopes stay exactly as they were.
+3. Choose **Delete** in the confirmation to revoke. The key is removed from
+   the registry file and disappears from the catalog only after the server
+   confirms the removal.
+
+Revoking a key is an Admin-only operation and removes the whole scope
+assignment — not just one scope. To keep the key but narrow its access,
+edit the scopes and **Save scopes** instead. A key that is already gone
+returns **404** and the catalog is unchanged.
+
 ## REST
 
 - `GET /services/developer/apikeys/scopes` — assignable scope catalog
@@ -64,6 +79,7 @@ stored. A key that was never registered reads back **404**.
 - `GET /services/developer/apikeys/keys` — all assignments, name-sorted
 - `GET /services/developer/apikeys/keys/{name}` — one assignment (**404** when unregistered)
 - `PUT /services/developer/apikeys/keys/{name}` — Admin create-or-replace of one key's scope set (**400** unknown scope, **403** non-Admin)
+- `DELETE /services/developer/apikeys/keys/{name}` — Admin revoke of one key (**204** deleted, **400** invalid name, **403** non-Admin, **404** unregistered; no body)
 
 PUT bodies use the Jackson root wrapper (`{"ApiKeyAssignment": {...}}`).
 Assignments persist in the server registry file

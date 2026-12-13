@@ -6,7 +6,7 @@ package com.percussion.rest.apikeys;
 
 import java.util.List;
 
-/** Adaptor for the Developer API key scope registry (#6481 read + Admin upsert). */
+/** Adaptor for the Developer API key scope registry (#6481 read + Admin upsert/delete). */
 public interface IApiKeyScopeAdaptor {
 
   /** All assignable scopes in catalog order. */
@@ -35,4 +35,17 @@ public interface IApiKeyScopeAdaptor {
    * @throws jakarta.ws.rs.WebApplicationException 403 when the caller is not an Admin
    */
   ApiKeyAssignment saveKey(String name, ApiKeyAssignment body);
+
+  /**
+   * Remove the scope assignment for a named key (Admin).
+   *
+   * <p>The registry is written atomically and only when the key exists, so an unknown name never
+   * rewrites the file.
+   *
+   * @param name key name from the path
+   * @throws IllegalArgumentException blank or unsafe name (HTTP 400)
+   * @throws jakarta.ws.rs.WebApplicationException 403 when the caller is not an Admin, 404 when
+   *     no key with that name is registered
+   */
+  void deleteKey(String name);
 }

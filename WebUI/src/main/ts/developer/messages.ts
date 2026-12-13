@@ -1178,7 +1178,7 @@ export const DEV_MSG_KEYS = {
   API_KEYS_FORBIDDEN:
     "perc.ui.developer@You need the Admin role to view API key scopes.",
   API_KEYS_HINT:
-    "perc.ui.developer@Pick a key to edit its scope set. Presets select the smallest set for the job; custom combinations are allowed and labelled Custom. The row updates only after the server accepts the save.",
+    "perc.ui.developer@Pick a key to edit its scope set. Presets select the smallest set for the job; custom combinations are allowed and labelled Custom. The row updates only after the server accepts the save. Revoke removes a key after a confirmation.",
   API_KEYS_COL_NAME: "perc.ui.developer@Key name",
   API_KEYS_COL_SCOPES: "perc.ui.developer@Scopes",
   API_KEYS_COL_PRESET: "perc.ui.developer@Preset",
@@ -1202,6 +1202,15 @@ export const DEV_MSG_KEYS = {
   API_KEYS_SAVE_INVALID: "perc.ui.developer@The scopes were not saved.",
   API_KEYS_SAVE_NOT_FOUND:
     "perc.ui.developer@That key was not found. The scopes were not saved.",
+  API_KEYS_DELETE: "perc.ui.developer@Revoke key",
+  API_KEYS_DELETE_CONFIRM:
+    "perc.ui.developer@Revoke API key \"{0}\" and remove its scopes? This cannot be undone.",
+  API_KEYS_DELETED: "perc.ui.developer@API key revoked.",
+  API_KEYS_DELETE_ERROR: "perc.ui.developer@Could not revoke this API key.",
+  API_KEYS_DELETE_FORBIDDEN:
+    "perc.ui.developer@You need the Admin role to revoke an API key.",
+  API_KEYS_DELETE_NOT_FOUND:
+    "perc.ui.developer@That key was not found. Nothing was removed.",
   CVN_LOADING: "perc.ui.developer@Loading community visibility navigator...",
   CVN_EMPTY: "perc.ui.developer@No communities returned for the visibility navigator.",
   CVN_ERROR: "perc.ui.developer@Could not load communities for the visibility navigator.",

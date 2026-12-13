@@ -12,6 +12,7 @@ import io.swagger.v3.oas.annotations.media.Schema;
 import io.swagger.v3.oas.annotations.responses.ApiResponse;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.ws.rs.Consumes;
+import jakarta.ws.rs.DELETE;
 import jakarta.ws.rs.GET;
 import jakarta.ws.rs.PUT;
 import jakarta.ws.rs.Path;
@@ -19,6 +20,7 @@ import jakarta.ws.rs.PathParam;
 import jakarta.ws.rs.Produces;
 import jakarta.ws.rs.WebApplicationException;
 import jakarta.ws.rs.core.MediaType;
+import jakarta.ws.rs.core.Response;
 import jakarta.xml.bind.annotation.XmlRootElement;
 import java.util.List;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -31,8 +33,8 @@ import org.springframework.beans.factory.annotation.Autowired;
  * registry (see {@code ApiKeyScopeAdaptor}), and this module owns only HTTP + wire shapes per
  * {@code rest/AGENTS.md}.
  *
- * <p>PUT creates or replaces the scope set for a named key (Admin). Reads list the catalog,
- * presets, and stored assignments.
+ * <p>PUT creates or replaces the scope set for a named key (Admin); DELETE revokes a key.
+ * Reads list the catalog, presets, and stored assignments.
  */
 @PSSiteManageBean(value = "restApiKeysResource")
 @Path("/developer/apikeys")
@@ -197,6 +199,32 @@ public class ApiKeysResource {
       return requireAdaptor().saveKey(name, body);
     } catch (RuntimeException e) {
       throw mapWriteFailure(e);
+    }
+  }
+
+  @DELETE
+  @Path("/keys/{name}")
+  @Operation(
+      summary = "Delete one API key scope assignment",
+      description =
+          "Admin. Atomically removes the named key from the scope registry. Unknown keys are"
+              + " 404 and leave the registry unchanged; the response has no body.",
+      responses = {
+        @ApiResponse(responseCode = "204", description = "Deleted"),
+        @ApiResponse(responseCode = "400", description = "Invalid key name"),
+        @ApiResponse(responseCode = "403", description = "Admin role required"),
+        @ApiResponse(responseCode = "404", description = "Key not registered"),
+        @ApiResponse(responseCode = "503", description = "Adaptor not configured"),
+        @ApiResponse(responseCode = "500", description = "Error")
+      })
+  public Response deleteKey(@PathParam("name") String name) {
+    try {
+      requireAdaptor().deleteKey(name);
+      return Response.noContent().build();
+    } catch (RuntimeException e) {
+      throw mapWriteFailure(e);
+    } catch (Exception e) {
+      throw new WebApplicationException(e, Response.Status.INTERNAL_SERVER_ERROR);
     }
   }
 

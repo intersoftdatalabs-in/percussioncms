@@ -15,7 +15,7 @@
  * limitations under the License.
  */
 
-import { get, put } from "../client";
+import { del, get, put } from "../client";
 import { asJsonRecord, asStringArray } from "../jsonList";
 import { PATHS } from "../paths";
 
@@ -257,6 +257,19 @@ export async function saveApiKeyScopes(
   return unwrapApiKeyAssignment(
     await put<unknown>(apiKeyAssignmentUrl(trimmed), wrapApiKeyAssignmentForWire(wire)),
   );
+}
+
+/**
+ * DELETE /services/developer/apikeys/keys/{name} — Admin revoke of one key's scope
+ * assignment. HTTP 400 (invalid name), 403 (non-Admin), and 404 (unregistered) reject;
+ * this function resolves only after the server confirms the removal.
+ */
+export async function deleteApiKey(name: string): Promise<void> {
+  const trimmed = normalizeApiKeyName(name);
+  if (!isApiKeyNameReady(trimmed)) {
+    throw new Error("API key name is required");
+  }
+  await del<unknown>(apiKeyAssignmentUrl(trimmed));
 }
 
 /**
