@@ -530,6 +530,12 @@ export function formatExplorerUploadStatus(
  * Upload OS files into a folder with the bulk-upload transport. Per-file
  * HTTP failures (notably 403 / 404 / 409) are named per file and the
  * batch never claims full success unless every file landed.
+ *
+ * <p>The upload servlet resolves the {@code folder} form field as a
+ * folder path: without a trailing slash the post fails server-side
+ * (live-H2 #8110 finding), so the target is slash-terminated here —
+ * the same form as the servlet's own {@code /Assets/uploads/}
+ * default.</p>
  */
 export async function runExplorerDropUpload(
   files: ReadonlyArray<File>,
@@ -539,7 +545,8 @@ export async function runExplorerDropUpload(
     folder: string,
   ) => Promise<BulkUploadResult>,
 ): Promise<{ text: string; outcome: ExplorerUploadOutcome }> {
-  const target = targetPath.trim() || "/";
+  const raw = targetPath.trim() || "/";
+  const target = raw === "/" ? raw : `${raw.replace(/\/+$/, "")}/`;
   const results: BulkUploadResult[] = [];
   for (const file of files) {
     try {

@@ -515,6 +515,15 @@ test.describe("Explorer drag-and-drop move/copy and file upload (#8110)", () => 
       const list = page.locator(`[data-testid="${COPY_TEST_IDS.detailList}"]`);
       await list.waitFor({ timeout: 15_000 });
 
+      // Wait for the lazy tree expansion to render the destination node
+      // before dispatching the synthetic drop.
+      const dstNode = page.locator(
+        `[data-testid^="tree-node-"][data-node-name="${dstName}"]`,
+      );
+      await expect(dstNode, `tree must show ${dstName}`).toBeVisible({
+        timeout: 20_000,
+      });
+
       const uploadRespPromise = page.waitForResponse(
         (res) =>
           res.url().includes("uploadAssetFile") &&

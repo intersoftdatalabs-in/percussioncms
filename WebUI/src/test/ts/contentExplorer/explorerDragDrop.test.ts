@@ -395,6 +395,17 @@ describe("explorerDragDrop (#8110)", () => {
     expect(failed.text).toContain("c.png");
   });
 
+  it("slash-terminates the upload folder for the servlet", async () => {
+    const seen: string[] = [];
+    const file = new File(["x"], "a.png", { type: "image/png" });
+    const result = await runExplorerDropUpload([file], "/Assets/dst", async (f, folder) => {
+      seen.push(folder);
+      return { fileName: f.name, ok: true, assetName: f.name };
+    });
+    expect(seen).toEqual(["/Assets/dst/"]);
+    expect(result.outcome).toBe("success");
+  });
+
   it("collects thrown upload errors per file instead of failing the batch", async () => {
     const file = new File(["x"], "boom.png", { type: "image/png" });
     const result = await runExplorerDropUpload([file], "/Assets", async () => {
