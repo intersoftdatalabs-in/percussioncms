@@ -7,9 +7,13 @@
  *
  *     http://www.apache.org/licenses/LICENSE-2.0
  */
-import { render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
-import { DependencyViewer } from "../../../main/ts/contentExplorer/views/DependencyViewer";
+import {
+  DependencyViewer,
+  type DependencyDetailTarget,
+} from "../../../main/ts/contentExplorer/views/DependencyViewer";
+import type { PSDependencyDetail } from "../../../main/ts/api/contentExplorer/relationship";
 import type { PSNodeRelationshipSummary } from "../../../main/ts/api/contentExplorer/relationship";
 import { renderA11yGate } from "./a11y";
 
@@ -279,5 +283,226 @@ describe("DependencyViewer", () => {
       { timeout: DEPENDENCY_VIEWER_ROUND_TRIP_TIMEOUT },
     );
     expect(loader).not.toHaveBeenCalled();
+  });
+});
+
+describe("DependencyViewer drill-down (#8114)", () => {
+  const ROWS: PSDependencyDetail[] = [
+    {
+      dimension: "outgoing",
+      contentId: 9,
+      title: "Page Nine",
+      path: "/Sites/Foo/Home",
+      type: "percPage",
+      state: "Draft",
+    },
+  ];
+
+  function renderViewer(
+    loadDetails?: (
+      itemId: string,
+      dimension: string,
+    ) => Promise<PSDependencyDetail[]>,
+    callbacks?: {
+      onOpenItem?: (row: DependencyDetailTarget) => void;
+      onRevealItem?: (row: DependencyDetailTarget) => void;
+    },
+  ) {
+    return render(
+      <DependencyViewer
+        item={{ id: "42", folderPath: "/p" }}
+        aaLinkCount={0}
+        loadServerSummary={mockLoad}
+        loadDetails={
+          loadDetails as unknown as
+            | ((
+                itemId: string,
+                dimension:
+                  | "outgoing"
+                  | "incoming"
+                  | "aa"
+                  | "taxonomy"
+                  | "local"
+                  | "reverse",
+              ) => Promise<PSDependencyDetail[]>)
+            | undefined
+        }
+        onOpenItem={callbacks?.onOpenItem}
+        onRevealItem={callbacks?.onRevealItem}
+      />,
+    );
+  }
+
+  it("expands a non-zero dimension into item rows with Open and Reveal", { timeout: DEPENDENCY_VIEWER_TEST_TIMEOUT }, async () => {
+    const opened: DependencyDetailTarget[] = [];
+    const revealed: DependencyDetailTarget[] = [];
+    renderViewer(() => Promise.resolve(ROWS), {
+      onOpenItem: (row) => {
+        opened.push(row);
+      },
+      onRevealItem: (row) => {
+        revealed.push(row);
+      },
+    });
+    await waitFor(
+      () =>
+        expect(screen.queryByTestId("dependency-viewer")).toHaveAttribute(
+          "data-testid-state",
+          "ok",
+        ),
+      { timeout: DEPENDENCY_VIEWER_ROUND_TRIP_TIMEOUT },
+    );
+    fireEvent.click(screen.getByTestId("dependency-details-toggle-outgoing"));
+    await waitFor(
+      () =>
+        expect(
+          screen.queryByTestId("dependency-details-outgoing"),
+        ).toBeTruthy(),
+      { timeout: DEPENDENCY_VIEWER_ROUND_TRIP_TIMEOUT },
+    );
+    const row = screen.getByTestId("dependency-detail-row-9");
+    expect(row.textContent).toContain("Page Nine");
+    expect(row.textContent).toContain("/Sites/Foo/Home");
+    expect(row.textContent).toContain("percPage");
+    expect(row.textContent).toContain("Draft");
+    fireEvent.click(screen.getByTestId("dependency-detail-open-9"));
+    fireEvent.click(screen.getByTestId("dependency-detail-reveal-9"));
+    expect(opened).toEqual([
+      {
+        contentId: 9,
+        title: "Page Nine",
+        path: "/Sites/Foo/Home",
+        type: "percPage",
+        state: "Draft",
+      },
+    ]);
+    expect(revealed).toEqual(opened);
+  });
+
+  it("collapses an expanded dimension on second toggle", { timeout: DEPENDENCY_VIEWER_TEST_TIMEOUT }, async () => {
+    renderViewer(() => Promise.resolve(ROWS));
+    await waitFor(
+      () =>
+        expect(screen.queryByTestId("dependency-viewer")).toHaveAttribute(
+          "data-testid-state",
+          "ok",
+        ),
+      { timeout: DEPENDENCY_VIEWER_ROUND_TRIP_TIMEOUT },
+    );
+    fireEvent.click(screen.getByTestId("dependency-details-toggle-outgoing"));
+    await waitFor(
+      () =>
+        expect(
+          screen.queryByTestId("dependency-details-outgoing"),
+        ).toBeTruthy(),
+      { timeout: DEPENDENCY_VIEWER_ROUND_TRIP_TIMEOUT },
+    );
+    fireEvent.click(screen.getByTestId("dependency-details-toggle-outgoing"));
+    await waitFor(
+      () =>
+        expect(
+          screen.queryByTestId("dependency-details-outgoing"),
+        ).toBeNull(),
+      { timeout: DEPENDENCY_VIEWER_ROUND_TRIP_TIMEOUT },
+    );
+  });
+
+  it("renders no toggle for zero-count dimensions", { timeout: DEPENDENCY_VIEWER_TEST_TIMEOUT }, async () => {
+    renderViewer(() => Promise.resolve([]));
+    await waitFor(
+      () =>
+        expect(screen.queryByTestId("dependency-viewer")).toHaveAttribute(
+          "data-testid-state",
+          "ok",
+        ),
+      { timeout: DEPENDENCY_VIEWER_ROUND_TRIP_TIMEOUT },
+    );
+    // Local has count 2 in SYNTHETIC_SERVER; AA is 0 with aaLinkCount={0}.
+    expect(
+      screen.queryByTestId("dependency-details-toggle-local"),
+    ).toBeTruthy();
+    expect(screen.queryByTestId("dependency-details-toggle-aa")).toBeNull();
+  });
+
+  it("maps details 403 to an auth notice and 404 to a missing notice", { timeout: DEPENDENCY_VIEWER_TEST_TIMEOUT }, async () => {
+    const { unmount } = renderViewer(() => Promise.reject({ status: 403 }));
+    await waitFor(
+      () =>
+        expect(screen.queryByTestId("dependency-viewer")).toHaveAttribute(
+          "data-testid-state",
+          "ok",
+        ),
+      { timeout: DEPENDENCY_VIEWER_ROUND_TRIP_TIMEOUT },
+    );
+    fireEvent.click(screen.getByTestId("dependency-details-toggle-incoming"));
+    await waitFor(
+      () =>
+        expect(
+          screen.queryByTestId("dependency-details-incoming-auth"),
+        ).toBeTruthy(),
+      { timeout: DEPENDENCY_VIEWER_ROUND_TRIP_TIMEOUT },
+    );
+    unmount();
+    renderViewer(() => Promise.reject({ status: 404 }));
+    await waitFor(
+      () =>
+        expect(screen.queryByTestId("dependency-viewer")).toHaveAttribute(
+          "data-testid-state",
+          "ok",
+        ),
+      { timeout: DEPENDENCY_VIEWER_ROUND_TRIP_TIMEOUT },
+    );
+    fireEvent.click(screen.getByTestId("dependency-details-toggle-incoming"));
+    await waitFor(
+      () =>
+        expect(
+          screen.queryByTestId("dependency-details-incoming-missing"),
+        ).toBeTruthy(),
+      { timeout: DEPENDENCY_VIEWER_ROUND_TRIP_TIMEOUT },
+    );
+  });
+
+  it("shows an empty notice when the dimension resolves no rows", { timeout: DEPENDENCY_VIEWER_TEST_TIMEOUT }, async () => {
+    renderViewer(() => Promise.resolve([]));
+    await waitFor(
+      () =>
+        expect(screen.queryByTestId("dependency-viewer")).toHaveAttribute(
+          "data-testid-state",
+          "ok",
+        ),
+      { timeout: DEPENDENCY_VIEWER_ROUND_TRIP_TIMEOUT },
+    );
+    fireEvent.click(screen.getByTestId("dependency-details-toggle-reverse"));
+    await waitFor(
+      () =>
+        expect(
+          screen.queryByTestId("dependency-details-reverse-empty"),
+        ).toBeTruthy(),
+      { timeout: DEPENDENCY_VIEWER_ROUND_TRIP_TIMEOUT },
+    );
+  });
+
+  it("passes the axe gate with an expanded dimension", { timeout: DEPENDENCY_VIEWER_TEST_TIMEOUT }, async () => {
+    const { container } = renderViewer(() => Promise.resolve(ROWS), {
+      onOpenItem: () => {},
+      onRevealItem: () => {},
+    });
+    await waitFor(
+      () =>
+        expect(screen.queryByTestId("dependency-viewer")).toHaveAttribute(
+          "data-testid-state",
+          "ok",
+        ),
+      { timeout: DEPENDENCY_VIEWER_ROUND_TRIP_TIMEOUT },
+    );
+    fireEvent.click(screen.getByTestId("dependency-details-toggle-outgoing"));
+    await waitFor(
+      () =>
+        expect(
+          screen.queryByTestId("dependency-details-outgoing"),
+        ).toBeTruthy(),
+      { timeout: DEPENDENCY_VIEWER_ROUND_TRIP_TIMEOUT },
+    );
+    await renderA11yGate(container);
   });
 });

@@ -16,17 +16,25 @@
 
 import React from "react";
 import type { NodeRelationshipSummary } from "./dependencyModel";
-import type { PSNodeRelationshipSummary } from "../../api/contentExplorer/relationship";
+import type {
+  PSDependencyDetail,
+  PSNodeRelationshipSummary,
+} from "../../api/contentExplorer/relationship";
 import { message } from "../../i18n/message";
 import { EXPLORER_MSG } from "../messages";
 import {
   composeFromServerSummary,
+  type DependencyDimension,
   knownEdgeRows,
   labelFor,
   totalKnownEdges,
 } from "./dependencyModel";
 import { parseExplorerContentId } from "../../api/contentExplorer/pathItemId";
-import { fetchNodeSummary } from "../../api/contentExplorer/relationshipsApi";
+import {
+  fetchDependencyDetails,
+  fetchNodeSummary,
+  type DependencyDetailDimension,
+} from "../../api/contentExplorer/relationshipsApi";
 
 export interface DependencyItem {
   id?: string;
@@ -51,9 +59,37 @@ export interface DependencyViewerProps {
     serverSummary: PSNodeRelationshipSummary,
     aaLinkCount: number,
   ) => NodeRelationshipSummary;
+  /**
+   * Item-level drill-down loader (#8114): rows behind one dimension. Defaults to
+   * {@code GET …/relationships/{id}/details/{dimension}}.
+   */
+  loadDetails?: (
+    itemId: string,
+    dimension: DependencyDetailDimension,
+  ) => Promise<PSDependencyDetail[]>;
+  /** Open one drill-down row in the editor (wired by the Explorer shell). */
+  onOpenItem?: (row: DependencyDetailTarget) => void;
+  /** Reveal one drill-down row in the Explorer tree (wired by the Explorer shell). */
+  onRevealItem?: (row: DependencyDetailTarget) => void;
   ariaLabel?: string;
   className?: string;
 }
+
+/** Operator-facing identity of one drill-down row for Open / Reveal navigation. */
+export interface DependencyDetailTarget {
+  contentId: number;
+  title: string;
+  path: string;
+  type: string;
+  state: string;
+}
+
+type DetailsState =
+  | { kind: "loading" }
+  | { kind: "ok"; rows: PSDependencyDetail[] }
+  | { kind: "auth" }
+  | { kind: "missing" }
+  | { kind: "error"; message: string };
 
 async function defaultLoadServerSummary(
   itemId: string,
@@ -75,6 +111,9 @@ function defaultComposeSummary(
  * <p>Renders the 6 relationship dimensions for a single node. As of US8 all 6 dimensions are
  * authoritative — the morning "client-side preview" banner is removed; a transient loading
  * skeleton appears during the {@code fetchNodeSummary} round-trip.
+ *
+ * <p>Item-level drill-down (#8114): every non-zero dimension expands to the actual dependent
+ * items (title, path, type, workflow state) with Open / Reveal navigation wired by the host.
  */
 export function DependencyViewer(
   props: DependencyViewerProps,
@@ -83,6 +122,9 @@ export function DependencyViewer(
     item,
     aaLinkCount = 0,
     loadServerSummary = defaultLoadServerSummary,
+    loadDetails = fetchDependencyDetails,
+    onOpenItem,
+    onRevealItem,
     composeSummary,
     ariaLabel,
     className,
@@ -103,6 +145,23 @@ export function DependencyViewer(
     | { kind: "missing" }
     | { kind: "error"; message: string }
   >({ kind: "loading" });
+  const [expanded, setExpanded] = React.useState<
+    Partial<Record<DependencyDimension, boolean>>
+  >({});
+  const [details, setDetails] = React.useState<
+    Partial<Record<DependencyDimension, DetailsState>>
+  >({});
+  const aliveRef = React.useRef(true);
+  React.useEffect(() => {
+    aliveRef.current = true;
+    return () => {
+      aliveRef.current = false;
+    };
+  }, []);
+  // Details fetches outlive the summary round-trip; drop a late response
+  // when the selection moved on so stale rows never render under a new item.
+  const itemIdRef = React.useRef(itemId);
+  itemIdRef.current = itemId;
 
   React.useEffect(() => {
     let alive = true;
@@ -122,6 +181,8 @@ export function DependencyViewer(
       return;
     }
     setState({ kind: "loading" });
+    setExpanded({});
+    setDetails({});
     loadServerSummary(itemId)
       .then((summary) => {
         if (!alive) return;
@@ -149,6 +210,194 @@ export function DependencyViewer(
       alive = false;
     };
   }, [itemId, rawId, loadServerSummary]);
+
+  function statusOfDetails(err: unknown): number | undefined {
+    if (err && typeof err === "object" && "status" in err) {
+      const status = (err as { status: unknown }).status;
+      return typeof status === "number" ? status : undefined;
+    }
+    return undefined;
+  }
+
+  function toggleDimension(dimension: DependencyDimension): void {
+    if (!itemId) return;
+    const isOpen = expanded[dimension] === true;
+    if (isOpen) {
+      setExpanded((prev) => ({ ...prev, [dimension]: false }));
+      return;
+    }
+    setExpanded((prev) => ({ ...prev, [dimension]: true }));
+    // A cached error is not sticky: collapsing and re-expanding retries the
+    // load so a transient 500 does not blank the dimension for the session.
+    setDetails((prev) => {
+      const cached = prev[dimension];
+      if (cached !== undefined && cached.kind !== "error") return prev;
+      return { ...prev, [dimension]: { kind: "loading" } };
+    });
+    const cached = details[dimension];
+    if (cached !== undefined && cached.kind !== "error") return;
+    const requestedId = itemId;
+    loadDetails(itemId, dimension)
+      .then((rows) => {
+        if (!aliveRef.current || itemIdRef.current !== requestedId) return;
+        setDetails((prev) => ({ ...prev, [dimension]: { kind: "ok", rows } }));
+      })
+      .catch((err: unknown) => {
+        if (!aliveRef.current || itemIdRef.current !== requestedId) return;
+        const status = statusOfDetails(err);
+        if (status === 403) {
+          setDetails((prev) => ({ ...prev, [dimension]: { kind: "auth" } }));
+          return;
+        }
+        if (status === 404) {
+          setDetails((prev) => ({ ...prev, [dimension]: { kind: "missing" } }));
+          return;
+        }
+        setDetails((prev) => ({
+          ...prev,
+          [dimension]: {
+            kind: "error",
+            message: err instanceof Error ? err.message : String(err),
+          },
+        }));
+      });
+  }
+
+  function toActionTarget(row: PSDependencyDetail): DependencyDetailTarget {
+    return {
+      contentId: row.contentId,
+      title: row.title,
+      path: row.path,
+      type: row.type,
+      state: row.state,
+    };
+  }
+
+  function renderDetails(
+    dimension: DependencyDimension,
+  ): React.JSX.Element | null {
+    if (expanded[dimension] !== true) return null;
+    const detail = details[dimension];
+    if (detail === undefined || detail.kind === "loading") {
+      return (
+        <p
+          aria-live="polite"
+          data-testid={`dependency-details-${dimension}-loading`}
+          style={{ margin: "4px 0 4px 1rem" }}
+        >
+          {message(EXPLORER_MSG.DEPENDENCY_DETAILS_LOADING)}
+        </p>
+      );
+    }
+    if (detail.kind === "auth") {
+      return (
+        <p
+          role="status"
+          data-testid={`dependency-details-${dimension}-auth`}
+          style={{ margin: "4px 0 4px 1rem" }}
+        >
+          {message(EXPLORER_MSG.DEPENDENCY_DETAILS_AUTH)}
+        </p>
+      );
+    }
+    if (detail.kind === "missing") {
+      return (
+        <p
+          role="alert"
+          data-testid={`dependency-details-${dimension}-missing`}
+          style={{ margin: "4px 0 4px 1rem" }}
+        >
+          {message(EXPLORER_MSG.DEPENDENCY_DETAILS_MISSING)}
+        </p>
+      );
+    }
+    if (detail.kind === "error") {
+      return (
+        <p
+          role="alert"
+          data-testid={`dependency-details-${dimension}-error`}
+          style={{ margin: "4px 0 4px 1rem" }}
+        >
+          {message(EXPLORER_MSG.DEPENDENCY_DETAILS_ERROR)}: {detail.message}
+        </p>
+      );
+    }
+    if (detail.rows.length === 0) {
+      return (
+        <p
+          role="status"
+          data-testid={`dependency-details-${dimension}-empty`}
+          style={{ margin: "4px 0 4px 1rem" }}
+        >
+          {message(EXPLORER_MSG.DEPENDENCY_DETAILS_EMPTY)}
+        </p>
+      );
+    }
+    return (
+      <ul
+        data-testid={`dependency-details-${dimension}`}
+        style={{ listStyle: "none", padding: 0, margin: "4px 0 4px 1rem" }}
+      >
+        {detail.rows.map((row, index) => {
+          const key =
+            row.contentId > 0
+              ? `${dimension}-${row.contentId}`
+              : `${dimension}-row-${index}`;
+          const target = toActionTarget(row);
+          return (
+            <li
+              key={key}
+              data-testid={`dependency-detail-row-${row.contentId > 0 ? row.contentId : index}`}
+              data-content-id={String(row.contentId)}
+              style={{
+                display: "flex",
+                justifyContent: "space-between",
+                alignItems: "center",
+                gap: 8,
+                padding: "4px 0",
+                borderBottom: "1px solid #f0f0f0",
+              }}
+            >
+              <span>
+                <strong>{row.title || row.path || `#${row.contentId}`}</strong>
+                {row.path ? (
+                  <span
+                    data-testid={`dependency-detail-path-${row.contentId > 0 ? row.contentId : index}`}
+                    style={{ color: "#555" }}
+                  >
+                    {" "}
+                    · {row.path}
+                  </span>
+                ) : null}
+                {row.type ? <span> · {row.type}</span> : null}
+                {row.state ? <span> · {row.state}</span> : null}
+              </span>
+              <span style={{ display: "flex", gap: 4 }}>
+                {onOpenItem && row.contentId > 0 ? (
+                  <button
+                    type="button"
+                    data-testid={`dependency-detail-open-${row.contentId}`}
+                    onClick={() => onOpenItem(target)}
+                  >
+                    {message(EXPLORER_MSG.DEPENDENCY_DETAIL_OPEN)}
+                  </button>
+                ) : null}
+                {onRevealItem && row.path ? (
+                  <button
+                    type="button"
+                    data-testid={`dependency-detail-reveal-${row.contentId > 0 ? row.contentId : index}`}
+                    onClick={() => onRevealItem(target)}
+                  >
+                    {message(EXPLORER_MSG.DEPENDENCY_DETAIL_REVEAL)}
+                  </button>
+                ) : null}
+              </span>
+            </li>
+          );
+        })}
+      </ul>
+    );
+  }
 
   if (state.kind === "loading") {
     return (
@@ -258,24 +507,53 @@ export function DependencyViewer(
         data-testid="dependency-dimensions"
         style={{ listStyle: "none", padding: 0, margin: 0 }}
       >
-        {summary.dimensions.map((d) => (
-          <li
-            key={d.dimension}
-            data-testid={`dependency-row-${d.dimension}`}
-            style={{
-              display: "flex",
-              justifyContent: "space-between",
-              padding: "4px 0",
-              borderBottom: "1px solid #eee",
-              color: d.unknown ? "#888" : "#222",
-            }}
-          >
-            <span>{labelFor(d.dimension)}</span>
-            <span>
-              {d.unknown ? "—" : d.label ? `${d.label}` : `${d.count}`}
-            </span>
-          </li>
-        ))}
+        {summary.dimensions.map((d) => {
+          const dimension = d.dimension as DependencyDimension;
+          const expandable = !d.unknown && d.count > 0;
+          const isOpen = expanded[dimension] === true;
+          return (
+            <li
+              key={d.dimension}
+              data-testid={`dependency-row-${d.dimension}`}
+              style={{
+                display: "flex",
+                flexDirection: "column",
+                padding: "4px 0",
+                borderBottom: "1px solid #eee",
+                color: d.unknown ? "#888" : "#222",
+              }}
+            >
+              <span
+                style={{
+                  display: "flex",
+                  justifyContent: "space-between",
+                  alignItems: "center",
+                  gap: 8,
+                }}
+              >
+                <span>{labelFor(dimension)}</span>
+                <span>
+                  {d.unknown ? "—" : d.label ? `${d.label}` : `${d.count}`}
+                  {expandable ? (
+                    <button
+                      type="button"
+                      data-testid={`dependency-details-toggle-${d.dimension}`}
+                      aria-expanded={isOpen}
+                      aria-label={`${isOpen ? message(EXPLORER_MSG.DEPENDENCY_DETAILS_COLLAPSE) : message(EXPLORER_MSG.DEPENDENCY_DETAILS_EXPAND)}: ${labelFor(dimension)}`}
+                      onClick={() => toggleDimension(dimension)}
+                      style={{ marginLeft: 8 }}
+                    >
+                      {isOpen
+                        ? message(EXPLORER_MSG.DEPENDENCY_DETAILS_COLLAPSE)
+                        : message(EXPLORER_MSG.DEPENDENCY_DETAILS_EXPAND)}
+                    </button>
+                  ) : null}
+                </span>
+              </span>
+              {expandable ? renderDetails(dimension) : null}
+            </li>
+          );
+        })}
       </ul>
     </section>
   );

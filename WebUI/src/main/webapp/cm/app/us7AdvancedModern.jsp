@@ -124,6 +124,11 @@
             window.PercModernUI.mount("perc-dependency-root", "DependencyViewer", {
                 item: item,
                 aaLinkCount: 3,
+                // Drill-down Open / Reveal (#8114): record the row payload on
+                // window so Playwright asserts the viewer invokes navigation
+                // with the real dependent item (title, path, type, state).
+                onOpenItem: function (row) { window.__us8Opened = row; },
+                onRevealItem: function (row) { window.__us8Revealed = row; },
             });
             window.PercModernUI.mount("perc-relationships-root", "RelationshipsView", {
                 item: item,

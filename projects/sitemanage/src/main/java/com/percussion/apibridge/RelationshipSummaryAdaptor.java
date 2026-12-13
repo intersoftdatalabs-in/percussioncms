@@ -16,6 +16,7 @@
 package com.percussion.apibridge;
 
 import com.percussion.rest.relationsummary.IRelationshipSummaryAdaptor;
+import com.percussion.share.relationship.data.PSDependencyDetailList;
 import com.percussion.share.relationship.data.PSExplorerRelationshipCreate;
 import com.percussion.share.relationship.data.PSExplorerRelationshipEdge;
 import com.percussion.share.relationship.data.PSExplorerRelationshipList;
@@ -107,6 +108,33 @@ public class RelationshipSummaryAdaptor implements IRelationshipSummaryAdaptor {
               }
               return forbidden("Cannot summarise node " + itemId);
             });
+  }
+
+  @Override
+  public PSDependencyDetailList listDetails(URI baseURI, String itemId, String dimension) {
+    if (itemId == null || itemId.isBlank()) {
+      throw new WebApplicationException("itemId is required", Response.Status.BAD_REQUEST);
+    }
+    if (dimension == null
+        || !IPSRelationshipSummaryService.DETAIL_DIMENSIONS.contains(dimension)) {
+      throw new WebApplicationException(
+          "Unknown dependency dimension: " + dimension, Response.Status.BAD_REQUEST);
+    }
+    try {
+      return service
+          .listDetails(itemId, dimension)
+          .map(PSDependencyDetailList::new)
+          .orElseThrow(
+              () -> {
+                RelationshipSummaryAbsence absence = service.absence(itemId);
+                if (absence == RelationshipSummaryAbsence.NOT_FOUND) {
+                  return notFound("Item not found: " + itemId);
+                }
+                return forbidden("Cannot list dependency details for " + itemId);
+              });
+    } catch (IllegalArgumentException e) {
+      throw new WebApplicationException(e.getMessage(), Response.Status.BAD_REQUEST);
+    }
   }
 
   /**

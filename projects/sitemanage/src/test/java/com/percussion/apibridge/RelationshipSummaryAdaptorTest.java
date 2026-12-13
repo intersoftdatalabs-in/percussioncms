@@ -176,6 +176,63 @@ class RelationshipSummaryAdaptorTest {
   }
 
   @Test
+  void listDetailsReturnsServiceRows() {
+    com.percussion.share.relationship.data.PSDependencyDetail row =
+        new com.percussion.share.relationship.data.PSDependencyDetail(
+            "outgoing", 9, "Page Nine", "/Sites/Foo", "percPage", "Draft");
+    when(service.listDetails(eq("42"), eq("outgoing")))
+        .thenReturn(Optional.of(java.util.List.of(row)));
+
+    com.percussion.share.relationship.data.PSDependencyDetailList out =
+        adaptor.listDetails(URI.create("http://localhost/api"), "42", "outgoing");
+
+    assertEquals(1, out.getItems().size());
+    assertEquals("Page Nine", out.getItems().get(0).getTitle());
+  }
+
+  @Test
+  void listDetailsBlankIdIs400() {
+    WebApplicationException ex =
+        assertThrows(
+            WebApplicationException.class,
+            () -> adaptor.listDetails(URI.create("http://localhost/api"), "  ", "outgoing"));
+    assertEquals(Response.Status.BAD_REQUEST.getStatusCode(), ex.getResponse().getStatus());
+  }
+
+  @Test
+  void listDetailsUnknownDimensionIs400() {
+    WebApplicationException ex =
+        assertThrows(
+            WebApplicationException.class,
+            () -> adaptor.listDetails(URI.create("http://localhost/api"), "42", "bogus"));
+    assertEquals(Response.Status.BAD_REQUEST.getStatusCode(), ex.getResponse().getStatus());
+  }
+
+  @Test
+  void listDetailsEmptyForbiddenIs403() {
+    when(service.listDetails(any(), any())).thenReturn(Optional.empty());
+    when(service.absence(any())).thenReturn(RelationshipSummaryAbsence.FORBIDDEN);
+
+    WebApplicationException ex =
+        assertThrows(
+            WebApplicationException.class,
+            () -> adaptor.listDetails(URI.create("http://localhost/api"), "private", "incoming"));
+    assertEquals(Response.Status.FORBIDDEN.getStatusCode(), ex.getResponse().getStatus());
+  }
+
+  @Test
+  void listDetailsEmptyNotFoundIs404() {
+    when(service.listDetails(any(), any())).thenReturn(Optional.empty());
+    when(service.absence(any())).thenReturn(RelationshipSummaryAbsence.NOT_FOUND);
+
+    WebApplicationException ex =
+        assertThrows(
+            WebApplicationException.class,
+            () -> adaptor.listDetails(URI.create("http://localhost/api"), "999999", "reverse"));
+    assertEquals(Response.Status.NOT_FOUND.getStatusCode(), ex.getResponse().getStatus());
+  }
+
+  @Test
   void removeEdgeMapsConflictTo409() {
     when(removeService.removeOwned("42", 7))
         .thenReturn(

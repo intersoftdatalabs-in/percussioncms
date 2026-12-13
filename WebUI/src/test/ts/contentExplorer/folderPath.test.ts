@@ -21,9 +21,26 @@ import {
   isStrictCmsPathDescendant,
   isRecyclingExplorerPath,
   normalizeExplorerFolderPath,
+  parentExplorerPath,
   resolveFolderPathFromSelection,
   toRepositorySearchFolderPath,
 } from "../../../main/ts/contentExplorer/folderPath";
+
+describe("parentExplorerPath (#8114)", () => {
+  it("returns the parent folder of an item path", () => {
+    expect(parentExplorerPath("/Sites/Foo/Home")).toBe("/Sites/Foo");
+    expect(parentExplorerPath("/Sites/Foo/")).toBe("/Sites");
+    expect(parentExplorerPath("//Sites/Foo/Home")).toBe("/Sites/Foo");
+  });
+
+  it("returns null when there is no parent", () => {
+    expect(parentExplorerPath(null)).toBeNull();
+    expect(parentExplorerPath(undefined)).toBeNull();
+    expect(parentExplorerPath("")).toBeNull();
+    expect(parentExplorerPath("/Sites")).toBeNull();
+    expect(parentExplorerPath("/")).toBeNull();
+  });
+});
 
 describe("isRecyclingExplorerPath (#4700)", () => {
   it("detects Recycling finder and repository paths", () => {

@@ -28,7 +28,10 @@
  * the stub so the React component performs a real server round-trip and
  * asserts the viewer settles (ok / auth / missing / error) with no legacy
  * banner; full per-dimension live assertions run on candidate builds whose
- * sample content carries relationship data.</p>
+ * sample content carries relationship data. The drill-down block (#8114)
+ * stubs <code>…/details/{dimension}</code> and asserts expanding a
+ * dimension lists item rows (title, path, type, state) with working
+ * Open / Reveal callbacks, plus the 403 notice.</p>
  *
  * <p>Run from <code>modules/perc-qa-automation/frontend</code>:</p>
  * <pre>
@@ -49,6 +52,30 @@ const US8_STUB_SUMMARY = {
   taxonomy: { count: 2, nodes: ["/Sites/Foo", "/Sites/Foo/Bar"] },
   local: { count: 2, links: [] },
   reverse: { count: 1, byType: [{ type: "translation", count: 1 }] },
+};
+
+/** Item-level drill-down stub (#8114): `GET …/details/{dimension}` rows. */
+const US8_STUB_DETAILS = {
+  PSDependencyDetailList: {
+    items: [
+      {
+        dimension: "outgoing",
+        contentId: 901,
+        title: "Child Page",
+        path: "/Sites/Foo/Child",
+        type: "percPage",
+        state: "Draft",
+      },
+      {
+        dimension: "outgoing",
+        contentId: 902,
+        title: "Logo Asset",
+        path: "/Assets/Logo",
+        type: "percAsset",
+        state: "Live",
+      },
+    ],
+  },
 };
 
 async function stubRelationshipSummary(page) {
@@ -72,6 +99,19 @@ async function stubRelationshipSummary(page) {
         status: 200,
         contentType: "application/json",
         body: JSON.stringify({ items: [] }),
+      });
+    },
+  );
+}
+
+async function stubDependencyDetails(page, status = 200, body = US8_STUB_DETAILS) {
+  await page.route(
+    "**/rest/content-explorer/relationships/*/details/*",
+    async (route) => {
+      await route.fulfill({
+        status,
+        contentType: "application/json",
+        body: typeof body === "string" ? body : JSON.stringify(body),
       });
     },
   );
@@ -175,5 +215,79 @@ test.describe("US8 dependency API surface (T095)", () => {
     await expect(
       page.locator('[data-testid="relationships-client-side-preview"]'),
     ).toHaveCount(0);
+    // Live wire proof for the #8114 drill-down endpoint on the same id:
+    // 200 with the PSDependencyDetailList envelope (an empty graph on a
+    // fresh H2 install serializes as {"PSDependencyDetailList":""} —
+    // Jettison BadgerFish, not an error).
+    const detailsRes = await page.request.get(
+      `${BASE_URL}/Rhythmyx/rest/content-explorer/relationships/1/details/outgoing`,
+    );
+    expect(detailsRes.status()).toBe(200);
+    const detailsBody = await detailsRes.json();
+    expect(
+      detailsBody !== null &&
+        typeof detailsBody === "object" &&
+        "PSDependencyDetailList" in detailsBody,
+    ).toBe(true);
+  });
+});
+
+test.describe("US8 dependency drill-down (#8114)", () => {
+  test.beforeEach(async ({ page }) => {
+    test.setTimeout(60_000);
+    await loginAsAdmin(page);
+  });
+
+  test("expanding a dimension lists item rows with Open and Reveal", async ({
+    page,
+  }) => {
+    await stubRelationshipSummary(page);
+    await stubDependencyDetails(page);
+    await page.goto(US8_URL, { waitUntil: "networkidle" });
+    const viewer = page.locator('[data-testid="dependency-viewer"]');
+    await expect(viewer).toHaveAttribute("data-testid-state", "ok", {
+      timeout: 15_000,
+    });
+    // Pilot mount wires onOpenItem / onRevealItem to window markers.
+    await page.locator('[data-testid="dependency-details-toggle-outgoing"]').click();
+    const list = page.locator('[data-testid="dependency-details-outgoing"]');
+    await expect(list).toBeVisible({ timeout: 15_000 });
+    const first = page.locator('[data-testid="dependency-detail-row-901"]');
+    await expect(first).toBeVisible();
+    await expect(first).toContainText("Child Page");
+    await expect(first).toContainText("/Sites/Foo/Child");
+    await expect(first).toContainText("percPage");
+    await expect(first).toContainText("Draft");
+    await page.locator('[data-testid="dependency-detail-open-901"]').click();
+    await expect
+      .poll(
+        () => page.evaluate(() => window.__us8Opened),
+        { timeout: 15_000 },
+      )
+      .toMatchObject({ contentId: 901, title: "Child Page" });
+    await page.locator('[data-testid="dependency-detail-reveal-901"]').click();
+    await expect
+      .poll(
+        () => page.evaluate(() => window.__us8Revealed),
+        { timeout: 15_000 },
+      )
+      .toMatchObject({ contentId: 901, path: "/Sites/Foo/Child" });
+    await expectNoSeriousA11yViolations(page, {
+      scope: '[data-testid="dependency-viewer"]',
+    });
+  });
+
+  test("details 403 renders the no-permission notice", async ({ page }) => {
+    await stubRelationshipSummary(page);
+    await stubDependencyDetails(page, 403, "denied");
+    await page.goto(US8_URL, { waitUntil: "networkidle" });
+    const viewer = page.locator('[data-testid="dependency-viewer"]');
+    await expect(viewer).toHaveAttribute("data-testid-state", "ok", {
+      timeout: 15_000,
+    });
+    await page.locator('[data-testid="dependency-details-toggle-outgoing"]').click();
+    await expect(
+      page.locator('[data-testid="dependency-details-outgoing-auth"]'),
+    ).toBeVisible({ timeout: 15_000 });
   });
 });

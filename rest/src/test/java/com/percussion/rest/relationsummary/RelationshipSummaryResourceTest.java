@@ -21,6 +21,8 @@ import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import com.percussion.share.relationship.data.PSDependencyDetail;
+import com.percussion.share.relationship.data.PSDependencyDetailList;
 import com.percussion.share.relationship.data.PSExplorerRelationshipCreate;
 import com.percussion.share.relationship.data.PSExplorerRelationshipEdge;
 import com.percussion.share.relationship.data.PSExplorerRelationshipList;
@@ -194,6 +196,44 @@ class RelationshipSummaryResourceTest {
 
     WebApplicationException ex =
         assertThrows(WebApplicationException.class, () -> resource.edges("708"));
+    assertEquals(404, ex.getResponse().getStatus());
+  }
+
+  @Test
+  void detailsReturns200WithBody() {
+    PSDependencyDetailList list =
+        new PSDependencyDetailList(
+            java.util.List.of(new PSDependencyDetail("outgoing", 9, "Page Nine", "/Sites/Foo", "percPage", "Draft")));
+    when(adaptor.listDetails(
+            org.mockito.ArgumentMatchers.any(),
+            org.mockito.ArgumentMatchers.eq("42"),
+            org.mockito.ArgumentMatchers.eq("outgoing")))
+        .thenReturn(list);
+
+    Response resp = resource.details("42", "outgoing");
+
+    assertEquals(200, resp.getStatus());
+    assertEquals(list, resp.getEntity());
+  }
+
+  @Test
+  void detailsRejectsBlankItemId() {
+    WebApplicationException ex =
+        assertThrows(WebApplicationException.class, () -> resource.details("  ", "outgoing"));
+    assertEquals(400, ex.getResponse().getStatus());
+  }
+
+  @Test
+  void detailsPropagatesAdaptor404WithoutTranslation() {
+    WebApplicationException notFound = new WebApplicationException("Item was not found", 404);
+    when(adaptor.listDetails(
+            org.mockito.ArgumentMatchers.any(),
+            org.mockito.ArgumentMatchers.eq("708"),
+            org.mockito.ArgumentMatchers.eq("incoming")))
+        .thenThrow(notFound);
+
+    WebApplicationException ex =
+        assertThrows(WebApplicationException.class, () -> resource.details("708", "incoming"));
     assertEquals(404, ex.getResponse().getStatus());
   }
 }

@@ -17,6 +17,7 @@
 
 package com.percussion.rest.relationsummary;
 
+import com.percussion.share.relationship.data.PSDependencyDetailList;
 import com.percussion.share.relationship.data.PSExplorerRelationshipCreate;
 import com.percussion.share.relationship.data.PSExplorerRelationshipEdge;
 import com.percussion.share.relationship.data.PSExplorerRelationshipList;
@@ -69,6 +70,11 @@ public class RelationshipSummaryTestAdaptor implements IRelationshipSummaryAdapt
   @Override
   public PSNodeRelationshipSummary summary(URI baseURI, String itemId) {
     return new PSNodeRelationshipSummary();
+  }
+
+  @Override
+  public PSDependencyDetailList listDetails(URI baseURI, String itemId, String dimension) {
+    return new PSDependencyDetailList();
   }
 
   @Override

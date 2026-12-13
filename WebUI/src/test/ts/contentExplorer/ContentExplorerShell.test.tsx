@@ -4158,6 +4158,103 @@ describe("ContentExplorerShell product composition (#2400)", () => {
     await renderA11yGate(container);
   });
 
+  it("dependency drill-down Reveal browses to the row's parent folder (#8114)", async () => {
+    const loadDependencySummary = vi.fn(async () => ({
+      outgoing: { count: 1, byType: [{ type: "translation", count: 1 }] },
+      incoming: { count: 0, byType: [] as { type: string; count: number }[] },
+      taxonomy: { count: 0, nodes: [] as string[] },
+      local: { count: 0, links: [] as { type: string; targetId: string }[] },
+      reverse: { count: 0, byType: [] as { type: string; count: number }[] },
+    }));
+
+    mockFetch(async (input) => {
+      const url = typeof input === "string" ? input : (input as Request).url;
+      if (url.includes("/details/")) {
+        return new Response(
+          JSON.stringify({
+            PSDependencyDetailList: {
+              items: [
+                {
+                  dimension: "outgoing",
+                  contentId: 2002,
+                  title: "Child Page",
+                  path: "/Sites/Foo/Home",
+                  type: "percPage",
+                  state: "Draft",
+                },
+              ],
+            },
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      }
+      if (url.includes("paginatedFolder") || url.includes("/folder/")) {
+        return new Response(
+          JSON.stringify({
+            PagedItemList: {
+              childrenInPage: [
+                {
+                  id: "1001",
+                  name: "Home",
+                  path: "/Sites/Home",
+                  type: "page",
+                  accessLevel: "WRITE",
+                },
+              ],
+              childrenCount: 1,
+              startIndex: 0,
+            },
+            PathItem: [],
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      }
+      return new Response("{}", {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      });
+    });
+
+    renderShell(
+      <ContentExplorerShell
+        initialPath="/Sites"
+        loadDisplayFormats={async () => []}
+        loadMenuActions={async () => []}
+        loadDependencySummary={loadDependencySummary}
+      />,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByTestId("detail-row-1001")).toBeInTheDocument();
+    });
+    fireEvent.click(screen.getByTestId("detail-row-1001"));
+    openViewMenu();
+    fireEvent.click(screen.getByTestId("explorer-toggle-dependencies"));
+    await waitFor(() => {
+      expect(screen.getByTestId("dependency-viewer")).toBeInTheDocument();
+    });
+    fireEvent.click(screen.getByTestId("dependency-details-toggle-outgoing"));
+    await waitFor(() => {
+      expect(
+        screen.getByTestId("dependency-detail-row-2002"),
+      ).toBeInTheDocument();
+    });
+    fireEvent.click(screen.getByTestId("dependency-detail-reveal-2002"));
+    // Reveal browses the Explorer to the row's parent folder; the panel
+    // falls back to the select-item hint (same as search Reveal).
+    await waitFor(() => {
+      expect(screen.getByTestId("explorer-breadcrumb")).toHaveTextContent(
+        "Foo",
+      );
+    });
+    await waitFor(() => {
+      expect(
+        screen.getByTestId("explorer-dependencies-hint"),
+      ).toBeInTheDocument();
+    });
+  });
+
+
   it("dependencies toggle keeps select-item hint for a folder row (#3571)", async () => {
     mockFetch(async (input) => {
       const url = typeof input === "string" ? input : (input as Request).url;

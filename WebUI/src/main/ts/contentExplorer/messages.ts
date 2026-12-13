@@ -525,6 +525,17 @@ export const EXPLORER_MSG = {
   DEPENDENCY_ERROR: "perc.ui.explorer@Could not load relationship summary",
   DEPENDENCY_NOT_FOUND: "perc.ui.explorer@This item was not found.",
   DEPENDENCY_EMPTY: "perc.ui.explorer@No known dependencies for this item.",
+  DEPENDENCY_DETAILS_EXPAND: "perc.ui.explorer@Show items",
+  DEPENDENCY_DETAILS_COLLAPSE: "perc.ui.explorer@Hide items",
+  DEPENDENCY_DETAILS_LOADING: "perc.ui.explorer@Loading dependency items…",
+  DEPENDENCY_DETAILS_ERROR: "perc.ui.explorer@Could not load dependency items",
+  DEPENDENCY_DETAILS_EMPTY: "perc.ui.explorer@No items in this dimension.",
+  DEPENDENCY_DETAILS_AUTH:
+    "perc.ui.explorer@You do not have permission to view these items.",
+  DEPENDENCY_DETAILS_MISSING:
+    "perc.ui.explorer@These items were not found.",
+  DEPENDENCY_DETAIL_OPEN: "perc.ui.explorer@Open",
+  DEPENDENCY_DETAIL_REVEAL: "perc.ui.explorer@Reveal",
   /** Shell chrome: View → Dependencies toggle (#2768 / parent #2400). */
   TOGGLE_DEPENDENCIES_ARIA: "perc.ui.explorer@Show or hide dependency viewer",
   DEPENDENCY_PANEL_REGION: "perc.ui.explorer@Dependency viewer panel",
