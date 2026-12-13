@@ -545,57 +545,188 @@ export function useSavedSearchManage(opts: {
   };
 }
 
-export function SearchPanel(props: SearchPanelProps): React.JSX.Element {
-  const {
-    initialQuery = "",
-    initialCriteria = {},
-    search = searchExtended,
-    listSavedSearches = listExplorerSavedSearches,
-    executeSavedSearch = executeSearchApi,
-    renameSavedSearch = defaultRenameSavedSearch,
-    deleteSavedSearch = deleteSearchApi,
-    createSavedSearch = createSearchApi,
-    onOpen,
-    onReveal,
-    ariaLabel,
-    className,
-  } = props;
-  const [status, setStatus] = useState<Status>({
-    kind: "idle",
-    query: initialQuery,
-  });
-  const [draft, setDraft] = useState(initialQuery);
-  const [catalog, setCatalog] = useState<CatalogStatus>({ kind: "loading" });
-  const [selectedSaved, setSelectedSaved] = useState("");
-  const [lastRun, setLastRun] = useState<LastRun | null>(null);
-  const [catalogEpoch, setCatalogEpoch] = useState(0);
-  /** Page size pinned by the host ({@code maxResults}) or the default. */
-  const pageSize = searchPageSize(initialCriteria.maxResults);
-  /**
-   * Structured filter drafts. The folder scope starts blank so it tracks
-   * the host folder dynamically (the placeholder names it); a typed scope
-   * overrides the host folder for the next Submit.
-   */
-  const [advanced, setAdvanced] = useState<SearchAdvancedCriteria>({
-    ...EMPTY_ADVANCED_CRITERIA,
-  });
-  /** Save-as-saved-search dialog state (#8112). */
-  const [saveOpen, setSaveOpen] = useState(false);
-  const [saveName, setSaveName] = useState("");
-  const [saveLabel, setSaveLabel] = useState("");
-  const [saveBusy, setSaveBusy] = useState(false);
-  const [saveError, setSaveError] = useState<string | null>(null);
-  const [saveNotice, setSaveNotice] = useState<string | null>(null);
-  const resultsRef = useRef<HTMLUListElement>(null);
-  /** Last successful result set so a failed execute keeps prior rows (#6420). */
-  const lastResultsRef = useRef<PSSearchResults | null>(null);
-  /**
-   * Focus the results region once the pending saved-search execute lands
-   * (#6420). Free-text submit keeps focus in the query input; only the
-   * saved-search round-trip moves focus, and only on success.
-   */
-  const focusResultsPendingRef = useRef(false);
+/**
+ * Normalize a requested page origin to the 1-based server contract (#8145):
+ * out-of-range offsets clamp to the first page.
+ */
+export function normalizeSearchStartIndex(startIndex: number): number {
+  return startIndex >= 1 ? Math.floor(startIndex) : 1;
+}
 
+/**
+ * Merge the structured drafts over the host criteria (#8145, extracted from
+ * {@link SearchPanel}): an operator-typed filter wins on a shared
+ * {@code searchFields} key; a typed folder scope wins over the host folder,
+ * and a blank scope falls back to it. An empty merged map is omitted so the
+ * POST stays minimal.
+ */
+export function buildSearchCriteria(
+  query: string,
+  startIndex: number,
+  adv: SearchAdvancedCriteria,
+  initialCriteria: PSSearchCriteria,
+  pageSize: number,
+): PSSearchCriteria {
+  const folderDraft = adv.folderScope.trim();
+  const searchFields = {
+    ...initialCriteria.searchFields,
+    ...buildAdvancedSearchFields(adv),
+  };
+  return {
+    ...initialCriteria,
+    query,
+    startIndex,
+    maxResults: pageSize,
+    folderPath: toRepositorySearchFolderPath(
+      folderDraft ? folderDraft : initialCriteria.folderPath,
+    ),
+    searchFields:
+      Object.keys(searchFields).length > 0 ? searchFields : undefined,
+  };
+}
+
+/** ARIA label for the search landmark; defaults to "Search". */
+export function searchPanelAriaLabel(ariaLabel: string | undefined): string {
+  return ariaLabel ?? message(EXPLORER_MSG.SEARCH_TITLE);
+}
+
+/** Placeholder naming the host folder scope for the filter fieldset. */
+export function searchFolderPlaceholder(
+  folderPath: string | undefined,
+): string {
+  return folderPath ?? message(EXPLORER_MSG.SEARCH_FILTER_FOLDER_PLACEHOLDER);
+}
+
+/** Submit stays disabled while a run is in flight or the draft is blank. */
+export function isSearchSubmitDisabled(
+  statusKind: Status["kind"],
+  draft: string,
+): boolean {
+  return statusKind === "loading" || draft.trim().length === 0;
+}
+
+/** Save-as stays disabled while loading or without an ad-hoc run to save. */
+export function isSaveAsDisabled(
+  statusKind: Status["kind"],
+  lastRun: LastRun | null,
+): boolean {
+  return statusKind === "loading" || lastRun?.mode !== "query";
+}
+
+/** Saved-search Run stays disabled while loading, unselected, or custom-view. */
+export function isSavedRunDisabled(
+  statusKind: Status["kind"],
+  selectedKey: string,
+  selectedDef: SearchDef | null | undefined,
+): boolean {
+  return (
+    statusKind === "loading" ||
+    !selectedKey ||
+    isCustomViewSavedSearch(selectedDef)
+  );
+}
+
+/** Rename/delete stay disabled without a runnable selection (#6075). */
+export function isManageDisabled(
+  manageBusy: boolean,
+  selectedKey: string,
+  selectedDef: SearchDef | null | undefined,
+): boolean {
+  return (
+    manageBusy || !selectedKey || isCustomViewSavedSearch(selectedDef)
+  );
+}
+
+type FreeTextTransportOutcome =
+  | { ok: true; results: PSSearchResults }
+  | { ok: false; message: string };
+
+/**
+ * POST free-text criteria and normalize transport failures (#8145, extracted
+ * from {@link SearchPanel} so the component keeps only status transitions).
+ */
+export async function executeFreeTextTransport(opts: {
+  criteria: PSSearchCriteria;
+  search: (criteria: PSSearchCriteria) => Promise<PSSearchResults>;
+}): Promise<FreeTextTransportOutcome> {
+  try {
+    const results = await opts.search(opts.criteria);
+    return { ok: true, results };
+  } catch (err: unknown) {
+    return {
+      ok: false,
+      message: formatApiError(err, message(EXPLORER_MSG.SEARCH_ERROR)),
+    };
+  }
+}
+
+type SavedTransportOutcome =
+  | { ok: true; results: PSSearchResults }
+  | { ok: false; message: string };
+
+/**
+ * POST a saved-search execute and normalize transport failures (#8145,
+ * extracted from {@link SearchPanel} so the component keeps only status
+ * transitions).
+ */
+export async function executeSavedTransport(opts: {
+  idOrName: string;
+  request: SearchExecuteRequest;
+  executeSavedSearch: (
+    idOrName: string,
+    request?: SearchExecuteRequest | null,
+  ) => Promise<PSSearchResults | SearchExecuteResult>;
+}): Promise<SavedTransportOutcome> {
+  try {
+    const raw = await opts.executeSavedSearch(opts.idOrName, opts.request);
+    return { ok: true, results: toSearchResults(raw) };
+  } catch (err: unknown) {
+    return {
+      ok: false,
+      message: formatApiError(err, message(EXPLORER_MSG.SEARCH_ERROR)),
+    };
+  }
+}
+
+/** Locale-sorted catalog rows for the picker (#8145). */
+export function useSortedCatalog(catalog: CatalogStatus): SearchDef[] {
+  return useMemo(() => {
+    if (catalog.kind !== "ready") return [];
+    return [...catalog.items].sort((a, b) =>
+      searchLabel(a).localeCompare(searchLabel(b), undefined, {
+        sensitivity: "base",
+      }),
+    );
+  }, [catalog]);
+}
+
+/** Row matching the picker selection, if the catalog is ready (#8145). */
+export function selectSavedSearchDef(
+  catalog: CatalogStatus,
+  sortedItems: SearchDef[],
+  selectedKey: string,
+): SearchDef | undefined {
+  if (catalog.kind !== "ready") return undefined;
+  return sortedItems.find((d) => searchKey(d) === selectedKey);
+}
+
+/** Display label for the selected row, blank when nothing is selected. */
+export function selectedSearchLabel(
+  selectedDef: SearchDef | undefined,
+): string {
+  return selectedDef ? searchLabel(selectedDef) : "";
+}
+
+/**
+ * Retain the last successful rows and steer focus after a saved-search
+ * execute lands (#6420, extracted from {@link SearchPanel}).
+ */
+export function useSearchResultRetention(
+  status: Status,
+  lastResultsRef: React.RefObject<PSSearchResults | null>,
+  focusResultsPendingRef: React.RefObject<boolean>,
+  resultsRef: React.RefObject<HTMLUListElement | null>,
+): void {
   useEffect(() => {
     if (status.kind === "ready") {
       lastResultsRef.current = status.results;
@@ -606,17 +737,45 @@ export function SearchPanel(props: SearchPanelProps): React.JSX.Element {
     } else if (status.kind === "error") {
       focusResultsPendingRef.current = false;
     }
-  }, [status]);
+  }, [status, lastResultsRef, focusResultsPendingRef, resultsRef]);
+}
 
+/**
+ * Mirror the host query into the draft and auto-run it on mount
+ * (extracted from {@link SearchPanel}).
+ */
+export function useInitialQuerySearch(
+  initialQuery: string,
+  setDraft: (draft: string) => void,
+  runSearch: (query: string) => Promise<void>,
+): void {
   useEffect(() => {
     setDraft(initialQuery);
     if (initialQuery) {
       void runSearch(initialQuery);
     }
     // We intentionally exclude `runSearch` from deps — it captures
-    // initialCriteria once via the closure below.
+    // initialCriteria once via the SearchPanel closure.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [initialQuery]);
+}
+
+/** Saved-search catalog load keyed on an epoch bump (#8145). */
+export interface SavedSearchCatalogApi {
+  catalog: CatalogStatus;
+  setCatalog: React.Dispatch<React.SetStateAction<CatalogStatus>>;
+  reloadCatalog: () => void;
+}
+
+/**
+ * Saved-search catalog load (extracted from {@link SearchPanel}). The epoch
+ * bump reloads the picker so a newly saved row is runnable from the list.
+ */
+export function useSavedSearchCatalog(
+  listSavedSearches: () => Promise<SearchDef[]>,
+): SavedSearchCatalogApi {
+  const [catalog, setCatalog] = useState<CatalogStatus>({ kind: "loading" });
+  const [catalogEpoch, setCatalogEpoch] = useState(0);
 
   useEffect(() => {
     let cancelled = false;
@@ -643,48 +802,169 @@ export function SearchPanel(props: SearchPanelProps): React.JSX.Element {
     };
   }, [listSavedSearches, catalogEpoch]);
 
-  const sortedCatalog = useMemo(() => {
-    if (catalog.kind !== "ready") return [];
-    return [...catalog.items].sort((a, b) =>
-      searchLabel(a).localeCompare(searchLabel(b), undefined, {
-        sensitivity: "base",
-      }),
-    );
-  }, [catalog]);
+  return {
+    catalog,
+    setCatalog,
+    reloadCatalog: () => setCatalogEpoch((n) => n + 1),
+  };
+}
 
-  const selectedDef =
-    catalog.kind === "ready"
-      ? sortedCatalog.find((d) => searchKey(d) === selectedSaved)
-      : undefined;
+/** Save-as-saved-search dialog state machine (#8112, extracted from {@link SearchPanel}). */
+export interface SaveSearchAsApi {
+  saveOpen: boolean;
+  saveName: string;
+  saveLabel: string;
+  saveBusy: boolean;
+  saveError: string | null;
+  saveNotice: string | null;
+  setSaveName: (value: string) => void;
+  setSaveLabel: (value: string) => void;
+  clearSaveNotice: () => void;
+  /** Unconditional close + notice clear for a fresh saved-search execute. */
+  resetForExecute: () => void;
+  handleSaveOpen: () => void;
+  handleSaveClose: () => void;
+  handleSaveConfirm: () => void;
+}
 
-  /**
-   * Merge the structured drafts over the host criteria: an operator-typed
-   * filter wins on a shared {@code searchFields} key; a typed folder scope
-   * wins over the host folder, and a blank scope falls back to it. An empty
-   * merged map is omitted so the POST stays minimal.
-   */
-  function buildCriteria(
-    query: string,
-    startIndex: number,
-    adv: SearchAdvancedCriteria,
-  ): PSSearchCriteria {
-    const folderDraft = adv.folderScope.trim();
-    const searchFields = {
-      ...initialCriteria.searchFields,
-      ...buildAdvancedSearchFields(adv),
-    };
-    return {
-      ...initialCriteria,
-      query,
-      startIndex,
-      maxResults: pageSize,
-      folderPath: toRepositorySearchFolderPath(
-        folderDraft ? folderDraft : initialCriteria.folderPath,
-      ),
-      searchFields:
-        Object.keys(searchFields).length > 0 ? searchFields : undefined,
-    };
+export function useSaveSearchAsDialog(opts: {
+  lastRun: LastRun | null;
+  createSavedSearch: (body: SearchWriteBody) => Promise<SearchDef>;
+  onCatalogReload: () => void;
+}): SaveSearchAsApi {
+  const { lastRun, createSavedSearch, onCatalogReload } = opts;
+  const [saveOpen, setSaveOpen] = useState(false);
+  const [saveName, setSaveName] = useState("");
+  const [saveLabel, setSaveLabel] = useState("");
+  const [saveBusy, setSaveBusy] = useState(false);
+  const [saveError, setSaveError] = useState<string | null>(null);
+  const [saveNotice, setSaveNotice] = useState<string | null>(null);
+
+  /** Open the save dialog seeded from the last ad-hoc run (#8112). */
+  function handleSaveOpen(): void {
+    setSaveError(null);
+    setSaveNotice(null);
+    setSaveLabel("");
+    setSaveName("");
+    setSaveOpen(true);
   }
+
+  function handleSaveClose(): void {
+    if (saveBusy) return;
+    setSaveOpen(false);
+    setSaveError(null);
+  }
+
+  function clearSaveNotice(): void {
+    setSaveNotice(null);
+  }
+
+  function resetForExecute(): void {
+    setSaveOpen(false);
+    setSaveNotice(null);
+  }
+
+  async function handleSaveConfirm(): Promise<void> {
+    if (saveBusy || lastRun?.mode !== "query") return;
+    const name = saveName.trim();
+    if (!isValidSearchName(name)) {
+      setSaveError(message(EXPLORER_MSG.SEARCH_SAVE_NAME_INVALID));
+      return;
+    }
+    const fields = buildSavedSearchFields(lastRun.query, lastRun.advanced);
+    if (fields.length === 0) {
+      setSaveError(message(EXPLORER_MSG.SEARCH_SAVE_NO_CRITERIA));
+      return;
+    }
+    setSaveBusy(true);
+    setSaveError(null);
+    try {
+      const created = await createSavedSearch({
+        name,
+        label: saveLabel.trim() || name,
+        type: SEARCH_TYPE_STANDARD,
+        fields,
+      });
+      const createdKey = searchKey(created);
+      setSaveNotice(
+        message(EXPLORER_MSG.SEARCH_SAVE_SUCCESS).replace("{name}", () => createdKey || name),
+      );
+      setSaveOpen(false);
+      // Reload the picker so the new row is runnable from the list.
+      onCatalogReload();
+    } catch (err: unknown) {
+      setSaveError(
+        formatApiError(err, message(EXPLORER_MSG.SEARCH_SAVE_ERROR)),
+      );
+    } finally {
+      setSaveBusy(false);
+    }
+  }
+
+  return {
+    saveOpen,
+    saveName,
+    saveLabel,
+    saveBusy,
+    saveError,
+    saveNotice,
+    setSaveName,
+    setSaveLabel,
+    clearSaveNotice,
+    resetForExecute,
+    handleSaveOpen,
+    handleSaveClose,
+    handleSaveConfirm: () => void handleSaveConfirm(),
+  };
+}
+
+/** Free-text + saved-search execution (extracted from {@link SearchPanel}). */
+export interface SearchExecutionApi {
+  runSearch: (
+    query: string,
+    startIndex?: number,
+    adv?: SearchAdvancedCriteria,
+  ) => Promise<void>;
+  runSavedSearch: (
+    idOrName: string,
+    label: string,
+    startIndex?: number,
+  ) => Promise<void>;
+}
+
+/**
+ * Free-text + saved-search execution transport and status transitions
+ * (#8145). The component keeps only the last-run state; this hook owns the
+ * POST sequencing (NUL/empty guards, pager rebase, retained-rows fallback)
+ * so the component stays under the cognitive-complexity threshold.
+ */
+export function useSearchExecution(opts: {
+  search: (criteria: PSSearchCriteria) => Promise<PSSearchResults>;
+  executeSavedSearch: (
+    idOrName: string,
+    request?: SearchExecuteRequest | null,
+  ) => Promise<PSSearchResults | SearchExecuteResult>;
+  initialCriteria: PSSearchCriteria;
+  pageSize: number;
+  advanced: SearchAdvancedCriteria;
+  setLastRun: React.Dispatch<React.SetStateAction<LastRun | null>>;
+  setStatus: React.Dispatch<React.SetStateAction<Status>>;
+  lastResultsRef: React.RefObject<PSSearchResults | null>;
+  focusResultsPendingRef: React.RefObject<boolean>;
+  resetSaveForExecute: () => void;
+}): SearchExecutionApi {
+  const {
+    search,
+    executeSavedSearch,
+    initialCriteria,
+    pageSize,
+    advanced,
+    setLastRun,
+    setStatus,
+    lastResultsRef,
+    focusResultsPendingRef,
+    resetSaveForExecute,
+  } = opts;
 
   async function runSearch(
     query: string,
@@ -705,29 +985,38 @@ export function SearchPanel(props: SearchPanelProps): React.JSX.Element {
       setStatus({ kind: "idle", query: "" });
       return;
     }
-    const page = startIndex >= 1 ? Math.floor(startIndex) : 1;
+    const page = normalizeSearchStartIndex(startIndex);
     setLastRun({ mode: "query", query: trimmed, startIndex: page, advanced: adv });
     setStatus({ kind: "loading", query: trimmed });
-    try {
-      const results = await search(buildCriteria(trimmed, page, adv));
-      // Rebase the pager on the server-returned startIndex: the server
-      // clamps out-of-range offsets to the last valid page, and the next
-      // turn must compute from what is shown, not what was asked.
-      setLastRun({
-        mode: "query",
-        query: trimmed,
-        startIndex: searchResultsStartIndex(results),
-        advanced: adv,
-      });
-      setStatus({ kind: "ready", query: trimmed, results });
-    } catch (err: unknown) {
+    const outcome = await executeFreeTextTransport({
+      criteria: buildSearchCriteria(
+        trimmed,
+        page,
+        adv,
+        initialCriteria,
+        pageSize,
+      ),
+      search,
+    });
+    if (!outcome.ok) {
       setStatus({
         kind: "error",
         query: trimmed,
-        message: formatApiError(err, message(EXPLORER_MSG.SEARCH_ERROR)),
+        message: outcome.message,
         retained: lastResultsRef.current ?? undefined,
       });
+      return;
     }
+    // Rebase the pager on the server-returned startIndex: the server
+    // clamps out-of-range offsets to the last valid page, and the next
+    // turn must compute from what is shown, not what was asked.
+    setLastRun({
+      mode: "query",
+      query: trimmed,
+      startIndex: searchResultsStartIndex(outcome.results),
+      advanced: adv,
+    });
+    setStatus({ kind: "ready", query: trimmed, results: outcome.results });
   }
 
   async function runSavedSearch(
@@ -740,87 +1029,70 @@ export function SearchPanel(props: SearchPanelProps): React.JSX.Element {
       return;
     }
     const display = (label || key).trim();
-    const page = startIndex >= 1 ? Math.floor(startIndex) : 1;
+    const page = normalizeSearchStartIndex(startIndex);
     setLastRun({ mode: "saved", idOrName: key, label: display, startIndex: page });
     focusResultsPendingRef.current = true;
     // A fresh execute leaves the save dialog behind (its confirm only
     // applies to ad-hoc runs).
-    setSaveOpen(false);
-    setSaveNotice(null);
+    resetSaveForExecute();
     setStatus({ kind: "loading", query: display });
-    try {
-      const request: SearchExecuteRequest = {
+    const outcome = await executeSavedTransport({
+      idOrName: key,
+      request: {
         folderPath: toRepositorySearchFolderPath(initialCriteria.folderPath),
         startIndex: page,
         maxResults: pageSize,
         sortColumn: initialCriteria.sortColumn,
         sortOrder: initialCriteria.sortOrder,
-      };
-      const raw = await executeSavedSearch(key, request);
-      const results = toSearchResults(raw);
-      setLastRun({
-        mode: "saved",
-        idOrName: key,
-        label: display,
-        startIndex: searchResultsStartIndex(results),
-      });
-      setStatus({ kind: "ready", query: display, results });
-    } catch (err: unknown) {
+      },
+      executeSavedSearch,
+    });
+    if (!outcome.ok) {
       focusResultsPendingRef.current = false;
       setStatus({
         kind: "error",
         query: display,
-        message: formatApiError(err, message(EXPLORER_MSG.SEARCH_ERROR)),
+        message: outcome.message,
         retained: lastResultsRef.current ?? undefined,
       });
-    }
-  }
-
-  function handleSubmit(e: React.FormEvent<HTMLFormElement>): void {
-    e.preventDefault();
-    setSaveNotice(null);
-    void runSearch(draft);
-  }
-
-  /**
-   * Submit parity for Enter inside the filter fieldset (the fieldset sits
-   * outside the submit form): the same guards as the disabled Submit
-   * button — no duplicate in-flight POST, no blank-query idle wipe.
-   */
-  function handleFiltersSubmit(): void {
-    if (status.kind === "loading" || draft.trim().length === 0) {
       return;
     }
-    setSaveNotice(null);
-    void runSearch(draft);
+    setLastRun({
+      mode: "saved",
+      idOrName: key,
+      label: display,
+      startIndex: searchResultsStartIndex(outcome.results),
+    });
+    setStatus({ kind: "ready", query: display, results: outcome.results });
   }
 
-  /**
-   * Escape-to-clear on the query input (#6420): clears the draft, stays on
-   * the panel, and issues no POST. The cleared draft ("") is NUL-free by
-   * construction and leaves Submit disabled, so an empty query never
-   * executes. Focus stays in the input — no focus loss to body.
-   */
-  function handleQueryKeyDown(e: React.KeyboardEvent<HTMLInputElement>): void {
-    if (e.key !== "Escape") {
-      return;
-    }
-    e.preventDefault();
-    setDraft("");
-  }
+  return { runSearch, runSavedSearch };
+}
 
-  function handleRunSaved(): void {
-    if (!selectedDef) return;
-    if (isCustomViewSavedSearch(selectedDef)) {
-      setStatus({
-        kind: "error",
-        query: searchLabel(selectedDef),
-        message: message(EXPLORER_MSG.SEARCH_SAVED_CUSTOM_UNSUPPORTED),
-      });
-      return;
-    }
-    void runSavedSearch(searchKey(selectedDef), searchLabel(selectedDef));
-  }
+/** Retry + pager re-issue of the last run (#8145, extracted from {@link SearchPanel}). */
+export interface SearchRerunApi {
+  handleRetry: () => void;
+  handlePage: (delta: 1 | -1) => void;
+  handleNextPage: () => void;
+  handlePreviousPage: () => void;
+}
+
+export function useSearchRerun(opts: {
+  lastRun: LastRun | null;
+  status: Status;
+  pageSize: number;
+  runSearch: (
+    query: string,
+    startIndex?: number,
+    adv?: SearchAdvancedCriteria,
+  ) => Promise<void>;
+  runSavedSearch: (
+    idOrName: string,
+    label: string,
+    startIndex?: number,
+  ) => Promise<void>;
+}): SearchRerunApi {
+  const { lastRun, status, pageSize, runSearch, runSavedSearch } = opts;
 
   function handleRetry(): void {
     if (lastRun?.mode === "saved") {
@@ -858,165 +1130,101 @@ export function SearchPanel(props: SearchPanelProps): React.JSX.Element {
     handlePage(-1);
   }
 
-  /** Open the save dialog seeded from the last ad-hoc run (#8112). */
-  function handleSaveOpen(): void {
-    setSaveError(null);
-    setSaveNotice(null);
-    setSaveLabel("");
-    setSaveName("");
-    setSaveOpen(true);
-  }
+  return { handleRetry, handlePage, handleNextPage, handlePreviousPage };
+}
 
-  function handleSaveClose(): void {
-    if (saveBusy) return;
-    setSaveOpen(false);
-    setSaveError(null);
-  }
-
-  async function handleSaveConfirm(): Promise<void> {
-    if (saveBusy || lastRun?.mode !== "query") return;
-    const name = saveName.trim();
-    if (!isValidSearchName(name)) {
-      setSaveError(message(EXPLORER_MSG.SEARCH_SAVE_NAME_INVALID));
-      return;
-    }
-    const fields = buildSavedSearchFields(lastRun.query, lastRun.advanced);
-    if (fields.length === 0) {
-      setSaveError(message(EXPLORER_MSG.SEARCH_SAVE_NO_CRITERIA));
-      return;
-    }
-    setSaveBusy(true);
-    setSaveError(null);
-    try {
-      const created = await createSavedSearch({
-        name,
-        label: saveLabel.trim() || name,
-        type: SEARCH_TYPE_STANDARD,
-        fields,
-      });
-      const createdKey = searchKey(created);
-      setSaveNotice(
-        message(EXPLORER_MSG.SEARCH_SAVE_SUCCESS).replace("{name}", () => createdKey || name),
-      );
-      setSaveOpen(false);
-      // Reload the picker so the new row is runnable from the list.
-      setCatalogEpoch((n) => n + 1);
-    } catch (err: unknown) {
-      setSaveError(
-        formatApiError(err, message(EXPLORER_MSG.SEARCH_SAVE_ERROR)),
-      );
-    } finally {
-      setSaveBusy(false);
-    }
-  }
-
-  /** Rename/delete state machine for the selected saved search (#6075). */
-  const manage = useSavedSearchManage({
-    selectedKey: selectedSaved,
-    selectedLabel: selectedDef ? searchLabel(selectedDef) : "",
-    setCatalog,
-    setSelectedSaved,
-    renameSavedSearch,
-    deleteSavedSearch,
-  });
-
+/**
+ * Save-as-saved-search row: opener button, notice, and dialog (#8112,
+ * extracted from {@link SearchPanel}).
+ */
+function SearchSaveAsSection(props: {
+  statusKind: Status["kind"];
+  lastRun: LastRun | null;
+  save: SaveSearchAsApi;
+}): React.JSX.Element {
+  const { statusKind, lastRun, save } = props;
   return (
-    <section
-      role="search"
-      aria-label={ariaLabel ?? message(EXPLORER_MSG.SEARCH_TITLE)}
-      className={className}
-      data-testid="search-panel"
-      style={{ border: "1px solid #ccc", padding: 12, background: "#fff" }}
-    >
-      <form onSubmit={handleSubmit} style={{ display: "flex", gap: 8 }}>
-        <label htmlFor="search-panel-input" style={{ display: "none" }}>
-          {message(EXPLORER_MSG.SEARCH_TITLE)}
-        </label>
-        <input
-          id="search-panel-input"
-          type="search"
-          data-testid="search-panel-input"
-          placeholder={message(EXPLORER_MSG.SEARCH_PLACEHOLDER)}
-          value={draft}
-          onChange={(e) => setDraft(e.target.value)}
-          onKeyDown={handleQueryKeyDown}
-          aria-keyshortcuts="Escape"
-          style={{ flex: 1, padding: "4px 8px" }}
-        />
-        <button
-          type="submit"
-          data-testid="search-panel-submit"
-          disabled={status.kind === "loading" || draft.trim().length === 0}
-        >
-          {message(EXPLORER_MSG.SEARCH_SUBMIT)}
-        </button>
-      </form>
-
-      <SearchFilters
-        advanced={advanced}
-        onChange={setAdvanced}
-        folderPlaceholder={
-          initialCriteria.folderPath ??
-          message(EXPLORER_MSG.SEARCH_FILTER_FOLDER_PLACEHOLDER)
-        }
-        onSubmitDraft={() => {
-          handleFiltersSubmit();
-        }}
-      />
-
+    <>
       <div style={{ display: "flex", gap: 8, marginTop: 8 }}>
         <button
           type="button"
           data-testid="search-panel-save-open"
-          disabled={status.kind === "loading" || lastRun?.mode !== "query"}
+          disabled={isSaveAsDisabled(statusKind, lastRun)}
           onClick={(e) => {
             captureDialogOpener(e.currentTarget);
-            handleSaveOpen();
+            save.handleSaveOpen();
           }}
           title={message(EXPLORER_MSG.SEARCH_SAVE_OPEN_TITLE)}
         >
           {message(EXPLORER_MSG.SEARCH_SAVE_OPEN)}
         </button>
       </div>
-      {saveNotice ? (
+      {save.saveNotice ? (
         <p
           role="status"
           data-testid="search-panel-save-notice"
           style={{ marginTop: 8, color: "#276749" }}
         >
-          {saveNotice}
+          {save.saveNotice}
         </p>
       ) : null}
       <SaveSearchDialog
-        open={saveOpen}
-        busy={saveBusy}
-        error={saveError}
-        name={saveName}
-        label={saveLabel}
-        onName={setSaveName}
-        onLabel={setSaveLabel}
-        onSave={handleSaveConfirm}
-        onClose={handleSaveClose}
+        open={save.saveOpen}
+        busy={save.saveBusy}
+        error={save.saveError}
+        name={save.saveName}
+        label={save.saveLabel}
+        onName={save.setSaveName}
+        onLabel={save.setSaveLabel}
+        onSave={save.handleSaveConfirm}
+        onClose={save.handleSaveClose}
       />
+    </>
+  );
+}
 
+/**
+ * Saved-search picker row: catalog picker, manage notice, and rename/delete
+ * dialog (#6075, extracted from {@link SearchPanel}).
+ */
+function SavedSearchCatalogSection(props: {
+  catalog: CatalogStatus;
+  sortedItems: SearchDef[];
+  selectedKey: string;
+  selectedDef: SearchDef | undefined;
+  statusKind: Status["kind"];
+  manage: SavedSearchManageApi;
+  onSelectKey: (key: string) => void;
+  onRun: () => void;
+  onRetryCatalog: () => void;
+}): React.JSX.Element {
+  const {
+    catalog,
+    sortedItems,
+    selectedKey,
+    selectedDef,
+    statusKind,
+    manage,
+    onSelectKey,
+    onRun,
+    onRetryCatalog,
+  } = props;
+  return (
+    <>
       <SavedSearchPicker
         catalog={catalog}
-        sortedItems={sortedCatalog}
-        selectedKey={selectedSaved}
-        onSelectKey={setSelectedSaved}
-        onRun={handleRunSaved}
-        onRetryCatalog={() => setCatalogEpoch((n) => n + 1)}
-        runDisabled={
-          status.kind === "loading" ||
-          !selectedSaved ||
-          isCustomViewSavedSearch(selectedDef)
-        }
+        sortedItems={sortedItems}
+        selectedKey={selectedKey}
+        onSelectKey={onSelectKey}
+        onRun={onRun}
+        onRetryCatalog={onRetryCatalog}
+        runDisabled={isSavedRunDisabled(statusKind, selectedKey, selectedDef)}
         selectedIsCustom={isCustomViewSavedSearch(selectedDef)}
-        manageDisabled={
-          manage.manageBusy ||
-          !selectedSaved ||
-          isCustomViewSavedSearch(selectedDef)
-        }
+        manageDisabled={isManageDisabled(
+          manage.manageBusy,
+          selectedKey,
+          selectedDef,
+        )}
         onRename={() => manage.openManage("rename")}
         onDelete={() => manage.openManage("delete")}
       />
@@ -1040,17 +1248,220 @@ export function SearchPanel(props: SearchPanelProps): React.JSX.Element {
         onConfirmDelete={manage.handleDeleteConfirm}
         onClose={manage.closeManage}
       />
+    </>
+  );
+}
+
+export function SearchPanel(props: SearchPanelProps): React.JSX.Element {
+  const {
+    initialQuery = "",
+    initialCriteria = {},
+    search = searchExtended,
+    listSavedSearches = listExplorerSavedSearches,
+    executeSavedSearch = executeSearchApi,
+    renameSavedSearch = defaultRenameSavedSearch,
+    deleteSavedSearch = deleteSearchApi,
+    createSavedSearch = createSearchApi,
+    onOpen,
+    onReveal,
+    ariaLabel,
+    className,
+  } = props;
+  const [status, setStatus] = useState<Status>({
+    kind: "idle",
+    query: initialQuery,
+  });
+  const [draft, setDraft] = useState(initialQuery);
+  const [selectedSaved, setSelectedSaved] = useState("");
+  const [lastRun, setLastRun] = useState<LastRun | null>(null);
+  /**
+   * Structured filter drafts. The folder scope starts blank so it tracks
+   * the host folder dynamically (the placeholder names it); a typed scope
+   * overrides the host folder for the next Submit.
+   */
+  const [advanced, setAdvanced] = useState<SearchAdvancedCriteria>({
+    ...EMPTY_ADVANCED_CRITERIA,
+  });
+  /** Page size pinned by the host ({@code maxResults}) or the default. */
+  const pageSize = searchPageSize(initialCriteria.maxResults);
+  const resultsRef = useRef<HTMLUListElement>(null);
+  /** Last successful result set so a failed execute keeps prior rows (#6420). */
+  const lastResultsRef = useRef<PSSearchResults | null>(null);
+  /**
+   * Focus the results region once the pending saved-search execute lands
+   * (#6420). Free-text submit keeps focus in the query input; only the
+   * saved-search round-trip moves focus, and only on success.
+   */
+  const focusResultsPendingRef = useRef(false);
+
+  useSearchResultRetention(
+    status,
+    lastResultsRef,
+    focusResultsPendingRef,
+    resultsRef,
+  );
+  const catalogApi = useSavedSearchCatalog(listSavedSearches);
+  const sortedCatalog = useSortedCatalog(catalogApi.catalog);
+  const selectedDef = selectSavedSearchDef(
+    catalogApi.catalog,
+    sortedCatalog,
+    selectedSaved,
+  );
+
+  /** Rename/delete state machine for the selected saved search (#6075). */
+  const manage = useSavedSearchManage({
+    selectedKey: selectedSaved,
+    selectedLabel: selectedSearchLabel(selectedDef),
+    setCatalog: catalogApi.setCatalog,
+    setSelectedSaved,
+    renameSavedSearch,
+    deleteSavedSearch,
+  });
+
+  /** Save-as-saved-search dialog state machine (#8112). */
+  const save = useSaveSearchAsDialog({
+    lastRun,
+    createSavedSearch,
+    onCatalogReload: catalogApi.reloadCatalog,
+  });
+
+  /** Free-text + saved-search execution transport (#8145). */
+  const execution = useSearchExecution({
+    search,
+    executeSavedSearch,
+    initialCriteria,
+    pageSize,
+    advanced,
+    setLastRun,
+    setStatus,
+    lastResultsRef,
+    focusResultsPendingRef,
+    resetSaveForExecute: () => save.resetForExecute(),
+  });
+  useInitialQuerySearch(initialQuery, setDraft, execution.runSearch);
+
+  /** Retry + pager re-issue of the last run. */
+  const rerun = useSearchRerun({
+    lastRun,
+    status,
+    pageSize,
+    runSearch: execution.runSearch,
+    runSavedSearch: execution.runSavedSearch,
+  });
+
+  function handleSubmit(e: React.FormEvent<HTMLFormElement>): void {
+    e.preventDefault();
+    save.clearSaveNotice();
+    void execution.runSearch(draft);
+  }
+
+  /**
+   * Submit parity for Enter inside the filter fieldset (the fieldset sits
+   * outside the submit form): the same guards as the disabled Submit
+   * button — no duplicate in-flight POST, no blank-query idle wipe.
+   */
+  function handleFiltersSubmit(): void {
+    if (isSearchSubmitDisabled(status.kind, draft)) {
+      return;
+    }
+    save.clearSaveNotice();
+    void execution.runSearch(draft);
+  }
+
+  /**
+   * Escape-to-clear on the query input (#6420): clears the draft, stays on
+   * the panel, and issues no POST. The cleared draft ("") is NUL-free by
+   * construction and leaves Submit disabled, so an empty query never
+   * executes. Focus stays in the input — no focus loss to body.
+   */
+  function handleQueryKeyDown(e: React.KeyboardEvent<HTMLInputElement>): void {
+    if (e.key !== "Escape") {
+      return;
+    }
+    e.preventDefault();
+    setDraft("");
+  }
+
+  function handleRunSaved(): void {
+    if (!selectedDef) return;
+    if (isCustomViewSavedSearch(selectedDef)) {
+      setStatus({
+        kind: "error",
+        query: searchLabel(selectedDef),
+        message: message(EXPLORER_MSG.SEARCH_SAVED_CUSTOM_UNSUPPORTED),
+      });
+      return;
+    }
+    void execution.runSavedSearch(searchKey(selectedDef), searchLabel(selectedDef));
+  }
+
+  return (
+    <section
+      role="search"
+      aria-label={searchPanelAriaLabel(ariaLabel)}
+      className={className}
+      data-testid="search-panel"
+      style={{ border: "1px solid #ccc", padding: 12, background: "#fff" }}
+    >
+      <form onSubmit={handleSubmit} style={{ display: "flex", gap: 8 }}>
+        <label htmlFor="search-panel-input" style={{ display: "none" }}>
+          {message(EXPLORER_MSG.SEARCH_TITLE)}
+        </label>
+        <input
+          id="search-panel-input"
+          type="search"
+          data-testid="search-panel-input"
+          placeholder={message(EXPLORER_MSG.SEARCH_PLACEHOLDER)}
+          value={draft}
+          onChange={(e) => setDraft(e.target.value)}
+          onKeyDown={handleQueryKeyDown}
+          aria-keyshortcuts="Escape"
+          style={{ flex: 1, padding: "4px 8px" }}
+        />
+        <button
+          type="submit"
+          data-testid="search-panel-submit"
+          disabled={isSearchSubmitDisabled(status.kind, draft)}
+        >
+          {message(EXPLORER_MSG.SEARCH_SUBMIT)}
+        </button>
+      </form>
+
+      <SearchFilters
+        advanced={advanced}
+        onChange={setAdvanced}
+        folderPlaceholder={searchFolderPlaceholder(initialCriteria.folderPath)}
+        onSubmitDraft={handleFiltersSubmit}
+      />
+
+      <SearchSaveAsSection
+        statusKind={status.kind}
+        lastRun={lastRun}
+        save={save}
+      />
+
+      <SavedSearchCatalogSection
+        catalog={catalogApi.catalog}
+        sortedItems={sortedCatalog}
+        selectedKey={selectedSaved}
+        selectedDef={selectedDef}
+        statusKind={status.kind}
+        manage={manage}
+        onSelectKey={setSelectedSaved}
+        onRun={handleRunSaved}
+        onRetryCatalog={catalogApi.reloadCatalog}
+      />
 
       <SearchStatusView
         status={status}
         resultsRef={resultsRef}
         onOpen={onOpen}
         onReveal={onReveal}
-        onRetry={handleRetry}
+        onRetry={rerun.handleRetry}
         pageSize={pageSize}
         pagingDisabled={status.kind === "loading"}
-        onNextPage={handleNextPage}
-        onPreviousPage={handlePreviousPage}
+        onNextPage={rerun.handleNextPage}
+        onPreviousPage={rerun.handlePreviousPage}
       />
     </section>
   );
