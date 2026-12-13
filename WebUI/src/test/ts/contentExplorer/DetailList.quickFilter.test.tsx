@@ -34,6 +34,7 @@ import {
   isDetailFilterActive,
 } from "../../../main/ts/contentExplorer/DetailList";
 import type { PSPathItem } from "../../../main/ts/api/contentExplorer/types";
+import { renderA11yGate } from "./a11y";
 import { mockFetch } from "./setup";
 
 /**
@@ -561,5 +562,56 @@ describe("DetailList quick-filter rendering", () => {
       timeout: FILTER_ROUND_TRIP_TIMEOUT,
     });
     expect(listingCalls(calls).at(-1) ?? "").not.toContain("type=");
+  });
+
+  it("filter bar and both filter-empty states pass the accessibility gate", { timeout: FILTER_TEST_TIMEOUT }, async () => {
+    // Server mock with no percPage rows for the server-empty state.
+    mockFetch(async (input: RequestInfo | URL) => {
+      const url = String(
+        typeof input === "string"
+          ? input
+          : input instanceof Request
+            ? input.url
+            : input,
+      );
+      if (!url.includes("paginatedFolder")) {
+        return filteredListingResponse(ROWS);
+      }
+      const params = new URLSearchParams(url.split("?")[1] ?? "");
+      const rows = params.get("type") === "percPage" ? [] : ROWS;
+      return filteredListingResponse(rows);
+    });
+    const { container } = render(
+      <DetailList
+        folderPath="/Sites/Demo"
+        selectedItemId={null}
+        onSelectItem={() => undefined}
+      />,
+    );
+    await waitFor(() => expect(screen.getByTestId("detail-quick-filter-bar")).toBeInTheDocument(), { timeout: FILTER_ROUND_TRIP_TIMEOUT });
+    await renderA11yGate(container);
+
+    // Client-side empty: name query matches nothing on the loaded page.
+    fireEvent.change(screen.getByTestId("detail-quick-filter"), {
+      target: { value: "zzz-no-such-item" },
+    });
+    await waitFor(
+      () => expect(screen.getByTestId("detail-filter-empty")).toBeInTheDocument(),
+      { timeout: FILTER_ROUND_TRIP_TIMEOUT },
+    );
+    await renderA11yGate(container);
+
+    // Server-side empty: type filter the server has no rows for.
+    fireEvent.change(screen.getByTestId("detail-quick-filter"), {
+      target: { value: "" },
+    });
+    fireEvent.change(screen.getByTestId("detail-filter-type"), {
+      target: { value: "percPage" },
+    });
+    await waitFor(
+      () => expect(screen.getByTestId("detail-filter-clear-empty")).toBeInTheDocument(),
+      { timeout: FILTER_ROUND_TRIP_TIMEOUT },
+    );
+    await renderA11yGate(container);
   });
 });
