@@ -15,7 +15,7 @@
  * limitations under the License.
  */
 
-import { get } from "../client";
+import { get, getBinary } from "../client";
 import { asJsonRecord, asObjectArray } from "../jsonList";
 import { PATHS } from "../paths";
 
@@ -40,6 +40,30 @@ export type FileExplorerEntry = {
   size?: number;
 };
 
+/**
+ * Read-only preview of a file under an allow-listed root
+ * (GET …/{rootId}/content). {@code content} is UTF-8 text capped at the
+ * server preview limit; {@code truncated} marks a capped read and
+ * {@code binary} marks a non-text file (no {@code content}; download the
+ * raw bytes instead).
+ */
+export type FileExplorerContent = {
+  name: string;
+  relativePath: string;
+  directory?: boolean;
+  size?: number;
+  truncated?: boolean;
+  binary?: boolean;
+  contentType?: string;
+  content?: string | null;
+};
+
+/** Raw bytes for the download endpoint (GET …/{rootId}/download). */
+export type FileExplorerDownload = {
+  bytes: Uint8Array<ArrayBuffer>;
+  contentType: string;
+  contentDisposition: string;
+};
 /** Matches REST FileExplorerAdaptor SAFE_ROOT_ID. */
 export const FILE_EXPLORER_ROOT_ID_RE = /^[A-Za-z][A-Za-z0-9_-]{0,63}$/;
 
@@ -159,6 +183,50 @@ export function unwrapFileExplorerEntries(payload: unknown): FileExplorerEntry[]
   return out;
 }
 
+function asOptionalText(value: unknown): string | undefined {
+  if (typeof value === "string") return value;
+  return undefined;
+}
+
+/**
+ * Unwrap a File Explorer preview payload (Jackson bare object or
+ * `{ FileExplorerContent: {...} }` wrap). Throws when the payload has no
+ * usable file identity — mirrors {@link unwrapApplicationFile}.
+ */
+export function unwrapFileExplorerContent(payload: unknown): FileExplorerContent {
+  if (payload == null || typeof payload !== "object" || Array.isArray(payload)) {
+    throw new Error("File preview not found or empty response");
+  }
+  const root = payload as Record<string, unknown>;
+  const nested = root.FileExplorerContent ?? root.fileExplorerContent;
+  const body: Record<string, unknown> =
+    nested != null && typeof nested === "object" && !Array.isArray(nested)
+      ? (nested as Record<string, unknown>)
+      : root;
+  const name = typeof body.name === "string" ? body.name.trim() : "";
+  const relativePath =
+    typeof body.relativePath === "string" ? body.relativePath.trim() : "";
+  if (!name || !relativePath || !isSafeFileExplorerRelativePath(relativePath)) {
+    throw new Error("File preview response missing path");
+  }
+  const content =
+    body.content == null
+      ? undefined
+      : typeof body.content === "string"
+        ? body.content
+        : undefined;
+  return {
+    name,
+    relativePath,
+    directory: body.directory === true ? true : undefined,
+    size: asOptionalSize(body.size),
+    truncated: body.truncated === true ? true : undefined,
+    binary: body.binary === true ? true : undefined,
+    contentType: asOptionalText(body.contentType),
+    content,
+  };
+}
+
 export function fileExplorerChildrenUrl(
   rootId: string,
   relativePath?: string | null,
@@ -189,4 +257,61 @@ export async function listFileExplorerChildren(
   return unwrapFileExplorerEntries(
     await get<unknown>(fileExplorerChildrenUrl(rootId, path)),
   );
+}
+
+function fileExplorerFileUrl(
+  rootId: string,
+  relativePath: string,
+  action: "content" | "download",
+): string {
+  const params = new URLSearchParams();
+  params.set("path", relativePath);
+  return `${PATHS.FILE_EXPLORER}/${encodeURIComponent(rootId)}/${action}?${params.toString()}`;
+}
+
+export function fileExplorerContentUrl(rootId: string, relativePath: string): string {
+  return fileExplorerFileUrl(rootId, relativePath, "content");
+}
+
+export function fileExplorerDownloadUrl(rootId: string, relativePath: string): string {
+  return fileExplorerFileUrl(rootId, relativePath, "download");
+}
+
+function requireSafeFileTarget(rootId: string, relativePath: string): string {
+  if (!isSafeFileExplorerRootId(rootId)) {
+    throw new Error("Invalid File Explorer root");
+  }
+  const path = (relativePath ?? "").trim();
+  if (!path || !isSafeFileExplorerRelativePath(path)) {
+    throw new Error("Invalid File Explorer path");
+  }
+  return path;
+}
+
+/** GET /services/fileexplorer/{rootId}/content?path= — Admin read-only preview. */
+export async function getFileExplorerContent(
+  rootId: string,
+  relativePath: string,
+): Promise<FileExplorerContent> {
+  const path = requireSafeFileTarget(rootId, relativePath);
+  return unwrapFileExplorerContent(
+    await get<unknown>(fileExplorerContentUrl(rootId, path)),
+  );
+}
+
+/**
+ * GET /services/fileexplorer/{rootId}/download?path= — Admin raw-bytes
+ * download (binary-safe; no UTF-8 mangling).
+ */
+export async function downloadFileExplorerFile(
+  rootId: string,
+  relativePath: string,
+): Promise<FileExplorerDownload> {
+  const path = requireSafeFileTarget(rootId, relativePath);
+  const payload = await getBinary(fileExplorerDownloadUrl(rootId, path));
+  return {
+    bytes: payload.bytes,
+    contentType: payload.contentType,
+    contentDisposition: payload.contentDisposition,
+  };
 }

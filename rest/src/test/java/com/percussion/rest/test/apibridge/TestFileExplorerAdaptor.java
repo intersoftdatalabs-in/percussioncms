@@ -17,6 +17,8 @@
 
 package com.percussion.rest.test.apibridge;
 
+import com.percussion.rest.fileexplorer.FileExplorerContent;
+import com.percussion.rest.fileexplorer.FileExplorerDownload;
 import com.percussion.rest.fileexplorer.FileExplorerEntry;
 import com.percussion.rest.fileexplorer.FileExplorerRoot;
 import com.percussion.rest.fileexplorer.IFileExplorerAdaptor;
@@ -37,5 +39,15 @@ public class TestFileExplorerAdaptor implements IFileExplorerAdaptor {
   @Override
   public List<FileExplorerEntry> listChildren(String rootId, String relativePath) {
     return List.of();
+  }
+
+  @Override
+  public FileExplorerContent readFile(String rootId, String relativePath) {
+    return null;
+  }
+
+  @Override
+  public FileExplorerDownload readFileBytes(String rootId, String relativePath) {
+    return null;
   }
 }

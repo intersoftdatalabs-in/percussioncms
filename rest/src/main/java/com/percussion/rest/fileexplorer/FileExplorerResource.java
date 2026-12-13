@@ -49,7 +49,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 @XmlRootElement
 @Tag(
     name = "File Explorer",
-    description = "Allow-listed File Explorer browse (roots and children; path-safe)")
+    description = "Allow-listed File Explorer browse, preview, and download (path-safe)")
 public class FileExplorerResource {
 
   static final String PATH_NOT_FOUND = "Path not found";
@@ -134,6 +134,116 @@ public class FileExplorerResource {
     } catch (RuntimeException e) {
       throw mapFailure(e);
     }
+  }
+
+  @GET
+  @Path("/{rootId}/content")
+  @Produces({MediaType.APPLICATION_JSON})
+  @Operation(
+      summary = "Preview a File Explorer file (read-only, size-capped)",
+      description =
+          "Admin. Returns a UTF-8 text preview of a regular file under an allow-listed"
+              + " root (query path, / separators). The preview is capped at the adaptor"
+              + " limit; larger files set truncated. Binary files set binary with no"
+              + " content — use the download endpoint for raw bytes. Absolute paths,"
+              + " drive letters, UNC, parent traversal, and unknown roots are 400/404 —"
+              + " responses never echo the raw path. Read-only; write/upload is not"
+              + " supported on this surface.",
+      responses = {
+        @ApiResponse(
+            responseCode = "200",
+            description = "OK",
+            content =
+                @Content(schema = @Schema(implementation = FileExplorerContent.class))),
+        @ApiResponse(responseCode = "400", description = "Unsafe path or root id"),
+        @ApiResponse(responseCode = "403", description = "Admin role required"),
+        @ApiResponse(responseCode = "404", description = "Root, path, or file not found"),
+        @ApiResponse(responseCode = "503", description = "Adaptor not configured"),
+        @ApiResponse(responseCode = "500", description = "Error")
+      })
+  public FileExplorerContent readFile(
+      @PathParam("rootId") String rootId, @QueryParam("path") String path) {
+    try {
+      FileExplorerContent content = requireAdaptor().readFile(rootId, path);
+      if (content == null) {
+        throw new WebApplicationException(PATH_NOT_FOUND, 404);
+      }
+      return content;
+    } catch (RuntimeException e) {
+      throw mapFailure(e);
+    }
+  }
+
+  @GET
+  @Path("/{rootId}/download")
+  @Produces({MediaType.APPLICATION_OCTET_STREAM})
+  @Operation(
+      summary = "Download a File Explorer file as raw bytes",
+      description =
+          "Admin. Returns a regular file under an allow-listed root verbatim as"
+              + " application/octet-stream with a Content-Disposition attachment filename"
+              + " so binary files download without UTF-8 mangling. Query path is relative"
+              + " (use / separators). Unsafe paths (parent traversal, absolute,"
+              + " drive-letter, UNC) are 400; unknown roots, missing paths, and"
+              + " directories are 404. Read-only; write/upload is not supported.",
+      responses = {
+        @ApiResponse(
+            responseCode = "200",
+            description = "Raw file bytes",
+            content =
+                @Content(
+                    mediaType = MediaType.APPLICATION_OCTET_STREAM,
+                    schema = @Schema(type = "string", format = "byte"))),
+        @ApiResponse(responseCode = "400", description = "Unsafe path or root id"),
+        @ApiResponse(responseCode = "403", description = "Admin role required"),
+        @ApiResponse(responseCode = "404", description = "Root, path, or file not found"),
+        @ApiResponse(responseCode = "413", description = "File exceeds the download cap"),
+        @ApiResponse(responseCode = "503", description = "Adaptor not configured"),
+        @ApiResponse(responseCode = "500", description = "Error")
+      })
+  public Response downloadFile(
+      @PathParam("rootId") String rootId, @QueryParam("path") String path) {
+    try {
+      FileExplorerDownload download = requireAdaptor().readFileBytes(rootId, path);
+      if (download == null) {
+        throw new WebApplicationException(PATH_NOT_FOUND, 404);
+      }
+      byte[] bytes = download.getBytes() != null ? download.getBytes() : new byte[0];
+      // Forced octet-stream (not the probed MIME type): the contract promises raw
+      // bytes, and exotic OS probe strings must never reach response headers.
+      return Response.ok(bytes, MediaType.APPLICATION_OCTET_STREAM_TYPE)
+          .header(
+              "Content-Disposition",
+              "attachment; filename=\"" + sanitizeAttachmentName(download.getFileName()) + "\"")
+          .build();
+    } catch (RuntimeException e) {
+      throw mapFailure(e);
+    }
+  }
+
+  /**
+   * Attachment filename for the download {@code Content-Disposition} header. The name is a
+   * single validated path segment from the server, but quotes, CR/LF, and blanks are still
+   * neutralized so the header cannot be split or echoed raw.
+   */
+  static String sanitizeAttachmentName(String fileName) {
+    if (fileName == null || fileName.isBlank()) {
+      return "file-explorer-download";
+    }
+    StringBuilder out = new StringBuilder(fileName.length());
+    for (int i = 0; i < fileName.length(); i++) {
+      char c = fileName.charAt(i);
+      if (c == '"' || c == '\r' || c == '\n' || c == '\\' || c == '/' || c == 0x7F || c < 0x20) {
+        out.append('_');
+      } else {
+        out.append(c);
+      }
+    }
+    String cleaned = out.toString().trim();
+    if (cleaned.isEmpty() || ".".equals(cleaned) || "..".equals(cleaned)) {
+      return "file-explorer-download";
+    }
+    return cleaned;
   }
 
   /**

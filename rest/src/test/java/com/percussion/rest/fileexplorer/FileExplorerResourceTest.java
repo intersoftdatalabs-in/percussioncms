@@ -32,6 +32,7 @@ import static org.mockito.Mockito.when;
 
 import jakarta.ws.rs.WebApplicationException;
 import jakarta.ws.rs.core.Response;
+import java.nio.charset.StandardCharsets;
 import java.util.List;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Tag;
@@ -169,5 +170,112 @@ public class FileExplorerResourceTest {
             WebApplicationException.class, () -> bare.listChildren("drop", null));
     assertEquals(503, ex.getResponse().getStatus());
     verify(adaptor, never()).listChildren(any(), any());
+  }
+
+  @Test
+  public void readFileDelegates() {
+    FileExplorerContent content = new FileExplorerContent();
+    content.setName("theme.css");
+    content.setRelativePath("css/theme.css");
+    when(adaptor.readFile(eq("drop"), eq("css/theme.css"))).thenReturn(content);
+    FileExplorerContent out = resource.readFile("drop", "css/theme.css");
+    assertEquals("theme.css", out.getName());
+    assertEquals("css/theme.css", out.getRelativePath());
+    verify(adaptor).readFile("drop", "css/theme.css");
+  }
+
+  @Test
+  public void readFileUnknownIsGeneric404WithoutRawPath() {
+    when(adaptor.readFile(eq("missing"), eq("nope.txt"))).thenReturn(null);
+    WebApplicationException ex =
+        assertThrows(
+            WebApplicationException.class, () -> resource.readFile("missing", "nope.txt"));
+    assertEquals(404, ex.getResponse().getStatus());
+    assertEquals(FileExplorerResource.PATH_NOT_FOUND, ex.getMessage());
+  }
+
+  @Test
+  public void readFileUnsafePathIs400WithoutEcho() {
+    when(adaptor.readFile(eq("drop"), eq("../etc/passwd")))
+        .thenThrow(new IllegalArgumentException("Invalid path"));
+    WebApplicationException ex =
+        assertThrows(
+            WebApplicationException.class, () -> resource.readFile("drop", "../etc/passwd"));
+    assertEquals(400, ex.getResponse().getStatus());
+    assertEquals(FileExplorerResource.INVALID_PATH, ex.getMessage());
+  }
+
+  @Test
+  public void readFileMissingAdaptorIs503() {
+    FileExplorerResource bare = new FileExplorerResource();
+    WebApplicationException ex =
+        assertThrows(WebApplicationException.class, () -> bare.readFile("drop", "a.txt"));
+    assertEquals(503, ex.getResponse().getStatus());
+  }
+
+  @Test
+  public void downloadFileStreamsBytesWithAttachment() {
+    byte[] bytes = "hello".getBytes(StandardCharsets.UTF_8);
+    when(adaptor.readFileBytes(eq("drop"), eq("readme.txt")))
+        .thenReturn(new FileExplorerDownload("readme.txt", "text/plain", bytes));
+    Response response = resource.downloadFile("drop", "readme.txt");
+    assertEquals(200, response.getStatus());
+    assertEquals("application/octet-stream", response.getMediaType().toString());
+    assertEquals(
+        "attachment; filename=\"readme.txt\"",
+        response.getHeaderString("Content-Disposition"));
+    assertEquals("hello", new String((byte[]) response.getEntity(), StandardCharsets.UTF_8));
+  }
+
+  @Test
+  public void downloadFileUnknownIsGeneric404() {
+    when(adaptor.readFileBytes(eq("drop"), eq("missing.txt"))).thenReturn(null);
+    WebApplicationException ex =
+        assertThrows(
+            WebApplicationException.class, () -> resource.downloadFile("drop", "missing.txt"));
+    assertEquals(404, ex.getResponse().getStatus());
+    assertEquals(FileExplorerResource.PATH_NOT_FOUND, ex.getMessage());
+  }
+
+  @Test
+  public void downloadFileTraversalIs400WithoutEcho() {    when(adaptor.readFileBytes(eq("drop"), eq("../../secret")))
+        .thenThrow(new IllegalArgumentException("Invalid path"));
+    WebApplicationException ex =
+        assertThrows(
+            WebApplicationException.class, () -> resource.downloadFile("drop", "../../secret"));
+    assertEquals(400, ex.getResponse().getStatus());
+    assertEquals(FileExplorerResource.INVALID_PATH, ex.getMessage());
+  }
+
+  @Test
+  public void downloadFileOversizedPassesThrough413() {
+    when(adaptor.readFileBytes(eq("drop"), eq("huge.bin")))
+        .thenThrow(
+            new WebApplicationException(
+                "File too large to download",
+                Response.Status.REQUEST_ENTITY_TOO_LARGE));
+    WebApplicationException ex =
+        assertThrows(
+            WebApplicationException.class, () -> resource.downloadFile("drop", "huge.bin"));
+    assertEquals(413, ex.getResponse().getStatus());
+  }
+
+  @Test
+  public void downloadFileMissingAdaptorIs503() {
+    FileExplorerResource bare = new FileExplorerResource();
+    WebApplicationException ex =
+        assertThrows(
+            WebApplicationException.class, () -> bare.downloadFile("drop", "a.txt"));
+    assertEquals(503, ex.getResponse().getStatus());
+  }
+
+  @Test
+  public void sanitizeAttachmentNameNeutralizesHeaderBreaks() {
+    assertEquals("readme.txt", FileExplorerResource.sanitizeAttachmentName("readme.txt"));
+    assertEquals("a_b.txt", FileExplorerResource.sanitizeAttachmentName("a\"b.txt"));
+    assertEquals("a__b.txt", FileExplorerResource.sanitizeAttachmentName("a\r\nb.txt"));
+    assertEquals(
+        "file-explorer-download", FileExplorerResource.sanitizeAttachmentName("  "));
+    assertEquals("file-explorer-download", FileExplorerResource.sanitizeAttachmentName(".."));
   }
 }

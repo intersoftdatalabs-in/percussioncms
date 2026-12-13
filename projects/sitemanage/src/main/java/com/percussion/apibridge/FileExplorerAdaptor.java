@@ -17,6 +17,8 @@
 
 package com.percussion.apibridge;
 
+import com.percussion.rest.fileexplorer.FileExplorerContent;
+import com.percussion.rest.fileexplorer.FileExplorerDownload;
 import com.percussion.rest.fileexplorer.FileExplorerEntry;
 import com.percussion.rest.fileexplorer.FileExplorerRoot;
 import com.percussion.rest.fileexplorer.IFileExplorerAdaptor;
@@ -28,8 +30,14 @@ import com.percussion.user.data.PSCurrentUser;
 import com.percussion.user.service.IPSUserService;
 import jakarta.ws.rs.WebApplicationException;
 import jakarta.ws.rs.core.Response;
+import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.IOException;
+import java.io.InputStream;
+import java.nio.ByteBuffer;
+import java.nio.charset.CharacterCodingException;
+import java.nio.charset.CodingErrorAction;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.DirectoryStream;
 import java.nio.file.Files;
 import java.nio.file.InvalidPathException;
@@ -64,6 +72,16 @@ public class FileExplorerAdaptor implements IFileExplorerAdaptor {
   static final String ADMIN_REQUIRED = "Admin role required to browse File Explorer";
   static final String INVALID_PATH = "Invalid path";
   static final String INVALID_ROOT = "Invalid root";
+  static final String DOWNLOAD_TOO_LARGE = "File too large to download";
+
+  /** Preview text cap: {@code content} holds at most this many leading bytes. */
+  static final int PREVIEW_MAX_BYTES = 256 * 1024;
+
+  /** Leading window sniffed for NUL bytes when deciding text vs binary. */
+  static final int SNIFF_MAX_BYTES = 8 * 1024;
+
+  /** Download cap: larger files are 413 without reading them into memory. */
+  static final long DOWNLOAD_MAX_BYTES = 64L * 1024L * 1024L;
 
   /** server.properties key: {@code id=/abs/or/relative;id2=other}. */
   public static final String PROP_ALLOW_LISTED_ROOTS = "fileExplorer.allowListedRoots";
@@ -124,6 +142,181 @@ public class FileExplorerAdaptor implements IFileExplorerAdaptor {
       return null;
     }
     return listImmediateChildren(root.directory(), resolved, safeRel);
+  }
+
+  @Override
+  public FileExplorerContent readFile(String rootId, String relativePath) {
+    ResolvedFile resolved = resolveRegularFile(rootId, relativePath);
+    if (resolved == null) {
+      return null;
+    }
+    long size = fileSizeOrThrow(resolved.file());
+    byte[] head = readLeadingBytes(resolved.file(), PREVIEW_MAX_BYTES);
+    boolean wasTruncated = size > head.length;
+    boolean binary = containsNullByte(head, Math.min(head.length, SNIFF_MAX_BYTES));
+    String content = null;
+    if (!binary) {
+      content = decodeUtf8BoundaryAware(head, wasTruncated);
+      if (content == null) {
+        binary = true;
+      }
+    }
+    FileExplorerContent out = new FileExplorerContent();
+    out.setName(resolved.file().getFileName().toString());
+    out.setRelativePath(resolved.safeRel());
+    out.setDirectory(Boolean.FALSE);
+    out.setSize(size);
+    out.setTruncated(wasTruncated);
+    out.setBinary(binary);
+    out.setContentType(probeContentTypeOrNull(resolved.file()));
+    out.setContent(content);
+    return out;
+  }
+
+  @Override
+  public FileExplorerDownload readFileBytes(String rootId, String relativePath) {
+    ResolvedFile resolved = resolveRegularFile(rootId, relativePath);
+    if (resolved == null) {
+      return null;
+    }
+    long size = fileSizeOrThrow(resolved.file());
+    if (size > DOWNLOAD_MAX_BYTES) {
+      throw new WebApplicationException(
+          DOWNLOAD_TOO_LARGE, Response.Status.REQUEST_ENTITY_TOO_LARGE);
+    }
+    byte[] bytes;
+    try {
+      bytes = Files.readAllBytes(resolved.file());
+    } catch (IOException e) {
+      log.warn("Failed to read File Explorer file: {}", e.toString());
+      throw new WebApplicationException(
+          "Failed to read file", e, Response.Status.INTERNAL_SERVER_ERROR);
+    }
+    String contentType = probeContentTypeOrNull(resolved.file());
+    return new FileExplorerDownload(
+        resolved.file().getFileName().toString(),
+        contentType != null ? contentType : "application/octet-stream",
+        bytes);
+  }
+
+  /**
+   * Validate the catalog id and relative path, then resolve to a regular file under the
+   * allow-listed root. Symlinks are resolved with {@code toRealPath} and re-checked so links
+   * escaping the root are rejected; missing paths and directories yield {@code null} (HTTP 404).
+   */
+  private ResolvedFile resolveRegularFile(String rootId, String relativePath) {
+    requireAdmin();
+    if (!isSafeRootId(rootId)) {
+      throw new IllegalArgumentException(INVALID_ROOT);
+    }
+    String safeRel = normalizeSafeRelativePath(relativePath);
+    if (safeRel == null || safeRel.isEmpty()) {
+      throw new IllegalArgumentException(INVALID_PATH);
+    }
+    ConfiguredRoot root = catalog.get().get(rootId);
+    if (root == null) {
+      return null;
+    }
+    Path resolved = resolveUnderRoot(root.directory(), safeRel);
+    if (resolved == null) {
+      throw new IllegalArgumentException(INVALID_PATH);
+    }
+    Path real;
+    try {
+      real = resolved.toRealPath();
+    } catch (IOException e) {
+      return null;
+    }
+    Path rootReal;
+    try {
+      rootReal = root.directory().toRealPath();
+    } catch (IOException e) {
+      return null;
+    }
+    if (!isUnderRoot(rootReal, real)) {
+      throw new IllegalArgumentException(INVALID_PATH);
+    }
+    if (!Files.isRegularFile(real)) {
+      return null;
+    }
+    return new ResolvedFile(real, safeRel);
+  }
+
+  private long fileSizeOrThrow(Path file) {
+    try {
+      return Files.size(file);
+    } catch (IOException e) {
+      log.warn("Failed to size File Explorer file: {}", e.toString());
+      throw new WebApplicationException(
+          "Failed to read file", e, Response.Status.INTERNAL_SERVER_ERROR);
+    }
+  }
+
+  /** Read at most {@code cap} leading bytes without loading the whole file. */
+  static byte[] readLeadingBytes(Path file, int cap) {
+    try (InputStream in = Files.newInputStream(file);
+        ByteArrayOutputStream out = new ByteArrayOutputStream(Math.min(cap, SNIFF_MAX_BYTES))) {
+      byte[] buf = new byte[8192];
+      int remaining = cap;
+      int read;
+      while (remaining > 0 && (read = in.read(buf, 0, Math.min(buf.length, remaining))) != -1) {
+        out.write(buf, 0, read);
+        remaining -= read;
+      }
+      return out.toByteArray();
+    } catch (IOException e) {
+      log.warn("Failed to read File Explorer preview: {}", e.toString());
+      throw new WebApplicationException(
+          "Failed to read file", e, Response.Status.INTERNAL_SERVER_ERROR);
+    }
+  }
+
+  /** True when the sniff window holds a NUL byte (binary signal, not UTF-8 text). */
+  static boolean containsNullByte(byte[] bytes, int sniffLength) {
+    int limit = Math.min(bytes.length, sniffLength);
+    for (int i = 0; i < limit; i++) {
+      if (bytes[i] == 0) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /**
+   * Strict UTF-8 decode of a capped leading window. When the read was truncated at the
+   * preview cap, a multi-byte character split by the cap boundary is trimmed (up to 3
+   * trailing bytes) and retried; a non-truncated window must decode exactly. Anything
+   * else malformed yields {@code null} so the caller falls back to the binary guard.
+   * An empty window decodes to the empty string (never binary).
+   */
+  static String decodeUtf8BoundaryAware(byte[] bytes, boolean truncated) {
+    if (bytes.length == 0) {
+      return "";
+    }
+    int maxTrim = truncated ? 3 : 0;
+    for (int trim = 0; trim <= maxTrim && trim < bytes.length; trim++) {
+      int length = bytes.length - trim;
+      try {
+        return StandardCharsets.UTF_8
+            .newDecoder()
+            .onMalformedInput(CodingErrorAction.REPORT)
+            .onUnmappableCharacter(CodingErrorAction.REPORT)
+            .decode(ByteBuffer.wrap(bytes, 0, length))
+            .toString();
+      } catch (CharacterCodingException e) {
+        continue;
+      }
+    }
+    return null;
+  }
+
+  static String probeContentTypeOrNull(Path file) {
+    try {
+      return Files.probeContentType(file);
+    } catch (IOException | RuntimeException e) {
+      log.debug("Unable to probe content type: {}", e.toString());
+      return null;
+    }
   }
 
   private List<FileExplorerEntry> listImmediateChildren(
@@ -395,4 +588,7 @@ public class FileExplorerAdaptor implements IFileExplorerAdaptor {
   }
 
   record ConfiguredRoot(String id, String displayName, Path directory) {}
+
+  /** A validated relative API path resolved to a regular file under its root. */
+  record ResolvedFile(Path file, String safeRel) {}
 }

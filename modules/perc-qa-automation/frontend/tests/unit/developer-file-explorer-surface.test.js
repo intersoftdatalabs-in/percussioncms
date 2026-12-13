@@ -128,4 +128,16 @@ describe("TEST_IDS", () => {
     assert.equal(TEST_IDS.browse, "developer-fe-browse");
     assert.equal(TEST_IDS.tab, "tab-developer-file-explorer");
   });
+
+  it("covers the read-only preview and download chrome (#8121)", () => {
+    assert.equal(TEST_IDS.openFile, "developer-fe-open-file");
+    assert.equal(TEST_IDS.preview, "developer-fe-preview");
+    assert.equal(TEST_IDS.previewContent, "developer-fe-preview-content");
+    assert.equal(TEST_IDS.previewBinary, "developer-fe-preview-binary");
+    assert.equal(TEST_IDS.previewTruncated, "developer-fe-preview-truncated");
+    assert.equal(TEST_IDS.previewError, "developer-fe-preview-error");
+    assert.equal(TEST_IDS.previewClose, "developer-fe-preview-close");
+    assert.equal(TEST_IDS.download, "developer-fe-download");
+    assert.equal(TEST_IDS.downloadError, "developer-fe-download-error");
+  });
 });
