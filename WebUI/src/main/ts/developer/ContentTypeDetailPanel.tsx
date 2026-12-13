@@ -603,6 +603,60 @@ export function safeContentTypeIconPreviewSrc(rawValue: string): string | null {
   return `/Rhythmyx/${encodedPath}`;
 }
 
+/**
+ * Placeholder shown in place of a specified-icon {@code <img>} preview.
+ *
+ * <p>Why no {@code <img>} (and no reachability probe): the icon file lives on
+ * the server filesystem under {@code rx_resources/images/ContentTypeIcons/}
+ * (deployed there by the widget package install, e.g.
+ * {@code filetypeIconsArchiveList.png} from {@code perc.widget.archiveList}),
+ * but {@code /Rhythmyx/rx_resources/} has no static mapping in the Jetty
+ * packaging, so the file is never web-served (#8109). Any browser request for
+ * it — {@code <img>}, {@code fetch} HEAD/GET alike — fails and the renderer
+ * logs {@code Failed to load resource: 404}, which trips the zero-console
+ * gate on the Developer content-type detail surface. Probing first does not
+ * help: the probe request itself logs the console error. Until static
+ * RxDir serving exists (residual), the panel shows this non-requesting badge
+ * instead of a broken image. Percent-escapes from
+ * {@link safeContentTypeIconPreviewSrc} are decoded for display, so
+ * {@code my%20icon.png} reads as {@code my icon.png}.
+ */
+export function SpecifiedContentTypeIconPreview({ src, alt }: { src: string; alt: string }) {
+  const rawSegment = src.split("/").pop() || src;
+  let fileName = rawSegment;
+  try {
+    fileName = decodeURIComponent(rawSegment);
+  } catch {
+    fileName = rawSegment;
+  }
+  const extension = fileName.includes(".") ? (fileName.split(".").pop() ?? "") : "";
+  return (
+    <span
+      data-testid="developer-ct-icon-preview"
+      role="img"
+      aria-label={alt}
+      title={fileName}
+      style={{
+        display: "inline-flex",
+        alignItems: "center",
+        justifyContent: "center",
+        width: "20px",
+        height: "20px",
+        fontSize: "8px",
+        fontWeight: 600,
+        color: catalogColors.muted,
+        backgroundColor: catalogColors.rowBorder,
+        border: `1px solid ${catalogColors.softBorder}`,
+        borderRadius: "3px",
+        overflow: "hidden",
+        whiteSpace: "nowrap",
+      }}
+    >
+      {extension.toLowerCase()}
+    </span>
+  );
+}
+
 function normalizeDetailLists(d: ContentTypeDetail): ContentTypeDetail {
   return {
     ...d,
@@ -4537,12 +4591,7 @@ export function ContentTypeDetailPanel({
               return null;
             }
             return (
-              <img
-                data-testid="developer-ct-icon-preview"
-                alt={DEV_MSG.CT_ICON_PREVIEW_ALT}
-                src={previewSrc}
-                style={{ width: "20px", height: "20px", objectFit: "contain" }}
-              />
+              <SpecifiedContentTypeIconPreview src={previewSrc} alt={DEV_MSG.CT_ICON_PREVIEW_ALT} />
             );
           })()}
         </div>
