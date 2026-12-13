@@ -160,6 +160,21 @@ public class PSRxResourcesServletTest {
   }
 
   @Test
+  public void doubleSlashAbsolutePathReturns404() throws Exception {
+    stage("rx_resources", "images/a.png", PNG_BYTES);
+    Path realBase = rxDir.getRoot().toPath().toRealPath();
+    String oraclePath = "//" + realBase + "/rx_resources/images/a.png";
+    MockHttpServletResponse response = new MockHttpServletResponse();
+    servletFor(rxDir.getRoot().toPath()).doGet(get("/rx_resources", oraclePath), response);
+    assertEquals(HttpServletResponse.SC_NOT_FOUND, response.getStatus());
+
+    // Portable double-slash shape: rejected by the same guard on every OS.
+    MockHttpServletResponse slashes = new MockHttpServletResponse();
+    servletFor(rxDir.getRoot().toPath()).doGet(get("/rx_resources", "//images/a.png"), slashes);
+    assertEquals(HttpServletResponse.SC_NOT_FOUND, slashes.getStatus());
+  }
+
+  @Test
   public void unnormalizedRxDirStillServes() throws Exception {
     stage("rx_resources", "images/a.png", PNG_BYTES);
     Path dotted = rxDir.getRoot().toPath().resolve(".");

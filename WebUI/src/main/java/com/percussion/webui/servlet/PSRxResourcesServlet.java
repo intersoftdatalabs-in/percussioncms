@@ -163,6 +163,7 @@ public class PSRxResourcesServlet extends HttpServlet {
     String root = segments[0];
     String relative = combined.substring(root.length() + 2);
     if (relative.isEmpty()
+        || relative.startsWith("/")
         || relative.indexOf('\0') >= 0
         || relative.indexOf('\\') >= 0
         || relative.indexOf(':') >= 0) {
