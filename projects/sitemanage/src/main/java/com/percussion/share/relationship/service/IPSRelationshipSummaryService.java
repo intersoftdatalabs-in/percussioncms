@@ -15,6 +15,7 @@
  */
 package com.percussion.share.relationship.service;
 
+import com.percussion.share.relationship.data.PSDependencyDetail;
 import com.percussion.share.relationship.data.PSLocalDependencySummary;
 import com.percussion.share.relationship.data.PSNodeRelationshipSummary;
 import com.percussion.share.relationship.data.PSRelationshipSummary;
@@ -50,6 +51,17 @@ import com.percussion.share.relationship.data.PSTaxonomySummary;
  * @author Kilo (US8 / T092–T104)
  */
 public interface IPSRelationshipSummaryService {
+
+  /**
+   * Dependency dimensions the item-level drill-down ({@link #listDetails}) serves. The six
+   * DependencyViewer rows; {@code aa} lists the items linked from the supplied item through
+   * owned Active Assembly relationships.
+   */
+  java.util.Set<String> DETAIL_DIMENSIONS =
+      java.util.Set.of("outgoing", "incoming", "aa", "taxonomy", "local", "reverse");
+
+  /** Maximum rows returned per dimension by {@link #listDetails}. */
+  int MAX_DETAIL_ROWS = 100;
 
   /**
    * Counts the outgoing relationships for the supplied item, optionally restricted to a single
@@ -100,6 +112,19 @@ public interface IPSRelationshipSummaryService {
    * @return non-null consolidated summary or {@code Optional.empty()} on AuthZ denial.
    */
   java.util.Optional<PSNodeRelationshipSummary> summarise(String itemId);
+
+  /**
+   * Item-level rows for one dependency dimension — the DependencyViewer drill-down (#8114).
+   *
+   * @param itemId the content id or guid-string of the item, never blank.
+   * @param dimension one of {@link #DETAIL_DIMENSIONS}, never blank.
+   * @return non-null detail rows (possibly empty — an empty graph is not an error);
+   *     {@code Optional.empty()} on AuthZ denial / id-resolution failure.
+   * @throws IllegalArgumentException on a blank item id or an unknown dimension so the REST
+   *     façade can translate to HTTP 400.
+   */
+  java.util.Optional<java.util.List<PSDependencyDetail>> listDetails(
+      String itemId, String dimension);
 
   /**
    * Classifies an absent consolidated summary so the REST façade can map HTTP 404 vs 403 (#4751).

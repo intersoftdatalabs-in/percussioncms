@@ -17,11 +17,15 @@ package com.percussion.share.relationship.service.impl;
 
 import com.percussion.assetmanagement.service.IPSWidgetAssetRelationshipService;
 import com.percussion.cms.objectstore.PSRelationshipFilter;
+import com.percussion.design.objectstore.PSRelationship;
 import com.percussion.pagemanagement.service.IPSPageService;
 import com.percussion.services.contentmgr.IPSContentMgr;
 import com.percussion.services.error.PSNotFoundException;
+import com.percussion.share.dao.IPSFolderHelper;
 import com.percussion.share.dao.IPSRelationshipCataloger;
 import com.percussion.share.dao.PSJcrNodeFinder;
+import com.percussion.share.data.PSItemProperties;
+import com.percussion.share.relationship.data.PSDependencyDetail;
 import com.percussion.share.relationship.data.PSLocalDependencySummary;
 import com.percussion.share.relationship.data.PSLocalDependencySummary.PSLocalDependencyLink;
 import com.percussion.share.relationship.data.PSNodeRelationshipSummary;
@@ -38,6 +42,7 @@ import com.percussion.webservices.system.IPSSystemWs;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -100,6 +105,7 @@ public class PSRelationshipSummaryService implements IPSRelationshipSummaryServi
   private final IPSRelationshipCataloger relationshipCataloger;
   private final PSJcrNodeFinder jcrNodeFinder;
   private final IPSWidgetAssetRelationshipService widgetAssetRelationshipService;
+  private final IPSFolderHelper folderHelper;
 
   /**
    * Spring primary ctor. All collaborators are required.
@@ -121,6 +127,8 @@ public class PSRelationshipSummaryService implements IPSRelationshipSummaryServi
    * @param contentMgr JCR content manager used to construct the {@link PSJcrNodeFinder}; required.
    * @param widgetAssetRelationshipService the AA / widget relationship service for local + linked
    *     assets; required.
+   * @param folderHelper resolves dependent ids to operator-facing item properties (title, path,
+   *     type, workflow state) for the drill-down; required.
    */
   @Autowired
   public PSRelationshipSummaryService(
@@ -128,13 +136,15 @@ public class PSRelationshipSummaryService implements IPSRelationshipSummaryServi
       IPSSystemWs systemWs,
       @Qualifier("relationshipCataloger") IPSRelationshipCataloger relationshipCataloger,
       IPSContentMgr contentMgr,
-      IPSWidgetAssetRelationshipService widgetAssetRelationshipService) {
+      IPSWidgetAssetRelationshipService widgetAssetRelationshipService,
+      IPSFolderHelper folderHelper) {
     this(
         idMapper,
         systemWs,
         relationshipCataloger,
         new PSJcrNodeFinder(contentMgr, IPSPageService.PAGE_CONTENT_TYPE, "sys_title"),
-        widgetAssetRelationshipService);
+        widgetAssetRelationshipService,
+        folderHelper);
   }
 
   /**
@@ -149,18 +159,21 @@ public class PSRelationshipSummaryService implements IPSRelationshipSummaryServi
    * @param jcrNodeFinder JCR node finder for the taxonomy / site edges; required.
    * @param widgetAssetRelationshipService the AA / widget relationship service for local + linked
    *     assets; required.
+   * @param folderHelper resolves dependent ids to operator-facing item properties; required.
    */
   PSRelationshipSummaryService(
       IPSIdMapper idMapper,
       IPSSystemWs systemWs,
       @Qualifier("relationshipCataloger") IPSRelationshipCataloger relationshipCataloger,
       PSJcrNodeFinder jcrNodeFinder,
-      IPSWidgetAssetRelationshipService widgetAssetRelationshipService) {
+      IPSWidgetAssetRelationshipService widgetAssetRelationshipService,
+      IPSFolderHelper folderHelper) {
     this.idMapper = idMapper;
     this.systemWs = systemWs;
     this.relationshipCataloger = relationshipCataloger;
     this.jcrNodeFinder = jcrNodeFinder;
     this.widgetAssetRelationshipService = widgetAssetRelationshipService;
+    this.folderHelper = folderHelper;
   }
 
   @Override
@@ -430,6 +443,255 @@ public class PSRelationshipSummaryService implements IPSRelationshipSummaryServi
       }
     }
     return true;
+  }
+
+  @Override
+  public Optional<List<PSDependencyDetail>> listDetails(String itemId, String dimension) {
+    if (itemId == null || itemId.isBlank()) {
+      throw new IllegalArgumentException("itemId is required");
+    }
+    if (dimension == null || !IPSRelationshipSummaryService.DETAIL_DIMENSIONS.contains(dimension)) {
+      throw new IllegalArgumentException("Unknown dependency dimension: " + dimension);
+    }
+    if (!isResolvable(itemId)) return Optional.empty();
+    Optional<List<String>> entries = dependencyEntries(itemId, dimension);
+    if (entries.isEmpty()) return Optional.empty();
+    List<PSDependencyDetail> rows = new ArrayList<>();
+    // Dependents recur across slots, revisions, and owner/linked sources; collapse
+    // repeats so the viewer renders one row per item (duplicate React keys and
+    // Playwright locators otherwise collide on the same content id).
+    Set<String> seen = new HashSet<>();
+    for (String entry : entries.get()) {
+      if (rows.size() >= IPSRelationshipSummaryService.MAX_DETAIL_ROWS) break;
+      PSDependencyDetail row = toDetailRow(dimension, entry);
+      if (row == null) continue;
+      // Unit separator (U+001F) keeps ("ab", "c") distinct from ("a", "bc");
+      // the key never leaves memory.
+      String identity =
+          row.getContentId() > 0
+              ? "id:" + row.getContentId()
+              : "path:" + row.getPath() + "\u001f" + row.getTitle();
+      if (!seen.add(identity)) continue;
+      rows.add(row);
+    }
+    return Optional.of(rows);
+  }
+
+  /**
+   * Dependent references for one drill-down dimension: guid-strings for the relationship dims
+   * (outgoing / incoming / aa / reverse), JCR node paths for taxonomy, asset-id strings for
+   * local. Mirrors the AuthZ contract of the per-dimension summary methods: {@code
+   * Optional.empty()} on id-resolution failure or read-access denial, genuine infrastructure
+   * failures propagate.
+   */
+  private Optional<List<String>> dependencyEntries(String itemId, String dimension) {
+    switch (dimension) {
+      case "outgoing":
+        return findOwnerIds(itemId, PSRelationshipFilter.FILTER_CATEGORY_TRANSLATION);
+      case "incoming":
+        return findDependentIds(
+            itemId, PSRelationshipFilter.FILTER_CATEGORY_ACTIVE_ASSEMBLY);
+      case "reverse": {
+        Optional<List<String>> owners =
+            findOwnerIds(itemId, PSRelationshipFilter.FILTER_CATEGORY_TRANSLATION);
+        if (owners.isEmpty()) return Optional.empty();
+        return Optional.of(withLinkedPages(itemId, owners.get()));
+      }
+      case "aa":
+        return findOwnedActiveAssemblyIds(itemId);
+      case "taxonomy":
+        return taxonomyEntryPaths(itemId);
+      case "local":
+        return localEntryIds(itemId);
+      default:
+        throw new IllegalArgumentException("Unknown dependency dimension: " + dimension);
+    }
+  }
+
+  /**
+   * Taxonomy drill-down entries: bare JCR child names resolved against the queried path —
+   * taxonomy only serves path-style ids — so the caller receives full CMS paths. Entries that
+   * already read as paths pass through untouched.
+   */
+  private Optional<List<String>> taxonomyEntryPaths(String itemId) {
+    Optional<PSTaxonomySummary> tax = summariseTaxonomy(itemId);
+    if (tax.isEmpty()) return Optional.empty();
+    String base = itemId.endsWith("/") ? itemId.substring(0, itemId.length() - 1) : itemId;
+    List<String> paths = new ArrayList<>();
+    for (String node : tax.get().getNodes()) {
+      if (node == null || node.isBlank()) continue;
+      String name = node.trim();
+      paths.add(name.startsWith("/") ? name : base + "/" + name);
+    }
+    return Optional.of(paths);
+  }
+
+  /** Local drill-down entries: linked asset ids for the supplied page / template. */
+  private Optional<List<String>> localEntryIds(String itemId) {
+    Optional<PSLocalDependencySummary> loc = summariseLocal(itemId);
+    if (loc.isEmpty()) return Optional.empty();
+    List<String> ids = new ArrayList<>();
+    for (PSLocalDependencySummary.PSLocalDependencyLink link : loc.get().getLinks()) {
+      if (link != null && link.getTargetId() != null && !link.getTargetId().isBlank()) {
+        ids.add(link.getTargetId());
+      }
+    }
+    return Optional.of(ids);
+  }
+
+  /**
+   * Owner ids plus linked-page parents for the drill-down {@code reverse} dimension. Mirrors the
+   * {@link #summariseReverse} trap: a missing/unreadable linked-pages side degrades to the
+   * owners; genuine infrastructure failures propagate.
+   */
+  private List<String> withLinkedPages(String itemId, List<String> owners) {
+    List<String> ids = new ArrayList<>(owners);
+    try {
+      Set<String> linked = widgetAssetRelationshipService.getLinkedPages(itemId);
+      if (linked != null) ids.addAll(linked);
+    } catch (PSValidationException | PSNotFoundException e) {
+      log.debug("Linked-pages lookup unavailable for {}: {}", itemId, e.getMessage());
+    } catch (RuntimeException e) {
+      if (isAccessDenied(e) || isMissing(e)) {
+        log.debug(
+            "Linked-pages lookup found no resolvable item for {}: {}", itemId, e.getMessage());
+      } else {
+        throw e;
+      }
+    }
+    return ids;
+  }
+
+  /**
+   * One drill-down row for a dependent reference. Taxonomy entries are JCR node paths and
+   * resolve via {@code findItemProperties(path)}; every other dimension carries an id that
+   * resolves via {@code findItemPropertiesById}. Unresolvable rows are skipped (debug-logged)
+   * so one unreadable dependent never blanks the whole dimension — the same per-row leniency
+   * the search surface applies.
+   */
+  private PSDependencyDetail toDetailRow(String dimension, String entry) {
+    if (entry == null || entry.isBlank()) return null;
+    try {
+      PSItemProperties props =
+          "taxonomy".equals(dimension)
+              ? folderHelper.findItemProperties(entry.trim())
+              : folderHelper.findItemPropertiesById(entry.trim());
+      if (props == null) return null;
+      String title = firstNonBlank(props.getSummary(), props.getName(), "");
+      return new PSDependencyDetail(
+          dimension,
+          safeContentId(props.getId()),
+          title,
+          props.getPath(),
+          props.getType(),
+          props.getStatus());
+    } catch (Exception e) {
+      log.debug("Dependency detail row unresolvable for {} ({}): {}", entry, dimension, e.getMessage());
+      return null;
+    }
+  }
+
+  private int safeContentId(String id) {
+    if (id == null || id.isBlank()) return 0;
+    try {
+      return idMapper.getContentId(id);
+    } catch (RuntimeException e) {
+      return 0;
+    }
+  }
+
+  private static String firstNonBlank(String... values) {
+    if (values != null) {
+      for (String value : values) {
+        if (value != null && !value.isBlank()) return value;
+      }
+    }
+    return "";
+  }
+
+  /**
+   * Owned Active Assembly dependents for the drill-down {@code aa} dimension: the items linked
+   * from the supplied item through owned AA relationships (the server-side counterpart of the
+   * host-known AA-link count).
+   */
+  private Optional<List<String>> findOwnedActiveAssemblyIds(String itemId) {
+    int contentId;
+    try {
+      contentId = idMapper.getContentId(itemId);
+    } catch (RuntimeException e) {
+      log.debug("Could not resolve id {}: {}", itemId, e.getMessage());
+      return Optional.empty();
+    }
+    PSRelationshipFilter filter = new PSRelationshipFilter();
+    filter.setOwnerId(contentId);
+    final List<PSRelationship> loaded;
+    try {
+      loaded = systemWs.loadRelationships(filter);
+    } catch (Exception e) {
+      if (isAccessDenied(e) || isMissing(e)) {
+        log.debug(
+            "Active Assembly lookup found no resolvable item for {}: {}", itemId, e.getMessage());
+        return Optional.empty();
+      }
+      if (e instanceof RuntimeException re) throw re;
+      throw new IllegalStateException(e);
+    }
+    List<String> ids = new ArrayList<>();
+    if (loaded != null) {
+      for (PSRelationship rel : loaded) {
+        if (rel == null || rel.getConfig() == null) continue;
+        if (!rel.getConfig().isActiveAssemblyRelationship()) continue;
+        if (rel.getDependent() == null) continue;
+        try {
+          ids.add(idMapper.getString(rel.getDependent()));
+        } catch (RuntimeException e) {
+          log.debug("Skipping unresolvable AA dependent for {}: {}", itemId, e.getMessage());
+        }
+      }
+    }
+    return Optional.of(ids);
+  }
+
+  /**
+   * Owner-side ids with the same failure contract as {@link #summariseFromCataloger}: {@code
+   * Optional.empty()} on resolution failure / access denial, genuine failures propagate.
+   */
+  private Optional<List<String>> findOwnerIds(String itemId, String category) {
+    try {
+      List<String> rows = relationshipCataloger.findOwners(itemId, category, null, null);
+      return Optional.of(rows == null ? List.of() : rows);
+    } catch (RuntimeException e) {
+      if (isAccessDenied(e) || isMissing(e)) {
+        log.debug(
+            "Relationship summary lookup found no resolvable item for {} ({}): {}",
+            itemId,
+            category,
+            e.getMessage());
+        return Optional.empty();
+      }
+      log.warn(
+          "Relationship summary lookup failed for {} ({}): {}", itemId, category, e.getMessage());
+      throw e;
+    }
+  }
+
+  /** Dependent-side ids with the same failure contract as {@link #findOwnerIds}. */
+  private Optional<List<String>> findDependentIds(String itemId, String category) {
+    try {
+      return Optional.of(findDependentsByCategory(itemId, category));
+    } catch (RuntimeException e) {
+      if (isAccessDenied(e) || isMissing(e)) {
+        log.debug(
+            "Relationship summary lookup found no resolvable item for {} ({}): {}",
+            itemId,
+            category,
+            e.getMessage());
+        return Optional.empty();
+      }
+      log.warn(
+          "Relationship summary lookup failed for {} ({}): {}", itemId, category, e.getMessage());
+      throw e;
+    }
   }
 
   /**

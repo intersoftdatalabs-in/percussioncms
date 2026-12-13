@@ -10,10 +10,12 @@
 
 import { describe, expect, it, vi, afterEach } from "vitest";
 import {
+  fetchDependencyDetails,
   fetchNodeSummary,
   fetchOutgoing,
   fetchRelationshipEdges,
   isActiveAssemblyRelationship,
+  isDependencyDetailDimension,
   relatedItemOpenTarget,
   relationshipMoveEnds,
   removeAllOwnedRelationshipEdges,
@@ -357,5 +359,121 @@ describe("relationshipsApi", () => {
         dependentId: 0,
       }),
     ).toEqual({ kind: "no_content" });
+  });
+});
+
+describe("fetchDependencyDetails (#8114)", () => {
+  const ROW = {
+    dimension: "outgoing",
+    contentId: 9,
+    title: "Page Nine",
+    path: "/Sites/Foo/Home",
+    type: "percPage",
+    state: "Draft",
+  };
+
+  it("returns rows from the wrapped wire envelope", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(
+        async () =>
+          new Response(
+            JSON.stringify({ PSDependencyDetailList: { items: [ROW] } }),
+            { status: 200 },
+          ),
+      ),
+    );
+    await expect(fetchDependencyDetails("42", "outgoing")).resolves.toEqual([
+      ROW,
+    ]);
+  });
+
+  it("accepts the flat items shape", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(
+        async () =>
+          new Response(JSON.stringify({ items: [ROW] }), { status: 200 }),
+      ),
+    );
+    await expect(fetchDependencyDetails("42", "incoming")).resolves.toEqual([
+      ROW,
+    ]);
+  });
+
+  it("accepts the live Jettison shapes (empty string, element wrap)", async () => {
+    // Observed on the H2 QA cell: an empty graph serializes as
+    // {"PSDependencyDetailList":""} (BadgerFish empty complex element).
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(
+        async () =>
+          new Response(JSON.stringify({ PSDependencyDetailList: "" }), {
+            status: 200,
+          }),
+      ),
+    );
+    await expect(fetchDependencyDetails("1", "outgoing")).resolves.toEqual(
+      [],
+    );
+    // BadgerFish wraps each list element in its element name.
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(
+        async () =>
+          new Response(
+            JSON.stringify({
+              PSDependencyDetailList: {
+                items: [{ PSDependencyDetail: ROW }],
+              },
+            }),
+            { status: 200 },
+          ),
+      ),
+    );
+    await expect(fetchDependencyDetails("42", "outgoing")).resolves.toEqual([
+      ROW,
+    ]);
+  });
+
+  it("throws RelationshipSummaryAuthError on 403 and 404", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => new Response("denied", { status: 403 })),
+    );
+    await expect(
+      fetchDependencyDetails("private", "reverse"),
+    ).rejects.toBeInstanceOf(RelationshipSummaryAuthError);
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => new Response("missing", { status: 404 })),
+    );
+    await expect(
+      fetchDependencyDetails("999", "taxonomy"),
+    ).rejects.toMatchObject({ status: 404 });
+  });
+
+  it("rejects an unknown dimension without a network round-trip", async () => {
+    const spy = vi.fn(async () => new Response("{}", { status: 200 }));
+    vi.stubGlobal("fetch", spy);
+    await expect(
+      fetchDependencyDetails("42", "bogus" as never),
+    ).rejects.toMatchObject({ status: 400 });
+    expect(spy).not.toHaveBeenCalled();
+  });
+
+  it("validates the six served dimensions", () => {
+    for (const dim of [
+      "outgoing",
+      "incoming",
+      "aa",
+      "taxonomy",
+      "local",
+      "reverse",
+    ]) {
+      expect(isDependencyDetailDimension(dim)).toBe(true);
+    }
+    expect(isDependencyDetailDimension("bogus")).toBe(false);
+    expect(isDependencyDetailDimension(undefined)).toBe(false);
   });
 });

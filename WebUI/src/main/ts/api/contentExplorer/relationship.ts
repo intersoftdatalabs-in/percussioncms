@@ -94,6 +94,36 @@ export interface PSExplorerRelationshipList {
   items: PSExplorerRelationshipEdge[];
 }
 
+/**
+ * One item-level drill-down row for a dependency dimension (#8114).
+ *
+ * <p>Mirror of {@code com.percussion.share.relationship.data.PSDependencyDetail}
+ * (rest module). The wire envelope is {@code {"PSDependencyDetailList": {"items": [...]}}}
+ * (Jackson {@code @JsonRootName}); the live wire speaks Jettison BadgerFish
+ * ({@code {"PSDependencyDetailList": ""}} for an empty graph, per-element
+ * {@code PSDependencyDetail} wrappers for rows). The client accepts the
+ * envelope, the BadgerFish shapes, and the flat {@code {items: [...]}} shape
+ * used by unit-test stubs.
+ */
+export interface PSDependencyDetail {
+  /** Dependency dimension this row belongs to. */
+  dimension: string;
+  /** CMS content id of the dependent item. 0 when the row is a bare path. */
+  contentId: number;
+  /** Display title (item name / summary fallback). */
+  title: string;
+  /** Full finder path of the dependent item (Reveal navigates to its parent). */
+  path: string;
+  /** Content type label. */
+  type: string;
+  /** Workflow state name. Empty when the item exposes none. */
+  state: string;
+}
+
+export interface PSDependencyDetailList {
+  items: PSDependencyDetail[];
+}
+
 export const RELATIONSHIP_DIMENSIONS: readonly RelationshipDimension[] = [
   "outgoing",
   "incoming",

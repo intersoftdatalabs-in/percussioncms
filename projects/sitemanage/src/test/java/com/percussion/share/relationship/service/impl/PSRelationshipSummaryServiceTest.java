@@ -26,8 +26,13 @@ import static org.mockito.Mockito.when;
 import com.percussion.assetmanagement.service.IPSWidgetAssetRelationshipService;
 import com.percussion.cms.objectstore.PSRelationshipFilter;
 import com.percussion.design.objectstore.PSLocator;
+import com.percussion.design.objectstore.PSRelationship;
+import com.percussion.design.objectstore.PSRelationshipConfig;
+import com.percussion.share.dao.IPSFolderHelper;
 import com.percussion.share.dao.IPSRelationshipCataloger;
 import com.percussion.share.dao.PSJcrNodeFinder;
+import com.percussion.share.data.PSItemProperties;
+import com.percussion.share.relationship.data.PSDependencyDetail;
 import com.percussion.share.relationship.data.PSNodeRelationshipSummary;
 import com.percussion.share.relationship.service.IPSRelationshipSummaryService;
 import com.percussion.share.relationship.service.RelationshipSummaryAbsence;
@@ -60,6 +65,7 @@ class PSRelationshipSummaryServiceTest {
   @Mock private IPSRelationshipCataloger relationshipCataloger;
   @Mock private PSJcrNodeFinder jcrNodeFinder;
   @Mock private IPSWidgetAssetRelationshipService widgetAssetRelationshipService;
+  @Mock private IPSFolderHelper folderHelper;
 
   private IPSRelationshipSummaryService service;
 
@@ -76,7 +82,8 @@ class PSRelationshipSummaryServiceTest {
             systemWs,
             relationshipCataloger,
             jcrNodeFinder,
-            widgetAssetRelationshipService);
+            widgetAssetRelationshipService,
+            folderHelper);
   }
 
   @Test
@@ -392,6 +399,205 @@ class PSRelationshipSummaryServiceTest {
     assertFalse(PSRelationshipSummaryService.isMissing(new RuntimeException("jcr down")));
   }
 
+  @Test
+  void listDetailsOutgoingResolvesRows() throws Exception {
+    stubGuid("42");
+    when(relationshipCataloger.findOwners(
+            org.mockito.ArgumentMatchers.eq("42"),
+            org.mockito.ArgumentMatchers.eq(PSRelationshipFilter.FILTER_CATEGORY_TRANSLATION),
+            any(),
+            any()))
+        .thenReturn(List.of("dep-1"));
+    when(folderHelper.findItemPropertiesById("dep-1"))
+        .thenReturn(itemProps("dep-1", "Page One", "/Sites/Foo", "percPage", "Draft"));
+    when(idMapper.getContentId("dep-1")).thenReturn(9);
+
+    Optional<List<PSDependencyDetail>> out = service.listDetails("42", "outgoing");
+
+    assertTrue(out.isPresent());
+    assertEquals(1, out.get().size());
+    PSDependencyDetail row = out.get().get(0);
+    assertEquals("outgoing", row.getDimension());
+    assertEquals(9, row.getContentId());
+    assertEquals("Page One", row.getTitle());
+    assertEquals("/Sites/Foo", row.getPath());
+    assertEquals("percPage", row.getType());
+    assertEquals("Draft", row.getState());
+  }
+
+  @Test
+  void listDetailsRejectsBlankIdAndUnknownDimension() {
+    assertThrows(IllegalArgumentException.class, () -> service.listDetails(null, "outgoing"));
+    assertThrows(IllegalArgumentException.class, () -> service.listDetails("  ", "outgoing"));
+    assertThrows(IllegalArgumentException.class, () -> service.listDetails("42", "bogus"));
+    assertThrows(IllegalArgumentException.class, () -> service.listDetails("42", null));
+  }
+
+  @Test
+  void listDetailsEmptyOnDenial() {
+    when(idMapper.getGuid("private")).thenThrow(new RuntimeException("access denied"));
+
+    assertFalse(service.listDetails("private", "outgoing").isPresent());
+  }
+
+  @Test
+  void listDetailsSkipsUnresolvableRows() throws Exception {
+    stubGuid("42");
+    when(relationshipCataloger.findOwners(anyString(), anyString(), any(), any()))
+        .thenReturn(List.of("good", "bad"));
+    when(folderHelper.findItemPropertiesById("good"))
+        .thenReturn(itemProps("good", "Good Page", "/Sites/Good", "percPage", "Live"));
+    when(folderHelper.findItemPropertiesById("bad"))
+        .thenThrow(new RuntimeException("gone"));
+    when(idMapper.getContentId("good")).thenReturn(7);
+
+    Optional<List<PSDependencyDetail>> out = service.listDetails("42", "outgoing");
+
+    assertTrue(out.isPresent());
+    assertEquals(1, out.get().size());
+    assertEquals("Good Page", out.get().get(0).getTitle());
+  }
+
+  @Test
+  void listDetailsTaxonomyResolvesByPath() throws Exception {
+    com.percussion.services.contentmgr.IPSNode node = stubNode("child-1");
+    when(jcrNodeFinder.find(anyString(), org.mockito.ArgumentMatchers.<Map<String, String>>any()))
+        .thenReturn(List.of(node));
+    // Nodes are bare JCR child names; the service joins them against the
+    // queried path before resolving properties.
+    when(folderHelper.findItemProperties("/Sites/Foo/child-1"))
+        .thenReturn(itemProps("1-101-5", "Child One", "/Sites/Foo/child-1", "folder", ""));
+
+    Optional<List<PSDependencyDetail>> out = service.listDetails("/Sites/Foo", "taxonomy");
+
+    assertTrue(out.isPresent());
+    assertEquals(1, out.get().size());
+    assertEquals("taxonomy", out.get().get(0).getDimension());
+    assertEquals("Child One", out.get().get(0).getTitle());
+    assertEquals("/Sites/Foo/child-1", out.get().get(0).getPath());
+  }
+
+  @Test
+  void listDetailsDeduplicatesRepeatedDependents() throws Exception {
+    stubGuid("42");
+    // The same dependent recurs across slots and owner/linked sources; the
+    // viewer must render one row per item (duplicate React keys collide).
+    when(relationshipCataloger.findOwners(anyString(), anyString(), any(), any()))
+        .thenReturn(List.of("dep-1", "dep-1", "dep-1"));
+    when(folderHelper.findItemPropertiesById("dep-1"))
+        .thenReturn(itemProps("dep-1", "Page One", "/Sites/Foo", "percPage", "Draft"));
+    when(idMapper.getContentId("dep-1")).thenReturn(9);
+
+    Optional<List<PSDependencyDetail>> out = service.listDetails("42", "outgoing");
+
+    assertTrue(out.isPresent());
+    assertEquals(1, out.get().size());
+    assertEquals(9, out.get().get(0).getContentId());
+  }
+
+  @Test
+  void listDetailsLocalResolvesLinks() throws Exception {
+    stubGuid("page-1");
+    Set<String> local = new HashSet<>();
+    local.add("a1");
+    when(widgetAssetRelationshipService.getLocalAssets("page-1")).thenReturn(local);
+    when(widgetAssetRelationshipService.getLinkedAssets("page-1"))
+        .thenReturn(Collections.emptySet());
+    when(folderHelper.findItemPropertiesById("a1"))
+        .thenReturn(itemProps("a1", "Asset One", "/Assets", "percAsset", "Live"));
+    when(idMapper.getContentId("a1")).thenReturn(11);
+
+    Optional<List<PSDependencyDetail>> out = service.listDetails("page-1", "local");
+
+    assertTrue(out.isPresent());
+    assertEquals(1, out.get().size());
+    assertEquals("local", out.get().get(0).getDimension());
+    assertEquals(11, out.get().get(0).getContentId());
+  }
+
+  @Test
+  void listDetailsReverseIncludesLinkedPages() throws Exception {
+    IPSGuid guid = org.mockito.Mockito.mock(IPSGuid.class);
+    when(idMapper.getGuid("777")).thenReturn(guid);
+    when(relationshipCataloger.findOwners(
+            org.mockito.ArgumentMatchers.eq("777"),
+            org.mockito.ArgumentMatchers.eq(PSRelationshipFilter.FILTER_CATEGORY_TRANSLATION),
+            any(),
+            any()))
+        .thenReturn(List.of("d1"));
+    Set<String> linked = new HashSet<>();
+    linked.add("p1");
+    when(widgetAssetRelationshipService.getLinkedPages("777")).thenReturn(linked);
+    when(folderHelper.findItemPropertiesById("d1"))
+        .thenReturn(itemProps("d1", "Owner One", "/Sites/A", "percPage", "Draft"));
+    when(folderHelper.findItemPropertiesById("p1"))
+        .thenReturn(itemProps("p1", "Parent One", "/Sites/B", "percPage", "Live"));
+    when(idMapper.getContentId("d1")).thenReturn(21);
+    when(idMapper.getContentId("p1")).thenReturn(22);
+
+    Optional<List<PSDependencyDetail>> out = service.listDetails("777", "reverse");
+
+    assertTrue(out.isPresent());
+    assertEquals(2, out.get().size());
+  }
+
+  @Test
+  void listDetailsAaFiltersActiveAssembly() throws Exception {
+    stubGuid("42");
+    when(idMapper.getContentId("42")).thenReturn(42);
+    PSRelationship aaRel = org.mockito.Mockito.mock(PSRelationship.class);
+    PSRelationshipConfig aaConfig = org.mockito.Mockito.mock(PSRelationshipConfig.class);
+    when(aaConfig.isActiveAssemblyRelationship()).thenReturn(true);
+    when(aaRel.getConfig()).thenReturn(aaConfig);
+    when(aaRel.getDependent()).thenReturn(new PSLocator(9, 1));
+    PSRelationship otherRel = org.mockito.Mockito.mock(PSRelationship.class);
+    PSRelationshipConfig otherConfig = org.mockito.Mockito.mock(PSRelationshipConfig.class);
+    when(otherConfig.isActiveAssemblyRelationship()).thenReturn(false);
+    when(otherRel.getConfig()).thenReturn(otherConfig);
+    when(otherRel.getDependent()).thenReturn(new PSLocator(10, 1));
+    when(systemWs.loadRelationships(
+            org.mockito.ArgumentMatchers.any(
+                com.percussion.cms.objectstore.PSRelationshipFilter.class)))
+        .thenReturn(List.of(aaRel, otherRel));
+    when(idMapper.getString(org.mockito.ArgumentMatchers.any(PSLocator.class)))
+        .thenReturn("dep-9");
+    when(folderHelper.findItemPropertiesById("dep-9"))
+        .thenReturn(itemProps("dep-9", "Slot Item", "/Sites/S", "percPage", "Draft"));
+    when(idMapper.getContentId("dep-9")).thenReturn(9);
+
+    Optional<List<PSDependencyDetail>> out = service.listDetails("42", "aa");
+
+    assertTrue(out.isPresent());
+    assertEquals(1, out.get().size());
+    assertEquals("aa", out.get().get(0).getDimension());
+    assertEquals(9, out.get().get(0).getContentId());
+  }
+
+  @Test
+  void listDetailsCapsRowsAtMax() throws Exception {
+    stubGuid("bulk");
+    List<String> many = new java.util.ArrayList<>();
+    for (int i = 0; i < 150; i++) {
+      many.add("dep-" + i);
+    }
+    when(relationshipCataloger.findOwners(anyString(), anyString(), any(), any()))
+        .thenReturn(many);
+    java.util.concurrent.atomic.AtomicInteger seq = new java.util.concurrent.atomic.AtomicInteger(1);
+    when(folderHelper.findItemPropertiesById(anyString()))
+        .thenAnswer(
+            invocation -> {
+              String id = invocation.getArgument(0);
+              return itemProps(id, "Bulk " + id, "/Sites/Bulk", "percPage", "Draft");
+            });
+    when(idMapper.getContentId(anyString())).thenAnswer(invocation -> seq.getAndIncrement());
+
+    Optional<List<PSDependencyDetail>> out = service.listDetails("bulk", "outgoing");
+
+    assertTrue(out.isPresent());
+    assertEquals(
+        IPSRelationshipSummaryService.MAX_DETAIL_ROWS, out.get().size());
+  }
+
   /**
    * The live #6130 signal: {@code PSContentDesignWs.getItemGuid} throws {@code "Failed to get
    * locator for item id=..."} wrapping a cause that reports the requested design object {@code
@@ -407,6 +613,17 @@ class PSRelationshipSummaryServiceTest {
   }
 
   // ---- helpers ----
+
+  private PSItemProperties itemProps(
+      String id, String name, String path, String type, String status) {
+    PSItemProperties props = new PSItemProperties();
+    props.setId(id);
+    props.setName(name);
+    props.setPath(path);
+    props.setType(type);
+    props.setStatus(status);
+    return props;
+  }
 
   private IPSGuid stubGuid(String id) {
     IPSGuid guid = org.mockito.Mockito.mock(IPSGuid.class);

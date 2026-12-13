@@ -34,6 +34,8 @@
  */
 import { del, post } from "../client";
 import type {
+  PSDependencyDetail,
+  PSDependencyDetailList,
   PSExplorerRelationshipEdge,
   PSExplorerRelationshipList,
   PSLocalDependencySummary,
@@ -217,6 +219,91 @@ export async function fetchRelationshipEdges(
     signal,
   );
   return unwrapEdges(raw);
+}
+
+/** Dimensions the item-level drill-down endpoint serves (#8114). */
+export const DEPENDENCY_DETAIL_DIMENSIONS = [
+  "outgoing",
+  "incoming",
+  "aa",
+  "taxonomy",
+  "local",
+  "reverse",
+] as const;
+
+export type DependencyDetailDimension =
+  (typeof DEPENDENCY_DETAIL_DIMENSIONS)[number];
+
+export function isDependencyDetailDimension(
+  value: unknown,
+): value is DependencyDetailDimension {
+  return (
+    typeof value === "string" &&
+    (DEPENDENCY_DETAIL_DIMENSIONS as readonly string[]).includes(value)
+  );
+}
+
+function unwrapDependencyDetailRow(raw: unknown): PSDependencyDetail {
+  const rec =
+    raw && typeof raw === "object" ? (raw as Record<string, unknown>) : {};
+  // Jettison BadgerFish wraps each list element in its element name on the
+  // live wire; stubs use the flat shape. Accept both.
+  const body =
+    rec.PSDependencyDetail && typeof rec.PSDependencyDetail === "object"
+      ? (rec.PSDependencyDetail as Record<string, unknown>)
+      : rec;
+  const contentId = Number(body.contentId ?? 0);
+  return {
+    dimension: String(body.dimension ?? ""),
+    contentId: Number.isFinite(contentId) ? contentId : 0,
+    title: String(body.title ?? ""),
+    path: String(body.path ?? ""),
+    type: String(body.type ?? ""),
+    state: String(body.state ?? ""),
+  };
+}
+
+function asRowArray(value: unknown): unknown[] {
+  if (Array.isArray(value)) return value;
+  // BadgerFish collapses a single-element list to a bare object.
+  if (value && typeof value === "object") return [value];
+  return [];
+}
+
+function unwrapDependencyDetails(raw: unknown): PSDependencyDetail[] {
+  if (!raw || typeof raw !== "object") {
+    return [];
+  }
+  const record = raw as Record<string, unknown>;
+  const body =
+    record.PSDependencyDetailList &&
+    typeof record.PSDependencyDetailList === "object"
+      ? (record.PSDependencyDetailList as Record<string, unknown>)
+      : record;
+  return asRowArray(body.items).map(unwrapDependencyDetailRow);
+}
+
+/**
+ * Item-level drill-down for one dependency dimension (#8114): the actual dependent
+ * items (title, path, type, workflow state) behind a DependencyViewer row.
+ * 403/404 surface as {@link RelationshipSummaryAuthError} (auth / missing inline
+ * notices); other failures carry the HTTP status.
+ */
+export async function fetchDependencyDetails(
+  itemId: string,
+  dimension: DependencyDetailDimension,
+  signal?: AbortSignal,
+): Promise<PSDependencyDetail[]> {
+  if (!isDependencyDetailDimension(dimension)) {
+    throw Object.assign(new Error("Unknown dependency dimension"), {
+      status: 400,
+    });
+  }
+  const raw = await fetchOne<PSDependencyDetailList | Record<string, unknown>>(
+    `${BASE_PATH}/${encodeURIComponent(itemId)}/details/${dimension}`,
+    signal,
+  );
+  return unwrapDependencyDetails(raw);
 }
 
 export async function addRelationshipEdge(

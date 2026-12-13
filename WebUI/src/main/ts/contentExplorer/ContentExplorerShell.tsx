@@ -372,6 +372,7 @@ import { copySelectedItemGuid } from "./copyItemGuid";
 import { openMobilePreview } from "./mobilePreview";
 import {
   isFolderIdLookupPath,
+  parentExplorerPath,
   resolveFolderPathFromSelection,
 } from "./folderPath";
 import {
@@ -412,7 +413,10 @@ import {
   useDialogEscape,
 } from "../architecture/useDialogEscape";
 import { RelationshipsView } from "./views/RelationshipsView";
-import { DependencyViewer } from "./views/DependencyViewer";
+import {
+  DependencyViewer,
+  type DependencyDetailTarget,
+} from "./views/DependencyViewer";
 import type { PSNodeRelationshipSummary } from "../api/contentExplorer/relationship";
 import {
   buildWorkflowTransitionMenu,
@@ -3040,6 +3044,38 @@ function ContentExplorerShellInner({
 
   const handleSearchReveal = useCallback((result: PSItemProperties) => {
     const folder = result.folderPath;
+    if (folder) {
+      setSelection({ folderPath: folder, item: null });
+      setShowSearch(false);
+      setViewRun(null);
+      setSelectedViewKey(null);
+    }
+  }, []);
+
+  /**
+   * DependencyViewer drill-down Open / Reveal (#8114). Open reuses the editor
+   * entry the search flow uses (recent + EditorHost); Reveal browses the
+   * parent folder of the row's full finder path and clears the panel state,
+   * mirroring the search Reveal flow.
+   */
+  const handleDependencyOpen = useCallback(
+    (row: DependencyDetailTarget) => {
+      if (!(row.contentId > 0)) return;
+      const item: PSPathItem = {
+        id: String(row.contentId),
+        name: row.title || row.path,
+        path: parentExplorerPath(row.path) ?? "",
+        type: row.type,
+      };
+      recordRecentOpen(item);
+      openInEditor(item);
+    },
+    [recordRecentOpen],
+  );
+
+  const handleDependencyReveal = useCallback((row: DependencyDetailTarget) => {
+    const folder =
+      parentExplorerPath(row.path) ?? (row.path.trim() === "" ? "" : row.path);
     if (folder) {
       setSelection({ folderPath: folder, item: null });
       setShowSearch(false);
@@ -5790,6 +5826,8 @@ function ContentExplorerShellInner({
                 folderPath: selection.folderPath ?? undefined,
               }}
               loadServerSummary={loadDependencySummary}
+              onOpenItem={handleDependencyOpen}
+              onRevealItem={handleDependencyReveal}
             />
           </section>
         )}

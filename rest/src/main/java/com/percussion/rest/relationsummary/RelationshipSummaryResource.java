@@ -15,6 +15,7 @@
  */
 package com.percussion.rest.relationsummary;
 
+import com.percussion.share.relationship.data.PSDependencyDetailList;
 import com.percussion.share.relationship.data.PSExplorerRelationshipCreate;
 import com.percussion.share.relationship.data.PSExplorerRelationshipEdge;
 import com.percussion.share.relationship.data.PSExplorerRelationshipList;
@@ -43,7 +44,8 @@ import org.springframework.beans.factory.annotation.Autowired;
 
 /**
  * REST surface (US8 / T098) for the modern Content Explorer's DependencyViewer and
- * RelationshipsView. Five typed GET endpoints + one consolidated summary endpoint:
+ * RelationshipsView. Five typed GET endpoints + one consolidated summary endpoint +
+ * one item-level drill-down endpoint (#8114):
  *
  * <pre>
  *   GET /Rhythmyx/rest/content-explorer/relationships/{itemId}/outgoing
@@ -52,6 +54,7 @@ import org.springframework.beans.factory.annotation.Autowired;
  *   GET /Rhythmyx/rest/content-explorer/relationships/{itemId}/local
  *   GET /Rhythmyx/rest/content-explorer/relationships/{itemId}/reverse
  *   GET /Rhythmyx/rest/content-explorer/relationships/{itemId}/summary
+ *   GET /Rhythmyx/rest/content-explorer/relationships/{itemId}/details/{dimension}
  * </pre>
  *
  * <p>All endpoints are read-only (GETs are CSRF-exempt). AuthZ is enforced server-side by the
@@ -185,6 +188,30 @@ public class RelationshipSummaryResource {
       @Parameter(name = "itemId", required = true) @PathParam("itemId") String itemId) {
     URI base = uriInfo == null ? null : uriInfo.getBaseUri();
     PSNodeRelationshipSummary body = adaptor.summary(base, itemId);
+    return Response.ok(body).build();
+  }
+
+  @GET
+  @Path("/{itemId}/details/{dimension}")
+  @Produces(MediaType.APPLICATION_JSON)
+  @Operation(
+      summary = "Item-level drill-down for one dependency dimension",
+      description =
+          "Lists the actual dependent items (title, path, type, workflow state) for one"
+              + " dependency dimension of the supplied item. Powers the DependencyViewer"
+              + " expand + Open / Reveal navigation (#8114).")
+  @ApiResponse(responseCode = "200", description = "OK — detail rows returned (possibly empty)")
+  @ApiResponse(responseCode = "400", description = "Blank item id or unknown dimension")
+  @ApiResponse(responseCode = "403", description = "Caller cannot read the item")
+  @ApiResponse(responseCode = "404", description = "Item was not found")
+  public Response details(
+      @Parameter(name = "itemId", required = true) @PathParam("itemId") String itemId,
+      @Parameter(name = "dimension", required = true) @PathParam("dimension") String dimension) {
+    if (itemId == null || itemId.isBlank()) {
+      throw new jakarta.ws.rs.WebApplicationException("itemId is required", 400);
+    }
+    URI base = uriInfo == null ? null : uriInfo.getBaseUri();
+    PSDependencyDetailList body = adaptor.listDetails(base, itemId, dimension);
     return Response.ok(body).build();
   }
 

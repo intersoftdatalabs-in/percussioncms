@@ -15,6 +15,7 @@
  */
 package com.percussion.rest.relationsummary;
 
+import com.percussion.share.relationship.data.PSDependencyDetailList;
 import com.percussion.share.relationship.data.PSExplorerRelationshipCreate;
 import com.percussion.share.relationship.data.PSExplorerRelationshipEdge;
 import com.percussion.share.relationship.data.PSExplorerRelationshipList;
@@ -51,6 +52,12 @@ public interface IRelationshipSummaryAdaptor {
   PSRelationshipSummary reverse(URI baseURI, String itemId);
 
   PSNodeRelationshipSummary summary(URI baseURI, String itemId);
+
+  /**
+   * Item-level rows for one dependency dimension (#8114). Throws 400 on a blank item id or an
+   * unknown dimension, 403/404 when the item cannot be read or resolved.
+   */
+  PSDependencyDetailList listDetails(URI baseURI, String itemId, String dimension);
 
   /** Removable relationships owned by the item. Throws 400/403/404. */
   PSExplorerRelationshipList listEdges(URI baseURI, String itemId);

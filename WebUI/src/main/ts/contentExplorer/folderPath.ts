@@ -217,6 +217,28 @@ export function resolveFolderPathFromSelection(
 }
 
 /**
+ * Parent folder of a CMS item path (#8114).
+ *
+ * <p>CMS paths always use {@code /} (not OS file separators); the last segment is the
+ * item name. Used by DependencyViewer Reveal to browse the folder that holds a
+ * drill-down row.</p>
+ *
+ * @returns parent folder starting with {@code /}, or {@code null} when the path has no parent
+ */
+export function parentExplorerPath(
+  path: string | null | undefined,
+): string | null {
+  const normalized = normalizeExplorerFolderPath(path);
+  if (normalized == null) return null;
+  const stripped =
+    normalized === "/" ? normalized : normalized.replace(/\/+$/, "");
+  if (stripped === "/" || stripped.length === 0) return null;
+  const slash = stripped.lastIndexOf("/");
+  if (slash <= 0) return null;
+  return stripped.slice(0, slash);
+}
+
+/**
  * Whether {@code path} is a real CMS folder that pathmanagement
  * {@code GET …/path/item/{path}} can resolve.
  *
