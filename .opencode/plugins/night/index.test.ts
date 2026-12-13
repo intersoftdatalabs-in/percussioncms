@@ -98,6 +98,11 @@ test("applyGooglePlanFallbacks switches google-ai-plan agents to muse spark / mu
   assert.deepEqual(store.get("pr-follow-up")?.model, { providerID: "anthropic", id: "claude-sonnet-5-5" })
   assert.ok("pr-cluster" in GOOGLE_PLAN_FALLBACK_MODELS)
   assert.ok("erlang-fix" in GOOGLE_PLAN_FALLBACK_MODELS)
+  assert.deepEqual(GOOGLE_PLAN_FALLBACK_MODELS["work-deepseek"], {
+    providerID: "opencode-go",
+    id: "deepseek-v4.1-flash",
+    variant: "high",
+  })
 })
 
 test("applyNightDefaults tracks primary vs fallback work model env vars", () => {
