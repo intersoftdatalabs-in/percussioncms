@@ -29630,28 +29630,6 @@ Osparade ändringar av '{1}' kan gå förlorade.</seg></tuv></tu>
       <tuv xml:lang="en-us"><seg>Clear filter</seg></tuv><tuv xml:lang="lou"><seg>Netwayé filter</seg></tuv></tu>
     <tu tuid="perc.ui.explorer@No items match the current filter">
       <tuv xml:lang="en-us"><seg>No items match the current filter</seg></tuv><tuv xml:lang="lou"><seg>Non items match la aktwèl filter</seg></tuv></tu>
-    <tu tuid="perc.ui.explorer@Drag and drop status">
-      <tuv xml:lang="en-us"><seg>Drag and drop status</seg></tuv><tuv xml:lang="lou"><seg>Drag épi drop status</seg></tuv></tu>
-    <tu tuid="perc.ui.explorer@That drop would not move anything: the item is already in this folder">
-      <tuv xml:lang="en-us"><seg>That drop would not move anything: the item is already in this folder</seg></tuv><tuv xml:lang="lou"><seg>Sa drop would pa déplasé anything: la item sé already nan sa-a dòsyé</seg></tuv></tu>
-    <tu tuid="perc.ui.explorer@That drop would not copy anything: the item is already in this folder">
-      <tuv xml:lang="en-us"><seg>That drop would not copy anything: the item is already in this folder</seg></tuv><tuv xml:lang="lou"><seg>Sa drop would pa kopi anything: la item sé already nan sa-a dòsyé</seg></tuv></tu>
-    <tu tuid="perc.ui.explorer@Cannot move a folder into itself or one of its subfolders: {path}">
-      <tuv xml:lang="en-us"><seg>Cannot move a folder into itself or one of its subfolders: {path}</seg></tuv><tuv xml:lang="lou"><seg>Cannot déplasé yon dòsyé into itself oswa one a its subfolders: {path}</seg></tuv></tu>
-    <tu tuid="perc.ui.explorer@Cannot copy a folder into itself or one of its subfolders: {path}">
-      <tuv xml:lang="en-us"><seg>Cannot copy a folder into itself or one of its subfolders: {path}</seg></tuv><tuv xml:lang="lou"><seg>Cannot kopi yon dòsyé into itself oswa one a its subfolders: {path}</seg></tuv></tu>
-    <tu tuid="perc.ui.explorer@You do not have permission to add items to {path}">
-      <tuv xml:lang="en-us"><seg>You do not have permission to add items to {path}</seg></tuv><tuv xml:lang="lou"><seg>To do pa have pèrmisyon a ajouté items a {path}</seg></tuv></tu>
-    <tu tuid="perc.ui.explorer@Nothing to drop">
-      <tuv xml:lang="en-us"><seg>Nothing to drop</seg></tuv><tuv xml:lang="lou"><seg>Nothing a drop</seg></tuv></tu>
-    <tu tuid="perc.ui.explorer@Uploaded {count} file(s) to {path}">
-      <tuv xml:lang="en-us"><seg>Uploaded {count} file(s) to {path}</seg></tuv><tuv xml:lang="lou"><seg>Uploaded {count} fiché(s) a {path}</seg></tuv></tu>
-    <tu tuid="perc.ui.explorer@Uploaded {count} file(s) to {path}; some files failed and were not uploaded">
-      <tuv xml:lang="en-us"><seg>Uploaded {count} file(s) to {path}; some files failed and were not uploaded</seg></tuv><tuv xml:lang="lou"><seg>Uploaded {count} fiché(s) a {path}; some fiché-yé échouvé épi té pa uploaded</seg></tuv></tu>
-    <tu tuid="perc.ui.explorer@No files were uploaded">
-      <tuv xml:lang="en-us"><seg>No files were uploaded</seg></tuv><tuv xml:lang="lou"><seg>Non fiché-yé té uploaded</seg></tuv></tu>
-    <tu tuid="perc.ui.explorer@Upload failed for: {details}">
-      <tuv xml:lang="en-us"><seg>Upload failed for: {details}</seg></tuv><tuv xml:lang="lou"><seg>Téléversé échouvé pou: {details}</seg></tuv></tu>
     <tu tuid="perc.ui.explorer@Comfortable">
       <tuv xml:lang="en-us"><seg>Comfortable</seg></tuv>
     <tuv xml:lang="lou"><seg>Comfortable</seg></tuv><tuv xml:lang="de"><seg>Komfortabel</seg></tuv></tu>
