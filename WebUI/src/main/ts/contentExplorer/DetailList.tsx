@@ -1570,6 +1570,7 @@ export function DetailList({
                     id: source.id,
                     name: source.name,
                     path: source.path,
+                    folderPath: source.folderPath,
                     type: source.type,
                     category: source.category,
                   }));

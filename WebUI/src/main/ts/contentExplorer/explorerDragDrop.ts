@@ -57,6 +57,8 @@ export interface ExplorerDragItem {
   id?: string | null;
   name?: string | null;
   path?: string | null;
+  /** Repository form of the item path when the server provides one. */
+  folderPath?: string | null;
   type?: string | null;
   category?: string | null;
 }
@@ -110,6 +112,7 @@ export function serializeExplorerItemDrag(
       id: item.id ?? "",
       name: item.name ?? "",
       path: item.path ?? "",
+      folderPath: item.folderPath ?? "",
       type: item.type ?? "",
       category: item.category ?? "",
     })),
@@ -121,6 +124,8 @@ function toDragItem(record: Record<string, unknown>): ExplorerDragItem {
     id: record.id != null ? String(record.id) : null,
     name: record.name != null ? String(record.name) : null,
     path: record.path != null ? String(record.path) : null,
+    folderPath:
+      record.folderPath != null ? String(record.folderPath) : null,
     type: record.type != null ? String(record.type) : null,
     category: record.category != null ? String(record.category) : null,
   };
@@ -280,22 +285,35 @@ export function validateExplorerDrop(
     return { ok: false, reason: "readOnly" };
   }
   for (const item of list) {
-    const sourceKey = normalizeExplorerDropPathKey(item.path);
     const copy = target.copy === true;
-    // A folder dropped onto itself or one of its descendants (the
-    // itself case reads as a descendant rejection, naming the target).
-    // Copy or move alike: a folder cannot contain itself.
+    // Both naming forms of the item: the finder path rows render and
+    // the repository folderPath the server may carry. Finder
+    // ({@code /Assets/…}) and repository ({@code //Folders/$System$/…})
+    // forms of the same folder never match as raw strings, so every
+    // check below runs against each known form (#8110 live-H2 finding:
+    // dropping an asset onto its own repository-form parent must
+    // reject, not POST a conflicting move).
+    const forms = [item.path, item.folderPath]
+      .map((p) => String(p ?? "").trim())
+      .filter((p) => p.length > 0)
+      .map((p) => normalizeExplorerDropPathKey(p));
+    const selfHit = forms.some((form) => form === targetKey);
+    const parentHit = forms.some(
+      (form) => parentExplorerDropPath(form) === targetKey,
+    );
+    const descendantHit = forms.some(
+      (form) => targetKey === form || targetKey.startsWith(`${form}/`),
+    );
     if (isFolder(asPathItem(item))) {
-      if (
-        targetKey === sourceKey ||
-        targetKey.startsWith(`${sourceKey}/`)
-      ) {
+      // A folder cannot contain itself under either naming form, copy
+      // or move alike.
+      if (descendantHit) {
         return { ok: false, reason: "descendant" };
       }
       // A plain move onto the folder's own parent would not move
       // anything; a copy there is an in-place duplicate (the server
       // uniquifies) and is allowed.
-      if (!copy && parentExplorerDropPath(item.path) === targetKey) {
+      if (!copy && parentHit) {
         return { ok: false, reason: "self" };
       }
       continue;
@@ -303,10 +321,10 @@ export function validateExplorerDrop(
     // A file dropped onto its own row target would not move anything.
     // A plain move onto its own parent folder is the same no-op; a copy
     // there is an in-place duplicate and is allowed.
-    if (sourceKey === targetKey) {
+    if (selfHit) {
       return { ok: false, reason: "self" };
     }
-    if (!copy && parentExplorerDropPath(item.path) === targetKey) {
+    if (!copy && parentHit) {
       return { ok: false, reason: "self" };
     }
   }

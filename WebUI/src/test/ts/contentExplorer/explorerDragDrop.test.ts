@@ -53,8 +53,8 @@ describe("explorerDragDrop (#8110)", () => {
       { [EXPLORER_ITEMS_DRAG_MIME]: serializeExplorerItemDrag(items) },
     );
     expect(parseExplorerItemDrag(data)).toEqual([
-      { id: "a", name: "alpha", path: "/Assets/alpha", type: "file", category: "" },
-      { id: "b", name: "beta", path: "/Assets/beta", type: "page", category: "" },
+      { id: "a", name: "alpha", path: "/Assets/alpha", folderPath: "", type: "file", category: "" },
+      { id: "b", name: "beta", path: "/Assets/beta", folderPath: "", type: "page", category: "" },
     ]);
   });
 
@@ -204,6 +204,55 @@ describe("explorerDragDrop (#8110)", () => {
     expect(formatExplorerDropRejection("self", "/Assets", true)).toContain(
       "would not copy anything",
     );
+  });
+
+  it("rejects drops across finder and repository naming forms", () => {
+    // Live H2 rows carry a finder path plus a repository folderPath;
+    // the open folder after double-click resolves to the repository
+    // form, so the self check must see both (#8110 live finding).
+    const asset = [
+      {
+        path: "/Assets/qa8110s/qa8110a",
+        folderPath: "//Folders/$System$/Assets/qa8110s/qa8110a",
+        type: "file",
+        category: "asset",
+      },
+    ];
+    expect(
+      validateExplorerDrop(asset, {
+        targetPath: "//Folders/$System$/Assets/qa8110s",
+      }),
+    ).toEqual({ ok: false, reason: "self" });
+    expect(
+      validateExplorerDrop(asset, { targetPath: "/Assets/qa8110s" }),
+    ).toEqual({ ok: false, reason: "self" });
+    expect(
+      validateExplorerDrop(asset, {
+        targetPath: "//Folders/$System$/Assets/qa8110s",
+        copy: true,
+      }),
+    ).toEqual({ ok: true });
+    const folder = [
+      {
+        path: "/Assets/qa8110s",
+        folderPath: "//Folders/$System$/Assets/qa8110s",
+        type: "folder",
+        category: "folder",
+      },
+    ];
+    expect(
+      validateExplorerDrop(folder, {
+        targetPath: "//Folders/$System$/Assets/qa8110s",
+      }),
+    ).toEqual({ ok: false, reason: "descendant" });
+    expect(
+      validateExplorerDrop(folder, {
+        targetPath: "//Folders/$System$/Assets/qa8110s/sub",
+      }),
+    ).toEqual({ ok: false, reason: "descendant" });
+    expect(
+      validateExplorerDrop(folder, { targetPath: "/Assets" }),
+    ).toEqual({ ok: false, reason: "self" });
   });
 
   it("allows copies onto the source's own parent but not plain moves", () => {

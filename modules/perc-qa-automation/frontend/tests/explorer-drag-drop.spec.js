@@ -92,11 +92,14 @@ async function getStatus(request, url) {
 /**
  * Synthesize an HTML5 drop in-page. The source row is located by its
  * visible name (detail-row testids are id-keyed and not predictable from
- * seeded REST data). Returns the evaluate diagnosis string.
+ * seeded REST data); the tree drop target is located by its
+ * {@code data-node-name} (tree testids carry the server path form, which
+ * may be repository-style rather than finder-style). Returns the evaluate
+ * diagnosis string.
  */
 async function syntheticDrop(page, opts) {
   return page.evaluate(
-    ({ sourceRowText, targetTestId, mime, payload, fileName, copy }) => {
+    ({ sourceRowText, targetNodeName, mime, payload, fileName, copy }) => {
       const rows = Array.from(
         document.querySelectorAll('[data-testid^="detail-row-"]'),
       );
@@ -104,9 +107,9 @@ async function syntheticDrop(page, opts) {
         rows.find((row) =>
           String(row.textContent ?? "").includes(sourceRowText),
         ) ?? document.querySelector('[data-testid="detail-list"]');
-      const host = document.querySelector(
-        `[data-testid="${targetTestId}"]`,
-      );
+      const host = Array.from(
+        document.querySelectorAll('[data-testid^="tree-node-"]'),
+      ).find((el) => el.getAttribute("data-node-name") === targetNodeName);
       if (!source || !host) {
         return `missing source=${!!source} target=${!!host}`;
       }
@@ -218,11 +221,9 @@ test.describe("Explorer drag-and-drop move/copy and file upload (#8110)", () => 
         timeout: 20_000,
       });
 
-      // Open the seeded source folder so the asset row is genuinely
-      // rendered before the synthetic drag starts.
-      const srcNode = page.locator(`[data-testid="tree-node-/Assets/${srcName}"]`).first();
-      await expect(srcNode).toBeVisible({ timeout: 20_000 });
-      await srcNode.click({ force: true });
+      // Open the seeded source folder (double-click the list row) so the
+      // asset row is genuinely rendered before the synthetic drag starts.
+      await list.getByText(srcName, { exact: true }).dblclick();
       await expect(list.getByText(asset.name, { exact: true })).toBeVisible({
         timeout: 20_000,
       });
@@ -235,7 +236,7 @@ test.describe("Explorer drag-and-drop move/copy and file upload (#8110)", () => 
       );
       const diag = await syntheticDrop(page, {
         sourceRowText: asset.name,
-        targetTestId: `tree-node-${dstFolder.path}`,
+        targetNodeName: dstName,
         mime: EXPLORER_ITEMS_MIME,
         payload: dragPayload([asset]),
         copy: false,
@@ -328,11 +329,9 @@ test.describe("Explorer drag-and-drop move/copy and file upload (#8110)", () => 
         timeout: 20_000,
       });
 
-      // Open the seeded source folder so the asset row is genuinely
-      // rendered before the synthetic drag starts.
-      const srcNode = page.locator(`[data-testid="tree-node-/Assets/${srcName}"]`).first();
-      await expect(srcNode).toBeVisible({ timeout: 20_000 });
-      await srcNode.click({ force: true });
+      // Open the seeded source folder (double-click the list row) so the
+      // asset row is genuinely rendered before the synthetic drag starts.
+      await list.getByText(srcName, { exact: true }).dblclick();
       await expect(list.getByText(asset.name, { exact: true })).toBeVisible({
         timeout: 20_000,
       });
@@ -345,7 +344,7 @@ test.describe("Explorer drag-and-drop move/copy and file upload (#8110)", () => 
       );
       await syntheticDrop(page, {
         sourceRowText: asset.name,
-        targetTestId: `tree-node-${dstFolder.path}`,
+        targetNodeName: dstName,
         mime: EXPLORER_ITEMS_MIME,
         payload: dragPayload([asset]),
         copy: true,
@@ -416,27 +415,41 @@ test.describe("Explorer drag-and-drop move/copy and file upload (#8110)", () => 
         timeout: 20_000,
       });
 
-      // Open the seeded folder itself so the list shows the asset row and
-      // the list background targets /Assets/<srcName> — the asset's own
-      // parent. Dropping the asset there must be rejected as a no-op.
-      const srcNode = page.locator(`[data-testid="tree-node-/Assets/${srcName}"]`).first();
-      await expect(srcNode, `seeded ${srcName} must appear in the tree`).toBeVisible({
-        timeout: 20_000,
-      });
-      await srcNode.click({ force: true });
+      // Open the seeded folder itself (double-click the list row) so the
+      // list shows the asset row and the list background targets the
+      // asset's own parent. Dropping the asset there must be rejected.
+      await list.getByText(srcName, { exact: true }).dblclick();
       await expect(list.getByText(asset.name, { exact: true })).toBeVisible({
         timeout: 20_000,
       });
 
       // Drop onto the list background: the target is the open folder itself.
+      // The payload mirrors a production dragstart: the row path comes
+      // from the same listing as the open folder, so the parent matches
+      // exactly and validation must reject the drop as a no-op.
       const diag = await page.evaluate(
-        ({ mime, payload }) => {
+        ({ mime, assetName }) => {
           const listEl = document.querySelector('[data-testid="detail-list"]');
           if (!listEl) {
             return "missing detail-list";
           }
+          const folderPath =
+            listEl.getAttribute("data-folder-path") || "";
+          const itemPath = `${folderPath.replace(/\/+$/, "")}/${assetName}`;
           const dt = new DataTransfer();
-          dt.setData(mime, payload);
+          dt.setData(
+            mime,
+            JSON.stringify([
+              {
+                id: "",
+                name: assetName,
+                path: itemPath,
+                folderPath: "",
+                type: "percFileAsset",
+                category: "asset",
+              },
+            ]),
+          );
           listEl.dispatchEvent(
             new DragEvent("dragover", {
               bubbles: true,
@@ -453,7 +466,7 @@ test.describe("Explorer drag-and-drop move/copy and file upload (#8110)", () => 
           );
           return `dropped=${dropped}`;
         },
-        { mime: EXPLORER_ITEMS_MIME, payload: dragPayload([asset]) },
+        { mime: EXPLORER_ITEMS_MIME, assetName: asset.name },
       );
       expect(diag).toContain("dropped=");
 
@@ -509,12 +522,15 @@ test.describe("Explorer drag-and-drop move/copy and file upload (#8110)", () => 
         { timeout: 30_000 },
       );
       const fileName = `qa8110drop${stamp}.txt`;
-      await syntheticDrop(page, {
+      const diag = await syntheticDrop(page, {
         sourceRowText: dstName,
-        targetTestId: `tree-node-${dstFolder.path}`,
+        targetNodeName: dstName,
         fileName,
         copy: false,
       });
+      expect(diag, `synthetic file drop diagnosis: ${diag}`).toContain(
+        "dropped=true",
+      );
       const uploadResp = await uploadRespPromise;
       expect(
         uploadResp.ok(),
