@@ -312,6 +312,7 @@ import {
   EXPLORER_DROP_ERROR_BACKGROUND,
   EXPLORER_DROP_STATUS_TEXT,
   EXPLORER_DROP_SUCCESS_BACKGROUND,
+  EXPLORER_NEUTRAL_BACKGROUND,
   explorerUploadAssetTypeForFile,
   formatExplorerDropRejection,
   runExplorerDropCopy,
@@ -445,10 +446,17 @@ export function bulkConfirmLiveProps(outcome: BulkConfirmOutcome): {
     return {
       role: "status",
       live: "polite",
-      background: outcome === "success" ? "#ecfdf5" : "#f1f5f9",
+      background:
+        outcome === "success"
+          ? EXPLORER_DROP_SUCCESS_BACKGROUND
+          : EXPLORER_NEUTRAL_BACKGROUND,
     };
   }
-  return { role: "alert", live: "assertive", background: "#fef2f2" };
+  return {
+    role: "alert",
+    live: "assertive",
+    background: EXPLORER_DROP_ERROR_BACKGROUND,
+  };
 }
 
 export interface ContentExplorerShellProps {
@@ -4864,8 +4872,11 @@ function ContentExplorerShellInner({
           style={{
             gridColumn: "1 / -1",
             padding: "8px 12px",
-            background: multiCopyStatus.outcome === "success" ? "#ecfdf5" : "#fef2f2",
-            color: "#0f172a",
+            background:
+              multiCopyStatus.outcome === "success"
+                ? EXPLORER_DROP_SUCCESS_BACKGROUND
+                : EXPLORER_DROP_ERROR_BACKGROUND,
+            color: EXPLORER_DROP_STATUS_TEXT,
           }}
         >
           {multiCopyStatus.text}
@@ -4906,8 +4917,11 @@ function ContentExplorerShellInner({
           style={{
             gridColumn: "1 / -1",
             padding: "8px 12px",
-            background: multiMoveStatus.outcome === "success" ? "#ecfdf5" : "#fef2f2",
-            color: "#0f172a",
+            background:
+              multiMoveStatus.outcome === "success"
+                ? EXPLORER_DROP_SUCCESS_BACKGROUND
+                : EXPLORER_DROP_ERROR_BACKGROUND,
+            color: EXPLORER_DROP_STATUS_TEXT,
           }}
         >
           {multiMoveStatus.text}
@@ -4960,7 +4974,7 @@ function ContentExplorerShellInner({
                 padding: "8px 12px",
                 background: bulkConfirmLiveProps(multiRecycleStatus.outcome)
                   .background,
-                color: "#0f172a",
+                color: EXPLORER_DROP_STATUS_TEXT,
               }
             : { gridColumn: "1 / -1" }
         }
@@ -5016,7 +5030,7 @@ function ContentExplorerShellInner({
                 padding: "8px 12px",
                 background: bulkConfirmLiveProps(multiPurgeStatus.outcome)
                   .background,
-                color: "#0f172a",
+                color: EXPLORER_DROP_STATUS_TEXT,
               }
             : { gridColumn: "1 / -1" }
         }
@@ -5063,8 +5077,8 @@ function ContentExplorerShellInner({
             ? {
                 gridColumn: "1 / -1",
                 padding: "8px 12px",
-                background: "#f1f5f9",
-                color: "#0f172a",
+                background: EXPLORER_NEUTRAL_BACKGROUND,
+                color: EXPLORER_DROP_STATUS_TEXT,
               }
             : { gridColumn: "1 / -1" }
         }
@@ -5110,8 +5124,8 @@ function ContentExplorerShellInner({
             ? {
                 gridColumn: "1 / -1",
                 padding: "8px 12px",
-                background: "#f1f5f9",
-                color: "#0f172a",
+                background: EXPLORER_NEUTRAL_BACKGROUND,
+                color: EXPLORER_DROP_STATUS_TEXT,
               }
             : { gridColumn: "1 / -1" }
         }
@@ -5139,8 +5153,8 @@ function ContentExplorerShellInner({
             ? {
                 gridColumn: "1 / -1",
                 padding: "8px 12px",
-                background: "#f1f5f9",
-                color: "#0f172a",
+                background: EXPLORER_NEUTRAL_BACKGROUND,
+                color: EXPLORER_DROP_STATUS_TEXT,
               }
             : { gridColumn: "1 / -1" }
         }
@@ -5180,7 +5194,7 @@ function ContentExplorerShellInner({
                 padding: "8px 12px",
                 background: bulkConfirmLiveProps(multiRestoreStatus.outcome)
                   .background,
-                color: "#0f172a",
+                color: EXPLORER_DROP_STATUS_TEXT,
               }
             : { gridColumn: "1 / -1" }
         }

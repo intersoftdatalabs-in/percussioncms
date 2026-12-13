@@ -22,6 +22,7 @@ import {
   EXPLORER_DROP_STATUS_TEXT,
   EXPLORER_DROP_SUCCESS_BACKGROUND,
   EXPLORER_ITEMS_DRAG_MIME,
+  EXPLORER_NEUTRAL_BACKGROUND,
   explorerDragOverAccepts,
   explorerDropHasItemTypes,
   explorerDropIsCopy,
@@ -469,6 +470,9 @@ describe("explorerDragDrop (#8110)", () => {
     );
     expect(EXPLORER_DROP_ERROR_BACKGROUND).toContain(
       "var(--color-danger-surface, #fef2f2)",
+    );
+    expect(EXPLORER_NEUTRAL_BACKGROUND).toContain(
+      "var(--color-surface-alt, #f1f5f9)",
     );
     expect(EXPLORER_DROP_STATUS_TEXT).toContain("var(--color-text, #0f172a)");
   });
