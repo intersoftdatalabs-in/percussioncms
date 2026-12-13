@@ -94,18 +94,48 @@ test.describe("Developer Database Explorer schema + preview (#8120 / #1690)", ()
         : (tablesBody.DatabaseExplorerTable ?? tablesBody.tables ?? []);
       const list = Array.isArray(tables) ? tables : [tables];
       expect(list.length, "H2 repository catalog must list tables").toBeGreaterThan(0);
-      const first = list[0];
-      expect(first.name).toMatch(/^[A-Za-z][A-Za-z0-9_$#]{0,127}$/);
 
-      const schemaParam = first.schema ? `?schema=${encodeURIComponent(first.schema)}` : "";
+      // Find a table with at least one row for a non-vacuous preview assertion.
+      let previewTable = null;
+      let preview = null;
+      const candidates = list.filter((t) => t && typeof t.name === "string").slice(0, 8);
+      expect(candidates.length).toBeGreaterThan(0);
+      for (const candidate of candidates) {
+        const candSchema = candidate.schema
+          ? `?schema=${encodeURIComponent(candidate.schema)}`
+          : "";
+        const candRes = await request.get(
+          `${rest}/${dsId}/tables/${encodeURIComponent(candidate.name)}/preview?limit=5${candSchema ? `&${candSchema.slice(1)}` : ""}`,
+          { headers },
+        );
+        expect(candRes.status()).toBe(200);
+        const candBody = await candRes.json();
+        const cand =
+          candBody.DatabaseExplorerPreview ??
+          candBody.databaseExplorerPreview ??
+          candBody;
+        const candRows = cand.rows ?? cand.row ?? [];
+        const rowsArr = Array.isArray(candRows) ? candRows : [candRows];
+        if (rowsArr.length > 0) {
+          previewTable = candidate;
+          preview = cand;
+          break;
+        }
+      }
+      expect(previewTable, "at least one catalog table must have rows").not.toBeNull();
+      expect(previewTable.name).toMatch(/^[A-Za-z][A-Za-z0-9_$#]{0,127}$/);
+
+      const schemaParam = previewTable.schema
+        ? `?schema=${encodeURIComponent(previewTable.schema)}`
+        : "";
       const colsRes = await request.get(
-        `${rest}/${dsId}/tables/${encodeURIComponent(first.name)}/columns${schemaParam}`,
+        `${rest}/${dsId}/tables/${encodeURIComponent(previewTable.name)}/columns${schemaParam}`,
         { headers },
       );
       expect(colsRes.status(), "columns must be 200").toBe(200);
       const colsBody = await colsRes.json();
-      // Live CXF/Jackson wraps the document root (WRAP_ROOT_VALUE); the sitemanage
-      // mapper honors JAXB singular element names for the preview DTO.
+      // Live CXF/Jackson wraps the document root (WRAP_ROOT_VALUE); collections
+      // use the element-named envelope; tolerate single-object collapse.
       const colsRoot =
         colsBody.DatabaseExplorerColumn ?? colsBody.databaseExplorerColumn ?? colsBody;
       const colsListRaw = colsRoot.columns ?? colsRoot;
@@ -116,24 +146,16 @@ test.describe("Developer Database Explorer schema + preview (#8120 / #1690)", ()
         expect(typeof col.primaryKey).toBe("boolean");
       }
 
-      const previewRes = await request.get(
-        `${rest}/${dsId}/tables/${encodeURIComponent(first.name)}/preview?limit=5${schemaParam ? `&${schemaParam.slice(1)}` : ""}`,
-        { headers },
-      );
-      expect(previewRes.status(), "preview must be 200").toBe(200);
-      const previewBody = await previewRes.json();
-      // Live CXF/Jackson wraps the document root (WRAP_ROOT_VALUE).
-      const preview =
-        previewBody.DatabaseExplorerPreview ??
-        previewBody.databaseExplorerPreview ??
-        previewBody;
+      // Live CXF/Jackson wraps the document root (WRAP_ROOT_VALUE); the sitemanage
+      // mapper honors JAXB singular element names for the preview DTO.
       const previewCols = preview.columns ?? preview.column ?? [];
       const previewRows = preview.rows ?? preview.row ?? [];
       expect(Array.isArray(previewCols)).toBe(true);
       expect(Array.isArray(previewRows)).toBe(true);
       expect(previewCols.length, "preview must name columns").toBeGreaterThan(0);
+      expect(previewRows.length).toBeGreaterThan(0);
       expect(previewRows.length).toBeLessThanOrEqual(5);
-      const previewRaw = JSON.stringify(previewBody);
+      const previewRaw = JSON.stringify(preview);
       expect(previewRaw.toLowerCase().includes("jdbc:")).toBe(false);
 
       const unknownRes = await request.get(`${rest}/${dsId}/tables/DBX_NO_SUCH_TABLE_xyz/columns`, {
@@ -191,52 +213,80 @@ test.describe("Developer Database Explorer schema + preview (#8120 / #1690)", ()
 
       const openTable = page.locator(`[data-testid="${TEST_IDS.openTable}"]`).first();
       await expect(openTable).toBeVisible();
-      const tableName = ((await openTable.getAttribute("data-dbx-name")) || "").trim();
-      expect(tableName.length).toBeGreaterThan(0);
-      const escapedTable = tableName.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-      const columnsRe = new RegExp(
-        `/services/databaseexplorer/${dsId}/tables/${escapedTable}/columns(?:[/?#]|$)`,
-        "i",
-      );
-      const columnsGet = page.waitForResponse(
-        (r) => columnsRe.test(r.url()) && r.request().method() === "GET",
-        { timeout: 30_000 },
-      );
-      await page
-        .locator(catalogOpenByExactName(TEST_IDS.openTable, "data-dbx-name", tableName))
-        .click();
-      const columnsResp = await columnsGet;
-      expect(columnsResp.status(), "columns status").toBe(200);
 
-      const detail = page.locator(`[data-testid="${TEST_IDS.tableDetail}"]`);
-      await expect(detail).toBeVisible({ timeout: 20_000 });
-      await expect(detail).toHaveAttribute("data-dbx-name", tableName);
-      await expect(
-        page.locator(`[data-testid="${TEST_IDS.columnsTable}"]`),
-      ).toBeVisible({ timeout: 20_000 });
-      await expect(
-        page.locator('[data-testid="developer-dbx-column-name"]').first(),
-      ).toBeVisible();
-
-      const previewButton = page.locator(`[data-testid="${TEST_IDS.previewButton}"]`);
-      await expect(previewButton).toBeVisible();
+      // Walk tables until one yields a non-empty preview (proves the rows branch;
+      // seed tables like CONTENTADHOCUSERS may be empty).
+      const tableCount = await page.locator(`[data-testid="${TEST_IDS.openTable}"]`).count();
+      expect(tableCount).toBeGreaterThan(0);
       const escapedDs = dsId.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-      const previewRe = new RegExp(
-        `/services/databaseexplorer/${escapedDs}/tables/${escapedTable}/preview(?:[/?#]|$)`,
-        "i",
-      );
-      const previewGet = page.waitForResponse(
-        (r) => previewRe.test(r.url()) && r.request().method() === "GET",
-        { timeout: 30_000 },
-      );
-      await previewButton.click();
-      const previewResp = await previewGet;
-      expect(previewResp.status(), "preview status").toBe(200);
+      let detailName = "";
+      let sawRows = false;
+      for (let i = 0; i < Math.min(tableCount, 10) && !sawRows; i++) {
+        const opener = page.locator(`[data-testid="${TEST_IDS.openTable}"]`).nth(i);
+        const tableName = ((await opener.getAttribute("data-dbx-name")) || "").trim();
+        expect(tableName.length).toBeGreaterThan(0);
+        const escapedTable = tableName.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+        const columnsRe = new RegExp(
+          `/services/databaseexplorer/${dsId}/tables/${escapedTable}/columns(?:[/?#]|$)`,
+          "i",
+        );
+        const columnsGet = page.waitForResponse(
+          (r) => columnsRe.test(r.url()) && r.request().method() === "GET",
+          { timeout: 30_000 },
+        );
+        await page
+          .locator(catalogOpenByExactName(TEST_IDS.openTable, "data-dbx-name", tableName))
+          .click();
+        const columnsResp = await columnsGet;
+        expect(columnsResp.status(), `columns status for ${tableName}`).toBe(200);
 
-      const previewTable = page.locator(`[data-testid="${TEST_IDS.previewTable}"]`);
-      const previewEmpty = page.locator(`[data-testid="${TEST_IDS.previewEmpty}"]`);
-      await expect(previewTable.or(previewEmpty).first()).toBeVisible({
-        timeout: 20_000,
+        const detail = page.locator(`[data-testid="${TEST_IDS.tableDetail}"]`);
+        await expect(detail).toBeVisible({ timeout: 20_000 });
+        await expect(detail).toHaveAttribute("data-dbx-name", tableName);
+        await expect(
+          page.locator(`[data-testid="${TEST_IDS.columnsTable}"]`),
+        ).toBeVisible({ timeout: 20_000 });
+        await expect(
+          page.locator('[data-testid="developer-dbx-column-name"]').first(),
+        ).toBeVisible();
+
+        const previewButton = page.locator(`[data-testid="${TEST_IDS.previewButton}"]`);
+        await expect(previewButton).toBeVisible();
+        const previewRe = new RegExp(
+          `/services/databaseexplorer/${escapedDs}/tables/${escapedTable}/preview(?:[/?#]|$)`,
+          "i",
+        );
+        const previewGet = page.waitForResponse(
+          (r) => previewRe.test(r.url()) && r.request().method() === "GET",
+          { timeout: 30_000 },
+        );
+        await previewButton.click();
+        const previewResp = await previewGet;
+        expect(previewResp.status(), `preview status for ${tableName}`).toBe(200);
+
+        const previewTable = page.locator(`[data-testid="${TEST_IDS.previewTable}"]`);
+        const previewEmpty = page.locator(`[data-testid="${TEST_IDS.previewEmpty}"]`);
+        await expect(previewTable.or(previewEmpty).first()).toBeVisible({
+          timeout: 20_000,
+        });
+        if (await previewTable.isVisible()) {
+          detailName = tableName;
+          sawRows = true;
+        } else {
+          await page.locator(`[data-testid="${TEST_IDS.backTables}"]`).click();
+          await expect(
+            page.locator(`[data-testid="${TEST_IDS.tablesTable}"]`),
+          ).toBeVisible({ timeout: 20_000 });
+        }
+      }
+      expect(sawRows, "at least one catalog table must render preview rows").toBe(true);
+
+      // Live proof screenshot (C5): table detail with schema grid + bounded preview rows.
+      const shotDetail = page.locator(`[data-testid="${TEST_IDS.tableDetail}"]`);
+      await expect(shotDetail).toHaveAttribute("data-dbx-name", detailName);
+      await page.screenshot({
+        path: "test-results/live-proof-8120-db-explorer-schema-preview.png",
+        fullPage: true,
       });
 
       await page.locator(`[data-testid="${TEST_IDS.backTables}"]`).click();
