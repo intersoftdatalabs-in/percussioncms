@@ -25,11 +25,14 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.percussion.apibridge.FileExplorerAdaptor.ConfiguredRoot;
+import com.percussion.rest.fileexplorer.FileExplorerContent;
+import com.percussion.rest.fileexplorer.FileExplorerDownload;
 import com.percussion.rest.fileexplorer.FileExplorerEntry;
 import com.percussion.rest.fileexplorer.FileExplorerRoot;
 import com.percussion.server.PSServer;
 import com.percussion.util.PSProperties;
 import jakarta.ws.rs.WebApplicationException;
+import java.io.IOException;
 import java.lang.reflect.Field;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -38,6 +41,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
@@ -271,5 +275,207 @@ class FileExplorerAdaptorTest {
     assertFalse(FileExplorerAdaptor.isSafeRootId("../x"));
     assertFalse(FileExplorerAdaptor.isSafeRootId("a/b"));
     assertFalse(FileExplorerAdaptor.isSafeRootId("1bad"));
+  }
+
+  @Test
+  void readFile_textPreview() {
+    FileExplorerContent content = adaptor.readFile("drop", "readme.txt");
+    assertNotNull(content);
+    assertEquals("readme.txt", content.getName());
+    assertEquals("readme.txt", content.getRelativePath());
+    assertEquals(Boolean.FALSE, content.getDirectory());
+    assertEquals(5L, content.getSize());
+    assertEquals(Boolean.FALSE, content.getTruncated());
+    assertEquals(Boolean.FALSE, content.getBinary());
+    assertEquals("hello", content.getContent());
+  }
+
+  @Test
+  void readFile_binaryGuarded() throws Exception {
+    byte[] binary = new byte[] {'P', 'N', 'G', 0, 1, 2, 3};
+    Files.write(rootDir.resolve("logo.png"), binary);
+    FileExplorerContent content = adaptor.readFile("drop", "logo.png");
+    assertNotNull(content);
+    assertEquals(Boolean.TRUE, content.getBinary());
+    assertNull(content.getContent());
+    assertEquals((long) binary.length, content.getSize());
+  }
+
+  @Test
+  void readFile_truncatedAtPreviewCap() throws Exception {
+    byte[] big = new byte[FileExplorerAdaptor.PREVIEW_MAX_BYTES + 16];
+    java.util.Arrays.fill(big, (byte) 'a');
+    Files.write(rootDir.resolve("big.txt"), big);
+    FileExplorerContent content = adaptor.readFile("drop", "big.txt");
+    assertNotNull(content);
+    assertEquals(Boolean.FALSE, content.getBinary());
+    assertEquals(Boolean.TRUE, content.getTruncated());
+    assertEquals((long) big.length, content.getSize());
+    assertNotNull(content.getContent());
+    assertEquals(FileExplorerAdaptor.PREVIEW_MAX_BYTES, content.getContent().length());
+  }
+
+  @Test
+  void readFile_unknownRootIsNull() {
+    assertNull(adaptor.readFile("not_configured", "readme.txt"));
+  }
+
+  @Test
+  void readFile_missingFileIsNull() {
+    assertNull(adaptor.readFile("drop", "no-such-file.txt"));
+  }
+
+  @Test
+  void readFile_directoryIsNull() {
+    assertNull(adaptor.readFile("drop", "sub"));
+  }
+
+  @Test
+  void readFile_blankPathIs400() {
+    IllegalArgumentException ex =
+        assertThrows(IllegalArgumentException.class, () -> adaptor.readFile("drop", "  "));
+    assertEquals(FileExplorerAdaptor.INVALID_PATH, ex.getMessage());
+  }
+
+  @Test
+  void readFile_parentTraversalIs400WithoutEcho() {
+    IllegalArgumentException ex =
+        assertThrows(
+            IllegalArgumentException.class, () -> adaptor.readFile("drop", "../outside/secret.txt"));
+    assertEquals(FileExplorerAdaptor.INVALID_PATH, ex.getMessage());
+    assertFalse(ex.getMessage().contains("outside"));
+  }
+
+  @Test
+  void readFile_symlinkEscapeIs400() throws Exception {
+    Path link = rootDir.resolve("escape.txt");
+    try {
+      Files.createSymbolicLink(link, outsideDir.resolve("secret.txt"));
+    } catch (UnsupportedOperationException | IOException e) {
+      Assumptions.abort("symbolic links unavailable: " + e);
+    }
+    IllegalArgumentException ex =
+        assertThrows(IllegalArgumentException.class, () -> adaptor.readFile("drop", "escape.txt"));
+    assertEquals(FileExplorerAdaptor.INVALID_PATH, ex.getMessage());
+    assertFalse(ex.getMessage().contains("secret"));
+  }
+
+  @Test
+  void readFile_symlinkInsideRootReads() throws Exception {
+    Path link = rootDir.resolve("alias.txt");
+    try {
+      Files.createSymbolicLink(link, rootDir.resolve("readme.txt"));
+    } catch (UnsupportedOperationException | IOException e) {
+      Assumptions.abort("symbolic links unavailable: " + e);
+    }
+    FileExplorerContent content = adaptor.readFile("drop", "alias.txt");
+    assertNotNull(content);
+    assertEquals("hello", content.getContent());
+  }
+
+  @Test
+  void readFile_nonAdminIs403() {
+    Map<String, ConfiguredRoot> roots = new LinkedHashMap<>();
+    roots.put("drop", new ConfiguredRoot("drop", "drop", rootDir));
+    FileExplorerAdaptor denied = new FileExplorerAdaptor(() -> roots, () -> false);
+    WebApplicationException ex =
+        assertThrows(WebApplicationException.class, () -> denied.readFile("drop", "readme.txt"));
+    assertEquals(403, ex.getResponse().getStatus());
+  }
+
+  @Test
+  void readFileBytes_roundTrip() {
+    FileExplorerDownload download = adaptor.readFileBytes("drop", "readme.txt");
+    assertNotNull(download);
+    assertEquals("readme.txt", download.getFileName());
+    assertNotNull(download.getContentType());
+    assertEquals("hello", new String(download.getBytes(), StandardCharsets.UTF_8));
+  }
+
+  @Test
+  void readFileBytes_missingIsNull() {
+    assertNull(adaptor.readFileBytes("drop", "no-such-file.txt"));
+  }
+
+  @Test
+  void readFileBytes_directoryIsNull() {
+    assertNull(adaptor.readFileBytes("drop", "sub"));
+  }
+
+  @Test
+  void readFileBytes_traversalIs400WithoutEcho() {
+    IllegalArgumentException ex =
+        assertThrows(
+            IllegalArgumentException.class,
+            () -> adaptor.readFileBytes("drop", "../outside/secret.txt"));
+    assertEquals(FileExplorerAdaptor.INVALID_PATH, ex.getMessage());
+    assertFalse(ex.getMessage().contains("outside"));
+  }
+
+  @Test
+  void readFileBytes_oversizedIs413WithoutReading() throws Exception {
+    Path huge = rootDir.resolve("huge.bin");
+    try (java.io.RandomAccessFile raf = new java.io.RandomAccessFile(huge.toFile(), "rw")) {
+      raf.setLength(FileExplorerAdaptor.DOWNLOAD_MAX_BYTES + 1);
+    }
+    WebApplicationException ex =
+        assertThrows(
+            WebApplicationException.class, () -> adaptor.readFileBytes("drop", "huge.bin"));
+    assertEquals(413, ex.getResponse().getStatus());
+    assertEquals(FileExplorerAdaptor.DOWNLOAD_TOO_LARGE, ex.getMessage());
+  }
+
+  @Test
+  void readLeadingBytes_capsWithoutLoadingAll() throws Exception {
+    byte[] big = new byte[64];
+    java.util.Arrays.fill(big, (byte) 'b');
+    Path file = rootDir.resolve("capped.bin");
+    Files.write(file, big);
+    assertEquals(16, FileExplorerAdaptor.readLeadingBytes(file, 16).length);
+    assertEquals(64, FileExplorerAdaptor.readLeadingBytes(file, 4096).length);
+  }
+
+  @Test
+  void containsNullByte_sniffsWindow() {
+    assertTrue(FileExplorerAdaptor.containsNullByte(new byte[] {'a', 0, 'b'}, 8));
+    assertFalse(FileExplorerAdaptor.containsNullByte(new byte[] {'a', 'b'}, 8));
+    assertFalse(FileExplorerAdaptor.containsNullByte(new byte[] {'a', 0}, 1));
+  }
+
+  @Test
+  void decodeUtf8BoundaryAware_trimsSplitCharacter() {
+    // U+00E9 (2 bytes in UTF-8); a cap split after the first byte still decodes.
+    byte[] split = "caf\u00e9".getBytes(StandardCharsets.UTF_8);
+    byte[] cut = java.util.Arrays.copyOf(split, split.length - 1);
+    assertEquals("caf", FileExplorerAdaptor.decodeUtf8BoundaryAware(cut, true));
+    assertEquals("caf\u00e9", FileExplorerAdaptor.decodeUtf8BoundaryAware(split, false));
+    assertNull(
+        FileExplorerAdaptor.decodeUtf8BoundaryAware(new byte[] {(byte) 0xFF, (byte) 0xFE}, false));
+    assertNull(
+        FileExplorerAdaptor.decodeUtf8BoundaryAware(new byte[] {(byte) 0xFF, (byte) 0xFE}, true));
+  }
+
+  @Test
+  void decodeUtf8BoundaryAware_emptyIsEmptyText() {
+    assertEquals("", FileExplorerAdaptor.decodeUtf8BoundaryAware(new byte[0], false));
+  }
+
+  @Test
+  void decodeUtf8BoundaryAware_nonTruncatedInvalidIsNotTrimmed() {
+    // Small Latin-1 file: trailing invalid bytes must trip the binary guard,
+    // not be silently dropped.
+    byte[] latin1 = "caf\u00e9".getBytes(StandardCharsets.ISO_8859_1);
+    assertNull(FileExplorerAdaptor.decodeUtf8BoundaryAware(latin1, false));
+  }
+
+  @Test
+  void readFile_emptyFileIsEmptyText() throws Exception {
+    Files.write(rootDir.resolve("empty.txt"), new byte[0]);
+    FileExplorerContent content = adaptor.readFile("drop", "empty.txt");
+    assertNotNull(content);
+    assertEquals(Boolean.FALSE, content.getBinary());
+    assertEquals(Boolean.FALSE, content.getTruncated());
+    assertEquals(0L, content.getSize());
+    assertEquals("", content.getContent());
   }
 }

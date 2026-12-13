@@ -3198,7 +3198,7 @@ export const DEV_MSG_KEYS = {
   FE_HINT:
     "perc.ui.developer@Allow-listed server folders (Workbench File Explorer). Open a root to list children. Not Server Configs and not XML application CMS files. Write and upload are not available here.",
   FE_BROWSE_HINT:
-    "perc.ui.developer@Read-only listing. Directories open; files are listed only. Drag into CMS and upload are not supported on this surface.",
+    "perc.ui.developer@Read-only listing. Directories open; files open a read-only preview with download. Drag into CMS and upload are not supported on this surface.",
   FE_COL_DISPLAY: "perc.ui.developer@Name",
   FE_COL_ID: "perc.ui.developer@Id",
   FE_COL_EXISTS: "perc.ui.developer@On server",
@@ -3217,6 +3217,19 @@ export const DEV_MSG_KEYS = {
   FE_CHILDREN_LOADING: "perc.ui.developer@Loading folder...",
   FE_CHILDREN_EMPTY: "perc.ui.developer@This folder is empty.",
   FE_CHILDREN_ERROR: "perc.ui.developer@Could not list this folder.",
+  FE_OPEN_FILE: "perc.ui.developer@Preview file",
+  FE_PREVIEW_TITLE: "perc.ui.developer@File preview (read-only)",
+  FE_PREVIEW_LOADING: "perc.ui.developer@Loading file preview...",
+  FE_PREVIEW_ERROR: "perc.ui.developer@Could not load the file preview.",
+  FE_PREVIEW_BINARY:
+    "perc.ui.developer@Binary file — preview is not shown. Download to inspect the raw bytes.",
+  FE_PREVIEW_TRUNCATED:
+    "perc.ui.developer@Preview shows the first {0} bytes of {1} bytes.",
+  FE_PREVIEW_EMPTY_TEXT: "perc.ui.developer@This file is empty.",
+  FE_DOWNLOAD: "perc.ui.developer@Download",
+  FE_DOWNLOADING: "perc.ui.developer@Preparing download...",
+  FE_DOWNLOAD_ERROR: "perc.ui.developer@Could not download the file.",
+  FE_PREVIEW_CLOSE: "perc.ui.developer@Close preview",
   DBX_LOADING: "perc.ui.developer@Loading Database Explorer datasources...",
   DBX_EMPTY: "perc.ui.developer@No Database Explorer datasources are configured.",
   DBX_ERROR: "perc.ui.developer@Could not load Database Explorer datasources.",

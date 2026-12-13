@@ -18,12 +18,17 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import * as client from "../../../../main/ts/api/client";
 import {
+  downloadFileExplorerFile,
   fileExplorerChildrenUrl,
+  fileExplorerContentUrl,
+  fileExplorerDownloadUrl,
+  getFileExplorerContent,
   isSafeFileExplorerRelativePath,
   isSafeFileExplorerRootId,
   listFileExplorerChildren,
   listFileExplorerRoots,
   parentFileExplorerPath,
+  unwrapFileExplorerContent,
   unwrapFileExplorerEntries,
   unwrapFileExplorerRoots,
 } from "../../../../main/ts/api/developer/fileExplorerApi";
@@ -147,5 +152,120 @@ describe("listFileExplorer REST calls", () => {
     expect(spy).toHaveBeenCalledWith(
       `${PATHS.FILE_EXPLORER}/rx_resources/children?path=css`,
     );
+  });
+});
+
+describe("unwrapFileExplorerContent", () => {
+  it("unwraps a bare preview object and a Jackson-wrapped one", () => {
+    expect(
+      unwrapFileExplorerContent({
+        name: "theme.css",
+        relativePath: "css/theme.css",
+        size: 120,
+        truncated: false,
+        binary: false,
+        content: "body {}",
+      }),
+    ).toEqual({
+      name: "theme.css",
+      relativePath: "css/theme.css",
+      directory: undefined,
+      size: 120,
+      truncated: undefined,
+      binary: undefined,
+      contentType: undefined,
+      content: "body {}",
+    });
+    expect(
+      unwrapFileExplorerContent({
+        FileExplorerContent: {
+          name: "logo.png",
+          relativePath: "logo.png",
+          size: 40,
+          binary: true,
+        },
+      }),
+    ).toEqual({
+      name: "logo.png",
+      relativePath: "logo.png",
+      directory: undefined,
+      size: 40,
+      truncated: undefined,
+      binary: true,
+      contentType: undefined,
+      content: undefined,
+    });
+  });
+
+  it("throws when the preview identity is missing or unsafe", () => {
+    expect(() => unwrapFileExplorerContent(null)).toThrow(/empty response/);
+    expect(() => unwrapFileExplorerContent([])).toThrow(/empty response/);
+    expect(() => unwrapFileExplorerContent({ name: "x" })).toThrow(/missing path/);
+    expect(() =>
+      unwrapFileExplorerContent({ name: "x", relativePath: "../secret" }),
+    ).toThrow(/missing path/);
+  });
+});
+
+describe("file preview REST calls", () => {
+  it("builds content and download URLs with an encoded path query", () => {
+    expect(fileExplorerContentUrl("rx_resources", "css/theme.css")).toBe(
+      `${PATHS.FILE_EXPLORER}/rx_resources/content?path=css%2Ftheme.css`,
+    );
+    expect(fileExplorerDownloadUrl("rx_resources", "css/theme.css")).toBe(
+      `${PATHS.FILE_EXPLORER}/rx_resources/download?path=css%2Ftheme.css`,
+    );
+  });
+
+  it("getFileExplorerContent GETs the content URL and unwraps", async () => {
+    const spy = vi.spyOn(client, "get").mockResolvedValue({
+      name: "theme.css",
+      relativePath: "css/theme.css",
+      binary: false,
+      content: "body {}",
+    });
+    const out = await getFileExplorerContent("rx_resources", "css/theme.css");
+    expect(spy).toHaveBeenCalledWith(
+      `${PATHS.FILE_EXPLORER}/rx_resources/content?path=css%2Ftheme.css`,
+    );
+    expect(out.content).toBe("body {}");
+  });
+
+  it("getFileExplorerContent rejects unsafe targets before GET", async () => {
+    const spy = vi.spyOn(client, "get");
+    await expect(getFileExplorerContent("../etc", "x")).rejects.toThrow(
+      /Invalid File Explorer root/,
+    );
+    await expect(getFileExplorerContent("ok", "..")).rejects.toThrow(
+      /Invalid File Explorer path/,
+    );
+    await expect(getFileExplorerContent("ok", "")).rejects.toThrow(
+      /Invalid File Explorer path/,
+    );
+    expect(spy).not.toHaveBeenCalled();
+  });
+
+  it("downloadFileExplorerFile GETs raw bytes from the download URL", async () => {
+    const bytes = new Uint8Array([104, 105]);
+    const spy = vi.spyOn(client, "getBinary").mockResolvedValue({
+      bytes,
+      contentType: "text/plain",
+      contentDisposition: 'attachment; filename="readme.txt"',
+      status: 200,
+    });
+    const out = await downloadFileExplorerFile("rx_resources", "readme.txt");
+    expect(spy).toHaveBeenCalledWith(
+      `${PATHS.FILE_EXPLORER}/rx_resources/download?path=readme.txt`,
+    );
+    expect(out.bytes).toBe(bytes);
+    expect(out.contentType).toBe("text/plain");
+  });
+
+  it("downloadFileExplorerFile rejects unsafe targets before GET", async () => {
+    const spy = vi.spyOn(client, "getBinary");
+    await expect(downloadFileExplorerFile("ok", "../secret")).rejects.toThrow(
+      /Invalid File Explorer path/,
+    );
+    expect(spy).not.toHaveBeenCalled();
   });
 });

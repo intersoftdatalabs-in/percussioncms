@@ -15,11 +15,14 @@
  * limitations under the License.
  */
 
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
+  downloadFileExplorerFile,
+  getFileExplorerContent,
   listFileExplorerChildren,
   listFileExplorerRoots,
   parentFileExplorerPath,
+  type FileExplorerContent,
   type FileExplorerEntry,
   type FileExplorerRoot,
 } from "../api/developer/fileExplorerApi";
@@ -44,6 +47,177 @@ function crumbStyle(active: boolean): React.CSSProperties {
 }
 
 /**
+ * Browser download for a File Explorer preview (blob URL on an `<a download>`,
+ * same pattern as ApplicationFileDetailPanel). `revokeObjectURL` releases the
+ * blob after the click. Stale in-flight downloads (the user switched or closed
+ * the file meanwhile) resolve `isCurrent() === false` and must not touch the
+ * newly shown preview's busy/error state.
+ */
+async function downloadPreviewFile(
+  rootId: string,
+  entry: FileExplorerEntry,
+  isCurrent: () => boolean,
+  setDownloading: (busy: boolean) => void,
+  setError: (message: string | null) => void,
+): Promise<void> {
+  setDownloading(true);
+  setError(null);
+  try {
+    const { bytes, contentType } = await downloadFileExplorerFile(
+      rootId,
+      entry.relativePath,
+    );
+    if (!isCurrent()) return;
+    const blob = new Blob([bytes], {
+      type: contentType || "application/octet-stream",
+    });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = entry.name || entry.relativePath.split("/").pop() || "file-explorer-download";
+    a.rel = "noopener";
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+  } catch (err: unknown) {
+    if (isCurrent()) {
+      setError(panelErrMsg(err, DEV_MSG.FE_DOWNLOAD_ERROR));
+    }
+  } finally {
+    if (isCurrent()) {
+      setDownloading(false);
+    }
+  }
+}
+
+function FilePreviewPane(props: {
+  rootId: string;
+  entry: FileExplorerEntry;
+  preview: FileExplorerContent | null;
+  loading: boolean;
+  error: string | null;
+  downloadError: string | null;
+  downloading: boolean;
+  onClose: () => void;
+  onDownload: () => void;
+}): React.ReactElement {
+  const { entry, preview, loading, error, downloadError, downloading, onClose, onDownload } = props;
+  const isBinary = preview != null && preview.binary === true;
+  const isTruncated = preview != null && preview.truncated === true && !isBinary;
+  const previewText = preview?.content ?? "";
+  const previewBytes =
+    previewText && typeof TextEncoder !== "undefined"
+      ? new TextEncoder().encode(previewText).length
+      : previewText.length;
+  return (
+    <section
+      data-testid="developer-fe-preview"
+      data-fe-path={entry.relativePath}
+      aria-label={DEV_MSG.FE_PREVIEW_TITLE}
+      style={{
+        marginTop: "16px",
+        border: `1px solid ${catalogColors.softBorder}`,
+        borderRadius: "6px",
+        padding: "12px",
+      }}
+    >
+      <div
+        style={{
+          display: "flex",
+          alignItems: "center",
+          justifyContent: "space-between",
+          gap: "8px",
+          marginBottom: "8px",
+        }}
+      >
+        <strong data-testid="developer-fe-preview-title">
+          {DEV_MSG.FE_PREVIEW_TITLE}:{" "}
+          <span style={monoCell}>{entry.relativePath}</span>
+        </strong>
+        <button
+          type="button"
+          data-testid="developer-fe-preview-close"
+          onClick={onClose}
+          style={backButton}
+        >
+          {DEV_MSG.FE_PREVIEW_CLOSE}
+        </button>
+      </div>
+      {loading ? (
+        <CatalogStatus testId="developer-fe-preview-loading">
+          {DEV_MSG.FE_PREVIEW_LOADING}
+        </CatalogStatus>
+      ) : error ? (
+        <CatalogStatus testId="developer-fe-preview-error" error>
+          {error}
+        </CatalogStatus>
+      ) : preview == null ? null : (
+        <>
+          {isBinary ? (
+            <CatalogHint>
+              <span data-testid="developer-fe-preview-binary">
+                {DEV_MSG.FE_PREVIEW_BINARY}
+              </span>
+            </CatalogHint>
+          ) : null}
+          {isTruncated ? (
+            <CatalogHint>
+              <span data-testid="developer-fe-preview-truncated">
+                {DEV_MSG.FE_PREVIEW_TRUNCATED.replace("{0}", String(previewBytes)).replace(
+                  "{1}",
+                  String(preview.size ?? "?"),
+                )}
+              </span>
+            </CatalogHint>
+          ) : null}
+          {!isBinary ? (
+            previewText ? (
+              <pre
+                data-testid="developer-fe-preview-content"
+                style={{
+                  ...monoCell,
+                  whiteSpace: "pre-wrap",
+                  wordBreak: "break-word",
+                  maxHeight: "480px",
+                  overflow: "auto",
+                  border: `1px solid ${catalogColors.rowBorder}`,
+                  padding: "8px",
+                  borderRadius: "4px",
+                }}
+              >
+                {previewText}
+              </pre>
+            ) : (
+              <CatalogStatus testId="developer-fe-preview-empty">
+                {DEV_MSG.FE_PREVIEW_EMPTY_TEXT}
+              </CatalogStatus>
+            )
+          ) : null}
+          <div style={{ marginTop: "8px", display: "flex", gap: "8px" }}>
+            <button
+              type="button"
+              data-testid="developer-fe-download"
+              data-fe-path={entry.relativePath}
+              disabled={downloading}
+              onClick={onDownload}
+              style={openButtonStyle}
+            >
+              {downloading ? DEV_MSG.FE_DOWNLOADING : DEV_MSG.FE_DOWNLOAD}
+            </button>
+          </div>
+          {downloadError ? (
+            <CatalogStatus testId="developer-fe-download-error" error>
+              {downloadError}
+            </CatalogStatus>
+          ) : null}
+        </>
+      )}
+    </section>
+  );
+}
+
+/**
  * Developer File Explorer — read-only allow-listed browse (#4326).
  * Distinct from Server Configs (SY-02) and application CMS files (SY-05).
  */
@@ -54,6 +228,15 @@ export function FileExplorerPanel(): React.ReactElement {
   const [relPath, setRelPath] = useState("");
   const [entries, setEntries] = useState<FileExplorerEntry[] | null>(null);
   const [childrenError, setChildrenError] = useState<string | null>(null);
+  const [previewEntry, setPreviewEntry] = useState<FileExplorerEntry | null>(null);
+  const [preview, setPreview] = useState<FileExplorerContent | null>(null);
+  const [previewLoading, setPreviewLoading] = useState(false);
+  const [previewError, setPreviewError] = useState<string | null>(null);
+  const [downloadError, setDownloadError] = useState<string | null>(null);
+  const [downloading, setDownloading] = useState(false);
+  // Monotonic preview request id: a stale in-flight preview (e.g. started on a
+  // file that was then closed) must not overwrite the current pane.
+  const previewSeq = useRef(0);
 
   useEffect(() => {
     let cancelled = false;
@@ -91,6 +274,43 @@ export function FileExplorerPanel(): React.ReactElement {
       cancelled = true;
     };
   }, [selected, relPath]);
+
+  useEffect(() => {
+    if (!selected || !previewEntry) {
+      previewSeq.current += 1;
+      setPreview(null);
+      setPreviewError(null);
+      setDownloadError(null);
+      setDownloading(false);
+      setPreviewLoading(false);
+      return;
+    }
+    let cancelled = false;
+    const mySeq = previewSeq.current + 1;
+    previewSeq.current = mySeq;
+    const rootId = selected.id;
+    const target = previewEntry;
+    setPreview(null);
+    setPreviewError(null);
+    setDownloadError(null);
+    setDownloading(false);
+    setPreviewLoading(true);
+    getFileExplorerContent(rootId, target.relativePath)
+      .then((result) => {
+        if (cancelled || previewSeq.current !== mySeq) return;
+        setPreview(result);
+        setPreviewLoading(false);
+      })
+      .catch((e: unknown) => {
+        if (cancelled || previewSeq.current !== mySeq) return;
+        setPreview(null);
+        setPreviewLoading(false);
+        setPreviewError(panelErrMsg(e, DEV_MSG.FE_PREVIEW_ERROR));
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [selected, previewEntry]);
 
   const sortedRoots = useMemo(() => {
     if (!roots) return [];
@@ -134,6 +354,7 @@ export function FileExplorerPanel(): React.ReactElement {
           onClick={() => {
             setSelected(null);
             setRelPath("");
+            setPreviewEntry(null);
           }}
           style={backButton}
         >
@@ -155,7 +376,10 @@ export function FileExplorerPanel(): React.ReactElement {
           <button
             type="button"
             data-testid="developer-fe-crumb-root"
-            onClick={() => setRelPath("")}
+            onClick={() => {
+              setRelPath("");
+              setPreviewEntry(null);
+            }}
             style={crumbStyle(relPath === "")}
           >
             {selected.displayName}
@@ -174,7 +398,10 @@ export function FileExplorerPanel(): React.ReactElement {
                   data-fe-path={target}
                   disabled={last}
                   onClick={() => {
-                    if (!last) setRelPath(target);
+                    if (!last) {
+                      setRelPath(target);
+                      setPreviewEntry(null);
+                    }
                   }}
                   style={crumbStyle(last)}
                 >
@@ -188,7 +415,10 @@ export function FileExplorerPanel(): React.ReactElement {
           <button
             type="button"
             data-testid="developer-fe-up"
-            onClick={() => setRelPath(parentFileExplorerPath(relPath))}
+            onClick={() => {
+              setRelPath(parentFileExplorerPath(relPath));
+              setPreviewEntry(null);
+            }}
             style={{ ...backButton, marginBottom: "12px" }}
           >
             {DEV_MSG.FE_UP}
@@ -222,7 +452,12 @@ export function FileExplorerPanel(): React.ReactElement {
                 "data-fe-path": e.relativePath,
                 "data-fe-dir": e.directory ? "true" : "false",
               },
-              onClick: e.directory ? () => setRelPath(e.relativePath) : undefined,
+              onClick: e.directory
+                ? () => {
+                    setRelPath(e.relativePath);
+                    setPreviewEntry(null);
+                  }
+                : undefined,
               cells: [
                 e.directory ? (
                   <button
@@ -234,15 +469,27 @@ export function FileExplorerPanel(): React.ReactElement {
                     onClick={(ev) => {
                       ev.stopPropagation();
                       setRelPath(e.relativePath);
+                      setPreviewEntry(null);
                     }}
                     style={openButtonStyle}
                   >
                     {e.name}
                   </button>
                 ) : (
-                  <span key="n" data-testid="developer-fe-file-name">
+                  <button
+                    key="n"
+                    type="button"
+                    data-testid="developer-fe-open-file"
+                    data-fe-path={e.relativePath}
+                    aria-label={`${DEV_MSG.FE_OPEN_FILE} ${e.name}`}
+                    onClick={(ev) => {
+                      ev.stopPropagation();
+                      setPreviewEntry(e);
+                    }}
+                    style={openButtonStyle}
+                  >
                     {e.name}
-                  </span>
+                  </button>
                 ),
                 <span key="t" style={mutedCell}>
                   {e.directory ? DEV_MSG.FE_TYPE_DIR : DEV_MSG.FE_TYPE_FILE}
@@ -254,6 +501,28 @@ export function FileExplorerPanel(): React.ReactElement {
             }))}
           />
         )}
+        {previewEntry ? (
+          <FilePreviewPane
+            rootId={selected.id}
+            entry={previewEntry}
+            preview={preview}
+            loading={previewLoading}
+            error={previewError}
+            downloadError={downloadError}
+            downloading={downloading}
+            onClose={() => setPreviewEntry(null)}
+            onDownload={() => {
+              const seq = previewSeq.current;
+              void downloadPreviewFile(
+                selected.id,
+                previewEntry,
+                () => previewSeq.current === seq,
+                setDownloading,
+                setDownloadError,
+              );
+            }}
+          />
+        ) : null}
       </div>
     );
   }

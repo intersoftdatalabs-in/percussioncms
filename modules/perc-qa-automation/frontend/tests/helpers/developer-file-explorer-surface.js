@@ -30,6 +30,7 @@ const TEST_IDS = Object.freeze({
   rootsTable: "developer-fe-roots-table",
   rootRow: "developer-fe-root-row",
   openRoot: "developer-fe-open-root",
+  openFile: "developer-fe-open-file",
   browse: "developer-fe-browse",
   breadcrumb: "developer-fe-breadcrumb",
   childrenTable: "developer-fe-children-table",
@@ -38,6 +39,17 @@ const TEST_IDS = Object.freeze({
   openDir: "developer-fe-open-dir",
   backRoots: "developer-fe-back-roots",
   up: "developer-fe-up",
+  preview: "developer-fe-preview",
+  previewTitle: "developer-fe-preview-title",
+  previewLoading: "developer-fe-preview-loading",
+  previewContent: "developer-fe-preview-content",
+  previewBinary: "developer-fe-preview-binary",
+  previewTruncated: "developer-fe-preview-truncated",
+  previewEmpty: "developer-fe-preview-empty",
+  previewError: "developer-fe-preview-error",
+  previewClose: "developer-fe-preview-close",
+  download: "developer-fe-download",
+  downloadError: "developer-fe-download-error",
 });
 
 /**

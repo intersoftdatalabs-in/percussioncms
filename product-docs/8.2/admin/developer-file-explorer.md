@@ -45,10 +45,16 @@ Restart the CMS after changing the property.
    (`/cm/app/developer/file-explorer`).
 3. The table lists configured roots: display name, catalog `id`, and **On server**
    (`exists`: Present / Missing). Responses never show the server filesystem path.
-4. Open a root to list immediate children. Directories open; files are listed
-   only (name, type, size). Use the breadcrumb or **Up one folder** to move.
+4. Open a root to list immediate children. Directories open; files open a
+   **read-only preview** (UTF-8 text, size-capped) with **Download**. Use the
+   breadcrumb or **Up one folder** to move.
 5. If no roots are configured, the panel is empty until
    `fileExplorer.allowListedRoots` is set and the CMS is restarted.
+
+The preview pane shows the file name and relative path, a truncation notice when
+the file exceeds the preview cap, or a binary notice (no text shown) for
+non-text files — with **Download** available in every state. The preview is
+strictly read-only: there is no editor, save, upload, or rename on this surface.
 
 Non-Admin users receive **403** from REST; the panel shows a load error.
 
@@ -58,10 +64,18 @@ Non-Admin users receive **403** from REST; the panel shows a load error.
 |--------|---------|
 | List roots | `GET /services/fileexplorer` |
 | List children | `GET /services/fileexplorer/{rootId}/children?path=` |
+| Preview file | `GET /services/fileexplorer/{rootId}/content?path=` |
+| Download file | `GET /services/fileexplorer/{rootId}/download?path=` |
 
 Omit `path` (or send blank) to list the root. Relative paths use `/`. Unsafe paths
-(`..`, absolute, drive letter, UNC) are **400**. Unknown roots or missing directories
-are **404**. Responses never include the raw filesystem path.
+(`..`, absolute, drive letter, UNC, symlinks escaping the root) are **400**.
+Unknown roots, missing paths, and directories are **404** (preview/download of a
+directory is 404, not a listing). Preview responses carry `{ name, relativePath,
+size, truncated, binary, contentType, content }`; `content` is UTF-8 text capped
+at 256 KiB (`truncated: true` beyond that) and omitted for binary files
+(`binary: true`). Download streams `application/octet-stream` with a
+`Content-Disposition` attachment filename and refuses files over 64 MiB
+(**413**). Responses never include the raw filesystem path.
 
 Non-Admin is **403**.
 

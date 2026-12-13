@@ -40,4 +40,24 @@ public interface IFileExplorerAdaptor {
    * @return children, or {@code null} when the root/path is unknown (HTTP 404)
    */
   List<FileExplorerEntry> listChildren(String rootId, String relativePath);
+
+  /**
+   * Read-only preview of a regular file under {@code rootId}.
+   *
+   * @param rootId allow-listed catalog id (not a filesystem path)
+   * @param relativePath {@code /}-separated path to a regular file under the root
+   * @return size-capped, binary-guarded preview, or {@code null} when the
+   *     root/path is unknown or names a directory (HTTP 404)
+   */
+  FileExplorerContent readFile(String rootId, String relativePath);
+
+  /**
+   * Raw bytes of a regular file under {@code rootId} for download.
+   *
+   * @param rootId allow-listed catalog id (not a filesystem path)
+   * @param relativePath {@code /}-separated path to a regular file under the root
+   * @return bytes with a safe attachment filename, or {@code null} when the
+   *     root/path is unknown or names a directory (HTTP 404)
+   */
+  FileExplorerDownload readFileBytes(String rootId, String relativePath);
 }
