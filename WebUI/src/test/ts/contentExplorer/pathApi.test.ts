@@ -45,6 +45,7 @@ import {
   renameFolder,
   renameFolderItem,
   wrapItemPropertiesRequest,
+  getItemProperties,
   saveItemProperties,
   saveFolderProperties,
   unwrapFolderProperties,
@@ -881,6 +882,73 @@ describe("moveItem / copyFolder wire envelopes (#3362)", () => {
     ).toBe("");
     expect(saved.name).toBe("qa-name");
     expect(saved.displayTitle).toBe("");
+  });
+
+  it("getItemProperties unwraps full metadata (#8113)", async () => {
+    mockFetch(async () => {
+      return new Response(
+        JSON.stringify({
+          ItemProperties: {
+            itemPath: "/Assets/qa8113",
+            name: "qa-name",
+            displayTitle: "qa-title",
+            contentType: "percPage",
+            contentTypeLabel: "Page",
+            workflow: "Default Workflow",
+            state: "Live",
+            checkoutUser: "editor2",
+            author: "author1",
+            lastModifier: "editor1",
+            createdDate: "2026-01-01T00:00:00.000+0000",
+            lastModifiedDate: "2026-01-02T00:00:00.000+0000",
+            lastPublishedDate: "2026-01-03T00:00:00.000+0000",
+            scheduledPublishDate: "2026-02-01T00:00:00.000+0000",
+            scheduledUnpublishDate: "2026-03-01T00:00:00.000+0000",
+            size: "2048",
+            summary: "Welcome home",
+          },
+        }),
+        {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        },
+      );
+    });
+    const loaded = await getItemProperties("/Assets/qa8113");
+    expect(loaded.name).toBe("qa-name");
+    expect(loaded.displayTitle).toBe("qa-title");
+    expect(loaded.contentType).toBe("percPage");
+    expect(loaded.contentTypeLabel).toBe("Page");
+    expect(loaded.workflow).toBe("Default Workflow");
+    expect(loaded.state).toBe("Live");
+    expect(loaded.checkoutUser).toBe("editor2");
+    expect(loaded.author).toBe("author1");
+    expect(loaded.lastModifier).toBe("editor1");
+    expect(loaded.size).toBe("2048");
+    expect(loaded.summary).toBe("Welcome home");
+  });
+
+  it("getItemProperties omits missing metadata (#8113)", async () => {
+    mockFetch(async () => {
+      return new Response(
+        JSON.stringify({
+          ItemProperties: {
+            itemPath: "/Assets/qa8113",
+            name: "qa-name",
+            displayTitle: "qa-title",
+          },
+        }),
+        {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        },
+      );
+    });
+    const loaded = await getItemProperties("/Assets/qa8113");
+    expect(loaded.name).toBe("qa-name");
+    expect(loaded.workflow).toBeUndefined();
+    expect(loaded.state).toBeUndefined();
+    expect(loaded.summary).toBeUndefined();
   });
 });
 

@@ -15,9 +15,10 @@
  */
 
 /**
- * 008 US2 (T015): item-properties dialog shows General + Display groups with
- * server values; a permitted edit persists and shows on reopen; denied edits
- * message (FR-009). Properties endpoints are stubbed with the production
+ * 008 US2 (T015): item-properties dialog shows General + Display + Details
+ * groups with server values; a permitted edit persists and shows on reopen;
+ * denied edits message (FR-009). Missing optional metadata renders
+ * placeholders (#8113). Properties endpoints are stubbed with the production
  * wire shape ({@code ItemProperties} wrapper).
  *
  * <p>Run (QA mode after {@code perc-devctl qa-up}):
@@ -50,6 +51,23 @@ const LISTING = {
 
 let savedTitle = "Home page";
 
+const ITEM_METADATA = {
+  contentType: "percPage",
+  contentTypeLabel: "Page",
+  workflow: "Default Workflow",
+  state: "Live",
+  checkoutUser: "",
+  author: "author1",
+  lastModifier: "editor1",
+  createdDate: "2026-01-01T00:00:00.000+0000",
+  lastModifiedDate: "2026-01-02T00:00:00.000+0000",
+  lastPublishedDate: "2026-01-03T00:00:00.000+0000",
+  scheduledPublishDate: "",
+  scheduledUnpublishDate: "",
+  size: "",
+  summary: "Welcome home",
+};
+
 async function installRoutes(page, { saveStatus = 200 } = {}) {
   await page.route("**/pathmanagement/path/paginatedFolder**", async (route) => {
     await route.fulfill({
@@ -68,6 +86,7 @@ async function installRoutes(page, { saveStatus = 200 } = {}) {
             itemPath: "/Sites/Demo/Home",
             name: "Home",
             displayTitle: savedTitle,
+            ...ITEM_METADATA,
           },
         }),
       });
@@ -87,6 +106,7 @@ async function installRoutes(page, { saveStatus = 200 } = {}) {
           itemPath: "/Sites/Demo/Home",
           name: "Home",
           displayTitle: savedTitle,
+          ...ITEM_METADATA,
         },
       }),
     });
@@ -131,6 +151,25 @@ test.describe("Explorer item properties dialog", () => {
       await expect(page.locator('[data-testid="item-properties-path-value"]')).toHaveText(
         "/Sites/Demo/Home",
       );
+      await expect(page.locator('[data-testid="item-properties-details-group"]')).toBeVisible();
+      await expect(page.locator('[data-testid="item-properties-content-type-value"]')).toHaveText(
+        "Page",
+      );
+      await expect(page.locator('[data-testid="item-properties-workflow-value"]')).toHaveText(
+        "Default Workflow",
+      );
+      await expect(page.locator('[data-testid="item-properties-state-value"]')).toHaveText("Live");
+      await expect(page.locator('[data-testid="item-properties-author-value"]')).toHaveText(
+        "author1",
+      );
+      await expect(page.locator('[data-testid="item-properties-summary-value"]')).toHaveText(
+        "Welcome home",
+      );
+      // Missing optional fields render placeholders, not errors.
+      await expect(
+        page.locator('[data-testid="item-properties-checkout-user-value"]'),
+      ).toHaveText("—");
+      await expect(page.locator('[data-testid="item-properties-size-value"]')).toHaveText("—");
       await page.locator('[data-testid="item-properties-display-title"]').fill("Home RENAMED");
       await page.locator('[data-testid="item-properties-save"]').click();
       await expect(page.locator('[data-testid="item-properties-status"]')).toContainText(

@@ -16,13 +16,18 @@
  */
 
 /**
- * Explorer item properties panel (#4701, #5246, #5297): name + display title.
+ * Explorer item properties panel (#4701, #5246, #5297, #8113): name + display
+ * title editing plus read-only full metadata (content type, workflow/state,
+ * checkout user, author, dates, size, summary).
  *
  * <p>The saved display title is the value returned by a reload after POST.
  * Clear empties the draft and does not post. Save of that empty title keeps
  * the name and shows an empty title only after reload. Cancel does not post.
  * HTTP 400, 403, and 409 put the previous display title back. A non-empty
  * title still saves. Folders are not offered clear.</p>
+ *
+ * <p>Metadata rows are server truth refreshed on load and after save; missing
+ * optional fields render a placeholder and never fail the panel (#8113).</p>
  */
 
 import React, { useEffect, useRef, useState } from "react";
@@ -30,10 +35,15 @@ import { isApiError } from "../api/client";
 import {
   getItemProperties,
   saveItemProperties,
+  type ItemProperties,
 } from "../api/contentExplorer/pathApi";
 import { message } from "../i18n/message";
 import { formatItemPropertiesError } from "./itemPropertiesErrors";
 import { EXPLORER_MSG } from "./messages";
+import {
+  formatItemSize,
+  metadataText,
+} from "./itemPropertiesMetadata";
 import {
   committedDisplayTitleAfterAttempt,
   displayTitleDraftAfterClear,
@@ -67,7 +77,43 @@ type Status =
       committedName: string;
       committedDisplayTitle: string;
       dirty: boolean;
+      details: ItemProperties;
     };
+
+/** Read-only metadata snapshot carried alongside the editable fields (#8113). */
+function toDetails(loaded: ItemProperties): ItemProperties {
+  return {
+    contentType: loaded.contentType,
+    contentTypeLabel: loaded.contentTypeLabel,
+    workflow: loaded.workflow,
+    state: loaded.state,
+    checkoutUser: loaded.checkoutUser,
+    author: loaded.author,
+    lastModifier: loaded.lastModifier,
+    createdDate: loaded.createdDate,
+    lastModifiedDate: loaded.lastModifiedDate,
+    lastPublishedDate: loaded.lastPublishedDate,
+    scheduledPublishDate: loaded.scheduledPublishDate,
+    scheduledUnpublishDate: loaded.scheduledUnpublishDate,
+    size: loaded.size,
+    summary: loaded.summary,
+  };
+}
+
+function MetadataRow(props: {
+  rowTestId: string;
+  valueTestId: string;
+  label: string;
+  value: string | null;
+  placeholder: string;
+}): React.JSX.Element {
+  return (
+    <div data-testid={props.rowTestId}>
+      <dt>{props.label}</dt>
+      <dd data-testid={props.valueTestId}>{props.value ?? props.placeholder}</dd>
+    </div>
+  );
+}
 
 export function ItemPropertiesPanel(
   props: ItemPropertiesPanelProps,
@@ -104,6 +150,7 @@ export function ItemPropertiesPanel(
           committedName: name,
           committedDisplayTitle: displayTitle,
           dirty: false,
+          details: toDetails(loaded),
         });
       } catch (err) {
         if (sessionRef.current !== token) return;
@@ -185,7 +232,7 @@ export function ItemPropertiesPanel(
         if (sessionRef.current !== token) {
           return;
         }
-        let reloaded: { name?: string; displayTitle?: string | null };
+        let reloaded: ItemProperties;
         const reloadPath = itemPropertiesPathAfterSave(
           plan.itemPath,
           plan.name,
@@ -227,6 +274,7 @@ export function ItemPropertiesPanel(
           committedName: nextName,
           committedDisplayTitle: nextTitle,
           dirty: false,
+          details: toDetails(reloaded),
         });
         setSaveMessage(message(EXPLORER_MSG.ITEM_PROPS_SAVE_SUCCESS));
         onSaved?.(nextName);
@@ -341,6 +389,107 @@ export function ItemPropertiesPanel(
             {message(EXPLORER_MSG.ITEM_PROPS_CLEAR_DISPLAY_TITLE)}
           </button>
         ) : null}
+      </section>
+      <section
+        data-testid="item-properties-details-group"
+        aria-label={message(EXPLORER_MSG.ITEM_PROPS_DETAILS_GROUP)}
+      >
+        <h3>{message(EXPLORER_MSG.ITEM_PROPS_DETAILS_GROUP)}</h3>
+        <dl>
+          <MetadataRow
+            rowTestId="item-properties-content-type"
+            valueTestId="item-properties-content-type-value"
+            label={message(EXPLORER_MSG.ITEM_PROPS_CONTENT_TYPE)}
+            value={metadataText(status.details.contentTypeLabel) ??
+              metadataText(status.details.contentType)
+            }
+            placeholder={message(EXPLORER_MSG.ITEM_PROPS_EMPTY_VALUE)}
+          />
+          <MetadataRow
+            rowTestId="item-properties-workflow"
+            valueTestId="item-properties-workflow-value"
+            label={message(EXPLORER_MSG.ITEM_PROPS_WORKFLOW)}
+            value={metadataText(status.details.workflow)}
+            placeholder={message(EXPLORER_MSG.ITEM_PROPS_EMPTY_VALUE)}
+          />
+          <MetadataRow
+            rowTestId="item-properties-state"
+            valueTestId="item-properties-state-value"
+            label={message(EXPLORER_MSG.ITEM_PROPS_STATE)}
+            value={metadataText(status.details.state)}
+            placeholder={message(EXPLORER_MSG.ITEM_PROPS_EMPTY_VALUE)}
+          />
+          <MetadataRow
+            rowTestId="item-properties-checkout-user"
+            valueTestId="item-properties-checkout-user-value"
+            label={message(EXPLORER_MSG.ITEM_PROPS_CHECKOUT_USER)}
+            value={metadataText(status.details.checkoutUser)}
+            placeholder={message(EXPLORER_MSG.ITEM_PROPS_EMPTY_VALUE)}
+          />
+          <MetadataRow
+            rowTestId="item-properties-author"
+            valueTestId="item-properties-author-value"
+            label={message(EXPLORER_MSG.ITEM_PROPS_AUTHOR)}
+            value={metadataText(status.details.author)}
+            placeholder={message(EXPLORER_MSG.ITEM_PROPS_EMPTY_VALUE)}
+          />
+          <MetadataRow
+            rowTestId="item-properties-last-modifier"
+            valueTestId="item-properties-last-modifier-value"
+            label={message(EXPLORER_MSG.ITEM_PROPS_LAST_MODIFIER)}
+            value={metadataText(status.details.lastModifier)}
+            placeholder={message(EXPLORER_MSG.ITEM_PROPS_EMPTY_VALUE)}
+          />
+          <MetadataRow
+            rowTestId="item-properties-created-date"
+            valueTestId="item-properties-created-date-value"
+            label={message(EXPLORER_MSG.ITEM_PROPS_CREATED_DATE)}
+            value={metadataText(status.details.createdDate)}
+            placeholder={message(EXPLORER_MSG.ITEM_PROPS_EMPTY_VALUE)}
+          />
+          <MetadataRow
+            rowTestId="item-properties-last-modified-date"
+            valueTestId="item-properties-last-modified-date-value"
+            label={message(EXPLORER_MSG.ITEM_PROPS_LAST_MODIFIED_DATE)}
+            value={metadataText(status.details.lastModifiedDate)}
+            placeholder={message(EXPLORER_MSG.ITEM_PROPS_EMPTY_VALUE)}
+          />
+          <MetadataRow
+            rowTestId="item-properties-last-published-date"
+            valueTestId="item-properties-last-published-date-value"
+            label={message(EXPLORER_MSG.ITEM_PROPS_LAST_PUBLISHED_DATE)}
+            value={metadataText(status.details.lastPublishedDate)}
+            placeholder={message(EXPLORER_MSG.ITEM_PROPS_EMPTY_VALUE)}
+          />
+          <MetadataRow
+            rowTestId="item-properties-scheduled-publish-date"
+            valueTestId="item-properties-scheduled-publish-date-value"
+            label={message(EXPLORER_MSG.ITEM_PROPS_SCHEDULED_PUBLISH_DATE)}
+            value={metadataText(status.details.scheduledPublishDate)}
+            placeholder={message(EXPLORER_MSG.ITEM_PROPS_EMPTY_VALUE)}
+          />
+          <MetadataRow
+            rowTestId="item-properties-scheduled-unpublish-date"
+            valueTestId="item-properties-scheduled-unpublish-date-value"
+            label={message(EXPLORER_MSG.ITEM_PROPS_SCHEDULED_UNPUBLISH_DATE)}
+            value={metadataText(status.details.scheduledUnpublishDate)}
+            placeholder={message(EXPLORER_MSG.ITEM_PROPS_EMPTY_VALUE)}
+          />
+          <MetadataRow
+            rowTestId="item-properties-size"
+            valueTestId="item-properties-size-value"
+            label={message(EXPLORER_MSG.ITEM_PROPS_SIZE)}
+            value={formatItemSize(status.details.size)}
+            placeholder={message(EXPLORER_MSG.ITEM_PROPS_EMPTY_VALUE)}
+          />
+          <MetadataRow
+            rowTestId="item-properties-summary"
+            valueTestId="item-properties-summary-value"
+            label={message(EXPLORER_MSG.ITEM_PROPS_SUMMARY)}
+            value={metadataText(status.details.summary)}
+            placeholder={message(EXPLORER_MSG.ITEM_PROPS_EMPTY_VALUE)}
+          />
+        </dl>
       </section>
       <button
         type="button"

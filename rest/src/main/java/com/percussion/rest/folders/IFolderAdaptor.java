@@ -115,10 +115,11 @@ public interface IFolderAdaptor {
   void renameFolderItem(URI baseURI, String itemPath, String newName) throws BackendException;
 
   /**
-   * Loads listing name and display title for a non-folder item (#4701).
+   * Loads listing name, display title, and full metadata for a non-folder item (#4701, #8113).
    *
    * <p>Missing items map to {@link com.percussion.rest.errors.FolderNotFoundException} (HTTP 404),
    * non-admin callers to {@link com.percussion.rest.errors.NotAuthorizedException} (HTTP 403).
+   * Unavailable optional metadata degrades to {@code null}.
    */
   ItemProperties getItemProperties(URI baseURI, String itemPath) throws BackendException;
 

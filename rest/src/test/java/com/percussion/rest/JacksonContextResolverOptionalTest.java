@@ -54,6 +54,7 @@ import com.percussion.rest.itemfilter.ItemFilter;
 import com.percussion.rest.itemfilter.ItemFilterRuleDefinition;
 import com.percussion.rest.itemfilter.ItemFilterRuleDefinitionParam;
 import com.percussion.rest.folders.CopyFolderItemRequest;
+import com.percussion.rest.folders.ItemProperties;
 import com.percussion.rest.folders.ItemPropertiesRequest;
 import com.percussion.rest.folders.RenameFolderItemRequest;
 import com.percussion.rest.folders.Folder;
@@ -820,6 +821,57 @@ class JacksonContextResolverOptionalTest {
     assertEquals("/Assets/src/item", roundTrip.getItemPath(), json);
     assertEquals("qa-name", roundTrip.getName(), json);
     assertEquals("qa-title", roundTrip.getDisplayTitle(), json);
+  }
+
+  @Test
+  void itemProperties_serializesFullMetadata() {
+    ItemProperties props =
+        new ItemProperties(
+            "/Assets/src/item",
+            "qa-name",
+            "qa-title",
+            "percPage",
+            "Page",
+            "Default Workflow",
+            "Live",
+            "editor2",
+            "author1",
+            "editor1",
+            "2026-01-01T00:00:00.000+0000",
+            "2026-01-02T00:00:00.000+0000",
+            "2026-01-03T00:00:00.000+0000",
+            "2026-02-01T00:00:00.000+0000",
+            "2026-03-01T00:00:00.000+0000",
+            "2048",
+            "Welcome home");
+
+    ObjectMapper mapper = new JacksonContextResolver().getContext(ItemProperties.class);
+    String json = mapper.writeValueAsString(props);
+    assertTrue(json.contains("\"workflow\""), json);
+    assertTrue(json.contains("Default Workflow"), json);
+    assertTrue(json.contains("\"state\""), json);
+    assertTrue(json.contains("\"checkoutUser\""), json);
+    assertTrue(json.contains("\"summary\""), json);
+    assertNoOptionalBeanKeys(json);
+
+    ItemProperties roundTrip = mapper.readValue(json, ItemProperties.class);
+    assertEquals("/Assets/src/item", roundTrip.getItemPath(), json);
+    assertEquals("qa-name", roundTrip.getName(), json);
+    assertEquals("qa-title", roundTrip.getDisplayTitle(), json);
+    assertEquals("percPage", roundTrip.getContentType(), json);
+    assertEquals("Page", roundTrip.getContentTypeLabel(), json);
+    assertEquals("Default Workflow", roundTrip.getWorkflow(), json);
+    assertEquals("Live", roundTrip.getState(), json);
+    assertEquals("editor2", roundTrip.getCheckoutUser(), json);
+    assertEquals("author1", roundTrip.getAuthor(), json);
+    assertEquals("editor1", roundTrip.getLastModifier(), json);
+    assertEquals("2026-01-01T00:00:00.000+0000", roundTrip.getCreatedDate(), json);
+    assertEquals("2026-01-02T00:00:00.000+0000", roundTrip.getLastModifiedDate(), json);
+    assertEquals("2026-01-03T00:00:00.000+0000", roundTrip.getLastPublishedDate(), json);
+    assertEquals("2026-02-01T00:00:00.000+0000", roundTrip.getScheduledPublishDate(), json);
+    assertEquals("2026-03-01T00:00:00.000+0000", roundTrip.getScheduledUnpublishDate(), json);
+    assertEquals("2048", roundTrip.getSize(), json);
+    assertEquals("Welcome home", roundTrip.getSummary(), json);
   }
 
   @Test

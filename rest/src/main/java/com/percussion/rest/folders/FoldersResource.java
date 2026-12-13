@@ -830,16 +830,18 @@ public class FoldersResource {
   }
 
   /**
-   * Load listing name and display title for a selected page, file, or asset
-   * (#4701).
+   * Load listing name, display title, and full metadata for a selected page, file, or asset
+   * (#4701, #8113).
    */
   @GET
   @Path("/item-properties/{itemPath:.+}")
   @Produces(MediaType.APPLICATION_JSON)
   @Operation(
-      summary = "Get item properties (name / display title)",
+      summary = "Get item properties (name / display title / metadata)",
       description =
-          "Returns sys_title and displaytitle for the item at itemPath. Folders are HTTP 409.",
+          "Returns sys_title, displaytitle, and full metadata (content type, workflow/state,"
+              + " checkout user, author, dates, size, summary) for the item at itemPath."
+              + " Missing optional fields are null. Folders are HTTP 409.",
       responses = {
         @ApiResponse(
             responseCode = "200",
