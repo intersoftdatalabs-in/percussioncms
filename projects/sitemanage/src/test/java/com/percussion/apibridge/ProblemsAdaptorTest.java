@@ -29,7 +29,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
-/** Session Problems catalog: invalid-session fixture + Admin gate. */
+/** Live Problems validation: real scan + severity/domain filters + Admin gate. */
 @Tag("UnitTest")
 class ProblemsAdaptorTest {
 
@@ -37,37 +37,87 @@ class ProblemsAdaptorTest {
 
   @BeforeEach
   void setUp() {
-    adaptor = new ProblemsAdaptor(() -> true);
+    adaptor = new ProblemsAdaptor(() -> true, List::of);
   }
 
   @Test
-  void listProblems_includesInvalidSessionFixture() {
-    List<DesignProblem> list = adaptor.listProblems(null);
-    assertEquals(1, list.size());
-    DesignProblem row = list.get(0);
-    assertEquals(ProblemsAdaptor.FIXTURE_PROBLEM_ID, row.getId());
-    assertEquals(ProblemsAdaptor.FIXTURE_SEVERITY, row.getSeverity());
-    assertEquals(ProblemsAdaptor.FIXTURE_CODE, row.getCode());
-    assertEquals(ProblemsAdaptor.FIXTURE_MESSAGE, row.getMessage());
-    assertEquals(ProblemsAdaptor.FIXTURE_OBJECT_TYPE, row.getObjectType());
-    assertEquals(ProblemsAdaptor.FIXTURE_OBJECT_ID, row.getObjectId());
-    assertEquals(ProblemsAdaptor.FIXTURE_NAVIGATE, row.getNavigateSection());
-    assertTrue(ProblemsAdaptor.isNavigateSection(row.getNavigateSection()));
+  void listProblems_emptyLiveScanReturnsEmptyNotFixture() {
+    List<DesignProblem> list = adaptor.listProblems(null, null, null);
+    assertTrue(list.isEmpty());
   }
 
   @Test
   void listProblems_invalidSessionQueryMatchesDefaultSession() {
-    List<DesignProblem> withQuery = adaptor.listProblems("invalid-session");
-    List<DesignProblem> session = adaptor.listProblems("  ");
+    ProblemsAdaptor withLive =
+        new ProblemsAdaptor(
+            () -> true,
+            () ->
+                DesignProblemsScanner.validateTemplate(
+                    "t", null, "asm", List.of(), List.of(), List.of()));
+    List<DesignProblem> withQuery = withLive.listProblems("invalid-session", null, null);
+    List<DesignProblem> session = withLive.listProblems("  ", null, null);
     assertEquals(1, withQuery.size());
     assertEquals(session.get(0).getId(), withQuery.get(0).getId());
   }
 
   @Test
+  void listProblems_severityFilterApplies() {
+    ProblemsAdaptor withLive =
+        new ProblemsAdaptor(
+            () -> true,
+            () ->
+                List.of(
+                    DesignProblemsScanner.problem(
+                        "tmpl-a-1", "ERROR", "MISSING_ASSEMBLER", "no asm", "templates",
+                        null, "t", "assembler", "templates"),
+                    DesignProblemsScanner.problem(
+                        "ctype-a-1", "WARNING", "MISSING_LABEL", "no label", "content-types",
+                        null, "c", "label", "content-types")));
+    List<DesignProblem> errors = withLive.listProblems(null, "ERROR", null);
+    assertEquals(1, errors.size());
+    assertEquals("ERROR", errors.get(0).getSeverity());
+  }
+
+  @Test
+  void listProblems_domainFilterApplies() {
+    ProblemsAdaptor withLive =
+        new ProblemsAdaptor(
+            () -> true,
+            () ->
+                List.of(
+                    DesignProblemsScanner.problem(
+                        "tmpl-a-1", "WARNING", "MISSING_LABEL", "no label", "templates",
+                        null, "t", "label", "templates"),
+                    DesignProblemsScanner.problem(
+                        "slot-a-1", "WARNING", "MISSING_LABEL", "no label", "slots",
+                        null, "s", "label", "slots")));
+    List<DesignProblem> templates = withLive.listProblems(null, null, "templates");
+    assertEquals(1, templates.size());
+    assertEquals("templates", templates.get(0).getObjectType());
+  }
+
+  @Test
+  void listProblems_invalidSeverityIs400() {
+    IllegalArgumentException ex =
+        assertThrows(
+            IllegalArgumentException.class, () -> adaptor.listProblems(null, "BOGUS", null));
+    assertEquals("Invalid severity", ex.getMessage());
+  }
+
+  @Test
+  void listProblems_invalidDomainIs400() {
+    IllegalArgumentException ex =
+        assertThrows(
+            IllegalArgumentException.class, () -> adaptor.listProblems(null, null, "nope"));
+    assertEquals("Invalid domain", ex.getMessage());
+  }
+
+  @Test
   void listProblems_nonAdminIs403() {
-    adaptor = new ProblemsAdaptor(() -> false);
+    adaptor = new ProblemsAdaptor(() -> false, List::of);
     WebApplicationException ex =
-        assertThrows(WebApplicationException.class, () -> adaptor.listProblems(null));
+        assertThrows(
+            WebApplicationException.class, () -> adaptor.listProblems(null, null, null));
     assertEquals(403, ex.getResponse().getStatus());
     assertEquals(ProblemsAdaptor.ADMIN_REQUIRED, ex.getMessage());
   }
@@ -75,7 +125,8 @@ class ProblemsAdaptorTest {
   @Test
   void listProblems_unsafeFixtureIs400WithoutEcho() {
     IllegalArgumentException ex =
-        assertThrows(IllegalArgumentException.class, () -> adaptor.listProblems("../etc"));
+        assertThrows(
+            IllegalArgumentException.class, () -> adaptor.listProblems("../etc", null, null));
     assertEquals(ProblemsAdaptor.INVALID_FIXTURE, ex.getMessage());
     assertFalse(ex.getMessage().contains(".."));
     assertFalse(ex.getMessage().contains("etc"));
@@ -84,7 +135,9 @@ class ProblemsAdaptorTest {
   @Test
   void listProblems_unknownSafeFixtureIs400() {
     IllegalArgumentException ex =
-        assertThrows(IllegalArgumentException.class, () -> adaptor.listProblems("other-fixture"));
+        assertThrows(
+            IllegalArgumentException.class,
+            () -> adaptor.listProblems("other-fixture", null, null));
     assertEquals(ProblemsAdaptor.UNKNOWN_FIXTURE, ex.getMessage());
   }
 

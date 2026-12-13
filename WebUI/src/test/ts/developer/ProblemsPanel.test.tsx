@@ -42,30 +42,78 @@ describe("ProblemsPanel", () => {
     listDesignProblems.mockReset();
   });
 
-  it("lists the invalid-session fixture and navigates to source", async () => {
+  it("lists live problems with severity/domain filters and navigates to source", async () => {
     const onNavigate = vi.fn();
     listDesignProblems.mockResolvedValue([
       {
-        id: "invalid-session",
+        id: "tmpl-missing-label-x",
         severity: "ERROR",
-        message: "Open editor is missing a required name.",
-        objectName: "Invalid open editor (fixture)",
-        location: "name",
-        navigateSection: "content-types",
+        code: "MISSING_LABEL",
+        message: "Template 'x' is missing a display label.",
+        objectType: "templates",
+        objectName: "x",
+        location: "label",
+        navigateSection: "templates",
       },
     ]);
     render(<ProblemsPanel onNavigateToSource={onNavigate} />);
     await waitFor(() => {
       expect(screen.getByTestId("developer-prob-table")).toBeTruthy();
     });
+    expect(listDesignProblems).toHaveBeenCalledWith({ severity: null, domain: null });
+    expect(screen.getByTestId("developer-prob-severity-filter")).toBeTruthy();
+    expect(screen.getByTestId("developer-prob-domain-filter")).toBeTruthy();
+    expect(screen.getByTestId("developer-prob-refresh")).toBeTruthy();
     expect(screen.getByTestId("developer-prob-message").textContent).toContain(
-      "Open editor is missing a required name.",
+      "missing a display label",
     );
     fireEvent.click(screen.getByTestId("developer-prob-navigate"));
-    expect(onNavigate).toHaveBeenCalledWith("content-types");
+    expect(onNavigate).toHaveBeenCalledWith("templates");
   });
 
-  it("shows empty state when the session has no problems", async () => {
+  it("re-scans with the selected filters on Refresh", async () => {
+    listDesignProblems.mockResolvedValue([]);
+    render(<ProblemsPanel />);
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-prob-empty")).toBeTruthy();
+    });
+    fireEvent.change(screen.getByTestId("developer-prob-severity-filter"), {
+      target: { value: "WARNING" },
+    });
+    fireEvent.change(screen.getByTestId("developer-prob-domain-filter"), {
+      target: { value: "slots" },
+    });
+    fireEvent.click(screen.getByTestId("developer-prob-refresh"));
+    await waitFor(() => {
+      expect(listDesignProblems).toHaveBeenCalledWith({
+        severity: "WARNING",
+        domain: "slots",
+      });
+    });
+  });
+
+  it("navigates to the offending object when an object handler is provided", async () => {
+    const onObject = vi.fn();
+    listDesignProblems.mockResolvedValue([
+      {
+        id: "slot-missing-finder-s",
+        severity: "WARNING",
+        message: "Slot 's' has no content finder.",
+        objectType: "slots",
+        objectId: "slot-guid-1",
+        objectName: "s",
+        navigateSection: "slots",
+      },
+    ]);
+    render(<ProblemsPanel onNavigateToObject={onObject} />);
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-prob-navigate")).toBeTruthy();
+    });
+    fireEvent.click(screen.getByTestId("developer-prob-navigate"));
+    expect(onObject).toHaveBeenCalledWith("slots", "slot-guid-1");
+  });
+
+  it("shows empty state when the live scan finds no problems", async () => {
     listDesignProblems.mockResolvedValue([]);
     render(<ProblemsPanel />);
     await waitFor(() => {

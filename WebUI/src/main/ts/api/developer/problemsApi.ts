@@ -45,6 +45,17 @@ export const PROBLEMS_FIXTURE_RE = /^[A-Za-z][A-Za-z0-9_-]{0,63}$/;
 /** Known invalid open-editor/session fixture (Workbench §12.4 increment). */
 export const INVALID_SESSION_FIXTURE = "invalid-session";
 
+/** Server-side severity filter values (GET /services/problems?severity=). */
+export const PROBLEMS_SEVERITIES = ["ERROR", "WARNING"] as const;
+export type ProblemsSeverity = (typeof PROBLEMS_SEVERITIES)[number];
+
+/** Live design-problem list filters (all optional; blank disables). */
+export type ProblemsFilter = {
+  fixture?: string | null;
+  severity?: string | null;
+  domain?: string | null;
+};
+
 const NAVIGATE_SET = new Set<string>(DEVELOPER_SECTIONS);
 
 export function isSafeProblemsFixture(fixture: string): boolean {
@@ -53,6 +64,18 @@ export function isSafeProblemsFixture(fixture: string): boolean {
 
 export function isDeveloperNavigateSection(section: string): section is DeveloperSection {
   return NAVIGATE_SET.has(section);
+}
+
+export function isSafeProblemsSeverity(severity: string): boolean {
+  const t = (severity ?? "").trim().toUpperCase();
+  return (PROBLEMS_SEVERITIES as readonly string[]).includes(t);
+}
+
+export function isSafeProblemsDomain(domain: string): boolean {
+  const t = (domain ?? "").trim();
+  if (!t) return false;
+  if (!/^[A-Za-z][A-Za-z0-9_-]{0,63}$/.test(t)) return false;
+  return NAVIGATE_SET.has(t);
 }
 
 function parseNamedList(payload: unknown, names: readonly string[]): unknown[] {
@@ -111,18 +134,54 @@ export function unwrapDesignProblems(payload: unknown): DesignProblem[] {
   return out;
 }
 
-export function problemsListUrl(fixture?: string | null): string {
-  const token = (fixture ?? "").trim();
-  if (!token) return PATHS.PROBLEMS;
-  if (!isSafeProblemsFixture(token)) {
-    throw new Error("Invalid Problems fixture");
+export function problemsListUrl(
+  fixtureOrFilter?: string | null | ProblemsFilter,
+  severity?: string | null,
+  domain?: string | null,
+): string {
+  let fixture: string | null | undefined;
+  let sev: string | null | undefined;
+  let dom: string | null | undefined;
+  if (fixtureOrFilter != null && typeof fixtureOrFilter === "object") {
+    fixture = fixtureOrFilter.fixture;
+    sev = fixtureOrFilter.severity;
+    dom = fixtureOrFilter.domain;
+  } else {
+    fixture = fixtureOrFilter as string | null | undefined;
+    sev = severity;
+    dom = domain;
   }
-  return `${PATHS.PROBLEMS}?fixture=${encodeURIComponent(token)}`;
+  const params = new URLSearchParams();
+  const token = (fixture ?? "").trim();
+  if (token) {
+    if (!isSafeProblemsFixture(token)) {
+      throw new Error("Invalid Problems fixture");
+    }
+    params.set("fixture", token);
+  }
+  const sevToken = (sev ?? "").trim().toUpperCase();
+  if (sevToken) {
+    if (!isSafeProblemsSeverity(sevToken)) {
+      throw new Error("Invalid Problems severity");
+    }
+    params.set("severity", sevToken);
+  }
+  const domToken = (dom ?? "").trim();
+  if (domToken) {
+    if (!isSafeProblemsDomain(domToken)) {
+      throw new Error("Invalid Problems domain");
+    }
+    params.set("domain", domToken);
+  }
+  const qs = params.toString();
+  return qs ? `${PATHS.PROBLEMS}?${qs}` : PATHS.PROBLEMS;
 }
 
-/** GET /services/problems — Admin session design problems. */
+/** GET /services/problems — Admin live design problems with optional filters. */
 export async function listDesignProblems(
-  fixture?: string | null,
+  fixtureOrFilter?: string | null | ProblemsFilter,
+  severity?: string | null,
+  domain?: string | null,
 ): Promise<DesignProblem[]> {
-  return unwrapDesignProblems(await get<unknown>(problemsListUrl(fixture)));
+  return unwrapDesignProblems(await get<unknown>(problemsListUrl(fixtureOrFilter, severity, domain)));
 }

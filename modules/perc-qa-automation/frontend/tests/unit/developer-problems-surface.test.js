@@ -68,6 +68,26 @@ describe("developerProblemsRestUrl", () => {
     }
   });
 
+  it("appends severity and domain filters", () => {
+    const prev = process.env.CMS_WEBAPP_CONTEXT;
+    delete process.env.CMS_WEBAPP_CONTEXT;
+    try {
+      assert.equal(
+        developerProblemsRestUrl("http://127.0.0.1:9992", {
+          severity: "ERROR",
+          domain: "templates",
+        }),
+        "http://127.0.0.1:9992/Rhythmyx/services/problems?severity=ERROR&domain=templates",
+      );
+    } finally {
+      if (prev === undefined) {
+        delete process.env.CMS_WEBAPP_CONTEXT;
+      } else {
+        process.env.CMS_WEBAPP_CONTEXT = prev;
+      }
+    }
+  });
+
   it("honors empty CMS_WEBAPP_CONTEXT as root context", () => {
     const prev = process.env.CMS_WEBAPP_CONTEXT;
     process.env.CMS_WEBAPP_CONTEXT = "";
@@ -128,5 +148,7 @@ describe("TEST_IDS", () => {
     assert.equal(TEST_IDS.panel, "developer-prob-panel");
     assert.equal(TEST_IDS.table, "developer-prob-table");
     assert.equal(TEST_IDS.tab, "tab-developer-problems");
+    assert.equal(TEST_IDS.filters, "developer-prob-filters");
+    assert.equal(TEST_IDS.refresh, "developer-prob-refresh");
   });
 });

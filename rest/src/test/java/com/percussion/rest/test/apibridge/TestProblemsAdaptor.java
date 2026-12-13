@@ -29,7 +29,7 @@ import org.springframework.stereotype.Component;
 public class TestProblemsAdaptor implements IProblemsAdaptor {
 
   @Override
-  public List<DesignProblem> listProblems(String fixture) {
+  public List<DesignProblem> listProblems(String fixture, String severity, String domain) {
     return List.of();
   }
 }
