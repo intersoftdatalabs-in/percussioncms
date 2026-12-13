@@ -17,7 +17,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { uploadContentTypeIcon } from "../../../main/ts/api/developer/contentTypesApi";
 import { normalizeContentTypeFields } from "../../../main/ts/api/developer/contentTypeLists";
-import { safeContentTypeIconPreviewSrc } from "../../../main/ts/developer/ContentTypeDetailPanel";
+import {
+  safeContentTypeIconPreviewSrc,
+  SpecifiedContentTypeIconPreview,
+} from "../../../main/ts/developer/ContentTypeDetailPanel";
 
 describe("CD-05 field properties normalization", () => {
   it("preserves all CD-05 Workbench field properties from GET detail", () => {
@@ -150,5 +153,67 @@ describe("CD-11 safeContentTypeIconPreviewSrc", () => {
     expect(safeContentTypeIconPreviewSrc("rx_resources\\custom.png")).toBeNull();
     expect(safeContentTypeIconPreviewSrc("javascript:alert(1)/x")).toBeNull();
     expect(safeContentTypeIconPreviewSrc("http://evil.com/icon.png")).toBeNull();
+  });
+});
+
+describe("#8109 SpecifiedContentTypeIconPreview", () => {
+  it("renders a non-requesting badge carrying the file name (no fetch, no img)", async () => {
+    const { render, screen } = await import("@testing-library/react");
+    const React = (await import("react")).default;
+    const fetchMock = vi.fn();
+    const originalFetch = globalThis.fetch;
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+    try {
+      render(
+        React.createElement(SpecifiedContentTypeIconPreview, {
+          src: "/Rhythmyx/rx_resources/images/ContentTypeIcons/filetypeIconsArchiveList.png",
+          alt: "icon preview",
+        }),
+      );
+      const badge = screen.getByTestId("developer-ct-icon-preview");
+      expect(badge).toBeInTheDocument();
+      expect(badge.tagName).not.toBe("IMG");
+      expect(badge).toHaveAttribute("title", "filetypeIconsArchiveList.png");
+      expect(badge).toHaveAttribute("aria-label", "icon preview");
+      expect(badge.textContent).toBe("png");
+      // The badge must never trigger a browser request: an unserved static
+      // path logs a console 404 for ANY request type (img, fetch HEAD/GET).
+      expect(fetchMock).not.toHaveBeenCalled();
+      expect(document.querySelector("img[src*='filetypeIconsArchiveList']")).toBeNull();
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  });
+
+  it("decodes percent-escaped file names from safeContentTypeIconPreviewSrc", async () => {
+    const { render, screen } = await import("@testing-library/react");
+    const React = (await import("react")).default;
+    const src = safeContentTypeIconPreviewSrc("my icon.png");
+    expect(src).toBe("/Rhythmyx/rx_resources/images/ContentTypeIcons/my%20icon.png");
+
+    render(
+      React.createElement(SpecifiedContentTypeIconPreview, {
+        src: src as string,
+        alt: "icon preview",
+      }),
+    );
+    const badge = screen.getByTestId("developer-ct-icon-preview");
+    expect(badge).toHaveAttribute("title", "my icon.png");
+    expect(badge.textContent).toBe("png");
+  });
+
+  it("falls back to the raw segment when decoding throws", async () => {
+    const { render, screen } = await import("@testing-library/react");
+    const React = (await import("react")).default;
+
+    render(
+      React.createElement(SpecifiedContentTypeIconPreview, {
+        src: "/Rhythmyx/rx_resources/images/ContentTypeIcons/%E0%A4%A.png",
+        alt: "icon preview",
+      }),
+    );
+    const badge = screen.getByTestId("developer-ct-icon-preview");
+    expect(badge).toHaveAttribute("title", "%E0%A4%A.png");
+    expect(badge.textContent).toBe("png");
   });
 });

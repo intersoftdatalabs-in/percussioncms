@@ -123,6 +123,15 @@ test.describe("Developer Content Types CD-05 & CD-11 (#8066)", () => {
       uploadFileName,
     );
     await expect(page.locator('[data-testid="developer-ct-icon-preview"]')).toBeVisible();
+    // #8109: the preview must be a non-requesting badge, never a bare <img>
+    // to an unserved static path (any browser request for it logs a console
+    // 404). The surface console filter above deliberately ignores
+    // "Failed to load resource", so assert the contract explicitly here.
+    await expect(page.locator('img[data-testid="developer-ct-icon-preview"]')).toHaveCount(0);
+    const previewTag = await page
+      .locator('[data-testid="developer-ct-icon-preview"]')
+      .evaluate((el) => el.tagName);
+    expect(previewTag).not.toBe("IMG");
 
     await page.screenshot({ path: "test-results/live-proof-8066-ct-icon-upload.png" });
 
