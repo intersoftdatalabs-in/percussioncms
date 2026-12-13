@@ -156,10 +156,10 @@ test.describe("Developer Problems panel (#8119 / #1690)", () => {
       });
 
       const error = page.locator(`[data-testid="${TEST_IDS.error}"]`);
-      const panel = page.locator(`[data-testid="${TEST_IDS.panel}"]`);
+      const table = page.locator(`[data-testid="${TEST_IDS.table}"]`);
       const empty = page.locator(`[data-testid="${TEST_IDS.empty}"]`);
 
-      await expect(panel.or(empty).or(error).first()).toBeVisible({
+      await expect(table.or(empty).or(error).first()).toBeVisible({
         timeout: 30_000,
       });
 
@@ -176,7 +176,7 @@ test.describe("Developer Problems panel (#8119 / #1690)", () => {
       if (await empty.isVisible()) {
         // Live scan clean on this cell — filters + refresh still prove the surface.
         await page.locator(`[data-testid="${TEST_IDS.refresh}"]`).click();
-        await expect(panel.or(empty).first()).toBeVisible({ timeout: 30_000 });
+        await expect(table.or(empty).first()).toBeVisible({ timeout: 30_000 });
       } else {
         await expect(page.locator(`[data-testid="${TEST_IDS.table}"]`)).toBeVisible();
         const rows = page.locator(catalogRowsSelector(TEST_IDS.row));
