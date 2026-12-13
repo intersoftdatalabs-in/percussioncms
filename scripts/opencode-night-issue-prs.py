@@ -133,6 +133,7 @@ COMMAND_DIR = Path(".opencode") / "commands"
 ARGUMENTS_PLACEHOLDER = "$ARGUMENTS"
 PRIMARY_WORK_MODEL_ID = "muse-spark-1.3-contributor"
 FALLBACK_WORK_MODEL_ID = "muse-spark-1.3-contributor"
+DEEPSEEK_WORK_MODEL_ID = "deepseek-v4.1-flash"
 QUOTA_MARKER_FILENAME = "google-ai-plan-quota.json"
 
 # Per-agent OpenCode config overrides when google-ai-plan quota is met or
@@ -140,6 +141,7 @@ QUOTA_MARKER_FILENAME = "google-ai-plan-quota.json"
 # (`GOOGLE_PLAN_FALLBACK_MODELS`).
 GOOGLE_PLAN_FALLBACK_AGENTS: dict[str, dict[str, dict[str, str]]] = {
     "work": {"model": {"providerID": "opencode-go", "model": FALLBACK_WORK_MODEL_ID, "variant": "high"}},
+    "work-deepseek": {"model": {"providerID": "opencode-go", "model": DEEPSEEK_WORK_MODEL_ID, "variant": "high"}},
     "security-audit": {"model": {"providerID": "opencode-go", "model": FALLBACK_WORK_MODEL_ID, "variant": "high"}},
     "pr-follow-up": {"model": {"providerID": "opencode-go", "model": FALLBACK_WORK_MODEL_ID, "variant": "high"}},
     "pr-cluster": {"model": {"providerID": "opencode-go", "model": FALLBACK_WORK_MODEL_ID, "variant": "high"}},

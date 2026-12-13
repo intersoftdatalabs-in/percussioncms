@@ -132,8 +132,12 @@ done
 ```
 
 Assign each Work agent one of those paths (absolute path in the seat
-prompt — the seat re-proves it immediately before its first edit).
-If you create any other
+prompt — the seat re-proves it immediately before its first edit) **and**
+its A/B model: count Work-seat spawns (`work` or `work-deepseek`) in spawn order across the cycle
+(1-based, including replacement seats) — odd → agent `work`
+(`muse-spark-1.3-contributor`), even → agent `work-deepseek`
+(`deepseek-v4.1-flash`) — and pass `work_model_id=<slug>` in the seat
+prompt. Record the seat→model mapping in the report. If you create any other
 worktree during the cycle, run the same seeder right after
 `git worktree add`.
 
@@ -155,7 +159,7 @@ absent (count `-1` is unknown, not zero).
 | 6b | Triage follow-up | `triage` (one bounded retry) | queue full after Triage, or Triage emitted a complete `epics_walked` audit |
 | 7 | Peer PR review | `peer-pr-review` (spawns `erlang-review`; merge if LGTM) | no other-model eligible PRs |
 | 8 | Erlang leftover | `erlang-review` then `erlang-fix` if BLOCK | `include_erlang_review: false` or `owned_pr_count == 0` (NEVER skip for "own-model-only" or "no dual-model evidence yet" — spawning `erlang-review` is what runs `agy` (`gemini-pro-orchestrator-neon`, `codex` fallback) to produce dual-model approval and squash-merge) |
-| 9 | Work | `work` (×N; each runs Erlang skill CLI before PR) | no implement / split rows |
+| 9 | Work | `work` / `work-deepseek` alternating ×N (A/B model split by spawn order; each runs Erlang skill CLI before PR) | no implement / split rows |
 | 10 | Erlang review | `erlang-review` then `erlang-fix` if BLOCK | no this-run PRs |
 | 11 | PR follow-up POST | `pr-follow-up` | no PRs opened + no PRE blockers |
 | 12 | PR cluster | `pr-cluster` | `cluster_recommended` false (known) |
@@ -448,7 +452,7 @@ The script already honors `$NIGHT_REPORT_PATH` and `$NIGHT_REPO`.
 |-------|------|
 | `operator:opencode` | Every agent PR |
 | `operator:night-issue-prs` | Every agent PR (in addition to `operator:opencode`) |
-| `model:${NIGHT_MODEL_ID}` | Every agent PR (for Work PRs, use Work's actual running model slug, e.g. `model:muse-spark-1.3-contributor` — check `$NIGHT_WORK_MODEL_ID`, NOT the host orchestrator's slug) |
+| `model:${NIGHT_MODEL_ID}` | Every agent PR (for Work PRs, use the seat's actual running model slug — `model:muse-spark-1.3-contributor` on `work` seats, `model:deepseek-v4.1-flash` on `work-deepseek` seats; host-passed `work_model_id` first, else `$NIGHT_WORK_MODEL_ID` — never the host orchestrator's slug) |
 
 `gh pr create --label operator:opencode --label operator:night-issue-prs --label model:<id>`.
 Create labels if missing (`gh label create`).

@@ -91,7 +91,7 @@ When a specialist is unavailable, **execute the phase inline** rather than
 silently skipping it (see "Specialist availability" below). The phase
 contract is unchanged; only the executor is different.
 
-Editing subagents (`work`, `security-audit`, `pr-follow-up`, `pr-cluster`, `erlang-fix`) run directly on `opencode-go/muse-spark-1.3-contributor#high`, while orchestration/verify/review hosts and `triage` run on `opencode-go/muse-ember-1.1-free`. If any subagent still hits a `google-ai-plan` quota error when overridden, retry that `subagent` call **once** — the `night` plugin switches subsequent spawns to the `opencode-go` fallback.
+Editing subagents other than `work` (`security-audit`, `pr-follow-up`, `pr-cluster`, `erlang-fix`) run directly on `opencode-go/muse-spark-1.3-contributor#high`, while orchestration/verify/review hosts and `triage` run on `opencode-go/muse-ember-1.1-free`. **Work-seat A/B split (operator direction 2026-12-13):** count every Work-seat spawn (`work` or `work-deepseek`) this cycle in spawn order (1-based, including replacement/completion seats), across the whole cycle — not per lane batch. A quota retry of the same dispatch reuses the same agent/parity (not a new spawn); after a host relaunch/resume, reseed the counter from the seat→model mapping already recorded in the report Phase 9 notes / `work-*.json` executor stamps. Odd spawns use agent `work` (`opencode-go/muse-spark-1.3-contributor#high`); even spawns use agent `work-deepseek` (`opencode-go/deepseek-v4.1-flash#high`, same contract via its alias file). Every seat prompt carries `work_model_id=<slug>` matching the agent spawned (`muse-spark-1.3-contributor` / `deepseek-v4.1-flash`), and the host records the seat→model mapping in the report Phase 9 notes so the A/B result is auditable from `model:*` labels. If any subagent still hits a `google-ai-plan` quota error when overridden, retry that `subagent` call **once** — the `night` plugin switches subsequent spawns to the `opencode-go` fallback.
 
 ## Sub-agent dispatch model
 
@@ -102,7 +102,7 @@ Editing subagents (`work`, `security-audit`, `pr-follow-up`, `pr-cluster`, `erla
 | `pr-follow-up` | Drain merge blockers (conflicts, review threads). PRE + POST variants share the same agent; arg distinguishes. |
 | `triage` | Product-first queue, 1–2 fat-vertical-slice expansion (no micro-slices), skip matrix. |
 | `peer-pr-review` | Other-model / other-operator PRs (dual-label OpenCode+Grok eligible). Spawns `erlang-review`; then APPROVE+squash-merge. Same GitHub login is not a skip (`--admin` if required-reviews blocks). |
-| `work` | One per implement / split row. NEVER spawned for `disposition=skip`. Runs the Erlang skill CLI itself before `gh pr create`; does not spawn a nested reviewer. Never self-APPROVE. |
+| `work` | One per implement / split row (alternates with `work-deepseek` per the A/B split). NEVER spawned for `disposition=skip`. Runs the Erlang skill CLI itself before `gh pr create`; does not spawn a nested reviewer. Never self-APPROVE. |
 | `erlang-review` | Independent Erlang. MAY APPROVE+squash-merge when LGTM. Host leftover + this-run. |
 | `erlang-fix` | Address Erlang hard-gate findings on the same PR. Does not merge. |
 | `pr-cluster` | Absorb same-file thrash PRs (B1–B3 hard gate on the union tip). |
@@ -186,7 +186,7 @@ Footer template:
 Identity phase **must** populate both env vars before any PR body / label / report is emitted. If unset, detect from runtime:
 
 - `NIGHT_CODING_TOOL_VERSION` — run `opencode --version` and strip the leading `v` if present.
-- `NIGHT_MODEL_ID` — use the session model slug from the model that is actually running (never a hardcoded string). Under mixed-model routing (free host orchestrator such as `muse-ember-1.1-free`, Work implementer on `muse-spark-1.3-contributor`), PRs opened by `work` MUST carry the **Work implementer's actual running model** (`model:muse-spark-1.3-contributor` — check `$NIGHT_WORK_MODEL_ID`), NOT the host orchestrator's model, so own-model and peer-review merge gates stay accurate. The night report may note both host and work models.
+- `NIGHT_MODEL_ID` — use the session model slug from the model that is actually running (never a hardcoded string). Under mixed-model routing (free host orchestrator such as `muse-ember-1.1-free`, Work implementer on `muse-spark-1.3-contributor`), PRs opened by `work` MUST carry the **Work implementer's actual running model** (`model:muse-spark-1.3-contributor` on Muse seats, `model:deepseek-v4.1-flash` on DeepSeek seats — host-passed `work_model_id` first, else `$NIGHT_WORK_MODEL_ID`; the env var is session-global and cannot name both A/B seats), NOT the host orchestrator's model, so own-model and peer-review merge gates stay accurate. The night report may note both host and work models.
 
 Per the rhai lesson "Never hardcode `grok-4.5`," an empty value here is the failure mode, not a default slug.
 

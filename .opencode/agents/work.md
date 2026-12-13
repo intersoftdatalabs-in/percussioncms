@@ -24,6 +24,7 @@ the triage output. NEVER invoked for `disposition=skip`.
 | `base_branch` | `main` | PR base. |
 | `parent_issue` | `0` | Parent epic number (0 if standalone). |
 | `modules_built_hint` | empty | Comma-separated modules the host expects to change. |
+| `work_model_id` | host seat prompt; else `$NIGHT_WORK_MODEL_ID` / session model | This seat's actual running model slug (`muse-spark-1.3-contributor` on `work` seats, `deepseek-v4.1-flash` on `work-deepseek` seats). The host-passed value wins over the session-global env var, which cannot differ per parallel A/B seat. Use it for the `model:` label and commit footer. |
 
 ## Steps
 
@@ -159,7 +160,7 @@ git commit -S -m "fix(<module>): <subject>
 Fixes #<N>
 Parent: #<P>   (if applicable)
 
-> Co-Authored by OpenCode ${NIGHT_CODING_TOOL_VERSION} using ${NIGHT_MODEL_ID} with agent night-issue-prs."
+> Co-Authored by OpenCode ${NIGHT_CODING_TOOL_VERSION} using <work-model-slug> with agent night-issue-prs."
 
 python3 scripts/verify-signed-commits.py check --base "origin/$NIGHT_BASE_BRANCH"
 # non-zero → do NOT push; re-create the commit(s) signed, then re-run.
@@ -168,6 +169,10 @@ git push --set-upstream origin HEAD
 # `--force-with-lease` only if a previous attempt left the branch ahead;
 # never `--force` to base_branch.
 ```
+
+`<work-model-slug>` = host-passed `work_model_id` when present, else
+`$NIGHT_WORK_MODEL_ID` / your session model — never the host
+orchestrator slug (see Step 7).
 
 ### 6. Erlang skill CLI (HARD — before PR)
 
@@ -270,10 +275,10 @@ gh pr create \
   --body-file scratch/work-<N>-body.md \
   --label "operator:opencode" \
   --label "operator:night-issue-prs" \
-  --label "model:<work-model-slug>"   # use Work's actual running model (e.g. muse-spark-1.3-contributor; check $NIGHT_WORK_MODEL_ID), NOT a free host orchestrator slug
+  --label "model:<work-model-slug>"   # Work's actual running model: host-passed work_model_id first (A/B seats), else $NIGHT_WORK_MODEL_ID / session model — NOT a free host orchestrator slug
 ```
 
-(Use Work's own running model slug, e.g. `muse-spark-1.3-contributor` — check `$NIGHT_WORK_MODEL_ID` / your session model. **Never** copy a host orchestrator slug such as `muse-ember-1.1-free` from `$NIGHT_MODEL_ID` when Work runs on a different model, so own-model / peer-review merge gates remain accurate.)
+(Use Work's own running model slug — host-passed `work_model_id` first (`muse-spark-1.3-contributor` on `work` seats, `deepseek-v4.1-flash` on `work-deepseek` seats), else `$NIGHT_WORK_MODEL_ID` / your session model. The env var is session-global and names only one seat model under parallel A/B, so it must never override the host-passed arg. **Never** copy a host orchestrator slug such as `muse-ember-1.1-free` from `$NIGHT_MODEL_ID` when Work runs on a different model, so own-model / peer-review merge gates remain accurate.)
 
 Create labels if missing (`gh label create <name> --color <hex> --description ...`).
 
@@ -322,7 +327,7 @@ Write `scratch/work-<N>.json`:
   "branch": "fix/issue-1234-slug",
   "pr_url": "https://github.com/intersoftdatalabs-in/percussioncms/pull/4567",
   "pr_number": 4567,
-  "labels_applied": ["operator:opencode", "operator:night-issue-prs", "model:minimax-m3"],
+  "labels_applied": ["operator:opencode", "operator:night-issue-prs", "model:muse-spark-1.3-contributor"],
   "build_evidence": "BUILD SUCCESS, Tests run: 142, Failures: 0",
   "downstream_checked": "none",
   "downstream_notes": "",

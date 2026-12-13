@@ -1338,6 +1338,9 @@ def test_build_env_sets_google_plan_primary_and_muse_fallback(tmp_path, monkeypa
     assert cfg["compaction"]["background"] is True
     assert cfg["agents"]["work"]["model"]["providerID"] == "opencode-go"
     assert cfg["agents"]["work"]["model"]["model"] == "muse-spark-1.3-contributor"
+    assert cfg["agents"]["work-deepseek"]["model"]["providerID"] == "opencode-go"
+    assert cfg["agents"]["work-deepseek"]["model"]["model"] == "deepseek-v4.1-flash"
+    assert cfg["agents"]["work-deepseek"]["model"]["variant"] == "high"
     assert cfg["agents"]["triage"]["model"]["model"] == "muse-ember-1.1-free"
 
 

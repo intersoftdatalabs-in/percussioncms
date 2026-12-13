@@ -18,7 +18,8 @@ LOCK_FILE="${LOCK_FILE:-${REPO_ROOT}/tmp/night-issue-prs.lock}"
 MAX_ISSUES="${MAX_ISSUES:-5}"
 MAX_PARALLEL_WORK="${MAX_PARALLEL_WORK:-1}"
 # Optional model override; leave empty by default so agent frontmatter routes
-# non-editing phases to free models and Work to Muse Spark. Override with
+# non-editing phases to free models and Work seats alternating Muse Spark /
+# DeepSeek (A/B split). Override with
 # MODEL="<provider>/<model>#<variant>" (format of `opencode run --model`).
 MODEL="${MODEL:-}"
 

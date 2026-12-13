@@ -31,6 +31,7 @@ const PLUGIN_ID = "intersoft.percussioncms.night"
 export const GOOGLE_PLAN_PROVIDER_ID = "google-ai-plan"
 export const PRIMARY_WORK_MODEL_ID = "muse-spark-1.3-contributor"
 export const FALLBACK_WORK_MODEL_ID = "muse-spark-1.3-contributor"
+export const DEEPSEEK_WORK_MODEL_ID = "deepseek-v4.1-flash"
 export const QUOTA_MARKER_FILENAME = "google-ai-plan-quota.json"
 export const DEFAULT_QUOTA_COOLDOWN_MS = 6 * 60 * 60 * 1000
 
@@ -52,10 +53,13 @@ export interface QuotaMarker {
 /**
  * Cross-provider fallbacks when `google-ai-plan` quota is met or the
  * provider is unavailable on the host. Editing phases fall back to Muse Spark;
- * triage falls back to Muse Ember 1.1 Free.
+ * the DeepSeek A/B seat (`work-deepseek`) falls back to the same DeepSeek model
+ * so seat parity (and its `model:deepseek-v4.1-flash` label) survives a blanket
+ * override; triage falls back to Muse Ember 1.1 Free.
  */
 export const GOOGLE_PLAN_FALLBACK_MODELS: Readonly<Record<string, FallbackModelSpec>> = {
   work: { providerID: "opencode-go", id: FALLBACK_WORK_MODEL_ID, variant: "high" },
+  "work-deepseek": { providerID: "opencode-go", id: DEEPSEEK_WORK_MODEL_ID, variant: "high" },
   "security-audit": { providerID: "opencode-go", id: FALLBACK_WORK_MODEL_ID, variant: "high" },
   "pr-follow-up": { providerID: "opencode-go", id: FALLBACK_WORK_MODEL_ID, variant: "high" },
   "pr-cluster": { providerID: "opencode-go", id: FALLBACK_WORK_MODEL_ID, variant: "high" },
