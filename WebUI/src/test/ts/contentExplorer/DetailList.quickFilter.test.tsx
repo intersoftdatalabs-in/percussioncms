@@ -511,4 +511,55 @@ describe("DetailList quick-filter rendering", () => {
       { timeout: FILTER_ROUND_TRIP_TIMEOUT },
     );
   });
+
+  it("a server filter with no matches shows the filter-empty state with clear", { timeout: FILTER_TEST_TIMEOUT }, async () => {
+    // Server mock with no percPage rows: selecting the type empties the
+    // listing; clearing restores it.
+    const calls: string[] = [];
+    mockFetch(async (input: RequestInfo | URL) => {
+      const url = String(
+        typeof input === "string"
+          ? input
+          : input instanceof Request
+            ? input.url
+            : input,
+      );
+      calls.push(url);
+      if (!url.includes("paginatedFolder")) {
+        return filteredListingResponse(ROWS);
+      }
+      const params = new URLSearchParams(url.split("?")[1] ?? "");
+      const rows = params.get("type") === "percPage" ? [] : ROWS;
+      return filteredListingResponse(rows);
+    });
+    render(
+      <DetailList
+        folderPath="/Sites/Demo"
+        selectedItemId={null}
+        onSelectItem={() => undefined}
+      />,
+    );
+    await waitFor(() => expect(screen.getByTestId("detail-row-a-1")).toBeInTheDocument(), { timeout: FILTER_ROUND_TRIP_TIMEOUT });
+
+    // The empty copy names the filter (not the folder) with a Clear action.
+    fireEvent.change(screen.getByTestId("detail-filter-type"), {
+      target: { value: "percPage" },
+    });
+    await waitFor(
+      () => {
+        expect(listingCalls(calls).at(-1) ?? "").toContain("type=percPage");
+        expect(screen.getByTestId("detail-list-empty")).toHaveTextContent(
+          "No items match the current filter",
+        );
+      },
+      { timeout: FILTER_ROUND_TRIP_TIMEOUT },
+    );
+    expect(screen.getByTestId("detail-filter-clear-empty")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByTestId("detail-filter-clear-empty"));
+    await waitFor(() => expect(screen.getByTestId("detail-row-a-1")).toBeInTheDocument(), {
+      timeout: FILTER_ROUND_TRIP_TIMEOUT,
+    });
+    expect(listingCalls(calls).at(-1) ?? "").not.toContain("type=");
+  });
 });

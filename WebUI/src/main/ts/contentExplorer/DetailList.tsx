@@ -1526,9 +1526,7 @@ export function DetailList({
       </div>
       <div style={detailColumnsToolbarStyle} data-testid="detail-columns-toolbar">
         <div
-          role="search"
           data-testid="detail-quick-filter-bar"
-          aria-label={message(EXPLORER_MSG.DETAIL_QUICK_FILTER_LABEL)}
           style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}
         >
           <input
