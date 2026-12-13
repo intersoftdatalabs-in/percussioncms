@@ -23,8 +23,22 @@ import type {
 import type { SearchDef } from "../../../main/ts/api/developer/types";
 import {
   SearchPanel,
+  buildAdvancedSearchFields,
+  buildSavedSearchFields,
   deleteCatalogRow,
+  EMPTY_ADVANCED_CRITERIA,
   renameCatalogRow,
+  SEARCH_FIELD_AUTHOR,
+  SEARCH_FIELD_CONTENT_TYPE,
+  SEARCH_FIELD_CREATED_DATE,
+  SEARCH_FIELD_TITLE,
+  SEARCH_FIELD_WORKFLOW_STATE,
+  searchPageSize,
+  searchResultsHasNextPage,
+  searchResultsHasPreviousPage,
+  searchResultsPageNumber,
+  searchResultsStartIndex,
+  searchResultsTotalPages,
   toSearchResults,
 } from "../../../main/ts/contentExplorer/SearchPanel";
 import { renderA11yGate } from "./a11y";
@@ -1547,6 +1561,646 @@ describe("SearchPanel", () => {
       );
       expect(screen.queryByTestId("search-panel-results")).toBeNull();
       expect(screen.queryByTestId("search-panel-result-row")).toBeNull();
+    });
+  });
+
+  describe("pagination + advanced criteria + save-as-saved-search (#8112)", () => {
+    function rows(ids: number[]): PSItemProperties[] {
+      return ids.map((id) => ({
+        id: String(id),
+        title: `Item ${id}`,
+        folderPath: "/Sites/Foo",
+        type: "page",
+      }));
+    }
+
+    async function submitQuery(query = "Welcome") {
+      fireEvent.change(screen.getByTestId("search-panel-input"), {
+        target: { value: query },
+      });
+      fireEvent.click(screen.getByTestId("search-panel-submit"));
+      await waitFor(() => {
+        expect(screen.getByTestId("search-panel-results")).toBeTruthy();
+      },
+        { timeout: SEARCH_PANEL_ROUND_TRIP_TIMEOUT },
+      );
+    }
+
+    async function submitQueryExpectingEmpty(query = "Welcome") {
+      fireEvent.change(screen.getByTestId("search-panel-input"), {
+        target: { value: query },
+      });
+      fireEvent.click(screen.getByTestId("search-panel-submit"));
+      await waitFor(() => {
+        expect(screen.getByTestId("search-panel-empty")).toBeTruthy();
+      },
+        { timeout: SEARCH_PANEL_ROUND_TRIP_TIMEOUT },
+      );
+    }
+
+    it("pager math helpers follow the 1-based server contract", () => {
+      expect(searchPageSize(undefined)).toBe(25);
+      expect(searchPageSize(0)).toBe(25);
+      expect(searchPageSize(10)).toBe(10);
+      expect(searchResultsStartIndex({ children: [], totalCount: 0, startIndex: 0 })).toBe(1);
+      expect(searchResultsStartIndex({ children: [], totalCount: 0, startIndex: 26 })).toBe(26);
+      expect(searchResultsHasPreviousPage(1)).toBe(false);
+      expect(searchResultsHasPreviousPage(26)).toBe(true);
+      expect(
+        searchResultsHasNextPage({ children: rows([1]), totalCount: 1, startIndex: 1 }, 25),
+      ).toBe(false);
+      expect(
+        searchResultsHasNextPage({ children: rows([1]), totalCount: 2, startIndex: 1 }, 25),
+      ).toBe(true);
+      expect(searchResultsPageNumber(1, 25)).toBe(1);
+      expect(searchResultsPageNumber(26, 25)).toBe(2);
+      expect(searchResultsTotalPages(60, 25)).toBe(3);
+      expect(searchResultsTotalPages(undefined, 25)).toBeUndefined();
+    });
+
+    it("blank advanced drafts build no searchFields map", () => {
+      expect(buildAdvancedSearchFields(EMPTY_ADVANCED_CRITERIA)).toBeUndefined();
+      expect(
+        buildAdvancedSearchFields({
+          ...EMPTY_ADVANCED_CRITERIA,
+          contentType: "  ",
+          author: "alice",
+        }),
+      ).toEqual({ [SEARCH_FIELD_AUTHOR]: "alice" });
+    });
+
+    it("buildSavedSearchFields encodes query + structured rows", () => {
+      const fields = buildSavedSearchFields("Welcome", {
+        ...EMPTY_ADVANCED_CRITERIA,
+        contentType: "percPage",
+        workflowState: "Live",
+      });
+      expect(fields.map((f) => f.fieldName)).toEqual([
+        SEARCH_FIELD_TITLE,
+        SEARCH_FIELD_CONTENT_TYPE,
+        SEARCH_FIELD_WORKFLOW_STATE,
+      ]);
+      expect(fields[0]).toMatchObject({ operator: "like", fieldValue: "Welcome" });
+      expect(fields[1]).toMatchObject({ operator: "equal", fieldValue: "percPage" });
+      expect(buildSavedSearchFields("  ", EMPTY_ADVANCED_CRITERIA)).toEqual([]);
+    });
+
+    it("full first page shows Next + page indicator and fetches the next page", { timeout: SEARCH_PANEL_TEST_TIMEOUT }, async () => {
+      const page1 = rows(Array.from({ length: 25 }, (_, i) => i + 1));
+      const page2 = rows([26]);
+      const search = vi
+        .fn()
+        .mockResolvedValueOnce({ children: page1, totalCount: 26, startIndex: 1 })
+        .mockResolvedValueOnce({ children: page2, totalCount: 26, startIndex: 26 })
+        .mockResolvedValue({ children: page1, totalCount: 26, startIndex: 1 });
+      const { container } = render(
+        <SearchPanel search={search} listSavedSearches={emptyCatalog()} />,
+      );
+      await waitFor(() => {
+        expect(screen.getByTestId("search-panel-saved-empty")).toBeTruthy();
+      },
+        { timeout: SEARCH_PANEL_ROUND_TRIP_TIMEOUT },
+      );
+      await submitQuery();
+      expect(search.mock.calls[0]?.[0]).toMatchObject({
+        query: "Welcome",
+        startIndex: 1,
+        maxResults: 25,
+      });
+      // First of two pages: Next only, "Page 1 of 2", total named.
+      expect(screen.queryByTestId("search-panel-previous")).toBeNull();
+      expect(screen.getByTestId("search-panel-next")).toBeTruthy();
+      expect(screen.getByTestId("search-panel-page-indicator")).toHaveTextContent("Page 1 of 2");
+      expect(screen.getByTestId("search-panel-total-count")).toHaveTextContent("26");
+      fireEvent.click(screen.getByTestId("search-panel-next"));
+      await waitFor(() => {
+        expect(search).toHaveBeenCalledTimes(2);
+      },
+        { timeout: SEARCH_PANEL_ROUND_TRIP_TIMEOUT },
+      );
+      expect(search.mock.calls[1]?.[0]).toMatchObject({ startIndex: 26 });
+      await waitFor(() => {
+        expect(screen.getByTestId("search-panel-page-indicator")).toHaveTextContent("Page 2 of 2");
+      },
+        { timeout: SEARCH_PANEL_ROUND_TRIP_TIMEOUT },
+      );
+      // Last page: Previous only.
+      expect(screen.getByTestId("search-panel-previous")).toBeTruthy();
+      expect(screen.queryByTestId("search-panel-next")).toBeNull();
+      fireEvent.click(screen.getByTestId("search-panel-previous"));
+      await waitFor(() => {
+        expect(search).toHaveBeenCalledTimes(3);
+      },
+        { timeout: SEARCH_PANEL_ROUND_TRIP_TIMEOUT },
+      );
+      expect(search.mock.calls[2]?.[0]).toMatchObject({ startIndex: 1 });
+      await renderA11yGate(container);
+    });
+
+    it("single short page shows no pager", { timeout: SEARCH_PANEL_TEST_TIMEOUT }, async () => {
+      const search = vi.fn().mockResolvedValue(makeResults(ONE_ROW));
+      render(
+        <SearchPanel search={search} listSavedSearches={emptyCatalog()} />,
+      );
+      await waitFor(() => {
+        expect(screen.getByTestId("search-panel-saved-empty")).toBeTruthy();
+      },
+        { timeout: SEARCH_PANEL_ROUND_TRIP_TIMEOUT },
+      );
+      await submitQuery();
+      expect(screen.queryByTestId("search-panel-pager")).toBeNull();
+    });
+
+    it("structured filters merge into the search criteria", { timeout: SEARCH_PANEL_TEST_TIMEOUT }, async () => {
+      const search = vi.fn().mockResolvedValue(makeResults([]));
+      render(
+        <SearchPanel search={search} listSavedSearches={emptyCatalog()} />,
+      );
+      await waitFor(() => {
+        expect(screen.getByTestId("search-panel-saved-empty")).toBeTruthy();
+      },
+        { timeout: SEARCH_PANEL_ROUND_TRIP_TIMEOUT },
+      );
+      fireEvent.change(screen.getByTestId("search-panel-filter-folder"), {
+        target: { value: "/Sites/Foo" },
+      });
+      fireEvent.change(screen.getByTestId("search-panel-filter-content-type"), {
+        target: { value: "percPage" },
+      });
+      fireEvent.change(screen.getByTestId("search-panel-filter-workflow-state"), {
+        target: { value: "Live" },
+      });
+      fireEvent.change(screen.getByTestId("search-panel-filter-author"), {
+        target: { value: "alice" },
+      });
+      fireEvent.change(screen.getByTestId("search-panel-filter-created-date"), {
+        target: { value: "2026-01-01" },
+      });
+      await submitQueryExpectingEmpty();
+      expect(search).toHaveBeenCalledTimes(1);
+      const criteria = search.mock.calls[0]?.[0];
+      expect(criteria.folderPath).toBe("//Sites/Foo");
+      expect(criteria.searchFields).toEqual({
+        [SEARCH_FIELD_CONTENT_TYPE]: "percPage",
+        [SEARCH_FIELD_WORKFLOW_STATE]: "Live",
+        [SEARCH_FIELD_AUTHOR]: "alice",
+        [SEARCH_FIELD_CREATED_DATE]: "2026-01-01",
+      });
+    });
+
+    it("blank filter drafts are omitted and the host folder stays", { timeout: SEARCH_PANEL_TEST_TIMEOUT }, async () => {
+      const search = vi.fn().mockResolvedValue(makeResults([]));
+      render(
+        <SearchPanel
+          search={search}
+          listSavedSearches={emptyCatalog()}
+          initialCriteria={{ folderPath: "/Sites" }}
+        />,
+      );
+      await waitFor(() => {
+        expect(screen.getByTestId("search-panel-saved-empty")).toBeTruthy();
+      },
+        { timeout: SEARCH_PANEL_ROUND_TRIP_TIMEOUT },
+      );
+      await submitQueryExpectingEmpty();
+      const criteria = search.mock.calls[0]?.[0];
+      expect(criteria.folderPath).toBe("//Sites");
+      expect(criteria.searchFields ?? {}).toEqual({});
+    });
+
+    it("Enter in a filter input submits with the current drafts", { timeout: SEARCH_PANEL_TEST_TIMEOUT }, async () => {
+      const search = vi.fn().mockResolvedValue(makeResults([]));
+      render(
+        <SearchPanel search={search} listSavedSearches={emptyCatalog()} />,
+      );
+      await waitFor(() => {
+        expect(screen.getByTestId("search-panel-saved-empty")).toBeTruthy();
+      },
+        { timeout: SEARCH_PANEL_ROUND_TRIP_TIMEOUT },
+      );
+      fireEvent.change(screen.getByTestId("search-panel-input"), {
+        target: { value: "Welcome" },
+      });
+      fireEvent.change(screen.getByTestId("search-panel-filter-author"), {
+        target: { value: "alice" },
+      });
+      fireEvent.keyDown(screen.getByTestId("search-panel-filter-author"), {
+        key: "Enter",
+      });
+      await waitFor(() => {
+        expect(search).toHaveBeenCalledTimes(1);
+      },
+        { timeout: SEARCH_PANEL_ROUND_TRIP_TIMEOUT },
+      );
+      expect(search.mock.calls[0]?.[0]).toMatchObject({
+        query: "Welcome",
+        searchFields: { [SEARCH_FIELD_AUTHOR]: "alice" },
+      });
+    });
+
+    it("Enter in a filter input never fires while loading", { timeout: SEARCH_PANEL_TEST_TIMEOUT }, async () => {
+      let resolveSearch!: (results: PSSearchResults) => void;
+      const search = vi
+        .fn()
+        .mockImplementation(
+          () =>
+            new Promise<PSSearchResults>((res) => {
+              resolveSearch = res;
+            }),
+        );
+      render(
+        <SearchPanel search={search} listSavedSearches={emptyCatalog()} />,
+      );
+      await waitFor(() => {
+        expect(screen.getByTestId("search-panel-saved-empty")).toBeTruthy();
+      },
+        { timeout: SEARCH_PANEL_ROUND_TRIP_TIMEOUT },
+      );
+      fireEvent.change(screen.getByTestId("search-panel-input"), {
+        target: { value: "Welcome" },
+      });
+      fireEvent.click(screen.getByTestId("search-panel-submit"));
+      expect(await screen.findByTestId("search-panel-loading", undefined, { timeout: SEARCH_PANEL_ROUND_TRIP_TIMEOUT })).toBeTruthy();
+      // A second Enter while the first request is in flight is dropped.
+      fireEvent.keyDown(screen.getByTestId("search-panel-filter-author"), {
+        key: "Enter",
+      });
+      expect(search).toHaveBeenCalledTimes(1);
+      resolveSearch(makeResults(ONE_ROW));
+      await waitFor(() => {
+        expect(screen.getByTestId("search-panel-results")).toBeTruthy();
+      },
+        { timeout: SEARCH_PANEL_ROUND_TRIP_TIMEOUT },
+      );
+      expect(search).toHaveBeenCalledTimes(1);
+    });
+
+    it("Enter in a filter input with a blank query is a no-op", { timeout: SEARCH_PANEL_TEST_TIMEOUT }, async () => {
+      const search = vi.fn().mockResolvedValue(makeResults(ONE_ROW));
+      render(
+        <SearchPanel search={search} listSavedSearches={emptyCatalog()} />,
+      );
+      await waitFor(() => {
+        expect(screen.getByTestId("search-panel-saved-empty")).toBeTruthy();
+      },
+        { timeout: SEARCH_PANEL_ROUND_TRIP_TIMEOUT },
+      );
+      await submitQuery();
+      expect(search).toHaveBeenCalledTimes(1);
+      // Escape clears the draft; Enter must not wipe the shown rows.
+      fireEvent.keyDown(screen.getByTestId("search-panel-input"), {
+        key: "Escape",
+      });
+      fireEvent.keyDown(screen.getByTestId("search-panel-filter-author"), {
+        key: "Enter",
+      });
+      expect(search).toHaveBeenCalledTimes(1);
+      expect(screen.getByTestId("search-panel-results")).toBeTruthy();
+      expect(screen.queryByTestId("search-panel-empty")).toBeNull();
+    });
+
+    it("pager rebases on the server-clamped startIndex", { timeout: SEARCH_PANEL_TEST_TIMEOUT }, async () => {
+      const page1 = rows(Array.from({ length: 25 }, (_, i) => i + 1));
+      const search = vi
+        .fn()
+        .mockResolvedValueOnce({ children: page1, totalCount: 26, startIndex: 1 })
+        // Items vanished between turns: the server clamps page 2 back to page 1.
+        .mockResolvedValue({ children: page1, totalCount: 26, startIndex: 1 });
+      render(
+        <SearchPanel search={search} listSavedSearches={emptyCatalog()} />,
+      );
+      await waitFor(() => {
+        expect(screen.getByTestId("search-panel-saved-empty")).toBeTruthy();
+      },
+        { timeout: SEARCH_PANEL_ROUND_TRIP_TIMEOUT },
+      );
+      await submitQuery();
+      expect(screen.getByTestId("search-panel-page-indicator")).toHaveTextContent("Page 1 of 2");
+      fireEvent.click(screen.getByTestId("search-panel-next"));
+      await waitFor(() => {
+        expect(search).toHaveBeenCalledTimes(2);
+      },
+        { timeout: SEARCH_PANEL_ROUND_TRIP_TIMEOUT },
+      );
+      expect(search.mock.calls[1]?.[0]).toMatchObject({ startIndex: 26 });
+      // The clamped response re-shows page 1; the next turn computes from
+      // the shown page (26), not the requested one doubled (51).
+      await waitFor(() => {
+        expect(screen.getByTestId("search-panel-page-indicator")).toHaveTextContent("Page 1 of 2");
+      },
+        { timeout: SEARCH_PANEL_ROUND_TRIP_TIMEOUT },
+      );
+      fireEvent.click(screen.getByTestId("search-panel-next"));
+      await waitFor(() => {
+        expect(search).toHaveBeenCalledTimes(3);
+      },
+        { timeout: SEARCH_PANEL_ROUND_TRIP_TIMEOUT },
+      );
+      expect(search.mock.calls[2]?.[0]).toMatchObject({ startIndex: 26 });
+    });
+
+    it("running a saved search closes the save dialog", { timeout: SEARCH_PANEL_TEST_TIMEOUT }, async () => {
+      const search = vi.fn().mockResolvedValue(makeResults(ONE_ROW));
+      const executeSavedSearch = vi.fn().mockResolvedValue({
+        children: ONE_ROW,
+        totalCount: 1,
+        startIndex: 1,
+      });
+      render(
+        <SearchPanel
+          search={search}
+          listSavedSearches={readyCatalog()}
+          executeSavedSearch={executeSavedSearch}
+        />,
+      );
+      await waitFor(() => {
+        expect(screen.getByTestId("search-panel-saved-select")).toBeTruthy();
+      },
+        { timeout: SEARCH_PANEL_ROUND_TRIP_TIMEOUT },
+      );
+      await submitQuery();
+      fireEvent.click(screen.getByTestId("search-panel-save-open"));
+      expect(screen.getByTestId("search-panel-save-dialog")).toBeTruthy();
+      fireEvent.change(screen.getByTestId("search-panel-saved-select"), {
+        target: { value: "My Pages" },
+      });
+      fireEvent.click(screen.getByTestId("search-panel-saved-run"));
+      await waitFor(() => {
+        expect(screen.queryByTestId("search-panel-save-dialog")).toBeNull();
+      },
+        { timeout: SEARCH_PANEL_ROUND_TRIP_TIMEOUT },
+      );
+    });
+
+    it("save stays disabled before any ad-hoc run", { timeout: SEARCH_PANEL_TEST_TIMEOUT }, async () => {
+      render(
+        <SearchPanel
+          search={vi.fn().mockResolvedValue(makeResults(ONE_ROW))}
+          listSavedSearches={emptyCatalog()}
+        />,
+      );
+      await waitFor(() => {
+        expect(screen.getByTestId("search-panel-saved-empty")).toBeTruthy();
+      },
+        { timeout: SEARCH_PANEL_ROUND_TRIP_TIMEOUT },
+      );
+      expect(
+        (screen.getByTestId("search-panel-save-open") as HTMLButtonElement).disabled,
+      ).toBe(true);
+    });
+
+    it("invalid names are refused without POST; success stores field rows and reloads the catalog", { timeout: SEARCH_PANEL_TEST_TIMEOUT }, async () => {
+      const search = vi.fn().mockResolvedValue(makeResults(ONE_ROW));
+      const createSavedSearch = vi.fn().mockResolvedValue({
+        name: "MySearch",
+        label: "My Search",
+      });
+      const listSavedSearches = emptyCatalog();
+      const { container } = render(
+        <SearchPanel
+          search={search}
+          listSavedSearches={listSavedSearches}
+          createSavedSearch={createSavedSearch}
+        />,
+      );
+      await waitFor(() => {
+        expect(screen.getByTestId("search-panel-saved-empty")).toBeTruthy();
+      },
+        { timeout: SEARCH_PANEL_ROUND_TRIP_TIMEOUT },
+      );
+      await submitQuery();
+      fireEvent.click(screen.getByTestId("search-panel-save-open"));
+      expect(screen.getByTestId("search-panel-save-dialog")).toBeTruthy();
+      // Blank name: confirm stays disabled, no POST.
+      expect(
+        (screen.getByTestId("search-panel-save-confirm") as HTMLButtonElement).disabled,
+      ).toBe(true);
+      // Invalid name (whitespace refused by isValidSearchName): error, no POST.
+      fireEvent.change(screen.getByTestId("search-panel-save-name"), {
+        target: { value: "has space" },
+      });
+      fireEvent.click(screen.getByTestId("search-panel-save-confirm"));
+      expect(await screen.findByTestId("search-panel-save-error")).toBeTruthy();
+      expect(createSavedSearch).not.toHaveBeenCalled();
+      // Valid name + label: POSTs a StandardSearch with field rows.
+      fireEvent.change(screen.getByTestId("search-panel-save-name"), {
+        target: { value: "MySearch" },
+      });
+      fireEvent.change(screen.getByTestId("search-panel-save-label"), {
+        target: { value: "My Search" },
+      });
+      fireEvent.click(screen.getByTestId("search-panel-save-confirm"));
+      await waitFor(() => {
+        expect(createSavedSearch).toHaveBeenCalledTimes(1);
+      },
+        { timeout: SEARCH_PANEL_ROUND_TRIP_TIMEOUT },
+      );
+      const body = createSavedSearch.mock.calls[0]?.[0];
+      expect(body.name).toBe("MySearch");
+      expect(body.label).toBe("My Search");
+      expect(body.type).toBe("StandardSearch");
+      expect(body.fields?.[0]).toMatchObject({
+        fieldName: SEARCH_FIELD_TITLE,
+        operator: "like",
+        fieldValue: "Welcome",
+      });
+      // Success closes the dialog, names the row, and reloads the catalog.
+      await waitFor(() => {
+        expect(screen.queryByTestId("search-panel-save-dialog")).toBeNull();
+      },
+        { timeout: SEARCH_PANEL_ROUND_TRIP_TIMEOUT },
+      );
+      expect(screen.getByTestId("search-panel-save-notice")).toHaveTextContent("MySearch");
+      expect(listSavedSearches.mock.calls.length).toBeGreaterThan(1);
+      await renderA11yGate(container);
+    });
+
+    it("save transport failure stays on the dialog", { timeout: SEARCH_PANEL_TEST_TIMEOUT }, async () => {
+      const search = vi.fn().mockResolvedValue(makeResults(ONE_ROW));
+      const createSavedSearch = vi.fn().mockRejectedValue({
+        status: 409,
+        statusText: "Conflict",
+        body: null,
+      });
+      render(
+        <SearchPanel
+          search={search}
+          listSavedSearches={emptyCatalog()}
+          createSavedSearch={createSavedSearch}
+        />,
+      );
+      await waitFor(() => {
+        expect(screen.getByTestId("search-panel-saved-empty")).toBeTruthy();
+      },
+        { timeout: SEARCH_PANEL_ROUND_TRIP_TIMEOUT },
+      );
+      await submitQuery();
+      fireEvent.click(screen.getByTestId("search-panel-save-open"));
+      fireEvent.change(screen.getByTestId("search-panel-save-name"), {
+        target: { value: "MySearch" },
+      });
+      fireEvent.click(screen.getByTestId("search-panel-save-confirm"));
+      await waitFor(() => {
+        expect(
+          screen.getByTestId("search-panel-save-error").textContent,
+        ).toMatch(/HTTP 409/);
+      },
+        { timeout: SEARCH_PANEL_ROUND_TRIP_TIMEOUT },
+      );
+      // The dialog stays open; the catalog is untouched.
+      expect(screen.getByTestId("search-panel-save-dialog")).toBeTruthy();
+      expect(screen.queryByTestId("search-panel-save-notice")).toBeNull();
+    });
+
+    it("Escape dismisses the save dialog with no transport", { timeout: SEARCH_PANEL_TEST_TIMEOUT }, async () => {
+      const search = vi.fn().mockResolvedValue(makeResults(ONE_ROW));
+      const createSavedSearch = vi.fn();
+      render(
+        <SearchPanel
+          search={search}
+          listSavedSearches={emptyCatalog()}
+          createSavedSearch={createSavedSearch}
+        />,
+      );
+      await waitFor(() => {
+        expect(screen.getByTestId("search-panel-saved-empty")).toBeTruthy();
+      },
+        { timeout: SEARCH_PANEL_ROUND_TRIP_TIMEOUT },
+      );
+      await submitQuery();
+      fireEvent.click(screen.getByTestId("search-panel-save-open"));
+      expect(screen.getByTestId("search-panel-save-dialog")).toBeTruthy();
+      fireEvent.keyDown(window, { key: "Escape" });
+      await waitFor(() => {
+        expect(screen.queryByTestId("search-panel-save-dialog")).toBeNull();
+      },
+        { timeout: SEARCH_PANEL_ROUND_TRIP_TIMEOUT },
+      );
+      expect(createSavedSearch).not.toHaveBeenCalled();
+    });
+
+    it("saved-search pages pass startIndex/maxResults to execute", { timeout: SEARCH_PANEL_TEST_TIMEOUT }, async () => {
+      const page1 = rows(Array.from({ length: 25 }, (_, i) => i + 1));
+      const page2 = rows([26]);
+      const executeSavedSearch = vi
+        .fn()
+        .mockResolvedValueOnce({ children: page1, totalCount: 26, startIndex: 1 })
+        .mockResolvedValue({ children: page2, totalCount: 26, startIndex: 26 });
+      render(
+        <SearchPanel
+          listSavedSearches={readyCatalog()}
+          executeSavedSearch={executeSavedSearch}
+        />,
+      );
+      await waitFor(() => {
+        expect(screen.getByTestId("search-panel-saved-select")).toBeTruthy();
+      },
+        { timeout: SEARCH_PANEL_ROUND_TRIP_TIMEOUT },
+      );
+      fireEvent.change(screen.getByTestId("search-panel-saved-select"), {
+        target: { value: "My Pages" },
+      });
+      fireEvent.click(screen.getByTestId("search-panel-saved-run"));
+      await waitFor(() => {
+        expect(screen.getByTestId("search-panel-next")).toBeTruthy();
+      },
+        { timeout: SEARCH_PANEL_ROUND_TRIP_TIMEOUT },
+      );
+      expect(executeSavedSearch.mock.calls[0]?.[1]).toMatchObject({
+        startIndex: 1,
+        maxResults: 25,
+      });
+      fireEvent.click(screen.getByTestId("search-panel-next"));
+      await waitFor(() => {
+        expect(executeSavedSearch).toHaveBeenCalledTimes(2);
+      },
+        { timeout: SEARCH_PANEL_ROUND_TRIP_TIMEOUT },
+      );
+      // The saved execute override carries the next page offset.
+      expect(executeSavedSearch.mock.calls[1]?.[0]).toBe("My Pages");
+      expect(executeSavedSearch.mock.calls[1]?.[1]).toMatchObject({
+        startIndex: 26,
+        maxResults: 25,
+      });
+      await waitFor(() => {
+        expect(screen.getByTestId("search-panel-page-indicator")).toHaveTextContent("Page 2 of 2");
+      },
+        { timeout: SEARCH_PANEL_ROUND_TRIP_TIMEOUT },
+      );
+    });
+
+    it("failed page turn keeps prior rows and Retry re-issues the failed page", { timeout: SEARCH_PANEL_TEST_TIMEOUT }, async () => {
+      const page1 = rows(Array.from({ length: 25 }, (_, i) => i + 1));
+      const page2 = rows([26]);
+      const search = vi
+        .fn()
+        .mockResolvedValueOnce({ children: page1, totalCount: 30, startIndex: 1 })
+        .mockRejectedValueOnce({ status: 500, statusText: "Server Error", body: null })
+        .mockResolvedValue({ children: page2, totalCount: 30, startIndex: 26 });
+      render(
+        <SearchPanel search={search} listSavedSearches={emptyCatalog()} />,
+      );
+      await waitFor(() => {
+        expect(screen.getByTestId("search-panel-saved-empty")).toBeTruthy();
+      },
+        { timeout: SEARCH_PANEL_ROUND_TRIP_TIMEOUT },
+      );
+      await submitQuery();
+      expect(screen.getByTestId("search-panel-next")).toBeTruthy();
+      // The Next turn fails: the error names the status and prior rows stay.
+      fireEvent.click(screen.getByTestId("search-panel-next"));
+      await waitFor(() => {
+        expect(screen.getByTestId("search-panel-error").textContent).toMatch(/HTTP 500/);
+      },
+        { timeout: SEARCH_PANEL_ROUND_TRIP_TIMEOUT },
+      );
+      expect(screen.getAllByTestId("search-panel-result-row")).toHaveLength(25);
+      // Retry re-issues the failed page offset, not page 1.
+      fireEvent.click(screen.getByTestId("search-panel-retry"));
+      await waitFor(() => {
+        expect(search).toHaveBeenCalledTimes(3);
+      },
+        { timeout: SEARCH_PANEL_ROUND_TRIP_TIMEOUT },
+      );
+      expect(search.mock.calls[2]?.[0]).toMatchObject({ startIndex: 26 });
+      await waitFor(() => {
+        expect(screen.getByTestId("search-panel-page-indicator")).toHaveTextContent("Page 2 of 2");
+      },
+        { timeout: SEARCH_PANEL_ROUND_TRIP_TIMEOUT },
+      );
+    });
+
+    it("empty page past page 1 still offers Previous", { timeout: SEARCH_PANEL_TEST_TIMEOUT }, async () => {
+      const page1 = rows(Array.from({ length: 25 }, (_, i) => i + 1));
+      const search = vi
+        .fn()
+        .mockResolvedValueOnce({ children: page1, totalCount: 26, startIndex: 1 })
+        .mockResolvedValue({ children: [], totalCount: 26, startIndex: 26 });
+      render(
+        <SearchPanel search={search} listSavedSearches={emptyCatalog()} />,
+      );
+      await waitFor(() => {
+        expect(screen.getByTestId("search-panel-saved-empty")).toBeTruthy();
+      },
+        { timeout: SEARCH_PANEL_ROUND_TRIP_TIMEOUT },
+      );
+      await submitQuery();
+      fireEvent.click(screen.getByTestId("search-panel-next"));
+      await waitFor(() => {
+        expect(screen.getByTestId("search-panel-empty")).toBeTruthy();
+      },
+        { timeout: SEARCH_PANEL_ROUND_TRIP_TIMEOUT },
+      );
+      // Stranded-page guard: the empty message renders with a way back.
+      expect(screen.getByTestId("search-panel-previous")).toBeTruthy();
+      expect(screen.queryByTestId("search-panel-next")).toBeNull();
+      fireEvent.click(screen.getByTestId("search-panel-previous"));
+      await waitFor(() => {
+        expect(search).toHaveBeenCalledTimes(3);
+      },
+        { timeout: SEARCH_PANEL_ROUND_TRIP_TIMEOUT },
+      );
+      expect(search.mock.calls[2]?.[0]).toMatchObject({ startIndex: 1 });
     });
   });
 });

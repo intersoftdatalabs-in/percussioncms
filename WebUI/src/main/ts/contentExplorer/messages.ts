@@ -787,6 +787,46 @@ export const EXPLORER_MSG = {
   SEARCH_SAVED_DELETE_ERROR:
     "perc.ui.explorer@Could not delete the saved search",
   SEARCH_SAVED_DELETED: "perc.ui.explorer@Saved search deleted",
+  // Search results pagination (#8112 / parent #4530). Peer of the
+  // view-execute pager: Previous past the first page, Next while more rows
+  // remain; the indicator names the visible page (and page count when the
+  // server reported a total).
+  SEARCH_PAGE_REGION: "perc.ui.explorer@Search results pages",
+  SEARCH_PAGE_PREVIOUS: "perc.ui.explorer@Previous",
+  SEARCH_PAGE_NEXT: "perc.ui.explorer@Next",
+  SEARCH_PAGE: "perc.ui.explorer@Page {page}",
+  SEARCH_PAGE_OF_TOTAL: "perc.ui.explorer@Page {page} of {total}",
+  SEARCH_PAGE_TOTAL: "perc.ui.explorer@{count} result(s)",
+  // Advanced criteria fieldset (#8112). Drafts stay local until Submit; a
+  // typed folder scope overrides the host folder, a blank scope falls back
+  // to it, and blank rows are omitted from the POST searchFields map.
+  SEARCH_FILTERS_TITLE: "perc.ui.explorer@Search filters",
+  SEARCH_FILTER_FOLDER: "perc.ui.explorer@Folder scope",
+  SEARCH_FILTER_FOLDER_PLACEHOLDER:
+    "perc.ui.explorer@Defaults to the current folder",
+  SEARCH_FILTER_CONTENT_TYPE: "perc.ui.explorer@Content type",
+  SEARCH_FILTER_WORKFLOW_STATE: "perc.ui.explorer@Workflow state",
+  SEARCH_FILTER_AUTHOR: "perc.ui.explorer@Author",
+  SEARCH_FILTER_CREATED_DATE: "perc.ui.explorer@Created date",
+  // Save-as-saved-search (#8112). Stores the ad-hoc criteria as a
+  // StandardSearch via POST /services/searches; the picker catalog reloads
+  // so the new row runs from the list.
+  SEARCH_SAVE_OPEN: "perc.ui.explorer@Save as saved search",
+  SEARCH_SAVE_OPEN_TITLE:
+    "perc.ui.explorer@Save the current search criteria as a saved search",
+  SEARCH_SAVE_TITLE: "perc.ui.explorer@Save as saved search",
+  SEARCH_SAVE_QUERY_NOTE:
+    "perc.ui.explorer@The free-text query is stored as a title match; structured filters are stored as exact matches.",
+  SEARCH_SAVE_NAME_LABEL: "perc.ui.explorer@Search name",
+  SEARCH_SAVE_LABEL_LABEL: "perc.ui.explorer@Display name (optional)",
+  SEARCH_SAVE_CONFIRM: "perc.ui.explorer@Save search",
+  SEARCH_SAVE_CANCEL: "perc.ui.explorer@Cancel",
+  SEARCH_SAVE_NAME_INVALID:
+    "perc.ui.explorer@Enter a valid search name (no spaces or wildcards, up to 128 characters)",
+  SEARCH_SAVE_NO_CRITERIA:
+    "perc.ui.explorer@Run a search before saving it as a saved search",
+  SEARCH_SAVE_ERROR: "perc.ui.explorer@Could not save the search",
+  SEARCH_SAVE_SUCCESS: "perc.ui.explorer@Saved search {name}",
   DISPLAY_FORMAT_LABEL: "perc.ui.explorer@Display format",
   DISPLAY_FORMAT_DEFAULT: "perc.ui.explorer@Default columns",
   /** Non-fatal catalog load failure — selector stays mounted (#3208). */

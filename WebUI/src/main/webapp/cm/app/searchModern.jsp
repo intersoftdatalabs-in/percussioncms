@@ -46,7 +46,7 @@
         if (!document.querySelector('script[src*="perc-modern-ui.js"]')) {
             var s = document.createElement("script");
             s.type = "module";
-            s.src = "/cm/modern/assets/perc-modern-ui.js?cb=" + Date.now();
+            s.src = "/cm/modern/assets/perc-modern-ui.js";
             document.head.appendChild(s);
         }
         function mountSearch() {
