@@ -52,43 +52,50 @@ public class ProblemsResourceTest {
   @Test
   public void listProblemsDelegates() {
     DesignProblem row = new DesignProblem();
-    row.setId("invalid-session");
-    when(adaptor.listProblems(isNull())).thenReturn(List.of(row));
-    List<DesignProblem> out = resource.listProblems(null);
+    row.setId("tmpl-missing-label-1");
+    when(adaptor.listProblems(isNull(), isNull(), isNull())).thenReturn(List.of(row));
+    List<DesignProblem> out = resource.listProblems(null, null, null);
     assertEquals(1, out.size());
-    assertEquals("invalid-session", out.get(0).getId());
-    verify(adaptor).listProblems(null);
+    assertEquals("tmpl-missing-label-1", out.get(0).getId());
+    verify(adaptor).listProblems(null, null, null);
   }
 
   @Test
   public void listProblemsPassesFixture() {
-    when(adaptor.listProblems(eq("invalid-session"))).thenReturn(List.of());
-    resource.listProblems("invalid-session");
-    verify(adaptor).listProblems("invalid-session");
+    when(adaptor.listProblems(eq("invalid-session"), isNull(), isNull())).thenReturn(List.of());
+    resource.listProblems("invalid-session", null, null);
+    verify(adaptor).listProblems("invalid-session", null, null);
+  }
+
+  @Test
+  public void listProblemsPassesSeverityAndDomainFilters() {
+    when(adaptor.listProblems(isNull(), eq("ERROR"), eq("templates"))).thenReturn(List.of());
+    resource.listProblems(null, "ERROR", "templates");
+    verify(adaptor).listProblems(null, "ERROR", "templates");
   }
 
   @Test
   public void listProblemsNullSafe() {
-    when(adaptor.listProblems(any())).thenReturn(null);
-    assertTrue(resource.listProblems(null).isEmpty());
+    when(adaptor.listProblems(any(), any(), any())).thenReturn(null);
+    assertTrue(resource.listProblems(null, null, null).isEmpty());
   }
 
   @Test
   public void listProblemsWrapsUnexpectedAs500() {
     IllegalStateException boom = new IllegalStateException("boom");
-    when(adaptor.listProblems(any())).thenThrow(boom);
+    when(adaptor.listProblems(any(), any(), any())).thenThrow(boom);
     WebApplicationException ex =
-        assertThrows(WebApplicationException.class, () -> resource.listProblems(null));
+        assertThrows(WebApplicationException.class, () -> resource.listProblems(null, null, null));
     assertEquals(500, ex.getResponse().getStatus());
     assertSame(boom, ex.getCause());
   }
 
   @Test
   public void listProblemsNonAdminIs403() {
-    when(adaptor.listProblems(any()))
+    when(adaptor.listProblems(any(), any(), any()))
         .thenThrow(new WebApplicationException("Admin role required", Response.Status.FORBIDDEN));
     WebApplicationException ex =
-        assertThrows(WebApplicationException.class, () -> resource.listProblems(null));
+        assertThrows(WebApplicationException.class, () -> resource.listProblems(null, null, null));
     assertEquals(403, ex.getResponse().getStatus());
   }
 
@@ -96,17 +103,18 @@ public class ProblemsResourceTest {
   public void missingAdaptorReturnsServiceUnavailable() {
     ProblemsResource bare = new ProblemsResource();
     WebApplicationException ex =
-        assertThrows(WebApplicationException.class, () -> bare.listProblems(null));
+        assertThrows(WebApplicationException.class, () -> bare.listProblems(null, null, null));
     assertEquals(503, ex.getResponse().getStatus());
-    verify(adaptor, never()).listProblems(any());
+    verify(adaptor, never()).listProblems(any(), any(), any());
   }
 
   @Test
   public void unsafeFixtureIs400WithoutEcho() {
-    when(adaptor.listProblems(eq("../etc")))
+    when(adaptor.listProblems(eq("../etc"), any(), any()))
         .thenThrow(new IllegalArgumentException("jdbc:h2:mem:secret;PASSWORD=x"));
     WebApplicationException ex =
-        assertThrows(WebApplicationException.class, () -> resource.listProblems("../etc"));
+        assertThrows(
+            WebApplicationException.class, () -> resource.listProblems("../etc", null, null));
     assertEquals(400, ex.getResponse().getStatus());
     assertEquals(ProblemsResource.INVALID_FIXTURE, ex.getMessage());
     assertFalse(ex.getMessage().contains("jdbc"));
@@ -115,12 +123,22 @@ public class ProblemsResourceTest {
 
   @Test
   public void unknownFixturePassesSafeMessage() {
-    when(adaptor.listProblems(eq("nope")))
+    when(adaptor.listProblems(eq("nope"), any(), any()))
         .thenThrow(new IllegalArgumentException("Unknown fixture"));
     WebApplicationException ex =
-        assertThrows(WebApplicationException.class, () -> resource.listProblems("nope"));
+        assertThrows(WebApplicationException.class, () -> resource.listProblems("nope", null, null));
     assertEquals(400, ex.getResponse().getStatus());
     assertEquals("Unknown fixture", ex.getMessage());
+  }
+
+  @Test
+  public void invalidSeverityIs400() {
+    when(adaptor.listProblems(any(), eq("BOGUS"), any()))
+        .thenThrow(new IllegalArgumentException("Invalid severity"));
+    WebApplicationException ex =
+        assertThrows(
+            WebApplicationException.class, () -> resource.listProblems(null, "BOGUS", null));
+    assertEquals(400, ex.getResponse().getStatus());
   }
 
   @Test

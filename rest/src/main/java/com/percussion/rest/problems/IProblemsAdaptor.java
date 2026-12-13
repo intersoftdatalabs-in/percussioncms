@@ -21,17 +21,24 @@ import java.util.List;
 
 /**
  * Adaptor for Developer Problems (Workbench §12.4). Read-only validation/design
- * problems for the open editor/session. Distinct from pipeline application
- * validation ({@code GET /pipelines/{id}/validation}).
+ * problems that inspects live CMS design objects (templates, slots, content
+ * types, workflows, extensions, action menus, pipelines). Distinct from
+ * pipeline application validation ({@code GET /pipelines/{id}/validation}).
  */
 public interface IProblemsAdaptor {
 
   /**
-   * List session design problems. Optional {@code fixture} selects a known
-   * invalid open-editor fixture ({@code invalid-session}).
+   * List live design problems with optional server-side filters.
    *
-   * @param fixture catalog token or {@code null}/{@code blank} for the default session list
-   * @return never {@code null}; empty when the session has no problems
+   * @param fixture optional legacy catalog token ({@code invalid-session} selects the
+   *     default session list; {@code null}/{@code blank} also selects the default list).
+   *     Unsafe tokens are rejected with {@code IllegalArgumentException}; unknown safe
+   *     tokens are rejected with {@code IllegalArgumentException}
+   * @param severity optional severity filter ({@code ERROR}/{@code WARNING},
+   *     case-insensitive; {@code null}/{@code blank} disables the filter)
+   * @param domain optional design-object domain filter (Developer SPA section id such as
+   *     {@code templates}, {@code content-types}, ...; {@code null}/{@code blank} disables)
+   * @return never {@code null}; empty when the live scan finds no problems
    */
-  List<DesignProblem> listProblems(String fixture);
+  List<DesignProblem> listProblems(String fixture, String severity, String domain);
 }

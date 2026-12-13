@@ -361,7 +361,13 @@ function DeveloperShellInner({
           ) : active === "database-explorer" ? (
             <DatabaseExplorerPanel />
           ) : active === "problems" ? (
-            <ProblemsPanel onNavigateToSource={setActive} />
+            // Object-scoped selection is not supported by peer panels yet, so
+            // object navigation switches to the peer tab (section-level); the
+            // row still carries data-prob-object for future deep-linking.
+            <ProblemsPanel
+              onNavigateToSource={setActive}
+              onNavigateToObject={(section) => setActive(section)}
+            />
           ) : active === "object-sorter" ? (
             <ObjectSorterPanel />
           ) : active === "ce-controls" ? (

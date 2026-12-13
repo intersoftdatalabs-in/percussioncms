@@ -15,11 +15,13 @@
  */
 
 /**
- * Developer Problems panel design validation (#4345 / parent #1690).
+ * Developer Problems panel live design validation (#8119 / parent #1690).
  *
- * Admin opens Developer → Problems and sees at least one problem row for the
- * known invalid open-editor/session fixture. Navigate-to-source opens the
- * Content Types peer when present. Read-only — no save/write chrome.
+ * Admin opens Developer → Problems and sees the live server-side validation
+ * list (templates, slots, content types, workflows, extensions, action menus,
+ * pipelines). Severity + object-type filters narrow server-side; Re-scan
+ * refreshes. Navigate-to-source opens the peer Developer tab when present.
+ * Read-only — no save/write chrome. No synthetic FIXTURE rows.
  *
  * Surface-filtered QA:
  * <pre>
@@ -39,7 +41,6 @@ const { catalogRowsSelector } = require("./helpers/developer-catalog-selectors")
 const {
   TEST_IDS,
   SAFE_ID_RE,
-  INVALID_SESSION_FIXTURE,
   developerProblemsUrl,
   developerProblemsRestUrl,
   unwrapDesignProblems,
@@ -60,9 +61,9 @@ function attachConsoleGuards(page) {
   return { pageErrors, consoleErrors };
 }
 
-test.describe("Developer Problems panel (#4345 / #1690)", () => {
+test.describe("Developer Problems panel (#8119 / #1690)", () => {
   test(
-    "REST: GET /services/problems returns the invalid-session fixture",
+    "REST: GET /services/problems returns live validation (no FIXTURE row)",
     { tag: ["@developer", "@problems", "@validation"] },
     async ({ request }) => {
       test.setTimeout(30_000);
@@ -74,23 +75,46 @@ test.describe("Developer Problems panel (#4345 / #1690)", () => {
       const res = await request.get(url, { headers });
       expect(
         res.status(),
-        `GET ${url} must be 2xx (Problems REST #4345; was ${res.status()})`,
+        `GET ${url} must be 2xx (Problems REST #8119; was ${res.status()})`,
       ).toBeGreaterThanOrEqual(200);
       expect(res.status(), `GET ${url} must not be error`).toBeLessThan(300);
 
       const body = await res.json();
       const problems = unwrapDesignProblems(body);
-      expect(
-        problems.length,
-        "session must include the known invalid open-editor fixture",
-      ).toBeGreaterThan(0);
-      const fixture = problems.find((p) => p.id === INVALID_SESSION_FIXTURE);
-      expect(fixture, "invalid-session fixture row").toBeTruthy();
-      expect(fixture.id).toMatch(SAFE_ID_RE);
-      expect(String(fixture.message || "")).toMatch(/required name/i);
+      for (const p of problems) {
+        expect(p.id).toMatch(SAFE_ID_RE);
+        expect(String(p.code || "")).not.toBe("FIXTURE");
+      }
       const raw = JSON.stringify(body);
       expect(raw.includes("jdbc:"), "catalog must not echo JDBC URL").toBe(false);
       expect(raw.includes(".."), "catalog must not echo parent traversal").toBe(false);
+    },
+  );
+
+  test(
+    "REST: severity and domain filters narrow server-side",
+    { tag: ["@developer", "@problems", "@validation"] },
+    async ({ request }) => {
+      test.setTimeout(30_000);
+      const headers = {
+        ...adminBasicAuthHeaders(),
+        Accept: "application/json",
+      };
+      for (const filter of [{ severity: "ERROR" }, { domain: "templates" }]) {
+        const url = developerProblemsRestUrl(BASE_URL, filter);
+        const res = await request.get(url, { headers });
+        expect(res.status(), `GET ${url} must be 2xx`).toBeGreaterThanOrEqual(200);
+        expect(res.status()).toBeLessThan(300);
+        const problems = unwrapDesignProblems(await res.json());
+        for (const p of problems) {
+          if (filter.severity) {
+            expect(String(p.severity || "").toUpperCase()).toBe("ERROR");
+          }
+          if (filter.domain) {
+            expect(String(p.objectType || "").toLowerCase()).toBe("templates");
+          }
+        }
+      }
     },
   );
 
@@ -113,7 +137,7 @@ test.describe("Developer Problems panel (#4345 / #1690)", () => {
   );
 
   test(
-    "Admin sees a problem row and can navigate to source",
+    "Admin sees filters, refresh, and live problems (or empty) with navigation",
     { tag: ["@developer", "@problems", "@validation"] },
     async ({ page }) => {
       test.setTimeout(120_000);
@@ -132,39 +156,73 @@ test.describe("Developer Problems panel (#4345 / #1690)", () => {
       });
 
       const error = page.locator(`[data-testid="${TEST_IDS.error}"]`);
-      const panel = page.locator(`[data-testid="${TEST_IDS.panel}"]`);
+      const table = page.locator(`[data-testid="${TEST_IDS.table}"]`);
       const empty = page.locator(`[data-testid="${TEST_IDS.empty}"]`);
 
-      await expect(panel.or(empty).or(error).first()).toBeVisible({
+      await expect(table.or(empty).or(error).first()).toBeVisible({
         timeout: 30_000,
       });
 
       if (await error.isVisible()) {
         throw new Error(`Problems catalog error: ${(await error.innerText()).trim()}`);
       }
+
+      await expect(page.locator(`[data-testid="${TEST_IDS.filters}"]`)).toBeVisible();
+      await expect(page.locator(`[data-testid="${TEST_IDS.severityFilter}"]`)).toBeVisible();
+      await expect(page.locator(`[data-testid="${TEST_IDS.domainFilter}"]`)).toBeVisible();
+      await expect(page.locator(`[data-testid="${TEST_IDS.refresh}"]`)).toBeVisible();
+      await page.screenshot({ path: `test-results/live-proof-8119-problems.png` });
+
       if (await empty.isVisible()) {
-        throw new Error(
-          "Problems catalog empty — expected invalid-session fixture row (#4345)",
+        // Live scan clean on this cell — filters + refresh still prove the surface.
+        // load() does not reset rows to null, so developer-prob-empty stays
+        // visible during the re-fetch: pair the click with the refresh
+        // GET /services/problems response, otherwise the terminal-state wait
+        // below resolves before the re-scan completes (vacuous refresh wait).
+        const rescanResponse = page.waitForResponse(
+          (res) =>
+            res.url().includes("/services/problems") &&
+            res.request().method() === "GET",
+          { timeout: 30_000 },
         );
+        await page.locator(`[data-testid="${TEST_IDS.refresh}"]`).click();
+        const rescan = await rescanResponse;
+        expect(
+          rescan.status(),
+          `Re-scan GET /services/problems must be 2xx (was ${rescan.status()})`,
+        ).toBeLessThan(300);
+        await expect(error).toHaveCount(0);
+        await expect(table.or(empty).first()).toBeVisible({ timeout: 30_000 });
+      } else {
+        await expect(page.locator(`[data-testid="${TEST_IDS.table}"]`)).toBeVisible();
+        const rows = page.locator(catalogRowsSelector(TEST_IDS.row));
+        await expect(rows.first()).toBeVisible({ timeout: 15_000 });
+        const rowProblems = await unwrapDesignProblemsFromPage(page);
+        expect(
+          rowProblems.length,
+          "problems table must expose rows for field validation",
+        ).toBeGreaterThan(0);
+        for (const p of rowProblems) {
+          expect(p.id).toMatch(SAFE_ID_RE);
+          expect(p.id).not.toBe("FIXTURE");
+          expect(["ERROR", "WARNING"]).toContain(
+            String(p.severity || "").toUpperCase(),
+          );
+          expect(String(p.message || "").trim().length).toBeGreaterThan(0);
+          expect(String(p.message || "")).not.toContain("FIXTURE");
+        }
+        const navigate = page.locator(`[data-testid="${TEST_IDS.navigate}"]`).first();
+        if (await navigate.isVisible()) {
+          const section = await navigate.getAttribute("data-prob-navigate");
+          expect(section).toBeTruthy();
+          await navigate.click();
+          await expect(page.locator(`[data-testid="tab-developer-${section}"]`)).toHaveAttribute(
+            "aria-selected",
+            "true",
+            { timeout: 15_000 },
+          );
+        }
       }
-
-      await expect(page.locator(`[data-testid="${TEST_IDS.table}"]`)).toBeVisible();
-      const rows = page.locator(catalogRowsSelector(TEST_IDS.row));
-      await expect(rows.first()).toBeVisible({ timeout: 15_000 });
-      await expect(page.locator(`[data-testid="${TEST_IDS.message}"]`).first()).toContainText(
-        /required name/i,
-      );
-
-      const navigate = page.locator(`[data-testid="${TEST_IDS.navigate}"]`).first();
-      await expect(navigate).toBeVisible();
-      await expect(navigate).toHaveAttribute("data-prob-navigate", "content-types");
-      await navigate.click();
-
-      await expect(page.locator(`[data-testid="${TEST_IDS.contentTypesTab}"]`)).toHaveAttribute(
-        "aria-selected",
-        "true",
-        { timeout: 15_000 },
-      );
 
       await expect(page.locator('[data-testid="developer-prob-save"]')).toHaveCount(0);
 
@@ -176,3 +234,27 @@ test.describe("Developer Problems panel (#4345 / #1690)", () => {
     },
   );
 });
+
+async function unwrapDesignProblemsFromPage(page) {
+  // Rows render indexed testids developer-prob-row-0..N (CatalogTable.tsx);
+  // the bare [data-testid="developer-prob-row"] never matches.
+  const rows = page.locator(catalogRowsSelector(TEST_IDS.row));
+  const count = await rows.count();
+  const out = [];
+  for (let i = 0; i < count; i++) {
+    const row = rows.nth(i);
+    const id = (await row.getAttribute("data-prob-id")) || "";
+    const severity = (await row.getAttribute("data-prob-severity")) || "";
+    const objectType = (await row.getAttribute("data-prob-domain")) || "";
+    let message = "";
+    try {
+      message = (
+        (await row.locator('[data-testid="developer-prob-message"]').innerText()) || ""
+      ).trim();
+    } catch {
+      message = "";
+    }
+    out.push({ id, severity, objectType, message });
+  }
+  return out;
+}

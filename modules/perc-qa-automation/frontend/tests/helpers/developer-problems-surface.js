@@ -10,12 +10,14 @@
  * Unless required by applicable law or agreed to in writing, software
  * distributed under the License is distributed on an "AS IS" BASIS,
  * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ *
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
 
 /**
- * Developer Problems panel surface helpers (#4345 / parent #1690).
+ * Developer Problems panel surface helpers (#8119 / parent #1690).
+ * Live server-side design validation (no synthetic fixture rows).
  * No live CMS. Catalog tokens only (not filesystem paths).
  */
 
@@ -32,6 +34,10 @@ const TEST_IDS = Object.freeze({
   message: "developer-prob-message",
   navigate: "developer-prob-navigate",
   contentTypesTab: "tab-developer-content-types",
+  filters: "developer-prob-filters",
+  severityFilter: "developer-prob-severity-filter",
+  domainFilter: "developer-prob-domain-filter",
+  refresh: "developer-prob-refresh",
 });
 
 const SAFE_ID_RE = /^[A-Za-z][A-Za-z0-9_-]{0,63}$/;
@@ -55,22 +61,33 @@ function developerProblemsUrl(baseUrl) {
  * Admin Problems REST catalog URL. Context defaults to {@code Rhythmyx}.
  *
  * @param {string} baseUrl TEST_CMS_URL / BASE_URL (scheme+host[+port], no path)
+ * @param {object} [filter] optional { severity, domain, fixture } query
  * @returns {string}
  */
-function developerProblemsRestUrl(baseUrl) {
+function developerProblemsRestUrl(baseUrl, filter) {
   const base = String(baseUrl || "").replace(/\/+$/, "");
+  let root = base;
   if (/\/services\/problems$/i.test(base)) {
-    return base;
+    root = base;
+  } else {
+    const raw = process.env.CMS_WEBAPP_CONTEXT;
+    const ctx =
+      raw === undefined || raw === null
+        ? "Rhythmyx"
+        : String(raw).replace(/^\/+|\/+$/g, "");
+    root = !ctx ? `${base}/services/problems` : `${base}/${ctx}/services/problems`;
   }
-  const raw = process.env.CMS_WEBAPP_CONTEXT;
-  const ctx =
-    raw === undefined || raw === null
-      ? "Rhythmyx"
-      : String(raw).replace(/^\/+|\/+$/g, "");
-  if (!ctx) {
-    return `${base}/services/problems`;
+  const params = new URLSearchParams();
+  if (filter && typeof filter === "object") {
+    for (const key of ["fixture", "severity", "domain"]) {
+      const v = filter[key];
+      if (typeof v === "string" && v.trim()) {
+        params.set(key, v.trim());
+      }
+    }
   }
-  return `${base}/${ctx}/services/problems`;
+  const qs = params.toString();
+  return qs ? `${root}?${qs}` : root;
 }
 
 /**

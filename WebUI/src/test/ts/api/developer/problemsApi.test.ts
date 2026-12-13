@@ -20,8 +20,11 @@ import * as client from "../../../../main/ts/api/client";
 import {
   INVALID_SESSION_FIXTURE,
   isDeveloperNavigateSection,
+  isSafeProblemsDomain,
   isSafeProblemsFixture,
+  isSafeProblemsSeverity,
   listDesignProblems,
+  normalizeProblemsDomain,
   problemsListUrl,
   unwrapDesignProblems,
 } from "../../../../main/ts/api/developer/problemsApi";
@@ -133,6 +136,7 @@ describe("problemsListUrl", () => {
   it("omits fixture when blank", () => {
     expect(problemsListUrl()).toBe(PATHS.PROBLEMS);
     expect(problemsListUrl("  ")).toBe(PATHS.PROBLEMS);
+    expect(problemsListUrl({})).toBe(PATHS.PROBLEMS);
   });
 
   it("encodes a safe fixture", () => {
@@ -141,24 +145,60 @@ describe("problemsListUrl", () => {
     );
   });
 
+  it("encodes severity and domain filters", () => {
+    expect(problemsListUrl({ severity: "ERROR", domain: "templates" })).toBe(
+      `${PATHS.PROBLEMS}?severity=ERROR&domain=templates`,
+    );
+  });
+
   it("rejects unsafe fixtures before GET", () => {
     expect(() => problemsListUrl("../etc")).toThrow(/Invalid Problems fixture/);
+  });
+
+  it("rejects unsafe severity and domain before GET", () => {
+    expect(() => problemsListUrl({ severity: "BOGUS" })).toThrow(/Invalid Problems severity/);
+    expect(() => problemsListUrl({ domain: "../admin" })).toThrow(/Invalid Problems domain/);
+  });
+
+  it("validates severity and domain helpers", () => {
+    expect(isSafeProblemsSeverity("error")).toBe(true);
+    expect(isSafeProblemsSeverity("BOGUS")).toBe(false);
+    expect(isSafeProblemsDomain("templates")).toBe(true);
+    expect(isSafeProblemsDomain("object-sorter")).toBe(true);
+    expect(isSafeProblemsDomain("api-keys")).toBe(true);
+    expect(isSafeProblemsDomain("../admin")).toBe(false);
+  });
+
+  it("normalizes legacy domain aliases to canonical sections", () => {
+    expect(normalizeProblemsDomain("contenttypes")).toBe("content-types");
+    expect(normalizeProblemsDomain("actionmenus")).toBe("action-menus");
+    expect(normalizeProblemsDomain("templates")).toBe("templates");
+    expect(normalizeProblemsDomain("nope")).toBeUndefined();
+    expect(problemsListUrl({ domain: "contenttypes" })).toBe(
+      `${PATHS.PROBLEMS}?domain=content-types`,
+    );
   });
 });
 
 describe("listDesignProblems REST calls", () => {
   it("listDesignProblems GETs PATHS.PROBLEMS", async () => {
     const spy = vi.spyOn(client, "get").mockResolvedValue([
-      { id: "invalid-session", severity: "ERROR", message: "missing name" },
+      { id: "tmpl-missing-label-x", severity: "ERROR", message: "missing label" },
     ]);
     const list = await listDesignProblems();
     expect(spy).toHaveBeenCalledWith(PATHS.PROBLEMS);
-    expect(list[0].id).toBe("invalid-session");
+    expect(list[0].id).toBe("tmpl-missing-label-x");
   });
 
   it("listDesignProblems GETs encoded fixture URL", async () => {
     const spy = vi.spyOn(client, "get").mockResolvedValue([]);
     await listDesignProblems("invalid-session");
     expect(spy).toHaveBeenCalledWith(`${PATHS.PROBLEMS}?fixture=invalid-session`);
+  });
+
+  it("listDesignProblems GETs severity and domain filters", async () => {
+    const spy = vi.spyOn(client, "get").mockResolvedValue([]);
+    await listDesignProblems({ severity: "WARNING", domain: "slots" });
+    expect(spy).toHaveBeenCalledWith(`${PATHS.PROBLEMS}?severity=WARNING&domain=slots`);
   });
 });

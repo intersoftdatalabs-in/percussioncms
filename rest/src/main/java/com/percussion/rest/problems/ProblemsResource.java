@@ -70,12 +70,14 @@ public class ProblemsResource {
   @GET
   @Produces({MediaType.APPLICATION_JSON})
   @Operation(
-      summary = "List Developer session design problems",
+      summary = "List live Developer design problems",
       description =
-          "Admin. Lists validation/design problems for the open editor/session (Workbench"
-              + " §12.4). Optional query fixture=invalid-session selects the known invalid"
-              + " open-editor fixture. Responses contain catalog tokens only — never filesystem"
-              + " paths or JDBC URLs. Distinct from /pipelines/{id}/validation.",
+          "Admin. Inspects live CMS design objects (templates, slots, content types,"
+              + " workflows, extensions, action menus, pipelines) and returns real validation"
+              + " findings. Optional query severity=ERROR|WARNING and domain=<developer-section>"
+              + " filter server-side. Optional legacy query fixture=invalid-session selects the"
+              + " default live list. Unsafe tokens are 400 without echoing paths or JDBC URLs."
+              + " Distinct from /pipelines/{id}/validation.",
       responses = {
         @ApiResponse(
             responseCode = "200",
@@ -83,14 +85,17 @@ public class ProblemsResource {
             content =
                 @Content(
                     array = @ArraySchema(schema = @Schema(implementation = DesignProblem.class)))),
-        @ApiResponse(responseCode = "400", description = "Unsafe or unknown fixture token"),
+        @ApiResponse(responseCode = "400", description = "Unsafe or unknown token/filter value"),
         @ApiResponse(responseCode = "403", description = "Admin role required"),
         @ApiResponse(responseCode = "503", description = "Adaptor not configured"),
         @ApiResponse(responseCode = "500", description = "Error")
       })
-  public List<DesignProblem> listProblems(@QueryParam("fixture") String fixture) {
+  public List<DesignProblem> listProblems(
+      @QueryParam("fixture") String fixture,
+      @QueryParam("severity") String severity,
+      @QueryParam("domain") String domain) {
     try {
-      List<DesignProblem> list = requireAdaptor().listProblems(fixture);
+      List<DesignProblem> list = requireAdaptor().listProblems(fixture, severity, domain);
       return list != null ? list : List.of();
     } catch (RuntimeException e) {
       throw mapFailure(e);
