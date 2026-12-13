@@ -259,6 +259,48 @@ class WorkflowsAdaptorNotificationTest {
   }
 
   @Test
+  void descriptionOverColumnLengthIs400AndDoesNotSave() {
+    PSWorkflow wf = workflow("Nightly QA");
+    stub(wf);
+    WorkflowNotificationDefWrite body = new WorkflowNotificationDefWrite();
+    body.setSubject("Subject");
+    body.setDescription("x".repeat(WorkflowsAdaptor.NOTIFICATION_DESCRIPTION_MAX_LENGTH + 1));
+
+    IllegalArgumentException ex =
+        assertThrows(
+            IllegalArgumentException.class,
+            () -> adaptor.createNotificationDef(null, "Nightly QA", body));
+    assertTrue(ex.getMessage().toLowerCase().contains("description"));
+    verify(workflowService, never()).saveWorkflow(wf);
+  }
+
+  @Test
+  void addressListOverColumnLengthIs400AndDoesNotSave() {
+    PSWorkflow wf = workflow("Nightly QA");
+    wf.addNotificationDef(def(5L, "Notify editors", "s", "b"));
+    PSTransition submit = transition("Submit", 2);
+    wf.getStates().get(0).addTransition(submit);
+    stub(wf);
+
+    WorkflowTransitionNotificationWrite body = new WorkflowTransitionNotificationWrite();
+    body.setNotificationId(5L);
+    List<String> longList = new ArrayList<>();
+    for (int i = 0; i < 120; i++) {
+      longList.add("recipient" + i + "@example.com");
+    }
+    body.setRecipients(longList);
+
+    IllegalArgumentException ex =
+        assertThrows(
+            IllegalArgumentException.class,
+            () ->
+                adaptor.setTransitionNotification(
+                    null, "Nightly QA", "Draft", "Submit", "Review", body));
+    assertTrue(ex.getMessage().toLowerCase().contains("recipients"));
+    verify(workflowService, never()).saveWorkflow(wf);
+  }
+
+  @Test
   void setTransitionNotificationCreatesAndCleansRecipients() {
     PSWorkflow wf = workflow("Nightly QA");
     wf.addNotificationDef(def(5L, "Notify editors", "s", "b"));

@@ -122,6 +122,15 @@ public class WorkflowsAdaptor implements IWorkflowsAdaptor {
   /** {@code NOTIFICATIONS.SUBJECT} column size (cmsTableDef.xml). */
   static final int NOTIFICATION_SUBJECT_MAX_LENGTH = 998;
 
+  /** {@code NOTIFICATIONS.DESCRIPTION} column size (cmsTableDef.xml). */
+  static final int NOTIFICATION_DESCRIPTION_MAX_LENGTH = 255;
+
+  /**
+   * {@code TRANSITIONNOTIFICATIONS.ADDITIONALRECIPIENTLIST} and {@code CCLIST} column size
+   * (cmsTableDef.xml). Addresses are stored comma-joined, so the joined length is what fits.
+   */
+  static final int NOTIFICATION_ADDRESS_LIST_MAX_LENGTH = 1024;
+
   static final String PACKAGED_WORKFLOW_FORBIDDEN =
       "Packaged or default workflows cannot be modified from this surface";
 
@@ -1266,6 +1275,8 @@ public class WorkflowsAdaptor implements IWorkflowsAdaptor {
     requireAdmin();
     requireSessionUserForWrite();
     String subject = requireNotificationSubject(body);
+    String description = requireNotificationDescription(body.getDescription());
+    String text = trimToNull(body.getBody());
     PSWorkflow workflow = resolveWorkflowOrThrow(idOrName);
     rejectPackagedWorkflow(workflow);
     long notificationId = notificationIdFactory.getAsLong();
@@ -1277,8 +1288,8 @@ public class WorkflowsAdaptor implements IWorkflowsAdaptor {
     created.setWorkflowId(workflow.getGUID().longValue());
     created.setGUID(new PSGuid(PSTypeEnum.WORKFLOW_NOTIFICATION, notificationId));
     created.setSubject(subject);
-    created.setBody(trimToNull(body.getBody()));
-    created.setDescription(trimToNull(body.getDescription()));
+    created.setBody(text);
+    created.setDescription(description);
     workflow.addNotificationDef(created);
     workflowService.saveWorkflow(workflow);
     return toNotificationDef(created);
@@ -1290,6 +1301,10 @@ public class WorkflowsAdaptor implements IWorkflowsAdaptor {
     requireAdmin();
     requireSessionUserForWrite();
     String subject = requireNotificationSubject(body);
+    String description =
+        body.getDescription() != null
+            ? requireNotificationDescription(body.getDescription())
+            : null;
     PSWorkflow workflow = resolveWorkflowOrThrow(idOrName);
     rejectPackagedWorkflow(workflow);
     PSNotificationDef existing = findNotificationDef(workflow, notificationId);
@@ -1301,8 +1316,8 @@ public class WorkflowsAdaptor implements IWorkflowsAdaptor {
     if (body.getBody() != null) {
       existing.setBody(trimToNull(body.getBody()));
     }
-    if (body.getDescription() != null) {
-      existing.setDescription(trimToNull(body.getDescription()));
+    if (description != null) {
+      existing.setDescription(description);
     }
     workflowService.saveWorkflow(workflow);
     return toNotificationDef(existing);
@@ -1421,6 +1436,8 @@ public class WorkflowsAdaptor implements IWorkflowsAdaptor {
         parseRecipientType(body.getStateRoleRecipientType());
     List<String> recipients = cleanEmails(body.getRecipients());
     List<String> ccRecipients = cleanEmails(body.getCcRecipients());
+    requireAddressListFits(String.join(",", recipients), "recipients");
+    requireAddressListFits(String.join(",", ccRecipients), "ccRecipients");
     PSTransition transition = located.transition();
     List<PSNotification> attachments = new ArrayList<>();
     if (transition.getNotifications() != null) {
@@ -2155,6 +2172,28 @@ public class WorkflowsAdaptor implements IWorkflowsAdaptor {
 
   private static String trimToNull(String value) {
     return StringUtils.trimToNull(value);
+  }
+
+  private static String requireNotificationDescription(String raw) {
+    String description = trimToNull(raw);
+    if (description != null && description.length() > NOTIFICATION_DESCRIPTION_MAX_LENGTH) {
+      throw new IllegalArgumentException(
+          "Notification description must be "
+              + NOTIFICATION_DESCRIPTION_MAX_LENGTH
+              + " characters or fewer");
+    }
+    return description;
+  }
+
+  private static void requireAddressListFits(String joined, String field) {
+    if (joined.length() > NOTIFICATION_ADDRESS_LIST_MAX_LENGTH) {
+      throw new IllegalArgumentException(
+          "Notification "
+              + field
+              + " list must be "
+              + NOTIFICATION_ADDRESS_LIST_MAX_LENGTH
+              + " characters or fewer");
+    }
   }
 
   private static PSNotification.PSStateRoleRecipientTypeEnum parseRecipientType(String raw) {

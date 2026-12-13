@@ -41,7 +41,7 @@ public class WorkflowTransitionNotificationList {
   @Schema(description = "Transition label or trigger")
   private String label;
 
-  @Schema(description = "Destination step name, empty when the label was unambiguous")
+  @Schema(description = "Resolved destination step name")
   private String to;
 
   @Schema(description = "One row per attached notification. May be empty.")

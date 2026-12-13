@@ -199,8 +199,10 @@ export function WorkflowNotificationsSection({
   }, [name]);
 
   useEffect(() => {
+    // Clear the previous transition's rows first so they are never shown or acted on under the
+    // newly selected transition while (or if) its own read is in flight.
+    setAttachments([]);
     if (!selected) {
-      setAttachments([]);
       setAttachError(null);
       return;
     }
@@ -655,7 +657,7 @@ export function WorkflowNotificationsSection({
                             type="button"
                             data-testid={`developer-wf-notif-update-${i}`}
                             style={detailSmallBtnStyle}
-                            disabled={busy}
+                            disabled={busy || attachmentsLoading}
                             onClick={() => startUpdate(row)}
                           >
                             {DEV_MSG.WF_NOTIF_UPDATE}
@@ -664,7 +666,7 @@ export function WorkflowNotificationsSection({
                             type="button"
                             data-testid={`developer-wf-notif-detach-${i}`}
                             style={{ ...detailSmallBtnStyle, marginLeft: 8 }}
-                            disabled={busy}
+                            disabled={busy || attachmentsLoading}
                             onClick={() => void detach(row.notificationId)}
                           >
                             {DEV_MSG.WF_NOTIF_DETACH}

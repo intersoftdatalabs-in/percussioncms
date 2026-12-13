@@ -176,6 +176,33 @@ describe("WorkflowNotificationsSection", () => {
     });
   });
 
+  it("clears the previous transition's rows when the next read fails", async () => {
+    listAttachments.mockResolvedValueOnce({
+      notifications: [
+        {
+          notificationId: 5,
+          description: "Notify editors",
+          stateRoleRecipientType: "NO_STATE_RECIPIENTS",
+        },
+      ],
+    });
+    listAttachments.mockRejectedValueOnce(new Error("boom"));
+    render(<WorkflowNotificationsSection name="Nightly QA" />);
+    await waitFor(() => screen.getByTestId("developer-wf-notif-transition-select"));
+    fireEvent.change(screen.getByTestId("developer-wf-notif-transition-select"), {
+      target: { value: "Draft\u0000Submit\u0000Review" },
+    });
+    await waitFor(() => screen.getByTestId("developer-wf-notif-attached-0"));
+
+    fireEvent.change(screen.getByTestId("developer-wf-notif-transition-select"), {
+      target: { value: "Draft\u0000Send back\u0000Review" },
+    });
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-wf-notif-attach-error")).toBeTruthy();
+    });
+    expect(screen.queryAllByTestId(/developer-wf-notif-attached-/)).toHaveLength(0);
+  });
+
   it("deletes a definition after the confirm dialog", async () => {
     deleteDef.mockResolvedValue(undefined);
     listDefs.mockResolvedValueOnce(defs).mockResolvedValueOnce([defs[1]]);
