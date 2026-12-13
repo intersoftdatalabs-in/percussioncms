@@ -643,6 +643,142 @@ export function saveDetailDensity(density: DetailDensity): void {
   }
 }
 
+/**
+ * Per-operator detail-list column widths (#8115, parent #4530).
+ * Client-side only ({@code localStorage}), keyed by column id — zero
+ * new REST, like the visibility and density keys above. Widths are in
+ * CSS pixels; a missing entry means automatic width.
+ */
+export const DETAIL_COLUMN_WIDTHS_STORAGE_KEY =
+  "perc.explorer.detailColumnWidths.v1";
+
+/** Minimum column width in CSS pixels — drag/keyboard clamp here. */
+export const MIN_DETAIL_COLUMN_WIDTH = 48;
+
+/** Maximum column width in CSS pixels — drag/keyboard clamp here. */
+export const MAX_DETAIL_COLUMN_WIDTH = 640;
+
+/**
+ * Seed width for keyboard/drag resizes that start from an automatic
+ * (un-overridden) column (#8115). Exported so Vitest can assert the
+ * same step arithmetic the component performs.
+ */
+export const DETAIL_COLUMN_RESIZE_SEED_WIDTH = 160;
+
+/** Persisted column widths: column id → clamped CSS pixel width. */
+export type DetailColumnWidths = Partial<Record<DetailColumnId, number>>;
+
+/** Clamp a raw width into the resizable range, rounded to whole pixels. */
+export function clampDetailColumnWidth(width: number): number {
+  if (!Number.isFinite(width)) return MIN_DETAIL_COLUMN_WIDTH;
+  return Math.min(
+    MAX_DETAIL_COLUMN_WIDTH,
+    Math.max(MIN_DETAIL_COLUMN_WIDTH, Math.round(width)),
+  );
+}
+
+/**
+ * Parse a persisted widths map. Unknown ids, non-numeric entries, and
+ * anything unparseable resolve to no overrides so a corrupt entry can
+ * never break the grid layout. Finite numbers clamp into the resizable
+ * range (see {@link clampDetailColumnWidth}).
+ */
+export function parseDetailColumnWidths(
+  raw: string | null | undefined,
+): DetailColumnWidths {
+  if (!raw) return {};
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    return {};
+  }
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+    return {};
+  }
+  const allowed: readonly string[] = [
+    "name",
+    "type",
+    "path",
+    "title",
+    "category",
+    "modified",
+    "workflow",
+  ];
+  const out: DetailColumnWidths = {};
+  for (const [key, value] of Object.entries(
+    parsed as Record<string, unknown>,
+  )) {
+    if (
+      allowed.includes(key) &&
+      typeof value === "number" &&
+      Number.isFinite(value)
+    ) {
+      out[key as DetailColumnId] = clampDetailColumnWidth(value);
+    }
+  }
+  return out;
+}
+
+/**
+ * Load the persisted widths. Guarded for non-DOM runtimes and
+ * private-mode storage failures — both resolve to no overrides.
+ */
+export function loadDetailColumnWidths(): DetailColumnWidths {
+  try {
+    if (typeof localStorage !== "undefined") {
+      return parseDetailColumnWidths(
+        localStorage.getItem(DETAIL_COLUMN_WIDTHS_STORAGE_KEY),
+      );
+    }
+  } catch {
+    /* private mode: widths stay session-local */
+  }
+  return {};
+}
+
+/**
+ * Persist the widths. Failures (private mode, quota) are swallowed —
+ * the in-memory state still drives this session's list.
+ */
+export function saveDetailColumnWidths(widths: DetailColumnWidths): void {
+  try {
+    if (typeof localStorage !== "undefined") {
+      localStorage.setItem(
+        DETAIL_COLUMN_WIDTHS_STORAGE_KEY,
+        JSON.stringify({ ...widths }),
+      );
+    }
+  } catch {
+    /* private mode: widths stay session-local */
+  }
+}
+
+/**
+ * Next widths with one column resized. Pure so Vitest can drive it
+ * without rendering.
+ */
+export function setDetailColumnWidth(
+  widths: DetailColumnWidths,
+  column: DetailColumnId,
+  width: number,
+): DetailColumnWidths {
+  return { ...widths, [column]: clampDetailColumnWidth(width) };
+}
+
+/**
+ * Next widths with one column reset to automatic width. Pure so
+ * Vitest can drive it without rendering.
+ */
+export function resetDetailColumnWidth(
+  widths: DetailColumnWidths,
+  column: DetailColumnId,
+): DetailColumnWidths {
+  const next = { ...widths };
+  delete next[column];
+  return next;
+}
+
 /** Translate a column id to the human-readable header text. */
 export function columnHeaderLabel(
   column: DetailColumnId,
@@ -970,6 +1106,29 @@ export function DetailList({
   useEffect(() => {
     saveDetailDensity(density);
   }, [density]);
+  /**
+   * Operator column widths, persisted client-side in localStorage with
+   * zero new REST (#8115). Missing entries render at automatic width.
+   */
+  const [columnWidths, setColumnWidths] = useState<DetailColumnWidths>(() =>
+    loadDetailColumnWidths(),
+  );
+
+  // Persist width choices as they change; storage failures stay
+  // session-local (see saveDetailColumnWidths).
+  useEffect(() => {
+    saveDetailColumnWidths(columnWidths);
+  }, [columnWidths]);
+  /**
+   * Synchronous mirror of the widths state for the pointer-drag
+   * handlers (#8115). State updaters do not run synchronously under
+   * React batching, so the drag-start width is read from this ref
+   * instead of a side effect inside a state updater.
+   */
+  const columnWidthsRef = useRef<DetailColumnWidths>(columnWidths);
+  useEffect(() => {
+    columnWidthsRef.current = columnWidths;
+  }, [columnWidths]);
   /** True when the compact density is active (tighter row metrics). */
   const compact = density === "compact";
   /**
@@ -1242,6 +1401,99 @@ export function DetailList({
       );
     },
     [baseColumns],
+  );
+
+  /**
+   * Seed width for keyboard/drag resizes that start from an automatic
+   * (un-overridden) column (#8115) lives in
+   * {@link DETAIL_COLUMN_RESIZE_SEED_WIDTH}.
+   */
+  /**
+   * Keyboard resize for one column (#8115): ArrowLeft/ArrowRight grow
+   * or shrink by 16px (Shift: 64px) from the current override or the
+   * seed width; Home resets to automatic width. Stops propagation so
+   * the keys never fall through to row navigation.
+   */
+  const onResizeKeyDown = useCallback(
+    (e: React.KeyboardEvent, column: DetailColumnId) => {
+      const step = e.shiftKey ? 64 : 16;
+      if (e.key === "ArrowLeft" || e.key === "ArrowRight") {
+        e.preventDefault();
+        e.stopPropagation();
+        const delta = e.key === "ArrowRight" ? step : -step;
+        setColumnWidths((prev) =>
+          setDetailColumnWidth(
+            prev,
+            column,
+            (prev[column] ?? DETAIL_COLUMN_RESIZE_SEED_WIDTH) + delta,
+          ),
+        );
+      } else if (e.key === "Home") {
+        e.preventDefault();
+        e.stopPropagation();
+        setColumnWidths((prev) => resetDetailColumnWidth(prev, column));
+      }
+    },
+    [],
+  );
+
+  /**
+   * Active pointer-drag resize, if any (#8115). Window listeners are
+   * attached on pointer-down and removed on pointer-up/cancel (and on
+   * unmount via the cleanup effect below) so a drag never leaks.
+   */
+  const resizeDragRef = useRef<{
+    column: DetailColumnId;
+    startX: number;
+    startWidth: number;
+    teardown: () => void;
+  } | null>(null);
+
+  useEffect(() => {
+    return () => {
+      resizeDragRef.current?.teardown();
+      resizeDragRef.current = null;
+    };
+  }, []);
+
+  const onResizePointerDown = useCallback(
+    (e: React.PointerEvent, column: DetailColumnId) => {
+      if (resizeDragRef.current) return;
+      // Non-primary mouse buttons keep their native behavior (e.g.
+      // right-click must still offer the context menu, not a drag).
+      if (e.pointerType === "mouse" && e.button !== 0) return;
+      e.preventDefault();
+      const startX = e.clientX;
+      const startWidth =
+        columnWidthsRef.current[column] ?? DETAIL_COLUMN_RESIZE_SEED_WIDTH;
+      const onMove = (ev: PointerEvent): void => {
+        const drag = resizeDragRef.current;
+        if (!drag || drag.column !== column) return;
+        ev.preventDefault();
+        const next = clampDetailColumnWidth(
+          drag.startWidth + (ev.clientX - drag.startX),
+        );
+        setColumnWidths((prev) => ({ ...prev, [column]: next }));
+      };
+      const onUp = (): void => {
+        const drag = resizeDragRef.current;
+        if (!drag || drag.column !== column) return;
+        drag.teardown();
+        if (resizeDragRef.current?.column === column) {
+          resizeDragRef.current = null;
+        }
+      };
+      const teardown = (): void => {
+        window.removeEventListener("pointermove", onMove);
+        window.removeEventListener("pointerup", onUp);
+        window.removeEventListener("pointercancel", onUp);
+      };
+      resizeDragRef.current = { column, startX, startWidth, teardown };
+      window.addEventListener("pointermove", onMove);
+      window.addEventListener("pointerup", onUp);
+      window.addEventListener("pointercancel", onUp);
+    },
+    [],
   );
 
   /**
@@ -1749,11 +2001,23 @@ export function DetailList({
               const ariaSortValue: "none" | "ascending" | "descending" =
                 !active ? "none" : sort.direction === "asc" ? "ascending" : "descending";
               const label = columnHeaderLabel(c, EXPLORER_MSG);
+              const widthOverride = columnWidths[c];
+              const resized = widthOverride != null;
               return (
                 <th
                   key={c}
-                  style={detailThCellStyle(compact)}
+                  style={
+                    resized
+                      ? {
+                          ...detailThCellStyle(compact),
+                          width: widthOverride,
+                          minWidth: MIN_DETAIL_COLUMN_WIDTH,
+                          maxWidth: widthOverride,
+                        }
+                      : detailThCellStyle(compact)
+                  }
                   data-testid={`detail-col-header-${c}`}
+                  data-column-width={resized ? String(widthOverride) : undefined}
                   aria-sort={ariaSortValue}
                 >
                   <button
@@ -1771,6 +2035,36 @@ export function DetailList({
                       </span>
                     ) : null}
                   </button>
+                  {/*
+                   * Column resize handle (#8115): keyboard arrows adjust
+                   * by 16px (Shift: 64px), Home resets to automatic
+                   * width, and pointer drag resizes live. Persisted per
+                   * operator in the browser; drag/keyboard clamp to the
+                   * resizable range.
+                   */}
+                  <span
+                    role="separator"
+                    tabIndex={0}
+                    data-testid={`detail-col-resize-${c}`}
+                    aria-orientation="vertical"
+                    aria-valuemin={MIN_DETAIL_COLUMN_WIDTH}
+                    aria-valuemax={MAX_DETAIL_COLUMN_WIDTH}
+                    aria-valuenow={
+                      widthOverride ?? DETAIL_COLUMN_RESIZE_SEED_WIDTH
+                    }
+                    aria-label={`${label}: ${message(EXPLORER_MSG.DETAIL_COLUMN_RESIZE)}`}
+                    title={`${message(EXPLORER_MSG.DETAIL_COLUMN_RESIZE)} — ${message(EXPLORER_MSG.DETAIL_COLUMN_RESET_WIDTH)}`}
+                    onKeyDown={(e) => onResizeKeyDown(e, c)}
+                    onPointerDown={(e) => onResizePointerDown(e, c)}
+                    style={{
+                      display: "inline-block",
+                      width: 8,
+                      padding: "6px 0",
+                      verticalAlign: "middle",
+                      cursor: "col-resize",
+                      touchAction: "none",
+                    }}
+                  />
                 </th>
               );
             })}
@@ -2068,7 +2362,16 @@ export function DetailList({
                 {columnsToRender.map((c) => (
                   <td
                     key={c}
-                    style={detailTdCellStyle(compact)}
+                    style={
+                      columnWidths[c] != null
+                        ? {
+                            ...detailTdCellStyle(compact),
+                            width: columnWidths[c],
+                            minWidth: MIN_DETAIL_COLUMN_WIDTH,
+                            maxWidth: columnWidths[c],
+                          }
+                        : detailTdCellStyle(compact)
+                    }
                     data-testid={`detail-cell-${c}-${idKey}`}
                     title={renderDisplayFormatCell(c, item)}
                   >

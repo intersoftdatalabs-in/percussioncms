@@ -207,4 +207,85 @@ test.describe("Explorer detail-list column visibility", () => {
       expect(pageErrors, pageErrors.join(" | ")).toEqual([]);
     },
   );
+
+  test(
+    "keyboard and drag resizing persist the column width across reload (#8115)",
+    {
+      tag: ["@explorer", "@explorer-detail-columns"],
+    },
+    async ({ page }) => {
+      const pageErrors = [];
+      page.on("pageerror", (err) => pageErrors.push(String(err)));
+      await installColumnsRoutes(page);
+      await openListing(page);
+
+      // Keyboard: ArrowRight grows the name column by one step from automatic width.
+      const handle = page.locator('[data-testid="detail-col-resize-name"]');
+      await handle.focus();
+      await page.keyboard.press("ArrowRight");
+      const header = page.locator('[data-testid="detail-col-header-name"]');
+      await expect(header).toHaveAttribute("data-column-width", "176", {
+        timeout: 15_000,
+      });
+      const stored = await page.evaluate(() =>
+        window.localStorage.getItem("perc.explorer.detailColumnWidths.v1"),
+      );
+      expect(JSON.parse(stored)).toEqual({ name: 176 });
+
+      // Drag: pointer-drag the type handle wider; the width follows the pointer.
+      const typeHandle = page.locator('[data-testid="detail-col-resize-type"]');
+      const box = await typeHandle.boundingBox();
+      expect(box).not.toBeNull();
+      const startX = box.x + box.width / 2;
+      const startY = box.y + box.height / 2;
+      await page.mouse.move(startX, startY);
+      await page.mouse.down();
+      await page.mouse.move(startX + 60, startY, { steps: 5 });
+      await page.mouse.up();
+      const typeHeader = page.locator('[data-testid="detail-col-header-type"]');
+      // The final pointermove commits asynchronously: poll until the
+      // override lands instead of reading mid-flush.
+      await expect
+        .poll(
+          async () =>
+            Number(
+              (await typeHeader.getAttribute("data-column-width")) ?? 0,
+            ),
+          { timeout: 15_000 },
+        )
+        .toBeGreaterThan(160);
+      const draggedWidth = await typeHeader.getAttribute("data-column-width");
+      const storedAfterDrag = await page.evaluate(() =>
+        window.localStorage.getItem("perc.explorer.detailColumnWidths.v1"),
+      );
+      expect(JSON.parse(storedAfterDrag).type).toBe(Number(draggedWidth));
+
+      // A fresh page load restores both widths from the persisted map.
+      await page.goto(explorerSpaUrl(BASE_URL));
+      await page.waitForLoadState("networkidle");
+      await expect(
+        page.locator('[data-testid="detail-row-c-3"]'),
+      ).toBeVisible({ timeout: 20_000 });
+      await expect(
+        page.locator('[data-testid="detail-col-header-name"]'),
+      ).toHaveAttribute("data-column-width", "176", { timeout: 15_000 });
+      await expect(
+        page.locator('[data-testid="detail-col-header-type"]'),
+      ).toHaveAttribute("data-column-width", String(draggedWidth), {
+        timeout: 15_000,
+      });
+
+      // Home resets the name column to automatic width.
+      await page.locator('[data-testid="detail-col-resize-name"]').focus();
+      await page.keyboard.press("Home");
+      await expect(
+        page.locator('[data-testid="detail-col-header-name"]'),
+      ).not.toHaveAttribute("data-column-width", { timeout: 15_000 });
+
+      await expectNoSeriousA11yViolations(page, {
+        scope: '[data-testid="content-explorer-shell"]',
+      });
+      expect(pageErrors, pageErrors.join(" | ")).toEqual([]);
+    },
+  );
 });

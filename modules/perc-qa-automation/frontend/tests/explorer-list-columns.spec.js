@@ -28,6 +28,7 @@ const {
   loginAsAdmin,
 } = require("./helpers/auth");
 const { explorerSpaUrl } = require("./helpers/explorer-menu-bar");
+const { expectNoSeriousA11yViolations } = require("./helpers/a11y");
 
 test.describe("Explorer list columns", () => {
   test.beforeEach(async ({ page }) => {
@@ -147,6 +148,93 @@ test.describe("Explorer list columns", () => {
         },
       });
       expect(res.status()).toBe(400);
+    },
+  );
+
+  test(
+    "Apply persists a reordered column list across reload (#8115)",
+    { tag: ["@explorer-list-columns", "@explorer"] },
+    async ({ page }) => {
+      test.setTimeout(90_000);
+      let saved = ["sys_title", "sys_contenttypename"];
+      await page.route("**/services/explorer/list-columns**", async (route) => {
+        if (route.request().method() === "GET") {
+          await route.fulfill({
+            status: 200,
+            contentType: "application/json",
+            body: JSON.stringify({
+              ExplorerListColumns: { folderPath: "/", columns: saved },
+            }),
+          });
+          return;
+        }
+        const body = route.request().postDataJSON();
+        const columns =
+          (body && (body.columns || (body.ExplorerListColumns || {}).columns)) ||
+          [];
+        saved = columns;
+        await route.fulfill({
+          status: 200,
+          contentType: "application/json",
+          body: JSON.stringify({
+            ExplorerListColumns: {
+              folderPath: (body && (body.folderPath || (body.ExplorerListColumns || {}).folderPath)) || "/",
+              columns: saved,
+            },
+          }),
+        });
+      });
+
+      await loginAsAdmin(page);
+      await page.goto(explorerSpaUrl(BASE_URL));
+      await page.waitForLoadState("networkidle");
+      await page.getByTestId("explorer-list-columns-open").click();
+      await expect(
+        page.getByTestId("explorer-list-columns-dialog"),
+      ).toBeVisible({ timeout: 15_000 });
+      await expectNoSeriousA11yViolations(page, {
+        scope: '[data-testid="content-explorer-shell"]',
+      });
+      // Append the workflow column, then move it above content type.
+      await page.getByTestId("explorer-list-column-sys_workflow").check();
+      await page.getByTestId("explorer-list-column-move-up-sys_workflow").click();
+      // Workflow now sits directly after the pinned title: it cannot move up further.
+      await expect(
+        page.getByTestId("explorer-list-column-move-up-sys_workflow"),
+      ).toBeDisabled();
+      await page.getByTestId("explorer-list-columns-apply").click();
+
+      // The detail headers follow the saved order immediately (title, workflow, type).
+      const columnHeaderOrder = () =>
+        page.evaluate(() =>
+          [...document.querySelectorAll('thead th[data-testid^="detail-col-header-"]')]
+            .map((el) => el.getAttribute("data-testid"))
+            .filter(
+              (id) =>
+                id != null &&
+                id !== "detail-col-header-select" &&
+                id !== "detail-col-header-icon",
+            ),
+        );
+      await expect
+        .poll(columnHeaderOrder, { timeout: 15_000 })
+        .toEqual([
+          "detail-col-header-title",
+          "detail-col-header-workflow",
+          "detail-col-header-type",
+        ]);
+
+      // A fresh page load restores the same order from the persisted overlay.
+      await page.goto(explorerSpaUrl(BASE_URL));
+      await page.waitForLoadState("networkidle");
+      await expect
+        .poll(columnHeaderOrder, { timeout: 15_000 })
+        .toEqual([
+          "detail-col-header-title",
+          "detail-col-header-workflow",
+          "detail-col-header-type",
+        ]);
+      expect(page.pageErrors, page.pageErrors.join(" | ")).toEqual([]);
     },
   );
 });

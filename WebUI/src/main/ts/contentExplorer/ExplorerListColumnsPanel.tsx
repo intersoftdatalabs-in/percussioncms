@@ -36,6 +36,49 @@ export interface ExplorerListColumnsPanelProps {
   ) => Promise<{ columns: string[] }>;
 }
 
+/**
+ * Move one draft column by one slot (#8115, parent #4530). The locked
+ * title source ({@link SYS_TITLE_SOURCE}) stays pinned at index 0: it
+ * can never move, and no other column can move above it. Out-of-range
+ * indexes and moves that would leave the list are identity. Pure so
+ * Vitest can drive it without rendering.
+ */
+export function moveListColumn(
+  draft: readonly string[],
+  index: number,
+  delta: -1 | 1,
+): string[] {
+  const pinnedFirst =
+    draft.length > 0 && draft[0].toLowerCase() === SYS_TITLE_SOURCE;
+  const floor = pinnedFirst ? 1 : 0;
+  if (index < floor || index >= draft.length) {
+    return [...draft];
+  }
+  if (draft[index].toLowerCase() === SYS_TITLE_SOURCE) {
+    return [...draft];
+  }
+  const next = index + delta;
+  if (next < floor || next >= draft.length) {
+    return [...draft];
+  }
+  const copy = [...draft];
+  const [row] = copy.splice(index, 1);
+  copy.splice(next, 0, row);
+  return copy;
+}
+
+/**
+ * Catalog label for a column source, falling back to the raw source
+ * when the catalog has no entry (forward-compat with server sources
+ * the catalog does not know yet).
+ */
+export function listColumnLabel(source: string): string {
+  const key = source.toLowerCase();
+  return (
+    DISPLAY_FORMAT_FIELD_CATALOG.find((f) => f.source === key)?.label ?? source
+  );
+}
+
 export function ExplorerListColumnsPanel({
   folderPath,
   selectedSources,
@@ -61,6 +104,10 @@ export function ExplorerListColumnsPanel({
       }
       return [...prev, source];
     });
+  }
+
+  function move(index: number, delta: -1 | 1): void {
+    setDraft((prev) => moveListColumn(prev, index, delta));
   }
 
   async function apply(): Promise<void> {
@@ -132,6 +179,59 @@ export function ExplorerListColumnsPanel({
               );
             })}
           </ul>
+          {/*
+           * Ordered save preview (#8115): the draft in save order with
+           * accessible move-up / move-down controls per column. The
+           * locked title column stays pinned first; Apply persists this
+           * order and the detail list renders it immediately.
+           */}
+          <div data-testid="explorer-list-columns-order">
+            <span>{message(EXPLORER_MSG.LIST_COLUMNS_ORDER_LABEL)}</span>
+            <ol style={{ listStyle: "decimal", margin: "4px 0 8px 20px", padding: 0 }}>
+              {draft.map((source, index) => {
+                const locked = source.toLowerCase() === SYS_TITLE_SOURCE;
+                const pinnedFirst =
+                  draft.length > 0 &&
+                  draft[0].toLowerCase() === SYS_TITLE_SOURCE;
+                const label = listColumnLabel(source);
+                const upDisabled =
+                  locked || busy || index <= (pinnedFirst ? 1 : 0);
+                const downDisabled = locked || busy || index >= draft.length - 1;
+                return (
+                  <li
+                    // Draft sources are unique: the server rejects
+                    // duplicates (HTTP 400) and toggle() never adds one.
+                    // Keying by source (not index) keeps keyboard focus
+                    // on the moved row's controls across reorders.
+                    key={source}
+                    data-testid={`explorer-list-columns-order-item-${source}`}
+                  >
+                    <span>{label}</span>{" "}
+                    <button
+                      type="button"
+                      data-testid={`explorer-list-column-move-up-${source}`}
+                      aria-label={`${label}: ${message(EXPLORER_MSG.LIST_COLUMNS_MOVE_UP)}`}
+                      title={message(EXPLORER_MSG.LIST_COLUMNS_MOVE_UP)}
+                      disabled={upDisabled}
+                      onClick={() => move(index, -1)}
+                    >
+                      {message(EXPLORER_MSG.LIST_COLUMNS_MOVE_UP)}
+                    </button>{" "}
+                    <button
+                      type="button"
+                      data-testid={`explorer-list-column-move-down-${source}`}
+                      aria-label={`${label}: ${message(EXPLORER_MSG.LIST_COLUMNS_MOVE_DOWN)}`}
+                      title={message(EXPLORER_MSG.LIST_COLUMNS_MOVE_DOWN)}
+                      disabled={downDisabled}
+                      onClick={() => move(index, 1)}
+                    >
+                      {message(EXPLORER_MSG.LIST_COLUMNS_MOVE_DOWN)}
+                    </button>
+                  </li>
+                );
+              })}
+            </ol>
+          </div>
           <button
             type="button"
             data-testid="explorer-list-columns-apply"
