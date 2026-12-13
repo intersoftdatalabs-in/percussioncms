@@ -15,12 +15,14 @@
  */
 
 /**
- * Detail-list column sorting (#5759 / parent #4530).
+ * Detail-list column sorting (#5759 / parent #4530, #8111).
  *
- * <p>Column headers re-sort the loaded page client-side with no REST
- * traffic: a new column starts ascending, the active column toggles.
- * Sorting reorders rows only — selection and checkbox state follow the
- * row identity.</p>
+ * <p>Columns with a server display-property key re-query the folder
+ * with {@code sortColumn}/{@code sortOrder} from page 1
+ * ({@link detailSortColumnForServer}); columns without a key
+ * ({@code path}, {@code category}) keep the #5759 client-side page
+ * re-sort with no new REST. Sorting reorders rows only — selection and
+ * checkbox state follow the row identity.</p>
  */
 
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
@@ -28,6 +30,7 @@ import { describe, expect, it } from "vitest";
 import {
   DetailList,
   compareDetailRows,
+  detailSortColumnForServer,
   nextDetailSort,
   sortDetailRows,
 } from "../../../main/ts/contentExplorer/DetailList";
@@ -138,25 +141,68 @@ describe("detail-list sort helpers", () => {
   });
 });
 
+describe("detailSortColumnForServer", () => {
+  it("maps sortable columns to display-property keys, unmapped to null", () => {
+    expect(detailSortColumnForServer("name")).toBe("sys_title");
+    expect(detailSortColumnForServer("title")).toBe("sys_title");
+    expect(detailSortColumnForServer("type")).toBe("sys_contenttypename");
+    expect(detailSortColumnForServer("modified")).toBe(
+      "sys_contentlastmodifieddate",
+    );
+    expect(detailSortColumnForServer("workflow")).toBe("sys_workflow");
+    expect(detailSortColumnForServer("path")).toBeNull();
+    expect(detailSortColumnForServer("category")).toBeNull();
+  });
+});
+
 describe("DetailList column sort rendering", () => {
-  it("toggles name ascending then descending with aria-sort, issuing no extra fetch", { timeout: SORT_TEST_TIMEOUT }, async () => {
-    let fetchCalls = 0;
-    mockFetch(async () => {
-      fetchCalls += 1;
-      return listingResponse(UNSORTED);
+  /**
+   * URL-aware listing mock: the "server" honors sortColumn/sortOrder by
+   * returning the rows pre-sorted, like the paginated endpoint does.
+   */
+  function mockServerSortedListing() {
+    const calls: string[] = [];
+    mockFetch(async (input: RequestInfo | URL) => {
+      const url = String(
+        typeof input === "string"
+          ? input
+          : input instanceof Request
+            ? input.url
+            : input,
+      );
+      calls.push(url);
+      if (!url.includes("paginatedFolder")) {
+        return listingResponse(UNSORTED);
+      }
+      const query = url.split("?")[1] ?? "";
+      const params = new URLSearchParams(query);
+      let rows = [...UNSORTED];
+      if (params.get("sortColumn") === "sys_title") {
+        rows = sortDetailRows(rows, {
+          column: "name",
+          direction: params.get("sortOrder") === "desc" ? "desc" : "asc",
+        });
+      }
+      return listingResponse(rows);
     });
-    const selected: string[] = [];
+    return calls;
+  }
+
+  it("name header triggers a server-sorted fetch and resets to page 1", { timeout: SORT_TEST_TIMEOUT }, async () => {
+    const calls = mockServerSortedListing();
     render(
       <DetailList
         folderPath="/Sites/Demo"
         selectedItemId={null}
-        onSelectItem={(next) => selected.push(String(next.id))}
+        onSelectItem={() => undefined}
       />,
     );
     await waitFor(() => expect(screen.getByTestId("detail-row-c-3")).toBeInTheDocument(), { timeout: SORT_ROUND_TRIP_TIMEOUT });
     // Server order first.
     expect(rowOrder()).toEqual(["Cherry", "apple", "Banana", "Page10", "Page2"]);
     expect(screen.getByTestId("detail-col-header-name")).toHaveAttribute("aria-sort", "none");
+    const initialFetches = calls.filter((u) => u.includes("paginatedFolder")).length;
+    expect(initialFetches).toBe(1);
 
     fireEvent.click(screen.getByTestId("detail-col-sort-name"));
     await waitFor(() =>
@@ -166,6 +212,13 @@ describe("DetailList column sort rendering", () => {
       ),
       { timeout: SORT_ROUND_TRIP_TIMEOUT },
     );
+    // The second listing fetch carries the server sort params from page 1.
+    const listingCalls = calls.filter((u) => u.includes("paginatedFolder"));
+    expect(listingCalls.length).toBe(2);
+    expect(listingCalls[1]).toContain("sortColumn=sys_title");
+    expect(listingCalls[1]).toContain("sortOrder=asc");
+    expect(listingCalls[1]).toContain("startIndex=0");
+    // Whole-folder server order, not the loaded-page order.
     expect(rowOrder()).toEqual(["apple", "Banana", "Cherry", "Page2", "Page10"]);
 
     fireEvent.click(screen.getByTestId("detail-col-sort-name"));
@@ -176,15 +229,15 @@ describe("DetailList column sort rendering", () => {
       ),
       { timeout: SORT_ROUND_TRIP_TIMEOUT },
     );
+    const afterToggle = calls.filter((u) => u.includes("paginatedFolder"));
+    expect(afterToggle.length).toBe(3);
+    expect(afterToggle[2]).toContain("sortOrder=desc");
+    expect(afterToggle[2]).toContain("startIndex=0");
     expect(rowOrder()).toEqual(["Page10", "Page2", "Cherry", "Banana", "apple"]);
-
-    // Sorting is client-side: exactly one listing fetch for the folder.
-    expect(fetchCalls).toBe(1);
-    expect(selected).toEqual([]);
   });
 
   it("keeps the selected row selected across a re-sort", { timeout: SORT_TEST_TIMEOUT }, async () => {
-    mockFetch(async () => listingResponse(UNSORTED));
+    mockServerSortedListing();
     const { rerender } = render(
       <DetailList
         folderPath="/Sites/Demo"
@@ -211,6 +264,31 @@ describe("DetailList column sort rendering", () => {
     );
     const row = screen.getByTestId("detail-row-a-1");
     expect(row).toHaveAttribute("data-selected", "true");
+    expect(rowOrder()[0]).toBe("apple");
+  });
+
+  it("path sort stays client-side with no extra fetch", { timeout: SORT_TEST_TIMEOUT }, async () => {
+    const calls = mockServerSortedListing();
+    render(
+      <DetailList
+        folderPath="/Sites/Demo"
+        selectedItemId={null}
+        onSelectItem={() => undefined}
+      />,
+    );
+    await waitFor(() => expect(screen.getByTestId("detail-row-c-3")).toBeInTheDocument(), { timeout: SORT_ROUND_TRIP_TIMEOUT });
+    expect(calls.filter((u) => u.includes("paginatedFolder")).length).toBe(1);
+
+    // Path has no server key: the loaded page re-sorts, no new REST.
+    fireEvent.click(screen.getByTestId("detail-col-sort-path"));
+    await waitFor(() =>
+      expect(screen.getByTestId("detail-col-header-path")).toHaveAttribute(
+        "aria-sort",
+        "ascending",
+      ),
+      { timeout: SORT_ROUND_TRIP_TIMEOUT },
+    );
+    expect(calls.filter((u) => u.includes("paginatedFolder")).length).toBe(1);
     expect(rowOrder()[0]).toBe("apple");
   });
 

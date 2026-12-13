@@ -85,6 +85,24 @@ export const EXPLORER_MSG = {
   /** Detail-list export-current-view button (#6079). */
   DETAIL_EXPORT_CSV: "perc.ui.explorer@Export CSV",
   /**
+   * Detail-list in-folder quick filter (#8111, parent #4530). Accessible
+   * name + placeholder of the name-filter text input above the list.
+   */
+  DETAIL_QUICK_FILTER_LABEL: "perc.ui.explorer@Filter items by name",
+  /** Detail-list type-filter select accessible name (#8111). */
+  DETAIL_FILTER_TYPE_LABEL: "perc.ui.explorer@Filter by type",
+  /** Detail-list category-filter select accessible name (#8111). */
+  DETAIL_FILTER_CATEGORY_LABEL: "perc.ui.explorer@Filter by category",
+  /** Detail-list filter "no restriction" option (#8111). */
+  DETAIL_FILTER_ALL: "perc.ui.explorer@All",
+  /** Detail-list filter-bar reset button (#8111). */
+  DETAIL_FILTER_CLEAR: "perc.ui.explorer@Clear filter",
+  /**
+   * Detail-list empty state when the quick filter / type / category
+   * selection matches nothing on the loaded page (#8111).
+   */
+  DETAIL_FILTER_EMPTY: "perc.ui.explorer@No items match the current filter",
+  /**
    * Incremental-approval row badge (#5056, keyed #7036 parent #4530).
    * Shown after the server accepts the approve call.
    */

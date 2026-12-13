@@ -29618,6 +29618,18 @@ Osparade ändringar av '{1}' kan gå förlorade.</seg></tuv></tu>
     <tu tuid="perc.ui.explorer@Export CSV">
       <tuv xml:lang="en-us"><seg>Export CSV</seg></tuv>
     <tuv xml:lang="lou"><seg>Éksporté CSV</seg></tuv><tuv xml:lang="de"><seg>CSV exportieren</seg></tuv></tu>
+    <tu tuid="perc.ui.explorer@Filter items by name">
+      <tuv xml:lang="en-us"><seg>Filter items by name</seg></tuv><tuv xml:lang="lou"><seg>Filter items pa non</seg></tuv></tu>
+    <tu tuid="perc.ui.explorer@Filter by type">
+      <tuv xml:lang="en-us"><seg>Filter by type</seg></tuv><tuv xml:lang="lou"><seg>Filter pa tip</seg></tuv></tu>
+    <tu tuid="perc.ui.explorer@Filter by category">
+      <tuv xml:lang="en-us"><seg>Filter by category</seg></tuv><tuv xml:lang="lou"><seg>Filter pa category</seg></tuv></tu>
+    <tu tuid="perc.ui.explorer@All">
+      <tuv xml:lang="en-us"><seg>All</seg></tuv><tuv xml:lang="lou"><seg>Tout</seg></tuv></tu>
+    <tu tuid="perc.ui.explorer@Clear filter">
+      <tuv xml:lang="en-us"><seg>Clear filter</seg></tuv><tuv xml:lang="lou"><seg>Netwayé filter</seg></tuv></tu>
+    <tu tuid="perc.ui.explorer@No items match the current filter">
+      <tuv xml:lang="en-us"><seg>No items match the current filter</seg></tuv><tuv xml:lang="lou"><seg>Non items match la aktwèl filter</seg></tuv></tu>
     <tu tuid="perc.ui.explorer@Comfortable">
       <tuv xml:lang="en-us"><seg>Comfortable</seg></tuv>
     <tuv xml:lang="lou"><seg>Comfortable</seg></tuv><tuv xml:lang="de"><seg>Komfortabel</seg></tuv></tu>

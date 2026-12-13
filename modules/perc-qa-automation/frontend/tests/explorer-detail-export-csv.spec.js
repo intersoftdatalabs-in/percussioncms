@@ -15,12 +15,15 @@
  */
 
 /**
- * Explorer detail-list export-current-view to CSV (#6079 / parent #4530).
+ * Explorer detail-list export-current-view to CSV (#6079 / parent #4530,
+ * #8111 server-side sort).
  *
  * <p>The Export CSV button above the detail list downloads the displayed
  * rows in display order with the visible columns only. The file is built
  * client-side from the already-loaded page: exporting sends no server
- * request and covers the loaded page only.</p>
+ * request and covers the loaded page only. Name sorting is server-side
+ * (#8111), so the sort test's route mock honors
+ * {@code sortColumn}/{@code sortOrder} like the paginated endpoint.</p>
  *
  * <p>Run (QA mode after {@code perc-devctl qa-up}):
  * {@code npm run test:surface -- --path tests/explorer-detail-export-csv.spec.js}
@@ -33,41 +36,35 @@ const { loginAsAdmin, BASE_URL } = require("./helpers/auth");
 const { explorerSpaUrl } = require("./helpers/explorer-menu-bar");
 const { expectNoSeriousA11yViolations } = require("./helpers/a11y");
 
-const LISTING = {
-  PagedItemList: {
-    childrenInPage: [
-      {
-        id: "c-3",
-        name: "Cherry",
-        path: "/Sites/Demo/Cherry",
-        type: "percPage",
-        category: "page",
-        accessLevel: "WRITE",
-        leaf: true,
-      },
-      {
-        id: "a-1",
-        name: 'apple, "crisp"',
-        path: '/Sites/Demo/apple, "crisp"',
-        type: "percPage",
-        category: "page",
-        accessLevel: "WRITE",
-        leaf: true,
-      },
-      {
-        id: "b-2",
-        name: "Banana",
-        path: "/Sites/Demo/Banana",
-        type: "percPage",
-        category: "page",
-        accessLevel: "WRITE",
-        leaf: true,
-      },
-    ],
-    childrenCount: 3,
-    startIndex: 0,
+const ROWS = [
+  {
+    id: "c-3",
+    name: "Cherry",
+    path: "/Sites/Demo/Cherry",
+    type: "percPage",
+    category: "page",
+    accessLevel: "WRITE",
+    leaf: true,
   },
-};
+  {
+    id: "a-1",
+    name: 'apple, "crisp"',
+    path: '/Sites/Demo/apple, "crisp"',
+    type: "percPage",
+    category: "page",
+    accessLevel: "WRITE",
+    leaf: true,
+  },
+  {
+    id: "b-2",
+    name: "Banana",
+    path: "/Sites/Demo/Banana",
+    type: "percPage",
+    category: "page",
+    accessLevel: "WRITE",
+    leaf: true,
+  },
+];
 
 /**
  * @param {import('@playwright/test').Page} page
@@ -77,10 +74,30 @@ async function installExportRoutes(page) {
   let listingHits = 0;
   await page.route("**/pathmanagement/path/paginatedFolder**", async (route) => {
     listingHits += 1;
+    const url = route.request().url();
+    const params = new URLSearchParams(url.split("?")[1] ?? "");
+    // Name sorting is server-side (#8111): honor sortColumn/sortOrder
+    // like the paginated endpoint does.
+    let rows = [...ROWS];
+    if (params.get("sortColumn") === "sys_title") {
+      rows.sort((a, b) =>
+        String(a.name).localeCompare(String(b.name), undefined, {
+          numeric: true,
+          sensitivity: "base",
+        }),
+      );
+      if (params.get("sortOrder") === "desc") rows.reverse();
+    }
     await route.fulfill({
       status: 200,
       contentType: "application/json",
-      body: JSON.stringify(LISTING),
+      body: JSON.stringify({
+        PagedItemList: {
+          childrenInPage: rows,
+          childrenCount: rows.length,
+          startIndex: 0,
+        },
+      }),
     });
   });
   return { listingHits: () => listingHits };
@@ -161,6 +178,17 @@ test.describe("Explorer detail-list export current view to CSV", () => {
       await expect(
         page.locator('[data-testid="detail-col-header-name"]'),
       ).toHaveAttribute("aria-sort", "ascending");
+      // The sort re-queries the server (#8111): wait for the sorted rows
+      // before downloading, or the CSV holds the previous order.
+      await expect
+        .poll(async () =>
+          page
+            .locator('[data-testid="detail-list"] tbody tr[data-item-name]')
+            .evaluateAll((rows) =>
+              rows.map((r) => r.getAttribute("data-item-name") ?? ""),
+            ),
+        )
+        .toEqual(['apple, "crisp"', "Banana", "Cherry"]);
 
       const body = await downloadCurrentView(page);
       expect(body).toBe(
