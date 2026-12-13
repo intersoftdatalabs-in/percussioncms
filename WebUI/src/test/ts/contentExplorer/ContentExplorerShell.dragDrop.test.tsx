@@ -83,8 +83,9 @@ function mockExplorerBackend(calls: {
   move: string[];
   copy: string[];
   upload: string[];
+  uploadAssetTypes: string[];
 }) {
-  return mockFetch(async (input) => {
+  return mockFetch(async (input, init) => {
     const url = typeof input === "string" ? input : (input as Request).url;
     if (url.includes("/rest/folders/move/")) {
       calls.move.push(url);
@@ -102,6 +103,10 @@ function mockExplorerBackend(calls: {
     }
     if (url.includes("uploadAssetFile")) {
       calls.upload.push(url);
+      const body = (init as { body?: unknown } | undefined)?.body;
+      if (typeof FormData !== "undefined" && body instanceof FormData) {
+        calls.uploadAssetTypes.push(String(body.get("assetType") ?? ""));
+      }
       return new Response(JSON.stringify({ result: "dropped.png" }), {
         status: 200,
         headers: { "Content-Type": "application/json" },
@@ -161,7 +166,7 @@ function itemDropTransfer(path: string, name = "item1") {
 
 describe("ContentExplorerShell drag-and-drop (#8110)", () => {
   it("moves a list item onto a tree folder and refreshes", { timeout: DRAG_DROP_TEST_TIMEOUT }, async () => {
-    const calls = { move: [] as string[], copy: [] as string[], upload: [] as string[] };
+    const calls = { move: [] as string[], copy: [] as string[], upload: [] as string[], uploadAssetTypes: [] as string[] };
     mockExplorerBackend(calls);
     const { container } = renderDragShell();
 
@@ -195,7 +200,7 @@ describe("ContentExplorerShell drag-and-drop (#8110)", () => {
   });
 
   it("copies onto a tree folder when Ctrl is held", { timeout: DRAG_DROP_TEST_TIMEOUT }, async () => {
-    const calls = { move: [] as string[], copy: [] as string[], upload: [] as string[] };
+    const calls = { move: [] as string[], copy: [] as string[], upload: [] as string[], uploadAssetTypes: [] as string[] };
     mockExplorerBackend(calls);
     const { container } = renderDragShell();
 
@@ -239,7 +244,7 @@ describe("ContentExplorerShell drag-and-drop (#8110)", () => {
   });
 
   it("rejects a drop onto the item's own folder with no POST", { timeout: DRAG_DROP_TEST_TIMEOUT }, async () => {
-    const calls = { move: [] as string[], copy: [] as string[], upload: [] as string[] };
+    const calls = { move: [] as string[], copy: [] as string[], upload: [] as string[], uploadAssetTypes: [] as string[] };
     mockExplorerBackend(calls);
     const { container } = renderDragShell();
 
@@ -264,7 +269,7 @@ describe("ContentExplorerShell drag-and-drop (#8110)", () => {
   });
 
   it("uploads an OS file dropped onto a tree folder", { timeout: DRAG_DROP_TEST_TIMEOUT }, async () => {
-    const calls = { move: [] as string[], copy: [] as string[], upload: [] as string[] };
+    const calls = { move: [] as string[], copy: [] as string[], upload: [] as string[], uploadAssetTypes: [] as string[] };
     mockExplorerBackend(calls);
     const { container } = renderDragShell();
 
@@ -294,11 +299,13 @@ describe("ContentExplorerShell drag-and-drop (#8110)", () => {
     });
     expect(banner).toHaveAttribute("data-outcome", "success");
     expect(banner).toHaveTextContent(/Uploaded 1 file\(s\) to \/Assets\/drag_src\/dst/);
+    // PNG files upload as image assets, not generic file assets.
+    expect(calls.uploadAssetTypes).toEqual(["image"]);
     await renderA11yGate(container);
   });
 
   it("drags the whole checked set when the dragged row is checked", { timeout: DRAG_DROP_TEST_TIMEOUT }, async () => {
-    const calls = { move: [] as string[], copy: [] as string[], upload: [] as string[] };
+    const calls = { move: [] as string[], copy: [] as string[], upload: [] as string[], uploadAssetTypes: [] as string[] };
     mockExplorerBackend(calls);
     renderDragShell();
 
@@ -344,7 +351,7 @@ describe("ContentExplorerShell drag-and-drop (#8110)", () => {
   });
 
   it("moves a list row dropped onto a subfolder row", { timeout: DRAG_DROP_TEST_TIMEOUT }, async () => {
-    const calls = { move: [] as string[], copy: [] as string[], upload: [] as string[] };
+    const calls = { move: [] as string[], copy: [] as string[], upload: [] as string[], uploadAssetTypes: [] as string[] };
     mockExplorerBackend(calls);
     const { container } = renderDragShell();
 

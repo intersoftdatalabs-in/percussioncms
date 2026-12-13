@@ -190,11 +190,11 @@ test.describe("Explorer drag-and-drop move/copy and file upload (#8110)", () => 
       const srcName = `qa8110src${stamp}`;
       const dstName = `qa8110dst${stamp}`;
       const headers = adminBasicAuthHeaders();
-      const srcFolder = await seedDisposableEmptyFolder(request, BASE_URL, headers, {
+      await seedDisposableEmptyFolder(request, BASE_URL, headers, {
         parentPath: "Assets",
         name: srcName,
       });
-      const dstFolder = await seedDisposableEmptyFolder(request, BASE_URL, headers, {
+      await seedDisposableEmptyFolder(request, BASE_URL, headers, {
         parentPath: "Assets",
         name: dstName,
       });
@@ -304,7 +304,7 @@ test.describe("Explorer drag-and-drop move/copy and file upload (#8110)", () => 
         parentPath: "Assets",
         name: srcName,
       });
-      const dstFolder = await seedDisposableEmptyFolder(request, BASE_URL, headers, {
+      await seedDisposableEmptyFolder(request, BASE_URL, headers, {
         parentPath: "Assets",
         name: dstName,
       });
@@ -497,7 +497,7 @@ test.describe("Explorer drag-and-drop move/copy and file upload (#8110)", () => 
       const stamp = Date.now();
       const dstName = `qa8110udst${stamp}`;
       const headers = adminBasicAuthHeaders();
-      const dstFolder = await seedDisposableEmptyFolder(request, BASE_URL, headers, {
+      await seedDisposableEmptyFolder(request, BASE_URL, headers, {
         parentPath: "Assets",
         name: dstName,
       });
