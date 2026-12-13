@@ -848,6 +848,347 @@ export interface ExplorerTreeNodeViewProps {
 }
 
 /**
+ * Drop-target MIME types for one tree row, read defensively (#8110,
+ * extracted #8132 from {@code ExplorerTreeNodeView} so the row component
+ * stays under the complexity gate). Some browsers throw when
+ * {@code dataTransfer} is touched outside a real drag — fall back to an
+ * empty list so the row simply declines the hover.
+ */
+export function readExplorerTreeDragTypes(
+  dataTransfer: DataTransfer | null | undefined,
+): string[] {
+  try {
+    return Array.from(dataTransfer?.types ?? []).map((t) => String(t));
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * Drop-target dragover gate for one tree row (#8110, extracted #8132).
+ * Returns true when the hovered row accepts the drag (and marks the
+ * event handled with the copy/move effect); false leaves the event
+ * untouched so the browser shows the not-allowed cursor.
+ */
+export function acceptExplorerTreeDragOver(
+  e: React.DragEvent,
+  dropEnabled: boolean,
+): boolean {
+  if (!dropEnabled) {
+    return false;
+  }
+  if (!explorerDragOverAccepts(readExplorerTreeDragTypes(e.dataTransfer))) {
+    return false;
+  }
+  e.preventDefault();
+  e.stopPropagation();
+  try {
+    e.dataTransfer.dropEffect = explorerDropIsCopy(e) ? "copy" : "move";
+  } catch {
+    /* ignore */
+  }
+  return true;
+}
+
+/**
+ * OS files carried by a drop event, read defensively (extracted #8132).
+ */
+export function readExplorerTreeDropFiles(
+  dataTransfer: DataTransfer | null | undefined,
+): File[] {
+  try {
+    return Array.from(dataTransfer?.files ?? []);
+  } catch {
+    return [];
+  }
+}
+
+/** Drop routing for one tree row (extracted #8132). */
+export interface ExplorerTreeDropTarget {
+  path: string;
+  accessLevel?: string | null;
+  onDropItems?: (
+    items: ExplorerDragItem[],
+    targetPath: string,
+    copy: boolean,
+    targetAccessLevel?: string | null,
+  ) => void;
+  onDropFiles?: (
+    files: File[],
+    targetPath: string,
+    targetAccessLevel?: string | null,
+  ) => void;
+}
+
+/**
+ * Route one row drop: OS files win over an internal item drag (#8110,
+ * extracted #8132). A drop with neither payload is a no-op — the dragover
+ * gate already declined the hover, but a programmatic drop can still land.
+ */
+export function fireExplorerTreeDrop(
+  e: React.DragEvent,
+  target: ExplorerTreeDropTarget,
+): void {
+  e.preventDefault();
+  e.stopPropagation();
+  const files = readExplorerTreeDropFiles(e.dataTransfer);
+  if (files.length > 0 && target.onDropFiles) {
+    target.onDropFiles(files, target.path, target.accessLevel);
+    return;
+  }
+  if (!target.onDropItems) {
+    return;
+  }
+  const items = parseExplorerItemDrag(e.dataTransfer);
+  if (items && items.length > 0) {
+    target.onDropItems(
+      items,
+      target.path,
+      explorerDropIsCopy(e),
+      target.accessLevel,
+    );
+  }
+}
+
+/**
+ * Keyboard context-menu open for one tree row (#6826, extracted #8132):
+ * the context-menu key or Shift+F10 selects the row and opens the
+ * folder-scoped server menu anchored just below the row start, since
+ * there is no pointer. Without a host handler this is a plain selection.
+ */
+export function openExplorerTreeKeyboardContextMenu(
+  row: HTMLElement,
+  onSelect: () => void,
+  folder: PSPathItem,
+  onFolderContextMenu?: (
+    folder: PSPathItem,
+    clientX: number,
+    clientY: number,
+  ) => void,
+): void {
+  onSelect();
+  if (!onFolderContextMenu) {
+    return;
+  }
+  const rect = row.getBoundingClientRect();
+  onFolderContextMenu(folder, rect.left + 24, rect.bottom + 4);
+}
+
+/**
+ * Right-click on one tree row: selects the row (DCE nav-pane parity) and
+ * opens the folder-scoped server catalog menu (#6826, extracted #8132).
+ * Without a host handler this is a plain selection, like a left click.
+ */
+export function openExplorerTreeRowContextMenu(
+  e: React.MouseEvent,
+  path: string,
+  folder: PSPathItem,
+  onSelectFolder: (path: string, folder: PSPathItem) => void,
+  onFolderContextMenu?: (
+    folder: PSPathItem,
+    clientX: number,
+    clientY: number,
+  ) => void,
+): void {
+  e.preventDefault();
+  onSelectFolder(path, folder);
+  onFolderContextMenu?.(folder, e.clientX, e.clientY);
+}
+
+/**
+ * Left-click on one tree row: always selects; a collapsed site root also
+ * expands so Pages content appears (#3696, extracted #8132).
+ */
+export function selectExplorerTreeNodeRow(
+  path: string,
+  folder: PSPathItem,
+  opts: {
+    siteRoot: boolean;
+    isOpen: boolean;
+    onSelectFolder: (path: string, folder: PSPathItem) => void;
+    onExpandIfCollapsed: (path: string, folder: PSPathItem) => void;
+  },
+): void {
+  opts.onSelectFolder(path, folder);
+  if (opts.siteRoot && !opts.isOpen) {
+    opts.onExpandIfCollapsed(path, folder);
+  }
+}
+
+/**
+ * Disclosure-toggle click on one tree row (extracted #8132). The click
+ * must not also select the row, and leaves cannot toggle.
+ */
+export function toggleExplorerTreeNodeRow(
+  e: React.MouseEvent,
+  folderish: boolean,
+  path: string,
+  folder: PSPathItem,
+  onToggle: (path: string, folder: PSPathItem) => void,
+): void {
+  e.stopPropagation();
+  if (folderish) {
+    onToggle(path, folder);
+  }
+}
+
+/**
+ * Key handling for one tree row (extracted #8132). The context-menu key
+ * (or Shift+F10) opens the folder menu and is consumed here so the host
+ * handler stays optional; every other key keeps the shared row-key
+ * semantics ({@link handleExplorerTreeRowKeyDown}).
+ */
+export function handleExplorerTreeNodeKeyDown(
+  e: React.KeyboardEvent,
+  ctx: ExplorerTreeRowKeyContext & {
+    folder: PSPathItem;
+    onFolderContextMenu?: (
+      folder: PSPathItem,
+      clientX: number,
+      clientY: number,
+    ) => void;
+  },
+): void {
+  // Keyboard equivalent of right-click (#6826): the context-menu key or
+  // Shift+F10. Handled here (not in the shared row-key helper) so the
+  // host handler stays optional and unit-testable per row without
+  // changing shared key semantics.
+  if (e.key === "ContextMenu" || (e.key === "F10" && e.shiftKey)) {
+    e.preventDefault();
+    e.stopPropagation();
+    openExplorerTreeKeyboardContextMenu(
+      e.currentTarget as HTMLElement,
+      ctx.onSelect,
+      ctx.folder,
+      ctx.onFolderContextMenu,
+    );
+    return;
+  }
+  handleExplorerTreeRowKeyDown(e, ctx);
+}
+
+/**
+ * Row background for one tree row (extracted #8132): the drop-target
+ * highlight wraps the shared selected/depth style without duplicating it.
+ */
+export function explorerTreeNodeRowStyle(
+  selected: boolean,
+  depth: number,
+  dropOver: boolean,
+  folderish: boolean,
+): React.CSSProperties {
+  const base = nodeRowStyle(selected, depth);
+  if (!dropOver || !folderish) {
+    return base;
+  }
+  return {
+    ...base,
+    outline: "2px solid #1a73e8",
+    outlineOffset: "-2px",
+  };
+}
+
+/**
+ * Props for the open-descendant subtree of one tree row (extracted #8132
+ * so {@code ExplorerTreeNodeView} stays under the complexity gate).
+ * Mirrors the row's thread-through props; recursion still goes through
+ * {@code ExplorerTreeNodeView}.
+ */
+export interface ExplorerTreeNodeChildrenProps {
+  folder: PSPathItem;
+  pathKey: string;
+  state: NodeState;
+  depth: number;
+  expanded: Record<string, boolean>;
+  nodes: Record<string, NodeState>;
+  selectedPath: string | null;
+  onSelectFolder: (path: string, folder: PSPathItem) => void;
+  onToggle: (path: string, folder: PSPathItem) => void;
+  onExpandIfCollapsed: (path: string, folder: PSPathItem) => void;
+  inlineCreate?: ExplorerTreeInlineCreateState | null;
+  tabStopKey?: string | null;
+  onFolderContextMenu?: (
+    folder: PSPathItem,
+    clientX: number,
+    clientY: number,
+  ) => void;
+  onDropItems?: (
+    items: ExplorerDragItem[],
+    targetPath: string,
+    copy: boolean,
+    targetAccessLevel?: string | null,
+  ) => void;
+  onDropFiles?: (
+    files: File[],
+    targetPath: string,
+    targetAccessLevel?: string | null,
+  ) => void;
+}
+
+/**
+ * Open descendants + inline new-folder row for one tree row (extracted
+ * #8132). The caller renders this only when the row is open
+ * ({@code folderish && isOpen}); the cycle guard skips self-path or
+ * ancestor payloads that would recurse forever.
+ */
+export function ExplorerTreeNodeChildren({
+  folder,
+  pathKey,
+  state,
+  depth,
+  expanded,
+  nodes,
+  selectedPath,
+  onSelectFolder,
+  onToggle,
+  onExpandIfCollapsed,
+  inlineCreate = null,
+  tabStopKey = null,
+  onFolderContextMenu,
+  onDropItems,
+  onDropFiles,
+}: ExplorerTreeNodeChildrenProps): React.ReactElement | null {
+  const path = folder.path;
+  // Guard against self-path or ancestor cycles from a bad API payload
+  // (would recurse forever in render). Accept name vs FOLDER_ROOT
+  // prefix mismatch on sample sites (#3001 / #3326).
+  const visibleChildren = state.children.filter((child) =>
+    isSafeExplorerTreeChild(path, folder.folderPath, child.path),
+  );
+  return (
+    <>
+      {visibleChildren.map((child) => (
+        <ExplorerTreeNodeView
+          key={normalizeExplorerTreePathKey(child.path)}
+          folder={child}
+          depth={depth + 1}
+          expanded={expanded}
+          nodes={nodes}
+          selectedPath={selectedPath}
+          onSelectFolder={onSelectFolder}
+          onToggle={onToggle}
+          onExpandIfCollapsed={onExpandIfCollapsed}
+          inlineCreate={inlineCreate}
+          tabStopKey={tabStopKey}
+          onFolderContextMenu={onFolderContextMenu}
+          onDropItems={onDropItems}
+          onDropFiles={onDropFiles}
+        />
+      ))}
+      {inlineCreate?.parentKey === pathKey ? (
+        <ExplorerTreeInlineNewFolderRow
+          depth={depth + 1}
+          error={inlineCreate.error}
+          busy={inlineCreate.busy}
+          onCommit={inlineCreate.onCommit}
+          onCancel={inlineCreate.onCancel}
+        />
+      ) : null}
+    </>
+  );
+}
+
+/**
  * One tree row + its open descendants (#5793: extracted from the nested
  * {@code renderNode} closure so {@code ExplorerTree} stays under the
  * complexity gate). Recursion goes through this component, not the
@@ -885,65 +1226,11 @@ export function ExplorerTreeNodeView({
    */
   const [dropOver, setDropOver] = useState(false);
   const dropEnabled = folderish && (onDropItems != null || onDropFiles != null);
-
-  const acceptTreeDragOver = (e: React.DragEvent): boolean => {
-    if (!dropEnabled) {
-      return false;
-    }
-    let types: string[] = [];
-    try {
-      types = Array.from(e.dataTransfer.types ?? []).map((t) => String(t));
-    } catch {
-      types = [];
-    }
-    if (!explorerDragOverAccepts(types)) {
-      return false;
-    }
-    e.preventDefault();
-    e.stopPropagation();
-    try {
-      e.dataTransfer.dropEffect = explorerDropIsCopy(e) ? "copy" : "move";
-    } catch {
-      /* ignore */
-    }
-    return true;
-  };
-
-  const fireTreeDrop = (e: React.DragEvent): void => {
-    e.preventDefault();
-    e.stopPropagation();
-    setDropOver(false);
-    let files: File[] = [];
-    try {
-      files = Array.from(e.dataTransfer.files ?? []);
-    } catch {
-      files = [];
-    }
-    if (files.length > 0 && onDropFiles) {
-      onDropFiles(files, path, folder.accessLevel);
-      return;
-    }
-    if (!onDropItems) {
-      return;
-    }
-    const items = parseExplorerItemDrag(e.dataTransfer);
-    if (items && items.length > 0) {
-      onDropItems(items, path, explorerDropIsCopy(e), folder.accessLevel);
-    }
-  };
-
-  /**
-   * Keyboard context-menu open (#6826): the context-menu key or
-   * Shift+F10 selects the row and opens the folder-scoped server menu.
-   * The menu anchors just below the row start since there is no pointer.
-   */
-  const openKeyboardContextMenu = (target: HTMLElement): void => {
-    onSelectFolder(path, folder);
-    if (!onFolderContextMenu) {
-      return;
-    }
-    const rect = target.getBoundingClientRect();
-    onFolderContextMenu(folder, rect.left + 24, rect.bottom + 4);
+  const dropTarget: ExplorerTreeDropTarget = {
+    path,
+    accessLevel: folder.accessLevel,
+    onDropItems,
+    onDropFiles,
   };
 
   // data-node-name is finder SITENAME / folder leaf; path may be a GUID
@@ -964,19 +1251,11 @@ export function ExplorerTreeNodeView({
         className="perc-explorer-tree-row"
         tabIndex={tabStopKey != null && pathKey === tabStopKey ? 0 : -1}
         data-drop-folder-path={folderish ? path : undefined}
-        style={
-          dropOver && folderish
-            ? {
-                ...nodeRowStyle(selected, depth),
-                outline: "2px solid #1a73e8",
-                outlineOffset: "-2px",
-              }
-            : nodeRowStyle(selected, depth)
-        }
+        style={explorerTreeNodeRowStyle(selected, depth, dropOver, folderish)}
         onDragOver={
           dropEnabled
             ? (e) => {
-                if (acceptTreeDragOver(e)) {
+                if (acceptExplorerTreeDragOver(e, dropEnabled)) {
                   setDropOver(true);
                 }
               }
@@ -989,48 +1268,49 @@ export function ExplorerTreeNodeView({
               }
             : undefined
         }
-        onDrop={dropEnabled ? (e) => fireTreeDrop(e) : undefined}
-        onClick={() => {
-          onSelectFolder(path, folder);
-          if (siteRoot && !isOpen) {
-            onExpandIfCollapsed(path, folder);
-          }
-        }}
-        onContextMenu={(e) => {
-          // Right-click selects the row (DCE nav-pane parity) and opens
-          // the folder-scoped server catalog menu (#6826). Without a host
-          // handler this is a plain selection, like a left click.
-          e.preventDefault();
-          onSelectFolder(path, folder);
-          onFolderContextMenu?.(folder, e.clientX, e.clientY);
-        }}
-        onKeyDown={(e) => {
-          // Keyboard equivalent of right-click (#6826): the context-menu
-          // key or Shift+F10. Handled here (not in the shared row-key
-          // helper) so the host handler stays optional and unit-testable
-          // per row without changing shared key semantics.
-          if (e.key === "ContextMenu" || (e.key === "F10" && e.shiftKey)) {
-            e.preventDefault();
-            e.stopPropagation();
-            openKeyboardContextMenu(e.currentTarget as HTMLElement);
-            return;
-          }
-          handleExplorerTreeRowKeyDown(e, {
+        onDrop={
+          dropEnabled
+            ? (e) => {
+                setDropOver(false);
+                fireExplorerTreeDrop(e, dropTarget);
+              }
+            : undefined
+        }
+        onClick={() =>
+          selectExplorerTreeNodeRow(path, folder, {
+            siteRoot,
+            isOpen,
+            onSelectFolder,
+            onExpandIfCollapsed,
+          })
+        }
+        onContextMenu={(e) =>
+          openExplorerTreeRowContextMenu(
+            e,
+            path,
+            folder,
+            onSelectFolder,
+            onFolderContextMenu,
+          )
+        }
+        onKeyDown={(e) =>
+          handleExplorerTreeNodeKeyDown(e, {
             folderish,
             isOpen,
             isSiteRoot: siteRoot,
             onSelect: () => onSelectFolder(path, folder),
             onToggle: () => onToggle(path, folder),
             onExpandIfCollapsed: () => onExpandIfCollapsed(path, folder),
-          });
-        }}
+            folder,
+            onFolderContextMenu,
+          })
+        }
       >
         <span
           style={toggleStyle}
-          onClick={(e) => {
-            e.stopPropagation();
-            if (folderish) onToggle(path, folder);
-          }}
+          onClick={(e) =>
+            toggleExplorerTreeNodeRow(e, folderish, path, folder, onToggle)
+          }
           aria-hidden="true"
           data-testid={folderish ? `tree-toggle-${path}` : undefined}
         >
@@ -1044,40 +1324,23 @@ export function ExplorerTreeNodeView({
           {nodeName || folder.path}
         </span>
       </div>
-      {folderish &&
-        isOpen &&
-        state.children
-          // Guard against self-path or ancestor cycles from a bad API payload
-          // (would recurse forever in render). Accept name vs FOLDER_ROOT
-          // prefix mismatch on sample sites (#3001 / #3326).
-          .filter((child) =>
-            isSafeExplorerTreeChild(path, folder.folderPath, child.path),
-          )
-          .map((child) => (
-            <ExplorerTreeNodeView
-              key={normalizeExplorerTreePathKey(child.path)}
-              folder={child}
-              depth={depth + 1}
-              expanded={expanded}
-              nodes={nodes}
-              selectedPath={selectedPath}
-              onSelectFolder={onSelectFolder}
-              onToggle={onToggle}
-              onExpandIfCollapsed={onExpandIfCollapsed}
-              inlineCreate={inlineCreate}
-              tabStopKey={tabStopKey}
-              onFolderContextMenu={onFolderContextMenu}
-              onDropItems={onDropItems}
-              onDropFiles={onDropFiles}
-            />
-          ))}
-      {folderish && isOpen && inlineCreate?.parentKey === pathKey ? (
-        <ExplorerTreeInlineNewFolderRow
-          depth={depth + 1}
-          error={inlineCreate.error}
-          busy={inlineCreate.busy}
-          onCommit={inlineCreate.onCommit}
-          onCancel={inlineCreate.onCancel}
+      {folderish && isOpen ? (
+        <ExplorerTreeNodeChildren
+          folder={folder}
+          pathKey={pathKey}
+          state={state}
+          depth={depth}
+          expanded={expanded}
+          nodes={nodes}
+          selectedPath={selectedPath}
+          onSelectFolder={onSelectFolder}
+          onToggle={onToggle}
+          onExpandIfCollapsed={onExpandIfCollapsed}
+          inlineCreate={inlineCreate}
+          tabStopKey={tabStopKey}
+          onFolderContextMenu={onFolderContextMenu}
+          onDropItems={onDropItems}
+          onDropFiles={onDropFiles}
         />
       ) : null}
     </div>
