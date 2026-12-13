@@ -173,6 +173,13 @@ test.describe("US5 P-Search \u2014 search panel (FR-017)", () => {
     await expect(
       panel.locator('[data-testid="search-panel-save-name"]'),
     ).toBeVisible();
+    // Live proof screenshot (C5 Tier L): save-as-saved-search dialog open
+    // with no POST (#8112). Captured on the passing run; committed under
+    // docs/ai-generated/proofs/issue-8112-search-panel.png.
+    await page.screenshot({
+      path: "test-results/live-proof-8112-search-panel.png",
+      fullPage: true,
+    });
     await expectNoSeriousA11yViolations(page, {
       scope: '[data-testid="search-panel"]',
     });
