@@ -49,15 +49,20 @@ import {
   type PSSearchResults,
 } from "../api/contentExplorer/searchApi";
 import {
+  createSearch as createSearchApi,
   deleteSearch as deleteSearchApi,
   executeSearch as executeSearchApi,
+  isValidSearchName,
   listExplorerSavedSearches,
   saveSearch as saveSearchApi,
+  SEARCH_TYPE_STANDARD,
 } from "../api/developer/searchesApi";
+import type { SearchWriteBody } from "../api/developer/searchesApi";
 import type {
   SearchDef,
   SearchExecuteRequest,
   SearchExecuteResult,
+  SearchFieldSummary,
   SearchResultItem,
 } from "../api/developer/types";
 import { formatApiError } from "../api/client";
@@ -106,6 +111,14 @@ export interface SearchPanelProps {
    * rows are kept and the error is shown.
    */
   deleteSavedSearch?: (idOrName: string) => Promise<void>;
+  /**
+   * Override for the save-as-saved-search create
+   * (default: {@link createSearchApi}). The current ad-hoc criteria are
+   * encoded as design-search field rows (see
+   * {@link buildSavedSearchFields}); on success the picker catalog reloads
+   * so the new row is runnable from the list.
+   */
+  createSavedSearch?: (body: SearchWriteBody) => Promise<SearchDef>;
   /** Triggered when the user clicks "Open" on a result. */
   onOpen?: (result: PSItemProperties) => void;
   /** Triggered when the user clicks "Reveal in folder" on a result. */
@@ -138,10 +151,16 @@ type CatalogStatus =
   | { kind: "empty" }
   | { kind: "error"; message: string };
 
-/** Last results request so Retry can re-issue free-text or saved execute. */
+/** Last results request so Retry / pager can re-issue free-text or saved execute. */
 type LastRun =
-  | { mode: "query"; query: string }
-  | { mode: "saved"; idOrName: string; label: string };
+  | {
+      mode: "query";
+      query: string;
+      startIndex: number;
+      /** Filter drafts as executed — pager/save reuse the run criteria, not later edits. */
+      advanced: SearchAdvancedCriteria;
+    }
+  | { mode: "saved"; idOrName: string; label: string; startIndex: number };
 
 function searchKey(def: SearchDef): string {
   return (def.name || def.guid?.stringValue || (def.id != null ? String(def.id) : "")).trim();
@@ -240,6 +259,173 @@ export function deleteCatalogRow(prev: CatalogStatus, key: string): CatalogStatu
     kind: "ready",
     items: prev.items.filter((d) => searchKey(d) !== key),
   };
+}
+
+/** Default page size when the host does not pin {@code maxResults} (#8112). */
+export const SEARCH_PAGE_SIZE_DEFAULT = 25;
+
+/**
+ * Server item-field keys backing the advanced criteria controls (#8112).
+ * Each key becomes one {@code PSWSSearchField(key, "=", value, AND)} via
+ * {@code PSSearchService.searchForIds}; the same keys drive server-side
+ * sort columns, so they are searchable field names, not inventions.
+ */
+export const SEARCH_FIELD_CONTENT_TYPE = "sys_contenttypename";
+export const SEARCH_FIELD_WORKFLOW_STATE = "sys_statename";
+export const SEARCH_FIELD_AUTHOR = "sys_contentcreatedby";
+export const SEARCH_FIELD_CREATED_DATE = "sys_contentcreateddate";
+export const SEARCH_FIELD_TITLE = "sys_title";
+
+/** Operator for free-text-ish field rows (developer UI-08 vocabulary). */
+export const SEARCH_SAVE_LIKE_OPERATOR = "like";
+/** Operator for exact structured rows (developer UI-08 vocabulary). */
+export const SEARCH_SAVE_EQUAL_OPERATOR = "equal";
+
+/** Structured filter drafts backing the advanced criteria fieldset. */
+export interface SearchAdvancedCriteria {
+  folderScope: string;
+  contentType: string;
+  workflowState: string;
+  author: string;
+  createdDate: string;
+}
+
+export const EMPTY_ADVANCED_CRITERIA: SearchAdvancedCriteria = {
+  folderScope: "",
+  contentType: "",
+  workflowState: "",
+  author: "",
+  createdDate: "",
+};
+
+/**
+ * Effective page size: the host-pinned {@code maxResults} when positive,
+ * else {@link SEARCH_PAGE_SIZE_DEFAULT}.
+ */
+export function searchPageSize(maxResults?: number): number {
+  return typeof maxResults === "number" && Number.isFinite(maxResults) && maxResults > 0
+    ? Math.floor(maxResults)
+    : SEARCH_PAGE_SIZE_DEFAULT;
+}
+
+/** 1-based start index of a result set (wire may omit or send 0). */
+export function searchResultsStartIndex(
+  results: PSSearchResults | null | undefined,
+): number {
+  const raw = results?.startIndex;
+  return typeof raw === "number" && Number.isFinite(raw) && raw >= 1
+    ? Math.floor(raw)
+    : 1;
+}
+
+export function searchResultsHasPreviousPage(startIndex: number): boolean {
+  return startIndex > 1;
+}
+
+/**
+ * Next is offered when {@code totalCount} says more rows remain, or —
+ * without a server total — when this page arrived full.
+ */
+export function searchResultsHasNextPage(
+  results: PSSearchResults | null | undefined,
+  pageSize: number = SEARCH_PAGE_SIZE_DEFAULT,
+): boolean {
+  const len = Array.isArray(results?.children) ? results.children.length : 0;
+  if (len === 0) {
+    return false;
+  }
+  const start = searchResultsStartIndex(results);
+  const total = results?.totalCount;
+  if (typeof total === "number" && Number.isFinite(total)) {
+    return start + len - 1 < total;
+  }
+  return len >= pageSize;
+}
+
+/** 1-based visible page number for a 1-based {@code startIndex}. */
+export function searchResultsPageNumber(startIndex: number, pageSize: number): number {
+  const size = searchPageSize(pageSize);
+  const start = startIndex >= 1 ? Math.floor(startIndex) : 1;
+  return Math.floor((start - 1) / size) + 1;
+}
+
+/** Page count when the server reported a total; {@code undefined} otherwise. */
+export function searchResultsTotalPages(
+  totalCount: number | undefined,
+  pageSize: number,
+): number | undefined {
+  if (typeof totalCount !== "number" || !Number.isFinite(totalCount) || totalCount < 0) {
+    return undefined;
+  }
+  const size = searchPageSize(pageSize);
+  return Math.max(1, Math.ceil(totalCount / size));
+}
+
+/**
+ * Non-blank advanced drafts as a wire {@code searchFields} map (omitted
+ * when every draft is blank so the POST stays minimal).
+ */
+export function buildAdvancedSearchFields(
+  advanced: SearchAdvancedCriteria,
+): Record<string, string> | undefined {
+  const out: Record<string, string> = {};
+  const put = (key: string, value: string): void => {
+    const v = (value ?? "").trim();
+    if (v) {
+      out[key] = v;
+    }
+  };
+  put(SEARCH_FIELD_CONTENT_TYPE, advanced.contentType);
+  put(SEARCH_FIELD_WORKFLOW_STATE, advanced.workflowState);
+  put(SEARCH_FIELD_AUTHOR, advanced.author);
+  put(SEARCH_FIELD_CREATED_DATE, advanced.createdDate);
+  return Object.keys(out).length > 0 ? out : undefined;
+}
+
+/**
+ * Encode the current ad-hoc criteria as design-search field rows for
+ * {@code POST /services/searches} (#8112). The free-text query has no exact
+ * field-criteria equivalent, so it is stored as a {@code sys_title}
+ * {@code like} row (the closest executable encoding in the UI-08 operator
+ * vocabulary); structured drafts become {@code equal} rows. Folder scope is
+ * not stored — a saved search re-run from this panel inherits the current
+ * folder through the execute override.
+ */
+export function buildSavedSearchFields(
+  query: string,
+  advanced: SearchAdvancedCriteria,
+): SearchFieldSummary[] {
+  const rows: SearchFieldSummary[] = [];
+  const q = (query ?? "").trim();
+  if (q) {
+    rows.push({
+      fieldName: SEARCH_FIELD_TITLE,
+      displayName: "Content Title",
+      operator: SEARCH_SAVE_LIKE_OPERATOR,
+      fieldValue: q,
+      fieldType: "Text",
+      position: rows.length,
+    });
+  }
+  const push = (fieldName: string, displayName: string, value: string): void => {
+    const v = (value ?? "").trim();
+    if (!v) {
+      return;
+    }
+    rows.push({
+      fieldName,
+      displayName,
+      operator: SEARCH_SAVE_EQUAL_OPERATOR,
+      fieldValue: v,
+      fieldType: "Text",
+      position: rows.length,
+    });
+  };
+  push(SEARCH_FIELD_CONTENT_TYPE, "Content type", advanced.contentType);
+  push(SEARCH_FIELD_WORKFLOW_STATE, "State", advanced.workflowState);
+  push(SEARCH_FIELD_AUTHOR, "Created by", advanced.author);
+  push(SEARCH_FIELD_CREATED_DATE, "Created date", advanced.createdDate);
+  return rows;
 }
 
 /** Transport + state contract for the saved-search manage hook (#6075). */
@@ -368,6 +554,7 @@ export function SearchPanel(props: SearchPanelProps): React.JSX.Element {
     executeSavedSearch = executeSearchApi,
     renameSavedSearch = defaultRenameSavedSearch,
     deleteSavedSearch = deleteSearchApi,
+    createSavedSearch = createSearchApi,
     onOpen,
     onReveal,
     ariaLabel,
@@ -382,6 +569,23 @@ export function SearchPanel(props: SearchPanelProps): React.JSX.Element {
   const [selectedSaved, setSelectedSaved] = useState("");
   const [lastRun, setLastRun] = useState<LastRun | null>(null);
   const [catalogEpoch, setCatalogEpoch] = useState(0);
+  /** Page size pinned by the host ({@code maxResults}) or the default. */
+  const pageSize = searchPageSize(initialCriteria.maxResults);
+  /**
+   * Structured filter drafts. The folder scope starts blank so it tracks
+   * the host folder dynamically (the placeholder names it); a typed scope
+   * overrides the host folder for the next Submit.
+   */
+  const [advanced, setAdvanced] = useState<SearchAdvancedCriteria>({
+    ...EMPTY_ADVANCED_CRITERIA,
+  });
+  /** Save-as-saved-search dialog state (#8112). */
+  const [saveOpen, setSaveOpen] = useState(false);
+  const [saveName, setSaveName] = useState("");
+  const [saveLabel, setSaveLabel] = useState("");
+  const [saveBusy, setSaveBusy] = useState(false);
+  const [saveError, setSaveError] = useState<string | null>(null);
+  const [saveNotice, setSaveNotice] = useState<string | null>(null);
   const resultsRef = useRef<HTMLUListElement>(null);
   /** Last successful result set so a failed execute keeps prior rows (#6420). */
   const lastResultsRef = useRef<PSSearchResults | null>(null);
@@ -453,7 +657,40 @@ export function SearchPanel(props: SearchPanelProps): React.JSX.Element {
       ? sortedCatalog.find((d) => searchKey(d) === selectedSaved)
       : undefined;
 
-  async function runSearch(query: string): Promise<void> {
+  /**
+   * Merge the structured drafts over the host criteria: an operator-typed
+   * filter wins on a shared {@code searchFields} key; a typed folder scope
+   * wins over the host folder, and a blank scope falls back to it. An empty
+   * merged map is omitted so the POST stays minimal.
+   */
+  function buildCriteria(
+    query: string,
+    startIndex: number,
+    adv: SearchAdvancedCriteria,
+  ): PSSearchCriteria {
+    const folderDraft = adv.folderScope.trim();
+    const searchFields = {
+      ...initialCriteria.searchFields,
+      ...buildAdvancedSearchFields(adv),
+    };
+    return {
+      ...initialCriteria,
+      query,
+      startIndex,
+      maxResults: pageSize,
+      folderPath: toRepositorySearchFolderPath(
+        folderDraft ? folderDraft : initialCriteria.folderPath,
+      ),
+      searchFields:
+        Object.keys(searchFields).length > 0 ? searchFields : undefined,
+    };
+  }
+
+  async function runSearch(
+    query: string,
+    startIndex = 1,
+    adv: SearchAdvancedCriteria = advanced,
+  ): Promise<void> {
     // U+0000 stays in the panel and is not POSTed (#5575).
     if (searchQueryContainsNul(query)) {
       setStatus({
@@ -468,15 +705,19 @@ export function SearchPanel(props: SearchPanelProps): React.JSX.Element {
       setStatus({ kind: "idle", query: "" });
       return;
     }
-    setLastRun({ mode: "query", query: trimmed });
+    const page = startIndex >= 1 ? Math.floor(startIndex) : 1;
+    setLastRun({ mode: "query", query: trimmed, startIndex: page, advanced: adv });
     setStatus({ kind: "loading", query: trimmed });
     try {
-      const results = await search({
-        ...initialCriteria,
+      const results = await search(buildCriteria(trimmed, page, adv));
+      // Rebase the pager on the server-returned startIndex: the server
+      // clamps out-of-range offsets to the last valid page, and the next
+      // turn must compute from what is shown, not what was asked.
+      setLastRun({
+        mode: "query",
         query: trimmed,
-        startIndex: initialCriteria.startIndex ?? 1,
-        maxResults: initialCriteria.maxResults ?? 25,
-        folderPath: toRepositorySearchFolderPath(initialCriteria.folderPath),
+        startIndex: searchResultsStartIndex(results),
+        advanced: adv,
       });
       setStatus({ kind: "ready", query: trimmed, results });
     } catch (err: unknown) {
@@ -489,25 +730,40 @@ export function SearchPanel(props: SearchPanelProps): React.JSX.Element {
     }
   }
 
-  async function runSavedSearch(idOrName: string, label: string): Promise<void> {
+  async function runSavedSearch(
+    idOrName: string,
+    label: string,
+    startIndex = 1,
+  ): Promise<void> {
     const key = idOrName.trim();
     if (!key) {
       return;
     }
     const display = (label || key).trim();
-    setLastRun({ mode: "saved", idOrName: key, label: display });
+    const page = startIndex >= 1 ? Math.floor(startIndex) : 1;
+    setLastRun({ mode: "saved", idOrName: key, label: display, startIndex: page });
     focusResultsPendingRef.current = true;
+    // A fresh execute leaves the save dialog behind (its confirm only
+    // applies to ad-hoc runs).
+    setSaveOpen(false);
+    setSaveNotice(null);
     setStatus({ kind: "loading", query: display });
     try {
       const request: SearchExecuteRequest = {
         folderPath: toRepositorySearchFolderPath(initialCriteria.folderPath),
-        startIndex: initialCriteria.startIndex ?? 1,
-        maxResults: initialCriteria.maxResults ?? 25,
+        startIndex: page,
+        maxResults: pageSize,
         sortColumn: initialCriteria.sortColumn,
         sortOrder: initialCriteria.sortOrder,
       };
       const raw = await executeSavedSearch(key, request);
       const results = toSearchResults(raw);
+      setLastRun({
+        mode: "saved",
+        idOrName: key,
+        label: display,
+        startIndex: searchResultsStartIndex(results),
+      });
       setStatus({ kind: "ready", query: display, results });
     } catch (err: unknown) {
       focusResultsPendingRef.current = false;
@@ -522,6 +778,20 @@ export function SearchPanel(props: SearchPanelProps): React.JSX.Element {
 
   function handleSubmit(e: React.FormEvent<HTMLFormElement>): void {
     e.preventDefault();
+    setSaveNotice(null);
+    void runSearch(draft);
+  }
+
+  /**
+   * Submit parity for Enter inside the filter fieldset (the fieldset sits
+   * outside the submit form): the same guards as the disabled Submit
+   * button — no duplicate in-flight POST, no blank-query idle wipe.
+   */
+  function handleFiltersSubmit(): void {
+    if (status.kind === "loading" || draft.trim().length === 0) {
+      return;
+    }
+    setSaveNotice(null);
     void runSearch(draft);
   }
 
@@ -554,15 +824,89 @@ export function SearchPanel(props: SearchPanelProps): React.JSX.Element {
 
   function handleRetry(): void {
     if (lastRun?.mode === "saved") {
-      void runSavedSearch(lastRun.idOrName, lastRun.label);
+      void runSavedSearch(lastRun.idOrName, lastRun.label, lastRun.startIndex);
       return;
     }
     if (lastRun?.mode === "query") {
-      void runSearch(lastRun.query);
+      void runSearch(lastRun.query, lastRun.startIndex, lastRun.advanced);
       return;
     }
     if (status.kind === "error") {
       void runSearch(status.query);
+    }
+  }
+
+  /** Re-issue the last run on a neighbouring page (#8112). */
+  function handlePage(delta: 1 | -1): void {
+    if (lastRun == null || status.kind === "loading") {
+      return;
+    }
+    const page = Math.max(1, lastRun.startIndex + delta * pageSize);
+    if (lastRun.mode === "saved") {
+      void runSavedSearch(lastRun.idOrName, lastRun.label, page);
+      return;
+    }
+    // Free-text turns reuse the executed drafts, not later input edits.
+    void runSearch(lastRun.query, page, lastRun.advanced);
+  }
+
+  function handleNextPage(): void {
+    handlePage(1);
+  }
+
+  function handlePreviousPage(): void {
+    handlePage(-1);
+  }
+
+  /** Open the save dialog seeded from the last ad-hoc run (#8112). */
+  function handleSaveOpen(): void {
+    setSaveError(null);
+    setSaveNotice(null);
+    setSaveLabel("");
+    setSaveName("");
+    setSaveOpen(true);
+  }
+
+  function handleSaveClose(): void {
+    if (saveBusy) return;
+    setSaveOpen(false);
+    setSaveError(null);
+  }
+
+  async function handleSaveConfirm(): Promise<void> {
+    if (saveBusy || lastRun?.mode !== "query") return;
+    const name = saveName.trim();
+    if (!isValidSearchName(name)) {
+      setSaveError(message(EXPLORER_MSG.SEARCH_SAVE_NAME_INVALID));
+      return;
+    }
+    const fields = buildSavedSearchFields(lastRun.query, lastRun.advanced);
+    if (fields.length === 0) {
+      setSaveError(message(EXPLORER_MSG.SEARCH_SAVE_NO_CRITERIA));
+      return;
+    }
+    setSaveBusy(true);
+    setSaveError(null);
+    try {
+      const created = await createSavedSearch({
+        name,
+        label: saveLabel.trim() || name,
+        type: SEARCH_TYPE_STANDARD,
+        fields,
+      });
+      const createdKey = searchKey(created);
+      setSaveNotice(
+        message(EXPLORER_MSG.SEARCH_SAVE_SUCCESS).replace("{name}", () => createdKey || name),
+      );
+      setSaveOpen(false);
+      // Reload the picker so the new row is runnable from the list.
+      setCatalogEpoch((n) => n + 1);
+    } catch (err: unknown) {
+      setSaveError(
+        formatApiError(err, message(EXPLORER_MSG.SEARCH_SAVE_ERROR)),
+      );
+    } finally {
+      setSaveBusy(false);
     }
   }
 
@@ -607,6 +951,53 @@ export function SearchPanel(props: SearchPanelProps): React.JSX.Element {
           {message(EXPLORER_MSG.SEARCH_SUBMIT)}
         </button>
       </form>
+
+      <SearchFilters
+        advanced={advanced}
+        onChange={setAdvanced}
+        folderPlaceholder={
+          initialCriteria.folderPath ??
+          message(EXPLORER_MSG.SEARCH_FILTER_FOLDER_PLACEHOLDER)
+        }
+        onSubmitDraft={() => {
+          handleFiltersSubmit();
+        }}
+      />
+
+      <div style={{ display: "flex", gap: 8, marginTop: 8 }}>
+        <button
+          type="button"
+          data-testid="search-panel-save-open"
+          disabled={status.kind === "loading" || lastRun?.mode !== "query"}
+          onClick={(e) => {
+            captureDialogOpener(e.currentTarget);
+            handleSaveOpen();
+          }}
+          title={message(EXPLORER_MSG.SEARCH_SAVE_OPEN_TITLE)}
+        >
+          {message(EXPLORER_MSG.SEARCH_SAVE_OPEN)}
+        </button>
+      </div>
+      {saveNotice ? (
+        <p
+          role="status"
+          data-testid="search-panel-save-notice"
+          style={{ marginTop: 8, color: "#276749" }}
+        >
+          {saveNotice}
+        </p>
+      ) : null}
+      <SaveSearchDialog
+        open={saveOpen}
+        busy={saveBusy}
+        error={saveError}
+        name={saveName}
+        label={saveLabel}
+        onName={setSaveName}
+        onLabel={setSaveLabel}
+        onSave={handleSaveConfirm}
+        onClose={handleSaveClose}
+      />
 
       <SavedSearchPicker
         catalog={catalog}
@@ -656,8 +1047,106 @@ export function SearchPanel(props: SearchPanelProps): React.JSX.Element {
         onOpen={onOpen}
         onReveal={onReveal}
         onRetry={handleRetry}
+        pageSize={pageSize}
+        pagingDisabled={status.kind === "loading"}
+        onNextPage={handleNextPage}
+        onPreviousPage={handlePreviousPage}
       />
     </section>
+  );
+}
+
+/**
+ * Structured criteria controls (#8112, parent #4530). Drafts stay local
+ * until Submit; a typed folder scope overrides the host folder, a blank
+ * scope falls back to it, and blank text rows are omitted from the POST.
+ */
+function SearchFilters(props: {
+  advanced: SearchAdvancedCriteria;
+  onChange: (next: SearchAdvancedCriteria) => void;
+  folderPlaceholder: string;
+  /** Submit the current drafts (the fieldset sits outside the submit form). */
+  onSubmitDraft: () => void;
+}): React.JSX.Element {
+  const { advanced, onChange, folderPlaceholder, onSubmitDraft } = props;
+  function set(key: keyof SearchAdvancedCriteria): (value: string) => void {
+    return (value: string) => onChange({ ...advanced, [key]: value });
+  }
+  const field = (label: string, input: React.ReactNode): React.JSX.Element => (
+    <label style={{ display: "flex", flexDirection: "column", gap: 2, fontSize: 13, color: "#333", flex: "1 1 140px", minWidth: 130 }}>
+      {label}
+      {input}
+    </label>
+  );
+  const inputStyle = { padding: "4px 8px" };
+  return (
+    <fieldset
+      data-testid="search-panel-filters"
+      style={{ display: "flex", flexWrap: "wrap", gap: 8, marginTop: 8 }}
+      onKeyDown={(e) => {
+        // Filter inputs sit outside the submit form; Enter runs the search
+        // with the current drafts instead of doing nothing.
+        if (e.key === "Enter") {
+          e.preventDefault();
+          onSubmitDraft();
+        }
+      }}
+    >
+      <legend style={{ fontSize: 13, color: "#333" }}>
+        {message(EXPLORER_MSG.SEARCH_FILTERS_TITLE)}
+      </legend>
+      {field(
+        message(EXPLORER_MSG.SEARCH_FILTER_FOLDER),
+        <input
+          type="text"
+          data-testid="search-panel-filter-folder"
+          placeholder={folderPlaceholder}
+          value={advanced.folderScope}
+          onChange={(e) => set("folderScope")(e.target.value)}
+          style={inputStyle}
+        />,
+      )}
+      {field(
+        message(EXPLORER_MSG.SEARCH_FILTER_CONTENT_TYPE),
+        <input
+          type="text"
+          data-testid="search-panel-filter-content-type"
+          value={advanced.contentType}
+          onChange={(e) => set("contentType")(e.target.value)}
+          style={inputStyle}
+        />,
+      )}
+      {field(
+        message(EXPLORER_MSG.SEARCH_FILTER_WORKFLOW_STATE),
+        <input
+          type="text"
+          data-testid="search-panel-filter-workflow-state"
+          value={advanced.workflowState}
+          onChange={(e) => set("workflowState")(e.target.value)}
+          style={inputStyle}
+        />,
+      )}
+      {field(
+        message(EXPLORER_MSG.SEARCH_FILTER_AUTHOR),
+        <input
+          type="text"
+          data-testid="search-panel-filter-author"
+          value={advanced.author}
+          onChange={(e) => set("author")(e.target.value)}
+          style={inputStyle}
+        />,
+      )}
+      {field(
+        message(EXPLORER_MSG.SEARCH_FILTER_CREATED_DATE),
+        <input
+          type="text"
+          data-testid="search-panel-filter-created-date"
+          value={advanced.createdDate}
+          onChange={(e) => set("createdDate")(e.target.value)}
+          style={inputStyle}
+        />,
+      )}
+    </fieldset>
   );
 }
 
@@ -950,6 +1439,122 @@ function ManageSavedSearchDialog(props: {
   );
 }
 
+/**
+ * Save-as-saved-search dialog (#8112). Stores the current ad-hoc criteria
+ * as a StandardSearch via {@code POST /services/searches} (name key,
+ * display label, field rows from {@link buildSavedSearchFields}). Cancel
+ * closes without transport; errors stay on the dialog; success reloads the
+ * picker catalog so the new row is runnable from the list.
+ *
+ * <p>A11y peer of {@code ManageSavedSearchDialog}: Escape dismisses
+ * (busy-guarded), Tab cycles inside, focus returns to the Save opener.</p>
+ */
+function SaveSearchDialog(props: {
+  open: boolean;
+  busy: boolean;
+  error: string | null;
+  name: string;
+  label: string;
+  onName: (value: string) => void;
+  onLabel: (value: string) => void;
+  onSave: () => void;
+  onClose: () => void;
+}): React.JSX.Element {
+  const { open, busy, error, name, label, onName, onLabel, onSave, onClose } =
+    props;
+  const rootRef = useRef<HTMLDivElement>(null);
+  useDialogEscape(open, busy, onClose);
+  useDialogFocusTrap(open, rootRef);
+  if (!open) {
+    return <></>;
+  }
+  const saveDisabled = busy || name.trim().length === 0;
+  return (
+    <div
+      ref={rootRef}
+      role="dialog"
+      aria-modal="true"
+      aria-label={message(EXPLORER_MSG.SEARCH_SAVE_TITLE)}
+      data-testid="search-panel-save-dialog"
+      style={{
+        border: "1px solid #999",
+        borderRadius: 4,
+        padding: 12,
+        marginTop: 10,
+        background: "#fafafa",
+      }}
+    >
+      <p data-testid="search-panel-save-title" style={{ margin: "0 0 8px 0" }}>
+        {message(EXPLORER_MSG.SEARCH_SAVE_TITLE)}
+      </p>
+      <p style={{ margin: "0 0 8px 0", fontSize: 13, color: "#595959" }}>
+        {message(EXPLORER_MSG.SEARCH_SAVE_QUERY_NOTE)}
+      </p>
+      <label
+        htmlFor="search-panel-save-name"
+        style={{ display: "block", fontSize: 13, color: "#333", marginBottom: 4 }}
+      >
+        {message(EXPLORER_MSG.SEARCH_SAVE_NAME_LABEL)}
+      </label>
+      <input
+        id="search-panel-save-name"
+        type="text"
+        data-testid="search-panel-save-name"
+        value={name}
+        onChange={(e) => onName(e.target.value)}
+        style={{ width: "100%", padding: "4px 8px", boxSizing: "border-box" }}
+      />
+      <label
+        htmlFor="search-panel-save-label"
+        style={{
+          display: "block",
+          fontSize: 13,
+          color: "#333",
+          marginBottom: 4,
+          marginTop: 8,
+        }}
+      >
+        {message(EXPLORER_MSG.SEARCH_SAVE_LABEL_LABEL)}
+      </label>
+      <input
+        id="search-panel-save-label"
+        type="text"
+        data-testid="search-panel-save-label"
+        value={label}
+        onChange={(e) => onLabel(e.target.value)}
+        style={{ width: "100%", padding: "4px 8px", boxSizing: "border-box" }}
+      />
+      {error ? (
+        <p
+          role="alert"
+          data-testid="search-panel-save-error"
+          style={{ color: "#a00", margin: "8px 0 0 0" }}
+        >
+          {error}
+        </p>
+      ) : null}
+      <div style={{ display: "flex", gap: 8, marginTop: 10 }}>
+        <button
+          type="button"
+          data-testid="search-panel-save-confirm"
+          disabled={saveDisabled}
+          onClick={onSave}
+        >
+          {message(EXPLORER_MSG.SEARCH_SAVE_CONFIRM)}
+        </button>
+        <button
+          type="button"
+          data-testid="search-panel-save-cancel"
+          disabled={busy}
+          onClick={onClose}
+        >
+          {message(EXPLORER_MSG.SEARCH_SAVE_CANCEL)}
+        </button>
+      </div>
+    </div>
+  );
+}
+
 function SearchStatusView(props: {
   status: Status;
   /**
@@ -970,8 +1575,24 @@ function SearchStatusView(props: {
    * so it cannot be the target of a {@code {@link ...}} tag.)</p>
    */
   onRetry?: () => void;
+  /** Page size the current request was issued with (#8112). */
+  pageSize?: number;
+  /** True while a page turn is in flight; pager buttons stay disabled. */
+  pagingDisabled?: boolean;
+  onNextPage?: () => void;
+  onPreviousPage?: () => void;
 }): React.JSX.Element {
-  const { status, resultsRef, onOpen, onReveal, onRetry } = props;
+  const {
+    status,
+    resultsRef,
+    onOpen,
+    onReveal,
+    onRetry,
+    pageSize = SEARCH_PAGE_SIZE_DEFAULT,
+    pagingDisabled = false,
+    onNextPage,
+    onPreviousPage,
+  } = props;
   if (status.kind === "loading") {
     return (
       <p
@@ -1023,28 +1644,121 @@ function SearchStatusView(props: {
   }
   if (status.kind === "ready") {
     if (status.results.children.length === 0) {
+      // An empty page past page 1 still offers the pager so the user can
+      // step back (items may vanish between page turns); the pager hides
+      // itself when neither direction applies.
       return (
-        <p
-          role="status"
-          aria-live="polite"
-          data-testid="search-panel-empty"
-          style={{ marginTop: 8, color: "#595959" }}
-        >
-          {message(EXPLORER_MSG.SEARCH_EMPTY)}
-        </p>
+        <>
+          <p
+            role="status"
+            aria-live="polite"
+            data-testid="search-panel-empty"
+            style={{ marginTop: 8, color: "#595959" }}
+          >
+            {message(EXPLORER_MSG.SEARCH_EMPTY)}
+          </p>
+          <SearchResultsPager
+            results={status.results}
+            pageSize={pageSize}
+            pagingDisabled={pagingDisabled}
+            onNextPage={onNextPage}
+            onPreviousPage={onPreviousPage}
+          />
+        </>
       );
     }
     return (
-      <SearchResultRows
-        query={status.query}
-        results={status.results}
-        listRef={resultsRef}
-        onOpen={onOpen}
-        onReveal={onReveal}
-      />
+      <>
+        <SearchResultRows
+          query={status.query}
+          results={status.results}
+          listRef={resultsRef}
+          onOpen={onOpen}
+          onReveal={onReveal}
+        />
+        <SearchResultsPager
+          results={status.results}
+          pageSize={pageSize}
+          pagingDisabled={pagingDisabled}
+          onNextPage={onNextPage}
+          onPreviousPage={onPreviousPage}
+        />
+      </>
     );
   }
   return <></>;
+}
+
+/**
+ * Previous/Next pager for free-text and saved-search result sets (#8112,
+ * parent #4530). Peer of the view-execute pager: Previous is offered past
+ * the first page, Next while {@code totalCount} says more rows remain (or
+ * the page arrived full when the server sent no total).
+ */
+function SearchResultsPager(props: {
+  results: PSSearchResults;
+  pageSize: number;
+  pagingDisabled: boolean;
+  onNextPage?: () => void;
+  onPreviousPage?: () => void;
+}): React.JSX.Element | null {
+  const { results, pageSize, pagingDisabled, onNextPage, onPreviousPage } = props;
+  const start = searchResultsStartIndex(results);
+  const showPrev =
+    onPreviousPage != null && searchResultsHasPreviousPage(start);
+  const showNext =
+    onNextPage != null && searchResultsHasNextPage(results, pageSize);
+  if (!showPrev && !showNext) {
+    return null;
+  }
+  const page = searchResultsPageNumber(start, pageSize);
+  const totalPages = searchResultsTotalPages(results.totalCount, pageSize);
+  const indicator =
+    totalPages != null
+      ? message(EXPLORER_MSG.SEARCH_PAGE_OF_TOTAL)
+          .replace("{page}", String(page))
+          .replace("{total}", String(totalPages))
+      : message(EXPLORER_MSG.SEARCH_PAGE).replace("{page}", String(page));
+  return (
+    <nav
+      data-testid="search-panel-pager"
+      aria-label={message(EXPLORER_MSG.SEARCH_PAGE_REGION)}
+      style={{ display: "flex", gap: 8, alignItems: "center", marginTop: 8 }}
+    >
+      {showPrev ? (
+        <button
+          type="button"
+          data-testid="search-panel-previous"
+          disabled={pagingDisabled}
+          onClick={() => onPreviousPage?.()}
+        >
+          {message(EXPLORER_MSG.SEARCH_PAGE_PREVIOUS)}
+        </button>
+      ) : null}
+      <span data-testid="search-panel-page-indicator">{indicator}</span>
+      {typeof results.totalCount === "number" ? (
+        <span
+          data-testid="search-panel-total-count"
+          style={{ color: "#595959", fontSize: 13 }}
+        >
+          {message(EXPLORER_MSG.SEARCH_PAGE_TOTAL).replace(
+            "{count}",
+            String(results.totalCount),
+          )}
+        </span>
+      ) : null}
+      {showNext ? (
+        <button
+          type="button"
+          data-testid="search-panel-next"
+          disabled={pagingDisabled}
+          onClick={() => onNextPage?.()}
+        >
+          {message(EXPLORER_MSG.SEARCH_PAGE_NEXT)}
+        </button>
+      ) : null}
+    </nav>
+  );
 }
 
 /**

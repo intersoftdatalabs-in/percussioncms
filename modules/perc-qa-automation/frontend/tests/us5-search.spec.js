@@ -110,4 +110,71 @@ test.describe("US5 P-Search \u2014 search panel (FR-017)", () => {
       scope: '[data-testid="perc-search-root"], [data-testid="search-panel"]',
     });
   });
+
+  test("advanced filters + save affordance are visible before any run (#8112)", async ({
+    page,
+  }) => {
+    await page.goto(SEARCH_URL, { waitUntil: "networkidle" });
+    const panel = page.locator('[data-testid="search-panel"]');
+    await expect(panel).toBeVisible({ timeout: 15_000 });
+    // Structured criteria fieldset with the five filter inputs.
+    await expect(
+      panel.locator('[data-testid="search-panel-filters"]'),
+    ).toBeVisible();
+    for (const testId of [
+      "search-panel-filter-folder",
+      "search-panel-filter-content-type",
+      "search-panel-filter-workflow-state",
+      "search-panel-filter-author",
+      "search-panel-filter-created-date",
+    ]) {
+      await expect(panel.locator(`[data-testid="${testId}"]`)).toBeVisible();
+    }
+    // No ad-hoc run yet: Save stays disabled and no pager is shown.
+    await expect(
+      panel.locator('[data-testid="search-panel-save-open"]'),
+    ).toBeDisabled();
+    await expect(
+      panel.locator('[data-testid="search-panel-pager"]'),
+    ).toHaveCount(0);
+  });
+
+  test("submitting a query enables save-as-saved-search; save dialog opens with no POST (#8112)", async ({
+    page,
+  }) => {
+    await page.goto(SEARCH_URL, { waitUntil: "networkidle" });
+    const panel = page.locator('[data-testid="search-panel"]');
+    await expect(panel).toBeVisible({ timeout: 15_000 });
+    await panel.locator('[data-testid="search-panel-input"]').fill("test query");
+    await panel.locator('[data-testid="search-panel-submit"]').click();
+    // Terminal state: results, empty, or the live-endpoint 500 error panel.
+    // Every one is post-run, so Save is enabled in all three.
+    await expect(
+      panel
+        .locator(
+          '[data-testid="search-panel-error"], [data-testid="search-panel-empty"], [data-testid="search-panel-results"]',
+        )
+        .first(),
+    ).toBeVisible({ timeout: 15_000 });
+    await expect(
+      panel.locator('[data-testid="search-panel-save-open"]'),
+    ).toBeEnabled({ timeout: 15_000 });
+    // Opening the dialog issues no POST: no error/success chrome appears.
+    await panel.locator('[data-testid="search-panel-save-open"]').click();
+    await expect(
+      panel.locator('[data-testid="search-panel-save-dialog"]'),
+    ).toBeVisible({ timeout: 15_000 });
+    await expect(
+      panel.locator('[data-testid="search-panel-save-error"]'),
+    ).toHaveCount(0);
+    await expect(
+      panel.locator('[data-testid="search-panel-save-notice"]'),
+    ).toHaveCount(0);
+    await expect(
+      panel.locator('[data-testid="search-panel-save-name"]'),
+    ).toBeVisible();
+    await expectNoSeriousA11yViolations(page, {
+      scope: '[data-testid="search-panel"]',
+    });
+  });
 });

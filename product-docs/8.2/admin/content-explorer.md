@@ -1429,6 +1429,27 @@ When the panel is open you can:
    the dialog — they are not success and no row is lost or dropped. Custom URL
    **views** cannot be renamed or deleted from this list (their buttons stay
    disabled); manage them from the Views tree instead.
+5. Narrow a free-text search with the **Search filters** fieldset (folder scope,
+   content type, workflow state, author, created date). Drafts stay local until
+   **Search**; a typed folder scope overrides the current folder, a blank scope
+   falls back to it, and blank rows are omitted from the request. The filters
+   post as exact field matches (`sys_contenttypename`, `sys_statename`,
+   `sys_contentcreatedby`, `sys_contentcreateddate`); the free-text query stays
+   a full-text match.
+6. Page through large result sets with **Previous** / **Next** under the rows.
+   The indicator names the visible page (and the page count when the server
+   reports a total, plus the total result count). Turning a page re-issues the
+   same query or saved search at the next page offset; a failed page turn keeps
+   the current rows with **Retry**.
+7. Store the current criteria with **Save as saved search** (enabled after a
+   free-text run). Name the search (no spaces or wildcards, up to 128
+   characters) and optionally give it a display name. Saving posts
+   `POST /services/searches` as a StandardSearch: the free-text query is stored
+   as a title match and the structured filters as exact field rows, so a re-run
+   from the Saved searches list reproduces the filters (folder scope is not
+   stored — a re-run from this panel inherits the current folder). Success names
+   the new row and reloads the picker so it runs from the list; HTTP **400**,
+   **403**, or **409** stays on the dialog and nothing is lost.
 
 Closing **Search** again (view-tools button, **View → Search**, or **Content → Search**)
 hides the panel. Revealing a result in its folder also closes the panel so the
