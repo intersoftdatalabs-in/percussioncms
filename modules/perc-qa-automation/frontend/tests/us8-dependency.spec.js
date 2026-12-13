@@ -42,6 +42,9 @@
 const { test, expect } = require("@playwright/test");
 const { loginAsAdmin, BASE_URL } = require("./helpers/auth");
 const { expectNoSeriousA11yViolations } = require("./helpers/a11y");
+const {
+  attachConsoleCleanGate,
+} = require("./helpers/architecture-legacy-redirect");
 
 const US8_URL = `${BASE_URL}/Rhythmyx/cm/app/us7AdvancedModern.jsp?_=${Date.now()}`;
 
@@ -241,6 +244,7 @@ test.describe("US8 dependency drill-down (#8114)", () => {
   test("expanding a dimension lists item rows with Open and Reveal", async ({
     page,
   }) => {
+    const consoleGate = attachConsoleCleanGate(page);
     await stubRelationshipSummary(page);
     await stubDependencyDetails(page);
     await page.goto(US8_URL, { waitUntil: "networkidle" });
@@ -252,26 +256,54 @@ test.describe("US8 dependency drill-down (#8114)", () => {
     await page.locator('[data-testid="dependency-details-toggle-outgoing"]').click();
     const list = page.locator('[data-testid="dependency-details-outgoing"]');
     await expect(list).toBeVisible({ timeout: 15_000 });
-    const first = page.locator('[data-testid="dependency-detail-row-901"]');
+    const first = page.locator('[data-testid="dependency-detail-outgoing-row-901"]');
     await expect(first).toBeVisible();
     await expect(first).toContainText("Child Page");
     await expect(first).toContainText("/Sites/Foo/Child");
     await expect(first).toContainText("percPage");
     await expect(first).toContainText("Draft");
-    await page.locator('[data-testid="dependency-detail-open-901"]').click();
+    await page
+      .locator('[data-testid="dependency-detail-outgoing-open-901"]')
+      .click();
     await expect
       .poll(
         () => page.evaluate(() => window.__us8Opened),
         { timeout: 15_000 },
       )
       .toMatchObject({ contentId: 901, title: "Child Page" });
-    await page.locator('[data-testid="dependency-detail-reveal-901"]').click();
+    await page
+      .locator('[data-testid="dependency-detail-outgoing-reveal-901"]')
+      .click();
     await expect
       .poll(
         () => page.evaluate(() => window.__us8Revealed),
         { timeout: 15_000 },
       )
       .toMatchObject({ contentId: 901, path: "/Sites/Foo/Child" });
+    // #8162: detail testids carry the dimension, so two expanded
+    // dimensions that share an item stay uniquely addressable (strict mode).
+    await page
+      .locator('[data-testid="dependency-details-toggle-incoming"]')
+      .click();
+    await expect(
+      page.locator('[data-testid="dependency-details-incoming"]'),
+    ).toBeVisible({ timeout: 15_000 });
+    await expect(
+      page.locator('[data-testid="dependency-detail-outgoing-row-901"]'),
+    ).toHaveCount(1);
+    await expect(
+      page.locator('[data-testid="dependency-detail-incoming-row-901"]'),
+    ).toHaveCount(1);
+    await expect(
+      page.locator('[data-testid="dependency-detail-incoming-open-901"]'),
+    ).toBeVisible();
+    await expect(
+      page.locator('[data-testid="dependency-detail-row-901"]'),
+    ).toHaveCount(0);
+    // C5 console-clean gate for the C5 proof run (#8162): no page errors,
+    // no console.error noise while both scoped dimensions are expanded.
+    expect(consoleGate.pageErrors, "page errors").toEqual([]);
+    expect(consoleGate.consoleErrors, "console errors").toEqual([]);
     await expectNoSeriousA11yViolations(page, {
       scope: '[data-testid="dependency-viewer"]',
     });

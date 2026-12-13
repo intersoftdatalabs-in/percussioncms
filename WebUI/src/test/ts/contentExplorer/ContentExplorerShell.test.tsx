@@ -4236,10 +4236,10 @@ describe("ContentExplorerShell product composition (#2400)", () => {
     fireEvent.click(screen.getByTestId("dependency-details-toggle-outgoing"));
     await waitFor(() => {
       expect(
-        screen.getByTestId("dependency-detail-row-2002"),
+        screen.getByTestId("dependency-detail-outgoing-row-2002"),
       ).toBeInTheDocument();
     });
-    fireEvent.click(screen.getByTestId("dependency-detail-reveal-2002"));
+    fireEvent.click(screen.getByTestId("dependency-detail-outgoing-reveal-2002"));
     // Reveal browses the Explorer to the row's parent folder; the panel
     // falls back to the select-item hint (same as search Reveal).
     await waitFor(() => {
