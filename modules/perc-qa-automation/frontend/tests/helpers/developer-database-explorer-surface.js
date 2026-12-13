@@ -34,6 +34,18 @@ const TEST_IDS = Object.freeze({
   tablesTable: "developer-dbx-tables-table",
   tablesEmpty: "developer-dbx-tables-empty",
   tablesError: "developer-dbx-tables-error",
+  openTable: "developer-dbx-open-table",
+  backTables: "developer-dbx-back-tables",
+  tableDetail: "developer-dbx-table-detail",
+  tableSelected: "developer-dbx-table-selected",
+  columnsTable: "developer-dbx-columns-table",
+  columnsEmpty: "developer-dbx-columns-empty",
+  columnsError: "developer-dbx-columns-error",
+  previewButton: "developer-dbx-preview-button",
+  previewLimit: "developer-dbx-preview-limit",
+  previewTable: "developer-dbx-preview-table",
+  previewEmpty: "developer-dbx-preview-empty",
+  previewError: "developer-dbx-preview-error",
   backDatasources: "developer-dbx-back-datasources",
 });
 

@@ -28,6 +28,7 @@ import jakarta.ws.rs.GET;
 import jakarta.ws.rs.Path;
 import jakarta.ws.rs.PathParam;
 import jakarta.ws.rs.Produces;
+import jakarta.ws.rs.QueryParam;
 import jakarta.ws.rs.WebApplicationException;
 import jakarta.ws.rs.core.MediaType;
 import jakarta.ws.rs.core.Response;
@@ -53,6 +54,11 @@ public class DatabaseExplorerResource {
 
   static final String DATASOURCE_NOT_FOUND = "Datasource not found";
   static final String INVALID_DATASOURCE = "Invalid datasource";
+  static final String TABLE_NOT_FOUND = "Table not found";
+  static final String INVALID_LIMIT = "Invalid preview limit";
+
+  /** Default row cap for {@code preview} when {@code limit} is omitted. */
+  static final int DEFAULT_PREVIEW_LIMIT = 25;
 
   private final IDatabaseExplorerAdaptor adaptor;
 
@@ -135,6 +141,124 @@ public class DatabaseExplorerResource {
     } catch (RuntimeException e) {
       throw mapFailure(e);
     }
+  }
+
+  @GET
+  @Path("/{datasourceId}/tables/{tableName}/columns")
+  @Produces({MediaType.APPLICATION_JSON})
+  @Operation(
+      summary = "List columns for a table or view in an allow-listed datasource",
+      description =
+          "Admin. Column name, SQL type, size, nullability, and primary-key flag from JDBC"
+              + " DatabaseMetaData. Table and schema names must be path-safe identifiers — unsafe"
+              + " values are 400. Unknown tables are 404. Distinct from File Explorer.",
+      responses = {
+        @ApiResponse(
+            responseCode = "200",
+            description = "OK",
+            content =
+                @Content(
+                    array =
+                        @ArraySchema(
+                            schema = @Schema(implementation = DatabaseExplorerColumn.class)))),
+        @ApiResponse(responseCode = "400", description = "Unsafe datasource, table, or schema name"),
+        @ApiResponse(responseCode = "403", description = "Admin role required"),
+        @ApiResponse(responseCode = "404", description = "Datasource unavailable or table unknown"),
+        @ApiResponse(responseCode = "503", description = "Adaptor not configured"),
+        @ApiResponse(responseCode = "500", description = "Error")
+      })
+  public List<DatabaseExplorerColumn> listColumns(
+      @PathParam("datasourceId") String datasourceId,
+      @PathParam("tableName") String tableName,
+      @QueryParam("schema") String schema) {
+    try {
+      List<DatabaseExplorerColumn> list =
+          requireAdaptor().listColumns(datasourceId, tableName, emptyToNull(schema));
+      if (list == null) {
+        throw new WebApplicationException(resourceMissing(datasourceId, tableName), 404);
+      }
+      return list;
+    } catch (RuntimeException e) {
+      throw mapFailure(e);
+    }
+  }
+
+  @GET
+  @Path("/{datasourceId}/tables/{tableName}/preview")
+  @Produces({MediaType.APPLICATION_JSON})
+  @Operation(
+      summary = "Bounded read-only row preview for a table or view",
+      description =
+          "Admin. Read-only SELECT preview capped at the requested limit (clamped to the"
+              + " adaptor maximum). Table and schema names must be path-safe identifiers — unsafe"
+              + " values are 400, as are invalid limits. Unknown tables are 404. Write/DDL is not"
+              + " supported on this surface.",
+      responses = {
+        @ApiResponse(
+            responseCode = "200",
+            description = "OK",
+            content =
+                @Content(schema = @Schema(implementation = DatabaseExplorerPreview.class))),
+        @ApiResponse(responseCode = "400", description = "Unsafe name or invalid limit"),
+        @ApiResponse(responseCode = "403", description = "Admin role required"),
+        @ApiResponse(responseCode = "404", description = "Datasource unavailable or table unknown"),
+        @ApiResponse(responseCode = "503", description = "Adaptor not configured"),
+        @ApiResponse(responseCode = "500", description = "Error")
+      })
+  public DatabaseExplorerPreview previewRows(
+      @PathParam("datasourceId") String datasourceId,
+      @PathParam("tableName") String tableName,
+      @QueryParam("schema") String schema,
+      @QueryParam("limit") String limit) {
+    try {
+      DatabaseExplorerPreview preview =
+          requireAdaptor()
+              .previewRows(datasourceId, tableName, emptyToNull(schema), parsePreviewLimit(limit));
+      if (preview == null) {
+        throw new WebApplicationException(resourceMissing(datasourceId, tableName), 404);
+      }
+      return preview;
+    } catch (RuntimeException e) {
+      throw mapFailure(e);
+    }
+  }
+
+  /**
+   * Parse the {@code limit} query value: blank means the default; otherwise a positive
+   * integer is required (the adaptor clamps it to its maximum).
+   */
+  static int parsePreviewLimit(String limit) {
+    if (limit == null || limit.isBlank()) {
+      return DEFAULT_PREVIEW_LIMIT;
+    }
+    try {
+      int value = Integer.parseInt(limit.trim());
+      if (value <= 0) {
+        throw new WebApplicationException(INVALID_LIMIT, 400);
+      }
+      return value;
+    } catch (NumberFormatException e) {
+      throw new WebApplicationException(INVALID_LIMIT, 400);
+    }
+  }
+
+  /**
+   * Distinguish "allow-listed datasource unavailable" from "unknown table" without
+   * echoing caller-supplied names back in the message.
+   */
+  private String resourceMissing(String datasourceId, String tableName) {
+    try {
+      if (requireAdaptor().listTables(datasourceId) == null) {
+        return DATASOURCE_NOT_FOUND;
+      }
+    } catch (RuntimeException e) {
+      throw mapFailure(e);
+    }
+    return TABLE_NOT_FOUND;
+  }
+
+  private static String emptyToNull(String value) {
+    return value == null || value.isBlank() ? null : value;
   }
 
   /**
