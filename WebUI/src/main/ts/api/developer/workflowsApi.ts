@@ -9,14 +9,20 @@ import type {
   NamedObjectRef,
   WorkflowDef,
   WorkflowGraph,
+  WorkflowNotificationDef,
   WorkflowStepRoleAssignment,
+  WorkflowTransitionNotificationList,
 } from "./types";
 import { unwrapNamedObjectRefList } from "./contentTypesApi";
 
-/** Honest design gaps for the Developer SY-04 browse surface (not full workflow admin). */
-export const WORKFLOW_DESIGN_GAPS: string[] = [
-  "Ad-hoc type can be set to disabled, enabled, or anonymous for one Reader or Assignee role already assigned to a step. Inbox can be turned on or off for one Reader or Assignee role already assigned to a step. Notify can be turned on or off for one role already assigned to a step. Reader or Assignee can be set for one role already assigned to a step, and one Reader or Assignee role can be removed from a step. How many approvals one regular transition requires can be set on the graph. One more existing workflow role can be added to a regular transition that is already limited to specific roles, one of those roles can be removed while the transition stays restricted, and that list can be cleared so every role may fire it again. The default transition, and repeated or system-field aging stay outside this surface.",
-];
+/**
+ * Honest design gaps for the Developer SY-04 browse surface.
+ *
+ * <p>Default transitions, repeated aging, and system-field aging shipped earlier, so the stale
+ * gap text is gone. Notification definition CRUD and transition notification assignment ship on
+ * the Developer Workflows detail panel (slice 81), so no workflow design gap remains here.
+ */
+export const WORKFLOW_DESIGN_GAPS: string[] = [];
 
 /** Known envelope keys for list payloads (PSUiWorkflowList @JsonRootName + historical aliases). */
 const LIST_WRAPPER_KEYS = [
@@ -1375,4 +1381,219 @@ export async function removeStepRole(
     `${PATHS.WORKFLOWS_ASSOC}/${key}/steps/${step}/roles/${role}`,
   );
   return parseStepRoleAssignments(payload);
+}
+
+/** State-role recipient types accepted by the transition notification assignment endpoint. */
+export const NOTIFICATION_STATE_ROLE_TYPES: { value: string; label: string }[] = [
+  { value: "NO_STATE_RECIPIENTS", label: "No step-role recipients" },
+  { value: "TO_STATE_RECIPIENTS", label: "To-state role recipients" },
+  { value: "FROM_STATE_RECIPIENTS", label: "From-state role recipients" },
+  { value: "TO_AND_FROM_STATE_RECIPIENTS", label: "To- and from-state role recipients" },
+];
+
+/** Writable fields for POST/PUT .../workflows/{id}/notifications (slice 81). */
+export type WorkflowNotificationDefWriteBody = {
+  subject: string;
+  body?: string | null;
+  description?: string | null;
+};
+
+/** Writable fields for PUT .../workflows/{id}/transitions/notifications (slice 81). */
+export type WorkflowTransitionNotificationWriteBody = {
+  notificationId: number;
+  stateRoleRecipientType?: string;
+  recipients?: string[];
+  ccRecipients?: string[];
+};
+
+/**
+ * Normalizes a REST list field. Single-element lists serialize as one object on this surface,
+ * so treat an object as a one-item list.
+ */
+function singleOrArray(value: unknown): Record<string, unknown>[] {
+  if (Array.isArray(value)) {
+    return value
+      .map((row) => asJsonRecord(row))
+      .filter((row): row is Record<string, unknown> => row != null);
+  }
+  // Single-element lists serialize as one object on this REST surface, not a one-item array.
+  const one = asJsonRecord(value);
+  return one != null ? [one] : [];
+}
+
+function unwrapNotificationDefList(payload: unknown): WorkflowNotificationDef[] {
+  const raw = asJsonRecord(payload) ?? {};
+  const wrapped = asJsonRecord(raw.WorkflowNotificationDefList) ?? raw;
+  return singleOrArray(wrapped.notifications)
+    .map((row) => ({
+      notificationId:
+        typeof row.notificationId === "number" ? row.notificationId : Number(row.notificationId),
+      description: typeof row.description === "string" ? row.description : undefined,
+      subject: typeof row.subject === "string" ? row.subject : undefined,
+      body: typeof row.body === "string" ? row.body : undefined,
+    }))
+    .filter((row) => Number.isFinite(row.notificationId));
+}
+
+function unwrapNotificationDef(payload: unknown): WorkflowNotificationDef {
+  const raw = asJsonRecord(payload) ?? {};
+  const obj = asJsonRecord(raw.WorkflowNotificationDef) ?? raw;
+  return {
+    notificationId:
+      typeof obj.notificationId === "number" ? obj.notificationId : Number(obj.notificationId),
+    description: typeof obj.description === "string" ? obj.description : undefined,
+    subject: typeof obj.subject === "string" ? obj.subject : undefined,
+    body: typeof obj.body === "string" ? obj.body : undefined,
+  };
+}
+
+function stringList(value: unknown): string[] {
+  // Single-element string lists serialize as one string on this REST surface.
+  if (typeof value === "string") {
+    return value.trim().length > 0 ? [value.trim()] : [];
+  }
+  if (!Array.isArray(value)) {
+    return [];
+  }
+  return value.filter((item): item is string => typeof item === "string");
+}
+
+function unwrapTransitionNotificationList(
+  payload: unknown,
+): WorkflowTransitionNotificationList {
+  const raw = asJsonRecord(payload) ?? {};
+  const obj = asJsonRecord(raw.WorkflowTransitionNotificationList) ?? raw;
+  return {
+    from: typeof obj.from === "string" ? obj.from : undefined,
+    label: typeof obj.label === "string" ? obj.label : undefined,
+    to: typeof obj.to === "string" ? obj.to : undefined,
+    notifications: singleOrArray(obj.notifications)
+      .map((row) => ({
+        notificationId:
+          typeof row.notificationId === "number" ? row.notificationId : Number(row.notificationId),
+        description: typeof row.description === "string" ? row.description : undefined,
+        subject: typeof row.subject === "string" ? row.subject : undefined,
+        stateRoleRecipientType:
+          typeof row.stateRoleRecipientType === "string" ? row.stateRoleRecipientType : undefined,
+        recipients: stringList(row.recipients),
+        ccRecipients: stringList(row.ccRecipients),
+      }))
+      .filter((row) => Number.isFinite(row.notificationId)),
+  };
+}
+
+/** GET .../workflows/{idOrName}/notifications — notification definitions (slice 81). */
+export async function listWorkflowNotificationDefs(
+  idOrName: string,
+): Promise<WorkflowNotificationDef[]> {
+  const key = encodeURIComponent(idOrName);
+  const payload = await get<unknown>(`${PATHS.WORKFLOWS_ASSOC}/${key}/notifications`);
+  return unwrapNotificationDefList(payload);
+}
+
+/** POST .../workflows/{idOrName}/notifications — create one definition (slice 81). */
+export async function createWorkflowNotificationDef(
+  idOrName: string,
+  body: WorkflowNotificationDefWriteBody,
+): Promise<WorkflowNotificationDef> {
+  const key = encodeURIComponent(idOrName);
+  const payload = await post<unknown>(`${PATHS.WORKFLOWS_ASSOC}/${key}/notifications`, {
+    WorkflowNotificationDefWrite: body,
+  });
+  return unwrapNotificationDef(payload);
+}
+
+/** PUT .../workflows/{idOrName}/notifications/{notificationId} — update one definition. */
+export async function updateWorkflowNotificationDef(
+  idOrName: string,
+  notificationId: number,
+  body: WorkflowNotificationDefWriteBody,
+): Promise<WorkflowNotificationDef> {
+  const key = encodeURIComponent(idOrName);
+  const payload = await put<unknown>(
+    `${PATHS.WORKFLOWS_ASSOC}/${key}/notifications/${notificationId}`,
+    { WorkflowNotificationDefWrite: body },
+  );
+  return unwrapNotificationDef(payload);
+}
+
+/** DELETE .../workflows/{idOrName}/notifications/{notificationId} — delete and detach. */
+export async function deleteWorkflowNotificationDef(
+  idOrName: string,
+  notificationId: number,
+): Promise<void> {
+  const key = encodeURIComponent(idOrName);
+  await del<void>(`${PATHS.WORKFLOWS_ASSOC}/${key}/notifications/${notificationId}`);
+}
+
+/** .../workflows/{idOrName}/transitions/notifications?from&label&to */
+export function workflowTransitionNotificationsPath(
+  idOrName: string,
+  fromStep: string,
+  label: string,
+  toStep?: string,
+): string {
+  const key = encodeURIComponent(idOrName);
+  const q = new URLSearchParams();
+  q.set("from", fromStep);
+  q.set("label", label);
+  if (toStep && toStep.trim()) {
+    q.set("to", toStep.trim());
+  }
+  return `${PATHS.WORKFLOWS_ASSOC}/${key}/transitions/notifications?${q.toString()}`;
+}
+
+/** GET .../transitions/notifications — attachments on one regular transition. */
+export async function listWorkflowTransitionNotifications(
+  idOrName: string,
+  fromStep: string,
+  label: string,
+  toStep?: string,
+): Promise<WorkflowTransitionNotificationList> {
+  const payload = await get<unknown>(
+    workflowTransitionNotificationsPath(idOrName, fromStep, label, toStep),
+  );
+  return unwrapTransitionNotificationList(payload);
+}
+
+/** PUT .../transitions/notifications — attach or update one definition on a transition. */
+export async function setWorkflowTransitionNotification(
+  idOrName: string,
+  fromStep: string,
+  label: string,
+  body: WorkflowTransitionNotificationWriteBody,
+  toStep?: string,
+): Promise<WorkflowTransitionNotificationList> {
+  const payload = await put<unknown>(
+    workflowTransitionNotificationsPath(idOrName, fromStep, label, toStep),
+    { WorkflowTransitionNotificationWrite: body },
+  );
+  return unwrapTransitionNotificationList(payload);
+}
+
+/** .../workflows/{idOrName}/transitions/notifications/{notificationId}?from&label&to */
+export function workflowTransitionNotificationItemPath(
+  idOrName: string,
+  notificationId: number,
+  fromStep: string,
+  label: string,
+  toStep?: string,
+): string {
+  const base = workflowTransitionNotificationsPath(idOrName, fromStep, label, toStep);
+  const [withoutQuery, query] = base.split("?");
+  return `${withoutQuery}/${notificationId}?${query}`;
+}
+
+/** DELETE .../transitions/notifications/{notificationId} — detach one definition. */
+export async function removeWorkflowTransitionNotification(
+  idOrName: string,
+  notificationId: number,
+  fromStep: string,
+  label: string,
+  toStep?: string,
+): Promise<WorkflowTransitionNotificationList> {
+  const payload = await del<unknown>(
+    workflowTransitionNotificationItemPath(idOrName, notificationId, fromStep, label, toStep),
+  );
+  return unwrapTransitionNotificationList(payload);
 }

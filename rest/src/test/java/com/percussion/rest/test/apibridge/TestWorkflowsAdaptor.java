@@ -24,6 +24,9 @@ import com.percussion.rest.workflows.WorkflowAgingSystemFieldWrite;
 import com.percussion.rest.workflows.WorkflowAgingTransitionWrite;
 import com.percussion.rest.workflows.WorkflowCreate;
 import com.percussion.rest.workflows.WorkflowGraph;
+import com.percussion.rest.workflows.WorkflowNotificationDef;
+import com.percussion.rest.workflows.WorkflowNotificationDefList;
+import com.percussion.rest.workflows.WorkflowNotificationDefWrite;
 import com.percussion.rest.workflows.WorkflowRename;
 import com.percussion.rest.workflows.WorkflowStepRoleAdd;
 import com.percussion.rest.workflows.WorkflowStepRoleAssignmentList;
@@ -33,6 +36,9 @@ import com.percussion.rest.workflows.WorkflowStepRoleInboxWrite;
 import com.percussion.rest.workflows.WorkflowStepRoleNotifyWrite;
 import com.percussion.rest.workflows.WorkflowStepWrite;
 import com.percussion.rest.workflows.WorkflowSummary;
+import com.percussion.rest.workflows.WorkflowTransitionNotification;
+import com.percussion.rest.workflows.WorkflowTransitionNotificationList;
+import com.percussion.rest.workflows.WorkflowTransitionNotificationWrite;
 import com.percussion.rest.workflows.WorkflowTransitionWrite;
 import com.percussion.rest.workflows.WorkflowUpdate;
 import java.net.URI;
@@ -299,5 +305,72 @@ public class TestWorkflowsAdaptor implements IWorkflowsAdaptor {
   public WorkflowStepRoleAssignmentList removeStepRole(
       URI baseUri, String idOrName, String stepName, String roleName) {
     return new WorkflowStepRoleAssignmentList();
+  }
+
+  @Override
+  public WorkflowNotificationDefList listNotificationDefs(URI baseUri, String idOrName) {
+    return new WorkflowNotificationDefList();
+  }
+
+  @Override
+  public WorkflowNotificationDef createNotificationDef(
+      URI baseUri, String idOrName, WorkflowNotificationDefWrite body) {
+    WorkflowNotificationDef def = new WorkflowNotificationDef();
+    def.setNotificationId(1L);
+    def.setSubject(body != null ? body.getSubject() : null);
+    def.setBody(body != null ? body.getBody() : null);
+    def.setDescription(body != null ? body.getDescription() : null);
+    return def;
+  }
+
+  @Override
+  public WorkflowNotificationDef updateNotificationDef(
+      URI baseUri, String idOrName, long notificationId, WorkflowNotificationDefWrite body) {
+    WorkflowNotificationDef def = new WorkflowNotificationDef();
+    def.setNotificationId(notificationId);
+    def.setSubject(body != null ? body.getSubject() : null);
+    def.setBody(body != null ? body.getBody() : null);
+    def.setDescription(body != null ? body.getDescription() : null);
+    return def;
+  }
+
+  @Override
+  public void deleteNotificationDef(URI baseUri, String idOrName, long notificationId) {
+    // No-op test stub.
+  }
+
+  @Override
+  public WorkflowTransitionNotificationList listTransitionNotifications(
+      URI baseUri, String idOrName, String fromStep, String label, String toStep) {
+    return new WorkflowTransitionNotificationList();
+  }
+
+  @Override
+  public WorkflowTransitionNotificationList setTransitionNotification(
+      URI baseUri,
+      String idOrName,
+      String fromStep,
+      String label,
+      String toStep,
+      WorkflowTransitionNotificationWrite body) {
+    WorkflowTransitionNotificationList list = new WorkflowTransitionNotificationList();
+    if (body != null) {
+      WorkflowTransitionNotification row = new WorkflowTransitionNotification();
+      row.setNotificationId(body.getNotificationId());
+      row.setStateRoleRecipientType(body.getStateRoleRecipientType());
+      list.setNotifications(List.of(row));
+    }
+    return list;
+  }
+
+  @Override
+  public WorkflowTransitionNotificationList removeTransitionNotification(
+      URI baseUri,
+      String idOrName,
+      String fromStep,
+      String label,
+      String toStep,
+      long notificationId) {
+    return new WorkflowTransitionNotificationList();
   }
 }

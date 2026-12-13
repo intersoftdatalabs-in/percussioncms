@@ -30,6 +30,16 @@ vi.mock("../../../main/ts/api/developer/workflowsApi", () => ({
   setStepRoleAssignment: vi.fn(),
   addStepRole: vi.fn(),
   removeStepRole: vi.fn(),
+  listWorkflowNotificationDefs: vi.fn().mockResolvedValue([]),
+  createWorkflowNotificationDef: vi.fn(),
+  updateWorkflowNotificationDef: vi.fn(),
+  deleteWorkflowNotificationDef: vi.fn(),
+  listWorkflowTransitionNotifications: vi.fn().mockResolvedValue({ notifications: [] }),
+  setWorkflowTransitionNotification: vi.fn(),
+  removeWorkflowTransitionNotification: vi.fn(),
+  NOTIFICATION_STATE_ROLE_TYPES: [
+    { value: "NO_STATE_RECIPIENTS", label: "No step-role recipients" },
+  ],
   copyWorkflow: vi.fn(),
   setDefaultWorkflow: vi.fn(),
   isWorkflowCreateReady: (opts: { name: string }) =>

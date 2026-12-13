@@ -1,7 +1,7 @@
 ---
 id: admin-developer-workflows
 title: Developer Workflows
-description: Browse workflow definitions, create / copy / rename / update / delete workflows, set notify, inbox, and ad-hoc type on a step role, set how many approvals a regular transition requires, mark one transition as the default from its step, add or delete one repeated or system-field aging transition, change the date column on one system-field aging transition, and edit allowed content types from Developer Workflows chrome
+description: Browse workflow definitions, create / copy / rename / update / delete workflows, set notify, inbox, and ad-hoc type on a step role, set how many approvals a regular transition requires, mark one transition as the default from its step, add or delete one repeated or system-field aging transition, change the date column on one system-field aging transition, manage notification definitions and attach them to transitions, and edit allowed content types from Developer Workflows chrome
 version: "8.2"
 order: 46
 tags: [admin, developer, workflows]
@@ -26,9 +26,10 @@ that already exists is rejected and does not overwrite.
 Opening a workflow opens a Workbench-style multi-tab editor with a sticky
 header, sticky **Edit / Save / Cancel** toolbar with an interactive lock-status
 icon (hover for lock user and time, click for a toast with lock user, lock
-time, and last-save timestamp), and three tabs:
+time, and last-save timestamp), and four tabs:
 
 - **Graph** (default) — interactive state/transition graph, transition editor, approvals, and aging transitions.
+- **Notifications** — notification definitions (subject, body, description) and the notification assignment for one regular transition.
 - **Steps** — workflow steps table and step role assignments (notify, inbox, ad-hoc).
 - **General** — default workflow flag, description, rename, delete, **Allowed content types**, and design gaps.
 aging transition** (interval in minutes), **add one repeated aging
@@ -887,6 +888,44 @@ To associate content types from the workflow side:
 Content-type side editing (default workflow, held lock) remains on Content Type
 detail — see [Developer Content Types](id:admin-developer-content-types).
 
+## Product path — notification definitions and transition notifications (slice 81)
+
+Workflow notifications are reusable email definitions stored on the workflow
+(`NOTIFICATIONS`) plus one or more attachments on a regular transition
+(`TRANSITIONNOTIFICATIONS`). Each definition holds a **Description**, a
+required **Subject** (up to 998 characters), and a **Body**. Each attachment
+holds the definition, a step-role recipient type, and optional extra **TO** and
+**CC** addresses.
+
+1. Sign in as **Admin** and open **Developer → Workflows**.
+2. Open a **custom** workflow and choose the **Notifications** tab.
+3. **Add a definition** — click **Add notification** to open the form, fill
+   Description, Subject, and Body, then **Save notification**. The catalog
+   shows the new definition only after the server accepts it. A blank Subject
+   is refused in the browser and never calls the server.
+4. **Edit a definition** — **Edit** on a row, change the Subject (or body and
+   description), then **Save notification**. Attachments that already use the
+   definition keep their link and read the new text.
+5. **Delete a definition** — **Delete** then confirm. The definition is
+   removed and every transition attachment that pointed at it is detached, so
+   no transition is left with a dangling reference.
+6. **Attach to a transition** — under **Transition notifications**, choose one
+   regular transition, choose the definition, choose the step-role recipient
+   type (**No step-role recipients**, **To-state role recipients**,
+   **From-state role recipients**, or **To- and from-state role recipients**),
+   add any extra **TO** and **CC** addresses, then **Attach**. Choosing an
+   already-attached definition again updates its recipient settings instead of
+   adding a duplicate.
+7. **Detach** — **Detach** on an attached row removes the link and keeps the
+   definition on the workflow.
+8. **Reload** — leave and reopen the workflow; definitions and the selected
+   transition's attachments persist.
+
+Aging transitions are not notification targets: the transition picker lists
+regular transitions only. Packaged **Default Workflow**, **Simple Workflow**,
+**Local Content**, and the current system default render the tab read-only (no
+add, edit, delete, attach, or detach controls), and writes return `403`.
+
 ## Limits
 
 - Add or rename a **step** on a custom (non-packaged) workflow from the
@@ -958,6 +997,19 @@ detail — see [Developer Content Types](id:admin-developer-content-types).
   `DELETE .../workflows/{idOrName}/aging-transitions?from={step}&to={step}&intervalMinutes={minutes}`.
 - Object ACL is not available on workflow detail (no workflow GUID in this
   release).
+- Notification definitions live on custom workflows
+  (`POST/PUT/DELETE /services/workflows/{idOrName}/notifications`). The Subject
+  is required and capped at 998 characters. Deleting a definition detaches it
+  from every transition. Attach or update one definition on one regular
+  transition with
+  `PUT /services/workflows/{idOrName}/transitions/notifications?from={step}&label={label}&to={step}`;
+  `notificationId` is required, the definition must already exist, and an
+  unknown state-role recipient type is `400`. Detach with
+  `DELETE /services/workflows/{idOrName}/transitions/notifications/{notificationId}?from={step}&label={label}&to={step}`;
+  a definition that is not attached to that transition is `404`. Aging
+  transitions are never notification targets (`400`). Packaged workflows and
+  the system default are `403`; a missing workflow, step, transition, or
+  definition is `404`.
 - Association save requires Admin and the SY-06 REST surface
   (`/services/workflows/{idOrName}/allowedContentTypes`).
 - Create / update / delete require Admin and the slice 21 REST surface
@@ -1005,5 +1057,12 @@ detail — see [Developer Content Types](id:admin-developer-content-types).
 | Delete one step | `DELETE /services/workflows/{idOrName}/steps/{stepName}` (Admin; only when no transition still uses the step; returns the updated graph; packaged workflows `403`; missing workflow or step `404`; invalid step name `400`; step still referenced `409`) |
 | List allowed content types | `GET /services/workflows/{idOrName}/allowedContentTypes` |
 | Replace allowed content types | `PUT /services/workflows/{idOrName}/allowedContentTypes` (`WorkflowContentTypes` wrap) |
+| List notification definitions | `GET /services/workflows/{idOrName}/notifications` (Admin; subject, body, and description per definition; may be empty; packaged workflows are readable; missing workflow `404`) |
+| Create notification definition | `POST /services/workflows/{idOrName}/notifications` (`WorkflowNotificationDefWrite` wrap: required non-blank `subject` up to 998 characters, optional `body` and `description`; the server allocates `notificationId` and returns it; does not attach it to any transition; packaged or default `403`; missing workflow `404`; blank subject `400`; allocated id already present `409`) |
+| Update notification definition | `PUT /services/workflows/{idOrName}/notifications/{notificationId}` (same wrap: required `subject`; a null `body` or `description` keeps the stored text and the empty string clears it; existing attachments are kept; packaged or default `403`; missing workflow or definition `404`; blank subject `400`) |
+| Delete notification definition | `DELETE /services/workflows/{idOrName}/notifications/{notificationId}` (Admin; removes the definition and detaches every transition attachment that points at it; `204` on success; packaged or default `403`; missing workflow or definition `404`; non-positive id `400`) |
+| List transition notifications | `GET /services/workflows/{idOrName}/transitions/notifications?from={step}&label={label}&to={step}` (Admin; definitions attached to one regular transition with `stateRoleRecipientType`, `recipients`, and `ccRecipients`; `to` is required when the label is not unique on the source step; aging `400`; missing workflow, step, or transition `404`) |
+| Attach or update transition notification | `PUT /services/workflows/{idOrName}/transitions/notifications?from={step}&label={label}&to={step}` (`WorkflowTransitionNotificationWrite` wrap: required `notificationId`, optional `stateRoleRecipientType` of `NO_STATE_RECIPIENTS`, `TO_STATE_RECIPIENTS`, `FROM_STATE_RECIPIENTS`, or `TO_AND_FROM_STATE_RECIPIENTS` (defaults to `NO_STATE_RECIPIENTS`), plus `recipients` and `ccRecipients`; blank addresses are dropped and duplicates ignored; attaching the same definition again updates recipients instead of duplicating the link; the definition must already exist; packaged or default `403`; missing workflow, step, transition, or definition `404`; blank id, unknown recipient type, or aging `400`) |
+| Detach transition notification | `DELETE /services/workflows/{idOrName}/transitions/notifications/{notificationId}?from={step}&label={label}&to={step}` (Admin; removes that link and keeps the definition on the workflow; other attachments stay; packaged or default `403`; missing workflow, step, transition, or attachment `404`; blank or ambiguous label `400`) |
 
 Integrator notes: [REST API — Workflows](id:developer-rest).
