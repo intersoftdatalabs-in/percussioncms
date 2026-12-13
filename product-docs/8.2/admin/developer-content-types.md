@@ -356,7 +356,10 @@ and **Value** stay **disabled** while the lock icon shows **Not locked**. After 
    icon**. The server stores the file under
    `rx_resources/images/ContentTypeIcons/` (`POST /services/contenttypes/{idOrName}/icon/upload`),
    sets **Source** to **Specified file** and **Value** to the uploaded filename,
-   and shows a preview.
+   and shows a preview. The CMS serves `rx_resources/` and `sys_resources/`
+   statically from the install directory, so uploaded icons (and the
+   package-deployed `ContentTypeIcons` files) resolve in the browser
+   (`/Rhythmyx/rx_resources/…` returns 200).
 
 ### Allowed workflows (after Edit)
 

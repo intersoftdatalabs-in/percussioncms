@@ -38,6 +38,42 @@ const { loginAsAdmin, BASE_URL } = require("../helpers/auth");
 
 const CRASH_FIXTURE_LABELS = ["Archive", "percArchiveList"];
 
+/**
+ * #8129: package-deployed RxDir trees must resolve statically (200).
+ *
+ * <p>Fresh installs deploy content-type icons to
+ * {@code <RxDir>/rx_resources/images/ContentTypeIcons} and long-standing
+ * assets under {@code <RxDir>/sys_resources}, but the Rhythmyx webapp
+ * document root contains neither tree, so every request 404'd. Anonymous
+ * per {@code system-security-conf.xml}; no login needed.
+ */
+test("RxDir trees resolve statically with 200 (#8129)", async ({ request }) => {
+  test.setTimeout(60_000);
+  const icon =
+    `${BASE_URL}/Rhythmyx/rx_resources/images/ContentTypeIcons/filetypeIconsArchiveList.png`;
+  const iconResponse = await request.get(icon);
+  expect(iconResponse.status(), `GET ${icon} should resolve 200`).toBe(200);
+  expect(iconResponse.headers()["content-type"]).toMatch(/image\/png/);
+
+  const banner = `${BASE_URL}/Rhythmyx/sys_resources/images/banner_bkgd.jpg`;
+  const bannerResponse = await request.get(banner);
+  expect(bannerResponse.status(), `GET ${banner} should resolve 200`).toBe(200);
+  expect(bannerResponse.headers()["content-type"]).toMatch(/image\/jpeg/);
+});
+
+/**
+ * Live-proof capture: the package-deployed icon renders as an image
+ * document in the browser (committed under docs/ai-generated/proofs/).
+ */
+test("RxDir icon renders in-browser for live proof (#8129)", async ({ page }) => {
+  test.setTimeout(60_000);
+  const icon =
+    `${BASE_URL}/Rhythmyx/rx_resources/images/ContentTypeIcons/filetypeIconsArchiveList.png`;
+  await page.goto(icon);
+  await expect(page.locator("img")).toBeVisible({ timeout: 15_000 });
+  await page.screenshot({ path: "test-results/live-proof-8129-rxdir.png" });
+});
+
 function developerContentTypesUrl() {
   const q = new URLSearchParams({
     entry: "developer",
