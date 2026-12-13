@@ -136,10 +136,24 @@ test.describe("Developer API key revoke lifecycle (#8123)", () => {
     });
 
     // Re-enter with a fresh timestamp: the registry readback has no deleted row.
+    // Wait for the panel to finish loading before the negative row assertion —
+    // otherwise toHaveCount(0) passes vacuously while the panel is still loading
+    // (or while an error state is shown).
     await page.goto(developerApiKeysUrl(), { waitUntil: "networkidle" });
     await expect(page.locator('[data-testid="tab-developer-api-keys"]')).toBeVisible({
       timeout: 15_000,
     });
+    const reloadedPanel = page.locator('[data-testid="developer-api-keys-panel"]');
+    const reloadedError = page.locator('[data-testid="developer-api-keys-error"]');
+    await expect(reloadedPanel.or(reloadedError).first()).toBeVisible({
+      timeout: 30_000,
+    });
+    if (await reloadedError.isVisible()) {
+      throw new Error(
+        `API keys panel error after reload: ${(await reloadedError.innerText()).trim()}`,
+      );
+    }
+    await expect(reloadedPanel).toBeVisible();
     await expect(
       page.locator(`[data-testid="developer-api-keys-row-${keyName}"]`),
     ).toHaveCount(0, { timeout: 30_000 });
