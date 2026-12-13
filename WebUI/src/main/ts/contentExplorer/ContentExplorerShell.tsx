@@ -309,6 +309,9 @@ import {
   type MultiFolderCopyOutcome,
 } from "./multiFolderCopy";
 import {
+  EXPLORER_DROP_ERROR_BACKGROUND,
+  EXPLORER_DROP_STATUS_TEXT,
+  EXPLORER_DROP_SUCCESS_BACKGROUND,
   explorerUploadAssetTypeForFile,
   formatExplorerDropRejection,
   runExplorerDropCopy,
@@ -5219,8 +5222,11 @@ function ContentExplorerShellInner({
           style={{
             gridColumn: "1 / -1",
             padding: "8px 12px",
-            background: dropStatus.outcome === "success" ? "#ecfdf5" : "#fef2f2",
-            color: "#0f172a",
+            background:
+              dropStatus.outcome === "success"
+                ? EXPLORER_DROP_SUCCESS_BACKGROUND
+                : EXPLORER_DROP_ERROR_BACKGROUND,
+            color: EXPLORER_DROP_STATUS_TEXT,
           }}
         >
           {dropStatus.text}

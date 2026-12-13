@@ -34,6 +34,7 @@ import {
   toggleExplorerTreeNodeRow,
 } from "../../../main/ts/contentExplorer/ExplorerTree";
 import {
+  EXPLORER_DROP_HIGHLIGHT_OUTLINE,
   EXPLORER_ITEMS_DRAG_MIME,
   serializeExplorerItemDrag,
 } from "../../../main/ts/contentExplorer/explorerDragDrop";
@@ -262,6 +263,22 @@ describe("ExplorerTreeNodeView drop/keyboard extraction (#8132)", () => {
     expect(onDropItems).not.toHaveBeenCalled();
   });
 
+  it("surfaces unparseable item drags as an invalid drop (#8135)", () => {
+    const onDropItems = vi.fn();
+    const dataTransfer = {
+      types: ["text/plain"],
+      files: [],
+      getData: () => "",
+    };
+    fireExplorerTreeDrop(dragEvent({ dataTransfer }), {
+      path: "/Sites",
+      accessLevel: "r",
+      onDropItems,
+    });
+    expect(onDropItems).toHaveBeenCalledTimes(1);
+    expect(onDropItems).toHaveBeenCalledWith([], "/Sites", false, "r");
+  });
+
   it("anchors the keyboard context menu below the row", () => {
     const onSelect = vi.fn();
     const onMenu = vi.fn();
@@ -378,7 +395,7 @@ describe("ExplorerTreeNodeView drop/keyboard extraction (#8132)", () => {
     const base = explorerTreeNodeRowStyle(false, 1, false, true);
     expect(base.outline).toBeUndefined();
     const hot = explorerTreeNodeRowStyle(false, 1, true, true);
-    expect(hot.outline).toBe("2px solid #1a73e8");
+    expect(hot.outline).toBe(EXPLORER_DROP_HIGHLIGHT_OUTLINE);
     expect(hot.paddingLeft).toBe(base.paddingLeft);
     expect(explorerTreeNodeRowStyle(false, 1, true, false)).toEqual(base);
   });

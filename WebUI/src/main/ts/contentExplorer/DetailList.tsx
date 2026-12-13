@@ -328,7 +328,7 @@ const DETAIL_ROW_FOCUS_CSS = `
   outline: none;
 }
 .perc-explorer-detail-row:focus-visible {
-  outline: 2px solid #1a73e8;
+  outline: 2px solid var(--color-primary, #1a73e8);
   outline-offset: -2px;
 }
 `;
@@ -551,8 +551,10 @@ import {
   serializeFinderItemDrag,
 } from "../architecture/landingPageDrop";
 import {
+  EXPLORER_DROP_HIGHLIGHT_OUTLINE,
   EXPLORER_ITEMS_DRAG_MIME,
   explorerDragOverAccepts,
+  explorerDropHasItemTypes,
   explorerDropIsCopy,
   parseExplorerItemDrag,
   serializeExplorerItemDrag,
@@ -1119,6 +1121,19 @@ export function DetailList({
     const items = parseExplorerItemDrag(e.dataTransfer);
     if (items && items.length > 0) {
       onDropItems(items, targetPath, explorerDropIsCopy(e), targetAccessLevel);
+      return;
+    }
+    // Unparseable item drag (dragover accepts text/plain compat payloads
+    // it cannot inspect): surface the invalid-drop status instead of a
+    // silent no-op (#8135, parent #4530).
+    let types: string[] = [];
+    try {
+      types = Array.from(e.dataTransfer.types ?? []).map((t) => String(t));
+    } catch {
+      types = [];
+    }
+    if (explorerDropHasItemTypes(types)) {
+      onDropItems([], targetPath, explorerDropIsCopy(e), targetAccessLevel);
     }
   };
 
@@ -1542,7 +1557,7 @@ export function DetailList({
                   folderish && dragOverKey === item.path
                     ? {
                         ...rowStyle(selected),
-                        outline: "2px solid #1a73e8",
+                        outline: EXPLORER_DROP_HIGHLIGHT_OUTLINE,
                         outlineOffset: "-2px",
                       }
                     : rowStyle(selected)

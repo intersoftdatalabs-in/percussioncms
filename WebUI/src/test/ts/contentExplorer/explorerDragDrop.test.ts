@@ -17,8 +17,13 @@
 
 import { describe, expect, it } from "vitest";
 import {
+  EXPLORER_DROP_ERROR_BACKGROUND,
+  EXPLORER_DROP_HIGHLIGHT_OUTLINE,
+  EXPLORER_DROP_STATUS_TEXT,
+  EXPLORER_DROP_SUCCESS_BACKGROUND,
   EXPLORER_ITEMS_DRAG_MIME,
   explorerDragOverAccepts,
+  explorerDropHasItemTypes,
   explorerDropIsCopy,
   explorerUploadAssetTypeForFile,
   formatExplorerDropRejection,
@@ -413,5 +418,58 @@ describe("explorerDragDrop (#8110)", () => {
     });
     expect(result.outcome).toBe("none");
     expect(result.text).toContain("boom.png");
+  });
+
+  it("records empty-path folders as failures instead of POSTing an empty move", async () => {
+    const calls: string[] = [];
+    const result = await runExplorerDropMove(
+      [
+        { path: "", name: "ghost", type: "folder", category: "folder" },
+        { path: "/Assets/f", name: "f", type: "folder", category: "folder" },
+      ],
+      "/Assets/dst",
+      {
+        moveItem: async () => {},
+        moveFolder: async (s, t) => {
+          calls.push(`folder:${s}->${t}`);
+        },
+      },
+    );
+    // Only the pathed folder reaches the transport; the empty-path row
+    // (hand-crafted payload — validateExplorerDrop filters these up front)
+    // is a named failure, never a POST with an empty source.
+    expect(calls).toEqual(["folder:/Assets/f->/Assets/dst"]);
+    expect(result.fullSuccess).toBe(false);
+    expect(result.failures).toHaveLength(1);
+    expect(result.failures[0]?.name).toBe("ghost");
+  });
+
+  it("detects item-like drop types even when the payload no longer parses", () => {
+    expect(explorerDropHasItemTypes([EXPLORER_ITEMS_DRAG_MIME])).toBe(true);
+    expect(
+      explorerDropHasItemTypes(["application/x-percussion-finder-page"]),
+    ).toBe(true);
+    expect(explorerDropHasItemTypes(["application/json"])).toBe(true);
+    // Bare text/plain drags are accepted on dragover for compat, so an
+    // unparseable one must surface status on drop, not a silent no-op.
+    expect(explorerDropHasItemTypes(["text/plain"])).toBe(true);
+    expect(explorerDropHasItemTypes(["Files"])).toBe(false);
+    expect(explorerDropHasItemTypes([])).toBe(false);
+    expect(explorerDropHasItemTypes(null)).toBe(false);
+  });
+
+  it("routes drag-drop chrome through theme tokens with identical fallbacks", () => {
+    // Unthemed hosts render exactly the pre-token hexes; themed hosts
+    // follow ui-themes tokens (see intersoftTheme successSurface).
+    expect(EXPLORER_DROP_HIGHLIGHT_OUTLINE).toContain(
+      "var(--color-primary, #1a73e8)",
+    );
+    expect(EXPLORER_DROP_SUCCESS_BACKGROUND).toContain(
+      "var(--color-success-surface, #ecfdf5)",
+    );
+    expect(EXPLORER_DROP_ERROR_BACKGROUND).toContain(
+      "var(--color-danger-surface, #fef2f2)",
+    );
+    expect(EXPLORER_DROP_STATUS_TEXT).toContain("var(--color-text, #0f172a)");
   });
 });

@@ -28,6 +28,8 @@
  *   (move is not posted)</li>
  *   <li>UI: dropping a row onto its own folder is rejected with an
  *   accessible status and posts nothing</li>
+ *   <li>UI: dropping unparseable text onto a tree folder surfaces the
+ *   invalid status instead of silently no-opping (#8135)</li>
  *   <li>UI: dropping an OS file onto a tree folder POSTs the asset
  *   upload and reports per-file success</li>
  *   <li>Zero JS console errors; no serious axe violations on the shell</li>
@@ -474,6 +476,85 @@ test.describe("Explorer drag-and-drop move/copy and file upload (#8110)", () => 
       await expect(banner).toBeVisible({ timeout: 15_000 });
       expect(await banner.getAttribute("data-outcome")).toBe("none");
       await expect(banner).toContainText(/already in this folder/);
+      expect(mutations).toEqual([]);
+    },
+  );
+
+  test(
+    "UI: unparseable text drag onto a tree folder surfaces invalid status with no POST (#8135)",
+    { tag: TAGS },
+    async ({ page, request }) => {
+      test.setTimeout(120_000);
+
+      /** @type {Array<{ url: string, method: string }>} */
+      const mutations = [];
+      page.on("request", (req) => {
+        const url = req.url();
+        if (
+          (isFoldersMoveItemUrl(url) || isFoldersCopyItemUrl(url)) &&
+          req.method() !== "OPTIONS"
+        ) {
+          mutations.push({ url, method: req.method() });
+        }
+      });
+
+      const stamp = Date.now();
+      const dstName = `qa8135tdst${stamp}`;
+      const headers = adminBasicAuthHeaders();
+      await seedDisposableEmptyFolder(request, BASE_URL, headers, {
+        parentPath: "Assets",
+        name: dstName,
+      });
+
+      await loginAsAdmin(page);
+      await page.goto(explorerProductCopyItemUrl(BASE_URL), {
+        waitUntil: "networkidle",
+      });
+      const shell = page.locator(`[data-testid="${COPY_TEST_IDS.shell}"]`);
+      await expect(shell).toBeVisible({ timeout: 20_000 });
+      const parentNode = treeRootLocator(page, "Assets").first();
+      await expect(parentNode).toBeVisible({ timeout: 20_000 });
+      await parentNode.click({ force: true });
+      await expandExplorerTreeNode(parentNode).catch(() => undefined);
+
+      // Wait for the lazy tree expansion to render the destination node.
+      const dstNode = page.locator(
+        `[data-testid^="tree-node-"][data-node-name="${dstName}"]`,
+      );
+      await expect(dstNode, `tree must show ${dstName}`).toBeVisible({
+        timeout: 20_000,
+      });
+
+      // Dragover accepts bare text/plain for compat (payloads cannot be
+      // inspected there), so an unparseable drop must report invalid
+      // status on drop instead of silently no-opping.
+      const diag = await dstNode.evaluate((el) => {
+        const target =
+          el.querySelector('[role="treeitem"],[role="row"]') ?? el;
+        const dt = new DataTransfer();
+        dt.setData("text/plain", "hello, definitely not json {{{");
+        target.dispatchEvent(
+          new DragEvent("dragover", {
+            bubbles: true,
+            cancelable: true,
+            dataTransfer: dt,
+          }),
+        );
+        const dropped = target.dispatchEvent(
+          new DragEvent("drop", {
+            bubbles: true,
+            cancelable: true,
+            dataTransfer: dt,
+          }),
+        );
+        return `dropped=${dropped}`;
+      });
+      expect(diag).toMatch(/^dropped=(true|false)$/);
+
+      const banner = page.locator('[data-testid="explorer-drop-result"]');
+      await expect(banner).toBeVisible({ timeout: 15_000 });
+      expect(await banner.getAttribute("data-outcome")).toBe("none");
+      await expect(banner).toContainText(/Nothing to drop/);
       expect(mutations).toEqual([]);
     },
   );

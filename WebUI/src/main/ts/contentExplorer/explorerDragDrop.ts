@@ -204,8 +204,26 @@ export function explorerDragOverAccepts(
   if (lower.length === 0) {
     return false;
   }
+  // Item MIME acceptance lives in explorerDropHasItemTypes (single list);
+  // dragover additionally accepts bare OS file lists.
   return (
-    lower.includes("files") ||
+    lower.includes("files") || explorerDropHasItemTypes(types)
+  );
+}
+
+/**
+ * True when a drop carries an item-payload MIME (internal Explorer, Finder,
+ * JSON, or plain text) even when the payload itself no longer parses
+ * (#8135). Tree/list drop handlers use this to surface an invalid-drop
+ * status instead of silently ignoring an unparseable drag that dragover
+ * accepted for compat (bare {@code text/plain} cannot be inspected on
+ * dragover, so the feedback lands on drop).
+ */
+export function explorerDropHasItemTypes(
+  types: ReadonlyArray<string> | null | undefined,
+): boolean {
+  const lower = (types ?? []).map((t) => String(t).toLowerCase());
+  return (
     lower.includes(EXPLORER_ITEMS_DRAG_MIME.toLowerCase()) ||
     lower.includes("application/x-percussion-finder-page") ||
     lower.includes("application/x-percussion-finder-folder") ||
@@ -214,6 +232,21 @@ export function explorerDragOverAccepts(
     lower.includes("text/plain")
   );
 }
+
+/**
+ * Theme-token routed drag-drop chrome (#8135). Every value keeps the
+ * pre-token hex as the {@code var()} fallback so unthemed hosts render
+ * identically while themed hosts follow {@code ui-themes} tokens
+ * ({@code --color-primary}, {@code --color-success-surface},
+ * {@code --color-danger-surface}, {@code --color-text}).
+ */
+export const EXPLORER_DROP_HIGHLIGHT_OUTLINE =
+  "2px solid var(--color-primary, #1a73e8)";
+export const EXPLORER_DROP_SUCCESS_BACKGROUND =
+  "var(--color-success-surface, #ecfdf5)";
+export const EXPLORER_DROP_ERROR_BACKGROUND =
+  "var(--color-danger-surface, #fef2f2)";
+export const EXPLORER_DROP_STATUS_TEXT = "var(--color-text, #0f172a)";
 
 /** Copy (vs move) when Ctrl / Cmd / Shift is held during the drop. */
 export function explorerDropIsCopy(e: {
@@ -430,9 +463,23 @@ export async function runExplorerDropMove(
   const failures = [...batch.failures];
   const target = targetPath.trim();
   for (const folder of folders) {
+    const source = String(folder.path ?? "").trim();
+    if (!source) {
+      // validateExplorerDrop filters empty-path items before the shell
+      // ever calls this transport, but a hand-crafted payload can still
+      // reach here — record the row as a failure instead of POSTing a
+      // folder move with an empty source path (#8135, parent #4530).
+      failures.push({
+        name:
+          explorerDropDisplayName(folder) ||
+          message(EXPLORER_MSG.MULTI_UNNAMED_ITEM),
+        message: message(EXPLORER_MSG.ACTION_MOVE_NOT_FOUND),
+      });
+      continue;
+    }
     const name = explorerDropDisplayName(folder);
     try {
-      await transports.moveFolder(String(folder.path), target);
+      await transports.moveFolder(source, target);
       movedNames.push(name);
     } catch (err) {
       failures.push({ name, message: formatMoveItemError(err) });
