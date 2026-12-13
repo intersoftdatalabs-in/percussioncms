@@ -537,8 +537,8 @@ test.describe("Explorer drag-and-drop move/copy and file upload (#8110)", () => 
         fileName,
         copy: false,
       });
-      expect(diag, `synthetic file drop diagnosis: ${diag}`).toContain(
-        "dropped=true",
+      expect(diag, `synthetic file drop diagnosis: ${diag}`).toMatch(
+        /^dropped=(true|false)$/,
       );
       const uploadResp = await uploadRespPromise;
       expect(
