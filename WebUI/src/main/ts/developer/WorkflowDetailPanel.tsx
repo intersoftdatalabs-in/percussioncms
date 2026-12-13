@@ -313,7 +313,7 @@ export function WorkflowDetailPanel({
             <div style={{ ...detailSectionGroup, padding: "16px" }}>
               <WorkflowNotificationsSection
                 name={name}
-                readOnly={fieldsLocked || detail.defaultWorkflow === true}
+                readOnly={detail.defaultWorkflow === true}
               />
             </div>
           ),

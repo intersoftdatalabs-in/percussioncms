@@ -36,6 +36,7 @@ import com.percussion.services.catalog.PSTypeEnum;
 import com.percussion.services.contentmgr.IPSContentMgr;
 import com.percussion.services.guidmgr.data.PSGuid;
 import com.percussion.services.workflow.IPSWorkflowService;
+import com.percussion.services.workflow.data.PSAgingTransition;
 import com.percussion.services.workflow.data.PSNotification;
 import com.percussion.services.workflow.data.PSNotification.PSStateRoleRecipientTypeEnum;
 import com.percussion.services.workflow.data.PSNotificationDef;
@@ -223,6 +224,37 @@ class WorkflowsAdaptorNotificationTest {
         6L,
         wf.getStates().get(0).getTransitions().get(0).getNotifications().get(0).getNotificationId());
     assertEquals(0, wf.getStates().get(0).getTransitions().get(1).getNotifications().size());
+    verify(workflowService).saveWorkflow(wf);
+  }
+
+  @Test
+  void deleteDetachesAttachmentsOnAgingTransitionsToo() {
+    PSWorkflow wf = workflow("Nightly QA");
+    wf.addNotificationDef(def(5L, "doomed", "s", "b"));
+    PSState draft = wf.getStates().get(0);
+    PSAgingTransition expire = new PSAgingTransition();
+    expire.setLabel("Expire");
+    expire.setTrigger("Expire");
+    expire.setToState(3L);
+    expire.setWorkflowId(7L);
+    expire.setStateId(1L);
+    expire.setInterval(60L);
+    expire.addNotification(notification(300L, 5L));
+    draft.addAgingTransition(expire);
+    assertEquals(
+        1,
+        draft.getAgingTransitions().get(0).getNotifications().size(),
+        "aging transition stores the attachment before the delete");
+    stub(wf);
+
+    adaptor.deleteNotificationDef(null, "Nightly QA", 5L);
+
+    assertEquals(0, wf.getNotificationDefs().size());
+    assertEquals(1, draft.getAgingTransitions().size(), "the aging transition itself stays");
+    assertEquals(
+        0,
+        draft.getAgingTransitions().get(0).getNotifications().size(),
+        "the deleted definition is detached from the aging transition");
     verify(workflowService).saveWorkflow(wf);
   }
 

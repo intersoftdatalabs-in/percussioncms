@@ -247,6 +247,27 @@ export function WorkflowNotificationsSection({
     setError(null);
   };
 
+  /** Re-reads the selected transition so attached rows show the updated definition text. */
+  const reloadAttachments = async () => {
+    if (!selected) {
+      return;
+    }
+    setAttachmentsLoading(true);
+    try {
+      const list = await listWorkflowTransitionNotifications(
+        name,
+        selected.from,
+        selected.label,
+        selected.to || undefined,
+      );
+      setAttachments(list.notifications ?? []);
+    } catch (err) {
+      setAttachError(panelErrMsg(err, DEV_MSG.WF_NOTIF_TRANSITION_LOAD_ERROR));
+    } finally {
+      setAttachmentsLoading(false);
+    }
+  };
+
   const saveDefinition = async () => {
     if (subjectDraft.trim().length === 0) {
       setError(DEV_MSG.WF_NOTIF_SUBJECT_REQUIRED);
@@ -265,6 +286,9 @@ export function WorkflowNotificationsSection({
         setNotice(DEV_MSG.WF_NOTIF_UPDATED);
       }
       setDefs(await listWorkflowNotificationDefs(name));
+      if (editingId != null) {
+        await reloadAttachments();
+      }
       setEditorOpen(false);
       setEditingId(null);
     } catch (err) {
@@ -285,6 +309,13 @@ export function WorkflowNotificationsSection({
       await deleteWorkflowNotificationDef(name, pendingDelete);
       setDefs(await listWorkflowNotificationDefs(name));
       setAttachments((rows) => rows.filter((row) => row.notificationId !== pendingDelete));
+      if (String(pendingDelete) === attachDefId) {
+        setAttachDefId("");
+      }
+      if (editingId === pendingDelete) {
+        setEditorOpen(false);
+        setEditingId(null);
+      }
       setPendingDelete(null);
       setNotice(DEV_MSG.WF_NOTIF_DELETED);
     } catch (err) {
@@ -368,7 +399,7 @@ export function WorkflowNotificationsSection({
       <h3 style={{ marginTop: 0 }}>{DEV_MSG.WF_NOTIF_TITLE}</h3>
       <p style={{ color: catalogColors.muted }}>{DEV_MSG.WF_NOTIF_HINT}</p>
       {loadError ? (
-        <div role="alert" data-testid="developer-wf-notif-error" style={errorAlert}>
+        <div role="alert" data-testid="developer-wf-notif-load-error" style={errorAlert}>
           {loadError}
         </div>
       ) : null}

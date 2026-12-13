@@ -899,10 +899,10 @@ holds the definition, a step-role recipient type, and optional extra **TO** and
 
 1. Sign in as **Admin** and open **Developer → Workflows**.
 2. Open a **custom** workflow and choose the **Notifications** tab.
-3. **Add a definition** — fill Description, Subject, and Body, then
-   **Add notification**. The catalog shows the new definition only after the
-   server accepts it. A blank Subject is refused in the browser and never
-   calls the server.
+3. **Add a definition** — click **Add notification** to open the form, fill
+   Description, Subject, and Body, then **Save notification**. The catalog
+   shows the new definition only after the server accepts it. A blank Subject
+   is refused in the browser and never calls the server.
 4. **Edit a definition** — **Edit** on a row, change the Subject (or body and
    description), then **Save notification**. Attachments that already use the
    definition keep their link and read the new text.

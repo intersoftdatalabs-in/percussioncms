@@ -54,10 +54,12 @@ import com.percussion.services.guidmgr.PSGuidManagerLocator;
 import com.percussion.services.guidmgr.data.PSGuid;
 import com.percussion.services.workflow.IPSWorkflowService;
 import com.percussion.services.workflow.PSWorkflowServiceLocator;
+import com.percussion.services.workflow.data.PSAgingTransition;
 import com.percussion.services.workflow.data.PSState;
 import com.percussion.services.workflow.data.PSNotification;
 import com.percussion.services.workflow.data.PSNotificationDef;
 import com.percussion.services.workflow.data.PSTransition;
+import com.percussion.services.workflow.data.PSTransitionBase;
 import com.percussion.services.workflow.data.PSWorkflow;
 import com.percussion.services.workflow.data.PSWorkflowRole;
 import com.percussion.share.dao.IPSGenericDao;
@@ -1318,30 +1320,67 @@ public class WorkflowsAdaptor implements IWorkflowsAdaptor {
           "Notification definition not found: " + notificationId, 404);
     }
     workflow.getNotificationDefs().remove(existing);
+    detachNotificationDefEverywhere(workflow, notificationId);
+    workflowService.saveWorkflow(workflow);
+  }
+
+  /**
+   * Removes every {@code TRANSITIONNOTIFICATIONS} link to one deleted definition from regular and
+   * aging transitions so no transition is left pointing at a missing row.
+   */
+  private static void detachNotificationDefEverywhere(PSWorkflow workflow, long notificationId) {
     for (PSState state : safeStates(workflow)) {
-      List<PSTransition> regular = new ArrayList<>(state.getTransitions());
-      boolean changed = false;
-      for (PSTransition transition : regular) {
-        if (transition == null || transition.getNotifications() == null) {
-          continue;
-        }
-        List<PSNotification> kept = new ArrayList<>();
-        for (PSNotification notification : transition.getNotifications()) {
-          if (notification == null || notification.getNotificationId() != notificationId) {
-            kept.add(notification);
-          } else {
-            changed = true;
-          }
-        }
-        if (changed) {
-          transition.setNotifications(kept);
-        }
+      if (state == null) {
+        continue;
       }
-      if (changed) {
+      List<PSTransition> regular =
+          state.getTransitions() != null
+              ? new ArrayList<>(state.getTransitions())
+              : new ArrayList<>();
+      if (detachDefinition(regular, notificationId)) {
         state.setTransitions(regular);
       }
+      List<PSAgingTransition> aging;
+      try {
+        aging = state.getAgingTransitions();
+      } catch (RuntimeException ex) {
+        aging = null;
+      }
+      if (aging != null) {
+        List<PSAgingTransition> agingCopy = new ArrayList<>(aging);
+        if (detachDefinition(agingCopy, notificationId)) {
+          state.setAgingTransitions(agingCopy);
+        }
+      }
     }
-    workflowService.saveWorkflow(workflow);
+  }
+
+  /**
+   * Drops one definition from a transition list and reports whether any transition changed.
+   * Only the transition that actually holds the definition is rewritten.
+   */
+  private static <T extends PSTransitionBase> boolean detachDefinition(
+      List<T> transitions, long notificationId) {
+    boolean removedAny = false;
+    for (T transition : transitions) {
+      if (transition == null || transition.getNotifications() == null) {
+        continue;
+      }
+      List<PSNotification> kept = new ArrayList<>();
+      boolean removedHere = false;
+      for (PSNotification notification : transition.getNotifications()) {
+        if (notification != null && notification.getNotificationId() == notificationId) {
+          removedHere = true;
+        } else {
+          kept.add(notification);
+        }
+      }
+      if (removedHere) {
+        transition.setNotifications(kept);
+        removedAny = true;
+      }
+    }
+    return removedAny;
   }
 
   @Override
