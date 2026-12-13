@@ -332,7 +332,8 @@ export function distinctDetailFilterValues(
 ): string[] {
   const seen = new Set<string>();
   for (const item of rows) {
-    const value = String(field === "type" ? item.type : item.category ?? "").trim();
+    const raw = field === "type" ? item.type : item.category;
+    const value = String(raw ?? "").trim();
     if (value) seen.add(value);
   }
   return [...seen].sort((a, b) =>
@@ -1016,13 +1017,19 @@ export function DetailList({
     const isNewFolder = folderPath !== lastLoadedPath.current;
     let effectivePage = page;
     if (isNewFolder) {
-      // Schedule the visible page reset; do not depend on it in this run.
+      // A new folder restores server order and clears the quick filter
+      // (#5759, #8111). Queue the resets first: when they change
+      // anything the reset run below performs the single clean fetch,
+      // so this run returns without fetching — otherwise the new
+      // folder's first fetch would carry the previous folder's sort /
+      // filter params and the list would load twice.
+      lastLoadedPath.current = folderPath;
       setPage(0);
-      // A new folder restores server order until the user sorts again (#5759)
-      // and clears the quick filter.
       setSort(null);
       setFilter(EMPTY_DETAIL_FILTER);
-      lastLoadedPath.current = folderPath;
+      if (page !== 0 || sort !== null || isDetailFilterActive(filter)) {
+        return;
+      }
       effectivePage = 0;
     }
     const startIndex = effectivePage * PAGE_SIZE;

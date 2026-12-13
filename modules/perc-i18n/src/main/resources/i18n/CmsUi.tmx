@@ -13059,7 +13059,7 @@ Fortsätta?</seg></tuv></tu>
     <!-- #7096: iframe title keyed from perc_template_metadata_dialog review thread (parent #7041). en-us only. -->
     <tu tuid="perc.ui.page.edit.dialog@Template metadata fields">
       <tuv xml:lang="en-us"><seg>Template metadata fields</seg></tuv>
-    </tu>
+    <tuv xml:lang="lou"><seg>Modèl metadata fields</seg></tuv></tu>
     <tu tuid="perc.ui.page.edit.dialog@Redirect Creation Error">
       <tuv xml:lang="en-us"><seg>Redirect creation error</seg></tuv>
       <tuv xml:lang="ar"><seg>إعادة توجيه خطأ الإنشاء</seg></tuv>
@@ -23663,28 +23663,28 @@ Osparade ändringar av '{1}' kan gå förlorade.</seg></tuv></tu>
       <tuv xml:lang="zh-tw"><seg>地位</seg></tuv>
     <tuv xml:lang="ru"><seg>Статус</seg></tuv><tuv xml:lang="he"><seg>סטָטוּס</seg></tuv><tuv xml:lang="uk"><seg>Статус</seg></tuv><tuv xml:lang="lou"><seg>Status</seg></tuv><tuv xml:lang="pl"><seg>Status</seg></tuv><tuv xml:lang="tr"><seg>Durum</seg></tuv><tuv xml:lang="nb"><seg>Status</seg></tuv><tuv xml:lang="sv"><seg>Status</seg></tuv></tu>
     <tu tuid="perc.ui.publishing.history@View History">
-      <tuv xml:lang="en-us"><seg>View history</seg></tuv></tu>
+      <tuv xml:lang="en-us"><seg>View history</seg></tuv><tuv xml:lang="lou"><seg>Vwè history</seg></tuv></tu>
     <tu tuid="perc.ui.publishing.history@No Publishing History For this item">
-      <tuv xml:lang="en-us"><seg>No publishing history for this item yet</seg></tuv></tu>
+      <tuv xml:lang="en-us"><seg>No publishing history for this item yet</seg></tuv><tuv xml:lang="lou"><seg>Non publishing history pou sa-a item yet</seg></tuv></tu>
     <tu tuid="perc.ui.publish.modern@Look up a page or asset by item id. Deep-link Status or Logs with itemId.">
-      <tuv xml:lang="en-us"><seg>Look up a page or asset by item id. Deep-link Status or Logs with itemId.</seg></tuv></tu>
+      <tuv xml:lang="en-us"><seg>Look up a page or asset by item id. Deep-link Status or Logs with itemId.</seg></tuv><tuv xml:lang="lou"><seg>Look up yon paj oswa asset pa item id. Deep-link Status oswa Logs épi itemId.</seg></tuv></tu>
     <tu tuid="perc.ui.publish.modern@Enter an item id">
-      <tuv xml:lang="en-us"><seg>Enter an item id</seg></tuv></tu>
+      <tuv xml:lang="en-us"><seg>Enter an item id</seg></tuv><tuv xml:lang="lou"><seg>Enter yon item id</seg></tuv></tu>
     <tu tuid="perc.ui.publish.modern@Invalid item id">
-      <tuv xml:lang="en-us"><seg>Invalid item id</seg></tuv></tu>
+      <tuv xml:lang="en-us"><seg>Invalid item id</seg></tuv><tuv xml:lang="lou"><seg>Envalid item id</seg></tuv></tu>
     <tu tuid="perc.ui.publish.modern@Open Status">
-      <tuv xml:lang="en-us"><seg>Open Status</seg></tuv></tu>
+      <tuv xml:lang="en-us"><seg>Open Status</seg></tuv><tuv xml:lang="lou"><seg>Ouvri Status</seg></tuv></tu>
     <tu tuid="perc.ui.publish.modern@Open Logs">
-      <tuv xml:lang="en-us"><seg>Open Logs</seg></tuv></tu>
+      <tuv xml:lang="en-us"><seg>Open Logs</seg></tuv><tuv xml:lang="lou"><seg>Ouvri Logs</seg></tuv></tu>
     <!-- #7071: Publish-Now/Takedown batch-helper failure details (parent #4532). en-us only. -->
     <tu tuid="perc.ui.publish.modern@not published">
-      <tuv xml:lang="en-us"><seg>not published</seg></tuv></tu>
+      <tuv xml:lang="en-us"><seg>not published</seg></tuv><tuv xml:lang="lou"><seg>pa pibliyé</seg></tuv></tu>
     <tu tuid="perc.ui.publish.modern@not taken down">
-      <tuv xml:lang="en-us"><seg>not taken down</seg></tuv></tu>
+      <tuv xml:lang="en-us"><seg>not taken down</seg></tuv><tuv xml:lang="lou"><seg>pa taken down</seg></tuv></tu>
     <tu tuid="perc.ui.publish.modern@Review failed">
-      <tuv xml:lang="en-us"><seg>Review failed</seg></tuv></tu>
+      <tuv xml:lang="en-us"><seg>Review failed</seg></tuv><tuv xml:lang="lou"><seg>Review échouvé</seg></tuv></tu>
     <tu tuid="perc.ui.publish.modern@Take down failed">
-      <tuv xml:lang="en-us"><seg>Take down failed</seg></tuv></tu>
+      <tuv xml:lang="en-us"><seg>Take down failed</seg></tuv><tuv xml:lang="lou"><seg>Take down échouvé</seg></tuv></tu>
     <tu tuid="perc.ui.publishing.history@Error Fetching History">
       <tuv xml:lang="en-us"><seg>Error fetching publishing history for:</seg></tuv>
       <tuv xml:lang="ar"><seg>حدث خطأ أثناء جلب سجل النشر لـ:</seg></tuv>
@@ -26034,102 +26034,102 @@ Osparade ändringar av '{1}' kan gå förlorade.</seg></tuv></tu>
     <!-- #6473: Site workspace publish history audit view. en-us only. -->
     <tu tuid="perc.ui.publish.modern@Publish history">
       <tuv xml:lang="en-us"><seg>Publish history</seg></tuv>
-    </tu>
+    <tuv xml:lang="lou"><seg>Pibliyé history</seg></tuv></tu>
     <tu tuid="perc.ui.publish.modern@Recent publish jobs for this site">
       <tuv xml:lang="en-us"><seg>Recent publish jobs for this site</seg></tuv>
-    </tu>
+    <tuv xml:lang="lou"><seg>Recent pibliyé jobs pou sa-a sit</seg></tuv></tu>
     <tu tuid="perc.ui.publish.modern@Reload history">
       <tuv xml:lang="en-us"><seg>Reload history</seg></tuv>
-    </tu>
+    <tuv xml:lang="lou"><seg>Reload history</seg></tuv></tu>
     <tu tuid="perc.ui.publish.modern@Export">
       <tuv xml:lang="en-us"><seg>Export</seg></tuv>
-    </tu>
+    <tuv xml:lang="lou"><seg>Éksporté</seg></tuv></tu>
     <tu tuid="perc.ui.publish.modern@No publish history for this site yet">
       <tuv xml:lang="en-us"><seg>No publish history for this site yet</seg></tuv>
-    </tu>
+    <tuv xml:lang="lou"><seg>Non pibliyé history pou sa-a sit yet</seg></tuv></tu>
     <tu tuid="perc.ui.publish.modern@Run a publish for this site, then reload history">
       <tuv xml:lang="en-us"><seg>Run a publish for this site, then reload history</seg></tuv>
-    </tu>
+    <tuv xml:lang="lou"><seg>Run yon pibliyé pou sa-a sit, then reload history</seg></tuv></tu>
     <tu tuid="perc.ui.publish.modern@Could not load publish history for this site">
       <tuv xml:lang="en-us"><seg>Could not load publish history for this site</seg></tuv>
-    </tu>
+    <tuv xml:lang="lou"><seg>Could pa load pibliyé history pou sa-a sit</seg></tuv></tu>
     <tu tuid="perc.ui.publish.modern@Could not export the site publish history">
       <tuv xml:lang="en-us"><seg>Could not export the site publish history</seg></tuv>
-    </tu>
+    <tuv xml:lang="lou"><seg>Could pa éksporté la sit pibliyé history</seg></tuv></tu>
     <!-- #6595: publish-history audit polish — filtered-empty + export-empty copy. en-us only. -->
     <tu tuid="perc.ui.publish.modern@No history rows match the current filters">
       <tuv xml:lang="en-us"><seg>No history rows match the current filters</seg></tuv>
-    </tu>
+    <tuv xml:lang="lou"><seg>Non history rows match la aktwèl filters</seg></tuv></tu>
     <tu tuid="perc.ui.publish.modern@Adjust the status or search filters to see more rows">
       <tuv xml:lang="en-us"><seg>Adjust the status or search filters to see more rows</seg></tuv>
-    </tu>
+    <tuv xml:lang="lou"><seg>Adjust la status oswa chèche filters a see more rows</seg></tuv></tu>
     <tu tuid="perc.ui.publish.modern@No visible history rows to export for this site">
       <tuv xml:lang="en-us"><seg>No visible history rows to export for this site</seg></tuv>
-    </tu>
+    <tuv xml:lang="lou"><seg>Non visible history rows a éksporté pou sa-a sit</seg></tuv></tu>
     <!-- #6608: publish-history filter / table labels as i18n keys. en-us only. -->
     <tu tuid="perc.ui.publish.modern@Days">
       <tuv xml:lang="en-us"><seg>Days</seg></tuv>
-    </tu>
+    <tuv xml:lang="lou"><seg>Days</seg></tuv></tu>
     <tu tuid="perc.ui.publish.modern@Show">
       <tuv xml:lang="en-us"><seg>Show</seg></tuv>
-    </tu>
+    <tuv xml:lang="lou"><seg>Montre</seg></tuv></tu>
     <tu tuid="perc.ui.publish.modern@Status">
       <tuv xml:lang="en-us"><seg>Status</seg></tuv>
-    </tu>
+    <tuv xml:lang="lou"><seg>Status</seg></tuv></tu>
     <tu tuid="perc.ui.publish.modern@Search">
       <tuv xml:lang="en-us"><seg>Search</seg></tuv>
-    </tu>
+    <tuv xml:lang="lou"><seg>Chèche</seg></tuv></tu>
     <tu tuid="perc.ui.publish.modern@All">
       <tuv xml:lang="en-us"><seg>All</seg></tuv>
-    </tu>
+    <tuv xml:lang="lou"><seg>Tout</seg></tuv></tu>
     <tu tuid="perc.ui.publish.modern@Failed">
       <tuv xml:lang="en-us"><seg>Failed</seg></tuv>
-    </tu>
+    <tuv xml:lang="lou"><seg>Échouvé</seg></tuv></tu>
     <tu tuid="perc.ui.publish.modern@Success">
       <tuv xml:lang="en-us"><seg>Success</seg></tuv>
-    </tu>
+    <tuv xml:lang="lou"><seg>Siksé</seg></tuv></tu>
     <tu tuid="perc.ui.publish.modern@Server, job, status">
       <tuv xml:lang="en-us"><seg>Server, job, status</seg></tuv>
-    </tu>
+    <tuv xml:lang="lou"><seg>Sèrvé, job, status</seg></tuv></tu>
     <tu tuid="perc.ui.publish.modern@Failures only (server)">
       <tuv xml:lang="en-us"><seg>Failures only (server)</seg></tuv>
-    </tu>
+    <tuv xml:lang="lou"><seg>Failures only (sèrvé)</seg></tuv></tu>
     <tu tuid="perc.ui.publish.modern@Job">
       <tuv xml:lang="en-us"><seg>Job</seg></tuv>
-    </tu>
+    <tuv xml:lang="lou"><seg>Job</seg></tuv></tu>
     <!-- #6622: publish-history audit count line ({0}=visible, {1}=total). en-us only. -->
     <tu tuid="perc.ui.publish.modern@Showing {0} of {1} history rows">
       <tuv xml:lang="en-us"><seg>Showing {0} of {1} history rows</seg></tuv>
-    </tu>
+    <tuv xml:lang="lou"><seg>Showing {0} a {1} history rows</seg></tuv></tu>
     <!-- #6894: PublishingShell header subtitle as i18n key. en-us only. -->
     <tu tuid="perc.ui.publish.modern@Sites &amp; servers first — Design and Runtime available when needed.">
       <tuv xml:lang="en-us"><seg>Sites &amp; servers first — Design and Runtime available when needed.</seg></tuv>
-    </tu>
+    <tuv xml:lang="lou"><seg>Sit-yé &amp; servers first — Design épi Runtime disponib when needed.</seg></tuv></tu>
     <!-- #7005: SiteWorkspace incremental approval chrome (parent #4531). en-us only. -->
     <tu tuid="perc.ui.publish.modern@Incremental preview">
       <tuv xml:lang="en-us"><seg>Incremental preview</seg></tuv>
-    </tu>
+    <tuv xml:lang="lou"><seg>Incremental prévi</seg></tuv></tu>
     <tu tuid="perc.ui.publish.modern@Incremental (with approval)">
       <tuv xml:lang="en-us"><seg>Incremental (with approval)</seg></tuv>
-    </tu>
+    <tuv xml:lang="lou"><seg>Incremental (épi approval)</seg></tuv></tu>
     <tu tuid="perc.ui.publish.modern@Publish Related Items for approval">
       <tuv xml:lang="en-us"><seg>Publish Related Items for approval</seg></tuv>
-    </tu>
+    <tuv xml:lang="lou"><seg>Pibliyé Related Items pou approval</seg></tuv></tu>
     <tu tuid="perc.ui.publish.modern@Selected for approval: {0} of {1}">
       <tuv xml:lang="en-us"><seg>Selected for approval: {0} of {1}</seg></tuv>
-    </tu>
+    <tuv xml:lang="lou"><seg>Chwazi pou approval: {0} a {1}</seg></tuv></tu>
     <tu tuid="perc.ui.publish.sections.site@Select all related items">
       <tuv xml:lang="en-us"><seg>Select all related items</seg></tuv>
-    </tu>
+    <tuv xml:lang="lou"><seg>Chwazi tout related items</seg></tuv></tu>
     <tu tuid="perc.ui.publish.sections.site@Item">
       <tuv xml:lang="en-us"><seg>Item</seg></tuv>
-    </tu>
+    <tuv xml:lang="lou"><seg>Item</seg></tuv></tu>
     <tu tuid="perc.ui.publish.sections.site@Id">
       <tuv xml:lang="en-us"><seg>Id</seg></tuv>
-    </tu>
+    <tuv xml:lang="lou"><seg>Id</seg></tuv></tu>
     <tu tuid="perc.ui.publish.sections.site@Approve related {0}">
       <tuv xml:lang="en-us"><seg>Approve related {0}</seg></tuv>
-    </tu>
+    <tuv xml:lang="lou"><seg>Approve related {0}</seg></tuv></tu>
     <!-- #6996: Explorer Take Down confirm dialog chrome (parent #4530). en-us only. -->
     <tu tuid="perc.ui.explorer@Take down (unpublish)">
       <tuv xml:lang="en-us"><seg>Take down (unpublish)</seg></tuv>
@@ -29470,13 +29470,13 @@ Osparade ändringar av '{1}' kan gå förlorade.</seg></tuv></tu>
     <tuv xml:lang="de"><seg>Das ausgewählte Element konnte nicht gelesen werden.</seg></tuv><tuv xml:lang="fr"><seg>Impossible de lire l’élément sélectionné.</seg></tuv><tuv xml:lang="zh-tw"><seg>無法讀取所選項目。</seg></tuv><tuv xml:lang="es"><seg>No se pudo leer el elemento seleccionado.</seg></tuv><tuv xml:lang="nl"><seg>Het geselecteerde item kan niet worden gelezen.</seg></tuv><tuv xml:lang="pt"><seg>Não foi possível ler o item selecionado.</seg></tuv><tuv xml:lang="ru"><seg>Не удалось прочитать выбранный элемент.</seg></tuv><tuv xml:lang="uk"><seg>Не вдалося прочитати вибраний елемент.</seg></tuv><tuv xml:lang="bn"><seg>নির্বাচিত আইটেম পড়া যায়নি.</seg></tuv><tuv xml:lang="te"><seg>ఎంచుకున్న అంశాన్ని చదవడం సాధ్యపడలేదు.</seg></tuv><tuv xml:lang="lou"><seg>Could pa read la chwazi item.</seg></tuv><tuv xml:lang="hi"><seg>चयनित आइटम को पढ़ा नहीं जा सका.</seg></tuv><tuv xml:lang="ar"><seg>لا يمكن قراءة العنصر المحدد.</seg></tuv><tuv xml:lang="he"><seg>לא ניתן היה לקרוא את הפריט שנבחר.</seg></tuv><tuv xml:lang="it"><seg>Impossibile leggere l'elemento selezionato.</seg></tuv><tuv xml:lang="ja-jp"><seg>選択された項目を読み取れませんでした。</seg></tuv><tuv xml:lang="nb"><seg>Kunne ikke lese det valgte elementet.</seg></tuv><tuv xml:lang="pl"><seg>Nie można odczytać wybranego elementu.</seg></tuv><tuv xml:lang="sv"><seg>Det gick inte att läsa det valda objektet.</seg></tuv><tuv xml:lang="tr"><seg>Seçilen öğe okunamadı.</seg></tuv><tuv xml:lang="zh-cn"><seg>无法读取所选项目。</seg></tuv></tu>
     <tu tuid="perc.ui.editor@https://…">
       <tuv xml:lang="en-us"><seg>https://…</seg></tuv>
-    </tu>
+    <tuv xml:lang="lou"><seg>https://…</seg></tuv></tu>
     <tu tuid="perc.ui.editor@/Sites/…">
       <tuv xml:lang="en-us"><seg>/Sites/…</seg></tuv>
-    </tu>
+    <tuv xml:lang="lou"><seg>/Sites/…</seg></tuv></tu>
     <tu tuid="perc.ui.editor@/Assets/…">
       <tuv xml:lang="en-us"><seg>/Assets/…</seg></tuv>
-    </tu>
+    <tuv xml:lang="lou"><seg>/Assets/…</seg></tuv></tu>
     <tu tuid="perc.ui.editor@More">
       <tuv xml:lang="en-us"><seg>More</seg></tuv>
     <tuv xml:lang="de"><seg>Mehr</seg></tuv><tuv xml:lang="fr"><seg>Plus</seg></tuv><tuv xml:lang="zh-tw"><seg>更多的</seg></tuv><tuv xml:lang="es"><seg>Más</seg></tuv><tuv xml:lang="nl"><seg>Meer</seg></tuv><tuv xml:lang="pt"><seg>Mais</seg></tuv><tuv xml:lang="ru"><seg>Более</seg></tuv><tuv xml:lang="uk"><seg>більше</seg></tuv><tuv xml:lang="hi"><seg>अधिक</seg></tuv><tuv xml:lang="bn"><seg>আরও</seg></tuv><tuv xml:lang="te"><seg>మరిన్ని</seg></tuv><tuv xml:lang="tr"><seg>Daha</seg></tuv><tuv xml:lang="ar"><seg>أكثر</seg></tuv><tuv xml:lang="he"><seg>יוֹתֵר</seg></tuv><tuv xml:lang="it"><seg>Di più</seg></tuv><tuv xml:lang="ja-jp"><seg>もっと</seg></tuv><tuv xml:lang="nb"><seg>Flere</seg></tuv><tuv xml:lang="pl"><seg>Więcej</seg></tuv><tuv xml:lang="sv"><seg>Mer</seg></tuv><tuv xml:lang="zh-cn"><seg>更多的</seg></tuv><tuv xml:lang="lou"><seg>Plis</seg></tuv></tu>
@@ -29513,43 +29513,43 @@ Osparade ändringar av '{1}' kan gå förlorade.</seg></tuv></tu>
     <!-- #6932: Publish now dialog keys as i18n keys. en-us only. -->
     <tu tuid="perc.ui.editor@Publish now">
       <tuv xml:lang="en-us"><seg>Publish now</seg></tuv>
-    </tu>
+    <tuv xml:lang="lou"><seg>Pibliyé now</seg></tuv></tu>
     <tu tuid="perc.ui.editor@Publishing…">
       <tuv xml:lang="en-us"><seg>Publishing…</seg></tuv>
-    </tu>
+    <tuv xml:lang="lou"><seg>Publishing…</seg></tuv></tu>
     <tu tuid="perc.ui.editor@Publish this item now?">
       <tuv xml:lang="en-us"><seg>Publish this item now?</seg></tuv>
-    </tu>
+    <tuv xml:lang="lou"><seg>Pibliyé sa-a item now?</seg></tuv></tu>
     <tu tuid="perc.ui.editor@Publish started.">
       <tuv xml:lang="en-us"><seg>Publish started.</seg></tuv>
-    </tu>
+    <tuv xml:lang="lou"><seg>Pibliyé started.</seg></tuv></tu>
     <tu tuid="perc.ui.editor@Could not publish this item.">
       <tuv xml:lang="en-us"><seg>Could not publish this item.</seg></tuv>
-    </tu>
+    <tuv xml:lang="lou"><seg>Could pa pibliyé sa-a item.</seg></tuv></tu>
     <tu tuid="perc.ui.editor@Publish">
       <tuv xml:lang="en-us"><seg>Publish</seg></tuv>
-    </tu>
+    <tuv xml:lang="lou"><seg>Pibliyé</seg></tuv></tu>
     <tu tuid="perc.ui.editor@Cancel">
       <tuv xml:lang="en-us"><seg>Cancel</seg></tuv>
-    </tu>
+    <tuv xml:lang="lou"><seg>Anulé</seg></tuv></tu>
     <tu tuid="perc.ui.editor@You are not allowed to publish this item.">
       <tuv xml:lang="en-us"><seg>You are not allowed to publish this item.</seg></tuv>
-    </tu>
+    <tuv xml:lang="lou"><seg>To sé pa allowed a pibliyé sa-a item.</seg></tuv></tu>
     <tu tuid="perc.ui.editor@The publish request was rejected. The item was not published.">
       <tuv xml:lang="en-us"><seg>The publish request was rejected. The item was not published.</seg></tuv>
-    </tu>
+    <tuv xml:lang="lou"><seg>La pibliyé request té rejected. La item té pa published.</seg></tuv></tu>
     <tu tuid="perc.ui.editor@This item cannot be published right now. It was not published.">
       <tuv xml:lang="en-us"><seg>This item cannot be published right now. It was not published.</seg></tuv>
-    </tu>
+    <tuv xml:lang="lou"><seg>Sa-a item cannot été pibliyé right now. Li té pa published.</seg></tuv></tu>
     <tu tuid="perc.ui.editor@Publish now is only available for pages and assets.">
       <tuv xml:lang="en-us"><seg>Publish now is only available for pages and assets.</seg></tuv>
-    </tu>
+    <tuv xml:lang="lou"><seg>Pibliyé now sé only disponib pou paj-yé épi assets.</seg></tuv></tu>
     <tu tuid="perc.ui.editor@Show site impact">
       <tuv xml:lang="en-us"><seg>Show site impact</seg></tuv>
-    </tu>
+    <tuv xml:lang="lou"><seg>Montre sit impact</seg></tuv></tu>
     <tu tuid="perc.ui.editor@Hide site impact">
       <tuv xml:lang="en-us"><seg>Hide site impact</seg></tuv>
-    </tu>
+    <tuv xml:lang="lou"><seg>Kaché sit impact</seg></tuv></tu>
 
     <!-- #8071: Content Explorer i18n TMX catalog sweep (parent #4530, T083). -->
     <tu tuid="perc.ui.explorer@Content Explorer">
@@ -29619,56 +29619,39 @@ Osparade ändringar av '{1}' kan gå förlorade.</seg></tuv></tu>
       <tuv xml:lang="en-us"><seg>Export CSV</seg></tuv>
     <tuv xml:lang="lou"><seg>Éksporté CSV</seg></tuv><tuv xml:lang="de"><seg>CSV exportieren</seg></tuv></tu>
     <tu tuid="perc.ui.explorer@Filter items by name">
-      <tuv xml:lang="en-us"><seg>Filter items by name</seg></tuv>
-    <tuv xml:lang="lou"><seg>Filtré items pa non</seg></tuv><tuv xml:lang="de"><seg>Elemente nach Namen filtern</seg></tuv></tu>
+      <tuv xml:lang="en-us"><seg>Filter items by name</seg></tuv><tuv xml:lang="lou"><seg>Filter items pa non</seg></tuv></tu>
     <tu tuid="perc.ui.explorer@Filter by type">
-      <tuv xml:lang="en-us"><seg>Filter by type</seg></tuv>
-    <tuv xml:lang="lou"><seg>Filtré pa tip</seg></tuv><tuv xml:lang="de"><seg>Nach Typ filtern</seg></tuv></tu>
+      <tuv xml:lang="en-us"><seg>Filter by type</seg></tuv><tuv xml:lang="lou"><seg>Filter pa tip</seg></tuv></tu>
     <tu tuid="perc.ui.explorer@Filter by category">
-      <tuv xml:lang="en-us"><seg>Filter by category</seg></tuv>
-    <tuv xml:lang="lou"><seg>Filtré pa katégori</seg></tuv><tuv xml:lang="de"><seg>Nach Kategorie filtern</seg></tuv></tu>
+      <tuv xml:lang="en-us"><seg>Filter by category</seg></tuv><tuv xml:lang="lou"><seg>Filter pa category</seg></tuv></tu>
     <tu tuid="perc.ui.explorer@All">
-      <tuv xml:lang="en-us"><seg>All</seg></tuv>
-    <tuv xml:lang="lou"><seg>Tout</seg></tuv><tuv xml:lang="de"><seg>Alle</seg></tuv></tu>
+      <tuv xml:lang="en-us"><seg>All</seg></tuv><tuv xml:lang="lou"><seg>Tout</seg></tuv></tu>
     <tu tuid="perc.ui.explorer@Clear filter">
-      <tuv xml:lang="en-us"><seg>Clear filter</seg></tuv>
-    <tuv xml:lang="lou"><seg>Éfasé filtré</seg></tuv><tuv xml:lang="de"><seg>Filter löschen</seg></tuv></tu>
+      <tuv xml:lang="en-us"><seg>Clear filter</seg></tuv><tuv xml:lang="lou"><seg>Netwayé filter</seg></tuv></tu>
     <tu tuid="perc.ui.explorer@No items match the current filter">
-      <tuv xml:lang="en-us"><seg>No items match the current filter</seg></tuv>
-    <tuv xml:lang="lou"><seg>Okenn item match filtré-a</seg></tuv><tuv xml:lang="de"><seg>Keine Elemente entsprechen dem aktuellen Filter</seg></tuv></tu>
+      <tuv xml:lang="en-us"><seg>No items match the current filter</seg></tuv><tuv xml:lang="lou"><seg>Non items match la aktwèl filter</seg></tuv></tu>
     <tu tuid="perc.ui.explorer@Drag and drop status">
-      <tuv xml:lang="en-us"><seg>Drag and drop status</seg></tuv>
-    <tuv xml:lang="lou"><seg>Drag and drop statu</seg></tuv><tuv xml:lang="de"><seg>Drag-and-Drop-Status</seg></tuv></tu>
+      <tuv xml:lang="en-us"><seg>Drag and drop status</seg></tuv><tuv xml:lang="lou"><seg>Drag épi drop status</seg></tuv></tu>
     <tu tuid="perc.ui.explorer@That drop would not move anything: the item is already in this folder">
-      <tuv xml:lang="en-us"><seg>That drop would not move anything: the item is already in this folder</seg></tuv>
-    <tuv xml:lang="lou"><seg>Sa-a drop pa déplacé anyen: item-a déjà nan dòsyé-a</seg></tuv><tuv xml:lang="de"><seg>Dieses Ablegen würde nichts verschieben: Das Element befindet sich bereits in diesem Ordner</seg></tuv></tu>
+      <tuv xml:lang="en-us"><seg>That drop would not move anything: the item is already in this folder</seg></tuv><tuv xml:lang="lou"><seg>Sa drop would pa déplasé anything: la item sé already nan sa-a dòsyé</seg></tuv></tu>
     <tu tuid="perc.ui.explorer@That drop would not copy anything: the item is already in this folder">
-      <tuv xml:lang="en-us"><seg>That drop would not copy anything: the item is already in this folder</seg></tuv>
-    <tuv xml:lang="lou"><seg>Sa-a drop pa copié anyen: item-a déjà nan dòsyé-a</seg></tuv><tuv xml:lang="de"><seg>Dieses Ablegen würde nichts kopieren: Das Element befindet sich bereits in diesem Ordner</seg></tuv></tu>
+      <tuv xml:lang="en-us"><seg>That drop would not copy anything: the item is already in this folder</seg></tuv><tuv xml:lang="lou"><seg>Sa drop would pa kopi anything: la item sé already nan sa-a dòsyé</seg></tuv></tu>
     <tu tuid="perc.ui.explorer@Cannot move a folder into itself or one of its subfolders: {path}">
-      <tuv xml:lang="en-us"><seg>Cannot move a folder into itself or one of its subfolders: {path}</seg></tuv>
-    <tuv xml:lang="lou"><seg>Pa kapab déplacé yon dòsyé nan li menm oswa yon sou-dòsyé: {path}</seg></tuv><tuv xml:lang="de"><seg>Ein Ordner kann nicht in sich selbst oder einen seiner Unterordner verschoben werden: {path}</seg></tuv></tu>
+      <tuv xml:lang="en-us"><seg>Cannot move a folder into itself or one of its subfolders: {path}</seg></tuv><tuv xml:lang="lou"><seg>Cannot déplasé yon dòsyé into itself oswa one a its subfolders: {chimen}</seg></tuv></tu>
     <tu tuid="perc.ui.explorer@Cannot copy a folder into itself or one of its subfolders: {path}">
-      <tuv xml:lang="en-us"><seg>Cannot copy a folder into itself or one of its subfolders: {path}</seg></tuv>
-    <tuv xml:lang="lou"><seg>Pa kapab copié yon dòsyé nan li menm oswa yon sou-dòsyé: {path}</seg></tuv><tuv xml:lang="de"><seg>Ein Ordner kann nicht in sich selbst oder einen seiner Unterordner kopiert werden: {path}</seg></tuv></tu>
+      <tuv xml:lang="en-us"><seg>Cannot copy a folder into itself or one of its subfolders: {path}</seg></tuv><tuv xml:lang="lou"><seg>Cannot kopi yon dòsyé into itself oswa one a its subfolders: {chimen}</seg></tuv></tu>
     <tu tuid="perc.ui.explorer@You do not have permission to add items to {path}">
-      <tuv xml:lang="en-us"><seg>You do not have permission to add items to {path}</seg></tuv>
-    <tuv xml:lang="lou"><seg>Ou pa gen pémision pou ajouté items nan {path}</seg></tuv><tuv xml:lang="de"><seg>Sie haben keine Berechtigung, Elemente zu {path} hinzuzufügen</seg></tuv></tu>
+      <tuv xml:lang="en-us"><seg>You do not have permission to add items to {path}</seg></tuv><tuv xml:lang="lou"><seg>To do pa have pèrmisyon a ajouté items a {chimen}</seg></tuv></tu>
     <tu tuid="perc.ui.explorer@Nothing to drop">
-      <tuv xml:lang="en-us"><seg>Nothing to drop</seg></tuv>
-    <tuv xml:lang="lou"><seg>Anyen pou drop</seg></tuv><tuv xml:lang="de"><seg>Nichts abzulegen</seg></tuv></tu>
+      <tuv xml:lang="en-us"><seg>Nothing to drop</seg></tuv><tuv xml:lang="lou"><seg>Nothing a drop</seg></tuv></tu>
     <tu tuid="perc.ui.explorer@Uploaded {count} file(s) to {path}">
-      <tuv xml:lang="en-us"><seg>Uploaded {count} file(s) to {path}</seg></tuv>
-    <tuv xml:lang="lou"><seg>Upload {count} fichyé nan {path}</seg></tuv><tuv xml:lang="de"><seg>{count} Datei(en) nach {path} hochgeladen</seg></tuv></tu>
+      <tuv xml:lang="en-us"><seg>Uploaded {count} file(s) to {path}</seg></tuv><tuv xml:lang="lou"><seg>Uploaded {count} fiché(s) a {chimen}</seg></tuv></tu>
     <tu tuid="perc.ui.explorer@Uploaded {count} file(s) to {path}; some files failed and were not uploaded">
-      <tuv xml:lang="en-us"><seg>Uploaded {count} file(s) to {path}; some files failed and were not uploaded</seg></tuv>
-    <tuv xml:lang="lou"><seg>Upload {count} fichyé nan {path}; kèk fichyé echwé</seg></tuv><tuv xml:lang="de"><seg>{count} Datei(en) nach {path} hochgeladen; einige Dateien sind fehlgeschlagen und wurden nicht hochgeladen</seg></tuv></tu>
+      <tuv xml:lang="en-us"><seg>Uploaded {count} file(s) to {path}; some files failed and were not uploaded</seg></tuv><tuv xml:lang="lou"><seg>Uploaded {count} fiché(s) a {chimen}; some fiché-yé échouvé épi té pa uploaded</seg></tuv></tu>
     <tu tuid="perc.ui.explorer@No files were uploaded">
-      <tuv xml:lang="en-us"><seg>No files were uploaded</seg></tuv>
-    <tuv xml:lang="lou"><seg>Okenn fichyé té upload</seg></tuv><tuv xml:lang="de"><seg>Es wurden keine Dateien hochgeladen</seg></tuv></tu>
+      <tuv xml:lang="en-us"><seg>No files were uploaded</seg></tuv><tuv xml:lang="lou"><seg>Non fiché-yé té uploaded</seg></tuv></tu>
     <tu tuid="perc.ui.explorer@Upload failed for: {details}">
-      <tuv xml:lang="en-us"><seg>Upload failed for: {details}</seg></tuv>
-    <tuv xml:lang="lou"><seg>Upload echwé pou: {details}</seg></tuv><tuv xml:lang="de"><seg>Upload fehlgeschlagen für: {details}</seg></tuv></tu>
+      <tuv xml:lang="en-us"><seg>Upload failed for: {details}</seg></tuv><tuv xml:lang="lou"><seg>Téléversé échouvé pou: {details}</seg></tuv></tu>
     <tu tuid="perc.ui.explorer@Comfortable">
       <tuv xml:lang="en-us"><seg>Comfortable</seg></tuv>
     <tuv xml:lang="lou"><seg>Comfortable</seg></tuv><tuv xml:lang="de"><seg>Komfortabel</seg></tuv></tu>

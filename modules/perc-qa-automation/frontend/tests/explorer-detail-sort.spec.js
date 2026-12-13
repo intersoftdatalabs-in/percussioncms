@@ -230,18 +230,21 @@ test.describe("Explorer detail-list server sorting and quick filter", () => {
       await page.locator('[data-testid="detail-quick-filter"]').fill("ban");
       await expect.poll(() => rowNames(page)).toEqual(["Banana"]);
       expect(routes.listingUrls().length).toBe(before);
-
-      // Clear restores the loaded page and re-queries from page 1.
-      await page.locator('[data-testid="detail-filter-clear"]').click();
-      await expect.poll(() => rowNames(page)).toEqual(["Cherry", "apple", "Banana"]);
-      const afterClear = routes.listingUrls();
-      expect(afterClear[afterClear.length - 1]).toContain("startIndex=0");
+      await page.locator('[data-testid="detail-quick-filter"]').fill("");
 
       // Type select: server-side type param.
       await page.locator('[data-testid="detail-filter-type"]').selectOption("percPage");
       await expect.poll(() => rowNames(page)).toEqual(["Cherry", "apple"]);
       const urls = routes.listingUrls();
       expect(urls[urls.length - 1]).toContain("type=percPage");
+
+      // Clear resets the server filter and re-queries from page 1.
+      await page.locator('[data-testid="detail-filter-clear"]').click();
+      await expect.poll(() => rowNames(page)).toEqual(["Cherry", "apple", "Banana"]);
+      const afterClear = routes.listingUrls();
+      expect(afterClear.length).toBeGreaterThan(urls.length);
+      expect(afterClear[afterClear.length - 1]).not.toContain("type=");
+      expect(afterClear[afterClear.length - 1]).toContain("startIndex=0");
 
       expect(pageErrors, pageErrors.join(" | ")).toEqual([]);
     },

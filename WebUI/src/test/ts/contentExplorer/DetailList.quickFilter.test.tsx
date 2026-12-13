@@ -145,6 +145,15 @@ describe("detail quick-filter helpers", () => {
     ).toEqual([]);
   });
 
+  it("distinctDetailFilterValues drops undefined fields without an 'undefined' option", () => {
+    const sparse: PSPathItem[] = [
+      { id: "u-1", path: "/Sites/Demo/NoType", name: "NoType", accessLevel: "WRITE", leaf: true } as PSPathItem,
+      { id: "u-2", path: "/Sites/Demo/NoCategory", name: "NoCategory", type: "percPage", accessLevel: "WRITE", leaf: true } as PSPathItem,
+    ];
+    expect(distinctDetailFilterValues(sparse, "type")).toEqual(["percPage"]);
+    expect(distinctDetailFilterValues(sparse, "category")).toEqual([]);
+  });
+
   it("distinctDetailFilterValues dedups, drops blanks, and sorts", () => {
     expect(distinctDetailFilterValues(ROWS, "type")).toEqual([
       "percFileAsset",
@@ -315,5 +324,134 @@ describe("DetailList quick-filter rendering", () => {
     await waitFor(() => expect(rowOrder()).toEqual(["Files"]), {
       timeout: FILTER_ROUND_TRIP_TIMEOUT,
     });
+  });
+
+  it("switching folders drops the previous sort and filter params", { timeout: FILTER_TEST_TIMEOUT }, async () => {
+    const calls = mockFilteredListing();
+    const { rerender } = render(
+      <DetailList
+        folderPath="/Sites/Demo"
+        selectedItemId={null}
+        onSelectItem={() => undefined}
+      />,
+    );
+    await waitFor(() => expect(screen.getByTestId("detail-row-a-1")).toBeInTheDocument(), { timeout: FILTER_ROUND_TRIP_TIMEOUT });
+
+    // Activate a server sort and a server type filter on folder A.
+    fireEvent.click(screen.getByTestId("detail-col-sort-name"));
+    await waitFor(
+      () => expect(screen.getByTestId("detail-col-header-name")).toHaveAttribute("aria-sort", "ascending"),
+      { timeout: FILTER_ROUND_TRIP_TIMEOUT },
+    );
+    fireEvent.change(screen.getByTestId("detail-filter-type"), {
+      target: { value: "percPage" },
+    });
+    await waitFor(
+      () => expect(listingCalls(calls).at(-1) ?? "").toContain("type=percPage"),
+      { timeout: FILTER_ROUND_TRIP_TIMEOUT },
+    );
+    const folderACalls = listingCalls(calls).length;
+
+    // Switching folders must fetch folder B clean: no stale sortColumn,
+    // sortOrder, type, or category params.
+    rerender(
+      <DetailList
+        folderPath="/Sites/Other"
+        selectedItemId={null}
+        onSelectItem={() => undefined}
+      />,
+    );
+    await waitFor(
+      () => expect(listingCalls(calls).length).toBeGreaterThan(folderACalls),
+      { timeout: FILTER_ROUND_TRIP_TIMEOUT },
+    );
+    const folderBCalls = listingCalls(calls).slice(folderACalls);
+    expect(folderBCalls.length).toBeGreaterThanOrEqual(1);
+    for (const url of folderBCalls) {
+      expect(url).not.toContain("sortColumn=");
+      expect(url).not.toContain("sortOrder=");
+      expect(url).not.toContain("type=");
+      expect(url).not.toContain("category=");
+      expect(url).toContain("startIndex=0");
+    }
+    expect(screen.getByTestId("detail-col-header-name")).toHaveAttribute("aria-sort", "none");
+  });
+
+  it("sort, type filter, and clear each return to page 1 from page 2", { timeout: FILTER_TEST_TIMEOUT }, async () => {
+    // Multi-page fixture: 120 rows over 3 pages of 50.
+    const calls: string[] = [];
+    mockFetch(async (input: RequestInfo | URL) => {
+      const url = String(
+        typeof input === "string"
+          ? input
+          : input instanceof Request
+            ? input.url
+            : input,
+      );
+      calls.push(url);
+      if (!url.includes("paginatedFolder")) {
+        return filteredListingResponse(ROWS);
+      }
+      return new Response(
+        JSON.stringify({
+          PagedItemList: {
+            childrenInPage: ROWS,
+            childrenCount: 120,
+            startIndex: 0,
+          },
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } },
+      );
+    });
+    render(
+      <DetailList
+        folderPath="/Sites/Demo"
+        selectedItemId={null}
+        onSelectItem={() => undefined}
+      />,
+    );
+    await waitFor(() => expect(screen.getByTestId("detail-row-a-1")).toBeInTheDocument(), { timeout: FILTER_ROUND_TRIP_TIMEOUT });
+
+    // Advance to page 2 (startIndex=50).
+    fireEvent.click(screen.getByTestId("detail-pager-next"));
+    await waitFor(
+      () => expect(listingCalls(calls).at(-1) ?? "").toContain("startIndex=50"),
+      { timeout: FILTER_ROUND_TRIP_TIMEOUT },
+    );
+
+    // Server type filter resets to page 1 with the type param.
+    fireEvent.change(screen.getByTestId("detail-filter-type"), {
+      target: { value: "percPage" },
+    });
+    await waitFor(
+      () => {
+        const last = listingCalls(calls).at(-1) ?? "";
+        expect(last).toContain("type=percPage");
+        expect(last).toContain("startIndex=0");
+      },
+      { timeout: FILTER_ROUND_TRIP_TIMEOUT },
+    );
+
+    // Clear drops the filter params and returns to page 1.
+    fireEvent.click(screen.getByTestId("detail-filter-clear"));
+    await waitFor(
+      () => {
+        const last = listingCalls(calls).at(-1) ?? "";
+        expect(last).not.toContain("type=");
+        expect(last).toContain("startIndex=0");
+      },
+      { timeout: FILTER_ROUND_TRIP_TIMEOUT },
+    );
+
+    // Server sort resets to page 1 with sort params.
+    fireEvent.click(screen.getByTestId("detail-col-sort-name"));
+    await waitFor(
+      () => {
+        const last = listingCalls(calls).at(-1) ?? "";
+        expect(last).toContain("sortColumn=sys_title");
+        expect(last).toContain("startIndex=0");
+      },
+      { timeout: FILTER_ROUND_TRIP_TIMEOUT },
+    );
   });
 });
