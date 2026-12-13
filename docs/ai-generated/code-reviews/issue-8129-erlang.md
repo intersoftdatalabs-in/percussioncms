@@ -6,7 +6,7 @@ Machine analysis found **0** finding(s), **0** blocking bug(s). LLM skipped (mac
 
 - Base: origin/main
 - Head: HEAD
-- Files: 6 analyzed
+- Files: 7 analyzed
 - Persona: erlang 0.1.1
 - Persona source: ~/.local/share/mkd/agents/erlang
 
@@ -45,3 +45,5 @@ No `[BLOCK]` findings or actionable regressions. Optional polish:
 - `[NON-BLOCKING]` [PSRxResourcesServletTest.java](file://~/.opencode/worktrees/intersoft-workspace-percussioncms/night-lane-b2/WebUI/src/test/java/com/percussion/webui/servlet/PSRxResourcesServletTest.java#L239-L243): `ifModifiedSinceReturns304WhenFresh` asserts `SC_NOT_MODIFIED`, but does not assert that the `304` response has an empty body and omits `Content-Type` / `Content-Length` (which would directly lock in the 304 header-order fix).
 - `[NON-BLOCKING]` [PSRxResourcesServletTest.java](file://~/.opencode/worktrees/intersoft-workspace-percussioncms/night-lane-b2/WebUI/src/test/java/com/percussion/webui/servlet/PSRxResourcesServletTest.java#L211-L219): `jspSourceIsNeverServed` covers `evil.jsp` directly; adding a symlink-to-JSP alias (e.g. `alias.png -> evil.jsp`) and `.jspx` / `.JSP` case would directly lock in the canonical-name extension check.
 - `[NON-BLOCKING]` [PSRxResourcesServletTest.java](file://~/.opencode/worktrees/intersoft-workspace-percussioncms/night-lane-b2/WebUI/src/test/java/com/percussion/webui/servlet/PSRxResourcesServletTest.java#L179-L182): On platforms where symlink creation is unavailable, `symlinkEscapingTreeReturns404` logs and `return`s (reporting as passed) rather than using `org.junit.Assume.assumeNoException(...)` (reporting as skipped).
+
+> Note (post-review delta): after the LLM pass, one screenshot-only Playwright test (in-browser render + committed PNG) was appended to the same spec file and re-verified by the passing surface run; no product code changed since the reviews above.
