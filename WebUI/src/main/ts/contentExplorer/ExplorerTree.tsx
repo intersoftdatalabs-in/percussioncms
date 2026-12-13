@@ -55,7 +55,9 @@ import {
 } from "./styles";
 import { EXPLORER_MSG } from "./messages";
 import {
+  EXPLORER_DROP_HIGHLIGHT_OUTLINE,
   explorerDragOverAccepts,
+  explorerDropHasItemTypes,
   explorerDropIsCopy,
   parseExplorerItemDrag,
   type ExplorerDragItem,
@@ -740,7 +742,7 @@ const TREE_ROW_FOCUS_CSS = `
   outline: none;
 }
 .perc-explorer-tree-row:focus-visible {
-  outline: 2px solid #1a73e8;
+  outline: 2px solid var(--color-primary, #1a73e8);
   outline-offset: -2px;
 }
 `;
@@ -922,8 +924,12 @@ export interface ExplorerTreeDropTarget {
 
 /**
  * Route one row drop: OS files win over an internal item drag (#8110,
- * extracted #8132). A drop with neither payload is a no-op — the dragover
- * gate already declined the hover, but a programmatic drop can still land.
+ * extracted #8132). An unparseable item drag (dragover accepts text/plain
+ * compat payloads it cannot inspect) surfaces the invalid-drop status via
+ * {@code onDropItems([], ...)} instead of a silent no-op (#8135, parent
+ * #4530); a drop with neither payload otherwise stays a no-op — the
+ * dragover gate already declined the hover, but a programmatic drop can
+ * still land.
  */
 export function fireExplorerTreeDrop(
   e: React.DragEvent,
@@ -947,6 +953,13 @@ export function fireExplorerTreeDrop(
       explorerDropIsCopy(e),
       target.accessLevel,
     );
+    return;
+  }
+  // Unparseable item drag (dragover accepts text/plain compat payloads
+  // it cannot inspect): surface the invalid-drop status instead of a
+  // silent no-op (#8135, parent #4530).
+  if (explorerDropHasItemTypes(readExplorerTreeDragTypes(e.dataTransfer))) {
+    target.onDropItems([], target.path, explorerDropIsCopy(e), target.accessLevel);
   }
 }
 
@@ -1083,7 +1096,7 @@ export function explorerTreeNodeRowStyle(
   }
   return {
     ...base,
-    outline: "2px solid #1a73e8",
+    outline: EXPLORER_DROP_HIGHLIGHT_OUTLINE,
     outlineOffset: "-2px",
   };
 }

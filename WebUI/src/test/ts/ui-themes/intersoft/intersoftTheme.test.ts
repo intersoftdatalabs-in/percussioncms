@@ -76,6 +76,7 @@ describe("intersoftTheme", () => {
     expect(vars["--color-danger-strong"]).toBe("#991b1b");
     expect(vars["--color-danger-border"]).toBe("#fecaca");
     expect(vars["--color-danger-surface"]).toBe("#fef2f2");
+    expect(vars["--color-success-surface"]).toBe("#ecfdf5");
     expect(vars["--font-font-family"]).toContain("Inter");
     expect(vars["--font-font-family-heading"]).toContain("Rubik");
     expect(vars["--font-font-size-base"]).toBe("14");

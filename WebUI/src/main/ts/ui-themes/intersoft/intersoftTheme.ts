@@ -98,6 +98,7 @@ const SEMANTIC: SemanticColors = {
   dangerBorder: "#fecaca",
   dangerSurface: "#fef2f2",
   success: "#1f8a4c",
+  successSurface: "#ecfdf5",
   warning: "#e09a1f",
   info: "#1dc2ef",
 };

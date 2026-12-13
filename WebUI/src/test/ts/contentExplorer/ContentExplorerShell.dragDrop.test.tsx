@@ -54,7 +54,7 @@ const FILE_ITEM = {
   type: "percFileAsset",
   category: "asset",
   accessLevel: "WRITE" as const,
-  folderPath: "/Assets/drag_src",
+  folderPath: "//Folders/$System$/Assets/drag_src/item1",
   leaf: true,
 };
 
@@ -65,7 +65,7 @@ const FILE_ITEM2 = {
   type: "percFileAsset",
   category: "asset",
   accessLevel: "WRITE" as const,
-  folderPath: "/Assets/drag_src",
+  folderPath: "//Folders/$System$/Assets/drag_src/item2",
   leaf: true,
 };
 
@@ -76,7 +76,7 @@ const DST_FOLDER = {
   type: "folder",
   category: "folder",
   accessLevel: "WRITE" as const,
-  folderPath: "/Assets/drag_src",
+  folderPath: "//Folders/$System$/Assets/drag_src/dst",
 };
 
 function mockExplorerBackend(calls: {
@@ -348,6 +348,39 @@ describe("ContentExplorerShell drag-and-drop (#8110)", () => {
     expect(singlePayload.map((entry) => entry.path)).toEqual([
       "/Assets/drag_src/item2",
     ]);
+  });
+
+  it("surfaces invalid status for an unparseable text drag with no POST", { timeout: DRAG_DROP_TEST_TIMEOUT }, async () => {
+    const calls = { move: [] as string[], copy: [] as string[], upload: [] as string[], uploadAssetTypes: [] as string[] };
+    mockExplorerBackend(calls);
+    const { container } = renderDragShell();
+
+    const treeRow = await screen.findByTestId(
+      "tree-node-/Assets/drag_src/dst",
+      undefined,
+      { timeout: DRAG_DROP_ROUND_TRIP_TIMEOUT },
+    );
+    const dropTarget = treeRow.querySelector('[role="treeitem"]') ?? treeRow;
+    // Dragover accepts bare text/plain for compat (it cannot inspect the
+    // payload there), so an unparseable drop must report invalid status
+    // on drop instead of silently no-opping (#8135).
+    fireEvent.drop(dropTarget, {
+      dataTransfer: {
+        types: ["text/plain"],
+        getData: () => "hello, definitely not json {{{",
+        files: [] as File[],
+      },
+    });
+
+    const banner = await screen.findByTestId("explorer-drop-result", undefined, {
+      timeout: DRAG_DROP_ROUND_TRIP_TIMEOUT,
+    });
+    expect(banner).toHaveAttribute("data-outcome", "none");
+    expect(banner).toHaveTextContent(/Nothing to drop/);
+    expect(calls.move).toEqual([]);
+    expect(calls.copy).toEqual([]);
+    expect(calls.upload).toEqual([]);
+    await renderA11yGate(container);
   });
 
   it("moves a list row dropped onto a subfolder row", { timeout: DRAG_DROP_TEST_TIMEOUT }, async () => {

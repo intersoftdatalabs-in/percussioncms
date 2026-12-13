@@ -79,6 +79,8 @@ export type SemanticColors = Readonly<{
   dangerBorder: string;
   /** Soft danger surface fill for error cards. */
   dangerSurface: string;
+  /** Soft success surface fill for success banners. */
+  successSurface: string;
   /** Success / positive states. */
   success: string;
   /** Warning / attention. */
