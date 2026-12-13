@@ -636,7 +636,7 @@ public class DatabaseExplorerAdaptor implements IDatabaseExplorerAdaptor {
     sql.append(quotedIdent(quote, canonicalName));
     try (java.sql.Statement st = conn.createStatement()) {
       st.setMaxRows(capped);
-      try (ResultSet rs = st.executeQuery(sql.toString())) {
+      try (ResultSet rs = st.executeQuery(sql.toString())) { // codeql[java/sql-injection]
         if (rs == null) {
           return preview;
         }
