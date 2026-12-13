@@ -175,13 +175,34 @@ test.describe("Developer Problems panel (#8119 / #1690)", () => {
 
       if (await empty.isVisible()) {
         // Live scan clean on this cell — filters + refresh still prove the surface.
+        // load() does not reset rows to null, so developer-prob-empty stays
+        // visible during the re-fetch: pair the click with the refresh
+        // GET /services/problems response, otherwise the terminal-state wait
+        // below resolves before the re-scan completes (vacuous refresh wait).
+        const rescanResponse = page.waitForResponse(
+          (res) =>
+            res.url().includes("/services/problems") &&
+            res.request().method() === "GET",
+          { timeout: 30_000 },
+        );
         await page.locator(`[data-testid="${TEST_IDS.refresh}"]`).click();
+        const rescan = await rescanResponse;
+        expect(
+          rescan.status(),
+          `Re-scan GET /services/problems must be 2xx (was ${rescan.status()})`,
+        ).toBeLessThan(300);
+        await expect(error).toHaveCount(0);
         await expect(table.or(empty).first()).toBeVisible({ timeout: 30_000 });
       } else {
         await expect(page.locator(`[data-testid="${TEST_IDS.table}"]`)).toBeVisible();
         const rows = page.locator(catalogRowsSelector(TEST_IDS.row));
         await expect(rows.first()).toBeVisible({ timeout: 15_000 });
-        for (const p of await unwrapDesignProblemsFromPage(page)) {
+        const rowProblems = await unwrapDesignProblemsFromPage(page);
+        expect(
+          rowProblems.length,
+          "problems table must expose rows for field validation",
+        ).toBeGreaterThan(0);
+        for (const p of rowProblems) {
           expect(p.id).toMatch(SAFE_ID_RE);
           expect(p.id).not.toBe("FIXTURE");
           expect(["ERROR", "WARNING"]).toContain(
@@ -215,7 +236,9 @@ test.describe("Developer Problems panel (#8119 / #1690)", () => {
 });
 
 async function unwrapDesignProblemsFromPage(page) {
-  const rows = page.locator('[data-testid="developer-prob-row"]');
+  // Rows render indexed testids developer-prob-row-0..N (CatalogTable.tsx);
+  // the bare [data-testid="developer-prob-row"] never matches.
+  const rows = page.locator(catalogRowsSelector(TEST_IDS.row));
   const count = await rows.count();
   const out = [];
   for (let i = 0; i < count; i++) {
