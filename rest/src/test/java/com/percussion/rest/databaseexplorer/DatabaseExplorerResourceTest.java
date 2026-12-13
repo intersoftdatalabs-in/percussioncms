@@ -151,6 +151,7 @@ public class DatabaseExplorerResourceTest {
   public void looksLikeRawSecretOrSql() {
     assertTrue(DatabaseExplorerResource.looksLikeRawSecretOrSql("jdbc:h2:mem:x"));
     assertTrue(DatabaseExplorerResource.looksLikeRawSecretOrSql("password=secret"));
+    // mkd-code-review[paths.hardcoded_sep]: adjudicated intentional (issue #8146, parent #8120/PR #8144) — Windows-path literal is detection-pattern test input to looksLikeRawSecretOrSql, not filesystem construction.
     assertTrue(DatabaseExplorerResource.looksLikeRawSecretOrSql("C:\\Windows\\secret"));
     assertFalse(DatabaseExplorerResource.looksLikeRawSecretOrSql("Invalid datasource"));
     assertFalse(DatabaseExplorerResource.looksLikeRawSecretOrSql("Datasource is not allow-listed"));
