@@ -125,3 +125,43 @@ Verified locally: `npx tsc --noEmit` passed with 0 errors, and Vitest passed all
 
 1. **`[NON-BLOCKING]`** [modules/perc-qa-automation/frontend/tests/explorer-drag-drop.spec.js:552](repo:/modules/perc-qa-automation/frontend/tests/explorer-drag-drop.spec.js#L552) — Intermediate `diag` assertion is tautological (`expect(diag).toMatch(/^dropped=(true|false)$/)` always passes because `dispatchEvent()` returns a boolean). Asserting `expect(diag).toBe("dropped=false")` would verify `preventDefault()` ran, though the subsequent banner (`data-outcome="none"`, `/Nothing to drop/`) and `expect(mutations).toEqual([])` assertions already verify the drop handler's user-visible behavior.
 2. **`[NON-BLOCKING]`** [WebUI/src/main/ts/contentExplorer/DetailList.tsx:1126-1137](repo:/WebUI/src/main/ts/contentExplorer/DetailList.tsx#L1126-L1137) — The new unparseable-drop fallback in `fireDetailDrop` mirrors `fireTreeDrop` in [ExplorerTree.tsx:936-947](repo:/WebUI/src/main/ts/contentExplorer/ExplorerTree.tsx#L936-L947), but the new component and Playwright tests only exercise the tree drop target; adding a list-row unparseable drop case would cover both surfaces directly.
+
+---
+
+# Erlang review — issue #8135 follow-up (bulk/multi banner theme tokens, cycle stonemonkey-20261213T081037Z)
+
+## Summary
+
+Machine analysis found **0** finding(s), **0** blocking bug(s). LLM skipped (machine_only_mode)
+
+## Scope
+
+- Base: origin/main
+- Head: HEAD
+- Files: 4 analyzed
+- Persona: erlang 0.1.1
+- Persona source: ~/.local/share/mkd/agents/erlang
+
+## Recommendation
+
+approve
+
+## Gate
+
+- Blocking bugs: 0
+- May commit/push: yes
+
+## Issues
+
+_No issues._
+
+
+### LLM review (agy / gemini-pro-orchestrator-neon)
+
+no actionable regressions
+
+**Verification summary**
+- **Diff reviewed (`git diff origin/main...HEAD`)**: 4 files ([explorerDragDrop.ts](file://~/.opencode/worktrees/intersoft-workspace-percussioncms/night-lane-a/WebUI/src/main/ts/contentExplorer/explorerDragDrop.ts), [ContentExplorerShell.tsx](file://~/.opencode/worktrees/intersoft-workspace-percussioncms/night-lane-a/WebUI/src/main/ts/contentExplorer/ContentExplorerShell.tsx), [explorerDragDrop.test.ts](file://~/.opencode/worktrees/intersoft-workspace-percussioncms/night-lane-a/WebUI/src/test/ts/contentExplorer/explorerDragDrop.test.ts), [ContentExplorerShell.test.tsx](file://~/.opencode/worktrees/intersoft-workspace-percussioncms/night-lane-a/WebUI/src/test/ts/contentExplorer/ContentExplorerShell.test.tsx)).
+- **Theme tokens & fallbacks**: `--color-surface-alt`, `--color-success-surface`, `--color-danger-surface`, and `--color-text` match the `ui-themes` token contract (`surfaceAlt`, `successSurface`, `dangerSurface`, `text`) and preserve the exact pre-token hex fallbacks (`#f1f5f9`, `#ecfdf5`, `#fef2f2`, `#0f172a`). No raw occurrences of those hexes remain in `ContentExplorerShell.tsx`.
+- **Tests**: Ran Vitest on `explorerDragDrop.test.ts`, `ContentExplorerShell.test.tsx`, and `ContentExplorerShell.bulkConfirmAnnounce.test.tsx` — all 124 tests pass.
+- **AGENTS.md gates**: CSS-token-only polish with no behavioral/selector/flow or operator-facing change (Playwright and `product-docs/` updates not required per `WebUI/AGENTS.md` and root `AGENTS.md`).
