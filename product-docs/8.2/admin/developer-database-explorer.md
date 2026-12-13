@@ -44,7 +44,11 @@ Responses never include JDBC URLs, usernames, or passwords.
 3. The table lists configured datasources: display name, catalog `id`, kind
    (Repository / Datasource), and **Available**.
 4. Open a datasource to list **TABLE** and **VIEW** objects (name, type, schema).
-5. If no datasources are configured, the panel is empty until
+5. Select a table to open its **column inspector**: column name, SQL type, size,
+   nullable, and primary-key flag.
+6. In the table view, choose a row count and select **Load preview** for a bounded
+   **read-only** row preview (default 25 rows, max 100).
+7. If no datasources are configured, the panel is empty until
    `databaseExplorer.allowListedDatasources` is set and the CMS is restarted.
 
 Non-Admin users receive **403** from REST; the panel shows a load error.
@@ -55,9 +59,17 @@ Non-Admin users receive **403** from REST; the panel shows a load error.
 |--------|---------|
 | List datasources | `GET /services/databaseexplorer` |
 | List tables/views | `GET /services/databaseexplorer/{datasourceId}/tables` |
+| List table columns (name, SQL type, size, nullable, PK) | `GET /services/databaseexplorer/{datasourceId}/tables/{tableName}/columns[?schema=...]` |
+| Bounded read-only row preview | `GET /services/databaseexplorer/{datasourceId}/tables/{tableName}/preview[?schema=...&limit=N]` |
 
-Unsafe or **non-allow-listed** catalog ids are **400**. An allow-listed id whose
-CMS datasource is missing is **404**. Responses never include the JDBC URL or
+`{datasourceId}`, `{tableName}`, and `{schema}` must be path-safe identifiers
+(letters first, then letters/digits/`_`/`-` for ids and `_`/`$`/`#` for SQL names).
+Unsafe values are **400**. An allow-listed id whose
+CMS datasource is missing is **404**, as is an unknown table. `limit` defaults to
+25 and is clamped to 100; non-positive or non-numeric limits are **400**. Previews
+run a single quoted-identifier `SELECT` with a driver row cap — SQL, DDL, and writes
+are not available on this surface.
+Responses never include the JDBC URL or
 credentials.
 
 Non-Admin is **403**.

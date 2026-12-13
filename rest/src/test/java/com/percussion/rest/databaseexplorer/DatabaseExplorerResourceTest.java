@@ -23,6 +23,7 @@ import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
@@ -145,6 +146,112 @@ public class DatabaseExplorerResourceTest {
         assertThrows(WebApplicationException.class, () -> resource.listTables("cms"));
     assertEquals(500, ex.getResponse().getStatus());
     assertSame(boom, ex.getCause());
+  }
+
+  @Test
+  public void listColumnsDelegates() {
+    DatabaseExplorerColumn col = new DatabaseExplorerColumn();
+    col.setName("CONTENTID");
+    col.setTypeName("INTEGER");
+    when(adaptor.listColumns(eq("cms"), eq("CONTENTSTATUS"), eq("PUBLIC")))
+        .thenReturn(List.of(col));
+    List<DatabaseExplorerColumn> out = resource.listColumns("cms", "CONTENTSTATUS", "PUBLIC");
+    assertEquals(1, out.size());
+    assertEquals("CONTENTID", out.get(0).getName());
+    verify(adaptor).listColumns("cms", "CONTENTSTATUS", "PUBLIC");
+  }
+
+  @Test
+  public void listColumnsUnknownTableIs404WithoutEcho() {
+    when(adaptor.listColumns(eq("cms"), eq("NOPE"), eq(null))).thenReturn(null);
+    when(adaptor.listTables(eq("cms"))).thenReturn(List.of());
+    WebApplicationException ex =
+        assertThrows(WebApplicationException.class, () -> resource.listColumns("cms", "NOPE", null));
+    assertEquals(404, ex.getResponse().getStatus());
+    assertEquals(DatabaseExplorerResource.TABLE_NOT_FOUND, ex.getMessage());
+    assertFalse(ex.getMessage().contains("NOPE"));
+  }
+
+  @Test
+  public void listColumnsUnavailableDatasourceIs404() {
+    when(adaptor.listColumns(eq("cms"), eq("T"), eq(null))).thenReturn(null);
+    when(adaptor.listTables(eq("cms"))).thenReturn(null);
+    WebApplicationException ex =
+        assertThrows(WebApplicationException.class, () -> resource.listColumns("cms", "T", null));
+    assertEquals(404, ex.getResponse().getStatus());
+    assertEquals(DatabaseExplorerResource.DATASOURCE_NOT_FOUND, ex.getMessage());
+  }
+
+  @Test
+  public void listColumnsUnsafeTableIs400WithoutEcho() {
+    when(adaptor.listColumns(eq("cms"), eq("T;DROP"), eq(null)))
+        .thenThrow(new IllegalArgumentException("Invalid table"));
+    WebApplicationException ex =
+        assertThrows(
+            WebApplicationException.class, () -> resource.listColumns("cms", "T;DROP", null));
+    assertEquals(400, ex.getResponse().getStatus());
+    assertFalse(ex.getMessage().contains("DROP"));
+  }
+
+  @Test
+  public void previewRowsDelegatesWithDefaultLimit() {
+    DatabaseExplorerPreview preview = new DatabaseExplorerPreview();
+    preview.setColumns(List.of("ID"));
+    when(adaptor.previewRows(eq("cms"), eq("CONTENTSTATUS"), eq(null), eq(25)))
+        .thenReturn(preview);
+    DatabaseExplorerPreview out = resource.previewRows("cms", "CONTENTSTATUS", null, null);
+    assertEquals(List.of("ID"), out.getColumns());
+    verify(adaptor).previewRows("cms", "CONTENTSTATUS", null, 25);
+  }
+
+  @Test
+  public void previewRowsForwardsExplicitLimitAndSchema() {
+    DatabaseExplorerPreview preview = new DatabaseExplorerPreview();
+    when(adaptor.previewRows(eq("cms"), eq("T"), eq("PUBLIC"), eq(10))).thenReturn(preview);
+    assertSame(preview, resource.previewRows("cms", "T", "PUBLIC", "10"));
+  }
+
+  @Test
+  public void previewRowsBlankSchemaSearchesAllSchemas() {
+    DatabaseExplorerPreview preview = new DatabaseExplorerPreview();
+    when(adaptor.previewRows(eq("cms"), eq("T"), eq(null), eq(25))).thenReturn(preview);
+    assertSame(preview, resource.previewRows("cms", "T", "  ", ""));
+  }
+
+  @Test
+  public void previewRowsInvalidLimitIs400() {
+    for (String bad : new String[] {"0", "-3", "many", "10;DROP"}) {
+      WebApplicationException ex =
+          assertThrows(
+              WebApplicationException.class,
+              () -> resource.previewRows("cms", "CONTENTSTATUS", null, bad));
+      assertEquals(400, ex.getResponse().getStatus(), "limit=" + bad);
+      assertEquals(DatabaseExplorerResource.INVALID_LIMIT, ex.getMessage());
+    }
+    verify(adaptor, never()).previewRows(any(), any(), any(), anyInt());
+  }
+
+  @Test
+  public void previewRowsUnknownTableIs404WithoutEcho() {
+    when(adaptor.previewRows(eq("cms"), eq("NOPE"), eq(null), eq(25))).thenReturn(null);
+    when(adaptor.listTables(eq("cms"))).thenReturn(List.of());
+    WebApplicationException ex =
+        assertThrows(
+            WebApplicationException.class, () -> resource.previewRows("cms", "NOPE", null, "25"));
+    assertEquals(404, ex.getResponse().getStatus());
+    assertEquals(DatabaseExplorerResource.TABLE_NOT_FOUND, ex.getMessage());
+    assertFalse(ex.getMessage().contains("NOPE"));
+  }
+
+  @Test
+  public void parsePreviewLimitDefaultsAndRejects() {
+    assertEquals(25, DatabaseExplorerResource.parsePreviewLimit(null));
+    assertEquals(25, DatabaseExplorerResource.parsePreviewLimit("  "));
+    assertEquals(10, DatabaseExplorerResource.parsePreviewLimit("10"));
+    assertThrows(
+        WebApplicationException.class, () -> DatabaseExplorerResource.parsePreviewLimit("0"));
+    assertThrows(
+        WebApplicationException.class, () -> DatabaseExplorerResource.parsePreviewLimit("x"));
   }
 
   @Test

@@ -42,4 +42,28 @@ public interface IDatabaseExplorerAdaptor {
    *     unavailable (HTTP 404)
    */
   List<DatabaseExplorerTable> listTables(String datasourceId);
+
+  /**
+   * List columns (name, SQL type, size, nullable, PK flag) for a table or view.
+   *
+   * @param datasourceId allow-listed catalog id (not a JDBC URL)
+   * @param tableName path-safe table or view name
+   * @param schema optional path-safe schema/origin; {@code null} searches all schemas
+   * @return columns, or {@code null} when the datasource is allow-listed but
+   *     unavailable, or the table does not exist (HTTP 404)
+   */
+  List<DatabaseExplorerColumn> listColumns(String datasourceId, String tableName, String schema);
+
+  /**
+   * Bounded read-only row preview for a table or view.
+   *
+   * @param datasourceId allow-listed catalog id (not a JDBC URL)
+   * @param tableName path-safe table or view name
+   * @param schema optional path-safe schema/origin; {@code null} searches all schemas
+   * @param limit requested row cap; clamped to the adaptor maximum
+   * @return preview, or {@code null} when the datasource is allow-listed but
+   *     unavailable, or the table does not exist (HTTP 404)
+   */
+  DatabaseExplorerPreview previewRows(
+      String datasourceId, String tableName, String schema, int limit);
 }

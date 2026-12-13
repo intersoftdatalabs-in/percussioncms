@@ -17,7 +17,10 @@
 
 package com.percussion.apibridge;
 
+import com.percussion.rest.databaseexplorer.DatabaseExplorerColumn;
 import com.percussion.rest.databaseexplorer.DatabaseExplorerDatasource;
+import com.percussion.rest.databaseexplorer.DatabaseExplorerPreview;
+import com.percussion.rest.databaseexplorer.DatabaseExplorerPreviewRow;
 import com.percussion.rest.databaseexplorer.DatabaseExplorerTable;
 import com.percussion.rest.databaseexplorer.IDatabaseExplorerAdaptor;
 import com.percussion.server.PSServer;
@@ -69,6 +72,15 @@ public class DatabaseExplorerAdaptor implements IDatabaseExplorerAdaptor {
   static final String ADMIN_REQUIRED = "Admin role required to browse Database Explorer";
   static final String INVALID_DATASOURCE = "Invalid datasource";
   static final String NOT_ALLOW_LISTED = "Datasource is not allow-listed";
+  static final String INVALID_TABLE = "Invalid table";
+  static final String INVALID_SCHEMA = "Invalid schema";
+  static final String INVALID_LIMIT = "Invalid preview limit";
+
+  /** Hard row cap for read-only previews (requests above this are clamped). */
+  static final int MAX_PREVIEW_LIMIT = 100;
+
+  /** Per-cell string truncation keeps previews bounded on wide text columns. */
+  static final int MAX_CELL_CHARS = 4000;
 
   /** server.properties key: {@code id;id2=cmsName;cms=repository}. */
   public static final String PROP_ALLOW_LISTED_DATASOURCES =
@@ -137,6 +149,58 @@ public class DatabaseExplorerAdaptor implements IDatabaseExplorerAdaptor {
       return null;
     }
     return runtime.listTables(ds.cmsDatasourceName());
+  }
+
+  @Override
+  public List<DatabaseExplorerColumn> listColumns(
+      String datasourceId, String tableName, String schema) {
+    ConfiguredDatasource ds = requireTableAccess(datasourceId, tableName, schema);
+    if (!runtime.isAvailable(ds.cmsDatasourceName())) {
+      return null;
+    }
+    return runtime.listColumns(ds.cmsDatasourceName(), tableName, emptyToNull(schema));
+  }
+
+  @Override
+  public DatabaseExplorerPreview previewRows(
+      String datasourceId, String tableName, String schema, int limit) {
+    ConfiguredDatasource ds = requireTableAccess(datasourceId, tableName, schema);
+    if (limit <= 0) {
+      throw new IllegalArgumentException(INVALID_LIMIT);
+    }
+    if (!runtime.isAvailable(ds.cmsDatasourceName())) {
+      return null;
+    }
+    return runtime.previewRows(
+        ds.cmsDatasourceName(), tableName, emptyToNull(schema), Math.min(limit, MAX_PREVIEW_LIMIT));
+  }
+
+  /**
+   * Shared admin + identifier gate for table-level reads. Returns the resolved
+   * allow-listed datasource.
+   */
+  private ConfiguredDatasource requireTableAccess(
+      String datasourceId, String tableName, String schema) {
+    requireAdmin();
+    if (!isSafeCatalogId(datasourceId)) {
+      throw new IllegalArgumentException(INVALID_DATASOURCE);
+    }
+    if (!isSafeSqlIdent(tableName)) {
+      throw new IllegalArgumentException(INVALID_TABLE);
+    }
+    if (schema != null && !schema.isBlank()) {
+      if (!isSafeSqlIdent(schema)) {
+        throw new IllegalArgumentException(INVALID_SCHEMA);
+      }
+      if (isSystemSchema(schema)) {
+        throw new IllegalArgumentException(INVALID_SCHEMA);
+      }
+    }
+    ConfiguredDatasource ds = catalog.get().get(datasourceId);
+    if (ds == null) {
+      throw new IllegalArgumentException(NOT_ALLOW_LISTED);
+    }
+    return ds;
   }
 
   private void requireAdmin() {
@@ -265,6 +329,11 @@ public class DatabaseExplorerAdaptor implements IDatabaseExplorerAdaptor {
     boolean isAvailable(String cmsDatasourceName);
 
     List<DatabaseExplorerTable> listTables(String cmsDatasourceName);
+
+    List<DatabaseExplorerColumn> listColumns(String cmsDatasourceName, String tableName, String schema);
+
+    DatabaseExplorerPreview previewRows(
+        String cmsDatasourceName, String tableName, String schema, int limit);
   }
 
   static final class ProductionDatasourceRuntime implements DatasourceRuntime {
@@ -289,12 +358,8 @@ public class DatabaseExplorerAdaptor implements IDatabaseExplorerAdaptor {
 
     @Override
     public List<DatabaseExplorerTable> listTables(String cmsDatasourceName) {
-      IPSConnectionInfo info =
-          REPOSITORY_TOKEN.equalsIgnoreCase(cmsDatasourceName)
-              ? null
-              : new PSConnectionInfo(cmsDatasourceName);
-      try (Connection conn = PSConnectionHelper.getDbConnection(info)) {
-        PSConnectionDetail detail = PSConnectionHelper.getConnectionDetail(info);
+      try (Connection conn = openConnection(cmsDatasourceName)) {
+        PSConnectionDetail detail = PSConnectionHelper.getConnectionDetail(connectionInfo(cmsDatasourceName));
         String catalogName = detail != null ? emptyToNull(detail.getDatabase()) : null;
         String schema = detail != null ? emptyToNull(detail.getOrigin()) : null;
         return listTablesFromMeta(conn, catalogName, schema);
@@ -303,6 +368,57 @@ public class DatabaseExplorerAdaptor implements IDatabaseExplorerAdaptor {
         throw new WebApplicationException(
             "Failed to list tables", e, Response.Status.INTERNAL_SERVER_ERROR);
       }
+    }
+
+    @Override
+    public List<DatabaseExplorerColumn> listColumns(
+        String cmsDatasourceName, String tableName, String schema) {
+      try (Connection conn = openConnection(cmsDatasourceName)) {
+        PSConnectionDetail detail = PSConnectionHelper.getConnectionDetail(connectionInfo(cmsDatasourceName));
+        String catalogName = detail != null ? emptyToNull(detail.getDatabase()) : null;
+        return listColumnsFromMeta(conn, catalogName, effectiveSchema(schema, detail), tableName);
+      } catch (SQLException | javax.naming.NamingException e) {
+        log.warn("Failed to list Database Explorer columns: {}", e.toString());
+        throw new WebApplicationException(
+            "Failed to list columns", e, Response.Status.INTERNAL_SERVER_ERROR);
+      }
+    }
+
+    @Override
+    public DatabaseExplorerPreview previewRows(
+        String cmsDatasourceName, String tableName, String schema, int limit) {
+      try (Connection conn = openConnection(cmsDatasourceName)) {
+        PSConnectionDetail detail = PSConnectionHelper.getConnectionDetail(connectionInfo(cmsDatasourceName));
+        String catalogName = detail != null ? emptyToNull(detail.getDatabase()) : null;
+        return previewRowsFromMeta(
+            conn, catalogName, effectiveSchema(schema, detail), tableName, limit);
+      } catch (SQLException | javax.naming.NamingException e) {
+        log.warn("Failed to preview Database Explorer rows: {}", e.toString());
+        throw new WebApplicationException(
+            "Failed to preview rows", e, Response.Status.INTERNAL_SERVER_ERROR);
+      }
+    }
+
+    private static Connection openConnection(String cmsDatasourceName)
+        throws SQLException, javax.naming.NamingException {
+      return PSConnectionHelper.getDbConnection(connectionInfo(cmsDatasourceName));
+    }
+
+    private static IPSConnectionInfo connectionInfo(String cmsDatasourceName) {
+      return REPOSITORY_TOKEN.equalsIgnoreCase(cmsDatasourceName)
+          ? null
+          : new PSConnectionInfo(cmsDatasourceName);
+    }
+
+    /**
+     * Mirror {@link #listTables}'s origin scoping for table-level reads: an explicit
+     * caller schema wins, otherwise the connection origin scopes metadata + SELECT.
+     */
+    private static String effectiveSchema(String schema, PSConnectionDetail detail) {
+      if (schema != null && !schema.isBlank()) {
+        return schema;
+      }
+      return detail != null ? emptyToNull(detail.getOrigin()) : null;
     }
   }
 
@@ -343,6 +459,239 @@ public class DatabaseExplorerAdaptor implements IDatabaseExplorerAdaptor {
                 DatabaseExplorerTable::getName,
                 Comparator.nullsLast(String.CASE_INSENSITIVE_ORDER)));
     return out;
+  }
+
+  /**
+   * Resolve a caller-supplied table name to its metadata-canonical row. The exact-name
+   * (case-insensitive) match avoids JDBC {@code LIKE}-pattern pitfalls ({@code _} is a
+   * wildcard in {@code getTables}/{@code getColumns} patterns, and {@code _} is legal in
+   * {@code SAFE_SQL_IDENT}). Returns {@code null} when no such table exists — including
+   * system-schema objects, which {@link #listTablesFromMeta} never lists.
+   */
+  static DatabaseExplorerTable resolveTable(
+      Connection conn, String catalogName, String schema, String table) throws SQLException {
+    for (DatabaseExplorerTable t : listTablesFromMeta(conn, catalogName, schema)) {
+      if (t.getName() == null || !t.getName().equalsIgnoreCase(table)) {
+        continue;
+      }
+      if (schema != null
+          && !schema.isBlank()
+          && (t.getSchema() == null || !t.getSchema().equalsIgnoreCase(schema))) {
+        continue;
+      }
+      return t;
+    }
+    return null;
+  }
+
+  /**
+   * Column metadata plus PK flags for one table or view. Returns {@code null} when the
+   * table does not exist (callers map to HTTP 404). An existing table always yields its
+   * columns in ordinal order.
+   */
+  static List<DatabaseExplorerColumn> listColumnsFromMeta(
+      Connection conn, String catalogName, String schema, String table) throws SQLException {
+    DatabaseExplorerTable resolved = resolveTable(conn, catalogName, schema, table);
+    if (resolved == null) {
+      return null;
+    }
+    String effectiveSchema =
+        resolved.getSchema() != null ? resolved.getSchema() : emptyToNull(schema);
+    String canonicalName = resolved.getName();
+    DatabaseMetaData meta = conn.getMetaData();
+    java.util.Set<String> primaryKeys =
+        readPrimaryKeys(meta, catalogName, effectiveSchema, canonicalName);
+    return readColumns(meta, catalogName, effectiveSchema, canonicalName, primaryKeys);
+  }
+
+  /** PK column names for one table (case-insensitive set). */
+  private static java.util.Set<String> readPrimaryKeys(
+      DatabaseMetaData meta, String catalogName, String schema, String table)
+      throws SQLException {
+    java.util.Set<String> primaryKeys = new java.util.TreeSet<>(String.CASE_INSENSITIVE_ORDER);
+    try (ResultSet rs = meta.getPrimaryKeys(catalogName, schema, table)) {
+      if (rs == null) {
+        return primaryKeys;
+      }
+      while (rs.next()) {
+        String pkCol = rs.getString("COLUMN_NAME");
+        if (pkCol != null) {
+          primaryKeys.add(pkCol);
+        }
+      }
+    }
+    return primaryKeys;
+  }
+
+  /** Column rows for one table in ordinal order, skipping foreign-pattern rows. */
+  private static List<DatabaseExplorerColumn> readColumns(
+      DatabaseMetaData meta,
+      String catalogName,
+      String schema,
+      String table,
+      java.util.Set<String> primaryKeys)
+      throws SQLException {
+    List<DatabaseExplorerColumn> out = new ArrayList<>();
+    try (ResultSet rs = meta.getColumns(catalogName, schema, table, "%")) {
+      if (rs == null) {
+        return out;
+      }
+      while (rs.next()) {
+        DatabaseExplorerColumn col = toColumn(rs, schema, table, primaryKeys);
+        if (col != null) {
+          out.add(col);
+        }
+      }
+    }
+    return out;
+  }
+
+  /**
+   * One {@code getColumns} row as a DTO, or {@code null} when the row belongs to a
+   * foreign-pattern match or is blank.
+   */
+  private static DatabaseExplorerColumn toColumn(
+      ResultSet rs, String schema, String table, java.util.Set<String> primaryKeys)
+      throws SQLException {
+    if (!isSameTableRow(rs, schema, table)) {
+      return null;
+    }
+    String name = rs.getString("COLUMN_NAME");
+    if (name == null || name.isBlank()) {
+      return null;
+    }
+    DatabaseExplorerColumn col = new DatabaseExplorerColumn();
+    col.setName(name);
+    col.setTypeName(emptyToNull(rs.getString("TYPE_NAME")));
+    int size = rs.getInt("COLUMN_SIZE");
+    if (!rs.wasNull()) {
+      col.setColumnSize(size);
+    }
+    int nullable = rs.getInt("NULLABLE");
+    col.setNullable(!rs.wasNull() && nullable == DatabaseMetaData.columnNullable);
+    col.setPrimaryKey(primaryKeys.contains(name));
+    return col;
+  }
+
+  /**
+   * True when a {@code getColumns} row belongs to the resolved table — guards against
+   * drivers that broaden {@code LIKE}-pattern matches ({@code _}, case folding).
+   */
+  private static boolean isSameTableRow(ResultSet rs, String schema, String table)
+      throws SQLException {
+    String rowTable = rs.getString("TABLE_NAME");
+    if (rowTable == null || !rowTable.equalsIgnoreCase(table)) {
+      return false;
+    }
+    if (schema == null || schema.isBlank()) {
+      return true;
+    }
+    String rowSchema = rs.getString("TABLE_SCHEM");
+    return rowSchema != null && rowSchema.equalsIgnoreCase(schema);
+  }
+
+  /**
+   * Bounded read-only preview: one {@code SELECT} over the metadata-resolved columns with
+   * driver-quoted identifiers and {@code Statement#setMaxRows}. Returns {@code null} when the
+   * table does not exist (callers map to HTTP 404).
+   */
+  static DatabaseExplorerPreview previewRowsFromMeta(
+      Connection conn, String catalogName, String schema, String table, int limit)
+      throws SQLException {
+    DatabaseExplorerTable resolved = resolveTable(conn, catalogName, schema, table);
+    if (resolved == null) {
+      return null;
+    }
+    String effectiveSchema =
+        resolved.getSchema() != null ? resolved.getSchema() : emptyToNull(schema);
+    String canonicalName = resolved.getName();
+    List<DatabaseExplorerColumn> columns =
+        listColumnsFromMeta(conn, catalogName, effectiveSchema, canonicalName);
+    if (columns == null) {
+      return null;
+    }
+    int capped = Math.min(Math.max(limit, 1), MAX_PREVIEW_LIMIT);
+    DatabaseExplorerPreview preview = new DatabaseExplorerPreview();
+    List<String> names = new ArrayList<>();
+    for (DatabaseExplorerColumn col : columns) {
+      names.add(col.getName());
+    }
+    preview.setColumns(names);
+    preview.setLimit(capped);
+    if (names.isEmpty()) {
+      return preview;
+    }
+    String quote = identifierQuote(conn);
+    StringBuilder sql = new StringBuilder("SELECT ");
+    for (int i = 0; i < names.size(); i++) {
+      if (i > 0) {
+        sql.append(", ");
+      }
+      sql.append(quotedIdent(quote, names.get(i)));
+    }
+    sql.append(" FROM ");
+    if (effectiveSchema != null && !effectiveSchema.isBlank()) {
+      sql.append(quotedIdent(quote, effectiveSchema)).append('.');
+    }
+    sql.append(quotedIdent(quote, canonicalName));
+    try (java.sql.Statement st = conn.createStatement()) {
+      st.setMaxRows(capped);
+      try (ResultSet rs = st.executeQuery(sql.toString())) {
+        if (rs == null) {
+          return preview;
+        }
+        int count = 0;
+        int width = rs.getMetaData().getColumnCount();
+        while (rs.next() && count < capped) {
+          DatabaseExplorerPreviewRow row = new DatabaseExplorerPreviewRow();
+          List<String> values = new ArrayList<>(width);
+          for (int i = 1; i <= width; i++) {
+            values.add(renderCell(rs.getObject(i)));
+          }
+          row.setValues(values);
+          preview.getRows().add(row);
+          count++;
+        }
+      }
+    }
+    return preview;
+  }
+
+  /**
+   * Driver identifier quote (backtick on MySQL, brackets on SQL Server, double-quote
+   * elsewhere). Double-quote fallback keeps H2/Postgres/Oracle working when the driver
+   * reports a blank quote string.
+   */
+  static String identifierQuote(Connection conn) throws SQLException {
+    String quote = conn.getMetaData().getIdentifierQuoteString();
+    if (quote == null || quote.isBlank()) {
+      return "\"";
+    }
+    return quote;
+  }
+
+  /** Quote a metadata-resolved identifier for the preview SELECT. */
+  static String quotedIdent(String quote, String ident) {
+    if ("[".equals(quote)) {
+      return "[" + ident.replace("]", "]]") + "]";
+    }
+    String q = (quote == null || quote.isBlank()) ? "\"" : quote;
+    return q + ident.replace(q, q + q) + q;
+  }
+
+  /** Render one preview cell as a bounded string; binary LOB payloads stay opaque. */
+  static String renderCell(Object value) {
+    if (value == null) {
+      return null;
+    }
+    if (value instanceof byte[] || value instanceof java.sql.Blob || value instanceof java.sql.Clob) {
+      return "[binary]";
+    }
+    String text = String.valueOf(value);
+    if (text.length() > MAX_CELL_CHARS) {
+      return text.substring(0, MAX_CELL_CHARS) + "\u2026";
+    }
+    return text;
   }
 
   private static String emptyToNull(String value) {

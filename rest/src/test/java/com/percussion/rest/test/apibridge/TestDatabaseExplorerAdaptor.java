@@ -17,7 +17,9 @@
 
 package com.percussion.rest.test.apibridge;
 
+import com.percussion.rest.databaseexplorer.DatabaseExplorerColumn;
 import com.percussion.rest.databaseexplorer.DatabaseExplorerDatasource;
+import com.percussion.rest.databaseexplorer.DatabaseExplorerPreview;
 import com.percussion.rest.databaseexplorer.DatabaseExplorerTable;
 import com.percussion.rest.databaseexplorer.IDatabaseExplorerAdaptor;
 import java.util.List;
@@ -37,5 +39,19 @@ public class TestDatabaseExplorerAdaptor implements IDatabaseExplorerAdaptor {
   @Override
   public List<DatabaseExplorerTable> listTables(String datasourceId) {
     return List.of();
+  }
+
+  @Override
+  public List<DatabaseExplorerColumn> listColumns(
+      String datasourceId, String tableName, String schema) {
+    return List.of();
+  }
+
+  @Override
+  public DatabaseExplorerPreview previewRows(
+      String datasourceId, String tableName, String schema, int limit) {
+    DatabaseExplorerPreview preview = new DatabaseExplorerPreview();
+    preview.setLimit(limit);
+    return preview;
   }
 }

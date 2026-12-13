@@ -18,12 +18,19 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import * as client from "../../../../main/ts/api/client";
 import {
+  DATABASE_EXPLORER_DEFAULT_PREVIEW_LIMIT,
+  databaseExplorerColumnsUrl,
+  databaseExplorerPreviewUrl,
   databaseExplorerTablesUrl,
   isSafeDatabaseExplorerId,
   isSafeDatabaseExplorerIdent,
+  listDatabaseExplorerColumns,
   listDatabaseExplorerDatasources,
   listDatabaseExplorerTables,
+  previewDatabaseExplorerRows,
+  unwrapDatabaseExplorerColumns,
   unwrapDatabaseExplorerDatasources,
+  unwrapDatabaseExplorerPreview,
   unwrapDatabaseExplorerTables,
 } from "../../../../main/ts/api/developer/databaseExplorerApi";
 import { PATHS } from "../../../../main/ts/api/paths";
@@ -105,6 +112,21 @@ describe("databaseExplorerTablesUrl", () => {
   it("encodes the catalog id", () => {
     expect(databaseExplorerTablesUrl("cms")).toBe(`${PATHS.DATABASE_EXPLORER}/cms/tables`);
   });
+
+  it("builds columns and preview URLs with optional schema/limit", () => {
+    expect(databaseExplorerColumnsUrl("cms", "CONTENTSTATUS")).toBe(
+      `${PATHS.DATABASE_EXPLORER}/cms/tables/CONTENTSTATUS/columns`,
+    );
+    expect(databaseExplorerColumnsUrl("cms", "T", "PUBLIC")).toBe(
+      `${PATHS.DATABASE_EXPLORER}/cms/tables/T/columns?schema=PUBLIC`,
+    );
+    expect(databaseExplorerPreviewUrl("cms", "T")).toBe(
+      `${PATHS.DATABASE_EXPLORER}/cms/tables/T/preview`,
+    );
+    expect(databaseExplorerPreviewUrl("cms", "T", { schema: "PUBLIC", limit: 10 })).toBe(
+      `${PATHS.DATABASE_EXPLORER}/cms/tables/T/preview?schema=PUBLIC&limit=10`,
+    );
+  });
 });
 
 describe("listDatabaseExplorer REST calls", () => {
@@ -127,5 +149,106 @@ describe("listDatabaseExplorer REST calls", () => {
     const spy = vi.spyOn(client, "get").mockResolvedValue([]);
     await listDatabaseExplorerTables("cms");
     expect(spy).toHaveBeenCalledWith(`${PATHS.DATABASE_EXPLORER}/cms/tables`);
+  });
+});
+
+describe("unwrap Database Explorer columns and preview", () => {
+  it("unwraps columns with PK flags and defaults", () => {
+    expect(
+      unwrapDatabaseExplorerColumns({
+        DatabaseExplorerColumn: [
+          { name: "ID", typeName: "INTEGER", columnSize: 32, nullable: false, primaryKey: true },
+          { name: "LABEL", typeName: "VARCHAR" },
+          { name: "  " },
+        ],
+      }),
+    ).toEqual([
+      { name: "ID", typeName: "INTEGER", columnSize: 32, nullable: false, primaryKey: true },
+      { name: "LABEL", typeName: "VARCHAR", columnSize: undefined, nullable: false, primaryKey: false },
+    ]);
+  });
+
+  it("unwraps preview rows parallel to columns and defaults the limit", () => {
+    expect(
+      unwrapDatabaseExplorerPreview({
+        columns: ["ID", "LABEL"],
+        rows: [{ values: [1, "a"] }, { values: [2, null] }],
+        limit: 10,
+      }),
+    ).toEqual({ columns: ["ID", "LABEL"], rows: [["1", "a"], ["2", null]], limit: 10 });
+    expect(unwrapDatabaseExplorerPreview(null)).toEqual({
+      columns: [],
+      rows: [],
+      limit: DATABASE_EXPLORER_DEFAULT_PREVIEW_LIMIT,
+    });
+  });
+
+  it("unwraps the WRAP_ROOT_VALUE document root and collapsed row forms", () => {
+    expect(
+      unwrapDatabaseExplorerPreview({
+        DatabaseExplorerPreview: {
+          columns: ["ID"],
+          rows: [{ DatabaseExplorerPreviewRow: [7] }],
+          limit: 5,
+        },
+      }),
+    ).toEqual({ columns: ["ID"], rows: [["7"]], limit: 5 });
+    expect(
+      unwrapDatabaseExplorerPreview({
+        databaseExplorerPreview: { column: ["ID"], row: { values: ["x"] } },
+      }),
+    ).toEqual({
+      columns: ["ID"],
+      rows: [["x"]],
+      limit: DATABASE_EXPLORER_DEFAULT_PREVIEW_LIMIT,
+    });
+    expect(
+      unwrapDatabaseExplorerPreview({
+        DatabaseExplorerPreview: { columns: ["ID"], rows: [{ values: "7" }], limit: 5 },
+      }),
+    ).toEqual({ columns: ["ID"], rows: [["7"]], limit: 5 });
+  });
+});
+
+describe("listDatabaseExplorerColumns / previewDatabaseExplorerRows", () => {
+  it("listDatabaseExplorerColumns GETs the columns URL", async () => {
+    const spy = vi.spyOn(client, "get").mockResolvedValue([]);
+    await listDatabaseExplorerColumns("cms", "CONTENTSTATUS", "PUBLIC");
+    expect(spy).toHaveBeenCalledWith(
+      `${PATHS.DATABASE_EXPLORER}/cms/tables/CONTENTSTATUS/columns?schema=PUBLIC`,
+    );
+  });
+
+  it("listDatabaseExplorerColumns rejects unsafe names before GET", async () => {
+    const spy = vi.spyOn(client, "get");
+    await expect(listDatabaseExplorerColumns("cms", "T;DROP")).rejects.toThrow(
+      /Invalid Database Explorer table/,
+    );
+    await expect(listDatabaseExplorerColumns("cms", "T", "../x")).rejects.toThrow(
+      /Invalid Database Explorer schema/,
+    );
+    expect(spy).not.toHaveBeenCalled();
+  });
+
+  it("previewDatabaseExplorerRows GETs the preview URL with limit", async () => {
+    const spy = vi
+      .spyOn(client, "get")
+      .mockResolvedValue({ columns: ["ID"], rows: [], limit: 10 });
+    const preview = await previewDatabaseExplorerRows("cms", "T", { limit: 10 });
+    expect(spy).toHaveBeenCalledWith(
+      `${PATHS.DATABASE_EXPLORER}/cms/tables/T/preview?limit=10`,
+    );
+    expect(preview.limit).toBe(10);
+  });
+
+  it("previewDatabaseExplorerRows rejects bad limits before GET", async () => {
+    const spy = vi.spyOn(client, "get");
+    await expect(previewDatabaseExplorerRows("cms", "T", { limit: 0 })).rejects.toThrow(
+      /Invalid Database Explorer preview limit/,
+    );
+    await expect(previewDatabaseExplorerRows("cms", "T;DROP")).rejects.toThrow(
+      /Invalid Database Explorer table/,
+    );
+    expect(spy).not.toHaveBeenCalled();
   });
 });
