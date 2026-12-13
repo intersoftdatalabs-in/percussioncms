@@ -203,6 +203,7 @@ export function WorkflowNotificationsSection({
     // newly selected transition while (or if) its own read is in flight.
     setAttachments([]);
     if (!selected) {
+      setAttachmentsLoading(false);
       setAttachError(null);
       return;
     }

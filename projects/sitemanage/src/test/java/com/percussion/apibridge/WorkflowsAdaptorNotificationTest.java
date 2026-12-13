@@ -177,11 +177,16 @@ class WorkflowsAdaptorNotificationTest {
     assertEquals("Keep me", updated.getDescription());
 
     body.setBody("");
-    body.setDescription(null);
+    body.setDescription("");
     WorkflowNotificationDef cleared = adaptor.updateNotificationDef(null, "Nightly QA", 5L, body);
     assertNull(cleared.getBody());
-    assertEquals("Keep me", cleared.getDescription());
+    assertNull(cleared.getDescription(), "an empty description clears the stored text");
     verify(workflowService, org.mockito.Mockito.times(2)).saveWorkflow(wf);
+
+    body.setDescription(null);
+    WorkflowNotificationDef kept = adaptor.updateNotificationDef(null, "Nightly QA", 5L, body);
+    assertNull(kept.getDescription(), "a null description after clearing keeps the empty value");
+    verify(workflowService, org.mockito.Mockito.times(3)).saveWorkflow(wf);
   }
 
   @Test

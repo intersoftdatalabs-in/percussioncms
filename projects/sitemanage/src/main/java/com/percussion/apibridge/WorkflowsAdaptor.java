@@ -1316,7 +1316,7 @@ public class WorkflowsAdaptor implements IWorkflowsAdaptor {
     if (body.getBody() != null) {
       existing.setBody(trimToNull(body.getBody()));
     }
-    if (description != null) {
+    if (body.getDescription() != null) {
       existing.setDescription(description);
     }
     workflowService.saveWorkflow(workflow);
