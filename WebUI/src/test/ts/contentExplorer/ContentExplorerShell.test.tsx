@@ -20,7 +20,15 @@ import { describe, expect, it, vi } from "vitest";
 import { BootstrapProvider } from "../../../main/ts/app/bootstrap/BootstrapContext";
 import type { SpaBootstrap } from "../../../main/ts/app/bootstrap/types";
 import type { MenuAction } from "../../../main/ts/api/contentExplorer/types";
-import { ContentExplorerShell } from "../../../main/ts/contentExplorer/ContentExplorerShell";
+import {
+  bulkConfirmLiveProps,
+  ContentExplorerShell,
+} from "../../../main/ts/contentExplorer/ContentExplorerShell";
+import {
+  EXPLORER_DROP_ERROR_BACKGROUND,
+  EXPLORER_DROP_SUCCESS_BACKGROUND,
+  EXPLORER_NEUTRAL_BACKGROUND,
+} from "../../../main/ts/contentExplorer/explorerDragDrop";
 import { EXPLORER_MSG } from "../../../main/ts/contentExplorer/messages";
 import { renderA11yGate } from "./a11y";
 import { mockFetch } from "./setup";
@@ -5143,5 +5151,27 @@ describe("ContentExplorerShell missing BootstrapProvider (#3331)", () => {
     expect(alert.textContent).toMatch(/application session is not available/i);
     expect(screen.queryByTestId("explorer-nav")).toBeNull();
     await renderA11yGate(screen.getByTestId("content-explorer-shell"));
+  });
+});
+
+describe("bulkConfirmLiveProps banner chrome (#8135 item-4)", () => {
+  it("routes bulk banner backgrounds through theme tokens", () => {
+    // Success / failure banners reuse the drag-drop status tokens and the
+    // cancel no-op uses the neutral token — no raw hexes in banner chrome.
+    expect(bulkConfirmLiveProps("success")).toMatchObject({
+      role: "status",
+      live: "polite",
+      background: EXPLORER_DROP_SUCCESS_BACKGROUND,
+    });
+    expect(bulkConfirmLiveProps("cancelled")).toMatchObject({
+      role: "status",
+      live: "polite",
+      background: EXPLORER_NEUTRAL_BACKGROUND,
+    });
+    expect(bulkConfirmLiveProps("partial")).toMatchObject({
+      role: "alert",
+      live: "assertive",
+      background: EXPLORER_DROP_ERROR_BACKGROUND,
+    });
   });
 });

@@ -238,7 +238,10 @@ export function explorerDropHasItemTypes(
  * pre-token hex as the {@code var()} fallback so unthemed hosts render
  * identically while themed hosts follow {@code ui-themes} tokens
  * ({@code --color-primary}, {@code --color-success-surface},
- * {@code --color-danger-surface}, {@code --color-text}).
+ * {@code --color-danger-surface}, {@code --color-surface-alt},
+ * {@code --color-text}). The bulk-confirm / multi-copy / multi-move banners
+ * in {@code ContentExplorerShell} reuse these constants so status chrome
+ * stays on tokens instead of raw hexes.
  */
 export const EXPLORER_DROP_HIGHLIGHT_OUTLINE =
   "2px solid var(--color-primary, #1a73e8)";
@@ -246,6 +249,8 @@ export const EXPLORER_DROP_SUCCESS_BACKGROUND =
   "var(--color-success-surface, #ecfdf5)";
 export const EXPLORER_DROP_ERROR_BACKGROUND =
   "var(--color-danger-surface, #fef2f2)";
+export const EXPLORER_NEUTRAL_BACKGROUND =
+  "var(--color-surface-alt, #f1f5f9)";
 export const EXPLORER_DROP_STATUS_TEXT = "var(--color-text, #0f172a)";
 
 /** Copy (vs move) when Ctrl / Cmd / Shift is held during the drop. */
