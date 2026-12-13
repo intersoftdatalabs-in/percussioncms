@@ -1544,6 +1544,33 @@ export interface WorkflowGraph {
   edges?: WorkflowGraphEdge[];
 }
 
+/** Workflow notification definition (GET/POST/PUT .../workflows/{id}/notifications). */
+export interface WorkflowNotificationDef {
+  notificationId?: number;
+  description?: string;
+  subject?: string;
+  body?: string;
+}
+
+/** Recipient settings for one definition attached to one transition (slice 81). */
+export interface WorkflowTransitionNotification {
+  notificationId?: number;
+  description?: string;
+  subject?: string;
+  /** NO_STATE_RECIPIENTS, TO_STATE_RECIPIENTS, FROM_STATE_RECIPIENTS, or TO_AND_FROM_STATE_RECIPIENTS. */
+  stateRoleRecipientType?: string;
+  recipients?: string[];
+  ccRecipients?: string[];
+}
+
+/** Notifications attached to one regular transition (slice 81). */
+export interface WorkflowTransitionNotificationList {
+  from?: string;
+  label?: string;
+  to?: string;
+  notifications?: WorkflowTransitionNotification[];
+}
+
 export interface WorkflowDef {
   workflowName?: string;
   workflowDescription?: string;

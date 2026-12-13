@@ -28,6 +28,16 @@ vi.mock("../../../main/ts/api/developer/workflowsApi", () => ({
   getWorkflowGraph: vi.fn(),
   deleteWorkflowTransition: vi.fn(),
   deleteWorkflowStep: vi.fn(),
+  listWorkflowNotificationDefs: vi.fn().mockResolvedValue([]),
+  createWorkflowNotificationDef: vi.fn(),
+  updateWorkflowNotificationDef: vi.fn(),
+  deleteWorkflowNotificationDef: vi.fn(),
+  listWorkflowTransitionNotifications: vi.fn().mockResolvedValue({ notifications: [] }),
+  setWorkflowTransitionNotification: vi.fn(),
+  removeWorkflowTransitionNotification: vi.fn(),
+  NOTIFICATION_STATE_ROLE_TYPES: [
+    { value: "NO_STATE_RECIPIENTS", label: "No step-role recipients" },
+  ],
   isValidWorkflowStepName: (name: string) =>
     !!name && name.trim().length > 0 && name.trim().length <= 50 && /^[\s\w-]+$/.test(name.trim()),
   wrapWorkflowContentTypesForWire: vi.fn((body) => ({ WorkflowContentTypes: body })),

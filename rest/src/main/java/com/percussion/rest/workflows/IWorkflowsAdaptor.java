@@ -605,4 +605,136 @@ public interface IWorkflowsAdaptor {
    */
   WorkflowStepRoleAssignmentList removeStepRole(
       URI baseUri, String idOrName, String stepName, String roleName);
+
+  /**
+   * List the notification definitions stored on one workflow (Admin, slice 81).
+   *
+   * <p>Reads the {@code NOTIFICATIONS} rows through the workflow tree. Does not change recipient
+   * assignments. Sorted by description then id so a reload shows a stable catalog.
+   *
+   * @param idOrName workflow name, numeric uuid, or guid string; must resolve
+   * @return the definitions, never {@code null}, possibly empty
+   * @throws IllegalArgumentException when {@code idOrName} is blank or contains a wildcard
+   * @throws jakarta.ws.rs.WebApplicationException 404 when the workflow is not found
+   */
+  WorkflowNotificationDefList listNotificationDefs(URI baseUri, String idOrName);
+
+  /**
+   * Create one notification definition on a workflow (Admin, slice 81).
+   *
+   * <p>The server allocates the notification uuid; the body does not carry one. Subject is
+   * required. Packaged and system-default workflows are rejected. The definition is not attached
+   * to any transition until {@link #setTransitionNotification} is called.
+   *
+   * @param idOrName workflow name, numeric uuid, or guid string; must resolve
+   * @param body subject, body, and description
+   * @return the created definition with its new id, never {@code null}
+   * @throws IllegalArgumentException when the workflow reference or the subject is blank
+   * @throws jakarta.ws.rs.WebApplicationException 403 packaged/default, 404 missing workflow, 409
+   *     when the allocated id already exists
+   */
+  WorkflowNotificationDef createNotificationDef(
+      URI baseUri, String idOrName, WorkflowNotificationDefWrite body);
+
+  /**
+   * Update one existing notification definition (Admin, slice 81).
+   *
+   * <p>Subject is required. A null body or description keeps the stored text; the empty string
+   * clears it. Transition attachments that point at this definition are not touched.
+   *
+   * @param idOrName workflow name, numeric uuid, or guid string; must resolve
+   * @param notificationId existing definition uuid
+   * @param body subject, body, and description
+   * @return the updated definition, never {@code null}
+   * @throws IllegalArgumentException when the workflow reference or the subject is blank
+   * @throws jakarta.ws.rs.WebApplicationException 403 packaged/default, 404 missing workflow or
+   *     definition
+   */
+  WorkflowNotificationDef updateNotificationDef(
+      URI baseUri, String idOrName, long notificationId, WorkflowNotificationDefWrite body);
+
+  /**
+   * Delete one notification definition and every transition attachment that points at it (Admin,
+   * slice 81).
+   *
+   * <p>Detaching is part of the delete so no transition is left pointing at a missing definition.
+   * Other definitions and other transitions are unchanged. Packaged and system-default workflows
+   * are rejected.
+   *
+   * @param idOrName workflow name, numeric uuid, or guid string; must resolve
+   * @param notificationId existing definition uuid
+   * @throws IllegalArgumentException when the workflow reference is blank
+   * @throws jakarta.ws.rs.WebApplicationException 403 packaged/default, 404 missing workflow or
+   *     definition
+   */
+  void deleteNotificationDef(URI baseUri, String idOrName, long notificationId);
+
+  /**
+   * List the notifications attached to one regular transition (Admin, slice 81).
+   *
+   * <p>The label may be the transition label or trigger. When {@code toStep} is blank the label
+   * must be unique on the source step. Aging transitions are not notification targets.
+   *
+   * @param idOrName workflow name, numeric uuid, or guid string; must resolve
+   * @param fromStep source step name
+   * @param label transition label or trigger
+   * @param toStep destination step name; required when the label is not unique on the source step
+   * @return the attachments, never {@code null}, possibly empty
+   * @throws IllegalArgumentException when the step or label is blank, the label is ambiguous, or
+   *     the match is an aging transition
+   * @throws jakarta.ws.rs.WebApplicationException 404 missing workflow, step, or transition
+   */
+  WorkflowTransitionNotificationList listTransitionNotifications(
+      URI baseUri, String idOrName, String fromStep, String label, String toStep);
+
+  /**
+   * Attach one notification definition to a regular transition, or update its recipient settings
+   * when that definition is already attached (Admin, slice 81).
+   *
+   * <p>The definition must already exist on the workflow. The state-role recipient type defaults
+   * to {@code NO_STATE_RECIPIENTS}; blank entries in the TO/CC lists are dropped. Aging transitions
+   * are not notification targets. Packaged and system-default workflows are rejected.
+   *
+   * @param idOrName workflow name, numeric uuid, or guid string; must resolve
+   * @param fromStep source step name
+   * @param label transition label or trigger
+   * @param toStep destination step name; required when the label is not unique on the source step
+   * @param body definition id and recipient settings
+   * @return the attachments after the write, never {@code null}
+   * @throws IllegalArgumentException when the step, label, or definition id is blank/absent, the
+   *     recipient type is unknown, or the label is ambiguous
+   * @throws jakarta.ws.rs.WebApplicationException 403 packaged/default, 404 missing workflow, step,
+   *     transition, or definition
+   */
+  WorkflowTransitionNotificationList setTransitionNotification(
+      URI baseUri,
+      String idOrName,
+      String fromStep,
+      String label,
+      String toStep,
+      WorkflowTransitionNotificationWrite body);
+
+  /**
+   * Detach one notification definition from a regular transition (Admin, slice 81).
+   *
+   * <p>The definition itself is kept on the workflow. Other attachments on the same transition and
+   * other transitions are unchanged. Packaged and system-default workflows are rejected.
+   *
+   * @param idOrName workflow name, numeric uuid, or guid string; must resolve
+   * @param fromStep source step name
+   * @param label transition label or trigger
+   * @param toStep destination step name; required when the label is not unique on the source step
+   * @param notificationId definition uuid currently attached to that transition
+   * @return the attachments after the delete, never {@code null}
+   * @throws IllegalArgumentException when the step or label is blank or the label is ambiguous
+   * @throws jakarta.ws.rs.WebApplicationException 403 packaged/default, 404 missing workflow, step,
+   *     transition, or attachment
+   */
+  WorkflowTransitionNotificationList removeTransitionNotification(
+      URI baseUri,
+      String idOrName,
+      String fromStep,
+      String label,
+      String toStep,
+      long notificationId);
 }

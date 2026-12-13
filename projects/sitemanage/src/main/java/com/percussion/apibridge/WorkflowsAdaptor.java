@@ -26,6 +26,9 @@ import com.percussion.rest.workflows.WorkflowAgingSystemFieldWrite;
 import com.percussion.rest.workflows.WorkflowAgingTransitionWrite;
 import com.percussion.rest.workflows.WorkflowCreate;
 import com.percussion.rest.workflows.WorkflowGraph;
+import com.percussion.rest.workflows.WorkflowNotificationDef;
+import com.percussion.rest.workflows.WorkflowNotificationDefList;
+import com.percussion.rest.workflows.WorkflowNotificationDefWrite;
 import com.percussion.rest.workflows.WorkflowRename;
 import com.percussion.rest.workflows.WorkflowStepRoleAdd;
 import com.percussion.rest.workflows.WorkflowStepRoleAssignment;
@@ -36,6 +39,9 @@ import com.percussion.rest.workflows.WorkflowStepRoleInboxWrite;
 import com.percussion.rest.workflows.WorkflowStepRoleNotifyWrite;
 import com.percussion.rest.workflows.WorkflowStepWrite;
 import com.percussion.rest.workflows.WorkflowSummary;
+import com.percussion.rest.workflows.WorkflowTransitionNotification;
+import com.percussion.rest.workflows.WorkflowTransitionNotificationList;
+import com.percussion.rest.workflows.WorkflowTransitionNotificationWrite;
 import com.percussion.rest.workflows.WorkflowTransitionWrite;
 import com.percussion.rest.workflows.WorkflowUpdate;
 import com.percussion.services.catalog.IPSCatalogSummary;
@@ -49,6 +55,8 @@ import com.percussion.services.guidmgr.data.PSGuid;
 import com.percussion.services.workflow.IPSWorkflowService;
 import com.percussion.services.workflow.PSWorkflowServiceLocator;
 import com.percussion.services.workflow.data.PSState;
+import com.percussion.services.workflow.data.PSNotification;
+import com.percussion.services.workflow.data.PSNotificationDef;
 import com.percussion.services.workflow.data.PSTransition;
 import com.percussion.services.workflow.data.PSWorkflow;
 import com.percussion.services.workflow.data.PSWorkflowRole;
@@ -77,10 +85,12 @@ import java.util.Comparator;
 import java.util.HashSet;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Optional;
 import java.util.Set;
 import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
+import java.util.function.LongSupplier;
 import javax.jcr.RepositoryException;
 import org.apache.commons.lang3.StringUtils;
 import org.apache.logging.log4j.LogManager;
@@ -106,6 +116,9 @@ public class WorkflowsAdaptor implements IWorkflowsAdaptor {
 
   /** Max workflow name length enforced by the stepped workflow editor. */
   static final int WORKFLOW_NAME_MAX_LENGTH = 50;
+
+  /** {@code NOTIFICATIONS.SUBJECT} column size (cmsTableDef.xml). */
+  static final int NOTIFICATION_SUBJECT_MAX_LENGTH = 998;
 
   static final String PACKAGED_WORKFLOW_FORBIDDEN =
       "Packaged or default workflows cannot be modified from this surface";
@@ -142,6 +155,27 @@ public class WorkflowsAdaptor implements IWorkflowsAdaptor {
 
   /** New workflow guids for copy. Production uses the guid manager; tests inject a fixed guid. */
   private final WorkflowGuidFactory guidFactory;
+
+  /**
+   * Allocates notification-definition ids. Production uses the guid manager; unit tests inject a
+   * deterministic supplier so they do not touch the guid manager.
+   */
+  private LongSupplier notificationIdFactory =
+      () ->
+          PSGuidManagerLocator.getGuidMgr()
+              .createGuid(PSTypeEnum.WORKFLOW_NOTIFICATION)
+              .longValue();
+
+  /** Package-visible so unit tests can pin notification ids. */
+  void setNotificationIdFactory(LongSupplier notificationIdFactory) {
+    this.notificationIdFactory =
+        notificationIdFactory != null
+            ? notificationIdFactory
+            : () ->
+                PSGuidManagerLocator.getGuidMgr()
+                    .createGuid(PSTypeEnum.WORKFLOW_NOTIFICATION)
+                    .longValue();
+  }
 
   public WorkflowsAdaptor() {
     this(
@@ -1217,6 +1251,208 @@ public class WorkflowsAdaptor implements IWorkflowsAdaptor {
     return toAssignmentList(workflow);
   }
 
+  @Override
+  public WorkflowNotificationDefList listNotificationDefs(URI baseUri, String idOrName) {
+    requireAdmin();
+    PSWorkflow workflow = resolveWorkflowOrThrow(idOrName);
+    return toNotificationDefList(workflow);
+  }
+
+  @Override
+  public WorkflowNotificationDef createNotificationDef(
+      URI baseUri, String idOrName, WorkflowNotificationDefWrite body) {
+    requireAdmin();
+    requireSessionUserForWrite();
+    String subject = requireNotificationSubject(body);
+    PSWorkflow workflow = resolveWorkflowOrThrow(idOrName);
+    rejectPackagedWorkflow(workflow);
+    long notificationId = notificationIdFactory.getAsLong();
+    if (findNotificationDef(workflow, notificationId) != null) {
+      throw new WebApplicationException(
+          "Notification definition already exists: " + notificationId, 409);
+    }
+    PSNotificationDef created = new PSNotificationDef();
+    created.setWorkflowId(workflow.getGUID().longValue());
+    created.setGUID(new PSGuid(PSTypeEnum.WORKFLOW_NOTIFICATION, notificationId));
+    created.setSubject(subject);
+    created.setBody(trimToNull(body.getBody()));
+    created.setDescription(trimToNull(body.getDescription()));
+    workflow.addNotificationDef(created);
+    workflowService.saveWorkflow(workflow);
+    return toNotificationDef(created);
+  }
+
+  @Override
+  public WorkflowNotificationDef updateNotificationDef(
+      URI baseUri, String idOrName, long notificationId, WorkflowNotificationDefWrite body) {
+    requireAdmin();
+    requireSessionUserForWrite();
+    String subject = requireNotificationSubject(body);
+    PSWorkflow workflow = resolveWorkflowOrThrow(idOrName);
+    rejectPackagedWorkflow(workflow);
+    PSNotificationDef existing = findNotificationDef(workflow, notificationId);
+    if (existing == null) {
+      throw new WebApplicationException(
+          "Notification definition not found: " + notificationId, 404);
+    }
+    existing.setSubject(subject);
+    if (body.getBody() != null) {
+      existing.setBody(trimToNull(body.getBody()));
+    }
+    if (body.getDescription() != null) {
+      existing.setDescription(trimToNull(body.getDescription()));
+    }
+    workflowService.saveWorkflow(workflow);
+    return toNotificationDef(existing);
+  }
+
+  @Override
+  public void deleteNotificationDef(URI baseUri, String idOrName, long notificationId) {
+    requireAdmin();
+    requireSessionUserForWrite();
+    PSWorkflow workflow = resolveWorkflowOrThrow(idOrName);
+    rejectPackagedWorkflow(workflow);
+    PSNotificationDef existing = findNotificationDef(workflow, notificationId);
+    if (existing == null) {
+      throw new WebApplicationException(
+          "Notification definition not found: " + notificationId, 404);
+    }
+    workflow.getNotificationDefs().remove(existing);
+    for (PSState state : safeStates(workflow)) {
+      List<PSTransition> regular = new ArrayList<>(state.getTransitions());
+      boolean changed = false;
+      for (PSTransition transition : regular) {
+        if (transition == null || transition.getNotifications() == null) {
+          continue;
+        }
+        List<PSNotification> kept = new ArrayList<>();
+        for (PSNotification notification : transition.getNotifications()) {
+          if (notification == null || notification.getNotificationId() != notificationId) {
+            kept.add(notification);
+          } else {
+            changed = true;
+          }
+        }
+        if (changed) {
+          transition.setNotifications(kept);
+        }
+      }
+      if (changed) {
+        state.setTransitions(regular);
+      }
+    }
+    workflowService.saveWorkflow(workflow);
+  }
+
+  @Override
+  public WorkflowTransitionNotificationList listTransitionNotifications(
+      URI baseUri, String idOrName, String fromStep, String label, String toStep) {
+    requireAdmin();
+    PSWorkflow workflow = resolveWorkflowOrThrow(idOrName);
+    WorkflowTransitionLocator.Located located =
+        WorkflowTransitionLocator.locate(safeStates(workflow), fromStep, label, toStep);
+    return toTransitionNotificationList(workflow, located);
+  }
+
+  @Override
+  public WorkflowTransitionNotificationList setTransitionNotification(
+      URI baseUri,
+      String idOrName,
+      String fromStep,
+      String label,
+      String toStep,
+      WorkflowTransitionNotificationWrite body) {
+    requireAdmin();
+    requireSessionUserForWrite();
+    if (body == null || body.getNotificationId() == null || body.getNotificationId() <= 0) {
+      throw new IllegalArgumentException("notificationId is required");
+    }
+    PSWorkflow workflow = resolveWorkflowOrThrow(idOrName);
+    rejectPackagedWorkflow(workflow);
+    WorkflowTransitionLocator.Located located =
+        WorkflowTransitionLocator.locate(safeStates(workflow), fromStep, label, toStep);
+    long notificationId = body.getNotificationId();
+    PSNotificationDef def = findNotificationDef(workflow, notificationId);
+    if (def == null) {
+      throw new WebApplicationException(
+          "Notification definition not found: " + notificationId, 404);
+    }
+    // Validate the recipient settings before any list mutation so a bad body writes nothing.
+    PSNotification.PSStateRoleRecipientTypeEnum recipientType =
+        parseRecipientType(body.getStateRoleRecipientType());
+    List<String> recipients = cleanEmails(body.getRecipients());
+    List<String> ccRecipients = cleanEmails(body.getCcRecipients());
+    PSTransition transition = located.transition();
+    List<PSNotification> attachments = new ArrayList<>();
+    if (transition.getNotifications() != null) {
+      attachments.addAll(transition.getNotifications());
+    }
+    PSNotification attachment = null;
+    for (PSNotification candidate : attachments) {
+      if (candidate != null && candidate.getNotificationId() == notificationId) {
+        attachment = candidate;
+        break;
+      }
+    }
+    if (attachment == null) {
+      attachment = workflowService.createNotification(workflow.getGUID(), transition.getGUID());
+      if (attachment == null) {
+        throw new IllegalStateException("Could not allocate a transition notification id");
+      }
+      attachment.setNotificationId(notificationId);
+      attachments.add(attachment);
+    }
+    attachment.setStateRoleRecipientType(recipientType);
+    attachment.setRecipients(recipients);
+    attachment.setCCRecipients(ccRecipients);
+    transition.setNotifications(attachments);
+    located.state().setTransitions(located.regularTransitions());
+    workflowService.saveWorkflow(workflow);
+    return toTransitionNotificationList(workflow, located);
+  }
+
+  @Override
+  public WorkflowTransitionNotificationList removeTransitionNotification(
+      URI baseUri,
+      String idOrName,
+      String fromStep,
+      String label,
+      String toStep,
+      long notificationId) {
+    requireAdmin();
+    requireSessionUserForWrite();
+    if (notificationId <= 0) {
+      throw new IllegalArgumentException("notificationId is required");
+    }
+    PSWorkflow workflow = resolveWorkflowOrThrow(idOrName);
+    rejectPackagedWorkflow(workflow);
+    WorkflowTransitionLocator.Located located =
+        WorkflowTransitionLocator.locate(safeStates(workflow), fromStep, label, toStep);
+    PSTransition transition = located.transition();
+    List<PSNotification> kept = new ArrayList<>();
+    boolean removed = false;
+    if (transition.getNotifications() != null) {
+      for (PSNotification candidate : transition.getNotifications()) {
+        if (candidate == null) {
+          continue;
+        }
+        if (candidate.getNotificationId() == notificationId) {
+          removed = true;
+          continue;
+        }
+        kept.add(candidate);
+      }
+    }
+    if (!removed) {
+      throw new WebApplicationException(
+          "Transition notification not found: " + notificationId, 404);
+    }
+    transition.setNotifications(kept);
+    located.state().setTransitions(located.regularTransitions());
+    workflowService.saveWorkflow(workflow);
+    return toTransitionNotificationList(workflow, located);
+  }
+
   private static WorkflowStepRoleAssignmentList toAssignmentList(PSWorkflow workflow) {
     List<PSState> states = workflow.getStates() != null ? workflow.getStates() : List.of();
     List<PSWorkflowRole> roles = workflow.getRoles() != null ? workflow.getRoles() : List.of();
@@ -1761,6 +1997,155 @@ public class WorkflowsAdaptor implements IWorkflowsAdaptor {
       }
     }
     throw new IllegalArgumentException(field + " content type not found: " + ctUuid);
+  }
+
+  private PSWorkflow resolveWorkflowOrThrow(String idOrName) {
+    PSWorkflow workflow = resolveWorkflow(idOrName);
+    if (workflow == null) {
+      throw new WebApplicationException("Workflow not found: " + idOrName, 404);
+    }
+    return workflow;
+  }
+
+  private static List<PSState> safeStates(PSWorkflow workflow) {
+    return workflow.getStates() != null ? workflow.getStates() : List.of();
+  }
+
+  private static PSNotificationDef findNotificationDef(PSWorkflow workflow, long notificationId) {
+    List<PSNotificationDef> defs = workflow.getNotificationDefs();
+    if (defs == null) {
+      return null;
+    }
+    for (PSNotificationDef def : defs) {
+      if (def != null && def.getGUID().longValue() == notificationId) {
+        return def;
+      }
+    }
+    return null;
+  }
+
+  private static WorkflowNotificationDef toNotificationDef(PSNotificationDef def) {
+    WorkflowNotificationDef dto = new WorkflowNotificationDef();
+    dto.setNotificationId(def.getGUID().longValue());
+    dto.setDescription(def.getDescription());
+    dto.setSubject(def.getSubject());
+    dto.setBody(def.getBody());
+    return dto;
+  }
+
+  private static WorkflowNotificationDefList toNotificationDefList(PSWorkflow workflow) {
+    List<WorkflowNotificationDef> items = new ArrayList<>();
+    List<PSNotificationDef> defs =
+        workflow.getNotificationDefs() != null ? workflow.getNotificationDefs() : List.of();
+    for (PSNotificationDef def : defs) {
+      if (def == null) {
+        continue;
+      }
+      items.add(toNotificationDef(def));
+    }
+    items.sort(
+        Comparator.comparing(
+                (WorkflowNotificationDef d) -> StringUtils.defaultString(d.getDescription()),
+                String.CASE_INSENSITIVE_ORDER)
+            .thenComparing(
+                d -> d.getNotificationId() == null ? 0L : d.getNotificationId()));
+    WorkflowNotificationDefList list = new WorkflowNotificationDefList();
+    list.setNotifications(items);
+    return list;
+  }
+
+  private static WorkflowTransitionNotificationList toTransitionNotificationList(
+      PSWorkflow workflow, WorkflowTransitionLocator.Located located) {
+    PSTransition transition = located.transition();
+    WorkflowTransitionNotificationList list = new WorkflowTransitionNotificationList();
+    list.setFrom(StringUtils.defaultString(located.state().getName()).trim());
+    list.setLabel(StringUtils.defaultString(transition.getLabel()));
+    list.setTo(stateNameById(safeStates(workflow), transition.getToState()));
+    List<WorkflowTransitionNotification> rows = new ArrayList<>();
+    if (transition.getNotifications() != null) {
+      for (PSNotification notification : transition.getNotifications()) {
+        if (notification == null) {
+          continue;
+        }
+        WorkflowTransitionNotification row = new WorkflowTransitionNotification();
+        row.setNotificationId(notification.getNotificationId());
+        PSNotificationDef def = findNotificationDef(workflow, notification.getNotificationId());
+        if (def != null) {
+          row.setDescription(def.getDescription());
+          row.setSubject(def.getSubject());
+        }
+        row.setStateRoleRecipientType(notification.getStateRoleRecipientType().name());
+        row.setRecipients(notification.getRecipients());
+        row.setCcRecipients(notification.getCCRecipients());
+        rows.add(row);
+      }
+    }
+    rows.sort(
+        Comparator.comparing(
+                (WorkflowTransitionNotification r) -> StringUtils.defaultString(r.getDescription()),
+                String.CASE_INSENSITIVE_ORDER)
+            .thenComparing(r -> r.getNotificationId() == null ? 0L : r.getNotificationId()));
+    list.setNotifications(rows);
+    return list;
+  }
+
+  private static String stateNameById(List<PSState> states, long stateId) {
+    for (PSState state : states) {
+      if (state != null && state.getStateId() == stateId && state.getName() != null) {
+        return state.getName().trim();
+      }
+    }
+    return "";
+  }
+
+  private static String requireNotificationSubject(WorkflowNotificationDefWrite body) {
+    if (body == null) {
+      throw new IllegalArgumentException("Notification definition body is required");
+    }
+    String subject = body.getSubject() != null ? body.getSubject().trim() : "";
+    if (subject.isEmpty()) {
+      throw new IllegalArgumentException("Notification subject is required");
+    }
+    if (subject.length() > NOTIFICATION_SUBJECT_MAX_LENGTH) {
+      throw new IllegalArgumentException(
+          "Notification subject must be " + NOTIFICATION_SUBJECT_MAX_LENGTH
+              + " characters or fewer");
+    }
+    return subject;
+  }
+
+  private static String trimToNull(String value) {
+    return StringUtils.trimToNull(value);
+  }
+
+  private static PSNotification.PSStateRoleRecipientTypeEnum parseRecipientType(String raw) {
+    if (StringUtils.isBlank(raw)) {
+      return PSNotification.PSStateRoleRecipientTypeEnum.NO_STATE_RECIPIENTS;
+    }
+    String normalized = raw.trim().toUpperCase(Locale.ROOT).replace('-', '_').replace(' ', '_');
+    try {
+      return PSNotification.PSStateRoleRecipientTypeEnum.valueOf(normalized);
+    } catch (IllegalArgumentException e) {
+      throw new IllegalArgumentException("Unknown stateRoleRecipientType: " + raw);
+    }
+  }
+
+  private static List<String> cleanEmails(List<String> raw) {
+    List<String> out = new ArrayList<>();
+    if (raw == null) {
+      return out;
+    }
+    Set<String> seen = new LinkedHashSet<>();
+    for (String value : raw) {
+      if (StringUtils.isBlank(value)) {
+        continue;
+      }
+      String trimmed = value.trim();
+      if (seen.add(trimmed.toLowerCase(Locale.ROOT))) {
+        out.add(trimmed);
+      }
+    }
+    return out;
   }
 
   private PSWorkflow resolveWorkflow(String idOrName) {

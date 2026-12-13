@@ -2156,4 +2156,377 @@ public class WorkflowsResource {
         || n.equalsIgnoreCase("enabled")
         || n.equalsIgnoreCase("anonymous");
   }
+
+  @GET
+  @Path("/{idOrName}/notifications")
+  @Produces({MediaType.APPLICATION_JSON})
+  @Operation(
+      summary = "List workflow notification definitions",
+      description =
+          "Slice 81 Admin. Reads the notification definitions (subject, body, description)"
+              + " stored on one workflow. This is not the transition assignment list"
+              + " (GET .../transitions/notifications), which shows which definitions are"
+              + " attached to one transition and their recipient settings. Sorted by"
+              + " description then id. Packaged default workflows are readable.",
+      responses = {
+        @ApiResponse(
+            responseCode = "200",
+            description = "Definitions; may be empty",
+            content = @Content(schema = @Schema(implementation = WorkflowNotificationDefList.class))),
+        @ApiResponse(responseCode = "403", description = "Admin required"),
+        @ApiResponse(responseCode = "404", description = "Workflow not found"),
+        @ApiResponse(responseCode = "503", description = "Adaptor not configured"),
+        @ApiResponse(responseCode = "500", description = "Error")
+      })
+  public WorkflowNotificationDefList listNotificationDefs(
+      @PathParam("idOrName") String idOrName) {
+    try {
+      WorkflowNotificationDefList list =
+          requireAdaptor().listNotificationDefs(uriInfo.getBaseUri(), idOrName);
+      return list != null ? list : new WorkflowNotificationDefList();
+    } catch (WebApplicationException e) {
+      throw e;
+    } catch (RuntimeException e) {
+      throw mapMutationFailure(e);
+    } catch (Exception e) {
+      log.error(
+          "Failed to list workflow notification definitions ({}): {}",
+          e.getClass().getName(),
+          e.getMessage(),
+          e);
+      throw new WebApplicationException(e, 500);
+    }
+  }
+
+  @POST
+  @Path("/{idOrName}/notifications")
+  @Consumes({MediaType.APPLICATION_JSON})
+  @Produces({MediaType.APPLICATION_JSON})
+  @Operation(
+      summary = "Create a workflow notification definition",
+      description =
+          "Slice 81 Admin. Creates one reusable notification definition. The body carries"
+              + " subject (required), body, and description; the server allocates the"
+              + " notification id and returns it. This does not attach the definition to a"
+              + " transition; use PUT .../transitions/notifications for that. Subject is"
+              + " required, may not be blank, and is capped at 998 characters. Packaged"
+              + " default workflows are forbidden (403).",
+      responses = {
+        @ApiResponse(
+            responseCode = "200",
+            description = "Created; returns the definition with its new id",
+            content = @Content(schema = @Schema(implementation = WorkflowNotificationDef.class))),
+        @ApiResponse(responseCode = "400", description = "Missing or blank subject"),
+        @ApiResponse(
+            responseCode = "403",
+            description = "Admin required, or packaged/default workflow is protected"),
+        @ApiResponse(responseCode = "404", description = "Workflow not found"),
+        @ApiResponse(responseCode = "503", description = "Adaptor not configured"),
+        @ApiResponse(responseCode = "500", description = "Error")
+      })
+  public WorkflowNotificationDef createNotificationDef(
+      @PathParam("idOrName") String idOrName, WorkflowNotificationDefWrite body) {
+    if (body == null) {
+      throw new WebApplicationException("Notification definition body is required", 400);
+    }
+    if (body.getSubject() == null || body.getSubject().isBlank()) {
+      throw new WebApplicationException("Notification subject is required", 400);
+    }
+    try {
+      return requireAdaptor().createNotificationDef(uriInfo.getBaseUri(), idOrName, body);
+    } catch (WebApplicationException e) {
+      throw e;
+    } catch (RuntimeException e) {
+      throw mapMutationFailure(e);
+    } catch (Exception e) {
+      log.error(
+          "Failed to create workflow notification definition ({}): {}",
+          e.getClass().getName(),
+          e.getMessage(),
+          e);
+      throw new WebApplicationException(e, 500);
+    }
+  }
+
+  @PUT
+  @Path("/{idOrName}/notifications/{notificationId}")
+  @Consumes({MediaType.APPLICATION_JSON})
+  @Produces({MediaType.APPLICATION_JSON})
+  @Operation(
+      summary = "Update a workflow notification definition",
+      description =
+          "Slice 81 Admin. Updates subject, body, and description on one existing definition."
+              + " Subject is required; a null body or description keeps the stored text and the"
+              + " empty string clears it. Existing transition attachments that point at this"
+              + " definition are kept and see the new text. Packaged default workflows are"
+              + " forbidden (403).",
+      responses = {
+        @ApiResponse(
+            responseCode = "200",
+            description = "Updated; returns the definition",
+            content = @Content(schema = @Schema(implementation = WorkflowNotificationDef.class))),
+        @ApiResponse(responseCode = "400", description = "Missing or blank subject"),
+        @ApiResponse(
+            responseCode = "403",
+            description = "Admin required, or packaged/default workflow is protected"),
+        @ApiResponse(responseCode = "404", description = "Workflow or definition not found"),
+        @ApiResponse(responseCode = "503", description = "Adaptor not configured"),
+        @ApiResponse(responseCode = "500", description = "Error")
+      })
+  public WorkflowNotificationDef updateNotificationDef(
+      @PathParam("idOrName") String idOrName,
+      @PathParam("notificationId") String notificationId,
+      WorkflowNotificationDefWrite body) {
+    long id = parseNotificationId(notificationId);
+    if (body == null) {
+      throw new WebApplicationException("Notification definition body is required", 400);
+    }
+    if (body.getSubject() == null || body.getSubject().isBlank()) {
+      throw new WebApplicationException("Notification subject is required", 400);
+    }
+    try {
+      return requireAdaptor().updateNotificationDef(uriInfo.getBaseUri(), idOrName, id, body);
+    } catch (WebApplicationException e) {
+      throw e;
+    } catch (RuntimeException e) {
+      throw mapMutationFailure(e);
+    } catch (Exception e) {
+      log.error(
+          "Failed to update workflow notification definition ({}): {}",
+          e.getClass().getName(),
+          e.getMessage(),
+          e);
+      throw new WebApplicationException(e, 500);
+    }
+  }
+
+  @DELETE
+  @Path("/{idOrName}/notifications/{notificationId}")
+  @Operation(
+      summary = "Delete a workflow notification definition",
+      description =
+          "Slice 81 Admin. Deletes one definition and detaches every transition attachment that"
+              + " points at it so no transition is left with a dangling reference. Other"
+              + " definitions and other transitions are unchanged. Packaged default workflows are"
+              + " forbidden (403).",
+      responses = {
+        @ApiResponse(responseCode = "204", description = "Deleted"),
+        @ApiResponse(
+            responseCode = "403",
+            description = "Admin required, or packaged/default workflow is protected"),
+        @ApiResponse(responseCode = "404", description = "Workflow or definition not found"),
+        @ApiResponse(responseCode = "503", description = "Adaptor not configured"),
+        @ApiResponse(responseCode = "500", description = "Error")
+      })
+  public void deleteNotificationDef(
+      @PathParam("idOrName") String idOrName,
+      @PathParam("notificationId") String notificationId) {
+    long id = parseNotificationId(notificationId);
+    try {
+      requireAdaptor().deleteNotificationDef(uriInfo.getBaseUri(), idOrName, id);
+    } catch (WebApplicationException e) {
+      throw e;
+    } catch (RuntimeException e) {
+      throw mapMutationFailure(e);
+    } catch (Exception e) {
+      log.error(
+          "Failed to delete workflow notification definition ({}): {}",
+          e.getClass().getName(),
+          e.getMessage(),
+          e);
+      throw new WebApplicationException(e, 500);
+    }
+  }
+
+  @GET
+  @Path("/{idOrName}/transitions/notifications")
+  @Produces({MediaType.APPLICATION_JSON})
+  @Operation(
+      summary = "List notifications attached to one transition",
+      description =
+          "Slice 81 Admin. Lists the definitions attached to one regular transition with their"
+              + " state-role recipient type and additional TO/CC addresses. Query `from` is the"
+              + " source step and `label` is the transition label (or trigger). Query `to` is"
+              + " required when more than one transition on the source step shares the label."
+              + " Aging transitions are 400.",
+      responses = {
+        @ApiResponse(
+            responseCode = "200",
+            description = "Attachments; may be empty",
+            content =
+                @Content(schema = @Schema(implementation = WorkflowTransitionNotificationList.class))),
+        @ApiResponse(
+            responseCode = "400",
+            description = "Missing from or label, ambiguous label, or the match is aging"),
+        @ApiResponse(responseCode = "403", description = "Admin required"),
+        @ApiResponse(
+            responseCode = "404",
+            description = "Workflow, step, or transition not found"),
+        @ApiResponse(responseCode = "503", description = "Adaptor not configured"),
+        @ApiResponse(responseCode = "500", description = "Error")
+      })
+  public WorkflowTransitionNotificationList listTransitionNotifications(
+      @PathParam("idOrName") String idOrName,
+      @QueryParam("from") String fromStep,
+      @QueryParam("label") String label,
+      @QueryParam("to") String toStep) {
+    if (fromStep == null || fromStep.isBlank() || label == null || label.isBlank()) {
+      throw new WebApplicationException("from and label are required", 400);
+    }
+    try {
+      return requireAdaptor()
+          .listTransitionNotifications(
+              uriInfo.getBaseUri(), idOrName, fromStep, label, toStep);
+    } catch (WebApplicationException e) {
+      throw e;
+    } catch (RuntimeException e) {
+      throw mapMutationFailure(e);
+    } catch (Exception e) {
+      log.error(
+          "Failed to list transition notifications ({}): {}",
+          e.getClass().getName(),
+          e.getMessage(),
+          e);
+      throw new WebApplicationException(e, 500);
+    }
+  }
+
+  @PUT
+  @Path("/{idOrName}/transitions/notifications")
+  @Consumes({MediaType.APPLICATION_JSON})
+  @Produces({MediaType.APPLICATION_JSON})
+  @Operation(
+      summary = "Attach or update one notification on a transition",
+      description =
+          "Slice 81 Admin. Attaches one existing definition to one regular transition, or"
+              + " updates the recipient settings when that definition is already attached."
+              + " Query `from` is the source step and `label` is the transition label (or"
+              + " trigger). Query `to` is required when more than one transition on the source"
+              + " step shares the label. The body carries notificationId (required),"
+              + " stateRoleRecipientType (defaults to NO_STATE_RECIPIENTS), and the additional"
+              + " recipients and ccRecipients lists. Blank addresses are dropped and duplicates"
+              + " are ignored. The definition must already exist on the workflow. Packaged"
+              + " default workflows are forbidden (403). Aging transitions are 400.",
+      responses = {
+        @ApiResponse(
+            responseCode = "200",
+            description = "Written; returns the attachments on the transition",
+            content =
+                @Content(schema = @Schema(implementation = WorkflowTransitionNotificationList.class))),
+        @ApiResponse(
+            responseCode = "400",
+            description =
+                "Missing from, label, notificationId, or an unknown recipient type"),
+        @ApiResponse(
+            responseCode = "403",
+            description = "Admin required, or packaged/default workflow is protected"),
+        @ApiResponse(
+            responseCode = "404",
+            description = "Workflow, step, transition, or definition not found"),
+        @ApiResponse(responseCode = "503", description = "Adaptor not configured"),
+        @ApiResponse(responseCode = "500", description = "Error")
+      })
+  public WorkflowTransitionNotificationList setTransitionNotification(
+      @PathParam("idOrName") String idOrName,
+      @QueryParam("from") String fromStep,
+      @QueryParam("label") String label,
+      @QueryParam("to") String toStep,
+      WorkflowTransitionNotificationWrite body) {
+    if (fromStep == null || fromStep.isBlank() || label == null || label.isBlank()) {
+      throw new WebApplicationException("from and label are required", 400);
+    }
+    if (body == null || body.getNotificationId() == null || body.getNotificationId() <= 0) {
+      throw new WebApplicationException("notificationId is required", 400);
+    }
+    try {
+      return requireAdaptor()
+          .setTransitionNotification(
+              uriInfo.getBaseUri(), idOrName, fromStep, label, toStep, body);
+    } catch (WebApplicationException e) {
+      throw e;
+    } catch (RuntimeException e) {
+      throw mapMutationFailure(e);
+    } catch (Exception e) {
+      log.error(
+          "Failed to attach a transition notification ({}): {}",
+          e.getClass().getName(),
+          e.getMessage(),
+          e);
+      throw new WebApplicationException(e, 500);
+    }
+  }
+
+  @DELETE
+  @Path("/{idOrName}/transitions/notifications/{notificationId}")
+  @Produces({MediaType.APPLICATION_JSON})
+  @Operation(
+      summary = "Detach one notification from a transition",
+      description =
+          "Slice 81 Admin. Detaches one definition from one regular transition. The definition"
+              + " stays on the workflow and can be attached again. Other attachments on the same"
+              + " transition are kept. Query `from` is the source step and `label` is the"
+              + " transition label (or trigger). Query `to` is required when more than one"
+              + " transition on the source step shares the label. A definition that is not"
+              + " attached to that transition is 404. Packaged default workflows are forbidden"
+              + " (403).",
+      responses = {
+        @ApiResponse(
+            responseCode = "200",
+            description = "Detached; returns the remaining attachments",
+            content =
+                @Content(schema = @Schema(implementation = WorkflowTransitionNotificationList.class))),
+        @ApiResponse(
+            responseCode = "400",
+            description = "Missing from or label, or ambiguous label"),
+        @ApiResponse(
+            responseCode = "403",
+            description = "Admin required, or packaged/default workflow is protected"),
+        @ApiResponse(
+            responseCode = "404",
+            description = "Workflow, step, transition, or attachment not found"),
+        @ApiResponse(responseCode = "503", description = "Adaptor not configured"),
+        @ApiResponse(responseCode = "500", description = "Error")
+      })
+  public WorkflowTransitionNotificationList removeTransitionNotification(
+      @PathParam("idOrName") String idOrName,
+      @PathParam("notificationId") String notificationId,
+      @QueryParam("from") String fromStep,
+      @QueryParam("label") String label,
+      @QueryParam("to") String toStep) {
+    if (fromStep == null || fromStep.isBlank() || label == null || label.isBlank()) {
+      throw new WebApplicationException("from and label are required", 400);
+    }
+    long id = parseNotificationId(notificationId);
+    try {
+      return requireAdaptor()
+          .removeTransitionNotification(
+              uriInfo.getBaseUri(), idOrName, fromStep, label, toStep, id);
+    } catch (WebApplicationException e) {
+      throw e;
+    } catch (RuntimeException e) {
+      throw mapMutationFailure(e);
+    } catch (Exception e) {
+      log.error(
+          "Failed to detach a transition notification ({}): {}",
+          e.getClass().getName(),
+          e.getMessage(),
+          e);
+      throw new WebApplicationException(e, 500);
+    }
+  }
+
+  private static long parseNotificationId(String raw) {
+    if (raw == null || raw.isBlank()) {
+      throw new WebApplicationException("notificationId is required", 400);
+    }
+    try {
+      long id = Long.parseLong(raw.trim());
+      if (id <= 0) {
+        throw new WebApplicationException("notificationId must be a positive number", 400);
+      }
+      return id;
+    } catch (NumberFormatException e) {
+      throw new WebApplicationException("notificationId must be a positive number", 400);
+    }
+  }
 }

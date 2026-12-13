@@ -36,6 +36,7 @@ import {
 } from "./workflowDetailHelpers";
 import { WorkflowGeneralTabSection } from "./WorkflowGeneralTabSection";
 import { WorkflowGraphView } from "./WorkflowGraphView";
+import { WorkflowNotificationsSection } from "./WorkflowNotificationsSection";
 import { WorkflowStepsTabSection } from "./WorkflowStepsTabSection";
 
 function renderDetailLoading(
@@ -302,6 +303,18 @@ export function WorkflowDetailPanel({
           content: (
             <div style={{ ...detailSectionGroup, padding: "16px" }}>
               <WorkflowGraphView workflowName={name} />
+            </div>
+          ),
+        },
+        {
+          id: "notifications",
+          label: DEV_MSG.WF_TAB_NOTIFICATIONS,
+          content: (
+            <div style={{ ...detailSectionGroup, padding: "16px" }}>
+              <WorkflowNotificationsSection
+                name={name}
+                readOnly={fieldsLocked || detail.defaultWorkflow === true}
+              />
             </div>
           ),
         },
