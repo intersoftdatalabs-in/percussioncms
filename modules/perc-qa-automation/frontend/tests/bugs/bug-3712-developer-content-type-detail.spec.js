@@ -61,6 +61,19 @@ test("RxDir trees resolve statically with 200 (#8129)", async ({ request }) => {
   expect(bannerResponse.headers()["content-type"]).toMatch(/image\/jpeg/);
 });
 
+/**
+ * Live-proof capture: the package-deployed icon renders as an image
+ * document in the browser (committed under docs/ai-generated/proofs/).
+ */
+test("RxDir icon renders in-browser for live proof (#8129)", async ({ page }) => {
+  test.setTimeout(60_000);
+  const icon =
+    `${BASE_URL}/Rhythmyx/rx_resources/images/ContentTypeIcons/filetypeIconsArchiveList.png`;
+  await page.goto(icon);
+  await expect(page.locator("img")).toBeVisible({ timeout: 15_000 });
+  await page.screenshot({ path: "test-results/live-proof-8129-rxdir.png" });
+});
+
 function developerContentTypesUrl() {
   const q = new URLSearchParams({
     entry: "developer",
