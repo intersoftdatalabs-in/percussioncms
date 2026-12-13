@@ -496,6 +496,102 @@ class PSRelationshipSummaryServiceTest {
   }
 
   @Test
+  void listDetailsIncomingResolvesRows() throws Exception {
+    // The incoming drill-down resolves via systemWs.findDependents (the supplied item is the
+    // owner; the dependents are what counts) narrowed to the active-assembly category —
+    // the same path summariseIncoming takes. Pin row mapping like the outgoing peer.
+    IPSGuid guid = stubGuid("456");
+    IPSGuid depOne = org.mockito.Mockito.mock(IPSGuid.class);
+    IPSGuid depTwo = org.mockito.Mockito.mock(IPSGuid.class);
+    when(systemWs.findDependents(
+            org.mockito.ArgumentMatchers.eq(guid),
+            org.mockito.ArgumentMatchers.any(
+                com.percussion.cms.objectstore.PSRelationshipFilter.class)))
+        .thenReturn(List.of(depOne, depTwo));
+    when(idMapper.<String>getString(depOne)).thenReturn("dep-1");
+    when(idMapper.<String>getString(depTwo)).thenReturn("dep-2");
+    when(folderHelper.findItemPropertiesById("dep-1"))
+        .thenReturn(itemProps("dep-1", "Child One", "/Sites/A", "percPage", "Draft"));
+    when(folderHelper.findItemPropertiesById("dep-2"))
+        .thenReturn(itemProps("dep-2", "Child Two", "/Sites/B", "percPage", "Live"));
+    when(idMapper.getContentId("dep-1")).thenReturn(31);
+    when(idMapper.getContentId("dep-2")).thenReturn(32);
+
+    Optional<List<PSDependencyDetail>> out = service.listDetails("456", "incoming");
+
+    assertTrue(out.isPresent());
+    assertEquals(2, out.get().size());
+    PSDependencyDetail first = out.get().get(0);
+    assertEquals("incoming", first.getDimension());
+    assertEquals(31, first.getContentId());
+    assertEquals("Child One", first.getTitle());
+    assertEquals("/Sites/A", first.getPath());
+    assertEquals("percPage", first.getType());
+    assertEquals("Draft", first.getState());
+    assertEquals("incoming", out.get().get(1).getDimension());
+    assertEquals(32, out.get().get(1).getContentId());
+    org.mockito.ArgumentCaptor<com.percussion.cms.objectstore.PSRelationshipFilter> filterCaptor =
+        org.mockito.ArgumentCaptor.forClass(
+            com.percussion.cms.objectstore.PSRelationshipFilter.class);
+    org.mockito.Mockito.verify(systemWs)
+        .findDependents(org.mockito.ArgumentMatchers.eq(guid), filterCaptor.capture());
+    assertEquals(
+        PSRelationshipFilter.FILTER_CATEGORY_ACTIVE_ASSEMBLY,
+        filterCaptor.getValue().getCategory());
+  }
+
+  @Test
+  void listDetailsIncomingDeduplicatesRepeatedDependents() throws Exception {
+    // The same dependent recurs across slots and revisions; the viewer must render one row
+    // per item (duplicate React keys collide) — same contract as the outgoing dimension.
+    IPSGuid guid = stubGuid("456");
+    when(systemWs.findDependents(
+            org.mockito.ArgumentMatchers.eq(guid),
+            org.mockito.ArgumentMatchers.any(
+                com.percussion.cms.objectstore.PSRelationshipFilter.class)))
+        .thenReturn(List.of(guid, guid, guid));
+    when(folderHelper.findItemPropertiesById("456"))
+        .thenReturn(itemProps("456", "Only Child", "/Sites/Only", "percPage", "Draft"));
+    when(idMapper.getContentId("456")).thenReturn(9);
+
+    Optional<List<PSDependencyDetail>> out = service.listDetails("456", "incoming");
+
+    assertTrue(out.isPresent());
+    assertEquals(1, out.get().size());
+    assertEquals(9, out.get().get(0).getContentId());
+  }
+
+  @Test
+  void listDetailsIncomingCapsRowsAtMax() throws Exception {
+    IPSGuid guid = stubGuid("456");
+    List<IPSGuid> many = new java.util.ArrayList<>();
+    for (int i = 0; i < IPSRelationshipSummaryService.MAX_DETAIL_ROWS + 50; i++) {
+      IPSGuid dep = org.mockito.Mockito.mock(IPSGuid.class);
+      when(idMapper.<String>getString(dep)).thenReturn("dep-" + i);
+      many.add(dep);
+    }
+    when(systemWs.findDependents(
+            org.mockito.ArgumentMatchers.eq(guid),
+            org.mockito.ArgumentMatchers.any(
+                com.percussion.cms.objectstore.PSRelationshipFilter.class)))
+        .thenReturn(many);
+    when(folderHelper.findItemPropertiesById(anyString()))
+        .thenAnswer(
+            invocation -> {
+              String id = invocation.getArgument(0);
+              return itemProps(id, "Bulk " + id, "/Sites/Bulk", "percPage", "Draft");
+            });
+    java.util.concurrent.atomic.AtomicInteger seq =
+        new java.util.concurrent.atomic.AtomicInteger(1);
+    when(idMapper.getContentId(anyString())).thenAnswer(invocation -> seq.getAndIncrement());
+
+    Optional<List<PSDependencyDetail>> out = service.listDetails("456", "incoming");
+
+    assertTrue(out.isPresent());
+    assertEquals(IPSRelationshipSummaryService.MAX_DETAIL_ROWS, out.get().size());
+  }
+
+  @Test
   void listDetailsLocalResolvesLinks() throws Exception {
     stubGuid("page-1");
     Set<String> local = new HashSet<>();
