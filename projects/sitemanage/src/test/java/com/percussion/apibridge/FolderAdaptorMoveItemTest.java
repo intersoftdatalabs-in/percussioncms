@@ -114,6 +114,29 @@ class FolderAdaptorMoveItemTest {
   }
 
   @Test
+  void moveFolderItemNormalizesTrailingSlashTargetBeforeReResolve() throws Exception {
+    PSPathItem source = new PSPathItem();
+    source.setName("qa4601itm");
+    source.setPath("/Folders/$System$/Assets/src/qa4601itm");
+    when(pathService.find("/Folders/$System$/Assets/src/qa4601itm")).thenReturn(source);
+    PSPathItem moved = new PSPathItem();
+    moved.setName("qa4601itm");
+    moved.setPath("/Folders/$System$/Assets/dst/qa4601itm");
+    when(pathService.find("/Folders/$System$/Assets/dst/qa4601itm")).thenReturn(moved);
+
+    assertDoesNotThrow(
+        () ->
+            adaptor.moveFolderItem(
+                base,
+                "/Folders/$System$/Assets/src/qa4601itm",
+                "/Folders/$System$/Assets/dst/"));
+
+    // Issue #8153: the target re-resolve must join CMS logical segments with a
+    // single "/" even when the caller passes a trailing-slash target folder.
+    verify(pathService).find("/Folders/$System$/Assets/dst/qa4601itm");
+  }
+
+  @Test
   void moveFolderItemThrowsNotAuthorizedWhenUserIsNotAdmin() throws Exception {
     when(userService.isAdminUser("admin1")).thenReturn(false);
     assertThrows(

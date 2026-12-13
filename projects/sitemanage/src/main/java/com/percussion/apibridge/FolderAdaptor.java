@@ -17,6 +17,7 @@
 
 package com.percussion.apibridge;
 
+import static com.percussion.share.dao.PSFolderPathUtils.concatPath;
 import static com.percussion.webservices.PSWebserviceUtils.getItemSummary;
 import static com.percussion.webservices.PSWebserviceUtils.isItemCheckedOutToUser;
 import static org.apache.commons.lang3.StringUtils.isEmpty;
@@ -269,7 +270,7 @@ public class FolderAdaptor implements IFolderAdaptor {
 
       pathUtilsPath = pathItem.getFolderPath();
       if (pathUtilsPath == null && CollectionUtils.isNotEmpty(pathItem.getFolderPaths())) {
-        fullPath = pathItem.getFolderPaths().get(0) + "/" + pathItem.getName();
+        fullPath = joinLogicalPath(pathItem.getFolderPaths().get(0), pathItem.getName());
         pathUtilsPath = StringUtils.substringAfter(fullPath, "/");
       } else {
         fullPath = "/" + pathUtilsPath;
@@ -530,7 +531,8 @@ public class FolderAdaptor implements IFolderAdaptor {
           String templateName = template.getName();
 
           sectionInfo.setTemplateName(templateName);
-          String landingPagePath = landingPage.getFolderPath() + "/" + landingPage.getName();
+          String landingPagePath =
+              joinLogicalPath(landingPage.getFolderPath(), landingPage.getName());
           LinkRef linkRef = new LinkRef();
           linkRef.setName(landingPage.getName());
 
@@ -654,7 +656,7 @@ public class FolderAdaptor implements IFolderAdaptor {
 
     pathUtilsPath = pathItem.getFolderPath();
     if (pathUtilsPath == null && CollectionUtils.isNotEmpty(pathItem.getFolderPaths())) {
-      fullPath = pathItem.getFolderPaths().get(0) + "/" + pathItem.getName();
+      fullPath = joinLogicalPath(pathItem.getFolderPaths().get(0), pathItem.getName());
       pathUtilsPath = StringUtils.substringAfter(fullPath, "/");
     } else {
       if (pathUtilsPath != null && !pathUtilsPath.startsWith("//")) fullPath = "/" + pathUtilsPath;
@@ -742,7 +744,7 @@ public class FolderAdaptor implements IFolderAdaptor {
 
         if (foundPage) {
           PSPathItem pathItem =
-              pathService.find(StringUtils.substring(folderPath + "/" + reqName, 1));
+              pathService.find(StringUtils.substring(joinLogicalPath(folderPath, reqName), 1));
           navSrv.addLandingPageToNavnode(
               idMapper.getGuid(pathItem.getId()), sectionId, asmBridge.getDispatchTemplate());
         } else {
@@ -849,7 +851,7 @@ public class FolderAdaptor implements IFolderAdaptor {
       name = landingName;
     }
     // CMS-3210 - NC
-    boolean exists = checkIfPageExists(folderPath + "/" + name);
+    boolean exists = checkIfPageExists(joinLogicalPath(folderPath, name));
 
     String templateId = getTemplateIdForName(sectionInfo.getTemplateName(), siteName);
 
@@ -1045,7 +1047,7 @@ public class FolderAdaptor implements IFolderAdaptor {
     if (!type.equalsIgnoreCase(PSSectionTypeEnum.sectionlink.name())) {
       Folder subFolder = new Folder();
       subFolder.setSiteName(folder.getSiteName());
-      subFolder.setPath(folder.getPath() + "/" + folder.getName());
+      subFolder.setPath(joinLogicalPath(folder.getPath(), folder.getName()));
       subFolder.setName(name);
 
       String wf = folder.getWorkflow();
@@ -1420,7 +1422,7 @@ public class FolderAdaptor implements IFolderAdaptor {
 
       PSPathItem targetPathItem = null;
       try {
-        targetPathItem = pathService.find(targetFolderPath + "/" + folderPathItem.getName());
+        targetPathItem = pathService.find(joinLogicalPath(targetFolderPath, folderPathItem.getName()));
       } catch (PSParametersValidationException e) {
         throw new FolderNotFoundException();
       } catch (PSPathNotFoundServiceException e) {
@@ -2019,6 +2021,28 @@ public class FolderAdaptor implements IFolderAdaptor {
     // mkd-code-review[paths.hardcoded_sep]: adjudicated intentional (issue #6257) —
     // slashes join the CMS finder path (/Recycling/...), not an OS path.
     return "/Recycling" + rest + "/" + leaf + "/";
+  }
+
+  /**
+   * Joins two CMS repository logical path segments with the canonical {@code "/"} separator
+   * (#8153). Unlike a raw {@code + "/" +} join this collapses a duplicate separator at the joint,
+   * and unlike {@link com.percussion.share.dao.PSFolderPathUtils#concatPath} it tolerates a
+   * blank parent: top-level site folders legitimately carry an empty path (see {@code UrlParts}),
+   * which used to string-concat to a leading-slash {@code "/name"} (a latent double-slash in
+   * {@code createSubSection}) and must not throw.
+   *
+   * @param parent CMS logical parent path, may be blank for top-level folders
+   * @param child single logical segment name, may be {@code null}
+   * @return the joined logical path, never {@code null}
+   */
+  static String joinLogicalPath(String parent, String child) {
+    if (StringUtils.isBlank(parent)) {
+      return StringUtils.defaultString(child);
+    }
+    if (StringUtils.isBlank(child)) {
+      return parent;
+    }
+    return concatPath(parent, child);
   }
 
   /**
