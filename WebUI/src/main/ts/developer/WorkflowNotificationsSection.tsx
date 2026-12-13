@@ -15,7 +15,7 @@
  * limitations under the License.
  */
 
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import { isApiError } from "../api/client";
 import {
   NOTIFICATION_STATE_ROLE_TYPES,
@@ -148,6 +148,14 @@ export function WorkflowNotificationsSection({
   const [attachTo, setAttachTo] = useState("");
   const [attachCc, setAttachCc] = useState("");
 
+  // Tracks the workflow this instance currently shows so a mutation that settles after the parent
+  // switches workflows cannot write its result into the newly selected workflow's state. Assigning
+  // during render (not in an effect) closes the microtask window between the prop change and the
+  // effect flush that a stale promise could otherwise fall into.
+  const nameRef = useRef(name);
+  nameRef.current = name;
+  const isCurrentWorkflow = (requestedName: string) => nameRef.current === requestedName;
+
   // Hidden until the graph resolves so a packaged workflow never flashes writable controls; a
   // failed graph load also keeps them hidden (the server still enforces 403).
   const locked = readOnly || graph === null || graph.packaged === true;
@@ -267,19 +275,27 @@ export function WorkflowNotificationsSection({
     if (!selected) {
       return;
     }
+    const requestedName = name;
     setAttachmentsLoading(true);
     try {
       const list = await listWorkflowTransitionNotifications(
-        name,
+        requestedName,
         selected.from,
         selected.label,
         selected.to || undefined,
       );
+      if (!isCurrentWorkflow(requestedName)) {
+        return;
+      }
       setAttachments(list.notifications ?? []);
     } catch (err) {
-      setAttachError(panelErrMsg(err, DEV_MSG.WF_NOTIF_TRANSITION_LOAD_ERROR));
+      if (isCurrentWorkflow(requestedName)) {
+        setAttachError(panelErrMsg(err, DEV_MSG.WF_NOTIF_TRANSITION_LOAD_ERROR));
+      }
     } finally {
-      setAttachmentsLoading(false);
+      if (isCurrentWorkflow(requestedName)) {
+        setAttachmentsLoading(false);
+      }
     }
   };
 
@@ -288,27 +304,45 @@ export function WorkflowNotificationsSection({
       setError(DEV_MSG.WF_NOTIF_SUBJECT_REQUIRED);
       return;
     }
+    const requestedName = name;
     setBusy(true);
     setError(null);
     setNotice(null);
     try {
       const body = writeBody(subjectDraft, descriptionDraft, bodyDraft);
       if (editingId == null) {
-        await createWorkflowNotificationDef(name, body);
+        await createWorkflowNotificationDef(requestedName, body);
+        if (!isCurrentWorkflow(requestedName)) {
+          return;
+        }
         setNotice(DEV_MSG.WF_NOTIF_CREATED);
       } else {
-        await updateWorkflowNotificationDef(name, editingId, body);
+        await updateWorkflowNotificationDef(requestedName, editingId, body);
+        if (!isCurrentWorkflow(requestedName)) {
+          return;
+        }
         setNotice(DEV_MSG.WF_NOTIF_UPDATED);
       }
-      setDefs(await listWorkflowNotificationDefs(name));
+      const refreshed = await listWorkflowNotificationDefs(requestedName);
+      if (!isCurrentWorkflow(requestedName)) {
+        return;
+      }
+      setDefs(refreshed);
       if (editingId != null) {
         await reloadAttachments();
+        if (!isCurrentWorkflow(requestedName)) {
+          return;
+        }
       }
       setEditorOpen(false);
       setEditingId(null);
     } catch (err) {
-      setError(mutationError(err, DEV_MSG.WF_NOTIF_ERROR));
+      if (isCurrentWorkflow(requestedName)) {
+        setError(mutationError(err, DEV_MSG.WF_NOTIF_ERROR));
+      }
     } finally {
+      // busy always clears: this handler's mutation is the one that set it, and the response is
+      // irrelevant to whichever workflow is selected now.
       setBusy(false);
     }
   };
@@ -317,23 +351,34 @@ export function WorkflowNotificationsSection({
     if (pendingDelete == null) {
       return;
     }
+    const requestedName = name;
+    const targetId = pendingDelete;
     setBusy(true);
     setError(null);
     setNotice(null);
     try {
-      await deleteWorkflowNotificationDef(name, pendingDelete);
-      setDefs(await listWorkflowNotificationDefs(name));
-      setAttachments((rows) => rows.filter((row) => row.notificationId !== pendingDelete));
-      if (String(pendingDelete) === attachDefId) {
+      await deleteWorkflowNotificationDef(requestedName, targetId);
+      if (!isCurrentWorkflow(requestedName)) {
+        return;
+      }
+      const refreshed = await listWorkflowNotificationDefs(requestedName);
+      if (!isCurrentWorkflow(requestedName)) {
+        return;
+      }
+      setDefs(refreshed);
+      setAttachments((rows) => rows.filter((row) => row.notificationId !== targetId));
+      if (String(targetId) === attachDefId) {
         setAttachDefId("");
       }
-      if (editingId === pendingDelete) {
+      if (editingId === targetId) {
         setEditorOpen(false);
         setEditingId(null);
       }
       setNotice(DEV_MSG.WF_NOTIF_DELETED);
     } catch (err) {
-      setError(mutationError(err, DEV_MSG.WF_NOTIF_DELETE_ERROR));
+      if (isCurrentWorkflow(requestedName)) {
+        setError(mutationError(err, DEV_MSG.WF_NOTIF_DELETE_ERROR));
+      }
     } finally {
       // Close the modal on every path so a failed delete does not leave it over the alert.
       setPendingDelete(null);
@@ -352,12 +397,13 @@ export function WorkflowNotificationsSection({
       );
       return;
     }
+    const requestedName = name;
     setBusy(true);
     setAttachError(null);
     setNotice(null);
     try {
       const list = await setWorkflowTransitionNotification(
-        name,
+        requestedName,
         selected.from,
         selected.label,
         {
@@ -368,10 +414,15 @@ export function WorkflowNotificationsSection({
         },
         selected.to || undefined,
       );
+      if (!isCurrentWorkflow(requestedName)) {
+        return;
+      }
       setAttachments(list.notifications ?? []);
       setNotice(DEV_MSG.WF_NOTIF_ATTACHED);
     } catch (err) {
-      setAttachError(mutationError(err, DEV_MSG.WF_NOTIF_ATTACH_ERROR));
+      if (isCurrentWorkflow(requestedName)) {
+        setAttachError(mutationError(err, DEV_MSG.WF_NOTIF_ATTACH_ERROR));
+      }
     } finally {
       setBusy(false);
     }
@@ -381,21 +432,27 @@ export function WorkflowNotificationsSection({
     if (!selected || notificationId == null) {
       return;
     }
+    const requestedName = name;
     setBusy(true);
     setAttachError(null);
     setNotice(null);
     try {
       const list = await removeWorkflowTransitionNotification(
-        name,
+        requestedName,
         notificationId,
         selected.from,
         selected.label,
         selected.to || undefined,
       );
+      if (!isCurrentWorkflow(requestedName)) {
+        return;
+      }
       setAttachments(list.notifications ?? []);
       setNotice(DEV_MSG.WF_NOTIF_DETACHED);
     } catch (err) {
-      setAttachError(mutationError(err, DEV_MSG.WF_NOTIF_DETACH_ERROR));
+      if (isCurrentWorkflow(requestedName)) {
+        setAttachError(mutationError(err, DEV_MSG.WF_NOTIF_DETACH_ERROR));
+      }
     } finally {
       setBusy(false);
     }
@@ -409,6 +466,19 @@ export function WorkflowNotificationsSection({
     setAttachType(row.stateRoleRecipientType ?? "NO_STATE_RECIPIENTS");
     setAttachTo((row.recipients ?? []).join(", "));
     setAttachCc((row.ccRecipients ?? []).join(", "));
+    setAttachError(null);
+  };
+
+  /**
+   * Clears the attach form. Draft values were typed for one transition, so switching the selected
+   * transition (or clearing the selection) must not carry them into the next Attach action. This is
+   * display state only — no write happens without an explicit Attach click.
+   */
+  const clearAttachDraft = () => {
+    setAttachDefId("");
+    setAttachType("NO_STATE_RECIPIENTS");
+    setAttachTo("");
+    setAttachCc("");
     setAttachError(null);
   };
 
@@ -587,7 +657,7 @@ export function WorkflowNotificationsSection({
             disabled={busy}
             onChange={(ev) => {
               setNotice(null);
-              setAttachError(null);
+              clearAttachDraft();
               setSelectedKey(ev.target.value);
             }}
           >

@@ -72,6 +72,26 @@ const graph = {
   ],
 };
 
+const otherDefs = [
+  { notificationId: 9, description: "Other def", subject: "Other subject", body: "Other body" },
+];
+
+const otherGraph = {
+  workflowName: "Other workflow",
+  packaged: false,
+  nodes: [{ name: "Draft" }],
+  edges: [],
+};
+
+/** Resolves a promise from the test body so a mutation can be held in flight across a switch. */
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>((res) => {
+    resolve = res;
+  });
+  return { promise, resolve };
+}
+
 describe("WorkflowNotificationsSection", () => {
   beforeEach(() => {
     (window as unknown as { I18N?: { message: (k: string) => string } }).I18N = {
@@ -318,6 +338,130 @@ describe("WorkflowNotificationsSection", () => {
     await waitFor(() => {
       expect(screen.getByTestId("developer-wf-notif-transition-empty")).toBeTruthy();
     });
+  });
+
+  it("clears the attach draft when the selected transition changes", async () => {
+    render(<WorkflowNotificationsSection name="Nightly QA" />);
+    await waitFor(() => screen.getByTestId("developer-wf-notif-transition-select"));
+    const transitionSelect = screen.getByTestId(
+      "developer-wf-notif-transition-select",
+    ) as HTMLSelectElement;
+    fireEvent.change(transitionSelect, { target: { value: "Draft\u0000Submit\u0000Review" } });
+    await waitFor(() => screen.getByTestId("developer-wf-notif-attach-def"));
+    fireEvent.change(screen.getByTestId("developer-wf-notif-attach-def"), {
+      target: { value: "5" },
+    });
+    fireEvent.change(screen.getByTestId("developer-wf-notif-attach-type"), {
+      target: { value: "TO_STATE_RECIPIENTS" },
+    });
+    fireEvent.change(screen.getByTestId("developer-wf-notif-attach-to"), {
+      target: { value: "a@example.com" },
+    });
+    fireEvent.change(screen.getByTestId("developer-wf-notif-attach-cc"), {
+      target: { value: "cc@example.com" },
+    });
+
+    fireEvent.change(transitionSelect, { target: { value: "Draft\u0000Send back\u0000Review" } });
+
+    await waitFor(() => {
+      expect(
+        (screen.getByTestId("developer-wf-notif-attach-def") as HTMLSelectElement).value,
+      ).toBe("");
+    });
+    expect(
+      (screen.getByTestId("developer-wf-notif-attach-type") as HTMLSelectElement).value,
+    ).toBe("NO_STATE_RECIPIENTS");
+    expect(
+      (screen.getByTestId("developer-wf-notif-attach-to") as HTMLInputElement).value,
+    ).toBe("");
+    expect(
+      (screen.getByTestId("developer-wf-notif-attach-cc") as HTMLInputElement).value,
+    ).toBe("");
+    // Clearing drafts is display-only: no write happens without an explicit Attach.
+    expect(setAttachment).not.toHaveBeenCalled();
+  });
+
+  it("drops a definition save that settles after the workflow switches", async () => {
+    const pending = deferred<{ notificationId: number }>();
+    updateDef.mockReturnValue(pending.promise);
+    getGraph.mockImplementation((requested: string) =>
+      Promise.resolve(requested === "Nightly QA" ? graph : otherGraph),
+    );
+    listDefs.mockImplementation((requested: string) =>
+      Promise.resolve(requested === "Nightly QA" ? defs : otherDefs),
+    );
+    const { rerender } = render(<WorkflowNotificationsSection name="Nightly QA" />);
+    await waitFor(() => screen.getByTestId("developer-wf-notif-edit-0"));
+    fireEvent.click(screen.getByTestId("developer-wf-notif-edit-0"));
+    fireEvent.change(screen.getByTestId("developer-wf-notif-subject"), {
+      target: { value: "Updated subject" },
+    });
+    fireEvent.click(screen.getByTestId("developer-wf-notif-save"));
+    await waitFor(() =>
+      expect(updateDef).toHaveBeenCalledWith(
+        "Nightly QA",
+        5,
+        expect.objectContaining({ subject: "Updated subject" }),
+      ),
+    );
+
+    rerender(<WorkflowNotificationsSection name="Other workflow" />);
+    await waitFor(() => expect(getGraph).toHaveBeenCalledWith("Other workflow"));
+
+    pending.resolve({ notificationId: 5 });
+    // The add button is disabled while busy, so it only becomes enabled once the stale handler's
+    // finally has run — proving the late response was processed before these assertions.
+    await waitFor(() => expect(screen.getByTestId("developer-wf-notif-add")).toBeEnabled());
+
+    expect(screen.queryByTestId("developer-wf-notif-notice")).toBeNull();
+    expect(screen.getByTestId("developer-wf-notif-row-0").textContent).toContain("Other def");
+  });
+
+  it("drops an attach result that settles after the workflow switches", async () => {
+    const pending = deferred<{ notifications: Array<Record<string, unknown>> }>();
+    setAttachment.mockReturnValue(pending.promise);
+    getGraph.mockImplementation((requested: string) =>
+      Promise.resolve(requested === "Nightly QA" ? graph : otherGraph),
+    );
+    listDefs.mockImplementation((requested: string) =>
+      Promise.resolve(requested === "Nightly QA" ? defs : otherDefs),
+    );
+    const { rerender } = render(<WorkflowNotificationsSection name="Nightly QA" />);
+    await waitFor(() => screen.getByTestId("developer-wf-notif-transition-select"));
+    fireEvent.change(screen.getByTestId("developer-wf-notif-transition-select"), {
+      target: { value: "Draft\u0000Submit\u0000Review" },
+    });
+    await waitFor(() => screen.getByTestId("developer-wf-notif-attach-def"));
+    fireEvent.change(screen.getByTestId("developer-wf-notif-attach-def"), {
+      target: { value: "5" },
+    });
+    fireEvent.click(screen.getByTestId("developer-wf-notif-attach"));
+    await waitFor(() =>
+      expect(setAttachment).toHaveBeenCalledWith(
+        "Nightly QA",
+        "Draft",
+        "Submit",
+        expect.objectContaining({ notificationId: 5 }),
+        "Review",
+      ),
+    );
+
+    rerender(<WorkflowNotificationsSection name="Other workflow" />);
+    await waitFor(() => expect(getGraph).toHaveBeenCalledWith("Other workflow"));
+
+    pending.resolve({
+      notifications: [
+        {
+          notificationId: 5,
+          description: "Notify editors",
+          stateRoleRecipientType: "NO_STATE_RECIPIENTS",
+        },
+      ],
+    });
+    await waitFor(() => expect(screen.getByTestId("developer-wf-notif-add")).toBeEnabled());
+
+    expect(screen.queryByTestId("developer-wf-notif-notice")).toBeNull();
+    expect(screen.queryAllByTestId(/developer-wf-notif-attached-/)).toHaveLength(0);
   });
 
   it("keeps packaged workflows read-only", async () => {
