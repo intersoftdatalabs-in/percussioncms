@@ -73,3 +73,55 @@ Local verification: `npx tsc --noEmit` passed with 0 errors, and `vitest` passed
 
 5. **`[NON-BLOCKING]` [modules/perc-qa-automation/frontend/tests/explorer-drag-drop.spec.js:552](repo:/modules/perc-qa-automation/frontend/tests/explorer-drag-drop.spec.js#L552) — Vacuous intermediate assertion**
    - `expect(diag).toContain("dropped=")` always passes because the evaluated callback returns `` `dropped=${dropped}` ``. Prefer `expect(diag).toBe("dropped=false")` (confirming `preventDefault()` ran); the subsequent banner and zero-mutation assertions already cover the user-visible behavior.
+
+---
+
+## C5 completion re-review (2026-12-13, seat night-lane-a, head 459976ad9f)
+
+Static re-run on the pushed branch (base origin/main = 7ba41f0d80, no base delta, no rebase):
+
+## Summary
+
+Machine analysis found **1** finding(s), **0** blocking bug(s). LLM skipped (machine_only_mode)
+
+## Scope
+
+- Base: origin/main
+- Head: HEAD
+- Files: 12 analyzed
+- In-diff: 0 finding(s); preexisting: 1
+- Persona: erlang 0.1.1
+- Persona source: ~/.local/share/mkd/agents/erlang
+
+## Recommendation
+
+approve
+
+## Gate
+
+- Blocking bugs: 0
+- May commit/push: yes
+
+## Issues
+
+### Issue 1 -- Severity: suggestion
+
+- File: WebUI/src/main/ts/contentExplorer/ExplorerTree.tsx:858 (preexisting)
+- Rule: `complexity.cognitive`
+- Tool: `arborist-metrics`
+- Description: Function `ExplorerTreeNodeView` cognitive=25 (max 20), cyclomatic=20 (max 20)
+- Suggestion: Extract helpers, reduce nesting, use guard clauses (see CODE_STANDARDS).
+- Status: open
+
+> Tip: To suppress false positives, add `// mkd-code-review[<rule_id>] <reason>` (e.g. `// mkd-code-review[paths.hardcoded_sep] web url join`) or `// codeql[<rule_id>] <reason>` on or above the line, or add an entry in `.mkd-code-review.toml`.
+
+### LLM review (agy / gemini-pro-orchestrator-neon)
+
+**Verdict:** `no actionable regressions` (0 `[BLOCK]` findings).
+
+Verified locally: `npx tsc --noEmit` passed with 0 errors, and Vitest passed all 40 tests across [explorerDragDrop.test.ts](repo:/WebUI/src/test/ts/contentExplorer/explorerDragDrop.test.ts), [ContentExplorerShell.dragDrop.test.tsx](repo:/WebUI/src/test/ts/contentExplorer/ContentExplorerShell.dragDrop.test.tsx), and [intersoftTheme.test.ts](repo:/WebUI/src/test/ts/ui-themes/intersoft/intersoftTheme.test.ts).
+
+### Findings
+
+1. **`[NON-BLOCKING]`** [modules/perc-qa-automation/frontend/tests/explorer-drag-drop.spec.js:552](repo:/modules/perc-qa-automation/frontend/tests/explorer-drag-drop.spec.js#L552) — Intermediate `diag` assertion is tautological (`expect(diag).toMatch(/^dropped=(true|false)$/)` always passes because `dispatchEvent()` returns a boolean). Asserting `expect(diag).toBe("dropped=false")` would verify `preventDefault()` ran, though the subsequent banner (`data-outcome="none"`, `/Nothing to drop/`) and `expect(mutations).toEqual([])` assertions already verify the drop handler's user-visible behavior.
+2. **`[NON-BLOCKING]`** [WebUI/src/main/ts/contentExplorer/DetailList.tsx:1126-1137](repo:/WebUI/src/main/ts/contentExplorer/DetailList.tsx#L1126-L1137) — The new unparseable-drop fallback in `fireDetailDrop` mirrors `fireTreeDrop` in [ExplorerTree.tsx:936-947](repo:/WebUI/src/main/ts/contentExplorer/ExplorerTree.tsx#L936-L947), but the new component and Playwright tests only exercise the tree drop target; adding a list-row unparseable drop case would cover both surfaces directly.
