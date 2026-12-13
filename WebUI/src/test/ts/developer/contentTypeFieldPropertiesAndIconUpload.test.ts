@@ -15,6 +15,8 @@
  */
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import React from "react";
+import { cleanup, render, screen } from "@testing-library/react";
 import { uploadContentTypeIcon } from "../../../main/ts/api/developer/contentTypesApi";
 import { normalizeContentTypeFields } from "../../../main/ts/api/developer/contentTypeLists";
 import {
@@ -157,9 +159,19 @@ describe("CD-11 safeContentTypeIconPreviewSrc", () => {
 });
 
 describe("#8109 SpecifiedContentTypeIconPreview", () => {
-  it("renders a non-requesting badge carrying the file name (no fetch, no img)", async () => {
-    const { render, screen } = await import("@testing-library/react");
-    const React = (await import("react")).default;
+  // Each render below mounts a badge carrying data-testid
+  // "developer-ct-icon-preview" into the shared document. Unmount between
+  // tests so getByTestId stays unique (#8142: dynamic
+  // `await import("@testing-library/react")` inside the test body binds a
+  // lazily-initialized RTL copy whose auto-cleanup never fires for these
+  // mounts, so badges accumulated across tests and getByTestId threw
+  // "Found multiple elements"). Static top-level import + explicit cleanup
+  // matches every other developer spec (e.g. PipelinesCrudPagerCache).
+  afterEach(() => {
+    cleanup();
+  });
+
+  it("renders a non-requesting badge carrying the file name (no fetch, no img)", () => {
     const fetchMock = vi.fn();
     const originalFetch = globalThis.fetch;
     globalThis.fetch = fetchMock as unknown as typeof fetch;
@@ -185,9 +197,7 @@ describe("#8109 SpecifiedContentTypeIconPreview", () => {
     }
   });
 
-  it("decodes percent-escaped file names from safeContentTypeIconPreviewSrc", async () => {
-    const { render, screen } = await import("@testing-library/react");
-    const React = (await import("react")).default;
+  it("decodes percent-escaped file names from safeContentTypeIconPreviewSrc", () => {
     const src = safeContentTypeIconPreviewSrc("my icon.png");
     expect(src).toBe("/Rhythmyx/rx_resources/images/ContentTypeIcons/my%20icon.png");
 
@@ -202,10 +212,7 @@ describe("#8109 SpecifiedContentTypeIconPreview", () => {
     expect(badge.textContent).toBe("png");
   });
 
-  it("falls back to the raw segment when decoding throws", async () => {
-    const { render, screen } = await import("@testing-library/react");
-    const React = (await import("react")).default;
-
+  it("falls back to the raw segment when decoding throws", () => {
     render(
       React.createElement(SpecifiedContentTypeIconPreview, {
         src: "/Rhythmyx/rx_resources/images/ContentTypeIcons/%E0%A4%A.png",
