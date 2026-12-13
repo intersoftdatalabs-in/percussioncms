@@ -1406,16 +1406,25 @@ export type WorkflowTransitionNotificationWriteBody = {
   ccRecipients?: string[];
 };
 
+/**
+ * Normalizes a REST list field. Single-element lists serialize as one object on this surface,
+ * so treat an object as a one-item list.
+ */
+function singleOrArray(value: unknown): Record<string, unknown>[] {
+  if (Array.isArray(value)) {
+    return value
+      .map((row) => asJsonRecord(row))
+      .filter((row): row is Record<string, unknown> => row != null);
+  }
+  // Single-element lists serialize as one object on this REST surface, not a one-item array.
+  const one = asJsonRecord(value);
+  return one != null ? [one] : [];
+}
+
 function unwrapNotificationDefList(payload: unknown): WorkflowNotificationDef[] {
   const raw = asJsonRecord(payload) ?? {};
   const wrapped = asJsonRecord(raw.WorkflowNotificationDefList) ?? raw;
-  const rows = wrapped.notifications;
-  if (!Array.isArray(rows)) {
-    return [];
-  }
-  return rows
-    .map((row) => asJsonRecord(row))
-    .filter((row): row is Record<string, unknown> => row != null)
+  return singleOrArray(wrapped.notifications)
     .map((row) => ({
       notificationId:
         typeof row.notificationId === "number" ? row.notificationId : Number(row.notificationId),
@@ -1439,6 +1448,10 @@ function unwrapNotificationDef(payload: unknown): WorkflowNotificationDef {
 }
 
 function stringList(value: unknown): string[] {
+  // Single-element string lists serialize as one string on this REST surface.
+  if (typeof value === "string") {
+    return value.trim().length > 0 ? [value.trim()] : [];
+  }
   if (!Array.isArray(value)) {
     return [];
   }
@@ -1450,14 +1463,11 @@ function unwrapTransitionNotificationList(
 ): WorkflowTransitionNotificationList {
   const raw = asJsonRecord(payload) ?? {};
   const obj = asJsonRecord(raw.WorkflowTransitionNotificationList) ?? raw;
-  const rows = Array.isArray(obj.notifications) ? obj.notifications : [];
   return {
     from: typeof obj.from === "string" ? obj.from : undefined,
     label: typeof obj.label === "string" ? obj.label : undefined,
     to: typeof obj.to === "string" ? obj.to : undefined,
-    notifications: rows
-      .map((row) => asJsonRecord(row))
-      .filter((row): row is Record<string, unknown> => row != null)
+    notifications: singleOrArray(obj.notifications)
       .map((row) => ({
         notificationId:
           typeof row.notificationId === "number" ? row.notificationId : Number(row.notificationId),

@@ -102,7 +102,7 @@ function transitionNotificationsUrl(name, edge) {
 
 function unwrapDefList(body) {
   const wrapped = body && body.WorkflowNotificationDefList ? body.WorkflowNotificationDefList : body || {};
-  return Array.isArray(wrapped.notifications) ? wrapped.notifications : [];
+  return listOrSingle(wrapped.notifications);
 }
 
 function unwrapDef(body) {
@@ -114,7 +114,22 @@ function unwrapAttachments(body) {
     body && body.WorkflowTransitionNotificationList
       ? body.WorkflowTransitionNotificationList
       : body || {};
-  return Array.isArray(wrapped.notifications) ? wrapped.notifications : [];
+  const rows = listOrSingle(wrapped.notifications);
+  return rows;
+}
+
+function listOrSingle(value) {
+  if (Array.isArray(value)) {
+    return value;
+  }
+  return value && typeof value === "object" ? [value] : [];
+}
+
+function stringList(value) {
+  if (typeof value === "string") {
+    return value.trim() ? [value.trim()] : [];
+  }
+  return Array.isArray(value) ? value.filter((item) => typeof item === "string") : [];
 }
 
 function regularEdgeFromGraph(body) {
@@ -181,9 +196,13 @@ test.describe("Developer workflow notifications (#8122)", () => {
 
       await page.locator('[data-testid="developer-wf-tab-notifications"]').click();
       await expect(page.locator('[data-testid="developer-wf-notif-section"]')).toBeVisible();
-      await expect(page.locator('[data-testid="developer-wf-notif-row-0"]')).toContainText(
-        "Seeded definition",
-      );
+      // A created workflow copies the base workflow's stock definitions, so address rows by text.
+      const defsBefore = await definitionList(request, name);
+      await expect(
+        page
+          .locator('[data-testid^="developer-wf-notif-row-"]')
+          .filter({ hasText: "Seeded definition" }),
+      ).toBeVisible({ timeout: 30_000 });
 
       // Create a second definition through the UI.
       await page.locator('[data-testid="developer-wf-notif-add"]').click();
@@ -197,19 +216,20 @@ test.describe("Developer workflow notifications (#8122)", () => {
         /created/i,
         { timeout: 30_000 },
       );
-      await expect(page.locator('[data-testid="developer-wf-notif-row-1"]')).toContainText(
-        "UI definition",
-      );
+      const uiRow = page
+        .locator('[data-testid^="developer-wf-notif-row-"]')
+        .filter({ hasText: "UI definition" });
+      await expect(uiRow).toBeVisible({ timeout: 30_000 });
 
       let defs = await definitionList(request, name);
-      expect(defs.length).toBe(2);
+      expect(defs.length).toBe(defsBefore.length + 1);
       const uiDef = defs.find((def) => def.description === "UI definition");
       expect(uiDef, "created definition is persisted").toBeTruthy();
       expect(uiDef.subject).toBe("UI subject");
       expect(uiDef.body).toBe("UI body");
 
       // Edit the UI definition subject.
-      await page.locator('[data-testid="developer-wf-notif-edit-1"]').click();
+      await uiRow.locator('[data-testid^="developer-wf-notif-edit-"]').click();
       await page
         .locator('[data-testid="developer-wf-notif-subject"]')
         .fill("UI subject edited");
@@ -245,18 +265,25 @@ test.describe("Developer workflow notifications (#8122)", () => {
         /attached/i,
         { timeout: 30_000 },
       );
-      await expect(page.locator('[data-testid="developer-wf-notif-attached-0"]')).toContainText(
-        "Seeded definition",
-      );
+      await expect(
+        page
+          .locator('[data-testid^="developer-wf-notif-attached-"]')
+          .filter({ hasText: "Seeded definition" }),
+      ).toBeVisible({ timeout: 30_000 });
 
       const attachedRes = await request.get(transitionNotificationsUrl(name, edge), { headers });
       expect(attachedRes.status()).toBe(200);
       const attached = unwrapAttachments(await attachedRes.json());
-      expect(attached.length).toBe(1);
-      expect(attached[0].notificationId).toBe(seededDef.notificationId);
-      expect(attached[0].stateRoleRecipientType).toBe("TO_AND_FROM_STATE_RECIPIENTS");
-      expect(attached[0].recipients).toEqual(["first@example.com", "second@example.com"]);
-      expect(attached[0].ccRecipients).toEqual(["cc@example.com"]);
+      const attachedSeeded = attached.find(
+        (row) => row.notificationId === seededDef.notificationId,
+      );
+      expect(attachedSeeded, "seeded definition is attached").toBeTruthy();
+      expect(attachedSeeded.stateRoleRecipientType).toBe("TO_AND_FROM_STATE_RECIPIENTS");
+      expect(stringList(attachedSeeded.recipients)).toEqual([
+        "first@example.com",
+        "second@example.com",
+      ]);
+      expect(stringList(attachedSeeded.ccRecipients)).toEqual(["cc@example.com"]);
 
       // Full reload keeps both definitions and the assignment.
       await page.locator('[data-testid="developer-wf-back"]').click();
@@ -264,28 +291,35 @@ test.describe("Developer workflow notifications (#8122)", () => {
         .locator(catalogOpenByExactName("developer-wf-open", "data-wf-name", name))
         .click();
       await page.locator('[data-testid="developer-wf-tab-notifications"]').click();
-      await expect(page.locator('[data-testid="developer-wf-notif-row-1"]')).toContainText(
-        "UI definition",
-        { timeout: 30_000 },
-      );
+      await expect(
+        page
+          .locator('[data-testid^="developer-wf-notif-row-"]')
+          .filter({ hasText: "UI definition" }),
+      ).toBeVisible({ timeout: 30_000 });
       await page
         .locator('[data-testid="developer-wf-notif-transition-select"]')
         .selectOption(optionValue);
-      await expect(page.locator('[data-testid="developer-wf-notif-attached-0"]')).toContainText(
-        "Seeded definition",
-        { timeout: 30_000 },
-      );
+      const seededAttachmentRow = page
+        .locator('[data-testid^="developer-wf-notif-attached-"]')
+        .filter({ hasText: "Seeded definition" });
+      await expect(seededAttachmentRow).toBeVisible({ timeout: 30_000 });
 
-      // Detach and verify.
-      await page.locator('[data-testid="developer-wf-notif-detach-0"]').click();
+      // Detach and verify the seeded link is gone.
+      await seededAttachmentRow
+        .locator('[data-testid^="developer-wf-notif-detach-"]')
+        .click();
       await expect(page.locator('[data-testid="developer-wf-notif-notice"]')).toContainText(
         /detached/i,
         { timeout: 30_000 },
       );
-      await expect(page.locator('[data-testid="developer-wf-notif-transition-empty"]')).toBeVisible();
+      await expect(seededAttachmentRow).toHaveCount(0);
       const clearedRes = await request.get(transitionNotificationsUrl(name, edge), { headers });
       expect(clearedRes.status()).toBe(200);
-      expect(unwrapAttachments(await clearedRes.json())).toEqual([]);
+      expect(
+        unwrapAttachments(await clearedRes.json()).some(
+          (row) => row.notificationId === seededDef.notificationId,
+        ),
+      ).toBe(false);
 
       // Re-attach, then delete the definition from the UI: it detaches everywhere.
       const reattach = await request.put(transitionNotificationsUrl(name, edge), {
@@ -298,7 +332,11 @@ test.describe("Developer workflow notifications (#8122)", () => {
         },
       });
       expect(reattach.status(), await reattach.text()).toBe(200);
-      await page.locator('[data-testid="developer-wf-notif-delete-0"]').click();
+      await page
+        .locator('[data-testid^="developer-wf-notif-row-"]')
+        .filter({ hasText: "Seeded definition" })
+        .locator('[data-testid^="developer-wf-notif-delete-"]')
+        .click();
       await page.locator('[data-testid="developer-catalog-confirm-submit"]').click();
       await expect(page.locator('[data-testid="developer-wf-notif-notice"]')).toContainText(
         /deleted/i,
@@ -308,7 +346,11 @@ test.describe("Developer workflow notifications (#8122)", () => {
       expect(defs.some((def) => def.notificationId === seededDef.notificationId)).toBe(false);
       const afterDelete = await request.get(transitionNotificationsUrl(name, edge), { headers });
       expect(afterDelete.status()).toBe(200);
-      expect(unwrapAttachments(await afterDelete.json())).toEqual([]);
+      expect(
+        unwrapAttachments(await afterDelete.json()).some(
+          (row) => row.notificationId === seededDef.notificationId,
+        ),
+      ).toBe(false);
 
       // Contract negatives.
       const blankSubject = await request.post(`${workflowUrl(name)}/notifications`, {

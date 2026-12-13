@@ -148,7 +148,9 @@ export function WorkflowNotificationsSection({
   const [attachTo, setAttachTo] = useState("");
   const [attachCc, setAttachCc] = useState("");
 
-  const locked = readOnly || graph?.packaged === true || (graph === null && defsLoading);
+  // Hidden until the graph resolves so a packaged workflow never flashes writable controls; a
+  // failed graph load also keeps them hidden (the server still enforces 403).
+  const locked = readOnly || graph === null || graph.packaged === true;
   const transitions = useMemo(() => regularTransitions(graph), [graph]);
   const selected = useMemo(
     () => transitions.find((option) => option.key === selectedKey) ?? null,
@@ -169,6 +171,7 @@ export function WorkflowNotificationsSection({
     setAttachments([]);
     setSelectedKey("");
     setAttachDefId("");
+    setAttachType("NO_STATE_RECIPIENTS");
     setAttachTo("");
     setAttachCc("");
     setAttachError(null);
