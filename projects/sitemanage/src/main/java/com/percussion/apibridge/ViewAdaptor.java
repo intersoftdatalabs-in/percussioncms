@@ -637,6 +637,11 @@ public class ViewAdaptor implements IViewAdaptor {
       }
       return "sys_cxViews/" + page;
     }
+    // mkd-code-review[paths.hardcoded_sep]: adjudicated intentional (issue #8188,
+    // same as #6257/#8113) — slash joins the classic internal-request resource
+    // (app/page, consumed by PSServer.getInternalRequest), not an OS path. Both
+    // segments are pre-validated single segments (isSafeAppResourceSegment rejects
+    // "/" and "\"), so no separator normalization is needed.
     return app + "/" + page;
   }
 
