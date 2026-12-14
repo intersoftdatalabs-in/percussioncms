@@ -165,6 +165,115 @@ async function ensureInvokeResource(page) {
   return fallback;
 }
 
+test.describe("Developer Pipelines HTTP UPDATE resources (#8126 / parent #1690)", () => {
+  test(
+    "Admin saves a POST UPDATE tank, saves the update policy, and Test invoke runs the mutation",
+    { tag: ["@developer", "@pipelines", "@http-update"] },
+    async ({ page }) => {
+      test.setTimeout(180_000);
+      const { pageErrors, consoleErrors } = attachConsoleGuards(page);
+
+      await loginAsAdmin(page);
+      const appName = `e2eHttpUpd${Date.now()}`;
+      const created = await page.request.post(
+        `${BASE_URL}/Rhythmyx/services/pipelines`,
+        {
+          data: {
+            PipelineCreateRequest: {
+              name: appName,
+              description: "HTTP UPDATE E2E (#8126)",
+            },
+          },
+        },
+      );
+      expect(
+        created.status(),
+        `create application ${appName}: ${created.status()} ${await created.text()}`,
+      ).toBe(200);
+      try {
+        await openPipelinesCatalog(page);
+        await openPipelineDetail(page, appName);
+        await page.locator('[data-testid="developer-pipe-lock-edit"]').click();
+
+        // Resource name drives both the IO tab tank save and the Runtime invoke.
+        await page.locator('[data-testid="developer-pipe-tab-runtime"]').click();
+        await page
+          .locator('[data-testid="developer-pipe-invoke-resource"]')
+          .fill("orders");
+
+        await page.locator('[data-testid="developer-pipe-tab-io"]').click();
+        const method = page.locator('[data-testid="developer-pipe-http-method"]');
+        await expect(method).toBeVisible({ timeout: 15_000 });
+        await method.selectOption("POST");
+        await page
+          .locator('[data-testid="developer-pipe-http-url"]')
+          .fill(BUNDLED_FIXTURE);
+        const tankWait = page.waitForResponse(
+          (r) =>
+            /\/services\/pipelines\/[^/?#]+\/resources\/[^/?#]+\/backendTank(?:\?|$)/i.test(
+              r.url(),
+            ) && r.request().method() === "PUT",
+          { timeout: 45_000 },
+        );
+        await page.locator('[data-testid="developer-pipe-http-save"]').click();
+        const tankResp = await tankWait;
+        expect(tankResp.status(), `HTTP POST tank save ${tankResp.status()}`).toBe(200);
+        await expect(
+          page.locator('[data-testid="developer-pipe-http-notice"]'),
+        ).toBeVisible({ timeout: 15_000 });
+
+        // Update policy: allow insert on the same resource (empty key columns are valid).
+        await page.locator('[data-testid="developer-pipe-tab-processing"]').click();
+        await page.locator('[data-testid="developer-pipe-updater-allow-insert"]').check();
+        const updaterWait = page.waitForResponse(
+          (r) =>
+            /\/services\/pipelines\/[^/?#]+\/resources\/[^/?#]+\/updater(?:\?|$)/i.test(
+              r.url(),
+            ) && r.request().method() === "PUT",
+          { timeout: 45_000 },
+        );
+        await page.locator('[data-testid="developer-pipe-updater-save"]').click();
+        const updaterResp = await updaterWait;
+        expect(updaterResp.status(), `updater save ${updaterResp.status()}`).toBe(200);
+        await expect(
+          page.locator('[data-testid="developer-pipe-updater-notice"]'),
+        ).toBeVisible({ timeout: 15_000 });
+
+        // Runtime invoke executes the HTTP mutation against the bundled fixture.
+        await page.locator('[data-testid="developer-pipe-tab-runtime"]').click();
+        await page
+          .locator('[data-testid="developer-pipe-invoke-body"]')
+          .fill('{\n  "operation": "insert",\n  "rows": [ { "sku": "E2E-1" } ]\n}\n');
+        const executeWait = page.waitForResponse(
+          (r) =>
+            /\/services\/pipelines\/[^/?#]+\/resources\/[^/?#]+\/execute(?:\?|$)/i.test(
+              r.url(),
+            ) && r.request().method() === "POST",
+          { timeout: 45_000 },
+        );
+        await page.locator('[data-testid="developer-pipe-invoke-run"]').click();
+        const executeResp = await executeWait;
+        expect(executeResp.status(), `HTTP mutation execute ${executeResp.status()}`).toBe(
+          200,
+        );
+        const error = page.locator('[data-testid="developer-pipe-invoke-error"]');
+        await expect(error).toHaveCount(0);
+        const result = page.locator('[data-testid="developer-pipe-invoke-result"]');
+        await expect(result).toBeVisible({ timeout: 20_000 });
+        const text = (await result.innerText()).trim();
+        expect(text).toMatch(/"operation":\s*"http-insert"/);
+        expect(text).toMatch(/"affectedRows":\s*1/);
+
+        assertConsoleClean(pageErrors, consoleErrors);
+      } finally {
+        await page.request
+          .delete(`${BASE_URL}/Rhythmyx/services/pipelines/${encodeURIComponent(appName)}`)
+          .catch(() => undefined);
+      }
+    },
+  );
+});
+
 test.describe("Developer Pipelines HTTP execute (#4365 / Slice C)", () => {
   test(
     "Admin saves loopback HTTP tank, rejects cloud URL, Test invoke returns mapped rows",
