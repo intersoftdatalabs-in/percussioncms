@@ -19,9 +19,11 @@
  * Behavioral parity for the retained tnwinc htmldiff.js vendored cut
  * (issue #7378, parent audit #5627).
  *
- * The revision-compare surface (compare.jsp twins via
- * PercCompareService.js `htmldiff(page1, page2)`) keeps the vendored cut
- * under a recorded retain-with-provenance decision: the cut is
+ * The revision-compare surface (React Assembly Compare, #8117) does not use
+ * this cut; the retained vendored file (issue #7378, parent audit #5627) is
+ * still loaded by the legacy JSP common bundle. Historically compare.jsp
+ * twins called `htmldiff(page1, page2)`; that window is retired and the cut
+ * stays pinned under a recorded retain-with-provenance decision: the cut is
  * behaviorally identical to npm `htmldiff@0.0.4`'s `src/htmldiff.coffee`
  * (same lineage, MIT), while the npm tarball itself is unusable
  * (source-only CoffeeScript, broken `main`, `coffee-script: *` dep) and

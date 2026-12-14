@@ -21,6 +21,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import com.percussion.rest.assembly.AssemblyRevisionCompare;
 import com.percussion.rest.assembly.PreviewLocation;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
@@ -89,5 +90,29 @@ class AssemblyAdaptorTest {
         new AssemblyAdaptor("", id -> 1, () -> {}, () -> called[0] = true);
     adaptor.resetNavigation();
     assertTrue(called[0]);
+  }
+
+  @Test
+  void revisionCompare_delegatesToComparer() {
+    int[] seen = new int[4];
+    AssemblyAdaptor adaptor =
+        new AssemblyAdaptor(
+            "",
+            id -> 1,
+            () -> {},
+            () -> {},
+            (contentId, templateId, rev1, rev2) -> {
+              seen[0] = contentId;
+              seen[1] = templateId;
+              seen[2] = rev1;
+              seen[3] = rev2;
+              return new AssemblyRevisionCompare();
+            });
+    AssemblyRevisionCompare out = adaptor.revisionCompare(10, 20, 1, 2);
+    assertTrue(out != null);
+    assertEquals(10, seen[0]);
+    assertEquals(20, seen[1]);
+    assertEquals(1, seen[2]);
+    assertEquals(2, seen[3]);
   }
 }

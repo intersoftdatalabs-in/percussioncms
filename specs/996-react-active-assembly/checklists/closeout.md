@@ -26,7 +26,30 @@ deferred slices have since shipped to `main` and their issues are CLOSED:
 T011 box in `tasks.md` is ticked; closeout PR #6299 (merged 2026-11-13,
 `Fixes #6104`) closed #6104 — final verification recorded.
 
-## T012 — FR-008 Compare decision: DEFER (not built)
+## T012 — FR-008 Compare: BUILT 2026-12-14 (#8117)
+
+The earlier defer decision below is superseded. #8117 (parent #4530) built the
+Compare add-on as a fat vertical slice:
+
+- `rest` `GET /assembly/revision-compare?contentId=&templateId=&rev1=&rev2=`
+  (`AssemblyRevisionCompare` payload; distinct from
+  `/itemmanagement/item/compare`) + `IAssemblyAdaptor.revisionCompare`.
+- `projects/sitemanage` `AssemblyRevisionCompareBuilder`: editable field diff
+  (`PSItemRevisionCompare` reuse) plus per-slot contents loaded from the
+  revision-scoped Active Assembly relationships, with added/removed/moved ids,
+  plus the assembler render URL for each revision.
+- `WebUI` `AssemblyCompareHost` at `spa.jsp?entry=assembly&mode=compare`
+  (Fields / Slots / Rendered tabs, changed-only filter, swap, revision and
+  template pickers) and the Explorer **Compare** action now opens it.
+- Retired the htmldiff window: `cm/app/compare.jsp`, `cm/pages/app/compare.jsp`,
+  and the `war` mirror now redirect to the SPA route, and
+  `PercCompareService` only builds the deep link. `sys_compare` is no longer a
+  blocked Data Flow URL.
+- Playwright `explorer-assembly-compare.spec.js` (H2 surface) + Vitest
+  `AssemblyCompareHost.test.tsx`; `product-docs/8.2/admin/content-explorer.md`
+  documents the view.
+
+## T012 — FR-008 Compare decision (2026-11-12): DEFER (superseded by #8117)
 
 - `sys_compare` appears only in the legacy-Data-Flow blocklist
   (`DATA_FLOW_PATH_MARKERS`, `actionDispatch.ts`); no React Compare surface exists.

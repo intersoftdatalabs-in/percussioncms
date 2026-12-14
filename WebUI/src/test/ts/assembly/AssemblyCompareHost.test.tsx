@@ -1,0 +1,340 @@
+/*
+ * Copyright (c) 2026 Intersoft Data Labs, Inc.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ *
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import React from "react";
+import { MemoryRouter, Route, Routes } from "react-router";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import {
+  AssemblyCompareHost,
+  defaultRevisionPair,
+  resolveComparePreviewHref,
+  revisionIds,
+} from "../../../main/ts/assembly/AssemblyCompareHost";
+import type { AssemblyRevisionCompare } from "../../../main/ts/api/contentExplorer/assemblyCompareApi";
+import type { ItemRevisionsSummary } from "../../../main/ts/api/contentExplorer/itemRevisionsApi";
+import type { MenuAction } from "../../../main/ts/api/contentExplorer/types";
+
+const TEMPLATES: MenuAction[] = [
+  {
+    name: "rffPgGeneric",
+    label: "Generic Page",
+    url: "../assembler/render?sys_template=7",
+    sortRank: 0,
+    menuType: "MENUITEM",
+  },
+];
+
+function summary(
+  revisions: number[],
+  current: number = revisions[revisions.length - 1] ?? 0,
+): ItemRevisionsSummary {
+  return {
+    restorable: true,
+    currentRevision: current,
+    revisions: revisions.map((revId) => ({
+      revId,
+      lastModifiedDate: "2026-12-01T00:00:00Z",
+      lastModifier: "editor",
+      status: "Draft",
+    })),
+    comments: [],
+  };
+}
+
+function comparePayload(rev1: number, rev2: number): AssemblyRevisionCompare {
+  return {
+    contentId: 42,
+    templateId: 7,
+    rev1,
+    rev2,
+    leftPreviewUrl: `/Rhythmyx/assembler/render?sys_contentid=42&sys_template=7&sys_revision=${rev1}`,
+    rightPreviewUrl: `/Rhythmyx/assembler/render?sys_contentid=42&sys_template=7&sys_revision=${rev2}`,
+    fields: [
+      {
+        name: "sys_title",
+        label: "sys_title",
+        leftValue: "Title one",
+        rightValue: "Title two",
+        changed: true,
+      },
+      {
+        name: "body",
+        label: "body",
+        leftValue: "same",
+        rightValue: "same",
+        changed: false,
+      },
+    ],
+    slots: [
+      {
+        slotId: 5,
+        name: "main",
+        label: "Main",
+        changed: true,
+        leftItems: [
+          { contentId: 201, name: "Snippet 201", templateId: 9, sortRank: 1 },
+          { contentId: 202, name: "Snippet 202", templateId: 9, sortRank: 2 },
+        ],
+        rightItems: [
+          { contentId: 202, name: "Snippet 202", templateId: 9, sortRank: 1 },
+          { contentId: 203, name: "Snippet 203", templateId: 9, sortRank: 2 },
+        ],
+        added: [203],
+        removed: [201],
+        moved: [202],
+        retemplated: [],
+      },
+    ],
+  };
+}
+
+function renderHost(
+  search: string,
+  props: React.ComponentProps<typeof AssemblyCompareHost> = {},
+): void {
+  render(
+    <MemoryRouter initialEntries={[`/assembly${search}`]}>
+      <Routes>
+        <Route path="/assembly" element={<AssemblyCompareHost {...props} />} />
+      </Routes>
+    </MemoryRouter>,
+  );
+}
+
+describe("AssemblyCompareHost", () => {
+  afterEach(() => {
+    cleanup();
+    vi.restoreAllMocks();
+  });
+
+  it("asks for an item when contentId is missing", () => {
+    renderHost("");
+    expect(screen.getByTestId("assembly-compare-error").textContent).toMatch(
+      /content item/i,
+    );
+  });
+
+  it("compares the default revision pair once templates and revisions load", async () => {
+    const loadTemplates = vi.fn().mockResolvedValue(TEMPLATES);
+    const loadRevisions = vi.fn().mockResolvedValue(summary([1, 2, 3]));
+    const loadCompare = vi.fn((id, template, rev1, rev2) =>
+      Promise.resolve(comparePayload(rev1, rev2)),
+    );
+    renderHost("?contentId=42&mode=compare", {
+      loadTemplates,
+      loadRevisions,
+      loadCompare,
+    });
+
+    await waitFor(() => {
+      expect(screen.getByTestId("assembly-compare-fields")).toBeTruthy();
+    });
+    // current revision 3 on the right, next older revision 2 on the left
+    expect(loadCompare).toHaveBeenCalledWith(42, 7, 2, 3);
+    expect(
+      screen.getByTestId("assembly-compare-field-sys_title").getAttribute("data-changed"),
+    ).toBe("true");
+    expect(
+      screen.getByTestId("assembly-compare-field-body").getAttribute("data-changed"),
+    ).toBe("false");
+  });
+
+  it("honors requested rev1 and rev2 from the deep link", async () => {
+    const loadTemplates = vi.fn().mockResolvedValue(TEMPLATES);
+    const loadRevisions = vi.fn().mockResolvedValue(summary([1, 2, 3]));
+    const loadCompare = vi.fn((id, template, rev1, rev2) =>
+      Promise.resolve(comparePayload(rev1, rev2)),
+    );
+    renderHost("?contentId=42&mode=compare&rev1=1&rev2=3", {
+      loadTemplates,
+      loadRevisions,
+      loadCompare,
+    });
+
+    await waitFor(() => {
+      expect(loadCompare).toHaveBeenCalledWith(42, 7, 1, 3);
+    });
+  });
+
+  it("shows changed fields only when the toggle is checked", async () => {
+    renderHost("?contentId=42&mode=compare", {
+      loadTemplates: vi.fn().mockResolvedValue(TEMPLATES),
+      loadRevisions: vi.fn().mockResolvedValue(summary([1, 2])),
+      loadCompare: vi.fn((id, template, rev1, rev2) =>
+        Promise.resolve(comparePayload(rev1, rev2)),
+      ),
+    });
+
+    await waitFor(() => {
+      expect(screen.getByTestId("assembly-compare-field-body")).toBeTruthy();
+    });
+    fireEvent.click(screen.getByTestId("assembly-compare-changed-only"));
+    expect(screen.queryByTestId("assembly-compare-field-body")).toBeNull();
+    expect(screen.getByTestId("assembly-compare-field-sys_title")).toBeTruthy();
+  });
+
+  it("shows added, removed, and moved snippets in the slots tab", async () => {
+    renderHost("?contentId=42&mode=compare", {
+      loadTemplates: vi.fn().mockResolvedValue(TEMPLATES),
+      loadRevisions: vi.fn().mockResolvedValue(summary([1, 2])),
+      loadCompare: vi.fn((id, template, rev1, rev2) =>
+        Promise.resolve(comparePayload(rev1, rev2)),
+      ),
+    });
+
+    await waitFor(() => {
+      expect(screen.getByTestId("assembly-compare-fields")).toBeTruthy();
+    });
+    fireEvent.click(screen.getByTestId("assembly-compare-tab-slots"));
+    const slot = screen.getByTestId("assembly-compare-slot-5");
+    expect(slot.getAttribute("data-changed")).toBe("true");
+    expect(
+      screen
+        .getByTestId("assembly-compare-slot-5-right-item-203")
+        .getAttribute("data-flagged"),
+    ).toBe("true");
+    expect(
+      screen
+        .getByTestId("assembly-compare-slot-5-left-item-201")
+        .getAttribute("data-flagged"),
+    ).toBe("true");
+  });
+
+  it("renders both revision previews on the rendered tab", async () => {
+    renderHost("?contentId=42&mode=compare&rev1=1&rev2=2", {
+      loadTemplates: vi.fn().mockResolvedValue(TEMPLATES),
+      loadRevisions: vi.fn().mockResolvedValue(summary([1, 2])),
+      loadCompare: vi.fn((id, template, rev1, rev2) =>
+        Promise.resolve(comparePayload(rev1, rev2)),
+      ),
+    });
+
+    await waitFor(() => {
+      expect(screen.getByTestId("assembly-compare-fields")).toBeTruthy();
+    });
+    fireEvent.click(screen.getByTestId("assembly-compare-tab-rendered"));
+    const left = screen.getByTestId("assembly-compare-frame-left");
+    const right = screen.getByTestId("assembly-compare-frame-right");
+    expect(left.getAttribute("src")).toContain("sys_revision=1");
+    expect(right.getAttribute("src")).toContain("sys_revision=2");
+  });
+
+  it("keeps a compare failure in the view instead of showing a diff", async () => {
+    renderHost("?contentId=42&mode=compare", {
+      loadTemplates: vi.fn().mockResolvedValue(TEMPLATES),
+      loadRevisions: vi.fn().mockResolvedValue(summary([1, 2])),
+      loadCompare: vi.fn().mockRejectedValue(new Error("403 forbidden")),
+    });
+
+    await waitFor(() => {
+      expect(screen.getByTestId("assembly-compare-compare-error")).toBeTruthy();
+    });
+    expect(screen.getByTestId("assembly-compare-compare-error").textContent).toMatch(
+      /403 forbidden/,
+    );
+    expect(screen.queryByTestId("assembly-compare-fields")).toBeNull();
+  });
+
+  it("reports a template mismatch instead of silently switching templates", async () => {
+    renderHost("?contentId=42&mode=compare&templateId=99", {
+      loadTemplates: vi.fn().mockResolvedValue(TEMPLATES),
+      loadRevisions: vi.fn().mockResolvedValue(summary([1, 2])),
+      loadCompare: vi.fn(),
+    });
+
+    await waitFor(() => {
+      expect(screen.getByTestId("assembly-compare-error").textContent).toMatch(
+        /not in the available list/i,
+      );
+    });
+  });
+
+  it("does not compare a single-revision item", async () => {
+    const loadCompare = vi.fn();
+    renderHost("?contentId=42&mode=compare", {
+      loadTemplates: vi.fn().mockResolvedValue(TEMPLATES),
+      loadRevisions: vi.fn().mockResolvedValue(summary([1])),
+      loadCompare,
+    });
+
+    await waitFor(() => {
+      expect(screen.getByTestId("assembly-compare-error").textContent).toMatch(
+        /fewer than two revisions/i,
+      );
+    });
+    expect(loadCompare).not.toHaveBeenCalled();
+  });
+
+  it("swaps the revisions", async () => {
+    const loadCompare = vi.fn((id, template, rev1, rev2) =>
+      Promise.resolve(comparePayload(rev1, rev2)),
+    );
+    renderHost("?contentId=42&mode=compare&rev1=1&rev2=2", {
+      loadTemplates: vi.fn().mockResolvedValue(TEMPLATES),
+      loadRevisions: vi.fn().mockResolvedValue(summary([1, 2])),
+      loadCompare,
+    });
+
+    await waitFor(() => {
+      expect(loadCompare).toHaveBeenCalledWith(42, 7, 1, 2);
+    });
+    fireEvent.click(screen.getByTestId("assembly-compare-swap"));
+    await waitFor(() => {
+      expect(loadCompare).toHaveBeenCalledWith(42, 7, 2, 1);
+    });
+  });
+});
+
+describe("compare revision helpers", () => {
+  it("lists revision ids newest first without duplicates", () => {
+    expect(revisionIds(summary([2, 1, 2]))).toEqual([2, 1]);
+  });
+
+  it("has no pair when the item has fewer than two revisions", () => {
+    expect(defaultRevisionPair(summary([1]), null, null)).toEqual({
+      rev1: null,
+      rev2: null,
+    });
+    expect(defaultRevisionPair(summary([1]), 1, 1)).toEqual({
+      rev1: null,
+      rev2: null,
+    });
+  });
+
+  it("prefers the current revision on the right and the next older on the left", () => {
+    expect(defaultRevisionPair(summary([1, 2, 3], 2), null, null)).toEqual({
+      rev1: 1,
+      rev2: 2,
+    });
+  });
+
+  it("keeps requested revisions that exist and ignores ones that do not", () => {
+    expect(defaultRevisionPair(summary([1, 2]), 1, 9)).toEqual({
+      rev1: 1,
+      rev2: 2,
+    });
+  });
+
+  it("resolves preview URLs and rejects non-assembler targets", () => {
+    expect(
+      resolveComparePreviewHref("/Rhythmyx/assembler/render?sys_revision=1"),
+    ).toContain("/assembler/render");
+    expect(resolveComparePreviewHref("/cm/app/not-a-preview")).toBeNull();
+    expect(resolveComparePreviewHref("")).toBeNull();
+  });
+});

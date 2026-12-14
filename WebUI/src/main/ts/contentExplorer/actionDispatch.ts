@@ -117,7 +117,9 @@ import type { MenuAction, PSPathItem } from "../api/contentExplorer/types";
 import { classifyUrl, safeNavigate } from "../util/safeNavigate";
 import {
   ASSEMBLY_WINDOW_FEATURES,
+  assemblyCompareWindowName,
   assemblyWindowName,
+  buildAssemblyCompareUrl,
   buildAssemblyHostUrl,
 } from "../assembly/assemblyHostUrl";
 import {
@@ -244,7 +246,6 @@ const DATA_FLOW_PATH_MARKERS = [
   "sys_rcsupport",
   "sys_cx/",
   "sys_cx?",
-  "sys_compare",
   "sys_cxitemassembly",
   "sys_cxdependencytree",
   "sys_uisupport",
@@ -522,6 +523,26 @@ export function isWhereUsedAction(
   return u.includes("sys_cxdependencytree") || u.includes("dependencytree.html");
 }
 
+/**
+ * Classic Active Assembly Compare action. The catalog URL is the Data Flow
+ * {@code sys_Compare/compare.html} app, retired in #8117: the React Assembly
+ * Compare view owns the action now, so this URL is no longer "unavailable"
+ * Data Flow HTML.
+ */
+export function isAssemblyCompareAction(
+  action: Pick<MenuAction, "name" | "url">,
+): boolean {
+  const url = action.url;
+  if (url == null) {
+    return false;
+  }
+  const u = url.trim().toLowerCase().replace(/\\/g, "/");
+  if (!u) {
+    return false;
+  }
+  return u.includes("sys_compare") || u.includes("compare.html");
+}
+
 export function isContentEditorActionUrl(url: string | undefined | null): boolean {
   if (url == null) {
     return false;
@@ -556,6 +577,9 @@ export function classifyAction(action: MenuAction): ActionKind {
     return "editor";
   }
   if (AA_PREVIEW_PARENT_NAMES.has(name)) {
+    return "rest";
+  }
+  if (isAssemblyCompareAction(action)) {
     return "rest";
   }
   if (isSlotActionName(name)) {
@@ -3885,6 +3909,29 @@ async function handleAaPreviewAction(action: MenuAction, ctx: ActionDispatchCont
     return { kind: "rest" };
 }
 
+/** Active Assembly Compare host (replaces the sys_Compare Data Flow app). */
+async function handleAssemblyCompareAction(
+  action: MenuAction,
+  ctx: ActionDispatchContext,
+  seen: DispatchSeen,
+): Promise<ActionDispatchResult | undefined> {
+  if (!isAssemblyCompareAction(action)) {
+    return undefined;
+  }
+  const { item } = seen;
+  if (!item || isFolder(item)) {
+    return { kind: "rest", messageKey: EXPLORER_MSG.ACTION_NEEDS_ITEM };
+  }
+  const contentId = parseExplorerContentId(item.id);
+  if (contentId == null) {
+    return { kind: "rest", messageKey: EXPLORER_MSG.PREVIEW_UNAVAILABLE };
+  }
+  const href = buildAssemblyCompareUrl(contentId, null, null, parseTemplateIdFromAction(action));
+  const open = ctx.openWindow ?? defaultOpenWindow;
+  open(href, assemblyCompareWindowName(contentId), ASSEMBLY_WINDOW_FEATURES);
+  return { kind: "rest" };
+}
+
 /** Template-leaf preview location fetch. */
 async function handleTemplatePreviewAction(action: MenuAction, ctx: ActionDispatchContext, seen: DispatchSeen)
 : Promise<ActionDispatchResult | undefined> {
@@ -3976,6 +4023,7 @@ const DISPATCH_BRANCHES: readonly DispatchBranch[] = [
   handleCheckinAction,
   handleForceCheckinAction,
   handleAaPreviewAction,
+  handleAssemblyCompareAction,
   handleTemplatePreviewAction,
   handleAssemblerPreviewAction,
   handlePreviewPanelAction,

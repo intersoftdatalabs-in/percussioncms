@@ -16,13 +16,19 @@
  */
 
 import React from "react";
+import { useSearchParams } from "react-router";
+import { AssemblyCompareHost } from "../../assembly/AssemblyCompareHost";
 import { AssemblyHost } from "../../assembly/AssemblyHost";
 
 /**
  * Chrome-less Active Assembly window (spec 996 preview-first slice).
  * Mounted outside {@code AppLayout} so BrandBar / TopNav do not wrap the
- * assembled preview.
+ * assembled preview. {@code mode=compare} renders the Assembly Compare view
+ * (T012 / FR-008) instead of the edit overlay; the legacy compare.jsp window
+ * redirects here.
  */
 export function AssemblyRoute(): React.ReactElement {
-  return <AssemblyHost />;
+  const [params] = useSearchParams();
+  const mode = (params.get("mode") ?? "").trim().toLowerCase();
+  return mode === "compare" ? <AssemblyCompareHost /> : <AssemblyHost />;
 }

@@ -1,0 +1,270 @@
+/*
+ * Copyright (c) 2026 Intersoft Data Labs, Inc.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ *
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+.root {
+  display: flex;
+  flex-direction: column;
+  height: 100vh;
+  margin: 0;
+  background: #0f172a;
+  color: #e2e8f0;
+  font-family: system-ui, sans-serif;
+}
+
+.bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 14px;
+  background: #133c55;
+  border-bottom: 1px solid #1f4d6b;
+}
+
+.title {
+  font-weight: 700;
+  font-size: 1rem;
+}
+
+.contentId {
+  font-weight: 700;
+  background: #0b2239;
+  border-radius: 4px;
+  padding: 2px 8px;
+}
+
+.field {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.85rem;
+}
+
+.field select {
+  background: #0b2239;
+  color: #e2e8f0;
+  border: 1px solid #2b5d7d;
+  border-radius: 4px;
+  padding: 3px 6px;
+}
+
+.button {
+  background: #1d6fa5;
+  color: #ffffff;
+  border: 1px solid #2b82bd;
+  border-radius: 4px;
+  padding: 5px 10px;
+  cursor: pointer;
+  font-size: 0.85rem;
+}
+
+.button:hover {
+  background: #2481bd;
+}
+
+.tabs {
+  display: flex;
+  gap: 4px;
+  margin-left: auto;
+}
+
+.tab,
+.tabActive {
+  background: transparent;
+  color: #cfe4f2;
+  border: 1px solid #2b5d7d;
+  border-radius: 4px;
+  padding: 5px 10px;
+  cursor: pointer;
+  font-size: 0.85rem;
+}
+
+.tabActive {
+  background: #ffffff;
+  color: #133c55;
+  font-weight: 700;
+}
+
+.error {
+  margin: 14px;
+  padding: 10px 12px;
+  border-radius: 4px;
+  background: #5b1a1a;
+  border: 1px solid #933b3b;
+  color: #ffe2e2;
+}
+
+.status {
+  margin: 14px;
+  color: #b6c9d8;
+}
+
+.panel {
+  flex: 1 1 auto;
+  overflow: auto;
+  padding: 12px 16px;
+}
+
+.checkbox {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 10px;
+  font-size: 0.85rem;
+}
+
+.table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.85rem;
+}
+
+.table th,
+.table td {
+  border-bottom: 1px solid #24415a;
+  padding: 6px 8px;
+  text-align: left;
+  vertical-align: top;
+  overflow-wrap: anywhere;
+}
+
+.table thead th {
+  position: sticky;
+  top: 0;
+  background: #112b42;
+  z-index: 1;
+}
+
+.changedRow {
+  background: #16324a;
+}
+
+.changedRow td:last-child {
+  color: #ffd88a;
+  font-weight: 700;
+}
+
+.statusCell {
+  color: #9fb6c8;
+  white-space: nowrap;
+}
+
+.slotGroup {
+  border: 1px solid #24415a;
+  border-radius: 6px;
+  margin-bottom: 14px;
+  background: #11253a;
+}
+
+.slotHeader {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  justify-content: space-between;
+  padding: 8px 12px;
+  border-bottom: 1px solid #24415a;
+  font-size: 0.9rem;
+}
+
+.slotStatus {
+  color: #b6c9d8;
+  font-size: 0.8rem;
+}
+
+.slotColumns {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+  padding: 10px 12px;
+}
+
+.slotColumnLabel {
+  font-size: 0.78rem;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: #9fb6c8;
+  margin-bottom: 6px;
+}
+
+.slotColumn {
+  min-height: 32px;
+}
+
+.slotItems {
+  margin: 0;
+  padding-left: 20px;
+}
+
+.slotItems li {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 3px 0;
+}
+
+.itemName {
+  overflow-wrap: anywhere;
+}
+
+.itemId {
+  color: #9fb6c8;
+  font-variant-numeric: tabular-nums;
+}
+
+.flaggedItem {
+  color: #ffd88a;
+  font-weight: 700;
+}
+
+.emptyCell {
+  color: #7f95a8;
+}
+
+.rendered {
+  flex: 1 1 auto;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+  padding: 12px 16px;
+  min-height: 0;
+}
+
+.frameColumn {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.previewFrame {
+  flex: 1 1 auto;
+  width: 100%;
+  min-height: 320px;
+  border: 1px solid #24415a;
+  border-radius: 4px;
+  background: #ffffff;
+}
+
+.frameMissing {
+  flex: 1 1 auto;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px dashed #24415a;
+  border-radius: 4px;
+  color: #b6c9d8;
+  padding: 20px;
+}

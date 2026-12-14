@@ -260,6 +260,43 @@ describe("parseEntryQuery", () => {
     );
   });
 
+  it("keeps the assembly compare mode and revision pair on the deep link", () => {
+    const p = parseEntryQuery(
+      "?entry=assembly&mode=compare&contentId=42&templateId=7&rev1=2&rev2=5",
+    );
+    expect(p.entry).toBe("assembly");
+    expect(p.mode).toBe("compare");
+    expect(p.contentId).toBe("42");
+    expect(p.templateId).toBe("7");
+    expect(p.rev1).toBe("2");
+    expect(p.rev2).toBe("5");
+    expect(p.clientPath).toBe(
+      "/assembly?contentId=42&templateId=7&mode=compare&rev1=2&rev2=5",
+    );
+    expect(
+      toSpaEntryUrl({
+        entry: "assembly",
+        mode: "compare",
+        contentId: "42",
+        templateId: "7",
+        rev1: "2",
+        rev2: "5",
+        clientPath: p.clientPath,
+      }),
+    ).toBe(
+      "/cm/app/spa.jsp?entry=assembly&contentId=42&templateId=7&mode=compare&rev1=2&rev2=5",
+    );
+  });
+
+  it("drops a non-numeric assembly compare revision instead of guessing", () => {
+    const p = parseEntryQuery(
+      "?entry=assembly&mode=compare&contentId=42&rev1=abc&rev2=0",
+    );
+    expect(p.rev1).toBeUndefined();
+    expect(p.rev2).toBeUndefined();
+    expect(p.clientPath).toBe("/assembly?contentId=42&mode=compare");
+  });
+
   it("toSpaEntryUrl rebuilds query contract", () => {
     const url = toSpaEntryUrl({
       entry: "home",
