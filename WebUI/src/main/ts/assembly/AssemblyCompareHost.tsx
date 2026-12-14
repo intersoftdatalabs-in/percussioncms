@@ -532,15 +532,12 @@ export function AssemblyCompareHost({
               setErrorKey(null);
             }}
           >
-            {templates.length === 0 ? (
-              <option value="">—</option>
-            ) : (
-              templates.map((t) => (
-                <option key={t.id} value={t.id}>
-                  {t.label}
-                </option>
-              ))
-            )}
+            <option value="">—</option>
+            {templates.map((t) => (
+              <option key={t.id} value={t.id}>
+                {t.label}
+              </option>
+            ))}
           </select>
         </label>
         <label className={styles.field}>
@@ -550,7 +547,7 @@ export function AssemblyCompareHost({
             value={rev1 ?? ""}
             onChange={(e) => {
               setRev1(parsePositiveInt(e.target.value));
-              setErrorKey(null);
+              setErrorKey((current) => (templateId == null ? current : null));
             }}
           >
             <option value="">—</option>
@@ -568,7 +565,7 @@ export function AssemblyCompareHost({
             value={rev2 ?? ""}
             onChange={(e) => {
               setRev2(parsePositiveInt(e.target.value));
-              setErrorKey(null);
+              setErrorKey((current) => (templateId == null ? current : null));
             }}
           >
             <option value="">—</option>

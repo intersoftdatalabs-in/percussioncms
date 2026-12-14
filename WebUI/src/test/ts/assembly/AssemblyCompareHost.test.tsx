@@ -377,4 +377,26 @@ describe("compare revision helpers", () => {
     });
     expect(loadCompare).toHaveBeenCalledWith(42, 7, 1, 2);
   });
+
+  it("offers a blank template option so the only template is pickable after a mismatch", async () => {
+    const loadCompare = vi.fn((id, template, rev1, rev2) =>
+      Promise.resolve(comparePayload(rev1, rev2)),
+    );
+    renderHost("?contentId=42&mode=compare&templateId=99", {
+      loadTemplates: vi.fn().mockResolvedValue(TEMPLATES),
+      loadRevisions: vi.fn().mockResolvedValue(summary([1, 2])),
+      loadCompare,
+    });
+    await waitFor(() => {
+      expect(screen.getByTestId("assembly-compare-error")).toBeTruthy();
+    });
+    const select = screen.getByTestId("assembly-compare-template") as HTMLSelectElement;
+    expect(select.value).toBe("");
+    expect(Array.from(select.options).map((o) => o.value)).toEqual(["", "7"]);
+    // The template error survives a revision change while no template is set.
+    fireEvent.change(screen.getByTestId("assembly-compare-rev1"), {
+      target: { value: "2" },
+    });
+    expect(screen.getByTestId("assembly-compare-error")).toBeTruthy();
+  });
 });
