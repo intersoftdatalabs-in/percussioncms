@@ -42,6 +42,7 @@ import com.percussion.search.IPSSearchResultRow;
 import com.percussion.search.PSWSSearchResponse;
 import com.percussion.services.catalog.IPSCatalogSummary;
 import com.percussion.share.dao.IPSFolderHelper;
+import com.percussion.share.dao.PSFolderPathUtils;
 import com.percussion.share.service.IPSIdMapper;
 import com.percussion.utils.guid.IPSGuid;
 import com.percussion.webservices.ui.IPSUiDesignWs;
@@ -455,6 +456,20 @@ class ViewAdaptorExecuteTest {
     assertEquals("myApp/page", ViewAdaptor.resolveCustomViewResource("myApp/page.xml"));
     assertEquals(
         "sys_cxViews/notapage", ViewAdaptor.resolveCustomViewResource("sys_cxViews/notapage"));
+  }
+
+  @Test
+  void resolveCustomViewResource_userAppJoinMatchesPortableLogicalPathHelper() {
+    // Issue #8188: the app/page resource join uses the CMS logical-path helper so the
+    // separator is the repository logical "/" on every platform.
+    assertEquals(
+        PSFolderPathUtils.concatPath("my_custom_app", "foo"),
+        ViewAdaptor.resolveCustomViewResource("../my_custom_app/foo.xml"));
+    assertEquals(
+        PSFolderPathUtils.concatPath("my-app_1.0", "page.name"),
+        ViewAdaptor.resolveCustomViewResource("my-app_1.0/page.name.xml"));
+    assertEquals("myApp/page", ViewAdaptor.resolveCustomViewResource("myApp/page"));
+    assertFalse(ViewAdaptor.resolveCustomViewResource("myApp/page").contains("\\"));
   }
 
   @Test
