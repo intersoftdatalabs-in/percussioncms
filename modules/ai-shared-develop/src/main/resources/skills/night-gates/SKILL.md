@@ -54,21 +54,34 @@ body omits the matching `build_evidence` section.
 
 ### C1 — changed modules (HARD)
 
-For **each** changed Maven module, run a standalone `mvnw clean install`
-from the **module directory** (relative path to repo-root `mvnw` /
-`mvnw.cmd`):
+For **multi-module changes** (2+ modules, or any change touching `rest`,
+`projects/sitemanage`, `WebUI`, or `modules/perc-distribution-tree`), prefer
+a **single root reactor `package` build** from the worktree root:
 
 ```bash
-cd rest && ../mvnw clean install        # 1-level submodule
-cd projects/sitemanage && ../../mvnw clean install   # 2-level
+./mvnw -pl <changed-modules> -am package
+# or full reactor when broad / uncertain:
+./mvnw package
 ```
 
-Do **not** default to root `./mvnw -pl … -am clean install` (rebuilds
-upstream modules unnecessarily). Use root reactor only when standalone is
-insufficient and justify in the PR body.
+Why `package` in a reactor: Maven resolves inter-module dependencies
+directly from each module's `target/` directory inside the worktree without
+writing `8.2.0-SNAPSHOT` jars into `~/.m2`, eliminating cross-worktree
+SNAPSHOT poisoning.
+
+For **single-module leaf changes** (1 module, no downstream reactor dependents),
+a standalone `mvnw test` / `package` from the module directory is fine:
+
+```bash
+cd <module> && ../mvnw package        # 1-level submodule
+cd <module> && ../../mvnw package     # 2-level submodule
+```
+
+Reserve `clean install` for `cycle-verify` or when explicitly justified in
+the PR body.
 
 **Tiered verification (2026-12-01):** per-seat runs affected scope —
-`clean install -Dtest=<affected test classes>
+`package -Dtest=<affected test classes>
 -Dsurefire.failIfNoSpecifiedTests=false` (Vitest: affected spec files
 only); the FULL module suite runs at cycle-verify on the integration tip.
 `-DskipTests` / `-Dmaven.test.skip` / compile-only stay banned. Record the
@@ -141,6 +154,17 @@ an Erlang BLOCK.
    `build_evidence` / PR body.
 
 **No** UI `pr_opened` without C5.
+
+**Playwright retry cap (HARD — max 2 fix-and-retry attempts per seat):**
+If a Playwright spec fails on the initial C5 run, you may fix the bug and
+re-verify **at most twice** (3 total Playwright runs). On a retry, rebuild
+only the touched module with `package` and hot-deploy directly from
+`target/` (`hot-deploy-rhythmyx-war-jars.py` / `qa-deploy-webui`) +
+detached Jetty restart — do **not** run full `clean install` loops. If
+Playwright still fails on the 3rd run, **stop retrying**: record
+`status: failed` and `blocked: playwright_retry_cap` with the screenshot
+and trace paths in `work-<N>.json`, and return to the host so one stuck
+issue cannot starve the cycle.
 
 **Standing 20-minute default:** every waited-on step dies/fails at 20:00 —
 kill the hung leaf, record `timeout_20m_<step>`, retry once by a different

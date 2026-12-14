@@ -315,3 +315,31 @@ def test_m2_missing_helper_exits_1(tmp_path: Path, monkeypatch: pytest.MonkeyPat
     monkeypatch.setattr(mod, "_M2_HELPER_REL", Path("docker") / "scripts" / "does-not-exist.py")
     rc = mod.main(["--m2", "--no-m2-seed", "--primary", str(tmp_path), str(wt)])
     assert rc == 1
+
+
+def test_write_worktree_maven_config_and_git_exclude_idempotent(tmp_path: Path) -> None:
+    """write_worktree_maven_config writes .mvn/maven.config and excludes it from git status."""
+    mod = _load_module()
+    repo_dir = tmp_path / "main"
+    subprocess.run(["git", "init", str(repo_dir)], check=True, capture_output=True)
+    subprocess.run(["git", "-C", str(repo_dir), "config", "user.email", "ci@example.com"], check=True)
+    subprocess.run(["git", "-C", str(repo_dir), "config", "user.name", "ci"], check=True)
+    (repo_dir / "README.md").write_text("hi\n", encoding="utf-8")
+    subprocess.run(["git", "-C", str(repo_dir), "add", "README.md"], check=True)
+    subprocess.run(["git", "-C", str(repo_dir), "commit", "-m", "init"], check=True, capture_output=True)
+
+    wt = tmp_path / "lane-a"
+    subprocess.run(["git", "-C", str(repo_dir), "worktree", "add", "-b", "lane-a", str(wt)], check=True, capture_output=True)
+
+    m2_repo = wt / "tmp" / "m2-worktree" / "repository"
+    cfg = mod.write_worktree_maven_config(wt, m2_repo)
+    assert cfg == wt / ".mvn" / "maven.config"
+    assert cfg.read_text(encoding="utf-8").strip() == f"-Dmaven.repo.local={m2_repo}"
+
+    # Second call is idempotent on .git/info/exclude.
+    mod.write_worktree_maven_config(wt, m2_repo)
+    exclude = repo_dir / ".git" / "info" / "exclude"
+    assert exclude.read_text(encoding="utf-8").splitlines().count(".mvn/maven.config") == 1
+
+    status = subprocess.run(["git", "-C", str(wt), "status", "--porcelain"], check=True, capture_output=True, text=True)
+    assert status.stdout.strip() == ""

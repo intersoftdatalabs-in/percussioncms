@@ -30,11 +30,13 @@ WORKTREE="${NIGHT_WORKTREE_PATH:-$HOME/.opencode/worktrees/intersoft-workspace-p
 COOLDOWN="${NIGHT_LOOP_COOLDOWN_SECS:-900}"
 MAX_BACKOFF="${NIGHT_LOOP_MAX_BACKOFF_SECS:-14400}"
 LOCK_GRACE="${NIGHT_LOOP_LOCK_GRACE_SECS:-300}"
-WEDGE_SECS="${NIGHT_LOOP_WEDGE_SECS:-7200}"
+WEDGE_SECS="${NIGHT_LOOP_WEDGE_SECS:-3600}"
+MAX_CYCLE_SECS="${NIGHT_LOOP_MAX_CYCLE_SECS:-14400}"
 case "$COOLDOWN" in ''|*[!0-9]*) COOLDOWN=900 ;; esac
 case "$MAX_BACKOFF" in ''|*[!0-9]*) MAX_BACKOFF=14400 ;; esac
 case "$LOCK_GRACE" in ''|*[!0-9]*) LOCK_GRACE=300 ;; esac
-case "$WEDGE_SECS" in ''|*[!0-9]*|0) WEDGE_SECS=7200 ;; esac
+case "$WEDGE_SECS" in ''|*[!0-9]*|0) WEDGE_SECS=3600 ;; esac
+case "$MAX_CYCLE_SECS" in ''|*[!0-9]*) MAX_CYCLE_SECS=14400 ;; esac
 
 # One stable coordination dir for lock/state/log, whatever the worktree
 # is doing (P1 2026-12-06: resolving per worktree existence flip-flops
@@ -61,36 +63,46 @@ exec 9>"$STATEDIR/tick.flock" || { echo "night-loop-tick: cannot open tick flock
 flock -n 9 || { echo "night-loop-tick: another tick deciding — skip"; exit 0; }
 
 PID=""
+ACTIVE_LOCK=""
 for CAND_LOCK in "$LOCK" "$LEGACY_LOCK"; do
     CAND_PID="$(cat "$CAND_LOCK/pid" 2>/dev/null || true)"
     CAND_PID="${CAND_PID%% *}"
     if [ -n "$CAND_PID" ] && kill -0 "$CAND_PID" 2>/dev/null; then
         PID="$CAND_PID"
+        ACTIVE_LOCK="$CAND_LOCK"
         break
     fi
 done
 if [ -n "$PID" ]; then
-    # Wedge detection (2026-12-08): a live lock pid with no log growth for
-    # $WEDGE_SECS (default 2h) is hung — observed 2026-12-08: cycle-verify
-    # wait parked ~7h with no output after PR #7904 merged, blocking every
-    # tick until the pid died. The iteration emits a heartbeat alive-line
-    # every few minutes, so silence past the wedge threshold means stalled,
-    # not a healthy long phase. Kill-only scope: stale claims are released
-    # by the next cycle's init, worktrees by the prune sweep.
+    # Wedge + hard wall-clock detection:
+    # 1) No log growth for $WEDGE_SECS (default 1h) means the iteration is hung.
+    # 2) Total cycle age > $MAX_CYCLE_SECS (default 4h) caps runaway cycles.
     NOW_WEDGE="$(date +%s)"
     LOG_MTIME="$(stat -c %Y "$LOG" 2>/dev/null || echo "$NOW_WEDGE")"
     case "$LOG_MTIME" in ''|*[!0-9]*) LOG_MTIME="$NOW_WEDGE" ;; esac
     LOG_AGE=$((NOW_WEDGE - LOG_MTIME))
-    if [ "$LOG_AGE" -le "$WEDGE_SECS" ]; then
-        echo "night-loop-tick: iteration running (pid $PID) — skip"
+    PID_LINE="$(cat "$ACTIVE_LOCK/pid" 2>/dev/null || true)"
+    STARTED_AT="${PID_LINE#* }"
+    if [ "$STARTED_AT" = "$PID_LINE" ] || [ -z "$STARTED_AT" ]; then
+        STARTED_AT="$(stat -c %Y "$ACTIVE_LOCK" 2>/dev/null || echo "$NOW_WEDGE")"
+    fi
+    case "$STARTED_AT" in ''|*[!0-9]*) STARTED_AT="$NOW_WEDGE" ;; esac
+    CYCLE_AGE=$((NOW_WEDGE - STARTED_AT))
+    KILL_REASON=""
+    if [ "$MAX_CYCLE_SECS" -gt 0 ] && [ "$CYCLE_AGE" -gt "$MAX_CYCLE_SECS" ]; then
+        KILL_REASON="MAX_CYCLE exceeded (${CYCLE_AGE}s > ${MAX_CYCLE_SECS}s)"
+    elif [ "$LOG_AGE" -gt "$WEDGE_SECS" ]; then
+        KILL_REASON="WEDGED lock pid $PID live but log silent ${LOG_AGE}s (> ${WEDGE_SECS}s)"
+    else
+        echo "night-loop-tick: iteration running (pid $PID, age ${CYCLE_AGE}s, log_age ${LOG_AGE}s) — skip"
         exit 0
     fi
-    # Past the wedge threshold: verify the pid is really our iteration
+    # Past the threshold: verify the pid is really our iteration
     # before signalling (guards against PID reuse by an unrelated process).
     CMDLINE="$(tr '\0' ' ' < "/proc/$PID/cmdline" 2>/dev/null || true)"
     case "$CMDLINE" in
         *night-loop-iteration*)
-            echo "night-loop-tick: WEDGED lock pid $PID live but log silent ${LOG_AGE}s (> ${WEDGE_SECS}s) — TERM process group"
+            echo "night-loop-tick: $KILL_REASON — TERM process group"
             kill -TERM -- "-$PID" 2>/dev/null || kill -TERM "$PID" 2>/dev/null || true
             for _i in 1 2 3 4 5 6 7 8 9 10; do
                 kill -0 "$PID" 2>/dev/null || break

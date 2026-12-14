@@ -190,6 +190,52 @@ def _load_maven_local_repo():
     return module
 
 
+def ensure_git_exclude(worktree: Path, pattern: str) -> None:
+    """Ensure ``pattern`` is listed in ``<git-common-dir>/info/exclude`` (idempotent).
+
+    No-op if ``worktree`` is not a git repository/worktree.
+    """
+    worktree = Path(worktree)
+    try:
+        completed = subprocess.run(
+            ["git", "rev-parse", "--path-format=absolute", "--git-common-dir"],
+            cwd=str(worktree),
+            shell=False,
+            check=True,
+            timeout=30,
+            capture_output=True,
+            text=True,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return
+    common = Path(completed.stdout.strip())
+    if not common.is_absolute():
+        common = (worktree / common).resolve()
+    exclude = common / "info" / "exclude"
+    exclude.parent.mkdir(parents=True, exist_ok=True)
+    existing = exclude.read_text(encoding="utf-8") if exclude.is_file() else ""
+    lines = [line.strip() for line in existing.splitlines()]
+    if pattern in lines:
+        return
+    prefix = "" if not existing or existing.endswith("\n") else "\n"
+    exclude.write_text(f"{existing}{prefix}{pattern}\n", encoding="utf-8")
+
+
+def write_worktree_maven_config(worktree: Path, repo: Path) -> Path:
+    """Write ``<worktree>/.mvn/maven.config`` pointing at ``repo`` and git-exclude it.
+
+    Maven reads ``.mvn/maven.config`` natively per working directory, so child
+    lane worktrees never inherit the host's ``MAVEN_ARGS``.
+    """
+    worktree = Path(worktree)
+    maven_repos = _load_maven_local_repo()
+    config = worktree / ".mvn" / "maven.config"
+    config.parent.mkdir(parents=True, exist_ok=True)
+    config.write_text(f"{maven_repos.repo_local_flag(repo)}\n", encoding="utf-8")
+    ensure_git_exclude(worktree, ".mvn/maven.config")
+    return config
+
+
 def ensure_worktree_m2(
     worktree: Path,
     *,
@@ -198,12 +244,9 @@ def ensure_worktree_m2(
 ) -> tuple[Path, str]:
     """Create/seed the per-worktree Maven repo; return (repo, export line).
 
-    The export line is the POSIX-shell ``export MAVEN_ARGS=...`` assignment
-    a seat evaluates so its ``mvn``/``mvnw`` builds land in the worktree
-    repo instead of the shared ``~/.m2``. Mirrors the format printed by
-    ``docker/scripts/maven_local_repo.py`` (append after any existing
-    ``MAVEN_ARGS`` so it wins under Maven last-wins; ``shlex.quote`` so
-    whitespace paths survive ``eval``).
+    Writes ``<worktree>/.mvn/maven.config`` (git-excluded) so Maven isolates
+    into ``repo`` automatically without ``MAVEN_ARGS`` env inheritance, and
+    still returns the POSIX export line for backwards compatibility.
     """
     maven_repos = _load_maven_local_repo()
     repo = Path(maven_repos.worktree_local_repository(worktree))
@@ -215,6 +258,7 @@ def ensure_worktree_m2(
             else maven_repos.resolve_m2_repository(worktree)
         )
         maven_repos.ensure_worktree_repository(worktree, source)
+    write_worktree_maven_config(worktree, repo)
     flag = maven_repos.repo_local_flag(repo)
     return repo, f"export MAVEN_ARGS=${{MAVEN_ARGS:+$MAVEN_ARGS }}{shlex.quote(flag)}"
 

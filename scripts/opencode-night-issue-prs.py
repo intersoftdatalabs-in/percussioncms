@@ -119,6 +119,7 @@ import os
 import re
 import shlex
 import shutil
+import signal
 import subprocess
 import sys
 from datetime import datetime, timezone
@@ -733,18 +734,14 @@ def build_env(
         env.setdefault("NIGHT_GOOGLE_PLAN_FALLBACK", "0")
         env.setdefault("NIGHT_WORK_MODEL_ID", PRIMARY_WORK_MODEL_ID)
     if getattr(args, "m2_isolate", True):
-        # Per-worktree Maven local repo (#6707): night agents used to share
-        # ~/.m2 across shards, so a `clean install` from a feature branch
-        # overwrote the rest/sitemanage SNAPSHOTs another cell's qa-up then
-        # booted (Frankenstein classpath, Spring context failure). Prepend
-        # (not append): Maven applies the LAST -Dmaven.repo.local, so an
-        # explicit operator value already in MAVEN_ARGS keeps winning while
-        # the default run isolates into the worktree.
+        # Per-worktree Maven local repo (#6707): record NIGHT_M2_REPO for
+        # observability, but do NOT inject -Dmaven.repo.local into MAVEN_ARGS
+        # on the host opencode process — child lane worktrees inherit host env
+        # and would write their SNAPSHOTs into the host's repo. Instead, main()
+        # writes <worktree>/.mvn/maven.config (git-excluded), which Maven and
+        # maven_local_repo.py resolve per worktree cwd.
         repo = worktree_maven_repo(worktree)
         existing = env.get("MAVEN_ARGS", "")
-        flag = maven_repo_local_flag(repo)
-        if str(repo) not in existing:
-            env["MAVEN_ARGS"] = f"{flag} {existing}" if existing.strip() else flag
         explicit = last_repo_local_value(existing)
         env["NIGHT_M2_REPO"] = (
             str(Path(os.path.expanduser(explicit))) if explicit else str(repo)
@@ -1000,12 +997,21 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         default=True,
         help=(
             "Isolate this run's Maven builds into the per-worktree local "
-            "repository <worktree>/tmp/m2-worktree/repository via MAVEN_ARGS "
-            "(default: true; #6707). Without it, branch-built rest/sitemanage "
-            "SNAPSHOTs overwrite the shared ~/.m2 every other cell boots. "
-            "Pass --no-m2-isolate only when the operator manages "
-            "-Dmaven.repo.local explicitly. An explicit -Dmaven.repo.local "
-            "already present in MAVEN_ARGS always wins (Maven last-wins)."
+            "repository <worktree>/tmp/m2-worktree/repository via "
+            "<worktree>/.mvn/maven.config (default: true; #6707). Without it, "
+            "branch-built rest/sitemanage SNAPSHOTs overwrite the shared ~/.m2 "
+            "every other cell boots. Pass --no-m2-isolate only when the "
+            "operator manages -Dmaven.repo.local explicitly. An explicit "
+            "-Dmaven.repo.local already present in MAVEN_ARGS always wins."
+        ),
+    )
+    parser.add_argument(
+        "--cycle-timeout-secs",
+        type=int,
+        default=int(os.environ.get("NIGHT_CYCLE_TIMEOUT_SECS", "14400")),
+        help=(
+            "Wall-clock timeout in seconds for a single opencode run "
+            "(default: NIGHT_CYCLE_TIMEOUT_SECS or 14400 = 4h; 0 = unlimited)."
         ),
     )
     parser.add_argument(
@@ -1044,6 +1050,51 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         help="Shortcut for --log-level DEBUG.",
     )
     return parser.parse_args(argv)
+
+
+def _run_opencode_with_timeout(
+    cmd: list[str],
+    *,
+    cwd: Path,
+    env: dict[str, str],
+    timeout_secs: int,
+) -> int:
+    """Run ``opencode`` in its own session and terminate the process group on timeout."""
+    timeout = timeout_secs if timeout_secs and timeout_secs > 0 else None
+    proc = subprocess.Popen(
+        cmd,
+        cwd=cwd,
+        shell=False,
+        env=env,
+        start_new_session=(os.name != "nt"),
+    )
+    try:
+        return proc.wait(timeout=timeout)
+    except subprocess.TimeoutExpired:
+        LOGGER.warning(
+            "opencode run exceeded cycle timeout (%ds); terminating process group (pid %d)",
+            timeout_secs,
+            proc.pid,
+        )
+        if os.name != "nt":
+            try:
+                os.killpg(proc.pid, signal.SIGTERM)
+            except ProcessLookupError:
+                pass
+        else:
+            proc.terminate()
+        try:
+            proc.wait(timeout=10)
+        except subprocess.TimeoutExpired:
+            if os.name != "nt":
+                try:
+                    os.killpg(proc.pid, signal.SIGKILL)
+                except ProcessLookupError:
+                    pass
+            else:
+                proc.kill()
+            proc.wait()
+        return 124
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -1110,12 +1161,15 @@ def main(argv: list[str] | None = None) -> int:
     report.parent.mkdir(parents=True, exist_ok=True)
 
     if getattr(args, "m2_isolate", True):
-        # Create the per-worktree repo dir now so the path exported in
-        # MAVEN_ARGS exists before the agent's first `mvn` (which would
-        # create it anyway — this just makes dry-run logs and preflight
-        # resolution deterministic). Third-party warm-start is marker-guarded
-        # and best-effort: see seed_worktree_m2_repo (#6739).
+        # Create the per-worktree repo dir and write <worktree>/.mvn/maven.config
+        # (git-excluded) so Maven resolves this worktree's repo natively by cwd
+        # without leaking MAVEN_ARGS into child lane worktrees.
         m2_repo = ensure_night_m2_repo(worktree)
+        if not last_repo_local_value(env.get("MAVEN_ARGS", "")):
+            try:
+                _load_seed_helper().write_worktree_maven_config(worktree, m2_repo)
+            except (ImportError, OSError) as exc:
+                LOGGER.warning("could not write .mvn/maven.config in %s: %s", worktree, exc)
         LOGGER.info("per-worktree Maven local repo: %s", m2_repo)
         if should_seed_worktree_repo(args, env, m2_repo):
             seed_from = Path(args.m2_seed_from).expanduser() if getattr(args, "m2_seed_from", "") else None
@@ -1130,18 +1184,17 @@ def main(argv: list[str] | None = None) -> int:
         LOGGER.info("m2 isolation disabled (--no-m2-isolate); using shared local repo")
 
     LOGGER.info("invoking: %s", shlex.join(cmd))
+    timeout_secs = getattr(args, "cycle_timeout_secs", 14400)
     try:
-        completed = subprocess.run(
+        returncode = _run_opencode_with_timeout(
             cmd,
             cwd=worktree,
-            shell=False,
-            check=False,
-            timeout=None,
             env=env,
+            timeout_secs=timeout_secs,
         )
-        returncode = completed.returncode
         if (
             returncode != 0
+            and returncode != 124
             and not cooldown_active
             and not args.model
             and google_quota_cooldown_active(worktree)
@@ -1152,15 +1205,12 @@ def main(argv: list[str] | None = None) -> int:
                 FALLBACK_WORK_MODEL_ID,
             )
             fallback_env = build_env(args, worktree, base_branch, report, fallback_to_muse=True)
-            completed = subprocess.run(
+            returncode = _run_opencode_with_timeout(
                 cmd,
                 cwd=worktree,
-                shell=False,
-                check=False,
-                timeout=None,
                 env=fallback_env,
+                timeout_secs=timeout_secs,
             )
-            returncode = completed.returncode
     finally:
         if args.cleanup:
             # End-of-run sweep (HARD GATE): runs even when the agent run
