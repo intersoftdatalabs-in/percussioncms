@@ -167,7 +167,13 @@ PSContentExplorerHeader, PSContentExplorerLoginPanel, etc.
 **Technology**: JSF (MyFaces) + Apache Trinidad components
 **Config**: `system/ear/WEB-INF/admin-faces-config.xml`
 
-**Admin JSP pages (12)**:
+**Admin JSP pages (12) — retired**: Layer 2 MyFaces/JSF admin pages are replaced by
+the React Admin shell (`ToolsSection`, `TasksSection`, `TaskLogsSection`,
+`TaskNotifications`). Scheduled-task/log/notification pages retired in #6140/#6160;
+the `ConsistencyChecker*` trio in #6140; the command console + index in #8175; and
+the final two tools — `RxFix*.jsp` and `ConvertVariant*.jsp` — in #8176.
+`AdminAuthentication.jsp` remains only as a shared include, not a page. With both
+#8175 and #8176 landed, **Layer 2 is 100% retired**.
 
 |              Page               |              Feature              |
 |---------------------------------|-----------------------------------|
@@ -182,7 +188,8 @@ PSContentExplorerHeader, PSContentExplorerLoginPanel, etc.
 | `DeleteAllTaskLogWarning.jsp`   | Warning before deleting all logs  |
 | `NoTaskLogSelectionWarning.jsp` | Warning when no log selected      |
 | `ConsistencyChecker.jsp`        | Content type consistency checker  |
-| `RxFix.jsp`                     | Database fix utility              |
+| `RxFix.jsp`                     | Database fix utility (retired #8176) |
+| `ConvertVariant.jsp`            | Variant migration (retired #8176) |
 
 ---
 
@@ -331,8 +338,8 @@ PSContentExplorerHeader, PSContentExplorerLoginPanel, etc.
 | Scheduled Tasks        |           | exclusive     |             |           |            |           |           |               |
 | Task Notifications     |           | exclusive     |             |           |            |           |           |               |
 | Consistency Checker    |           | exclusive     |             |           |            |           |           |               |
-| DB Fix (RxFix)         |           | exclusive     |             |           |            |           |           |               |
-| Variant Migration      |           | exclusive     |             |           |            |           |           |               |
+| DB Fix (RxFix)         |           |               |             |           |            |           | **done**  |               |
+| Variant Migration      |           |               |             |           |            |           | **done**  |               |
 | Pub Site CRUD          |           |               | exclusive   |           |            |           |           |               |
 | Edition CRUD           |           |               | exclusive   |           |            |           |           |               |
 | Content List Design    |           |               | exclusive   |           |            |           |           |               |

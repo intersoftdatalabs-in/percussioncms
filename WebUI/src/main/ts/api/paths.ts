@@ -951,6 +951,31 @@ export const PATHS = {
     return `${SERVICES_ROOT}/auditlog/entries`;
   },
   /**
+   * Admin RxFix database fix-up tool (#8176).
+   * {@code GET /services/rxfix/fixes}, {@code POST /services/rxfix/preview},
+   * {@code POST /services/rxfix/execute}. AuthZ: Admin role only.
+   */
+  get RXFIX_FIXES() {
+    return `${SERVICES_ROOT}/rxfix/fixes`;
+  },
+  get RXFIX_PREVIEW() {
+    return `${SERVICES_ROOT}/rxfix/preview`;
+  },
+  get RXFIX_EXECUTE() {
+    return `${SERVICES_ROOT}/rxfix/execute`;
+  },
+  /**
+   * Admin Variant Migration (ConvertVariant) tool (#8176).
+   * {@code GET /services/variantmigration/variants},
+   * {@code POST /services/variantmigration/convert}. AuthZ: Admin role only.
+   */
+  get VARIANT_MIGRATION_VARIANTS() {
+    return `${SERVICES_ROOT}/variantmigration/variants`;
+  },
+  get VARIANT_MIGRATION_CONVERT() {
+    return `${SERVICES_ROOT}/variantmigration/convert`;
+  },
+  /**
    * Authentication, MFA, and recovery readiness administration API (Milestone 1).
    * {@code GET /services/auth/admin/readiness} and {@code POST /services/auth/admin/mail/test}.
    * AuthZ: Admin role only.

@@ -227,8 +227,10 @@ public final class PSEditorHostRedirect {
    * ui/admin/tools/ConsistencyChecker*} trio, in either the {@code .jsp} or the {@code .faces}
    * spelling (JSF views bookmark as {@code .faces}).
    *
-   * <p>Kept pages ({@code console}, {@code index}, {@code AdminAuthentication}, {@code
-   * ConvertVariant*}, {@code RxFix*}) return false: no React equivalent exists yet (#6160).
+   * <p>Kept pages ({@code console}, {@code index}, {@code AdminAuthentication}) return false: the
+   * command console owns {@code console.jsp} (React Server Console, #8175) and {@code index}. Both
+   * former tool survivors — {@code ConvertVariant*} and {@code RxFix*} — are retired as of #8176
+   * (React Admin &rarr; System Tools).
    *
    * @param lowerPath already lower-cased webapp path; may be null
    * @return true when the path is a deleted scheduler-console bookmark
@@ -248,7 +250,11 @@ public final class PSEditorHostRedirect {
         || isRetiredSchedulerAdminFile(lowerPath, "tasknotificationlist")
         || isRetiredSchedulerAdminTool(lowerPath, "consistencychecker")
         || isRetiredSchedulerAdminTool(lowerPath, "consistencycheckerreport")
-        || isRetiredSchedulerAdminTool(lowerPath, "consistencycheckerreview");
+        || isRetiredSchedulerAdminTool(lowerPath, "consistencycheckerreview")
+        || isRetiredSchedulerAdminTool(lowerPath, "rxfix")
+        || isRetiredSchedulerAdminTool(lowerPath, "rxfixpreview")
+        || isRetiredSchedulerAdminTool(lowerPath, "convertvariant")
+        || isRetiredSchedulerAdminTool(lowerPath, "convertvariantresult");
   }
 
   /** Scheduler-console bookmark under {@code /ui/admin/} in {@code .jsp}/{@code .faces} form. */
