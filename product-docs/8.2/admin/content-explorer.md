@@ -1484,12 +1484,17 @@ Changing the format reloads the detail list using that format's numeric id
 stays available if the catalog fails to load (a short error appears next to it).
 
 **Columns** (next to the menu bar) changes which fields the current folder list shows
-without editing the shared display format. Title (`sys_title`) stays selected. Apply
-saves the list for this user and folder for the server session
-(`PUT /Rhythmyx/services/explorer/list-columns`). Opening the same folder again in that
-session restores the columns. A missing folder, unknown field, or duplicate field is
-**HTTP 400**. A request with no signed-in user is **HTTP 403**. The list shows that
-status next to the Columns control. Restarting the server clears the overlay.
+without editing the shared display format. Title (`sys_title`) stays selected and
+pinned first. The dialog lists each field with a checkbox plus a **Selected column
+order** list showing the current order: **Move up** / **Move down** buttons reorder
+the selected columns (the pinned title column never moves, and no column moves
+above it). Apply saves the list for this user and folder for the server session
+(`PUT /Rhythmyx/services/explorer/list-columns`), and the detail-list headers and
+cells update immediately to the saved order. Opening the same folder again in that
+session restores the columns in the saved order. A missing folder, unknown field,
+or duplicate field is **HTTP 400**. A request with no signed-in user is **HTTP 403**.
+The list shows that status next to the Columns control. Restarting the server clears
+the overlay.
 
 **Sorting** — click any column header (Name, Type, Path, Title, Category, Modified,
 Workflow) to sort the loaded page by that column; click again to reverse the order.
@@ -1504,6 +1509,14 @@ remembered in the browser across reloads. At least one column always stays visib
 the last visible checkbox locks on. Hiding columns sends no server request and does not
 touch the shared **Columns** field overlay above; sorting, row selection, and arrow-key
 navigation keep working with hidden columns.
+
+**Column widths** — every detail-list column header carries a resize handle at its
+trailing edge. Drag the handle with the pointer, or focus it and press **Left arrow**
+/ **Right arrow** to shrink or grow the column (hold **Shift** for larger steps);
+**Home** resets the column to automatic width. Widths clamp to a minimum so columns
+stay usable, and each operator's widths are remembered in the browser across reloads.
+Resizing sends no server request and does not change the shared **Columns** overlay;
+clearing the browser storage returns every column to automatic width.
 
 **Row density** — the **Comfortable** / **Compact** switch above the detail list
 changes row spacing for this operator only; the choice is remembered in the

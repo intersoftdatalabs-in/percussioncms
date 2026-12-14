@@ -29612,6 +29612,15 @@ Osparade ändringar av '{1}' kan gå förlorade.</seg></tuv></tu>
     <tu tuid="perc.ui.explorer@At least one column stays visible">
       <tuv xml:lang="en-us"><seg>At least one column stays visible</seg></tuv>
     <tuv xml:lang="lou"><seg>At least one column stays visible</seg></tuv><tuv xml:lang="de"><seg>Mindestens eine Spalte bleibt sichtbar</seg></tuv></tu>
+    <tu tuid="perc.ui.explorer@Selected column order">
+      <tuv xml:lang="en-us"><seg>Selected column order</seg></tuv>
+    <tuv xml:lang="lou"><seg>Selected column order</seg></tuv></tu>
+    <tu tuid="perc.ui.explorer@Resize column">
+      <tuv xml:lang="en-us"><seg>Resize column</seg></tuv>
+    <tuv xml:lang="lou"><seg>Resize column</seg></tuv></tu>
+    <tu tuid="perc.ui.explorer@Reset column width">
+      <tuv xml:lang="en-us"><seg>Reset column width</seg></tuv>
+    <tuv xml:lang="lou"><seg>Reset column width</seg></tuv></tu>
     <tu tuid="perc.ui.explorer@Row density">
       <tuv xml:lang="en-us"><seg>Row density</seg></tuv>
     <tuv xml:lang="lou"><seg>Row density</seg></tuv><tuv xml:lang="de"><seg>Reihendichte</seg></tuv></tu>

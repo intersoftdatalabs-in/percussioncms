@@ -82,6 +82,15 @@ export const EXPLORER_MSG = {
   DETAIL_COLUMNS_KEEP_ONE: "perc.ui.explorer@At least one column stays visible",
   /** Detail-list row-density switch label (#5883). */
   DETAIL_DENSITY_LABEL: "perc.ui.explorer@Row density",
+  /**
+   * Detail-list column resize handles (#8115, parent #4530). Each
+   * rendered column header carries a keyboard-accessible + pointer
+   * draggable separator that adjusts that column's width; widths are
+   * clamped and persisted per operator in the browser. Home resets a
+   * resized column to its automatic width.
+   */
+  DETAIL_COLUMN_RESIZE: "perc.ui.explorer@Resize column",
+  DETAIL_COLUMN_RESET_WIDTH: "perc.ui.explorer@Reset column width",
   /** Detail-list export-current-view button (#6079). */
   DETAIL_EXPORT_CSV: "perc.ui.explorer@Export CSV",
   /**
@@ -847,6 +856,15 @@ export const EXPLORER_MSG = {
   LIST_COLUMNS_APPLY: "perc.ui.explorer@Apply columns",
   LIST_COLUMNS_NEED_FOLDER: "perc.ui.explorer@Select a folder before changing columns (HTTP 400)",
   LIST_COLUMNS_SAVE_ERROR: "perc.ui.explorer@Could not save list columns",
+  /**
+   * Session column-order controls (#8115, parent #4530). The ordered
+   * selected-columns list renders the draft in save order with
+   * accessible move-up / move-down buttons per column; Apply persists
+   * that order via the existing ordered-columns REST contract.
+   */
+  LIST_COLUMNS_ORDER_LABEL: "perc.ui.explorer@Selected column order",
+  LIST_COLUMNS_MOVE_UP: "perc.ui.explorer@Move up",
+  LIST_COLUMNS_MOVE_DOWN: "perc.ui.explorer@Move down",
   /** Product shell: server-driven action toolbar (US3 / #2400 / #2972). */
   SERVER_ACTIONS_ARIA: "perc.ui.explorer@Server actions",
   /** Visible chrome label so QA/operators can identify the toolbar region. */
