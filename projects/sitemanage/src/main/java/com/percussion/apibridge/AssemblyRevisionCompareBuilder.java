@@ -266,7 +266,7 @@ public class AssemblyRevisionCompareBuilder {
     return out;
   }
 
-  /** Ids present on both sides at the same position with a different snippet template. */
+  /** Ids present on both sides whose snippet template changed. */
   static List<Integer> retemplatedIds(
       List<AssemblyRevisionCompareItem> left, List<AssemblyRevisionCompareItem> right) {
     Map<Integer, Integer> rightTemplates = new LinkedHashMap<>();

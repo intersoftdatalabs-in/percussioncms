@@ -337,4 +337,44 @@ describe("compare revision helpers", () => {
     expect(resolveComparePreviewHref("/cm/app/not-a-preview")).toBeNull();
     expect(resolveComparePreviewHref("")).toBeNull();
   });
+
+  it("rejects foreign, protocol-relative, and query-only preview URLs", () => {
+    expect(
+      resolveComparePreviewHref("https://evil.example/assembler/render"),
+    ).toBeNull();
+    expect(
+      resolveComparePreviewHref("//evil.example/assembler/render"),
+    ).toBeNull();
+    expect(
+      resolveComparePreviewHref("/cm/app/page?next=/assembler/render"),
+    ).toBeNull();
+    expect(
+      resolveComparePreviewHref("https://evil.example/assembler/render#x"),
+    ).toBeNull();
+    const sameOrigin = `${window.location.origin}/assembler/render?sys_revision=1`;
+    expect(resolveComparePreviewHref(sameOrigin)).toBe(sameOrigin);
+  });
+
+  it("clears a template mismatch once a valid template is selected", async () => {
+    const loadCompare = vi.fn((id, template, rev1, rev2) =>
+      Promise.resolve(comparePayload(rev1, rev2)),
+    );
+    renderHost("?contentId=42&mode=compare&templateId=99", {
+      loadTemplates: vi.fn().mockResolvedValue(TEMPLATES),
+      loadRevisions: vi.fn().mockResolvedValue(summary([1, 2])),
+      loadCompare,
+    });
+    await waitFor(() => {
+      expect(screen.getByTestId("assembly-compare-error").textContent).toMatch(
+        /not in the available list/i,
+      );
+    });
+    fireEvent.change(screen.getByTestId("assembly-compare-template"), {
+      target: { value: "7" },
+    });
+    await waitFor(() => {
+      expect(screen.queryByTestId("assembly-compare-error")).toBeNull();
+    });
+    expect(loadCompare).toHaveBeenCalledWith(42, 7, 1, 2);
+  });
 });

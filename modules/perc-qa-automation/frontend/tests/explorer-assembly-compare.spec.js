@@ -203,6 +203,33 @@ async function stubExplorerWithCompare(page) {
       body: JSON.stringify(comparePayload()),
     });
   });
+  // Rendered tab iframes: the fixture ids are synthetic, so serve a stub
+  // render instead of asking the real assembler for template 7 / item 42.
+  await context.route("**/assembler/render**", async (route) => {
+    await route.fulfill({
+      status: 200,
+      contentType: "text/html",
+      body: "<!doctype html><html><body><p>stub revision render</p></body></html>",
+    });
+  });
+  // Workflow transitions are fetched for the selected synthetic row.
+  await context.route("**/itemmanagement/workflow/getTransitions/**", async (route) => {
+    await route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({ ItemStateTransition: { transitionTriggers: [] } }),
+    });
+  });
+  // The fixture row id is synthetic too: answer the checkout-owner lookup.
+  await context.route("**/checkout-owner**", async (route) => {
+    await route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({
+        EditorItemLockInfo: { itemName: "Home", checkOutUser: "", currentUser: "Admin" },
+      }),
+    });
+  });
 }
 
 async function openCompareFromExplorer(page) {
@@ -243,7 +270,8 @@ test.describe("React Assembly Compare (#8117)", () => {
       page.on("pageerror", (err) => {
         pageErrors.push(String(err));
       });
-      page.on("request", (req) => {
+      // Context-level: covers the popup Page as well as Explorer.
+      page.context().on("request", (req) => {
         const u = req.url().toLowerCase();
         if (u.includes("compare.jsp") || u.includes("sys_compare")) {
           retiredRequests.push(req.url());

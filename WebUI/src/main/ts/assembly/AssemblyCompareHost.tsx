@@ -77,28 +77,30 @@ function defaultClose(): void {
  */
 export function resolveComparePreviewHref(previewUrl: string): string | null {
   const trimmed = previewUrl.trim();
-  if (!trimmed) {
+  // Protocol-relative URLs bypass a naive same-origin check: reject them.
+  if (!trimmed || trimmed.startsWith("//")) {
     return null;
   }
-  let href: string;
-  if (/^https?:\/\//i.test(trimmed)) {
-    if (typeof window === "undefined" || !window.location?.origin) {
+  const href = /^https?:\/\//i.test(trimmed)
+    ? trimmed
+    : withCmsContextPrefix(trimmed.startsWith("/") ? trimmed : `/${trimmed}`);
+  const origin =
+    typeof window !== "undefined" && window.location?.origin
+      ? window.location.origin
+      : null;
+  try {
+    const url = new URL(href, origin ?? "http://localhost");
+    if (origin != null && url.origin !== origin) {
       return null;
     }
-    let sameOrigin = false;
-    try {
-      sameOrigin = new URL(trimmed).origin === window.location.origin;
-    } catch {
+    // Exact assembler render path; a query/fragment mention is not enough.
+    if (!url.pathname.toLowerCase().endsWith("/assembler/render")) {
       return null;
     }
-    if (!sameOrigin) {
-      return null;
-    }
-    href = trimmed;
-  } else {
-    href = withCmsContextPrefix(trimmed.startsWith("/") ? trimmed : `/${trimmed}`);
+  } catch {
+    return null;
   }
-  return href.toLowerCase().includes("/assembler/render") ? href : null;
+  return href;
 }
 
 /** Revision ids newest-first from the summary, deduplicated. */
@@ -213,11 +215,11 @@ function SlotList({
         <span className={styles.emptyCell}>—</span>
       ) : (
         <ol className={styles.slotItems}>
-          {items.map((item) => {
+          {items.map((item, index) => {
             const flaggedItem = flagged.has(item.contentId);
             return (
               <li
-                key={`${side}-${item.contentId}`}
+                key={`${side}-${index}-${item.contentId}`}
                 data-testid={`${testId}-item-${item.contentId}`}
                 data-flagged={flaggedItem ? "true" : "false"}
                 className={flaggedItem ? styles.flaggedItem : undefined}
@@ -527,6 +529,7 @@ export function AssemblyCompareHost({
             onChange={(e) => {
               const next = parsePositiveInt(e.target.value);
               setTemplateId(next);
+              setErrorKey(null);
             }}
           >
             {templates.length === 0 ? (
@@ -545,7 +548,10 @@ export function AssemblyCompareHost({
           <select
             data-testid="assembly-compare-rev1"
             value={rev1 ?? ""}
-            onChange={(e) => setRev1(parsePositiveInt(e.target.value))}
+            onChange={(e) => {
+              setRev1(parsePositiveInt(e.target.value));
+              setErrorKey(null);
+            }}
           >
             <option value="">—</option>
             {revisionOptions.map((id) => (
@@ -560,7 +566,10 @@ export function AssemblyCompareHost({
           <select
             data-testid="assembly-compare-rev2"
             value={rev2 ?? ""}
-            onChange={(e) => setRev2(parsePositiveInt(e.target.value))}
+            onChange={(e) => {
+              setRev2(parsePositiveInt(e.target.value));
+              setErrorKey(null);
+            }}
           >
             <option value="">—</option>
             {revisionOptions.map((id) => (

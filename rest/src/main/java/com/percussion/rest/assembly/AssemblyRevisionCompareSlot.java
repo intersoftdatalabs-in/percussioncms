@@ -121,7 +121,7 @@ public class AssemblyRevisionCompareSlot {
     this.moved = moved == null ? new ArrayList<>() : moved;
   }
 
-  /** Ids kept in the same position but rendered with a different snippet template. */
+  /** Ids present on both sides whose snippet template changed. */
   public List<Integer> getRetemplated() {
     return retemplated;
   }

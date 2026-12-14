@@ -84,7 +84,14 @@ public class AssemblyAdaptor implements IAssemblyAdaptor {
   /** Package-visible for unit tests. */
   AssemblyAdaptor(
       String requestRoot, RevisionLookup revisions, CacheFlusher cacheFlusher, NavReset navReset) {
-    this(requestRoot, revisions, cacheFlusher, navReset, AssemblyAdaptor::liveRevisionCompare);
+    this(
+        requestRoot,
+        revisions,
+        cacheFlusher,
+        navReset,
+        (contentId, templateId, rev1, rev2) ->
+            liveRevisionCompare(
+                requestRoot, contentId, templateId, rev1, rev2));
   }
 
   /** Package-visible for unit tests. */
@@ -131,12 +138,12 @@ public class AssemblyAdaptor implements IAssemblyAdaptor {
    * checked first, the same rule as {@code PSItemService.compareRevisions}.
    */
   static AssemblyRevisionCompare liveRevisionCompare(
-      int contentId, int templateId, int rev1, int rev2) {
+      String requestRoot, int contentId, int templateId, int rev1, int rev2) {
     assertItemExists(contentId);
     assertCanRead(contentId);
     AssemblyRevisionCompareBuilder builder =
         new AssemblyRevisionCompareBuilder(
-            (id, template, revision) -> buildPreviewUrl(PSServer.getRequestRoot(), id, template, revision));
+            (id, template, revision) -> buildPreviewUrl(requestRoot, id, template, revision));
     return builder.compare(contentId, templateId, rev1, rev2);
   }
 
