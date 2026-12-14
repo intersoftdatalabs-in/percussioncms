@@ -304,11 +304,12 @@
     <!-- #6140: retired scheduler-console JSF hosts 301 to SPA Admin shell.
          FR-002 ships React-only admin; TasksSection/TaskLogsSection/
          TaskNotifications/ToolsSection own these surfaces. Kept:
-         console/index/AdminAuthentication, tools ConvertVariant/RxFix (no React
-         equivalent yet — see #6160 residuals; TaskDetailLog retired in #6160
-         via the TaskLogs per-row detail affordance). Both .jsp and .faces spellings
-         are mapped: these are JSF views whose live bookmarks are .faces URLs
-         (FacesServlet currently disabled; exact mapping wins either way). -->
+         console/index/AdminAuthentication (#8176 retires the last two tools —
+         ConvertVariant/RxFix — via the React Admin Tools panels; TaskDetailLog
+         retired in #6160 via the TaskLogs per-row detail affordance). Both .jsp
+         and .faces spellings are mapped: these are JSF views whose live
+         bookmarks are .faces URLs (FacesServlet currently disabled; exact
+         mapping wins either way). -->
     <servlet>
         <servlet-name>PSRetiredSchedulerAdminRedirect</servlet-name>
         <servlet-class>com.percussion.webui.servlet.PSRetiredJspRedirectServlet</servlet-class>
@@ -416,6 +417,42 @@
         <servlet-name>PSRetiredSchedulerAdminRedirect</servlet-name>
         <url-pattern>/ui/admin/tools/ConsistencyCheckerReview.faces</url-pattern>
     </servlet-mapping>
+    <!-- #8176: the last two MyFaces/JSF Admin tools are retired — React Admin
+         Tools now owns RxFix (list/preview/execute) and Variant Migration
+         (list/convert). The exact mappings keep old .jsp/.faces bookmarks on a
+         bookmark-safe 301. -->
+    <servlet-mapping>
+        <servlet-name>PSRetiredSchedulerAdminRedirect</servlet-name>
+        <url-pattern>/ui/admin/tools/RxFix.jsp</url-pattern>
+    </servlet-mapping>
+    <servlet-mapping>
+        <servlet-name>PSRetiredSchedulerAdminRedirect</servlet-name>
+        <url-pattern>/ui/admin/tools/RxFix.faces</url-pattern>
+    </servlet-mapping>
+    <servlet-mapping>
+        <servlet-name>PSRetiredSchedulerAdminRedirect</servlet-name>
+        <url-pattern>/ui/admin/tools/RxFixPreview.jsp</url-pattern>
+    </servlet-mapping>
+    <servlet-mapping>
+        <servlet-name>PSRetiredSchedulerAdminRedirect</servlet-name>
+        <url-pattern>/ui/admin/tools/RxFixPreview.faces</url-pattern>
+    </servlet-mapping>
+    <servlet-mapping>
+        <servlet-name>PSRetiredSchedulerAdminRedirect</servlet-name>
+        <url-pattern>/ui/admin/tools/ConvertVariant.jsp</url-pattern>
+    </servlet-mapping>
+    <servlet-mapping>
+        <servlet-name>PSRetiredSchedulerAdminRedirect</servlet-name>
+        <url-pattern>/ui/admin/tools/ConvertVariant.faces</url-pattern>
+    </servlet-mapping>
+    <servlet-mapping>
+        <servlet-name>PSRetiredSchedulerAdminRedirect</servlet-name>
+        <url-pattern>/ui/admin/tools/ConvertVariantResult.jsp</url-pattern>
+    </servlet-mapping>
+    <servlet-mapping>
+        <servlet-name>PSRetiredSchedulerAdminRedirect</servlet-name>
+        <url-pattern>/ui/admin/tools/ConvertVariantResult.faces</url-pattern>
+    </servlet-mapping>
     <!-- #6140: same set with the /Rhythmyx prefix. PSDispatcherFilter only
          strips the prefix for its resourcePaths (which include /cm/ but not /ui/),
          so prefixed scheduler bookmarks would otherwise fall through to the CMS
@@ -515,6 +552,40 @@
     <servlet-mapping>
         <servlet-name>PSRetiredSchedulerAdminRedirect</servlet-name>
         <url-pattern>/Rhythmyx/ui/admin/tools/ConsistencyCheckerReview.faces</url-pattern>
+    </servlet-mapping>
+    <!-- #8176: /Rhythmyx-prefixed RxFix + ConvertVariant bookmarks (see the
+         unprefixed block above). -->
+    <servlet-mapping>
+        <servlet-name>PSRetiredSchedulerAdminRedirect</servlet-name>
+        <url-pattern>/Rhythmyx/ui/admin/tools/RxFix.jsp</url-pattern>
+    </servlet-mapping>
+    <servlet-mapping>
+        <servlet-name>PSRetiredSchedulerAdminRedirect</servlet-name>
+        <url-pattern>/Rhythmyx/ui/admin/tools/RxFix.faces</url-pattern>
+    </servlet-mapping>
+    <servlet-mapping>
+        <servlet-name>PSRetiredSchedulerAdminRedirect</servlet-name>
+        <url-pattern>/Rhythmyx/ui/admin/tools/RxFixPreview.jsp</url-pattern>
+    </servlet-mapping>
+    <servlet-mapping>
+        <servlet-name>PSRetiredSchedulerAdminRedirect</servlet-name>
+        <url-pattern>/Rhythmyx/ui/admin/tools/RxFixPreview.faces</url-pattern>
+    </servlet-mapping>
+    <servlet-mapping>
+        <servlet-name>PSRetiredSchedulerAdminRedirect</servlet-name>
+        <url-pattern>/Rhythmyx/ui/admin/tools/ConvertVariant.jsp</url-pattern>
+    </servlet-mapping>
+    <servlet-mapping>
+        <servlet-name>PSRetiredSchedulerAdminRedirect</servlet-name>
+        <url-pattern>/Rhythmyx/ui/admin/tools/ConvertVariant.faces</url-pattern>
+    </servlet-mapping>
+    <servlet-mapping>
+        <servlet-name>PSRetiredSchedulerAdminRedirect</servlet-name>
+        <url-pattern>/Rhythmyx/ui/admin/tools/ConvertVariantResult.jsp</url-pattern>
+    </servlet-mapping>
+    <servlet-mapping>
+        <servlet-name>PSRetiredSchedulerAdminRedirect</servlet-name>
+        <url-pattern>/Rhythmyx/ui/admin/tools/ConvertVariantResult.faces</url-pattern>
     </servlet-mapping>
     <!-- #6139: retired AA workflow dialog-pane JSPs 301 to the SPA editor shell.
          FR-002 ships React-only content editing; EditorWorkflowPanel (EditorHost

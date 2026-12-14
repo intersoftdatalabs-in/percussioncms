@@ -116,7 +116,16 @@ public class PSEditorHostRedirectTest {
       assertTrue(
           PSEditorHostRedirect.isRetiredSchedulerAdminJsp("/rhythmyx/ui/admin/" + page + ".jsp"));
     }
-    String[] tools = {"consistencychecker", "consistencycheckerreport", "consistencycheckerreview"};
+    String[] tools = {
+      "consistencychecker",
+      "consistencycheckerreport",
+      "consistencycheckerreview",
+      // #8176: last two MyFaces/JSF Admin tools retired (React Admin Tools owns them).
+      "rxfix",
+      "rxfixpreview",
+      "convertvariant",
+      "convertvariantresult"
+    };
     for (String tool : tools) {
       assertTrue(
           PSEditorHostRedirect.isRetiredSchedulerAdminJsp("/ui/admin/tools/" + tool + ".jsp"));
@@ -125,15 +134,10 @@ public class PSEditorHostRedirectTest {
               "/ui/admin/tools/" + tool + ".faces"));
     }
     // Kept pages still pass through: command console, index redirect,
-    // auth include, ConvertVariant + RxFix tools (no React equivalent yet, #6160).
-    // TaskDetailLog retired in #6160 (asserted in pages[] above).
+    // and the AdminAuthentication include (#8176 retired the last two tools).
     assertFalse(PSEditorHostRedirect.isRetiredSchedulerAdminJsp("/ui/admin/console.jsp"));
     assertFalse(PSEditorHostRedirect.isRetiredSchedulerAdminJsp("/ui/admin/console.faces"));
     assertFalse(PSEditorHostRedirect.isRetiredSchedulerAdminJsp("/ui/admin/index.jsp"));
-    assertFalse(
-        PSEditorHostRedirect.isRetiredSchedulerAdminJsp("/ui/admin/tools/convertvariant.jsp"));
-    assertFalse(PSEditorHostRedirect.isRetiredSchedulerAdminJsp("/ui/admin/tools/rxfix.jsp"));
-    assertFalse(PSEditorHostRedirect.isRetiredSchedulerAdminJsp("/ui/admin/tools/rxfixpreview.jsp"));
     assertFalse(PSEditorHostRedirect.isRetiredSchedulerAdminJsp("/ui/admin-scheduledtask.jsp"));
     assertFalse(PSEditorHostRedirect.isRetiredSchedulerAdminJsp("/cm/app/tasklogs.jsp"));
     assertFalse(PSEditorHostRedirect.isRetiredSchedulerAdminJsp(null));

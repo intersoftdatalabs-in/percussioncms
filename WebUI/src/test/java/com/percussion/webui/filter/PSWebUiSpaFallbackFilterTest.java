@@ -320,7 +320,14 @@ public class PSWebUiSpaFallbackFilterTest {
               ("/ui/admin/" + page).toLowerCase()));
     }
     String[] tools = {
-      "ConsistencyChecker.jsp", "ConsistencyCheckerReport.jsp", "ConsistencyCheckerReview.jsp"
+      "ConsistencyChecker.jsp",
+      "ConsistencyCheckerReport.jsp",
+      "ConsistencyCheckerReview.jsp",
+      // #8176: last two MyFaces/JSF Admin tools retired (React Admin Tools owns them).
+      "RxFix.jsp",
+      "RxFixPreview.jsp",
+      "ConvertVariant.jsp",
+      "ConvertVariantResult.jsp"
     };
     for (String tool : tools) {
       assertEquals(
@@ -331,17 +338,17 @@ public class PSWebUiSpaFallbackFilterTest {
           PSWebUiSpaFallbackFilter.isRetiredSchedulerAdminJsp(
               ("/ui/admin/tools/" + tool).toLowerCase()));
     }
-    // Kept scheduler-console pages still pass through (null = no redirect).
-    // #6160: TaskDetailLog retired (see pages[] above); console/index/auth include
-    // and ConvertVariant/RxFix tools stay (no React equivalent yet).
+    // Kept: command console, index, and the AdminAuthentication include still
+    // pass through (null = no redirect). #8176 retired the last two tools.
     assertNull(
         PSWebUiSpaFallbackFilter.buildRetiredJspRedirectLocation(
             "/ui/admin/console.faces", null));
     assertNull(
         PSWebUiSpaFallbackFilter.buildRetiredJspRedirectLocation(
-            "/ui/admin/tools/RxFix.faces", null));
+            "/ui/admin/index.jsp", null));
     assertFalse(
         PSWebUiSpaFallbackFilter.isRetiredSchedulerAdminJsp("/ui/admin/console.faces"));
+    assertFalse(PSWebUiSpaFallbackFilter.isRetiredSchedulerAdminJsp("/ui/admin/index.jsp"));
     assertFalse(PSWebUiSpaFallbackFilter.isRetiredSchedulerAdminJsp(null));
   }
 

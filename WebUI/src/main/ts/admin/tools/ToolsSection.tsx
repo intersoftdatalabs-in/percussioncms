@@ -21,14 +21,31 @@ import { AdminSectionErrorBoundary } from "../AdminSectionErrorBoundary";
 import { AuthReadinessPanel } from "./AuthReadinessPanel";
 import { ConsistencyChecker } from "./ConsistencyChecker";
 import { SecurityAuditLogViewer } from "./SecurityAuditLogViewer";
+import { RxFixPanel } from "./RxFixPanel";
+import { VariantMigrationPanel } from "./VariantMigrationPanel";
 
-export type AdminToolId = "consistency" | "security-audit" | "auth-readiness";
+export type AdminToolId =
+  | "consistency"
+  | "security-audit"
+  | "auth-readiness"
+  | "rxfix"
+  | "variant-migration";
 
 const TOOLS: readonly AdminToolId[] = [
   "security-audit",
   "consistency",
+  "rxfix",
+  "variant-migration",
   "auth-readiness",
 ];
+
+const TOOL_LABELS: Record<AdminToolId, string> = {
+  "security-audit": ADMIN_MSG.TOOL_SECURITY_AUDIT,
+  consistency: ADMIN_MSG.TOOL_CONSISTENCY,
+  rxfix: ADMIN_MSG.TOOL_RXFIX,
+  "variant-migration": ADMIN_MSG.TOOL_VARIANT_MIGRATION,
+  "auth-readiness": ADMIN_MSG.TOOL_AUTH_READINESS,
+};
 
 export function normalizeAdminTool(
   raw: string | null | undefined,
@@ -37,8 +54,15 @@ export function normalizeAdminTool(
     return "security-audit";
   }
   const n = raw.trim().toLowerCase();
-  if (n === "consistency" || n === "security-audit" || n === "auth-readiness") {
-    return n;
+  if (
+    n === "consistency" ||
+    n === "security-audit" ||
+    n === "auth-readiness" ||
+    n === "rxfix" ||
+    n === "variant-migration" ||
+    n === "variantmigration"
+  ) {
+    return n === "variantmigration" ? "variant-migration" : (n as AdminToolId);
   }
   return "security-audit";
 }
@@ -92,11 +116,7 @@ export const ToolsSection: React.FC<ToolsSectionProps> = ({
             style={tabStyle(id)}
             data-testid={`tool-tab-${id}`}
           >
-            {id === "security-audit"
-              ? message(ADMIN_MSG.TOOL_SECURITY_AUDIT)
-              : id === "consistency"
-                ? message(ADMIN_MSG.TOOL_CONSISTENCY)
-                : message(ADMIN_MSG.TOOL_AUTH_READINESS)}
+            {message(TOOL_LABELS[id])}
           </button>
         ))}
       </div>
@@ -140,6 +160,32 @@ export const ToolsSection: React.FC<ToolsSectionProps> = ({
             label={message(ADMIN_MSG.TOOL_AUTH_READINESS)}
           >
             <AuthReadinessPanel />
+          </AdminSectionErrorBoundary>
+        </div>
+      )}
+      {activeTool === "rxfix" && (
+        <div
+          role="tabpanel"
+          id="panel-rxfix"
+          aria-labelledby="tab-rxfix"
+          data-testid="panel-rxfix"
+        >
+          <AdminSectionErrorBoundary label={message(ADMIN_MSG.TOOL_RXFIX)}>
+            <RxFixPanel />
+          </AdminSectionErrorBoundary>
+        </div>
+      )}
+      {activeTool === "variant-migration" && (
+        <div
+          role="tabpanel"
+          id="panel-variant-migration"
+          aria-labelledby="tab-variant-migration"
+          data-testid="panel-variant-migration"
+        >
+          <AdminSectionErrorBoundary
+            label={message(ADMIN_MSG.TOOL_VARIANT_MIGRATION)}
+          >
+            <VariantMigrationPanel />
           </AdminSectionErrorBoundary>
         </div>
       )}
