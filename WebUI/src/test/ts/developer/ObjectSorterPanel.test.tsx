@@ -19,21 +19,41 @@ import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import React from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { SessionRedirectError } from "../../../main/ts/api/client";
-import * as api from "../../../main/ts/api/developer/contentTypesApi";
+import { BootstrapProvider } from "../../../main/ts/app/bootstrap/BootstrapContext";
+import { DEFAULT_SPA_BOOTSTRAP } from "../../../main/ts/app/bootstrap/types";
+import * as preferencesApi from "../../../main/ts/api/developer/preferencesApi";
 import { DEV_MSG } from "../../../main/ts/developer/messages";
-import { OBJECT_SORTER_STORAGE_KEY } from "../../../main/ts/developer/objectSorter";
+import * as catalogModule from "../../../main/ts/developer/objectSorterCatalog";
 import { ObjectSorterPanel } from "../../../main/ts/developer/ObjectSorterPanel";
 
-vi.mock("../../../main/ts/api/developer/contentTypesApi", async (importOriginal) => {
+vi.mock("../../../main/ts/developer/objectSorterCatalog", async (importOriginal) => {
   const actual =
-    await importOriginal<typeof import("../../../main/ts/api/developer/contentTypesApi")>();
+    await importOriginal<typeof import("../../../main/ts/developer/objectSorterCatalog")>();
   return {
     ...actual,
-    listContentTypes: vi.fn(),
+    loadObjectSorterCatalog: vi.fn(),
   };
 });
 
-const listContentTypes = api.listContentTypes as ReturnType<typeof vi.fn>;
+vi.mock("../../../main/ts/api/developer/preferencesApi", () => ({
+  loadUserPreference: vi.fn(),
+  saveUserPreference: vi.fn(),
+}));
+
+const loadObjectSorterCatalog = catalogModule.loadObjectSorterCatalog as ReturnType<
+  typeof vi.fn
+>;
+const loadUserPreference = preferencesApi.loadUserPreference as ReturnType<typeof vi.fn>;
+const saveUserPreference = preferencesApi.saveUserPreference as ReturnType<typeof vi.fn>;
+
+function renderPanel() {
+  const bootstrap = { ...DEFAULT_SPA_BOOTSTRAP, userName: "Admin" };
+  return render(
+    <BootstrapProvider value={bootstrap}>
+      <ObjectSorterPanel />
+    </BootstrapProvider>,
+  );
+}
 
 describe("ObjectSorterPanel", () => {
   beforeEach(() => {
@@ -41,31 +61,74 @@ describe("ObjectSorterPanel", () => {
       message: (key: string) => key,
     };
     sessionStorage.clear();
-    listContentTypes.mockReset();
+    loadObjectSorterCatalog.mockReset();
+    loadUserPreference.mockReset();
+    saveUserPreference.mockReset();
+    loadUserPreference.mockResolvedValue(null);
+    saveUserPreference.mockResolvedValue({
+      name: "developer.objectSorter.contentTypes",
+      value: "{}",
+      userName: "Admin",
+    });
   });
 
-  it("lists the current content-type catalog sorted by label", async () => {
-    listContentTypes.mockResolvedValue([
-      { name: "zetaType", label: "Alpha" },
-      { name: "alphaType", label: "Zulu" },
+  it("lists the content-type catalog sorted by label", async () => {
+    loadObjectSorterCatalog.mockResolvedValue([
+      { id: "zetaType", name: "zetaType", label: "Alpha" },
+      { id: "alphaType", name: "alphaType", label: "Zulu" },
     ]);
-    render(<ObjectSorterPanel />);
+    renderPanel();
     await waitFor(() => {
       expect(screen.getByTestId("developer-os-table")).toBeTruthy();
     });
     const names = screen.getAllByTestId("developer-os-name").map((n) => n.textContent);
     expect(names).toEqual(["zetaType", "alphaType"]);
-    expect(screen.getByTestId("developer-os-session-note").textContent).toBe(
-      DEV_MSG.OS_SESSION_ONLY,
+    expect(screen.getByTestId("developer-os-persistence-note").textContent).toBe(
+      DEV_MSG.OS_PERSISTED_NOTE,
     );
+    expect(screen.getByTestId("developer-os-panel").getAttribute("data-os-catalog")).toBe(
+      "contentTypes",
+    );
+    expect(loadObjectSorterCatalog).toHaveBeenCalledWith("contentTypes");
   });
 
-  it("changes sort to name Z-A and persists in sessionStorage", async () => {
-    listContentTypes.mockResolvedValue([
-      { name: "zetaType", label: "Alpha" },
-      { name: "alphaType", label: "Zulu" },
+  it("switches catalogs and loads the selected catalog", async () => {
+    loadObjectSorterCatalog.mockImplementation((catalog: string) =>
+      Promise.resolve(
+        catalog === "templates"
+          ? [
+              { id: "snTitle", name: "snTitle", label: "Title" },
+              { id: "snBody", name: "snBody", label: "Body" },
+            ]
+          : [{ id: "percPage", name: "percPage", label: "Page" }],
+      ),
+    );
+    renderPanel();
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-os-table")).toBeTruthy();
+    });
+    fireEvent.change(screen.getByTestId("developer-os-catalog"), {
+      target: { value: "templates" },
+    });
+    await waitFor(() => {
+      expect(loadObjectSorterCatalog).toHaveBeenCalledWith("templates");
+    });
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-os-panel").getAttribute("data-os-catalog")).toBe(
+        "templates",
+      );
+      expect(screen.getAllByTestId("developer-os-name").map((n) => n.textContent)).toEqual(
+        ["snBody", "snTitle"],
+      );
+    });
+  });
+
+  it("changes sort to name Z-A and persists it as a user preference", async () => {
+    loadObjectSorterCatalog.mockResolvedValue([
+      { id: "zetaType", name: "zetaType", label: "Alpha" },
+      { id: "alphaType", name: "alphaType", label: "Zulu" },
     ]);
-    render(<ObjectSorterPanel />);
+    renderPanel();
     await waitFor(() => {
       expect(screen.getByTestId("developer-os-mode")).toBeTruthy();
     });
@@ -74,18 +137,26 @@ describe("ObjectSorterPanel", () => {
     });
     const names = screen.getAllByTestId("developer-os-name").map((n) => n.textContent);
     expect(names).toEqual(["zetaType", "alphaType"]);
-    expect(sessionStorage.getItem(OBJECT_SORTER_STORAGE_KEY)).toContain("name-desc");
     expect(screen.getByTestId("developer-os-panel").getAttribute("data-os-mode")).toBe(
       "name-desc",
     );
+    await waitFor(() => {
+      expect(saveUserPreference).toHaveBeenCalledWith(
+        expect.objectContaining({
+          name: "developer.objectSorter.contentTypes",
+          userName: "Admin",
+          value: expect.stringContaining("name-desc"),
+        }),
+      );
+    });
   });
 
-  it("custom order move-down reorders rows and sticks in sessionStorage", async () => {
-    listContentTypes.mockResolvedValue([
-      { name: "zetaType", label: "Alpha" },
-      { name: "alphaType", label: "Zulu" },
+  it("custom order move-down reorders rows and persists per catalog", async () => {
+    loadObjectSorterCatalog.mockResolvedValue([
+      { id: "zetaType", name: "zetaType", label: "Alpha" },
+      { id: "alphaType", name: "alphaType", label: "Zulu" },
     ]);
-    render(<ObjectSorterPanel />);
+    renderPanel();
     await waitFor(() => {
       expect(screen.getByTestId("developer-os-mode")).toBeTruthy();
     });
@@ -98,12 +169,19 @@ describe("ObjectSorterPanel", () => {
     fireEvent.click(screen.getAllByTestId("developer-os-move-down")[0]);
     const names = screen.getAllByTestId("developer-os-name").map((n) => n.textContent);
     expect(names).toEqual(["alphaType", "zetaType"]);
-    expect(sessionStorage.getItem(OBJECT_SORTER_STORAGE_KEY)).toContain("custom");
+    await waitFor(() => {
+      expect(saveUserPreference).toHaveBeenCalledWith(
+        expect.objectContaining({
+          name: "developer.objectSorter.contentTypes",
+          value: expect.stringContaining("custom"),
+        }),
+      );
+    });
   });
 
-  it("shows empty state when the catalog is empty", async () => {
-    listContentTypes.mockResolvedValue([]);
-    render(<ObjectSorterPanel />);
+  it("shows empty state when the selected catalog is empty", async () => {
+    loadObjectSorterCatalog.mockResolvedValue([]);
+    renderPanel();
     await waitFor(() => {
       expect(screen.getByTestId("developer-os-empty")).toBeTruthy();
     });
@@ -111,11 +189,32 @@ describe("ObjectSorterPanel", () => {
   });
 
   it("shows session-redirect message via panelErrMsg", async () => {
-    listContentTypes.mockRejectedValue(new SessionRedirectError());
-    render(<ObjectSorterPanel />);
+    loadObjectSorterCatalog.mockRejectedValue(new SessionRedirectError());
+    renderPanel();
     await waitFor(() => {
       expect(screen.getByTestId("developer-os-error")).toBeTruthy();
     });
-    expect(screen.getByTestId("developer-os-error").textContent).toBe(DEV_MSG.SESSION_REDIRECT);
+    expect(screen.getByTestId("developer-os-error").textContent).toBe(
+      DEV_MSG.SESSION_REDIRECT,
+    );
+  });
+
+  it("keeps the catalog selector usable after a catalog load error", async () => {
+    loadObjectSorterCatalog.mockImplementation((catalog: string) =>
+      catalog === "contentTypes"
+        ? Promise.reject(new Error("catalog down"))
+        : Promise.resolve([{ id: "snTitle", name: "snTitle", label: "Title" }]),
+    );
+    renderPanel();
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-os-error")).toBeTruthy();
+    });
+    fireEvent.change(screen.getByTestId("developer-os-catalog"), {
+      target: { value: "templates" },
+    });
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-os-table")).toBeTruthy();
+    });
+    expect(screen.queryByTestId("developer-os-error")).toBeNull();
   });
 });

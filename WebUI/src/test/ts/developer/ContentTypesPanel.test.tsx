@@ -9,7 +9,12 @@ import { SessionRedirectError } from "../../../main/ts/api/client";
 import * as contentTypesApi from "../../../main/ts/api/developer/contentTypesApi";
 import { ContentTypesPanel } from "../../../main/ts/developer/ContentTypesPanel";
 import { DEV_MSG } from "../../../main/ts/developer/messages";
-import { OBJECT_SORTER_STORAGE_KEY } from "../../../main/ts/developer/objectSorter";
+import * as preferencesApi from "../../../main/ts/api/developer/preferencesApi";
+
+vi.mock("../../../main/ts/api/developer/preferencesApi", () => ({
+  loadUserPreference: vi.fn().mockResolvedValue(null),
+  saveUserPreference: vi.fn(),
+}));
 
 vi.mock("../../../main/ts/api/developer/contentTypesApi", async (importOriginal) => {
   const actual =
@@ -76,6 +81,7 @@ const listContentTypes = contentTypesApi.listContentTypes as ReturnType<typeof v
 const createContentType = contentTypesApi.createContentType as ReturnType<typeof vi.fn>;
 const copyContentType = contentTypesApi.copyContentType as ReturnType<typeof vi.fn>;
 const getContentTypeDetail = contentTypesApi.getContentTypeDetail as ReturnType<typeof vi.fn>;
+const loadUserPreference = preferencesApi.loadUserPreference as ReturnType<typeof vi.fn>;
 
 describe("ContentTypesPanel", () => {
   beforeEach(() => {
@@ -86,6 +92,8 @@ describe("ContentTypesPanel", () => {
     listContentTypes.mockReset();
     createContentType.mockReset();
     copyContentType.mockReset();
+    loadUserPreference.mockReset();
+    loadUserPreference.mockResolvedValue(null);
   });
 
   it("lists content types on success", async () => {
@@ -105,11 +113,14 @@ describe("ContentTypesPanel", () => {
     expect(screen.getByTestId("developer-ct-table").textContent).toContain("percPage");
   });
 
-  it("applies session Object Sorter name Z-A order to the catalog", async () => {
-    sessionStorage.setItem(
-      OBJECT_SORTER_STORAGE_KEY,
-      JSON.stringify({ version: 1, mode: "name-desc", customOrder: [] }),
-    );
+  it("applies the saved Object Sorter name Z-A order to the catalog", async () => {
+    loadUserPreference.mockResolvedValue({
+      name: "developer.objectSorter.contentTypes",
+      value: JSON.stringify({ version: 1, mode: "name-desc", customOrder: [] }),
+      category: "sys_preferences",
+      context: "private",
+      userName: "Admin",
+    });
     listContentTypes.mockResolvedValue([
       { name: "alphaType", label: "Zulu" },
       { name: "zetaType", label: "Alpha" },
@@ -118,9 +129,11 @@ describe("ContentTypesPanel", () => {
     await waitFor(() => {
       expect(screen.getByTestId("developer-ct-table")).toBeTruthy();
     });
-    expect(screen.getByTestId("developer-ct-row-0").getAttribute("data-ct-name")).toBe(
-      "zetaType",
-    );
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-ct-row-0").getAttribute("data-ct-name")).toBe(
+        "zetaType",
+      );
+    });
     expect(screen.getByTestId("developer-ct-row-1").getAttribute("data-ct-name")).toBe(
       "alphaType",
     );

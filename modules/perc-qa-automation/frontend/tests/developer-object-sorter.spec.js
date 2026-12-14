@@ -10,15 +10,18 @@
  * Unless required by applicable law or agreed to in writing, software
  * distributed under the License is distributed on an "AS IS" BASIS,
  * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ *
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
 
 /**
- * Developer Object Sorter session organization (#4344 / parent #1690).
+ * Developer Object Sorter multi-catalog persistence (#8124 / parent #1690).
  *
- * Admin opens Developer → Object Sorter, sorts the current Content Types
- * catalog, and sees the order stick after reload (sessionStorage only).
+ * Admin opens Developer → Object Sorter, switches among Content Types,
+ * Templates, Slots, Keywords, and Workflows, sets a per-catalog sort order,
+ * and proves the order survives a full document reload with sessionStorage
+ * cleared (i.e. it came from the user-preferences API, not the tab session).
  *
  * Surface-filtered QA:
  * <pre>
@@ -55,12 +58,35 @@ function attachConsoleGuards(page) {
   return { pageErrors, consoleErrors };
 }
 
-test.describe("Developer Object Sorter (#4344 / #1690)", () => {
+async function waitForPreferenceSave(page, action, expectedMode) {
+  const saved = page.waitForResponse(
+    (resp) => {
+      if (
+        !resp.url().includes("/services/preferences") ||
+        resp.request().method() !== "PUT"
+      ) {
+        return false;
+      }
+      const body = resp.request().postData() || "";
+      return body.includes(expectedMode);
+    },
+    { timeout: 30_000 },
+  );
+  await action();
+  const response = await saved;
+  expect(response.ok(), `preference PUT failed: ${response.status()}`).toBeTruthy();
+  await expect(page.locator(`[data-testid="${TEST_IDS.saveState}"]`)).toHaveAttribute(
+    "data-os-saved",
+    "true",
+  );
+}
+
+test.describe("Developer Object Sorter (#8124 / #1690)", () => {
   test(
-    "Admin can sort the current object list and see the order stick for the session",
-    { tag: ["@developer", "@object-sorter", "@browse"] },
+    "Admin can sort any catalog and the per-catalog order persists across a fresh session",
+    { tag: ["@developer", "@object-sorter", "@preferences"] },
     async ({ page }) => {
-      test.setTimeout(120_000);
+      test.setTimeout(180_000);
       const { pageErrors, consoleErrors } = attachConsoleGuards(page);
 
       await loginAsAdmin(page);
@@ -79,10 +105,10 @@ test.describe("Developer Object Sorter (#4344 / #1690)", () => {
       const panel = page.locator(`[data-testid="${TEST_IDS.panel}"]`);
       const empty = page.locator(`[data-testid="${TEST_IDS.empty}"]`);
 
-      await expect(panel.or(empty).or(error).first()).toBeVisible({
+      const table = page.locator(`[data-testid="${TEST_IDS.table}"]`);
+      await expect(table.or(empty).or(error).first()).toBeVisible({
         timeout: 30_000,
       });
-
       if (await error.isVisible()) {
         throw new Error(
           `Object Sorter catalog error: ${(await error.innerText()).trim()}`,
@@ -93,46 +119,114 @@ test.describe("Developer Object Sorter (#4344 / #1690)", () => {
           "Object Sorter catalog empty — Content Types catalog must list objects on this H2 cell",
         );
       }
+      await expect(table).toBeVisible();
 
-      await expect(page.locator(`[data-testid="${TEST_IDS.table}"]`)).toBeVisible();
-      await expect(page.locator(`[data-testid="${TEST_IDS.sessionNote}"]`)).toBeVisible();
+      const catalogSelect = page.locator(`[data-testid="${TEST_IDS.catalog}"]`);
+      await expect(catalogSelect).toBeVisible();
+      const catalogValues = await catalogSelect
+        .locator("option")
+        .evaluateAll((options) => options.map((option) => option.value));
+      expect(catalogValues).toEqual([
+        "contentTypes",
+        "templates",
+        "slots",
+        "keywords",
+        "workflows",
+      ]);
+
+      const modeSelect = page.locator(`[data-testid="${TEST_IDS.mode}"]`);
+      await expect(page.locator(`[data-testid="${TEST_IDS.persistenceNote}"]`)).toBeVisible();
+      await expect(panel).toHaveAttribute("data-os-pref-loaded", "contentTypes", {
+        timeout: 30_000,
+      });
+
       const rows = page.locator(catalogRowsSelector(TEST_IDS.row));
       await expect(rows.first()).toBeVisible({ timeout: 15_000 });
-      const rowCount = await rows.count();
-      expect(rowCount, "need at least two content types to prove sort").toBeGreaterThan(1);
+      expect(
+        await rows.count(),
+        "need at least two content types to prove sort",
+      ).toBeGreaterThan(1);
 
-      const firstBefore = ((await rows.first().getAttribute("data-os-name")) || "").trim();
-      expect(firstBefore.length).toBeGreaterThan(0);
-
-      await page.locator(`[data-testid="${TEST_IDS.mode}"]`).selectOption("name-desc");
-      await expect(page.locator(`[data-testid="${TEST_IDS.panel}"]`)).toHaveAttribute(
-        "data-os-mode",
-        "name-desc",
+      // Content Types → a mode different from the stored one, persisted through
+      // the preferences API.
+      const contentTypeCurrent = await modeSelect.inputValue();
+      const contentTypeTarget = contentTypeCurrent === "name-desc" ? "name-asc" : "name-desc";
+      await waitForPreferenceSave(
+        page,
+        () => modeSelect.selectOption(contentTypeTarget),
+        contentTypeTarget,
       );
+      await expect(panel).toHaveAttribute("data-os-mode", contentTypeTarget);
+      await expect(panel).toHaveAttribute("data-os-catalog", "contentTypes");
+      const firstContentType = ((await rows.first().getAttribute("data-os-name")) || "").trim();
+      expect(firstContentType.length).toBeGreaterThan(0);
 
-      const firstAfter = ((await rows.first().getAttribute("data-os-name")) || "").trim();
-      expect(firstAfter.length).toBeGreaterThan(0);
-
-      const stored = await page.evaluate(
-        (key) => window.sessionStorage.getItem(key),
-        "perc.developer.objectSorter.v1",
+      // Templates → its own per-catalog key, independent of Content Types.
+      await catalogSelect.selectOption("templates");
+      await expect(panel).toHaveAttribute("data-os-catalog", "templates");
+      await expect(panel).toHaveAttribute("data-os-pref-loaded", "templates", {
+        timeout: 30_000,
+      });
+      const templateCurrent = await modeSelect.inputValue();
+      const templateTarget = templateCurrent === "name-asc" ? "label-desc" : "name-asc";
+      await waitForPreferenceSave(
+        page,
+        () => modeSelect.selectOption(templateTarget),
+        templateTarget,
       );
-      expect(stored || "").toContain("name-desc");
+      await expect(panel).toHaveAttribute("data-os-mode", templateTarget);
 
-      // Re-enter via spa.jsp (plain reload of the client path 404s without the
-      // SPA fallback). Same tab keeps sessionStorage.
+      // Every remaining catalog is selectable and reaches a resolved state.
+      for (const catalog of ["slots", "keywords", "workflows"]) {
+        await catalogSelect.selectOption(catalog);
+        await expect(panel).toHaveAttribute("data-os-catalog", catalog);
+        await expect(
+          page
+            .locator(`[data-testid="${TEST_IDS.table}"]`)
+            .or(page.locator(`[data-testid="${TEST_IDS.empty}"]`))
+            .or(page.locator(`[data-testid="${TEST_IDS.error}"]`))
+            .first(),
+        ).toBeVisible({ timeout: 30_000 });
+        if (await error.isVisible()) {
+          throw new Error(
+            `Object Sorter ${catalog} error: ${(await error.innerText()).trim()}`,
+          );
+        }
+      }
+
+      // Prove the preference is server-side: clear the tab cache, then reload
+      // the full document (fresh React tree).
+      await page.evaluate(() => window.sessionStorage.clear());
       await page.goto(developerObjectSorterUrl(BASE_URL), {
         waitUntil: "domcontentloaded",
       });
-      await expect(page.locator(`[data-testid="${TEST_IDS.panel}"]`)).toBeVisible({
+      await expect(page.locator('[data-testid="nav-developer"]')).toBeVisible({
+        timeout: 20_000,
+      });
+      const reloadedPanel = page.locator(`[data-testid="${TEST_IDS.panel}"]`);
+      await expect(reloadedPanel).toBeVisible({ timeout: 30_000 });
+      await expect(reloadedPanel).toHaveAttribute("data-os-catalog", "contentTypes");
+      await expect(reloadedPanel).toHaveAttribute("data-os-pref-loaded", "contentTypes", {
         timeout: 30_000,
       });
-      await expect(page.locator(`[data-testid="${TEST_IDS.panel}"]`)).toHaveAttribute(
-        "data-os-mode",
-        "name-desc",
+      await expect(reloadedPanel).toHaveAttribute("data-os-mode", contentTypeTarget, {
+        timeout: 30_000,
+      });
+      const reloadedRows = page.locator(catalogRowsSelector(TEST_IDS.row));
+      await expect(reloadedRows.first()).toBeVisible({ timeout: 15_000 });
+      expect(((await reloadedRows.first().getAttribute("data-os-name")) || "").trim()).toBe(
+        firstContentType,
       );
-      const firstReload = ((await rows.first().getAttribute("data-os-name")) || "").trim();
-      expect(firstReload).toBe(firstAfter);
+
+      // The sibling catalog kept its own order rather than inheriting Content Types'.
+      const reloadedCatalog = page.locator(`[data-testid="${TEST_IDS.catalog}"]`);
+      await reloadedCatalog.selectOption("templates");
+      await expect(reloadedPanel).toHaveAttribute("data-os-pref-loaded", "templates", {
+        timeout: 30_000,
+      });
+      await expect(reloadedPanel).toHaveAttribute("data-os-mode", templateTarget, {
+        timeout: 30_000,
+      });
 
       expect(pageErrors, `pageerror: ${pageErrors.join(" | ")}`).toEqual([]);
       expect(

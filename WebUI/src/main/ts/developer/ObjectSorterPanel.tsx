@@ -16,44 +16,29 @@
  */
 
 import React, { useEffect, useMemo, useState } from "react";
+import type { ObjectSorterRow } from "./objectSorter";
+import { DEV_MSG } from "./messages";
 import {
-  asContentTypeText,
-  contentTypeSelectionKey,
-  listContentTypes,
-  unwrapContentTypeList,
-} from "../api/developer/contentTypesApi";
-import type { ContentTypeSummary } from "../api/developer/types";
+  OBJECT_SORTER_CATALOGS,
+  applyObjectSorter,
+  customOrderFromRows,
+  DEFAULT_OBJECT_SORTER_CATALOG,
+  DEFAULT_OBJECT_SORTER_MODE,
+  isObjectSorterCatalog,
+  isObjectSorterMode,
+  moveObjectSorterId,
+  type ObjectSorterCatalog,
+  type ObjectSorterMode,
+} from "./objectSorter";
+import {
+  loadObjectSorterCatalog,
+  objectSorterCatalogLabel,
+} from "./objectSorterCatalog";
+import { useObjectSorterPreference } from "./objectSorterPreferences";
 import { CatalogHint, CatalogStatus, SimpleCatalogTable } from "./CatalogTable";
 import { catalogColors, mutedCell, openButtonStyle } from "./catalogStyles";
 import { panelErrMsg } from "./errors";
-import { DEV_MSG } from "./messages";
-import {
-  applyObjectSorter,
-  customOrderFromRows,
-  DEFAULT_OBJECT_SORTER_MODE,
-  isObjectSorterMode,
-  loadObjectSorterPreference,
-  moveObjectSorterId,
-  saveObjectSorterPreference,
-  type ObjectSorterMode,
-  type ObjectSorterPreference,
-  type ObjectSorterRow,
-} from "./objectSorter";
-
-function asCatalogText(value: unknown): string {
-  return asContentTypeText(value);
-}
-
-function asContentTypeCatalog(raw: unknown): ContentTypeSummary[] {
-  return unwrapContentTypeList(raw);
-}
-
-export function contentTypeToSorterRow(ct: ContentTypeSummary): ObjectSorterRow {
-  const name = asCatalogText(ct.name);
-  const label = asCatalogText(ct.label);
-  const id = contentTypeSelectionKey(ct) || name;
-  return { id, name, label };
-}
+import { useSpaBootstrap } from "../app/bootstrap/BootstrapContext";
 
 function modeLabel(mode: ObjectSorterMode): string {
   switch (mode) {
@@ -79,41 +64,54 @@ const selectStyle: React.CSSProperties = {
 };
 
 /**
- * Developer Object Sorter — organize the current Content Types catalog in-session
- * (#4344 / Workbench §12.3). Sort preference is session-only (no REST peer).
+ * Developer Object Sorter — organize a Developer design catalog and persist
+ * the sort order per catalog as a CMS user preference (#8124 / parent #1690).
+ *
+ * <p>Catalogs: Content Types (default), Templates, Slots, Keywords, and
+ * Workflows. Each catalog stores its own {@code developer.objectSorter.<catalog>}
+ * preference through {@code /services/preferences}, so a saved order survives
+ * a closed tab and another browser.</p>
  */
 export function ObjectSorterPanel(): React.ReactElement {
-  const [items, setItems] = useState<ContentTypeSummary[] | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const [pref, setPref] = useState<ObjectSorterPreference>(() =>
-    loadObjectSorterPreference(),
+  const bootstrap = useSpaBootstrap();
+  const userName = (bootstrap.userName || "").trim();
+  const [catalog, setCatalog] = useState<ObjectSorterCatalog>(
+    DEFAULT_OBJECT_SORTER_CATALOG,
   );
+  const [rows, setRows] = useState<ObjectSorterRow[] | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const { pref, saving, saved, saveError, loadError, loadedCatalog, persist } =
+    useObjectSorterPreference(catalog, userName);
 
   useEffect(() => {
     let cancelled = false;
-    listContentTypes()
+    setRows(null);
+    setError(null);
+    loadObjectSorterCatalog(catalog)
       .then((list) => {
-        if (!cancelled) setItems(asContentTypeCatalog(list));
+        if (!cancelled) setRows(list);
       })
       .catch((e: unknown) => {
         if (cancelled) return;
         setError(panelErrMsg(e, DEV_MSG.OS_ERROR));
-        setItems([]);
+        setRows([]);
       });
     return () => {
       cancelled = true;
     };
-  }, []);
-
-  function persist(next: ObjectSorterPreference): void {
-    setPref(next);
-    saveObjectSorterPreference(next);
-  }
+  }, [catalog]);
 
   const sorted = useMemo(() => {
-    if (!items) return [];
-    return applyObjectSorter(items, contentTypeToSorterRow, pref);
-  }, [items, pref]);
+    if (!rows) return [];
+    return applyObjectSorter(rows, (row) => row, pref);
+  }, [rows, pref]);
+
+  function handleCatalogChange(raw: string): void {
+    if (!isObjectSorterCatalog(raw)) {
+      return;
+    }
+    setCatalog(raw);
+  }
 
   function handleModeChange(raw: string): void {
     if (!isObjectSorterMode(raw)) {
@@ -121,10 +119,10 @@ export function ObjectSorterPanel(): React.ReactElement {
     }
     if (raw === "custom") {
       const order = customOrderFromRows(
-        applyObjectSorter(items ?? [], contentTypeToSorterRow, {
+        applyObjectSorter(rows ?? [], (row) => row, {
           ...pref,
           mode: pref.mode === "custom" ? DEFAULT_OBJECT_SORTER_MODE : pref.mode,
-        }).map(contentTypeToSorterRow),
+        }),
       );
       persist({ ...pref, mode: "custom", customOrder: order });
       return;
@@ -136,7 +134,7 @@ export function ObjectSorterPanel(): React.ReactElement {
     const order =
       pref.customOrder.length > 0
         ? pref.customOrder
-        : customOrderFromRows(sorted.map(contentTypeToSorterRow));
+        : customOrderFromRows(sorted);
     persist({
       ...pref,
       mode: "custom",
@@ -144,27 +142,25 @@ export function ObjectSorterPanel(): React.ReactElement {
     });
   }
 
-  if (error) {
-    return (
-      <CatalogStatus testId="developer-os-error" error>
-        {error}
-      </CatalogStatus>
-    );
-  }
-  if (items == null) {
-    return (
-      <CatalogStatus testId="developer-os-loading">{DEV_MSG.OS_LOADING}</CatalogStatus>
-    );
-  }
+  const saveState: string = saving
+    ? DEV_MSG.OS_SAVING
+    : saved
+      ? DEV_MSG.OS_SAVED
+      : "";
 
   return (
-    <div data-testid="developer-os-panel" data-os-mode={pref.mode}>
+    <div
+      data-testid="developer-os-panel"
+      data-os-mode={pref.mode}
+      data-os-catalog={catalog}
+      data-os-pref-loaded={loadedCatalog ?? ""}
+    >
       <CatalogHint>{DEV_MSG.OS_HINT}</CatalogHint>
       <p
-        data-testid="developer-os-session-note"
+        data-testid="developer-os-persistence-note"
         style={{ color: catalogColors.muted, fontSize: "0.9rem", marginBottom: "12px" }}
       >
-        {DEV_MSG.OS_SESSION_ONLY}
+        {DEV_MSG.OS_PERSISTED_NOTE}
       </p>
       <div
         style={{
@@ -175,6 +171,22 @@ export function ObjectSorterPanel(): React.ReactElement {
           marginBottom: "12px",
         }}
       >
+        <label htmlFor="developer-os-catalog" style={{ fontWeight: 600 }}>
+          {DEV_MSG.OS_CATALOG_LABEL}
+        </label>
+        <select
+          id="developer-os-catalog"
+          data-testid="developer-os-catalog"
+          value={catalog}
+          onChange={(e) => handleCatalogChange(e.target.value)}
+          style={selectStyle}
+        >
+          {OBJECT_SORTER_CATALOGS.map((value) => (
+            <option key={value} value={value}>
+              {objectSorterCatalogLabel(value)}
+            </option>
+          ))}
+        </select>
         <label htmlFor="developer-os-mode" style={{ fontWeight: 600 }}>
           {DEV_MSG.OS_SORT_LABEL}
         </label>
@@ -193,8 +205,34 @@ export function ObjectSorterPanel(): React.ReactElement {
             ),
           )}
         </select>
+        <span
+          data-testid="developer-os-save-state"
+          data-os-saving={saving ? "true" : "false"}
+          data-os-saved={saved ? "true" : "false"}
+          style={{ color: catalogColors.muted, fontSize: "0.9rem" }}
+        >
+          {saveState}
+        </span>
       </div>
-      {sorted.length === 0 ? (
+      {loadError != null ? (
+        <CatalogStatus testId="developer-os-pref-error" error>
+          {panelErrMsg(loadError, DEV_MSG.OS_PREF_ERROR)}
+        </CatalogStatus>
+      ) : null}
+      {saveError != null ? (
+        <CatalogStatus testId="developer-os-save-error" error>
+          {panelErrMsg(saveError, DEV_MSG.OS_SAVE_ERROR)}
+        </CatalogStatus>
+      ) : null}
+      {error ? (
+        <CatalogStatus testId="developer-os-error" error>
+          {error}
+        </CatalogStatus>
+      ) : rows == null ? (
+        <CatalogStatus testId="developer-os-loading">
+          {DEV_MSG.OS_LOADING}
+        </CatalogStatus>
+      ) : sorted.length === 0 ? (
         <CatalogStatus testId="developer-os-empty">{DEV_MSG.OS_EMPTY}</CatalogStatus>
       ) : (
         <SimpleCatalogTable
@@ -205,8 +243,7 @@ export function ObjectSorterPanel(): React.ReactElement {
             DEV_MSG.OS_COL_LABEL,
             pref.mode === "custom" ? DEV_MSG.OS_COL_ORDER : "",
           ]}
-          rows={sorted.map((ct, index) => {
-            const row = contentTypeToSorterRow(ct);
+          rows={sorted.map((row, index) => {
             return {
               key: row.id || `row-${index}`,
               dataAttrs: {

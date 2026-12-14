@@ -45,9 +45,9 @@ import {
 } from "./userFolders";
 import {
   applyObjectSorter,
-  loadObjectSorterPreference,
   type ObjectSorterRow,
 } from "./objectSorter";
+import { useObjectSorterPreference } from "./objectSorterPreferences";
 
 /** Catalog cell / sort keys — JAXB wraps unwrap in {@link asContentTypeText}. */
 function asCatalogText(value: unknown): string {
@@ -90,6 +90,7 @@ type SelectedContentType = {
  * P0.1 list + P0.2 detail + CD-01 catalog create / lock-held delete.
  */
 export function ContentTypesPanel(): React.ReactElement {
+  const { pref: sortPref } = useObjectSorterPreference("contentTypes");
   const [items, setItems] = useState<ContentTypeSummary[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [selected, setSelected] = useState<SelectedContentType | "new" | null>(null);
@@ -324,7 +325,7 @@ export function ContentTypesPanel(): React.ReactElement {
 
   const sorted =
     items && items.length > 0
-      ? applyObjectSorter(items, catalogSorterRow, loadObjectSorterPreference())
+      ? applyObjectSorter(items, catalogSorterRow, sortPref)
       : [];
 
   const itemFolderMap = buildItemFolderMap(folderNodes);

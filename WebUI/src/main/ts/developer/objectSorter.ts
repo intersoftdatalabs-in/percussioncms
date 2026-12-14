@@ -16,14 +16,29 @@
  */
 
 /**
- * Developer Object Sorter — session-only list organization (#4344 / Workbench §12.3).
+ * Developer Object Sorter — multi-catalog list organization (#8124 / #4344).
  *
- * <p>No user-preference REST peer exists for this catalog order, so the sort
- * mode and custom row ids stay in {@code sessionStorage}. They survive reload
- * in the same tab and are discarded when the tab closes.
+ * <p>Pure sorting/parsing helpers. Per-catalog sort mode and custom order are
+ * persisted as CMS user preferences by {@code objectSorterPreferences.ts}
+ * ({@code developer.objectSorter.<catalog>}); this module never touches
+ * storage so it stays trivially testable.</p>
  */
 
-export const OBJECT_SORTER_STORAGE_KEY = "perc.developer.objectSorter.v1";
+/** Catalogs the Object Sorter panel can organize (issue #8124). */
+export const OBJECT_SORTER_CATALOGS = [
+  "contentTypes",
+  "templates",
+  "slots",
+  "keywords",
+  "workflows",
+] as const;
+
+export type ObjectSorterCatalog = (typeof OBJECT_SORTER_CATALOGS)[number];
+
+export const DEFAULT_OBJECT_SORTER_CATALOG: ObjectSorterCatalog = "contentTypes";
+
+/** Preference-name prefix — one persisted preference per catalog. */
+export const OBJECT_SORTER_PREF_PREFIX = "developer.objectSorter";
 
 export const OBJECT_SORTER_PREF_VERSION = 1 as const;
 
@@ -50,6 +65,18 @@ export type ObjectSorterPreference = {
   mode: ObjectSorterMode;
   customOrder: string[];
 };
+
+/** Stable CMS user-preference name for one catalog, e.g. developer.objectSorter.templates. */
+export function objectSorterPreferenceName(catalog: ObjectSorterCatalog): string {
+  return `${OBJECT_SORTER_PREF_PREFIX}.${catalog}`;
+}
+
+export function isObjectSorterCatalog(value: unknown): value is ObjectSorterCatalog {
+  return (
+    typeof value === "string" &&
+    (OBJECT_SORTER_CATALOGS as readonly string[]).includes(value)
+  );
+}
 
 export function defaultObjectSorterPreference(): ObjectSorterPreference {
   return {
@@ -104,6 +131,38 @@ export function parseObjectSorterPreference(raw: unknown): ObjectSorterPreferenc
     mode,
     customOrder: asIdList(rec.customOrder),
   };
+}
+
+/**
+ * Parse a persisted preference value. Accepts the raw JSON string stored in
+ * the preference row, an already-parsed object, or a blank/unset value.
+ */
+export function parseObjectSorterPreferenceValue(
+  raw: unknown,
+): ObjectSorterPreference {
+  if (raw == null || raw === "") {
+    return defaultObjectSorterPreference();
+  }
+  if (typeof raw === "string") {
+    try {
+      return parseObjectSorterPreference(JSON.parse(raw) as unknown);
+    } catch {
+      return defaultObjectSorterPreference();
+    }
+  }
+  return parseObjectSorterPreference(raw);
+}
+
+/** Serialize a preference into the JSON string persisted in the preference row. */
+export function serializeObjectSorterPreference(
+  pref: ObjectSorterPreference,
+): string {
+  const body: ObjectSorterPreference = {
+    version: OBJECT_SORTER_PREF_VERSION,
+    mode: isObjectSorterMode(pref.mode) ? pref.mode : DEFAULT_OBJECT_SORTER_MODE,
+    customOrder: asIdList(pref.customOrder),
+  };
+  return JSON.stringify(body);
 }
 
 function localeCmp(a: string, b: string): number {
@@ -183,51 +242,4 @@ export function moveObjectSorterId(
 
 export function customOrderFromRows(rows: readonly ObjectSorterRow[]): string[] {
   return rows.map((row) => row.id).filter((id) => id.length > 0);
-}
-
-function readSessionStorage(): Storage | null {
-  try {
-    if (typeof sessionStorage === "undefined") {
-      return null;
-    }
-    return sessionStorage;
-  } catch {
-    return null;
-  }
-}
-
-export function loadObjectSorterPreference(
-  storage: Storage | null = readSessionStorage(),
-): ObjectSorterPreference {
-  if (!storage) {
-    return defaultObjectSorterPreference();
-  }
-  try {
-    const raw = storage.getItem(OBJECT_SORTER_STORAGE_KEY);
-    if (!raw) {
-      return defaultObjectSorterPreference();
-    }
-    return parseObjectSorterPreference(JSON.parse(raw) as unknown);
-  } catch {
-    return defaultObjectSorterPreference();
-  }
-}
-
-export function saveObjectSorterPreference(
-  pref: ObjectSorterPreference,
-  storage: Storage | null = readSessionStorage(),
-): void {
-  if (!storage) {
-    return;
-  }
-  const body: ObjectSorterPreference = {
-    version: OBJECT_SORTER_PREF_VERSION,
-    mode: isObjectSorterMode(pref.mode) ? pref.mode : DEFAULT_OBJECT_SORTER_MODE,
-    customOrder: asIdList(pref.customOrder),
-  };
-  try {
-    storage.setItem(OBJECT_SORTER_STORAGE_KEY, JSON.stringify(body));
-  } catch {
-    // Quota / private mode — keep in-memory only.
-  }
 }

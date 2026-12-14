@@ -15,15 +15,16 @@
  * limitations under the License.
  */
 
-import { beforeEach, describe, expect, it } from "vitest";
+import { describe, expect, it } from "vitest";
 import {
   applyObjectSorter,
   defaultObjectSorterPreference,
-  loadObjectSorterPreference,
+  isObjectSorterCatalog,
   moveObjectSorterId,
-  OBJECT_SORTER_STORAGE_KEY,
+  objectSorterPreferenceName,
   parseObjectSorterPreference,
-  saveObjectSorterPreference,
+  parseObjectSorterPreferenceValue,
+  serializeObjectSorterPreference,
   type ObjectSorterRow,
 } from "../../../main/ts/developer/objectSorter";
 
@@ -34,10 +35,6 @@ const rows: ObjectSorterRow[] = [
 ];
 
 describe("objectSorter", () => {
-  beforeEach(() => {
-    sessionStorage.clear();
-  });
-
   it("parses unknown JSON as default label-asc", () => {
     expect(parseObjectSorterPreference(null).mode).toBe("label-asc");
     expect(parseObjectSorterPreference({ mode: "nope" }).mode).toBe("label-asc");
@@ -74,20 +71,31 @@ describe("objectSorter", () => {
     expect(moveObjectSorterId(order, "missing", "down")).toEqual(["a", "b", "c"]);
   });
 
-  it("round-trips sessionStorage preference", () => {
-    saveObjectSorterPreference({
+  it("round-trips a serialized preference value", () => {
+    const serialized = serializeObjectSorterPreference({
       version: 1,
       mode: "name-desc",
       customOrder: ["zeta"],
     });
-    expect(sessionStorage.getItem(OBJECT_SORTER_STORAGE_KEY)).toContain("name-desc");
-    const loaded = loadObjectSorterPreference();
+    const loaded = parseObjectSorterPreferenceValue(serialized);
     expect(loaded.mode).toBe("name-desc");
     expect(loaded.customOrder).toEqual(["zeta"]);
   });
 
-  it("load falls back when storage JSON is invalid", () => {
-    sessionStorage.setItem(OBJECT_SORTER_STORAGE_KEY, "{not-json");
-    expect(loadObjectSorterPreference().mode).toBe("label-asc");
+  it("falls back to default for invalid JSON or blank values", () => {
+    expect(parseObjectSorterPreferenceValue("{not-json").mode).toBe("label-asc");
+    expect(parseObjectSorterPreferenceValue("").mode).toBe("label-asc");
+    expect(parseObjectSorterPreferenceValue(null).mode).toBe("label-asc");
+  });
+
+  it("uses one preference name per catalog", () => {
+    expect(objectSorterPreferenceName("contentTypes")).toBe(
+      "developer.objectSorter.contentTypes",
+    );
+    expect(objectSorterPreferenceName("workflows")).toBe(
+      "developer.objectSorter.workflows",
+    );
+    expect(isObjectSorterCatalog("templates")).toBe(true);
+    expect(isObjectSorterCatalog("bogus")).toBe(false);
   });
 });
