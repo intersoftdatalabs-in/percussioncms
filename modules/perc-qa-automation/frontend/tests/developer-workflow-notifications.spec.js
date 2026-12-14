@@ -260,6 +260,36 @@ test.describe("Developer workflow notifications (#8122)", () => {
         .locator('[data-testid="developer-wf-notif-attach-to"]')
         .fill("first@example.com, second@example.com");
       await page.locator('[data-testid="developer-wf-notif-attach-cc"]').fill("cc@example.com");
+
+      // Switching the selected transition clears the attach draft (#8161): fields reset to their
+      // defaults and nothing is written until Attach is clicked.
+      await page
+        .locator('[data-testid="developer-wf-notif-transition-select"]')
+        .selectOption("");
+      await page
+        .locator('[data-testid="developer-wf-notif-transition-select"]')
+        .selectOption(optionValue);
+      await expect(
+        page.locator('[data-testid="developer-wf-notif-attach-def"]'),
+      ).toBeVisible({ timeout: 30_000 });
+      await expect(page.locator('[data-testid="developer-wf-notif-attach-def"]')).toHaveValue("");
+      await expect(page.locator('[data-testid="developer-wf-notif-attach-type"]')).toHaveValue(
+        "NO_STATE_RECIPIENTS",
+      );
+      await expect(page.locator('[data-testid="developer-wf-notif-attach-to"]')).toHaveValue("");
+      await expect(page.locator('[data-testid="developer-wf-notif-attach-cc"]')).toHaveValue("");
+
+      // Re-enter the draft and attach it.
+      await page
+        .locator('[data-testid="developer-wf-notif-attach-def"]')
+        .selectOption(String(seededDef.notificationId));
+      await page
+        .locator('[data-testid="developer-wf-notif-attach-type"]')
+        .selectOption("TO_AND_FROM_STATE_RECIPIENTS");
+      await page
+        .locator('[data-testid="developer-wf-notif-attach-to"]')
+        .fill("first@example.com, second@example.com");
+      await page.locator('[data-testid="developer-wf-notif-attach-cc"]').fill("cc@example.com");
       await page.locator('[data-testid="developer-wf-notif-attach"]').click();
       await expect(page.locator('[data-testid="developer-wf-notif-notice"]')).toContainText(
         /attached/i,
