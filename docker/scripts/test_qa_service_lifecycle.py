@@ -142,7 +142,7 @@ class ArgvTests(unittest.TestCase):
         self.assertIn("--systemd", dts)
 
     def test_systemctl_exec_verbs_and_units(self):
-        for verb in ("start", "stop", "restart", "status"):
+        for verb in ("start", "stop", "restart", "status", "enable"):
             argv = qsl.systemctl_exec_argv(CELL, verb, "PercussionCMS")
             self.assertEqual(
                 argv, ["docker", "exec", CELL, "systemctl", verb,
@@ -176,6 +176,56 @@ class ArgvTests(unittest.TestCase):
             "/etc/systemd/system/multi-user.target.wants/PercussionCMS.service", paths)
         self.assertIn("/etc/init.d/PercussionCMS", paths)
         self.assertIn("/etc/default/PercussionCMS", paths)
+        # mkd-code-review[paths.hardcoded_sep]: adjudicated intentional (issue #1989,
+        # same as #7324/#6570) — asserts a container-internal Linux cell path.
+        self.assertIn("/var/run/rxjetty/PercussionCMS", paths)
+
+    def test_layout_paths_per_product(self):
+        cms = qsl.layout_required_paths("cms")
+        self.assertIn("/opt/Percussion/jetty/service/install-jetty-service.sh", cms)
+        self.assertIn("/opt/Percussion/jetty/service/percussion-cms.service.in", cms)
+        self.assertIn("/opt/Percussion/jetty/service/README-systemd.md", cms)
+        dts = qsl.layout_required_paths("dts")
+        self.assertIn(
+            "/opt/Percussion/Deployment/Server/DTSProductionService.sh", dts)
+        self.assertIn("/opt/Percussion/Deployment/Server/dts-tomcat.service.in", dts)
+        with self.assertRaises(ValueError):
+            qsl.layout_required_paths("bogus")
+
+    def test_timeout_parser_accepts_systemd_timespans(self):
+        self.assertEqual(qsl.parse_timeout_start_seconds("30min\n"), 1800.0)
+        self.assertEqual(qsl.parse_timeout_start_seconds("1800s"), 1800.0)
+        self.assertEqual(qsl.parse_timeout_start_seconds("1h 30min"), 5400.0)
+        self.assertEqual(qsl.parse_timeout_start_seconds("1800000000"), 1800.0)
+        for bad in ("", "infinity", "garbage"):
+            with self.assertRaises(ValueError, msg=bad):
+                qsl.parse_timeout_start_seconds(bad)
+
+    def test_slow_start_argv_mirrors_installed_timeout(self):
+        write = qsl.slow_start_fixture_write_exec_argv(CELL, delay_seconds=95)
+        self.assertEqual(write[:2], ["docker", "exec"])
+        self.assertIn("sleep 95", write[-1])
+        run = qsl.slow_start_run_exec_argv(
+            CELL, timeout_seconds=1800, delay_seconds=95)
+        joined = " ".join(run)
+        self.assertIn("Type=forking", joined)
+        self.assertIn("TimeoutStartSec=1800", joined)
+        self.assertIn("systemd-run", joined)
+        self.assertIn("slow-start-elapsed=", joined)
+
+    def test_initd_only_layout_rejects_native_unit(self):
+        script = qsl.initd_only_layout_check_exec_argv(CELL, "PercussionCMS")[-1]
+        self.assertIn("test ! -e /etc/systemd/system/PercussionCMS.service", script)
+        self.assertIn("test -f /etc/init.d/PercussionCMS", script)
+        self.assertIn("test -f /etc/default/PercussionCMS", script)
+
+    def test_rc_boot_link_check_matches_any_priority(self):
+        present = qsl.rc_boot_link_check_exec_argv(
+            CELL, "PercussionCMS")[-1]
+        self.assertIn("compgen -G", present)
+        self.assertNotIn("!", present)
+        leftover = qsl.leftover_check_exec_argv(CELL, "PercussionCMS")[-1]
+        self.assertIn("! compgen -G", leftover)
 
     def test_parse_active_state(self):
         self.assertTrue(qsl.is_unit_active("active\n"))
@@ -264,23 +314,34 @@ class FakeRunner:
     """Scripted ``docker exec`` fake: maps argv fragments to (rc, output).
 
     ``is-active`` is stateful: ``systemctl stop`` flips the unit to
-    ``inactive``; ``start``/``restart`` flip it back to ``active``.
+    ``inactive``; ``start``/``restart`` flip it back to ``active``. The
+    transient slow-start fixture is tracked separately.
     """
 
     def __init__(self, script: Dict[str, tuple]):
         self.script = script
         self.calls: List[List[str]] = []
         self.unit_active = False
+        self.slow_start_active = False
 
     def __call__(self, argv, **kwargs):
         self.calls.append(list(argv))
         joined = " ".join(argv)
         if "timeout-step" in joined:
             raise subprocess.TimeoutExpired(argv, timeout=kwargs.get("timeout", 0))
-        if "systemctl stop" in joined:
+        if "systemd-run" in joined:
+            self.slow_start_active = True
+        if "slow-start-check.sh" in joined and "systemctl stop" in joined:
+            self.slow_start_active = False
+        if "systemctl stop" in joined and "perc-slow-start-check" not in joined:
             self.unit_active = False
         elif "systemctl start" in joined or "systemctl restart" in joined:
             self.unit_active = True
+        if "is-active perc-slow-start-check.service" in joined:
+            active = self.slow_start_active
+            state = "active\n" if active else "inactive\n"
+            return subprocess.CompletedProcess(argv, 0 if active else 3,
+                                              stdout=state, stderr="")
         if "is-active " in joined or joined.endswith("is-active"):
             state = "active\n" if self.unit_active else "inactive\n"
             return subprocess.CompletedProcess(argv, 3 if not self.unit_active else 0,
@@ -296,7 +357,14 @@ def _green_script() -> Dict[str, tuple]:
         "is-system-running --wait": (0, "running\n"),
         "cell-entrypoint.py": (0, "RESULT:OK STEP:matrix-cell\n"),
         "install --systemd": (0, "Enabled PercussionCMS.service (not started).\n"),
+        "install --initd": (0, "Using classic init.d registration\n"),
+        "systemctl enable": (0, ""),
         "is-enabled": (0, "enabled\n"),
+        "systemctl show -p TimeoutStartUSec": (0, "30min\n"),
+        "printf '%s'": (0, ""),
+        "systemd-run": (0, "Running as unit: perc-slow-start-check.service\n"
+                           "slow-start-elapsed=95\n"),
+        "perc-slow-start-check.service 2>/dev/null": (0, ""),
         "systemctl start": (0, ""),
         "systemctl stop": (0, ""),
         "systemctl restart": (0, ""),
@@ -306,7 +374,10 @@ def _green_script() -> Dict[str, tuple]:
         "tail -c": (0, "INFO  [Server] Percussion CMS Server started\n"),
         "journalctl": (0, "rxjetty.sh: Jetty running pid=123\n"),
         "uninstall": (0, "done\n"),
+        "test -f": (0, ""),
         "test ! -e": (0, ""),
+        "! compgen -G": (0, ""),
+        "compgen -G": (0, "S01PercussionCMS\n"),
         "rm -f": (0, ""),
     }
 
@@ -324,17 +395,34 @@ class LifecycleSequenceTests(unittest.TestCase):
         fake, result = self._run_with(_green_script())
         self.assertTrue(result.ok, msg=result.detail)
         names = [step.name for step in result.steps]
-        for expected in ("wait-systemd", "install", "install-unit",
+        for expected in ("wait-systemd", "install", "assert-layout",
+                         "install-unit", "assert-unit-file", "enable",
                          "assert-enabled", "start", "assert-active-after-start",
-                         "readiness-probe",
+                         "readiness-probe", "assert-timeout",
+                         "slow-start-fixture-write", "slow-start-check",
+                         "slow-start-assert-active", "slow-start-cleanup",
                          "stop", "assert-inactive-after-stop",
                          "restart-cycle-start",
                          "readiness-probe-after-cycle-start",
                          "restart", "assert-active-after-restart",
                          "readiness-probe-after-restart",
                          "status", "journalctl",
-                         "uninstall", "assert-no-leftovers"):
+                         "uninstall", "assert-no-leftovers",
+                         "install-unit-initd", "assert-initd-layout",
+                         "assert-sysv-boot-links", "uninstall-initd",
+                         "assert-no-leftovers-initd",
+                         "migration-systemd-install",
+                         "migration-assert-unit-file",
+                         "migration-assert-enabled",
+                         "migration-uninstall",
+                         "assert-no-leftovers-migration"):
             self.assertIn(expected, names)
+        self.assertIn("assert-layout", names)
+        # --initd flag and migration reinstall calls actually issued.
+        joined_calls = [" ".join(c) for c in fake.calls]
+        self.assertTrue(any("install --initd" in j for j in joined_calls))
+        self.assertGreaterEqual(
+            sum(1 for j in joined_calls if "install --systemd" in j), 2)
         # Lifecycle verbs all driven through docker exec systemctl.
         systemctl_calls = [c for c in fake.calls if "systemctl" in c]
         self.assertGreaterEqual(len(systemctl_calls), 8)
@@ -415,6 +503,44 @@ class LifecycleSequenceTests(unittest.TestCase):
         _fake, result = self._run_with(script)
         self.assertFalse(result.ok)
         self.assertIn("journalctl", result.detail)
+
+    def test_timeout_below_1800_fails_run(self):
+        """GH-1989: TimeoutStartUSec must resolve to at least 1800s."""
+        script = _green_script()
+        script["systemctl show -p TimeoutStartUSec"] = (0, "1min 30s\n")
+        _fake, result = self._run_with(script)
+        self.assertFalse(result.ok)
+        self.assertIn("TimeoutStartSec", result.detail)
+
+    def test_unparseable_timeout_fails_run(self):
+        script = _green_script()
+        script["systemctl show -p TimeoutStartUSec"] = (0, "infinity\n")
+        _fake, result = self._run_with(script)
+        self.assertFalse(result.ok)
+        self.assertIn("TimeoutStartUSec", result.detail)
+
+    def test_slow_start_check_failure_fails_run(self):
+        """GH-1989: controlled slow start must complete within unit timeout."""
+        script = _green_script()
+        script["systemd-run"] = (1, "Job for perc-slow-start-check.service failed\n")
+        _fake, result = self._run_with(script)
+        self.assertFalse(result.ok)
+        self.assertIn("slow-start", result.detail)
+
+    def test_slow_start_too_short_fails_run(self):
+        """Elapsed below the configured delay means the check was vacuous."""
+        script = _green_script()
+        script["systemd-run"] = (0, "slow-start-elapsed=1\n")
+        _fake, result = self._run_with(script)
+        self.assertFalse(result.ok)
+        self.assertIn("did not exercise", result.detail)
+
+    def test_initd_install_failure_fails_run(self):
+        script = _green_script()
+        script["install --initd"] = (1, "install --initd failed\n")
+        _fake, result = self._run_with(script)
+        self.assertFalse(result.ok)
+        self.assertIn("--initd install failed", result.detail)
 
     def test_readiness_after_restart_failure_fails_run(self):
         """A running-but-broken context after restart must not pass (Codex P2)."""

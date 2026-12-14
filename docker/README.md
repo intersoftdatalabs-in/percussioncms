@@ -75,25 +75,33 @@ run **unprivileged** with a private cgroup namespace plus `SYS_ADMIN` —
 present and `--privileged` / `--cgroupns=host` / host-cgroup or `/dev`
 binds / `--device` are absent; never `--privileged`, never host cgroups
 — in-container systemd only, never the host's), runs the silent installer via the normal path
-(`cell-entrypoint.py --no-start`), installs the native service units via
-the shipped installer scripts (`install-jetty-service.sh` /
-`DTSProductionService.sh` `install --systemd` — the GH-962 / #1988
-dual-ship path), then drives the test instance lifecycle with real
-`systemctl start/stop/restart/status` + `journalctl -u` assertions and
-finishes with uninstall + a no-leftover-units/links check before
-removing the cell. Host systemd is structurally untouched: every
-service-manager invocation is `docker exec <perc-matrix-*-systemd cell>`.
+(`cell-entrypoint.py --no-start`), checks the shipped service layout
+(`jetty/service/` for CMS; `Deployment/Server/` role script + unit
+template for DTS), installs the native service units via the shipped
+installer scripts (`install-jetty-service.sh` / `DTSProductionService.sh`
+`install --systemd` — the GH-962 / #1988 dual-ship path), then drives the
+test instance lifecycle with real `systemctl enable/start/stop/restart/
+status` + `journalctl -u` assertions. It verifies the rendered unit's
+`TimeoutStartUSec` (1800s) and runs a controlled 95s slow-start fixture
+past systemd's 90s default timeout, then exercises `--initd` only
+(no native unit alongside SysV registration), uninstall with a
+no-leftover-units/links check, and init.d → systemd migration reinstall
+before removing the cell. This is the agent-runnable soak target for
+GH-1989 (owner decision 2026-12-14); bare-metal SELinux/AppArmor policy
+validation remains release validation. Host systemd is structurally
+untouched: every service-manager invocation is
+`docker exec <perc-matrix-*-systemd cell>`.
 
 ```bash
 python docker/scripts/perc-devctl.py qa-service-lifecycle --product cms
+python docker/scripts/perc-devctl.py qa-service-lifecycle --product dts
 ```
 
 `--cell-suffix` isolates the cell name for parallel shards (#6704);
 `--keep` leaves the cell running for debugging (default removes it so no
 units/links linger). Pure builders + the full sequence against a fake
 docker runner live in `docker/scripts/qa_service_lifecycle.py`
-(`docker/scripts/test_qa_service_lifecycle.py`). This is the container
-counterpart of the live-host soak (#1989), which stays ops-owned.
+(`docker/scripts/test_qa_service_lifecycle.py`).
 
 **Context-aware readiness (GH-7332).** After every start/restart the probe
 pairs the serving check with the `rhythmyx_ready` server.log

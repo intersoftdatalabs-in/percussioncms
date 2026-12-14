@@ -37,10 +37,12 @@ Live run (foreground, in-cell evidence)::
 
 from __future__ import annotations
 
+import re
+import shlex
 import subprocess
 import time
 from dataclasses import dataclass, field
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Callable, Dict, List, Optional, Sequence, Tuple
 
 from rhythmyx_ready import (  # noqa: E402 — same scripts dir (perc-devctl sys.path)
@@ -61,6 +63,28 @@ DTS_UNIT = "PercussionProductionDTS"
 CMS_INSTALL_ROOT = "/opt/Percussion"
 CMS_SERVICE_SCRIPT = "/opt/Percussion/jetty/service/install-jetty-service.sh"
 DTS_SERVICE_SCRIPT = "/opt/Percussion/Deployment/Server/DTSProductionService.sh"
+
+# GH-1989 soak checklist: shipped layout artifacts the installed tree must carry
+# before the installer can offer the dual-ship service paths. Relative to the
+# install root; container-internal POSIX paths (QA cell is Linux-only).
+CMS_LAYOUT_FILES = (
+    "jetty/service/install-jetty-service.sh",
+    "jetty/service/percussion-cms.service.in",
+    "jetty/service/README-systemd.md",
+)
+DTS_LAYOUT_FILES = (
+    "Deployment/Server/DTSProductionService.sh",
+    "Deployment/Server/dts-tomcat.service.in",
+)
+# Installed unit contract: TimeoutStartSec=1800 (30 minutes) must survive into
+# the rendered systemd unit; systemd's default start timeout is 90s.
+EXPECTED_START_TIMEOUT_SECONDS = 1800
+# Controlled slow-start fixture (GH-1989): delay longer than systemd's 90s
+# default, far shorter than the 1800s product timeout.
+DEFAULT_SLOW_START_DELAY_SECONDS = 95
+SLOW_START_UNIT = "perc-slow-start-check"
+SLOW_START_SCRIPT = "/run/perc-slow-start-check.sh"
+SLOW_START_PID = "/run/perc-slow-start-check.pid"
 
 # mkd-code-review[paths.hardcoded_sep]: adjudicated intentional (issue #7324,
 # same as #6570) — container-internal absolute Linux paths (the QA cell image
@@ -87,15 +111,24 @@ SUGGESTED_APPARMOR_PROFILE = "perc-systemd-cell"
 
 # systemctl verbs the harness drives (lifecycle + state assertions).
 LIFECYCLE_VERBS = ("start", "stop", "restart", "status")
-SYSTEMCTL_VERBS = LIFECYCLE_VERBS + ("is-active", "is-enabled", "daemon-reload")
+SYSTEMCTL_VERBS = LIFECYCLE_VERBS + (
+    "enable", "is-active", "is-enabled", "daemon-reload"
+)
 
 # Registration artifacts the installer scripts may write; all must be gone
-# after uninstall (GH-7324 teardown acceptance).
+# after uninstall (GH-7324 teardown acceptance; GH-1989 adds run dirs and the
+# SysV rc?.d links covered separately by rc_boot_link_check_exec_argv).
 _UNIT_PATH_TEMPLATES = (
     "/etc/systemd/system/{unit}.service",
     "/etc/systemd/system/multi-user.target.wants/{unit}.service",
     "/etc/init.d/{unit}",
     "/etc/default/{unit}",
+    # mkd-code-review[paths.hardcoded_sep]: adjudicated intentional (issue #1989,
+    # same as #7324/#6570) — container-internal Linux cell paths; host joins use PurePosixPath.
+    "/var/run/rxjetty/{unit}",
+    # mkd-code-review[paths.hardcoded_sep]: adjudicated intentional (issue #1989,
+    # same as #7324/#6570) — container-internal Linux cell paths; host joins use PurePosixPath.
+    "/var/run/PercussionProductionService/{unit}",
 )
 
 
@@ -401,6 +434,238 @@ def service_install_exec_argv(container: str, *, product: str, unit: str) -> Lis
     ]
 
 
+def layout_required_paths(
+    product: str, install_root: str = CMS_INSTALL_ROOT
+) -> List[str]:
+    """Container-internal artifacts expected after install (GH-1989 layout)."""
+    if product == "cms":
+        files = CMS_LAYOUT_FILES
+    elif product == "dts":
+        files = DTS_LAYOUT_FILES
+    else:
+        raise ValueError(f"Unknown product: {product}")
+    root = PurePosixPath(install_root)
+    return [str(root / rel) for rel in files]
+
+
+def layout_check_exec_argv(
+    container: str,
+    *,
+    product: str,
+    install_root: str = CMS_INSTALL_ROOT,
+) -> List[str]:
+    """``docker exec`` argv asserting the shipped service layout exists."""
+    validate_container_name(container)
+    checks = " && ".join(
+        f"test -f {shlex.quote(path)}"
+        for path in layout_required_paths(product, install_root)
+    )
+    return ["docker", "exec", container, "bash", "-lc", checks]
+
+
+def service_initd_install_exec_argv(
+    container: str, *, product: str, unit: str
+) -> List[str]:
+    """``docker exec`` argv installing the ``--initd`` only path (GH-1989)."""
+    validate_container_name(container)
+    return [
+        "docker",
+        "exec",
+        "-i",
+        container,
+        "bash",
+        service_script_for(product),
+        unit,
+        "install",
+        "--initd",
+    ]
+
+
+def _rc_boot_link_glob_patterns(unit: str) -> List[str]:
+    """SysV rc?.d startup links that an init.d install/removal can create."""
+    return [
+        f"/etc/rc*.d/[SK][0-9][0-9]{unit}",
+        f"/etc/rc.d/rc*.d/[SK][0-9][0-9]{unit}",
+    ]
+
+
+def rc_boot_link_check_exec_argv(container: str, unit: str) -> List[str]:
+    """Assert SysV rc links exist after a ``--initd`` install.
+
+    Uses ``compgen -G`` so any update-rc.d / chkconfig priority suffix is
+    matched, not just the script's ``S99`` fallback.
+    """
+    validate_container_name(container)
+    patterns = _rc_boot_link_glob_patterns(unit)
+    script = " || ".join(
+        f"compgen -G {shlex.quote(pat)} >/dev/null" for pat in patterns
+    )
+    return ["docker", "exec", container, "bash", "-lc", script]
+
+
+def initd_only_layout_check_exec_argv(container: str, unit: str) -> List[str]:
+    """Assert ``--initd`` registered SysV only (no native unit conflict)."""
+    validate_container_name(container)
+    initd = f"/etc/init.d/{unit}"
+    default = f"/etc/default/{unit}"
+    unit_file = f"/etc/systemd/system/{unit}.service"
+    wants_link = f"/etc/systemd/system/multi-user.target.wants/{unit}.service"
+    checks = " && ".join(
+        [
+            f"test -f {shlex.quote(initd)}",
+            f"test -f {shlex.quote(default)}",
+            f"test ! -e {shlex.quote(unit_file)} -a ! -L {shlex.quote(unit_file)}",
+            f"test ! -e {shlex.quote(wants_link)} -a ! -L {shlex.quote(wants_link)}",
+        ]
+    )
+    return ["docker", "exec", container, "bash", "-lc", checks]
+
+
+def systemd_unit_file_check_exec_argv(container: str, unit: str) -> List[str]:
+    """Assert the native systemd unit file is present after install."""
+    validate_container_name(container)
+    path = f"/etc/systemd/system/{unit}.service"
+    return ["docker", "exec", container, "bash", "-lc",
+            f"test -f {shlex.quote(path)}"]
+
+
+def systemctl_show_timeout_exec_argv(container: str, unit: str) -> List[str]:
+    """``docker exec`` argv reading the rendered unit's TimeoutStartUSec."""
+    validate_container_name(container)
+    name = unit if unit.endswith(".service") else f"{unit}.service"
+    return [
+        "docker",
+        "exec",
+        container,
+        "systemctl",
+        "show",
+        "-p",
+        "TimeoutStartUSec",
+        "--value",
+        name,
+    ]
+
+
+_DURATION_UNIT_SECONDS = {
+    "us": 1e-6,
+    "usec": 1e-6,
+    "ms": 1e-3,
+    "msec": 1e-3,
+    "s": 1.0,
+    "sec": 1.0,
+    "second": 1.0,
+    "seconds": 1.0,
+    "min": 60.0,
+    "minute": 60.0,
+    "minutes": 60.0,
+    "h": 3600.0,
+    "hr": 3600.0,
+    "hour": 3600.0,
+    "hours": 3600.0,
+}
+_DURATION_TOKEN_RE = re.compile(
+    r"\s*(\d+(?:\.\d+)?)\s*"
+    r"(us|usec|ms|msec|s|sec|seconds?|minutes?|min|hours?|hr|h)?\s*",
+    re.IGNORECASE,
+)
+
+
+def parse_timeout_start_seconds(output: str) -> float:
+    """Parse ``systemctl show -p TimeoutStartUSec`` output to seconds.
+
+    Accepts human timespans (``30min``, ``1800s``, ``1h 30min``) and bare
+    microsecond integers (older systemd prints usec). Raises ``ValueError``
+    on empty, ``infinity``, or unparseable output — never assume a timeout.
+    """
+    text = (output or "").strip()
+    if not text or "infinity" in text.lower():
+        raise ValueError(f"Unparseable TimeoutStartUSec: {output!r}")
+    if re.fullmatch(r"\d+", text):
+        return int(text) / 1_000_000.0
+    total = 0.0
+    pos = 0
+    tokens = 0
+    while pos < len(text):
+        match = _DURATION_TOKEN_RE.match(text, pos)
+        if not match:
+            raise ValueError(f"Unparseable TimeoutStartUSec: {output!r}")
+        value = float(match.group(1))
+        unit = (match.group(2) or "s").lower()
+        total += value * _DURATION_UNIT_SECONDS[unit]
+        pos = match.end()
+        tokens += 1
+        while pos < len(text) and text[pos].isspace():
+            pos += 1
+    if tokens == 0:
+        raise ValueError(f"Unparseable TimeoutStartUSec: {output!r}")
+    return total
+
+
+def slow_start_fixture_write_exec_argv(
+    container: str, *, delay_seconds: int
+) -> List[str]:
+    """Write the controlled slow-start forking fixture script (GH-1989).
+
+    The fixture sleeps ``delay_seconds`` (default 95s — past systemd's 90s
+    default start timeout), then forks a background process and writes the
+    PID file so a ``Type=forking`` unit completes start after the delay.
+    """
+    validate_container_name(container)
+    if delay_seconds < 1:
+        raise ValueError("delay_seconds must be positive")
+    script = (
+        "#!/bin/sh\n"
+        f"sleep {int(delay_seconds)}\n"
+        "sleep 300 &\n"
+        f"echo $! > {SLOW_START_PID}\n"
+        "exit 0\n"
+    )
+    command = (
+        f"printf '%s' {shlex.quote(script)} > {shlex.quote(SLOW_START_SCRIPT)} "
+        f"&& chmod 755 {shlex.quote(SLOW_START_SCRIPT)}"
+    )
+    return ["docker", "exec", container, "bash", "-lc", command]
+
+
+def slow_start_run_exec_argv(
+    container: str, *, timeout_seconds: int, delay_seconds: int
+) -> List[str]:
+    """Start the transient slow-start fixture and report elapsed seconds.
+
+    Mirrors the installed unit's timeout (``timeout_seconds``) so a unit
+    template regression to a short timeout fails here as it would in prod.
+    """
+    validate_container_name(container)
+    if timeout_seconds < 1:
+        raise ValueError("timeout_seconds must be positive")
+    if delay_seconds < 0:
+        raise ValueError("delay_seconds must be non-negative")
+    run = (
+        f"start=$(date +%s); "
+        f"systemd-run --unit={SLOW_START_UNIT} --collect "
+        f"--property=Type=forking "
+        f"--property=TimeoutStartSec={int(timeout_seconds)} "
+        f"--property=PIDFile={SLOW_START_PID} "
+        f"--property=TimeoutStopSec=15 "
+        f"/bin/sh {shlex.quote(SLOW_START_SCRIPT)}; "
+        "rc=$?; end=$(date +%s); "
+        "echo slow-start-elapsed=$((end-start)); exit $rc"
+    )
+    return ["docker", "exec", container, "bash", "-lc", run]
+
+
+def slow_start_cleanup_exec_argv(container: str) -> List[str]:
+    """Stop the slow-start fixture and remove its runtime files."""
+    validate_container_name(container)
+    command = (
+        f"systemctl stop {SLOW_START_UNIT}.service 2>/dev/null || true; "
+        "systemctl reset-failed "
+        f"{SLOW_START_UNIT}.service 2>/dev/null || true; "
+        f"rm -f {shlex.quote(SLOW_START_SCRIPT)} {shlex.quote(SLOW_START_PID)}"
+    )
+    return ["docker", "exec", container, "bash", "-lc", command]
+
+
 def systemctl_exec_argv(container: str, verb: str, unit: Optional[str] = None) -> List[str]:
     """``docker exec`` argv for one in-cell ``systemctl`` invocation."""
     validate_container_name(container)
@@ -495,13 +760,19 @@ def leftover_check_exec_argv(container: str, unit: str) -> List[str]:
 
     Codex P2 (#7324): ``test ! -e`` follows symlinks, so a dangling
     enablement link (target removed, link left) would pass. ``! -L``
-    rejects the link itself.
+    rejects the link itself. GH-1989 also rejects any SysV rc?.d links
+    left by update-rc.d/chkconfig.
     """
     validate_container_name(container)
     checks = " && ".join(
         f"test ! -e {path} -a ! -L {path}" for path in leftover_unit_paths(unit)
     )
-    return ["docker", "exec", container, "bash", "-lc", checks]
+    patterns = _rc_boot_link_glob_patterns(unit)
+    rc_absent = " && ".join(
+        f"! compgen -G {shlex.quote(pat)} >/dev/null" for pat in patterns
+    )
+    return ["docker", "exec", container, "bash", "-lc",
+            f"{checks} && {rc_absent}"]
 
 
 def parse_active_state(output: str) -> str:
@@ -737,17 +1008,21 @@ def run_service_lifecycle(
     ready_timeout: int = 600,
     ready_interval: int = 15,
     journal_lines: int = 100,
+    slow_start_delay_seconds: int = DEFAULT_SLOW_START_DELAY_SECONDS,
 ) -> LifecycleResult:
     """Drive install → systemctl lifecycle → uninstall inside ``container``.
 
     Sequence (GH-7324 acceptance): wait for in-container systemd, silent
-    install (no direct start), unit install via the normal path, enable
-    assertion, ``start`` → active → readiness probe, ``stop`` → inactive,
+    install (no direct start), layout check, unit install via the normal
+    path, enable assertion, ``start`` → active → readiness probe, timeout
+    property + controlled slow-start check (GH-1989), ``stop`` → inactive,
     ``start`` → active → readiness probe, ``restart`` → active →
     readiness probe, ``status``, ``journalctl`` evidence, uninstall,
-    leftover check. Every command runs as ``docker exec`` — host systemd
-    is never touched. Step timeouts become rc=124 evidence (never raised),
-    so the verdict + teardown always run.
+    leftover check, then GH-1989 ``--initd`` only + uninstall clean +
+    init.d → systemd migration reinstall + final uninstall. Every command
+    runs as ``docker exec`` — host systemd is never touched. Step timeouts
+    become rc=124 evidence (never raised), so the verdict + teardown always
+    run.
     """
     validate_container_name(container)
     if product not in PRODUCTS:
@@ -776,7 +1051,18 @@ def run_service_lifecycle(
     if step.returncode != 0:
         return fail(f"silent install failed: {step.output_tail[-500:]}")
 
-    # 3. Native unit install via the shipped installer script (--systemd).
+    # 3. Shipped layout must carry the dual-ship service artifacts (GH-1989).
+    step = _run_step(
+        run, "assert-layout",
+        layout_check_exec_argv(container, product=product),
+        timeout=op_timeout,
+    )
+    result.steps.append(step)
+    if step.returncode != 0:
+        return fail(f"service layout artifacts missing after install: "
+                    f"{step.output_tail[-500:]}")
+
+    # 4. Native unit install via the shipped installer script (--systemd).
     step = _run_step(
         run, "install-unit",
         service_install_exec_argv(container, product=product, unit=unit),
@@ -785,8 +1071,20 @@ def run_service_lifecycle(
     result.steps.append(step)
     if step.returncode != 0:
         return fail(f"service unit install failed: {step.output_tail[-500:]}")
+    step = _run_step(run, "assert-unit-file",
+                     systemd_unit_file_check_exec_argv(container, unit),
+                     timeout=op_timeout)
+    result.steps.append(step)
+    if step.returncode != 0:
+        return fail(f"systemd unit file missing after install: {step.output_tail[-500:]}")
 
-    # 4. Unit must be enabled (boots with the cell) but NOT started by install.
+    # 5. Unit must be enabled (boots with the cell) but NOT started by install.
+    step = _run_step(run, "enable",
+                     systemctl_exec_argv(container, "enable", unit),
+                     timeout=op_timeout)
+    result.steps.append(step)
+    if step.returncode != 0:
+        return fail(f"systemctl enable failed: {step.output_tail[-500:]}")
     step = _run_step(run, "assert-enabled",
                      systemctl_exec_argv(container, "is-enabled", unit),
                      timeout=op_timeout)
@@ -794,7 +1092,7 @@ def run_service_lifecycle(
     if step.returncode != 0 or parse_active_state(step.output_tail) != "enabled":
         return fail(f"unit not enabled after install: {step.output_tail[-500:]}")
 
-    # 5. start → active.
+    # 6. start → active.
     step = _run_step(run, "start", systemctl_exec_argv(container, "start", unit),
                      timeout=op_timeout)
     result.steps.append(step)
@@ -807,13 +1105,75 @@ def run_service_lifecycle(
     if not is_unit_active(step.output_tail):
         return fail(f"unit not active after start: {step.output_tail[-500:]}")
 
-    # 6. In-container readiness probe (product actually serving).
+    # 7. In-container readiness probe (product actually serving).
     step = probe_readiness(run, container, product, label="readiness-probe",
                            ready_timeout=ready_timeout, ready_interval=ready_interval,
                            op_timeout=op_timeout)
     result.steps.append(step)
     if step.returncode != 0:
         return fail(step.output_tail[-500:])
+
+    # 8. TimeoutStartSec must be 1800 (30m) in the rendered systemd unit, and a
+    # controlled slow start past systemd's 90s default must not false-fail.
+    step = _run_step(run, "assert-timeout",
+                     systemctl_show_timeout_exec_argv(container, unit),
+                     timeout=op_timeout)
+    result.steps.append(step)
+    if step.returncode != 0:
+        return fail(f"systemctl show TimeoutStartUSec failed: "
+                    f"{step.output_tail[-500:]}")
+    try:
+        timeout_seconds = parse_timeout_start_seconds(step.output_tail)
+    except ValueError as exc:
+        return fail(str(exc))
+    if timeout_seconds < EXPECTED_START_TIMEOUT_SECONDS:
+        return fail(
+            f"TimeoutStartSec below {EXPECTED_START_TIMEOUT_SECONDS}s: "
+            f"{timeout_seconds:g}s ({step.output_tail[-200:]})"
+        )
+    step = _run_step(
+        run, "slow-start-fixture-write",
+        slow_start_fixture_write_exec_argv(
+            container, delay_seconds=slow_start_delay_seconds),
+        timeout=op_timeout,
+    )
+    result.steps.append(step)
+    if step.returncode != 0:
+        return fail(f"slow-start fixture write failed: {step.output_tail[-500:]}")
+    step = _run_step(
+        run, "slow-start-check",
+        slow_start_run_exec_argv(
+            container,
+            timeout_seconds=int(round(timeout_seconds)),
+            delay_seconds=slow_start_delay_seconds,
+        ),
+        timeout=max(op_timeout, slow_start_delay_seconds + 120),
+    )
+    result.steps.append(step)
+    if step.returncode != 0:
+        return fail(f"controlled slow-start check failed: {step.output_tail[-500:]}")
+    elapsed_match = re.search(r"slow-start-elapsed=(\d+)", step.output_tail)
+    if elapsed_match is None or int(elapsed_match.group(1)) < slow_start_delay_seconds:
+        return fail(
+            f"controlled slow-start did not exercise the timeout window: "
+            f"{step.output_tail[-300:]}"
+        )
+    step = _run_step(
+        run, "slow-start-assert-active",
+        systemctl_exec_argv(container, "is-active", SLOW_START_UNIT),
+        timeout=op_timeout,
+    )
+    result.steps.append(step)
+    if not is_unit_active(step.output_tail):
+        return fail(f"slow-start fixture not active: {step.output_tail[-500:]}")
+    step = _run_step(
+        run, "slow-start-cleanup",
+        slow_start_cleanup_exec_argv(container),
+        timeout=op_timeout,
+    )
+    result.steps.append(step)
+    if step.returncode != 0:
+        return fail(f"slow-start fixture cleanup failed: {step.output_tail[-500:]}")
 
     # 7. stop → inactive.
     step = _run_step(run, "stop", systemctl_exec_argv(container, "stop", unit),
@@ -905,9 +1265,94 @@ def run_service_lifecycle(
     if step.returncode != 0:
         return fail(f"leftover units/links after uninstall: {step.output_tail[-500:]}")
 
+    # 13. --initd only install inside the systemd container (GH-1989): SysV
+    # registration only, no native systemd unit alongside it.
+    step = _run_step(
+        run, "install-unit-initd",
+        service_initd_install_exec_argv(container, product=product, unit=unit),
+        timeout=op_timeout, step_input="root\n",
+    )
+    result.steps.append(step)
+    if step.returncode != 0:
+        return fail(f"--initd install failed: {step.output_tail[-500:]}")
+    step = _run_step(
+        run, "assert-initd-layout",
+        initd_only_layout_check_exec_argv(container, unit),
+        timeout=op_timeout,
+    )
+    result.steps.append(step)
+    if step.returncode != 0:
+        return fail(f"--initd layout/native-unit conflict: {step.output_tail[-500:]}")
+    step = _run_step(
+        run, "assert-sysv-boot-links",
+        rc_boot_link_check_exec_argv(container, unit),
+        timeout=op_timeout,
+    )
+    result.steps.append(step)
+    if step.returncode != 0:
+        return fail(f"--initd install created no SysV boot links: "
+                    f"{step.output_tail[-500:]}")
+    step = _run_step(
+        run, "uninstall-initd",
+        service_uninstall_exec_argv(container, product=product, unit=unit),
+        timeout=op_timeout, step_input="root\n",
+    )
+    result.steps.append(step)
+    if step.returncode != 0:
+        return fail(f"--initd uninstall failed: {step.output_tail[-500:]}")
+    step = _run_step(
+        run, "assert-no-leftovers-initd",
+        leftover_check_exec_argv(container, unit), timeout=op_timeout,
+    )
+    result.steps.append(step)
+    if step.returncode != 0:
+        return fail(f"leftover units/links after --initd uninstall: "
+                    f"{step.output_tail[-500:]}")
+
+    # 14. Migration: init.d-only → uninstall → systemd reinstall (GH-1989).
+    step = _run_step(
+        run, "migration-systemd-install",
+        service_install_exec_argv(container, product=product, unit=unit),
+        timeout=op_timeout, step_input="root\n",
+    )
+    result.steps.append(step)
+    if step.returncode != 0:
+        return fail(f"migration systemd reinstall failed: {step.output_tail[-500:]}")
+    step = _run_step(run, "migration-assert-unit-file",
+                     systemd_unit_file_check_exec_argv(container, unit),
+                     timeout=op_timeout)
+    result.steps.append(step)
+    if step.returncode != 0:
+        return fail(f"migration systemd unit file missing: {step.output_tail[-500:]}")
+    step = _run_step(run, "migration-assert-enabled",
+                     systemctl_exec_argv(container, "is-enabled", unit),
+                     timeout=op_timeout)
+    result.steps.append(step)
+    if step.returncode != 0 or parse_active_state(step.output_tail) != "enabled":
+        return fail(f"migration unit not enabled: {step.output_tail[-500:]}")
+    step = _run_step(
+        run, "migration-uninstall",
+        service_uninstall_exec_argv(container, product=product, unit=unit),
+        timeout=op_timeout, step_input="root\n",
+    )
+    result.steps.append(step)
+    if step.returncode != 0:
+        return fail(f"migration uninstall failed: {step.output_tail[-500:]}")
+    step = _run_step(
+        run, "assert-no-leftovers-migration",
+        leftover_check_exec_argv(container, unit), timeout=op_timeout,
+    )
+    result.steps.append(step)
+    if step.returncode != 0:
+        return fail(f"leftover units/links after migration uninstall: "
+                    f"{step.output_tail[-500:]}")
+
     result.ok = True
     result.detail = (
-        f"systemctl start/stop/restart/status green for {unit} "
-        f"in {container}; journalctl captured; uninstall left no leftovers"
+        f"systemctl enable/start/stop/restart/status green for {unit} "
+        f"in {container}; TimeoutStartUSec={timeout_seconds:g}s + controlled "
+        f"{slow_start_delay_seconds}s slow start ok; journalctl captured; "
+        "layout verified; --initd only + uninstall clean + init.d→systemd "
+        "migration green; no leftover units/links"
     )
     return result
