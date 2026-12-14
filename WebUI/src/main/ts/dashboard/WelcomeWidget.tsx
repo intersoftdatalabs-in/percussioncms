@@ -54,12 +54,12 @@ export const WelcomeWidget: React.FC<WelcomeWidgetProps> = ({
         </p>
         <ul style={{ marginTop: "12px", paddingLeft: "20px" }}>
           <li>
-            <a href="/cm/app/sitemanage" style={styles.link}>
+            <a href="/cm/app/publish" style={styles.link}>
               {message(MSG.WELCOME_LINK_SITEMANAGE)}
             </a>
           </li>
           <li>
-            <a href="/cm/app/webmgt" style={styles.link}>
+            <a href="/cm/app/explorer" style={styles.link}>
               {message(MSG.WELCOME_LINK_WEBMGT)}
             </a>
           </li>

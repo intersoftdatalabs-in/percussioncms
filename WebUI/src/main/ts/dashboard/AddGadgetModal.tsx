@@ -228,6 +228,7 @@ export const AddGadgetModal: React.FC<AddGadgetModalProps> = ({
                             ) : null}
                           </div>
                           <button
+                            data-testid={`add-gadget-add-${gadget.id}`}
                             onClick={() => onAdd(gadget.id)}
                             disabled={isActive}
                             style={{

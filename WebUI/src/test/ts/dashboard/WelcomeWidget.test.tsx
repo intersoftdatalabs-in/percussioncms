@@ -39,6 +39,18 @@ describe("WelcomeWidget", () => {
     expect(screen.getByText("Admin")).toBeDefined();
   });
 
+  it("points quick links at live SPA routes, not retired hosts (issue #8174)", () => {
+    render(<WelcomeWidget userName="Admin" />);
+    const siteLink = screen
+      .getByText(message(MSG.WELCOME_LINK_SITEMANAGE))
+      .closest("a");
+    const contentLink = screen
+      .getByText(message(MSG.WELCOME_LINK_WEBMGT))
+      .closest("a");
+    expect(siteLink?.getAttribute("href")).toBe("/cm/app/publish");
+    expect(contentLink?.getAttribute("href")).toBe("/cm/app/explorer");
+  });
+
   it("localizes default title via I18N when key resolves", () => {
     (window as unknown as { I18N: { message: (k: string) => string } }).I18N = {
       message: (k: string) => (k === MSG.GADGET_WELCOME ? "स्वागत" : k),

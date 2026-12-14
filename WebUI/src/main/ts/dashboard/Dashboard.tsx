@@ -39,6 +39,7 @@ import {
   type GadgetCatalogEntry,
 } from "./gadgetsCatalog";
 import { message, MSG } from "../i18n/message";
+import { formatApiError } from "../api/home/homeApi";
 import { WelcomeWidget } from "./WelcomeWidget";
 import { ActivityWidget } from "./ActivityWidget";
 import { WorkflowStatusWidget } from "./WorkflowStatusWidget";
@@ -232,6 +233,15 @@ export const Dashboard: React.FC<DashboardProps> = ({
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [settingsGadgetId, setSettingsGadgetId] = useState<string | null>(null);
   const [, setIsSaving] = useState(false);
+  /**
+   * Last failed gadget mutation, rendered as an accessible banner with
+   * Retry (re-invokes the failed op) and Dismiss. Cleared on the next
+   * mutation attempt.
+   */
+  const [actionError, setActionError] = useState<{
+    message: string;
+    retry: () => void;
+  } | null>(null);
 
   // Load dashboard configuration from server
   const { config, isLoading, error: configError, addWidget, removeWidget, updateWidget, saveConfig } =
@@ -276,6 +286,37 @@ export const Dashboard: React.FC<DashboardProps> = ({
       settings: dashboardWidget.props,
     };
   }, []);
+
+  /**
+   * True when the server config maps onto rendered tiles. Classic Shindig
+   * configs (labpixies URLs, #8074) map to zero tiles, so the layout effect
+   * falls back to {@code DEFAULT_GADGETS} — persisting through
+   * {@code addWidget}/{@code removeWidget} would be clobbered by that
+   * fallback on the next config propagation. Seed + {@code saveConfig}
+   * instead (same pattern as gadget settings, issue #8011).
+   */
+  const serverCoversRendered = (config?.widgets ?? [])
+    .map(convertToDashboardWidget)
+    .some((w) => w !== null);
+
+  /** Persist the rendered tile list when the server config cannot (above). */
+  const persistRenderedGadgets = useCallback(
+    async (list: DashboardWidget[]) => {
+      if (!userId) {
+        return;
+      }
+      const seedWidgets = list.map(convertToWidgetConfig);
+      const now = new Date().toISOString();
+      await saveConfig({
+        ...(config ?? {}),
+        userId,
+        widgets: seedWidgets,
+        createdAt: config?.createdAt ?? now,
+        updatedAt: now,
+      });
+    },
+    [config, convertToWidgetConfig, saveConfig, userId],
+  );
 
   // Load configuration from server on mount
   useEffect(() => {
@@ -333,6 +374,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
 
     try {
       setIsSaving(true);
+      setActionError(null);
 
       // Calculate next order for the left column
       const leftGadgets = gadgets.filter((g) => g.position.column === "left");
@@ -351,16 +393,25 @@ export const Dashboard: React.FC<DashboardProps> = ({
       setGadgets([...gadgets, newGadget]);
 
       // Save to server if userId is present
-      if (userId && addWidget) {
-        const widgetConfig = convertToWidgetConfig(newGadget);
-        await addWidget(widgetConfig);
+      if (userId) {
+        if (serverCoversRendered && addWidget) {
+          const widgetConfig = convertToWidgetConfig(newGadget);
+          await addWidget(widgetConfig);
+        } else {
+          await persistRenderedGadgets([...gadgets, newGadget]);
+        }
       }
 
       // Close modal
       setIsModalOpen(false);
     } catch (err) {
       console.error("Failed to add gadget:", err);
-      // TODO: Show user-friendly error message
+      setActionError({
+        message: formatApiError(err, message(MSG.DASHBOARD_ACTION_ERROR_ADD)),
+        retry: () => {
+          void handleAddGadget(gadgetId);
+        },
+      });
     } finally {
       setIsSaving(false);
     }
@@ -372,17 +423,31 @@ export const Dashboard: React.FC<DashboardProps> = ({
   const handleRemoveGadget = async (gadgetId: string) => {
     try {
       setIsSaving(true);
+      setActionError(null);
 
       // Remove from local state
-      setGadgets(gadgets.filter((g) => g.id !== gadgetId));
+      const remaining = gadgets.filter((g) => g.id !== gadgetId);
+      setGadgets(remaining);
 
       // Remove from server if userId is present
-      if (userId && removeWidget) {
-        await removeWidget(gadgetId);
+      if (userId) {
+        if (serverCoversRendered && removeWidget) {
+          await removeWidget(gadgetId);
+        } else {
+          await persistRenderedGadgets(remaining);
+        }
       }
     } catch (err) {
       console.error("Failed to remove gadget:", err);
-      // TODO: Show user-friendly error message
+      setActionError({
+        message: formatApiError(
+          err,
+          message(MSG.DASHBOARD_ACTION_ERROR_REMOVE),
+        ),
+        retry: () => {
+          void handleRemoveGadget(gadgetId);
+        },
+      });
     } finally {
       setIsSaving(false);
     }
@@ -408,6 +473,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
   const handleSaveGadgetSettings = async (gadgetId: string, settings: GadgetSettings) => {
     try {
       setIsSaving(true);
+      setActionError(null);
 
       const current = gadgets.find((g) => g.id === gadgetId);
       const merged: Record<string, unknown> = {
@@ -465,7 +531,15 @@ export const Dashboard: React.FC<DashboardProps> = ({
       setSettingsGadgetId(null);
     } catch (err) {
       console.error("Failed to save gadget settings:", err);
-      // TODO: Show user-friendly error message
+      setActionError({
+        message: formatApiError(
+          err,
+          message(MSG.DASHBOARD_ACTION_ERROR_SETTINGS),
+        ),
+        retry: () => {
+          void handleSaveGadgetSettings(gadgetId, settings);
+        },
+      });
     } finally {
       setIsSaving(false);
     }
@@ -513,6 +587,58 @@ export const Dashboard: React.FC<DashboardProps> = ({
           </span>
           {message(MSG.DASHBOARD_LAYOUT_WARNING_PREFIX)} ({configError}).{" "}
           <a href={legacyDashboardUrl}>{message(MSG.DASHBOARD_LEGACY_LINK)}</a>
+        </div>
+      ) : null}
+
+      {/* Failed gadget mutation — accessible banner with Retry */}
+      {actionError ? (
+        <div
+          data-testid="dashboard-action-error"
+          role="alert"
+          style={{
+            padding: "10px 16px",
+            color: "#842029",
+            backgroundColor: "#f8d7da",
+            borderBottom: "1px solid #f5c2c7",
+            fontSize: "0.9rem",
+            display: "flex",
+            alignItems: "center",
+            gap: 12,
+          }}
+        >
+          <span style={{ flex: 1 }}>{actionError.message}</span>
+          <button
+            type="button"
+            data-testid="dashboard-action-retry"
+            onClick={actionError.retry}
+            style={{
+              backgroundColor: "#842029",
+              color: "white",
+              border: "none",
+              padding: "6px 12px",
+              borderRadius: "4px",
+              cursor: "pointer",
+              fontSize: "0.85em",
+            }}
+          >
+            {message(MSG.RETRY)}
+          </button>
+          <button
+            type="button"
+            data-testid="dashboard-action-dismiss"
+            onClick={() => setActionError(null)}
+            style={{
+              background: "none",
+              border: "1px solid #842029",
+              color: "#842029",
+              padding: "5px 12px",
+              borderRadius: "4px",
+              cursor: "pointer",
+              fontSize: "0.85em",
+            }}
+          >
+            {message(MSG.DASHBOARD_ACTION_DISMISS)}
+          </button>
         </div>
       ) : null}
 

@@ -22,9 +22,10 @@ import { message, MSG } from "../../i18n/message";
 import { actionButtonStyle, errorStyle } from "../home.styles";
 import { AssetWizard } from "./AssetWizard";
 import { BlogWizard } from "./BlogWizard";
+import { ItemWizard } from "./ItemWizard";
 import { PageWizard } from "./PageWizard";
 
-export type CreateKind = "page" | "asset" | "blog" | null;
+export type CreateKind = "page" | "asset" | "blog" | "item" | null;
 
 /**
  * Classic Add New → type chooser → page/asset/blog wizard.
@@ -76,6 +77,9 @@ export function CreateWizard(): React.ReactElement {
   if (kind === "blog") {
     return <BlogWizard onBack={() => setKind(null)} />;
   }
+  if (kind === "item") {
+    return <ItemWizard onBack={() => setKind(null)} />;
+  }
 
   return (
     <div data-testid="create-type-chooser">
@@ -105,6 +109,14 @@ export function CreateWizard(): React.ReactElement {
           onClick={() => setKind("blog")}
         >
           {message(MSG.CREATE_TYPE_BLOG)}
+        </button>
+        <button
+          type="button"
+          data-testid="create-choose-item"
+          style={actionButtonStyle("secondary")}
+          onClick={() => setKind("item")}
+        >
+          {message(MSG.CREATE_TYPE_ITEM)}
         </button>
       </div>
     </div>
