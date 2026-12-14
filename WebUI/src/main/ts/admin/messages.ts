@@ -99,6 +99,11 @@ export const ADMIN_MSG = {
   AUDIT_EMPTY: "perc.ui.admin.auditlog@No audit log entries match the current filters.",
   AUDIT_FORBIDDEN:
     "perc.ui.admin.auditlog@You do not have permission to view the security audit log.",
+  AUDIT_EXPORT_CSV: "perc.ui.admin.auditlog@Export CSV",
+  AUDIT_EXPORT_JSON: "perc.ui.admin.auditlog@Export JSON",
+  AUDIT_EXPORT_LABEL: "perc.ui.admin.auditlog@Export audit log",
+  AUDIT_EXPORTING: "perc.ui.admin.auditlog@Exporting…",
+  AUDIT_EXPORT_FAILED: "perc.ui.admin.auditlog@Audit log export failed.",
   AUDIT_DETAIL_TITLE: "perc.ui.admin.auditlog@Entry detail",
   AUDIT_COL_TIME: "perc.ui.admin.auditlog@Time",
   AUDIT_COL_MODULE: "perc.ui.admin.auditlog@Module",
