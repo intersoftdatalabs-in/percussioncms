@@ -316,6 +316,13 @@ describe("compare revision helpers", () => {
     });
   });
 
+  it("never compares a revision with itself when only rev1 is requested", () => {
+    expect(defaultRevisionPair(summary([1, 2, 3], 3), 3, null)).toEqual({
+      rev1: 3,
+      rev2: 2,
+    });
+  });
+
   it("prefers the current revision on the right and the next older on the left", () => {
     expect(defaultRevisionPair(summary([1, 2, 3], 2), null, null)).toEqual({
       rev1: 1,
@@ -353,6 +360,44 @@ describe("compare revision helpers", () => {
     ).toBeNull();
     const sameOrigin = `${window.location.origin}/assembler/render?sys_revision=1`;
     expect(resolveComparePreviewHref(sameOrigin)).toBe(sameOrigin);
+  });
+
+  it("clears the diff when a picker is set back to blank", async () => {
+    renderHost("?contentId=42&mode=compare", {
+      loadTemplates: vi.fn().mockResolvedValue(TEMPLATES),
+      loadRevisions: vi.fn().mockResolvedValue(summary([1, 2])),
+      loadCompare: vi.fn((id, template, rev1, rev2) =>
+        Promise.resolve(comparePayload(rev1, rev2)),
+      ),
+    });
+    await waitFor(() => {
+      expect(screen.getByTestId("assembly-compare-fields")).toBeTruthy();
+    });
+    fireEvent.change(screen.getByTestId("assembly-compare-template"), {
+      target: { value: "" },
+    });
+    await waitFor(() => {
+      expect(screen.queryByTestId("assembly-compare-fields")).toBeNull();
+    });
+  });
+
+  it("keeps a template error when only a revision changes", async () => {
+    renderHost("?contentId=42&mode=compare&templateId=99", {
+      loadTemplates: vi.fn().mockResolvedValue(TEMPLATES),
+      loadRevisions: vi.fn().mockResolvedValue(summary([1, 2])),
+      loadCompare: vi.fn(),
+    });
+    await waitFor(() => {
+      expect(screen.getByTestId("assembly-compare-error").textContent).toMatch(
+        /not in the available list/i,
+      );
+    });
+    fireEvent.change(screen.getByTestId("assembly-compare-template"), {
+      target: { value: "7" },
+    });
+    await waitFor(() => {
+      expect(screen.queryByTestId("assembly-compare-error")).toBeNull();
+    });
   });
 
   it("clears a template mismatch once a valid template is selected", async () => {

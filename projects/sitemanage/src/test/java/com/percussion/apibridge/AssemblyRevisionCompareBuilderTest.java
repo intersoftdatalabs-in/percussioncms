@@ -123,6 +123,34 @@ class AssemblyRevisionCompareBuilderTest {
   }
 
   @Test
+  void compare_duplicateSnippetIdsAreMatchedByOccurrence() {
+    AssemblyRevisionCompareBuilder builder =
+        builder(
+            slots(),
+            revisions(),
+            (contentId, revision, slotId) -> {
+              List<PSAaRelationship> out = new ArrayList<>();
+              if (revision == 1) {
+                out.add(relationship(201, 1));
+                out.add(relationship(201, 2));
+              } else {
+                out.add(relationship(201, 1));
+                out.add(relationship(201, 2));
+              }
+              return out;
+            });
+
+    AssemblyRevisionCompare out = builder.compare(CONTENT_ID, TEMPLATE_ID, 1, 2);
+
+    AssemblyRevisionCompareSlot slot = out.getSlots().get(0);
+    assertTrue(slot.getAdded().isEmpty());
+    assertTrue(slot.getRemoved().isEmpty());
+    assertTrue(slot.getMoved().isEmpty());
+    assertTrue(slot.getRetemplated().isEmpty());
+    assertEquals(false, slot.isChanged());
+  }
+
+  @Test
   void compare_reportsTemplateChangesForItemsKeptInPlace() {
     AssemblyRevisionCompareBuilder builder = builder(slots(), revisions(), relationshipLookup());
 

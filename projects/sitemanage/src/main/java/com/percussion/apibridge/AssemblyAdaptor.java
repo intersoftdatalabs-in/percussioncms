@@ -134,51 +134,94 @@ public class AssemblyAdaptor implements IAssemblyAdaptor {
 
   /**
    * Live revision compare: field + slot diffs plus the assembler render URL for each revision. The
-   * preview URL uses the same request-root path as {@link #previewLocation}. Read assignment is
-   * checked first, the same rule as {@code PSItemService.compareRevisions}.
+   * preview URL uses the same request-root path as {@link #previewLocation}. Item existence (404)
+   * is checked before the read assignment (403), the same rule as {@code
+   * PSItemService.compareRevisions}.
    */
   static AssemblyRevisionCompare liveRevisionCompare(
       String requestRoot, int contentId, int templateId, int rev1, int rev2) {
-    assertItemExists(contentId);
-    assertCanRead(contentId);
+    return revisionCompareWith(
+        requestRoot,
+        contentId,
+        templateId,
+        rev1,
+        rev2,
+        AssemblyAdaptor::liveItemExists,
+        AssemblyAdaptor::liveCanRead);
+  }
+
+  /** Package-visible for unit tests: existence / read-assignment lookups are injected. */
+  static AssemblyRevisionCompare revisionCompareWith(
+      String requestRoot,
+      int contentId,
+      int templateId,
+      int rev1,
+      int rev2,
+      ItemExists itemExists,
+      ReadAssignment readAssignment) {
+    return revisionCompareWith(
+        requestRoot,
+        contentId,
+        templateId,
+        rev1,
+        rev2,
+        itemExists,
+        readAssignment,
+        AssemblyAdaptor::buildCompare);
+  }
+
+  /** Package-visible for unit tests: the compare payload builder is injected too. */
+  static AssemblyRevisionCompare revisionCompareWith(
+      String requestRoot,
+      int contentId,
+      int templateId,
+      int rev1,
+      int rev2,
+      ItemExists itemExists,
+      ReadAssignment readAssignment,
+      CompareBuilder compareBuilder) {
+    if (!itemExists.exists(contentId)) {
+      throw new WebApplicationException("Item not found.", 404);
+    }
+    if (!readAssignment.canRead(contentId)) {
+      throw new WebApplicationException("Not authorized to compare this item.", 403);
+    }
+    return compareBuilder.build(requestRoot, contentId, templateId, rev1, rev2);
+  }
+
+  /** Production payload builder: request-root preview URLs plus the revision compare. */
+  static AssemblyRevisionCompare buildCompare(
+      String requestRoot, int contentId, int templateId, int rev1, int rev2) {
     AssemblyRevisionCompareBuilder builder =
         new AssemblyRevisionCompareBuilder(
             (id, template, revision) -> buildPreviewUrl(requestRoot, id, template, revision));
     return builder.compare(contentId, templateId, rev1, rev2);
   }
 
-  /** Missing items are 404, not 403 — check existence before the read assignment. */
-  static void assertItemExists(int contentId) {
+  /** Missing items are 404, not 403 — existence is checked before the read assignment. */
+  static boolean liveItemExists(int contentId) {
     try {
       PSComponentSummary sum =
           PSCmsObjectMgrLocator.getObjectManager().loadComponentSummary(contentId);
-      if (sum == null) {
-        throw new WebApplicationException("Item not found.", 404);
-      }
-    } catch (WebApplicationException e) {
-      throw e;
-    } catch (Exception e) {
+      return sum != null;
+    } catch (RuntimeException e) {
       log.debug("Item lookup failed for {}: {}", contentId, e.toString());
-      throw new WebApplicationException("Item not found.", 404);
+      return false;
     }
   }
 
-  /** Reject an item the caller has no read assignment on (mirrors the Explorer compare). */
-  static void assertCanRead(int contentId) {
+  /** False when the caller has no read assignment on the item (mirrors the Explorer compare). */
+  static boolean liveCanRead(int contentId) {
     try {
       IPSGuid guid =
           PSGuidManagerLocator.getGuidMgr().makeGuid(contentId, PSTypeEnum.LEGACY_CONTENT);
       List<PSAssignmentTypeEnum> types =
           PSSystemServiceLocator.getSystemService()
               .getContentAssignmentTypes(java.util.List.of(guid));
-      if (types == null || types.isEmpty() || types.get(0) == PSAssignmentTypeEnum.NONE) {
-        throw new WebApplicationException("Not authorized to compare this item.", 403);
-      }
-    } catch (WebApplicationException e) {
-      throw e;
+      return types != null && !types.isEmpty() && types.get(0) != PSAssignmentTypeEnum.NONE;
     } catch (Exception e) {
       log.debug("Read assignment check failed for {}: {}", contentId, e.toString());
-      throw new WebApplicationException("Not authorized to compare this item.", 403);
+      return false;
     }
   }
 
@@ -275,6 +318,22 @@ public class AssemblyAdaptor implements IAssemblyAdaptor {
   @FunctionalInterface
   interface RevisionCompare {
     AssemblyRevisionCompare compare(int contentId, int templateId, int rev1, int rev2);
+  }
+
+  @FunctionalInterface
+  interface ItemExists {
+    boolean exists(int contentId);
+  }
+
+  @FunctionalInterface
+  interface ReadAssignment {
+    boolean canRead(int contentId);
+  }
+
+  @FunctionalInterface
+  interface CompareBuilder {
+    AssemblyRevisionCompare build(
+        String requestRoot, int contentId, int templateId, int rev1, int rev2);
   }
 
   @FunctionalInterface

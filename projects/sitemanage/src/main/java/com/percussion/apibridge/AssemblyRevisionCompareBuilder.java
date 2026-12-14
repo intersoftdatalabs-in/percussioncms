@@ -233,32 +233,36 @@ public class AssemblyRevisionCompareBuilder {
     }
   }
 
-  /** Ids in {@code right} that are absent from {@code left}, in right order. */
+  /**
+   * Ids in {@code right} that have no matching occurrence in {@code left}, in right order. Slot
+   * occurrences are matched by content id plus occurrence index, so the same snippet twice in a
+   * slot does not look like a removal when only one occurrence was dropped.
+   */
   static List<Integer> missingIds(
       List<AssemblyRevisionCompareItem> right, List<AssemblyRevisionCompareItem> left) {
-    Set<Integer> present = new HashSet<>();
-    for (AssemblyRevisionCompareItem item : left) {
-      present.add(item.getContentId());
-    }
+    Set<String> present = new HashSet<>(occurrenceKeys(left));
     List<Integer> out = new ArrayList<>();
-    for (AssemblyRevisionCompareItem item : right) {
-      if (!present.contains(item.getContentId())) {
-        out.add(item.getContentId());
+    List<String> rightKeys = occurrenceKeys(right);
+    for (int i = 0; i < right.size(); i++) {
+      if (!present.contains(rightKeys.get(i))) {
+        out.add(right.get(i).getContentId());
       }
     }
     return out;
   }
 
-  /** Ids present on both sides at a different position, in left order. */
+  /** Ids whose matching occurrence sits at a different position, in left order. */
   static List<Integer> movedIds(
       List<AssemblyRevisionCompareItem> left, List<AssemblyRevisionCompareItem> right) {
-    Map<Integer, Integer> rightIndex = new LinkedHashMap<>();
-    for (int i = 0; i < right.size(); i++) {
-      rightIndex.put(right.get(i).getContentId(), i);
+    Map<String, Integer> rightIndex = new LinkedHashMap<>();
+    List<String> rightKeys = occurrenceKeys(right);
+    for (int i = 0; i < rightKeys.size(); i++) {
+      rightIndex.put(rightKeys.get(i), i);
     }
     List<Integer> out = new ArrayList<>();
+    List<String> leftKeys = occurrenceKeys(left);
     for (int i = 0; i < left.size(); i++) {
-      Integer other = rightIndex.get(left.get(i).getContentId());
+      Integer other = rightIndex.get(leftKeys.get(i));
       if (other != null && other != i) {
         out.add(left.get(i).getContentId());
       }
@@ -266,21 +270,34 @@ public class AssemblyRevisionCompareBuilder {
     return out;
   }
 
-  /** Ids present on both sides whose snippet template changed. */
+  /** Matching occurrences whose snippet template changed. */
   static List<Integer> retemplatedIds(
       List<AssemblyRevisionCompareItem> left, List<AssemblyRevisionCompareItem> right) {
-    Map<Integer, Integer> rightTemplates = new LinkedHashMap<>();
-    for (AssemblyRevisionCompareItem item : right) {
-      rightTemplates.put(item.getContentId(), item.getTemplateId());
+    Map<String, Integer> rightTemplates = new LinkedHashMap<>();
+    List<String> rightKeys = occurrenceKeys(right);
+    for (int i = 0; i < rightKeys.size(); i++) {
+      rightTemplates.put(rightKeys.get(i), right.get(i).getTemplateId());
     }
     List<Integer> out = new ArrayList<>();
-    for (AssemblyRevisionCompareItem item : left) {
-      Integer otherTemplate = rightTemplates.get(item.getContentId());
-      if (otherTemplate != null && otherTemplate.intValue() != item.getTemplateId()) {
-        out.add(item.getContentId());
+    List<String> leftKeys = occurrenceKeys(left);
+    for (int i = 0; i < left.size(); i++) {
+      Integer otherTemplate = rightTemplates.get(leftKeys.get(i));
+      if (otherTemplate != null && otherTemplate.intValue() != left.get(i).getTemplateId()) {
+        out.add(left.get(i).getContentId());
       }
     }
     return out;
+  }
+
+  /** Content id plus occurrence index — the identity of one slot occurrence. */
+  private static List<String> occurrenceKeys(List<AssemblyRevisionCompareItem> items) {
+    Map<Integer, Integer> seen = new LinkedHashMap<>();
+    List<String> keys = new ArrayList<>();
+    for (AssemblyRevisionCompareItem item : items) {
+      int occurrence = seen.merge(item.getContentId(), 1, Integer::sum) - 1;
+      keys.add(item.getContentId() + "#" + occurrence);
+    }
+    return keys;
   }
 
   // ---- live collaborators -------------------------------------------------

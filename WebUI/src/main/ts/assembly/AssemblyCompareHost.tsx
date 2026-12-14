@@ -132,19 +132,27 @@ export function defaultRevisionPair(
     return { rev1: null, rev2: null };
   }
   const current = currentRevisionId(summary);
-  const right =
+  let right: number | null =
     requestedRev2 != null && ids.includes(requestedRev2)
       ? requestedRev2
       : ids.includes(current)
         ? current
         : ids[0] ?? null;
   const older = ids.filter((id) => right == null || id < right);
-  const left =
+  let left =
     requestedRev1 != null && ids.includes(requestedRev1)
       ? requestedRev1
       : older.length > 0
         ? older[0]
         : (ids.find((id) => id !== right) ?? null);
+  // A legacy link can supply only the first revision (often the current one);
+  // never compare a revision with itself.
+  if (right != null && left === right) {
+    right = ids.find((id) => id !== left) ?? null;
+  }
+  if (left == null || right == null || left === right) {
+    return { rev1: null, rev2: null };
+  }
   return { rev1: left, rev2: right };
 }
 
@@ -456,6 +464,10 @@ export function AssemblyCompareHost({
       rev1 == null ||
       rev2 == null
     ) {
+      // A cleared picker must not leave the previous diff on screen.
+      setCompare(null);
+      setCompareError(null);
+      setLoading(false);
       return;
     }
     let cancelled = false;
@@ -529,7 +541,12 @@ export function AssemblyCompareHost({
             onChange={(e) => {
               const next = parsePositiveInt(e.target.value);
               setTemplateId(next);
-              setErrorKey(null);
+              setErrorKey((current) =>
+                current === ASSEMBLY_MSG.TEMPLATE_MISMATCH ||
+                current === ASSEMBLY_MSG.NO_TEMPLATE
+                  ? null
+                  : current,
+              );
             }}
           >
             <option value="">—</option>
