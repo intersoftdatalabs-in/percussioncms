@@ -26,19 +26,49 @@ LOCK="$STATEDIR/night-loop.lock"
 STATE="$STATEDIR/night-loop.state"
 ZERO_YIELD_FILE="$STATEDIR/night-loop.zero-yield"
 LAST_TIP_FILE="$STATEDIR/night-loop.last-tip"
-MAX_ISSUES="${NIGHT_LOOP_MAX_ISSUES:-12}"
+MAX_ISSUES="${NIGHT_LOOP_MAX_ISSUES:-6}"
+CYCLE_TIMEOUT_SECS="${NIGHT_CYCLE_TIMEOUT_SECS:-14400}"
 
 mkdir -p "$LOCK"
-echo $$ > "$LOCK/pid"
+echo "$$ $(date +%s)" > "$LOCK/pid"
 
-# Heartbeat (2026-12-08): the host blocks silently on subagent turns, so
-# log-silence alone cannot distinguish a healthy long phase from a hung one.
-# Emit an alive line every $HEARTBEAT_SECS so the tick's wedge detector only
-# fires when the iteration itself is truly stalled (no output at all).
+# Heartbeat (2026-12-08, progress-gated 2026-12-14): the host blocks silently
+# on subagent turns, so log-silence alone cannot distinguish a healthy long
+# phase from a hung one. Emit an alive line ONLY when scratch/ in the host or
+# a lane worktree has seen a file write within the last 2*HEARTBEAT_SECS;
+# otherwise stay silent so night-loop-tick.sh's wedge detector fires.
 HEARTBEAT_SECS="${NIGHT_LOOP_HEARTBEAT_SECS:-300}"
 case "$HEARTBEAT_SECS" in ''|*[!0-9]*|0) HEARTBEAT_SECS=300 ;; esac
 ( while sleep "$HEARTBEAT_SECS"; do
-    echo "night-loop-iteration: alive (pid $$) at $(date -u +%Y-%m-%dT%H:%M:%SZ)"
+    active=1
+    if command -v python3 >/dev/null 2>&1; then
+        active="$(python3 - "$WORKTREE" "$((HEARTBEAT_SECS * 2))" <<'PY' 2>/dev/null || echo 1
+import pathlib, sys, time
+wt = pathlib.Path(sys.argv[1])
+window = float(sys.argv[2])
+cutoff = time.time() - window
+roots = [wt / "scratch"]
+parent = wt.parent
+if parent.is_dir():
+    for lane in parent.glob("night-lane-*"):
+        roots.append(lane / "scratch")
+for r in roots:
+    if not r.is_dir():
+        continue
+    for p in r.rglob("*"):
+        try:
+            if p.is_file() and p.stat().st_mtime >= cutoff:
+                print(1)
+                raise SystemExit(0)
+        except OSError:
+            pass
+print(0)
+PY
+)"
+    fi
+    if [ "$active" = "1" ]; then
+        echo "night-loop-iteration: alive (pid $$) at $(date -u +%Y-%m-%dT%H:%M:%SZ)"
+    fi
 done ) &
 HEARTBEAT_PID="$!"
 
@@ -100,4 +130,4 @@ if [ "${NIGHT_REFILL_ENABLED:-1}" = "1" ] && command -v python3 >/dev/null 2>&1;
         --state-dir "$STATEDIR" \
         || echo "night-loop-iteration: backlog refill exited non-zero (non-fatal), continuing cycle"
 fi
-python3 "$REPO_ROOT/scripts/opencode-night-issue-prs.py" --max-issues "$MAX_ISSUES"
+python3 "$REPO_ROOT/scripts/opencode-night-issue-prs.py" --max-issues "$MAX_ISSUES" --cycle-timeout-secs "$CYCLE_TIMEOUT_SECS"

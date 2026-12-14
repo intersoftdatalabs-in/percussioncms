@@ -101,26 +101,36 @@ Slug: lowercase, ASCII, hyphens, ≤ 50 chars, from the issue title.
 
 ### 4. Build evidence (HARD — see night-gates C1/C2/C3)
 
-For each module you changed, from the **module directory** run:
+For **multi-module changes** (2+ modules, or any change touching `rest`,
+`projects/sitemanage`, `WebUI`, or `modules/perc-distribution-tree`), run a
+**single root reactor `package` build** from the worktree root so Maven
+resolves inter-module dependencies from `target/` without writing
+`8.2.0-SNAPSHOT` into `~/.m2`:
 
 ```bash
-cd <module> && ../mvnw clean install
-cd <module> && ../../mvnw clean install
+./mvnw -pl <changed-modules> -am package
+# or full reactor:
+./mvnw package
 ```
+
+For single-module leaf changes, a standalone `mvnw package` from the
+module directory is fine. Reserve `clean install` for `cycle-verify` or
+when explicitly justified in the PR body.
 
 (No `-DskipTests`. No `-Dmaven.test.skip`.)
 
 **Tiered verification (2026-12-01):** per-seat runs affected scope —
-`clean install -Dtest=<affected classes>
+`package -Dtest=<affected classes>
 -Dsurefire.failIfNoSpecifiedTests=false` (Vitest: affected spec files);
 FULL module suite runs at cycle-verify on the tip. Record the filter in
 `build_evidence`. Excluded from tiering: shared Spring/CXF contexts,
 component-scanned beans, DI wiring, static shared state, rest/sitemanage
 adaptor interfaces — those keep FULL per-seat suites.
 
-If you changed `final`/`sealed`/public API, also `mvnw clean install`
-on known reverse-deps and grep for `extends <Type>` / `new <Type>() {` for
-anonymous subclasses in tests.
+If you changed `final`/`sealed`/public API, also run `mvnw package`
+on known reverse-deps (or include them in `-pl …,reverse-dep -am`) and
+grep for `extends <Type>` / `new <Type>() {` for anonymous subclasses in
+tests.
 
 If WebUI is in scope (C5 — UI live proof; record tier in `work-<N>.json`):
 Tier L (TS-only UI, green Vitest + C1): dev-mode proof on the warm cell —
@@ -128,12 +138,18 @@ hot-deploy, detached restart, `qa-health` + surface Playwright. No reactor,
 no reprovision. Tier F (installer/packaging, server-startup Java,
 shell/login/auth, descriptors): full path:
 1. `python docker/scripts/perc-devctl.py qa-up` then `qa-health` (Tier L: reuse warm cell).
-2. Deploy jars to `webapps/Rhythmyx/WEB-INF/lib/`. Restart Jetty **detached**
+2. Deploy jars from `target/` to `webapps/Rhythmyx/WEB-INF/lib/`. Restart Jetty **detached**
    (`docker exec -d` — never wait on a foreground start script), poll `qa-health`
    (60s interval, 20min deadline).
 3. `qa-health` again. `npm run test:surface -- --path <surface>`. Golden smoke
    if shell/login/explorer touched.
 4. Zero JS console errors and zero `server.log` ERROR/FATAL during the run.
+5. **Playwright retry cap (HARD — max 2 fix-and-retry attempts):** on a
+   Playwright failure, rebuild only the touched module with `package`,
+   hot-deploy from `target/`, and retry at most twice (3 total runs). On a
+   3rd failure, stop retrying, write `status: failed` and
+   `blocked: playwright_retry_cap` (with screenshot/trace paths) to
+   `work-<N>.json`, and return to the host.
 
 Record commands + `BUILD SUCCESS` + `Tests run: N, Failures: 0` in
 `scratch/<module>.log`. Copy the relevant section into the PR body.

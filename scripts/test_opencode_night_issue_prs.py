@@ -896,33 +896,32 @@ def test_launcher_flag_agrees_with_docker_helper(tmp_path):
         )
 
 
-def test_build_env_isolates_m2_by_default(tmp_path, monkeypatch):
-    """Default run: MAVEN_ARGS gains the worktree flag; NIGHT_M2_REPO points at it."""
+def test_build_env_isolates_m2_without_leaking_maven_args(tmp_path, monkeypatch):
+    """Default run: NIGHT_M2_REPO is set, but MAVEN_ARGS is NOT mutated (no host->lane leak)."""
     mod = _load_module()
     monkeypatch.delenv("MAVEN_ARGS", raising=False)
     worktree = tmp_path / "wt"
     args = mod.parse_args([])
     env = mod.build_env(args, worktree, "main", worktree / "report.md")
     repo = mod.worktree_maven_repo(worktree)
-    assert env["MAVEN_ARGS"] == f"-Dmaven.repo.local={repo}"
+    assert "MAVEN_ARGS" not in env
     assert env["NIGHT_M2_REPO"] == str(repo)
 
 
 def test_build_env_respects_explicit_repo_local(tmp_path, monkeypatch):
-    """An explicit -Dmaven.repo.local already in MAVEN_ARGS keeps winning (last-wins)."""
+    """An explicit -Dmaven.repo.local already in MAVEN_ARGS keeps winning."""
     mod = _load_module()
     explicit = tmp_path / "operator-repo"
     monkeypatch.setenv("MAVEN_ARGS", f"-Dmaven.repo.local={explicit}")
     worktree = tmp_path / "wt"
     args = mod.parse_args([])
     env = mod.build_env(args, worktree, "main", worktree / "report.md")
-    # The launcher flag is prepended, but the operator value stays effective.
     assert mod.last_repo_local_value(env["MAVEN_ARGS"]) == str(explicit)
     assert env["NIGHT_M2_REPO"] == str(explicit)
 
 
-def test_build_env_m2_prepend_idempotent(tmp_path, monkeypatch):
-    """MAVEN_ARGS already carrying our flag must not grow a duplicate."""
+def test_build_env_preserves_maven_args_without_duplication(tmp_path, monkeypatch):
+    """Existing MAVEN_ARGS is preserved untouched."""
     mod = _load_module()
     worktree = tmp_path / "wt"
     repo = mod.worktree_maven_repo(worktree)
@@ -1366,20 +1365,17 @@ def test_main_retries_once_on_mid_run_google_quota_exhaustion(tmp_path, monkeypa
     monkeypatch.delenv("NIGHT_GOOGLE_PLAN_FALLBACK", raising=False)
 
     invocations: list[dict[str, str]] = []
-    real_run = subprocess.run
 
-    def fake_run(cmd, *args, **kwargs):
-        if cmd and cmd[0] == "opencode":
-            invocations.append(dict(kwargs.get("env", {})))
-            if len(invocations) == 1:
-                marker = mod.quota_marker_path(wt)
-                marker.parent.mkdir(parents=True, exist_ok=True)
-                marker.write_text(json.dumps({"cooldown_until": 9_999_999_999_999}), encoding="utf-8")
-                return subprocess.CompletedProcess(cmd, 1, stdout="", stderr="quota")
-            return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
-        return real_run(cmd, *args, **kwargs)
+    def fake_run_opencode(cmd, *, cwd, env, timeout_secs):
+        invocations.append(dict(env))
+        if len(invocations) == 1:
+            marker = mod.quota_marker_path(wt)
+            marker.parent.mkdir(parents=True, exist_ok=True)
+            marker.write_text(json.dumps({"cooldown_until": 9_999_999_999_999}), encoding="utf-8")
+            return 1
+        return 0
 
-    monkeypatch.setattr(mod.subprocess, "run", fake_run)
+    monkeypatch.setattr(mod, "_run_opencode_with_timeout", fake_run_opencode)
     rc = mod.main([
         "--worktree", str(wt),
         "--no-worktree-create",
@@ -1393,3 +1389,69 @@ def test_main_retries_once_on_mid_run_google_quota_exhaustion(tmp_path, monkeypa
     assert invocations[1]["NIGHT_GOOGLE_PLAN_FALLBACK"] == "1"
     assert invocations[1]["NIGHT_WORK_MODEL_ID"] == "muse-spark-1.3-contributor"
     assert json.loads(invocations[1]["OPENCODE_CONFIG_CONTENT"])["agents"]["work"]["model"]["model"] == "muse-spark-1.3-contributor"
+
+
+def test_cycle_timeout_secs_parsing(monkeypatch):
+    mod = _load_module()
+    monkeypatch.delenv("NIGHT_CYCLE_TIMEOUT_SECS", raising=False)
+    assert mod.parse_args([]).cycle_timeout_secs == 14400
+    assert mod.parse_args(["--cycle-timeout-secs", "3600"]).cycle_timeout_secs == 3600
+    assert mod.parse_args(["--cycle-timeout-secs", "0"]).cycle_timeout_secs == 0
+
+
+def test_run_opencode_with_timeout_kills_on_expiry(tmp_path, monkeypatch):
+    mod = _load_module()
+    killed: list[tuple[int, int]] = []
+
+    class FakeProc:
+        pid = 42424
+
+        def __init__(self):
+            self.wait_calls = 0
+
+        def wait(self, timeout=None):
+            self.wait_calls += 1
+            if self.wait_calls == 1:
+                raise subprocess.TimeoutExpired(cmd=["opencode"], timeout=timeout or 1)
+            return -15
+
+        def terminate(self):
+            killed.append((self.pid, 15))
+
+        def kill(self):
+            killed.append((self.pid, 9))
+
+    monkeypatch.setattr(mod.subprocess, "Popen", lambda *a, **kw: FakeProc())
+    if os.name != "nt":
+        monkeypatch.setattr(mod.os, "killpg", lambda pid, sig: killed.append((pid, int(sig))))
+
+    rc = mod._run_opencode_with_timeout(["opencode"], cwd=tmp_path, env={}, timeout_secs=5)
+    assert rc == 124
+    assert killed
+
+
+def test_main_writes_worktree_maven_config(tmp_path, monkeypatch):
+    mod = _load_module()
+    seed = _seed_repo(tmp_path)
+    wt = tmp_path / "wt"
+    mod.ensure_worktree(wt, "main", seed, sync_from_local=True)
+    monkeypatch.delenv("MAVEN_ARGS", raising=False)
+    monkeypatch.setattr(mod, "_run_opencode_with_timeout", lambda *a, **kw: 0)
+
+    rc = mod.main([
+        "--worktree", str(wt),
+        "--no-worktree-create",
+        "--no-cleanup",
+        "--no-m2-seed",
+    ])
+    assert rc == 0
+    cfg = wt / ".mvn" / "maven.config"
+    assert cfg.is_file()
+    assert str(mod.worktree_maven_repo(wt)) in cfg.read_text(encoding="utf-8")
+    status = subprocess.run(
+        ["git", "-C", str(wt), "status", "--porcelain"],
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+    assert status.stdout.strip() == ""

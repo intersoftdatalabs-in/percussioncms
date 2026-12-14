@@ -152,7 +152,7 @@ do not spawn `work`, missing preflight data does not block the run, and
   ```bash
   NIGHT_ROOT="$(dirname "$NIGHT_WORKTREE_PATH")"
   git worktree add -B night-lane-a "$NIGHT_ROOT/night-lane-a" "origin/$NIGHT_BASE_BRANCH"
-  python3 scripts/night-seed-worktree.py "$NIGHT_ROOT/night-lane-a"
+  python3 scripts/night-seed-worktree.py --m2 "$NIGHT_ROOT/night-lane-a"
   ```
 
   Assign that path to the Work agent. Name the absolute path in the seat
