@@ -87,7 +87,7 @@ title is **Admin tools**, with tabs for:
 | Scheduled Tasks | Create and run scheduled CMS tasks |
 | Execution Logs | Review task run history |
 | Notification Settings | Task email notification templates |
-| System Tools | Security audit log, consistency checker, database fix (RxFix), variant migration, auth & MFA readiness |
+| System Tools | Security audit log, consistency checker, Doctor (diagnostics, cleanup, database fixes), variant migration, auth & MFA readiness, server console |
 | Packages | Inspect, verify, reapply, convert to source, and uninstall CMS packages |
 | Workflow | Workflow definitions and site/folder assignment |
 | Roles | Role membership |
@@ -111,7 +111,8 @@ either the `.jsp` or the `.faces` spelling) also return HTTP 301 to the SPA Admi
 shell (`?view=admin`). Use the
 **Tasks**, **Logs**, **Notifications**, and **Tools** tabs there: scheduled-task CRUD,
 execution-log list with purge, notification-template editing, the consistency
-checker (run, reported issues, per-issue fix), database fix (RxFix), and variant
+checker (run, reported issues, per-issue fix), the unified Doctor panel
+(diagnostics, cleanups, and database fixes), and variant
 migration all live in the shell. The retired JSP
 files no longer ship in the 8.2 distribution. The per-log detail viewer
 (`TaskDetailLog.jsp`) is retired too: expand any row in the **Logs** tab (the **+**
@@ -133,17 +134,27 @@ you should not see a full-page **Unable to load Admin** / **Unable to load Admin
 panel for a single tab failure.
 
 **System Tools** shows the Security Audit Log (default), the Consistency Checker,
-Database Fix (RxFix), Variant Migration, and Auth & MFA Readiness inside the same
+Doctor, Variant Migration, Auth & MFA Readiness, and the Server Console inside the same
 Admin shell. Those tools must render
 without replacing Admin with **Unable to load Admin**. If one tool fails, the
 Admin tab list and the other tools remain available.
 
-**Database Fix (RxFix)** lists the CMS repair modules. Select one or more fixes,
-choose **Preview** to run a dry run and review the reported rows, then choose
-**Confirm & Run** to apply them. **Variant Migration** lists the legacy XSL
+**Doctor** is the unified diagnostics, cleanup, and database-fix panel. The
+**Database fixes** section lists the CMS repair modules (formerly the standalone
+RxFix tool): select one or more fixes, choose **Preview** to run a dry run and
+review the reported rows, then choose **Confirm & Run** to apply them. The
+**Diagnostics & cleanup** section runs install-tree commands — `diagnose`,
+`check-config`, `check-logs`, `check-repository`, `fix-permissions`, and the
+`clean-*` cleanups — with dry-run preview by default; select a command and
+choose **Run**. The legacy standalone RxFix REST surface
+(`GET /services/rxfix/fixes`, `POST /services/rxfix/preview|execute`) is
+deprecated in favor of the unified Doctor REST surface (`GET
+/services/doctor/commands`, `GET /services/doctor/fixes`, `POST
+/services/doctor/preview|execute`, `POST /services/doctor/commands/{command}`)
+but keeps working as a compatibility alias. **Variant Migration** lists the legacy XSL
 variant sets, lets you accept or edit each target template name, and converts the
 selected variants into shared templates; the result panel shows the new template
-name and any per-variant problems. Both tools require the Admin role and reject
+name and any per-variant problems. All tools require the Admin role and reject
 non-administrators with HTTP 403.
 
 Non-administrators never see the Admin top-nav item or these configuration surfaces.

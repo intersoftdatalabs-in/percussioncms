@@ -40,8 +40,8 @@ vi.mock("../../../main/ts/admin/tools/AuthReadinessPanel", () => ({
   ),
 }));
 
-vi.mock("../../../main/ts/admin/tools/RxFixPanel", () => ({
-  RxFixPanel: () => <div data-testid="mock-rxfix">RxFix</div>,
+vi.mock("../../../main/ts/admin/tools/DoctorPanel", () => ({
+  DoctorPanel: () => <div data-testid="mock-doctor">Doctor</div>,
 }));
 
 vi.mock("../../../main/ts/admin/tools/VariantMigrationPanel", () => ({
@@ -56,7 +56,8 @@ describe("ToolsSection", () => {
     expect(normalizeAdminTool("bogus")).toBe("security-audit");
     expect(normalizeAdminTool("consistency")).toBe("consistency");
     expect(normalizeAdminTool("auth-readiness")).toBe("auth-readiness");
-    expect(normalizeAdminTool("rxfix")).toBe("rxfix");
+    expect(normalizeAdminTool("rxfix")).toBe("doctor");
+    expect(normalizeAdminTool("doctor")).toBe("doctor");
     expect(normalizeAdminTool("variant-migration")).toBe("variant-migration");
     expect(normalizeAdminTool("variantmigration")).toBe("variant-migration");
   });
@@ -106,14 +107,19 @@ describe("ToolsSection", () => {
     expect(screen.getByTestId("mock-auth-readiness")).toBeDefined();
   });
 
-  it("switches to the RxFix panel (#8176)", () => {
+  it("switches to the Doctor panel (#8197)", () => {
     render(<ToolsSection />);
-    fireEvent.click(screen.getByTestId("tool-tab-rxfix"));
-    expect(screen.getByTestId("panel-rxfix").getAttribute("role")).toBe(
+    fireEvent.click(screen.getByTestId("tool-tab-doctor"));
+    expect(screen.getByTestId("panel-doctor").getAttribute("role")).toBe(
       "tabpanel",
     );
-    expect(screen.getByTestId("mock-rxfix")).toBeDefined();
+    expect(screen.getByTestId("mock-doctor")).toBeDefined();
     expect(screen.queryByTestId("mock-security-audit")).toBeNull();
+  });
+
+  it("maps the retired rxfix tab to the Doctor panel (#8197)", () => {
+    render(<ToolsSection initialTool="rxfix" />);
+    expect(screen.getByTestId("mock-doctor")).toBeDefined();
   });
 
   it("switches to the Variant Migration panel (#8176)", () => {

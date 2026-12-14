@@ -16,11 +16,21 @@
  */
 package com.intsof.percussioncms.doctor.api;
 
+import com.intsof.percussioncms.doctor.CheckConfigCommand;
+import com.intsof.percussioncms.doctor.CheckConfigReport;
+import com.intsof.percussioncms.doctor.CheckLogsCommand;
+import com.intsof.percussioncms.doctor.CheckLogsReport;
+import com.intsof.percussioncms.doctor.CheckRepositoryCommand;
+import com.intsof.percussioncms.doctor.CheckRepositoryReport;
 import com.intsof.percussioncms.doctor.CleanHeapDumpsCommand;
 import com.intsof.percussioncms.doctor.CleanInstallBackupsCommand;
 import com.intsof.percussioncms.doctor.CleanLogsCommand;
 import com.intsof.percussioncms.doctor.CleanReport;
 import com.intsof.percussioncms.doctor.CleanTempCommand;
+import com.intsof.percussioncms.doctor.DiagnoseCommand;
+import com.intsof.percussioncms.doctor.DiagnoseReport;
+import com.intsof.percussioncms.doctor.FixPermissionsCommand;
+import com.intsof.percussioncms.doctor.FixPermissionsReport;
 import java.io.IOException;
 import java.nio.file.Path;
 import java.time.Duration;
@@ -28,9 +38,11 @@ import java.util.Locale;
 import java.util.Objects;
 
 /**
- * Executes doctor clean commands for the HTTP API. Reuses the same command implementations as the
- * CLI ({@link CleanHeapDumpsCommand}, {@link CleanInstallBackupsCommand}, {@link
- * CleanLogsCommand}, {@link CleanTempCommand}).
+ * Executes doctor commands for the HTTP API. Reuses the same command implementations as the CLI
+ * ({@link CleanHeapDumpsCommand}, {@link CleanInstallBackupsCommand}, {@link
+ * CleanLogsCommand}, {@link CleanTempCommand} for cleanups; {@link DiagnoseCommand}, {@link
+ * CheckConfigCommand}, {@link CheckLogsCommand}, {@link CheckRepositoryCommand}, {@link
+ * FixPermissionsCommand} for read-only diagnostics).
  *
  * <p>Authorization is enforced by the caller ({@link DoctorRestService}); this class only runs
  * commands.
@@ -52,7 +64,8 @@ public final class DoctorApiService {
   /**
    * Run a doctor command and return a JSON-friendly report.
    *
-   * @param command CLI command token (e.g. {@code clean-heap-dumps})
+   * @param command CLI command token (e.g. {@code clean-heap-dumps}, {@code diagnose},
+   *     {@code check-config}, {@code check-repository})
    * @param request body; null treated as empty request (dry-run default)
    * @return structured report
    * @throws DoctorUnknownCommandException if the command is not supported
@@ -86,9 +99,42 @@ public final class DoctorApiService {
     } else if (CleanTempCommand.COMMAND_NAME.equals(cmd)) {
       report = CleanTempCommand.execute(installRoot, dryRun);
     } else {
-      throw new DoctorUnknownCommandException(cmd);
+      return executeDiagnostic(cmd, installRoot, dryRun);
     }
     return DoctorReportView.from(report);
+  }
+
+  /**
+   * Read-only diagnostics plus {@code fix-permissions} over HTTP. Checklist commands never
+   * mutate; {@code fix-permissions} honors dry-run (report-only when true, the HTTP default)
+   * and applies POSIX mode fixes only on explicit {@code "dryRun": false}. Dry-run is echoed
+   * on every report.
+   *
+   * @param cmd normalized command token
+   * @param installRoot trusted install root
+   * @param dryRun effective dry-run flag
+   * @return structured report
+   * @throws DoctorUnknownCommandException when the command is not supported
+   * @throws IOException on unrecoverable walk failures
+   */
+  private static DoctorReportView executeDiagnostic(String cmd, Path installRoot, boolean dryRun)
+      throws IOException, DoctorUnknownCommandException {
+    if (DiagnoseCommand.isDiagnoseCommand(cmd)) {
+      return DoctorReportView.from(DiagnoseCommand.execute(installRoot, dryRun, cmd));
+    }
+    if (CheckConfigCommand.COMMAND_NAME.equals(cmd)) {
+      return DoctorReportView.from(CheckConfigCommand.execute(installRoot, dryRun));
+    }
+    if (CheckLogsCommand.isCheckLogsCommand(cmd)) {
+      return DoctorReportView.from(CheckLogsCommand.execute(installRoot, dryRun));
+    }
+    if (CheckRepositoryCommand.COMMAND_NAME.equals(cmd)) {
+      return DoctorReportView.from(CheckRepositoryCommand.execute(installRoot, dryRun));
+    }
+    if (FixPermissionsCommand.COMMAND_NAME.equals(cmd)) {
+      return DoctorReportView.from(FixPermissionsCommand.execute(installRoot, dryRun));
+    }
+    throw new DoctorUnknownCommandException(cmd);
   }
 
   /**

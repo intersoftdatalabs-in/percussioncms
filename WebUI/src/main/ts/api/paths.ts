@@ -951,18 +951,22 @@ export const PATHS = {
     return `${SERVICES_ROOT}/auditlog/entries`;
   },
   /**
-   * Admin RxFix database fix-up tool (#8176).
-   * {@code GET /services/rxfix/fixes}, {@code POST /services/rxfix/preview},
-   * {@code POST /services/rxfix/execute}. AuthZ: Admin role only.
+   * Unified Admin Doctor tool (#8197; supersedes the standalone RxFix surface).
+   * {@code GET /services/doctor/commands}, {@code GET /services/doctor/fixes},
+   * {@code POST /services/doctor/preview}, {@code POST /services/doctor/execute},
+   * {@code POST /services/doctor/commands/{command}}. AuthZ: Admin role only.
    */
-  get RXFIX_FIXES() {
-    return `${SERVICES_ROOT}/rxfix/fixes`;
+  get DOCTOR_COMMANDS() {
+    return `${SERVICES_ROOT}/doctor/commands`;
   },
-  get RXFIX_PREVIEW() {
-    return `${SERVICES_ROOT}/rxfix/preview`;
+  get DOCTOR_FIXES() {
+    return `${SERVICES_ROOT}/doctor/fixes`;
   },
-  get RXFIX_EXECUTE() {
-    return `${SERVICES_ROOT}/rxfix/execute`;
+  get DOCTOR_PREVIEW() {
+    return `${SERVICES_ROOT}/doctor/preview`;
+  },
+  get DOCTOR_EXECUTE() {
+    return `${SERVICES_ROOT}/doctor/execute`;
   },
   /**
    * Admin Variant Migration (ConvertVariant) tool (#8176).

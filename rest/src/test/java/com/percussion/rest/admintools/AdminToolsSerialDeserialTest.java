@@ -60,6 +60,58 @@ public class AdminToolsSerialDeserialTest {
   }
 
   @Test
+  public void doctorCommandRequestRoundTripWithRootWrap() {
+    DoctorCommandRequest body = new DoctorCommandRequest();
+    body.setDryRun(false);
+    body.setOlderThan("7d");
+
+    ObjectMapper mapper = new JacksonContextResolver().getContext(DoctorCommandRequest.class);
+    String json = mapper.writeValueAsString(body);
+    assertTrue(json.contains("DoctorCommandRequest"), json);
+    assertTrue(json.contains("7d"), json);
+
+    DoctorCommandRequest roundTrip = mapper.readValue(json, DoctorCommandRequest.class);
+    assertEquals(Boolean.FALSE, roundTrip.getDryRun());
+    assertEquals("7d", roundTrip.getOlderThan());
+  }
+
+  @Test
+  public void doctorCommandReportRoundTripWithRootWrap() {
+    DoctorCommandReport report = new DoctorCommandReport();
+    report.setCommand("diagnose");
+    report.setDryRun(true);
+    report.setCandidateCount(3);
+    report.setFailedCount(1);
+    report.setEntries(
+        List.of(new DoctorCommandReport.DoctorCommandEntry("p", 0, "FAIL", "bad")));
+
+    ObjectMapper mapper = new JacksonContextResolver().getContext(DoctorCommandReport.class);
+    String json = mapper.writeValueAsString(report);
+    assertTrue(json.contains("DoctorCommandReport"), json);
+
+    DoctorCommandReport roundTrip = mapper.readValue(json, DoctorCommandReport.class);
+    assertEquals("diagnose", roundTrip.getCommand());
+    assertEquals(1, roundTrip.getFailedCount());
+    assertEquals(1, roundTrip.getEntries().size());
+    assertEquals("FAIL", roundTrip.getEntries().get(0).getStatus());
+  }
+
+  @Test
+  public void doctorCommandSummaryRoundTripWithRootWrap() {
+    DoctorCommandSummary summary =
+        new DoctorCommandSummary(
+            "fix-repository", "Run repository fixes", true, true, "repository-fixes");
+
+    ObjectMapper mapper = new JacksonContextResolver().getContext(DoctorCommandSummary.class);
+    String json = mapper.writeValueAsString(summary);
+    assertTrue(json.contains("DoctorCommandSummary"), json);
+
+    DoctorCommandSummary roundTrip = mapper.readValue(json, DoctorCommandSummary.class);
+    assertEquals("fix-repository", roundTrip.getName());
+    assertEquals("repository-fixes", roundTrip.getVia());
+  }
+
+  @Test
   public void variantConversionRequestRoundTripWithRootWrap() {
     VariantConversionRequest body =
         new VariantConversionRequest(

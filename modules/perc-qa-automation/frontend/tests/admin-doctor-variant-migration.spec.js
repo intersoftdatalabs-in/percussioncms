@@ -15,23 +15,24 @@
  */
 
 /**
- * Admin System Tools — React RxFix + Variant Migration (#8176).
+ * Admin System Tools — unified Doctor + Variant Migration (#8197).
  *
- * These replace the retired Layer 2 MyFaces/JSF tools (`RxFix*.jsp`,
- * `ConvertVariant*.jsp`). The spec proves the live list endpoints + selection
- * gating against the H2 QA cell. It deliberately does NOT confirm a fix run or
- * a variant conversion: both mutate the QA database, and their preview/convert
- * request shaping is covered by the WebUI Vitest + rest/sitemanage JUnit suites.
+ * The Doctor panel supersedes the standalone RxFix tab (#8176): repository
+ * fixes plus diagnostics & cleanup run under `/services/doctor/*`. The spec
+ * proves the live list endpoints + selection gating against the H2 QA cell.
+ * It deliberately does NOT confirm a fix run, a command apply, or a variant
+ * conversion: all mutate the QA database, and their preview/convert request
+ * shaping is covered by the WebUI Vitest + rest/sitemanage JUnit suites.
  *
  * Surface-filtered only — not full suite:
- *   npm run test:surface -- --path tests/admin-rxfix-variant-migration.spec.js
+ *   npm run test:surface -- --path tests/admin-doctor-variant-migration.spec.js
  *   npm run test:surface -- --tag admin-tools
  *
  * QA mode: perc-devctl qa-up → TEST_CMS_URL + ADMIN_* → test:surface → qa-down.
  *
  * @tag admin
  * @tag admin-tools
- * @tag rxfix
+ * @tag doctor
  * @tag variant-migration
  */
 
@@ -67,29 +68,47 @@ async function openTool(page, toolId, panelTestId) {
   await expect(page.getByTestId(panelTestId)).toBeVisible({ timeout: 20_000 });
 }
 
-test.describe("Admin RxFix + Variant Migration @admin-tools @rxfix @variant-migration", () => {
-  test("Admin sees RxFix list and Preview is gated on a selection", async ({
+test.describe("Admin Doctor + Variant Migration @admin-tools @doctor @variant-migration", () => {
+  test("Admin sees Doctor fixes and Preview is gated on a selection", async ({
     page,
   }) => {
     await loginAsAdmin(page);
-    await openTool(page, "rxfix", "perc-rxfix-panel");
+    await openTool(page, "doctor", "perc-doctor-panel");
 
     await expect(page.getByTestId("admin-section-error")).toHaveCount(0);
 
-    const list = page.getByTestId("rxfix-fix-list");
-    const empty = page.getByTestId("rxfix-empty");
+    const list = page.getByTestId("doctor-fix-list");
+    const empty = page.getByTestId("doctor-empty");
     await expect(list.or(empty)).toBeVisible({ timeout: 20_000 });
     // Server-side Admin gate must be satisfied for the live list endpoint.
-    await expect(page.getByTestId("rxfix-error")).toHaveCount(0);
-    await expect(page.getByTestId("rxfix-preview-btn")).toBeVisible();
+    await expect(page.getByTestId("doctor-error")).toHaveCount(0);
+    await expect(page.getByTestId("doctor-preview-btn")).toBeVisible();
 
     if (await list.isVisible().catch(() => false)) {
       await expect(
-        page.getByTestId("rxfix-preview-btn"),
+        page.getByTestId("doctor-preview-btn"),
       ).toBeDisabled();
-      await page.locator("[data-testid^='rxfix-fix-checkbox-']").first().check();
-      await expect(page.getByTestId("rxfix-preview-btn")).toBeEnabled();
+      await page.locator("[data-testid^='doctor-fix-checkbox-']").first().check();
+      await expect(page.getByTestId("doctor-preview-btn")).toBeEnabled();
     }
+  });
+
+  test("Admin sees Doctor command catalog and Run executes a preview", async ({
+    page,
+  }) => {
+    await loginAsAdmin(page);
+    await openTool(page, "doctor", "perc-doctor-panel");
+
+    const select = page.getByTestId("doctor-command-select");
+    await expect(select).toBeVisible({ timeout: 20_000 });
+    await expect(page.getByTestId("doctor-run-btn")).toBeVisible();
+    // Diagnostics default to dry-run preview; running diagnose must not error.
+    await select.selectOption("diagnose");
+    await page.getByTestId("doctor-run-btn").click();
+    await expect(page.getByTestId("doctor-command-results")).toBeVisible({
+      timeout: 30_000,
+    });
+    await expect(page.getByTestId("doctor-error")).toHaveCount(0);
   });
 
   test("Admin sees Variant Migration list and Convert is gated on a selection", async ({
@@ -122,7 +141,7 @@ test.describe("Admin RxFix + Variant Migration @admin-tools @rxfix @variant-migr
     }
   });
 
-  test("non-Admin is denied Admin tools (RxFix/Variant panels never mount)", async ({
+  test("non-Admin is denied Admin tools (Doctor/Variant panels never mount)", async ({
     page,
   }) => {
     await loginAsEditor(page);
@@ -130,7 +149,7 @@ test.describe("Admin RxFix + Variant Migration @admin-tools @rxfix @variant-migr
     await expect(page.getByTestId("perc-spa-app")).toBeVisible({
       timeout: 30_000,
     });
-    await expect(page.getByTestId("perc-rxfix-panel")).toHaveCount(0, {
+    await expect(page.getByTestId("perc-doctor-panel")).toHaveCount(0, {
       timeout: 15_000,
     });
     await expect(page.getByTestId("perc-variant-migration-panel")).toHaveCount(

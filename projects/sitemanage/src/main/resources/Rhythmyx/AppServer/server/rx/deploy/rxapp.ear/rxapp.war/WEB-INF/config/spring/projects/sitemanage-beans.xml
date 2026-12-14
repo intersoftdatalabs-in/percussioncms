@@ -126,6 +126,9 @@ http://cxf.apache.org/schemas/jaxrs.xsd">
             <ref bean="restAuditLogResource" />
             <!-- #8176 Admin RxFix + Variant Migration (retire remaining Layer 2 JSF tools) -->
             <ref bean="restRxFixResource" />
+            <!-- #8197 unified Admin Doctor (diagnostics, cleanups, repository fixes);
+                 restRxFixResource stays as a deprecated compatibility alias -->
+            <ref bean="restDoctorResource" />
             <ref bean="restVariantMigrationResource" />
             <!-- #7569 durable template version history / compare / restore -->
             <ref bean="restTemplateVersionResource" />

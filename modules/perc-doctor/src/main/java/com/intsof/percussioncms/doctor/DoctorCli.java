@@ -31,7 +31,7 @@ import java.time.Duration;
  *
  * <p>Commands: {@code diagnose}/{@code health}, {@code clean-heap-dumps}, {@code
  * clean-install-backups}, {@code clean-logs}, {@code clean-temp}, {@code check-config}, {@code
- * check-logs}, {@code fix-permissions}.
+ * check-logs}, {@code check-repository}, {@code fix-repository}, {@code fix-permissions}.
  */
 public final class DoctorCli {
 
@@ -93,6 +93,10 @@ public final class DoctorCli {
               + CheckConfigCommand.COMMAND_NAME
               + ", "
               + CheckLogsCommand.COMMAND_NAME
+              + ", "
+              + CheckRepositoryCommand.COMMAND_NAME
+              + ", "
+              + FixRepositoryCommand.COMMAND_NAME
               + ", or "
               + FixPermissionsCommand.COMMAND_NAME);
       printHelp(err);
@@ -173,6 +177,19 @@ public final class DoctorCli {
         printFixPermissionsReport(report, parsed.verbose, out);
         return report.getFailedCount() > 0 ? EXIT_ERROR : EXIT_OK;
       }
+      if (CheckRepositoryCommand.COMMAND_NAME.equals(parsed.command)) {
+        CheckRepositoryReport report =
+            CheckRepositoryCommand.execute(installRoot, parsed.dryRun);
+        printCheckRepositoryReport(report, parsed.verbose, out);
+        return report.isHealthy() ? EXIT_OK : EXIT_ERROR;
+      }
+      if (FixRepositoryCommand.COMMAND_NAME.equals(parsed.command)) {
+        java.util.List<RepositoryFixReport> reports =
+            FixRepositoryCommand.execute(
+                installRoot, parsed.dryRun, parsed.fixes, parsed.runAll);
+        printFixRepositoryReports(reports, parsed.dryRun, parsed.verbose, out);
+        return hasFailedFix(reports) ? EXIT_ERROR : EXIT_OK;
+      }
       err.println("Error: unknown command: " + parsed.command);
       err.println(
           "Supported commands: "
@@ -194,6 +211,10 @@ public final class DoctorCli {
               + "/"
               + CheckLogsCommand.COMMAND_ALIAS
               + ", "
+              + CheckRepositoryCommand.COMMAND_NAME
+              + ", "
+              + FixRepositoryCommand.COMMAND_NAME
+              + ", "
               + FixPermissionsCommand.COMMAND_NAME);
       printHelp(err);
       return EXIT_USAGE;
@@ -212,6 +233,10 @@ public final class DoctorCli {
     boolean verbose;
     boolean help;
     String command;
+    /** {@code fix-repository}: repeatable {@code --fix <operation>} selection. */
+    java.util.List<String> fixes = new java.util.ArrayList<>();
+    /** {@code fix-repository}: run every catalog fix. */
+    boolean runAll;
     /** Optional age filter for {@code clean-logs}; null when unset. */
     Duration olderThan;
     /** Default true for {@code clean-logs}. */
@@ -284,6 +309,13 @@ public final class DoctorCli {
         parsed.requireStartupLogs = true;
       } else if ("--require-install".equals(a)) {
         parsed.requireInstallLogs = true;
+      } else if ("--fix".equals(a)) {
+        if (i + 1 >= args.length) {
+          throw new IllegalArgumentException("--fix requires a fix operation name");
+        }
+        parsed.fixes.add(args[++i]);
+      } else if ("--all".equals(a)) {
+        parsed.runAll = true;
       } else if (a.startsWith("-")) {
         throw new IllegalArgumentException("unknown option: " + a);
       } else if (parsed.command == null) {
@@ -301,7 +333,8 @@ public final class DoctorCli {
     stream.println(
         "CMS Doctor — install diagnose + safe install-tree maintenance"
             + " (diagnose/health, clean-heap-dumps, clean-install-backups, clean-logs,"
-            + " clean-temp, check-config, check-logs, fix-permissions).");
+            + " clean-temp, check-config, check-logs, check-repository, fix-repository,"
+            + " fix-permissions).");
     stream.println();
     stream.println("Options:");
     stream.println("  --install-root <path>  CMS install root (default: current working directory)");
@@ -328,6 +361,12 @@ public final class DoctorCli {
             + " (server.log, InstallPackages, install, tablefactory)");
     stream.println(
         "  check-startup-logs     Alias for check-logs");
+    stream.println(
+        "  check-repository       Read-only repository health checks (datasource config"
+            + " + fix catalog); never connects to the database");
+    stream.println(
+        "  fix-repository         Run PSRxFix repository fix modules (--dry-run previews;"
+            + " apply runs the CMS RxFix runner on this host)");
     stream.println(
         "  fix-permissions        Report/fix allowlisted launcher + log-dir modes (POSIX)");
     stream.println();
@@ -367,6 +406,13 @@ public final class DoctorCli {
     stream.println(
         "  perc-doctor --install-root /opt/Percussion --dry-run -v check-config");
     stream.println("  perc-doctor --install-root C:\\Percussion -v check-config");
+    stream.println(
+        "  perc-doctor --install-root /opt/Percussion -v check-repository");
+    stream.println(
+        "  perc-doctor --install-root /opt/Percussion --dry-run -v fix-repository --all");
+    stream.println(
+        "  perc-doctor --install-root /opt/Percussion --dry-run -v fix-repository"
+            + " --fix \"Fix the next number\"");
     stream.println(
         "  perc-doctor --install-root /opt/Percussion -v check-logs --require-startup");
     stream.println(
@@ -493,5 +539,57 @@ public final class DoctorCli {
     } else if (report.getCandidateCount() > 0) {
       out.println("(use -v/--verbose for path list)");
     }
+  }
+
+  static void printCheckRepositoryReport(
+      CheckRepositoryReport report, boolean verbose, PrintStream out) {
+    out.println("command=" + report.getCommand());
+    out.println("install-root=" + report.getInstallRoot());
+    out.println("dry-run=" + report.isDryRun());
+    out.println("read-only=true");
+    out.println("checks=" + report.getCheckCount());
+    out.println("pass=" + report.getPassCount());
+    out.println("warn=" + report.getWarnCount());
+    out.println("fail=" + report.getFailCount());
+    out.println("info=" + report.getInfoCount());
+    out.println("healthy=" + report.isHealthy());
+    if (verbose) {
+      for (CheckRepositoryReport.Check c : report.getChecks()) {
+        String pathPart = c.getPath() == null ? "" : " " + c.getPath();
+        out.println("  " + c.getStatus() + " " + c.getId() + " " + c.getMessage() + pathPart);
+      }
+    } else if (report.getCheckCount() > 0) {
+      out.println("(use -v/--verbose for check list)");
+    }
+  }
+
+  static void printFixRepositoryReports(
+      java.util.List<RepositoryFixReport> reports,
+      boolean dryRun,
+      boolean verbose,
+      PrintStream out) {
+    out.println("command=" + FixRepositoryCommand.COMMAND_NAME);
+    out.println("dry-run=" + dryRun);
+    out.println("fixes=" + reports.size());
+    long failed =
+        reports.stream()
+            .filter(r -> r.getStatus() == RepositoryFixReport.FixStatus.FAILED)
+            .count();
+    out.println("failed=" + failed);
+    if (verbose) {
+      for (RepositoryFixReport r : reports) {
+        out.println("  " + r.getStatus() + " " + r.getFixName());
+        for (String line : r.getDetail()) {
+          out.println("    " + line);
+        }
+      }
+    } else if (!reports.isEmpty()) {
+      out.println("(use -v/--verbose for fix detail)");
+    }
+  }
+
+  static boolean hasFailedFix(java.util.List<RepositoryFixReport> reports) {
+    return reports.stream()
+        .anyMatch(r -> r.getStatus() == RepositoryFixReport.FixStatus.FAILED);
   }
 }

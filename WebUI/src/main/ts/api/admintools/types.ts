@@ -16,8 +16,9 @@
  */
 
 /**
- * Wire types and defensive normalizers for the Admin RxFix + Variant Migration
- * REST surfaces (#8176).
+ * Wire types and defensive normalizers for the unified Admin Doctor REST
+ * surface (#8197; supersedes the standalone RxFix surface) and the Variant
+ * Migration surface (#8176).
  *
  * <p>REST {@code JacksonContextResolver} enables {@code WRAP_ROOT_VALUE}, so
  * list responses may arrive as a raw JSON array or wrapped as
@@ -25,19 +26,49 @@
  * both shapes and never throws on unexpected data.
  */
 
-export interface RxFixSummary {
+/** One selectable repository fix-up module (unified Doctor surface). */
+export interface DoctorFixSummary {
   fixName: string;
 }
 
-export interface RxFixResult {
+/** One result row emitted by a repository fix module. */
+export interface DoctorFixResult {
   status?: string;
   itemId?: string;
   message?: string;
 }
 
-export interface RxFixReport {
+/** Per-fix result grouping emitted by Doctor preview/execute. */
+export interface DoctorFixReport {
   fixName: string;
-  results: RxFixResult[];
+  results: DoctorFixResult[];
+}
+
+/** One entry of the unified Doctor command catalog. */
+export interface DoctorCommandSummary {
+  name: string;
+  description: string;
+  mutating: boolean;
+  dryRunSupported: boolean;
+  via: string;
+}
+
+/** One result row of a Doctor command run. */
+export interface DoctorCommandEntry {
+  path: string;
+  sizeBytes: number;
+  status: string;
+  detail: string;
+}
+
+/** Result of one Doctor command run. */
+export interface DoctorCommandReport {
+  command: string;
+  dryRun: boolean;
+  candidateCount: number;
+  deletedCount: number;
+  failedCount: number;
+  entries: DoctorCommandEntry[];
 }
 
 export interface VariantSummary {
@@ -88,6 +119,14 @@ function asString(value: unknown): string {
   return typeof value === "string" ? value : "";
 }
 
+function asNumber(value: unknown): number {
+  if (typeof value === "number" && Number.isFinite(value)) {
+    return value;
+  }
+  const parsed = Number(value);
+  return Number.isFinite(parsed) ? parsed : 0;
+}
+
 function asNumberArray(value: unknown): number[] {
   if (!Array.isArray(value)) {
     return [];
@@ -106,39 +145,93 @@ function asStringArray(value: unknown): string[] {
     .map((v) => v);
 }
 
-export function asRxFixSummaries(payload: unknown): RxFixSummary[] {
+export function asDoctorFixSummaries(payload: unknown): DoctorFixSummary[] {
   return asArrayOf<Record<string, unknown>>(payload, [
     "RxFixSummaryList",
     "RxFixSummary",
+    "DoctorFixSummaryList",
+    "DoctorFixSummary",
     "ArrayList",
     "rxFixSummaryList",
     "fixes",
   ]).map((item) => ({ fixName: asString(item?.fixName) }));
 }
 
-export function asRxFixReports(payload: unknown): RxFixReport[] {
+export function asDoctorFixReports(payload: unknown): DoctorFixReport[] {
   return asArrayOf<Record<string, unknown>>(payload, [
     "RxFixReportList",
     "RxFixReport",
+    "DoctorFixReportList",
+    "DoctorFixReport",
     "ArrayList",
     "rxFixReportList",
     "reports",
   ]).map((item) => ({
     fixName: asString(item?.fixName),
-    results: asRxFixResults(item?.results),
+    results: asDoctorFixResults(item?.results),
   }));
 }
 
-function asRxFixResults(raw: unknown): RxFixResult[] {
+function asDoctorFixResults(raw: unknown): DoctorFixResult[] {
   return asArrayOf<Record<string, unknown>>(raw, [
     "RxFixResultList",
     "RxFixResult",
+    "DoctorFixResultList",
+    "DoctorFixResult",
     "ArrayList",
   ]).map((item) => ({
     status: asString(item?.status),
     itemId: asString(item?.itemId),
     message: asString(item?.message),
   }));
+}
+
+function asBoolean(value: unknown): boolean {
+  return value === true;
+}
+
+export function asDoctorCommands(payload: unknown): DoctorCommandSummary[] {
+  return asArrayOf<Record<string, unknown>>(payload, [
+    "DoctorCommandSummaryList",
+    "DoctorCommandSummary",
+    "ArrayList",
+    "commands",
+  ]).map((item) => ({
+    name: asString(item?.name),
+    description: asString(item?.description),
+    mutating: asBoolean(item?.mutating),
+    dryRunSupported: asBoolean(item?.dryRunSupported),
+    via: asString(item?.via),
+  }));
+}
+
+export function asDoctorCommandReport(payload: unknown): DoctorCommandReport | null {
+  const record = asRecord(payload);
+  const body =
+    record !== null && "DoctorCommandReport" in record
+      ? asRecord(record["DoctorCommandReport"])
+      : record;
+  if (body === null) {
+    return null;
+  }
+  return {
+    command: asString(body["command"]),
+    dryRun: asBoolean(body["dryRun"]),
+    candidateCount: asNumber(body["candidateCount"]),
+    deletedCount: asNumber(body["deletedCount"]),
+    failedCount: asNumber(body["failedCount"]),
+    entries: asArrayOf<Record<string, unknown>>(body["entries"], [
+      "DoctorCommandEntryList",
+      "DoctorCommandEntry",
+      "ArrayList",
+      "entries",
+    ]).map((item) => ({
+      path: asString(item?.path),
+      sizeBytes: asNumber(item?.sizeBytes),
+      status: asString(item?.status),
+      detail: asString(item?.detail),
+    })),
+  };
 }
 
 export function asVariantSummaries(payload: unknown): VariantSummary[] {

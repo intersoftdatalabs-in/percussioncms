@@ -74,10 +74,15 @@ public class DoctorRestService {
   /**
    * Execute a doctor command.
    *
-   * @param command CLI command token ({@code clean-heap-dumps}, {@code clean-install-backups},
-   *     {@code clean-logs}, {@code clean-temp})
+   * <p>Cleanups: {@code clean-heap-dumps}, {@code clean-install-backups}, {@code clean-logs},
+   * {@code clean-temp}. Diagnostics (read-only): {@code diagnose}/{@code health}, {@code
+   * check-config}, {@code check-logs}/{@code check-startup-logs}, {@code check-repository}.
+   * {@code fix-permissions} is report-only by default and applies POSIX mode fixes only on
+   * explicit {@code "dryRun": false}.
+   *
+   * @param command CLI command token
    * @param request JSON body; may be null (treated as empty dry-run request)
-   * @return structured report (same fields as CLI inventory/action report)
+   * @return structured report (same fields as the CLI inventory/action report)
    */
   @POST
   @Path("/{command}")

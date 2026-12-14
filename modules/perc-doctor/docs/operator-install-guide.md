@@ -270,6 +270,58 @@ Exit code is non-zero when any check is **FAIL**. Password values are never prin
 bin\perc-doctor.bat --install-root C:\Percussion -v check-config
 ```
 
+### `check-repository`
+
+Read-only repository health checks on `rxconfig/Installer/rxrepository.properties`
+(presence, required JDBC keys, unresolved installer placeholders, backend sanity)
+plus the available `fix-repository` fix-module catalog. Never connects to the
+database. Credential hygiene (weak/default passwords) stays in `check-config`.
+
+```bash
+./bin/perc-doctor --install-root /opt/Percussion -v check-repository
+```
+
+```bat
+bin\perc-doctor.bat --install-root C:\Percussion -v check-repository
+```
+
+Exit code is non-zero when any check is **FAIL** (missing file or required keys).
+
+### `fix-repository`
+
+Preview and run the PSRxFix repository fix-up modules — the CLI twin of the
+Admin Doctor **Database fixes** panel. Selection uses the user-visible operation
+names (same names the REST surface speaks); `--all` selects the whole catalog.
+
+- `--dry-run`: validates the selection and reports what **would** run.
+  Never touches the database.
+- Apply (no `--dry-run`): runs the CMS RxFix runner on this host against the
+  repository configured in `rxrepository.properties`. Requires the deployed
+  server layout under the install root. Prefer off-hours. The runner receives
+  the repository password on its command line (the legacy runner accepts no
+  other channel), transiently visible in process listings — on shared hosts
+  prefer applying from the Admin Doctor UI/REST instead.
+- Refuses encrypted installs: when `rxrepository.properties` carries
+  `PWD_ENCRYPTED=Y`, `perc-doctor` cannot decrypt the password offline and
+  apply fails fast with guidance. Preview with `--dry-run`, then apply from
+  the running server (Admin Doctor UI or REST), which uses the live
+  decrypted datasource.
+
+```bash
+# Preview one fix (Linux / macOS)
+./bin/perc-doctor --install-root /opt/Percussion --dry-run -v fix-repository \
+  --fix "Fix the next number"
+
+# Preview the whole catalog
+./bin/perc-doctor --install-root /opt/Percussion --dry-run fix-repository --all
+
+# Apply (Windows host)
+bin\perc-doctor.bat --install-root C:\Percussion fix-repository --all
+```
+
+Without `--fix`/`--all` the command exits non-zero; unknown fix names are
+rejected before anything runs.
+
 ### `fix-permissions`
 
 Reports (and on POSIX can fix) **allowlisted** mode / access issues only — no shell, no user globs. Prefer dry-run first.

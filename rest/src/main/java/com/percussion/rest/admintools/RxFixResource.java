@@ -39,6 +39,10 @@ import org.springframework.beans.factory.annotation.Autowired;
 /**
  * Admin-only REST surface for the legacy RxFix database fix-up tool (#8176).
  *
+ * <p><strong>Deprecated</strong> since #8197: use the unified {@link DoctorResource} ({@code
+ * /services/doctor/*}) instead. This resource stays functional as a compatibility alias so
+ * existing integrations keep working; it will be removed in a later release.
+ *
  * <pre>
  *   GET  /Rhythmyx/services/rxfix/fixes
  *   POST /Rhythmyx/services/rxfix/preview
@@ -48,7 +52,10 @@ import org.springframework.beans.factory.annotation.Autowired;
  * <p>AuthZ is enforced in the sitemanage apibridge ({@link IRxFixAdaptor}); non-admins receive HTTP
  * 403. Bean id {@code restRxFixResource} is registered on the {@code rest-jax-rs} CXF server in
  * {@code sitemanage-beans.xml}.
+ *
+ * @deprecated superseded by {@link DoctorResource}; use {@code /services/doctor/*}.
  */
+@Deprecated(since = "8.2", forRemoval = false)
 @PSSiteManageBean(value = "restRxFixResource")
 @Path("/rxfix")
 @Tag(name = "RxFix", description = "Admin database fix-up (RxFix) list, preview, and execute API")

@@ -16,7 +16,12 @@
  */
 package com.intsof.percussioncms.doctor.api;
 
+import com.intsof.percussioncms.doctor.CheckConfigReport;
+import com.intsof.percussioncms.doctor.CheckLogsReport;
+import com.intsof.percussioncms.doctor.CheckRepositoryReport;
 import com.intsof.percussioncms.doctor.CleanReport;
+import com.intsof.percussioncms.doctor.DiagnoseReport;
+import com.intsof.percussioncms.doctor.FixPermissionsReport;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
@@ -207,6 +212,142 @@ public class DoctorReportView {
               e.getDetail()));
     }
     view.entries = list;
+    return view;
+  }
+
+  /**
+   * Convert a CLI {@link DiagnoseReport} into a JSON view. Checklist rows become entries
+   * ({@code status = check status}, {@code detail = id + message}); failures surface as
+   * {@code failedCount} so Admin clients can gate on one field.
+   *
+   * @param report command report; never null
+   * @return view for REST response
+   */
+  public static DoctorReportView from(DiagnoseReport report) {
+    Objects.requireNonNull(report, "report");
+    DoctorReportView view = newCommandView(report.getCommand(), report.getInstallRoot(),
+        report.isDryRun(), report.getCheckCount(), report.getFailCount());
+    for (DiagnoseReport.Check c : report.getChecks()) {
+      view.entries.add(
+          new EntryView(
+              c.getPath() == null ? "" : c.getPath().toString(),
+              0,
+              c.getStatus().name(),
+              c.getId() + " " + c.getMessage()));
+    }
+    return view;
+  }
+
+  /**
+   * Convert a CLI {@link CheckConfigReport} into a JSON view.
+   *
+   * @param report command report; never null
+   * @return view for REST response
+   */
+  public static DoctorReportView from(CheckConfigReport report) {
+    Objects.requireNonNull(report, "report");
+    DoctorReportView view = newCommandView(report.getCommand(), report.getInstallRoot(),
+        report.isDryRun(), report.getCheckCount(), report.getFailCount());
+    for (CheckConfigReport.Check c : report.getChecks()) {
+      view.entries.add(
+          new EntryView(
+              c.getPath() == null ? "" : c.getPath().toString(),
+              0,
+              c.getStatus().name(),
+              c.getId() + " " + c.getMessage()));
+    }
+    return view;
+  }
+
+  /**
+   * Convert a CLI {@link CheckLogsReport} into a JSON view (match excerpts preserved in
+   * entries).
+   *
+   * @param report command report; never null
+   * @return view for REST response
+   */
+  public static DoctorReportView from(CheckLogsReport report) {
+    Objects.requireNonNull(report, "report");
+    DoctorReportView view = newCommandView(report.getCommand(), report.getInstallRoot(),
+        report.isDryRun(), report.getCheckCount(), report.getFailCount());
+    for (CheckLogsReport.Check c : report.getChecks()) {
+      String detail = c.getId() + " " + c.getMessage();
+      if (c.getMatch() != null && !c.getMatch().isBlank()) {
+        detail += " match=" + c.getMatch();
+      }
+      view.entries.add(
+          new EntryView(
+              c.getPath() == null ? "" : c.getPath().toString(),
+              0,
+              c.getStatus().name(),
+              detail));
+    }
+    return view;
+  }
+
+  /**
+   * Convert a CLI {@link CheckRepositoryReport} into a JSON view.
+   *
+   * @param report command report; never null
+   * @return view for REST response
+   */
+  public static DoctorReportView from(CheckRepositoryReport report) {
+    Objects.requireNonNull(report, "report");
+    DoctorReportView view = newCommandView(report.getCommand(), report.getInstallRoot(),
+        report.isDryRun(), report.getCheckCount(), report.getFailCount());
+    for (CheckRepositoryReport.Check c : report.getChecks()) {
+      view.entries.add(
+          new EntryView(
+              c.getPath() == null ? "" : c.getPath().toString(),
+              0,
+              c.getStatus().name(),
+              c.getId() + " " + c.getMessage()));
+    }
+    return view;
+  }
+
+  /**
+   * Convert a CLI {@link FixPermissionsReport} into a JSON view. Applied fixes surface as
+   * {@code deletedCount} (mutating semantic, like cleans); dry-run previews report zero.
+   *
+   * @param report command report; never null
+   * @return view for REST response
+   */
+  public static DoctorReportView from(FixPermissionsReport report) {
+    Objects.requireNonNull(report, "report");
+    DoctorReportView view = new DoctorReportView();
+    view.command = report.getCommand();
+    view.installRoot = report.getInstallRoot().toString();
+    view.dryRun = report.isDryRun();
+    view.candidateCount = report.getCandidateCount();
+    view.deletedCount = report.isDryRun() ? 0 : report.getFixedCount();
+    view.failedCount = report.getFailedCount();
+    view.totalBytes = 0;
+    List<EntryView> list = new ArrayList<>();
+    for (FixPermissionsReport.Entry e : report.getEntries()) {
+      list.add(
+          new EntryView(
+              e.getPath().toString(), 0, e.getStatus().name(), e.getDetail()));
+    }
+    view.entries = list;
+    return view;
+  }
+
+  private static DoctorReportView newCommandView(
+      String command,
+      java.nio.file.Path installRoot,
+      boolean dryRun,
+      int candidateCount,
+      int failedCount) {
+    DoctorReportView view = new DoctorReportView();
+    view.command = command;
+    view.installRoot = installRoot.toString();
+    view.dryRun = dryRun;
+    view.candidateCount = candidateCount;
+    view.deletedCount = 0;
+    view.failedCount = failedCount;
+    view.totalBytes = 0;
+    view.entries = new ArrayList<>();
     return view;
   }
 

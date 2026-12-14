@@ -21,7 +21,7 @@ import { AdminSectionErrorBoundary } from "../AdminSectionErrorBoundary";
 import { AuthReadinessPanel } from "./AuthReadinessPanel";
 import { ConsistencyChecker } from "./ConsistencyChecker";
 import { SecurityAuditLogViewer } from "./SecurityAuditLogViewer";
-import { RxFixPanel } from "./RxFixPanel";
+import { DoctorPanel } from "./DoctorPanel";
 import { VariantMigrationPanel } from "./VariantMigrationPanel";
 import { ServerConsolePanel } from "./ServerConsolePanel";
 
@@ -29,14 +29,14 @@ export type AdminToolId =
   | "consistency"
   | "security-audit"
   | "auth-readiness"
-  | "rxfix"
+  | "doctor"
   | "variant-migration"
   | "server-console";
 
 const TOOLS: readonly AdminToolId[] = [
   "security-audit",
   "consistency",
-  "rxfix",
+  "doctor",
   "variant-migration",
   "auth-readiness",
   "server-console",
@@ -45,12 +45,17 @@ const TOOLS: readonly AdminToolId[] = [
 const TOOL_LABELS: Record<AdminToolId, string> = {
   "security-audit": ADMIN_MSG.TOOL_SECURITY_AUDIT,
   consistency: ADMIN_MSG.TOOL_CONSISTENCY,
-  rxfix: ADMIN_MSG.TOOL_RXFIX,
+  doctor: ADMIN_MSG.TOOL_DOCTOR,
   "variant-migration": ADMIN_MSG.TOOL_VARIANT_MIGRATION,
   "auth-readiness": ADMIN_MSG.TOOL_AUTH_READINESS,
   "server-console": ADMIN_MSG.TOOL_SERVER_CONSOLE,
 };
 
+/**
+ * Normalize a tool token from deep links or query params. The retired
+ * standalone {@code rxfix} tab maps to the unified {@code doctor} panel
+ * (#8197) so old bookmarks keep working.
+ */
 export function normalizeAdminTool(
   raw: string | null | undefined,
 ): AdminToolId {
@@ -62,12 +67,16 @@ export function normalizeAdminTool(
     n === "consistency" ||
     n === "security-audit" ||
     n === "auth-readiness" ||
+    n === "doctor" ||
     n === "rxfix" ||
     n === "variant-migration" ||
     n === "variantmigration" ||
     n === "server-console" ||
     n === "serverconsole"
   ) {
+    if (n === "rxfix") {
+      return "doctor";
+    }
     if (n === "variantmigration") {
       return "variant-migration";
     }
@@ -176,15 +185,15 @@ export const ToolsSection: React.FC<ToolsSectionProps> = ({
           </AdminSectionErrorBoundary>
         </div>
       )}
-      {activeTool === "rxfix" && (
+      {activeTool === "doctor" && (
         <div
           role="tabpanel"
-          id="panel-rxfix"
-          aria-labelledby="tab-rxfix"
-          data-testid="panel-rxfix"
+          id="panel-doctor"
+          aria-labelledby="tab-doctor"
+          data-testid="panel-doctor"
         >
-          <AdminSectionErrorBoundary label={message(ADMIN_MSG.TOOL_RXFIX)}>
-            <RxFixPanel />
+          <AdminSectionErrorBoundary label={message(ADMIN_MSG.TOOL_DOCTOR)}>
+            <DoctorPanel />
           </AdminSectionErrorBoundary>
         </div>
       )}
