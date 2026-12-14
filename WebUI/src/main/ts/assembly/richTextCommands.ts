@@ -1,0 +1,554 @@
+/*
+ * Copyright (c) 2026 Intersoft Data Labs, Inc.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ *
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+/**
+ * Inline rich-text commands for the Active Assembly HTML overlay (spec 996,
+ * R15 / #8118). The assembled HTML node stays a plain contenteditable; this
+ * module applies small deterministic DOM transforms (bold, italic, underline,
+ * bullet/numbered lists, links, clear formatting) and sanitizes the resulting
+ * markup with the same unsafe-HTML contract as the React Content Editor
+ * (script/style removed, inline event handlers removed, {@code javascript:}
+ * URLs rejected). Numeric node-type constants are used instead of
+ * {@code instanceof} so the helpers work in the preview-iframe realm.
+ */
+
+export type RichInlineTag = "STRONG" | "EM" | "U";
+
+export type RichListTag = "UL" | "OL";
+
+export interface RichInlineState {
+  bold: boolean;
+  italic: boolean;
+  underline: boolean;
+  bullet: boolean;
+  numbered: boolean;
+}
+
+const UNSAFE_ELEMENTS = new Set([
+  "SCRIPT",
+  "STYLE",
+  "IFRAME",
+  "OBJECT",
+  "EMBED",
+  "LINK",
+  "META",
+  "FORM",
+  "BASE",
+  // A nested template's fragment is not traversed by querySelectorAll, so
+  // drop the carrier instead of trusting its hidden content.
+  "TEMPLATE",
+]);
+
+/**
+ * URL attributes whose value can navigate or load. Mirrors the page-metadata
+ * summary sanitizer peer ({@code editorPageMetadata.ts}).
+ */
+const UNSAFE_URL_ATTRS = new Set([
+  "href",
+  "src",
+  "action",
+  "formaction",
+  "xlink:href",
+]);
+
+const UNSAFE_SCHEMES = ["javascript:", "data:", "vbscript:"];
+
+/**
+ * Scheme head with ASCII control characters removed. Browsers ignore embedded
+ * tabs and newlines when parsing a URL scheme, so {@code java\tscript:} must
+ * test the same as {@code javascript:}.
+ */
+function schemeHead(value: string): string {
+  return value
+    .replace(/[\u0000-\u0020]+/g, "")
+    .toLowerCase();
+}
+
+/**
+ * Strip one element's executable attributes: inline event handlers, embedded
+ * frames (`srcdoc`), and unsafe URL schemes on link/load attributes.
+ */
+function stripUnsafeAttributes(el: Element): void {
+  for (const attr of [...el.attributes]) {
+    const name = attr.name.toLowerCase();
+    if (name.startsWith("on") || name === "srcdoc") {
+      el.removeAttribute(attr.name);
+      continue;
+    }
+    if (name === "srcset") {
+      const unsafe = attr.value
+        .split(",")
+        .some((candidate) =>
+          UNSAFE_SCHEMES.some((scheme) =>
+            schemeHead(candidate.trim()).startsWith(scheme),
+          ),
+        );
+      if (unsafe) {
+        el.removeAttribute(attr.name);
+      }
+      continue;
+    }
+    if (
+      UNSAFE_URL_ATTRS.has(name) &&
+      UNSAFE_SCHEMES.some((scheme) => schemeHead(attr.value).startsWith(scheme))
+    ) {
+      el.removeAttribute(attr.name);
+    }
+  }
+}
+/**
+ * True when the URL may be stored on a rich-text link. Relative links,
+ * anchors, {@code http(s)}, {@code mailto}, and {@code tel} pass.
+ * {@code javascript:}, {@code data:}, and {@code vbscript:} never pass,
+ * including control-character-obfuscated spellings browsers would run.
+ */
+export function isSafeRichUrl(url: string): boolean {
+  const text = (url ?? "").trim();
+  if (!text) {
+    return false;
+  }
+  const head = schemeHead(text);
+  return !UNSAFE_SCHEMES.some((scheme) => head.startsWith(scheme));
+}
+
+/**
+ * Strip unsafe markup (scripts, styles, frames, inline event handlers,
+ * unsafe URL schemes) while keeping ordinary rich-text tags. The parse runs
+ * in the caller's document so iframe-realm nodes stay valid.
+ */
+export function sanitizeRichHtml(html: string, doc: Document): string {
+  const template = doc.createElement("template");
+  template.innerHTML = html ?? "";
+  const root = template.content;
+  root.querySelectorAll("*").forEach((el) => {
+    // Foreign namespaces (svg/math) report lowercase tag names.
+    if (UNSAFE_ELEMENTS.has(el.tagName.toUpperCase())) {
+      el.remove();
+      return;
+    }
+    stripUnsafeAttributes(el);
+  });
+  return template.innerHTML;
+}
+
+function selectionRangeInside(
+  target: HTMLElement,
+  doc: Document,
+): Range | null {
+  let selection: Selection | null = null;
+  try {
+    selection = doc.getSelection();
+  } catch {
+    return null;
+  }
+  if (selection == null || selection.rangeCount === 0 || selection.isCollapsed) {
+    return null;
+  }
+  try {
+    const range = selection.getRangeAt(0);
+    const container = range.commonAncestorContainer;
+    const host =
+      container.nodeType === 3 ? container.parentElement : (container as Element);
+    if (host == null || (host !== target && !target.contains(host))) {
+      return null;
+    }
+    return range;
+  } catch {
+    return null;
+  }
+}
+
+function wrapRange(range: Range, doc: Document, tag: string, href?: string): boolean {
+  const wrapper = doc.createElement(tag);
+  if (href != null) {
+    wrapper.setAttribute("href", href);
+  }
+  try {
+    range.surroundContents(wrapper);
+  } catch {
+    // A selection across partial nodes cannot surround; extract and wrap.
+    try {
+      const extracted = range.extractContents();
+      wrapper.appendChild(extracted);
+      range.insertNode(wrapper);
+    } catch {
+      return false;
+    }
+  }
+  if (tag === "A") {
+    // A spanned selection can carry anchor fragments inside the new link.
+    // Nested anchors are invalid HTML; flatten them into the new address.
+    for (const nested of [...wrapper.querySelectorAll("a")]) {
+      unwrapElement(nested);
+    }
+  }
+  return true;
+}
+
+function wholeContentWrapped(target: HTMLElement, tags: string[]): Element | null {
+  const meaningful = [...target.childNodes].filter((node) => {
+    if (node.nodeType === 3) {
+      return ((node.textContent ?? "").trim().length ?? 0) > 0;
+    }
+    return node.nodeType === 1;
+  });
+  if (meaningful.length === 1 && meaningful[0].nodeType === 1) {
+    const only = meaningful[0] as Element;
+    if (tags.includes(only.tagName)) {
+      return only;
+    }
+  }
+  return null;
+}
+
+/** Unwrap an element in place, keeping its children where it stood. */
+function unwrapElement(el: Element): void {
+  const parent = el.parentNode;
+  if (parent == null) {
+    return;
+  }
+  while (el.firstChild) {
+    parent.insertBefore(el.firstChild, el);
+  }
+  el.remove();
+}
+
+/**
+ * The nearest ancestor of the selection host, among {@code tags}, that still
+ * lives inside the region, if the selection sits in already-formatted text.
+ * Legacy aliases ({@code B} for Bold, {@code I} for Italic) unwrap together
+ * so toggling never double-wraps existing markup.
+ */
+function selectedWrapper(
+  target: HTMLElement,
+  range: Range,
+  tags: string[],
+): Element | null {
+  const container = range.commonAncestorContainer;
+  const host =
+    container.nodeType === 3 ? container.parentElement : (container as Element);
+  if (host == null || (host !== target && !target.contains(host))) {
+    return null;
+  }
+  // Realm-safe: preview nodes fail `instanceof Element` across the iframe.
+  const candidate = host as unknown as {
+    closest?: (selector: string) => Element | null;
+  };
+  if (typeof candidate.closest !== "function") {
+    return null;
+  }
+  for (const tag of tags) {
+    const wrapper = candidate.closest(tag);
+    if (wrapper != null && wrapper !== target && target.contains(wrapper)) {
+      return wrapper;
+    }
+  }
+  return null;
+}
+
+/**
+ * Toggle an inline wrapper on the current selection inside the target, or on
+ * the whole region when nothing is selected. A second toggle (selection in
+ * formatted text, or the whole region wrapped) unwraps.
+ */
+export function toggleRichInline(
+  target: HTMLElement,
+  tag: RichInlineTag,
+): void {
+  const doc = target.ownerDocument;
+  const range = selectionRangeInside(target, doc);
+  if (range != null) {
+    const wrapped = selectedWrapper(target, range, INLINE_TAG_ALIASES[tag]);
+    if (wrapped != null) {
+      unwrapElement(wrapped);
+      target.innerHTML = sanitizeRichHtml(target.innerHTML, doc);
+      return;
+    }
+    if (wrapRange(range, doc, tag)) {
+      target.innerHTML = sanitizeRichHtml(target.innerHTML, doc);
+      return;
+    }
+  }
+  const existing = wholeContentWrapped(target, INLINE_TAG_ALIASES[tag]);
+  if (existing != null) {
+    unwrapElement(existing);
+  } else if (
+    target.querySelector(INLINE_TAG_ALIASES[tag].join(",")) != null
+  ) {
+    // Stacked or block-wrapped formatting (Bold then Italic, or a selection
+    // toggle that collapsed the selection): the pressed state is on but no
+    // single wrapper covers the region. Unwrap every matching tag instead
+    // of double-wrapping the whole region.
+    for (const nested of [
+      ...target.querySelectorAll(INLINE_TAG_ALIASES[tag].join(",")),
+    ]) {
+      if (nested !== target && target.contains(nested)) {
+        unwrapElement(nested);
+      }
+    }
+  } else {
+    const previous = target.innerHTML;
+    target.innerHTML = "";
+    const wrapper = doc.createElement(tag);
+    setInnerHtml(wrapper, previous, doc);
+    target.appendChild(wrapper);
+  }
+  target.innerHTML = sanitizeRichHtml(target.innerHTML, doc);
+}
+
+/** Legacy aliases toggled together: {@code <b>} unwraps with Bold. */
+const INLINE_TAG_ALIASES: Record<RichInlineTag, string[]> = {
+  STRONG: ["STRONG", "B"],
+  EM: ["EM", "I"],
+  U: ["U"],
+};
+
+/** Assign markup to a live element only after an inert-template sanitize
+ * pass. Re-parsing unsanitized HTML in the live document would execute
+ * resource-error handlers (for example {@code <img onerror>}) before the
+ * trailing sanitize pass could strip them. */
+function setInnerHtml(el: Element, html: string, doc: Document): void {
+  el.innerHTML = sanitizeRichHtml(html, doc);
+}
+
+/** Escape literal text so `innerHTML` assignment cannot parse it as markup. */
+function escapeHtmlText(text: string): string {
+  return text
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}
+/** Block containers whose inner markup becomes one list item. Tables keep
+ * their wrapper (bare table-section tags would not survive a list item). */
+const LIST_BLOCK_TAGS = new Set([
+  "P",
+  "DIV",
+  "H1",
+  "H2",
+  "H3",
+  "H4",
+  "H5",
+  "H6",
+  "LI",
+  "BLOCKQUOTE",
+  "PRE",
+  "SECTION",
+  "ARTICLE",
+  "HEADER",
+  "FOOTER",
+]);
+
+/**
+ * One list item for a top-level element: block containers contribute their
+ * inner markup; phrasing content (strong, em, a, span) keeps its wrapper so
+ * formatting survives the conversion. Null when the node carries nothing.
+ */
+function blockMarkup(el: Element): string | null {
+  if (LIST_BLOCK_TAGS.has(el.tagName)) {
+    return el.innerHTML.trim() || null;
+  }
+  return el.outerHTML;
+}
+
+function listBlocks(target: HTMLElement): string[] {
+  const blocks: string[] = [];
+  target.childNodes.forEach((node) => {
+    if (node.nodeType === 3) {
+      // Literal text (including angle brackets) must not parse as markup
+      // when the item is assigned through innerHTML.
+      const text = (node.textContent ?? "").trim();
+      if (text) {
+        blocks.push(escapeHtmlText(text));
+      }
+      return;
+    }
+    if (node.nodeType !== 1) {
+      return;
+    }
+    const el = node as Element;
+    if (el.tagName === "UL" || el.tagName === "OL") {
+      [...el.children]
+        .filter((child) => child.tagName === "LI")
+        .forEach((item) => {
+          blocks.push(item.innerHTML);
+        });
+      return;
+    }
+    if (el.tagName === "BR") {
+      return;
+    }
+    const markup = blockMarkup(el);
+    if (markup) {
+      blocks.push(markup);
+    }
+  });
+  return blocks;
+}
+
+/**
+ * Outermost lists of one kind inside the region (not nested in the same
+ * kind). Unwrapping only these keeps nested sublists intact.
+ */
+function outermostLists(target: HTMLElement, list: RichListTag): Element[] {
+  return [...target.querySelectorAll(list)].filter((el) => {
+    let ancestor = el.parentElement;
+    while (ancestor != null && ancestor !== target) {
+      if (ancestor.tagName === list) {
+        return false;
+      }
+      ancestor = ancestor.parentElement;
+    }
+    return true;
+  });
+}
+
+/** Replace one list with its items as paragraphs, keeping siblings. */
+function unwrapList(doc: Document, container: Element): void {
+  const items = [...container.children]
+    .filter((child) => child.tagName === "LI")
+    .map((item) => item.innerHTML);
+  if (items.length === 0) {
+    container.remove();
+    return;
+  }
+  const fragment = doc.createDocumentFragment();
+  for (const item of items) {
+    const paragraph = doc.createElement("p");
+    setInnerHtml(paragraph, item, doc);
+    fragment.appendChild(paragraph);
+  }
+  container.replaceWith(fragment);
+}
+/**
+ * Toggle a bullet or numbered list on the region. Converting keeps each block
+ * as one item. Each outermost list of the same kind — including one wrapped
+ * in an inline tag by an earlier Bold — is replaced in place by its items as
+ * paragraphs, so siblings around the list are preserved. Nested sublists of
+ * the same kind stay nested.
+ */
+export function toggleRichList(target: HTMLElement, list: RichListTag): void {
+  const doc = target.ownerDocument;
+  const owned = outermostLists(target, list);
+  if (owned.length > 0) {
+    for (const container of owned) {
+      unwrapList(doc, container);
+    }
+  } else {
+    const blocks = listBlocks(target);
+    if (blocks.length === 0) {
+      return;
+    }
+    target.innerHTML = "";
+    const container = doc.createElement(list);
+    for (const block of blocks) {
+      const item = doc.createElement("li");
+      setInnerHtml(item, block, doc);
+      container.appendChild(item);
+    }
+    target.appendChild(container);
+  }
+  target.innerHTML = sanitizeRichHtml(target.innerHTML, doc);
+}
+
+/**
+ * Apply a link to the current selection, or to the whole region when nothing
+ * is selected. Unsafe URLs are refused and leave the markup unchanged.
+ * Re-linking never nests anchors: a selection inside a link updates it, a
+ * selection spanning links unwraps the spanned ones first, and a region that
+ * already contains links repoints them instead of wrapping the region.
+ */
+export function applyRichLink(target: HTMLElement, url: string): boolean {
+  const href = (url ?? "").trim();
+  if (!isSafeRichUrl(href)) {
+    return false;
+  }
+  const doc = target.ownerDocument;
+  const range = selectionRangeInside(target, doc);
+  if (range != null) {
+    // Re-linking a selection that is already linked updates the address
+    // instead of nesting anchors.
+    const anchored = selectedWrapper(target, range, ["A"]);
+    if (anchored != null) {
+      anchored.setAttribute("href", href);
+      target.innerHTML = sanitizeRichHtml(target.innerHTML, doc);
+      return true;
+    }
+    if (wrapRange(range, doc, "A", href)) {
+      target.innerHTML = sanitizeRichHtml(target.innerHTML, doc);
+      return true;
+    }
+  }
+  // Re-linking a wholly linked region updates the address. Wrapping blindly
+  // would nest anchors, which the HTML parser splits into an orphan anchor
+  // plus the unchanged original.
+  const linked = wholeContentWrapped(target, ["A"]);
+  if (linked != null) {
+    linked.setAttribute("href", href);
+    target.innerHTML = sanitizeRichHtml(target.innerHTML, doc);
+    return true;
+  }
+  // A region that already carries links repoints them instead of nesting a
+  // new anchor around them.
+  const anchors = [...target.querySelectorAll("a")];
+  if (anchors.length > 0) {
+    for (const anchor of anchors) {
+      anchor.setAttribute("href", href);
+    }
+    target.innerHTML = sanitizeRichHtml(target.innerHTML, doc);
+    return true;
+  }
+  const previous = target.innerHTML;
+  target.innerHTML = "";
+  const anchor = doc.createElement("a");
+  anchor.setAttribute("href", href);
+  setInnerHtml(anchor, previous, doc);
+  target.appendChild(anchor);
+  target.innerHTML = sanitizeRichHtml(target.innerHTML, doc);
+  return true;
+}
+
+/** Remove inline wrappers and lists, keeping the readable text with word
+ * separation across blocks (including lists and inline-wrapped paragraphs).
+ * Every text run becomes one part so nested blocks never glue words. */
+export function clearRichFormatting(target: HTMLElement): void {
+  // Realm-safe numeric constant for NodeFilter.SHOW_TEXT.
+  const walker = target.ownerDocument.createTreeWalker(target, 4);
+  const parts: string[] = [];
+  let node = walker.nextNode();
+  while (node != null) {
+    const text = (node.textContent ?? "").replace(/\s+/g, " ").trim();
+    if (text) {
+      parts.push(text);
+    }
+    node = walker.nextNode();
+  }
+  target.textContent = parts.join(" ");
+}
+
+/** Pressed-state snapshot for toolbar buttons. Realm-safe tag checks. */
+export function richInlineState(target: HTMLElement): RichInlineState {
+  const has = (tag: string): boolean => target.querySelector(tag) != null;
+  return {
+    bold: has("strong") || has("b"),
+    italic: has("em") || has("i"),
+    underline: has("u"),
+    bullet: has("ul"),
+    numbered: has("ol"),
+  };
+}

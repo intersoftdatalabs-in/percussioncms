@@ -88,6 +88,7 @@ import {
 import { parsePositiveInt, withCmsContextPrefix } from "./assemblyHostUrl";
 import styles from "./AssemblyHost.module.css";
 import { ASSEMBLY_MSG } from "./messages";
+import { RichTextToolbar } from "./RichTextToolbar";
 import {
   applyFieldOverlay,
   ASSEMBLY_VALUE_LONGTEXT,
@@ -320,6 +321,12 @@ export function AssemblyHost({
   const [fieldNoticeRole, setFieldNoticeRole] = useState<"status" | "alert">("status");
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
   const [savingFields, setSavingFields] = useState(false);
+  /** Inline HTML region the rich-text toolbar currently edits (R15 / #8118). */
+  const [richField, setRichField] = useState<{
+    name: string;
+    label: string;
+    element: HTMLElement;
+  } | null>(null);
   const frameRef = useRef<HTMLIFrameElement | null>(null);
   /** Values read after the overlay is painted, before the author edits. */
   const fieldBaselineRef = useRef<Map<string, string>>(new Map());
@@ -537,6 +544,55 @@ export function AssemblyHost({
     };
   }, [schemaFields, loadKeywords]);
 
+  /** Latest overlay fields for the preview-document toolbar listeners. */
+  const overlayFieldsRef = useRef(overlayFields);
+  overlayFieldsRef.current = overlayFields;
+
+  /**
+   * Show the rich-text toolbar (R15 / #8118) when an inline HTML region
+   * takes focus or is clicked. Other regions hide it. Focus moving to the
+   * host-chrome toolbar must not hide it, so no focusout handler is used —
+   * Escape, a completed save, Cancel, or selecting another region closes it.
+   * A new preview document (or none) drops the stale target.
+   *
+   * Listeners attach synchronously with the overlay paint (one marker per
+   * preview document) so a click immediately after paint cannot slip
+   * through before a separate effect runs. The discarded preview document
+   * takes its listeners with it, so no removal is needed.
+   */
+  const attachRichToolbarListeners = useCallback(
+    (doc: Document): void => {
+      const root = doc.documentElement;
+      if (root == null || root.getAttribute("data-aa-rich-listeners") === "true") {
+        return;
+      }
+      root.setAttribute("data-aa-rich-listeners", "true");
+      const showForEvent = (event: Event): void => {
+        const candidate = event.target as unknown as {
+          closest?: (selector: string) => Element | null;
+        } | null;
+        const region =
+          candidate != null && typeof candidate.closest === "function"
+            ? candidate.closest('[data-assembly-value="html"]')
+            : null;
+        const name = region?.getAttribute("data-assembly-field")?.trim() ?? "";
+        if (region == null || !name) {
+          setRichField(null);
+          return;
+        }
+        const field = overlayFieldsRef.current.find((row) => row.name === name);
+        setRichField({
+          name,
+          label: field?.label || name,
+          element: region as HTMLElement,
+        });
+      };
+      doc.addEventListener("focusin", showForEvent);
+      doc.addEventListener("click", showForEvent);
+    },
+    [],
+  );
+
   const paintFieldOverlay = useCallback(() => {
     const doc = getPreviewDocument(frameRef.current);
     if (doc == null || contentId == null || !schemaReady) {
@@ -546,12 +602,13 @@ export function AssemblyHost({
     const ownerId = String(contentId);
     const painted = repaintFieldOverlay(doc, overlayFields, ownerId);
     setInlineFieldNames([...new Set(painted.hits.map((h) => h.name))]);
+    attachRichToolbarListeners(doc);
     // A second paint (iframe load after the author cleared a datetime) must
     // not adopt the in-progress values as the saved baseline.
     if (!painted.preserved) {
       fieldBaselineRef.current = snapshotFieldBaseline(ownerId, [doc, fieldBarNode()]);
     }
-  }, [contentId, overlayFields, getPreviewDocument, schemaReady]);
+  }, [contentId, overlayFields, getPreviewDocument, schemaReady, attachRichToolbarListeners]);
 
   useEffect(() => {
     paintFieldOverlay();
@@ -561,6 +618,14 @@ export function AssemblyHost({
     markAssemblyFieldErrors(getPreviewDocument(frameRef.current), fieldErrors);
     markAssemblyFieldErrors(fieldBarNode(), fieldErrors);
   }, [fieldErrors, getPreviewDocument, previewHref, inlineFieldNames]);
+
+  /**
+   * A new preview document drops the toolbar target (the outgoing iframe
+   * document lingers until its onLoad fires).
+   */
+  useEffect(() => {
+    setRichField(null);
+  }, [previewHref]);
 
   const refreshCanvas = useCallback(async () => {
     if (contentId == null) {
@@ -942,6 +1007,8 @@ export function AssemblyHost({
       setFieldErrors({});
       setFieldNoticeRole("status");
       setFieldNotice(message(ASSEMBLY_MSG.FIELD_SAVED));
+      // A completed save closes the toolbar; the author reselects to format more.
+      setRichField(null);
       const savedOverlay = scalarOverlayFields(saved, schemaFields);
       const savedDoc = getPreviewDocument(frameRef.current);
       if (savedDoc != null) {
@@ -995,6 +1062,7 @@ export function AssemblyHost({
     setFieldErrors({});
     setFieldNotice(null);
     setFieldNoticeRole("status");
+    setRichField(null);
   }
 
   return (
@@ -1458,6 +1526,15 @@ export function AssemblyHost({
         />
       ) : null}
       <div className={styles.stage} data-testid="assembly-stage">
+        {richField != null ? (
+          <RichTextToolbar
+            key={richField.name}
+            target={richField.element}
+            fieldName={richField.name}
+            fieldLabel={richField.label}
+            onClose={() => setRichField(null)}
+          />
+        ) : null}
         {errorKey ? (
           <div className={styles.status} role="alert" data-testid="assembly-error">
             {message(errorKey)}
@@ -1474,6 +1551,8 @@ export function AssemblyHost({
             title={message(ASSEMBLY_MSG.IFRAME_TITLE)}
             src={previewHref}
             onLoad={() => {
+              // A reload replaces the preview document; drop the toolbar target.
+              setRichField(null);
               paintFieldOverlay();
             }}
           />
