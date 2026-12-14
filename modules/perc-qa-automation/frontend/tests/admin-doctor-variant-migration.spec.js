@@ -10,28 +10,30 @@
  * Unless required by applicable law or agreed to in writing, software
  * distributed under the License is distributed on an "AS IS" BASIS,
  * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ *
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
 
 /**
- * Admin System Tools — React RxFix + Variant Migration (#8176).
+ * Admin System Tools — unified Doctor + Variant Migration (#8197, #8176).
  *
- * These replace the retired Layer 2 MyFaces/JSF tools (`RxFix*.jsp`,
- * `ConvertVariant*.jsp`). The spec proves the live list endpoints + selection
- * gating against the H2 QA cell. It deliberately does NOT confirm a fix run or
- * a variant conversion: both mutate the QA database, and their preview/convert
+ * The Doctor tab replaces the standalone RxFix panel and folds in diagnostics,
+ * cleanups, and PSRxFix repository fixes. This spec proves the live command
+ * catalog, read-only diagnostic run, and repository-fix list against the H2 QA
+ * cell. It deliberately does NOT confirm a fix run, a mutating cleanup apply,
+ * or a variant conversion: those mutate the QA database/install tree, and their
  * request shaping is covered by the WebUI Vitest + rest/sitemanage JUnit suites.
  *
  * Surface-filtered only — not full suite:
- *   npm run test:surface -- --path tests/admin-rxfix-variant-migration.spec.js
+ *   npm run test:surface -- --path tests/admin-doctor-variant-migration.spec.js
  *   npm run test:surface -- --tag admin-tools
  *
  * QA mode: perc-devctl qa-up → TEST_CMS_URL + ADMIN_* → test:surface → qa-down.
  *
  * @tag admin
  * @tag admin-tools
- * @tag rxfix
+ * @tag doctor
  * @tag variant-migration
  */
 
@@ -67,28 +69,62 @@ async function openTool(page, toolId, panelTestId) {
   await expect(page.getByTestId(panelTestId)).toBeVisible({ timeout: 20_000 });
 }
 
-test.describe("Admin RxFix + Variant Migration @admin-tools @rxfix @variant-migration", () => {
-  test("Admin sees RxFix list and Preview is gated on a selection", async ({
+test.describe("Admin Doctor + Variant Migration @admin-tools @doctor @variant-migration", () => {
+  test("Admin sees unified Doctor commands/diagnose report and repository fixes", async ({
     page,
   }) => {
+    const consoleErrors = [];
+    page.on("console", (msg) => {
+      if (msg.type() === "error") {
+        consoleErrors.push(msg.text());
+      }
+    });
     await loginAsAdmin(page);
-    await openTool(page, "rxfix", "perc-rxfix-panel");
+    await openTool(page, "doctor", "perc-doctor-panel");
 
     await expect(page.getByTestId("admin-section-error")).toHaveCount(0);
+    await expect(page.getByTestId("tool-tab-rxfix")).toHaveCount(0);
 
-    const list = page.getByTestId("rxfix-fix-list");
-    const empty = page.getByTestId("rxfix-empty");
-    await expect(list.or(empty)).toBeVisible({ timeout: 20_000 });
-    // Server-side Admin gate must be satisfied for the live list endpoint.
-    await expect(page.getByTestId("rxfix-error")).toHaveCount(0);
-    await expect(page.getByTestId("rxfix-preview-btn")).toBeVisible();
+    // Unified command catalog from GET /services/doctor/commands.
+    const commandSelect = page.getByTestId("doctor-command-select");
+    const commandsEmpty = page.getByTestId("doctor-commands-empty");
+    await expect(commandSelect.or(commandsEmpty)).toBeVisible({
+      timeout: 20_000,
+    });
+    await expect(page.getByTestId("doctor-run-command-btn")).toBeVisible();
 
-    if (await list.isVisible().catch(() => false)) {
-      await expect(
-        page.getByTestId("rxfix-preview-btn"),
-      ).toBeDisabled();
-      await page.locator("[data-testid^='rxfix-fix-checkbox-']").first().check();
-      await expect(page.getByTestId("rxfix-preview-btn")).toBeEnabled();
+    // Run the default read-only diagnostic command through
+    // POST /services/doctor/commands/diagnose (non-destructive).
+    await page.getByTestId("doctor-run-command-btn").click();
+    const report = page.getByTestId("doctor-command-report");
+    await expect(report).toBeVisible({ timeout: 30_000 });
+    await expect(page.getByTestId("doctor-error")).toHaveCount(0);
+    await expect(page.getByTestId("doctor-report-summary")).toContainText(
+      "command=diagnose",
+    );
+
+    // Folded RxFix repository fixes from GET /services/doctor/fixes.
+    const fixList = page.getByTestId("doctor-fix-list");
+    const fixEmpty = page.getByTestId("doctor-fixes-empty");
+    await expect(fixList.or(fixEmpty)).toBeVisible({ timeout: 20_000 });
+    await expect(page.getByTestId("doctor-error")).toHaveCount(0);
+    await expect(page.getByTestId("doctor-fix-preview-btn")).toBeVisible();
+    if (await fixList.isVisible().catch(() => false)) {
+      await expect(page.getByTestId("doctor-fix-preview-btn")).toBeDisabled();
+      await page
+        .locator("[data-testid^='doctor-fix-checkbox-']")
+        .first()
+        .check();
+      await expect(page.getByTestId("doctor-fix-preview-btn")).toBeEnabled();
+    }
+
+    expect(
+      consoleErrors,
+      `console errors:\n${consoleErrors.join("\n")}`,
+    ).toEqual([]);
+
+    if (process.env.PERC_PROOF_PATH) {
+      await page.screenshot({ path: process.env.PERC_PROOF_PATH });
     }
   });
 
@@ -122,7 +158,7 @@ test.describe("Admin RxFix + Variant Migration @admin-tools @rxfix @variant-migr
     }
   });
 
-  test("non-Admin is denied Admin tools (RxFix/Variant panels never mount)", async ({
+  test("non-Admin is denied Admin tools (Doctor/Variant panels never mount)", async ({
     page,
   }) => {
     await loginAsEditor(page);
@@ -130,12 +166,25 @@ test.describe("Admin RxFix + Variant Migration @admin-tools @rxfix @variant-migr
     await expect(page.getByTestId("perc-spa-app")).toBeVisible({
       timeout: 30_000,
     });
-    await expect(page.getByTestId("perc-rxfix-panel")).toHaveCount(0, {
+    await expect(page.getByTestId("perc-doctor-panel")).toHaveCount(0, {
       timeout: 15_000,
     });
     await expect(page.getByTestId("perc-variant-migration-panel")).toHaveCount(
       0,
     );
     await expect(page.getByTestId("perc-admin-shell")).toHaveCount(0);
+
+    // Server-side Admin gate on the unified Doctor REST surface: a signed-in
+    // non-admin is denied, not just hiding the tab. The host-wide
+    // PSRestApiAuthFilter pre-empts non-Admin REST calls with 404; the
+    // resource/adaptor contract maps SecurityException to 403 (unit-tested).
+    const doctorCommands = await page.request.get(
+      `${BASE_URL}/Rhythmyx/services/doctor/commands`,
+    );
+    expect([403, 404]).toContain(doctorCommands.status());
+    const doctorFixes = await page.request.get(
+      `${BASE_URL}/Rhythmyx/services/doctor/fixes`,
+    );
+    expect([403, 404]).toContain(doctorFixes.status());
   });
 });

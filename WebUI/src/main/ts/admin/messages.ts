@@ -73,24 +73,38 @@ export const ADMIN_MSG = {
   TOOL_SECURITY_AUDIT: "perc.ui.admin.tools@Security Audit Log",
   TOOL_AUTH_READINESS: "perc.ui.admin.tools@Auth & MFA Readiness",
   TOOL_SERVER_CONSOLE: "perc.ui.admin.tools@Server Console",
-  /** RxFix + Variant Migration tools (#8176) */
-  TOOL_RXFIX: "perc.ui.admin.tools@Database Fix (RxFix)",
+  /** Unified Doctor + Variant Migration tools (#8197, #8176) */
+  TOOL_DOCTOR: "perc.ui.admin.tools@Doctor",
   TOOL_VARIANT_MIGRATION: "perc.ui.admin.tools@Variant Migration",
 
-  RXFIX_TITLE: "perc.ui.admin.rxfix@Database Fix (RxFix)",
-  RXFIX_DESCRIPTION:
-    "perc.ui.admin.rxfix@Preview and run database fix-up modules. Requires the Admin role.",
-  RXFIX_PREVIEW: "perc.ui.admin.rxfix@Preview",
-  RXFIX_EXECUTE: "perc.ui.admin.rxfix@Confirm & Run",
-  RXFIX_RESET: "perc.ui.admin.rxfix@Reset",
-  RXFIX_EMPTY: "perc.ui.admin.rxfix@No RxFix modules are available.",
-  RXFIX_NO_CHANGES: "perc.ui.admin.rxfix@No changes reported.",
-  RXFIX_FORBIDDEN:
-    "perc.ui.admin.rxfix@You do not have permission to run RxFix.",
-  RXFIX_COL_FIX: "perc.ui.admin.rxfix@Fix",
-  RXFIX_COL_STATUS: "perc.ui.admin.rxfix@Status",
-  RXFIX_COL_ITEM: "perc.ui.admin.rxfix@Item",
-  RXFIX_COL_MESSAGE: "perc.ui.admin.rxfix@Message",
+  DOCTOR_TITLE: "perc.ui.admin.doctor@Doctor",
+  DOCTOR_DESCRIPTION:
+    "perc.ui.admin.doctor@Run diagnostics, cleanups, and repository fixes with dry-run preview. Requires the Admin role.",
+  DOCTOR_DIAGNOSTICS_TITLE: "perc.ui.admin.doctor@Diagnostics & Cleanups",
+  DOCTOR_COMMAND_LABEL: "perc.ui.admin.doctor@Command",
+  DOCTOR_COMMAND_DESCRIPTION: "perc.ui.admin.doctor@Command description",
+  DOCTOR_RUN_COMMAND: "perc.ui.admin.doctor@Run command",
+  DOCTOR_PREVIEW_COMMAND: "perc.ui.admin.doctor@Preview (dry run)",
+  DOCTOR_APPLY_COMMAND: "perc.ui.admin.doctor@Confirm & Apply",
+  DOCTOR_COMMANDS_LOADING: "perc.ui.admin.doctor@Loading commands...",
+  DOCTOR_COMMANDS_EMPTY: "perc.ui.admin.doctor@No doctor commands are available.",
+  DOCTOR_FIXES_TITLE: "perc.ui.admin.doctor@Repository Fixes",
+  DOCTOR_FIXES_DESCRIPTION:
+    "perc.ui.admin.doctor@Preview and apply PSRxFix repository/DB repair modules. Requires the Admin role.",
+  DOCTOR_PREVIEW: "perc.ui.admin.doctor@Preview",
+  DOCTOR_EXECUTE: "perc.ui.admin.doctor@Confirm & Run",
+  DOCTOR_RESET: "perc.ui.admin.doctor@Reset",
+  DOCTOR_FIXES_EMPTY:
+    "perc.ui.admin.doctor@No repository fix modules are available.",
+  DOCTOR_NO_CHANGES: "perc.ui.admin.doctor@No changes reported.",
+  DOCTOR_FORBIDDEN:
+    "perc.ui.admin.doctor@You do not have permission to run Doctor.",
+  DOCTOR_COL_FIX: "perc.ui.admin.doctor@Fix",
+  DOCTOR_COL_STATUS: "perc.ui.admin.doctor@Status",
+  DOCTOR_COL_ITEM: "perc.ui.admin.doctor@Item",
+  DOCTOR_COL_MESSAGE: "perc.ui.admin.doctor@Message",
+  DOCTOR_COL_COMMAND: "perc.ui.admin.doctor@Command",
+  DOCTOR_REPORT_SUMMARY: "perc.ui.admin.doctor@Report summary",
 
   VARIANT_TITLE: "perc.ui.admin.variantmigration@Variant Migration",
   VARIANT_DESCRIPTION:

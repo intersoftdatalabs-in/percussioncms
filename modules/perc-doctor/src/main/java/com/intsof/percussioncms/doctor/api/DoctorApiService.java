@@ -16,14 +16,24 @@
  */
 package com.intsof.percussioncms.doctor.api;
 
+import com.intsof.percussioncms.doctor.CheckConfigCommand;
+import com.intsof.percussioncms.doctor.CheckConfigReport;
+import com.intsof.percussioncms.doctor.CheckLogsCommand;
+import com.intsof.percussioncms.doctor.CheckLogsReport;
 import com.intsof.percussioncms.doctor.CleanHeapDumpsCommand;
 import com.intsof.percussioncms.doctor.CleanInstallBackupsCommand;
 import com.intsof.percussioncms.doctor.CleanLogsCommand;
 import com.intsof.percussioncms.doctor.CleanReport;
 import com.intsof.percussioncms.doctor.CleanTempCommand;
+import com.intsof.percussioncms.doctor.DiagnoseCommand;
+import com.intsof.percussioncms.doctor.DiagnoseReport;
+import com.intsof.percussioncms.doctor.DoctorCommandCatalog;
+import com.intsof.percussioncms.doctor.FixPermissionsCommand;
+import com.intsof.percussioncms.doctor.FixPermissionsReport;
 import java.io.IOException;
 import java.nio.file.Path;
 import java.time.Duration;
+import java.util.List;
 import java.util.Locale;
 import java.util.Objects;
 
@@ -89,6 +99,82 @@ public final class DoctorApiService {
       throw new DoctorUnknownCommandException(cmd);
     }
     return DoctorReportView.from(report);
+  }
+
+  /**
+   * Catalog of diagnostic and cleanup commands exposed by the unified Admin Doctor REST surface.
+   *
+   * @return immutable command catalog, never {@code null}
+   */
+  public List<DoctorCommandCatalog.Command> listCommands() {
+    return DoctorCommandCatalog.commands();
+  }
+
+  /**
+   * Execute any doctor command (diagnostics, cleanups, fix-permissions) and return a unified view.
+   * RxFix repository/DB fixes are intentionally not part of this method — they are served through
+   * the Admin Doctor fixes endpoints.
+   *
+   * @param command canonical command token or accepted alias
+   * @param request request body; null treated as empty dry-run request
+   * @return unified command report
+   * @throws DoctorUnknownCommandException when the command is unknown
+   * @throws IllegalArgumentException when options or install root are invalid
+   * @throws IOException on unrecoverable walk failures
+   */
+  public DoctorCommandView executeAny(String command, DoctorRequest request)
+      throws IOException, DoctorUnknownCommandException {
+    DoctorRequest body = request != null ? request : new DoctorRequest();
+    String canonical = DoctorCommandCatalog.canonicalName(command);
+    if (canonical.isEmpty() || DoctorCommandCatalog.find(canonical).isEmpty()) {
+      throw new DoctorUnknownCommandException(canonical.isEmpty() ? "(empty)" : canonical);
+    }
+    Path installRoot = resolveInstallRoot(body);
+    boolean dryRun = body.isEffectiveDryRun();
+
+    if (DiagnoseCommand.COMMAND_NAME.equals(canonical)) {
+      DiagnoseReport report = DiagnoseCommand.execute(installRoot, dryRun, canonical);
+      return DoctorCommandView.from(report);
+    }
+    if (CheckConfigCommand.COMMAND_NAME.equals(canonical)) {
+      CheckConfigReport report = CheckConfigCommand.execute(installRoot, dryRun);
+      return DoctorCommandView.from(report);
+    }
+    if (CheckLogsCommand.COMMAND_NAME.equals(canonical)) {
+      CheckLogsReport report = CheckLogsCommand.execute(installRoot, dryRun);
+      return DoctorCommandView.from(report);
+    }
+    if (FixPermissionsCommand.COMMAND_NAME.equals(canonical)) {
+      FixPermissionsReport report = FixPermissionsCommand.execute(installRoot, dryRun);
+      return DoctorCommandView.from(report);
+    }
+
+    CleanReport report = executeCleanReport(canonical, installRoot, body, dryRun);
+    return DoctorCommandView.from(report);
+  }
+
+  private CleanReport executeCleanReport(
+      String cmd, Path installRoot, DoctorRequest body, boolean dryRun)
+      throws IOException, DoctorUnknownCommandException {
+    if (CleanHeapDumpsCommand.COMMAND_NAME.equals(cmd)) {
+      return CleanHeapDumpsCommand.execute(installRoot, dryRun);
+    }
+    if (CleanInstallBackupsCommand.COMMAND_NAME.equals(cmd)) {
+      return CleanInstallBackupsCommand.execute(installRoot, dryRun);
+    }
+    if (CleanLogsCommand.COMMAND_NAME.equals(cmd)) {
+      Duration olderThan = null;
+      if (body.getOlderThan() != null && !body.getOlderThan().isBlank()) {
+        olderThan = CleanLogsCommand.parseOlderThan(body.getOlderThan().trim());
+      }
+      CleanLogsCommand.Options options =
+          new CleanLogsCommand.Options(olderThan, body.isEffectiveKeepCurrent());
+      return CleanLogsCommand.execute(installRoot, dryRun, options);
+    }
+    if (CleanTempCommand.COMMAND_NAME.equals(cmd)) {
+      return CleanTempCommand.execute(installRoot, dryRun);
+    }
+    throw new DoctorUnknownCommandException(cmd);
   }
 
   /**

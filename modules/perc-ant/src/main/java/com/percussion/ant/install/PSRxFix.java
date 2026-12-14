@@ -54,6 +54,7 @@ public class PSRxFix extends PSAction {
 
   // see base class
 
+  @SuppressWarnings("deprecation")
   @Override
   public void execute() {
     String strRootDir = getRootDir();

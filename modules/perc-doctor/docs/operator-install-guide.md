@@ -1,7 +1,7 @@
 # perc-doctor operator install guide
 
 **Module:** `modules/perc-doctor`  
-**Issues:** [#2220](https://github.com/intersoftdatalabs-in/percussioncms/issues/2220) (packaging), [#2213](https://github.com/intersoftdatalabs-in/percussioncms/issues/2213) (parent), [#2232](https://github.com/intersoftdatalabs-in/percussioncms/issues/2232) (`clean-temp`)
+**Issues:** [#2220](https://github.com/intersoftdatalabs-in/percussioncms/issues/2220) (packaging), [#2213](https://github.com/intersoftdatalabs-in/percussioncms/issues/2213) (parent), [#2232](https://github.com/intersoftdatalabs-in/percussioncms/issues/2232) (`clean-temp`), [#8197](https://github.com/intersoftdatalabs-in/percussioncms/issues/8197) (`rxfix` / `rxfix-list` repository fixes)
 
 This guide is for operators running **perc-doctor** against a CMS install on Windows or Linux. Prefer **dry-run first** for every command; only apply after you review the candidate list and sizes.
 
@@ -299,6 +299,39 @@ bin\perc-doctor.bat --install-root C:\Percussion --dry-run -v fix-permissions
 ```
 
 
+### `rxfix-list` / `rxfix` (repository/DB fixes)
+
+Folded-in `PSRxFix` repository repair modules (#8197). `rxfix-list` lists operation names; `rxfix`
+requires `--fix <name>` (repeatable, comma-separated accepted) or `--all`. **Always run `--dry-run`
+first** — it runs the `PSRxFix` preview mode for the selected modules. Individual legacy fix modules
+govern their own preview behavior (some may still write during preview), so back up the database
+before running repository fixes. Omit `--dry-run` to apply. Modules that require full server
+services are best run through the Admin Doctor panel while the CMS server is running.
+
+```bash
+# List repair modules
+./bin/perc-doctor rxfix-list
+
+# Preview every module (Linux / macOS — safe)
+./bin/perc-doctor --dry-run rxfix --all
+
+# Preview one module and apply after review
+./bin/perc-doctor --dry-run rxfix --fix "<fix name>"
+./bin/perc-doctor rxfix --fix "<fix name>"
+```
+
+```bat
+bin\perc-doctor.bat rxfix-list
+bin\perc-doctor.bat --dry-run rxfix --all
+bin\perc-doctor.bat rxfix --fix "<fix name>"
+```
+
+The launchers add the CMS webapp libraries (`<install-root>/jetty/base/webapps/Rhythmyx/WEB-INF/lib/*`)
+for `rxfix` commands and read connection settings from
+`rxconfig/Installer/rxrepository.properties` (encrypted `PWD` supported). Backup the database
+before applying repository fixes. The Admin UI equivalent is **Admin → System Tools → Doctor →
+Repository Fixes** (unified Admin Doctor REST `/services/doctor/*`).
+
 ## Distribution packaging (developers)
 
 Module `mvnw clean install` attaches:
@@ -316,4 +349,4 @@ Module `mvnw clean install` attaches:
 - Module README: [../README.md](../README.md)
 - Parent epic: [#2213](https://github.com/intersoftdatalabs-in/percussioncms/issues/2213)
 - `clean-temp` slice: [#2232](https://github.com/intersoftdatalabs-in/percussioncms/issues/2232)
-- Admin HTTP API: shipped with MVP cluster ([#2219](https://github.com/intersoftdatalabs-in/percussioncms/issues/2219) / [#2230](https://github.com/intersoftdatalabs-in/percussioncms/pull/2230))
+- Admin HTTP API: shipped with MVP cluster ([#2219](https://github.com/intersoftdatalabs-in/percussioncms/issues/2219) / [#2230](https://github.com/intersoftdatalabs-in/percussioncms/pull/2230)); unified Admin Doctor REST + folded RxFix in [#8197](https://github.com/intersoftdatalabs-in/percussioncms/issues/8197)

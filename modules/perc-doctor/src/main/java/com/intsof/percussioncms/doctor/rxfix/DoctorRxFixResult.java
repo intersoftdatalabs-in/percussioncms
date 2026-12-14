@@ -14,33 +14,23 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-package com.percussion.rest.admintools;
+package com.intsof.percussioncms.doctor.rxfix;
 
-import com.fasterxml.jackson.annotation.JsonInclude;
-import com.fasterxml.jackson.annotation.JsonRootName;
-import io.swagger.v3.oas.annotations.media.Schema;
-import jakarta.xml.bind.annotation.XmlRootElement;
-
-/** One result row emitted by an RxFix module (wire DTO for the Admin RxFix tool, #8176). */
-@XmlRootElement(name = "RxFixResult")
-@JsonRootName("RxFixResult")
-@JsonInclude(JsonInclude.Include.NON_NULL)
-@Schema(description = "A single result row from an RxFix module run")
-public class RxFixResult {
+/** One result row emitted by an RxFix module run. */
+public class DoctorRxFixResult {
 
   private String status;
   private String itemId;
   private String message;
 
-  public RxFixResult() {}
+  public DoctorRxFixResult() {}
 
-  public RxFixResult(String status, String itemId, String message) {
+  public DoctorRxFixResult(String status, String itemId, String message) {
     this.status = status;
     this.itemId = itemId;
     this.message = message;
   }
 
-  @Schema(description = "Result status (PREVIEW, SUCCESS, WARNING, FAILURE, INFO, DEBUG)")
   public String getStatus() {
     return status;
   }
@@ -49,7 +39,6 @@ public class RxFixResult {
     this.status = status;
   }
 
-  @Schema(description = "Identifier of the affected row/item, when applicable")
   public String getItemId() {
     return itemId;
   }
@@ -58,7 +47,6 @@ public class RxFixResult {
     this.itemId = itemId;
   }
 
-  @Schema(description = "Human readable result message")
   public String getMessage() {
     return message;
   }

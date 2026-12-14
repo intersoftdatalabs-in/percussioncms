@@ -2,10 +2,10 @@
 
 Operator CLI for diagnosing and safely cleaning Percussion CMS install trees.
 
-**Issues:** [#2213](https://github.com/intersoftdatalabs-in/percussioncms/issues/2213) (parent), [#2556](https://github.com/intersoftdatalabs-in/percussioncms/issues/2556) (`check-logs`), [#2232](https://github.com/intersoftdatalabs-in/percussioncms/issues/2232) (`clean-temp`), [#2233](https://github.com/intersoftdatalabs-in/percussioncms/issues/2233) (`check-config` / `fix-permissions`), [#2217](https://github.com/intersoftdatalabs-in/percussioncms/issues/2217) (`clean-install-backups`), [#2218](https://github.com/intersoftdatalabs-in/percussioncms/issues/2218) (`clean-logs`), [#2219](https://github.com/intersoftdatalabs-in/percussioncms/issues/2219) (admin HTTP API), [#2220](https://github.com/intersoftdatalabs-in/percussioncms/issues/2220) (dist packaging + install guide)  
-**Package:** `com.intsof.percussioncms.doctor` (+ `...doctor.api` for HTTP)  
-**Shipped commands:** `diagnose`/`health` (read-only), `clean-heap-dumps`, `clean-install-backups`, `clean-logs`, `clean-temp`, `check-config`, `check-logs`, `fix-permissions` with global `--dry-run` / `--install-root` / `-v`  
-**HTTP:** Admin-only `POST .../maintenance/doctor/{command}` for clean-* commands (wired in sitemanage); diagnose / `check-config` / `check-logs` / `fix-permissions` are CLI-first
+**Issues:** [#2213](https://github.com/intersoftdatalabs-in/percussioncms/issues/2213) (parent), [#2556](https://github.com/intersoftdatalabs-in/percussioncms/issues/2556) (`check-logs`), [#2232](https://github.com/intersoftdatalabs-in/percussioncms/issues/2232) (`clean-temp`), [#2233](https://github.com/intersoftdatalabs-in/percussioncms/issues/2233) (`check-config` / `fix-permissions`), [#2217](https://github.com/intersoftdatalabs-in/percussioncms/issues/2217) (`clean-install-backups`), [#2218](https://github.com/intersoftdatalabs-in/percussioncms/issues/2218) (`clean-logs`), [#2219](https://github.com/intersoftdatalabs-in/percussioncms/issues/2219) (admin HTTP API), [#2220](https://github.com/intersoftdatalabs-in/percussioncms/issues/2220) (dist packaging + install guide), [#8197](https://github.com/intersoftdatalabs-in/percussioncms/issues/8197) (`rxfix` / `rxfix-list` repository fixes folded in + unified Admin Doctor REST)  
+**Package:** `com.intsof.percussioncms.doctor` (+ `...doctor.api` for HTTP, `...doctor.rxfix` for the PSRxFix seam)  
+**Shipped commands:** `diagnose`/`health` (read-only), `clean-heap-dumps`, `clean-install-backups`, `clean-logs`, `clean-temp`, `check-config`, `check-logs`, `fix-permissions`, `rxfix-list`, `rxfix` with global `--dry-run` / `--install-root` / `-v`  
+**HTTP:** Unified Admin-only surface `/Rhythmyx/services/doctor/*` (`GET commands`, `POST commands/{command}`, `GET fixes`, `POST fixes/preview`, `POST fixes/execute`) wired in sitemanage; legacy `/maintenance/doctor/{command}` clean-* subset remains for existing clients
 
 **Operator install guide (dry-run-first examples):** [docs/operator-install-guide.md](docs/operator-install-guide.md)
 
@@ -335,6 +335,60 @@ java -jar target\perc-doctor-8.2.0-SNAPSHOT.jar ^
   --install-root C:\Percussion --dry-run -v fix-permissions
 ```
 
+#### `rxfix-list`
+
+Lists the `PSRxFix` repository/database repair modules (operation names) available for `rxfix`.
+
+```bash
+./bin/perc-doctor --install-root /opt/Percussion rxfix-list
+```
+
+Windows:
+
+```bat
+bin\perc-doctor.bat --install-root C:\Percussion rxfix-list
+```
+
+#### `rxfix`
+
+Run the legacy `PSRxFix` database/repository repair modules (#8197). Selection is required via
+`--fix <name>` (repeatable, comma-separated accepted) or `--all`.
+
+| Flag | Meaning |
+|------|---------|
+| `--fix <name>` | Fix module operation name from `rxfix-list` (repeatable) |
+| `--all` | Select every available RxFix module |
+| `--dry-run` | Run `PSRxFix` preview mode (reports would-fix rows). Back up the database first; individual legacy modules govern their own preview behavior |
+
+Examples (dry-run first):
+
+```bash
+# Preview every fix module (run from the CMS install tree)
+./bin/perc-doctor --install-root /opt/Percussion --dry-run rxfix --all
+
+# Preview one module
+./bin/perc-doctor --install-root /opt/Percussion --dry-run rxfix --fix "<fix name>"
+```
+
+```bat
+REM Apply (Windows example — back up the database first)
+bin\perc-doctor.bat --install-root C:\Percussion rxfix --fix "<fix name>"
+```
+
+**Classpath / credentials:** `rxfix` needs the CMS server libraries (`PSRxFix` + fix modules live in
+the CMS `system`/`sitemanage` jars). The `bin/perc-doctor` / `bin/perc-doctor.bat` launchers
+automatically add `<install-root>/jetty/base/webapps/Rhythmyx/WEB-INF/lib/*` to the classpath for
+`rxfix` / `rxfix-list` when that directory exists (with `perc-doctor.jar` first so the CLI classes
+win). The engine reads repository connection settings from
+`<install-root>/rxconfig/Installer/rxrepository.properties` (including encrypted `PWD`), never from
+command-line arguments. When run from a module build without the CMS libs on the classpath, set
+`-Dperc.doctor.rxfix.engine=<class>` or run from the installed `bin/perc-doctor` launcher.
+Uninstalled trees / standalone tests can still run `rxfix-list`/`rxfix` against a fake engine via
+that system property.
+
+Exit code is non-zero when any selected module reports a `FAILURE` row or the selection is empty or
+unknown.
+
 ## Safety model
 
 1. Resolve and validate install root (must exist and be a directory).
@@ -347,16 +401,35 @@ java -jar target\perc-doctor-8.2.0-SNAPSHOT.jar ^
 8. For `clean-temp`, never remove the allowlisted temp/work root directories themselves.
 9. For `fix-permissions`, mutate only POSIX mode bits on allowlisted paths; no shell.
 
-## Admin HTTP API (slice #2219)
+## Admin HTTP API
 
-When the CMS server is running, doctor commands are also available as an **Admin-only** REST surface next to the existing maintenance manager.
+When the CMS server is running, doctor commands and repository fixes are available through the
+**unified Admin-only Doctor REST surface** (`rest` `DoctorResource` + sitemanage `DoctorAdaptor`,
+#8197), which supersedes the standalone RxFix REST surface added in #8176:
 
 | | |
 |--|--|
-| **Method / path** | `POST /Rhythmyx/services/maintenance/doctor/{command}` |
-| **Commands** | `clean-heap-dumps`, `clean-install-backups`, `clean-logs`, `clean-temp` (same tokens as CLI) |
+| **Surface** | `GET /Rhythmyx/services/doctor/commands` |
+| | `POST /Rhythmyx/services/doctor/commands/{command}` |
+| | `GET /Rhythmyx/services/doctor/fixes` |
+| | `POST /Rhythmyx/services/doctor/fixes/preview` |
+| | `POST /Rhythmyx/services/doctor/fixes/execute` |
+| **Commands** | `diagnose`/`health`, `check-config`, `check-logs`, `clean-heap-dumps`, `clean-install-backups`, `clean-logs`, `clean-temp`, `fix-permissions` (same tokens as CLI) |
+| **Repository fixes** | `PSRxFix` module operation names from `GET fixes`; preview = dry run, execute = apply |
 | **Auth hard gate** | **Admin role only.** Anonymous and non-admin callers receive **HTTP 403**. |
 | **Content-Type** | `application/json` (XML also accepted/produced by the host stack) |
+
+The pre-existing maintenance endpoint remains as a cleanup-only subset:
+`POST /Rhythmyx/services/maintenance/doctor/{command}` for `clean-heap-dumps`,
+`clean-install-backups`, `clean-logs`, `clean-temp`.
+
+### RxFix request/response DTOs
+
+- `DoctorFixRequest { "fixes": ["<operation name>", ...] }` (root-wrapped under
+  `DoctorFixRequest` by the REST Jackson mapper).
+- `DoctorFixReport { "fixName": ..., "results": [{ "status": "PREVIEW|SUCCESS|FAILURE|...", "itemId": ..., "message": ... }] }`.
+- Preview endpoint always runs in dry-run mode; execute applies. Both reject an empty or unknown
+  selection with HTTP 400 and require Admin (HTTP 403).
 
 ### Request body (`DoctorRequest`)
 
@@ -406,10 +479,15 @@ Example apply (Admin only; deletes under install root):
 
 ### Host wiring
 
-- Resource class: `com.intsof.percussioncms.doctor.api.DoctorRestService` (`@Path("/doctor")`)
-- Mounted on the **maintenance** JAX-RS server in sitemanage (`address="/maintenance"`)
+- Unified resource: `com.percussion.rest.admintools.DoctorResource` (`@Path("/doctor")`, bean
+  `restDoctorResource` on the `rest-jax-rs` server in sitemanage) backed by
+  `com.percussion.apibridge.DoctorAdaptor` (Admin gate + `DoctorApiService` + `PSDoctorRxFixEngine`).
+- Maintenance cleanup subset resource: `com.intsof.percussioncms.doctor.api.DoctorRestService`
+  (`@Path("/doctor")`, mounted on `address="/maintenance"`).
 - Admin gate: `com.percussion.doctor.PSDoctorAdminChecker` (`IPSUserService.isAdminUser`)
 - Default install root: `com.percussion.doctor.PSDoctorInstallRootProvider` (`PathUtils.getRxDir()`)
+- RxFix engine: `com.percussion.doctor.PSDoctorRxFixEngine` (registered via
+  `META-INF/services/com.intsof.percussioncms.doctor.rxfix.DoctorRxFixEngine`)
 
 ## Deferred (stretch after diagnose)
 

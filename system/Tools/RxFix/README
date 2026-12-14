@@ -1,3 +1,12 @@
+Deprecated entry point (#8197)
+-------------------------------
+
+The standalone rxfix.jar / PSRxFixCmd CLI is deprecated in favor of the
+perc-doctor CLI (`perc-doctor rxfix-list` and `perc-doctor [--dry-run] rxfix`)
+and the unified Admin Doctor panel/REST API. The underlying PSRxFix modules
+remain in use by perc-doctor, Admin Doctor, server startup, and the installer
+Ant task.
+
 Warnings
 --------
 

@@ -16,10 +16,18 @@
  */
 package com.intsof.percussioncms.doctor;
 
+import com.intsof.percussioncms.doctor.rxfix.DoctorRxFixEngine;
+import com.intsof.percussioncms.doctor.rxfix.DoctorRxFixEngineLoader;
+import com.intsof.percussioncms.doctor.rxfix.DoctorRxFixReport;
+import com.intsof.percussioncms.doctor.rxfix.DoctorRxFixResult;
+import com.intsof.percussioncms.doctor.rxfix.DoctorRxFixSummary;
 import java.io.IOException;
 import java.io.PrintStream;
 import java.nio.file.Path;
 import java.time.Duration;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Locale;
 
 /**
  * CLI entry for {@code perc-doctor}.
@@ -31,13 +39,20 @@ import java.time.Duration;
  *
  * <p>Commands: {@code diagnose}/{@code health}, {@code clean-heap-dumps}, {@code
  * clean-install-backups}, {@code clean-logs}, {@code clean-temp}, {@code check-config}, {@code
- * check-logs}, {@code fix-permissions}.
+ * check-logs}, {@code fix-permissions}, and the {@code PSRxFix} repository/DB commands {@code
+ * rxfix} (preview with {@code --dry-run}, apply without) and {@code rxfix-list}.
  */
 public final class DoctorCli {
 
   static final int EXIT_OK = 0;
   static final int EXIT_USAGE = 2;
   static final int EXIT_ERROR = 1;
+
+  /** Run selected PSRxFix repository/DB fix modules (preview with {@code --dry-run}). */
+  public static final String RXFIX_COMMAND = "rxfix";
+
+  /** List the available PSRxFix repository/DB fix modules. */
+  public static final String RXFIX_LIST_COMMAND = "rxfix-list";
 
   private DoctorCli() {}
 
@@ -93,8 +108,12 @@ public final class DoctorCli {
               + CheckConfigCommand.COMMAND_NAME
               + ", "
               + CheckLogsCommand.COMMAND_NAME
+              + ", "
+              + FixPermissionsCommand.COMMAND_NAME
+              + ", "
+              + RXFIX_COMMAND
               + ", or "
-              + FixPermissionsCommand.COMMAND_NAME);
+              + RXFIX_LIST_COMMAND);
       printHelp(err);
       return EXIT_USAGE;
     }
@@ -103,6 +122,13 @@ public final class DoctorCli {
         parsed.installRoot != null
             ? Path.of(parsed.installRoot)
             : Path.of("").toAbsolutePath().normalize();
+
+    if (RXFIX_LIST_COMMAND.equals(parsed.command)) {
+      return runRxFixList(installRoot, out, err);
+    }
+    if (RXFIX_COMMAND.equals(parsed.command)) {
+      return runRxFix(parsed, installRoot, out, err);
+    }
 
     // clean-logs-only options: warn (do not hard-fail) when used with other commands.
     if (parsed.olderThan != null
@@ -194,7 +220,11 @@ public final class DoctorCli {
               + "/"
               + CheckLogsCommand.COMMAND_ALIAS
               + ", "
-              + FixPermissionsCommand.COMMAND_NAME);
+              + FixPermissionsCommand.COMMAND_NAME
+              + ", "
+              + RXFIX_COMMAND
+              + ", "
+              + RXFIX_LIST_COMMAND);
       printHelp(err);
       return EXIT_USAGE;
     } catch (IllegalArgumentException e) {
@@ -203,7 +233,130 @@ public final class DoctorCli {
     } catch (IOException e) {
       err.println("Error: " + e.getMessage());
       return EXIT_ERROR;
+    } catch (IllegalStateException e) {
+      err.println("Error: " + e.getMessage());
+      return EXIT_ERROR;
     }
+  }
+
+  private static int runRxFixList(Path installRoot, PrintStream out, PrintStream err) {
+    List<DoctorRxFixSummary> fixes;
+    try {
+      DoctorRxFixEngine engine = DoctorRxFixEngineLoader.load();
+      engine.prepare(installRoot);
+      fixes = engine.listFixes();
+    } catch (IllegalStateException | IllegalArgumentException e) {
+      err.println("Error: " + e.getMessage());
+      return EXIT_ERROR;
+    }
+    out.println("command=" + RXFIX_LIST_COMMAND);
+    out.println("install-root=" + installRoot.toAbsolutePath().normalize());
+    out.println("fixes=" + (fixes == null ? 0 : fixes.size()));
+    if (fixes != null) {
+      for (DoctorRxFixSummary fix : fixes) {
+        if (fix != null && fix.getFixName() != null && !fix.getFixName().isBlank()) {
+          out.println("  " + fix.getFixName());
+        }
+      }
+    }
+    return EXIT_OK;
+  }
+
+  private static int runRxFix(
+      ParsedArgs parsed, Path installRoot, PrintStream out, PrintStream err) {
+    if (!parsed.fixAll && parsed.fixes.isEmpty()) {
+      err.println(
+          "Error: "
+              + RXFIX_COMMAND
+              + " requires --fix <name> (repeatable) or --all; use "
+              + RXFIX_LIST_COMMAND
+              + " to list available modules");
+      return EXIT_USAGE;
+    }
+    DoctorRxFixEngine engine;
+    List<String> selection;
+    try {
+      engine = DoctorRxFixEngineLoader.load();
+      engine.prepare(installRoot);
+      if (parsed.fixAll) {
+        List<DoctorRxFixSummary> available = engine.listFixes();
+        List<String> all = new ArrayList<>();
+        if (available != null) {
+          for (DoctorRxFixSummary fix : available) {
+            if (fix != null
+                && fix.getFixName() != null
+                && !fix.getFixName().isBlank()
+                && !all.contains(fix.getFixName())) {
+              all.add(fix.getFixName());
+            }
+          }
+        }
+        if (all.isEmpty()) {
+          err.println("Error: no RxFix modules are available");
+          return EXIT_ERROR;
+        }
+        selection = all;
+      } else {
+        selection = parsed.fixes;
+      }
+      boolean preview = parsed.dryRun;
+      List<DoctorRxFixReport> reports = engine.run(selection, preview);
+      return printRxFixReport(selection, reports, preview, out);
+    } catch (IllegalStateException | IllegalArgumentException e) {
+      err.println("Error: " + e.getMessage());
+      return EXIT_ERROR;
+    }
+  }
+
+  static int printRxFixReport(
+      List<String> selection,
+      List<DoctorRxFixReport> reports,
+      boolean preview,
+      PrintStream out) {
+    int failed = 0;
+    int reportCount = reports == null ? 0 : reports.size();
+    if (reports != null) {
+      for (DoctorRxFixReport report : reports) {
+        if (report == null) {
+          continue;
+        }
+        for (DoctorRxFixResult result : report.getResults()) {
+          if (result != null
+              && "FAILURE".equals(
+                  result.getStatus() == null
+                      ? ""
+                      : result.getStatus().trim().toUpperCase(Locale.ROOT))) {
+            failed++;
+          }
+        }
+      }
+    }
+    out.println("command=" + RXFIX_COMMAND);
+    out.println("dry-run=" + preview);
+    out.println("selected=" + (selection == null ? 0 : selection.size()));
+    out.println("reports=" + reportCount);
+    out.println("failed=" + failed);
+    if (reports != null) {
+      for (DoctorRxFixReport report : reports) {
+        if (report == null) {
+          continue;
+        }
+        out.println("  fix=" + (report.getFixName() == null ? "" : report.getFixName()));
+        for (DoctorRxFixResult result : report.getResults()) {
+          if (result == null) {
+            continue;
+          }
+          String item = result.getItemId() == null ? "" : result.getItemId();
+          String message = result.getMessage() == null ? "" : result.getMessage();
+          out.println(
+              "    "
+                  + (result.getStatus() == null ? "" : result.getStatus())
+                  + (item.isBlank() ? "" : " item=" + item)
+                  + (message.isBlank() ? "" : " " + message));
+        }
+      }
+    }
+    return failed > 0 ? EXIT_ERROR : EXIT_OK;
   }
 
   static final class ParsedArgs {
@@ -226,6 +379,10 @@ public final class DoctorCli {
     boolean requireStartupLogs;
     /** {@code check-logs}: FAIL when no install-phase logs present. */
     boolean requireInstallLogs;
+    /** {@code rxfix}: selected fix operation names (repeatable via {@code --fix}). */
+    List<String> fixes = new ArrayList<>();
+    /** {@code rxfix}: select every available fix module. */
+    boolean fixAll;
   }
 
   /**
@@ -284,6 +441,24 @@ public final class DoctorCli {
         parsed.requireStartupLogs = true;
       } else if ("--require-install".equals(a)) {
         parsed.requireInstallLogs = true;
+      } else if ("--fix".equals(a)) {
+        if (i + 1 >= args.length) {
+          throw new IllegalArgumentException("--fix requires a fix module name");
+        }
+        String raw = args[++i];
+        boolean added = false;
+        for (String part : raw.split(",")) {
+          String name = part.trim();
+          if (!name.isEmpty()) {
+            parsed.fixes.add(name);
+            added = true;
+          }
+        }
+        if (!added) {
+          throw new IllegalArgumentException("--fix requires a non-blank fix module name");
+        }
+      } else if ("--all".equals(a)) {
+        parsed.fixAll = true;
       } else if (a.startsWith("-")) {
         throw new IllegalArgumentException("unknown option: " + a);
       } else if (parsed.command == null) {
@@ -301,7 +476,7 @@ public final class DoctorCli {
     stream.println(
         "CMS Doctor — install diagnose + safe install-tree maintenance"
             + " (diagnose/health, clean-heap-dumps, clean-install-backups, clean-logs,"
-            + " clean-temp, check-config, check-logs, fix-permissions).");
+            + " clean-temp, check-config, check-logs, fix-permissions, rxfix, rxfix-list).");
     stream.println();
     stream.println("Options:");
     stream.println("  --install-root <path>  CMS install root (default: current working directory)");
@@ -330,6 +505,16 @@ public final class DoctorCli {
         "  check-startup-logs     Alias for check-logs");
     stream.println(
         "  fix-permissions        Report/fix allowlisted launcher + log-dir modes (POSIX)");
+    stream.println(
+        "  rxfix-list             List PSRxFix repository/DB fix-up modules");
+    stream.println(
+        "  rxfix                  Run PSRxFix repository/DB fixes for --fix <name> or --all"
+            + " (--dry-run previews; without --dry-run applies)");
+    stream.println();
+    stream.println("rxfix options:");
+    stream.println(
+        "  --fix <name>           Fix module operation name (repeatable; comma-separated ok)");
+    stream.println("  --all                  Select every available RxFix module");
     stream.println();
     stream.println("clean-logs options:");
     stream.println(
@@ -374,6 +559,9 @@ public final class DoctorCli {
     stream.println(
         "  perc-doctor --install-root /opt/Percussion --dry-run -v fix-permissions");
     stream.println("  perc-doctor --install-root C:\\Percussion -v fix-permissions");
+    stream.println("  perc-doctor --install-root <path> rxfix-list");
+    stream.println("  perc-doctor --install-root <path> --dry-run rxfix --all");
+    stream.println("  perc-doctor --install-root <path> rxfix --fix \"<fix name>\"");
   }
 
   static void printDiagnoseReport(DiagnoseReport report, boolean verbose, PrintStream out) {

@@ -72,6 +72,13 @@ class PercDoctorPackagingTest {
     assertTrue(
         unix.contains("--install-root"),
         "Unix wrapper must pass --install-root when operator omits it");
+    assertTrue(
+        unix.contains("RxFix")
+            && unix.contains("WEB-INF/lib")
+            && unix.contains("perc-logging")
+            && unix.contains("TARGET_INSTALL_ROOT")
+            && unix.contains("rxfix-list"),
+        "Unix wrapper must add CMS webapp libs for rxfix commands (honoring --install-root)");
     assertFalse(
         HARDCODED_USER_HOME.matcher(unix).find(),
         "Unix wrapper must not hardcode a user home path");
@@ -86,6 +93,13 @@ class PercDoctorPackagingTest {
     assertTrue(
         win.contains("--install-root"),
         "Windows wrapper must pass --install-root when operator omits it");
+    assertTrue(
+        win.contains("NEEDS_CMS_CLASSPATH")
+            && win.contains("WEB-INF\\lib")
+            && win.contains("perc-logging")
+            && win.contains("TARGET_INSTALL_ROOT")
+            && win.contains("rxfix-list"),
+        "Windows wrapper must add CMS webapp libs for rxfix commands (honoring --install-root)");
     assertFalse(
         HARDCODED_USER_HOME.matcher(win).find(),
         "Windows wrapper must not hardcode a user home path");

@@ -44,12 +44,54 @@ else
 fi
 
 has_install_root=0
+needs_cms_classpath=0
+explicit_install_root=""
+prev_is_root=0
 for arg in "$@"; do
+  if [[ "${prev_is_root}" -eq 1 ]]; then
+    explicit_install_root="${arg}"
+    prev_is_root=0
+    continue
+  fi
   if [[ "${arg}" == "--install-root" ]]; then
     has_install_root=1
-    break
+    prev_is_root=1
+  fi
+  if [[ "${arg}" == "rxfix" || "${arg}" == "rxfix-list" ]]; then
+    needs_cms_classpath=1
   fi
 done
+
+TARGET_INSTALL_ROOT="${INSTALL_ROOT}"
+if [[ -n "${explicit_install_root}" ]]; then
+  TARGET_INSTALL_ROOT="${explicit_install_root}"
+fi
+
+# RxFix repository/DB fixes use the CMS server libraries (PSRxFix engine in
+# sitemanage). When the target install ships the Rhythmyx webapp libs, put them
+# on the classpath (with perc-doctor.jar first so the CLI classes win).
+CMS_LIB_DIR="${TARGET_INSTALL_ROOT}/jetty/base/webapps/Rhythmyx/WEB-INF/lib"
+if [[ "${needs_cms_classpath}" -eq 1 && -d "${CMS_LIB_DIR}" ]]; then
+  CP="${JAR}"
+  for libdir in \
+    "${CMS_LIB_DIR}" \
+    "${TARGET_INSTALL_ROOT}/jetty/base/lib/jdbc" \
+    "${TARGET_INSTALL_ROOT}/jetty/defaults/lib/perc-logging" \
+    "${TARGET_INSTALL_ROOT}/jetty/defaults/lib/perc"; do
+    if [[ -d "${libdir}" ]]; then
+      CP="${CP}:${libdir}/*"
+    fi
+  done
+  if [[ "${has_install_root}" -eq 0 ]]; then
+    exec "${JAVA}" -Drxdeploydir="${INSTALL_ROOT}" \
+      -cp "${CP}" \
+      com.intsof.percussioncms.doctor.DoctorCli --install-root "${INSTALL_ROOT}" "$@"
+  else
+    exec "${JAVA}" -Drxdeploydir="${TARGET_INSTALL_ROOT}" \
+      -cp "${CP}" \
+      com.intsof.percussioncms.doctor.DoctorCli "$@"
+  fi
+fi
 
 if [[ "${has_install_root}" -eq 0 ]]; then
   exec "${JAVA}" -jar "${JAR}" --install-root "${INSTALL_ROOT}" "$@"

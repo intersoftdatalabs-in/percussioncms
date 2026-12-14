@@ -20,28 +20,39 @@ import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.annotation.JsonRootName;
 import io.swagger.v3.oas.annotations.media.Schema;
 import jakarta.xml.bind.annotation.XmlRootElement;
+import java.util.ArrayList;
+import java.util.List;
 
-/** One selectable RxFix module (wire DTO for the Admin RxFix tool, #8176). */
-@XmlRootElement(name = "RxFixSummary")
-@JsonRootName("RxFixSummary")
+/** Per-fix result grouping emitted by doctor repository fix preview or execute. */
+@XmlRootElement(name = "DoctorFixReport")
+@JsonRootName("DoctorFixReport")
 @JsonInclude(JsonInclude.Include.NON_NULL)
-@Schema(description = "A selectable RxFix database fix-up module")
-public class RxFixSummary {
+@Schema(description = "Result rows for one doctor repository fix module run")
+public class DoctorFixReport {
 
   private String fixName;
+  private List<DoctorFixResult> results = new ArrayList<>();
 
-  public RxFixSummary() {}
+  public DoctorFixReport() {}
 
-  public RxFixSummary(String fixName) {
+  public DoctorFixReport(String fixName, List<DoctorFixResult> results) {
     this.fixName = fixName;
+    setResults(results);
   }
 
-  @Schema(description = "Human readable fix name (PSRxFix entry operation)")
   public String getFixName() {
     return fixName;
   }
 
   public void setFixName(String fixName) {
     this.fixName = fixName;
+  }
+
+  public List<DoctorFixResult> getResults() {
+    return results;
+  }
+
+  public void setResults(List<DoctorFixResult> results) {
+    this.results = results == null ? new ArrayList<>() : new ArrayList<>(results);
   }
 }

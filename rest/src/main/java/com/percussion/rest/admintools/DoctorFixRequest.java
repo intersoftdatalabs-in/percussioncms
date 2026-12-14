@@ -23,18 +23,18 @@ import jakarta.xml.bind.annotation.XmlRootElement;
 import java.util.ArrayList;
 import java.util.List;
 
-/** Request body selecting RxFix modules to preview or execute (#8176). */
-@XmlRootElement(name = "RxFixRequest")
-@JsonRootName("RxFixRequest")
+/** Request body selecting doctor repository fix modules to preview or execute (#8197). */
+@XmlRootElement(name = "DoctorFixRequest")
+@JsonRootName("DoctorFixRequest")
 @JsonInclude(JsonInclude.Include.NON_NULL)
 @Schema(description = "Fix names to preview or execute")
-public class RxFixRequest {
+public class DoctorFixRequest {
 
   private List<String> fixes = new ArrayList<>();
 
-  public RxFixRequest() {}
+  public DoctorFixRequest() {}
 
-  public RxFixRequest(List<String> fixes) {
+  public DoctorFixRequest(List<String> fixes) {
     setFixes(fixes);
   }
 

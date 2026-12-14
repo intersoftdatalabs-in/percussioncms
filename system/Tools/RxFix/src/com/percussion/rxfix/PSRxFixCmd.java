@@ -38,7 +38,12 @@ import java.util.Map;
  * task)
  *
  * @author dougrand
+ * @deprecated Legacy standalone RxFix entry point (#8197). Operators should use
+ *     {@code perc-doctor rxfix-list} / {@code perc-doctor --dry-run rxfix} /
+ *     {@code perc-doctor rxfix} or the unified Admin Doctor REST surface. Kept
+ *     for installer/upgrade Ant tasks until those migrate.
  */
+@Deprecated(forRemoval = false)
 public class PSRxFixCmd
 {
 

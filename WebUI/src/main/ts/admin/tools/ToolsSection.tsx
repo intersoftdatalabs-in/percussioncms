@@ -10,6 +10,7 @@
  * Unless required by applicable law or agreed to in writing, software
  * distributed under the License is distributed on an "AS IS" BASIS,
  * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ *
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
@@ -21,7 +22,7 @@ import { AdminSectionErrorBoundary } from "../AdminSectionErrorBoundary";
 import { AuthReadinessPanel } from "./AuthReadinessPanel";
 import { ConsistencyChecker } from "./ConsistencyChecker";
 import { SecurityAuditLogViewer } from "./SecurityAuditLogViewer";
-import { RxFixPanel } from "./RxFixPanel";
+import { DoctorPanel } from "./DoctorPanel";
 import { VariantMigrationPanel } from "./VariantMigrationPanel";
 import { ServerConsolePanel } from "./ServerConsolePanel";
 
@@ -29,14 +30,14 @@ export type AdminToolId =
   | "consistency"
   | "security-audit"
   | "auth-readiness"
-  | "rxfix"
+  | "doctor"
   | "variant-migration"
   | "server-console";
 
 const TOOLS: readonly AdminToolId[] = [
   "security-audit",
   "consistency",
-  "rxfix",
+  "doctor",
   "variant-migration",
   "auth-readiness",
   "server-console",
@@ -45,7 +46,7 @@ const TOOLS: readonly AdminToolId[] = [
 const TOOL_LABELS: Record<AdminToolId, string> = {
   "security-audit": ADMIN_MSG.TOOL_SECURITY_AUDIT,
   consistency: ADMIN_MSG.TOOL_CONSISTENCY,
-  rxfix: ADMIN_MSG.TOOL_RXFIX,
+  doctor: ADMIN_MSG.TOOL_DOCTOR,
   "variant-migration": ADMIN_MSG.TOOL_VARIANT_MIGRATION,
   "auth-readiness": ADMIN_MSG.TOOL_AUTH_READINESS,
   "server-console": ADMIN_MSG.TOOL_SERVER_CONSOLE,
@@ -58,24 +59,25 @@ export function normalizeAdminTool(
     return "security-audit";
   }
   const n = raw.trim().toLowerCase();
+  if (n === "variantmigration") {
+    return "variant-migration";
+  }
+  if (n === "serverconsole") {
+    return "server-console";
+  }
+  // Legacy RxFix deep links land on the unified Doctor panel (#8197).
+  if (n === "rxfix") {
+    return "doctor";
+  }
   if (
     n === "consistency" ||
     n === "security-audit" ||
     n === "auth-readiness" ||
-    n === "rxfix" ||
+    n === "doctor" ||
     n === "variant-migration" ||
-    n === "variantmigration" ||
-    n === "server-console" ||
-    n === "serverconsole"
+    n === "server-console"
   ) {
-    if (n === "variantmigration") {
-      return "variant-migration";
-    }
-    if (n === "serverconsole") {
-      return "server-console";
-    }
     return n as AdminToolId;
-
   }
   return "security-audit";
 }
@@ -176,15 +178,15 @@ export const ToolsSection: React.FC<ToolsSectionProps> = ({
           </AdminSectionErrorBoundary>
         </div>
       )}
-      {activeTool === "rxfix" && (
+      {activeTool === "doctor" && (
         <div
           role="tabpanel"
-          id="panel-rxfix"
-          aria-labelledby="tab-rxfix"
-          data-testid="panel-rxfix"
+          id="panel-doctor"
+          aria-labelledby="tab-doctor"
+          data-testid="panel-doctor"
         >
-          <AdminSectionErrorBoundary label={message(ADMIN_MSG.TOOL_RXFIX)}>
-            <RxFixPanel />
+          <AdminSectionErrorBoundary label={message(ADMIN_MSG.TOOL_DOCTOR)}>
+            <DoctorPanel />
           </AdminSectionErrorBoundary>
         </div>
       )}
