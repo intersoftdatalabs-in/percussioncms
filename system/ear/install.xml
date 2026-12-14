@@ -595,14 +595,6 @@
 		<mkdir dir="${rxdeploydir}/sys_resources" />
 		<mkdir dir="${rxdeploydir}/rx_resources/webimagefx" />
 
-		<ant antfile="ear/install-dojo.xml" dir="." inheritAll="false">
-			<property name="RXROOT" value="${deploydir}" />
-			<property name="OVERWRITE" value="true" />
-			<propertyset>
-				<propertyref name="DEBUG_DOJO" />
-			</propertyset>
-		</ant>
-
 		<unjar src="${toolsdir}/Ektron/webimagefx.jar"
 			dest="${rxdeploydir}/rx_resources/webimagefx" />
 		<copy todir="${rxdeploydir}/rx_resources/webimagefx">
