@@ -219,9 +219,10 @@ class FolderAdaptorRefactorTest {
     // updateFolder new-folder flow: the first site-path lookup must miss, later
     // createNewSection lookups hit. One consecutive stub: re-stubbing the same
     // args with when() would trip the earlier thenThrow during stubbing.
-    when(pathService.find("Sites/mysite/" + folderName))
-        .thenThrow(new PSPathNotFoundServiceException("new"))
-        .thenReturn(created);
+    when(pathService.find("/Sites/mysite/" + folderName))
+        .thenThrow(new PSPathNotFoundServiceException("new"));
+    // createNewSection re-reads via substring(getFolderPath(), 1): no leading slash.
+    when(pathService.find("Sites/mysite/" + folderName)).thenReturn(created);
     // createNewSection parent lookup + landing section creation.
     when(navSrv.findNavSummary(anyString())).thenReturn(navSummary);
     when(templateService.findUserTemplateIdByName("tpl1", "mysite")).thenReturn(templateGuid);
@@ -235,6 +236,7 @@ class FolderAdaptorRefactorTest {
     lenient().when(idMapper.getLocator("n1")).thenReturn(locator);
     lenient().when(idMapper.getString(locator)).thenReturn("n1");
     PSPathItem tailItem = new PSPathItem();
+    tailItem.setId("n1");
     tailItem.setLeaf(true);
     tailItem.setFolderPath("Sites/mysite/" + folderName);
     lenient().when(folderHelper.findItemById("n1")).thenReturn(tailItem);
@@ -249,7 +251,9 @@ class FolderAdaptorRefactorTest {
     when(folderHelper.findFolderProperties(anyString())).thenReturn(folderProperties);
     when(folderProperties.getPermission()).thenReturn(folderPermission);
     when(folderPermission.getAccessLevel()).thenReturn(Access.ADMIN);
-    when(folderProperties.getWorkflowId()).thenReturn(0);
+    // Lenient: only read when the request carries a workflow (updateWorkflow
+    // returns early on null) or the tail re-read applies the default.
+    lenient().when(folderProperties.getWorkflowId()).thenReturn(0);
     // Lenient: the create-path updateFolderProperties never reads these.
     lenient().when(folderProperties.getCommunityId()).thenReturn(1);
     lenient().when(folderProperties.getCommunityName()).thenReturn("Default");
