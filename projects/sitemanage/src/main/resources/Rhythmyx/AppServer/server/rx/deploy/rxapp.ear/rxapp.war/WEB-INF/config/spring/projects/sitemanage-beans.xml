@@ -141,6 +141,8 @@ http://cxf.apache.org/schemas/jaxrs.xsd">
             <ref bean="restApiKeysResource" />
             <!-- #6783 Explorer row visibility identity batch (missing → CXF 404) -->
             <ref bean="restExplorerItemIdentityResource" />
+            <!-- #8175 Admin server console command execution (missing → CXF 404) -->
+            <ref bean="restServerConsoleResource" />
         </jaxrs:serviceBeans>
         <jaxrs:extensionMappings>
             <entry key="json" value="application/json" />

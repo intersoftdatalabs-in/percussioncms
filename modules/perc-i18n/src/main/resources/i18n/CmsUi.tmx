@@ -28632,6 +28632,40 @@ Osparade ändringar av '{1}' kan gå förlorade.</seg></tuv></tu>
     <tu tuid="perc.ui.admin.tools@Security Audit Log">
       <tuv xml:lang="en-us"><seg>Security Audit Log</seg></tuv>
     <tuv xml:lang="lou"><seg>Security Audit Log</seg></tuv><tuv xml:lang="tr"><seg>Güvenlik Denetim Günlüğü</seg></tuv><tuv xml:lang="hi"><seg>सुरक्षा ऑडिट लॉग</seg></tuv><tuv xml:lang="bn"><seg>নিরাপত্তা অডিট লগ</seg></tuv><tuv xml:lang="te"><seg>భద్రతా ఆడిట్ లాగ్</seg></tuv><tuv xml:lang="es"><seg>Registro de auditoría de seguridad</seg></tuv><tuv xml:lang="fr"><seg>Journal d'audit de sécurité</seg></tuv><tuv xml:lang="de"><seg>Sicherheits-Audit-Protokoll</seg></tuv><tuv xml:lang="zh-cn"><seg>安全审核日志</seg></tuv><tuv xml:lang="ar"><seg>سجل التدقيق الأمني</seg></tuv><tuv xml:lang="he"><seg>יומן ביקורת אבטחה</seg></tuv><tuv xml:lang="it"><seg>Registro di controllo della sicurezza</seg></tuv><tuv xml:lang="ja-jp"><seg>セキュリティ監査ログ</seg></tuv><tuv xml:lang="nb"><seg>Sikkerhetsrevisjonslogg</seg></tuv><tuv xml:lang="nl"><seg>Beveiligingscontrolelogboek</seg></tuv><tuv xml:lang="pl"><seg>Dziennik audytu bezpieczeństwa</seg></tuv><tuv xml:lang="pt"><seg>Registro de auditoria de segurança</seg></tuv><tuv xml:lang="ru"><seg>Журнал аудита безопасности</seg></tuv><tuv xml:lang="sv"><seg>Säkerhetsrevisionslogg</seg></tuv><tuv xml:lang="zh-tw"><seg>安全稽核日誌</seg></tuv><tuv xml:lang="uk"><seg>Журнал аудиту безпеки</seg></tuv></tu>
+    <!-- Server Console Admin UI (#8175) — en-us source + lou -->
+    <tu tuid="perc.ui.admin.tools@Server Console">
+      <tuv xml:lang="en-us"><seg>Server Console</seg></tuv>
+    <tuv xml:lang="lou"><seg>Server Console</seg></tuv></tu>
+    <tu tuid="perc.ui.admin.serverconsole@Run Rhythmyx server console commands. Requires the Admin role; every command executes with server privileges.">
+      <tuv xml:lang="en-us"><seg>Run Rhythmyx server console commands. Requires the Admin role; every command executes with server privileges.</seg></tuv>
+    <tuv xml:lang="lou"><seg>Kouri Rhythmyx server console commands. Li mande Admin role; tout command kouri épi server privileges.</seg></tuv></tu>
+    <tu tuid="perc.ui.admin.serverconsole@Command">
+      <tuv xml:lang="en-us"><seg>Command</seg></tuv>
+    <tuv xml:lang="lou"><seg>Command</seg></tuv></tu>
+    <tu tuid="perc.ui.admin.serverconsole@e.g. show version">
+      <tuv xml:lang="en-us"><seg>e.g. show version</seg></tuv>
+    <tuv xml:lang="lou"><seg>e.g. show version</seg></tuv></tu>
+    <tu tuid="perc.ui.admin.serverconsole@Run">
+      <tuv xml:lang="en-us"><seg>Run</seg></tuv>
+    <tuv xml:lang="lou"><seg>Kouri</seg></tuv></tu>
+    <tu tuid="perc.ui.admin.serverconsole@Running…">
+      <tuv xml:lang="en-us"><seg>Running…</seg></tuv>
+    <tuv xml:lang="lou"><seg>Ap kouri…</seg></tuv></tu>
+    <tu tuid="perc.ui.admin.serverconsole@Append command output">
+      <tuv xml:lang="en-us"><seg>Append command output</seg></tuv>
+    <tuv xml:lang="lou"><seg>Ajoute command output</seg></tuv></tu>
+    <tu tuid="perc.ui.admin.serverconsole@Clear">
+      <tuv xml:lang="en-us"><seg>Clear</seg></tuv>
+    <tuv xml:lang="lou"><seg>Efase</seg></tuv></tu>
+    <tu tuid="perc.ui.admin.serverconsole@Copy">
+      <tuv xml:lang="en-us"><seg>Copy</seg></tuv>
+    <tuv xml:lang="lou"><seg>Kopye</seg></tuv></tu>
+    <tu tuid="perc.ui.admin.serverconsole@No commands run yet. Enter a command above and press Enter.">
+      <tuv xml:lang="en-us"><seg>No commands run yet. Enter a command above and press Enter.</seg></tuv>
+    <tuv xml:lang="lou"><seg>Okenn command poko kouri. Antre yon command anwo-a épi peze Enter.</seg></tuv></tu>
+    <tu tuid="perc.ui.admin.serverconsole@{0} command(s) in history">
+      <tuv xml:lang="en-us"><seg>{0} command(s) in history</seg></tuv>
+    <tuv xml:lang="lou"><seg>{0} command(s) nan listwa-a</seg></tuv></tu>
     <tu tuid="perc.ui.admin.auditlog@Security Audit Log">
       <tuv xml:lang="en-us"><seg>Security Audit Log</seg></tuv>
     <tuv xml:lang="lou"><seg>Security Audit Log</seg></tuv><tuv xml:lang="tr"><seg>Güvenlik Denetim Günlüğü</seg></tuv><tuv xml:lang="hi"><seg>सुरक्षा ऑडिट लॉग</seg></tuv><tuv xml:lang="bn"><seg>নিরাপত্তা অডিট লগ</seg></tuv><tuv xml:lang="te"><seg>భద్రతా ఆడిట్ లాగ్</seg></tuv><tuv xml:lang="es"><seg>Registro de auditoría de seguridad</seg></tuv><tuv xml:lang="fr"><seg>Journal d'audit de sécurité</seg></tuv><tuv xml:lang="de"><seg>Sicherheits-Audit-Protokoll</seg></tuv><tuv xml:lang="zh-cn"><seg>安全审核日志</seg></tuv><tuv xml:lang="ar"><seg>سجل التدقيق الأمني</seg></tuv><tuv xml:lang="he"><seg>יומן ביקורת אבטחה</seg></tuv><tuv xml:lang="it"><seg>Registro di controllo della sicurezza</seg></tuv><tuv xml:lang="ja-jp"><seg>セキュリティ監査ログ</seg></tuv><tuv xml:lang="nb"><seg>Sikkerhetsrevisjonslogg</seg></tuv><tuv xml:lang="nl"><seg>Beveiligingscontrolelogboek</seg></tuv><tuv xml:lang="pl"><seg>Dziennik audytu bezpieczeństwa</seg></tuv><tuv xml:lang="pt"><seg>Registro de auditoria de segurança</seg></tuv><tuv xml:lang="ru"><seg>Журнал аудита безопасности</seg></tuv><tuv xml:lang="sv"><seg>Säkerhetsrevisionslogg</seg></tuv><tuv xml:lang="zh-tw"><seg>安全稽核日誌</seg></tuv><tuv xml:lang="uk"><seg>Журнал аудиту безпеки</seg></tuv></tu>

@@ -23,13 +23,15 @@ import { ConsistencyChecker } from "./ConsistencyChecker";
 import { SecurityAuditLogViewer } from "./SecurityAuditLogViewer";
 import { RxFixPanel } from "./RxFixPanel";
 import { VariantMigrationPanel } from "./VariantMigrationPanel";
+import { ServerConsolePanel } from "./ServerConsolePanel";
 
 export type AdminToolId =
   | "consistency"
   | "security-audit"
   | "auth-readiness"
   | "rxfix"
-  | "variant-migration";
+  | "variant-migration"
+  | "server-console";
 
 const TOOLS: readonly AdminToolId[] = [
   "security-audit",
@@ -37,6 +39,7 @@ const TOOLS: readonly AdminToolId[] = [
   "rxfix",
   "variant-migration",
   "auth-readiness",
+  "server-console",
 ];
 
 const TOOL_LABELS: Record<AdminToolId, string> = {
@@ -45,6 +48,7 @@ const TOOL_LABELS: Record<AdminToolId, string> = {
   rxfix: ADMIN_MSG.TOOL_RXFIX,
   "variant-migration": ADMIN_MSG.TOOL_VARIANT_MIGRATION,
   "auth-readiness": ADMIN_MSG.TOOL_AUTH_READINESS,
+  "server-console": ADMIN_MSG.TOOL_SERVER_CONSOLE,
 };
 
 export function normalizeAdminTool(
@@ -60,9 +64,18 @@ export function normalizeAdminTool(
     n === "auth-readiness" ||
     n === "rxfix" ||
     n === "variant-migration" ||
-    n === "variantmigration"
+    n === "variantmigration" ||
+    n === "server-console" ||
+    n === "serverconsole"
   ) {
-    return n === "variantmigration" ? "variant-migration" : (n as AdminToolId);
+    if (n === "variantmigration") {
+      return "variant-migration";
+    }
+    if (n === "serverconsole") {
+      return "server-console";
+    }
+    return n as AdminToolId;
+
   }
   return "security-audit";
 }
@@ -186,6 +199,20 @@ export const ToolsSection: React.FC<ToolsSectionProps> = ({
             label={message(ADMIN_MSG.TOOL_VARIANT_MIGRATION)}
           >
             <VariantMigrationPanel />
+          </AdminSectionErrorBoundary>
+        </div>
+      )}
+      {activeTool === "server-console" && (
+        <div
+          role="tabpanel"
+          id="panel-server-console"
+          aria-labelledby="tab-server-console"
+          data-testid="panel-server-console"
+        >
+          <AdminSectionErrorBoundary
+            label={message(ADMIN_MSG.TOOL_SERVER_CONSOLE)}
+          >
+            <ServerConsolePanel />
           </AdminSectionErrorBoundary>
         </div>
       )}

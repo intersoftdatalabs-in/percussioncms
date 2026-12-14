@@ -98,6 +98,7 @@ public class PSEditorHostRedirectTest {
     // #6140 FR-002: eleven scheduler-console hosts retired from ui/admin (+tools),
     // in both the .jsp and the .faces spelling (JSF views bookmark as .faces).
     // #6160: TaskDetailLog joins the retired set (TaskLogs per-row detail affordance).
+    // #8175: console + index join the retired set (React Server Console panel).
     String[] pages = {
       "scheduledtask",
       "scheduledtasklist",
@@ -107,7 +108,9 @@ public class PSEditorHostRedirectTest {
       "deletealltasklogwarning",
       "notasklogselectionwarning",
       "tasknotificationeditor",
-      "tasknotificationlist"
+      "tasknotificationlist",
+      "console",
+      "index"
     };
     for (String page : pages) {
       assertTrue(PSEditorHostRedirect.isRetiredSchedulerAdminJsp("/ui/admin/" + page + ".jsp"));
@@ -133,11 +136,11 @@ public class PSEditorHostRedirectTest {
           PSEditorHostRedirect.isRetiredSchedulerAdminJsp(
               "/ui/admin/tools/" + tool + ".faces"));
     }
-    // Kept pages still pass through: command console, index redirect,
-    // and the AdminAuthentication include (#8176 retired the last two tools).
-    assertFalse(PSEditorHostRedirect.isRetiredSchedulerAdminJsp("/ui/admin/console.jsp"));
-    assertFalse(PSEditorHostRedirect.isRetiredSchedulerAdminJsp("/ui/admin/console.faces"));
-    assertFalse(PSEditorHostRedirect.isRetiredSchedulerAdminJsp("/ui/admin/index.jsp"));
+    // Kept pages still pass through: the AdminAuthentication shared include.
+    // console/index retired in #8175 and ConvertVariant/RxFix tools retired in
+    // #8176 (asserted in pages[]/tools[] above).
+    assertFalse(
+        PSEditorHostRedirect.isRetiredSchedulerAdminJsp("/ui/admin/AdminAuthentication.jsp"));
     assertFalse(PSEditorHostRedirect.isRetiredSchedulerAdminJsp("/ui/admin-scheduledtask.jsp"));
     assertFalse(PSEditorHostRedirect.isRetiredSchedulerAdminJsp("/cm/app/tasklogs.jsp"));
     assertFalse(PSEditorHostRedirect.isRetiredSchedulerAdminJsp(null));

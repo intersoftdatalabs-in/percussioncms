@@ -304,7 +304,10 @@ public class PSWebUiSpaFallbackFilterTest {
       "DeleteAllTaskLogWarning.jsp",
       "NoTaskLogSelectionWarning.jsp",
       "TaskNotificationEditor.jsp",
-      "TaskNotificationList.jsp"
+      "TaskNotificationList.jsp",
+      "console.jsp",
+      "console.faces",
+      "index.jsp"
     };
     for (String page : pages) {
       assertEquals(
@@ -338,17 +341,15 @@ public class PSWebUiSpaFallbackFilterTest {
           PSWebUiSpaFallbackFilter.isRetiredSchedulerAdminJsp(
               ("/ui/admin/tools/" + tool).toLowerCase()));
     }
-    // Kept: command console, index, and the AdminAuthentication include still
-    // pass through (null = no redirect). #8176 retired the last two tools.
+    // Kept: the AdminAuthentication shared include still passes through
+    // (null = no redirect). #8175 retired console/index (see pages[] above);
+    // #8176 retired the ConvertVariant/RxFix tools (see tools[] above).
     assertNull(
         PSWebUiSpaFallbackFilter.buildRetiredJspRedirectLocation(
-            "/ui/admin/console.faces", null));
-    assertNull(
-        PSWebUiSpaFallbackFilter.buildRetiredJspRedirectLocation(
-            "/ui/admin/index.jsp", null));
+            "/ui/admin/AdminAuthentication.jsp", null));
     assertFalse(
-        PSWebUiSpaFallbackFilter.isRetiredSchedulerAdminJsp("/ui/admin/console.faces"));
-    assertFalse(PSWebUiSpaFallbackFilter.isRetiredSchedulerAdminJsp("/ui/admin/index.jsp"));
+        PSWebUiSpaFallbackFilter.isRetiredSchedulerAdminJsp(
+            "/ui/admin/AdminAuthentication.jsp"));
     assertFalse(PSWebUiSpaFallbackFilter.isRetiredSchedulerAdminJsp(null));
   }
 

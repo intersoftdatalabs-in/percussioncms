@@ -219,17 +219,20 @@ public final class PSEditorHostRedirect {
 
   /**
    * True when {@code lowerPath} is a retired scheduler-console JSF bookmark (#6140, #6160,
-   * FR-002): one of the deleted {@code ui/admin/*.jsp} scheduler pages ({@code ScheduledTask},
-   * {@code ScheduledTaskList}, {@code RemoveConfirmation}, {@code TaskLogs}, {@code
-   * DeleteAllTaskLogWarning}, {@code NoTaskLogSelectionWarning}, {@code TaskNotificationEditor},
-   * {@code TaskNotificationList}, {@code TaskDetailLog} — the last replaced by the TaskLogs
-   * per-row detail affordance in #6160) or the deleted {@code
-   * ui/admin/tools/ConsistencyChecker*} trio, in either the {@code .jsp} or the {@code .faces}
-   * spelling (JSF views bookmark as {@code .faces}).
+   * #8175, FR-002): one of the deleted {@code ui/admin/*.jsp} scheduler pages ({@code
+   * ScheduledTask}, {@code ScheduledTaskList}, {@code RemoveConfirmation}, {@code TaskLogs},
+   * {@code DeleteAllTaskLogWarning}, {@code NoTaskLogSelectionWarning}, {@code
+   * TaskNotificationEditor}, {@code TaskNotificationList}, {@code TaskDetailLog} — the last
+   * replaced by the TaskLogs per-row detail affordance in #6160), the retired {@code console} /
+   * {@code index} command-console hosts (React Server Console panel owns the surface in #8175),
+   * or the deleted {@code ui/admin/tools/ConsistencyChecker*} trio, in either the {@code .jsp}
+   * or the {@code .faces} spelling (JSF views bookmark as {@code .faces}).
    *
-   * <p>Kept pages ({@code console}, {@code index}, {@code AdminAuthentication}) return false: the
-   * command console owns {@code console.jsp} (React Server Console, #8175) and {@code index}. Both
-   * former tool survivors — {@code ConvertVariant*} and {@code RxFix*} — are retired as of #8176
+   * <p>Kept pages ({@code AdminAuthentication}) return false: it is an auth
+   * include (not a bookmark), still shipped as a shared include. Retired: the
+   * {@code console} / {@code index} command-console hosts (React Server Console
+   * panel owns the surface in #8175) and the former tool survivors —
+   * {@code ConvertVariant*} and {@code RxFix*} — retired as of #8176
    * (React Admin &rarr; System Tools).
    *
    * @param lowerPath already lower-cased webapp path; may be null
@@ -248,6 +251,8 @@ public final class PSEditorHostRedirect {
         || isRetiredSchedulerAdminFile(lowerPath, "notasklogselectionwarning")
         || isRetiredSchedulerAdminFile(lowerPath, "tasknotificationeditor")
         || isRetiredSchedulerAdminFile(lowerPath, "tasknotificationlist")
+        || isRetiredSchedulerAdminFile(lowerPath, "console")
+        || isRetiredSchedulerAdminFile(lowerPath, "index")
         || isRetiredSchedulerAdminTool(lowerPath, "consistencychecker")
         || isRetiredSchedulerAdminTool(lowerPath, "consistencycheckerreport")
         || isRetiredSchedulerAdminTool(lowerPath, "consistencycheckerreview")
