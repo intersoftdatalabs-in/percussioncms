@@ -1493,6 +1493,125 @@ class PipelinesAdaptorTest {
   }
 
   @Test
+  void putHttpBackendTank_writeMethodPromotesQueryResourceToUpdate() throws Exception {
+    PSApplicationSummary sum = summary(7, "sys_cmpDocuments", "docs", true, "r", false, false);
+    IPSPipelineIrService ir = mock(IPSPipelineIrService.class);
+    PipelineIrDocument imported = new PipelineIrDocument();
+    imported.setSource(PipelineIrDocument.SOURCE_CLASSIC_IMPORT);
+    imported.getApp().setName("sys_cmpDocuments");
+    PipelineResourceIr queryResource = new PipelineResourceIr();
+    queryResource.setName("items");
+    queryResource.setKind(PipelineResourceIr.KIND_QUERY);
+    imported.getResources().add(queryResource);
+    when(ir.load("sys_cmpDocuments")).thenReturn(Optional.of(imported));
+
+    PipelinesAdaptor adaptor =
+        new PipelinesAdaptor(
+            tok -> new PSApplicationSummary[] {sum},
+            () -> mock(IPSPipelineRuntimeService.class),
+            () -> ir,
+            (name, tok) -> mock(PSApplication.class),
+            () -> true,
+            noopLifecycle(),
+            (name, tok) -> detailNamed(name, true),
+            null);
+
+    try (MockedStatic<PSSecurityFilter> security = mockStatic(PSSecurityFilter.class)) {
+      stubCurrentRequest(security);
+      PipelineHttpBackendTank body = new PipelineHttpBackendTank();
+      body.setAdapterType("HTTP");
+      body.setUrl(PSPipelineHttpUrl.BUNDLED_FIXTURE_URL);
+      body.setHttpMethod("post");
+      PipelineHttpBackendTank saved =
+          adaptor.putHttpBackendTank(
+              URI.create("http://localhost/"), "sys_cmpDocuments", "items", body);
+      // Write method is normalized on the wire contract and promotes update intent.
+      assertEquals("POST", saved.getHttpMethod());
+      ArgumentCaptor<PipelineIrDocument> cap = ArgumentCaptor.forClass(PipelineIrDocument.class);
+      verify(ir).save(cap.capture());
+      PipelineResourceIr persisted = cap.getValue().findResource("items");
+      assertEquals(PipelineResourceIr.KIND_UPDATE, persisted.getKind());
+      assertEquals("POST", persisted.getStages().getBackendTank().getHttpMethod());
+    }
+  }
+
+  @Test
+  void putHttpBackendTank_getMethodOnUpdateResourceFailsClosed() throws Exception {
+    PSApplicationSummary sum = summary(7, "sys_cmpDocuments", "docs", true, "r", false, false);
+    IPSPipelineIrService ir = mock(IPSPipelineIrService.class);
+    PipelineIrDocument imported = new PipelineIrDocument();
+    imported.setSource(PipelineIrDocument.SOURCE_NATIVE);
+    imported.getApp().setName("sys_cmpDocuments");
+    PipelineResourceIr updateResource = new PipelineResourceIr();
+    updateResource.setName("items");
+    updateResource.setKind(PipelineResourceIr.KIND_UPDATE);
+    imported.getResources().add(updateResource);
+    when(ir.load("sys_cmpDocuments")).thenReturn(Optional.of(imported));
+
+    PipelinesAdaptor adaptor =
+        new PipelinesAdaptor(
+            tok -> new PSApplicationSummary[] {sum},
+            () -> mock(IPSPipelineRuntimeService.class),
+            () -> ir,
+            (name, tok) -> mock(PSApplication.class),
+            () -> true,
+            noopLifecycle(),
+            (name, tok) -> detailNamed(name, true),
+            null);
+
+    try (MockedStatic<PSSecurityFilter> security = mockStatic(PSSecurityFilter.class)) {
+      stubCurrentRequest(security);
+      PipelineHttpBackendTank body = new PipelineHttpBackendTank();
+      body.setAdapterType("HTTP");
+      body.setUrl(PSPipelineHttpUrl.BUNDLED_FIXTURE_URL);
+      body.setHttpMethod("GET");
+      WebApplicationException ex =
+          assertThrows(
+              WebApplicationException.class,
+              () ->
+                  adaptor.putHttpBackendTank(
+                      URI.create("http://localhost/"), "sys_cmpDocuments", "items", body));
+      assertEquals(400, ex.getResponse().getStatus());
+      assertTrue(ex.getMessage().contains("GET"), ex.getMessage());
+      assertTrue(ex.getMessage().contains("UPDATE"), ex.getMessage());
+      verify(ir, never()).save(any());
+    }
+  }
+
+  @Test
+  void putHttpBackendTank_rejectsUnsupportedHttpMethod() throws Exception {
+    PSApplicationSummary sum = summary(7, "sys_cmpDocuments", "docs", true, "r", false, false);
+    IPSPipelineIrService ir = mock(IPSPipelineIrService.class);
+    PipelinesAdaptor adaptor =
+        new PipelinesAdaptor(
+            tok -> new PSApplicationSummary[] {sum},
+            () -> mock(IPSPipelineRuntimeService.class),
+            () -> ir,
+            (name, tok) -> mock(PSApplication.class),
+            () -> true,
+            noopLifecycle(),
+            (name, tok) -> detailNamed(name, true),
+            null);
+
+    try (MockedStatic<PSSecurityFilter> security = mockStatic(PSSecurityFilter.class)) {
+      stubCurrentRequest(security);
+      PipelineHttpBackendTank body = new PipelineHttpBackendTank();
+      body.setAdapterType("HTTP");
+      body.setUrl(PSPipelineHttpUrl.BUNDLED_FIXTURE_URL);
+      body.setHttpMethod("TRACE");
+      WebApplicationException ex =
+          assertThrows(
+              WebApplicationException.class,
+              () ->
+                  adaptor.putHttpBackendTank(
+                      URI.create("http://localhost/"), "sys_cmpDocuments", "items", body));
+      assertEquals(400, ex.getResponse().getStatus());
+      assertTrue(ex.getMessage().contains("httpMethod"), ex.getMessage());
+      verify(ir, never()).save(any());
+    }
+  }
+
+  @Test
   void requireValidResponsePath_blankKeepsWholeDocumentHeuristic()
       throws PSPipelineIrException {
     assertNull(PipelinesAdaptor.requireValidResponsePath(null));
@@ -2616,10 +2735,37 @@ class PipelinesAdaptorTest {
   }
 
   @Test
-  void putUpdater_rejectsHttpBackedQueryResourceWithoutPromoting() throws Exception {
-    // An HTTP-backed QUERY resource must not be promoted: the runtime rejects
-    // HTTP-backed UPDATE resources outright, so promotion would convert a working
-    // query resource into an unexecutable one (Codex P2 on #7510).
+  void putUpdater_promotesHttpBackedQueryResourceToUpdate() throws Exception {
+    // Parent #1690: HTTP-backed tanks now execute UPDATE resources through the HTTP mutation
+    // path, so saving an updater policy promotes the scaffolded QUERY resource exactly like its
+    // SQL sibling instead of failing closed.
+    IPSPipelineIrService ir = mock(IPSPipelineIrService.class);
+    PipelineIrDocument doc = httpBackedQueryDoc();
+    doc.findResource("orders").getStages().getBackendTank().setHttpMethod("POST");
+    when(ir.load("sys_cmpDocuments")).thenReturn(Optional.of(doc));
+    PipelinesAdaptor adaptor = updaterAdaptor(ir);
+
+    try (MockedStatic<PSSecurityFilter> security = mockStatic(PSSecurityFilter.class)) {
+      stubCurrentRequest(security);
+      PipelineUpdater body = new PipelineUpdater();
+      body.setAllowUpdate(Boolean.TRUE);
+      PipelineUpdater saved =
+          adaptor.putUpdater(
+              URI.create("http://localhost/"), "sys_cmpDocuments", "orders", body);
+      assertTrue(saved.getAllowUpdate());
+      ArgumentCaptor<PipelineIrDocument> cap = ArgumentCaptor.forClass(PipelineIrDocument.class);
+      verify(ir).save(cap.capture());
+      PipelineResourceIr persisted = cap.getValue().findResource("orders");
+      assertEquals(PipelineResourceIr.KIND_UPDATE, persisted.getKind());
+      assertTrue(persisted.getStages().getUpdater().isPresent());
+      assertTrue(persisted.getStages().getBackendTank().isHttpAdapter());
+    }
+  }
+
+  @Test
+  void putUpdater_rejectsHttpBackedGetTankWithoutPromoting() throws Exception {
+    // An HTTP QUERY tank that still declares GET cannot become an UPDATE resource: the runtime
+    // mutates only through a write method, so promoting would break a working query resource.
     IPSPipelineIrService ir = mock(IPSPipelineIrService.class);
     when(ir.load("sys_cmpDocuments")).thenReturn(Optional.of(httpBackedQueryDoc()));
     PipelinesAdaptor adaptor = updaterAdaptor(ir);
@@ -2635,7 +2781,7 @@ class PipelinesAdaptorTest {
                   adaptor.putUpdater(
                       URI.create("http://localhost/"), "sys_cmpDocuments", "orders", body));
       assertEquals(400, ex.getResponse().getStatus());
-      assertTrue(ex.getMessage().contains("HTTP-backed"));
+      assertTrue(ex.getMessage().contains("write method"), ex.getMessage());
       verify(ir, never()).save(any());
     }
   }
@@ -2936,6 +3082,35 @@ class PipelinesAdaptorTest {
       assertTrue(ex.getMessage().contains("HTTP-backed"));
       assertEquals(
           PipelineResourceIr.KIND_QUERY, nativeDoc.findResource("lookup").getKind());
+      verify(ir, never()).save(any());
+    }
+  }
+
+  @Test
+  void putTransactionMode_rejectsHttpBackedWriteMethodResource() throws Exception {
+    // HTTP mutations are single outbound calls: SQL transaction scope is dead data even when
+    // the tank itself can execute writes.
+    IPSPipelineIrService ir = mock(IPSPipelineIrService.class);
+    PipelineIrDocument nativeDoc = httpBackedQueryDoc();
+    nativeDoc.findResource("orders").setName("lookup");
+    nativeDoc.findResource("lookup").setKind(PipelineResourceIr.KIND_UPDATE);
+    nativeDoc.findResource("lookup").getStages().getBackendTank().setHttpMethod("POST");
+    when(ir.load("sys_cmpDocuments")).thenReturn(Optional.of(nativeDoc));
+    PipelinesAdaptor adaptor = updaterAdaptor(ir);
+
+    try (MockedStatic<PSSecurityFilter> security = mockStatic(PSSecurityFilter.class)) {
+      stubCurrentRequest(security);
+      PipelineTransactionMode body = new PipelineTransactionMode();
+      body.setMode(PipelineTransactionMode.MODE_ALL);
+      WebApplicationException ex =
+          assertThrows(
+              WebApplicationException.class,
+              () ->
+                  adaptor.putTransactionMode(
+                      URI.create("http://localhost/"), "sys_cmpDocuments", "lookup", body));
+      assertEquals(400, ex.getResponse().getStatus());
+      assertTrue(ex.getMessage().contains("HTTP-backed"), ex.getMessage());
+      assertNull(nativeDoc.findResource("lookup").getTransactionMode());
       verify(ir, never()).save(any());
     }
   }

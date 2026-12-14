@@ -27,6 +27,7 @@ import com.percussion.services.pipeline.http.PSPipelineHttpAdapter;
 import com.percussion.services.pipeline.model.BackendTankStageIr;
 import com.percussion.services.pipeline.model.CacheStageIr;
 import com.percussion.services.pipeline.model.FilterGroupIr;
+import com.percussion.services.pipeline.model.HttpMutationResult;
 import com.percussion.services.pipeline.model.PagerSortIr;
 import com.percussion.services.pipeline.model.PipelineBinaryPayload;
 import com.percussion.services.pipeline.model.PagerStageIr;
@@ -343,7 +344,7 @@ public class PSPipelineRuntimeService implements IPSPipelineRuntimeService {
     }
   }
 
-  /** Adapter dispatch: HTTP tank → SQL query → binary → mutation, else unsupported kind. */
+  /** Adapter dispatch: HTTP tank → query/HTTP mutation by kind → SQL query → binary → mutation. */
   private void executeAdapter(
       PipelineResourceIr resource,
       PipelineExecuteRequest req,
@@ -353,7 +354,11 @@ public class PSPipelineRuntimeService implements IPSPipelineRuntimeService {
     BackendTankStageIr tank =
         resource.getStages() != null ? resource.getStages().getBackendTank() : null;
     if (tank != null && tank.isHttpAdapter()) {
-      executeHttpQuery(resource, req, result, tank);
+      if (PipelineResourceIr.KIND_UPDATE.equals(resource.getKind())) {
+        executeHttpMutation(resource, req, result, tank);
+      } else {
+        executeHttpQuery(resource, req, result, tank);
+      }
       return;
     }
     executeStoreAdapter(resource, req, appName, result);
@@ -409,7 +414,34 @@ public class PSPipelineRuntimeService implements IPSPipelineRuntimeService {
         && resource.getKind() != null
         && !PipelineResourceIr.KIND_UNKNOWN.equals(resource.getKind())) {
       throw new PSPipelineIrException(
-          "HTTP datasource supports QUERY resources only in this slice");
+          "HTTP datasource supports QUERY resources only on the read path"
+              + " (UPDATE resources use the HTTP mutation path)");
+    }
+  }
+
+  /**
+   * HTTP-backed UPDATE execute (parent #1690): the HTTP adapter sends the configured write
+   * method with the JSON mutation body; the updater policy (and the request operation) is
+   * validated inside the adapter, exactly as the SQL mutation path validates it.
+   */
+  private void executeHttpMutation(
+      PipelineResourceIr resource,
+      PipelineExecuteRequest req,
+      PipelineExecuteResult result,
+      BackendTankStageIr tank)
+      throws PSPipelineIrException {
+    HttpMutationResult mutation = httpAdapter.mutate(resource, req);
+    result.setOperation("http-" + mutation.getOperation());
+    result.setKind(PipelineResourceIr.KIND_UPDATE);
+    result.setAffectedRows(mutation.getAffectedRows());
+    result.setRowCount(0);
+    result.getMeta().put("adapterType", BackendTankStageIr.ADAPTER_HTTP);
+    result.getMeta().put("httpUrl", tank.getUrl());
+    result.getMeta().put("httpMethod", mutation.getMethod());
+    result.getMeta().put("httpStatus", mutation.getStatusCode());
+    result.getMeta().put("transactionMode", "none");
+    if (mutation.isFixtureResolved()) {
+      result.getMeta().put("httpFixtureResolved", Boolean.TRUE);
     }
   }
 

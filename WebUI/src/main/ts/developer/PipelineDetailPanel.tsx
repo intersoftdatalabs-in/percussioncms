@@ -467,6 +467,21 @@ function parseExecuteBody(raw: string):
   }
 }
 
+/**
+ * Normalize an HTTP tank method for the method selector (parent #1690): GET defaults for a
+ * missing/blank value (legacy tanks), anything case-varied maps to its upper-case form so the
+ * select shows the stored method instead of silently reading GET.
+ */
+export const PIPELINE_HTTP_METHODS = ["GET", "POST", "PUT", "PATCH", "DELETE"] as const;
+
+export function normalizePipelineHttpMethod(method: string | null | undefined): string {
+  const raw = method == null ? "" : String(method).trim().toUpperCase();
+  if (!raw) {
+    return "GET";
+  }
+  return (PIPELINE_HTTP_METHODS as readonly string[]).includes(raw) ? raw : "GET";
+}
+
 function formatExecuteResult(result: PipelineExecuteResult): string {
   try {
     return JSON.stringify(result, null, 2);
@@ -546,6 +561,7 @@ function IrResourceCard({
   const joinCount = stages?.backendTank?.joinCount;
   const adapterType = stages?.backendTank?.adapterType;
   const httpUrl = stages?.backendTank?.url;
+  const httpMethod = normalizePipelineHttpMethod(stages?.backendTank?.httpMethod);
   const datasourceId = stages?.backendTank?.datasourceId;
   const resultPages = inspectResultPages(resource);
   const stageLabels = resultPages.length > 0 ? [...present, "resultPages"] : present;
@@ -630,7 +646,7 @@ function IrResourceCard({
             <dt>{DEV_MSG.PIPE_HTTP_ADAPTER}</dt>
             <dd style={{ margin: 0, ...monoCell }} data-testid={`developer-pipe-ir-adapter-${index}`}>
               {adapterType}
-              {httpUrl ? ` · ${httpUrl}` : ""}
+              {httpUrl ? ` · ${httpMethod} ${httpUrl}` : ""}
               {datasourceId ? ` · ds:${datasourceId}` : ""}
             </dd>
           </>
@@ -780,6 +796,7 @@ type ProblemsState =
 
 interface PipelineDraftSnapshot {
   httpAdapter: string;
+  httpMethod: string;
   httpUrl: string;
   httpHeadersText: string;
   httpParamsText: string;
@@ -855,6 +872,7 @@ export function PipelineDetailPanel({
   const [irError, setIrError] = useState<string | null>(null);
   const [irLoading, setIrLoading] = useState(true);
   const [httpAdapter, setHttpAdapter] = useState("HTTP");
+  const [httpMethod, setHttpMethod] = useState("GET");
   const [httpUrl, setHttpUrl] = useState("http://127.0.0.1/pipeline-http-fixture");
   const [httpHeadersText, setHttpHeadersText] = useState("");
   const [httpParamsText, setHttpParamsText] = useState("");
@@ -997,6 +1015,7 @@ export function PipelineDetailPanel({
     setIrError(null);
     setIrLoading(true);
     setHttpAdapter("HTTP");
+    setHttpMethod("GET");
     setHttpUrl("http://127.0.0.1/pipeline-http-fixture");
     setHttpBusy(false);
     setHttpError(null);
@@ -1118,6 +1137,7 @@ export function PipelineDetailPanel({
           if (tank?.url) {
             setHttpUrl(tank.url);
             if (tank.adapterType) setHttpAdapter(tank.adapterType);
+            setHttpMethod(normalizePipelineHttpMethod(tank.httpMethod));
             setHttpHeadersText(formatNameValueLines(tank.httpHeaders ?? null, ":"));
             setHttpParamsText(formatNameValueLines(tank.httpParams ?? null, "="));
             setResponsePath(tank.responsePath?.trim() || "");
@@ -1184,9 +1204,11 @@ export function PipelineDetailPanel({
     const storedHeaders = formatNameValueLines(storedTank?.httpHeaders ?? null, ":");
     const storedParams = formatNameValueLines(storedTank?.httpParams ?? null, "=");
     const storedPath = storedTank?.responsePath?.trim() || "";
+    const storedMethod = normalizePipelineHttpMethod(storedTank?.httpMethod);
     setHttpHeadersText((current) => (current === storedHeaders ? current : storedHeaders));
     setHttpParamsText((current) => (current === storedParams ? current : storedParams));
     setResponsePath((current) => (current === storedPath ? current : storedPath));
+    setHttpMethod((current) => (current === storedMethod ? current : storedMethod));
   }, [ir, resourceName]);
 
   useEffect(() => {
@@ -1988,7 +2010,7 @@ export function PipelineDetailPanel({
       const saved = await putHttpBackendTank(idOrName, resource, {
         adapterType: httpAdapter.trim() || "HTTP",
         url,
-        httpMethod: "GET",
+        httpMethod,
         httpHeaders: parsedHeaders.entries,
         httpParams: parsedParams.entries,
         responsePath: responsePath.trim(),
@@ -1996,6 +2018,7 @@ export function PipelineDetailPanel({
       if (!mountedRef.current) return false;
       if (saved.url) setHttpUrl(saved.url);
       if (saved.adapterType) setHttpAdapter(saved.adapterType);
+      setHttpMethod(normalizePipelineHttpMethod(saved.httpMethod));
       setHttpHeadersText(formatNameValueLines(saved.httpHeaders ?? null, ":"));
       setHttpParamsText(formatNameValueLines(saved.httpParams ?? null, "="));
       setResponsePath(saved.responsePath?.trim() || "");
@@ -2004,6 +2027,7 @@ export function PipelineDetailPanel({
         draftSnapshotRef.current = {
           ...draftSnapshotRef.current,
           httpAdapter: saved.adapterType || httpAdapter,
+          httpMethod: normalizePipelineHttpMethod(saved.httpMethod),
           httpUrl: saved.url || httpUrl,
           httpHeadersText: formatNameValueLines(saved.httpHeaders ?? null, ":"),
           httpParamsText: formatNameValueLines(saved.httpParams ?? null, "="),
@@ -2898,6 +2922,7 @@ export function PipelineDetailPanel({
   function captureDraftSnapshot(): PipelineDraftSnapshot {
     return {
       httpAdapter,
+      httpMethod,
       httpUrl,
       httpHeadersText,
       httpParamsText,
@@ -2933,6 +2958,7 @@ export function PipelineDetailPanel({
   const httpDirty =
     snap != null &&
     (httpAdapter !== snap.httpAdapter ||
+      httpMethod !== snap.httpMethod ||
       httpUrl !== snap.httpUrl ||
       httpHeadersText !== snap.httpHeadersText ||
       httpParamsText !== snap.httpParamsText ||
@@ -3011,6 +3037,7 @@ export function PipelineDetailPanel({
     const savedSnap = draftSnapshotRef.current;
     if (savedSnap) {
       setHttpAdapter(savedSnap.httpAdapter);
+      setHttpMethod(savedSnap.httpMethod);
       setHttpUrl(savedSnap.httpUrl);
       setHttpHeadersText(savedSnap.httpHeadersText);
       setHttpParamsText(savedSnap.httpParamsText);
@@ -3540,6 +3567,28 @@ export function PipelineDetailPanel({
                   <option value="HTTP">{DEV_MSG.PIPE_HTTP_ADAPTER_HTTP}</option>
                   <option value="SQL">{DEV_MSG.PIPE_HTTP_ADAPTER_SQL}</option>
                 </select>
+              </div>
+              <div style={{ marginBottom: "12px" }}>
+                <label htmlFor="developer-pipe-http-method" style={fieldLabel}>
+                  {DEV_MSG.PIPE_HTTP_METHOD}
+                </label>
+                <select
+                  id="developer-pipe-http-method"
+                  data-testid="developer-pipe-http-method"
+                  value={httpMethod}
+                  onChange={(e) => setHttpMethod(e.target.value)}
+                  disabled={fieldsLocked || httpBusy}
+                  style={{ ...textInput, maxWidth: "240px" }}
+                >
+                  {PIPELINE_HTTP_METHODS.map((m) => (
+                    <option key={m} value={m}>
+                      {m}
+                    </option>
+                  ))}
+                </select>
+                <p style={{ color: catalogColors.muted, fontSize: "0.85rem" }}>
+                  {DEV_MSG.PIPE_HTTP_METHOD_HINT}
+                </p>
               </div>
               <div style={{ marginBottom: "12px" }}>
                 <label htmlFor="developer-pipe-http-url" style={fieldLabel}>

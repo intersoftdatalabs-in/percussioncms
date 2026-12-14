@@ -795,9 +795,10 @@ public class PipelinesAdaptor implements IPipelinesAdaptor {
       throw new WebApplicationException(
           e.getMessage() != null ? e.getMessage() : "Invalid HTTP datasource URL", 400);
     }
-    String method = tank.getHttpMethod();
-    if (StringUtils.isNotBlank(method) && !"GET".equalsIgnoreCase(method.trim())) {
-      throw new WebApplicationException("HTTP datasource supports GET only in this slice", 400);
+    String method = normalizeHttpTankMethod(tank.getHttpMethod());
+    if (method == null) {
+      throw new WebApplicationException(
+          "httpMethod must be GET, POST, PUT, PATCH, or DELETE (HTTP datasource)", 400);
     }
     Map<String, String> headers = requireValidHttpHeaders(tank.getHttpHeaders());
     Map<String, String> params = requireValidHttpParams(tank.getHttpParams());
@@ -840,6 +841,11 @@ public class PipelinesAdaptor implements IPipelinesAdaptor {
           || PipelineResourceIr.KIND_UNKNOWN.equals(resource.getKind())) {
         resource.setKind(PipelineResourceIr.KIND_QUERY);
       }
+      // Method/kind coupling (parent #1690): a write method is the caller's explicit declaration
+      // of update intent, so a scaffolded QUERY resource is promoted to UPDATE (same rule as
+      // saving the updater policy). GET on an UPDATE resource fails closed instead of silently
+      // keeping a read method the runtime refuses to mutate with.
+      applyHttpMethodKindCoupling(resource, method);
       PipelineStagesIr stages =
           resource.getStages() != null ? resource.getStages() : new PipelineStagesIr();
       BackendTankStageIr backend =
@@ -847,7 +853,7 @@ public class PipelinesAdaptor implements IPipelinesAdaptor {
       backend.setPresent(true);
       backend.setAdapterType(BackendTankStageIr.ADAPTER_HTTP);
       backend.setUrl(tank.getUrl().trim());
-      backend.setHttpMethod(StringUtils.isBlank(method) ? "GET" : method.trim().toUpperCase(Locale.ROOT));
+      backend.setHttpMethod(method);
       backend.setHttpHeaders(headers);
       backend.setHttpParams(params);
       backend.setResponsePath(responsePath);
@@ -870,6 +876,55 @@ public class PipelinesAdaptor implements IPipelinesAdaptor {
         throw new WebApplicationException("Pipeline application or resource not found", 404);
       }
       throw new WebApplicationException(msg, 400);
+    }
+  }
+
+  /**
+   * Normalize the operator HTTP tank method. Blank keeps the historical GET default; anything
+   * outside GET / POST / PUT / PATCH / DELETE returns {@code null} so the caller fails closed
+   * with a named 400. Write methods are the HTTP UPDATE authoring contract (parent #1690).
+   */
+  static String normalizeHttpTankMethod(String httpMethod) {
+    if (StringUtils.isBlank(httpMethod)) {
+      return "GET";
+    }
+    String method = httpMethod.trim().toUpperCase(Locale.ROOT);
+    if ("GET".equals(method) || PSPipelineHttpAdapter.isHttpWriteMethod(method)) {
+      return method;
+    }
+    return null;
+  }
+
+  /**
+   * Couple the persisted tank method to the resource kind: a write method promotes a scaffolded
+   * QUERY/UNKNOWN resource to UPDATE; GET on an already-UPDATE resource fails closed with 400
+   * (the runtime mutates only through a write method, so a GET UPDATE resource would be stored
+   * but unexecutable — the #7510 class of no-effect success).
+   */
+  static void applyHttpMethodKindCoupling(PipelineResourceIr resource, String method) {
+    if (resource == null || method == null) {
+      return;
+    }
+    if (PSPipelineHttpAdapter.isHttpWriteMethod(method)) {
+      if (resource.getKind() == null
+          || PipelineResourceIr.KIND_UNKNOWN.equals(resource.getKind())
+          || PipelineResourceIr.KIND_QUERY.equals(resource.getKind())) {
+        resource.setKind(PipelineResourceIr.KIND_UPDATE);
+        return;
+      }
+      if (!PipelineResourceIr.KIND_UPDATE.equals(resource.getKind())) {
+        String found = resource.getKind();
+        throw new WebApplicationException(
+            "HTTP write method applies to QUERY or UPDATE resources only"
+                + " (found " + found + ")",
+            400);
+      }
+      return;
+    }
+    if (PipelineResourceIr.KIND_UPDATE.equals(resource.getKind())) {
+      throw new WebApplicationException(
+          "HTTP method GET cannot serve an UPDATE resource; use POST, PUT, PATCH, or DELETE",
+          400);
     }
   }
 
@@ -1497,7 +1552,7 @@ public class PipelinesAdaptor implements IPipelinesAdaptor {
   }
 
   /**
-   * Finds the update-kind resource backing updater persist, creating it when absent.
+   * Finds the update-kind resource backing update-scoped persist, creating it when absent.
    *
    * <p>A {@code QUERY} kind is promoted to {@code UPDATE} here: the sibling Developer-chrome
    * editors (mapper, filter, result page) scaffold fresh resources as {@code QUERY}, and the
@@ -1507,10 +1562,11 @@ public class PipelinesAdaptor implements IPipelinesAdaptor {
    * the no-effect success #7464 guarded against). {@code BINARY} and {@code CONTENT_EDITOR}
    * kinds are left untouched for the call-site guards to reject with 400.
    *
-   * <p>An HTTP-backed tank fails closed with 400 instead of promoting: the runtime rejects
-   * HTTP-backed resources whose kind is {@code UPDATE} ("HTTP datasource supports QUERY
-   * resources only in this slice"), so promoting one would convert a working query resource
-   * into a resource the runtime refuses outright.
+   * <p>HTTP-backed tanks promote at most to a state the runtime can serve (parent #1690): the
+   * tank must already declare a write method (POST / PUT / PATCH / DELETE) before an updater
+   * policy is saved on it. Promoting a GET/unset HTTP tank would convert a working query
+   * resource into an UPDATE resource the runtime refuses to mutate (the same no-effect class as
+   * #7464), so that combination fails closed with 400 instead.
    */
   private static PipelineResourceIr findOrCreateUpdateResource(
       PipelineIrDocument doc, String safeResource) {
@@ -1521,10 +1577,12 @@ public class PipelinesAdaptor implements IPipelinesAdaptor {
       resource.setKind(PipelineResourceIr.KIND_UPDATE);
       doc.getResources().add(resource);
     }
-    if (hasHttpBackendTank(resource)) {
+    if (hasHttpBackendTank(resource)
+        && !PSPipelineHttpAdapter.isHttpWriteMethod(
+            resource.getStages().getBackendTank().getHttpMethod())) {
       throw new WebApplicationException(
-          "Update-scoped persist is not supported on HTTP-backed resources"
-              + " (HTTP datasource supports QUERY resources only in this slice)",
+          "HTTP-backed resources need a write method (POST, PUT, PATCH, or DELETE)"
+              + " on the HTTP datasource before saving an update policy",
           400);
     }
     if (resource.getKind() == null
@@ -1536,8 +1594,9 @@ public class PipelinesAdaptor implements IPipelinesAdaptor {
   }
 
   /**
-   * True when the resource carries an HTTP/REST backend tank — mirrors the runtime execute
-   * branch, which serves such tanks on the query path only.
+   * True when the resource carries an HTTP/REST backend tank. Used by the transaction-mode guard:
+   * HTTP mutations are single outbound calls, so SQL transaction semantics never apply (parent
+   * #1690 — the runtime serves these resources through the HTTP mutation path).
    */
   private static boolean hasHttpBackendTank(PipelineResourceIr resource) {
     if (resource == null || resource.getStages() == null) {
@@ -1706,6 +1765,7 @@ public class PipelinesAdaptor implements IPipelinesAdaptor {
     try {
       IPSPipelineIrService ir = irSupplier.get();
       PipelineIrDocument doc = loadOrImportPipelineDocument(ir, name, tok);
+      requireSqlBackedTransactionMode(doc, safeResource);
       PipelineResourceIr resource = findOrCreateUpdateResource(doc, safeResource);
       requireUpdateKindForTransactionMode(resource);
       resource.setTransactionMode(mode);
@@ -1761,6 +1821,22 @@ public class PipelinesAdaptor implements IPipelinesAdaptor {
     if (resource == null || !PipelineResourceIr.KIND_UPDATE.equals(resource.getKind())) {
       throw new WebApplicationException(
           "Transaction mode applies to update-kind resources only", 400);
+    }
+  }
+
+  /**
+   * Guard: transaction scope applies to SQL-backed UPDATE resources only. An HTTP-backed UPDATE
+   * resource executes as a single outbound mutation call with no SQL transaction, so persisting a
+   * mode would be dead scope data (fail closed with a named 400 instead). Checked before kind
+   * promotion so a rejected save leaves the stored resource untouched.
+   */
+  private static void requireSqlBackedTransactionMode(
+      PipelineIrDocument doc, String safeResource) {
+    if (hasHttpBackendTank(doc.findResource(safeResource))) {
+      throw new WebApplicationException(
+          "Transaction mode applies to SQL-backed resources only"
+              + " (HTTP-backed resources are not transactional)",
+          400);
     }
   }
 

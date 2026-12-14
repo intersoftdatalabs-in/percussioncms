@@ -34,6 +34,7 @@ import com.percussion.services.pipeline.model.PipelineIrDocument;
 import com.percussion.services.pipeline.model.PipelineResourceIr;
 import com.percussion.services.pipeline.model.PipelineStagesIr;
 import com.percussion.services.pipeline.model.SelectorStageIr;
+import com.percussion.services.pipeline.model.UpdaterStageIr;
 import com.percussion.services.pipeline.sql.IPSPipelineSqlAdapter;
 import com.percussion.services.pipeline.sql.PSPipelineSqlPlan;
 import com.sun.net.httpserver.HttpServer;
@@ -248,6 +249,245 @@ class PSPipelineHttpAdapterTest {
   }
 
   @Test
+  @DisplayName("UPDATE + HTTP bundled fixture dispatches the mutation path")
+  void execute_httpUpdateFixture_dispatchesMutation() throws Exception {
+    IPSPipelineIrService ir = new PSPipelineIrService(tempDir);
+    PipelineIrDocument doc =
+        httpUpdateDoc("updApp", "orders", PSPipelineHttpUrl.BUNDLED_FIXTURE_URL, "POST");
+    ir.save(doc);
+
+    IPSPipelineRuntimeService runtime = new PSPipelineRuntimeService(ir, throwingSql());
+    PipelineExecuteRequest req = new PipelineExecuteRequest();
+    req.setOperation(PipelineExecuteRequest.OP_INSERT);
+    req.setRows(List.of(Map.of("sku", "A"), Map.of("sku", "B")));
+    PipelineExecuteResult result = runtime.execute("updApp", "orders", req);
+
+    assertEquals("http-insert", result.getOperation());
+    assertEquals(PipelineResourceIr.KIND_UPDATE, result.getKind());
+    assertEquals(2, result.getAffectedRows());
+    assertEquals(0, result.getRowCount());
+    assertEquals("POST", result.getMeta().get("httpMethod"));
+    assertEquals(200, result.getMeta().get("httpStatus"));
+    assertEquals(Boolean.TRUE, result.getMeta().get("httpFixtureResolved"));
+  }
+
+  @Test
+  @DisplayName("UPDATE + HTTP mutation body falls back to saved updater key columns")
+  void execute_httpUpdate_usesSavedKeyColumnsWhenRequestOmitsThem() throws Exception {
+    PipelineIrDocument doc =
+        httpUpdateDoc("keyUpd", "orders", PSPipelineHttpUrl.BUNDLED_FIXTURE_URL, "POST");
+    IPSPipelineRuntimeService runtime =
+        new PSPipelineRuntimeService(new PSPipelineIrService(tempDir), throwingSql());
+    PipelineExecuteRequest req = new PipelineExecuteRequest();
+    req.setOperation(PipelineExecuteRequest.OP_UPDATE);
+    req.setRows(List.of(Map.of("sku", "A", "name", "Renamed")));
+    String body =
+        PSPipelineHttpAdapter.mutationBody(
+            PipelineExecuteRequest.OP_UPDATE,
+            req,
+            PSPipelineHttpAdapter.resolveMutationKeyColumns(
+                doc.findResource("orders"), req));
+    assertTrue(body.contains("\"keyColumns\":[\"sku\"]"), body);
+
+    // Request keys win when present.
+    PipelineExecuteRequest explicit = new PipelineExecuteRequest();
+    explicit.setOperation(PipelineExecuteRequest.OP_UPDATE);
+    explicit.setKeyColumns(List.of("name"));
+    explicit.setRows(List.of(Map.of("sku", "A", "name", "Renamed")));
+    String explicitBody =
+        PSPipelineHttpAdapter.mutationBody(
+            PipelineExecuteRequest.OP_UPDATE,
+            explicit,
+            PSPipelineHttpAdapter.resolveMutationKeyColumns(
+                doc.findResource("orders"), explicit));
+    assertTrue(explicitBody.contains("\"keyColumns\":[\"name\"]"), explicitBody);
+
+    // The mutation still executes against the fixture with the saved policy keys.
+    PipelineExecuteResult result = runtime.execute(doc, doc.findResource("orders"), req);
+    assertEquals("http-update", result.getOperation());
+    assertEquals(1, result.getAffectedRows());
+  }
+
+  @Test
+  @DisplayName("UPDATE + HTTP loopback: configured method and mutation body reach the endpoint")
+  void execute_httpUpdateLoopback_sendsMethodAndBody() throws Exception {
+    HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+    server.setExecutor(Executors.newCachedThreadPool());
+    List<String> seenMethods = new ArrayList<>();
+    List<String> seenBodies = new ArrayList<>();
+    List<String> seenContentTypes = new ArrayList<>();
+    byte[] reply = "{\"affectedRows\":3}".getBytes(StandardCharsets.UTF_8);
+    server.createContext(
+        "/mutate",
+        exchange -> {
+          seenMethods.add(exchange.getRequestMethod());
+          seenBodies.add(
+              new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8));
+          seenContentTypes.add(
+              String.valueOf(exchange.getRequestHeaders().getFirst("Content-Type")));
+          exchange.getResponseHeaders().set("Content-Type", "application/json");
+          exchange.sendResponseHeaders(200, reply.length);
+          try (OutputStream os = exchange.getResponseBody()) {
+            os.write(reply);
+          }
+        });
+    server.start();
+    try {
+      String url = "http://127.0.0.1:" + server.getAddress().getPort() + "/mutate";
+      PipelineIrDocument doc = httpUpdateDoc("liveUpd", "orders", url, "patch");
+      PipelineExecuteRequest req = new PipelineExecuteRequest();
+      req.setOperation(PipelineExecuteRequest.OP_UPDATE);
+      req.setKeyColumns(List.of("sku"));
+      req.setRows(List.of(Map.of("sku", "A", "name", "Renamed")));
+
+      IPSPipelineRuntimeService runtime =
+          new PSPipelineRuntimeService(new PSPipelineIrService(tempDir), throwingSql());
+      PipelineExecuteResult result =
+          runtime.execute(doc, doc.findResource("orders"), req);
+
+      assertEquals("http-update", result.getOperation());
+      assertEquals(3, result.getAffectedRows(), "affectedRows from the endpoint body wins");
+      assertEquals("PATCH", result.getMeta().get("httpMethod"));
+      assertEquals(200, result.getMeta().get("httpStatus"));
+      assertFalse(Boolean.TRUE.equals(result.getMeta().get("httpFixtureResolved")));
+      assertEquals(List.of("PATCH"), seenMethods);
+      assertEquals(List.of("application/json"), seenContentTypes);
+      String body = seenBodies.get(0);
+      assertTrue(body.contains("\"operation\":\"update\""), body);
+      assertTrue(body.contains("\"keyColumns\":[\"sku\"]"), body);
+      assertTrue(body.contains("\"name\":\"Renamed\""), body);
+    } finally {
+      server.stop(0);
+    }
+  }
+
+  @Test
+  @DisplayName("UPDATE + HTTP unsafe URL fails closed before anything goes on the wire")
+  void execute_httpUpdate_rejectsUnsafeUrl() throws Exception {
+    PipelineIrDocument cloud =
+        httpUpdateDoc("cloudUpd", "orders", "https://erp.example/api/orders", "POST");
+    IPSPipelineRuntimeService runtime =
+        new PSPipelineRuntimeService(new PSPipelineIrService(tempDir), throwingSql());
+    PipelineExecuteRequest req = new PipelineExecuteRequest();
+    req.setOperation(PipelineExecuteRequest.OP_INSERT);
+    req.setRows(List.of(Map.of("sku", "A")));
+    PSPipelineIrException ex =
+        assertThrows(
+            PSPipelineIrException.class,
+            () -> runtime.execute(cloud, cloud.findResource("orders"), req));
+    assertTrue(ex.getMessage().toLowerCase().contains("loopback"), ex.getMessage());
+
+    PipelineIrDocument credentialed =
+        httpUpdateDoc(
+            "credUpd", "orders", "http://user:secret@127.0.0.1/orders", "POST");
+    PSPipelineIrException credentialEx =
+        assertThrows(
+            PSPipelineIrException.class,
+            () -> runtime.execute(credentialed, credentialed.findResource("orders"), req));
+    assertTrue(
+        credentialEx.getMessage().toLowerCase().contains("userinfo"),
+        credentialEx.getMessage());
+  }
+
+  @Test
+  @DisplayName("UPDATE + HTTP loopback non-2xx fails closed with the status")
+  void execute_httpUpdate_non2xxFailsClosed() throws Exception {
+    HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+    server.setExecutor(Executors.newCachedThreadPool());
+    server.createContext(
+        "/fail",
+        exchange -> {
+          exchange.getRequestBody().readAllBytes();
+          exchange.sendResponseHeaders(500, -1);
+          exchange.close();
+        });
+    server.start();
+    try {
+      String url = "http://127.0.0.1:" + server.getAddress().getPort() + "/fail";
+      PipelineIrDocument doc = httpUpdateDoc("failApp", "orders", url, "POST");
+      PipelineExecuteRequest req = new PipelineExecuteRequest();
+      req.setOperation(PipelineExecuteRequest.OP_INSERT);
+      req.setRows(List.of(Map.of("sku", "A")));
+      IPSPipelineRuntimeService runtime =
+          new PSPipelineRuntimeService(new PSPipelineIrService(tempDir), throwingSql());
+      PSPipelineIrException ex =
+          assertThrows(
+              PSPipelineIrException.class,
+              () -> runtime.execute(doc, doc.findResource("orders"), req));
+      assertTrue(ex.getMessage().contains("status 500"), ex.getMessage());
+    } finally {
+      server.stop(0);
+    }
+  }
+
+  @Test
+  @DisplayName("UPDATE + HTTP redirect is refused (open redirect / SSRF fail-closed)")
+  void execute_httpUpdate_refusesRedirect() throws Exception {
+    HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+    server.setExecutor(Executors.newCachedThreadPool());
+    server.createContext(
+        "/redir-mutate",
+        exchange -> {
+          exchange.getRequestBody().readAllBytes();
+          exchange.getResponseHeaders().add("Location", "http://example.com/evil");
+          exchange.sendResponseHeaders(302, -1);
+          exchange.close();
+        });
+    server.start();
+    try {
+      String url = "http://127.0.0.1:" + server.getAddress().getPort() + "/redir-mutate";
+      PipelineIrDocument doc = httpUpdateDoc("redirUpd", "orders", url, "POST");
+      PipelineExecuteRequest req = new PipelineExecuteRequest();
+      req.setOperation(PipelineExecuteRequest.OP_INSERT);
+      req.setRows(List.of(Map.of("sku", "A")));
+      IPSPipelineRuntimeService runtime =
+          new PSPipelineRuntimeService(new PSPipelineIrService(tempDir), throwingSql());
+      PSPipelineIrException ex =
+          assertThrows(
+              PSPipelineIrException.class,
+              () -> runtime.execute(doc, doc.findResource("orders"), req));
+      assertTrue(ex.getMessage().toLowerCase().contains("redirect"), ex.getMessage());
+    } finally {
+      server.stop(0);
+    }
+  }
+
+  @Test
+  @DisplayName("UPDATE + HTTP GET method fails closed (write method required)")
+  void execute_httpUpdate_requiresWriteMethod() throws Exception {
+    PipelineIrDocument doc =
+        httpUpdateDoc("getUpd", "orders", PSPipelineHttpUrl.BUNDLED_FIXTURE_URL, "GET");
+    IPSPipelineRuntimeService runtime =
+        new PSPipelineRuntimeService(new PSPipelineIrService(tempDir), throwingSql());
+    PipelineExecuteRequest req = new PipelineExecuteRequest();
+    req.setOperation(PipelineExecuteRequest.OP_INSERT);
+    req.setRows(List.of(Map.of("sku", "A")));
+    PSPipelineIrException ex =
+        assertThrows(
+            PSPipelineIrException.class,
+            () -> runtime.execute(doc, doc.findResource("orders"), req));
+    assertTrue(ex.getMessage().contains("write method"), ex.getMessage());
+  }
+
+  @Test
+  @DisplayName("UPDATE + HTTP honors the updater operation policy")
+  void execute_httpUpdate_operationPolicyFailsClosed() throws Exception {
+    PipelineIrDocument doc =
+        httpUpdateDoc("policyUpd", "orders", PSPipelineHttpUrl.BUNDLED_FIXTURE_URL, "POST");
+    doc.findResource("orders").getStages().getUpdater().setAllowUpdate(false);
+    IPSPipelineRuntimeService runtime =
+        new PSPipelineRuntimeService(new PSPipelineIrService(tempDir), throwingSql());
+    PipelineExecuteRequest req = new PipelineExecuteRequest();
+    req.setOperation(PipelineExecuteRequest.OP_UPDATE);
+    req.setRows(List.of(Map.of("sku", "A")));
+    PSPipelineIrException ex =
+        assertThrows(
+            PSPipelineIrException.class,
+            () -> runtime.execute(doc, doc.findResource("orders"), req));
+    assertTrue(ex.getMessage().contains("does not allow update"), ex.getMessage());
+  }
+
+  @Test
   @DisplayName("parseRows: object without rows becomes a document")
   void parseRows_singleObject() throws Exception {
     List<Map<String, Object>> rows = PSPipelineHttpAdapter.parseRows("{\"sku\":\"X\",\"name\":\"Y\"}");
@@ -385,6 +625,47 @@ class PSPipelineHttpAdapterTest {
     p.setRightKind("LITERAL");
     p.setRight(right);
     return p;
+  }
+
+  /**
+   * UPDATE resource backed by an HTTP tank (parent #1690): mapper columns plus an updater policy
+   * allowing insert/update/delete. Used by the HTTP mutation tests.
+   */
+  private static PipelineIrDocument httpUpdateDoc(
+      String app, String resource, String url, String method) {
+    PipelineIrDocument doc = new PipelineIrDocument();
+    doc.setSource(PipelineIrDocument.SOURCE_NATIVE);
+    doc.getApp().setName(app);
+    PipelineResourceIr res = new PipelineResourceIr();
+    res.setName(resource);
+    res.setKind(PipelineResourceIr.KIND_UPDATE);
+    PipelineStagesIr stages = new PipelineStagesIr();
+    BackendTankStageIr tank = new BackendTankStageIr();
+    tank.setPresent(true);
+    tank.setAdapterType(BackendTankStageIr.ADAPTER_HTTP);
+    tank.setUrl(url);
+    tank.setHttpMethod(method);
+    stages.setBackendTank(tank);
+    MapperStageIr mapper = new MapperStageIr();
+    mapper.setPresent(true);
+    MappingEntryIr sku = new MappingEntryIr();
+    sku.setDocumentField("sku");
+    sku.setBackend("sku");
+    MappingEntryIr name = new MappingEntryIr();
+    name.setDocumentField("name");
+    name.setBackend("name");
+    mapper.setMappings(List.of(sku, name));
+    stages.setMapper(mapper);
+    UpdaterStageIr updater = new UpdaterStageIr();
+    updater.setPresent(true);
+    updater.setAllowInsert(true);
+    updater.setAllowUpdate(true);
+    updater.setAllowDelete(true);
+    updater.setKeyColumns(new ArrayList<>(List.of("sku")));
+    stages.setUpdater(updater);
+    res.setStages(stages);
+    doc.getResources().add(res);
+    return doc;
   }
 
   private static PipelineIrDocument httpDoc(String app, String resource, String url) {

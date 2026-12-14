@@ -1,7 +1,7 @@
 ---
 id: admin-developer-pipelines
 title: Developer Pipelines
-description: Browse classic XML Applications, Admin start/stop, Admin enable/disable, Admin delete, pipe IR, OpenAPI from resources, HTTP datasource, JDBC datasource backend, nested filter groups, field mappings, webhook hooks, results paging, binary resource retrieve, HTML result pages or raw JSON/XML, request tracing, Test invoke, and Problems from Developer Pipelines chrome
+description: Browse classic XML Applications, Admin start/stop, Admin enable/disable, Admin delete, pipe IR, OpenAPI from resources, HTTP datasource (QUERY and HTTP UPDATE mutations), JDBC datasource backend, nested filter groups, field mappings, webhook hooks, results paging, binary resource retrieve, HTML result pages or raw JSON/XML, request tracing, Test invoke, and Problems from Developer Pipelines chrome
 version: "8.2"
 order: 51
 tags: [admin, developer, pipelines]
@@ -80,11 +80,16 @@ stays on `GET …/openapi`.
 **Admins** also get **HTTP datasource**, **JDBC datasource backend**, **nested filter groups**, **field mappings**, **HTTP webhook hooks**,
 **binary resource**, **result page (HTML)**, **request tracing**, **Test invoke**, and **Problems** on the same detail page:
 
-- **HTTP datasource** sets `adapterType=HTTP` and a **loopback / local fixture
-  URL** (default `http://127.0.0.1/pipeline-http-fixture`) on the selected
-  resource via `PUT /services/pipelines/{app}/resources/{resource}/backendTank`.
-  Cloud hosts, credentials in the URL, and non-http(s) schemes return **400**.
-  The same PUT also persists optional operator-configured **request headers**
+- **HTTP datasource** sets `adapterType=HTTP`, a **loopback / local fixture
+  URL** (default `http://127.0.0.1/pipeline-http-fixture`), and a **method** on
+  the selected resource via
+  `PUT /services/pipelines/{app}/resources/{resource}/backendTank`. Cloud hosts,
+  credentials in the URL, and non-http(s) schemes return **400**. **GET**
+  (default) serves a `QUERY` resource. **POST**, **PUT**, **PATCH**, or
+  **DELETE** declares update intent: a scaffolded `QUERY` resource is promoted
+  to `UPDATE` and Test invoke sends the update-policy operation to that URL
+  (see **HTTP UPDATE resources** below); saving GET on an `UPDATE` resource is
+  **400**. The same PUT also persists optional operator-configured **request headers**
   (one `Name: value` line each; credential and hop-by-hop names such as
   `Authorization` or `Cookie` return **400**), **query parameters** (one
   `Name=value` line each, URL-encoded at execute time), and a **response path**
@@ -162,10 +167,9 @@ stays on `GET …/openapi`.
   `UPDATE` (the mapper editor scaffolds fresh resources as `QUERY`, so the
   documented mapper-before-keys order works on one resource); persisting policy
   on a binary or content-editor resource is **400** naming the expected `UPDATE`
-  kind, as is policy on an HTTP-backed resource (the runtime serves HTTP
-  fixtures on the query path only, so promoting one would break Test invoke) —
-  the runtime enforces updater flags on the update path only, so such saves
-  would have no effect or a harmful effect. Typing a resource name with no matching native
+  kind. HTTP-backed resources promote the same way: with a write method on the
+  tank, the runtime serves them through the HTTP mutation path, so the policy
+  takes effect on execute (see **HTTP UPDATE resources**). Typing a resource name with no matching native
   resource resets the editor to the locked default (all flags off, key columns
   cleared), so a new resource is never created with permissions inherited from
   the previously viewed resource.
@@ -189,7 +193,8 @@ stays on `GET …/openapi`.
   commits each plan in its own transaction, and `all` shares one
   transaction so any failure rolls back every plan. Blank or unknown modes
   are **400**; binary, content-editor, and HTTP-backed resources are **400**
-  (scope on such a resource would be dead data or break its query reads),
+  (scope on such a resource would be dead data — an HTTP mutation is a single
+  outbound call with no SQL transaction),
   while a `QUERY` resource is promoted to `UPDATE` on save like the update
   policy above. The saved mode shows in the Pipe IR summary and drives execute-time batching. Saving never touches
   classic XML Applications.
@@ -208,9 +213,11 @@ stays on `GET …/openapi`.
   result rows are never shown on the trace. Disabling tracing clears last-trace.
 - **Test invoke** posts sample JSON (`params` / `rows`) to
   `POST /services/pipelines/{app}/resources/{resource}/execute` and shows the
-  structured execute result (or a clear error). HTTP tanks return mapped JSON
-  `rows` (for example `sku` / `name` from the bundled fixture) — not empty
-  invented data. **Test HTML** asks for `.html` so a bound result page merges
+  structured execute result (or a clear error). HTTP `QUERY` tanks return
+  mapped JSON `rows` (for example `sku` / `name` from the bundled fixture) — not
+  empty invented data. HTTP `UPDATE` tanks return the mutation outcome
+  (`"operation": "http-insert"` / `http-update` / `http-delete`, `affectedRows`,
+  and `httpMethod` / `httpStatus` metadata). **Test HTML** asks for `.html` so a bound result page merges
   those rows through XSL unless presentation is `none`. **Test JSON** / **Test
   XML** skip XSL. When webhook hooks are saved, the result includes real
   `preWebhookStatus` / `postWebhookStatus` and body snippets (for example
@@ -306,6 +313,36 @@ Integrator notes: [REST API — Pipelines](id:developer-rest).
 5. Execute uses the native pipeline IR runtime — it does **not** call classic
    `PSQueryHandler` / `PSUpdateHandler`. HTTP execute never leaves loopback /
    the bundled local fixture.
+
+## Product path — HTTP UPDATE resources
+
+1. As **Admin**, open an application detail page and enter a **resource** name
+   in **Test invoke** (data-set names are offered when present).
+2. In **HTTP datasource**, keep **Adapter** = **HTTP**, set **URL** to a
+   loopback address or the bundled fixture
+   `http://127.0.0.1/pipeline-http-fixture`, and choose a **Method**:
+   **POST**, **PUT**, **PATCH**, or **DELETE**. The method is the caller's
+   declaration of update intent, so a scaffolded `QUERY` resource becomes an
+   `UPDATE` resource (the saved method and kind show in the Pipe IR summary).
+   Cloud URLs, credentials, and a GET method on an existing `UPDATE` resource
+   fail closed with **400**.
+3. In **Update policy** (Processing & Data tab), allow the operations the
+   endpoint supports — for example **Allow inserts** — and save. The runtime
+   validates every execute request against this policy exactly like the SQL
+   mutation path.
+4. In **Test invoke**, post the mutation body, for example
+   `{"operation": "insert", "rows": [{"sku": "SKU-9", "name": "New row"}]}`
+   (`keyColumns` may be supplied; saved policy keys apply when omitted), and
+   choose **Invoke**. The execute result reports `"operation": "http-insert"`
+   and `affectedRows`; the configured method is sent to the URL with that JSON
+   body. The bundled local fixture answers writes synthetically (one affected
+   row per submitted row, no network), so the documented local path round-trips
+   without an external service. A disallowed operation is **400** naming the
+   blocked operation; a non-2xx endpoint response, a redirect, or an unsafe URL
+   fails closed with a clear error and no partial success is reported.
+5. An endpoint that answers `{"affectedRows": N}` supplies the count; otherwise
+   the submitted row count is reported. The URL allow-list, redirect refusal,
+   body cap, and header/parameter rules are the same as the HTTP `QUERY` path.
 
 ## Product path — JDBC datasource backend
 

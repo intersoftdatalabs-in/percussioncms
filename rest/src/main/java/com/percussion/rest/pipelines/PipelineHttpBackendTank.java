@@ -41,7 +41,10 @@ public class PipelineHttpBackendTank {
   /** Loopback or bundled local fixture URL. */
   private String url;
 
-  /** HTTP method; GET only in this slice. */
+  /**
+   * HTTP method. {@code GET} (default) serves QUERY resources; {@code POST}, {@code PUT}, {@code
+   * PATCH}, or {@code DELETE} serve UPDATE resources through the HTTP mutation path.
+   */
   private String httpMethod;
 
   /** Operator-configured request headers (credential and hop-by-hop names rejected). */
