@@ -1969,6 +1969,35 @@ export const EXPLORER_MSG = {
     "perc.ui.explorer@No field differences between the current revision and this revision",
   REVISIONS_RESTORE_VERIFY_COL_CURRENT: "perc.ui.explorer@Current",
   REVISIONS_RESTORE_VERIFY_COL_REVISION: "perc.ui.explorer@This revision",
+  /** Native SPA lifecycle panel (#8116, parent #4530). */
+  LIFECYCLE_PANEL_REGION: "perc.ui.explorer@Lifecycle analysis panel",
+  LIFECYCLE_TITLE: "perc.ui.explorer@Lifecycle Analysis",
+  LIFECYCLE_SELECT_ITEM:
+    "perc.ui.explorer@Select a content item to view its lifecycle analysis.",
+  LIFECYCLE_LOADING: "perc.ui.explorer@Loading lifecycle analysis…",
+  LIFECYCLE_ERROR: "perc.ui.explorer@Could not load lifecycle analysis",
+  LIFECYCLE_SECTION_REVISIONS: "perc.ui.explorer@Revisions",
+  LIFECYCLE_SECTION_WORKFLOW: "perc.ui.explorer@Workflow history",
+  LIFECYCLE_SECTION_PUBLISHING: "perc.ui.explorer@Publishing history",
+  LIFECYCLE_EMPTY_REVISIONS:
+    "perc.ui.explorer@No revisions are recorded for this item",
+  LIFECYCLE_COL_SERVER: "perc.ui.explorer@Server",
+  LIFECYCLE_COL_LOCATION: "perc.ui.explorer@Location",
+  LIFECYCLE_COL_OPERATION: "perc.ui.explorer@Operation",
+  /** Scrollable side-panels region (#8116, parent #4530). */
+  SIDE_PANELS_REGION: "perc.ui.explorer@Side panels",
+  LIFECYCLE_EMPTY_WORKFLOW:
+    "perc.ui.explorer@No workflow transitions are recorded for this item",
+  LIFECYCLE_EMPTY_PUBLISHING:
+    "perc.ui.explorer@This item has never been published",
+  /**
+   * Active Assembly table editor retirement (#8116, parent #4530): the
+   * IAMAIN-only {@code aa_table_editor} catalog action is retired from the
+   * Explorer catalog; dispatch keeps an explicit message instead of the
+   * generic unavailable stub for any stale reference that still arrives.
+   */
+  ACTION_AA_TABLE_RETIRED:
+    "perc.ui.explorer@Active Assembly Table Editor was retired. Open the item in Active Assembly instead.",
   CONFIRM_RESTORE_REVISION:
     "perc.ui.explorer@Restore this prior revision as the current revision?",
   CONFIRM_FLUSH_CACHE:

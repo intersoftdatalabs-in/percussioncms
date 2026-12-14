@@ -139,6 +139,7 @@ import {
 } from "./contentTypeChoices";
 import {
   isNewItemHostName,
+  isRetiredCatalogActionName,
   parseExplorerContentId,
 } from "./menuCatalogLoad";
 import { isRecyclingExplorerPath, resolveFolderPathFromSelection } from "./folderPath";
@@ -212,7 +213,12 @@ export const AA_PREVIEW_PARENT_NAMES = new Set([
   "item_assembly",
 ]);
 
-const AA_UNAVAILABLE_NAMES = new Set(["aa_table_editor"]);
+/**
+ * Retired catalog actions (#8116, parent #4530). The canonical set lives
+ * in menuCatalogLoad ({@code RETIRED_CATALOG_ACTION_NAMES}); dispatch
+ * keeps an explicit retired message for stale references instead of the
+ * old generic unavailable stub.
+ */
 
 const P1_PANEL_NAMES = new Set([
   "translate",
@@ -276,6 +282,8 @@ export interface ActionDispatchContext {
   onShowDependencies?: () => void;
   onShowRevisions?: (tab: "revisions" | "audit") => void;
   onShowPublishingHistory?: (item: PSPathItem) => void;
+  /** Native lifecycle panel (#8116, parent #4530). */
+  onShowLifecycleAnalysis?: (item: PSPathItem | null) => void;
   flushCache?: () => Promise<void>;
   resetNav?: () => Promise<void>;
   createCopy?: (itemId: string) => Promise<void>;
@@ -552,6 +560,15 @@ export function classifyAction(action: MenuAction): ActionKind {
   if (P1_REST_NAMES.has(name)) {
     return "rest";
   }
+  // Retired catalog actions first (#8116): the real aa_table_editor URL
+  // (../sys_action/checkoutaadoc.xml) matches the content-editor marker
+  // below, so name-based retirement must win over URL sniffing.
+  if (isRetiredCatalogActionName(action.name)) {
+    return "client";
+  }
+  if (name === "lifecycle_analysis") {
+    return "client";
+  }
   if (EDITOR_NAMES.has(name) || isContentEditorActionUrl(action.url)) {
     return "editor";
   }
@@ -560,12 +577,6 @@ export function classifyAction(action: MenuAction): ActionKind {
   }
   if (isSlotActionName(name)) {
     return "rest";
-  }
-  if (AA_UNAVAILABLE_NAMES.has(name)) {
-    return "unavailable";
-  }
-  if (name === "lifecycle_analysis") {
-    return "legacy-file";
   }
   if (isAssemblerPreviewUrl(action.url) || PREVIEW_PARENT_NAMES.has(name)) {
     return "rest";
@@ -3564,6 +3575,33 @@ async function handleAuditTrailAction(action: MenuAction, ctx: ActionDispatchCon
     return { kind: "client" };
 }
 
+/** Lifecycle-analysis panel (#8116, parent #4530). */
+async function handleLifecycleAnalysisAction(action: MenuAction, ctx: ActionDispatchContext, seen: DispatchSeen)
+: Promise<ActionDispatchResult | undefined> {
+  const { item, name } = seen;
+  if (!(name === "lifecycle_analysis")) {
+    return undefined;
+  }
+    // Open the panel (or its select-an-item hint) before the item guard,
+    // mirroring handleRevisionsAction — a folder or empty selection shows
+    // the hint, never a silent error-banner-only outcome.
+    ctx.onShowLifecycleAnalysis?.(item ?? null);
+    if (!item || isFolder(item) || parseExplorerContentId(item.id) == null) {
+      return { kind: "client", messageKey: EXPLORER_MSG.ACTION_NEEDS_ITEM };
+    }
+    return { kind: "client" };
+}
+
+/** Retired catalog action (#8116, parent #4530). */
+async function handleRetiredAction(action: MenuAction, ctx: ActionDispatchContext, seen: DispatchSeen)
+: Promise<ActionDispatchResult | undefined> {
+  const { name } = seen;
+  if (!(isRetiredCatalogActionName(name))) {
+    return undefined;
+  }
+    return { kind: "client", messageKey: EXPLORER_MSG.ACTION_AA_TABLE_RETIRED };
+}
+
 /** Publishing-history dialog. */
 async function handlePublishingHistoryAction(action: MenuAction, ctx: ActionDispatchContext, seen: DispatchSeen)
 : Promise<ActionDispatchResult | undefined> {
@@ -3956,6 +3994,8 @@ const DISPATCH_BRANCHES: readonly DispatchBranch[] = [
   handleRevisionsAction,
   handleAuditTrailAction,
   handlePublishingHistoryAction,
+  handleLifecycleAnalysisAction,
+  handleRetiredAction,
   handleFlushCacheAction,
   handleNavResetAction,
   handleApproveIncrementalAction,

@@ -260,6 +260,58 @@ export function mergeAaTemplateMenusIntoCatalog(
 }
 
 /**
+ * Catalog actions retired from the modern Explorer (#8116, parent #4530).
+ * {@code aa_table_editor} is an Active Assembly main-area (IAMAIN-only)
+ * entry with no SPA host; it is dropped from the catalog so the toolbar
+ * and context menu never offer a dead stub. Dispatch keeps an explicit
+ * retired message for stale references (see the dispatch guard in
+ * actionDispatch, which imports {@link RETIRED_CATALOG_ACTION_NAMES}).
+ */
+export const RETIRED_CATALOG_ACTION_NAMES: readonly string[] = [
+  "aa_table_editor",
+];
+
+/** Normalized key for retired-action compare (case/space/dash/underscore blind). */
+function retiredActionKey(name: string | undefined | null): string {
+  return (name ?? "").replace(/[\s_-]/g, "").toLowerCase();
+}
+
+/** True when the catalog name is a retired Explorer action. */
+export function isRetiredCatalogActionName(
+  name: string | undefined | null,
+): boolean {
+  const key = retiredActionKey(name);
+  return RETIRED_CATALOG_ACTION_NAMES.some(
+    (retired) => retiredActionKey(retired) === key,
+  );
+}
+
+/**
+ * Drop retired actions from a menu tree, recursively. Pure: returns a new
+ * tree and never mutates the input.
+ */
+export function removeRetiredCatalogActions(
+  tree: MenuAction[],
+): MenuAction[] {
+  const prune = (actions: MenuAction[]): MenuAction[] => {
+    const out: MenuAction[] = [];
+    for (const action of actions) {
+      if (isRetiredCatalogActionName(action?.name)) {
+        continue;
+      }
+      const children = action.children?.length
+        ? prune(action.children)
+        : action.children;
+      out.push(
+        children === action.children ? action : { ...action, children },
+      );
+    }
+    return out;
+  };
+  return prune(tree);
+}
+
+/**
  * Product default for Explorer toolbar / context-menu catalog load.
  *
  * <p>Always uses the cascading {@code GET /actions/find} tree scoped to
@@ -276,7 +328,9 @@ export async function loadExplorerMenuCatalog(
   item: PSPathItem | null,
 ): Promise<MenuAction[]> {
   const menus = await findActions({ uiMode: SPA_SHELL_UI_MODE_NAME });
-  const tree = mapActionMenusToMenuActions(menus);
+  const tree = removeRetiredCatalogActions(
+    mapActionMenusToMenuActions(menus),
+  );
   const contentId =
     item && isWorkflowEligibleItem(item)
       ? parseExplorerContentId(item.id)
