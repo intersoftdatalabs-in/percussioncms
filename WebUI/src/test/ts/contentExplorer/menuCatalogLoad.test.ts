@@ -17,12 +17,14 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { MenuAction } from "../../../main/ts/api/contentExplorer/types";
 import {
+  isRetiredCatalogActionName,
   loadExplorerMenuCatalog,
   mergeAaTemplateMenusIntoCatalog,
   mergeContentTypeMenusIntoCatalog,
   mergeTemplateMenusIntoCatalog,
   NEW_ITEM_HOST_PREFERRED_KEYS,
   parseExplorerContentId,
+  removeRetiredCatalogActions,
 } from "../../../main/ts/contentExplorer/menuCatalogLoad";
 
 afterEach(() => {
@@ -343,5 +345,43 @@ describe("loadExplorerMenuCatalog", () => {
     } as never);
     expect(actions.map((a) => a.name)).toEqual(["new-folder"]);
     expect(global.fetch).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("removeRetiredCatalogActions", () => {
+  it("drops aa_table_editor leaves and nested children without mutating (#8116)", () => {
+    const nested = action({ name: "aa_table_editor" });
+    const tree = [
+      action({ name: "Edit" }),
+      action({
+        name: "Item_ActiveAssembly",
+        menuType: "MENU",
+        children: [nested, action({ name: "AA_Preview" })],
+      }),
+    ];
+    const pruned = removeRetiredCatalogActions(tree);
+    expect(pruned.map((a) => a.name)).toEqual(["Edit", "Item_ActiveAssembly"]);
+    expect(pruned[1].children?.map((c) => c.name)).toEqual(["AA_Preview"]);
+    // Input untouched.
+    expect(tree[1].children?.map((c) => c.name)).toEqual([
+      "aa_table_editor",
+      "AA_Preview",
+    ]);
+  });
+
+  it("keeps the catalog intact when no retired action is present", () => {
+    const tree = [action({ name: "Edit" }), action({ name: "Publish_Now" })];
+    expect(removeRetiredCatalogActions(tree).map((a) => a.name)).toEqual([
+      "Edit",
+      "Publish_Now",
+    ]);
+  });
+
+  it("matches retired names case- and separator-blind", () => {
+    expect(isRetiredCatalogActionName("aa_table_editor")).toBe(true);
+    expect(isRetiredCatalogActionName("AA_Table_Editor")).toBe(true);
+    expect(isRetiredCatalogActionName("aa-table-editor")).toBe(true);
+    expect(isRetiredCatalogActionName("Lifecycle_Analysis")).toBe(false);
+    expect(isRetiredCatalogActionName(undefined)).toBe(false);
   });
 });

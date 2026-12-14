@@ -183,17 +183,22 @@ describe("actionDispatch", () => {
     expect(String(openWindow.mock.calls[0]?.[0] ?? "")).toContain("mode=promote");
   });
 
-  it("dispatch Data Flow HTML does not navigate", async () => {
+  it("Lifecycle Analysis with a Data Flow URL opens the native panel, never navigates (#8116)", async () => {
     const openWindow = vi.fn();
+    const onShowLifecycleAnalysis = vi.fn();
     const result = await dispatchAction(
       action({
         name: "Lifecycle_Analysis",
         url: "../sys_cxSupport/aadocactions.html",
       }),
-      { item: item(), openWindow },
+      { item: item(), openWindow, onShowLifecycleAnalysis },
     );
-    expect(result.kind).toBe("unavailable");
+    expect(result.kind).toBe("client");
+    expect(onShowLifecycleAnalysis).toHaveBeenCalledWith(
+      expect.objectContaining({ id: "42" }),
+    );
     expect(openWindow).not.toHaveBeenCalled();
+    expect(safeNavigateMock).not.toHaveBeenCalled();
   });
 
   it("dispatch template leaf fetches preview location and opens it", async () => {
@@ -1239,7 +1244,7 @@ describe("actionDispatch", () => {
     expect(classifyAction(action({ name: "Arrange_Remove" }))).toBe("rest");
     expect(classifyAction(action({ name: "Slot_Add" }))).toBe("rest");
     expect(classifyAction(action({ name: "AA_Table_Editor" }))).toBe(
-      "unavailable",
+      "client",
     );
   });
 
@@ -5555,21 +5560,75 @@ describe("actionDispatch dispatcher fallthrough and thin branches (#6649)", () =
     expect(result.messageKey).toBe(EXPLORER_MSG.ACTION_UNAVAILABLE);
   });
 
-  it("legacy lifecycle URL navigates through the safe guard", async () => {
-    safeNavigateMock.mockReturnValue({
-      ok: true,
-      href: "/Rhythmyx/help/lifecycle.html",
-    });
+  it("Lifecycle Analysis opens the native panel, never legacy-file (#8116)", async () => {
+    const onShowLifecycleAnalysis = vi.fn();
+    expect(
+      classifyAction(
+        action({
+          name: "Lifecycle_Analysis",
+          url: "../rx_reports/LifecycleAnalysisTemplate.xls",
+        }),
+      ),
+    ).toBe("client");
     const result = await dispatchAction(
       action({
         name: "Lifecycle_Analysis",
-        url: "/Rhythmyx/help/lifecycle.html",
+        url: "../rx_reports/LifecycleAnalysisTemplate.xls",
+      }),
+      { item: item(), onShowLifecycleAnalysis },
+    );
+    expect(result.kind).toBe("client");
+    expect(onShowLifecycleAnalysis).toHaveBeenCalledWith(
+      expect.objectContaining({ id: "42" }),
+    );
+    expect(safeNavigateMock).not.toHaveBeenCalled();
+  });
+
+  it("Lifecycle Analysis without a content item asks to select one (#8116)", async () => {
+    const onShowLifecycleAnalysis = vi.fn();
+    const folder = await dispatchAction(
+      action({ name: "Lifecycle_Analysis" }),
+      {
+        item: item({
+          id: "fold-1",
+          name: "News",
+          path: "/Sites/Demo/News/",
+          type: "folder",
+          category: "folder",
+        }),
+        onShowLifecycleAnalysis,
+      },
+    );
+    expect(folder.kind).toBe("client");
+    expect(folder.messageKey).toBe(EXPLORER_MSG.ACTION_NEEDS_ITEM);
+    // Panel (hint) still opens, mirroring Revisions (#8116).
+    expect(onShowLifecycleAnalysis).toHaveBeenCalledWith(
+      expect.objectContaining({ id: "fold-1" }),
+    );
+
+    const empty = await dispatchAction(action({ name: "Lifecycle_Analysis" }), {
+      item: null,
+      onShowLifecycleAnalysis,
+    });
+    expect(empty.messageKey).toBe(EXPLORER_MSG.ACTION_NEEDS_ITEM);
+    expect(onShowLifecycleAnalysis).toHaveBeenCalledWith(null);
+  });
+
+  it("legacy file URL navigates through the safe guard", async () => {
+    safeNavigateMock.mockReturnValue({
+      ok: true,
+      href: "/Rhythmyx/help/some-legacy-report.html",
+    });
+    const result = await dispatchAction(
+      action({
+        name: "Some_Legacy_Report",
+        url: "/Rhythmyx/help/some-legacy-report.html",
       }),
       { item: item() },
     );
     expect(result.kind).toBe("legacy-file");
     expect(safeNavigateMock).toHaveBeenCalledWith(
-      "/Rhythmyx/help/lifecycle.html",
+      "/Rhythmyx/help/some-legacy-report.html",
       expect.any(String),
     );
   });
@@ -5577,10 +5636,38 @@ describe("actionDispatch dispatcher fallthrough and thin branches (#6649)", () =
   it("legacy javascript: URL is rejected without navigating", async () => {
     safeNavigateMock.mockReturnValue({ ok: false, reason: "javascript:" });
     const result = await dispatchAction(
-      action({ name: "Lifecycle_Analysis", url: "javascript:alert(1)" }),
+      action({ name: "Some_Legacy_Report", url: "javascript:alert(1)" }),
       { item: item() },
     );
     expect(result.kind).toBe("legacy-file");
+    expect(safeNavigateMock).not.toHaveBeenCalled();
+  });
+
+  it("retired aa_table_editor is dropped from the catalog with an explicit message (#8116)", async () => {
+    expect(classifyAction(action({ name: "aa_table_editor" }))).toBe(
+      "client",
+    );
+    const result = await dispatchAction(
+      action({
+        name: "aa_table_editor",
+        url: "../sys_action/checkoutaadoc.xml",
+      }),
+      { item: item() },
+    );
+    expect(result.kind).toBe("client");
+    expect(result.messageKey).toBe(EXPLORER_MSG.ACTION_AA_TABLE_RETIRED);
+  });
+
+  it("Lifecycle Analysis javascript: URL never navigates (#8116)", async () => {
+    const onShowLifecycleAnalysis = vi.fn();
+    const result = await dispatchAction(
+      action({ name: "Lifecycle_Analysis", url: "javascript:alert(1)" }),
+      { item: item(), onShowLifecycleAnalysis },
+    );
+    expect(result.kind).toBe("client");
+    expect(onShowLifecycleAnalysis).toHaveBeenCalledWith(
+      expect.objectContaining({ id: "42" }),
+    );
     expect(safeNavigateMock).not.toHaveBeenCalled();
   });
 

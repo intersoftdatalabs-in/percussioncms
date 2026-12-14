@@ -404,6 +404,7 @@ import {
   RevisionsPanel,
   type RevisionsPanelTab,
 } from "./RevisionsPanel";
+import { LifecycleAnalysisPanel } from "./LifecycleAnalysisPanel";
 import { SiteRenamePanel } from "./SiteRenamePanel";
 import { SiteCopyWizard } from "./wizards/SiteCopyWizard";
 import { SiteCreateWizard } from "./wizards/SiteCreateWizard";
@@ -1236,6 +1237,8 @@ function ContentExplorerShellInner({
   const [identityReload, setIdentityReload] = useState(0);
   const [publishingHistoryItem, setPublishingHistoryItem] =
     useState<PSPathItem | null>(null);
+  /** Native lifecycle panel selection (#8116, parent #4530). */
+  const [showLifecycleAnalysis, setShowLifecycleAnalysis] = useState(false);
   /**
    * Monotonic generation for context-menu loads. Rapid right-clicks on
    * different rows race two async IIFEs; only the latest generation may
@@ -2894,6 +2897,9 @@ function ContentExplorerShellInner({
             onShowPublishingHistory: (item) => {
               setPublishingHistoryItem(item);
             },
+            onShowLifecycleAnalysis: () => {
+              setShowLifecycleAnalysis(true);
+            },
             pickPageTemplate,
             pickContentType,
             pickScheduleDates,
@@ -3255,6 +3261,7 @@ function ContentExplorerShellInner({
     showRelationships ||
     showDependencies ||
     showRevisions ||
+    showLifecycleAnalysis ||
     showSiteCreate ||
     showSiteCopy ||
     showSiteRename ||
@@ -5363,6 +5370,9 @@ function ContentExplorerShellInner({
       )}
       {hasOpenSidePanel ? (
       <div
+        role="region"
+        aria-label={message(EXPLORER_MSG.SIDE_PANELS_REGION)}
+        tabIndex={0}
         data-testid="explorer-side-panels"
         style={sidePanelsRegionStyle}
       >
@@ -5880,6 +5890,42 @@ function ContentExplorerShellInner({
             aria-live="polite"
           >
             {message(EXPLORER_MSG.REVISIONS_SELECT_ITEM)}
+          </div>
+        )}
+      {showLifecycleAnalysis &&
+        selection.item &&
+        !isFolder(selection.item) &&
+        parseExplorerContentId(selection.item.id) != null && (
+          <section
+            id="explorer-lifecycle-panel"
+            style={sidePanelStyle}
+            data-testid="explorer-lifecycle-section"
+            aria-label={message(EXPLORER_MSG.LIFECYCLE_PANEL_REGION)}
+          >
+            <LifecycleAnalysisPanel
+              itemId={String(selection.item.id)}
+              itemLabel={
+                selection.item.name ??
+                selection.item.title ??
+                selection.item.path
+              }
+            />
+          </section>
+        )}
+      {showLifecycleAnalysis &&
+        !(
+          selection.item &&
+          !isFolder(selection.item) &&
+          parseExplorerContentId(selection.item.id) != null
+        ) && (
+          <div
+            id="explorer-lifecycle-panel"
+            style={sidePanelStyle}
+            data-testid="explorer-lifecycle-hint"
+            role="status"
+            aria-live="polite"
+          >
+            {message(EXPLORER_MSG.LIFECYCLE_SELECT_ITEM)}
           </div>
         )}
       </div>
