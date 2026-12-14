@@ -22,9 +22,11 @@ import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.annotation.JsonRootName;
 import com.percussion.rest.Guid;
+import com.percussion.rest.contenttypes.NamedObjectRef;
 import io.swagger.v3.oas.annotations.media.Schema;
 import jakarta.xml.bind.annotation.XmlRootElement;
 import jakarta.xml.bind.annotation.XmlTransient;
+import java.util.List;
 
 /**
  * Represents a Site in Percussion CMS. Sunny Sal: "Site ka hero, URL ka zero!"
@@ -124,6 +126,30 @@ public class Site {
           "Workflow name associated with the site folder. On update, must name an existing"
               + " workflow. Omit to leave the association unchanged.")
   private String workflowName;
+
+  /**
+   * Templates associated with this site for publishing usage (name + guid). GET always returns a
+   * list (empty when none). PUT: non-null list fully replaces (empty clears); omit preserves.
+   * Unknown template id/name is 404.
+   */
+  @Schema(
+      description =
+          "Templates associated with this site for publishing usage (name + guid). GET always"
+              + " lists them. PUT: present list replaces (empty clears); omit leaves associations"
+              + " unchanged. Unknown template id/name is 404.")
+  @JsonInclude(JsonInclude.Include.ALWAYS)
+  private List<NamedObjectRef> associatedTemplates;
+
+  /**
+   * Set when {@code associatedTemplates} could not be loaded (empty list may be incomplete).
+   * The Developer UI disables association editing while this is present. Null when loaded.
+   */
+  @Schema(
+      description =
+          "Set when associatedTemplates could not be loaded; the list may be incomplete and"
+              + " association editing is disabled. Null when loaded.")
+  @JsonInclude(JsonInclude.Include.NON_NULL)
+  private String associatedTemplatesGap;
 
   public Site() {
     // Default constructor
@@ -322,5 +348,21 @@ public class Site {
 
   public void setWorkflowName(String workflowName) {
     this.workflowName = workflowName;
+  }
+
+  public List<NamedObjectRef> getAssociatedTemplates() {
+    return associatedTemplates;
+  }
+
+  public void setAssociatedTemplates(List<NamedObjectRef> associatedTemplates) {
+    this.associatedTemplates = associatedTemplates;
+  }
+
+  public String getAssociatedTemplatesGap() {
+    return associatedTemplatesGap;
+  }
+
+  public void setAssociatedTemplatesGap(String associatedTemplatesGap) {
+    this.associatedTemplatesGap = associatedTemplatesGap;
   }
 }

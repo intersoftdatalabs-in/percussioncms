@@ -191,6 +191,9 @@ http://cxf.apache.org/schemas/jaxrs.xsd">
             <!-- #4465: PUT template associatedContentTypes:[] must stay empty (clear),
                  not null/omit, under CXF UNWRAP_ROOT_VALUE. -->
             <ref bean="templateDetailJsonReader" />
+            <!-- #8177: PUT site associatedTemplates:[] must stay empty (clear), not
+                 null/omit, under CXF UNWRAP_ROOT_VALUE. -->
+            <ref bean="siteJsonReader" />
             <!-- #4470: PUT relationship-type cloneOverrides:[] must stay empty (clear),
                  not null/omit, under CXF UNWRAP_ROOT_VALUE. -->
             <ref bean="relationshipTypeJsonReader" />

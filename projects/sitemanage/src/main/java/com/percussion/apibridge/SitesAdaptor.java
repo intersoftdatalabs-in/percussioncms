@@ -20,6 +20,8 @@
 package com.percussion.apibridge;
 
 import com.percussion.cms.IPSConstants;
+import com.percussion.rest.Guid;
+import com.percussion.rest.contenttypes.NamedObjectRef;
 import com.percussion.rest.sites.ISiteAdaptor;
 import com.percussion.rest.sites.Site;
 import com.percussion.rest.sites.SiteList;
@@ -30,6 +32,10 @@ import com.percussion.rest.sites.VirtualSitePreviewStatus;
 import com.percussion.rest.sites.VirtualSiteProperties;
 import com.percussion.rest.sites.VirtualSitePublishResult;
 import com.percussion.server.PSServer;
+import com.percussion.services.assembly.IPSAssemblyService;
+import com.percussion.services.assembly.IPSAssemblyTemplate;
+import com.percussion.services.assembly.PSAssemblyServiceLocator;
+import com.percussion.services.catalog.PSTypeEnum;
 import com.percussion.services.error.PSNotFoundException;
 import com.percussion.services.guidmgr.data.PSGuid;
 import com.percussion.services.sitemgr.IPSPublishingContext;
@@ -55,6 +61,7 @@ import com.percussion.system.utils.PSSiteManageBean;
 import com.percussion.user.data.PSCurrentUser;
 import com.percussion.user.service.IPSUserService;
 import com.percussion.utils.guid.IPSGuid;
+import com.percussion.utils.types.PSPair;
 import com.percussion.webservices.publishing.IPSPublishingWs;
 import jakarta.ws.rs.WebApplicationException;
 import jakarta.ws.rs.core.Response;
@@ -66,9 +73,14 @@ import java.nio.file.Files;
 import java.nio.file.InvalidPathException;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.Collection;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.function.BooleanSupplier;
 import java.util.function.Function;
 import java.util.regex.Pattern;
@@ -207,6 +219,29 @@ public class SitesAdaptor implements ISiteAdaptor {
     this.siteWorkflow = siteWorkflow;
   }
 
+  /**
+   * Assembly service for template-association resolution. Null in unit tests that do not set it;
+   * production resolves through {@link PSAssemblyServiceLocator}.
+   */
+  private IPSAssemblyService asmSvc;
+
+  /** Test hook (and optional Spring override) for template-association resolution. */
+  void setAssemblyService(IPSAssemblyService asmSvc) {
+    this.asmSvc = asmSvc;
+  }
+
+  private IPSAssemblyService assemblyService() {
+    if (asmSvc != null) {
+      return asmSvc;
+    }
+    try {
+      return PSAssemblyServiceLocator.getAssemblyService();
+    } catch (RuntimeException e) {
+      throw new WebApplicationException(
+          "Could not save template associations; template catalog is not configured", 503);
+    }
+  }
+
   @Override
   public SiteList findAllSites() {
     var sites = siteDataService.findAll();
@@ -280,10 +315,17 @@ public class SitesAdaptor implements ISiteAdaptor {
       // Reject unknown workflows and a missing site folder before the site row is saved.
       pendingWorkflow = siteWorkflow.prepare(found, request.getWorkflowName());
     }
+    List<NamedObjectRef> templateRefs = request.getAssociatedTemplates();
+    Map<Integer, IPSAssemblyTemplate> desiredTemplates = null;
+    if (templateRefs != null) {
+      // Validate template refs before any write so a 404 unknown template is a no-op.
+      desiredTemplates = resolveDesiredTemplates(assemblyService(), templateRefs);
+    }
     try {
       IPSSite modifiable = loadModifiable(found);
       applyWritableFields(modifiable, request, false);
       siteManager.saveSite(modifiable);
+      replaceAssociatedTemplates(modifiable, desiredTemplates);
       if (pendingWorkflow != null) {
         siteWorkflow.commit(pendingWorkflow);
       }
@@ -294,6 +336,30 @@ public class SitesAdaptor implements ISiteAdaptor {
       return toDetailSite(modifiable);
     } catch (PSNotFoundException e) {
       throw new WebApplicationException("Site not found: " + nameOrId, Response.Status.NOT_FOUND);
+    }
+  }
+
+  /**
+   * Replace the site/template publishing associations after the scalar save. Both writes bump
+   * the row version, so the association replace must run on a fresh read (its own transaction)
+   * rather than merging the now-stale modifiable instance.
+   */
+  private void replaceAssociatedTemplates(
+      IPSSite modifiable, Map<Integer, IPSAssemblyTemplate> desiredTemplates) {
+    if (desiredTemplates == null) {
+      return;
+    }
+    Set<IPSGuid> next = new LinkedHashSet<>();
+    for (IPSAssemblyTemplate t : desiredTemplates.values()) {
+      if (t != null && t.getGUID() != null) {
+        next.add(t.getGUID());
+      }
+    }
+    try {
+      siteManager.saveSiteTemplateAssociations(modifiable.getGUID(), next);
+    } catch (PSNotFoundException e) {
+      throw new WebApplicationException(
+          "Site not found: " + modifiable.getName(), Response.Status.NOT_FOUND);
     }
   }
 
@@ -812,6 +878,11 @@ public class SitesAdaptor implements ISiteAdaptor {
     ret.setManagedNavigation(PSManagedNavSiteHelper.flagForNonVirtual(site));
     if (siteWorkflow != null) {
       ret.setWorkflowName(siteWorkflow.readName(site));
+    }
+    List<String> assocGaps = new ArrayList<>();
+    ret.setAssociatedTemplates(templatesForSite(site, assocGaps));
+    if (!assocGaps.isEmpty()) {
+      ret.setAssociatedTemplatesGap(assocGaps.get(0));
     }
     return ret;
   }
@@ -1597,6 +1668,161 @@ public class SitesAdaptor implements ISiteAdaptor {
       return "default";
     }
     return cleaned;
+  }
+
+  /**
+   * Templates publishing through {@code site}, from {@code
+   * IPSSiteManager.findSiteTemplatesAssociations} (same source as the template-side read path).
+   * A {@code null} siteManager or load failure yields an empty list so detail reads stay green.
+   */
+  private List<NamedObjectRef> templatesForSite(IPSSite site, List<String> gaps) {
+    List<NamedObjectRef> out = new ArrayList<>();
+    if (site == null || site.getGUID() == null || siteManager == null) {
+      return out;
+    }
+    IPSAssemblyService asm = null;
+    try {
+      asm = assemblyService();
+    } catch (WebApplicationException e) {
+      log.debug("Template catalog unavailable; site associations list guids only");
+    }
+    try {
+      Map<PSPair<IPSGuid, String>, Collection<IPSGuid>> assoc =
+          siteManager.findSiteTemplatesAssociations();
+      if (assoc == null) {
+        return out;
+      }
+      for (Map.Entry<PSPair<IPSGuid, String>, Collection<IPSGuid>> entry : assoc.entrySet()) {
+        if (entry == null || entry.getKey() == null || entry.getValue() == null) {
+          continue;
+        }
+        if (!sameSiteGuid(entry.getKey().getFirst(), site.getGUID())) {
+          continue;
+        }
+        for (IPSGuid templateGuid : entry.getValue()) {
+          if (templateGuid != null) {
+            out.add(toTemplateRef(templateGuid, asm));
+          }
+        }
+      }
+    } catch (Exception e) {
+      log.warn("Could not load template associations for site {}", site.getName(), e);
+      if (gaps != null) {
+        gaps.add(
+            "Could not load template associations; listed templates may be incomplete");
+      }
+    }
+    return out;
+  }
+
+  /**
+   * Replace the site's template/publishing associations (AS-04, site side). Present list fully
+   * replaces (empty clears). Unknown template refs are 404; every ref is resolved before the
+   * site's set is touched so a 404 is a no-op. The caller persists the modifiable site.
+   */
+  private static Map<Integer, IPSAssemblyTemplate> resolveDesiredTemplates(
+      IPSAssemblyService asm, List<NamedObjectRef> refs) {
+    Map<Integer, IPSAssemblyTemplate> desired = new LinkedHashMap<>();
+    int i = 0;
+    for (NamedObjectRef ref : refs) {
+      if (ref == null) {
+        throw new IllegalArgumentException("associatedTemplates[" + i + "] is null");
+      }
+      IPSAssemblyTemplate template =
+          resolveAssociatedTemplate(asm, ref, "associatedTemplates[" + i + "]");
+      if (template != null && template.getGUID() != null) {
+        desired.put(template.getGUID().getUUID(), template);
+      }
+      i++;
+    }
+    return desired;
+  }
+
+  private static IPSAssemblyTemplate resolveAssociatedTemplate(
+      IPSAssemblyService asm, NamedObjectRef ref, String field) {
+    if (ref.getGuid() != null) {
+      IPSGuid guid = templateGuidFromRestGuid(ref.getGuid(), field);
+      if (guid != null) {
+        try {
+          return asm.loadTemplate(guid, true);
+        } catch (Exception e) {
+          throw new WebApplicationException(field + " template not found", 404);
+        }
+      }
+    }
+    if (StringUtils.isNotBlank(ref.getName())) {
+      String want = ref.getName().trim();
+      if (want.contains("*")) {
+        throw new IllegalArgumentException(field + " must not contain wildcards");
+      }
+      try {
+        IPSAssemblyTemplate found = asm.findTemplateByName(want);
+        if (found == null) {
+          throw new WebApplicationException(field + " template not found: " + want, 404);
+        }
+        return found;
+      } catch (WebApplicationException e) {
+        throw e;
+      } catch (Exception e) {
+        throw new WebApplicationException(field + " template not found: " + want, 404);
+      }
+    }
+    throw new IllegalArgumentException(field + " requires name or guid");
+  }
+
+  private static IPSGuid templateGuidFromRestGuid(Guid guid, String field) {
+    if (guid == null) {
+      return null;
+    }
+    if (StringUtils.isNotBlank(guid.getStringValue())) {
+      try {
+        return ApiUtils.convertGuid(guid);
+      } catch (RuntimeException e) {
+        throw new IllegalArgumentException(field + " invalid guid", e);
+      }
+    }
+    if (guid.getUuid() > 0) {
+      return new PSGuid(PSTypeEnum.TEMPLATE, guid.getUuid());
+    }
+    return null;
+  }
+
+  private static NamedObjectRef toTemplateRef(IPSGuid templateGuid, IPSAssemblyService asm) {
+    NamedObjectRef ref = new NamedObjectRef();
+    String name = null;
+    if (asm != null && templateGuid != null) {
+      try {
+        IPSAssemblyTemplate template = asm.loadTemplate(templateGuid, false);
+        if (template != null) {
+          name = template.getName();
+        }
+      } catch (Exception e) {
+        log.debug("Could not resolve template name for {}", templateGuid);
+      }
+    }
+    if (StringUtils.isBlank(name)) {
+      name = templateGuid != null ? String.valueOf(templateGuid.getUUID()) : null;
+    }
+    try {
+      ref.setGuid(ApiUtils.convertGuid(templateGuid));
+    } catch (Exception ignore) {
+      // optional
+    }
+    ref.setName(name);
+    return ref;
+  }
+
+  private static boolean sameSiteGuid(IPSGuid a, IPSGuid b) {
+    if (a == null || b == null) {
+      return false;
+    }
+    if (a.equals(b)) {
+      return true;
+    }
+    if (a.longValue() == b.longValue()) {
+      return true;
+    }
+    return a.getUUID() == b.getUUID();
   }
 
   private IPSSite requireSite(String nameOrId) {

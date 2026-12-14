@@ -45,11 +45,14 @@ vi.mock("../../../main/ts/api/developer/sitesApi", async () => {
   );
   return {
     ...actual,
+    getSite: vi.fn(),
     updateSite: vi.fn(),
     deleteSite: vi.fn(),
     renameSite: vi.fn(),
   };
 });
+
+const getSite = sitesApi.getSite as ReturnType<typeof vi.fn>;
 
 const updateSite = sitesApi.updateSite as ReturnType<typeof vi.fn>;
 const deleteSite = sitesApi.deleteSite as ReturnType<typeof vi.fn>;
@@ -73,6 +76,8 @@ describe("SiteDetailPanel", () => {
     (window as unknown as { I18N?: { message: (k: string) => string } }).I18N = {
       message: (key: string) => key,
     };
+    getSite.mockReset();
+    getSite.mockResolvedValue({ ...sampleSite, associatedTemplates: [] });
     updateSite.mockReset();
     deleteSite.mockReset();
     renameSite.mockReset();
@@ -388,5 +393,173 @@ describe("SiteDetailPanel", () => {
       (screen.getByTestId("developer-site-rename-name") as HTMLInputElement).value,
     ).toBe("Corporate");
     expect(renameSite).not.toHaveBeenCalled();
+  });
+
+  it("lists associated templates and shows empty state (#8177)", () => {
+    const site = {
+      ...sampleSite,
+      associatedTemplates: [
+        { name: "site.base", guid: { stringValue: "0-10-42", uuid: 42 } },
+      ],
+    };
+    render(<SiteDetailPanel site={site} onBack={() => undefined} />);
+    expect(screen.getByTestId("developer-site-templates")).toBeTruthy();
+    expect(screen.getByTestId("developer-site-templates-table")).toBeTruthy();
+    expect(screen.getByTestId("developer-site-templates-name-0").textContent).toContain(
+      "site.base",
+    );
+    expect(screen.getByTestId("developer-site-templates-guid-0").textContent).toContain(
+      "0-10-42",
+    );
+  });
+
+  it("shows templates empty state when none associated (#8177)", () => {
+    render(<SiteDetailPanel site={sampleSite} onBack={() => undefined} />);
+    expect(screen.getByTestId("developer-site-templates-empty")).toBeTruthy();
+    expect(screen.queryByTestId("developer-site-templates-table")).toBeNull();
+  });
+
+  it("adds a template and sends associatedTemplates on save (#8177)", async () => {
+    const siteWithoutTemplates = { ...sampleSite, associatedTemplates: [] };
+    updateSite.mockResolvedValue({
+      ...sampleSite,
+      associatedTemplates: [{ name: "site.base" }],
+    });
+    render(<SiteDetailPanel site={siteWithoutTemplates} onBack={() => undefined} />);
+    fireEvent.click(screen.getByTestId("developer-site-lock-edit"));
+    fireEvent.change(screen.getByTestId("developer-site-templates-input"), {
+      target: { value: "site.base" },
+    });
+    fireEvent.click(screen.getByTestId("developer-site-templates-add"));
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-site-templates-name-0").textContent).toContain(
+        "site.base",
+      );
+    });
+    fireEvent.click(screen.getByTestId("developer-site-lock-save"));
+    await waitFor(() => {
+      expect(updateSite).toHaveBeenCalledWith(
+        "Corporate",
+        expect.objectContaining({
+          associatedTemplates: [{ name: "site.base" }],
+        }),
+      );
+    });
+  });
+
+  it("removes a template and clears with an empty list on save (#8177)", async () => {
+    const site = {
+      ...sampleSite,
+      associatedTemplates: [
+        { name: "site.base", guid: { stringValue: "0-10-42", uuid: 42 } },
+        { name: "other.base", guid: { stringValue: "0-10-43", uuid: 43 } },
+      ],
+    };
+    updateSite.mockResolvedValue({ ...sampleSite, associatedTemplates: [] });
+    render(<SiteDetailPanel site={site} onBack={() => undefined} />);
+    fireEvent.click(screen.getByTestId("developer-site-lock-edit"));
+    fireEvent.click(screen.getByTestId("developer-site-templates-remove-0"));
+    fireEvent.click(screen.getByTestId("developer-site-templates-remove-0"));
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-site-templates-empty")).toBeTruthy();
+    });
+    fireEvent.click(screen.getByTestId("developer-site-lock-save"));
+    await waitFor(() => {
+      expect(updateSite).toHaveBeenCalledWith(
+        "Corporate",
+        expect.objectContaining({ associatedTemplates: [] }),
+      );
+    });
+  });
+
+  it("rejects duplicate template names in the add box (#8177)", () => {
+    const site = {
+      ...sampleSite,
+      associatedTemplates: [{ name: "site.base" }],
+    };
+    render(<SiteDetailPanel site={site} onBack={() => undefined} />);
+    fireEvent.click(screen.getByTestId("developer-site-lock-edit"));
+    fireEvent.change(screen.getByTestId("developer-site-templates-input"), {
+      target: { value: "SITE.BASE" },
+    });
+    fireEvent.click(screen.getByTestId("developer-site-templates-add"));
+    expect(screen.getByTestId("developer-site-templates-error")).toBeTruthy();
+    expect(screen.queryByTestId("developer-site-templates-row-1")).toBeNull();
+  });
+
+  it("treats digit-hyphen template names as names, not GUIDs (#8177)", async () => {
+    const siteWithoutTemplates = { ...sampleSite, associatedTemplates: [] };
+    updateSite.mockResolvedValue({
+      ...sampleSite,
+      associatedTemplates: [{ name: "2026-01-hero" }],
+    });
+    render(<SiteDetailPanel site={siteWithoutTemplates} onBack={() => undefined} />);
+    fireEvent.click(screen.getByTestId("developer-site-lock-edit"));
+    fireEvent.change(screen.getByTestId("developer-site-templates-input"), {
+      target: { value: "2026-01-hero" },
+    });
+    fireEvent.click(screen.getByTestId("developer-site-templates-add"));
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-site-templates-name-0").textContent).toContain(
+        "2026-01-hero",
+      );
+    });
+    fireEvent.click(screen.getByTestId("developer-site-lock-save"));
+    await waitFor(() => {
+      expect(updateSite).toHaveBeenCalledWith(
+        "Corporate",
+        expect.objectContaining({
+          associatedTemplates: [{ name: "2026-01-hero" }],
+        }),
+      );
+    });
+  });
+
+  it("disables template editing when associations failed to load (#8177)", () => {
+    const site = {
+      ...sampleSite,
+      associatedTemplates: [],
+      associatedTemplatesGap: "Could not load template associations",
+    };
+    render(<SiteDetailPanel site={site} onBack={() => undefined} />);
+    expect(screen.getByTestId("developer-site-templates-gap")).toBeTruthy();
+    fireEvent.click(screen.getByTestId("developer-site-lock-edit"));
+    expect(
+      (screen.getByTestId("developer-site-templates-input") as HTMLInputElement).disabled,
+    ).toBe(true);
+    expect(
+      (screen.getByTestId("developer-site-templates-add") as HTMLButtonElement).disabled,
+    ).toBe(true);
+    expect(updateSite).not.toHaveBeenCalled();
+  });
+
+  it("loads associated templates from site detail when the catalog row omits them (#8177)", async () => {
+    const { associatedTemplates: _omitted, ...catalogRow } = sampleSite;
+    getSite.mockResolvedValue({
+      ...sampleSite,
+      associatedTemplates: [{ name: "site.base", guid: { stringValue: "0-10-42", uuid: 42 } }],
+    });
+    render(<SiteDetailPanel site={catalogRow} onBack={() => undefined} />);
+    expect(screen.getByTestId("developer-site-templates-loading")).toBeTruthy();
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-site-templates-name-0").textContent).toContain(
+        "site.base",
+      );
+    });
+    expect(getSite).toHaveBeenCalledWith("Corporate");
+    expect(screen.queryByTestId("developer-site-templates-loading")).toBeNull();
+  });
+
+  it("disables template editing when the detail load fails (#8177)", async () => {
+    const { associatedTemplates: _omitted, ...catalogRow } = sampleSite;
+    getSite.mockRejectedValueOnce(new Error("db down"));
+    render(<SiteDetailPanel site={catalogRow} onBack={() => undefined} />);
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-site-templates-gap")).toBeTruthy();
+    });
+    fireEvent.click(screen.getByTestId("developer-site-lock-edit"));
+    expect(
+      (screen.getByTestId("developer-site-templates-input") as HTMLInputElement).disabled,
+    ).toBe(true);
   });
 });

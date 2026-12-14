@@ -9,15 +9,18 @@ import { objectGuidString } from "../api/displayFormatGuid";
 import {
   coerceDisplayString,
   deleteSite,
+  getSite,
   updateSite,
 } from "../api/developer/sitesApi";
-import type { SiteDef } from "../api/developer/types";
+import type { NamedObjectRef, SiteDef } from "../api/developer/types";
 import { listWorkflows } from "../api/developer/workflowsApi";
 import {
   catalogColors,
   errorAlert,
   metaGrid,
   monoCell,
+  tableHeaderRow,
+  tableRow,
 } from "./catalogStyles";
 import { CatalogConfirmDialog } from "./CatalogConfirmDialog";
 import {
@@ -31,6 +34,12 @@ import {
   type DeveloperObjectTab,
 } from "./DeveloperObjectEditor";
 import { useDeveloperDetailActive } from "./DeveloperShellContext";
+import {
+  cloneNamedObjectRefs,
+  namedObjectRefsEqual,
+  refKey,
+  toNamedObjectRefPayload,
+} from "./contentTypeWorkflows";
 import { panelErrMsg } from "./errors";
 import { DEV_MSG } from "./messages";
 import { ObjectAclSection } from "./ObjectAclSection";
@@ -76,6 +85,23 @@ export function SiteDetailPanel({
   const [baselineDescription, setBaselineDescription] = useState(site.description || "");
   const [baselineBaseUrl, setBaselineBaseUrl] = useState(site.baseUrl || "");
   const [baselineWorkflowName, setBaselineWorkflowName] = useState(site.workflowName || "");
+  const [templates, setTemplates] = useState<NamedObjectRef[]>(() =>
+    cloneNamedObjectRefs(site.associatedTemplates),
+  );
+  const [baselineTemplates, setBaselineTemplates] = useState<NamedObjectRef[]>(() =>
+    cloneNamedObjectRefs(site.associatedTemplates),
+  );
+  const [newTplName, setNewTplName] = useState("");
+  const [tplError, setTplError] = useState<string | null>(null);
+  const [templatesGap, setTemplatesGap] = useState<string | null>(
+    () => site.associatedTemplatesGap ?? null,
+  );
+  // Catalog rows omit associatedTemplates; the detail GET fills them in. While
+  // the detail load is pending, template editing stays disabled so an empty
+  // baseline can never become a destructive save.
+  const [templatesLoading, setTemplatesLoading] = useState(
+    () => site.associatedTemplates === undefined,
+  );
   const [heldLock, setHeldLock] = useState(false);
   const [lockInfo, setLockInfo] = useState<DeveloperLockInfo | null>(null);
   const [lockConflict, setLockConflict] = useState<DeveloperLockConflict | null>(null);
@@ -110,7 +136,47 @@ export function SiteDetailPanel({
     setBaselineDescription(site.description || "");
     setBaselineBaseUrl(site.baseUrl || "");
     setBaselineWorkflowName(site.workflowName || "");
-  }, [site.description, site.baseUrl, site.workflowName, siteKey]);
+    if (site.associatedTemplates !== undefined) {
+      setTemplates(cloneNamedObjectRefs(site.associatedTemplates));
+      setBaselineTemplates(cloneNamedObjectRefs(site.associatedTemplates));
+      setTemplatesGap(site.associatedTemplatesGap ?? null);
+      setTemplatesLoading(false);
+      setNewTplName("");
+      setTplError(null);
+    }
+  }, [site.description, site.baseUrl, site.workflowName, site.associatedTemplates, site.associatedTemplatesGap, siteKey]);
+
+  // Catalog list rows omit associatedTemplates; load the site detail so the
+  // Templates tab edits real server state instead of an empty baseline.
+  useEffect(() => {
+    if (site.associatedTemplates !== undefined || !siteKey) {
+      return;
+    }
+    let cancelled = false;
+    setTemplatesLoading(true);
+    getSite(siteKey)
+      .then((d) => {
+        if (cancelled) return;
+        setTemplates(cloneNamedObjectRefs(d.associatedTemplates));
+        setBaselineTemplates(cloneNamedObjectRefs(d.associatedTemplates));
+        setTemplatesGap(d.associatedTemplatesGap ?? null);
+        setNewTplName("");
+        setTplError(null);
+        setTemplatesLoading(false);
+      })
+      .catch(() => {
+        if (cancelled) return;
+        setTemplates([]);
+        setBaselineTemplates([]);
+        setTemplatesGap(DEV_MSG.SITE_TPLS_GAP);
+        setNewTplName("");
+        setTplError(null);
+        setTemplatesLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [siteKey, site.associatedTemplates]);
 
   useEffect(() => {
     let cancelled = false;
@@ -144,6 +210,13 @@ export function SiteDetailPanel({
     return DEV_MSG.SITE_SAVE_ERROR;
   }
 
+  /** Template refs accept a server template name or a GUID triple (0-10-42). */
+  function isAllowedTemplateInput(raw: string): boolean {
+    const trimmed = raw.trim();
+    if (!trimmed || trimmed.includes("*")) return false;
+    return /^\d+-\d+-\d+$/.test(trimmed) || !/\s/.test(trimmed);
+  }
+
   function deleteFallback(err: unknown): string {
     if (isApiError(err) && err.status === 403) {
       return DEV_MSG.SITE_FORBIDDEN;
@@ -152,10 +225,20 @@ export function SiteDetailPanel({
   }
 
   const fieldsLocked = !heldLock;
+  // A failed association load leaves an empty list that must not become the
+  // save baseline: disable template editing until the server reports success.
+  const templatesLoadFailed = templatesGap != null && templatesGap !== "";
+  const templatesDirty = !templatesLoadFailed && !namedObjectRefsEqual(templates, baselineTemplates);
   const dirty =
     description !== baselineDescription ||
     baseUrl !== baselineBaseUrl ||
-    workflowName !== baselineWorkflowName;
+    workflowName !== baselineWorkflowName ||
+    templatesDirty;
+  const trimmedTplInput = newTplName.trim();
+  const tplInputValid = !trimmedTplInput || isAllowedTemplateInput(trimmedTplInput);
+  const tplAssocLocked = fieldsLocked || saveBusy || deleteBusy || templatesLoading || templatesLoadFailed;
+  const canAddTemplate =
+    !!trimmedTplInput && tplInputValid && !tplAssocLocked && !!siteKey;
 
   function handleEdit(): void {
     if (!siteKey || saveBusy || deleteBusy || inflight.current) return;
@@ -180,8 +263,66 @@ export function SiteDetailPanel({
     setDescription(baselineDescription);
     setBaseUrl(baselineBaseUrl);
     setWorkflowName(baselineWorkflowName);
+    setTemplates(cloneNamedObjectRefs(baselineTemplates));
+    setNewTplName("");
+    setTplError(null);
     setSaveError(null);
     setSaveNotice(DEV_MSG.LOCK_EDIT_DISCARDED_LOCAL);
+  }
+
+  function addSiteTemplate(): void {
+    const trimmed = newTplName.trim();
+    if (!trimmed || tplAssocLocked) {
+      return;
+    }
+    if (!isAllowedTemplateInput(trimmed)) {
+      setTplError(DEV_MSG.SITE_TPL_NAME_INVALID);
+      return;
+    }
+    const looksLikeGuid = /^\d+-\d+-\d+$/.test(trimmed);
+    const exists = templates.some((r) => {
+      if (looksLikeGuid) {
+        return (
+          r.guid?.stringValue === trimmed ||
+          (r.name || "").toLowerCase() === trimmed.toLowerCase()
+        );
+      }
+      return (
+        (r.name || "").toLowerCase() === trimmed.toLowerCase() ||
+        r.guid?.stringValue === trimmed
+      );
+    });
+    if (exists) {
+      setTplError(DEV_MSG.SITE_TPL_DUP);
+      return;
+    }
+    setTplError(null);
+    setSaveNotice(null);
+    setTemplates((prev) => [
+      ...prev,
+      looksLikeGuid ? { guid: { stringValue: trimmed } } : { name: trimmed },
+    ]);
+    setNewTplName("");
+  }
+
+  function handleTplInputKeyDown(e: React.KeyboardEvent<HTMLInputElement>): void {
+    if (e.key === "Enter") {
+      e.preventDefault();
+      addSiteTemplate();
+    } else if (e.key === "Escape") {
+      setNewTplName("");
+      setTplError(null);
+      setSaveNotice(null);
+    }
+  }
+
+  function removeSiteTemplate(index: number): void {
+    if (tplAssocLocked) {
+      return;
+    }
+    setTplError(null);
+    setSaveNotice(null);
+    setTemplates((prev) => prev.filter((_, i) => i !== index));
   }
 
   function handleRenamedSuccess(renamed: SiteDef): void {
@@ -203,16 +344,23 @@ export function SiteDetailPanel({
         description: description.trim(),
         baseUrl: baseUrl.trim(),
         ...(chosen ? { workflowName: chosen } : {}),
+        ...(templatesDirty ? { associatedTemplates: toNamedObjectRefPayload(templates) } : {}),
       });
       const nextDesc = saved.description ?? description.trim();
       const nextBaseUrl = saved.baseUrl ?? baseUrl.trim();
       const nextWorkflow = saved.workflowName || workflowName;
+      const nextTemplates = cloneNamedObjectRefs(saved.associatedTemplates);
       setDescription(nextDesc);
       setBaseUrl(nextBaseUrl);
       setWorkflowName(nextWorkflow);
+      setTemplates(nextTemplates);
+      setTemplatesGap(saved.associatedTemplatesGap ?? null);
       setBaselineDescription(nextDesc);
       setBaselineBaseUrl(nextBaseUrl);
       setBaselineWorkflowName(nextWorkflow);
+      setBaselineTemplates(cloneNamedObjectRefs(nextTemplates));
+      setNewTplName("");
+      setTplError(null);
       const savedAt = new Date().toISOString();
       setHeldLock(false);
       setLockConflict(null);
@@ -400,6 +548,165 @@ export function SiteDetailPanel({
           {siteKey ? <VirtualSiteSourcePanel siteName={siteKey} /> : null}
           {siteKey ? <SiteNavSections site={site} /> : null}
         </>
+      ),
+    },
+    {
+      id: "templates",
+      label: DEV_MSG.SITE_TAB_TEMPLATES,
+      content: (
+        <section data-testid="developer-site-templates">
+          <p style={{ color: catalogColors.muted, fontSize: "0.9rem", marginTop: 0 }}>
+            {DEV_MSG.SITE_TPLS_HINT}
+          </p>
+          {templatesLoading ? (
+            <div data-testid="developer-site-templates-loading" style={{ color: catalogColors.muted }}>
+              {DEV_MSG.SITE_TPLS_LOADING}
+            </div>
+          ) : null}
+          {templatesLoadFailed ? (
+            <div
+              role="alert"
+              data-testid="developer-site-templates-gap"
+              style={{ color: catalogColors.error, marginBottom: "8px" }}
+            >
+              {DEV_MSG.SITE_TPLS_GAP}
+            </div>
+          ) : null}
+          {tplError ? (
+            <div
+              role="alert"
+              data-testid="developer-site-templates-error"
+              style={{ color: catalogColors.error, marginBottom: "8px" }}
+            >
+              {tplError}
+            </div>
+          ) : null}
+          {!tplInputValid ? (
+            <div
+              role="alert"
+              data-testid="developer-site-templates-name-invalid"
+              style={{ color: catalogColors.error, marginBottom: "8px" }}
+            >
+              {DEV_MSG.SITE_TPL_NAME_INVALID}
+            </div>
+          ) : null}
+          {templates.length === 0 ? (
+            <p
+              style={{ color: catalogColors.empty }}
+              data-testid="developer-site-templates-empty"
+            >
+              {DEV_MSG.SITE_TPLS_EMPTY}
+            </p>
+          ) : (
+            <div style={{ overflowX: "auto" }}>
+              <table
+                data-testid="developer-site-templates-table"
+                style={{
+                  width: "100%",
+                  borderCollapse: "collapse",
+                  fontSize: "0.95rem",
+                }}
+              >
+                <thead>
+                  <tr style={tableHeaderRow}>
+                    <th style={{ padding: "8px" }}>{DEV_MSG.SITE_COL_NAME}</th>
+                    <th style={{ padding: "8px" }}>{DEV_MSG.SITE_COL_GUID}</th>
+                    <th style={{ padding: "8px" }}>{DEV_MSG.TPL_COL_ACTIONS}</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {templates.map((t, i) => (
+                    <tr
+                      key={refKey(t, i)}
+                      style={tableRow}
+                      data-testid={`developer-site-templates-row-${i}`}
+                    >
+                      <td
+                        style={{ padding: "8px", fontFamily: "monospace" }}
+                        data-testid={`developer-site-templates-name-${i}`}
+                      >
+                        {t.name || t.label || "—"}
+                      </td>
+                      <td
+                        style={{ padding: "8px", fontFamily: "monospace" }}
+                        data-testid={`developer-site-templates-guid-${i}`}
+                      >
+                        {t.guid?.stringValue ||
+                          (t.guid?.uuid != null ? String(t.guid.uuid) : "—")}
+                      </td>
+                      <td style={{ padding: "8px" }}>
+                        <button
+                          type="button"
+                          data-testid={`developer-site-templates-remove-${i}`}
+                          aria-label={`${DEV_MSG.SITE_TPL_REMOVE} ${
+                            t.name || t.label || `row ${i}`
+                          }`}
+                          disabled={tplAssocLocked}
+                          onClick={() => removeSiteTemplate(i)}
+                          style={{
+                            background: "transparent",
+                            border: `1px solid ${catalogColors.softBorder}`,
+                            borderRadius: "4px",
+                            padding: "4px 8px",
+                            cursor:
+                              tplAssocLocked
+                                ? "not-allowed"
+                                : "pointer",
+                          }}
+                        >
+                          {DEV_MSG.SITE_TPL_REMOVE}
+                        </button>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+          <div
+            style={{
+              marginTop: "12px",
+              display: "grid",
+              gridTemplateColumns: "1fr auto",
+              gap: "8px",
+              alignItems: "end",
+            }}
+          >
+            <label style={{ display: "block" }}>
+              <span style={{ display: "block", marginBottom: 4, fontSize: "0.85rem" }}>
+                {DEV_MSG.SITE_TPL_ADD}
+              </span>
+              <input
+                data-testid="developer-site-templates-input"
+                style={inputStyle}
+                value={newTplName}
+                disabled={tplAssocLocked}
+                placeholder={DEV_MSG.SITE_TPL_NAME_PLACEHOLDER}
+                onChange={(e) => {
+                  setNewTplName(e.target.value);
+                  setTplError(null);
+                }}
+                onKeyDown={handleTplInputKeyDown}
+              />
+            </label>
+            <button
+              type="button"
+              data-testid="developer-site-templates-add"
+              disabled={!canAddTemplate}
+              onClick={addSiteTemplate}
+              style={{
+                padding: "8px 12px",
+                background: canAddTemplate ? catalogColors.accent : catalogColors.disabled,
+                color: "#fff",
+                border: "none",
+                borderRadius: "4px",
+                cursor: canAddTemplate ? "pointer" : "not-allowed",
+              }}
+            >
+              {DEV_MSG.SITE_TPL_ADD}
+            </button>
+          </div>
+        </section>
       ),
     },
     {

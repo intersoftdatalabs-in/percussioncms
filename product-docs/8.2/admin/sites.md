@@ -105,12 +105,20 @@ and Virtual Sites).
 When a site is opened, the detail view uses a Workbench-style multi-tab editor
 with a sticky header, sticky **Edit / Save / Cancel** toolbar with an interactive
 lock-status icon (hover for lock user and time, click for a toast with lock user,
-lock time, and last save) plus **Delete**, and three tabs:
+lock time, and last save) plus **Delete**, and four tabs:
 - **General** — Site metadata, description, base URL, workflow, and design
   gaps. Click **Edit** to unlock **Description**, **Base URL**, and **Workflow**
   for editing, **Save** to persist changes and return to read-only, or **Cancel**
   to discard unsaved edits.
 - **Source & Nav** — Virtual Site source settings and navigation sections.
+- **Templates** — Templates publishing through this site (name and GUID).
+  Click **Edit**, then **Add template** (template name or GUID) or **Remove** a
+  row, and **Save** to persist through `PUT /services/sites/{nameOrId}`
+  (`associatedTemplates` full replace; empty clears, omit preserves; unknown
+  template id/name is 404). If the association load fails, template editing
+  stays disabled until the load succeeds, so a failed read can never become a
+  destructive save. The reverse direction lives on each template's
+  **Sites** tab (see [Developer templates](id:admin-developer-templates)).
 - **Security** — Object ACL permissions for the site.
 Sites, CM1 page-based Sites, and Virtual Sites). The JSON envelope is a Jackson root-wrapped
 array (`{"SiteList":[{"name":"…",…}]}`), not an `{empty:false}` bean. Sample / demo Sites

@@ -347,6 +347,28 @@ public interface IPSSiteManager {
     void saveSiteImpl(IPSSite site);
 
     /**
+     * Replaces the template/publishing associations of one site (AS-04). The write happens on
+     * the managed entity inside the service transaction (same semantics as the Workbench save
+     * path): callers must not read-modify-write the lazily-loaded template collection on a
+     * detached site, which cannot initialize outside a session.
+     *
+     * @param siteId site GUID, not {@code null}
+     * @param templateIds desired template GUIDs; empty clears all associations
+     * @throws PSNotFoundException if the site does not exist
+     */
+    @Transactional(noRollbackFor = PSNotFoundException.class)
+    default void saveSiteTemplateAssociations(IPSGuid siteId, Collection<IPSGuid> templateIds)
+        throws PSNotFoundException {
+      saveSiteTemplateAssociationsImpl(siteId, templateIds);
+    }
+
+    /**
+     * Internal implementation for replacing site template associations.
+     */
+    void saveSiteTemplateAssociationsImpl(IPSGuid siteId, Collection<IPSGuid> templateIds)
+        throws PSNotFoundException;
+
+    /**
      * Asynchronously save a site without blocking the calling thread.
      *
      * @param site the site to save, not {@code null}

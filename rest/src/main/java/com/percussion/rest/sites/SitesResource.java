@@ -152,9 +152,11 @@ public class SitesResource {
       description =
           "Slice 22 Admin. Updates description, baseUrl, protocol, default document, and"
               + " default file extension. Optional workflowName sets the site-folder workflow;"
-              + " an unknown name is 400 and is not saved. Body name must match the path."
-              + " Jackson root wrap is Site. Renames and section design stay outside this"
-              + " surface.",
+              + " an unknown name is 400 and is not saved. When associatedTemplates is present"
+              + " (including empty), the site/template publishing associations are replaced;"
+              + " omit to leave unchanged; an unknown template id/name is 404. Body name must"
+              + " match the path. Jackson root wrap is Site. Renames and section design stay"
+              + " outside this surface.",
       responses = {
         @ApiResponse(
             responseCode = "200",
@@ -162,7 +164,8 @@ public class SitesResource {
             content = @Content(schema = @Schema(implementation = Site.class))),
         @ApiResponse(responseCode = "400", description = "Missing body or mismatched name"),
         @ApiResponse(responseCode = "403", description = "Admin role required"),
-        @ApiResponse(responseCode = "404", description = "Site not found"),
+        @ApiResponse(responseCode = "404", description = "Site not found, or unknown template"),
+        @ApiResponse(responseCode = "409", description = "Template association locked by another user"),
         @ApiResponse(responseCode = "503", description = "Adaptor not configured"),
         @ApiResponse(responseCode = "500", description = "Error")
       })
@@ -176,6 +179,8 @@ public class SitesResource {
       return requireAdaptor().updateSite(nameOrId, body); // codeql[java/xss]
     } catch (WebApplicationException e) {
       throw e;
+    } catch (IllegalArgumentException e) {
+      throw new WebApplicationException(e.getMessage(), Response.Status.BAD_REQUEST);
     } catch (Exception e) {
       log.error(
           "Failed to update site '{}' ({}): {}",

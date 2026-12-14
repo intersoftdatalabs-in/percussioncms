@@ -3569,6 +3569,17 @@ public class SitesResourceTest {
   }
 
   @Test
+  public void updateSiteIllegalArgument400() {
+    Site body = new Site();
+    body.setName("NightlySite");
+    when(adaptor.updateSite(eq("NightlySite"), same(body)))
+        .thenThrow(new IllegalArgumentException("associatedTemplates[0] requires name or guid"));
+    WebApplicationException ex =
+        assertThrows(WebApplicationException.class, () -> resource.updateSite("NightlySite", body));
+    assertEquals(400, ex.getResponse().getStatus());
+  }
+
+  @Test
   public void deleteSiteDelegates() {
     resource.deleteSite("NightlySite");
     verify(adaptor).deleteSiteByNameOrId("NightlySite");
