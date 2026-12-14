@@ -25,6 +25,7 @@ import {
   saveObjectSorterPreference,
   useObjectSorterPreference,
 } from "../../../main/ts/developer/objectSorterPreferences";
+import type { ObjectSorterCatalog } from "../../../main/ts/developer/objectSorter";
 
 vi.mock("../../../main/ts/api/developer/preferencesApi", () => ({
   loadUserPreference: vi.fn(),
@@ -46,6 +47,17 @@ function storedPreference(name: string, value: string): preferencesApi.UserPrefe
     context: "private",
     userName: "Admin",
   };
+}
+
+function deferred<T>(): {
+  promise: Promise<T>;
+  resolve: (value: T) => void;
+} {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>((res) => {
+    resolve = res;
+  });
+  return { promise, resolve };
 }
 
 describe("objectSorterPreferences", () => {
@@ -148,5 +160,83 @@ describe("objectSorterPreferences", () => {
     });
     await waitFor(() => expect(result.current.saveError).toBeTruthy());
     expect(result.current.pref.mode).toBe("name-asc");
+  });
+
+  it("hook keeps the cached order when the stored preference read fails", async () => {
+    sessionStorage.setItem(
+      objectSorterCacheKey("slots"),
+      JSON.stringify({ version: 1, mode: "custom", customOrder: ["slHeader"] }),
+    );
+    loadUserPreference.mockRejectedValue(new Error("read failed"));
+    const { result } = renderHook(() => useObjectSorterPreference("slots", "Admin"));
+    await waitFor(() => expect(result.current.loaded).toBe(true));
+    expect(result.current.loadError).toBeTruthy();
+    expect(result.current.pref.mode).toBe("custom");
+    expect(result.current.pref.customOrder).toEqual(["slHeader"]);
+  });
+
+  it("hook reloads on catalog switch and ignores a stale previous load", async () => {
+    const firstLoad = deferred<preferencesApi.UserPreference | null>();
+    const secondLoad = deferred<preferencesApi.UserPreference | null>();
+    loadUserPreference
+      .mockReturnValueOnce(firstLoad.promise)
+      .mockReturnValueOnce(secondLoad.promise);
+    const { result, rerender } = renderHook(
+      (props: { catalog: ObjectSorterCatalog }) =>
+        useObjectSorterPreference(props.catalog, "Admin"),
+      { initialProps: { catalog: "contentTypes" as ObjectSorterCatalog } },
+    );
+    rerender({ catalog: "templates" });
+    expect(loadUserPreference).toHaveBeenCalledWith(
+      "developer.objectSorter.templates",
+    );
+    secondLoad.resolve(
+      storedPreference(
+        "developer.objectSorter.templates",
+        JSON.stringify({ version: 1, mode: "name-asc", customOrder: [] }),
+      ),
+    );
+    await waitFor(() => expect(result.current.loadedCatalog).toBe("templates"));
+    expect(result.current.pref.mode).toBe("name-asc");
+
+    // The abandoned content-types load must not overwrite the templates value.
+    firstLoad.resolve(
+      storedPreference(
+        "developer.objectSorter.contentTypes",
+        JSON.stringify({ version: 1, mode: "name-desc", customOrder: [] }),
+      ),
+    );
+    await waitFor(() => expect(result.current.pref.mode).toBe("name-asc"));
+  });
+
+  it("hook serializes queued saves and settles only the latest", async () => {
+    loadUserPreference.mockResolvedValue(null);
+    const firstSave = deferred<preferencesApi.UserPreference>();
+    const secondSave = deferred<preferencesApi.UserPreference>();
+    saveUserPreference
+      .mockReturnValueOnce(firstSave.promise)
+      .mockReturnValueOnce(secondSave.promise);
+    const { result } = renderHook(() =>
+      useObjectSorterPreference("contentTypes", "Admin"),
+    );
+    await waitFor(() => expect(result.current.loaded).toBe(true));
+
+    act(() => {
+      result.current.persist({ version: 1, mode: "name-asc", customOrder: [] });
+      result.current.persist({ version: 1, mode: "name-desc", customOrder: [] });
+    });
+    await waitFor(() => expect(saveUserPreference).toHaveBeenCalledTimes(1));
+    expect(result.current.saving).toBe(true);
+    expect(result.current.saved).toBe(false);
+
+    // First save settling must not mark the pair done or flip saving off.
+    firstSave.resolve(storedPreference("x", "{}"));
+    await waitFor(() => expect(saveUserPreference).toHaveBeenCalledTimes(2));
+    expect(result.current.saving).toBe(true);
+    expect(result.current.saved).toBe(false);
+
+    secondSave.resolve(storedPreference("x", "{}"));
+    await waitFor(() => expect(result.current.saved).toBe(true));
+    expect(result.current.saving).toBe(false);
   });
 });

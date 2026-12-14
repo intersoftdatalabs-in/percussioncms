@@ -105,7 +105,8 @@ test.describe("Developer Object Sorter (#8124 / #1690)", () => {
       const panel = page.locator(`[data-testid="${TEST_IDS.panel}"]`);
       const empty = page.locator(`[data-testid="${TEST_IDS.empty}"]`);
 
-      await expect(panel.or(empty).or(error).first()).toBeVisible({
+      const table = page.locator(`[data-testid="${TEST_IDS.table}"]`);
+      await expect(table.or(empty).or(error).first()).toBeVisible({
         timeout: 30_000,
       });
       if (await error.isVisible()) {
@@ -118,6 +119,7 @@ test.describe("Developer Object Sorter (#8124 / #1690)", () => {
           "Object Sorter catalog empty — Content Types catalog must list objects on this H2 cell",
         );
       }
+      await expect(table).toBeVisible();
 
       const catalogSelect = page.locator(`[data-testid="${TEST_IDS.catalog}"]`);
       await expect(catalogSelect).toBeVisible();
@@ -185,6 +187,11 @@ test.describe("Developer Object Sorter (#8124 / #1690)", () => {
             .or(page.locator(`[data-testid="${TEST_IDS.error}"]`))
             .first(),
         ).toBeVisible({ timeout: 30_000 });
+        if (await error.isVisible()) {
+          throw new Error(
+            `Object Sorter ${catalog} error: ${(await error.innerText()).trim()}`,
+          );
+        }
       }
 
       // Prove the preference is server-side: clear the tab cache, then reload

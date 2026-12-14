@@ -163,13 +163,25 @@ export function useObjectSorterPreference(
   const [saveError, setSaveError] = useState<unknown>(null);
   const [loadError, setLoadError] = useState<unknown>(null);
   const saveQueue = useRef<Promise<void>>(Promise.resolve());
+  const saveSeq = useRef(0);
+  const mountedRef = useRef(true);
   const dirtyRef = useRef(false);
   const userRef = useRef(userName);
   userRef.current = userName;
 
   useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
+  useEffect(() => {
     let cancelled = false;
     dirtyRef.current = false;
+    // Invalidate any in-flight save's UI settlement from the previous catalog.
+    saveSeq.current += 1;
+    setSaving(false);
     setPref(readCache(catalog));
     setLoaded(false);
     setLoadedCatalog(null);
@@ -206,17 +218,20 @@ export function useObjectSorterPreference(
       setSaveError(null);
       setSaved(false);
       setSaving(true);
+      const seq = ++saveSeq.current;
+      const isLatest = (): boolean =>
+        mountedRef.current && seq === saveSeq.current;
       saveQueue.current = saveQueue.current
         .catch(() => undefined)
         .then(() => saveObjectSorterPreference(catalog, next, userRef.current))
         .then(() => {
-          setSaved(true);
+          if (isLatest()) setSaved(true);
         })
         .catch((err: unknown) => {
-          setSaveError(err);
+          if (isLatest()) setSaveError(err);
         })
         .finally(() => {
-          setSaving(false);
+          if (isLatest()) setSaving(false);
         });
     },
     [catalog],
