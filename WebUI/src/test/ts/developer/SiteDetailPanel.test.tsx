@@ -47,11 +47,13 @@ vi.mock("../../../main/ts/api/developer/sitesApi", async () => {
     ...actual,
     updateSite: vi.fn(),
     deleteSite: vi.fn(),
+    renameSite: vi.fn(),
   };
 });
 
 const updateSite = sitesApi.updateSite as ReturnType<typeof vi.fn>;
 const deleteSite = sitesApi.deleteSite as ReturnType<typeof vi.fn>;
+const renameSite = sitesApi.renameSite as ReturnType<typeof vi.fn>;
 const listWorkflows = workflowsApi.listWorkflows as ReturnType<typeof vi.fn>;
 
 const sampleSite: SiteDef = {
@@ -73,6 +75,7 @@ describe("SiteDetailPanel", () => {
     };
     updateSite.mockReset();
     deleteSite.mockReset();
+    renameSite.mockReset();
     listWorkflows.mockReset();
     listWorkflows.mockResolvedValue([
       { workflowName: "Default Workflow" },
@@ -347,5 +350,43 @@ describe("SiteDetailPanel", () => {
     );
     expect(screen.getByTestId("developer-site-description-input")).toHaveValue("Other desc");
     expect(screen.getByTestId("developer-site-description-input")).toBeDisabled();
+  });
+
+  it("renames the site and reports the renamed site (#8125)", async () => {
+    renameSite.mockResolvedValue({ ...sampleSite, name: "RenamedSite" });
+    const onUpdated = vi.fn();
+    render(
+      <SiteDetailPanel site={sampleSite} onBack={() => undefined} onUpdated={onUpdated} />,
+    );
+    const input = screen.getByTestId("developer-site-rename-name") as HTMLInputElement;
+    expect(input.value).toBe("Corporate");
+    expect(screen.getByTestId("developer-site-rename-save")).toBeDisabled();
+    fireEvent.change(input, { target: { value: "RenamedSite" } });
+    fireEvent.click(screen.getByTestId("developer-site-rename-save"));
+    await waitFor(() => {
+      expect(renameSite).toHaveBeenCalledWith("Corporate", "RenamedSite");
+    });
+    await waitFor(() => {
+      expect(onUpdated).toHaveBeenCalledWith(
+        expect.objectContaining({ name: "RenamedSite" }),
+      );
+    });
+    expect(screen.getByTestId("developer-site-rename-notice").textContent).toContain(
+      DEV_MSG.SITE_RENAMED,
+    );
+  });
+
+  it("cancels site rename without a network call (#8125)", () => {
+    render(<SiteDetailPanel site={sampleSite} onBack={() => undefined} />);
+    const input = screen.getByTestId("developer-site-rename-name") as HTMLInputElement;
+    fireEvent.change(input, { target: { value: "DraftSite" } });
+    expect(screen.getByTestId("developer-site-detail-title").textContent).toContain(
+      "Corporate",
+    );
+    fireEvent.click(screen.getByTestId("developer-site-rename-cancel"));
+    expect(
+      (screen.getByTestId("developer-site-rename-name") as HTMLInputElement).value,
+    ).toBe("Corporate");
+    expect(renameSite).not.toHaveBeenCalled();
   });
 });

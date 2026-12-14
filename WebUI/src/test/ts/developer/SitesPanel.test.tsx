@@ -10,21 +10,29 @@ import * as sitesApi from "../../../main/ts/api/developer/sitesApi";
 import { DEV_MSG } from "../../../main/ts/developer/messages";
 import { SitesPanel } from "../../../main/ts/developer/SitesPanel";
 
-vi.mock("../../../main/ts/api/developer/sitesApi", () => ({
-  listSites: vi.fn(),
-  createSite: vi.fn(),
-  updateSite: vi.fn(),
-  deleteSite: vi.fn(),
-  getSite: vi.fn(),
-  getVirtualSiteProperties: vi.fn().mockResolvedValue({ virtual: false }),
-  updateVirtualSiteProperties: vi.fn(),
-  coerceDisplayString: (value: unknown) =>
-    typeof value === "string" ? value.trim() : "",
-  SITE_DESIGN_GAPS: ["gap-publish", "gap-wf"],
-}));
+vi.mock("../../../main/ts/api/developer/sitesApi", async (importOriginal) => {
+  const actual = await importOriginal<
+    typeof import("../../../main/ts/api/developer/sitesApi")
+  >();
+  return {
+    listSites: vi.fn(),
+    createSite: vi.fn(),
+    updateSite: vi.fn(),
+    deleteSite: vi.fn(),
+    renameSite: vi.fn(),
+    getSite: vi.fn(),
+    getVirtualSiteProperties: vi.fn().mockResolvedValue({ virtual: false }),
+    updateVirtualSiteProperties: vi.fn(),
+    isValidSiteName: actual.isValidSiteName,
+    coerceDisplayString: (value: unknown) =>
+      typeof value === "string" ? value.trim() : "",
+    SITE_DESIGN_GAPS: ["gap-publish", "gap-wf"],
+  };
+});
 
 const listSites = sitesApi.listSites as ReturnType<typeof vi.fn>;
 const getSite = sitesApi.getSite as ReturnType<typeof vi.fn>;
+const renameSite = sitesApi.renameSite as ReturnType<typeof vi.fn>;
 
 describe("SitesPanel", () => {
   beforeEach(() => {
@@ -33,6 +41,7 @@ describe("SitesPanel", () => {
     };
     listSites.mockReset();
     getSite.mockReset();
+    renameSite.mockReset();
     getSite.mockImplementation(async (name: string) => ({ name, workflowName: "Simple Workflow" }));
   });
 
@@ -63,6 +72,45 @@ describe("SitesPanel", () => {
     await waitFor(() => {
       expect(screen.getByTestId("developer-site-table")).toBeTruthy();
     });
+  });
+
+  it("replaces the catalog row and reselects on site rename (#8125)", async () => {
+    listSites.mockResolvedValue([
+      { name: "Corporate", description: "Main site", baseUrl: "https://example.com" },
+    ]);
+    render(<SitesPanel />);
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-site-table")).toBeTruthy();
+    });
+    fireEvent.click(screen.getByTestId("developer-site-open"));
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-site-rename-name")).toBeTruthy();
+    });
+
+    renameSite.mockResolvedValue({ name: "RenamedSite", description: "Main site" });
+    // Later listSites calls (post-rename reload) serve the renamed catalog.
+    listSites.mockResolvedValue([
+      { name: "RenamedSite", description: "Main site", baseUrl: "https://example.com" },
+    ]);
+    fireEvent.change(screen.getByTestId("developer-site-rename-name"), {
+      target: { value: "RenamedSite" },
+    });
+    fireEvent.click(screen.getByTestId("developer-site-rename-save"));
+    await waitFor(() => {
+      expect(renameSite).toHaveBeenCalledWith("Corporate", "RenamedSite");
+    });
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-site-detail-title").textContent).toContain(
+        "RenamedSite",
+      );
+    });
+
+    fireEvent.click(screen.getByTestId("developer-site-back"));
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-site-table")).toBeTruthy();
+    });
+    expect(screen.getByTestId("developer-site-table").textContent).toContain("RenamedSite");
+    expect(screen.getByTestId("developer-site-table").textContent).not.toContain("Corporate");
   });
 
   it("shows loading then empty", async () => {

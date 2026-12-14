@@ -20,6 +20,7 @@ vi.mock("../../../main/ts/api/developer/viewsApi", async (importOriginal) => {
     saveView: vi.fn(),
     deleteView: vi.fn(),
     executeView: vi.fn(),
+    renameView: vi.fn(),
   };
 });
 
@@ -42,6 +43,7 @@ const createView = viewsApi.createView as ReturnType<typeof vi.fn>;
 const saveView = viewsApi.saveView as ReturnType<typeof vi.fn>;
 const deleteView = viewsApi.deleteView as ReturnType<typeof vi.fn>;
 const executeView = viewsApi.executeView as ReturnType<typeof vi.fn>;
+const renameView = viewsApi.renameView as ReturnType<typeof vi.fn>;
 
 const sampleDetail = {
   name: "My View",
@@ -66,6 +68,7 @@ describe("ViewDetailPanel", () => {
     saveView.mockReset();
     deleteView.mockReset();
     executeView.mockReset();
+    renameView.mockReset();
   });
 
   it("loads detail on success and supports back", async () => {
@@ -1015,5 +1018,61 @@ describe("ViewDetailPanel", () => {
       expect(saveView).toHaveBeenCalledTimes(2);
     });
     expect(screen.getByTestId("developer-vw-label")).toBeDisabled();
+  });
+
+  it("renames after confirm and reports the renamed detail (#8125)", async () => {
+    getViewDetail.mockResolvedValue(sampleDetail);
+    renameView.mockResolvedValue({ ...sampleDetail, name: "RenamedView" });
+    const onRenamed = vi.fn();
+    const { rerender } = render(
+      <ViewDetailPanel idOrName="My View" onBack={() => undefined} onRenamed={onRenamed} />,
+    );
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-vw-rename-name")).toBeTruthy();
+    });
+    const input = screen.getByTestId("developer-vw-rename-name") as HTMLInputElement;
+    expect(input.value).toBe("My View");
+    expect(screen.getByTestId("developer-vw-rename-save")).toBeDisabled();
+    fireEvent.change(input, { target: { value: "RenamedView" } });
+    fireEvent.click(screen.getByTestId("developer-vw-rename-save"));
+    await waitFor(() => {
+      expect(renameView).toHaveBeenCalledWith("My View", { name: "RenamedView" });
+    });
+    await waitFor(() => {
+      expect(onRenamed).toHaveBeenCalledWith(
+        "My View",
+        expect.objectContaining({ name: "RenamedView" }),
+      );
+    });
+    // Label is unchanged by rename, so the title keeps it; the detail name updates.
+    expect(screen.getByTestId("developer-vw-detail-title").textContent).toContain(
+      "My View",
+    );
+    expect(
+      (screen.getByTestId("developer-vw-name") as HTMLInputElement).value,
+    ).toBe("RenamedView");
+
+    // Parent reselect under the renamed key (real onRenamed wiring) must not
+    // refetch or wipe the success notice (#8125).
+    rerender(
+      <ViewDetailPanel
+        idOrName="RenamedView"
+        onBack={() => undefined}
+        onRenamed={onRenamed}
+      />,
+    );
+    expect(screen.getByTestId("developer-vw-rename-notice")).toBeTruthy();
+    expect(renameView).toHaveBeenCalledTimes(1);
+    expect(getViewDetail).toHaveBeenCalledTimes(1);
+  });
+
+  it("withholds rename chrome for packaged views (#8125)", async () => {
+    getViewDetail.mockResolvedValue({ ...sampleDetail, name: "Inbox" });
+    render(<ViewDetailPanel idOrName="Inbox" onBack={() => undefined} />);
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-vw-rename-unavailable")).toBeTruthy();
+    });
+    expect(screen.queryByTestId("developer-vw-rename-name")).toBeNull();
+    expect(renameView).not.toHaveBeenCalled();
   });
 });

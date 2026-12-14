@@ -58,6 +58,16 @@ public class TestViewAdaptor implements IViewAdaptor {
   }
 
   @Override
+  public ViewDef renameView(String idOrName, String newName) {
+    ViewDef renamed = findViewByKey(idOrName);
+    if (renamed == null) {
+      renamed = new ViewDef();
+    }
+    renamed.setName(newName);
+    return renamed;
+  }
+
+  @Override
   public boolean deleteView(String idOrName) {
     return false;
   }

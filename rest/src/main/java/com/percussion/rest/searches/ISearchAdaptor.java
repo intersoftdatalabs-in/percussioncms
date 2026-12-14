@@ -63,6 +63,21 @@ public interface ISearchAdaptor {
   SearchDef saveSearch(String idOrName, SearchDef body);
 
   /**
+   * Admin. Rename a custom CX search by name or GUID ({@code loadSearches} lock, rename, {@code
+   * saveSearches} release). Does not steal another user's lock. Label, description, type,
+   * display format, and field criteria are unchanged.
+   *
+   * @param idOrName catalog key (same rules as {@link #findSearchByKey})
+   * @param newName required new unique name (no whitespace or wildcards)
+   * @return the renamed search, or {@code null} when missing/unsafe
+   * @throws IllegalArgumentException when the new name is invalid
+   * @throws jakarta.ws.rs.WebApplicationException {@code 403} when the caller is not an Admin
+   *     (or has no session/user) or the search is packaged/system, {@code 409} when the new
+   *     name is already used or the design lock is held by another user
+   */
+  SearchDef renameSearch(String idOrName, String newName);
+
+  /**
    * Admin. Delete a CX search by name or GUID ({@code deleteSearches}, {@code
    * ignoreDependencies=false}). Does not steal another user's lock.
    *

@@ -246,6 +246,50 @@ public class SearchResource {
     }
   }
 
+  @POST
+  @Path("/{idOrName}/rename")
+  @Consumes({MediaType.APPLICATION_JSON})
+  @Produces({MediaType.APPLICATION_JSON})
+  @Operation(
+      summary = "Rename a search",
+      description =
+          "Admin. Renames one custom CX search by name or GUID via IPSUiDesignWs load/save"
+              + " (held design lock, released on save). Label, description, type, display"
+              + " format, and field criteria are unchanged. Packaged/system searches are 403"
+              + " and are not renamed. Duplicate name is 409. Invalid name is 400. PUT"
+              + " /{idOrName} still requires the body name to match the path and never"
+              + " renames. Jackson root wrap is SearchRename.",
+      responses = {
+        @ApiResponse(
+            responseCode = "200",
+            description = "Renamed",
+            content = @Content(schema = @Schema(implementation = SearchDef.class))),
+        @ApiResponse(responseCode = "400", description = "Invalid new name"),
+        @ApiResponse(
+            responseCode = "403",
+            description = "Admin role required, or packaged/system search"),
+        @ApiResponse(responseCode = "404", description = "Search not found"),
+        @ApiResponse(responseCode = "409", description = "Name already used or design locked"),
+        @ApiResponse(responseCode = "503", description = "Adaptor not configured"),
+        @ApiResponse(responseCode = "500", description = "Error")
+      })
+  public SearchDef renameSearch(@PathParam("idOrName") String idOrName, SearchRename body) {
+    try {
+      if (body == null || body.getName() == null || body.getName().isBlank()) {
+        throw new IllegalArgumentException("name is required");
+      }
+      SearchDef renamed = requireAdaptor().renameSearch(idOrName, body.getName());
+      if (renamed == null) {
+        throw new WebApplicationException("Search not found", 404);
+      }
+      return renamed;
+    } catch (RuntimeException e) {
+      throw mapWriteFailure(e);
+    } catch (Exception e) {
+      throw new WebApplicationException(e, 500);
+    }
+  }
+
   @DELETE
   @Path("/{idOrName}")
   @Operation(

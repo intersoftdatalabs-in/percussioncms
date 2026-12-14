@@ -95,6 +95,37 @@ export function ViewsPanel(): React.ReactElement {
       });
   }
 
+  /**
+   * Rename changes the catalog key: drop the previous-name row, merge the
+   * renamed row, reselect under the new name, then reconcile with GET list.
+   */
+  function handleRenamed(previousName: string, detail: ViewDef): void {
+    const nextName = (detail.name || "").trim() || previousName;
+    const prevKey = previousName.trim().toLowerCase();
+    setItems((prev) =>
+      upsertViewRow(
+        (prev ?? []).filter((v) => (v.name || "").trim().toLowerCase() !== prevKey),
+        detail,
+      ),
+    );
+    setSelected((current) =>
+      current == null || current.idOrName === "new"
+        ? current
+        : {
+            ...current,
+            idOrName: nextName,
+            catalogGuid: resolveViewObjectGuid(detail) ?? current.catalogGuid,
+          },
+    );
+    void listViews()
+      .then((list) => {
+        applySavedViewList(mountedRef, setItems, list, detail);
+      })
+      .catch((e: unknown) => {
+        applyViewSaveFailed(mountedRef, setError, e);
+      });
+  }
+
   const openView = (v: ViewDef) => {
     const idOrName = viewOpenKey(v);
     if (!idOrName) return;
@@ -112,6 +143,7 @@ export function ViewsPanel(): React.ReactElement {
         onBack={() => setSelected(null)}
         onSaved={handleSaved}
         onDeleted={handleDeleted}
+        onRenamed={handleRenamed}
       />
     );
   }

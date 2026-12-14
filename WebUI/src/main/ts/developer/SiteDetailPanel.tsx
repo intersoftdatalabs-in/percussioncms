@@ -34,6 +34,7 @@ import { useDeveloperDetailActive } from "./DeveloperShellContext";
 import { panelErrMsg } from "./errors";
 import { DEV_MSG } from "./messages";
 import { ObjectAclSection } from "./ObjectAclSection";
+import { SiteRenameSection } from "./SiteRenameSection";
 import { SiteNavSections } from "./SiteNavSections";
 import { VirtualSiteSourcePanel } from "./VirtualSiteSourcePanel";
 
@@ -51,11 +52,14 @@ export function SiteDetailPanel({
   onBack,
   onDeleted,
   onUpdated,
+  onRenamed,
 }: {
   site: SiteDef;
   onBack: () => void;
   onDeleted?: () => void;
   onUpdated?: (site: SiteDef) => void;
+  /** Fired only after a rename POST succeeds. */
+  onRenamed?: (previousName: string, renamed: SiteDef) => void;
 }): React.ReactElement {
   const name = coerceDisplayString(site.name) || "—";
   const siteKey = coerceDisplayString(site.name);
@@ -178,6 +182,12 @@ export function SiteDetailPanel({
     setWorkflowName(baselineWorkflowName);
     setSaveError(null);
     setSaveNotice(DEV_MSG.LOCK_EDIT_DISCARDED_LOCAL);
+  }
+
+  function handleRenamedSuccess(renamed: SiteDef): void {
+    setSaveNotice(DEV_MSG.SITE_RENAMED);
+    onRenamed?.(siteKey, renamed);
+    onUpdated?.(renamed);
   }
 
   async function handleSave(): Promise<void> {
@@ -362,6 +372,14 @@ export function SiteDetailPanel({
               ) : null}
             </dd>
           </dl>
+
+          {siteKey ? (
+            <SiteRenameSection
+              siteName={siteKey}
+              inflight={inflight}
+              onRenamedSuccess={handleRenamedSuccess}
+            />
+          ) : null}
 
           <section data-testid="developer-site-gaps">
             <h3 style={{ fontSize: "1rem" }}>{DEV_MSG.SITE_GAPS}</h3>

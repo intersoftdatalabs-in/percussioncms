@@ -89,6 +89,29 @@ export function SearchesPanel(): React.ReactElement {
       });
   }
 
+  /**
+   * Rename changes the catalog key: drop the previous-name row, merge the
+   * renamed row, reselect under the new name, then reconcile with GET list.
+   */
+  function handleRenamed(previousName: string, detail: SearchDef): void {
+    const nextName = (detail.name || "").trim() || previousName;
+    const prevKey = previousName.trim().toLowerCase();
+    setItems((prev) =>
+      upsertSearchRow(
+        (prev ?? []).filter((s) => (s.name || "").trim().toLowerCase() !== prevKey),
+        detail,
+      ),
+    );
+    setSelected(nextName);
+    void listSearches()
+      .then((list) => {
+        applySavedSearchList(mountedRef, setItems, list, detail);
+      })
+      .catch((e: unknown) => {
+        applySearchSaveFailed(mountedRef, setError, e);
+      });
+  }
+
   if (selected) {
     return (
       <SearchDetailPanel
@@ -96,6 +119,7 @@ export function SearchesPanel(): React.ReactElement {
         onBack={() => setSelected(null)}
         onSaved={handleSaved}
         onDeleted={handleDeleted}
+        onRenamed={handleRenamed}
       />
     );
   }

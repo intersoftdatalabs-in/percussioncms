@@ -441,3 +441,43 @@ export async function executeView(
   );
   return unwrapViewExecuteResult(payload);
 }
+
+/** New name for {@code POST /services/views/{idOrName}/rename} (#8125). */
+export type ViewRenameBody = {
+  name: string;
+};
+
+/** Jackson {@code WRAP_ROOT_VALUE} root for {@code ViewRename}. */
+export const VIEW_RENAME_ROOT = "ViewRename";
+
+/**
+ * Build the wire JSON body for the views rename endpoint under
+ * {@link VIEW_RENAME_ROOT}. A flat body fails server UNWRAP_ROOT_VALUE.
+ */
+export function wrapViewRenameForWire(
+  body: ViewRenameBody,
+): Record<string, ViewRenameBody> {
+  return { [VIEW_RENAME_ROOT]: body };
+}
+
+/**
+ * POST /services/views/{idOrName}/rename — Admin. Renames one custom view.
+ * Label, description, type, display format, url, and field criteria stay as
+ * they were. Inbox-family / packaged {@code sys_cxViews} views are 403.
+ * Duplicate name is 409. Invalid name is 400. Empty {@code idOrName}
+ * rejects client-side.
+ */
+export async function renameView(
+  idOrName: string,
+  body: ViewRenameBody,
+): Promise<ViewDef> {
+  const key = (idOrName ?? "").trim();
+  if (!key) {
+    throw new Error("View id or name is required");
+  }
+  const payload = await post<unknown>(
+    `${PATHS.VIEWS}/${encodeURIComponent(key)}/rename`,
+    wrapViewRenameForWire(body),
+  );
+  return withGaps(unwrapViewDef(payload));
+}

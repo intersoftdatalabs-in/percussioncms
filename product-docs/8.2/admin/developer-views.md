@@ -25,11 +25,13 @@ with lock user, lock time, and last-save timestamp), and two tabs:
   **Execute** results panel, and design gaps.
 - **Security** — Object ACL permissions for the view.
 across views **and** searches (case-insensitive), and must not contain
-spaces, wildcards (`*` / `%`), or path characters. Name cannot be renamed
-after create. Searches stay on **Developer → Searches**. Inbox-family and
+spaces, wildcards (`*` / `%`), or path characters. After create, the name
+changes only through the **Rename view** section on the General tab (`POST
+/services/views/{idOrName}/rename`); PUT never renames. Searches stay on
+**Developer → Searches**. Inbox-family and
 other packaged `sys_cxViews` catalog keys (Inbox, Outbox, Recent, Session,
 Checked Out By Me, Duplicate Folder Paths) are listed with a **Protected**
-badge and **cannot** be updated, deleted, or field-edited from this catalog.
+badge and **cannot** be updated, deleted, field-edited, or renamed from this catalog.
 A new custom URL that points at a packaged Inbox-family page
 (`../sys_cxViews/inbox.xml` and peers) is blocked the same way (REST **409**;
 Save stays disabled).
@@ -74,6 +76,14 @@ editor and collect a **URL** instead.
    Delete of a missing view is **404**. Inbox-family / packaged `sys_cxViews`
    views have no Delete control. A view still used as a dependent, or locked
    by another user, is **409**.
+
+Rename a custom view from the **General** tab **Rename view** section:
+enter the new name and **Rename**. The catalog and the detail title show the
+new name only after the server accepts it (`200`); a duplicate name is
+**409**, an invalid name is **400**, and an Inbox-family / packaged
+`sys_cxViews` view shows rename as unavailable instead of calling the
+server (**403** if forced). Label, description, type, display format, URL,
+and field criteria stay as they are.
 
 ## Product path — field criteria
 
@@ -128,7 +138,9 @@ surface coverage lives in
 
 ## Limits
 
-- Name is immutable after create.
+- Name changes only through **Rename view** (`POST
+  /services/views/{idOrName}/rename`); PUT never renames. Inbox-family and
+  packaged `sys_cxViews` views show rename as unavailable (**403** if forced).
 - Field criteria on user/standard views use the CX system-field catalog
   (same picker as display-format columns). Unknown field names are rejected.
 - Searches are a separate Developer catalog (UI-06); search field-selection
@@ -150,6 +162,7 @@ The chrome calls:
 | Load | `GET /services/views/{idOrName}` |
 | Create | `POST /services/views` (`name` required; unique, no spaces; CustomView requires `url`) |
 | Save | `PUT /services/views/{idOrName}` (label, description, type, display format, `url` for user custom URL views; optional `fields`) |
+| Rename | `POST /services/views/{idOrName}/rename` (new `name` only; packaged/system is `403`; duplicate is `409`) |
 | Delete | `DELETE /services/views/{idOrName}` (`204` on success) |
 | Execute | `POST /services/views/{idOrName}/execute` (**Admin** for user custom URL views; Inbox-family stays operator-executable) |
 

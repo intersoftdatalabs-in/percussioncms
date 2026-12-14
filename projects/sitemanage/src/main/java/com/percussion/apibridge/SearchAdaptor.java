@@ -260,6 +260,63 @@ public class SearchAdaptor implements ISearchAdaptor {
   }
 
   @Override
+  public SearchDef renameSearch(String idOrName, String newName) {
+    requireAdmin();
+    requireSessionUserForWrite();
+    if (!isSafeSearchKey(idOrName)) {
+      return null;
+    }
+    String name = requireValidName(newName);
+    PSSearch existing = findPsSearchByKey(idOrName.trim());
+    if (existing == null) {
+      return null;
+    }
+    rejectViewWrite(existing);
+    if (isPackagedSearch(existing.getName())) {
+      throw new WebApplicationException(
+          "Packaged/system searches cannot be renamed", Response.Status.FORBIDDEN);
+    }
+    String current = StringUtils.defaultString(existing.getName()).trim();
+    if (name.equals(current)) {
+      return toDef(existing, true);
+    }
+    if (isPackagedSearch(name)) {
+      throw new WebApplicationException(
+          "Packaged/system searches cannot be renamed", Response.Status.FORBIDDEN);
+    }
+    if (!name.equalsIgnoreCase(current)) {
+      assertNameUnique(name);
+    }
+    IPSGuid id = existing.getGUID();
+    if (id == null) {
+      return null;
+    }
+    String session = currentSession();
+    String user = currentUser();
+    try {
+      List<PSSearch> loaded =
+          designWs.loadSearches(List.of(id), true, false, session, user);
+      if (loaded == null || loaded.isEmpty() || loaded.get(0) == null) {
+        return null;
+      }
+      PSSearch domain = loaded.get(0);
+      domain.setName(name);
+      designWs.saveSearches(List.of(domain), true, session, user);
+      return toDef(reloadAfterWrite(domain, name, session, user), true);
+    } catch (WebApplicationException | IllegalArgumentException e) {
+      throw e;
+    } catch (PSErrorResultsException e) {
+      if (isNotFound(e, id)) {
+        return null;
+      }
+      throw new WebApplicationException(
+          "Could not rename search; design lock required or held by another user", 409);
+    } catch (PSErrorsException e) {
+      throw mapSaveOrDeleteFailure("rename", e);
+    }
+  }
+
+  @Override
   public boolean deleteSearch(String idOrName) {
     requireAdmin();
     requireSessionUserForWrite();

@@ -83,6 +83,22 @@ export function SitesPanel(): React.ReactElement {
     reload();
   }
 
+  /**
+   * Rename changes the catalog key: replace the previous-name row, reselect
+   * under the renamed site, then reload so Back shows the fresh catalog
+   * (#8125).
+   */
+  function handleRenamed(previousName: string, renamed: SiteDef): void {
+    const prevKey = (previousName || "").trim().toLowerCase();
+    setItems((prev) =>
+      (prev ?? []).map((s) =>
+        siteName(s).toLowerCase() === prevKey ? renamed : s,
+      ),
+    );
+    setSelected(renamed);
+    reload();
+  }
+
   const sorted = useMemo(() => {
     if (!items) return [];
     return [...items]
@@ -105,6 +121,7 @@ export function SitesPanel(): React.ReactElement {
         onBack={() => setSelected(null)}
         onDeleted={handleDeleted}
         onUpdated={(s) => setSelected(s)}
+        onRenamed={handleRenamed}
       />
     );
   }

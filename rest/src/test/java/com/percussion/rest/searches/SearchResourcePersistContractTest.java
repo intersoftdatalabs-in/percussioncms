@@ -93,6 +93,50 @@ public class SearchResourcePersistContractTest {
   }
 
   @Test
+  public void renameThenGetUsesNewName() {
+    SearchDef body = new SearchDef();
+    body.setName("qa8125torename");
+    body.setLabel("QA probe");
+    resource.createSearch(body);
+
+    SearchRename rename = new SearchRename();
+    rename.setName("qa8125renamed");
+    SearchDef renamed = resource.renameSearch("qa8125torename", rename);
+
+    assertEquals("qa8125renamed", renamed.getName());
+    assertEquals("QA probe", renamed.getLabel());
+    assertEquals("qa8125renamed", resource.getSearch("qa8125renamed").getName());
+    WebApplicationException ex =
+        assertThrows(
+            WebApplicationException.class, () -> resource.getSearch("qa8125torename"));
+    assertEquals(404, ex.getResponse().getStatus());
+  }
+
+  @Test
+  public void renameDuplicateIs409AndBlankIs400() {
+    SearchDef first = new SearchDef();
+    first.setName("qa8125first");
+    resource.createSearch(first);
+    SearchDef second = new SearchDef();
+    second.setName("qa8125second");
+    resource.createSearch(second);
+
+    SearchRename taken = new SearchRename();
+    taken.setName("qa8125second");
+    WebApplicationException conflict =
+        assertThrows(
+            WebApplicationException.class, () -> resource.renameSearch("qa8125first", taken));
+    assertEquals(409, conflict.getResponse().getStatus());
+
+    SearchRename blank = new SearchRename();
+    blank.setName("  ");
+    WebApplicationException bad =
+        assertThrows(
+            WebApplicationException.class, () -> resource.renameSearch("qa8125first", blank));
+    assertEquals(400, bad.getResponse().getStatus());
+  }
+
+  @Test
   public void deleteThenGetIs404() {
     SearchDef body = new SearchDef();
     body.setName("qa4081todelete");
@@ -210,6 +254,24 @@ public class SearchResourcePersistContractTest {
       }
       byName.remove(stored.getName().toLowerCase(Locale.ROOT));
       return true;
+    }
+
+    @Override
+    public SearchDef renameSearch(String idOrName, String newName) {
+      SearchDef stored = storedByKey(idOrName);
+      if (stored == null) {
+        return null;
+      }
+      String name = requireValidName(newName);
+      String key = name.toLowerCase(Locale.ROOT);
+      if (!key.equals(stored.getName().toLowerCase(Locale.ROOT))
+          && byName.containsKey(key)) {
+        throw new WebApplicationException("Search already exists: " + name, 409);
+      }
+      byName.remove(stored.getName().toLowerCase(Locale.ROOT));
+      stored.setName(name);
+      byName.put(key, stored);
+      return copy(stored);
     }
 
     private SearchDef storedByKey(String idOrName) {

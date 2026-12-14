@@ -210,6 +210,19 @@ export function isValidSearchName(name: string | undefined | null): boolean {
   return isSafeSearchName(key);
 }
 
+/** Installer / system search names — REST rejects field mutation and rename (403). */
+export const PACKAGED_SEARCH_NAMES: readonly string[] = ["Default_Search", "RC_Search"];
+
+/**
+ * True when the catalog key is an installer / system search name (REST {@code
+ * isPackagedSearch}). Renames of these names are rejected server-side.
+ */
+export function isPackagedSearchName(name: string | undefined | null): boolean {
+  const key = normalizeSearchName(name);
+  if (!key) return false;
+  return PACKAGED_SEARCH_NAMES.some((n) => n.toLowerCase() === key.toLowerCase());
+}
+
 /** True when the REST / SPA type is a custom URL search. */
 export function isCustomSearchType(type: string | undefined | null): boolean {
   const t = (type ?? "").trim().toLowerCase();
@@ -438,4 +451,43 @@ export async function executeSearch(
     wrapSearchExecuteRequest(request),
   );
   return unwrapSearchExecuteResult(payload);
+}
+
+/** New name for {@code POST /services/searches/{idOrName}/rename} (#8125). */
+export type SearchRenameBody = {
+  name: string;
+};
+
+/** Jackson {@code WRAP_ROOT_VALUE} root for {@code SearchRename}. */
+export const SEARCH_RENAME_ROOT = "SearchRename";
+
+/**
+ * Build the wire JSON body for the searches rename endpoint under
+ * {@link SEARCH_RENAME_ROOT}. A flat body fails server UNWRAP_ROOT_VALUE.
+ */
+export function wrapSearchRenameForWire(
+  body: SearchRenameBody,
+): Record<string, SearchRenameBody> {
+  return { [SEARCH_RENAME_ROOT]: body };
+}
+
+/**
+ * POST /services/searches/{idOrName}/rename — Admin. Renames one custom
+ * search. Label, description, type, display format, and field criteria stay
+ * as they were. Packaged/system searches are 403. Duplicate name is 409.
+ * Invalid name is 400. Empty {@code idOrName} rejects client-side.
+ */
+export async function renameSearch(
+  idOrName: string,
+  body: SearchRenameBody,
+): Promise<SearchDef> {
+  const key = (idOrName ?? "").trim();
+  if (!key) {
+    throw new Error("Search id or name is required");
+  }
+  const payload = await post<unknown>(
+    `${PATHS.SEARCHES}/${encodeURIComponent(key)}/rename`,
+    wrapSearchRenameForWire(body),
+  );
+  return withGaps(unwrapSearchDef(payload));
 }

@@ -62,6 +62,7 @@ import { panelErrMsg } from "./errors";
 import { FieldSourcePicker } from "./FieldSourcePicker";
 import { DEV_MSG } from "./messages";
 import { ObjectAclSection } from "./ObjectAclSection";
+import { SearchRenameSection } from "./SearchRenameSection";
 import {
   SEARCH_FIELD_OPERATORS,
   addSearchFieldCriterion,
@@ -129,12 +130,15 @@ export function SearchDetailPanel({
   onBack,
   onSaved,
   onDeleted,
+  onRenamed,
 }: {
   /** null = create mode */
   idOrName: string | null;
   onBack: () => void;
   onSaved?: (detail: SearchDef) => void;
   onDeleted?: () => void;
+  /** Fired only after a rename POST succeeds. */
+  onRenamed?: (previousName: string, renamed: SearchDef) => void;
 }): React.ReactElement {
   const bootstrap = useSpaBootstrap();
   const [createdKey, setCreatedKey] = useState<string | null>(null);
@@ -163,10 +167,23 @@ export function SearchDetailPanel({
   const [activeTab, setActiveTab] = useState<string>("general");
   useDeveloperDetailActive(true);
   const inflight = useRef(false);
+  /** Set on rename success so the parent's reselect under the new key skips refetch. */
+  const renamedToRef = useRef<string | null>(null);
 
   useEffect(() => {
     setActiveTab("general");
     if (idOrName == null) {
+      return;
+    }
+    // Rename-driven reselect: the detail already reflects the renamed row
+    // from the POST response. Skipping the reset keeps the rename notice
+    // mounted instead of wiping it with a redundant refetch (#8125).
+    if (
+      renamedToRef.current != null &&
+      normalizeSearchName(renamedToRef.current) === normalizeSearchName(idOrName)
+    ) {
+      renamedToRef.current = null;
+      setLoading(false);
       return;
     }
     let cancelled = false;
@@ -424,6 +441,19 @@ export function SearchDetailPanel({
       inflight.current = false;
       setBusy(false);
     }
+  }
+
+  function handleRenamedSuccess(previousName: string, renamed: SearchDef): void {
+    applySaved(renamed);
+    // A create-then-rename without Back leaves createdKey stale; re-key it so
+    // later Save/Delete target the renamed row (#8125).
+    const renamedName = (renamed.name || "").trim();
+    if (createdKey != null && renamedName) {
+      setCreatedKey(renamedName);
+    }
+    renamedToRef.current = renamedName || null;
+    setNotice(DEV_MSG.SR_RENAMED);
+    onRenamed?.(previousName, renamed);
   }
 
   function requestDelete(ev: React.MouseEvent<HTMLElement>): void {
@@ -703,6 +733,16 @@ export function SearchDetailPanel({
 
                 {identityFields}
                 {detailsFields}
+
+                {!isNew && !loading && detail ? (
+                  <SearchRenameSection
+                    name={idOrName || createdKey || name}
+                    detailName={detail.name || name}
+                    packaged={packaged}
+                    inflight={inflight}
+                    onRenamedSuccess={handleRenamedSuccess}
+                  />
+                ) : null}
 
                 <section data-testid="developer-sr-fields">
                 <h3 style={{ fontSize: "1rem" }}>{DEV_MSG.SR_FIELDS}</h3>
