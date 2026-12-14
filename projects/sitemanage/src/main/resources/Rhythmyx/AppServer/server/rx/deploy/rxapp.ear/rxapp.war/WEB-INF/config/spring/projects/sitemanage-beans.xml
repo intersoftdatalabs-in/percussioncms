@@ -124,6 +124,9 @@ http://cxf.apache.org/schemas/jaxrs.xsd">
             <ref bean="restApplicationFilesResource" />
             <ref bean="restUserFoldersResource" />
             <ref bean="restAuditLogResource" />
+            <!-- #8176 Admin RxFix + Variant Migration (retire remaining Layer 2 JSF tools) -->
+            <ref bean="restRxFixResource" />
+            <ref bean="restVariantMigrationResource" />
             <!-- #7569 durable template version history / compare / restore -->
             <ref bean="restTemplateVersionResource" />
             <!-- #2626 operator legacy definition-XML migration status (additive read-only;
@@ -138,6 +141,8 @@ http://cxf.apache.org/schemas/jaxrs.xsd">
             <ref bean="restApiKeysResource" />
             <!-- #6783 Explorer row visibility identity batch (missing → CXF 404) -->
             <ref bean="restExplorerItemIdentityResource" />
+            <!-- #8175 Admin server console command execution (missing → CXF 404) -->
+            <ref bean="restServerConsoleResource" />
         </jaxrs:serviceBeans>
         <jaxrs:extensionMappings>
             <entry key="json" value="application/json" />

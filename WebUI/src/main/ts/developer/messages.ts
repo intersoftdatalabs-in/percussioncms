@@ -1392,6 +1392,9 @@ export const DEV_MSG_KEYS = {
   PIPE_HTTP_ADAPTER: "perc.ui.developer@Adapter",
   PIPE_HTTP_ADAPTER_SQL: "perc.ui.developer@SQL (default)",
   PIPE_HTTP_ADAPTER_HTTP: "perc.ui.developer@HTTP",
+  PIPE_HTTP_METHOD: "perc.ui.developer@Method",
+  PIPE_HTTP_METHOD_HINT:
+    "perc.ui.developer@GET serves a QUERY resource. POST, PUT, PATCH, or DELETE makes this an UPDATE resource: Test invoke sends the update policy operation and rows to this URL.",
   PIPE_HTTP_URL: "perc.ui.developer@URL",
   PIPE_HTTP_URL_PLACEHOLDER: "perc.ui.developer@http://127.0.0.1/pipeline-http-fixture",
   PIPE_HTTP_SAVE: "perc.ui.developer@Save HTTP tank",

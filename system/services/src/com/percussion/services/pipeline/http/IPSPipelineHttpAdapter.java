@@ -18,6 +18,7 @@
 package com.percussion.services.pipeline.http;
 
 import com.percussion.services.pipeline.PSPipelineIrException;
+import com.percussion.services.pipeline.model.HttpMutationResult;
 import com.percussion.services.pipeline.model.PipelineExecuteRequest;
 import com.percussion.services.pipeline.model.PipelineResourceIr;
 import java.util.List;
@@ -26,6 +27,11 @@ import java.util.Map;
 /**
  * HTTP backend-tank adapter for native pipeline IR (Slice C). Implementations fetch only
  * loopback/local fixture URLs — never cloud hosts or credentialed URLs.
+ *
+ * <p>HTTP-backed UPDATE resources (parent #1690) add {@link #mutate}: the same SSRF allow-list,
+ * redirect refusal, and body limit apply, but the request carries a write method (POST / PUT /
+ * PATCH / DELETE) and the JSON mutation body. The default implementation fails closed so a
+ * minimal query-only fake can never silently serve a mutation.
  */
 public interface IPSPipelineHttpAdapter {
 
@@ -38,4 +44,19 @@ public interface IPSPipelineHttpAdapter {
    */
   List<Map<String, Object>> query(PipelineResourceIr resource, PipelineExecuteRequest request)
       throws PSPipelineIrException;
+
+  /**
+   * Send one UPDATE mutation (insert / update / delete) to the resource backend tank URL using
+   * the configured write method and report the affected-row count.
+   *
+   * @param resource never {@code null}; must be an UPDATE resource with an HTTP tank and a
+   *     write method (POST / PUT / PATCH / DELETE)
+   * @param request mutation body (operation, keyColumns, rows, params); never {@code null}
+   * @return mutation outcome, never {@code null}
+   */
+  default HttpMutationResult mutate(
+      PipelineResourceIr resource, PipelineExecuteRequest request) throws PSPipelineIrException {
+    throw new PSPipelineIrException(
+        "HTTP adapter does not support mutations (UPDATE resources): " + resource.getName());
+  }
 }

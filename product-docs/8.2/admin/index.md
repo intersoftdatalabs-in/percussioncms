@@ -87,7 +87,7 @@ title is **Admin tools**, with tabs for:
 | Scheduled Tasks | Create and run scheduled CMS tasks |
 | Execution Logs | Review task run history |
 | Notification Settings | Task email notification templates |
-| System Tools | Security audit log, consistency checker, auth & MFA readiness |
+| System Tools | Security audit log, consistency checker, database fix (RxFix), variant migration, auth & MFA readiness |
 | Packages | Inspect, verify, reapply, convert to source, and uninstall CMS packages |
 | Workflow | Workflow definitions and site/folder assignment |
 | Roles | Role membership |
@@ -104,19 +104,21 @@ shell (`?view=admin`); the legacy JSP files no longer ship in the 8.2 distributi
 
 Bookmarks to the retired scheduler-console pages (`ui/admin/ScheduledTask*.jsp`,
 `ui/admin/TaskLogs*.jsp`, `ui/admin/TaskNotification*.jsp`,
-`ui/admin/RemoveConfirmation.jsp`, warning dialogs, and the
-`ui/admin/tools/ConsistencyChecker*.jsp` trio — in either the `.jsp` or the `.faces`
-spelling) also return HTTP 301 to the SPA Admin shell (`?view=admin`). Use the
+`ui/admin/RemoveConfirmation.jsp`, warning dialogs, the
+`ui/admin/tools/ConsistencyChecker*.jsp` trio, and the final two MyFaces/JSF Admin
+tools — `ui/admin/tools/RxFix*.jsp` and `ui/admin/tools/ConvertVariant*.jsp` — in
+either the `.jsp` or the `.faces` spelling) also return HTTP 301 to the SPA Admin
+shell (`?view=admin`). Use the
 **Tasks**, **Logs**, **Notifications**, and **Tools** tabs there: scheduled-task CRUD,
-execution-log list with purge, notification-template editing, and the consistency
-checker (run, reported issues, per-issue fix) all live in the shell. The retired JSP
+execution-log list with purge, notification-template editing, the consistency
+checker (run, reported issues, per-issue fix), database fix (RxFix), and variant
+migration all live in the shell. The retired JSP
 files no longer ship in the 8.2 distribution. The per-log detail viewer
 (`TaskDetailLog.jsp`) is retired too: expand any row in the **Logs** tab (the **+**
 button) to see the Task Name, Start/End Time, Elapsed (HH:mm:ss), Status, Server,
 and the full detail message — the same fields the old detail page showed. Still
 shipped (no React equivalent yet): the command console (`console`, reachable from
-the dashboard), the scheduler variant-conversion (`ConvertVariant*`)
-and repair (`RxFix*`) tools.
+the dashboard).
 
 Bookmarks to the retired Active Assembly workflow dialog panes
 (`ui/activeassembly/workflow/workflowactions.jsp`, `adhocsearch.jsp`,
@@ -131,9 +133,18 @@ you should not see a full-page **Unable to load Admin** / **Unable to load Admin
 panel for a single tab failure.
 
 **System Tools** shows the Security Audit Log (default), the Consistency Checker,
-and Auth & MFA Readiness inside the same Admin shell. Those tools must render
+Database Fix (RxFix), Variant Migration, and Auth & MFA Readiness inside the same
+Admin shell. Those tools must render
 without replacing Admin with **Unable to load Admin**. If one tool fails, the
 Admin tab list and the other tools remain available.
+
+**Database Fix (RxFix)** lists the CMS repair modules. Select one or more fixes,
+choose **Preview** to run a dry run and review the reported rows, then choose
+**Confirm & Run** to apply them. **Variant Migration** lists the legacy XSL
+variant sets, lets you accept or edit each target template name, and converts the
+selected variants into shared templates; the result panel shows the new template
+name and any per-variant problems. Both tools require the Admin role and reject
+non-administrators with HTTP 403.
 
 ### Exporting the Security Audit Log (CSV / JSON)
 

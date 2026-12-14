@@ -19,10 +19,12 @@ package com.percussion.services.pipeline.http;
 
 import com.percussion.services.pipeline.PSPipelineIrException;
 import com.percussion.services.pipeline.model.BackendTankStageIr;
+import com.percussion.services.pipeline.model.HttpMutationResult;
 import com.percussion.services.pipeline.model.MapperStageIr;
 import com.percussion.services.pipeline.model.MappingEntryIr;
 import com.percussion.services.pipeline.model.PipelineExecuteRequest;
 import com.percussion.services.pipeline.model.PipelineResourceIr;
+import com.percussion.services.pipeline.sql.PSPipelineSqlPlanner;
 import java.io.IOException;
 import java.io.InputStream;
 import java.net.URI;
@@ -38,6 +40,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
@@ -52,6 +55,8 @@ public class PSPipelineHttpAdapter implements IPSPipelineHttpAdapter {
 
   static final String BUNDLED_RESOURCE = "pipeline-http-fixture.json";
   static final int MAX_BODY_BYTES = 1_000_000;
+  /** HTTP methods an UPDATE resource may declare (parent #1690). */
+  static final Set<String> WRITE_METHODS = Set.of("POST", "PUT", "PATCH", "DELETE");
   private static final Duration CONNECT_TIMEOUT = Duration.ofSeconds(5);
   private static final Duration REQUEST_TIMEOUT = Duration.ofSeconds(10);
 
@@ -74,7 +79,9 @@ public class PSPipelineHttpAdapter implements IPSPipelineHttpAdapter {
     if (method != null
         && !method.isBlank()
         && !"GET".equalsIgnoreCase(method.trim())) {
-      throw new PSPipelineIrException("HTTP datasource supports GET only in this slice");
+      throw new PSPipelineIrException(
+          "HTTP datasource query path supports GET only"
+              + " (UPDATE resources mutate with POST, PUT, PATCH, or DELETE)");
     }
     // Fail-closed for every HTTP execute (not only loopback fetch): persist-time validation is
     // bypassable via direct IR file edits, and the bundled fixture path never reaches the wire.
@@ -91,6 +98,220 @@ public class PSPipelineHttpAdapter implements IPSPipelineHttpAdapter {
       throw new PSPipelineIrException("HTTP datasource returned no rows or document fields");
     }
     return mapRows(resource, raw);
+  }
+
+  /**
+   * HTTP-backed UPDATE execute (parent #1690): send the configured write method with the JSON
+   * mutation body to the loopback endpoint and report the affected-row count.
+   *
+   * <p>The updater policy is the authority for allowed operations — {@link
+   * PSPipelineSqlPlanner#resolveMutationOperation} fails closed exactly as it does for the SQL
+   * mutation path (insert / update / delete policy + explicit operation when several are
+   * allowed). The bundled classpath fixture serves writes synthetically (no wire traffic, one
+   * affected row per submitted row) so the documented local fixture round-trips like the GET
+   * fixture does. Live calls re-validate the URL, refuse redirects, and cap the response body.
+   */
+  @Override
+  public HttpMutationResult mutate(PipelineResourceIr resource, PipelineExecuteRequest request)
+      throws PSPipelineIrException {
+    Objects.requireNonNull(resource, "resource");
+    BackendTankStageIr tank =
+        resource.getStages() != null ? resource.getStages().getBackendTank() : null;
+    if (tank == null || !tank.isHttpAdapter()) {
+      throw new PSPipelineIrException("Resource is not an HTTP backend tank");
+    }
+    URL safe = PSPipelineHttpUrl.requireSafe(tank.getUrl());
+    String method = requireWriteMethod(tank.getHttpMethod());
+    PipelineExecuteRequest req = request != null ? request : PipelineExecuteRequest.empty();
+    String operation = PSPipelineSqlPlanner.resolveMutationOperation(resource, req);
+    Map<String, String> params = PSPipelineHttpHeaders.normalizeParams(tank.getHttpParams());
+    Map<String, String> headers = PSPipelineHttpHeaders.normalizeHeaders(tank.getHttpHeaders());
+    String body = mutationBody(operation, req, resolveMutationKeyColumns(resource, req));
+    int submitted = submittedRowCount(req);
+    if (PSPipelineHttpUrl.isBundledFixture(safe)) {
+      return new HttpMutationResult(operation, method, 200, submitted, true);
+    }
+    HttpResponse<byte[]> response = sendMutation(safe, method, params, headers, body);
+    int status = response.statusCode();
+    if (status >= 300 && status < 400) {
+      throw new PSPipelineIrException(
+          "HTTP datasource mutation redirect refused (open redirect / SSRF fail-closed): "
+              + PSPipelineHttpUrl.redact(safe)
+              + " status "
+              + status);
+    }
+    if (status < 200 || status >= 300) {
+      throw new PSPipelineIrException(
+          "HTTP datasource mutation failed: "
+              + PSPipelineHttpUrl.redact(safe)
+              + " status "
+              + status);
+    }
+    byte[] responseBody = response.body() != null ? response.body() : new byte[0];
+    if (responseBody.length > MAX_BODY_BYTES) {
+      throw new PSPipelineIrException(
+          "HTTP datasource mutation body exceeds "
+              + MAX_BODY_BYTES
+              + " bytes from "
+              + PSPipelineHttpUrl.redact(safe));
+    }
+    int affected = affectedRows(new String(responseBody, StandardCharsets.UTF_8), submitted);
+    return new HttpMutationResult(operation, method, status, affected, false);
+  }
+
+  /** True when the tank method is one of the HTTP write methods UPDATE resources accept. */
+  public static boolean isHttpWriteMethod(String method) {
+    return method != null && WRITE_METHODS.contains(method.trim().toUpperCase(Locale.ROOT));
+  }
+
+  /**
+   * Fail-closed write-method guard: an UPDATE resource must declare POST, PUT, PATCH, or DELETE.
+   * A blank method keeps the GET default, which can never serve a mutation.
+   */
+  static String requireWriteMethod(String configured) throws PSPipelineIrException {
+    String method = configured == null ? "" : configured.trim().toUpperCase(Locale.ROOT);
+    if (method.isEmpty()) {
+      throw new PSPipelineIrException(
+          "HTTP UPDATE resources require a write method (POST, PUT, PATCH, or DELETE);"
+              + " the datasource method is unset");
+    }
+    if (!WRITE_METHODS.contains(method)) {
+      throw new PSPipelineIrException(
+          "HTTP UPDATE resources require a write method (POST, PUT, PATCH, or DELETE); found "
+              + configured.trim());
+    }
+    return method;
+  }
+
+  /**
+   * Row-identity columns for the outbound mutation body: request keys win; otherwise the saved
+   * updater-policy keys apply (the documented contract, matching the SQL mutation path).
+   */
+  public static List<String> resolveMutationKeyColumns(
+      PipelineResourceIr resource, PipelineExecuteRequest req) {
+    if (req.getKeyColumns() != null && !req.getKeyColumns().isEmpty()) {
+      return req.getKeyColumns();
+    }
+    if (resource.getStages() != null
+        && resource.getStages().getUpdater() != null
+        && resource.getStages().getUpdater().getKeyColumns() != null) {
+      return resource.getStages().getUpdater().getKeyColumns();
+    }
+    return List.of();
+  }
+
+  /** JSON mutation body shared with the SQL mutation shape: operation, keyColumns, rows, params. */
+  public static String mutationBody(
+      String operation, PipelineExecuteRequest req, List<String> keyColumns) {
+    JSONObject body = new JSONObject();
+    body.put("operation", operation);
+    if (keyColumns != null && !keyColumns.isEmpty()) {
+      JSONArray keys = new JSONArray();
+      keyColumns.forEach(keys::put);
+      body.put("keyColumns", keys);
+    }
+    JSONArray rows = new JSONArray();
+    if (req.getRows() != null) {
+      for (Map<String, Object> row : req.getRows()) {
+        if (row != null) {
+          rows.put(new JSONObject(row));
+        }
+      }
+    }
+    body.put("rows", rows);
+    if (req.getParams() != null && !req.getParams().isEmpty()) {
+      body.put("params", new JSONObject(req.getParams()));
+    }
+    return body.toString();
+  }
+
+  /**
+   * Rows the caller submitted: the row count, or 1 when the request carries only a params map
+   * (single-object mutation body), else 0.
+   */
+  static int submittedRowCount(PipelineExecuteRequest req) {
+    int rows = 0;
+    if (req.getRows() != null) {
+      for (Map<String, Object> row : req.getRows()) {
+        if (row != null) {
+          rows++;
+        }
+      }
+    }
+    if (rows > 0) {
+      return rows;
+    }
+    return req.getParams() != null && !req.getParams().isEmpty() ? 1 : 0;
+  }
+
+  /**
+   * Affected-row count from the endpoint response: an {@code affectedRows} numeric member wins,
+   * otherwise the submitted row count stands in (classic REST write endpoints that answer
+   * {@code 204} or with no body). Never negative.
+   */
+  static int affectedRows(String responseBody, int submitted) {
+    int fallback = Math.max(0, submitted);
+    if (responseBody == null || responseBody.isBlank()) {
+      return fallback;
+    }
+    String trimmed = responseBody.trim();
+    if (!trimmed.startsWith("{")) {
+      return fallback;
+    }
+    try {
+      JSONObject body = new JSONObject(trimmed);
+      Object value = body.opt("affectedRows");
+      if (value instanceof Number number) {
+        return Math.max(0, number.intValue());
+      }
+    } catch (JSONException e) {
+      // Non-JSON or odd body: the submitted row count is the contract fallback.
+      return fallback;
+    }
+    return fallback;
+  }
+
+  static HttpResponse<byte[]> sendMutation(
+      URL validated,
+      String method,
+      Map<String, String> params,
+      Map<String, String> headers,
+      String body)
+      throws PSPipelineIrException {
+    URI requestUri = PSPipelineHttpUrl.toRequestUri(validated, params);
+    Map<String, String> safeHeaders = PSPipelineHttpHeaders.normalizeHeaders(headers);
+    HttpRequest.Builder builder =
+        HttpRequest.newBuilder(requestUri) // codeql[java/ssrf]
+            .timeout(REQUEST_TIMEOUT)
+            .method(
+                method,
+                HttpRequest.BodyPublishers.ofString(body, StandardCharsets.UTF_8));
+    if (!hasHeader(safeHeaders, "content-type")) {
+      builder.header("Content-Type", "application/json");
+    }
+    applyHeaders(builder, safeHeaders);
+    try {
+      return HTTP.send(builder.build(), HttpResponse.BodyHandlers.ofByteArray());
+    } catch (InterruptedException e) {
+      Thread.currentThread().interrupt();
+      throw new PSPipelineIrException(
+          "HTTP datasource mutation interrupted: " + PSPipelineHttpUrl.redact(validated), e);
+    } catch (IOException e) {
+      throw new PSPipelineIrException(
+          "HTTP datasource mutation failed: " + PSPipelineHttpUrl.redact(validated), e);
+    }
+  }
+
+  static boolean hasHeader(Map<String, String> headers, String name) {
+    if (headers == null || name == null) {
+      return false;
+    }
+    for (String key : headers.keySet()) {
+      if (key != null && name.equalsIgnoreCase(key.trim())) {
+        return true;
+      }
+    }
+    return false;
   }
 
   static String readBundledFixture() throws PSPipelineIrException {

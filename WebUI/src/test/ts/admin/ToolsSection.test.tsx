@@ -40,12 +40,25 @@ vi.mock("../../../main/ts/admin/tools/AuthReadinessPanel", () => ({
   ),
 }));
 
+vi.mock("../../../main/ts/admin/tools/RxFixPanel", () => ({
+  RxFixPanel: () => <div data-testid="mock-rxfix">RxFix</div>,
+}));
+
+vi.mock("../../../main/ts/admin/tools/VariantMigrationPanel", () => ({
+  VariantMigrationPanel: () => (
+    <div data-testid="mock-variant-migration">Variant Migration</div>
+  ),
+}));
+
 describe("ToolsSection", () => {
   it("normalizeAdminTool defaults to security-audit", () => {
     expect(normalizeAdminTool(undefined)).toBe("security-audit");
     expect(normalizeAdminTool("bogus")).toBe("security-audit");
     expect(normalizeAdminTool("consistency")).toBe("consistency");
     expect(normalizeAdminTool("auth-readiness")).toBe("auth-readiness");
+    expect(normalizeAdminTool("rxfix")).toBe("rxfix");
+    expect(normalizeAdminTool("variant-migration")).toBe("variant-migration");
+    expect(normalizeAdminTool("variantmigration")).toBe("variant-migration");
   });
 
   it("defaults to security audit tool", () => {
@@ -91,6 +104,25 @@ describe("ToolsSection", () => {
       "tabpanel",
     );
     expect(screen.getByTestId("mock-auth-readiness")).toBeDefined();
+  });
+
+  it("switches to the RxFix panel (#8176)", () => {
+    render(<ToolsSection />);
+    fireEvent.click(screen.getByTestId("tool-tab-rxfix"));
+    expect(screen.getByTestId("panel-rxfix").getAttribute("role")).toBe(
+      "tabpanel",
+    );
+    expect(screen.getByTestId("mock-rxfix")).toBeDefined();
+    expect(screen.queryByTestId("mock-security-audit")).toBeNull();
+  });
+
+  it("switches to the Variant Migration panel (#8176)", () => {
+    render(<ToolsSection />);
+    fireEvent.click(screen.getByTestId("tool-tab-variant-migration"));
+    expect(
+      screen.getByTestId("panel-variant-migration").getAttribute("role"),
+    ).toBe("tabpanel");
+    expect(screen.getByTestId("mock-variant-migration")).toBeDefined();
   });
 });
 

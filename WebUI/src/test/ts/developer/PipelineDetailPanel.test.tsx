@@ -16,6 +16,7 @@ import {
   clientMapperRowError,
   emptyMapperRow,
   formatNameValueLines,
+  normalizePipelineHttpMethod,
   parseNameValueLines,
   resolveUpdaterKeyColumns,
   savedMapperRows,
@@ -874,6 +875,83 @@ describe("PipelineDetailPanel", () => {
         /loopback/i,
       );
     });
+  });
+
+  it("Admin saves an HTTP write method (POST) for an UPDATE resource", async () => {
+    getApplicationDetail.mockResolvedValue(sampleDetail);
+    putHttpBackendTank.mockResolvedValue({
+      adapterType: "HTTP",
+      url: "http://127.0.0.1/pipeline-http-fixture",
+      httpMethod: "POST",
+      httpHeaders: {},
+      httpParams: {},
+      responsePath: "",
+    });
+    renderDetail(true);
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-pipe-http-method")).toBeTruthy();
+    });
+    fireEvent.click(screen.getByTestId("developer-pipe-lock-edit"));
+    const method = screen.getByTestId("developer-pipe-http-method") as HTMLSelectElement;
+    expect(method.value).toBe("GET");
+    fireEvent.change(method, { target: { value: "POST" } });
+    fireEvent.click(screen.getByTestId("developer-pipe-http-save"));
+    await waitFor(() => {
+      expect(putHttpBackendTank).toHaveBeenCalledWith(
+        "sys_cmpDocuments",
+        "contenteditor",
+        expect.objectContaining({
+          adapterType: "HTTP",
+          url: "http://127.0.0.1/pipeline-http-fixture",
+          httpMethod: "POST",
+        }),
+      );
+    });
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-pipe-http-notice").textContent).toBe(
+        DEV_MSG.PIPE_HTTP_SAVED,
+      );
+    });
+    expect(
+      (screen.getByTestId("developer-pipe-http-method") as HTMLSelectElement).value,
+    ).toBe("POST");
+  });
+
+  it("Pipe IR summary shows the saved HTTP method next to the URL", async () => {
+    getApplicationDetail.mockResolvedValue(sampleDetail);
+    getPipelineIr.mockResolvedValue({
+      irVersion: "1.0",
+      source: "NATIVE",
+      resources: [
+        {
+          name: "contenteditor",
+          kind: "QUERY",
+          stages: {
+            backendTank: {
+              present: true,
+              adapterType: "HTTP",
+              url: "http://127.0.0.1/pipeline-http-fixture",
+              httpMethod: "POST",
+            },
+          },
+        },
+      ],
+    });
+    renderDetail(true);
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-pipe-ir-adapter-0")).toBeTruthy();
+    });
+    expect(screen.getByTestId("developer-pipe-ir-adapter-0").textContent).toContain(
+      "POST http://127.0.0.1/pipeline-http-fixture",
+    );
+  });
+
+  it("normalizePipelineHttpMethod defaults blank to GET and keeps write methods", () => {
+    expect(normalizePipelineHttpMethod(null)).toBe("GET");
+    expect(normalizePipelineHttpMethod("  ")).toBe("GET");
+    expect(normalizePipelineHttpMethod("post")).toBe("POST");
+    expect(normalizePipelineHttpMethod("DELETE")).toBe("DELETE");
+    expect(normalizePipelineHttpMethod("TRACE")).toBe("GET");
   });
 
   it("formatNameValueLines/parseNameValueLines round-trip editor lines", () => {

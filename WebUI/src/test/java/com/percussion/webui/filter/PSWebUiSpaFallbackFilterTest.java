@@ -304,7 +304,10 @@ public class PSWebUiSpaFallbackFilterTest {
       "DeleteAllTaskLogWarning.jsp",
       "NoTaskLogSelectionWarning.jsp",
       "TaskNotificationEditor.jsp",
-      "TaskNotificationList.jsp"
+      "TaskNotificationList.jsp",
+      "console.jsp",
+      "console.faces",
+      "index.jsp"
     };
     for (String page : pages) {
       assertEquals(
@@ -320,7 +323,14 @@ public class PSWebUiSpaFallbackFilterTest {
               ("/ui/admin/" + page).toLowerCase()));
     }
     String[] tools = {
-      "ConsistencyChecker.jsp", "ConsistencyCheckerReport.jsp", "ConsistencyCheckerReview.jsp"
+      "ConsistencyChecker.jsp",
+      "ConsistencyCheckerReport.jsp",
+      "ConsistencyCheckerReview.jsp",
+      // #8176: last two MyFaces/JSF Admin tools retired (React Admin Tools owns them).
+      "RxFix.jsp",
+      "RxFixPreview.jsp",
+      "ConvertVariant.jsp",
+      "ConvertVariantResult.jsp"
     };
     for (String tool : tools) {
       assertEquals(
@@ -331,17 +341,15 @@ public class PSWebUiSpaFallbackFilterTest {
           PSWebUiSpaFallbackFilter.isRetiredSchedulerAdminJsp(
               ("/ui/admin/tools/" + tool).toLowerCase()));
     }
-    // Kept scheduler-console pages still pass through (null = no redirect).
-    // #6160: TaskDetailLog retired (see pages[] above); console/index/auth include
-    // and ConvertVariant/RxFix tools stay (no React equivalent yet).
+    // Kept: the AdminAuthentication shared include still passes through
+    // (null = no redirect). #8175 retired console/index (see pages[] above);
+    // #8176 retired the ConvertVariant/RxFix tools (see tools[] above).
     assertNull(
         PSWebUiSpaFallbackFilter.buildRetiredJspRedirectLocation(
-            "/ui/admin/console.faces", null));
-    assertNull(
-        PSWebUiSpaFallbackFilter.buildRetiredJspRedirectLocation(
-            "/ui/admin/tools/RxFix.faces", null));
+            "/ui/admin/AdminAuthentication.jsp", null));
     assertFalse(
-        PSWebUiSpaFallbackFilter.isRetiredSchedulerAdminJsp("/ui/admin/console.faces"));
+        PSWebUiSpaFallbackFilter.isRetiredSchedulerAdminJsp(
+            "/ui/admin/AdminAuthentication.jsp"));
     assertFalse(PSWebUiSpaFallbackFilter.isRetiredSchedulerAdminJsp(null));
   }
 

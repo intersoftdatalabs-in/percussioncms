@@ -959,6 +959,31 @@ export const PATHS = {
     return `${SERVICES_ROOT}/auditlog/export`;
   },
   /**
+   * Admin RxFix database fix-up tool (#8176).
+   * {@code GET /services/rxfix/fixes}, {@code POST /services/rxfix/preview},
+   * {@code POST /services/rxfix/execute}. AuthZ: Admin role only.
+   */
+  get RXFIX_FIXES() {
+    return `${SERVICES_ROOT}/rxfix/fixes`;
+  },
+  get RXFIX_PREVIEW() {
+    return `${SERVICES_ROOT}/rxfix/preview`;
+  },
+  get RXFIX_EXECUTE() {
+    return `${SERVICES_ROOT}/rxfix/execute`;
+  },
+  /**
+   * Admin Variant Migration (ConvertVariant) tool (#8176).
+   * {@code GET /services/variantmigration/variants},
+   * {@code POST /services/variantmigration/convert}. AuthZ: Admin role only.
+   */
+  get VARIANT_MIGRATION_VARIANTS() {
+    return `${SERVICES_ROOT}/variantmigration/variants`;
+  },
+  get VARIANT_MIGRATION_CONVERT() {
+    return `${SERVICES_ROOT}/variantmigration/convert`;
+  },
+  /**
    * Authentication, MFA, and recovery readiness administration API (Milestone 1).
    * {@code GET /services/auth/admin/readiness} and {@code POST /services/auth/admin/mail/test}.
    * AuthZ: Admin role only.
@@ -968,6 +993,15 @@ export const PATHS = {
   },
   get AUTH_ADMIN_MAIL_TEST() {
     return `${SERVICES_ROOT}/auth/admin/mail/test`;
+  },
+  /**
+   * Admin server console command execution (React Server Console panel, #8175).
+   * {@code POST /services/admin/console/execute} with
+   * {@code {"ServerConsoleRequest": {"command": "..."}}} (CXF UNWRAP_ROOT_VALUE).
+   * AuthZ: Admin role only (403 otherwise); blank/invalid commands are 400.
+   */
+  get ADMIN_SERVER_CONSOLE_EXECUTE() {
+    return `${SERVICES_ROOT}/admin/console/execute`;
   },
   /**
    * Self-service email verification and staged email change REST API (Milestone 2).

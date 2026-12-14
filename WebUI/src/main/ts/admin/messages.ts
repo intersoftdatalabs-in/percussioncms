@@ -72,6 +72,46 @@ export const ADMIN_MSG = {
   TOOL_CONSISTENCY: "perc.ui.admin.tools@Consistency Checker",
   TOOL_SECURITY_AUDIT: "perc.ui.admin.tools@Security Audit Log",
   TOOL_AUTH_READINESS: "perc.ui.admin.tools@Auth & MFA Readiness",
+  TOOL_SERVER_CONSOLE: "perc.ui.admin.tools@Server Console",
+  /** RxFix + Variant Migration tools (#8176) */
+  TOOL_RXFIX: "perc.ui.admin.tools@Database Fix (RxFix)",
+  TOOL_VARIANT_MIGRATION: "perc.ui.admin.tools@Variant Migration",
+
+  RXFIX_TITLE: "perc.ui.admin.rxfix@Database Fix (RxFix)",
+  RXFIX_DESCRIPTION:
+    "perc.ui.admin.rxfix@Preview and run database fix-up modules. Requires the Admin role.",
+  RXFIX_PREVIEW: "perc.ui.admin.rxfix@Preview",
+  RXFIX_EXECUTE: "perc.ui.admin.rxfix@Confirm & Run",
+  RXFIX_RESET: "perc.ui.admin.rxfix@Reset",
+  RXFIX_EMPTY: "perc.ui.admin.rxfix@No RxFix modules are available.",
+  RXFIX_NO_CHANGES: "perc.ui.admin.rxfix@No changes reported.",
+  RXFIX_FORBIDDEN:
+    "perc.ui.admin.rxfix@You do not have permission to run RxFix.",
+  RXFIX_COL_FIX: "perc.ui.admin.rxfix@Fix",
+  RXFIX_COL_STATUS: "perc.ui.admin.rxfix@Status",
+  RXFIX_COL_ITEM: "perc.ui.admin.rxfix@Item",
+  RXFIX_COL_MESSAGE: "perc.ui.admin.rxfix@Message",
+
+  VARIANT_TITLE: "perc.ui.admin.variantmigration@Variant Migration",
+  VARIANT_DESCRIPTION:
+    "perc.ui.admin.variantmigration@Convert legacy XSL variants into shared templates. Requires the Admin role.",
+  VARIANT_CONVERT: "perc.ui.admin.variantmigration@Convert",
+  VARIANT_EMPTY:
+    "perc.ui.admin.variantmigration@No migratable variants were found.",
+  VARIANT_NO_RESULTS:
+    "perc.ui.admin.variantmigration@No variants were converted.",
+  VARIANT_BACK:
+    "perc.ui.admin.variantmigration@Back to Variants Selection",
+  VARIANT_FORBIDDEN:
+    "perc.ui.admin.variantmigration@You do not have permission to migrate variants.",
+  VARIANT_COL_SELECTED: "perc.ui.admin.variantmigration@Selected",
+  VARIANT_COL_NAME: "perc.ui.admin.variantmigration@Variant Name",
+  VARIANT_COL_TEMPLATE: "perc.ui.admin.variantmigration@Template Name",
+  VARIANT_COL_RESOURCE: "perc.ui.admin.variantmigration@Resource",
+  VARIANT_COL_CONTENT_TYPES: "perc.ui.admin.variantmigration@Content Type IDs",
+  VARIANT_COL_STATUS: "perc.ui.admin.variantmigration@Status",
+  VARIANT_PROCESSED: "perc.ui.admin.variantmigration@Already Processed",
+  VARIANT_RESULTS: "perc.ui.admin.variantmigration@Conversion Results",
   /**
    * Isolated tab/tool failure (#3195 / peer #3229). Arg {0} is the section label.
    */
@@ -116,6 +156,21 @@ export const ADMIN_MSG = {
   AUDIT_COL_ID: "perc.ui.admin.auditlog@Audit ID",
   AUDIT_COL_SOURCE_IP: "perc.ui.admin.auditlog@Source IP",
   AUDIT_COL_SERVER: "perc.ui.admin.auditlog@Server",
+
+  /** Server Console tool (#8175: React replacement for ui/admin/console.jsp) */
+  SERVER_CONSOLE_DESCRIPTION:
+    "perc.ui.admin.serverconsole@Run Rhythmyx server console commands. Requires the Admin role; every command executes with server privileges.",
+  SERVER_CONSOLE_COMMAND_LABEL: "perc.ui.admin.serverconsole@Command",
+  SERVER_CONSOLE_PLACEHOLDER: "perc.ui.admin.serverconsole@e.g. show version",
+  SERVER_CONSOLE_RUN: "perc.ui.admin.serverconsole@Run",
+  SERVER_CONSOLE_RUNNING: "perc.ui.admin.serverconsole@Running…",
+  SERVER_CONSOLE_APPEND: "perc.ui.admin.serverconsole@Append command output",
+  SERVER_CONSOLE_CLEAR: "perc.ui.admin.serverconsole@Clear",
+  SERVER_CONSOLE_COPY: "perc.ui.admin.serverconsole@Copy",
+  SERVER_CONSOLE_EMPTY:
+    "perc.ui.admin.serverconsole@No commands run yet. Enter a command above and press Enter.",
+  /** Arg {0} is the number of history entries shown. */
+  SERVER_CONSOLE_HISTORY: "perc.ui.admin.serverconsole@{0} command(s) in history",
 
   /** Auth & MFA Readiness tool (Milestone 1) */
   AUTH_READINESS_TITLE: "perc.ui.admin.authreadiness@Auth & MFA Readiness",
