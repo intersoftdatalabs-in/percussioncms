@@ -1,0 +1,305 @@
+/*
+ * Copyright (c) 2026 Intersoft Data Labs, Inc.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ *
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+/**
+ * Assembly host — rich-text toolbar overlay for inline HTML editing
+ * (R15 / #8118).
+ *
+ * <p>Tags: {@code @assembly-richtext-toolbar} {@code @explorer-active-assembly}</p>
+ *
+ * <p>Run (QA mode after {@code perc-devctl qa-up}):
+ * {@code npm run test:surface -- --path tests/assembly-richtext-toolbar.spec.js}
+ * from {@code modules/perc-qa-automation/frontend}.</p>
+ */
+
+const { test, expect } = require("@playwright/test");
+const { loginAsAdmin, BASE_URL } = require("./helpers/auth");
+const { expectNoSeriousA11yViolations } = require("./helpers/a11y");
+
+const OLD_HTML = "<p>About the site</p>";
+
+function assemblySpaUrl(baseUrl, query = "") {
+  const root = String(baseUrl || "").replace(/\/$/, "");
+  const q = query.startsWith("?") ? query : query ? `?${query}` : "";
+  const params = new URLSearchParams(q.startsWith("?") ? q.slice(1) : q);
+  params.set("entry", "assembly");
+  return `${root}/Rhythmyx/cm/app/spa.jsp?${params.toString()}`;
+}
+
+function fieldsBody(html) {
+  return {
+    contentId: "42",
+    contentType: "percPage",
+    name: "Home",
+    checkoutUser: "Admin",
+    fields: [
+      { name: "displaytitle", value: "Welcome" },
+      { name: "description", value: html },
+    ],
+  };
+}
+
+function previewHtml(html) {
+  return `<!DOCTYPE html><html><body>
+    <h1 data-perc-field="displaytitle">Welcome</h1>
+    <div class="PsAaField" id='[3,42,7,0,0,0,0,1,0,0,0,"description",42,"Body",0]'>${html}</div>
+  </body></html>`;
+}
+
+/**
+ * @param {import("@playwright/test").Page} page
+ * @param {{ html?: { current: string } }} options
+ */
+async function installAssemblyRoutes(page, options) {
+  const htmlState = options.html || { current: OLD_HTML };
+  const puts = [];
+  await page.route("**/services/actions/find/templates/**", async (route) => {
+    await route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({
+        ActionMenuList: [
+          {
+            name: "rffPgGeneric",
+            label: "Generic Page",
+            url: "../assembler/render?sys_template=7",
+            sortRank: 0,
+            type: "MENUITEM",
+          },
+        ],
+      }),
+    });
+  });
+  await page.route("**/services/assembly/preview-location**", async (route) => {
+    await route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({
+        previewUrl: "/assembler/render?sys_contentid=42&sys_template=7",
+        contentId: 42,
+        templateId: 7,
+        revision: 1,
+      }),
+    });
+  });
+  await page.route("**/services/assembly/slot-relationships/canvas**", async (route) => {
+    await route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({ ownerId: 42, templateId: 7, slots: [] }),
+    });
+  });
+  await page.route("**/itemmanagement/workflow/checkOut/**", async (route) => {
+    await route.fulfill({ status: 200, contentType: "application/json", body: "{}" });
+  });
+  await page.route("**/rest/editor/items/**/checkout", async (route) => {
+    await route.fulfill({ status: 200, contentType: "application/json", body: "{}" });
+  });
+  await page.route("**/itemmanagement/item/fields/**", async (route) => {
+    if (route.request().method() === "PUT") {
+      puts.push(route.request().postData() || "");
+      try {
+        const parsed = JSON.parse(route.request().postData() || "{}");
+        const rows = parsed.fields || parsed.Fields || [];
+        const description = rows.find((row) => (row.name || row.Name) === "description");
+        if (description) {
+          htmlState.current = String(description.value ?? description.Value ?? htmlState.current);
+        }
+      } catch {
+        // Keep the previous HTML when the body cannot be read.
+      }
+    }
+    await route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify(fieldsBody(htmlState.current)),
+    });
+  });
+  await page.route("**/services/contenttypes/**", async (route) => {
+    await route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({
+        name: "percPage",
+        fields: [
+          { name: "displaytitle", label: "Display title", control: "sys_EditBox" },
+          {
+            name: "description",
+            label: "Body",
+            control: "sys_default_richtext_editor",
+          },
+        ],
+      }),
+    });
+  });
+  await page.route("**/assembler/render**", async (route) => {
+    await route.fulfill({
+      status: 200,
+      contentType: "text/html",
+      body: previewHtml(htmlState.current),
+    });
+  });
+  return puts;
+}
+
+function watchNoise(page) {
+  const blocked = [];
+  const consoleErrors = [];
+  page.on("pageerror", (err) => consoleErrors.push(String(err)));
+  page.on("console", (msg) => {
+    if (msg.type() === "error") {
+      consoleErrors.push(msg.text());
+    }
+  });
+  page.on("request", (req) => {
+    const u = req.url();
+    if (
+      u.includes("sys_cxItemAssembly") ||
+      u.includes("itemassembly.html") ||
+      u.includes("variantlistwithslots.html") ||
+      u.includes("checkoutedit.xml") ||
+      u.includes("contenteditorurls.html") ||
+      u.includes("sys_ceSupport") ||
+      u.includes("sys_cxSupport/")
+    ) {
+      blocked.push(u);
+    }
+  });
+  return { blocked, consoleErrors };
+}
+
+function assertQuiet(blocked, consoleErrors) {
+  expect(blocked, `leftover AA/CE HTML must not be requested: ${blocked.join(" ")}`).toEqual([]);
+  const serious = consoleErrors.filter(
+    (t) =>
+      !/favicon|ResizeObserver|net::ERR|404 \(Not Found\)|status of 400|status of 403|status of 409/i.test(
+        t,
+      ),
+  );
+  expect(serious, `JS console errors: ${serious.join(" | ")}`).toEqual([]);
+}
+
+test.describe("assembly host rich-text toolbar", () => {
+  test.beforeEach(async ({ page }) => {
+    test.setTimeout(90_000);
+    await loginAsAdmin(page);
+  });
+
+  test(
+    "selecting an inline rich-text region shows the toolbar, bolds, saves, and reloads",
+    { tag: ["@assembly-richtext-toolbar", "@explorer-active-assembly", "@explorer"] },
+    async ({ page }) => {
+      const { blocked, consoleErrors } = watchNoise(page);
+      const html = { current: OLD_HTML };
+      const puts = await installAssemblyRoutes(page, { html });
+      await page.goto(assemblySpaUrl(BASE_URL, "contentId=42&templateId=7"));
+      await expect(page.locator('[data-testid="assembly-host"]')).toBeVisible({
+        timeout: 20_000,
+      });
+      const frame = page.frameLocator('[data-testid="assembly-preview-frame"]');
+      const body = frame.locator('[data-testid="assembly-inline-field-description"]');
+      await expect(body).toBeVisible({ timeout: 15_000 });
+
+      // No toolbar before the region is selected.
+      await expect(page.locator('[data-testid="assembly-rich-toolbar"]')).toHaveCount(0);
+
+      // Selecting the inline rich-text region displays the toolbar. Click
+      // the region text itself: the painted node spans the full row width
+      // and a click on its empty stretch targets the preview body.
+      await body.locator("p").click();
+      const toolbar = page.locator('[data-testid="assembly-rich-toolbar"]');
+      await expect(toolbar).toBeVisible({ timeout: 10_000 });
+      await expect(toolbar).toHaveAttribute("role", "toolbar");
+      await expect(toolbar).toContainText("Body");
+
+      // The open toolbar chrome itself is axe-clean.
+      await expectNoSeriousA11yViolations(page, {
+        scope: '[data-testid="assembly-rich-toolbar"]',
+      });
+
+      // Escape closes the toolbar; reselecting brings it back.
+      await page.locator('[data-testid="assembly-rich-bold"]').press("Escape");
+      await expect(page.locator('[data-testid="assembly-rich-toolbar"]')).toHaveCount(0);
+      await body.locator("p").click();
+      await expect(toolbar).toBeVisible({ timeout: 10_000 });
+
+      // Arrow-key travel across toolbar buttons (single-tab-stop pattern).
+      const bold = page.locator('[data-testid="assembly-rich-bold"]');
+      const italic = page.locator('[data-testid="assembly-rich-italic"]');
+      await bold.focus();
+      await page.keyboard.press("ArrowRight");
+      await expect(italic).toBeFocused();
+
+      // Bold applies to the region, then Save persists it.
+      await bold.click();
+      await expect
+        .poll(async () => body.evaluate((el) => el.innerHTML))
+        .toContain("<strong>");
+      expect(puts, "formatting without Save must not write").toEqual([]);
+      await page.locator('[data-testid="assembly-field-save"]').click();
+      await expect(page.locator('[data-testid="assembly-field-notice"]')).toContainText(/saved/i, {
+        timeout: 10_000,
+      });
+      expect(puts.length).toBeGreaterThan(0);
+      expect(puts.some((bodyText) => bodyText.includes("<strong>"))).toBeTruthy();
+
+      // Reload keeps the formatted HTML.
+      await page.goto(assemblySpaUrl(BASE_URL, "contentId=42&templateId=7"));
+      await expect(page.locator('[data-testid="assembly-host"]')).toBeVisible({
+        timeout: 20_000,
+      });
+      const reloaded = page.frameLocator('[data-testid="assembly-preview-frame"]');
+      await expect
+        .poll(async () =>
+          reloaded
+            .locator('[data-testid="assembly-inline-field-description"]')
+            .evaluate((el) => el.innerHTML.trim()),
+        )
+        .toContain("<strong>");
+
+      await expectNoSeriousA11yViolations(page, {
+        scope: '[data-testid="assembly-host"]',
+      });
+      assertQuiet(blocked, consoleErrors);
+    },
+  );
+
+  test(
+    "an unsafe link address is refused without a save",
+    { tag: ["@assembly-richtext-toolbar", "@explorer"] },
+    async ({ page }) => {
+      const { blocked, consoleErrors } = watchNoise(page);
+      const puts = await installAssemblyRoutes(page, { html: { current: OLD_HTML } });
+      await page.goto(assemblySpaUrl(BASE_URL, "contentId=42&templateId=7"));
+      const frame = page.frameLocator('[data-testid="assembly-preview-frame"]');
+      const body = frame.locator('[data-testid="assembly-inline-field-description"]');
+      await expect(body).toBeVisible({ timeout: 20_000 });
+      await body.locator("p").click();
+      const toolbar = page.locator('[data-testid="assembly-rich-toolbar"]');
+      await expect(toolbar).toBeVisible({ timeout: 10_000 });
+
+      await page.locator('[data-testid="assembly-rich-link-url"]').fill("javascript:alert(1)");
+      await page.locator('[data-testid="assembly-rich-link"]').click();
+      await expect(page.locator('[data-testid="assembly-rich-link-error"]')).toBeVisible();
+      await expect
+        .poll(async () => body.evaluate((el) => el.innerHTML.trim()))
+        .toBe(OLD_HTML);
+      expect(puts, "refused link must not write").toEqual([]);
+      assertQuiet(blocked, consoleErrors);
+    },
+  );
+});
