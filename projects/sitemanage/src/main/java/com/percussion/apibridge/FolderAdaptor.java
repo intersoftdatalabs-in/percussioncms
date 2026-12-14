@@ -249,67 +249,17 @@ public class FolderAdaptor implements IFolderAdaptor {
   private Folder getFolder(
       URI baseUri, String folderGuid, String site, String path, String folderName)
       throws BackendException, PSDataServiceException {
-    PSSectionTypeEnum sectionType = PSSectionTypeEnum.section;
-    PSPathItem pathItem = null;
-    String fullPath = null;
-    String pathUtilsPath = null;
-    UrlParts folderSections = null;
-
-    if (StringUtils.isNotEmpty(folderGuid) && site == null && path == null && folderName == null) {
-      try {
-        PSLocator loc = idMapper.getLocator(folderGuid);
-        loc.setRevision(-1);
-        pathItem = folderHelper.findItemById(idMapper.getString(loc));
-      } catch (PSParametersValidationException | PSNotFoundException e) {
-        throw new FolderNotFoundException();
-      } catch (PSValidationException | IPSDataService.DataServiceLoadException e) {
-        log.error(PSExceptionUtils.getMessageForLog(e));
-        log.debug(PSExceptionUtils.getDebugMessageForLog(e));
-        throw new BackendException(e);
-      }
-
-      pathUtilsPath = pathItem.getFolderPath();
-      if (pathUtilsPath == null && CollectionUtils.isNotEmpty(pathItem.getFolderPaths())) {
-        fullPath = joinLogicalPath(pathItem.getFolderPaths().get(0), pathItem.getName());
-        pathUtilsPath = StringUtils.substringAfter(fullPath, "/");
-      } else {
-        fullPath = "/" + pathUtilsPath;
-      }
-
-      folderSections = new UrlParts(fullPath);
-      site = folderSections.getSite();
-      path = folderSections.getPath();
-      folderName = folderSections.getName();
-      if (folderName.startsWith(EXTERNAL_SECTION_NAME_PREFIX)) {
-        sectionType = PSSectionTypeEnum.externallink;
-        folderName = StringUtils.substringAfter(folderName, EXTERNAL_SECTION_NAME_PREFIX);
-      }
-    } else {
-
-      fullPath = generateFullSitePath(site, path, folderName);
-
-      // Handle sites pointed at folders that don't match site name
-      fullPath = PSPathUtils.fixSiteFolderPath(siteDataService, fullPath);
-
-      pathUtilsPath = StringUtils.substringAfter(fullPath, "/");
-      folderSections = new UrlParts(site, path, folderName);
-
-      try {
-
-        pathItem = pathService.find(pathUtilsPath);
-
-      } catch (PSPathNotFoundServiceException e) {
-        // Check if this is an external link
-        String extLinkPath =
-            generateFullSitePath(site, path, EXTERNAL_SECTION_NAME_PREFIX + folderName);
-
-        pathUtilsPath = StringUtils.substringAfter(fullPath, "/");
-        folderSections = new UrlParts(site, path, folderName);
-
-      } catch (IPSPathService.PSPathServiceException | PSDataServiceException e) {
-        throw new BackendException(e);
-      }
-    }
+    FolderTarget target =
+        StringUtils.isNotEmpty(folderGuid) && site == null && path == null && folderName == null
+            ? resolveFolderTargetByGuid(folderGuid)
+            : resolveFolderTargetBySitePath(site, path, folderName);
+    PSSectionTypeEnum sectionType = target.sectionType;
+    PSPathItem pathItem = target.pathItem;
+    String fullPath = target.fullPath;
+    String pathUtilsPath = target.pathUtilsPath;
+    site = target.site;
+    path = target.path;
+    folderName = target.folderName;
 
     Folder folder = new Folder();
 
@@ -318,17 +268,7 @@ public class FolderAdaptor implements IFolderAdaptor {
     folder.setName(StringUtils.remove(folderName, EXTERNAL_SECTION_NAME_PREFIX));
 
     // Get Folder Guid
-    IPSItemSummary folderSummary = null;
-    try {
-      if (folderGuid == null) {
-        folderSummary = folderHelper.findFolder(pathItem.getFolderPath());
-      } else {
-        folderSummary = folderHelper.findItemById(folderGuid);
-      }
-
-    } catch (Exception e) {
-      throw new FolderNotFoundException();
-    }
+    IPSItemSummary folderSummary = loadFolderSummary(pathItem, folderGuid);
 
     boolean isSiteRoot = false;
     if (StringUtils.isEmpty(path) && StringUtils.isEmpty(folderName)) {
@@ -339,21 +279,9 @@ public class FolderAdaptor implements IFolderAdaptor {
     folder.setId(summaryId);
 
     // Folder properties for workflow
-    PSFolderProperties folderProperties = null;
-    try {
-      folderProperties = folderHelper.findFolderProperties(summaryId);
-    } catch (PSValidationException e) {
-      throw new BackendException(e);
-    }
+    PSFolderProperties folderProperties = loadFolderProperties(summaryId);
 
-    int wfid = folderProperties.getWorkflowId();
-    if (wfid > 0) {
-      PSWorkflow wf = loadWorkflow(wfid);
-      // Invalid Workflow
-      folder.setWorkflow(wf.getName());
-    } else {
-      folder.setWorkflow("[default]");
-    }
+    applyFolderWorkflow(folder, folderProperties);
 
     // Security
     extractSecurityInfo(folder, folderProperties);
@@ -386,6 +314,116 @@ public class FolderAdaptor implements IFolderAdaptor {
     folder.setRecentUsers(new ArrayList<>());
 
     return folder;
+  }
+
+  /** Resolved folder address for {@link #getFolder(URI, String, String, String, String)}. */
+  private static final class FolderTarget {
+    private PSSectionTypeEnum sectionType = PSSectionTypeEnum.section;
+    private PSPathItem pathItem;
+    private String fullPath;
+    private String pathUtilsPath;
+    private String site;
+    private String path;
+    private String folderName;
+  }
+
+  private FolderTarget resolveFolderTargetByGuid(String folderGuid)
+      throws BackendException, PSDataServiceException {
+    FolderTarget target = new FolderTarget();
+    try {
+      PSLocator loc = idMapper.getLocator(folderGuid);
+      loc.setRevision(-1);
+      target.pathItem = folderHelper.findItemById(idMapper.getString(loc));
+    } catch (PSParametersValidationException | PSNotFoundException e) {
+      throw new FolderNotFoundException();
+    } catch (PSValidationException | IPSDataService.DataServiceLoadException e) {
+      log.error(PSExceptionUtils.getMessageForLog(e));
+      log.debug(PSExceptionUtils.getDebugMessageForLog(e));
+      throw new BackendException(e);
+    }
+
+    target.pathUtilsPath = target.pathItem.getFolderPath();
+    if (target.pathUtilsPath == null
+        && CollectionUtils.isNotEmpty(target.pathItem.getFolderPaths())) {
+      target.fullPath =
+          joinLogicalPath(target.pathItem.getFolderPaths().get(0), target.pathItem.getName());
+      target.pathUtilsPath = StringUtils.substringAfter(target.fullPath, "/");
+    } else {
+      target.fullPath = "/" + target.pathUtilsPath;
+    }
+
+    UrlParts folderSections = new UrlParts(target.fullPath);
+    target.site = folderSections.getSite();
+    target.path = folderSections.getPath();
+    target.folderName = folderSections.getName();
+    if (target.folderName.startsWith(EXTERNAL_SECTION_NAME_PREFIX)) {
+      target.sectionType = PSSectionTypeEnum.externallink;
+      target.folderName =
+          StringUtils.substringAfter(target.folderName, EXTERNAL_SECTION_NAME_PREFIX);
+    }
+    return target;
+  }
+
+  private FolderTarget resolveFolderTargetBySitePath(String site, String path, String folderName)
+      throws BackendException, PSDataServiceException {
+    FolderTarget target = new FolderTarget();
+    target.site = site;
+    target.path = path;
+    target.folderName = folderName;
+
+    target.fullPath = generateFullSitePath(site, path, folderName);
+
+    // Handle sites pointed at folders that don't match site name
+    target.fullPath = PSPathUtils.fixSiteFolderPath(siteDataService, target.fullPath);
+
+    target.pathUtilsPath = StringUtils.substringAfter(target.fullPath, "/");
+
+    try {
+
+      target.pathItem = pathService.find(target.pathUtilsPath);
+
+    } catch (PSPathNotFoundServiceException e) {
+      // Check if this is an external link
+      String extLinkPath =
+          generateFullSitePath(site, path, EXTERNAL_SECTION_NAME_PREFIX + folderName);
+
+      target.pathUtilsPath = StringUtils.substringAfter(target.fullPath, "/");
+
+    } catch (IPSPathService.PSPathServiceException | PSDataServiceException e) {
+      throw new BackendException(e);
+    }
+    return target;
+  }
+
+  private IPSItemSummary loadFolderSummary(PSPathItem pathItem, String folderGuid)
+      throws BackendException, PSDataServiceException {
+    try {
+      if (folderGuid == null) {
+        return folderHelper.findFolder(pathItem.getFolderPath());
+      }
+      return folderHelper.findItemById(folderGuid);
+    } catch (Exception e) {
+      throw new FolderNotFoundException();
+    }
+  }
+
+  private PSFolderProperties loadFolderProperties(String summaryId) throws BackendException {
+    try {
+      return folderHelper.findFolderProperties(summaryId);
+    } catch (PSValidationException e) {
+      throw new BackendException(e);
+    }
+  }
+
+  private void applyFolderWorkflow(Folder folder, PSFolderProperties folderProperties) {
+    int wfid = folderProperties.getWorkflowId();
+    if (wfid > 0) {
+      PSWorkflow wf = loadWorkflow(wfid);
+      // Invalid Workflow
+      folder.setWorkflow(wf.getName());
+    } else {
+      folder.setWorkflow("[default]");
+    }
   }
 
   private void checkAPIPermission() throws PSDataServiceException {
@@ -1037,60 +1075,78 @@ public class FolderAdaptor implements IFolderAdaptor {
     notNull(folder);
     notNull(existingFolder);
 
-    String newSubSection = null;
+    String resolvedType = type == null ? PSSectionTypeEnum.section.name() : type;
 
-    // FB: RCN_REDUNDANT_NULLCHECK_WOULD_HAVE_BEEN_A_NPE NC 1-17-16
-    if (type == null) {
-      type = PSSectionTypeEnum.section.name();
-    }
-
-    if (!type.equalsIgnoreCase(PSSectionTypeEnum.sectionlink.name())) {
-      Folder subFolder = new Folder();
-      subFolder.setSiteName(folder.getSiteName());
-      subFolder.setPath(joinLogicalPath(folder.getPath(), folder.getName()));
-      subFolder.setName(name);
-
-      String wf = folder.getWorkflow();
-      if (wf != null) {
-        subFolder.setWorkflow(wf);
-      } else if (existingFolder != null) {
-        wf = existingFolder.getWorkflow();
-        if (wf != null) {
-          subFolder.setWorkflow(wf);
-        }
-      }
-
-      SectionInfo subSectionInfo = new SectionInfo();
-      subFolder.setSectionInfo(subSectionInfo);
-
-      subSectionInfo.setType(type);
-      if (type.equalsIgnoreCase(PSSectionTypeEnum.externallink.name()))
-        subSectionInfo.setExternalLinkUrl(extUrl);
-      subSectionInfo.setDisplayTitle(name);
-      String templateName = null;
-      SectionInfo folderSection = folder.getSectionInfo();
-      if (folderSection != null && folderSection.getTemplateName() != null)
-        templateName = folderSection.getTemplateName();
-      else if (existingFolder.getSectionInfo() != null
-          && existingFolder.getSectionInfo().getTemplateName() != null)
-        templateName = existingFolder.getSectionInfo().getTemplateName();
-
-      subSectionInfo.setTemplateName(templateName);
-
-      newSubSection = createNewFolder(baseUri, subFolder);
-
+    if (!resolvedType.equalsIgnoreCase(PSSectionTypeEnum.sectionlink.name())) {
+      Folder subFolder = buildSubSectionFolder(folder, existingFolder, name, resolvedType, extUrl);
+      createNewFolder(baseUri, subFolder);
     } else {
       // Deal with section links;
-      String path = "//Sites/" + StringUtils.substringAfter(extUrl, "by-path/");
-
-      String toGuid = getNavGuidByPath(path);
-      if (toGuid == null)
-        throw new BackendException(
-            "Cannot create section link to section that does not yet exist " + path);
-      UrlParts fromFolder = new UrlParts(folder.getSiteName(), folder.getPath(), folder.getName());
-      String fromGuid = getNavGuidByPath(fromFolder.getUrl());
-      sectionService.createSectionLink(toGuid, fromGuid);
+      createSubSectionLink(folder, extUrl);
     }
+  }
+
+  private Folder buildSubSectionFolder(
+      Folder folder, Folder existingFolder, String name, String type, String extUrl) {
+    Folder subFolder = new Folder();
+    subFolder.setSiteName(folder.getSiteName());
+    subFolder.setPath(joinLogicalPath(folder.getPath(), folder.getName()));
+    subFolder.setName(name);
+
+    String wf = resolveSubSectionWorkflow(folder, existingFolder);
+    if (wf != null) {
+      subFolder.setWorkflow(wf);
+    }
+
+    SectionInfo subSectionInfo = new SectionInfo();
+    subFolder.setSectionInfo(subSectionInfo);
+
+    subSectionInfo.setType(type);
+    if (type.equalsIgnoreCase(PSSectionTypeEnum.externallink.name())) {
+      subSectionInfo.setExternalLinkUrl(extUrl);
+    }
+    subSectionInfo.setDisplayTitle(name);
+    subSectionInfo.setTemplateName(resolveSubSectionTemplateName(folder, existingFolder));
+    return subFolder;
+  }
+
+  private String resolveSubSectionWorkflow(Folder folder, Folder existingFolder) {
+    String wf = folder.getWorkflow();
+    if (wf != null) {
+      return wf;
+    }
+    if (existingFolder != null) {
+      wf = existingFolder.getWorkflow();
+      if (wf != null) {
+        return wf;
+      }
+    }
+    return null;
+  }
+
+  private String resolveSubSectionTemplateName(Folder folder, Folder existingFolder) {
+    SectionInfo folderSection = folder.getSectionInfo();
+    if (folderSection != null && folderSection.getTemplateName() != null) {
+      return folderSection.getTemplateName();
+    }
+    if (existingFolder.getSectionInfo() != null
+        && existingFolder.getSectionInfo().getTemplateName() != null) {
+      return existingFolder.getSectionInfo().getTemplateName();
+    }
+    return null;
+  }
+
+  private void createSubSectionLink(Folder folder, String extUrl) throws BackendException {
+    String path = "//Sites/" + StringUtils.substringAfter(extUrl, "by-path/");
+
+    String toGuid = getNavGuidByPath(path);
+    if (toGuid == null) {
+      throw new BackendException(
+          "Cannot create section link to section that does not yet exist " + path);
+    }
+    UrlParts fromFolder = new UrlParts(folder.getSiteName(), folder.getPath(), folder.getName());
+    String fromGuid = getNavGuidByPath(fromFolder.getUrl());
+    sectionService.createSectionLink(toGuid, fromGuid);
   }
 
   private String getNavGuidByPath(String path) {
