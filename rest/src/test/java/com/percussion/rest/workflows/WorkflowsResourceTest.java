@@ -1443,6 +1443,82 @@ public class WorkflowsResourceTest {
   }
 
   @Test
+  public void updateTransitionActionSuccess() {
+    WorkflowGraph graph = new WorkflowGraph();
+    graph.setWorkflowName("Nightly QA");
+    when(adaptor.updateTransitionAction(
+            any(), eq("Nightly QA"), eq("Draft"), eq("Submit"), eq("Review"), eq("Java/global/x")))
+        .thenReturn(graph);
+    WorkflowTransitionAction body = new WorkflowTransitionAction();
+    body.setTransitionAction("Java/global/x");
+    WorkflowGraph out =
+        resource.updateTransitionAction("Nightly QA", "Draft", "Submit", "Review", body);
+    assertEquals("Nightly QA", out.getWorkflowName());
+    verify(adaptor)
+        .updateTransitionAction(
+            any(), eq("Nightly QA"), eq("Draft"), eq("Submit"), eq("Review"), eq("Java/global/x"));
+  }
+
+  @Test
+  public void updateTransitionActionClearsWithBlank() {
+    WorkflowGraph graph = new WorkflowGraph();
+    graph.setWorkflowName("Nightly QA");
+    when(adaptor.updateTransitionAction(
+            any(), eq("Nightly QA"), eq("Draft"), eq("Submit"), eq("Review"), eq("")))
+        .thenReturn(graph);
+    WorkflowTransitionAction body = new WorkflowTransitionAction();
+    body.setTransitionAction("");
+    resource.updateTransitionAction("Nightly QA", "Draft", "Submit", "Review", body);
+    verify(adaptor)
+        .updateTransitionAction(
+            any(), eq("Nightly QA"), eq("Draft"), eq("Submit"), eq("Review"), eq(""));
+  }
+
+  @Test
+  public void updateTransitionActionRequiresBodyAndIdentity() {
+    WebApplicationException noBody =
+        assertThrows(
+            WebApplicationException.class,
+            () -> resource.updateTransitionAction("Nightly QA", "Draft", "Submit", "Review", null));
+    assertEquals(400, noBody.getResponse().getStatus());
+    WorkflowTransitionAction body = new WorkflowTransitionAction();
+    body.setTransitionAction("Java/global/x");
+    WebApplicationException noFrom =
+        assertThrows(
+            WebApplicationException.class,
+            () -> resource.updateTransitionAction("Nightly QA", " ", "Submit", "Review", body));
+    assertEquals(400, noFrom.getResponse().getStatus());
+    WebApplicationException noLabel =
+        assertThrows(
+            WebApplicationException.class,
+            () -> resource.updateTransitionAction("Nightly QA", "Draft", " ", "Review", body));
+    assertEquals(400, noLabel.getResponse().getStatus());
+    verify(adaptor, never()).updateTransitionAction(any(), any(), any(), any(), any(), any());
+  }
+
+  @Test
+  public void updateTransitionActionUnknownIs400AndPackagedIs403() {
+    WorkflowTransitionAction body = new WorkflowTransitionAction();
+    body.setTransitionAction("nope");
+    when(adaptor.updateTransitionAction(any(), eq("Nightly QA"), any(), any(), any(), any()))
+        .thenThrow(new IllegalArgumentException("Unknown workflow transition action: nope"));
+    WebApplicationException bad =
+        assertThrows(
+            WebApplicationException.class,
+            () -> resource.updateTransitionAction("Nightly QA", "Draft", "Submit", "Review", body));
+    assertEquals(400, bad.getResponse().getStatus());
+    when(adaptor.updateTransitionAction(any(), eq("Default Workflow"), any(), any(), any(), any()))
+        .thenThrow(new WebApplicationException("packaged", 403));
+    WebApplicationException forbidden =
+        assertThrows(
+            WebApplicationException.class,
+            () ->
+                resource.updateTransitionAction(
+                    "Default Workflow", "Draft", "Submit", "Review", body));
+    assertEquals(403, forbidden.getResponse().getStatus());
+  }
+
+  @Test
   public void deleteStepInvalidNameIs400() {
     when(adaptor.deleteWorkflowStep(any(), any(), any()))
         .thenThrow(new IllegalArgumentException("wildcards"));

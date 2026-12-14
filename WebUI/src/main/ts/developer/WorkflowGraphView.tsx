@@ -21,6 +21,7 @@ import {
   markTransitionAsDefault,
   removeTransitionAllowedRole,
   restrictTransitionToOneRole,
+  updateTransitionAction,
   updateTransitionApprovalsRequired,
   updateTransitionCommentRequired,
   updateWorkflowAgingInterval,
@@ -130,6 +131,34 @@ function rolesNotYetAllowed(all: unknown, allowed: unknown): string[] {
   const taken = new Set(roleNameList(allowed).map((name) => name.toLowerCase()));
   return roleNameList(all).filter((name) => !taken.has(name.toLowerCase()));
 }
+
+/** Registered workflow action FQNs, accepting a one-element string on the live JSON wire. */
+function transitionActionList(raw: unknown): string[] {
+  if (typeof raw === "string") {
+    const action = raw.trim();
+    return action ? [action] : [];
+  }
+  if (!Array.isArray(raw)) {
+    return [];
+  }
+  return raw.filter(
+    (action): action is string => typeof action === "string" && action.trim().length > 0,
+  );
+}
+
+/** Picker options including a stored action that is no longer in the registered list. */
+function actionPickerOptions(all: unknown, current: unknown): string[] {
+  const options = transitionActionList(all);
+  const assigned = typeof current === "string" ? current.trim() : "";
+  if (assigned && !options.includes(assigned)) {
+    return [assigned, ...options];
+  }
+  return options;
+}
+
+function edgeActionValue(edge: WorkflowGraphEdge): string {
+  return typeof edge.transitionAction === "string" ? edge.transitionAction.trim() : "";
+}
 type ApprovalsIdentity = TransitionIdentity & { current: number };
 type AgingIntervalIdentity = {
   from: string;
@@ -203,6 +232,8 @@ export function WorkflowGraphView({
   const [agingNewField, setAgingNewField] = useState("");
   const [approvalsEdit, setApprovalsEdit] = useState<ApprovalsIdentity | null>(null);
   const [approvalsDraft, setApprovalsDraft] = useState("");
+  const [actionEdit, setActionEdit] = useState<TransitionIdentity | null>(null);
+  const [actionDraft, setActionDraft] = useState("");
   const [defaultEdit, setDefaultEdit] = useState<TransitionIdentity | null>(null);
   const [rolesEdit, setRolesEdit] = useState<(TransitionIdentity & { roleName: string }) | null>(
     null,
@@ -239,6 +270,8 @@ export function WorkflowGraphView({
     setPendingAging(null);
     setApprovalsEdit(null);
     setApprovalsDraft("");
+    setActionEdit(null);
+    setActionDraft("");
     setDefaultEdit(null);
     setRolesEdit(null);
     setAddRoleEdit(null);
@@ -681,6 +714,46 @@ export function WorkflowGraphView({
     }
   }, [approvalsDraft, approvalsEdit, workflowName]);
 
+  const onCancelAction = useCallback(() => {
+    setActionEdit(null);
+    setActionDraft("");
+    setError(null);
+  }, []);
+
+  const onSaveAction = useCallback(async () => {
+    if (!actionEdit) {
+      return;
+    }
+    setBusy(true);
+    setError(null);
+    setNotice(null);
+    try {
+      const next = await updateTransitionAction(
+        workflowName,
+        actionEdit.from,
+        actionEdit.label,
+        actionDraft.trim(),
+        actionEdit.to,
+      );
+      setGraph(next);
+      setNotice(DEV_MSG.WF_GRAPH_ACTION_SAVED);
+      setActionEdit(null);
+      setActionDraft("");
+    } catch (err: unknown) {
+      if (isApiError(err) && err.status === 403) {
+        setError(DEV_MSG.WF_GRAPH_ACTION_FORBIDDEN);
+      } else if (isApiError(err) && err.status === 409) {
+        setError(DEV_MSG.WF_GRAPH_ACTION_CONFLICT);
+      } else if (isApiError(err) && (err.status === 400 || err.status === 404)) {
+        setError(DEV_MSG.WF_GRAPH_ACTION_BAD);
+      } else {
+        setError(DEV_MSG.WF_GRAPH_ACTION_ERROR);
+      }
+    } finally {
+      setBusy(false);
+    }
+  }, [actionDraft, actionEdit, workflowName]);
+
   const onCancelDefault = useCallback(() => {
     setDefaultEdit(null);
     setError(null);
@@ -986,6 +1059,92 @@ export function WorkflowGraphView({
   const canWrite = !!graph && !packaged && stepNames.length > 0;
   const selectedFrom = editing ? editing.from : fromStep || stepNames[0] || "";
   const selectedTo = toStep || (editing ? editing.to : stepNames[1] || stepNames[0] || "");
+
+  const actionEditor = (edge: WorkflowGraphEdge, index: number, aging: boolean) => {
+    const value = edgeActionValue(edge);
+    const testPrefix = aging ? "developer-wf-aging" : "developer-wf-graph";
+    const isEditing =
+      actionEdit != null &&
+      actionEdit.from === (edge.from || "") &&
+      actionEdit.label === (edge.label || "") &&
+      actionEdit.to === (edge.to || "");
+    return (
+      <>
+        <span
+          data-testid={`${testPrefix}-action-${index}`}
+          data-transition-action={value}
+          style={{ marginLeft: 8 }}
+        >
+          {DEV_MSG.WF_GRAPH_ACTION}: {value || DEV_MSG.WF_GRAPH_ACTION_NONE}
+        </span>
+        {!packaged && edge.from && edge.label ? (
+          isEditing ? (
+            <span style={{ marginLeft: 8 }}>
+              <label>
+                {DEV_MSG.WF_GRAPH_ACTION_LABEL}{" "}
+                <select
+                  data-testid="developer-wf-action-value"
+                  value={actionDraft}
+                  disabled={busy}
+                  onChange={(ev) => setActionDraft(ev.target.value)}
+                >
+                  <option value="">{DEV_MSG.WF_GRAPH_ACTION_NONE}</option>
+                  {actionPickerOptions(graph?.transitionActions, edge.transitionAction).map(
+                    (action) => (
+                      <option key={action} value={action}>
+                        {action}
+                      </option>
+                    ),
+                  )}
+                </select>
+              </label>
+              <button
+                type="button"
+                data-testid="developer-wf-action-save"
+                style={{ marginLeft: 8 }}
+                disabled={busy}
+                onClick={() => {
+                  void onSaveAction();
+                }}
+              >
+                {DEV_MSG.WF_GRAPH_ACTION_SAVE}
+              </button>
+              <button
+                type="button"
+                data-testid="developer-wf-action-cancel"
+                style={{ marginLeft: 8 }}
+                disabled={busy}
+                onClick={() => {
+                  onCancelAction();
+                }}
+              >
+                {DEV_MSG.WF_GRAPH_ACTION_CANCEL}
+              </button>
+            </span>
+          ) : (
+            <button
+              type="button"
+              data-testid={`${testPrefix}-action-edit-${index}`}
+              style={{ marginLeft: 8 }}
+              disabled={busy}
+              onClick={() => {
+                setNotice(null);
+                setError(null);
+                setActionEdit({
+                  from: edge.from as string,
+                  label: edge.label as string,
+                  to: (edge.to as string) || "",
+                });
+                setActionDraft(value);
+              }}
+            >
+              {DEV_MSG.WF_GRAPH_ACTION_SET}
+            </button>
+          )
+        ) : null}
+      </>
+    );
+  };
 
   return (
     <section data-testid="developer-wf-graph" style={{ marginBottom: "16px" }}>
@@ -1323,6 +1482,7 @@ export function WorkflowGraphView({
           {edges.map((edge, i) => (
             <li key={`${edge.from}-${edge.label}-${edge.to}-${i}`} data-testid={`developer-wf-graph-edge-${i}`}>
               {edge.from || "—"} — {edge.label || "—"} → {edge.to || "—"}
+              {actionEditor(edge, i, false)}
               {!packaged && edge.from && edge.label ? (
                 <label style={{ marginLeft: 8 }}>
                   <input
@@ -1804,6 +1964,7 @@ export function WorkflowGraphView({
                     ? ` (${edge.intervalMinutes} minutes)`
                     : ""}
                 {edge.agingType === "REPEATED" ? ` (${DEV_MSG.WF_REPEATED_KIND})` : ""}
+                {actionEditor(edge, i, true)}
                 {canWrite && canChangeAgingInterval(edge) ? (
                   <button
                     type="button"

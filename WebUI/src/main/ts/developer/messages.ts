@@ -2769,6 +2769,20 @@ export const DEV_MSG_KEYS = {
   WF_GRAPH_ERROR: "perc.ui.developer@Could not load workflow graph.",
   WF_GRAPH_HINT:
     "perc.ui.developer@States and transitions. On a custom workflow, add or update one transition between existing steps, add one absolute aging transition in minutes, add one repeated aging transition in minutes, delete that absolute aging transition, delete one regular transition, delete a step that no transition still uses, mark a transition as comment required, set how many approvals a transition requires, or mark one transition as the default from its step. Packaged workflows stay read-only.",
+  WF_GRAPH_ACTION: "perc.ui.developer@Transition action",
+  WF_GRAPH_ACTION_NONE: "perc.ui.developer@None",
+  WF_GRAPH_ACTION_SET: "perc.ui.developer@Set action",
+  WF_GRAPH_ACTION_SAVE: "perc.ui.developer@Save action",
+  WF_GRAPH_ACTION_CANCEL: "perc.ui.developer@Cancel",
+  WF_GRAPH_ACTION_LABEL: "perc.ui.developer@Action",
+  WF_GRAPH_ACTION_SAVED: "perc.ui.developer@Transition action saved.",
+  WF_GRAPH_ACTION_ERROR: "perc.ui.developer@Could not save the transition action.",
+  WF_GRAPH_ACTION_FORBIDDEN:
+    "perc.ui.developer@Packaged or default workflows cannot be edited from this surface.",
+  WF_GRAPH_ACTION_BAD:
+    "perc.ui.developer@Choose a registered workflow action, or None to clear it.",
+  WF_GRAPH_ACTION_CONFLICT:
+    "perc.ui.developer@That transition action could not be saved. Check the transition and try again.",
   WF_GRAPH_COMMENT: "perc.ui.developer@Comment required",
   WF_GRAPH_COMMENT_SAVED: "perc.ui.developer@Comment requirement saved.",
   WF_GRAPH_COMMENT_ERROR: "perc.ui.developer@Could not save the comment requirement.",

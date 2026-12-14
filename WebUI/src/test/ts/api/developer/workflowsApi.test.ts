@@ -31,6 +31,8 @@ import {
   getWorkflowAllowedContentTypes,
   isNonNegativeApprovalCount,
   isPositiveMinuteInterval,
+  updateTransitionAction,
+  workflowTransitionActionPath,
   updateTransitionApprovalsRequired,
   workflowTransitionApprovalsPath,
   markTransitionAsDefault,
@@ -1898,6 +1900,92 @@ describe("clearTransitionAllowedRoles", () => {
       workflowTransitionClearAllowedRolesPath("Nightly QA", "Draft", "Send", "Live"),
     );
     expect(init.body).toBeUndefined();
+  });
+});
+
+describe("parseWorkflowGraph transition actions", () => {
+  it("keeps edge transitionAction and parses a one-element transitionActions string", () => {
+    const graph = parseWorkflowGraph({
+      workflowName: "Nightly QA",
+      transitionActions: "Java/global/percussion/extensions/general/perc_LockLocalContent",
+      edges: [
+        {
+          from: "Draft",
+          to: "Review",
+          label: "Submit",
+          transitionAction: " Java/global/percussion/extensions/general/perc_LockLocalContent ",
+        },
+        { from: "Review", to: "Live", label: "Aging 5", aging: true, transitionAction: "  " },
+      ],
+    });
+    expect(graph.transitionActions).toEqual([
+      "Java/global/percussion/extensions/general/perc_LockLocalContent",
+    ]);
+    expect(graph.edges?.[0]?.transitionAction).toBe(
+      "Java/global/percussion/extensions/general/perc_LockLocalContent",
+    );
+    expect(graph.edges?.[1]?.transitionAction).toBeUndefined();
+  });
+});
+
+describe("updateTransitionAction", () => {
+  const fetchMock = vi.fn();
+
+  beforeEach(() => {
+    fetchMock.mockReset();
+    vi.stubGlobal("fetch", fetchMock);
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it("PUTs the WorkflowTransitionAction body and parses the graph edge", async () => {
+    fetchMock.mockResolvedValueOnce(
+      new Response(
+        JSON.stringify({
+          workflowName: "Nightly QA",
+          transitionActions: ["Java/global/x"],
+          edges: [
+            {
+              from: "Draft",
+              to: "Review",
+              label: "Submit",
+              transitionAction: "Java/global/x",
+            },
+          ],
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } },
+      ),
+    );
+    const graph = await updateTransitionAction(
+      "Nightly QA",
+      "Draft",
+      "Submit",
+      "Java/global/x",
+      "Review",
+    );
+    expect(graph.edges?.[0]?.transitionAction).toBe("Java/global/x");
+    expect(graph.transitionActions).toEqual(["Java/global/x"]);
+    const init = fetchMock.mock.calls[0][1] as RequestInit;
+    expect(init.method).toBe("PUT");
+    expect(String(fetchMock.mock.calls[0][0])).toBe(
+      workflowTransitionActionPath("Nightly QA", "Draft", "Submit", "Review"),
+    );
+    expect(String(init.body)).toContain('"WorkflowTransitionAction"');
+    expect(String(init.body)).toContain('"transitionAction":"Java/global/x"');
+  });
+
+  it("sends an empty action to clear the assignment", async () => {
+    fetchMock.mockResolvedValueOnce(
+      new Response(JSON.stringify({ workflowName: "Nightly QA", edges: [] }), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      }),
+    );
+    await updateTransitionAction("Nightly QA", "Draft", "Submit", "", "Review");
+    const init = fetchMock.mock.calls[0][1] as RequestInit;
+    expect(String(init.body)).toContain('"transitionAction":""');
   });
 });
 

@@ -25,8 +25,10 @@ import jakarta.xml.bind.annotation.XmlRootElement;
  * Create/update body for one workflow transition between existing steps (slice 31).
  *
  * <p>On create, {@code from}, {@code to}, and {@code label} are required. On update, {@code label}
- * and {@code to} are the new values; the current edge is identified by query parameters. Does not
- * create or delete steps. Jackson root wrap is {@code WorkflowTransitionWrite}.
+ * and {@code to} are the new values; the current edge is identified by query parameters. Optional
+ * {@code transitionAction} names a registered {@code IPSWorkflowAction} extension FQN; blank clears
+ * it on update and omitting it leaves an existing assignment unchanged on update. Does not create
+ * or delete steps. Jackson root wrap is {@code WorkflowTransitionWrite}.
  */
 @XmlRootElement(name = "WorkflowTransitionWrite")
 @JsonInclude(JsonInclude.Include.NON_NULL)
@@ -45,6 +47,12 @@ public class WorkflowTransitionWrite {
           "Transition label (and trigger when the trigger matches the label). Letters, digits,"
               + " underscore, hyphen, and space; max 50 characters.")
   private String label;
+
+  @Schema(
+      description =
+          "Optional registered IPSWorkflowAction extension FQN executed after this transition."
+              + " Blank clears the action on update; omitted on update leaves it unchanged.")
+  private String transitionAction;
 
   public WorkflowTransitionWrite() {}
 
@@ -70,5 +78,13 @@ public class WorkflowTransitionWrite {
 
   public void setLabel(String label) {
     this.label = label;
+  }
+
+  public String getTransitionAction() {
+    return transitionAction;
+  }
+
+  public void setTransitionAction(String transitionAction) {
+    this.transitionAction = transitionAction;
   }
 }

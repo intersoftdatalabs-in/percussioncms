@@ -31,9 +31,10 @@ import java.util.Set;
  * absolute and repeated aging. The interval is minutes, the unit on {@code
  * IPSAgingTransition.setInterval}. Optional {@code type} is {@code REPEATED} for one repeated
  * aging transition, or {@code SYSTEM_FIELD} plus {@code systemField} for one system-field aging
- * transition. Omitted or {@code ABSOLUTE} stays an absolute aging transition. Does not create
- * steps, change an existing interval, or set the comment-required flag. Jackson root wrap is
- * {@code WorkflowAgingTransitionWrite}.
+ * transition. Omitted or {@code ABSOLUTE} stays an absolute aging transition. Optional {@code
+ * transitionAction} names a registered {@code IPSWorkflowAction} extension FQN; blank or omitted
+ * leaves the action unset. Does not create steps, change an existing interval, or set the
+ * comment-required flag. Jackson root wrap is {@code WorkflowAgingTransitionWrite}.
  */
 @XmlRootElement(name = "WorkflowAgingTransitionWrite")
 @JsonInclude(JsonInclude.Include.NON_NULL)
@@ -75,6 +76,12 @@ public class WorkflowAgingTransitionWrite {
           "System field that supplies the aging time. Required when type is SYSTEM_FIELD."
               + " One of CONTENTSTARTDATE, CONTENTEXPIRYDATE, or REMINDERDATE.")
   private String systemField;
+
+  @Schema(
+      description =
+          "Optional registered IPSWorkflowAction extension FQN executed after this aging"
+              + " transition. Blank or omitted leaves it unset.")
+  private String transitionAction;
 
   public WorkflowAgingTransitionWrite() {}
 
@@ -152,5 +159,13 @@ public class WorkflowAgingTransitionWrite {
 
   public void setSystemField(String systemField) {
     this.systemField = systemField;
+  }
+
+  public String getTransitionAction() {
+    return transitionAction;
+  }
+
+  public void setTransitionAction(String transitionAction) {
+    this.transitionAction = transitionAction;
   }
 }

@@ -583,6 +583,11 @@ function parseWorkflowEdges(raw: unknown): NonNullable<WorkflowGraph["edges"]> {
     } else {
       delete next.systemField;
     }
+    if (typeof next.transitionAction === "string" && next.transitionAction.trim()) {
+      next.transitionAction = next.transitionAction.trim();
+    } else {
+      delete next.transitionAction;
+    }
     return next;
   });
 }
@@ -596,11 +601,13 @@ export function parseWorkflowGraph(payload: unknown): WorkflowGraph {
       : raw;
   const nodesRaw = obj.nodes;
   const roles = parseWorkflowRoleNames(obj.roles);
+  const transitionActions = parseWorkflowRoleNames(obj.transitionActions);
   return {
     workflowName: typeof obj.workflowName === "string" ? obj.workflowName : undefined,
     packaged: obj.packaged === true,
     defaultWorkflow: obj.defaultWorkflow === true,
     ...(roles ? { roles } : {}),
+    ...(transitionActions ? { transitionActions } : {}),
     nodes: Array.isArray(nodesRaw) ? (nodesRaw as WorkflowGraph["nodes"]) : [],
     edges: parseWorkflowEdges(obj.edges),
   };
@@ -659,6 +666,43 @@ export async function updateTransitionCommentRequired(
   const payload = await put<unknown>(
     workflowTransitionCommentPath(idOrName, fromStep, label, toStep),
     { [WORKFLOW_TRANSITION_COMMENT_ROOT]: { commentRequired } },
+  );
+  return parseWorkflowGraph(payload);
+}
+
+export const WORKFLOW_TRANSITION_ACTION_ROOT = "WorkflowTransitionAction";
+
+/** PUT .../transitions/action?from&label&to */
+export function workflowTransitionActionPath(
+  idOrName: string,
+  fromStep: string,
+  label: string,
+  toStep?: string,
+): string {
+  const key = encodeURIComponent(idOrName);
+  const q = new URLSearchParams();
+  q.set("from", fromStep);
+  q.set("label", label);
+  if (toStep && toStep.trim()) {
+    q.set("to", toStep.trim());
+  }
+  return `${PATHS.WORKFLOWS_ASSOC}/${key}/transitions/action?${q.toString()}`;
+}
+
+/**
+ * Set or clear the workflow action on one existing regular or aging transition.
+ * A non-blank action must match a registered IPSWorkflowAction extension FQN; blank clears it.
+ */
+export async function updateTransitionAction(
+  idOrName: string,
+  fromStep: string,
+  label: string,
+  transitionAction: string,
+  toStep?: string,
+): Promise<WorkflowGraph> {
+  const payload = await put<unknown>(
+    workflowTransitionActionPath(idOrName, fromStep, label, toStep),
+    { [WORKFLOW_TRANSITION_ACTION_ROOT]: { transitionAction } },
   );
   return parseWorkflowGraph(payload);
 }
@@ -893,6 +937,8 @@ export type WorkflowTransitionWriteBody = {
   from?: string;
   to: string;
   label: string;
+  /** Registered IPSWorkflowAction extension FQN; blank clears on update. */
+  transitionAction?: string;
 };
 
 export function wrapWorkflowTransitionWriteForWire(
@@ -929,6 +975,8 @@ export type WorkflowAgingTransitionWriteBody = {
   type?: "ABSOLUTE" | "REPEATED" | "SYSTEM_FIELD";
   /** Required when type is SYSTEM_FIELD. One of WORKFLOW_AGING_SYSTEM_FIELDS. */
   systemField?: string;
+  /** Optional registered IPSWorkflowAction extension FQN executed after this aging transition. */
+  transitionAction?: string;
 };
 
 /** Positive whole minutes. Rejects blank, zero, negatives, and non-integers. */

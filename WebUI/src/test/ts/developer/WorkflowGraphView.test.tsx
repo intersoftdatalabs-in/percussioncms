@@ -12,6 +12,7 @@ vi.mock("../../../main/ts/api/developer/workflowsApi", () => ({
   deleteWorkflowTransition: vi.fn(),
   deleteWorkflowStep: vi.fn(),
   updateTransitionCommentRequired: vi.fn(),
+  updateTransitionAction: vi.fn(),
   updateTransitionApprovalsRequired: vi.fn(),
   markTransitionAsDefault: vi.fn(),
   restrictTransitionToOneRole: vi.fn(),
@@ -56,6 +57,7 @@ const getWorkflowGraph = workflowsApi.getWorkflowGraph as ReturnType<typeof vi.f
 const deleteWorkflowStep = workflowsApi.deleteWorkflowStep as ReturnType<typeof vi.fn>;
 const updateTransitionCommentRequired =
   workflowsApi.updateTransitionCommentRequired as ReturnType<typeof vi.fn>;
+const updateTransitionAction = workflowsApi.updateTransitionAction as ReturnType<typeof vi.fn>;
 const updateTransitionApprovalsRequired =
   workflowsApi.updateTransitionApprovalsRequired as ReturnType<typeof vi.fn>;
 const markTransitionAsDefault = workflowsApi.markTransitionAsDefault as ReturnType<typeof vi.fn>;
@@ -88,6 +90,7 @@ describe("WorkflowGraphView step delete", () => {
     getWorkflowGraph.mockReset();
     deleteWorkflowStep.mockReset();
     updateTransitionCommentRequired.mockReset();
+    updateTransitionAction.mockReset();
     updateTransitionApprovalsRequired.mockReset();
     markTransitionAsDefault.mockReset();
     restrictTransitionToOneRole.mockReset();
@@ -2653,5 +2656,220 @@ describe("WorkflowGraphView step delete", () => {
     expect(screen.queryByTestId("developer-wf-roles-remove-0")).toBeNull();
     expect(screen.queryByTestId("developer-wf-roles-add-0")).toBeNull();
     expect(screen.queryByTestId("developer-wf-roles-clear-0")).toBeNull();
+  });
+
+  it("shows the assigned transition action and saves a picker choice", async () => {
+    const actions = ["Java/global/A", "Java/global/B"];
+    getWorkflowGraph.mockResolvedValue({
+      packaged: false,
+      transitionActions: actions,
+      nodes: [{ name: "Draft" }, { name: "Review" }],
+      edges: [
+        {
+          from: "Draft",
+          to: "Review",
+          label: "Submit",
+          transitionAction: "Java/global/A",
+        },
+      ],
+    });
+    updateTransitionAction.mockResolvedValue({
+      packaged: false,
+      transitionActions: actions,
+      nodes: [{ name: "Draft" }, { name: "Review" }],
+      edges: [
+        {
+          from: "Draft",
+          to: "Review",
+          label: "Submit",
+          transitionAction: "Java/global/B",
+        },
+      ],
+    });
+    render(<WorkflowGraphView workflowName="Nightly QA" />);
+    const badge = await screen.findByTestId("developer-wf-graph-action-0");
+    expect(badge.getAttribute("data-transition-action")).toBe("Java/global/A");
+    expect(badge.textContent).toContain("Java/global/A");
+    fireEvent.click(screen.getByTestId("developer-wf-graph-action-edit-0"));
+    const select = screen.getByTestId("developer-wf-action-value") as HTMLSelectElement;
+    expect(Array.from(select.options).map((o) => o.value)).toEqual([
+      "",
+      "Java/global/A",
+      "Java/global/B",
+    ]);
+    fireEvent.change(select, { target: { value: "Java/global/B" } });
+    fireEvent.click(screen.getByTestId("developer-wf-action-save"));
+    await waitFor(() => {
+      expect(updateTransitionAction).toHaveBeenCalledWith(
+        "Nightly QA",
+        "Draft",
+        "Submit",
+        "Java/global/B",
+        "Review",
+      );
+    });
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-wf-graph-action-0").getAttribute("data-transition-action")).toBe(
+        "Java/global/B",
+      );
+    });
+    expect(screen.getByTestId("developer-wf-graph-notice").textContent).toContain(
+      "Transition action saved",
+    );
+  });
+
+  it("cancel action edit does not write and None clears the assignment", async () => {
+    getWorkflowGraph.mockResolvedValue({
+      packaged: false,
+      transitionActions: ["Java/global/A"],
+      nodes: [{ name: "Draft" }, { name: "Review" }],
+      edges: [
+        {
+          from: "Draft",
+          to: "Review",
+          label: "Submit",
+          transitionAction: "Java/global/A",
+        },
+      ],
+    });
+    updateTransitionAction.mockResolvedValue({
+      packaged: false,
+      transitionActions: ["Java/global/A"],
+      nodes: [{ name: "Draft" }, { name: "Review" }],
+      edges: [{ from: "Draft", to: "Review", label: "Submit" }],
+    });
+    render(<WorkflowGraphView workflowName="Nightly QA" />);
+    await screen.findByTestId("developer-wf-graph-action-0");
+    fireEvent.click(screen.getByTestId("developer-wf-graph-action-edit-0"));
+    fireEvent.click(screen.getByTestId("developer-wf-action-cancel"));
+    expect(updateTransitionAction).not.toHaveBeenCalled();
+    expect(
+      screen.getByTestId("developer-wf-graph-action-0").getAttribute("data-transition-action"),
+    ).toBe("Java/global/A");
+    fireEvent.click(screen.getByTestId("developer-wf-graph-action-edit-0"));
+    fireEvent.change(screen.getByTestId("developer-wf-action-value"), {
+      target: { value: "" },
+    });
+    fireEvent.click(screen.getByTestId("developer-wf-action-save"));
+    await waitFor(() => {
+      expect(updateTransitionAction).toHaveBeenCalledWith(
+        "Nightly QA",
+        "Draft",
+        "Submit",
+        "",
+        "Review",
+      );
+    });
+    await waitFor(() => {
+      expect(
+        screen.getByTestId("developer-wf-graph-action-0").getAttribute("data-transition-action"),
+      ).toBe("");
+    });
+  });
+
+  it("keeps the previous transition action on HTTP 400, 403, and 409", async () => {
+    getWorkflowGraph.mockResolvedValue({
+      packaged: false,
+      transitionActions: ["Java/global/A", "Java/global/B"],
+      nodes: [{ name: "Draft" }, { name: "Review" }],
+      edges: [
+        {
+          from: "Draft",
+          to: "Review",
+          label: "Submit",
+          transitionAction: "Java/global/A",
+        },
+      ],
+    });
+    render(<WorkflowGraphView workflowName="Nightly QA" />);
+    await screen.findByTestId("developer-wf-graph-action-0");
+    for (const status of [400, 403, 409]) {
+      updateTransitionAction.mockRejectedValueOnce({ status, message: "no" });
+      fireEvent.click(screen.getByTestId("developer-wf-graph-action-edit-0"));
+      fireEvent.change(screen.getByTestId("developer-wf-action-value"), {
+        target: { value: "Java/global/B" },
+      });
+      fireEvent.click(screen.getByTestId("developer-wf-action-save"));
+      await waitFor(() => {
+        expect(screen.getByTestId("developer-wf-graph-error")).toBeTruthy();
+      });
+      expect(screen.queryByTestId("developer-wf-graph-notice")).toBeNull();
+      expect(
+        screen.getByTestId("developer-wf-graph-action-0").getAttribute("data-transition-action"),
+      ).toBe("Java/global/A");
+      fireEvent.click(screen.getByTestId("developer-wf-action-cancel"));
+    }
+  });
+
+  it("shows and edits the transition action on an aging edge", async () => {
+    getWorkflowGraph.mockResolvedValue({
+      packaged: false,
+      transitionActions: ["Java/global/A"],
+      nodes: [{ name: "Draft" }, { name: "Review" }],
+      edges: [
+        {
+          from: "Draft",
+          to: "Review",
+          label: "Aging 15",
+          aging: true,
+          agingType: "ABSOLUTE",
+          intervalMinutes: 15,
+          transitionAction: "Java/global/A",
+        },
+      ],
+    });
+    updateTransitionAction.mockResolvedValue({
+      packaged: false,
+      transitionActions: ["Java/global/A"],
+      nodes: [{ name: "Draft" }, { name: "Review" }],
+      edges: [
+        {
+          from: "Draft",
+          to: "Review",
+          label: "Aging 15",
+          aging: true,
+          agingType: "ABSOLUTE",
+          intervalMinutes: 15,
+          transitionAction: "",
+        },
+      ],
+    });
+    render(<WorkflowGraphView workflowName="Nightly QA" />);
+    const badge = await screen.findByTestId("developer-wf-aging-action-0");
+    expect(badge.getAttribute("data-transition-action")).toBe("Java/global/A");
+    fireEvent.click(screen.getByTestId("developer-wf-aging-action-edit-0"));
+    fireEvent.change(screen.getByTestId("developer-wf-action-value"), {
+      target: { value: "" },
+    });
+    fireEvent.click(screen.getByTestId("developer-wf-action-save"));
+    await waitFor(() => {
+      expect(updateTransitionAction).toHaveBeenCalledWith(
+        "Nightly QA",
+        "Draft",
+        "Aging 15",
+        "",
+        "Review",
+      );
+    });
+  });
+
+  it("shows a packaged edge action read-only with no picker", async () => {
+    getWorkflowGraph.mockResolvedValue({
+      packaged: true,
+      transitionActions: ["Java/global/A"],
+      nodes: [{ name: "Draft" }, { name: "Review" }],
+      edges: [
+        {
+          from: "Draft",
+          to: "Review",
+          label: "Approve",
+          transitionAction: "Java/global/A",
+        },
+      ],
+    });
+    render(<WorkflowGraphView workflowName="Default Workflow" />);
+    const badge = await screen.findByTestId("developer-wf-graph-action-0");
+    expect(badge.getAttribute("data-transition-action")).toBe("Java/global/A");
+    expect(screen.queryByTestId("developer-wf-graph-action-edit-0")).toBeNull();
   });
 });

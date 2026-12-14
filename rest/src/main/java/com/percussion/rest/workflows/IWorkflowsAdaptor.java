@@ -206,6 +206,31 @@ public interface IWorkflowsAdaptor {
       boolean commentRequired);
 
   /**
+   * Set or clear the workflow action on one existing transition (Admin). Accepts regular and aging
+   * transitions. A non-blank value must match a registered {@code IPSWorkflowAction} extension
+   * FQN; blank or {@code null} clears the stored action. Does not create or delete the transition
+   * or change its label, destination, flags, or role restriction.
+   *
+   * @param fromStep source step name
+   * @param label transition label or trigger
+   * @param toStep destination step; required when the label is not unique on the source step
+   * @param transitionAction registered {@code IPSWorkflowAction} extension FQN, or blank/null to
+   *     clear
+   * @return the graph after the update, with {@code transitionAction} on the edge when assigned
+   * @throws IllegalArgumentException when from or label is blank, the label is ambiguous, or the
+   *     action is not a registered {@code IPSWorkflowAction} extension
+   * @throws jakarta.ws.rs.WebApplicationException 403 packaged/default, 404 missing workflow, step,
+   *     or transition
+   */
+  WorkflowGraph updateTransitionAction(
+      URI baseUri,
+      String idOrName,
+      String fromStep,
+      String label,
+      String toStep,
+      String transitionAction);
+
+  /**
    * Set how many approvals an existing regular transition requires (Admin, slice 70). Does not
    * create or delete the transition, and does not change the label, destination, comment flag, or
    * default flag. A stored negative count is the each-role sentinel and is not overwritten.

@@ -191,6 +191,10 @@ public final class WorkflowGraphProjector {
       edge.setFrom(from);
       edge.setTo(to);
       edge.setLabel(label);
+      String transitionAction = StringUtils.trimToNull(transition.getTransitionAction());
+      if (transitionAction != null) {
+        edge.setTransitionAction(transitionAction);
+      }
       if (transition instanceof PSAgingTransition aging) {
         edge.setAging(true);
         if (aging.getAgingTypeEnum() == PSAgingTransition.PSAgingTypeEnum.SYSTEM_FIELD) {

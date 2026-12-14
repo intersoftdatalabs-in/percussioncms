@@ -1532,6 +1532,11 @@ export interface WorkflowGraphEdge {
    * CONTENTSTARTDATE, CONTENTEXPIRYDATE, or REMINDERDATE.
    */
   systemField?: string;
+  /**
+   * Registered IPSWorkflowAction extension FQN assigned to this transition, or omitted when none.
+   * Present on regular and aging edges.
+   */
+  transitionAction?: string;
 }
 
 export interface WorkflowGraph {
@@ -1540,6 +1545,8 @@ export interface WorkflowGraph {
   defaultWorkflow?: boolean;
   /** Workflow role names an admin can choose when restricting a transition. */
   roles?: string[];
+  /** Registered IPSWorkflowAction extension FQNs an admin can assign to a transition. */
+  transitionActions?: string[];
   nodes?: { name?: string }[];
   edges?: WorkflowGraphEdge[];
 }
