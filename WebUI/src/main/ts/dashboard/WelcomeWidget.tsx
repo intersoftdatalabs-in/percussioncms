@@ -69,7 +69,7 @@ export const WelcomeWidget: React.FC<WelcomeWidgetProps> = ({
             </a>
           </li>
           <li>
-            <a href="/Rhythmyx/ui/admin/console.faces" style={styles.link}>
+            <a href="/Rhythmyx/cm/app/spa.jsp?entry=admin&tab=tools" style={styles.link}>
               {message(MSG.WELCOME_LINK_ADMINCONSOLE)}
             </a>
           </li>

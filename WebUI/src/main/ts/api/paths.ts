@@ -987,6 +987,14 @@ export const PATHS = {
     return `${SERVICES_ROOT}/auth/admin/mail/test`;
   },
   /**
+   * Admin server console command execution (React Server Console panel, #8175).
+   * {@code POST /services/admin/console/execute} with {@code {command}}.
+   * AuthZ: Admin role only (403 otherwise); blank/invalid commands are 400.
+   */
+  get ADMIN_SERVER_CONSOLE_EXECUTE() {
+    return `${SERVICES_ROOT}/admin/console/execute`;
+  },
+  /**
    * Self-service email verification and staged email change REST API (Milestone 2).
    */
   get AUTH_PROFILE_EMAIL() {

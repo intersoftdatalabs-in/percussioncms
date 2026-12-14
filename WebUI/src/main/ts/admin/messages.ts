@@ -72,6 +72,7 @@ export const ADMIN_MSG = {
   TOOL_CONSISTENCY: "perc.ui.admin.tools@Consistency Checker",
   TOOL_SECURITY_AUDIT: "perc.ui.admin.tools@Security Audit Log",
   TOOL_AUTH_READINESS: "perc.ui.admin.tools@Auth & MFA Readiness",
+  TOOL_SERVER_CONSOLE: "perc.ui.admin.tools@Server Console",
   /** RxFix + Variant Migration tools (#8176) */
   TOOL_RXFIX: "perc.ui.admin.tools@Database Fix (RxFix)",
   TOOL_VARIANT_MIGRATION: "perc.ui.admin.tools@Variant Migration",
@@ -150,6 +151,21 @@ export const ADMIN_MSG = {
   AUDIT_COL_ID: "perc.ui.admin.auditlog@Audit ID",
   AUDIT_COL_SOURCE_IP: "perc.ui.admin.auditlog@Source IP",
   AUDIT_COL_SERVER: "perc.ui.admin.auditlog@Server",
+
+  /** Server Console tool (#8175: React replacement for ui/admin/console.jsp) */
+  SERVER_CONSOLE_DESCRIPTION:
+    "perc.ui.admin.serverconsole@Run Rhythmyx server console commands. Requires the Admin role; every command executes with server privileges.",
+  SERVER_CONSOLE_COMMAND_LABEL: "perc.ui.admin.serverconsole@Command",
+  SERVER_CONSOLE_PLACEHOLDER: "perc.ui.admin.serverconsole@e.g. show version",
+  SERVER_CONSOLE_RUN: "perc.ui.admin.serverconsole@Run",
+  SERVER_CONSOLE_RUNNING: "perc.ui.admin.serverconsole@Running…",
+  SERVER_CONSOLE_APPEND: "perc.ui.admin.serverconsole@Append command output",
+  SERVER_CONSOLE_CLEAR: "perc.ui.admin.serverconsole@Clear",
+  SERVER_CONSOLE_COPY: "perc.ui.admin.serverconsole@Copy",
+  SERVER_CONSOLE_EMPTY:
+    "perc.ui.admin.serverconsole@No commands run yet. Enter a command above and press Enter.",
+  /** Arg {0} is the number of history entries shown. */
+  SERVER_CONSOLE_HISTORY: "perc.ui.admin.serverconsole@{0} command(s) in history",
 
   /** Auth & MFA Readiness tool (Milestone 1) */
   AUTH_READINESS_TITLE: "perc.ui.admin.authreadiness@Auth & MFA Readiness",

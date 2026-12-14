@@ -119,6 +119,25 @@ accepted but starts Catalina **unsandboxed** with a warning. The inert
 See [Ports & paths reference](id:reference-ports-paths) for common locations. Exact ports are
 **install-time choices** — do not assume a single fixed port across all environments.
 
+## Server Console (Admin Tools)
+
+Admin → System Tools → Server Console replaces the retired JSF
+`/Rhythmyx/ui/admin/console.jsp` (bookmarks 301 to the Admin shell). It runs
+Rhythmyx server console commands (for example `show version`) through the
+Admin-only REST endpoint and returns structured output (`command`,
+`resultCode`, `resultText`).
+
+- Type a command and press Enter (or Run). Toggle **Append command output**
+  to accumulate a session history (latest 50 entries) or show only the last
+  result. **Clear** empties the history; **Copy** copies it to the clipboard.
+- Blank or unparseable commands are rejected with 400; non-Admin callers
+  receive 403.
+- Commands execute with full server privileges — treat the panel like shell
+  access to the CMS host.
+
+Integrator notes: `POST /services/admin/console/execute` with
+`{"command": "show version"}`. See [REST API](id:developer-rest).
+
 ## Related
 
 - [Authentication, MFA, and Recovery Readiness](id:admin-authentication-mfa)
