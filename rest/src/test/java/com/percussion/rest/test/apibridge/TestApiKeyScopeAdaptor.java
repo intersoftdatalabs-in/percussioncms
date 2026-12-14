@@ -61,4 +61,9 @@ public class TestApiKeyScopeAdaptor implements IApiKeyScopeAdaptor {
   public ApiKeyAssignment saveKey(String name, ApiKeyAssignment body) {
     return null;
   }
+
+  @Override
+  public void deleteKey(String name) {
+    // Test stub: no registry to mutate.
+  }
 }

@@ -18,6 +18,7 @@
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { isApiError } from "../api/client";
 import {
+  deleteApiKey,
   isApiKeyNameReady,
   listApiKeyAssignments,
   listApiKeyScopePresets,
@@ -30,10 +31,12 @@ import {
   type ApiKeyScope,
   type ApiKeyScopePreset,
 } from "../api/developer/apiKeysApi";
+import { message } from "../i18n/message";
+import { CatalogConfirmDialog } from "./CatalogConfirmDialog";
 import { CatalogHint, CatalogStatus } from "./CatalogTable";
 import { catalogColors, errorAlert } from "./catalogStyles";
 import { panelErrMsg } from "./errors";
-import { DEV_MSG } from "./messages";
+import { DEV_MSG, DEV_MSG_KEYS } from "./messages";
 
 const rowButtonStyle = (active: boolean): React.CSSProperties => ({
   display: "block",
@@ -76,6 +79,14 @@ function saveErrMsg(err: unknown): string {
   return panelErrMsg(err, DEV_MSG.API_KEYS_SAVE_ERROR);
 }
 
+function deleteErrMsg(err: unknown): string {
+  if (isApiError(err)) {
+    if (err.status === 403) return DEV_MSG.API_KEYS_DELETE_FORBIDDEN;
+    if (err.status === 404) return DEV_MSG.API_KEYS_DELETE_NOT_FOUND;
+  }
+  return panelErrMsg(err, DEV_MSG.API_KEYS_DELETE_ERROR);
+}
+
 /**
  * Developer API key scope editor (#6481).
  *
@@ -95,6 +106,8 @@ export function ApiKeysPanel(): React.ReactElement {
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
   const [savedNote, setSavedNote] = useState<string | null>(null);
+  const [pendingDelete, setPendingDelete] = useState<ApiKeyAssignment | null>(null);
+  const [deleting, setDeleting] = useState(false);
   const [creating, setCreating] = useState(false);
   const [newName, setNewName] = useState("");
   const [newLabel, setNewLabel] = useState("");
@@ -226,6 +239,27 @@ export function ApiKeysPanel(): React.ReactElement {
       return false;
     } finally {
       setSaving(false);
+    }
+  }
+
+  async function handleDeleteConfirm(): Promise<void> {
+    const target = pendingDelete;
+    if (!target) return;
+    setDeleting(true);
+    setSaveError(null);
+    setSavedNote(null);
+    try {
+      await deleteApiKey(target.name);
+      setKeys((prev) => (prev ?? []).filter((k) => k.name !== target.name));
+      setSelected(null);
+      setDraft(null);
+      setDraftLabel("");
+      setSavedNote(DEV_MSG.API_KEYS_DELETED);
+    } catch (e: unknown) {
+      setSaveError(deleteErrMsg(e));
+    } finally {
+      setDeleting(false);
+      setPendingDelete(null);
     }
   }
 
@@ -510,7 +544,7 @@ export function ApiKeysPanel(): React.ReactElement {
               <button
                 type="button"
                 data-testid="developer-api-keys-save"
-                disabled={!dirty || saving}
+                disabled={!dirty || saving || deleting}
                 onClick={() => void persist(stored.name, draftLabel, draft)}
                 style={presetButtonStyle(false)}
               >
@@ -519,16 +553,39 @@ export function ApiKeysPanel(): React.ReactElement {
               <button
                 type="button"
                 data-testid="developer-api-keys-reset"
-                disabled={!dirty || saving}
+                disabled={!dirty || saving || deleting}
                 onClick={resetDraft}
                 style={presetButtonStyle(false)}
               >
                 {DEV_MSG.API_KEYS_RESET}
               </button>
+              <button
+                type="button"
+                data-testid="developer-api-keys-delete"
+                disabled={saving || deleting}
+                onClick={() => setPendingDelete(stored)}
+                style={{
+                  ...presetButtonStyle(false),
+                  borderColor: catalogColors.error,
+                  color: catalogColors.error,
+                }}
+              >
+                {DEV_MSG.API_KEYS_DELETE}
+              </button>
             </div>
           </section>
         ) : null}
       </div>
+
+      <CatalogConfirmDialog
+        open={pendingDelete != null}
+        busy={deleting}
+        message={message(DEV_MSG_KEYS.API_KEYS_DELETE_CONFIRM, [pendingDelete?.name ?? ""])}
+        onCancel={() => setPendingDelete(null)}
+        onConfirm={() => {
+          void handleDeleteConfirm();
+        }}
+      />
     </div>
   );
 }

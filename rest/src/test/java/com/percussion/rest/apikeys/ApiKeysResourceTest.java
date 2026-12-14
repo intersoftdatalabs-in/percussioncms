@@ -22,6 +22,7 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -144,6 +145,55 @@ public class ApiKeysResourceTest {
         assertThrows(
             WebApplicationException.class, () -> resource.saveKey("sync", new ApiKeyAssignment()));
     assertEquals(403, ex.getResponse().getStatus());
+  }
+
+  @Test
+  public void deleteKeyDelegatesAndReturns204() {
+    int status = resource.deleteKey("sync").getStatus();
+
+    assertEquals(204, status);
+    verify(adaptor).deleteKey("sync");
+  }
+
+  @Test
+  public void deleteKeyMissingIs404() {
+    doThrow(new WebApplicationException("API key not found", 404))
+        .when(adaptor)
+        .deleteKey("missing");
+
+    WebApplicationException ex =
+        assertThrows(WebApplicationException.class, () -> resource.deleteKey("missing"));
+    assertEquals(404, ex.getResponse().getStatus());
+  }
+
+  @Test
+  public void deleteKeyForbiddenPassthroughIs403() {
+    doThrow(new WebApplicationException("Admin role required", 403))
+        .when(adaptor)
+        .deleteKey("sync");
+
+    WebApplicationException ex =
+        assertThrows(WebApplicationException.class, () -> resource.deleteKey("sync"));
+    assertEquals(403, ex.getResponse().getStatus());
+  }
+
+  @Test
+  public void deleteKeyInvalidNameIs400() {
+    doThrow(new IllegalArgumentException("Invalid API key name"))
+        .when(adaptor)
+        .deleteKey("../evil");
+
+    WebApplicationException ex =
+        assertThrows(WebApplicationException.class, () -> resource.deleteKey("../evil"));
+    assertEquals(400, ex.getResponse().getStatus());
+  }
+
+  @Test
+  public void deleteKeyWithoutInjectionIs503() {
+    ApiKeysResource bare = new ApiKeysResource();
+    WebApplicationException ex =
+        assertThrows(WebApplicationException.class, () -> bare.deleteKey("sync"));
+    assertEquals(503, ex.getResponse().getStatus());
   }
 
   @Test

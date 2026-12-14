@@ -15,9 +15,11 @@
  * limitations under the License.
  */
 
-import { describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import * as client from "../../../main/ts/api/client";
 import {
   API_KEY_ASSIGNMENT_ROOT,
+  deleteApiKey,
   isApiKeyNameReady,
   matchPresetForScopes,
   normalizeApiKeyName,
@@ -28,6 +30,12 @@ import {
   unwrapApiKeyScopePresetList,
   wrapApiKeyAssignmentForWire,
 } from "../../../main/ts/api/developer/apiKeysApi";
+
+vi.mock("../../../main/ts/api/client", () => ({
+  get: vi.fn(),
+  put: vi.fn(),
+  del: vi.fn(),
+}));
 
 const PRESETS = [
   { id: "readonly", name: "Read-only", scopes: ["content:read", "asset:read"] },
@@ -162,5 +170,35 @@ describe("scopeGroupRank", () => {
   it("orders known groups before unknown", () => {
     expect(scopeGroupRank("content")).toBeLessThan(scopeGroupRank("admin"));
     expect(scopeGroupRank("zzz")).toBeGreaterThan(scopeGroupRank("admin"));
+  });
+});
+
+describe("deleteApiKey", () => {
+  beforeEach(() => {
+    vi.mocked(client.del).mockReset();
+  });
+
+  it("DELETEs the named assignment URL", async () => {
+    vi.mocked(client.del).mockResolvedValue(undefined);
+
+    await deleteApiKey("sync-job");
+
+    expect(client.del).toHaveBeenCalledTimes(1);
+    expect(vi.mocked(client.del).mock.calls[0]?.[0]).toContain(
+      "/developer/apikeys/keys/sync-job",
+    );
+  });
+
+  it("rejects a blank or unsafe name before any request", async () => {
+    await expect(deleteApiKey("  ")).rejects.toThrow();
+    await expect(deleteApiKey("../evil")).rejects.toThrow();
+    expect(client.del).not.toHaveBeenCalled();
+  });
+
+  it("propagates a server rejection", async () => {
+    const notFound = { status: 404, statusText: "Not Found", body: null };
+    vi.mocked(client.del).mockRejectedValue(notFound);
+
+    await expect(deleteApiKey("missing")).rejects.toEqual(notFound);
   });
 });

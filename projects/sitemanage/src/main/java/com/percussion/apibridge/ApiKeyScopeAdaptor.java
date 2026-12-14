@@ -79,9 +79,11 @@ public class ApiKeyScopeAdaptor implements IApiKeyScopeAdaptor {
 
   static final String ADMIN_REQUIRED_LIST = "Admin role required to browse API key scopes";
   static final String ADMIN_REQUIRED_WRITE = "Admin role required to update API key scopes";
+  static final String ADMIN_REQUIRED_DELETE = "Admin role required to delete API key scopes";
   static final String INVALID_KEY_NAME = "Invalid API key name";
   static final String NAME_MISMATCH = "Body name must match the path key name";
   static final String UNKNOWN_SCOPE = "Unknown scope: ";
+  static final String KEY_NOT_FOUND = "API key not found";
 
   /** Key names are registry file keys: start with a letter, then letters/digits/dash/dot. */
   private static final Pattern SAFE_KEY_NAME = Pattern.compile("[A-Za-z][A-Za-z0-9_.-]{0,63}");
@@ -161,6 +163,19 @@ public class ApiKeyScopeAdaptor implements IApiKeyScopeAdaptor {
     registry.put(key, new StoredKey(displayName, scopes));
     writeRegistry(registry);
     return toAssignment(key, registry.get(key));
+  }
+
+  @Override
+  public void deleteKey(String name) {
+    requireAdmin(ADMIN_REQUIRED_DELETE);
+    String key = normalizeKeyName(name);
+    Map<String, StoredKey> registry = readRegistry();
+    // Remove before writing: an unknown key leaves the registry file untouched (404, fail
+    // closed) instead of rewriting it as an empty file.
+    if (registry.remove(key) == null) {
+      throw new WebApplicationException(KEY_NOT_FOUND, Response.Status.NOT_FOUND);
+    }
+    writeRegistry(registry);
   }
 
   /** Trim + validate a key name. Blank or unsafe names are 400 (fail closed). */

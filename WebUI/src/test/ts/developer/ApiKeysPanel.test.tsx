@@ -31,6 +31,7 @@ vi.mock("../../../main/ts/api/developer/apiKeysApi", async (importOriginal) => {
     listApiKeyScopePresets: vi.fn(),
     listApiKeyAssignments: vi.fn(),
     saveApiKeyScopes: vi.fn(),
+    deleteApiKey: vi.fn(),
   };
 });
 
@@ -38,6 +39,7 @@ const listApiKeyScopes = api.listApiKeyScopes as ReturnType<typeof vi.fn>;
 const listApiKeyScopePresets = api.listApiKeyScopePresets as ReturnType<typeof vi.fn>;
 const listApiKeyAssignments = api.listApiKeyAssignments as ReturnType<typeof vi.fn>;
 const saveApiKeyScopes = api.saveApiKeyScopes as ReturnType<typeof vi.fn>;
+const deleteApiKey = api.deleteApiKey as ReturnType<typeof vi.fn>;
 
 const SCOPES = [
   { key: "content:read", name: "Read content", group: "content" },
@@ -65,6 +67,7 @@ describe("ApiKeysPanel", () => {
     listApiKeyScopePresets.mockReset();
     listApiKeyAssignments.mockReset();
     saveApiKeyScopes.mockReset();
+    deleteApiKey.mockReset();
   });
 
   it("shows empty state when no keys are registered", async () => {
@@ -192,6 +195,65 @@ describe("ApiKeysPanel", () => {
       expect(screen.getByTestId("developer-api-keys-save-error")).toBeTruthy();
     });
     expect(saveApiKeyScopes).not.toHaveBeenCalled();
+  });
+
+  it("cancels a revoke without calling the server", async () => {
+    mockCatalog([{ name: "sync", scopes: ["content:read"], presetId: "readonly" }]);
+    render(<ApiKeysPanel />);
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-api-keys-row-sync")).toBeTruthy();
+    });
+    fireEvent.click(screen.getByTestId("developer-api-keys-row-sync"));
+    fireEvent.click(screen.getByTestId("developer-api-keys-delete"));
+
+    expect(screen.getByTestId("developer-catalog-confirm-dialog")).toBeTruthy();
+    fireEvent.click(screen.getByTestId("developer-catalog-confirm-cancel"));
+
+    expect(screen.queryByTestId("developer-catalog-confirm-dialog")).toBeNull();
+    expect(deleteApiKey).not.toHaveBeenCalled();
+    expect(screen.getByTestId("developer-api-keys-row-sync")).toBeTruthy();
+    expect(screen.getByTestId("developer-api-keys-editor")).toBeTruthy();
+  });
+
+  it("revokes the key after confirm and removes it from the catalog", async () => {
+    mockCatalog([{ name: "sync", scopes: ["content:read"], presetId: "readonly" }]);
+    deleteApiKey.mockResolvedValue(undefined);
+    render(<ApiKeysPanel />);
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-api-keys-row-sync")).toBeTruthy();
+    });
+    fireEvent.click(screen.getByTestId("developer-api-keys-row-sync"));
+    fireEvent.click(screen.getByTestId("developer-api-keys-delete"));
+    fireEvent.click(screen.getByTestId("developer-catalog-confirm-submit"));
+
+    await waitFor(() => {
+      expect(deleteApiKey).toHaveBeenCalledWith("sync");
+    });
+    await waitFor(() => {
+      expect(screen.queryByTestId("developer-api-keys-row-sync")).toBeNull();
+    });
+    expect(screen.getByTestId("developer-api-keys-saved").textContent).toBe(
+      DEV_MSG.API_KEYS_DELETED,
+    );
+  });
+
+  it("keeps the row and surfaces the message when revoke returns 404", async () => {
+    mockCatalog([{ name: "sync", scopes: ["content:read"], presetId: "readonly" }]);
+    deleteApiKey.mockRejectedValue({ status: 404, statusText: "Not Found", body: null });
+    render(<ApiKeysPanel />);
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-api-keys-row-sync")).toBeTruthy();
+    });
+    fireEvent.click(screen.getByTestId("developer-api-keys-row-sync"));
+    fireEvent.click(screen.getByTestId("developer-api-keys-delete"));
+    fireEvent.click(screen.getByTestId("developer-catalog-confirm-submit"));
+
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-api-keys-save-error").textContent).toBe(
+        DEV_MSG.API_KEYS_DELETE_NOT_FOUND,
+      );
+    });
+    expect(screen.getByTestId("developer-api-keys-row-sync")).toBeTruthy();
   });
 
   it("surfaces a 403 save error with the Admin message", async () => {

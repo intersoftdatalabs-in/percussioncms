@@ -81,6 +81,47 @@ class ApiKeyScopeAdaptorTest {
   }
 
   @Test
+  void deleteKeyRemovesOnlyTheNamedKey() {
+    ApiKeyAssignment first = new ApiKeyAssignment();
+    first.setScopes(List.of("content:read"));
+    adaptor.saveKey("alpha", first);
+    ApiKeyAssignment second = new ApiKeyAssignment();
+    second.setScopes(List.of("publish:status"));
+    adaptor.saveKey("beta", second);
+
+    adaptor.deleteKey("alpha");
+
+    assertNull(adaptor.getKey("alpha"));
+    assertEquals(List.of("publish:status"), adaptor.getKey("beta").getScopes());
+    assertEquals(1, adaptor.listKeys().size());
+
+    // The removal is persisted atomically: a fresh instance sees the same state.
+    ApiKeyScopeAdaptor reloaded = new ApiKeyScopeAdaptor(registryFile::get, () -> true);
+    assertNull(reloaded.getKey("alpha"));
+    assertEquals(1, reloaded.listKeys().size());
+  }
+
+  @Test
+  void deleteKeyUnknownIs404AndLeavesRegistryUntouched() {
+    ApiKeyAssignment body = new ApiKeyAssignment();
+    body.setScopes(List.of("content:read"));
+    adaptor.saveKey("keep", body);
+
+    WebApplicationException ex =
+        assertThrows(WebApplicationException.class, () -> adaptor.deleteKey("missing"));
+
+    assertEquals(404, ex.getResponse().getStatus());
+    assertEquals(1, adaptor.listKeys().size());
+    assertEquals(List.of("content:read"), adaptor.getKey("keep").getScopes());
+  }
+
+  @Test
+  void deleteKeyBlankOrUnsafeNameRejected() {
+    assertThrows(IllegalArgumentException.class, () -> adaptor.deleteKey("  "));
+    assertThrows(IllegalArgumentException.class, () -> adaptor.deleteKey("../evil"));
+  }
+
+  @Test
   void saveKeyPresetMatchRecomputed() {
     ApiKeyAssignment body = new ApiKeyAssignment();
     body.setScopes(
@@ -135,6 +176,8 @@ class ApiKeyScopeAdaptorTest {
     ApiKeyAssignment body = new ApiKeyAssignment();
     body.setScopes(List.of("content:read"));
     assertEquals(403, assertThrows(WebApplicationException.class, () -> locked.saveKey("x", body))
+        .getResponse().getStatus());
+    assertEquals(403, assertThrows(WebApplicationException.class, () -> locked.deleteKey("x"))
         .getResponse().getStatus());
   }
 
