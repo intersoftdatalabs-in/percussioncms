@@ -652,6 +652,131 @@ class ViewAdaptorWriteTest {
   }
 
   @Test
+  void rename_setsNameAndSavesWithLock() throws Exception {
+    PSSearch existing = stubView("MyView", false);
+    stubCatalogLoad(existing);
+    PSSearch locked = stubView("Renamed", false);
+    when(designWs.loadViews(anyList(), eq(true), eq(false), eq("test-session"), eq("Admin")))
+        .thenReturn(List.of(locked));
+    // resolve → existing; uniqueness probe → empty; post-save reload → renamed row.
+    when(designWs.findAllViews())
+        .thenReturn(List.of(existing))
+        .thenReturn(List.of())
+        .thenReturn(List.of(locked));
+
+    ViewDef out = adaptor.renameView("MyView", "Renamed");
+
+    assertEquals("Renamed", out.getName());
+    verify(locked).setName("Renamed");
+    verify(designWs).saveViews(anyList(), eq(true), eq("test-session"), eq("Admin"));
+    verify(designWs, never()).createViews(anyList(), any(), any());
+    verify(designWs, never()).deleteViews(anyList(), anyBoolean(), any(), any());
+  }
+
+  @Test
+  void rename_sameName_returnsCurrentWithoutSave() throws Exception {
+    PSSearch existing = stubView("MyView", false);
+    stubCatalogLoad(existing);
+
+    ViewDef out = adaptor.renameView("MyView", "MyView");
+
+    assertEquals("MyView", out.getName());
+    verify(designWs, never()).saveViews(anyList(), anyBoolean(), any(), any());
+  }
+
+  @Test
+  void rename_unknown_returnsNull() {
+    assertNull(adaptor.renameView("missing", "Renamed"));
+    verify(designWs, never()).saveViews(anyList(), anyBoolean(), any(), any());
+  }
+
+  @Test
+  void rename_caseOnly_savesWithNewCasing() throws Exception {
+    PSSearch existing = stubView("MyView", false);
+    stubCatalogLoad(existing);
+    PSSearch locked = stubView("MyView", false);
+    when(designWs.loadViews(anyList(), eq(true), eq(false), eq("test-session"), eq("Admin")))
+        .thenReturn(List.of(locked));
+    // resolve → existing; uniqueness is skipped for case-only; reload matches either casing.
+    when(designWs.findAllViews())
+        .thenReturn(List.of(existing))
+        .thenReturn(List.of(locked));
+
+    ViewDef out = adaptor.renameView("MyView", "myview");
+
+    assertEquals("MyView", out.getName());
+    verify(locked).setName("myview");
+    verify(designWs).saveViews(anyList(), eq(true), eq("test-session"), eq("Admin"));
+  }
+
+  @Test
+  void rename_packaged_is403() throws Exception {
+    PSSearch existing = stubView("Inbox", false);
+    stubCatalogLoad(existing);
+
+    WebApplicationException ex =
+        assertThrows(WebApplicationException.class, () -> adaptor.renameView("Inbox", "Renamed"));
+    assertEquals(403, ex.getResponse().getStatus());
+    verify(designWs, never()).saveViews(anyList(), anyBoolean(), any(), any());
+  }
+
+  @Test
+  void rename_packagedTargetName_is403() throws Exception {
+    PSSearch existing = stubView("MyView", false);
+    stubCatalogLoad(existing);
+
+    WebApplicationException ex =
+        assertThrows(WebApplicationException.class, () -> adaptor.renameView("MyView", "Inbox"));
+    assertEquals(403, ex.getResponse().getStatus());
+    verify(designWs, never()).saveViews(anyList(), anyBoolean(), any(), any());
+  }
+
+  @Test
+  void rename_duplicate_is409() throws Exception {
+    PSSearch existing = stubView("MyView", false);
+    stubCatalogLoad(existing);
+    IPSCatalogSummary taken = mock(IPSCatalogSummary.class);
+    when(taken.getName()).thenReturn("Taken");
+    when(designWs.findViews(eq("Taken"), isNull())).thenReturn(List.of(taken));
+
+    WebApplicationException ex =
+        assertThrows(WebApplicationException.class, () -> adaptor.renameView("MyView", "Taken"));
+    assertEquals(409, ex.getResponse().getStatus());
+    verify(designWs, never()).saveViews(anyList(), anyBoolean(), any(), any());
+  }
+
+  @Test
+  void rename_blankName_is400() {
+    IllegalArgumentException ex =
+        assertThrows(IllegalArgumentException.class, () -> adaptor.renameView("MyView", "  "));
+    assertTrue(ex.getMessage().toLowerCase().contains("name"));
+    verify(designWs, never()).saveViews(anyList(), anyBoolean(), any(), any());
+  }
+
+  @Test
+  void rename_lockConflict_is409() throws Exception {
+    PSSearch existing = stubView("MyView", false);
+    stubCatalogLoad(existing);
+    when(designWs.loadViews(anyList(), eq(true), eq(false), any(), any()))
+        .thenThrow(new PSErrorResultsException());
+
+    WebApplicationException ex =
+        assertThrows(WebApplicationException.class, () -> adaptor.renameView("MyView", "Renamed"));
+    assertEquals(409, ex.getResponse().getStatus());
+    verify(designWs, never()).saveViews(anyList(), anyBoolean(), any(), any());
+  }
+
+  @Test
+  void rename_nonAdmin_is403() {
+    adaptor =
+        new ViewAdaptor(
+            designWs, mock(IPSFolderHelper.class), mock(IPSIdMapper.class), () -> false);
+    WebApplicationException ex =
+        assertThrows(WebApplicationException.class, () -> adaptor.renameView("MyView", "Renamed"));
+    assertEquals(403, ex.getResponse().getStatus());
+  }
+
+  @Test
   void requireValidName_rejectsSpacesAndWildcards() {
     assertEquals("MyView", ViewAdaptor.requireValidName("MyView"));
     assertThrows(IllegalArgumentException.class, () -> ViewAdaptor.requireValidName("  "));

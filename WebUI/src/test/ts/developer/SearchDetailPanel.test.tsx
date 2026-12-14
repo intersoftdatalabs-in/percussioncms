@@ -21,6 +21,7 @@ vi.mock("../../../main/ts/api/developer/searchesApi", async (importOriginal) => 
     createSearch: vi.fn(),
     saveSearch: vi.fn(),
     deleteSearch: vi.fn(),
+    renameSearch: vi.fn(),
   };
 });
 
@@ -42,6 +43,7 @@ const getSearchDetail = searchesApi.getSearchDetail as ReturnType<typeof vi.fn>;
 const createSearch = searchesApi.createSearch as ReturnType<typeof vi.fn>;
 const saveSearch = searchesApi.saveSearch as ReturnType<typeof vi.fn>;
 const deleteSearch = searchesApi.deleteSearch as ReturnType<typeof vi.fn>;
+const renameSearch = searchesApi.renameSearch as ReturnType<typeof vi.fn>;
 
 const sampleDetail = {
   name: "All Content",
@@ -65,6 +67,7 @@ describe("SearchDetailPanel", () => {
     createSearch.mockReset();
     saveSearch.mockReset();
     deleteSearch.mockReset();
+    renameSearch.mockReset();
   });
 
   it("loads detail on success and supports back", async () => {
@@ -765,5 +768,89 @@ describe("SearchDetailPanel", () => {
       expect(saveSearch).toHaveBeenCalledTimes(2);
     });
     expect(screen.getByTestId("developer-sr-label")).toBeDisabled();
+  });
+
+  it("renames after confirm and reports the renamed detail (#8125)", async () => {
+    getSearchDetail.mockResolvedValue(sampleDetail);
+    renameSearch.mockResolvedValue({ ...sampleDetail, name: "RenamedSearch" });
+    const onRenamed = vi.fn();
+    const { rerender } = render(
+      <SearchDetailPanel
+        idOrName="All Content"
+        onBack={() => undefined}
+        onRenamed={onRenamed}
+      />,
+    );
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-sr-rename-name")).toBeTruthy();
+    });
+    const input = screen.getByTestId(
+      "developer-sr-rename-name",
+    ) as HTMLInputElement;
+    expect(input.value).toBe("All Content");
+    expect(screen.getByTestId("developer-sr-rename-save")).toBeDisabled();
+    fireEvent.change(input, { target: { value: "RenamedSearch" } });
+    fireEvent.click(screen.getByTestId("developer-sr-rename-save"));
+    await waitFor(() => {
+      expect(renameSearch).toHaveBeenCalledWith("All Content", {
+        name: "RenamedSearch",
+      });
+    });
+    await waitFor(() => {
+      expect(onRenamed).toHaveBeenCalledWith(
+        "All Content",
+        expect.objectContaining({ name: "RenamedSearch" }),
+      );
+    });
+    // Label is unchanged by rename, so the title keeps it; the detail name updates.
+    expect(screen.getByTestId("developer-sr-detail-title").textContent).toContain(
+      "All Content",
+    );
+    expect(
+      (screen.getByTestId("developer-sr-name") as HTMLInputElement).value,
+    ).toBe("RenamedSearch");
+
+    // Parent reselect under the renamed key (real onRenamed wiring) must not
+    // refetch or wipe the success notice (#8125).
+    rerender(
+      <SearchDetailPanel
+        idOrName="RenamedSearch"
+        onBack={() => undefined}
+        onRenamed={onRenamed}
+      />,
+    );
+    expect(screen.getByTestId("developer-sr-rename-notice")).toBeTruthy();
+    expect(renameSearch).toHaveBeenCalledTimes(1);
+    expect(getSearchDetail).toHaveBeenCalledTimes(1);
+  });
+
+  it("cancels rename without a network call (#8125)", async () => {
+    getSearchDetail.mockResolvedValue(sampleDetail);
+    render(<SearchDetailPanel idOrName="All Content" onBack={() => undefined} />);
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-sr-rename-name")).toBeTruthy();
+    });
+    const input = screen.getByTestId(
+      "developer-sr-rename-name",
+    ) as HTMLInputElement;
+    fireEvent.change(input, { target: { value: "DraftName" } });
+    expect(screen.getByTestId("developer-sr-detail-title").textContent).toContain(
+      "All Content",
+    );
+    fireEvent.click(screen.getByTestId("developer-sr-rename-cancel"));
+    expect((screen.getByTestId("developer-sr-rename-name") as HTMLInputElement).value).toBe(
+      "All Content",
+    );
+    expect(renameSearch).not.toHaveBeenCalled();
+  });
+
+  it("withholds rename chrome for packaged searches (#8125)", async () => {
+    getSearchDetail.mockResolvedValue({ ...sampleDetail, name: "Default_Search" });
+    render(<SearchDetailPanel idOrName="Default_Search" onBack={() => undefined} />);
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-sr-rename-unavailable")).toBeTruthy();
+    });
+    expect(screen.queryByTestId("developer-sr-rename-name")).toBeNull();
+    expect(renameSearch).not.toHaveBeenCalled();
   });
 });

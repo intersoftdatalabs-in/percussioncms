@@ -62,6 +62,22 @@ public interface IViewAdaptor {
   ViewDef saveView(String idOrName, ViewDef body);
 
   /**
+   * Admin. Rename a custom CX view by name or GUID ({@code loadViews} lock, rename, {@code
+   * saveViews} release). Does not steal another user's lock. Label, description, type,
+   * display format, url, and field criteria are unchanged. Inbox-family and packaged {@code
+   * sys_cxViews} views cannot be renamed.
+   *
+   * @param idOrName catalog key (same rules as {@link #findViewByKey})
+   * @param newName required new unique name (no whitespace or wildcards)
+   * @return the renamed view, or {@code null} when missing/unsafe
+   * @throws IllegalArgumentException when the new name is invalid
+   * @throws jakarta.ws.rs.WebApplicationException {@code 403} when the caller is not an Admin
+   *     (or has no session/user) or the view is packaged/system, {@code 409} when the new
+   *     name is already used or the design lock is held by another user
+   */
+  ViewDef renameView(String idOrName, String newName);
+
+  /**
    * Admin. Delete a CX view by name or GUID ({@code deleteViews}, {@code
    * ignoreDependencies=false}). Does not steal another user's lock. Inbox-family and packaged
    * {@code sys_cxViews} catalog keys return conflict (not deleted).

@@ -428,6 +428,81 @@ public class ViewResourceTest {
   }
 
   @Test
+  public void renameViewDelegates() {
+    ViewDef renamed = new ViewDef();
+    renamed.setName("Renamed");
+    when(adaptor.renameView(eq("MyView"), eq("Renamed"))).thenReturn(renamed);
+
+    ViewRename body = new ViewRename();
+    body.setName("Renamed");
+    ViewDef out = resource.renameView("MyView", body);
+
+    assertEquals("Renamed", out.getName());
+    verify(adaptor).renameView("MyView", "Renamed");
+  }
+
+  @Test
+  public void renameViewUnknownIs404() {
+    when(adaptor.renameView(eq("missing"), any())).thenReturn(null);
+    ViewRename body = new ViewRename();
+    body.setName("Renamed");
+    WebApplicationException ex =
+        assertThrows(WebApplicationException.class, () -> resource.renameView("missing", body));
+    assertEquals(404, ex.getResponse().getStatus());
+  }
+
+  @Test
+  public void renameViewNullBodyIs400() {
+    WebApplicationException ex =
+        assertThrows(WebApplicationException.class, () -> resource.renameView("MyView", null));
+    assertEquals(400, ex.getResponse().getStatus());
+    verify(adaptor, never()).renameView(any(), any());
+  }
+
+  @Test
+  public void renameViewBlankNameIs400() {
+    ViewRename body = new ViewRename();
+    body.setName("  ");
+    WebApplicationException ex =
+        assertThrows(WebApplicationException.class, () -> resource.renameView("MyView", body));
+    assertEquals(400, ex.getResponse().getStatus());
+    verify(adaptor, never()).renameView(any(), any());
+  }
+
+  @Test
+  public void renameViewPackagedIs403() {
+    when(adaptor.renameView(eq("Inbox"), eq("Renamed")))
+        .thenThrow(
+            new WebApplicationException("Packaged/system views cannot be renamed", 403));
+    ViewRename body = new ViewRename();
+    body.setName("Renamed");
+    WebApplicationException ex =
+        assertThrows(WebApplicationException.class, () -> resource.renameView("Inbox", body));
+    assertEquals(403, ex.getResponse().getStatus());
+  }
+
+  @Test
+  public void renameViewDuplicateIs409() {
+    when(adaptor.renameView(eq("MyView"), eq("Taken")))
+        .thenThrow(new WebApplicationException("View already exists: Taken", 409));
+    ViewRename body = new ViewRename();
+    body.setName("Taken");
+    WebApplicationException ex =
+        assertThrows(WebApplicationException.class, () -> resource.renameView("MyView", body));
+    assertEquals(409, ex.getResponse().getStatus());
+  }
+
+  @Test
+  public void missingAdaptorReturnsServiceUnavailableOnRename() {
+    ViewResource bare = new ViewResource();
+    ViewRename body = new ViewRename();
+    body.setName("Renamed");
+    WebApplicationException ex =
+        assertThrows(WebApplicationException.class, () -> bare.renameView("any", body));
+    assertEquals(503, ex.getResponse().getStatus());
+  }
+
+  @Test
   public void missingAdaptorReturnsServiceUnavailableOnCreate() {
     ViewResource bare = new ViewResource();
     WebApplicationException ex =

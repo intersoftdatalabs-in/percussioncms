@@ -407,6 +407,149 @@ class SearchAdaptorWriteTest {
   }
 
   @Test
+  void rename_setsNameAndSavesWithLock() throws Exception {
+    PSSearch existing = stubSearch("MySearch", PSSearch.TYPE_STANDARDSEARCH);
+    stubCatalogLoad(existing, false);
+    PSSearch locked = stubSearch("Renamed", PSSearch.TYPE_STANDARDSEARCH);
+    when(designWs.loadSearches(anyList(), eq(true), eq(false), eq("test-session"), eq("Admin")))
+        .thenReturn(List.of(locked));
+    // resolve → existing; uniqueness probe → empty; post-save reload → renamed row.
+    when(designWs.findAllSearches())
+        .thenReturn(List.of(existing))
+        .thenReturn(List.of())
+        .thenReturn(List.of(locked));
+
+    SearchDef out = adaptor.renameSearch("MySearch", "Renamed");
+
+    assertEquals("Renamed", out.getName());
+    verify(locked).setName("Renamed");
+    verify(designWs).saveSearches(anyList(), eq(true), eq("test-session"), eq("Admin"));
+    verify(designWs, never()).createSearches(anyList(), anyList(), any(), any());
+    verify(designWs, never()).deleteSearches(anyList(), anyBoolean(), any(), any());
+  }
+
+  @Test
+  void rename_sameName_returnsCurrentWithoutSave() throws Exception {
+    PSSearch existing = stubSearch("MySearch", PSSearch.TYPE_STANDARDSEARCH);
+    stubCatalogLoad(existing, false);
+
+    SearchDef out = adaptor.renameSearch("MySearch", "MySearch");
+
+    assertEquals("MySearch", out.getName());
+    verify(designWs, never()).saveSearches(anyList(), anyBoolean(), any(), any());
+  }
+
+  @Test
+  void rename_caseOnly_savesWithNewCasing() throws Exception {
+    PSSearch existing = stubSearch("MySearch", PSSearch.TYPE_STANDARDSEARCH);
+    stubCatalogLoad(existing, false);
+    PSSearch locked = stubSearch("MySearch", PSSearch.TYPE_STANDARDSEARCH);
+    when(designWs.loadSearches(anyList(), eq(true), eq(false), eq("test-session"), eq("Admin")))
+        .thenReturn(List.of(locked));
+    // resolve → existing; uniqueness is skipped for case-only; reload matches either casing.
+    when(designWs.findAllSearches())
+        .thenReturn(List.of(existing))
+        .thenReturn(List.of(locked));
+
+    SearchDef out = adaptor.renameSearch("MySearch", "mysearch");
+
+    assertEquals("MySearch", out.getName());
+    verify(locked).setName("mysearch");
+    verify(designWs).saveSearches(anyList(), eq(true), eq("test-session"), eq("Admin"));
+  }
+
+  @Test
+  void rename_toPackagedName_is403() throws Exception {
+    PSSearch existing = stubSearch("MySearch", PSSearch.TYPE_STANDARDSEARCH);
+    stubCatalogLoad(existing, false);
+
+    WebApplicationException ex =
+        assertThrows(
+            WebApplicationException.class,
+            () -> adaptor.renameSearch("MySearch", "Default_Search"));
+    assertEquals(403, ex.getResponse().getStatus());
+    verify(designWs, never()).saveSearches(anyList(), anyBoolean(), any(), any());
+  }
+
+  @Test
+  void rename_unknown_returnsNull() {
+    assertNull(adaptor.renameSearch("missing", "Renamed"));
+    verify(designWs, never()).saveSearches(anyList(), anyBoolean(), any(), any());
+  }
+
+  @Test
+  void rename_packaged_is403() throws Exception {
+    PSSearch existing = stubSearch("Default_Search", PSSearch.TYPE_STANDARDSEARCH);
+    stubCatalogLoad(existing, false);
+
+    WebApplicationException ex =
+        assertThrows(
+            WebApplicationException.class, () -> adaptor.renameSearch("Default_Search", "Renamed"));
+    assertEquals(403, ex.getResponse().getStatus());
+    verify(designWs, never()).saveSearches(anyList(), anyBoolean(), any(), any());
+  }
+
+  @Test
+  void rename_duplicate_is409() throws Exception {
+    PSSearch existing = stubSearch("MySearch", PSSearch.TYPE_STANDARDSEARCH);
+    stubCatalogLoad(existing, false);
+    IPSCatalogSummary taken = mock(IPSCatalogSummary.class);
+    when(taken.getName()).thenReturn("Taken");
+    when(designWs.findSearches(eq("Taken"), isNull())).thenReturn(List.of(taken));
+
+    WebApplicationException ex =
+        assertThrows(WebApplicationException.class, () -> adaptor.renameSearch("MySearch", "Taken"));
+    assertEquals(409, ex.getResponse().getStatus());
+    verify(designWs, never()).saveSearches(anyList(), anyBoolean(), any(), any());
+  }
+
+  @Test
+  void rename_blankName_is400() {
+    IllegalArgumentException ex =
+        assertThrows(
+            IllegalArgumentException.class, () -> adaptor.renameSearch("MySearch", "  "));
+    assertTrue(ex.getMessage().toLowerCase().contains("name"));
+    verify(designWs, never()).saveSearches(anyList(), anyBoolean(), any(), any());
+  }
+
+  @Test
+  void rename_lockConflict_is409() throws Exception {
+    PSSearch existing = stubSearch("MySearch", PSSearch.TYPE_STANDARDSEARCH);
+    stubCatalogLoad(existing, false);
+    when(designWs.loadSearches(anyList(), eq(true), eq(false), any(), any()))
+        .thenThrow(new PSErrorResultsException());
+
+    WebApplicationException ex =
+        assertThrows(WebApplicationException.class, () -> adaptor.renameSearch("MySearch", "Renamed"));
+    assertEquals(409, ex.getResponse().getStatus());
+    verify(designWs, never()).saveSearches(anyList(), anyBoolean(), any(), any());
+  }
+
+  @Test
+  void rename_view_is400() throws Exception {
+    PSSearch view = stubSearch("View_All", PSSearch.TYPE_VIEW);
+    when(view.isView()).thenReturn(true);
+    stubCatalogLoad(view, true);
+
+    IllegalArgumentException ex =
+        assertThrows(
+            IllegalArgumentException.class, () -> adaptor.renameSearch("View_All", "Renamed"));
+    assertTrue(ex.getMessage().toLowerCase().contains("view"));
+    verify(designWs, never()).saveSearches(anyList(), anyBoolean(), any(), any());
+  }
+
+  @Test
+  void rename_nonAdmin_is403() {
+    adaptor =
+        new SearchAdaptor(
+            designWs, mock(IPSFolderHelper.class), mock(IPSIdMapper.class), () -> false);
+    WebApplicationException ex =
+        assertThrows(
+            WebApplicationException.class, () -> adaptor.renameSearch("MySearch", "Renamed"));
+    assertEquals(403, ex.getResponse().getStatus());
+  }
+
+  @Test
   void resolveSearchType_defaultsAndAliases() {
     assertEquals(PSSearch.TYPE_STANDARDSEARCH, SearchAdaptor.resolveSearchType(null, true));
     assertNull(SearchAdaptor.resolveSearchType(null, false));

@@ -409,6 +409,81 @@ public class SearchResourceTest {
   }
 
   @Test
+  public void renameSearchDelegates() {
+    SearchDef renamed = new SearchDef();
+    renamed.setName("Renamed");
+    when(adaptor.renameSearch(eq("MySearch"), eq("Renamed"))).thenReturn(renamed);
+
+    SearchRename body = new SearchRename();
+    body.setName("Renamed");
+    SearchDef out = resource.renameSearch("MySearch", body);
+
+    assertEquals("Renamed", out.getName());
+    verify(adaptor).renameSearch("MySearch", "Renamed");
+  }
+
+  @Test
+  public void renameSearchUnknownIs404() {
+    when(adaptor.renameSearch(eq("missing"), any())).thenReturn(null);
+    SearchRename body = new SearchRename();
+    body.setName("Renamed");
+    WebApplicationException ex =
+        assertThrows(WebApplicationException.class, () -> resource.renameSearch("missing", body));
+    assertEquals(404, ex.getResponse().getStatus());
+  }
+
+  @Test
+  public void renameSearchNullBodyIs400() {
+    WebApplicationException ex =
+        assertThrows(WebApplicationException.class, () -> resource.renameSearch("MySearch", null));
+    assertEquals(400, ex.getResponse().getStatus());
+    verify(adaptor, never()).renameSearch(any(), any());
+  }
+
+  @Test
+  public void renameSearchBlankNameIs400() {
+    SearchRename body = new SearchRename();
+    body.setName("  ");
+    WebApplicationException ex =
+        assertThrows(WebApplicationException.class, () -> resource.renameSearch("MySearch", body));
+    assertEquals(400, ex.getResponse().getStatus());
+    verify(adaptor, never()).renameSearch(any(), any());
+  }
+
+  @Test
+  public void renameSearchPackagedIs403() {
+    when(adaptor.renameSearch(eq("Default_Search"), eq("Renamed")))
+        .thenThrow(new WebApplicationException("Packaged/system searches cannot be renamed", 403));
+    SearchRename body = new SearchRename();
+    body.setName("Renamed");
+    WebApplicationException ex =
+        assertThrows(
+            WebApplicationException.class, () -> resource.renameSearch("Default_Search", body));
+    assertEquals(403, ex.getResponse().getStatus());
+  }
+
+  @Test
+  public void renameSearchDuplicateIs409() {
+    when(adaptor.renameSearch(eq("MySearch"), eq("Taken")))
+        .thenThrow(new WebApplicationException("Search already exists: Taken", 409));
+    SearchRename body = new SearchRename();
+    body.setName("Taken");
+    WebApplicationException ex =
+        assertThrows(WebApplicationException.class, () -> resource.renameSearch("MySearch", body));
+    assertEquals(409, ex.getResponse().getStatus());
+  }
+
+  @Test
+  public void missingAdaptorReturnsServiceUnavailableOnRename() {
+    SearchResource bare = new SearchResource();
+    SearchRename body = new SearchRename();
+    body.setName("Renamed");
+    WebApplicationException ex =
+        assertThrows(WebApplicationException.class, () -> bare.renameSearch("any", body));
+    assertEquals(503, ex.getResponse().getStatus());
+  }
+
+  @Test
   public void missingAdaptorReturnsServiceUnavailableOnDelete() {
     SearchResource bare = new SearchResource();
     WebApplicationException ex =

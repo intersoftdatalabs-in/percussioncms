@@ -153,6 +153,18 @@ blank). Load failures show **Could not load sites** rather than the empty state.
 4. A duplicate name is **409** and the editor names the conflict. The catalog
    refreshes and the new site opens.
 
+### Rename a site
+
+1. Open the site from **Developer → Sites**. The **General** tab has a
+   **Rename site** section below the metadata.
+2. Enter the new name and **Rename**. The detail title and the catalog row
+   show the new name only after the server accepts it (`200`,
+   `POST /services/sites/{nameOrId}/rename`).
+3. An invalid name keeps **Rename** disabled and does not call the server. A
+   duplicate name is **409** and a missing site is **404**; both stay on the
+   panel. Description, base URL, workflow, and navigation sections stay as
+   they are.
+
 ### Add a navigation section
 
 On **Site detail** for a traditional site that uses managed navigation:

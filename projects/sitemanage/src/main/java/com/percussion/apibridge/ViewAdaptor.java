@@ -336,6 +336,66 @@ public class ViewAdaptor implements IViewAdaptor {
   }
 
   @Override
+  public ViewDef renameView(String idOrName, String newName) {
+    requireAdmin();
+    requireSessionUserForWrite();
+    if (!isSafeViewKey(idOrName)) {
+      return null;
+    }
+    String name = requireValidName(newName);
+    PSSearch existing = findPsViewByKey(idOrName.trim());
+    if (existing == null) {
+      return null;
+    }
+    if (isPackagedCxViewName(existing.getName()) || isPackagedCxViewUrl(existing.getUrl())) {
+      throw new WebApplicationException(
+          "Packaged/system views cannot be renamed", Response.Status.FORBIDDEN);
+    }
+    String current = StringUtils.defaultString(existing.getName()).trim();
+    if (name.equals(current)) {
+      return toDef(existing, true);
+    }
+    if (isPackagedCxViewName(name)) {
+      throw new WebApplicationException(
+          "Packaged/system views cannot be renamed", Response.Status.FORBIDDEN);
+    }
+    if (!name.equalsIgnoreCase(current)) {
+      assertNameUnique(name);
+    }
+    IPSGuid id = safeGuid(existing);
+    if (id == null) {
+      return null;
+    }
+    String session = currentSession();
+    String user = currentUser();
+    try {
+      List<PSSearch> loaded = designWs.loadViews(List.of(id), true, false, session, user);
+      if (loaded == null || loaded.isEmpty() || loaded.get(0) == null) {
+        return null;
+      }
+      PSSearch domain = loaded.get(0);
+      domain.setName(name);
+      designWs.saveViews(List.of(domain), true, session, user);
+      try {
+        return toDef(reloadAfterWrite(domain, name, session, user, false), true);
+      } catch (IllegalStateException e) {
+        log.warn("View {} renamed; catalog reload missed the row: {}", name, e.toString());
+        return toDef(domain, true);
+      }
+    } catch (WebApplicationException | IllegalArgumentException e) {
+      throw e;
+    } catch (PSErrorResultsException e) {
+      if (isNotFound(e, id)) {
+        return null;
+      }
+      throw new WebApplicationException(
+          "Could not rename view; design lock required or held by another user", 409);
+    } catch (PSErrorsException e) {
+      throw mapSaveOrDeleteFailure("rename", e);
+    }
+  }
+
+  @Override
   public boolean deleteView(String idOrName) {
     requireAdmin();
     requireSessionUserForWrite();

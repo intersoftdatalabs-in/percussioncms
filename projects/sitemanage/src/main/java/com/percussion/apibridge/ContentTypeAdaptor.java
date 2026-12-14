@@ -873,8 +873,8 @@ public class ContentTypeAdaptor implements IContentTypesAdaptor {
             "CT_ICON_STRATEGY",
             "Icon strategy: GET/PUT /contenttypes/{idOrName}/icon (held lock for write)."
                 + " source none|specified|fromFileField. none clears value. The Developer"
-                + " editor ships the SPA picker and PUT save; binary upload remains"
-                + " Workbench"));
+                + " editor ships the SPA picker, PUT save, and binary upload"
+                + " (POST .../icon/upload)"));
     gaps.add(
         DesignGap.of(
             "CT_SEARCH_INDEXING",

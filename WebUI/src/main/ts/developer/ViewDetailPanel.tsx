@@ -80,6 +80,7 @@ import { panelErrMsg } from "./errors";
 import { FieldSourcePicker } from "./FieldSourcePicker";
 import { DEV_MSG } from "./messages";
 import { ObjectAclSection } from "./ObjectAclSection";
+import { ViewRenameSection } from "./ViewRenameSection";
 
 const fieldStyle: React.CSSProperties = {
   display: "flex",
@@ -131,6 +132,7 @@ export function ViewDetailPanel({
   onBack,
   onSaved,
   onDeleted,
+  onRenamed,
 }: {
   /** null = create mode */
   idOrName: string | null;
@@ -139,6 +141,8 @@ export function ViewDetailPanel({
   onBack: () => void;
   onSaved?: (detail: ViewDef) => void;
   onDeleted?: () => void;
+  /** Fired only after a rename POST succeeds. */
+  onRenamed?: (previousName: string, renamed: ViewDef) => void;
 }): React.ReactElement {
   const bootstrap = useSpaBootstrap();
   const [createdKey, setCreatedKey] = useState<string | null>(null);
@@ -170,10 +174,23 @@ export function ViewDetailPanel({
   const [addValue, setAddValue] = useState("");
   const [addType, setAddType] = useState("Text");
   const inflight = useRef(false);
+  /** Set on rename success so the parent's reselect under the new key skips refetch. */
+  const renamedToRef = useRef<string | null>(null);
 
   useEffect(() => {
     setActiveTab("general");
     if (idOrName == null) {
+      return;
+    }
+    // Rename-driven reselect: the detail already reflects the renamed row
+    // from the POST response. Skipping the reset keeps the rename notice
+    // mounted instead of wiping it with a redundant refetch (#8125).
+    if (
+      renamedToRef.current != null &&
+      normalizeViewName(renamedToRef.current) === normalizeViewName(idOrName)
+    ) {
+      renamedToRef.current = null;
+      setLoading(false);
       return;
     }
     let cancelled = false;
@@ -425,6 +442,19 @@ export function ViewDetailPanel({
     }
     setError(null);
     setNotice(DEV_MSG.LOCK_EDIT_DISCARDED_LOCAL);
+  }
+
+  function handleRenamedSuccess(previousName: string, renamed: ViewDef): void {
+    applySaved(renamed);
+    // A create-then-rename without Back leaves createdKey stale; re-key it so
+    // later Save/Delete target the renamed row (#8125).
+    const renamedName = (renamed.name || "").trim();
+    if (createdKey != null && renamedName) {
+      setCreatedKey(renamedName);
+    }
+    renamedToRef.current = renamedName || null;
+    setNotice(DEV_MSG.VW_RENAMED);
+    onRenamed?.(previousName, renamed);
   }
 
   async function handleSave(): Promise<void> {
@@ -809,6 +839,16 @@ export function ViewDetailPanel({
 
                 {identityFields}
                 {detailsFields}
+
+                {!isNew && !loading && detail ? (
+                  <ViewRenameSection
+                    name={idOrName || createdKey || name}
+                    detailName={detail.name || name}
+                    packaged={protectedWrite}
+                    inflight={inflight}
+                    onRenamedSuccess={handleRenamedSuccess}
+                  />
+                ) : null}
 
                 <section data-testid="developer-vw-fields">
                 <h3 style={{ fontSize: "1rem" }}>{DEV_MSG.VW_FIELDS}</h3>

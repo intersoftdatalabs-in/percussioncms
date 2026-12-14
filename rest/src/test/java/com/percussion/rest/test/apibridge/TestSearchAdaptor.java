@@ -79,6 +79,16 @@ public class TestSearchAdaptor implements ISearchAdaptor {
   }
 
   @Override
+  public SearchDef renameSearch(String idOrName, String newName) {
+    SearchDef renamed = findSearchByKey(idOrName);
+    if (renamed == null) {
+      renamed = new SearchDef();
+    }
+    renamed.setName(newName);
+    return renamed;
+  }
+
+  @Override
   public boolean deleteSearch(String idOrName) {
     return false;
   }

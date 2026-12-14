@@ -23,7 +23,9 @@ toast with lock user, lock time, and last-save timestamp), and two tabs:
 - **Security** — Object ACL permissions for the search.
 The **name** is required, must be unique across searches and views
 (case-insensitive), and must not contain spaces, wildcards (`*` / `%`), or
-path characters. Name cannot be renamed after create. Views stay on
+path characters. After create, the name changes only through the
+**Rename search** section on the General tab (`POST
+/services/searches/{idOrName}/rename`); PUT never renames. Views stay on
 **Developer → Views** and are not listed here (Inbox and other CX views are
 not deleted from this catalog).
 
@@ -75,6 +77,14 @@ full Workbench FTS query designer.
    Delete of a missing search is **404**. A search still used as a dependent,
    or locked by another user, is **409**.
 
+Rename a custom search from the **General** tab **Rename search** section:
+enter the new name and **Rename**. The catalog and the detail title show the
+new name only after the server accepts it (`200`); a duplicate name is
+**409**, an invalid name is **400**, and a packaged/system search
+(`Default_Search`, `RC_Search`) shows that rename is unavailable instead of
+calling the server (**403** if forced). Label, description, type, display
+format, and field criteria stay as they are.
+
 Existing **execute** of standard searches (Explorer Search panel) is unchanged.
 
 ### Journey C trial — shared search/view pair
@@ -101,7 +111,8 @@ surface coverage lives in
 
 ## Limits
 
-- Name is immutable after create.
+- Name changes only through **Rename search** (`POST
+  /services/searches/{idOrName}/rename`); PUT never renames.
 - Packaged/system searches cannot be edited from this catalog.
 - Views are a separate Developer catalog (UI-07).
 - Custom URL is collected on create/save (`url` + `customSearch`) and is not
@@ -117,6 +128,7 @@ The chrome calls:
 | Load | `GET /services/searches/{idOrName}` |
 | Create | `POST /services/searches` (`name` required; unique, no spaces; CustomSearch also sends `url` and `customSearch`) |
 | Save | `PUT /services/searches/{idOrName}` (label, description, type, display format, custom `url`; `fields` replaces criteria when present) |
+| Rename | `POST /services/searches/{idOrName}/rename` (new `name` only; packaged/system is `403`; duplicate is `409`) |
 | Delete | `DELETE /services/searches/{idOrName}` (`204` on success) |
 
 Writes lock the search for the request and release it on save.
