@@ -3354,9 +3354,19 @@ export const DEV_MSG_KEYS = {
   OS_EMPTY: "perc.ui.developer@No design objects in the current catalog.",
   OS_ERROR: "perc.ui.developer@Could not load the current object list.",
   OS_HINT:
-    "perc.ui.developer@Organize the current Developer object list (Content Types). Choose a sort or move rows in custom order. This is an auxiliary aid — it does not rename or delete objects.",
-  OS_SESSION_ONLY:
-    "perc.ui.developer@Sort order is kept for this browser session only. It is not saved as a CMS user preference (no preference REST peer for this list).",
+    "perc.ui.developer@Organize a Developer design catalog (Content Types, Templates, Slots, Keywords, or Workflows). Choose a sort or move rows in custom order. This is an auxiliary aid — it does not rename or delete objects.",
+  OS_PERSISTED_NOTE:
+    "perc.ui.developer@Sort order is saved to your CMS user preferences (developer.objectSorter.<catalog>) and restored in any browser session.",
+  OS_SAVE_ERROR: "perc.ui.developer@Could not save the sort preference.",
+  OS_PREF_ERROR: "perc.ui.developer@Could not load the saved sort preference.",
+  OS_SAVING: "perc.ui.developer@Saving…",
+  OS_SAVED: "perc.ui.developer@Saved",
+  OS_CATALOG_LABEL: "perc.ui.developer@Catalog",
+  OS_CATALOG_CONTENT_TYPES: "perc.ui.developer@Content Types",
+  OS_CATALOG_TEMPLATES: "perc.ui.developer@Templates",
+  OS_CATALOG_SLOTS: "perc.ui.developer@Slots",
+  OS_CATALOG_KEYWORDS: "perc.ui.developer@Keywords",
+  OS_CATALOG_WORKFLOWS: "perc.ui.developer@Workflows",
   OS_SORT_LABEL: "perc.ui.developer@Sort",
   OS_MODE_LABEL_ASC: "perc.ui.developer@Label A to Z",
   OS_MODE_LABEL_DESC: "perc.ui.developer@Label Z to A",

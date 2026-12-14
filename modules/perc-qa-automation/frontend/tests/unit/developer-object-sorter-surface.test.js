@@ -65,5 +65,8 @@ describe("TEST_IDS", () => {
     assert.equal(TEST_IDS.panel, "developer-os-panel");
     assert.equal(TEST_IDS.table, "developer-os-table");
     assert.equal(TEST_IDS.tab, "tab-developer-object-sorter");
+    assert.equal(TEST_IDS.catalog, "developer-os-catalog");
+    assert.equal(TEST_IDS.persistenceNote, "developer-os-persistence-note");
+    assert.equal(TEST_IDS.saveState, "developer-os-save-state");
   });
 });

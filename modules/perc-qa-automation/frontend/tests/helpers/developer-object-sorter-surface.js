@@ -15,8 +15,9 @@
  */
 
 /**
- * Developer Object Sorter surface helpers (#4344 / parent #1690).
- * No live CMS. Sort preference is session-only (no REST peer).
+ * Developer Object Sorter surface helpers (#8124 / #4344 / parent #1690).
+ * No live CMS. Sort preference is persisted per catalog through
+ * `/services/preferences`; sessionStorage is only an instant-paint cache.
  */
 
 "use strict";
@@ -29,9 +30,12 @@ const TEST_IDS = Object.freeze({
   loading: "developer-os-loading",
   table: "developer-os-table",
   row: "developer-os-row",
+  catalog: "developer-os-catalog",
   mode: "developer-os-mode",
   moveDown: "developer-os-move-down",
-  sessionNote: "developer-os-session-note",
+  persistenceNote: "developer-os-persistence-note",
+  saveState: "developer-os-save-state",
+  saveError: "developer-os-save-error",
 });
 
 /**
