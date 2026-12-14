@@ -19,6 +19,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   asServerConsoleResult,
   executeServerConsoleCommand,
+  isServerConsoleSuccessCode,
   ServerConsoleCommandError,
   ServerConsoleForbiddenError,
   unwrapResultRoot,
@@ -70,10 +71,34 @@ describe("adminconsole", () => {
     });
     expect(asServerConsoleResult(null)).toEqual({});
     expect(asServerConsoleResult([{ command: "x" }])).toEqual({});
-    // Non-zero resultCode is not success.
+    // Unknown non-zero resultCode is not success.
     expect(
       asServerConsoleResult({ resultCode: "1", resultText: "nope" }).success,
     ).toBe(false);
+  });
+
+  it("asServerConsoleResult treats RCONSOLE confirmation codes as success (#8195)", () => {
+    // Successful commands emit RCONSOLE_* confirmation codes (flush cache 1532,
+    // generic success 1545, folder-cache 1554, app restarted 1515, RAW_DUMP 1002).
+    for (const resultCode of ["1532", "1545", "1554", "1515", "1002"]) {
+      expect(
+        asServerConsoleResult({ resultCode, resultText: "ok" }).success,
+      ).toBe(true);
+      expect(isServerConsoleSuccessCode(resultCode)).toBe(true);
+    }
+    // Engine failure codes stay failures.
+    expect(
+      asServerConsoleResult({ resultCode: "1541", resultText: "nope" }).success,
+    ).toBe(false);
+    expect(isServerConsoleSuccessCode("1541")).toBe(false);
+    expect(isServerConsoleSuccessCode(undefined)).toBe(false);
+    // An explicit server boolean always wins over the code rule.
+    expect(
+      asServerConsoleResult({ resultCode: "1532", success: false }).success,
+    ).toBe(false);
+    expect(
+      asServerConsoleResult({ resultCode: "1541", success: true }).success,
+    ).toBe(true);
   });
 
   it("executeServerConsoleCommand POSTs the wrapped envelope", async () => {

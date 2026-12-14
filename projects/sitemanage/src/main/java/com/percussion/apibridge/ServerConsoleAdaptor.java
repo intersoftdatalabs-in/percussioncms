@@ -20,6 +20,7 @@ package com.percussion.apibridge;
 import com.percussion.error.PSException;
 import com.percussion.rest.adminconsole.IServerConsoleAdaptor;
 import com.percussion.rest.adminconsole.ServerConsoleResult;
+import com.percussion.security.xml.PSSecureXMLUtils;
 import com.percussion.server.IPSConsoleCommand;
 import com.percussion.server.PSRequest;
 import com.percussion.server.command.PSConsoleCommandParser;
@@ -179,10 +180,20 @@ public class ServerConsoleAdaptor implements IServerConsoleAdaptor {
     return out.toString().trim();
   }
 
+  /**
+   * Secured transformer for console payload serialization. Uses {@link
+   * PSSecureXMLUtils#getSecuredTransformerFactory()} (XXE-hardened: external DTD/stylesheet
+   * access disabled, JDK implementation pinned) instead of a bare {@code
+   * TransformerFactory.newInstance()} — the sole unsecured factory in sitemanage prod (#8195).
+   */
+  static javax.xml.transform.TransformerFactory newPayloadTransformerFactory() {
+    return PSSecureXMLUtils.getSecuredTransformerFactory();
+  }
+
   private static String serializeNode(org.w3c.dom.Node node) {
     try {
       javax.xml.transform.Transformer transformer =
-          javax.xml.transform.TransformerFactory.newInstance().newTransformer();
+          newPayloadTransformerFactory().newTransformer();
       transformer.setOutputProperty(javax.xml.transform.OutputKeys.OMIT_XML_DECLARATION, "yes");
       transformer.setOutputProperty(javax.xml.transform.OutputKeys.INDENT, "no");
       java.io.StringWriter writer = new java.io.StringWriter();

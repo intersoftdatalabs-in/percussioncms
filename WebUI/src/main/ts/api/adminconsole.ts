@@ -98,6 +98,46 @@ export async function executeServerConsoleCommand(
   }
 }
 
+/**
+ * Result codes the console engine emits for successfully executed commands (#8195).
+ * Mirrors {@code ServerConsoleResult.isSuccessCode} (rest): the generic {@code "0"},
+ * {@code 1002} ({@code RAW_DUMP}, search queue pause/resume output), and the
+ * {@code RCONSOLE_*} confirmation codes emitted on non-exception paths (e.g. 1532
+ * cache flushed, 1545 generic success, 1554 folder-cache flushed, 1515 app restarted).
+ */
+export const SERVER_CONSOLE_SUCCESS_CODES: ReadonlySet<string> = new Set([
+  "0",
+  "1002",
+  "1511",
+  "1513",
+  "1514",
+  "1515",
+  "1532",
+  "1533",
+  "1534",
+  "1535",
+  "1536",
+  "1542",
+  "1543",
+  "1545",
+  "1548",
+  "1549",
+  "1550",
+  "1551",
+  "1554",
+  "1555",
+]);
+
+/** True when a console-engine result code reports successful execution (#8195). */
+export function isServerConsoleSuccessCode(
+  resultCode: string | undefined,
+): boolean {
+  if (resultCode == null) {
+    return false;
+  }
+  return SERVER_CONSOLE_SUCCESS_CODES.has(resultCode.trim());
+}
+
 /** Coerce the wire payload to a ServerConsoleResult (never a React-child hazard). */
 export function asServerConsoleResult(value: unknown): ServerConsoleResult {
   const body = unwrapResultRoot(value);
@@ -105,11 +145,18 @@ export function asServerConsoleResult(value: unknown): ServerConsoleResult {
     return {};
   }
   const rec = body as Record<string, unknown>;
+  const resultCode = textField(rec.resultCode);
+  // The server computes success; an explicit boolean always wins. Payloads without
+  // the flag fall back to the shared success-code rule (never bare "0"-equality).
+  const success =
+    typeof rec.success === "boolean"
+      ? rec.success
+      : isServerConsoleSuccessCode(resultCode);
   return {
     command: textField(rec.command),
-    resultCode: textField(rec.resultCode),
+    resultCode,
     resultText: textField(rec.resultText),
-    success: rec.success === true || String(rec.resultCode ?? "") === "0",
+    success,
   };
 }
 

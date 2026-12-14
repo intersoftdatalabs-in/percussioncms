@@ -32,6 +32,8 @@ import com.percussion.user.data.PSUserProviderType;
 import com.percussion.user.service.IPSUserService;
 import jakarta.ws.rs.WebApplicationException;
 import java.lang.reflect.Field;
+import javax.xml.XMLConstants;
+import javax.xml.transform.TransformerFactory;
 import java.util.List;
 import javax.xml.parsers.DocumentBuilderFactory;
 import org.junit.jupiter.api.Tag;
@@ -103,6 +105,30 @@ class ServerConsoleAdaptorTest {
   }
 
   @Test
+  void executeMapsRconsoleConfirmationCodesToSuccess() {
+    // BLOCK 2 (#8195): successful commands emit RCONSOLE_* confirmation codes
+    // (flush cache 1532, generic success 1545, folder-cache 1554, app restarted 1515);
+    // they must render as success, not as errors.
+    for (String code : new String[] {"1532", "1545", "1554", "1515"}) {
+      ServerConsoleAdaptor adaptor =
+          adminAdaptor(cmd -> resultDoc(cmd, code, "confirmation message"));
+      ServerConsoleResult out = adaptor.execute("flush cache");
+      assertEquals(code, out.getResultCode());
+      assertTrue(out.isSuccess(), "code " + code + " is success");
+    }
+  }
+
+  @Test
+  void executeMapsEngineFailureCodeToFailure() {
+    // RCONSOLE_UNABLE_TO_EXECUTE_CACHE_COMMAND (1541) surfaces an engine failure.
+    ServerConsoleAdaptor adaptor =
+        adminAdaptor(cmd -> resultDoc(cmd, "1541", "unable to execute cache command"));
+    ServerConsoleResult out = adaptor.execute("restart cache");
+    assertEquals("1541", out.getResultCode());
+    assertFalse(out.isSuccess());
+  }
+
+  @Test
   void executeParserRejectionPropagatesAsIllegalArgument() {
     ServerConsoleAdaptor adaptor =
         adminAdaptor(
@@ -132,6 +158,33 @@ class ServerConsoleAdaptorTest {
     WebApplicationException ex =
         assertThrows(WebApplicationException.class, () -> adaptor.execute("show version"));
     assertEquals(500, ex.getResponse().getStatus());
+  }
+
+  @Test
+  void payloadTransformerFactoryIsXxeHardened() throws Exception {
+    // BLOCK 1 (#8195): the console payload sink must serialize through the secured
+    // factory (PSSecureXMLUtils) — external DTD/stylesheet access disabled — and must
+    // not fall back to a bare TransformerFactory with external access permitted.
+    TransformerFactory factory = ServerConsoleAdaptor.newPayloadTransformerFactory();
+    assertEquals("", factory.getAttribute(XMLConstants.ACCESS_EXTERNAL_DTD));
+    assertEquals("", factory.getAttribute(XMLConstants.ACCESS_EXTERNAL_STYLESHEET));
+    assertTrue(factory.getFeature(XMLConstants.FEATURE_SECURE_PROCESSING));
+  }
+
+  @Test
+  void executeEscapesPayloadMarkupWhenSerializing() {
+    // Entity-looking payload text must serialize literally (escaped), never resolved:
+    // the secured transformer only copies the already-parsed DOM, it resolves nothing.
+    Document doc = resultDoc("show status search", "0", "");
+    org.w3c.dom.Element status = doc.createElement("PSXSearchStatus");
+    status.setTextContent("indexed &amp; ready <ok>");
+    doc.getDocumentElement().appendChild(status);
+    ServerConsoleAdaptor adaptor = adminAdaptor(cmd -> doc);
+    ServerConsoleResult out = adaptor.execute("show status search");
+    assertTrue(out.isSuccess());
+    assertTrue(out.getResultText().contains("PSXSearchStatus"));
+    assertTrue(out.getResultText().contains("&amp;amp;"));
+    assertTrue(out.getResultText().contains("&lt;ok&gt;"));
   }
 
   @Test
