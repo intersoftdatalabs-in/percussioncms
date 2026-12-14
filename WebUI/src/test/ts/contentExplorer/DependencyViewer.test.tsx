@@ -360,13 +360,13 @@ describe("DependencyViewer drill-down (#8114)", () => {
         ).toBeTruthy(),
       { timeout: DEPENDENCY_VIEWER_ROUND_TRIP_TIMEOUT },
     );
-    const row = screen.getByTestId("dependency-detail-row-9");
+    const row = screen.getByTestId("dependency-detail-outgoing-row-9");
     expect(row.textContent).toContain("Page Nine");
     expect(row.textContent).toContain("/Sites/Foo/Home");
     expect(row.textContent).toContain("percPage");
     expect(row.textContent).toContain("Draft");
-    fireEvent.click(screen.getByTestId("dependency-detail-open-9"));
-    fireEvent.click(screen.getByTestId("dependency-detail-reveal-9"));
+    fireEvent.click(screen.getByTestId("dependency-detail-outgoing-open-9"));
+    fireEvent.click(screen.getByTestId("dependency-detail-outgoing-reveal-9"));
     expect(opened).toEqual([
       {
         contentId: 9,
@@ -377,6 +377,70 @@ describe("DependencyViewer drill-down (#8114)", () => {
       },
     ]);
     expect(revealed).toEqual(opened);
+  });
+
+  it("scopes detail testids by dimension so two expanded dimensions do not collide (#8162)", { timeout: DEPENDENCY_VIEWER_TEST_TIMEOUT }, async () => {
+    // Same content item in two dimensions: React keys are already
+    // dimension-scoped, but the row/path/open/reveal testids were not, so
+    // two simultaneously expanded dimensions handed Playwright/Vitest
+    // duplicate selectors.
+    const { container } = renderViewer(() => Promise.resolve(ROWS), {
+      onOpenItem: () => {},
+      onRevealItem: () => {},
+    });
+    await waitFor(
+      () =>
+        expect(screen.queryByTestId("dependency-viewer")).toHaveAttribute(
+          "data-testid-state",
+          "ok",
+        ),
+      { timeout: DEPENDENCY_VIEWER_ROUND_TRIP_TIMEOUT },
+    );
+    fireEvent.click(screen.getByTestId("dependency-details-toggle-outgoing"));
+    fireEvent.click(screen.getByTestId("dependency-details-toggle-incoming"));
+    await waitFor(
+      () => {
+        expect(
+          screen.queryByTestId("dependency-details-outgoing"),
+        ).toBeTruthy();
+        expect(
+          screen.queryByTestId("dependency-details-incoming"),
+        ).toBeTruthy();
+      },
+      { timeout: DEPENDENCY_VIEWER_ROUND_TRIP_TIMEOUT },
+    );
+    expect(
+      screen.getAllByTestId("dependency-detail-outgoing-row-9"),
+    ).toHaveLength(1);
+    expect(
+      screen.getAllByTestId("dependency-detail-incoming-row-9"),
+    ).toHaveLength(1);
+    expect(
+      screen.getAllByTestId("dependency-detail-outgoing-open-9"),
+    ).toHaveLength(1);
+    expect(
+      screen.getAllByTestId("dependency-detail-incoming-open-9"),
+    ).toHaveLength(1);
+    expect(
+      screen.getAllByTestId("dependency-detail-outgoing-reveal-9"),
+    ).toHaveLength(1);
+    expect(
+      screen.getAllByTestId("dependency-detail-incoming-reveal-9"),
+    ).toHaveLength(1);
+    // The unscoped legacy shape is gone, and every scoped row-level testid
+    // in the document is unique (row + path + open + reveal per dimension).
+    expect(
+      container.querySelector('[data-testid="dependency-detail-row-9"]'),
+    ).toBeNull();
+    const scopedIds = Array.from(container.querySelectorAll("[data-testid]"))
+      .map((el) => el.getAttribute("data-testid") ?? "")
+      .filter((id) =>
+        /^dependency-detail-(outgoing|incoming|aa|taxonomy|local|reverse)-(row|path|open|reveal)-/.test(
+          id,
+        ),
+      );
+    expect(scopedIds).toHaveLength(8);
+    expect(new Set(scopedIds).size).toBe(scopedIds.length);
   });
 
   it("collapses an expanded dimension on second toggle", { timeout: DEPENDENCY_VIEWER_TEST_TIMEOUT }, async () => {

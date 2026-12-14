@@ -339,6 +339,7 @@ export function DependencyViewer(
         style={{ listStyle: "none", padding: 0, margin: "4px 0 4px 1rem" }}
       >
         {detail.rows.map((row, index) => {
+          const itemKey = row.contentId > 0 ? row.contentId : index;
           const key =
             row.contentId > 0
               ? `${dimension}-${row.contentId}`
@@ -347,7 +348,7 @@ export function DependencyViewer(
           return (
             <li
               key={key}
-              data-testid={`dependency-detail-row-${row.contentId > 0 ? row.contentId : index}`}
+              data-testid={`dependency-detail-${dimension}-row-${itemKey}`}
               data-content-id={String(row.contentId)}
               style={{
                 display: "flex",
@@ -362,7 +363,7 @@ export function DependencyViewer(
                 <strong>{row.title || row.path || `#${row.contentId}`}</strong>
                 {row.path ? (
                   <span
-                    data-testid={`dependency-detail-path-${row.contentId > 0 ? row.contentId : index}`}
+                    data-testid={`dependency-detail-${dimension}-path-${itemKey}`}
                     style={{ color: "#555" }}
                   >
                     {" "}
@@ -376,7 +377,7 @@ export function DependencyViewer(
                 {onOpenItem && row.contentId > 0 ? (
                   <button
                     type="button"
-                    data-testid={`dependency-detail-open-${row.contentId}`}
+                    data-testid={`dependency-detail-${dimension}-open-${row.contentId}`}
                     onClick={() => onOpenItem(target)}
                   >
                     {message(EXPLORER_MSG.DEPENDENCY_DETAIL_OPEN)}
@@ -385,7 +386,7 @@ export function DependencyViewer(
                 {onRevealItem && row.path ? (
                   <button
                     type="button"
-                    data-testid={`dependency-detail-reveal-${row.contentId > 0 ? row.contentId : index}`}
+                    data-testid={`dependency-detail-${dimension}-reveal-${itemKey}`}
                     onClick={() => onRevealItem(target)}
                   >
                     {message(EXPLORER_MSG.DEPENDENCY_DETAIL_REVEAL)}
