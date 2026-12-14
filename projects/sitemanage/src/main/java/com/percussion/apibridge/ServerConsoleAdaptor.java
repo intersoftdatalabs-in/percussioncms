@@ -103,7 +103,8 @@ public class ServerConsoleAdaptor implements IServerConsoleAdaptor {
     Document run(String command) throws PSException;
   }
 
-  private static Document runCommand(String command) throws PSException {
+  /** Package-visible for tests: exercises the real parser translation without a server. */
+  static Document runCommand(String command) throws PSException {
     IPSConsoleCommand parsed;
     try {
       parsed = PSConsoleCommandParser.parse(command);
@@ -121,10 +122,21 @@ public class ServerConsoleAdaptor implements IServerConsoleAdaptor {
     }
     String resultCode = textOf(doc, "resultCode");
     String resultText = textOf(doc, "resultText");
+    if (StringUtils.isBlank(resultText)) {
+      // Status/dump commands (e.g. "show status server", "show applications",
+      // "dump usersessions") carry their payload in sibling elements with an
+      // empty or absent <resultText/> — serialize those instead of showing blank.
+      resultText = serializePayloadElements(doc);
+    }
+    if (StringUtils.isBlank(resultCode)) {
+      // Commands that executed without throwing but emit no <resultCode/>
+      // (e.g. "dump usersessions") succeeded.
+      resultCode = "0";
+    }
     String echoed = textOf(doc, "command");
     return new ServerConsoleResult(
         StringUtils.defaultIfBlank(echoed, command),
-        StringUtils.defaultIfBlank(resultCode, "-1"),
+        resultCode,
         StringUtils.defaultString(resultText));
   }
 
@@ -135,6 +147,54 @@ public class ServerConsoleAdaptor implements IServerConsoleAdaptor {
     }
     String text = nodes.item(0).getTextContent();
     return text != null ? text.trim() : null;
+  }
+
+  /**
+   * Serialize non-metadata child elements of the result root (everything besides {@code
+   * command}/{@code resultCode}/{@code resultText}) so structured payloads are not lost.
+   */
+  static String serializePayloadElements(Document doc) {
+    if (doc.getDocumentElement() == null) {
+      return "";
+    }
+    NodeList children = doc.getDocumentElement().getChildNodes();
+    StringBuilder out = new StringBuilder();
+    for (int i = 0; i < children.getLength(); i++) {
+      org.w3c.dom.Node child = children.item(i);
+      if (child.getNodeType() != org.w3c.dom.Node.ELEMENT_NODE) {
+        continue;
+      }
+      String name = child.getNodeName();
+      if ("command".equals(name) || "resultCode".equals(name) || "resultText".equals(name)) {
+        continue;
+      }
+      String xml = serializeNode(child);
+      if (!xml.isEmpty()) {
+        if (out.length() > 0) {
+          out.append('\n');
+        }
+        out.append(xml);
+      }
+    }
+    return out.toString().trim();
+  }
+
+  private static String serializeNode(org.w3c.dom.Node node) {
+    try {
+      javax.xml.transform.Transformer transformer =
+          javax.xml.transform.TransformerFactory.newInstance().newTransformer();
+      transformer.setOutputProperty(javax.xml.transform.OutputKeys.OMIT_XML_DECLARATION, "yes");
+      transformer.setOutputProperty(javax.xml.transform.OutputKeys.INDENT, "no");
+      java.io.StringWriter writer = new java.io.StringWriter();
+      transformer.transform(
+          new javax.xml.transform.dom.DOMSource(node),
+          new javax.xml.transform.stream.StreamResult(writer));
+      return writer.toString().trim();
+    } catch (RuntimeException | javax.xml.transform.TransformerException e) {
+      log.debug("Failed to serialize console payload element: {}", e.getMessage());
+      String text = node.getTextContent();
+      return text != null ? text.trim() : "";
+    }
   }
 
   private void requireAdmin() {

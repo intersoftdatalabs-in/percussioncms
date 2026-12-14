@@ -136,7 +136,9 @@ Admin-only REST endpoint and returns structured output (`command`,
   access to the CMS host.
 
 Integrator notes: `POST /services/admin/console/execute` with
-`{"command": "show version"}`. See [REST API](id:developer-rest).
+`{"ServerConsoleRequest": {"command": "show version"}}` (CXF
+`UNWRAP_ROOT_VALUE` requires the `ServerConsoleRequest` root — a bare
+`{"command": ...}` is HTTP 400). See [REST API](id:developer-rest).
 
 ## Related
 

@@ -76,7 +76,9 @@ function rethrowMapped(err: unknown): never {
 
 /**
  * Execute one Rhythmyx server console command (Admin only).
- * {@code POST <services>/admin/console/execute} with {@code {command}}.
+ * {@code POST <services>/admin/console/execute} with
+ * {@code {"ServerConsoleRequest": {"command": "..."}}} (CXF UNWRAP_ROOT_VALUE —
+ * a bare {@code {"command": ...}} body is HTTP 400).
  */
 export async function executeServerConsoleCommand(
   command: string,

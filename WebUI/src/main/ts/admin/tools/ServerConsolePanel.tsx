@@ -116,7 +116,10 @@ export const ServerConsolePanel: React.FC = () => {
       requestAnimationFrame(scrollOutputToEnd);
     } catch (err) {
       if (isSessionRedirectError(err)) {
-        throw err;
+        // Session redirect navigates away — do not surface or rethrow
+        // (matches AuthReadinessPanel/SecurityAuditLogViewer; avoids an
+        // unhandled rejection from the void runCommand() call sites).
+        return;
       }
       if (
         err instanceof ServerConsoleForbiddenError ||
@@ -170,7 +173,17 @@ export const ServerConsolePanel: React.FC = () => {
         {message(ADMIN_MSG.SERVER_CONSOLE_DESCRIPTION)}
       </p>
       <div style={{ display: "flex", gap: 8 }}>
-        <label htmlFor="perc-server-console-command" style={{ display: "none" }}>
+        <label
+          htmlFor="perc-server-console-command"
+          style={{
+            position: "absolute",
+            width: 1,
+            height: 1,
+            overflow: "hidden",
+            clip: "rect(0 0 0 0)",
+            whiteSpace: "nowrap",
+          }}
+        >
           {message(ADMIN_MSG.SERVER_CONSOLE_COMMAND_LABEL)}
         </label>
         <input

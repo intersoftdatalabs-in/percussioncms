@@ -18,12 +18,21 @@
 package com.percussion.apibridge;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 
 import com.percussion.rest.adminconsole.ServerConsoleResult;
 import com.percussion.server.command.PSConsoleCommandException;
+import com.percussion.share.service.exception.PSDataServiceException;
+import com.percussion.user.data.PSCurrentUser;
+import com.percussion.user.data.PSUserProviderType;
+import com.percussion.user.service.IPSUserService;
 import jakarta.ws.rs.WebApplicationException;
+import java.lang.reflect.Field;
+import java.util.List;
 import javax.xml.parsers.DocumentBuilderFactory;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
@@ -123,5 +132,109 @@ class ServerConsoleAdaptorTest {
     WebApplicationException ex =
         assertThrows(WebApplicationException.class, () -> adaptor.execute("show version"));
     assertEquals(500, ex.getResponse().getStatus());
+  }
+
+  @Test
+  void executeSerializesSiblingPayloadWhenResultTextBlank() throws Exception {
+    Document doc =
+        DocumentBuilderFactory.newInstance().newDocumentBuilder().newDocument();
+    org.w3c.dom.Element root = doc.createElement("PSXConsoleCommandResults");
+    doc.appendChild(root);
+    append(doc, root, "command", "show status server");
+    append(doc, root, "resultCode", "0");
+    append(doc, root, "resultText", "");
+    org.w3c.dom.Element status = doc.createElement("PSXServerStatus");
+    org.w3c.dom.Element item = doc.createElement("uptime");
+    item.setTextContent("12345");
+    status.appendChild(item);
+    root.appendChild(status);
+    ServerConsoleAdaptor adaptor = adminAdaptor(cmd -> doc);
+    ServerConsoleResult out = adaptor.execute("show status server");
+    assertEquals("0", out.getResultCode());
+    assertTrue(out.isSuccess());
+    assertTrue(out.getResultText().contains("PSXServerStatus"));
+    assertTrue(out.getResultText().contains("12345"));
+  }
+
+  @Test
+  void executeDefaultsMissingResultCodeToSuccess() throws Exception {
+    Document doc =
+        DocumentBuilderFactory.newInstance().newDocumentBuilder().newDocument();
+    org.w3c.dom.Element root = doc.createElement("PSXConsoleCommandResults");
+    doc.appendChild(root);
+    append(doc, root, "command", "dump usersessions");
+    org.w3c.dom.Element sessions = doc.createElement("UserSessions");
+    sessions.setTextContent("none");
+    root.appendChild(sessions);
+    ServerConsoleAdaptor adaptor = adminAdaptor(cmd -> doc);
+    ServerConsoleResult out = adaptor.execute("dump usersessions");
+    assertEquals("0", out.getResultCode());
+    assertTrue(out.isSuccess());
+    assertTrue(out.getResultText().contains("UserSessions"));
+  }
+
+  @Test
+  void realParserRejectionTranslatesToIllegalArgument() {
+    // Exercises the production runCommand seam (real PSConsoleCommandParser,
+    // no server singletons): unparseable text must surface as 400-mapped
+    // IllegalArgumentException, never a raw PSException.
+    IllegalArgumentException ex =
+        assertThrows(
+            IllegalArgumentException.class,
+            () -> ServerConsoleAdaptor.runCommand("frobnicate widget"));
+    assertTrue(ex.getCause() instanceof com.percussion.error.PSException);
+  }
+
+  @Test
+  void isCurrentUserAdminWithoutUserServiceIsFalse() {
+    ServerConsoleAdaptor adaptor = new ServerConsoleAdaptor(() -> true, cmd -> null);
+    assertFalse(adaptor.isCurrentUserAdmin());
+  }
+
+  @Test
+  void isCurrentUserAdminResolvesServiceAdmin() throws Exception {
+    assertTrue(withUserService("Admin", true, false).isCurrentUserAdmin());
+    assertFalse(withUserService("editor1", false, false).isCurrentUserAdmin());
+  }
+
+  @Test
+  void isCurrentUserAdminRejectsNullOrBlankUser() throws Exception {
+    ServerConsoleAdaptor adaptor = withUserService(null, true, false);
+    assertFalse(adaptor.isCurrentUserAdmin());
+    PSCurrentUser blank = new PSCurrentUser();
+    blank.setName("  ");
+    IPSUserService service = mock(IPSUserService.class);
+    when(service.getCurrentUser()).thenReturn(blank);
+    assertFalse(withService(service).isCurrentUserAdmin());
+  }
+
+  @Test
+  void isCurrentUserAdminFailsClosedOnServiceError() throws Exception {
+    assertFalse(withUserService("Admin", true, true).isCurrentUserAdmin());
+  }
+
+  private static ServerConsoleAdaptor withUserService(
+      String name, boolean admin, boolean fail) throws Exception {
+    IPSUserService service = mock(IPSUserService.class);
+    if (fail) {
+      when(service.getCurrentUser()).thenThrow(new PSDataServiceException("db down"));
+    } else if (name == null) {
+      when(service.getCurrentUser()).thenReturn(null);
+    } else {
+      PSCurrentUser user = new PSCurrentUser();
+      user.setName(name);
+      user.setProviderType(PSUserProviderType.INTERNAL);
+      when(service.getCurrentUser()).thenReturn(user);
+      when(service.isAdminUser(name)).thenReturn(admin);
+    }
+    return withService(service);
+  }
+
+  private static ServerConsoleAdaptor withService(IPSUserService service) throws Exception {
+    ServerConsoleAdaptor adaptor = new ServerConsoleAdaptor(() -> true, cmd -> null);
+    Field field = ServerConsoleAdaptor.class.getDeclaredField("userService");
+    field.setAccessible(true);
+    field.set(adaptor, service);
+    return adaptor;
   }
 }
