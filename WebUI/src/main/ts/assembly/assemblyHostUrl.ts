@@ -59,3 +59,34 @@ export function buildAssemblyHostUrl(
 export function assemblyWindowName(contentId: number): string {
   return `percAssembly_${contentId}`;
 }
+
+/**
+ * Named-window URL for the React Assembly Compare view. Same query contract
+ * as the assembly host ({@code entry=assembly}) with {@code mode=compare} and
+ * the two revisions. Legacy {@code cm/app/compare.jsp} redirects here.
+ */
+export function buildAssemblyCompareUrl(
+  contentId: number,
+  rev1?: number | null,
+  rev2?: number | null,
+  templateId?: number | null,
+): string {
+  const q = new URLSearchParams();
+  q.set("entry", "assembly");
+  q.set("mode", "compare");
+  q.set("contentId", String(contentId));
+  if (rev1 != null && rev1 > 0) {
+    q.set("rev1", String(rev1));
+  }
+  if (rev2 != null && rev2 > 0) {
+    q.set("rev2", String(rev2));
+  }
+  if (templateId != null && templateId > 0) {
+    q.set("templateId", String(templateId));
+  }
+  return withCmsContextPrefix(`/cm/app/spa.jsp?${q.toString()}`);
+}
+
+export function assemblyCompareWindowName(contentId: number): string {
+  return `percAssemblyCompare_${contentId}`;
+}

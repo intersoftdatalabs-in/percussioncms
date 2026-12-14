@@ -526,6 +526,13 @@ export const PATHS = {
   get ASSEMBLY_PREVIEW_LOCATION() {
     return `${SERVICES_ROOT}/assembly/preview-location`;
   },
+  /**
+   * Assembly revision compare (field + slot diff and both render URLs).
+   * {@code GET ?contentId=&templateId=&rev1=&rev2=}
+   */
+  get ASSEMBLY_REVISION_COMPARE() {
+    return `${SERVICES_ROOT}/assembly/revision-compare`;
+  },
   /** POST — flush assembler cache (Explorer Flush Cache). */
   get ASSEMBLY_FLUSH_CACHE() {
     return `${SERVICES_ROOT}/assembly/flush-cache`;

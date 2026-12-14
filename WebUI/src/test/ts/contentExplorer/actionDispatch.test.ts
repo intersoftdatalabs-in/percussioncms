@@ -41,6 +41,7 @@ import {
   findMenuParentName,
   firstPositiveTemplateId,
   isContentEditorActionUrl,
+  isAssemblyCompareAction,
   isDataFlowActionUrl,
   isWhereUsedAction,
   parseTemplateIdFromAction,
@@ -94,11 +95,16 @@ describe("actionDispatch", () => {
       true,
     );
     expect(isDataFlowActionUrl("../sys_action/checkoutedit.xml")).toBe(true);
-    expect(isDataFlowActionUrl("../sys_Compare/compare.html")).toBe(true);
     expect(isDataFlowActionUrl("/assembler/render?sys_template=1")).toBe(false);
   });
 
-  it("keeps DCE sys_compare as unavailable (React compare is RevisionsPanel)", () => {
+  it("routes the DCE sys_Compare action to the React Assembly Compare host", () => {
+    // #8117 retired compare.jsp: sys_compare is no longer Data Flow HTML and
+    // no longer "unavailable" — it opens mode=compare in the Assembly window.
+    expect(isDataFlowActionUrl("../sys_Compare/compare.html")).toBe(false);
+    expect(isAssemblyCompareAction(action({ name: "Compare", url: "../sys_Compare/compare.html" }))).toBe(
+      true,
+    );
     expect(
       classifyAction(
         action({
@@ -106,7 +112,33 @@ describe("actionDispatch", () => {
           url: "../sys_Compare/compare.html",
         }),
       ),
-    ).toBe("unavailable");
+    ).toBe("rest");
+  });
+
+  it("opens the Assembly Compare window for the selected item", async () => {
+    const open = vi.fn();
+    await dispatchAction(
+      action({ name: "Compare", url: "../sys_Compare/compare.html" }),
+      { item: item({ id: "42" }), openWindow: open },
+    );
+    expect(open).toHaveBeenCalledTimes(1);
+    const [url, name, features] = open.mock.calls[0];
+    expect(url).toContain("spa.jsp?entry=assembly");
+    expect(url).toContain("mode=compare");
+    expect(url).toContain("contentId=42");
+    expect(url).not.toContain("sys_compare");
+    expect(name).toBe("percAssemblyCompare_42");
+    expect(features).toContain("popup=yes");
+  });
+
+  it("does not open Assembly Compare for a folder row", async () => {
+    const open = vi.fn();
+    const result = await dispatchAction(
+      action({ name: "Compare", url: "../sys_Compare/compare.html" }),
+      { item: item({ id: "7", type: "Folder" }), openWindow: open },
+    );
+    expect(open).not.toHaveBeenCalled();
+    expect(result.messageKey).toBe(EXPLORER_MSG.ACTION_NEEDS_ITEM);
   });
 
   it("classifies Edit as editor (not CM1 editor navigation)", () => {
@@ -582,8 +614,8 @@ describe("actionDispatch", () => {
     expect(
       classifyAction(
         action({
-          name: "Compare",
-          url: "../sys_Compare/compare.html",
+          name: "UI Support",
+          url: "../sys_uisupport/uisupport.html",
         }),
       ),
     ).toBe("unavailable");
@@ -5553,7 +5585,7 @@ describe("actionDispatch dispatcher fallthrough and thin branches (#6649)", () =
 
   it("unavailable catalog action stays unavailable", async () => {
     const result = await dispatchAction(
-      action({ name: "Compare", url: "../sys_Compare/compare.html" }),
+      action({ name: "UI Support", url: "../sys_uisupport/uisupport.html" }),
       { item: item() },
     );
     expect(result.kind).toBe("unavailable");

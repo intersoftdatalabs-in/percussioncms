@@ -101,6 +101,58 @@ public class AssemblyResource {
     }
   }
 
+  @GET
+  @Path("/revision-compare")
+  @Produces({MediaType.APPLICATION_JSON})
+  @Operation(
+      summary = "Compare two assembly revisions",
+      description =
+          "Structured field and slot diff between two revisions of an assembled page, plus the"
+              + " assembler render URL for each revision. Distinct from the itemmanagement"
+              + " revision compare: this one is assembly-aware and includes slot contents.",
+      responses = {
+        @ApiResponse(
+            responseCode = "200",
+            description = "OK",
+            content =
+                @Content(schema = @Schema(implementation = AssemblyRevisionCompare.class))),
+        @ApiResponse(responseCode = "400", description = "Missing or invalid ids"),
+        @ApiResponse(responseCode = "403", description = "Not authorized to read the item"),
+        @ApiResponse(responseCode = "404", description = "Item, template, or revision not found"),
+        @ApiResponse(responseCode = "503", description = "Adaptor not configured"),
+        @ApiResponse(responseCode = "500", description = "Error")
+      })
+  public AssemblyRevisionCompare revisionCompare(
+      @Parameter(required = true, description = "Content item id") @QueryParam("contentId")
+          Integer contentId,
+      @Parameter(required = true, description = "Assembly template id") @QueryParam("templateId")
+          Integer templateId,
+      @Parameter(required = true, description = "Left revision") @QueryParam("rev1") Integer rev1,
+      @Parameter(required = true, description = "Right revision") @QueryParam("rev2") Integer rev2) {
+    try {
+      if (isMissingComparableId(contentId)
+          || isMissingComparableId(templateId)
+          || isMissingComparableId(rev1)
+          || isMissingComparableId(rev2)) {
+        throw new WebApplicationException("contentId, templateId, rev1, and rev2 are required", 400);
+      }
+      AssemblyRevisionCompare compare =
+          requireAdaptor().revisionCompare(contentId, templateId, rev1, rev2);
+      if (compare == null) {
+        throw new WebApplicationException("Item, template, or revision not found", 404);
+      }
+      return compare;
+    } catch (WebApplicationException e) {
+      throw e;
+    } catch (Exception e) {
+      throw new WebApplicationException(e, 500);
+    }
+  }
+
+  private static boolean isMissingComparableId(Integer value) {
+    return value == null || value <= 0;
+  }
+
   @POST
   @Path("/flush-cache")
   @Produces({MediaType.APPLICATION_JSON})

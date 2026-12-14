@@ -17,7 +17,9 @@
 
 import { describe, expect, it } from "vitest";
 import {
+  assemblyCompareWindowName,
   assemblyWindowName,
+  buildAssemblyCompareUrl,
   buildAssemblyHostUrl,
   parsePositiveInt,
   withCmsContextPrefix,
@@ -36,8 +38,21 @@ describe("assemblyHostUrl", () => {
     );
   });
 
+  it("builds the compare deep link with mode and both revisions", () => {
+    expect(buildAssemblyCompareUrl(42)).toBe(
+      "/cm/app/spa.jsp?entry=assembly&mode=compare&contentId=42",
+    );
+    expect(buildAssemblyCompareUrl(42, 1, 2, 7)).toBe(
+      "/cm/app/spa.jsp?entry=assembly&mode=compare&contentId=42&rev1=1&rev2=2&templateId=7",
+    );
+    expect(buildAssemblyCompareUrl(42, 0, null, 0)).toBe(
+      "/cm/app/spa.jsp?entry=assembly&mode=compare&contentId=42",
+    );
+  });
+
   it("names the popup per content id", () => {
     expect(assemblyWindowName(42)).toBe("percAssembly_42");
+    expect(assemblyCompareWindowName(42)).toBe("percAssemblyCompare_42");
   });
 
   it("parses positive ints only", () => {

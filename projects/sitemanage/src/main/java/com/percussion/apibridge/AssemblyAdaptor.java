@@ -18,6 +18,7 @@
 package com.percussion.apibridge;
 
 import com.percussion.cms.objectstore.PSComponentSummary;
+import com.percussion.rest.assembly.AssemblyRevisionCompare;
 import com.percussion.rest.assembly.IAssemblyAdaptor;
 import com.percussion.rest.assembly.PreviewLocation;
 import com.percussion.server.PSServer;
@@ -25,17 +26,24 @@ import com.percussion.server.cache.IPSCacheHandler;
 import com.percussion.server.cache.PSAssemblerCacheHandler;
 import com.percussion.server.cache.PSCacheManager;
 import com.percussion.services.assembly.impl.nav.PSNavConfig;
+import com.percussion.services.catalog.PSTypeEnum;
+import com.percussion.services.guidmgr.PSGuidManagerLocator;
 import com.percussion.services.legacy.IPSCmsObjectMgr;
+import com.percussion.services.system.PSSystemServiceLocator;
+import com.percussion.services.workflow.data.PSAssignmentTypeEnum;
+import com.percussion.utils.guid.IPSGuid;
 import com.percussion.services.legacy.PSCmsObjectMgrLocator;
 import com.percussion.system.utils.IPSHtmlParameters;
 import com.percussion.system.utils.PSSiteManageBean;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import org.apache.commons.lang3.StringUtils;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
+import jakarta.ws.rs.WebApplicationException;
 
 /**
  * Builds assembly preview locations for Explorer template preview. Same query shape as {@code
@@ -54,6 +62,7 @@ public class AssemblyAdaptor implements IAssemblyAdaptor {
   private final String requestRoot;
   private final CacheFlusher cacheFlusher;
   private final NavReset navReset;
+  private final RevisionCompare revisionCompare;
 
   public AssemblyAdaptor() {
     this(
@@ -75,10 +84,28 @@ public class AssemblyAdaptor implements IAssemblyAdaptor {
   /** Package-visible for unit tests. */
   AssemblyAdaptor(
       String requestRoot, RevisionLookup revisions, CacheFlusher cacheFlusher, NavReset navReset) {
+    this(
+        requestRoot,
+        revisions,
+        cacheFlusher,
+        navReset,
+        (contentId, templateId, rev1, rev2) ->
+            liveRevisionCompare(
+                requestRoot, contentId, templateId, rev1, rev2));
+  }
+
+  /** Package-visible for unit tests. */
+  AssemblyAdaptor(
+      String requestRoot,
+      RevisionLookup revisions,
+      CacheFlusher cacheFlusher,
+      NavReset navReset,
+      RevisionCompare revisionCompare) {
     this.requestRoot = requestRoot == null ? "" : requestRoot;
     this.revisions = revisions;
     this.cacheFlusher = cacheFlusher;
     this.navReset = navReset;
+    this.revisionCompare = revisionCompare;
   }
 
   @Override
@@ -98,6 +125,104 @@ public class AssemblyAdaptor implements IAssemblyAdaptor {
   @Override
   public void flushAssemblerCache() {
     cacheFlusher.flush();
+  }
+
+  @Override
+  public AssemblyRevisionCompare revisionCompare(int contentId, int templateId, int rev1, int rev2) {
+    return revisionCompare.compare(contentId, templateId, rev1, rev2);
+  }
+
+  /**
+   * Live revision compare: field + slot diffs plus the assembler render URL for each revision. The
+   * preview URL uses the same request-root path as {@link #previewLocation}. Item existence (404)
+   * is checked before the read assignment (403), the same rule as {@code
+   * PSItemService.compareRevisions}.
+   */
+  static AssemblyRevisionCompare liveRevisionCompare(
+      String requestRoot, int contentId, int templateId, int rev1, int rev2) {
+    return revisionCompareWith(
+        requestRoot,
+        contentId,
+        templateId,
+        rev1,
+        rev2,
+        AssemblyAdaptor::liveItemExists,
+        AssemblyAdaptor::liveCanRead);
+  }
+
+  /** Package-visible for unit tests: existence / read-assignment lookups are injected. */
+  static AssemblyRevisionCompare revisionCompareWith(
+      String requestRoot,
+      int contentId,
+      int templateId,
+      int rev1,
+      int rev2,
+      ItemExists itemExists,
+      ReadAssignment readAssignment) {
+    return revisionCompareWith(
+        requestRoot,
+        contentId,
+        templateId,
+        rev1,
+        rev2,
+        itemExists,
+        readAssignment,
+        AssemblyAdaptor::buildCompare);
+  }
+
+  /** Package-visible for unit tests: the compare payload builder is injected too. */
+  static AssemblyRevisionCompare revisionCompareWith(
+      String requestRoot,
+      int contentId,
+      int templateId,
+      int rev1,
+      int rev2,
+      ItemExists itemExists,
+      ReadAssignment readAssignment,
+      CompareBuilder compareBuilder) {
+    if (!itemExists.exists(contentId)) {
+      throw new WebApplicationException("Item not found.", 404);
+    }
+    if (!readAssignment.canRead(contentId)) {
+      throw new WebApplicationException("Not authorized to compare this item.", 403);
+    }
+    return compareBuilder.build(requestRoot, contentId, templateId, rev1, rev2);
+  }
+
+  /** Production payload builder: request-root preview URLs plus the revision compare. */
+  static AssemblyRevisionCompare buildCompare(
+      String requestRoot, int contentId, int templateId, int rev1, int rev2) {
+    AssemblyRevisionCompareBuilder builder =
+        new AssemblyRevisionCompareBuilder(
+            (id, template, revision) -> buildPreviewUrl(requestRoot, id, template, revision));
+    return builder.compare(contentId, templateId, rev1, rev2);
+  }
+
+  /** Missing items are 404, not 403 — existence is checked before the read assignment. */
+  static boolean liveItemExists(int contentId) {
+    try {
+      PSComponentSummary sum =
+          PSCmsObjectMgrLocator.getObjectManager().loadComponentSummary(contentId);
+      return sum != null;
+    } catch (RuntimeException e) {
+      log.debug("Item lookup failed for {}: {}", contentId, e.toString());
+      return false;
+    }
+  }
+
+  /** False when the caller has no read assignment on the item (mirrors the Explorer compare). */
+  static boolean liveCanRead(int contentId) {
+    try {
+      IPSGuid guid =
+          PSGuidManagerLocator.getGuidMgr().makeGuid(contentId, PSTypeEnum.LEGACY_CONTENT);
+      List<PSAssignmentTypeEnum> types =
+          PSSystemServiceLocator.getSystemService()
+              .getContentAssignmentTypes(java.util.List.of(guid));
+      return types != null && !types.isEmpty() && types.get(0) != PSAssignmentTypeEnum.NONE;
+    } catch (Exception e) {
+      log.debug("Read assignment check failed for {}: {}", contentId, e.toString());
+      return false;
+    }
   }
 
   @Override
@@ -188,6 +313,27 @@ public class AssemblyAdaptor implements IAssemblyAdaptor {
   @FunctionalInterface
   interface RevisionLookup {
     Integer currentRevision(int contentId);
+  }
+
+  @FunctionalInterface
+  interface RevisionCompare {
+    AssemblyRevisionCompare compare(int contentId, int templateId, int rev1, int rev2);
+  }
+
+  @FunctionalInterface
+  interface ItemExists {
+    boolean exists(int contentId);
+  }
+
+  @FunctionalInterface
+  interface ReadAssignment {
+    boolean canRead(int contentId);
+  }
+
+  @FunctionalInterface
+  interface CompareBuilder {
+    AssemblyRevisionCompare build(
+        String requestRoot, int contentId, int templateId, int rev1, int rev2);
   }
 
   @FunctionalInterface

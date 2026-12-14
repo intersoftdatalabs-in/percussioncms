@@ -18,10 +18,15 @@
 package com.percussion.apibridge;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import com.percussion.rest.assembly.AssemblyRevisionCompare;
 import com.percussion.rest.assembly.PreviewLocation;
+import jakarta.ws.rs.WebApplicationException;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -89,5 +94,84 @@ class AssemblyAdaptorTest {
         new AssemblyAdaptor("", id -> 1, () -> {}, () -> called[0] = true);
     adaptor.resetNavigation();
     assertTrue(called[0]);
+  }
+
+  @Test
+  void revisionCompareWith_missingItemIs404BeforeReadAssignment() {
+    boolean[] readChecked = {false};
+    WebApplicationException ex =
+        assertThrows(
+            WebApplicationException.class,
+            () ->
+                AssemblyAdaptor.revisionCompareWith(
+                    "",
+                    10,
+                    20,
+                    1,
+                    2,
+                    id -> false,
+                    id -> {
+                      readChecked[0] = true;
+                      return true;
+                    }));
+    assertEquals(404, ex.getResponse().getStatus());
+    assertFalse(readChecked[0], "read assignment must not run when the item is missing");
+  }
+
+  @Test
+  void revisionCompareWith_noReadAssignmentIs403() {
+    WebApplicationException ex =
+        assertThrows(
+            WebApplicationException.class,
+            () ->
+                AssemblyAdaptor.revisionCompareWith(
+                    "", 10, 20, 1, 2, id -> true, id -> false));
+    assertEquals(403, ex.getResponse().getStatus());
+  }
+
+  @Test
+  void revisionCompareWith_authorizedItemReachesTheBuilder() {
+    AssemblyRevisionCompare payload = new AssemblyRevisionCompare();
+    AssemblyRevisionCompare out =
+        AssemblyAdaptor.revisionCompareWith(
+            "",
+            10,
+            20,
+            1,
+            2,
+            id -> true,
+            id -> true,
+            (root, contentId, templateId, rev1, rev2) -> {
+              assertEquals(10, contentId);
+              assertEquals(20, templateId);
+              assertEquals(1, rev1);
+              assertEquals(2, rev2);
+              return payload;
+            });
+    assertSame(payload, out);
+  }
+
+  @Test
+  void revisionCompare_delegatesToComparer() {
+    int[] seen = new int[4];
+    AssemblyAdaptor adaptor =
+        new AssemblyAdaptor(
+            "",
+            id -> 1,
+            () -> {},
+            () -> {},
+            (contentId, templateId, rev1, rev2) -> {
+              seen[0] = contentId;
+              seen[1] = templateId;
+              seen[2] = rev1;
+              seen[3] = rev2;
+              return new AssemblyRevisionCompare();
+            });
+    AssemblyRevisionCompare out = adaptor.revisionCompare(10, 20, 1, 2);
+    assertTrue(out != null);
+    assertEquals(10, seen[0]);
+    assertEquals(20, seen[1]);
+    assertEquals(1, seen[2]);
+    assertEquals(2, seen[3]);
   }
 }

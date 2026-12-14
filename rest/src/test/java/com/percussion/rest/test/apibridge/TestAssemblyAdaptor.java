@@ -17,6 +17,7 @@
 
 package com.percussion.rest.test.apibridge;
 
+import com.percussion.rest.assembly.AssemblyRevisionCompare;
 import com.percussion.rest.assembly.IAssemblyAdaptor;
 import com.percussion.rest.assembly.PreviewLocation;
 import org.springframework.context.annotation.Lazy;
@@ -29,6 +30,12 @@ public class TestAssemblyAdaptor implements IAssemblyAdaptor {
 
   @Override
   public PreviewLocation previewLocation(int contentId, int templateId, Integer revision) {
+    return null;
+  }
+
+  @Override
+  public AssemblyRevisionCompare revisionCompare(
+      int contentId, int templateId, int rev1, int rev2) {
     return null;
   }
 

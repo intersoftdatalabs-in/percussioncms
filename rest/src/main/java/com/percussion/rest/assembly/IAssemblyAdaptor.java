@@ -31,6 +31,18 @@ public interface IAssemblyAdaptor {
   PreviewLocation previewLocation(int contentId, int templateId, Integer revision);
 
   /**
+   * Compare two revisions of an assembled page: field values, slot contents, and the assembler
+   * render URL for each revision.
+   *
+   * @param contentId content item id
+   * @param templateId assembly template id
+   * @param rev1 left revision
+   * @param rev2 right revision
+   * @return compare result, or {@code null} if the item, template, or a revision is not found
+   */
+  AssemblyRevisionCompare revisionCompare(int contentId, int templateId, int rev1, int rev2);
+
+  /**
    * Flush assembler pages. Empty keys flush all assembler pages (same as {@code
    * PSExitFlushAssemblerCache} with omitted keys).
    */

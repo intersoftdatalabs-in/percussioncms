@@ -20,8 +20,10 @@ package com.percussion.rest.assembly;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -140,6 +142,64 @@ public class AssemblyResourceTest {
     AssemblyResource bare = new AssemblyResource();
     WebApplicationException ex =
         assertThrows(WebApplicationException.class, () -> bare.navReset());
+    assertEquals(503, ex.getResponse().getStatus());
+  }
+
+  @Test
+  public void revisionCompareDelegatesToAdaptor() {
+    AssemblyRevisionCompare compare = new AssemblyRevisionCompare();
+    compare.setContentId(7);
+    compare.setTemplateId(9);
+    compare.setRev1(1);
+    compare.setRev2(2);
+    when(adaptor.revisionCompare(7, 9, 1, 2)).thenReturn(compare);
+    AssemblyRevisionCompare out = resource.revisionCompare(7, 9, 1, 2);
+    assertSame(compare, out);
+    verify(adaptor).revisionCompare(7, 9, 1, 2);
+  }
+
+  @Test
+  public void revisionCompareMissingIdsReturn400() {
+    for (Runnable call :
+        new Runnable[] {
+          () -> resource.revisionCompare(null, 9, 1, 2),
+          () -> resource.revisionCompare(7, null, 1, 2),
+          () -> resource.revisionCompare(7, 9, null, 2),
+          () -> resource.revisionCompare(7, 9, 1, null),
+          () -> resource.revisionCompare(0, 9, 1, 2),
+          () -> resource.revisionCompare(7, 0, 1, 2),
+          () -> resource.revisionCompare(7, 9, 0, 2),
+          () -> resource.revisionCompare(7, 9, 1, 0)
+        }) {
+      WebApplicationException ex = assertThrows(WebApplicationException.class, call::run);
+      assertEquals(400, ex.getResponse().getStatus());
+    }
+    verify(adaptor, never()).revisionCompare(anyInt(), anyInt(), anyInt(), anyInt());
+  }
+
+  @Test
+  public void revisionCompareMissingItemReturns404() {
+    when(adaptor.revisionCompare(9, 2, 1, 2)).thenReturn(null);
+    WebApplicationException ex =
+        assertThrows(WebApplicationException.class, () -> resource.revisionCompare(9, 2, 1, 2));
+    assertEquals(404, ex.getResponse().getStatus());
+  }
+
+  @Test
+  public void revisionCompareFailureIs500() {
+    IllegalStateException boom = new IllegalStateException("boom");
+    when(adaptor.revisionCompare(1, 2, 1, 2)).thenThrow(boom);
+    WebApplicationException ex =
+        assertThrows(WebApplicationException.class, () -> resource.revisionCompare(1, 2, 1, 2));
+    assertEquals(500, ex.getResponse().getStatus());
+    assertSame(boom, ex.getCause());
+  }
+
+  @Test
+  public void revisionCompareMissingAdaptorReturns503() {
+    AssemblyResource bare = new AssemblyResource();
+    WebApplicationException ex =
+        assertThrows(WebApplicationException.class, () -> bare.revisionCompare(1, 2, 1, 2));
     assertEquals(503, ex.getResponse().getStatus());
   }
 }

@@ -54,6 +54,9 @@ export interface ParsedSpaEntry {
   contentId?: string;
   /** Active Assembly page/snippet template id (query contract). */
   templateId?: string;
+  /** Revision pair for the Assembly Compare view ({@code mode=compare}). */
+  rev1?: string;
+  rev2?: string;
   /** Content Editor mode ({@code edit} or {@code view}). */
   mode?: string;
 }
@@ -206,15 +209,32 @@ function buildExplorerEntry(src: EntryFieldSource): ParsedSpaEntry {
 function buildAssemblyEntry(src: EntryFieldSource): ParsedSpaEntry {
   const contentId = normalizeId(src.params.get("contentId"));
   const templateId = normalizeId(src.params.get("templateId"));
+  const mode = normalizeId(src.params.get("mode"));
+  const rev1 = normalizeId(src.params.get("rev1"));
+  const rev2 = normalizeId(src.params.get("rev2"));
   const qs = new URLSearchParams();
   if (contentId) qs.set("contentId", contentId);
   if (templateId) qs.set("templateId", templateId);
+  if (mode) qs.set("mode", mode);
+  if (revealsCompareRevision(rev1)) qs.set("rev1", rev1);
+  if (revealsCompareRevision(rev2)) qs.set("rev2", rev2);
   return {
     entry: "assembly",
     contentId,
     templateId,
+    mode,
+    rev1: revealsCompareRevision(rev1) ? rev1 : undefined,
+    rev2: revealsCompareRevision(rev2) ? rev2 : undefined,
     clientPath: withQueryString("/assembly", qs),
   };
+}
+
+/** Revision ids are positive integers; anything else is dropped, not guessed. */
+function revealsCompareRevision(value: string | undefined): value is string {
+  if (value == null) {
+    return false;
+  }
+  return /^[0-9]+$/.test(value) && Number(value) > 0;
 }
 
 function buildEditorEntry(src: EntryFieldSource): ParsedSpaEntry {
@@ -290,6 +310,8 @@ export function toSpaEntryUrl(parsed: ParsedSpaEntry): string {
   if (parsed.contentId) params.set("contentId", parsed.contentId);
   if (parsed.templateId) params.set("templateId", parsed.templateId);
   if (parsed.mode) params.set("mode", parsed.mode);
+  if (parsed.rev1) params.set("rev1", parsed.rev1);
+  if (parsed.rev2) params.set("rev2", parsed.rev2);
   return `/cm/app/spa.jsp?${params.toString()}`;
 }
 

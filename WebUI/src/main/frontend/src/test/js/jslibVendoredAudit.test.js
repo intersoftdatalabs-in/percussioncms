@@ -1041,16 +1041,29 @@ describe("jslib vendored-JS slice-1 audit (issue #7165)", () => {
     expect(head, "retained htmldiff lost its MIT grant").toMatch(
       /Permission is hereby granted/,
     );
+    // #8117 retired the compare.jsp htmldiff window: compare.jsp now only
+    // redirects to the React Assembly Compare view, so the remaining live
+    // consumer is includes/common_js.jsp (plus static-bundles.json below).
     for (const tree of ["app", "pages/app"]) {
-      for (const jspRel of ["compare.jsp", "includes/common_js.jsp"]) {
-        const content = fs.readFileSync(
-          path.join(WEBAPP_CM, tree, jspRel),
-          "utf8",
-        );
-        expect(content, `${tree}/${jspRel} lost htmldiff`).toContain(
-          "widgets/htmldiff.js",
-        );
-      }
+      const common = fs.readFileSync(
+        path.join(WEBAPP_CM, tree, "includes", "common_js.jsp"),
+        "utf8",
+      );
+      expect(common, `${tree}/includes/common_js.jsp lost htmldiff`).toContain(
+        "widgets/htmldiff.js",
+      );
+      const compare = fs.readFileSync(
+        path.join(WEBAPP_CM, tree, "compare.jsp"),
+        "utf8",
+      );
+      expect(
+        compare,
+        `${tree}/compare.jsp should be the #8117 SPA redirect`,
+      ).toContain("spa.jsp?entry=assembly&mode=compare");
+      expect(
+        compare,
+        `${tree}/compare.jsp must not load the retired htmldiff window`,
+      ).not.toContain("widgets/htmldiff.js");
     }
     expect(
       fs.readFileSync(
