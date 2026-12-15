@@ -52,6 +52,14 @@ import {
   fetchPreviewLocation,
   type PreviewLocation,
 } from "../api/contentExplorer/assemblyApi";
+import { isApiError } from "../api/client";
+import {
+  checkInItem,
+  checkOutItem,
+  getItemWorkflowTransitions,
+  transitionItem,
+  type ItemStateTransition,
+} from "../api/contentExplorer/itemWorkflowApi";
 import {
   addSlotRelationship,
   changeSlotTemplateSlot,
@@ -78,6 +86,11 @@ import {
   saveItemEditorFields,
   type ItemEditorFields,
 } from "../editor/itemFieldsApi";
+import { openEditorHost } from "../editor/openEditorHost";
+import {
+  triggerRequiresComment,
+  workflowCommentContainsNul,
+} from "../editor/editorWorkflow";
 import { classifyEditorControl } from "../editor/controlKinds";
 import { keywordChoicesForField } from "../editor/widgets/KeywordFieldWidget";
 import { message } from "../i18n/message";
@@ -147,6 +160,9 @@ export interface AssemblyTemplateOption {
   label: string;
 }
 
+/** Drag payload for reordering a slot relationship on the assembly canvas. */
+export const SLOT_ITEM_DRAG_MIME = "application/x-perc-assembly-slot-item";
+
 function defaultLoadKeywords(): Promise<KeywordSummary[]> {
   return listKeywords(true);
 }
@@ -174,12 +190,16 @@ export interface AssemblyHostProps {
   loadType?: (typeName: string) => Promise<{ fields?: ContentTypeFieldSummary[] }>;
   loadKeywords?: () => Promise<KeywordSummary[]>;
   getPreviewDocument?: (frame: HTMLIFrameElement | null) => Document | null;
-  /** Test seam: open the React editor host after create. */
+  /** Test seam: open the React editor host after create or Edit item. */
   openWindow?: (
     url: string,
     target?: string,
     features?: string,
   ) => Window | null;
+  loadTransitions?: (itemId: string) => Promise<ItemStateTransition>;
+  checkOutPage?: (itemId: string) => Promise<void>;
+  checkInPage?: (itemId: string) => Promise<void>;
+  runWorkflowTransition?: typeof transitionItem;
 }
 
 export function templateOptionsFromMenus(
@@ -293,6 +313,10 @@ export function AssemblyHost({
   loadKeywords = defaultLoadKeywords,
   getPreviewDocument = previewDocumentFromFrame,
   openWindow,
+  loadTransitions = getItemWorkflowTransitions,
+  checkOutPage = checkOutItem,
+  checkInPage = checkInItem,
+  runWorkflowTransition = transitionItem,
 }: AssemblyHostProps = {}): React.ReactElement {
   const [params] = useSearchParams();
   const contentId = parsePositiveInt(params.get("contentId"));
@@ -309,6 +333,18 @@ export function AssemblyHost({
   const [selectedSlotId, setSelectedSlotId] = useState<number | null>(null);
   const [selectedRelId, setSelectedRelId] = useState<number | null>(null);
   const [slotNotice, setSlotNotice] = useState<string | null>(null);
+  const [workflowState, setWorkflowState] = useState<ItemStateTransition | null>(
+    null,
+  );
+  const [workflowLoading, setWorkflowLoading] = useState(false);
+  const [workflowRunning, setWorkflowRunning] = useState(false);
+  const [workflowComment, setWorkflowComment] = useState("");
+  const [workflowNotice, setWorkflowNotice] = useState<string | null>(null);
+  const [workflowNoticeRole, setWorkflowNoticeRole] = useState<
+    "status" | "alert"
+  >("status");
+  const [dragRelId, setDragRelId] = useState<number | null>(null);
+  const [dragOverRelId, setDragOverRelId] = useState<number | null>(null);
   const [dialog, setDialog] = useState<
     null | "add" | "create" | "change"
   >(null);
@@ -335,6 +371,8 @@ export function AssemblyHost({
   const slotTemplatePickerRef = useRef<SlotTemplateSlotPickerSession | null>(
     null,
   );
+  /** HTML5 drag source survives the drag events even when a test has no DataTransfer. */
+  const dragRelIdRef = useRef<number | null>(null);
 
   useEffect(() => {
     document.title = message(ASSEMBLY_MSG.TITLE);
@@ -644,6 +682,48 @@ export function AssemblyHost({
     void refreshCanvas();
   }, [refreshCanvas]);
 
+  const reloadWorkflowState = useCallback(async () => {
+    if (contentId == null) {
+      setWorkflowState(null);
+      return;
+    }
+    setWorkflowLoading(true);
+    try {
+      const state = await loadTransitions(String(contentId));
+      setWorkflowState(state);
+    } catch {
+      setWorkflowState(null);
+      setWorkflowNoticeRole("alert");
+      setWorkflowNotice(message(ASSEMBLY_MSG.WORKFLOW_LOAD_FAILED));
+    } finally {
+      setWorkflowLoading(false);
+    }
+  }, [contentId, loadTransitions]);
+
+  useEffect(() => {
+    void reloadWorkflowState();
+  }, [reloadWorkflowState]);
+
+  const refreshPageState = useCallback(async () => {
+    if (contentId == null) {
+      return;
+    }
+    const id = String(contentId);
+    const [stateResult, fieldsResult] = await Promise.allSettled([
+      loadTransitions(id),
+      loadFields(id),
+    ]);
+    if (stateResult.status === "fulfilled") {
+      setWorkflowState(stateResult.value);
+    } else {
+      setWorkflowNoticeRole("alert");
+      setWorkflowNotice(message(ASSEMBLY_MSG.WORKFLOW_LOAD_FAILED));
+    }
+    if (fieldsResult.status === "fulfilled") {
+      setFieldPayload(fieldsResult.value);
+    }
+  }, [contentId, loadTransitions, loadFields]);
+
   const selectedSlot = canvas?.slots.find((s) => s.slotId === selectedSlotId) ?? null;
   const selectedSlotItem =
     selectedSlot?.items.find((i) => i.relationshipId === selectedRelId) ?? null;
@@ -759,6 +839,181 @@ export function AssemblyHost({
       );
     } catch {
       setSlotNotice(message(ASSEMBLY_MSG.SLOT_PREVIEW_FAILED));
+    }
+  }
+
+  async function runEditSlotItem(): Promise<void> {
+    setSlotNotice(null);
+    if (selectedSlotItem == null) {
+      setSlotNotice(message(ASSEMBLY_MSG.SLOT_NEEDS_ITEM));
+      return;
+    }
+    const opened = await openEditorHost(
+      { id: selectedSlotItem.dependentId, mode: "edit" },
+      { openWindow },
+    );
+    if (!opened) {
+      setSlotNotice(message(ASSEMBLY_MSG.SLOT_EDIT_FAILED));
+    }
+  }
+
+  function beginSlotItemDrag(
+    event: React.DragEvent<HTMLButtonElement>,
+    relationshipId: number,
+  ): void {
+    dragRelIdRef.current = relationshipId;
+    setDragRelId(relationshipId);
+    try {
+      event.dataTransfer.setData(SLOT_ITEM_DRAG_MIME, String(relationshipId));
+      event.dataTransfer.setData("text/plain", String(relationshipId));
+      event.dataTransfer.effectAllowed = "move";
+    } catch {
+      // DataTransfer is absent in some test/browser gestures; the ref keeps the source.
+    }
+  }
+
+  function slotItemDragId(event: React.DragEvent): number | null {
+    let raw = "";
+    try {
+      raw =
+        event.dataTransfer?.getData(SLOT_ITEM_DRAG_MIME) ||
+        event.dataTransfer?.getData("text/plain") ||
+        "";
+    } catch {
+      raw = "";
+    }
+    const parsed = parsePositiveInt(raw) ?? dragRelIdRef.current;
+    return parsed != null && parsed > 0 ? parsed : null;
+  }
+
+  async function handleSlotItemDrop(
+    event: React.DragEvent<HTMLButtonElement>,
+    targetRelationshipId: number,
+  ): Promise<void> {
+    event.preventDefault();
+    event.stopPropagation();
+    const draggedId = slotItemDragId(event);
+    dragRelIdRef.current = null;
+    setDragRelId(null);
+    setDragOverRelId(null);
+    if (
+      draggedId == null ||
+      draggedId === targetRelationshipId ||
+      selectedSlot == null
+    ) {
+      return;
+    }
+    const targetIndex = selectedSlot.items.findIndex(
+      (item) => item.relationshipId === targetRelationshipId,
+    );
+    if (targetIndex < 0) {
+      return;
+    }
+    setSlotNotice(null);
+    try {
+      await moveSlotRel(draggedId, "INDEX", targetIndex);
+      setSelectedRelId(draggedId);
+      await refreshCanvas();
+    } catch {
+      setSlotNotice(message(ASSEMBLY_MSG.SLOT_FAILED));
+    }
+  }
+
+  async function runCheckOut(): Promise<void> {
+    if (contentId == null || workflowRunning) {
+      return;
+    }
+    setWorkflowRunning(true);
+    setWorkflowNotice(null);
+    setWorkflowNoticeRole("status");
+    try {
+      await checkOutPage(String(contentId));
+      await refreshPageState();
+      setWorkflowNotice(message(ASSEMBLY_MSG.CHECKOUT_DONE));
+    } catch (err) {
+      setWorkflowNoticeRole("alert");
+      setWorkflowNotice(
+        message(
+          isApiError(err) && err.status === 409
+            ? ASSEMBLY_MSG.CHECKOUT_CONFLICT
+            : ASSEMBLY_MSG.CHECKOUT_FAILED,
+        ),
+      );
+    } finally {
+      setWorkflowRunning(false);
+    }
+  }
+
+  async function runCheckIn(): Promise<void> {
+    if (contentId == null || workflowRunning) {
+      return;
+    }
+    setWorkflowRunning(true);
+    setWorkflowNotice(null);
+    setWorkflowNoticeRole("status");
+    try {
+      await checkInPage(String(contentId));
+      await refreshPageState();
+      setWorkflowNotice(message(ASSEMBLY_MSG.CHECKIN_DONE));
+    } catch (err) {
+      setWorkflowNoticeRole("alert");
+      setWorkflowNotice(
+        message(
+          isApiError(err) && err.status === 409
+            ? ASSEMBLY_MSG.CHECKIN_CONFLICT
+            : ASSEMBLY_MSG.CHECKIN_FAILED,
+        ),
+      );
+    } finally {
+      setWorkflowRunning(false);
+    }
+  }
+
+  async function runWorkflowTransitionEditor(trigger: string): Promise<void> {
+    if (contentId == null || workflowRunning) {
+      return;
+    }
+    const comment = workflowComment;
+    if (workflowCommentContainsNul(comment)) {
+      setWorkflowNoticeRole("alert");
+      setWorkflowNotice(message(ASSEMBLY_MSG.WORKFLOW_COMMENT_NUL));
+      return;
+    }
+    if (
+      triggerRequiresComment(trigger, workflowState?.commentRequiredTriggers) &&
+      !comment.trim()
+    ) {
+      setWorkflowNoticeRole("alert");
+      setWorkflowNotice(message(ASSEMBLY_MSG.WORKFLOW_COMMENT_REQUIRED));
+      return;
+    }
+    setWorkflowRunning(true);
+    setWorkflowNotice(null);
+    setWorkflowNoticeRole("status");
+    try {
+      await runWorkflowTransition(String(contentId), trigger, comment);
+      setWorkflowComment("");
+      await refreshPageState();
+      setWorkflowNotice(message(ASSEMBLY_MSG.WORKFLOW_DONE));
+    } catch {
+      setWorkflowNoticeRole("alert");
+      setWorkflowNotice(message(ASSEMBLY_MSG.WORKFLOW_FAILED));
+    } finally {
+      setWorkflowRunning(false);
+    }
+  }
+
+  async function runRefreshPageState(): Promise<void> {
+    if (contentId == null) {
+      return;
+    }
+    setWorkflowLoading(true);
+    setWorkflowNotice(null);
+    setWorkflowNoticeRole("status");
+    try {
+      await refreshPageState();
+    } finally {
+      setWorkflowLoading(false);
     }
   }
 
@@ -1122,6 +1377,112 @@ export function AssemblyHost({
           {message(ASSEMBLY_MSG.CLOSE)}
         </button>
       </header>
+      <div
+        className={styles.workflowBar}
+        data-testid="assembly-workflow-bar"
+        role="group"
+        aria-label={message(ASSEMBLY_MSG.WORKFLOW_BAR)}
+      >
+        <span className={styles.label}>
+          {message(ASSEMBLY_MSG.WORKFLOW_STATE)}
+        </span>
+        {workflowState?.stateName ? (
+          <span
+            className={styles.workflowState}
+            data-testid="assembly-workflow-state"
+          >
+            {workflowState.stateName}
+          </span>
+        ) : workflowLoading ? (
+          <span data-testid="assembly-workflow-loading">
+            {message(ASSEMBLY_MSG.WORKFLOW_LOADING)}
+          </span>
+        ) : null}
+        <span className={styles.meta} data-testid="assembly-checkout-owner">
+          {fieldPayload?.checkoutUser?.trim()
+            ? `${message(ASSEMBLY_MSG.CHECKOUT_OWNER)} ${fieldPayload.checkoutUser.trim()}`
+            : message(ASSEMBLY_MSG.CHECKOUT_NONE)}
+        </span>
+        <button
+          type="button"
+          className={styles.slotBtn}
+          data-testid="assembly-checkout"
+          disabled={contentId == null || workflowRunning}
+          onClick={() => void runCheckOut()}
+        >
+          {message(ASSEMBLY_MSG.CHECKOUT_ACTION)}
+        </button>
+        <button
+          type="button"
+          className={styles.slotBtn}
+          data-testid="assembly-checkin"
+          disabled={contentId == null || workflowRunning}
+          onClick={() => void runCheckIn()}
+        >
+          {message(ASSEMBLY_MSG.CHECKIN_ACTION)}
+        </button>
+        <button
+          type="button"
+          className={styles.slotBtn}
+          data-testid="assembly-workflow-refresh"
+          disabled={contentId == null || workflowLoading}
+          onClick={() => void runRefreshPageState()}
+        >
+          {message(ASSEMBLY_MSG.WORKFLOW_REFRESH)}
+        </button>
+        {(workflowState?.transitionTriggers ?? []).map((trigger) => {
+          const commentRequired = triggerRequiresComment(
+            trigger,
+            workflowState?.commentRequiredTriggers,
+          );
+          return (
+            <button
+              key={trigger}
+              type="button"
+              className={styles.slotBtn}
+              data-testid={`assembly-workflow-trigger-${trigger}`}
+              data-comment-required={commentRequired ? "true" : "false"}
+              disabled={workflowRunning}
+              onClick={() => void runWorkflowTransitionEditor(trigger)}
+            >
+              {trigger}
+              {commentRequired
+                ? ` (${message(ASSEMBLY_MSG.WORKFLOW_REQUIRES_COMMENT)})`
+                : null}
+            </button>
+          );
+        })}
+        {contentId != null &&
+        !workflowLoading &&
+        (workflowState?.transitionTriggers ?? []).length === 0 ? (
+          <span data-testid="assembly-workflow-empty">
+            {message(ASSEMBLY_MSG.WORKFLOW_EMPTY)}
+          </span>
+        ) : null}
+        {(workflowState?.transitionTriggers ?? []).length > 0 ? (
+          <label className={styles.workflowComment}>
+            <span className={styles.label}>
+              {message(ASSEMBLY_MSG.WORKFLOW_COMMENT)}
+            </span>
+            <textarea
+              className={styles.fieldEdit}
+              rows={1}
+              data-testid="assembly-workflow-comment"
+              value={workflowComment}
+              disabled={workflowRunning}
+              onChange={(event) => setWorkflowComment(event.target.value)}
+            />
+          </label>
+        ) : null}
+        {workflowNotice ? (
+          <span
+            role={workflowNoticeRole}
+            data-testid="assembly-workflow-notice"
+          >
+            {workflowNotice}
+          </span>
+        ) : null}
+      </div>
       <div className={styles.slotBar} data-testid="assembly-slot-bar">
         <span className={styles.label}>{message(ASSEMBLY_MSG.SLOTS)}</span>
         {canvas == null || canvas.slots.length === 0 ? (
@@ -1155,6 +1516,47 @@ export function AssemblyHost({
                 className={styles.itemChip}
                 data-testid={`assembly-slot-item-${item.relationshipId}`}
                 data-selected={selectedRelId === item.relationshipId ? "true" : "false"}
+                data-dragging={
+                  dragRelId === item.relationshipId ? "true" : undefined
+                }
+                data-drop-target={
+                  dragOverRelId === item.relationshipId ? "true" : undefined
+                }
+                draggable={selectedSlot.items.length > 1}
+                title={
+                  selectedSlot.items.length > 1
+                    ? message(ASSEMBLY_MSG.SLOT_DRAG_HINT)
+                    : undefined
+                }
+                onDragStart={(event) =>
+                  beginSlotItemDrag(event, item.relationshipId)
+                }
+                onDragOver={(event) => {
+                  if (!selectedSlot.items.some((row) => row.relationshipId === dragRelIdRef.current)) {
+                    return;
+                  }
+                  event.preventDefault();
+                  event.stopPropagation();
+                  try {
+                    event.dataTransfer.dropEffect = "move";
+                  } catch {
+                    // Drop effect is best-effort feedback only.
+                  }
+                  setDragOverRelId(item.relationshipId);
+                }}
+                onDragLeave={() =>
+                  setDragOverRelId((current) =>
+                    current === item.relationshipId ? null : current,
+                  )
+                }
+                onDragEnd={() => {
+                  dragRelIdRef.current = null;
+                  setDragRelId(null);
+                  setDragOverRelId(null);
+                }}
+                onDrop={(event) =>
+                  void handleSlotItemDrop(event, item.relationshipId)
+                }
                 onClick={() => setSelectedRelId(item.relationshipId)}
               >
                 {message(ASSEMBLY_MSG.SLOT_ITEM)} {item.dependentId}
@@ -1180,6 +1582,20 @@ export function AssemblyHost({
             onClick={() => void runSlotAction("Slot_Create")}
           >
             {message(ASSEMBLY_MSG.SLOT_CREATE)}
+          </button>
+          <button
+            type="button"
+            className={styles.slotBtn}
+            data-testid="assembly-slot-edit"
+            disabled={selectedSlotItem == null}
+            aria-label={
+              selectedSlotItem != null
+                ? `${message(ASSEMBLY_MSG.SLOT_EDIT)} ${selectedSlotItem.dependentId}`
+                : undefined
+            }
+            onClick={() => void runEditSlotItem()}
+          >
+            {message(ASSEMBLY_MSG.SLOT_EDIT)}
           </button>
           <button
             type="button"

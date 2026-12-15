@@ -43,6 +43,79 @@ test.describe("modern React Active Assembly — preview host", () => {
     // Login + assembly slot chrome; 60s leaves room after login surface wait.
     test.setTimeout(60_000);
     await loginAsAdmin(page);
+    // Page workflow/check-out chrome reads getTransitions on mount; keep the
+    // surface self-contained when the H2 fixture item has no workflow row.
+    await page.route(
+      "**/services/itemmanagement/workflow/getTransitions/**",
+      async (route) => {
+        await route.fulfill({
+          status: 200,
+          contentType: "application/json",
+          body: JSON.stringify({
+            ItemStateTransition: {
+              itemId: "42",
+              stateName: "Draft",
+              transitionTriggers: ["Approve"],
+              commentRequiredTriggers: [],
+              assigneeRequiredTriggers: [],
+            },
+          }),
+        });
+      },
+    );
+    // Default page template so the new authoring tests do not depend on the
+    // H2 fixture catalog. Tests that exercise a denied/mismatched template
+    // register their own route afterwards (last route wins).
+    await page.route("**/services/actions/find/templates/**", async (route) => {
+      await route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({
+          ActionMenuList: [
+            {
+              name: "rffPgGeneric",
+              label: "Generic Page",
+              url: "../assembler/render?sys_template=7",
+              sortRank: 0,
+              type: "MENUITEM",
+            },
+          ],
+        }),
+      });
+    });
+    // The fixture ids (42/7) are not real H2 items; keep the assembly host
+    // check-out/field probes mocked in every test so a 404 item never writes
+    // an ERROR to server.log during the surface run.
+    await page.route("**/rest/editor/items/**/checkout", async (route) => {
+      await route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: "{}",
+      });
+    });
+    await page.route("**/itemmanagement/item/fields/**", async (route) => {
+      await route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({
+          contentId: "42",
+          contentType: "percPage",
+          name: "Home",
+          checkoutUser: "Admin",
+          fields: [{ name: "sys_title", value: "Home" }],
+        }),
+      });
+    });
+    await page.route("**/services/contenttypes/**", async (route) => {
+      await route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({
+          name: "percPage",
+          fields: [{ name: "sys_title", label: "Title", control: "sys_EditBox" }],
+        }),
+      });
+    });
   });
 
   test(
@@ -1079,6 +1152,483 @@ test.describe("modern React Active Assembly — preview host", () => {
         (t) => !/favicon|ResizeObserver|net::ERR|Failed to load resource/i.test(t),
       );
       expect(serious, `JS console errors: ${serious.join(" | ")}`).toEqual([]);
+    },
+  );
+
+  test(
+    "selected slot item opens in the React Content Editor host",
+    { tag: ["@explorer-active-assembly", "@explorer", "@aa-authoring"] },
+    async ({ page }) => {
+      const blocked = [];
+      page.on("request", (req) => {
+        const u = req.url();
+        if (
+          u.includes("sys_cxItemAssembly") ||
+          u.includes("itemassembly.html") ||
+          u.includes("variantlistwithslots.html") ||
+          u.includes("editAsset.jsp") ||
+          /[?&]view=editor\b/.test(u)
+        ) {
+          blocked.push(u);
+        }
+      });
+      await page.route("**/services/actions/find/templates/**", async (route) => {
+        await route.fulfill({
+          status: 200,
+          contentType: "application/json",
+          body: JSON.stringify({
+            ActionMenuList: [
+              {
+                name: "rffPgGeneric",
+                label: "Generic Page",
+                url: "../assembler/render?sys_template=7",
+                sortRank: 0,
+                type: "MENUITEM",
+              },
+            ],
+          }),
+        });
+      });
+      await page.route("**/services/assembly/preview-location**", async (route) => {
+        await route.fulfill({
+          status: 200,
+          contentType: "application/json",
+          body: JSON.stringify({
+            previewUrl: "/assembler/render?sys_contentid=42&sys_template=7",
+            contentId: 42,
+            templateId: 7,
+            revision: 1,
+          }),
+        });
+      });
+      await page.route("**/services/assembly/slot-relationships/canvas**", async (route) => {
+        await route.fulfill({
+          status: 200,
+          contentType: "application/json",
+          body: JSON.stringify({
+            ownerId: 42,
+            templateId: 7,
+            slots: [
+              {
+                slotId: 3,
+                name: "sidebar",
+                label: "Sidebar",
+                items: [
+                  {
+                    relationshipId: 88,
+                    ownerId: 42,
+                    dependentId: 7,
+                    slotId: 3,
+                    templateId: 4,
+                    sortRank: 0,
+                  },
+                ],
+              },
+            ],
+          }),
+        });
+      });
+      await page.route("**/assembler/render**", async (route) => {
+        await route.fulfill({
+          status: 200,
+          contentType: "text/html",
+          body: "<html><body>preview</body></html>",
+        });
+      });
+      await page.route("**/rest/editor/items/**/checkout", async (route) => {
+        await route.fulfill({
+          status: 200,
+          contentType: "application/json",
+          body: "{}",
+        });
+      });
+      await page.route("**/itemmanagement/item/fields/**", async (route) => {
+        await route.fulfill({
+          status: 200,
+          contentType: "application/json",
+          body: JSON.stringify({
+            contentId: "42",
+            contentType: "percPage",
+            name: "Home",
+            checkoutUser: "Admin",
+            fields: [{ name: "sys_title", value: "Home" }],
+          }),
+        });
+      });
+      await page.route("**/services/contenttypes/**", async (route) => {
+        await route.fulfill({
+          status: 200,
+          contentType: "application/json",
+          body: JSON.stringify({
+            name: "percPage",
+            fields: [{ name: "sys_title", label: "Title", control: "sys_EditBox" }],
+          }),
+        });
+      });
+
+      await page.goto(assemblySpaUrl(BASE_URL, "contentId=42&templateId=7"));
+      await page.waitForLoadState("networkidle");
+      await expect(page.locator('[data-testid="assembly-host"]')).toBeVisible({
+        timeout: 20_000,
+      });
+      await page.locator('[data-testid="assembly-slot-3"]').click();
+      await page.locator('[data-testid="assembly-slot-item-88"]').click();
+      const edit = page.locator('[data-testid="assembly-slot-edit"]');
+      await expect(edit).toBeEnabled();
+      await page.evaluate(() => {
+        window.open = (url) => {
+          window.__percAssemblyEditHref = String(url || "");
+          return null;
+        };
+      });
+      await edit.click();
+      await expect
+        .poll(() => page.evaluate(() => window.__percAssemblyEditHref || ""))
+        .toMatch(/entry=editor/);
+      const href = await page.evaluate(() => window.__percAssemblyEditHref || "");
+      expect(href).toContain("contentId=7");
+      expect(href).toContain("mode=edit");
+      expect(href).not.toMatch(/editAsset\.jsp|itemassembly\.html/i);
+      await page.screenshot({
+        path: "test-results/live-proof-8172-assembly-authoring.png",
+      });
+      expect(blocked, `leftover AA/CE HTML must not be requested: ${blocked.join(" ")}`).toEqual(
+        [],
+      );
+      await expectNoSeriousA11yViolations(page, {
+        scope: '[data-testid="assembly-host"]',
+      });
+    },
+  );
+
+  test(
+    "page workflow chrome shows check-out owner/state and refreshes after Check Out and Check In",
+    { tag: ["@explorer-active-assembly", "@explorer", "@aa-authoring"] },
+    async ({ page }) => {
+      const calls = { checkOut: 0, checkIn: 0 };
+      await page.route("**/services/assembly/preview-location**", async (route) => {
+        await route.fulfill({
+          status: 200,
+          contentType: "application/json",
+          body: JSON.stringify({
+            previewUrl: "/assembler/render?sys_contentid=42&sys_template=7",
+            contentId: 42,
+            templateId: 7,
+            revision: 1,
+          }),
+        });
+      });
+      await page.route("**/services/assembly/slot-relationships/canvas**", async (route) => {
+        await route.fulfill({
+          status: 200,
+          contentType: "application/json",
+          body: JSON.stringify({ ownerId: 42, templateId: 7, slots: [] }),
+        });
+      });
+      await page.route("**/assembler/render**", async (route) => {
+        await route.fulfill({
+          status: 200,
+          contentType: "text/html",
+          body: "<html><body>preview</body></html>",
+        });
+      });
+      await page.route("**/rest/editor/items/**/checkout", async (route) => {
+        await route.fulfill({
+          status: 200,
+          contentType: "application/json",
+          body: "{}",
+        });
+      });
+      await page.route("**/itemmanagement/workflow/checkOut/**", async (route) => {
+        calls.checkOut += 1;
+        await route.fulfill({ status: 200, contentType: "application/json", body: "{}" });
+      });
+      await page.route("**/itemmanagement/workflow/checkIn/**", async (route) => {
+        calls.checkIn += 1;
+        await route.fulfill({ status: 200, contentType: "application/json", body: "{}" });
+      });
+      await page.route("**/itemmanagement/item/fields/**", async (route) => {
+        await route.fulfill({
+          status: 200,
+          contentType: "application/json",
+          body: JSON.stringify({
+            contentId: "42",
+            contentType: "percPage",
+            name: "Home",
+            checkoutUser: "Admin",
+            fields: [{ name: "sys_title", value: "Home" }],
+          }),
+        });
+      });
+      await page.route("**/services/contenttypes/**", async (route) => {
+        await route.fulfill({
+          status: 200,
+          contentType: "application/json",
+          body: JSON.stringify({
+            name: "percPage",
+            fields: [{ name: "sys_title", label: "Title", control: "sys_EditBox" }],
+          }),
+        });
+      });
+
+      await page.goto(assemblySpaUrl(BASE_URL, "contentId=42&templateId=7"));
+      await page.waitForLoadState("networkidle");
+      await expect(page.locator('[data-testid="assembly-workflow-state"]')).toContainText(
+        "Draft",
+      );
+      await expect(page.locator('[data-testid="assembly-checkout-owner"]')).toContainText(
+        "Admin",
+      );
+      await page.locator('[data-testid="assembly-checkout"]').click();
+      await expect.poll(() => calls.checkOut).toBe(1);
+      await expect(page.locator('[data-testid="assembly-workflow-notice"]')).toContainText(
+        /checked out/i,
+      );
+      await page.locator('[data-testid="assembly-checkin"]').click();
+      await expect.poll(() => calls.checkIn).toBe(1);
+      await expect(page.locator('[data-testid="assembly-workflow-notice"]')).toContainText(
+        /checked in/i,
+      );
+    },
+  );
+
+  test(
+    "page workflow transition posts transitionWithComments and refreshes state",
+    { tag: ["@explorer-active-assembly", "@explorer", "@aa-authoring"] },
+    async ({ page }) => {
+      const transitions = [];
+      await page.route(
+        "**/services/itemmanagement/workflow/transitionWithComments/**",
+        async (route) => {
+          transitions.push(route.request().url());
+          await route.fulfill({
+            status: 200,
+            contentType: "application/json",
+            body: "{}",
+          });
+        },
+      );
+      await page.route(
+        "**/services/itemmanagement/workflow/getTransitions/**",
+        async (route) => {
+          const state = transitions.length > 0 ? "Pending" : "Draft";
+          await route.fulfill({
+            status: 200,
+            contentType: "application/json",
+            body: JSON.stringify({
+              ItemStateTransition: {
+                itemId: "42",
+                stateName: state,
+                transitionTriggers: transitions.length > 0 ? [] : ["Approve"],
+                commentRequiredTriggers: [],
+                assigneeRequiredTriggers: [],
+              },
+            }),
+          });
+        },
+      );
+      await page.route("**/services/assembly/preview-location**", async (route) => {
+        await route.fulfill({
+          status: 200,
+          contentType: "application/json",
+          body: JSON.stringify({
+            previewUrl: "/assembler/render?sys_contentid=42&sys_template=7",
+            contentId: 42,
+            templateId: 7,
+            revision: 1,
+          }),
+        });
+      });
+      await page.route("**/services/assembly/slot-relationships/canvas**", async (route) => {
+        await route.fulfill({
+          status: 200,
+          contentType: "application/json",
+          body: JSON.stringify({ ownerId: 42, templateId: 7, slots: [] }),
+        });
+      });
+      await page.route("**/assembler/render**", async (route) => {
+        await route.fulfill({
+          status: 200,
+          contentType: "text/html",
+          body: "<html><body>preview</body></html>",
+        });
+      });
+      await page.route("**/rest/editor/items/**/checkout", async (route) => {
+        await route.fulfill({
+          status: 200,
+          contentType: "application/json",
+          body: "{}",
+        });
+      });
+      await page.route("**/itemmanagement/item/fields/**", async (route) => {
+        await route.fulfill({
+          status: 200,
+          contentType: "application/json",
+          body: JSON.stringify({
+            contentId: "42",
+            contentType: "percPage",
+            name: "Home",
+            checkoutUser: "Admin",
+            fields: [{ name: "sys_title", value: "Home" }],
+          }),
+        });
+      });
+      await page.route("**/services/contenttypes/**", async (route) => {
+        await route.fulfill({
+          status: 200,
+          contentType: "application/json",
+          body: JSON.stringify({
+            name: "percPage",
+            fields: [{ name: "sys_title", label: "Title", control: "sys_EditBox" }],
+          }),
+        });
+      });
+
+      await page.goto(assemblySpaUrl(BASE_URL, "contentId=42&templateId=7"));
+      await page.waitForLoadState("networkidle");
+      const trigger = page.locator('[data-testid="assembly-workflow-trigger-Approve"]');
+      await expect(trigger).toBeVisible({ timeout: 15_000 });
+      await trigger.click();
+      await expect.poll(() => transitions.length).toBe(1);
+      expect(transitions[0]).toContain("/transitionWithComments/42/Approve");
+      await expect(page.locator('[data-testid="assembly-workflow-state"]')).toContainText(
+        "Pending",
+        { timeout: 10_000 },
+      );
+      await expect(page.locator('[data-testid="assembly-workflow-notice"]')).toContainText(
+        /completed/i,
+      );
+    },
+  );
+
+  test(
+    "slot items drag and drop to reorder with INDEX move while Move Up/Down stay available",
+    { tag: ["@explorer-active-assembly", "@explorer", "@aa-authoring"] },
+    async ({ page }) => {
+      const moves = [];
+      await page.route("**/services/assembly/preview-location**", async (route) => {
+        await route.fulfill({
+          status: 200,
+          contentType: "application/json",
+          body: JSON.stringify({
+            previewUrl: "/assembler/render?sys_contentid=42&sys_template=7",
+            contentId: 42,
+            templateId: 7,
+            revision: 1,
+          }),
+        });
+      });
+      await page.route("**/services/assembly/slot-relationships/canvas**", async (route) => {
+        await route.fulfill({
+          status: 200,
+          contentType: "application/json",
+          body: JSON.stringify({
+            ownerId: 42,
+            templateId: 7,
+            slots: [
+              {
+                slotId: 3,
+                name: "sidebar",
+                label: "Sidebar",
+                items: [
+                  {
+                    relationshipId: 88,
+                    ownerId: 42,
+                    dependentId: 7,
+                    slotId: 3,
+                    templateId: 4,
+                    sortRank: 0,
+                  },
+                  {
+                    relationshipId: 89,
+                    ownerId: 42,
+                    dependentId: 8,
+                    slotId: 3,
+                    templateId: 4,
+                    sortRank: 1,
+                  },
+                ],
+              },
+            ],
+          }),
+        });
+      });
+      await page.route("**/services/assembly/slot-relationships/**/move", async (route) => {
+        if (route.request().method() === "POST") {
+          moves.push(route.request().postData() || "");
+          await route.fulfill({ status: 204, body: "" });
+          return;
+        }
+        await route.continue();
+      });
+      await page.route("**/assembler/render**", async (route) => {
+        await route.fulfill({
+          status: 200,
+          contentType: "text/html",
+          body: "<html><body>preview</body></html>",
+        });
+      });
+      await page.route("**/rest/editor/items/**/checkout", async (route) => {
+        await route.fulfill({
+          status: 200,
+          contentType: "application/json",
+          body: "{}",
+        });
+      });
+      await page.route("**/itemmanagement/item/fields/**", async (route) => {
+        await route.fulfill({
+          status: 200,
+          contentType: "application/json",
+          body: JSON.stringify({
+            contentId: "42",
+            contentType: "percPage",
+            name: "Home",
+            checkoutUser: "Admin",
+            fields: [{ name: "sys_title", value: "Home" }],
+          }),
+        });
+      });
+      await page.route("**/services/contenttypes/**", async (route) => {
+        await route.fulfill({
+          status: 200,
+          contentType: "application/json",
+          body: JSON.stringify({
+            name: "percPage",
+            fields: [{ name: "sys_title", label: "Title", control: "sys_EditBox" }],
+          }),
+        });
+      });
+
+      await page.goto(assemblySpaUrl(BASE_URL, "contentId=42&templateId=7"));
+      await page.waitForLoadState("networkidle");
+      await page.locator('[data-testid="assembly-slot-3"]').click();
+      await expect(page.locator('[data-testid="assembly-slot-item-88"]')).toBeVisible();
+      await page.evaluate(() => {
+        const source = document.querySelector('[data-testid="assembly-slot-item-88"]');
+        const target = document.querySelector('[data-testid="assembly-slot-item-89"]');
+        const transfer = new DataTransfer();
+        source.dispatchEvent(
+          new DragEvent("dragstart", { bubbles: true, dataTransfer: transfer }),
+        );
+        target.dispatchEvent(
+          new DragEvent("dragover", {
+            bubbles: true,
+            cancelable: true,
+            dataTransfer: transfer,
+          }),
+        );
+        target.dispatchEvent(
+          new DragEvent("drop", {
+            bubbles: true,
+            cancelable: true,
+            dataTransfer: transfer,
+          }),
+        );
+      });
+      await expect.poll(() => moves.length).toBe(1);
+      expect(JSON.parse(moves[0])).toMatchObject({ direction: "INDEX", index: 1 });
+      await expect(page.locator('[data-testid="assembly-slot-move-up"]')).toBeVisible();
+      await expect(page.locator('[data-testid="assembly-slot-move-down"]')).toBeVisible();
     },
   );
 });
