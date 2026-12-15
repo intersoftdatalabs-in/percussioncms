@@ -1490,6 +1490,7 @@ export function AssemblyHost({
         })}
         {contentId != null &&
         !workflowLoading &&
+        workflowState != null &&
         transitionTriggers.length === 0 ? (
           <span data-testid="assembly-workflow-empty">
             {message(ASSEMBLY_MSG.WORKFLOW_EMPTY)}

@@ -5913,6 +5913,7 @@ describe("AssemblyHost in-canvas authoring actions (#8172)", () => {
     expect(
       screen.getByTestId("assembly-workflow-notice").getAttribute("role"),
     ).toBe("alert");
+    expect(screen.queryByTestId("assembly-workflow-empty")).toBeNull();
     fireEvent.click(screen.getByTestId("assembly-workflow-refresh"));
     await waitFor(() => {
       expect(screen.getByTestId("assembly-workflow-state").textContent).toContain(
