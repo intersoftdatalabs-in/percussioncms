@@ -28,6 +28,7 @@ import java.sql.Connection;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
+import java.util.Locale;
 
 public class PSFixWidgetVisibility extends PSFixDBBase implements IPSFix {
 
@@ -47,46 +48,76 @@ public class PSFixWidgetVisibility extends PSFixDBBase implements IPSFix {
     public void fix(boolean preview)
             throws Exception {
         super.fix(preview);
-        fixWidgetVisibility();
+        fixWidgetVisibility(preview);
     }
     /**
-     * Fixes Custom Widgets Type ContentType HIDEFROMMENU flag to mark them hidden from Devtools ContentExplorer New Menu
+     * Fixes Custom Widgets Type ContentType HIDEFROMMENU flag to mark them hidden from Devtools ContentExplorer New Menu.
+     * In preview mode the candidate widgets are reported with {@link PSFixResult.Status#PREVIEW} and no rows are
+     * updated.
      *
+     * @param preview when <code>true</code>, report candidates without writing
      * @throws SQLException if any error occurs during DB access.
      */
-    private void fixWidgetVisibility() throws Exception
+    private void fixWidgetVisibility(boolean preview) throws Exception
     {
 
         logInfo(LOGSTRING,"Finding all widgets that needs to be updated");
         PSStringTemplate ms_allCustomWidgets = new PSStringTemplate("Select PREFIX, LABEL FROM "
                 +" {schema}.PSX_WIDGETBUILDERDEFINITION");
-        StringBuilder customWidgets = null;
-        try (Connection dbConnection = PSConnectionHelper.getDbConnection()) {
-            try (PreparedStatement st = PSPreparedStatement.getPreparedStatement(
-                    dbConnection,
-                    ms_allCustomWidgets.expand(m_defDict))) {
+        try (Connection dbConnection = PSConnectionHelper.getDbConnection();
+             PreparedStatement st = PSPreparedStatement.getPreparedStatement(
+                     dbConnection,
+                     ms_allCustomWidgets.expand(m_defDict));
+             ResultSet results = st.executeQuery()) {
 
-                ResultSet results = st.executeQuery();
-                while (results.next()) {
-                    String prefix = results.getString("PREFIX");
-                    String label = results.getString("LABEL");
-                    String widgetName = prefix+label;
-                    widgetName = widgetName.toLowerCase();
-                    logInfo(LOGSTRING, "Widget Found:  " + widgetName);
-                    String query = "UPDATE  {schema}.CONTENTTYPES  SET HIDEFROMMENU = 1"
+            int candidateCount = 0;
+            while (results.next()) {
+                String prefix = results.getString("PREFIX");
+                String label = results.getString("LABEL");
+                String widgetName = (prefix + label).toLowerCase(Locale.ROOT);
+                logInfo(LOGSTRING, "Widget Found:  " + widgetName);
+                if (preview) {
+                    String previewQuery = "SELECT CONTENTTYPENAME FROM {schema}.CONTENTTYPES"
                             + " WHERE LOWER(CONTENTTYPENAME) = ? " + " and HIDEFROMMENU = 0";
+                    try (PreparedStatement ps2 =
+                            dbConnection.prepareStatement(
+                                    new PSStringTemplate(previewQuery).expand(m_defDict))) {
+                        ps2.setString(1, widgetName);
+                        try (ResultSet matches = ps2.executeQuery()) {
+                            while (matches.next()) {
+                                candidateCount++;
+                                logPreview(widgetName,
+                                        "Would set HIDEFROMMENU = 1 for custom widget content type '"
+                                                + matches.getString(1) + "'");
+                            }
+                        }
+                    }
+                    continue;
+                }
+                String query = "UPDATE  {schema}.CONTENTTYPES  SET HIDEFROMMENU = 1"
+                        + " WHERE LOWER(CONTENTTYPENAME) = ? " + " and HIDEFROMMENU = 0";
 
-                    logInfo(LOGSTRING, "Query:  " + query);
-                    logInfo(LOGSTRING, "Param:  " + widgetName);
-                    PSStringTemplate ms_updateContentType = new PSStringTemplate(query);
-                    PreparedStatement ps2 = dbConnection.prepareStatement(ms_updateContentType.expand(m_defDict));
+                logInfo(LOGSTRING, "Query:  " + query);
+                logInfo(LOGSTRING, "Param:  " + widgetName);
+                candidateCount++;
+                PSStringTemplate ms_updateContentType = new PSStringTemplate(query);
+                try (PreparedStatement ps2 =
+                        dbConnection.prepareStatement(ms_updateContentType.expand(m_defDict))) {
                     ps2.setString(1, widgetName);
                     ps2.executeUpdate();
                 }
-
             }
-            log(PSFixResult.Status.SUCCESS,null,"Updated Custom Widget ContentType HIDEFROMMENU flag Fixed");
-            fixSuccess=true;
+            if (preview) {
+                if (candidateCount == 0) {
+                    logInfo(LOGSTRING, "No custom widgets found");
+                } else {
+                    logPreview(null,
+                            "Would update HIDEFROMMENU for " + candidateCount + " custom widget content type(s)");
+                }
+            } else {
+                log(PSFixResult.Status.SUCCESS,null,"Updated Custom Widget ContentType HIDEFROMMENU flag Fixed");
+                fixSuccess=true;
+            }
         }
 
     }

@@ -358,7 +358,7 @@ Run the legacy `PSRxFix` database/repository repair modules (#8197). Selection i
 |------|---------|
 | `--fix <name>` | Fix module operation name from `rxfix-list` (repeatable) |
 | `--all` | Select every available RxFix module |
-| `--dry-run` | Run `PSRxFix` preview mode (reports would-fix rows). Back up the database first; individual legacy modules govern their own preview behavior |
+| `--dry-run` | Run `PSRxFix` preview mode (reports would-fix rows with `PREVIEW` status and performs no database writes) |
 
 Examples (dry-run first):
 
