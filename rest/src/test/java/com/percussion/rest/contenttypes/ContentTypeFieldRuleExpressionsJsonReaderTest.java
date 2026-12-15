@@ -20,6 +20,7 @@ package com.percussion.rest.contenttypes;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -81,7 +82,7 @@ public class ContentTypeFieldRuleExpressionsJsonReaderTest {
         ContentTypeFieldRuleExpressionsJsonReader.parse(
             "{\"fieldName\":\"sys_title\",\"validation\":[],\"visibility\":[],"
                 + "\"inputTranslation\":[],\"outputTranslation\":[]}");
-    org.junit.jupiter.api.Assertions.assertNull(out.getReadOnlyRules());
+    assertNull(out.getReadOnlyRules());
   }
 
   @Test

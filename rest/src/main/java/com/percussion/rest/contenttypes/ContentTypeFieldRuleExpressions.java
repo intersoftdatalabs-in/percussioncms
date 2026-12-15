@@ -29,7 +29,7 @@ import java.util.List;
  * Field-level validation, visibility, input/output translation, and read-only (editability)
  * expressions (CD-05–CD-07).
  *
- * <p>Jackson root wrap is {@code ContentTypeFieldRuleExpressions}. GET always returns the five
+ * <p>Jackson root wrap is {@code ContentTypeFieldRuleExpressions}. GET always returns the six
  * lists (may be empty) plus summary strings when rules exist. PUT is a full replace of {@code
  * validation}, {@code visibility}, {@code inputTranslation}, and {@code outputTranslation} (empty
  * list clears). {@code applyWhen} (field-validation apply-when rules) is optional on PUT: empty
