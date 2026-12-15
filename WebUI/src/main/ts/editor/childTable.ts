@@ -209,7 +209,11 @@ export function childDraftFromPayload(
 /**
  * Join the editable draft with the content-type schema into render models.
  * Schema-known child sets render even without stored rows so authors can
- * add the first row; stored-only sets render with text columns.
+ * add the first row; stored-only sets render with text columns. Table names
+ * come only from {@code childFieldSets} (complex children per the detail
+ * GET) and the draft: schema fields scoped to a nested simple-child set
+ * (non-empty {@code fieldSet}, #8202) are scalar fields, never grids, so
+ * the schema is consulted for columns only.
  */
 export function buildChildTableRenderModels(
   draft: readonly ChildTableDraft[] | undefined,
@@ -241,11 +245,6 @@ export function buildChildTableRenderModels(
   }
   for (const name of draftByName.keys()) {
     push(name);
-  }
-  if (schemaFields) {
-    for (const field of schemaFields) {
-      push(field?.fieldSet ?? "");
-    }
   }
   return names.map((name) => {
     const current = draftByName.get(name);

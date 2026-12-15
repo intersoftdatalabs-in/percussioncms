@@ -368,6 +368,7 @@ import {
   saveItemEditorFields,
   validateItemEditorField,
   visibleEditorRevision,
+  type ItemEditorChildTable,
   type ItemEditorFields,
 } from "./itemFieldsApi";
 import {
@@ -2296,11 +2297,22 @@ export function EditorHost({
       return [];
     }
     // Complex-child columns live in the repeatable grids, never as scalar
-    // rows: a fieldSet-scoped schema field must not merge into the form or
-    // its schema-injected kinds would render twice (#8202).
-    const scalarSchema = schema.filter(
-      (field) => ((field?.fieldSet ?? "").trim() === ""),
-    );
+    // rows: a complex-child-scoped schema field must not merge into the form
+    // or its schema-injected kinds would render twice (#8202). A fieldSet
+    // names a complex child set only when the detail GET lists it in
+    // childFieldSets (or a stored child table carries it): nested
+    // simple-child fields (non-empty fieldSet) stay scalar so their label,
+    // kind, choices, required, and readOnly survive mergeEditorRows.
+    const complexChildSets = new Set<string>([
+      ...childFieldSets.map((name) => (name ?? "").trim()).filter(Boolean),
+      ...(payload.childTables ?? [])
+        .map((table) => (table?.name ?? "").trim())
+        .filter(Boolean),
+    ]);
+    const scalarSchema = schema.filter((field) => {
+      const set = (field?.fieldSet ?? "").trim();
+      return set === "" || !complexChildSets.has(set);
+    });
     const storedByName = new Map(
       payload.fields.map((field) => [field.name, fieldValueAsString(field.value)]),
     );
@@ -2343,7 +2355,7 @@ export function EditorHost({
           ? (storedByName.get(row.name) ?? "")
           : fieldValueAsString(draft[row.name] ?? row.value),
       }));
-  }, [payload, draft, schema, schemaReadOnlyNames]);
+  }, [payload, draft, schema, schemaReadOnlyNames, childFieldSets]);
 
   /**
    * Per-field dirty tracking (#5889): names whose draft differs from the
@@ -3524,6 +3536,9 @@ export function EditorHost({
     fieldRows: typeof rows = rows,
     templateId: string = pageTemplateId,
     altFor: (imageName: string) => string = imageAltFor,
+    saveChildTables: ItemEditorChildTable[] = childTablesForEditorSave(
+      childTableModels,
+    ),
   ): ItemEditorFields {
     const imageRows = fieldRows.filter(
       (row) => row.kind === "image" && !row.readOnly,
@@ -3540,9 +3555,11 @@ export function EditorHost({
           altByImage,
         ),
       ],
-      // Repeatable child rows always serialize from the current grid draft,
-      // never from the loaded payload (#8202).
-      childTables: childTablesForEditorSave(childTableModels),
+      // Repeatable child rows always serialize from the caller's grid
+      // draft, never from the loaded payload (#8202). The 409 retry passes
+      // the refreshed server grid here when the author never touched child
+      // tables so the retry cannot clobber another author's child rows.
+      childTables: saveChildTables,
     };
     if (!isExplorerPageType(source.contentType)) {
       return next;
@@ -3863,9 +3880,15 @@ export function EditorHost({
             ? { ...field, value: draft[field.name] }
             : field,
         ),
-        // Child rows always retry from the author's grid draft: the grid
-        // holds row identity and order the refreshed payload must not reset.
-        childTables: childTablesForEditorSave(childTableModels),
+        // An untouched child grid retries from the refreshed server grid:
+        // resubmitting the stale draft would delete or clobber another
+        // author's child rows made after this editor loaded (#8202). Only
+        // an edited grid resubmits the author's draft. A refreshed payload
+        // without child tables submits none, which the server apply treats
+        // as a no-op rather than a delete.
+        childTables: childDraftIsDirty(stalePayload.childTables, childTables)
+          ? childTablesForEditorSave(childTableModels)
+          : (refreshed.childTables ?? []),
       };
       const imageFieldNames = new Set(
         submitRows
@@ -3912,6 +3935,7 @@ export function EditorHost({
         submitRows,
         retryTemplateId,
         retryAltFor,
+        merged.childTables ?? [],
       );
       await completeFieldsSave(itemId, next, imageFieldNames);
     } catch (err) {

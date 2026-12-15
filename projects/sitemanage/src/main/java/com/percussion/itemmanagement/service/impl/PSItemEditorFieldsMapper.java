@@ -536,9 +536,15 @@ public final class PSItemEditorFieldsMapper {
       }
     }
     if (child.isSequenced()) {
+      // Resequence from the last position down: PSItemChildEntry.equals
+      // compares rowId, action, and cell values, so two newly inserted rows
+      // with identical cells are equal and List.indexOf inside
+      // moveToPosition can grab the wrong twin (forward iteration corrupts
+      // e.g. [newX, B, newX] into [B, newX, newX]). Placing each row from
+      // the tail settles the final content order exactly.
       List<PSItemChildEntry> desired = new ArrayList<>(ordered);
       desired.addAll(deleted);
-      for (int i = 0; i < desired.size(); i++) {
+      for (int i = desired.size() - 1; i >= 0; i--) {
         child.moveToPosition(desired.get(i), i);
       }
     }

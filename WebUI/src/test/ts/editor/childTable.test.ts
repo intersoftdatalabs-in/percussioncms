@@ -23,6 +23,7 @@ import {
   childDraftIsDirty,
   childTablesForEditorSave,
   collectChildTableNulFieldErrors,
+  type ChildTableDraft,
 } from "../../../main/ts/editor/childTable";
 
 const SCHEMA = [
@@ -141,7 +142,7 @@ describe("childTable models (#8202)", () => {
     expect(collectChildTableNulFieldErrors([], "No NUL.")).toEqual({});
     // A stored payload that omits a table reads clean against a draft
     // that holds only inert empty new rows for that table.
-    const inertOnly: typeof draft = [
+    const inertOnly: ChildTableDraft[] = [
       {
         name: "speakers",
         displayName: "Speakers",
@@ -175,5 +176,27 @@ describe("childTable models (#8202)", () => {
     const dropped = childDraftFromPayload(STORED);
     dropped[0].rows.pop();
     expect(childDraftIsDirty(STORED, dropped)).toBe(true);
+  });
+
+  it("ignores nested simple-child fieldSets when naming tables", () => {
+    // Nested simple-child fields carry a non-empty fieldSet but are scalar
+    // fields, not complex child sets (#8202): only childFieldSets and the
+    // draft name grids. The schema is still consulted for columns.
+    const schemaWithSimple = [
+      ...SCHEMA,
+      {
+        name: "nickname",
+        label: "Nickname",
+        control: "sys_EditBox",
+        fieldSet: "simple_group",
+      },
+    ];
+    const models = buildChildTableModels(STORED, schemaWithSimple, ["speakers"]);
+    expect(models.map((model) => model.name)).toEqual(["speakers"]);
+    const draft = childDraftFromPayload(STORED);
+    const renderModels = buildChildTableRenderModels(draft, schemaWithSimple, [
+      "speakers",
+    ]);
+    expect(renderModels.map((model) => model.name)).toEqual(["speakers"]);
   });
 });

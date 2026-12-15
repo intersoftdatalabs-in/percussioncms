@@ -65,17 +65,36 @@ function renderChildHost({
   stored,
   saved,
   schema = SCHEMA,
+  loads,
+  saves,
 }: {
   mode?: string;
   stored?: unknown;
   saved?: unknown;
   schema?: typeof SCHEMA;
+  loads?: unknown[];
+  saves?: ({ resolve?: unknown } | { reject: unknown })[];
 }) {
   const checkout = vi.fn().mockResolvedValue(undefined);
-  const loadFields = vi.fn().mockResolvedValue(stored ?? storedFields());
-  const saveFields = vi
-    .fn()
-    .mockResolvedValue(saved ?? stored ?? storedFields());
+  const baseStored = stored ?? storedFields();
+  let loadIndex = 0;
+  const loadFields = vi.fn(async () => {
+    if (loads && loadIndex < loads.length) {
+      return loads[loadIndex++];
+    }
+    return baseStored;
+  });
+  let saveIndex = 0;
+  const saveFields = vi.fn(async (_itemId: unknown, payload: unknown) => {
+    if (saves && saveIndex < saves.length) {
+      const step = saves[saveIndex++];
+      if ("reject" in step) {
+        throw step.reject;
+      }
+      return step.resolve ?? payload;
+    }
+    return saved ?? baseStored;
+  });
   const loadType = vi
     .fn()
     .mockResolvedValue({ fields: schema, childFieldSets: ["speakers"] });
@@ -269,6 +288,120 @@ describe("EditorHost child tables (#8202)", () => {
     await waitFor(() => {
       expect(saveFields).toHaveBeenCalled();
     });
+  });
+
+  it("renders nested simple-child fields as scalar rows, never as grids", async () => {
+    renderChildHost({
+      schema: [
+        ...SCHEMA,
+        {
+          name: "nickname",
+          label: "Nickname",
+          control: "sys_EditBox",
+          fieldSet: "simple_group",
+        },
+      ],
+      stored: {
+        contentId: "42",
+        contentType: "percChoice",
+        name: "Intro",
+        checkoutUser: "admin",
+        fields: [
+          { name: "sys_title", value: "Intro" },
+          { name: "nickname", value: "Hopper" },
+        ],
+        childTables: [
+          {
+            name: "speakers",
+            displayName: "Speakers",
+            rows: [
+              {
+                rowId: 7,
+                fields: [{ name: "speaker_name", value: "Ada" }],
+              },
+            ],
+          },
+        ],
+      },
+    });
+    await screen.findByTestId("editor-child-table-speakers");
+    // A fieldSet that is not a complex child set (absent from
+    // childFieldSets) never renders a grid (#8202).
+    expect(screen.queryByTestId("editor-child-table-simple_group")).toBeNull();
+    // The nested simple-child field keeps its scalar row with the stored
+    // value instead of being stripped from the scalar schema.
+    const nickname = screen.getByTestId("editor-field-nickname");
+    expect((nickname as HTMLInputElement).value).toBe("Hopper");
+  });
+
+  it("retries a 409 with the refreshed child grid when the grid is untouched", async () => {
+    const initial = storedFields();
+    const refreshed = {
+      contentId: "42",
+      contentType: "percChoice",
+      name: "Intro",
+      checkoutUser: "other",
+      revision: 2,
+      fields: [{ name: "sys_title", value: "Intro Theirs" }],
+      childTables: [
+        {
+          name: "speakers",
+          displayName: "Speakers",
+          rows: [
+            {
+              rowId: 7,
+              fields: [
+                { name: "speaker_name", value: "Ada" },
+                { name: "speaker_role", value: "Keynote" },
+              ],
+            },
+            {
+              rowId: 8,
+              fields: [
+                { name: "speaker_name", value: "Bea" },
+                { name: "speaker_role", value: "Guest" },
+              ],
+            },
+          ],
+        },
+      ],
+    };
+    const { saveFields } = renderChildHost({
+      stored: initial,
+      loads: [initial, refreshed],
+      saves: [
+        { reject: { status: 409, statusText: "Conflict", body: null } },
+        {},
+      ],
+    });
+    await screen.findByTestId("editor-child-table-speakers");
+    // The author edits only the scalar title; the child grid is untouched.
+    fireEvent.change(screen.getByTestId("editor-field-sys_title"), {
+      target: { value: "Intro Mine" },
+    });
+    fireEvent.click(screen.getByTestId("editor-save"));
+    await screen.findByTestId("editor-retry-stale-save");
+    fireEvent.click(screen.getByTestId("editor-retry-stale-save"));
+    await waitFor(() => {
+      expect(saveFields).toHaveBeenCalledTimes(2);
+    });
+    const retry = saveFields.mock.calls[1][1] as {
+      fields: { name: string; value: string }[];
+      childTables?: {
+        name: string;
+        rows: { rowId?: number; fields: { name: string; value: string }[] }[];
+      }[];
+    };
+    // The scalar edit wins over the refreshed server value.
+    expect(
+      retry.fields.find((field) => field.name === "sys_title")?.value,
+    ).toBe("Intro Mine");
+    // The untouched grid retries from the refreshed server rows, so the
+    // other author's row survives instead of being deleted (#8202).
+    expect(retry.childTables).toHaveLength(1);
+    expect(retry.childTables?.[0].rows.map((row) => row.rowId)).toEqual([
+      7, 8,
+    ]);
   });
 
   it("clears table errors when a row moves", async () => {

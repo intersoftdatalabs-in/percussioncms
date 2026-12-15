@@ -24,13 +24,20 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import com.percussion.cms.objectstore.IPSFieldValue;
+import com.percussion.cms.objectstore.IPSVisitor;
 import com.percussion.cms.objectstore.PSCoreItem;
 import com.percussion.cms.objectstore.PSItemChild;
 import com.percussion.cms.objectstore.PSItemChildEntry;
 import com.percussion.cms.objectstore.PSItemField;
+import com.percussion.design.objectstore.PSDisplayMapper;
+import com.percussion.design.objectstore.PSDisplayMapping;
+import com.percussion.design.objectstore.PSField;
+import com.percussion.design.objectstore.PSFieldSet;
+import com.percussion.design.objectstore.PSUISet;
 import com.percussion.itemmanagement.data.PSItemChildRow;
 import com.percussion.itemmanagement.data.PSItemChildTable;
 import com.percussion.itemmanagement.data.PSItemEditorField;
+import java.util.ArrayList;
 import java.util.Iterator;
 import java.util.List;
 import org.junit.jupiter.api.Tag;
@@ -191,11 +198,13 @@ class PSItemEditorChildTablesTest {
     verify(added).setAction(PSItemChildEntry.CHILD_ACTION_INSERT);
     verify(kept).setAction(PSItemChildEntry.CHILD_ACTION_UPDATE);
     verify(entry).setAction(PSItemChildEntry.CHILD_ACTION_DELETE);
-    // Payload order wins on a sequenced child; the delete trails.
+    // Payload order wins on a sequenced child; the delete trails. Moves run
+    // from the last position down so identical new rows cannot alias each
+    // other through equals-based lookup in moveToPosition.
     InOrder order = inOrder(child);
-    order.verify(child).moveToPosition(added, 0);
-    order.verify(child).moveToPosition(kept, 1);
     order.verify(child).moveToPosition(entry, 2);
+    order.verify(child).moveToPosition(kept, 1);
+    order.verify(child).moveToPosition(added, 0);
   }
 
   @Test
@@ -264,6 +273,59 @@ class PSItemEditorChildTablesTest {
     verify(added).setAction(PSItemChildEntry.CHILD_ACTION_INSERT);
     verify(cellField).addValue(org.mockito.Mockito.any());
     verify(addedField).addValue(org.mockito.Mockito.any());
+  }
+
+  @Test
+  void sequencedReorderKeepsIdenticalNewRowsInPayloadOrder() throws Exception {
+    // A Mockito PSItemChild cannot reproduce the equals-based aliasing
+    // inside moveToPosition (List.indexOf): two newly inserted rows with
+    // identical cells are equal, so forward iteration corrupted
+    // [newX, B, newX] into [B, newX, newX] (#8202). This drives a real
+    // PSItemChild end to end.
+    PSFieldSet fieldSet = new PSFieldSet("speakers");
+    fieldSet.setType(PSFieldSet.TYPE_COMPLEX_CHILD);
+    fieldSet.setSequencingSupported(true);
+    PSDisplayMapping mapping = new PSDisplayMapping("speakers", new PSUISet());
+    mapping.setDisplayMapper(new PSDisplayMapper("speakers"));
+    PSItemChild realChild = new PSItemChild(fieldSet, mapping);
+
+    PSField columnDef = new PSField("speaker_name", null);
+    columnDef.setDataType(PSField.DT_TEXT);
+    PSItemField templateField = new PSItemField(columnDef, new PSUISet(), false);
+    // Seed the template entry so created entries carry the column.
+    PSItemChildEntry template = realChild.createChildEntry();
+    template.accept((IPSVisitor) () -> templateField);
+
+    // Stored row B (rowId 7).
+    PSItemChildEntry stored = realChild.createChildEntry();
+    stored.accept((IPSVisitor) () -> 7);
+    PSItemField storedCell = stored.getFieldByName("speaker_name");
+    storedCell.addValue(storedCell.createFieldValue("B"));
+    realChild.addEntry(stored);
+
+    when(core.getChildByName("speakers")).thenReturn(realChild);
+
+    PSItemEditorFieldsMapper.applyChildTables(
+        core,
+        List.of(
+            new PSItemChildTable(
+                "speakers",
+                "Speakers",
+                List.of(
+                    new PSItemChildRow(
+                        0, List.of(new PSItemEditorField("speaker_name", "X"))),
+                    new PSItemChildRow(
+                        7, List.of(new PSItemEditorField("speaker_name", "B"))),
+                    new PSItemChildRow(
+                        0, List.of(new PSItemEditorField("speaker_name", "X")))))));
+
+    List<String> order = new ArrayList<>();
+    Iterator<PSItemChildEntry> entries = realChild.getAllEntries();
+    while (entries.hasNext()) {
+      order.add(
+          entries.next().getFieldByName("speaker_name").getValue().getValueAsString());
+    }
+    assertEquals(List.of("X", "B", "X"), order);
   }
 
   @Test
