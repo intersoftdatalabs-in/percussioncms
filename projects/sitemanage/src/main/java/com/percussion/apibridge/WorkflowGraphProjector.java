@@ -171,54 +171,102 @@ public final class WorkflowGraphProjector {
       if (transition == null) {
         continue;
       }
-      String to = namesById.get(transition.getToState());
-      if (to == null) {
-        to = "state-" + transition.getToState();
-        if (seenNames.add(to.toLowerCase(Locale.ROOT))) {
-          nodes.add(new WorkflowGraph.Node(to));
-        }
+      collectTransition(
+          from, transition, namesById, roleNamesById, nodes, seenNames, edges, seenEdges);
+    }
+  }
+
+  private static void collectTransition(
+      String from,
+      PSTransitionBase transition,
+      Map<Long, String> namesById,
+      Map<Long, String> roleNamesById,
+      List<WorkflowGraph.Node> nodes,
+      Set<String> seenNames,
+      List<WorkflowGraph.Edge> edges,
+      Set<String> seenEdges) {
+    String to = resolveTargetName(transition, namesById, nodes, seenNames);
+    String label = resolveLabel(transition, to);
+    String kind = transition instanceof PSAgingTransition ? "aging" : "transition";
+    if (!seenEdges.add(edgeKey(from, kind, label, to))) {
+      return;
+    }
+    WorkflowGraph.Edge edge = new WorkflowGraph.Edge();
+    edge.setFrom(from);
+    edge.setTo(to);
+    edge.setLabel(label);
+    applyTransitionAction(edge, transition);
+    applyTransitionSpecifics(edge, transition, roleNamesById);
+    edges.add(edge);
+  }
+
+  private static String resolveTargetName(
+      PSTransitionBase transition,
+      Map<Long, String> namesById,
+      List<WorkflowGraph.Node> nodes,
+      Set<String> seenNames) {
+    String to = namesById.get(transition.getToState());
+    if (to != null) {
+      return to;
+    }
+    String synthetic = "state-" + transition.getToState();
+    if (seenNames.add(synthetic.toLowerCase(Locale.ROOT))) {
+      nodes.add(new WorkflowGraph.Node(synthetic));
+    }
+    return synthetic;
+  }
+
+  private static String resolveLabel(PSTransitionBase transition, String to) {
+    String label = StringUtils.defaultIfBlank(transition.getLabel(), "").trim();
+    return label.isEmpty() ? "to " + to : label;
+  }
+
+  private static String edgeKey(String from, String kind, String label, String to) {
+    return (from + "|" + kind + "|" + label + "|" + to).toLowerCase(Locale.ROOT);
+  }
+
+  private static void applyTransitionAction(
+      WorkflowGraph.Edge edge, PSTransitionBase transition) {
+    String transitionAction = StringUtils.trimToNull(transition.getTransitionAction());
+    if (transitionAction != null) {
+      edge.setTransitionAction(transitionAction);
+    }
+  }
+
+  private static void applyTransitionSpecifics(
+      WorkflowGraph.Edge edge, PSTransitionBase transition, Map<Long, String> roleNamesById) {
+    if (transition instanceof PSAgingTransition aging) {
+      applyAging(edge, aging);
+    } else if (transition instanceof PSTransition regular) {
+      applyRegular(edge, regular, roleNamesById);
+    }
+  }
+
+  private static void applyAging(WorkflowGraph.Edge edge, PSAgingTransition aging) {
+    edge.setAging(true);
+    PSAgingTransition.PSAgingTypeEnum agingType = aging.getAgingTypeEnum();
+    if (agingType == PSAgingTransition.PSAgingTypeEnum.SYSTEM_FIELD) {
+      edge.setAgingType(agingType.name());
+      if (StringUtils.isNotBlank(aging.getSystemField())) {
+        edge.setSystemField(aging.getSystemField().trim());
       }
-      String label = StringUtils.defaultIfBlank(transition.getLabel(), "").trim();
-      if (label.isEmpty()) {
-        label = "to " + to;
+    } else {
+      edge.setIntervalMinutes(aging.getInterval());
+      if (agingType != null) {
+        edge.setAgingType(agingType.name());
       }
-      String kind = transition instanceof PSAgingTransition ? "aging" : "transition";
-      String key = (from + "|" + kind + "|" + label + "|" + to).toLowerCase(Locale.ROOT);
-      if (!seenEdges.add(key)) {
-        continue;
-      }
-      WorkflowGraph.Edge edge = new WorkflowGraph.Edge();
-      edge.setFrom(from);
-      edge.setTo(to);
-      edge.setLabel(label);
-      String transitionAction = StringUtils.trimToNull(transition.getTransitionAction());
-      if (transitionAction != null) {
-        edge.setTransitionAction(transitionAction);
-      }
-      if (transition instanceof PSAgingTransition aging) {
-        edge.setAging(true);
-        if (aging.getAgingTypeEnum() == PSAgingTransition.PSAgingTypeEnum.SYSTEM_FIELD) {
-          edge.setAgingType(PSAgingTransition.PSAgingTypeEnum.SYSTEM_FIELD.name());
-          if (StringUtils.isNotBlank(aging.getSystemField())) {
-            edge.setSystemField(aging.getSystemField().trim());
-          }
-        } else {
-          edge.setIntervalMinutes(aging.getInterval());
-          if (aging.getAgingTypeEnum() != null) {
-            edge.setAgingType(aging.getAgingTypeEnum().name());
-          }
-        }
-      } else if (transition instanceof PSTransition regular) {
-        edge.setCommentRequired(
-            regular.getRequiresComment() == PSTransition.PSWorkflowCommentEnum.REQUIRED);
-        edge.setApprovalsRequired(regular.getApprovals());
-        edge.setDefaultTransition(regular.isDefaultTransition());
-        edge.setAllowAllRoles(regular.isAllowAllRoles());
-        if (!regular.isAllowAllRoles()) {
-          edge.setAllowedRoles(allowedRoleNames(regular, roleNamesById));
-        }
-      }
-      edges.add(edge);
+    }
+  }
+
+  private static void applyRegular(
+      WorkflowGraph.Edge edge, PSTransition regular, Map<Long, String> roleNamesById) {
+    edge.setCommentRequired(
+        regular.getRequiresComment() == PSTransition.PSWorkflowCommentEnum.REQUIRED);
+    edge.setApprovalsRequired(regular.getApprovals());
+    edge.setDefaultTransition(regular.isDefaultTransition());
+    edge.setAllowAllRoles(regular.isAllowAllRoles());
+    if (!regular.isAllowAllRoles()) {
+      edge.setAllowedRoles(allowedRoleNames(regular, roleNamesById));
     }
   }
 }
