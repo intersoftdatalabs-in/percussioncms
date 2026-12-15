@@ -1331,6 +1331,139 @@ public class PipelinesResourceTest {
   }
 
   @Test
+  public void exportBundleFilenameUsesZipExtension() {
+    assertEquals("sys_foo.zip", PipelinesResource.exportBundleFilename("sys_foo"));
+    assertEquals("a_b.zip", PipelinesResource.exportBundleFilename("a/b"));
+    assertEquals("pipeline.zip", PipelinesResource.exportBundleFilename("   "));
+    assertEquals("café.zip", PipelinesResource.exportBundleFilename("café"));
+    assertEquals("x.zip", PipelinesResource.exportBundleFilename("x.XML"));
+    assertEquals("already.zip", PipelinesResource.exportBundleFilename("already.zip"));
+  }
+
+  @Test
+  public void exportBundleReturnsZipAttachment() {
+    byte[] zip = new byte[] {'P', 'K', 3, 4};
+    when(adaptor.exportBundle(any(), eq("sys_foo")))
+        .thenReturn(new ApplicationBundleExport("sys_foo", zip));
+
+    Response response = resource.exportBundle("sys_foo");
+
+    assertEquals(200, response.getStatus());
+    assertSame(zip, response.getEntity());
+    assertEquals("application/zip", response.getMediaType().toString());
+    String disposition = String.valueOf(response.getHeaders().getFirst("Content-Disposition"));
+    assertTrue(disposition.contains("sys_foo.zip"), "disposition=" + disposition);
+    verify(adaptor).exportBundle(any(), eq("sys_foo"));
+  }
+
+  @Test
+  public void exportBundleUnknownMapsTo404WithoutEcho() {
+    when(adaptor.exportBundle(any(), eq("secret"))).thenReturn(null);
+
+    WebApplicationException ex =
+        assertThrows(WebApplicationException.class, () -> resource.exportBundle("secret"));
+    assertEquals(404, ex.getResponse().getStatus());
+    assertFalse(ex.getMessage().contains("secret"));
+  }
+
+  @Test
+  public void exportBundleEmptyBytesMapsTo404() {
+    when(adaptor.exportBundle(any(), eq("sys_foo")))
+        .thenReturn(new ApplicationBundleExport("sys_foo", null));
+
+    WebApplicationException ex =
+        assertThrows(WebApplicationException.class, () -> resource.exportBundle("sys_foo"));
+    assertEquals(404, ex.getResponse().getStatus());
+  }
+
+  @Test
+  public void exportBundlePropagatesAdaptorStatus() {
+    when(adaptor.exportBundle(any(), eq("secret")))
+        .thenThrow(new WebApplicationException("Hidden applications cannot be exported", 400));
+
+    WebApplicationException ex =
+        assertThrows(WebApplicationException.class, () -> resource.exportBundle("secret"));
+    assertEquals(400, ex.getResponse().getStatus());
+    assertFalse(ex.getMessage().contains("secret"));
+  }
+
+  @Test
+  public void exportBundleWrapsUnexpectedFailuresAs500() {
+    IllegalStateException boom = new IllegalStateException("zip down");
+    when(adaptor.exportBundle(any(), eq("sys_foo"))).thenThrow(boom);
+
+    WebApplicationException ex =
+        assertThrows(WebApplicationException.class, () -> resource.exportBundle("sys_foo"));
+    assertEquals(500, ex.getResponse().getStatus());
+    assertSame(boom, ex.getCause());
+  }
+
+  @Test
+  public void importBundleDelegatesToAdaptorWithNameOverride() {
+    ApplicationDetail detail = new ApplicationDetail();
+    detail.setName("sys_clone");
+    byte[] zip = new byte[] {'P', 'K', 3, 4};
+    when(adaptor.importBundle(any(), eq(zip), eq("sys_clone"))).thenReturn(detail);
+
+    ApplicationDetail out = resource.importBundle(zip, "sys_clone");
+
+    assertEquals("sys_clone", out.getName());
+    verify(adaptor).importBundle(any(), eq(zip), eq("sys_clone"));
+  }
+
+  @Test
+  public void importBundleNullMapsTo500() {
+    when(adaptor.importBundle(any(), any(), any())).thenReturn(null);
+
+    WebApplicationException ex =
+        assertThrows(
+            WebApplicationException.class,
+            () -> resource.importBundle(new byte[] {'P', 'K'}, null));
+    assertEquals(500, ex.getResponse().getStatus());
+  }
+
+  @Test
+  public void importBundleDuplicateMapsTo409() {
+    when(adaptor.importBundle(any(), any(), any()))
+        .thenThrow(new WebApplicationException("Application already exists: sys_foo", 409));
+
+    WebApplicationException ex =
+        assertThrows(
+            WebApplicationException.class,
+            () -> resource.importBundle(new byte[] {'P', 'K'}, null));
+    assertEquals(409, ex.getResponse().getStatus());
+  }
+
+  @Test
+  public void importBundleInvalidZipMapsTo400() {
+    when(adaptor.importBundle(any(), any(), any()))
+        .thenThrow(new IllegalArgumentException("pipeline bundle is not a valid zip archive"));
+
+    WebApplicationException ex =
+        assertThrows(
+            WebApplicationException.class,
+            () -> resource.importBundle(new byte[] {1, 2, 3}, null));
+    assertEquals(400, ex.getResponse().getStatus());
+  }
+
+  @Test
+  public void importBundleMissingFileMapsTo400() {
+    when(adaptor.importBundle(any(), any(), any()))
+        .thenThrow(
+            new WebApplicationException(
+                "Cannot import pipeline application 'pw_probe': the design references files"
+                    + " that are not present (file does not exist: blank.dtd).",
+                400));
+
+    WebApplicationException ex =
+        assertThrows(
+            WebApplicationException.class,
+            () -> resource.importBundle(new byte[] {'P', 'K'}, null));
+    assertEquals(400, ex.getResponse().getStatus());
+    assertTrue(ex.getMessage().contains("blank.dtd"));
+  }
+
+  @Test
   public void contentDispositionAttachmentIncludesRfc5987FilenameStar() {
     String ascii = PipelinesResource.contentDispositionAttachment("sys_foo.xml");
     assertEquals(

@@ -15,7 +15,7 @@
  * limitations under the License.
  */
 
-import { getWithHeaders, postText } from "../client";
+import { getBinary, getWithHeaders, postBytes, postText } from "../client";
 import { PATHS } from "../paths";
 import { parseContentDispositionFilename } from "./contentTypeImportExport";
 import { unwrapApplicationDetail } from "./pipelinesApi";
@@ -27,12 +27,16 @@ export type PipelineApplicationExportResult = {
   filename: string;
 };
 
+/** Result of {@code GET /services/pipelines/{idOrName}/exportBundle}. */
+export type PipelineApplicationBundleResult = {
+  bytes: Uint8Array<ArrayBuffer>;
+  filename: string;
+};
+
 /**
- * Basename matching rest {@code PipelinesResource.exportFilename}:
- * strip control chars, quotes, and Windows-invalid filename characters.
- * Not a filesystem path.
+ * Shared HTTP filename sanitizing (no extension forcing). Not a filesystem path.
  */
-export function pipelineApplicationExportFilename(appName: string): string {
+function sanitizeExportBasename(appName: string): string {
   const raw = appName == null ? "" : String(appName).trim();
   let base = "";
   for (let i = 0; i < raw.length; i++) {
@@ -60,8 +64,18 @@ export function pipelineApplicationExportFilename(appName: string): string {
   if (!base) {
     base = "pipeline";
   }
+  return base;
+}
+
+/**
+ * Basename matching rest {@code PipelinesResource.exportFilename}:
+ * strip control chars, quotes, and Windows-invalid filename characters.
+ * Not a filesystem path.
+ */
+export function pipelineApplicationExportFilename(appName: string): string {
+  const base = sanitizeExportBasename(appName);
   if (!base.toLowerCase().endsWith(".xml")) {
-    base += ".xml";
+    return `${base}.xml`;
   }
   return base;
 }
@@ -210,4 +224,109 @@ export async function importPipelineApplication(
     },
   );
   return unwrapApplicationDetail(payload);
+}
+
+/**
+ * Basename matching rest {@code PipelinesResource.exportBundleFilename}:
+ * sanitize like the XML filename, swap a {@code .xml} suffix for {@code .zip},
+ * keep a single {@code .zip} suffix. Not a filesystem path.
+ */
+export function pipelineApplicationBundleFilename(appName: string): string {
+  const base = sanitizeExportBasename(appName);
+  if (base.toLowerCase().endsWith(".zip")) {
+    return base;
+  }
+  const withoutXml = base.toLowerCase().endsWith(".xml")
+    ? base.slice(0, -".xml".length)
+    : base;
+  const stem = withoutXml || "pipeline";
+  return `${stem}.zip`;
+}
+
+/** True when the picked import file is a bundle zip (extension sniff). */
+export function isPipelineBundleFilename(fileName: string): boolean {
+  return (fileName ?? "").trim().toLowerCase().endsWith(".zip");
+}
+
+/** Default import-as name for a bundle file (zip basename minus {@code .zip}). */
+export function pipelineBundleNameFromFilename(fileName: string): string {
+  const raw = (fileName ?? "").trim();
+  const lower = raw.toLowerCase();
+  if (lower.endsWith(".zip")) {
+    return raw.slice(0, -".zip".length).trim();
+  }
+  return raw;
+}
+
+/**
+ * GET /services/pipelines/{idOrName}/exportBundle — Admin bundle zip download
+ * (design XML plus auxiliary files). Read-only; does not acquire or steal a
+ * design lock. HTTP 404 unknown, HTTP 400 hidden.
+ */
+export async function exportPipelineBundle(
+  idOrName: string,
+): Promise<PipelineApplicationBundleResult> {
+  const key = encodeURIComponent(idOrName);
+  const downloaded = await getBinary(`${PATHS.PIPELINES}/${key}/exportBundle`, {
+    Accept: "application/zip, */*",
+  });
+  const fromHeader = parseContentDispositionFilename(downloaded.contentDisposition || "");
+  const filename = fromHeader || pipelineApplicationBundleFilename(idOrName);
+  return { bytes: downloaded.bytes, filename };
+}
+
+/**
+ * POST /services/pipelines/importBundle — Admin create-only bundle import.
+ * HTTP 400 invalid bundle/traversal/oversize; HTTP 409 duplicate name (no
+ * overwrite). The optional name overrides the bundled design name
+ * (create-only rename on import).
+ */
+export async function importPipelineBundle(
+  data: Uint8Array<ArrayBuffer> | ArrayBuffer,
+  name?: string,
+): Promise<ApplicationDetail> {
+  const trimmed = (name ?? "").trim();
+  const url = trimmed
+    ? `${PATHS.PIPELINES}/importBundle?name=${encodeURIComponent(trimmed)}`
+    : `${PATHS.PIPELINES}/importBundle`;
+  const payload = await postBytes<unknown>(url, data, {
+    "Content-Type": "application/zip",
+    Accept: "application/json, */*",
+  });
+  return unwrapApplicationDetail(payload);
+}
+
+/** Trigger a browser download of an exported bundle zip. Not a filesystem write. */
+export function downloadBundleFile(
+  bytes: Uint8Array<ArrayBuffer>,
+  filename: string,
+): void {
+  if (typeof document === "undefined") {
+    return;
+  }
+  const name = pipelineApplicationBundleFilename(filename || "pipeline.zip");
+  const blob = new Blob([bytes as BlobPart], { type: "application/zip" });
+  let href = "";
+  let objectUrl: string | null = null;
+  if (typeof URL !== "undefined" && typeof URL.createObjectURL === "function") {
+    objectUrl = URL.createObjectURL(blob);
+    href = objectUrl;
+  }
+  if (!href) {
+    return;
+  }
+  const a = document.createElement("a");
+  a.href = href;
+  a.download = name;
+  a.rel = "noopener";
+  a.style.display = "none";
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  if (objectUrl && typeof URL.revokeObjectURL === "function") {
+    const toRevoke = objectUrl;
+    globalThis.setTimeout(() => {
+      URL.revokeObjectURL(toRevoke);
+    }, 1000);
+  }
 }

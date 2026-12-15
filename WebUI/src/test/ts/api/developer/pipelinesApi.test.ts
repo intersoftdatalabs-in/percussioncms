@@ -65,6 +65,7 @@ import {
   deletePipelineApplication,
   setApplicationEnabled,
   withoutStalePipelineEnabledGap,
+  withoutStalePipelineBundleGap,
   wrapPipelineEnabledStateForWire,
 } from "../../../../main/ts/api/developer/pipelinesApi";
 import { PATHS } from "../../../../main/ts/api/paths";
@@ -180,7 +181,34 @@ describe("pipelinesApi Slice B lifecycle", () => {
     expect(withoutStalePipelineEnabledGap(null)).toEqual([]);
   });
 
-  it("unwrapApplicationDetail strips the shipped enable/disable gap", () => {
+  it("withoutStalePipelineBundleGap drops the shipped auxiliary-file string", () => {
+    expect(
+      withoutStalePipelineBundleGap([
+        "Classic application auxiliary-file transfer not supported via this API",
+        "Pipe IR graph editor / classic XML write not supported (native HTTP backend tank persist is PUT …/backendTank; webhook hooks are PUT …/webhookHooks; nested filter groups are PUT …/filterGroup; mapper mappings are PUT …/mapper)",
+      ]),
+    ).toEqual([
+      "Pipe IR graph editor / classic XML write not supported (native HTTP backend tank persist is PUT …/backendTank; webhook hooks are PUT …/webhookHooks; nested filter groups are PUT …/filterGroup; mapper mappings are PUT …/mapper)",
+    ]);
+    expect(withoutStalePipelineBundleGap([])).toEqual([]);
+    expect(withoutStalePipelineBundleGap(null)).toEqual([]);
+  });
+
+  it("stale gap strips coerce a JAXB-singular string gap (single-gap unwrap)", () => {
+    // One-element wire lists unwrap to a bare string; the strips must not crash.
+    expect(withoutStalePipelineBundleGap("Pipe IR not exposed")).toEqual([
+      "Pipe IR not exposed",
+    ]);
+    expect(
+      withoutStalePipelineBundleGap(
+        "Classic application auxiliary-file transfer not supported via this API",
+      ),
+    ).toEqual([]);
+    expect(withoutStalePipelineEnabledGap("Enable / disable Foo not supported")).toEqual([]);
+    expect(withoutStalePipelineLifecycleGap("Start / stop Foo not supported")).toEqual([]);
+  });
+
+  it("unwrapApplicationDetail strips the shipped enable/disable and bundle gaps", () => {
     const detail = unwrapApplicationDetail({
       name: "sys_cmpDocuments",
       enabled: true,
@@ -189,9 +217,7 @@ describe("pipelinesApi Slice B lifecycle", () => {
         "Classic application auxiliary-file transfer not supported via this API",
       ],
     });
-    expect(detail.designGaps).toEqual([
-      "Classic application auxiliary-file transfer not supported via this API",
-    ]);
+    expect(detail.designGaps).toEqual([]);
   });
 
   it("setApplicationEnabled PUTs /enabled with the wrapped flag and returns refreshed detail", async () => {

@@ -17,6 +17,7 @@
 
 package com.percussion.rest.test.apibridge;
 
+import com.percussion.rest.pipelines.ApplicationBundleExport;
 import com.percussion.rest.pipelines.ApplicationDetail;
 import com.percussion.rest.pipelines.ApplicationExport;
 import com.percussion.rest.pipelines.ApplicationSummary;
@@ -330,6 +331,16 @@ public class TestPipelinesAdaptor implements IPipelinesAdaptor {
 
   @Override
   public ApplicationExport exportApplication(URI baseUri, String idOrName) {
+    return null;
+  }
+
+  @Override
+  public ApplicationBundleExport exportBundle(URI baseUri, String idOrName) {
+    return null;
+  }
+
+  @Override
+  public ApplicationDetail importBundle(URI baseUri, byte[] zipBytes, String nameOverride) {
     return null;
   }
 

@@ -332,6 +332,32 @@ public interface IPipelinesAdaptor {
   ApplicationExport exportApplication(URI baseUri, String idOrName);
 
   /**
+   * Admin: export one classic XML Application as an auxiliary-file bundle zip (design XML plus
+   * every file under the application's own root directory). Read-only: does not acquire or steal
+   * design locks.
+   *
+   * @param baseUri request base URI (reserved for HATEOAS)
+   * @param idOrName application numeric id or name
+   * @return bundle export payload, or {@code null} when not found / not visible
+   */
+  ApplicationBundleExport exportBundle(URI baseUri, String idOrName);
+
+  /**
+   * Admin: import one classic XML Application from an auxiliary-file bundle zip (same document
+   * as {@code GET /pipelines/{idOrName}/exportBundle}). Create-only: a name that already exists
+   * is 409. Auxiliary files are staged under the application's root directory before the classic
+   * save; a traversal/absolute-path entry, an oversize bundle, or a missing-file chain fails
+   * closed with 400 and nothing is persisted. Does not steal design locks.
+   *
+   * @param baseUri request base URI (reserved for HATEOAS)
+   * @param zipBytes bundle zip bytes
+   * @param nameOverride optional replacement application name (create-only rename on import);
+   *     blank keeps the name carried by the bundled design XML
+   * @return created detail; name round-trips from the effective name
+   */
+  ApplicationDetail importBundle(URI baseUri, byte[] zipBytes, String nameOverride);
+
+  /**
    * Admin: import one classic XML Application from {@code PSXApplication} design XML (same
    * document as {@code GET /pipelines/{idOrName}/export}). Create-only: a name that already
    * exists is 409. Does not steal design locks. Mirrors the content-type CD-14 precedent.

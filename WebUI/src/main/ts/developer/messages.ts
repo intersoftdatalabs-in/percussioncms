@@ -1275,6 +1275,8 @@ export const DEV_MSG_KEYS = {
     "perc.ui.developer@Disable is unavailable while the application is hidden or already disabled.",
   PIPE_EXPORT: "perc.ui.developer@Export XML",
   PIPE_EXPORTING: "perc.ui.developer@Exporting…",
+  PIPE_EXPORT_BUNDLE: "perc.ui.developer@Export bundle",
+  PIPE_EXPORTING_BUNDLE: "perc.ui.developer@Exporting bundle…",
   PIPE_EXPORT_ERROR: "perc.ui.developer@Could not export pipeline application.",
   PIPE_EXPORT_NOT_FOUND: "perc.ui.developer@Pipeline application not found.",
   PIPE_EXPORT_DISABLED_HINT:
@@ -1296,16 +1298,19 @@ export const DEV_MSG_KEYS = {
     "perc.ui.developer@Delete this pipeline application and its files? This cannot be undone.",
   PIPE_DELETE_DISABLED_HINT:
     "perc.ui.developer@Delete is unavailable while the application is hidden.",
-  PIPE_IMPORT_SECTION: "perc.ui.developer@Import application XML",
+  PIPE_IMPORT_SECTION: "perc.ui.developer@Import application",
   PIPE_IMPORT_HINT:
-    "perc.ui.developer@Admin create-only import of PSXApplication design XML. Duplicate names are rejected; nothing is overwritten.",
-  PIPE_IMPORT_FILE: "perc.ui.developer@Design XML file",
+    "perc.ui.developer@Admin create-only import of PSXApplication design XML or a bundle zip (design XML plus auxiliary files). Duplicate names are rejected; nothing is overwritten.",
+  PIPE_IMPORT_FILE: "perc.ui.developer@Design XML or bundle zip file",
   PIPE_IMPORT_NAME: "perc.ui.developer@Import as (unique name)",
   PIPE_IMPORT_NAME_PLACEHOLDER: "perc.ui.developer@Leave blank to keep the XML name",
+  PIPE_IMPORT_NAME_BUNDLE_PLACEHOLDER:
+    "perc.ui.developer@Leave blank to keep the bundled design name",
   PIPE_IMPORT_SUBMIT: "perc.ui.developer@Import application",
   PIPE_IMPORTING: "perc.ui.developer@Importing…",
   PIPE_IMPORT_ERROR: "perc.ui.developer@Could not import pipeline application.",
   PIPE_IMPORT_INVALID: "perc.ui.developer@Invalid pipeline application design XML.",
+  PIPE_IMPORT_BUNDLE_INVALID: "perc.ui.developer@Invalid pipeline bundle zip.",
   PIPE_IMPORT_DUPLICATE:
     "perc.ui.developer@An application with that name already exists.",
   PIPE_IMPORT_BAD_NAME:

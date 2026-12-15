@@ -24,8 +24,11 @@ import {
 } from "../api/developer/pipelinesApi";
 import {
   importPipelineApplication,
+  importPipelineBundle,
   invalidPipelineApplicationImportName,
+  isPipelineBundleFilename,
   pipelineApplicationNameFromDesignXml,
+  pipelineBundleNameFromFilename,
   rewritePipelineApplicationXmlName,
 } from "../api/developer/pipelineImportExport";
 import type { ApplicationDetail, ApplicationSummary } from "../api/developer/types";
@@ -74,9 +77,34 @@ async function readFileText(file: File): Promise<string> {
   });
 }
 
-function pipeImportErrMsg(err: unknown): string {
+/**
+ * Read a bundle zip as bytes for {@code POST /services/pipelines/importBundle}.
+ * The File System Access shape ({@code arrayBuffer}) is preferred; the
+ * FileReader fallback covers older engines.
+ */
+async function readFileBytes(file: File): Promise<Uint8Array<ArrayBuffer>> {
+  if (typeof file.arrayBuffer === "function") {
+    return new Uint8Array(await file.arrayBuffer());
+  }
+  return await new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      const result = reader.result;
+      if (result instanceof ArrayBuffer) {
+        resolve(new Uint8Array(result));
+        return;
+      }
+      reject(new Error("Could not read the selected bundle file"));
+    };
+    reader.onerror = () =>
+      reject(reader.error ?? new Error("Could not read the selected bundle file"));
+    reader.readAsArrayBuffer(file);
+  });
+}
+
+function pipeImportErrMsg(err: unknown, isBundle = false): string {
   if (isApiError(err) && err.status === 400) {
-    return panelErrMsg(err, DEV_MSG.PIPE_IMPORT_INVALID);
+    return panelErrMsg(err, isBundle ? DEV_MSG.PIPE_IMPORT_BUNDLE_INVALID : DEV_MSG.PIPE_IMPORT_INVALID);
   }
   if (isApiError(err) && err.status === 409) {
     return panelErrMsg(err, DEV_MSG.PIPE_IMPORT_DUPLICATE);
@@ -86,9 +114,9 @@ function pipeImportErrMsg(err: unknown): string {
   }
   if (
     err instanceof Error &&
-    /pipeline application design XML|missing name|design XML is required/i.test(err.message)
+    /pipeline application design XML|missing name|design XML is required|bundle/i.test(err.message)
   ) {
-    return panelErrMsg(err, DEV_MSG.PIPE_IMPORT_INVALID);
+    return panelErrMsg(err, isBundle ? DEV_MSG.PIPE_IMPORT_BUNDLE_INVALID : DEV_MSG.PIPE_IMPORT_INVALID);
   }
   return panelErrMsg(err, DEV_MSG.PIPE_IMPORT_ERROR);
 }
@@ -98,7 +126,9 @@ export function PipelinesPanel(): React.ReactElement {
   const [items, setItems] = useState<ApplicationSummary[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [selected, setSelected] = useState<string | null>(null);
+  /** Staged import payload: XML text for design imports, bytes for bundle zips. */
   const [importXml, setImportXml] = useState("");
+  const [importZip, setImportZip] = useState<Uint8Array<ArrayBuffer> | null>(null);
   const [importFileName, setImportFileName] = useState("");
   const [importName, setImportName] = useState("");
   const [importBusy, setImportBusy] = useState(false);
@@ -154,7 +184,32 @@ export function PipelinesPanel(): React.ReactElement {
     setImportNotice(null);
     if (!file) {
       setImportXml("");
+      setImportZip(null);
       setImportFileName("");
+      return;
+    }
+    if (isPipelineBundleFilename(file.name)) {
+      try {
+        const bytes = await readFileBytes(file);
+        if (gen !== importReadGen.current) {
+          return;
+        }
+        setImportXml("");
+        setImportZip(bytes);
+        setImportFileName(file.name);
+        const fromBundle = pipelineBundleNameFromFilename(file.name);
+        if (fromBundle && !importName.trim()) {
+          setImportName(fromBundle);
+        }
+      } catch (e: unknown) {
+        if (gen !== importReadGen.current) {
+          return;
+        }
+        setImportXml("");
+        setImportZip(null);
+        setImportFileName("");
+        setImportError(panelErrMsg(e, DEV_MSG.PIPE_IMPORT_ERROR));
+      }
       return;
     }
     try {
@@ -163,6 +218,7 @@ export function PipelinesPanel(): React.ReactElement {
         return;
       }
       setImportXml(text);
+      setImportZip(null);
       setImportFileName(file.name);
       const fromXml = pipelineApplicationNameFromDesignXml(text);
       if (fromXml && !importName.trim()) {
@@ -173,6 +229,7 @@ export function PipelinesPanel(): React.ReactElement {
         return;
       }
       setImportXml("");
+      setImportZip(null);
       setImportFileName("");
       setImportError(panelErrMsg(e, DEV_MSG.PIPE_IMPORT_ERROR));
     }
@@ -185,6 +242,7 @@ export function PipelinesPanel(): React.ReactElement {
     }
     importReadGen.current += 1;
     setImportXml("");
+    setImportZip(null);
     setImportFileName("");
     setImportName("");
     setImportError(null);
@@ -196,11 +254,6 @@ export function PipelinesPanel(): React.ReactElement {
   async function handleImport(): Promise<void> {
     setImportError(null);
     setImportNotice(null);
-    const body = importXml.trim();
-    if (!body) {
-      setImportError(DEV_MSG.PIPE_IMPORT_NO_FILE);
-      return;
-    }
     const name = importName.trim();
     if (name) {
       const invalid = invalidPipelineApplicationImportName(name);
@@ -209,27 +262,53 @@ export function PipelinesPanel(): React.ReactElement {
         return;
       }
     }
+    const zip = importZip;
+    if (!zip) {
+      const body = importXml.trim();
+      if (!body) {
+        setImportError(DEV_MSG.PIPE_IMPORT_NO_FILE);
+        return;
+      }
+      setImportBusy(true);
+      try {
+        const payload = name ? rewritePipelineApplicationXmlName(body, name) : body;
+        const created: ApplicationDetail = await importPipelineApplication(payload);
+        setImportNotice(
+          created?.name ? `${DEV_MSG.PIPE_IMPORTED} ${created.name}` : DEV_MSG.PIPE_IMPORTED,
+        );
+        setImportXml("");
+        setImportZip(null);
+        setImportFileName("");
+        setImportName("");
+        await refresh();
+      } catch (e: unknown) {
+        setImportError(pipeImportErrMsg(e));
+      } finally {
+        setImportBusy(false);
+      }
+      return;
+    }
     setImportBusy(true);
     try {
-      const payload = name ? rewritePipelineApplicationXmlName(body, name) : body;
-      const created: ApplicationDetail = await importPipelineApplication(payload);
+      const created: ApplicationDetail = await importPipelineBundle(zip, name || undefined);
       setImportNotice(
         created?.name ? `${DEV_MSG.PIPE_IMPORTED} ${created.name}` : DEV_MSG.PIPE_IMPORTED,
       );
       setImportXml("");
+      setImportZip(null);
       setImportFileName("");
       setImportName("");
       await refresh();
     } catch (e: unknown) {
-      setImportError(pipeImportErrMsg(e));
+      setImportError(pipeImportErrMsg(e, true));
     } finally {
       setImportBusy(false);
     }
   }
 
-  // Step 0 (file) may advance once a design XML file has been read; the
+  // Step 0 (file) may advance once a design XML file or bundle zip has been read; the
   // final step keeps the caller's own Import action so its testid is stable.
-  const canAdvanceImport = importXml.trim().length > 0;
+  const canAdvanceImport = importXml.trim().length > 0 || importZip != null;
 
   async function handleCreateBlank(): Promise<void> {
     if (createBusy) return;
@@ -395,7 +474,7 @@ export function PipelinesPanel(): React.ReactElement {
                 <input
                   key={importFileKey}
                   type="file"
-                  accept=".xml,application/xml,text/xml"
+                  accept=".xml,.zip,application/xml,text/xml,application/zip"
                   data-testid="developer-pipe-import-file"
                   aria-label={DEV_MSG.PIPE_IMPORT_FILE}
                   disabled={importBusy}
@@ -425,7 +504,11 @@ export function PipelinesPanel(): React.ReactElement {
                 <input
                   type="text"
                   data-testid="developer-pipe-import-name"
-                  placeholder={DEV_MSG.PIPE_IMPORT_NAME_PLACEHOLDER}
+                  placeholder={
+                    importZip != null
+                      ? DEV_MSG.PIPE_IMPORT_NAME_BUNDLE_PLACEHOLDER
+                      : DEV_MSG.PIPE_IMPORT_NAME_PLACEHOLDER
+                  }
                   value={importName}
                   disabled={importBusy}
                   onChange={(e) => setImportName(e.target.value)}

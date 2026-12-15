@@ -385,6 +385,31 @@ export async function putBytes<T>(
 }
 
 /**
+ * Sends a POST request with a raw byte body (no JSON wrapper). Used by the
+ * pipeline bundle import endpoint ({@code POST /services/pipelines/importBundle}).
+ *
+ * <p>Unlike {@link postText}, the body is passed through verbatim as typed
+ * bytes and {@code Content-Type} defaults to {@code application/octet-stream}
+ * (callers override with {@code application/zip}).
+ */
+export async function postBytes<T>(
+  url: string,
+  body: Uint8Array<ArrayBuffer> | ArrayBuffer,
+  headers?: HeadersInit,
+): Promise<T> {
+  const response = await fetch(url, {
+    method: "POST",
+    headers: buildHeaders(
+      { "Content-Type": "application/octet-stream", ...headers },
+      false,
+    ),
+    credentials: "same-origin",
+    body,
+  });
+  return handleResponse<T>(response);
+}
+
+/**
  * GET that also returns response headers (e.g. {@code Content-Disposition}
  * on CD-14 content-type export and AS-08 template export).
  */

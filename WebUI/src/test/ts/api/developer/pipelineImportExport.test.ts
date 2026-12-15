@@ -6,11 +6,17 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import * as client from "../../../../main/ts/api/client";
 import {
   asPipelineApplicationExportXml,
+  downloadBundleFile,
   exportPipelineApplication,
+  exportPipelineBundle,
   importPipelineApplication,
+  importPipelineBundle,
   invalidPipelineApplicationImportName,
+  isPipelineBundleFilename,
+  pipelineApplicationBundleFilename,
   pipelineApplicationExportFilename,
   pipelineApplicationNameFromDesignXml,
+  pipelineBundleNameFromFilename,
   rewritePipelineApplicationXmlName,
 } from "../../../../main/ts/api/developer/pipelineImportExport";
 import { PATHS } from "../../../../main/ts/api/paths";
@@ -133,5 +139,133 @@ describe("pipelineImportExport wire calls", () => {
       expect.objectContaining({ "Content-Type": "application/xml" }),
     );
     expect(out.name).toBe("pw_copy");
+  });
+});
+
+describe("pipelineImportExport bundle zip", () => {
+  it("pipelineApplicationBundleFilename swaps .xml for .zip", () => {
+    expect(pipelineApplicationBundleFilename("sys_export")).toBe("sys_export.zip");
+    expect(pipelineApplicationBundleFilename("a/b")).toBe("a_b.zip");
+    expect(pipelineApplicationBundleFilename("   ")).toBe("pipeline.zip");
+    expect(pipelineApplicationBundleFilename("x.XML")).toBe("x.zip");
+    expect(pipelineApplicationBundleFilename("already.zip")).toBe("already.zip");
+  });
+
+  it("isPipelineBundleFilename sniffs the zip extension", () => {
+    expect(isPipelineBundleFilename("app.zip")).toBe(true);
+    expect(isPipelineBundleFilename("APP.ZIP")).toBe(true);
+    expect(isPipelineBundleFilename("app.xml")).toBe(false);
+    expect(isPipelineBundleFilename("")).toBe(false);
+  });
+
+  it("pipelineBundleNameFromFilename strips the zip suffix", () => {
+    expect(pipelineBundleNameFromFilename("pw_copy.zip")).toBe("pw_copy");
+    expect(pipelineBundleNameFromFilename("  pw_copy.ZIP  ")).toBe("pw_copy");
+    expect(pipelineBundleNameFromFilename("app.xml")).toBe("app.xml");
+  });
+
+  it("exportPipelineBundle downloads zip with header filename", async () => {
+    const bytes = new Uint8Array([0x50, 0x4b, 3, 4]);
+    const spy = vi.spyOn(client, "getBinary").mockResolvedValue({
+      bytes,
+      contentType: "application/zip",
+      contentDisposition: 'attachment; filename="sys_export.zip"',
+      status: 200,
+    });
+
+    const out = await exportPipelineBundle("sys_export");
+
+    expect(spy).toHaveBeenCalledWith(
+      `${PATHS.PIPELINES}/sys_export/exportBundle`,
+      expect.objectContaining({ Accept: expect.stringContaining("application/zip") }),
+    );
+    expect(out.bytes).toBe(bytes);
+    expect(out.filename).toBe("sys_export.zip");
+  });
+
+  it("exportPipelineBundle falls back to app-derived filename", async () => {
+    const bytes = new Uint8Array([0x50, 0x4b, 3, 4]);
+    vi.spyOn(client, "getBinary").mockResolvedValue({
+      bytes,
+      contentType: "application/zip",
+      contentDisposition: "",
+      status: 200,
+    });
+
+    const out = await exportPipelineBundle("sys_export");
+
+    expect(out.filename).toBe("sys_export.zip");
+  });
+
+  it("importPipelineBundle posts zip bytes with optional rename", async () => {
+    const bytes = new Uint8Array([0x50, 0x4b, 3, 4]);
+    const spy = vi
+      .spyOn(client, "postBytes")
+      .mockResolvedValue({ ApplicationDetail: { name: "pw_clone", active: false } });
+
+    const out = await importPipelineBundle(bytes, "pw_clone");
+
+    expect(spy).toHaveBeenCalledWith(
+      `${PATHS.PIPELINES}/importBundle?name=pw_clone`,
+      bytes,
+      expect.objectContaining({ "Content-Type": "application/zip" }),
+    );
+    expect(out.name).toBe("pw_clone");
+  });
+
+  it("importPipelineBundle posts without a name query when blank", async () => {
+    const bytes = new Uint8Array([0x50, 0x4b, 3, 4]);
+    const spy = vi
+      .spyOn(client, "postBytes")
+      .mockResolvedValue({ ApplicationDetail: { name: "pw_copy", active: false } });
+
+    await importPipelineBundle(bytes, "  ");
+
+    expect(spy).toHaveBeenCalledWith(
+      `${PATHS.PIPELINES}/importBundle`,
+      bytes,
+      expect.objectContaining({ "Content-Type": "application/zip" }),
+    );
+  });
+
+  it("downloadBundleFile triggers an anchor download and defers revoke", () => {
+    vi.useFakeTimers();
+    const create = vi.fn(() => "blob:bundle");
+    const revoke = vi.fn();
+    const realUrl = globalThis.URL;
+    vi.stubGlobal("URL", {
+      createObjectURL: create,
+      revokeObjectURL: revoke,
+    });
+    try {
+      const clicks: string[] = [];
+      const realCreate = document.createElement.bind(document);
+      const createSpy = vi
+        .spyOn(document, "createElement")
+        .mockImplementation(((tag: string, options?: ElementCreationOptions) => {
+          const el = realCreate(tag, options) as HTMLAnchorElement;
+          if (tag === "a") {
+            el.click = vi.fn(() => {
+              clicks.push(el.download);
+            }) as unknown as () => void;
+          }
+          return el;
+        }) as typeof document.createElement);
+
+      try {
+        downloadBundleFile(new Uint8Array([0x50, 0x4b]), "sys_export.zip");
+      } finally {
+        createSpy.mockRestore();
+      }
+
+      expect(create).toHaveBeenCalled();
+      expect(clicks).toEqual(["sys_export.zip"]);
+      expect(revoke).not.toHaveBeenCalled();
+      vi.advanceTimersByTime(1000);
+      expect(revoke).toHaveBeenCalledWith("blob:bundle");
+    } finally {
+      vi.useRealTimers();
+      vi.stubGlobal("URL", realUrl);
+    }
   });
 });

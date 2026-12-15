@@ -17,6 +17,7 @@
 
 package com.percussion.apibridge;
 
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
@@ -42,6 +43,7 @@ import com.percussion.design.objectstore.PSRequestor;
 import com.percussion.design.objectstore.PSResultPager;
 import com.percussion.design.objectstore.PSSortedColumn;
 import com.percussion.design.objectstore.server.PSApplicationSummary;
+import com.percussion.rest.pipelines.ApplicationBundleExport;
 import com.percussion.rest.pipelines.ApplicationDetail;
 import com.percussion.rest.pipelines.ApplicationSummary;
 import com.percussion.rest.pipelines.ApplicationValidationProblem;
@@ -96,9 +98,11 @@ import com.percussion.user.service.IPSUserService;
 import jakarta.ws.rs.WebApplicationException;
 import java.lang.reflect.Field;
 import java.net.URI;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -5517,5 +5521,506 @@ class PipelinesAdaptorTest {
                       URI.create("http://localhost/"), "app_one", "mutate", cfg));
       assertEquals(400, badKind.getResponse().getStatus());
     }
+  }
+
+  // ---- Auxiliary-file bundle export/import (issue #8192) ----
+
+  private static final class FakeBundleIo implements PipelinesAdaptor.ApplicationBundleIo {
+    Map<String, byte[]> readResult = Map.of();
+    Map<String, byte[]> staged;
+    String stagedRoot;
+    int stageCalls;
+    boolean rolledBack;
+    boolean dirExists;
+
+    @Override
+    public Map<String, byte[]> readBundleFiles(String appName, String appRoot, PSSecurityToken tok) {
+      return readResult;
+    }
+
+    @Override
+    public boolean directoryExists(String requestRoot) {
+      return dirExists;
+    }
+
+    @Override
+    public PipelinesAdaptor.StagedBundleFiles stageBundleFiles(
+        String requestRoot, Map<String, byte[]> files) {
+      stagedRoot = requestRoot;
+      staged = files;
+      stageCalls++;
+      return () -> rolledBack = true;
+    }
+  }
+
+  private static PipelinesAdaptor bundleAdaptor(
+      PSApplicationSummary[] sums,
+      java.util.function.BiFunction<String, PSSecurityToken, PSApplication> loader,
+      PipelinesAdaptor.ApplicationPersistOps persistOps,
+      PipelinesAdaptor.ApplicationBundleIo bundleIo) {
+    return new PipelinesAdaptor(
+        tok -> sums,
+        () -> mock(IPSPipelineRuntimeService.class),
+        () -> mock(IPSPipelineIrService.class),
+        loader,
+        () -> true,
+        noopLifecycle(),
+        (name, tok) -> detailNamed(name, false),
+        null,
+        persistOps,
+        bundleIo);
+  }
+
+  private static byte[] bundleZip(String designXml, Map<String, byte[]> files) {
+    return PipelineBundleZip.buildBundle(designXml, files);
+  }
+
+  private static byte[] utf8(String text) {
+    return text.getBytes(StandardCharsets.UTF_8);
+  }
+
+  @Test
+  void exportBundle_requiresAdmin() {
+    PSApplicationSummary sum = summary(7, "sys_cmpDocuments", "docs", true, "r", false, false);
+    PipelinesAdaptor adaptor =
+        new PipelinesAdaptor(
+            tok -> new PSApplicationSummary[] {sum},
+            () -> mock(IPSPipelineRuntimeService.class),
+            () -> false,
+            noopLifecycle(),
+            (name, tok) -> detailNamed(name, true));
+
+    try (MockedStatic<PSSecurityFilter> security = mockStatic(PSSecurityFilter.class)) {
+      stubCurrentRequest(security);
+      WebApplicationException ex =
+          assertThrows(
+              WebApplicationException.class,
+              () ->
+                  adaptor.exportBundle(
+                      URI.create("http://localhost/services/"), "sys_cmpDocuments"));
+      assertEquals(403, ex.getResponse().getStatus());
+    }
+  }
+
+  @Test
+  void exportBundle_unknownReturnsNull() {
+    PipelinesAdaptor adaptor =
+        bundleAdaptor(new PSApplicationSummary[0], (name, tok) -> mock(PSApplication.class), null,
+            new FakeBundleIo());
+
+    try (MockedStatic<PSSecurityFilter> security = mockStatic(PSSecurityFilter.class)) {
+      stubCurrentRequest(security);
+      assertNull(adaptor.exportBundle(URI.create("http://localhost/services/"), "missing"));
+    }
+  }
+
+  @Test
+  void exportBundle_hiddenIs400() {
+    PSApplicationSummary sum = summary(7, "hidden_app", "docs", true, "r", false, true);
+    PipelinesAdaptor adaptor =
+        bundleAdaptor(new PSApplicationSummary[] {sum}, (name, tok) -> mock(PSApplication.class),
+            null, new FakeBundleIo());
+
+    try (MockedStatic<PSSecurityFilter> security = mockStatic(PSSecurityFilter.class)) {
+      stubCurrentRequest(security);
+      WebApplicationException ex =
+          assertThrows(
+              WebApplicationException.class,
+              () ->
+                  adaptor.exportBundle(URI.create("http://localhost/services/"), "hidden_app"));
+      assertEquals(400, ex.getResponse().getStatus());
+    }
+  }
+
+  @Test
+  void exportBundle_returnsZipWithDesignAndFiles() throws Exception {
+    PSApplicationSummary sum = summary(7, "sys_bundle", "docs", true, "sys_bundle", false, false);
+    PSApplication app = mock(PSApplication.class);
+    when(app.toXml())
+        .thenReturn(
+            com.percussion.xml.PSXmlDocumentBuilder.createXmlDocument(
+                new java.io.StringReader(MINIMAL_APP_XML), false));
+    FakeBundleIo io = new FakeBundleIo();
+    Map<String, byte[]> files = new LinkedHashMap<>();
+    files.put("main.xsl", utf8("xsl"));
+    files.put("dtd/app.dtd", utf8("dtd"));
+    io.readResult = files;
+    PipelinesAdaptor adaptor =
+        bundleAdaptor(new PSApplicationSummary[] {sum}, (name, tok) -> app, null, io);
+
+    try (MockedStatic<PSSecurityFilter> security = mockStatic(PSSecurityFilter.class)) {
+      stubCurrentRequest(security);
+      ApplicationBundleExport exported =
+          adaptor.exportBundle(URI.create("http://localhost/services/"), "sys_bundle");
+      assertNotNull(exported);
+      assertEquals("sys_bundle", exported.getName());
+      assertNotNull(exported.getZipBytes());
+      PipelineBundleZip.ParsedBundle parsed =
+          PipelineBundleZip.parseBundle(exported.getZipBytes());
+      assertTrue(parsed.designXml().contains("PSXApplication"));
+      assertEquals(2, parsed.files().size());
+      assertArrayEquals(utf8("xsl"), parsed.files().get("main.xsl"));
+      assertArrayEquals(utf8("dtd"), parsed.files().get("dtd/app.dtd"));
+    }
+  }
+
+  @Test
+  void exportBundle_blankAppRootIsDesignOnly() throws Exception {
+    PSApplicationSummary sum = summary(7, "sys_bundle", "docs", true, "", false, false);
+    PSApplication app = mock(PSApplication.class);
+    when(app.toXml())
+        .thenReturn(
+            com.percussion.xml.PSXmlDocumentBuilder.createXmlDocument(
+                new java.io.StringReader(MINIMAL_APP_XML), false));
+    PipelinesAdaptor adaptor =
+        bundleAdaptor(new PSApplicationSummary[] {sum}, (name, tok) -> app, null,
+            new FakeBundleIo());
+
+    try (MockedStatic<PSSecurityFilter> security = mockStatic(PSSecurityFilter.class)) {
+      stubCurrentRequest(security);
+      ApplicationBundleExport exported =
+          adaptor.exportBundle(URI.create("http://localhost/services/"), "sys_bundle");
+      assertNotNull(exported);
+      PipelineBundleZip.ParsedBundle parsed =
+          PipelineBundleZip.parseBundle(exported.getZipBytes());
+      assertTrue(parsed.files().isEmpty());
+    }
+  }
+
+  @Test
+  void importBundle_requiresAdmin() {
+    byte[] zip = bundleZip(MINIMAL_APP_XML, Map.of());
+    PipelinesAdaptor adaptor =
+        new PipelinesAdaptor(
+            tok -> new PSApplicationSummary[0],
+            () -> mock(IPSPipelineRuntimeService.class),
+            () -> false,
+            noopLifecycle(),
+            (name, tok) -> detailNamed(name, true));
+
+    try (MockedStatic<PSSecurityFilter> security = mockStatic(PSSecurityFilter.class)) {
+      stubCurrentRequest(security);
+      WebApplicationException ex =
+          assertThrows(
+              WebApplicationException.class,
+              () ->
+                  adaptor.importBundle(
+                      URI.create("http://localhost/services/"), zip, null));
+      assertEquals(403, ex.getResponse().getStatus());
+    }
+  }
+
+  @Test
+  void importBundle_invalidZipIs400() {
+    PipelinesAdaptor adaptor =
+        bundleAdaptor(new PSApplicationSummary[0], (name, tok) -> null, null,
+            new FakeBundleIo());
+
+    try (MockedStatic<PSSecurityFilter> security = mockStatic(PSSecurityFilter.class)) {
+      stubCurrentRequest(security);
+      WebApplicationException ex =
+          assertThrows(
+              WebApplicationException.class,
+              () ->
+                  adaptor.importBundle(
+                      URI.create("http://localhost/services/"), new byte[] {1, 2, 3}, null));
+      assertEquals(400, ex.getResponse().getStatus());
+    }
+  }
+
+  @Test
+  void importBundle_traversalEntryIs400WithoutStaging() {
+    byte[] zip;
+    try (java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
+        java.util.zip.ZipOutputStream zos =
+            new java.util.zip.ZipOutputStream(out, StandardCharsets.UTF_8)) {
+      zos.putNextEntry(new java.util.zip.ZipEntry("application.xml"));
+      zos.write(utf8(MINIMAL_APP_XML));
+      zos.closeEntry();
+      zos.putNextEntry(new java.util.zip.ZipEntry("files/../../evil.xsl"));
+      zos.write(utf8("evil"));
+      zos.closeEntry();
+      zos.finish();
+      zip = out.toByteArray();
+    } catch (Exception e) {
+      throw new IllegalStateException(e);
+    }
+    FakeBundleIo io = new FakeBundleIo();
+    PipelinesAdaptor adaptor =
+        bundleAdaptor(new PSApplicationSummary[0], (name, tok) -> null, null, io);
+
+    try (MockedStatic<PSSecurityFilter> security = mockStatic(PSSecurityFilter.class)) {
+      stubCurrentRequest(security);
+      WebApplicationException ex =
+          assertThrows(
+              WebApplicationException.class,
+              () ->
+                  adaptor.importBundle(URI.create("http://localhost/services/"), zip, null));
+      assertEquals(400, ex.getResponse().getStatus());
+      assertEquals(0, io.stageCalls, "unsafe bundle must never reach staging");
+    }
+  }
+
+  @Test
+  void importBundle_stagesFilesThenSaves() throws Exception {
+    byte[] zip = bundleZip(MINIMAL_APP_XML, Map.of("main.xsl", utf8("xsl")));
+    boolean[] persisted = {false};
+    PipelinesAdaptor.ApplicationPersistOps persistOps =
+        new PipelinesAdaptor.ApplicationPersistOps() {
+          @Override
+          public void saveNewApplication(PSApplication app, PSSecurityToken token) {
+            persisted[0] = true;
+          }
+        };
+    FakeBundleIo io = new FakeBundleIo();
+    PipelinesAdaptor adaptor =
+        bundleAdaptor(new PSApplicationSummary[0], (name, tok) -> null, persistOps, io);
+
+    try (MockedStatic<PSSecurityFilter> security = mockStatic(PSSecurityFilter.class)) {
+      stubCurrentRequest(security);
+      ApplicationDetail detail =
+          adaptor.importBundle(URI.create("http://localhost/services/"), zip, null);
+      assertNotNull(detail);
+      assertEquals("pw_import_probe", detail.getName());
+      assertTrue(persisted[0]);
+      assertEquals(1, io.stageCalls);
+      assertEquals("pw_import_probe", io.stagedRoot);
+      assertEquals(1, io.staged.size());
+      assertArrayEquals(utf8("xsl"), io.staged.get("main.xsl"));
+      assertFalse(io.rolledBack);
+    }
+  }
+
+  @Test
+  void importBundle_nameOverrideRenamesDesignAndRequestRoot() throws Exception {
+    byte[] zip = bundleZip(MINIMAL_APP_XML, Map.of("main.xsl", utf8("xsl")));
+    ArgumentCaptor<PSApplication> saved = ArgumentCaptor.forClass(PSApplication.class);
+    PipelinesAdaptor.ApplicationPersistOps persistOps =
+        mock(PipelinesAdaptor.ApplicationPersistOps.class);
+    FakeBundleIo io = new FakeBundleIo();
+    PipelinesAdaptor adaptor =
+        bundleAdaptor(new PSApplicationSummary[0], (name, tok) -> null, persistOps, io);
+
+    try (MockedStatic<PSSecurityFilter> security = mockStatic(PSSecurityFilter.class)) {
+      stubCurrentRequest(security);
+      ApplicationDetail detail =
+          adaptor.importBundle(URI.create("http://localhost/services/"), zip, "pw_clone_probe");
+      assertEquals("pw_clone_probe", detail.getName());
+      verify(persistOps).saveNewApplication(saved.capture(), any());
+      assertEquals("pw_clone_probe", saved.getValue().getName());
+      assertEquals("pw_clone_probe", saved.getValue().getRequestRoot());
+      assertEquals("pw_clone_probe", io.stagedRoot);
+    }
+  }
+
+  @Test
+  void importBundle_duplicateNameIs409WithoutStaging() {
+    byte[] zip = bundleZip(MINIMAL_APP_XML, Map.of("main.xsl", utf8("xsl")));
+    PSApplicationSummary existing =
+        summary(9914, "pw_import_probe", "docs", true, "r", false, false);
+    FakeBundleIo io = new FakeBundleIo();
+    PipelinesAdaptor adaptor =
+        bundleAdaptor(
+            new PSApplicationSummary[] {existing}, (name, tok) -> null, null, io);
+
+    try (MockedStatic<PSSecurityFilter> security = mockStatic(PSSecurityFilter.class)) {
+      stubCurrentRequest(security);
+      WebApplicationException ex =
+          assertThrows(
+              WebApplicationException.class,
+              () ->
+                  adaptor.importBundle(URI.create("http://localhost/services/"), zip, null));
+      assertEquals(409, ex.getResponse().getStatus());
+      assertEquals(0, io.stageCalls, "duplicate must not stage files");
+    }
+  }
+
+  @Test
+  void importBundle_missingDesignFileIs400AndRollsBackStagedFiles() {
+    byte[] zip = bundleZip(MINIMAL_APP_XML, Map.of("main.xsl", utf8("xsl")));
+    PSApplicationSummary partial =
+        summary(9915, "pw_import_probe", "docs", true, "r", false, false);
+    boolean[] deleted = {false};
+    boolean[] persisted = {false};
+    PipelinesAdaptor.ApplicationPersistOps persistOps =
+        new PipelinesAdaptor.ApplicationPersistOps() {
+          @Override
+          public void saveNewApplication(PSApplication app, PSSecurityToken token)
+              throws Exception {
+            // The object store adds the catalog row, then server init fails on the fresh
+            // application directory: mark the row present before throwing so rollback
+            // has something to delete.
+            persisted[0] = true;
+            throw new IllegalStateException(
+                "Failed to import pipeline application",
+                new IllegalArgumentException("file does not exist: blank.dtd"));
+          }
+
+          @Override
+          public void deleteApplication(String name, PSSecurityToken token) {
+            deleted[0] = true;
+          }
+        };
+    FakeBundleIo io = new FakeBundleIo();
+    PipelinesAdaptor adaptor =
+        new PipelinesAdaptor(
+            tok ->
+                persisted[0]
+                    ? new PSApplicationSummary[] {partial}
+                    : new PSApplicationSummary[0],
+            () -> mock(IPSPipelineRuntimeService.class),
+            () -> mock(IPSPipelineIrService.class),
+            (name, tok) -> null,
+            () -> true,
+            noopLifecycle(),
+            (name, tok) -> detailNamed(name, false),
+            null,
+            persistOps,
+            io);
+
+    try (MockedStatic<PSSecurityFilter> security = mockStatic(PSSecurityFilter.class)) {
+      stubCurrentRequest(security);
+      WebApplicationException ex =
+          assertThrows(
+              WebApplicationException.class,
+              () ->
+                  adaptor.importBundle(URI.create("http://localhost/services/"), zip, null));
+      assertEquals(400, ex.getResponse().getStatus());
+      assertTrue(ex.getMessage().contains("pw_import_probe"), ex.getMessage());
+      assertTrue(ex.getMessage().contains("not present in the bundle"), ex.getMessage());
+      assertTrue(io.rolledBack, "staged files must be rolled back");
+      assertTrue(deleted[0], "partial catalog row must be rolled back");
+    }
+  }
+
+  @Test
+  void importBundle_designOnlyBundleWithoutRequestRootSkipsStaging() throws Exception {
+    // An empty request root is unused (and unvalidated) when the bundle carries no files.
+    String noRootXml =
+        "<PSXApplication id=\"9914\" version=\"2.0\">"
+            + "<name>pw_noroot_probe</name>"
+            + "<requestRoot></requestRoot>"
+            + "</PSXApplication>";
+    byte[] zip = bundleZip(noRootXml, Map.of());
+    boolean[] persisted = {false};
+    PipelinesAdaptor.ApplicationPersistOps persistOps =
+        new PipelinesAdaptor.ApplicationPersistOps() {
+          @Override
+          public void saveNewApplication(PSApplication app, PSSecurityToken token) {
+            persisted[0] = true;
+          }
+        };
+    FakeBundleIo io = new FakeBundleIo();
+    PipelinesAdaptor adaptor =
+        bundleAdaptor(new PSApplicationSummary[0], (name, tok) -> null, persistOps, io);
+
+    try (MockedStatic<PSSecurityFilter> security = mockStatic(PSSecurityFilter.class)) {
+      stubCurrentRequest(security);
+      ApplicationDetail detail =
+          adaptor.importBundle(URI.create("http://localhost/services/"), zip, null);
+      assertNotNull(detail);
+      assertEquals("pw_noroot_probe", detail.getName());
+      assertTrue(persisted[0]);
+      assertEquals(0, io.stageCalls, "design-only bundle must skip staging");
+    }
+  }
+
+  @Test
+  void importBundle_unsafeRequestRootWithFilesIs400WithoutStaging() {
+    String evilXml =
+        MINIMAL_APP_XML.replace(
+            "<requestRoot>pw_import_probe</requestRoot>", "<requestRoot>../evil</requestRoot>");
+    byte[] zip = bundleZip(evilXml, Map.of("main.xsl", utf8("xsl")));
+    FakeBundleIo io = new FakeBundleIo();
+    PipelinesAdaptor adaptor =
+        bundleAdaptor(new PSApplicationSummary[0], (name, tok) -> null, null, io);
+
+    try (MockedStatic<PSSecurityFilter> security = mockStatic(PSSecurityFilter.class)) {
+      stubCurrentRequest(security);
+      WebApplicationException ex =
+          assertThrows(
+              WebApplicationException.class,
+              () ->
+                  adaptor.importBundle(URI.create("http://localhost/services/"), zip, null));
+      assertEquals(400, ex.getResponse().getStatus());
+      assertEquals(0, io.stageCalls, "unsafe request root must never reach staging");
+    }
+  }
+
+  @Test
+  void importBundle_dotRequestRootWithFilesIs400WithoutStaging() {
+    String dotXml =
+        MINIMAL_APP_XML.replace(
+            "<requestRoot>pw_import_probe</requestRoot>", "<requestRoot>.</requestRoot>");
+    byte[] zip = bundleZip(dotXml, Map.of("main.xsl", utf8("xsl")));
+    FakeBundleIo io = new FakeBundleIo();
+    PipelinesAdaptor adaptor =
+        bundleAdaptor(new PSApplicationSummary[0], (name, tok) -> null, null, io);
+
+    try (MockedStatic<PSSecurityFilter> security = mockStatic(PSSecurityFilter.class)) {
+      stubCurrentRequest(security);
+      WebApplicationException ex =
+          assertThrows(
+              WebApplicationException.class,
+              () ->
+                  adaptor.importBundle(URI.create("http://localhost/services/"), zip, null));
+      assertEquals(400, ex.getResponse().getStatus());
+      assertEquals(0, io.stageCalls, "dot request root must never reach staging");
+    }
+  }
+
+  @Test
+  void importBundle_requestRootCollisionIs409WithoutStaging() {
+    // Another catalog application already owns the request-root directory.
+    PSApplicationSummary other = summary(7, "other_app", "docs", true, "pw_import_probe", false, false);
+    byte[] zip = bundleZip(MINIMAL_APP_XML, Map.of("main.xsl", utf8("xsl")));
+    FakeBundleIo io = new FakeBundleIo();
+    PipelinesAdaptor adaptor =
+        bundleAdaptor(new PSApplicationSummary[] {other}, (name, tok) -> null, null, io);
+
+    try (MockedStatic<PSSecurityFilter> security = mockStatic(PSSecurityFilter.class)) {
+      stubCurrentRequest(security);
+      WebApplicationException ex =
+          assertThrows(
+              WebApplicationException.class,
+              () ->
+                  adaptor.importBundle(URI.create("http://localhost/services/"), zip, null));
+      assertEquals(409, ex.getResponse().getStatus());
+      assertEquals(0, io.stageCalls, "colliding request root must never reach staging");
+    }
+  }
+
+  @Test
+  void importBundle_existingDirectoryIs409WithoutStaging() {
+    byte[] zip = bundleZip(MINIMAL_APP_XML, Map.of("main.xsl", utf8("xsl")));
+    FakeBundleIo io = new FakeBundleIo();
+    io.dirExists = true;
+    PipelinesAdaptor adaptor =
+        bundleAdaptor(new PSApplicationSummary[0], (name, tok) -> null, null, io);
+
+    try (MockedStatic<PSSecurityFilter> security = mockStatic(PSSecurityFilter.class)) {
+      stubCurrentRequest(security);
+      WebApplicationException ex =
+          assertThrows(
+              WebApplicationException.class,
+              () ->
+                  adaptor.importBundle(URI.create("http://localhost/services/"), zip, null));
+      assertEquals(409, ex.getResponse().getStatus());
+      assertEquals(0, io.stageCalls, "existing directory must never reach staging");
+    }
+  }
+
+  @Test
+  void assertRequestRootUnique_conflictIs409CaseInsensitive() {
+    PSApplicationSummary sum = summary(7, "OtherApp", "docs", true, "shared_root", false, false);
+    WebApplicationException ex =
+        assertThrows(
+            WebApplicationException.class,
+            () ->
+                PipelinesAdaptor.assertRequestRootUnique(
+                    "SHARED_ROOT", new PSApplicationSummary[] {sum}));
+    assertEquals(409, ex.getResponse().getStatus());
+    PipelinesAdaptor.assertRequestRootUnique("fresh_root", new PSApplicationSummary[] {sum});
+    PipelinesAdaptor.assertRequestRootUnique("fresh_root", null);
   }
 }

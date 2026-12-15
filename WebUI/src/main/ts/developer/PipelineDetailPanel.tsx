@@ -56,7 +56,9 @@ import {
 } from "../api/developer/pipelinesApi";
 import { downloadXmlFile } from "../api/developer/contentTypeImportExport";
 import {
+  downloadBundleFile,
   exportPipelineApplication,
+  exportPipelineBundle,
 } from "../api/developer/pipelineImportExport";
 import type { PipelineOpenApiFormat } from "../api/developer/pipelinesApi";
 import type {
@@ -857,6 +859,7 @@ export function PipelineDetailPanel({
   const [busy, setBusy] = useState(false);
   const [lifecycleAction, setLifecycleAction] = useState<"start" | "stop" | "enable" | "disable" | null>(null);
   const [exporting, setExporting] = useState(false);
+  const [exportingBundle, setExportingBundle] = useState(false);
   const [deleteConfirmOpen, setDeleteConfirmOpen] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [resourceName, setResourceName] = useState("");
@@ -1956,6 +1959,29 @@ export function PipelineDetailPanel({
       if (mountedRef.current) {
         setBusy(false);
         setExporting(false);
+      }
+    }
+  }
+
+  async function onExportBundle(): Promise<void> {
+    if (!detail || inflight.current || !canExport(detail)) return;
+    inflight.current = true;
+    setBusy(true);
+    setExportingBundle(true);
+    setActionError(null);
+    setNotice(null);
+    try {
+      const exported = await exportPipelineBundle(idOrName);
+      if (!mountedRef.current) return;
+      downloadBundleFile(exported.bytes, exported.filename);
+    } catch (err: unknown) {
+      if (!mountedRef.current) return;
+      setActionError(exportErrMsg(err));
+    } finally {
+      inflight.current = false;
+      if (mountedRef.current) {
+        setBusy(false);
+        setExportingBundle(false);
       }
     }
   }
@@ -3176,6 +3202,17 @@ export function PipelineDetailPanel({
           style={exportEnabled ? secondaryButton : disabledSecondary}
         >
           {exporting ? DEV_MSG.PIPE_EXPORTING : DEV_MSG.PIPE_EXPORT}
+        </button>
+        <button
+          type="button"
+          data-testid="developer-pipe-export-bundle"
+          aria-label={DEV_MSG.PIPE_EXPORT_BUNDLE}
+          title={exportEnabled ? DEV_MSG.PIPE_EXPORT_BUNDLE : DEV_MSG.PIPE_EXPORT_DISABLED_HINT}
+          disabled={!exportEnabled}
+          onClick={() => void onExportBundle()}
+          style={exportEnabled ? secondaryButton : disabledSecondary}
+        >
+          {exportingBundle ? DEV_MSG.PIPE_EXPORTING_BUNDLE : DEV_MSG.PIPE_EXPORT_BUNDLE}
         </button>
         <button
           type="button"

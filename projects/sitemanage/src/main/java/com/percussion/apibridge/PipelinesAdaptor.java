@@ -39,6 +39,7 @@ import com.percussion.error.PSNotLockedException;
 import com.percussion.rest.pipelines.ApplicationDataSetSummary;
 import com.percussion.rest.pipelines.ApplicationDetail;
 import com.percussion.rest.pipelines.ApplicationExport;
+import com.percussion.rest.pipelines.ApplicationBundleExport;
 import com.percussion.rest.pipelines.ApplicationSummary;
 import com.percussion.rest.pipelines.ApplicationValidationProblem;
 import com.percussion.rest.pipelines.ApplicationValidationResult;
@@ -65,6 +66,7 @@ import com.percussion.rest.pipelines.PipelineUpdater;
 import com.percussion.rest.pipelines.PipelineWebhookHooks;
 import com.percussion.security.PSAuthorizationException;
 import com.percussion.security.PSSecurityToken;
+import com.percussion.security.io.PSPathInjectionGuard;
 import com.percussion.server.PSRequest;
 import com.percussion.conn.PSServerException;
 import com.percussion.design.objectstore.PSSystemValidationException;
@@ -116,18 +118,25 @@ import com.percussion.utils.jdbc.PSConnectionInfo;
 import com.percussion.utils.request.PSRequestInfo;
 import com.percussion.xml.PSXmlDocumentBuilder;
 import jakarta.ws.rs.WebApplicationException;
+import java.io.ByteArrayOutputStream;
+import java.io.File;
 import java.io.IOException;
+import java.io.InputStream;
 import java.io.StringReader;
 import java.net.URI;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.FileAlreadyExistsException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
+import java.nio.file.StandardOpenOption;
 import java.sql.Connection;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashSet;
+import java.util.Iterator;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -188,6 +197,7 @@ public class PipelinesAdaptor implements IPipelinesAdaptor {
   private final ApplicationPersistOps persistOps;
   private final Supplier<Map<String, DatabaseExplorerAdaptor.ConfiguredDatasource>> datasourceCatalog;
   private final DatasourceConnectionProbe connectionProbe;
+  private final ApplicationBundleIo bundleIo;
 
   /** Injected by Spring in production; unused when {@link #adminChecker} is overridden in tests. */
   @Autowired(required = false)
@@ -364,9 +374,39 @@ public class PipelinesAdaptor implements IPipelinesAdaptor {
   }
 
   /**
+   * Full canonical constructor for tests that inject the persist path and the bundle file seam.
+   */
+  PipelinesAdaptor(
+      Function<PSSecurityToken, PSApplicationSummary[]> summaryLoader,
+      Supplier<IPSPipelineRuntimeService> runtimeSupplier,
+      Supplier<IPSPipelineIrService> irSupplier,
+      BiFunction<String, PSSecurityToken, PSApplication> applicationLoader,
+      BooleanSupplier adminChecker,
+      ApplicationLifecycleOps lifecycleOps,
+      ApplicationDetailLoader detailLoader,
+      ApplicationValidationOps validationOps,
+      ApplicationPersistOps persistOps,
+      ApplicationBundleIo bundleIo) {
+    this(
+        summaryLoader,
+        runtimeSupplier,
+        irSupplier,
+        applicationLoader,
+        adminChecker,
+        lifecycleOps,
+        detailLoader,
+        validationOps,
+        persistOps,
+        null,
+        null,
+        bundleIo);
+  }
+
+  /**
    * Canonical constructor with datasource-write collaborators. {@code datasourceCatalog} resolves
    * allow-listed JDBC catalog ids (defaults to server.properties); {@code connectionProbe} opens
-   * a JDBC connection for the test (defaults to the production datasource manager path).
+   * a JDBC connection for the test (defaults to the production datasource manager path). {@code
+   * bundleIo} stages/reads auxiliary bundle files (defaults to the object-store / RxDir path).
    */
   PipelinesAdaptor(
       Function<PSSecurityToken, PSApplicationSummary[]> summaryLoader,
@@ -380,6 +420,38 @@ public class PipelinesAdaptor implements IPipelinesAdaptor {
       ApplicationPersistOps persistOps,
       Supplier<Map<String, DatabaseExplorerAdaptor.ConfiguredDatasource>> datasourceCatalog,
       DatasourceConnectionProbe connectionProbe) {
+    this(
+        summaryLoader,
+        runtimeSupplier,
+        irSupplier,
+        applicationLoader,
+        adminChecker,
+        lifecycleOps,
+        detailLoader,
+        validationOps,
+        persistOps,
+        datasourceCatalog,
+        connectionProbe,
+        null);
+  }
+
+  /**
+   * Full canonical constructor with the auxiliary-file bundle seam. {@code bundleIo} defaults to
+   * the object-store / RxDir path when {@code null}.
+   */
+  PipelinesAdaptor(
+      Function<PSSecurityToken, PSApplicationSummary[]> summaryLoader,
+      Supplier<IPSPipelineRuntimeService> runtimeSupplier,
+      Supplier<IPSPipelineIrService> irSupplier,
+      BiFunction<String, PSSecurityToken, PSApplication> applicationLoader,
+      BooleanSupplier adminChecker,
+      ApplicationLifecycleOps lifecycleOps,
+      ApplicationDetailLoader detailLoader,
+      ApplicationValidationOps validationOps,
+      ApplicationPersistOps persistOps,
+      Supplier<Map<String, DatabaseExplorerAdaptor.ConfiguredDatasource>> datasourceCatalog,
+      DatasourceConnectionProbe connectionProbe,
+      ApplicationBundleIo bundleIo) {
     this.summaryLoader = summaryLoader;
     this.runtimeSupplier =
         runtimeSupplier != null
@@ -401,6 +473,60 @@ public class PipelinesAdaptor implements IPipelinesAdaptor {
             : DatabaseExplorerAdaptor::loadDatasourcesFromServerProperties;
     this.connectionProbe =
         connectionProbe != null ? connectionProbe : PipelinesAdaptor::probeDatasourceConnection;
+    this.bundleIo = bundleIo != null ? bundleIo : new DefaultApplicationBundleIo();
+  }
+
+  /**
+   * Auxiliary-file bundle file access for export/import. The production path bridges the classic
+   * object store (enumeration) and the RxDir application directory (bytes); unit tests inject an
+   * in-memory fake.
+   */
+  interface ApplicationBundleIo {
+
+    /**
+     * Reads every auxiliary file under the application's own root directory.
+     *
+     * @param appName trusted catalog application name
+     * @param appRoot catalog request root (application directory name); blank means design-only
+     * @param tok current security token (callers already enforced Admin + catalog visibility)
+     * @return app-root-relative {@code /}-separated path to bytes (zip order), never {@code null}
+     */
+    Map<String, byte[]> readBundleFiles(String appName, String appRoot, PSSecurityToken tok)
+        throws Exception;
+
+    /**
+     * True when the application's root directory already exists on disk. The import path treats
+     * an existing directory as a 409: staging must never write into (or roll back) a directory
+     * it did not create.
+     */
+    boolean directoryExists(String requestRoot) throws Exception;
+
+    /**
+     * Pre-stages bundled auxiliary files under the fresh application's root directory (created
+     * when absent) so the classic save that follows resolves them. The directory must not
+     * already exist (callers check {@link #directoryExists} first); a race loser fails with
+     * {@link java.nio.file.FileAlreadyExistsException}. Files are created, never overwritten.
+     *
+     * @param requestRoot application directory name, must be non-blank when files are present
+     * @param files app-root-relative {@code /}-separated path to bytes
+     * @return handle that removes exactly the staged files (never throws)
+     */
+    StagedBundleFiles stageBundleFiles(String requestRoot, Map<String, byte[]> files)
+        throws Exception;
+  }
+
+  /** Enumerates auxiliary files for bundle export (object-store bridge, injectable). */
+  interface BundleObjectStore {
+
+    /** Lists files relative to the application's own root directory. */
+    Iterator<File> listFiles(String appName) throws Exception;
+  }
+
+  /** Handle for staged bundle files; rollback removes exactly what staging wrote. */
+  interface StagedBundleFiles {
+
+    /** Removes the staged files and prunes directories staging created. Never throws. */
+    void rollback();
   }
 
   /**
@@ -2718,34 +2844,7 @@ public class PipelinesAdaptor implements IPipelinesAdaptor {
     // Create-only: drop the exported id so the object store allocates a fresh one. Saving with
     // the source id would resolve as a rename of the existing application.
     parsed.setId(0);
-    try {
-      persistOps.saveNewApplication(parsed, tok);
-    } catch (WebApplicationException | IllegalStateException e) {
-      // A late server-init failure (e.g. design files the create-only import cannot supply)
-      // can leave the catalog row behind — roll it back, then map a missing-file chain to a
-      // named 400 so the import fails closed instead of 500 + partial create.
-      rollbackPartialImport(name, tok);
-      throw mapImportSaveFailure(e, name);
-    } catch (PSNonUniqueException | PSLockedException e) {
-      // Request-root in use or a held design lock: conflict, never an overwrite (no replace).
-      throw new WebApplicationException("Application already exists: " + name, 409);
-    } catch (PSSystemValidationException e) {
-      rollbackPartialImport(name, tok);
-      String msg =
-          StringUtils.isNotBlank(e.getMessage())
-              ? e.getMessage()
-              : "Invalid pipeline application design XML";
-      throw new WebApplicationException(msg, Response.Status.BAD_REQUEST);
-    } catch (PSAuthorizationException e) {
-      throw new WebApplicationException(ADMIN_REQUIRED, Response.Status.FORBIDDEN);
-    } catch (RuntimeException e) {
-      rollbackPartialImport(name, tok);
-      throw mapImportSaveFailure(e, name);
-    } catch (Exception e) {
-      rollbackPartialImport(name, tok);
-      log.error("Failed to import pipeline application {}", name, e);
-      throw new IllegalStateException("Failed to import pipeline application", e);
-    }
+    saveNewApplicationWithRollback(parsed, tok, name, null, false);
     ApplicationDetail detail = detailLoader.load(name, tok);
     if (detail == null) {
       // Fallback from the parsed design object when object-store detail is unavailable.
@@ -2753,6 +2852,177 @@ public class PipelinesAdaptor implements IPipelinesAdaptor {
     }
     detail.setActive(lifecycleOps.isActive(name));
     return detail;
+  }
+
+  @Override
+  public ApplicationBundleExport exportBundle(URI baseUri, String idOrName) {
+    // baseUri reserved for HATEOAS link building (interface contract)
+    requireAdmin();
+    if (StringUtils.isBlank(idOrName) || !isSafeApplicationName(idOrName.trim())) {
+      throw new WebApplicationException("Invalid pipeline application name", 400);
+    }
+    ResolvedApp resolved = resolveForLifecycle(idOrName);
+    if (resolved == null) {
+      return null;
+    }
+    if (resolved.summary.isHidden()) {
+      throw new WebApplicationException(HIDDEN_NOT_ALLOWED, Response.Status.BAD_REQUEST);
+    }
+    PSApplication app = applicationLoader.apply(resolved.name, resolved.token);
+    if (app == null) {
+      return null;
+    }
+    String xml = toApplicationXml(app);
+    Map<String, byte[]> files;
+    try {
+      files =
+          bundleIo.readBundleFiles(
+              resolved.name, resolved.summary.getAppRoot(), resolved.token);
+    } catch (WebApplicationException | IllegalStateException e) {
+      throw e;
+    } catch (RuntimeException e) {
+      throw e;
+    } catch (Exception e) {
+      log.error("Failed to export pipeline bundle for {}", resolved.name, e);
+      throw new IllegalStateException("Failed to export pipeline application bundle", e);
+    }
+    byte[] zip;
+    try {
+      zip = PipelineBundleZip.buildBundle(xml, files);
+    } catch (IllegalArgumentException e) {
+      throw new WebApplicationException(e.getMessage(), Response.Status.BAD_REQUEST);
+    }
+    return new ApplicationBundleExport(resolved.name, zip);
+  }
+
+  @Override
+  public ApplicationDetail importBundle(URI baseUri, byte[] zipBytes, String nameOverride) {
+    // baseUri reserved for HATEOAS link building (interface contract)
+    requireAdmin();
+    PipelineBundleZip.ParsedBundle bundle;
+    try {
+      bundle = PipelineBundleZip.parseBundle(zipBytes);
+    } catch (IllegalArgumentException e) {
+      throw new WebApplicationException(
+          e.getMessage() != null ? e.getMessage() : "Invalid pipeline bundle zip",
+          Response.Status.BAD_REQUEST);
+    }
+    PSApplication parsed = parseApplicationXml(bundle.designXml());
+    String xmlName = parsed.getName();
+    String name =
+        StringUtils.isBlank(nameOverride)
+            ? validateNewApplicationName(xmlName)
+            : validateNewApplicationName(nameOverride);
+    PSRequest req = PSSecurityFilter.getCurrentRequest();
+    if (req == null) {
+      throw new IllegalStateException("No current request for pipeline bundle import");
+    }
+    PSSecurityToken tok = req.getSecurityToken();
+    PSApplicationSummary[] sums = summaryLoader.apply(tok);
+    assertApplicationNameUnique(name, sums);
+    if (!name.equals(xmlName)) {
+      parsed.setName(name);
+      if (Objects.equals(xmlName, parsed.getRequestRoot())) {
+        parsed.setRequestRoot(name);
+      }
+    }
+    String requestRoot = "";
+    if (!bundle.files().isEmpty()) {
+      requestRoot = requireBundleRequestRoot(name, parsed, sums);
+      requireBundleDirectoryFresh(name, requestRoot);
+    }
+    // Create-only: drop the exported id so the object store allocates a fresh one. Saving with
+    // the source id would resolve as a rename of the existing application.
+    parsed.setId(0);
+    StagedBundleFiles staged = null;
+    if (!bundle.files().isEmpty()) {
+      staged = stageBundleFilesOrFail(name, requestRoot, bundle.files());
+    }
+    saveNewApplicationWithRollback(parsed, tok, name, staged, true);
+    ApplicationDetail detail = detailLoader.load(name, tok);
+    if (detail == null) {
+      // Fallback from the parsed design object when object-store detail is unavailable.
+      detail = toDetail(parsed);
+    }
+    detail.setActive(lifecycleOps.isActive(name));
+    return detail;
+  }
+
+  /**
+   * Validates the bundle target directory: non-blank, a single portable segment (never {@code
+   * .}, which resolves to the server root), and unused by any cataloged application. Called only
+   * when the bundle carries auxiliary files.
+   *
+   * @return effective request root
+   */
+  private String requireBundleRequestRoot(
+      String name, PSApplication parsed, PSApplicationSummary[] sums) {
+    String requestRoot = parsed.getRequestRoot() != null ? parsed.getRequestRoot() : "";
+    if (StringUtils.isBlank(requestRoot)) {
+      throw new WebApplicationException(
+          "Cannot import pipeline application '"
+              + name
+              + "': the bundle carries auxiliary files but the design has no request root",
+          Response.Status.BAD_REQUEST);
+    }
+    if (!isSafeApplicationName(requestRoot) || ".".equals(requestRoot)) {
+      throw new WebApplicationException(
+          "Cannot import pipeline application '"
+              + name
+              + "': the design request root must be a single portable directory name",
+          Response.Status.BAD_REQUEST);
+    }
+    assertRequestRootUnique(requestRoot, sums);
+    return requestRoot;
+  }
+
+  /**
+   * Fails closed with 409 when the application directory already exists on disk: staging must
+   * never write into (or roll back) a directory it did not create.
+   */
+  private void requireBundleDirectoryFresh(String name, String requestRoot) {
+    try {
+      if (bundleIo.directoryExists(requestRoot)) {
+        throw new WebApplicationException(
+            "Cannot import pipeline application '"
+                + name
+                + "': the application directory already exists",
+            Response.Status.CONFLICT);
+      }
+    } catch (WebApplicationException e) {
+      throw e;
+    } catch (RuntimeException e) {
+      throw e;
+    } catch (Exception e) {
+      log.error("Failed to inspect application directory for {}", name, e);
+      throw new IllegalStateException("Failed to inspect application directory", e);
+    }
+  }
+
+  /** Stages bundled files, mapping staging failures to the import contract. */
+  private StagedBundleFiles stageBundleFilesOrFail(
+      String name, String requestRoot, Map<String, byte[]> files) {
+    try {
+      return bundleIo.stageBundleFiles(requestRoot, files);
+    } catch (IllegalArgumentException e) {
+      throw new WebApplicationException(
+          "Cannot import pipeline application '" + name + "': " + e.getMessage(),
+          Response.Status.BAD_REQUEST);
+    } catch (WebApplicationException | IllegalStateException e) {
+      throw e;
+    } catch (FileAlreadyExistsException e) {
+      // Lost a staging race after the pre-check: fail closed, nothing is overwritten.
+      throw new WebApplicationException(
+          "Cannot import pipeline application '"
+              + name
+              + "': the application directory already exists",
+          Response.Status.CONFLICT);
+    } catch (RuntimeException e) {
+      throw e;
+    } catch (Exception e) {
+      log.error("Failed to stage pipeline bundle files for {}", name, e);
+      throw new IllegalStateException("Failed to stage pipeline bundle files", e);
+    }
   }
 
   @Override
@@ -3242,24 +3512,107 @@ public class PipelinesAdaptor implements IPipelinesAdaptor {
   }
 
   /**
+   * Case-insensitive request-root uniqueness against the application catalog. A bundle import
+   * stages files into the request-root directory before the classic save, so a root that
+   * belongs to another application is a 409 — staging into a live application's directory
+   * (or a server directory such as {@code rxconfig}) would mix or clobber foreign files.
+   */
+  static void assertRequestRootUnique(String requestRoot, PSApplicationSummary[] sums) {
+    if (sums == null) {
+      return;
+    }
+    for (PSApplicationSummary sum : sums) {
+      if (sum != null
+          && requestRoot.equalsIgnoreCase(StringUtils.defaultString(sum.getAppRoot()))) {
+        throw new WebApplicationException(
+            "Application directory already in use: " + requestRoot, 409);
+      }
+    }
+  }
+
+  /**
+   * Saves a brand-new application with bundle-aware rollback: staged auxiliary files are removed
+   * and a partial catalog row is deleted before the mapped failure propagates, so a failed
+   * create-only import never leaves a broken row or orphaned files behind. A {@code null} staged
+   * handle skips file rollback (plain XML import path). {@code bundle} selects the bundle import
+   * contract for mapped failures.
+   */
+  private void saveNewApplicationWithRollback(
+      PSApplication parsed, PSSecurityToken tok, String name, StagedBundleFiles staged,
+      boolean bundle) {
+    try {
+      persistOps.saveNewApplication(parsed, tok);
+    } catch (WebApplicationException | IllegalStateException e) {
+      // A late server-init failure (e.g. design files the import cannot supply) can leave the
+      // catalog row behind — roll it back, then map a missing-file chain to a named 400 so the
+      // import fails closed instead of 500 + partial create.
+      rollbackImportArtifacts(name, tok, staged);
+      throw mapImportSaveFailure(e, name, bundle);
+    } catch (PSNonUniqueException | PSLockedException e) {
+      // Request-root in use or a held design lock: conflict, never an overwrite (no replace).
+      if (staged != null) {
+        staged.rollback();
+      }
+      throw new WebApplicationException("Application already exists: " + name, 409);
+    } catch (PSSystemValidationException e) {
+      rollbackImportArtifacts(name, tok, staged);
+      String msg =
+          StringUtils.isNotBlank(e.getMessage())
+              ? e.getMessage()
+              : "Invalid pipeline application design XML";
+      throw new WebApplicationException(msg, Response.Status.BAD_REQUEST);
+    } catch (PSAuthorizationException e) {
+      if (staged != null) {
+        staged.rollback();
+      }
+      throw new WebApplicationException(ADMIN_REQUIRED, Response.Status.FORBIDDEN);
+    } catch (RuntimeException e) {
+      rollbackImportArtifacts(name, tok, staged);
+      throw mapImportSaveFailure(e, name, bundle);
+    } catch (Exception e) {
+      rollbackImportArtifacts(name, tok, staged);
+      log.error("Failed to import pipeline application {}", name, e);
+      throw new IllegalStateException("Failed to import pipeline application", e);
+    }
+  }
+
+  /** Rolls back staged bundle files (when present) plus a partial catalog row. Never throws. */
+  private void rollbackImportArtifacts(String name, PSSecurityToken tok, StagedBundleFiles staged) {
+    if (staged != null) {
+      staged.rollback();
+    }
+    rollbackPartialImport(name, tok);
+  }
+
+  /**
    * Maps a late {@code saveNewApplication} failure to the import contract. A missing design-file
    * chain (server init throws {@code IllegalArgumentException("file does not exist: ...")} when
-   * the fresh application directory lacks files the design XML references; auxiliary-file transfer
-   * is not part of this API) is a named 400 — the import can never succeed as-is. Anything else
-   * propagates unchanged.
+   * the fresh application directory lacks files the design XML references) is a named 400 — the
+   * import can never succeed as-is. Anything else propagates unchanged. The bundle path names
+   * files missing from the bundle; the XML path points at the bundle endpoint.
    */
-  static RuntimeException mapImportSaveFailure(RuntimeException e, String name) {
+  static RuntimeException mapImportSaveFailure(RuntimeException e, String name, boolean bundle) {
     String missing = findMissingDesignFileDetail(e);
     if (missing == null) {
       return e;
     }
+    String hint =
+        bundle
+            ? "the design references files that are not present in the bundle ("
+                + missing
+                + ")."
+            : "the design references files that are not present ("
+                + missing
+                + "). Auxiliary-file transfer is not supported by POST /pipelines/import;"
+                + " use POST /pipelines/importBundle for designs with auxiliary files.";
     return new WebApplicationException(
-        "Cannot import pipeline application '"
-            + name
-            + "': the design references files that are not present ("
-            + missing
-            + "). Auxiliary-file transfer is not supported by POST /pipelines/import.",
+        "Cannot import pipeline application '" + name + "': " + hint,
         Response.Status.BAD_REQUEST);
+  }
+
+  /** XML-import contract: points designs with auxiliary files at the bundle endpoint. */
+  static RuntimeException mapImportSaveFailure(RuntimeException e, String name) {
+    return mapImportSaveFailure(e, name, false);
   }
 
   /**
@@ -3625,17 +3978,17 @@ public class PipelinesAdaptor implements IPipelinesAdaptor {
 
   /**
    * Remaining design gaps after IR <strong>read</strong>, Admin start/stop, Admin enable/disable,
-   * validation/problems, and classic XML export/import ship. IR write / auxiliary-file transfer
-   * remain later slices.
+   * validation/problems, classic XML export/import, and classic auxiliary-file bundle
+   * export/import ship. Pipe IR graph editing remains a later slice.
    */
   static List<String> defaultDesignGaps() {
     List<String> gaps = new ArrayList<>();
     // Validation/problems read ships via GET …/validation — do not claim it unsupported.
     // Classic XML export/import ships via GET …/export + POST /import — same rule.
+    // Classic bundle export/import ships via GET …/exportBundle + POST /importBundle — same rule.
     // Admin enable/disable ships via PUT …/enabled — same rule.
     gaps.add(
         "Pipe IR graph editor / classic XML write not supported (native HTTP backend tank persist is PUT …/backendTank; webhook hooks are PUT …/webhookHooks; nested filter groups are PUT …/filterGroup; mapper mappings are PUT …/mapper)");
-    gaps.add("Classic application auxiliary-file transfer not supported via this API");
     return gaps;
   }
 
@@ -3863,6 +4216,219 @@ public class PipelinesAdaptor implements IPipelinesAdaptor {
           store.releaseApplicationLock(lockId, name);
         } catch (RuntimeException e) {
           log.warn("Failed to release delete lock for {}", name, e);
+        }
+      }
+    }
+  }
+
+  static final class DefaultApplicationBundleIo implements ApplicationBundleIo {
+
+    private final Supplier<File> rxDirSupplier;
+    private final BundleObjectStore store;
+
+    DefaultApplicationBundleIo() {
+      this(PSServer::getRxDir, DefaultApplicationBundleIo::listObjectStoreFiles);
+    }
+
+    /** Test seam: explicit RxDir root plus file enumeration (no singletons). */
+    DefaultApplicationBundleIo(Supplier<File> rxDirSupplier, BundleObjectStore store) {
+      this.rxDirSupplier = rxDirSupplier;
+      this.store = store;
+    }
+
+    private static Iterator<File> listObjectStoreFiles(String appName) throws Exception {
+      return PSServerXmlObjectStore.getInstance().getApplicationFiles(appName);
+    }
+
+    @Override
+    public Map<String, byte[]> readBundleFiles(String appName, String appRoot, PSSecurityToken tok)
+        throws Exception {
+      Map<String, byte[]> out = new LinkedHashMap<>();
+      if (StringUtils.isBlank(appRoot)) {
+        return out;
+      }
+      File appDir = resolveBundleAppDir(appRoot);
+      if (isRxDir(appDir)) {
+        throw new WebApplicationException(
+            "Pipeline bundle export is not supported for the server root directory",
+            Response.Status.BAD_REQUEST);
+      }
+      if (!appDir.isDirectory()) { // codeql[java/path-injection]
+        // No on-disk application directory: design-only bundle.
+        return out;
+      }
+      long total = 0;
+      Iterator<File> listed = store.listFiles(appName);
+      while (listed != null && listed.hasNext()) {
+        File entry = listed.next();
+        if (entry == null) {
+          continue;
+        }
+        // Server-platform separators become the ZIP-spec '/' form; the zip-slip gate validates.
+        String rel =
+            PipelineBundleZip.requireBundleRelativePath(
+                entry.getPath().replace(File.separatorChar, '/'));
+        File target = PSPathInjectionGuard.requireUnderBase(appDir, rel);
+        if (target.isDirectory()) { // codeql[java/path-injection]
+          continue;
+        }
+        // Mirror buildBundle: the design document occupies one entry slot.
+        if (out.size() + 2 > PipelineBundleZip.MAX_ENTRIES) {
+          throw new IllegalStateException(
+              "Pipeline bundle carries too many files (max "
+                  + PipelineBundleZip.MAX_ENTRIES
+                  + ")");
+        }
+        byte[] bytes = readBoundedFile(target.toPath(), rel);
+        total += bytes.length;
+        if (total > PipelineBundleZip.MAX_TOTAL_BYTES) {
+          throw new IllegalStateException(
+              "Pipeline bundle is too large (max "
+                  + PipelineBundleZip.MAX_TOTAL_BYTES
+                  + " bytes)");
+        }
+        out.put(rel, bytes);
+      }
+      return out;
+    }
+
+    @Override
+    public boolean directoryExists(String requestRoot) throws Exception {
+      if (StringUtils.isBlank(requestRoot)) {
+        return false;
+      }
+      try {
+        return resolveBundleAppDir(requestRoot).exists(); // codeql[java/path-injection]
+      } catch (IllegalArgumentException e) {
+        return false;
+      }
+    }
+
+    @Override
+    public StagedBundleFiles stageBundleFiles(String requestRoot, Map<String, byte[]> files)
+        throws Exception {
+      if (StringUtils.isBlank(requestRoot)) {
+        throw new IllegalArgumentException("pipeline bundle request root is required");
+      }
+      File appDir = resolveBundleAppDir(requestRoot);
+      if (isRxDir(appDir)) {
+        throw new IllegalArgumentException(
+            "pipeline bundle request root must not be the server directory");
+      }
+      if (appDir.exists()) { // codeql[java/path-injection]
+        throw new FileAlreadyExistsException(
+            "pipeline bundle application directory already exists: " + requestRoot);
+      }
+      List<Path> createdDirs = new ArrayList<>();
+      try {
+        // Atomic singular create: a staging race loser fails here with
+        // FileAlreadyExistsException before anything is recorded for rollback, so rollback
+        // can never prune the winner's directory. (The parent RxDir always exists —
+        // request roots are single segments — so the plural form is unnecessary here.)
+        Files.createDirectory(appDir.toPath()); // codeql[java/path-injection]
+      } catch (FileAlreadyExistsException e) {
+        throw new FileAlreadyExistsException(
+            "pipeline bundle application directory already exists: " + requestRoot);
+      }
+      createdDirs.add(appDir.toPath());
+      List<Path> written = new ArrayList<>();
+      try {
+        for (Map.Entry<String, byte[]> entry : files.entrySet()) {
+          String rel = PipelineBundleZip.requireBundleRelativePath(entry.getKey());
+          // Containment is enforced by the guard (modeled sanitizer barrier); entries were
+          // already gate-validated, so resolution cannot escape the app dir.
+          File target = PSPathInjectionGuard.requireUnderBase(appDir, rel);
+          Path parent = target.toPath().getParent();
+          if (parent != null) {
+            recordMissingAncestors(parent, createdDirs);
+            Files.createDirectories(parent); // codeql[java/path-injection]
+          }
+          byte[] bytes = entry.getValue() != null ? entry.getValue() : new byte[0];
+          Files.write( // codeql[java/path-injection]
+              target.toPath(), bytes, StandardOpenOption.CREATE_NEW);
+          written.add(target.toPath());
+        }
+      } catch (Exception e) {
+        rollbackStaged(written, createdDirs);
+        throw e;
+      }
+      List<Path> stagedWritten = List.copyOf(written);
+      List<Path> stagedCreated = List.copyOf(createdDirs);
+      return () -> rollbackStaged(stagedWritten, stagedCreated);
+    }
+
+    /** Resolves the on-disk application directory, contained under RxDir. */
+    private File resolveBundleAppDir(String appRoot) {
+      File rxDir = rxDirSupplier != null ? rxDirSupplier.get() : null;
+      if (rxDir == null) {
+        throw new IllegalStateException("Pipeline bundle staging requires a server RxDir");
+      }
+      return PSPathInjectionGuard.requireUnderBase(rxDir, appRoot);
+    }
+
+    /** True when the resolved directory is the RxDir itself (request root {@code "."}). */
+    private boolean isRxDir(File appDir) {
+      File rxDir = rxDirSupplier != null ? rxDirSupplier.get() : null;
+      if (rxDir == null) {
+        return false;
+      }
+      try {
+        return appDir.getCanonicalFile().equals(rxDir.getCanonicalFile());
+      } catch (IOException e) {
+        return false;
+      }
+    }
+
+    /** Records ancestors of {@code dir} that do not exist yet (deepest last). */
+    private static void recordMissingAncestors(Path dir, List<Path> createdDirs) {
+      List<Path> missing = new ArrayList<>();
+      Path cursor = dir;
+      while (cursor != null && Files.notExists(cursor)) { // codeql[java/path-injection]
+        missing.add(cursor);
+        cursor = cursor.getParent();
+      }
+      for (int i = missing.size() - 1; i >= 0; i--) {
+        createdDirs.add(missing.get(i));
+      }
+    }
+
+    /** Bounded file read: oversized on-disk files fail closed instead of exhausting memory. */
+    private static byte[] readBoundedFile(Path target, String rel) throws IOException {
+      try (InputStream in = Files.newInputStream(target)) { // codeql[java/path-injection]
+        ByteArrayOutputStream buf = new ByteArrayOutputStream();
+        byte[] chunk = new byte[8192];
+        long count = 0;
+        int read;
+        while ((read = in.read(chunk)) != -1) {
+          count += read;
+          if (count > PipelineBundleZip.MAX_ENTRY_BYTES) {
+            throw new IllegalStateException("Pipeline bundle file is too large: " + rel);
+          }
+          buf.write(chunk, 0, read);
+        }
+        return buf.toByteArray();
+      }
+    }
+
+    /**
+     * Removes exactly the staged files (deepest first) and prunes directories staging created
+     * (deepest first). Directories that gained unrelated content are left alone. Never throws.
+     */
+    private static void rollbackStaged(List<Path> written, List<Path> createdDirs) {
+      for (int i = written.size() - 1; i >= 0; i--) {
+        try {
+          Files.deleteIfExists(written.get(i)); // codeql[java/path-injection]
+        } catch (Exception e) {
+          log.warn("Unable to remove staged pipeline bundle file {}", written.get(i), e);
+        }
+      }
+      List<Path> ordered = new ArrayList<>(createdDirs);
+      ordered.sort((a, b) -> Integer.compare(b.getNameCount(), a.getNameCount()));
+      for (Path dir : ordered) {
+        try {
+          Files.deleteIfExists(dir); // codeql[java/path-injection]
+        } catch (Exception e) {
+          log.warn("Unable to prune staged pipeline bundle directory {}", dir, e);
         }
       }
     }
