@@ -62,6 +62,26 @@ import { GlobalVariablesWidget } from "./GlobalVariablesWidget";
 import { WidgetConfigurationWidget } from "./WidgetConfigurationWidget";
 
 /**
+ * Failed dashboard mutation awaiting user retry. The optimistic local
+ * change is rolled back when the failure is recorded, so retry re-runs
+ * the same handler from a consistent state (issue #8174).
+ */
+type FailedDashboardAction =
+  | { op: "add"; gadgetId: string }
+  | { op: "remove"; gadgetId: string }
+  | { op: "settings"; gadgetId: string; settings: GadgetSettings };
+
+function dashboardFailureMessage(failure: FailedDashboardAction): string {
+  switch (failure.op) {
+    case "add":
+      return message(MSG.DASHBOARD_ADD_FAILED);
+    case "remove":
+      return message(MSG.DASHBOARD_REMOVE_FAILED);
+    case "settings":
+      return message(MSG.DASHBOARD_SETTINGS_FAILED);
+  }
+}
+/**
  * Available gadgets registry for the dashboard.
  *
  * <p>Names + descriptions are sourced from
@@ -232,6 +252,12 @@ export const Dashboard: React.FC<DashboardProps> = ({
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [settingsGadgetId, setSettingsGadgetId] = useState<string | null>(null);
   const [, setIsSaving] = useState(false);
+  /**
+   * Last failed add/remove/settings mutation. Rendered as an accessible
+   * banner with Retry + Dismiss instead of a silent console error (#8174).
+   */
+  const [failedAction, setFailedAction] =
+    useState<FailedDashboardAction | null>(null);
 
   // Load dashboard configuration from server
   const { config, isLoading, error: configError, addWidget, removeWidget, updateWidget, saveConfig } =
@@ -324,15 +350,18 @@ export const Dashboard: React.FC<DashboardProps> = ({
   }, [legacyDashboardUrl]);
 
   /**
-   * Handle adding a new gadget to the dashboard.
+   * Handle adding a new gadget to the dashboard. The optimistic tile is
+   * rolled back when the server save fails so Retry starts clean.
    */
   const handleAddGadget = async (gadgetId: string) => {
     // Find the gadget info
     const gadgetInfo = AVAILABLE_GADGETS.find((g) => g.id === gadgetId);
     if (!gadgetInfo) return;
 
+    const previous = gadgets;
     try {
       setIsSaving(true);
+      setFailedAction(null);
 
       // Calculate next order for the left column
       const leftGadgets = gadgets.filter((g) => g.position.column === "left");
@@ -360,18 +389,24 @@ export const Dashboard: React.FC<DashboardProps> = ({
       setIsModalOpen(false);
     } catch (err) {
       console.error("Failed to add gadget:", err);
-      // TODO: Show user-friendly error message
+      setGadgets(previous);
+      // Close the modal so the error banner is visible and actionable.
+      setIsModalOpen(false);
+      setFailedAction({ op: "add", gadgetId });
     } finally {
       setIsSaving(false);
     }
   };
 
   /**
-   * Handle removing a gadget from the dashboard.
+   * Handle removing a gadget from the dashboard. The tile is restored
+   * when the server delete fails so Retry starts clean.
    */
   const handleRemoveGadget = async (gadgetId: string) => {
+    const previous = gadgets;
     try {
       setIsSaving(true);
+      setFailedAction(null);
 
       // Remove from local state
       setGadgets(gadgets.filter((g) => g.id !== gadgetId));
@@ -382,7 +417,8 @@ export const Dashboard: React.FC<DashboardProps> = ({
       }
     } catch (err) {
       console.error("Failed to remove gadget:", err);
-      // TODO: Show user-friendly error message
+      setGadgets(previous);
+      setFailedAction({ op: "remove", gadgetId });
     } finally {
       setIsSaving(false);
     }
@@ -406,10 +442,12 @@ export const Dashboard: React.FC<DashboardProps> = ({
    * applying the update (issue #8011).</p>
    */
   const handleSaveGadgetSettings = async (gadgetId: string, settings: GadgetSettings) => {
+    const current = gadgets.find((g) => g.id === gadgetId);
+    const previousProps = current?.props;
     try {
       setIsSaving(true);
+      setFailedAction(null);
 
-      const current = gadgets.find((g) => g.id === gadgetId);
       const merged: Record<string, unknown> = {
         ...((current?.props as Record<string, unknown>) ?? {}),
         ...settings,
@@ -465,7 +503,16 @@ export const Dashboard: React.FC<DashboardProps> = ({
       setSettingsGadgetId(null);
     } catch (err) {
       console.error("Failed to save gadget settings:", err);
-      // TODO: Show user-friendly error message
+      // Restore the pre-save props so Retry starts from a consistent tile.
+      if (current) {
+        const restore = previousProps ?? {};
+        setGadgets((prev) =>
+          prev.map((g) => (g.id === gadgetId ? { ...g, props: restore } : g)),
+        );
+      }
+      setFailedAction({ op: "settings", gadgetId, settings });
+      // Close the modal so the error banner is visible and actionable.
+      setSettingsGadgetId(null);
     } finally {
       setIsSaving(false);
     }
@@ -474,6 +521,26 @@ export const Dashboard: React.FC<DashboardProps> = ({
   const settingsGadget = settingsGadgetId
     ? gadgets.find((g) => g.id === settingsGadgetId) ?? null
     : null;
+
+  /**
+   * Re-run the failed add/remove/settings mutation. The optimistic local
+   * change was rolled back when the failure was recorded, so the handler
+   * below starts from the pre-failure tile set.
+   */
+  const retryFailedAction = () => {
+    const action = failedAction;
+    setFailedAction(null);
+    if (!action) {
+      return;
+    }
+    if (action.op === "add") {
+      void handleAddGadget(action.gadgetId);
+    } else if (action.op === "remove") {
+      void handleRemoveGadget(action.gadgetId);
+    } else {
+      void handleSaveGadgetSettings(action.gadgetId, action.settings);
+    }
+  };
 
   // Show loading state while fetching configuration (never block forever on error)
   if (isLoading && userId) {
@@ -513,6 +580,60 @@ export const Dashboard: React.FC<DashboardProps> = ({
           </span>
           {message(MSG.DASHBOARD_LAYOUT_WARNING_PREFIX)} ({configError}).{" "}
           <a href={legacyDashboardUrl}>{message(MSG.DASHBOARD_LEGACY_LINK)}</a>
+        </div>
+      ) : null}
+
+      {/* Failed add/remove/settings mutation — Retry + Dismiss (#8174) */}
+      {failedAction ? (
+        <div
+          data-testid="dashboard-action-error"
+          role="alert"
+          style={{
+            padding: "10px 16px",
+            color: "#842029",
+            backgroundColor: "#f8d7da",
+            borderBottom: "1px solid #f5c2c7",
+            fontSize: "0.9rem",
+            display: "flex",
+            alignItems: "center",
+            gap: 12,
+          }}
+        >
+          <span style={{ flex: 1 }}>
+            {dashboardFailureMessage(failedAction)}
+          </span>
+          <button
+            type="button"
+            data-testid="dashboard-action-retry"
+            onClick={retryFailedAction}
+            style={{
+              backgroundColor: "#842029",
+              color: "white",
+              border: "none",
+              padding: "4px 12px",
+              borderRadius: "4px",
+              cursor: "pointer",
+              fontSize: "0.9em",
+            }}
+          >
+            {message(MSG.RETRY)}
+          </button>
+          <button
+            type="button"
+            data-testid="dashboard-action-dismiss"
+            onClick={() => setFailedAction(null)}
+            style={{
+              backgroundColor: "transparent",
+              color: "#842029",
+              border: "1px solid #842029",
+              padding: "4px 12px",
+              borderRadius: "4px",
+              cursor: "pointer",
+              fontSize: "0.9em",
+            }}
+          >
+            {message(MSG.DASHBOARD_ACTION_DISMISS)}
+          </button>
         </div>
       ) : null}
 

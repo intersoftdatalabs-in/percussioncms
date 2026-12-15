@@ -164,6 +164,11 @@ export const MSG = {
   CREATE_TYPE_PAGE: "perc.ui.home.modern@Create Page",
   CREATE_TYPE_ASSET: "perc.ui.home.modern@Create Asset",
   CREATE_TYPE_BLOG: "perc.ui.home.modern@Create Blog Post",
+  CREATE_TYPE_CONTENT: "perc.ui.home.modern@Create Content Item",
+  CREATE_CONTENT_TYPE: "perc.ui.home.modern@Content Type",
+  CREATE_CONTENT_HINT:
+    "perc.ui.home.modern@Choose a content type and folder. The editor opens so you can finish and save.",
+  CREATE_NO_CONTENT_TYPES: "perc.ui.home.modern@No content types available",
   CREATE_BACK: "perc.ui.home.modern@Back",
   CREATE_SITE: "perc.ui.home.modern@Site",
   CREATE_TEMPLATE: "perc.ui.home.modern@Template",
@@ -994,6 +999,11 @@ export const MSG = {
     "perc.ui.dashboard.modern@Could not load saved gadget layout",
   DASHBOARD_LAYOUT_WARNING_TITLE: "perc.ui.dashboard.modern@Layout load warning",
   DASHBOARD_LEGACY_LINK: "perc.ui.dashboard.modern@Legacy dashboard",
+  DASHBOARD_ADD_FAILED: "perc.ui.dashboard.modern@Could not add the gadget.",
+  DASHBOARD_REMOVE_FAILED: "perc.ui.dashboard.modern@Could not remove the gadget.",
+  DASHBOARD_SETTINGS_FAILED:
+    "perc.ui.dashboard.modern@Could not save the gadget settings.",
+  DASHBOARD_ACTION_DISMISS: "perc.ui.dashboard.modern@Dismiss",
   GADGET_REMOVE_TITLE: "perc.ui.dashboard.modern@Remove gadget",
   GADGET_MENU_TITLE: "perc.ui.dashboard.modern@Gadget menu",
   GADGET_SETTINGS_TITLE: "perc.ui.dashboard.modern@Edit Settings",
