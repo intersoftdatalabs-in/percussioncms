@@ -279,29 +279,21 @@ public class CommunityResource implements ICommunityResource {
       summary =
           "Returns the Community visibility list for the specified communities. Optional filter via"
               + " X-Object-Type (preferred) or legacy type header; omit for all object types.")
-  public CommunityVisibilityList getVisibilityByCommunity(
+  /**
+   * HTTP POST {@code /visibility}. Body is parsed by {@link GuidListJsonReader} so CXF
+   * Jackson/Jettison cannot reject a bare JSON array (org.json ParseError, #8245).
+   * Peer {@code AclResource.saveAcls(String)}. Accepts a bare array {@code [{…}]} or the
+   * {@code {"GuidList":[…]}} envelope.
+   */
+  public CommunityVisibilityList getVisibilityByCommunityJson(
       @Parameter(
-              description = "List of GUID",
+              description =
+                  "GuidList JSON: bare array [{…}] (preferred, what the Developer navigator sends)"
+                      + " or {\"GuidList\":[…]} envelope.",
               example =
-                  "{\"GuidList\": [\n"
-                      + "   {\n"
-                      + "        \"stringValue\": \"0-13-1003\",\n"
-                      + "        \"untypedString\": \"0-1003\",\n"
-                      + "        \"hostId\": 0,\n"
-                      + "        \"type\": 13,\n"
-                      + "        \"uuid\": 1003,\n"
-                      + "        \"longValue\": 1003\n"
-                      + "      },\n"
-                      + "      {\n"
-                      + "        \"stringValue\": \"0-13-10\",\n"
-                      + "        \"untypedString\": \"0-10\",\n"
-                      + "        \"hostId\": 0,\n"
-                      + "        \"type\": 13,\n"
-                      + "        \"uuid\": 10,\n"
-                      + "        \"longValue\": 10\n"
-                      + "      }\n"
-                      + "]}")
-          GuidList ids,
+                  "[{\"stringValue\": \"0-13-1003\", \"untypedString\": \"0-1003\","
+                      + " \"hostId\": 0, \"type\": 13, \"uuid\": 1003, \"longValue\": 1003}]")
+          String json,
       @Parameter(
               name = "X-Object-Type",
               description =
@@ -314,7 +306,8 @@ public class CommunityResource implements ICommunityResource {
               description = "Legacy ObjectTypeEnum filter; used when X-Object-Type is absent.")
           @HeaderParam("type")
           ObjectTypeEnum legacyType) {
-    return getVisibilityByCommunity(ids, objectType != null ? objectType : legacyType);
+    return getVisibilityByCommunity(
+        GuidListJsonReader.parse(json), objectType != null ? objectType : legacyType);
   }
 
   @POST
