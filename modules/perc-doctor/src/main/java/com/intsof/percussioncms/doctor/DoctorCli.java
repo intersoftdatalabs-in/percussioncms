@@ -623,6 +623,7 @@ public final class DoctorCli {
     stream.println(
         "  perc-doctor --install-root /opt/Percussion --dry-run -v clean-logs --older-than 7d");
     stream.println(
+        // mkd-code-review[paths.hardcoded_sep]: adjudicated FP (issue #8272, same as #6924) — help-text Windows install-root example, not an OS path join; Path.resolve would corrupt the documented example.
         "  perc-doctor --install-root C:\\Percussion -v clean-logs --older-than 14d");
     stream.println(
         "  perc-doctor --install-root /opt/Percussion --dry-run -v clean-temp");
@@ -633,6 +634,7 @@ public final class DoctorCli {
     stream.println(
         "  perc-doctor --install-root /opt/Percussion -v check-logs --require-startup");
     stream.println(
+        // mkd-code-review[paths.hardcoded_sep]: adjudicated FP (issue #8272, same as #6924) — help-text Windows install-root example, not an OS path join; Path.resolve would corrupt the documented example.
         "  perc-doctor --install-root C:\\Percussion -v check-logs --phase install");
     stream.println(
         "  perc-doctor --install-root /opt/Percussion --dry-run -v fix-permissions");
