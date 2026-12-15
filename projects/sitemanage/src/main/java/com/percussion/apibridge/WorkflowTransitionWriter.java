@@ -53,6 +53,16 @@ public final class WorkflowTransitionWriter {
 
   public static void create(
       List<PSState> states, String fromStep, String toStep, String label, TransitionFactory factory) {
+    create(states, fromStep, toStep, label, null, factory);
+  }
+
+  public static void create(
+      List<PSState> states,
+      String fromStep,
+      String toStep,
+      String label,
+      String transitionAction,
+      TransitionFactory factory) {
     if (factory == null) {
       throw new IllegalStateException("Transition id factory is required");
     }
@@ -76,6 +86,7 @@ public final class WorkflowTransitionWriter {
     fresh.setToState(dest.getStateId());
     fresh.setLabel(wantLabel);
     fresh.setTrigger(wantLabel);
+    fresh.setTransitionAction(StringUtils.trimToNull(transitionAction));
     if (StringUtils.isBlank(fresh.getDescription())) {
       fresh.setDescription(wantLabel);
     }
@@ -95,6 +106,16 @@ public final class WorkflowTransitionWriter {
       String fromStep,
       String toStep,
       long intervalMinutes,
+      TransitionFactory factory) {
+    createAbsoluteAging(states, fromStep, toStep, intervalMinutes, null, factory);
+  }
+
+  public static void createAbsoluteAging(
+      List<PSState> states,
+      String fromStep,
+      String toStep,
+      long intervalMinutes,
+      String transitionAction,
       TransitionFactory factory) {
     if (factory == null) {
       throw new IllegalStateException("Transition id factory is required");
@@ -129,6 +150,7 @@ public final class WorkflowTransitionWriter {
     aging.setInterval(intervalMinutes);
     aging.setLabel(label);
     aging.setTrigger(label);
+    aging.setTransitionAction(StringUtils.trimToNull(transitionAction));
     if (StringUtils.isBlank(aging.getDescription())) {
       aging.setDescription(label);
     }
@@ -157,6 +179,16 @@ public final class WorkflowTransitionWriter {
       String fromStep,
       String toStep,
       long intervalMinutes,
+      TransitionFactory factory) {
+    createRepeatedAging(states, fromStep, toStep, intervalMinutes, null, factory);
+  }
+
+  public static void createRepeatedAging(
+      List<PSState> states,
+      String fromStep,
+      String toStep,
+      long intervalMinutes,
+      String transitionAction,
       TransitionFactory factory) {
     if (factory == null) {
       throw new IllegalStateException("Transition id factory is required");
@@ -191,6 +223,7 @@ public final class WorkflowTransitionWriter {
     aging.setInterval(intervalMinutes);
     aging.setLabel(label);
     aging.setTrigger(label);
+    aging.setTransitionAction(StringUtils.trimToNull(transitionAction));
     if (StringUtils.isBlank(aging.getDescription())) {
       aging.setDescription(label);
     }
@@ -215,6 +248,16 @@ public final class WorkflowTransitionWriter {
       String fromStep,
       String toStep,
       String systemField,
+      TransitionFactory factory) {
+    createSystemFieldAging(states, fromStep, toStep, systemField, null, factory);
+  }
+
+  public static void createSystemFieldAging(
+      List<PSState> states,
+      String fromStep,
+      String toStep,
+      String systemField,
+      String transitionAction,
       TransitionFactory factory) {
     if (factory == null) {
       throw new IllegalStateException("Transition id factory is required");
@@ -248,6 +291,7 @@ public final class WorkflowTransitionWriter {
     aging.setInterval(1L);
     aging.setLabel(label);
     aging.setTrigger(label);
+    aging.setTransitionAction(StringUtils.trimToNull(transitionAction));
     if (StringUtils.isBlank(aging.getDescription())) {
       aging.setDescription(label);
     }

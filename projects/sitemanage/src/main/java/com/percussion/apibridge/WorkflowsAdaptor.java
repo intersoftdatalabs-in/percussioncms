@@ -17,6 +17,10 @@
 
 package com.percussion.apibridge;
 
+import com.percussion.extension.IPSWorkflowAction;
+import com.percussion.extension.PSExtensionException;
+import com.percussion.extension.PSExtensionRef;
+import com.percussion.extensions.IPSExtensionService;
 import com.percussion.rest.Guid;
 import com.percussion.rest.contenttypes.NamedObjectRef;
 import com.percussion.rest.workflows.IWorkflowsAdaptor;
@@ -85,6 +89,7 @@ import java.net.URI;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashSet;
+import java.util.Iterator;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
@@ -141,6 +146,18 @@ public class WorkflowsAdaptor implements IWorkflowsAdaptor {
 
   @Autowired(required = false)
   private IPSUserService userService;
+
+  /**
+   * Optional Spring bean used to list and validate registered {@code IPSWorkflowAction}
+   * extensions for transition actions.
+   */
+  @Autowired(required = false)
+  private IPSExtensionService extensionService;
+
+  /** Package-visible so tests can supply a stub registry of workflow actions. */
+  void setExtensionService(IPSExtensionService extensionService) {
+    this.extensionService = extensionService;
+  }
 
   /**
    * Stepped editor service (same backend the workflow-admin editor uses for create). Field-injected
@@ -509,8 +526,51 @@ public class WorkflowsAdaptor implements IWorkflowsAdaptor {
       defaultWorkflow = true;
       packaged = true;
     }
-    return WorkflowGraphProjector.project(
-        name, packaged, defaultWorkflow, workflow.getStates(), workflow.getRoles());
+    WorkflowGraph graph =
+        WorkflowGraphProjector.project(
+            name, packaged, defaultWorkflow, workflow.getStates(), workflow.getRoles());
+    graph.setTransitionActions(listWorkflowActions());
+    return graph;
+  }
+
+  /**
+   * Registered {@code IPSWorkflowAction} extension FQNs that may be assigned to a transition.
+   * Returns an empty list when no extension service is configured or the registry cannot be read.
+   */
+  List<String> listWorkflowActions() {
+    if (extensionService == null) {
+      return new ArrayList<>();
+    }
+    Set<String> actions = new LinkedHashSet<>();
+    try {
+      Iterator<PSExtensionRef> refs =
+          extensionService.getExtensionNames(
+              "Java", null, IPSWorkflowAction.class.getName(), null);
+      while (refs != null && refs.hasNext()) {
+        PSExtensionRef ref = refs.next();
+        if (ref != null && StringUtils.isNotBlank(ref.getFQN())) {
+          actions.add(ref.getFQN().trim());
+        }
+      }
+    } catch (PSExtensionException | RuntimeException e) {
+      log.warn("Could not list registered workflow actions: {}", e.getMessage());
+    }
+    return new ArrayList<>(actions);
+  }
+
+  /**
+   * Canonical action FQN or {@code null} when blank. Rejects a non-blank value that does not match
+   * a registered {@code IPSWorkflowAction} extension.
+   */
+  private String normalizeTransitionAction(String raw) {
+    String action = StringUtils.trimToNull(raw);
+    if (action == null) {
+      return null;
+    }
+    if (!listWorkflowActions().contains(action)) {
+      throw new IllegalArgumentException("Unknown workflow transition action: " + action);
+    }
+    return action;
   }
 
   @Override
@@ -559,6 +619,40 @@ public class WorkflowsAdaptor implements IWorkflowsAdaptor {
     WorkflowTransitionCommentFlag.apply(states, fromStep, label, toStep, commentRequired);
     if (workflow.getStates() == null || workflow.getStates().size() != stepCount) {
       throw new IllegalStateException("Updating a comment flag must not delete steps");
+    }
+    workflowService.saveWorkflow(workflow);
+    return getWorkflowGraph(baseUri, idOrName);
+  }
+
+  @Override
+  public WorkflowGraph updateTransitionAction(
+      URI baseUri,
+      String idOrName,
+      String fromStep,
+      String label,
+      String toStep,
+      String transitionAction) {
+    requireAdmin();
+    requireSessionUserForWrite();
+    if (StringUtils.isBlank(fromStep) || StringUtils.isBlank(label)) {
+      throw new IllegalArgumentException("from and label are required");
+    }
+    PSWorkflow workflow = resolveWorkflow(idOrName);
+    if (workflow == null) {
+      throw new WebApplicationException("Workflow not found: " + idOrName, 404);
+    }
+    rejectPackagedWorkflow(workflow);
+    List<PSState> states = workflow.getStates() != null ? workflow.getStates() : List.of();
+    int stepCount = states.size();
+    int transitionCount = countTransitions(states);
+    String action = normalizeTransitionAction(transitionAction);
+    WorkflowTransitionActionWriter.apply(states, fromStep, label, toStep, action);
+    if (workflow.getStates() == null || workflow.getStates().size() != stepCount) {
+      throw new IllegalStateException("Updating a transition action must not delete steps");
+    }
+    if (countTransitions(workflow.getStates()) != transitionCount) {
+      throw new IllegalStateException(
+          "Updating a transition action must not add or delete transitions");
     }
     workflowService.saveWorkflow(workflow);
     return getWorkflowGraph(baseUri, idOrName);
@@ -769,11 +863,13 @@ public class WorkflowsAdaptor implements IWorkflowsAdaptor {
     rejectPackagedWorkflow(workflow);
     List<PSState> states = workflow.getStates() != null ? workflow.getStates() : List.of();
     int stepCount = states.size();
+    String transitionAction = normalizeTransitionAction(body.getTransitionAction());
     WorkflowTransitionWriter.create(
         states,
         body.getFrom(),
         body.getTo(),
         body.getLabel(),
+        transitionAction,
         source -> allocateTransition(workflow, source));
     int after = workflow.getStates() == null ? 0 : workflow.getStates().size();
     if (after != stepCount) {
@@ -802,12 +898,14 @@ public class WorkflowsAdaptor implements IWorkflowsAdaptor {
     rejectPackagedWorkflow(workflow);
     List<PSState> states = workflow.getStates() != null ? workflow.getStates() : List.of();
     int stepCount = states.size();
+    String transitionAction = normalizeTransitionAction(body.getTransitionAction());
     if (kind == WorkflowAgingTransitionWrite.Kind.SYSTEM_FIELD) {
       WorkflowTransitionWriter.createSystemFieldAging(
           states,
           body.getFrom(),
           body.getTo(),
           body.getSystemField(),
+          transitionAction,
           source -> allocateTransition(workflow, source));
     } else if (kind == WorkflowAgingTransitionWrite.Kind.REPEATED) {
       WorkflowTransitionWriter.createRepeatedAging(
@@ -815,6 +913,7 @@ public class WorkflowsAdaptor implements IWorkflowsAdaptor {
           body.getFrom(),
           body.getTo(),
           body.getIntervalMinutes(),
+          transitionAction,
           source -> allocateTransition(workflow, source));
     } else {
       WorkflowTransitionWriter.createAbsoluteAging(
@@ -822,6 +921,7 @@ public class WorkflowsAdaptor implements IWorkflowsAdaptor {
           body.getFrom(),
           body.getTo(),
           body.getIntervalMinutes(),
+          transitionAction,
           source -> allocateTransition(workflow, source));
     }
     int after = workflow.getStates() == null ? 0 : workflow.getStates().size();
@@ -1000,8 +1100,16 @@ public class WorkflowsAdaptor implements IWorkflowsAdaptor {
     rejectPackagedWorkflow(workflow);
     List<PSState> states = workflow.getStates() != null ? workflow.getStates() : List.of();
     int stepCount = states.size();
+    String transitionAction =
+        body.getTransitionAction() != null
+            ? normalizeTransitionAction(body.getTransitionAction())
+            : null;
     WorkflowTransitionWriter.update(
         states, fromStep, label, toStep, body.getLabel(), body.getTo());
+    if (body.getTransitionAction() != null) {
+      WorkflowTransitionActionWriter.apply(
+          states, fromStep, body.getLabel(), body.getTo(), transitionAction);
+    }
     int after = workflow.getStates() == null ? 0 : workflow.getStates().size();
     if (after != stepCount) {
       throw new IllegalStateException("Updating a transition must not add or delete steps");

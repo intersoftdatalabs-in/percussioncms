@@ -55,6 +55,56 @@ final class WorkflowTransitionLocator {
    *     the match is an aging transition
    */
   static Located locate(List<PSState> states, String fromStep, String label, String toStep) {
+    Lookup hit = lookup(states, fromStep, label, toStep);
+    int total = hit.regularHits().size() + hit.agingHits().size();
+    if (total > 1) {
+      throw new IllegalArgumentException(
+          "More than one transition named "
+              + hit.wantLabel()
+              + " on step "
+              + hit.from()
+              + "; specify to");
+    }
+    if (hit.regularHits().isEmpty()) {
+      throw new IllegalArgumentException(
+          "This transition edit applies only to workflow transitions, not aging transitions");
+    }
+    return new Located(
+        hit.source(), hit.regular(), hit.regular().get(hit.regularHits().get(0)));
+  }
+
+  /**
+   * Resolve one transition, regular or aging, by source step, label (or trigger), and optional
+   * destination step. Used for writes that apply to both transition kinds.
+   *
+   * @throws WebApplicationException 404 when the step or transition is missing
+   * @throws IllegalArgumentException when a required argument is blank or the label is ambiguous
+   */
+  static LocatedAny locateAny(List<PSState> states, String fromStep, String label, String toStep) {
+    Lookup hit = lookup(states, fromStep, label, toStep);
+    int total = hit.regularHits().size() + hit.agingHits().size();
+    if (total > 1) {
+      throw new IllegalArgumentException(
+          "More than one transition named "
+              + hit.wantLabel()
+              + " on step "
+              + hit.from()
+              + "; specify to");
+    }
+    if (!hit.regularHits().isEmpty()) {
+      return new LocatedAny(
+          hit.source(),
+          hit.regular(),
+          hit.aging(),
+          hit.regular().get(hit.regularHits().get(0)),
+          false);
+    }
+    return new LocatedAny(
+        hit.source(), hit.regular(), hit.aging(), hit.aging().get(hit.agingHits().get(0)), true);
+  }
+
+  private static Lookup lookup(
+      List<PSState> states, String fromStep, String label, String toStep) {
     if (StringUtils.isBlank(fromStep)) {
       throw new IllegalArgumentException("from is required");
     }
@@ -89,20 +139,20 @@ final class WorkflowTransitionLocator {
     List<PSAgingTransition> aging = safeAging(source);
     List<Integer> regularHits = matching(regular, wantLabel, wantTo, names);
     List<Integer> agingHits = matching(aging, wantLabel, wantTo, names);
-    int total = regularHits.size() + agingHits.size();
-    if (total == 0) {
+    if (regularHits.isEmpty() && agingHits.isEmpty()) {
       throw new WebApplicationException("Workflow transition not found: " + wantLabel, 404);
     }
-    if (total > 1) {
-      throw new IllegalArgumentException(
-          "More than one transition named " + wantLabel + " on step " + from + "; specify to");
-    }
-    if (regularHits.isEmpty()) {
-      throw new IllegalArgumentException(
-          "This transition edit applies only to workflow transitions, not aging transitions");
-    }
-    return new Located(source, regular, regular.get(regularHits.get(0)));
+    return new Lookup(source, regular, aging, regularHits, agingHits, from, wantLabel);
   }
+
+  private record Lookup(
+      PSState source,
+      List<PSTransition> regular,
+      List<PSAgingTransition> aging,
+      List<Integer> regularHits,
+      List<Integer> agingHits,
+      String from,
+      String wantLabel) {}
 
   private static List<PSAgingTransition> safeAging(PSState state) {
     try {
@@ -149,4 +199,20 @@ final class WorkflowTransitionLocator {
    */
   record Located(
       PSState state, List<PSTransition> regularTransitions, PSTransition transition) {}
+
+  /**
+   * One resolved transition of either kind.
+   *
+   * @param state source state
+   * @param regularTransitions the state's current regular transitions
+   * @param agingTransitions the state's current aging transitions
+   * @param transition the matched regular or aging transition
+   * @param aging true when the matched transition is an aging transition
+   */
+  record LocatedAny(
+      PSState state,
+      List<PSTransition> regularTransitions,
+      List<PSAgingTransition> agingTransitions,
+      PSTransitionBase transition,
+      boolean aging) {}
 }

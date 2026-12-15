@@ -1,7 +1,7 @@
 ---
 id: admin-developer-workflows
 title: Developer Workflows
-description: Browse workflow definitions, create / copy / rename / update / delete workflows, set notify, inbox, and ad-hoc type on a step role, set how many approvals a regular transition requires, mark one transition as the default from its step, add or delete one repeated or system-field aging transition, change the date column on one system-field aging transition, manage notification definitions and attach them to transitions, and edit allowed content types from Developer Workflows chrome
+description: Browse workflow definitions, create / copy / rename / update / delete workflows, set notify, inbox, and ad-hoc type on a step role, set how many approvals a regular transition requires, mark one transition as the default from its step, assign a registered IPSWorkflowAction extension to a regular or aging transition, add or delete one repeated or system-field aging transition, change the date column on one system-field aging transition, manage notification definitions and attach them to transitions, and edit allowed content types from Developer Workflows chrome
 version: "8.2"
 order: 46
 tags: [admin, developer, workflows]
@@ -28,7 +28,7 @@ header, sticky **Edit / Save / Cancel** toolbar with an interactive lock-status
 icon (hover for lock user and time, click for a toast with lock user, lock
 time, and last-save timestamp), and four tabs:
 
-- **Graph** (default) — interactive state/transition graph, transition editor, approvals, and aging transitions.
+- **Graph** (default) — interactive state/transition graph, transition editor, transition action picker, approvals, and aging transitions.
 - **Notifications** — notification definitions (subject, body, description) and the notification assignment for one regular transition.
 - **Steps** — workflow steps table and step role assignments (notify, inbox, ad-hoc).
 - **General** — default workflow flag, description, rename, delete, **Allowed content types**, and design gaps.
@@ -44,7 +44,9 @@ Reader or Assignee already on a step, set the **ad-hoc type** (disabled,
 enabled, or anonymous) on one Reader or Assignee already on a step, add one
 existing workflow role onto a step, and remove one Reader or Assignee role
 from a step. An Admin can set how many approvals one regular transition
-requires, and can mark one regular transition as the default from its step.
+requires, can mark one regular transition as the default from its step, and can
+assign a registered `IPSWorkflowAction` extension (or None) to a regular or
+aging transition.
 Writes on packaged workflows stay outside this chrome.
 The graph badge says **Packaged workflow** for Default Workflow, Simple
 Workflow, Local Content, and any workflow the server marks as the default;
@@ -373,6 +375,36 @@ The public call is the same
 delete adds `type=REPEATED` and keeps `intervalMinutes`. A system-field
 delete adds `type=SYSTEM_FIELD` and `systemField` (`CONTENTSTARTDATE`,
 `CONTENTEXPIRYDATE`, or `REMINDERDATE`) and does not send a minute interval.
+
+## Product path — assign the transition action (IPSWorkflowAction) (#8178)
+
+1. Sign in as **Admin**.
+2. Open **Developer → Workflows** and open a **custom** workflow.
+3. Under **Graph**, each regular edge and each aging row shows **Transition
+   action** and the assigned extension FQN, or **None** when unassigned.
+4. Click **Set action** on a regular or aging transition, choose a registered
+   workflow action from the picker (the graph payload's `transitionActions`
+   list comes from registered `IPSWorkflowAction` extensions), and click
+   **Save action**. Choose **None** to clear the stored action.
+5. The edge shows the new action only after the server accepts it. Reopening
+   the workflow shows the same action. **Cancel** closes the editor and does
+   not call the server. The transition label, destination, flags, role
+   restriction, and every other edge stay as they were.
+6. Packaged workflows show the stored action and hide **Set action** (`403`
+   on the API). A blank step or label, an ambiguous label, or a value that is
+   not a registered `IPSWorkflowAction` extension FQN (and not blank/None) is
+   `400`. A missing workflow, step, or transition is `404`. HTTP `400`,
+   `403`, and `404` leave the previous action on the edge.
+7. This does not create or delete the transition, change its label or
+   destination, set comment required or approvals, mark it default, restrict
+   roles, or edit aging intervals or date columns.
+
+The public call is
+`PUT /services/workflows/{idOrName}/transitions/action?from={step}&label={label}&to={step}`
+with a `WorkflowTransitionAction` body (`transitionAction`; blank clears).
+Create and update transition bodies (`WorkflowTransitionWrite`) and the aging
+create body (`WorkflowAgingTransitionWrite`) also accept optional
+`transitionAction`.
 
 ## Product path — comment required on a transition (slice 38)
 
@@ -1035,10 +1067,10 @@ add, edit, delete, attach, or detach controls), and writes return `403`.
 | Add one role | `POST /services/workflows/{idOrName}/steps/{stepName}/roles` (`WorkflowStepRoleAdd` wrap: `roleName` and `assignmentType` of `READER` or `ASSIGNEE`; Admin; role must already exist on the workflow and must not already be on that step; notify and inbox stay at entity defaults; does not rename the step; packaged or system default `403`; role already on the step `409`; blank role or other type `400`; missing workflow, step, or role `404`) |
 | Remove one role | `DELETE /services/workflows/{idOrName}/steps/{stepName}/roles/{roleName}` (Admin; one Reader or Assignee already on that step; other steps keep the role; does not rename the step or edit notify and inbox; packaged or system default `403`; Admin or None `409`; blank step or role `400`; missing workflow, step, or role `404`) |
 | Read graph | `GET /services/workflows/{idOrName}/graph` (Admin; states and transitions; `packaged` true for stock or default workflows) |
-| Create one transition | `POST /services/workflows/{idOrName}/transitions` (`WorkflowTransitionWrite` wrap: required `from`, `to`, `label`; both steps must exist; duplicate edge `409`; packaged workflows `403`; missing step `404`; invalid name `400`) |
-| Update one transition | `PUT /services/workflows/{idOrName}/transitions?from={step}&label={label}&to={step}` (`WorkflowTransitionWrite` wrap: new `label` and `to`; does not move the source step; ambiguous label `400`; missing transition `404`; colliding edge `409`; packaged workflows `403`) |
+| Create one transition | `POST /services/workflows/{idOrName}/transitions` (`WorkflowTransitionWrite` wrap: required `from`, `to`, `label`; optional `transitionAction` matching a registered `IPSWorkflowAction` extension FQN or blank/none; both steps must exist; duplicate edge `409`; packaged workflows `403`; missing step `404`; invalid name or unknown action `400`) |
+| Update one transition | `PUT /services/workflows/{idOrName}/transitions?from={step}&label={label}&to={step}` (`WorkflowTransitionWrite` wrap: new `label` and `to`; optional `transitionAction` matching a registered `IPSWorkflowAction` extension FQN (blank clears, omitted leaves unchanged); does not move the source step; ambiguous label `400`; missing transition `404`; colliding edge `409`; packaged workflows `403`) |
 | Delete one transition | `DELETE /services/workflows/{idOrName}/transitions?from={step}&label={label}&to={step}` (Admin; does not delete steps; packaged workflows `403`; missing workflow/step/transition `404`; blank or ambiguous label `400`) |
-| Create one absolute aging transition | `POST /services/workflows/{idOrName}/aging-transitions` (`WorkflowAgingTransitionWrite` wrap: required `from`, `to`, and a positive `intervalMinutes`; omit `type` or send `ABSOLUTE`; duplicate absolute edge `409`; packaged workflows `403`) |
+| Create one absolute aging transition | `POST /services/workflows/{idOrName}/aging-transitions` (`WorkflowAgingTransitionWrite` wrap: required `from`, `to`, and a positive `intervalMinutes`; omit `type` or send `ABSOLUTE`; optional `transitionAction` matching a registered `IPSWorkflowAction` extension FQN or blank/none; duplicate absolute edge `409`; packaged workflows `403`) |
 | Create one repeated aging transition | `POST /services/workflows/{idOrName}/aging-transitions` (same resource; `type` `REPEATED`; does not replace an absolute edge that uses the same interval; duplicate repeated edge `409`; any other type `400`; packaged workflows `403`; the graph shows the repeated row only after success) |
 | Create one system-field aging transition | `POST /services/workflows/{idOrName}/aging-transitions` (same resource; `type` `SYSTEM_FIELD` and `systemField` of `CONTENTSTARTDATE`, `CONTENTEXPIRYDATE`, or `REMINDERDATE`; no minute interval; does not replace absolute or repeated edges; blank or unknown system field `400`; duplicate system field for that from and to `409`; packaged workflows `403`; the graph shows the system-field row only after success) |
 | Change one absolute aging interval | `PUT /services/workflows/{idOrName}/aging-transitions/interval` (`WorkflowAgingIntervalWrite` wrap: `from`, `to`, current `intervalMinutes`, and a different positive `newIntervalMinutes`; omit `type` or send `ABSOLUTE`; does not move the destination or change the aging type; duplicate new interval `409`; non-positive or unchanged interval `400`; missing edge `404`; packaged workflows `403`) |
@@ -1048,6 +1080,7 @@ add, edit, delete, attach, or detach controls), and writes return `403`.
 | Delete one repeated aging transition | `DELETE /services/workflows/{idOrName}/aging-transitions?from={step}&to={step}&intervalMinutes={minutes}&type=REPEATED` (same resource; deletes the repeated edge only; an absolute edge that shares from, to, and interval stays; the other type at that interval is `409` and is not deleted; non-positive interval `400`; missing repeated edge `404`; packaged workflows `403`; the row disappears only after success) |
 | Delete one system-field aging transition | `DELETE /services/workflows/{idOrName}/aging-transitions?from={step}&to={step}&type=SYSTEM_FIELD&systemField={field}` (same resource; `systemField` is `CONTENTSTARTDATE`, `CONTENTEXPIRYDATE`, or `REMINDERDATE`; no minute interval; absolute and repeated edges stay, including an absolute edge whose stored interval is 1; other system fields on those steps stay; blank or unknown system field `400`; missing field `404`; a non-system-field edge that stores that field is `409` and is not deleted; packaged workflows `403`; the row disappears only after success) |
 | Comment required | `PUT /services/workflows/{idOrName}/transitions/comment-required?from={step}&label={label}&to={step}` (`WorkflowTransitionComment` wrap `{ "commentRequired": true }`; Admin; existing transition only; packaged workflows `403`; aging transitions `400`; missing transition `404`) |
+| Transition action | `PUT /services/workflows/{idOrName}/transitions/action?from={step}&label={label}&to={step}` (`WorkflowTransitionAction` wrap `{ "transitionAction": "Java/global/percussion/extensions/general/perc_LockLocalContent" }`; Admin; existing regular or aging transition; non-blank value must match a registered `IPSWorkflowAction` extension FQN, blank/omitted clears; the graph edge returns `transitionAction` when assigned and the graph lists registered `transitionActions`; unknown action, blank from/label, or ambiguous label `400`; packaged or default `403`; missing workflow, step, or transition `404`; label, destination, flags, roles, and aging interval/date stay unchanged) |
 | Approvals required | `PUT /services/workflows/{idOrName}/transitions/approvals-required?from={step}&label={label}&to={step}` (`WorkflowTransitionApprovals` wrap `{ "approvalsRequired": 2 }`; Admin; existing regular transition only; non-negative whole number including zero; unchanged, negative, ambiguous, or aging `400`; packaged or default `403`; missing transition `404`; stored each-role count `409` and is not overwritten; label, destination, comment flag, and other edges stay unchanged) |
 | Default transition | `PUT /services/workflows/{idOrName}/transitions/default?from={step}&label={label}&to={step}` (`WorkflowTransitionDefault` wrap `{ "defaultTransition": true }`; Admin; existing regular transition only; marks that transition and clears the flag on the other regular transitions from the same step; the graph shows the new default only after success; already the only default, ambiguous, or aging `400`; packaged or default `403`; missing transition `404`; `false` on the current default is `409` and does not clear it; label, destination, comment flag, approval count, and defaults on other steps stay unchanged) |
 | Restrict one transition role | `PUT /services/workflows/{idOrName}/transitions/allowed-role?from={step}&label={label}&to={step}` (`WorkflowTransitionAllowedRole` wrap `{ "roleName": "Editor" }`; Admin; one existing regular transition that still allows every role; sets that transition to the one named workflow role; the graph shows that role, and not all roles, only after success; already restricted or the allow-all marker `*ALL*` is `409` and does not change the list; blank, ambiguous, or aging `400`; packaged or default `403`; missing workflow, step, transition, or role `404`; label, destination, comment flag, approval count, default flag, other edges, and aging stay unchanged) |

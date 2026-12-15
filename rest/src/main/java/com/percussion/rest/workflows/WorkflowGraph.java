@@ -39,6 +39,11 @@ public class WorkflowGraph {
   private List<Edge> edges = new ArrayList<>();
   /** Workflow role names an admin may use when restricting a transition. */
   private List<String> roles = new ArrayList<>();
+  /**
+   * Registered {@code IPSWorkflowAction} extension FQNs an admin may assign to a transition. Empty
+   * when none are registered.
+   */
+  private List<String> transitionActions = new ArrayList<>();
 
   public String getWorkflowName() {
     return workflowName;
@@ -88,6 +93,17 @@ public class WorkflowGraph {
   /** @param roles workflow role names; {@code null} clears the list */
   public void setRoles(List<String> roles) {
     this.roles = roles != null ? new ArrayList<>(roles) : new ArrayList<>();
+  }
+
+  /** Registered workflow action extension FQNs, never {@code null}. */
+  public List<String> getTransitionActions() {
+    return transitionActions;
+  }
+
+  /** @param transitionActions registered action FQNs; {@code null} clears the list */
+  public void setTransitionActions(List<String> transitionActions) {
+    this.transitionActions =
+        transitionActions != null ? new ArrayList<>(transitionActions) : new ArrayList<>();
   }
 
   /** One workflow state. */
@@ -153,6 +169,11 @@ public class WorkflowGraph {
      * One of {@code CONTENTSTARTDATE}, {@code CONTENTEXPIRYDATE}, or {@code REMINDERDATE}.
      */
     private String systemField;
+    /**
+     * Registered {@code IPSWorkflowAction} extension FQN executed after this transition, or
+     * omitted when none is assigned. Present on regular and aging transitions.
+     */
+    private String transitionAction;
 
     public String getFrom() {
       return from;
@@ -256,6 +277,16 @@ public class WorkflowGraph {
 
     public void setSystemField(String systemField) {
       this.systemField = systemField;
+    }
+
+    /** Assigned workflow action extension FQN, or {@code null} when none is assigned. */
+    public String getTransitionAction() {
+      return transitionAction;
+    }
+
+    /** @param transitionAction registered workflow action FQN, or {@code null} to omit */
+    public void setTransitionAction(String transitionAction) {
+      this.transitionAction = transitionAction;
     }
   }
 }
