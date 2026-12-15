@@ -53,9 +53,9 @@ Read the canonical spec at:
 
     ```bash
     mkdir -p scratch
-    timeout 900 agy --print --mode plan --model gemini-pro-orchestrator-neon --effort low \
+    timeout 900 agy --mode plan --model gemini-pro-orchestrator-neon \
       --print-timeout 15m --output-format text --disable-slash-commands \
-      "Review the diff against origin/main (run git diff origin/main...HEAD) per repo AGENTS.md. Report each in-diff finding with file:line as either [BLOCK] (any real in-diff bug, data loss, security/path portability defect, broken contract, or missing/vacuous behavioral test) or [NON-BLOCKING] (pure style/naming nit or preexisting/out-of-scope issue), or 'no actionable regressions'." \
+      --print="Review the diff against origin/main (run git diff origin/main...HEAD) per repo AGENTS.md. Report each in-diff finding with file:line as either [BLOCK] (any real in-diff bug, data loss, security/path portability defect, broken contract, or missing/vacuous behavioral test) or [NON-BLOCKING] (pure style/naming nit or preexisting/out-of-scope issue), or 'no actionable regressions'." \
       > scratch/agy-review-<N>.md 2> scratch/agy-review-<N>.log
     ```
 
