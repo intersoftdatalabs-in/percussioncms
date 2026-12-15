@@ -49,6 +49,15 @@ public interface IActionMenuAdaptor {
   ActionMenu createActionMenu(ActionMenu body);
 
   /**
+   * Admin. Copy a system or user action menu/entry into a new editable user copy.
+   *
+   * @param idOrName source catalog key (same rules as {@link #findMenuByKey})
+   * @param targetName new unique catalog name (validated like create)
+   * @return the persisted user copy, or {@code null} when the source is missing/unsafe
+   */
+  ActionMenu copyActionMenu(String idOrName, String targetName);
+
+  /**
    * Admin. Update and persist a user action menu by name or GUID ({@code loadActions} lock, {@code
    * saveActions} release). Does not steal another user's lock. System menus are not mutated.
    *

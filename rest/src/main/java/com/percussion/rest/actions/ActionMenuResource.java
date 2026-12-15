@@ -263,6 +263,54 @@ public class ActionMenuResource {
     }
   }
 
+  /** Admin copy of a system or user action menu/entry into a new editable user copy. */
+  @POST
+  @Path("/{idOrName}/copy")
+  @Consumes({MediaType.APPLICATION_JSON})
+  @Produces({MediaType.APPLICATION_JSON})
+  @Operation(
+      summary = "Copy action menu to a user copy",
+      description =
+          "Admin. Copies a system or user action menu/entry into a new editable user menu under a"
+              + " unique target name (label, description, URL, menu type, handler, parameters,"
+              + " command properties, visibility contexts, ui contexts, and ordered child"
+              + " associations are cloned). The source is not modified and its design lock is not"
+              + " stolen. JSON body is ActionMenuCopy ({\"ActionMenuCopy\":{\"name\":…}}) with the"
+              + " new name. Duplicate target name is 409. Invalid or blank name is 400. Missing"
+              + " source is 404. Non-Admin is 403.",
+      responses = {
+        @ApiResponse(
+            responseCode = "200",
+            description = "Copied",
+            content = @Content(schema = @Schema(implementation = ActionMenu.class))),
+        @ApiResponse(responseCode = "400", description = "Invalid target name"),
+        @ApiResponse(
+            responseCode = "403",
+            description = "Admin role required, or request has no session/user"),
+        @ApiResponse(responseCode = "404", description = "Source action menu not found"),
+        @ApiResponse(responseCode = "409", description = "A menu with the target name exists"),
+        @ApiResponse(responseCode = "503", description = "Adaptor not configured"),
+        @ApiResponse(responseCode = "500", description = "Error")
+      })
+  public ActionMenu copyActionMenu(
+      @PathParam("idOrName") String idOrName, ActionMenuCopy body) {
+    if (body == null || StringUtils.isBlank(body.getName())) {
+      throw new WebApplicationException("name is required", 400);
+    }
+    try {
+      ActionMenu copied = requireAdaptor().copyActionMenu(idOrName, body.getName());
+      if (copied == null) {
+        throw new WebApplicationException("Action menu not found", 404);
+      }
+      return copied;
+    } catch (RuntimeException e) {
+      throw mapWriteFailure(e);
+    } catch (Exception e) {
+      log.error("Error copying action menu", e);
+      throw new WebApplicationException(e, 500);
+    }
+  }
+
   @PUT
   @Path("/{idOrName}")
   @Consumes({MediaType.APPLICATION_JSON})

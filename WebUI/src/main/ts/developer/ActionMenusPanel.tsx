@@ -164,6 +164,19 @@ export function ActionMenusPanel(): React.ReactElement {
     });
   };
 
+  const handleCopied = (copied: ActionMenu): void => {
+    const key =
+      (copied.name || "").trim() ||
+      (copied.id != null && copied.id > 0 ? String(copied.id) : "");
+    if (key) {
+      setSelected({
+        idOrName: key,
+        catalogGuid: resolveActionMenuObjectGuid(copied),
+      });
+    }
+    void reload();
+  };
+
   /** Pending cross-panel deep-link hand-off (#8179): match by menu name. */
   const objectTarget = useDeveloperObjectTarget("action-menus");
   const [targetNotice, setTargetNotice] = useState<string | null>(null);
@@ -193,6 +206,7 @@ export function ActionMenusPanel(): React.ReactElement {
         onBack={() => setSelected(null)}
         onSaved={() => void reload()}
         onDeleted={handleDeleted}
+        onCopied={handleCopied}
       />
     );
   }
@@ -205,6 +219,7 @@ export function ActionMenusPanel(): React.ReactElement {
         onBack={() => setSelected(null)}
         onSaved={() => void reload()}
         onDeleted={handleDeleted}
+        onCopied={handleCopied}
       />
     );
   }

@@ -2098,6 +2098,17 @@ next PUT so stored collections are not cleared. After a successful overlay,
 GET returns the same visibility and uiContexts as a successful PUT. The
 Developer Action Menus Visibility picker maps the numeric GET name to the
 alias (`2` → `community`) so the table round-trips either form.
+**Copy to User** (`POST /services/actions/{idOrName}/copy`) clones a system or
+user action menu/entry into a new editable user copy without modifying or
+locking the source. Body is `{"ActionMenuCopy":{"name":"NewName"}}`. The
+target name follows create rules (unique
+case-insensitively; no spaces, wildcards, or path characters). Cloned fields:
+label, description, URL, menu type, handler, parameters, command properties,
+visibilityContexts, uiContexts, and ordered child associations. A successful
+copy returns **200** with the created `ActionMenu` DTO (carrying the REST
+user-menu marker), duplicate target name is **409**, blank/invalid name is
+**400**, missing source is **404**, and non-Admin (or missing request
+session/user) is **403**.
 **Children PUT** (`PUT /services/actions/{idOrName}/children`) replaces
 `RXMENUACTIONRELATION` for a user cascading `MENU` (type `MENU` with a blank
 URL). The body is an `ActionMenuList`: a JSON array, `{"ActionMenuList":[…]}`,
@@ -2122,6 +2133,7 @@ children in order (or the previous children when the write was rejected).
 | `GET` | `/services/actions/catalog` | List action menus (tree roots with children) |
 | `GET` | `/services/actions/catalog/{idOrName}` | Load one menu by name, numeric id, or GUID string |
 | `POST` | `/services/actions` | **Admin.** Create a user action menu (`createActions` then `saveActions`) |
+| `POST` | `/services/actions/{idOrName}/copy` | **Admin.** Copy a system or user action menu/entry into a new editable user copy (`ActionMenuCopy` body with target `name`) |
 | `PUT` | `/services/actions/{idOrName}` | **Admin.** Update label, description, menuType, url, handler, parameters, command/usage properties, visibilityContexts, and uiContexts (not children) |
 | `PUT` | `/services/actions/{idOrName}/children` | **Admin.** Replace ordered child associations on a user cascading MENU |
 | `DELETE` | `/services/actions/{idOrName}` | **Admin.** Delete a user action menu (`deleteActions`, `ignoreDependencies=false`) |

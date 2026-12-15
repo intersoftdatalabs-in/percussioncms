@@ -7,6 +7,7 @@ import React from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { SessionRedirectError } from "../../../main/ts/api/client";
 import {
+  copyActionMenu,
   createActionMenu,
   deleteActionMenu,
   getActionMenuDetail,
@@ -26,6 +27,7 @@ vi.mock("../../../main/ts/api/developer/actionMenusApi", async (importOriginal) 
     listActionMenus: vi.fn(),
     getActionMenuDetail: vi.fn(),
     createActionMenu: vi.fn(),
+    copyActionMenu: vi.fn(),
     saveActionMenu: vi.fn(),
     deleteActionMenu: vi.fn(),
     saveActionMenuChildren: vi.fn(),
@@ -49,6 +51,7 @@ vi.mock("../../../main/ts/developer/ObjectAclSection", () => ({
 
 const getActionMenuDetailMock = vi.mocked(getActionMenuDetail);
 const createActionMenuMock = vi.mocked(createActionMenu);
+const copyActionMenuMock = vi.mocked(copyActionMenu);
 const saveActionMenuMock = vi.mocked(saveActionMenu);
 const deleteActionMenuMock = vi.mocked(deleteActionMenu);
 const saveActionMenuChildrenMock = vi.mocked(saveActionMenuChildren);
@@ -75,6 +78,7 @@ describe("ActionMenuDetailPanel", () => {
     };
     getActionMenuDetailMock.mockReset();
     createActionMenuMock.mockReset();
+    copyActionMenuMock.mockReset();
     saveActionMenuMock.mockReset();
     deleteActionMenuMock.mockReset();
     saveActionMenuChildrenMock.mockReset();
@@ -1197,6 +1201,117 @@ describe("ActionMenuDetailPanel", () => {
     expect(screen.getByTestId("developer-am-label")).toBeDisabled();
     expect(screen.queryByTestId("developer-am-lock-retry")).toBeNull();
     expect(screen.getByTestId("developer-am-lock-edit")).not.toBeDisabled();
+  });
+
+  it("copy to user cancel leaves the source detail and catalog unchanged", async () => {
+    getActionMenuDetailMock.mockResolvedValue(sampleDetail);
+    const onCopied = vi.fn();
+    render(
+      <ActionMenuDetailPanel
+        idOrName="Edit"
+        onBack={() => undefined}
+        onCopied={onCopied}
+      />,
+    );
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-am-copy-to-user")).toBeTruthy();
+    });
+    fireEvent.click(screen.getByTestId("developer-am-copy-to-user"));
+    expect(screen.getByTestId("developer-am-copy-dialog")).toBeTruthy();
+    fireEvent.change(screen.getByTestId("developer-am-copy-name"), {
+      target: { value: "EditCopy" },
+    });
+    fireEvent.click(screen.getByTestId("developer-am-copy-cancel"));
+    expect(screen.queryByTestId("developer-am-copy-dialog")).toBeNull();
+    expect(copyActionMenuMock).not.toHaveBeenCalled();
+    expect(onCopied).not.toHaveBeenCalled();
+    expect(screen.getByTestId("developer-am-detail-title").textContent).toContain("Edit Item");
+  });
+
+  it("copy to user posts target name and opens the new editable copy", async () => {
+    getActionMenuDetailMock.mockResolvedValue(sampleDetail);
+    const copiedDetail = {
+      ...sampleDetail,
+      id: 77,
+      name: "EditCopy",
+      label: "Edit Item Copy",
+      guid: { stringValue: "0-107-77" },
+      properties: [{ name: "sys_restUserMenu", value: "yes" }],
+    };
+    copyActionMenuMock.mockResolvedValue(copiedDetail);
+    const onCopied = vi.fn();
+    render(
+      <ActionMenuDetailPanel
+        idOrName="Edit"
+        onBack={() => undefined}
+        onCopied={onCopied}
+      />,
+    );
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-am-copy-to-user")).toBeTruthy();
+    });
+    fireEvent.click(screen.getByTestId("developer-am-copy-to-user"));
+    const confirm = screen.getByTestId("developer-am-copy-confirm") as HTMLButtonElement;
+    expect(confirm.disabled).toBe(true);
+    fireEvent.change(screen.getByTestId("developer-am-copy-name"), {
+      target: { value: "has space" },
+    });
+    expect(confirm.disabled).toBe(true);
+    fireEvent.change(screen.getByTestId("developer-am-copy-name"), {
+      target: { value: " EditCopy " },
+    });
+    expect(confirm.disabled).toBe(false);
+    fireEvent.click(confirm);
+    await waitFor(() => {
+      expect(onCopied).toHaveBeenCalledWith(copiedDetail);
+    });
+    expect(copyActionMenuMock).toHaveBeenCalledWith("Edit", "EditCopy");
+    expect(screen.queryByTestId("developer-am-copy-dialog")).toBeNull();
+  });
+
+  it("copy to user error keeps the dialog open and does not call onCopied", async () => {
+    getActionMenuDetailMock.mockResolvedValue(sampleDetail);
+    copyActionMenuMock.mockRejectedValue({
+      status: 409,
+      statusText: "Conflict",
+      body: { message: "Action menu already exists: EditCopy" },
+    });
+    const onCopied = vi.fn();
+    render(
+      <ActionMenuDetailPanel
+        idOrName="Edit"
+        onBack={() => undefined}
+        onCopied={onCopied}
+      />,
+    );
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-am-copy-to-user")).toBeTruthy();
+    });
+    fireEvent.click(screen.getByTestId("developer-am-copy-to-user"));
+    fireEvent.change(screen.getByTestId("developer-am-copy-name"), {
+      target: { value: "EditCopy" },
+    });
+    fireEvent.click(screen.getByTestId("developer-am-copy-confirm"));
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-am-copy-error")).toBeTruthy();
+    });
+    expect(screen.getByTestId("developer-am-copy-error").textContent).toContain(
+      "Action menu already exists: EditCopy",
+    );
+    expect(screen.getByTestId("developer-am-copy-dialog")).toBeTruthy();
+    expect(onCopied).not.toHaveBeenCalled();
+  });
+
+  it("copy to user is offered on a user menu too", async () => {
+    getActionMenuDetailMock.mockResolvedValue({
+      ...sampleDetail,
+      name: "UserMenu",
+      properties: [{ name: "sys_restUserMenu", value: "yes" }],
+    });
+    render(<ActionMenuDetailPanel idOrName="UserMenu" onBack={() => undefined} />);
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-am-copy-to-user")).toBeTruthy();
+    });
   });
 
   it("restores empty collections unconditionally on Cancel when partialOverlay is true (#8045)", async () => {

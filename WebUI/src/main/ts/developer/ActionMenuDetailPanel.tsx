@@ -35,6 +35,7 @@ import {
   ACTION_MENU_TYPES,
   ACTION_MENU_VISIBILITY_ALIASES,
   actionMenuRowsEqual,
+  copyActionMenu,
   createActionMenu,
   deleteActionMenu,
   extraActionMenuProperties,
@@ -81,6 +82,7 @@ import {
   tableHeaderRow,
   tableRow,
 } from "./catalogStyles";
+import { ActionMenuCopyDialog } from "./ActionMenuCopyDialog";
 import { CatalogConfirmDialog } from "./CatalogConfirmDialog";
 import {
   DeveloperCreateWizardShell,
@@ -273,6 +275,7 @@ export function ActionMenuDetailPanel({
   onBack,
   onSaved,
   onDeleted,
+  onCopied,
 }: {
   /** null = create mode */
   idOrName: string | null;
@@ -281,6 +284,8 @@ export function ActionMenuDetailPanel({
   onBack: () => void;
   onSaved?: (detail: ActionMenu) => void;
   onDeleted?: () => void;
+  /** Called with the created user copy after POST /actions/{idOrName}/copy succeeds. */
+  onCopied?: (copied: ActionMenu) => void;
 }): React.ReactElement {
   const bootstrap = useSpaBootstrap();
   const [createdKey, setCreatedKey] = useState<string | null>(null);
@@ -315,6 +320,9 @@ export function ActionMenuDetailPanel({
   const [notice, setNotice] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [confirmOpen, setConfirmOpen] = useState(false);
+  const [copyOpen, setCopyOpen] = useState(false);
+  const [copyBusy, setCopyBusy] = useState(false);
+  const [copyError, setCopyError] = useState<string | null>(null);
   const [editorTab, setEditorTab] = useState<string>("general");
   const [loading, setLoading] = useState(idOrName != null);
   const [draftChildren, setDraftChildren] = useState<ActionMenuChildRef[]>([]);
@@ -366,6 +374,10 @@ export function ActionMenuDetailPanel({
     setHeldLock(false);
     setLockInfo(null);
     setLockConflict(null);
+    setCreatedKey(null);
+    setConfirmOpen(false);
+    setCopyOpen(false);
+    setCopyError(null);
     if (idOrName == null) {
       return;
     }
@@ -423,7 +435,7 @@ export function ActionMenuDetailPanel({
   // Step-0 Continue gate mirrors the identity half of canSave: name readiness.
   const canAdvanceCreate =
     !busy && isActionMenuWriteReady({ isNew: true, name });
-  const writeKey = idOrName || createdKey || normalizeActionMenuName(name);
+  const writeKey = createdKey || idOrName || normalizeActionMenuName(name);
   const objectGuid = resolveActionMenuObjectGuid(detail, catalogGuid);
   const restUser =
     isRestUserActionMenu(detail) ||
@@ -710,6 +722,59 @@ function hasFollowUpUi03(
     if (isNew || !writeKey || inflight.current) return;
     captureDialogOpener(ev.currentTarget);
     setConfirmOpen(true);
+  }
+
+  function requestCopy(ev: React.MouseEvent<HTMLElement>): void {
+    if (isNew || !writeKey || busy || inflight.current) return;
+    captureDialogOpener(ev.currentTarget);
+    setCopyError(null);
+    setCopyOpen(true);
+  }
+
+  function closeCopyDialog(): void {
+    if (copyBusy) return;
+    setCopyOpen(false);
+    setCopyError(null);
+  }
+
+  function copyFallback(err: unknown): string {
+    if (isApiError(err)) {
+      if (err.status === 409) {
+        return extractRestErrorMessage(err.body) || DEV_MSG.AM_DUPLICATE;
+      }
+      if (err.status === 400) {
+        return extractRestErrorMessage(err.body) || DEV_MSG.AM_INVALID_NAME;
+      }
+      if (err.status === 403) return DEV_MSG.AM_FORBIDDEN;
+      if (err.status === 404) return DEV_MSG.AM_NOT_FOUND;
+    }
+    return DEV_MSG.AM_COPY_ERROR;
+  }
+
+  async function handleCopyToUser(targetName: string): Promise<void> {
+    if (!writeKey || copyBusy || inflight.current) return;
+    inflight.current = true;
+    setCopyBusy(true);
+    setCopyError(null);
+    try {
+      const copied = await copyActionMenu(writeKey, targetName);
+      setCopyOpen(false);
+      const copiedKey = (copied.name || targetName || "").trim();
+      setNotice(DEV_MSG.AM_COPIED);
+      if (onCopied) {
+        onCopied(copied);
+      } else {
+        setCreatedKey(copiedKey);
+        setDetail(copied);
+        hydrate(copied, copiedKey, true);
+        setDraftChildren(childrenFromDetail(copied));
+      }
+    } catch (err: unknown) {
+      setCopyError(panelErrMsg(err, copyFallback(err)));
+    } finally {
+      inflight.current = false;
+      setCopyBusy(false);
+    }
   }
 
   async function handleDelete(): Promise<void> {
@@ -1809,24 +1874,43 @@ function hasFollowUpUi03(
 
   const deleteExtra =
     !isNew && writeKey ? (
-      <button
-        type="button"
-        data-testid="developer-am-delete"
-        aria-label={DEV_MSG.AM_DELETE}
-        disabled={busy}
-        onClick={requestDelete}
-        style={{
-          padding: "8px 16px",
-          background: "#c53030",
-          color: "#fff",
-          border: "none",
-          borderRadius: "4px",
-          cursor: busy ? "wait" : "pointer",
-          marginLeft: "auto",
-        }}
-      >
-        {DEV_MSG.AM_DELETE}
-      </button>
+      <>
+        <button
+          type="button"
+          data-testid="developer-am-copy-to-user"
+          aria-label={DEV_MSG.AM_COPY_TO_USER}
+          disabled={busy}
+          onClick={requestCopy}
+          style={{
+            padding: "8px 16px",
+            background: catalogColors.surface,
+            color: catalogColors.text,
+            border: `1px solid ${catalogColors.softBorder}`,
+            borderRadius: "4px",
+            cursor: busy ? "wait" : "pointer",
+            marginLeft: "auto",
+          }}
+        >
+          {DEV_MSG.AM_COPY_TO_USER}
+        </button>
+        <button
+          type="button"
+          data-testid="developer-am-delete"
+          aria-label={DEV_MSG.AM_DELETE}
+          disabled={busy}
+          onClick={requestDelete}
+          style={{
+            padding: "8px 16px",
+            background: "#c53030",
+            color: "#fff",
+            border: "none",
+            borderRadius: "4px",
+            cursor: busy ? "wait" : "pointer",
+          }}
+        >
+          {DEV_MSG.AM_DELETE}
+        </button>
+      </>
     ) : null;
 
   const lockToolbar = (
@@ -1882,6 +1966,15 @@ function hasFollowUpUi03(
         onCancel={() => setConfirmOpen(false)}
         onConfirm={() => void handleDelete()}
       />
+      {copyOpen ? (
+        <ActionMenuCopyDialog
+          sourceName={detail?.name || writeKey}
+          busy={copyBusy}
+          error={copyError}
+          onCancel={closeCopyDialog}
+          onConfirm={(targetName) => void handleCopyToUser(targetName)}
+        />
+      ) : null}
         </>
       }
     />
