@@ -19,10 +19,12 @@ package com.percussion.rest.test.apibridge;
 
 import com.percussion.rest.adminconsole.IServerConsoleAdaptor;
 import com.percussion.rest.adminconsole.ServerConsoleResult;
+import org.springframework.context.annotation.Lazy;
 import org.springframework.stereotype.Component;
 
 /** Test adaptor for the Admin server console API bridge (MainTest Spring context). */
 @Component
+@Lazy
 public class TestServerConsoleAdaptor implements IServerConsoleAdaptor {
 
   @Override

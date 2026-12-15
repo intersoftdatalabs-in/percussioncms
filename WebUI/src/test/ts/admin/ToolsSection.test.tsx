@@ -60,6 +60,10 @@ describe("ToolsSection", () => {
     expect(normalizeAdminTool("rxfix")).toBe("doctor");
     expect(normalizeAdminTool("variant-migration")).toBe("variant-migration");
     expect(normalizeAdminTool("variantmigration")).toBe("variant-migration");
+    // Residual nit (#8244): server-console aliases land on the Server Console panel.
+    expect(normalizeAdminTool("server-console")).toBe("server-console");
+    expect(normalizeAdminTool("serverconsole")).toBe("server-console");
+    expect(normalizeAdminTool("ServerConsole")).toBe("server-console");
   });
 
   it("defaults to security audit tool", () => {

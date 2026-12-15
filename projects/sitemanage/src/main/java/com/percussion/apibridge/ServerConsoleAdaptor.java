@@ -72,10 +72,12 @@ public class ServerConsoleAdaptor implements IServerConsoleAdaptor {
 
   @Override
   public ServerConsoleResult execute(String command) {
+    // Auth first: non-Admin callers get 403 without a validation oracle that
+    // distinguishes blank from well-formed commands (residual nit, #8244).
+    requireAdmin();
     if (StringUtils.isBlank(command)) {
       throw new IllegalArgumentException("command is required");
     }
-    requireAdmin();
     String trimmed = command.trim();
     Document result;
     try {

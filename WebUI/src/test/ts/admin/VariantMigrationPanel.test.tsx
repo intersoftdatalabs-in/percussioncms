@@ -60,6 +60,10 @@ describe("VariantMigrationPanel (#8176)", () => {
     expect(
       (screen.getByTestId("variant-migration-convert-btn") as HTMLButtonElement).disabled,
     ).toBe(false);
+    // Residual nit (#8244): row checkboxes expose an accessible name.
+    expect(
+      screen.getByRole("checkbox", { name: "Select variant legacy.variant" }),
+    ).toBeDefined();
   });
 
   it("converts selected variants and renders results", async () => {
@@ -127,6 +131,10 @@ describe("VariantMigrationPanel (#8176)", () => {
       expect(screen.getByTestId("variant-migration-error")).toBeDefined(),
     );
     expect(screen.getByTestId("variant-migration-error").textContent).toContain(
+      "Variant service unavailable",
+    );
+    // Residual nit (#8244): error banners assert role=alert for screen readers.
+    expect(screen.getByRole("alert").textContent).toContain(
       "Variant service unavailable",
     );
     first.unmount();

@@ -94,6 +94,17 @@ class ServerConsoleAdaptorTest {
   }
 
   @Test
+  void executeNonAdminBlankIs403Not400() {
+    // Residual nit (#8244): the Admin gate runs before blank validation so
+    // non-Admin callers cannot distinguish blank from well-formed commands.
+    ServerConsoleAdaptor adaptor =
+        new ServerConsoleAdaptor(() -> false, cmd -> resultDoc(cmd, "0", "ok"));
+    WebApplicationException ex =
+        assertThrows(WebApplicationException.class, () -> adaptor.execute("   "));
+    assertEquals(403, ex.getResponse().getStatus());
+  }
+
+  @Test
   void executeMapsResultDocument() {
     ServerConsoleAdaptor adaptor =
         adminAdaptor(cmd -> resultDoc("show version", "0", "Version 8.2.0"));

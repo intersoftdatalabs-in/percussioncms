@@ -15,7 +15,7 @@
  * limitations under the License.
  */
 
-import { isApiError, post } from "./client";
+import { extractRestErrorMessage, isApiError, post } from "./client";
 import { PATHS } from "./paths";
 
 export type ServerConsoleResult = {
@@ -57,18 +57,18 @@ export class ServerConsoleCommandError extends Error {
 }
 
 function rethrowMapped(err: unknown): never {
+  // Residual nit (#8244): error bodies may be structured JSON (RestError shape
+  // from the ExceptionMappers), not just strings — extractRestErrorMessage
+  // handles both, so mapped errors keep the server message either way.
   if (isApiError(err) && err.status === 403) {
     throw new ServerConsoleForbiddenError(
-      typeof err.body === "string" && err.body.trim()
-        ? err.body.trim()
-        : "Not allowed to run server console commands",
+      extractRestErrorMessage(err.body) ??
+        "Not allowed to run server console commands",
     );
   }
   if (isApiError(err) && err.status === 400) {
     throw new ServerConsoleCommandError(
-      typeof err.body === "string" && err.body.trim()
-        ? err.body.trim()
-        : "Enter a valid server console command.",
+      extractRestErrorMessage(err.body) ?? "Enter a valid server console command.",
     );
   }
   throw err;

@@ -116,6 +116,8 @@ export const ADMIN_MSG = {
   VARIANT_FORBIDDEN:
     "perc.ui.admin.variantmigration@You do not have permission to migrate variants.",
   VARIANT_COL_SELECTED: "perc.ui.admin.variantmigration@Selected",
+  /** Row-checkbox accessible name (a11y nit, #8244). Arg {0} is the variant name. */
+  VARIANT_ROW_SELECT: "perc.ui.admin.variantmigration@Select variant {0}",
   VARIANT_COL_NAME: "perc.ui.admin.variantmigration@Variant Name",
   VARIANT_COL_TEMPLATE: "perc.ui.admin.variantmigration@Template Name",
   VARIANT_COL_RESOURCE: "perc.ui.admin.variantmigration@Resource",
