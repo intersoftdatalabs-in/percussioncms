@@ -503,6 +503,32 @@ def rc_boot_link_check_exec_argv(container: str, unit: str) -> List[str]:
     return ["docker", "exec", container, "bash", "-lc", script]
 
 
+def systemd_sysv_sync_check_exec_argv(container: str, unit: str) -> List[str]:
+    """Assert Debian/Ubuntu ``systemctl enable`` synced SysV rc links (GH-8224).
+
+    Option 1 contract: the systemd path keeps ``/etc/init.d/<unit>`` as the
+    ``ExecStart``/``ExecStop`` helper. On Debian/Ubuntu, ``systemctl enable``
+    sees that helper and invokes ``systemd-sysv-install enable <unit>``,
+    creating classic SysV rc?.d boot links alongside the native
+    ``multi-user.target.wants`` enablement symlink. The QA systemd cell is
+    Ubuntu, so assert the documented sync (and the native link) rather than
+    let dual-registration drift silently.
+    """
+    validate_container_name(container)
+    wants_link = f"/etc/systemd/system/multi-user.target.wants/{unit}.service"
+    patterns = _rc_boot_link_glob_patterns(unit)
+    rc_present = " || ".join(
+        f"compgen -G {shlex.quote(pat)} >/dev/null" for pat in patterns
+    )
+    # Group the `||` list: `&&` and `||` have equal precedence in bash and
+    # associate left-to-right, so `A && B || C` would pass when A fails but C
+    # succeeds. The `{ ...; }` keeps native-link and rc-link both required.
+    checks = (
+        f"test -L {shlex.quote(wants_link)} && {{ {rc_present}; }}"
+    )
+    return ["docker", "exec", container, "bash", "-lc", checks]
+
+
 def initd_only_layout_check_exec_argv(container: str, unit: str) -> List[str]:
     """Assert ``--initd`` registered SysV only (no native unit conflict)."""
     validate_container_name(container)
@@ -1094,6 +1120,19 @@ def _phase_unit_enable(
     result.steps.append(step)
     if step.returncode != 0 or parse_active_state(step.output_tail) != "enabled":
         return f"unit not enabled after install: {step.output_tail[-500:]}"
+    # Debian/Ubuntu systemd-sysv-install sync (GH-8224): because the
+    # systemd path keeps /etc/init.d/<unit> as the ExecStart helper,
+    # `systemctl enable` also creates SysV rc?.d boot links. Both the native
+    # enablement symlink and the synced SysV links are the documented contract
+    # (removed again by uninstall — asserted in _phase_uninstall).
+    step = _run_step(run, "assert-systemd-sysv-sync",
+                     systemd_sysv_sync_check_exec_argv(container, unit),
+                     timeout=op_timeout)
+    result.steps.append(step)
+    if step.returncode != 0:
+        return (f"systemctl enable did not sync SysV rc links "
+                f"(systemd-sysv-install) after systemd install: "
+                f"{step.output_tail[-500:]}")
     return None
 
 
@@ -1479,6 +1518,17 @@ def _phase_migration(
     result.steps.append(step)
     if step.returncode != 0 or parse_active_state(step.output_tail) != "enabled":
         return f"migration unit not enabled: {step.output_tail[-500:]}"
+    # Debian/Ubuntu systemd-sysv-install sync on the migration reinstall
+    # (GH-8224): same documented contract as the initial systemd install.
+    step = _run_step(
+        run, "migration-assert-systemd-sysv-sync",
+        systemd_sysv_sync_check_exec_argv(container, unit),
+        timeout=op_timeout,
+    )
+    result.steps.append(step)
+    if step.returncode != 0:
+        return (f"migration systemd reinstall did not sync SysV rc links "
+                f"(systemd-sysv-install): {step.output_tail[-500:]}")
     step = _run_step(
         run, "migration-uninstall",
         service_uninstall_exec_argv(container, product=product, unit=unit),
@@ -1514,7 +1564,8 @@ def run_service_lifecycle(
 
     Sequence (GH-7324 acceptance): wait for in-container systemd, silent
     install (no direct start), layout check, unit install via the normal
-    path, enable assertion, ``start`` → active → readiness probe, timeout
+    path, enable assertion, Debian/Ubuntu enable-time SysV rc link sync
+    assertion (GH-8224), ``start`` → active → readiness probe, timeout
     property + controlled slow-start check (GH-1989), ``stop`` → inactive,
     ``start`` → active → readiness probe, ``restart`` → active →
     readiness probe, ``status``, ``journalctl`` evidence, uninstall,
@@ -1617,7 +1668,8 @@ def run_service_lifecycle(
         f"systemctl enable/start/stop/restart/status green for {unit} "
         f"in {container}; TimeoutStartUSec={timeout_seconds:g}s + controlled "
         f"{slow_start_delay_seconds}s slow start ok; journalctl captured; "
-        "layout verified; --initd only + uninstall clean + init.d→systemd "
-        "migration green; no leftover units/links"
+        "layout verified; systemd-sysv-install rc link sync verified; "
+        "--initd only + uninstall clean + init.d→systemd migration green; "
+        "no leftover units/links"
     )
     return result

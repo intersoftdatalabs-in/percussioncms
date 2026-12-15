@@ -15,8 +15,12 @@ deprecation is out of scope until then). Packaging regression tests under
 `com.percussion.jetty.service.ServiceDualShipPackagingTest` guard this surface.
 
 1. **Start helper** — `ExecStart` / `ExecStop` always invoke `/etc/init.d/<ServiceName>`
-   even when a native unit is registered (the unit does **not** dual-register that
-   helper via chkconfig / update-rc.d on the systemd path).
+   even when a native unit is registered. The installer does **not** call
+   chkconfig / update-rc.d on the systemd path, but because that helper exists,
+   `systemctl enable <ServiceName>` on Debian/Ubuntu invokes
+   `systemd-sysv-install enable <ServiceName>` and creates classic SysV rc boot
+   links alongside the native enablement link — see **SysV rc link sync on
+   Debian/Ubuntu** below.
 2. **Fallback** — when systemd is absent, or when forced with `--initd`.
 
 This addresses [GitHub issue #962](https://github.com/intersoftdatalabs-in/percussioncms/issues/962)
@@ -77,7 +81,7 @@ Prompts for the run-as user (same as before), writes:
 |   Artifact   |                                                                 Path                                                                  |
 |--------------|---------------------------------------------------------------------------------------------------------------------------------------|
 | Environment  | `/etc/default/<ServiceName>`                                                                                                          |
-| Start helper | `/etc/init.d/<ServiceName>` (from `jetty/defaults/bin/rxjetty.sh`; used by ExecStart; **not** enabled via chkconfig on systemd hosts) |
+| Start helper | `/etc/init.d/<ServiceName>` (from `jetty/defaults/bin/rxjetty.sh`; used by ExecStart; installer does not call chkconfig/update-rc.d on systemd hosts, but Debian/Ubuntu `systemctl enable` syncs SysV rc links via `systemd-sysv-install`) |
 | Unit         | `/etc/systemd/system/<ServiceName>.service`                                                                                           |
 
 The start-helper template ships at `<rxDir>/jetty/defaults/bin/rxjetty.sh` (GH-1983). Install
@@ -93,6 +97,22 @@ sudo systemctl start <ServiceName>
 sudo systemctl status <ServiceName>
 journalctl -u <ServiceName> -n 100 --no-pager
 ```
+
+### SysV rc link sync on Debian/Ubuntu (systemd-sysv-install)
+
+The systemd path keeps `/etc/init.d/<ServiceName>` as the `ExecStart`/`ExecStop`
+helper (see the table above) and the installer itself does not call
+`chkconfig` or `update-rc.d`. On Debian/Ubuntu, however, `systemctl enable
+<ServiceName>` detects that `/etc/init.d/<ServiceName>` exists and invokes
+`/lib/systemd/systemd-sysv-install enable <ServiceName>` (systemd prints
+"Synchronizing state of <ServiceName>.service with SysV service script"). That
+helper creates classic SysV rc boot links such as `/etc/rc2.d/S01PercussionCMS`
+and `/etc/rc5.d/S01PercussionCMS` (for the default service name) alongside
+`/etc/systemd/system/multi-user.target.wants/<ServiceName>.service`.
+
+At boot the native systemd unit wins; no double-start occurs. `uninstall`
+removes the native unit, its enablement link, the init.d helper, and the SysV
+rc links for that service name.
 
 ### Privilege model
 
@@ -124,9 +144,10 @@ executes this installer against private `/etc`, `/run`, and `/var` mounts and a 
 that the rendered unit keeps `TimeoutStartSec=1800`. The QA automation systemd container
 soak (`perc-devctl qa-service-lifecycle --product cms` in the source tree) additionally
 drives real in-container `systemctl enable/start/stop/restart/status` + `journalctl`,
-checks the shipped `jetty/service/` layout, verifies `TimeoutStartUSec` and a controlled
-slow start, and repeats `--initd` only + uninstall + migration. Neither soak removes
-init.d; bare-metal SELinux/AppArmor policy validation remains release validation.
+checks the shipped `jetty/service/` layout, verifies `TimeoutStartUSec`, a controlled
+slow start, and the Debian/Ubuntu `systemctl enable` SysV rc link sync, and repeats
+`--initd` only + uninstall + migration. Neither soak removes init.d; bare-metal
+SELinux/AppArmor policy validation remains release validation.
 
 ## Dry-run install checklist (no live root)
 
@@ -144,7 +165,9 @@ Use this on a packaging machine, CI agent, or non-root workstation:
    - Privilege model documented (no bare `User=` without docs)
 3. **Flags**: script documents `--systemd` and `--initd`; both together must fail.
 4. **Init.d retained**: systemd path keeps `/etc/init.d/<name>` as ExecStart helper and
-   skips SysV boot registration; `--initd` still registers classic boot.
+   the installer skips chkconfig/update-rc.d; on Debian/Ubuntu `systemctl enable` still
+   syncs SysV rc links via `systemd-sysv-install` (see above); `--initd` registers
+   classic boot directly via chkconfig/update-rc.d.
 5. **Run structural tests** (no root):
 
    ```bash
@@ -174,8 +197,9 @@ Application logs remain under `JETTY_BASE/logs/` (see Log4j2 `server.log`).
 sudo ./install-jetty-service.sh [ServiceName] uninstall
 ```
 
-Disables and removes the systemd unit (when present), removes init.d/default files,
-and clears the run directory for that service name.
+Disables and removes the systemd unit (when present), removes the init.d helper and
+default files, clears SysV rc links for that service name (including links synced by
+`systemd-sysv-install` on Debian/Ubuntu), and clears the run directory.
 
 ## Migration from init.d-only installs
 
