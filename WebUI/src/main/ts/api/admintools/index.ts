@@ -16,5 +16,5 @@
  */
 
 export * from "./types";
-export * from "./rxFixApi";
+export * from "./doctorApi";
 export * from "./variantMigrationApi";

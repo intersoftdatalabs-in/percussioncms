@@ -959,18 +959,26 @@ export const PATHS = {
     return `${SERVICES_ROOT}/auditlog/export`;
   },
   /**
-   * Admin RxFix database fix-up tool (#8176).
-   * {@code GET /services/rxfix/fixes}, {@code POST /services/rxfix/preview},
-   * {@code POST /services/rxfix/execute}. AuthZ: Admin role only.
+   * Unified Admin Doctor REST surface (#8197): diagnostics, cleanups, and
+   * repository/DB fixes (folded RxFix).
+   * {@code GET /services/doctor/commands}, {@code POST /services/doctor/commands/{command}},
+   * {@code GET /services/doctor/fixes}, {@code POST /services/doctor/fixes/preview},
+   * {@code POST /services/doctor/fixes/execute}. AuthZ: Admin role only.
    */
-  get RXFIX_FIXES() {
-    return `${SERVICES_ROOT}/rxfix/fixes`;
+  get DOCTOR_COMMANDS() {
+    return `${SERVICES_ROOT}/doctor/commands`;
   },
-  get RXFIX_PREVIEW() {
-    return `${SERVICES_ROOT}/rxfix/preview`;
+  DOCTOR_COMMAND(command: string) {
+    return `${SERVICES_ROOT}/doctor/commands/${encodeURIComponent(command)}`;
   },
-  get RXFIX_EXECUTE() {
-    return `${SERVICES_ROOT}/rxfix/execute`;
+  get DOCTOR_FIXES() {
+    return `${SERVICES_ROOT}/doctor/fixes`;
+  },
+  get DOCTOR_FIXES_PREVIEW() {
+    return `${SERVICES_ROOT}/doctor/fixes/preview`;
+  },
+  get DOCTOR_FIXES_EXECUTE() {
+    return `${SERVICES_ROOT}/doctor/fixes/execute`;
   },
   /**
    * Admin Variant Migration (ConvertVariant) tool (#8176).

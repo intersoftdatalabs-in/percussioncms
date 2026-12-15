@@ -51,10 +51,47 @@ if not defined JAVA_EXE (
 )
 
 set "HAS_INSTALL_ROOT=0"
+set "NEEDS_CMS_CLASSPATH=0"
+set "TARGET_INSTALL_ROOT=%INSTALL_ROOT%"
+set "PREV_IS_ROOT=0"
 for %%A in (%*) do (
-  if /I "%%~A"=="--install-root" set "HAS_INSTALL_ROOT=1"
+  if "!PREV_IS_ROOT!"=="1" (
+    set "TARGET_INSTALL_ROOT=%%~A"
+    set "PREV_IS_ROOT=0"
+  ) else (
+    if /I "%%~A"=="--install-root" (
+      set "HAS_INSTALL_ROOT=1"
+      set "PREV_IS_ROOT=1"
+    ) else (
+      if /I "%%~A"=="rxfix" set "NEEDS_CMS_CLASSPATH=1"
+      if /I "%%~A"=="rxfix-list" set "NEEDS_CMS_CLASSPATH=1"
+    )
+  )
 )
 
+REM RxFix repository/DB fixes use the CMS server libraries (PSRxFix engine in
+REM sitemanage). When the target install ships the Rhythmyx webapp libs, put them
+REM on the classpath (perc-doctor.jar first so the CLI classes win).
+set "CMS_LIB_DIR=%TARGET_INSTALL_ROOT%\jetty\base\webapps\Rhythmyx\WEB-INF\lib"
+if "%NEEDS_CMS_CLASSPATH%"=="1" if exist "%CMS_LIB_DIR%" goto :rxfix_classpath
+goto :standard_launch
+
+:rxfix_classpath
+set "CP=%JAR%"
+for %%D in ("%CMS_LIB_DIR%" "%TARGET_INSTALL_ROOT%\jetty\base\lib\jdbc" "%TARGET_INSTALL_ROOT%\jetty\defaults\lib\perc" "%TARGET_INSTALL_ROOT%\jetty\defaults\lib\perc-logging") do (
+  if exist "%%~D" set "CP=!CP!;%%~D\*"
+)
+if "%HAS_INSTALL_ROOT%"=="0" goto :rxfix_default_root
+"%JAVA_EXE%" -Drxdeploydir="%TARGET_INSTALL_ROOT%" -cp "%CP%" com.intsof.percussioncms.doctor.DoctorCli %*
+set "EXIT_CODE=%ERRORLEVEL%"
+endlocal & exit /b %EXIT_CODE%
+
+:rxfix_default_root
+"%JAVA_EXE%" -Drxdeploydir="%INSTALL_ROOT%" -cp "%CP%" com.intsof.percussioncms.doctor.DoctorCli --install-root "%INSTALL_ROOT%" %*
+set "EXIT_CODE=%ERRORLEVEL%"
+endlocal & exit /b %EXIT_CODE%
+
+:standard_launch
 if "%HAS_INSTALL_ROOT%"=="0" (
   "%JAVA_EXE%" -jar "%JAR%" --install-root "%INSTALL_ROOT%" %*
 ) else (

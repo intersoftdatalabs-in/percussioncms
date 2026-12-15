@@ -1,5 +1,21 @@
 # RxFix - Rhythmyx Database Repair and Verification Tool
 
+> **Deprecated standalone entry points (#8197).** Operator use of the legacy
+> RxFix CLI (`com.percussion.rxfix.PSRxFixCmd` / `rxfix.jar`) and the
+> standalone RxFix REST/UI surface is superseded by `perc-doctor` and the
+> unified Admin Doctor panel/REST API:
+>
+> - `perc-doctor rxfix-list` lists modules.
+> - `perc-doctor --dry-run rxfix --all` (or `--fix "<name>"`) previews.
+> - `perc-doctor rxfix --all` (or `--fix "<name>"`) applies.
+> - Admin → System Tools → **Doctor** (REST `/services/doctor/fixes/*`).
+>
+> The `PSRxFix` framework and `dbfixes` modules remain the implementation used
+> by `perc-doctor`, the Admin Doctor surface, and the server startup process
+> (`PSRxFixStartupProcess`). The installer Ant task (`PSRxFix`) still calls the
+> legacy runner during upgrade; do not remove these classes without migrating
+> that task.
+
 ## Overview
 
 RxFix is a comprehensive database repair and verification framework for Rhythmyx CMS installations. It provides tools to identify, diagnose, and fix common database integrity issues that can occur in production environments.

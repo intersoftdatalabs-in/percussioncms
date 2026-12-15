@@ -306,7 +306,8 @@
          TaskNotifications/ToolsSection own these surfaces. Retired:
          console/index (#8175 — the Server Console tool owns that surface) and
          the last two tools ConvertVariant/RxFix (#8176 — via the React Admin
-         Tools panels); TaskDetailLog retired in #6160 via the TaskLogs per-row
+         Tools panels; RxFix folded into the unified Doctor panel in #8197);
+         TaskDetailLog retired in #6160 via the TaskLogs per-row
          detail affordance. Kept: the AdminAuthentication shared include. Both
          .jsp and .faces spellings are mapped: these are JSF views whose live
          bookmarks are .faces URLs (FacesServlet currently disabled; exact
@@ -437,8 +438,9 @@
         <servlet-name>PSRetiredSchedulerAdminRedirect</servlet-name>
         <url-pattern>/ui/admin/tools/ConsistencyCheckerReview.faces</url-pattern>
     </servlet-mapping>
-    <!-- #8176: the last two MyFaces/JSF Admin tools are retired — React Admin
-         Tools now owns RxFix (list/preview/execute) and Variant Migration
+    <!-- #8176/#8197: the last two MyFaces/JSF Admin tools are retired — React
+         Admin Tools now owns the unified Doctor panel (folded RxFix
+         diagnostics/cleanups/repository fixes) and Variant Migration
          (list/convert). The exact mappings keep old .jsp/.faces bookmarks on a
          bookmark-safe 301. -->
     <servlet-mapping>

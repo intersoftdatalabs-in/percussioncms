@@ -16,28 +16,63 @@
  */
 
 /**
- * Wire types and defensive normalizers for the Admin RxFix + Variant Migration
- * REST surfaces (#8176).
+ * Wire types and defensive normalizers for the unified Admin Doctor +
+ * Variant Migration REST surfaces (#8197, #8176).
  *
  * <p>REST {@code JacksonContextResolver} enables {@code WRAP_ROOT_VALUE}, so
- * list responses may arrive as a raw JSON array or wrapped as
+ * responses may arrive as a raw JSON array or wrapped as
  * {@code {"ArrayList":[…]}} / a single-item object. Every normalizer accepts
  * both shapes and never throws on unexpected data.
  */
 
-export interface RxFixSummary {
+export interface DoctorCommandSummary {
+  name: string;
+  description: string;
+  mutating: boolean;
+}
+
+export interface DoctorCommandEntry {
+  status: string;
+  id: string;
+  message: string;
+  path: string;
+  detail: string;
+  sizeBytes: number;
+}
+
+export interface DoctorCommandReport {
+  command: string;
+  installRoot: string;
+  dryRun: boolean;
+  healthy: boolean | null;
+  phase: string;
+  checkCount: number;
+  passCount: number;
+  warnCount: number;
+  failCount: number;
+  skipCount: number;
+  infoCount: number;
+  candidateCount: number;
+  changedCount: number;
+  wouldChangeCount: number;
+  failedCount: number;
+  totalBytes: number;
+  entries: DoctorCommandEntry[];
+}
+
+export interface DoctorFixSummary {
   fixName: string;
 }
 
-export interface RxFixResult {
+export interface DoctorFixResult {
   status?: string;
   itemId?: string;
   message?: string;
 }
 
-export interface RxFixReport {
+export interface DoctorFixReport {
   fixName: string;
-  results: RxFixResult[];
+  results: DoctorFixResult[];
 }
 
 export interface VariantSummary {
@@ -88,6 +123,23 @@ function asString(value: unknown): string {
   return typeof value === "string" ? value : "";
 }
 
+function asInt(value: unknown): number {
+  if (typeof value === "number" && Number.isFinite(value)) {
+    return value;
+  }
+  if (typeof value === "string" && value.trim()) {
+    const parsed = Number(value);
+    if (Number.isFinite(parsed)) {
+      return parsed;
+    }
+  }
+  return 0;
+}
+
+function asNullableBoolean(value: unknown): boolean | null {
+  return typeof value === "boolean" ? value : null;
+}
+
 function asNumberArray(value: unknown): number[] {
   if (!Array.isArray(value)) {
     return [];
@@ -106,38 +158,110 @@ function asStringArray(value: unknown): string[] {
     .map((v) => v);
 }
 
-export function asRxFixSummaries(payload: unknown): RxFixSummary[] {
+export function asDoctorCommands(payload: unknown): DoctorCommandSummary[] {
   return asArrayOf<Record<string, unknown>>(payload, [
-    "RxFixSummaryList",
-    "RxFixSummary",
+    "DoctorCommandSummaryList",
+    "DoctorCommandSummary",
     "ArrayList",
-    "rxFixSummaryList",
+    "doctorCommandSummaryList",
+    "commands",
+  ]).map((item) => ({
+    name: asString(item?.name),
+    description: asString(item?.description),
+    mutating: item?.mutating === true,
+  }));
+}
+
+function asDoctorCommandEntries(raw: unknown): DoctorCommandEntry[] {
+  return asArrayOf<Record<string, unknown>>(raw, [
+    "DoctorCommandEntryList",
+    "DoctorCommandEntry",
+    "ArrayList",
+    "entries",
+  ]).map((item) => ({
+    status: asString(item?.status),
+    id: asString(item?.id),
+    message: asString(item?.message),
+    path: asString(item?.path),
+    detail: asString(item?.detail),
+    sizeBytes: asInt(item?.sizeBytes),
+  }));
+}
+
+export function asDoctorCommandReport(payload: unknown): DoctorCommandReport {
+  const wrapped = asRecord(payload);
+  let item: Record<string, unknown> | null = null;
+  if (wrapped) {
+    for (const key of [
+      "DoctorCommandReport",
+      "doctorCommandReport",
+      "report",
+    ]) {
+      const nested = asRecord(wrapped[key]);
+      if (nested) {
+        item = nested;
+        break;
+      }
+    }
+    if (!item && ("command" in wrapped || "dryRun" in wrapped)) {
+      item = wrapped;
+    }
+  }
+  const record = item ?? {};
+  return {
+    command: asString(record.command),
+    installRoot: asString(record.installRoot),
+    dryRun: record.dryRun === true,
+    healthy: asNullableBoolean(record.healthy),
+    phase: asString(record.phase),
+    checkCount: asInt(record.checkCount),
+    passCount: asInt(record.passCount),
+    warnCount: asInt(record.warnCount),
+    failCount: asInt(record.failCount),
+    skipCount: asInt(record.skipCount),
+    infoCount: asInt(record.infoCount),
+    candidateCount: asInt(record.candidateCount),
+    changedCount: asInt(record.changedCount),
+    wouldChangeCount: asInt(record.wouldChangeCount),
+    failedCount: asInt(record.failedCount),
+    totalBytes: asInt(record.totalBytes),
+    entries: asDoctorCommandEntries(record.entries),
+  };
+}
+
+export function asDoctorFixes(payload: unknown): DoctorFixSummary[] {
+  return asArrayOf<Record<string, unknown>>(payload, [
+    "DoctorFixSummaryList",
+    "DoctorFixSummary",
+    "ArrayList",
+    "doctorFixSummaryList",
     "fixes",
   ]).map((item) => ({ fixName: asString(item?.fixName) }));
 }
 
-export function asRxFixReports(payload: unknown): RxFixReport[] {
-  return asArrayOf<Record<string, unknown>>(payload, [
-    "RxFixReportList",
-    "RxFixReport",
-    "ArrayList",
-    "rxFixReportList",
-    "reports",
-  ]).map((item) => ({
-    fixName: asString(item?.fixName),
-    results: asRxFixResults(item?.results),
-  }));
-}
-
-function asRxFixResults(raw: unknown): RxFixResult[] {
+function asDoctorFixResults(raw: unknown): DoctorFixResult[] {
   return asArrayOf<Record<string, unknown>>(raw, [
-    "RxFixResultList",
-    "RxFixResult",
+    "DoctorFixResultList",
+    "DoctorFixResult",
     "ArrayList",
+    "results",
   ]).map((item) => ({
     status: asString(item?.status),
     itemId: asString(item?.itemId),
     message: asString(item?.message),
+  }));
+}
+
+export function asDoctorFixReports(payload: unknown): DoctorFixReport[] {
+  return asArrayOf<Record<string, unknown>>(payload, [
+    "DoctorFixReportList",
+    "DoctorFixReport",
+    "ArrayList",
+    "doctorFixReportList",
+    "reports",
+  ]).map((item) => ({
+    fixName: asString(item?.fixName),
+    results: asDoctorFixResults(item?.results),
   }));
 }
 
