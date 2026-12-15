@@ -91,6 +91,17 @@ describe("adminconsole", () => {
       asServerConsoleResult({ resultCode: "1541", resultText: "nope" }).success,
     ).toBe(false);
     expect(isServerConsoleSuccessCode("1541")).toBe(false);
+    // Residual nit (#8244): 1549 (FTS disabled) and 1551 (indexed with invalid
+    // ctype warnings) stay success-classified — both are non-exception engine
+    // paths with explanatory text; failure modes throw instead. Locked here
+    // alongside the search-flow neighbours 1548/1550.
+    for (const resultCode of ["1548", "1549", "1550", "1551"]) {
+      expect(
+        asServerConsoleResult({ resultCode, resultText: "informational" })
+          .success,
+      ).toBe(true);
+      expect(isServerConsoleSuccessCode(resultCode)).toBe(true);
+    }
     expect(isServerConsoleSuccessCode(undefined)).toBe(false);
     // An explicit server boolean always wins over the code rule.
     expect(
@@ -139,17 +150,40 @@ describe("adminconsole", () => {
     vi.spyOn(global, "fetch").mockResolvedValueOnce(
       jsonResponse({ message: "command is required" }, 400),
     );
-    await expect(executeServerConsoleCommand("show version")).rejects.toBeInstanceOf(
-      ServerConsoleCommandError,
+    const err = await executeServerConsoleCommand("show version").catch((e) => e);
+    expect(err).toBeInstanceOf(ServerConsoleCommandError);
+    // Residual nit (#8244): structured JSON bodies keep the server message.
+    expect((err as Error).message).toBe("command is required");
+  });
+
+  it("executeServerConsoleCommand maps wrapped RestError 400 bodies", async () => {
+    vi.spyOn(global, "fetch").mockResolvedValueOnce(
+      jsonResponse({ RestError: { message: "Invalid command: frobnicate" } }, 400),
     );
+    const err = await executeServerConsoleCommand("frobnicate").catch((e) => e);
+    expect(err).toBeInstanceOf(ServerConsoleCommandError);
+    expect((err as Error).message).toBe("Invalid command: frobnicate");
   });
 
   it("executeServerConsoleCommand maps 403 to ServerConsoleForbiddenError", async () => {
     vi.spyOn(global, "fetch").mockResolvedValueOnce(
       jsonResponse({ message: "Admin required" }, 403),
     );
-    await expect(executeServerConsoleCommand("show version")).rejects.toBeInstanceOf(
-      ServerConsoleForbiddenError,
+    const err = await executeServerConsoleCommand("show version").catch((e) => e);
+    expect(err).toBeInstanceOf(ServerConsoleForbiddenError);
+    // Residual nit (#8244): structured JSON bodies keep the server message.
+    expect((err as Error).message).toBe("Admin required");
+  });
+
+  it("executeServerConsoleCommand maps plain-text 403 bodies", async () => {
+    vi.spyOn(global, "fetch").mockResolvedValueOnce(
+      new Response("Admin role required", {
+        status: 403,
+        headers: { "Content-Type": "text/plain" },
+      }),
     );
+    const err = await executeServerConsoleCommand("show version").catch((e) => e);
+    expect(err).toBeInstanceOf(ServerConsoleForbiddenError);
+    expect((err as Error).message).toBe("Admin role required");
   });
 });

@@ -58,7 +58,23 @@ public class ServerConsoleResourceTest {
   }
 
   @Test
+  public void executeBlankCommandDelegatesToAdaptorGate() {
+    // Residual nit (#8244): the resource no longer rejects blank commands
+    // itself — the adaptor's Admin gate runs first (403), then blank text
+    // maps to 400. The mock proves delegation; mapping is pinned below.
+    when(adaptor.execute(eq("  ")))
+        .thenThrow(new WebApplicationException("Admin required", Response.Status.FORBIDDEN));
+    WebApplicationException ex =
+        assertThrows(
+            WebApplicationException.class, () -> resource.execute(new ServerConsoleRequest("  ")));
+    assertEquals(403, ex.getResponse().getStatus());
+    verify(adaptor).execute("  ");
+  }
+
+  @Test
   public void executeBlankCommandIs400() {
+    when(adaptor.execute(eq("  ")))
+        .thenThrow(new IllegalArgumentException("command is required"));
     WebApplicationException ex =
         assertThrows(
             WebApplicationException.class, () -> resource.execute(new ServerConsoleRequest("  ")));

@@ -31,7 +31,6 @@ import jakarta.ws.rs.WebApplicationException;
 import jakarta.ws.rs.core.MediaType;
 import jakarta.ws.rs.core.Response;
 import jakarta.xml.bind.annotation.XmlRootElement;
-import org.apache.commons.lang3.StringUtils;
 import org.springframework.beans.factory.annotation.Autowired;
 
 /**
@@ -84,9 +83,12 @@ public class ServerConsoleResource {
       })
   public ServerConsoleResult execute(ServerConsoleRequest request) {
     try {
-      if (request == null || StringUtils.isBlank(request.getCommand())) {
+      if (request == null) {
         throw new WebApplicationException("command is required", 400);
       }
+      // Blank commands delegate to the adaptor (never rejected here): the
+      // Admin gate runs first (403 for non-Admin callers), then blank text
+      // maps to 400 via IllegalArgumentException below (residual nit, #8244).
       return requireAdaptor().execute(request.getCommand());
     } catch (WebApplicationException e) {
       // Preserve mapped HTTP errors (400/403/503 from validation/adaptor)

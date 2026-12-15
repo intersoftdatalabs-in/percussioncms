@@ -139,8 +139,10 @@ export const VariantMigrationPanel: React.FC = () => {
     setResults(null);
     setSelected(new Map());
     setError(null);
-    // Reload so converted variants show "Already Processed" and cannot be
-    // re-converted with stale state.
+    // Reload so converted variants show "Already Processed" from fresh server
+    // state. Already-processed rows stay selectable (legacy ConvertVariant.jsp
+    // parity — re-conversion is a server-accepted no-op, not a UI lockout),
+    // so this refresh is about accurate status labels, not preventing re-picks.
     void load();
   };
 
@@ -159,6 +161,7 @@ export const VariantMigrationPanel: React.FC = () => {
 
       {error && (
         <div
+          role="alert"
           style={{
             padding: "12px",
             background: "#fef2f2",
@@ -221,6 +224,9 @@ export const VariantMigrationPanel: React.FC = () => {
                           type="checkbox"
                           checked={isSelected}
                           onChange={() => toggle(variant)}
+                          aria-label={message(ADMIN_MSG.VARIANT_ROW_SELECT, [
+                            variant.name,
+                          ])}
                           data-testid={`variant-migration-checkbox-${index}`}
                         />
                       </td>

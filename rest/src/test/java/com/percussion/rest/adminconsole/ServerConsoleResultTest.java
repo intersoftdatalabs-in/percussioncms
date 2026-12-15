@@ -49,6 +49,23 @@ class ServerConsoleResultTest {
   }
 
   @Test
+  void ftsDisabledAndPartialIndexCodesAreSuccess() {
+    // Residual nit (#8244): 1549 (RCONSOLE_FTS_DISABLED — FTS not enabled) and
+    // 1551 (RCONSOLE_ITEMS_INDEXED_INVALID_CTYPES — queued with invalid ctype
+    // warnings) stay success-classified. Both are emitted on non-exception
+    // engine paths with explanatory text — failure modes throw instead
+    // (PSConsoleCommandException / PSIllegalArgumentException) or surface
+    // engine error codes absent from SUCCESS_CODES (e.g. 1541). The
+    // resultText carries the nuance; success only means "command executed".
+    for (String code : new String[] {"1548", "1549", "1550", "1551"}) {
+      assertTrue(
+          new ServerConsoleResult("cmd", code, "informational").isSuccess(),
+          "code " + code + " is success");
+      assertTrue(ServerConsoleResult.isSuccessCode(code), "static code " + code + " is success");
+    }
+  }
+
+  @Test
   void engineFailureCodesAreNotSuccess() {
     // RCONSOLE_UNABLE_TO_EXECUTE_CACHE_COMMAND and arbitrary engine error codes.
     for (String code : new String[] {"1541", "9999", "-1"}) {
