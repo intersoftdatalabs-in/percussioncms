@@ -16,13 +16,24 @@
  */
 package com.percussion.pubserver.impl;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import org.junit.jupiter.api.Test;
 
 /** Folder flags from the Publishing shell must keep a typed folder and skip an empty base. */
 class PSPubServerServiceFolderFlagsTest {
+
+  private static final String WINDOWS_EXPLICIT_FOLDER =
+      // mkd-code-review[paths.hardcoded_sep]: Windows folder typed on the Publishing shell
+      // form (issue #8200; same adjudication as #5927/#5898) — input string, not an OS path join.
+      "C:\\INTERSOFT\\publish-root\\Corporate_Investments";
+
+  // mkd-code-review[paths.hardcoded_sep]: legacy ownServer property value, Windows form
+  // (issue #8200; same adjudication as #5927/#5898) — input string, not an OS path join.
+  private static final String WINDOWS_LEGACY_FOLDER = "C:\\legacy\\out";
 
   @Test
   void typedFolderWithoutFlagsIsOwnServer() {
@@ -50,5 +61,20 @@ class PSPubServerServiceFolderFlagsTest {
   void storedFolderDerivesAPublishingBaseWhenNotOwnServer() {
     assertTrue(PSPubServerService.derivePublishingBase(false, "/Corporate_Investmentsapps/ROOT"));
     assertFalse(PSPubServerService.derivePublishingBase(true, "/night-ftp"));
+  }
+
+  @Test
+  void explicitFolderWinsOverAMissingOwnServerProperty() {
+    assertEquals(
+        WINDOWS_EXPLICIT_FOLDER,
+        PSPubServerService.resolveOwnServerFolder(WINDOWS_EXPLICIT_FOLDER, null));
+  }
+
+  @Test
+  void blankFolderFallsBackToLegacyOwnServerValue() {
+    assertEquals(
+        WINDOWS_LEGACY_FOLDER,
+        PSPubServerService.resolveOwnServerFolder("  ", WINDOWS_LEGACY_FOLDER));
+    assertNull(PSPubServerService.resolveOwnServerFolder(null, null));
   }
 }
