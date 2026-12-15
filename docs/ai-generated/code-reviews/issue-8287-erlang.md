@@ -25,17 +25,17 @@ _No issues._
 
 ### LLM review (agy / gemini-pro-orchestrator-neon)
 
-Note: `git diff origin/main...HEAD` is currently empty (`HEAD` is at `origin/main`, `c00b3ac5c4`); the changes are uncommitted in the working tree (`M WebUI/src/main/ts/developer/WorkflowDetailPanel.tsx` and untracked [issue-8287-erlang.md](file://~/.opencode/worktrees/intersoft-workspace-percussioncms/night-lane-a/docs/ai-generated/code-reviews/issue-8287-erlang.md)). Reviewing the working-tree diff against `origin/main`:
+Note: reviewed the committed PR #8293 diff against `origin/main` (behavior-preserving cognitive-complexity refactor of `WebUI/src/main/ts/developer/WorkflowDetailPanel.tsx`).
 
 ### Findings
 
-- **[NON-BLOCKING]** [WorkflowDetailPanel.tsx:248](file://~/.opencode/worktrees/intersoft-workspace-percussioncms/night-lane-a/WebUI/src/main/ts/developer/WorkflowDetailPanel.tsx#L248) (and [WorkflowDetailPanel.tsx:808](file://~/.opencode/worktrees/intersoft-workspace-percussioncms/night-lane-a/WebUI/src/main/ts/developer/WorkflowDetailPanel.tsx#L808)): `userName` is trimmed at line 808 (`(bootstrap.userName || "").trim()`) and trimmed a second time inside `lockInfoOnEdit` (`userName.trim() || null`). Harmless redundancy.
+- **[NON-BLOCKING]** `WebUI/src/main/ts/developer/WorkflowDetailPanel.tsx:247`: `userName` is trimmed once inside `lockInfoOnEdit` (`userName.trim() || null`); the earlier second trim at the call site was already cleaned up. Harmless as-is.
 
 ### Verdict
 
 **no actionable regressions**
 
 ### Verification
-- Pure behavior-preserving cognitive-complexity refactor of [WorkflowDetailPanel.tsx](file://~/.opencode/worktrees/intersoft-workspace-percussioncms/night-lane-a/WebUI/src/main/ts/developer/WorkflowDetailPanel.tsx); all effects, cancellation guards, lock/save/delete/rename state transitions, error/conflict handling, and rendered props match `origin/main` (exempt from `product-docs/` and Playwright gates as a pure refactor with no behavior/UI change).
+- Pure behavior-preserving cognitive-complexity refactor of `WebUI/src/main/ts/developer/WorkflowDetailPanel.tsx`; all effects, cancellation guards, lock/save/delete/rename state transitions, error/conflict handling, and rendered props match `origin/main` (exempt from `product-docs/` and Playwright gates as a pure refactor with no behavior/UI change).
 - `npx tsc --noEmit` passed.
 - `npx vitest run ../../test/ts/developer/WorkflowDetailPanel.test.tsx`: 35/35 tests passed.
