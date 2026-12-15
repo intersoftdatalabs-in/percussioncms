@@ -70,6 +70,7 @@ import type {
   PipelineExecuteRequest,
   PipelineExecuteResult,
   PipelineFilterGroup,
+  PipelineHttpBackendTank,
   PipelineIrDocument,
   PipelineIrResource,
   PipelineIrStages,
@@ -482,6 +483,101 @@ export function normalizePipelineHttpMethod(method: string | null | undefined): 
     return "GET";
   }
   return (PIPELINE_HTTP_METHODS as readonly string[]).includes(raw) ? raw : "GET";
+}
+
+/**
+ * Validated HTTP tank save inputs for `onSaveHttpTank` (issue #8215): trims
+ * the resource/URL/adapter editor values and maps blanks to the same
+ * client errors the save path surfaced inline. `adapterType` keeps the raw
+ * trimmed editor value (upper-cased only for the allow-list check), matching
+ * the pre-refactor PUT payload shape exactly.
+ */
+export type HttpTankSaveInputs =
+  | {
+      ok: true;
+      resource: string;
+      url: string;
+      adapterType: string;
+    }
+  | { ok: false; error: string };
+
+export function resolveHttpTankSaveInputs(
+  resourceName: string,
+  httpUrl: string,
+  httpAdapter: string,
+): HttpTankSaveInputs {
+  const resource = resourceName.trim();
+  if (!resource) {
+    return { ok: false, error: DEV_MSG.PIPE_HTTP_RESOURCE_REQUIRED };
+  }
+  const url = httpUrl.trim();
+  if (!url) {
+    return { ok: false, error: DEV_MSG.PIPE_HTTP_URL_REQUIRED };
+  }
+  const adapter = httpAdapter.trim().toUpperCase();
+  if (adapter !== "HTTP" && adapter !== "REST") {
+    return { ok: false, error: DEV_MSG.PIPE_HTTP_SAVE_ERROR };
+  }
+  return { ok: true, resource, url, adapterType: httpAdapter.trim() || "HTTP" };
+}
+
+/**
+ * Parse the HTTP tank headers/params editor text for `onSaveHttpTank`
+ * (issue #8215): first separator wins per `parseNameValueLines`; the first
+ * failing side's error is surfaced, headers before params, matching the
+ * pre-refactor save order.
+ */
+export type HttpTankEditorLines =
+  | {
+      ok: true;
+      httpHeaders: Record<string, string>;
+      httpParams: Record<string, string>;
+    }
+  | { ok: false; error: string };
+
+export function parseHttpTankEditorLines(
+  httpHeadersText: string,
+  httpParamsText: string,
+): HttpTankEditorLines {
+  const parsedHeaders = parseNameValueLines(httpHeadersText, ":");
+  if (!parsedHeaders.ok) {
+    return { ok: false, error: parsedHeaders.error };
+  }
+  const parsedParams = parseNameValueLines(httpParamsText, "=");
+  if (!parsedParams.ok) {
+    return { ok: false, error: parsedParams.error };
+  }
+  return { ok: true, httpHeaders: parsedHeaders.entries, httpParams: parsedParams.entries };
+}
+
+/**
+ * Next HTTP tank editor state after a successful PUT (issue #8215): saved
+ * echo wins when present, otherwise the pre-save editor value is kept
+ * (the pre-refactor path only called the setters on a truthy echo). The
+ * method is normalized for the selector; headers/params/response path are
+ * reformatted from the saved echo.
+ */
+export interface SavedHttpTankEditorState {
+  httpUrl: string;
+  httpAdapter: string;
+  httpMethod: string;
+  httpHeadersText: string;
+  httpParamsText: string;
+  responsePath: string;
+}
+
+export function resolveSavedHttpTankState(
+  saved: PipelineHttpBackendTank,
+  current: { httpUrl: string; httpAdapter: string; httpMethod: string },
+): SavedHttpTankEditorState {
+  return {
+    httpUrl: saved.url || current.httpUrl,
+    httpAdapter: saved.adapterType || current.httpAdapter,
+    httpMethod: normalizePipelineHttpMethod(saved.httpMethod),
+    httpHeadersText: formatNameValueLines(saved.httpHeaders ?? null, ":"),
+    httpParamsText: formatNameValueLines(saved.httpParams ?? null, "="),
+    responsePath: saved.responsePath?.trim() || "",
+  };
 }
 
 function formatExecuteResult(result: PipelineExecuteResult): string {
@@ -1996,21 +2092,9 @@ export function PipelineDetailPanel({
 
   async function onSaveHttpTank(options?: { skipIrRefresh?: boolean }): Promise<boolean> {
     if (!detail || httpInflight.current) return false;
-    const resource = resourceName.trim();
-    if (!resource) {
-      setHttpError(DEV_MSG.PIPE_HTTP_RESOURCE_REQUIRED);
-      setHttpNotice(null);
-      return false;
-    }
-    const url = httpUrl.trim();
-    if (!url) {
-      setHttpError(DEV_MSG.PIPE_HTTP_URL_REQUIRED);
-      setHttpNotice(null);
-      return false;
-    }
-    const adapter = httpAdapter.trim().toUpperCase();
-    if (adapter !== "HTTP" && adapter !== "REST") {
-      setHttpError(DEV_MSG.PIPE_HTTP_SAVE_ERROR);
+    const inputs = resolveHttpTankSaveInputs(resourceName, httpUrl, httpAdapter);
+    if (!inputs.ok) {
+      setHttpError(inputs.error);
       setHttpNotice(null);
       return false;
     }
@@ -2018,46 +2102,35 @@ export function PipelineDetailPanel({
     setHttpBusy(true);
     setHttpError(null);
     setHttpNotice(null);
-    const parsedHeaders = parseNameValueLines(httpHeadersText, ":");
-    if (!parsedHeaders.ok) {
-      setHttpError(parsedHeaders.error);
-      httpInflight.current = false;
-      setHttpBusy(false);
-      return false;
-    }
-    const parsedParams = parseNameValueLines(httpParamsText, "=");
-    if (!parsedParams.ok) {
-      setHttpError(parsedParams.error);
+    const parsed = parseHttpTankEditorLines(httpHeadersText, httpParamsText);
+    if (!parsed.ok) {
+      setHttpError(parsed.error);
       httpInflight.current = false;
       setHttpBusy(false);
       return false;
     }
     try {
-      const saved = await putHttpBackendTank(idOrName, resource, {
-        adapterType: httpAdapter.trim() || "HTTP",
-        url,
+      const saved = await putHttpBackendTank(idOrName, inputs.resource, {
+        adapterType: inputs.adapterType,
+        url: inputs.url,
         httpMethod,
-        httpHeaders: parsedHeaders.entries,
-        httpParams: parsedParams.entries,
+        httpHeaders: parsed.httpHeaders,
+        httpParams: parsed.httpParams,
         responsePath: responsePath.trim(),
       });
       if (!mountedRef.current) return false;
-      if (saved.url) setHttpUrl(saved.url);
-      if (saved.adapterType) setHttpAdapter(saved.adapterType);
-      setHttpMethod(normalizePipelineHttpMethod(saved.httpMethod));
-      setHttpHeadersText(formatNameValueLines(saved.httpHeaders ?? null, ":"));
-      setHttpParamsText(formatNameValueLines(saved.httpParams ?? null, "="));
-      setResponsePath(saved.responsePath?.trim() || "");
+      const next = resolveSavedHttpTankState(saved, { httpUrl, httpAdapter, httpMethod });
+      setHttpUrl(next.httpUrl);
+      setHttpAdapter(next.httpAdapter);
+      setHttpMethod(next.httpMethod);
+      setHttpHeadersText(next.httpHeadersText);
+      setHttpParamsText(next.httpParamsText);
+      setResponsePath(next.responsePath);
       setHttpNotice(DEV_MSG.PIPE_HTTP_SAVED);
       if (draftSnapshotRef.current) {
         draftSnapshotRef.current = {
           ...draftSnapshotRef.current,
-          httpAdapter: saved.adapterType || httpAdapter,
-          httpMethod: normalizePipelineHttpMethod(saved.httpMethod),
-          httpUrl: saved.url || httpUrl,
-          httpHeadersText: formatNameValueLines(saved.httpHeaders ?? null, ":"),
-          httpParamsText: formatNameValueLines(saved.httpParams ?? null, "="),
-          responsePath: saved.responsePath?.trim() || "",
+          ...next,
         };
       }
       if (!options?.skipIrRefresh) {
