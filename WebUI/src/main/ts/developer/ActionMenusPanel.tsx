@@ -19,7 +19,12 @@ import { listActionMenus } from "../api/developer/actionMenusApi";
 import { resolveActionMenuObjectGuid } from "../api/displayFormatGuid";
 import type { ActionMenu } from "../api/developer/types";
 import { ActionMenuDetailPanel } from "./ActionMenuDetailPanel";
-import { CatalogHint, CatalogStatus, SimpleCatalogTable } from "./CatalogTable";
+import {
+  CatalogHint,
+  CatalogStatus,
+  SimpleCatalogTable,
+  type SimpleCatalogRow,
+} from "./CatalogTable";
 import { catalogColors, monoCell, mutedCell, openButtonStyle } from "./catalogStyles";
 import {
   formatMissingTargetNotice,
@@ -34,6 +39,65 @@ type SelectedMenu = {
   /** List-row GUID fallback when detail payload omits stringValue (#3380). */
   catalogGuid?: string;
 };
+
+/** Catalog key for opening a menu row (matches the detail-panel lookup). */
+function actionMenuOpenKey(m: ActionMenu): string {
+  return m.name || (m.id != null ? String(m.id) : "") || resolveActionMenuObjectGuid(m) || "";
+}
+
+function actionMenuNameCell(
+  m: ActionMenu,
+  openKey: string,
+  openMenu: (menu: ActionMenu) => void,
+): React.ReactNode {
+  if (openKey.length === 0) {
+    return (
+      <span key="n" style={monoCell}>
+        {m.name || "—"}
+      </span>
+    );
+  }
+  return (
+    <button
+      key="open"
+      type="button"
+      data-testid="developer-am-open"
+      data-am-name={m.name || openKey}
+      aria-label={`Open ${m.name || openKey}`}
+      onClick={(e) => {
+        e.stopPropagation();
+        openMenu(m);
+      }}
+      style={{ ...openButtonStyle, fontFamily: "monospace" }}
+    >
+      {m.name || "—"}
+    </button>
+  );
+}
+
+function toActionMenuCatalogRow(
+  m: ActionMenu,
+  index: number,
+  openMenu: (menu: ActionMenu) => void,
+): SimpleCatalogRow {
+  const openKey = actionMenuOpenKey(m);
+  const interactive = openKey.length > 0;
+  return {
+    key: resolveActionMenuObjectGuid(m) || m.name || `am-${index}`,
+    onClick: interactive ? () => openMenu(m) : undefined,
+    cells: [
+      actionMenuNameCell(m, openKey, openMenu),
+      m.label || "",
+      <span key="t" style={monoCell}>
+        {m.menuType || "—"}
+      </span>,
+      m.handler || "—",
+      <span key="d" style={mutedCell}>
+        {m.description || ""}
+      </span>,
+    ],
+  };
+}
 
 /**
  * UI-02 — action menu catalog with create / save / delete.
@@ -92,7 +156,7 @@ export function ActionMenusPanel(): React.ReactElement {
   }
 
   const openMenu = (m: ActionMenu) => {
-    const idOrName = m.name || (m.id != null ? String(m.id) : "") || resolveActionMenuObjectGuid(m) || "";
+    const idOrName = actionMenuOpenKey(m);
     if (!idOrName) return;
     setSelected({
       idOrName,
@@ -110,12 +174,7 @@ export function ActionMenusPanel(): React.ReactElement {
       objectTarget.objectId,
       (m) => m.name || (m.id != null ? String(m.id) : null),
     );
-    const idOrName = match
-      ? match.name ||
-        (match.id != null ? String(match.id) : "") ||
-        resolveActionMenuObjectGuid(match) ||
-        ""
-      : "";
+    const idOrName = match ? actionMenuOpenKey(match) : "";
     if (idOrName) {
       setSelected({
         idOrName,
@@ -217,45 +276,7 @@ export function ActionMenusPanel(): React.ReactElement {
             DEV_MSG.AM_COL_HANDLER,
             DEV_MSG.AM_COL_DESCRIPTION,
           ]}
-          rows={sorted.map((m, index) => {
-            const openKey =
-              m.name || (m.id != null ? String(m.id) : "") || resolveActionMenuObjectGuid(m) || "";
-            const interactive = openKey.length > 0;
-            return {
-              key: resolveActionMenuObjectGuid(m) || m.name || `am-${index}`,
-              onClick: interactive ? () => openMenu(m) : undefined,
-              cells: [
-                interactive ? (
-                  <button
-                    key="open"
-                    type="button"
-                    data-testid="developer-am-open"
-                    data-am-name={m.name || openKey}
-                    aria-label={`Open ${m.name || openKey}`}
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      openMenu(m);
-                    }}
-                    style={{ ...openButtonStyle, fontFamily: "monospace" }}
-                  >
-                    {m.name || "—"}
-                  </button>
-                ) : (
-                  <span key="n" style={monoCell}>
-                    {m.name || "—"}
-                  </span>
-                ),
-                m.label || "",
-                <span key="t" style={monoCell}>
-                  {m.menuType || "—"}
-                </span>,
-                m.handler || "—",
-                <span key="d" style={mutedCell}>
-                  {m.description || ""}
-                </span>,
-              ],
-            };
-          })}
+          rows={sorted.map((m, index) => toActionMenuCatalogRow(m, index, openMenu))}
         />
       )}
     </div>
