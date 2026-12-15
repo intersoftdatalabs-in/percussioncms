@@ -1659,6 +1659,15 @@ function SavedSearchCatalogSection(props: {
     onRun,
     onRetryCatalog,
   } = props;
+  // Mutual exclusion across the edit and manage dialogs (#8280): the picker
+  // already locks on either busy flag, so edit/save pass the same union.
+  const editControlsBusy = edit.editBusy || manage.manageBusy;
+  // Save-criteria is blocked only because this editable selection's criteria
+  // have not been loaded yet (#8264/#8280): the tooltip tells the operator to
+  // load first instead of advertising save.
+  const editSaveNeedsLoad =
+    !edit.canSaveCriteria &&
+    !isEditCriteriaDisabled(false, selectedKey, selectedDef);
   return (
     <>
       <SavedSearchPicker
@@ -1670,7 +1679,7 @@ function SavedSearchCatalogSection(props: {
         onRetryCatalog={onRetryCatalog}
         runDisabled={isSavedRunDisabled(statusKind, selectedKey, selectedDef)}
         selectedIsCustom={isCustomViewSavedSearch(selectedDef)}
-        selectDisabled={edit.editBusy || manage.manageBusy}
+        selectDisabled={editControlsBusy}
         manageDisabled={
           isManageDisabled(
             manage.manageBusy,
@@ -1681,16 +1690,17 @@ function SavedSearchCatalogSection(props: {
         onRename={() => manage.openManage("rename")}
         onDelete={() => manage.openManage("delete")}
         editDisabled={isEditCriteriaDisabled(
-          edit.editBusy,
+          editControlsBusy,
           selectedKey,
           selectedDef,
         )}
         editSaveDisabled={isEditSaveDisabled(
-          edit.editBusy,
+          editControlsBusy,
           selectedKey,
           selectedDef,
           edit.canSaveCriteria,
         )}
+        editSaveNeedsLoad={editSaveNeedsLoad}
         onEdit={edit.handleEditLoad}
         onEditSave={edit.handleEditSave}
       />
@@ -2096,6 +2106,12 @@ function SavedSearchPicker(props: {
    * would wipe the target search's stored unmodeled rows.
    */
   editSaveDisabled: boolean;
+  /**
+   * Save-criteria is disabled solely because this editable selection's
+   * criteria have not been loaded yet (#8280): the tooltip says to load
+   * first instead of advertising save.
+   */
+  editSaveNeedsLoad: boolean;
   onEdit: () => void;
   onEditSave: () => void;
 }): React.JSX.Element {
@@ -2114,6 +2130,7 @@ function SavedSearchPicker(props: {
     onDelete,
     editDisabled,
     editSaveDisabled,
+    editSaveNeedsLoad,
     onEdit,
     onEditSave,
   } = props;
@@ -2268,7 +2285,9 @@ function SavedSearchPicker(props: {
         title={
           selectedIsCustom
             ? message(EXPLORER_MSG.SEARCH_SAVED_CUSTOM_UNSUPPORTED)
-            : message(EXPLORER_MSG.SEARCH_SAVED_EDIT_SAVE_TITLE)
+            : editSaveNeedsLoad
+              ? message(EXPLORER_MSG.SEARCH_SAVED_EDIT_LOAD_FIRST)
+              : message(EXPLORER_MSG.SEARCH_SAVED_EDIT_SAVE_TITLE)
         }
       >
         {message(EXPLORER_MSG.SEARCH_SAVED_EDIT_SAVE)}

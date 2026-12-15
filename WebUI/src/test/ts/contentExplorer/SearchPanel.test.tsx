@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, renderHook, screen, waitFor } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import type {
   PSItemProperties,
@@ -46,6 +46,7 @@ import {
   searchResultsStartIndex,
   searchResultsTotalPages,
   toSearchResults,
+  useSavedSearchEditCriteria,
 } from "../../../main/ts/contentExplorer/SearchPanel";
 import { renderA11yGate } from "./a11y";
 
@@ -2125,6 +2126,134 @@ describe("SearchPanel", () => {
       expect(
         (screen.getByTestId("search-panel-saved-edit-save") as HTMLButtonElement).disabled,
       ).toBe(true);
+      // Custom views keep the custom-unsupported tooltip, not load-first.
+      expect(
+        screen.getByTestId("search-panel-saved-edit").getAttribute("title"),
+      ).toBe("Custom URL views cannot be run from the saved-search list");
+      expect(
+        screen
+          .getByTestId("search-panel-saved-edit-save")
+          .getAttribute("title"),
+      ).toBe("Custom URL views cannot be run from the saved-search list");
+    });
+
+    it("hook-level save without a prior load refuses with LOAD_FIRST (#8280)", () => {
+      const updateSavedSearch = vi.fn();
+      const { result } = renderHook(() =>
+        useSavedSearchEditCriteria({
+          selectedKey: "My Pages",
+          selectedLabel: "My Pages",
+          draft: "Welcome",
+          advanced: EMPTY_ADVANCED_CRITERIA,
+          setDraft: vi.fn(),
+          setAdvanced: vi.fn(),
+          getSearchDetail: vi.fn(),
+          updateSavedSearch,
+          onCatalogReload: vi.fn(),
+        }),
+      );
+      expect(result.current.canSaveCriteria).toBe(false);
+      act(() => {
+        result.current.handleEditSave();
+      });
+      expect(result.current.editError).toBe(
+        "Load the saved search criteria before saving",
+      );
+      expect(updateSavedSearch).not.toHaveBeenCalled();
+    });
+
+    it("Save criteria tooltip says load-first until loaded (#8280)", async () => {
+      const getSearchDetail = vi.fn().mockResolvedValue({
+        name: "My Pages",
+        label: "My Pages",
+        type: "StandardSearch",
+        fields: [],
+      } as SearchDef);
+      render(
+        <SearchPanel
+          listSavedSearches={readyEditable()}
+          getSearchDetail={getSearchDetail}
+          updateSavedSearch={vi.fn()}
+        />,
+      );
+      await selectEditableRow();
+      const saveButton = () =>
+        screen.getByTestId("search-panel-saved-edit-save");
+      expect(saveButton().getAttribute("title")).toBe(
+        "Load the saved search criteria before saving",
+      );
+      fireEvent.click(screen.getByTestId("search-panel-saved-edit"));
+      await waitFor(() => {
+        expect(
+          screen.getByTestId("search-panel-saved-edit-notice"),
+        ).toHaveTextContent(/loaded/i);
+      },
+        { timeout: SEARCH_PANEL_ROUND_TRIP_TIMEOUT },
+      );
+      expect(saveButton().getAttribute("title")).toBe(
+        "Save the current filters to this saved search",
+      );
+    });
+
+    it("manage dialog busy cross-locks edit controls (#8280)", async () => {
+      let resolveRename!: (updated: SearchDef) => void;
+      const renameSavedSearch = vi.fn(
+        () =>
+          new Promise<SearchDef>((resolve) => {
+            resolveRename = resolve;
+          }),
+      );
+      render(
+        <SearchPanel
+          listSavedSearches={readyEditable()}
+          getSearchDetail={vi.fn()}
+          updateSavedSearch={vi.fn()}
+          renameSavedSearch={renameSavedSearch}
+          deleteSavedSearch={vi.fn()}
+        />,
+      );
+      await selectEditableRow();
+      const editButton = screen.getByTestId(
+        "search-panel-saved-edit",
+      ) as HTMLButtonElement;
+      const saveButton = screen.getByTestId(
+        "search-panel-saved-edit-save",
+      ) as HTMLButtonElement;
+      const select = screen.getByTestId(
+        "search-panel-saved-select",
+      ) as HTMLSelectElement;
+      expect(editButton.disabled).toBe(false);
+      fireEvent.click(screen.getByTestId("search-panel-saved-rename"));
+      fireEvent.change(
+        screen.getByTestId("search-panel-saved-rename-input"),
+        { target: { value: "My Pages Renamed" } },
+      );
+      fireEvent.click(screen.getByTestId("search-panel-saved-rename-save"));
+      await waitFor(() => {
+        expect(renameSavedSearch).toHaveBeenCalledTimes(1);
+      },
+        { timeout: SEARCH_PANEL_ROUND_TRIP_TIMEOUT },
+      );
+      // Mirrors the picker lock: edit/save stay disabled while the manage
+      // dialog's PUT is in flight.
+      expect(editButton.disabled).toBe(true);
+      expect(saveButton.disabled).toBe(true);
+      expect(select.disabled).toBe(true);
+      await act(async () => {
+        resolveRename({
+          name: "My Pages",
+          label: "My Pages Renamed",
+        } as SearchDef);
+      });
+      await waitFor(() => {
+        expect(
+          screen.queryByTestId("search-panel-saved-manage-dialog"),
+        ).toBeNull();
+      },
+        { timeout: SEARCH_PANEL_ROUND_TRIP_TIMEOUT },
+      );
+      expect(editButton.disabled).toBe(false);
+      expect(select.disabled).toBe(false);
     });
   });
 
