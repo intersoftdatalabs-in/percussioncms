@@ -26,13 +26,16 @@ import java.util.ArrayList;
 import java.util.List;
 
 /**
- * Field-level validation, visibility, and input/output translation expressions (CD-05–CD-07).
+ * Field-level validation, visibility, input/output translation, and read-only (editability)
+ * expressions (CD-05–CD-07).
  *
- * <p>Jackson root wrap is {@code ContentTypeFieldRuleExpressions}. GET always returns the four
+ * <p>Jackson root wrap is {@code ContentTypeFieldRuleExpressions}. GET always returns the five
  * lists (may be empty) plus summary strings when rules exist. PUT is a full replace of {@code
  * validation}, {@code visibility}, {@code inputTranslation}, and {@code outputTranslation} (empty
  * list clears). {@code applyWhen} (field-validation apply-when rules) is optional on PUT: empty
- * list clears; omit preserves the current apply-when. Requires a held design-session lock.
+ * list clears; omit preserves the current apply-when. {@code readOnlyRules} (Workbench field
+ * editability rules on {@code PSUISet}) is optional on PUT: empty list clears; omit preserves the
+ * current read-only rules. Requires a held design-session lock.
  *
  * <p>Jackson 3.2 still ships {@link JsonRootName} under {@code com.fasterxml.jackson.annotation}
  * (there is no {@code tools.jackson.annotation} package). {@link
@@ -43,7 +46,10 @@ import java.util.List;
 @XmlRootElement(name = "ContentTypeFieldRuleExpressions")
 @JsonRootName("ContentTypeFieldRuleExpressions")
 @JsonInclude(JsonInclude.Include.NON_NULL)
-@Schema(description = "Field validation, visibility, and translation expressions (CD-05–07)")
+@Schema(
+    description =
+        "Field validation, visibility, translation, and read-only (editability) expressions"
+            + " (CD-05–07)")
 public class ContentTypeFieldRuleExpressions {
 
   @Schema(description = "Field submit name (path {fieldName})")
@@ -94,12 +100,23 @@ public class ContentTypeFieldRuleExpressions {
 
   @Schema(
       description =
+          "Read-only (editability) rules on the field's PSUISet (Workbench 5th rule editor)."
+              + " GET: always present (may be []). PUT: empty list clears; omit preserves the"
+              + " current read-only rules. type=reference is not allowed. Invalid operators are"
+              + " 400.")
+  private List<ContentTypeFieldRule> readOnlyRules;
+
+  @Schema(
+      description =
           "Workbench 'apply if field is empty'. GET: false when unset. PUT: omit keeps current"
               + " (or false when creating apply-when).")
   private Boolean applyWhenIfFieldEmpty;
 
   @Schema(description = "GET convenience: summary of apply-when rules (ignored on PUT)")
   private String applyWhenExpression;
+
+  @Schema(description = "GET convenience: summary of read-only (editability) rules")
+  private String readOnlyRulesExpression;
 
   @Schema(description = "GET convenience: summary of validation rules (same as detail field row)")
   private String validationExpression;
@@ -196,6 +213,22 @@ public class ContentTypeFieldRuleExpressions {
 
   public void setApplyWhenExpression(String applyWhenExpression) {
     this.applyWhenExpression = applyWhenExpression;
+  }
+
+  public List<ContentTypeFieldRule> getReadOnlyRules() {
+    return readOnlyRules;
+  }
+
+  public void setReadOnlyRules(List<ContentTypeFieldRule> readOnlyRules) {
+    this.readOnlyRules = readOnlyRules;
+  }
+
+  public String getReadOnlyRulesExpression() {
+    return readOnlyRulesExpression;
+  }
+
+  public void setReadOnlyRulesExpression(String readOnlyRulesExpression) {
+    this.readOnlyRulesExpression = readOnlyRulesExpression;
   }
 
   public String getValidationExpression() {

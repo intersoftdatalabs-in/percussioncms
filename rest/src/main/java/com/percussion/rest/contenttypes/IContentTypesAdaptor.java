@@ -348,8 +348,8 @@ public interface IContentTypesAdaptor {
       URI baseUri, String idOrName, String fieldName, ContentTypeFieldControlProperties body);
 
   /**
-   * Load field-level validation, visibility, translation, and apply-when expressions (CD-05–07).
-   * No design lock is required. Empty lists mean none configured.
+   * Load field-level validation, visibility, translation, apply-when, and read-only (editability)
+   * expressions (CD-05–07). No design lock is required. Empty lists mean none configured.
    *
    * @return envelope, or {@code null} when the content type is not found
    * @throws jakarta.ws.rs.WebApplicationException {@code 404} when the field name is unknown
@@ -358,10 +358,11 @@ public interface IContentTypesAdaptor {
       URI baseUri, String idOrName, String fieldName);
 
   /**
-   * Replace field-level validation, visibility, translation, and apply-when expressions. Requires a
-   * design-session lock already held by the current user. Does not acquire or release the lock.
-   * {@code validation}, {@code visibility}, {@code inputTranslation}, and {@code outputTranslation}
-   * are full replace (empty clears). {@code applyWhen} empty clears; omit preserves.
+   * Replace field-level validation, visibility, translation, apply-when, and read-only
+   * (editability) expressions. Requires a design-session lock already held by the current user.
+   * Does not acquire or release the lock. {@code validation}, {@code visibility}, {@code
+   * inputTranslation}, and {@code outputTranslation} are full replace (empty clears). {@code
+   * applyWhen} and {@code readOnlyRules} empty clear; omit preserves.
    *
    * @return persisted envelope, or {@code null} when the content type is not found
    * @throws ContentTypeDesignLockException when no lock is held or another user owns the lock

@@ -37,12 +37,19 @@ import com.percussion.cms.objectstore.PSItemDefinition;
 import com.percussion.cms.objectstore.server.PSItemDefManager;
 import com.percussion.design.objectstore.PSApplyWhen;
 import com.percussion.design.objectstore.PSConditional;
+import com.percussion.design.objectstore.PSContentEditor;
+import com.percussion.design.objectstore.PSContentEditorMapper;
+import com.percussion.design.objectstore.PSContentEditorPipe;
+import com.percussion.design.objectstore.PSDisplayMapper;
+import com.percussion.design.objectstore.PSDisplayMapping;
 import com.percussion.design.objectstore.PSField;
 import com.percussion.design.objectstore.PSFieldSet;
 import com.percussion.design.objectstore.PSFieldTranslation;
 import com.percussion.design.objectstore.PSFieldValidationRules;
 import com.percussion.design.objectstore.PSRule;
 import com.percussion.design.objectstore.PSTextLiteral;
+import com.percussion.design.objectstore.PSUIDefinition;
+import com.percussion.design.objectstore.PSUISet;
 import com.percussion.design.objectstore.PSVisibilityRules;
 import com.percussion.rest.contenttypes.ContentTypeDesignLockException;
 import com.percussion.rest.contenttypes.ContentTypeFieldConditional;
@@ -84,6 +91,7 @@ class ContentTypeAdaptorFieldRuleExpressionsTest {
   private ContentTypeAdaptor adaptor;
   private IPSGuid guid;
   private PSField field;
+  private PSUISet uiSet;
 
   @BeforeEach
   void setUp() {
@@ -385,6 +393,147 @@ class ContentTypeAdaptorFieldRuleExpressionsTest {
   }
 
   @Test
+  void get_returnsReadOnlyRulesFromUISet() throws Exception {
+    stubDefinition();
+    uiSet.setReadOnlyRules(
+        singleRuleCollection(
+            new PSConditional(
+                new PSTextLiteral("sys_workflowid"),
+                PSConditional.OPTYPE_EQUALS,
+                new PSTextLiteral("5"))));
+
+    ContentTypeFieldRuleExpressions out =
+        adaptor.getFieldRuleExpressions(null, "311", "sys_title");
+    assertEquals(1, out.getReadOnlyRules().size());
+    ContentTypeFieldRule rule = out.getReadOnlyRules().get(0);
+    assertEquals(ContentTypeFieldRule.TYPE_CONDITIONAL, rule.getType());
+    assertEquals("sys_workflowid", rule.getConditionals().get(0).getVariable());
+    assertEquals("=", rule.getConditionals().get(0).getOperator());
+    assertEquals("5", rule.getConditionals().get(0).getValue());
+    assertTrue(out.getReadOnlyRulesExpression().contains("sys_workflowid"));
+    assertTrue(out.getValidation().isEmpty());
+    assertTrue(out.getVisibility().isEmpty());
+  }
+
+  @Test
+  void get_withoutUISetMapping_returnsEmptyReadOnlyRules() throws Exception {
+    stubDefinitionWithoutMapping();
+    ContentTypeFieldRuleExpressions out =
+        adaptor.getFieldRuleExpressions(null, "311", "sys_title");
+    assertTrue(out.getReadOnlyRules().isEmpty());
+    assertNull(out.getReadOnlyRulesExpression());
+  }
+
+  @Test
+  void put_writesReadOnlyRulesInOrder_andPreservesOtherLists() throws Exception {
+    stubHeldLock();
+    stubDefinition();
+    ContentTypeFieldRuleExpressions body = emptyBody();
+    ContentTypeFieldRule validationRule = new ContentTypeFieldRule();
+    validationRule.setType(ContentTypeFieldRule.TYPE_CONDITIONAL);
+    validationRule.setConditionals(
+        List.of(new ContentTypeFieldConditional("sys_title", "<>", "")));
+    body.setValidation(List.of(validationRule));
+    ContentTypeFieldRule first = new ContentTypeFieldRule();
+    first.setType(ContentTypeFieldRule.TYPE_CONDITIONAL);
+    first.setConditionals(
+        List.of(new ContentTypeFieldConditional("sys_workflowid", "=", "5")));
+    ContentTypeFieldRule second = new ContentTypeFieldRule();
+    second.setType(ContentTypeFieldRule.TYPE_EXTENSION);
+    second.setExtension("Java/global/percussion/generic/sys_ToUpperCase");
+    body.setReadOnlyRules(List.of(first, second));
+
+    ContentTypeFieldRuleExpressions out =
+        adaptor.replaceFieldRuleExpressions(null, "311", "sys_title", body);
+
+    assertEquals(1, out.getValidation().size());
+    assertEquals(2, out.getReadOnlyRules().size());
+    assertEquals(
+        "sys_workflowid", out.getReadOnlyRules().get(0).getConditionals().get(0).getVariable());
+    assertEquals(
+        ContentTypeFieldRule.TYPE_EXTENSION, out.getReadOnlyRules().get(1).getType());
+    assertTrue(out.getReadOnlyRulesExpression().contains("sys_workflowid"));
+    int count = 0;
+    for (var it = uiSet.getReadOnlyRules(); it.hasNext(); it.next()) {
+      count++;
+    }
+    assertEquals(2, count);
+    verify(designWs).saveContentTypes(anyList(), eq(false), eq("test-session"), eq("Admin"));
+  }
+
+  @Test
+  void put_omittedReadOnlyRulesPreservesExisting() throws Exception {
+    stubHeldLock();
+    stubDefinition();
+    uiSet.setReadOnlyRules(
+        singleRuleCollection(
+            new PSConditional(
+                new PSTextLiteral("sys_communityid"),
+                PSConditional.OPTYPE_EQUALS,
+                new PSTextLiteral("10"))));
+
+    ContentTypeFieldRuleExpressions body = emptyBody();
+    ContentTypeFieldRule rule = new ContentTypeFieldRule();
+    rule.setType(ContentTypeFieldRule.TYPE_CONDITIONAL);
+    rule.setConditionals(List.of(new ContentTypeFieldConditional("sys_title", "<>", "")));
+    body.setValidation(List.of(rule));
+
+    ContentTypeFieldRuleExpressions out =
+        adaptor.replaceFieldRuleExpressions(null, "311", "sys_title", body);
+    assertEquals(1, out.getReadOnlyRules().size());
+    assertEquals(
+        "sys_communityid",
+        out.getReadOnlyRules().get(0).getConditionals().get(0).getVariable());
+  }
+
+  @Test
+  void put_emptyReadOnlyRulesClears() throws Exception {
+    stubHeldLock();
+    stubDefinition();
+    uiSet.setReadOnlyRules(
+        singleRuleCollection(
+            new PSConditional(
+                new PSTextLiteral("sys_communityid"),
+                PSConditional.OPTYPE_EQUALS,
+                new PSTextLiteral("10"))));
+
+    ContentTypeFieldRuleExpressions body = emptyBody();
+    body.setReadOnlyRules(List.of());
+    ContentTypeFieldRuleExpressions out =
+        adaptor.replaceFieldRuleExpressions(null, "311", "sys_title", body);
+    assertTrue(out.getReadOnlyRules().isEmpty());
+    assertNull(out.getReadOnlyRulesExpression());
+  }
+
+  @Test
+  void put_readOnlyRules_rejectsReferenceAndInvalidOperator() throws Exception {
+    stubHeldLock();
+    stubDefinition();
+    ContentTypeFieldRuleExpressions refBody = emptyBody();
+    ContentTypeFieldRule ref = new ContentTypeFieldRule();
+    ref.setType(ContentTypeFieldRule.TYPE_REFERENCE);
+    ref.setReference("sharedRequired");
+    refBody.setReadOnlyRules(List.of(ref));
+    IllegalArgumentException refEx =
+        assertThrows(
+            IllegalArgumentException.class,
+            () -> adaptor.replaceFieldRuleExpressions(null, "311", "sys_title", refBody));
+    assertTrue(refEx.getMessage().contains("reference"), refEx.getMessage());
+
+    ContentTypeFieldRuleExpressions badOpBody = emptyBody();
+    ContentTypeFieldRule badOp = new ContentTypeFieldRule();
+    badOp.setType(ContentTypeFieldRule.TYPE_CONDITIONAL);
+    badOp.setConditionals(List.of(new ContentTypeFieldConditional("sys_title", "~~", "x")));
+    badOpBody.setReadOnlyRules(List.of(badOp));
+    IllegalArgumentException opEx =
+        assertThrows(
+            IllegalArgumentException.class,
+            () -> adaptor.replaceFieldRuleExpressions(null, "311", "sys_title", badOpBody));
+    assertTrue(opEx.getMessage().toLowerCase().contains("invalid"), opEx.getMessage());
+    verify(designWs, never()).saveContentTypes(anyList(), anyBoolean(), any(), any());
+  }
+
+  @Test
   void put_omittedApplyWhenPreservesExisting() throws Exception {
     stubHeldLock();
     stubDefinition();
@@ -587,17 +736,58 @@ class ContentTypeAdaptorFieldRuleExpressionsTest {
     when(fieldSet.findFieldByName("sys_title", false)).thenReturn(field);
     when(fieldSet.findFieldByName("nope", false)).thenReturn(null);
 
+    uiSet = new PSUISet();
+    PSDisplayMapper mapper = new PSDisplayMapper("percPage");
+    mapper.add(new PSDisplayMapping("sys_title", uiSet));
+    PSContentEditorMapper ceMapper = mock(PSContentEditorMapper.class);
+    when(ceMapper.getUIDefinition()).thenReturn(new PSUIDefinition(mapper));
+    PSContentEditorPipe pipe = mock(PSContentEditorPipe.class);
+    when(pipe.getMapper()).thenReturn(ceMapper);
+    PSContentEditor editor = mock(PSContentEditor.class);
+    when(editor.getPipe()).thenReturn(pipe);
+
     PSItemDefinition def = mock(PSItemDefinition.class);
     when(def.getName()).thenReturn("percPage");
     when(def.getTypeId()).thenReturn(311);
     when(def.getFieldSet()).thenReturn(fieldSet);
     when(def.getComplexChildren()).thenReturn(List.of());
+    when(def.getContentEditor()).thenReturn(editor);
     when(itemDefManager.getItemDef(eq(311L), eq(PSItemDefManager.COMMUNITY_ANY))).thenReturn(def);
     when(designWs.loadContentTypes(anyList(), eq(false), eq(false), any(), any()))
         .thenReturn(List.of(def));
     when(designWs.loadContentTypes(anyList(), eq(true), eq(false), eq("test-session"), eq("Admin")))
         .thenReturn(List.of(def));
     return def;
+  }
+
+  private PSItemDefinition stubDefinitionWithoutMapping() throws Exception {
+    stubDefinition();
+    uiSet = null;
+    // Re-stub the definition so no display mapping is present for the field.
+    field = mock(PSField.class);
+    when(field.getSubmitName()).thenReturn("sys_title");
+    when(field.getValidationRules()).thenReturn(null);
+    when(field.getVisibilityRules()).thenReturn(null);
+    when(field.getInputTranslation()).thenReturn(null);
+    when(field.getOutputTranslation()).thenReturn(null);
+    PSFieldSet fieldSet = mock(PSFieldSet.class);
+    when(fieldSet.findFieldByName("sys_title", false)).thenReturn(field);
+    PSItemDefinition def = mock(PSItemDefinition.class);
+    when(def.getName()).thenReturn("percPage");
+    when(def.getTypeId()).thenReturn(311);
+    when(def.getFieldSet()).thenReturn(fieldSet);
+    when(def.getComplexChildren()).thenReturn(List.of());
+    when(def.getContentEditor()).thenReturn(null);
+    when(itemDefManager.getItemDef(eq(311L), eq(PSItemDefManager.COMMUNITY_ANY))).thenReturn(def);
+    return def;
+  }
+
+  private static PSCollection<PSRule> singleRuleCollection(PSConditional conditional) {
+    PSCollection<PSConditional> conditionals = new PSCollection<>(PSConditional.class);
+    conditionals.add(conditional);
+    PSCollection<PSRule> rules = new PSCollection<>(PSRule.class);
+    rules.add(new PSRule(conditionals));
+    return rules;
   }
 
   private void stubExistingValidation() {

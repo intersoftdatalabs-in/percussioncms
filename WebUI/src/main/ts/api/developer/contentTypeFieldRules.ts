@@ -73,6 +73,8 @@ export interface ContentTypeFieldRuleExpressions {
   applyWhen?: ContentTypeFieldRule[];
   applyWhenIfFieldEmpty?: boolean;
   applyWhenExpression?: string;
+  readOnlyRules?: ContentTypeFieldRule[];
+  readOnlyRulesExpression?: string;
   maxErrorsToStop?: number;
   errorMessage?: string;
   validationExpression?: string;
@@ -82,7 +84,7 @@ export interface ContentTypeFieldRuleExpressions {
   designGaps?: DesignGapWire[];
 }
 
-/** Operator-facing text for the four rule lists plus field-validation apply-when. */
+/** Operator-facing text for the five rule lists plus field-validation apply-when. */
 export interface FieldRuleExpressionTexts {
   validation: string;
   visibility: string;
@@ -90,6 +92,7 @@ export interface FieldRuleExpressionTexts {
   outputTranslation: string;
   applyWhen: string;
   applyWhenIfFieldEmpty: boolean;
+  readOnlyRules: string;
 }
 
 function asRecord(value: unknown): Record<string, unknown> | null {
@@ -229,6 +232,7 @@ export function emptyFieldRuleExpressions(fieldName = ""): ContentTypeFieldRuleE
     outputTranslation: [],
     applyWhen: [],
     applyWhenIfFieldEmpty: false,
+    readOnlyRules: [],
   };
 }
 
@@ -268,6 +272,7 @@ export function unwrapContentTypeFieldRuleExpressions(
     inputTranslation: normalizeFieldTranslations(body.inputTranslation),
     outputTranslation: normalizeFieldTranslations(body.outputTranslation),
     applyWhen: normalizeFieldRules(body.applyWhen),
+    readOnlyRules: normalizeFieldRules(body.readOnlyRules),
     designGaps: normalizeContentTypeDesignGaps(body.designGaps),
   };
   if (typeof body.applyWhenIfFieldEmpty === "boolean") {
@@ -279,6 +284,9 @@ export function unwrapContentTypeFieldRuleExpressions(
   }
   if (typeof body.applyWhenExpression === "string") {
     out.applyWhenExpression = body.applyWhenExpression;
+  }
+  if (typeof body.readOnlyRulesExpression === "string") {
+    out.readOnlyRulesExpression = body.readOnlyRulesExpression;
   }
   if (typeof body.fieldName === "string") {
     out.fieldName = body.fieldName;
@@ -355,6 +363,8 @@ export function cloneFieldRuleExpressions(
     applyWhen: (env.applyWhen ?? []).map(cloneRule),
     applyWhenIfFieldEmpty: env.applyWhenIfFieldEmpty,
     applyWhenExpression: env.applyWhenExpression,
+    readOnlyRules: (env.readOnlyRules ?? []).map(cloneRule),
+    readOnlyRulesExpression: env.readOnlyRulesExpression,
     maxErrorsToStop: env.maxErrorsToStop,
     errorMessage: env.errorMessage,
     validationExpression: env.validationExpression,
@@ -470,7 +480,8 @@ export function fieldRuleExpressionsEqual(
     translationsEqual(a.inputTranslation, b.inputTranslation) &&
     translationsEqual(a.outputTranslation, b.outputTranslation) &&
     rulesEqual(a.applyWhen, b.applyWhen) &&
-    Boolean(a.applyWhenIfFieldEmpty) === Boolean(b.applyWhenIfFieldEmpty)
+    Boolean(a.applyWhenIfFieldEmpty) === Boolean(b.applyWhenIfFieldEmpty) &&
+    rulesEqual(a.readOnlyRules, b.readOnlyRules)
   );
 }
 
@@ -482,6 +493,7 @@ export function emptyFieldRuleExpressionTexts(): FieldRuleExpressionTexts {
     outputTranslation: "",
     applyWhen: "",
     applyWhenIfFieldEmpty: false,
+    readOnlyRules: "",
   };
 }
 
@@ -495,7 +507,8 @@ export function fieldRuleExpressionTextsEqual(
     a.inputTranslation === b.inputTranslation &&
     a.outputTranslation === b.outputTranslation &&
     a.applyWhen === b.applyWhen &&
-    Boolean(a.applyWhenIfFieldEmpty) === Boolean(b.applyWhenIfFieldEmpty)
+    Boolean(a.applyWhenIfFieldEmpty) === Boolean(b.applyWhenIfFieldEmpty) &&
+    a.readOnlyRules === b.readOnlyRules
   );
 }
 
@@ -580,7 +593,9 @@ function parseExtensionLine(rest: string): { extension: string; param: string } 
  * reference. Otherwise {@code variable operator value} (operator {@code !=}
  * becomes {@code <>}).
  */
-export function parseFieldRuleLine(line: string, list: "validation" | "visibility"): ContentTypeFieldRule {
+export type FieldRuleListKind = "validation" | "visibility" | "readOnlyRules";
+
+export function parseFieldRuleLine(line: string, list: FieldRuleListKind): ContentTypeFieldRule {
   const trimmed = line.trim();
   if (!trimmed) {
     throw new Error("Empty rule line");
@@ -600,6 +615,9 @@ export function parseFieldRuleLine(line: string, list: "validation" | "visibilit
   if (lower.startsWith("ref:")) {
     if (list === "visibility") {
       throw new Error("Visibility rules cannot use type=reference");
+    }
+    if (list === "readOnlyRules") {
+      throw new Error("Read-only rules cannot use type=reference");
     }
     const reference = trimmed.slice(4).trim();
     if (!reference) {
@@ -643,7 +661,7 @@ export function parseTranslationLine(line: string): ContentTypeFieldTranslation 
 
 export function parseFieldRuleLines(
   text: string,
-  list: "validation" | "visibility",
+  list: FieldRuleListKind,
 ): ContentTypeFieldRule[] {
   const lines = text.split(/\r?\n/);
   const out: ContentTypeFieldRule[] = [];
@@ -723,6 +741,7 @@ export function fieldRuleExpressionsToTexts(
     outputTranslation: formatTranslationLines(env.outputTranslation),
     applyWhen: formatFieldRuleLines(env.applyWhen),
     applyWhenIfFieldEmpty: Boolean(env.applyWhenIfFieldEmpty),
+    readOnlyRules: formatFieldRuleLines(env.readOnlyRules),
   };
 }
 
@@ -740,6 +759,7 @@ export function textsToFieldRuleExpressions(
     const inputTranslation = parseTranslationLines(texts.inputTranslation);
     const outputTranslation = parseTranslationLines(texts.outputTranslation);
     const applyWhen = parseFieldRuleLines(texts.applyWhen, "visibility");
+    const readOnlyRules = parseFieldRuleLines(texts.readOnlyRules, "readOnlyRules");
     return {
       fieldName,
       validation,
@@ -748,6 +768,7 @@ export function textsToFieldRuleExpressions(
       outputTranslation,
       applyWhen,
       applyWhenIfFieldEmpty: Boolean(texts.applyWhenIfFieldEmpty),
+      readOnlyRules,
     };
   } catch (err: unknown) {
     const msg = err instanceof Error ? err.message : String(err);
@@ -825,6 +846,7 @@ export function toFieldRuleExpressionsPutBody(
     outputTranslation: (env.outputTranslation ?? []).map(toTranslationPutPayload),
     applyWhen: (env.applyWhen ?? []).map(toRulePutPayload),
     applyWhenIfFieldEmpty: Boolean(env.applyWhenIfFieldEmpty),
+    readOnlyRules: (env.readOnlyRules ?? []).map(toRulePutPayload),
   };
 }
 
