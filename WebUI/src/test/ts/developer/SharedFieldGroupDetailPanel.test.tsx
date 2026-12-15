@@ -640,6 +640,69 @@ describe("SharedFieldGroupDetailPanel", () => {
     });
   });
 
+  it("blocks group save when the choice catalog payload is invalid", async () => {
+    getSharedFieldGroupDetail.mockResolvedValue(sampleDetail);
+    getSharedFieldControlProperties.mockResolvedValue({
+      fieldName: "rx_title",
+      control: "sys_EditBox",
+      properties: [{ name: "height", value: "200" }],
+      choices: { type: "global", globalId: 7 },
+    });
+    render(<SharedFieldGroupDetailPanel name="shared" onBack={() => undefined} />);
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-sf-lock-edit")).toBeTruthy();
+    });
+    fireEvent.click(screen.getByTestId("developer-sf-lock-edit"));
+    await waitFor(() => {
+      const typeSelect = screen.getByTestId("developer-ct-ch-type") as HTMLSelectElement;
+      expect(typeSelect.disabled).toBe(false);
+      expect(typeSelect.value).toBe("global");
+    });
+    fireEvent.change(screen.getByTestId("developer-ct-ch-type"), {
+      target: { value: "local" },
+    });
+    fireEvent.click(screen.getByTestId("developer-sf-lock-save"));
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-sf-detail-error")).toBeTruthy();
+    });
+    expect(screen.getByTestId("developer-sf-detail-error").textContent).toBe(
+      DEV_MSG.CT_CHOICES_INVALID_LOCAL,
+    );
+    expect(updateSharedFieldGroup).not.toHaveBeenCalled();
+    expect(replaceSharedFieldControlProperties).not.toHaveBeenCalled();
+  });
+
+  it("blocks control-properties save when the choice catalog payload is invalid", async () => {
+    getSharedFieldGroupDetail.mockResolvedValue(sampleDetail);
+    getSharedFieldControlProperties.mockResolvedValue({
+      fieldName: "rx_title",
+      control: "sys_EditBox",
+      properties: [{ name: "height", value: "200" }],
+      choices: { type: "global", globalId: 7 },
+    });
+    render(<SharedFieldGroupDetailPanel name="shared" onBack={() => undefined} />);
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-sf-lock-edit")).toBeTruthy();
+    });
+    fireEvent.click(screen.getByTestId("developer-sf-lock-edit"));
+    await waitFor(() => {
+      const typeSelect = screen.getByTestId("developer-ct-ch-type") as HTMLSelectElement;
+      expect(typeSelect.disabled).toBe(false);
+      expect(typeSelect.value).toBe("global");
+    });
+    fireEvent.change(screen.getByTestId("developer-ct-ch-type"), {
+      target: { value: "local" },
+    });
+    fireEvent.click(screen.getByTestId("developer-sf-cp-save"));
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-sf-detail-error")).toBeTruthy();
+    });
+    expect(screen.getByTestId("developer-sf-detail-error").textContent).toBe(
+      DEV_MSG.CT_CHOICES_INVALID_LOCAL,
+    );
+    expect(replaceSharedFieldControlProperties).not.toHaveBeenCalled();
+  });
+
   it("lists content types using the selected field", async () => {
     getSharedFieldGroupDetail.mockResolvedValue(sampleDetail);
     getSharedFieldUsage.mockResolvedValue({
