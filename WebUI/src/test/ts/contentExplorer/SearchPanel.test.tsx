@@ -29,6 +29,8 @@ import {
   deleteCatalogRow,
   EMPTY_ADVANCED_CRITERIA,
   isEditCriteriaDisabled,
+  isEditSaveDisabled,
+  mergeSavedSearchFieldsForPut,
   queryFromSearchFields,
   renameCatalogRow,
   SEARCH_FIELD_AUTHOR,
@@ -1440,6 +1442,101 @@ describe("SearchPanel", () => {
       expect(unmodeledSearchFields(null)).toEqual([]);
     });
 
+    it("mergeSavedSearchFieldsForPut dedupes by fieldName, modeled wins (#8264)", () => {
+      const modeled = buildSavedSearchFields("Welcome", {
+        ...EMPTY_ADVANCED_CRITERIA,
+        contentType: "percPage",
+      });
+      const carried = [
+        { fieldName: "sys_communityid", operator: "equal", fieldValue: "5" },
+        // Same field as a modeled draft: the visible draft wins, never both.
+        { fieldName: "sys_title", operator: "equal", fieldValue: "Exact" },
+        { fieldName: "SYS_TITLE", operator: "equal", fieldValue: "Shouted" },
+        // Repeat carried rows collapse to the first.
+        { fieldName: "sys_communityid", operator: "equal", fieldValue: "6" },
+        { fieldName: "SYS_CommunityId", operator: "equal", fieldValue: "7" },
+        // Blank field names can never round-trip (server: unknown field).
+        { fieldName: "   ", operator: "equal", fieldValue: "x" },
+      ];
+      const merged = mergeSavedSearchFieldsForPut(modeled, carried);
+      expect(merged.map((r) => r.fieldName)).toEqual([
+        SEARCH_FIELD_TITLE,
+        SEARCH_FIELD_CONTENT_TYPE,
+        "sys_communityid",
+      ]);
+      expect(
+        merged.find((r) => r.fieldName === SEARCH_FIELD_TITLE)?.fieldValue,
+      ).toBe("Welcome");
+      expect(
+        merged.find((r) => r.fieldName === "sys_communityid")?.fieldValue,
+      ).toBe("5");
+      expect(merged.map((r) => r.position)).toEqual([0, 1, 2]);
+      const keys = merged.map((r) => (r.fieldName ?? "").trim().toLowerCase());
+      expect(new Set(keys).size).toBe(keys.length);
+    });
+
+    it("mergeSavedSearchFieldsForPut keeps a blank structured equal carried row unique (#8264)", () => {
+      // Stored sys_contenttypename/equal with a blank value is unmodeled
+      // (it fails the non-blank check), so it rides along; once the user
+      // fills the draft, the modeled row wins and no duplicate is sent.
+      const carried = [
+        {
+          fieldName: SEARCH_FIELD_CONTENT_TYPE,
+          operator: "equal",
+          fieldValue: "   ",
+        },
+      ];
+      expect(
+        mergeSavedSearchFieldsForPut([], carried).map((r) => r.fieldName),
+      ).toEqual([SEARCH_FIELD_CONTENT_TYPE]);
+      const modeled = buildSavedSearchFields("", {
+        ...EMPTY_ADVANCED_CRITERIA,
+        contentType: "percPage",
+      });
+      const merged = mergeSavedSearchFieldsForPut(modeled, carried);
+      expect(merged.map((r) => r.fieldName)).toEqual([
+        SEARCH_FIELD_CONTENT_TYPE,
+      ]);
+      expect(merged[0]?.fieldValue).toBe("percPage");
+      expect(merged.map((r) => r.position)).toEqual([0]);
+    });
+
+    it("field-row mappers match field names case-insensitively like applyFields (#8264)", () => {
+      expect(
+        queryFromSearchFields([
+          { fieldName: "SYS_Title", operator: "LIKE", fieldValue: "Hi" },
+        ]),
+      ).toBe("Hi");
+      expect(
+        advancedFromSearchFields([
+          {
+            fieldName: "SYS_ContentTypeName",
+            operator: "Equal",
+            fieldValue: "percPage",
+          },
+        ]),
+      ).toMatchObject({ contentType: "percPage" });
+      expect(
+        unmodeledSearchFields([
+          { fieldName: "SYS_Title", operator: "like", fieldValue: "Hi" },
+        ]),
+      ).toEqual([]);
+    });
+
+    it("isEditSaveDisabled additionally gates on the loaded selection (#8264)", () => {
+      expect(isEditSaveDisabled(false, "My Pages", EDITABLE[0], true)).toBe(false);
+      expect(isEditSaveDisabled(false, "My Pages", EDITABLE[0], false)).toBe(true);
+      expect(isEditSaveDisabled(true, "My Pages", EDITABLE[0], true)).toBe(true);
+      expect(isEditSaveDisabled(false, "", EDITABLE[0], true)).toBe(true);
+      expect(
+        isEditSaveDisabled(false, "Custom URL", {
+          name: "Custom URL",
+          customSearch: true,
+          type: "view",
+        }, true),
+      ).toBe(true);
+    });
+
     it("isEditCriteriaDisabled gates on busy, selection, and custom views", () => {
       expect(isEditCriteriaDisabled(false, "My Pages", EDITABLE[0])).toBe(false);
       expect(isEditCriteriaDisabled(true, "My Pages", EDITABLE[0])).toBe(true);
@@ -1591,7 +1688,7 @@ describe("SearchPanel", () => {
       );
     });
 
-    it("Save criteria re-appends unmodeled rows instead of dropping them (#8264)", { timeout: SEARCH_PANEL_TEST_TIMEOUT }, async () => {
+    it("Save criteria dedupes carried rows so the PUT has unique fieldNames (#8264)", { timeout: SEARCH_PANEL_TEST_TIMEOUT }, async () => {
       const stored = [
         ...buildSavedSearchFields("Welcome", EMPTY_ADVANCED_CRITERIA),
         {
@@ -1651,22 +1748,24 @@ describe("SearchPanel", () => {
         name: string;
         fields: { fieldName?: string; fieldValue?: string; position?: number }[];
       };
+      // The visible sys_title draft wins over the carried sys_title/equal
+      // row (applyFields rejects duplicate fieldNames with HTTP 400); the
+      // unrelated carried row still rides along.
       expect(body.fields.map((f) => f.fieldName)).toEqual([
         SEARCH_FIELD_TITLE,
         SEARCH_FIELD_CONTENT_TYPE,
         "sys_communityid",
-        "sys_title",
       ]);
       expect(
         body.fields.find((f) => f.fieldName === "sys_communityid")?.fieldValue,
       ).toBe("5");
       expect(
-        body.fields.find(
-          (f) => f.fieldName === "sys_title" && f.fieldValue === "Exact",
-        ),
-      ).toBeTruthy();
+        body.fields.find((f) => f.fieldName === "sys_title")?.fieldValue,
+      ).toBe("Welcome");
+      const keys = body.fields.map((f) => (f.fieldName ?? "").trim().toLowerCase());
+      expect(new Set(keys).size).toBe(keys.length);
       // Re-appended rows are re-indexed behind the rebuilt drafts.
-      expect(body.fields.map((f) => f.position)).toEqual([0, 1, 2, 3]);
+      expect(body.fields.map((f) => f.position)).toEqual([0, 1, 2]);
     });
 
     it("a superseded Edit-criteria GET hydrates nothing under the new selection (#8264)", { timeout: SEARCH_PANEL_TEST_TIMEOUT }, async () => {
@@ -1772,26 +1871,23 @@ describe("SearchPanel", () => {
       },
         { timeout: SEARCH_PANEL_ROUND_TRIP_TIMEOUT },
       );
-      // ... and rows carried from A never leak onto B's PUT: only the
-      // visible drafts (still showing A's hydrated query) are sent.
-      fireEvent.click(screen.getByTestId("search-panel-saved-edit-save"));
+      // ... and rows carried from A never leak onto B's PUT: saving the
+      // unloaded selection is refused outright — the button stays disabled
+      // until "All Content" is loaded, so no PUT fires at all (#8264).
       await waitFor(() => {
-        expect(updateSavedSearch).toHaveBeenCalledTimes(1);
+        expect(
+          (screen.getByTestId("search-panel-saved-edit-save") as HTMLButtonElement)
+            .disabled,
+        ).toBe(true);
       },
         { timeout: SEARCH_PANEL_ROUND_TRIP_TIMEOUT },
       );
-      expect(updateSavedSearch.mock.calls[0]?.[0]).toBe("All Content");
-      const body = updateSavedSearch.mock.calls[0]?.[1] as {
-        name: string;
-        fields: { fieldName?: string; fieldValue?: string }[];
-      };
-      expect(body.fields.map((f) => f.fieldName)).toEqual([SEARCH_FIELD_TITLE]);
-      expect(
-        body.fields.some((f) => f.fieldName === "sys_communityid"),
-      ).toBe(false);
+      fireEvent.click(screen.getByTestId("search-panel-saved-edit-save"));
+      expect(updateSavedSearch).not.toHaveBeenCalled();
+      expect(screen.queryByTestId("search-panel-saved-edit-error")).toBeNull();
     });
 
-    it("Save criteria with blank drafts refuses before PUT", { timeout: SEARCH_PANEL_TEST_TIMEOUT }, async () => {
+    it("Save criteria stays disabled before this selection is loaded (#8264)", { timeout: SEARCH_PANEL_TEST_TIMEOUT }, async () => {
       const updateSavedSearch = vi.fn();
       render(
         <SearchPanel
@@ -1801,6 +1897,47 @@ describe("SearchPanel", () => {
         />,
       );
       await selectEditableRow();
+      // Edit-criteria is offered, but Save-criteria waits for a load: a save
+      // now would carry nothing and wipe the target's unmodeled rows.
+      expect(
+        (screen.getByTestId("search-panel-saved-edit") as HTMLButtonElement)
+          .disabled,
+      ).toBe(false);
+      expect(
+        (screen.getByTestId("search-panel-saved-edit-save") as HTMLButtonElement)
+          .disabled,
+      ).toBe(true);
+      fireEvent.click(screen.getByTestId("search-panel-saved-edit-save"));
+      expect(updateSavedSearch).not.toHaveBeenCalled();
+      expect(screen.queryByTestId("search-panel-saved-edit-error")).toBeNull();
+    });
+
+    it("Save criteria with blank drafts refuses before PUT", { timeout: SEARCH_PANEL_TEST_TIMEOUT }, async () => {
+      const getSearchDetail = vi.fn().mockResolvedValue({
+        name: "My Pages",
+        label: "My Pages",
+        type: "StandardSearch",
+        fields: [],
+      } as SearchDef);
+      const updateSavedSearch = vi.fn();
+      render(
+        <SearchPanel
+          listSavedSearches={readyEditable()}
+          getSearchDetail={getSearchDetail}
+          updateSavedSearch={updateSavedSearch}
+        />,
+      );
+      await selectEditableRow();
+      // Load first so the save gate is satisfied; blank stored criteria
+      // leave every draft blank.
+      fireEvent.click(screen.getByTestId("search-panel-saved-edit"));
+      await waitFor(() => {
+        expect(
+          screen.getByTestId("search-panel-saved-edit-notice"),
+        ).toHaveTextContent(/loaded/i);
+      },
+        { timeout: SEARCH_PANEL_ROUND_TRIP_TIMEOUT },
+      );
       fireEvent.click(screen.getByTestId("search-panel-saved-edit-save"));
       await waitFor(() => {
         expect(

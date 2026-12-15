@@ -825,6 +825,8 @@ export const EXPLORER_MSG = {
     "perc.ui.explorer@Could not load the saved search criteria",
   SEARCH_SAVED_EDIT_NO_CRITERIA:
     "perc.ui.explorer@Edit the query or filters before saving criteria",
+  SEARCH_SAVED_EDIT_LOAD_FIRST:
+    "perc.ui.explorer@Load the saved search criteria before saving",
   SEARCH_SAVED_EDIT_SAVE_ERROR:
     "perc.ui.explorer@Could not save the saved search criteria",
   SEARCH_SAVED_EDIT_SAVED: "perc.ui.explorer@Saved search {name} updated",

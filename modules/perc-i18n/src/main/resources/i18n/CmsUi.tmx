@@ -30840,6 +30840,9 @@ Osparade ändringar av '{1}' kan gå förlorade.</seg></tuv></tu>
     <tu tuid="perc.ui.explorer@Edit the query or filters before saving criteria">
       <tuv xml:lang="en-us"><seg>Edit the query or filters before saving criteria</seg></tuv>
     <tuv xml:lang="lou"><seg>Édité query-a ou filtè yo avan sové kritè</seg></tuv></tu>
+    <tu tuid="perc.ui.explorer@Load the saved search criteria before saving">
+      <tuv xml:lang="en-us"><seg>Load the saved search criteria before saving</seg></tuv>
+    <tuv xml:lang="lou"><seg>Load kritè sové chèche la avan sové</seg></tuv></tu>
     <tu tuid="perc.ui.explorer@Could not save the saved search criteria">
       <tuv xml:lang="en-us"><seg>Could not save the saved search criteria</seg></tuv>
     <tuv xml:lang="lou"><seg>Could pa sové kritè sové chèche la</seg></tuv></tu>

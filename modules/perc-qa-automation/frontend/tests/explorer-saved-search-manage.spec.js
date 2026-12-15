@@ -534,7 +534,17 @@ test.describe("Explorer saved-search rename/delete (#6075 / #4530)", () => {
 
       if (await saveError.isVisible()) {
         // Server refused (e.g. H2 PUT defect family #6119): drafts and the
-        // row survive — the refusal is the asserted behavior.
+        // row survive — the refusal is the asserted behavior. The refusal
+        // itself may log a single expected 500 resource message, which does
+        // not count toward the zero-errors gate (sibling rename-test
+        // pattern above).
+        const unexpected = pageErrors.filter(
+          (e) => !/the server responded with a status of 500/.test(e),
+        );
+        expect(
+          unexpected,
+          `zero unexpected JS console errors (${unexpected.join(" | ")}`,
+        ).toEqual([]);
         await expect
           .poll(
             async () =>
@@ -548,6 +558,7 @@ test.describe("Explorer saved-search rename/delete (#6075 / #4530)", () => {
         await expect(
           page.locator(`[data-testid="${TEST_IDS.searchInput}"]`),
         ).toHaveValue("E2E-Query");
+        return;
       } else {
         // Save landed: REST detail carries the edited field row.
         await expect(saveNotice).toContainText(/updated/i);
