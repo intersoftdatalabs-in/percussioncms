@@ -79,25 +79,7 @@ public final class DoctorApiService {
 
     Path installRoot = resolveInstallRoot(body);
     boolean dryRun = body.isEffectiveDryRun();
-
-    CleanReport report;
-    if (CleanHeapDumpsCommand.COMMAND_NAME.equals(cmd)) {
-      report = CleanHeapDumpsCommand.execute(installRoot, dryRun);
-    } else if (CleanInstallBackupsCommand.COMMAND_NAME.equals(cmd)) {
-      report = CleanInstallBackupsCommand.execute(installRoot, dryRun);
-    } else if (CleanLogsCommand.COMMAND_NAME.equals(cmd)) {
-      Duration olderThan = null;
-      if (body.getOlderThan() != null && !body.getOlderThan().isBlank()) {
-        olderThan = CleanLogsCommand.parseOlderThan(body.getOlderThan().trim());
-      }
-      CleanLogsCommand.Options options =
-          new CleanLogsCommand.Options(olderThan, body.isEffectiveKeepCurrent());
-      report = CleanLogsCommand.execute(installRoot, dryRun, options);
-    } else if (CleanTempCommand.COMMAND_NAME.equals(cmd)) {
-      report = CleanTempCommand.execute(installRoot, dryRun);
-    } else {
-      throw new DoctorUnknownCommandException(cmd);
-    }
+    CleanReport report = executeCleanReport(cmd, installRoot, body, dryRun);
     return DoctorReportView.from(report);
   }
 
