@@ -108,6 +108,28 @@ test.describe("PublishingShell Sites local delivery-server folder", () => {
     await loginAsAdmin(page);
   });
 
+  test("creates a Local server with an explicit folder on Add server", async ({
+    page,
+  }) => {
+    const jsErrors = trackJsErrors(page);
+    await openFirstSite(page);
+    const stamp = Date.now().toString().slice(-8);
+    const localName = `LocAdd${stamp}`;
+    const folder = `/night-local-add-${stamp}`;
+    await page.getByTestId("publish-add-server").click();
+    await expect(page.getByTestId("publish-server-editor")).toBeVisible();
+    await page.locator("#serverName").fill(localName);
+    await expect(page.locator("#driver")).toHaveValue("Local");
+    await page.locator("#drv-folder").fill(folder);
+    await saveServer(page);
+    await page.getByRole("button", { name: localName, exact: true }).click();
+    await page.getByTestId("local-folder-open").click();
+    await expect(page.getByTestId("local-folder-current")).toHaveText(folder, {
+      timeout: 20000,
+    });
+    expect(jsErrors, `console/page errors: ${jsErrors.join("\n")}`).toEqual([]);
+  });
+
   test("sets a Local folder only and does not write an FTP folder", async ({
     page,
   }) => {

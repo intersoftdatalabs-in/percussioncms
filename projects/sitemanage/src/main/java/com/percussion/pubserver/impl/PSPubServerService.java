@@ -1752,6 +1752,15 @@ public class PSPubServerService implements IPSPubServerService {
   }
 
   /**
+   * Folder value to persist for a filesystem own-server: the explicit {@code folder} typed on the
+   * Publishing shell form, falling back to the legacy {@code ownServer} property when present.
+   * Mirrors the FTP/SFTP branch, which reads {@code publishFolderValue} directly.
+   */
+  static String resolveOwnServerFolder(String publishFolderValue, String ownServerVal) {
+    return StringUtils.isNotBlank(publishFolderValue) ? publishFolderValue : ownServerVal;
+  }
+
+  /**
    * Helper method to set the properties related to folder and own server settings
    *
    * @param server the server to be updated
@@ -1812,8 +1821,9 @@ public class PSPubServerService implements IPSPubServerService {
             siteDataService.getDefaultPublishingRoot(
                 site, server.getPublishType(), Boolean.toString(isDefaultServerSet));
       } else if (isOwnServerSet) {
-        // The property value is set from the ownServer value
-        propertyValue = ownServerVal;
+        // The explicit folder from the Publishing shell (which omits ownServer), or the
+        // legacy ownServer property when present.
+        propertyValue = resolveOwnServerFolder(publishFolderValue, ownServerVal);
         ownServer = true;
       }
     }
@@ -2814,6 +2824,9 @@ public class PSPubServerService implements IPSPubServerService {
    * @param path the path as string to be replaced
    */
   private String normalizePath(String path) {
+    if (path == null) {
+      return EMPTY;
+    }
     return path.replaceAll("\\\\{1,}", "/");
   }
 
