@@ -32,6 +32,12 @@ export const USER_EXTENSION_CONTEXT = "user/";
 /** IPSExtensionDef.INIT_PARAM_CLASSNAME — required for Java handlers. */
 export const EXTENSION_CLASSNAME_PARAM = "className";
 
+/** IPSExtensionDef.INIT_PARAM_SCRIPT_BODY — required for JavaScript handlers. */
+export const EXTENSION_SCRIPTBODY_PARAM = "scriptBody";
+
+/** Handler name for JavaScript extensions (scriptBody init param). */
+export const JAVASCRIPT_EXTENSION_HANDLER = "JavaScript";
+
 /** Handler name for handler-owned (immutable) extensions. */
 export const EXTENSION_HANDLER_NAME = "ExtensionHandler";
 
@@ -197,22 +203,48 @@ export function extensionClassName(
   return raw == null ? "" : String(raw).trim();
 }
 
+/** True when the handler name selects the JavaScript extension handler. */
+export function isJavaScriptExtensionHandler(
+  handlerName: string | undefined | null,
+): boolean {
+  return (
+    (handlerName || "").trim().toLowerCase() ===
+    JAVASCRIPT_EXTENSION_HANDLER.toLowerCase()
+  );
+}
+
+/** Read scriptBody from initParameters (JavaScript handlers). */
+export function extensionScriptBody(
+  initParameters: Record<string, string> | unknown | undefined | null,
+): string {
+  const map = normalizeInitParameters(initParameters) ?? {};
+  const raw = map[EXTENSION_SCRIPTBODY_PARAM];
+  return raw == null ? "" : String(raw);
+}
+
 /**
  * Save is enabled when create fields are valid, or when editing a loaded
- * mutable extension with at least one interface.
+ * mutable extension with at least one interface. Handler-aware (#8181):
+ * Java requires className, JavaScript requires scriptBody, custom handlers
+ * keep the historical no-init-param requirement.
  */
 export function isExtensionWriteReady(opts: {
   isNew: boolean;
   name: string;
   interfaces: string[];
   className: string;
+  scriptBody?: string;
   handlerName?: string;
   immutable?: boolean;
 }): boolean {
   if (opts.immutable) return false;
   if (opts.interfaces.length === 0) return false;
   const handler = (opts.handlerName || DEFAULT_EXTENSION_HANDLER).trim() || DEFAULT_EXTENSION_HANDLER;
-  if (handler.toLowerCase() === "java" && !opts.className.trim()) return false;
+  if (isJavaScriptExtensionHandler(handler)) {
+    if (!(opts.scriptBody || "").trim()) return false;
+  } else if (handler.toLowerCase() === "java" && !opts.className.trim()) {
+    return false;
+  }
   if (opts.isNew) return isValidExtensionName(opts.name);
   return Boolean(normalizeExtensionName(opts.name));
 }

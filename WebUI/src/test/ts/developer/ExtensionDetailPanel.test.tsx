@@ -209,6 +209,136 @@ describe("ExtensionDetailPanel", () => {
     expect(screen.getByTestId("developer-ex-editor-notice").textContent).toBe(DEV_MSG.EX_SAVED);
   });
 
+  it("creates a JavaScript extension with a script body instead of a class name (#8181)", async () => {
+    const jsDetail = {
+      ...sampleUserDetail,
+      extensionName: "my_js_ext",
+      fqn: "JavaScript/user/my_js_ext",
+      handlerName: "JavaScript",
+      initParameters: { scriptBody: "return d.getHours();" },
+    };
+    createExtensionMock.mockResolvedValue(jsDetail);
+    const onSaved = vi.fn();
+    render(<ExtensionDetailPanel idOrName={null} onBack={() => undefined} onSaved={onSaved} />);
+    fireEvent.change(screen.getByTestId("developer-ex-name"), {
+      target: { value: "my_js_ext" },
+    });
+    // Handler selector switches the details step from className to script body.
+    fireEvent.change(screen.getByTestId("developer-ex-handler"), {
+      target: { value: "JavaScript" },
+    });
+    fireEvent.click(screen.getByTestId("developer-ex-create-wizard-next"));
+    expect(screen.queryByTestId("developer-ex-classname")).toBeNull();
+    const scriptEditor = screen.getByTestId(
+      "developer-ex-scriptbody",
+    ) as HTMLTextAreaElement;
+    expect(scriptEditor).toBeTruthy();
+    const save = screen.getByTestId("developer-ex-save") as HTMLButtonElement;
+    fireEvent.change(screen.getByTestId("developer-ex-interfaces"), {
+      target: { value: "com.percussion.extension.IPSUdfProcessor" },
+    });
+    expect(save.disabled).toBe(true);
+    fireEvent.change(scriptEditor, { target: { value: "return d.getHours();" } });
+    expect(save.disabled).toBe(false);
+    fireEvent.click(screen.getByTestId("developer-ex-save"));
+    await waitFor(() => {
+      expect(onSaved).toHaveBeenCalled();
+    });
+    expect(createExtensionMock).toHaveBeenCalledWith(
+      expect.objectContaining({
+        extensionName: "my_js_ext",
+        handlerName: "JavaScript",
+        initParameters: expect.objectContaining({
+          scriptBody: "return d.getHours();",
+        }),
+        context: "user/",
+      }),
+    );
+    const sent = createExtensionMock.mock.calls[0][0] as {
+      initParameters: Record<string, string | null>;
+    };
+    expect(sent.initParameters.className).toBeUndefined();
+  });
+
+  it("loads an existing JavaScript extension into the script editor (#8181)", async () => {
+    const jsDetail = {
+      ...sampleUserDetail,
+      extensionName: "my_js_ext",
+      fqn: "JavaScript/user/my_js_ext",
+      handlerName: "JavaScript",
+      initParameters: { scriptBody: "return 1;" },
+    };
+    getExtensionDetailMock.mockResolvedValue(jsDetail);
+    saveExtensionMock.mockResolvedValue({ ...jsDetail, initParameters: { scriptBody: "return 2;" } });
+    render(
+      <ExtensionDetailPanel idOrName="my_js_ext" onBack={() => undefined} />,
+    );
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-ex-lock-edit")).toBeTruthy();
+    });
+    fireEvent.click(screen.getByTestId("developer-ex-lock-edit"));
+    const scriptEditor = screen.getByTestId(
+      "developer-ex-scriptbody",
+    ) as HTMLTextAreaElement;
+    expect(scriptEditor.value).toBe("return 1;");
+    expect(screen.queryByTestId("developer-ex-classname")).toBeNull();
+    fireEvent.change(scriptEditor, { target: { value: "return 2;" } });
+    fireEvent.click(screen.getByTestId("developer-ex-lock-save"));
+    await waitFor(() => {
+      expect(saveExtensionMock).toHaveBeenCalled();
+    });
+    expect(saveExtensionMock).toHaveBeenCalledWith(
+      "my_js_ext",
+      expect.objectContaining({
+        initParameters: expect.objectContaining({ scriptBody: "return 2;" }),
+      }),
+    );
+  });
+
+  it("keeps the custom handler field mounted while typing a Java-prefixed name (#8181)", async () => {
+    createExtensionMock.mockResolvedValue({
+      ...sampleUserDetail,
+      extensionName: "my_custom_ext",
+      fqn: "JavaCustom/user/my_custom_ext",
+      handlerName: "JavaCustom",
+      initParameters: { className: "com.example.Custom" },
+    });
+    render(<ExtensionDetailPanel idOrName={null} onBack={() => undefined} />);
+    fireEvent.change(screen.getByTestId("developer-ex-name"), {
+      target: { value: "my_custom_ext" },
+    });
+    fireEvent.change(screen.getByTestId("developer-ex-handler"), {
+      target: { value: "custom" },
+    });
+    // Unnamed custom handler blocks Continue (no silent fallback to Java).
+    expect(
+      (screen.getByTestId("developer-ex-create-wizard-next") as HTMLButtonElement).disabled,
+    ).toBe(true);
+    const customInput = screen.getByTestId("developer-ex-handler-custom");
+    // Typing a "Java*"-prefixed custom name must not unmount the field.
+    fireEvent.change(customInput, { target: { value: "JavaCustom" } });
+    expect(screen.getByTestId("developer-ex-handler-custom")).toBeTruthy();
+    expect(
+      (screen.getByTestId("developer-ex-create-wizard-next") as HTMLButtonElement).disabled,
+    ).toBe(false);
+    fireEvent.click(screen.getByTestId("developer-ex-create-wizard-next"));
+    fireEvent.change(screen.getByTestId("developer-ex-interfaces"), {
+      target: { value: "com.percussion.extension.IPSUdfProcessor" },
+    });
+    fireEvent.change(screen.getByTestId("developer-ex-classname"), {
+      target: { value: "com.example.Custom" },
+    });
+    fireEvent.click(screen.getByTestId("developer-ex-save"));
+    await waitFor(() => {
+      expect(createExtensionMock).toHaveBeenCalled();
+    });
+    expect(createExtensionMock).toHaveBeenCalledWith(
+      expect.objectContaining({
+        extensionName: "my_custom_ext",
+        handlerName: "JavaCustom",
+      }),
+    );
+  });
   it("adds a method map entry and includes it on save", async () => {
     getExtensionDetailMock.mockResolvedValue(sampleUserDetail);
     saveExtensionMock.mockResolvedValue({

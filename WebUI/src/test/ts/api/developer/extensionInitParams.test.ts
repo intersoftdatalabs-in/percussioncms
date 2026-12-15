@@ -26,10 +26,11 @@ import {
 import { wrapExtensionForWire } from "../../../../main/ts/api/developer/extensionsApi";
 
 describe("extensionInitParams", () => {
-  it("omits reserved className and version from dialog rows", () => {
+  it("omits reserved className, scriptBody, and version from dialog rows", () => {
     expect(
       initParamsToRows({
         className: "com.example.X",
+        scriptBody: "return 1;",
         [EXTENSION_VERSION_PARAM]: "1",
         "com.percussion.user.description": "hello",
       }),
@@ -41,6 +42,7 @@ describe("extensionInitParams", () => {
       rowsToInitParams([
         { key: " ", value: "x" },
         { key: "className", value: "com.example.Hacked" },
+        { key: "scriptBody", value: "hacked();" },
         { key: "com.percussion.user.description", value: "d" },
       ]),
     ).toEqual({ "com.percussion.user.description": "d" });
@@ -64,6 +66,21 @@ describe("extensionInitParams", () => {
     expect(initParamsFingerprint([{ key: "com.percussion.user.description", value: "new" }])).toBe(
       JSON.stringify({ "com.percussion.user.description": "new" }),
     );
+  });
+
+  it("writes scriptBody from the main form for JavaScript handlers (#8181)", () => {
+    const merged = mergeInitParametersForWrite({
+      previous: {
+        className: "com.example.X",
+        [EXTENSION_VERSION_PARAM]: "1",
+      },
+      className: "",
+      scriptBody: "return d.getHours();",
+      rows: [],
+    });
+    expect(merged.scriptBody).toBe("return d.getHours();");
+    expect(merged.className).toBeUndefined();
+    expect(merged[EXTENSION_VERSION_PARAM]).toBe("1");
   });
 
   it("wraps null init-parameter values on the Jackson entry list", () => {

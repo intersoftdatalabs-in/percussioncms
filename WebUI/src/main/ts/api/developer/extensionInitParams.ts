@@ -15,7 +15,11 @@
  * limitations under the License.
  */
 
-import { EXTENSION_CLASSNAME_PARAM, normalizeInitParameters } from "./extensionsApi";
+import {
+  EXTENSION_CLASSNAME_PARAM,
+  EXTENSION_SCRIPTBODY_PARAM,
+  normalizeInitParameters,
+} from "./extensionsApi";
 
 /** IPSExtensionDef.INIT_PARAM_VERSION — owned by the version field, not the dialog. */
 export const EXTENSION_VERSION_PARAM = "com.percussion.extension.version";
@@ -32,6 +36,7 @@ export function isReservedInitParamKey(key: string | undefined | null): boolean 
   if (!k) return false;
   return (
     k === EXTENSION_CLASSNAME_PARAM ||
+    k === EXTENSION_SCRIPTBODY_PARAM ||
     k === EXTENSION_VERSION_PARAM ||
     k === "version"
   );
@@ -62,12 +67,13 @@ export function rowsToInitParams(rows: InitParamRow[]): Record<string, string> {
 }
 
 /**
- * Full PUT map: reserved className/version plus dialog rows. Keys that were on
+ * Full PUT map: reserved className/scriptBody/version plus dialog rows. Keys that were on
  * GET but removed in the dialog are set to null so REST mergeInitParams deletes them.
  */
 export function mergeInitParametersForWrite(opts: {
   previous: Record<string, string> | undefined | null;
   className: string;
+  scriptBody?: string;
   rows: InitParamRow[];
 }): Record<string, string | null> {
   const previous = opts.previous ?? {};
@@ -79,6 +85,10 @@ export function mergeInitParametersForWrite(opts: {
   const className = opts.className.trim();
   if (className) {
     next[EXTENSION_CLASSNAME_PARAM] = className;
+  }
+  const scriptBody = (opts.scriptBody ?? "").trim();
+  if (scriptBody) {
+    next[EXTENSION_SCRIPTBODY_PARAM] = opts.scriptBody ?? "";
   }
   if (previous[EXTENSION_VERSION_PARAM] != null) {
     next[EXTENSION_VERSION_PARAM] = previous[EXTENSION_VERSION_PARAM];
