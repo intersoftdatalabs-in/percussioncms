@@ -218,6 +218,8 @@ public class ExtensionAdaptor implements IExtensionAdaptor {
       return direct;
     }
     if (key.indexOf('/') < 0) {
+      // mkd-code-review[paths.hardcoded_sep]: adjudicated FP (issue #8261, precedent #6325/#5898/#5910/#5927)
+      // — "/" joins the CMS extension FQN (PSExtensionRef handler/context/name), not an OS filesystem path.
       Extension userGuess = tryLoadByExtensionRef(DEFAULT_HANDLER + "/" + USER_CONTEXT + key);
       if (userGuess != null) {
         return userGuess;
