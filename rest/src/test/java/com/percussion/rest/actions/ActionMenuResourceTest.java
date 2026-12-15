@@ -523,6 +523,77 @@ public class ActionMenuResourceTest {
   }
 
   @Test
+  public void copyActionMenuDelegatesAndReturnsCreatedCopy() {
+    ActionMenu copied = new ActionMenu();
+    copied.setName("EditCopy");
+    copied.setLabel("Edit Item");
+    when(adaptor.copyActionMenu(eq("Edit"), eq("EditCopy"))).thenReturn(copied);
+
+    ActionMenu out = resource.copyActionMenu("Edit", new ActionMenuCopy("EditCopy"));
+
+    assertEquals("EditCopy", out.getName());
+    assertEquals("Edit Item", out.getLabel());
+    verify(adaptor).copyActionMenu("Edit", "EditCopy");
+  }
+
+  @Test
+  public void copyActionMenuBlankNameIs400() {
+    WebApplicationException ex =
+        assertThrows(
+            WebApplicationException.class,
+            () -> resource.copyActionMenu("Edit", new ActionMenuCopy("  ")));
+    assertEquals(400, ex.getResponse().getStatus());
+    verify(adaptor, never()).copyActionMenu(any(), any());
+    WebApplicationException nullBody =
+        assertThrows(
+            WebApplicationException.class, () -> resource.copyActionMenu("Edit", null));
+    assertEquals(400, nullBody.getResponse().getStatus());
+  }
+
+  @Test
+  public void copyActionMenuMissingSourceIs404() {
+    when(adaptor.copyActionMenu(eq("Missing"), eq("EditCopy"))).thenReturn(null);
+    WebApplicationException ex =
+        assertThrows(
+            WebApplicationException.class,
+            () -> resource.copyActionMenu("Missing", new ActionMenuCopy("EditCopy")));
+    assertEquals(404, ex.getResponse().getStatus());
+  }
+
+  @Test
+  public void copyActionMenuDuplicateIs409() {
+    when(adaptor.copyActionMenu(eq("Edit"), eq("EditCopy")))
+        .thenThrow(new WebApplicationException("Action menu already exists: EditCopy", 409));
+    WebApplicationException ex =
+        assertThrows(
+            WebApplicationException.class,
+            () -> resource.copyActionMenu("Edit", new ActionMenuCopy("EditCopy")));
+    assertEquals(409, ex.getResponse().getStatus());
+  }
+
+  @Test
+  public void copyActionMenuInvalidNameIs400() {
+    when(adaptor.copyActionMenu(eq("Edit"), eq("has space")))
+        .thenThrow(new IllegalArgumentException("name cannot contain whitespace"));
+    WebApplicationException ex =
+        assertThrows(
+            WebApplicationException.class,
+            () -> resource.copyActionMenu("Edit", new ActionMenuCopy("has space")));
+    assertEquals(400, ex.getResponse().getStatus());
+  }
+
+  @Test
+  public void copyActionMenuNonAdminIs403() {
+    when(adaptor.copyActionMenu(eq("Edit"), eq("EditCopy")))
+        .thenThrow(new WebApplicationException("Admin role required", Response.Status.FORBIDDEN));
+    WebApplicationException ex =
+        assertThrows(
+            WebApplicationException.class,
+            () -> resource.copyActionMenu("Edit", new ActionMenuCopy("EditCopy")));
+    assertEquals(403, ex.getResponse().getStatus());
+  }
+
+  @Test
   public void mapWriteFailureIllegalArgumentIs400() {
     WebApplicationException mapped =
         ActionMenuResource.mapWriteFailure(new IllegalArgumentException("name is required"));
@@ -533,6 +604,14 @@ public class ActionMenuResourceTest {
   public void getAllowedTransitionsStaysEmpty() {
     ActionMenuList out = resource.getAllowedTransitions(new AllowedWorkflowTransitionsRequest());
     assertTrue(out.isEmpty());
+  }
+
+  @Test
+  public void actionMenuCopyJsonRootUnwraps() throws Exception {
+    var mapper = new com.percussion.rest.JacksonContextResolver().getContext(ActionMenuCopy.class);
+    ActionMenuCopy copy =
+        mapper.readValue("{\"ActionMenuCopy\":{\"name\":\"EditCopy\"}}", ActionMenuCopy.class);
+    assertEquals("EditCopy", copy.getName());
   }
 
   @Test

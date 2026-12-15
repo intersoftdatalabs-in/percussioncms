@@ -37,6 +37,7 @@ import static org.mockito.Mockito.when;
 import com.percussion.cms.objectstore.PSAction;
 import com.percussion.cms.objectstore.PSActionParameter;
 import com.percussion.cms.objectstore.PSActionVisibilityContext;
+import com.percussion.cms.objectstore.PSMenuChild;
 import com.percussion.cms.objectstore.PSMenuModeContextMapping;
 import com.percussion.rest.actions.ActionMenu;
 import com.percussion.rest.actions.ActionMenuList;
@@ -1122,6 +1123,153 @@ class ActionMenuAdaptorWriteTest {
     assertTrue(ActionMenuAdaptor.isRequestHibernateIndexBound());
     assertTrue(indexed.findAllowedTransitions(null, null).isEmpty());
     assertFalse(ActionMenuAdaptor.isRequestHibernateIndexBound());
+  }
+
+  @Test
+  void copy_systemMenu_clonesFieldsIntoEditableUserCopy() throws Exception {
+    PSAction source = stubAction("Edit", 101);
+    source.setLabel("Edit Item");
+    source.setDescription("System edit");
+    source.setURL("/Rhythmyx/edit");
+    source.setMenuType(PSAction.TYPE_MENUITEM);
+    source.setClientAction(true);
+    source.getParameters().setParameter("sys_contentid", "0");
+    source.getProperties().setProperty(PSAction.PROP_ACCEL_KEY, "E");
+    source
+        .getVisibilityContexts()
+        .add(new PSActionVisibilityContext("2", new String[] {"1001"}, "Community"));
+    source.getChildren().add(new PSMenuChild(102L, "ChildA", 101L));
+    stubCatalogLoad(source);
+
+    PSAction created = stubAction("EditCopy", 200);
+    when(designWs.createActions(
+            eq(List.of("EditCopy")), anyList(), eq("test-session"), eq("Admin")))
+        .thenReturn(List.of(created));
+
+    ActionMenu out = adaptor.copyActionMenu("Edit", "EditCopy");
+
+    assertEquals("EditCopy", out.getName());
+    assertEquals("Edit Item", out.getLabel());
+    assertEquals("System edit", out.getDescription());
+    assertEquals("/Rhythmyx/edit", out.getUrl());
+    assertEquals(PSAction.TYPE_MENUITEM, out.getMenuType());
+    assertEquals(PSAction.HANDLER_CLIENT, out.getHandler());
+    assertEquals(1, out.getChildren().size());
+    assertEquals("ChildA", out.getChildren().get(0).getName());
+    assertEquals("Edit", source.getName());
+    assertEquals("Edit Item", created.getLabel());
+    assertEquals("System edit", created.getDescription());
+    assertEquals("/Rhythmyx/edit", created.getURL());
+    assertEquals(PSAction.TYPE_MENUITEM, created.getMenuType());
+    assertTrue(created.isClientAction());
+    assertEquals("0", created.getParameters().getParameter("sys_contentid"));
+    assertEquals("E", created.getProperty(PSAction.PROP_ACCEL_KEY));
+    assertEquals(PSAction.YES, created.getProperty(ActionMenuAdaptor.REST_USER_MENU_PROP));
+    assertEquals("1001", firstVisibilityValue(created, "2"));
+    assertEquals(1, childCount(created));
+    verify(designWs).createActions(eq(List.of("EditCopy")), anyList(), eq("test-session"), eq("Admin"));
+    verify(designWs).saveActions(anyList(), eq(true), eq("test-session"), eq("Admin"));
+  }
+
+  @Test
+  void copy_userMenu_isAllowedAndUsesItemType() throws Exception {
+    PSAction source = stubAction("UserMenu", 55);
+    source.setMenuType(PSAction.TYPE_MENU);
+    source.setMenuDynamic(false);
+    source.getProperties().setProperty(ActionMenuAdaptor.REST_USER_MENU_PROP, PSAction.YES);
+    stubCatalogLoad(source);
+
+    PSAction created = stubAction("UserMenuCopy", 201);
+    when(designWs.createActions(eq(List.of("UserMenuCopy")), anyList(), eq("test-session"), eq("Admin")))
+        .thenReturn(List.of(created));
+    @SuppressWarnings("unchecked")
+    ArgumentCaptor<List<ActionType>> types = ArgumentCaptor.forClass(List.class);
+
+    ActionMenu out = adaptor.copyActionMenu("UserMenu", "UserMenuCopy");
+
+    assertEquals("UserMenuCopy", out.getName());
+    assertEquals(PSAction.TYPE_MENU, out.getMenuType());
+    assertEquals(PSAction.YES, created.getProperty(ActionMenuAdaptor.REST_USER_MENU_PROP));
+    verify(designWs)
+        .createActions(eq(List.of("UserMenuCopy")), types.capture(), eq("test-session"), eq("Admin"));
+    assertEquals(ActionType.CASCADING, types.getValue().get(0));
+  }
+
+  @Test
+  void copy_duplicateTargetName_is409BeforeCreate() throws Exception {
+    IPSCatalogSummary existing = mock(IPSCatalogSummary.class);
+    when(existing.getName()).thenReturn("EditCopy");
+    when(designWs.findActions(eq("EditCopy"), isNull(), isNull())).thenReturn(List.of(existing));
+
+    WebApplicationException ex =
+        assertThrows(
+            WebApplicationException.class, () -> adaptor.copyActionMenu("Edit", "EditCopy"));
+    assertEquals(409, ex.getResponse().getStatus());
+    assertTrue(ex.getMessage().contains("already exists"));
+    verify(designWs, never()).createActions(anyList(), anyList(), any(), any());
+    verify(designWs, never()).saveActions(anyList(), anyBoolean(), any(), any());
+  }
+
+  @Test
+  void copy_persistTimeDuplicate_is409() throws Exception {
+    PSAction source = stubAction("Edit", 101);
+    stubCatalogLoad(source);
+    when(designWs.createActions(
+            eq(List.of("EditCopy")), anyList(), eq("test-session"), eq("Admin")))
+        .thenThrow(
+            new IllegalArgumentException("The name 'EditCopy' for type 'ACTION' already exists."));
+
+    WebApplicationException ex =
+        assertThrows(
+            WebApplicationException.class, () -> adaptor.copyActionMenu("Edit", "EditCopy"));
+    assertEquals(409, ex.getResponse().getStatus());
+    verify(designWs, never()).saveActions(anyList(), anyBoolean(), any(), any());
+  }
+
+  @Test
+  void copy_invalidTargetName_throwsBeforeDesignWs() {
+    assertThrows(
+        IllegalArgumentException.class, () -> adaptor.copyActionMenu("Edit", "has space"));
+    assertThrows(
+        IllegalArgumentException.class, () -> adaptor.copyActionMenu("Edit", "bad*name"));
+    assertThrows(
+        IllegalArgumentException.class, () -> adaptor.copyActionMenu("Edit", "  "));
+    verify(designWs, never()).createActions(anyList(), anyList(), any(), any());
+    verify(designWs, never()).saveActions(anyList(), anyBoolean(), any(), any());
+  }
+
+  @Test
+  void copy_missingSource_returnsNullWithoutCreate() throws Exception {
+    when(designWs.findActions(
+            nullable(String.class), nullable(String.class), nullable(List.class)))
+        .thenReturn(List.of());
+    when(designWs.loadActions(anyList(), eq(false), eq(false), any(), any()))
+        .thenReturn(List.of());
+
+    assertNull(adaptor.copyActionMenu("Missing", "EditCopy"));
+    verify(designWs, never()).createActions(anyList(), anyList(), any(), any());
+    verify(designWs, never()).saveActions(anyList(), anyBoolean(), any(), any());
+  }
+
+  @Test
+  void copy_nonAdmin_is403() {
+    adaptor = new ActionMenuAdaptor(designWs, () -> false);
+    WebApplicationException ex =
+        assertThrows(
+            WebApplicationException.class, () -> adaptor.copyActionMenu("Edit", "EditCopy"));
+    assertEquals(403, ex.getResponse().getStatus());
+    verify(designWs, never()).createActions(anyList(), anyList(), any(), any());
+  }
+
+  @Test
+  void copy_missingSession_is403() {
+    PSRequestInfo.resetRequestInfo();
+    PSRequestInfo.initRequestInfo(new HashMap<String, Object>());
+    WebApplicationException ex =
+        assertThrows(
+            WebApplicationException.class, () -> adaptor.copyActionMenu("Edit", "EditCopy"));
+    assertEquals(403, ex.getResponse().getStatus());
+    verify(designWs, never()).createActions(anyList(), anyList(), any(), any());
   }
 
   private PSAction stubAction(String name, int id) {

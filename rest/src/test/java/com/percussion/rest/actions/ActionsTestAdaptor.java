@@ -59,6 +59,13 @@ public class ActionsTestAdaptor implements IActionMenuAdaptor {
   }
 
   @Override
+  public ActionMenu copyActionMenu(String idOrName, String targetName) {
+    ActionMenu copied = new ActionMenu();
+    copied.setName(targetName);
+    return copied;
+  }
+
+  @Override
   public ActionMenu saveActionMenu(String idOrName, ActionMenu body) {
     return body;
   }

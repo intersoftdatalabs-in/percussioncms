@@ -18,7 +18,21 @@ path characters. Name cannot be renamed after create.
 
 **System** menus (Workbench `Menus/System` hierarchy) are listed but **cannot**
 be updated or deleted from this catalog. A mutate or delete attempt is **409**;
-the product does not steal the design lock (`overrideLock=false`).
+the product does not steal the design lock (`overrideLock=false`). To customize
+a system menu or entry, use **Copy to User** to create an editable user copy.
+
+## Copy to User (system and user menus)
+
+Open any system or user action menu/entry and click **Copy to User** in the
+editor toolbar. The in-app dialog asks for a **new menu name** (required,
+unique case-insensitively, no spaces, wildcards, or path characters) and
+**Copy to User** stays disabled until the name is valid. On a **2xx** response
+the new editable user copy opens immediately; label, description, URL, menu
+type, handler, parameters, command properties, visibility contexts, UI contexts,
+and ordered child associations are cloned, and the source menu is not modified.
+**Cancel** or **Escape** closes the dialog without calling the server, and a
+duplicate (**409**) or invalid-name (**400**) error stays in the dialog leaving
+the source detail and catalog unchanged.
 
 ## Editor tabs
 
@@ -73,7 +87,11 @@ chrome. Those fields round-trip on **Save** (`PUT` then `GET`).
    catalog menu, **Add child**, reorder with Move up / Move down, or Remove,
    then **Save children**. GET detail lists those children in the saved order.
    A system parent (for example **Edit**) shows Children read-only.
-7. Click **Delete** and confirm in the in-app dialog (not a browser prompt).
+7. To customize a system or user menu without editing the source, click
+   **Copy to User**, enter a unique new name, and confirm. The new user copy
+   opens with **Edit** available. A duplicate name is **409**; a blank or
+   invalid name is **400**; a missing source is **404**.
+8. Click **Delete** and confirm in the in-app dialog (not a browser prompt).
    The catalog returns with a green **Action
    menu deleted** notice and no longer lists that user menu.
    `GET /services/actions/catalog/{name}` after that delete is **404**.
@@ -90,7 +108,10 @@ chrome. Those fields round-trip on **Save** (`PUT` then `GET`).
   **system** menu save or delete is **409**; the design lock is not stolen.
   Non-Admin save is **403**. Invalid handler, visibility context name, or
   uiContext id is **400**.
-- System menus cannot be updated, deleted, or given children here.
+- System menus cannot be updated, deleted, or given children here; use
+  **Copy to User** to create an editable user copy.
+- Copy target name must be unique; the copy is a REST user menu editable from
+  this chrome. The source menu and its design lock are untouched.
 
 ## REST
 
@@ -101,6 +122,7 @@ The chrome calls:
 | List | `GET /services/actions/catalog` |
 | Load | `GET /services/actions/catalog/{idOrName}` |
 | Create | `POST /services/actions` (`name` required; unique, no spaces) |
+| Copy to User | `POST /services/actions/{idOrName}/copy` (`{"ActionMenuCopy":{"name":"NewName"}}`; `200` with created copy, `400` invalid name, `403` non-Admin, `404` missing source, `409` duplicate) |
 | Save | `PUT /services/actions/{idOrName}` (label, description, menuType, url, handler, parameters, command properties, visibilityContexts, uiContexts) |
 | Save children | `PUT /services/actions/{idOrName}/children` (ordered `{ActionMenuList:[…]}` by name; cycle/unknown/duplicate child is 400) |
 | Delete | `DELETE /services/actions/{idOrName}` (`204` on success) |

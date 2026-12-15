@@ -205,6 +205,18 @@ export function ActionMenusPanel(): React.ReactElement {
         onBack={() => setSelected(null)}
         onSaved={() => void reload()}
         onDeleted={handleDeleted}
+        onCopied={(copied) => {
+          const key =
+            (copied.name || "").trim() ||
+            (copied.id != null && copied.id > 0 ? String(copied.id) : "");
+          if (key) {
+            setSelected({
+              idOrName: key,
+              catalogGuid: resolveActionMenuObjectGuid(copied),
+            });
+          }
+          void reload();
+        }}
       />
     );
   }

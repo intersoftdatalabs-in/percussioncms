@@ -635,6 +635,144 @@ public class ActionMenuAdaptor implements IActionMenuAdaptor {
   }
 
   @Override
+  public ActionMenu copyActionMenu(String idOrName, String targetName) {
+    requireAdmin();
+    requireSessionUserForWrite();
+    String name = requireValidName(targetName);
+    if (!isSafeMenuKey(idOrName)) {
+      return null;
+    }
+    String session = currentSession();
+    String user = currentUser();
+    try {
+      assertNameUnique(name);
+      PSAction source = resolveCopySource(idOrName.trim());
+      if (source == null) {
+        return null;
+      }
+      ActionMenu sourceDto = toDto(source);
+      ActionType type = resolveCreateType(sourceDto);
+      List<PSAction> created;
+      try {
+        created = service.createActions(List.of(name), List.of(type), session, user);
+      } catch (IllegalArgumentException e) {
+        if (isAlreadyExistsFailure(e)) {
+          throw new WebApplicationException("Action menu already exists: " + name, 409);
+        }
+        throw e;
+      } catch (PSLockErrorException e) {
+        throw new WebApplicationException(
+            "Could not copy action menu; design lock required or held by another user", 409);
+      } catch (PSErrorException e) {
+        log.error("Failed to copy action menu {}", name, e);
+        throw new IllegalStateException("Failed to copy action menu", e);
+      }
+      if (created == null || created.isEmpty() || created.get(0) == null) {
+        throw new IllegalStateException("Design WS createActions returned empty");
+      }
+      PSAction domain = created.get(0);
+      applyWritableFields(domain, sourceDto);
+      domain.getProperties().setProperty(REST_USER_MENU_PROP, PSAction.YES);
+      List<PSAction> childRefs = copyChildReferences(source);
+      if (!childRefs.isEmpty()) {
+        replaceChildren(domain, childRefs);
+      }
+      service.saveActions(List.of(domain), true, session, user);
+      invalidateUiContextsCache();
+      return toDtoWithChildren(domain, childRefs);
+    } catch (WebApplicationException | IllegalStateException e) {
+      throw e;
+    } catch (IllegalArgumentException e) {
+      if (isAlreadyExistsFailure(e)) {
+        throw new WebApplicationException("Action menu already exists: " + name, 409);
+      }
+      throw e;
+    } catch (PSErrorsException e) {
+      throw mapSaveOrDeleteFailure("copy", e);
+    } finally {
+      clearRequestHibernateIndex();
+    }
+  }
+
+  /**
+   * Resolve a copy source with its full design payload (parameters, properties, visibility, UI
+   * contexts, children). Prefers an unlocked design load; falls back to the Hibernate catalog row
+   * when the design source cannot load.
+   */
+  PSAction resolveCopySource(String key) {
+    if (!isSafeMenuKey(key)) {
+      return null;
+    }
+    String trimmed = key.trim();
+    IPSGuid guid = null;
+    try {
+      List<IPSCatalogSummary> summaries = service.findActions(null, null, null);
+      guid = matchSummaryGuid(summaries, trimmed);
+      if (guid == null) {
+        guid = parseActionGuid(trimmed);
+      }
+      if (guid == null) {
+        PSActionMenu hive = matchHibernateMenu(requestHibernateMenus(), trimmed);
+        if (hive != null && hive.getActionId() > 0) {
+          guid = PSAction.getGuidFromId(hive.getActionId());
+        }
+      }
+      if (guid == null) {
+        return findHibernateActionByKey(trimmed);
+      }
+      List<PSAction> loaded =
+          service.loadActions(List.of(guid), false, false, currentSession(), currentUser());
+      if (loaded != null && !loaded.isEmpty() && loaded.get(0) != null) {
+        return loaded.get(0);
+      }
+    } catch (PSErrorResultsException e) {
+      if (guid == null || !isNotFound(e, guid)) {
+        log.debug("Action menu copy source load failed for {}: {}", trimmed, e.toString());
+      }
+    } catch (PSErrorException e) {
+      log.error("Failed to catalog action menus while resolving copy source {}", trimmed, e);
+      throw new IllegalStateException("Failed to catalog action menus", e);
+    }
+    return findHibernateActionByKey(trimmed);
+  }
+
+  /**
+   * Build fresh child references for a copied parent without mutating the source action's child
+   * collection or sort ranks.
+   */
+  List<PSAction> copyChildReferences(PSAction source) {
+    if (source == null || source.getChildren() == null) {
+      return List.of();
+    }
+    List<PSAction> refs = new ArrayList<>();
+    Iterator<?> it = source.getChildren().iterator();
+    while (it.hasNext()) {
+      Object next = it.next();
+      int childId = childActionId(next);
+      if (childId <= 0) {
+        continue;
+      }
+      String childName = null;
+      if (next instanceof PSMenuChild menuChild) {
+        childName = menuChild.getChildActioName();
+      } else if (next instanceof PSAction action) {
+        childName = action.getName();
+      }
+      if (StringUtils.isBlank(childName)) {
+        PSActionMenu hive = requestHibernateIndex().get(Integer.toString(childId));
+        if (hive != null) {
+          childName = hive.getName();
+        }
+      }
+      String labelName = StringUtils.defaultIfBlank(childName, String.valueOf(childId));
+      PSAction ref = new PSAction(labelName, labelName);
+      ref.setGUID(PSAction.getGuidFromId(childId));
+      refs.add(ref);
+    }
+    return refs;
+  }
+
+  @Override
   public ActionMenu saveActionMenu(String idOrName, ActionMenu body) {
     requireAdmin();
     requireSessionUserForWrite();

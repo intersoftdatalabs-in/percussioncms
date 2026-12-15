@@ -2174,7 +2174,7 @@ export const DEV_MSG_KEYS = {
   AM_EMPTY: "perc.ui.developer@No action menus returned.",
   AM_ERROR: "perc.ui.developer@Could not load action menus.",
   AM_HINT:
-    "perc.ui.developer@Create or delete Content Explorer action menus (name required, no spaces). Set usage, command, and visibility on a user menu. On a user cascading MENU, add, remove, or reorder child menus and save. System menus cannot be changed.",
+    "perc.ui.developer@Create, copy to user, or delete Content Explorer action menus (name required, no spaces). Set usage, command, and visibility on a user menu. On a user cascading MENU, add, remove, or reorder child menus and save. System menus cannot be changed.",
   AM_COL_NAME: "perc.ui.developer@Name",
   AM_COL_LABEL: "perc.ui.developer@Label",
   AM_COL_TYPE: "perc.ui.developer@Menu type",
@@ -2267,6 +2267,14 @@ export const DEV_MSG_KEYS = {
   AM_SAVE: "perc.ui.developer@Save",
   AM_CANCEL: "perc.ui.developer@Cancel",
   AM_DELETE: "perc.ui.developer@Delete",
+  AM_COPY_TO_USER: "perc.ui.developer@Copy to User",
+  AM_COPY_TITLE: "perc.ui.developer@Copy action menu to user",
+  AM_COPY_HINT:
+    "perc.ui.developer@Creates a new editable user copy. The source menu is not modified.",
+  AM_COPY_NAME: "perc.ui.developer@New menu name",
+  AM_COPYING: "perc.ui.developer@Copying...",
+  AM_COPIED: "perc.ui.developer@Copied to user action menu.",
+  AM_COPY_ERROR: "perc.ui.developer@Could not copy action menu.",
   AM_FORM_NAME: "perc.ui.developer@Name",
   AM_FORM_LABEL: "perc.ui.developer@Label",
   AM_FORM_DESCRIPTION: "perc.ui.developer@Description",

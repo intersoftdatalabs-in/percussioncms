@@ -7,6 +7,7 @@ import React from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { SessionRedirectError } from "../../../main/ts/api/client";
 import {
+  copyActionMenu,
   createActionMenu,
   deleteActionMenu,
   getActionMenuDetail,
@@ -24,6 +25,7 @@ vi.mock("../../../main/ts/api/developer/actionMenusApi", async (importOriginal) 
     listActionMenus: vi.fn(),
     getActionMenuDetail: vi.fn(),
     createActionMenu: vi.fn(),
+    copyActionMenu: vi.fn(),
     saveActionMenu: vi.fn(),
     deleteActionMenu: vi.fn(),
   };
@@ -46,6 +48,7 @@ vi.mock("../../../main/ts/developer/ObjectAclSection", () => ({
 const listMock = vi.mocked(listActionMenus);
 const detailMock = vi.mocked(getActionMenuDetail);
 const createMock = vi.mocked(createActionMenu);
+const copyMock = vi.mocked(copyActionMenu);
 const deleteMock = vi.mocked(deleteActionMenu);
 
 const sampleMenu = {
@@ -75,6 +78,7 @@ describe("ActionMenusPanel", () => {
     listMock.mockReset();
     detailMock.mockReset();
     createMock.mockReset();
+    copyMock.mockReset();
     deleteMock.mockReset();
   });
 
@@ -228,6 +232,44 @@ describe("ActionMenusPanel", () => {
       expect(screen.getByTestId("developer-am-empty")).toBeTruthy();
     });
     expect(screen.queryByTestId("developer-am-open")).toBeNull();
+  });
+
+  it("opens the created user copy and refreshes the catalog after Copy to User", async () => {
+    const copiedDetail = {
+      ...sampleDetail,
+      id: 2,
+      name: "EditCopy",
+      label: "Edit Copy",
+      properties: [{ name: "sys_restUserMenu", value: "yes" }],
+    };
+    listMock
+      .mockResolvedValueOnce([sampleMenu])
+      .mockResolvedValue([sampleMenu, { ...sampleMenu, id: 2, name: "EditCopy" }]);
+    detailMock.mockResolvedValueOnce(sampleDetail).mockResolvedValueOnce(copiedDetail);
+    copyMock.mockResolvedValue(copiedDetail);
+    render(<ActionMenusPanel />);
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-am-open")).toBeTruthy();
+    });
+    fireEvent.click(screen.getByTestId("developer-am-open"));
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-am-copy-to-user")).toBeTruthy();
+    });
+    fireEvent.click(screen.getByTestId("developer-am-copy-to-user"));
+    fireEvent.change(screen.getByTestId("developer-am-copy-name"), {
+      target: { value: "EditCopy" },
+    });
+    fireEvent.click(screen.getByTestId("developer-am-copy-confirm"));
+    await waitFor(() => {
+      expect(detailMock).toHaveBeenCalledWith("EditCopy");
+    });
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-am-name")).toHaveValue("EditCopy");
+    });
+    expect(copyMock).toHaveBeenCalledWith("Edit", "EditCopy");
+    await waitFor(() => {
+      expect(listMock.mock.calls.length).toBeGreaterThanOrEqual(2);
+    });
   });
 
   it("shows fallback when rejection has no message", async () => {

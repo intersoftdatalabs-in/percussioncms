@@ -21,6 +21,7 @@ import {
   ACTION_MENU_DESIGN_GAPS,
   ACTION_MENU_VISIBILITY_ALIASES,
   ACTION_MENU_VISIBILITY_ID_ALIASES,
+  copyActionMenu,
   createActionMenu,
   deleteActionMenu,
   getActionMenuDetail,
@@ -38,6 +39,7 @@ import {
   normalizeVisibilityContexts,
   withoutStaleActionMenuWriteGap,
   wrapActionMenuChildrenForWire,
+  wrapActionMenuCopyForWire,
   wrapActionMenuForWire,
 } from "../../../../main/ts/api/developer/actionMenusApi";
 
@@ -340,6 +342,38 @@ describe("actionMenusApi write paths", () => {
     expect(JSON.parse(String(init.body))).toEqual({
       ActionMenuList: [{ name: "ChildA" }, { name: "ChildB" }],
     });
+  });
+
+  it("POSTs copy body to /services/actions/{idOrName}/copy", async () => {
+    fetchMock.mockResolvedValueOnce(
+      jsonResponse({ ActionMenu: { name: "EditCopy", label: "Edit Item", menuType: "MENUITEM" } }),
+    );
+    const copied = await copyActionMenu("Edit", " EditCopy ");
+    expect(copied.name).toBe("EditCopy");
+    expect(wrapActionMenuCopyForWire("EditCopy")).toEqual({
+      ActionMenuCopy: { name: "EditCopy" },
+    });
+    const init = fetchMock.mock.calls[0][1] as RequestInit;
+    expect(init.method).toBe("POST");
+    expect(String(fetchMock.mock.calls[0][0])).toContain(
+      `${PATHS.ACTION_MENUS_ROOT}/Edit/copy`,
+    );
+    expect(JSON.parse(String(init.body))).toEqual({
+      ActionMenuCopy: { name: "EditCopy" },
+    });
+  });
+
+  it("surfaces copy 409 duplicate / 400 invalid / 404 missing", async () => {
+    fetchMock.mockResolvedValueOnce(
+      jsonResponse({ message: "Action menu already exists: EditCopy" }, 409),
+    );
+    await expect(copyActionMenu("Edit", "EditCopy")).rejects.toMatchObject({ status: 409 });
+    fetchMock.mockResolvedValueOnce(
+      jsonResponse({ message: "name cannot contain whitespace" }, 400),
+    );
+    await expect(copyActionMenu("Edit", "bad name")).rejects.toMatchObject({ status: 400 });
+    fetchMock.mockResolvedValueOnce(jsonResponse({ message: "Action menu not found" }, 404));
+    await expect(copyActionMenu("Missing", "EditCopy")).rejects.toMatchObject({ status: 404 });
   });
 
   it("DELETEs /services/actions/{idOrName}", async () => {

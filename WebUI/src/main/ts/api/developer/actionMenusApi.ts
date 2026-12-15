@@ -58,6 +58,9 @@ export type ActionMenuChildrenWriteBody = Pick<ActionMenu, "name"> & {
 /** Jackson / JAXB root for ActionMenu (UNWRAP_ROOT_VALUE on POST/PUT). */
 export const ACTION_MENU_ROOT = "ActionMenu";
 
+/** Jackson / JAXB root for ActionMenuCopy (POST /services/actions/{idOrName}/copy). */
+export const ACTION_MENU_COPY_ROOT = "ActionMenuCopy";
+
 /** REST default type on create ({@code PSAction.TYPE_MENUITEM}). */
 export const ACTION_MENU_TYPE_ITEM = "MENUITEM";
 
@@ -427,6 +430,29 @@ export async function getActionMenuDetail(idOrName: string): Promise<ActionMenu>
 /** POST /services/actions — Admin. Name required. Duplicate is 409. Invalid is 400. */
 export async function createActionMenu(body: ActionMenuWriteBody): Promise<ActionMenu> {
   const payload = await post<unknown>(PATHS.ACTION_MENUS_ROOT, wrapActionMenuForWire(body));
+  return withGaps(unwrapActionMenu(payload));
+}
+
+/** Wire JSON for POST /services/actions/{idOrName}/copy. */
+export function wrapActionMenuCopyForWire(
+  name: string,
+): Record<string, { name: string }> {
+  return { [ACTION_MENU_COPY_ROOT]: { name } };
+}
+
+/**
+ * POST /services/actions/{idOrName}/copy — Admin. Clones a system or user
+ * action menu/entry into a new editable user copy under `name`. Duplicate
+ * target name is 409; invalid name is 400; missing source is 404.
+ */
+export async function copyActionMenu(
+  idOrName: string,
+  name: string,
+): Promise<ActionMenu> {
+  const payload = await post<unknown>(
+    `${PATHS.ACTION_MENUS_ROOT}/${encodeURIComponent(idOrName)}/copy`,
+    wrapActionMenuCopyForWire(normalizeActionMenuName(name)),
+  );
   return withGaps(unwrapActionMenu(payload));
 }
 
