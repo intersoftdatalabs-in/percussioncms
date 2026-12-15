@@ -395,6 +395,7 @@ import {
   ViewResultsPanel,
   type ViewRunStatus,
 } from "./ViewResultsPanel";
+import { viewSearchResultToPathItem } from "./viewSearchResultRows";
 import { ViewsCatalogTree } from "./ViewsCatalogTree";
 import { TranslationsPanel } from "./TranslationsPanel";
 import { OpenTranslationVariantDialog } from "./OpenTranslationVariantDialog";
@@ -3037,13 +3038,10 @@ function ContentExplorerShellInner({
   );
 
   const handleSearchOpen = useCallback((result: PSItemProperties) => {
-    const item: PSPathItem = {
-      id: result.id != null ? String(result.id) : undefined,
-      name: result.name ?? result.title ?? "",
-      // PSItemProperties exposes folderPath (parent); id-open when path empty.
-      path: result.folderPath ?? "",
-      type: result.type,
-    };
+    // Same hydration the selectable result rows feed into shell selection
+    // state (#8169): id, name, type, and folder path (item path stays
+    // empty — never the parent folder).
+    const item = viewSearchResultToPathItem(result);
     recordRecentOpen(item);
     openInEditor(item);
   }, [recordRecentOpen]);
@@ -5325,6 +5323,11 @@ function ContentExplorerShellInner({
           onOpen={handleSearchOpen}
           onReveal={handleSearchReveal}
           onRetry={handleRetryView}
+          selectedItemId={selection.item?.id ?? null}
+          selectedItemIds={multiSelectedIds}
+          onSelectItem={handleSelectItem}
+          onToggleSelectItem={handleToggleSelectItem}
+          onItemContextMenu={handleItemContextMenu}
           onNextPage={() => {
             const start =
               viewRun.kind === "ready" || viewRun.kind === "error"
@@ -5386,6 +5389,11 @@ function ContentExplorerShellInner({
           <SearchPanel
             onOpen={handleSearchOpen}
             onReveal={handleSearchReveal}
+            selectedItemId={selection.item?.id ?? null}
+            selectedItemIds={multiSelectedIds}
+            onSelectItem={handleSelectItem}
+            onToggleSelectItem={handleToggleSelectItem}
+            onItemContextMenu={handleItemContextMenu}
             search={searchTransport}
             listSavedSearches={listSavedSearches}
             executeSavedSearch={executeSavedSearch}

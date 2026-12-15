@@ -1325,7 +1325,9 @@ On the product web Explorer (`/cm/app/spa.jsp?entry=explorer`):
 Selecting **Inbox** runs the Inbox custom-URL view
 (`POST /services/views/Inbox/execute` — see [Public REST](id:developer-rest)) and lists
 items assigned to your workflow roles. **Open** and **Reveal in folder** behave like other
-Explorer result rows when the leaf is wired.
+Explorer result rows when the leaf is wired — and like other view results, Inbox rows
+support click-to-select, checkbox multi-select, right-click context menu, and the
+Server-actions toolbar with bulk actions (see Selecting view results).
 
 | Result | Meaning |
 |--------|---------|
@@ -1374,6 +1376,23 @@ state and **Previous** (when you paged forward). **Next** is hidden. If a later 
 fails to load, the rows you were already looking at stay on screen and the error is shown
 above them (Retry retries that same page). A failure on the first load, before any page
 succeeded, shows only the error.
+
+### Selecting view results
+
+View result rows are actionable, like folder-list rows. Clicking a row selects it
+(the row is marked current for assistive technology); each row also has a
+**Select item** checkbox for multi-select. Checked rows feed the same shell
+selection the folder list uses: the Explorer menu bar shows the selected count
+(for example "1 item selected"), the **Server actions** toolbar runs against the
+selected rows, and **right-click** (or keyboard **Shift+F10** / the context-menu
+key on a focused row) opens the item-scoped server context menu for the row.
+Bulk actions (workflow transitions, check in/out, publish, takedown, stage,
+schedule, properties, revisions, delete) execute against the selected view items
+using their item metadata, with the same confirmation dialogs and per-item
+outcome reports as folder-list bulk actions. **Enter** on a focused row opens
+the item; **Arrow Up** / **Arrow Down** (wrapping at the ends), **Home**, and
+**End** move between rows. Selecting rows does not change the page: paging,
+Retry, and the retained-rows-on-error behavior above still apply.
 
 ## Search panel
 
@@ -1457,6 +1476,20 @@ When the panel is open you can:
 Closing **Search** again (view-tools button, **View → Search**, or **Content → Search**)
 hides the panel. Revealing a result in its folder also closes the panel so the
 tree/list can show the destination.
+
+### Selecting search results
+
+Search result rows are actionable, like folder-list and view rows. Clicking a
+row selects it (the row is marked current for assistive technology); each row
+also has a **Select item** checkbox for multi-select. Checked rows feed the
+same shell selection the folder list uses: the Explorer menu bar shows the
+selected count, the **Server actions** toolbar runs against the selected rows,
+and **right-click** (or keyboard **Shift+F10** / the context-menu key on a
+focused row) opens the item-scoped server context menu for the row. Bulk
+actions execute against the selected search items using their item metadata,
+with the same confirmation dialogs and per-item outcome reports as folder-list
+bulk actions. **Enter** on a focused row opens the item; **Arrow Up** /
+**Arrow Down** (wrapping at the ends), **Home**, and **End** move between rows.
 
 Extended search uses the same sitemanage search services as other product hosts.
 Submit on the product Explorer route returns matching items or an **empty-success**

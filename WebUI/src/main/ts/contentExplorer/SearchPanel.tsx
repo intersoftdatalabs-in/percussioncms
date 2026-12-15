@@ -65,6 +65,7 @@ import type {
   SearchFieldSummary,
   SearchResultItem,
 } from "../api/developer/types";
+import type { PSPathItem } from "../api/contentExplorer/types";
 import { formatApiError } from "../api/client";
 import {
   captureDialogOpener,
@@ -73,6 +74,7 @@ import {
 } from "../architecture/useDialogEscape";
 import { message } from "../i18n/message";
 import { EXPLORER_MSG } from "./messages";
+import { SelectableResultRows } from "./viewSearchResultRows";
 import { toRepositorySearchFolderPath } from "./folderPath";
 import { searchQueryContainsNul } from "./searchQuery";
 
@@ -123,6 +125,21 @@ export interface SearchPanelProps {
   onOpen?: (result: PSItemProperties) => void;
   /** Triggered when the user clicks "Reveal in folder" on a result. */
   onReveal?: (result: PSItemProperties) => void;
+  /**
+   * Selection sync with shell selection state (#8169, parent #4530):
+   * the active item id, the checked multi-select keys, and the standard
+   * detail-list callbacks (row click, checkbox toggle, context menu).
+   * All optional so the panel still renders inert rows when unwired.
+   */
+  selectedItemId?: string | null;
+  selectedItemIds?: ReadonlySet<string>;
+  onSelectItem?: (item: PSPathItem) => void;
+  onToggleSelectItem?: (item: PSPathItem, next: boolean) => void;
+  onItemContextMenu?: (
+    item: PSPathItem,
+    clientX: number,
+    clientY: number,
+  ) => void;
   /** ARIA label override; defaults to "Search". */
   ariaLabel?: string;
   className?: string;
@@ -1264,6 +1281,11 @@ export function SearchPanel(props: SearchPanelProps): React.JSX.Element {
     createSavedSearch = createSearchApi,
     onOpen,
     onReveal,
+    selectedItemId,
+    selectedItemIds,
+    onSelectItem,
+    onToggleSelectItem,
+    onItemContextMenu,
     ariaLabel,
     className,
   } = props;
@@ -1457,6 +1479,11 @@ export function SearchPanel(props: SearchPanelProps): React.JSX.Element {
         resultsRef={resultsRef}
         onOpen={onOpen}
         onReveal={onReveal}
+        selectedItemId={selectedItemId}
+        selectedItemIds={selectedItemIds}
+        onSelectItem={onSelectItem}
+        onToggleSelectItem={onToggleSelectItem}
+        onItemContextMenu={onItemContextMenu}
         onRetry={rerun.handleRetry}
         pageSize={pageSize}
         pagingDisabled={status.kind === "loading"}
@@ -1977,6 +2004,20 @@ function SearchStatusView(props: {
   resultsRef?: React.RefObject<HTMLUListElement | null>;
   onOpen?: (r: PSItemProperties) => void;
   onReveal?: (r: PSItemProperties) => void;
+  /**
+   * Selection sync with shell selection state (#8169, parent #4530).
+   * Same contract as {@code SearchPanelProps}: active id, checked keys,
+   * and the standard detail-list callbacks.
+   */
+  selectedItemId?: string | null;
+  selectedItemIds?: ReadonlySet<string>;
+  onSelectItem?: (item: PSPathItem) => void;
+  onToggleSelectItem?: (item: PSPathItem, next: boolean) => void;
+  onItemContextMenu?: (
+    item: PSPathItem,
+    clientX: number,
+    clientY: number,
+  ) => void;
   /** Re-issues the failed search. Optional to keep the helper pure; the
    * parent {@link SearchPanel} wires its own retry closure
    * here so the parent stays the single owner of the transport.
@@ -1998,6 +2039,11 @@ function SearchStatusView(props: {
     resultsRef,
     onOpen,
     onReveal,
+    selectedItemId,
+    selectedItemIds,
+    onSelectItem,
+    onToggleSelectItem,
+    onItemContextMenu,
     onRetry,
     pageSize = SEARCH_PAGE_SIZE_DEFAULT,
     pagingDisabled = false,
@@ -2048,6 +2094,11 @@ function SearchStatusView(props: {
             results={retained}
             onOpen={onOpen}
             onReveal={onReveal}
+            selectedItemId={selectedItemId}
+            selectedItemIds={selectedItemIds}
+            onSelectItem={onSelectItem}
+            onToggleSelectItem={onToggleSelectItem}
+            onItemContextMenu={onItemContextMenu}
           />
         ) : null}
       </>
@@ -2086,6 +2137,11 @@ function SearchStatusView(props: {
           listRef={resultsRef}
           onOpen={onOpen}
           onReveal={onReveal}
+          selectedItemId={selectedItemId}
+          selectedItemIds={selectedItemIds}
+          onSelectItem={onSelectItem}
+          onToggleSelectItem={onToggleSelectItem}
+          onItemContextMenu={onItemContextMenu}
         />
         <SearchResultsPager
           results={status.results}
@@ -2184,53 +2240,47 @@ function SearchResultRows(props: {
   listRef?: React.RefObject<HTMLUListElement | null>;
   onOpen?: (r: PSItemProperties) => void;
   onReveal?: (r: PSItemProperties) => void;
+  selectedItemId?: string | null;
+  selectedItemIds?: ReadonlySet<string>;
+  onSelectItem?: (item: PSPathItem) => void;
+  onToggleSelectItem?: (item: PSPathItem, next: boolean) => void;
+  onItemContextMenu?: (
+    item: PSPathItem,
+    clientX: number,
+    clientY: number,
+  ) => void;
 }): React.JSX.Element {
-  const { query, results, listRef, onOpen, onReveal } = props;
+  const {
+    query,
+    results,
+    onOpen,
+    onReveal,
+    selectedItemId,
+    selectedItemIds,
+    onSelectItem,
+    onToggleSelectItem,
+    onItemContextMenu,
+  } = props;
   return (
-    <ul
-      ref={listRef}
-      tabIndex={-1}
-      data-testid="search-panel-results"
-      style={{ listStyle: "none", padding: 0, margin: "8px 0 0 0" }}
-      aria-label={`Search results for "${query}"`}
-    >
-      {results.children.map((r, idx) => (
-        <li
-          key={`${r.id ?? r.title ?? "row"}-${idx}`}
-          data-testid="search-panel-result-row"
-          data-item-type={r.type ?? ""}
-          style={{
-            display: "flex",
-            gap: 8,
-            alignItems: "center",
-            borderBottom: "1px solid #eee",
-            padding: "4px 0",
-          }}
-        >
-          <span style={{ flex: 1 }} data-mkd-lang-ignore="1">
-            <strong>{r.title ?? r.name ?? r.id}</strong>
-            <small style={{ marginLeft: 6, color: "#595959" }}>
-              {r.folderPath ?? r.type}
-            </small>
-          </span>
-          <button
-            type="button"
-            data-testid={`search-panel-open-${r.id ?? idx}`}
-            onClick={() => onOpen?.(r)}
-            disabled={!onOpen}
-          >
-            {message(EXPLORER_MSG.SEARCH_OPEN)}
-          </button>
-          <button
-            type="button"
-            data-testid={`search-panel-reveal-${r.id ?? idx}`}
-            onClick={() => onReveal?.(r)}
-            disabled={!onReveal}
-          >
-            {message(EXPLORER_MSG.SEARCH_REVEAL)}
-          </button>
-        </li>
-      ))}
-    </ul>
+    <SelectableResultRows
+      rows={results.children}
+      label={`Search results for "${query}"`}
+      listTestId="search-panel-results"
+      listRef={props.listRef}
+      listStyle={{ listStyle: "none", padding: 0, margin: "8px 0 0 0" }}
+      rowTestId="search-panel-result-row"
+      selectTestIdPrefix="search-panel-select-"
+      openTestIdPrefix="search-panel-open-"
+      revealTestIdPrefix="search-panel-reveal-"
+      statusTestId="search-panel-selection-status"
+      metaColor="#595959"
+      selectedItemId={selectedItemId}
+      selectedItemIds={selectedItemIds}
+      onSelectItem={onSelectItem}
+      onToggleSelectItem={onToggleSelectItem}
+      onItemContextMenu={onItemContextMenu}
+      onOpen={onOpen}
+      onReveal={onReveal}
+    />
   );
 }

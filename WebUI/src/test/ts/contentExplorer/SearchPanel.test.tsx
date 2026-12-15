@@ -230,6 +230,56 @@ describe("SearchPanel", () => {
     expect(onReveal).toHaveBeenCalledTimes(1);
   });
 
+  it("syncs search result selection, multi-select, and context menu with the host (#8169)", { timeout: SEARCH_PANEL_TEST_TIMEOUT }, async () => {
+    const onSelectItem = vi.fn();
+    const onToggleSelectItem = vi.fn();
+    const onItemContextMenu = vi.fn();
+    const search = vi.fn().mockResolvedValue(makeResults(ONE_ROW));
+    const { container } = render(
+      <SearchPanel
+        search={search}
+        onOpen={() => undefined}
+        onReveal={() => undefined}
+        selectedItemIds={new Set(["1"])}
+        onSelectItem={onSelectItem}
+        onToggleSelectItem={onToggleSelectItem}
+        onItemContextMenu={onItemContextMenu}
+        listSavedSearches={emptyCatalog()}
+      />,
+    );
+    fireEvent.change(screen.getByTestId("search-panel-input"), {
+      target: { value: "Welcome" },
+    });
+    fireEvent.click(screen.getByTestId("search-panel-submit"));
+    await waitFor(() => {
+      expect(screen.getByTestId("search-panel-results")).toBeTruthy();
+    },
+      { timeout: SEARCH_PANEL_ROUND_TRIP_TIMEOUT },
+    );
+    expect(screen.getByTestId("search-panel-select-1")).toBeInTheDocument();
+    expect(
+      (screen.getByTestId("search-panel-select-1") as HTMLInputElement).checked,
+    ).toBe(true);
+    fireEvent.click(screen.getByTestId("search-panel-result-row"));
+    expect(onSelectItem.mock.calls[0]?.[0]).toMatchObject({
+      id: "1",
+      name: "Welcome",
+      path: "",
+      type: "page",
+    });
+    fireEvent.click(screen.getByTestId("search-panel-select-1"));
+    expect(onToggleSelectItem.mock.calls[0]?.[0]).toMatchObject({ id: "1" });
+    fireEvent.contextMenu(screen.getByTestId("search-panel-result-row"), {
+      clientX: 5,
+      clientY: 6,
+    });
+    expect(onItemContextMenu.mock.calls[0]?.[0]).toMatchObject({ id: "1" });
+    expect(
+      screen.getByTestId("search-panel-selection-status"),
+    ).toHaveTextContent("1 item selected");
+    await renderA11yGate(container);
+  });
+
   it("renders the loading state while the search is in flight", { timeout: SEARCH_PANEL_TEST_TIMEOUT }, async () => {
     let resolveSearch!: (results: PSSearchResults) => void;
     const search = vi
