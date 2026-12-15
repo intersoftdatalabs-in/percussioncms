@@ -35,6 +35,7 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import com.percussion.cms.objectstore.PSSearch;
+import com.percussion.rest.Guid;
 import com.percussion.rest.views.ViewDef;
 import com.percussion.services.catalog.IPSCatalogSummary;
 import com.percussion.share.dao.IPSFolderHelper;
@@ -346,6 +347,51 @@ class ViewAdaptorWriteTest {
     assertNull(adaptor.saveView("nonexistent", body));
     verify(designWs, never()).saveViews(anyList(), anyBoolean(), any(), any());
     verify(designWs, never()).loadViews(anyList(), eq(true), eq(false), any(), any());
+  }
+
+  @Test
+  void update_guidKey_bodyNameFallback_resolvesAfterCatalogLag() throws Exception {
+    PSSearch fallback = stubView("FallbackView", false);
+    when(designWs.findAllViews()).thenReturn(List.of(fallback));
+    when(designWs.loadViews(anyList(), eq(false), eq(false), any(), any()))
+        .thenReturn(List.of());
+    PSSearch locked = stubView("FallbackView", false);
+    when(designWs.loadViews(anyList(), eq(true), eq(false), eq("test-session"), eq("Admin")))
+        .thenReturn(List.of(locked));
+
+    ViewDef body = new ViewDef();
+    body.setName("FallbackView");
+    body.setLabel("Updated");
+
+    ViewDef out = adaptor.saveView("0-18-9999", body);
+
+    assertEquals("FallbackView", out.getName());
+    verify(locked).setDisplayName("Updated");
+    verify(designWs).saveViews(anyList(), eq(true), eq("test-session"), eq("Admin"));
+  }
+
+  @Test
+  void update_guidKey_bodyGuidFallback_resolvesAfterCatalogLag() throws Exception {
+    PSSearch fallback = stubView("FallbackView", false);
+    when(designWs.findAllViews()).thenReturn(List.of(fallback));
+    when(designWs.loadViews(anyList(), eq(false), eq(false), any(), any()))
+        .thenReturn(List.of());
+    PSSearch locked = stubView("FallbackView", false);
+    when(designWs.loadViews(anyList(), eq(true), eq(false), eq("test-session"), eq("Admin")))
+        .thenReturn(List.of(locked));
+
+    Guid bodyGuid = new Guid();
+    bodyGuid.setStringValue("0-18-42");
+    ViewDef body = new ViewDef();
+    body.setName("NoSuchView");
+    body.setGuid(bodyGuid);
+    body.setLabel("Updated");
+
+    ViewDef out = adaptor.saveView("0-18-9999", body);
+
+    assertEquals("FallbackView", out.getName());
+    verify(locked).setDisplayName("Updated");
+    verify(designWs).saveViews(anyList(), eq(true), eq("test-session"), eq("Admin"));
   }
 
   @Test

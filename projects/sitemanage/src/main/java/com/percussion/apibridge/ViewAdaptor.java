@@ -275,26 +275,7 @@ public class ViewAdaptor implements IViewAdaptor {
     if (body == null) {
       throw new IllegalArgumentException("body is required");
     }
-    if (!isSafeViewKey(idOrName)) {
-      return null;
-    }
-    PSSearch existing = findPsViewByKey(idOrName.trim());
-    // Body-name / body-guid fallback is only for catalog-lag on a GUID URL
-    // key. A name URL that does not resolve must 404 — never mutate another
-    // view named in the body.
-    boolean urlIsGuid = parseViewGuid(idOrName.trim()) != null;
-    if (existing == null && urlIsGuid && body.getName() != null && isSafeViewKey(body.getName())) {
-      String bodyName = body.getName().trim();
-      if (!bodyName.equalsIgnoreCase(idOrName.trim())) {
-        existing = findPsViewByKey(bodyName);
-      }
-    }
-    if (existing == null && urlIsGuid && body.getGuid() != null) {
-      String gs = StringUtils.trimToNull(body.getGuid().getStringValue());
-      if (gs != null && isSafeViewKey(gs) && !gs.equalsIgnoreCase(idOrName.trim())) {
-        existing = findPsViewByKey(gs);
-      }
-    }
+    PSSearch existing = resolveSaveTarget(idOrName, body);
     if (existing == null) {
       return null;
     }
@@ -307,8 +288,57 @@ public class ViewAdaptor implements IViewAdaptor {
     if (id == null) {
       throw new WebApplicationException(PROTECTED_VIEW_WRITE, 409);
     }
-    String session = currentSession();
-    String user = currentUser();
+    return persistSaveView(id, idOrName.trim(), body, currentSession(), currentUser());
+  }
+
+  /**
+   * Resolve the catalog row a PUT targets. A GUID URL key that misses the catalog falls back to
+   * the body name / body guid (catalog-lag only). A name URL key that does not resolve stays a
+   * 404 — never mutate another view named in the body.
+   */
+  private PSSearch resolveSaveTarget(String idOrName, ViewDef body) {
+    if (!isSafeViewKey(idOrName)) {
+      return null;
+    }
+    String key = idOrName.trim();
+    PSSearch existing = findPsViewByKey(key);
+    boolean urlIsGuid = parseViewGuid(key) != null;
+    if (existing == null && urlIsGuid) {
+      existing = findSaveTargetByBodyName(key, body);
+    }
+    if (existing == null && urlIsGuid) {
+      existing = findSaveTargetByBodyGuid(key, body);
+    }
+    return existing;
+  }
+
+  /** Body-name fallback for a GUID URL key that missed the catalog. */
+  private PSSearch findSaveTargetByBodyName(String key, ViewDef body) {
+    if (body == null || body.getName() == null || !isSafeViewKey(body.getName())) {
+      return null;
+    }
+    String bodyName = body.getName().trim();
+    if (bodyName.equalsIgnoreCase(key)) {
+      return null;
+    }
+    return findPsViewByKey(bodyName);
+  }
+
+  /** Body-guid fallback for a GUID URL key that missed the catalog. */
+  private PSSearch findSaveTargetByBodyGuid(String key, ViewDef body) {
+    if (body == null || body.getGuid() == null) {
+      return null;
+    }
+    String gs = StringUtils.trimToNull(body.getGuid().getStringValue());
+    if (gs == null || !isSafeViewKey(gs) || gs.equalsIgnoreCase(key)) {
+      return null;
+    }
+    return findPsViewByKey(gs);
+  }
+
+  /** Lock-load, apply, persist, and reload the saved view (or {@code null} when it vanished). */
+  private ViewDef persistSaveView(
+      IPSGuid id, String idOrName, ViewDef body, String session, String user) {
     try {
       List<PSSearch> loaded = designWs.loadViews(List.of(id), true, false, session, user);
       if (loaded == null || loaded.isEmpty() || loaded.get(0) == null) {
@@ -317,7 +347,7 @@ public class ViewAdaptor implements IViewAdaptor {
       PSSearch domain = loaded.get(0);
       applyWritableFields(domain, body);
       designWs.saveViews(List.of(domain), true, session, user);
-      String catalogName = StringUtils.defaultIfBlank(domain.getName(), idOrName.trim());
+      String catalogName = StringUtils.defaultIfBlank(domain.getName(), idOrName);
       try {
         return toDef(reloadAfterWrite(domain, catalogName, session, user, false), true);
       } catch (IllegalStateException e) {
