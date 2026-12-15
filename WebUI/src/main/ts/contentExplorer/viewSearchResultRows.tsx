@@ -28,9 +28,10 @@
  * <ul>
  *   <li>{@link viewSearchResultToPathItem} hydrates a
  *   {@code PSItemProperties} row into the {@code PSPathItem} shape the
- *   shell selection state owns (same contract as the search open/reveal
- *   mapping: id, name/title, parent folder path, type, plus folder path
- *   and display properties for menu eligibility).</li>
+ *   shell selection state owns (id, name/title, type, folder path, and
+ *   display properties for menu eligibility — the item {@code path} stays
+ *   empty and is never fabricated from the parent folder, so path-based
+ *   actions cannot target the wrong row).</li>
  *   <li>{@link SelectableResultRows} renders single-select (row click),
  *   checkbox multi-select, right-click / keyboard context-menu open, and
  *   a polite live-region selection count over any
@@ -145,7 +146,7 @@ export function SelectableResultRows(
     onOpen,
     onReveal,
   } = props;
-  const metaColor = props.metaColor ?? "#888";
+  const metaColor = props.metaColor ?? "#595959";
   const listRef = props.listRef;
   const listStyle: React.CSSProperties = props.listStyle ?? {
     listStyle: "none",
@@ -228,6 +229,8 @@ export function SelectableResultRows(
                   e.key === "ContextMenu" ||
                   (e.key === "F10" && e.shiftKey)
                 ) {
+                  // No menu host, no keyboard menu (same as right-click).
+                  if (!onItemContextMenu) return;
                   e.preventDefault();
                   e.stopPropagation();
                   onSelectItem?.(item);
