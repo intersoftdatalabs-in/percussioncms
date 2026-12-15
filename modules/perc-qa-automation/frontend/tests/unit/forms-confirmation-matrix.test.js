@@ -196,14 +196,22 @@ describe("forms-confirmation-matrix helpers (#6482)", () => {
     });
   });
 
-  it("builds the default deliverymanager BASIC auth header", () => {
-    const header = deliveryAuthHeader();
-    assert.ok(header.Authorization.startsWith("Basic "), "BASIC scheme");
-    const decoded = Buffer.from(header.Authorization.slice("Basic ".length), "base64").toString(
-      "utf8",
-    );
-    assert.ok(decoded.includes(":"), "user:password shape");
-    assert.ok(decoded.startsWith("ps_manager:"), "shipped DTS development default user");
+  it("builds the deliverymanager BASIC auth header with no committed default", () => {
+    withEnv("DTS_DELIVERY_USER", undefined, () => {
+      withEnv("DTS_DELIVERY_PASSWORD", undefined, () => {
+        const header = deliveryAuthHeader();
+        assert.ok(header.Authorization.startsWith("Basic "), "BASIC scheme");
+        const decoded = Buffer.from(header.Authorization.slice("Basic ".length), "base64").toString(
+          "utf8",
+        );
+        assert.ok(decoded.includes(":"), "user:password shape");
+        assert.equal(
+          decoded,
+          "ps_manager:",
+          "unprovisioned callers send the default login with empty credentials (#8220)",
+        );
+      });
+    });
   });
 
   it("resolves the published DTS HTTPS origin for CONFIDENTIAL retrieval (#6375)", () => {

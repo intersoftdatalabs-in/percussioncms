@@ -193,13 +193,51 @@ describe("metadata-index-matrix helpers (#6560)", () => {
   });
 
   it("names delivery credentials without committing a secret", () => {
-    const header = deliveryAuthHeader();
-    assert.ok(
-      String(header.Authorization).startsWith("Basic "),
-      "writer calls carry BASIC delivery credentials",
+    const savedUser = process.env.DTS_DELIVERY_USER;
+    const savedPassword = process.env.DTS_DELIVERY_PASSWORD;
+    delete process.env.DTS_DELIVERY_USER;
+    delete process.env.DTS_DELIVERY_PASSWORD;
+    try {
+      const header = deliveryAuthHeader();
+      assert.ok(
+        String(header.Authorization).startsWith("Basic "),
+        "writer calls carry BASIC delivery credentials",
+      );
+      const decoded = Buffer.from(
+        String(header.Authorization).slice("Basic ".length),
+        "base64",
+      ).toString("utf8");
+      assert.equal(
+        decoded,
+        "ps_manager:",
+        "no default password is committed - unprovisioned callers send empty credentials (#8220)",
+      );
+    } finally {
+      if (savedUser === undefined) {
+        delete process.env.DTS_DELIVERY_USER;
+      } else {
+        process.env.DTS_DELIVERY_USER = savedUser;
+      }
+      if (savedPassword === undefined) {
+        delete process.env.DTS_DELIVERY_PASSWORD;
+      } else {
+        process.env.DTS_DELIVERY_PASSWORD = savedPassword;
+      }
+    }
+    const helperSrc = fs.readFileSync(
+      path.join(FRONTEND_DIR, "helpers", "metadata-index-matrix.js"),
+      "utf8",
     );
     const spec = fs.readFileSync(path.join(FRONTEND_DIR, "metadata-index-matrix.spec.js"), "utf8");
-    assert.ok(!/f2c5787/.test(spec), "shipped default password lives in the helper, never the spec");
+    for (const [name, src] of [
+      ["helper", helperSrc],
+      ["spec", spec],
+    ]) {
+      assert.ok(
+        !/DTS_DELIVERY_PASSWORD\s*\|\|\s*"(?!")/.test(src),
+        `${name} commits no fallback delivery password (#8220)`,
+      );
+    }
   });
 
   it("builds service URLs through the deployment context path (#6342)", () => {

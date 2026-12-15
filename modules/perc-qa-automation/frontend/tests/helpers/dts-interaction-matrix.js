@@ -147,15 +147,16 @@ function skipNoRetrieval(entry, detail) {
  * BASIC credential for the deliverymanager-gated retrieval surfaces.
  * Same shape as
  * {@code tests/helpers/forms-confirmation-matrix.js#deliveryAuthHeader}:
- * explicit env wins, else the cell-provisioned default the seeder
- * overwrites per run.
+ * no default credential is committed (#8220) — explicit env wins, else
+ * empty credentials ride along so unprovisioned cells answer 401/403/302
+ * into the named skip. The seeder provisions per-run credentials.
  *
  * @returns {{ Authorization: string }} BASIC auth header
  */
 function deliveryAuthHeader() {
   const user = process.env.DTS_DELIVERY_USER || "ps_manager";
   const password =
-    process.env.DTS_DELIVERY_PASSWORD || "f2c57870308dc87f432e5912d4de6f8e322721ba";
+    process.env.DTS_DELIVERY_PASSWORD || "";
   return {
     Authorization: `Basic ${Buffer.from(`${user}:${password}`).toString("base64")}`,
   };

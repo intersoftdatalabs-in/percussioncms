@@ -257,20 +257,22 @@ function entryUrl(indexerSvc, pagePath) {
  * BASIC credentials for the role-protected DTS writer endpoints (the
  * feeds {@code PUT /rss/descriptors} surface and the context-level
  * {@code /indexer/entry/...} extractor surface, both
- * {@code deliverymanager} role). Defaults are the shipped DTS
- * development defaults (see
- * {@code delivery-tier-distribution/src/main/resources/etc/dts-realm.properties}
- * and the installed {@code conf/tomcat-users.xml}); override with env
- * when the cell provisions its own. The credential lives in the helper
- * and the spec sends it only on the writer calls — the feed reads send
- * no auth.
+ * {@code deliverymanager} role). No default credential is committed
+ * (#8220): the user defaults to the shipped DTS development login
+ * ({@code ps_manager}); the password comes only from
+ * {@code DTS_DELIVERY_PASSWORD}, provisioned per run by
+ * {@code qa-seed-widget-fixtures --delivery-password}. Without the env
+ * var the helper sends empty credentials, so unprovisioned cells answer
+ * 401/403/302 and the cases take their named skip instead of failing.
+ * The credential lives in the helper and the spec sends it only on the
+ * writer calls — the feed reads send no auth.
  *
  * @returns {{ Authorization: string }} BASIC auth header value
  */
 function deliveryAuthHeader() {
   const user = process.env.DTS_DELIVERY_USER || "ps_manager";
   const password =
-    process.env.DTS_DELIVERY_PASSWORD || "f2c57870308dc87f432e5912d4de6f8e322721ba";
+    process.env.DTS_DELIVERY_PASSWORD || "";
   return {
     Authorization: `Basic ${Buffer.from(`${user}:${password}`).toString("base64")}`,
   };

@@ -2583,7 +2583,10 @@ forms service (`perc-form-processor`), not to the CMS content store:
    `401`. Seed a known credential with
    `qa-seed-widget-fixtures --delivery-password <secret>` (it digests
    the password for you) and export the same secret for the caller, then
-   read summaries and CSV over HTTPS.
+   read summaries and CSV over HTTPS. The legacy Jetty realm used by the
+   `jetty9x` packaging profile (`dts-realm.properties`) ships locked with
+   no `ps_manager` entry at all: supply your own realm file to enable
+   Jetty BASIC auth, and never reuse a password that was ever committed.
 
 The visitor-facing confirmation pages keep stable hooks for automation:
 the success page carries `data-testid="forms-confirmation-success"`

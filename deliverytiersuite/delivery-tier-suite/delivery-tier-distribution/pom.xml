@@ -1365,9 +1365,11 @@
                                         <todir>etc</todir>
                                     </configfile>
                                 </configfiles>
-                                <!-- #8198: jetty9x authenticates through dts-realm.properties
+                                <!-- #8198/#8220: jetty9x authenticates through dts-realm.properties
                                      (HashLoginService declared in dts-realm.xml); no Cargo <users>
-                                     password literal is committed. -->
+                                     password literal is committed, and the realm file itself ships
+                                     locked with no ps_manager entry — fail-closed until an operator
+                                     supplies their own realm via config.home. -->
                             </configuration>
                             <deployables>
                                 <deployable>

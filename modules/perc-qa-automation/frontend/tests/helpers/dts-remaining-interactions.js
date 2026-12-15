@@ -112,8 +112,9 @@ const SKIP_NO_DTS_HTTPS = dtsCell.SKIP_NO_DTS_HTTPS;
 
 /**
  * BASIC credential for the deliverymanager-gated retrieval surfaces.
- * Shared with the aggregate matrix (same cell-provisioned default the
- * seeder overwrites per run) so the two suites never drift apart.
+ * Shared with the aggregate matrix (no committed default, #8220 — the
+ * seeder provisions per-run credentials) so the two suites never drift
+ * apart.
  *
  * @returns {{ Authorization: string }} BASIC auth header
  */

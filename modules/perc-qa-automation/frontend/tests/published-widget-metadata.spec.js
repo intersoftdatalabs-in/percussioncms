@@ -73,14 +73,15 @@ const entry = SURFACES.find((surface) => surface.name === "metadata");
  * role). The effective credential is the one provisioned by
  * `qa-seed-widget-fixtures --delivery-password` (exported as
  * `DTS_DELIVERY_USER` / `DTS_DELIVERY_PASSWORD`); the shipped
- * `tomcat-users.xml` carries a digest nobody can present, so the legacy
- * default below only ever 401s into the named skip (residuals #6343 /
- * #6375). Never commit a real secret here — read it from the env.
+ * `tomcat-users.xml` carries a digest nobody can present and no default
+ * is committed (#8220), so without the env the seed below 401s into the
+ * named skip (residuals #6343 / #6375). Never commit a real secret here
+ * — read it from the env.
  */
 function deliveryAuthHeader() {
   const user = process.env.DTS_DELIVERY_USER || "ps_manager";
   const password =
-    process.env.DTS_DELIVERY_PASSWORD || "f2c57870308dc87f432e5912d4de6f8e322721ba";
+    process.env.DTS_DELIVERY_PASSWORD || "";
   return {
     Authorization: `Basic ${Buffer.from(`${user}:${password}`).toString("base64")}`,
   };

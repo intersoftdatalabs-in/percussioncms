@@ -55,8 +55,9 @@ import org.xml.sax.InputSource;
  * (or environment variable {@code DTS_DELIVERY_PASSWORD_DIGEST}); {@code maven-resources-plugin}
  * filters {@code src/main/tomcat11/conf/tomcat-users.xml} into {@code target/generated-config} and
  * Cargo copies it as a config file. The jetty9x profile keeps its own Jetty {@code
- * HashLoginService} realm ({@code dts-realm.properties}) and carries no cargo {@code <users>}
- * password; only the default tomcat11x build is asserted for the shipping user database.
+ * HashLoginService} realm ({@code dts-realm.properties}), which ships locked with no {@code
+ * ps_manager} entry at all (#8220) — Jetty denies unknown users unconditionally, so the legacy
+ * realm fail-closes until an operator supplies their own file via {@code config.home}.
  *
  * <p>The shipping-jar assertion is a no-op when {@code target/delivery-tier-distribution.jar} is
  * absent (IDE / ad-hoc runs); the source-tree assertions always run.
@@ -200,6 +201,35 @@ class DtsTomcatUsersDigestTest {
         stored.isEmpty() || SHA1_HEX.matcher(stored).matches(),
         "shipped tomcat-users.xml must store a SHA-1 hex digest (or an empty locked slot),"
             + " never a plaintext deliverymanager password (#6939/#8198)");
+  }
+
+  /**
+   * Regression guard for #8220: the jetty9x {@code HashLoginService} realm ships locked — the
+   * source {@code dts-realm.properties} must define no realm entry at all (comments and blank
+   * lines only) and must carry no credential-looking value. Jetty denies unknown users unconditionally, so an entry-less
+   * realm fail-closes the five {@code HashLoginService} beans in {@code dts-realm.xml} until an
+   * operator supplies their own realm file. Only comment and blank lines are allowed to mention
+   * the login; the failure message names the offending line number, never its content.
+   */
+  @Test
+  void jettyRealmShipsLockedWithoutCredential() throws Exception {
+    Path realm = Path.of("src", "main", "resources", "etc", "dts-realm.properties");
+    assertTrue(Files.isRegularFile(realm), () -> "missing " + realm.toAbsolutePath());
+    java.util.List<String> lines = Files.readAllLines(realm, StandardCharsets.UTF_8);
+    for (int i = 0; i < lines.size(); i++) {
+      String trimmed = lines.get(i).trim();
+      if (trimmed.isEmpty() || trimmed.startsWith("#")) {
+        continue;
+      }
+      fail(
+          "dts-realm.properties ships locked: no realm entry may be committed (#8220; line "
+              + (i + 1)
+              + ")");
+    }
+    String content = String.join("\n", lines);
+    assertTrue(
+        !Pattern.compile("[0-9a-fA-F]{40}").matcher(content).find(),
+        "dts-realm.properties must not commit a credential-looking value (#8220)");
   }
 
   private static String configuredDigest() {

@@ -201,16 +201,24 @@ describe("comments-moderation-matrix helpers (#6485)", () => {
   });
 
   it("builds BASIC deliverymanager credentials with env override", () => {
-    const header = deliveryAuthHeader();
-    assert.ok(
-      header.Authorization.startsWith("Basic "),
-      "moderation calls carry a BASIC Authorization header",
-    );
-    const decoded = Buffer.from(header.Authorization.slice("Basic ".length), "base64").toString(
-      "utf8",
-    );
-    assert.ok(decoded.includes(":"), "BASIC value is user:password shaped");
-    assert.ok(decoded.startsWith("ps_manager:"), "default is the shipped DTS development user");
+    withEnv("DTS_DELIVERY_USER", undefined, () => {
+      withEnv("DTS_DELIVERY_PASSWORD", undefined, () => {
+        const header = deliveryAuthHeader();
+        assert.ok(
+          header.Authorization.startsWith("Basic "),
+          "moderation calls carry a BASIC Authorization header",
+        );
+        const decoded = Buffer.from(header.Authorization.slice("Basic ".length), "base64").toString(
+          "utf8",
+        );
+        assert.ok(decoded.includes(":"), "BASIC value is user:password shaped");
+        assert.equal(
+          decoded,
+          "ps_manager:",
+          "no default password is committed — unprovisioned callers send empty credentials (#8220)",
+        );
+      });
+    });
     process.env.DTS_DELIVERY_USER = "qa-manager";
     process.env.DTS_DELIVERY_PASSWORD = "qa-secret";
     try {

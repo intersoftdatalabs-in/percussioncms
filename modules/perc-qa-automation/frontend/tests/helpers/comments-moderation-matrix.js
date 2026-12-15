@@ -41,10 +41,10 @@
  * <p>Moderation reads and writes live behind the {@code deliverymanager}
  * role (BASIC, {@code CONFIDENTIAL} — see
  * {@code deliverytiersuite/delivery-tier-suite/comments/src/main/java/webapp/WEB-INF/web.xml}).
- * Credentials default to the shipped DTS development defaults (see
- * {@code delivery-tier-distribution/src/main/resources/etc/dts-realm.properties};
- * override with {@code DTS_DELIVERY_USER} / {@code DTS_DELIVERY_PASSWORD}
- * when the cell provisions its own). Without usable credentials — or
+ * Credentials come only from {@code DTS_DELIVERY_USER} /
+ * {@code DTS_DELIVERY_PASSWORD} (provisioned per run by
+ * {@code qa-seed-widget-fixtures --delivery-password}; no default is
+ * committed, #8220). Without usable credentials — or
  * without a reachable DTS HTTPS port for the {@code CONFIDENTIAL}
  * redirect — the moderation legs skip with a named reason instead of
  * failing (cell provisioning tracked in #6375), so the default CMS-only
@@ -218,18 +218,20 @@ const openDtsHttpsContext = dtsCell.openDtsHttpsContext;
 
 /**
  * BASIC credentials for the role-protected moderation endpoints
- * ({@code deliverymanager} role). Defaults are the shipped DTS
- * development defaults (see
- * {@code delivery-tier-distribution/src/main/resources/etc/dts-realm.properties};
- * the same defaults the US3 forms matrix uses for its gated retrieval
- * legs); override with env when the cell provisions its own.
+ * ({@code deliverymanager} role). No default credential is committed
+ * (#8220): the user defaults to the shipped DTS development login
+ * ({@code ps_manager}); the password comes only from
+ * {@code DTS_DELIVERY_PASSWORD}, provisioned per run by
+ * {@code qa-seed-widget-fixtures --delivery-password}. Without the env
+ * var the helper sends empty credentials, so unprovisioned cells answer
+ * 401/403/302 and the cases take their named skip instead of failing.
  *
  * @returns {{ Authorization: string }} BASIC auth header value
  */
 function deliveryAuthHeader() {
   const user = process.env.DTS_DELIVERY_USER || "ps_manager";
   const password =
-    process.env.DTS_DELIVERY_PASSWORD || "f2c57870308dc87f432e5912d4de6f8e322721ba";
+    process.env.DTS_DELIVERY_PASSWORD || "";
   return {
     Authorization: `Basic ${Buffer.from(`${user}:${password}`).toString("base64")}`,
   };

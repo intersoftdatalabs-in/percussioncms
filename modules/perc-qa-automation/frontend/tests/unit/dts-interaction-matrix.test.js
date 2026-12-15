@@ -155,8 +155,8 @@ describe("dts-interaction-matrix helpers (#6241)", () => {
       withEnv("DTS_DELIVERY_PASSWORD", undefined, () => {
         assert.equal(
           deliveryAuthHeader().Authorization,
-          `Basic ${Buffer.from("ps_manager:f2c57870308dc87f432e5912d4de6f8e322721ba").toString("base64")}`,
-          "delivery auth defaults to the cell-provisioned login",
+          `Basic ${Buffer.from("ps_manager:").toString("base64")}`,
+          "delivery auth sends the default login with no committed password (#8220)",
         );
       });
     });
