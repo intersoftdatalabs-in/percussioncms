@@ -1413,7 +1413,7 @@ When the panel is open you can:
 
 1. Enter free-text criteria (scoped to the current folder path when a folder is active).
 2. Submit the search from this Explorer page (`spa.jsp?entry=explorer` — the
-   `searchModern.jsp` pilot is not required). The server answers **200** with
+   retired `searchModern.jsp` pilot 301s here since #8173). The server answers **200** with
    matching items **or** an empty results page. Open a hit or reveal it in its
    parent folder. A query that contains a NUL (U+0000) is refused **before**
    the search POST: the panel stays open with an error, and a reload does not
@@ -1514,15 +1514,16 @@ stay available either way.
 ## Content Browser pickers
 
 Slot **Add**, the modern **asset picker**, and the **page picker** open **Content Browser**
-(tree, list, and the same Search panel). Browse to a page or asset, or search, then
-**Open** a result and **Confirm**.
+(tree + list). Browse to a page or asset, then **Open** a result and **Confirm**. (The standalone `*Modern.jsp` pilot pages were retired
+— pickers now open from their product surfaces: Assembly slot **Add** for
+asset/page picking, Architecture create-from-folder for folder picking; old pilot
+bookmarks redirect to `spa.jsp?entry=explorer`. The retired pilots also offered an
+embedded Search panel; no SPA picker offers in-picker search yet — use the
+Explorer **Search** panel above for free-text search.)
 
-Search hits use CMS content-type names (for example **Image**, **File**, **percPage**,
-or FastForward types such as **rffImage**). Those names match the picker's page/asset
-filter — **Open** selects the hit, the selection summary updates, and **Confirm**
-enables. Folders and navigation nodes are not selectable in the asset or page picker.
 A type that the picker does not allow still shows *Selected item type is not allowed*
-and leaves Confirm disabled.
+and leaves Confirm disabled. Folders and navigation nodes are not selectable in
+the asset or page picker.
 
 ## Display format
 

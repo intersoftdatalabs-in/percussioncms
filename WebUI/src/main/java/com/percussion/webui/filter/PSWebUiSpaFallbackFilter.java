@@ -48,7 +48,10 @@ import java.util.Set;
  * {@code ?view=editor}, which the dispatcher maps to {@code spa.jsp?entry=editor}. Retired primary
  * mount bridges (#8074) — {@code admin.jsp}/{@code editTemplate.jsp} to design, {@code
  * publish.jsp} to publish, {@code dashboard.jsp} to home, {@code users.jsp} to admin, {@code
- * webmgt.jsp} to editor — 301 the same way via exact servlet mappings plus this filter.
+ * webmgt.jsp} to editor — 301 the same way via exact servlet mappings plus this filter. Retired
+ * residual Explorer bridge dialogs (#8173, plus the #8075 folderSecurity pilot) — the six
+ * {@code *Modern.jsp} pilot hosts — 301 to {@code ?view=explorer}, which the dispatcher maps to
+ * {@code spa.jsp?entry=explorer}.
  *
  * <p>Misplaced editor/chrome images under {@code /cm/app/images/**} or {@code
  * /cm/pages/app/images/**} are remapped to {@code /cm/images/**} so those URLs return 200 instead
@@ -238,6 +241,9 @@ public class PSWebUiSpaFallbackFilter implements Filter {
     if (PSEditorHostRedirect.isRetiredWebmgtJsp(lower)) {
       return PSLegacyViewRedirect.buildLocation("editor", queryString);
     }
+    if (PSEditorHostRedirect.isRetiredExplorerBridgeJsp(lower)) {
+      return PSLegacyViewRedirect.buildLocation("explorer", queryString);
+    }
     return null;
   }
 
@@ -322,6 +328,15 @@ public class PSWebUiSpaFallbackFilter implements Filter {
    */
   static boolean isRetiredWebmgtJsp(String lowerPath) {
     return PSEditorHostRedirect.isRetiredWebmgtJsp(lowerPath);
+  }
+
+  /**
+   * True when {@code lowerPath} is a retired residual Explorer bridge dialog JSP (#8173, child of
+   * #4530, plus the #8075 folderSecurity pilot): the six {@code *Modern.jsp} pilot hosts whose
+   * components mount in the Explorer SPA shell. Bookmarks 301 to {@code ?view=explorer}.
+   */
+  static boolean isRetiredExplorerBridgeJsp(String lowerPath) {
+    return PSEditorHostRedirect.isRetiredExplorerBridgeJsp(lowerPath);
   }
 
   /**

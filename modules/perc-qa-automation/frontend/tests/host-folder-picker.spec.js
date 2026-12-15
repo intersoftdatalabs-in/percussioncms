@@ -17,15 +17,20 @@
 /**
  * Playwright spec: US2 host-folder-picker migration (SC-002 / FR-008a).
  *
- * <p>Asserts the modern ContentBrowser mounts on the dedicated
- * folder-picker entry point <code>folderPickerModern.jsp</code> in
- * <strong>folder-only mode</strong> (allowFolderSelect: true,
- * allowItemSelect: false). The legacy
- * <code>$.perc_finder().open(newPath.split('/'))</code> call sites in
- * <code>perc_folderproperties_button.js</code> and the
- * <code>getPathItemByPath</code> / <code>getPathItemById</code> helpers in
- * <code>PercFolderHelper.js</code> are the per-host follow-up (out of
- * scope for this pilot).</p>
+ * <p>Asserts the modern ContentBrowser mounts in its SPA picker home — the
+ * Architecture create-from-folder dialog ({@code spa.jsp?entry=architecture})
+ * in folder single-select mode (<code>allowFolderSelect: true,
+ * allowItemSelect: false, roots: "sites"</code>). The retired
+ * <code>folderPickerModern.jsp</code> pilot host (#8173, child of #4530)
+ * mounted the same component with the same folder-only contract; the
+ * Explorer shell itself never mounts ContentBrowser (folder browse carries
+ * no slot context), so the Architecture browser is the live SPA
+ * folder-picker home and pilot bookmarks 301 to
+ * {@code spa.jsp?entry=explorer}.</p>
+ *
+ * <p>The dialog reads the live CMS site/section tree (no stubs): the QA H2
+ * cell is seeded, so an empty site catalog fails the spec instead of
+ * skipping (same bar as the Explorer context-menu surface).</p>
  *
  * <p>Run from <code>modules/perc-qa-automation/frontend</code>:</p>
  * <pre>
@@ -37,33 +42,78 @@ const { test, expect } = require("@playwright/test");
 const { loginAsAdmin, BASE_URL } = require("./helpers/auth");
 const { expectNoSeriousA11yViolations } = require("./helpers/a11y");
 
-const DIALOG_URL = `${BASE_URL}/Rhythmyx/cm/app/folderPickerModern.jsp?_=${Date.now()}`;
+function architectureUrl(extra = {}) {
+  const q = new URLSearchParams({
+    entry: "architecture",
+    _: String(Date.now()),
+    ...extra,
+  });
+  return `${BASE_URL}/Rhythmyx/cm/app/spa.jsp?${q.toString()}`;
+}
+
+/** Open the create-from-folder ContentBrowser in folder mode. */
+async function openFolderBrowser(page) {
+  await page.goto(architectureUrl(), { waitUntil: "domcontentloaded" });
+  await expect(page.locator('[data-testid="perc-architecture-shell"]')).toBeVisible({
+    timeout: 30_000,
+  });
+  // Seeded QA cell must expose at least one site; never soft-skip.
+  const siteSelect = page.locator('[data-testid="architecture-site-select"]');
+  await expect(siteSelect).toBeVisible({ timeout: 20_000 });
+  const siteCount = await siteSelect.locator("option[value]:not([value=''])").count();
+  expect(siteCount, "QA H2 cell must seed ≥1 architecture site").toBeGreaterThan(0);
+  const firstSite = await siteSelect
+    .locator("option[value]:not([value=''])")
+    .first()
+    .getAttribute("value");
+  await siteSelect.selectOption(firstSite);
+  // Section tree for the site, then the create-from-folder action.
+  await expect(page.locator('[data-testid="architecture-tree-panel"]')).toBeVisible({
+    timeout: 30_000,
+  });
+  const action = page.locator(
+    '[data-testid="architecture-action-create-from-folder"]',
+  );
+  await expect(action).toBeEnabled({ timeout: 20_000 });
+  await action.click();
+  await expect(
+    page.locator('[data-testid="architecture-from-folder-dialog"]'),
+  ).toBeVisible({ timeout: 10_000 });
+  await page
+    .locator('[data-testid="architecture-from-folder-browse-folder"]')
+    .click();
+  const dialog = page.locator('[data-testid="content-browser"]');
+  await expect(dialog).toBeVisible({ timeout: 15_000 });
+  return dialog;
+}
 
 test.describe("US2 host-folder-picker migration (SC-002)", () => {
   test.beforeEach(async ({ page }) => {
-    test.setTimeout(60_000);
+    test.setTimeout(90_000);
     await loginAsAdmin(page);
   });
 
-  test("ContentBrowser mounts on the folder-picker host page", async ({
+  test("ContentBrowser mounts in the SPA folder-picker dialog", async ({
     page,
   }) => {
-    await page.goto(DIALOG_URL, { waitUntil: "networkidle" });
-    const dialog = page.locator('[data-testid="content-browser"]');
+    const dialog = await openFolderBrowser(page);
     await expect(dialog).toBeVisible({ timeout: 15_000 });
+    await expect(
+      page.locator('[data-testid="architecture-from-folder-browser"]'),
+    ).toBeVisible({ timeout: 15_000 });
   });
 
-  test("legacy miller-column Finder chrome is NOT loaded on the folder-picker host", async ({
+  test("legacy miller-column Finder chrome is NOT loaded on the SPA folder picker", async ({
     page,
   }) => {
-    await page.goto(DIALOG_URL, { waitUntil: "networkidle" });
+    await openFolderBrowser(page);
     await expect(page.locator(".perc-mcol")).toHaveCount(0);
   });
 
   test("folder-picker initial state: confirm disabled, single-select summary empty", async ({
     page,
   }) => {
-    await page.goto(DIALOG_URL, { waitUntil: "networkidle" });
+    await openFolderBrowser(page);
     const confirm = page.locator('[data-testid="content-browser-confirm"]');
     const summary = page.locator(
       '[data-testid="content-browser-selection-summary"]',
@@ -76,7 +126,7 @@ test.describe("US2 host-folder-picker migration (SC-002)", () => {
   test("folder-picker dialog chrome is keyboard-completable (Cancel button focusable)", async ({
     page,
   }) => {
-    await page.goto(DIALOG_URL, { waitUntil: "networkidle" });
+    await openFolderBrowser(page);
     const cancelBtn = page.locator('[data-testid="content-browser-cancel"]');
     await expect(cancelBtn).toBeVisible({ timeout: 15_000 });
     await cancelBtn.focus();
@@ -86,15 +136,15 @@ test.describe("US2 host-folder-picker migration (SC-002)", () => {
     expect(focusedTag).toBe("BUTTON");
   });
 
-  test("axe-core a11y gate — host folder picker modern dialog (T082b)", async ({
+  test("axe-core a11y gate — folder-picker ContentBrowser dialog (T082b)", async ({
     page,
   }) => {
-    await page.goto(DIALOG_URL, { waitUntil: "networkidle" });
+    await openFolderBrowser(page);
     await expect(
-      page.locator('[data-testid="perc-content-browser-root"]'),
+      page.locator('[data-testid="architecture-from-folder-browser"]'),
     ).toBeVisible({ timeout: 15_000 });
     await expectNoSeriousA11yViolations(page, {
-      scope: '[data-testid="perc-content-browser-root"]',
+      scope: '[data-testid="architecture-from-folder-browser"]',
     });
   });
 });

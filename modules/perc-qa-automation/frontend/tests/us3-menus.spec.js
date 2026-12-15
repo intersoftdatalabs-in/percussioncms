@@ -15,25 +15,20 @@
  */
 
 /**
- * Playwright spec: US3 P-Menu — configuration-driven toolbar / context
- * menu (SC-003 / FR-010, FR-011, FR-013).
+ * Playwright spec: US3 P-Menu — action toolbar / context menu (SC-003).
  *
- * <p>Asserts the modern React {@code ActionToolbar} and
- * {@code ContextMenu} components mount on
- * <code>actionMenuModern.jsp</code> (the US3 P-Menu pilot entry point
- * — see T053/T054 in tasks.md). The toolbar renders the configured
- * actions returned by <code>/actions/find</code>; the menu demonstrates
- * the same actions when an item is selected (the pilot uses synthetic
- * actions so the keyboard / click paths can be exercised against the
- * dev CMS regardless of installed menu set).</p>
- *
- * <p>SC-003 acceptance criterion (≥10 high-value actions visible) is
- * gated on a system-installed CMS — the docker Derby dev image returns
- * <code>{"ActionMenu":[]}</code> from <code>/actions/find</code> by
- * default. The Vitest mapper tests cover the structural enumeration in
- * <code>specs/992-react-content-explorer/checklists/sc003-actions-checklist.md</code>;
- * this Playwright spec exercises the wiring against the live CMS
- * shell.</p>
+ * <p>Asserts the modern React {@code ActionToolbar} + {@code ContextMenu}
+ * inside the Explorer SPA shell ({@code spa.jsp?entry=explorer}): the
+ * toolbar mounts with its canonical role/aria-label, a right-click on a
+ * live detail row mounts the server-driven context menu, and Escape closes
+ * it. The retired <code>actionMenuModern.jsp</code> pilot host (#8173,
+ * child of #4530) mounted the same components with demo props; its
+ * bookmarks 301 to this SPA entry. Leaf key handling (Enter/Space invoke,
+ * cascade pivots, disabled no-ops) is unit-covered in
+ * <code>WebUI/src/test/ts/contentExplorer/ContextMenu.test.tsx</code>;
+ * nested MENU catalog shape is covered by
+ * <code>explorer-context-menu.spec.js</code> and
+ * <code>explorer-action-toolbar-menus.spec.js</code>.</p>
  *
  * <p>Run from <code>modules/perc-qa-automation/frontend</code>:</p>
  * <pre>
@@ -44,8 +39,52 @@
 const { test, expect } = require("@playwright/test");
 const { loginAsAdmin, BASE_URL } = require("./helpers/auth");
 const { expectNoSeriousA11yViolations } = require("./helpers/a11y");
+const {
+  TEST_IDS,
+  explorerSpaUrl,
+} = require("./helpers/explorer-menu-bar");
 
-const MENU_URL = `${BASE_URL}/Rhythmyx/cm/app/actionMenuModern.jsp?_=${Date.now()}`;
+async function openExplorer(page) {
+  await page.goto(explorerSpaUrl(BASE_URL), { waitUntil: "networkidle" });
+  await expect(page.locator(`[data-testid="${TEST_IDS.shell}"]`)).toBeVisible({
+    timeout: 20_000,
+  });
+  await expect(page.locator('[data-testid="detail-list"]')).toBeVisible({
+    timeout: 15_000,
+  });
+}
+
+/** First non-disabled detail row, preferring Sites then Assets roots. */
+async function firstEnabledRow(page) {
+  const rows = page.locator(
+    '[data-testid="detail-list"] tbody tr[data-testid^="detail-row-"]:not([aria-disabled="true"])',
+  );
+  if ((await rows.count()) > 0) {
+    return rows.first();
+  }
+  for (const label of ["Sites", "Assets"]) {
+    const node = page
+      .locator(
+        `[data-testid="tree-node-/${label}/"], [data-testid="tree-node-/${label}"], [data-testid*="tree-node"][data-testid*="${label}"]`,
+      )
+      .first();
+    if ((await node.count()) > 0) {
+      await node.click({ timeout: 10_000 });
+      // Best-effort idle wait: the click already landed and the expects
+      // below still gate the surface — log and continue instead of
+      // swallowing silently (#6926).
+      await page.waitForLoadState("networkidle").catch((err) => {
+        console.warn(
+          `[us3-menus] networkidle wait skipped after tree click: ${err && err.message ? err.message : err}`,
+        );
+      });
+    }
+    if ((await rows.count()) > 0) {
+      return rows.first();
+    }
+  }
+  return rows.first();
+}
 
 test.describe("US3 P-Menu — action toolbar / context menu (SC-003)", () => {
   test.beforeEach(async ({ page }) => {
@@ -53,101 +92,95 @@ test.describe("US3 P-Menu — action toolbar / context menu (SC-003)", () => {
     await loginAsAdmin(page);
   });
 
-  test("ActionToolbar mounts with role='toolbar' and the canonical aria-label", async ({
-    page,
-  }) => {
-    await page.goto(MENU_URL, { waitUntil: "networkidle" });
-    const toolbar = page.locator('[data-testid="action-toolbar"]');
-    await expect(toolbar).toBeVisible({ timeout: 15_000 });
-    const ariaLabel = await toolbar.getAttribute("aria-label");
-    expect(ariaLabel).toBe("Action toolbar");
-  });
+  test(
+    "ActionToolbar mounts in the Explorer shell with role + canonical aria-label",
+    { tag: ["@explorer", "@menus", "@smoke"] },
+    async ({ page }) => {
+      await openExplorer(page);
+      const toolbar = page.locator('[data-testid="action-toolbar"]');
+      await expect(toolbar).toBeVisible({ timeout: 15_000 });
+      await expect(toolbar).toHaveAttribute("role", "toolbar");
+      await expect(toolbar).toHaveAttribute("aria-label", "Server actions");
+    },
+  );
 
-  test("ActionToolbar renders the empty-state placeholder when no actions are configured", async ({
-    page,
-  }) => {
-    await page.goto(MENU_URL, { waitUntil: "networkidle" });
-    await expect(
-      page.locator('[data-testid="action-toolbar-empty"]'),
-    ).toBeVisible({
-      timeout: 15_000,
-    });
-  });
+  test(
+    "ActionToolbar renders actions or the empty state (load error is not success)",
+    { tag: ["@explorer", "@menus", "@smoke"] },
+    async ({ page }) => {
+      await openExplorer(page);
+      // A failed catalog load is an error, never a passing state.
+      await expect(
+        page.locator('[data-testid="explorer-server-actions-error"]'),
+      ).toHaveCount(0);
+      const items = page.locator(
+        '[data-testid="action-toolbar"] [data-testid^="action-toolbar-item-"]',
+      );
+      const empty = page.locator('[data-testid="action-toolbar-empty"]');
+      await expect
+        .poll(async () => {
+          const n = await items.count();
+          const e = await empty.count();
+          return n > 0 || e > 0;
+        })
+        .toBe(true);
+    },
+  );
 
-  test("ContextMenu mounts with the configured aria-label and demo items", async ({
-    page,
-  }) => {
-    await page.goto(MENU_URL, { waitUntil: "networkidle" });
-    const menu = page.locator('[data-testid="context-menu"]');
-    await expect(menu).toBeVisible({ timeout: 15_000 });
-    const ariaLabel = await menu.getAttribute("aria-label");
-    expect(ariaLabel).toBe("Demo context menu");
-    await expect(
-      page.locator('[data-testid="context-menu-item-open"]'),
-    ).toBeVisible();
-    await expect(
-      page.locator('[data-testid="context-menu-item-preview"]'),
-    ).toBeVisible();
-  });
+  test(
+    "right-click on a live row mounts the server-driven ContextMenu",
+    { tag: ["@explorer", "@menus", "@smoke"] },
+    async ({ page }) => {
+      await openExplorer(page);
+      const row = await firstEnabledRow(page);
+      await expect(
+        row,
+        "H2 Explorer must have ≥1 enabled detail row; no soft-skip",
+      ).toBeVisible({ timeout: 15_000 });
+      await row.click({ button: "right" });
+      const menu = page.locator('[data-testid="context-menu"]');
+      await expect(menu).toBeVisible({ timeout: 15_000 });
+      await expect(menu).toHaveAttribute("role", "menu");
+    },
+  );
 
-  test("ContextMenu click invokes onInvoke and writes to the result block", async ({
-    page,
-  }) => {
-    await page.goto(MENU_URL, { waitUntil: "networkidle" });
-    await page.locator('[data-testid="context-menu-item-preview"]').click();
-    const result = page.locator('[data-testid="perc-action-menu-result"]');
-    await expect(result).toHaveText(/Invoked: preview/);
-  });
+  test(
+    "ContextMenu is keyboard-completable: Escape closes the popup",
+    { tag: ["@explorer", "@menus", "@smoke"] },
+    async ({ page }) => {
+      await openExplorer(page);
+      const row = await firstEnabledRow(page);
+      await expect(row).toBeVisible({ timeout: 15_000 });
+      await row.click({ button: "right" });
+      const menu = page.locator('[data-testid="context-menu"]');
+      await expect(menu).toBeVisible({ timeout: 15_000 });
+      await menu.focus();
+      await page.keyboard.press("Escape");
+      await expect(menu).toBeHidden({ timeout: 5_000 });
+    },
+  );
 
-  test("ContextMenu is keyboard-completable: Escape closes (no result block write)", async ({
-    page,
-  }) => {
-    await page.goto(MENU_URL, { waitUntil: "networkidle" });
-    const menu = page.locator('[data-testid="context-menu"]');
-    await expect(menu).toBeVisible({ timeout: 15_000 });
-    await menu.focus();
-    await page.keyboard.press("Escape");
-    // onClose writes "Closed" to the result block; we just verify the
-    // menu is still in the document (Escape doesn't unmount).
-    await expect(menu).toBeVisible({ timeout: 5_000 });
-  });
-
-  test("ContextMenu: Enter activates a focused menu item (kilo-code-bot PR #1396 mitigation)", async ({
-    page,
-  }) => {
-    await page.goto(MENU_URL, { waitUntil: "networkidle" });
-    const item = page.locator('[data-testid="context-menu-item-preview"]');
-    await expect(item).toBeVisible({ timeout: 15_000 });
-    // Focus the item, press Enter, assert the result block is updated.
-    await item.focus();
-    await page.keyboard.press("Enter");
-    const result = page.locator('[data-testid="perc-action-menu-result"]');
-    await expect(result).toHaveText(/Invoked: preview/);
-  });
-
-  test("ContextMenu: Space activates a focused menu item (kilo-code-bot PR #1396 mitigation)", async ({
-    page,
-  }) => {
-    await page.goto(MENU_URL, { waitUntil: "networkidle" });
-    const item = page.locator('[data-testid="context-menu-item-preview"]');
-    await expect(item).toBeVisible({ timeout: 15_000 });
-    await item.focus();
-    await page.keyboard.press(" ");
-    const result = page.locator('[data-testid="perc-action-menu-result"]');
-    await expect(result).toHaveText(/Invoked: preview/);
-  });
-
-  test("axe-core a11y gate — ActionToolbar with role+aria-label (T082b)", async ({
-    page,
-  }) => {
-    await page.goto(MENU_URL, { waitUntil: "networkidle" });
-    await expect(
-      page
-        .locator('[role="toolbar"], [data-testid="perc-action-toolbar"]')
-        .first(),
-    ).toBeVisible({ timeout: 15_000 });
-    await expectNoSeriousA11yViolations(page, {
-      scope: '[data-testid="perc-action-toolbar"], [role="toolbar"]',
-    });
-  });
+  test(
+    "axe-core a11y gate — Explorer toolbar + context menu (T082b)",
+    { tag: ["@explorer", "@menus", "@smoke"] },
+    async ({ page }) => {
+      await openExplorer(page);
+      await expect(
+        page.locator('[data-testid="action-toolbar"]').first(),
+      ).toBeVisible({ timeout: 15_000 });
+      // firstEnabledRow fails when the H2 cell has no enabled row (no soft-skip).
+      const row = await firstEnabledRow(page);
+      await expect(
+        row,
+        "H2 Explorer must have ≥1 enabled detail row; no soft-skip",
+      ).toBeVisible({ timeout: 15_000 });
+      await row.click({ button: "right" });
+      await expect(page.locator('[data-testid="context-menu"]')).toBeVisible({
+        timeout: 15_000,
+      });
+      await expectNoSeriousA11yViolations(page, {
+        scope: '[data-testid="action-toolbar"], [data-testid="context-menu"]',
+      });
+    },
+  );
 });

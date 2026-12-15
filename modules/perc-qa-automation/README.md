@@ -1668,7 +1668,7 @@ npm run test:surface:list -- --tag explorer-shell-chrome
 
 Surface-filtered companion for **submitting** free-text (and extended chrome
 when present) from product Explorer (`spa.jsp?entry=explorer`). US5
-`searchModern.jsp` is **not** this operator path. When SearchPanel is mounted,
+`searchModern.jsp` (retired in #8173) is **not** this operator path. When SearchPanel is mounted,
 submit must POST `extendedresults` HTTP **200** and show **results or
 empty-success** — no soft-skip, no error-as-success. Gap-matrix Simple /
 extended search stays **Partial**.

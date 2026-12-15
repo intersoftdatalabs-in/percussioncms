@@ -233,6 +233,76 @@
         <servlet-name>PSRetiredWebmgtRedirect</servlet-name>
         <url-pattern>/cm/pages/app/webmgt.jsp</url-pattern>
     </servlet-mapping>
+    <!-- #8173: retired residual Explorer bridge dialogs 301 to SPA Explorer
+         (child of #4530; includes the #8075 folderSecurity pilot). The six
+         *Modern.jsp pilot hosts are removed from the distribution; every
+         mounted component already lives in ContentExplorerShell
+         (spa.jsp?entry=explorer). Exact mappings win over the *.jsp mapping
+         so deleted-host bookmarks 301 instead of 404. -->
+    <servlet>
+        <servlet-name>PSRetiredExplorerBridgeRedirect</servlet-name>
+        <servlet-class>com.percussion.webui.servlet.PSRetiredJspRedirectServlet</servlet-class>
+        <init-param>
+            <param-name>view</param-name>
+            <param-value>explorer</param-value>
+        </init-param>
+    </servlet>
+    <servlet-mapping>
+        <servlet-name>PSRetiredExplorerBridgeRedirect</servlet-name>
+        <url-pattern>/cm/app/actionMenuModern.jsp</url-pattern>
+    </servlet-mapping>
+    <servlet-mapping>
+        <servlet-name>PSRetiredExplorerBridgeRedirect</servlet-name>
+        <url-pattern>/cm/pages/app/actionMenuModern.jsp</url-pattern>
+    </servlet-mapping>
+    <servlet-mapping>
+        <servlet-name>PSRetiredExplorerBridgeRedirect</servlet-name>
+        <url-pattern>/cm/app/assetPickerModern.jsp</url-pattern>
+    </servlet-mapping>
+    <servlet-mapping>
+        <servlet-name>PSRetiredExplorerBridgeRedirect</servlet-name>
+        <url-pattern>/cm/pages/app/assetPickerModern.jsp</url-pattern>
+    </servlet-mapping>
+    <servlet-mapping>
+        <servlet-name>PSRetiredExplorerBridgeRedirect</servlet-name>
+        <url-pattern>/cm/app/folderPickerModern.jsp</url-pattern>
+    </servlet-mapping>
+    <servlet-mapping>
+        <servlet-name>PSRetiredExplorerBridgeRedirect</servlet-name>
+        <url-pattern>/cm/pages/app/folderPickerModern.jsp</url-pattern>
+    </servlet-mapping>
+    <servlet-mapping>
+        <servlet-name>PSRetiredExplorerBridgeRedirect</servlet-name>
+        <url-pattern>/cm/app/folderSecurityModern.jsp</url-pattern>
+    </servlet-mapping>
+    <servlet-mapping>
+        <servlet-name>PSRetiredExplorerBridgeRedirect</servlet-name>
+        <url-pattern>/cm/pages/app/folderSecurityModern.jsp</url-pattern>
+    </servlet-mapping>
+    <servlet-mapping>
+        <servlet-name>PSRetiredExplorerBridgeRedirect</servlet-name>
+        <url-pattern>/cm/app/pagePickerModern.jsp</url-pattern>
+    </servlet-mapping>
+    <servlet-mapping>
+        <servlet-name>PSRetiredExplorerBridgeRedirect</servlet-name>
+        <url-pattern>/cm/pages/app/pagePickerModern.jsp</url-pattern>
+    </servlet-mapping>
+    <servlet-mapping>
+        <servlet-name>PSRetiredExplorerBridgeRedirect</servlet-name>
+        <url-pattern>/cm/app/searchModern.jsp</url-pattern>
+    </servlet-mapping>
+    <servlet-mapping>
+        <servlet-name>PSRetiredExplorerBridgeRedirect</servlet-name>
+        <url-pattern>/cm/pages/app/searchModern.jsp</url-pattern>
+    </servlet-mapping>
+    <servlet-mapping>
+        <servlet-name>PSRetiredExplorerBridgeRedirect</servlet-name>
+        <url-pattern>/cm/app/us7AdvancedModern.jsp</url-pattern>
+    </servlet-mapping>
+    <servlet-mapping>
+        <servlet-name>PSRetiredExplorerBridgeRedirect</servlet-name>
+        <url-pattern>/cm/pages/app/us7AdvancedModern.jsp</url-pattern>
+    </servlet-mapping>
     <!-- #3473: leftover editAsset.jsp bookmarks 301 to SPA editor. -->
     <servlet>
         <servlet-name>PSRetiredEditAssetRedirect</servlet-name>

@@ -202,6 +202,28 @@ public final class PSEditorHostRedirect {
   }
 
   /**
+   * True when {@code lowerPath} is a retired residual {@code PercModernUI.mount} bridge dialog JSP
+   * (#8173, child of #4530): the six {@code *Modern.jsp} pilot hosts whose components already mount
+   * inside the Explorer SPA shell ({@code spa.jsp?entry=explorer}) — {@code actionMenuModern.jsp},
+   * {@code assetPickerModern.jsp} (app tree only), {@code folderPickerModern.jsp}, {@code
+   * pagePickerModern.jsp}, {@code searchModern.jsp}, {@code us7AdvancedModern.jsp} — plus the
+   * {@code folderSecurityModern.jsp} pilot retired in #8075 whose dead bookmarks likewise land on
+   * the Explorer SPA shell. Bookmarks 301 to {@code ?view=explorer}.
+   *
+   * @param lowerPath already lower-cased webapp path; may be null
+   * @return true when the path is an app or pages retired Explorer bridge JSP
+   */
+  public static boolean isRetiredExplorerBridgeJsp(String lowerPath) {
+    return isRetiredAppJsp(lowerPath, "actionmenumodern.jsp")
+        || isRetiredAppJsp(lowerPath, "assetpickermodern.jsp")
+        || isRetiredAppJsp(lowerPath, "folderpickermodern.jsp")
+        || isRetiredAppJsp(lowerPath, "foldersecuritymodern.jsp")
+        || isRetiredAppJsp(lowerPath, "pagepickermodern.jsp")
+        || isRetiredAppJsp(lowerPath, "searchmodern.jsp")
+        || isRetiredAppJsp(lowerPath, "us7advancedmodern.jsp");
+  }
+
+  /**
    * True when {@code lowerPath} is a retired legacy workflow/admin host JSP (#6095, FR-002): {@code
    * adminWorkflow.jsp}, {@code percWorkflow.jsp}, {@code percRoles.jsp}, {@code percUsers.jsp}, or
    * {@code percCategories.jsp} in the app or pages tree.
