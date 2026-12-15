@@ -155,6 +155,10 @@ test.describe("Admin Doctor + Variant Migration @admin-tools @doctor @variant-mi
       await expect(
         page.getByTestId("variant-migration-convert-btn"),
       ).toBeEnabled();
+      // #8244: row checkboxes expose an accessible name (VARIANT_ROW_SELECT).
+      await expect(
+        page.locator("[data-testid^='variant-migration-checkbox-']").first(),
+      ).toHaveAttribute("aria-label", /Select variant/);
     }
   });
 
