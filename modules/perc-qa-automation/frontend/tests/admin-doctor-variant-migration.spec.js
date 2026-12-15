@@ -128,6 +128,61 @@ test.describe("Admin Doctor + Variant Migration @admin-tools @doctor @variant-mi
     }
   });
 
+  test("Admin runs check-consistency preview; legacy consistency stub is real (#8207)", async ({
+    page,
+  }) => {
+    const consoleErrors = [];
+    page.on("console", (msg) => {
+      if (msg.type() === "error") {
+        consoleErrors.push(msg.text());
+      }
+    });
+    await loginAsAdmin(page);
+    await openTool(page, "doctor", "perc-doctor-panel");
+
+    // The stubbed Consistency Checker tab is folded into Doctor: no separate
+    // tab remains, and legacy deep links land on the Doctor panel.
+    await expect(page.getByTestId("tool-tab-consistency")).toHaveCount(0);
+
+    // Unified Doctor `check-consistency` command: dry-run preview only
+    // (non-destructive; apply stays covered by Vitest + sitemanage JUnit).
+    await page
+      .getByTestId("doctor-command-select")
+      .selectOption("check-consistency");
+    await page.getByTestId("doctor-run-command-btn").click();
+    const report = page.getByTestId("doctor-command-report");
+    await expect(report).toBeVisible({ timeout: 30_000 });
+    await expect(page.getByTestId("doctor-error")).toHaveCount(0);
+    await expect(page.getByTestId("doctor-report-summary")).toContainText(
+      "command=check-consistency",
+    );
+    expect(
+      consoleErrors,
+      `console errors:\n${consoleErrors.join("\n")}`,
+    ).toEqual([]);
+
+    // Legacy taskmanagement consistency contract is backed by the same engine:
+    // 202 with a real issues array (never fabricated "Asset #1024"), and 404
+    // for unknown jobs instead of the old always-empty COMPLETE.
+    const started = await page.request.post(
+      `${BASE_URL}/Rhythmyx/services/taskmanagement/tasks/consistency`,
+    );
+    expect(started.status()).toBe(202);
+    const startedBody = await started.json();
+    expect(typeof startedBody.jobId).toBe("string");
+    expect(Array.isArray(startedBody.issues)).toBe(true);
+    const descriptions = JSON.stringify(startedBody.issues);
+    expect(descriptions).not.toContain("Asset #1024");
+    const status = await page.request.get(
+      `${BASE_URL}/Rhythmyx/services/taskmanagement/tasks/consistency/${encodeURIComponent(startedBody.jobId)}`,
+    );
+    expect(status.status()).toBe(200);
+    const unknown = await page.request.get(
+      `${BASE_URL}/Rhythmyx/services/taskmanagement/tasks/consistency/no-such-job`,
+    );
+    expect(unknown.status()).toBe(404);
+  });
+
   test("Admin sees Variant Migration list and Convert is gated on a selection", async ({
     page,
   }) => {

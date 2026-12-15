@@ -17,6 +17,7 @@
 package com.intsof.percussioncms.doctor.api;
 
 import com.intsof.percussioncms.doctor.CheckConfigReport;
+import com.intsof.percussioncms.doctor.CheckConsistencyReport;
 import com.intsof.percussioncms.doctor.CheckLogsReport;
 import com.intsof.percussioncms.doctor.CleanReport;
 import com.intsof.percussioncms.doctor.DiagnoseReport;
@@ -233,6 +234,37 @@ public final class DoctorCommandView {
               c.getMatch(),
               0));
     }
+    return view;
+  }
+
+  /** Map a check-consistency report (curated RxFix integrity findings). */
+  public static DoctorCommandView from(CheckConsistencyReport report) {
+    DoctorCommandView view =
+        new DoctorCommandView(
+            report.getCommand(),
+            report.getInstallRoot() == null ? null : report.getInstallRoot().toString(),
+            report.isDryRun());
+    view.healthy = report.isHealthy();
+    view.checkCount = report.getCheckedFixes().size();
+    int cleanModules = report.getCheckedFixes().size();
+    java.util.Set<String> implicated = new java.util.HashSet<>();
+    for (CheckConsistencyReport.Issue issue : report.getIssues()) {
+      implicated.add(issue.getFixName());
+      view.entries.add(
+          new Entry(
+              issue.getStatus(),
+              issue.getIssueId(),
+              issue.getMessage(),
+              issue.getItemId(),
+              issue.isFixable()
+                  ? "fixable=true fix=" + issue.getFixName()
+                  : "fixable=false (report-only; no bounded repair)",
+              0));
+    }
+    cleanModules = report.getCheckedFixes().size() - implicated.size();
+    view.passCount = Math.max(0, cleanModules);
+    view.failCount = report.getIssueCount();
+    view.infoCount = report.getFixableCount();
     return view;
   }
 

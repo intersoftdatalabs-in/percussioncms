@@ -107,7 +107,7 @@ test.describe("Admin System Tools load (#3195)", () => {
   );
 
   test(
-    "Consistency Checker is reachable from System Tools",
+    "Consistency diagnostics are reachable from System Tools via Doctor (#8207)",
     {
       tag: ["@admin", "@system-tools", "@bug-3195"],
     },
@@ -124,11 +124,13 @@ test.describe("Admin System Tools load (#3195)", () => {
       await expect(page.getByTestId("perc-tools-section")).toBeVisible({
         timeout: 20_000,
       });
-      await page.getByTestId("tool-tab-consistency").click();
-      await expect(page.getByTestId("perc-consistency-checker")).toBeVisible({
+      // #8207: the stubbed Consistency Checker tab is folded into Doctor.
+      await expect(page.getByTestId("tool-tab-consistency")).toHaveCount(0);
+      await page.getByTestId("tool-tab-doctor").click();
+      await expect(page.getByTestId("perc-doctor-panel")).toBeVisible({
         timeout: 20_000,
       });
-      await expect(page.getByTestId("start-check-btn")).toBeVisible();
+      await expect(page.getByTestId("doctor-command-select")).toBeVisible();
       await expect(page.getByTestId("route-error")).toHaveCount(0);
       assertNoToolsCrash(errors);
     },

@@ -56,10 +56,12 @@ class DoctorAdaptorTest {
     List<String> lastFixes;
     boolean lastPreview;
     List<DoctorRxFixReport> reports = List.of();
+    List<DoctorRxFixSummary> summaries =
+        List.of(new DoctorRxFixSummary("Fix A"), new DoctorRxFixSummary("Fix B"));
 
     @Override
     public List<DoctorRxFixSummary> listFixes() {
-      return List.of(new DoctorRxFixSummary("Fix A"), new DoctorRxFixSummary("Fix B"));
+      return summaries;
     }
 
     @Override
@@ -188,6 +190,29 @@ class DoctorAdaptorTest {
     assertEquals("PREVIEW", reports.get(0).getResults().get(0).getStatus());
     assertEquals("row-1", reports.get(0).getResults().get(0).getItemId());
     assertEquals("would fix", reports.get(0).getResults().get(0).getMessage());
+  }
+
+  @Test
+  void runCommandCheckConsistencyUsesEnginePreviewAndReverifies() {
+    FakeEngine consistencyEngine = new FakeEngine();
+    DoctorAdaptor consistencyAdaptor =
+        new DoctorAdaptor(admin::get, () -> installRoot, null, consistencyEngine);
+
+    DoctorCommandRequest preview = new DoctorCommandRequest();
+    preview.setDryRun(true);
+    consistencyEngine.reports =
+        List.of(
+            new DoctorRxFixReport(
+                "Fix orphaned folders",
+                List.of(new DoctorRxFixResult("PREVIEW", "42", "orphaned folder"))));
+    // The fake offers only Fix A/B, so expose a curated module for this run.
+    consistencyEngine.summaries =
+        List.of(new DoctorRxFixSummary("Fix orphaned folders"));
+    DoctorCommandReport dry = consistencyAdaptor.runCommand("check-consistency", preview);
+    assertEquals("check-consistency", dry.getCommand());
+    assertEquals(Boolean.TRUE, dry.isDryRun());
+    assertEquals(1, dry.getFailCount());
+    assertEquals(Boolean.FALSE, dry.getHealthy());
   }
 
   @Test

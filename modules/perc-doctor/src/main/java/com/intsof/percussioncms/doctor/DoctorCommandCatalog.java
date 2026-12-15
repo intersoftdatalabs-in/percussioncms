@@ -44,6 +44,11 @@ public final class DoctorCommandCatalog {
               "Read-only ERROR/FATAL scan of CMS install and startup logs.",
               false),
           new Command(
+              DoctorConsistencyModules.COMMAND_NAME,
+              "CMS-integrity diagnostics over the curated RxFix subset (preview dry-run;"
+                  + " apply runs bounded repairs and re-verifies).",
+              true),
+          new Command(
               CleanHeapDumpsCommand.COMMAND_NAME,
               "Remove allowlisted Java heap dumps under the install root.",
               true),

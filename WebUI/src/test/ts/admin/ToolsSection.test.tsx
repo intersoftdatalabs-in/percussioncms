@@ -28,12 +28,6 @@ vi.mock("../../../main/ts/admin/tools/SecurityAuditLogViewer", () => ({
   ),
 }));
 
-vi.mock("../../../main/ts/admin/tools/ConsistencyChecker", () => ({
-  ConsistencyChecker: () => (
-    <div data-testid="mock-consistency">Consistency</div>
-  ),
-}));
-
 vi.mock("../../../main/ts/admin/tools/AuthReadinessPanel", () => ({
   AuthReadinessPanel: () => (
     <div data-testid="mock-auth-readiness">Auth Readiness</div>
@@ -54,7 +48,9 @@ describe("ToolsSection", () => {
   it("normalizeAdminTool defaults to security-audit", () => {
     expect(normalizeAdminTool(undefined)).toBe("security-audit");
     expect(normalizeAdminTool("bogus")).toBe("security-audit");
-    expect(normalizeAdminTool("consistency")).toBe("consistency");
+    // Folded Consistency Checker deep link lands on the unified Doctor panel (#8207).
+    expect(normalizeAdminTool("consistency")).toBe("doctor");
+    expect(normalizeAdminTool("Consistency")).toBe("doctor");
     expect(normalizeAdminTool("auth-readiness")).toBe("auth-readiness");
     expect(normalizeAdminTool("doctor")).toBe("doctor");
     expect(normalizeAdminTool("rxfix")).toBe("doctor");
@@ -85,20 +81,25 @@ describe("ToolsSection", () => {
       screen.getByTestId("panel-security-audit").getAttribute("aria-labelledby"),
     ).toBe("tab-security-audit");
 
-    fireEvent.click(screen.getByTestId("tool-tab-consistency"));
-    const consistencyTab = screen.getByTestId("tool-tab-consistency");
-    expect(consistencyTab.getAttribute("aria-controls")).toBe(
-      "panel-consistency",
-    );
-    expect(screen.getByTestId("panel-consistency").getAttribute("role")).toBe(
+    fireEvent.click(screen.getByTestId("tool-tab-doctor"));
+    const doctorTab = screen.getByTestId("tool-tab-doctor");
+    expect(doctorTab.getAttribute("aria-controls")).toBe("panel-doctor");
+    expect(screen.getByTestId("panel-doctor").getAttribute("role")).toBe(
       "tabpanel",
     );
   });
 
-  it("switches to consistency checker", () => {
+  it("consistency deep link renders the unified doctor panel (#8207)", () => {
+    render(<ToolsSection initialTool="consistency" />);
+    expect(screen.getByTestId("mock-doctor")).toBeDefined();
+    expect(screen.queryByTestId("tool-tab-consistency")).toBeNull();
+    expect(screen.queryByTestId("panel-consistency")).toBeNull();
+  });
+
+  it("switches to doctor panel", () => {
     render(<ToolsSection />);
-    fireEvent.click(screen.getByTestId("tool-tab-consistency"));
-    expect(screen.getByTestId("mock-consistency")).toBeDefined();
+    fireEvent.click(screen.getByTestId("tool-tab-doctor"));
+    expect(screen.getByTestId("mock-doctor")).toBeDefined();
     expect(screen.queryByTestId("mock-security-audit")).toBeNull();
   });
 

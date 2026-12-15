@@ -53,10 +53,11 @@ test.describe("Admin Shell - Scheduled Tasks & System Tools (US7, US8)", () => {
     await expect(
       page.locator("[data-testid='perc-tools-section']"),
     ).toBeVisible();
-    // Tools tab defaults to Security Audit; switch to the Consistency Checker.
-    await page.locator("[data-testid='tool-tab-consistency']").click();
+    // Tools tab defaults to Security Audit; consistency now lives in Doctor (#8207).
+    await expect(page.locator("[data-testid='tool-tab-consistency']")).toHaveCount(0);
+    await page.locator("[data-testid='tool-tab-doctor']").click();
     await expect(
-      page.locator("[data-testid='perc-consistency-checker']"),
+      page.locator("[data-testid='perc-doctor-panel']"),
     ).toBeVisible();
   });
 

@@ -87,7 +87,7 @@ title is **Admin tools**, with tabs for:
 | Scheduled Tasks | Create and run scheduled CMS tasks |
 | Execution Logs | Review task run history |
 | Notification Settings | Task email notification templates |
-| System Tools | Security audit log, consistency checker, doctor (diagnostics, cleanups, repository fixes), variant migration, auth & MFA readiness |
+| System Tools | Security audit log, doctor (diagnostics including consistency checks, cleanups, repository fixes), variant migration, auth & MFA readiness |
 | Packages | Inspect, verify, reapply, convert to source, and uninstall CMS packages |
 | Workflow | Workflow definitions and site/folder assignment |
 | Roles | Role membership |
@@ -110,9 +110,9 @@ tools — `ui/admin/tools/RxFix*.jsp` and `ui/admin/tools/ConvertVariant*.jsp` �
 either the `.jsp` or the `.faces` spelling) also return HTTP 301 to the SPA Admin
 shell (`?view=admin`). Use the
 **Tasks**, **Logs**, **Notifications**, and **Tools** tabs there: scheduled-task CRUD,
-execution-log list with purge, notification-template editing, the consistency
-checker (run, reported issues, per-issue fix), the Doctor panel (diagnostics,
-cleanups, and repository fixes), and variant migration all live in the shell. The retired JSP
+execution-log list with purge, notification-template editing, the Doctor panel
+(diagnostics including CMS-integrity consistency checks, cleanups, and
+repository fixes), and variant migration all live in the shell. The retired JSP
 files no longer ship in the 8.2 distribution. The per-log detail viewer
 (`TaskDetailLog.jsp`) is retired too: expand any row in the **Logs** tab (the **+**
 button) to see the Task Name, Start/End Time, Elapsed (HH:mm:ss), Status, Server,
@@ -132,11 +132,14 @@ the Admin shell (title and tab list) stays usable so you can switch tabs or relo
 you should not see a full-page **Unable to load Admin** / **Unable to load Administration**
 panel for a single tab failure.
 
-**System Tools** shows the Security Audit Log (default), the Consistency Checker,
+**System Tools** shows the Security Audit Log (default),
 **Doctor**, Variant Migration, and Auth & MFA Readiness inside the same
 Admin shell. Those tools must render
 without replacing Admin with **Unable to load Admin**. If one tool fails, the
 Admin tab list and the other tools remain available.
+Legacy `?tool=consistency` deep links land on the **Doctor** panel: the old
+standalone Consistency Checker tab was folded into Doctor in 8.2
+(#8207) and has no stubbed surface anymore.
 
 **Doctor** is the unified replacement for the retired Database Fix (RxFix)
 panel and naming. It has two sections:
@@ -147,6 +150,15 @@ panel and naming. It has two sections:
   Read-only diagnostics run immediately; mutating cleanups run **Preview
   (dry run)** first, then **Confirm & Apply** to apply. Dry-run is the API
   default too (`"dryRun": false` is required to apply).
+- **Consistency Check** — run the `check-consistency` diagnostic for real
+  CMS-integrity findings (orphaned folders/items, broken or dangling
+  relationships, orphaned data) backed by the same `PSRxFix` engine as the
+  Repository Fixes below. Preview first (dry run); **Confirm & Apply** runs
+  the bounded repairs for the reported findings and re-verifies with a fresh
+  preview. A clean repository reports zero issues. The retired standalone
+  Consistency Checker tab called the same engine through the legacy
+  `POST /Rhythmyx/services/taskmanagement/tasks/consistency` endpoints, which
+  remain available (Admin only) and return the same real findings.
 - **Repository Fixes** — lists the `PSRxFix` database/repository repair
   modules (for example next-number, folder, relationship, ACL, and page
   catalog fixes). Select one or more fixes, choose **Preview** to run a dry
@@ -165,7 +177,10 @@ Admin role and return HTTP 403 for non-administrators.
 Operators can run the same capabilities from the `perc-doctor` CLI:
 `perc-doctor rxfix-list` lists repair modules; `perc-doctor --dry-run rxfix --all`
 or `perc-doctor --dry-run rxfix --fix "<name>"` previews; omit `--dry-run` to
-apply. `perc-doctor diagnose`, `clean-*`, `check-config`, `check-logs`, and
+apply. `perc-doctor --dry-run check-consistency` runs the CMS-integrity
+diagnostics (the same curated `PSRxFix` subset as the Doctor panel);
+omit `--dry-run` to apply the bounded repairs and re-verify.
+`perc-doctor diagnose`, `clean-*`, `check-config`, `check-logs`, and
 `fix-permissions` cover the diagnostic/cleanup commands.
 
 **Variant Migration** lists the legacy XSL

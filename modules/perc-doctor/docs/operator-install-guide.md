@@ -320,6 +320,29 @@ CMS server is running.
 ./bin/perc-doctor rxfix --fix "<fix name>"
 ```
 
+### `check-consistency` (CMS-integrity diagnostics, #8207)
+
+Curated `PSRxFix` integrity subset (orphaned folders/items, broken or dangling
+relationships, orphaned data). `--dry-run` previews the real engine findings
+and never writes; without `--dry-run` the same modules apply their bounded
+repairs and the command re-verifies with a fresh preview. Exit code is nonzero
+while findings remain. The Admin UI equivalent is **Admin → System Tools →
+Doctor → `check-consistency`**, and the same findings are served at
+`POST /Rhythmyx/services/doctor/commands/check-consistency`.
+
+```bash
+# Preview integrity findings (Linux / macOS — safe)
+./bin/perc-doctor --install-root /opt/Percussion --dry-run check-consistency
+
+# Apply bounded repairs, then re-verify
+./bin/perc-doctor --install-root /opt/Percussion check-consistency
+```
+
+```bat
+bin\perc-doctor.bat --install-root C:\Percussion --dry-run check-consistency
+bin\perc-doctor.bat --install-root C:\Percussion check-consistency
+```
+
 ```bat
 bin\perc-doctor.bat rxfix-list
 bin\perc-doctor.bat --dry-run rxfix --all

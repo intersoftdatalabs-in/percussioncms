@@ -35,6 +35,7 @@ class DoctorCommandCatalogTest {
     assertTrue(names.contains("clean-logs"));
     assertTrue(names.contains("clean-temp"));
     assertTrue(names.contains("fix-permissions"));
+    assertTrue(names.contains("check-consistency"));
   }
 
   @Test

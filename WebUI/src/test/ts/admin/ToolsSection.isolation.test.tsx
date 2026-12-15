@@ -25,10 +25,8 @@ vi.mock("../../../main/ts/admin/tools/SecurityAuditLogViewer", () => ({
   },
 }));
 
-vi.mock("../../../main/ts/admin/tools/ConsistencyChecker", () => ({
-  ConsistencyChecker: () => (
-    <div data-testid="mock-consistency">Consistency</div>
-  ),
+vi.mock("../../../main/ts/admin/tools/DoctorPanel", () => ({
+  DoctorPanel: () => <div data-testid="mock-doctor">Doctor</div>,
 }));
 
 describe("ToolsSection isolation (#3195)", () => {
@@ -41,8 +39,8 @@ describe("ToolsSection isolation (#3195)", () => {
     expect(screen.getByTestId("admin-section-error")).toBeDefined();
     expect(screen.queryByTestId("route-error")).toBeNull();
 
-    fireEvent.click(screen.getByTestId("tool-tab-consistency"));
-    expect(screen.getByTestId("mock-consistency")).toBeDefined();
+    fireEvent.click(screen.getByTestId("tool-tab-doctor"));
+    expect(screen.getByTestId("mock-doctor")).toBeDefined();
     spy.mockRestore();
   });
 });

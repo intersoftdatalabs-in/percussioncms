@@ -20,14 +20,12 @@ import { message } from "../../i18n/message";
 import { ADMIN_MSG } from "../messages";
 import { AdminSectionErrorBoundary } from "../AdminSectionErrorBoundary";
 import { AuthReadinessPanel } from "./AuthReadinessPanel";
-import { ConsistencyChecker } from "./ConsistencyChecker";
 import { SecurityAuditLogViewer } from "./SecurityAuditLogViewer";
 import { DoctorPanel } from "./DoctorPanel";
 import { VariantMigrationPanel } from "./VariantMigrationPanel";
 import { ServerConsolePanel } from "./ServerConsolePanel";
 
 export type AdminToolId =
-  | "consistency"
   | "security-audit"
   | "auth-readiness"
   | "doctor"
@@ -36,7 +34,6 @@ export type AdminToolId =
 
 const TOOLS: readonly AdminToolId[] = [
   "security-audit",
-  "consistency",
   "doctor",
   "variant-migration",
   "auth-readiness",
@@ -45,7 +42,6 @@ const TOOLS: readonly AdminToolId[] = [
 
 const TOOL_LABELS: Record<AdminToolId, string> = {
   "security-audit": ADMIN_MSG.TOOL_SECURITY_AUDIT,
-  consistency: ADMIN_MSG.TOOL_CONSISTENCY,
   doctor: ADMIN_MSG.TOOL_DOCTOR,
   "variant-migration": ADMIN_MSG.TOOL_VARIANT_MIGRATION,
   "auth-readiness": ADMIN_MSG.TOOL_AUTH_READINESS,
@@ -69,8 +65,13 @@ export function normalizeAdminTool(
   if (n === "rxfix") {
     return "doctor";
   }
+  // Folded Consistency Checker deep links land on the unified Doctor panel (#8207):
+  // repository integrity now runs as the Doctor `check-consistency` command plus the
+  // folded PSRxFix repository fixes. No stubbed Consistency surface remains.
+  if (n === "consistency") {
+    return "doctor";
+  }
   if (
-    n === "consistency" ||
     n === "security-audit" ||
     n === "auth-readiness" ||
     n === "doctor" ||
@@ -147,20 +148,6 @@ export const ToolsSection: React.FC<ToolsSectionProps> = ({
             label={message(ADMIN_MSG.TOOL_SECURITY_AUDIT)}
           >
             <SecurityAuditLogViewer />
-          </AdminSectionErrorBoundary>
-        </div>
-      )}
-      {activeTool === "consistency" && (
-        <div
-          role="tabpanel"
-          id="panel-consistency"
-          aria-labelledby="tab-consistency"
-          data-testid="panel-consistency"
-        >
-          <AdminSectionErrorBoundary
-            label={message(ADMIN_MSG.TOOL_CONSISTENCY)}
-          >
-            <ConsistencyChecker />
           </AdminSectionErrorBoundary>
         </div>
       )}
