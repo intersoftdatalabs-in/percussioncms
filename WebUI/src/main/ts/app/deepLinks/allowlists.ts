@@ -295,6 +295,46 @@ export function normalizeAdminTab(raw: string | null | undefined): AdminTab | un
   return (ADMIN_TABS as readonly string[]).includes(n) ? (n as AdminTab) : undefined;
 }
 
+/**
+ * Admin Tools tool ids (lockstep with ToolsSection AdminToolId, #8266).
+ * Query-contract allowlist for {@code ?tool=} on the admin tools tab —
+ * unknown values are dropped, never echoed, so deep links cannot inject
+ * arbitrary tool ids.
+ */
+export const ADMIN_TOOL_IDS = [
+  "consistency",
+  "security-audit",
+  "auth-readiness",
+  "doctor",
+  "variant-migration",
+  "server-console",
+] as const;
+
+export type AdminToolParam = (typeof ADMIN_TOOL_IDS)[number];
+
+const ADMIN_TOOL_PARAM_ALIASES: Record<string, AdminToolParam> = {
+  serverconsole: "server-console",
+  variantmigration: "variant-migration",
+  // Legacy RxFix deep links land on the unified Doctor panel (#8197).
+  rxfix: "doctor",
+};
+
+export function normalizeAdminToolParam(
+  raw: string | null | undefined,
+): AdminToolParam | undefined {
+  if (raw == null || !raw.trim()) return undefined;
+  const n = raw.trim().toLowerCase();
+  if ((ADMIN_TOOL_IDS as readonly string[]).includes(n)) {
+    return n as AdminToolParam;
+  }
+  // Own-property check: bare indexing would echo Object.prototype members
+  // (e.g. ?tool=constructor) as non-string values into the client path
+  // and crash ToolsSection.normalizeAdminTool on raw.trim().
+  return Object.prototype.hasOwnProperty.call(ADMIN_TOOL_PARAM_ALIASES, n)
+    ? ADMIN_TOOL_PARAM_ALIASES[n]
+    : undefined;
+}
+
 export function normalizeDeveloperSection(
   raw: string | null | undefined,
 ): DeveloperSection | undefined {

@@ -69,8 +69,21 @@ describe("WelcomeWidget", () => {
       );
       expect(hrefs).toContain("/Rhythmyx/cm/app/spa.jsp?entry=publish");
       expect(hrefs).toContain("/Rhythmyx/cm/app/spa.jsp?entry=editor");
+      expect(hrefs).toContain(
+        "/Rhythmyx/cm/app/spa.jsp?entry=admin&tab=tools&tool=server-console",
+      );
     } finally {
       window.history.pushState({}, "", "/");
     }
+  });
+
+  it("deep-links the admin console entry to the Server Console tool (#8266)", () => {
+    const { container } = render(<WelcomeWidget userName="Admin" />);
+    const hrefs = Array.from(container.querySelectorAll("a")).map((a) =>
+      a.getAttribute("href"),
+    );
+    expect(hrefs).toContain(
+      "/cm/app/spa.jsp?entry=admin&tab=tools&tool=server-console",
+    );
   });
 });

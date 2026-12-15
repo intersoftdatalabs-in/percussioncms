@@ -331,6 +331,59 @@ describe("parseEntryQuery", () => {
     });
     expect(url).toBe("/cm/app/spa.jsp?entry=home&section=library");
   });
+
+  it("forwards a validated admin tool deep-link (?tool=, #8266)", () => {
+    const p = parseEntryQuery("?entry=admin&tab=tools&tool=server-console");
+    expect(p.entry).toBe("admin");
+    expect(p.tool).toBe("server-console");
+    expect(p.clientPath).toBe("/admin/tools?tool=server-console");
+    // Path contract agrees: /admin/tools?tool= preselects the tool.
+    expect(
+      parseClientPath("/admin/tools", "?tool=server-console").tool,
+    ).toBe("server-console");
+    // Login-return round trip preserves the tool.
+    expect(
+      toSpaEntryUrl({
+        entry: "admin",
+        tab: "tools",
+        tool: "server-console",
+        clientPath: "/admin/tools?tool=server-console",
+      }),
+    ).toBe("/cm/app/spa.jsp?entry=admin&tab=tools&tool=server-console");
+  });
+
+  it("drops an unknown admin tool instead of echoing it (#8266)", () => {
+    expect(
+      parseEntryQuery("?entry=admin&tab=tools&tool=<script>alert(1)").tool,
+    ).toBeUndefined();
+    expect(
+      parseEntryQuery("?entry=admin&tab=tools&tool=<script>alert(1)")
+        .clientPath,
+    ).toBe("/admin/tools");
+    expect(
+      parseEntryQuery("?entry=admin&tab=tools&tool=not-a-tool").tool,
+    ).toBeUndefined();
+  });
+
+  it("drops Object.prototype member names as admin tools (#8266)", () => {
+    for (const evil of ["constructor", "__proto__", "toString", "hasOwnProperty"]) {
+      const p = parseEntryQuery(`?entry=admin&tab=tools&tool=${evil}`);
+      expect(p.tool).toBeUndefined();
+      expect(p.clientPath).toBe("/admin/tools");
+    }
+  });
+
+  it("ignores ?tool= outside the tools tab (#8266)", () => {
+    const p = parseEntryQuery("?entry=admin&tab=tasks&tool=server-console");
+    expect(p.tool).toBeUndefined();
+    expect(p.clientPath).toBe("/admin/tasks");
+  });
+
+  it("normalizes the serverconsole tool alias (#8266)", () => {
+    const p = parseEntryQuery("?entry=admin&tab=tools&tool=serverconsole");
+    expect(p.tool).toBe("server-console");
+    expect(p.clientPath).toBe("/admin/tools?tool=server-console");
+  });
 });
 
 describe("path-based SPA URLs (PR-9)", () => {
@@ -432,6 +485,7 @@ describe("parse entry refactor parity (#6113)", () => {
       ["?entry=publish&section=status&requestId=42", "/publish/status?requestId=42", "publish", "/publish/status?requestId=42"],
       ["?entry=workflow&tab=roles", "/workflow/roles", "workflow", "/admin/roles"],
       ["?entry=admin&tab=roles", "/admin/roles", "admin", "/admin/roles"],
+      ["?entry=admin&tab=tools&tool=server-console", "/admin/tools?tool=server-console", "admin", "/admin/tools?tool=server-console"],
       ["?entry=widget-builder", "/widget-builder", "widget-builder", "/widget-builder"],
       ["?entry=developer&section=pipelines", "/developer/pipelines", "developer", "/developer/pipelines"],
       ["?entry=design&section=templates", "/design/templates", "design", "/design/templates"],

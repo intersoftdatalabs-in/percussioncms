@@ -135,6 +135,11 @@ Admin-only REST endpoint and returns structured output (`command`,
 - Commands execute with full server privileges — treat the panel like shell
   access to the CMS host.
 
+Deep link: `/cm/app/spa.jsp?entry=admin&tab=tools&tool=server-console`
+opens the Admin shell with the Server Console tool preselected (the
+Dashboard welcome widget links here). Only allowlisted tool ids are
+accepted — unknown `tool=` values fall back to the default tools view.
+
 Integrator notes: `POST /services/admin/console/execute` with
 `{"ServerConsoleRequest": {"command": "show version"}}` (CXF
 `UNWRAP_ROOT_VALUE` requires the `ServerConsoleRequest` root — a bare

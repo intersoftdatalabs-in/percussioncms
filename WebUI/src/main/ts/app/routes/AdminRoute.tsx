@@ -16,10 +16,11 @@
  */
 
 import React, { lazy } from "react";
-import { useParams } from "react-router";
+import { useParams, useSearchParams } from "react-router";
 import { loadComponent } from "../../registry";
 import { LazyRouteFrame } from "./RouteErrorBoundary";
 import { RequireRole } from "./RequireRole";
+import { normalizeAdminTab, normalizeAdminToolParam } from "../deepLinks/allowlists";
 
 const AdminShellLazy = lazy(() =>
   loadComponent("AdminShell").then((C) => ({ default: C })),
@@ -28,10 +29,19 @@ const AdminShellLazy = lazy(() =>
 /**
  * SPA Admin route — Admin only.
  * Unified shell: tasks, logs, notifications, tools, workflow, roles, users,
- * categories (#3088).
+ * categories (#3088). The tools tab accepts a validated ?tool= deep-link
+ * (e.g. server-console, #8266); unknown values fall back to the default.
  */
 export function AdminRoute(): React.ReactElement {
   const { tab } = useParams();
+  const [searchParams] = useSearchParams();
+  // Mirror parseEntryQuery.buildAdminEntry: ?tool= only applies on the
+  // tools tab, so a direct /admin/tasks?tool= visit does not leak a
+  // preselect into a later tab switch.
+  const initialTool =
+    normalizeAdminTab(tab) === "tools"
+      ? normalizeAdminToolParam(searchParams.get("tool"))
+      : undefined;
 
   return (
     <RequireRole gate="admin">
@@ -43,7 +53,7 @@ export function AdminRoute(): React.ReactElement {
           </div>
         }
       >
-        <AdminShellLazy embedded initialTab={tab} />
+        <AdminShellLazy embedded initialTab={tab} initialTool={initialTool} />
       </LazyRouteFrame>
     </RequireRole>
   );
