@@ -130,8 +130,8 @@ public class TemplateDetailJsonReader implements MessageBodyReader<TemplateDetai
   }
 
   /**
-   * Copies the fields for DTO binding with the replace-semantics lists and read-only output
-   * stripped, so an omitted property stays {@code null} (leave unchanged).
+   * Copies the fields for DTO binding with the replace-semantics lists stripped, so an omitted
+   * property stays {@code null} (leave unchanged).
    */
   private static JsonNode stripListSections(JsonNode fields) {
     if (!fields.isObject()) {
@@ -140,10 +140,9 @@ public class TemplateDetailJsonReader implements MessageBodyReader<TemplateDetai
     ObjectNode copy = (ObjectNode) fields.deepCopy();
     // Defaults on these lists are "replace". Strip them so an omitted property stays null.
     copy.remove("associatedContentTypes");
+    copy.remove("associatedSites");
     copy.remove("bindings");
     copy.remove("slots");
-    // Read-only output: PUT never flows sites (adaptor ignores it too).
-    copy.remove("associatedSites");
     return copy;
   }
 
@@ -160,6 +159,9 @@ public class TemplateDetailJsonReader implements MessageBodyReader<TemplateDetai
   private static void applyAssociationLists(TemplateDetail out, JsonNode fields) {
     if (fields.has("associatedContentTypes") && !fields.get("associatedContentTypes").isNull()) {
       out.setAssociatedContentTypes(refsFromNode(fields.get("associatedContentTypes")));
+    }
+    if (fields.has("associatedSites") && !fields.get("associatedSites").isNull()) {
+      out.setAssociatedSites(refsFromNode(fields.get("associatedSites")));
     }
     out.setBindings(optionalList(fields, "bindings", TemplateDetailJsonReader::bindingsFromNode));
     out.setSlots(optionalList(fields, "slots", TemplateDetailJsonReader::slotsFromNode));

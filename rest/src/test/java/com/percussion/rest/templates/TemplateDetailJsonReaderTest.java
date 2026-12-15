@@ -46,10 +46,30 @@ class TemplateDetailJsonReaderTest {
   }
 
   @Test
-  void parse_associatedSitesStrippedReadOnly() {
+  void parse_associatedSitesPresentIsParsed() {
     TemplateDetail d =
         TemplateDetailJsonReader.parse(
             "{\"TemplateDetail\":{\"label\":\"Page\",\"associatedSites\":[{\"name\":\"EI\"}]}}");
+    assertEquals("Page", d.getLabel());
+    assertNotNull(d.getAssociatedSites());
+    assertEquals(1, d.getAssociatedSites().size());
+    assertEquals("EI", d.getAssociatedSites().get(0).getName());
+  }
+
+  @Test
+  void parse_emptyAssociatedSitesArrayIsEmptyListNotNull() {
+    TemplateDetail d =
+        TemplateDetailJsonReader.parse(
+            "{\"TemplateDetail\":{\"label\":\"Page\",\"associatedSites\":[]}}");
+    assertEquals("Page", d.getLabel());
+    assertNotNull(d.getAssociatedSites());
+    assertTrue(d.getAssociatedSites().isEmpty());
+  }
+
+  @Test
+  void parse_omittedAssociatedSitesStaysNull() {
+    TemplateDetail d =
+        TemplateDetailJsonReader.parse("{\"TemplateDetail\":{\"label\":\"Page\"}}");
     assertEquals("Page", d.getLabel());
     assertNull(d.getAssociatedSites());
   }

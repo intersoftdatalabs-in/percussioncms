@@ -744,7 +744,7 @@ describe("TemplateDetailPanel", () => {
     expect(screen.queryByTestId("developer-tpl-sites-table")).toBeNull();
   });
 
-  it("save PUT never sends associatedSites (#5742)", async () => {
+  it("save PUT omits associatedSites when unchanged (#8177)", async () => {
     getTemplateDetailMock.mockResolvedValue({
       ...sampleDetail,
       associatedSites: [{ name: "EI", label: "EI", guid: { stringValue: "0-4-7", uuid: 7 } }],
@@ -770,6 +770,109 @@ describe("TemplateDetailPanel", () => {
     });
     const body = updateTemplateDetailMock.mock.calls[0][1] as Record<string, unknown>;
     expect("associatedSites" in body).toBe(false);
+  });
+
+  it("adding a site sends associatedSites on save PUT (#8177)", async () => {
+    getTemplateDetailMock.mockResolvedValue({
+      ...sampleDetail,
+      associatedSites: [],
+    });
+    render(<TemplateDetailPanel idOrName="perc.page" onBack={() => undefined} />);
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-tpl-sites-empty")).toBeTruthy();
+    });
+    fireEvent.click(screen.getByTestId("developer-tpl-lock-edit"));
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-tpl-lock-icon").getAttribute("title")).toMatch(/Locked by/i);
+    });
+    fireEvent.change(screen.getByTestId("developer-tpl-sites-input"), {
+      target: { value: "EI" },
+    });
+    fireEvent.click(screen.getByTestId("developer-tpl-sites-add"));
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-tpl-sites-name-0").textContent).toContain("EI");
+    });
+    fireEvent.click(screen.getByTestId("developer-tpl-lock-save"));
+    await waitFor(() => {
+      expect(updateTemplateDetailMock).toHaveBeenCalled();
+    });
+    const body = updateTemplateDetailMock.mock.calls[0][1] as Record<string, unknown>;
+    expect(body["associatedSites"]).toEqual([{ name: "EI" }]);
+  });
+
+  it("removing a site sends the reduced list on save PUT (#8177)", async () => {
+    getTemplateDetailMock.mockResolvedValue({
+      ...sampleDetail,
+      associatedSites: [
+        { name: "EI", label: "EI", guid: { stringValue: "0-4-7", uuid: 7 } },
+        { name: "Corp", label: "Corp", guid: { stringValue: "0-4-9", uuid: 9 } },
+      ],
+    });
+    render(<TemplateDetailPanel idOrName="perc.page" onBack={() => undefined} />);
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-tpl-sites-table")).toBeTruthy();
+    });
+    fireEvent.click(screen.getByTestId("developer-tpl-lock-edit"));
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-tpl-lock-icon").getAttribute("title")).toMatch(/Locked by/i);
+    });
+    fireEvent.click(screen.getByTestId("developer-tpl-sites-remove-0"));
+    await waitFor(() => {
+      expect(screen.queryByTestId("developer-tpl-sites-name-1")).toBeNull();
+    });
+    fireEvent.click(screen.getByTestId("developer-tpl-lock-save"));
+    await waitFor(() => {
+      expect(updateTemplateDetailMock).toHaveBeenCalled();
+    });
+    const body = updateTemplateDetailMock.mock.calls[0][1] as Record<string, unknown>;
+    const sites = body["associatedSites"] as Array<Record<string, unknown>>;
+    expect(sites).toHaveLength(1);
+    expect(sites[0]["name"]).toBe("Corp");
+  });
+
+  it("disables site editing when associations failed to load (#8177)", async () => {
+    getTemplateDetailMock.mockResolvedValue({
+      ...sampleDetail,
+      associatedSites: [],
+      designGaps: [{ code: "TPL_SITE_ASSOC_LOAD", message: "load failed" }],
+    });
+    render(<TemplateDetailPanel idOrName="perc.page" onBack={() => undefined} />);
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-tpl-sites-gap")).toBeTruthy();
+    });
+    fireEvent.click(screen.getByTestId("developer-tpl-lock-edit"));
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-tpl-lock-icon").getAttribute("title")).toMatch(/Locked by/i);
+    });
+    expect(
+      (screen.getByTestId("developer-tpl-sites-input") as HTMLInputElement).disabled,
+    ).toBe(true);
+    expect(
+      (screen.getByTestId("developer-tpl-sites-add") as HTMLButtonElement).disabled,
+    ).toBe(true);
+  });
+
+  it("duplicate site names are rejected in the add box (#8177)", async () => {
+    getTemplateDetailMock.mockResolvedValue({
+      ...sampleDetail,
+      associatedSites: [{ name: "EI", label: "EI", guid: { stringValue: "0-4-7", uuid: 7 } }],
+    });
+    render(<TemplateDetailPanel idOrName="perc.page" onBack={() => undefined} />);
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-tpl-sites-table")).toBeTruthy();
+    });
+    fireEvent.click(screen.getByTestId("developer-tpl-lock-edit"));
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-tpl-lock-icon").getAttribute("title")).toMatch(/Locked by/i);
+    });
+    fireEvent.change(screen.getByTestId("developer-tpl-sites-input"), {
+      target: { value: "ei" },
+    });
+    fireEvent.click(screen.getByTestId("developer-tpl-sites-add"));
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-tpl-sites-error")).toBeTruthy();
+    });
+    expect(screen.queryByTestId("developer-tpl-sites-name-1")).toBeNull();
   });
 
   it("lists associated content types with name and guid (#4461)", async () => {

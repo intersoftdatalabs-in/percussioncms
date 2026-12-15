@@ -442,6 +442,53 @@ public class PSSiteManager implements IPSSiteManager {
 
     @Override
     @Transactional(noRollbackFor = PSNotFoundException.class)
+    public void saveSiteTemplateAssociationsImpl(IPSGuid siteId, Collection<IPSGuid> templateIds)
+        throws PSNotFoundException {
+        Objects.requireNonNull(siteId, "siteId cannot be null");
+        // Existence check on the managed entity (also initializes in-session state).
+        PSSite site = getSession().get(PSSite.class, siteId.longValue());
+        if (site == null) {
+            throw new PSNotFoundException(siteId);
+        }
+        // Synchronize the PSX_VARIANT_SITE join rows directly: detached merge cannot
+        // reliably diff the lazily-loaded template collection, and this mirrors the
+        // native-SQL read path (getSiteTemplateAssociation) for the same table.
+        String table;
+        try {
+            table = PSSqlHelper.qualifyTableName("PSX_VARIANT_SITE");
+        } catch (SQLException e) {
+            throw new IllegalStateException("Could not save site associations", e);
+        }
+        Session session = getSession();
+        int deleted = session
+            .createNativeQuery("delete from " + table + " where SITEID = :sid")
+            .setParameter("sid", siteId.longValue())
+            .executeUpdate();
+        if (log.isDebugEnabled()) {
+            log.debug("Deleted {} site/template associations for site {}", deleted, siteId);
+        }
+        if (templateIds != null) {
+            for (IPSGuid templateId : templateIds) {
+                if (templateId == null) {
+                    continue;
+                }
+                session
+                    .createNativeQuery(
+                        "insert into " + table + " (SITEID, VARIANTID) values (:sid, :tid)")
+                    .setParameter("sid", siteId.longValue())
+                    .setParameter("tid", (long) templateId.getUUID())
+                    .executeUpdate();
+            }
+        }
+        // Evict the cached template collection so subsequent reads see the new rows.
+        session
+            .getSessionFactory()
+            .getCache()
+            .evictCollectionData(PSSite.class.getName() + ".templates", siteId.longValue());
+    }
+
+    @Override
+    @Transactional(noRollbackFor = PSNotFoundException.class)
     public void deleteSite(IPSSite site) {
         Objects.requireNonNull(site, "site cannot be null");
 

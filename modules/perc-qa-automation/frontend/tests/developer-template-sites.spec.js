@@ -16,12 +16,12 @@
  */
 
 /**
- * Developer template Sites tab (#5742 / parent #1690 §7.3).
+ * Developer template Sites tab (#5742 / parent #1690 §7.3, write path #8177 / AS-04).
  *
- * Read-only: the template editor shows associated sites for publishing usage
- * (name + GUID) with an empty state when no site uses the template. This spec
- * performs no writes (no lock, no save); site-association writes stay in
- * Workbench until a follow-on slice.
+ * The template editor lists associated sites for publishing usage (name + GUID)
+ * with an empty state when no site uses the template. Since #8177 the tab is
+ * writable in Edit mode: adding/removing a site then Save persists through
+ * `PUT /services/templates/{idOrName}` (`associatedSites` full replace).
  *
  * Surface-filtered QA:
  * <pre>
@@ -75,6 +75,48 @@ function asNamedObjectRefList(raw) {
     return [raw];
   }
   return [];
+}
+
+function asSiteNameList(raw) {
+  if (raw == null) {
+    return [];
+  }
+  const root =
+    raw.SiteList && typeof raw.SiteList === "object" ? raw.SiteList : raw;
+  const rows = Array.isArray(root)
+    ? root
+    : Array.isArray(root.Site)
+      ? root.Site
+      : Array.isArray(root.sites)
+        ? root.sites
+        : [];
+  return rows
+    .map((s) => String((s && (s.name || s.label)) || "").trim())
+    .filter((n) => n.length > 0);
+}
+
+async function readTemplateSites(request, templateName) {
+  const getRes = await request.get(
+    `${BASE_URL}/Rhythmyx/services/templates/${encodeURIComponent(templateName)}`,
+  );
+  expect(getRes.status(), `GET template ${getRes.status()}`).toBe(200);
+  return asNamedObjectRefList(
+    unwrapTemplateDetail(await getRes.json()).associatedSites,
+  );
+}
+
+async function lockForEdit(page) {
+  await page.locator('[data-testid="developer-tpl-lock-edit"]').click();
+  await expect(page.locator('[data-testid="developer-tpl-lock-icon"]')).toBeVisible({
+    timeout: 20_000,
+  });
+}
+
+async function saveTemplate(page) {
+  await page.locator('[data-testid="developer-tpl-lock-save"]').click();
+  await expect(page.locator('[data-testid="developer-tpl-lock-edit"]')).toBeEnabled({
+    timeout: 30_000,
+  });
 }
 
 async function openTemplateDetail(page, namePattern) {
@@ -200,6 +242,96 @@ test.describe("Developer template Sites tab (#5742)", () => {
       await expect(
         page.locator('[data-testid="developer-tpl-sites-name-0"]'),
       ).toContainText(wireSites[0].name || wireSites[0].label);
+    }
+
+    expect(pageErrors, `pageerror: ${pageErrors.join(" | ")}`).toEqual([]);
+    expect(consoleErrors, `console error: ${consoleErrors.join(" | ")}`).toEqual([]);
+  });
+
+  test("Sites tab round-trips add/remove through PUT (#8177)", async ({
+    page,
+  }) => {
+    test.setTimeout(180_000);
+    const pageErrors = [];
+    const consoleErrors = [];
+    page.on("pageerror", (err) => {
+      pageErrors.push(String(err && err.message ? err.message : err));
+    });
+    page.on("console", (msg) => {
+      if (msg.type() === "error") {
+        consoleErrors.push(msg.text());
+      }
+    });
+
+    await loginAsAdmin(page);
+    await openTemplateDetail(page);
+    await page.locator('[data-testid="developer-tpl-tab-sites"]').click();
+    const name = (await page.locator('[data-testid="developer-tpl-detail-name"]').innerText()).trim();
+
+    const before = await readTemplateSites(page.request, name);
+    const beforeNames = new Set(
+      before.map((r) => String(r.name || r.label || "").trim()),
+    );
+    const sitesRes = await page.request.get(`${BASE_URL}/Rhythmyx/services/sites`);
+    expect(sitesRes.status(), `GET sites ${sitesRes.status()}`).toBe(200);
+    const catalog = asSiteNameList(await sitesRes.json());
+    expect(catalog.length, "H2 QA must include at least one site").toBeGreaterThan(0);
+    const candidate =
+      catalog.find((n) => !beforeNames.has(n)) || catalog[0];
+    const wasAssociated = beforeNames.has(candidate);
+
+    if (!wasAssociated) {
+      await lockForEdit(page);
+      await page.locator('[data-testid="developer-tpl-sites-input"]').fill(candidate);
+      await page.locator('[data-testid="developer-tpl-sites-add"]').click();
+      const row = page
+        .locator('[data-testid^="developer-tpl-sites-row-"]', { hasText: candidate })
+        .first();
+      await expect(row).toBeVisible({ timeout: 20_000 });
+      await saveTemplate(page);
+      const afterAdd = await readTemplateSites(page.request, name);
+      expect(
+        afterAdd.map((r) => String(r.name || r.label || "")),
+        `PUT should associate ${candidate}`,
+      ).toContain(candidate);
+    }
+
+    await lockForEdit(page);
+    const row = page
+      .locator('[data-testid^="developer-tpl-sites-row-"]', { hasText: candidate })
+      .first();
+    await expect(row).toBeVisible({ timeout: 20_000 });
+    await row.locator('[data-testid^="developer-tpl-sites-remove-"]').click();
+    await expect(
+      page.locator('[data-testid^="developer-tpl-sites-row-"]', { hasText: candidate }),
+    ).toHaveCount(0, { timeout: 20_000 });
+    await saveTemplate(page);
+    const afterRemove = await readTemplateSites(page.request, name);
+    expect(
+      afterRemove.map((r) => String(r.name || r.label || "")),
+      `PUT should dissociate ${candidate}`,
+    ).not.toContain(candidate);
+
+    if (!wasAssociated) {
+      // Restore is unnecessary (candidate started dissociated); the remove
+      // above already returned the template to its original associations.
+      const restored = await readTemplateSites(page.request, name);
+      expect(restored.length).toBe(before.length);
+    } else {
+      // Candidate started associated: re-add to leave QA data unchanged.
+      await lockForEdit(page);
+      await page.locator('[data-testid="developer-tpl-sites-input"]').fill(candidate);
+      await page.locator('[data-testid="developer-tpl-sites-add"]').click();
+      await expect(
+        page
+          .locator('[data-testid^="developer-tpl-sites-row-"]', { hasText: candidate })
+          .first(),
+      ).toBeVisible({ timeout: 20_000 });
+      await saveTemplate(page);
+      const restored = await readTemplateSites(page.request, name);
+      expect(
+        restored.map((r) => String(r.name || r.label || "")),
+      ).toContain(candidate);
     }
 
     expect(pageErrors, `pageerror: ${pageErrors.join(" | ")}`).toEqual([]);

@@ -332,7 +332,7 @@ export interface TemplateDetail {
   associatedContentTypes?: NamedObjectRef[];
   /**
    * Associated sites for publishing usage (name + guid). GET always lists them;
-   * empty list is none. Read-only: PUT ignores this property (#5742).
+   * empty list is none. PUT: present list replaces (empty clears); omit preserves (#8177).
    */
   associatedSites?: NamedObjectRef[];
   /** Structured {code,message} on template detail (REST-GAPS-01). */
@@ -1678,6 +1678,17 @@ export interface SiteDef {
   designGaps?: string[];
   /** Site-folder workflow name when loaded on detail. */
   workflowName?: string;
+  /**
+   * Templates associated with this site for publishing usage (name + guid).
+   * GET always lists them; empty list is none. PUT: present list replaces
+   * (empty clears); omit preserves (#8177).
+   */
+  associatedTemplates?: NamedObjectRef[];
+  /**
+   * Set when `associatedTemplates` could not be loaded; the list may be
+   * incomplete and the UI disables association editing. Null when loaded.
+   */
+  associatedTemplatesGap?: string | null;
   /**
    * Traditional sites: {@code false} means no CMS NavTree (read-only here).
    * Absent or true includes managed navigation. Null/omitted on Virtual Sites.

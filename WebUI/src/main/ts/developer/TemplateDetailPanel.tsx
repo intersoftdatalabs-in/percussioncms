@@ -27,6 +27,7 @@ import {
   updateTemplateDetail,
 } from "../api/developer/assemblyApi";
 import { downloadXmlFile, exportTemplate } from "../api/developer/templateImportExport";
+import { isValidSiteName } from "../api/developer/sitesApi";
 import { designGapCode, designGapKey, formatDesignGap } from "../api/developer/designGaps";
 import type {
   NamedObjectRef,
@@ -442,6 +443,10 @@ function isAllowedContentTypeInput(raw: string): boolean {
   return isValidContentTypeName(raw) || PERC_GUID_RE.test(raw);
 }
 
+function isAllowedSiteInput(raw: string): boolean {
+  return isValidSiteName(raw) || PERC_GUID_RE.test(raw);
+}
+
 export function TemplateDetailPanel({
   idOrName,
   catalogGuid,
@@ -481,6 +486,9 @@ export function TemplateDetailPanel({
   const [contentTypes, setContentTypes] = useState<NamedObjectRef[]>([]);
   const [newCtName, setNewCtName] = useState("");
   const [ctError, setCtError] = useState<string | null>(null);
+  const [sites, setSites] = useState<NamedObjectRef[]>([]);
+  const [newSiteName, setNewSiteName] = useState("");
+  const [siteError, setSiteError] = useState<string | null>(null);
   const [copyFeedback, setCopyFeedback] = useState<"idle" | "ok" | "err">("idle");
   const [snippetOpen, setSnippetOpen] = useState(false);
   const [selectedTab, setSelectedTab] = useState<string | null>(null);
@@ -503,6 +511,7 @@ export function TemplateDetailPanel({
   const descriptionWasEditingRef = useRef(false);
   /** Content-type add input (stays mounted; Escape clears the draft in place). */
   const ctInputRef = useRef<HTMLInputElement | null>(null);
+  const siteInputRef = useRef<HTMLInputElement | null>(null);
   /** Row indices with expanded long binding expressions (UI-SRC-02). */
   const [expandedExprRows, setExpandedExprRows] = useState<Set<number>>(
     () => new Set(),
@@ -599,6 +608,9 @@ export function TemplateDetailPanel({
           setContentTypes(cloneNamedObjectRefs(d?.associatedContentTypes));
           setNewCtName("");
           setCtError(null);
+          setSites(cloneNamedObjectRefs(d?.associatedSites));
+          setNewSiteName("");
+          setSiteError(null);
           setLoading(false);
         } catch (applyErr: unknown) {
           // Missing / envelope fields must stay in-panel — never unmount Developer.
@@ -698,6 +710,7 @@ export function TemplateDetailPanel({
     asSlotList(detail?.slots).map((s) => slotKey(s)).filter((k) => k.length > 0),
   );
   const initialContentTypes = cloneNamedObjectRefs(detail?.associatedContentTypes);
+  const initialSites = cloneNamedObjectRefs(detail?.associatedSites);
 
   const dirty =
     detail != null &&
@@ -706,10 +719,20 @@ export function TemplateDetailPanel({
       source !== asSourceText(detail.templateSource) ||
       !bindingsEqual(bindings, initialBindings) ||
       !slotsEqual(slotKeys, initialSlotKeys) ||
-      !namedObjectRefsEqual(contentTypes, initialContentTypes));
+      !namedObjectRefsEqual(contentTypes, initialContentTypes) ||
+      !namedObjectRefsEqual(sites, initialSites));
 
   const trimmedCtInput = newCtName.trim();
   const ctInputValid = !trimmedCtInput || isAllowedContentTypeInput(trimmedCtInput);
+  const trimmedSiteInput = newSiteName.trim();
+  const siteInputValid = !trimmedSiteInput || isAllowedSiteInput(trimmedSiteInput);
+  // A failed association load leaves an empty list that must not become the
+  // save baseline: disable site editing until the server reports success.
+  const sitesLoadFailed =
+    Array.isArray(detail?.designGaps) &&
+    detail.designGaps.some((g) => designGapCode(g) === "TPL_SITE_ASSOC_LOAD");
+  const canAddSite =
+    !!trimmedSiteInput && siteInputValid && !busy && heldLock && detail != null && !sitesLoadFailed;
   const canAddContentType =
     !!trimmedCtInput && ctInputValid && !busy && heldLock && detail != null;
 
@@ -870,6 +893,62 @@ export function TemplateDetailPanel({
     setContentTypes((prev) => prev.filter((_, i) => i !== index));
   }
 
+  function addSite() {
+    const trimmed = newSiteName.trim();
+    if (!trimmed || busy || !heldLock || sitesLoadFailed) {
+      return;
+    }
+    if (!isAllowedSiteInput(trimmed)) {
+      setSiteError(DEV_MSG.TPL_SITE_NAME_INVALID);
+      return;
+    }
+    const looksLikeGuid = PERC_GUID_RE.test(trimmed);
+    const exists = sites.some((r) => {
+      if (looksLikeGuid) {
+        return (
+          r.guid?.stringValue === trimmed ||
+          (r.name || "").toLowerCase() === trimmed.toLowerCase()
+        );
+      }
+      return (
+        (r.name || "").toLowerCase() === trimmed.toLowerCase() ||
+        r.guid?.stringValue === trimmed
+      );
+    });
+    if (exists) {
+      setSiteError(DEV_MSG.TPL_SITE_DUP);
+      return;
+    }
+    setSiteError(null);
+    setNotice(null);
+    setSites((prev) => [
+      ...prev,
+      looksLikeGuid ? { guid: { stringValue: trimmed } } : { name: trimmed },
+    ]);
+    setNewSiteName("");
+  }
+
+  function handleSiteInputKeyDown(e: React.KeyboardEvent<HTMLInputElement>): void {
+    if (e.key === "Enter") {
+      e.preventDefault();
+      addSite();
+    } else if (e.key === "Escape") {
+      setNewSiteName("");
+      setSiteError(null);
+      setNotice(null);
+      siteInputRef.current?.focus();
+    }
+  }
+
+  function removeSite(index: number) {
+    if (busy || !heldLock || sitesLoadFailed) {
+      return;
+    }
+    setSiteError(null);
+    setNotice(null);
+    setSites((prev) => prev.filter((_, i) => i !== index));
+  }
+
   function touchTemplateLastSave(): void {
     const savedAt = new Date().toISOString();
     setLockInfo((prev) => ({ ...(prev ?? {}), lastSaveTime: savedAt }));
@@ -946,6 +1025,9 @@ export function TemplateDetailPanel({
     setContentTypes(cloneNamedObjectRefs(next.associatedContentTypes));
     setNewCtName("");
     setCtError(null);
+    setSites(cloneNamedObjectRefs(next.associatedSites));
+    setNewSiteName("");
+    setSiteError(null);
     setPendingUnassign(null);
   }
 
@@ -1311,6 +1393,7 @@ export function TemplateDetailPanel({
     bindings?: { executionOrder: number; variable: string; expression: string }[];
     slots?: TemplateSlotSummary[];
     associatedContentTypes?: ReturnType<typeof toNamedObjectRefPayload>;
+    associatedSites?: ReturnType<typeof toNamedObjectRefPayload>;
   } {
     return {
       label,
@@ -1330,6 +1413,9 @@ export function TemplateDetailPanel({
       ...(namedObjectRefsEqual(contentTypes, initialContentTypes)
         ? {}
         : { associatedContentTypes: toNamedObjectRefPayload(contentTypes) }),
+      ...(namedObjectRefsEqual(sites, initialSites) || sitesLoadFailed
+        ? {}
+        : { associatedSites: toNamedObjectRefPayload(sites) }),
     };
   }
 
@@ -1358,6 +1444,9 @@ export function TemplateDetailPanel({
     );
     setContentTypes(cloneNamedObjectRefs(saved.associatedContentTypes));
     setCtError(null);
+    setSites(cloneNamedObjectRefs(saved.associatedSites));
+    setNewSiteName("");
+    setSiteError(null);
   }
 
   function openUnassign(key: string) {
@@ -2702,13 +2791,40 @@ export function TemplateDetailPanel({
         {
           id: "sites",
           label: DEV_MSG.TPL_TAB_SITES,
-          count: (detail.associatedSites ?? []).length,
+          count: sites.length,
           content: (
             <section data-testid="developer-tpl-sites">
               <p style={{ color: catalogColors.muted, fontSize: "0.9rem", marginTop: 0 }}>
                 {DEV_MSG.TPL_SITES_HINT}
               </p>
-              {(detail?.associatedSites ?? []).length === 0 ? (
+              {sitesLoadFailed ? (
+                <div
+                  role="alert"
+                  data-testid="developer-tpl-sites-gap"
+                  style={{ color: catalogColors.error, marginBottom: "8px" }}
+                >
+                  {DEV_MSG.TPL_SITES_GAP}
+                </div>
+              ) : null}
+              {siteError ? (
+                <div
+                  role="alert"
+                  data-testid="developer-tpl-sites-error"
+                  style={{ color: catalogColors.error, marginBottom: "8px" }}
+                >
+                  {siteError}
+                </div>
+              ) : null}
+              {!siteInputValid ? (
+                <div
+                  role="alert"
+                  data-testid="developer-tpl-sites-name-invalid"
+                  style={{ color: catalogColors.error, marginBottom: "8px" }}
+                >
+                  {DEV_MSG.TPL_SITE_NAME_INVALID}
+                </div>
+              ) : null}
+              {sites.length === 0 ? (
                 <p style={{ color: catalogColors.empty }} data-testid="developer-tpl-sites-empty">
                   {DEV_MSG.TPL_SITES_EMPTY}
                 </p>
@@ -2727,10 +2843,11 @@ export function TemplateDetailPanel({
                         <th style={{ padding: "8px" }}>{DEV_MSG.TPL_COL_LABEL}</th>
                         <th style={{ padding: "8px" }}>{DEV_MSG.TPL_COL_NAME}</th>
                         <th style={{ padding: "8px" }}>{DEV_MSG.TPL_CT_COL_GUID}</th>
+                        <th style={{ padding: "8px" }}>{DEV_MSG.TPL_COL_ACTIONS}</th>
                       </tr>
                     </thead>
                     <tbody>
-                      {(detail?.associatedSites ?? []).map((site, i) => (
+                      {sites.map((site, i) => (
                         <tr
                           key={refKey(site, i)}
                           style={tableRow}
@@ -2750,12 +2867,76 @@ export function TemplateDetailPanel({
                             {site.guid?.stringValue ||
                               (site.guid?.uuid != null ? String(site.guid.uuid) : "—")}
                           </td>
+                          <td style={{ padding: "8px" }}>
+                            <button
+                              type="button"
+                              data-testid={`developer-tpl-sites-remove-${i}`}
+                              aria-label={`${DEV_MSG.TPL_SITE_REMOVE} ${
+                                site.name || site.label || `row ${i}`
+                              }`}
+                              disabled={busy || !heldLock}
+                              onClick={() => removeSite(i)}
+                              style={{
+                                background: "transparent",
+                                border: `1px solid ${catalogColors.softBorder}`,
+                                borderRadius: "4px",
+                                padding: "4px 8px",
+                                cursor: busy || !heldLock ? "not-allowed" : "pointer",
+                              }}
+                            >
+                              {DEV_MSG.TPL_SITE_REMOVE}
+                            </button>
+                          </td>
                         </tr>
                       ))}
                     </tbody>
                   </table>
                 </div>
               )}
+              <div
+                style={{
+                  marginTop: "12px",
+                  display: "grid",
+                  gridTemplateColumns: "1fr auto",
+                  gap: "8px",
+                  alignItems: "end",
+                }}
+              >
+                <label style={{ display: "block" }}>
+                  <span style={{ display: "block", marginBottom: 4, fontSize: "0.85rem" }}>
+                    {DEV_MSG.TPL_SITE_ADD}
+                  </span>
+                  <input
+                    data-testid="developer-tpl-sites-input"
+                    ref={siteInputRef}
+                    style={inputStyle}
+                    value={newSiteName}
+                    disabled={busy || !heldLock || sitesLoadFailed}
+                    placeholder={DEV_MSG.TPL_SITE_NAME_PLACEHOLDER}
+                    onChange={(e) => {
+                      setNewSiteName(e.target.value);
+                      setSiteError(null);
+                    }}
+                    onKeyDown={handleSiteInputKeyDown}
+                  />
+                </label>
+                <button
+                  type="button"
+                  data-testid="developer-tpl-sites-add"
+                  disabled={!canAddSite}
+                  onClick={addSite}
+                  style={{
+                    padding: "8px 12px",
+                    background: canAddSite ? catalogColors.accent : catalogColors.disabled,
+                    color: "#fff",
+                    border: "none",
+                    borderRadius: "4px",
+                    cursor: canAddSite ? "pointer" : "not-allowed",
+                  }}
+                >
+                  {DEV_MSG.TPL_SITE_ADD}
+                </button>
+              </div>
             </section>
           ),
         },

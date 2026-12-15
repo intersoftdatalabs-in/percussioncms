@@ -19,27 +19,43 @@ package com.percussion.apibridge;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyList;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import com.percussion.rest.DesignGap;
+import com.percussion.rest.contenttypes.NamedObjectRef;
 import com.percussion.rest.templates.TemplateDetail;
 import com.percussion.services.assembly.IPSAssemblyService;
+import com.percussion.services.assembly.IPSAssemblyTemplate;
 import com.percussion.services.assembly.data.PSAssemblyTemplate;
 import com.percussion.services.catalog.PSTypeEnum;
+import com.percussion.services.catalog.data.PSObjectSummary;
+import com.percussion.services.error.PSNotFoundException;
 import com.percussion.services.guidmgr.data.PSGuid;
+import com.percussion.services.sitemgr.IPSSite;
 import com.percussion.services.sitemgr.IPSSiteManager;
 import com.percussion.utils.guid.IPSGuid;
 import com.percussion.utils.request.PSRequestInfo;
 import com.percussion.utils.types.PSPair;
+import com.percussion.webservices.assembly.IPSAssemblyDesignWs;
 import com.percussion.webservices.content.IPSContentWs;
+import com.percussion.webservices.system.IPSSystemDesignWs;
+import jakarta.ws.rs.WebApplicationException;
+import jakarta.ws.rs.core.Response;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.stream.Collectors;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -168,5 +184,114 @@ class TemplateAdaptorSitesTest {
     assertNotNull(out.getAssociatedSites());
     assertTrue(out.getAssociatedSites().isEmpty());
     assertTrue(out.getDesignGaps().isEmpty(), () -> out.getDesignGaps().toString());
+  }
+
+  // Write path (#8177, parent #1690 AS-04): PUT replaces site associations.
+
+  private TemplateAdaptor writeAdaptor() {
+    IPSAssemblyDesignWs designWs = mock(IPSAssemblyDesignWs.class);
+    IPSSystemDesignWs systemDesign = mock(IPSSystemDesignWs.class);
+    PSObjectSummary held = new PSObjectSummary(templateGuid, "site.base");
+    held.setLockedInfo("test-session", "Admin", 30);
+    try {
+      when(systemDesign.isLocked(anyList(), eq("Admin"))).thenReturn(List.of(held));
+    } catch (Exception e) {
+      throw new IllegalStateException(e);
+    }
+    return new TemplateAdaptor(asm, contentWs, designWs, systemDesign, null, siteManager, () -> true);
+  }
+
+  private IPSSite mockSite(String name, long uuid, Set<IPSAssemblyTemplate> templates) {
+    IPSSite site = mock(IPSSite.class);
+    when(site.getGUID()).thenReturn(new PSGuid(PSTypeEnum.SITE, uuid));
+    when(site.getName()).thenReturn(name);
+    when(site.getAssociatedTemplates()).thenReturn(templates);
+    return site;
+  }
+
+  private static NamedObjectRef siteRef(String name) {
+    NamedObjectRef ref = new NamedObjectRef();
+    ref.setName(name);
+    return ref;
+  }
+
+  private TemplateDetail update(String name, TemplateDetail body) throws Exception {
+    PSAssemblyTemplate template = mockTemplate(name);
+    when(asm.findTemplateByName(name)).thenReturn(template);
+    when(asm.loadTemplate(templateGuid, false)).thenReturn(template);
+    return writeAdaptor().updateTemplate(null, name, body);
+  }
+
+  @Test
+  void updateTemplate_addsTemplateToNewSite() throws Exception {
+    IPSSite site = mockSite("EI", 7L, new HashSet<>());
+    when(siteManager.loadSite("EI")).thenReturn(site);
+
+    TemplateDetail body = new TemplateDetail();
+    body.setLabel("Page");
+    body.setAssociatedSites(List.of(siteRef("EI")));
+
+    TemplateDetail out = update("site.base", body);
+
+    verify(siteManager)
+        .saveSiteTemplateAssociations(
+            eq(new PSGuid(PSTypeEnum.SITE, 7L)), eq(Set.of(templateGuid)));
+    assertNotNull(out.getAssociatedSites());
+  }
+
+  @Test
+  void updateTemplate_removesTemplateFromDeselectedSite() throws Exception {
+    PSAssemblyTemplate template = mockTemplate("site.base");
+    IPSSite site = mockSite("EI", 7L, new HashSet<>(Set.of(template)));
+    IPSGuid siteGuid = new PSGuid(PSTypeEnum.SITE, 7L);
+    when(siteManager.loadSite(siteGuid)).thenReturn(site);
+    Map<PSPair<IPSGuid, String>, Collection<IPSGuid>> all = new HashMap<>();
+    all.put(new PSPair<>(siteGuid, "EI"), List.of(templateGuid));
+    when(siteManager.findSiteTemplatesAssociations()).thenReturn(all);
+    when(asm.findTemplateByName("site.base")).thenReturn(template);
+
+    TemplateDetail body = new TemplateDetail();
+    body.setLabel("Page");
+    body.setAssociatedSites(new ArrayList<>());
+
+    TemplateDetail out = writeAdaptor().updateTemplate(null, "site.base", body);
+
+    verify(siteManager).saveSiteTemplateAssociations(eq(siteGuid), eq(Set.of()));
+    assertNotNull(out.getAssociatedSites());
+  }
+
+  @Test
+  void updateTemplate_unknownSiteIs404AndSavesNothing() throws Exception {
+    when(siteManager.loadSite("Nope")).thenThrow(new PSNotFoundException("Nope"));
+
+    TemplateDetail body = new TemplateDetail();
+    body.setLabel("Page");
+    body.setAssociatedSites(List.of(siteRef("Nope")));
+
+    PSAssemblyTemplate template = mockTemplate("site.base");
+    when(asm.findTemplateByName("site.base")).thenReturn(template);
+    TemplateAdaptor adaptor = writeAdaptor();
+
+    WebApplicationException e =
+        assertThrows(
+            WebApplicationException.class, () -> adaptor.updateTemplate(null, "site.base", body));
+    assertEquals(Response.Status.NOT_FOUND.getStatusCode(), e.getResponse().getStatus());
+    try {
+      verify(asm, never()).saveTemplate(any());
+    } catch (Exception verifyFailure) {
+      throw new IllegalStateException(verifyFailure);
+    }
+  }
+
+  @Test
+  void updateTemplate_omittedSitesPreservesAssociations() throws Exception {
+    when(siteManager.findSiteTemplatesAssociations()).thenReturn(new HashMap<>());
+
+    TemplateDetail body = new TemplateDetail();
+    body.setLabel("Page");
+
+    update("site.base", body);
+
+    verify(siteManager, never()).saveSiteTemplateAssociations(any(), any());
   }
 }

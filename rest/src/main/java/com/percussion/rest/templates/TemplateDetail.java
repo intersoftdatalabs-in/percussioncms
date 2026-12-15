@@ -92,15 +92,14 @@ public class TemplateDetail {
 
   /**
    * Associated sites for publishing usage (name + guid). GET always returns a list (empty when no
-   * site uses the template). Read-only: derived server-side from site/template publishing
-   * associations ({@code IPSSiteManager.findSiteTemplatesAssociations}); PUT ignores this property
-   * (see {@code TemplateDetailJsonReader}). ALWAYS include so empty {@code []} is distinguishable
-   * from omit on WRAP_ROOT_VALUE.
+   * site uses the template). PUT: non-null list fully replaces (empty clears); omit preserves.
+   * ALWAYS include so empty {@code []} is distinguishable from omit on WRAP_ROOT_VALUE.
    */
   @Schema(
       description =
-          "Associated sites for publishing usage (name + guid). GET always lists them. Read-only:"
-              + " PUT ignores this property; site-association writes stay in Workbench.")
+          "Associated sites for publishing usage (name + guid). GET always lists them. PUT:"
+              + " present list replaces (empty clears); omit leaves associations unchanged."
+              + " Unknown site id/name is 404. Requires a held design-session lock on write.")
   @JsonInclude(JsonInclude.Include.ALWAYS)
   private List<NamedObjectRef> associatedSites;
 

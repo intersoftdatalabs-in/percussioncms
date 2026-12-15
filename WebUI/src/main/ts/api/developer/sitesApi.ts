@@ -6,6 +6,7 @@ import { del, get, post, put } from "../client";
 import { objectGuidString } from "../displayFormatGuid";
 import { PATHS } from "../paths";
 import type {
+  NamedObjectRef,
   RestGuid,
   SiteDef,
   VirtualSiteBuildRequest,
@@ -51,6 +52,11 @@ export type SiteWriteBody = {
   pageBasedSite?: boolean;
   /** Existing workflow name. Omit to leave the site-folder association unchanged. */
   workflowName?: string;
+  /**
+   * Templates associated with this site for publishing usage. Present list fully
+   * replaces (empty clears); omit to leave unchanged (#8177).
+   */
+  associatedTemplates?: NamedObjectRef[];
   /**
    * Additional head markup stored as text. Omit to leave the stored value unchanged.
    * Empty string clears it. The Publishing shell does not execute this markup.
@@ -645,7 +651,7 @@ export async function renameSite(nameOrId: string, newName: string): Promise<Sit
   return unwrapSitePayload(payload);
 }
 
-/** PUT /services/sites/{nameOrId} — Admin. Updates description, base URL, additional head content, and optional workflowName. */
+/** PUT /services/sites/{nameOrId} — Admin. Updates description, base URL, additional head content, optional workflowName, and optional associatedTemplates (present list replaces, empty clears). */
 export async function updateSite(
   nameOrId: string,
   body: SiteWriteBody,

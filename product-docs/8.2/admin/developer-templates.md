@@ -293,14 +293,23 @@ add those actions.
 ### Site associations
 
 The **Sites** section lists each site associated with the template for publishing
-usage with **name** and **GUID**. Browse is available without a lock. The list is
-**read-only** — site-association changes stay in Workbench until a follow-on slice.
-Saving label, description, source, bindings, slots, or content-type associations
-never sends `associatedSites`, and REST `PUT /services/templates/{idOrName}`
-ignores it. Integrators read the same list on
+usage with **name** and **GUID**. Browse is available without a lock. Click
+**Edit** to acquire the design lock, then **Add site** (site name or GUID,
+for example `0-4-7`) or **Remove** a row, and **Save** to persist through REST
+`PUT /services/templates/{idOrName}` (`associatedSites` full replace; empty list
+clears, omit preserves). An unknown site id/name is 404 and saves nothing; an
+unlocked or stolen lock is 409. If the association load fails, the list shows
+gap `TPL_SITE_ASSOC_LOAD` and site editing stays disabled until the load
+succeeds, so a failed read can never become a destructive save. Integrators read the same list on
 `GET /services/templates/{idOrName}` as `associatedSites`
 (see [REST API](id:developer-rest)). If site-association load fails, the list may
 be empty and the detail shows design gap `TPL_SITE_ASSOC_LOAD`.
+
+The reverse direction lives on the **Sites** catalog: opening a site shows a
+**Templates** tab listing the templates publishing through that site, with the
+same add/remove then save flow through
+`PUT /services/sites/{nameOrId}` (`associatedTemplates` full replace; unknown
+template id/name is 404).
 
 Automated H2 surface coverage lives in
 `modules/perc-qa-automation/frontend/tests/developer-template-sites.spec.js`

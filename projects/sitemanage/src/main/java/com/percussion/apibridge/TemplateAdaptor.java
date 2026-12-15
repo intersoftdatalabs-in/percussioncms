@@ -49,6 +49,7 @@ import com.percussion.services.locking.data.PSObjectLockSummary;
 import com.percussion.services.error.PSNotFoundException;
 import com.percussion.services.guidmgr.PSGuidManagerLocator;
 import com.percussion.services.guidmgr.data.PSGuid;
+import com.percussion.services.sitemgr.IPSSite;
 import com.percussion.services.sitemgr.IPSSiteManager;
 import com.percussion.services.sitemgr.PSSiteManagerLocator;
 import com.percussion.services.utils.xml.PSXmlSerializationHelper;
@@ -81,6 +82,7 @@ import java.util.Collections;
 import java.util.Comparator;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -307,6 +309,12 @@ public class TemplateAdaptor implements ITemplatesAdaptor {
         // type is a no-op (label/source/bindings/slots must not persist).
         validateAssociatedContentTypes(assoc);
       }
+      List<NamedObjectRef> sites = body.getAssociatedSites();
+      if (sites != null) {
+        // Validate site refs before mutating so a 404 unknown site is a no-op
+        // (same atomicity contract as unknown content types above).
+        validateAssociatedSites(sites);
+      }
       applyMutableTemplateUpdates(current, body);
       // Persist through the assembly catalog (same path as pre-lock PUT). Design-WS
       // save replaces Hibernate orphan collections. Lock is checked above and not
@@ -314,6 +322,9 @@ public class TemplateAdaptor implements ITemplatesAdaptor {
       asmSvc.saveTemplate(current);
       if (assoc != null) {
         replaceAssociatedContentTypes(current.getGUID(), assoc);
+      }
+      if (sites != null) {
+        replaceAssociatedSites(current, sites);
       }
       IPSAssemblyTemplate reloaded = resolveTemplate(trimmed);
       return reloaded != null ? toDetail(reloaded) : toDetail(current);
@@ -1314,9 +1325,9 @@ public class TemplateAdaptor implements ITemplatesAdaptor {
 
   /**
    * Reverse lookup of site/template publishing associations ({@code
-   * IPSSiteManager.findSiteTemplatesAssociations}) for one template. Read-only: association
-   * writes stay in Workbench. A {@code null} siteManager (unit-test wiring) yields an empty
-   * list with no gap; a load failure yields an empty list plus {@link #TPL_SITE_ASSOC_LOAD}.
+   * IPSSiteManager.findSiteTemplatesAssociations}) for one template. PUT replaces the set via
+   * {@link #replaceAssociatedSites}. A {@code null} siteManager (unit-test wiring) yields an
+   * empty list with no gap; a load failure yields an empty list plus {@link #TPL_SITE_ASSOC_LOAD}.
    */
   private List<NamedObjectRef> loadAssociatedSites(
       IPSGuid templateGuid, List<DesignGap> gaps) {
@@ -1579,6 +1590,227 @@ public class TemplateAdaptor implements ITemplatesAdaptor {
       }
       log.error("Failed to save content-type associations: {}", e.getMessage(), e);
       throw new IllegalStateException("Failed to save content-type associations", e);
+    }
+  }
+
+  /**
+   * Site refs on PUT must all resolve before any mutation so an unknown site is a no-op 404
+   * (same atomicity contract as unknown content types). GUID refs resolve by GUID, otherwise by
+   * name. A {@code null} siteManager cannot persist associations.
+   */
+  private void validateAssociatedSites(List<NamedObjectRef> refs) {
+    if (siteManager == null) {
+      throw new WebApplicationException(
+          "Could not save site associations; site manager is not configured", 503);
+    }
+    int i = 0;
+    for (NamedObjectRef ref : refs) {
+      if (ref == null) {
+        throw new IllegalArgumentException("associatedSites[" + i + "] is null");
+      }
+      resolveAssociatedSite(ref, "associatedSites[" + i + "]");
+      i++;
+    }
+  }
+
+  /**
+   * Replace the template's site/publishing associations (AS-04). Mirrors the Workbench save path
+   * in {@code PSAssemblyDesignWs.saveTemplateWs}: add the template to desired sites missing it,
+   * remove it from current sites no longer desired, persisting each touched site through {@code
+   * IPSSiteManager}. The template design lock is already held (checked before mutation); a
+   * missing site mid-replace is 404, a lock failure is 409.
+   */
+  private void replaceAssociatedSites(IPSAssemblyTemplate template, List<NamedObjectRef> refs) {
+    if (siteManager == null) {
+      throw new WebApplicationException(
+          "Could not save site associations; site manager is not configured", 503);
+    }
+    if (template == null || template.getGUID() == null) {
+      throw new IllegalStateException("Could not save site associations; template GUID missing");
+    }
+    Map<Integer, IPSSite> current = new LinkedHashMap<>();
+    Map<Integer, Set<IPSGuid>> currentGuids = new LinkedHashMap<>();
+    sitesUsingTemplate(template.getGUID(), current, currentGuids);
+    Map<Integer, IPSSite> desired = new LinkedHashMap<>();
+    int i = 0;
+    for (NamedObjectRef ref : refs) {
+      if (ref == null) {
+        throw new IllegalArgumentException("associatedSites[" + i + "] is null");
+      }
+      IPSSite site = resolveAssociatedSite(ref, "associatedSites[" + i + "]");
+      if (site.getGUID() != null) {
+        desired.put(site.getGUID().getUUID(), site);
+      }
+      i++;
+    }
+    for (Map.Entry<Integer, IPSSite> e : desired.entrySet()) {
+      if (!current.containsKey(e.getKey())) {
+        addTemplateToSite(
+            e.getValue().getGUID(),
+            e.getValue().getName(),
+            template,
+            currentGuids.getOrDefault(e.getKey(), Set.of()));
+      }
+    }
+    for (Map.Entry<Integer, IPSSite> e : current.entrySet()) {
+      if (!desired.containsKey(e.getKey())) {
+        removeTemplateFromSite(
+            e.getValue().getGUID(),
+            e.getValue().getName(),
+            template.getGUID(),
+            currentGuids.getOrDefault(e.getKey(), Set.of()));
+      }
+    }
+  }
+
+  /**
+   * Sites currently publishing {@code templateGuid}, keyed by site UUID, from {@code
+   * IPSSiteManager.findSiteTemplatesAssociations} (the same source as the GET read path). Fills
+   * {@code currentGuids} with the association's template GUIDs per site so writers never read
+   * the lazily-loaded site collection.
+   */
+  private void sitesUsingTemplate(
+      IPSGuid templateGuid, Map<Integer, IPSSite> out, Map<Integer, Set<IPSGuid>> currentGuids) {
+    if (templateGuid == null || siteManager == null) {
+      return;
+    }
+    try {
+      Map<PSPair<IPSGuid, String>, Collection<IPSGuid>> assoc =
+          siteManager.findSiteTemplatesAssociations();
+      if (assoc == null) {
+        return;
+      }
+      for (Map.Entry<PSPair<IPSGuid, String>, Collection<IPSGuid>> entry : assoc.entrySet()) {
+        collectSiteIfUsing(templateGuid, entry, out, currentGuids);
+      }
+    } catch (WebApplicationException e) {
+      throw e;
+    } catch (Exception e) {
+      throw new IllegalStateException("Could not load site associations", e);
+    }
+  }
+
+  private void collectSiteIfUsing(
+      IPSGuid templateGuid,
+      Map.Entry<PSPair<IPSGuid, String>, Collection<IPSGuid>> entry,
+      Map<Integer, IPSSite> out,
+      Map<Integer, Set<IPSGuid>> currentGuids) {
+    if (entry == null || entry.getKey() == null || entry.getValue() == null) {
+      return;
+    }
+    if (!templateUsedBySite(entry.getValue(), templateGuid)) {
+      return;
+    }
+    IPSGuid siteGuid = entry.getKey().getFirst();
+    if (siteGuid == null) {
+      return;
+    }
+    try {
+      IPSSite site = siteManager.loadSite(siteGuid);
+      if (site == null || site.getGUID() == null) {
+        return;
+      }
+      int uuid = site.getGUID().getUUID();
+      out.put(uuid, site);
+      Set<IPSGuid> guids = new LinkedHashSet<>();
+      for (IPSGuid tg : entry.getValue()) {
+        if (tg != null) {
+          guids.add(tg);
+        }
+      }
+      currentGuids.put(uuid, guids);
+    } catch (PSNotFoundException e) {
+      log.warn("Site association points at missing site {}", siteGuid, e);
+    }
+  }
+
+  private IPSSite resolveAssociatedSite(NamedObjectRef ref, String field) {
+    if (siteManager == null) {
+      throw new WebApplicationException(
+          "Could not save site associations; site manager is not configured", 503);
+    }
+    if (ref.getGuid() != null) {
+      IPSGuid guid = siteGuidFromRestGuid(ref.getGuid(), field);
+      if (guid != null) {
+        try {
+          return siteManager.loadSite(guid);
+        } catch (PSNotFoundException e) {
+          throw new WebApplicationException(field + " site not found", 404);
+        }
+      }
+    }
+    if (StringUtils.isNotBlank(ref.getName())) {
+      String want = ref.getName().trim();
+      if (want.contains("*")) {
+        throw new IllegalArgumentException(field + " must not contain wildcards");
+      }
+      try {
+        return siteManager.loadSite(want);
+      } catch (PSNotFoundException e) {
+        throw new WebApplicationException(field + " site not found: " + want, 404);
+      }
+    }
+    throw new IllegalArgumentException(field + " requires name or guid");
+  }
+
+  private static IPSGuid siteGuidFromRestGuid(Guid guid, String field) {
+    if (guid == null) {
+      return null;
+    }
+    if (StringUtils.isNotBlank(guid.getStringValue())) {
+      try {
+        return ApiUtils.convertGuid(guid);
+      } catch (RuntimeException e) {
+        throw new IllegalArgumentException(field + " invalid guid", e);
+      }
+    }
+    if (guid.getUuid() > 0) {
+      return new PSGuid(PSTypeEnum.SITE, guid.getUuid());
+    }
+    return null;
+  }
+
+  private void addTemplateToSite(
+      IPSGuid siteGuid, String siteName, IPSAssemblyTemplate template, Set<IPSGuid> currentGuids) {
+    Set<IPSGuid> next = new LinkedHashSet<>();
+    if (currentGuids != null) {
+      for (IPSGuid g : currentGuids) {
+        if (g != null) {
+          next.add(g);
+        }
+      }
+    }
+    next.add(template.getGUID());
+    writeSiteTemplateSet(siteGuid, siteName, next);
+  }
+
+  private void removeTemplateFromSite(
+      IPSGuid siteGuid, String siteName, IPSGuid templateGuid, Set<IPSGuid> currentGuids) {
+    Set<IPSGuid> next = new LinkedHashSet<>();
+    if (currentGuids != null) {
+      for (IPSGuid g : currentGuids) {
+        if (g != null && !sameTemplate(g, templateGuid)) {
+          next.add(g);
+        }
+      }
+    }
+    writeSiteTemplateSet(siteGuid, siteName, next);
+  }
+
+  /**
+   * Writes a site's full template set through the site manager (managed entity, in-session
+   * mutation — detached read-modify-write cannot synchronize the lazily-loaded collection).
+   */
+  private void writeSiteTemplateSet(IPSGuid siteGuid, String siteName, Set<IPSGuid> templateGuids) {
+    try {
+      siteManager.saveSiteTemplateAssociations(siteGuid, templateGuids);
+    } catch (PSNotFoundException e) {
+      throw new WebApplicationException("Site not found: " + siteName, 404);
+    } catch (WebApplicationException e) {
+      throw e;
+    } catch (Exception e) {
+      log.error("Failed to save site associations for site {}: {}", siteName, e.getMessage(), e);
+      throw new IllegalStateException("Failed to save site associations", e);
     }
   }
 
