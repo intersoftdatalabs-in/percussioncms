@@ -98,6 +98,95 @@ describe("actionDispatch", () => {
     expect(isDataFlowActionUrl("/assembler/render?sys_template=1")).toBe(false);
   });
 
+  it("classifyAction input matrix pins every branch output (#8187)", () => {
+    // Characterization matrix for the classifyAction complexity refactor
+    // (cognitive 22-23 > max 20, #8187). Strictly behavior-preserving: the
+    // refactor must keep every mapping below unchanged.
+    const cases: Array<{
+      input: Partial<MenuAction>;
+      expected: ReturnType<typeof classifyAction>;
+    }> = [
+      // workflow transition trigger
+      { input: { name: "workflow-transition:Submit" }, expected: "workflow" },
+      // P1 panel / clipboard client actions
+      { input: { name: "Translate" }, expected: "client" },
+      { input: { name: "Copy URL to Clipboard" }, expected: "client" },
+      // P1 REST actions
+      { input: { name: "Flush_Cache" }, expected: "rest" },
+      // retired catalog names win over URL sniffing
+      { input: { name: "aa_table_editor" }, expected: "client" },
+      // lifecycle analysis panel
+      { input: { name: "Lifecycle_Analysis" }, expected: "client" },
+      // content editor by name and by URL
+      { input: { name: "Edit" }, expected: "editor" },
+      {
+        input: { name: "Custom_Action", url: "../rx_ce/edit.xml" },
+        expected: "editor",
+      },
+      // Active Assembly / compare / slot / preview REST hosts
+      { input: { name: "Item_ActiveAssembly" }, expected: "rest" },
+      {
+        input: { name: "Compare", url: "../sys_Compare/compare.html" },
+        expected: "rest",
+      },
+      { input: { name: "Slot_Add" }, expected: "rest" },
+      { input: { name: "Item_Preview" }, expected: "rest" },
+      {
+        input: {
+          name: "Custom_Action",
+          url: "/assembler/render?sys_template=3",
+        },
+        expected: "rest",
+      },
+      // publishing lifecycle REST names
+      { input: { name: "Purge" }, expected: "rest" },
+      { input: { name: "Restore" }, expected: "rest" },
+      { input: { name: "Publish_Now" }, expected: "rest" },
+      { input: { name: "Take_Down" }, expected: "rest" },
+      { input: { name: "Stage" }, expected: "rest" },
+      { input: { name: "Remove_from_Staging" }, expected: "rest" },
+      { input: { name: "Schedule" }, expected: "rest" },
+      { input: { name: "Clear_Scheduled_Dates" }, expected: "rest" },
+      { input: { name: "Force_Checkin" }, expected: "rest" },
+      { input: { name: "Check_Out" }, expected: "rest" },
+      { input: { name: "Check_In" }, expected: "rest" },
+      // new-item create hosts
+      { input: { name: "Create_New_Item" }, expected: "rest" },
+      { input: { name: "New" }, expected: "rest" },
+      // where-used by name and by URL
+      { input: { name: "Where Used" }, expected: "client" },
+      {
+        input: {
+          name: "Custom_Action",
+          url: "../sys_cxDependencyTree/dependencytree.html",
+        },
+        expected: "client",
+      },
+      // data flow HTML stays unavailable
+      {
+        input: { name: "Custom_Action", url: "../sys_action/customreport.xml" },
+        expected: "unavailable",
+      },
+      // simple client actions
+      { input: { name: "Open" }, expected: "client" },
+      { input: { name: "Refresh" }, expected: "client" },
+      { input: { name: "Delete" }, expected: "client" },
+      // legacy file fallback
+      {
+        input: { name: "Custom_Action", url: "/legacy/report.html" },
+        expected: "legacy-file",
+      },
+      // default fallback
+      { input: { name: "Custom_Action" }, expected: "client" },
+    ];
+    for (const { input, expected } of cases) {
+      expect(
+        classifyAction(action(input)),
+        `classifyAction(${JSON.stringify(input)})`,
+      ).toBe(expected);
+    }
+  });
+
   it("routes the DCE sys_Compare action to the React Assembly Compare host", () => {
     // #8117 retired compare.jsp: sys_compare is no longer Data Flow HTML and
     // no longer "unavailable" — it opens mode=compare in the Assembly window.

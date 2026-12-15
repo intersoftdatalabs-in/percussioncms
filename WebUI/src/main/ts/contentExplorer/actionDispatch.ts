@@ -570,6 +570,69 @@ export function isAssemblerPreviewUrl(url: string | undefined | null): boolean {
   return u.includes("assembler/render") || u.includes("previewslotvariant");
 }
 
+/**
+ * Publishing-lifecycle REST names (#8187): purge / restore / publish_now plus
+ * the takedown / stage / schedule / checkout family. Extracted from
+ * {@link classifyAction} so the dispatch router stays under the
+ * complexity.cognitive max of 20. Takes the already-normalized action name.
+ */
+function isPublishingLifecycleRestActionName(normalizedName: string): boolean {
+  return (
+    normalizedName === "purge" ||
+    normalizedName === "restore" ||
+    normalizedName === "publish_now" ||
+    isTakedownActionName(normalizedName) ||
+    isStageActionName(normalizedName) ||
+    isRemoveFromStagingActionName(normalizedName) ||
+    isScheduleActionName(normalizedName) ||
+    isClearScheduledDatesActionName(normalizedName) ||
+    isForceCheckinActionName(normalizedName) ||
+    isCheckoutActionName(normalizedName) ||
+    isCheckinActionName(normalizedName)
+  );
+}
+
+/**
+ * New-item create hosts (#8187): the Create menu leaf, a New host action, or
+ * a child of a New host menu. Extracted from {@link classifyAction}.
+ */
+function isCreateNewItemRestAction(
+  action: MenuAction,
+  normalizedName: string,
+): boolean {
+  return (
+    normalizedName === "create_new_item" ||
+    isNewItemHostActionName(action.name) ||
+    isNewItemHostName(action.parentName)
+  );
+}
+
+/**
+ * Open / Refresh / Delete navigate or refresh the Explorer list in place
+ * (#8187). Extracted from {@link classifyAction}.
+ */
+function isSimpleClientActionName(normalizedName: string): boolean {
+  return (
+    normalizedName === "open" ||
+    normalizedName === "refresh" ||
+    normalizedName === "delete"
+  );
+}
+
+/**
+ * Non-HTML-app URLs open through the legacy file handler (#8187). Extracted
+ * from {@link classifyAction}; Data Flow and assembler-preview URLs are
+ * routed earlier and never reach this fallback.
+ */
+function isLegacyFileActionUrl(url: string | undefined | null): boolean {
+  return (
+    url != null &&
+    url !== "" &&
+    !isDataFlowActionUrl(url) &&
+    !isAssemblerPreviewUrl(url)
+  );
+}
+
 export function classifyAction(action: MenuAction): ActionKind {
   const name = normalizeActionName(action.name);
   if (parseWorkflowTransitionTrigger(action.name) != null) {
@@ -605,26 +668,10 @@ export function classifyAction(action: MenuAction): ActionKind {
   if (isAssemblerPreviewUrl(action.url) || PREVIEW_PARENT_NAMES.has(name)) {
     return "rest";
   }
-  if (
-    name === "purge" ||
-    name === "restore" ||
-    name === "publish_now" ||
-    isTakedownActionName(name) ||
-    isStageActionName(name) ||
-    isRemoveFromStagingActionName(name) ||
-    isScheduleActionName(name) ||
-    isClearScheduledDatesActionName(name) ||
-    isForceCheckinActionName(name) ||
-    isCheckoutActionName(name) ||
-    isCheckinActionName(name)
-  ) {
+  if (isPublishingLifecycleRestActionName(name)) {
     return "rest";
   }
-  if (
-    name === "create_new_item" ||
-    isNewItemHostActionName(action.name) ||
-    isNewItemHostName(action.parentName)
-  ) {
+  if (isCreateNewItemRestAction(action, name)) {
     return "rest";
   }
   if (isWhereUsedAction(action)) {
@@ -633,10 +680,10 @@ export function classifyAction(action: MenuAction): ActionKind {
   if (isDataFlowActionUrl(action.url)) {
     return "unavailable";
   }
-  if (name === "open" || name === "refresh" || name === "delete") {
+  if (isSimpleClientActionName(name)) {
     return "client";
   }
-  if (action.url && !isDataFlowActionUrl(action.url) && !isAssemblerPreviewUrl(action.url)) {
+  if (isLegacyFileActionUrl(action.url)) {
     return "legacy-file";
   }
   return "client";
