@@ -135,7 +135,7 @@ Assign each Work agent one of those paths (absolute path in the seat
 prompt — the seat re-proves it immediately before its first edit) **and**
 its A/B model: count Work-seat spawns (`work` or `work-deepseek`) in spawn order across the cycle
 (1-based, including replacement seats) — odd → agent `work`
-(`muse-spark-1.3-contributor`), even → agent `work-deepseek`
+(`subq-savant-1.4-free`), even → agent `work-deepseek`
 (`deepseek-v4.1-flash`) — and pass `work_model_id=<slug>` in the seat
 prompt. Record the seat→model mapping in the report. If you create any other
 worktree during the cycle, run the same seeder right after
@@ -452,7 +452,7 @@ The script already honors `$NIGHT_REPORT_PATH` and `$NIGHT_REPO`.
 |-------|------|
 | `operator:opencode` | Every agent PR |
 | `operator:night-issue-prs` | Every agent PR (in addition to `operator:opencode`) |
-| `model:${NIGHT_MODEL_ID}` | Every agent PR (for Work PRs, use the seat's actual running model slug — `model:muse-spark-1.3-contributor` on `work` seats, `model:deepseek-v4.1-flash` on `work-deepseek` seats; host-passed `work_model_id` first, else `$NIGHT_WORK_MODEL_ID` — never the host orchestrator's slug) |
+| `model:${NIGHT_MODEL_ID}` | Every agent PR (for Work PRs, use the seat's actual running model slug — `model:subq-savant-1.4-free` on `work` seats, `model:deepseek-v4.1-flash` on `work-deepseek` seats; host-passed `work_model_id` first, else `$NIGHT_WORK_MODEL_ID` — never the host orchestrator's slug) |
 
 `gh pr create --label operator:opencode --label operator:night-issue-prs --label model:<id>`.
 Create labels if missing (`gh label create`).

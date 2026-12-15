@@ -63,7 +63,7 @@ test("isGoogleQuotaExhaustedError allows one transient 429 before triggering on 
   )
 })
 
-test("applyGooglePlanFallbacks switches google-ai-plan agents to muse spark / muse ember and preserves overrides", () => {
+test("applyGooglePlanFallbacks switches google-ai-plan agents to subq savant / muse ember and preserves overrides", () => {
   const store = new Map<string, { model?: unknown }>([
     ["work", { model: { providerID: "google-ai-plan", id: "gemini-4-hydrogen", variant: "medium" } }],
     ["security-audit", { model: { providerID: "google-ai-plan", id: "gemini-4-hydrogen", variant: "high" } }],
@@ -83,12 +83,12 @@ test("applyGooglePlanFallbacks switches google-ai-plan agents to muse spark / mu
   assert.deepEqual(updated, ["work", "security-audit", "triage"])
   assert.deepEqual(store.get("work")?.model, {
     providerID: "opencode-go",
-    id: "muse-spark-1.3-contributor",
+    id: "subq-savant-1.4-free",
     variant: "high",
   })
   assert.deepEqual(store.get("security-audit")?.model, {
     providerID: "opencode-go",
-    id: "muse-spark-1.3-contributor",
+    id: "subq-savant-1.4-free",
     variant: "high",
   })
   assert.deepEqual(store.get("triage")?.model, {
@@ -109,32 +109,32 @@ test("applyNightDefaults tracks primary vs fallback work model env vars", () => 
   const normalEnv: Record<string, string | undefined> = {}
   applyNightDefaults(normalEnv, false)
   assert.equal(normalEnv.NIGHT_GOOGLE_PLAN_FALLBACK, "0")
-  assert.equal(normalEnv.NIGHT_WORK_MODEL_ID, "muse-spark-1.3-contributor")
+  assert.equal(normalEnv.NIGHT_WORK_MODEL_ID, "subq-savant-1.4-free")
 
   const fallbackEnv: Record<string, string | undefined> = {}
   applyNightDefaults(fallbackEnv, true)
   assert.equal(fallbackEnv.NIGHT_GOOGLE_PLAN_FALLBACK, "1")
-  assert.equal(fallbackEnv.NIGHT_WORK_MODEL_ID, "muse-spark-1.3-contributor")
+  assert.equal(fallbackEnv.NIGHT_WORK_MODEL_ID, "subq-savant-1.4-free")
 })
 
-test("shouldPreemptivelyFallbackFromCatalog detects missing google-ai-plan when muse spark is available", () => {
+test("shouldPreemptivelyFallbackFromCatalog detects missing google-ai-plan when subq savant is available", () => {
   assert.equal(
     shouldPreemptivelyFallbackFromCatalog([
       { providerID: "google-ai-plan", id: "gemini-4-hydrogen", enabled: true },
-      { providerID: "opencode-go", id: "muse-spark-1.3-contributor", enabled: true },
+      { providerID: "opencode-go", id: "subq-savant-1.4-free", enabled: true },
     ]),
     false,
   )
   assert.equal(
     shouldPreemptivelyFallbackFromCatalog([
-      { providerID: "opencode-go", id: "muse-spark-1.3-contributor", enabled: true },
+      { providerID: "opencode-go", id: "subq-savant-1.4-free", enabled: true },
     ]),
     true,
   )
   assert.equal(
     shouldPreemptivelyFallbackFromCatalog([
       { providerID: "google-ai-plan", id: "gemini-4-hydrogen", enabled: false },
-      { providerID: "opencode-go", id: "muse-spark-1.3-contributor", enabled: true },
+      { providerID: "opencode-go", id: "subq-savant-1.4-free", enabled: true },
     ]),
     true,
   )
@@ -150,7 +150,7 @@ test("writeCooldownMarker and readActiveCooldown honor expiry", async () => {
     const active = await readActiveCooldown(markerFile, now + 30_000)
     assert.ok(active)
     assert.equal(active.reason, "http_429")
-    assert.equal(active.fallback_work_model, "muse-spark-1.3-contributor")
+    assert.equal(active.fallback_work_model, "subq-savant-1.4-free")
 
     const expired = await readActiveCooldown(markerFile, now + 60_001)
     assert.equal(expired, undefined)

@@ -110,7 +110,7 @@ vars actually reach the plugin and the bash tool.
   `python3 docker/scripts/maven_local_repo.py --repo-root <worktree>`.
 - **Model routing & quota fallback**: `.opencode/agents/*.md`
   frontmatter routes editing agents (`work`, `security-audit`, `pr-follow-up`,
-  `pr-cluster`, `erlang-fix`) to `opencode-go/muse-spark-1.3-contributor#high`
+  `pr-cluster`, `erlang-fix`) to `opencode-go/subq-savant-1.4-free#high`
   (night Work seats A/B-alternate: even spawns use `work-deepseek` →
   `opencode-go/deepseek-v4.1-flash#high`),
   and `triage` plus orchestration/verify/review hosts to
@@ -118,7 +118,7 @@ vars actually reach the plugin and the bash tool.
   `agy` `gemini-pro-orchestrator-neon` with `codex` fallback). If an
   overridden `google-ai-plan` run hits quota exhaustion, `.opencode/plugins/night/index.ts`
   records a cooldown marker at `<worktree>/scratch/google-ai-plan-quota.json`
-  and switches editing agents to `opencode-go/muse-spark-1.3-contributor#high`
+  and switches editing agents to `opencode-go/subq-savant-1.4-free#high`
   (the `work-deepseek` A/B seat stays on `opencode-go/deepseek-v4.1-flash#high`;
   `triage` to `opencode-go/muse-ember-1.1-free`); the launcher also
   honors that marker via `OPENCODE_CONFIG_CONTENT` and retries once if a
@@ -251,7 +251,7 @@ stacking.
   `LOCK_FILE` env overrides the lock path (used by tests).
 - **Model**: `MODEL` env is empty by default on both `.sh` and `.cmd` so
   per-agent `.opencode/agents/<name>.md` frontmatter routing (and the `night`
-  plugin's `google-ai-plan` → `opencode-go/muse-spark-1.3-contributor`
+  plugin's `google-ai-plan` → `opencode-go/subq-savant-1.4-free`
   quota fallback) takes effect. Set `MODEL="<provider>/<model>#<variant>"`
   (or pass `--model`) to pin all agents to a single model.
 - **Report rotation**: stamps `NIGHT_REPORT_PATH` per run

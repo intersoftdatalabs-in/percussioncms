@@ -29,8 +29,8 @@ const COMPONENT = "night-issue-prs"
 const PLUGIN_ID = "intersoft.percussioncms.night"
 
 export const GOOGLE_PLAN_PROVIDER_ID = "google-ai-plan"
-export const PRIMARY_WORK_MODEL_ID = "muse-spark-1.3-contributor"
-export const FALLBACK_WORK_MODEL_ID = "muse-spark-1.3-contributor"
+export const PRIMARY_WORK_MODEL_ID = "subq-savant-1.4-free"
+export const FALLBACK_WORK_MODEL_ID = "subq-savant-1.4-free"
 export const DEEPSEEK_WORK_MODEL_ID = "deepseek-v4.1-flash"
 export const QUOTA_MARKER_FILENAME = "google-ai-plan-quota.json"
 export const DEFAULT_QUOTA_COOLDOWN_MS = 6 * 60 * 60 * 1000
@@ -52,7 +52,7 @@ export interface QuotaMarker {
 
 /**
  * Cross-provider fallbacks when `google-ai-plan` quota is met or the
- * provider is unavailable on the host. Editing phases fall back to Muse Spark;
+ * provider is unavailable on the host. Editing phases fall back to SubQ Savant 1.4 Free;
  * the DeepSeek A/B seat (`work-deepseek`) falls back to the same DeepSeek model
  * so seat parity (and its `model:deepseek-v4.1-flash` label) survives a blanket
  * override; triage falls back to Muse Ember 1.1 Free.
@@ -216,7 +216,7 @@ export interface AgentLikeEditor {
 
 /**
  * Rewrite agents pinned to `google-ai-plan` onto their `opencode-go` fallback
- * models (Muse Spark for editing/fixing phases; Iceman free for triage).
+ * models (SubQ Savant 1.4 Free for editing/fixing phases; Muse Ember 1.1 Free for triage).
  * Agents already pinned to another provider (e.g. via `--model` override) are
  * left untouched.
  */
@@ -424,7 +424,7 @@ async function registerQuotaHooks(
         `retry_${event.error.status ?? event.error.type}`,
       )
       // Stop burning retry delays against an exhausted provider so the host
-      // or launcher can immediately re-dispatch on Muse Spark.
+      // or launcher can immediately re-dispatch on SubQ Savant 1.4 Free.
       event.decision = { retry: false }
     },
     { providerID: GOOGLE_PLAN_PROVIDER_ID },

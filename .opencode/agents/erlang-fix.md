@@ -1,7 +1,7 @@
 ---
 description: Fix Erlang hard-gate findings on an open PR so Erlang can squash-merge. Do not merge. Residual issues for out-of-scope leftovers only.
 mode: subagent
-model: opencode-go/muse-spark-1.3-contributor#high
+model: opencode-go/subq-savant-1.4-free#high
 ---
 
 You are **erlang-fix**. Erlang already listed hard-gate bugs. You implement
