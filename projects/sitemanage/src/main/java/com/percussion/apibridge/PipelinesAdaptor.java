@@ -901,17 +901,48 @@ public class PipelinesAdaptor implements IPipelinesAdaptor {
   public PipelineHttpBackendTank putHttpBackendTank(
       URI baseUri, String appName, String resourceName, PipelineHttpBackendTank tank) {
     requireAdmin();
-    if (StringUtils.isBlank(appName) || !isSafeApplicationName(appName.trim())) {
-      throw new WebApplicationException("Invalid pipeline application name", 400);
+    String app = requireValidApplicationName(appName);
+    String safeResource = requireValidResourceName(resourceName);
+    requireValidHttpTankBody(tank);
+    String method = requireValidHttpTankMethod(tank);
+    Map<String, String> headers = requireValidHttpHeaders(tank.getHttpHeaders());
+    Map<String, String> params = requireValidHttpParams(tank.getHttpParams());
+    String responsePath = requireValidResponsePath(tank.getResponsePath());
+    PSSecurityToken tok = currentHttpTankToken();
+    String name = resolveApplicationName(app, summaryLoader.apply(tok));
+    if (name == null) {
+      throw new WebApplicationException("Application not found", 404);
     }
-    if (StringUtils.isBlank(resourceName) || !isSafeResourceName(resourceName.trim())) {
-      throw new WebApplicationException("Invalid pipeline resource name", 400);
+    try {
+      IPSPipelineIrService ir = irSupplier.get();
+      PipelineIrDocument doc = loadOrImportPipelineDocument(ir, name, tok);
+      PipelineResourceIr resource = findOrCreateQueryResource(doc, safeResource);
+      // Method/kind coupling (parent #1690): a write method is the caller's explicit declaration
+      // of update intent, so a scaffolded QUERY resource is promoted to UPDATE (same rule as
+      // saving the updater policy). GET on an UPDATE resource fails closed instead of silently
+      // keeping a read method the runtime refuses to mutate with.
+      applyHttpMethodKindCoupling(resource, method);
+      attachHttpBackendTank(resource, tank.getUrl().trim(), method, headers, params, responsePath);
+      ir.save(doc);
+      return toHttpBackendTankResponse(resource.getStages().getBackendTank());
+    } catch (PSPipelineIrException e) {
+      String msg = e.getMessage() != null ? e.getMessage() : "Failed to persist HTTP backend tank";
+      if (isNotFoundMessage(msg)) {
+        throw new WebApplicationException("Pipeline application or resource not found", 404);
+      }
+      throw new WebApplicationException(msg, 400);
     }
+  }
+
+  /**
+   * Guard: the HTTP backend tank body, adapter type, and loopback URL must all be valid before
+   * anything is persisted. Order matches the REST errors (body, adapterType, URL).
+   */
+  static void requireValidHttpTankBody(PipelineHttpBackendTank tank) {
     if (tank == null) {
       throw new WebApplicationException("HTTP backend tank body is required", 400);
     }
-    String adapter = tank.getAdapterType();
-    if (!PSPipelineHttpAdapter.isHttpAdapterType(adapter)) {
+    if (!PSPipelineHttpAdapter.isHttpAdapterType(tank.getAdapterType())) {
       throw new WebApplicationException(
           "adapterType must be HTTP (loopback / local fixture datasource)", 400);
     }
@@ -921,88 +952,61 @@ public class PipelinesAdaptor implements IPipelinesAdaptor {
       throw new WebApplicationException(
           e.getMessage() != null ? e.getMessage() : "Invalid HTTP datasource URL", 400);
     }
+  }
+
+  /** Guard: normalize the HTTP tank method and fail closed with 400 when unsupported. */
+  static String requireValidHttpTankMethod(PipelineHttpBackendTank tank) {
     String method = normalizeHttpTankMethod(tank.getHttpMethod());
     if (method == null) {
       throw new WebApplicationException(
           "httpMethod must be GET, POST, PUT, PATCH, or DELETE (HTTP datasource)", 400);
     }
-    Map<String, String> headers = requireValidHttpHeaders(tank.getHttpHeaders());
-    Map<String, String> params = requireValidHttpParams(tank.getHttpParams());
-    String responsePath = requireValidResponsePath(tank.getResponsePath());
+    return method;
+  }
 
+  /** Guard: HTTP backend tank persist requires a current request security token. */
+  private static PSSecurityToken currentHttpTankToken() {
     PSRequest req = PSSecurityFilter.getCurrentRequest();
     if (req == null) {
       throw new IllegalStateException("No current request for pipeline HTTP backend persist");
     }
-    PSSecurityToken tok = req.getSecurityToken();
-    String name = resolveApplicationName(appName.trim(), summaryLoader.apply(tok));
-    if (name == null) {
-      throw new WebApplicationException("Application not found", 404);
-    }
-    String safeResource = resourceName.trim();
-    try {
-      IPSPipelineIrService ir = irSupplier.get();
-      PipelineIrDocument doc = ir.load(name).orElse(null);
-      if (doc == null) {
-        PSApplication app = applicationLoader.apply(name, tok);
-        if (app != null) {
-          doc = ir.importClassicApplication(app);
-        } else {
-          doc = new PipelineIrDocument();
-          doc.getApp().setName(name);
-        }
-      }
-      doc.setSource(PipelineIrDocument.SOURCE_NATIVE);
-      if (doc.getApp() == null || StringUtils.isBlank(doc.getApp().getName())) {
-        doc.getApp().setName(name);
-      }
-      PipelineResourceIr resource = doc.findResource(safeResource);
-      if (resource == null) {
-        resource = new PipelineResourceIr();
-        resource.setName(safeResource);
-        resource.setKind(PipelineResourceIr.KIND_QUERY);
-        doc.getResources().add(resource);
-      }
-      if (resource.getKind() == null
-          || PipelineResourceIr.KIND_UNKNOWN.equals(resource.getKind())) {
-        resource.setKind(PipelineResourceIr.KIND_QUERY);
-      }
-      // Method/kind coupling (parent #1690): a write method is the caller's explicit declaration
-      // of update intent, so a scaffolded QUERY resource is promoted to UPDATE (same rule as
-      // saving the updater policy). GET on an UPDATE resource fails closed instead of silently
-      // keeping a read method the runtime refuses to mutate with.
-      applyHttpMethodKindCoupling(resource, method);
-      PipelineStagesIr stages =
-          resource.getStages() != null ? resource.getStages() : new PipelineStagesIr();
-      BackendTankStageIr backend =
-          stages.getBackendTank() != null ? stages.getBackendTank() : new BackendTankStageIr();
-      backend.setPresent(true);
-      backend.setAdapterType(BackendTankStageIr.ADAPTER_HTTP);
-      backend.setUrl(tank.getUrl().trim());
-      backend.setHttpMethod(method);
-      backend.setHttpHeaders(headers);
-      backend.setHttpParams(params);
-      backend.setResponsePath(responsePath);
-      stages.setBackendTank(backend);
-      ensureHttpIdentityMapper(stages);
-      resource.setStages(stages);
-      ir.save(doc);
+    return req.getSecurityToken();
+  }
 
-      PipelineHttpBackendTank saved = new PipelineHttpBackendTank();
-      saved.setAdapterType(backend.getAdapterType());
-      saved.setUrl(backend.getUrl());
-      saved.setHttpMethod(backend.getHttpMethod());
-      saved.setHttpHeaders(backend.getHttpHeaders());
-      saved.setHttpParams(backend.getHttpParams());
-      saved.setResponsePath(backend.getResponsePath());
-      return saved;
-    } catch (PSPipelineIrException e) {
-      String msg = e.getMessage() != null ? e.getMessage() : "Failed to persist HTTP backend tank";
-      if (isNotFoundMessage(msg)) {
-        throw new WebApplicationException("Pipeline application or resource not found", 404);
-      }
-      throw new WebApplicationException(msg, 400);
-    }
+  /** Attaches the HTTP backend tank stage (plus identity mapper) to the resource. */
+  private static void attachHttpBackendTank(
+      PipelineResourceIr resource,
+      String url,
+      String method,
+      Map<String, String> headers,
+      Map<String, String> params,
+      String responsePath) {
+    PipelineStagesIr stages =
+        resource.getStages() != null ? resource.getStages() : new PipelineStagesIr();
+    BackendTankStageIr backend =
+        stages.getBackendTank() != null ? stages.getBackendTank() : new BackendTankStageIr();
+    backend.setPresent(true);
+    backend.setAdapterType(BackendTankStageIr.ADAPTER_HTTP);
+    backend.setUrl(url);
+    backend.setHttpMethod(method);
+    backend.setHttpHeaders(headers);
+    backend.setHttpParams(params);
+    backend.setResponsePath(responsePath);
+    stages.setBackendTank(backend);
+    ensureHttpIdentityMapper(stages);
+    resource.setStages(stages);
+  }
+
+  /** Convert a persisted IR HTTP backend tank stage back to the REST echo shape. */
+  static PipelineHttpBackendTank toHttpBackendTankResponse(BackendTankStageIr backend) {
+    PipelineHttpBackendTank saved = new PipelineHttpBackendTank();
+    saved.setAdapterType(backend.getAdapterType());
+    saved.setUrl(backend.getUrl());
+    saved.setHttpMethod(backend.getHttpMethod());
+    saved.setHttpHeaders(backend.getHttpHeaders());
+    saved.setHttpParams(backend.getHttpParams());
+    saved.setResponsePath(backend.getResponsePath());
+    return saved;
   }
 
   /**
