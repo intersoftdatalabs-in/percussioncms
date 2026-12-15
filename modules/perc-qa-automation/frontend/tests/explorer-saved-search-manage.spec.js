@@ -496,15 +496,15 @@ test.describe("Explorer saved-search rename/delete (#6075 / #4530)", () => {
     // created bare and seeded via PUT — which is also the flow under test.
     const editName = `${tempName}-Edit`;
     await createTempSearch(page.request, editName, `Manage ${editName}`);
-    const seedRes = await page.request.put(searchDetailUrl(BASE_URL, editName), {
-      headers: { Accept: "application/json" },
-      data: { SearchDef: { name: editName, fields: [
-        { fieldName: "sys_title", operator: "like", fieldValue: "E2E-Query" },
-        { fieldName: "sys_contenttypename", operator: "equal", fieldValue: "percPage" },
-      ] } },
-    });
-    expect(seedRes.ok(), `PUT seed fields must succeed (status=${seedRes.status()})`).toBe(true);
     try {
+      const seedRes = await page.request.put(searchDetailUrl(BASE_URL, editName), {
+        headers: { Accept: "application/json" },
+        data: { SearchDef: { name: editName, fields: [
+          { fieldName: "sys_title", operator: "like", fieldValue: "E2E-Query" },
+          { fieldName: "sys_contenttypename", operator: "equal", fieldValue: "percPage" },
+        ] } },
+      });
+      expect(seedRes.ok(), `PUT seed fields must succeed (status=${seedRes.status()})`).toBe(true);
       await openSearchPanel(page);
       await selectSavedSearch(page, editName);
 
@@ -543,7 +543,7 @@ test.describe("Explorer saved-search rename/delete (#6075 / #4530)", () => {
         );
         expect(
           unexpected,
-          `zero unexpected JS console errors (${unexpected.join(" | ")}`,
+          `zero unexpected JS console errors (${unexpected.join(" | ")})`,
         ).toEqual([]);
         await expect
           .poll(

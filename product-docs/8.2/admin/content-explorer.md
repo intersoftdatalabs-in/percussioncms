@@ -1461,7 +1461,10 @@ When the panel is open you can:
    renaming stays label-only via **Rename saved search**). Success names the
    row and reloads the picker so the edited search runs from the list; HTTP
    **400**, **403**, **404**, or **409** stays on the panel with the drafts
-   and every row intact. Read-only or system searches report the server's
+   and every row intact. **Save criteria** stays disabled until **Edit
+   criteria** has loaded this selection's stored criteria (its tooltip asks
+   you to load first), and the edit controls stay disabled while a rename or
+   delete is saving. Read-only or system searches report the server's
    refusal (for example 403/409) instead of silently doing nothing. Custom
    URL **views** cannot load or save criteria here (their buttons stay
    disabled).
