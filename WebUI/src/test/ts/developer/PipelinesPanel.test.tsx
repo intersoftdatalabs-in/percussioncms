@@ -366,6 +366,67 @@ describe("PipelinesPanel", () => {
     }
   });
 
+  it("Admin bundle zip import prefills the name and posts bytes", async () => {
+    listApplicationsMock.mockResolvedValue([
+      {
+        id: 1,
+        name: "sys_cmpDocuments",
+        description: "System content editor app",
+        enabled: true,
+        appType: "CONTENT_EDITOR",
+        appRoot: "sys_cmpDocuments",
+      },
+    ]);
+    const bundleMock = vi
+      .spyOn(pipeImportExport, "importPipelineBundle")
+      .mockResolvedValue({ name: "pw_clone" } as ApplicationDetail);
+    try {
+      renderAsAdmin();
+      await waitFor(() => {
+        expect(screen.getByTestId("developer-pipe-import-file")).toBeTruthy();
+      });
+      const zipBytes = new Uint8Array([0x50, 0x4b, 3, 4]);
+      const file = new File([zipBytes as unknown as BlobPart], "pw_clone.zip", {
+        type: "application/zip",
+      });
+      fireEvent.change(screen.getByTestId("developer-pipe-import-file"), {
+        target: { files: [file] },
+      });
+      await waitFor(() => {
+        expect(
+          (screen.getByTestId("developer-pipe-import-wizard-next") as HTMLButtonElement)
+            .disabled,
+        ).toBe(false);
+      });
+      fireEvent.click(screen.getByTestId("developer-pipe-import-wizard-next"));
+      await waitFor(() => {
+        expect(screen.getByTestId("developer-pipe-import-submit")).toBeTruthy();
+      });
+      // Bundle filename prefilled the rename field.
+      expect(
+        (screen.getByTestId("developer-pipe-import-name") as HTMLInputElement).value,
+      ).toBe("pw_clone");
+      fireEvent.click(screen.getByTestId("developer-pipe-import-submit"));
+      await waitFor(() => {
+        expect(bundleMock).toHaveBeenCalled();
+      });
+      const [sent, sentName] = bundleMock.mock.calls[0] as unknown as [
+        Uint8Array,
+        string | undefined,
+      ];
+      expect(Array.from(sent)).toEqual([0x50, 0x4b, 3, 4]);
+      expect(sentName).toBe("pw_clone");
+      await waitFor(() => {
+        expect(screen.getByTestId("developer-pipe-import-notice")).toBeTruthy();
+      });
+      expect(screen.getByTestId("developer-pipe-import-notice").textContent).toContain(
+        "pw_clone",
+      );
+    } finally {
+      bundleMock.mockRestore();
+    }
+  });
+
   it("walks the import wizard: file then name then back", async () => {
     listApplicationsMock.mockResolvedValue([
       {

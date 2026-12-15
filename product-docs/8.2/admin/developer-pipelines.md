@@ -233,8 +233,8 @@ stays on `GET …/openapi`.
   that endpoint is present. If validation REST is not deployed yet, the section
   shows a soft empty state instead of failing the page.
 
-Graph editing and auxiliary-file transfer remain later slices
-(see detail **design gaps** when present).
+Graph editing remains a later slice (see detail **design gaps** when present).
+Auxiliary-file transfer ships as bundle export/import (below).
 
 ## Product path — browse and lifecycle
 
@@ -524,22 +524,57 @@ Integrator notes: [REST API — Pipelines](id:developer-rest).
    acquire or steal a design lock. Hidden applications cannot be exported
    (**400**); unknown names are **404**.
 3. To import, open the catalog import section. Import is a two-step wizard
-   (shared create-wizard chrome, #7720): step **1. Design XML file** takes
-   the `PSXApplication` XML file (**Continue** stays disabled until a file
-   is read), step **2. Import as (unique name)** optionally sets **Import
-   as** to a unique name (blank keeps the XML name) and runs
-   **Import application**. Import is **create-only**: a name
+   (shared create-wizard chrome, #7720): step **1. Design XML or bundle zip
+   file** takes the `PSXApplication` XML file or a bundle `.zip`
+   (**Continue** stays disabled until a file is read), step **2. Import as
+   (unique name)** optionally sets **Import as** to a unique name (blank
+   keeps the XML/bundled name; a zip pre-fills the field from its filename)
+   and runs **Import application**. Import is **create-only**: a name
    that already exists is rejected with **409** and nothing is overwritten.
    Imported names must be single-segment and portable across the
    Windows/Linux/macOS install base (no path separators or `"` `:` `*` `?`
    `<` `>` `|`). Malformed XML is **400**.
-   An import whose design XML references auxiliary files that are not present
-   on the server (for example a `sys_*` export whose DTD/app files were never
-   copied over) fails closed with a named **400** and keeps no catalog row: a
-   late server-init failure rolls the partial create back, so a retry is not
-   a spurious **409**. Copy the referenced files into the application
-   directory first — auxiliary-file transfer is not part of this API.
+   An XML-only import whose design XML references auxiliary files that are
+   not present on the server (for example a `sys_*` export whose DTD/app
+   files were never copied over) fails closed with a named **400** and keeps
+   no catalog row: a late server-init failure rolls the partial create back,
+   so a retry is not a spurious **409**. For designs with auxiliary files,
+   use the bundle import below instead of copying files by hand.
 4. Non-Admin callers on either REST path receive **403**.
+
+## Product path — classic bundle export/import (auxiliary files)
+
+1. As **Admin**, open the application detail from **Developer → Pipelines**
+   and use **Export bundle** (next to **Export XML**). The download is a zip
+   attachment (`GET /services/pipelines/{idOrName}/exportBundle`,
+   `Content-Disposition` attachment named from the application with a
+   `.zip` suffix): the `PSXApplication` design XML as `application.xml`
+   plus every auxiliary file under the application's own root directory as
+   `files/`-prefixed entries. Export is read-only like the XML export.
+   Hidden applications cannot be exported (**400**); unknown names are
+   **404**.
+2. To import a bundle, open the catalog import section and pick the `.zip`
+   file. The wizard reads the bundle, pre-fills **Import as** from the zip
+   filename, and (optionally) renames on import: blank keeps the bundled
+   design name, a unique name creates the application under the new name
+   (`POST /services/pipelines/importBundle`, optional `?name=`). Staged
+   auxiliary files land under the application's root directory before the
+   classic save, so the fresh application resolves its XSL/DTD/resource
+   references on first start. Import is **create-only** (duplicate is
+   **409**).
+3. Failure modes (all fail closed with nothing persisted — no catalog row,
+   no orphaned files):
+   - a traversal or absolute-path zip entry (`..`, `/etc/passwd`,
+     drive-letter, backslash) is a named **400** (zip-slip protection);
+   - an oversize bundle (entry, total, or zip caps) is a named **400**;
+   - a bundle missing `application.xml`, or carrying unknown top-level
+     entries or duplicates, is a named **400**;
+   - a design that still references files outside the bundle fails the
+     classic save with a named **400** (same missing-file chain as the
+     XML-only import) and rolls the staged files back.
+4. After import, open the new application: **Problems** (validation) should
+   report zero errors when the bundled files cover every design reference,
+   and **Export bundle** on the clone reproduces the bundle.
 
 ## Product path — delete application
 
@@ -564,8 +599,8 @@ Integrator notes: [REST API — Pipelines](id:developer-rest).
   mappings, HTTP webhook hooks, a binary
   resource, and an HTML result-page binding (native IR overlay) only.
 - Enable/disable ships in this chrome (Admin toolbar toggle + REST below).
-  Classic application transfer is XML export/import (above); auxiliary-file
-  transfer is not supported.
+  Classic application transfer is XML export/import (above) plus bundle
+  export/import for designs with auxiliary files (above).
 - Surface-filtered Playwright for Start/Stop lives under
   `modules/perc-qa-automation/frontend/tests/developer-pipelines-start-stop.spec.js`.
 - Surface-filtered Playwright for Enable/Disable lives under
@@ -600,6 +635,9 @@ Integrator notes: [REST API — Pipelines](id:developer-rest).
   OpenAPI execute paths on empty-IR first-catalog rows).
 - Surface-filtered Playwright for classic XML export + duplicate-import 409 lives under
   `modules/perc-qa-automation/frontend/tests/developer-pipelines-import-export.spec.js`.
+- Surface-filtered Playwright for bundle export + rename-import + clean
+  validation lives under
+  `modules/perc-qa-automation/frontend/tests/developer-pipelines-bundle.spec.js`.
 - Surface-filtered Playwright for application delete (import copy, cancel keeps
   row, confirm drops row + GET 404) lives under
   `modules/perc-qa-automation/frontend/tests/developer-pipelines-delete.spec.js`.
@@ -633,6 +671,8 @@ The chrome calls:
 | Problems | `GET /services/pipelines/{idOrName}/validation` (**Admin**; soft-empty if absent) |
 | Export XML | `GET /services/pipelines/{idOrName}/export` (**Admin**; XML attachment) |
 | Import XML | `POST /services/pipelines/import` (**Admin**; create-only, duplicate is **409**) |
+| Export bundle | `GET /services/pipelines/{idOrName}/exportBundle` (**Admin**; zip attachment: design XML + auxiliary files) |
+| Import bundle | `POST /services/pipelines/importBundle` (**Admin**; create-only, duplicate is **409**; optional `?name=` rename) |
 
 Successful start/stop/enable/disable responses return refreshed
 `ApplicationDetail` including `active` (**Running** in the UI) and the persisted

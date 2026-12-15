@@ -1519,6 +1519,54 @@ public class PipelinesResource {
   }
 
   /**
+   * Downloads one classic XML Application as an auxiliary-file bundle zip (design XML plus files
+   * under the application's own root directory). Read-only: does not acquire or steal design
+   * locks.
+   *
+   * @param idOrName application numeric id or name
+   * @return zip attachment named from the application name
+   */
+  @GET
+  @Path("/{idOrName}/exportBundle")
+  @Produces({"application/zip"})
+  @Operation(
+      summary = "Export pipeline application auxiliary-file bundle",
+      description =
+          "Admin-only export of one classic XML Application as a bundle zip:"
+              + " PSXApplication design XML plus every auxiliary file under the application's"
+              + " own root directory (same bundle POST /pipelines/importBundle accepts)."
+              + " Read-only: does not acquire or steal locks. Hidden applications are 400."
+              + " Content-Disposition filename is derived from the application name.",
+      responses = {
+        @ApiResponse(
+            responseCode = "200",
+            description = "Bundle zip",
+            content = @Content(mediaType = "application/zip")),
+        @ApiResponse(responseCode = "400", description = "Hidden or invalid application"),
+        @ApiResponse(responseCode = "403", description = "Caller is not Admin"),
+        @ApiResponse(responseCode = "404", description = "Application not found"),
+        @ApiResponse(responseCode = "500", description = "Error")
+      })
+  public Response exportBundle(@PathParam("idOrName") String idOrName) {
+    try {
+      ApplicationBundleExport exported =
+          requireAdaptor().exportBundle(uriInfo.getBaseUri(), idOrName);
+      if (exported == null || exported.getZipBytes() == null) {
+        // Generic body: do not echo raw idOrName (path-injection / name probing).
+        throw new WebApplicationException("Application not found", 404);
+      }
+      String filename = exportBundleFilename(exported.getName());
+      return Response.ok(exported.getZipBytes(), "application/zip")
+          .header("Content-Disposition", contentDispositionAttachment(filename))
+          .build();
+    } catch (WebApplicationException e) {
+      throw e;
+    } catch (Exception e) {
+      throw new WebApplicationException(e, 500);
+    }
+  }
+
+  /**
    * Imports one classic XML Application from {@code PSXApplication} design XML. Create-only: a
    * name that already exists is 409. Does not steal design locks. Admin only.
    *
@@ -1570,6 +1618,58 @@ public class PipelinesResource {
     }
   }
 
+  /**
+   * Imports one classic XML Application from an auxiliary-file bundle zip. Create-only: a name
+   * that already exists is 409. Does not steal design locks. Admin only.
+   *
+   * @param zipBytes bundle zip bytes (same document as GET
+   *     /pipelines/{idOrName}/exportBundle)
+   * @param nameOverride optional replacement application name (create-only rename on import);
+   *     blank keeps the name carried by the bundled design XML
+   * @return created ApplicationDetail; name round-trips from the effective name
+   */
+  @POST
+  @Path("/importBundle")
+  @Consumes({"application/zip", "application/octet-stream"})
+  @Produces({MediaType.APPLICATION_JSON})
+  @Operation(
+      summary = "Import pipeline application auxiliary-file bundle",
+      description =
+          "Admin-only import of one classic XML Application from a bundle zip"
+              + " (same bundle as GET /pipelines/{idOrName}/exportBundle). Stages the"
+              + " bundled auxiliary files under the application's root directory, then creates"
+              + " the application via the object store with a caller-held lock that is released"
+              + " on save. Duplicate name is 409 (no replace). Traversal/absolute-path entries,"
+              + " oversize bundles, and missing-file chains are 400 with nothing persisted."
+              + " The imported application is then GET /pipelines/{name} 200.",
+      responses = {
+        @ApiResponse(
+            responseCode = "200",
+            description = "Imported",
+            content = @Content(schema = @Schema(implementation = ApplicationDetail.class))),
+        @ApiResponse(responseCode = "400", description = "Invalid bundle or missing files"),
+        @ApiResponse(responseCode = "403", description = "Caller is not Admin"),
+        @ApiResponse(
+            responseCode = "409",
+            description = "Application name already exists (no replace policy)"),
+        @ApiResponse(responseCode = "500", description = "Error")
+      })
+  public ApplicationDetail importBundle(
+      byte[] zipBytes, @QueryParam("name") String nameOverride) {
+    try {
+      ApplicationDetail detail =
+          requireAdaptor().importBundle(uriInfo.getBaseUri(), zipBytes, nameOverride);
+      if (detail == null) {
+        throw new WebApplicationException("Failed to import pipeline application bundle", 500);
+      }
+      return detail;
+    } catch (RuntimeException e) {
+      throw mapMutationFailure(e);
+    } catch (Exception e) {
+      throw new WebApplicationException(e, 500);
+    }
+  }
+
   private static WebApplicationException mapMutationFailure(RuntimeException e) {
     if (e instanceof WebApplicationException wae) {
       return wae;
@@ -1595,7 +1695,30 @@ public class PipelinesResource {
   private static final char FILENAME_FORWARD_SLASH = 0x2F;
   private static final char FILENAME_BACKSLASH = 0x5C;
 
+  static String exportBundleFilename(String applicationName) {
+    String base = sanitizeExportBasename(applicationName);
+    if (base.toLowerCase(Locale.ROOT).endsWith(".zip")) {
+      return base;
+    }
+    if (base.toLowerCase(Locale.ROOT).endsWith(".xml")) {
+      base = base.substring(0, base.length() - ".xml".length());
+    }
+    if (base.isEmpty()) {
+      base = "pipeline";
+    }
+    return base + ".zip";
+  }
+
   static String exportFilename(String applicationName) {
+    String base = sanitizeExportBasename(applicationName);
+    if (!base.toLowerCase(Locale.ROOT).endsWith(".xml")) {
+      base = base + ".xml";
+    }
+    return base;
+  }
+
+  /** Shared HTTP filename sanitizing (no extension forcing); never a filesystem path. */
+  private static String sanitizeExportBasename(String applicationName) {
     String raw = applicationName == null ? "" : applicationName.trim();
     StringBuilder sb = new StringBuilder();
     for (int i = 0; i < raw.length(); i++) {
@@ -1619,9 +1742,6 @@ public class PipelinesResource {
     String base = sb.toString().trim();
     if (base.isEmpty()) {
       base = "pipeline";
-    }
-    if (!base.toLowerCase(Locale.ROOT).endsWith(".xml")) {
-      base = base + ".xml";
     }
     return base;
   }

@@ -9,7 +9,11 @@ import { BootstrapProvider } from "../../../main/ts/app/bootstrap/BootstrapConte
 import { SessionRedirectError } from "../../../main/ts/api/client";
 import * as pipelinesApi from "../../../main/ts/api/developer/pipelinesApi";
 import { downloadXmlFile } from "../../../main/ts/api/developer/contentTypeImportExport";
-import { exportPipelineApplication } from "../../../main/ts/api/developer/pipelineImportExport";
+import {
+  downloadBundleFile,
+  exportPipelineApplication,
+  exportPipelineBundle,
+} from "../../../main/ts/api/developer/pipelineImportExport";
 import { DEV_MSG } from "../../../main/ts/developer/messages";
 import { PipelineDetailPanel } from "../../../main/ts/developer/PipelineDetailPanel";
 import {
@@ -27,6 +31,8 @@ vi.mock("../../../main/ts/api/developer/contentTypeImportExport", () => ({
 }));
 vi.mock("../../../main/ts/api/developer/pipelineImportExport", () => ({
   exportPipelineApplication: vi.fn(),
+  exportPipelineBundle: vi.fn(),
+  downloadBundleFile: vi.fn(),
 }));
 
 vi.mock("../../../main/ts/api/developer/pipelinesApi", async (importOriginal) => ({
@@ -2449,6 +2455,23 @@ describe("PipelineDetailPanel", () => {
     });
   });
 
+  it("Admin exports bundle zip and triggers a download", async () => {
+    getApplicationDetail.mockResolvedValue(sampleDetail);
+    const zipBytes = new Uint8Array([0x50, 0x4b, 3, 4]);
+    (exportPipelineBundle as ReturnType<typeof vi.fn>).mockResolvedValue({
+      bytes: zipBytes,
+      filename: "sys_cmpDocuments.zip",
+    });
+    renderDetail(true);
+    const btn = await screen.findByTestId("developer-pipe-export-bundle");
+    expect(btn).toBeEnabled();
+    fireEvent.click(btn);
+    await waitFor(() => {
+      expect(exportPipelineBundle).toHaveBeenCalledWith("sys_cmpDocuments");
+    });
+    expect(downloadBundleFile).toHaveBeenCalledWith(zipBytes, "sys_cmpDocuments.zip");
+  });
+
   it("non-Admin has no lifecycle toolbar and no export", async () => {
     getApplicationDetail.mockResolvedValue(sampleDetail);
     renderDetail(false);
@@ -2457,6 +2480,7 @@ describe("PipelineDetailPanel", () => {
     });
     expect(screen.queryByTestId("developer-pipe-lifecycle")).toBeNull();
     expect(screen.queryByTestId("developer-pipe-export")).toBeNull();
+    expect(screen.queryByTestId("developer-pipe-export-bundle")).toBeNull();
   });
 
   it("Admin deletes with confirm and notifies onDeleted", async () => {
