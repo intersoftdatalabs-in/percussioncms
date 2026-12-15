@@ -37,7 +37,7 @@ public class DoctorFixReport {
 
   public DoctorFixReport(String fixName, List<DoctorFixResult> results) {
     this.fixName = fixName;
-    setResults(results);
+    this.results = results == null ? new ArrayList<>() : new ArrayList<>(results);
   }
 
   public String getFixName() {

@@ -35,7 +35,7 @@ public class DoctorFixRequest {
   public DoctorFixRequest() {}
 
   public DoctorFixRequest(List<String> fixes) {
-    setFixes(fixes);
+    this.fixes = fixes == null ? new ArrayList<>() : new ArrayList<>(fixes);
   }
 
   @Schema(description = "Selected fix names (required, at least one)")

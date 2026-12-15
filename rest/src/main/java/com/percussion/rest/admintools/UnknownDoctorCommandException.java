@@ -19,6 +19,8 @@ package com.percussion.rest.admintools;
 /** Raised when a caller names a doctor command token that is not in the catalog. */
 public class UnknownDoctorCommandException extends RuntimeException {
 
+  private static final long serialVersionUID = 1L;
+
   private final String command;
 
   public UnknownDoctorCommandException(String command) {
