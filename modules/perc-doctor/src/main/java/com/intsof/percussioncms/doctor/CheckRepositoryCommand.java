@@ -33,7 +33,8 @@ import java.util.regex.Pattern;
  * <p>Validates the repository datasource configuration that the {@code fix-repository} command
  * and the Admin Doctor repository fixes run against, and reports the available {@link
  * RepositoryFixCatalog} fix modules. Never connects to the database, never deletes or writes.
- * All resolved paths are constrained under the install root via {@link InstallRootGuard}.
+ * All paths resolve under the {@link InstallRootGuard}-validated install root using fixed
+ * relative constants.
  *
  * <p>Credential hygiene (weak/default passwords) is covered by {@code check-config}; this command
  * focuses on repository presence, required keys, placeholder expansion, and backend sanity.

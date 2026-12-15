@@ -147,11 +147,16 @@ public interface RepositoryFixRunner {
     /**
      * Load and validate the repository properties needed to build the runner argv.
      *
-     * <p>Refuses encrypted passwords: real installs store {@code PWD} encrypted ({@code
-     * PWD_ENCRYPTED=Y}, decrypted server-side by {@code PSJdbcDbmsDef} with install key
-     * material), and {@code perc-doctor} cannot decrypt it offline. Preview ({@code --dry-run})
-     * still works; apply must run from the server-side Doctor (Admin UI or REST), which uses
-     * the live decrypted datasource.
+     * <p>Refuses encrypted passwords: real installs store {@code PWD} encrypted (decrypted
+     * server-side by {@code PSJdbcDbmsDef} with install key material), and {@code perc-doctor}
+     * cannot decrypt it offline. Preview ({@code --dry-run}) still works; apply must run from
+     * the server-side Doctor (Admin UI or REST), which uses the live decrypted datasource.
+     *
+     * <p>Encrypted detection mirrors the decryption predicate in {@code PSJdbcDbmsDef}: a
+     * non-blank {@code PWD} is treated as encrypted whenever {@code PWD_ENCRYPTED} is omitted
+     * ({@code null}) or {@code "Y"} (case-insensitive). An explicit {@code Y} (any case,
+     * surrounding whitespace ignored) is refused even for a blank password — nobody encrypts
+     * an empty password, and refusing is the safe direction for offline apply.
      *
      * @param installRoot CMS install root
      * @return loaded properties
@@ -169,12 +174,12 @@ public interface RepositoryFixRunner {
       try (InputStream in = Files.newInputStream(repoProps)) {
         props.load(in);
       }
-      String encrypted = props.getProperty("PWD_ENCRYPTED");
-      if (encrypted != null && encrypted.equalsIgnoreCase("Y")) {
+      if (isEncryptedPassword(props.getProperty("PWD_ENCRYPTED"), props.getProperty("PWD"))) {
         throw new IllegalArgumentException(
-            "Repository password is encrypted (PWD_ENCRYPTED=Y); perc-doctor cannot decrypt it"
-                + " offline. Preview with --dry-run, then apply from the running server via the"
-                + " Admin Doctor UI (System Tools > Doctor) or POST /services/doctor/preview|execute.");
+            "Repository password is encrypted (PWD_ENCRYPTED=Y, or PWD set without"
+                + " PWD_ENCRYPTED=N); perc-doctor cannot decrypt it offline. Preview with"
+                + " --dry-run, then apply from the running server via the Admin Doctor UI"
+                + " (System Tools > Doctor) or POST /services/doctor/preview|execute.");
       }
       requireKey(props, "DB_DRIVER_CLASS_NAME");
       requireKey(props, "DB_DRIVER_NAME");
@@ -182,6 +187,27 @@ public interface RepositoryFixRunner {
       requireKey(props, "UID");
       requireKey(props, "DB_SCHEMA");
       return props;
+    }
+
+    /**
+     * Decide whether a stored repository password must be treated as encrypted.
+     *
+     * <p>Mirrors the decryption predicate in {@code PSJdbcDbmsDef}: production attempts
+     * decryption whenever the stored password is non-blank and {@code PWD_ENCRYPTED} is omitted
+     * ({@code null}) or {@code "Y"} (case-insensitive, compared untrimmed). An explicit {@code
+     * Y} (any case, surrounding whitespace ignored) is treated as encrypted even for a blank
+     * password — nobody encrypts an empty password, and refusing offline apply is the safe
+     * direction.
+     *
+     * @param encryptedFlag raw {@code PWD_ENCRYPTED} property value, {@code null} when omitted
+     * @param password raw {@code PWD} property value, {@code null} when omitted
+     * @return true when offline apply must be refused
+     */
+    static boolean isEncryptedPassword(String encryptedFlag, String password) {
+      if (encryptedFlag != null && "Y".equalsIgnoreCase(encryptedFlag.trim())) {
+        return true;
+      }
+      return encryptedFlag == null && password != null && !password.isBlank();
     }
 
     private static void requireKey(Properties props, String key) {
@@ -301,6 +327,28 @@ public interface RepositoryFixRunner {
      */
     static ProcessResult launchWithProcessBuilder(List<String> argv, Path workDir)
         throws IOException {
+      return launchWithProcessBuilder(argv, workDir, 20, TimeUnit.MINUTES);
+    }
+
+    /**
+     * Timeout-injectable launch used by {@link #launchWithProcessBuilder(List, Path)} and by
+     * unit tests that prove the timeout path with a fast hung-process probe.
+     *
+     * <p>After a forced destroy the child is briefly awaited before the capture file is
+     * deleted: on Windows deleting a file still held open by a terminating child fails, which
+     * used to leak {@code perc-doctor-rxfix-*.log} temp files on every timeout. The delete
+     * itself is retried so a slow filesystem release still converges instead of leaking.
+     *
+     * @param argv command line, never empty
+     * @param workDir working directory
+     * @param timeout maximum wait for normal child exit
+     * @param unit timeout unit
+     * @return exit code plus combined output
+     * @throws IOException on launch or I/O failures, on interrupt, or on timeout (the child
+     *     has been forcibly destroyed first)
+     */
+    static ProcessResult launchWithProcessBuilder(
+        List<String> argv, Path workDir, long timeout, TimeUnit unit) throws IOException {
       Path capture = Files.createTempFile("perc-doctor-rxfix-", ".log");
       try {
         ProcessBuilder builder = new ProcessBuilder(argv);
@@ -310,24 +358,62 @@ public interface RepositoryFixRunner {
         Process process = builder.start();
         boolean finished;
         try {
-          finished = process.waitFor(20, TimeUnit.MINUTES);
+          finished = process.waitFor(timeout, unit);
         } catch (InterruptedException e) {
           Thread.currentThread().interrupt();
-          process.destroyForcibly();
+          destroyAndAwaitExit(process);
           throw new IOException("Repository fix runner interrupted", e);
         }
         if (!finished) {
-          process.destroyForcibly();
-          throw new IOException("Repository fix runner timed out after 20 minutes");
+          destroyAndAwaitExit(process);
+          throw new IOException(
+              "Repository fix runner timed out after "
+                  + timeout
+                  + " "
+                  + unit.name().toLowerCase(Locale.ROOT));
         }
         String output = Files.readString(capture, StandardCharsets.UTF_8);
         return new ProcessResult(process.exitValue(), output);
       } finally {
         // Best-effort temp cleanup: never mask the runner outcome.
+        deleteCaptureBestEffort(capture);
+      }
+    }
+
+    /**
+     * Forcibly destroy a runaway child and briefly await its exit so its redirected-output
+     * handle is released before the capture file is deleted (Windows delete race).
+     *
+     * @param process the runaway child, never null
+     */
+    private static void destroyAndAwaitExit(Process process) {
+      process.destroyForcibly();
+      try {
+        process.waitFor(5, TimeUnit.SECONDS);
+      } catch (InterruptedException e) {
+        Thread.currentThread().interrupt();
+      }
+    }
+
+    /**
+     * Delete a launcher capture file, retrying briefly: a terminating child (or a slow
+     * filesystem handle release, notably on Windows) can make the first attempt fail.
+     *
+     * @param capture temp capture file, never null
+     */
+    private static void deleteCaptureBestEffort(Path capture) {
+      for (int attempt = 0; attempt < 3; attempt++) {
         try {
           Files.deleteIfExists(capture);
+          return;
         } catch (IOException cleanupFailure) {
-          // ignored - the capture file is in the system temp dir.
+          // ignored - the capture file is in the system temp dir; retry after a beat.
+        }
+        try {
+          Thread.sleep(200);
+        } catch (InterruptedException e) {
+          Thread.currentThread().interrupt();
+          return;
         }
       }
     }

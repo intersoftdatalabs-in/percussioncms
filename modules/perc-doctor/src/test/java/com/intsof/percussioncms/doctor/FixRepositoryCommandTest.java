@@ -26,7 +26,12 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Locale;
+import java.util.Properties;
+import java.util.Set;
+import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -68,10 +73,15 @@ class FixRepositoryCommandTest {
           + "DB_NAME=\n";
 
   private Path installRootWithRepoProps() throws Exception {
+    return installRootWithRepoProps("", "");
+  }
+
+  private Path installRootWithRepoProps(String pwd, String extraLines) throws Exception {
+    String body = REPO_PROPS.replace("PWD=\n", "PWD=" + pwd + "\n") + extraLines;
     Path installer = Files.createDirectories(tempDir.resolve("rxconfig").resolve("Installer"));
     Files.write(
         installer.resolve("rxrepository.properties"),
-        REPO_PROPS.getBytes(StandardCharsets.UTF_8));
+        body.getBytes(StandardCharsets.UTF_8));
     // Deployed server layout the production launcher requires.
     Path webInf =
         Files.createDirectories(
@@ -258,6 +268,69 @@ class FixRepositoryCommandTest {
   }
 
   @Test
+  void encryptedPasswordExplicitFlagIsRefused() throws Exception {
+    Path root = installRootWithRepoProps("s3cr3t-ciphertext", "PWD_ENCRYPTED=Y\n");
+
+    IllegalArgumentException ex =
+        assertThrows(
+            IllegalArgumentException.class,
+            () ->
+                RepositoryFixRunner.ProcessRepositoryFixRunner.loadRepositoryProperties(
+                    root));
+
+    assertTrue(ex.getMessage().contains("encrypted"));
+  }
+
+  @Test
+  void encryptedPasswordOmittedFlagIsRefused() throws Exception {
+    // PSJdbcDbmsDef treats a non-blank PWD with PWD_ENCRYPTED omitted as encrypted.
+    Path root = installRootWithRepoProps("s3cr3t-ciphertext", "");
+
+    IllegalArgumentException ex =
+        assertThrows(
+            IllegalArgumentException.class,
+            () ->
+                RepositoryFixRunner.ProcessRepositoryFixRunner.loadRepositoryProperties(
+                    root));
+
+    assertTrue(ex.getMessage().contains("encrypted"));
+  }
+
+  @Test
+  void encryptedPasswordPaddedFlagIsRefused() throws Exception {
+    Path root = installRootWithRepoProps("s3cr3t-ciphertext", "PWD_ENCRYPTED=Y \n");
+
+    IllegalArgumentException ex =
+        assertThrows(
+            IllegalArgumentException.class,
+            () ->
+                RepositoryFixRunner.ProcessRepositoryFixRunner.loadRepositoryProperties(
+                    root));
+
+    assertTrue(ex.getMessage().contains("encrypted"));
+  }
+
+  @Test
+  void plaintextPasswordExplicitNIsAllowed() throws Exception {
+    Path root = installRootWithRepoProps("sa-password", "PWD_ENCRYPTED=N\n");
+
+    Properties loaded =
+        RepositoryFixRunner.ProcessRepositoryFixRunner.loadRepositoryProperties(root);
+
+    assertEquals("sa-password", loaded.getProperty("PWD"));
+  }
+
+  @Test
+  void blankPasswordWithoutFlagIsAllowed() throws Exception {
+    Path root = installRootWithRepoProps();
+
+    Properties loaded =
+        RepositoryFixRunner.ProcessRepositoryFixRunner.loadRepositoryProperties(root);
+
+    assertEquals("", loaded.getProperty("PWD"));
+  }
+
+  @Test
   void productionPreviewWorksOnEncryptedInstall() throws Exception {
     Path installer =
         Files.createDirectories(tempDir.resolve("rxconfig").resolve("Installer"));
@@ -286,6 +359,48 @@ class FixRepositoryCommandTest {
 
     assertEquals(0, result.exitCode());
     assertTrue(result.output().toLowerCase(java.util.Locale.ROOT).contains("version"));
+  }
+
+  @Test
+  void launcherTimeoutKillsHungProcessAndCleansCapture() throws Exception {
+    List<String> argv =
+        List.of(
+            RepositoryFixRunner.ProcessRepositoryFixRunner.javaBinary(),
+            "-cp",
+            System.getProperty("java.class.path"),
+            HungProcessProbe.class.getName());
+    Path systemTemp = Path.of(System.getProperty("java.io.tmpdir"));
+    Set<Path> capturesBefore = rxFixCaptures(systemTemp);
+
+    long startNanos = System.nanoTime();
+    IOException timeout =
+        assertThrows(
+            IOException.class,
+            () ->
+                RepositoryFixRunner.ProcessRepositoryFixRunner.launchWithProcessBuilder(
+                    argv, tempDir, 2, TimeUnit.SECONDS));
+    long elapsedMillis = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startNanos);
+
+    assertTrue(
+        timeout.getMessage().toLowerCase(Locale.ROOT).contains("timed out"),
+        "timeout must report, not mask: " + timeout.getMessage());
+    assertTrue(
+        elapsedMillis < 30_000,
+        "hung child must be killed promptly, took " + elapsedMillis + "ms");
+    Set<Path> capturesAfter = rxFixCaptures(systemTemp);
+    assertTrue(
+        capturesBefore.containsAll(capturesAfter),
+        "timeout must not leak perc-doctor-rxfix capture files: " + capturesAfter);
+  }
+
+  private static Set<Path> rxFixCaptures(Path systemTemp) throws IOException {
+    try (var stream = Files.list(systemTemp)) {
+      Set<Path> found = new HashSet<>();
+      stream
+          .filter(p -> p.getFileName().toString().startsWith("perc-doctor-rxfix-"))
+          .forEach(found::add);
+      return found;
+    }
   }
 
   @Test

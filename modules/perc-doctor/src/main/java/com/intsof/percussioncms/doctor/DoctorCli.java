@@ -388,6 +388,14 @@ public final class DoctorCli {
     stream.println(
         "  --require-install             FAIL if no install-phase logs are present");
     stream.println();
+    stream.println("fix-repository options:");
+    stream.println(
+        "  --fix <operation>             Run one fix module (repeatable; see fix catalog)");
+    stream.println(
+        "  --all                         Run every fix module in catalog order");
+    stream.println(
+        "  (apply runs the CMS RxFix runner on this host; --dry-run previews only)");
+    stream.println();
     stream.println("Examples:");
     stream.println("  perc-doctor --install-root /opt/Percussion -v diagnose");
     stream.println("  perc-doctor --install-root C:\\Percussion --dry-run health");
