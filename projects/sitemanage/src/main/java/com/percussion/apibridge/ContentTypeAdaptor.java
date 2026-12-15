@@ -2003,7 +2003,15 @@ public class ContentTypeAdaptor implements IContentTypesAdaptor {
       PSField target = resolveRuleTargetField(def, trimmed, field);
       applyFieldRuleExpressions(def, field, target, body);
       saveRuleDefinition(def, idOrName, session, user);
-      return toFieldRuleExpressions(def, field, savedRuleField(target, trimmed, field));
+      PSField savedField = savedRuleField(target, trimmed, field);
+      PSItemDefinition responseDef = def;
+      if (ruleUiSet(def, field) == null) {
+        PSItemDefinition reloaded = reloadItemDef(trimmed);
+        if (reloaded != null) {
+          responseDef = reloaded;
+        }
+      }
+      return toFieldRuleExpressions(responseDef, field, savedField);
     } catch (ContentTypeDesignLockException
         | IllegalArgumentException
         | WebApplicationException e) {

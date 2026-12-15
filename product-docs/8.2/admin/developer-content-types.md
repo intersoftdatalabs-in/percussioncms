@@ -704,8 +704,9 @@ translation, and read-only (editability) expressions. The editors are
 3. Click **Save**. The product replaces that field's lists, apply-when, and
    read-only rules
    (`PUT /services/contenttypes/{idOrName}/fields/{fieldName}/ruleExpressions`).
-   Empty text clears that list. Save does **not** unlock. A following GET of
-   the same path reflects the new expressions, apply-when, and read-only order.
+   Empty text clears that list. Save persists and releases the design lock. A
+   following GET of the same path reflects the new expressions, apply-when, and
+   read-only order.
 4. Without a lock, the text areas, apply-when checkbox, read-only row controls,
    and Save stay **disabled**. The product does **not** steal another user's lock
    (lock failure is **409**). Unlocked or another user's lock is **409**.

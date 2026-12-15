@@ -146,6 +146,13 @@ function ReadOnlyRulesEditor({
     }
   }, [value]);
 
+  useEffect(() => {
+    if (!canEdit) {
+      lastEmittedRef.current = value;
+      setRows(splitRuleRows(value));
+    }
+  }, [canEdit, value]);
+
   function commit(next: string[]) {
     setRows(next);
     const joined = next.join("\n");
@@ -295,6 +302,7 @@ export const ContentTypeFieldRulesSection = React.forwardRef<
   const [loaded, setLoaded] = useState<Record<string, FieldRuleExpressionTexts>>({});
   const [busyField, setBusyField] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [ruleEditorRevision, setRuleEditorRevision] = useState(0);
   const onDirtyChangeRef = useRef(onDirtyChange);
   const onLockLostRef = useRef(onLockLost);
 
@@ -312,6 +320,7 @@ export const ContentTypeFieldRulesSection = React.forwardRef<
     setError(null);
     setBusyField(null);
     setSelected(names[0] || "");
+    setRuleEditorRevision((n) => n + 1);
   }, [idOrName, catalogKey]);
 
   useEffect(() => {
@@ -398,6 +407,7 @@ export const ContentTypeFieldRulesSection = React.forwardRef<
         const nextTexts = fieldRuleExpressionsToTexts(saved);
         setLoaded((prev) => ({ ...prev, [fieldName]: nextTexts }));
         setDrafts((prev) => ({ ...prev, [fieldName]: nextTexts }));
+        setRuleEditorRevision((n) => n + 1);
       } catch (err: unknown) {
         if (isApiError(err) && err.status === 409) {
           onLockLostRef.current?.();
@@ -411,6 +421,7 @@ export const ContentTypeFieldRulesSection = React.forwardRef<
   function reset(): void {
     setDrafts({ ...loaded });
     setError(null);
+    setRuleEditorRevision((n) => n + 1);
   }
 
   useImperativeHandle(
@@ -513,7 +524,7 @@ export const ContentTypeFieldRulesSection = React.forwardRef<
             onChange={(visibility) => patchDraft({ visibility })}
           />
           <ReadOnlyRulesEditor
-            key={selected}
+            key={`${idOrName}:${selected}:${ruleEditorRevision}`}
             value={current.readOnlyRules}
             canEdit={canEdit}
             onChange={(readOnlyRules) => patchDraft({ readOnlyRules })}

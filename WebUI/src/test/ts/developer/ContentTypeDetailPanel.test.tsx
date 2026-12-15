@@ -2316,6 +2316,68 @@ describe("ContentTypeDetailPanel", () => {
     );
   });
 
+  it("clears a blank read-only row after saving a cleared list and on Cancel (#8210)", async () => {
+    getContentTypeDetail.mockResolvedValue(sampleWithField);
+    getContentTypeFieldRuleExpressions.mockResolvedValue({
+      fieldName: "sys_title",
+      validation: [],
+      visibility: [],
+      inputTranslation: [],
+      outputTranslation: [],
+      applyWhen: [],
+      applyWhenIfFieldEmpty: false,
+      readOnlyRules: [
+        {
+          type: "conditional",
+          conditionals: [{ variable: "sys_workflowid", operator: "=", value: "5" }],
+        },
+      ],
+    });
+    render(<ContentTypeDetailPanel idOrName="percPage" onBack={() => undefined} />);
+    await waitFor(() => {
+      expect((screen.getByTestId("developer-ct-lock-edit") as HTMLButtonElement).disabled).toBe(false);
+    });
+    fireEvent.click(screen.getByTestId("developer-ct-lock-edit"));
+    await waitFor(() => {
+      expect(
+        (screen.getByTestId("developer-ct-fr-readonly-input-0") as HTMLInputElement).disabled,
+      ).toBe(false);
+    });
+    fireEvent.change(screen.getByTestId("developer-ct-fr-readonly-input-0"), {
+      target: { value: "" },
+    });
+    fireEvent.click(screen.getByTestId("developer-ct-lock-save"));
+    await waitFor(() => {
+      expect(replaceContentTypeFieldRuleExpressions).toHaveBeenCalled();
+    });
+    const call = replaceContentTypeFieldRuleExpressions.mock.calls.at(-1);
+    expect(call?.[2].readOnlyRules).toEqual([]);
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-ct-fr-readonly-empty")).toBeTruthy();
+    });
+    expect(screen.queryByTestId("developer-ct-fr-readonly-input-0")).toBeNull();
+
+    await waitFor(() => {
+      expect((screen.getByTestId("developer-ct-lock-edit") as HTMLButtonElement).disabled).toBe(false);
+    });
+    fireEvent.click(screen.getByTestId("developer-ct-lock-edit"));
+    await waitFor(() => {
+      expect((screen.getByTestId("developer-ct-fr-readonly-add") as HTMLButtonElement).disabled).toBe(
+        false,
+      );
+    });
+    fireEvent.click(screen.getByTestId("developer-ct-fr-readonly-add"));
+    expect(screen.getByTestId("developer-ct-fr-readonly-input-0")).toBeTruthy();
+    fireEvent.click(screen.getByTestId("developer-ct-lock-cancel"));
+    await waitFor(() => {
+      expect(unlockContentType).toHaveBeenCalledWith("percPage");
+    });
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-ct-fr-readonly-empty")).toBeTruthy();
+    });
+    expect(screen.queryByTestId("developer-ct-fr-readonly-input-0")).toBeNull();
+  });
+
   it("clears the held lock when field-rule PUT returns 409 (#3896)", async () => {
     getContentTypeDetail.mockResolvedValue(sampleWithField);
     replaceContentTypeFieldRuleExpressions.mockRejectedValueOnce({
