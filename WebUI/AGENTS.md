@@ -206,6 +206,8 @@ npm run test
 
 Vitest covers pure logic, component contracts, and mocked API paths under `WebUI/src/test/ts/`. It does **not** replace live-CMS UI verification.
 
+- **Async save/reload tests (flake guard):** After triggering a save or reload in Vitest/RTL, await UI settlement (loading indicator absent, feedback rendered, controls enabled) rather than only `expect(apiMock).toHaveBeenCalledWith(...)`, and re-query elements via `screen.getByTestId(...)` across renders that unmount/remount subtrees instead of reusing pre-save `HTMLElement` references.
+
 ### Playwright (HARD GATE) — UI screens
 
 **When modifying a product UI screen, agents MUST create or update Playwright automation** in [`modules/perc-qa-automation/`](../modules/perc-qa-automation/) so the changed user-visible behavior is covered against a running CMS.
