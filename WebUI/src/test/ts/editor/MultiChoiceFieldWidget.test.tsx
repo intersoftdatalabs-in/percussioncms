@@ -189,4 +189,62 @@ describe("MultiChoiceFieldWidget (#8170)", () => {
     });
     expect(screen.getByTestId("editor-field-tags")).toHaveValue("news\nevents");
   });
+
+  it("treats whitespace-padded known values as selected instead of drafts (#8267)", async () => {
+    render(
+      <MultiChoiceFieldWidget
+        name="tags"
+        value={"news\n events "}
+        readOnly={false}
+        variant="checkbox"
+        loadChoices={async () => OPTIONS}
+        onChange={() => {}}
+      />,
+    );
+    await screen.findByRole("group");
+    expect(screen.getByDisplayValue("news")).toBeChecked();
+    // Surrounding whitespace is not significant: " events " matches the
+    // catalog entry, so it renders checked and never as an outside-catalog
+    // draft (the save gate trims per part the same way).
+    expect(screen.getByDisplayValue("events")).toBeChecked();
+    expect(screen.queryByDisplayValue(" events ")).toBeNull();
+  });
+
+  it("selects whitespace-padded known values in the dropdown without draft options (#8267)", async () => {
+    render(
+      <MultiChoiceFieldWidget
+        name="tags"
+        value={"news\n events "}
+        readOnly={false}
+        loadChoices={async () => OPTIONS}
+        onChange={() => {}}
+      />,
+    );
+    const select = (await screen.findByText("Sports")).closest("select");
+    expect(select).not.toBeNull();
+    const multi = select as HTMLSelectElement;
+    const selected = Array.from(multi.selectedOptions, (opt) => opt.value);
+    expect(selected).toEqual(["news", "events"]);
+    expect(
+      Array.from(multi.options, (opt) => opt.value).filter((v) => v.trim() !== v),
+    ).toEqual([]);
+  });
+
+  it("still surfaces a genuinely unknown value as a draft after trimming (#8267)", async () => {
+    render(
+      <MultiChoiceFieldWidget
+        name="tags"
+        value={"news\n mystery "}
+        readOnly={false}
+        variant="checkbox"
+        loadChoices={async () => OPTIONS}
+        onChange={() => {}}
+      />,
+    );
+    await screen.findByRole("group");
+    // Real value difference still detected: the trimmed unknown renders as
+    // a checked draft, not silently dropped or folded into the catalog.
+    const mystery = screen.getByDisplayValue("mystery");
+    expect(mystery).toBeChecked();
+  });
 });
