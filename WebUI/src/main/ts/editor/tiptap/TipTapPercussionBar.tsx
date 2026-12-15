@@ -63,6 +63,13 @@ import React, { useEffect, useRef, useState } from "react";
 import { message } from "../../i18n/message";
 import { EDITOR_MSG } from "../messages";
 import styles from "../EditorHost.module.css";
+import {
+  findAllowedTemplateMenus,
+  mapActionMenusToMenuActions,
+} from "../../api/contentExplorer/actionMenuApi";
+import type { MenuAction } from "../../api/contentExplorer/types";
+import { fetchGlobalVariables } from "../../api/dashboard/gadgetApi";
+import type { GlobalVariableEntry } from "../../api/dashboard/gadgetApi";
 import { fetchInlineRenderLink } from "../../api/contentExplorer/renderLinkApi";
 import {
   PERC_DEFAULT_IMAGE_SLOT,
@@ -384,6 +391,76 @@ interface PanelProps {
   /** Stable dialog element id, wired to the invoking trigger's aria-controls. */
   dialogId: string;
   onClose: () => void;
+}
+
+/** Snippet-template choice offered after a managed inline-template pick. */
+interface TemplateChoice {
+  id: string;
+  label: string;
+}
+
+/**
+ * Read the snippet-template id out of a mapped template menu action —
+ * same parameter/query contract the Explorer Active Assembly preview uses
+ * ({@code sys_template} / {@code templateId} / {@code sys_variantid}).
+ */
+function templateIdFromMenuAction(action: MenuAction): number | null {
+  for (const p of action.parameters ?? []) {
+    const key = (p.name ?? "").toLowerCase();
+    if (key === "sys_template" || key === "templateid" || key === "sys_variantid") {
+      const id = Number(p.value);
+      if (Number.isFinite(id) && id > 0) {
+        return id;
+      }
+    }
+  }
+  try {
+    const params = new URL(action.url ?? "", "http://localhost/").searchParams;
+    let raw: string | null = null;
+    params.forEach((value, key) => {
+      if (raw != null) {
+        return;
+      }
+      const normalized = key.toLowerCase();
+      if (
+        normalized === "sys_template" ||
+        normalized === "templateid" ||
+        normalized === "sys_variantid"
+      ) {
+        raw = value;
+      }
+    });
+    const id = raw == null ? NaN : Number(raw);
+    if (Number.isFinite(id) && id > 0) {
+      return id;
+    }
+  } catch {
+    /* relative or absent action URL: no template id */
+  }
+  return null;
+}
+
+/** Depth-first snippet-template choices from mapped template menus. */
+function collectTemplateChoices(actions: readonly MenuAction[]): TemplateChoice[] {
+  const out: TemplateChoice[] = [];
+  const seen = new Set<string>();
+  const visit = (list: readonly MenuAction[]): void => {
+    for (const action of list) {
+      const id = templateIdFromMenuAction(action);
+      if (id != null) {
+        const key = String(id);
+        if (!seen.has(key)) {
+          seen.add(key);
+          out.push({ id: key, label: action.label || action.name });
+        }
+      }
+      if (action.children && action.children.length > 0) {
+        visit(action.children);
+      }
+    }
+  };
+  visit(actions);
+  return out;
 }
 
 function PanelShell({
@@ -834,7 +911,96 @@ function InlineTemplatePanel({ editor, name, dialogId, onClose }: PanelProps): R
   const [path, setPath] = useState("");
   const [text, setText] = useState("");
   const [error, setError] = useState(false);
-  const canApply = path.trim().length > 0 && !error;
+  const [pickerOpen, setPickerOpen] = useState(false);
+  const [resolving, setResolving] = useState(false);
+  const [resolveFailed, setResolveFailed] = useState(false);
+  const [managed, setManaged] = useState<{ dependentId: string; jcrPath: string } | null>(null);
+  const [templates, setTemplates] = useState<TemplateChoice[]>([]);
+  const [templateId, setTemplateId] = useState("");
+  const [templatesLoading, setTemplatesLoading] = useState(false);
+  const [templatesFailed, setTemplatesFailed] = useState(false);
+  /**
+   * Monotonic pick generation: manual path edits invalidate in-flight
+   * preview/template loads so a stale completion can neither overwrite the
+   * manual path nor commit template choices (and a variant id) after the
+   * managed reference was cleared.
+   */
+  const pickGen = useRef(0);
+  const canApply =
+    path.trim().length > 0 && !error && !resolving && !templatesLoading;
+  /** Browse trigger, for picker Escape focus-return (dialog contract). */
+  const browseButtonRef = useRef<HTMLButtonElement | null>(null);
+
+  /** Close the picker returning focus to the Browse button (#6658). */
+  const closePickerAndRefocus = (): void => {
+    setPickerOpen(false);
+    browseButtonRef.current?.focus();
+  };
+
+  async function pickContent(selection: ContentPickerSelection): Promise<void> {
+    setPickerOpen(false);
+    const gen = ++pickGen.current;
+    setResolving(true);
+    setResolveFailed(false);
+    setError(false);
+    try {
+      const preview = await fetchInlineRenderLink(selection.contentId);
+      if (pickGen.current !== gen) {
+        return;
+      }
+      const ref = resolveManagedLinkRef(preview, selection.path);
+      if (!ref) {
+        setResolveFailed(true);
+        return;
+      }
+      // Commit the managed pick only once its preview resolved, and replace
+      // the previous pick's template choices only after the new list loads:
+      // a failed second pick leaves the first pick's state untouched instead
+      // of silently dropping its snippet variant id on Apply.
+      setPath(selection.path);
+      setManaged({ dependentId: ref.dependentId ?? String(selection.contentId), jcrPath: ref.jcrPath ?? selection.path });
+      if (!text.trim()) {
+        setText(selection.name);
+      }
+      await loadTemplates(selection.contentId, gen);
+    } catch {
+      if (pickGen.current !== gen) {
+        return;
+      }
+      setResolveFailed(true);
+    } finally {
+      if (pickGen.current === gen) {
+        setResolving(false);
+      }
+    }
+  }
+
+  async function loadTemplates(contentId: number, gen: number): Promise<void> {
+    setTemplatesLoading(true);
+    setTemplatesFailed(false);
+    try {
+      const menus = await findAllowedTemplateMenus(contentId, false);
+      if (pickGen.current !== gen) {
+        return;
+      }
+      const choices = collectTemplateChoices(
+        mapActionMenusToMenuActions(menus),
+      );
+      setTemplates(choices);
+      setTemplateId(choices.length > 0 ? choices[0].id : "");
+    } catch {
+      if (pickGen.current !== gen) {
+        return;
+      }
+      setTemplates([]);
+      setTemplateId("");
+      setTemplatesFailed(true);
+    } finally {
+      if (pickGen.current === gen) {
+        setTemplatesLoading(false);
+      }
+    }
+  }
 
   const apply = (): void => {
     if (!editor) {
@@ -856,6 +1022,11 @@ function InlineTemplatePanel({ editor, name, dialogId, onClose }: PanelProps): R
           slot: PERC_DEFAULT_VARIANT_SLOT,
           inlineType: PERC_INLINE_TYPE_TEMPLATE,
           selectedText: label,
+          dependentId: managed?.dependentId,
+          // A variant id is only meaningful with its managed item: never
+          // emit an orphaned sys_dependentvariantid on a manual template.
+          dependentVariantId: managed ? templateId || undefined : undefined,
+          jcrPath: managed?.jcrPath,
         }),
       )
       .run();
@@ -880,9 +1051,92 @@ function InlineTemplatePanel({ editor, name, dialogId, onClose }: PanelProps): R
         placeholder={message(EDITOR_MSG.TIPTAP_PERC_SITE_PATH_PLACEHOLDER)}
         onChange={(e) => {
           setPath(e.target.value);
+          // Manual edits invalidate any in-flight pick and revert to a
+          // manual template: the managed reference only applies to the
+          // picked address.
+          pickGen.current++;
+          setResolving(false);
+          setTemplatesLoading(false);
+          setManaged(null);
+          setTemplates([]);
+          setTemplateId("");
+          setTemplatesFailed(false);
           setError(false);
+          setResolveFailed(false);
         }}
       />
+      <button
+        type="button"
+        ref={browseButtonRef}
+        data-testid={`tiptap-perc-template-browse-${name}`}
+        className={styles.tiptapLinkApply}
+        disabled={resolving || templatesLoading}
+        onMouseDown={(e) => e.preventDefault()}
+        onClick={() => setPickerOpen((open) => !open)}
+      >
+        {message(EDITOR_MSG.TIPTAP_PERC_BROWSE)}
+      </button>
+      {pickerOpen ? (
+        <ContentPickerDialog
+          name={name}
+          mode="template"
+          onPick={(selection) => void pickContent(selection)}
+          onClose={closePickerAndRefocus}
+        />
+      ) : null}
+      {resolving || templatesLoading ? (
+        <div
+          className={styles.status}
+          data-testid={`tiptap-perc-template-loading-${name}`}
+        >
+          {message(
+            templatesLoading
+              ? EDITOR_MSG.TIPTAP_PERC_TEMPLATE_LOADING
+              : EDITOR_MSG.TIPTAP_PERC_PICK_LOADING,
+          )}
+        </div>
+      ) : null}
+      {resolveFailed ? (
+        <span
+          role="alert"
+          className={styles.tiptapLinkError}
+          data-testid={`tiptap-perc-template-resolve-error-${name}`}
+        >
+          {message(EDITOR_MSG.TIPTAP_PERC_PICK_RESOLVE_FAILED)}
+        </span>
+      ) : null}
+      {templatesFailed ? (
+        <span
+          role="alert"
+          className={styles.tiptapLinkError}
+          data-testid={`tiptap-perc-template-list-error-${name}`}
+        >
+          {message(EDITOR_MSG.TIPTAP_PERC_TEMPLATE_FAILED)}
+        </span>
+      ) : null}
+      {managed && !templatesLoading && templates.length > 0 ? (
+        <select
+          data-testid={`tiptap-perc-template-select-${name}`}
+          aria-label={message(EDITOR_MSG.TIPTAP_PERC_TEMPLATE_SELECT)}
+          className={styles.tiptapStyleSelect}
+          value={templateId}
+          onChange={(e) => setTemplateId(e.target.value)}
+        >
+          {templates.map((choice) => (
+            <option key={choice.id} value={choice.id}>
+              {choice.label}
+            </option>
+          ))}
+        </select>
+      ) : null}
+      {managed && !templatesLoading && !templatesFailed && templates.length === 0 ? (
+        <span
+          className={styles.status}
+          data-testid={`tiptap-perc-template-empty-${name}`}
+        >
+          {message(EDITOR_MSG.TIPTAP_PERC_TEMPLATE_EMPTY)}
+        </span>
+      ) : null}
       <input
         data-testid={`tiptap-perc-template-text-${name}`}
         aria-label={message(EDITOR_MSG.TIPTAP_PERC_TEMPLATE_TEXT)}
@@ -947,18 +1201,74 @@ function InsertHtmlPanel({ editor, name, dialogId, onClose }: PanelProps): React
 }
 
 function GlobalVariablePanel({ editor, name, dialogId, onClose }: PanelProps): React.ReactElement {
-  const table = readGlobalVariableData();
-  const names = table ? Object.keys(table).sort() : [];
-  const [selected, setSelected] = useState(names[0] ?? "");
+  // The classic shell injects the CMS table on window; the standalone SPA
+  // host never does, so the panel falls back to the REST metadata endpoint
+  // ({@code GET /services/metadatamanagement/metadata/percglobalvariables})
+  // in that case.
+  const hosted = readGlobalVariableData();
+  const hostedNames = hosted ? Object.keys(hosted).sort() : [];
+  const [remote, setRemote] = useState<Record<string, string> | null>(null);
+  const [loading, setLoading] = useState(hosted == null);
+  const [loadFailed, setLoadFailed] = useState(false);
+  const [selected, setSelected] = useState(hostedNames[0] ?? "");
   const [manual, setManual] = useState("");
-  const variableName = names.length > 0 ? selected : manual.trim();
+
+  useEffect(() => {
+    if (hosted != null) {
+      return;
+    }
+    let cancelled = false;
+    setLoading(true);
+    setLoadFailed(false);
+    fetchGlobalVariables()
+      .then((entries: GlobalVariableEntry[]) => {
+        if (cancelled) {
+          return;
+        }
+        const table: Record<string, string> = {};
+        for (const entry of entries) {
+          if (entry.name) {
+            table[entry.name] = entry.value;
+          }
+        }
+        setRemote(table);
+        const names = Object.keys(table).sort();
+        setSelected(names[0] ?? "");
+        setLoading(false);
+      })
+      .catch(() => {
+        if (cancelled) {
+          return;
+        }
+        setRemote(null);
+        setLoadFailed(true);
+        setLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const table = hosted ?? remote;
+  const names = table ? Object.keys(table).sort() : [];
+  // Manual entry stays submittable while the REST table loads so the
+  // fetch never blocks authoring (and unreachable REST degrades to the
+  // legacy manual path with the explicit error above).
+  const variableName = names.length > 0 ? selected || names[0] : manual.trim();
   const canApply = variableName.length > 0;
 
   const apply = (): void => {
     if (!editor || !canApply) {
       return;
     }
-    const value = table?.[variableName] ?? "";
+    // Guard the lookup against prototype keys when REST returns an object
+    // table (a manually entered `toString` must resolve to "", not the
+    // inherited function).
+    const value =
+      table && Object.prototype.hasOwnProperty.call(table, variableName)
+        ? table[variableName]
+        : "";
     editor.chain().focus().insertPercGlobalVariable(variableName, value).run();
     onClose();
   };
@@ -973,12 +1283,29 @@ function GlobalVariablePanel({ editor, name, dialogId, onClose }: PanelProps): R
       onApply={apply}
       canApply={canApply}
     >
+      {loading ? (
+        <div
+          className={styles.status}
+          data-testid={`tiptap-perc-variable-loading-${name}`}
+        >
+          {message(EDITOR_MSG.TIPTAP_PERC_VARIABLE_LOADING)}
+        </div>
+      ) : null}
+      {loadFailed ? (
+        <span
+          role="alert"
+          className={styles.tiptapLinkError}
+          data-testid={`tiptap-perc-variable-error-${name}`}
+        >
+          {message(EDITOR_MSG.TIPTAP_PERC_VARIABLE_FAILED)}
+        </span>
+      ) : null}
       {names.length > 0 ? (
         <select
           data-testid={`tiptap-perc-variable-name-${name}`}
           aria-label={message(EDITOR_MSG.TIPTAP_PERC_VARIABLE_NAME)}
           className={styles.tiptapPercSelect}
-          value={selected}
+          value={selected || names[0]}
           onChange={(e) => setSelected(e.target.value)}
         >
           {names.map((variable) => (

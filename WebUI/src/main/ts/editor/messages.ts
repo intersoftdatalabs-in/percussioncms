@@ -195,8 +195,17 @@ export const EDITOR_MSG = {
   TIPTAP_PERC_IMAGE_ALIGN_BOTTOM: "perc.ui.editor@Bottom",
   TIPTAP_PERC_TEMPLATE_PATH: "perc.ui.editor@Template path",
   TIPTAP_PERC_TEMPLATE_TEXT: "perc.ui.editor@Template text",
+  TIPTAP_PERC_TEMPLATE_SELECT: "perc.ui.editor@Snippet template",
+  TIPTAP_PERC_TEMPLATE_LOADING: "perc.ui.editor@Loading templates…",
+  TIPTAP_PERC_TEMPLATE_FAILED:
+    "perc.ui.editor@Could not load templates for the selected item.",
+  TIPTAP_PERC_TEMPLATE_EMPTY:
+    "perc.ui.editor@No snippet templates are available for the selected item.",
   TIPTAP_PERC_HTML_CONTENT: "perc.ui.editor@HTML fragment",
   TIPTAP_PERC_VARIABLE_NAME: "perc.ui.editor@Global variable",
+  TIPTAP_PERC_VARIABLE_LOADING: "perc.ui.editor@Loading global variables…",
+  TIPTAP_PERC_VARIABLE_FAILED:
+    "perc.ui.editor@Could not load global variables.",
   TIPTAP_PERC_SOURCE_CONTENT: "perc.ui.editor@HTML source",
   TIPTAP_PERC_REQUIRED: "perc.ui.editor@Fill in the required fields.",
   TIPTAP_PERC_BROWSE: "perc.ui.editor@Browse…",
