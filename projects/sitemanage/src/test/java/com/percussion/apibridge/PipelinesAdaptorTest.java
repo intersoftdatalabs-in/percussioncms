@@ -1616,6 +1616,314 @@ class PipelinesAdaptorTest {
   }
 
   @Test
+  void requireValidHttpTankBody_rejectsMissingBodyWrongAdapterAndCloudUrl() {
+    WebApplicationException missing =
+        assertThrows(
+            WebApplicationException.class, () -> PipelinesAdaptor.requireValidHttpTankBody(null));
+    assertEquals(400, missing.getResponse().getStatus());
+    assertTrue(missing.getMessage().contains("body"), missing.getMessage());
+
+    PipelineHttpBackendTank wrongAdapter = new PipelineHttpBackendTank();
+    wrongAdapter.setAdapterType("JDBC");
+    wrongAdapter.setUrl(PSPipelineHttpUrl.BUNDLED_FIXTURE_URL);
+    WebApplicationException adapterEx =
+        assertThrows(
+            WebApplicationException.class,
+            () -> PipelinesAdaptor.requireValidHttpTankBody(wrongAdapter));
+    assertEquals(400, adapterEx.getResponse().getStatus());
+    assertTrue(adapterEx.getMessage().contains("adapterType"), adapterEx.getMessage());
+
+    PipelineHttpBackendTank cloud = new PipelineHttpBackendTank();
+    cloud.setAdapterType("HTTP");
+    cloud.setUrl("https://erp.example/api/items");
+    WebApplicationException urlEx =
+        assertThrows(
+            WebApplicationException.class, () -> PipelinesAdaptor.requireValidHttpTankBody(cloud));
+    assertEquals(400, urlEx.getResponse().getStatus());
+
+    PipelineHttpBackendTank valid = new PipelineHttpBackendTank();
+    valid.setAdapterType("HTTP");
+    valid.setUrl(PSPipelineHttpUrl.BUNDLED_FIXTURE_URL);
+    PipelinesAdaptor.requireValidHttpTankBody(valid);
+  }
+
+  @Test
+  void requireValidHttpTankMethod_defaultsGetNormalizesWriteAndRejectsUnsupported() {
+    PipelineHttpBackendTank blank = new PipelineHttpBackendTank();
+    assertEquals("GET", PipelinesAdaptor.requireValidHttpTankMethod(blank));
+
+    blank.setHttpMethod(" post ");
+    assertEquals("POST", PipelinesAdaptor.requireValidHttpTankMethod(blank));
+
+    blank.setHttpMethod("TRACE");
+    WebApplicationException ex =
+        assertThrows(
+            WebApplicationException.class,
+            () -> PipelinesAdaptor.requireValidHttpTankMethod(blank));
+    assertEquals(400, ex.getResponse().getStatus());
+    assertTrue(ex.getMessage().contains("httpMethod"), ex.getMessage());
+  }
+
+  @Test
+  void toHttpBackendTankResponse_echoesPersistedTankFields() {
+    BackendTankStageIr backend = new BackendTankStageIr();
+    backend.setAdapterType(BackendTankStageIr.ADAPTER_HTTP);
+    backend.setUrl(PSPipelineHttpUrl.BUNDLED_FIXTURE_URL);
+    backend.setHttpMethod("PATCH");
+    backend.setHttpHeaders(Map.of("X-Test", "1"));
+    backend.setHttpParams(Map.of("status", "OPEN"));
+    backend.setResponsePath("$.data.items");
+
+    PipelineHttpBackendTank out = PipelinesAdaptor.toHttpBackendTankResponse(backend);
+    assertEquals(BackendTankStageIr.ADAPTER_HTTP, out.getAdapterType());
+    assertEquals(PSPipelineHttpUrl.BUNDLED_FIXTURE_URL, out.getUrl());
+    assertEquals("PATCH", out.getHttpMethod());
+    assertEquals(Map.of("X-Test", "1"), out.getHttpHeaders());
+    assertEquals(Map.of("status", "OPEN"), out.getHttpParams());
+    assertEquals("$.data.items", out.getResponsePath());
+  }
+
+  @Test
+  void putHttpBackendTank_rejectsInvalidNamesBodyAndAdapterBeforePersist() throws Exception {
+    PSApplicationSummary sum = summary(7, "sys_cmpDocuments", "docs", true, "r", false, false);
+    IPSPipelineIrService ir = mock(IPSPipelineIrService.class);
+    PipelinesAdaptor adaptor =
+        new PipelinesAdaptor(
+            tok -> new PSApplicationSummary[] {sum},
+            () -> mock(IPSPipelineRuntimeService.class),
+            () -> ir,
+            (name, tok) -> mock(PSApplication.class),
+            () -> true,
+            noopLifecycle(),
+            (name, tok) -> detailNamed(name, true),
+            null);
+    PipelineHttpBackendTank valid = new PipelineHttpBackendTank();
+    valid.setAdapterType("HTTP");
+    valid.setUrl(PSPipelineHttpUrl.BUNDLED_FIXTURE_URL);
+
+    WebApplicationException badApp =
+        assertThrows(
+            WebApplicationException.class,
+            () ->
+                adaptor.putHttpBackendTank(
+                    URI.create("http://localhost/"), "../evil", "items", valid));
+    assertEquals(400, badApp.getResponse().getStatus());
+    assertTrue(badApp.getMessage().contains("application name"), badApp.getMessage());
+
+    WebApplicationException badRes =
+        assertThrows(
+            WebApplicationException.class,
+            () ->
+                adaptor.putHttpBackendTank(
+                    URI.create("http://localhost/"), "sys_cmpDocuments", "../evil", valid));
+    assertEquals(400, badRes.getResponse().getStatus());
+    assertTrue(badRes.getMessage().contains("resource name"), badRes.getMessage());
+
+    WebApplicationException missingBody =
+        assertThrows(
+            WebApplicationException.class,
+            () ->
+                adaptor.putHttpBackendTank(
+                    URI.create("http://localhost/"), "sys_cmpDocuments", "items", null));
+    assertEquals(400, missingBody.getResponse().getStatus());
+    assertTrue(missingBody.getMessage().contains("body"), missingBody.getMessage());
+
+    PipelineHttpBackendTank wrongAdapter = new PipelineHttpBackendTank();
+    wrongAdapter.setAdapterType("JDBC");
+    wrongAdapter.setUrl(PSPipelineHttpUrl.BUNDLED_FIXTURE_URL);
+    WebApplicationException badAdapter =
+        assertThrows(
+            WebApplicationException.class,
+            () ->
+                adaptor.putHttpBackendTank(
+                    URI.create("http://localhost/"), "sys_cmpDocuments", "items", wrongAdapter));
+    assertEquals(400, badAdapter.getResponse().getStatus());
+    verify(ir, never()).save(any());
+  }
+
+  @Test
+  void putHttpBackendTank_requiresCurrentRequest() {
+    PSApplicationSummary sum = summary(7, "sys_cmpDocuments", "docs", true, "r", false, false);
+    PipelinesAdaptor adaptor =
+        new PipelinesAdaptor(
+            tok -> new PSApplicationSummary[] {sum},
+            () -> mock(IPSPipelineRuntimeService.class),
+            () -> mock(IPSPipelineIrService.class),
+            (name, tok) -> mock(PSApplication.class),
+            () -> true,
+            noopLifecycle(),
+            (name, tok) -> detailNamed(name, true),
+            null);
+    try (MockedStatic<PSSecurityFilter> security = mockStatic(PSSecurityFilter.class)) {
+      security.when(PSSecurityFilter::getCurrentRequest).thenReturn(null);
+      PipelineHttpBackendTank body = new PipelineHttpBackendTank();
+      body.setAdapterType("HTTP");
+      body.setUrl(PSPipelineHttpUrl.BUNDLED_FIXTURE_URL);
+      IllegalStateException ex =
+          assertThrows(
+              IllegalStateException.class,
+              () ->
+                  adaptor.putHttpBackendTank(
+                      URI.create("http://localhost/"), "sys_cmpDocuments", "items", body));
+      assertTrue(ex.getMessage().contains("No current request"), ex.getMessage());
+    }
+  }
+
+  @Test
+  void putHttpBackendTank_unknownApplicationIs404() {
+    PipelinesAdaptor adaptor =
+        new PipelinesAdaptor(
+            tok -> new PSApplicationSummary[0],
+            () -> mock(IPSPipelineRuntimeService.class),
+            () -> mock(IPSPipelineIrService.class),
+            (name, tok) -> mock(PSApplication.class),
+            () -> true,
+            noopLifecycle(),
+            (name, tok) -> detailNamed(name, true),
+            null);
+    try (MockedStatic<PSSecurityFilter> security = mockStatic(PSSecurityFilter.class)) {
+      stubCurrentRequest(security);
+      PipelineHttpBackendTank body = new PipelineHttpBackendTank();
+      body.setAdapterType("HTTP");
+      body.setUrl(PSPipelineHttpUrl.BUNDLED_FIXTURE_URL);
+      WebApplicationException ex =
+          assertThrows(
+              WebApplicationException.class,
+              () ->
+                  adaptor.putHttpBackendTank(
+                      URI.create("http://localhost/"), "missingApp", "items", body));
+      assertEquals(404, ex.getResponse().getStatus());
+      assertTrue(ex.getMessage().contains("Application not found"), ex.getMessage());
+    }
+  }
+
+  @Test
+  void putHttpBackendTank_missingClassicAppScaffoldsNativeDocument() throws Exception {
+    PSApplicationSummary sum = summary(7, "sys_cmpDocuments", "docs", true, "r", false, false);
+    IPSPipelineIrService ir = mock(IPSPipelineIrService.class);
+    when(ir.load("sys_cmpDocuments")).thenReturn(Optional.empty());
+    PipelinesAdaptor adaptor =
+        new PipelinesAdaptor(
+            tok -> new PSApplicationSummary[] {sum},
+            () -> mock(IPSPipelineRuntimeService.class),
+            () -> ir,
+            (name, tok) -> null,
+            () -> true,
+            noopLifecycle(),
+            (name, tok) -> detailNamed(name, true),
+            null);
+    try (MockedStatic<PSSecurityFilter> security = mockStatic(PSSecurityFilter.class)) {
+      stubCurrentRequest(security);
+      PipelineHttpBackendTank body = new PipelineHttpBackendTank();
+      body.setAdapterType("HTTP");
+      body.setUrl(PSPipelineHttpUrl.BUNDLED_FIXTURE_URL);
+      PipelineHttpBackendTank saved =
+          adaptor.putHttpBackendTank(
+              URI.create("http://localhost/"), "sys_cmpDocuments", "items", body);
+      assertEquals(PSPipelineHttpUrl.BUNDLED_FIXTURE_URL, saved.getUrl());
+      ArgumentCaptor<PipelineIrDocument> cap = ArgumentCaptor.forClass(PipelineIrDocument.class);
+      verify(ir).save(cap.capture());
+      PipelineIrDocument persisted = cap.getValue();
+      assertEquals("sys_cmpDocuments", persisted.getApp().getName());
+      assertEquals(PipelineIrDocument.SOURCE_NATIVE, persisted.getSource());
+      assertEquals(PipelineResourceIr.KIND_QUERY, persisted.findResource("items").getKind());
+    }
+  }
+
+  @Test
+  void putHttpBackendTank_defaultsUnknownResourceKindToQuery() throws Exception {
+    PSApplicationSummary sum = summary(7, "sys_cmpDocuments", "docs", true, "r", false, false);
+    IPSPipelineIrService ir = mock(IPSPipelineIrService.class);
+    PipelineIrDocument nativeDoc = new PipelineIrDocument();
+    nativeDoc.setSource(PipelineIrDocument.SOURCE_NATIVE);
+    nativeDoc.getApp().setName("sys_cmpDocuments");
+    PipelineResourceIr unknownResource = new PipelineResourceIr();
+    unknownResource.setName("items");
+    unknownResource.setKind(PipelineResourceIr.KIND_UNKNOWN);
+    nativeDoc.getResources().add(unknownResource);
+    when(ir.load("sys_cmpDocuments")).thenReturn(Optional.of(nativeDoc));
+
+    PipelinesAdaptor adaptor =
+        new PipelinesAdaptor(
+            tok -> new PSApplicationSummary[] {sum},
+            () -> mock(IPSPipelineRuntimeService.class),
+            () -> ir,
+            (name, tok) -> mock(PSApplication.class),
+            () -> true,
+            noopLifecycle(),
+            (name, tok) -> detailNamed(name, true),
+            null);
+    try (MockedStatic<PSSecurityFilter> security = mockStatic(PSSecurityFilter.class)) {
+      stubCurrentRequest(security);
+      PipelineHttpBackendTank body = new PipelineHttpBackendTank();
+      body.setAdapterType("HTTP");
+      body.setUrl(PSPipelineHttpUrl.BUNDLED_FIXTURE_URL);
+      adaptor.putHttpBackendTank(
+          URI.create("http://localhost/"), "sys_cmpDocuments", "items", body);
+      assertEquals(PipelineResourceIr.KIND_QUERY, unknownResource.getKind());
+    }
+  }
+
+  @Test
+  void putHttpBackendTank_mapsIrFailureNotFoundAndClientError() throws Exception {
+    PSApplicationSummary sum = summary(7, "sys_cmpDocuments", "docs", true, "r", false, false);
+    IPSPipelineIrService notFoundIr = mock(IPSPipelineIrService.class);
+    when(notFoundIr.load("sys_cmpDocuments"))
+        .thenThrow(new PSPipelineIrException("pipeline ir not found: sys_cmpDocuments"));
+    PipelinesAdaptor notFoundAdaptor =
+        new PipelinesAdaptor(
+            tok -> new PSApplicationSummary[] {sum},
+            () -> mock(IPSPipelineRuntimeService.class),
+            () -> notFoundIr,
+            (name, tok) -> mock(PSApplication.class),
+            () -> true,
+            noopLifecycle(),
+            (name, tok) -> detailNamed(name, true),
+            null);
+    try (MockedStatic<PSSecurityFilter> security = mockStatic(PSSecurityFilter.class)) {
+      stubCurrentRequest(security);
+      PipelineHttpBackendTank body = new PipelineHttpBackendTank();
+      body.setAdapterType("HTTP");
+      body.setUrl(PSPipelineHttpUrl.BUNDLED_FIXTURE_URL);
+      WebApplicationException notFound =
+          assertThrows(
+              WebApplicationException.class,
+              () ->
+                  notFoundAdaptor.putHttpBackendTank(
+                      URI.create("http://localhost/"), "sys_cmpDocuments", "items", body));
+      assertEquals(404, notFound.getResponse().getStatus());
+      assertTrue(notFound.getMessage().contains("not found"), notFound.getMessage());
+    }
+
+    IPSPipelineIrService badIr = mock(IPSPipelineIrService.class);
+    when(badIr.load("sys_cmpDocuments")).thenThrow(new PSPipelineIrException("bad ir state"));
+    PipelinesAdaptor badAdaptor =
+        new PipelinesAdaptor(
+            tok -> new PSApplicationSummary[] {sum},
+            () -> mock(IPSPipelineRuntimeService.class),
+            () -> badIr,
+            (name, tok) -> mock(PSApplication.class),
+            () -> true,
+            noopLifecycle(),
+            (name, tok) -> detailNamed(name, true),
+            null);
+    try (MockedStatic<PSSecurityFilter> security = mockStatic(PSSecurityFilter.class)) {
+      stubCurrentRequest(security);
+      PipelineHttpBackendTank body = new PipelineHttpBackendTank();
+      body.setAdapterType("HTTP");
+      body.setUrl(PSPipelineHttpUrl.BUNDLED_FIXTURE_URL);
+      WebApplicationException bad =
+          assertThrows(
+              WebApplicationException.class,
+              () ->
+                  badAdaptor.putHttpBackendTank(
+                      URI.create("http://localhost/"), "sys_cmpDocuments", "items", body));
+      assertEquals(400, bad.getResponse().getStatus());
+      assertTrue(bad.getMessage().contains("bad ir state"), bad.getMessage());
+    }
+  }
+
+  @Test
   void requireValidResponsePath_blankKeepsWholeDocumentHeuristic()
       throws PSPipelineIrException {
     assertNull(PipelinesAdaptor.requireValidResponsePath(null));
