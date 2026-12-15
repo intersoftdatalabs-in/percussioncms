@@ -113,6 +113,16 @@ import {
 } from "./yesnoField";
 import { collectTableNulFieldErrors } from "./tableField";
 import {
+  buildChildTableRenderModels,
+  childCellKey,
+  childDraftFromPayload,
+  childDraftIsDirty,
+  childTablesForEditorSave,
+  collectChildTableNulFieldErrors,
+  type ChildTableDraft,
+  type ChildTableModel,
+} from "./childTable";
+import {
   collectDateNulFieldErrors,
   collectDatetimeNulFieldErrors,
 } from "./dateField";
@@ -128,6 +138,7 @@ import {
   managedImageAltNames,
 } from "./imageAlt";
 import { DateFieldWidget } from "./widgets/DateFieldWidget";
+import { ChildTableWidget } from "./widgets/ChildTableWidget";
 import { TableFieldWidget } from "./widgets/TableFieldWidget";
 import {
   canCopyFromEditor,
@@ -357,6 +368,7 @@ import {
   saveItemEditorFields,
   validateItemEditorField,
   visibleEditorRevision,
+  type ItemEditorChildTable,
   type ItemEditorFields,
 } from "./itemFieldsApi";
 import {
@@ -741,6 +753,7 @@ export interface EditorHostProps {
   confirmForceCheckin?: (body: string) => boolean;
   loadType?: (typeName: string) => Promise<{
     fields?: ContentTypeFieldSummary[];
+    childFieldSets?: string[];
     allowedTemplates?: unknown[];
   }>;
   uploadBinary?: (
@@ -1442,6 +1455,20 @@ export function EditorHost({
     () => schemaReadOnlyFieldNames(schema),
     [schema],
   );
+  /**
+   * Complex-child sets for the loaded content type (#8202). The detail GET
+   * names them on {@code childFieldSets}; columns come from schema fields
+   * scoped to each set.
+   */
+  const [childFieldSets, setChildFieldSets] = useState<string[]>([]);
+  /**
+   * Editable child-table rows, initialized from the fields payload and
+   * re-synced on every full payload replace (load, save, revert, restore).
+   * Row order on screen is the order the server persists for sequenced
+   * child sets.
+   */
+  const [childTables, setChildTables] = useState<ChildTableDraft[]>([]);
+  const childTableKeyCounter = useRef(0);
   const [allowedTemplateCount, setAllowedTemplateCount] = useState(0);
   const [loadedAllowedTemplates, setLoadedAllowedTemplates] = useState<
     NamedObjectRef[] | null
@@ -1828,6 +1855,8 @@ export function EditorHost({
   const guardStateRef = useRef({
     draft,
     payloadFields: payload?.fields,
+    payloadChildTables: payload?.childTables,
+    childTables,
     pendingFiles,
     pendingClears,
     schemaReadOnlyNames,
@@ -1837,6 +1866,8 @@ export function EditorHost({
   guardStateRef.current = {
     draft,
     payloadFields: payload?.fields,
+    payloadChildTables: payload?.childTables,
+    childTables,
     pendingFiles,
     pendingClears,
     schemaReadOnlyNames,
@@ -2017,7 +2048,8 @@ export function EditorHost({
           pendingFiles,
           pendingClears,
           schemaReadOnlyNames,
-        )
+        ) &&
+        !childDraftIsDirty(payload?.childTables, childTables)
       ) {
         return;
       }
@@ -2026,7 +2058,7 @@ export function EditorHost({
     };
     window.addEventListener("beforeunload", onBeforeUnload);
     return () => window.removeEventListener("beforeunload", onBeforeUnload);
-  }, [payload, draft, pendingFiles, pendingClears, schemaReadOnlyNames]);
+  }, [payload, draft, pendingFiles, pendingClears, schemaReadOnlyNames, childTables]);
 
   useEffect(() => {
     // Pending async checks belong to the previous item: cancel on item
@@ -2111,6 +2143,7 @@ export function EditorHost({
             fields.fields.map((f) => [f.name, fieldValueAsString(f.value)]),
           ),
         );
+        syncChildDraft(fields);
         if (!readOnly) {
           // Persisted per-field error anchors (#7842) survive a browser
           // reload: re-render the same summary entries and return focus to
@@ -2145,6 +2178,7 @@ export function EditorHost({
             const detail = await loadType(fields.contentType);
             if (!cancelled) {
               setSchema(detail.fields ?? []);
+              setChildFieldSets(detail.childFieldSets ?? []);
               setAllowedTemplateCount(detail.allowedTemplates?.length ?? 0);
               setLoadedAllowedTemplates(
                 (detail.allowedTemplates ?? []) as NamedObjectRef[],
@@ -2153,6 +2187,7 @@ export function EditorHost({
           } catch {
             if (!cancelled) {
               setSchema([]);
+              setChildFieldSets([]);
               setAllowedTemplateCount(0);
               setLoadedAllowedTemplates([]);
             }
@@ -2164,6 +2199,7 @@ export function EditorHost({
       } catch (err) {
         if (!cancelled) {
           setPayload(null);
+          syncChildDraft(null);
           setAutosaveNotice(null);
           setErrorDetail(err instanceof Error ? err.message : String(err));
           setErrorKey(EDITOR_MSG.LOAD_FAILED);
@@ -2260,6 +2296,23 @@ export function EditorHost({
     if (!payload) {
       return [];
     }
+    // Complex-child columns live in the repeatable grids, never as scalar
+    // rows: a complex-child-scoped schema field must not merge into the form
+    // or its schema-injected kinds would render twice (#8202). A fieldSet
+    // names a complex child set only when the detail GET lists it in
+    // childFieldSets (or a stored child table carries it): nested
+    // simple-child fields (non-empty fieldSet) stay scalar so their label,
+    // kind, choices, required, and readOnly survive mergeEditorRows.
+    const complexChildSets = new Set<string>([
+      ...childFieldSets.map((name) => (name ?? "").trim()).filter(Boolean),
+      ...(payload.childTables ?? [])
+        .map((table) => (table?.name ?? "").trim())
+        .filter(Boolean),
+    ]);
+    const scalarSchema = schema.filter((field) => {
+      const set = (field?.fieldSet ?? "").trim();
+      return set === "" || !complexChildSets.has(set);
+    });
     const storedByName = new Map(
       payload.fields.map((field) => [field.name, fieldValueAsString(field.value)]),
     );
@@ -2273,7 +2326,7 @@ export function EditorHost({
             : fieldValueAsString(draft[f.name] ?? f.value),
         })),
       },
-      schema,
+      scalarSchema,
     ).filter(
       (row) =>
         !(
@@ -2302,7 +2355,7 @@ export function EditorHost({
           ? (storedByName.get(row.name) ?? "")
           : fieldValueAsString(draft[row.name] ?? row.value),
       }));
-  }, [payload, draft, schema, schemaReadOnlyNames]);
+  }, [payload, draft, schema, schemaReadOnlyNames, childFieldSets]);
 
   /**
    * Per-field dirty tracking (#5889): names whose draft differs from the
@@ -2718,14 +2771,146 @@ export function EditorHost({
     );
   }
 
+  /**
+   * Render models for the repeatable child-table sections (#8202): draft
+   * rows joined with the content-type schema columns.
+   */
+  const childTableModels: ChildTableModel[] = useMemo(
+    () => buildChildTableRenderModels(childTables, schema, childFieldSets),
+    [childTables, schema, childFieldSets],
+  );
+
+  /**
+   * Re-sync the editable child rows from a freshly loaded or saved fields
+   * payload. Every full payload replace (load, save refresh, revert,
+   * restore) funnels here so the grid never shows rows from another item
+   * or revision.
+   */
+  function syncChildDraft(source: ItemEditorFields | null): void {
+    setChildTables(childDraftFromPayload(source?.childTables));
+  }
+
+  function setChildCell(
+    tableName: string,
+    rowKey: string,
+    field: string,
+    value: string,
+  ): void {
+    setChildTables((prev) =>
+      prev.map((table) =>
+        table.name === tableName
+          ? {
+              ...table,
+              rows: table.rows.map((row) =>
+                row.key === rowKey
+                  ? { ...row, cells: { ...row.cells, [field]: value } }
+                  : row,
+              ),
+            }
+          : table,
+      ),
+    );
+    clearChildTableErrors(tableName);
+  }
+
+  function addChildRow(tableName: string): void {
+    childTableKeyCounter.current += 1;
+    const key = `new:${tableName}:local:${childTableKeyCounter.current}`;
+    const fresh = { key, rowId: 0, cells: {} };
+    setChildTables((prev) => {
+      // Schema-declared sets render before any stored row exists (#8202):
+      // appending the first row must create the draft table, not no-op.
+      if (!prev.some((table) => table.name === tableName)) {
+        return [...prev, { name: tableName, displayName: tableName, rows: [fresh] }];
+      }
+      return prev.map((table) =>
+        table.name === tableName
+          ? { ...table, rows: [...table.rows, fresh] }
+          : table,
+      );
+    });
+  }
+
+  /**
+   * Drop one child table's index-keyed errors. Row indexes shift on
+   * add/remove/move, so cell edits and row moves clear the whole table's
+   * errors rather than one possibly restyled key (#8202).
+   */
+  function clearChildTableErrors(tableName: string): void {
+    const prefix = `child:${tableName}:`;
+    setFieldErrors((prev) => {
+      let touched = false;
+      const next = { ...prev };
+      for (const key of Object.keys(next)) {
+        if (key.startsWith(prefix)) {
+          delete next[key];
+          touched = true;
+        }
+      }
+      return touched ? next : prev;
+    });
+  }
+
+  function removeChildRow(tableName: string, rowKey: string): void {
+    setChildTables((prev) =>
+      prev.map((table) =>
+        table.name === tableName
+          ? { ...table, rows: table.rows.filter((row) => row.key !== rowKey) }
+          : table,
+      ),
+    );
+    clearChildTableErrors(tableName);
+  }
+
+  function moveChildRow(tableName: string, rowKey: string, delta: -1 | 1): void {
+    setChildTables((prev) =>
+      prev.map((table) => {
+        if (table.name !== tableName) {
+          return table;
+        }
+        const index = table.rows.findIndex((row) => row.key === rowKey);
+        const target = index + delta;
+        if (index < 0 || target < 0 || target >= table.rows.length) {
+          return table;
+        }
+        const rows = [...table.rows];
+        const [moved] = rows.splice(index, 1);
+        rows.splice(target, 0, moved);
+        return { ...table, rows };
+      }),
+    );
+    // A move restyles every index-keyed error below the table: clear them
+    // so a resolved cell cannot pin an error to the wrong row (#8202).
+    clearChildTableErrors(tableName);
+  }
+
   const fieldErrorSummary = useMemo(
-    () =>
-      collectFieldErrorSummaryEntries(
+    () => {
+      const scalar = collectFieldErrorSummaryEntries(
         rows.map((row) => row.name),
         fieldErrors,
         Object.fromEntries(rows.map((row) => [row.name, row.label])),
-      ),
-    [rows, fieldErrors],
+      );
+      // Child-cell errors append after scalar rows in grid order (#8202).
+      const child: { name: string; label: string; message: string }[] = [];
+      for (const model of childTableModels) {
+        model.rows.forEach((row, rowIndex) => {
+          for (const column of model.columns) {
+            const name = childCellKey(model.name, rowIndex, column.name);
+            const text = fieldErrors[name];
+            if (typeof text === "string" && text.length > 0) {
+              child.push({
+                name,
+                label: `${model.displayName} row ${rowIndex + 1}, ${column.label}`,
+                message: text,
+              });
+            }
+          }
+        });
+      }
+      return [...scalar, ...child];
+    },
+    [rows, fieldErrors, childTableModels],
   );
 
   function setField(name: string, value: string): void {
@@ -3192,6 +3377,15 @@ export function EditorHost({
       },
       {
         collect: () =>
+          collectChildTableNulFieldErrors(
+            childTableModels,
+            message(EDITOR_MSG.TABLE_NUL),
+          ),
+        saveKey: EDITOR_MSG.TABLE_NUL_SAVE,
+        focusFirst: true,
+      },
+      {
+        collect: () =>
           collectKeywordNulFieldErrors(
             rows.map((row) => ({
               name: row.name,
@@ -3342,6 +3536,9 @@ export function EditorHost({
     fieldRows: typeof rows = rows,
     templateId: string = pageTemplateId,
     altFor: (imageName: string) => string = imageAltFor,
+    saveChildTables: ItemEditorChildTable[] = childTablesForEditorSave(
+      childTableModels,
+    ),
   ): ItemEditorFields {
     const imageRows = fieldRows.filter(
       (row) => row.kind === "image" && !row.readOnly,
@@ -3358,6 +3555,11 @@ export function EditorHost({
           altByImage,
         ),
       ],
+      // Repeatable child rows always serialize from the caller's grid
+      // draft, never from the loaded payload (#8202). The 409 retry passes
+      // the refreshed server grid here when the author never touched child
+      // tables so the retry cannot clobber another author's child rows.
+      childTables: saveChildTables,
     };
     if (!isExplorerPageType(source.contentType)) {
       return next;
@@ -3477,6 +3679,7 @@ export function EditorHost({
     try {
       const refreshed = await loadFields(itemId);
       setPayload(refreshed);
+      syncChildDraft(refreshed);
       setDraft(
         Object.fromEntries(
           refreshed.fields.map((f) => [f.name, fieldValueAsString(f.value)]),
@@ -3587,6 +3790,7 @@ export function EditorHost({
       setBinaryEpoch((epoch) => epoch + 1);
     }
     setPayload(savedPayload);
+    syncChildDraft(savedPayload);
     setDraft(
       Object.fromEntries(
         savedPayload.fields.map((f) => [f.name, fieldValueAsString(f.value)]),
@@ -3676,6 +3880,15 @@ export function EditorHost({
             ? { ...field, value: draft[field.name] }
             : field,
         ),
+        // An untouched child grid retries from the refreshed server grid:
+        // resubmitting the stale draft would delete or clobber another
+        // author's child rows made after this editor loaded (#8202). Only
+        // an edited grid resubmits the author's draft. A refreshed payload
+        // without child tables submits none, which the server apply treats
+        // as a no-op rather than a delete.
+        childTables: childDraftIsDirty(stalePayload.childTables, childTables)
+          ? childTablesForEditorSave(childTableModels)
+          : (refreshed.childTables ?? []),
       };
       const imageFieldNames = new Set(
         submitRows
@@ -3722,6 +3935,7 @@ export function EditorHost({
         submitRows,
         retryTemplateId,
         retryAltFor,
+        merged.childTables ?? [],
       );
       await completeFieldsSave(itemId, next, imageFieldNames);
     } catch (err) {
@@ -3846,6 +4060,7 @@ export function EditorHost({
     try {
       const refreshed = await loadFields(itemId);
       setPayload(refreshed);
+      syncChildDraft(refreshed);
       setDraft(
         Object.fromEntries(
           refreshed.fields.map((f) => [f.name, fieldValueAsString(f.value)]),
@@ -5102,7 +5317,8 @@ export function EditorHost({
         pendingFiles,
         pendingClears,
         schemaReadOnlyNames,
-      )
+      ) ||
+      childDraftIsDirty(payload?.childTables, childTables)
     ) {
       const confirmFn =
         confirmUnsavedPreview ??
@@ -5256,6 +5472,7 @@ export function EditorHost({
     clearPersistedFieldErrorAnchors();
     if (payload) {
       setDraft(revertedEditorDraft(payload.fields));
+      syncChildDraft(payload);
     }
   }
 
@@ -5440,9 +5657,10 @@ export function EditorHost({
 
   /**
    * Save and close readiness (#7523, parent #4532). True when the form
-   * carries no unsaved edits: the field-draft inputs plus a changed
-   * page-template selection, so a template-only edit still saves instead
-   * of navigating silently.
+   * carries no unsaved edits: the field-draft inputs, the child-table
+   * draft (#8202), plus a changed page-template selection, so a
+   * child-only or template-only edit still saves instead of navigating
+   * silently.
    */
   function draftIsClean(): boolean {
     return (
@@ -5453,7 +5671,8 @@ export function EditorHost({
         pendingFiles,
         pendingClears,
         schemaReadOnlyNames,
-      )
+      ) &&
+      !childDraftIsDirty(payload?.childTables, childTables)
     );
   }
 
@@ -5473,7 +5692,8 @@ export function EditorHost({
         snap.pendingFiles,
         snap.pendingClears,
         snap.schemaReadOnlyNames,
-      )
+      ) &&
+      !childDraftIsDirty(snap.payloadChildTables, snap.childTables)
     );
   }
 
@@ -5487,6 +5707,8 @@ export function EditorHost({
     return {
       draft,
       payloadFields: payload?.fields,
+      payloadChildTables: payload?.childTables,
+      childTables,
       pendingFiles,
       pendingClears,
       schemaReadOnlyNames,
@@ -5501,6 +5723,8 @@ export function EditorHost({
     return (
       a.draft === b.draft &&
       a.payloadFields === b.payloadFields &&
+      a.payloadChildTables === b.payloadChildTables &&
+      a.childTables === b.childTables &&
       a.pendingFiles === b.pendingFiles &&
       a.pendingClears === b.pendingClears &&
       a.schemaReadOnlyNames === b.schemaReadOnlyNames &&
@@ -6639,6 +6863,7 @@ export function EditorHost({
       await restoreRevision(itemId, revId);
       const refreshed = await loadFields(itemId);
       setPayload(refreshed);
+      syncChildDraft(refreshed);
       setDraft(
         Object.fromEntries(
           refreshed.fields.map((f) => [f.name, fieldValueAsString(f.value)]),
@@ -6677,7 +6902,7 @@ export function EditorHost({
     pendingFiles,
     pendingClears,
     schemaReadOnlyNames,
-  );
+  ) || childDraftIsDirty(payload?.childTables, childTables);
   const showRevert = canEdit && canRevertFromEditor(mode, draftDirty);
   /**
    * Item name for the autosave discard confirm (#6416). Falls back to the
@@ -8647,6 +8872,32 @@ export function EditorHost({
                     rows.map((row) => renderFieldRow(row))
                   )}
                 </form>
+                {childTableModels.length > 0 ? (
+                  <div data-testid="editor-child-tables">
+                    {childTableModels.map((model) => (
+                      <section
+                        key={model.name}
+                        aria-label={model.displayName}
+                        data-testid={`editor-child-section-${model.name}`}
+                      >
+                        <h3 className={styles.label}>{model.displayName}</h3>
+                        <ChildTableWidget
+                          table={model}
+                          locked={readOnly || !canEdit}
+                          errors={fieldErrors}
+                          onCell={(rowKey, field, value) =>
+                            setChildCell(model.name, rowKey, field, value)
+                          }
+                          onAddRow={() => addChildRow(model.name)}
+                          onRemoveRow={(rowKey) => removeChildRow(model.name, rowKey)}
+                          onMoveRow={(rowKey, delta) =>
+                            moveChildRow(model.name, rowKey, delta)
+                          }
+                        />
+                      </section>
+                    ))}
+                  </div>
+                ) : null}
                 {isPageMetadata && contentId != null && siteImpactOpen ? (
                   <EditorSiteImpactPanel itemId={String(contentId)} />
                 ) : null}

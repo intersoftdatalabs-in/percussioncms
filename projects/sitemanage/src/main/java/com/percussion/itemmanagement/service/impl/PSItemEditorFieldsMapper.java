@@ -16,15 +16,28 @@
  */
 package com.percussion.itemmanagement.service.impl;
 
+import com.percussion.cms.objectstore.PSCoreItem;
+import com.percussion.cms.objectstore.PSItemChild;
+import com.percussion.cms.objectstore.PSItemChildEntry;
+import com.percussion.cms.objectstore.PSItemField;
+import com.percussion.cms.objectstore.IPSFieldValue;
+import com.percussion.cms.objectstore.PSBinaryValue;
 import com.percussion.itemmanagement.data.PSItemEditorField;
 import com.percussion.itemmanagement.data.PSItemEditorFields;
+import com.percussion.itemmanagement.data.PSItemChildRow;
+import com.percussion.itemmanagement.data.PSItemChildTable;
 import com.percussion.share.dao.impl.PSContentItem;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.Collections;
 import java.util.Date;
+import java.util.HashMap;
+import java.util.IdentityHashMap;
+import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.TreeMap;
 import org.apache.commons.lang3.StringUtils;
 
@@ -292,5 +305,291 @@ public final class PSItemEditorFieldsMapper {
       }
     }
     item.setFields(fields);
+  }
+
+  /**
+   * Reads the repeatable complex-child tables ({@code PSItemChild} field
+   * sets) of a loaded {@code PSCoreItem} into editor payloads, in display
+   * order (#8202). Binary or otherwise unreadable cells are omitted; a
+   * {@code null} item yields no tables. Never throws for a readable item.
+   */
+  public static List<PSItemChildTable> childTablesFromCoreItem(PSCoreItem item) {
+    List<PSItemChildTable> tables = new ArrayList<>();
+    if (item == null) {
+      return tables;
+    }
+    Iterator<PSItemChild> children;
+    try {
+      children = item.getAllChildren();
+    } catch (RuntimeException e) {
+      return tables;
+    }
+    if (children == null) {
+      return tables;
+    }
+    while (children.hasNext()) {
+      PSItemChild child = children.next();
+      if (child == null || StringUtils.isBlank(child.getName())) {
+        continue;
+      }
+      List<PSItemChildRow> rows = new ArrayList<>();
+      Iterator<PSItemChildEntry> entries = child.getAllEntries();
+      if (entries != null) {
+        while (entries.hasNext()) {
+          PSItemChildEntry entry = entries.next();
+          if (entry == null) {
+            continue;
+          }
+          rows.add(new PSItemChildRow(entry.getChildRowId(), childCells(entry)));
+        }
+      }
+      tables.add(new PSItemChildTable(child.getName(), child.getDisplayName(), rows));
+    }
+    return tables;
+  }
+
+  /**
+   * Reads one child row's cells. An unreadable (binary) cell is omitted so a
+   * binary child column never corrupts the text grid.
+   */
+  static List<PSItemEditorField> childCells(PSItemChildEntry entry) {
+    List<PSItemEditorField> cells = new ArrayList<>();
+    Iterator<PSItemField> fields = entry.getAllFields();
+    if (fields == null) {
+      return cells;
+    }
+    while (fields.hasNext()) {
+      PSItemField field = fields.next();
+      if (field == null || StringUtils.isBlank(field.getName())) {
+        continue;
+      }
+      String value = childCellString(field);
+      if (value == null) {
+        continue;
+      }
+      cells.add(new PSItemEditorField(field.getName(), value));
+    }
+    return cells;
+  }
+
+  /**
+   * Stringifies one child cell. {@code null} means binary or otherwise
+   * unreadable — the caller omits the cell.
+   */
+  static String childCellString(PSItemField field) {
+    if (field.getItemFieldMeta() != null && field.getItemFieldMeta().isBinary()) {
+      return null;
+    }
+    IPSFieldValue value;
+    try {
+      value = field.getValue();
+    } catch (RuntimeException e) {
+      return null;
+    }
+    if (value == null) {
+      return "";
+    }
+    if (value instanceof PSBinaryValue) {
+      return null;
+    }
+    try {
+      String text = value.getValueAsString();
+      return text == null ? "" : text;
+    } catch (Exception e) {
+      return null;
+    }
+  }
+
+  /**
+   * Flattens child-table cells into scalar-shaped fields so the existing
+   * scalar gates ({@code rejectEmbeddedNul}, {@code rejectInvalidNumeric},
+   * {@code rejectInvalidYesNo}) validate child cells with the same messages.
+   * A blank {@code dataType} never rejects (#8202).
+   */
+  public static List<PSItemEditorField> flattenChildCells(List<PSItemChildTable> tables) {
+    List<PSItemEditorField> flat = new ArrayList<>();
+    if (tables == null || tables.isEmpty()) {
+      return flat;
+    }
+    for (PSItemChildTable table : tables) {
+      if (table == null || table.getRows() == null) {
+        continue;
+      }
+      for (PSItemChildRow row : table.getRows()) {
+        if (row == null || row.getFields() == null) {
+          continue;
+        }
+        flat.addAll(row.getFields());
+      }
+    }
+    return flat;
+  }
+
+  /**
+   * NUL cannot be stored in child-table cell text. Callers map this to HTTP
+   * 400 before writing; the row number names the offending grid row.
+   *
+   * @param tables child tables from the editor PUT; may be {@code null}
+   */
+  public static void rejectEmbeddedNulInChildTables(List<PSItemChildTable> tables) {
+    if (tables == null || tables.isEmpty()) {
+      return;
+    }
+    for (PSItemChildTable table : tables) {
+      if (table == null || table.getRows() == null) {
+        continue;
+      }
+      String tableName = table.getName() == null ? "" : table.getName();
+      List<PSItemChildRow> rows = table.getRows();
+      for (int i = 0; i < rows.size(); i++) {
+        PSItemChildRow row = rows.get(i);
+        if (row == null || row.getFields() == null) {
+          continue;
+        }
+        for (PSItemEditorField cell : row.getFields()) {
+          if (cell == null || cell.getValue() == null) {
+            continue;
+          }
+          if (cell.getValue().indexOf('\0') >= 0) {
+            throw new IllegalArgumentException(
+                "Child table \""
+                    + tableName
+                    + "\" row "
+                    + (i + 1)
+                    + " field \""
+                    + cell.getName()
+                    + "\" contains a character that cannot be saved.");
+          }
+        }
+      }
+    }
+  }
+
+  /**
+   * Applies editor child-table rows onto a loaded {@code PSCoreItem}'s
+   * complex children (#8202). Rows arrive in display order: a positive
+   * {@code rowId} matching a loaded entry updates it in place, any other
+   * row inserts. Loaded entries absent from the payload are marked delete.
+   * Sequenced child sets keep the payload order. Unknown child sets and
+   * unknown columns are skipped so a stale schema never corrupts stored
+   * rows. Scalar fields are untouched.
+   */
+  public static void applyChildTables(PSCoreItem item, List<PSItemChildTable> tables) {
+    if (item == null || tables == null || tables.isEmpty()) {
+      return;
+    }
+    for (PSItemChildTable table : tables) {
+      if (table == null || StringUtils.isBlank(table.getName())) {
+        continue;
+      }
+      PSItemChild child;
+      try {
+        child = item.getChildByName(table.getName());
+      } catch (RuntimeException e) {
+        continue;
+      }
+      if (child == null) {
+        continue;
+      }
+      applyChildTable(child, table.getRows());
+    }
+  }
+
+  private static void applyChildTable(PSItemChild child, List<PSItemChildRow> rows) {
+    Map<Integer, PSItemChildEntry> byRowId = new HashMap<>();
+    List<PSItemChildEntry> existing = new ArrayList<>();
+    Iterator<PSItemChildEntry> entries = child.getAllEntries();
+    if (entries != null) {
+      while (entries.hasNext()) {
+        PSItemChildEntry entry = entries.next();
+        if (entry == null) {
+          continue;
+        }
+        existing.add(entry);
+        byRowId.put(entry.getChildRowId(), entry);
+      }
+    }
+    // Identity: PSItemChildEntry.equals compares field content, so two
+    // identical rows would collapse in a value set.
+    Set<PSItemChildEntry> matched =
+        Collections.newSetFromMap(new IdentityHashMap<PSItemChildEntry, Boolean>());
+    List<PSItemChildEntry> ordered = new ArrayList<>();
+    if (rows != null) {
+      for (PSItemChildRow row : rows) {
+        if (row == null) {
+          continue;
+        }
+        // A row id matches at most one entry: a repeated id is a new
+        // insert, never an alias that overwrites the first row's cells
+        // and breaks sequenced reordering (#8202).
+        PSItemChildEntry entry =
+            row.getRowId() > 0 ? byRowId.remove(row.getRowId()) : null;
+        if (entry == null) {
+          entry = child.createAndAddChildEntry();
+          entry.setAction(PSItemChildEntry.CHILD_ACTION_INSERT);
+        } else {
+          entry.setAction(PSItemChildEntry.CHILD_ACTION_UPDATE);
+        }
+        setEntryCells(entry, row.getFields());
+        ordered.add(entry);
+        matched.add(entry);
+      }
+    }
+    List<PSItemChildEntry> deleted = new ArrayList<>();
+    for (PSItemChildEntry entry : existing) {
+      if (!matched.contains(entry)) {
+        entry.setAction(PSItemChildEntry.CHILD_ACTION_DELETE);
+        deleted.add(entry);
+      }
+    }
+    if (child.isSequenced()) {
+      // Resequence from the last position down: PSItemChildEntry.equals
+      // compares rowId, action, and cell values, so two newly inserted rows
+      // with identical cells are equal and List.indexOf inside
+      // moveToPosition can grab the wrong twin (forward iteration corrupts
+      // e.g. [newX, B, newX] into [B, newX, newX]). Placing each row from
+      // the tail settles the final content order exactly.
+      List<PSItemChildEntry> desired = new ArrayList<>(ordered);
+      desired.addAll(deleted);
+      for (int i = desired.size() - 1; i >= 0; i--) {
+        child.moveToPosition(desired.get(i), i);
+      }
+    }
+  }
+
+  /**
+   * Writes one row's cells onto an entry created by (or loaded with) its
+   * owning child. Unknown columns are skipped; a blank cell clears the
+   * field so an emptied grid cell really empties. Binary columns are never
+   * touched: the GET side omits them (they fall back to text) and the save
+   * payload carries "" for the omitted column, so clearing or
+   * Base64-decoding arbitrary text would wipe or corrupt the stored binary
+   * (#8202; cf PSContentItemDao binary preservation).
+   */
+  static void setEntryCells(PSItemChildEntry entry, List<PSItemEditorField> cells) {
+    if (cells == null || cells.isEmpty()) {
+      return;
+    }
+    for (PSItemEditorField cell : cells) {
+      if (cell == null || StringUtils.isBlank(cell.getName())) {
+        continue;
+      }
+      PSItemField field = entry.getFieldByName(cell.getName());
+      if (field == null) {
+        continue;
+      }
+      if (field.getItemFieldMeta() != null && field.getItemFieldMeta().isBinary()) {
+        continue;
+      }
+      field.clearValues();
+      String stored = cell.getValue() == null ? "" : cell.getValue();
+      if (PSItemEditorYesNo.isYesNoDataType(cell.getDataType())) {
+        String canonical = PSItemEditorYesNo.canonicalValue(stored);
+        stored = canonical == null ? stored : canonical;
+      }
+      if (!stored.isEmpty()) {
+        field.addValue(field.createFieldValue(stored));
+      }
+    }
   }
 }

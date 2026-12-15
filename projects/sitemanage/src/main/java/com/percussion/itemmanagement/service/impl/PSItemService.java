@@ -50,6 +50,7 @@ import com.percussion.itemmanagement.data.PSItemCreateResult;
 import com.percussion.itemmanagement.data.PSItemEditorBinaryMeta;
 import com.percussion.itemmanagement.data.PSItemEditorField;
 import com.percussion.itemmanagement.data.PSItemEditorFields;
+import com.percussion.itemmanagement.data.PSItemChildTable;
 import com.percussion.itemmanagement.data.PSItemRevisionCompareResult;
 import com.percussion.itemmanagement.data.PSPageLinkedToItem;
 import com.percussion.itemmanagement.data.PSRevision;
@@ -468,6 +469,9 @@ public class PSItemService implements IPSItemService {
         applyCommunityOnRead(out, sum.getCommunityId());
       }
       out.setRevision(currentRevision(sum));
+      // Repeatable child tables ride the core-item load (#8202): a failure
+      // leaves the scalar payload intact rather than failing the editor.
+      out.setChildTables(readChildTables(guid));
       return out;
     } catch (PSValidationException e) {
       throw new WebApplicationException(e);
@@ -498,7 +502,21 @@ public class PSItemService implements IPSItemService {
       persistClearedCommunityIfRequested(clearCommunity, sum, guid);
       PSItemEditorFieldsMapper.applyUpdates(item, req.getFields());
       contentItemDao.save(item);
-      return buildSavedResponse(item, guid, sum, clearCommunity);
+      persistChildTables(guid, req.getChildTables());
+      PSItemEditorFields saved = buildSavedResponse(item, guid, sum, clearCommunity);
+      // Echo the stored child rows (with server row ids for new rows) so a
+      // reload is not required before the next save (#8202). A payload
+      // without child tables skips the extra item load and echoes empty.
+      if (req.getChildTables() == null || req.getChildTables().isEmpty()) {
+        saved.setChildTables(new ArrayList<>());
+      } else {
+        List<PSItemChildTable> storedTables = readChildTables(guid);
+        saved.setChildTables(
+            storedTables.isEmpty() && req.getChildTables() != null
+                ? req.getChildTables()
+                : storedTables);
+      }
+      return saved;
     } catch (WebApplicationException e) {
       throw e;
     } catch (PSItemServiceException e) {
@@ -590,6 +608,13 @@ public class PSItemService implements IPSItemService {
       PSItemEditorFieldsMapper.rejectEmbeddedNul(req.getFields());
       PSItemEditorFieldsMapper.rejectInvalidNumeric(req.getFields());
       PSItemEditorFieldsMapper.rejectInvalidYesNo(req.getFields());
+      // Child-table cells share the scalar gates with the same messages
+      // (#8202): the editor attaches catalog data types to child cells.
+      List<PSItemEditorField> childCells =
+          PSItemEditorFieldsMapper.flattenChildCells(req.getChildTables());
+      PSItemEditorFieldsMapper.rejectEmbeddedNulInChildTables(req.getChildTables());
+      PSItemEditorFieldsMapper.rejectInvalidNumeric(childCells);
+      PSItemEditorFieldsMapper.rejectInvalidYesNo(childCells);
     } catch (IllegalArgumentException e) {
       throw new WebApplicationException(e.getMessage(), Response.Status.BAD_REQUEST);
     }
@@ -615,6 +640,57 @@ public class PSItemService implements IPSItemService {
       throw new PSItemServiceException("The item no longer exists in the system.");
     }
     return item;
+  }
+
+  /**
+   * Reads the repeatable complex-child tables for the editor GET and the
+   * post-save response (#8202). Any load failure yields no tables so the
+   * scalar payload still works; the failure is debug-logged.
+   */
+  private List<PSItemChildTable> readChildTables(String guid) {
+    try {
+      IPSGuid itemGuid = idMapper.getGuid(guid);
+      List<PSCoreItem> items = contentWs.loadItems(asList(itemGuid), false, true, false, false);
+      if (items == null || items.isEmpty() || items.get(0) == null) {
+        return new ArrayList<>();
+      }
+      return PSItemEditorFieldsMapper.childTablesFromCoreItem(items.get(0));
+    } catch (Exception e) {
+      log.debug("Could not load child tables for {}", guid, e);
+      return new ArrayList<>();
+    }
+  }
+
+  /**
+   * Persists editor child-table rows onto the item's complex children
+   * (#8202). Runs after the scalar save so row edits never corrupt scalar
+   * fields; an empty payload is a no-op.
+   */
+  private void persistChildTables(String guid, List<PSItemChildTable> tables)
+      throws PSItemServiceException {
+    if (tables == null || tables.isEmpty()) {
+      return;
+    }
+    try {
+      IPSGuid itemGuid = idMapper.getGuid(guid);
+      List<PSCoreItem> items = contentWs.loadItems(asList(itemGuid), false, true, false, false);
+      if (items == null || items.isEmpty() || items.get(0) == null) {
+        throw new PSItemServiceException("Could not load the item child tables.");
+      }
+      PSItemEditorFieldsMapper.applyChildTables(items.get(0), tables);
+      contentWs.saveItems(asList(items.get(0)), false, false);
+    } catch (PSItemServiceException e) {
+      throw e;
+    } catch (WebApplicationException e) {
+      throw e;
+    } catch (IllegalArgumentException e) {
+      // A child cell the entry field rejects (for example a non-numeric
+      // value that slipped past the catalog gates) is a bad request naming
+      // the cell, not a server failure (#8202).
+      throw new WebApplicationException(e.getMessage(), Response.Status.BAD_REQUEST);
+    } catch (Exception e) {
+      throw new PSItemServiceException("Could not save the item child tables.", e);
+    }
   }
 
   /** Persists the empty community option first, re-resolving the summary when missing. */

@@ -31,6 +31,11 @@ public class PSItemEditorFields {
   /** Tip revision when the payload was loaded; PUT with a mismatch is HTTP 409. */
   private int revision;
   private List<PSItemEditorField> fields = new ArrayList<>();
+  /**
+   * Repeatable complex-child tables ({@code PSItemChild} field sets) in
+   * display order (#8202). Absent on types without complex children.
+   */
+  private List<PSItemChildTable> childTables = new ArrayList<>();
 
   public String getContentId() {
     return contentId;
@@ -78,5 +83,13 @@ public class PSItemEditorFields {
 
   public void setFields(List<PSItemEditorField> fields) {
     this.fields = fields == null ? new ArrayList<>() : fields;
+  }
+
+  public List<PSItemChildTable> getChildTables() {
+    return childTables;
+  }
+
+  public void setChildTables(List<PSItemChildTable> childTables) {
+    this.childTables = childTables == null ? new ArrayList<>() : childTables;
   }
 }

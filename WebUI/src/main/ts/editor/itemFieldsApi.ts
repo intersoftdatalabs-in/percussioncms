@@ -28,6 +28,29 @@ export interface ItemEditorField {
   maximum?: string;
 }
 
+/** One cell of a repeatable complex-child row (#8202, parent #4530). */
+export interface ItemEditorChildCell {
+  name: string;
+  value: string;
+  /** Catalog data type from the child field schema (numeric/yes-no gates). */
+  dataType?: string;
+  minimum?: string;
+  maximum?: string;
+}
+
+/** One repeatable complex-child row. A missing rowId is a new unsaved row. */
+export interface ItemEditorChildRow {
+  rowId?: number;
+  fields: ItemEditorChildCell[];
+}
+
+/** One repeatable complex-child table ({@code PSItemChild} field set). */
+export interface ItemEditorChildTable {
+  name: string;
+  displayName?: string;
+  rows: ItemEditorChildRow[];
+}
+
 export interface ItemEditorFields {
   contentId: string;
   contentType: string;
@@ -36,6 +59,8 @@ export interface ItemEditorFields {
   /** CMS tip revision; PUT with a mismatch is HTTP 409. */
   revision?: number;
   fields: ItemEditorField[];
+  /** Repeatable child tables in display order; absent without complex children. */
+  childTables?: ItemEditorChildTable[];
 }
 
 function asRecord(value: unknown): Record<string, unknown> | null {
@@ -91,7 +116,100 @@ function unwrapFields(payload: unknown): ItemEditorFields {
         };
       })
       .filter((row): row is ItemEditorField => row != null),
+    childTables: unwrapChildTables(body.childTables ?? body.ChildTables),
   };
+}
+
+function asOptionalString(value: unknown): string | undefined {
+  return typeof value === "string" ? value : undefined;
+}
+
+/**
+ * Server row id: positive integers stay, numeric strings coerce (XML
+ * envelopes serialize numbers as text), everything else means a new row.
+ */
+function asRowId(value: unknown): number | undefined {
+  const numeric =
+    typeof value === "number"
+      ? value
+      : typeof value === "string" && value.trim() !== ""
+        ? Number(value)
+        : Number.NaN;
+  return Number.isInteger(numeric) && numeric > 0 ? numeric : undefined;
+}
+
+function unwrapChildCell(row: unknown): ItemEditorChildCell | null {
+  const rec = asRecord(row);
+  if (!rec) {
+    return null;
+  }
+  const name = String(rec.name ?? rec.Name ?? "").trim();
+  if (!name) {
+    return null;
+  }
+  const cell: ItemEditorChildCell = {
+    name,
+    value: String(rec.value ?? rec.Value ?? ""),
+  };
+  const dataType = asOptionalString(rec.dataType ?? rec.DataType);
+  const minimum = asOptionalString(rec.minimum ?? rec.Minimum);
+  const maximum = asOptionalString(rec.maximum ?? rec.Maximum);
+  if (dataType != null) {
+    cell.dataType = dataType;
+  }
+  if (minimum != null) {
+    cell.minimum = minimum;
+  }
+  if (maximum != null) {
+    cell.maximum = maximum;
+  }
+  return cell;
+}
+
+function unwrapChildTables(raw: unknown): ItemEditorChildTable[] | undefined {
+  if (!Array.isArray(raw)) {
+    return undefined;
+  }
+  return raw
+    .map((table) => {
+      const rec = asRecord(table);
+      if (!rec) {
+        return null;
+      }
+      const name = String(rec.name ?? rec.Name ?? "").trim();
+      if (!name) {
+        return null;
+      }
+      const rawRows = rec.rows ?? rec.Rows;
+      const rows: ItemEditorChildRow[] = Array.isArray(rawRows)
+        ? rawRows
+            .map((row) => {
+              const rowRec = asRecord(row);
+              if (!rowRec) {
+                return null;
+              }
+              const rawCells = rowRec.fields ?? rowRec.Fields;
+              const cells = Array.isArray(rawCells)
+                ? rawCells
+                    .map(unwrapChildCell)
+                    .filter((cell): cell is ItemEditorChildCell => cell != null)
+                : [];
+              const rowId = asRowId(rowRec.rowId ?? rowRec.RowId);
+              return {
+                ...(rowId != null ? { rowId } : {}),
+                fields: cells,
+              };
+            })
+            .filter((row): row is ItemEditorChildRow => row != null)
+        : [];
+      const displayName = asOptionalString(rec.displayName ?? rec.DisplayName);
+      return {
+        name,
+        ...(displayName != null ? { displayName } : {}),
+        rows,
+      };
+    })
+    .filter((table): table is ItemEditorChildTable => table != null);
 }
 
 export async function fetchItemEditorFields(
