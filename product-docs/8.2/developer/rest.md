@@ -1517,6 +1517,10 @@ Nested field create/delete persist a backend column
 mapping and a default `sys_EditBox` display mapping. Control property **values**
 and optional choice catalogs use `GET`/`PUT
 .../fields/{fieldName}/controlProperties` (CD-15 / CD-07 on shared defs).
+Field-level validation, visibility, input/output translation, apply-when, and
+read-only (editability) rules use `GET`/`PUT
+.../fields/{fieldName}/ruleExpressions` with the same shared rule DTO as content
+types (`ContentTypeFieldRuleExpressions`, CD-15 / CD-05–07).
 System-def field-property save and field create/delete are a
 separate catalog (`PUT /services/systemdef`, `POST /services/systemdef/fields`,
 `DELETE /services/systemdef/fields/{fieldName}`, CD-16).
@@ -1532,6 +1536,8 @@ separate catalog (`PUT /services/systemdef`, `POST /services/systemdef/fields`,
 | `DELETE` | `/services/sharedfields/{idOrName}/fields/{fieldName}` | Remove a field and its display mapping (**204**). |
 | `GET` | `/services/sharedfields/{idOrName}/fields/{fieldName}/controlProperties` | Control parameter **name/value** pairs and the choice catalog for one shared field (CD-15). No lock required. Empty `properties` means none. `choices` omitted when none. **Developer → Shared Fields** detail loads and saves this envelope. |
 | `PUT` | `/services/sharedfields/{idOrName}/fields/{fieldName}/controlProperties` | **Admin** (CD-15). Acquires the shared-definition lock for this request and **releases** it on save. Full replace of `properties` (empty clears). `choices` omitted leaves the catalog unchanged; `type: none` clears. Blank group or field path name is **400**. **409** if the shared def is locked by another user. |
+| `GET` | `/services/sharedfields/{idOrName}/fields/{fieldName}/ruleExpressions` | Field-level validation, visibility, input/output translation, apply-when, and read-only (editability) rules for one shared field (CD-15, shared `ContentTypeFieldRuleExpressions` DTO). No lock required. Empty lists mean none. Unknown group or field is **404**; unsafe names are **403**/**404** as above. |
+| `PUT` | `/services/sharedfields/{idOrName}/fields/{fieldName}/ruleExpressions` | **Admin** (CD-15). Acquires the shared-definition lock for this request and **releases** it on save. `validation`, `visibility`, `inputTranslation`, and `outputTranslation` are required (empty clears). `applyWhen` / `readOnlyRules` omitted preserve and empty clears; `type=reference` is rejected on visibility/read-only and invalid operators are **400**. Unknown group or field is **404**. **409** if another user holds the lock. |
 
 `{idOrName}` is the shared field group name (for example a product set such as
 `shared`). Path separators and `..` are rejected as not found (**404**), not as a
@@ -1645,7 +1651,11 @@ fail the request with **500** and do **not** save the catalog. A **PUT** with a
 null or empty `fields` array does not rewrite
 the system-definition file (the catalog is unchanged). Control property
 **values** and optional choice catalogs use `GET`/`PUT
-/services/systemdef/fields/{fieldName}/controlProperties`. Command-handler
+/services/systemdef/fields/{fieldName}/controlProperties`. Field-level
+validation, visibility, input/output translation, apply-when, and read-only
+(editability) rules use `GET`/`PUT
+/services/systemdef/fields/{fieldName}/ruleExpressions` with the shared
+`ContentTypeFieldRuleExpressions` DTO. Command-handler
 **stylesheet** associations use `GET`/`PUT /services/systemdef/stylesheets`.
 Command-handler **application-flow** redirects use `GET`/`PUT
 /services/systemdef/applicationFlow`.
@@ -1658,6 +1668,8 @@ Command-handler **application-flow** redirects use `GET`/`PUT
 | `DELETE` | `/services/systemdef/fields/{fieldName}` | Remove a field and its display mapping (**204**). |
 | `GET` | `/services/systemdef/fields/{fieldName}/controlProperties` | Control parameter **name/value** pairs and the choice catalog for one system field (CD-16). No lock required. Empty `properties` means none. `choices` omitted when none. Path separators and `..` are **404**. |
 | `PUT` | `/services/systemdef/fields/{fieldName}/controlProperties` | **Admin** (CD-16). Acquires the system-definition lock for this request and **releases** it on save. Full replace of `properties` (empty clears). `choices` omitted leaves the catalog unchanged; `type: none` clears. Blank field path name is **400**. **409** if the system def is locked by another user. |
+| `GET` | `/services/systemdef/fields/{fieldName}/ruleExpressions` | Field-level validation, visibility, input/output translation, apply-when, and read-only (editability) rules for one system field (CD-16, shared `ContentTypeFieldRuleExpressions` DTO). No lock required. Empty lists mean none. Path separators and `..` are **404**. |
+| `PUT` | `/services/systemdef/fields/{fieldName}/ruleExpressions` | **Admin** (CD-16). Acquires the system-definition lock for this request and **releases** it on save. `validation`, `visibility`, `inputTranslation`, and `outputTranslation` are required (empty clears). `applyWhen` / `readOnlyRules` omitted preserve and empty clears; `type=reference` is rejected on visibility/read-only and invalid operators are **400**. Unknown field is **404**. **409** if another user holds the lock. |
 | `GET` | `/services/systemdef/stylesheets` | Command-handler default stylesheet hrefs and conditional stylesheet entries (`href` + `conditions[]` clauses) (CD-16). No lock required. |
 | `PUT` | `/services/systemdef/stylesheets` | **Admin** (CD-16). Acquires the system-definition lock for this request and **releases** it on save. Full replace of `handlers`. Omitted handlers (or blank `href`) are removed. At least one remaining handler with a valid `file:../sys_resources/stylesheets/*.xsl` or `file:../rx_resources/stylesheets/*.xsl` href is required (**400**). Per handler, omitted `conditionals` preserve stored conditionals; a provided list (including `[]`) replaces them in order. Each conditional requires a valid stylesheet `href` and at least one clause (`variable` + `operator`; `value` optional for `IS NULL` / `IS NOT NULL`). Duplicate handler names, invalid condition clauses, and extra `..` / non-file schemes are **400**. **409** if the system def is locked by another user. |
 | `GET` | `/services/systemdef/applicationFlow` | Command-handler default application-flow hrefs and conditional redirect entries (`href` + `conditions[]` clauses) (CD-16). No lock required. Empty href means an empty default path (Workbench empty MakeAbsLink first param). |

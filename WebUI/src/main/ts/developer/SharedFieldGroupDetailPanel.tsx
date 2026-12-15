@@ -78,6 +78,10 @@ import {
   toControlPropertyPayload,
 } from "./contentTypeControlProperties";
 import { ContentTypeFieldChoicesSection } from "./ContentTypeFieldChoicesSection";
+import {
+  ContentTypeFieldRulesSection,
+  type ContentTypeFieldRulesHandle,
+} from "./ContentTypeFieldRulesSection";
 import { panelErrMsg } from "./errors";
 import { DEV_MSG } from "./messages";
 
@@ -189,6 +193,8 @@ export function SharedFieldGroupDetailPanel({
   const [usageError, setUsageError] = useState<string | null>(null);
   const [newPropName, setNewPropName] = useState("");
   const [newPropValue, setNewPropValue] = useState("");
+  const [fieldRulesDirty, setFieldRulesDirty] = useState(false);
+  const fieldRulesRef = useRef<ContentTypeFieldRulesHandle | null>(null);
   const inflight = useRef(false);
 
   function applyDetail(d: SharedFieldGroupDetail): void {
@@ -249,7 +255,7 @@ export function SharedFieldGroupDetailPanel({
   const fieldDisabled = busy || fieldsLocked;
   const controlPropsDirty = !controlPropertiesEqual(controlProps, controlPropsInitial);
   const choicesDirty = !choiceCatalogsEqual(choiceCatalog, choiceCatalogInitial);
-  const anyDirty = dirty || controlPropsDirty || choicesDirty;
+  const anyDirty = dirty || controlPropsDirty || choicesDirty || fieldRulesDirty;
   const canSave =
     !busy &&
     (isNew || heldLock) &&
@@ -373,6 +379,8 @@ export function SharedFieldGroupDetailPanel({
     }
     setControlProps(cloneControlProperties(controlPropsInitial));
     setChoiceCatalog(cloneChoiceCatalog(choiceCatalogInitial));
+    fieldRulesRef.current?.reset();
+    setFieldRulesDirty(false);
     setNewName("");
     setNewPropName("");
     setNewPropValue("");
@@ -413,6 +421,11 @@ export function SharedFieldGroupDetailPanel({
     try {
       const wasNew = isNew;
       let activeKey = writeKey;
+      // Persist edited field rules before a possible group rename so the PUT
+      // still targets the existing group name, then reload from the new name.
+      if (!wasNew && activeKey && fieldRulesDirty) {
+        await fieldRulesRef.current?.save();
+      }
       if (wasNew || !writeKey || dirty) {
         const saved =
           wasNew || !writeKey
@@ -1247,6 +1260,33 @@ export function SharedFieldGroupDetailPanel({
                   onChange={setChoiceCatalog}
                 />
               </section>
+
+              {writeKey ? (
+                <div
+                  style={{
+                    marginBottom: "16px",
+                    padding: "12px",
+                    border: `1px solid ${catalogColors.headerBorder}`,
+                    borderRadius: "4px",
+                  }}
+                >
+                  <ContentTypeFieldRulesSection
+                    ref={fieldRulesRef}
+                    target="sharedField"
+                    idOrName={writeKey}
+                    fields={fields}
+                    canEdit={heldLock && !busy}
+                    onDirtyChange={setFieldRulesDirty}
+                    onLockLost={() => {
+                      setHeldLock(false);
+                      setLockInfo(null);
+                    }}
+                    testIdPrefix="developer-sf-fr"
+                    sectionTestId="developer-sf-field-rule-expressions"
+                    hint={DEV_MSG.SF_FIELD_RULES_HINT}
+                  />
+                </div>
+              ) : null}
 
               {detail.designGaps && detail.designGaps.length > 0 ? (
                 <section data-testid="developer-sf-gaps">

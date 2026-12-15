@@ -6320,15 +6320,24 @@ public class ContentTypeAdaptor implements IContentTypesAdaptor {
   }
 
   static ContentTypeFieldRuleExpressions toFieldRuleExpressions(String fieldName, PSField field) {
-    return toFieldRuleExpressions(null, fieldName, field);
+    return toFieldRuleExpressions(fieldName, field, (PSUISet) null);
   }
 
   static ContentTypeFieldRuleExpressions toFieldRuleExpressions(
       PSItemDefinition def, String fieldName, PSField field) {
+    return toFieldRuleExpressions(fieldName, field, ruleUiSet(def, fieldName));
+  }
+
+  /**
+   * Shared field-rule mapper used by content types, shared fields, and the system definition. The
+   * {@code uiSet} carries the field's display-mapping read-only (editability) rules and may be
+   * {@code null} when the definition has no mapping for the field.
+   */
+  static ContentTypeFieldRuleExpressions toFieldRuleExpressions(
+      String fieldName, PSField field, PSUISet uiSet) {
     ContentTypeFieldRuleExpressions out = new ContentTypeFieldRuleExpressions();
     out.setFieldName(fieldName);
     out.setDesignGaps(new ArrayList<>(fieldRuleDesignGaps()));
-    PSUISet uiSet = ruleUiSet(def, fieldName);
     if (field == null) {
       out.setValidation(List.of());
       out.setVisibility(List.of());
@@ -6529,6 +6538,49 @@ public class ContentTypeAdaptor implements IContentTypesAdaptor {
       String fieldName,
       PSField field,
       ContentTypeFieldRuleExpressions body) {
+    applyFieldLogicRules(field, body);
+    applyReadOnlyRules(def, idOrName, fieldName, body);
+  }
+
+  /**
+   * Validate the required field-rule PUT lists shared by content types, shared fields, and the
+   * system definition. Empty lists clear; missing lists are rejected.
+   */
+  static void requireFieldRuleLists(ContentTypeFieldRuleExpressions body) {
+    if (body == null
+        || body.getValidation() == null
+        || body.getVisibility() == null
+        || body.getInputTranslation() == null
+        || body.getOutputTranslation() == null) {
+      throw new IllegalArgumentException(
+          "validation, visibility, inputTranslation, and outputTranslation are required");
+    }
+  }
+
+  /**
+   * Validate and convert a field-rule PUT body without mutating the design objects. Used by shared
+   * fields and the system definition so an invalid rule cannot leave a partially mutated locked
+   * definition that is then saved to release the lock.
+   */
+  static void requireValidFieldRules(PSField field, ContentTypeFieldRuleExpressions body) {
+    requireFieldRuleLists(body);
+    PSApplyWhen previous =
+        field.getValidationRules() != null ? field.getValidationRules().getApplyWhen() : null;
+    toFieldValidationRules(body, previous);
+    toVisibilityRules(body.getVisibility(), "visibility");
+    toFieldTranslation(body.getInputTranslation(), "inputTranslation");
+    toFieldTranslation(body.getOutputTranslation(), "outputTranslation");
+    if (body.getReadOnlyRules() != null) {
+      toReadOnlyRuleCollection(body.getReadOnlyRules());
+    }
+  }
+
+  /**
+   * Apply the field-level validation, visibility, and input/output translation expressions shared
+   * by content types, shared fields, and the system definition. Read-only rules live on the display
+   * mapping's {@link PSUISet} and are applied separately.
+   */
+  static void applyFieldLogicRules(PSField field, ContentTypeFieldRuleExpressions body) {
     PSApplyWhen previous =
         field.getValidationRules() != null ? field.getValidationRules().getApplyWhen() : null;
     field.setValidationRules(toFieldValidationRules(body, previous));
@@ -6537,7 +6589,64 @@ public class ContentTypeAdaptor implements IContentTypesAdaptor {
         toFieldTranslation(body.getInputTranslation(), "inputTranslation"));
     field.setOutputTranslation(
         toFieldTranslation(body.getOutputTranslation(), "outputTranslation"));
-    applyReadOnlyRules(def, idOrName, fieldName, body);
+  }
+
+  /**
+   * Pre-check that a non-empty read-only rules list can be applied to the definition's display
+   * mapper before any field mutation happens.
+   */
+  static void requireReadOnlyMapper(
+      PSUIDefinition uiDef, List<ContentTypeFieldRule> readOnlyRules, String noMapperMessage) {
+    if (readOnlyRules == null || readOnlyRules.isEmpty()) {
+      return;
+    }
+    if (uiDef == null || uiDef.getDisplayMapper() == null) {
+      throw new IllegalArgumentException(noMapperMessage);
+    }
+  }
+
+  /**
+   * Resolve or create a display mapping holding read-only (editability) rules for shared fields and
+   * the system definition. Omitted ({@code null}) leaves the mapping untouched; an empty list clears
+   * rules on an existing mapping. A missing mapping is created only when rules are present, matching
+   * the content-type sparse-mapping behavior.
+   */
+  static void applyReadOnlyRulesToDefinition(
+      PSUIDefinition uiDef,
+      String fieldName,
+      List<ContentTypeFieldRule> readOnlyRules,
+      String noMapperMessage) {
+    if (readOnlyRules == null) {
+      return;
+    }
+    PSCollection<PSRule> rules = toReadOnlyRuleCollection(readOnlyRules);
+    PSDisplayMapper mapper = uiDef != null ? uiDef.getDisplayMapper() : null;
+    PSDisplayMapping mapping = findDisplayMapping(mapper, fieldName);
+    if (mapping == null) {
+      if (rules.isEmpty()) {
+        return;
+      }
+      if (uiDef == null || mapper == null) {
+        throw new IllegalArgumentException(noMapperMessage);
+      }
+      mapping = new PSDisplayMapping(fieldName, new PSUISet());
+      uiDef.appendMapping(mapper, mapping);
+    }
+    applyReadOnlyRulesToMapping(mapping, rules);
+  }
+
+  /** Set converted read-only (editability) rules on a display mapping's UI set. */
+  private static void applyReadOnlyRulesToMapping(
+      PSDisplayMapping mapping, PSCollection<PSRule> rules) {
+    if (mapping == null || rules == null) {
+      return;
+    }
+    PSUISet ui = mapping.getUISet();
+    if (ui == null) {
+      ui = new PSUISet();
+      mapping.setUISet(ui);
+    }
+    ui.setReadOnlyRules(rules);
   }
 
   /**

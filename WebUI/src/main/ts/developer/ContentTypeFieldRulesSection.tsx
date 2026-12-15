@@ -21,9 +21,14 @@ import {
   fieldRuleExpressionTextsEqual,
   fieldRuleExpressionsToTexts,
   getContentTypeFieldRuleExpressions,
+  getSharedFieldRuleExpressions,
+  getSystemDefFieldRuleExpressions,
   parseFieldRuleLine,
   replaceContentTypeFieldRuleExpressions,
+  replaceSharedFieldRuleExpressions,
+  replaceSystemDefFieldRuleExpressions,
   textsToFieldRuleExpressions,
+  type ContentTypeFieldRuleExpressions,
   type FieldRuleExpressionTexts,
 } from "../api/developer/contentTypeFieldRules";
 import type { ContentTypeFieldSummary } from "../api/developer/types";
@@ -131,11 +136,14 @@ function ReadOnlyRulesEditor({
   value,
   canEdit,
   onChange,
+  testIdPrefix,
 }: {
   value: string;
   canEdit: boolean;
   onChange: (next: string) => void;
+  testIdPrefix: string;
 }): React.ReactElement {
+  const prefix = `${testIdPrefix}-readonly`;
   const [rows, setRows] = useState<string[]>(() => splitRuleRows(value));
   const lastEmittedRef = useRef(value);
 
@@ -197,13 +205,13 @@ function ReadOnlyRulesEditor({
   }
 
   return (
-    <div style={{ marginTop: "12px" }} data-testid="developer-ct-fr-readonly">
+    <div style={{ marginTop: "12px" }} data-testid={prefix}>
       <div style={{ fontWeight: 600, marginBottom: 4 }}>{DEV_MSG.CT_FR_READ_ONLY}</div>
       <p style={{ color: catalogColors.muted, fontSize: "0.8rem", margin: "0 0 6px" }}>
         {DEV_MSG.CT_FR_READ_ONLY_HINT}
       </p>
       {rows.length === 0 ? (
-        <p style={{ color: catalogColors.empty, margin: "0 0 6px" }} data-testid="developer-ct-fr-readonly-empty">
+        <p style={{ color: catalogColors.empty, margin: "0 0 6px" }} data-testid={`${prefix}-empty`}>
           {DEV_MSG.CT_FR_READ_ONLY_EMPTY}
         </p>
       ) : (
@@ -212,14 +220,14 @@ function ReadOnlyRulesEditor({
             const rowError = readOnlyRowError(row);
             return (
               <li
-                key={`ct-fr-ro-${i}`}
-                data-testid={`developer-ct-fr-readonly-row-${i}`}
+                key={`${prefix}-row-${i}`}
+                data-testid={`${prefix}-row-${i}`}
                 style={{ marginBottom: "8px" }}
               >
                 <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
                   <input
                     type="text"
-                    data-testid={`developer-ct-fr-readonly-input-${i}`}
+                    data-testid={`${prefix}-input-${i}`}
                     aria-label={`${DEV_MSG.CT_FR_READ_ONLY_RULE} ${i}`}
                     style={inputStyle}
                     value={row}
@@ -230,7 +238,7 @@ function ReadOnlyRulesEditor({
                   />
                   <button
                     type="button"
-                    data-testid={`developer-ct-fr-readonly-up-${i}`}
+                    data-testid={`${prefix}-up-${i}`}
                     aria-label={`${DEV_MSG.CT_FR_READ_ONLY_MOVE_UP} ${i}`}
                     disabled={!canEdit || i === 0}
                     onClick={() => moveRow(i, -1)}
@@ -239,7 +247,7 @@ function ReadOnlyRulesEditor({
                   </button>
                   <button
                     type="button"
-                    data-testid={`developer-ct-fr-readonly-down-${i}`}
+                    data-testid={`${prefix}-down-${i}`}
                     aria-label={`${DEV_MSG.CT_FR_READ_ONLY_MOVE_DOWN} ${i}`}
                     disabled={!canEdit || i === rows.length - 1}
                     onClick={() => moveRow(i, 1)}
@@ -248,7 +256,7 @@ function ReadOnlyRulesEditor({
                   </button>
                   <button
                     type="button"
-                    data-testid={`developer-ct-fr-readonly-remove-${i}`}
+                    data-testid={`${prefix}-remove-${i}`}
                     aria-label={`${DEV_MSG.CT_FR_READ_ONLY_REMOVE} ${i}`}
                     disabled={!canEdit}
                     onClick={() => removeRow(i)}
@@ -259,7 +267,7 @@ function ReadOnlyRulesEditor({
                 {rowError != null ? (
                   <div
                     role="alert"
-                    data-testid={`developer-ct-fr-readonly-error-${i}`}
+                    data-testid={`${prefix}-error-${i}`}
                     style={{ color: catalogColors.error, fontSize: "0.8rem", marginTop: 4 }}
                   >
                     {rowError}
@@ -272,7 +280,7 @@ function ReadOnlyRulesEditor({
       )}
       <button
         type="button"
-        data-testid="developer-ct-fr-readonly-add"
+        data-testid={`${prefix}-add`}
         disabled={!canEdit}
         onClick={addRow}
       >
@@ -282,6 +290,8 @@ function ReadOnlyRulesEditor({
   );
 }
 
+export type FieldRulesTarget = "contentType" | "sharedField" | "systemDef";
+
 export const ContentTypeFieldRulesSection = React.forwardRef<
   ContentTypeFieldRulesHandle,
   {
@@ -290,9 +300,30 @@ export const ContentTypeFieldRulesSection = React.forwardRef<
     canEdit: boolean;
     onDirtyChange?: (dirty: boolean) => void;
     onLockLost?: () => void;
+    /** Which REST resource backs the rule expressions; defaults to content types. */
+    target?: FieldRulesTarget;
+    /** Test-id namespace for editor controls; defaults to {@code developer-ct-fr}. */
+    testIdPrefix?: string;
+    /** Test-id for the section element; defaults to {@code developer-ct-field-rule-expressions}. */
+    sectionTestId?: string;
+    /** Section hint override (defaults to the content-type wording). */
+    hint?: string;
+    /** Optional action rendered beside the section heading (e.g. a per-section Save). */
+    headerAction?: React.ReactNode;
   }
 >(function ContentTypeFieldRulesSection(
-  { idOrName, fields, canEdit, onDirtyChange, onLockLost },
+  {
+    idOrName,
+    fields,
+    canEdit,
+    onDirtyChange,
+    onLockLost,
+    target = "contentType",
+    testIdPrefix = "developer-ct-fr",
+    sectionTestId = "developer-ct-field-rule-expressions",
+    hint = DEV_MSG.CT_FIELD_RULES_HINT,
+    headerAction,
+  },
   ref,
 ): React.ReactElement {
   const names = fieldNames(fields);
@@ -334,7 +365,7 @@ export const ContentTypeFieldRulesSection = React.forwardRef<
     let cancelled = false;
     setBusyField(fieldName);
     setError(null);
-    getContentTypeFieldRuleExpressions(idOrName, fieldName)
+    loadRuleExpressions(fieldName)
       .then((env) => {
         if (cancelled) return;
         const texts = fieldRuleExpressionsToTexts(env);
@@ -356,7 +387,27 @@ export const ContentTypeFieldRulesSection = React.forwardRef<
     return () => {
       cancelled = true;
     };
-  }, [idOrName, selected, loaded[selected]]);
+  }, [idOrName, selected, loaded[selected], target]);
+
+  function loadRuleExpressions(fieldName: string) {
+    if (target === "sharedField") {
+      return getSharedFieldRuleExpressions(idOrName, fieldName);
+    }
+    if (target === "systemDef") {
+      return getSystemDefFieldRuleExpressions(fieldName);
+    }
+    return getContentTypeFieldRuleExpressions(idOrName, fieldName);
+  }
+
+  function saveRuleExpressions(fieldName: string, body: ContentTypeFieldRuleExpressions) {
+    if (target === "sharedField") {
+      return replaceSharedFieldRuleExpressions(idOrName, fieldName, body);
+    }
+    if (target === "systemDef") {
+      return replaceSystemDefFieldRuleExpressions(fieldName, body);
+    }
+    return replaceContentTypeFieldRuleExpressions(idOrName, fieldName, body);
+  }
 
   const dirtyFields = names.filter((n) => {
     const d = drafts[n];
@@ -403,7 +454,7 @@ export const ContentTypeFieldRulesSection = React.forwardRef<
         throw err;
       }
       try {
-        const saved = await replaceContentTypeFieldRuleExpressions(idOrName, fieldName, body);
+        const saved = await saveRuleExpressions(fieldName, body);
         const nextTexts = fieldRuleExpressionsToTexts(saved);
         setLoaded((prev) => ({ ...prev, [fieldName]: nextTexts }));
         setDrafts((prev) => ({ ...prev, [fieldName]: nextTexts }));
@@ -437,27 +488,38 @@ export const ContentTypeFieldRulesSection = React.forwardRef<
   );
 
   return (
-    <section style={{ marginBottom: "16px" }} data-testid="developer-ct-field-rule-expressions">
-      <h3 style={{ fontSize: "1rem" }}>{DEV_MSG.CT_FIELD_RULES}</h3>
-      <p style={{ color: catalogColors.muted, fontSize: "0.9rem" }}>{DEV_MSG.CT_FIELD_RULES_HINT}</p>
+    <section style={{ marginBottom: "16px" }} data-testid={sectionTestId}>
+      <div
+        style={{
+          display: "flex",
+          justifyContent: "space-between",
+          alignItems: "center",
+          gap: "12px",
+          flexWrap: "wrap",
+        }}
+      >
+        <h3 style={{ fontSize: "1rem" }}>{DEV_MSG.CT_FIELD_RULES}</h3>
+        {headerAction}
+      </div>
+      <p style={{ color: catalogColors.muted, fontSize: "0.9rem" }}>{hint}</p>
       {error ? (
-        <div role="alert" data-testid="developer-ct-fr-error" style={{ color: catalogColors.error }}>
+        <div role="alert" data-testid={`${testIdPrefix}-error`} style={{ color: catalogColors.error }}>
           {error}
         </div>
       ) : null}
       {names.length === 0 ? (
-        <p style={{ color: catalogColors.empty }} data-testid="developer-ct-fr-empty">
+        <p style={{ color: catalogColors.empty }} data-testid={`${testIdPrefix}-empty`}>
           {DEV_MSG.CT_NONE}
         </p>
       ) : (
         <>
           <div style={{ marginTop: "8px", maxWidth: "24rem" }}>
-            <label htmlFor="ct-fr-field" style={{ display: "block", marginBottom: 4 }}>
+            <label htmlFor={`${testIdPrefix}-field`} style={{ display: "block", marginBottom: 4 }}>
               {DEV_MSG.CT_FR_FIELD}
             </label>
             <select
-              id="ct-fr-field"
-              data-testid="developer-ct-fr-field"
+              id={`${testIdPrefix}-field`}
+              data-testid={`${testIdPrefix}-field`}
               style={inputStyle}
               value={selected}
               disabled={names.length === 0}
@@ -474,13 +536,13 @@ export const ContentTypeFieldRulesSection = React.forwardRef<
             </select>
           </div>
           {busyField === selected ? (
-            <div data-testid="developer-ct-fr-loading" style={{ marginTop: "8px" }}>
+            <div data-testid={`${testIdPrefix}-loading`} style={{ marginTop: "8px" }}>
               {DEV_MSG.CT_FR_LOADING}
             </div>
           ) : null}
           <FieldRuleTextarea
-            id="ct-fr-validation"
-            testId="developer-ct-fr-validation"
+            id={`${testIdPrefix}-validation`}
+            testId={`${testIdPrefix}-validation`}
             label={DEV_MSG.CT_FR_VALIDATION}
             hint={DEV_MSG.CT_FR_VALIDATION_HINT}
             value={current.validation}
@@ -488,8 +550,8 @@ export const ContentTypeFieldRulesSection = React.forwardRef<
             onChange={(validation) => patchDraft({ validation })}
           />
           <FieldRuleTextarea
-            id="ct-fr-apply-when"
-            testId="developer-ct-fr-apply-when"
+            id={`${testIdPrefix}-apply-when`}
+            testId={`${testIdPrefix}-apply-when`}
             label={DEV_MSG.CT_FR_APPLY_WHEN}
             hint={DEV_MSG.CT_FR_APPLY_WHEN_HINT}
             value={current.applyWhen}
@@ -497,10 +559,10 @@ export const ContentTypeFieldRulesSection = React.forwardRef<
             onChange={(applyWhen) => patchDraft({ applyWhen })}
           />
           <div style={{ marginTop: "8px" }}>
-            <label htmlFor="ct-fr-apply-when-if-empty" style={{ display: "flex", gap: 8, alignItems: "center" }}>
+            <label htmlFor={`${testIdPrefix}-apply-when-if-empty`} style={{ display: "flex", gap: 8, alignItems: "center" }}>
               <input
-                id="ct-fr-apply-when-if-empty"
-                data-testid="developer-ct-fr-apply-when-if-empty"
+                id={`${testIdPrefix}-apply-when-if-empty`}
+                data-testid={`${testIdPrefix}-apply-when-if-empty`}
                 type="checkbox"
                 checked={Boolean(current.applyWhenIfFieldEmpty)}
                 disabled={!canEdit}
@@ -515,8 +577,8 @@ export const ContentTypeFieldRulesSection = React.forwardRef<
             </label>
           </div>
           <FieldRuleTextarea
-            id="ct-fr-visibility"
-            testId="developer-ct-fr-visibility"
+            id={`${testIdPrefix}-visibility`}
+            testId={`${testIdPrefix}-visibility`}
             label={DEV_MSG.CT_FR_VISIBILITY}
             hint={DEV_MSG.CT_FR_VISIBILITY_HINT}
             value={current.visibility}
@@ -528,10 +590,11 @@ export const ContentTypeFieldRulesSection = React.forwardRef<
             value={current.readOnlyRules}
             canEdit={canEdit}
             onChange={(readOnlyRules) => patchDraft({ readOnlyRules })}
+            testIdPrefix={testIdPrefix}
           />
           <FieldRuleTextarea
-            id="ct-fr-input"
-            testId="developer-ct-fr-input"
+            id={`${testIdPrefix}-input`}
+            testId={`${testIdPrefix}-input`}
             label={DEV_MSG.CT_FR_INPUT}
             hint={DEV_MSG.CT_FR_TRANSLATION_HINT}
             value={current.inputTranslation}
@@ -539,8 +602,8 @@ export const ContentTypeFieldRulesSection = React.forwardRef<
             onChange={(inputTranslation) => patchDraft({ inputTranslation })}
           />
           <FieldRuleTextarea
-            id="ct-fr-output"
-            testId="developer-ct-fr-output"
+            id={`${testIdPrefix}-output`}
+            testId={`${testIdPrefix}-output`}
             label={DEV_MSG.CT_FR_OUTPUT}
             hint={DEV_MSG.CT_FR_TRANSLATION_HINT}
             value={current.outputTranslation}

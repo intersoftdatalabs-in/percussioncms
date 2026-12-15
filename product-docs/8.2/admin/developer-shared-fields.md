@@ -1,7 +1,7 @@
 ---
 id: admin-developer-shared-fields
 title: Developer Shared Fields
-description: Create, save, and delete shared field groups, add or delete nested fields, and save control properties from Developer Shared Fields chrome
+description: Create, save, and delete shared field groups, add or delete nested fields, and save control properties and field rule expressions from Developer Shared Fields chrome
 version: "8.2"
 order: 44
 tags: [admin, developer, shared-fields]
@@ -108,6 +108,17 @@ first. Unknown group or field is **404**; non-Admin callers receive **403**.
    choices **type** to **none** to clear the catalog. Non-Admin callers receive
    **403**. Unknown group or field names are **404**. If another designer holds
    the shared-definition lock, writes are **409**.
+5. To edit **field rule expressions**, enter edit mode (**Lock / Edit**), pick a
+   field in **Field rule expressions**, and edit one expression per line for
+   **validation**, **visibility**, **apply when**, **input translation**, and
+   **output translation**. Use the **Read-only (editability)** row controls to
+   add, edit, reorder, or remove rules (`ref:` is rejected there and on
+   visibility). **Save** writes GET/PUT
+   `.../sharedfields/{group}/fields/{field}/ruleExpressions`; the request lock is
+   released on save. Before **Edit**, the expression editors stay disabled. The
+   rule shape is shared with content types (`ContentTypeFieldRuleExpressions`);
+   omitted `applyWhen` / `readOnlyRules` preserve stored values and empty lists
+   clear them.
 
 ## Limits
 
@@ -130,6 +141,8 @@ The chrome calls:
 | Delete field | `DELETE /services/sharedfields/{name}/fields/{fieldName}` (`204` on success) |
 | Load control properties | `GET /services/sharedfields/{name}/fields/{fieldName}/controlProperties` (no lock) |
 | Save control properties | `PUT /services/sharedfields/{name}/fields/{fieldName}/controlProperties` (request lock released on save; wrap root `SharedFieldControlProperties`; omit `choices` to leave unchanged; `choices.type` `none` clears) |
+| Load field rule expressions | `GET /services/sharedfields/{name}/fields/{fieldName}/ruleExpressions` (no lock; shared rule DTO `ContentTypeFieldRuleExpressions`; empty `validation`/`visibility`/`inputTranslation`/`outputTranslation`/`applyWhen`/`readOnlyRules` mean none) |
+| Save field rule expressions | `PUT /services/sharedfields/{name}/fields/{fieldName}/ruleExpressions` (request lock released on save; wrap root `ContentTypeFieldRuleExpressions`; four lists required, empty clears; `applyWhen` / `readOnlyRules` omitted preserve, empty clears; `type=reference` rejected on visibility/read-only) |
 | Where used | `GET /services/sharedfields/{group}/fields/{field}/usage` (read-only; name-sorted `usedBy`, empty when unused; unknown group/field `404`) |
 
 Writes lock the shared definition for the request and release it on save.

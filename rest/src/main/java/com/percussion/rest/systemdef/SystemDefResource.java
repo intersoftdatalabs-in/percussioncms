@@ -17,6 +17,7 @@
 
 package com.percussion.rest.systemdef;
 
+import com.percussion.rest.contenttypes.ContentTypeFieldRuleExpressions;
 import com.percussion.system.utils.PSSiteManageBean;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.media.Content;
@@ -82,7 +83,8 @@ public class SystemDefResource {
               + " Admin (Design) only. Save uses PUT /systemdef to patch existing field properties."
               + " Add a field with POST /systemdef/fields; remove one with DELETE"
               + " /systemdef/fields/{fieldName}. Control properties use GET/PUT"
-              + " /systemdef/fields/{fieldName}/controlProperties. Stylesheets use GET/PUT"
+              + " /systemdef/fields/{fieldName}/controlProperties. Field rule expressions use"
+              + " GET/PUT /systemdef/fields/{fieldName}/ruleExpressions. Stylesheets use GET/PUT"
               + " /systemdef/stylesheets. Application flow uses GET/PUT"
               + " /systemdef/applicationFlow.",
       responses = {
@@ -277,6 +279,99 @@ public class SystemDefResource {
       SystemDefControlProperties out =
           requireAdaptor()
               .replaceFieldControlProperties(uriInfo.getBaseUri(), fieldName, body);
+      if (out == null) {
+        throw new WebApplicationException("System field not found", 404);
+      }
+      return out;
+    } catch (RuntimeException e) {
+      throw mapWriteFailure(e);
+    } catch (Exception e) {
+      throw new WebApplicationException(e, 500);
+    }
+  }
+
+  @GET
+  @Path("/fields/{fieldName}/ruleExpressions")
+  @Produces({MediaType.APPLICATION_JSON})
+  @Operation(
+      summary = "Get system-def field rule expressions",
+      description =
+          "CD-16 GET (shared rule DTO with content types): field-level validation, visibility,"
+              + " input/output translation expressions, field-validation apply-when, and read-only"
+              + " (editability) rules for one system field. Admin only. No design lock is"
+              + " required. Empty lists mean none. Summary strings match field rows. Jackson root"
+              + " wrap is ContentTypeFieldRuleExpressions. Path separators and .. are 404.",
+      responses = {
+        @ApiResponse(
+            responseCode = "200",
+            description = "OK",
+            content =
+                @Content(schema = @Schema(implementation = ContentTypeFieldRuleExpressions.class))),
+        @ApiResponse(responseCode = "403", description = "Admin role required"),
+        @ApiResponse(responseCode = "404", description = "Field not found"),
+        @ApiResponse(responseCode = "500", description = "Error")
+      })
+  public ContentTypeFieldRuleExpressions getFieldRuleExpressions(
+      @PathParam("fieldName") String fieldName) {
+    try {
+      ContentTypeFieldRuleExpressions out =
+          requireAdaptor().getFieldRuleExpressions(uriInfo.getBaseUri(), fieldName);
+      if (out == null) {
+        throw new WebApplicationException("System field not found", 404);
+      }
+      return out;
+    } catch (WebApplicationException e) {
+      throw e;
+    } catch (Exception e) {
+      throw new WebApplicationException(e, 500);
+    }
+  }
+
+  @PUT
+  @Path("/fields/{fieldName}/ruleExpressions")
+  @Consumes({MediaType.APPLICATION_JSON})
+  @Produces({MediaType.APPLICATION_JSON})
+  @Operation(
+      summary = "Replace system-def field rule expressions",
+      description =
+          "CD-16 PUT (shared rule DTO with content types): full replace of field validation,"
+              + " visibility, and input/output translation expressions via"
+              + " IPSContentDesignWs.saveContentEditorSystemDef. Optional applyWhen writes"
+              + " field-validation apply-when (empty list clears; omit preserves). Optional"
+              + " readOnlyRules writes field editability rules on the field's PSUISet (empty list"
+              + " clears; omit preserves; type=reference is 400). Admin only. Acquires the"
+              + " system-def design lock for this request and releases it on save. Empty lists"
+              + " clear. Unknown field is 404. Invalid operators are 400. Jackson root wrap is"
+              + " ContentTypeFieldRuleExpressions.",
+      responses = {
+        @ApiResponse(
+            responseCode = "200",
+            description = "Replaced (system-def lock released)",
+            content =
+                @Content(schema = @Schema(implementation = ContentTypeFieldRuleExpressions.class))),
+        @ApiResponse(
+            responseCode = "400",
+            description =
+                "Missing required lists, invalid rule, or invalid apply-when/readOnlyRules"
+                    + " operator"),
+        @ApiResponse(responseCode = "403", description = "Admin role required"),
+        @ApiResponse(responseCode = "404", description = "Field not found"),
+        @ApiResponse(responseCode = "409", description = "System def locked by another user"),
+        @ApiResponse(responseCode = "500", description = "Error")
+      })
+  public ContentTypeFieldRuleExpressions replaceFieldRuleExpressions(
+      @PathParam("fieldName") String fieldName, ContentTypeFieldRuleExpressions body) {
+    if (body == null
+        || body.getValidation() == null
+        || body.getVisibility() == null
+        || body.getInputTranslation() == null
+        || body.getOutputTranslation() == null) {
+      throw new WebApplicationException(
+          "validation, visibility, inputTranslation, and outputTranslation are required", 400);
+    }
+    try {
+      ContentTypeFieldRuleExpressions out =
+          requireAdaptor().replaceFieldRuleExpressions(uriInfo.getBaseUri(), fieldName, body);
       if (out == null) {
         throw new WebApplicationException("System field not found", 404);
       }

@@ -17,6 +17,7 @@
 
 package com.percussion.rest.systemdef;
 
+import com.percussion.rest.contenttypes.ContentTypeFieldRuleExpressions;
 import java.net.URI;
 
 public interface ISystemDefAdaptor {
@@ -106,6 +107,35 @@ public interface ISystemDefAdaptor {
    */
   SystemDefControlProperties replaceFieldControlProperties(
       URI baseUri, String fieldName, SystemDefControlProperties body);
+
+  /**
+   * Load field-level validation, visibility, translation, apply-when, and read-only (editability)
+   * expressions for one system-definition field (CD-16, shared rule DTO with content types). Admin
+   * only. No design lock is required.
+   *
+   * @return envelope, or {@code null} when the field name is unsafe (maps to 404)
+   * @throws jakarta.ws.rs.WebApplicationException {@code 403} when the caller is not Admin; {@code
+   *     404} when the field is unknown
+   */
+  ContentTypeFieldRuleExpressions getFieldRuleExpressions(URI baseUri, String fieldName);
+
+  /**
+   * Replace field-level validation, visibility, translation, apply-when, and read-only
+   * (editability) expressions for one system-definition field. Admin only. Acquires the system-def
+   * design lock for this request and releases it on save. {@code validation}, {@code visibility},
+   * {@code inputTranslation}, and {@code outputTranslation} are required (empty clears). {@code
+   * applyWhen} and {@code readOnlyRules} are optional: empty clears, omit preserves.
+   *
+   * @return persisted envelope, or {@code null} when the field name is unsafe (maps to 404)
+   * @throws SystemDefFieldNotFoundException when the field does not exist
+   * @throws IllegalArgumentException when the field name is blank, required lists are missing, or
+   *     a rule is invalid
+   * @throws jakarta.ws.rs.WebApplicationException {@code 403} when the caller is not Admin
+   * @throws SystemDefDesignLockException when the system def is locked by another user or is not
+   *     locked for this session
+   */
+  ContentTypeFieldRuleExpressions replaceFieldRuleExpressions(
+      URI baseUri, String fieldName, ContentTypeFieldRuleExpressions body);
 
   /**
    * Load command-handler stylesheet associations from the content-editor system definition (CD-16).

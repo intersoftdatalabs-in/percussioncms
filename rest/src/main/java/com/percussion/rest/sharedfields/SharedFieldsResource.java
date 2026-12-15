@@ -17,6 +17,7 @@
 
 package com.percussion.rest.sharedfields;
 
+import com.percussion.rest.contenttypes.ContentTypeFieldRuleExpressions;
 import com.percussion.system.utils.PSSiteManageBean;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.media.ArraySchema;
@@ -79,7 +80,9 @@ public class SharedFieldsResource {
               + " only. Create uses POST /sharedfields; save uses PUT /sharedfields/{name}; delete"
               + " uses DELETE /sharedfields/{name}. Add a field with POST /sharedfields/{name}/fields;"
               + " remove one with DELETE /sharedfields/{name}/fields/{fieldName}. Control properties"
-              + " use GET/PUT /sharedfields/{idOrName}/fields/{fieldName}/controlProperties.",
+              + " use GET/PUT /sharedfields/{idOrName}/fields/{fieldName}/controlProperties. Field"
+              + " rule expressions use GET/PUT"
+              + " /sharedfields/{idOrName}/fields/{fieldName}/ruleExpressions.",
       responses = {
         @ApiResponse(
             responseCode = "200",
@@ -390,6 +393,105 @@ public class SharedFieldsResource {
           requireAdaptor()
               .replaceFieldControlProperties(
                   uriInfo.getBaseUri(), idOrName, fieldName, body);
+      if (out == null) {
+        throw new WebApplicationException("Shared field group not found", 404);
+      }
+      return out;
+    } catch (RuntimeException e) {
+      throw mapWriteFailure(e);
+    } catch (Exception e) {
+      throw new WebApplicationException(e, 500);
+    }
+  }
+
+  @GET
+  @Path("/{idOrName}/fields/{fieldName}/ruleExpressions")
+  @Produces({MediaType.APPLICATION_JSON})
+  @Operation(
+      summary = "Get shared field rule expressions",
+      description =
+          "CD-15 GET (shared rule DTO with content types): field-level validation, visibility,"
+              + " input/output translation expressions, field-validation apply-when, and read-only"
+              + " (editability) rules for one shared field. Admin only. No design lock is"
+              + " required. Empty lists mean none. Summary strings match field rows. Jackson root"
+              + " wrap is ContentTypeFieldRuleExpressions.",
+      responses = {
+        @ApiResponse(
+            responseCode = "200",
+            description = "OK",
+            content =
+                @Content(schema = @Schema(implementation = ContentTypeFieldRuleExpressions.class))),
+        @ApiResponse(responseCode = "403", description = "Admin role required"),
+        @ApiResponse(responseCode = "404", description = "Group or field not found"),
+        @ApiResponse(responseCode = "500", description = "Error")
+      })
+  public ContentTypeFieldRuleExpressions getFieldRuleExpressions(
+      @PathParam("idOrName") String idOrName, @PathParam("fieldName") String fieldName) {
+    try {
+      ContentTypeFieldRuleExpressions out =
+          requireAdaptor().getFieldRuleExpressions(uriInfo.getBaseUri(), idOrName, fieldName);
+      if (out == null) {
+        throw new WebApplicationException("Shared field group not found", 404);
+      }
+      return out;
+    } catch (WebApplicationException e) {
+      throw e;
+    } catch (SharedFieldNotFoundException e) {
+      throw new WebApplicationException(
+          e.getMessage() != null ? e.getMessage() : "Shared field not found", 404);
+    } catch (Exception e) {
+      throw new WebApplicationException(e, 500);
+    }
+  }
+
+  @PUT
+  @Path("/{idOrName}/fields/{fieldName}/ruleExpressions")
+  @Consumes({MediaType.APPLICATION_JSON})
+  @Produces({MediaType.APPLICATION_JSON})
+  @Operation(
+      summary = "Replace shared field rule expressions",
+      description =
+          "CD-15 PUT (shared rule DTO with content types): full replace of field validation,"
+              + " visibility, and input/output translation expressions via"
+              + " IPSContentDesignWs.saveContentEditorSharedDef. Optional applyWhen writes"
+              + " field-validation apply-when (empty list clears; omit preserves). Optional"
+              + " readOnlyRules writes field editability rules on the field's PSUISet (empty list"
+              + " clears; omit preserves; type=reference is 400). Admin only. Acquires the"
+              + " shared-def design lock for this request and releases it on save. Empty lists"
+              + " clear. Unknown group or field is 404. Invalid operators are 400. Jackson root"
+              + " wrap is ContentTypeFieldRuleExpressions.",
+      responses = {
+        @ApiResponse(
+            responseCode = "200",
+            description = "Replaced (shared-def lock released)",
+            content =
+                @Content(schema = @Schema(implementation = ContentTypeFieldRuleExpressions.class))),
+        @ApiResponse(
+            responseCode = "400",
+            description =
+                "Missing required lists, invalid rule, or invalid apply-when/readOnlyRules"
+                    + " operator"),
+        @ApiResponse(responseCode = "403", description = "Admin role required"),
+        @ApiResponse(responseCode = "404", description = "Group or field not found"),
+        @ApiResponse(responseCode = "409", description = "Shared def locked by another user"),
+        @ApiResponse(responseCode = "500", description = "Error")
+      })
+  public ContentTypeFieldRuleExpressions replaceFieldRuleExpressions(
+      @PathParam("idOrName") String idOrName,
+      @PathParam("fieldName") String fieldName,
+      ContentTypeFieldRuleExpressions body) {
+    if (body == null
+        || body.getValidation() == null
+        || body.getVisibility() == null
+        || body.getInputTranslation() == null
+        || body.getOutputTranslation() == null) {
+      throw new WebApplicationException(
+          "validation, visibility, inputTranslation, and outputTranslation are required", 400);
+    }
+    try {
+      ContentTypeFieldRuleExpressions out =
+          requireAdaptor()
+              .replaceFieldRuleExpressions(uriInfo.getBaseUri(), idOrName, fieldName, body);
       if (out == null) {
         throw new WebApplicationException("Shared field group not found", 404);
       }

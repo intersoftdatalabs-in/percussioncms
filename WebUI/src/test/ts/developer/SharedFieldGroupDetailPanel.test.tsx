@@ -7,6 +7,7 @@ import React from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { SessionRedirectError } from "../../../main/ts/api/client";
 import * as sharedFieldsApi from "../../../main/ts/api/developer/sharedFieldsApi";
+import * as fieldRulesApi from "../../../main/ts/api/developer/contentTypeFieldRules";
 import { DEV_MSG } from "../../../main/ts/developer/messages";
 import { SharedFieldGroupDetailPanel } from "../../../main/ts/developer/SharedFieldGroupDetailPanel";
 
@@ -51,6 +52,34 @@ const getSharedFieldUsage = sharedFieldsApi.getSharedFieldUsage as ReturnType<
   typeof vi.fn
 >;
 
+vi.mock("../../../main/ts/api/developer/contentTypeFieldRules", async (importOriginal) => {
+  const actual =
+    await importOriginal<typeof import("../../../main/ts/api/developer/contentTypeFieldRules")>();
+  return {
+    ...actual,
+    getSharedFieldRuleExpressions: vi.fn(),
+    replaceSharedFieldRuleExpressions: vi.fn(),
+  };
+});
+
+const getSharedFieldRuleExpressions =
+  fieldRulesApi.getSharedFieldRuleExpressions as ReturnType<typeof vi.fn>;
+const replaceSharedFieldRuleExpressions =
+  fieldRulesApi.replaceSharedFieldRuleExpressions as ReturnType<typeof vi.fn>;
+
+const sampleRuleExpressions = {
+  fieldName: "rx_title",
+  validation: [
+    { type: "conditional", conditionals: [{ variable: "rx_title", operator: "<>", value: "orig" }] },
+  ],
+  visibility: [],
+  inputTranslation: [],
+  outputTranslation: [],
+  applyWhen: [],
+  applyWhenIfFieldEmpty: false,
+  readOnlyRules: [],
+};
+
 const sampleDetail = {
   name: "shared",
   filename: "shared.xml",
@@ -82,6 +111,10 @@ describe("SharedFieldGroupDetailPanel", () => {
     replaceSharedFieldControlProperties.mockReset();
     getSharedFieldUsage.mockReset();
     getSharedFieldUsage.mockResolvedValue({ usedBy: [] });
+    getSharedFieldRuleExpressions.mockReset();
+    getSharedFieldRuleExpressions.mockResolvedValue(sampleRuleExpressions);
+    replaceSharedFieldRuleExpressions.mockReset();
+    replaceSharedFieldRuleExpressions.mockResolvedValue(sampleRuleExpressions);
     getSharedFieldControlProperties.mockResolvedValue({
       fieldName: "rx_title",
       control: "sys_EditBox",
@@ -703,6 +736,67 @@ describe("SharedFieldGroupDetailPanel", () => {
       expect(updateSharedFieldGroup).toHaveBeenCalledTimes(2);
     });
     expect(screen.getByTestId("developer-sf-filename")).toBeDisabled();
+  });
+
+  it("gates field rule expressions behind Edit and saves them with the lock Save", async () => {
+    getSharedFieldGroupDetail.mockResolvedValue(sampleDetail);
+    render(<SharedFieldGroupDetailPanel name="shared" onBack={() => undefined} />);
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-sf-fr-validation")).toBeTruthy();
+    });
+    await waitFor(() => {
+      expect((screen.getByTestId("developer-sf-fr-validation") as HTMLTextAreaElement).value).toBe(
+        "rx_title <> orig",
+      );
+    });
+    const validation = screen.getByTestId("developer-sf-fr-validation") as HTMLTextAreaElement;
+    expect(validation.disabled).toBe(true);
+    expect(getSharedFieldRuleExpressions).toHaveBeenCalledWith("shared", "rx_title");
+
+    fireEvent.click(screen.getByTestId("developer-sf-lock-edit"));
+    expect(validation.disabled).toBe(false);
+    fireEvent.change(validation, { target: { value: 'rx_title <> "changed"' } });
+    await waitFor(() => {
+      expect(
+        (screen.getByTestId("developer-sf-lock-save") as HTMLButtonElement).disabled,
+      ).toBe(false);
+    });
+    fireEvent.click(screen.getByTestId("developer-sf-lock-save"));
+    await waitFor(() => {
+      expect(replaceSharedFieldRuleExpressions).toHaveBeenCalledWith(
+        "shared",
+        "rx_title",
+        expect.objectContaining({
+          validation: [
+            {
+              type: "conditional",
+              conditionals: [{ variable: "rx_title", operator: "<>", value: "changed" }],
+            },
+          ],
+        }),
+      );
+    });
+    expect(updateSharedFieldGroup).not.toHaveBeenCalled();
+  });
+
+  it("resets field rule expression drafts on Cancel", async () => {
+    getSharedFieldGroupDetail.mockResolvedValue(sampleDetail);
+    render(<SharedFieldGroupDetailPanel name="shared" onBack={() => undefined} />);
+    await waitFor(() => {
+      expect((screen.getByTestId("developer-sf-fr-validation") as HTMLTextAreaElement).value).toBe(
+        "rx_title <> orig",
+      );
+    });
+    fireEvent.click(screen.getByTestId("developer-sf-lock-edit"));
+    const validation = screen.getByTestId("developer-sf-fr-validation") as HTMLTextAreaElement;
+    fireEvent.change(validation, { target: { value: 'rx_title <> "temp"' } });
+    fireEvent.click(screen.getByTestId("developer-sf-lock-cancel"));
+    await waitFor(() => {
+      expect((screen.getByTestId("developer-sf-fr-validation") as HTMLTextAreaElement).value).toBe(
+        "rx_title <> orig",
+      );
+    });
+    expect(replaceSharedFieldRuleExpressions).not.toHaveBeenCalled();
   });
 
   it("uses updated group name for control properties save after rename (#8056)", async () => {

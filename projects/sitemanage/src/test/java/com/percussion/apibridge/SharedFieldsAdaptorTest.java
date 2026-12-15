@@ -54,6 +54,11 @@ import com.percussion.design.objectstore.PSUISet;
 import com.percussion.rest.contenttypes.ContentTypeChoiceCatalog;
 import com.percussion.rest.contenttypes.ContentTypeChoiceEntry;
 import com.percussion.rest.contenttypes.ContentTypeControlProperty;
+import com.percussion.rest.contenttypes.ContentTypeFieldConditional;
+import com.percussion.rest.contenttypes.ContentTypeFieldRule;
+import com.percussion.rest.contenttypes.ContentTypeFieldRuleExpressions;
+import com.percussion.rest.contenttypes.ContentTypeItemExit;
+import com.percussion.rest.contenttypes.ContentTypeItemExitParam;
 import com.percussion.rest.sharedfields.SharedFieldControlProperties;
 import com.percussion.rest.sharedfields.SharedFieldDesignLockException;
 import com.percussion.rest.sharedfields.SharedFieldGroupDetail;
@@ -1268,6 +1273,264 @@ class SharedFieldsAdaptorTest {
   @Test
   void usesSharedField_nullAndBlankAreFalse() {
     assertFalse(SharedFieldsAdaptor.usesSharedField(null, "rx_note"));
+  }
+
+  @Test
+  void getFieldRuleExpressions_mapsRulesAndReadOnly() throws Exception {
+    IPSContentDesignWs designWs = mock(IPSContentDesignWs.class);
+    PSSharedFieldGroup group = groupWithControlAndChoices("shared", "rx_note");
+    PSContentEditorSharedDef def = new PSContentEditorSharedDef();
+    def.addFieldGroup(group);
+    when(designWs.loadContentEditorSharedDef(true, false, "test-session", "Admin")).thenReturn(def);
+    when(designWs.loadContentEditorSharedDef(false, false, "test-session", "Admin")).thenReturn(def);
+    SharedFieldsAdaptor adaptor = new SharedFieldsAdaptor(designWs, () -> true);
+
+    ContentTypeFieldRuleExpressions body = fullRuleBody("rx_note");
+    adaptor.replaceFieldRuleExpressions(null, "shared", "rx_note", body);
+
+    ContentTypeFieldRuleExpressions out = adaptor.getFieldRuleExpressions(null, "shared", "rx_note");
+    assertEquals("rx_note", out.getFieldName());
+    assertEquals(1, out.getValidation().size());
+    assertEquals("rx_note", out.getValidation().get(0).getConditionals().get(0).getVariable());
+    assertEquals(1, out.getVisibility().size());
+    assertEquals(1, out.getInputTranslation().size());
+    assertEquals(1, out.getOutputTranslation().size());
+    assertEquals(1, out.getApplyWhen().size());
+    assertEquals(Boolean.TRUE, out.getApplyWhenIfFieldEmpty());
+    assertEquals(1, out.getReadOnlyRules().size());
+    assertEquals("sys_workflowid", out.getReadOnlyRules().get(0).getConditionals().get(0).getVariable());
+    assertTrue(out.getValidationExpression().contains("rx_note"));
+    assertTrue(out.getReadOnlyRulesExpression().contains("sys_workflowid"));
+  }
+
+  @Test
+  void replaceFieldRuleExpressions_persistsAndReleasesLock() throws Exception {
+    IPSContentDesignWs designWs = mock(IPSContentDesignWs.class);
+    PSSharedFieldGroup group = groupWithControlAndChoices("shared", "rx_note");
+    PSContentEditorSharedDef def = new PSContentEditorSharedDef();
+    def.addFieldGroup(group);
+    when(designWs.loadContentEditorSharedDef(true, false, "test-session", "Admin")).thenReturn(def);
+    SharedFieldsAdaptor adaptor = new SharedFieldsAdaptor(designWs, () -> true);
+
+    ContentTypeFieldRuleExpressions out =
+        adaptor.replaceFieldRuleExpressions(null, "shared", "rx_note", fullRuleBody("rx_note"));
+
+    verify(designWs)
+        .saveContentEditorSharedDef(eq(def), eq(true), eq("test-session"), eq("Admin"));
+    assertEquals("rx_note", out.getFieldName());
+    assertEquals(1, out.getValidation().size());
+    assertEquals(1, out.getReadOnlyRules().size());
+    PSField saved = group.getFieldSet().findFieldByName("rx_note", false);
+    assertNotNull(saved.getValidationRules());
+    assertNotNull(saved.getVisibilityRules());
+    assertNotNull(saved.getInputTranslation());
+    assertNotNull(saved.getOutputTranslation());
+    java.util.Iterator<?> readOnly =
+        group.getUIDefinition().getMapping("rx_note").getUISet().getReadOnlyRules();
+    assertTrue(readOnly.hasNext(), "read-only rules should be persisted on the PSUISet");
+  }
+
+  @Test
+  void replaceFieldRuleExpressions_emptyListsClearAndOmittedPreserve() throws Exception {
+    IPSContentDesignWs designWs = mock(IPSContentDesignWs.class);
+    PSSharedFieldGroup group = groupWithControlAndChoices("shared", "rx_note");
+    PSContentEditorSharedDef def = new PSContentEditorSharedDef();
+    def.addFieldGroup(group);
+    when(designWs.loadContentEditorSharedDef(true, false, "test-session", "Admin")).thenReturn(def);
+    SharedFieldsAdaptor adaptor = new SharedFieldsAdaptor(designWs, () -> true);
+
+    adaptor.replaceFieldRuleExpressions(null, "shared", "rx_note", fullRuleBody("rx_note"));
+
+    ContentTypeFieldRuleExpressions empty = emptyRuleBody("rx_note");
+    ContentTypeFieldRuleExpressions afterClear =
+        adaptor.replaceFieldRuleExpressions(null, "shared", "rx_note", empty);
+    assertTrue(afterClear.getValidation().isEmpty());
+    assertTrue(afterClear.getVisibility().isEmpty());
+    assertTrue(afterClear.getInputTranslation().isEmpty());
+    assertTrue(afterClear.getOutputTranslation().isEmpty());
+    assertEquals(1, afterClear.getReadOnlyRules().size(), "omitted readOnlyRules preserved");
+    assertEquals(1, afterClear.getApplyWhen().size(), "omitted applyWhen preserved");
+
+    empty.setReadOnlyRules(List.of());
+    ContentTypeFieldRuleExpressions afterReadOnlyClear =
+        adaptor.replaceFieldRuleExpressions(null, "shared", "rx_note", empty);
+    assertTrue(afterReadOnlyClear.getReadOnlyRules().isEmpty());
+  }
+
+  @Test
+  void replaceFieldRuleExpressions_invalidReadOnlyReferenceIs400WithoutPartialMutation()
+      throws Exception {
+    IPSContentDesignWs designWs = mock(IPSContentDesignWs.class);
+    PSSharedFieldGroup group = groupWithControlAndChoices("shared", "rx_note");
+    PSContentEditorSharedDef def = new PSContentEditorSharedDef();
+    def.addFieldGroup(group);
+    when(designWs.loadContentEditorSharedDef(true, false, "test-session", "Admin")).thenReturn(def);
+    SharedFieldsAdaptor adaptor = new SharedFieldsAdaptor(designWs, () -> true);
+
+    ContentTypeFieldRuleExpressions body = emptyRuleBody("rx_note");
+    body.setValidation(List.of(conditionalRule("rx_note", "<>", "")));
+    ContentTypeFieldRule ref = new ContentTypeFieldRule();
+    ref.setType(ContentTypeFieldRule.TYPE_REFERENCE);
+    ref.setReference("sharedRequired");
+    body.setReadOnlyRules(List.of(ref));
+
+    IllegalArgumentException ex =
+        assertThrows(
+            IllegalArgumentException.class,
+            () -> adaptor.replaceFieldRuleExpressions(null, "shared", "rx_note", body));
+    assertTrue(ex.getMessage().contains("reference"), ex.getMessage());
+    PSField field = group.getFieldSet().findFieldByName("rx_note", false);
+    assertNull(field.getValidationRules(), "validation must not be partially persisted");
+    verify(designWs)
+        .saveContentEditorSharedDef(eq(def), eq(true), eq("test-session"), eq("Admin"));
+  }
+
+  @Test
+  void replaceFieldRuleExpressions_unknownFieldIs404() throws Exception {
+    IPSContentDesignWs designWs = mock(IPSContentDesignWs.class);
+    PSSharedFieldGroup group = groupWithControlAndChoices("shared", "rx_note");
+    PSContentEditorSharedDef def = new PSContentEditorSharedDef();
+    def.addFieldGroup(group);
+    when(designWs.loadContentEditorSharedDef(true, false, "test-session", "Admin")).thenReturn(def);
+    SharedFieldsAdaptor adaptor = new SharedFieldsAdaptor(designWs, () -> true);
+
+    assertThrows(
+        SharedFieldNotFoundException.class,
+        () ->
+            adaptor.replaceFieldRuleExpressions(
+                null, "shared", "nope", emptyRuleBody("nope")));
+    verify(designWs)
+        .saveContentEditorSharedDef(eq(def), eq(true), eq("test-session"), eq("Admin"));
+  }
+
+  @Test
+  void getFieldRuleExpressions_unknownGroupReturnsNullAndUnknownFieldIs404() {
+    PSSharedFieldGroup group = SharedFieldsAdaptor.newEmptyGroup("shared", "shared.xml");
+    SharedFieldSummary existing = new SharedFieldSummary();
+    existing.setName("rx_note");
+    SharedFieldsAdaptor.addPersistableField(group, existing);
+    PSContentEditorSharedDef def = new PSContentEditorSharedDef();
+    def.addFieldGroup(group);
+    SharedFieldsAdaptor adaptor = new SharedFieldsAdaptor(() -> def);
+
+    assertNull(adaptor.getFieldRuleExpressions(null, "missing", "rx_note"));
+    WebApplicationException ex =
+        assertThrows(
+            WebApplicationException.class,
+            () -> adaptor.getFieldRuleExpressions(null, "shared", "nope"));
+    assertEquals(404, ex.getResponse().getStatus());
+  }
+
+  @Test
+  void getFieldRuleExpressions_forbiddenWhenNotAdmin() {
+    AtomicInteger loads = new AtomicInteger();
+    SharedFieldsAdaptor denied =
+        new SharedFieldsAdaptor(
+            () -> {
+              loads.incrementAndGet();
+              return mock(PSContentEditorSharedDef.class);
+            },
+            () -> false);
+    WebApplicationException ex =
+        assertThrows(
+            WebApplicationException.class,
+            () -> denied.getFieldRuleExpressions(null, "shared", "rx_note"));
+    assertEquals(403, ex.getResponse().getStatus());
+    assertEquals(0, loads.get());
+  }
+
+  @Test
+  void replaceFieldRuleExpressions_lockConflictIs409() throws Exception {
+    IPSContentDesignWs designWs = mock(IPSContentDesignWs.class);
+    PSLockErrorException lockErr =
+        new PSLockErrorException(1, "locked", "stack", "other", 1000L);
+    when(designWs.loadContentEditorSharedDef(true, false, "test-session", "Admin"))
+        .thenThrow(lockErr);
+    SharedFieldsAdaptor adaptor = new SharedFieldsAdaptor(designWs, () -> true);
+    SharedFieldDesignLockException ex =
+        assertThrows(
+            SharedFieldDesignLockException.class,
+            () ->
+                adaptor.replaceFieldRuleExpressions(
+                    null, "shared", "rx_note", emptyRuleBody("rx_note")));
+    assertTrue(ex.getMessage().contains("locked by other"));
+  }
+
+  @Test
+  void replaceFieldRuleExpressions_missingListsOrBlankNamesAre400() {
+    IPSContentDesignWs designWs = mock(IPSContentDesignWs.class);
+    SharedFieldsAdaptor adaptor = new SharedFieldsAdaptor(designWs, () -> true);
+    IllegalArgumentException missing =
+        assertThrows(
+            IllegalArgumentException.class,
+            () ->
+                adaptor.replaceFieldRuleExpressions(
+                    null, "shared", "rx_note", new ContentTypeFieldRuleExpressions()));
+    assertTrue(missing.getMessage().contains("validation"), missing.getMessage());
+
+    IllegalArgumentException blankGroup =
+        assertThrows(
+            IllegalArgumentException.class,
+            () ->
+                adaptor.replaceFieldRuleExpressions(
+                    null, "  ", "rx_note", emptyRuleBody("rx_note")));
+    assertTrue(blankGroup.getMessage().contains("name is required"));
+
+    IllegalArgumentException blankField =
+        assertThrows(
+            IllegalArgumentException.class,
+            () ->
+                adaptor.replaceFieldRuleExpressions(
+                    null, "shared", "  ", emptyRuleBody("rx_note")));
+    assertTrue(blankField.getMessage().contains("name is required"));
+  }
+
+  @Test
+  void replaceFieldRuleExpressions_forbiddenWhenNotAdmin() throws Exception {
+    IPSContentDesignWs designWs = mock(IPSContentDesignWs.class);
+    SharedFieldsAdaptor denied = new SharedFieldsAdaptor(designWs, () -> false);
+    WebApplicationException ex =
+        assertThrows(
+            WebApplicationException.class,
+            () ->
+                denied.replaceFieldRuleExpressions(
+                    null, "shared", "rx_note", emptyRuleBody("rx_note")));
+    assertEquals(403, ex.getResponse().getStatus());
+    verify(designWs, never()).loadContentEditorSharedDef(anyBoolean(), anyBoolean(), any(), any());
+  }
+
+  private static ContentTypeFieldRuleExpressions emptyRuleBody(String fieldName) {
+    ContentTypeFieldRuleExpressions body = new ContentTypeFieldRuleExpressions();
+    body.setFieldName(fieldName);
+    body.setValidation(List.of());
+    body.setVisibility(List.of());
+    body.setInputTranslation(List.of());
+    body.setOutputTranslation(List.of());
+    return body;
+  }
+
+  private static ContentTypeFieldRuleExpressions fullRuleBody(String fieldName) {
+    ContentTypeFieldRuleExpressions body = emptyRuleBody(fieldName);
+    body.setValidation(List.of(conditionalRule(fieldName, "<>", "")));
+    body.setVisibility(List.of(conditionalRule("sys_workflowid", "=", "5")));
+    ContentTypeItemExit input = new ContentTypeItemExit();
+    input.setExtension("Java/global/percussion/generic/sys_ToUpperCase");
+    input.setParameters(List.of(new ContentTypeItemExitParam(null, fieldName)));
+    body.setInputTranslation(List.of(input));
+    ContentTypeItemExit output = new ContentTypeItemExit();
+    output.setExtension("Java/global/percussion/generic/sys_ToLowerCase");
+    body.setOutputTranslation(List.of(output));
+    body.setApplyWhen(List.of(conditionalRule("sys_workflowid", "=", "2")));
+    body.setApplyWhenIfFieldEmpty(true);
+    body.setReadOnlyRules(List.of(conditionalRule("sys_workflowid", "=", "5")));
+    return body;
+  }
+
+  private static ContentTypeFieldRule conditionalRule(String variable, String op, String value) {
+    ContentTypeFieldRule rule = new ContentTypeFieldRule();
+    rule.setType(ContentTypeFieldRule.TYPE_CONDITIONAL);
+    rule.setConditionals(List.of(new ContentTypeFieldConditional(variable, op, value)));
+    return rule;
   }
 
   private static PSContentEditorSharedDef sharedDefWithField(String groupName, String fieldName) {

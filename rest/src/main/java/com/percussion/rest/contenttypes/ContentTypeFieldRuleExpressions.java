@@ -27,7 +27,8 @@ import java.util.List;
 
 /**
  * Field-level validation, visibility, input/output translation, and read-only (editability)
- * expressions (CD-05–CD-07).
+ * expressions (CD-05–CD-07). Shared rule DTO for content types, shared fields (CD-15), and the
+ * system definition (CD-16).
  *
  * <p>Jackson root wrap is {@code ContentTypeFieldRuleExpressions}. GET always returns the six
  * lists (may be empty) plus summary strings when rules exist. PUT is a full replace of {@code

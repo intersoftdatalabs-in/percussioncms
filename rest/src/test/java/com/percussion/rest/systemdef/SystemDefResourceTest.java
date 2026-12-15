@@ -30,6 +30,7 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import com.percussion.rest.contenttypes.ContentTypeControlProperty;
+import com.percussion.rest.contenttypes.ContentTypeFieldRuleExpressions;
 import jakarta.ws.rs.WebApplicationException;
 import jakarta.ws.rs.core.Response;
 import jakarta.ws.rs.core.UriInfo;
@@ -652,5 +653,136 @@ public class SystemDefResourceTest {
         assertThrows(
             WebApplicationException.class, () -> resource.replaceApplicationFlow(body));
     assertEquals(403, ex.getResponse().getStatus());
+  }
+
+  @Test
+  public void getFieldRuleExpressionsDelegatesToAdaptor() {
+    ContentTypeFieldRuleExpressions envelope = emptyRuleExpressionsBody();
+    envelope.setFieldName("sys_title");
+    when(adaptor.getFieldRuleExpressions(any(), eq("sys_title"))).thenReturn(envelope);
+
+    ContentTypeFieldRuleExpressions out = resource.getFieldRuleExpressions("sys_title");
+    assertEquals("sys_title", out.getFieldName());
+    verify(adaptor).getFieldRuleExpressions(any(), eq("sys_title"));
+  }
+
+  @Test
+  public void getFieldRuleExpressionsNullIs404() {
+    when(adaptor.getFieldRuleExpressions(any(), eq("nope"))).thenReturn(null);
+    WebApplicationException ex =
+        assertThrows(
+            WebApplicationException.class, () -> resource.getFieldRuleExpressions("nope"));
+    assertEquals(404, ex.getResponse().getStatus());
+  }
+
+  @Test
+  public void getFieldRuleExpressionsFieldNotFoundIs404() {
+    when(adaptor.getFieldRuleExpressions(any(), eq("nope")))
+        .thenThrow(new WebApplicationException("System field not found", 404));
+    WebApplicationException ex =
+        assertThrows(
+            WebApplicationException.class, () -> resource.getFieldRuleExpressions("nope"));
+    assertEquals(404, ex.getResponse().getStatus());
+  }
+
+  @Test
+  public void replaceFieldRuleExpressionsDelegatesToAdaptor() {
+    ContentTypeFieldRuleExpressions body = emptyRuleExpressionsBody();
+    body.setFieldName("sys_title");
+    when(adaptor.replaceFieldRuleExpressions(any(), eq("sys_title"), any())).thenReturn(body);
+
+    ContentTypeFieldRuleExpressions out =
+        resource.replaceFieldRuleExpressions("sys_title", body);
+    assertEquals("sys_title", out.getFieldName());
+    verify(adaptor).replaceFieldRuleExpressions(any(), eq("sys_title"), eq(body));
+  }
+
+  @Test
+  public void replaceFieldRuleExpressionsRequiresLists() {
+    WebApplicationException ex =
+        assertThrows(
+            WebApplicationException.class,
+            () ->
+                resource.replaceFieldRuleExpressions(
+                    "sys_title", new ContentTypeFieldRuleExpressions()));
+    assertEquals(400, ex.getResponse().getStatus());
+  }
+
+  @Test
+  public void replaceFieldRuleExpressionsNullBodyIs400() {
+    WebApplicationException ex =
+        assertThrows(
+            WebApplicationException.class,
+            () -> resource.replaceFieldRuleExpressions("sys_title", null));
+    assertEquals(400, ex.getResponse().getStatus());
+  }
+
+  @Test
+  public void replaceFieldRuleExpressionsNullIs404() {
+    ContentTypeFieldRuleExpressions body = emptyRuleExpressionsBody();
+    when(adaptor.replaceFieldRuleExpressions(any(), eq("nope"), any())).thenReturn(null);
+    WebApplicationException ex =
+        assertThrows(
+            WebApplicationException.class,
+            () -> resource.replaceFieldRuleExpressions("nope", body));
+    assertEquals(404, ex.getResponse().getStatus());
+  }
+
+  @Test
+  public void replaceFieldRuleExpressionsFieldNotFoundIs404() {
+    ContentTypeFieldRuleExpressions body = emptyRuleExpressionsBody();
+    when(adaptor.replaceFieldRuleExpressions(any(), eq("nope"), any()))
+        .thenThrow(new SystemDefFieldNotFoundException("System field not found"));
+    WebApplicationException ex =
+        assertThrows(
+            WebApplicationException.class,
+            () -> resource.replaceFieldRuleExpressions("nope", body));
+    assertEquals(404, ex.getResponse().getStatus());
+  }
+
+  @Test
+  public void replaceFieldRuleExpressionsInvalidRuleIs400() {
+    ContentTypeFieldRuleExpressions body = emptyRuleExpressionsBody();
+    when(adaptor.replaceFieldRuleExpressions(any(), eq("sys_title"), any()))
+        .thenThrow(new IllegalArgumentException("visibility[0] type=reference is not allowed"));
+    WebApplicationException ex =
+        assertThrows(
+            WebApplicationException.class,
+            () -> resource.replaceFieldRuleExpressions("sys_title", body));
+    assertEquals(400, ex.getResponse().getStatus());
+  }
+
+  @Test
+  public void replaceFieldRuleExpressionsLockConflictIs409() {
+    ContentTypeFieldRuleExpressions body = emptyRuleExpressionsBody();
+    when(adaptor.replaceFieldRuleExpressions(any(), eq("sys_title"), any()))
+        .thenThrow(
+            new SystemDefDesignLockException("Could not save system definition; locked by other"));
+    WebApplicationException ex =
+        assertThrows(
+            WebApplicationException.class,
+            () -> resource.replaceFieldRuleExpressions("sys_title", body));
+    assertEquals(409, ex.getResponse().getStatus());
+  }
+
+  @Test
+  public void replaceFieldRuleExpressionsForbiddenWhenNotAdmin() {
+    ContentTypeFieldRuleExpressions body = emptyRuleExpressionsBody();
+    when(adaptor.replaceFieldRuleExpressions(any(), eq("sys_title"), any()))
+        .thenThrow(new WebApplicationException("Admin role required", 403));
+    WebApplicationException ex =
+        assertThrows(
+            WebApplicationException.class,
+            () -> resource.replaceFieldRuleExpressions("sys_title", body));
+    assertEquals(403, ex.getResponse().getStatus());
+  }
+
+  private static ContentTypeFieldRuleExpressions emptyRuleExpressionsBody() {
+    ContentTypeFieldRuleExpressions body = new ContentTypeFieldRuleExpressions();
+    body.setValidation(List.of());
+    body.setVisibility(List.of());
+    body.setInputTranslation(List.of());
+    body.setOutputTranslation(List.of());
+    return body;
   }
 }
