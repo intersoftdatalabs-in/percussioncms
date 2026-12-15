@@ -58,6 +58,7 @@
   restore in teardown, and not assign a bare supertype instance when the field is a subclass
 - Instances (not the whole rule): rest `MainTest` needs Spring test stubs for new adaptor interfaces;
   `PSServer.ms_serverProps` is `PSProperties` not `java.util.Properties`
+- React Testing Library / Vitest tests that only await `expect(apiMock).toHaveBeenCalledWith(...)` after a save/reload action can race with post-save `setLoading(true)` → `setLoading(false)` subtree remounts and interact with **detached** pre-save `HTMLElement` refs; `fireEvent.*` is already synchronous inside `act()`, so wrapping a single `fireEvent.change` on a stale node in `waitFor` does not fix the flake — await UI settle (loading gone, feedback shown) and re-query via `screen.getByTestId`
 
 ### Security / config
 
@@ -71,6 +72,7 @@
 - Wrong-cased paths or imports that only pass on case-insensitive volumes (Windows / some macOS)
 - Reflection or environment assumptions that break under module-only or Windows checkouts without `assumeTrue`
 - Public helper Javadoc that contradicts implementation (e.g. nullability / parse contracts) misleads callers
+- Node.js recursive directory walks using `readdirSync(dir)` + per-entry `statSync(full)` double filesystem syscalls and flake under Windows I/O contention — prefer `readdirSync(dir, { withFileTypes: true })`
 
 ### Deployer / packaging
 
