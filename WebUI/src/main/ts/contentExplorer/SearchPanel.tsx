@@ -650,6 +650,56 @@ export function advancedFromSearchFields(
   return next;
 }
 
+/**
+ * Stored field rows the filter form cannot model (#8171 / #8264).
+ *
+ * <p>Mirrors {@link queryFromSearchFields} + {@link advancedFromSearchFields}:
+ * the first {@code sys_title}/{@code like} row and every non-blank
+ * {@code equal} row on the four structured field names are modeled (the form
+ * round-trips them); every other row — other field names, other operators,
+ * repeat title rows — is unmodeled. Callers preserve these rows across
+ * Edit-criteria → Save-criteria so a PUT never silently drops server-side
+ * criteria the form cannot display ({@code SearchAdaptor.applyFields}
+ * replaces the whole field list).</p>
+ */
+export function unmodeledSearchFields(
+  fields: SearchFieldSummary[] | undefined | null,
+): SearchFieldSummary[] {
+  if (!Array.isArray(fields)) {
+    return [];
+  }
+  const out: SearchFieldSummary[] = [];
+  let titleLikeConsumed = false;
+  for (const row of fields) {
+    if (row == null) {
+      continue;
+    }
+    const name = (row.fieldName ?? "").trim();
+    const operator = (row.operator ?? "").trim().toLowerCase();
+    const value = (row.fieldValue ?? "").trim();
+    if (
+      !titleLikeConsumed &&
+      name === SEARCH_FIELD_TITLE &&
+      operator === SEARCH_SAVE_LIKE_OPERATOR.toLowerCase()
+    ) {
+      titleLikeConsumed = true;
+      continue;
+    }
+    if (
+      operator === SEARCH_SAVE_EQUAL_OPERATOR.toLowerCase() &&
+      value &&
+      (name === SEARCH_FIELD_CONTENT_TYPE ||
+        name === SEARCH_FIELD_WORKFLOW_STATE ||
+        name === SEARCH_FIELD_AUTHOR ||
+        name === SEARCH_FIELD_CREATED_DATE)
+    ) {
+      continue;
+    }
+    out.push(row);
+  }
+  return out;
+}
+
 /** Edit-criteria / save-criteria stay disabled without a runnable selection (#8171). */
 export function isEditCriteriaDisabled(
   editBusy: boolean,
@@ -676,13 +726,21 @@ export interface SavedSearchEditCriteriaApi {
  *
  * <p>"Edit criteria" hydrates the filter controls from
  * {@code GET /services/searches/{idOrName}} (free-text query + structured
- * drafts); "Save criteria" persists the current drafts in place via
- * {@code PUT /services/searches/{idOrName}} with the field rows rebuilt by
- * {@link buildSavedSearchFields} (the catalog name key is not renamed on
- * PUT) and reloads the picker catalog. Errors stay on the panel; 400/403/
- * 404/409 keep the drafts and every catalog row because nothing is merged
- * until the transport resolves. Read-only / system rows surface the
+ * drafts) and carries forward the stored rows the form cannot model (see
+ * {@link unmodeledSearchFields}); "Save criteria" persists the current
+ * drafts in place via {@code PUT /services/searches/{idOrName}} with the
+ * field rows rebuilt by {@link buildSavedSearchFields} plus those carried
+ * rows re-appended (the catalog name key is not renamed on PUT), so a PUT
+ * never silently drops unmodeled server-side criteria (#8264). The catalog
+ * reloads only after the transport resolves. Errors stay on the panel;
+ * 400/403/404/409 keep the drafts and every catalog row because nothing is
+ * merged until the transport resolves. Read-only / system rows surface the
  * server 403/409 message instead of a silent no-op.</p>
+ *
+ * <p>Stale-load guard (#8264): each load takes a sequence token and
+ * re-checks the selection after the await — a superseded GET (selection
+ * moved on, or a newer load started) hydrates nothing. Changing the picker
+ * selection clears the carried rows and the edit notice/error.</p>
  */
 export function useSavedSearchEditCriteria(opts: {
   selectedKey: string;
@@ -707,11 +765,30 @@ export function useSavedSearchEditCriteria(opts: {
   const [editError, setEditError] = useState<string | null>(null);
   const [editNotice, setEditNotice] = useState<string | null>(null);
 
-  // Latest drafts/label at fire time: the handlers are invoked from button
-  // clicks after edits, so they read through a ref-free options capture via
-  // functional state setters instead of stale closures.
+  // Latest drafts/label at fire time + selection guard after awaits: the
+  // handlers are invoked from button clicks after edits, so they read the
+  // props through this ref instead of stale closures. The load sequence
+  // token below disambiguates overlapping GETs (#8264).
   const latestRef = useRef(opts);
   latestRef.current = opts;
+  // Monotonic load token: each Edit-criteria GET takes a token; only the
+  // newest token may hydrate drafts (stale-load guard, #8264).
+  const loadSeqRef = useRef(0);
+  // Stored rows the form cannot model, carried from the last successful
+  // load so Save-criteria re-appends them instead of dropping them (#8264).
+  // Tied to loadedKeyRef: only merged back when saving the same search.
+  const preservedRef = useRef<SearchFieldSummary[]>([]);
+  const loadedKeyRef = useRef<string | null>(null);
+
+  // A new picker selection starts a fresh edit cycle: drop rows carried
+  // from the previous search and clear the previous outcome (#8264).
+  const selectedKeySnapshot = opts.selectedKey;
+  useEffect(() => {
+    preservedRef.current = [];
+    loadedKeyRef.current = null;
+    setEditNotice(null);
+    setEditError(null);
+  }, [selectedKeySnapshot]);
 
   function clearEditNotice(): void {
     setEditNotice(null);
@@ -720,11 +797,19 @@ export function useSavedSearchEditCriteria(opts: {
   async function handleEditLoad(): Promise<void> {
     const { selectedKey: key, setDraft, setAdvanced } = latestRef.current;
     if (!key || editBusy) return;
+    const seq = loadSeqRef.current + 1;
+    loadSeqRef.current = seq;
     setEditBusy(true);
     setEditError(null);
     setEditNotice(null);
     try {
       const detail = await getSearchDetail(key);
+      // Stale-load guard: a newer load started, or the picker moved on —
+      // landing this detail would hydrate the wrong search (#8264).
+      if (seq !== loadSeqRef.current) return;
+      if (latestRef.current.selectedKey !== key) return;
+      preservedRef.current = unmodeledSearchFields(detail.fields);
+      loadedKeyRef.current = key;
       setDraft(queryFromSearchFields(detail.fields));
       setAdvanced(advancedFromSearchFields(detail.fields));
       const label = ((detail.label || key) ?? "").trim() || key;
@@ -735,11 +820,19 @@ export function useSavedSearchEditCriteria(opts: {
         ),
       );
     } catch (err: unknown) {
+      // A superseded load reports nothing: the newer load (or the new
+      // selection's cleared state) owns the panel outcome (#8264).
+      if (seq !== loadSeqRef.current) return;
+      if (latestRef.current.selectedKey !== key) return;
       setEditError(
         formatApiError(err, message(EXPLORER_MSG.SEARCH_SAVED_EDIT_LOAD_ERROR)),
       );
     } finally {
-      setEditBusy(false);
+      // Only the newest load releases the busy flag; a superseded load
+      // must not re-enable the buttons mid-flight (#8264).
+      if (seq === loadSeqRef.current) {
+        setEditBusy(false);
+      }
     }
   }
 
@@ -754,7 +847,19 @@ export function useSavedSearchEditCriteria(opts: {
     // Clear the previous outcome first: a stale "loaded" notice must not
     // linger under a fresh error or satisfy a post-save visibility gate.
     setEditNotice(null);
-    const fields = buildSavedSearchFields(draft, advanced);
+    const modeled = buildSavedSearchFields(draft, advanced);
+    // Re-append the rows the form cannot model (carried from this search's
+    // last load) so the PUT replaces nothing it cannot display. Rows
+    // carried from a different selection are never merged here (#8264).
+    const carried =
+      loadedKeyRef.current === key ? preservedRef.current : [];
+    const fields: SearchFieldSummary[] = [
+      ...modeled,
+      ...carried.map((row, index) => ({
+        ...row,
+        position: modeled.length + index,
+      })),
+    ];
     if (fields.length === 0) {
       setEditError(message(EXPLORER_MSG.SEARCH_SAVED_EDIT_NO_CRITERIA));
       return;
@@ -1470,6 +1575,7 @@ function SavedSearchCatalogSection(props: {
         onRetryCatalog={onRetryCatalog}
         runDisabled={isSavedRunDisabled(statusKind, selectedKey, selectedDef)}
         selectedIsCustom={isCustomViewSavedSearch(selectedDef)}
+        selectDisabled={edit.editBusy}
         manageDisabled={isManageDisabled(
           manage.manageBusy,
           selectedKey,
@@ -1873,6 +1979,8 @@ function SavedSearchPicker(props: {
   onRetryCatalog: () => void;
   runDisabled: boolean;
   selectedIsCustom: boolean;
+  /** Picker selection locks while an edit load/save is in flight (#8264). */
+  selectDisabled: boolean;
   /** Rename/delete stay disabled without a runnable selection (#6075). */
   manageDisabled: boolean;
   onRename: () => void;
@@ -1891,6 +1999,7 @@ function SavedSearchPicker(props: {
     onRetryCatalog,
     runDisabled,
     selectedIsCustom,
+    selectDisabled,
     manageDisabled,
     onRename,
     onDelete,
@@ -1962,6 +2071,7 @@ function SavedSearchPicker(props: {
         id="search-panel-saved-select"
         data-testid="search-panel-saved-select"
         value={selectedKey}
+        disabled={selectDisabled}
         onChange={(e) => onSelectKey(e.target.value)}
         style={{ flex: "1 1 160px", minWidth: 140, padding: "4px 6px" }}
         aria-label={message(EXPLORER_MSG.SEARCH_SAVED_LABEL)}
