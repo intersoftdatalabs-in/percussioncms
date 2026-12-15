@@ -82,7 +82,6 @@ export const ADMIN_MSG = {
     "perc.ui.admin.doctor@Run diagnostics, cleanups, and repository fixes with dry-run preview. Requires the Admin role.",
   DOCTOR_DIAGNOSTICS_TITLE: "perc.ui.admin.doctor@Diagnostics & Cleanups",
   DOCTOR_COMMAND_LABEL: "perc.ui.admin.doctor@Command",
-  DOCTOR_COMMAND_DESCRIPTION: "perc.ui.admin.doctor@Command description",
   DOCTOR_RUN_COMMAND: "perc.ui.admin.doctor@Run command",
   DOCTOR_PREVIEW_COMMAND: "perc.ui.admin.doctor@Preview (dry run)",
   DOCTOR_APPLY_COMMAND: "perc.ui.admin.doctor@Confirm & Apply",
@@ -103,8 +102,6 @@ export const ADMIN_MSG = {
   DOCTOR_COL_STATUS: "perc.ui.admin.doctor@Status",
   DOCTOR_COL_ITEM: "perc.ui.admin.doctor@Item",
   DOCTOR_COL_MESSAGE: "perc.ui.admin.doctor@Message",
-  DOCTOR_COL_COMMAND: "perc.ui.admin.doctor@Command",
-  DOCTOR_REPORT_SUMMARY: "perc.ui.admin.doctor@Report summary",
 
   VARIANT_TITLE: "perc.ui.admin.variantmigration@Variant Migration",
   VARIANT_DESCRIPTION:
