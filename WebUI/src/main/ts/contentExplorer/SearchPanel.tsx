@@ -787,6 +787,272 @@ export interface SavedSearchEditCriteriaApi {
   handleEditSave: () => void;
 }
 
+/** Options for {@link useSavedSearchEditCriteria}. */
+export interface SavedSearchEditCriteriaOptions {
+  selectedKey: string;
+  selectedLabel: string;
+  draft: string;
+  advanced: SearchAdvancedCriteria;
+  setDraft: (draft: string) => void;
+  setAdvanced: (advanced: SearchAdvancedCriteria) => void;
+  getSearchDetail: (idOrName: string) => Promise<SearchDef>;
+  updateSavedSearch: (
+    idOrName: string,
+    body: SearchWriteBody,
+  ) => Promise<SearchDef>;
+  onCatalogReload: () => void;
+}
+
+/** Display name for saved-search edit notices: trimmed label, else the key. */
+export function savedSearchDisplayName(
+  label: string | null | undefined,
+  key: string,
+): string {
+  return ((label || key) ?? "").trim() || key;
+}
+
+/**
+ * Stale-load guard (#8264): true once a newer load took the token or the
+ * picker moved off the search this load fetched.
+ */
+export function isStaleSavedSearchEditLoad(
+  seq: number,
+  latestSeq: number,
+  currentSelectedKey: string,
+  fetchedKey: string,
+): boolean {
+  return seq !== latestSeq || currentSelectedKey !== fetchedKey;
+}
+
+/** Save-criteria request prepared from drafts, or the refusal error. */
+export interface SavedSearchEditSavePreparation {
+  fields: SearchFieldSummary[];
+  error: string | null;
+}
+
+/**
+ * Save gate + PUT field builder (#8264): refuses until this selection was
+ * loaded, then merges the visible drafts over the rows carried from that
+ * load so unmodeled server criteria survive the replace.
+ */
+export function prepareSavedSearchEditSave(
+  draft: string,
+  advanced: SearchAdvancedCriteria,
+  loadedKey: string | null,
+  preserved: SearchFieldSummary[],
+  key: string,
+): SavedSearchEditSavePreparation {
+  if (loadedKey !== key) {
+    return {
+      fields: [],
+      error: message(EXPLORER_MSG.SEARCH_SAVED_EDIT_LOAD_FIRST),
+    };
+  }
+  const modeled = buildSavedSearchFields(draft, advanced);
+  // Re-append the rows the form cannot model (carried from this search's
+  // last load) so the PUT replaces nothing it cannot display. Rows
+  // carried from a different selection are never merged here; modeled
+  // drafts win over same-named carried rows and positions are re-indexed
+  // so the server never sees duplicate fieldNames (#8264).
+  const fields = mergeSavedSearchFieldsForPut(
+    modeled,
+    loadedKey === key ? preserved : [],
+  );
+  if (fields.length === 0) {
+    return {
+      fields,
+      error: message(EXPLORER_MSG.SEARCH_SAVED_EDIT_NO_CRITERIA),
+    };
+  }
+  return { fields, error: null };
+}
+
+interface SavedSearchEditRefs {
+  latestRef: { current: SavedSearchEditCriteriaOptions };
+  loadSeqRef: { current: number };
+  preservedRef: { current: SearchFieldSummary[] };
+  loadedKeyRef: { current: string | null };
+}
+
+interface SavedSearchEditSetters {
+  setLoadedKey: (key: string | null) => void;
+  setEditBusy: (busy: boolean) => void;
+  setEditError: (error: string | null) => void;
+  setEditNotice: (notice: string | null) => void;
+}
+
+interface SavedSearchEditLoadContext
+  extends SavedSearchEditRefs,
+    SavedSearchEditSetters {
+  getSearchDetail: (idOrName: string) => Promise<SearchDef>;
+}
+
+/** Hydrate the drafts and loaded-selection baseline from a fresh GET detail. */
+function commitLoadedSavedSearchDetail(
+  detail: SearchDef,
+  key: string,
+  setDraft: (draft: string) => void,
+  setAdvanced: (advanced: SearchAdvancedCriteria) => void,
+  ctx: SavedSearchEditRefs & SavedSearchEditSetters,
+): void {
+  ctx.preservedRef.current = unmodeledSearchFields(detail.fields);
+  ctx.loadedKeyRef.current = key;
+  ctx.setLoadedKey(key);
+  setDraft(queryFromSearchFields(detail.fields));
+  setAdvanced(advancedFromSearchFields(detail.fields));
+  const label = savedSearchDisplayName(detail.label, key);
+  ctx.setEditNotice(
+    message(EXPLORER_MSG.SEARCH_SAVED_EDIT_LOADED).replace(
+      "{name}",
+      () => label,
+    ),
+  );
+}
+
+async function runSavedSearchEditLoad(
+  key: string,
+  seq: number,
+  setDraft: (draft: string) => void,
+  setAdvanced: (advanced: SearchAdvancedCriteria) => void,
+  ctx: SavedSearchEditLoadContext,
+): Promise<void> {
+  try {
+    const detail = await ctx.getSearchDetail(key);
+    // Stale-load guard: a newer load started, or the picker moved on —
+    // landing this detail would hydrate the wrong search (#8264).
+    if (
+      isStaleSavedSearchEditLoad(
+        seq,
+        ctx.loadSeqRef.current,
+        ctx.latestRef.current.selectedKey,
+        key,
+      )
+    ) {
+      return;
+    }
+    commitLoadedSavedSearchDetail(detail, key, setDraft, setAdvanced, ctx);
+  } catch (err: unknown) {
+    // A superseded load reports nothing: the newer load (or the new
+    // selection's cleared state) owns the panel outcome (#8264).
+    if (
+      isStaleSavedSearchEditLoad(
+        seq,
+        ctx.loadSeqRef.current,
+        ctx.latestRef.current.selectedKey,
+        key,
+      )
+    ) {
+      return;
+    }
+    ctx.setEditError(
+      formatApiError(err, message(EXPLORER_MSG.SEARCH_SAVED_EDIT_LOAD_ERROR)),
+    );
+  } finally {
+    // Only the newest load releases the busy flag; a superseded load
+    // must not re-enable the buttons mid-flight (#8264).
+    if (seq === ctx.loadSeqRef.current) {
+      ctx.setEditBusy(false);
+    }
+  }
+}
+
+/**
+ * Stamp a saved PUT's outcome only while the saved selection is still
+ * selected, refreshing the carried baseline from what the server now has.
+ * The PUT already landed server-side on a selection switch, so the catalog
+ * still reloads; only the outcome notice follows the saved selection.
+ */
+function commitSavedSearchEditSuccess(
+  currentSelectedKey: string,
+  key: string,
+  label: string,
+  fields: SearchFieldSummary[],
+  ctx: Pick<SavedSearchEditRefs, "preservedRef"> &
+    Pick<SavedSearchEditSetters, "setEditNotice">,
+): void {
+  if (currentSelectedKey !== key) {
+    return;
+  }
+  // Baseline refresh (#8264): the PUT just superseded the carried rows via
+  // modeled-wins dedupe, so the next save without a reload must carry what
+  // the server now has — not the stale pre-PUT baseline, whose superseded
+  // rows would otherwise resurrect.
+  ctx.preservedRef.current = unmodeledSearchFields(fields);
+  ctx.setEditNotice(
+    message(EXPLORER_MSG.SEARCH_SAVED_EDIT_SAVED).replace(
+      "{name}",
+      () => label,
+    ),
+  );
+}
+
+interface SavedSearchEditSaveContext
+  extends SavedSearchEditRefs,
+    SavedSearchEditSetters {
+  updateSavedSearch: (
+    idOrName: string,
+    body: SearchWriteBody,
+  ) => Promise<SearchDef>;
+  onCatalogReload: () => void;
+}
+
+async function runSavedSearchEditSave(
+  key: string,
+  selectedLabel: string,
+  draft: string,
+  advanced: SearchAdvancedCriteria,
+  ctx: SavedSearchEditSaveContext,
+): Promise<void> {
+  // Clear the previous outcome first: a stale "loaded" notice must not
+  // linger under a fresh error or satisfy a post-save visibility gate.
+  ctx.setEditNotice(null);
+  // Save gate, defense in depth (#8264): the button stays disabled until
+  // this selection's criteria were loaded (see canSaveCriteria), and a
+  // save without a carried baseline would wipe the target search's stored
+  // unmodeled rows under applyFields replace semantics.
+  const prepared = prepareSavedSearchEditSave(
+    draft,
+    advanced,
+    ctx.loadedKeyRef.current,
+    ctx.preservedRef.current,
+    key,
+  );
+  if (prepared.error !== null) {
+    ctx.setEditError(prepared.error);
+    return;
+  }
+  ctx.setEditBusy(true);
+  ctx.setEditError(null);
+  try {
+    // Minimal PUT: omitted label/type/displayFormatId leave the stored
+    // values unchanged (REST updateSearch); fields replaces criteria.
+    // The catalog name key is not renamed on PUT.
+    await ctx.updateSavedSearch(key, { name: key, fields: prepared.fields });
+    // Post-await selection guard (#8264): a picker switch (or delete)
+    // settling mid-PUT must not stamp this save's notice under the new
+    // selection.
+    commitSavedSearchEditSuccess(
+      ctx.latestRef.current.selectedKey,
+      key,
+      savedSearchDisplayName(selectedLabel, key),
+      prepared.fields,
+      ctx,
+    );
+    ctx.onCatalogReload();
+  } catch (err: unknown) {
+    // A save that settles after the picker moved on reports nothing: the
+    // new selection's cleared state owns the panel outcome (#8264).
+    if (ctx.latestRef.current.selectedKey !== key) {
+      return;
+    }
+    ctx.setEditError(
+      formatApiError(err, message(EXPLORER_MSG.SEARCH_SAVED_EDIT_SAVE_ERROR)),
+    );
+  } finally {
+    ctx.setEditBusy(false);
+  }
+}
+
 /**
  * Saved-search criteria edit state machine (#8171 / parent #4530).
  *
@@ -808,20 +1074,9 @@ export interface SavedSearchEditCriteriaApi {
  * moved on, or a newer load started) hydrates nothing. Changing the picker
  * selection clears the carried rows and the edit notice/error.</p>
  */
-export function useSavedSearchEditCriteria(opts: {
-  selectedKey: string;
-  selectedLabel: string;
-  draft: string;
-  advanced: SearchAdvancedCriteria;
-  setDraft: (draft: string) => void;
-  setAdvanced: (advanced: SearchAdvancedCriteria) => void;
-  getSearchDetail: (idOrName: string) => Promise<SearchDef>;
-  updateSavedSearch: (
-    idOrName: string,
-    body: SearchWriteBody,
-  ) => Promise<SearchDef>;
-  onCatalogReload: () => void;
-}): SavedSearchEditCriteriaApi {
+export function useSavedSearchEditCriteria(
+  opts: SavedSearchEditCriteriaOptions,
+): SavedSearchEditCriteriaApi {
   const {
     getSearchDetail,
     updateSavedSearch,
@@ -865,122 +1120,6 @@ export function useSavedSearchEditCriteria(opts: {
     setEditNotice(null);
   }
 
-  async function handleEditLoad(): Promise<void> {
-    const { selectedKey: key, setDraft, setAdvanced } = latestRef.current;
-    if (!key || editBusy) return;
-    const seq = loadSeqRef.current + 1;
-    loadSeqRef.current = seq;
-    setEditBusy(true);
-    setEditError(null);
-    setEditNotice(null);
-    try {
-      const detail = await getSearchDetail(key);
-      // Stale-load guard: a newer load started, or the picker moved on —
-      // landing this detail would hydrate the wrong search (#8264).
-      if (seq !== loadSeqRef.current) return;
-      if (latestRef.current.selectedKey !== key) return;
-      preservedRef.current = unmodeledSearchFields(detail.fields);
-      loadedKeyRef.current = key;
-      setLoadedKey(key);
-      setDraft(queryFromSearchFields(detail.fields));
-      setAdvanced(advancedFromSearchFields(detail.fields));
-      const label = ((detail.label || key) ?? "").trim() || key;
-      setEditNotice(
-        message(EXPLORER_MSG.SEARCH_SAVED_EDIT_LOADED).replace(
-          "{name}",
-          () => label,
-        ),
-      );
-    } catch (err: unknown) {
-      // A superseded load reports nothing: the newer load (or the new
-      // selection's cleared state) owns the panel outcome (#8264).
-      if (seq !== loadSeqRef.current) return;
-      if (latestRef.current.selectedKey !== key) return;
-      setEditError(
-        formatApiError(err, message(EXPLORER_MSG.SEARCH_SAVED_EDIT_LOAD_ERROR)),
-      );
-    } finally {
-      // Only the newest load releases the busy flag; a superseded load
-      // must not re-enable the buttons mid-flight (#8264).
-      if (seq === loadSeqRef.current) {
-        setEditBusy(false);
-      }
-    }
-  }
-
-  async function handleEditSave(): Promise<void> {
-    const {
-      selectedKey: key,
-      selectedLabel,
-      draft,
-      advanced,
-    } = latestRef.current;
-    if (!key || editBusy) return;
-    // Clear the previous outcome first: a stale "loaded" notice must not
-    // linger under a fresh error or satisfy a post-save visibility gate.
-    setEditNotice(null);
-    // Save gate, defense in depth (#8264): the button stays disabled until
-    // this selection's criteria were loaded (see canSaveCriteria), and a
-    // save without a carried baseline would wipe the target search's stored
-    // unmodeled rows under applyFields replace semantics.
-    if (loadedKeyRef.current !== key) {
-      setEditError(message(EXPLORER_MSG.SEARCH_SAVED_EDIT_LOAD_FIRST));
-      return;
-    }
-    const modeled = buildSavedSearchFields(draft, advanced);
-    // Re-append the rows the form cannot model (carried from this search's
-    // last load) so the PUT replaces nothing it cannot display. Rows
-    // carried from a different selection are never merged here; modeled
-    // drafts win over same-named carried rows and positions are re-indexed
-    // so the server never sees duplicate fieldNames (#8264).
-    const fields = mergeSavedSearchFieldsForPut(
-      modeled,
-      loadedKeyRef.current === key ? preservedRef.current : [],
-    );
-    if (fields.length === 0) {
-      setEditError(message(EXPLORER_MSG.SEARCH_SAVED_EDIT_NO_CRITERIA));
-      return;
-    }
-    setEditBusy(true);
-    setEditError(null);
-    try {
-      // Minimal PUT: omitted label/type/displayFormatId leave the stored
-      // values unchanged (REST updateSearch); fields replaces criteria.
-      // The catalog name key is not renamed on PUT.
-      await updateSavedSearch(key, { name: key, fields });
-      const label = (selectedLabel || key).trim() || key;
-      // Post-await selection guard (#8264): a picker switch (or delete)
-      // settling mid-PUT must not stamp this save's notice under the new
-      // selection. The PUT already landed server-side, so the catalog still
-      // reloads; only the outcome notice stays with the saved selection.
-      if (latestRef.current.selectedKey === key) {
-        // Baseline refresh (#8264): the PUT just superseded the carried
-        // rows via modeled-wins dedupe, so the next save without a reload
-        // must carry what the server now has — not the stale pre-PUT
-        // baseline, whose superseded rows would otherwise resurrect.
-        preservedRef.current = unmodeledSearchFields(fields);
-        setEditNotice(
-          message(EXPLORER_MSG.SEARCH_SAVED_EDIT_SAVED).replace(
-            "{name}",
-            () => label,
-          ),
-        );
-      }
-      onCatalogReload();
-    } catch (err: unknown) {
-      // A save that settles after the picker moved on reports nothing: the
-      // new selection's cleared state owns the panel outcome (#8264).
-      if (latestRef.current.selectedKey !== key) {
-        return;
-      }
-      setEditError(
-        formatApiError(err, message(EXPLORER_MSG.SEARCH_SAVED_EDIT_SAVE_ERROR)),
-      );
-    } finally {
-      setEditBusy(false);
-    }
-  }
-
   return {
     editBusy,
     editError,
@@ -988,8 +1127,47 @@ export function useSavedSearchEditCriteria(opts: {
     canSaveCriteria:
       loadedKey != null && loadedKey === latestRef.current.selectedKey,
     clearEditNotice,
-    handleEditLoad: () => void handleEditLoad(),
-    handleEditSave: () => void handleEditSave(),
+    handleEditLoad: () => {
+      const { selectedKey: key, setDraft, setAdvanced } = latestRef.current;
+      if (!key || editBusy) return;
+      const seq = loadSeqRef.current + 1;
+      loadSeqRef.current = seq;
+      setEditBusy(true);
+      setEditError(null);
+      setEditNotice(null);
+      void runSavedSearchEditLoad(key, seq, setDraft, setAdvanced, {
+        latestRef,
+        loadSeqRef,
+        preservedRef,
+        loadedKeyRef,
+        setLoadedKey,
+        setEditBusy,
+        setEditError,
+        setEditNotice,
+        getSearchDetail,
+      });
+    },
+    handleEditSave: () => {
+      const {
+        selectedKey: key,
+        selectedLabel,
+        draft,
+        advanced,
+      } = latestRef.current;
+      if (!key || editBusy) return;
+      void runSavedSearchEditSave(key, selectedLabel, draft, advanced, {
+        latestRef,
+        loadSeqRef,
+        preservedRef,
+        loadedKeyRef,
+        setLoadedKey,
+        setEditBusy,
+        setEditError,
+        setEditNotice,
+        updateSavedSearch,
+        onCatalogReload,
+      });
+    },
   };
 }
 

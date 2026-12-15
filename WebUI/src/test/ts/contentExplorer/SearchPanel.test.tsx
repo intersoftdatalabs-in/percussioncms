@@ -30,9 +30,12 @@ import {
   EMPTY_ADVANCED_CRITERIA,
   isEditCriteriaDisabled,
   isEditSaveDisabled,
+  isStaleSavedSearchEditLoad,
   mergeSavedSearchFieldsForPut,
+  prepareSavedSearchEditSave,
   queryFromSearchFields,
   renameCatalogRow,
+  savedSearchDisplayName,
   SEARCH_FIELD_AUTHOR,
   SEARCH_FIELD_CONTENT_TYPE,
   SEARCH_FIELD_CREATED_DATE,
@@ -2135,6 +2138,137 @@ describe("SearchPanel", () => {
           .getByTestId("search-panel-saved-edit-save")
           .getAttribute("title"),
       ).toBe("Custom URL views cannot be run from the saved-search list");
+    });
+
+    it("savedSearchDisplayName trims the label and falls back to the key", () => {
+      expect(savedSearchDisplayName(" My Pages ", "My Pages")).toBe("My Pages");
+      expect(savedSearchDisplayName("", "My Pages")).toBe("My Pages");
+      expect(savedSearchDisplayName("   ", "My Pages")).toBe("My Pages");
+      expect(savedSearchDisplayName(undefined, "My Pages")).toBe("My Pages");
+      expect(savedSearchDisplayName(null, "My Pages")).toBe("My Pages");
+    });
+
+    it("isStaleSavedSearchEditLoad guards token and selection moves", () => {
+      expect(isStaleSavedSearchEditLoad(2, 2, "My Pages", "My Pages")).toBe(false);
+      expect(isStaleSavedSearchEditLoad(1, 2, "My Pages", "My Pages")).toBe(true);
+      expect(isStaleSavedSearchEditLoad(2, 2, "All Content", "My Pages")).toBe(true);
+    });
+
+    it("prepareSavedSearchEditSave refuses until loaded, merges carried rows, and refuses blank drafts", () => {
+      const carried = [
+        { fieldName: "sys_communityid", operator: "equal", fieldValue: "5" },
+      ];
+      const notLoaded = prepareSavedSearchEditSave(
+        "Welcome",
+        EMPTY_ADVANCED_CRITERIA,
+        null,
+        carried,
+        "My Pages",
+      );
+      expect(notLoaded.error).toBe(
+        "Load the saved search criteria before saving",
+      );
+      expect(notLoaded.fields).toEqual([]);
+      const loaded = prepareSavedSearchEditSave(
+        "Welcome",
+        EMPTY_ADVANCED_CRITERIA,
+        "My Pages",
+        carried,
+        "My Pages",
+      );
+      expect(loaded.error).toBeNull();
+      expect(loaded.fields.map((r) => r.fieldName)).toEqual([
+        SEARCH_FIELD_TITLE,
+        "sys_communityid",
+      ]);
+      const blank = prepareSavedSearchEditSave(
+        "",
+        EMPTY_ADVANCED_CRITERIA,
+        "My Pages",
+        [],
+        "My Pages",
+      );
+      expect(blank.fields).toEqual([]);
+      expect(blank.error).toBe(
+        "Edit the query or filters before saving criteria",
+      );
+      // Carried rows alone still yield a non-empty PUT payload.
+      const carriedOnly = prepareSavedSearchEditSave(
+        "",
+        EMPTY_ADVANCED_CRITERIA,
+        "My Pages",
+        carried,
+        "My Pages",
+      );
+      expect(carriedOnly.error).toBeNull();
+      expect(carriedOnly.fields.map((r) => r.fieldName)).toEqual([
+        "sys_communityid",
+      ]);
+    });
+
+    it("a PUT settling after a picker switch reloads the catalog without stamping the new selection (#8264)", async () => {
+      let resolvePut!: (updated: SearchDef) => void;
+      const updateSavedSearch = vi.fn(
+        () =>
+          new Promise<SearchDef>((resolve) => {
+            resolvePut = resolve;
+          }),
+      );
+      const onCatalogReload = vi.fn();
+      const getSearchDetail = vi.fn().mockResolvedValue({
+        name: "My Pages",
+        label: "My Pages",
+        type: "StandardSearch",
+        fields: [],
+      } as SearchDef);
+      const props = {
+        selectedKey: "My Pages",
+        selectedLabel: "My Pages",
+        draft: "Welcome",
+        advanced: EMPTY_ADVANCED_CRITERIA,
+        setDraft: vi.fn(),
+        setAdvanced: vi.fn(),
+        getSearchDetail,
+        updateSavedSearch,
+        onCatalogReload,
+      };
+      const { result, rerender } = renderHook(
+        (p: typeof props) => useSavedSearchEditCriteria(p),
+        { initialProps: props },
+      );
+      await act(async () => {
+        result.current.handleEditLoad();
+      });
+      await waitFor(() => {
+        expect(result.current.canSaveCriteria).toBe(true);
+      });
+      act(() => {
+        result.current.handleEditSave();
+      });
+      await waitFor(() => {
+        expect(updateSavedSearch).toHaveBeenCalledTimes(1);
+      });
+      expect(result.current.editBusy).toBe(true);
+      rerender({
+        ...props,
+        selectedKey: "All Content",
+        selectedLabel: "All Content",
+      });
+      await act(async () => {
+        resolvePut({
+          name: "My Pages",
+          label: "My Pages",
+          type: "StandardSearch",
+          fields: [],
+        } as SearchDef);
+        await Promise.resolve();
+      });
+      await waitFor(() => {
+        expect(result.current.editBusy).toBe(false);
+      });
+      expect(onCatalogReload).toHaveBeenCalledTimes(1);
+      expect(result.current.editNotice).toBeNull();
+      expect(result.current.editError).toBeNull();
     });
 
     it("hook-level save without a prior load refuses with LOAD_FIRST (#8280)", () => {
