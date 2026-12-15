@@ -75,18 +75,31 @@ public class PSFixWidgetVisibility extends PSFixDBBase implements IPSFix {
                 String prefix = results.getString("PREFIX");
                 String label = results.getString("LABEL");
                 String widgetName = (prefix + label).toLowerCase(Locale.ROOT);
-                candidateCount++;
                 logInfo(LOGSTRING, "Widget Found:  " + widgetName);
+                if (preview) {
+                    String previewQuery = "SELECT CONTENTTYPENAME FROM {schema}.CONTENTTYPES"
+                            + " WHERE LOWER(CONTENTTYPENAME) = ? " + " and HIDEFROMMENU = 0";
+                    try (PreparedStatement ps2 =
+                            dbConnection.prepareStatement(
+                                    new PSStringTemplate(previewQuery).expand(m_defDict))) {
+                        ps2.setString(1, widgetName);
+                        try (ResultSet matches = ps2.executeQuery()) {
+                            while (matches.next()) {
+                                candidateCount++;
+                                logPreview(widgetName,
+                                        "Would set HIDEFROMMENU = 1 for custom widget content type '"
+                                                + matches.getString(1) + "'");
+                            }
+                        }
+                    }
+                    continue;
+                }
                 String query = "UPDATE  {schema}.CONTENTTYPES  SET HIDEFROMMENU = 1"
                         + " WHERE LOWER(CONTENTTYPENAME) = ? " + " and HIDEFROMMENU = 0";
 
                 logInfo(LOGSTRING, "Query:  " + query);
                 logInfo(LOGSTRING, "Param:  " + widgetName);
-                if (preview) {
-                    logPreview(widgetName,
-                            "Would set HIDEFROMMENU = 1 for custom widget content type '" + widgetName + "'");
-                    continue;
-                }
+                candidateCount++;
                 PSStringTemplate ms_updateContentType = new PSStringTemplate(query);
                 try (PreparedStatement ps2 =
                         dbConnection.prepareStatement(ms_updateContentType.expand(m_defDict))) {

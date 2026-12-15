@@ -78,11 +78,11 @@ class PSRxFixPreviewNoWriteTest {
           "CREATE TABLE PSX_WIDGETBUILDERDEFINITION (PREFIX VARCHAR(64), LABEL VARCHAR(128))");
       s.execute(
           "INSERT INTO PSX_WIDGETBUILDERDEFINITION (PREFIX, LABEL) VALUES ('sys_',"
-              + " 'CustomWidget')");
+              + " 'CustomWidget'), ('sys_', 'AlreadyHidden')");
       s.execute("CREATE TABLE CONTENTTYPES (CONTENTTYPENAME VARCHAR(128), HIDEFROMMENU INT)");
       s.execute(
           "INSERT INTO CONTENTTYPES (CONTENTTYPENAME, HIDEFROMMENU) VALUES"
-              + " ('sys_customwidget', 0)");
+              + " ('sys_customwidget', 0), ('sys_alreadyhidden', 1)");
     }
     connectionOverride =
         RxFixPreviewTestSupport.installConnectionHelper(
@@ -139,6 +139,7 @@ class PSRxFixPreviewNoWriteTest {
     fix.fix(true);
 
     assertEquals(0, hideFromMenu("sys_customwidget"));
+    assertEquals(1, hideFromMenu("sys_alreadyhidden"));
     assertFalse(fix.removeStartupOnSuccess());
     List<PSFixResult> results = fix.getResults();
     assertTrue(
@@ -152,6 +153,13 @@ class PSRxFixPreviewNoWriteTest {
                         && "sys_customwidget".equals(r.getId())),
         "preview row should identify the custom widget content type");
     assertFalse(
+        results.stream()
+            .anyMatch(
+                r ->
+                    r.getStatus() == PSFixResult.Status.PREVIEW
+                        && "sys_alreadyhidden".equals(r.getId())),
+        "already-hidden widgets must not be reported as would-update candidates");
+    assertFalse(
         results.stream().anyMatch(r -> r.getStatus() == PSFixResult.Status.SUCCESS),
         "preview must not report SUCCESS");
     assertTrue(writes.isEmpty(), () -> "preview executed write SQL: " + writes);
@@ -163,6 +171,7 @@ class PSRxFixPreviewNoWriteTest {
     fix.fix(false);
 
     assertEquals(1, hideFromMenu("sys_customwidget"));
+    assertEquals(1, hideFromMenu("sys_alreadyhidden"));
     assertTrue(
         fix.getResults().stream().anyMatch(r -> r.getStatus() == PSFixResult.Status.SUCCESS));
     assertTrue(fix.removeStartupOnSuccess());

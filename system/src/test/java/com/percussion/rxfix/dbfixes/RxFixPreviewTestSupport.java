@@ -27,6 +27,7 @@ import java.lang.reflect.InvocationHandler;
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
 import java.lang.reflect.Proxy;
+import java.sql.CallableStatement;
 import java.sql.Connection;
 import java.sql.DriverManager;
 import java.sql.PreparedStatement;
@@ -155,14 +156,14 @@ final class RxFixPreviewTestSupport {
               && args.length > 0
               && args[0] instanceof String sql) {
             PreparedStatement ps = (PreparedStatement) invokeDelegate(delegate, method, args);
-            return wrapPreparedStatement(ps, sql, writes);
+            return wrapPreparedStatement(ps, PreparedStatement.class, sql, writes);
           }
           if ("prepareCall".equals(name)
               && args != null
               && args.length > 0
               && args[0] instanceof String sql) {
-            PreparedStatement ps = (PreparedStatement) invokeDelegate(delegate, method, args);
-            return wrapPreparedStatement(ps, sql, writes);
+            CallableStatement cs = (CallableStatement) invokeDelegate(delegate, method, args);
+            return wrapPreparedStatement(cs, CallableStatement.class, sql, writes);
           }
           if ("createStatement".equals(name)) {
             Statement st = (Statement) invokeDelegate(delegate, method, args);
@@ -175,8 +176,8 @@ final class RxFixPreviewTestSupport {
             Connection.class.getClassLoader(), new Class<?>[] {Connection.class}, handler);
   }
 
-  private static PreparedStatement wrapPreparedStatement(
-      PreparedStatement delegate, String sql, List<String> writes) {
+  private static <T extends PreparedStatement> T wrapPreparedStatement(
+      T delegate, Class<T> iface, String sql, List<String> writes) {
     InvocationHandler handler =
         (proxy, method, args) -> {
           if (method.getName().startsWith("execute") && isWriteSql(sql)) {
@@ -184,11 +185,9 @@ final class RxFixPreviewTestSupport {
           }
           return invokeDelegate(delegate, method, args);
         };
-    return (PreparedStatement)
+    return iface.cast(
         Proxy.newProxyInstance(
-            PreparedStatement.class.getClassLoader(),
-            new Class<?>[] {PreparedStatement.class},
-            handler);
+            iface.getClassLoader(), new Class<?>[] {iface}, handler));
   }
 
   private static Statement wrapStatement(Statement delegate, List<String> writes) {
