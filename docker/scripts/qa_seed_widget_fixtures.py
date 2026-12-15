@@ -60,9 +60,9 @@ CONTAINER_STAGE_DIR = PurePosixPath("/tmp/qa-seed-widget-fixtures")
 #: In-cell DTS HTTPS port (``https.port`` in ``perc-catalina.properties``).
 DTS_HTTPS_PORT_DEFAULT = 8443
 
-#: Shipped deliverymanager login (``dts-realm.properties`` / packaged
-#: ``tomcat-users.xml``). The *password* is provisioned per run — see
-#: :func:`resolve_delivery_password`.
+#: Shipped deliverymanager login (packaged ``tomcat-users.xml``; the legacy
+#: jetty9x ``dts-realm.properties`` ships locked with no entry, #8220).
+#: The *password* is provisioned per run — see :func:`resolve_delivery_password`.
 DELIVERY_USER_DEFAULT = "ps_manager"
 
 #: Name of the env var carrying an operator-chosen deliverymanager

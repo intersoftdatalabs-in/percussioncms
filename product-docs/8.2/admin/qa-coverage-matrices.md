@@ -421,7 +421,10 @@ forms summaries leg skips without the DTS HTTPS origin or the delivery
 credential, and the index spec still verifies the whole family — every
 dynamic widget names a service with an interaction case, every service
 has a proving artifact, and this page still pins the same suites and
-counts.
+counts. No default delivery credential is committed anywhere: the
+`jetty9x` realm ships locked (#8220) and the matrix helpers send empty
+credentials without `DTS_DELIVERY_USER` / `DTS_DELIVERY_PASSWORD`, so
+unprovisioned runs skip by name instead of failing.
 
 If a fixture step stops reproducing the matrices, file it against the
 coverage epic so the rebuild path stays honest.
