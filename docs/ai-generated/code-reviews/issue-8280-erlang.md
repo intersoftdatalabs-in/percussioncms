@@ -1,6 +1,6 @@
 # Pre-push local code review — issue #8280
 
-Branch: `fix/issue-8280-saved-search-edit-polish` (final head `842f8a7b02`)
+Branch: `fix/issue-8280-saved-search-edit-polish` (final reviewed head `811c65075f`)
 
 ## Static gate (mkd-code-review --machine-only, advisory)
 
@@ -12,7 +12,7 @@ Machine analysis found **0** finding(s), **0** blocking bug(s). LLM skipped (mac
 
 - Base: origin/main
 - Head: HEAD
-- Files: 3 analyzed
+- Files: 5 analyzed
 - Persona: erlang 0.1.1
 - Persona source: ~/.local/share/mkd/agents/erlang
 
@@ -31,12 +31,17 @@ _No issues._
 
 ### LLM review (agy / gemini-pro-orchestrator-neon)
 
-Reviewed `git diff origin/main...HEAD` (commits `6f39f7410b` and `842f8a7b02`) across:
-- [SearchPanel.tsx](file://~/.opencode/worktrees/intersoft-workspace-percussioncms/night-lane-b/WebUI/src/main/ts/contentExplorer/SearchPanel.tsx#L1662-L1706) & [SearchPanel.tsx](file://~/.opencode/worktrees/intersoft-workspace-percussioncms/night-lane-b/WebUI/src/main/ts/contentExplorer/SearchPanel.tsx#L2109-L2294)
-- [SearchPanel.test.tsx](file://~/.opencode/worktrees/intersoft-workspace-percussioncms/night-lane-b/WebUI/src/test/ts/contentExplorer/SearchPanel.test.tsx#L2129-L2275)
-- [explorer-saved-search-manage.spec.js](file://~/.opencode/worktrees/intersoft-workspace-percussioncms/night-lane-b/modules/perc-qa-automation/frontend/tests/explorer-saved-search-manage.spec.js#L498-L547)
+**Verdict:** no actionable regressions.
 
-Verified locally with `npx tsc --noEmit` (clean) and `npx vitest run src/test/ts/contentExplorer/SearchPanel.test.tsx` (101/101 passed).
+Reviewed `git diff origin/main...HEAD` (`6f39f7410b..811c65075f`, 5 files) against repo `AGENTS.md` and `WebUI/AGENTS.md`, and verified locally with `npx tsc --noEmit` (clean) and `npx vitest run src/test/ts/contentExplorer/SearchPanel.test.tsx` (101/101 passed).
 
-**Result:** no actionable regressions.
-Confirmed `SavedSearchPicker` has only the single updated call site in [SearchPanel.tsx](file://~/.opencode/worktrees/intersoft-workspace-percussioncms/night-lane-b/WebUI/src/main/ts/contentExplorer/SearchPanel.tsx#L1673); verdict remains **no actionable regressions**.
+### Findings
+
+- **[NON-BLOCKING]** issue-8280-erlang.md records an earlier head (`842f8a7b02`, 3 files) prior to commit `811c65075f` (`product-docs/8.2/admin/content-explorer.md`) and uses worktree-absolute links instead of repo-relative paths. (Addressed in this refreshed report.)
+
+### Checked & Clean
+
+- `WebUI/src/main/ts/contentExplorer/SearchPanel.tsx`: `editControlsBusy` cleanly unifies `edit.editBusy || manage.manageBusy` across picker, manage, edit, and save controls; `editSaveNeedsLoad` accurately guards the load-first tooltip without overriding custom-view tooltips or flickering while busy; `SavedSearchPicker` has only this single internal call site.
+- `WebUI/src/test/ts/contentExplorer/SearchPanel.test.tsx`: behavioral unit tests cover custom-view tooltips, hook-level `LOAD_FIRST` refusal, load-first-to-save tooltip transition, and full `false -> true -> false` manage-busy cross-locking of Edit, Save, and picker controls.
+- `modules/perc-qa-automation/frontend/tests/explorer-saved-search-manage.spec.js`: moving the `PUT` seed inside `try` guarantees `finally` cleanup on seed failure, and the assertion message parenthesis typo is fixed.
+- `product-docs/8.2/admin/content-explorer.md`: product documentation accurately reflects the new save-criteria gate, load-first tooltip, and rename/delete cross-lock.
