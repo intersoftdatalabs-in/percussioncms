@@ -7,6 +7,7 @@ import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/re
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { SessionRedirectError } from "../../../main/ts/api/client";
 import * as systemDefApi from "../../../main/ts/api/developer/systemDefApi";
+import * as fieldRulesApi from "../../../main/ts/api/developer/contentTypeFieldRules";
 import { DEV_MSG } from "../../../main/ts/developer/messages";
 import { SystemDefPanel } from "../../../main/ts/developer/SystemDefPanel";
 
@@ -40,6 +41,32 @@ const replaceSsMock = vi.mocked(systemDefApi.replaceSystemDefStylesheets);
 const getAfMock = vi.mocked(systemDefApi.getSystemDefApplicationFlow);
 const replaceAfMock = vi.mocked(systemDefApi.replaceSystemDefApplicationFlow);
 
+vi.mock("../../../main/ts/api/developer/contentTypeFieldRules", async (importOriginal) => {
+  const actual =
+    await importOriginal<typeof import("../../../main/ts/api/developer/contentTypeFieldRules")>();
+  return {
+    ...actual,
+    getSystemDefFieldRuleExpressions: vi.fn(),
+    replaceSystemDefFieldRuleExpressions: vi.fn(),
+  };
+});
+
+const getFieldRulesMock = vi.mocked(fieldRulesApi.getSystemDefFieldRuleExpressions);
+const replaceFieldRulesMock = vi.mocked(fieldRulesApi.replaceSystemDefFieldRuleExpressions);
+
+const sampleFieldRules = {
+  fieldName: "sys_title",
+  validation: [
+    { type: "conditional", conditionals: [{ variable: "sys_title", operator: "<>", value: "orig" }] },
+  ],
+  visibility: [],
+  inputTranslation: [],
+  outputTranslation: [],
+  applyWhen: [],
+  applyWhenIfFieldEmpty: false,
+  readOnlyRules: [],
+};
+
 const sampleDetail = {
   fieldCount: 1,
   cacheTimeoutMinutes: 15,
@@ -71,6 +98,10 @@ describe("SystemDefPanel", () => {
     replaceSsMock.mockReset();
     getAfMock.mockReset();
     replaceAfMock.mockReset();
+    getFieldRulesMock.mockReset();
+    getFieldRulesMock.mockResolvedValue(sampleFieldRules);
+    replaceFieldRulesMock.mockReset();
+    replaceFieldRulesMock.mockResolvedValue(sampleFieldRules);
     getCpMock.mockResolvedValue({
       fieldName: "sys_title",
       control: "sys_EditBox",
@@ -138,6 +169,72 @@ describe("SystemDefPanel", () => {
     await waitFor(() => {
       expect(screen.getByTestId("developer-sys-empty")).toBeTruthy();
     });
+  });
+
+  it("loads and saves per-field rule expressions", async () => {
+    getMock.mockResolvedValue(sampleDetail);
+    render(<SystemDefPanel />);
+    await waitFor(() => {
+      expect((screen.getByTestId("developer-sys-fr-validation") as HTMLTextAreaElement).value).toBe(
+        "sys_title <> orig",
+      );
+    });
+    expect(getFieldRulesMock).toHaveBeenCalledWith("sys_title");
+    const save = screen.getByTestId("developer-sys-fr-save") as HTMLButtonElement;
+    expect(save.disabled).toBe(true);
+
+    fireEvent.change(screen.getByTestId("developer-sys-fr-validation"), {
+      target: { value: 'sys_title <> "changed"' },
+    });
+    await waitFor(() => {
+      expect(
+        (screen.getByTestId("developer-sys-fr-save") as HTMLButtonElement).disabled,
+      ).toBe(false);
+    });
+    fireEvent.click(screen.getByTestId("developer-sys-fr-save"));
+    await waitFor(() => {
+      expect(replaceFieldRulesMock).toHaveBeenCalledWith(
+        "sys_title",
+        expect.objectContaining({
+          validation: [
+            {
+              type: "conditional",
+              conditionals: [{ variable: "sys_title", operator: "<>", value: "changed" }],
+            },
+          ],
+        }),
+      );
+    });
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-sys-notice").textContent).toBe(
+        DEV_MSG.SYS_FIELD_RULES_SAVED,
+      );
+    });
+  });
+
+  it("disables field rule editing while busy", async () => {
+    let resolveUpdate: (value: typeof sampleDetail) => void = () => undefined;
+    updateMock.mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          resolveUpdate = resolve;
+        }),
+    );
+    getMock.mockResolvedValue(sampleDetail);
+    render(<SystemDefPanel />);
+    await waitFor(() => {
+      expect((screen.getByTestId("developer-sys-fr-validation") as HTMLTextAreaElement).value).toBe(
+        "sys_title <> orig",
+      );
+    });
+    fireEvent.click(screen.getByTestId("developer-sys-searchable"));
+    fireEvent.click(screen.getByTestId("developer-sys-save"));
+    await waitFor(() => {
+      expect((screen.getByTestId("developer-sys-fr-validation") as HTMLTextAreaElement).disabled).toBe(
+        true,
+      );
+    });
+    resolveUpdate({ ...sampleDetail, designGaps: [] });
   });
 
   it("shows session-redirect message via panelErrMsg", async () => {

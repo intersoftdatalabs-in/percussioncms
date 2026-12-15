@@ -29,6 +29,7 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import com.percussion.rest.contenttypes.ContentTypeControlProperty;
+import com.percussion.rest.contenttypes.ContentTypeFieldRuleExpressions;
 import jakarta.ws.rs.WebApplicationException;
 import jakarta.ws.rs.core.Response;
 import jakarta.ws.rs.core.UriInfo;
@@ -654,5 +655,142 @@ public class SharedFieldsResourceTest {
         assertThrows(WebApplicationException.class, () -> resource.getFieldUsage("shared", "rx_note"));
     assertEquals(500, ex.getResponse().getStatus());
     assertSame(boom, ex.getCause());
+  }
+
+  @Test
+  public void getFieldRuleExpressionsDelegatesToAdaptor() {
+    ContentTypeFieldRuleExpressions envelope = emptyRuleExpressionsBody();
+    envelope.setFieldName("rx_note");
+    when(adaptor.getFieldRuleExpressions(any(), eq("shared"), eq("rx_note")))
+        .thenReturn(envelope);
+
+    ContentTypeFieldRuleExpressions out =
+        resource.getFieldRuleExpressions("shared", "rx_note");
+    assertEquals("rx_note", out.getFieldName());
+    verify(adaptor).getFieldRuleExpressions(any(), eq("shared"), eq("rx_note"));
+  }
+
+  @Test
+  public void getFieldRuleExpressionsGroupNotFoundIs404() {
+    when(adaptor.getFieldRuleExpressions(any(), eq("missing"), eq("rx_note"))).thenReturn(null);
+    WebApplicationException ex =
+        assertThrows(
+            WebApplicationException.class,
+            () -> resource.getFieldRuleExpressions("missing", "rx_note"));
+    assertEquals(404, ex.getResponse().getStatus());
+    assertEquals("Shared field group not found", ex.getMessage());
+  }
+
+  @Test
+  public void getFieldRuleExpressionsFieldNotFoundIs404() {
+    when(adaptor.getFieldRuleExpressions(any(), eq("shared"), eq("nope")))
+        .thenThrow(new SharedFieldNotFoundException("Shared field not found"));
+    WebApplicationException ex =
+        assertThrows(
+            WebApplicationException.class,
+            () -> resource.getFieldRuleExpressions("shared", "nope"));
+    assertEquals(404, ex.getResponse().getStatus());
+  }
+
+  @Test
+  public void replaceFieldRuleExpressionsDelegatesToAdaptor() {
+    ContentTypeFieldRuleExpressions body = emptyRuleExpressionsBody();
+    body.setFieldName("rx_note");
+    when(adaptor.replaceFieldRuleExpressions(any(), eq("shared"), eq("rx_note"), any()))
+        .thenReturn(body);
+
+    ContentTypeFieldRuleExpressions out =
+        resource.replaceFieldRuleExpressions("shared", "rx_note", body);
+    assertEquals("rx_note", out.getFieldName());
+    verify(adaptor).replaceFieldRuleExpressions(any(), eq("shared"), eq("rx_note"), eq(body));
+  }
+
+  @Test
+  public void replaceFieldRuleExpressionsRequiresLists() {
+    WebApplicationException ex =
+        assertThrows(
+            WebApplicationException.class,
+            () ->
+                resource.replaceFieldRuleExpressions(
+                    "shared", "rx_note", new ContentTypeFieldRuleExpressions()));
+    assertEquals(400, ex.getResponse().getStatus());
+  }
+
+  @Test
+  public void replaceFieldRuleExpressionsNullBodyIs400() {
+    WebApplicationException ex =
+        assertThrows(
+            WebApplicationException.class,
+            () -> resource.replaceFieldRuleExpressions("shared", "rx_note", null));
+    assertEquals(400, ex.getResponse().getStatus());
+  }
+
+  @Test
+  public void replaceFieldRuleExpressionsGroupNotFoundIs404() {
+    ContentTypeFieldRuleExpressions body = emptyRuleExpressionsBody();
+    when(adaptor.replaceFieldRuleExpressions(any(), eq("missing"), eq("rx_note"), any()))
+        .thenReturn(null);
+    WebApplicationException ex =
+        assertThrows(
+            WebApplicationException.class,
+            () -> resource.replaceFieldRuleExpressions("missing", "rx_note", body));
+    assertEquals(404, ex.getResponse().getStatus());
+  }
+
+  @Test
+  public void replaceFieldRuleExpressionsFieldNotFoundIs404() {
+    ContentTypeFieldRuleExpressions body = emptyRuleExpressionsBody();
+    when(adaptor.replaceFieldRuleExpressions(any(), eq("shared"), eq("nope"), any()))
+        .thenThrow(new SharedFieldNotFoundException("Shared field not found"));
+    WebApplicationException ex =
+        assertThrows(
+            WebApplicationException.class,
+            () -> resource.replaceFieldRuleExpressions("shared", "nope", body));
+    assertEquals(404, ex.getResponse().getStatus());
+  }
+
+  @Test
+  public void replaceFieldRuleExpressionsInvalidRuleIs400() {
+    ContentTypeFieldRuleExpressions body = emptyRuleExpressionsBody();
+    when(adaptor.replaceFieldRuleExpressions(any(), eq("shared"), eq("rx_note"), any()))
+        .thenThrow(new IllegalArgumentException("readOnlyRules[0] type=reference is not allowed"));
+    WebApplicationException ex =
+        assertThrows(
+            WebApplicationException.class,
+            () -> resource.replaceFieldRuleExpressions("shared", "rx_note", body));
+    assertEquals(400, ex.getResponse().getStatus());
+  }
+
+  @Test
+  public void replaceFieldRuleExpressionsLockConflictIs409() {
+    ContentTypeFieldRuleExpressions body = emptyRuleExpressionsBody();
+    when(adaptor.replaceFieldRuleExpressions(any(), eq("shared"), eq("rx_note"), any()))
+        .thenThrow(new SharedFieldDesignLockException("locked by other"));
+    WebApplicationException ex =
+        assertThrows(
+            WebApplicationException.class,
+            () -> resource.replaceFieldRuleExpressions("shared", "rx_note", body));
+    assertEquals(409, ex.getResponse().getStatus());
+  }
+
+  @Test
+  public void replaceFieldRuleExpressionsForbiddenWhenNotAdmin() {
+    ContentTypeFieldRuleExpressions body = emptyRuleExpressionsBody();
+    when(adaptor.replaceFieldRuleExpressions(any(), eq("shared"), eq("rx_note"), any()))
+        .thenThrow(new WebApplicationException("Admin role required", 403));
+    WebApplicationException ex =
+        assertThrows(
+            WebApplicationException.class,
+            () -> resource.replaceFieldRuleExpressions("shared", "rx_note", body));
+    assertEquals(403, ex.getResponse().getStatus());
+  }
+
+  private static ContentTypeFieldRuleExpressions emptyRuleExpressionsBody() {
+    ContentTypeFieldRuleExpressions body = new ContentTypeFieldRuleExpressions();
+    body.setValidation(List.of());
+    body.setVisibility(List.of());
+    body.setInputTranslation(List.of());
+    body.setOutputTranslation(List.of());
+    return body;
   }
 }

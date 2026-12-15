@@ -63,6 +63,10 @@ import {
   controlPropertiesEqual,
   toControlPropertyPayload,
 } from "./contentTypeControlProperties";
+import {
+  ContentTypeFieldRulesSection,
+  type ContentTypeFieldRulesHandle,
+} from "./ContentTypeFieldRulesSection";
 import { panelErrMsg } from "./errors";
 import { DEV_MSG } from "./messages";
 
@@ -209,6 +213,8 @@ export function SystemDefPanel(): React.ReactElement {
   const [afError, setAfError] = useState<string | null>(null);
   const [afNewHandler, setAfNewHandler] = useState("");
   const [afNewHref, setAfNewHref] = useState("../sys_cx/mainpage.html");
+  const [fieldRulesDirty, setFieldRulesDirty] = useState(false);
+  const fieldRulesRef = useRef<ContentTypeFieldRulesHandle | null>(null);
   const inflight = useRef(false);
 
   function applyDetail(d: SystemDefDetail): void {
@@ -365,6 +371,7 @@ export function SystemDefPanel(): React.ReactElement {
   const controlPropsDirty = !controlPropertiesEqual(controlProps, controlPropsInitial);
   const canSaveControl =
     !busy && !controlPropsLoading && !!selectedFieldName && controlPropsDirty;
+  const canSaveFieldRules = !busy && fieldRulesDirty;
   const ssDirty =
     ssHandlers.length !== ssInitial.length ||
     ssHandlers.some((h) => {
@@ -524,6 +531,23 @@ export function SystemDefPanel(): React.ReactElement {
       setWriteError(
         panelErrMsg(err, writeFallback(err, false, false, DEV_MSG.SYS_CONTROL_PROPS_SAVE_ERROR)),
       );
+    } finally {
+      inflight.current = false;
+      setBusy(false);
+    }
+  }
+
+  async function handleSaveFieldRules(): Promise<void> {
+    if (!fieldRulesDirty || inflight.current) return;
+    inflight.current = true;
+    setBusy(true);
+    setWriteError(null);
+    setNotice(null);
+    try {
+      await fieldRulesRef.current?.save();
+      setNotice(DEV_MSG.SYS_FIELD_RULES_SAVED);
+    } catch (err: unknown) {
+      setWriteError(panelErrMsg(err, DEV_MSG.SYS_FIELD_RULES_SAVE_ERROR));
     } finally {
       inflight.current = false;
       setBusy(false);
@@ -1164,6 +1188,47 @@ export function SystemDefPanel(): React.ReactElement {
             {DEV_MSG.SYS_CONTROL_PROPS_ADD}
           </button>
         </div>
+      </section>
+
+      <section
+        data-testid="developer-sys-field-rules"
+        style={{
+          marginTop: "16px",
+          padding: "12px",
+          border: `1px solid ${catalogColors.headerBorder}`,
+          borderRadius: "4px",
+        }}
+      >
+        <ContentTypeFieldRulesSection
+          ref={fieldRulesRef}
+          target="systemDef"
+          idOrName=""
+          fields={fields}
+          canEdit={!busy}
+          onDirtyChange={setFieldRulesDirty}
+          testIdPrefix="developer-sys-fr"
+          sectionTestId="developer-sys-field-rule-expressions"
+          hint={DEV_MSG.SYS_FIELD_RULES_HINT}
+          headerAction={
+            <button
+              type="button"
+              data-testid="developer-sys-fr-save"
+              aria-label={DEV_MSG.SYS_FIELD_RULES_SAVE}
+              disabled={!canSaveFieldRules}
+              onClick={() => void handleSaveFieldRules()}
+              style={{
+                padding: "8px 16px",
+                background: canSaveFieldRules ? catalogColors.accent : catalogColors.disabled,
+                color: "#fff",
+                border: "none",
+                borderRadius: "4px",
+                cursor: canSaveFieldRules ? "pointer" : "not-allowed",
+              }}
+            >
+              {DEV_MSG.SYS_FIELD_RULES_SAVE}
+            </button>
+          }
+        />
       </section>
 
       <section

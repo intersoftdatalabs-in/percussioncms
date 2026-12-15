@@ -17,6 +17,7 @@
 
 package com.percussion.rest.sharedfields;
 
+import com.percussion.rest.contenttypes.ContentTypeFieldRuleExpressions;
 import java.net.URI;
 import java.util.List;
 
@@ -133,6 +134,35 @@ public interface ISharedFieldsAdaptor {
    */
   SharedFieldControlProperties replaceFieldControlProperties(
       URI baseUri, String idOrName, String fieldName, SharedFieldControlProperties body);
+
+  /**
+   * Load field-level validation, visibility, translation, apply-when, and read-only (editability)
+   * expressions for one shared field (CD-15, shared rule DTO with content types). Admin only. No
+   * design lock is required.
+   *
+   * @return envelope, or {@code null} when the group is not found / unsafe name
+   * @throws jakarta.ws.rs.WebApplicationException {@code 403} when the caller is not Admin; {@code
+   *     404} when the field is unknown
+   */
+  ContentTypeFieldRuleExpressions getFieldRuleExpressions(
+      URI baseUri, String idOrName, String fieldName);
+
+  /**
+   * Replace field-level validation, visibility, translation, apply-when, and read-only
+   * (editability) expressions for one shared field. Admin only. Acquires the shared-def design lock
+   * for this request and releases it on save. {@code validation}, {@code visibility}, {@code
+   * inputTranslation}, and {@code outputTranslation} are required (empty clears). {@code applyWhen}
+   * and {@code readOnlyRules} are optional: empty clears, omit preserves.
+   *
+   * @return persisted envelope, or {@code null} when the group is not found / unsafe name
+   * @throws SharedFieldNotFoundException when the field does not exist
+   * @throws IllegalArgumentException when a path name is blank, required lists are missing, or a
+   *     rule is invalid
+   * @throws jakarta.ws.rs.WebApplicationException {@code 403} when the caller is not Admin
+   * @throws SharedFieldDesignLockException when the shared def is locked by another user
+   */
+  ContentTypeFieldRuleExpressions replaceFieldRuleExpressions(
+      URI baseUri, String idOrName, String fieldName, ContentTypeFieldRuleExpressions body);
 
   /**
    * Where-used list for one shared field: every content type that includes the field. Admin only.

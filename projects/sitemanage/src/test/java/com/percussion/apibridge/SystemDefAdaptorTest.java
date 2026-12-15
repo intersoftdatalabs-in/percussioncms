@@ -62,6 +62,11 @@ import com.percussion.design.objectstore.PSUrlRequest;
 import com.percussion.rest.contenttypes.ContentTypeChoiceCatalog;
 import com.percussion.rest.contenttypes.ContentTypeChoiceEntry;
 import com.percussion.rest.contenttypes.ContentTypeControlProperty;
+import com.percussion.rest.contenttypes.ContentTypeFieldConditional;
+import com.percussion.rest.contenttypes.ContentTypeFieldRule;
+import com.percussion.rest.contenttypes.ContentTypeFieldRuleExpressions;
+import com.percussion.rest.contenttypes.ContentTypeItemExit;
+import com.percussion.rest.contenttypes.ContentTypeItemExitParam;
 import com.percussion.rest.systemdef.SystemDefApplicationFlow;
 import com.percussion.rest.systemdef.SystemDefCommandHandlerRedirect;
 import com.percussion.rest.systemdef.SystemDefCommandHandlerStylesheet;
@@ -1022,6 +1027,247 @@ class SystemDefAdaptorTest {
             IllegalArgumentException.class,
             () -> adaptor.replaceFieldControlProperties(null, "  ", body));
     assertTrue(blank.getMessage().contains("name is required"));
+  }
+
+  @Test
+  void getFieldRuleExpressions_mapsRulesAndReadOnly() throws Exception {
+    IPSContentDesignWs designWs = mock(IPSContentDesignWs.class);
+    PSContentEditorSystemDef def = defWithControlAndChoices("sys_title");
+    when(designWs.loadContentEditorSystemDef(true, true, "test-session", "Admin")).thenReturn(def);
+    when(designWs.loadContentEditorSystemDef(false, false, "test-session", "Admin")).thenReturn(def);
+    SystemDefAdaptor adaptor = new SystemDefAdaptor(designWs, () -> true);
+
+    adaptor.replaceFieldRuleExpressions(null, "sys_title", fullRuleBody("sys_title"));
+
+    ContentTypeFieldRuleExpressions out = adaptor.getFieldRuleExpressions(null, "sys_title");
+    assertEquals("sys_title", out.getFieldName());
+    assertEquals(1, out.getValidation().size());
+    assertEquals("sys_title", out.getValidation().get(0).getConditionals().get(0).getVariable());
+    assertEquals(1, out.getVisibility().size());
+    assertEquals(1, out.getInputTranslation().size());
+    assertEquals(1, out.getOutputTranslation().size());
+    assertEquals(1, out.getApplyWhen().size());
+    assertEquals(Boolean.TRUE, out.getApplyWhenIfFieldEmpty());
+    assertEquals(1, out.getReadOnlyRules().size());
+    assertEquals(
+        "sys_workflowid", out.getReadOnlyRules().get(0).getConditionals().get(0).getVariable());
+    assertTrue(out.getValidationExpression().contains("sys_title"));
+    assertTrue(out.getReadOnlyRulesExpression().contains("sys_workflowid"));
+  }
+
+  @Test
+  void replaceFieldRuleExpressions_persistsAndReleasesLock() throws Exception {
+    IPSContentDesignWs designWs = mock(IPSContentDesignWs.class);
+    PSContentEditorSystemDef def = defWithControlAndChoices("sys_title");
+    when(designWs.loadContentEditorSystemDef(true, true, "test-session", "Admin")).thenReturn(def);
+    SystemDefAdaptor adaptor = new SystemDefAdaptor(designWs, () -> true);
+
+    ContentTypeFieldRuleExpressions out =
+        adaptor.replaceFieldRuleExpressions(null, "sys_title", fullRuleBody("sys_title"));
+
+    verify(designWs)
+        .saveContentEditorSystemDef(eq(def), eq(true), eq("test-session"), eq("Admin"));
+    assertEquals("sys_title", out.getFieldName());
+    assertEquals(1, out.getValidation().size());
+    assertEquals(1, out.getReadOnlyRules().size());
+    PSField saved = def.getFieldSet().findFieldByName("sys_title", false);
+    assertNotNull(saved.getValidationRules());
+    assertNotNull(saved.getVisibilityRules());
+    assertNotNull(saved.getInputTranslation());
+    assertNotNull(saved.getOutputTranslation());
+    java.util.Iterator<?> readOnly =
+        def.getUIDefinition().getMapping("sys_title").getUISet().getReadOnlyRules();
+    assertTrue(readOnly.hasNext(), "read-only rules should be persisted on the PSUISet");
+  }
+
+  @Test
+  void replaceFieldRuleExpressions_emptyListsClearAndOmittedPreserve() throws Exception {
+    IPSContentDesignWs designWs = mock(IPSContentDesignWs.class);
+    PSContentEditorSystemDef def = defWithControlAndChoices("sys_title");
+    when(designWs.loadContentEditorSystemDef(true, true, "test-session", "Admin")).thenReturn(def);
+    SystemDefAdaptor adaptor = new SystemDefAdaptor(designWs, () -> true);
+
+    adaptor.replaceFieldRuleExpressions(null, "sys_title", fullRuleBody("sys_title"));
+
+    ContentTypeFieldRuleExpressions empty = emptyRuleBody("sys_title");
+    ContentTypeFieldRuleExpressions afterClear =
+        adaptor.replaceFieldRuleExpressions(null, "sys_title", empty);
+    assertTrue(afterClear.getValidation().isEmpty());
+    assertTrue(afterClear.getVisibility().isEmpty());
+    assertTrue(afterClear.getInputTranslation().isEmpty());
+    assertTrue(afterClear.getOutputTranslation().isEmpty());
+    assertEquals(1, afterClear.getReadOnlyRules().size(), "omitted readOnlyRules preserved");
+    assertEquals(1, afterClear.getApplyWhen().size(), "omitted applyWhen preserved");
+
+    empty.setReadOnlyRules(List.of());
+    ContentTypeFieldRuleExpressions afterReadOnlyClear =
+        adaptor.replaceFieldRuleExpressions(null, "sys_title", empty);
+    assertTrue(afterReadOnlyClear.getReadOnlyRules().isEmpty());
+  }
+
+  @Test
+  void replaceFieldRuleExpressions_invalidReadOnlyReferenceIs400WithoutPartialMutation()
+      throws Exception {
+    IPSContentDesignWs designWs = mock(IPSContentDesignWs.class);
+    PSContentEditorSystemDef def = defWithControlAndChoices("sys_title");
+    when(designWs.loadContentEditorSystemDef(true, true, "test-session", "Admin")).thenReturn(def);
+    SystemDefAdaptor adaptor = new SystemDefAdaptor(designWs, () -> true);
+
+    ContentTypeFieldRuleExpressions body = emptyRuleBody("sys_title");
+    body.setValidation(List.of(conditionalRule("sys_title", "<>", "")));
+    ContentTypeFieldRule ref = new ContentTypeFieldRule();
+    ref.setType(ContentTypeFieldRule.TYPE_REFERENCE);
+    ref.setReference("sharedRequired");
+    body.setReadOnlyRules(List.of(ref));
+
+    IllegalArgumentException ex =
+        assertThrows(
+            IllegalArgumentException.class,
+            () -> adaptor.replaceFieldRuleExpressions(null, "sys_title", body));
+    assertTrue(ex.getMessage().contains("reference"), ex.getMessage());
+    PSField field = def.getFieldSet().findFieldByName("sys_title", false);
+    assertNull(field.getValidationRules(), "validation must not be partially persisted");
+    verify(designWs)
+        .saveContentEditorSystemDef(eq(def), eq(true), eq("test-session"), eq("Admin"));
+  }
+
+  @Test
+  void replaceFieldRuleExpressions_unknownFieldIs404() throws Exception {
+    IPSContentDesignWs designWs = mock(IPSContentDesignWs.class);
+    PSContentEditorSystemDef def = newSystemDefWithEmptyFields();
+    SystemDefFieldSummary existing = new SystemDefFieldSummary();
+    existing.setName("sys_title");
+    SystemDefAdaptor.addPersistableField(def, existing);
+    when(designWs.loadContentEditorSystemDef(true, true, "test-session", "Admin")).thenReturn(def);
+    SystemDefAdaptor adaptor = new SystemDefAdaptor(designWs, () -> true);
+
+    assertThrows(
+        SystemDefFieldNotFoundException.class,
+        () -> adaptor.replaceFieldRuleExpressions(null, "nope", emptyRuleBody("nope")));
+    verify(designWs)
+        .saveContentEditorSystemDef(eq(def), eq(true), eq("test-session"), eq("Admin"));
+  }
+
+  @Test
+  void getFieldRuleExpressions_unknownOrUnsafeFieldIs404() {
+    PSContentEditorSystemDef def = newSystemDefWithEmptyFields();
+    SystemDefFieldSummary existing = new SystemDefFieldSummary();
+    existing.setName("sys_title");
+    SystemDefAdaptor.addPersistableField(def, existing);
+    SystemDefAdaptor adaptor = new SystemDefAdaptor(() -> def);
+
+    WebApplicationException missing =
+        assertThrows(
+            WebApplicationException.class, () -> adaptor.getFieldRuleExpressions(null, "nope"));
+    assertEquals(404, missing.getResponse().getStatus());
+    WebApplicationException unsafe =
+        assertThrows(
+            WebApplicationException.class, () -> adaptor.getFieldRuleExpressions(null, ".."));
+    assertEquals(404, unsafe.getResponse().getStatus());
+  }
+
+  @Test
+  void getFieldRuleExpressions_forbiddenWhenNotAdmin() {
+    AtomicInteger loads = new AtomicInteger();
+    SystemDefAdaptor denied =
+        new SystemDefAdaptor(
+            () -> {
+              loads.incrementAndGet();
+              return mock(PSContentEditorSystemDef.class);
+            },
+            () -> false);
+    WebApplicationException ex =
+        assertThrows(
+            WebApplicationException.class,
+            () -> denied.getFieldRuleExpressions(null, "sys_title"));
+    assertEquals(403, ex.getResponse().getStatus());
+    assertEquals(0, loads.get());
+  }
+
+  @Test
+  void replaceFieldRuleExpressions_lockConflictIs409() throws Exception {
+    IPSContentDesignWs designWs = mock(IPSContentDesignWs.class);
+    PSLockErrorException lockErr =
+        new PSLockErrorException(1, "locked", "stack", "other", 1000L);
+    when(designWs.loadContentEditorSystemDef(true, true, "test-session", "Admin"))
+        .thenThrow(lockErr);
+    SystemDefAdaptor adaptor = new SystemDefAdaptor(designWs, () -> true);
+    SystemDefDesignLockException ex =
+        assertThrows(
+            SystemDefDesignLockException.class,
+            () ->
+                adaptor.replaceFieldRuleExpressions(
+                    null, "sys_title", emptyRuleBody("sys_title")));
+    assertTrue(ex.getMessage().contains("locked by other"));
+  }
+
+  @Test
+  void replaceFieldRuleExpressions_missingListsOrBlankNameAre400() {
+    IPSContentDesignWs designWs = mock(IPSContentDesignWs.class);
+    SystemDefAdaptor adaptor = new SystemDefAdaptor(designWs, () -> true);
+    IllegalArgumentException missing =
+        assertThrows(
+            IllegalArgumentException.class,
+            () ->
+                adaptor.replaceFieldRuleExpressions(
+                    null, "sys_title", new ContentTypeFieldRuleExpressions()));
+    assertTrue(missing.getMessage().contains("validation"), missing.getMessage());
+
+    IllegalArgumentException blank =
+        assertThrows(
+            IllegalArgumentException.class,
+            () ->
+                adaptor.replaceFieldRuleExpressions(
+                    null, "  ", emptyRuleBody("sys_title")));
+    assertTrue(blank.getMessage().contains("name is required"));
+  }
+
+  @Test
+  void replaceFieldRuleExpressions_forbiddenWhenNotAdmin() throws Exception {
+    IPSContentDesignWs designWs = mock(IPSContentDesignWs.class);
+    SystemDefAdaptor denied = new SystemDefAdaptor(designWs, () -> false);
+    WebApplicationException ex =
+        assertThrows(
+            WebApplicationException.class,
+            () ->
+                denied.replaceFieldRuleExpressions(
+                    null, "sys_title", emptyRuleBody("sys_title")));
+    assertEquals(403, ex.getResponse().getStatus());
+    verify(designWs, never()).loadContentEditorSystemDef(anyBoolean(), anyBoolean(), any(), any());
+  }
+
+  private static ContentTypeFieldRuleExpressions emptyRuleBody(String fieldName) {
+    ContentTypeFieldRuleExpressions body = new ContentTypeFieldRuleExpressions();
+    body.setFieldName(fieldName);
+    body.setValidation(List.of());
+    body.setVisibility(List.of());
+    body.setInputTranslation(List.of());
+    body.setOutputTranslation(List.of());
+    return body;
+  }
+
+  private static ContentTypeFieldRuleExpressions fullRuleBody(String fieldName) {
+    ContentTypeFieldRuleExpressions body = emptyRuleBody(fieldName);
+    body.setValidation(List.of(conditionalRule(fieldName, "<>", "")));
+    body.setVisibility(List.of(conditionalRule("sys_workflowid", "=", "5")));
+    ContentTypeItemExit input = new ContentTypeItemExit();
+    input.setExtension("Java/global/percussion/generic/sys_ToUpperCase");
+    input.setParameters(List.of(new ContentTypeItemExitParam(null, fieldName)));
+    body.setInputTranslation(List.of(input));
+    ContentTypeItemExit output = new ContentTypeItemExit();
+    output.setExtension("Java/global/percussion/generic/sys_ToLowerCase");
+    body.setOutputTranslation(List.of(output));
+    body.setApplyWhen(List.of(conditionalRule("sys_workflowid", "=", "2")));
+    body.setApplyWhenIfFieldEmpty(true);
+    body.setReadOnlyRules(List.of(conditionalRule("sys_workflowid", "=", "5")));
+    return body;
+  }
+
+  private static ContentTypeFieldRule conditionalRule(String variable, String op, String value) {
+    ContentTypeFieldRule rule = new ContentTypeFieldRule();
+    rule.setType(ContentTypeFieldRule.TYPE_CONDITIONAL);
+    rule.setConditionals(List.of(new ContentTypeFieldConditional(variable, op, value)));
+    return rule;
   }
 
   @Test

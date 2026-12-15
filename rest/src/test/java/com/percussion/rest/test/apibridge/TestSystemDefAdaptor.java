@@ -17,6 +17,7 @@
 
 package com.percussion.rest.test.apibridge;
 
+import com.percussion.rest.contenttypes.ContentTypeFieldRuleExpressions;
 import com.percussion.rest.systemdef.ISystemDefAdaptor;
 import com.percussion.rest.systemdef.SystemDefApplicationFlow;
 import com.percussion.rest.systemdef.SystemDefControlProperties;
@@ -71,6 +72,25 @@ public class TestSystemDefAdaptor implements ISystemDefAdaptor {
   public SystemDefControlProperties replaceFieldControlProperties(
       URI baseUri, String fieldName, SystemDefControlProperties body) {
     return body != null ? body : new SystemDefControlProperties();
+  }
+
+  @Override
+  public ContentTypeFieldRuleExpressions getFieldRuleExpressions(URI baseUri, String fieldName) {
+    ContentTypeFieldRuleExpressions out = new ContentTypeFieldRuleExpressions();
+    out.setFieldName(fieldName);
+    out.setValidation(List.of());
+    out.setVisibility(List.of());
+    out.setInputTranslation(List.of());
+    out.setOutputTranslation(List.of());
+    out.setApplyWhen(List.of());
+    out.setReadOnlyRules(List.of());
+    return out;
+  }
+
+  @Override
+  public ContentTypeFieldRuleExpressions replaceFieldRuleExpressions(
+      URI baseUri, String fieldName, ContentTypeFieldRuleExpressions body) {
+    return body;
   }
 
   @Override

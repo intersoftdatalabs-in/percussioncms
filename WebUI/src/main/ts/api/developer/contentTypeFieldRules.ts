@@ -124,6 +124,21 @@ function looksLikeTranslation(obj: Record<string, unknown>): boolean {
   return "extension" in obj || "name" in obj || "parameters" in obj || "summary" in obj;
 }
 
+/**
+ * Live CXF/JAXB JSON can emit numeric-looking string fields as numbers (e.g.
+ * conditional {@code value: 8211}). Coerce scalars back to strings so rule
+ * text formatting and PUT round-trips do not drop the value (#8211).
+ */
+function normalizeScalarString(raw: unknown): string | undefined {
+  if (typeof raw === "string") {
+    return raw;
+  }
+  if (typeof raw === "number" || typeof raw === "boolean") {
+    return String(raw);
+  }
+  return undefined;
+}
+
 function normalizeParams(raw: unknown): ContentTypeFieldRuleParam[] {
   return asJacksonArray<ContentTypeFieldRuleParam>(
     raw,
@@ -131,11 +146,13 @@ function normalizeParams(raw: unknown): ContentTypeFieldRuleParam[] {
     looksLikeParam,
   ).map((p) => {
     const out: ContentTypeFieldRuleParam = {};
-    if (typeof p.name === "string") {
-      out.name = p.name;
+    const name = normalizeScalarString(p.name);
+    if (name !== undefined) {
+      out.name = name;
     }
-    if (typeof p.value === "string") {
-      out.value = p.value;
+    const value = normalizeScalarString(p.value);
+    if (value !== undefined) {
+      out.value = value;
     }
     return out;
   });
@@ -148,17 +165,21 @@ function normalizeConditionals(raw: unknown): ContentTypeFieldConditional[] {
     looksLikeConditional,
   ).map((c) => {
     const out: ContentTypeFieldConditional = {};
-    if (typeof c.variable === "string") {
-      out.variable = c.variable;
+    const variable = normalizeScalarString(c.variable);
+    if (variable !== undefined) {
+      out.variable = variable;
     }
-    if (typeof c.operator === "string") {
-      out.operator = c.operator;
+    const operator = normalizeScalarString(c.operator);
+    if (operator !== undefined) {
+      out.operator = operator;
     }
-    if (typeof c.value === "string") {
-      out.value = c.value;
+    const value = normalizeScalarString(c.value);
+    if (value !== undefined) {
+      out.value = value;
     }
-    if (typeof c.booleanOperator === "string") {
-      out.booleanOperator = c.booleanOperator;
+    const booleanOperator = normalizeScalarString(c.booleanOperator);
+    if (booleanOperator !== undefined) {
+      out.booleanOperator = booleanOperator;
     }
     return out;
   });
@@ -166,43 +187,52 @@ function normalizeConditionals(raw: unknown): ContentTypeFieldConditional[] {
 
 function normalizeRule(raw: ContentTypeFieldRule): ContentTypeFieldRule {
   const out: ContentTypeFieldRule = {};
-  if (typeof raw.type === "string") {
-    out.type = raw.type;
+  const type = normalizeScalarString(raw.type);
+  if (type !== undefined) {
+    out.type = type;
   }
   out.conditionals = normalizeConditionals(raw.conditionals);
-  if (typeof raw.extension === "string") {
-    out.extension = raw.extension;
+  const extension = normalizeScalarString(raw.extension);
+  if (extension !== undefined) {
+    out.extension = extension;
   }
-  if (typeof raw.name === "string") {
-    out.name = raw.name;
+  const name = normalizeScalarString(raw.name);
+  if (name !== undefined) {
+    out.name = name;
   }
   out.parameters = normalizeParams(raw.parameters);
-  if (typeof raw.reference === "string") {
-    out.reference = raw.reference;
+  const reference = normalizeScalarString(raw.reference);
+  if (reference !== undefined) {
+    out.reference = reference;
   }
-  if (typeof raw.summary === "string") {
-    out.summary = raw.summary;
+  const summary = normalizeScalarString(raw.summary);
+  if (summary !== undefined) {
+    out.summary = summary;
   }
   return out;
 }
 
 function normalizeTranslation(raw: ContentTypeFieldTranslation): ContentTypeFieldTranslation {
   const out: ContentTypeFieldTranslation = {};
-  if (typeof raw.extension === "string") {
-    out.extension = raw.extension;
+  const extension = normalizeScalarString(raw.extension);
+  if (extension !== undefined) {
+    out.extension = extension;
   }
-  if (typeof raw.name === "string") {
-    out.name = raw.name;
+  const name = normalizeScalarString(raw.name);
+  if (name !== undefined) {
+    out.name = name;
   }
   out.parameters = normalizeParams(raw.parameters);
-  if (typeof raw.condition === "string") {
-    out.condition = raw.condition;
+  const condition = normalizeScalarString(raw.condition);
+  if (condition !== undefined) {
+    out.condition = condition;
   }
   if (typeof raw.maxErrorsToStop === "number") {
     out.maxErrorsToStop = raw.maxErrorsToStop;
   }
-  if (typeof raw.summary === "string") {
-    out.summary = raw.summary;
+  const summary = normalizeScalarString(raw.summary);
+  if (summary !== undefined) {
+    out.summary = summary;
   }
   return out;
 }
@@ -856,6 +886,45 @@ function ruleExpressionsPath(idOrName: string, fieldName: string): string {
   return `${PATHS.CONTENT_TYPES}/${typeKey}/fields/${fieldKey}/ruleExpressions`;
 }
 
+function sharedFieldRuleExpressionsPath(groupName: string, fieldName: string): string {
+  const groupKey = encodeURIComponent(groupName);
+  const fieldKey = encodeURIComponent(fieldName);
+  return `${PATHS.SHARED_FIELDS}/${groupKey}/fields/${fieldKey}/ruleExpressions`;
+}
+
+function systemDefRuleExpressionsPath(fieldName: string): string {
+  const fieldKey = encodeURIComponent(fieldName);
+  return `${PATHS.SYSTEM_DEF}/fields/${fieldKey}/ruleExpressions`;
+}
+
+async function getFieldRuleExpressionsAt(
+  path: string,
+  fieldName: string,
+): Promise<ContentTypeFieldRuleExpressions> {
+  const payload = await get<unknown>(path);
+  const unwrapped = unwrapContentTypeFieldRuleExpressions(payload);
+  if (!unwrapped.fieldName) {
+    unwrapped.fieldName = fieldName;
+  }
+  return unwrapped;
+}
+
+async function putFieldRuleExpressionsAt(
+  path: string,
+  fieldName: string,
+  body: ContentTypeFieldRuleExpressions,
+): Promise<ContentTypeFieldRuleExpressions> {
+  const payload = await put<unknown>(
+    path,
+    wrapContentTypeFieldRuleExpressionsForWire(toFieldRuleExpressionsPutBody(body)),
+  );
+  const unwrapped = unwrapContentTypeFieldRuleExpressions(payload);
+  if (!unwrapped.fieldName) {
+    unwrapped.fieldName = fieldName;
+  }
+  return unwrapped;
+}
+
 /**
  * GET /services/contenttypes/{idOrName}/fields/{fieldName}/ruleExpressions.
  * No design lock required.
@@ -864,12 +933,7 @@ export async function getContentTypeFieldRuleExpressions(
   idOrName: string,
   fieldName: string,
 ): Promise<ContentTypeFieldRuleExpressions> {
-  const payload = await get<unknown>(ruleExpressionsPath(idOrName, fieldName));
-  const unwrapped = unwrapContentTypeFieldRuleExpressions(payload);
-  if (!unwrapped.fieldName) {
-    unwrapped.fieldName = fieldName;
-  }
-  return unwrapped;
+  return getFieldRuleExpressionsAt(ruleExpressionsPath(idOrName, fieldName), fieldName);
 }
 
 /**
@@ -883,13 +947,64 @@ export async function replaceContentTypeFieldRuleExpressions(
   fieldName: string,
   body: ContentTypeFieldRuleExpressions,
 ): Promise<ContentTypeFieldRuleExpressions> {
-  const payload = await put<unknown>(
+  return putFieldRuleExpressionsAt(
     ruleExpressionsPath(idOrName, fieldName),
-    wrapContentTypeFieldRuleExpressionsForWire(toFieldRuleExpressionsPutBody(body)),
+    fieldName,
+    body,
   );
-  const unwrapped = unwrapContentTypeFieldRuleExpressions(payload);
-  if (!unwrapped.fieldName) {
-    unwrapped.fieldName = fieldName;
-  }
-  return unwrapped;
+}
+
+/**
+ * GET /services/sharedfields/{group}/fields/{fieldName}/ruleExpressions.
+ * No design lock required; shares the field-rule DTO with content types.
+ */
+export async function getSharedFieldRuleExpressions(
+  groupName: string,
+  fieldName: string,
+): Promise<ContentTypeFieldRuleExpressions> {
+  return getFieldRuleExpressionsAt(
+    sharedFieldRuleExpressionsPath(groupName, fieldName),
+    fieldName,
+  );
+}
+
+/**
+ * PUT /services/sharedfields/{group}/fields/{fieldName}/ruleExpressions.
+ * Acquires the shared-definition design lock and releases it on save.
+ */
+export async function replaceSharedFieldRuleExpressions(
+  groupName: string,
+  fieldName: string,
+  body: ContentTypeFieldRuleExpressions,
+): Promise<ContentTypeFieldRuleExpressions> {
+  return putFieldRuleExpressionsAt(
+    sharedFieldRuleExpressionsPath(groupName, fieldName),
+    fieldName,
+    body,
+  );
+}
+
+/**
+ * GET /services/systemdef/fields/{fieldName}/ruleExpressions.
+ * No design lock required; shares the field-rule DTO with content types.
+ */
+export async function getSystemDefFieldRuleExpressions(
+  fieldName: string,
+): Promise<ContentTypeFieldRuleExpressions> {
+  return getFieldRuleExpressionsAt(systemDefRuleExpressionsPath(fieldName), fieldName);
+}
+
+/**
+ * PUT /services/systemdef/fields/{fieldName}/ruleExpressions.
+ * Acquires the system-definition design lock and releases it on save.
+ */
+export async function replaceSystemDefFieldRuleExpressions(
+  fieldName: string,
+  body: ContentTypeFieldRuleExpressions,
+): Promise<ContentTypeFieldRuleExpressions> {
+  return putFieldRuleExpressionsAt(
+    systemDefRuleExpressionsPath(fieldName),
+    fieldName,
+    body,
+  );
 }

@@ -17,6 +17,7 @@
 
 package com.percussion.rest.test.apibridge;
 
+import com.percussion.rest.contenttypes.ContentTypeFieldRuleExpressions;
 import com.percussion.rest.sharedfields.ISharedFieldsAdaptor;
 import com.percussion.rest.sharedfields.SharedFieldControlProperties;
 import com.percussion.rest.sharedfields.SharedFieldGroupDetail;
@@ -85,6 +86,26 @@ public class TestSharedFieldsAdaptor implements ISharedFieldsAdaptor {
   public SharedFieldControlProperties replaceFieldControlProperties(
       URI baseUri, String idOrName, String fieldName, SharedFieldControlProperties body) {
     return null;
+  }
+
+  @Override
+  public ContentTypeFieldRuleExpressions getFieldRuleExpressions(
+      URI baseUri, String idOrName, String fieldName) {
+    ContentTypeFieldRuleExpressions out = new ContentTypeFieldRuleExpressions();
+    out.setFieldName(fieldName);
+    out.setValidation(List.of());
+    out.setVisibility(List.of());
+    out.setInputTranslation(List.of());
+    out.setOutputTranslation(List.of());
+    out.setApplyWhen(List.of());
+    out.setReadOnlyRules(List.of());
+    return out;
+  }
+
+  @Override
+  public ContentTypeFieldRuleExpressions replaceFieldRuleExpressions(
+      URI baseUri, String idOrName, String fieldName, ContentTypeFieldRuleExpressions body) {
+    return body;
   }
 
   @Override

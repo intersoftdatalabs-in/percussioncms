@@ -41,6 +41,7 @@ import com.percussion.design.objectstore.PSUIDefinition;
 import com.percussion.design.objectstore.PSUISet;
 import com.percussion.rest.DesignGap;
 import com.percussion.rest.contenttypes.ContentTypeControlProperty;
+import com.percussion.rest.contenttypes.ContentTypeFieldRuleExpressions;
 import com.percussion.rest.sharedfields.ISharedFieldsAdaptor;
 import com.percussion.rest.sharedfields.SharedFieldControlProperties;
 import com.percussion.rest.sharedfields.SharedFieldDesignLockException;
@@ -902,6 +903,96 @@ public class SharedFieldsAdaptor implements ISharedFieldsAdaptor {
       PSSharedFieldGroup group, String fieldName) {
     PSDisplayMapping mapping = requireFieldMapping(group, fieldName, false);
     return toFieldControlProperties(fieldName, mapping);
+  }
+
+  @Override
+  public ContentTypeFieldRuleExpressions getFieldRuleExpressions(
+      URI baseUri, String idOrName, String fieldName) {
+    requireAdmin();
+    if (StringUtils.isBlank(idOrName) || !isSafeGroupName(idOrName)) {
+      return null;
+    }
+    if (StringUtils.isBlank(fieldName) || !isSafeGroupName(fieldName)) {
+      throw new WebApplicationException("Shared field not found", 404);
+    }
+    PSContentEditorSharedDef def = loadSharedDef();
+    PSSharedFieldGroup group = findGroup(def, idOrName.trim());
+    if (group == null) {
+      return null;
+    }
+    return loadFieldRuleExpressions(group, fieldName.trim());
+  }
+
+  @Override
+  public ContentTypeFieldRuleExpressions replaceFieldRuleExpressions(
+      URI baseUri, String idOrName, String fieldName, ContentTypeFieldRuleExpressions body) {
+    requireAdmin();
+    requireDesignWs();
+    requireSessionUserForWrite();
+    if (StringUtils.isBlank(idOrName) || StringUtils.isBlank(fieldName)) {
+      throw new IllegalArgumentException("name is required");
+    }
+    if (!isSafeGroupName(idOrName)) {
+      return null;
+    }
+    ContentTypeAdaptor.requireFieldRuleLists(body);
+    if (!isSafeGroupName(fieldName)) {
+      throw new SharedFieldNotFoundException("Shared field not found");
+    }
+    return withLockedWrite(
+        def -> {
+          PSSharedFieldGroup group = findGroup(def, idOrName.trim());
+          if (group == null) {
+            return null;
+          }
+          return applyRuleExpressions(group, fieldName.trim(), body);
+        });
+  }
+
+  /** Map GET field rule expressions for a group; unknown field is HTTP 404. */
+  private ContentTypeFieldRuleExpressions loadFieldRuleExpressions(
+      PSSharedFieldGroup group, String fieldName) {
+    PSField field = requireRuleField(group, fieldName, false);
+    String actual = field.getSubmitName();
+    PSDisplayMapper mapper =
+        group.getUIDefinition() != null ? group.getUIDefinition().getDisplayMapper() : null;
+    PSDisplayMapping mapping = ContentTypeAdaptor.findDisplayMapping(mapper, actual);
+    PSUISet uiSet = mapping != null ? mapping.getUISet() : null;
+    return ContentTypeAdaptor.toFieldRuleExpressions(actual, field, uiSet);
+  }
+
+  /** Apply field rules on a locked group and return the persisted envelope. */
+  private ContentTypeFieldRuleExpressions applyRuleExpressions(
+      PSSharedFieldGroup group, String fieldName, ContentTypeFieldRuleExpressions body) {
+    PSField field = requireRuleField(group, fieldName, true);
+    ContentTypeAdaptor.requireValidFieldRules(field, body);
+    ContentTypeAdaptor.requireReadOnlyMapper(
+        group.getUIDefinition(),
+        body.getReadOnlyRules(),
+        "Shared field group has no display mapper");
+    String actual = field.getSubmitName();
+    ContentTypeAdaptor.applyFieldLogicRules(field, body);
+    ContentTypeAdaptor.applyReadOnlyRulesToDefinition(
+        group.getUIDefinition(),
+        actual,
+        body.getReadOnlyRules(),
+        "Shared field group has no display mapper");
+    return loadFieldRuleExpressions(group, actual);
+  }
+
+  private static PSField requireRuleField(
+      PSSharedFieldGroup group, String fieldName, boolean notFoundIsDeleteStyle) {
+    PSField field =
+        group != null && group.getFieldSet() != null
+            ? group.getFieldSet().findFieldByName(fieldName, false)
+            : null;
+    if (field == null) {
+      if (notFoundIsDeleteStyle) {
+        throw new SharedFieldNotFoundException("Shared field not found");
+      }
+      throw new WebApplicationException("Shared field not found", 404);
+    }
+    return field;
   }
 
   /**

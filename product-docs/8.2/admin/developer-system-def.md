@@ -1,7 +1,7 @@
 ---
 id: admin-developer-system-def
 title: Developer System Def
-description: Save, add, and delete content-editor system fields, edit control properties, persist stylesheet and redirect associations with conditional rules, and manage application-flow redirects from Developer System definition chrome
+description: Save, add, and delete content-editor system fields, edit control properties and field rule expressions, persist stylesheet and redirect associations with conditional rules, and manage application-flow redirects from Developer System definition chrome
 version: "8.2"
 order: 44
 tags: [admin, developer, system-def]
@@ -12,11 +12,11 @@ tags: [admin, developer, system-def]
 **Developer → System definition** lists global content-editor system fields
 (name, data type, occurrence, required, searchable, read-only). Admins can
 **save** property patches on existing fields, **add** or **delete** a system
-field, **view/save control properties** for a selected field, **view/save
-command-handler stylesheet associations**, and **view/save application-flow
-redirects**. Stylesheet and redirect handlers also expose **expandable
-conditional tables** for rule-based stylesheets and redirects (add, edit,
-reorder, remove). Writes use a
+field, **view/save control properties** for a selected field, **view/save field
+rule expressions**, **view/save command-handler stylesheet associations**, and
+**view/save application-flow redirects**. Stylesheet and redirect handlers also
+expose **expandable conditional tables** for rule-based stylesheets and redirects
+(add, edit, reorder, remove). Writes use a
 **request lock that is released on save** (there is no separate Lock / Unlock
 toolbar).
 
@@ -69,10 +69,19 @@ toolbar).
    Non-Admin callers receive **403**. Invalid href, handler name, conditional
    href, or rule clause is **400**. Extra `..`, absolute paths, and `http(s)`
    URLs are **400**.
-9. Click **Delete** on a row and confirm in the in-app dialog (not a
-   browser prompt). The catalog no longer lists that
-   field. System-mandatory and system-internal fields cannot be deleted
-   (**400**).
+9. To edit **field rule expressions**, pick a field in **Field rule expressions**
+   and edit one expression per line for **validation**, **visibility**,
+   **apply when**, **input translation**, and **output translation**. Use the
+   **Read-only (editability)** row controls to add, edit, reorder, or remove
+   rules (`ref:` is rejected there and on visibility). Click **Save field rules**
+   to write `PUT /services/systemdef/fields/{fieldName}/ruleExpressions`; the
+   request lock is released on save. The rule shape is shared with content types
+   (`ContentTypeFieldRuleExpressions`); omitted `applyWhen` / `readOnlyRules`
+   preserve stored values and empty lists clear them.
+10. Click **Delete** on a row and confirm in the in-app dialog (not a
+    browser prompt). The catalog no longer lists that
+    field. System-mandatory and system-internal fields cannot be deleted
+    (**400**).
 
 ## Limits
 
@@ -92,6 +101,8 @@ The chrome calls:
 | Delete field | `DELETE /services/systemdef/fields/{fieldName}` (`204` on success) |
 | Load control properties | `GET /services/systemdef/fields/{fieldName}/controlProperties` (no lock) |
 | Save control properties | `PUT /services/systemdef/fields/{fieldName}/controlProperties` (request lock released on save; wrap root `SystemDefControlProperties`) |
+| Load field rule expressions | `GET /services/systemdef/fields/{fieldName}/ruleExpressions` (no lock; shared rule DTO `ContentTypeFieldRuleExpressions`; empty `validation`/`visibility`/`inputTranslation`/`outputTranslation`/`applyWhen`/`readOnlyRules` mean none) |
+| Save field rule expressions | `PUT /services/systemdef/fields/{fieldName}/ruleExpressions` (request lock released on save; wrap root `ContentTypeFieldRuleExpressions`; four lists required, empty clears; `applyWhen` / `readOnlyRules` omitted preserve, empty clears; `type=reference` rejected on visibility/read-only) |
 | Load stylesheets | `GET /services/systemdef/stylesheets` (no lock; handlers include default `href` and conditional entries with `href` + `conditions[]`) |
 | Save stylesheets | `PUT /services/systemdef/stylesheets` (request lock released on save; wrap root `SystemDefStylesheets`; full replace of handlers; per handler, omitted `conditionals` are preserved and a provided list including `[]` replaces them) |
 | Load application flow | `GET /services/systemdef/applicationFlow` (no lock; handlers include default `href` and conditional entries with `href` + `conditions[]`) |

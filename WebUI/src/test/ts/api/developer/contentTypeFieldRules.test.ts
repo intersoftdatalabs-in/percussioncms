@@ -11,11 +11,15 @@ import {
   fieldRuleExpressionsToTexts,
   formatFieldRuleLine,
   getContentTypeFieldRuleExpressions,
+  getSharedFieldRuleExpressions,
+  getSystemDefFieldRuleExpressions,
   parseFieldRuleLine,
   parseFieldRuleLines,
   parseTranslationLine,
   parseTranslationLines,
   replaceContentTypeFieldRuleExpressions,
+  replaceSharedFieldRuleExpressions,
+  replaceSystemDefFieldRuleExpressions,
   textsToFieldRuleExpressions,
   toFieldRuleExpressionsPutBody,
   unwrapContentTypeFieldRuleExpressions,
@@ -100,6 +104,30 @@ describe("unwrapContentTypeFieldRuleExpressions", () => {
 
   it("returns empty lists for null payload", () => {
     expect(unwrapContentTypeFieldRuleExpressions(null)).toEqual(emptyFieldRuleExpressions());
+  });
+
+  it("coerces live numeric conditional values and single-object lists back to rule text", () => {
+    const unwrapped = unwrapContentTypeFieldRuleExpressions({
+      ContentTypeFieldRuleExpressions: {
+        fieldName: "rx_note",
+        validation: {
+          type: "conditional",
+          conditionals: { variable: "sys_title", operator: "<>", value: 8211 },
+        },
+        visibility: [],
+        inputTranslation: [],
+        outputTranslation: [],
+        readOnlyRules: {
+          type: "conditional",
+          conditionals: { variable: "sys_communityid", operator: "=", value: 10 },
+        },
+      },
+    });
+    expect(unwrapped.validation).toHaveLength(1);
+    expect(unwrapped.validation?.[0].conditionals?.[0].value).toBe("8211");
+    expect(unwrapped.readOnlyRules?.[0].conditionals?.[0].value).toBe("10");
+    expect(fieldRuleExpressionsToTexts(unwrapped).validation).toBe('sys_title <> 8211');
+    expect(fieldRuleExpressionsToTexts(unwrapped).readOnlyRules).toBe("sys_communityid = 10");
   });
 });
 
@@ -319,5 +347,74 @@ describe("get/replace field rule expressions", () => {
       },
     );
     expect(out.validation?.[0].conditionals?.[0].value).toBe("#3896");
+  });
+
+  it("GETs/PUTs shared field rule expressions on the sharedfields path", async () => {
+    const envelope = {
+      ContentTypeFieldRuleExpressions: {
+        fieldName: "rx_note",
+        validation: [],
+        visibility: [],
+        inputTranslation: [],
+        outputTranslation: [],
+        readOnlyRules: [
+          { type: "conditional", conditionals: [{ variable: "sys_workflowid", operator: "=", value: "5" }] },
+        ],
+      },
+    };
+    const getMock = vi.spyOn(client, "get").mockResolvedValue(envelope);
+    const out = await getSharedFieldRuleExpressions("shared", "rx_note");
+    expect(getMock).toHaveBeenCalledWith(
+      `${PATHS.SHARED_FIELDS}/${encodeURIComponent("shared")}/fields/${encodeURIComponent("rx_note")}/ruleExpressions`,
+    );
+    expect(out.readOnlyRules).toHaveLength(1);
+
+    const putMock = vi.spyOn(client, "put").mockResolvedValue(envelope);
+    const saved = await replaceSharedFieldRuleExpressions("shared", "rx_note", {
+      fieldName: "rx_note",
+      validation: [],
+      visibility: [],
+      inputTranslation: [],
+      outputTranslation: [],
+      readOnlyRules: [
+        { type: "conditional", conditionals: [{ variable: "sys_workflowid", operator: "=", value: "5" }] },
+      ],
+    });
+    expect(putMock).toHaveBeenCalledWith(
+      `${PATHS.SHARED_FIELDS}/${encodeURIComponent("shared")}/fields/${encodeURIComponent("rx_note")}/ruleExpressions`,
+      expect.objectContaining({ ContentTypeFieldRuleExpressions: expect.any(Object) }),
+    );
+    expect(saved.readOnlyRules?.[0].conditionals?.[0].variable).toBe("sys_workflowid");
+  });
+
+  it("GETs/PUTs system-def field rule expressions on the systemdef path", async () => {
+    const envelope = {
+      ContentTypeFieldRuleExpressions: {
+        fieldName: "sys_title",
+        validation: [],
+        visibility: [],
+        inputTranslation: [],
+        outputTranslation: [],
+      },
+    };
+    const getMock = vi.spyOn(client, "get").mockResolvedValue(envelope);
+    const out = await getSystemDefFieldRuleExpressions("sys_title");
+    expect(getMock).toHaveBeenCalledWith(
+      `${PATHS.SYSTEM_DEF}/fields/${encodeURIComponent("sys_title")}/ruleExpressions`,
+    );
+    expect(out.fieldName).toBe("sys_title");
+
+    const putMock = vi.spyOn(client, "put").mockResolvedValue(envelope);
+    await replaceSystemDefFieldRuleExpressions("sys_title", {
+      fieldName: "sys_title",
+      validation: [],
+      visibility: [],
+      inputTranslation: [],
+      outputTranslation: [],
+    });
+    expect(putMock).toHaveBeenCalledWith(
+      `${PATHS.SYSTEM_DEF}/fields/${encodeURIComponent("sys_title")}/ruleExpressions`,
+      expect.objectContaining({ ContentTypeFieldRuleExpressions: expect.any(Object) }),
+    );
   });
 });

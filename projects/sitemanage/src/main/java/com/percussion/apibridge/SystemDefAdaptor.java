@@ -49,6 +49,7 @@ import com.percussion.design.objectstore.PSUrlRequest;
 import com.percussion.util.PSCollection;
 import com.percussion.rest.DesignGap;
 import com.percussion.rest.contenttypes.ContentTypeControlProperty;
+import com.percussion.rest.contenttypes.ContentTypeFieldRuleExpressions;
 import com.percussion.rest.systemdef.ISystemDefAdaptor;
 import com.percussion.rest.systemdef.SystemDefApplicationFlow;
 import com.percussion.rest.systemdef.SystemDefCommandHandlerRedirect;
@@ -804,6 +805,100 @@ public class SystemDefAdaptor implements ISystemDefAdaptor {
     applyControlPropertyUpdates(mapping, body);
     saveSystemDef(def, session, user);
     return toFieldControlProperties(fieldName.trim(), mapping);
+  }
+
+  @Override
+  public ContentTypeFieldRuleExpressions getFieldRuleExpressions(URI baseUri, String fieldName) {
+    requireAdmin();
+    if (StringUtils.isBlank(fieldName) || !isSafeFieldName(fieldName)) {
+      throw new WebApplicationException("System field not found", 404);
+    }
+    return loadFieldRuleExpressions(systemDefLoader.get(), fieldName.trim());
+  }
+
+  @Override
+  public ContentTypeFieldRuleExpressions replaceFieldRuleExpressions(
+      URI baseUri, String fieldName, ContentTypeFieldRuleExpressions body) {
+    requireAdmin();
+    requireDesignWs();
+    requireSessionUserForWrite();
+    if (StringUtils.isBlank(fieldName)) {
+      throw new IllegalArgumentException("name is required");
+    }
+    ContentTypeAdaptor.requireFieldRuleLists(body);
+    if (!isSafeFieldName(fieldName)) {
+      throw new SystemDefFieldNotFoundException("System field not found");
+    }
+    String session = currentSession();
+    String user = currentUser();
+    PSContentEditorSystemDef def = loadSystemDefLocked(session, user);
+    ContentTypeFieldRuleExpressions out;
+    try {
+      out = applyRuleExpressions(def, fieldName.trim(), body);
+    } catch (RuntimeException e) {
+      releaseSystemDefLockQuietly(def, session, user);
+      throw e;
+    }
+    saveSystemDef(def, session, user);
+    return out;
+  }
+
+  /** Map GET field rule expressions for the system def; unknown field is HTTP 404. */
+  private ContentTypeFieldRuleExpressions loadFieldRuleExpressions(
+      PSContentEditorSystemDef def, String fieldName) {
+    PSField field = requireRuleField(def, fieldName, false);
+    String actual = field.getSubmitName();
+    PSDisplayMapper mapper =
+        def != null && def.getUIDefinition() != null
+            ? def.getUIDefinition().getDisplayMapper()
+            : null;
+    PSDisplayMapping mapping = ContentTypeAdaptor.findDisplayMapping(mapper, actual);
+    PSUISet uiSet = mapping != null ? mapping.getUISet() : null;
+    return ContentTypeAdaptor.toFieldRuleExpressions(actual, field, uiSet);
+  }
+
+  /** Apply field rules on a locked system def and return the persisted envelope. */
+  private ContentTypeFieldRuleExpressions applyRuleExpressions(
+      PSContentEditorSystemDef def, String fieldName, ContentTypeFieldRuleExpressions body) {
+    PSField field = requireRuleField(def, fieldName, true);
+    ContentTypeAdaptor.requireValidFieldRules(field, body);
+    ContentTypeAdaptor.requireReadOnlyMapper(
+        def.getUIDefinition(),
+        body.getReadOnlyRules(),
+        "System def has no display mapper");
+    String actual = field.getSubmitName();
+    ContentTypeAdaptor.applyFieldLogicRules(field, body);
+    ContentTypeAdaptor.applyReadOnlyRulesToDefinition(
+        def.getUIDefinition(),
+        actual,
+        body.getReadOnlyRules(),
+        "System def has no display mapper");
+    return loadFieldRuleExpressions(def, actual);
+  }
+
+  /** Best-effort lock release when a locked system-def rule write fails before saving. */
+  private void releaseSystemDefLockQuietly(
+      PSContentEditorSystemDef def, String session, String user) {
+    try {
+      saveSystemDef(def, session, user);
+    } catch (RuntimeException releaseErr) {
+      log.warn("Failed to release system-def lock after rule write failure", releaseErr);
+    }
+  }
+
+  private static PSField requireRuleField(
+      PSContentEditorSystemDef def, String fieldName, boolean notFoundIsDeleteStyle) {
+    PSField field =
+        def != null && def.getFieldSet() != null
+            ? def.getFieldSet().findFieldByName(fieldName, false)
+            : null;
+    if (field == null) {
+      if (notFoundIsDeleteStyle) {
+        throw new SystemDefFieldNotFoundException("System field not found");
+      }
+      throw new WebApplicationException("System field not found", 404);
+    }
+    return field;
   }
 
   @Override

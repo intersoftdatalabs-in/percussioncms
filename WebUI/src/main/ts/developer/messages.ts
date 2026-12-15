@@ -546,6 +546,13 @@ export const DEV_MSG_KEYS = {
   CT_FR_LOAD_ERROR: "perc.ui.developer@Could not load field rule expressions.",
   CT_FR_SAVE_ERROR: "perc.ui.developer@Could not save field rule expressions.",
   CT_FR_PARSE_ERROR: "perc.ui.developer@Could not parse field rule expressions.",
+  SF_FIELD_RULES_HINT:
+    "perc.ui.developer@Lock to edit. One expression per line for validation, visibility, apply-when, and translations; use the row controls to add, edit, reorder, or remove read-only (editability) rules. Save writes GET/PUT .../sharedfields/{group}/fields/{field}/ruleExpressions (request lock released on save). This is not the Workbench visual rule builder.",
+  SYS_FIELD_RULES_HINT:
+    "perc.ui.developer@Edit one expression per line for validation, visibility, apply-when, and translations; use the row controls to add, edit, reorder, or remove read-only (editability) rules. Save field rules writes GET/PUT .../systemdef/fields/{field}/ruleExpressions (request lock released on save). This is not the Workbench visual rule builder.",
+  SYS_FIELD_RULES_SAVE: "perc.ui.developer@Save field rules",
+  SYS_FIELD_RULES_SAVED: "perc.ui.developer@System field rule expressions saved.",
+  SYS_FIELD_RULES_SAVE_ERROR: "perc.ui.developer@Could not save field rule expressions.",
   YES: "perc.ui.developer@Yes",
   NO: "perc.ui.developer@No",
   KW_LOADING: "perc.ui.developer@Loading keywords...",
