@@ -321,45 +321,58 @@ public class PSTaskManagementService {
       task.setEmailAddresses((String) payload.get("emailAddresses"));
     }
     if (payload.containsKey("notify")) {
-      Object notifyVal = payload.get("notify");
-      task.setNotify(notifyVal != null ? String.valueOf(notifyVal) : null);
+      applyNotify(task, payload.get("notify"));
     }
     if (payload.containsKey("notifyWhen")) {
-      String val = (String) payload.get("notifyWhen");
-      try {
-        task.setNotifyWhen(com.percussion.services.schedule.data.PSNotifyWhen.valueOf(val));
-      } catch (Exception e) {
-        throw new WebApplicationException(
-            Response.status(Response.Status.BAD_REQUEST)
-                .entity("Invalid notifyWhen value: " + val)
-                .build());
-      }
+      applyNotifyWhen(task, (String) payload.get("notifyWhen"));
     }
     if (payload.containsKey("server")) {
       task.setServer((String) payload.get("server"));
     }
     if (payload.containsKey("parameters")) {
-      Object paramsObj = payload.get("parameters");
-      if (task.getParameters() != null) {
-        task.getParameters().clear();
-        if (paramsObj instanceof Map) {
-          Map<?, ?> rawMap = (Map<?, ?>) paramsObj;
-          for (Map.Entry<?, ?> entry : rawMap.entrySet()) {
-            String key = String.valueOf(entry.getKey());
-            String value = entry.getValue() != null ? String.valueOf(entry.getValue()) : null;
-            task.getParameters().put(key, value);
-          }
-        }
-      }
+      applyParameters(task, payload.get("parameters"));
     }
     if (payload.containsKey("notificationTemplateId")) {
-      String templateIdStr = (String) payload.get("notificationTemplateId");
-      if (StringUtils.isNotBlank(templateIdStr)) {
-        task.setNotificationTemplateId(
-            guidManager.makeGuid(templateIdStr, PSTypeEnum.SCHEDULE_NOTIFICATION_TEMPLATE));
-      } else {
-        task.setNotificationTemplateId(null);
+      applyNotificationTemplate(task, (String) payload.get("notificationTemplateId"));
+    }
+  }
+
+  private void applyNotify(PSScheduledTask task, Object notifyVal) {
+    task.setNotify(notifyVal != null ? String.valueOf(notifyVal) : null);
+  }
+
+  private void applyNotifyWhen(PSScheduledTask task, String val) {
+    try {
+      task.setNotifyWhen(com.percussion.services.schedule.data.PSNotifyWhen.valueOf(val));
+    } catch (Exception e) {
+      throw new WebApplicationException(
+          Response.status(Response.Status.BAD_REQUEST)
+              .entity("Invalid notifyWhen value: " + val)
+              .build());
+    }
+  }
+
+  private void applyParameters(PSScheduledTask task, Object paramsObj) {
+    if (task.getParameters() == null) {
+      return;
+    }
+    task.getParameters().clear();
+    if (paramsObj instanceof Map) {
+      Map<?, ?> rawMap = (Map<?, ?>) paramsObj;
+      for (Map.Entry<?, ?> entry : rawMap.entrySet()) {
+        String key = String.valueOf(entry.getKey());
+        String value = entry.getValue() != null ? String.valueOf(entry.getValue()) : null;
+        task.getParameters().put(key, value);
       }
+    }
+  }
+
+  private void applyNotificationTemplate(PSScheduledTask task, String templateIdStr) {
+    if (StringUtils.isNotBlank(templateIdStr)) {
+      task.setNotificationTemplateId(
+          guidManager.makeGuid(templateIdStr, PSTypeEnum.SCHEDULE_NOTIFICATION_TEMPLATE));
+    } else {
+      task.setNotificationTemplateId(null);
     }
   }
 
