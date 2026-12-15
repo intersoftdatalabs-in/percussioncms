@@ -19,6 +19,7 @@ import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from "re
 import { message } from "../../i18n/message";
 import {
   choiceCatalogText,
+  defaultLoadChoices,
   joinChoiceValues,
   splitChoiceValue,
   type ChoiceOption,
@@ -77,7 +78,7 @@ export function MultiChoiceFieldWidget({
   required,
   variant = "dropdown",
   onChange,
-  loadChoices = async () => [],
+  loadChoices = defaultLoadChoices,
   onChoices,
 }: MultiChoiceFieldWidgetProps): React.ReactElement {
   const [options, setOptions] = useState<ChoiceOption[]>([]);
@@ -209,7 +210,6 @@ export function MultiChoiceFieldWidget({
           data-editor-kind="multichoice"
           aria-labelledby={labelledById}
           aria-invalid={invalid ? true : undefined}
-          aria-required={required ? true : undefined}
           aria-describedby={describedById}
         >
           {options.map((opt) => (

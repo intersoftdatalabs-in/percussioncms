@@ -155,4 +155,23 @@ describe("SingleChoiceFieldWidget (#8170)", () => {
     expect(select).toBeDisabled();
     expect(screen.queryByTestId("editor-singlechoice-clear-color")).toBeNull();
   });
+
+  it("renders the empty-catalog fallback when loadChoices is omitted", async () => {
+    // The omitted-prop path uses the stable module-level default loader, so
+    // the [loadChoices] effect runs once instead of looping render→fetch.
+    render(
+      <SingleChoiceFieldWidget
+        name="color"
+        value="typed"
+        readOnly={false}
+        onChange={() => {}}
+      />,
+    );
+    await waitFor(() => {
+      expect(
+        screen.getByTestId("editor-field-color").getAttribute("data-choice-fallback"),
+      ).toBe("text");
+    });
+    expect(screen.getByTestId("editor-field-color")).toHaveValue("typed");
+  });
 });

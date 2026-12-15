@@ -19,6 +19,7 @@ import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { message } from "../../i18n/message";
 import {
   choiceCatalogText,
+  defaultLoadChoices,
   type ChoiceOption,
 } from "../choiceField";
 import type { ChoiceControlVariant } from "../controlKinds";
@@ -71,7 +72,7 @@ export function SingleChoiceFieldWidget({
   required,
   variant = "dropdown",
   onChange,
-  loadChoices = async () => [],
+  loadChoices = defaultLoadChoices,
   onChoices,
 }: SingleChoiceFieldWidgetProps): React.ReactElement {
   const [options, setOptions] = useState<ChoiceOption[]>([]);

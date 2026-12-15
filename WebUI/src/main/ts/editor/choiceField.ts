@@ -37,6 +37,18 @@ export interface ChoiceOption {
 }
 
 /**
+ * Stable default catalog loader (#8170, #7986 pattern). A destructured
+ * inline arrow default (`loadChoices = async () => []`) would be a new
+ * function identity on every render, re-triggering the
+ * `useEffect(..., [loadChoices])` fetch in the choice widgets into a
+ * render → fetch → render loop for callers that omit the prop. A
+ * module-level reference keeps the default identity stable.
+ */
+export async function defaultLoadChoices(): Promise<ChoiceOption[]> {
+  return [];
+}
+
+/**
  * Coerce catalog JSON (string, number, or nested object) so option matching
  * never throws. REST may emit numeric {@code value} fields.
  */

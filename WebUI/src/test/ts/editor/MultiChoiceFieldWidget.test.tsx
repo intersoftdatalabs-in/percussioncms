@@ -140,4 +140,53 @@ describe("MultiChoiceFieldWidget (#8170)", () => {
     fireEvent.click(screen.getByTestId("editor-multichoice-clear-tags"));
     expect(onChange).toHaveBeenCalledWith("");
   });
+
+  it("keeps a required checkbox group with an error free of serious/critical a11y violations", async () => {
+    // aria-required is not permitted on role="group" (axe aria-allowed-attr,
+    // critical), so requiredness is conveyed by the row label marker and the
+    // required-field save gate instead; aria-invalid stays (global state).
+    const { container } = render(
+      <div>
+        <span id="tags-label">Tags</span>
+        <MultiChoiceFieldWidget
+          name="tags"
+          value="news"
+          readOnly={false}
+          variant="checkbox"
+          required
+          invalid
+          labelledById="tags-label"
+          describedById="tags-error"
+          loadChoices={async () => OPTIONS}
+          onChange={() => {}}
+        />
+        <span id="tags-error">Select at least one tag.</span>
+      </div>,
+    );
+    const group = await screen.findByRole("group");
+    expect(group.getAttribute("aria-required")).toBeNull();
+    expect(group.getAttribute("aria-invalid")).toBe("true");
+    await renderA11yGate(container);
+  });
+
+  it("renders the empty-catalog fallback when loadChoices is omitted", async () => {
+    // The omitted-prop path uses the stable module-level default loader, so
+    // the [loadChoices] effect runs once instead of looping render→fetch.
+    const onChange = vi.fn();
+    render(
+      <MultiChoiceFieldWidget
+        name="tags"
+        value={"news\nevents"}
+        readOnly={false}
+        variant="checkbox"
+        onChange={onChange}
+      />,
+    );
+    await waitFor(() => {
+      expect(
+        screen.getByTestId("editor-field-tags").getAttribute("data-choice-fallback"),
+      ).toBe("textarea");
+    });
+    expect(screen.getByTestId("editor-field-tags")).toHaveValue("news\nevents");
+  });
 });
