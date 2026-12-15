@@ -120,6 +120,28 @@
   font-size: 12px;
 }
 
+.workflowBar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  padding: 6px 12px;
+  border-bottom: 1px solid #334155;
+  background: #111827;
+  font-size: 12px;
+}
+
+.workflowState {
+  color: #bfdbfe;
+  font-weight: 600;
+}
+
+.workflowComment {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
 .slotList {
   display: flex;
   flex-wrap: wrap;
@@ -141,6 +163,19 @@
 .itemChip[data-selected="true"] {
   border-color: #93c5fd;
   background: #1e3a5f;
+}
+
+.itemChip[draggable="true"] {
+  cursor: grab;
+}
+
+.itemChip[data-dragging="true"] {
+  opacity: 0.55;
+}
+
+.itemChip[data-drop-target="true"] {
+  outline: 2px solid #93c5fd;
+  outline-offset: 1px;
 }
 
 .slotActions {

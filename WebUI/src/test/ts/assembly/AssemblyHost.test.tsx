@@ -21,6 +21,7 @@ import { MemoryRouter, Route, Routes } from "react-router";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   AssemblyHost,
+  SLOT_ITEM_DRAG_MIME,
   runSlotDialogWork,
 } from "../../../main/ts/assembly/AssemblyHost";
 import { AppRoutes } from "../../../main/ts/app/routes";
@@ -5535,4 +5536,501 @@ describe("AssemblyHost yes-no field", () => {
       expect(screen.getByTestId("assembly-field-notice").getAttribute("role")).toBe("alert");
     },
   );
+});
+
+describe("AssemblyHost in-canvas authoring actions (#8172)", () => {
+  afterEach(() => {
+    cleanup();
+    vi.restoreAllMocks();
+  });
+
+  function authoringCanvas(
+    items: Array<{ relationshipId: number; dependentId: number }>,
+  ) {
+    return {
+      ownerId: 42,
+      templateId: 7,
+      slots: [
+        {
+          slotId: 3,
+          name: "sidebar",
+          label: "Sidebar",
+          items: items.map((item, index) => ({
+            relationshipId: item.relationshipId,
+            ownerId: 42,
+            dependentId: item.dependentId,
+            slotId: 3,
+            templateId: 4,
+            sortRank: index,
+          })),
+        },
+      ],
+    };
+  }
+
+  const authoringFields: ItemEditorFields = {
+    contentId: "42",
+    contentType: "percPage",
+    name: "Home",
+    checkoutUser: "",
+    fields: [{ name: "sys_title", value: "Home" }],
+  };
+
+  function baseProps() {
+    return {
+      fetchPreview: vi.fn().mockResolvedValue({
+        previewUrl: "/assembler/render?sys_contentid=42&sys_template=7",
+        contentId: 42,
+        templateId: 7,
+        revision: 1,
+      }),
+      loadTemplates: vi.fn().mockResolvedValue([
+        {
+          name: "rffPgGeneric",
+          label: "Generic Page",
+          url: "../assembler/render?sys_template=7",
+          sortRank: 0,
+          menuType: "MENUITEM",
+        } satisfies MenuAction,
+      ]),
+      checkout: vi.fn().mockResolvedValue(undefined),
+      loadFields: vi.fn().mockResolvedValue(authoringFields),
+      loadType: vi.fn().mockResolvedValue({ fields: [] }),
+      loadTransitions: vi
+        .fn()
+        .mockResolvedValue({ stateName: "Draft", transitionTriggers: [] }),
+    };
+  }
+
+  it("opens the selected slot item in the React Content Editor host", async () => {
+    const openWindow = vi.fn().mockReturnValue({} as Window);
+    renderHost("?contentId=42&templateId=7", {
+      ...baseProps(),
+      loadCanvas: vi
+        .fn()
+        .mockResolvedValue(
+          authoringCanvas([{ relationshipId: 88, dependentId: 7 }]),
+        ),
+      openWindow,
+    });
+    await waitFor(() => {
+      expect(screen.getByTestId("assembly-slot-3")).toBeTruthy();
+    });
+    fireEvent.click(screen.getByTestId("assembly-slot-3"));
+    fireEvent.click(screen.getByTestId("assembly-slot-item-88"));
+    const edit = screen.getByTestId("assembly-slot-edit");
+    expect(edit).not.toHaveProperty("disabled", true);
+    expect(edit.textContent).toMatch(/edit item/i);
+    expect(edit.getAttribute("aria-label")).toMatch(/edit item 7/i);
+    fireEvent.click(edit);
+    await waitFor(() => {
+      expect(openWindow).toHaveBeenCalled();
+    });
+    const href = String(openWindow.mock.calls[0]?.[0] ?? "");
+    expect(href).toContain("entry=editor");
+    expect(href).toContain("contentId=7");
+    expect(href).toContain("mode=edit");
+    expect(href).not.toContain("itemassembly.html");
+  });
+
+  it("shows page check-out owner/state and refreshes after Check Out and Check In", async () => {
+    const loadFields = vi
+      .fn()
+      .mockResolvedValueOnce({ ...authoringFields, checkoutUser: "" })
+      .mockResolvedValueOnce({ ...authoringFields, checkoutUser: "Admin" })
+      .mockResolvedValue({ ...authoringFields, checkoutUser: "" });
+    const loadTransitions = vi.fn().mockResolvedValue({
+      stateName: "Draft",
+      transitionTriggers: ["Approve"],
+    });
+    const checkOutPage = vi.fn().mockResolvedValue(undefined);
+    const checkInPage = vi.fn().mockResolvedValue(undefined);
+    renderHost("?contentId=42&templateId=7", {
+      ...baseProps(),
+      loadCanvas: vi.fn().mockResolvedValue(authoringCanvas([])),
+      loadFields,
+      loadTransitions,
+      checkOutPage,
+      checkInPage,
+    });
+    await waitFor(() => {
+      expect(screen.getByTestId("assembly-workflow-state").textContent).toContain(
+        "Draft",
+      );
+    });
+    expect(screen.getByTestId("assembly-checkout-owner").textContent).toMatch(
+      /not checked out/i,
+    );
+    fireEvent.click(screen.getByTestId("assembly-checkout"));
+    await waitFor(() => {
+      expect(checkOutPage).toHaveBeenCalledWith("42");
+    });
+    await waitFor(() => {
+      expect(screen.getByTestId("assembly-checkout-owner").textContent).toMatch(
+        /Admin/,
+      );
+    });
+    expect(screen.getByTestId("assembly-workflow-notice").textContent).toMatch(
+      /checked out/i,
+    );
+    fireEvent.click(screen.getByTestId("assembly-checkin"));
+    await waitFor(() => {
+      expect(checkInPage).toHaveBeenCalledWith("42");
+    });
+    await waitFor(() => {
+      expect(screen.getByTestId("assembly-workflow-notice").textContent).toMatch(
+        /checked in/i,
+      );
+    });
+    await waitFor(() => {
+      expect(screen.getByTestId("assembly-checkout-owner").textContent).toMatch(
+        /not checked out/i,
+      );
+    });
+  });
+
+  it("runs a page workflow transition and refreshes the displayed state", async () => {
+    const loadTransitions = vi
+      .fn()
+      .mockResolvedValueOnce({
+        stateName: "Draft",
+        transitionTriggers: ["Approve"],
+      })
+      .mockResolvedValue({ stateName: "Pending", transitionTriggers: [] });
+    const runWorkflowTransition = vi.fn().mockResolvedValue({});
+    renderHost("?contentId=42&templateId=7", {
+      ...baseProps(),
+      loadCanvas: vi.fn().mockResolvedValue(authoringCanvas([])),
+      loadTransitions,
+      runWorkflowTransition,
+    });
+    await waitFor(() => {
+      expect(screen.getByTestId("assembly-workflow-trigger-Approve")).toBeTruthy();
+    });
+    fireEvent.click(screen.getByTestId("assembly-workflow-trigger-Approve"));
+    await waitFor(() => {
+      expect(runWorkflowTransition).toHaveBeenCalledWith("42", "Approve", "");
+    });
+    await waitFor(() => {
+      expect(screen.getByTestId("assembly-workflow-state").textContent).toContain(
+        "Pending",
+      );
+    });
+    expect(screen.getByTestId("assembly-workflow-notice").textContent).toMatch(
+      /completed/i,
+    );
+  });
+
+  it("refuses a comment-required transition without a comment and a NUL comment", async () => {
+    const loadTransitions = vi.fn().mockResolvedValue({
+      stateName: "Draft",
+      transitionTriggers: ["Reject"],
+      // A non-empty server list must extend, not replace, the built-in
+      // reject-style comment gate.
+      commentRequiredTriggers: ["Approve"],
+    });
+    const runWorkflowTransition = vi.fn().mockResolvedValue({});
+    renderHost("?contentId=42&templateId=7", {
+      ...baseProps(),
+      loadCanvas: vi.fn().mockResolvedValue(authoringCanvas([])),
+      loadTransitions,
+      runWorkflowTransition,
+    });
+    await waitFor(() => {
+      expect(screen.getByTestId("assembly-workflow-trigger-Reject")).toBeTruthy();
+    });
+    fireEvent.click(screen.getByTestId("assembly-workflow-trigger-Reject"));
+    await waitFor(() => {
+      expect(screen.getByTestId("assembly-workflow-notice").textContent).toMatch(
+        /enter a comment/i,
+      );
+    });
+    expect(runWorkflowTransition).not.toHaveBeenCalled();
+
+    const comment = screen.getByTestId(
+      "assembly-workflow-comment",
+    ) as HTMLTextAreaElement;
+    fireEvent.change(comment, { target: { value: "bad\u0000comment" } });
+    fireEvent.click(screen.getByTestId("assembly-workflow-trigger-Reject"));
+    await waitFor(() => {
+      expect(screen.getByTestId("assembly-workflow-notice").textContent).toMatch(
+        /cannot be saved/i,
+      );
+    });
+    expect(runWorkflowTransition).not.toHaveBeenCalled();
+
+    fireEvent.change(comment, { target: { value: "Rework" } });
+    fireEvent.click(screen.getByTestId("assembly-workflow-trigger-Reject"));
+    await waitFor(() => {
+      expect(runWorkflowTransition).toHaveBeenCalledWith(
+        "42",
+        "Reject",
+        "Rework",
+      );
+    });
+  });
+
+  it("reports Check Out and Check In conflicts as alerts", async () => {
+    const checkOutPage = vi.fn().mockRejectedValue({ status: 409 });
+    const checkInPage = vi.fn().mockRejectedValue({ status: 409 });
+    renderHost("?contentId=42&templateId=7", {
+      ...baseProps(),
+      loadCanvas: vi.fn().mockResolvedValue(authoringCanvas([])),
+      checkOutPage,
+      checkInPage,
+    });
+    await waitFor(() => {
+      expect(screen.getByTestId("assembly-workflow-state").textContent).toContain(
+        "Draft",
+      );
+    });
+    fireEvent.click(screen.getByTestId("assembly-checkout"));
+    await waitFor(() => {
+      expect(screen.getByTestId("assembly-workflow-notice").textContent).toMatch(
+        /checked out by another user/i,
+      );
+    });
+    expect(
+      screen.getByTestId("assembly-workflow-notice").getAttribute("role"),
+    ).toBe("alert");
+    fireEvent.click(screen.getByTestId("assembly-checkin"));
+    await waitFor(() => {
+      expect(screen.getByTestId("assembly-workflow-notice").textContent).toMatch(
+        /not checked out to you/i,
+      );
+    });
+    expect(
+      screen.getByTestId("assembly-workflow-notice").getAttribute("role"),
+    ).toBe("alert");
+  });
+
+  it("reports generic Check Out and Check In failures as alerts", async () => {
+    const checkOutPage = vi.fn().mockRejectedValue(new Error("checkout down"));
+    const checkInPage = vi.fn().mockRejectedValue(new Error("checkin down"));
+    renderHost("?contentId=42&templateId=7", {
+      ...baseProps(),
+      loadCanvas: vi.fn().mockResolvedValue(authoringCanvas([])),
+      checkOutPage,
+      checkInPage,
+    });
+    await waitFor(() => {
+      expect(screen.getByTestId("assembly-workflow-state").textContent).toContain(
+        "Draft",
+      );
+    });
+    fireEvent.click(screen.getByTestId("assembly-checkout"));
+    await waitFor(() => {
+      expect(screen.getByTestId("assembly-workflow-notice").textContent).toMatch(
+        /could not check out/i,
+      );
+    });
+    fireEvent.click(screen.getByTestId("assembly-checkin"));
+    await waitFor(() => {
+      expect(screen.getByTestId("assembly-workflow-notice").textContent).toMatch(
+        /could not check in/i,
+      );
+    });
+    expect(
+      screen.getByTestId("assembly-workflow-notice").getAttribute("role"),
+    ).toBe("alert");
+  });
+
+  it("does not claim Check Out success when the owner refresh fails", async () => {
+    const loadFields = vi
+      .fn()
+      .mockResolvedValueOnce(authoringFields)
+      .mockRejectedValueOnce(new Error("fields down"))
+      .mockResolvedValue(authoringFields);
+    const checkOutPage = vi.fn().mockResolvedValue(undefined);
+    renderHost("?contentId=42&templateId=7", {
+      ...baseProps(),
+      loadCanvas: vi.fn().mockResolvedValue(authoringCanvas([])),
+      loadFields,
+      checkOutPage,
+    });
+    await waitFor(() => {
+      expect(screen.getByTestId("assembly-workflow-state").textContent).toContain(
+        "Draft",
+      );
+    });
+    fireEvent.click(screen.getByTestId("assembly-checkout"));
+    await waitFor(() => {
+      expect(screen.getByTestId("assembly-workflow-notice").textContent).toMatch(
+        /could not refresh the page check-out state/i,
+      );
+    });
+    expect(
+      screen.getByTestId("assembly-workflow-notice").getAttribute("role"),
+    ).toBe("alert");
+  });
+
+  it("reports a failed workflow transition and keeps the current state", async () => {
+    const loadTransitions = vi.fn().mockResolvedValue({
+      stateName: "Draft",
+      transitionTriggers: ["Approve"],
+    });
+    const runWorkflowTransition = vi
+      .fn()
+      .mockRejectedValue(new Error("transition down"));
+    renderHost("?contentId=42&templateId=7", {
+      ...baseProps(),
+      loadCanvas: vi.fn().mockResolvedValue(authoringCanvas([])),
+      loadTransitions,
+      runWorkflowTransition,
+    });
+    await waitFor(() => {
+      expect(screen.getByTestId("assembly-workflow-trigger-Approve")).toBeTruthy();
+    });
+    fireEvent.click(screen.getByTestId("assembly-workflow-trigger-Approve"));
+    await waitFor(() => {
+      expect(screen.getByTestId("assembly-workflow-notice").textContent).toMatch(
+        /could not run this workflow transition/i,
+      );
+    });
+    expect(
+      screen.getByTestId("assembly-workflow-notice").getAttribute("role"),
+    ).toBe("alert");
+    expect(screen.getByTestId("assembly-workflow-state").textContent).toContain(
+      "Draft",
+    );
+  });
+
+  it("reports a workflow load failure and Refresh reloads the state", async () => {
+    const loadTransitions = vi
+      .fn()
+      .mockRejectedValueOnce(new Error("workflow down"))
+      .mockResolvedValue({ stateName: "Draft", transitionTriggers: [] });
+    renderHost("?contentId=42&templateId=7", {
+      ...baseProps(),
+      loadCanvas: vi.fn().mockResolvedValue(authoringCanvas([])),
+      loadTransitions,
+    });
+    await waitFor(() => {
+      expect(screen.getByTestId("assembly-workflow-notice").textContent).toMatch(
+        /could not load the page workflow/i,
+      );
+    });
+    expect(
+      screen.getByTestId("assembly-workflow-notice").getAttribute("role"),
+    ).toBe("alert");
+    expect(screen.queryByTestId("assembly-workflow-empty")).toBeNull();
+    fireEvent.click(screen.getByTestId("assembly-workflow-refresh"));
+    await waitFor(() => {
+      expect(screen.getByTestId("assembly-workflow-state").textContent).toContain(
+        "Draft",
+      );
+    });
+    expect(screen.queryByTestId("assembly-workflow-loading")).toBeNull();
+  });
+
+  it("reports Edit item failure when the editor window does not open", async () => {
+    renderHost("?contentId=42&templateId=7", {
+      ...baseProps(),
+      loadCanvas: vi
+        .fn()
+        .mockResolvedValue(
+          authoringCanvas([{ relationshipId: 88, dependentId: 7 }]),
+        ),
+      openWindow: vi.fn().mockReturnValue(null),
+    });
+    await waitFor(() => {
+      expect(screen.getByTestId("assembly-slot-3")).toBeTruthy();
+    });
+    fireEvent.click(screen.getByTestId("assembly-slot-3"));
+    fireEvent.click(screen.getByTestId("assembly-slot-item-88"));
+    fireEvent.click(screen.getByTestId("assembly-slot-edit"));
+    await waitFor(() => {
+      expect(screen.getByTestId("assembly-slot-notice").textContent).toMatch(
+        /could not open the item editor/i,
+      );
+    });
+  });
+
+  it("reports a failed drag reorder and ignores a drop on itself", async () => {
+    const moveSlotRel = vi.fn().mockRejectedValue(new Error("reorder down"));
+    renderHost("?contentId=42&templateId=7", {
+      ...baseProps(),
+      loadCanvas: vi
+        .fn()
+        .mockResolvedValue(
+          authoringCanvas([
+            { relationshipId: 88, dependentId: 7 },
+            { relationshipId: 89, dependentId: 8 },
+          ]),
+        ),
+      moveSlotRel,
+    });
+    await waitFor(() => {
+      expect(screen.getByTestId("assembly-slot-3")).toBeTruthy();
+    });
+    fireEvent.click(screen.getByTestId("assembly-slot-3"));
+    await waitFor(() => {
+      expect(screen.getByTestId("assembly-slot-item-88")).toBeTruthy();
+    });
+    const source = screen.getByTestId("assembly-slot-item-88");
+    const target = screen.getByTestId("assembly-slot-item-89");
+    const getData = (format: string) =>
+      format === SLOT_ITEM_DRAG_MIME || format === "text/plain" ? "88" : "";
+    fireEvent.dragStart(source, {
+      dataTransfer: { setData: vi.fn(), getData, effectAllowed: "move" },
+    });
+    fireEvent.drop(target, { dataTransfer: { getData, dropEffect: "" } });
+    await waitFor(() => {
+      expect(moveSlotRel).toHaveBeenCalledWith(88, "INDEX", 1);
+    });
+    await waitFor(() => {
+      expect(screen.getByTestId("assembly-slot-notice").textContent).toMatch(
+        /could not update the slot/i,
+      );
+    });
+    fireEvent.dragStart(source, {
+      dataTransfer: { setData: vi.fn(), getData, effectAllowed: "move" },
+    });
+    fireEvent.drop(source, { dataTransfer: { getData, dropEffect: "" } });
+    expect(moveSlotRel).toHaveBeenCalledTimes(1);
+  });
+
+  it("reorders slot items by drag and drop with INDEX move while keeping Move Up/Down", async () => {
+    const moveSlotRel = vi.fn().mockResolvedValue(undefined);
+    const loadCanvas = vi
+      .fn()
+      .mockResolvedValue(
+        authoringCanvas([
+          { relationshipId: 88, dependentId: 7 },
+          { relationshipId: 89, dependentId: 8 },
+        ]),
+      );
+    renderHost("?contentId=42&templateId=7", {
+      ...baseProps(),
+      loadCanvas,
+      moveSlotRel,
+    });
+    await waitFor(() => {
+      expect(screen.getByTestId("assembly-slot-3")).toBeTruthy();
+    });
+    fireEvent.click(screen.getByTestId("assembly-slot-3"));
+    await waitFor(() => {
+      expect(screen.getByTestId("assembly-slot-item-88")).toBeTruthy();
+    });
+    const source = screen.getByTestId("assembly-slot-item-88");
+    const target = screen.getByTestId("assembly-slot-item-89");
+    const setData = vi.fn();
+    const getData = (format: string) =>
+      format === SLOT_ITEM_DRAG_MIME || format === "text/plain" ? "88" : "";
+    fireEvent.dragStart(source, {
+      dataTransfer: { setData, getData, effectAllowed: "move" },
+    });
+    fireEvent.dragOver(target, {
+      dataTransfer: { getData, dropEffect: "" },
+    });
+    fireEvent.drop(target, {
+      dataTransfer: { getData, dropEffect: "" },
+    });
+    await waitFor(() => {
+      expect(moveSlotRel).toHaveBeenCalledWith(88, "INDEX", 1);
+    });
+    expect(setData).toHaveBeenCalledWith(SLOT_ITEM_DRAG_MIME, "88");
+    expect(screen.getByTestId("assembly-slot-move-up")).toBeTruthy();
+    expect(screen.getByTestId("assembly-slot-move-down")).toBeTruthy();
+  });
 });
