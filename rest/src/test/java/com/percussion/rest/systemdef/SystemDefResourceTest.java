@@ -19,6 +19,7 @@ package com.percussion.rest.systemdef;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
@@ -397,6 +398,51 @@ public class SystemDefResourceTest {
   }
 
   @Test
+  public void getStylesheetsDelegatesConditionalHrefAndConditions() {
+    SystemDefStylesheets envelope = new SystemDefStylesheets();
+    SystemDefCommandHandlerStylesheet row = new SystemDefCommandHandlerStylesheet();
+    row.setCommandHandler("preview");
+    row.setHref("file:../sys_resources/stylesheets/activeEdit.xsl");
+    SystemDefConditionalStylesheet cond = new SystemDefConditionalStylesheet();
+    cond.setHref("file:../sys_resources/stylesheets/revisionEdit.xsl");
+    SystemDefCondition clause = new SystemDefCondition();
+    clause.setVariable("sys_view");
+    clause.setOperator("=");
+    clause.setValue("sys_All");
+    clause.setBooleanOperator("OR");
+    cond.setConditions(List.of(clause));
+    row.setConditionals(List.of(cond));
+    envelope.setHandlers(List.of(row));
+    when(adaptor.getStylesheets(any())).thenReturn(envelope);
+
+    SystemDefStylesheets out = resource.getStylesheets();
+    SystemDefConditionalStylesheet outCond = out.getHandlers().get(0).getConditionals().get(0);
+    assertEquals("file:../sys_resources/stylesheets/revisionEdit.xsl", outCond.getHref());
+    assertEquals("sys_view", outCond.getConditions().get(0).getVariable());
+    assertEquals("=", outCond.getConditions().get(0).getOperator());
+    assertEquals("sys_All", outCond.getConditions().get(0).getValue());
+    assertEquals("OR", outCond.getConditions().get(0).getBooleanOperator());
+    verify(adaptor).getStylesheets(any());
+  }
+
+  @Test
+  public void handlerSetConditionalsNullPreservesOmittedSemantics() {
+    SystemDefCommandHandlerStylesheet sheetRow = new SystemDefCommandHandlerStylesheet();
+    SystemDefConditionalStylesheet cond = new SystemDefConditionalStylesheet();
+    cond.setHref("file:../sys_resources/stylesheets/contentEdit.xsl");
+    sheetRow.setConditionals(List.of(cond));
+    sheetRow.setConditionals(null);
+    assertNull(sheetRow.getConditionals());
+
+    SystemDefCommandHandlerRedirect redirectRow = new SystemDefCommandHandlerRedirect();
+    SystemDefConditionalRedirect flowCond = new SystemDefConditionalRedirect();
+    flowCond.setHref("../sys_action/checkoutedit.xml");
+    redirectRow.setConditionals(List.of(flowCond));
+    redirectRow.setConditionals(null);
+    assertNull(redirectRow.getConditionals());
+  }
+
+  @Test
   public void getStylesheetsForbiddenWhenNotAdmin() {
     when(adaptor.getStylesheets(any()))
         .thenThrow(new WebApplicationException("Admin role required", 403));
@@ -440,6 +486,24 @@ public class SystemDefResourceTest {
   }
 
   @Test
+  public void replaceStylesheetsInvalidConditionIs400() {
+    SystemDefStylesheets body = new SystemDefStylesheets();
+    SystemDefCommandHandlerStylesheet row = new SystemDefCommandHandlerStylesheet();
+    row.setCommandHandler("preview");
+    row.setHref("file:../sys_resources/stylesheets/contentEdit.xsl");
+    SystemDefConditionalStylesheet cond = new SystemDefConditionalStylesheet();
+    cond.setHref("file:../sys_resources/stylesheets/activeEdit.xsl");
+    cond.setConditions(List.of());
+    row.setConditionals(List.of(cond));
+    body.setHandlers(List.of(row));
+    when(adaptor.replaceStylesheets(any(), any()))
+        .thenThrow(new IllegalArgumentException("conditionals[0].conditions is required"));
+    WebApplicationException ex =
+        assertThrows(WebApplicationException.class, () -> resource.replaceStylesheets(body));
+    assertEquals(400, ex.getResponse().getStatus());
+  }
+
+  @Test
   public void replaceStylesheetsLockConflictIs409() {
     SystemDefStylesheets body = new SystemDefStylesheets();
     body.setHandlers(List.of());
@@ -473,6 +537,33 @@ public class SystemDefResourceTest {
 
     SystemDefApplicationFlow out = resource.getApplicationFlow();
     assertEquals("relate", out.getHandlers().get(0).getCommandHandler());
+    verify(adaptor).getApplicationFlow(any());
+  }
+
+  @Test
+  public void getApplicationFlowDelegatesConditionalHrefAndConditions() {
+    SystemDefApplicationFlow envelope = new SystemDefApplicationFlow();
+    SystemDefCommandHandlerRedirect row = new SystemDefCommandHandlerRedirect();
+    row.setCommandHandler("relate");
+    row.setHref("../sys_cx/mainpage.html");
+    SystemDefConditionalRedirect cond = new SystemDefConditionalRedirect();
+    cond.setHref("../sys_action/checkoutedit.xml");
+    SystemDefCondition clause = new SystemDefCondition();
+    clause.setVariable("sys_relationshiptype");
+    clause.setOperator("=");
+    clause.setValue("NewCopy");
+    clause.setBooleanOperator("AND");
+    cond.setConditions(List.of(clause));
+    row.setConditionals(List.of(cond));
+    envelope.setHandlers(List.of(row));
+    when(adaptor.getApplicationFlow(any())).thenReturn(envelope);
+
+    SystemDefApplicationFlow out = resource.getApplicationFlow();
+    SystemDefConditionalRedirect outCond = out.getHandlers().get(0).getConditionals().get(0);
+    assertEquals("../sys_action/checkoutedit.xml", outCond.getHref());
+    assertEquals("sys_relationshiptype", outCond.getConditions().get(0).getVariable());
+    assertEquals("NewCopy", outCond.getConditions().get(0).getValue());
+    assertEquals("AND", outCond.getConditions().get(0).getBooleanOperator());
     verify(adaptor).getApplicationFlow(any());
   }
 
@@ -513,6 +604,25 @@ public class SystemDefResourceTest {
     body.setHandlers(List.of());
     when(adaptor.replaceApplicationFlow(any(), any()))
         .thenThrow(new IllegalArgumentException("Invalid application flow href"));
+    WebApplicationException ex =
+        assertThrows(
+            WebApplicationException.class, () -> resource.replaceApplicationFlow(body));
+    assertEquals(400, ex.getResponse().getStatus());
+  }
+
+  @Test
+  public void replaceApplicationFlowInvalidConditionIs400() {
+    SystemDefApplicationFlow body = new SystemDefApplicationFlow();
+    SystemDefCommandHandlerRedirect row = new SystemDefCommandHandlerRedirect();
+    row.setCommandHandler("relate");
+    row.setHref("../sys_cx/mainpage.html");
+    SystemDefConditionalRedirect cond = new SystemDefConditionalRedirect();
+    cond.setHref("../sys_action/checkoutedit.xml");
+    cond.setConditions(List.of());
+    row.setConditionals(List.of(cond));
+    body.setHandlers(List.of(row));
+    when(adaptor.replaceApplicationFlow(any(), any()))
+        .thenThrow(new IllegalArgumentException("conditionals[0].conditions is required"));
     WebApplicationException ex =
         assertThrows(
             WebApplicationException.class, () -> resource.replaceApplicationFlow(body));

@@ -495,6 +495,378 @@ describe("SystemDefPanel", () => {
     expect(screen.getByTestId("developer-sys-notice").textContent).toBe(DEV_MSG.SYS_AF_SAVED);
   });
 
+  it("expands and edits conditional stylesheets with add, reorder, remove, and save", async () => {
+    getMock.mockResolvedValue(sampleDetail);
+    const baseHandlers = [
+      {
+        commandHandler: "preview",
+        href: "file:../sys_resources/stylesheets/activeEdit.xsl",
+        conditionals: [
+          {
+            href: "file:../sys_resources/stylesheets/revisionEdit.xsl",
+            conditions: [
+              {
+                variable: "sys_view",
+                operator: "=",
+                value: "sys_All",
+                booleanOperator: "OR",
+              },
+              {
+                variable: "sys_view",
+                operator: "=",
+                value: "sys_Content",
+                booleanOperator: "AND",
+              },
+            ],
+          },
+          {
+            href: "file:../sys_resources/stylesheets/auditTrail.xsl",
+            conditions: [
+              {
+                variable: "sys_userview",
+                operator: "=",
+                value: "sys_Revisions",
+                booleanOperator: "AND",
+              },
+            ],
+          },
+        ],
+      },
+    ];
+    getSsMock.mockResolvedValue({ handlers: baseHandlers });
+    replaceSsMock.mockResolvedValue({
+      handlers: [
+        {
+          commandHandler: "preview",
+          href: "file:../sys_resources/stylesheets/activeEdit.xsl",
+          conditionals: baseHandlers[0].conditionals,
+        },
+      ],
+    });
+    render(<SystemDefPanel />);
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-sys-ss-cond-toggle-0")).toBeTruthy();
+    });
+    expect(screen.getByTestId("developer-sys-ss-cond-0").textContent).toBe("2");
+    const toggle = screen.getByTestId("developer-sys-ss-cond-toggle-0");
+    expect(toggle.getAttribute("aria-expanded")).toBe("false");
+    fireEvent.click(toggle);
+    expect(toggle.getAttribute("aria-expanded")).toBe("true");
+    expect(screen.getByTestId("developer-sys-ss-cond-table-0")).toBeTruthy();
+    expect(
+      (screen.getByTestId("developer-sys-ss-cond-href-0-0") as HTMLInputElement).value,
+    ).toBe("file:../sys_resources/stylesheets/revisionEdit.xsl");
+    expect(
+      (screen.getByTestId("developer-sys-ss-cond-var-0-0-0") as HTMLInputElement).value,
+    ).toBe("sys_view");
+    expect(
+      (screen.getByTestId("developer-sys-ss-cond-op-0-0-0") as HTMLInputElement).value,
+    ).toBe("=");
+    expect(
+      (screen.getByTestId("developer-sys-ss-cond-val-0-0-0") as HTMLInputElement).value,
+    ).toBe("sys_All");
+    expect(
+      (screen.getByTestId("developer-sys-ss-cond-bool-0-0-0") as HTMLSelectElement).value,
+    ).toBe("OR");
+
+    fireEvent.change(screen.getByTestId("developer-sys-ss-cond-href-0-0"), {
+      target: { value: "file:../sys_resources/stylesheets/contentEdit.xsl" },
+    });
+    fireEvent.change(screen.getByTestId("developer-sys-ss-cond-val-0-0-0"), {
+      target: { value: "sys_Edited" },
+    });
+    fireEvent.click(screen.getByTestId("developer-sys-ss-cond-clause-add-0-0"));
+    fireEvent.change(screen.getByTestId("developer-sys-ss-cond-var-0-0-2"), {
+      target: { value: "sys_userview" },
+    });
+    fireEvent.change(screen.getByTestId("developer-sys-ss-cond-op-0-0-2"), {
+      target: { value: "LIKE" },
+    });
+    fireEvent.change(screen.getByTestId("developer-sys-ss-cond-val-0-0-2"), {
+      target: { value: "sys_Hidden%" },
+    });
+    fireEvent.click(screen.getByTestId("developer-sys-ss-cond-add-0"));
+    expect(screen.getByTestId("developer-sys-ss-cond-row-0-2")).toBeTruthy();
+    fireEvent.change(screen.getByTestId("developer-sys-ss-cond-href-0-2"), {
+      target: { value: "file:../rx_resources/stylesheets/qaFirst.xsl" },
+    });
+    fireEvent.change(screen.getByTestId("developer-sys-ss-cond-var-0-2-0"), {
+      target: { value: "sys_view" },
+    });
+    fireEvent.change(screen.getByTestId("developer-sys-ss-cond-val-0-2-0"), {
+      target: { value: "sys_New" },
+    });
+    fireEvent.click(screen.getByTestId("developer-sys-ss-cond-up-0-2"));
+    fireEvent.click(screen.getByTestId("developer-sys-ss-cond-remove-0-2"));
+    const save = screen.getByTestId("developer-sys-ss-save") as HTMLButtonElement;
+    expect(save.disabled).toBe(false);
+    fireEvent.click(save);
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-sys-notice")).toBeTruthy();
+    });
+    expect(replaceSsMock).toHaveBeenCalledWith({
+      handlers: [
+        {
+          commandHandler: "preview",
+          href: "file:../sys_resources/stylesheets/activeEdit.xsl",
+          conditionals: [
+            {
+              href: "file:../sys_resources/stylesheets/contentEdit.xsl",
+              conditions: [
+                {
+                  variable: "sys_view",
+                  operator: "=",
+                  value: "sys_Edited",
+                  booleanOperator: "OR",
+                },
+                {
+                  variable: "sys_view",
+                  operator: "=",
+                  value: "sys_Content",
+                  booleanOperator: "AND",
+                },
+                {
+                  variable: "sys_userview",
+                  operator: "LIKE",
+                  value: "sys_Hidden%",
+                  booleanOperator: "AND",
+                },
+              ],
+            },
+            {
+              href: "file:../rx_resources/stylesheets/qaFirst.xsl",
+              conditions: [
+                {
+                  variable: "sys_view",
+                  operator: "=",
+                  value: "sys_New",
+                  booleanOperator: "AND",
+                },
+              ],
+            },
+          ],
+        },
+      ],
+    });
+  });
+
+  it("omits unchanged conditionals on stylesheet href-only save", async () => {
+    getMock.mockResolvedValue(sampleDetail);
+    getSsMock.mockResolvedValue({
+      handlers: [
+        {
+          commandHandler: "preview",
+          href: "file:../sys_resources/stylesheets/activeEdit.xsl",
+          conditionals: [
+            {
+              href: "file:../sys_resources/stylesheets/revisionEdit.xsl",
+              conditions: [
+                {
+                  variable: "sys_view",
+                  operator: "=",
+                  value: "sys_All",
+                  booleanOperator: "AND",
+                },
+              ],
+            },
+          ],
+        },
+      ],
+    });
+    render(<SystemDefPanel />);
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-sys-ss-href-0")).toBeTruthy();
+    });
+    fireEvent.change(screen.getByTestId("developer-sys-ss-href-0"), {
+      target: { value: "file:../sys_resources/stylesheets/contentEdit.xsl" },
+    });
+    fireEvent.click(screen.getByTestId("developer-sys-ss-save"));
+    await waitFor(() => {
+      expect(replaceSsMock).toHaveBeenCalled();
+    });
+    const payload = replaceSsMock.mock.calls[0][0];
+    expect(payload).toEqual({
+      handlers: [
+        {
+          commandHandler: "preview",
+          href: "file:../sys_resources/stylesheets/contentEdit.xsl",
+        },
+      ],
+    });
+    expect("conditionals" in payload.handlers[0]).toBe(false);
+  });
+
+  it("compares conditionals by handler name after removing an earlier handler", async () => {
+    getMock.mockResolvedValue(sampleDetail);
+    getSsMock.mockResolvedValue({
+      handlers: [
+        {
+          commandHandler: "alpha",
+          href: "file:../sys_resources/stylesheets/activeEdit.xsl",
+        },
+        {
+          commandHandler: "beta",
+          href: "file:../sys_resources/stylesheets/singleFieldEdit.xsl",
+          conditionals: [
+            {
+              href: "file:../sys_resources/stylesheets/contentEdit.xsl",
+              conditions: [
+                {
+                  variable: "sys_view",
+                  operator: "=",
+                  value: "sys_All",
+                  booleanOperator: "AND",
+                },
+              ],
+            },
+          ],
+        },
+      ],
+    });
+    replaceSsMock.mockResolvedValue({ handlers: [] });
+    render(<SystemDefPanel />);
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-sys-ss-remove-0")).toBeTruthy();
+    });
+    fireEvent.click(screen.getByTestId("developer-sys-ss-remove-0"));
+    fireEvent.click(screen.getByTestId("developer-sys-ss-cond-toggle-0"));
+    fireEvent.click(screen.getByTestId("developer-sys-ss-cond-remove-0-0"));
+    const save = screen.getByTestId("developer-sys-ss-save") as HTMLButtonElement;
+    expect(save.disabled).toBe(false);
+    fireEvent.click(save);
+    await waitFor(() => {
+      expect(replaceSsMock).toHaveBeenCalled();
+    });
+    expect(replaceSsMock).toHaveBeenCalledWith({
+      handlers: [
+        {
+          commandHandler: "beta",
+          href: "file:../sys_resources/stylesheets/singleFieldEdit.xsl",
+          conditionals: [],
+        },
+      ],
+    });
+  });
+
+  it("disables stylesheet save when a conditional is invalid", async () => {
+    getMock.mockResolvedValue(sampleDetail);
+    getSsMock.mockResolvedValue({
+      handlers: [
+        {
+          commandHandler: "preview",
+          href: "file:../sys_resources/stylesheets/activeEdit.xsl",
+        },
+      ],
+    });
+    render(<SystemDefPanel />);
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-sys-ss-cond-toggle-0")).toBeTruthy();
+    });
+    fireEvent.click(screen.getByTestId("developer-sys-ss-cond-toggle-0"));
+    fireEvent.click(screen.getByTestId("developer-sys-ss-cond-add-0"));
+    expect(screen.getByTestId("developer-sys-ss-cond-invalid-0")).toBeTruthy();
+    expect((screen.getByTestId("developer-sys-ss-save") as HTMLButtonElement).disabled).toBe(
+      true,
+    );
+    fireEvent.change(screen.getByTestId("developer-sys-ss-cond-var-0-0-0"), {
+      target: { value: "sys_view" },
+    });
+    expect((screen.getByTestId("developer-sys-ss-save") as HTMLButtonElement).disabled).toBe(
+      false,
+    );
+  });
+
+  it("expands and edits conditional application-flow redirects", async () => {
+    getMock.mockResolvedValue(sampleDetail);
+    getAfMock.mockResolvedValue({
+      handlers: [
+        {
+          commandHandler: "relate",
+          href: "../sys_cx/mainpage.html",
+          conditionals: [
+            {
+              href: "../sys_action/checkoutedit.xml",
+              conditions: [
+                {
+                  variable: "sys_relationshiptype",
+                  operator: "=",
+                  value: "NewCopy",
+                  booleanOperator: "OR",
+                },
+                {
+                  variable: "sys_relationshiptype",
+                  operator: "=",
+                  value: "PromotableVersion",
+                  booleanOperator: "AND",
+                },
+              ],
+            },
+          ],
+        },
+      ],
+    });
+    render(<SystemDefPanel />);
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-sys-af-cond-toggle-0")).toBeTruthy();
+    });
+    fireEvent.click(screen.getByTestId("developer-sys-af-cond-toggle-0"));
+    expect(screen.getByTestId("developer-sys-af-cond-table-0")).toBeTruthy();
+    fireEvent.change(screen.getByTestId("developer-sys-af-cond-href-0-0"), {
+      target: { value: "../sys_action/other.xml" },
+    });
+    fireEvent.change(screen.getByTestId("developer-sys-af-cond-val-0-0-0"), {
+      target: { value: "Translation" },
+    });
+    fireEvent.click(screen.getByTestId("developer-sys-af-cond-clause-remove-0-0-1"));
+    fireEvent.click(screen.getByTestId("developer-sys-af-cond-add-0"));
+    fireEvent.change(screen.getByTestId("developer-sys-af-cond-href-0-1"), {
+      target: { value: "../sys_action/checkoutedit.xml" },
+    });
+    fireEvent.change(screen.getByTestId("developer-sys-af-cond-var-0-1-0"), {
+      target: { value: "sys_view" },
+    });
+    fireEvent.change(screen.getByTestId("developer-sys-af-cond-val-0-1-0"), {
+      target: { value: "sys_All" },
+    });
+    fireEvent.click(screen.getByTestId("developer-sys-af-cond-up-0-1"));
+    fireEvent.click(screen.getByTestId("developer-sys-af-save"));
+    await waitFor(() => {
+      expect(replaceAfMock).toHaveBeenCalled();
+    });
+    expect(replaceAfMock).toHaveBeenCalledWith({
+      handlers: [
+        {
+          commandHandler: "relate",
+          href: "../sys_cx/mainpage.html",
+          conditionals: [
+            {
+              href: "../sys_action/checkoutedit.xml",
+              conditions: [
+                {
+                  variable: "sys_view",
+                  operator: "=",
+                  value: "sys_All",
+                  booleanOperator: "AND",
+                },
+              ],
+            },
+            {
+              href: "../sys_action/other.xml",
+              conditions: [
+                {
+                  variable: "sys_relationshiptype",
+                  operator: "=",
+                  value: "Translation",
+                  booleanOperator: "OR",
+                },
+              ],
+            },
+          ],
+        },
+      ],
+    });
+  });
+
   it("adds an application-flow handler then enables save", async () => {
     getMock.mockResolvedValue(sampleDetail);
     render(<SystemDefPanel />);

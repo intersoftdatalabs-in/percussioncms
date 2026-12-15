@@ -19,6 +19,7 @@ package com.percussion.apibridge;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
@@ -38,6 +39,9 @@ import com.percussion.design.objectstore.PSApplicationFlow;
 import com.percussion.design.objectstore.PSChoices;
 import com.percussion.design.objectstore.PSCommandHandlerStylesheets;
 import com.percussion.design.objectstore.PSContentEditorSystemDef;
+import com.percussion.design.objectstore.PSConditional;
+import com.percussion.design.objectstore.PSConditionalRequest;
+import com.percussion.design.objectstore.PSConditionalStylesheet;
 import com.percussion.design.objectstore.PSExtensionCall;
 import com.percussion.design.objectstore.PSExtensionParamValue;
 import com.percussion.extension.PSExtensionRef;
@@ -49,6 +53,8 @@ import com.percussion.design.objectstore.PSEntry;
 import com.percussion.design.objectstore.PSField;
 import com.percussion.design.objectstore.PSFieldSet;
 import com.percussion.design.objectstore.PSParam;
+import com.percussion.design.objectstore.PSRule;
+import com.percussion.design.objectstore.PSSingleHtmlParameter;
 import com.percussion.design.objectstore.PSStylesheet;
 import com.percussion.design.objectstore.PSTextLiteral;
 import com.percussion.design.objectstore.PSUIDefinition;
@@ -59,6 +65,9 @@ import com.percussion.rest.contenttypes.ContentTypeControlProperty;
 import com.percussion.rest.systemdef.SystemDefApplicationFlow;
 import com.percussion.rest.systemdef.SystemDefCommandHandlerRedirect;
 import com.percussion.rest.systemdef.SystemDefCommandHandlerStylesheet;
+import com.percussion.rest.systemdef.SystemDefCondition;
+import com.percussion.rest.systemdef.SystemDefConditionalRedirect;
+import com.percussion.rest.systemdef.SystemDefConditionalStylesheet;
 import com.percussion.rest.systemdef.SystemDefControlProperties;
 import com.percussion.rest.systemdef.SystemDefDesignLockException;
 import com.percussion.rest.systemdef.SystemDefDetail;
@@ -1029,6 +1038,178 @@ class SystemDefAdaptorTest {
   }
 
   @Test
+  void getStylesheets_mapsConditionalHrefAndConditions() {
+    PSContentEditorSystemDef def = defWithConditionalStylesheets();
+    SystemDefAdaptor adaptor = new SystemDefAdaptor(() -> def);
+    SystemDefStylesheets out = adaptor.getStylesheets(null);
+    assertEquals(1, out.getHandlers().size());
+    SystemDefCommandHandlerStylesheet preview = out.getHandlers().get(0);
+    assertEquals("preview", preview.getCommandHandler());
+    assertEquals(
+        "file:../sys_resources/stylesheets/activeEdit.xsl", preview.getHref());
+    assertNotNull(preview.getConditionals());
+    assertEquals(2, preview.getConditionals().size());
+    SystemDefConditionalStylesheet first = preview.getConditionals().get(0);
+    assertEquals("file:../sys_resources/stylesheets/revisionEdit.xsl", first.getHref());
+    assertEquals(2, first.getConditions().size());
+    assertEquals("sys_view", first.getConditions().get(0).getVariable());
+    assertEquals("=", first.getConditions().get(0).getOperator());
+    assertEquals("sys_All", first.getConditions().get(0).getValue());
+    assertEquals("OR", first.getConditions().get(0).getBooleanOperator());
+    assertEquals("sys_view", first.getConditions().get(1).getVariable());
+    assertEquals("sys_ItemMeta", first.getConditions().get(1).getValue());
+    assertEquals("AND", first.getConditions().get(1).getBooleanOperator());
+    SystemDefConditionalStylesheet second = preview.getConditionals().get(1);
+    assertEquals("file:../sys_resources/stylesheets/auditTrail.xsl", second.getHref());
+    assertEquals("sys_userview", second.getConditions().get(0).getVariable());
+    assertEquals("sys_Revisions", second.getConditions().get(0).getValue());
+  }
+
+  @Test
+  void replaceStylesheets_persistsAddEditReorderRemoveConditionals() throws Exception {
+    IPSContentDesignWs designWs = mock(IPSContentDesignWs.class);
+    PSContentEditorSystemDef def = defWithConditionalStylesheets();
+    when(designWs.loadContentEditorSystemDef(true, true, "test-session", "Admin")).thenReturn(def);
+    SystemDefAdaptor adaptor = new SystemDefAdaptor(designWs, () -> true);
+
+    SystemDefStylesheets body = new SystemDefStylesheets();
+    SystemDefCommandHandlerStylesheet row = handler(
+        "preview", "file:../sys_resources/stylesheets/activeEdit.xsl");
+    SystemDefConditionalStylesheet newFirst = new SystemDefConditionalStylesheet();
+    newFirst.setHref("file:../rx_resources/stylesheets/qaFirst.xsl");
+    newFirst.setConditions(
+        List.of(
+            condition("sys_userview", "=", "sys_Reviews", "OR"),
+            condition("sys_view", "LIKE", "sys_%", "AND")));
+    SystemDefConditionalStylesheet edited = new SystemDefConditionalStylesheet();
+    edited.setHref("file:../sys_resources/stylesheets/revisionEdit.xsl");
+    edited.setConditions(List.of(condition("sys_view", "=", "sys_Edited", "AND")));
+    row.setConditionals(List.of(newFirst, edited));
+    body.setHandlers(List.of(row));
+
+    adaptor.replaceStylesheets(null, body);
+    verify(designWs)
+        .saveContentEditorSystemDef(eq(def), eq(true), eq("test-session"), eq("Admin"));
+
+    SystemDefCommandHandlerStylesheet saved =
+        SystemDefAdaptor.toHandlerRow(def.getStyleSheetSet(), "preview");
+    assertEquals(2, saved.getConditionals().size());
+    assertEquals("file:../rx_resources/stylesheets/qaFirst.xsl", saved.getConditionals().get(0).getHref());
+    assertEquals("sys_userview", saved.getConditionals().get(0).getConditions().get(0).getVariable());
+    assertEquals("sys_Reviews", saved.getConditionals().get(0).getConditions().get(0).getValue());
+    assertEquals("OR", saved.getConditionals().get(0).getConditions().get(0).getBooleanOperator());
+    assertEquals("sys_view", saved.getConditionals().get(0).getConditions().get(1).getVariable());
+    assertEquals("LIKE", saved.getConditionals().get(0).getConditions().get(1).getOperator());
+    assertEquals("file:../sys_resources/stylesheets/revisionEdit.xsl", saved.getConditionals().get(1).getHref());
+    assertEquals("sys_Edited", saved.getConditionals().get(1).getConditions().get(0).getValue());
+
+    List<PSStylesheet> all = SystemDefAdaptor.stylesheetList(def.getStyleSheetSet(), "preview");
+    assertEquals(3, all.size());
+    PSConditionalStylesheet storedNew = (PSConditionalStylesheet) all.get(0);
+    PSRule rule = (PSRule) storedNew.getConditions().next();
+    PSConditional clause = (PSConditional) rule.getConditionalRules().next();
+    assertInstanceOf(PSSingleHtmlParameter.class, clause.getVariable());
+    assertInstanceOf(PSTextLiteral.class, clause.getValue());
+
+    SystemDefStylesheets clearBody = new SystemDefStylesheets();
+    SystemDefCommandHandlerStylesheet cleared = handler(
+        "preview", "file:../sys_resources/stylesheets/activeEdit.xsl");
+    cleared.setConditionals(List.of());
+    clearBody.setHandlers(List.of(cleared));
+    adaptor.replaceStylesheets(null, clearBody);
+    SystemDefCommandHandlerStylesheet afterClear =
+        SystemDefAdaptor.toHandlerRow(def.getStyleSheetSet(), "preview");
+    assertNull(afterClear.getConditionals());
+    assertEquals(
+        "file:../sys_resources/stylesheets/activeEdit.xsl", afterClear.getHref());
+  }
+
+  @Test
+  void replaceStylesheets_omittedConditionalsPreservesStoredAndUneditedHandlers()
+      throws Exception {
+    IPSContentDesignWs designWs = mock(IPSContentDesignWs.class);
+    PSContentEditorSystemDef def = defWithConditionalStylesheets();
+    when(designWs.loadContentEditorSystemDef(true, true, "test-session", "Admin")).thenReturn(def);
+    SystemDefAdaptor adaptor = new SystemDefAdaptor(designWs, () -> true);
+    List<PSStylesheet> before =
+        SystemDefAdaptor.stylesheetList(def.getStyleSheetSet(), "preview");
+    PSStylesheet firstBefore = before.get(0);
+    PSStylesheet secondBefore = before.get(1);
+
+    SystemDefStylesheets body = new SystemDefStylesheets();
+    SystemDefCommandHandlerStylesheet preview = handler(
+        "preview", "file:../sys_resources/stylesheets/contentEdit.xsl");
+    SystemDefCommandHandlerStylesheet added =
+        handler("qaPreserve", "file:../rx_resources/stylesheets/qaPreserve.xsl");
+    body.setHandlers(List.of(preview, added));
+    adaptor.replaceStylesheets(null, body);
+
+    SystemDefCommandHandlerStylesheet saved =
+        SystemDefAdaptor.toHandlerRow(def.getStyleSheetSet(), "preview");
+    assertEquals(
+        "file:../sys_resources/stylesheets/contentEdit.xsl", saved.getHref());
+    assertEquals(2, saved.getConditionals().size());
+    assertEquals("sys_All", saved.getConditionals().get(0).getConditions().get(0).getValue());
+    List<PSStylesheet> after =
+        SystemDefAdaptor.stylesheetList(def.getStyleSheetSet(), "preview");
+    assertSame(firstBefore, after.get(0));
+    assertSame(secondBefore, after.get(1));
+    assertNotNull(def.getStyleSheetSet().getDefaultStylesheet("qaPreserve"));
+  }
+
+  @Test
+  void replaceStylesheets_invalidConditionRejectedBeforeLock() throws Exception {
+    IPSContentDesignWs designWs = mock(IPSContentDesignWs.class);
+    PSContentEditorSystemDef def = defWithConditionalStylesheets();
+    when(designWs.loadContentEditorSystemDef(true, true, "test-session", "Admin")).thenReturn(def);
+    SystemDefAdaptor adaptor = new SystemDefAdaptor(designWs, () -> true);
+
+    SystemDefStylesheets missing = new SystemDefStylesheets();
+    SystemDefCommandHandlerStylesheet row = handler(
+        "preview", "file:../sys_resources/stylesheets/activeEdit.xsl");
+    SystemDefConditionalStylesheet emptyCond = new SystemDefConditionalStylesheet();
+    emptyCond.setHref("file:../sys_resources/stylesheets/revisionEdit.xsl");
+    emptyCond.setConditions(List.of());
+    row.setConditionals(List.of(emptyCond));
+    missing.setHandlers(List.of(row));
+    assertThrows(IllegalArgumentException.class, () -> adaptor.replaceStylesheets(null, missing));
+
+    SystemDefStylesheets badVar = new SystemDefStylesheets();
+    SystemDefCommandHandlerStylesheet rowBad = handler(
+        "preview", "file:../sys_resources/stylesheets/activeEdit.xsl");
+    SystemDefConditionalStylesheet badCond = new SystemDefConditionalStylesheet();
+    badCond.setHref("file:../sys_resources/stylesheets/revisionEdit.xsl");
+    badCond.setConditions(List.of(condition("  ", "=", "x", "AND")));
+    rowBad.setConditionals(List.of(badCond));
+    badVar.setHandlers(List.of(rowBad));
+    assertThrows(IllegalArgumentException.class, () -> adaptor.replaceStylesheets(null, badVar));
+
+    SystemDefStylesheets badOp = new SystemDefStylesheets();
+    SystemDefCommandHandlerStylesheet rowBadOp = handler(
+        "preview", "file:../sys_resources/stylesheets/activeEdit.xsl");
+    SystemDefConditionalStylesheet badOpCond = new SystemDefConditionalStylesheet();
+    badOpCond.setHref("file:../sys_resources/stylesheets/revisionEdit.xsl");
+    badOpCond.setConditions(List.of(condition("sys_view", "BOGUS", "x", "AND")));
+    rowBadOp.setConditionals(List.of(badOpCond));
+    badOp.setHandlers(List.of(rowBadOp));
+    assertThrows(IllegalArgumentException.class, () -> adaptor.replaceStylesheets(null, badOp));
+
+    SystemDefStylesheets badCondHref = new SystemDefStylesheets();
+    SystemDefCommandHandlerStylesheet rowBadHref = handler(
+        "preview", "file:../sys_resources/stylesheets/activeEdit.xsl");
+    SystemDefConditionalStylesheet badHrefCond = new SystemDefConditionalStylesheet();
+    badHrefCond.setHref("https://evil.example/x.xsl");
+    badHrefCond.setConditions(List.of(condition("sys_view", "=", "x", "AND")));
+    rowBadHref.setConditionals(List.of(badHrefCond));
+    badCondHref.setHandlers(List.of(rowBadHref));
+    assertThrows(
+        IllegalArgumentException.class, () -> adaptor.replaceStylesheets(null, badCondHref));
+
+    verify(designWs, never()).loadContentEditorSystemDef(anyBoolean(), anyBoolean(), any(), any());
+    verify(designWs, never()).saveContentEditorSystemDef(any(), anyBoolean(), any(), any());
+  }
+
+  @Test
   void getStylesheets_forbiddenWhenNotAdmin() {
     AtomicInteger loads = new AtomicInteger();
     SystemDefAdaptor denied =
@@ -1247,6 +1428,223 @@ class SystemDefAdaptorTest {
   }
 
   @Test
+  void getApplicationFlow_mapsConditionalRedirectsWithConditions() {
+    PSContentEditorSystemDef def = defWithConditionalApplicationFlow();
+    SystemDefAdaptor adaptor = new SystemDefAdaptor(() -> def);
+    SystemDefApplicationFlow out = adaptor.getApplicationFlow(null);
+    assertEquals(1, out.getHandlers().size());
+    SystemDefCommandHandlerRedirect relate = out.getHandlers().get(0);
+    assertEquals("relate", relate.getCommandHandler());
+    assertEquals("../sys_cx/mainpage.html", relate.getHref());
+    assertNotNull(relate.getConditionals());
+    assertEquals(2, relate.getConditionals().size());
+    SystemDefConditionalRedirect first = relate.getConditionals().get(0);
+    assertEquals("../sys_action/checkoutedit.xml", first.getHref());
+    assertEquals(2, first.getConditions().size());
+    assertEquals("sys_relationshiptype", first.getConditions().get(0).getVariable());
+    assertEquals("NewCopy", first.getConditions().get(0).getValue());
+    assertEquals("OR", first.getConditions().get(0).getBooleanOperator());
+    assertEquals("PromotableVersion", first.getConditions().get(1).getValue());
+    assertEquals("AND", first.getConditions().get(1).getBooleanOperator());
+    SystemDefConditionalRedirect second = relate.getConditionals().get(1);
+    assertEquals("../sys_action/checkoutedit.xml", second.getHref());
+    assertEquals("sys_view", second.getConditions().get(0).getVariable());
+    assertEquals("sys_All", second.getConditions().get(0).getValue());
+  }
+
+  @Test
+  void replaceApplicationFlow_persistsAddEditReorderRemoveConditionals() throws Exception {
+    IPSContentDesignWs designWs = mock(IPSContentDesignWs.class);
+    PSContentEditorSystemDef def = defWithConditionalApplicationFlow();
+    when(designWs.loadContentEditorSystemDef(true, true, "test-session", "Admin")).thenReturn(def);
+    SystemDefAdaptor adaptor = new SystemDefAdaptor(designWs, () -> true);
+
+    SystemDefApplicationFlow body = new SystemDefApplicationFlow();
+    SystemDefCommandHandlerRedirect row = flowHandler("relate", "../sys_cx/mainpage.html");
+    SystemDefConditionalRedirect newFirst = new SystemDefConditionalRedirect();
+    newFirst.setHref("../sys_action/checkoutedit.xml");
+    newFirst.setConditions(
+        List.of(
+            condition("sys_userview", "=", "sys_Revisions", "OR"),
+            condition("sys_view", "LIKE", "sys_Hidden%", "AND")));
+    SystemDefConditionalRedirect edited = new SystemDefConditionalRedirect();
+    edited.setHref("../sys_action/checkoutedit.xml");
+    edited.setConditions(List.of(condition("sys_view", "=", "sys_Edited", "AND")));
+    row.setConditionals(List.of(newFirst, edited));
+    body.setHandlers(List.of(row));
+
+    adaptor.replaceApplicationFlow(null, body);
+    verify(designWs)
+        .saveContentEditorSystemDef(eq(def), eq(true), eq("test-session"), eq("Admin"));
+
+    SystemDefCommandHandlerRedirect saved =
+        SystemDefAdaptor.toApplicationFlowRow(def.getApplicationFlow(), "relate");
+    assertEquals(2, saved.getConditionals().size());
+    assertEquals(
+        "sys_userview", saved.getConditionals().get(0).getConditions().get(0).getVariable());
+    assertEquals(
+        "sys_Revisions", saved.getConditionals().get(0).getConditions().get(0).getValue());
+    assertEquals("OR", saved.getConditionals().get(0).getConditions().get(0).getBooleanOperator());
+    assertEquals("sys_view", saved.getConditionals().get(0).getConditions().get(1).getVariable());
+    assertEquals(
+        "sys_Hidden%", saved.getConditionals().get(0).getConditions().get(1).getValue());
+    assertEquals("sys_Edited", saved.getConditionals().get(1).getConditions().get(0).getValue());
+
+    List<PSUrlRequest> all =
+        SystemDefAdaptor.applicationFlowRedirectList(def.getApplicationFlow(), "relate");
+    assertEquals(3, all.size());
+    PSConditionalRequest storedCond = (PSConditionalRequest) all.get(0);
+    PSRule rule = (PSRule) storedCond.getConditions().next();
+    PSConditional clause = (PSConditional) rule.getConditionalRules().next();
+    assertInstanceOf(PSSingleHtmlParameter.class, clause.getVariable());
+
+    SystemDefApplicationFlow clearBody = new SystemDefApplicationFlow();
+    SystemDefCommandHandlerRedirect cleared = flowHandler("relate", "../sys_cx/mainpage.html");
+    cleared.setConditionals(List.of());
+    clearBody.setHandlers(List.of(cleared));
+    adaptor.replaceApplicationFlow(null, clearBody);
+    SystemDefCommandHandlerRedirect afterClear =
+        SystemDefAdaptor.toApplicationFlowRow(def.getApplicationFlow(), "relate");
+    assertNull(afterClear.getConditionals());
+    assertEquals("../sys_cx/mainpage.html", afterClear.getHref());
+  }
+
+  @Test
+  void replaceApplicationFlow_omittedConditionalsPreservesStored() throws Exception {
+    IPSContentDesignWs designWs = mock(IPSContentDesignWs.class);
+    PSContentEditorSystemDef def = defWithConditionalApplicationFlow();
+    when(designWs.loadContentEditorSystemDef(true, true, "test-session", "Admin")).thenReturn(def);
+    SystemDefAdaptor adaptor = new SystemDefAdaptor(designWs, () -> true);
+    List<PSUrlRequest> before =
+        SystemDefAdaptor.applicationFlowRedirectList(def.getApplicationFlow(), "relate");
+    PSUrlRequest firstBefore = before.get(0);
+
+    SystemDefApplicationFlow body = new SystemDefApplicationFlow();
+    SystemDefCommandHandlerRedirect relate = flowHandler("relate", "../sys_cx/other.html");
+    SystemDefCommandHandlerRedirect added =
+        flowHandler("qaFlow", "../sys_action/checkoutedit.xml");
+    body.setHandlers(List.of(relate, added));
+    adaptor.replaceApplicationFlow(null, body);
+
+    SystemDefCommandHandlerRedirect saved =
+        SystemDefAdaptor.toApplicationFlowRow(def.getApplicationFlow(), "relate");
+    assertEquals("../sys_cx/other.html", saved.getHref());
+    assertEquals(2, saved.getConditionals().size());
+    assertEquals(
+        "sys_relationshiptype",
+        saved.getConditionals().get(0).getConditions().get(0).getVariable());
+    List<PSUrlRequest> after =
+        SystemDefAdaptor.applicationFlowRedirectList(def.getApplicationFlow(), "relate");
+    assertSame(firstBefore, after.get(0));
+    assertNotNull(def.getApplicationFlow().getDefaultRedirect("qaFlow"));
+  }
+
+  @Test
+  void replaceApplicationFlow_conditionalNonTextConverterDoesNotThrowAfterLock() throws Exception {
+    IPSContentDesignWs designWs = mock(IPSContentDesignWs.class);
+    PSContentEditorSystemDef def = newSystemDefWithEmptyFields();
+    PSApplicationFlow flow =
+        new PSApplicationFlow(
+            "relate",
+            new PSUrlRequest(
+                null, "../sys_cx/mainpage.html", new PSCollection(PSParam.class)));
+    PSExtensionCall call =
+        new PSExtensionCall(
+            new PSExtensionRef("Java/global/percussion/generic/sys_MakeAbsLink"),
+            new PSExtensionParamValue[] {
+              new PSExtensionParamValue(new PSSingleHtmlParameter("sys_view"))
+            });
+    PSUrlRequest converterRequest = new PSUrlRequest(null, call);
+    PSCollection<PSConditionalRequest> conditionals =
+        new PSCollection<>(PSConditionalRequest.class);
+    conditionals.add(
+        new PSConditionalRequest(
+            converterRequest, psRules(psClause("sys_view", "=", "sys_All", "AND"))));
+    flow.addConditionalRedirects("relate", conditionals);
+    when(def.getApplicationFlow()).thenReturn(flow);
+    when(designWs.loadContentEditorSystemDef(true, true, "test-session", "Admin")).thenReturn(def);
+    SystemDefAdaptor adaptor = new SystemDefAdaptor(designWs, () -> true);
+
+    SystemDefApplicationFlow body = new SystemDefApplicationFlow();
+    SystemDefCommandHandlerRedirect row = flowHandler("relate", "../sys_cx/mainpage.html");
+    SystemDefConditionalRedirect edited = new SystemDefConditionalRedirect();
+    edited.setHref("");
+    edited.setConditions(List.of(condition("sys_view", "=", "sys_Edited", "AND")));
+    row.setConditionals(List.of(edited));
+    body.setHandlers(List.of(row));
+
+    SystemDefApplicationFlow out = adaptor.replaceApplicationFlow(null, body);
+    assertEquals(1, out.getHandlers().get(0).getConditionals().size());
+    assertEquals("", out.getHandlers().get(0).getConditionals().get(0).getHref());
+    verify(designWs)
+        .saveContentEditorSystemDef(eq(def), eq(true), eq("test-session"), eq("Admin"));
+    List<PSUrlRequest> savedConds =
+        SystemDefAdaptor.applicationFlowRedirectList(def.getApplicationFlow(), "relate");
+    assertEquals(2, savedConds.size());
+    PSConditionalRequest savedCond = (PSConditionalRequest) savedConds.get(0);
+    assertNull(savedCond.getConverter());
+  }
+
+  @Test
+  void replaceApplicationFlow_nullaryOperatorClearsValue() throws Exception {
+    IPSContentDesignWs designWs = mock(IPSContentDesignWs.class);
+    PSContentEditorSystemDef def = defWithConditionalApplicationFlow();
+    when(designWs.loadContentEditorSystemDef(true, true, "test-session", "Admin")).thenReturn(def);
+    SystemDefAdaptor adaptor = new SystemDefAdaptor(designWs, () -> true);
+
+    SystemDefApplicationFlow body = new SystemDefApplicationFlow();
+    SystemDefCommandHandlerRedirect row = flowHandler("relate", "../sys_cx/mainpage.html");
+    SystemDefConditionalRedirect cond = new SystemDefConditionalRedirect();
+    cond.setHref("../sys_action/checkoutedit.xml");
+    cond.setConditions(List.of(condition("sys_searchpage", "IS NOT NULL", "ignored", "AND")));
+    row.setConditionals(List.of(cond));
+    body.setHandlers(List.of(row));
+    SystemDefApplicationFlow out = adaptor.replaceApplicationFlow(null, body);
+    assertNull(out.getHandlers().get(0).getConditionals().get(0).getConditions().get(0).getValue());
+  }
+
+  @Test
+  void replaceApplicationFlow_invalidConditionRejectedBeforeLock() throws Exception {
+    IPSContentDesignWs designWs = mock(IPSContentDesignWs.class);
+    PSContentEditorSystemDef def = defWithConditionalApplicationFlow();
+    when(designWs.loadContentEditorSystemDef(true, true, "test-session", "Admin")).thenReturn(def);
+    SystemDefAdaptor adaptor = new SystemDefAdaptor(designWs, () -> true);
+
+    SystemDefApplicationFlow missing = new SystemDefApplicationFlow();
+    SystemDefCommandHandlerRedirect row = flowHandler("relate", "../sys_cx/mainpage.html");
+    SystemDefConditionalRedirect empty = new SystemDefConditionalRedirect();
+    empty.setHref("../sys_action/checkoutedit.xml");
+    empty.setConditions(List.of());
+    row.setConditionals(List.of(empty));
+    missing.setHandlers(List.of(row));
+    assertThrows(
+        IllegalArgumentException.class, () -> adaptor.replaceApplicationFlow(null, missing));
+
+    SystemDefApplicationFlow badHref = new SystemDefApplicationFlow();
+    SystemDefCommandHandlerRedirect rowBadHref = flowHandler("relate", "../sys_cx/mainpage.html");
+    SystemDefConditionalRedirect badCond = new SystemDefConditionalRedirect();
+    badCond.setHref("https://evil.example/x.html");
+    badCond.setConditions(List.of(condition("sys_view", "=", "sys_All", "AND")));
+    rowBadHref.setConditionals(List.of(badCond));
+    badHref.setHandlers(List.of(rowBadHref));
+    assertThrows(
+        IllegalArgumentException.class, () -> adaptor.replaceApplicationFlow(null, badHref));
+
+    SystemDefApplicationFlow badBool = new SystemDefApplicationFlow();
+    SystemDefCommandHandlerRedirect rowBadBool = flowHandler("relate", "../sys_cx/mainpage.html");
+    SystemDefConditionalRedirect badBoolCond = new SystemDefConditionalRedirect();
+    badBoolCond.setHref("../sys_action/checkoutedit.xml");
+    badBoolCond.setConditions(List.of(condition("sys_view", "=", "sys_All", "XOR")));
+    rowBadBool.setConditionals(List.of(badBoolCond));
+    badBool.setHandlers(List.of(rowBadBool));
+    assertThrows(
+        IllegalArgumentException.class, () -> adaptor.replaceApplicationFlow(null, badBool));
+
+    verify(designWs, never()).loadContentEditorSystemDef(anyBoolean(), anyBoolean(), any(), any());
+    verify(designWs, never()).saveContentEditorSystemDef(any(), anyBoolean(), any(), any());
+  }
+
+  @Test
   void getApplicationFlow_forbiddenWhenNotAdmin() {
     AtomicInteger loads = new AtomicInteger();
     SystemDefAdaptor denied =
@@ -1408,6 +1806,95 @@ class SystemDefAdaptorTest {
     assertThrows(
         IllegalArgumentException.class,
         () -> SystemDefAdaptor.requireSafeApplicationFlowHref("../sys_cx\\mainpage.html"));
+  }
+
+  private static SystemDefCondition condition(
+      String variable, String operator, String value, String bool) {
+    SystemDefCondition clause = new SystemDefCondition();
+    clause.setVariable(variable);
+    clause.setOperator(operator);
+    clause.setValue(value);
+    clause.setBooleanOperator(bool);
+    return clause;
+  }
+
+  private static PSConditional psClause(
+      String variable, String operator, String value, String bool) {
+    return new PSConditional(
+        new PSSingleHtmlParameter(variable),
+        operator,
+        value != null ? new PSTextLiteral(value) : null,
+        bool);
+  }
+
+  private static PSCollection<PSRule> psRules(PSConditional... clauses) {
+    PSCollection<PSConditional> conds = new PSCollection<>(PSConditional.class);
+    for (PSConditional clause : clauses) {
+      conds.add(clause);
+    }
+    PSCollection<PSRule> rules = new PSCollection<>(PSRule.class);
+    rules.add(new PSRule(conds));
+    return rules;
+  }
+
+  private static PSConditionalStylesheet conditionalStylesheet(
+      String href, PSConditional... clauses) {
+    return new PSConditionalStylesheet(
+        new PSUrlRequest(null, href, new PSCollection(PSParam.class)), psRules(clauses));
+  }
+
+  private static PSConditionalRequest conditionalRedirect(
+      String href, PSConditional... clauses) {
+    return new PSConditionalRequest(
+        new PSUrlRequest(null, href, new PSCollection(PSParam.class)), psRules(clauses));
+  }
+
+  private static PSContentEditorSystemDef defWithConditionalStylesheets() {
+    PSContentEditorSystemDef def = newSystemDefWithEmptyFields();
+    PSUrlRequest request =
+        new PSUrlRequest(
+            null,
+            "file:../sys_resources/stylesheets/activeEdit.xsl",
+            new PSCollection(PSParam.class));
+    PSCommandHandlerStylesheets sheets =
+        new PSCommandHandlerStylesheets("preview", new PSStylesheet(request));
+    PSCollection<PSConditionalStylesheet> conditionals =
+        new PSCollection<>(PSConditionalStylesheet.class);
+    conditionals.add(
+        conditionalStylesheet(
+            "file:../sys_resources/stylesheets/revisionEdit.xsl",
+            psClause("sys_view", "=", "sys_All", "OR"),
+            psClause("sys_view", "=", "sys_ItemMeta", "AND")));
+    conditionals.add(
+        conditionalStylesheet(
+            "file:../sys_resources/stylesheets/auditTrail.xsl",
+            psClause("sys_userview", "=", "sys_Revisions", "AND")));
+    sheets.addConditionalStylesheets("preview", conditionals);
+    when(def.getStyleSheetSet()).thenReturn(sheets);
+    return def;
+  }
+
+  private static PSContentEditorSystemDef defWithConditionalApplicationFlow() {
+    PSContentEditorSystemDef def = newSystemDefWithEmptyFields();
+    PSApplicationFlow flow =
+        new PSApplicationFlow(
+            "relate",
+            new PSUrlRequest(
+                null, "../sys_cx/mainpage.html", new PSCollection(PSParam.class)));
+    PSCollection<PSConditionalRequest> conditionals =
+        new PSCollection<>(PSConditionalRequest.class);
+    conditionals.add(
+        conditionalRedirect(
+            "../sys_action/checkoutedit.xml",
+            psClause("sys_relationshiptype", "=", "NewCopy", "OR"),
+            psClause("sys_relationshiptype", "=", "PromotableVersion", "AND")));
+    conditionals.add(
+        conditionalRedirect(
+            "../sys_action/checkoutedit.xml",
+            psClause("sys_view", "=", "sys_All", "AND")));
+    flow.addConditionalRedirects("relate", conditionals);
+    when(def.getApplicationFlow()).thenReturn(flow);
+    return def;
   }
 
   private static SystemDefCommandHandlerStylesheet handler(String name, String href) {

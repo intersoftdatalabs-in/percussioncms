@@ -20,14 +20,15 @@ package com.percussion.rest.systemdef;
 import com.fasterxml.jackson.annotation.JsonInclude;
 import io.swagger.v3.oas.annotations.media.Schema;
 import jakarta.xml.bind.annotation.XmlRootElement;
-import java.util.ArrayList;
 import java.util.List;
 
 /**
  * Command-handler stylesheet association on the content-editor system definition (CD-16).
  *
  * <p>{@code href} is the default stylesheet (last entry in the Workbench collection). Blank {@code
- * href} on PUT removes the handler. {@code conditionals} are GET-only.
+ * href} on PUT removes the handler. {@code conditionals} are returned on GET; on PUT, omitting
+ * {@code conditionals} preserves the handler's stored conditionals, while providing the list
+ * (including an empty list) replaces them in order.
  */
 @XmlRootElement(name = "SystemDefCommandHandlerStylesheet")
 @JsonInclude(JsonInclude.Include.NON_NULL)
@@ -44,7 +45,10 @@ public class SystemDefCommandHandlerStylesheet {
               + " file:../rx_resources/stylesheets/*.xsl")
   private String href;
 
-  @Schema(description = "Conditional stylesheet hrefs (GET). PUT ignores and preserves.")
+  @Schema(
+      description =
+          "Conditional stylesheet entries (href + condition clauses). PUT: omit to preserve"
+              + " stored conditionals; provide a list (including []) to replace.")
   private List<SystemDefConditionalStylesheet> conditionals;
 
   public SystemDefCommandHandlerStylesheet() {}
@@ -70,6 +74,6 @@ public class SystemDefCommandHandlerStylesheet {
   }
 
   public void setConditionals(List<SystemDefConditionalStylesheet> conditionals) {
-    this.conditionals = conditionals != null ? conditionals : new ArrayList<>();
+    this.conditionals = conditionals;
   }
 }

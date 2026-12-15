@@ -294,9 +294,9 @@ public class SystemDefResource {
   @Operation(
       summary = "Get system-def command handler stylesheet associations",
       description =
-          "CD-16 GET: command-handler default stylesheet hrefs (and read-only conditionals)."
-              + " Admin only. No design lock is required. Jackson root wrap is"
-              + " SystemDefStylesheets.",
+          "CD-16 GET: command-handler default stylesheet hrefs and conditional stylesheet"
+              + " entries (href + condition clauses). Admin only. No design lock is required."
+              + " Jackson root wrap is SystemDefStylesheets.",
       responses = {
         @ApiResponse(
             responseCode = "200",
@@ -327,7 +327,10 @@ public class SystemDefResource {
               + " saveContentEditorSystemDef (release). Admin only. Omitted handlers are"
               + " removed; blank href removes that handler. At least one remaining handler with"
               + " a valid file:../sys_resources|rx_resources/stylesheets/*.xsl href is required."
-              + " Conditional rows are preserved. Jackson root wrap is SystemDefStylesheets.",
+              + " Per handler, omitted conditionals preserve stored conditionals; a provided"
+              + " conditionals list (including []) replaces them in order. Each conditional"
+              + " requires a valid href and at least one condition clause (variable + operator)."
+              + " Jackson root wrap is SystemDefStylesheets.",
       responses = {
         @ApiResponse(
             responseCode = "200",
@@ -359,9 +362,9 @@ public class SystemDefResource {
   @Operation(
       summary = "Get system-def command handler application-flow redirects",
       description =
-          "CD-16 GET: command-handler default application-flow hrefs (and read-only"
-              + " conditionals). Admin only. No design lock is required. Jackson root wrap is"
-              + " SystemDefApplicationFlow.",
+          "CD-16 GET: command-handler default application-flow hrefs and conditional redirect"
+              + " entries (href + condition clauses). Admin only. No design lock is required."
+              + " Jackson root wrap is SystemDefApplicationFlow.",
       responses = {
         @ApiResponse(
             responseCode = "200",
@@ -392,8 +395,11 @@ public class SystemDefResource {
               + " saveContentEditorSystemDef (release). Admin only. Omitted handlers are"
               + " removed. Empty href keeps an empty default path. At least one remaining"
               + " handler is required. Href must be empty or a relative"
-              + " ../sys_*|rx_* CMS app path ending in .html/.xml/.jsp. Conditional rows are"
-              + " preserved. Jackson root wrap is SystemDefApplicationFlow.",
+              + " ../sys_*|rx_* CMS app path ending in .html/.xml/.jsp. Per handler, omitted"
+              + " conditionals preserve stored conditionals; a provided conditionals list"
+              + " (including []) replaces them in order. Each conditional requires a valid href"
+              + " and at least one condition clause (variable + operator). Jackson root wrap is"
+              + " SystemDefApplicationFlow.",
       responses = {
         @ApiResponse(
             responseCode = "200",

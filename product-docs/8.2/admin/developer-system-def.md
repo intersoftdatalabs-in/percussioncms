@@ -1,7 +1,7 @@
 ---
 id: admin-developer-system-def
 title: Developer System Def
-description: Save, add, and delete content-editor system fields, edit control properties, persist stylesheet associations, and persist application-flow redirects from Developer System definition chrome
+description: Save, add, and delete content-editor system fields, edit control properties, persist stylesheet and redirect associations with conditional rules, and manage application-flow redirects from Developer System definition chrome
 version: "8.2"
 order: 44
 tags: [admin, developer, system-def]
@@ -14,7 +14,9 @@ tags: [admin, developer, system-def]
 **save** property patches on existing fields, **add** or **delete** a system
 field, **view/save control properties** for a selected field, **view/save
 command-handler stylesheet associations**, and **view/save application-flow
-redirects**. Writes use a
+redirects**. Stylesheet and redirect handlers also expose **expandable
+conditional tables** for rule-based stylesheets and redirects (add, edit,
+reorder, remove). Writes use a
 **request lock that is released on save** (there is no separate Lock / Unlock
 toolbar).
 
@@ -42,19 +44,31 @@ toolbar).
    (or add a handler name + `file:../sys_resources/stylesheets/*.xsl` /
    `file:../rx_resources/stylesheets/*.xsl` href) and click **Save
    stylesheets**. **Remove** drops that handler (Workbench clear). At least one
-   handler must remain (**400** if the set would be empty). Conditional
-   stylesheet rows are shown read-only. GET does not require a lock. PUT
-   acquires the system-definition lock and **releases** it on save. Non-Admin
-   callers receive **403**. Invalid href or handler name is **400**.
+   handler must remain (**400** if the set would be empty). Click the
+   **Conditionals (N)** toggle on a handler to expand its conditional table:
+   each conditional row has its own stylesheet href and one or more
+   **variable / operator / value** clauses joined by **AND** or **OR**. Use
+   **Add clause**, **Add conditional**, **Move up**, **Move down**, and
+   **Remove** to edit the rule expression and order; conditional rows require
+   a valid `file:../sys_resources/stylesheets/*.xsl` or
+   `file:../rx_resources/stylesheets/*.xsl` href and at least one clause with
+   a variable and operator. Unchanged conditionals stay as stored; edits are
+   saved with the handler. GET does not require a lock. PUT acquires the
+   system-definition lock and **releases** it on save. Non-Admin callers
+   receive **403**. Invalid href, handler name, conditional href, or rule
+   clause is **400**.
 8. To **save application flow**, edit a command-handler **redirect href** in
    **Application flow** (relative `../sys_*` or `../rx_*` CMS app path ending
    in `.html` / `.xml` / `.jsp`, or empty to keep an empty default path) and
    click **Save application flow**. **Remove** drops that handler. At least one
-   handler must remain (**400** if the set would be empty). Conditional
-   redirects are shown read-only. GET does not require a lock. PUT acquires the
-   system-definition lock and **releases** it on save. Non-Admin callers
-   receive **403**. Invalid href or handler name is **400**. Extra `..`,
-   absolute paths, and `http(s)` URLs are **400**.
+   handler must remain (**400** if the set would be empty). Expand
+   **Conditionals (N)** on a handler for the same editable conditional table
+   (each row has a relative redirect href and variable/operator/value clauses;
+   add, edit, reorder with Move up/Move down, and remove). GET does not require
+   a lock. PUT acquires the system-definition lock and **releases** it on save.
+   Non-Admin callers receive **403**. Invalid href, handler name, conditional
+   href, or rule clause is **400**. Extra `..`, absolute paths, and `http(s)`
+   URLs are **400**.
 9. Click **Delete** on a row and confirm in the in-app dialog (not a
    browser prompt). The catalog no longer lists that
    field. System-mandatory and system-internal fields cannot be deleted
@@ -78,9 +92,9 @@ The chrome calls:
 | Delete field | `DELETE /services/systemdef/fields/{fieldName}` (`204` on success) |
 | Load control properties | `GET /services/systemdef/fields/{fieldName}/controlProperties` (no lock) |
 | Save control properties | `PUT /services/systemdef/fields/{fieldName}/controlProperties` (request lock released on save; wrap root `SystemDefControlProperties`) |
-| Load stylesheets | `GET /services/systemdef/stylesheets` (no lock) |
-| Save stylesheets | `PUT /services/systemdef/stylesheets` (request lock released on save; wrap root `SystemDefStylesheets`; full replace of handlers) |
-| Load application flow | `GET /services/systemdef/applicationFlow` (no lock) |
-| Save application flow | `PUT /services/systemdef/applicationFlow` (request lock released on save; wrap root `SystemDefApplicationFlow`; full replace of handlers) |
+| Load stylesheets | `GET /services/systemdef/stylesheets` (no lock; handlers include default `href` and conditional entries with `href` + `conditions[]`) |
+| Save stylesheets | `PUT /services/systemdef/stylesheets` (request lock released on save; wrap root `SystemDefStylesheets`; full replace of handlers; per handler, omitted `conditionals` are preserved and a provided list including `[]` replaces them) |
+| Load application flow | `GET /services/systemdef/applicationFlow` (no lock; handlers include default `href` and conditional entries with `href` + `conditions[]`) |
+| Save application flow | `PUT /services/systemdef/applicationFlow` (request lock released on save; wrap root `SystemDefApplicationFlow`; full replace of handlers; per handler, omitted `conditionals` are preserved and a provided list including `[]` replaces them) |
 
 Integrator notes: [REST API — System definition](id:developer-rest).

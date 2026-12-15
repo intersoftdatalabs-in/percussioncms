@@ -20,18 +20,25 @@ package com.percussion.rest.systemdef;
 import com.fasterxml.jackson.annotation.JsonInclude;
 import io.swagger.v3.oas.annotations.media.Schema;
 import jakarta.xml.bind.annotation.XmlRootElement;
+import java.util.ArrayList;
+import java.util.List;
 
 /**
- * Read-only conditional stylesheet association on a command handler (CD-16). PUT of the handler
- * default {@code href} preserves these rows; rule expressions stay Workbench / later slices.
+ * Conditional stylesheet association on a command handler (CD-16). GET returns {@code href} and
+ * the condition rule clauses. PUT replaces a handler's conditionals when its {@code conditionals}
+ * list is present (order preserved); omitting {@code conditionals} on a handler preserves stored
+ * conditionals unchanged.
  */
 @XmlRootElement(name = "SystemDefConditionalStylesheet")
 @JsonInclude(JsonInclude.Include.NON_NULL)
-@Schema(description = "Conditional system-def stylesheet association (read-only href)")
+@Schema(description = "Conditional system-def stylesheet association")
 public class SystemDefConditionalStylesheet {
 
   @Schema(description = "Stylesheet request href (file:../sys_resources|rx_resources/stylesheets/*.xsl)")
   private String href;
+
+  @Schema(description = "Condition rule clauses joined by AND/OR. Required on PUT.")
+  private List<SystemDefCondition> conditions;
 
   public SystemDefConditionalStylesheet() {}
 
@@ -41,5 +48,13 @@ public class SystemDefConditionalStylesheet {
 
   public void setHref(String href) {
     this.href = href;
+  }
+
+  public List<SystemDefCondition> getConditions() {
+    return conditions;
+  }
+
+  public void setConditions(List<SystemDefCondition> conditions) {
+    this.conditions = conditions != null ? conditions : new ArrayList<>();
   }
 }
