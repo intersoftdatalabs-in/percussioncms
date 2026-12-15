@@ -374,6 +374,10 @@ export function ActionMenuDetailPanel({
     setHeldLock(false);
     setLockInfo(null);
     setLockConflict(null);
+    setCreatedKey(null);
+    setConfirmOpen(false);
+    setCopyOpen(false);
+    setCopyError(null);
     if (idOrName == null) {
       return;
     }

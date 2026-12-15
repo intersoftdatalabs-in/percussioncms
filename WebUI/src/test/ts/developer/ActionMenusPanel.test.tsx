@@ -12,6 +12,7 @@ import {
   deleteActionMenu,
   getActionMenuDetail,
   listActionMenus,
+  saveActionMenu,
 } from "../../../main/ts/api/developer/actionMenusApi";
 import { ActionMenusPanel } from "../../../main/ts/developer/ActionMenusPanel";
 import { DEV_MSG } from "../../../main/ts/developer/messages";
@@ -50,6 +51,7 @@ const detailMock = vi.mocked(getActionMenuDetail);
 const createMock = vi.mocked(createActionMenu);
 const copyMock = vi.mocked(copyActionMenu);
 const deleteMock = vi.mocked(deleteActionMenu);
+const saveMock = vi.mocked(saveActionMenu);
 
 const sampleMenu = {
   id: 1,
@@ -80,6 +82,7 @@ describe("ActionMenusPanel", () => {
     createMock.mockReset();
     copyMock.mockReset();
     deleteMock.mockReset();
+    saveMock.mockReset();
   });
 
   it("lists action menus and opens detail", async () => {
@@ -270,6 +273,68 @@ describe("ActionMenusPanel", () => {
     await waitFor(() => {
       expect(listMock.mock.calls.length).toBeGreaterThanOrEqual(2);
     });
+  });
+
+  it("copies a just-created menu, opens the copy, and targets the copy after create", async () => {
+    const created = {
+      ...sampleDetail,
+      id: 88,
+      name: "MyMenu",
+      label: "My Menu",
+      properties: [{ name: "sys_restUserMenu", value: "yes" }],
+    };
+    const copiedDetail = {
+      ...created,
+      id: 89,
+      name: "MyMenuCopy",
+      label: "My Menu Copy",
+      guid: { stringValue: "0-107-89" },
+    };
+    listMock
+      .mockResolvedValueOnce([])
+      .mockResolvedValue([{ ...sampleMenu, id: 88, name: "MyMenu" }]);
+    createMock.mockResolvedValue(created);
+    copyMock.mockResolvedValue(copiedDetail);
+    detailMock.mockResolvedValue(copiedDetail);
+    saveMock.mockResolvedValue({ ...copiedDetail, label: "Saved Copy" });
+    render(<ActionMenusPanel />);
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-am-empty")).toBeTruthy();
+    });
+    fireEvent.click(screen.getByTestId("developer-am-new"));
+    fireEvent.change(screen.getByTestId("developer-am-name"), {
+      target: { value: "MyMenu" },
+    });
+    fireEvent.click(screen.getByTestId("developer-am-create-wizard-next"));
+    fireEvent.click(screen.getByTestId("developer-am-save"));
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-am-copy-to-user")).toBeTruthy();
+    });
+    fireEvent.click(screen.getByTestId("developer-am-copy-to-user"));
+    fireEvent.change(screen.getByTestId("developer-am-copy-name"), {
+      target: { value: "MyMenuCopy" },
+    });
+    fireEvent.click(screen.getByTestId("developer-am-copy-confirm"));
+    await waitFor(() => {
+      expect(detailMock).toHaveBeenCalledWith("MyMenuCopy");
+    });
+    expect(copyMock).toHaveBeenCalledWith("88", "MyMenuCopy");
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-am-name")).toHaveValue("MyMenuCopy");
+    });
+    await waitFor(() => {
+      expect(listMock.mock.calls.length).toBeGreaterThanOrEqual(3);
+    });
+    // createdKey must be cleared on the switch to the copy; save targets the copy.
+    fireEvent.click(screen.getByTestId("developer-am-lock-edit"));
+    fireEvent.change(screen.getByTestId("developer-am-label"), {
+      target: { value: "Saved Copy" },
+    });
+    fireEvent.click(screen.getByTestId("developer-am-lock-save"));
+    await waitFor(() => {
+      expect(saveMock).toHaveBeenCalled();
+    });
+    expect(saveMock.mock.calls[0][0]).toBe("MyMenuCopy");
   });
 
   it("shows fallback when rejection has no message", async () => {

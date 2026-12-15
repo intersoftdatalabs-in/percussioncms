@@ -2100,8 +2100,8 @@ Developer Action Menus Visibility picker maps the numeric GET name to the
 alias (`2` → `community`) so the table round-trips either form.
 **Copy to User** (`POST /services/actions/{idOrName}/copy`) clones a system or
 user action menu/entry into a new editable user copy without modifying or
-locking the source. Body is `{"ActionMenuCopy":{"name":"NewName"}}` (or flat
-`{"name":"NewName"}`). The target name follows create rules (unique
+locking the source. Body is `{"ActionMenuCopy":{"name":"NewName"}}`. The
+target name follows create rules (unique
 case-insensitively; no spaces, wildcards, or path characters). Cloned fields:
 label, description, URL, menu type, handler, parameters, command properties,
 visibilityContexts, uiContexts, and ordered child associations. A successful

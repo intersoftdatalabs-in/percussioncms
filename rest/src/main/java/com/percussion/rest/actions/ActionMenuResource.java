@@ -263,6 +263,7 @@ public class ActionMenuResource {
     }
   }
 
+  /** Admin copy of a system or user action menu/entry into a new editable user copy. */
   @POST
   @Path("/{idOrName}/copy")
   @Consumes({MediaType.APPLICATION_JSON})
@@ -274,9 +275,9 @@ public class ActionMenuResource {
               + " unique target name (label, description, URL, menu type, handler, parameters,"
               + " command properties, visibility contexts, ui contexts, and ordered child"
               + " associations are cloned). The source is not modified and its design lock is not"
-              + " stolen. JSON body is ActionMenuCopy (wrap {\"ActionMenuCopy\":{\"name\":…}} or"
-              + " flat) with the new name. Duplicate target name is 409. Invalid or blank name is"
-              + " 400. Missing source is 404. Non-Admin is 403.",
+              + " stolen. JSON body is ActionMenuCopy ({\"ActionMenuCopy\":{\"name\":…}}) with the"
+              + " new name. Duplicate target name is 409. Invalid or blank name is 400. Missing"
+              + " source is 404. Non-Admin is 403.",
       responses = {
         @ApiResponse(
             responseCode = "200",
@@ -291,7 +292,6 @@ public class ActionMenuResource {
         @ApiResponse(responseCode = "503", description = "Adaptor not configured"),
         @ApiResponse(responseCode = "500", description = "Error")
       })
-  /** Admin copy of a system or user action menu/entry into a new editable user copy. */
   public ActionMenu copyActionMenu(
       @PathParam("idOrName") String idOrName, ActionMenuCopy body) {
     if (body == null || StringUtils.isBlank(body.getName())) {
