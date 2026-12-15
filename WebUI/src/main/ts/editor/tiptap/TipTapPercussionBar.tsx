@@ -1114,7 +1114,7 @@ function InlineTemplatePanel({ editor, name, dialogId, onClose }: PanelProps): R
           {message(EDITOR_MSG.TIPTAP_PERC_TEMPLATE_FAILED)}
         </span>
       ) : null}
-      {managed && templates.length > 0 ? (
+      {managed && !templatesLoading && templates.length > 0 ? (
         <select
           data-testid={`tiptap-perc-template-select-${name}`}
           aria-label={message(EDITOR_MSG.TIPTAP_PERC_TEMPLATE_SELECT)}

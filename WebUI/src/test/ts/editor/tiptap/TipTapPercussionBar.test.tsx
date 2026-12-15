@@ -13,6 +13,7 @@
 
 import { Editor } from "@tiptap/core";
 import {
+  act,
   cleanup,
   fireEvent,
   render,
@@ -894,7 +895,8 @@ describe("TipTapPercussionBar", () => {
     }
   });
 
-  it("clears the managed reference when the template path is edited manually (#8203)", async () => {    vi.spyOn(global, "fetch").mockImplementation((input: Parameters<typeof fetch>[0]) => {
+  it("clears the managed reference when the template path is edited manually (#8203)", async () => {
+    vi.spyOn(global, "fetch").mockImplementation((input: Parameters<typeof fetch>[0]) => {
       const url = String(input ?? "");
       if (url.includes("renderlink/preview/")) {
         return Promise.resolve(
@@ -982,41 +984,85 @@ describe("TipTapPercussionBar", () => {
     }
   });
 
-  it("drops a stale template list when the path is edited mid-load (#8203)", async () => {
-    let resolveTemplates!: (response: Response) => void;
-    vi.spyOn(global, "fetch").mockImplementation((input: Parameters<typeof fetch>[0]) => {
-      const url = String(input ?? "");
-      if (url.includes("renderlink/preview/")) {
+  it("keeps the second pick's template list when a stale first list resolves late (#8203)", async () => {
+    // Two-pick race for the monotonic pickGen guard in loadTemplates: pick A
+    // (About/77) leaves its template list in flight, a manual edit
+    // invalidates it so a second pick (Contact/78) can start, and the stale
+    // first list resolves AFTER the second pick committed. Without the guard
+    // the stale list overwrites the committed one, pairing B's
+    // sys_dependentid with A's variant id.
+    let resolveTemplatesA!: (response: Response) => void;
+    let resolveTemplatesB!: (response: Response) => void;
+    const templateList = (id: string, label: string): Response =>
+      new Response(
+        JSON.stringify({
+          ActionMenuList: [
+            {
+              id: Number(id),
+              name: label.replace(/\s/g, ""),
+              label,
+              sortRank: 1,
+              menuType: "MENUITEM",
+              parameters: [{ name: "sys_template", value: id }],
+            },
+          ],
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } },
+      );
+    const fetchMock = vi
+      .spyOn(global, "fetch")
+      .mockImplementation((input: Parameters<typeof fetch>[0]) => {
+        const url = String(input ?? "");
+        if (url.includes("renderlink/preview/")) {
+          const pickingContact = url.includes("/78/");
+          return Promise.resolve(
+            new Response(
+              JSON.stringify({
+                InlineRenderLink: pickingContact
+                  ? {
+                      sys_dependentid: 78,
+                      sys_dependentvariantid: 713,
+                      url: "/Sites/Contact",
+                      title: "Contact us",
+                    }
+                  : {
+                      sys_dependentid: 77,
+                      sys_dependentvariantid: 512,
+                      url: "/Sites/About",
+                      title: "About us",
+                    },
+              }),
+              { status: 200, headers: { "Content-Type": "application/json" } },
+            ),
+          );
+        }
+        if (url.includes("actions/find/templates/77")) {
+          return new Promise<Response>((resolve) => {
+            resolveTemplatesA = resolve;
+          });
+        }
+        if (url.includes("actions/find/templates/78")) {
+          return new Promise<Response>((resolve) => {
+            resolveTemplatesB = resolve;
+          });
+        }
         return Promise.resolve(
           new Response(
             JSON.stringify({
-              InlineRenderLink: {
-                sys_dependentid: 77,
-                sys_dependentvariantid: 512,
-                url: "/Sites/About",
-                title: "About us",
-              },
+              PathItem: [
+                { id: "77", name: "About", path: "/Sites/About", type: "page" },
+                {
+                  id: "78",
+                  name: "Contact",
+                  path: "/Sites/Contact",
+                  type: "page",
+                },
+              ],
             }),
             { status: 200, headers: { "Content-Type": "application/json" } },
           ),
         );
-      }
-      if (url.includes("actions/find/templates/")) {
-        return new Promise<Response>((resolve) => {
-          resolveTemplates = resolve;
-        });
-      }
-      return Promise.resolve(
-        new Response(
-          JSON.stringify({
-            PathItem: [
-              { id: "77", name: "About", path: "/Sites/About", type: "page" },
-            ],
-          }),
-          { status: 200, headers: { "Content-Type": "application/json" } },
-        ),
-      );
-    });
+      });
     const editor = makeEditor();
     try {
       render(<TipTapPercussionBar editor={editor} name="text" />);
@@ -1025,53 +1071,76 @@ describe("TipTapPercussionBar", () => {
       await waitFor(() => {
         expect(
           screen.getAllByTestId("tiptap-content-picker-row-text"),
-        ).toHaveLength(1);
+        ).toHaveLength(2);
       });
+      // First pick (About/77): its template list stays in flight.
       fireEvent.click(
         screen.getAllByTestId("tiptap-content-picker-row-text")[0],
       );
       fireEvent.click(screen.getByTestId("tiptap-content-picker-use-text"));
-      // Template list still in flight: edit the path before it resolves.
+      // Wait until the first template list is actually in flight (preview
+      // resolved, templates fetch started) before invalidating it.
       await waitFor(() => {
-        expect(
-          screen.getByTestId("tiptap-perc-template-loading-text"),
-        ).toBeTruthy();
+        expect(fetchMock).toHaveBeenCalledWith(
+          expect.stringContaining("actions/find/templates/77"),
+          expect.anything(),
+        );
       });
+      // Manual edit invalidates the in-flight first pick and re-enables
+      // Browse so a second pick can start while the first list is pending.
       fireEvent.change(screen.getByTestId("tiptap-perc-template-path-text"), {
         target: { value: "/Sites/Other" },
       });
-      resolveTemplates(
-        new Response(
-          JSON.stringify({
-            ActionMenuList: [
-              {
-                id: 9,
-                name: "PromoSnippet",
-                label: "Promo snippet",
-                sortRank: 1,
-                menuType: "MENUITEM",
-                parameters: [{ name: "sys_template", value: "512" }],
-              },
-            ],
-          }),
-          { status: 200, headers: { "Content-Type": "application/json" } },
-        ),
-      );
-      // The stale list is discarded: no select appears, no variant id leaks.
+      fireEvent.click(screen.getByTestId("tiptap-perc-template-browse-text"));
       await waitFor(() => {
         expect(
-          screen.queryByTestId("tiptap-perc-template-select-text"),
-        ).toBeNull();
+          screen.getAllByTestId("tiptap-content-picker-row-text"),
+        ).toHaveLength(2);
       });
+      // Second pick (Contact/78).
+      fireEvent.click(
+        screen.getAllByTestId("tiptap-content-picker-row-text")[1],
+      );
+      fireEvent.click(screen.getByTestId("tiptap-content-picker-use-text"));
+      await waitFor(() => {
+        expect(fetchMock).toHaveBeenCalledWith(
+          expect.stringContaining("actions/find/templates/78"),
+          expect.anything(),
+        );
+      });
+      // The second pick's list resolves first and commits.
+      resolveTemplatesB(templateList("713", "Teaser snippet"));
+      await waitFor(() => {
+        const select = screen.getByTestId(
+          "tiptap-perc-template-select-text",
+        ) as HTMLSelectElement;
+        expect(select.value).toBe("713");
+      });
+      // The stale first list resolves after the second pick committed: it
+      // must be discarded, not paired with the second pick's dependent id.
+      // Flush the full promise chain (fetch -> res.json() -> loadTemplates
+      // continuation) before asserting so a missing guard cannot hide behind
+      // an un-drained continuation.
+      resolveTemplatesA(templateList("512", "Promo snippet"));
+      await act(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 20));
+      });
+      const select = screen.getByTestId(
+        "tiptap-perc-template-select-text",
+      ) as HTMLSelectElement;
+      expect(select.value).toBe("713");
+      expect(select.options.length).toBe(1);
+      expect(select.options[0]?.text).toBe("Teaser snippet");
       fireEvent.change(screen.getByTestId("tiptap-perc-template-text-text"), {
-        target: { value: "Other" },
+        target: { value: "Contact" },
       });
       fireEvent.click(screen.getByTestId("tiptap-perc-apply-text"));
       const html = editor.getHTML();
       expect(html).toContain('inlinetype="rxvariant"');
-      expect(html).toContain('href="/Sites/Other"');
-      expect(html).not.toContain("sys_dependentid");
-      expect(html).not.toContain("sys_dependentvariantid");
+      expect(html).toContain('sys_dependentid="78"');
+      expect(html).toContain('sys_dependentvariantid="713"');
+      expect(html).not.toContain('sys_dependentid="77"');
+      expect(html).not.toContain("512");
     } finally {
       vi.restoreAllMocks();
       editor.destroy();
