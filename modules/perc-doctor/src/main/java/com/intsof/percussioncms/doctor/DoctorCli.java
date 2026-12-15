@@ -91,30 +91,7 @@ public final class DoctorCli {
     }
 
     if (parsed.command == null || parsed.command.isEmpty()) {
-      err.println(
-          "Error: missing command. Try: "
-              + DiagnoseCommand.COMMAND_NAME
-              + "/"
-              + DiagnoseCommand.COMMAND_ALIAS
-              + ", "
-              + CleanHeapDumpsCommand.COMMAND_NAME
-              + ", "
-              + CleanInstallBackupsCommand.COMMAND_NAME
-              + ", "
-              + CleanLogsCommand.COMMAND_NAME
-              + ", "
-              + CleanTempCommand.COMMAND_NAME
-              + ", "
-              + CheckConfigCommand.COMMAND_NAME
-              + ", "
-              + CheckLogsCommand.COMMAND_NAME
-              + ", "
-              + FixPermissionsCommand.COMMAND_NAME
-              + ", "
-              + RXFIX_COMMAND
-              + ", or "
-              + RXFIX_LIST_COMMAND);
-      printHelp(err);
+      printMissingCommandError(err);
       return EXIT_USAGE;
     }
 
@@ -130,113 +107,151 @@ public final class DoctorCli {
       return runRxFix(parsed, installRoot, out, err);
     }
 
+    warnIgnoredCleanLogsOptions(parsed, err);
+
+    try {
+      return dispatchCommand(parsed, installRoot, out, err);
+    } catch (IllegalArgumentException | IOException | IllegalStateException e) {
+      err.println("Error: " + e.getMessage());
+      return EXIT_ERROR;
+    }
+  }
+
+  private static void printMissingCommandError(PrintStream err) {
+    err.println(
+        "Error: missing command. Try: "
+            + DiagnoseCommand.COMMAND_NAME
+            + "/"
+            + DiagnoseCommand.COMMAND_ALIAS
+            + ", "
+            + CleanHeapDumpsCommand.COMMAND_NAME
+            + ", "
+            + CleanInstallBackupsCommand.COMMAND_NAME
+            + ", "
+            + CleanLogsCommand.COMMAND_NAME
+            + ", "
+            + CleanTempCommand.COMMAND_NAME
+            + ", "
+            + CheckConfigCommand.COMMAND_NAME
+            + ", "
+            + CheckLogsCommand.COMMAND_NAME
+            + ", "
+            + FixPermissionsCommand.COMMAND_NAME
+            + ", "
+            + RXFIX_COMMAND
+            + ", or "
+            + RXFIX_LIST_COMMAND);
+    printHelp(err);
+  }
+
+  private static void warnIgnoredCleanLogsOptions(ParsedArgs parsed, PrintStream err) {
+    boolean isCleanLogs = CleanLogsCommand.COMMAND_NAME.equals(parsed.command);
     // clean-logs-only options: warn (do not hard-fail) when used with other commands.
-    if (parsed.olderThan != null
-        && !CleanLogsCommand.COMMAND_NAME.equals(parsed.command)) {
+    if (parsed.olderThan != null && !isCleanLogs) {
       err.println(
           "Warning: --older-than is only used by "
               + CleanLogsCommand.COMMAND_NAME
               + "; ignoring for "
               + parsed.command);
     }
-    if (parsed.keepCurrentExplicit
-        && !CleanLogsCommand.COMMAND_NAME.equals(parsed.command)) {
+    if (parsed.keepCurrentExplicit && !isCleanLogs) {
       err.println(
           "Warning: --keep-current / --no-keep-current are only used by "
               + CleanLogsCommand.COMMAND_NAME
               + "; ignoring for "
               + parsed.command);
     }
+  }
 
-    try {
-      if (DiagnoseCommand.isDiagnoseCommand(parsed.command)) {
-        DiagnoseReport report =
-            DiagnoseCommand.execute(installRoot, parsed.dryRun, parsed.command);
-        printDiagnoseReport(report, parsed.verbose, out);
-        return report.isHealthy() ? EXIT_OK : EXIT_ERROR;
-      }
-      if (CleanHeapDumpsCommand.COMMAND_NAME.equals(parsed.command)) {
-        CleanReport report = CleanHeapDumpsCommand.execute(installRoot, parsed.dryRun);
-        printReport(report, parsed.verbose, out);
-        return report.getFailedCount() > 0 ? EXIT_ERROR : EXIT_OK;
-      }
-      if (CleanInstallBackupsCommand.COMMAND_NAME.equals(parsed.command)) {
-        CleanReport report = CleanInstallBackupsCommand.execute(installRoot, parsed.dryRun);
-        printReport(report, parsed.verbose, out);
-        return report.getFailedCount() > 0 ? EXIT_ERROR : EXIT_OK;
-      }
-      if (CleanLogsCommand.COMMAND_NAME.equals(parsed.command)) {
-        CleanLogsCommand.Options options =
-            new CleanLogsCommand.Options(parsed.olderThan, parsed.keepCurrent);
-        CleanReport report = CleanLogsCommand.execute(installRoot, parsed.dryRun, options);
-        printReport(report, parsed.verbose, out);
-        return report.getFailedCount() > 0 ? EXIT_ERROR : EXIT_OK;
-      }
-      if (CleanTempCommand.COMMAND_NAME.equals(parsed.command)) {
-        CleanReport report = CleanTempCommand.execute(installRoot, parsed.dryRun);
-        printReport(report, parsed.verbose, out);
-        return report.getFailedCount() > 0 ? EXIT_ERROR : EXIT_OK;
-      }
-      if (CheckConfigCommand.COMMAND_NAME.equals(parsed.command)) {
-        CheckConfigReport report = CheckConfigCommand.execute(installRoot, parsed.dryRun);
-        printCheckConfigReport(report, parsed.verbose, out);
-        return report.isHealthy() ? EXIT_OK : EXIT_ERROR;
-      }
-      if (CheckLogsCommand.isCheckLogsCommand(parsed.command)) {
-        CheckLogsCommand.Options logOpts =
-            new CheckLogsCommand.Options(
-                parsed.logPhase,
-                parsed.logTailLines,
-                parsed.requireStartupLogs,
-                parsed.requireInstallLogs);
-        CheckLogsReport report =
-            CheckLogsCommand.execute(installRoot, parsed.dryRun, logOpts);
-        printCheckLogsReport(report, parsed.verbose, out);
-        return report.isHealthy() ? EXIT_OK : EXIT_ERROR;
-      }
-      if (FixPermissionsCommand.COMMAND_NAME.equals(parsed.command)) {
-        FixPermissionsReport report = FixPermissionsCommand.execute(installRoot, parsed.dryRun);
-        printFixPermissionsReport(report, parsed.verbose, out);
-        return report.getFailedCount() > 0 ? EXIT_ERROR : EXIT_OK;
-      }
-      err.println("Error: unknown command: " + parsed.command);
-      err.println(
-          "Supported commands: "
-              + DiagnoseCommand.COMMAND_NAME
-              + "/"
-              + DiagnoseCommand.COMMAND_ALIAS
-              + ", "
-              + CleanHeapDumpsCommand.COMMAND_NAME
-              + ", "
-              + CleanInstallBackupsCommand.COMMAND_NAME
-              + ", "
-              + CleanLogsCommand.COMMAND_NAME
-              + ", "
-              + CleanTempCommand.COMMAND_NAME
-              + ", "
-              + CheckConfigCommand.COMMAND_NAME
-              + ", "
-              + CheckLogsCommand.COMMAND_NAME
-              + "/"
-              + CheckLogsCommand.COMMAND_ALIAS
-              + ", "
-              + FixPermissionsCommand.COMMAND_NAME
-              + ", "
-              + RXFIX_COMMAND
-              + ", "
-              + RXFIX_LIST_COMMAND);
-      printHelp(err);
-      return EXIT_USAGE;
-    } catch (IllegalArgumentException e) {
-      err.println("Error: " + e.getMessage());
-      return EXIT_ERROR;
-    } catch (IOException e) {
-      err.println("Error: " + e.getMessage());
-      return EXIT_ERROR;
-    } catch (IllegalStateException e) {
-      err.println("Error: " + e.getMessage());
-      return EXIT_ERROR;
+  private static int dispatchCommand(
+      ParsedArgs parsed, Path installRoot, PrintStream out, PrintStream err) throws IOException {
+    String command = parsed.command;
+    if (DiagnoseCommand.isDiagnoseCommand(command)) {
+      DiagnoseReport report = DiagnoseCommand.execute(installRoot, parsed.dryRun, command);
+      printDiagnoseReport(report, parsed.verbose, out);
+      return healthyExitCode(report.isHealthy());
     }
+    if (CleanHeapDumpsCommand.COMMAND_NAME.equals(command)) {
+      return printCleanReport(
+          CleanHeapDumpsCommand.execute(installRoot, parsed.dryRun), parsed.verbose, out);
+    }
+    if (CleanInstallBackupsCommand.COMMAND_NAME.equals(command)) {
+      return printCleanReport(
+          CleanInstallBackupsCommand.execute(installRoot, parsed.dryRun), parsed.verbose, out);
+    }
+    if (CleanLogsCommand.COMMAND_NAME.equals(command)) {
+      CleanLogsCommand.Options options =
+          new CleanLogsCommand.Options(parsed.olderThan, parsed.keepCurrent);
+      return printCleanReport(
+          CleanLogsCommand.execute(installRoot, parsed.dryRun, options), parsed.verbose, out);
+    }
+    if (CleanTempCommand.COMMAND_NAME.equals(command)) {
+      return printCleanReport(
+          CleanTempCommand.execute(installRoot, parsed.dryRun), parsed.verbose, out);
+    }
+    if (CheckConfigCommand.COMMAND_NAME.equals(command)) {
+      CheckConfigReport report = CheckConfigCommand.execute(installRoot, parsed.dryRun);
+      printCheckConfigReport(report, parsed.verbose, out);
+      return healthyExitCode(report.isHealthy());
+    }
+    if (CheckLogsCommand.isCheckLogsCommand(command)) {
+      CheckLogsCommand.Options logOpts =
+          new CheckLogsCommand.Options(
+              parsed.logPhase,
+              parsed.logTailLines,
+              parsed.requireStartupLogs,
+              parsed.requireInstallLogs);
+      CheckLogsReport report =
+          CheckLogsCommand.execute(installRoot, parsed.dryRun, logOpts);
+      printCheckLogsReport(report, parsed.verbose, out);
+      return healthyExitCode(report.isHealthy());
+    }
+    if (FixPermissionsCommand.COMMAND_NAME.equals(command)) {
+      FixPermissionsReport report = FixPermissionsCommand.execute(installRoot, parsed.dryRun);
+      printFixPermissionsReport(report, parsed.verbose, out);
+      return healthyExitCode(report.getFailedCount() == 0);
+    }
+    return printUnknownCommandError(command, err);
+  }
+
+  private static int printCleanReport(CleanReport report, boolean verbose, PrintStream out) {
+    printReport(report, verbose, out);
+    return healthyExitCode(report.getFailedCount() == 0);
+  }
+
+  private static int healthyExitCode(boolean healthy) {
+    return healthy ? EXIT_OK : EXIT_ERROR;
+  }
+
+  private static int printUnknownCommandError(String command, PrintStream err) {
+    err.println("Error: unknown command: " + command);
+    err.println(
+        "Supported commands: "
+            + DiagnoseCommand.COMMAND_NAME
+            + "/"
+            + DiagnoseCommand.COMMAND_ALIAS
+            + ", "
+            + CleanHeapDumpsCommand.COMMAND_NAME
+            + ", "
+            + CleanInstallBackupsCommand.COMMAND_NAME
+            + ", "
+            + CleanLogsCommand.COMMAND_NAME
+            + ", "
+            + CleanTempCommand.COMMAND_NAME
+            + ", "
+            + CheckConfigCommand.COMMAND_NAME
+            + ", "
+            + CheckLogsCommand.COMMAND_NAME
+            + "/"
+            + CheckLogsCommand.COMMAND_ALIAS
+            + ", "
+            + FixPermissionsCommand.COMMAND_NAME
+            + ", "
+            + RXFIX_COMMAND
+            + ", "
+            + RXFIX_LIST_COMMAND);
+    printHelp(err);
+    return EXIT_USAGE;
   }
 
   private static int runRxFixList(Path installRoot, PrintStream out, PrintStream err) {
@@ -313,50 +328,70 @@ public final class DoctorCli {
       List<DoctorRxFixReport> reports,
       boolean preview,
       PrintStream out) {
-    int failed = 0;
-    int reportCount = reports == null ? 0 : reports.size();
-    if (reports != null) {
-      for (DoctorRxFixReport report : reports) {
-        if (report == null) {
-          continue;
-        }
-        for (DoctorRxFixResult result : report.getResults()) {
-          if (result != null
-              && "FAILURE".equals(
-                  result.getStatus() == null
-                      ? ""
-                      : result.getStatus().trim().toUpperCase(Locale.ROOT))) {
-            failed++;
-          }
-        }
-      }
-    }
+    int failed = countFailedResults(reports);
     out.println("command=" + RXFIX_COMMAND);
     out.println("dry-run=" + preview);
     out.println("selected=" + (selection == null ? 0 : selection.size()));
-    out.println("reports=" + reportCount);
+    out.println("reports=" + (reports == null ? 0 : reports.size()));
     out.println("failed=" + failed);
-    if (reports != null) {
-      for (DoctorRxFixReport report : reports) {
-        if (report == null) {
-          continue;
-        }
-        out.println("  fix=" + (report.getFixName() == null ? "" : report.getFixName()));
-        for (DoctorRxFixResult result : report.getResults()) {
-          if (result == null) {
-            continue;
-          }
-          String item = result.getItemId() == null ? "" : result.getItemId();
-          String message = result.getMessage() == null ? "" : result.getMessage();
-          out.println(
-              "    "
-                  + (result.getStatus() == null ? "" : result.getStatus())
-                  + (item.isBlank() ? "" : " item=" + item)
-                  + (message.isBlank() ? "" : " " + message));
+    printRxFixReports(reports, out);
+    return healthyExitCode(failed == 0);
+  }
+
+  private static int countFailedResults(List<DoctorRxFixReport> reports) {
+    if (reports == null) {
+      return 0;
+    }
+    int failed = 0;
+    for (DoctorRxFixReport report : reports) {
+      if (report == null) {
+        continue;
+      }
+      for (DoctorRxFixResult result : report.getResults()) {
+        if (isFailureResult(result)) {
+          failed++;
         }
       }
     }
-    return failed > 0 ? EXIT_ERROR : EXIT_OK;
+    return failed;
+  }
+
+  private static boolean isFailureResult(DoctorRxFixResult result) {
+    if (result == null) {
+      return false;
+    }
+    String status = result.getStatus();
+    String normalized = status == null ? "" : status.trim().toUpperCase(Locale.ROOT);
+    return "FAILURE".equals(normalized);
+  }
+
+  private static void printRxFixReports(List<DoctorRxFixReport> reports, PrintStream out) {
+    if (reports == null) {
+      return;
+    }
+    for (DoctorRxFixReport report : reports) {
+      if (report != null) {
+        printRxFixReportEntry(report, out);
+      }
+    }
+  }
+
+  private static void printRxFixReportEntry(DoctorRxFixReport report, PrintStream out) {
+    out.println("  fix=" + (report.getFixName() == null ? "" : report.getFixName()));
+    for (DoctorRxFixResult result : report.getResults()) {
+      if (result != null) {
+        out.println(formatRxFixResult(result));
+      }
+    }
+  }
+
+  private static String formatRxFixResult(DoctorRxFixResult result) {
+    String item = result.getItemId() == null ? "" : result.getItemId();
+    String message = result.getMessage() == null ? "" : result.getMessage();
+    return "    "
+        + (result.getStatus() == null ? "" : result.getStatus())
+        + (item.isBlank() ? "" : " item=" + item)
+        + (message.isBlank() ? "" : " " + message);
   }
 
   static final class ParsedArgs {
@@ -394,80 +429,123 @@ public final class DoctorCli {
     if (args == null) {
       return parsed;
     }
-    for (int i = 0; i < args.length; i++) {
-      String a = args[i];
-      if ("--help".equals(a) || "-h".equals(a)) {
-        parsed.help = true;
-      } else if ("--dry-run".equals(a)) {
-        parsed.dryRun = true;
-      } else if ("--verbose".equals(a) || "-v".equals(a)) {
-        parsed.verbose = true;
-      } else if ("--install-root".equals(a)) {
-        if (i + 1 >= args.length) {
-          throw new IllegalArgumentException("--install-root requires a path argument");
-        }
-        parsed.installRoot = args[++i];
-      } else if ("--older-than".equals(a)) {
-        if (i + 1 >= args.length) {
-          throw new IllegalArgumentException(
-              "--older-than requires a duration argument (e.g. 7d)");
-        }
-        parsed.olderThan = CleanLogsCommand.parseOlderThan(args[++i]);
-      } else if ("--keep-current".equals(a)) {
-        parsed.keepCurrent = true;
-        parsed.keepCurrentExplicit = true;
-      } else if ("--no-keep-current".equals(a)) {
-        parsed.keepCurrent = false;
-        parsed.keepCurrentExplicit = true;
-      } else if ("--phase".equals(a)) {
-        if (i + 1 >= args.length) {
-          throw new IllegalArgumentException(
-              "--phase requires all|startup|install");
-        }
-        parsed.logPhase = CheckLogsCommand.parsePhase(args[++i]);
-      } else if ("--tail-lines".equals(a)) {
-        if (i + 1 >= args.length) {
-          throw new IllegalArgumentException("--tail-lines requires a positive integer");
-        }
-        try {
-          parsed.logTailLines = Integer.parseInt(args[++i]);
-        } catch (NumberFormatException e) {
-          throw new IllegalArgumentException("--tail-lines must be an integer");
-        }
-        if (parsed.logTailLines < 1) {
-          throw new IllegalArgumentException("--tail-lines must be >= 1");
-        }
-      } else if ("--require-startup".equals(a)) {
-        parsed.requireStartupLogs = true;
-      } else if ("--require-install".equals(a)) {
-        parsed.requireInstallLogs = true;
-      } else if ("--fix".equals(a)) {
-        if (i + 1 >= args.length) {
-          throw new IllegalArgumentException("--fix requires a fix module name");
-        }
-        String raw = args[++i];
-        boolean added = false;
-        for (String part : raw.split(",")) {
-          String name = part.trim();
-          if (!name.isEmpty()) {
-            parsed.fixes.add(name);
-            added = true;
-          }
-        }
-        if (!added) {
-          throw new IllegalArgumentException("--fix requires a non-blank fix module name");
-        }
-      } else if ("--all".equals(a)) {
-        parsed.fixAll = true;
-      } else if (a.startsWith("-")) {
-        throw new IllegalArgumentException("unknown option: " + a);
-      } else if (parsed.command == null) {
-        parsed.command = a;
-      } else {
-        throw new IllegalArgumentException("unexpected argument: " + a);
-      }
+    int index = 0;
+    while (index < args.length) {
+      index = parseToken(args, index, parsed);
     }
     return parsed;
+  }
+
+  private static int parseToken(String[] args, int index, ParsedArgs parsed) {
+    String token = args[index];
+    if (applyFlagOption(token, parsed)) {
+      return index + 1;
+    }
+    if ("--install-root".equals(token)) {
+      parsed.installRoot = requireArgValue(args, index, "--install-root requires a path argument");
+      return index + 2;
+    }
+    if ("--older-than".equals(token)) {
+      String value =
+          requireArgValue(args, index, "--older-than requires a duration argument (e.g. 7d)");
+      parsed.olderThan = CleanLogsCommand.parseOlderThan(value);
+      return index + 2;
+    }
+    if ("--phase".equals(token)) {
+      String value = requireArgValue(args, index, "--phase requires all|startup|install");
+      parsed.logPhase = CheckLogsCommand.parsePhase(value);
+      return index + 2;
+    }
+    if ("--tail-lines".equals(token)) {
+      parsed.logTailLines = parseTailLines(args, index);
+      return index + 2;
+    }
+    if ("--fix".equals(token)) {
+      String raw = requireArgValue(args, index, "--fix requires a fix module name");
+      parseFixNames(raw, parsed.fixes);
+      return index + 2;
+    }
+    if (token.startsWith("-")) {
+      throw new IllegalArgumentException("unknown option: " + token);
+    }
+    if (parsed.command == null) {
+      parsed.command = token;
+      return index + 1;
+    }
+    throw new IllegalArgumentException("unexpected argument: " + token);
+  }
+
+  private static boolean applyFlagOption(String token, ParsedArgs parsed) {
+    if ("--help".equals(token) || "-h".equals(token)) {
+      parsed.help = true;
+      return true;
+    }
+    if ("--dry-run".equals(token)) {
+      parsed.dryRun = true;
+      return true;
+    }
+    if ("--verbose".equals(token) || "-v".equals(token)) {
+      parsed.verbose = true;
+      return true;
+    }
+    if ("--keep-current".equals(token)) {
+      parsed.keepCurrent = true;
+      parsed.keepCurrentExplicit = true;
+      return true;
+    }
+    if ("--no-keep-current".equals(token)) {
+      parsed.keepCurrent = false;
+      parsed.keepCurrentExplicit = true;
+      return true;
+    }
+    if ("--require-startup".equals(token)) {
+      parsed.requireStartupLogs = true;
+      return true;
+    }
+    if ("--require-install".equals(token)) {
+      parsed.requireInstallLogs = true;
+      return true;
+    }
+    if ("--all".equals(token)) {
+      parsed.fixAll = true;
+      return true;
+    }
+    return false;
+  }
+
+  private static String requireArgValue(String[] args, int index, String missingMessage) {
+    if (index + 1 >= args.length) {
+      throw new IllegalArgumentException(missingMessage);
+    }
+    return args[index + 1];
+  }
+
+  private static int parseTailLines(String[] args, int index) {
+    String raw = requireArgValue(args, index, "--tail-lines requires a positive integer");
+    int value;
+    try {
+      value = Integer.parseInt(raw);
+    } catch (NumberFormatException e) {
+      throw new IllegalArgumentException("--tail-lines must be an integer");
+    }
+    if (value < 1) {
+      throw new IllegalArgumentException("--tail-lines must be >= 1");
+    }
+    return value;
+  }
+
+  private static void parseFixNames(String raw, List<String> fixes) {
+    boolean added = false;
+    for (String part : raw.split(",")) {
+      String name = part.trim();
+      if (!name.isEmpty()) {
+        fixes.add(name);
+        added = true;
+      }
+    }
+    if (!added) {
+      throw new IllegalArgumentException("--fix requires a non-blank fix module name");
+    }
   }
 
   private static void printHelp(PrintStream stream) {
