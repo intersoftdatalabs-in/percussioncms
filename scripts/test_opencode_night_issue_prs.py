@@ -1299,7 +1299,7 @@ def test_ensure_worktree_recovers_with_stale_registration(tmp_path):
     assert len(list(tmp_path.glob("wt-orphan-*"))) == 1
 
 
-# --- Google AI Ultra quota fallback to Muse Spark ---------------------------
+# --- Google AI Ultra quota fallback to SubQ Savant 1.4 Free ----------------
 
 
 def test_google_quota_cooldown_active_respects_expiry_and_corrupt_files(tmp_path):
@@ -1327,16 +1327,16 @@ def test_build_env_sets_google_plan_primary_and_muse_fallback(tmp_path, monkeypa
     args = mod.parse_args([])
     normal = mod.build_env(args, wt, "main", wt / "scratch" / "night-report.md", fallback_to_muse=False)
     assert normal["NIGHT_GOOGLE_PLAN_FALLBACK"] == "0"
-    assert normal["NIGHT_WORK_MODEL_ID"] == "muse-spark-1.3-contributor"
+    assert normal["NIGHT_WORK_MODEL_ID"] == "subq-savant-1.4-free"
     assert "agents" not in json.loads(normal["OPENCODE_CONFIG_CONTENT"])
 
     fallback = mod.build_env(args, wt, "main", wt / "scratch" / "night-report.md", fallback_to_muse=True)
     assert fallback["NIGHT_GOOGLE_PLAN_FALLBACK"] == "1"
-    assert fallback["NIGHT_WORK_MODEL_ID"] == "muse-spark-1.3-contributor"
+    assert fallback["NIGHT_WORK_MODEL_ID"] == "subq-savant-1.4-free"
     cfg = json.loads(fallback["OPENCODE_CONFIG_CONTENT"])
     assert cfg["compaction"]["background"] is True
     assert cfg["agents"]["work"]["model"]["providerID"] == "opencode-go"
-    assert cfg["agents"]["work"]["model"]["model"] == "muse-spark-1.3-contributor"
+    assert cfg["agents"]["work"]["model"]["model"] == "subq-savant-1.4-free"
     assert cfg["agents"]["work-deepseek"]["model"]["providerID"] == "opencode-go"
     assert cfg["agents"]["work-deepseek"]["model"]["model"] == "deepseek-v4.1-flash"
     assert cfg["agents"]["work-deepseek"]["model"]["variant"] == "high"
@@ -1351,7 +1351,7 @@ def test_build_env_fallback_merges_caller_opencode_config_content(tmp_path, monk
     env = mod.build_env(args, wt, "main", wt / "scratch" / "night-report.md", fallback_to_muse=True)
     cfg = json.loads(env["OPENCODE_CONFIG_CONTENT"])
     assert cfg["compaction"]["background"] is False
-    assert cfg["agents"]["work"]["model"]["model"] == "muse-spark-1.3-contributor"
+    assert cfg["agents"]["work"]["model"]["model"] == "subq-savant-1.4-free"
 
 
 def test_main_retries_once_on_mid_run_google_quota_exhaustion(tmp_path, monkeypatch):
@@ -1385,10 +1385,10 @@ def test_main_retries_once_on_mid_run_google_quota_exhaustion(tmp_path, monkeypa
     assert rc == 0
     assert len(invocations) == 2
     assert invocations[0]["NIGHT_GOOGLE_PLAN_FALLBACK"] == "0"
-    assert invocations[0]["NIGHT_WORK_MODEL_ID"] == "muse-spark-1.3-contributor"
+    assert invocations[0]["NIGHT_WORK_MODEL_ID"] == "subq-savant-1.4-free"
     assert invocations[1]["NIGHT_GOOGLE_PLAN_FALLBACK"] == "1"
-    assert invocations[1]["NIGHT_WORK_MODEL_ID"] == "muse-spark-1.3-contributor"
-    assert json.loads(invocations[1]["OPENCODE_CONFIG_CONTENT"])["agents"]["work"]["model"]["model"] == "muse-spark-1.3-contributor"
+    assert invocations[1]["NIGHT_WORK_MODEL_ID"] == "subq-savant-1.4-free"
+    assert json.loads(invocations[1]["OPENCODE_CONFIG_CONTENT"])["agents"]["work"]["model"]["model"] == "subq-savant-1.4-free"
 
 
 def test_cycle_timeout_secs_parsing(monkeypatch):
