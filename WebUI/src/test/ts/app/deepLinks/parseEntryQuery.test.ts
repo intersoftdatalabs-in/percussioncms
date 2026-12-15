@@ -384,6 +384,12 @@ describe("parseEntryQuery", () => {
     expect(p.tool).toBe("server-console");
     expect(p.clientPath).toBe("/admin/tools?tool=server-console");
   });
+
+  it("canonicalizes the folded consistency tool to doctor (#8266/#8207)", () => {
+    const p = parseEntryQuery("?entry=admin&tab=tools&tool=consistency");
+    expect(p.tool).toBe("doctor");
+    expect(p.clientPath).toBe("/admin/tools?tool=doctor");
+  });
 });
 
 describe("path-based SPA URLs (PR-9)", () => {

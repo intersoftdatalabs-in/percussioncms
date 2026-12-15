@@ -299,10 +299,10 @@ export function normalizeAdminTab(raw: string | null | undefined): AdminTab | un
  * Admin Tools tool ids (lockstep with ToolsSection AdminToolId, #8266).
  * Query-contract allowlist for {@code ?tool=} on the admin tools tab —
  * unknown values are dropped, never echoed, so deep links cannot inject
- * arbitrary tool ids.
+ * arbitrary tool ids. Folded ids (consistency, rxfix) live in
+ * ADMIN_TOOL_PARAM_ALIASES so they canonicalize to the Doctor panel.
  */
 export const ADMIN_TOOL_IDS = [
-  "consistency",
   "security-audit",
   "auth-readiness",
   "doctor",
@@ -317,6 +317,10 @@ const ADMIN_TOOL_PARAM_ALIASES: Record<string, AdminToolParam> = {
   variantmigration: "variant-migration",
   // Legacy RxFix deep links land on the unified Doctor panel (#8197).
   rxfix: "doctor",
+  // Folded Consistency Checker deep links land on the unified Doctor panel
+  // (#8207): repository integrity now runs as the Doctor
+  // `check-consistency` command plus the folded PSRxFix repository fixes.
+  consistency: "doctor",
 };
 
 export function normalizeAdminToolParam(

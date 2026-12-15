@@ -321,7 +321,8 @@ export function toSpaEntryUrl(parsed: ParsedSpaEntry): string {
   params.set("entry", parsed.entry);
   if (parsed.section) params.set("section", parsed.section);
   if (parsed.tab) params.set("tab", parsed.tab);
-  if (parsed.tool && parsed.entry === "admin") params.set("tool", parsed.tool);
+  if (parsed.tool && parsed.entry === "admin" && parsed.tab === "tools")
+    params.set("tool", parsed.tool);
   if (parsed.siteId) params.set("siteId", parsed.siteId);
   if (parsed.serverId) params.set("serverId", parsed.serverId);
   if (parsed.itemId) params.set("itemId", parsed.itemId);
