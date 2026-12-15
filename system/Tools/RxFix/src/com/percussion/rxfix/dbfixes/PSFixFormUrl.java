@@ -46,16 +46,18 @@ public class PSFixFormUrl extends PSFixDBBase implements IPSFix {
     public void fix(boolean preview)
             throws Exception {
         super.fix(preview);
-        fixContentFormUrl();
+        fixContentFormUrl(preview);
     }
     /**
      * Fixes form url by changing all "/perc-form-processor/forms" to
      * "/perc-form-processor/form/" in the RENDEDERDFORM column of the
-     * CT_PERCFORMASSET table.
+     * CT_PERCFORMASSET table. In preview mode the matching rows are reported
+     * with {@link PSFixResult.Status#PREVIEW} and no rows are updated.
      *
+     * @param preview when <code>true</code>, report candidates without writing
      * @throws SQLException if any error occurs during DB access.
      */
-    private void fixContentFormUrl() throws Exception
+    private void fixContentFormUrl(boolean preview) throws Exception
     {
         try (Connection dbConnection = PSConnectionHelper.getDbConnection()) {
             // Check if the table exists before attempting to query
@@ -68,16 +70,18 @@ public class PSFixFormUrl extends PSFixDBBase implements IPSFix {
             PSStringTemplate ms_allForms = new PSStringTemplate("Select CONTENTID, REVISIONID, NAME, RENDEREDFORM FROM "
                     +" {schema}.CT_PERCFORMASSET"
                     + " WHERE RENDEREDFORM LIKE '%\"/perc-form-processor/form%' ");
+            int candidateCount = 0;
             try (PreparedStatement st = PSPreparedStatement.getPreparedStatement(
                     dbConnection,
-                    ms_allForms.expand(m_defDict))) {
+                    ms_allForms.expand(m_defDict));
+                 ResultSet results = st.executeQuery()) {
 
-                ResultSet results = st.executeQuery();
                 while (results.next()) {
                     int contentid = results.getInt("CONTENTID");
                     int revisionid = results.getInt("REVISIONID");
                     String name = results.getString("NAME");
                     String renderedForm = results.getString("RENDEREDFORM");
+                    candidateCount++;
 
                     logInfo(null, "Rendered form: " + name);
 
@@ -91,6 +95,17 @@ public class PSFixFormUrl extends PSFixDBBase implements IPSFix {
                             "action=\"/perc-form-processor/form/\"",
                             "action=\"/perc-form-processor/forms/form/\"");
 
+                    if (preview) {
+                        logPreview(String.valueOf(contentid),
+                                "Would update 'RENDEREDFORM' column for contentid = "
+                                        + contentid
+                                        + " and revision = "
+                                        + revisionid
+                                        + " and name = "
+                                        + name);
+                        continue;
+                    }
+
                     logInfo(null, "updating 'RENDEREDFORM' column in for contentid = "
                             + contentid
                             + " and revision = "
@@ -102,15 +117,24 @@ public class PSFixFormUrl extends PSFixDBBase implements IPSFix {
 
                     PSStringTemplate ms_updateForms = new PSStringTemplate("UPDATE  {schema}.CT_PERCFORMASSET  SET RENDEREDFORM = ?"
                             + " WHERE CONTENTID = ?" + " and REVISIONID = ?");
-                    PreparedStatement ps2 = dbConnection.prepareStatement(ms_updateForms.expand(m_defDict));
-                    ps2.setString(1, renderedForm);
-                    ps2.setInt(2, contentid);
-                    ps2.setInt(3, revisionid);
-                    ps2.executeUpdate();
+                    try (PreparedStatement ps2 = dbConnection.prepareStatement(ms_updateForms.expand(m_defDict))) {
+                        ps2.setString(1, renderedForm);
+                        ps2.setInt(2, contentid);
+                        ps2.setInt(3, revisionid);
+                        ps2.executeUpdate();
+                    }
                 }
             }
-            log(PSFixResult.Status.SUCCESS,null,"Forms Urls Fixed");
-            fixSuccess=true;
+            if (preview) {
+                if (candidateCount == 0) {
+                    logInfo(null, "No form URLs need fixing");
+                } else {
+                    logPreview(null, "Would fix " + candidateCount + " form URL record(s)");
+                }
+            } else {
+                log(PSFixResult.Status.SUCCESS,null,"Forms Urls Fixed");
+                fixSuccess=true;
+            }
         }
 
     }

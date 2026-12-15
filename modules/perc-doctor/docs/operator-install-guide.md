@@ -303,10 +303,10 @@ bin\perc-doctor.bat --install-root C:\Percussion --dry-run -v fix-permissions
 
 Folded-in `PSRxFix` repository repair modules (#8197). `rxfix-list` lists operation names; `rxfix`
 requires `--fix <name>` (repeatable, comma-separated accepted) or `--all`. **Always run `--dry-run`
-first** — it runs the `PSRxFix` preview mode for the selected modules. Individual legacy fix modules
-govern their own preview behavior (some may still write during preview), so back up the database
-before running repository fixes. Omit `--dry-run` to apply. Modules that require full server
-services are best run through the Admin Doctor panel while the CMS server is running.
+first** — it runs the `PSRxFix` preview mode for the selected modules. Preview reports the
+would-fix rows with `PREVIEW` status and performs no database writes. Omit `--dry-run` to apply.
+Modules that require full server services are best run through the Admin Doctor panel while the
+CMS server is running.
 
 ```bash
 # List repair modules
