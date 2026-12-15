@@ -33,6 +33,8 @@ const TEST_IDS = Object.freeze({
   row: "developer-prob-row",
   message: "developer-prob-message",
   navigate: "developer-prob-navigate",
+  targetNotice: "developer-object-target-notice",
+  cvnOpen: "developer-cvn-open",
   contentTypesTab: "tab-developer-content-types",
   filters: "developer-prob-filters",
   severityFilter: "developer-prob-severity-filter",

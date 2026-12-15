@@ -24,6 +24,7 @@ import {
   normalizeExplorerPath,
   normalizeHomeSection,
   normalizeId,
+  normalizeObjectToken,
   normalizePublishSection,
   normalizeWorkflowTab,
   type SpaEntry,
@@ -50,6 +51,8 @@ export interface ParsedSpaEntry {
   path?: string;
   /** Architecture site name (path or query; #3094). */
   site?: string;
+  /** Developer object deep-link token (`?object=`, issue #8179). */
+  objectId?: string;
   /** Active Assembly item id (query contract). */
   contentId?: string;
   /** Active Assembly page/snippet template id (query contract). */
@@ -160,10 +163,15 @@ function buildAdminEntry(src: EntryFieldSource): ParsedSpaEntry {
 
 function buildDeveloperEntry(src: EntryFieldSource): ParsedSpaEntry {
   const section = normalizeDeveloperSection(src.section ?? src.tab);
+  const objectId = normalizeObjectToken(src.params.get("object"));
+  const qs = new URLSearchParams();
+  if (objectId) qs.set("object", objectId);
+  const base = section ? `/developer/${section}` : "/developer";
   return {
     entry: "developer",
     section,
-    clientPath: section ? `/developer/${section}` : "/developer",
+    objectId,
+    clientPath: withQueryString(base, qs),
   };
 }
 
@@ -309,6 +317,7 @@ export function toSpaEntryUrl(parsed: ParsedSpaEntry): string {
   if (parsed.site) params.set("site", parsed.site);
   if (parsed.contentId) params.set("contentId", parsed.contentId);
   if (parsed.templateId) params.set("templateId", parsed.templateId);
+  if (parsed.objectId) params.set("object", parsed.objectId);
   if (parsed.mode) params.set("mode", parsed.mode);
   if (parsed.rev1) params.set("rev1", parsed.rev1);
   if (parsed.rev2) params.set("rev2", parsed.rev2);

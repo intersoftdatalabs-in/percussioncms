@@ -34,6 +34,11 @@ import { ContentTypeCreatePanel } from "./ContentTypeCreatePanel";
 import { ContentTypeDetailPanel } from "./ContentTypeDetailPanel";
 import { ContentTypeImportWizard } from "./ContentTypeImportWizard";
 import { DeveloperSectionErrorBoundary } from "./DeveloperSectionErrorBoundary";
+import {
+  formatMissingTargetNotice,
+  matchTargetRow,
+  useDeveloperObjectTarget,
+} from "./developerObjectTarget";
 import { panelErrMsg } from "./errors";
 import { DEV_MSG } from "./messages";
 import { UserFolderAssignSelect, UserFolderBar } from "./UserFolderBar";
@@ -102,6 +107,19 @@ export function ContentTypesPanel(): React.ReactElement {
   const [query, setQuery] = useState("");
   const [folderNodes, setFolderNodes] = useState<UserFolderNode[]>([]);
   const [selectedFolder, setSelectedFolder] = useState(FOLDER_FILTER_ALL);
+  /** Pending cross-panel deep-link hand-off (#8179). */
+  const objectTarget = useDeveloperObjectTarget("content-types");
+  const [targetNotice, setTargetNotice] = useState<string | null>(null);
+  useEffect(() => {
+    if (!objectTarget || items == null) return;
+    const match = matchTargetRow(items, objectTarget.objectId, selectionKey);
+    if (match) {
+      openContentType(match);
+    } else {
+      setTargetNotice(formatMissingTargetNotice(objectTarget.objectId));
+    }
+    objectTarget.consume();
+  }, [objectTarget, items]);
   const mountedRef = useRef(true);
   /** Copy source whose form just closed; drives #7344 focus return. */
   const prevCopyOfRef = useRef<string | null>(null);
@@ -395,6 +413,11 @@ export function ContentTypesPanel(): React.ReactElement {
         query={query}
         onQueryChange={setQuery}
       />
+      {targetNotice ? (
+        <CatalogStatus testId="developer-object-target-notice">
+          {targetNotice}
+        </CatalogStatus>
+      ) : null}
       {copyOf ? (
         copyReview != null ? (
           <div

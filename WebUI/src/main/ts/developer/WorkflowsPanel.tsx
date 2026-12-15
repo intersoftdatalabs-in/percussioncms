@@ -9,6 +9,11 @@ import type { WorkflowCreateResult } from "../api/developer/workflowsApi";
 import { CatalogHint, CatalogStatus } from "./CatalogTable";
 import { CatalogSearchFilter } from "./CatalogSearchFilter";
 import { catalogColors } from "./catalogStyles";
+import {
+  formatMissingTargetNotice,
+  matchTargetRow,
+  useDeveloperObjectTarget,
+} from "./developerObjectTarget";
 import { panelErrMsg } from "./errors";
 import { DEV_MSG } from "./messages";
 import { WorkflowCopyPanel } from "./WorkflowCopyPanel";
@@ -102,6 +107,23 @@ export function WorkflowsPanel(): React.ReactElement {
 
   const openSelected = (name: string): void => setSelected(name);
   const copySelected = (name: string): void => setSelected(`${COPY_SELECTION_PREFIX}${name}`);
+  /** Pending cross-panel deep-link hand-off (#8179): match by workflow name. */
+  const objectTarget = useDeveloperObjectTarget("workflows");
+  const [targetNotice, setTargetNotice] = useState<string | null>(null);
+  useEffect(() => {
+    if (!objectTarget || items == null) return;
+    const match = matchTargetRow(
+      items,
+      objectTarget.objectId,
+      (w) => w.workflowName,
+    );
+    if (match?.workflowName) {
+      openSelected(match.workflowName);
+    } else {
+      setTargetNotice(formatMissingTargetNotice(objectTarget.objectId));
+    }
+    objectTarget.consume();
+  }, [objectTarget, items]);
 
   const selection = parseWorkflowSelection(selected);
 
@@ -157,6 +179,11 @@ export function WorkflowsPanel(): React.ReactElement {
     return (
       <div data-testid="developer-wf-panel">
         <div style={{ marginBottom: "12px" }}>{newButton}</div>
+        {targetNotice ? (
+          <CatalogStatus testId="developer-object-target-notice">
+            {targetNotice}
+          </CatalogStatus>
+        ) : null}
         <CatalogStatus testId="developer-wf-empty">{DEV_MSG.WF_EMPTY}</CatalogStatus>
       </div>
     );
@@ -164,6 +191,11 @@ export function WorkflowsPanel(): React.ReactElement {
 
   return (
     <div data-testid="developer-wf-panel">
+      {targetNotice ? (
+        <CatalogStatus testId="developer-object-target-notice">
+          {targetNotice}
+        </CatalogStatus>
+      ) : null}
       <div
         style={{
           display: "flex",

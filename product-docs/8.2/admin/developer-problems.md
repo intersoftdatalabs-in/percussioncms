@@ -36,9 +36,18 @@ detail page (`GET /services/pipelines/{id}/validation`).
    load can be retried in place.
 5. When a peer editor exists, **Open source** switches to that Developer tab.
    Each row's **Source** names the offending object (its catalog name, also
-   carried as `objectId` on the row). Object-scoped selection inside the peer
-   tab is not supported in this release — navigation is section-level.
-6. An empty table means the live scan found no problems on this server.
+   carried as `objectId` on the row). When the server knows the object id, the
+   peer tab auto-selects and opens the referenced object; when the object no
+   longer exists (renamed or deleted), the peer tab shows a notice naming the
+   missing object instead. The hand-off is consumed once — revisiting the tab
+   later shows the plain catalog again, and switching sections manually drops
+   a pending hand-off.
+6. Deep links: `/cm/app/developer/<section>?object=<catalog-token>` opens the
+   section with the same auto-select behavior (for example,
+   `/cm/app/developer/templates?object=perc.page`). Unknown or blank tokens
+   are ignored; the query form `spa.jsp?entry=developer&section=<slug>&object=<token>`
+   is accepted too and survives login returns.
+7. An empty table means the live scan found no problems on this server.
 
 Non-Admin users receive **403** from REST; the panel shows a load error.
 

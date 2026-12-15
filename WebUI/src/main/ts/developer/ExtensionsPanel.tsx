@@ -22,6 +22,11 @@ import {
 import type { ExtensionDef } from "../api/developer/types";
 import { CatalogHint, CatalogStatus, SimpleCatalogTable } from "./CatalogTable";
 import { catalogColors, monoCell, mutedCell, openButtonStyle } from "./catalogStyles";
+import {
+  formatMissingTargetNotice,
+  matchTargetRow,
+  useDeveloperObjectTarget,
+} from "./developerObjectTarget";
 import { panelErrMsg } from "./errors";
 import { ExtensionDetailPanel } from "./ExtensionDetailPanel";
 import { DEV_MSG } from "./messages";
@@ -92,6 +97,25 @@ export function ExtensionsPanel(): React.ReactElement {
     setSelected({ idOrName: openKey });
   };
 
+  /** Pending cross-panel deep-link hand-off (#8179): match by FQN/name. */
+  const objectTarget = useDeveloperObjectTarget("extensions");
+  const [targetNotice, setTargetNotice] = useState<string | null>(null);
+  useEffect(() => {
+    if (!objectTarget || items == null) return;
+    const match = matchTargetRow(
+      items,
+      objectTarget.objectId,
+      (e) => e.fqn || e.extensionName || null,
+    );
+    const openKey = match ? match.fqn || match.extensionName || "" : "";
+    if (openKey) {
+      setSelected({ idOrName: openKey });
+    } else {
+      setTargetNotice(formatMissingTargetNotice(objectTarget.objectId));
+    }
+    objectTarget.consume();
+  }, [objectTarget, items]);
+
   if (selected?.idOrName === "new") {
     return (
       <ExtensionDetailPanel
@@ -132,6 +156,11 @@ export function ExtensionsPanel(): React.ReactElement {
         >
           {listNotice}
         </div>
+      ) : null}
+      {targetNotice ? (
+        <CatalogStatus testId="developer-object-target-notice">
+          {targetNotice}
+        </CatalogStatus>
       ) : null}
       <div
         style={{

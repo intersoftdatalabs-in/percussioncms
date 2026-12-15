@@ -25,6 +25,11 @@ import {
   type SimpleCatalogRow,
 } from "./CatalogTable";
 import { catalogColors, monoCell, mutedCell, openButtonStyle } from "./catalogStyles";
+import {
+  formatMissingTargetNotice,
+  matchTargetRow,
+  useDeveloperObjectTarget,
+} from "./developerObjectTarget";
 import { panelErrMsg } from "./errors";
 import { DEV_MSG } from "./messages";
 import { SearchDetailPanel } from "./SearchDetailPanel";
@@ -37,6 +42,19 @@ export function SearchesPanel(): React.ReactElement {
   const [error, setError] = useState<string | null>(null);
   /** null = catalog; "new" = create; otherwise name or GUID. */
   const [selected, setSelected] = useState<string | "new" | null>(null);
+  /** Pending cross-panel deep-link hand-off (#8179): match by search name. */
+  const objectTarget = useDeveloperObjectTarget("searches");
+  const [targetNotice, setTargetNotice] = useState<string | null>(null);
+  useEffect(() => {
+    if (!objectTarget || items == null) return;
+    const match = matchTargetRow(items, objectTarget.objectId, (s) => s.name);
+    if (match?.name) {
+      setSelected(match.name);
+    } else {
+      setTargetNotice(formatMissingTargetNotice(objectTarget.objectId));
+    }
+    objectTarget.consume();
+  }, [objectTarget, items]);
   const mountedRef = useRef(true);
 
   useEffect(() => {
@@ -152,6 +170,11 @@ export function SearchesPanel(): React.ReactElement {
 
   return (
     <div data-testid="developer-sr-panel">
+      {targetNotice ? (
+        <CatalogStatus testId="developer-object-target-notice">
+          {targetNotice}
+        </CatalogStatus>
+      ) : null}
       <div
         style={{
           display: "flex",

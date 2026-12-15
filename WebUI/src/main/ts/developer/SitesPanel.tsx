@@ -7,6 +7,11 @@ import { coerceDisplayString, getSite, listSites } from "../api/developer/sitesA
 import type { SiteDef } from "../api/developer/types";
 import { CatalogHint, CatalogStatus, SimpleCatalogTable } from "./CatalogTable";
 import { catalogColors, mutedCell, openButtonStyle } from "./catalogStyles";
+import {
+  formatMissingTargetNotice,
+  matchTargetRow,
+  useDeveloperObjectTarget,
+} from "./developerObjectTarget";
 import { panelErrMsg } from "./errors";
 import { DEV_MSG } from "./messages";
 import { SiteCreatePanel } from "./SiteCreatePanel";
@@ -83,6 +88,22 @@ export function SitesPanel(): React.ReactElement {
     reload();
   }
 
+  /** Pending cross-panel deep-link hand-off (#8179): match by site name. */
+  const objectTarget = useDeveloperObjectTarget("sites");
+  const [targetNotice, setTargetNotice] = useState<string | null>(null);
+  useEffect(() => {
+    if (!objectTarget || items == null) return;
+    const match = matchTargetRow(items, objectTarget.objectId, siteName);
+    if (match && siteName(match)) {
+      openSite(match);
+    } else {
+      setTargetNotice(formatMissingTargetNotice(objectTarget.objectId));
+    }
+    objectTarget.consume();
+    // openSite is a hoisted function declaration; the hand-off is gone after
+    // consume() so a re-run is a harmless early return.
+  }, [objectTarget, items]);
+
   /**
    * Rename changes the catalog key: replace the previous-name row, reselect
    * under the renamed site, then reload so Back shows the fresh catalog
@@ -158,6 +179,11 @@ export function SitesPanel(): React.ReactElement {
   if (items.length === 0) {
     return (
       <div data-testid="developer-site-empty">
+        {targetNotice ? (
+          <CatalogStatus testId="developer-object-target-notice">
+            {targetNotice}
+          </CatalogStatus>
+        ) : null}
         <div
           style={{
             display: "flex",
@@ -184,6 +210,11 @@ export function SitesPanel(): React.ReactElement {
 
   return (
     <div data-testid="developer-site-panel">
+      {targetNotice ? (
+        <CatalogStatus testId="developer-object-target-notice">
+          {targetNotice}
+        </CatalogStatus>
+      ) : null}
       <div
         style={{
           display: "flex",

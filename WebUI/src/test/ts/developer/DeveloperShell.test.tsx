@@ -1269,6 +1269,61 @@ it("loads views catalog section", async () => {
     });
   });
 
+  it("deep-links a problem object into the peer detail editor (#8179)", async () => {
+    const { listDesignProblems } = await import(
+      "../../../main/ts/api/developer/problemsApi"
+    );
+    (listDesignProblems as ReturnType<typeof vi.fn>).mockResolvedValueOnce([
+      {
+        id: "tmpl-missing-assembler-1",
+        severity: "ERROR",
+        message: "Template is missing an assembler.",
+        objectName: "percPage",
+        objectId: "percPage",
+        navigateSection: "content-types",
+      },
+    ]);
+    render(<DeveloperShell initialSection="problems" embedded />);
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-prob-table")).toBeTruthy();
+    });
+    fireEvent.click(screen.getByTestId("developer-prob-navigate"));
+    await waitFor(() => {
+      expect(screen.getByTestId("tab-developer-content-types").getAttribute("aria-selected")).toBe(
+        "true",
+      );
+    });
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-ct-detail")).toBeTruthy();
+    });
+  });
+
+  it("opens the initial object hand-off and does not re-fire (#8179)", async () => {
+    render(
+      <DeveloperShell
+        initialSection="content-types"
+        initialObjectId="percPage"
+        embedded
+      />,
+    );
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-ct-detail")).toBeTruthy();
+    });
+    // Manual tree navigation drops the consumed hand-off: revisiting the tab
+    // shows the catalog list instead of re-opening the object.
+    fireEvent.click(screen.getByTestId("tab-developer-templates"));
+    await waitFor(() => {
+      expect(screen.getByTestId("tab-developer-templates").getAttribute("aria-selected")).toBe(
+        "true",
+      );
+    });
+    fireEvent.click(screen.getByTestId("tab-developer-content-types"));
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-ct-table")).toBeTruthy();
+    });
+    expect(screen.queryByTestId("developer-ct-detail")).toBeNull();
+  });
+
   it("loads Object Sorter catalog section", async () => {
     render(<DeveloperShell initialSection="object-sorter" embedded />);
     expect(

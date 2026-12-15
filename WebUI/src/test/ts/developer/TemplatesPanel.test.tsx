@@ -5,6 +5,7 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import React from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { DeveloperShellProvider } from "../../../main/ts/developer/DeveloperShellContext";
 import { SessionRedirectError } from "../../../main/ts/api/client";
 import * as assemblyApi from "../../../main/ts/api/developer/assemblyApi";
 import { TemplatesPanel } from "../../../main/ts/developer/TemplatesPanel";
@@ -334,5 +335,77 @@ describe("TemplatesPanel", () => {
     expect(screen.getByTestId("developer-tpl-table").textContent).toContain("Banner");
     expect(screen.getByTestId("developer-tpl-table").textContent).not.toContain("Standard page");
     expect(listTemplates).toHaveBeenCalledTimes(1);
+  });
+
+  it("auto-opens the deep-link target object (#8179)", async () => {
+    listTemplates.mockResolvedValue([
+      {
+        templateId: 1,
+        templateName: "perc.page",
+        templateLabel: "Page",
+        templateDescription: "Standard page",
+      },
+    ]);
+    render(
+      <DeveloperShellProvider
+        initialObjectTarget={{ section: "templates", objectId: "perc.page" }}
+      >
+        <TemplatesPanel />
+      </DeveloperShellProvider>,
+    );
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-tpl-detail")).toBeTruthy();
+    });
+    expect(screen.getByTestId("developer-tpl-detail").textContent).toContain(
+      "perc.page",
+    );
+  });
+
+  it("surfaces a missing-object notice when the target is gone (#8179)", async () => {
+    listTemplates.mockResolvedValue([
+      {
+        templateId: 1,
+        templateName: "perc.page",
+        templateLabel: "Page",
+        templateDescription: "Standard page",
+      },
+    ]);
+    render(
+      <DeveloperShellProvider
+        initialObjectTarget={{ section: "templates", objectId: "perc.gone" }}
+      >
+        <TemplatesPanel />
+      </DeveloperShellProvider>,
+    );
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-object-target-notice")).toBeTruthy();
+    });
+    expect(
+      screen.getByTestId("developer-object-target-notice").textContent,
+    ).toContain("perc.gone");
+    expect(screen.queryByTestId("developer-tpl-detail")).toBeNull();
+  });
+
+  it("ignores a hand-off targeting another section (#8179)", async () => {
+    listTemplates.mockResolvedValue([
+      {
+        templateId: 1,
+        templateName: "perc.page",
+        templateLabel: "Page",
+        templateDescription: "Standard page",
+      },
+    ]);
+    render(
+      <DeveloperShellProvider
+        initialObjectTarget={{ section: "slots", objectId: "perc.page" }}
+      >
+        <TemplatesPanel />
+      </DeveloperShellProvider>,
+    );
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-tpl-table")).toBeTruthy();
+    });
+    expect(screen.queryByTestId("developer-tpl-detail")).toBeNull();
+    expect(screen.queryByTestId("developer-object-target-notice")).toBeNull();
   });
 });

@@ -137,6 +137,32 @@ describe("parseEntryQuery", () => {
     expect(parseClientPath("/developer/object-sorter").section).toBe("object-sorter");
   });
 
+  it("carries the developer object deep-link token (#8179)", () => {
+    expect(
+      parseEntryQuery("?entry=developer&section=templates&object=perc.page").objectId,
+    ).toBe("perc.page");
+    expect(
+      parseEntryQuery("?entry=developer&section=templates&object=perc.page").clientPath,
+    ).toBe("/developer/templates?object=perc.page");
+    expect(
+      parseEntryQuery("?entry=developer&section=templates&object=../evil").objectId,
+    ).toBeUndefined();
+    expect(
+      parseEntryQuery("?entry=developer&section=templates&object=..").objectId,
+    ).toBeUndefined();
+    expect(
+      parseEntryQuery("?entry=developer&section=workflows&object=Default%20Workflow").objectId,
+    ).toBe("Default Workflow");
+    expect(
+      parseEntryQuery("?entry=developer&section=templates&object=.").objectId,
+    ).toBeUndefined();
+    expect(
+      toSpaEntryUrl(
+        parseEntryQuery("?entry=developer&section=templates&object=perc.page"),
+      ),
+    ).toContain("object=perc.page");
+  });
+
   it("maps design entry and section aliases (#2808)", () => {
     expect(parseEntryQuery("?entry=design").entry).toBe("design");
     expect(parseEntryQuery("?entry=design").clientPath).toBe("/design");

@@ -22,6 +22,11 @@ import { listUserFolders } from "../api/developer/userFoldersApi";
 import { CatalogHint, CatalogStatus, SimpleCatalogTable } from "./CatalogTable";
 import { CatalogSearchFilter, matchesCatalogQuery } from "./CatalogSearchFilter";
 import { catalogColors, monoCell, mutedCell, openButtonStyle } from "./catalogStyles";
+import {
+  formatMissingTargetNotice,
+  matchTargetRow,
+  useDeveloperObjectTarget,
+} from "./developerObjectTarget";
 import { panelErrMsg } from "./errors";
 import { DEV_MSG } from "./messages";
 import { DeveloperSectionErrorBoundary } from "./DeveloperSectionErrorBoundary";
@@ -53,6 +58,21 @@ export function SlotsPanel(): React.ReactElement {
   const [selected, setSelected] = useState<string | "new" | null>(null);
   const [folderNodes, setFolderNodes] = useState<UserFolderNode[]>([]);
   const [selectedFolder, setSelectedFolder] = useState(FOLDER_FILTER_ALL);
+  /** Pending cross-panel deep-link hand-off (#8179). */
+  const objectTarget = useDeveloperObjectTarget("slots");
+  const [targetNotice, setTargetNotice] = useState<string | null>(null);
+  useEffect(() => {
+    if (!objectTarget || items == null) return;
+    const match = matchTargetRow(items, objectTarget.objectId, selectionKey);
+    if (match) {
+      const openKey = selectionKey(match);
+      if (openKey) setSelected(openKey);
+      else setTargetNotice(formatMissingTargetNotice(objectTarget.objectId));
+    } else {
+      setTargetNotice(formatMissingTargetNotice(objectTarget.objectId));
+    }
+    objectTarget.consume();
+  }, [objectTarget, items]);
   const mountedRef = useRef(true);
 
   useEffect(() => {
@@ -170,6 +190,11 @@ export function SlotsPanel(): React.ReactElement {
 
   return (
     <div data-testid="developer-slot-panel">
+      {targetNotice ? (
+        <CatalogStatus testId="developer-object-target-notice">
+          {targetNotice}
+        </CatalogStatus>
+      ) : null}
       <div
         style={{
           display: "flex",

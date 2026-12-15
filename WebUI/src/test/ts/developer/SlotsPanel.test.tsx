@@ -5,6 +5,7 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import React from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { DeveloperShellProvider } from "../../../main/ts/developer/DeveloperShellContext";
 import { SessionRedirectError } from "../../../main/ts/api/client";
 import * as assemblyApi from "../../../main/ts/api/developer/assemblyApi";
 import { SlotsPanel } from "../../../main/ts/developer/SlotsPanel";
@@ -174,5 +175,51 @@ describe("SlotsPanel", () => {
     });
     expect(screen.getByTestId("developer-slot-table").textContent).toContain("rffList");
     expect(listSlots).toHaveBeenCalledTimes(1);
+  });
+
+  it("auto-opens the deep-link target object (#8179)", async () => {
+    listSlots.mockResolvedValue([
+      {
+        name: "rffList",
+        label: "List",
+        description: "List slot",
+        guid: { stringValue: "0-1-20", longValue: 20 },
+      },
+    ]);
+    render(
+      <DeveloperShellProvider
+        initialObjectTarget={{ section: "slots", objectId: "rffList" }}
+      >
+        <SlotsPanel />
+      </DeveloperShellProvider>,
+    );
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-slot-detail")).toBeTruthy();
+    });
+  });
+
+  it("surfaces a missing-object notice when the target is gone (#8179)", async () => {
+    listSlots.mockResolvedValue([
+      {
+        name: "rffList",
+        label: "List",
+        description: "List slot",
+        guid: { stringValue: "0-1-20", longValue: 20 },
+      },
+    ]);
+    render(
+      <DeveloperShellProvider
+        initialObjectTarget={{ section: "slots", objectId: "rffGone" }}
+      >
+        <SlotsPanel />
+      </DeveloperShellProvider>,
+    );
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-object-target-notice")).toBeTruthy();
+    });
+    expect(
+      screen.getByTestId("developer-object-target-notice").textContent,
+    ).toContain("rffGone");
+    expect(screen.queryByTestId("developer-slot-detail")).toBeNull();
   });
 });

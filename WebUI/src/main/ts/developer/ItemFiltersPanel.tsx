@@ -20,6 +20,11 @@ import { listItemFilters } from "../api/developer/itemFiltersApi";
 import type { ItemFilter } from "../api/developer/types";
 import { CatalogHint, CatalogStatus, SimpleCatalogTable } from "./CatalogTable";
 import { catalogColors, monoCell, mutedCell, openButtonStyle } from "./catalogStyles";
+import {
+  formatMissingTargetNotice,
+  matchTargetRow,
+  useDeveloperObjectTarget,
+} from "./developerObjectTarget";
 import { panelErrMsg } from "./errors";
 import { ItemFilterDetailPanel } from "./ItemFilterDetailPanel";
 import { coerceRules } from "./itemFilterRules";
@@ -78,6 +83,25 @@ export function ItemFiltersPanel(): React.ReactElement {
     void reload();
   }
 
+  /** Pending cross-panel deep-link hand-off (#8179): match by filter name. */
+  const objectTarget = useDeveloperObjectTarget("item-filters");
+  const [targetNotice, setTargetNotice] = useState<string | null>(null);
+  useEffect(() => {
+    if (!objectTarget || items == null) return;
+    const match = matchTargetRow(
+      items,
+      objectTarget.objectId,
+      (f) => f.name || f.filterId?.stringValue || null,
+    );
+    const openKey = match ? match.name || match.filterId?.stringValue || "" : "";
+    if (openKey) {
+      setSelected(openKey);
+    } else {
+      setTargetNotice(formatMissingTargetNotice(objectTarget.objectId));
+    }
+    objectTarget.consume();
+  }, [objectTarget, items]);
+
   if (selected === "new") {
     return (
       <ItemFilterDetailPanel
@@ -113,6 +137,11 @@ export function ItemFiltersPanel(): React.ReactElement {
 
   return (
     <div data-testid="developer-if-panel">
+      {targetNotice ? (
+        <CatalogStatus testId="developer-object-target-notice">
+          {targetNotice}
+        </CatalogStatus>
+      ) : null}
       <div
         style={{
           display: "flex",

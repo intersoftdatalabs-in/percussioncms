@@ -151,4 +151,53 @@ describe("CommunityVisibilityNavigatorPanel", () => {
       DEV_MSG.CVN_ERROR,
     );
   });
+
+  it("deep-links a visible object into its peer catalog (#8179)", async () => {
+    listCommunities.mockResolvedValue([defaultComm]);
+    getCommunityVisibility.mockResolvedValue([
+      { name: "percPage", label: "Page", type: "NODEDEF", id: 1 },
+      { name: "mystery", label: "Mystery", type: "ROLE", id: 9 },
+    ]);
+    const onNavigateToObject = vi.fn();
+    render(
+      <CommunityVisibilityNavigatorPanel onNavigateToObject={onNavigateToObject} />,
+    );
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-cvn-community-toggle-0-1-7")).toBeTruthy();
+    });
+    fireEvent.click(screen.getByTestId("developer-cvn-community-toggle-0-1-7"));
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-cvn-type-groups-0-1-7")).toBeTruthy();
+    });
+    fireEvent.click(screen.getByTestId("developer-cvn-type-toggle-0-1-7-NODEDEF"));
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-cvn-objects-0-1-7-NODEDEF")).toBeTruthy();
+    });
+    const openButtons = screen.getAllByTestId("developer-cvn-open");
+    expect(openButtons).toHaveLength(1);
+    expect(openButtons[0].getAttribute("data-cvn-section")).toBe("content-types");
+    expect(openButtons[0].getAttribute("data-cvn-object")).toBe("percPage");
+    fireEvent.click(openButtons[0]);
+    expect(onNavigateToObject).toHaveBeenCalledWith("content-types", "percPage");
+  });
+
+  it("renders no Open button without a navigate handler or peer section (#8179)", async () => {
+    listCommunities.mockResolvedValue([defaultComm]);
+    getCommunityVisibility.mockResolvedValue([
+      { name: "percPage", label: "Page", type: "NODEDEF", id: 1 },
+    ]);
+    render(<CommunityVisibilityNavigatorPanel />);
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-cvn-community-toggle-0-1-7")).toBeTruthy();
+    });
+    fireEvent.click(screen.getByTestId("developer-cvn-community-toggle-0-1-7"));
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-cvn-type-groups-0-1-7")).toBeTruthy();
+    });
+    fireEvent.click(screen.getByTestId("developer-cvn-type-toggle-0-1-7-NODEDEF"));
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-cvn-objects-0-1-7-NODEDEF")).toBeTruthy();
+    });
+    expect(screen.queryByTestId("developer-cvn-open")).toBeNull();
+  });
 });

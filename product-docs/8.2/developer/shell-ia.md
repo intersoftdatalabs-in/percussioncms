@@ -35,6 +35,23 @@ The catalog toolbar carries a **density** switch. **Comfortable** is the default
 Detail panels render grouped sections and tabs, with a sticky toolbar shared with
 the catalog surface.
 
+## Cross-panel object deep links
+
+**Problems → Open source** and the **Community Visibility** navigator's per-row
+**Open** button hand a targeted `(section, objectId)` selection to the peer
+catalog: the shell switches tabs and the peer panel auto-selects and opens the
+referenced object. The hand-off is consumed once — if the object was renamed or
+deleted, the peer tab shows a notice naming it instead of opening anything, and
+revisiting the tab later shows the plain catalog. Manually picking another
+section in the domain tree drops a pending hand-off.
+
+The same behavior is available as a URL: `/cm/app/developer/<section>?object=<token>`
+(or `spa.jsp?entry=developer&section=<slug>&object=<token>`), which survives
+login returns. Blank or unsafe tokens are ignored. Community Visibility maps
+its object types to peer sections (content types, templates, slots, display
+formats, searches, views, sites, workflows, action menus, item filters); types
+without a peer catalog render no Open button.
+
 ## Related
 
 - [REST API](id:developer-rest)
