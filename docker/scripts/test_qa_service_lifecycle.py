@@ -429,6 +429,35 @@ class LifecycleSequenceTests(unittest.TestCase):
         for call in systemctl_calls:
             self.assertEqual(call[:2], ["docker", "exec"])
 
+    def test_full_green_step_order_exact(self):
+        """Refactor guard (#8237): helper extraction must not reorder steps."""
+        fake, result = self._run_with(_green_script())
+        self.assertTrue(result.ok, msg=result.detail)
+        self.assertEqual(
+            [step.name for step in result.steps],
+            ["wait-systemd", "install", "assert-layout",
+             "install-unit", "assert-unit-file", "enable",
+             "assert-enabled", "start", "assert-active-after-start",
+             "readiness-probe", "assert-timeout",
+             "slow-start-fixture-write", "slow-start-check",
+             "slow-start-assert-active", "slow-start-cleanup",
+             "stop", "assert-inactive-after-stop",
+             "restart-cycle-start", "assert-active-after-cycle-start",
+             "readiness-probe-after-cycle-start",
+             "restart", "assert-active-after-restart",
+             "readiness-probe-after-restart",
+             "status", "journalctl",
+             "uninstall", "assert-no-leftovers",
+             "install-unit-initd", "assert-initd-layout",
+             "assert-sysv-boot-links", "uninstall-initd",
+             "assert-no-leftovers-initd",
+             "migration-systemd-install",
+             "migration-assert-unit-file",
+             "migration-assert-enabled",
+             "migration-uninstall",
+             "assert-no-leftovers-migration"],
+        )
+
     def test_stop_leaves_unit_inactive_but_sequence_continues(self):
         script = _green_script()
         fake, result = self._run_with(script)

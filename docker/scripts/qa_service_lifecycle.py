@@ -998,6 +998,506 @@ def probe_readiness(
         name=label, argv=probe_argv, returncode=0, output_tail=_tail(ready_output))
 
 
+def _phase_wait_systemd(
+    run: RunFn,
+    container: str,
+    *,
+    op_timeout: int,
+    result: LifecycleResult,
+) -> Optional[str]:
+    """Lifecycle leg 1: in-container systemd must be up before anything runs.
+
+    ``is-system-running --wait`` blocks until running/degraded; the bus
+    socket may not exist yet right after docker run (boot race) —
+    :func:`wait_for_systemd` retries only that case as evidence steps.
+    Returns the failure detail, or ``None`` when systemd is up.
+    """
+    wait_steps = wait_for_systemd(run, container, op_timeout=op_timeout)
+    result.steps.extend(wait_steps)
+    step = wait_steps[-1]
+    if step.returncode != 0:
+        return (f"in-container systemd never reached running state: "
+                f"{step.output_tail[-500:]}")
+    return None
+
+
+def _phase_install_layout(
+    run: RunFn,
+    container: str,
+    *,
+    product: str,
+    install_timeout: int,
+    op_timeout: int,
+    result: LifecycleResult,
+) -> Optional[str]:
+    """Lifecycle legs 2-3: silent install (no direct start) + layout check.
+
+    The shipped layout must carry the dual-ship service artifacts (GH-1989).
+    Returns the failure detail, or ``None`` on success.
+    """
+    step = _run_step(run, "install", install_exec_argv(container, product=product),
+                     timeout=install_timeout)
+    result.steps.append(step)
+    if step.returncode != 0:
+        return f"silent install failed: {step.output_tail[-500:]}"
+    step = _run_step(
+        run, "assert-layout",
+        layout_check_exec_argv(container, product=product),
+        timeout=op_timeout,
+    )
+    result.steps.append(step)
+    if step.returncode != 0:
+        return (f"service layout artifacts missing after install: "
+                f"{step.output_tail[-500:]}")
+    return None
+
+
+def _phase_unit_enable(
+    run: RunFn,
+    container: str,
+    *,
+    product: str,
+    unit: str,
+    op_timeout: int,
+    result: LifecycleResult,
+) -> Optional[str]:
+    """Lifecycle legs 4-5: native unit install + enabled-but-not-started.
+
+    Installs via the shipped installer script (``--systemd``), asserts the
+    rendered unit file exists, then requires the unit to be enabled (boots
+    with the cell) but NOT started by install. Returns the failure detail,
+    or ``None`` on success.
+    """
+    step = _run_step(
+        run, "install-unit",
+        service_install_exec_argv(container, product=product, unit=unit),
+        timeout=op_timeout, step_input="root\n",
+    )
+    result.steps.append(step)
+    if step.returncode != 0:
+        return f"service unit install failed: {step.output_tail[-500:]}"
+    step = _run_step(run, "assert-unit-file",
+                     systemd_unit_file_check_exec_argv(container, unit),
+                     timeout=op_timeout)
+    result.steps.append(step)
+    if step.returncode != 0:
+        return f"systemd unit file missing after install: {step.output_tail[-500:]}"
+    step = _run_step(run, "enable",
+                     systemctl_exec_argv(container, "enable", unit),
+                     timeout=op_timeout)
+    result.steps.append(step)
+    if step.returncode != 0:
+        return f"systemctl enable failed: {step.output_tail[-500:]}"
+    step = _run_step(run, "assert-enabled",
+                     systemctl_exec_argv(container, "is-enabled", unit),
+                     timeout=op_timeout)
+    result.steps.append(step)
+    if step.returncode != 0 or parse_active_state(step.output_tail) != "enabled":
+        return f"unit not enabled after install: {step.output_tail[-500:]}"
+    return None
+
+
+def _phase_start(
+    run: RunFn,
+    container: str,
+    *,
+    unit: str,
+    op_timeout: int,
+    result: LifecycleResult,
+) -> Optional[str]:
+    """Lifecycle leg 6: ``start`` → active. Returns the failure detail."""
+    step = _run_step(run, "start", systemctl_exec_argv(container, "start", unit),
+                     timeout=op_timeout)
+    result.steps.append(step)
+    if step.returncode != 0:
+        return f"systemctl start failed: {step.output_tail[-500:]}"
+    step = _run_step(run, "assert-active-after-start",
+                     systemctl_exec_argv(container, "is-active", unit),
+                     timeout=op_timeout)
+    result.steps.append(step)
+    if not is_unit_active(step.output_tail):
+        return f"unit not active after start: {step.output_tail[-500:]}"
+    return None
+
+
+def _phase_probe(
+    run: RunFn,
+    container: str,
+    product: str,
+    *,
+    label: str,
+    ready_timeout: int,
+    ready_interval: int,
+    op_timeout: int,
+    result: LifecycleResult,
+) -> Optional[str]:
+    """Lifecycle probe leg: the product must prove it serves (not just run).
+
+    Thin wrapper over :func:`probe_readiness` that records the single
+    summary evidence step. Returns the failure detail, or ``None``.
+    """
+    step = probe_readiness(run, container, product, label=label,
+                           ready_timeout=ready_timeout, ready_interval=ready_interval,
+                           op_timeout=op_timeout)
+    result.steps.append(step)
+    if step.returncode != 0:
+        return step.output_tail[-500:]
+    return None
+
+
+def _phase_slow_start(
+    run: RunFn,
+    container: str,
+    *,
+    unit: str,
+    op_timeout: int,
+    slow_start_delay_seconds: int,
+    result: LifecycleResult,
+) -> Tuple[Optional[str], float]:
+    """Lifecycle leg 8: TimeoutStartSec=1800 + controlled slow-start check.
+
+    The rendered unit must carry ``TimeoutStartSec`` 1800 (30m), and a
+    controlled slow start past systemd's 90s default must not false-fail
+    (GH-1989). Returns ``(failure_detail, timeout_seconds)`` — the timeout
+    feeds the final success detail; it is ``0.0`` when the leg fails.
+    """
+    step = _run_step(run, "assert-timeout",
+                     systemctl_show_timeout_exec_argv(container, unit),
+                     timeout=op_timeout)
+    result.steps.append(step)
+    if step.returncode != 0:
+        return (f"systemctl show TimeoutStartUSec failed: "
+                f"{step.output_tail[-500:]}", 0.0)
+    try:
+        timeout_seconds = parse_timeout_start_seconds(step.output_tail)
+    except ValueError as exc:
+        return (str(exc), 0.0)
+    if timeout_seconds < EXPECTED_START_TIMEOUT_SECONDS:
+        return (
+            f"TimeoutStartSec below {EXPECTED_START_TIMEOUT_SECONDS}s: "
+            f"{timeout_seconds:g}s ({step.output_tail[-200:]})", 0.0,
+        )
+    step = _run_step(
+        run, "slow-start-fixture-write",
+        slow_start_fixture_write_exec_argv(
+            container, delay_seconds=slow_start_delay_seconds),
+        timeout=op_timeout,
+    )
+    result.steps.append(step)
+    if step.returncode != 0:
+        return f"slow-start fixture write failed: {step.output_tail[-500:]}", 0.0
+    step = _run_step(
+        run, "slow-start-check",
+        slow_start_run_exec_argv(
+            container,
+            timeout_seconds=int(round(timeout_seconds)),
+            delay_seconds=slow_start_delay_seconds,
+        ),
+        timeout=max(op_timeout, slow_start_delay_seconds + 120),
+    )
+    result.steps.append(step)
+    if step.returncode != 0:
+        return f"controlled slow-start check failed: {step.output_tail[-500:]}", 0.0
+    elapsed_match = re.search(r"slow-start-elapsed=(\d+)", step.output_tail)
+    if elapsed_match is None or int(elapsed_match.group(1)) < slow_start_delay_seconds:
+        return (
+            f"controlled slow-start did not exercise the timeout window: "
+            f"{step.output_tail[-300:]}", 0.0,
+        )
+    step = _run_step(
+        run, "slow-start-assert-active",
+        systemctl_exec_argv(container, "is-active", SLOW_START_UNIT),
+        timeout=op_timeout,
+    )
+    result.steps.append(step)
+    if not is_unit_active(step.output_tail):
+        return f"slow-start fixture not active: {step.output_tail[-500:]}", 0.0
+    step = _run_step(
+        run, "slow-start-cleanup",
+        slow_start_cleanup_exec_argv(container),
+        timeout=op_timeout,
+    )
+    result.steps.append(step)
+    if step.returncode != 0:
+        return f"slow-start fixture cleanup failed: {step.output_tail[-500:]}", 0.0
+    return None, timeout_seconds
+
+
+def _phase_stop(
+    run: RunFn,
+    container: str,
+    *,
+    unit: str,
+    op_timeout: int,
+    result: LifecycleResult,
+) -> Optional[str]:
+    """Lifecycle leg 9: ``stop`` → inactive.
+
+    Requires the explicit ``inactive`` token — a bus error or ``failed``
+    state must not pass as "stopped" (Codex P2, #7324). Returns the
+    failure detail, or ``None`` on success.
+    """
+    step = _run_step(run, "stop", systemctl_exec_argv(container, "stop", unit),
+                     timeout=op_timeout)
+    result.steps.append(step)
+    if step.returncode != 0:
+        return f"systemctl stop failed: {step.output_tail[-500:]}"
+    step = _run_step(run, "assert-inactive-after-stop",
+                     systemctl_exec_argv(container, "is-active", unit),
+                     timeout=op_timeout)
+    result.steps.append(step)
+    # Codex P2 (#7324): require the explicit `inactive` token — a bus
+    # error or `failed` state must not pass as "stopped". (A dead bus
+    # would also fail the next start, but the stop assertion itself
+    # must prove the state it claims.)
+    if parse_active_state(step.output_tail) != "inactive":
+        return f"unit not inactive after stop: {step.output_tail[-500:]}"
+    return None
+
+
+def _phase_cycle_start(
+    run: RunFn,
+    container: str,
+    product: str,
+    *,
+    unit: str,
+    ready_timeout: int,
+    ready_interval: int,
+    op_timeout: int,
+    result: LifecycleResult,
+) -> Optional[str]:
+    """Lifecycle leg 10: ``start`` again → active → readiness probe.
+
+    The stop/start cycle must restore serving, not just activity.
+    Returns the failure detail, or ``None`` on success.
+    """
+    step = _run_step(run, "restart-cycle-start",
+                     systemctl_exec_argv(container, "start", unit), timeout=op_timeout)
+    result.steps.append(step)
+    if step.returncode != 0:
+        return f"systemctl start (cycle) failed: {step.output_tail[-500:]}"
+    step = _run_step(run, "assert-active-after-cycle-start",
+                     systemctl_exec_argv(container, "is-active", unit),
+                     timeout=op_timeout)
+    result.steps.append(step)
+    if not is_unit_active(step.output_tail):
+        return f"unit not active after cycle start: {step.output_tail[-500:]}"
+    # Readiness again: the stop/start cycle must restore serving, not just activity.
+    return _phase_probe(
+        run, container, product, label="readiness-probe-after-cycle-start",
+        ready_timeout=ready_timeout, ready_interval=ready_interval,
+        op_timeout=op_timeout, result=result)
+
+
+def _phase_restart(
+    run: RunFn,
+    container: str,
+    product: str,
+    *,
+    unit: str,
+    ready_timeout: int,
+    ready_interval: int,
+    op_timeout: int,
+    result: LifecycleResult,
+) -> Optional[str]:
+    """Lifecycle leg 11: ``restart`` → active → readiness probe.
+
+    A running-but-broken context after restart must not pass. Returns the
+    failure detail, or ``None`` on success.
+    """
+    step = _run_step(run, "restart", systemctl_exec_argv(container, "restart", unit),
+                     timeout=op_timeout)
+    result.steps.append(step)
+    if step.returncode != 0:
+        return f"systemctl restart failed: {step.output_tail[-500:]}"
+    step = _run_step(run, "assert-active-after-restart",
+                     systemctl_exec_argv(container, "is-active", unit),
+                     timeout=op_timeout)
+    result.steps.append(step)
+    if not is_unit_active(step.output_tail):
+        return f"unit not active after restart: {step.output_tail[-500:]}"
+    # Readiness after restart: a running-but-broken context must not pass.
+    return _phase_probe(
+        run, container, product, label="readiness-probe-after-restart",
+        ready_timeout=ready_timeout, ready_interval=ready_interval,
+        op_timeout=op_timeout, result=result)
+
+
+def _phase_status_journal(
+    run: RunFn,
+    container: str,
+    *,
+    unit: str,
+    journal_lines: int,
+    op_timeout: int,
+    result: LifecycleResult,
+) -> Optional[str]:
+    """Lifecycle legs 12-13: ``status`` must report the running unit plus
+    ``journalctl`` evidence (StandardOutput=journal contract).
+
+    ``journalctl`` printing "-- No entries --" (non-empty) when the unit
+    never logged is rejected explicitly (Codex P2, #7324). Returns the
+    failure detail, or ``None`` on success.
+    """
+    step = _run_step(run, "status", systemctl_exec_argv(container, "status", unit),
+                     timeout=op_timeout)
+    result.steps.append(step)
+    if step.returncode != 0:
+        return f"systemctl status failed: {step.output_tail[-500:]}"
+    # Codex P2 (#7324): journalctl prints "-- No entries --" (non-empty)
+    # when the unit never logged — reject that placeholder explicitly.
+    step = _run_step(run, "journalctl",
+                     journalctl_exec_argv(container, unit, journal_lines),
+                     timeout=op_timeout)
+    result.steps.append(step)
+    if (step.returncode != 0 or not step.output_tail.strip()
+            or "no entries" in step.output_tail.lower()):
+        return f"journalctl produced no unit output: {step.output_tail[-500:]}"
+    return None
+
+
+def _phase_uninstall(
+    run: RunFn,
+    container: str,
+    *,
+    product: str,
+    unit: str,
+    op_timeout: int,
+    result: LifecycleResult,
+) -> Optional[str]:
+    """Lifecycle leg 14: uninstall via the normal path, then no leftovers.
+
+    Returns the failure detail, or ``None`` on success.
+    """
+    step = _run_step(
+        run, "uninstall",
+        service_uninstall_exec_argv(container, product=product, unit=unit),
+        timeout=op_timeout, step_input="root\n",
+    )
+    result.steps.append(step)
+    if step.returncode != 0:
+        return f"service uninstall failed: {step.output_tail[-500:]}"
+    step = _run_step(run, "assert-no-leftovers",
+                     leftover_check_exec_argv(container, unit), timeout=op_timeout)
+    result.steps.append(step)
+    if step.returncode != 0:
+        return f"leftover units/links after uninstall: {step.output_tail[-500:]}"
+    return None
+
+
+def _phase_initd(
+    run: RunFn,
+    container: str,
+    *,
+    product: str,
+    unit: str,
+    op_timeout: int,
+    result: LifecycleResult,
+) -> Optional[str]:
+    """Lifecycle leg 15: ``--initd``-only install + clean uninstall (GH-1989).
+
+    SysV registration only inside the systemd container — no native
+    systemd unit alongside it — then uninstall and leftover check.
+    Returns the failure detail, or ``None`` on success.
+    """
+    step = _run_step(
+        run, "install-unit-initd",
+        service_initd_install_exec_argv(container, product=product, unit=unit),
+        timeout=op_timeout, step_input="root\n",
+    )
+    result.steps.append(step)
+    if step.returncode != 0:
+        return f"--initd install failed: {step.output_tail[-500:]}"
+    step = _run_step(
+        run, "assert-initd-layout",
+        initd_only_layout_check_exec_argv(container, unit),
+        timeout=op_timeout,
+    )
+    result.steps.append(step)
+    if step.returncode != 0:
+        return f"--initd layout/native-unit conflict: {step.output_tail[-500:]}"
+    step = _run_step(
+        run, "assert-sysv-boot-links",
+        rc_boot_link_check_exec_argv(container, unit),
+        timeout=op_timeout,
+    )
+    result.steps.append(step)
+    if step.returncode != 0:
+        return (f"--initd install created no SysV boot links: "
+                f"{step.output_tail[-500:]}")
+    step = _run_step(
+        run, "uninstall-initd",
+        service_uninstall_exec_argv(container, product=product, unit=unit),
+        timeout=op_timeout, step_input="root\n",
+    )
+    result.steps.append(step)
+    if step.returncode != 0:
+        return f"--initd uninstall failed: {step.output_tail[-500:]}"
+    step = _run_step(
+        run, "assert-no-leftovers-initd",
+        leftover_check_exec_argv(container, unit), timeout=op_timeout,
+    )
+    result.steps.append(step)
+    if step.returncode != 0:
+        return (f"leftover units/links after --initd uninstall: "
+                f"{step.output_tail[-500:]}")
+    return None
+
+
+def _phase_migration(
+    run: RunFn,
+    container: str,
+    *,
+    product: str,
+    unit: str,
+    op_timeout: int,
+    result: LifecycleResult,
+) -> Optional[str]:
+    """Lifecycle leg 16: init.d-only → uninstall → systemd reinstall (GH-1989).
+
+    Migration reinstall must render the unit file, enable the unit, and
+    uninstall cleanly with no leftover units/links. Returns the failure
+    detail, or ``None`` on success.
+    """
+    step = _run_step(
+        run, "migration-systemd-install",
+        service_install_exec_argv(container, product=product, unit=unit),
+        timeout=op_timeout, step_input="root\n",
+    )
+    result.steps.append(step)
+    if step.returncode != 0:
+        return f"migration systemd reinstall failed: {step.output_tail[-500:]}"
+    step = _run_step(run, "migration-assert-unit-file",
+                     systemd_unit_file_check_exec_argv(container, unit),
+                     timeout=op_timeout)
+    result.steps.append(step)
+    if step.returncode != 0:
+        return f"migration systemd unit file missing: {step.output_tail[-500:]}"
+    step = _run_step(run, "migration-assert-enabled",
+                     systemctl_exec_argv(container, "is-enabled", unit),
+                     timeout=op_timeout)
+    result.steps.append(step)
+    if step.returncode != 0 or parse_active_state(step.output_tail) != "enabled":
+        return f"migration unit not enabled: {step.output_tail[-500:]}"
+    step = _run_step(
+        run, "migration-uninstall",
+        service_uninstall_exec_argv(container, product=product, unit=unit),
+        timeout=op_timeout, step_input="root\n",
+    )
+    result.steps.append(step)
+    if step.returncode != 0:
+        return f"migration uninstall failed: {step.output_tail[-500:]}"
+    step = _run_step(
+        run, "assert-no-leftovers-migration",
+        leftover_check_exec_argv(container, unit), timeout=op_timeout,
+    )
+    result.steps.append(step)
+    if step.returncode != 0:
+        return (f"leftover units/links after migration uninstall: "
+                f"{step.output_tail[-500:]}")
+    return None
+
+
 def run_service_lifecycle(
     *,
     container: str,
@@ -1034,318 +1534,83 @@ def run_service_lifecycle(
         result.detail = detail
         return result
 
-    # 1. In-container systemd must be up before anything else runs.
-    # is-system-running --wait blocks until running/degraded; the bus
-    # socket may not exist yet right after docker run (boot race) —
-    # wait_for_systemd retries only that case as evidence steps.
-    wait_steps = wait_for_systemd(run, container, op_timeout=op_timeout)
-    result.steps.extend(wait_steps)
-    step = wait_steps[-1]
-    if step.returncode != 0:
-        return fail(f"in-container systemd never reached running state: {step.output_tail[-500:]}")
+    detail = _phase_wait_systemd(run, container, op_timeout=op_timeout,
+                                 result=result)
+    if detail is not None:
+        return fail(detail)
 
-    # 2. Silent install without direct start (normal matrix-cell path).
-    step = _run_step(run, "install", install_exec_argv(container, product=product),
-                     timeout=install_timeout)
-    result.steps.append(step)
-    if step.returncode != 0:
-        return fail(f"silent install failed: {step.output_tail[-500:]}")
+    detail = _phase_install_layout(
+        run, container, product=product, install_timeout=install_timeout,
+        op_timeout=op_timeout, result=result)
+    if detail is not None:
+        return fail(detail)
 
-    # 3. Shipped layout must carry the dual-ship service artifacts (GH-1989).
-    step = _run_step(
-        run, "assert-layout",
-        layout_check_exec_argv(container, product=product),
-        timeout=op_timeout,
-    )
-    result.steps.append(step)
-    if step.returncode != 0:
-        return fail(f"service layout artifacts missing after install: "
-                    f"{step.output_tail[-500:]}")
+    detail = _phase_unit_enable(
+        run, container, product=product, unit=unit,
+        op_timeout=op_timeout, result=result)
+    if detail is not None:
+        return fail(detail)
 
-    # 4. Native unit install via the shipped installer script (--systemd).
-    step = _run_step(
-        run, "install-unit",
-        service_install_exec_argv(container, product=product, unit=unit),
-        timeout=op_timeout, step_input="root\n",
-    )
-    result.steps.append(step)
-    if step.returncode != 0:
-        return fail(f"service unit install failed: {step.output_tail[-500:]}")
-    step = _run_step(run, "assert-unit-file",
-                     systemd_unit_file_check_exec_argv(container, unit),
-                     timeout=op_timeout)
-    result.steps.append(step)
-    if step.returncode != 0:
-        return fail(f"systemd unit file missing after install: {step.output_tail[-500:]}")
+    detail = _phase_start(run, container, unit=unit,
+                          op_timeout=op_timeout, result=result)
+    if detail is not None:
+        return fail(detail)
 
-    # 5. Unit must be enabled (boots with the cell) but NOT started by install.
-    step = _run_step(run, "enable",
-                     systemctl_exec_argv(container, "enable", unit),
-                     timeout=op_timeout)
-    result.steps.append(step)
-    if step.returncode != 0:
-        return fail(f"systemctl enable failed: {step.output_tail[-500:]}")
-    step = _run_step(run, "assert-enabled",
-                     systemctl_exec_argv(container, "is-enabled", unit),
-                     timeout=op_timeout)
-    result.steps.append(step)
-    if step.returncode != 0 or parse_active_state(step.output_tail) != "enabled":
-        return fail(f"unit not enabled after install: {step.output_tail[-500:]}")
+    detail = _phase_probe(
+        run, container, product, label="readiness-probe",
+        ready_timeout=ready_timeout, ready_interval=ready_interval,
+        op_timeout=op_timeout, result=result)
+    if detail is not None:
+        return fail(detail)
 
-    # 6. start → active.
-    step = _run_step(run, "start", systemctl_exec_argv(container, "start", unit),
-                     timeout=op_timeout)
-    result.steps.append(step)
-    if step.returncode != 0:
-        return fail(f"systemctl start failed: {step.output_tail[-500:]}")
-    step = _run_step(run, "assert-active-after-start",
-                     systemctl_exec_argv(container, "is-active", unit),
-                     timeout=op_timeout)
-    result.steps.append(step)
-    if not is_unit_active(step.output_tail):
-        return fail(f"unit not active after start: {step.output_tail[-500:]}")
+    detail, timeout_seconds = _phase_slow_start(
+        run, container, unit=unit, op_timeout=op_timeout,
+        slow_start_delay_seconds=slow_start_delay_seconds, result=result)
+    if detail is not None:
+        return fail(detail)
 
-    # 7. In-container readiness probe (product actually serving).
-    step = probe_readiness(run, container, product, label="readiness-probe",
-                           ready_timeout=ready_timeout, ready_interval=ready_interval,
-                           op_timeout=op_timeout)
-    result.steps.append(step)
-    if step.returncode != 0:
-        return fail(step.output_tail[-500:])
+    detail = _phase_stop(run, container, unit=unit,
+                         op_timeout=op_timeout, result=result)
+    if detail is not None:
+        return fail(detail)
 
-    # 8. TimeoutStartSec must be 1800 (30m) in the rendered systemd unit, and a
-    # controlled slow start past systemd's 90s default must not false-fail.
-    step = _run_step(run, "assert-timeout",
-                     systemctl_show_timeout_exec_argv(container, unit),
-                     timeout=op_timeout)
-    result.steps.append(step)
-    if step.returncode != 0:
-        return fail(f"systemctl show TimeoutStartUSec failed: "
-                    f"{step.output_tail[-500:]}")
-    try:
-        timeout_seconds = parse_timeout_start_seconds(step.output_tail)
-    except ValueError as exc:
-        return fail(str(exc))
-    if timeout_seconds < EXPECTED_START_TIMEOUT_SECONDS:
-        return fail(
-            f"TimeoutStartSec below {EXPECTED_START_TIMEOUT_SECONDS}s: "
-            f"{timeout_seconds:g}s ({step.output_tail[-200:]})"
-        )
-    step = _run_step(
-        run, "slow-start-fixture-write",
-        slow_start_fixture_write_exec_argv(
-            container, delay_seconds=slow_start_delay_seconds),
-        timeout=op_timeout,
-    )
-    result.steps.append(step)
-    if step.returncode != 0:
-        return fail(f"slow-start fixture write failed: {step.output_tail[-500:]}")
-    step = _run_step(
-        run, "slow-start-check",
-        slow_start_run_exec_argv(
-            container,
-            timeout_seconds=int(round(timeout_seconds)),
-            delay_seconds=slow_start_delay_seconds,
-        ),
-        timeout=max(op_timeout, slow_start_delay_seconds + 120),
-    )
-    result.steps.append(step)
-    if step.returncode != 0:
-        return fail(f"controlled slow-start check failed: {step.output_tail[-500:]}")
-    elapsed_match = re.search(r"slow-start-elapsed=(\d+)", step.output_tail)
-    if elapsed_match is None or int(elapsed_match.group(1)) < slow_start_delay_seconds:
-        return fail(
-            f"controlled slow-start did not exercise the timeout window: "
-            f"{step.output_tail[-300:]}"
-        )
-    step = _run_step(
-        run, "slow-start-assert-active",
-        systemctl_exec_argv(container, "is-active", SLOW_START_UNIT),
-        timeout=op_timeout,
-    )
-    result.steps.append(step)
-    if not is_unit_active(step.output_tail):
-        return fail(f"slow-start fixture not active: {step.output_tail[-500:]}")
-    step = _run_step(
-        run, "slow-start-cleanup",
-        slow_start_cleanup_exec_argv(container),
-        timeout=op_timeout,
-    )
-    result.steps.append(step)
-    if step.returncode != 0:
-        return fail(f"slow-start fixture cleanup failed: {step.output_tail[-500:]}")
+    detail = _phase_cycle_start(
+        run, container, product, unit=unit,
+        ready_timeout=ready_timeout, ready_interval=ready_interval,
+        op_timeout=op_timeout, result=result)
+    if detail is not None:
+        return fail(detail)
 
-    # 7. stop → inactive.
-    step = _run_step(run, "stop", systemctl_exec_argv(container, "stop", unit),
-                     timeout=op_timeout)
-    result.steps.append(step)
-    if step.returncode != 0:
-        return fail(f"systemctl stop failed: {step.output_tail[-500:]}")
-    step = _run_step(run, "assert-inactive-after-stop",
-                     systemctl_exec_argv(container, "is-active", unit),
-                     timeout=op_timeout)
-    result.steps.append(step)
-    # Codex P2 (#7324): require the explicit `inactive` token — a bus
-    # error or `failed` state must not pass as "stopped". (A dead bus
-    # would also fail the next start, but the stop assertion itself
-    # must prove the state it claims.)
-    if parse_active_state(step.output_tail) != "inactive":
-        return fail(f"unit not inactive after stop: {step.output_tail[-500:]}")
+    detail = _phase_restart(
+        run, container, product, unit=unit,
+        ready_timeout=ready_timeout, ready_interval=ready_interval,
+        op_timeout=op_timeout, result=result)
+    if detail is not None:
+        return fail(detail)
 
-    # 8. start again → active (stop/start cycle green).
-    step = _run_step(run, "restart-cycle-start",
-                     systemctl_exec_argv(container, "start", unit), timeout=op_timeout)
-    result.steps.append(step)
-    if step.returncode != 0:
-        return fail(f"systemctl start (cycle) failed: {step.output_tail[-500:]}")
-    step = _run_step(run, "assert-active-after-cycle-start",
-                     systemctl_exec_argv(container, "is-active", unit),
-                     timeout=op_timeout)
-    result.steps.append(step)
-    if not is_unit_active(step.output_tail):
-        return fail(f"unit not active after cycle start: {step.output_tail[-500:]}")
-    # Readiness again: the stop/start cycle must restore serving, not just activity.
-    step = probe_readiness(run, container, product, label="readiness-probe-after-cycle-start",
-                           ready_timeout=ready_timeout, ready_interval=ready_interval,
-                           op_timeout=op_timeout)
-    result.steps.append(step)
-    if step.returncode != 0:
-        return fail(step.output_tail[-500:])
+    detail = _phase_status_journal(
+        run, container, unit=unit, journal_lines=journal_lines,
+        op_timeout=op_timeout, result=result)
+    if detail is not None:
+        return fail(detail)
 
-    # 9. restart → active.
-    step = _run_step(run, "restart", systemctl_exec_argv(container, "restart", unit),
-                     timeout=op_timeout)
-    result.steps.append(step)
-    if step.returncode != 0:
-        return fail(f"systemctl restart failed: {step.output_tail[-500:]}")
-    step = _run_step(run, "assert-active-after-restart",
-                     systemctl_exec_argv(container, "is-active", unit),
-                     timeout=op_timeout)
-    result.steps.append(step)
-    if not is_unit_active(step.output_tail):
-        return fail(f"unit not active after restart: {step.output_tail[-500:]}")
-    # Readiness after restart: a running-but-broken context must not pass.
-    step = probe_readiness(run, container, product, label="readiness-probe-after-restart",
-                           ready_timeout=ready_timeout, ready_interval=ready_interval,
-                           op_timeout=op_timeout)
-    result.steps.append(step)
-    if step.returncode != 0:
-        return fail(step.output_tail[-500:])
+    detail = _phase_uninstall(
+        run, container, product=product, unit=unit,
+        op_timeout=op_timeout, result=result)
+    if detail is not None:
+        return fail(detail)
 
-    # 10. status must report the running unit (rc 0 while active).
-    step = _run_step(run, "status", systemctl_exec_argv(container, "status", unit),
-                     timeout=op_timeout)
-    result.steps.append(step)
-    if step.returncode != 0:
-        return fail(f"systemctl status failed: {step.output_tail[-500:]}")
+    detail = _phase_initd(
+        run, container, product=product, unit=unit,
+        op_timeout=op_timeout, result=result)
+    if detail is not None:
+        return fail(detail)
 
-    # 11. journalctl evidence for the unit (StandardOutput=journal contract).
-    # Codex P2 (#7324): journalctl prints "-- No entries --" (non-empty)
-    # when the unit never logged — reject that placeholder explicitly.
-    step = _run_step(run, "journalctl",
-                     journalctl_exec_argv(container, unit, journal_lines),
-                     timeout=op_timeout)
-    result.steps.append(step)
-    if (step.returncode != 0 or not step.output_tail.strip()
-            or "no entries" in step.output_tail.lower()):
-        return fail(f"journalctl produced no unit output: {step.output_tail[-500:]}")
-
-    # 12. Uninstall via the normal path, then prove no leftovers.
-    step = _run_step(
-        run, "uninstall",
-        service_uninstall_exec_argv(container, product=product, unit=unit),
-        timeout=op_timeout, step_input="root\n",
-    )
-    result.steps.append(step)
-    if step.returncode != 0:
-        return fail(f"service uninstall failed: {step.output_tail[-500:]}")
-    step = _run_step(run, "assert-no-leftovers",
-                     leftover_check_exec_argv(container, unit), timeout=op_timeout)
-    result.steps.append(step)
-    if step.returncode != 0:
-        return fail(f"leftover units/links after uninstall: {step.output_tail[-500:]}")
-
-    # 13. --initd only install inside the systemd container (GH-1989): SysV
-    # registration only, no native systemd unit alongside it.
-    step = _run_step(
-        run, "install-unit-initd",
-        service_initd_install_exec_argv(container, product=product, unit=unit),
-        timeout=op_timeout, step_input="root\n",
-    )
-    result.steps.append(step)
-    if step.returncode != 0:
-        return fail(f"--initd install failed: {step.output_tail[-500:]}")
-    step = _run_step(
-        run, "assert-initd-layout",
-        initd_only_layout_check_exec_argv(container, unit),
-        timeout=op_timeout,
-    )
-    result.steps.append(step)
-    if step.returncode != 0:
-        return fail(f"--initd layout/native-unit conflict: {step.output_tail[-500:]}")
-    step = _run_step(
-        run, "assert-sysv-boot-links",
-        rc_boot_link_check_exec_argv(container, unit),
-        timeout=op_timeout,
-    )
-    result.steps.append(step)
-    if step.returncode != 0:
-        return fail(f"--initd install created no SysV boot links: "
-                    f"{step.output_tail[-500:]}")
-    step = _run_step(
-        run, "uninstall-initd",
-        service_uninstall_exec_argv(container, product=product, unit=unit),
-        timeout=op_timeout, step_input="root\n",
-    )
-    result.steps.append(step)
-    if step.returncode != 0:
-        return fail(f"--initd uninstall failed: {step.output_tail[-500:]}")
-    step = _run_step(
-        run, "assert-no-leftovers-initd",
-        leftover_check_exec_argv(container, unit), timeout=op_timeout,
-    )
-    result.steps.append(step)
-    if step.returncode != 0:
-        return fail(f"leftover units/links after --initd uninstall: "
-                    f"{step.output_tail[-500:]}")
-
-    # 14. Migration: init.d-only → uninstall → systemd reinstall (GH-1989).
-    step = _run_step(
-        run, "migration-systemd-install",
-        service_install_exec_argv(container, product=product, unit=unit),
-        timeout=op_timeout, step_input="root\n",
-    )
-    result.steps.append(step)
-    if step.returncode != 0:
-        return fail(f"migration systemd reinstall failed: {step.output_tail[-500:]}")
-    step = _run_step(run, "migration-assert-unit-file",
-                     systemd_unit_file_check_exec_argv(container, unit),
-                     timeout=op_timeout)
-    result.steps.append(step)
-    if step.returncode != 0:
-        return fail(f"migration systemd unit file missing: {step.output_tail[-500:]}")
-    step = _run_step(run, "migration-assert-enabled",
-                     systemctl_exec_argv(container, "is-enabled", unit),
-                     timeout=op_timeout)
-    result.steps.append(step)
-    if step.returncode != 0 or parse_active_state(step.output_tail) != "enabled":
-        return fail(f"migration unit not enabled: {step.output_tail[-500:]}")
-    step = _run_step(
-        run, "migration-uninstall",
-        service_uninstall_exec_argv(container, product=product, unit=unit),
-        timeout=op_timeout, step_input="root\n",
-    )
-    result.steps.append(step)
-    if step.returncode != 0:
-        return fail(f"migration uninstall failed: {step.output_tail[-500:]}")
-    step = _run_step(
-        run, "assert-no-leftovers-migration",
-        leftover_check_exec_argv(container, unit), timeout=op_timeout,
-    )
-    result.steps.append(step)
-    if step.returncode != 0:
-        return fail(f"leftover units/links after migration uninstall: "
-                    f"{step.output_tail[-500:]}")
+    detail = _phase_migration(
+        run, container, product=product, unit=unit,
+        op_timeout=op_timeout, result=result)
+    if detail is not None:
+        return fail(detail)
 
     result.ok = True
     result.detail = (
