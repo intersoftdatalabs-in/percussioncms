@@ -2998,7 +2998,7 @@ public class PSServerXmlObjectStore extends PSObjectFactory {
   }
 
   /**
-   * True when {@code e} (or a chained cause) is a missing backend column: the client-side {@code
+   * True when {@code e} (or a chained {@code nextException}) is a missing backend column: the client-side {@code
    * "no such column ..."} from a stale {@link PSTableMetaData} snapshot, H2 column-not-found
    * (SQLState {@code 42122}), generic JDBC {@code 42S22} / PostgreSQL {@code 42703}, Oracle
    * {@code ORA-00904} (code 904), or SQL Server invalid column (code 207).

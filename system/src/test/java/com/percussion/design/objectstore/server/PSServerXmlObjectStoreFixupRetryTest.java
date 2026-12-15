@@ -68,10 +68,9 @@ class PSServerXmlObjectStoreFixupRetryTest {
     assertTrue(
         PSServerXmlObjectStore.isMissingBackendColumn(new SQLException("x", "42703", 0)));
     assertTrue(
-        PSServerXmlObjectStore.isMissingBackendColumn(new SQLException("ORA-00904 oops", null, 904)));
+        PSServerXmlObjectStore.isMissingBackendColumn(new SQLException("x", null, 904)));
     assertTrue(
-        PSServerXmlObjectStore.isMissingBackendColumn(
-            new SQLException("Invalid column name", null, 207)));
+        PSServerXmlObjectStore.isMissingBackendColumn(new SQLException("x", null, 207)));
   }
 
   @Test
