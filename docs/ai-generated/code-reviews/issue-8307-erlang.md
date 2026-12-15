@@ -6,7 +6,7 @@ Machine analysis found **1** finding(s), **0** blocking bug(s). LLM skipped (mac
 
 - Base: origin/main
 - Head: HEAD
-- Files: 2 analyzed
+- Files: 3 analyzed
 - In-diff: 0 finding(s); preexisting: 1
 - Persona: erlang 0.1.1
 - Persona source: ~/.local/share/mkd/agents/erlang
@@ -48,4 +48,4 @@ Reviewed `git diff origin/main...HEAD` (`0ffd959907`, touching [PSServerXmlObjec
 - Verified `PSDatabaseMetaData.getTableMetaData(origin, tableName)` vs `PSDatabaseMetaData.flushTableMetaData(tableName, origin)` parameter ordering, single-retry bound, `Locale.ROOT` case folding, JUnit 5 behavioral test coverage, and 2026 Intersoft Data Labs Apache-2.0 header on the new test file.
 - Verified `./mvnw -pl system test -Dtest=PSServerXmlObjectStoreFixupRetryTest` passes (`6/6`).
 
-> Post-review follow-ups applied on the branch: Javadoc now says "chained nextException" (matches the getNextException walk) and the 904/207 assertions use neutral messages to isolate the vendor-code branch. Re-ran tiered suite: 6/6 green.
+> Post-review follow-ups applied on the branch: Javadoc now says "chained nextException" (matches the getNextException walk) and the 904/207 assertions use neutral messages to isolate the vendor-code branch. Re-ran tiered suite: 6/6 green. Final static re-run at HEAD: 3 files, 0 in-diff, 0 blocking.
