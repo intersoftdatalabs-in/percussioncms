@@ -529,6 +529,8 @@ public class WorkflowsAdaptor implements IWorkflowsAdaptor {
     WorkflowGraph graph =
         WorkflowGraphProjector.project(
             name, packaged, defaultWorkflow, workflow.getStates(), workflow.getRoles());
+    IPSGuid wfGuid = workflow.getGUID();
+    graph.setGuid(wfGuid == null ? null : ApiUtils.convertGuid(wfGuid));
     graph.setTransitionActions(listWorkflowActions());
     return graph;
   }

@@ -12,6 +12,20 @@ import { SLOT_DESC_MSG } from "../../../main/ts/developer/slotDescriptionMessage
 import { SLOT_LABEL_MSG } from "../../../main/ts/developer/slotLabelMessages";
 import { SlotDetailPanel } from "../../../main/ts/developer/SlotDetailPanel";
 
+vi.mock("../../../main/ts/developer/ObjectAclSection", () => ({
+  ObjectAclSection: (props: {
+    objectGuid?: string | null;
+    objectKind?: string | null;
+    testIdPrefix?: string;
+  }) => (
+    <div
+      data-testid={`${props.testIdPrefix ?? "developer-acl"}-stub`}
+      data-object-guid={props.objectGuid ?? ""}
+      data-object-kind={props.objectKind ?? ""}
+    />
+  ),
+}));
+
 vi.mock("../../../main/ts/api/developer/assemblyApi", async (importOriginal) => {
   const actual = await importOriginal<
     typeof import("../../../main/ts/api/developer/assemblyApi")
@@ -1689,5 +1703,16 @@ describe("SlotDetailPanel", () => {
       expect(screen.getByTestId("developer-slot-detail-error")).toBeTruthy();
     });
     expect(screen.queryByTestId("developer-slot-delete")).toBeNull();
+  });
+
+  it("mounts ObjectAclSection with slot kind and detail guid", async () => {
+    getSlotDetail.mockResolvedValue(sampleDetail);
+    render(<SlotDetailPanel idOrName="rffList" onBack={() => undefined} />);
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-slot-acl-stub")).toBeTruthy();
+    });
+    const acl = screen.getByTestId("developer-slot-acl-stub");
+    expect(acl.getAttribute("data-object-kind")).toBe("slot");
+    expect(acl.getAttribute("data-object-guid")).toBe("0-1-20");
   });
 });

@@ -1596,6 +1596,28 @@ describe("parseWorkflowGraph", () => {
     expect(graph.packaged).toBe(false);
   });
 
+  it("preserves the canonical workflow guid for Object ACL (#8209)", () => {
+    const graph = parseWorkflowGraph({
+      WorkflowGraph: {
+        workflowName: "Simple Workflow",
+        packaged: true,
+        guid: { stringValue: "0-23-42", uuid: 42, type: 23, hostId: 0 },
+        nodes: [],
+      },
+    });
+    expect(graph.guid?.stringValue).toBe("0-23-42");
+    expect(graph.workflowName).toBe("Simple Workflow");
+  });
+
+  it("omits guid when the wire carries none", () => {
+    const graph = parseWorkflowGraph({
+      workflowName: "Nightly QA",
+      nodes: [],
+      edges: [],
+    });
+    expect(graph.guid).toBeUndefined();
+  });
+
   it("reads approvalsRequired on a regular edge", () => {
     const graph = parseWorkflowGraph({
       workflowName: "Nightly QA",

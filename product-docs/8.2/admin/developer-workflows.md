@@ -26,12 +26,13 @@ that already exists is rejected and does not overwrite.
 Opening a workflow opens a Workbench-style multi-tab editor with a sticky
 header, sticky **Edit / Save / Cancel** toolbar with an interactive lock-status
 icon (hover for lock user and time, click for a toast with lock user, lock
-time, and last-save timestamp), and four tabs:
+time, and last-save timestamp), and five tabs:
 
 - **Graph** (default) — interactive state/transition graph, transition editor, transition action picker, approvals, and aging transitions.
 - **Notifications** — notification definitions (subject, body, description) and the notification assignment for one regular transition.
 - **Steps** — workflow steps table and step role assignments (notify, inbox, ad-hoc).
 - **General** — default workflow flag, description, rename, delete, **Allowed content types**, and design gaps.
+- **Security** — Object ACL permissions for the workflow (backed by the workflow graph GUID).
 aging transition** (interval in minutes), **add one repeated aging
 transition** (interval in minutes), **add one system-field aging
 transition**, **change that absolute minute interval**, **change the date
@@ -1027,8 +1028,10 @@ add, edit, delete, attach, or detach controls), and writes return `403`.
   `PUT .../workflows/{idOrName}/aging-transitions/system-field`. Deleting that
   absolute aging transition is
   `DELETE .../workflows/{idOrName}/aging-transitions?from={step}&to={step}&intervalMinutes={minutes}`.
-- Object ACL is not available on workflow detail (no workflow GUID in this
-  release).
+- Object ACL is available on the workflow **Security** tab. The workflow graph
+  (`GET .../workflows/{idOrName}/graph`) carries the canonical workflow GUID,
+  and the Security tab reads/saves the ACL for that GUID like the other
+  securable design objects.
 - Notification definitions live on custom workflows
   (`POST/PUT/DELETE /services/workflows/{idOrName}/notifications`). The Subject
   is required and capped at 998 characters. Deleting a definition detaches it

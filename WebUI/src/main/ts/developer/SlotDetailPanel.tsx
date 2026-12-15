@@ -18,9 +18,11 @@
 import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { detailSectionGroup } from "./catalogStyles";
 import { DeveloperObjectEditor, type DeveloperObjectTab } from "./DeveloperObjectEditor";
+import { ObjectAclSection } from "./ObjectAclSection";
 import { useDeveloperDetailActive } from "./DeveloperShellContext";
 import { captureDialogOpener } from "../architecture/useDialogEscape";
 import { extractRestErrorMessage, isApiError } from "../api/client";
+import { objectGuidString } from "../api/displayFormatGuid";
 import {
   createSlot,
   deleteSlot,
@@ -1825,6 +1827,17 @@ export function SlotDetailPanel({
               </section>
               </div>
             </div>
+          ),
+        },
+        {
+          id: "security",
+          label: DEV_MSG.SLOT_TAB_SECURITY,
+          content: (
+            <ObjectAclSection
+              objectGuid={objectGuidString(detail?.guid)}
+              objectKind="slot"
+              testIdPrefix="developer-slot-acl"
+            />
           ),
         },
       ]

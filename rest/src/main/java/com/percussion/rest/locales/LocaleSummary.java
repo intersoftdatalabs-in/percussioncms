@@ -17,6 +17,7 @@
 
 package com.percussion.rest.locales;
 
+import com.percussion.rest.Guid;
 import com.fasterxml.jackson.annotation.JsonInclude;
 import io.swagger.v3.oas.annotations.media.Schema;
 import jakarta.xml.bind.annotation.XmlRootElement;
@@ -51,7 +52,24 @@ public class LocaleSummary {
    */
   private Boolean hasFormatProfile;
 
+  /**
+   * Canonical locale object GUID matching {@code ObjectTypeEnum.LOCALE}, derived from the locale
+   * id. Populated so Developer Object ACL can read/save ACLs for this locale.
+   */
+  private Guid guid;
+
   public LocaleSummary() {}
+
+  /** Canonical locale GUID for Object ACL, or {@code null} when unavailable. */
+  @Schema(description = "Canonical locale object GUID (ObjectTypeEnum.LOCALE) for Object ACL")
+  public Guid getGuid() {
+    return guid;
+  }
+
+  /** @param guid canonical locale GUID; {@code null} omits the field */
+  public void setGuid(Guid guid) {
+    this.guid = guid;
+  }
 
   public Integer getId() {
     return id;

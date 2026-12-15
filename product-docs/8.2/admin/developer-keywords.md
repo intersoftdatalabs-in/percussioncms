@@ -88,6 +88,15 @@ region. **Cancel** does not write. HTTP **400** and **403**
 leave the previous value (the keywords service maps duplicate labels to
 **400**; it returns no **409**).
 
+## Product path — Object ACL
+
+1. Select a keyword row to open it.
+2. Below the choices, the **Security** section hosts Object ACL for the
+   keyword GUID: read the entries, toggle Design access (Read, Update,
+   Delete, Modify ACL), add or remove principals, then save. Reload the
+   editor — the saved entries persist. See
+   [Object ACL & default template](id:admin-object-acl).
+
 ## Product path — manage one choice
 
 1. Select a keyword row to open it.

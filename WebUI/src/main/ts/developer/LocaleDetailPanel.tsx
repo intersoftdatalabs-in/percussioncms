@@ -19,6 +19,7 @@ import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useSpaBootstrap } from "../app/bootstrap/BootstrapContext";
 import { captureDialogOpener } from "../architecture/useDialogEscape";
 import { extractRestErrorMessage, isApiError } from "../api/client";
+import { objectGuidString } from "../api/displayFormatGuid";
 import {
   createLocale,
   deleteLocale,
@@ -164,6 +165,7 @@ import {
   DeveloperObjectEditor,
   type DeveloperObjectTab,
 } from "./DeveloperObjectEditor";
+import { ObjectAclSection } from "./ObjectAclSection";
 import { useDeveloperDetailActive } from "./DeveloperShellContext";
 
 const LOC_CREATE_STEPS: readonly DeveloperCreateWizardStep[] = [
@@ -5197,6 +5199,17 @@ export function LocaleDetailPanel({
                 />
               ) : null}
             </>
+          ),
+        },
+        {
+          id: "security",
+          label: DEV_MSG.LOC_TAB_SECURITY,
+          content: (
+            <ObjectAclSection
+              objectGuid={objectGuidString(detail?.guid)}
+              objectKind="locale"
+              testIdPrefix="developer-loc-acl"
+            />
           ),
         },
       ]

@@ -61,6 +61,17 @@ describe("locale detail wire wrap", () => {
     });
     expect(unwrapLocaleDetail(null)).toEqual({});
   });
+
+  it("preserves the canonical locale guid for Object ACL (#8209)", () => {
+    expect(
+      unwrapLocaleDetail({
+        LocaleDetail: {
+          languageString: "en-us",
+          guid: { stringValue: "0-100-1", uuid: 1, type: 100, hostId: 0 },
+        },
+      }).guid?.stringValue,
+    ).toBe("0-100-1");
+  });
 });
 
 describe("localesApi write paths", () => {

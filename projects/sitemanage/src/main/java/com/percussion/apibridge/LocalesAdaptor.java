@@ -1650,6 +1650,7 @@ public class LocalesAdaptor implements ILocalesAdaptor {
 
   static LocaleSummary toSummary(PSLocale loc, Set<String> formatLangs) {
     LocaleSummary s = new LocaleSummary();
+    s.setGuid(loc.getGUID() == null ? null : ApiUtils.convertGuid(loc.getGUID()));
     s.setId(loc.getLocaleId());
     s.setLanguageString(loc.getLanguageString());
     s.setLabel(loc.getDisplayName());
@@ -1664,6 +1665,7 @@ public class LocalesAdaptor implements ILocalesAdaptor {
 
   static LocaleDetail toDetail(PSLocale loc, PSLocaleFormat format) {
     LocaleDetail d = new LocaleDetail();
+    d.setGuid(loc.getGUID() == null ? null : ApiUtils.convertGuid(loc.getGUID()));
     d.setId(loc.getLocaleId());
     d.setLanguageString(loc.getLanguageString());
     d.setLabel(loc.getDisplayName());

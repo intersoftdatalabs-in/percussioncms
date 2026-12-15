@@ -10,6 +10,20 @@ import * as workflowsApi from "../../../main/ts/api/developer/workflowsApi";
 import { DEV_MSG } from "../../../main/ts/developer/messages";
 import { WorkflowDetailPanel } from "../../../main/ts/developer/WorkflowDetailPanel";
 
+vi.mock("../../../main/ts/developer/ObjectAclSection", () => ({
+  ObjectAclSection: (props: {
+    objectGuid?: string | null;
+    objectKind?: string | null;
+    testIdPrefix?: string;
+  }) => (
+    <div
+      data-testid={`${props.testIdPrefix ?? "developer-acl"}-stub`}
+      data-object-guid={props.objectGuid ?? ""}
+      data-object-kind={props.objectKind ?? ""}
+    />
+  ),
+}));
+
 vi.mock("../../../main/ts/api/developer/workflowsApi", () => ({
   getWorkflowDetail: vi.fn(),
   listWorkflows: vi.fn(),
@@ -103,6 +117,7 @@ describe("WorkflowDetailPanel", () => {
     getWorkflowGraphMock.mockResolvedValue({
       workflowName: "Simple Workflow",
       packaged: true,
+      guid: { stringValue: "0-23-42" },
       nodes: [{ name: "Draft" }, { name: "Review" }],
       edges: [{ from: "Draft", to: "Review", label: "Submit" }],
     });
@@ -909,5 +924,23 @@ describe("WorkflowDetailPanel", () => {
       expect(screen.getByTestId("developer-wf-lock-edit")).not.toBeDisabled();
     });
     expect(screen.getByTestId("developer-wf-description-input")).toHaveValue("In-flight desc");
+  });
+
+  it("mounts ObjectAclSection with workflow kind and graph guid", async () => {
+    getWorkflowDetail.mockResolvedValue(sampleDetail);
+    getWorkflowGraphMock.mockResolvedValue({
+      workflowName: "Simple Workflow",
+      packaged: true,
+      guid: { stringValue: "0-23-42" },
+      nodes: [],
+      edges: [],
+    });
+    render(<WorkflowDetailPanel name="Simple Workflow" onBack={() => undefined} />);
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-wf-acl-stub")).toBeTruthy();
+    });
+    const acl = screen.getByTestId("developer-wf-acl-stub");
+    expect(acl.getAttribute("data-object-kind")).toBe("workflow");
+    expect(acl.getAttribute("data-object-guid")).toBe("0-23-42");
   });
 });

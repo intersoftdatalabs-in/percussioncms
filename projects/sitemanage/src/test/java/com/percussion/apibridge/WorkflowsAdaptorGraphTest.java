@@ -19,12 +19,16 @@ package com.percussion.apibridge;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
 import com.percussion.rest.workflows.WorkflowGraph;
+import com.percussion.services.catalog.PSTypeEnum;
+import com.percussion.services.guidmgr.data.PSGuid;
 import com.percussion.services.contentmgr.IPSContentMgr;
 import com.percussion.services.workflow.IPSWorkflowService;
 import com.percussion.services.workflow.data.PSAgingTransition;
@@ -88,6 +92,7 @@ class WorkflowsAdaptorGraphTest {
 
     PSWorkflow wf = mock(PSWorkflow.class);
     when(wf.getName()).thenReturn("Simple Workflow");
+    when(wf.getGUID()).thenReturn(new PSGuid(PSTypeEnum.WORKFLOW, 42L));
     when(wf.getStates()).thenReturn(List.of(review, draft));
     when(workflowService.findWorkflowsByName("Simple Workflow")).thenReturn(List.of(wf));
     PSUiWorkflow ui = new PSUiWorkflow();
@@ -97,6 +102,9 @@ class WorkflowsAdaptorGraphTest {
     WorkflowGraph graph = adaptor.getWorkflowGraph(null, "Simple Workflow");
     assertTrue(graph.isPackaged());
     assertFalse(graph.isDefaultWorkflow());
+    assertNotNull(graph.getGuid(), "graph must expose canonical WORKFLOW guid for Object ACL");
+    assertEquals(
+        new PSGuid(PSTypeEnum.WORKFLOW, 42L).toString(), graph.getGuid().getStringValue());
     assertEquals(List.of("Draft", "Review"), graph.getNodes().stream().map(WorkflowGraph.Node::getName).toList());
     assertEquals(2, graph.getEdges().size());
     assertEquals("Draft", graph.getEdges().get(0).getFrom());
@@ -127,6 +135,21 @@ class WorkflowsAdaptorGraphTest {
     WebApplicationException ex =
         assertThrows(WebApplicationException.class, () -> adaptor.getWorkflowGraph(null, "missing"));
     assertEquals(404, ex.getResponse().getStatus());
+  }
+
+  @Test
+  void graph_nullWorkflowGuidOmitsGuid() throws Exception {
+    PSWorkflow wf = mock(PSWorkflow.class);
+    when(wf.getName()).thenReturn("No Guid Workflow");
+    when(wf.getGUID()).thenReturn(null);
+    when(wf.getStates()).thenReturn(List.of());
+    when(workflowService.findWorkflowsByName("No Guid Workflow")).thenReturn(List.of(wf));
+    PSUiWorkflow ui = new PSUiWorkflow();
+    ui.setDefaultWorkflow(false);
+    when(stepped.getWorkflow("No Guid Workflow")).thenReturn(ui);
+
+    WorkflowGraph graph = adaptor.getWorkflowGraph(null, "No Guid Workflow");
+    assertNull(graph.getGuid());
   }
 
   @Test

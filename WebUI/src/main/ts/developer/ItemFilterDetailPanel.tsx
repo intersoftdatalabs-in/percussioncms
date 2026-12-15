@@ -19,6 +19,7 @@ import React, { useEffect, useRef, useState } from "react";
 import { useSpaBootstrap } from "../app/bootstrap/BootstrapContext";
 import { captureDialogOpener } from "../architecture/useDialogEscape";
 import { isApiError } from "../api/client";
+import { objectGuidString } from "../api/displayFormatGuid";
 import {
   createItemFilter,
   deleteItemFilter,
@@ -52,6 +53,7 @@ import {
   DeveloperObjectEditor,
   type DeveloperObjectTab,
 } from "./DeveloperObjectEditor";
+import { ObjectAclSection } from "./ObjectAclSection";
 import { useDeveloperDetailActive } from "./DeveloperShellContext";
 import { panelErrMsg } from "./errors";
 import {
@@ -751,6 +753,17 @@ export function ItemFilterDetailPanel({
             label: DEV_MSG.IF_TAB_RULES,
             count: draftRules.length,
             content: rulesSection,
+          },
+          {
+            id: "security",
+            label: DEV_MSG.IF_TAB_SECURITY,
+            content: (
+              <ObjectAclSection
+                objectGuid={objectGuidString(detail?.filterId)}
+                objectKind="item-filter"
+                testIdPrefix="developer-if-acl"
+              />
+            ),
           },
         ]
       : [];

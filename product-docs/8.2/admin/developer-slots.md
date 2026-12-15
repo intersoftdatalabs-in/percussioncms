@@ -33,6 +33,7 @@ shell's right context rail):
 - **General** — name, label/description (with inline **Set label** / **Set description**), slot type, finder, relationship, and design gaps.
 - **Finder arguments** — slot finder argument pairs.
 - **Allowed types & templates** — content-type and template associations.
+- **Security** — Object ACL permissions for the slot.
 
 **Set slot label** on an existing slot saves the label only. The update does
 not send the name, description, slot type, or finder, so those stay. The new
