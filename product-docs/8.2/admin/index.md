@@ -146,6 +146,18 @@ selected variants into shared templates; the result panel shows the new template
 name and any per-variant problems. Both tools require the Admin role and reject
 non-administrators with HTTP 403.
 
+### Exporting the Security Audit Log (CSV / JSON)
+
+The Security Audit Log viewer offers **Export CSV** and **Export JSON** buttons
+next to the filter bar. The export downloads the rows matching the currently
+applied filters (date range, module, event type, outcome, actor) — paging is not
+applied, so the file reflects the full filtered set up to the server cap
+(default 5,000 rows, hard cap 10,000). CSV downloads as `system-audit-log.csv`
+with a header row; JSON downloads as `system-audit-log.json` (an array of entry
+objects). Export requires the same permission as viewing the log (Admin or the
+`sys_securityAuditLogViewer` role property); without it the viewer shows a
+permission error instead of downloading.
+
 Non-administrators never see the Admin top-nav item or these configuration surfaces.
 
 ## Topics

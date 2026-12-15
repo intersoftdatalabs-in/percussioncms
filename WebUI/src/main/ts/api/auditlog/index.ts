@@ -15,14 +15,25 @@
  */
 
 export {
+  AUDIT_LOG_EXPORT_DEFAULT_FILENAME,
   AuditLogForbiddenError,
   asAuditLogEntries,
+  buildAuditLogExportQueryString,
+  downloadAuditLogExport,
+  exportAuditLog,
   getAuditLogEntry,
+  normalizeAuditLogExportFormat,
+  parseAuditLogExportFilename,
   queryAuditLogEntries,
   SYSTEM_AUDIT_LOG_ENTRY_ROOT,
   SYSTEM_AUDIT_LOG_PAGE_ROOT,
   unwrapSystemAuditLogEntry,
   unwrapSystemAuditLogPage,
+} from "./auditLogApi";
+export type {
+  AuditLogExportFormat,
+  AuditLogExportParams,
+  AuditLogExportResult,
 } from "./auditLogApi";
 export {
   AUDIT_LOG_PAGE_SIZE_OPTIONS,

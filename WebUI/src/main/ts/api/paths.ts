@@ -951,6 +951,14 @@ export const PATHS = {
     return `${SERVICES_ROOT}/auditlog/entries`;
   },
   /**
+   * System security audit log CSV/JSON export (rest AuditLogResource#exportEntries,
+   * Phase 5 #2715). Same filters/AuthZ as {@link AUDIT_LOG_ENTRIES};
+   * {@code ?format=csv|json} (default json). Downloads via Content-Disposition.
+   */
+  get AUDIT_LOG_EXPORT() {
+    return `${SERVICES_ROOT}/auditlog/export`;
+  },
+  /**
    * Admin RxFix database fix-up tool (#8176).
    * {@code GET /services/rxfix/fixes}, {@code POST /services/rxfix/preview},
    * {@code POST /services/rxfix/execute}. AuthZ: Admin role only.

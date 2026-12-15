@@ -20,8 +20,11 @@ import {
   AuditLogForbiddenError,
   DEFAULT_AUDIT_LOG_PAGE_SIZE,
   datetimeLocalToIso,
+  downloadAuditLogExport,
+  exportAuditLog,
   getAuditLogEntry,
   queryAuditLogEntries,
+  type AuditLogExportFormat,
   type SystemAuditLogEntry,
 } from "../../api/auditlog";
 import { formatApiError, isSessionRedirectError } from "../../api/client";
@@ -202,6 +205,8 @@ export const SecurityAuditLogViewer: React.FC = () => {
   const [detail, setDetail] = useState<SystemAuditLogEntry | null>(null);
   const [detailLoading, setDetailLoading] = useState(false);
   const [detailError, setDetailError] = useState<string | null>(null);
+  const [exporting, setExporting] = useState<AuditLogExportFormat | null>(null);
+  const [exportError, setExportError] = useState<string | null>(null);
 
   const mountedRef = useRef(true);
 
@@ -294,6 +299,7 @@ export const SecurityAuditLogViewer: React.FC = () => {
     setApplied({ ...draft });
     setOffset(0);
     setSelectedId(null);
+    setExportError(null);
   };
 
   const onResetFilters = (): void => {
@@ -301,7 +307,52 @@ export const SecurityAuditLogViewer: React.FC = () => {
     setApplied(EMPTY_FILTERS);
     setOffset(0);
     setSelectedId(null);
+    setExportError(null);
   };
+
+  /**
+   * Download the current filtered result set as CSV or JSON (#8208).
+   * Preserves the applied (not draft) filters; the list endpoint's paging
+   * is not sent — the server exports the full filtered set up to its clamp.
+   */
+  const onExport = useCallback(
+    async (format: AuditLogExportFormat): Promise<void> => {
+      if (exporting) {
+        return;
+      }
+      setExporting(format);
+      setExportError(null);
+      try {
+        const result = await exportAuditLog({
+          from: datetimeLocalToIso(applied.fromLocal),
+          to: datetimeLocalToIso(applied.toLocal),
+          module: applied.module,
+          eventType: applied.eventType,
+          outcome: applied.outcome,
+          actor: applied.actor,
+          format,
+        });
+        if (!mountedRef.current) {
+          return;
+        }
+        downloadAuditLogExport(result);
+      } catch (err) {
+        if (!mountedRef.current || isSessionRedirectError(err)) {
+          return;
+        }
+        if (err instanceof AuditLogForbiddenError) {
+          setExportError(message(ADMIN_MSG.AUDIT_FORBIDDEN));
+        } else {
+          setExportError(
+            formatApiError(err, message(ADMIN_MSG.AUDIT_EXPORT_FAILED)),
+          );
+        }
+      } finally {
+        setExporting(null);
+      }
+    },
+    [applied, exporting],
+  );
 
   const pageStart = total === 0 ? 0 : offset + 1;
   const pageEnd = Math.min(offset + limit, total);
@@ -483,6 +534,75 @@ export const SecurityAuditLogViewer: React.FC = () => {
           data-testid="audit-log-error"
         >
           {error}
+        </div>
+      )}
+
+      <div
+        role="group"
+        aria-label={message(ADMIN_MSG.AUDIT_EXPORT_LABEL)}
+        data-testid="audit-log-export"
+        style={{
+          display: "flex",
+          gap: 8,
+          alignItems: "center",
+          flexWrap: "wrap",
+          marginBottom: 12,
+        }}
+      >
+        <button
+          type="button"
+          disabled={exporting !== null || loading}
+          onClick={() => void onExport("csv")}
+          aria-busy={exporting === "csv"}
+          data-testid="audit-export-csv"
+          style={{
+            padding: "6px 12px",
+            background: "#fff",
+            color: "#334155",
+            border: "1px solid #cbd5e1",
+            borderRadius: 4,
+            cursor: exporting !== null || loading ? "not-allowed" : "pointer",
+          }}
+        >
+          {exporting === "csv"
+            ? message(ADMIN_MSG.AUDIT_EXPORTING)
+            : message(ADMIN_MSG.AUDIT_EXPORT_CSV)}
+        </button>
+        <button
+          type="button"
+          disabled={exporting !== null || loading}
+          onClick={() => void onExport("json")}
+          aria-busy={exporting === "json"}
+          data-testid="audit-export-json"
+          style={{
+            padding: "6px 12px",
+            background: "#fff",
+            color: "#334155",
+            border: "1px solid #cbd5e1",
+            borderRadius: 4,
+            cursor: exporting !== null || loading ? "not-allowed" : "pointer",
+          }}
+        >
+          {exporting === "json"
+            ? message(ADMIN_MSG.AUDIT_EXPORTING)
+            : message(ADMIN_MSG.AUDIT_EXPORT_JSON)}
+        </button>
+      </div>
+
+      {exportError && (
+        <div
+          role="alert"
+          style={{
+            color: "#b91c1c",
+            background: "#fef2f2",
+            border: "1px solid #fecaca",
+            padding: "10px 12px",
+            borderRadius: 4,
+            marginBottom: 12,
+          }}
+          data-testid="audit-export-error"
+        >
+          {exportError}
         </div>
       )}
 
