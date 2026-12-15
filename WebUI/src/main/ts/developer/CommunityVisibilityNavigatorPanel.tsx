@@ -197,7 +197,18 @@ export function CommunityVisibilityNavigatorPanel({
       return next;
     });
 
-    if (!expanding) return;
+    if (!expanding) {
+      // Collapse resets this community's type expansions so re-expand starts
+      // clean (the Playwright navigator flow re-toggles types; #8245).
+      setExpandedTypes((prev) => {
+        const next = new Set(prev);
+        for (const compound of prev) {
+          if (compound.startsWith(`${key}::`)) next.delete(compound);
+        }
+        return next;
+      });
+      return;
+    }
 
     const guid = communityGuid(c);
     if (!guid) {

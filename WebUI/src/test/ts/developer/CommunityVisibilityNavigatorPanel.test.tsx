@@ -140,6 +140,37 @@ describe("CommunityVisibilityNavigatorPanel", () => {
     expect(getCommunityVisibility).toHaveBeenCalledTimes(1);
   });
 
+  it("resets type expansions when its community collapses (#8245)", async () => {
+    listCommunities.mockResolvedValue([defaultComm]);
+    getCommunityVisibility.mockResolvedValue([
+      { name: "percPage", label: "Page", type: "NODEDEF", id: 1 },
+    ]);
+    render(<CommunityVisibilityNavigatorPanel />);
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-cvn-community-toggle-0-1-7")).toBeTruthy();
+    });
+    const toggle = screen.getByTestId("developer-cvn-community-toggle-0-1-7");
+    fireEvent.click(toggle);
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-cvn-type-groups-0-1-7")).toBeTruthy();
+    });
+    fireEvent.click(screen.getByTestId("developer-cvn-type-toggle-0-1-7-NODEDEF"));
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-cvn-objects-0-1-7-NODEDEF")).toBeTruthy();
+    });
+    fireEvent.click(toggle); // collapse resets type expansions
+    fireEvent.click(toggle); // expand again
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-cvn-type-groups-0-1-7")).toBeTruthy();
+    });
+    expect(screen.queryByTestId("developer-cvn-objects-0-1-7-NODEDEF")).toBeNull();
+    fireEvent.click(screen.getByTestId("developer-cvn-type-toggle-0-1-7-NODEDEF"));
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-cvn-objects-0-1-7-NODEDEF")).toBeTruthy();
+    });
+    expect(getCommunityVisibility).toHaveBeenCalledTimes(1);
+  });
+
   it("shows catalog error when listCommunities fails", async () => {
     listCommunities.mockRejectedValue(new Error("list fail"));
     render(<CommunityVisibilityNavigatorPanel />);
