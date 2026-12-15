@@ -105,6 +105,7 @@ import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Iterator;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Properties;
 import java.util.Set;
@@ -2906,17 +2907,14 @@ public class PSServerXmlObjectStore extends PSObjectFactory {
         if (tableName == null) tableName = t.getAlias();
 
         PSMetaDataCache.loadConnectionDetail(t);
-        PSTableMetaData tableMeta =
-            psDatabaseMetaData.getTableMetaData(t.getConnectionDetail().getOrigin(), tableName);
-        if (null != tableMeta) {
-          tableMeta.loadDataTypes(col.getTable().getAlias());
-          field.fixupDataType(
-              tableMeta.getColumnType(colName),
-              tableMeta.getSize(colName),
-              tableMeta.getScale(colName),
-              tableMeta.getTypeName(colName),
-              searchEnabled);
-        }
+        fixupBackendFieldType(
+            field,
+            colName,
+            col.getTable().getAlias(),
+            psDatabaseMetaData,
+            t.getConnectionDetail().getOrigin(),
+            tableName,
+            searchEnabled);
       }
     }
 
@@ -2929,6 +2927,112 @@ public class PSServerXmlObjectStore extends PSObjectFactory {
         else allField.setMimeType("text/plain");
       }
     }
+  }
+
+  /**
+   * Fix up one backend-mapped field's data type against {@code dbMeta}.
+   *
+   * <p>{@link PSDatabaseMetaData} caches {@link PSTableMetaData} per table and nothing
+   * invalidates that entry on DDL, so a just-added system-def column (e.g. a {@code
+   * searchable:true} field added through the Developer System Def surface) is missing from the
+   * cached snapshot. The first load after the DDL then fails with {@code "no such column ..."},
+   * which the search indexer logs as an ERROR and skips (issue #8307). On a missing-column
+   * failure this flushes the cached table entry and retries the lookup once so the fresh column
+   * is visible; a still-missing column (or any other failure) propagates as before.
+   *
+   * <p>Package-visible for unit tests.
+   *
+   * @param field the field to fix up, never {@code null}.
+   * @param colName the backend column name, never {@code null}.
+   * @param tableAlias the backend table alias used for type fixups, never {@code null}.
+   * @param dbMeta the database metadata cache entry, never {@code null}.
+   * @param origin the table origin (schema), may be {@code null}.
+   * @param tableName the backend table name, never {@code null}.
+   * @param searchEnabled whether full-text search is enabled.
+   * @throws SQLException if the lookup fails for any reason other than a stale missing column,
+   *     or the column is still missing after the refresh.
+   */
+  static void fixupBackendFieldType(
+      PSField field,
+      String colName,
+      String tableAlias,
+      PSDatabaseMetaData dbMeta,
+      String origin,
+      String tableName,
+      boolean searchEnabled)
+      throws SQLException {
+    PSTableMetaData tableMeta = dbMeta.getTableMetaData(origin, tableName);
+    if (tableMeta == null) {
+      return;
+    }
+    try {
+      applyBackendColumnType(field, tableMeta, tableAlias, colName, searchEnabled);
+    } catch (SQLException e) {
+      if (!isMissingBackendColumn(e)) {
+        throw e;
+      }
+      // Cached snapshot predates the DDL: drop it and reload once so the new column is visible.
+      dbMeta.flushTableMetaData(tableName, origin);
+      PSTableMetaData fresh = dbMeta.getTableMetaData(origin, tableName);
+      if (fresh == null) {
+        return;
+      }
+      applyBackendColumnType(field, fresh, tableAlias, colName, searchEnabled);
+    }
+  }
+
+  private static void applyBackendColumnType(
+      PSField field,
+      PSTableMetaData tableMeta,
+      String tableAlias,
+      String colName,
+      boolean searchEnabled)
+      throws SQLException {
+    tableMeta.loadDataTypes(tableAlias);
+    field.fixupDataType(
+        tableMeta.getColumnType(colName),
+        tableMeta.getSize(colName),
+        tableMeta.getScale(colName),
+        tableMeta.getTypeName(colName),
+        searchEnabled);
+  }
+
+  /**
+   * True when {@code e} (or a chained {@code nextException}) is a missing backend column: the client-side {@code
+   * "no such column ..."} from a stale {@link PSTableMetaData} snapshot, H2 column-not-found
+   * (SQLState {@code 42122}), generic JDBC {@code 42S22} / PostgreSQL {@code 42703}, Oracle
+   * {@code ORA-00904} (code 904), or SQL Server invalid column (code 207).
+   *
+   * <p>Package-visible for unit tests.
+   */
+  static boolean isMissingBackendColumn(SQLException e) {
+    for (SQLException cur = e; cur != null; cur = cur.getNextException()) {
+      String state = cur.getSQLState();
+      if (state != null) {
+        String upperState = state.toUpperCase(Locale.ROOT);
+        if ("42122".equals(upperState)
+            || "42S22".equals(upperState)
+            || "42703".equals(upperState)) {
+          return true;
+        }
+      }
+      int code = cur.getErrorCode();
+      if (code == 904 || code == 207) {
+        return true;
+      }
+      String msg = cur.getMessage();
+      if (msg != null) {
+        String lower = msg.toLowerCase(Locale.ROOT);
+        if (lower.contains("no such column")
+            || lower.contains("ora-00904")
+            || lower.contains("invalid column name")
+            || lower.contains("unknown column")
+            || (lower.contains("column") && lower.contains("not found"))) {
+          return true;
+        }
+      }
+    }
+    return false;
   }
 
   /**
