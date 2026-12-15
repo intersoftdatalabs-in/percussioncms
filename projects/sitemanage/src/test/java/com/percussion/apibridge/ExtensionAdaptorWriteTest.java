@@ -206,6 +206,90 @@ class ExtensionAdaptorWriteTest {
   }
 
   @Test
+  void register_missingScriptBodyForJavaScriptThrows() {
+    Extension body = userBody("my_js_ext");
+    body.setHandlerName("JavaScript");
+    body.setInitParameters(Map.of());
+    IllegalArgumentException ex =
+        assertThrows(
+            IllegalArgumentException.class, () -> adaptor.registerExtension(BASE, body));
+    assertTrue(ex.getMessage().contains("scriptBody"));
+  }
+
+  @Test
+  void register_javaScriptDoesNotRequireClassName() {
+    Extension body = userBody("my_js_ext");
+    body.setHandlerName("JavaScript");
+    body.setInitParameters(Map.of(IPSExtensionDef.INIT_PARAM_SCRIPT_BODY, "return d.getHours();"));
+
+    Extension created = adaptor.registerExtension(BASE, body);
+
+    assertEquals("JavaScript", created.getHandlerName());
+    assertTrue(created.getFqn().contains("/user/"));
+    assertTrue(installed.containsKey(created.getFqn()));
+  }
+
+  @Test
+  void register_javaScriptRoundTripsScriptBody() {
+    Extension body = userBody("my_js_ext");
+    body.setHandlerName("JavaScript");
+    body.setInitParameters(Map.of(IPSExtensionDef.INIT_PARAM_SCRIPT_BODY, "return d.getHours();"));
+
+    Extension created = adaptor.registerExtension(BASE, body);
+    Extension fetched = adaptor.findExtensionByKey(BASE, created.getFqn());
+
+    assertNotNull(fetched);
+    assertEquals(
+        "return d.getHours();",
+        fetched.getInitParameters().get(IPSExtensionDef.INIT_PARAM_SCRIPT_BODY));
+  }
+
+  @Test
+  void update_missingScriptBodyForJavaScriptThrows() {
+    Extension body = userBody("my_js_ext");
+    body.setHandlerName("JavaScript");
+    body.setInitParameters(Map.of(IPSExtensionDef.INIT_PARAM_SCRIPT_BODY, "return 1;"));
+    adaptor.registerExtension(BASE, body);
+
+    Extension clear = userBody("my_js_ext");
+    clear.setHandlerName("JavaScript");
+    clear.setInitParameters(Map.of());
+    IllegalArgumentException ex =
+        assertThrows(
+            IllegalArgumentException.class, () -> adaptor.updateExtension(BASE, "my_js_ext", clear));
+    assertTrue(ex.getMessage().contains("scriptBody"));
+  }
+
+  @Test
+  void update_missingClassNameForJavaThrows() {
+    adaptor.registerExtension(BASE, userBody("my_user_ext"));
+
+    Extension clear = userBody("my_user_ext");
+    clear.setInitParameters(Map.of());
+    IllegalArgumentException ex =
+        assertThrows(
+            IllegalArgumentException.class,
+            () -> adaptor.updateExtension(BASE, "my_user_ext", clear));
+    assertTrue(ex.getMessage().contains("className"));
+  }
+
+  @Test
+  void update_javaScriptRoundTripsScriptBody() {
+    Extension body = userBody("my_js_ext");
+    body.setHandlerName("JavaScript");
+    body.setInitParameters(Map.of(IPSExtensionDef.INIT_PARAM_SCRIPT_BODY, "return 1;"));
+    adaptor.registerExtension(BASE, body);
+
+    Extension edit = userBody("my_js_ext");
+    edit.setHandlerName("JavaScript");
+    edit.setInitParameters(Map.of(IPSExtensionDef.INIT_PARAM_SCRIPT_BODY, "return 2;"));
+    Extension out = adaptor.updateExtension(BASE, "my_js_ext", edit);
+
+    assertEquals(
+        "return 2;", out.getInitParameters().get(IPSExtensionDef.INIT_PARAM_SCRIPT_BODY));
+  }
+
+  @Test
   void register_nonAdminIs403() {
     ExtensionAdaptor denied = new ExtensionAdaptor(extensionService, () -> false);
     WebApplicationException ex =

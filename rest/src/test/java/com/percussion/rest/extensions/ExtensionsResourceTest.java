@@ -231,6 +231,33 @@ public class ExtensionsResourceTest {
   }
 
   @Test
+  public void registerExtensionMissingScriptBodyIs400() {
+    when(adaptor.registerExtension(any(), any()))
+        .thenThrow(
+            new IllegalArgumentException(
+                "initParameters.scriptBody is required for JavaScript extensions"));
+    Extension body = userBody("my_js_ext");
+    body.setHandlerName("JavaScript");
+    WebApplicationException ex =
+        assertThrows(WebApplicationException.class, () -> resource.registerExtension(body));
+    assertEquals(400, ex.getResponse().getStatus());
+  }
+
+  @Test
+  public void updateExtensionMissingScriptBodyIs400() {
+    when(adaptor.updateExtension(any(), eq("my_js_ext"), any()))
+        .thenThrow(
+            new IllegalArgumentException(
+                "initParameters.scriptBody is required for JavaScript extensions"));
+    Extension body = userBody("my_js_ext");
+    body.setHandlerName("JavaScript");
+    WebApplicationException ex =
+        assertThrows(
+            WebApplicationException.class, () -> resource.updateExtension("my_js_ext", body));
+    assertEquals(400, ex.getResponse().getStatus());
+  }
+
+  @Test
   public void deleteExtensionNoContent() {
     when(adaptor.deleteExtension(any(), eq("my_user_ext"))).thenReturn(true);
 

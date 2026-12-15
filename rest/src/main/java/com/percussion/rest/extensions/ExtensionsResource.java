@@ -160,7 +160,9 @@ public class ExtensionsResource {
       description =
           "Admin. Registers (installs) a user extension via IPSExtensionService under context"
               + " user/. extensionName and at least one supportedInterfaces entry are required."
-              + " handlerName defaults to Java. Duplicate FQN is 409. System/handler contexts"
+              + " handlerName defaults to Java. Java handlers require initParameters.className;"
+              + " JavaScript handlers require initParameters.scriptBody (className not required)."
+              + " Duplicate FQN is 409. System/handler contexts"
               + " cannot be registered (409). Optional methods map is persisted (empty or omitted"
               + " means no methods). Developer → Extensions SPA also uses this endpoint for"
               + " user-extension create. Success is HTTP 200 (same as other Admin write resources"
@@ -205,7 +207,9 @@ public class ExtensionsResource {
               + " 404. Developer → Extensions SPA also uses this endpoint for user-extension"
               + " edit. Round-trip GET then PUT: omit supportedInterfaces to keep current"
               + " (explicit [] is 400); initParameters null values delete keys; version<=0 keeps"
-              + " the current version; methods null keeps the current map, methods {} clears,"
+              + " the current version; Java handlers still require initParameters.className and"
+              + " JavaScript handlers still require initParameters.scriptBody on PUT;"
+              + " methods null keeps the current map, methods {} clears,"
               + " named entries add/replace. Blank method names or duplicate names are 400.",
       responses = {
         @ApiResponse(

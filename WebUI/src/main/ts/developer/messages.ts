@@ -2522,16 +2522,22 @@ export const DEV_MSG_KEYS = {
   EX_DELETE: "perc.ui.developer@Delete",
   EX_FORM_NAME: "perc.ui.developer@Name",
   EX_FORM_HANDLER: "perc.ui.developer@Handler",
+  EX_HANDLER_CUSTOM: "perc.ui.developer@Custom...",
+  EX_FORM_HANDLER_CUSTOM: "perc.ui.developer@Custom handler name",
   EX_FORM_IFACES: "perc.ui.developer@Interfaces (one per line)",
   EX_FORM_CLASSNAME: "perc.ui.developer@Java class name",
   EX_FORM_DEPRECATED: "perc.ui.developer@Deprecated",
   EX_NAME_HINT:
     "perc.ui.developer@Required. Valid Java identifier. New registrations use context user/.",
   EX_NAME_READONLY: "perc.ui.developer@Name cannot be changed after the extension is created.",
-  EX_HANDLER_HINT: "perc.ui.developer@Defaults to Java. Handler-owned registrations are rejected.",
+  EX_HANDLER_HINT:
+    "perc.ui.developer@Java enables the class-name field; JavaScript enables the script-body editor. Handler-owned registrations are rejected.",
   EX_IFACES_HINT: "perc.ui.developer@At least one supported interface is required.",
   EX_CLASSNAME_HINT:
     "perc.ui.developer@Required for Java handlers (initParameters.className).",
+  EX_FORM_SCRIPTBODY: "perc.ui.developer@JavaScript body",
+  EX_SCRIPTBODY_HINT:
+    "perc.ui.developer@Required for JavaScript handlers (initParameters.scriptBody): the executable script, as in Workbench Extensions.xml.",
   EX_IMMUTABLE_HINT:
     "perc.ui.developer@This system or handler-owned extension is read-only. Save and Delete are disabled.",
   EX_SAVE_ERROR: "perc.ui.developer@Could not save extension.",

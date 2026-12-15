@@ -21,14 +21,17 @@ import { extractRestErrorMessage, isApiError } from "../api/client";
 import {
   DEFAULT_EXTENSION_HANDLER,
   EXTENSION_DESIGN_GAPS,
+  JAVASCRIPT_EXTENSION_HANDLER,
   USER_EXTENSION_CONTEXT,
   createExtension,
   deleteExtension,
   extensionClassName,
+  extensionScriptBody,
   formatExtensionInterfaces,
   getExtensionDetail,
   isExtensionWriteReady,
   isImmutableExtension,
+  isJavaScriptExtensionHandler,
   isValidExtensionName,
   normalizeExtensionName,
   parseExtensionInterfaces,
@@ -105,6 +108,22 @@ const inputStyle: React.CSSProperties = {
   font: "inherit",
 };
 
+/** Select value for a handler that is neither Java nor JavaScript. */
+const HANDLER_CUSTOM_VALUE = "custom";
+
+/**
+ * True when the stored handler name selects neither built-in editor
+ * (Java class-name input, JavaScript script-body editor).
+ */
+function isCustomHandlerName(name: string | undefined | null): boolean {
+  const h = (name || "").trim().toLowerCase();
+  return (
+    h !== "" &&
+    h !== DEFAULT_EXTENSION_HANDLER.toLowerCase() &&
+    h !== JAVASCRIPT_EXTENSION_HANDLER.toLowerCase()
+  );
+}
+
 export function ExtensionDetailPanel({
   idOrName,
   onBack,
@@ -126,8 +145,10 @@ export function ExtensionDetailPanel({
   const [detail, setDetail] = useState<ExtensionDef | null>(null);
   const [name, setName] = useState("");
   const [handlerName, setHandlerName] = useState(DEFAULT_EXTENSION_HANDLER);
+  const [customHandler, setCustomHandler] = useState(false);
   const [interfacesText, setInterfacesText] = useState("");
   const [className, setClassName] = useState("");
+  const [scriptBody, setScriptBody] = useState("");
   const [methodRows, setMethodRows] = useState<ExtensionMethodDef[]>([]);
   const [paramRows, setParamRows] = useState<ExtensionMethodParam[]>([]);
   const [initRows, setInitRows] = useState<InitParamRow[]>([]);
@@ -162,8 +183,10 @@ export function ExtensionDetailPanel({
         setDetail(d);
         setName(d.extensionName || idOrName);
         setHandlerName(d.handlerName || DEFAULT_EXTENSION_HANDLER);
+        setCustomHandler(isCustomHandlerName(d.handlerName));
         setInterfacesText(formatExtensionInterfaces(d.supportedInterfaces));
         setClassName(extensionClassName(d.initParameters));
+        setScriptBody(extensionScriptBody(d.initParameters));
         setMethodRows(methodsToRows(d.methods));
         setParamRows(runtimeParamsToRows(d.runtimeParameters));
         setInitRows(initParamsToRows(d.initParameters));
@@ -187,12 +210,24 @@ export function ExtensionDetailPanel({
   const loadedHandler = detail?.handlerName || DEFAULT_EXTENSION_HANDLER;
   const loadedInterfaces = formatExtensionInterfaces(detail?.supportedInterfaces);
   const loadedClassName = extensionClassName(detail?.initParameters);
+  const loadedScriptBody = extensionScriptBody(detail?.initParameters);
   const loadedDeprecated = Boolean(detail?.deprecated);
   const loadedMethodsFp = methodsFingerprint(methodsToRows(detail?.methods));
   const loadedParamsFp = runtimeParamsFingerprint(
     runtimeParamsToRows(detail?.runtimeParameters),
   );
   const loadedInitFp = initParamsFingerprint(initParamsToRows(detail?.initParameters));
+  // Handler selector value. Custom mode is tracked in state (not derived
+  // from the name) so typing a custom name that starts with "Java" cannot
+  // unmount the text field mid-keystroke.
+  const handlerChoice = customHandler
+    ? HANDLER_CUSTOM_VALUE
+    : isJavaScriptExtensionHandler(handlerName)
+      ? JAVASCRIPT_EXTENSION_HANDLER
+      : DEFAULT_EXTENSION_HANDLER;
+  const showScriptBody = isJavaScriptExtensionHandler(handlerName);
+  // A selected-but-unnamed custom handler must not silently fall back to Java.
+  const customHandlerBlank = customHandler && !handlerName.trim();
   // Compare normalized forms so server trim / Jackson map round-trips do not mark dirty on load.
   const dirty =
     isNew ||
@@ -200,6 +235,7 @@ export function ExtensionDetailPanel({
     handlerName.trim() !== loadedHandler.trim() ||
     formatExtensionInterfaces(interfaces) !== loadedInterfaces ||
     className.trim() !== loadedClassName.trim() ||
+    scriptBody !== loadedScriptBody ||
     deprecated !== loadedDeprecated ||
     methodsFingerprint(methodRows) !== loadedMethodsFp ||
     runtimeParamsFingerprint(paramRows) !== loadedParamsFp ||
@@ -207,19 +243,23 @@ export function ExtensionDetailPanel({
   const canSave =
     !busy &&
     dirty &&
+    !customHandlerBlank &&
     (isNew || heldLock) &&
     isExtensionWriteReady({
       isNew,
       name,
       interfaces,
       className,
+      scriptBody,
       handlerName,
       immutable,
     });
   // Step-0 Continue gate mirrors the identity half of canSave: name
-  // readiness. Interfaces/class name stay on step 1 where the save button
+  // readiness (plus a named custom handler when custom mode is active).
+  // Interfaces/class name stay on step 1 where the save button
   // enforces full readiness.
-  const canAdvanceCreate = !busy && isValidExtensionName(name);
+  const canAdvanceCreate =
+    !busy && isValidExtensionName(name) && !customHandlerBlank;
   const writeKey = idOrName || createdKey || normalizeExtensionName(name);
   const canDelete = !isNew && Boolean(writeKey) && !immutable && !busy;
 
@@ -276,13 +316,16 @@ export function ExtensionDetailPanel({
   }
 
   /**
-   * PUT writes initParameters from the dialog plus className. Removed extra keys
-   * are sent as null so REST mergeInitParams deletes them.
+   * PUT writes initParameters from the dialog plus the handler-owned field
+   * (className for Java, scriptBody for JavaScript). The hidden field is
+   * cleared so switching handlers cannot leak a stale value into the payload.
+   * Removed extra keys are sent as null so REST mergeInitParams deletes them.
    */
   function writeBody(): ExtensionWriteBody {
     const initParameters = mergeInitParametersForWrite({
       previous: detail?.initParameters,
-      className,
+      className: showScriptBody ? "" : className,
+      scriptBody: showScriptBody ? scriptBody : "",
       rows: initRows,
     });
     const body: ExtensionWriteBody = {
@@ -345,8 +388,10 @@ export function ExtensionDetailPanel({
     if (detail) {
       setName(detail.extensionName || idOrName || "");
       setHandlerName(detail.handlerName || DEFAULT_EXTENSION_HANDLER);
+      setCustomHandler(isCustomHandlerName(detail.handlerName));
       setInterfacesText(formatExtensionInterfaces(detail.supportedInterfaces));
       setClassName(extensionClassName(detail.initParameters));
+      setScriptBody(extensionScriptBody(detail.initParameters));
       setMethodRows(methodsToRows(detail.methods));
       setParamRows(runtimeParamsToRows(detail.runtimeParameters));
       setInitRows(initParamsToRows(detail.initParameters));
@@ -379,8 +424,10 @@ export function ExtensionDetailPanel({
       }
       setName(saved.extensionName || normalizeExtensionName(name));
       setHandlerName(saved.handlerName || DEFAULT_EXTENSION_HANDLER);
+      setCustomHandler(isCustomHandlerName(saved.handlerName));
       setInterfacesText(formatExtensionInterfaces(saved.supportedInterfaces));
       setClassName(extensionClassName(saved.initParameters));
+      setScriptBody(extensionScriptBody(saved.initParameters));
       setMethodRows(methodsToRows(saved.methods));
       setParamRows(runtimeParamsToRows(saved.runtimeParameters));
       setInitRows(initParamsToRows(saved.initParameters));
@@ -510,15 +557,39 @@ export function ExtensionDetailPanel({
 
       <div style={fieldStyle}>
         <label htmlFor="ex-handler">{DEV_MSG.EX_FORM_HANDLER}</label>
-        <input
+        <select
           id="ex-handler"
           data-testid="developer-ex-handler"
-          style={{ ...inputStyle, fontFamily: "monospace" }}
-          value={handlerName}
+          style={inputStyle}
+          value={handlerChoice}
           disabled={!isNew || readOnly}
-          onChange={(e) => setHandlerName(e.target.value)}
-          autoComplete="off"
-        />
+          onChange={(e) => {
+            const next = e.target.value;
+            if (next === HANDLER_CUSTOM_VALUE) {
+              setCustomHandler(true);
+              setHandlerName("");
+            } else {
+              setCustomHandler(false);
+              setHandlerName(next);
+            }
+          }}
+        >
+          <option value={DEFAULT_EXTENSION_HANDLER}>{DEFAULT_EXTENSION_HANDLER}</option>
+          <option value={JAVASCRIPT_EXTENSION_HANDLER}>{JAVASCRIPT_EXTENSION_HANDLER}</option>
+          <option value={HANDLER_CUSTOM_VALUE}>{DEV_MSG.EX_HANDLER_CUSTOM}</option>
+        </select>
+        {handlerChoice === HANDLER_CUSTOM_VALUE ? (
+          <input
+            id="ex-handler-custom"
+            data-testid="developer-ex-handler-custom"
+            aria-label={DEV_MSG.EX_FORM_HANDLER_CUSTOM}
+            style={{ ...inputStyle, fontFamily: "monospace" }}
+            value={handlerName}
+            disabled={!isNew || readOnly}
+            onChange={(e) => setHandlerName(e.target.value)}
+            autoComplete="off"
+          />
+        ) : null}
         <span style={{ color: catalogColors.muted, fontSize: "0.85rem" }}>
           {DEV_MSG.EX_HANDLER_HINT}
         </span>
@@ -542,21 +613,42 @@ export function ExtensionDetailPanel({
         </span>
       </div>
 
-      <div style={fieldStyle}>
-        <label htmlFor="ex-classname">{DEV_MSG.EX_FORM_CLASSNAME}</label>
-        <input
-          id="ex-classname"
-          data-testid="developer-ex-classname"
-          style={{ ...inputStyle, fontFamily: "monospace" }}
-          value={className}
-          disabled={readOnly}
-          onChange={(e) => setClassName(e.target.value)}
-          autoComplete="off"
-        />
-        <span style={{ color: catalogColors.muted, fontSize: "0.85rem" }}>
-          {DEV_MSG.EX_CLASSNAME_HINT}
-        </span>
-      </div>
+      {showScriptBody ? (
+        <div style={fieldStyle}>
+          <label htmlFor="ex-scriptbody">{DEV_MSG.EX_FORM_SCRIPTBODY}</label>
+          <textarea
+            id="ex-scriptbody"
+            data-testid="developer-ex-scriptbody"
+            style={{ ...inputStyle, fontFamily: "monospace", minHeight: "160px" }}
+            value={scriptBody}
+            disabled={readOnly}
+            onChange={(e) => setScriptBody(e.target.value)}
+            spellCheck={false}
+            autoComplete="off"
+            autoCorrect="off"
+            autoCapitalize="off"
+          />
+          <span style={{ color: catalogColors.muted, fontSize: "0.85rem" }}>
+            {DEV_MSG.EX_SCRIPTBODY_HINT}
+          </span>
+        </div>
+      ) : (
+        <div style={fieldStyle}>
+          <label htmlFor="ex-classname">{DEV_MSG.EX_FORM_CLASSNAME}</label>
+          <input
+            id="ex-classname"
+            data-testid="developer-ex-classname"
+            style={{ ...inputStyle, fontFamily: "monospace" }}
+            value={className}
+            disabled={readOnly}
+            onChange={(e) => setClassName(e.target.value)}
+            autoComplete="off"
+          />
+          <span style={{ color: catalogColors.muted, fontSize: "0.85rem" }}>
+            {DEV_MSG.EX_CLASSNAME_HINT}
+          </span>
+        </div>
+      )}
 
       <div style={{ ...fieldStyle, flexDirection: "row", alignItems: "center", gap: "8px" }}>
         <input
@@ -1074,6 +1166,7 @@ export function ExtensionDetailPanel({
           name,
           interfaces,
           className,
+          scriptBody,
           handlerName,
           immutable,
         })

@@ -21,8 +21,8 @@ multi-tab editor with a sticky header, sticky **Edit / Save / Cancel** toolbar
 with an interactive lock-status icon (hover for lock user and time, click for a
 toast with lock user, lock time, and last-save timestamp), and three tabs:
 
-- **General** — FQN/context/version metadata, interfaces, class name,
-  deprecated flag, and design gaps.
+- **General** — FQN/context/version metadata, interfaces, class name (Java)
+  or script body (JavaScript), deprecated flag, and design gaps.
 - **Methods** — Extension method map and per-method parameters.
 - **Parameters** — Extra initialization parameters dialog and runtime
   parameters table.
@@ -33,7 +33,8 @@ deleted here. Save and Delete stay **disabled** on those rows; a mutate or
 delete attempt against REST is **409**.
 
 This chrome uses the fields already on the REST `Extension` wire DTO (name,
-handler, interfaces, `initParameters.className`, extra **init parameters**
+handler, interfaces, `initParameters.className` (Java) or
+`initParameters.scriptBody` (JavaScript), extra **init parameters**
 (Workbench parameter dialog), deprecated, the **method map**, and the **runtime
 parameter list**).
 
@@ -45,7 +46,8 @@ category, and flags from `GET /services/extensions/catalog`
 payload. Opening a row loads the detail from
 `GET /services/extensions/catalog/item?key=` (FQN or short-name key) and
 shows the title, FQN, context, handler, interface list,
-`initParameters.className`, the method map, and the runtime parameter
+`initParameters.className` (Java) or `initParameters.scriptBody`
+(JavaScript), the method map, and the runtime parameter
 list. Packaged **system** extensions (for example the `add` UDF under
 `global/percussion/udf/`) read back with zero writes: the row renders
 from the thin list and the detail renders read-only with Save and
@@ -59,17 +61,22 @@ Delete disabled.
 3. Click **New extension**. Create is a two-step wizard (shared
    create-wizard chrome, #7530): step **1. Name and handler** takes the
    **name** (Java identifier — **Continue** stays disabled until it is
-   valid) and the handler (defaults to `Java`). Step **2. Details and
-   create** takes at least one **interface** (one per line), and for Java
-   handlers a **class name** (`initParameters.className`), plus optional
-   deprecated flag, method map, runtime params, and init parameters. **Save**
-   stays disabled until those fields are valid. **Cancel** (either step, or
+   valid) and the **handler** selector: **Java**, **JavaScript**, or
+   **Custom** (a free-text field for any other handler name). Step
+   **2. Details and create** takes at least one **interface** (one per line),
+   plus the handler-owned field: a **class name** (`initParameters.className`)
+   for Java and custom handlers, or a monospace **JavaScript body** editor
+   (`initParameters.scriptBody`) for JavaScript handlers. Optional deprecated
+   flag, method map, runtime params, and init parameters round out the form.
+   **Save** stays disabled until those fields are valid. **Cancel** (either step, or
    **Escape**) returns to the catalog and does not create the extension.
-4. Click **Save**. A duplicate FQN is **409**. Invalid input is **400**. A
-   non-Admin session is **403**. After a successful create, the name and handler
+4. Click **Save**. A duplicate FQN is **409**. Invalid input is **400**
+   (including a Java extension without `className` and a JavaScript extension
+   without `scriptBody`). A non-Admin session is **403**. After a successful create, the name and handler
    fields are read-only and the editor notice confirms the save. The catalog
    lists the new extension (`GET /services/extensions/catalog` and GET by key).
-5. Optional: change interfaces, class name, or deprecated and **Save** again.
+5. Optional: change interfaces, class name (Java), or script body
+   (JavaScript), or deprecated and **Save** again.
    Identity (handler / context / name) is not renamed on update.
 6. Under **Method map**, **Add method**. Enter a **method name**, optional
    **return type** (defaults to `java.lang.Object`), description, and parameter
@@ -79,7 +86,8 @@ Delete disabled.
    method name is **400**. System and handler-owned rows stay read-only.
 7. Under **Init parameters**, **Edit init parameters**. Add name/value rows for
    extra init keys (for example `com.percussion.user.description`). **className**
-   and **version** stay on the main form. **Apply** then **Save**. Removed keys
+   (Java), **scriptBody** (JavaScript), and **version** stay on the main form,
+   not in the dialog. **Apply** then **Save**. Removed keys
    are deleted on PUT (`initParameters` null values). System and handler-owned
    rows stay read-only in the dialog.
 8. Under **Runtime parameters**, **Add runtime parameter**. Enter a **name**,
@@ -120,7 +128,7 @@ The chrome calls:
 |--------|---------|
 | List | `GET /services/extensions/catalog` |
 | Load | `GET /services/extensions/catalog/item?key=` |
-| Create | `POST /services/extensions` (`extensionName` + interfaces; Java needs `className`) |
+| Create | `POST /services/extensions` (`extensionName` + interfaces; Java needs `className`, JavaScript needs `scriptBody`) |
 | Save | `PUT /services/extensions/catalog/item?key=` (mutable fields including `methods[]` and `runtimeParameters[]`; identity not renamed). `methods` omitted keeps the current list; a blank-name entry clears (JAXB drops empty arrays). `runtimeParameters` omitted keeps the current list; a blank-name entry clears. |
 | Delete | `DELETE /services/extensions/catalog/item?key=` (`204` on success) |
 

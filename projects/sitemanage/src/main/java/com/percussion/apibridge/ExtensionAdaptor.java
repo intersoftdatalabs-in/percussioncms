@@ -274,9 +274,7 @@ public class ExtensionAdaptor implements IExtensionAdaptor {
 
     PSExtensionRef ref = new PSExtensionRef(category, handlerName, USER_CONTEXT, extensionName);
     assertRefAvailable(ref);
-    if ("Java".equalsIgnoreCase(handlerName)) {
-      requireJavaClassName(body.getInitParameters());
-    }
+    requireHandlerInitParams(handlerName, body.getInitParameters());
 
     PSExtensionDef def =
         buildDef(
@@ -345,9 +343,7 @@ public class ExtensionAdaptor implements IExtensionAdaptor {
     }
     Map<String, String> initParams =
         mergeInitParams(current, body.getInitParameters());
-    if ("Java".equalsIgnoreCase(ref.getHandlerName())) {
-      requireJavaClassName(initParams);
-    }
+    requireHandlerInitParams(ref.getHandlerName(), initParams);
     List<ExtensionParameter> runtimeParams =
         body.getRuntimeParameters() != null
             ? body.getRuntimeParameters()
@@ -609,6 +605,28 @@ public class ExtensionAdaptor implements IExtensionAdaptor {
         || StringUtils.isBlank(initParams.get(IPSExtensionDef.INIT_PARAM_CLASSNAME))) {
       throw new IllegalArgumentException(
           "initParameters.className is required for Java extensions");
+    }
+  }
+
+  static void requireJavaScriptBody(Map<String, String> initParams) {
+    if (initParams == null
+        || StringUtils.isBlank(initParams.get(IPSExtensionDef.INIT_PARAM_SCRIPT_BODY))) {
+      throw new IllegalArgumentException(
+          "initParameters.scriptBody is required for JavaScript extensions");
+    }
+  }
+
+  /**
+   * Handler-aware init-param validation for Admin REST write (SY-01, issue #8181). {@code Java}
+   * extensions require {@code className}; {@code JavaScript} extensions require {@code scriptBody}
+   * (the executable body, Workbench {@code Extensions.xml} convention) and do not require {@code
+   * className}. Other (custom) handlers keep the historical behavior of no init-param requirement.
+   */
+  static void requireHandlerInitParams(String handlerName, Map<String, String> initParams) {
+    if ("Java".equalsIgnoreCase(handlerName)) {
+      requireJavaClassName(initParams);
+    } else if ("JavaScript".equalsIgnoreCase(handlerName)) {
+      requireJavaScriptBody(initParams);
     }
   }
 

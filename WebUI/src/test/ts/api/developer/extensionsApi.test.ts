@@ -21,11 +21,13 @@ import {
   createExtension,
   deleteExtension,
   extensionClassName,
+  extensionScriptBody,
   formatExtensionInterfaces,
   getExtensionDetail,
   isExtensionWriteReady,
   isImmutableExtension,
   isImmutableExtensionContext,
+  isJavaScriptExtensionHandler,
   isValidExtensionName,
   listExtensions,
   normalizeExtensionName,
@@ -154,6 +156,56 @@ describe("extension name and immutability helpers", () => {
     ).toBe(false);
   });
 
+  it("requires scriptBody (not className) for JavaScript create (#8181)", () => {
+    expect(isJavaScriptExtensionHandler("JavaScript")).toBe(true);
+    expect(isJavaScriptExtensionHandler(" javascript ")).toBe(true);
+    expect(isJavaScriptExtensionHandler("Java")).toBe(false);
+    expect(isJavaScriptExtensionHandler(undefined)).toBe(false);
+    expect(extensionScriptBody({ scriptBody: "return 1;" })).toBe("return 1;");
+    expect(extensionScriptBody(undefined)).toBe("");
+    // className alone does not satisfy a JavaScript handler.
+    expect(
+      isExtensionWriteReady({
+        isNew: true,
+        name: "my_js_ext",
+        interfaces: ["com.percussion.extension.IPSUdfProcessor"],
+        className: "com.example.MyExt",
+        handlerName: "JavaScript",
+      }),
+    ).toBe(false);
+    // scriptBody satisfies it, with or without className.
+    expect(
+      isExtensionWriteReady({
+        isNew: true,
+        name: "my_js_ext",
+        interfaces: ["com.percussion.extension.IPSUdfProcessor"],
+        className: "",
+        scriptBody: "return d.getHours();",
+        handlerName: "JavaScript",
+      }),
+    ).toBe(true);
+    // Java still requires className and ignores scriptBody.
+    expect(
+      isExtensionWriteReady({
+        isNew: true,
+        name: "my_user_ext",
+        interfaces: ["com.percussion.extension.IPSUdfProcessor"],
+        className: "",
+        scriptBody: "return 1;",
+        handlerName: "Java",
+      }),
+    ).toBe(false);
+    // Custom handlers keep the historical no-init-param requirement.
+    expect(
+      isExtensionWriteReady({
+        isNew: true,
+        name: "my_custom_ext",
+        interfaces: ["com.percussion.extension.IPSUdfProcessor"],
+        className: "",
+        handlerName: "Oracle",
+      }),
+    ).toBe(true);
+  });
   it("parses and formats interface lists", () => {
     expect(parseExtensionInterfaces("a\nb\n\nc")).toEqual(["a", "b", "c"]);
     expect(formatExtensionInterfaces(["a", "b"])).toBe("a\nb");
