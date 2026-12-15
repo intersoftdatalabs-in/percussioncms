@@ -32,7 +32,7 @@
  * references are not.
  */
 
-import { readdirSync, readFileSync, statSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 
@@ -55,15 +55,27 @@ const CODEMIRROR_IMPORT_PATTERNS = [
 ];
 
 function walkFiles(dir: string, acc: string[] = []): string[] {
-  for (const name of readdirSync(dir)) {
-    const full = join(dir, name);
-    if (statSync(full).isDirectory()) {
-      if (name === "node_modules" || name === "dist") {
+  // Dirent names cost one readdir per directory with no per-entry statSync
+  // syscall — that stat storm is what contends on Windows. Skip
+  // non-source trees (.git included) and collect only scanned extensions.
+  for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    if (entry.isDirectory()) {
+      if (
+        entry.name === "node_modules" ||
+        entry.name === "dist" ||
+        entry.name === ".git"
+      ) {
         continue;
       }
-      walkFiles(full, acc);
+      walkFiles(join(dir, entry.name), acc);
     } else {
-      acc.push(full);
+      const dot = entry.name.lastIndexOf(".");
+      if (
+        dot >= 0 &&
+        SCAN_EXTENSIONS.has(entry.name.slice(dot).toLowerCase())
+      ) {
+        acc.push(join(dir, entry.name));
+      }
     }
   }
   return acc;
@@ -92,20 +104,23 @@ function dependencyNames(packageJsonPath: string): string[] {
 }
 
 describe("no CodeMirror imports in React/TipTap surfaces (#5745)", () => {
-  it("src/main/ts has no codemirror/@codemirror module import or bundle reference", () => {
-    const offenders: string[] = [];
-    for (const file of walkFiles(tsRoot)) {
-      const dot = file.lastIndexOf(".");
-      if (dot < 0 || !SCAN_EXTENSIONS.has(file.slice(dot).toLowerCase())) {
-        continue;
+  it(
+    "src/main/ts has no codemirror/@codemirror module import or bundle reference",
+    () => {
+      const offenders: string[] = [];
+      for (const file of walkFiles(tsRoot)) {
+        const text = read(file);
+        if (CODEMIRROR_IMPORT_PATTERNS.some((pattern) => pattern.test(text))) {
+          offenders.push(file);
+        }
       }
-      const text = read(file);
-      if (CODEMIRROR_IMPORT_PATTERNS.some((pattern) => pattern.test(text))) {
-        offenders.push(file);
-      }
-    }
-    expect(offenders, "files importing CodeMirror").toEqual([]);
-  });
+      expect(offenders, "files importing CodeMirror").toEqual([]);
+    },
+    // Full-build I/O contention on Windows can stall the synchronous walk
+    // past the default 20s vitest timeout; the walk is still sub-second
+    // in isolation.
+    120000,
+  );
 
   it("SPA package.json manifests declare no codemirror dependency", () => {
     for (const manifest of [frontendPackageJson, webuiPackageJson]) {

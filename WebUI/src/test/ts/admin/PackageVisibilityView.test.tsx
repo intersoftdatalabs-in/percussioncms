@@ -57,6 +57,46 @@ function selectOptions(selectEl: HTMLSelectElement, values: string[]) {
   fireEvent.change(selectEl);
 }
 
+type TransferSelectId =
+  | "visibility-available-select"
+  | "visibility-assigned-select";
+
+// Always resolve the select fresh: a successful save awaits
+// loadVisibilityData, which flips `loading` and unmounts/remounts the whole
+// splitLayout — any select captured before the save is a detached node
+// afterwards and fireEvent.change on it updates nothing.
+function getTransferSelect(testId: TransferSelectId): HTMLSelectElement {
+  return screen.getByTestId(testId) as HTMLSelectElement;
+}
+
+// Full-suite flake guard (#7338 precedent): the transfer buttons enable off
+// React highlight state flushed from the change event. Under full-suite jsdom
+// contention the state can lag one tick, so a click issued immediately after
+// selectOptions hits a still-disabled button and the transfer is silently
+// swallowed (assigned stays stale). Wait for enabled before clicking.
+async function selectForTransfer(
+  selectTestId: TransferSelectId,
+  values: string[],
+  btnTestId: string,
+) {
+  selectOptions(getTransferSelect(selectTestId), values);
+  await waitFor(() => {
+    expect(
+      (screen.getByTestId(btnTestId) as HTMLButtonElement).disabled,
+    ).toBe(false);
+  });
+}
+
+// A successful save awaits loadVisibilityData (loading → remount). A bare
+// waitFor(postForm) resolves before that cycle settles, so settle here
+// before touching the dual-list selects again.
+async function settleAfterSave() {
+  await waitFor(() => {
+    expect(screen.getByTestId("visibility-feedback")).toBeTruthy();
+    expect(screen.queryByTestId("visibility-loading")).toBeNull();
+  });
+}
+
 beforeEach(() => {
   vi.clearAllMocks();
   vi.mocked(client.get).mockImplementation(async (url: string) => {
@@ -103,7 +143,11 @@ describe("PackageVisibilityView", () => {
     ).toBe(true);
 
     // Transfer Enterprise to Assigned
-    selectOptions(availSelect, ["Enterprise"]);
+    await selectForTransfer(
+      "visibility-available-select",
+      ["Enterprise"],
+      "visibility-add-btn",
+    );
     fireEvent.click(screen.getByTestId("visibility-add-btn"));
 
     expect(screen.getByTestId("visibility-dirty-badge")).toBeTruthy();
@@ -123,7 +167,11 @@ describe("PackageVisibilityView", () => {
     ]);
 
     // Add Marketing and Save
-    selectOptions(availSelect, ["Marketing"]);
+    await selectForTransfer(
+      "visibility-available-select",
+      ["Marketing"],
+      "visibility-add-btn",
+    );
     fireEvent.click(screen.getByTestId("visibility-add-btn"));
     fireEvent.click(screen.getByTestId("visibility-save-btn"));
 
@@ -171,7 +219,11 @@ describe("PackageVisibilityView", () => {
     ]);
 
     // Remove one package
-    selectOptions(assignedSelect, ["perc.alpha"]);
+    await selectForTransfer(
+      "visibility-assigned-select",
+      ["perc.alpha"],
+      "visibility-remove-btn",
+    );
     fireEvent.click(screen.getByTestId("visibility-remove-btn"));
     expect(Array.from(assignedSelect.options).map((o) => o.value)).toEqual([
       "perc.beta",
@@ -206,14 +258,15 @@ describe("PackageVisibilityView", () => {
       ).toBeTruthy();
     });
 
-    const availSelect = screen.getByTestId(
-      "visibility-available-select",
-    ) as HTMLSelectElement;
-    const assignedSelect = screen.getByTestId(
+    let assignedSelect = screen.getByTestId(
       "visibility-assigned-select",
     ) as HTMLSelectElement;
 
-    selectOptions(availSelect, ["Enterprise"]);
+    await selectForTransfer(
+      "visibility-available-select",
+      ["Enterprise"],
+      "visibility-add-btn",
+    );
     fireEvent.click(screen.getByTestId("visibility-add-btn"));
     expect(Array.from(assignedSelect.options).map((o) => o.value)).toEqual([
       "Default",
@@ -236,7 +289,11 @@ describe("PackageVisibilityView", () => {
 
     // Edit perc.beta and save perc.beta; perc.alpha's unsaved draft must remain preserved
     fireEvent.click(screen.getByTestId("visibility-master-item-perc.beta"));
-    selectOptions(availSelect, ["Enterprise"]);
+    await selectForTransfer(
+      "visibility-available-select",
+      ["Enterprise"],
+      "visibility-add-btn",
+    );
     fireEvent.click(screen.getByTestId("visibility-add-btn"));
     fireEvent.click(screen.getByTestId("visibility-save-btn"));
 
@@ -245,6 +302,9 @@ describe("PackageVisibilityView", () => {
         "/services/pkgmgt/updatePackageCommunities.json?packageName=perc.beta&selectedComms=Default%2CEnterprise%2CMarketing",
       );
     });
+    // Save remounts the dual-list: settle the reload, then re-query.
+    await settleAfterSave();
+    assignedSelect = getTransferSelect("visibility-assigned-select");
 
     fireEvent.click(screen.getByTestId("visibility-master-item-perc.alpha"));
     expect(screen.getByTestId("visibility-dirty-badge")).toBeTruthy();
@@ -256,7 +316,11 @@ describe("PackageVisibilityView", () => {
     // Switch to By Community, edit & save Marketing; perc.alpha's draft must remain preserved
     fireEvent.click(screen.getByTestId("visibility-mode-community"));
     fireEvent.click(screen.getByTestId("visibility-master-item-Marketing"));
-    selectOptions(availSelect, ["perc.alpha"]);
+    await selectForTransfer(
+      "visibility-available-select",
+      ["perc.alpha"],
+      "visibility-add-btn",
+    );
     fireEvent.click(screen.getByTestId("visibility-add-btn"));
     fireEvent.click(screen.getByTestId("visibility-save-btn"));
 
@@ -265,6 +329,9 @@ describe("PackageVisibilityView", () => {
         "/services/pkgmgt/updateCommunityPackages.json?communityName=Marketing&selectedPkgs=perc.alpha%2Cperc.beta",
       );
     });
+    // Save remounts the dual-list: settle the reload, then re-query.
+    await settleAfterSave();
+    assignedSelect = getTransferSelect("visibility-assigned-select");
 
     fireEvent.click(screen.getByTestId("visibility-mode-package"));
     fireEvent.click(screen.getByTestId("visibility-master-item-perc.alpha"));

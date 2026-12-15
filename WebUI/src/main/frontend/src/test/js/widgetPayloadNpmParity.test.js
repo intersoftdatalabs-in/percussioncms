@@ -211,10 +211,14 @@ describe("widget-payload npm refresh parity (issue #6319 slice 1)", () => {
 
   it("payload bytes are byte-identical to the npm dist (Dependabot-visible)", () => {
     for (const { payload, npmDist } of PAYLOADS) {
-      const shipped = fs.readFileSync(path.join(REPO_ROOT, payload));
-      const dist = fs.readFileSync(path.join(NODE_MODULES, npmDist));
+      // Portable: the repo normalizes *.js to LF on commit (.gitattributes
+      // `*.js text`), but Windows checkouts materialize payloads as CRLF
+      // while node_modules dists stay LF — compare LF-normalized (same
+      // precedent as the calendarTwo v6 block below).
+      const shipped = readLfNormalizedFile(path.join(REPO_ROOT, payload));
+      const dist = readLfNormalizedFile(path.join(NODE_MODULES, npmDist));
       expect(
-        shipped.equals(dist),
+        shipped === dist,
         `${payload} drifted from node_modules/${npmDist} — refresh from npm`,
       ).toBe(true);
     }
@@ -339,10 +343,11 @@ describe("widget-payload npm refresh parity (issue #6319 slice 2: superfish)", (
 
   it("nav payload bytes are byte-identical to the npm superfish dist", () => {
     for (const { payload, npmDist } of NAV_PAYLOADS) {
-      const shipped = fs.readFileSync(path.join(REPO_ROOT, payload));
-      const dist = fs.readFileSync(path.join(NODE_MODULES, npmDist));
+      // LF-normalized: Windows checkouts carry CRLF payloads, dists stay LF.
+      const shipped = readLfNormalizedFile(path.join(REPO_ROOT, payload));
+      const dist = readLfNormalizedFile(path.join(NODE_MODULES, npmDist));
       expect(
-        shipped.equals(dist),
+        shipped === dist,
         `${payload} drifted from node_modules/${npmDist} — refresh from npm`,
       ).toBe(true);
     }
@@ -463,10 +468,11 @@ describe("widget-payload npm refresh parity (issue #6319 slice 3: list.js)", () 
   });
 
   it("directory payload bytes are byte-identical to the npm list.js dist", () => {
-    const shipped = fs.readFileSync(path.join(REPO_ROOT, LIST_PAYLOAD));
-    const dist = fs.readFileSync(path.join(NODE_MODULES, LIST_NPM_DIST));
+    // LF-normalized for Windows CRLF checkouts (single-line today, robust anyway).
+    const shipped = readLfNormalizedFile(path.join(REPO_ROOT, LIST_PAYLOAD));
+    const dist = readLfNormalizedFile(path.join(NODE_MODULES, LIST_NPM_DIST));
     expect(
-      shipped.equals(dist),
+      shipped === dist,
       `${LIST_PAYLOAD} drifted from node_modules/${LIST_NPM_DIST} — refresh from npm`,
     ).toBe(true);
   });
@@ -802,10 +808,11 @@ describe("widget-payload npm refresh parity (issue #6403 slice 8: slick)", () =>
   });
 
   it("imageSlider slick payload bytes are byte-identical to the npm slick-carousel dist", () => {
-    const shipped = fs.readFileSync(path.join(REPO_ROOT, SLICK_PAYLOAD));
-    const dist = fs.readFileSync(path.join(NODE_MODULES, SLICK_NPM_DIST));
+    // LF-normalized: Windows checkouts carry CRLF payloads, dists stay LF.
+    const shipped = readLfNormalizedFile(path.join(REPO_ROOT, SLICK_PAYLOAD));
+    const dist = readLfNormalizedFile(path.join(NODE_MODULES, SLICK_NPM_DIST));
     expect(
-      shipped.equals(dist),
+      shipped === dist,
       `${SLICK_PAYLOAD} drifted from node_modules/${SLICK_NPM_DIST} — refresh from npm`,
     ).toBe(true);
   });
@@ -943,10 +950,11 @@ describe("widget-payload npm refresh parity (issue #6522 slice 9: qTip)", () => 
 
   it("calendar qTip payload bytes are byte-identical to the npm qtip2 dist", () => {
     for (const { payload, npmDist } of QTIP_PAYLOADS) {
-      const shipped = fs.readFileSync(path.join(REPO_ROOT, payload));
-      const dist = fs.readFileSync(path.join(NODE_MODULES, npmDist));
+      // LF-normalized: Windows checkouts carry CRLF payloads, dists stay LF.
+      const shipped = readLfNormalizedFile(path.join(REPO_ROOT, payload));
+      const dist = readLfNormalizedFile(path.join(NODE_MODULES, npmDist));
       expect(
-        shipped.equals(dist),
+        shipped === dist,
         `${payload} drifted from node_modules/${npmDist} — refresh from npm`,
       ).toBe(true);
     }
@@ -1108,8 +1116,9 @@ describe("widget-payload npm refresh parity (issue #6319 slice 10: lightbox)", (
   });
 
   it("image-widget lightbox payload is stock lightbox2 dist plus the two documented #1441 hunks and one suppression", () => {
-    const shipped = fs.readFileSync(path.join(REPO_ROOT, LIGHTBOX_PAYLOAD), "utf8");
-    const dist = fs.readFileSync(path.join(NODE_MODULES, LIGHTBOX_NPM_DIST), "utf8");
+    // LF-normalized: payloads check out as CRLF on Windows, dists stay LF.
+    const shipped = readLfNormalizedFile(path.join(REPO_ROOT, LIGHTBOX_PAYLOAD));
+    const dist = readLfNormalizedFile(path.join(NODE_MODULES, LIGHTBOX_NPM_DIST));
     // Not byte-identical (documents the fork): the stock dist ships the
     // unhardened interpolated selectors the payload must not carry.
     expect(shipped === dist).toBe(false);
@@ -1787,8 +1796,8 @@ describe("widget-payload npm refresh parity (issue #6686: minicolors)", () => {
 
   it("calendarTwo editor MiniColors payload CSS bytes are byte-identical to the npm @claviska/jquery-minicolors dist", () => {
     for (const { payload, npmDist } of MINICOLORS_CSS_PAYLOADS) {
-      const shipped = fs.readFileSync(path.join(REPO_ROOT, payload), "utf8");
-      const dist = fs.readFileSync(path.join(NODE_MODULES, npmDist), "utf8");
+      const shipped = readLfNormalizedFile(path.join(REPO_ROOT, payload));
+      const dist = readLfNormalizedFile(path.join(NODE_MODULES, npmDist));
       // Issue #7033: banner-headed payload — strip the single leading /*! */
       // attribution banner (pinned below and by the Java guard) before
       // comparing, so the shipped bytes stay attributable AND refresh-pinned.
@@ -1801,10 +1810,11 @@ describe("widget-payload npm refresh parity (issue #6686: minicolors)", () => {
 
   it("calendarTwo editor MiniColors payload JS bytes are byte-identical to the npm @claviska/jquery-minicolors dist", () => {
     for (const { payload, npmDist } of MINICOLORS_PAYLOADS) {
-      const shipped = fs.readFileSync(path.join(REPO_ROOT, payload));
-      const dist = fs.readFileSync(path.join(NODE_MODULES, npmDist));
+      // LF-normalized: Windows checkouts carry CRLF payloads, dists stay LF.
+      const shipped = readLfNormalizedFile(path.join(REPO_ROOT, payload));
+      const dist = readLfNormalizedFile(path.join(NODE_MODULES, npmDist));
       expect(
-        shipped.equals(dist),
+        shipped === dist,
         `${payload} drifted from node_modules/${npmDist} — refresh from npm`,
       ).toBe(true);
     }
