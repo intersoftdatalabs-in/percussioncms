@@ -18,6 +18,7 @@
 import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { captureDialogOpener } from "../architecture/useDialogEscape";
 import { isApiError } from "../api/client";
+import { objectGuidString } from "../api/displayFormatGuid";
 import {
   createKeyword,
   deleteKeyword,
@@ -27,6 +28,7 @@ import {
 import type { KeywordChoiceSummary, KeywordSummary } from "../api/developer/types";
 import { catalogColors, backButton, errorAlert } from "./catalogStyles";
 import { CatalogConfirmDialog } from "./CatalogConfirmDialog";
+import { ObjectAclSection } from "./ObjectAclSection";
 import { panelErrMsg } from "./errors";
 import {
   asKeywordChoices,
@@ -2684,6 +2686,18 @@ export function KeywordEditorPanel({
           {kwChoicesInput}
           {kwChoiceEditors}
           {kwSaveRow}
+          <section
+            data-testid="developer-kw-acl-wrap"
+            aria-label={DEV_MSG.KW_TAB_SECURITY}
+            style={{ marginTop: "16px" }}
+          >
+            <h3 style={{ fontSize: "1rem", marginBottom: "8px" }}>{DEV_MSG.KW_TAB_SECURITY}</h3>
+            <ObjectAclSection
+              objectGuid={objectGuidString(serverKeyword?.guid ?? initial?.guid)}
+              objectKind="keyword"
+              testIdPrefix="developer-kw-acl"
+            />
+          </section>
         </>
       )}
       <CatalogConfirmDialog

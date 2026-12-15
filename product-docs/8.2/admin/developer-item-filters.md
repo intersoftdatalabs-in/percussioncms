@@ -20,11 +20,12 @@ or path characters. Name cannot be renamed after create.
 When editing an existing item filter, the detail view uses a Workbench-style
 multi-tab editor with a sticky header, sticky **Edit / Save / Cancel** toolbar
 with an interactive lock-status icon (hover for lock user and time, click for a
-toast with lock user, lock time, and last-save timestamp), and two tabs:
+toast with lock user, lock time, and last-save timestamp), and three tabs:
 
 - **General** — GUID metadata, filter name, description, legacy authtype, and
   parent filter.
 - **Rules** — Item-filter rule rows and per-rule parameters.
+- **Security** — Object ACL permissions for the filter.
 
 Rule names are extension references (typically
 `Java/global/percussion/itemfilter/…`). This chrome is a row editor over the

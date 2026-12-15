@@ -18,8 +18,8 @@
  * Developer → Workflows detail must unwrap Jackson Workflow envelopes (#3562 / #2640).
  *
  * Opening Default Workflow / Simple Workflow must show developer-wf-detail, not
- * "Workflow response missing workflowName". Workflow has no Object ACL section
- * (no GUID on the workflow DTO in this release).
+ * "Workflow response missing workflowName". Workflow exposes Object ACL via the
+ * workflow graph GUID (#8209).
  *
  * Surface-filtered QA mode:
  * <pre>
@@ -47,7 +47,7 @@ function developerWorkflowsUrl() {
 }
 
 test.describe("Developer workflow detail unwrap (#3562)", () => {
-  test("Default and Simple workflow detail load without Object ACL", async ({
+  test("Default and Simple workflow detail load with Object ACL", async ({
     page,
   }) => {
     test.setTimeout(120_000);
@@ -132,9 +132,11 @@ test.describe("Developer workflow detail unwrap (#3562)", () => {
       await expect(page.locator('[data-testid="route-error"]')).toHaveCount(0);
       await expect(page.getByText("Unable to load Developer")).toHaveCount(0);
 
-      // #2640 step 5 negative: Workflow has no Object ACL section.
-      await expect(page.locator('[data-testid$="-acl-section"]')).toHaveCount(0);
-      await expect(detail.getByText(/Object ACL/i)).toHaveCount(0);
+      // #8209: Workflow exposes Object ACL via the workflow graph GUID.
+      await page.locator('[data-testid="developer-wf-tab-security"]').click();
+      const wfAcl = page.locator('[data-testid="developer-wf-acl-section"]');
+      await expect(wfAcl).toBeVisible({ timeout: 15_000 });
+      await expect(page.locator('[data-testid="developer-wf-acl-no-guid"]')).toHaveCount(0);
 
       await page.locator('[data-testid="developer-wf-back"]').click();
       await expect(page.locator('[data-testid="developer-wf-table"]')).toBeVisible({

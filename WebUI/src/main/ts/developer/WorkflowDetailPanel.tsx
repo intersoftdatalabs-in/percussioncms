@@ -17,8 +17,9 @@
 import React, { useEffect, useRef, useState } from "react";
 import { useSpaBootstrap } from "../app/bootstrap/BootstrapContext";
 import { isApiError } from "../api/client";
-import { deleteWorkflow, getWorkflowDetail } from "../api/developer/workflowsApi";
+import { deleteWorkflow, getWorkflowDetail, getWorkflowGraph } from "../api/developer/workflowsApi";
 import type { WorkflowDef } from "../api/developer/types";
+import { objectGuidString } from "../api/displayFormatGuid";
 import { catalogColors, detailSectionGroup, errorAlert } from "./catalogStyles";
 import { CatalogConfirmDialog } from "./CatalogConfirmDialog";
 import {
@@ -28,6 +29,7 @@ import {
   type DeveloperLockInfo,
 } from "./DeveloperLockToolbar";
 import { DeveloperObjectEditor, type DeveloperObjectTab } from "./DeveloperObjectEditor";
+import { ObjectAclSection } from "./ObjectAclSection";
 import { panelErrMsg } from "./errors";
 import { DEV_MSG } from "./messages";
 import {
@@ -81,6 +83,7 @@ export function WorkflowDetailPanel({
   const [activeTab, setActiveTab] = useState<string>("graph");
   const [deleteBusy, setDeleteBusy] = useState(false);
   const [deleteError, setDeleteError] = useState<string | null>(null);
+  const [workflowGuid, setWorkflowGuid] = useState<string | undefined>(undefined);
   const inflight = useRef(false);
   const descriptionSaveRef = useRef<(() => Promise<void>) | null>(null);
   const ctSaveRef = useRef<(() => Promise<void>) | null>(null);
@@ -115,6 +118,22 @@ export function WorkflowDetailPanel({
 
   useEffect(() => {
     setActiveTab("graph");
+    setWorkflowGuid(undefined);
+    let cancelled = false;
+    getWorkflowGraph(name)
+      .then((g) => {
+        if (!cancelled) {
+          setWorkflowGuid(objectGuidString(g.guid));
+        }
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setWorkflowGuid(undefined);
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
   }, [name]);
 
   const fieldsLocked = !heldLock;
@@ -341,6 +360,17 @@ export function WorkflowDetailPanel({
               onCtDirtyChange={setCtDirty}
               onCtBusyChange={setCtBusy}
               ctSaveRef={ctSaveRef}
+            />
+          ),
+        },
+        {
+          id: "security",
+          label: DEV_MSG.WF_TAB_SECURITY,
+          content: (
+            <ObjectAclSection
+              objectGuid={workflowGuid}
+              objectKind="workflow"
+              testIdPrefix="developer-wf-acl"
             />
           ),
         },

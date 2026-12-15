@@ -17,6 +17,7 @@
 
 package com.percussion.rest.workflows;
 
+import com.percussion.rest.Guid;
 import com.fasterxml.jackson.annotation.JsonInclude;
 import io.swagger.v3.oas.annotations.media.Schema;
 import jakarta.xml.bind.annotation.XmlRootElement;
@@ -35,6 +36,11 @@ public class WorkflowGraph {
   private String workflowName;
   private boolean packaged;
   private boolean defaultWorkflow;
+  /**
+   * Canonical workflow object GUID matching {@code ObjectTypeEnum.WORKFLOW}. Populated from the
+   * workflow's {@code IPSGuid} so Developer Object ACL can read/save ACLs for this workflow.
+   */
+  private Guid guid;
   private List<Node> nodes = new ArrayList<>();
   private List<Edge> edges = new ArrayList<>();
   /** Workflow role names an admin may use when restricting a transition. */
@@ -47,6 +53,17 @@ public class WorkflowGraph {
 
   public String getWorkflowName() {
     return workflowName;
+  }
+
+  /** Canonical workflow GUID for Object ACL, or {@code null} when unavailable. */
+  @Schema(description = "Canonical workflow object GUID (ObjectTypeEnum.WORKFLOW) for Object ACL")
+  public Guid getGuid() {
+    return guid;
+  }
+
+  /** @param guid canonical workflow GUID; {@code null} omits the field */
+  public void setGuid(Guid guid) {
+    this.guid = guid;
   }
 
   public void setWorkflowName(String workflowName) {

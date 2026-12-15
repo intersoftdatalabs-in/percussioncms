@@ -30,6 +30,8 @@ import com.percussion.i18n.PSLocaleFormat;
 import com.percussion.rest.locales.LocaleDetail;
 import com.percussion.rest.locales.LocaleFormatSummary;
 import com.percussion.rest.locales.LocaleSummary;
+import com.percussion.services.catalog.PSTypeEnum;
+import com.percussion.services.guidmgr.data.PSGuid;
 import com.percussion.webservices.content.IPSContentDesignWs;
 import java.util.ArrayList;
 import java.util.List;
@@ -45,6 +47,7 @@ class LocalesAdaptorTest {
   void mapSummaries_mapsBaseFlagStatusAndFormatPresence() {
     PSLocale en = mock(PSLocale.class);
     when(en.getLocaleId()).thenReturn(1);
+    when(en.getGUID()).thenReturn(new PSGuid(PSTypeEnum.LOCALE, 1L));
     when(en.getLanguageString()).thenReturn("en-us");
     when(en.getDisplayName()).thenReturn("English");
     when(en.getDescription()).thenReturn("US English");
@@ -54,6 +57,7 @@ class LocalesAdaptorTest {
 
     PSLocale ar = mock(PSLocale.class);
     when(ar.getLocaleId()).thenReturn(2);
+    when(ar.getGUID()).thenReturn(new PSGuid(PSTypeEnum.LOCALE, 2L));
     when(ar.getLanguageString()).thenReturn("ar");
     when(ar.getDisplayName()).thenReturn("Arabic");
     when(ar.getDescription()).thenReturn(null);
@@ -63,6 +67,12 @@ class LocalesAdaptorTest {
 
     List<LocaleSummary> out = LocalesAdaptor.mapSummaries(List.of(en, ar), Set.of("en-us"));
     assertEquals(2, out.size());
+    assertNotNull(out.get(0).getGuid(), "summary must expose canonical LOCALE guid for Object ACL");
+    assertEquals(
+        new PSGuid(PSTypeEnum.LOCALE, 2L).toString(), out.get(0).getGuid().getStringValue());
+    assertNotNull(out.get(1).getGuid());
+    assertEquals(
+        new PSGuid(PSTypeEnum.LOCALE, 1L).toString(), out.get(1).getGuid().getStringValue());
     assertEquals(Boolean.FALSE, out.get(0).getContentUsable());
     assertEquals(Boolean.TRUE, out.get(1).getContentUsable());
     assertEquals("ar", out.get(0).getLanguageString());
@@ -77,6 +87,7 @@ class LocalesAdaptorTest {
   void toDetail_includesFormatAndDesignGaps() {
     PSLocale en = mock(PSLocale.class);
     when(en.getLocaleId()).thenReturn(1);
+    when(en.getGUID()).thenReturn(new PSGuid(PSTypeEnum.LOCALE, 1L));
     when(en.getLanguageString()).thenReturn("en-us");
     when(en.getDisplayName()).thenReturn("English");
     when(en.getDescription()).thenReturn("desc");
@@ -92,6 +103,8 @@ class LocalesAdaptorTest {
 
     LocaleDetail d = LocalesAdaptor.toDetail(en, fmt);
     assertEquals("en-us", d.getLanguageString());
+    assertNotNull(d.getGuid(), "detail must expose canonical LOCALE guid for Object ACL");
+    assertEquals(new PSGuid(PSTypeEnum.LOCALE, 1L).toString(), d.getGuid().getStringValue());
     assertEquals(Boolean.FALSE, d.getContentUsable());
     assertEquals(Boolean.TRUE, d.getHasFormatProfile());
     assertNotNull(d.getFormat());

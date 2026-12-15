@@ -8,6 +8,20 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { SessionRedirectError } from "../../../main/ts/api/client";
 import * as localesApi from "../../../main/ts/api/developer/localesApi";
 import { LocaleDetailPanel } from "../../../main/ts/developer/LocaleDetailPanel";
+
+vi.mock("../../../main/ts/developer/ObjectAclSection", () => ({
+  ObjectAclSection: (props: {
+    objectGuid?: string | null;
+    objectKind?: string | null;
+    testIdPrefix?: string;
+  }) => (
+    <div
+      data-testid={`${props.testIdPrefix ?? "developer-acl"}-stub`}
+      data-object-guid={props.objectGuid ?? ""}
+      data-object-kind={props.objectKind ?? ""}
+    />
+  ),
+}));
 import { LOC_DATE_MSG } from "../../../main/ts/developer/localeDatePatternMessages";
 import { LOC_DESC_MSG } from "../../../main/ts/developer/localeDescriptionMessages";
 import { LOC_LABEL_MSG } from "../../../main/ts/developer/localeLabelMessages";
@@ -53,6 +67,7 @@ const sampleDetail = {
   baseLocale: false,
   hasFormatProfile: true,
   description: "US English",
+  guid: { stringValue: "0-100-1" },
   format: {
     languageString: "en-us",
     textDir: "ltr",
@@ -3661,5 +3676,16 @@ describe("LocaleDetailPanel", () => {
     expect((screen.getByTestId("developer-loc-lock-cancel") as HTMLButtonElement).disabled).toBe(
       false,
     );
+  });
+
+  it("mounts ObjectAclSection with locale kind and detail guid", async () => {
+    getLocaleDetail.mockResolvedValue(sampleDetail);
+    render(<LocaleDetailPanel idOrLang="en-us" onBack={() => undefined} />);
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-loc-acl-stub")).toBeTruthy();
+    });
+    const acl = screen.getByTestId("developer-loc-acl-stub");
+    expect(acl.getAttribute("data-object-kind")).toBe("locale");
+    expect(acl.getAttribute("data-object-guid")).toBe("0-100-1");
   });
 });

@@ -32,10 +32,19 @@ those system principals.
    - **Display Formats** → a format such as **By_Author** → **Open**
    - **Action Menus** → first menu → **Open**
    - **Views** → first view → **Open**
+   - **Workflows** → a workflow → **Open** → **Security** tab (GUID comes
+     from the workflow graph)
+   - **Slots** → a slot → **Open** → **Security** tab
+   - **Item Filters** → a filter → **Open** → **Security** tab (GUID is the
+     filter id)
+   - **Keywords** → a keyword → open it → **Security** section below the
+     choices
+   - **Locales** → a locale → **Open** → **Security** tab
 4. On the detail panel, confirm the header **GUID** is populated when the object
    has an id — the product uses the nested Guid, a plain `guidString`, the catalog
    list GUID, or a typed id synthesis (`0-4-{templateId}`, `0-107-{actionId}`,
-   `0-18-{viewId}`).
+   `0-18-{viewId}`). Workflows read the graph GUID; locales read the locale
+   GUID; item filters read the filter id.
 5. Expand **Object ACL**. When that GUID is present, the table (or empty create
    path) loads — it must **not** say “Object GUID not available”.
 6. Confirm the table shows **Design access** and **Runtime visibility** column groups
@@ -60,6 +69,11 @@ Deep links:
 - Display formats: `spa.jsp?entry=developer&section=display-formats`
 - Action Menus: `spa.jsp?entry=developer&section=action-menus`
 - Views: `spa.jsp?entry=developer&section=views`
+- Workflows: `spa.jsp?entry=developer&section=workflows`
+- Slots: `spa.jsp?entry=developer&section=slots`
+- Item Filters: `spa.jsp?entry=developer&section=item-filters`
+- Keywords: `spa.jsp?entry=developer&section=keywords`
+- Locales: `spa.jsp?entry=developer&section=locales`
 
 ## Product path — default ACL template (Preferences)
 

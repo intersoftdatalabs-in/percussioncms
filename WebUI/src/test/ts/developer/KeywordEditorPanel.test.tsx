@@ -25,6 +25,20 @@ import { KW_LABEL_MSG } from "../../../main/ts/developer/keywordLabelMessages";
 import { KW_SEQUENCE_MSG } from "../../../main/ts/developer/keywordSequenceMessages";
 import { DEV_MSG } from "../../../main/ts/developer/messages";
 
+vi.mock("../../../main/ts/developer/ObjectAclSection", () => ({
+  ObjectAclSection: (props: {
+    objectGuid?: string | null;
+    objectKind?: string | null;
+    testIdPrefix?: string;
+  }) => (
+    <div
+      data-testid={`${props.testIdPrefix ?? "developer-acl"}-stub`}
+      data-object-guid={props.objectGuid ?? ""}
+      data-object-kind={props.objectKind ?? ""}
+    />
+  ),
+}));
+
 vi.mock("../../../main/ts/api/developer/keywordsApi", () => ({
   createKeyword: vi.fn(),
   deleteKeyword: vi.fn(),
@@ -2477,5 +2491,15 @@ describe("KeywordEditorPanel inline editor keyboard path (#6907)", () => {
       "status",
     );
     expect(choiceByLabel("Medium")?.getAttribute("data-choice-value")).toBe("low");
+  });
+
+  it("mounts ObjectAclSection with keyword kind and keyword guid", async () => {
+    renderEditor();
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-kw-acl-stub")).toBeTruthy();
+    });
+    const acl = screen.getByTestId("developer-kw-acl-stub");
+    expect(acl.getAttribute("data-object-kind")).toBe("keyword");
+    expect(acl.getAttribute("data-object-guid")).toBe("0-1-42");
   });
 });

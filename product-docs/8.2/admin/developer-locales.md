@@ -18,7 +18,7 @@ renamed** later.
 When editing an existing locale, the detail view uses a Workbench-style
 multi-tab editor with a sticky header, sticky **Edit / Save / Cancel** toolbar
 with an interactive lock-status icon (hover for lock user and time, click for a
-toast with lock user, lock time, and last-save timestamp), and three tabs:
+toast with lock user, lock time, and last-save timestamp), and four tabs:
 
 - **General** — Language string (read-only), label, description, enabled
   status, base-locale and content-usable flags, inline property editors for
@@ -29,6 +29,7 @@ toast with lock user, lock time, and last-save timestamp), and three tabs:
   measurement system, default timezone, numbering system, and calendar.
 - **Translations & Fallback** — Auto-translation content-type/workflow set and
   ordered locale fallback chain.
+- **Security** — Object ACL permissions for the locale.
 
 New locales still use the two-step creation wizard (**Identity** and
 **Details**).

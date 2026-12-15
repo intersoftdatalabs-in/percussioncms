@@ -894,6 +894,8 @@ export interface ApplicationValidationResult {
 /** CMS locale summary from GET /services/locales. */
 export interface LocaleSummary {
   id?: number;
+  /** Canonical locale object GUID (ObjectTypeEnum.LOCALE) for Object ACL. */
+  guid?: RestGuid;
   languageString?: string;
   label?: string;
   description?: string;
@@ -1553,6 +1555,8 @@ export interface WorkflowGraph {
   workflowName?: string;
   packaged?: boolean;
   defaultWorkflow?: boolean;
+  /** Canonical workflow object GUID (ObjectTypeEnum.WORKFLOW) for Object ACL. */
+  guid?: RestGuid;
   /** Workflow role names an admin can choose when restricting a transition. */
   roles?: string[];
   /** Registered IPSWorkflowAction extension FQNs an admin can assign to a transition. */

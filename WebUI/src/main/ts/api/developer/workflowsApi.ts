@@ -7,6 +7,7 @@ import { asJsonRecord } from "../jsonList";
 import { PATHS } from "../paths";
 import type {
   NamedObjectRef,
+  RestGuid,
   WorkflowDef,
   WorkflowGraph,
   WorkflowNotificationDef,
@@ -14,6 +15,23 @@ import type {
   WorkflowTransitionNotificationList,
 } from "./types";
 import { unwrapNamedObjectRefList } from "./contentTypesApi";
+
+/** Coerce a wire GUID value to {@link RestGuid} when it carries a usable shape. */
+function asRestGuid(value: unknown): RestGuid | undefined {
+  if (value == null || typeof value !== "object" || Array.isArray(value)) {
+    return undefined;
+  }
+  const g = value as Record<string, unknown>;
+  if (
+    typeof g.stringValue === "string" ||
+    typeof g.uuid === "number" ||
+    typeof g.longValue === "number" ||
+    typeof g.untypedString === "string"
+  ) {
+    return g as RestGuid;
+  }
+  return undefined;
+}
 
 /**
  * Honest design gaps for the Developer SY-04 browse surface.
@@ -602,10 +620,12 @@ export function parseWorkflowGraph(payload: unknown): WorkflowGraph {
   const nodesRaw = obj.nodes;
   const roles = parseWorkflowRoleNames(obj.roles);
   const transitionActions = parseWorkflowRoleNames(obj.transitionActions);
+  const guid = asRestGuid(obj.guid);
   return {
     workflowName: typeof obj.workflowName === "string" ? obj.workflowName : undefined,
     packaged: obj.packaged === true,
     defaultWorkflow: obj.defaultWorkflow === true,
+    ...(guid ? { guid } : {}),
     ...(roles ? { roles } : {}),
     ...(transitionActions ? { transitionActions } : {}),
     nodes: Array.isArray(nodesRaw) ? (nodesRaw as WorkflowGraph["nodes"]) : [],

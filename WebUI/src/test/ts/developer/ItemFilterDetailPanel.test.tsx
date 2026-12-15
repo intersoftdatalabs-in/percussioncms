@@ -10,6 +10,20 @@ import * as itemFiltersApi from "../../../main/ts/api/developer/itemFiltersApi";
 import { ItemFilterDetailPanel } from "../../../main/ts/developer/ItemFilterDetailPanel";
 import { DEV_MSG } from "../../../main/ts/developer/messages";
 
+vi.mock("../../../main/ts/developer/ObjectAclSection", () => ({
+  ObjectAclSection: (props: {
+    objectGuid?: string | null;
+    objectKind?: string | null;
+    testIdPrefix?: string;
+  }) => (
+    <div
+      data-testid={`${props.testIdPrefix ?? "developer-acl"}-stub`}
+      data-object-guid={props.objectGuid ?? ""}
+      data-object-kind={props.objectKind ?? ""}
+    />
+  ),
+}));
+
 vi.mock("../../../main/ts/api/developer/itemFiltersApi", async (importOriginal) => {
   const actual = await importOriginal<
     typeof import("../../../main/ts/api/developer/itemFiltersApi")
@@ -554,5 +568,16 @@ describe("ItemFilterDetailPanel", () => {
     expect((screen.getByTestId("developer-if-lock-cancel") as HTMLButtonElement).disabled).toBe(
       false,
     );
+  });
+
+  it("mounts ObjectAclSection with item-filter kind and filter guid", async () => {
+    getItemFilterDetail.mockResolvedValue(sampleDetail);
+    render(<ItemFilterDetailPanel idOrName="publicItems" onBack={() => undefined} />);
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-if-acl-stub")).toBeTruthy();
+    });
+    const acl = screen.getByTestId("developer-if-acl-stub");
+    expect(acl.getAttribute("data-object-kind")).toBe("item-filter");
+    expect(acl.getAttribute("data-object-guid")).toBe("0-1-50");
   });
 });
