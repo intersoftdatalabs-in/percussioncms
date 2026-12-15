@@ -78,7 +78,11 @@ export const WelcomeWidget: React.FC<WelcomeWidgetProps> = ({
             </a>
           </li>
           <li>
-            <a href="/cm/app/spa.jsp?entry=admin&tab=tools" style={styles.link}>
+            {/* Deep-link preselects the Server Console tool (?tool=, #8266). */}
+            <a
+              href={withCmsContextPrefix("/cm/app/spa.jsp?entry=admin&tab=tools&tool=server-console")}
+              style={styles.link}
+            >
               {message(MSG.WELCOME_LINK_ADMINCONSOLE)}
             </a>
           </li>

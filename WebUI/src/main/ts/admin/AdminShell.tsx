@@ -22,7 +22,7 @@ import { TasksSection } from "./TasksSection";
 import { TaskLogsSection } from "./TaskLogsSection";
 import { TaskNotifications } from "./TaskNotifications";
 import { AdminSectionErrorBoundary } from "./AdminSectionErrorBoundary";
-import { ToolsSection } from "./tools/ToolsSection";
+import { ToolsSection, type AdminToolId } from "./tools/ToolsSection";
 import { PackagesSection } from "./packages/PackagesSection";
 import { WorkflowSection } from "../workflowAdmin/workflow/WorkflowSection";
 import { RolesSection } from "../workflowAdmin/role/RolesSection";
@@ -74,6 +74,8 @@ export function normalizeAdminShellTab(
 
 export interface AdminShellProps {
   initialTab?: AdminTab | string;
+  /** Optional initial admin tool (e.g. ?tool= deep-link, #8266). */
+  initialTool?: AdminToolId | string;
   /**
    * When true (SPA AppLayout), shell is under product chrome.
    * Reserved for layout tweaks; no BrandBar today.
@@ -89,6 +91,7 @@ function tabPanel(tab: AdminTab, node: React.ReactNode): React.ReactElement {
 
 export const AdminShell: React.FC<AdminShellProps> = ({
   initialTab = "tasks",
+  initialTool = "security-audit",
 }) => {
   const [activeTab, setActiveTab] = useState<AdminTab>(() =>
     normalizeAdminShellTab(initialTab),
@@ -243,7 +246,7 @@ export const AdminShell: React.FC<AdminShellProps> = ({
         {activeTab === "logs" && tabPanel("logs", <TaskLogsSection />)}
         {activeTab === "notifications" &&
           tabPanel("notifications", <TaskNotifications />)}
-        {activeTab === "tools" && tabPanel("tools", <ToolsSection />)}
+        {activeTab === "tools" && tabPanel("tools", <ToolsSection initialTool={initialTool} />)}
         {activeTab === "packages" &&
           tabPanel("packages", <PackagesSection />)}
         {activeTab === "workflow" && tabPanel("workflow", <WorkflowSection />)}

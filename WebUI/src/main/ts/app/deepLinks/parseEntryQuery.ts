@@ -18,6 +18,7 @@
 import {
   isSpaEntry,
   normalizeAdminTab,
+  normalizeAdminToolParam,
   normalizeArchitectureSite,
   normalizeDesignSection,
   normalizeDeveloperSection,
@@ -40,6 +41,8 @@ export interface ParsedSpaEntry {
   clientPath: string;
   section?: string;
   tab?: string;
+  /** Admin Tools tool preselect (?tool=, validated allowlist, #8266). */
+  tool?: string;
   siteId?: string;
   serverId?: string;
   /** Item publishing history lookup (Publish Status/Logs). */
@@ -154,10 +157,20 @@ function buildWorkflowEntry(src: EntryFieldSource): ParsedSpaEntry {
 
 function buildAdminEntry(src: EntryFieldSource): ParsedSpaEntry {
   const tab = normalizeAdminTab(src.tab ?? src.section);
+  // Forward a validated tool= only on the tools tab; anything else is
+  // dropped (no arbitrary tool injection, #8266).
+  const tool =
+    tab === "tools"
+      ? normalizeAdminToolParam(src.params.get("tool"))
+      : undefined;
+  const qs = new URLSearchParams();
+  if (tool) qs.set("tool", tool);
+  const base = tab ? `/admin/${tab}` : "/admin";
   return {
     entry: "admin",
     tab,
-    clientPath: tab ? `/admin/${tab}` : "/admin",
+    tool,
+    clientPath: withQueryString(base, qs),
   };
 }
 
@@ -308,6 +321,8 @@ export function toSpaEntryUrl(parsed: ParsedSpaEntry): string {
   params.set("entry", parsed.entry);
   if (parsed.section) params.set("section", parsed.section);
   if (parsed.tab) params.set("tab", parsed.tab);
+  if (parsed.tool && parsed.entry === "admin" && parsed.tab === "tools")
+    params.set("tool", parsed.tool);
   if (parsed.siteId) params.set("siteId", parsed.siteId);
   if (parsed.serverId) params.set("serverId", parsed.serverId);
   if (parsed.itemId) params.set("itemId", parsed.itemId);
