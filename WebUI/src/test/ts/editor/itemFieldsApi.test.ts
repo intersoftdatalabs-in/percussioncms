@@ -136,6 +136,104 @@ describe("saveItemEditorFields", () => {
       payload,
     );
   });
+
+  it("unwraps stored child tables with row ids and cell metadata", async () => {
+    vi.spyOn(client, "get").mockResolvedValue({
+      ItemEditorFields: {
+        contentId: "42",
+        contentType: "percPage",
+        name: "Home",
+        checkoutUser: "admin",
+        revision: 7,
+        fields: [{ name: "sys_title", value: "Home" }],
+        childTables: [
+          {
+            name: "speakers",
+            displayName: "Speakers",
+            rows: [
+              {
+                rowId: 7,
+                fields: [
+                  { name: "speaker_name", value: "Ada" },
+                  {
+                    name: "seats",
+                    value: "3",
+                    dataType: "integer",
+                    minimum: "0",
+                    maximum: "10",
+                  },
+                ],
+              },
+              { rows: [] },
+            ],
+          },
+        ],
+      },
+    });
+    await expect(fetchItemEditorFields("42")).resolves.toEqual({
+      contentId: "42",
+      contentType: "percPage",
+      name: "Home",
+      checkoutUser: "admin",
+      revision: 7,
+      fields: [{ name: "sys_title", value: "Home" }],
+      childTables: [
+        {
+          name: "speakers",
+          displayName: "Speakers",
+          rows: [
+            {
+              rowId: 7,
+              fields: [
+                { name: "speaker_name", value: "Ada" },
+                {
+                  name: "seats",
+                  value: "3",
+                  dataType: "integer",
+                  minimum: "0",
+                  maximum: "10",
+                },
+              ],
+            },
+            { fields: [] },
+          ],
+        },
+      ],
+    });
+  });
+
+  it("coerces string row ids from XML envelopes", async () => {
+    vi.spyOn(client, "get").mockResolvedValue({
+      ItemEditorFields: {
+        contentId: "42",
+        contentType: "percPage",
+        name: "Home",
+        checkoutUser: "admin",
+        revision: 7,
+        fields: [{ name: "sys_title", value: "Home" }],
+        childTables: [
+          {
+            name: "speakers",
+            rows: [{ rowId: "7", fields: [{ name: "speaker_name", value: "Ada" }] }],
+          },
+        ],
+      },
+    });
+    await expect(fetchItemEditorFields("42")).resolves.toEqual({
+      contentId: "42",
+      contentType: "percPage",
+      name: "Home",
+      checkoutUser: "admin",
+      revision: 7,
+      fields: [{ name: "sys_title", value: "Home" }],
+      childTables: [
+        {
+          name: "speakers",
+          rows: [{ rowId: 7, fields: [{ name: "speaker_name", value: "Ada" }] }],
+        },
+      ],
+    });
+  });
 });
 
 describe("checkoutEditorItem", () => {
