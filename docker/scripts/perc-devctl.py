@@ -4243,11 +4243,13 @@ def cmd_qa_service_lifecycle(
 
     Boots a systemd-as-PID-1 cell (unprivileged, private cgroup namespace —
     in-container systemd only), runs the silent installer via the normal
-    path, installs the native units (``install --systemd``), drives
-    ``systemctl start/stop/restart/status`` + ``journalctl`` assertions,
-    uninstalls the units, asserts no leftover units/links, and removes
-    the cell (unless ``--keep``). Host systemd is never touched: every
-    service-manager invocation is ``docker exec <cell>`` against a
+    path, verifies the GH-1989 shipped layout, installs the native units
+    (``install --systemd``), drives ``systemctl enable/start/stop/restart/
+    status`` + ``journalctl`` assertions, verifies ``TimeoutStartSec=1800``
+    plus a controlled slow start, then exercises ``--initd`` only and
+    init.d → systemd migration, uninstalls each path with no-leftover checks,
+    and removes the cell (unless ``--keep``). Host systemd is never touched:
+    every service-manager invocation is ``docker exec <cell>`` against a
     ``perc-matrix-*-systemd`` container name.
 
     Thin pipeline (#6782): context resolve → dry-run/finish legs in named
@@ -4331,8 +4333,10 @@ def _qa_service_lifecycle_dry_run(ctx: _QaServiceLifecycleContext, qsl) -> int:
         f.write(f"container={ctx.container}\nproduct={ctx.product}\n")
         f.write(f"apparmor-profile={ctx.apparmor_profile or '(host default)'}\n")
         f.write(
-            "lifecycle=install(--no-start) install-unit(--systemd) "
-            "start/stop/restart/status journalctl uninstall leftover-check\n"
+            "lifecycle=install(--no-start) layout-check install-unit(--systemd) "
+            "enable/start/stop/restart/status timeout+slow-start journalctl "
+            "uninstall leftover-check initd-only+uninstall "
+            "systemd-migration+uninstall\n"
         )
     print(f"QA_CONTAINER:{ctx.container}")
     print(f"QA_DETAIL:product={ctx.product} unit={qsl.unit_for(ctx.product)}")

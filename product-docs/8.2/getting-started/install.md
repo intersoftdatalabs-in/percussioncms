@@ -86,7 +86,13 @@ to systemd, uninstall first, then install again without `--initd`.
 
 The CMS script's on-host notes are `jetty/service/README-systemd.md`. A developer
 user-namespace check (not a substitute for the commands above on a real host) lives in
-the source tree as `scripts/linux-service-namespace-soak.sh`.
+the source tree as `scripts/linux-service-namespace-soak.sh`. The source tree's QA
+automation also provides a real `systemctl`/`journalctl` soak in a systemd-as-PID-1
+container (`python docker/scripts/perc-devctl.py qa-service-lifecycle --product cms`,
+or `--product dts`) that exercises layout, systemd lifecycle, `TimeoutStartSec=1800`
+plus a controlled slow start, `--initd` only, clean uninstall, and init.d → systemd
+migration. Bare-metal SELinux/AppArmor enforcement policy validation remains part of
+release validation.
 
 ### Docker / evaluation
 
