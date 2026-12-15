@@ -115,21 +115,27 @@ export function MultiChoiceFieldWidget({
     }
   }, [loaded, options]);
 
-  const selected = useMemo(() => splitChoiceValue(value), [value]);
+  // Normalized once with the family's existing choiceCatalogText trim
+  // (#8267): surrounding whitespace is not significant, matching the
+  // single-choice widget (`selected = choiceCatalogText(value)`) and the
+  // outside-catalog save gate (per-part trim). Without this, a stored part
+  // like " events " missed the trimmed catalog set, rendering a spurious
+  // draft while the gate reported the value in-catalog.
+  const selected = useMemo(
+    () => splitChoiceValue(value).map((part) => choiceCatalogText(part)),
+    [value],
+  );
   const selectedSet = useMemo(() => new Set(selected), [selected]);
   const known = useMemo(() => new Set(options.map((opt) => opt.value)), [options]);
   // Stored values outside the catalog stay visible (and checked) instead of
   // silently dropping, mirroring the single-choice draft option. The save
   // gate names the field; picking catalog choices clears the error.
   // Deduped so repeated unknown values cannot collide on React keys.
+  // Parts arrive pre-normalized (see above), so the known check needs no
+  // second trim and whitespace-only variants of catalog values never
+  // surface as drafts.
   const drafts = useMemo(
-    () => [
-      ...new Set(
-        selected.filter(
-          (part) => choiceCatalogText(part).length > 0 && !known.has(part),
-        ),
-      ),
-    ],
+    () => [...new Set(selected.filter((part) => part.length > 0 && !known.has(part)))],
     [selected, known],
   );
 
