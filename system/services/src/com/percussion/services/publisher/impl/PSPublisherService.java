@@ -4121,22 +4121,39 @@ public class PSPublisherService
       //
       // Items not in their original folder
       s.enableFilter("relationshipConfigFilter");
-      Query<T> q =
-          s.createQuery(
-              "select "
-                  + idRef
-                  + " "
-                  + "from PSSiteItem s "
-                  + "where s.serverId = :serverid "
-                  + "AND s.status = s.operation "
-                  + "AND (select count(cs.m_contentId) "
-                  + "     from PSComponentSummary cs "
-                  + "     where cs.m_contentId = s.contentId AND "
-                  + "           s.folderId in (select pfolder.owner_id "
-                  + "                          from cs.parentFolders pfolder)) = 0",
-              resultType);
+      Query<T> q = s.createQuery(movedItemIdsHql(idRef), resultType);
       q.setParameter("serverid", serverId.longValue());
       return q.list();
+   }
+
+   /**
+    * Builds the moved-items HQL for the given id projection ({@code s.contentId} or
+    * {@code s.referenceId}). Hibernate 6 HQL requires entity property names, so the
+    * parent-folder owner projection must use {@code pfolder.ownerId} (the
+    * {@code PSRelationshipData} attribute mapped to the {@code OWNER_ID} column),
+    * not the physical column name.
+    *
+    * @param idRef the projection expression, never {@code null}
+    * @return the HQL query string, never {@code null}
+    */
+   static String movedItemIdsHql(String idRef)
+   {
+      // Note that in all cases, we're looking for either successfully
+      // published, or unsuccessfully unpublished items. This means that
+      // the operation value and the status value will be equal.
+      //
+      // Items not in their original folder
+      return "select "
+          + idRef
+          + " "
+          + "from PSSiteItem s "
+          + "where s.serverId = :serverid "
+          + "AND s.status = s.operation "
+          + "AND (select count(cs.m_contentId) "
+          + "     from PSComponentSummary cs "
+          + "     where cs.m_contentId = s.contentId AND "
+          + "           s.folderId in (select pfolder.ownerId "
+          + "                          from cs.parentFolders pfolder)) = 0";
    }
 
    public List<IPSPubItemStatus> findPubItemStatusForReferenceIds(
