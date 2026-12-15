@@ -39,7 +39,8 @@ import java.util.Locale;
  *
  * <p>Commands: {@code diagnose}/{@code health}, {@code clean-heap-dumps}, {@code
  * clean-install-backups}, {@code clean-logs}, {@code clean-temp}, {@code check-config}, {@code
- * check-logs}, {@code fix-permissions}, and the {@code PSRxFix} repository/DB commands {@code
+ * check-logs}, {@code check-consistency}, {@code fix-permissions}, and the {@code PSRxFix}
+ * repository/DB commands {@code
  * rxfix} (preview with {@code --dry-run}, apply without) and {@code rxfix-list}.
  */
 public final class DoctorCli {
@@ -53,6 +54,9 @@ public final class DoctorCli {
 
   /** List the available PSRxFix repository/DB fix modules. */
   public static final String RXFIX_LIST_COMMAND = "rxfix-list";
+
+  /** CMS-integrity diagnostics over the curated RxFix subset (preview with {@code --dry-run}). */
+  public static final String CHECK_CONSISTENCY_COMMAND = DoctorConsistencyModules.COMMAND_NAME;
 
   private DoctorCli() {}
 
@@ -106,6 +110,9 @@ public final class DoctorCli {
     if (RXFIX_COMMAND.equals(parsed.command)) {
       return runRxFix(parsed, installRoot, out, err);
     }
+    if (CHECK_CONSISTENCY_COMMAND.equals(parsed.command)) {
+      return runCheckConsistency(parsed, installRoot, out, err);
+    }
 
     warnIgnoredCleanLogsOptions(parsed, err);
 
@@ -137,6 +144,8 @@ public final class DoctorCli {
             + CheckLogsCommand.COMMAND_NAME
             + ", "
             + FixPermissionsCommand.COMMAND_NAME
+            + ", "
+            + CHECK_CONSISTENCY_COMMAND
             + ", "
             + RXFIX_COMMAND
             + ", or "
@@ -247,6 +256,8 @@ public final class DoctorCli {
             + ", "
             + FixPermissionsCommand.COMMAND_NAME
             + ", "
+            + CHECK_CONSISTENCY_COMMAND
+            + ", "
             + RXFIX_COMMAND
             + ", "
             + RXFIX_LIST_COMMAND);
@@ -320,6 +331,95 @@ public final class DoctorCli {
     } catch (IllegalStateException | IllegalArgumentException e) {
       err.println("Error: " + e.getMessage());
       return EXIT_ERROR;
+    }
+  }
+
+  /**
+   * Run the curated CMS-integrity subset ({@code check-consistency}, #8207). Preview mode
+   * ({@code --dry-run}) is the diagnostic: it reports real engine findings and never writes. Apply
+   * mode (no {@code --dry-run}) runs the same modules for real, then re-verifies with a fresh
+   * preview so the report proves the repairs.
+   */
+  static int runCheckConsistency(
+      ParsedArgs parsed, Path installRoot, PrintStream out, PrintStream err) {
+    DoctorRxFixEngine engine;
+    try {
+      engine = DoctorRxFixEngineLoader.load();
+      engine.prepare(installRoot);
+    } catch (IllegalStateException | IllegalArgumentException e) {
+      err.println("Error: " + e.getMessage());
+      return EXIT_ERROR;
+    }
+    List<String> selection = DoctorConsistencyModules.resolveAvailable(engine);
+    if (selection.isEmpty()) {
+      err.println("Error: no consistency fix modules are available on this install");
+      return EXIT_ERROR;
+    }
+    try {
+      List<DoctorRxFixReport> reports = engine.run(selection, parsed.dryRun);
+      CheckConsistencyReport report =
+          CheckConsistencyReport.fromReports(
+              CHECK_CONSISTENCY_COMMAND, installRoot, parsed.dryRun, selection, reports);
+      if (!parsed.dryRun) {
+        List<DoctorRxFixReport> reverify = engine.run(selection, true);
+        List<DoctorRxFixReport> merged =
+            CheckConsistencyReport.mergeApplyFailures(reverify, reports);
+        CheckConsistencyReport after =
+            CheckConsistencyReport.fromReports(
+                CHECK_CONSISTENCY_COMMAND, installRoot, true, selection, merged);
+        printCheckConsistencyReport(report, after, parsed.verbose, out);
+        return healthyExitCode(after.isHealthy());
+      }
+      printCheckConsistencyReport(report, null, parsed.verbose, out);
+      return healthyExitCode(report.isHealthy());
+    } catch (IllegalStateException | IllegalArgumentException e) {
+      err.println("Error: " + e.getMessage());
+      return EXIT_ERROR;
+    }
+  }
+
+  static void printCheckConsistencyReport(
+      CheckConsistencyReport report,
+      CheckConsistencyReport reverified,
+      boolean verbose,
+      PrintStream out) {
+    out.println("command=" + CHECK_CONSISTENCY_COMMAND);
+    out.println("dry-run=" + report.isDryRun());
+    out.println("checked=" + report.getCheckedFixes().size());
+    out.println("issues=" + report.getIssueCount());
+    out.println("fixable=" + report.getFixableCount());
+    out.println("healthy=" + report.isHealthy());
+    if (verbose) {
+      for (String fix : report.getCheckedFixes()) {
+        out.println("  checked " + fix);
+      }
+    }
+    for (CheckConsistencyReport.Issue issue : report.getIssues()) {
+      out.println(
+          "  "
+              + issue.getIssueId()
+              + " [" + issue.getFixName() + "]"
+              + " fixable=" + issue.isFixable()
+              + " " + issue.getMessage());
+    }
+    if (reverified != null) {
+      out.println("reverify-issues=" + reverified.getIssueCount());
+      out.println("reverify-healthy=" + reverified.isHealthy());
+      for (CheckConsistencyReport.Issue issue : reverified.getIssues()) {
+        out.println(
+            "  remaining "
+                + issue.getIssueId()
+                + " [" + issue.getFixName() + "]"
+                + " " + issue.getMessage());
+      }
+    }
+    // The RESULT line and the process exit code derive from the same predicate:
+    // after an apply run the re-verification decides, otherwise the preview decides.
+    boolean effectiveHealthy = reverified != null ? reverified.isHealthy() : report.isHealthy();
+    if (effectiveHealthy) {
+      out.println("RESULT:OK STEP:check-consistency");
+    } else {
+      out.println("RESULT:FAIL STEP:check-consistency DETAIL:integrity_findings");
     }
   }
 
@@ -554,7 +654,8 @@ public final class DoctorCli {
     stream.println(
         "CMS Doctor — install diagnose + safe install-tree maintenance"
             + " (diagnose/health, clean-heap-dumps, clean-install-backups, clean-logs,"
-            + " clean-temp, check-config, check-logs, fix-permissions, rxfix, rxfix-list).");
+            + " clean-temp, check-config, check-logs, check-consistency, fix-permissions,"
+            + " rxfix, rxfix-list).");
     stream.println();
     stream.println("Options:");
     stream.println("  --install-root <path>  CMS install root (default: current working directory)");
@@ -579,6 +680,9 @@ public final class DoctorCli {
     stream.println(
         "  check-logs             Read-only ERROR/FATAL scan of CMS install/startup logs"
             + " (server.log, InstallPackages, install, tablefactory)");
+    stream.println(
+        "  check-consistency      CMS-integrity diagnostics over the curated RxFix subset"
+            + " (orphaned folders/items, broken relationships; --dry-run previews)");
     stream.println(
         "  check-startup-logs     Alias for check-logs");
     stream.println(
@@ -636,6 +740,8 @@ public final class DoctorCli {
     stream.println(
         // mkd-code-review[paths.hardcoded_sep]: adjudicated FP (issue #8272, same as #6924) — help-text Windows install-root example, not an OS path join; Path.resolve would corrupt the documented example.
         "  perc-doctor --install-root C:\\Percussion -v check-logs --phase install");
+    stream.println("  perc-doctor --install-root <path> --dry-run check-consistency");
+    stream.println("  perc-doctor --install-root <path> check-consistency");
     stream.println(
         "  perc-doctor --install-root /opt/Percussion --dry-run -v fix-permissions");
     stream.println("  perc-doctor --install-root C:\\Percussion -v fix-permissions");

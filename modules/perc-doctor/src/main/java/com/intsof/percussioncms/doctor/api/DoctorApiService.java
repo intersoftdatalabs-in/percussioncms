@@ -18,6 +18,11 @@ package com.intsof.percussioncms.doctor.api;
 
 import com.intsof.percussioncms.doctor.CheckConfigCommand;
 import com.intsof.percussioncms.doctor.CheckConfigReport;
+import com.intsof.percussioncms.doctor.CheckConsistencyReport;
+import com.intsof.percussioncms.doctor.DoctorConsistencyModules;
+import com.intsof.percussioncms.doctor.rxfix.DoctorRxFixEngine;
+import com.intsof.percussioncms.doctor.rxfix.DoctorRxFixEngineLoader;
+import com.intsof.percussioncms.doctor.rxfix.DoctorRxFixReport;
 import com.intsof.percussioncms.doctor.CheckLogsCommand;
 import com.intsof.percussioncms.doctor.CheckLogsReport;
 import com.intsof.percussioncms.doctor.CleanHeapDumpsCommand;
@@ -48,6 +53,7 @@ import java.util.Objects;
 public final class DoctorApiService {
 
   private final DoctorInstallRootProvider installRootProvider;
+  private final DoctorRxFixEngine rxFixEngine;
 
   /**
    * Constructs a new instance.
@@ -55,8 +61,22 @@ public final class DoctorApiService {
    * @param installRootProvider default install root when the request omits {@code installRoot}
    */
   public DoctorApiService(DoctorInstallRootProvider installRootProvider) {
+    this(installRootProvider, null);
+  }
+
+  /**
+   * Constructs a new instance with an explicit repository fix engine (used by the unified Admin
+   * Doctor surface for {@code check-consistency}).
+   *
+   * @param installRootProvider default install root when the request omits {@code installRoot}
+   * @param rxFixEngine repository fix engine; when null it is resolved lazily via {@link
+   *     DoctorRxFixEngineLoader} on first use
+   */
+  public DoctorApiService(
+      DoctorInstallRootProvider installRootProvider, DoctorRxFixEngine rxFixEngine) {
     this.installRootProvider =
         Objects.requireNonNull(installRootProvider, "installRootProvider");
+    this.rxFixEngine = rxFixEngine;
   }
 
   /**
@@ -130,6 +150,9 @@ public final class DoctorApiService {
       FixPermissionsReport report = FixPermissionsCommand.execute(installRoot, dryRun);
       return DoctorCommandView.from(report);
     }
+    if (DoctorConsistencyModules.COMMAND_NAME.equals(canonical)) {
+      return executeCheckConsistency(installRoot, dryRun);
+    }
 
     CleanReport report = executeCleanReport(canonical, installRoot, body, dryRun);
     return DoctorCommandView.from(report);
@@ -157,6 +180,44 @@ public final class DoctorApiService {
       return CleanTempCommand.execute(installRoot, dryRun);
     }
     throw new DoctorUnknownCommandException(cmd);
+  }
+
+  /**
+   * Run CMS-integrity diagnostics over the curated RxFix subset. Preview mode reports findings;
+   * apply mode runs the bounded repairs and re-verifies with a fresh preview.
+   */
+  private DoctorCommandView executeCheckConsistency(Path installRoot, boolean dryRun)
+      throws IOException {
+    try {
+      DoctorRxFixEngine engine = rxFixEngine != null ? rxFixEngine : DoctorRxFixEngineLoader.load();
+      engine.prepare(installRoot);
+      List<String> selection = DoctorConsistencyModules.resolveAvailable(engine);
+      if (selection.isEmpty()) {
+        throw new IllegalArgumentException("No consistency fix modules are available on this host");
+      }
+      List<DoctorRxFixReport> reports = engine.run(selection, dryRun);
+      CheckConsistencyReport report =
+          CheckConsistencyReport.fromReports(
+              DoctorConsistencyModules.COMMAND_NAME, installRoot, dryRun, selection, reports);
+      if (!dryRun) {
+        List<DoctorRxFixReport> reverify = engine.run(selection, true);
+        // Surface apply-phase failures the preview cannot reproduce: merge them into
+        // the re-verification so a failed repair never reports healthy.
+        List<DoctorRxFixReport> merged =
+            CheckConsistencyReport.mergeApplyFailures(reverify, reports);
+        CheckConsistencyReport after =
+            CheckConsistencyReport.fromReports(
+                DoctorConsistencyModules.COMMAND_NAME, installRoot, true, selection, merged);
+        DoctorCommandView view = DoctorCommandView.from(after);
+        view.setDryRun(false);
+        return view;
+      }
+      return DoctorCommandView.from(report);
+    } catch (IllegalArgumentException e) {
+      throw e;
+    } catch (IllegalStateException e) {
+      throw new IOException("Consistency engine failed: " + e.getMessage(), e);
+    }
   }
 
   /**

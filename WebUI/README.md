@@ -176,7 +176,7 @@ Former product hosts `adminWorkflowModern.jsp` / `adminModern.jsp` were removed 
 | `TaskLogsSection`           | inside AdminShell    | Task execution logs, status filter, detail viewer                                |
 | `TaskNotifications`         | inside AdminShell    | Email notification template manager                                              |
 | `ToolsSection`              | inside AdminShell    | System tools layout container                                                    |
-| `ConsistencyChecker`        | inside ToolsSection  | Content tree consistency verification & fix launcher                             |
+| `DoctorPanel`               | inside ToolsSection  | Unified diagnostics incl. `check-consistency` integrity checks & RxFix repairs  |
 
 ### Spec / artifacts
 

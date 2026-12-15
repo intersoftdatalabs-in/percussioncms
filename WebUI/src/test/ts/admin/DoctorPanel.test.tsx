@@ -82,6 +82,60 @@ describe("DoctorPanel (#8197)", () => {
     ]);
   });
 
+  it("lists check-consistency as a mutating diagnostic with preview then apply (#8207)", async () => {
+    vi.mocked(api.listDoctorCommands).mockResolvedValue([
+      {
+        name: "check-consistency",
+        description: "CMS-integrity diagnostics",
+        mutating: true,
+      },
+    ]);
+    const preview = {
+      command: "check-consistency",
+      installRoot: "/opt/cms",
+      dryRun: true,
+      healthy: false,
+      phase: "",
+      checkCount: 2,
+      passCount: 1,
+      warnCount: 0,
+      failCount: 1,
+      skipCount: 0,
+      infoCount: 1,
+      candidateCount: 0,
+      changedCount: 0,
+      wouldChangeCount: 0,
+      failedCount: 0,
+      totalBytes: 0,
+      entries: [
+        {
+          status: "PREVIEW",
+          id: "consistency-1",
+          message: "[Fix orphaned folders] orphaned folder",
+          path: "42",
+          detail: "fixable=true fix=Fix orphaned folders",
+          sizeBytes: 0,
+        },
+      ],
+    };
+    vi.mocked(api.runDoctorCommand).mockResolvedValue(preview);
+    render(<DoctorPanel />);
+    await waitFor(() =>
+      expect(screen.getByTestId("doctor-command-select")).toBeDefined(),
+    );
+    expect(
+      (screen.getByTestId("doctor-command-select") as HTMLSelectElement).value,
+    ).toBe("check-consistency");
+    fireEvent.click(screen.getByTestId("doctor-run-command-btn"));
+    await waitFor(() =>
+      expect(screen.getByTestId("doctor-command-report")).toBeDefined(),
+    );
+    expect(screen.getByTestId("doctor-report-summary").textContent).toContain(
+      "command=check-consistency",
+    );
+    expect(screen.getByTestId("doctor-apply-command-btn")).toBeDefined();
+  });
+
   it("renders commands and fixes; fix preview gated on selection", async () => {
     render(<DoctorPanel />);
     expect(screen.getByTestId("perc-doctor-panel")).toBeDefined();

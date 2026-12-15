@@ -83,9 +83,9 @@ public class DoctorAdaptor implements IDoctorAdaptor {
       DoctorRxFixEngine rxFixEngine) {
     this.adminChecker = Objects.requireNonNull(adminChecker, "adminChecker");
     Objects.requireNonNull(installRootProvider, "installRootProvider");
-    this.apiService =
-        apiService != null ? apiService : new DoctorApiService(installRootProvider);
     this.rxFixEngine = rxFixEngine != null ? rxFixEngine : new PSDoctorRxFixEngine();
+    this.apiService =
+        apiService != null ? apiService : new DoctorApiService(installRootProvider, this.rxFixEngine);
   }
 
   @Override
