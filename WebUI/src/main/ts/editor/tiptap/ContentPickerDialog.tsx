@@ -71,8 +71,8 @@ export interface ContentPickerSelection {
 export interface ContentPickerDialogProps {
   /** Field name, used to scope test ids. */
   name: string;
-  /** Hosting dialog: link or image (labels the picker title). */
-  mode: "link" | "image";
+  /** Hosting dialog: link, image, or inline template (labels the picker title). */
+  mode: "link" | "image" | "template";
   /** Called with the picked item; the host resolves the managed reference. */
   onPick: (selection: ContentPickerSelection) => void;
   onClose: () => void;

@@ -561,4 +561,520 @@ describe("TipTapPercussionBar", () => {
       editor.destroy();
     }
   });
+
+  it("inserts a managed inline template with a snippet template choice (#8203)", async () => {
+    vi.spyOn(global, "fetch").mockImplementation((input: Parameters<typeof fetch>[0]) => {
+      const url = String(input ?? "");
+      if (url.includes("renderlink/preview/")) {
+        return Promise.resolve(
+          new Response(
+            JSON.stringify({
+              InlineRenderLink: {
+                sys_dependentid: 77,
+                sys_dependentvariantid: 512,
+                url: "/Sites/About",
+                title: "About us",
+              },
+            }),
+            { status: 200, headers: { "Content-Type": "application/json" } },
+          ),
+        );
+      }
+      if (url.includes("actions/find/templates/")) {
+        return Promise.resolve(
+          new Response(
+            JSON.stringify({
+              ActionMenuList: [
+                {
+                  id: 9,
+                  name: "PromoSnippet",
+                  label: "Promo snippet",
+                  sortRank: 1,
+                  menuType: "MENUITEM",
+                  parameters: [{ name: "sys_template", value: "512" }],
+                },
+                {
+                  id: 10,
+                  name: "TeaserSnippet",
+                  label: "Teaser snippet",
+                  sortRank: 2,
+                  menuType: "MENUITEM",
+                  parameters: [{ name: "sys_variantid", value: "513" }],
+                },
+              ],
+            }),
+            { status: 200, headers: { "Content-Type": "application/json" } },
+          ),
+        );
+      }
+      return Promise.resolve(
+        new Response(
+          JSON.stringify({
+            PathItem: [
+              { id: "77", name: "About", path: "/Sites/About", type: "page" },
+            ],
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        ),
+      );
+    });
+    const editor = makeEditor();
+    try {
+      render(<TipTapPercussionBar editor={editor} name="text" />);
+      fireEvent.click(screen.getByTestId("tiptap-perc-inline-template-text"));
+      fireEvent.click(screen.getByTestId("tiptap-perc-template-browse-text"));
+      await waitFor(() => {
+        expect(
+          screen.getAllByTestId("tiptap-content-picker-row-text"),
+        ).toHaveLength(1);
+      });
+      fireEvent.click(
+        screen.getAllByTestId("tiptap-content-picker-row-text")[0],
+      );
+      fireEvent.click(screen.getByTestId("tiptap-content-picker-use-text"));
+      // Snippet templates load for the picked item; the first is selected.
+      await waitFor(() => {
+        expect(
+          screen.getByTestId("tiptap-perc-template-select-text"),
+        ).toBeTruthy();
+      });
+      const select = screen.getByTestId(
+        "tiptap-perc-template-select-text",
+      ) as HTMLSelectElement;
+      expect(select.value).toBe("512");
+      fireEvent.change(select, { target: { value: "513" } });
+      fireEvent.change(screen.getByTestId("tiptap-perc-template-text-text"), {
+        target: { value: "Promo" },
+      });
+      fireEvent.click(screen.getByTestId("tiptap-perc-apply-text"));
+      const html = editor.getHTML();
+      expect(html).toContain('inlinetype="rxvariant"');
+      expect(html).toContain('rxinlineslot="105"');
+      expect(html).toContain('sys_dependentid="77"');
+      expect(html).toContain('sys_dependentvariantid="513"');
+      expect(html).toContain('data-jcrpath="/Sites/About"');
+      expect(html).toContain(">Promo</a>");
+    } finally {
+      vi.restoreAllMocks();
+      editor.destroy();
+    }
+  });
+
+  it("keeps manual template entry when no snippet templates exist (#8203)", async () => {
+    vi.spyOn(global, "fetch").mockImplementation((input: Parameters<typeof fetch>[0]) => {
+      const url = String(input ?? "");
+      if (url.includes("renderlink/preview/")) {
+        return Promise.resolve(
+          new Response(
+            JSON.stringify({
+              InlineRenderLink: {
+                sys_dependentid: 77,
+                url: "/Sites/About",
+                title: "About us",
+              },
+            }),
+            { status: 200, headers: { "Content-Type": "application/json" } },
+          ),
+        );
+      }
+      if (url.includes("actions/find/templates/")) {
+        return Promise.resolve(
+          new Response(JSON.stringify({ ActionMenuList: [] }), {
+            status: 200,
+            headers: { "Content-Type": "application/json" },
+          }),
+        );
+      }
+      return Promise.resolve(
+        new Response(
+          JSON.stringify({
+            PathItem: [
+              { id: "77", name: "About", path: "/Sites/About", type: "page" },
+            ],
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        ),
+      );
+    });
+    const editor = makeEditor();
+    try {
+      render(<TipTapPercussionBar editor={editor} name="text" />);
+      fireEvent.click(screen.getByTestId("tiptap-perc-inline-template-text"));
+      fireEvent.click(screen.getByTestId("tiptap-perc-template-browse-text"));
+      await waitFor(() => {
+        expect(
+          screen.getAllByTestId("tiptap-content-picker-row-text"),
+        ).toHaveLength(1);
+      });
+      fireEvent.click(
+        screen.getAllByTestId("tiptap-content-picker-row-text")[0],
+      );
+      fireEvent.click(screen.getByTestId("tiptap-content-picker-use-text"));
+      await waitFor(() => {
+        expect(
+          screen.getByTestId("tiptap-perc-template-empty-text"),
+        ).toBeTruthy();
+      });
+      fireEvent.change(screen.getByTestId("tiptap-perc-template-text-text"), {
+        target: { value: "Manual" },
+      });
+      fireEvent.click(screen.getByTestId("tiptap-perc-apply-text"));
+      const html = editor.getHTML();
+      expect(html).toContain('inlinetype="rxvariant"');
+      expect(html).toContain('sys_dependentid="77"');
+      expect(html).not.toContain("sys_dependentvariantid");
+    } finally {
+      vi.restoreAllMocks();
+      editor.destroy();
+    }
+  });
+
+  it("loads global variables from REST in standalone SPA mode (#8203)", async () => {
+    const holder = window as unknown as Record<string, unknown>;
+    const previous = holder["PercGlobalVariablesData"];
+    delete holder["PercGlobalVariablesData"];
+    vi.spyOn(global, "fetch").mockImplementation((input: Parameters<typeof fetch>[0]) => {
+      const url = String(input ?? "");
+      if (url.includes("metadatamanagement/metadata/")) {
+        return Promise.resolve(
+          new Response(
+            JSON.stringify({
+              metaData: {
+                key: "percglobalvariables",
+                data: JSON.stringify({
+                  company_name: "Acme REST",
+                  site_tagline: "Hello REST",
+                }),
+              },
+            }),
+            { status: 200, headers: { "Content-Type": "application/json" } },
+          ),
+        );
+      }
+      return Promise.reject(new Error(`unexpected fetch: ${url}`));
+    });
+    const editor = makeEditor();
+    try {
+      render(<TipTapPercussionBar editor={editor} name="text" />);
+      fireEvent.click(screen.getByTestId("tiptap-perc-global-variable-text"));
+      // REST table renders a select once loaded (no window table present).
+      await waitFor(() => {
+        const picker = screen.getByTestId("tiptap-perc-variable-name-text");
+        expect(picker.tagName.toLowerCase()).toBe("select");
+      });
+      const picker = screen.getByTestId(
+        "tiptap-perc-variable-name-text",
+      ) as HTMLSelectElement;
+      expect(picker.options.length).toBe(2);
+      fireEvent.change(picker, { target: { value: "site_tagline" } });
+      fireEvent.click(screen.getByTestId("tiptap-perc-apply-text"));
+      expect(editor.getHTML()).toContain(
+        '<span class="perc-global-variable-marker" title="site_tagline">Hello REST</span>',
+      );
+    } finally {
+      vi.restoreAllMocks();
+      if (previous === undefined) {
+        delete holder["PercGlobalVariablesData"];
+      } else {
+        holder["PercGlobalVariablesData"] = previous;
+      }
+      editor.destroy();
+    }
+  });
+
+  it("shows an explicit error when REST global variables fail (#8203)", async () => {
+    const holder = window as unknown as Record<string, unknown>;
+    const previous = holder["PercGlobalVariablesData"];
+    delete holder["PercGlobalVariablesData"];
+    vi.spyOn(global, "fetch").mockImplementation(() =>
+      Promise.resolve(
+        new Response("boom", {
+          status: 500,
+          headers: { "Content-Type": "text/plain" },
+        }),
+      ),
+    );
+    const editor = makeEditor();
+    try {
+      render(<TipTapPercussionBar editor={editor} name="text" />);
+      fireEvent.click(screen.getByTestId("tiptap-perc-global-variable-text"));
+      await waitFor(() => {
+        expect(
+          screen.getByTestId("tiptap-perc-variable-error-text"),
+        ).toBeTruthy();
+      });
+      // Manual entry stays available so authoring is not blocked.
+      const input = screen.getByTestId(
+        "tiptap-perc-variable-name-text",
+      ) as HTMLInputElement;
+      expect(input.tagName.toLowerCase()).toBe("input");
+      fireEvent.change(input, { target: { value: "company_name" } });
+      fireEvent.click(screen.getByTestId("tiptap-perc-apply-text"));
+      expect(editor.getHTML()).toContain(
+        '<span class="perc-global-variable-marker" title="company_name">',
+      );
+    } finally {
+      vi.restoreAllMocks();
+      if (previous === undefined) {
+        delete holder["PercGlobalVariablesData"];
+      } else {
+        holder["PercGlobalVariablesData"] = previous;
+      }
+      editor.destroy();
+    }
+  });
+
+  it("shows an explicit error when the snippet template list fails (#8203)", async () => {
+    vi.spyOn(global, "fetch").mockImplementation((input: Parameters<typeof fetch>[0]) => {
+      const url = String(input ?? "");
+      if (url.includes("renderlink/preview/")) {
+        return Promise.resolve(
+          new Response(
+            JSON.stringify({
+              InlineRenderLink: {
+                sys_dependentid: 77,
+                url: "/Sites/About",
+                title: "About us",
+              },
+            }),
+            { status: 200, headers: { "Content-Type": "application/json" } },
+          ),
+        );
+      }
+      if (url.includes("actions/find/templates/")) {
+        return Promise.resolve(
+          new Response("boom", {
+            status: 500,
+            headers: { "Content-Type": "text/plain" },
+          }),
+        );
+      }
+      return Promise.resolve(
+        new Response(
+          JSON.stringify({
+            PathItem: [
+              { id: "77", name: "About", path: "/Sites/About", type: "page" },
+            ],
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        ),
+      );
+    });
+    const editor = makeEditor();
+    try {
+      render(<TipTapPercussionBar editor={editor} name="text" />);
+      fireEvent.click(screen.getByTestId("tiptap-perc-inline-template-text"));
+      fireEvent.click(screen.getByTestId("tiptap-perc-template-browse-text"));
+      await waitFor(() => {
+        expect(
+          screen.getAllByTestId("tiptap-content-picker-row-text"),
+        ).toHaveLength(1);
+      });
+      fireEvent.click(
+        screen.getAllByTestId("tiptap-content-picker-row-text")[0],
+      );
+      fireEvent.click(screen.getByTestId("tiptap-content-picker-use-text"));
+      await waitFor(() => {
+        expect(
+          screen.getByTestId("tiptap-perc-template-list-error-text"),
+        ).toBeTruthy();
+      });
+      // The managed pick is kept, but no variant id is claimed.
+      fireEvent.change(screen.getByTestId("tiptap-perc-template-text-text"), {
+        target: { value: "About" },
+      });
+      fireEvent.click(screen.getByTestId("tiptap-perc-apply-text"));
+      const html = editor.getHTML();
+      expect(html).toContain('inlinetype="rxvariant"');
+      expect(html).toContain('sys_dependentid="77"');
+      expect(html).not.toContain("sys_dependentvariantid");
+    } finally {
+      vi.restoreAllMocks();
+      editor.destroy();
+    }
+  });
+
+  it("clears the managed reference when the template path is edited manually (#8203)", async () => {    vi.spyOn(global, "fetch").mockImplementation((input: Parameters<typeof fetch>[0]) => {
+      const url = String(input ?? "");
+      if (url.includes("renderlink/preview/")) {
+        return Promise.resolve(
+          new Response(
+            JSON.stringify({
+              InlineRenderLink: {
+                sys_dependentid: 77,
+                sys_dependentvariantid: 512,
+                url: "/Sites/About",
+                title: "About us",
+              },
+            }),
+            { status: 200, headers: { "Content-Type": "application/json" } },
+          ),
+        );
+      }
+      if (url.includes("actions/find/templates/")) {
+        return Promise.resolve(
+          new Response(
+            JSON.stringify({
+              ActionMenuList: [
+                {
+                  id: 9,
+                  name: "PromoSnippet",
+                  label: "Promo snippet",
+                  sortRank: 1,
+                  menuType: "MENUITEM",
+                  parameters: [{ name: "sys_template", value: "512" }],
+                },
+              ],
+            }),
+            { status: 200, headers: { "Content-Type": "application/json" } },
+          ),
+        );
+      }
+      return Promise.resolve(
+        new Response(
+          JSON.stringify({
+            PathItem: [
+              { id: "77", name: "About", path: "/Sites/About", type: "page" },
+            ],
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        ),
+      );
+    });
+    const editor = makeEditor();
+    try {
+      render(<TipTapPercussionBar editor={editor} name="text" />);
+      fireEvent.click(screen.getByTestId("tiptap-perc-inline-template-text"));
+      fireEvent.click(screen.getByTestId("tiptap-perc-template-browse-text"));
+      await waitFor(() => {
+        expect(
+          screen.getAllByTestId("tiptap-content-picker-row-text"),
+        ).toHaveLength(1);
+      });
+      fireEvent.click(
+        screen.getAllByTestId("tiptap-content-picker-row-text")[0],
+      );
+      fireEvent.click(screen.getByTestId("tiptap-content-picker-use-text"));
+      await waitFor(() => {
+        expect(
+          screen.getByTestId("tiptap-perc-template-select-text"),
+        ).toBeTruthy();
+      });
+      // Manual edits after a pick revert to a manual template: the managed
+      // reference only applies to the picked address.
+      fireEvent.change(screen.getByTestId("tiptap-perc-template-path-text"), {
+        target: { value: "/Sites/Other" },
+      });
+      expect(
+        screen.queryByTestId("tiptap-perc-template-select-text"),
+      ).toBeNull();
+      fireEvent.change(screen.getByTestId("tiptap-perc-template-text-text"), {
+        target: { value: "Other" },
+      });
+      fireEvent.click(screen.getByTestId("tiptap-perc-apply-text"));
+      const html = editor.getHTML();
+      expect(html).toContain('inlinetype="rxvariant"');
+      expect(html).not.toContain("sys_dependentid");
+      expect(html).not.toContain("sys_dependentvariantid");
+    } finally {
+      vi.restoreAllMocks();
+      editor.destroy();
+    }
+  });
+
+  it("drops a stale template list when the path is edited mid-load (#8203)", async () => {
+    let resolveTemplates!: (response: Response) => void;
+    vi.spyOn(global, "fetch").mockImplementation((input: Parameters<typeof fetch>[0]) => {
+      const url = String(input ?? "");
+      if (url.includes("renderlink/preview/")) {
+        return Promise.resolve(
+          new Response(
+            JSON.stringify({
+              InlineRenderLink: {
+                sys_dependentid: 77,
+                sys_dependentvariantid: 512,
+                url: "/Sites/About",
+                title: "About us",
+              },
+            }),
+            { status: 200, headers: { "Content-Type": "application/json" } },
+          ),
+        );
+      }
+      if (url.includes("actions/find/templates/")) {
+        return new Promise<Response>((resolve) => {
+          resolveTemplates = resolve;
+        });
+      }
+      return Promise.resolve(
+        new Response(
+          JSON.stringify({
+            PathItem: [
+              { id: "77", name: "About", path: "/Sites/About", type: "page" },
+            ],
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        ),
+      );
+    });
+    const editor = makeEditor();
+    try {
+      render(<TipTapPercussionBar editor={editor} name="text" />);
+      fireEvent.click(screen.getByTestId("tiptap-perc-inline-template-text"));
+      fireEvent.click(screen.getByTestId("tiptap-perc-template-browse-text"));
+      await waitFor(() => {
+        expect(
+          screen.getAllByTestId("tiptap-content-picker-row-text"),
+        ).toHaveLength(1);
+      });
+      fireEvent.click(
+        screen.getAllByTestId("tiptap-content-picker-row-text")[0],
+      );
+      fireEvent.click(screen.getByTestId("tiptap-content-picker-use-text"));
+      // Template list still in flight: edit the path before it resolves.
+      await waitFor(() => {
+        expect(
+          screen.getByTestId("tiptap-perc-template-loading-text"),
+        ).toBeTruthy();
+      });
+      fireEvent.change(screen.getByTestId("tiptap-perc-template-path-text"), {
+        target: { value: "/Sites/Other" },
+      });
+      resolveTemplates(
+        new Response(
+          JSON.stringify({
+            ActionMenuList: [
+              {
+                id: 9,
+                name: "PromoSnippet",
+                label: "Promo snippet",
+                sortRank: 1,
+                menuType: "MENUITEM",
+                parameters: [{ name: "sys_template", value: "512" }],
+              },
+            ],
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        ),
+      );
+      // The stale list is discarded: no select appears, no variant id leaks.
+      await waitFor(() => {
+        expect(
+          screen.queryByTestId("tiptap-perc-template-select-text"),
+        ).toBeNull();
+      });
+      fireEvent.change(screen.getByTestId("tiptap-perc-template-text-text"), {
+        target: { value: "Other" },
+      });
+      fireEvent.click(screen.getByTestId("tiptap-perc-apply-text"));
+      const html = editor.getHTML();
+      expect(html).toContain('inlinetype="rxvariant"');
+      expect(html).toContain('href="/Sites/Other"');
+      expect(html).not.toContain("sys_dependentid");
+      expect(html).not.toContain("sys_dependentvariantid");
+    } finally {
+      vi.restoreAllMocks();
+      editor.destroy();
+    }
+  });
 });
