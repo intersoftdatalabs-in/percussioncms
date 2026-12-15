@@ -326,10 +326,15 @@ public class ApiUtils {
   /**
    * Converts an ObjectTypeEnum to a PSTypeEnum.
    *
-   * @param type the rest compatible ObjectTypeEnum, never {@code null}
-   * @return the corresponding PSTypeEnum
+   * @param type the rest compatible ObjectTypeEnum; {@code null} means no filter (all object
+   *     types), which {@link IPSSecurityDesignWs#getVisibilityByCommunity} supports (#8245: the
+   *     Developer navigator omits the filter)
+   * @return the corresponding PSTypeEnum, or {@code null} when no filter was supplied
    */
   public static PSTypeEnum convertObjectTypeEnum(ObjectTypeEnum type) {
+    if (type == null) {
+      return null;
+    }
     return PSTypeEnum.valueOf(type.name());
   }
 
