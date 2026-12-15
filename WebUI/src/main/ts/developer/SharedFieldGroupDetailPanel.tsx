@@ -45,6 +45,7 @@ import {
 import type {
   ContentTypeChoiceCatalog,
   ContentTypeControlProperty,
+  SharedFieldControlProperties,
   SharedFieldGroupDetail,
   SharedFieldUsage,
 } from "../api/developer/types";
@@ -141,6 +142,24 @@ function writeFallback(
     return DEV_MSG.SF_INVALID_FIELD_NAME;
   }
   return fallback;
+}
+
+/** Map a choice-catalog payload error code to its user-facing message. */
+function choicePayloadErrorMessage(catalog: ContentTypeChoiceCatalog | null): string | null {
+  const payloadErr = choiceCatalogPayloadError(catalog);
+  if (payloadErr === "local-entries") {
+    return DEV_MSG.CT_CHOICES_INVALID_LOCAL;
+  }
+  if (payloadErr === "global-id") {
+    return DEV_MSG.CT_CHOICES_INVALID_GLOBAL;
+  }
+  if (payloadErr === "lookup-href") {
+    return DEV_MSG.CT_CHOICES_INVALID_LOOKUP;
+  }
+  if (payloadErr === "table") {
+    return DEV_MSG.CT_CHOICES_INVALID_TABLE;
+  }
+  return null;
 }
 
 export function SharedFieldGroupDetailPanel({
@@ -388,31 +407,114 @@ export function SharedFieldGroupDetailPanel({
     setNotice(DEV_MSG.LOCK_EDIT_DISCARDED_LOCAL);
   }
 
-  async function handleSave(): Promise<void> {
-    if (isNew) {
-      if (!canSave || inflight.current) return;
-    } else {
-      if (busy || !heldLock || !anyDirty || inflight.current) return;
-      if (dirty && !isSharedFieldGroupWriteReady({ name: groupName, filename })) return;
+  function validateChoiceCatalog(): boolean {
+    const message = choicePayloadErrorMessage(choiceCatalog);
+    if (message) {
+      setError(message);
+      return false;
     }
-    if (!isNew && (controlPropsDirty || choicesDirty) && choicesDirty) {
-      const payloadErr = choiceCatalogPayloadError(choiceCatalog);
-      if (payloadErr === "local-entries") {
-        setError(DEV_MSG.CT_CHOICES_INVALID_LOCAL);
-        return;
-      }
-      if (payloadErr === "global-id") {
-        setError(DEV_MSG.CT_CHOICES_INVALID_GLOBAL);
-        return;
-      }
-      if (payloadErr === "lookup-href") {
-        setError(DEV_MSG.CT_CHOICES_INVALID_LOOKUP);
-        return;
-      }
-      if (payloadErr === "table") {
-        setError(DEV_MSG.CT_CHOICES_INVALID_TABLE);
-        return;
-      }
+    return true;
+  }
+
+  function applySavedControlProperties(saved: SharedFieldControlProperties): void {
+    const nextProps = cloneControlProperties(saved.properties);
+    setControlProps(nextProps);
+    setControlPropsInitial(cloneControlProperties(nextProps));
+    const nextChoices = cloneChoiceCatalog(saved.choices ?? choiceCatalog);
+    setChoiceCatalog(nextChoices);
+    setChoiceCatalogInitial(cloneChoiceCatalog(nextChoices));
+    setControlName(saved.control || null);
+  }
+
+  function savePreconditionsMet(): boolean {
+    if (isNew) {
+      return canSave && !inflight.current;
+    }
+    if (busy || !heldLock || !anyDirty || inflight.current) {
+      return false;
+    }
+    return !dirty || isSharedFieldGroupWriteReady({ name: groupName, filename });
+  }
+
+  // Persist edited field rules before a possible group rename so the PUT
+  // still targets the existing group name, then reload from the new name.
+  async function persistGroupEdits(wasNew: boolean): Promise<string> {
+    const currentKey = writeKey;
+    if (!wasNew && currentKey && fieldRulesDirty) {
+      await fieldRulesRef.current?.save();
+    }
+    if (!wasNew && currentKey && !dirty) {
+      return currentKey;
+    }
+    const saved =
+      wasNew || !currentKey
+        ? await createSharedFieldGroup(writeBody())
+        : await updateSharedFieldGroup(currentKey, writeBody());
+    applyDetail(saved);
+    const savedName = saved.name || normalizeGroupName(groupName);
+    setPathKey(savedName);
+    setGroupName(savedName);
+    setFilename(saved.filename || filename);
+    onSaved?.(saved);
+    return savedName;
+  }
+
+  async function persistControlProperties(
+    wasNew: boolean,
+    activeKey: string,
+  ): Promise<void> {
+    if (wasNew || !activeKey || !selectedFieldName) {
+      return;
+    }
+    if (!controlPropsDirty && !choicesDirty) {
+      return;
+    }
+    const body: {
+      properties: ReturnType<typeof toControlPropertyPayload>;
+      choices?: ContentTypeChoiceCatalog;
+    } = { properties: toControlPropertyPayload(controlProps) };
+    if (choicesDirty) {
+      body.choices = toChoiceCatalogPayload(choiceCatalog);
+    }
+    const savedCtrl = await replaceSharedFieldControlProperties(
+      activeKey,
+      selectedFieldName,
+      body,
+    );
+    applySavedControlProperties(savedCtrl);
+  }
+
+  function applySaveOutcome(wasNew: boolean): void {
+    if (wasNew) {
+      setNotice(DEV_MSG.SF_SAVED);
+      return;
+    }
+    const savedAt = new Date().toISOString();
+    setHeldLock(false);
+    setLockConflict(null);
+    setLockInfo((prev) => ({ ...(prev ?? {}), lastSaveTime: savedAt }));
+    setNotice(DEV_MSG.LOCK_SAVED_LOCAL);
+  }
+
+  function applySaveError(err: unknown, wasNew: boolean): void {
+    if (!wasNew && isApiError(err) && err.status === 409) {
+      setHeldLock(false);
+      setLockInfo(null);
+      setLockConflict({ locker: extractLockLocker(err) });
+    }
+    const fallback =
+      isApiError(err) && err.status === 409 && wasNew
+        ? DEV_MSG.SF_DUPLICATE
+        : DEV_MSG.SF_SAVE_ERROR;
+    setError(panelErrMsg(err, fallback));
+  }
+
+  async function handleSave(): Promise<void> {
+    if (!savePreconditionsMet()) {
+      return;
+    }
+    if (!isNew && choicesDirty && !validateChoiceCatalog()) {
+      return;
     }
     inflight.current = true;
     setBusy(true);
@@ -420,66 +522,11 @@ export function SharedFieldGroupDetailPanel({
     setNotice(null);
     try {
       const wasNew = isNew;
-      let activeKey = writeKey;
-      // Persist edited field rules before a possible group rename so the PUT
-      // still targets the existing group name, then reload from the new name.
-      if (!wasNew && activeKey && fieldRulesDirty) {
-        await fieldRulesRef.current?.save();
-      }
-      if (wasNew || !writeKey || dirty) {
-        const saved =
-          wasNew || !writeKey
-            ? await createSharedFieldGroup(writeBody())
-            : await updateSharedFieldGroup(writeKey, writeBody());
-        applyDetail(saved);
-        const savedName = saved.name || normalizeGroupName(groupName);
-        activeKey = savedName;
-        setPathKey(savedName);
-        setGroupName(savedName);
-        setFilename(saved.filename || filename);
-        onSaved?.(saved);
-      }
-      if (!wasNew && activeKey && selectedFieldName && (controlPropsDirty || choicesDirty)) {
-        const body: {
-          properties: ReturnType<typeof toControlPropertyPayload>;
-          choices?: ContentTypeChoiceCatalog;
-        } = { properties: toControlPropertyPayload(controlProps) };
-        if (choicesDirty) {
-          body.choices = toChoiceCatalogPayload(choiceCatalog);
-        }
-        const savedCtrl = await replaceSharedFieldControlProperties(
-          activeKey,
-          selectedFieldName,
-          body,
-        );
-        const nextProps = cloneControlProperties(savedCtrl.properties);
-        setControlProps(nextProps);
-        setControlPropsInitial(cloneControlProperties(nextProps));
-        const nextChoices = cloneChoiceCatalog(savedCtrl.choices ?? choiceCatalog);
-        setChoiceCatalog(nextChoices);
-        setChoiceCatalogInitial(cloneChoiceCatalog(nextChoices));
-        setControlName(savedCtrl.control || null);
-      }
-      if (wasNew) {
-        setNotice(DEV_MSG.SF_SAVED);
-      } else {
-        const savedAt = new Date().toISOString();
-        setHeldLock(false);
-        setLockConflict(null);
-        setLockInfo((prev) => ({ ...(prev ?? {}), lastSaveTime: savedAt }));
-        setNotice(DEV_MSG.LOCK_SAVED_LOCAL);
-      }
+      const activeKey = await persistGroupEdits(wasNew);
+      await persistControlProperties(wasNew, activeKey);
+      applySaveOutcome(wasNew);
     } catch (err: unknown) {
-      if (!isNew && isApiError(err) && err.status === 409) {
-        setHeldLock(false);
-        setLockInfo(null);
-        setLockConflict({ locker: extractLockLocker(err) });
-      }
-      const fallback =
-        isApiError(err) && err.status === 409 && isNew
-          ? DEV_MSG.SF_DUPLICATE
-          : DEV_MSG.SF_SAVE_ERROR;
-      setError(panelErrMsg(err, fallback));
+      applySaveError(err, isNew);
     } finally {
       inflight.current = false;
       setBusy(false);
@@ -534,24 +581,8 @@ export function SharedFieldGroupDetailPanel({
 
   async function handleSaveControlProperties(): Promise<void> {
     if (!canSaveControl || inflight.current || !writeKey || !selectedFieldName) return;
-    if (choicesDirty) {
-      const payloadErr = choiceCatalogPayloadError(choiceCatalog);
-      if (payloadErr === "local-entries") {
-        setError(DEV_MSG.CT_CHOICES_INVALID_LOCAL);
-        return;
-      }
-      if (payloadErr === "global-id") {
-        setError(DEV_MSG.CT_CHOICES_INVALID_GLOBAL);
-        return;
-      }
-      if (payloadErr === "lookup-href") {
-        setError(DEV_MSG.CT_CHOICES_INVALID_LOOKUP);
-        return;
-      }
-      if (payloadErr === "table") {
-        setError(DEV_MSG.CT_CHOICES_INVALID_TABLE);
-        return;
-      }
+    if (choicesDirty && !validateChoiceCatalog()) {
+      return;
     }
     inflight.current = true;
     setBusy(true);
@@ -570,13 +601,7 @@ export function SharedFieldGroupDetailPanel({
         selectedFieldName,
         body,
       );
-      const nextProps = cloneControlProperties(saved.properties);
-      setControlProps(nextProps);
-      setControlPropsInitial(cloneControlProperties(nextProps));
-      const nextChoices = cloneChoiceCatalog(saved.choices ?? choiceCatalog);
-      setChoiceCatalog(nextChoices);
-      setChoiceCatalogInitial(cloneChoiceCatalog(nextChoices));
-      setControlName(saved.control || null);
+      applySavedControlProperties(saved);
       const savedAt = new Date().toISOString();
       setLockInfo((prev) => ({ ...(prev ?? {}), lastSaveTime: savedAt }));
       setNotice(DEV_MSG.SF_CONTROL_PROPS_SAVED);
