@@ -124,6 +124,13 @@ run directories, then run `systemctl daemon-reload` / `enable`.
 There is **no** `--dry-run` installer flag. Offline review of the template + scripts is
 the supported dry-run path (see checklist below).
 
+The QA automation systemd container soak (`perc-devctl qa-service-lifecycle --product dts`
+in the source tree) drives real in-container `systemctl enable/start/stop/restart/status`
++ `journalctl`, checks the shipped `Deployment/Server/` role script + `dts-tomcat.service.in`
+layout, verifies `TimeoutStartSec=1800` plus a controlled slow start, and exercises
+`--initd` only, uninstall + no-leftover checks, and init.d → systemd migration. Bare-metal
+SELinux/AppArmor policy validation remains release validation.
+
 ## Dry-run install checklist (no live root)
 
 1. **Confirm artifacts ship** at the DTS product surface / `Deployment/Server/` layout

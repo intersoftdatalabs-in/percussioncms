@@ -28,6 +28,7 @@
  */
 
 const { test, expect } = require("@playwright/test");
+const fs = require("fs");
 const { loginAsAdmin, loginAsEditor, BASE_URL } = require("./helpers/auth");
 
 function adminToolsUrl() {
@@ -115,5 +116,82 @@ test.describe("Admin Security Audit Log @security-audit-log @admin", () => {
       timeout: 15_000,
     });
     await expect(page.getByTestId("perc-admin-shell")).toHaveCount(0);
+  });
+
+  test("Admin can export the filtered log as CSV (#8208)", async ({ page }) => {
+    const consoleErrors = [];
+    page.on("pageerror", (err) => {
+      consoleErrors.push(String(err));
+    });
+    page.on("console", (msg) => {
+      if (msg.type() === "error") {
+        consoleErrors.push(msg.text());
+      }
+    });
+
+    await loginAsAdmin(page);
+    await openSecurityAuditLog(page);
+
+    await expect(page.getByTestId("audit-export-csv")).toBeVisible();
+    await expect(page.getByTestId("audit-export-json")).toBeVisible();
+
+    await page.getByTestId("audit-filter-module").fill("AUTH");
+    await page.getByTestId("audit-filter-apply").click();
+    await expect(page.locator("[data-testid^='audit-log-row-']").first()).toBeVisible({
+      timeout: 20_000,
+    });
+
+    const csvDownload = page.waitForEvent("download", { timeout: 30_000 });
+    await page.getByTestId("audit-export-csv").click();
+    const csv = await csvDownload;
+    expect(csv.suggestedFilename()).toMatch(/\.csv$/i);
+    const csvPath = await csv.path();
+    expect(csvPath).toBeTruthy();
+    const csvBody = fs.readFileSync(csvPath, "utf8").replace(/\r\n/g, "\n");
+    const header = csvBody.split("\n")[0];
+    expect(header).toContain("auditId");
+    expect(header).toContain("eventType");
+    // AUTH filter must carry into the export payload.
+    expect(csvBody).toContain("AUTH");
+    await expect(page.getByTestId("audit-export-error")).toHaveCount(0);
+
+    expect(consoleErrors).toEqual([]);
+  });
+
+  test("Admin can export the filtered log as JSON (#8208)", async ({ page }) => {
+    const consoleErrors = [];
+    page.on("pageerror", (err) => {
+      consoleErrors.push(String(err));
+    });
+    page.on("console", (msg) => {
+      if (msg.type() === "error") {
+        consoleErrors.push(msg.text());
+      }
+    });
+
+    await loginAsAdmin(page);
+    await openSecurityAuditLog(page);
+
+    await page.getByTestId("audit-filter-module").fill("AUTH");
+    await page.getByTestId("audit-filter-apply").click();
+    await expect(page.locator("[data-testid^='audit-log-row-']").first()).toBeVisible({
+      timeout: 20_000,
+    });
+
+    const jsonDownload = page.waitForEvent("download", { timeout: 30_000 });
+    await page.getByTestId("audit-export-json").click();
+    const json = await jsonDownload;
+    expect(json.suggestedFilename()).toMatch(/\.json$/i);
+    const jsonPath = await json.path();
+    expect(jsonPath).toBeTruthy();
+    const parsed = JSON.parse(fs.readFileSync(jsonPath, "utf8"));
+    expect(Array.isArray(parsed)).toBe(true);
+    expect(parsed.length).toBeGreaterThan(0);
+    for (const row of parsed) {
+      expect(String(row.moduleCode || "")).toContain("AUTH");
+    }
+    await expect(page.getByTestId("audit-export-error")).toHaveCount(0);
+
+    expect(consoleErrors).toEqual([]);
   });
 });

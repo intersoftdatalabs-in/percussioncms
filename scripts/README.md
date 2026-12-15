@@ -20,7 +20,10 @@ Linux-only user+mount namespace exercise of `install-jetty-service.sh` and
 `PATH`. Proves systemd install (unit `TimeoutStartSec=1800`, enable, no
 chkconfig, no `systemctl start`), `--initd` only, uninstall with no leftover
 unit or SysV links, and init.d → uninstall → systemd reinstall. Refuses host
-uid 0. This is **not** a customer-host `journalctl` sign-off.
+uid 0. This is **not** a customer-host `journalctl` sign-off; the real
+in-container `systemctl`/`journalctl` soak is
+`python docker/scripts/perc-devctl.py qa-service-lifecycle --product cms|dts`
+(GH-1989).
 
 ```bash
 bash scripts/linux-service-namespace-soak.sh cms <installRoot> <evidenceDir>

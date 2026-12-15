@@ -121,8 +121,12 @@ the supported dry-run path (see checklist below).
 CI also runs a **user-namespace soak** (`scripts/linux-service-namespace-soak.sh`) that
 executes this installer against private `/etc`, `/run`, and `/var` mounts and a fake
 `systemctl`. That proves install / `--initd` / uninstall / init.d→systemd migration and
-that the rendered unit keeps `TimeoutStartSec=1800`. It does **not** replace a real
-host `systemctl start` + `journalctl` sign-off, and it does not remove init.d.
+that the rendered unit keeps `TimeoutStartSec=1800`. The QA automation systemd container
+soak (`perc-devctl qa-service-lifecycle --product cms` in the source tree) additionally
+drives real in-container `systemctl enable/start/stop/restart/status` + `journalctl`,
+checks the shipped `jetty/service/` layout, verifies `TimeoutStartUSec` and a controlled
+slow start, and repeats `--initd` only + uninstall + migration. Neither soak removes
+init.d; bare-metal SELinux/AppArmor policy validation remains release validation.
 
 ## Dry-run install checklist (no live root)
 

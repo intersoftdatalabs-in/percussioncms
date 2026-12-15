@@ -22,6 +22,17 @@
         <ant-installer>${assembly-directory}/rxconfig/Installer</ant-installer>
         <assembly-directory>${basedir}/target/classes/distribution</assembly-directory>
         <tomcat-directory>${basedir}/target/tomcat</tomcat-directory>
+        <!-- #8198: no DTS deliverymanager (ps_manager) credential literal is committed.
+             The Cargo tomcat-users.xml template filters this property at build time.
+             Supply the SHA-1 hex digest of the password to present over HTTP BASIC via
+             -Ddts.deliverymanager.password.digest=<sha1-hex> or the env var
+             DTS_DELIVERY_PASSWORD_DIGEST. Empty (default) leaves the ps_manager slot in
+             tomcat-users.xml unable to authenticate until an operator/QA seeds a digest
+             (qa-seed-widget-fixtures) or rebuilds with the property set. The shipped
+             tomcat11x realm hashes presented credentials with SHA (see server.xml
+             MessageDigestCredentialHandler), so this property takes a SHA-1 hex digest,
+             never plaintext. -->
+        <dts.deliverymanager.password.digest/>
     </properties>
     <dependencyManagement>
         <dependencies>
@@ -517,6 +528,32 @@
         <finalName>delivery-tier-distribution</finalName>
         <plugins>
             <plugin>
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-resources-plugin</artifactId>
+                <executions>
+                    <execution>
+                        <id>filter-cargo-tomcat-users</id>
+                        <phase>generate-resources</phase>
+                        <goals>
+                            <goal>copy-resources</goal>
+                        </goals>
+                        <configuration>
+                            <outputDirectory>${project.build.directory}/generated-config</outputDirectory>
+                            <overwrite>true</overwrite>
+                            <resources>
+                                <resource>
+                                    <directory>${project.basedir}/src/main/tomcat11/conf</directory>
+                                    <includes>
+                                        <include>tomcat-users.xml</include>
+                                    </includes>
+                                    <filtering>true</filtering>
+                                </resource>
+                            </resources>
+                        </configuration>
+                    </execution>
+                </executions>
+            </plugin>
+            <plugin>
                 <groupId>org.codehaus.mojo</groupId>
                 <artifactId>keytool-maven-plugin</artifactId>
                 <version>2.0.2</version>
@@ -710,6 +747,13 @@
                                 <todir>conf</todir>
                             </configfile>
                             <configfile>
+                                <!-- #8198: filtered at build time from src/main/tomcat11/conf/tomcat-users.xml
+                                     so the ps_manager digest comes from dts.deliverymanager.password.digest
+                                     (or DTS_DELIVERY_PASSWORD_DIGEST), never a committed secret. -->
+                                <file>${project.build.directory}/generated-config/tomcat-users.xml</file>
+                                <todir>conf</todir>
+                            </configfile>
+                            <configfile>
                                 <file>${project.basedir}/src/main/tomcat11/conf/log4j2-tomcat.xml</file>
                                 <todir>log4j2/conf</todir>
                             </configfile>
@@ -747,24 +791,7 @@
 								-Xverify:none -Djava.awt.headless=true</cargo.jvmargs>
                             <cargo.servlet.port>9980</cargo.servlet.port>
                         </properties>
-                        <!-- #6939: cargo writes <users> verbatim into conf/tomcat-users.xml,
-                             but the shipped server.xml authenticates the UserDatabaseRealm
-                             through MessageDigestCredentialHandler algorithm="SHA", which
-                             compares SHA-1 hex digests. The stored value must therefore be
-                             the SHA-1 hex of the documented default deliverymanager secret
-                             (sha1("f2c57870308dc87f432e5912d4de6f8e322721ba")), so the
-                             documented credential authenticates out of the box with no
-                             reseeding. The jetty9x profile below keeps its own Jetty
-                             HashLoginService realm and is intentionally untouched. -->
-                        <users>
-                            <user>
-                                <name>ps_manager</name>
-                                <password>7ebd74be76776f88c1bbdf8af8aada190dc3f204</password>
-                                <roles>
-                                    <role>deliverymanager</role>
-                                </roles>
-                            </user>
-                        </users>
+
                     </configuration>
                     <deployables>
                         <deployable>
@@ -1117,6 +1144,7 @@
                                   ${http.port}=9980 (perc-catalina.properties) is what customers get.
                                 -->
                                 <copy failonerror="true" file="${project.basedir}/src/main/tomcat11/conf/server.xml" overwrite="true" tofile="${assembly-directory}/Deployment/Server/conf/server.xml"/>
+                                <copy failonerror="true" file="${project.build.directory}/generated-config/tomcat-users.xml" overwrite="true" tofile="${assembly-directory}/Deployment/Server/conf/tomcat-users.xml"/>
                                 <copy failonerror="true" file="${project.basedir}/src/main/tomcat11/conf/catalina.properties" overwrite="true" tofile="${assembly-directory}/Deployment/Server/conf/catalina.properties"/>
                                 <copy failonerror="true" file="${project.basedir}/src/main/conf/perc/perc-catalina.properties" overwrite="true" tofile="${assembly-directory}/Deployment/Server/conf/perc/perc-catalina.properties"/>
                                 <available file="${assembly-directory}/Deployment/Server/conf/server.xml" property="assembly.has.server.xml"/>
@@ -1182,6 +1210,17 @@
         </plugins>
     </build>
     <profiles>
+        <profile>
+            <id>dts-deliverymanager-password-env</id>
+            <activation>
+                <property>
+                    <name>env.DTS_DELIVERY_PASSWORD_DIGEST</name>
+                </property>
+            </activation>
+            <properties>
+                <dts.deliverymanager.password.digest>${env.DTS_DELIVERY_PASSWORD_DIGEST}</dts.deliverymanager.password.digest>
+            </properties>
+        </profile>
         <profile>
             <id>jetty9x</id>
             <build>
@@ -1326,15 +1365,9 @@
                                         <todir>etc</todir>
                                     </configfile>
                                 </configfiles>
-                                <users>
-                                    <user>
-                                        <name>ps_manager</name>
-                                        <password>f2c57870308dc87f432e5912d4de6f8e322721ba</password>
-                                        <roles>
-                                            <role>deliverymanager</role>
-                                        </roles>
-                                    </user>
-                                </users>
+                                <!-- #8198: jetty9x authenticates through dts-realm.properties
+                                     (HashLoginService declared in dts-realm.xml); no Cargo <users>
+                                     password literal is committed. -->
                             </configuration>
                             <deployables>
                                 <deployable>

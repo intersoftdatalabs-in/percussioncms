@@ -46,4 +46,31 @@ describe("WelcomeWidget", () => {
     render(<WelcomeWidget userName="Admin" />);
     expect(screen.getByText("स्वागत")).toBeDefined();
   });
+
+  it("points quick links at live SPA routes, not retired hosts (issue #8174)", () => {
+    const { container } = render(<WelcomeWidget userName="Admin" />);
+    const hrefs = Array.from(container.querySelectorAll("a")).map((a) =>
+      a.getAttribute("href"),
+    );
+    // Retired legacy hosts must not be linked.
+    expect(hrefs).not.toContain("/cm/app/sitemanage");
+    expect(hrefs).not.toContain("/cm/app/webmgt");
+    // Site Management → modern Publishing entry; Web Management → Editor host (#8074).
+    expect(hrefs).toContain("/cm/app/spa.jsp?entry=publish");
+    expect(hrefs).toContain("/cm/app/spa.jsp?entry=editor");
+  });
+
+  it("prefixes SPA routes with the /Rhythmyx context when served under it", () => {
+    window.history.pushState({}, "", "/Rhythmyx/cm/app/spa.jsp?entry=home");
+    try {
+      const { container } = render(<WelcomeWidget userName="Admin" />);
+      const hrefs = Array.from(container.querySelectorAll("a")).map((a) =>
+        a.getAttribute("href"),
+      );
+      expect(hrefs).toContain("/Rhythmyx/cm/app/spa.jsp?entry=publish");
+      expect(hrefs).toContain("/Rhythmyx/cm/app/spa.jsp?entry=editor");
+    } finally {
+      window.history.pushState({}, "", "/");
+    }
+  });
 });

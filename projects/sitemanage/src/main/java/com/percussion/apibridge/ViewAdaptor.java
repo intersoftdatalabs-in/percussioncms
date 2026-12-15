@@ -4,6 +4,8 @@
 
 package com.percussion.apibridge;
 
+import static com.percussion.share.dao.PSFolderPathUtils.concatPath;
+
 import com.percussion.cms.PSCmsException;
 import com.percussion.cms.objectstore.PSSFields;
 import com.percussion.cms.objectstore.PSSearch;
@@ -637,7 +639,7 @@ public class ViewAdaptor implements IViewAdaptor {
       }
       return "sys_cxViews/" + page;
     }
-    return app + "/" + page;
+    return concatPath(app, page);
   }
 
   /** True when a classic application or resource name is a safe internal-request segment. */

@@ -22,13 +22,15 @@ import { message, MSG } from "../../i18n/message";
 import { actionButtonStyle, errorStyle } from "../home.styles";
 import { AssetWizard } from "./AssetWizard";
 import { BlogWizard } from "./BlogWizard";
+import { ContentWizard } from "./ContentWizard";
 import { PageWizard } from "./PageWizard";
 
-export type CreateKind = "page" | "asset" | "blog" | null;
+export type CreateKind = "page" | "asset" | "blog" | "content" | null;
 
 /**
- * Classic Add New → type chooser → page/asset/blog wizard.
- * Equal capability to CUI addwizard + type wizards (FR-001a).
+ * Classic Add New → type chooser → page/asset/blog/content-item wizard.
+ * Equal capability to CUI addwizard + type wizards (FR-001a); the
+ * content-item branch covers generic Rhythmyx types (gap G-08).
  */
 export function CreateWizard(): React.ReactElement {
   const [kind, setKind] = useState<CreateKind>(null);
@@ -76,6 +78,9 @@ export function CreateWizard(): React.ReactElement {
   if (kind === "blog") {
     return <BlogWizard onBack={() => setKind(null)} />;
   }
+  if (kind === "content") {
+    return <ContentWizard onBack={() => setKind(null)} />;
+  }
 
   return (
     <div data-testid="create-type-chooser">
@@ -105,6 +110,14 @@ export function CreateWizard(): React.ReactElement {
           onClick={() => setKind("blog")}
         >
           {message(MSG.CREATE_TYPE_BLOG)}
+        </button>
+        <button
+          type="button"
+          data-testid="create-choose-content"
+          style={actionButtonStyle("secondary")}
+          onClick={() => setKind("content")}
+        >
+          {message(MSG.CREATE_TYPE_CONTENT)}
         </button>
       </div>
     </div>

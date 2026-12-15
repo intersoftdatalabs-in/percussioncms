@@ -25638,6 +25638,18 @@ Osparade ändringar av '{1}' kan gå förlorade.</seg></tuv></tu>
       <tuv xml:lang="zh-cn"><seg>博客文章</seg></tuv>
       <tuv xml:lang="zh-tw"><seg>部落格文章</seg></tuv>
     <tuv xml:lang="ru"><seg>Сообщение в блоге</seg></tuv><tuv xml:lang="he"><seg>פוסט בבלוג</seg></tuv><tuv xml:lang="uk"><seg>Публікація в блозі</seg></tuv><tuv xml:lang="lou"><seg>Blog post</seg></tuv><tuv xml:lang="pl"><seg>Wpis na blogu</seg></tuv><tuv xml:lang="tr"><seg>Blog yazısı</seg></tuv><tuv xml:lang="nb"><seg>Blogginnlegg</seg></tuv><tuv xml:lang="sv"><seg>Blogginlägg</seg></tuv></tu>
+    <tu tuid="perc.ui.home.modern@Create Content Item">
+      <tuv xml:lang="en-us"><seg>Create Content Item</seg></tuv>
+    <tuv xml:lang="lou"><seg>Create Content Item</seg></tuv></tu>
+    <tu tuid="perc.ui.home.modern@Content Type">
+      <tuv xml:lang="en-us"><seg>Content Type</seg></tuv>
+    <tuv xml:lang="lou"><seg>Content Type</seg></tuv></tu>
+    <tu tuid="perc.ui.home.modern@Choose a content type and folder. The editor opens so you can finish and save.">
+      <tuv xml:lang="en-us"><seg>Choose a content type and folder. The editor opens so you can finish and save.</seg></tuv>
+    <tuv xml:lang="lou"><seg>Chwazi yon content type ak folder. Editor a louvri pou ou fini ak sov.</seg></tuv></tu>
+    <tu tuid="perc.ui.home.modern@No content types available">
+      <tuv xml:lang="en-us"><seg>No content types available</seg></tuv>
+    <tuv xml:lang="lou"><seg>Pa gen content type disponib</seg></tuv></tu>
     <tu tuid="perc.ui.home.modern@Back">
       <tuv xml:lang="en-us"><seg>Back</seg></tuv>
       <tuv xml:lang="ar"><seg>خلف</seg></tuv>
@@ -27754,6 +27766,18 @@ Osparade ändringar av '{1}' kan gå förlorade.</seg></tuv></tu>
     <tu tuid="perc.ui.dashboard.modern@Legacy dashboard">
       <tuv xml:lang="en-us"><seg>Legacy dashboard</seg></tuv>
     <tuv xml:lang="ar"><seg>لوحة القيادة القديمة</seg></tuv><tuv xml:lang="bn"><seg>উত্তরাধিকার ড্যাশবোর্ড</seg></tuv><tuv xml:lang="de"><seg>Legacy-Dashboard</seg></tuv><tuv xml:lang="es"><seg>Panel heredado</seg></tuv><tuv xml:lang="fr"><seg>Tableau de bord hérité</seg></tuv><tuv xml:lang="he"><seg>לוח מחוונים מדור קודם</seg></tuv><tuv xml:lang="hi"><seg>विरासत डैशबोर्ड</seg></tuv><tuv xml:lang="it"><seg>Cruscotto precedente</seg></tuv><tuv xml:lang="ja-jp"><seg>従来のダッシュボード</seg></tuv><tuv xml:lang="nl"><seg>Verouderd dashboard</seg></tuv><tuv xml:lang="pl"><seg>Starszy pulpit nawigacyjny</seg></tuv><tuv xml:lang="pt"><seg>Painel legado</seg></tuv><tuv xml:lang="ru"><seg>Устаревшая панель управления</seg></tuv><tuv xml:lang="sv"><seg>Äldre instrumentpanel</seg></tuv><tuv xml:lang="te"><seg>లెగసీ డాష్‌బోర్డ్</seg></tuv><tuv xml:lang="tr"><seg>Eski kontrol paneli</seg></tuv><tuv xml:lang="uk"><seg>Застаріла інформаційна панель</seg></tuv><tuv xml:lang="zh-cn"><seg>旧版仪表板</seg></tuv><tuv xml:lang="zh-tw"><seg>舊版儀表板</seg></tuv><tuv xml:lang="lou"><seg>Legacy dashboard</seg></tuv><tuv xml:lang="nb"><seg>Eldre dashbord</seg></tuv></tu>
+    <tu tuid="perc.ui.dashboard.modern@Could not add the gadget.">
+      <tuv xml:lang="en-us"><seg>Could not add the gadget.</seg></tuv>
+    <tuv xml:lang="lou"><seg>Pa t kapab ajoute gadget la.</seg></tuv></tu>
+    <tu tuid="perc.ui.dashboard.modern@Could not remove the gadget.">
+      <tuv xml:lang="en-us"><seg>Could not remove the gadget.</seg></tuv>
+    <tuv xml:lang="lou"><seg>Pa t kapab retire gadget la.</seg></tuv></tu>
+    <tu tuid="perc.ui.dashboard.modern@Could not save the gadget settings.">
+      <tuv xml:lang="en-us"><seg>Could not save the gadget settings.</seg></tuv>
+    <tuv xml:lang="lou"><seg>Pa t kapab sové réglaj gadget la.</seg></tuv></tu>
+    <tu tuid="perc.ui.dashboard.modern@Dismiss">
+      <tuv xml:lang="en-us"><seg>Dismiss</seg></tuv>
+    <tuv xml:lang="lou"><seg>Fèmen</seg></tuv></tu>
     <tu tuid="perc.ui.dashboard.modern@Loading SEO audit">
       <tuv xml:lang="en-us"><seg>Loading SEO audit</seg></tuv>
     <tuv xml:lang="ar"><seg>جارٍ تحميل تدقيق تحسين محركات البحث</seg></tuv><tuv xml:lang="bn"><seg>এসইও অডিট লোড হচ্ছে</seg></tuv><tuv xml:lang="de"><seg>SEO-Audit wird geladen</seg></tuv><tuv xml:lang="es"><seg>Cargando auditoría SEO</seg></tuv><tuv xml:lang="fr"><seg>Chargement de l'audit SEO</seg></tuv><tuv xml:lang="he"><seg>טוען ביקורת SEO</seg></tuv><tuv xml:lang="hi"><seg>SEO ऑडिट लोड हो रहा है</seg></tuv><tuv xml:lang="it"><seg>Caricamento dell'audit SEO</seg></tuv><tuv xml:lang="ja-jp"><seg>SEO監査を読み込み中</seg></tuv><tuv xml:lang="nl"><seg>SEO-audit laden</seg></tuv><tuv xml:lang="pl"><seg>Ładowanie audytu SEO</seg></tuv><tuv xml:lang="pt"><seg>Carregando auditoria de SEO</seg></tuv><tuv xml:lang="ru"><seg>Загрузка SEO аудита</seg></tuv><tuv xml:lang="sv"><seg>Laddar SEO-revision</seg></tuv><tuv xml:lang="te"><seg>SEO ఆడిట్ లోడ్ అవుతోంది</seg></tuv><tuv xml:lang="tr"><seg>SEO denetimi yükleniyor</seg></tuv><tuv xml:lang="uk"><seg>Завантаження SEO аудиту</seg></tuv><tuv xml:lang="zh-cn"><seg>加载SEO审核</seg></tuv><tuv xml:lang="zh-tw"><seg>載入SEO稽核</seg></tuv><tuv xml:lang="lou"><seg>Chajman SEO audit</seg></tuv><tuv xml:lang="nb"><seg>Laster SEO-revisjon</seg></tuv></tu>
@@ -28717,6 +28741,21 @@ Osparade ändringar av '{1}' kan gå förlorade.</seg></tuv></tu>
     <tu tuid="perc.ui.admin.auditlog@You do not have permission to view the security audit log.">
       <tuv xml:lang="en-us"><seg>You do not have permission to view the security audit log.</seg></tuv>
     <tuv xml:lang="lou"><seg>You do not have permission to view the security audit log.</seg></tuv><tuv xml:lang="tr"><seg>Güvenlik denetim günlüğünü görüntüleme izniniz yok.</seg></tuv><tuv xml:lang="hi"><seg>आपको सुरक्षा ऑडिट लॉग देखने की अनुमति नहीं है.</seg></tuv><tuv xml:lang="bn"><seg>আপনার কাছে নিরাপত্তা অডিট লগ দেখার অনুমতি নেই।</seg></tuv><tuv xml:lang="te"><seg>భద్రతా ఆడిట్ లాగ్‌ను వీక్షించడానికి మీకు అనుమతి లేదు.</seg></tuv><tuv xml:lang="es"><seg>No tiene permiso para ver el registro de auditoría de seguridad.</seg></tuv><tuv xml:lang="fr"><seg>Vous n'êtes pas autorisé à afficher le journal d'audit de sécurité.</seg></tuv><tuv xml:lang="de"><seg>Sie sind nicht berechtigt, das Sicherheitsüberwachungsprotokoll anzuzeigen.</seg></tuv><tuv xml:lang="zh-cn"><seg>您无权查看安全审核日志。</seg></tuv><tuv xml:lang="ar"><seg>ليس لديك الإذن لعرض سجل تدقيق الأمان.</seg></tuv><tuv xml:lang="he"><seg>אין לך הרשאה להציג את יומן ביקורת האבטחה.</seg></tuv><tuv xml:lang="it"><seg>Non hai l'autorizzazione per visualizzare il registro di controllo della sicurezza.</seg></tuv><tuv xml:lang="ja-jp"><seg>セキュリティ監査ログを表示する権限がありません。</seg></tuv><tuv xml:lang="nb"><seg>Du har ikke tillatelse til å se sikkerhetsrevisjonsloggen.</seg></tuv><tuv xml:lang="nl"><seg>U heeft geen toestemming om het beveiligingsauditlogboek te bekijken.</seg></tuv><tuv xml:lang="pl"><seg>Nie masz uprawnień do przeglądania dziennika audytu bezpieczeństwa.</seg></tuv><tuv xml:lang="pt"><seg>Você não tem permissão para visualizar o log de auditoria de segurança.</seg></tuv><tuv xml:lang="ru"><seg>У вас нет разрешения на просмотр журнала аудита безопасности.</seg></tuv><tuv xml:lang="sv"><seg>Du har inte behörighet att visa säkerhetsgranskningsloggen.</seg></tuv><tuv xml:lang="zh-tw"><seg>您無權檢視安全稽核日誌。</seg></tuv><tuv xml:lang="uk"><seg>У вас немає дозволу на перегляд журналу аудиту безпеки.</seg></tuv></tu>
+    <tu tuid="perc.ui.admin.auditlog@Export CSV">
+      <tuv xml:lang="en-us"><seg>Export CSV</seg></tuv>
+    <tuv xml:lang="lou"><seg>Export CSV</seg></tuv></tu>
+    <tu tuid="perc.ui.admin.auditlog@Export JSON">
+      <tuv xml:lang="en-us"><seg>Export JSON</seg></tuv>
+    <tuv xml:lang="lou"><seg>Export JSON</seg></tuv></tu>
+    <tu tuid="perc.ui.admin.auditlog@Export audit log">
+      <tuv xml:lang="en-us"><seg>Export audit log</seg></tuv>
+    <tuv xml:lang="lou"><seg>Export audit log</seg></tuv></tu>
+    <tu tuid="perc.ui.admin.auditlog@Exporting…">
+      <tuv xml:lang="en-us"><seg>Exporting…</seg></tuv>
+    <tuv xml:lang="lou"><seg>Exporting…</seg></tuv></tu>
+    <tu tuid="perc.ui.admin.auditlog@Audit log export failed.">
+      <tuv xml:lang="en-us"><seg>Audit log export failed.</seg></tuv>
+    <tuv xml:lang="lou"><seg>Audit log export failed.</seg></tuv></tu>
     <tu tuid="perc.ui.admin.auditlog@Entry detail">
       <tuv xml:lang="en-us"><seg>Entry detail</seg></tuv>
     <tuv xml:lang="lou"><seg>Entry detail</seg></tuv><tuv xml:lang="tr"><seg>Giriş detayı</seg></tuv><tuv xml:lang="hi"><seg>प्रवेश विवरण</seg></tuv><tuv xml:lang="bn"><seg>প্রবেশের বিস্তারিত</seg></tuv><tuv xml:lang="te"><seg>ఎంట్రీ వివరాలు</seg></tuv><tuv xml:lang="es"><seg>Detalle de entrada</seg></tuv><tuv xml:lang="fr"><seg>Détail de l'entrée</seg></tuv><tuv xml:lang="de"><seg>Eintragsdetails</seg></tuv><tuv xml:lang="zh-cn"><seg>参赛详情</seg></tuv><tuv xml:lang="ar"><seg>تفاصيل الدخول</seg></tuv><tuv xml:lang="he"><seg>פירוט כניסה</seg></tuv><tuv xml:lang="it"><seg>Dettaglio dell'ingresso</seg></tuv><tuv xml:lang="ja-jp"><seg>エントリー詳細</seg></tuv><tuv xml:lang="nb"><seg>Oppføringsdetalj</seg></tuv><tuv xml:lang="nl"><seg>Invoerdetail</seg></tuv><tuv xml:lang="pl"><seg>Szczegóły wpisu</seg></tuv><tuv xml:lang="pt"><seg>Detalhe da entrada</seg></tuv><tuv xml:lang="ru"><seg>Подробности входа</seg></tuv><tuv xml:lang="sv"><seg>Inträdesdetalj</seg></tuv><tuv xml:lang="zh-tw"><seg>參賽詳情</seg></tuv><tuv xml:lang="uk"><seg>Вхідна деталь</seg></tuv></tu>

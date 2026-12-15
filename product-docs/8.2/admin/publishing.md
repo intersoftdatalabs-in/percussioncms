@@ -2566,20 +2566,24 @@ forms service (`perc-form-processor`), not to the CMS content store:
    - `GET /forms/form/cms/{formName}/{file}.csv` — CSV export of the
      submitted entries (exporting marks the entries exported).
 3. A `401`/`403` on the retrieval URLs means the caller failed the
-   `deliverymanager` check — use the DTS credentials for the install
-   (`ps_manager` plus the install default secret), not the CMS Admin
-   login, and confirm the caller presents the right secret for that
-   user. The retrieval surface is `CONFIDENTIAL`-gated, so always call
-   it over the DTS HTTPS endpoint: over plain HTTP the service answers
-   a redirect to its HTTPS port first, which a container-local-only
-   HTTPS port cannot satisfy. The shipped `tomcat-users.xml` stores the
-   SHA-1 digest of the default secret (the DTS realm hashes presented
-   credentials with SHA), so a hand-provisioned password must likewise
-   be written as its SHA-1 hex digest, not plaintext — or the next
-   retrieval call answers `401`. Seed a known credential for automation
-   with `qa-seed-widget-fixtures --delivery-password <secret>` (it
-   digests the password for you) and export the same secret for the
-   caller, then read summaries and CSV over HTTPS.
+   `deliverymanager` check — use the DTS credentials provisioned for the
+   install (`ps_manager` plus the credential you seeded), not the CMS
+   Admin login, and confirm the caller presents the right secret for
+   that user. The retrieval surface is `CONFIDENTIAL`-gated, so always
+   call it over the DTS HTTPS endpoint: over plain HTTP the service
+   answers a redirect to its HTTPS port first, which a
+   container-local-only HTTPS port cannot satisfy. No default
+   `deliverymanager` password ships in the distribution: the shipped
+   `tomcat-users.xml` stores either the SHA-1 hex digest configured at
+   build time through `DTS_DELIVERY_PASSWORD_DIGEST` (or
+   `-Ddts.deliverymanager.password.digest=<sha1-hex>`) or an empty
+   locked slot, because the DTS realm hashes presented credentials with
+   SHA. A hand-provisioned password must likewise be written as its
+   SHA-1 hex digest, not plaintext — or the next retrieval call answers
+   `401`. Seed a known credential with
+   `qa-seed-widget-fixtures --delivery-password <secret>` (it digests
+   the password for you) and export the same secret for the caller, then
+   read summaries and CSV over HTTPS.
 
 The visitor-facing confirmation pages keep stable hooks for automation:
 the success page carries `data-testid="forms-confirmation-success"`

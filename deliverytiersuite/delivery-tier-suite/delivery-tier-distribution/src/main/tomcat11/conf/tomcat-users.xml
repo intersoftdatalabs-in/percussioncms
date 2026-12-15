@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  Copyright (c) 2026 Intersoft Data Labs, Inc.
+
+  Licensed under the Apache License, Version 2.0 (the "License");
+  you may not use this file except in compliance with the License.
+  You may obtain a copy of the License at
+
+      http://www.apache.org/licenses/LICENSE-2.0
+
+  Unless required by applicable law or agreed to in writing, software
+  distributed under the License is distributed on an "AS IS" BASIS,
+  WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+  See the License for the specific language governing permissions and
+  limitations under the License.
+
+  #8198: filtered at build time from the Maven property
+  dts.deliverymanager.password.digest (or environment variable
+  DTS_DELIVERY_PASSWORD_DIGEST). The shipped tomcat11x realm hashes
+  presented credentials with SHA (MessageDigestCredentialHandler
+  algorithm="SHA" in server.xml), so the value must be a SHA-1 hex digest,
+  never plaintext. Empty (property unset) leaves ps_manager unable to
+  authenticate until a credential is seeded with qa-seed-widget-fixtures
+  or the build is run with the digest configured.
+-->
+<tomcat-users>
+  <role rolename="deliverymanager"/>
+  <role rolename="manager-script"/>
+  <user name="ps_manager" password="${dts.deliverymanager.password.digest}" roles="deliverymanager"/>
+  <user name="admin" password="" roles="manager-script"/>
+</tomcat-users>

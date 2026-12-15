@@ -24,6 +24,7 @@
 
 import React from "react";
 import { message, MSG } from "../i18n/message";
+import { withCmsContextPrefix } from "../api/paths";
 import { styles } from "./dashboard.styles";
 
 export interface WelcomeWidgetProps {
@@ -54,12 +55,20 @@ export const WelcomeWidget: React.FC<WelcomeWidgetProps> = ({
         </p>
         <ul style={{ marginTop: "12px", paddingLeft: "20px" }}>
           <li>
-            <a href="/cm/app/sitemanage" style={styles.link}>
+            {/* Legacy /cm/app/sitemanage host is retired; SPA Publish entry owns site management. */}
+            <a
+              href={withCmsContextPrefix("/cm/app/spa.jsp?entry=publish")}
+              style={styles.link}
+            >
               {message(MSG.WELCOME_LINK_SITEMANAGE)}
             </a>
           </li>
           <li>
-            <a href="/cm/app/webmgt" style={styles.link}>
+            {/* Legacy /cm/app/webmgt host is retired; webmgt → SPA Editor host (#8074). */}
+            <a
+              href={withCmsContextPrefix("/cm/app/spa.jsp?entry=editor")}
+              style={styles.link}
+            >
               {message(MSG.WELCOME_LINK_WEBMGT)}
             </a>
           </li>

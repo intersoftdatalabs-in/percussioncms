@@ -951,6 +951,14 @@ export const PATHS = {
     return `${SERVICES_ROOT}/auditlog/entries`;
   },
   /**
+   * System security audit log CSV/JSON export (rest AuditLogResource#exportEntries,
+   * Phase 5 #2715). Same filters/AuthZ as {@link AUDIT_LOG_ENTRIES};
+   * {@code ?format=csv|json} (default json). Downloads via Content-Disposition.
+   */
+  get AUDIT_LOG_EXPORT() {
+    return `${SERVICES_ROOT}/auditlog/export`;
+  },
+  /**
    * Unified Admin Doctor tool (#8197; supersedes the standalone RxFix surface).
    * {@code GET /services/doctor/commands}, {@code GET /services/doctor/fixes},
    * {@code POST /services/doctor/preview}, {@code POST /services/doctor/execute},

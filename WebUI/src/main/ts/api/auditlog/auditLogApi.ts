@@ -20,6 +20,7 @@
  * <pre>
  *   GET /services/auditlog/entries
  *   GET /services/auditlog/entries/{auditId}
+ *   GET /services/auditlog/export?format=csv|json
  * </pre>
  *
  * AuthZ (server): Admin role or role property {@code sys_securityAuditLogViewer}.
@@ -31,7 +32,7 @@
  * durable store and Log4j dual-write succeeded (#3089, same class as #2708 / #3039).
  */
 
-import { get, isApiError } from "../client";
+import { get, getBinary, isApiError } from "../client";
 import { PATHS } from "../paths";
 import { buildAuditLogQueryString } from "./buildQuery";
 import type {
@@ -252,5 +253,197 @@ export async function getAuditLogEntry(
     return entry;
   } catch (err) {
     rethrowIfForbidden(err);
+  }
+}
+
+/** Download format for {@code GET /services/auditlog/export}. */
+export type AuditLogExportFormat = "csv" | "json";
+
+/**
+ * Export filters — the same active list filters plus the download format.
+ * Paging ({@code offset}/{@code limit}) is intentionally excluded: the server
+ * exports the full filtered set (clamped to {@code maxRows} server-side).
+ */
+export interface AuditLogExportParams {
+  from?: string;
+  to?: string;
+  module?: string;
+  eventType?: string;
+  outcome?: string;
+  actor?: string;
+  format?: AuditLogExportFormat;
+  maxRows?: number;
+}
+
+/** Raw export payload with transport metadata for the download helper. */
+export interface AuditLogExportResult {
+  bytes: Uint8Array<ArrayBuffer>;
+  contentType: string;
+  contentDisposition: string;
+  format: AuditLogExportFormat;
+}
+
+/** Server default/clamp notes (rest {@code SystemAuditLogExport}). */
+export const AUDIT_LOG_EXPORT_DEFAULT_FILENAME: Record<
+  AuditLogExportFormat,
+  string
+> = {
+  csv: "system-audit-log.csv",
+  json: "system-audit-log.json",
+};
+
+/** Normalize a caller-supplied format to {@code csv} or {@code json}. */
+export function normalizeAuditLogExportFormat(
+  value: string | null | undefined,
+): AuditLogExportFormat {
+  return String(value ?? "")
+    .trim()
+    .toLowerCase() === "csv"
+    ? "csv"
+    : "json";
+}
+
+/**
+ * Build the query string (including leading {@code ?}) for
+ * {@code GET …/auditlog/export}. Preserves the active list filters;
+ * always sets {@code format}; passes {@code maxRows} only when positive.
+ */
+export function buildAuditLogExportQueryString(
+  params: AuditLogExportParams = {},
+): string {
+  const q = new URLSearchParams();
+
+  const put = (key: string, raw: string | undefined): void => {
+    if (raw == null) {
+      return;
+    }
+    const v = raw.trim();
+    if (v) {
+      q.set(key, v);
+    }
+  };
+
+  put("from", params.from);
+  put("to", params.to);
+  put("module", params.module);
+  put("eventType", params.eventType);
+  put("outcome", params.outcome);
+  put("actor", params.actor);
+
+  q.set("format", normalizeAuditLogExportFormat(params.format));
+
+  if (
+    params.maxRows != null &&
+    Number.isFinite(params.maxRows) &&
+    Math.floor(params.maxRows) > 0
+  ) {
+    q.set("maxRows", String(Math.floor(params.maxRows)));
+  }
+
+  const s = q.toString();
+  return s ? `?${s}` : "?format=json";
+}
+
+/**
+ * Download filtered system audit log rows as CSV or JSON.
+ *
+ * <p>Uses the same AuthZ as the list endpoint (Admin or
+ * {@code sys_securityAuditLogViewer}); 403 maps to
+ * {@link AuditLogForbiddenError}.
+ */
+export async function exportAuditLog(
+  params: AuditLogExportParams = {},
+): Promise<AuditLogExportResult> {
+  const format = normalizeAuditLogExportFormat(params.format);
+  const qs = buildAuditLogExportQueryString({ ...params, format });
+  try {
+    const res = await getBinary(`${PATHS.AUDIT_LOG_EXPORT}${qs}`);
+    return {
+      bytes: res.bytes,
+      contentType: res.contentType,
+      contentDisposition: res.contentDisposition,
+      format,
+    };
+  } catch (err) {
+    rethrowIfForbidden(err);
+  }
+}
+
+/**
+ * Filename from a {@code Content-Disposition} header. Prefers RFC 5987
+ * {@code filename*}; falls back to a format default
+ * ({@code system-audit-log.csv|json}). Never a filesystem path.
+ */
+export function parseAuditLogExportFilename(
+  header: string | null | undefined,
+  format: AuditLogExportFormat,
+): string {
+  const raw = header == null ? "" : String(header);
+  if (raw.trim()) {
+    const star = /filename\*\s*=\s*(?:UTF-8'')?([^;]+)/i.exec(raw);
+    if (star) {
+      try {
+        const decoded = decodeURIComponent(star[1].trim().replace(/^"+|"+$/g, ""));
+        if (decoded.trim()) {
+          return decoded.trim();
+        }
+      } catch {
+        const fallback = star[1].trim().replace(/^"+|"+$/g, "");
+        if (fallback) {
+          return fallback;
+        }
+      }
+    }
+    const quoted = /filename\s*=\s*"([^"]+)"/i.exec(raw);
+    if (quoted?.[1]?.trim()) {
+      return quoted[1].trim();
+    }
+    const unquoted = /filename\s*=\s*([^;]+)/i.exec(raw);
+    if (unquoted?.[1]?.trim()) {
+      return unquoted[1].trim().replace(/^"+|"+$/g, "");
+    }
+  }
+  return AUDIT_LOG_EXPORT_DEFAULT_FILENAME[format];
+}
+
+/**
+ * Trigger a browser download of an exported audit log payload. Mirrors the
+ * developer import/export download helper: prefers an object URL and falls
+ * back to a data URI; revocation is deferred so Firefox can start the
+ * download. No-op outside a DOM runtime. Not a filesystem write.
+ */
+export function downloadAuditLogExport(result: AuditLogExportResult): void {
+  if (typeof document === "undefined") {
+    return;
+  }
+  const filename = parseAuditLogExportFilename(
+    result.contentDisposition,
+    result.format,
+  );
+  const mime =
+    result.format === "csv" ? "text/csv;charset=utf-8" : "application/json";
+  const blob = new Blob([result.bytes as BlobPart], { type: mime });
+  let href: string;
+  let objectUrl: string | null = null;
+  if (typeof URL !== "undefined" && typeof URL.createObjectURL === "function") {
+    objectUrl = URL.createObjectURL(blob);
+    href = objectUrl;
+  } else {
+    // Data-URI fallback only (large exports stay on the object-URL path).
+    href = `data:${mime},${encodeURIComponent(new TextDecoder().decode(result.bytes))}`;
+  }
+  const a = document.createElement("a");
+  a.href = href;
+  a.download = filename;
+  a.rel = "noopener";
+  a.style.display = "none";
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  if (objectUrl && typeof URL.revokeObjectURL === "function") {
+    const toRevoke = objectUrl;
+    globalThis.setTimeout(() => {
+      URL.revokeObjectURL(toRevoke);
+    }, 1000);
   }
 }

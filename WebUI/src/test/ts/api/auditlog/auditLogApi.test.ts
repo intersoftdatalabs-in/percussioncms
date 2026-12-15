@@ -16,13 +16,19 @@
 
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
+  buildAuditLogExportQueryString,
+  downloadAuditLogExport,
+  exportAuditLog,
   getAuditLogEntry,
+  normalizeAuditLogExportFormat,
+  parseAuditLogExportFilename,
   queryAuditLogEntries,
   SYSTEM_AUDIT_LOG_ENTRY_ROOT,
   SYSTEM_AUDIT_LOG_PAGE_ROOT,
   unwrapSystemAuditLogEntry,
   unwrapSystemAuditLogPage,
 } from "../../../../main/ts/api/auditlog/auditLogApi";
+import { AuditLogForbiddenError } from "../../../../main/ts/api/auditlog/auditLogApi";
 import * as client from "../../../../main/ts/api/client";
 
 vi.mock("../../../../main/ts/api/client", async () => {
@@ -32,6 +38,7 @@ vi.mock("../../../../main/ts/api/client", async () => {
   return {
     ...actual,
     get: vi.fn(),
+    getBinary: vi.fn(),
   };
 });
 
@@ -184,5 +191,122 @@ describe("queryAuditLogEntries / getAuditLogEntry", () => {
     const entry = await getAuditLogEntry(sampleEntry.auditId);
     expect(entry.auditId).toBe(sampleEntry.auditId);
     expect(entry.logMessage).toContain("AUTH-1001");
+  });
+});
+
+describe("audit log export client (#8208)", () => {
+  beforeEach(() => {
+    vi.resetAllMocks();
+  });
+
+  it("normalizeAuditLogExportFormat defaults non-csv to json", () => {
+    expect(normalizeAuditLogExportFormat("csv")).toBe("csv");
+    expect(normalizeAuditLogExportFormat("CSV")).toBe("csv");
+    expect(normalizeAuditLogExportFormat("json")).toBe("json");
+    expect(normalizeAuditLogExportFormat(undefined)).toBe("json");
+    expect(normalizeAuditLogExportFormat("xml")).toBe("json");
+  });
+
+  it("buildAuditLogExportQueryString preserves filters, sets format, drops paging", () => {
+    const qs = buildAuditLogExportQueryString({
+      from: "2026-08-01T00:00:00.000Z",
+      module: "AUTH",
+      actor: "Admin",
+      format: "csv",
+    });
+    expect(qs).toContain("format=csv");
+    expect(qs).toContain("module=AUTH");
+    expect(qs).toContain("actor=Admin");
+    expect(qs).toContain("from=");
+    expect(qs).not.toContain("offset=");
+    expect(qs).not.toContain("limit=");
+  });
+
+  it("buildAuditLogExportQueryString defaults format=json and skips blank filters", () => {
+    const qs = buildAuditLogExportQueryString({ module: "  " });
+    expect(qs).toBe("?format=json");
+  });
+
+  it("buildAuditLogExportQueryString passes positive maxRows only", () => {
+    expect(
+      buildAuditLogExportQueryString({ format: "json", maxRows: 500 }),
+    ).toContain("maxRows=500");
+    expect(buildAuditLogExportQueryString({ maxRows: 0 })).toBe(
+      "?format=json",
+    );
+  });
+
+  it("exportAuditLog GETs /auditlog/export with active filters", async () => {
+    const bytes = new TextEncoder().encode('[{"auditId":"x"}]');
+    vi.mocked(client.getBinary).mockResolvedValue({
+      bytes,
+      contentType: "application/json",
+      contentDisposition: 'attachment; filename="system-audit-log.json"',
+      status: 200,
+    });
+    const result = await exportAuditLog({ format: "json", module: "AUTH" });
+    expect(result.format).toBe("json");
+    expect(result.bytes).toBe(bytes);
+    const url = vi.mocked(client.getBinary).mock.calls[0]?.[0] ?? "";
+    expect(url).toContain("/auditlog/export?");
+    expect(url).toContain("format=json");
+    expect(url).toContain("module=AUTH");
+    expect(url).not.toContain("offset=");
+  });
+
+  it("exportAuditLog maps 403 to AuditLogForbiddenError", async () => {
+    vi.mocked(client.getBinary).mockRejectedValue({
+      status: 403,
+      statusText: "Forbidden",
+      body: "denied",
+    });
+    await expect(exportAuditLog({ format: "csv" })).rejects.toBeInstanceOf(
+      AuditLogForbiddenError,
+    );
+  });
+
+  it("parseAuditLogExportFilename prefers header, falls back per format", () => {
+    expect(
+      parseAuditLogExportFilename(
+        'attachment; filename="system-audit-log.csv"',
+        "csv",
+      ),
+    ).toBe("system-audit-log.csv");
+    expect(parseAuditLogExportFilename("", "csv")).toBe(
+      "system-audit-log.csv",
+    );
+    expect(parseAuditLogExportFilename(null, "json")).toBe(
+      "system-audit-log.json",
+    );
+  });
+
+  it("downloadAuditLogExport anchors a same-format download (no throw without DOM blobs)", () => {
+    const bytes = new TextEncoder().encode("a,b\n1,2\n");
+    const clicks: string[] = [];
+    const anchor = {
+      href: "",
+      download: "",
+      rel: "",
+      style: { display: "" },
+      click: () => {
+        clicks.push(anchor.download);
+      },
+      remove: () => {},
+    };
+    vi.stubGlobal(
+      "document",
+      {
+        createElement: () => anchor,
+        body: { appendChild: () => {} },
+      } as unknown as Document,
+    );
+    downloadAuditLogExport({
+      bytes,
+      contentType: "text/csv",
+      contentDisposition: "",
+      format: "csv",
+    });
+    expect(clicks).toEqual(["system-audit-log.csv"]);
+    vi.unstubAllGlobals();
   });
 });

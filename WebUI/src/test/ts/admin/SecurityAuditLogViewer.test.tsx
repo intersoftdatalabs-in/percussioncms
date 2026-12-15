@@ -35,6 +35,8 @@ vi.mock("../../../main/ts/api/auditlog/auditLogApi", async () => {
     ...actual,
     queryAuditLogEntries: vi.fn(),
     getAuditLogEntry: vi.fn(),
+    exportAuditLog: vi.fn(),
+    downloadAuditLogExport: vi.fn(),
   };
 });
 
@@ -238,5 +240,93 @@ describe("SecurityAuditLogViewer", () => {
       expect(last?.module).toBe("AUTH");
       expect(last?.actor).toBe("Admin");
     });
+  });
+
+  it("renders CSV and JSON export controls (#8208)", async () => {
+    vi.mocked(auditApi.queryAuditLogEntries).mockResolvedValue({
+      entries: [sampleEntry],
+      total: 1,
+      offset: 0,
+      limit: 50,
+    });
+
+    render(<SecurityAuditLogViewer />);
+
+    await waitFor(() => {
+      expect(screen.getByTestId("audit-log-export")).toBeDefined();
+    });
+    expect(screen.getByTestId("audit-export-csv")).toBeDefined();
+    expect(screen.getByTestId("audit-export-json")).toBeDefined();
+    expect(screen.queryByTestId("route-error")).toBeNull();
+  });
+
+  it("CSV export preserves applied filters and triggers download (#8208)", async () => {
+    vi.mocked(auditApi.queryAuditLogEntries).mockResolvedValue({
+      entries: [sampleEntry],
+      total: 1,
+      offset: 0,
+      limit: 50,
+    });
+    const payload = new TextEncoder().encode("auditId\nx\n");
+    vi.mocked(auditApi.exportAuditLog).mockResolvedValue({
+      bytes: payload,
+      contentType: "text/csv",
+      contentDisposition: "",
+      format: "csv",
+    });
+
+    render(<SecurityAuditLogViewer />);
+
+    await waitFor(() => {
+      expect(screen.getByTestId("audit-export-csv")).toBeDefined();
+    });
+
+    fireEvent.change(screen.getByTestId("audit-filter-module"), {
+      target: { value: "AUTH" },
+    });
+    fireEvent.click(screen.getByTestId("audit-filter-apply"));
+
+    await waitFor(() => {
+      expect(auditApi.queryAuditLogEntries).toHaveBeenCalled();
+    });
+
+    fireEvent.click(screen.getByTestId("audit-export-csv"));
+
+    await waitFor(() => {
+      expect(auditApi.exportAuditLog).toHaveBeenCalled();
+    });
+    const args = vi.mocked(auditApi.exportAuditLog).mock.calls[0]?.[0];
+    expect(args?.format).toBe("csv");
+    expect(args?.module).toBe("AUTH");
+    expect(args).not.toHaveProperty("offset");
+    expect(args).not.toHaveProperty("limit");
+    expect(auditApi.downloadAuditLogExport).toHaveBeenCalled();
+  });
+
+  it("export 403 surfaces a permission error without download (#8208)", async () => {
+    vi.mocked(auditApi.queryAuditLogEntries).mockResolvedValue({
+      entries: [sampleEntry],
+      total: 1,
+      offset: 0,
+      limit: 50,
+    });
+    vi.mocked(auditApi.exportAuditLog).mockRejectedValue(
+      new AuditLogForbiddenError(),
+    );
+
+    render(<SecurityAuditLogViewer />);
+
+    await waitFor(() => {
+      expect(screen.getByTestId("audit-export-json")).toBeDefined();
+    });
+
+    fireEvent.click(screen.getByTestId("audit-export-json"));
+
+    await waitFor(() => {
+      expect(screen.getByTestId("audit-export-error")).toBeDefined();
+    });
+    expect(screen.getByTestId("audit-export-error").textContent).toMatch(
+      /permission|audit log/i,
+    );
   });
 });

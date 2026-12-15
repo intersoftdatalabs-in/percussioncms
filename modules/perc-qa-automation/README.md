@@ -225,17 +225,24 @@ Container install testing installs the **systemd services in the
 container** and drives test-instance lifecycle with `systemctl`, not
 ad-hoc process launches. The harness (`perc-devctl qa-service-lifecycle`)
 boots a systemd-as-PID-1 cell (`docker/matrix/Dockerfile.systemd`),
-installs via the normal path, installs the native units
+installs via the normal path, checks the shipped service layout
+(`jetty/service/` for CMS; `Deployment/Server/` role script + unit
+template for DTS), installs the native units
 (`install-jetty-service.sh` / `DTSProductionService.sh` `install
---systemd`), asserts `systemctl start/stop/restart/status` + `journalctl
--u` green, then uninstalls and proves no leftover units/links before
-removing the cell. No dependence on host systemd. The live-host soak
-(#1989) stays ops-owned and is explicitly out of scope.
+--systemd`), asserts `systemctl enable/start/stop/restart/status` +
+`journalctl -u` green, verifies `TimeoutStartSec=1800` via `systemctl
+show -p TimeoutStartUSec` plus a controlled slow start past systemd's 90s
+default, exercises `--initd` only, uninstall + no-leftover check, and
+init.d → systemd migration reinstall before removing the cell. This is
+the agent-runnable GH-1989 soak target (owner decision 2026-12-14);
+bare-metal SELinux/AppArmor policy validation remains release validation.
+No dependence on host systemd.
 
 ```bash
 # From repo root
 python docker/scripts/perc-devctl.py qa-service-lifecycle --product cms
-# --product dts | --cell-suffix <shard> | --keep (debug) | --dry-run (plan only)
+python docker/scripts/perc-devctl.py qa-service-lifecycle --product dts
+# --cell-suffix <shard> | --keep (debug) | --dry-run (plan only)
 ```
 
 Unit tests (no Docker): `python docker/scripts/test_qa_service_lifecycle.py`.
