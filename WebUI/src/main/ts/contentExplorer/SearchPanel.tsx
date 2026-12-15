@@ -954,6 +954,11 @@ export function useSavedSearchEditCriteria(opts: {
       // selection. The PUT already landed server-side, so the catalog still
       // reloads; only the outcome notice stays with the saved selection.
       if (latestRef.current.selectedKey === key) {
+        // Baseline refresh (#8264): the PUT just superseded the carried
+        // rows via modeled-wins dedupe, so the next save without a reload
+        // must carry what the server now has — not the stale pre-PUT
+        // baseline, whose superseded rows would otherwise resurrect.
+        preservedRef.current = unmodeledSearchFields(fields);
         setEditNotice(
           message(EXPLORER_MSG.SEARCH_SAVED_EDIT_SAVED).replace(
             "{name}",
@@ -963,6 +968,11 @@ export function useSavedSearchEditCriteria(opts: {
       }
       onCatalogReload();
     } catch (err: unknown) {
+      // A save that settles after the picker moved on reports nothing: the
+      // new selection's cleared state owns the panel outcome (#8264).
+      if (latestRef.current.selectedKey !== key) {
+        return;
+      }
       setEditError(
         formatApiError(err, message(EXPLORER_MSG.SEARCH_SAVED_EDIT_SAVE_ERROR)),
       );

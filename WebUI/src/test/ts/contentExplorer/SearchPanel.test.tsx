@@ -1768,6 +1768,100 @@ describe("SearchPanel", () => {
       expect(body.fields.map((f) => f.position)).toEqual([0, 1, 2]);
     });
 
+    it("a second save without reload does not resurrect a superseded carried row (#8264)", { timeout: SEARCH_PANEL_TEST_TIMEOUT }, async () => {
+      const stored = [
+        ...buildSavedSearchFields("Welcome", EMPTY_ADVANCED_CRITERIA),
+        {
+          fieldName: "sys_communityid",
+          displayName: "Community",
+          operator: "equal",
+          fieldValue: "5",
+          fieldType: "Text",
+          position: 7,
+        },
+        {
+          fieldName: "sys_title",
+          displayName: "Content Title",
+          operator: "equal",
+          fieldValue: "Exact",
+          fieldType: "Text",
+          position: 8,
+        },
+      ];
+      const getSearchDetail = vi.fn().mockResolvedValue({
+        name: "My Pages",
+        label: "My Pages",
+        type: "StandardSearch",
+        fields: stored,
+      } as SearchDef);
+      const updateSavedSearch = vi.fn().mockResolvedValue({
+        name: "My Pages",
+        label: "My Pages",
+      } as SearchDef);
+      render(
+        <SearchPanel
+          listSavedSearches={readyEditable()}
+          getSearchDetail={getSearchDetail}
+          updateSavedSearch={updateSavedSearch}
+        />,
+      );
+      await selectEditableRow();
+      fireEvent.click(screen.getByTestId("search-panel-saved-edit"));
+      await waitFor(() => {
+        expect(
+          screen.getByTestId("search-panel-saved-edit-notice"),
+        ).toHaveTextContent(/loaded/i);
+      },
+        { timeout: SEARCH_PANEL_ROUND_TRIP_TIMEOUT },
+      );
+      // Save #1: the visible sys_title draft wins over the carried
+      // sys_title/equal row, which the server no longer has afterwards.
+      fireEvent.change(screen.getByTestId("search-panel-filter-content-type"), {
+        target: { value: "percPage" },
+      });
+      fireEvent.click(screen.getByTestId("search-panel-saved-edit-save"));
+      await waitFor(() => {
+        expect(updateSavedSearch).toHaveBeenCalledTimes(1);
+      },
+        { timeout: SEARCH_PANEL_ROUND_TRIP_TIMEOUT },
+      );
+      await waitFor(() => {
+        expect(
+          screen.getByTestId("search-panel-saved-edit-notice"),
+        ).toHaveTextContent(/updated/i);
+      },
+        { timeout: SEARCH_PANEL_ROUND_TRIP_TIMEOUT },
+      );
+      // Save #2 without reloading: clear the query draft so nothing modeled
+      // names sys_title, then save again. The stale pre-PUT baseline would
+      // resurrect the superseded sys_title/equal row here.
+      fireEvent.change(screen.getByTestId("search-panel-input"), {
+        target: { value: "" },
+      });
+      fireEvent.click(screen.getByTestId("search-panel-saved-edit-save"));
+      await waitFor(() => {
+        expect(updateSavedSearch).toHaveBeenCalledTimes(2);
+      },
+        { timeout: SEARCH_PANEL_ROUND_TRIP_TIMEOUT },
+      );
+      const second = updateSavedSearch.mock.calls[1]?.[1] as {
+        name: string;
+        fields: { fieldName?: string; fieldValue?: string; position?: number }[];
+      };
+      expect(second.fields.map((f) => f.fieldName)).toEqual([
+        SEARCH_FIELD_CONTENT_TYPE,
+        "sys_communityid",
+      ]);
+      expect(
+        second.fields.find((f) => f.fieldName === "sys_communityid")?.fieldValue,
+      ).toBe("5");
+      const secondKeys = second.fields.map((f) =>
+        (f.fieldName ?? "").trim().toLowerCase(),
+      );
+      expect(new Set(secondKeys).size).toBe(secondKeys.length);
+      expect(second.fields.map((f) => f.position)).toEqual([0, 1]);
+    });
+
     it("a superseded Edit-criteria GET hydrates nothing under the new selection (#8264)", { timeout: SEARCH_PANEL_TEST_TIMEOUT }, async () => {
       let resolveA!: (def: SearchDef) => void;
       const pendingA = new Promise<SearchDef>((resolve) => {
