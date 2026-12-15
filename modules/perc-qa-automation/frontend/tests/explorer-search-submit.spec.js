@@ -42,6 +42,7 @@
 
 const { test, expect } = require("@playwright/test");
 const { loginAsAdmin, BASE_URL } = require("./helpers/auth");
+const { expectNoSeriousA11yViolations } = require("./helpers/a11y");
 const {
   TEST_IDS,
   explorerEntryUrl,
@@ -191,5 +192,76 @@ test.describe("Explorer search submit on product route (#3617 / #3102)", () => {
     expect(pageErrors, "uncaught pageerror on Explorer search submit").toEqual(
       [],
     );
+  });
+
+  test("search results selection, multi-select, context menu (#8169) @explorer-search-submit @explorer @search", async ({
+    page,
+  }) => {
+    const pageErrors = attachPageErrors(page);
+    const url = explorerEntryUrl(BASE_URL);
+    await page.goto(url, { waitUntil: "networkidle" });
+    await expect(
+      page.locator(`[data-testid="${TEST_IDS.shell}"]`),
+    ).toBeVisible({ timeout: 20_000 });
+
+    await openViewMenu(page);
+    await page.locator(`[data-testid="${TEST_IDS.toggleSearch}"]`).click();
+    const panel = page.locator(`[data-testid="${TEST_IDS.searchPanel}"]`);
+    await expect(panel).toBeVisible({ timeout: 10_000 });
+
+    await page.locator(`[data-testid="${TEST_IDS.searchInput}"]`).fill("a");
+    await page.locator(`[data-testid="${TEST_IDS.searchSubmit}"]`).click();
+    await expect(page.locator(terminalSuccessSelector()).first()).toBeVisible({
+      timeout: 15_000,
+    });
+
+    const empty = page.locator(`[data-testid="${TEST_IDS.empty}"]`);
+    if (await empty.isVisible().catch(() => false)) {
+      // Empty-success documents no matches: nothing to select.
+      await expect(empty).toBeVisible();
+      expect(pageErrors, "uncaught pageerror on empty search").toEqual([]);
+      return;
+    }
+
+    const list = page.locator(`[data-testid="${TEST_IDS.results}"]`);
+    await expect(list).toBeVisible({ timeout: 10_000 });
+    const rows = page.locator(`[data-testid="${TEST_IDS.resultRow}"]`);
+    await expect(rows.first()).toBeVisible();
+
+    // Checkbox multi-select syncs with shell selection state and
+    // announces the count in the polite live region.
+    const checkbox = page
+      .locator('[data-testid^="search-panel-select-"]')
+      .first();
+    await expect(checkbox).toBeVisible();
+    await checkbox.check();
+    await expect(
+      page.getByTestId("search-panel-selection-status"),
+    ).toContainText("1 item selected");
+
+    // Row click marks the row active.
+    await rows.first().click();
+    await expect(rows.first()).toHaveAttribute("aria-current", "true");
+
+    // Right-click opens the item-scoped server context menu.
+    await rows.first().click({ button: "right" });
+    const menu = page.getByTestId("context-menu");
+    await expect(menu).toBeVisible({ timeout: 10_000 });
+    await page.keyboard.press("Escape");
+
+    // Keyboard equivalent (Shift+F10) opens the same menu.
+    await rows.first().focus();
+    await page.keyboard.press("Shift+F10");
+    await expect(menu).toBeVisible({ timeout: 10_000 });
+    await page.keyboard.press("Escape");
+
+    // The toolbar acts on the shell selection the rows feed.
+    await expect(page.getByTestId("action-toolbar")).toBeVisible();
+
+    await expectNoSeriousA11yViolations(page, {
+      scope: `[data-testid="${TEST_IDS.searchPanel}"]`,
+    });
+
+    expect(pageErrors, "uncaught pageerror on search selection").toEqual([]);
   });
 });

@@ -20,10 +20,11 @@
  */
 
 import React from "react";
-import type { PSItemProperties } from "../api/contentExplorer/types";
+import type { PSItemProperties, PSPathItem } from "../api/contentExplorer/types";
 import type { ViewExecuteResult } from "../api/developer/types";
 import { message } from "../i18n/message";
 import { EXPLORER_MSG } from "./messages";
+import { SelectableResultRows } from "./viewSearchResultRows";
 import { listStyle } from "./styles";
 
 /** Page size sent as execute {@code maxResults} (#4930). */
@@ -55,6 +56,21 @@ export interface ViewResultsPanelProps {
   onRetry?: () => void;
   onNextPage?: () => void;
   onPreviousPage?: () => void;
+  /**
+   * Selection sync with shell selection state (#8169, parent #4530):
+   * the active item id, the checked multi-select keys, and the standard
+   * detail-list callbacks (row click, checkbox toggle, context menu).
+   * All optional so the panel still renders inert rows when unwired.
+   */
+  selectedItemId?: string | null;
+  selectedItemIds?: ReadonlySet<string>;
+  onSelectItem?: (item: PSPathItem) => void;
+  onToggleSelectItem?: (item: PSPathItem, next: boolean) => void;
+  onItemContextMenu?: (
+    item: PSPathItem,
+    clientX: number,
+    clientY: number,
+  ) => void;
 }
 
 export function viewResultsStartIndex(
@@ -119,6 +135,11 @@ export function ViewResultsPanel({
   onRetry,
   onNextPage,
   onPreviousPage,
+  selectedItemId,
+  selectedItemIds,
+  onSelectItem,
+  onToggleSelectItem,
+  onItemContextMenu,
 }: ViewResultsPanelProps): React.ReactElement {
   const shown =
     status.kind === "ready"
@@ -151,6 +172,11 @@ export function ViewResultsPanel({
         onOpen={onOpen}
         onReveal={onReveal}
         onRetry={onRetry}
+        selectedItemId={selectedItemId}
+        selectedItemIds={selectedItemIds}
+        onSelectItem={onSelectItem}
+        onToggleSelectItem={onToggleSelectItem}
+        onItemContextMenu={onItemContextMenu}
       />
       {status.kind !== "loading" &&
       shown &&
@@ -221,8 +247,27 @@ function ViewRunBody(props: {
   onOpen?: (result: PSItemProperties) => void;
   onReveal?: (result: PSItemProperties) => void;
   onRetry?: () => void;
+  selectedItemId?: string | null;
+  selectedItemIds?: ReadonlySet<string>;
+  onSelectItem?: (item: PSPathItem) => void;
+  onToggleSelectItem?: (item: PSPathItem, next: boolean) => void;
+  onItemContextMenu?: (
+    item: PSPathItem,
+    clientX: number,
+    clientY: number,
+  ) => void;
 }): React.ReactElement {
-  const { status, onOpen, onReveal, onRetry } = props;
+  const {
+    status,
+    onOpen,
+    onReveal,
+    onRetry,
+    selectedItemId,
+    selectedItemIds,
+    onSelectItem,
+    onToggleSelectItem,
+    onItemContextMenu,
+  } = props;
   if (status.kind === "loading") {
     return (
       <p
@@ -265,6 +310,11 @@ function ViewRunBody(props: {
             rows={retained}
             onOpen={onOpen}
             onReveal={onReveal}
+            selectedItemId={selectedItemId}
+            selectedItemIds={selectedItemIds}
+            onSelectItem={onSelectItem}
+            onToggleSelectItem={onToggleSelectItem}
+            onItemContextMenu={onItemContextMenu}
           />
         ) : null}
       </div>
@@ -289,6 +339,11 @@ function ViewRunBody(props: {
       rows={rows}
       onOpen={onOpen}
       onReveal={onReveal}
+      selectedItemId={selectedItemId}
+      selectedItemIds={selectedItemIds}
+      onSelectItem={onSelectItem}
+      onToggleSelectItem={onToggleSelectItem}
+      onItemContextMenu={onItemContextMenu}
     />
   );
 }
@@ -298,50 +353,44 @@ function ViewResultList(props: {
   rows: PSItemProperties[];
   onOpen?: (result: PSItemProperties) => void;
   onReveal?: (result: PSItemProperties) => void;
+  selectedItemId?: string | null;
+  selectedItemIds?: ReadonlySet<string>;
+  onSelectItem?: (item: PSPathItem) => void;
+  onToggleSelectItem?: (item: PSPathItem, next: boolean) => void;
+  onItemContextMenu?: (
+    item: PSPathItem,
+    clientX: number,
+    clientY: number,
+  ) => void;
 }): React.ReactElement {
-  const { label, rows, onOpen, onReveal } = props;
+  const {
+    label,
+    rows,
+    onOpen,
+    onReveal,
+    selectedItemId,
+    selectedItemIds,
+    onSelectItem,
+    onToggleSelectItem,
+    onItemContextMenu,
+  } = props;
   return (
-    <ul
-      data-testid="explorer-view-results-list"
-      style={{ listStyle: "none", padding: "8px 12px", margin: 0 }}
-      aria-label={label}
-    >
-      {rows.map((r, idx) => (
-        <li
-          key={`${r.id ?? r.title ?? "row"}-${idx}`}
-          data-testid="explorer-view-result-row"
-          style={{
-            display: "flex",
-            gap: 8,
-            alignItems: "center",
-            borderBottom: "1px solid #eee",
-            padding: "4px 0",
-          }}
-        >
-          <span style={{ flex: 1 }} data-mkd-lang-ignore="1">
-            <strong>{r.title ?? r.name ?? r.id}</strong>
-            <small style={{ marginLeft: 6, color: "#888" }}>
-              {r.folderPath ?? r.type}
-            </small>
-          </span>
-          <button
-            type="button"
-            data-testid={`explorer-view-open-${r.id ?? idx}`}
-            onClick={() => onOpen?.(r)}
-            disabled={!onOpen}
-          >
-            {message(EXPLORER_MSG.SEARCH_OPEN)}
-          </button>
-          <button
-            type="button"
-            data-testid={`explorer-view-reveal-${r.id ?? idx}`}
-            onClick={() => onReveal?.(r)}
-            disabled={!onReveal}
-          >
-            {message(EXPLORER_MSG.SEARCH_REVEAL)}
-          </button>
-        </li>
-      ))}
-    </ul>
+    <SelectableResultRows
+      rows={rows}
+      label={label}
+      listTestId="explorer-view-results-list"
+      rowTestId="explorer-view-result-row"
+      selectTestIdPrefix="explorer-view-select-"
+      openTestIdPrefix="explorer-view-open-"
+      revealTestIdPrefix="explorer-view-reveal-"
+      statusTestId="explorer-view-selection-status"
+      selectedItemId={selectedItemId}
+      selectedItemIds={selectedItemIds}
+      onSelectItem={onSelectItem}
+      onToggleSelectItem={onToggleSelectItem}
+      onItemContextMenu={onItemContextMenu}
+      onOpen={onOpen}
+      onReveal={onReveal}
+    />
   );
 }

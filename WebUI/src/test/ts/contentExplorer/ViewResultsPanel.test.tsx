@@ -151,3 +151,82 @@ describe("ViewResultsPanel (#3116)", () => {
     expect(screen.queryByTestId("explorer-view-results-previous")).toBeNull();
   });
 });
+
+describe("ViewResultsPanel selection (#8169)", () => {
+  function readyStatus() {
+    return {
+      kind: "ready" as const,
+      label: "View_All",
+      results: {
+        children: [
+          {
+            id: "7",
+            title: "Welcome",
+            folderPath: "/Sites/Demo",
+            type: "page",
+          },
+          {
+            id: "9",
+            name: "Banner",
+            folderPath: "/Sites/Demo",
+            type: "asset",
+          },
+        ],
+        totalCount: 2,
+        startIndex: 1,
+      },
+    };
+  }
+
+  it("syncs row click, checkbox multi-select, and context menu with the host", async () => {
+    const onSelectItem = vi.fn();
+    const onToggleSelectItem = vi.fn();
+    const onItemContextMenu = vi.fn();
+    const { container } = render(
+      <ViewResultsPanel
+        status={readyStatus()}
+        onOpen={() => undefined}
+        onReveal={() => undefined}
+        selectedItemId="7"
+        selectedItemIds={new Set(["7"])}
+        onSelectItem={onSelectItem}
+        onToggleSelectItem={onToggleSelectItem}
+        onItemContextMenu={onItemContextMenu}
+      />,
+    );
+    fireEvent.click(screen.getAllByTestId("explorer-view-result-row")[1]!);
+    expect(onSelectItem.mock.calls[0]?.[0]).toMatchObject({
+      id: "9",
+      name: "Banner",
+      path: "",
+    });
+    fireEvent.click(screen.getByTestId("explorer-view-select-9"));
+    expect(onToggleSelectItem.mock.calls[0]?.[0]).toMatchObject({ id: "9" });
+    expect(onToggleSelectItem.mock.calls[0]?.[1]).toBe(true);
+    fireEvent.contextMenu(
+      screen.getAllByTestId("explorer-view-result-row")[0]!,
+      { clientX: 10, clientY: 11 },
+    );
+    expect(onItemContextMenu.mock.calls[0]?.[0]).toMatchObject({ id: "7" });
+    expect(
+      screen.getByTestId("explorer-view-selection-status"),
+    ).toHaveTextContent("1 item selected");
+    await renderA11yGate(container);
+  });
+
+  it("renders inert rows without selection callbacks", () => {
+    render(
+      <ViewResultsPanel
+        status={readyStatus()}
+        onOpen={() => undefined}
+        onReveal={() => undefined}
+      />,
+    );
+    expect(screen.queryByTestId("explorer-view-select-7")).toBeNull();
+    expect(screen.queryByTestId("explorer-view-selection-status")).toBeNull();
+    fireEvent.click(screen.getAllByTestId("explorer-view-result-row")[0]!);
+    expect(
+      screen.getAllByTestId("explorer-view-result-row"),
+    ).toHaveLength(2);
+  });
+});

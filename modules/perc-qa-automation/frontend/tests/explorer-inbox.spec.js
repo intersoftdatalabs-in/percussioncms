@@ -314,6 +314,31 @@ test.describe("Explorer Inbox (#3446 / #3118)", () => {
     }
 
     await expect(list).toBeVisible({ timeout: 10_000 });
+
+    // Inbox rows are actionable (#8169, parent #4530): checkbox
+    // multi-select syncs with shell selection state, row click marks the
+    // row active, and right-click opens the item-scoped server menu.
+    const inboxRows = page.locator(
+      '[data-testid="explorer-view-result-row"]',
+    );
+    await expect(inboxRows.first()).toBeVisible();
+    const inboxCheckbox = page
+      .locator('[data-testid^="explorer-view-select-"]')
+      .first();
+    await expect(inboxCheckbox).toBeVisible();
+    await inboxCheckbox.check();
+    await expect(
+      page.getByTestId("explorer-view-selection-status"),
+    ).toContainText("1 item selected");
+    await inboxRows.first().click();
+    await expect(inboxRows.first()).toHaveAttribute("aria-current", "true");
+    await inboxRows.first().click({ button: "right" });
+    await expect(page.getByTestId("context-menu")).toBeVisible({
+      timeout: 10_000,
+    });
+    await page.keyboard.press("Escape");
+    await expect(page.getByTestId("action-toolbar")).toBeVisible();
+
     expect(pageErrors, "uncaught pageerror on Inbox assignment list").toEqual(
       [],
     );

@@ -362,4 +362,142 @@ test.describe("Explorer Views Playwright + a11y (#3117 / #3110)", () => {
       expect(Array.isArray(defs)).toBe(true);
     }
   });
+
+  test("view results selection, multi-select, context menu, toolbar (#8169) @explorer-views @views @explorer", async ({
+    page,
+    request,
+  }) => {
+    const consoleErrors = attachConsoleErrorCollector(page);
+
+    const headers = adminBasicAuthHeaders();
+    let restBody = null;
+    let restStatus = 0;
+    try {
+      const res = await request.get(viewsCatalogUrl(BASE_URL), {
+        headers: { ...headers, Accept: "application/json" },
+      });
+      restStatus = res.status();
+      if (res.ok()) {
+        restBody = await res.json().catch(() => null);
+      }
+    } catch {
+      restBody = null;
+    }
+    const runnable = pickRunnableStandardView(restBody);
+    const defs = unwrapViewDefs(restBody);
+    const onlyCustom =
+      defs.length > 0 &&
+      defs.every((d) => isCustomUrlView(d) || isInboxView(d));
+
+    await page.goto(explorerEntryUrl(BASE_URL), { waitUntil: "networkidle" });
+    await expect(page.getByTestId(TEST_IDS.shell)).toBeVisible({
+      timeout: 30_000,
+    });
+
+    const hasChrome = await viewsChromeVisible(page);
+    if (!hasChrome) {
+      test.skip(true, noViewsChromeSkipMessage());
+      return;
+    }
+    await expandMyContent(page);
+    if (!runnable) {
+      test.skip(
+        true,
+        noRunnableViewSkipMessage({
+          empty: defs.length === 0,
+          onlyCustom,
+          restStatus,
+        }),
+      );
+      return;
+    }
+
+    const leaf = page.getByTestId(TEST_IDS.leaf(runnable.key));
+    if (!(await leaf.isVisible().catch(() => false))) {
+      // Leaf may live under another category; expand that group and wait
+      // for children (aria-expanded + leaf visible) before skip checks.
+      if (
+        runnable.parentCategory &&
+        runnable.parentCategory !== PARENT_MY_CONTENT
+      ) {
+        const otherRow = page.getByTestId(
+          TEST_IDS.groupRow(runnable.parentCategory),
+        );
+        if (await otherRow.isVisible().catch(() => false)) {
+          await expandViewsGroup(page, runnable.parentCategory);
+          await leaf
+            .waitFor({ state: "visible", timeout: 10_000 })
+            .catch(() => undefined);
+        }
+      }
+    }
+
+    if (!(await leaf.isVisible().catch(() => false))) {
+      test.skip(
+        true,
+        noRunnableViewSkipMessage({ empty: true, restStatus }),
+      );
+      return;
+    }
+    await leaf.click();
+    await expect(page.locator(postExecuteRegionSelector()).first()).toBeVisible(
+      {
+        timeout: 30_000,
+      },
+    );
+    const loading = page.getByTestId(TEST_IDS.resultsLoading);
+    if (await loading.isVisible().catch(() => false)) {
+      await expect(loading).toBeHidden({ timeout: 30_000 });
+    }
+
+    const empty = page.getByTestId(TEST_IDS.resultsEmpty);
+    if (await empty.isVisible().catch(() => false)) {
+      // An empty page is the end of the view, not an error: nothing to
+      // select, so selection chrome stays unwired.
+      await expect(empty).toBeVisible();
+      expect(consoleErrors, consoleErrors.join("\n")).toEqual([]);
+      return;
+    }
+
+    const list = page.getByTestId(TEST_IDS.resultsList);
+    await expect(list).toBeVisible({ timeout: 10_000 });
+    const rows = page.getByTestId(TEST_IDS.resultRow);
+    await expect(rows.first()).toBeVisible();
+
+    // Checkbox multi-select syncs with shell selection state and
+    // announces the count in the polite live region.
+    const checkbox = page
+      .locator('[data-testid^="explorer-view-select-"]')
+      .first();
+    await expect(checkbox).toBeVisible();
+    await checkbox.check();
+    await expect(
+      page.getByTestId("explorer-view-selection-status"),
+    ).toContainText("1 item selected");
+
+    // Row click marks the row active.
+    await rows.first().click();
+    await expect(rows.first()).toHaveAttribute("aria-current", "true");
+
+    // Right-click opens the item-scoped server context menu.
+    await rows.first().click({ button: "right" });
+    const menu = page.getByTestId("context-menu");
+    await expect(menu).toBeVisible({ timeout: 10_000 });
+    await page.keyboard.press("Escape");
+
+    // Keyboard equivalent (Shift+F10) opens the same menu.
+    await rows.first().focus();
+    await page.keyboard.press("Shift+F10");
+    await expect(menu).toBeVisible({ timeout: 10_000 });
+    await page.keyboard.press("Escape");
+
+    // The toolbar acts on the shell selection the rows feed.
+    await expect(page.getByTestId("action-toolbar")).toBeVisible();
+
+    await expectNoSeriousA11yViolations(page, {
+      scope: `[data-testid="${TEST_IDS.results}"]`,
+    });
+
+    expect(consoleErrors, consoleErrors.join("\n")).toEqual([]);
+  });
 });
