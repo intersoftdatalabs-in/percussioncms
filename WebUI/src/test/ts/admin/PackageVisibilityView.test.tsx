@@ -57,6 +57,24 @@ function selectOptions(selectEl: HTMLSelectElement, values: string[]) {
   fireEvent.change(selectEl);
 }
 
+// Full-suite flake guard (#7338 precedent): the transfer buttons enable off
+// React highlight state flushed from the change event. Under full-suite jsdom
+// contention the state can lag one tick, so a click issued immediately after
+// selectOptions hits a still-disabled button and the transfer is silently
+// swallowed (assigned stays stale). Wait for enabled before clicking.
+async function selectForTransfer(
+  selectEl: HTMLSelectElement,
+  values: string[],
+  btnTestId: string,
+) {
+  selectOptions(selectEl, values);
+  await waitFor(() => {
+    expect(
+      (screen.getByTestId(btnTestId) as HTMLButtonElement).disabled,
+    ).toBe(false);
+  });
+}
+
 beforeEach(() => {
   vi.clearAllMocks();
   vi.mocked(client.get).mockImplementation(async (url: string) => {
@@ -103,7 +121,7 @@ describe("PackageVisibilityView", () => {
     ).toBe(true);
 
     // Transfer Enterprise to Assigned
-    selectOptions(availSelect, ["Enterprise"]);
+    await selectForTransfer(availSelect, ["Enterprise"], "visibility-add-btn");
     fireEvent.click(screen.getByTestId("visibility-add-btn"));
 
     expect(screen.getByTestId("visibility-dirty-badge")).toBeTruthy();
@@ -123,7 +141,7 @@ describe("PackageVisibilityView", () => {
     ]);
 
     // Add Marketing and Save
-    selectOptions(availSelect, ["Marketing"]);
+    await selectForTransfer(availSelect, ["Marketing"], "visibility-add-btn");
     fireEvent.click(screen.getByTestId("visibility-add-btn"));
     fireEvent.click(screen.getByTestId("visibility-save-btn"));
 
@@ -171,7 +189,11 @@ describe("PackageVisibilityView", () => {
     ]);
 
     // Remove one package
-    selectOptions(assignedSelect, ["perc.alpha"]);
+    await selectForTransfer(
+      assignedSelect,
+      ["perc.alpha"],
+      "visibility-remove-btn",
+    );
     fireEvent.click(screen.getByTestId("visibility-remove-btn"));
     expect(Array.from(assignedSelect.options).map((o) => o.value)).toEqual([
       "perc.beta",
@@ -213,7 +235,7 @@ describe("PackageVisibilityView", () => {
       "visibility-assigned-select",
     ) as HTMLSelectElement;
 
-    selectOptions(availSelect, ["Enterprise"]);
+    await selectForTransfer(availSelect, ["Enterprise"], "visibility-add-btn");
     fireEvent.click(screen.getByTestId("visibility-add-btn"));
     expect(Array.from(assignedSelect.options).map((o) => o.value)).toEqual([
       "Default",
@@ -236,7 +258,7 @@ describe("PackageVisibilityView", () => {
 
     // Edit perc.beta and save perc.beta; perc.alpha's unsaved draft must remain preserved
     fireEvent.click(screen.getByTestId("visibility-master-item-perc.beta"));
-    selectOptions(availSelect, ["Enterprise"]);
+    await selectForTransfer(availSelect, ["Enterprise"], "visibility-add-btn");
     fireEvent.click(screen.getByTestId("visibility-add-btn"));
     fireEvent.click(screen.getByTestId("visibility-save-btn"));
 
@@ -256,7 +278,7 @@ describe("PackageVisibilityView", () => {
     // Switch to By Community, edit & save Marketing; perc.alpha's draft must remain preserved
     fireEvent.click(screen.getByTestId("visibility-mode-community"));
     fireEvent.click(screen.getByTestId("visibility-master-item-Marketing"));
-    selectOptions(availSelect, ["perc.alpha"]);
+    await selectForTransfer(availSelect, ["perc.alpha"], "visibility-add-btn");
     fireEvent.click(screen.getByTestId("visibility-add-btn"));
     fireEvent.click(screen.getByTestId("visibility-save-btn"));
 

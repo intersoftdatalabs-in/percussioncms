@@ -58,12 +58,18 @@ function walkFiles(dir: string, acc: string[] = []): string[] {
   for (const name of readdirSync(dir)) {
     const full = join(dir, name);
     if (statSync(full).isDirectory()) {
-      if (name === "node_modules" || name === "dist") {
+      if (name === "node_modules" || name === "dist" || name === ".git") {
         continue;
       }
       walkFiles(full, acc);
     } else {
-      acc.push(full);
+      // Collect only scanned source extensions: avoids reading hundreds of
+      // unrelated assets synchronously (flaky 20s timeout under full-build
+      // I/O load on Windows).
+      const dot = full.lastIndexOf(".");
+      if (dot >= 0 && SCAN_EXTENSIONS.has(full.slice(dot).toLowerCase())) {
+        acc.push(full);
+      }
     }
   }
   return acc;
@@ -92,20 +98,23 @@ function dependencyNames(packageJsonPath: string): string[] {
 }
 
 describe("no CodeMirror imports in React/TipTap surfaces (#5745)", () => {
-  it("src/main/ts has no codemirror/@codemirror module import or bundle reference", () => {
-    const offenders: string[] = [];
-    for (const file of walkFiles(tsRoot)) {
-      const dot = file.lastIndexOf(".");
-      if (dot < 0 || !SCAN_EXTENSIONS.has(file.slice(dot).toLowerCase())) {
-        continue;
+  it(
+    "src/main/ts has no codemirror/@codemirror module import or bundle reference",
+    () => {
+      const offenders: string[] = [];
+      for (const file of walkFiles(tsRoot)) {
+        const text = read(file);
+        if (CODEMIRROR_IMPORT_PATTERNS.some((pattern) => pattern.test(text))) {
+          offenders.push(file);
+        }
       }
-      const text = read(file);
-      if (CODEMIRROR_IMPORT_PATTERNS.some((pattern) => pattern.test(text))) {
-        offenders.push(file);
-      }
-    }
-    expect(offenders, "files importing CodeMirror").toEqual([]);
-  });
+      expect(offenders, "files importing CodeMirror").toEqual([]);
+    },
+    // Full-build I/O contention on Windows can stall the synchronous walk
+    // past the default 20s vitest timeout; the walk is still sub-second
+    // in isolation.
+    120000,
+  );
 
   it("SPA package.json manifests declare no codemirror dependency", () => {
     for (const manifest of [frontendPackageJson, webuiPackageJson]) {
