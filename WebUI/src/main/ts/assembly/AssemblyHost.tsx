@@ -90,6 +90,7 @@ import { openEditorHost } from "../editor/openEditorHost";
 import {
   resolveCommentRequiredTriggers,
   triggerRequiresComment,
+  uniqueTransitionTriggers,
   workflowCommentContainsNul,
 } from "../editor/editorWorkflow";
 import { classifyEditorControl } from "../editor/controlKinds";
@@ -688,6 +689,7 @@ export function AssemblyHost({
     setWorkflowNotice(null);
     setWorkflowNoticeRole("status");
     setWorkflowComment("");
+    setWorkflowLoading(false);
     if (contentId == null) {
       return;
     }
@@ -746,6 +748,9 @@ export function AssemblyHost({
   const effectiveCommentRequiredTriggers = resolveCommentRequiredTriggers(
     undefined,
     workflowState?.commentRequiredTriggers,
+  );
+  const transitionTriggers = uniqueTransitionTriggers(
+    workflowState?.transitionTriggers,
   );
 
   const selectedSlot = canvas?.slots.find((s) => s.slotId === selectedSlotId) ?? null;
@@ -1461,7 +1466,7 @@ export function AssemblyHost({
         >
           {message(ASSEMBLY_MSG.WORKFLOW_REFRESH)}
         </button>
-        {(workflowState?.transitionTriggers ?? []).map((trigger) => {
+        {transitionTriggers.map((trigger) => {
           const commentRequired = triggerRequiresComment(
             trigger,
             effectiveCommentRequiredTriggers,
@@ -1485,12 +1490,12 @@ export function AssemblyHost({
         })}
         {contentId != null &&
         !workflowLoading &&
-        (workflowState?.transitionTriggers ?? []).length === 0 ? (
+        transitionTriggers.length === 0 ? (
           <span data-testid="assembly-workflow-empty">
             {message(ASSEMBLY_MSG.WORKFLOW_EMPTY)}
           </span>
         ) : null}
-        {(workflowState?.transitionTriggers ?? []).length > 0 ? (
+        {transitionTriggers.length > 0 ? (
           <label className={styles.workflowComment}>
             <span className={styles.label}>
               {message(ASSEMBLY_MSG.WORKFLOW_COMMENT)}

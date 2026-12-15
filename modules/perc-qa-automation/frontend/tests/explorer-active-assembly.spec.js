@@ -1306,6 +1306,7 @@ test.describe("modern React Active Assembly — preview host", () => {
     { tag: ["@explorer-active-assembly", "@explorer", "@aa-authoring"] },
     async ({ page }) => {
       const calls = { checkOut: 0, checkIn: 0 };
+      let fieldCalls = 0;
       await page.route("**/services/assembly/preview-location**", async (route) => {
         await route.fulfill({
           status: 200,
@@ -1348,6 +1349,8 @@ test.describe("modern React Active Assembly — preview host", () => {
         await route.fulfill({ status: 200, contentType: "application/json", body: "{}" });
       });
       await page.route("**/itemmanagement/item/fields/**", async (route) => {
+        const checkoutUser = fieldCalls === 0 ? "" : fieldCalls === 1 ? "Admin" : "";
+        fieldCalls += 1;
         await route.fulfill({
           status: 200,
           contentType: "application/json",
@@ -1355,7 +1358,7 @@ test.describe("modern React Active Assembly — preview host", () => {
             contentId: "42",
             contentType: "percPage",
             name: "Home",
-            checkoutUser: "Admin",
+            checkoutUser,
             fields: [{ name: "sys_title", value: "Home" }],
           }),
         });
@@ -1377,17 +1380,23 @@ test.describe("modern React Active Assembly — preview host", () => {
         "Draft",
       );
       await expect(page.locator('[data-testid="assembly-checkout-owner"]')).toContainText(
-        "Admin",
+        /not checked out/i,
       );
       await page.locator('[data-testid="assembly-checkout"]').click();
       await expect.poll(() => calls.checkOut).toBe(1);
       await expect(page.locator('[data-testid="assembly-workflow-notice"]')).toContainText(
         /checked out/i,
       );
+      await expect(page.locator('[data-testid="assembly-checkout-owner"]')).toContainText(
+        "Admin",
+      );
       await page.locator('[data-testid="assembly-checkin"]').click();
       await expect.poll(() => calls.checkIn).toBe(1);
       await expect(page.locator('[data-testid="assembly-workflow-notice"]')).toContainText(
         /checked in/i,
+      );
+      await expect(page.locator('[data-testid="assembly-checkout-owner"]')).toContainText(
+        /not checked out/i,
       );
     },
   );
