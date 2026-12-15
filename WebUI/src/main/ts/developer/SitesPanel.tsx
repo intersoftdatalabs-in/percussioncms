@@ -5,7 +5,7 @@
 import React, { useEffect, useMemo, useState } from "react";
 import { coerceDisplayString, getSite, listSites } from "../api/developer/sitesApi";
 import type { SiteDef } from "../api/developer/types";
-import { CatalogHint, CatalogStatus, SimpleCatalogTable } from "./CatalogTable";
+import { CatalogHint, CatalogStatus, SimpleCatalogTable, type SimpleCatalogRow } from "./CatalogTable";
 import { catalogColors, mutedCell, openButtonStyle } from "./catalogStyles";
 import {
   formatMissingTargetNotice,
@@ -25,6 +25,61 @@ function siteName(s: SiteDef): string {
     return guid.stringValue.trim();
   }
   return "";
+}
+
+function siteFlags(s: SiteDef): string[] {
+  const flags: string[] = [];
+  if (s.pageBasedSite) flags.push(DEV_MSG.SITE_FLAG_PAGE);
+  if (s.isCanonical ?? s.canonical) flags.push(DEV_MSG.SITE_FLAG_CANONICAL);
+  return flags;
+}
+
+function siteNameCell(
+  s: SiteDef,
+  name: string,
+  onSelect: (site: SiteDef) => void,
+): React.ReactNode {
+  return (
+    <button
+      key="open"
+      type="button"
+      data-testid="developer-site-open"
+      aria-label={`Open ${name}`}
+      onClick={(ev) => {
+        ev.stopPropagation();
+        onSelect(s);
+      }}
+      style={{ ...openButtonStyle, fontFamily: "monospace" }}
+    >
+      {name}
+    </button>
+  );
+}
+
+function toSiteCatalogRow(
+  s: SiteDef,
+  index: number,
+  openSite: (site: SiteDef) => void,
+  onSelect: (site: SiteDef) => void,
+): SimpleCatalogRow {
+  const name = siteName(s);
+  const flags = siteFlags(s);
+  return {
+    key: `${name}-${index}`,
+    onClick: () => openSite(s),
+    cells: [
+      siteNameCell(s, name, onSelect),
+      <span key="d" style={mutedCell}>
+        {s.description || ""}
+      </span>,
+      <span key="u" style={{ fontFamily: "monospace", fontSize: "0.85rem" }}>
+        {s.baseUrl || "—"}
+      </span>,
+      <span key="f" style={{ fontSize: "0.85rem" }}>
+        {flags.length ? flags.join(", ") : "—"}
+      </span>,
+    ],
+  };
 }
 
 /**
@@ -237,40 +292,7 @@ export function SitesPanel(): React.ReactElement {
           DEV_MSG.SITE_COL_URL,
           DEV_MSG.SITE_COL_FLAGS,
         ]}
-        rows={sorted.map((s, index) => {
-          const name = siteName(s);
-          const flags: string[] = [];
-          if (s.pageBasedSite) flags.push(DEV_MSG.SITE_FLAG_PAGE);
-          if (s.isCanonical ?? s.canonical) flags.push(DEV_MSG.SITE_FLAG_CANONICAL);
-          return {
-            key: `${name}-${index}`,
-            onClick: () => openSite(s),
-            cells: [
-              <button
-                key="open"
-                type="button"
-                data-testid="developer-site-open"
-                aria-label={`Open ${name}`}
-                onClick={(ev) => {
-                  ev.stopPropagation();
-                  setSelected(s);
-                }}
-                style={{ ...openButtonStyle, fontFamily: "monospace" }}
-              >
-                {name}
-              </button>,
-              <span key="d" style={mutedCell}>
-                {s.description || ""}
-              </span>,
-              <span key="u" style={{ fontFamily: "monospace", fontSize: "0.85rem" }}>
-                {s.baseUrl || "—"}
-              </span>,
-              <span key="f" style={{ fontSize: "0.85rem" }}>
-                {flags.length ? flags.join(", ") : "—"}
-              </span>,
-            ],
-          };
-        })}
+        rows={sorted.map((s, index) => toSiteCatalogRow(s, index, openSite, setSelected))}
       />
     </div>
   );

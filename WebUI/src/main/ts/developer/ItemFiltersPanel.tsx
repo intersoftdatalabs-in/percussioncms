@@ -18,7 +18,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { listItemFilters } from "../api/developer/itemFiltersApi";
 import type { ItemFilter } from "../api/developer/types";
-import { CatalogHint, CatalogStatus, SimpleCatalogTable } from "./CatalogTable";
+import { CatalogHint, CatalogStatus, SimpleCatalogTable, type SimpleCatalogRow } from "./CatalogTable";
 import { catalogColors, monoCell, mutedCell, openButtonStyle } from "./catalogStyles";
 import {
   formatMissingTargetNotice,
@@ -33,6 +33,64 @@ import { DEV_MSG } from "./messages";
 /**
  * AS-07 — item filter catalog with create / save / delete.
  */
+
+/** Catalog key for opening a filter row. */
+function itemFilterOpenKey(f: ItemFilter): string {
+  return f.name || f.filterId?.stringValue || "";
+}
+
+function itemFilterNameCell(
+  f: ItemFilter,
+  openKey: string,
+  onOpen: (key: string) => void,
+): React.ReactNode {
+  if (openKey.length === 0) {
+    return (
+      <span key="n" style={monoCell}>
+        {f.name || "—"}
+      </span>
+    );
+  }
+  return (
+    <button
+      key="open"
+      type="button"
+      data-testid="developer-if-open"
+      data-if-name={f.name || openKey}
+      aria-label={`Open ${f.name || openKey}`}
+      onClick={(e) => {
+        e.stopPropagation();
+        onOpen(openKey);
+      }}
+      style={{ ...openButtonStyle, fontFamily: "monospace" }}
+    >
+      {f.name || "—"}
+    </button>
+  );
+}
+
+function toItemFilterCatalogRow(
+  f: ItemFilter,
+  index: number,
+  onOpen: (key: string) => void,
+): SimpleCatalogRow {
+  const openKey = itemFilterOpenKey(f);
+  const interactive = openKey.length > 0;
+  return {
+    key: f.filterId?.stringValue || f.name || `if-${index}`,
+    onClick: interactive ? () => onOpen(openKey) : undefined,
+    cells: [
+      itemFilterNameCell(f, openKey, onOpen),
+      coerceRules(f.rules).length,
+      <span key="p" style={monoCell}>
+        {f.parentFilter?.name || ""}
+      </span>,
+      <span key="d" style={mutedCell}>
+        {f.description || ""}
+      </span>,
+    ],
+  };
+}
 export function ItemFiltersPanel(): React.ReactElement {
   const [items, setItems] = useState<ItemFilter[] | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -93,7 +151,7 @@ export function ItemFiltersPanel(): React.ReactElement {
       objectTarget.objectId,
       (f) => f.name || f.filterId?.stringValue || null,
     );
-    const openKey = match ? match.name || match.filterId?.stringValue || "" : "";
+    const openKey = match ? itemFilterOpenKey(match) : "";
     if (openKey) {
       setSelected(openKey);
     } else {
@@ -182,44 +240,7 @@ export function ItemFiltersPanel(): React.ReactElement {
             DEV_MSG.IF_COL_PARENT,
             DEV_MSG.IF_COL_DESCRIPTION,
           ]}
-          rows={sorted.map((f, index) => {
-            const openKey = f.name || f.filterId?.stringValue || "";
-            const interactive = openKey.length > 0;
-            const ruleCount = coerceRules(f.rules).length;
-            return {
-              key: f.filterId?.stringValue || f.name || `if-${index}`,
-              onClick: interactive ? () => setSelected(openKey) : undefined,
-              cells: [
-                interactive ? (
-                  <button
-                    key="open"
-                    type="button"
-                    data-testid="developer-if-open"
-                    data-if-name={f.name || openKey}
-                    aria-label={`Open ${f.name || openKey}`}
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      setSelected(openKey);
-                    }}
-                    style={{ ...openButtonStyle, fontFamily: "monospace" }}
-                  >
-                    {f.name || "—"}
-                  </button>
-                ) : (
-                  <span key="n" style={monoCell}>
-                    {f.name || "—"}
-                  </span>
-                ),
-                ruleCount,
-                <span key="p" style={monoCell}>
-                  {f.parentFilter?.name || ""}
-                </span>,
-                <span key="d" style={mutedCell}>
-                  {f.description || ""}
-                </span>,
-              ],
-            };
-          })}
+          rows={sorted.map((f, index) => toItemFilterCatalogRow(f, index, setSelected))}
         />
       )}
     </div>

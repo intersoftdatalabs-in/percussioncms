@@ -20,7 +20,7 @@ import {
   listExtensions,
 } from "../api/developer/extensionsApi";
 import type { ExtensionDef } from "../api/developer/types";
-import { CatalogHint, CatalogStatus, SimpleCatalogTable } from "./CatalogTable";
+import { CatalogHint, CatalogStatus, SimpleCatalogTable, type SimpleCatalogRow } from "./CatalogTable";
 import { catalogColors, monoCell, mutedCell, openButtonStyle } from "./catalogStyles";
 import {
   formatMissingTargetNotice,
@@ -34,6 +34,78 @@ import { DEV_MSG } from "./messages";
 type SelectedExtension = {
   idOrName: string | "new";
 };
+
+/** Catalog key for opening an extension row. */
+function extensionOpenKey(e: ExtensionDef): string {
+  return e.fqn || e.extensionName || "";
+}
+
+function extensionFlags(e: ExtensionDef): string[] {
+  const flags: string[] = [];
+  if (isImmutableExtension(e)) flags.push(DEV_MSG.EX_FLAG_SYSTEM);
+  if (e.jexlExtension) flags.push(DEV_MSG.EX_FLAG_JEXL);
+  if (e.deprecated) flags.push(DEV_MSG.EX_FLAG_DEPRECATED);
+  return flags;
+}
+
+function extensionNameCell(
+  e: ExtensionDef,
+  openKey: string,
+  openExtension: (ext: ExtensionDef) => void,
+): React.ReactNode {
+  if (openKey.length === 0) {
+    return (
+      <span key="n" style={monoCell}>
+        {e.extensionName || "—"}
+      </span>
+    );
+  }
+  return (
+    <button
+      key="open"
+      type="button"
+      data-testid="developer-ex-open"
+      data-ex-name={e.extensionName || openKey}
+      data-ex-context={e.context || ""}
+      data-immutable={isImmutableExtension(e) ? "true" : "false"}
+      aria-label={`Open ${e.extensionName || openKey}`}
+      onClick={(ev) => {
+        ev.stopPropagation();
+        openExtension(e);
+      }}
+      style={{ ...openButtonStyle, fontFamily: "monospace" }}
+    >
+      {e.extensionName || "—"}
+    </button>
+  );
+}
+
+function toExtensionCatalogRow(
+  e: ExtensionDef,
+  index: number,
+  openExtension: (ext: ExtensionDef) => void,
+): SimpleCatalogRow {
+  const openKey = extensionOpenKey(e);
+  const interactive = openKey.length > 0;
+  const flags = extensionFlags(e);
+  return {
+    key: e.fqn || e.extensionName || `ex-${index}`,
+    onClick: interactive ? () => openExtension(e) : undefined,
+    cells: [
+      extensionNameCell(e, openKey, openExtension),
+      <span key="h" style={monoCell}>
+        {e.handlerName || "—"}
+      </span>,
+      <span key="c" style={mutedCell}>
+        {e.context || ""}
+      </span>,
+      e.category || "—",
+      <span key="f" style={{ fontSize: "0.85rem" }}>
+        {flags.length ? flags.join(", ") : "—"}
+      </span>,
+    ],
+  };
+}
 
 /**
  * SY-01 — server extension catalog with create / save / delete for user extensions.
@@ -92,7 +164,7 @@ export function ExtensionsPanel(): React.ReactElement {
   }
 
   const openExtension = (e: ExtensionDef) => {
-    const openKey = e.fqn || e.extensionName || "";
+    const openKey = extensionOpenKey(e);
     if (!openKey) return;
     setSelected({ idOrName: openKey });
   };
@@ -107,7 +179,7 @@ export function ExtensionsPanel(): React.ReactElement {
       objectTarget.objectId,
       (e) => e.fqn || e.extensionName || null,
     );
-    const openKey = match ? match.fqn || match.extensionName || "" : "";
+    const openKey = match ? extensionOpenKey(match) : "";
     if (openKey) {
       setSelected({ idOrName: openKey });
     } else {
@@ -206,52 +278,7 @@ export function ExtensionsPanel(): React.ReactElement {
             DEV_MSG.EX_COL_CATEGORY,
             DEV_MSG.EX_COL_FLAGS,
           ]}
-          rows={sorted.map((e, index) => {
-            const openKey = e.fqn || e.extensionName || "";
-            const interactive = openKey.length > 0;
-            const flags: string[] = [];
-            if (isImmutableExtension(e)) flags.push(DEV_MSG.EX_FLAG_SYSTEM);
-            if (e.jexlExtension) flags.push(DEV_MSG.EX_FLAG_JEXL);
-            if (e.deprecated) flags.push(DEV_MSG.EX_FLAG_DEPRECATED);
-            return {
-              key: e.fqn || e.extensionName || `ex-${index}`,
-              onClick: interactive ? () => openExtension(e) : undefined,
-              cells: [
-                interactive ? (
-                  <button
-                    key="open"
-                    type="button"
-                    data-testid="developer-ex-open"
-                    data-ex-name={e.extensionName || openKey}
-                    data-ex-context={e.context || ""}
-                    data-immutable={isImmutableExtension(e) ? "true" : "false"}
-                    aria-label={`Open ${e.extensionName || openKey}`}
-                    onClick={(ev) => {
-                      ev.stopPropagation();
-                      openExtension(e);
-                    }}
-                    style={{ ...openButtonStyle, fontFamily: "monospace" }}
-                  >
-                    {e.extensionName || "—"}
-                  </button>
-                ) : (
-                  <span key="n" style={monoCell}>
-                    {e.extensionName || "—"}
-                  </span>
-                ),
-                <span key="h" style={monoCell}>
-                  {e.handlerName || "—"}
-                </span>,
-                <span key="c" style={mutedCell}>
-                  {e.context || ""}
-                </span>,
-                e.category || "—",
-                <span key="f" style={{ fontSize: "0.85rem" }}>
-                  {flags.length ? flags.join(", ") : "—"}
-                </span>,
-              ],
-            };
-          })}
+          rows={sorted.map((e, index) => toExtensionCatalogRow(e, index, openExtension))}
         />
       )}
     </div>
