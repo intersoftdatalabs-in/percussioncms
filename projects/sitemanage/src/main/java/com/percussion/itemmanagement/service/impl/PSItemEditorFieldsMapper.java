@@ -553,7 +553,11 @@ public final class PSItemEditorFieldsMapper {
   /**
    * Writes one row's cells onto an entry created by (or loaded with) its
    * owning child. Unknown columns are skipped; a blank cell clears the
-   * field so an emptied grid cell really empties.
+   * field so an emptied grid cell really empties. Binary columns are never
+   * touched: the GET side omits them (they fall back to text) and the save
+   * payload carries "" for the omitted column, so clearing or
+   * Base64-decoding arbitrary text would wipe or corrupt the stored binary
+   * (#8202; cf PSContentItemDao binary preservation).
    */
   static void setEntryCells(PSItemChildEntry entry, List<PSItemEditorField> cells) {
     if (cells == null || cells.isEmpty()) {
@@ -565,6 +569,9 @@ public final class PSItemEditorFieldsMapper {
       }
       PSItemField field = entry.getFieldByName(cell.getName());
       if (field == null) {
+        continue;
+      }
+      if (field.getItemFieldMeta() != null && field.getItemFieldMeta().isBinary()) {
         continue;
       }
       field.clearValues();

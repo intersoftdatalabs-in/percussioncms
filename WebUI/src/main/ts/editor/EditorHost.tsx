@@ -5657,9 +5657,10 @@ export function EditorHost({
 
   /**
    * Save and close readiness (#7523, parent #4532). True when the form
-   * carries no unsaved edits: the field-draft inputs plus a changed
-   * page-template selection, so a template-only edit still saves instead
-   * of navigating silently.
+   * carries no unsaved edits: the field-draft inputs, the child-table
+   * draft (#8202), plus a changed page-template selection, so a
+   * child-only or template-only edit still saves instead of navigating
+   * silently.
    */
   function draftIsClean(): boolean {
     return (
@@ -5670,7 +5671,8 @@ export function EditorHost({
         pendingFiles,
         pendingClears,
         schemaReadOnlyNames,
-      )
+      ) &&
+      !childDraftIsDirty(payload?.childTables, childTables)
     );
   }
 

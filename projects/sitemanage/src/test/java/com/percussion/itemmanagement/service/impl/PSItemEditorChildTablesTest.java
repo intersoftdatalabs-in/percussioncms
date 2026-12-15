@@ -29,6 +29,7 @@ import com.percussion.cms.objectstore.PSCoreItem;
 import com.percussion.cms.objectstore.PSItemChild;
 import com.percussion.cms.objectstore.PSItemChildEntry;
 import com.percussion.cms.objectstore.PSItemField;
+import com.percussion.cms.objectstore.PSItemFieldMeta;
 import com.percussion.design.objectstore.PSDisplayMapper;
 import com.percussion.design.objectstore.PSDisplayMapping;
 import com.percussion.design.objectstore.PSField;
@@ -242,6 +243,34 @@ class PSItemEditorChildTablesTest {
 
     verify(cellField).clearValues();
     verify(cellField, never()).addValue(org.mockito.Mockito.any());
+  }
+
+  @Test
+  void applyPreservesBinaryChildFields() {
+    // The GET side omits binary cells and the save payload carries "" for
+    // the omitted column; the stored binary must survive the save (#8202).
+    PSItemFieldMeta binaryMeta = org.mockito.Mockito.mock(PSItemFieldMeta.class);
+    when(binaryMeta.isBinary()).thenReturn(true);
+    PSItemField binaryField = org.mockito.Mockito.mock(PSItemField.class);
+    when(binaryField.getItemFieldMeta()).thenReturn(binaryMeta);
+    when(core.getChildByName("speakers")).thenReturn(child);
+    when(child.getAllEntries()).thenReturn(iter(List.of(entry)));
+    when(child.isSequenced()).thenReturn(false);
+    when(entry.getChildRowId()).thenReturn(7);
+    when(entry.getFieldByName("photo")).thenReturn(binaryField);
+
+    PSItemEditorFieldsMapper.applyChildTables(
+        core,
+        List.of(
+            new PSItemChildTable(
+                "speakers",
+                null,
+                List.of(
+                    new PSItemChildRow(7, List.of(new PSItemEditorField("photo", "")))))));
+
+    verify(entry).setAction(PSItemChildEntry.CHILD_ACTION_UPDATE);
+    verify(binaryField, never()).clearValues();
+    verify(binaryField, never()).addValue(org.mockito.Mockito.any());
   }
 
   @Test

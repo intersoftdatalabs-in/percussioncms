@@ -175,6 +175,34 @@ function cell(page, table, index, field) {
   return page.locator(`[data-testid="editor-field-child:${table}:${index}:${field}"]`);
 }
 
+const NUL_VALUE = `bad${String.fromCharCode(0)}cell`;
+
+/**
+ * Controlled input update, including U+0000. Code points cross the Playwright
+ * bridge as numbers so a NUL is not dropped by JSON transport (same helper
+ * shape as editor-host-table-nul.spec.js and editor-host-text-nul.spec.js).
+ *
+ * @param {import("@playwright/test").Locator} locator
+ * @param {string} value
+ */
+async function setInputValue(locator, value) {
+  const codes = Array.from(value, (ch) => ch.codePointAt(0));
+  await locator.evaluate((el, payload) => {
+    const next = String.fromCodePoint(...payload);
+    const proto = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, "value");
+    if (!proto || typeof proto.set !== "function") {
+      throw new Error("input value setter missing");
+    }
+    const previous = el.value;
+    proto.set.call(el, next);
+    const tracker = el._valueTracker;
+    if (tracker) {
+      tracker.setValue(previous);
+    }
+    el.dispatchEvent(new Event("input", { bubbles: true }));
+  }, codes);
+}
+
 test.describe("React Content Editor child tables", () => {
   test.beforeEach(async ({ page }) => {
     test.setTimeout(60_000);
@@ -286,7 +314,7 @@ test.describe("React Content Editor child tables", () => {
       await expect(page.locator('[data-testid="editor-child-table-speakers"]')).toBeVisible({
         timeout: 20_000,
       });
-      await cell(page, "speakers", 0, "speaker_name").fill("bad\0cell");
+      await setInputValue(cell(page, "speakers", 0, "speaker_name"), NUL_VALUE);
       await page.locator('[data-testid="editor-save"]').click();
       await expect(
         page.locator('[data-testid="editor-field-error-child:speakers:0:speaker_name"]'),

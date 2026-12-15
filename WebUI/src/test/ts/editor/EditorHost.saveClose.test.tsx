@@ -323,6 +323,63 @@ describe("EditorHost save and close", () => {
     ).toBe("t1");
   });
 
+  it("child-only edit still saves on save and close (#8202)", async () => {
+    const stored: ItemEditorFields = {
+      ...fields,
+      childTables: [
+        {
+          name: "speakers",
+          displayName: "Speakers",
+          rows: [
+            {
+              rowId: 7,
+              fields: [{ name: "speaker_name", value: "Ada" }],
+            },
+          ],
+        },
+      ],
+    };
+    const saveFields = vi
+      .fn()
+      .mockImplementation(async (_itemId: unknown, payload: unknown) => payload);
+    renderEdit({
+      saveFields,
+      loadFields: vi.fn().mockResolvedValue(stored),
+      loadType: vi.fn().mockResolvedValue({
+        fields: [
+          { name: "sys_title", label: "Title" },
+          {
+            name: "speaker_name",
+            label: "Speaker",
+            control: "sys_EditBox",
+            fieldSet: "speakers",
+          },
+        ],
+        childFieldSets: ["speakers"],
+      }),
+      loadItemLocation: vi.fn().mockResolvedValue({ path: "//Folders/Lab/Home" }),
+    });
+    await waitFor(() => {
+      expect(
+        screen.getByTestId("editor-field-child:speakers:0:speaker_name"),
+      ).toBeTruthy();
+    });
+    // Only the child cell changes; the scalar title stays clean.
+    fireEvent.change(
+      screen.getByTestId("editor-field-child:speakers:0:speaker_name"),
+      { target: { value: "Ada L" } },
+    );
+    fireEvent.click(screen.getByTestId("editor-save-close"));
+    await waitFor(() => {
+      expect(saveFields).toHaveBeenCalledTimes(1);
+    });
+    await waitFor(() => {
+      expect(screen.getByTestId("location-probe").textContent).toBe(
+        "/explorer?path=%2FFolders%2FLab",
+      );
+    });
+  });
+
   it("edits typed while the return route resolves fall back to the guard", async () => {
     const saveFields = vi.fn();
     let resolveLookup!: (value: { path: string }) => void;
