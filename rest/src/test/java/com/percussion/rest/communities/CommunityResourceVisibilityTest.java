@@ -87,6 +87,11 @@ public class CommunityResourceVisibilityTest {
         "{\"GuidList\":[{\"hostId\":0,\"longValue\":1003,\"stringValue\":\"0-13-1003\","
             + "\"type\":13,\"untypedString\":\"0-1003\",\"uuid\":1003}]}";
     assertEquals(1, resource.getVisibilityByCommunityJson(json, null, null).size());
+    ArgumentCaptor<GuidList> captor = ArgumentCaptor.forClass(GuidList.class);
+    org.mockito.Mockito.verify(adaptor)
+        .getVisibilityByCommunity(captor.capture(), eq(null));
+    assertEquals(1, captor.getValue().size());
+    assertEquals("0-13-1003", captor.getValue().get(0).getStringValue());
   }
 
   @Test

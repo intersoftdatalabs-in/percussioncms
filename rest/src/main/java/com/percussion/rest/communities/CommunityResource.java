@@ -250,8 +250,8 @@ public class CommunityResource implements ICommunityResource {
   /**
    * Programmatic / interface entry — object-type filter already resolved.
    *
-   * <p>HTTP entry point is the three-argument overload that accepts {@code X-Object-Type} and
-   * legacy {@code type} headers.
+   * <p>HTTP entry point is {@link #getVisibilityByCommunityJson(String, ObjectTypeEnum,
+   * ObjectTypeEnum)}, which accepts {@code X-Object-Type} and legacy {@code type} headers.
    */
   @Override
   public CommunityVisibilityList getVisibilityByCommunity(GuidList ids, ObjectTypeEnum type) {
@@ -265,6 +265,12 @@ public class CommunityResource implements ICommunityResource {
     }
   }
 
+  /**
+   * HTTP POST {@code /visibility}. Body is parsed by {@link GuidListJsonReader} so CXF
+   * Jackson/Jettison cannot reject a bare JSON array (org.json ParseError, #8245).
+   * Peer {@code AclResource.saveAcls(String)}. Accepts a bare array {@code [{…}]} or the
+   * {@code {"GuidList":[…]}} envelope.
+   */
   @Path("/visibility")
   @POST
   @Consumes({MediaType.APPLICATION_JSON})
@@ -279,12 +285,6 @@ public class CommunityResource implements ICommunityResource {
       summary =
           "Returns the Community visibility list for the specified communities. Optional filter via"
               + " X-Object-Type (preferred) or legacy type header; omit for all object types.")
-  /**
-   * HTTP POST {@code /visibility}. Body is parsed by {@link GuidListJsonReader} so CXF
-   * Jackson/Jettison cannot reject a bare JSON array (org.json ParseError, #8245).
-   * Peer {@code AclResource.saveAcls(String)}. Accepts a bare array {@code [{…}]} or the
-   * {@code {"GuidList":[…]}} envelope.
-   */
   public CommunityVisibilityList getVisibilityByCommunityJson(
       @Parameter(
               description =
