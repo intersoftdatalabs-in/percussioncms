@@ -21,6 +21,7 @@ import com.percussion.cms.objectstore.PSItemChild;
 import com.percussion.cms.objectstore.PSItemChildEntry;
 import com.percussion.cms.objectstore.PSItemField;
 import com.percussion.cms.objectstore.IPSFieldValue;
+import com.percussion.cms.objectstore.PSBinaryValue;
 import com.percussion.itemmanagement.data.PSItemEditorField;
 import com.percussion.itemmanagement.data.PSItemEditorFields;
 import com.percussion.itemmanagement.data.PSItemChildRow;
@@ -376,6 +377,9 @@ public final class PSItemEditorFieldsMapper {
    * unreadable — the caller omits the cell.
    */
   static String childCellString(PSItemField field) {
+    if (field.getItemFieldMeta() != null && field.getItemFieldMeta().isBinary()) {
+      return null;
+    }
     IPSFieldValue value;
     try {
       value = field.getValue();
@@ -384,6 +388,9 @@ public final class PSItemEditorFieldsMapper {
     }
     if (value == null) {
       return "";
+    }
+    if (value instanceof PSBinaryValue) {
+      return null;
     }
     try {
       String text = value.getValueAsString();

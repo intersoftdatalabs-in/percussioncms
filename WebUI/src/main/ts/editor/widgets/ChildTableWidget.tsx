@@ -22,6 +22,10 @@ import {
   type ChildTableModel,
   type ChildTableRowModel,
 } from "../childTable";
+import {
+  fromWidgetValue,
+  toWidgetValue,
+} from "../dateField";
 import { editorFieldErrorId } from "../editorFieldErrors";
 import { EDITOR_MSG } from "../messages";
 
@@ -239,10 +243,17 @@ function ChildTableCell({
   } else if (column.kind === "number") {
     control = <input {...shared} type="number" />;
   } else if (column.kind === "date" || column.kind === "datetime") {
+    // Native date inputs reject the CMS "yyyy-MM-dd HH:mm:ss" wire text
+    // (blank cell, lost time), so convert both directions with the same
+    // dateField.ts helpers the scalar DateFieldWidget uses: the grid model
+    // keeps CMS text and only the control sees widget text (#8202).
+    const kind = column.kind;
     control = (
       <input
         {...shared}
-        type={column.kind === "datetime" ? "datetime-local" : "date"}
+        type={kind === "datetime" ? "datetime-local" : "date"}
+        value={toWidgetValue(kind, value)}
+        onChange={(event) => onCell(fromWidgetValue(kind, event.target.value))}
       />
     );
   } else if (column.kind === "longtext" || column.kind === "html") {

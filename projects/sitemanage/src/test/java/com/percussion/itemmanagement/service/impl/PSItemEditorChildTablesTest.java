@@ -25,6 +25,7 @@ import static org.mockito.Mockito.when;
 
 import com.percussion.cms.objectstore.IPSFieldValue;
 import com.percussion.cms.objectstore.IPSVisitor;
+import com.percussion.cms.objectstore.PSBinaryValue;
 import com.percussion.cms.objectstore.PSCoreItem;
 import com.percussion.cms.objectstore.PSItemChild;
 import com.percussion.cms.objectstore.PSItemChildEntry;
@@ -115,6 +116,48 @@ class PSItemEditorChildTablesTest {
     when(cellField.getName()).thenReturn("photo");
     when(cellField.getValue()).thenReturn(cellValue);
     when(cellValue.getValueAsString()).thenThrow(new RuntimeException("binary"));
+
+    List<PSItemChildTable> tables = PSItemEditorFieldsMapper.childTablesFromCoreItem(core);
+
+    assertEquals(1, tables.size());
+    assertTrue(tables.get(0).getRows().get(0).getFields().isEmpty());
+  }
+
+  @Test
+  void omitsBinaryMetaCells() throws Exception {
+    // A binary column never reaches the text grid: the meta guard omits it
+    // before the value is even read, mirroring the PUT-side guard (#8202).
+    PSItemFieldMeta binaryMeta = org.mockito.Mockito.mock(PSItemFieldMeta.class);
+    when(binaryMeta.isBinary()).thenReturn(true);
+    when(core.getAllChildren()).thenReturn(iter(List.of(child)));
+    when(child.getName()).thenReturn("speakers");
+    when(child.getDisplayName()).thenReturn(null);
+    when(child.getAllEntries()).thenReturn(iter(List.of(entry)));
+    when(entry.getChildRowId()).thenReturn(3);
+    when(entry.getAllFields()).thenReturn(iter(List.of(cellField)));
+    when(cellField.getName()).thenReturn("photo");
+    when(cellField.getItemFieldMeta()).thenReturn(binaryMeta);
+
+    List<PSItemChildTable> tables = PSItemEditorFieldsMapper.childTablesFromCoreItem(core);
+
+    assertEquals(1, tables.size());
+    assertTrue(tables.get(0).getRows().get(0).getFields().isEmpty());
+    verify(cellField, never()).getValue();
+  }
+
+  @Test
+  void omitsBinaryValueCells() throws Exception {
+    // PSBinaryValue.getValueAsString() returns Base64 instead of throwing,
+    // so the value-type guard (not the throwing-stub path) omits it (#8202).
+    PSBinaryValue binaryValue = org.mockito.Mockito.mock(PSBinaryValue.class);
+    when(core.getAllChildren()).thenReturn(iter(List.of(child)));
+    when(child.getName()).thenReturn("speakers");
+    when(child.getDisplayName()).thenReturn(null);
+    when(child.getAllEntries()).thenReturn(iter(List.of(entry)));
+    when(entry.getChildRowId()).thenReturn(3);
+    when(entry.getAllFields()).thenReturn(iter(List.of(cellField)));
+    when(cellField.getName()).thenReturn("photo");
+    when(cellField.getValue()).thenReturn(binaryValue);
 
     List<PSItemChildTable> tables = PSItemEditorFieldsMapper.childTablesFromCoreItem(core);
 
