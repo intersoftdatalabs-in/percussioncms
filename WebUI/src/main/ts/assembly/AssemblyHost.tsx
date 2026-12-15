@@ -88,6 +88,7 @@ import {
 } from "../editor/itemFieldsApi";
 import { openEditorHost } from "../editor/openEditorHost";
 import {
+  resolveCommentRequiredTriggers,
   triggerRequiresComment,
   workflowCommentContainsNul,
 } from "../editor/editorWorkflow";
@@ -682,31 +683,39 @@ export function AssemblyHost({
     void refreshCanvas();
   }, [refreshCanvas]);
 
-  const reloadWorkflowState = useCallback(async () => {
+  useEffect(() => {
     if (contentId == null) {
       setWorkflowState(null);
       return;
     }
+    let cancelled = false;
     setWorkflowLoading(true);
-    try {
-      const state = await loadTransitions(String(contentId));
-      setWorkflowState(state);
-    } catch {
-      setWorkflowState(null);
-      setWorkflowNoticeRole("alert");
-      setWorkflowNotice(message(ASSEMBLY_MSG.WORKFLOW_LOAD_FAILED));
-    } finally {
-      setWorkflowLoading(false);
-    }
+    void (async () => {
+      try {
+        const state = await loadTransitions(String(contentId));
+        if (!cancelled) {
+          setWorkflowState(state);
+        }
+      } catch {
+        if (!cancelled) {
+          setWorkflowState(null);
+          setWorkflowNoticeRole("alert");
+          setWorkflowNotice(message(ASSEMBLY_MSG.WORKFLOW_LOAD_FAILED));
+        }
+      } finally {
+        if (!cancelled) {
+          setWorkflowLoading(false);
+        }
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
   }, [contentId, loadTransitions]);
 
-  useEffect(() => {
-    void reloadWorkflowState();
-  }, [reloadWorkflowState]);
-
-  const refreshPageState = useCallback(async () => {
+  const refreshPageState = useCallback(async (): Promise<boolean> => {
     if (contentId == null) {
-      return;
+      return false;
     }
     const id = String(contentId);
     const [stateResult, fieldsResult] = await Promise.allSettled([
@@ -722,7 +731,13 @@ export function AssemblyHost({
     if (fieldsResult.status === "fulfilled") {
       setFieldPayload(fieldsResult.value);
     }
+    return stateResult.status === "fulfilled";
   }, [contentId, loadTransitions, loadFields]);
+
+  const effectiveCommentRequiredTriggers = resolveCommentRequiredTriggers(
+    undefined,
+    workflowState?.commentRequiredTriggers,
+  );
 
   const selectedSlot = canvas?.slots.find((s) => s.slotId === selectedSlotId) ?? null;
   const selectedSlotItem =
@@ -899,7 +914,8 @@ export function AssemblyHost({
     if (
       draggedId == null ||
       draggedId === targetRelationshipId ||
-      selectedSlot == null
+      selectedSlot == null ||
+      !selectedSlot.items.some((item) => item.relationshipId === draggedId)
     ) {
       return;
     }
@@ -928,7 +944,9 @@ export function AssemblyHost({
     setWorkflowNoticeRole("status");
     try {
       await checkOutPage(String(contentId));
-      await refreshPageState();
+      if (!(await refreshPageState())) {
+        return;
+      }
       setWorkflowNotice(message(ASSEMBLY_MSG.CHECKOUT_DONE));
     } catch (err) {
       setWorkflowNoticeRole("alert");
@@ -953,7 +971,9 @@ export function AssemblyHost({
     setWorkflowNoticeRole("status");
     try {
       await checkInPage(String(contentId));
-      await refreshPageState();
+      if (!(await refreshPageState())) {
+        return;
+      }
       setWorkflowNotice(message(ASSEMBLY_MSG.CHECKIN_DONE));
     } catch (err) {
       setWorkflowNoticeRole("alert");
@@ -980,7 +1000,7 @@ export function AssemblyHost({
       return;
     }
     if (
-      triggerRequiresComment(trigger, workflowState?.commentRequiredTriggers) &&
+      triggerRequiresComment(trigger, effectiveCommentRequiredTriggers) &&
       !comment.trim()
     ) {
       setWorkflowNoticeRole("alert");
@@ -993,7 +1013,9 @@ export function AssemblyHost({
     try {
       await runWorkflowTransition(String(contentId), trigger, comment);
       setWorkflowComment("");
-      await refreshPageState();
+      if (!(await refreshPageState())) {
+        return;
+      }
       setWorkflowNotice(message(ASSEMBLY_MSG.WORKFLOW_DONE));
     } catch {
       setWorkflowNoticeRole("alert");
@@ -1433,7 +1455,7 @@ export function AssemblyHost({
         {(workflowState?.transitionTriggers ?? []).map((trigger) => {
           const commentRequired = triggerRequiresComment(
             trigger,
-            workflowState?.commentRequiredTriggers,
+            effectiveCommentRequiredTriggers,
           );
           return (
             <button
