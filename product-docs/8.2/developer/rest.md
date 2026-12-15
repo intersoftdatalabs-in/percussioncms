@@ -1641,10 +1641,10 @@ Command-handler **application-flow** redirects use `GET`/`PUT
 | `DELETE` | `/services/systemdef/fields/{fieldName}` | Remove a field and its display mapping (**204**). |
 | `GET` | `/services/systemdef/fields/{fieldName}/controlProperties` | Control parameter **name/value** pairs and the choice catalog for one system field (CD-16). No lock required. Empty `properties` means none. `choices` omitted when none. Path separators and `..` are **404**. |
 | `PUT` | `/services/systemdef/fields/{fieldName}/controlProperties` | **Admin** (CD-16). Acquires the system-definition lock for this request and **releases** it on save. Full replace of `properties` (empty clears). `choices` omitted leaves the catalog unchanged; `type: none` clears. Blank field path name is **400**. **409** if the system def is locked by another user. |
-| `GET` | `/services/systemdef/stylesheets` | Command-handler default stylesheet hrefs (CD-16). No lock required. Conditional hrefs are read-only. |
-| `PUT` | `/services/systemdef/stylesheets` | **Admin** (CD-16). Acquires the system-definition lock for this request and **releases** it on save. Full replace of `handlers`. Omitted handlers (or blank `href`) are removed. At least one remaining handler with a valid `file:../sys_resources/stylesheets/*.xsl` or `file:../rx_resources/stylesheets/*.xsl` href is required (**400**). Duplicate handler names and extra `..` / non-file schemes are **400**. **409** if the system def is locked by another user. |
-| `GET` | `/services/systemdef/applicationFlow` | Command-handler default application-flow hrefs (CD-16). No lock required. Conditional hrefs are read-only. Empty href means an empty default path (Workbench empty MakeAbsLink first param). |
-| `PUT` | `/services/systemdef/applicationFlow` | **Admin** (CD-16). Acquires the system-definition lock for this request and **releases** it on save. Full replace of `handlers`. Omitted handlers are removed. Empty `href` keeps the handler with an empty default path. At least one remaining handler is required (**400**). Href must be empty or a relative `../sys_*` / `../rx_*` CMS app path ending in `.html` / `.xml` / `.jsp`. Duplicate handler names and extra `..` / schemes / absolute paths are **400**. **409** if the system def is locked by another user. |
+| `GET` | `/services/systemdef/stylesheets` | Command-handler default stylesheet hrefs and conditional stylesheet entries (`href` + `conditions[]` clauses) (CD-16). No lock required. |
+| `PUT` | `/services/systemdef/stylesheets` | **Admin** (CD-16). Acquires the system-definition lock for this request and **releases** it on save. Full replace of `handlers`. Omitted handlers (or blank `href`) are removed. At least one remaining handler with a valid `file:../sys_resources/stylesheets/*.xsl` or `file:../rx_resources/stylesheets/*.xsl` href is required (**400**). Per handler, omitted `conditionals` preserve stored conditionals; a provided list (including `[]`) replaces them in order. Each conditional requires a valid stylesheet `href` and at least one clause (`variable` + `operator`; `value` optional for `IS NULL` / `IS NOT NULL`). Duplicate handler names, invalid condition clauses, and extra `..` / non-file schemes are **400**. **409** if the system def is locked by another user. |
+| `GET` | `/services/systemdef/applicationFlow` | Command-handler default application-flow hrefs and conditional redirect entries (`href` + `conditions[]` clauses) (CD-16). No lock required. Empty href means an empty default path (Workbench empty MakeAbsLink first param). |
+| `PUT` | `/services/systemdef/applicationFlow` | **Admin** (CD-16). Acquires the system-definition lock for this request and **releases** it on save. Full replace of `handlers`. Omitted handlers are removed. Empty `href` keeps the handler with an empty default path. At least one remaining handler is required (**400**). Default and conditional hrefs must be empty or a relative `../sys_*` / `../rx_*` CMS app path ending in `.html` / `.xml` / `.jsp`. Per handler, omitted `conditionals` preserve stored conditionals; a provided list (including `[]`) replaces them in order. Each conditional requires at least one clause (`variable` + `operator`). Duplicate handler names, invalid condition clauses, and extra `..` / schemes / absolute paths are **400**. **409** if the system def is locked by another user. |
 
 PUT may include `fields[]` to patch existing fields by `name`. Unknown field names
 are **400**. PUT does **not** create or delete fields — use nested POST/DELETE
@@ -1706,7 +1706,8 @@ control properties). Typical write:
 Omit `choices` to leave the catalog unchanged. Send `"choices": { "type": "none" }`
 to clear it.
 
-Stylesheet GET/PUT uses Jackson wrap `SystemDefStylesheets`. Typical write:
+Stylesheet GET/PUT uses Jackson wrap `SystemDefStylesheets`. Typical write
+with conditional stylesheet rules:
 
 ```json
 {
@@ -1714,15 +1715,39 @@ Stylesheet GET/PUT uses Jackson wrap `SystemDefStylesheets`. Typical write:
     "handlers": [
       {
         "commandHandler": "preview",
-        "href": "file:../sys_resources/stylesheets/activeEdit.xsl"
+        "href": "file:../sys_resources/stylesheets/activeEdit.xsl",
+        "conditionals": [
+          {
+            "href": "file:../sys_resources/stylesheets/revisionEdit.xsl",
+            "conditions": [
+              {
+                "variable": "sys_view",
+                "operator": "=",
+                "value": "sys_All",
+                "booleanOperator": "OR"
+              },
+              {
+                "variable": "sys_view",
+                "operator": "=",
+                "value": "sys_Content",
+                "booleanOperator": "AND"
+              }
+            ]
+          }
+        ]
       }
     ]
   }
 }
 ```
 
-PUT is a full replace of the command-handler set. Conditional stylesheet hrefs
-are returned on GET and are preserved when the default `href` is updated.
+PUT is a full replace of the command-handler set. Conditional stylesheet
+entries are returned on GET with their `href` and flattened condition clauses
+(`variable`, `operator`, `value`, `booleanOperator`; aliases `!=`/`==` are
+accepted as `<>`/`=`; joins are `AND`/`OR`). Per handler, omit `conditionals`
+to preserve stored conditionals unchanged (including extension-rule rules),
+or send the list (including `[]` to clear) to replace them in order. Each
+conditional requires a valid stylesheet `href` and at least one clause.
 
 Application-flow GET/PUT uses Jackson wrap `SystemDefApplicationFlow`. Typical
 write:
@@ -1733,7 +1758,20 @@ write:
     "handlers": [
       {
         "commandHandler": "relate",
-        "href": "../sys_cx/mainpage.html"
+        "href": "../sys_cx/mainpage.html",
+        "conditionals": [
+          {
+            "href": "../sys_action/checkoutedit.xml",
+            "conditions": [
+              {
+                "variable": "sys_relationshiptype",
+                "operator": "=",
+                "value": "NewCopy",
+                "booleanOperator": "OR"
+              }
+            ]
+          }
+        ]
       }
     ]
   }
@@ -1742,8 +1780,12 @@ write:
 
 PUT is a full replace of the command-handler set. Existing `sys_MakeAbsLink`
 defaults keep their converter and other parameters; only the first text path is
-updated. Conditional redirects are returned on GET and are preserved when the
-default `href` is updated. Omitted handlers are removed.
+updated. Conditional redirects are returned on GET with their `href` and
+condition clauses; per handler omit `conditionals` to preserve stored
+conditionals or send the list (including `[]` to clear) to replace them in
+order. A conditional entry whose `href` and clauses are unchanged is reused
+verbatim (keeping its converter and parameters); a conditional whose `href` is
+edited is rebuilt as a plain path request. Omitted handlers are removed.
 
 Prefer the generated OpenAPI schema as the integration source of truth.
 
@@ -1753,7 +1795,7 @@ Prefer the generated OpenAPI schema as the integration source of truth.
 |--------|-----------------|
 | `200` | Catalog, save, add-field, control-property GET/PUT, stylesheet GET/PUT, or application-flow GET/PUT |
 | `204` | Field deleted |
-| `400` | Missing body, unknown field on catalog PUT, invalid name/`dataType` (including SQL reserved identifiers), conflicting `occurrence`/`required`, delete of a system-mandatory / system-internal field, missing `properties` on control PUT, blank field path name on control PUT, missing `handlers` on stylesheet or application-flow PUT, invalid stylesheet or application-flow href/name, duplicate command handler, or emptying the stylesheet or application-flow set |
+| `400` | Missing body, unknown field on catalog PUT, invalid name/`dataType` (including SQL reserved identifiers), conflicting `occurrence`/`required`, delete of a system-mandatory / system-internal field, missing `properties` on control PUT, blank field path name on control PUT, missing `handlers` on stylesheet or application-flow PUT, invalid stylesheet or application-flow href/name, duplicate command handler, invalid conditional entry (bad href, missing/empty `conditions`, blank variable/operator, invalid operator or boolean join), or emptying the stylesheet or application-flow set |
 | `403` | Caller is not Admin, or the request has no session/user (writes) |
 | `404` | System field not found or unsafe `{fieldName}` on control-property GET/PUT. Non-Admin callers receive **403**, not 404 |
 | `409` | Duplicate field name, system definition locked by another user, or design lock required for save |

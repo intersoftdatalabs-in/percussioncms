@@ -1911,7 +1911,7 @@ export const DEV_MSG_KEYS = {
     "perc.ui.developer@View and save control parameter name/value pairs for the selected system field. The request lock is acquired and released on save. Choice catalogs stay out of this chrome.",
   SYS_SS: "perc.ui.developer@Stylesheets",
   SYS_SS_HINT:
-    "perc.ui.developer@Command-handler default stylesheet associations (Workbench System Def stylesheets). Save acquires and releases the system-definition lock. Blank href or Remove drops that handler. At least one handler is required. Conditional stylesheets are shown read-only.",
+    "perc.ui.developer@Command-handler default stylesheet associations (Workbench System Def stylesheets). Save acquires and releases the system-definition lock. Blank href or Remove drops that handler. At least one handler is required. Expand Conditionals to add, edit, reorder, or remove conditional stylesheet entries and their variable/operator/value rule clauses.",
   SYS_SS_COL_HANDLER: "perc.ui.developer@Command handler",
   SYS_SS_COL_HREF: "perc.ui.developer@Stylesheet href",
   SYS_SS_COL_CONDITIONALS: "perc.ui.developer@Conditionals",
@@ -1934,7 +1934,7 @@ export const DEV_MSG_KEYS = {
     "perc.ui.developer@At least one command handler stylesheet is required.",
   SYS_AF: "perc.ui.developer@Application flow",
   SYS_AF_HINT:
-    "perc.ui.developer@Command-handler default application-flow redirects (Workbench System Def application flow). Save acquires and releases the system-definition lock. Remove drops that handler. At least one handler is required. Empty href keeps an empty default path. Conditional redirects are shown read-only.",
+    "perc.ui.developer@Command-handler default application-flow redirects (Workbench System Def application flow). Save acquires and releases the system-definition lock. Remove drops that handler. At least one handler is required. Empty href keeps an empty default path. Expand Conditionals to add, edit, reorder, or remove conditional redirect entries and their variable/operator/value rule clauses.",
   SYS_AF_COL_HANDLER: "perc.ui.developer@Command handler",
   SYS_AF_COL_HREF: "perc.ui.developer@Redirect href",
   SYS_AF_COL_CONDITIONALS: "perc.ui.developer@Conditionals",
@@ -1954,6 +1954,27 @@ export const DEV_MSG_KEYS = {
     "perc.ui.developer@Use a letter-start handler name and a ../sys_* or ../rx_* path ending in .html, .xml, or .jsp (or leave href empty).",
   SYS_AF_LAST:
     "perc.ui.developer@At least one command handler redirect is required.",
+  SYS_COND_TOGGLE: "perc.ui.developer@Conditionals",
+  SYS_COND_EMPTY:
+    "perc.ui.developer@No conditional entries. Add one to attach a rule-based stylesheet or redirect.",
+  SYS_COND_ADD: "perc.ui.developer@Add conditional",
+  SYS_COND_REMOVE: "perc.ui.developer@Remove",
+  SYS_COND_UP: "perc.ui.developer@Move up",
+  SYS_COND_DOWN: "perc.ui.developer@Move down",
+  SYS_COND_COL_HREF: "perc.ui.developer@Conditional href",
+  SYS_COND_COL_RULES: "perc.ui.developer@Condition rule",
+  SYS_COND_COL_ACTIONS: "perc.ui.developer@Actions",
+  SYS_COND_ADD_RULE: "perc.ui.developer@Add clause",
+  SYS_COND_RULE_VAR: "perc.ui.developer@Variable",
+  SYS_COND_RULE_OP: "perc.ui.developer@Operator",
+  SYS_COND_RULE_VALUE: "perc.ui.developer@Value",
+  SYS_COND_RULE_BOOL: "perc.ui.developer@Join",
+  SYS_COND_RULE_EMPTY: "perc.ui.developer@No condition clauses yet.",
+  SYS_COND_RULE_REMOVE: "perc.ui.developer@Remove clause",
+  SYS_COND_HINT:
+    "perc.ui.developer@Clauses are variable operator value joined by AND/OR. The join on the last clause in a rule is ignored.",
+  SYS_COND_INVALID:
+    "perc.ui.developer@Each conditional needs a valid href and at least one clause with a variable and operator.",
   SYS_CONTROL_PROPS_FIELD: "perc.ui.developer@Field",
   SYS_CONTROL_PROPS_NAME: "perc.ui.developer@Property name",
   SYS_CONTROL_PROPS_VALUE: "perc.ui.developer@Value",

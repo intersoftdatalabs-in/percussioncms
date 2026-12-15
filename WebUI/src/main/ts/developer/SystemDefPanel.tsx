@@ -42,6 +42,14 @@ import type {
   SystemDefDetail,
   SystemDefFieldSummary,
 } from "../api/developer/types";
+import {
+  SystemDefConditionalEditor,
+  conditionalsEqual,
+  conditionalsValid,
+  toConditionalDrafts,
+  toWireConditionals,
+  type SystemDefConditionalDraft,
+} from "./SystemDefConditionalEditor";
 import { CatalogHint, CatalogStatus, SimpleCatalogTable } from "./CatalogTable";
 import {
   catalogColors,
@@ -76,6 +84,43 @@ const inputStyle: React.CSSProperties = {
 };
 
 type FieldEdits = Record<string, { searchable: boolean; occurrence: string }>;
+
+type SsHandlerDraft = {
+  commandHandler?: string;
+  href?: string;
+  conditionals: SystemDefConditionalDraft[];
+};
+
+type AfHandlerDraft = {
+  commandHandler?: string;
+  href?: string;
+  conditionals: SystemDefConditionalDraft[];
+};
+
+function cloneConditionals(rows: SystemDefConditionalDraft[]): SystemDefConditionalDraft[] {
+  return rows.map((row) => ({
+    href: row.href,
+    conditions: row.conditions.map((clause) => ({ ...clause })),
+  }));
+}
+
+function handlerKey(name: string | undefined, index: number): string {
+  const trimmed = (name || "").trim().toLowerCase();
+  return trimmed || `idx-${index}`;
+}
+
+function findInitialHandler<T extends { commandHandler?: string }>(
+  initial: T[],
+  name: string | undefined,
+): T | undefined {
+  const key = (name || "").trim().toLowerCase();
+  if (!key) {
+    return undefined;
+  }
+  return initial.find(
+    (h) => (h.commandHandler || "").trim().toLowerCase() === key,
+  );
+}
 
 function editsFromFields(fields: SystemDefFieldSummary[]): FieldEdits {
   const next: FieldEdits = {};
@@ -148,16 +193,18 @@ export function SystemDefPanel(): React.ReactElement {
   const [controlPropsError, setControlPropsError] = useState<string | null>(null);
   const [newPropName, setNewPropName] = useState("");
   const [newPropValue, setNewPropValue] = useState("");
-  const [ssHandlers, setSsHandlers] = useState<SystemDefCommandHandlerStylesheet[]>([]);
-  const [ssInitial, setSsInitial] = useState<SystemDefCommandHandlerStylesheet[]>([]);
+  const [ssHandlers, setSsHandlers] = useState<SsHandlerDraft[]>([]);
+  const [ssInitial, setSsInitial] = useState<SsHandlerDraft[]>([]);
+  const [ssExpanded, setSsExpanded] = useState<Record<string, boolean>>({});
   const [ssLoading, setSsLoading] = useState(true);
   const [ssError, setSsError] = useState<string | null>(null);
   const [ssNewHandler, setSsNewHandler] = useState("");
   const [ssNewHref, setSsNewHref] = useState(
     "file:../sys_resources/stylesheets/activeEdit.xsl",
   );
-  const [afHandlers, setAfHandlers] = useState<SystemDefCommandHandlerRedirect[]>([]);
-  const [afInitial, setAfInitial] = useState<SystemDefCommandHandlerRedirect[]>([]);
+  const [afHandlers, setAfHandlers] = useState<AfHandlerDraft[]>([]);
+  const [afInitial, setAfInitial] = useState<AfHandlerDraft[]>([]);
+  const [afExpanded, setAfExpanded] = useState<Record<string, boolean>>({});
   const [afLoading, setAfLoading] = useState(true);
   const [afError, setAfError] = useState<string | null>(null);
   const [afNewHandler, setAfNewHandler] = useState("");
@@ -177,23 +224,35 @@ export function SystemDefPanel(): React.ReactElement {
   }
 
   function applyStylesheets(handlers: SystemDefCommandHandlerStylesheet[]): void {
-    const next = handlers.map((h) => ({
+    const next: SsHandlerDraft[] = handlers.map((h) => ({
       commandHandler: h.commandHandler,
       href: h.href,
-      conditionals: h.conditionals,
+      conditionals: toConditionalDrafts(h.conditionals),
     }));
     setSsHandlers(next);
-    setSsInitial(next.map((h) => ({ commandHandler: h.commandHandler, href: h.href })));
+    setSsInitial(
+      next.map((h) => ({
+        commandHandler: h.commandHandler,
+        href: h.href,
+        conditionals: cloneConditionals(h.conditionals),
+      })),
+    );
   }
 
   function applyApplicationFlow(handlers: SystemDefCommandHandlerRedirect[]): void {
-    const next = handlers.map((h) => ({
+    const next: AfHandlerDraft[] = handlers.map((h) => ({
       commandHandler: h.commandHandler,
       href: h.href,
-      conditionals: h.conditionals,
+      conditionals: toConditionalDrafts(h.conditionals),
     }));
     setAfHandlers(next);
-    setAfInitial(next.map((h) => ({ commandHandler: h.commandHandler, href: h.href })));
+    setAfInitial(
+      next.map((h) => ({
+        commandHandler: h.commandHandler,
+        href: h.href,
+        conditionals: cloneConditionals(h.conditionals),
+      })),
+    );
   }
 
   useEffect(() => {
@@ -308,14 +367,21 @@ export function SystemDefPanel(): React.ReactElement {
     !busy && !controlPropsLoading && !!selectedFieldName && controlPropsDirty;
   const ssDirty =
     ssHandlers.length !== ssInitial.length ||
-    ssHandlers.some((h, i) => {
-      const orig = ssInitial[i];
+    ssHandlers.some((h) => {
+      const orig = findInitialHandler(ssInitial, h.commandHandler);
       return (
         !orig ||
         (h.commandHandler || "") !== (orig.commandHandler || "") ||
-        (h.href || "") !== (orig.href || "")
+        (h.href || "") !== (orig.href || "") ||
+        !conditionalsEqual(h.conditionals, orig.conditionals)
       );
     });
+  const ssConditionalsOk = (h: SsHandlerDraft, orig: SsHandlerDraft | undefined): boolean => {
+    if (orig && conditionalsEqual(h.conditionals, orig.conditionals)) {
+      return true;
+    }
+    return conditionalsValid(h.conditionals, isValidSystemDefStylesheetHref);
+  };
   const canSaveSs =
     !busy &&
     !ssLoading &&
@@ -324,7 +390,8 @@ export function SystemDefPanel(): React.ReactElement {
     ssHandlers.every(
       (h) =>
         isValidSystemDefCommandHandler(h.commandHandler) &&
-        isValidSystemDefStylesheetHref(h.href),
+        isValidSystemDefStylesheetHref(h.href) &&
+        ssConditionalsOk(h, findInitialHandler(ssInitial, h.commandHandler)),
     );
   const canAddSs =
     !busy &&
@@ -336,14 +403,21 @@ export function SystemDefPanel(): React.ReactElement {
     );
   const afDirty =
     afHandlers.length !== afInitial.length ||
-    afHandlers.some((h, i) => {
-      const orig = afInitial[i];
+    afHandlers.some((h) => {
+      const orig = findInitialHandler(afInitial, h.commandHandler);
       return (
         !orig ||
         (h.commandHandler || "") !== (orig.commandHandler || "") ||
-        (h.href || "") !== (orig.href || "")
+        (h.href || "") !== (orig.href || "") ||
+        !conditionalsEqual(h.conditionals, orig.conditionals)
       );
     });
+  const afConditionalsOk = (h: AfHandlerDraft, orig: AfHandlerDraft | undefined): boolean => {
+    if (orig && conditionalsEqual(h.conditionals, orig.conditionals)) {
+      return true;
+    }
+    return conditionalsValid(h.conditionals, isValidSystemDefApplicationFlowHref);
+  };
   const canSaveAf =
     !busy &&
     !afLoading &&
@@ -352,7 +426,8 @@ export function SystemDefPanel(): React.ReactElement {
     afHandlers.every(
       (h) =>
         isValidSystemDefCommandHandler(h.commandHandler) &&
-        isValidSystemDefApplicationFlowHref(h.href),
+        isValidSystemDefApplicationFlowHref(h.href) &&
+        afConditionalsOk(h, findInitialHandler(afInitial, h.commandHandler)),
     );
   const canAddAf =
     !busy &&
@@ -459,6 +534,10 @@ export function SystemDefPanel(): React.ReactElement {
     setSsHandlers((prev) => prev.map((h, i) => (i === index ? { ...h, href } : h)));
   }
 
+  function setSsConditionals(index: number, rows: SystemDefConditionalDraft[]): void {
+    setSsHandlers((prev) => prev.map((h, i) => (i === index ? { ...h, conditionals: rows } : h)));
+  }
+
   function removeSsHandler(index: number): void {
     setSsHandlers((prev) => (prev.length <= 1 ? prev : prev.filter((_, i) => i !== index)));
   }
@@ -466,7 +545,10 @@ export function SystemDefPanel(): React.ReactElement {
   function addSsHandler(): void {
     if (!canAddSs) return;
     const commandHandler = ssNewHandler.trim();
-    setSsHandlers((prev) => [...prev, { commandHandler, href: ssNewHref.trim() }]);
+    setSsHandlers((prev) => [
+      ...prev,
+      { commandHandler, href: ssNewHref.trim(), conditionals: [] },
+    ]);
     setSsNewHandler("");
   }
 
@@ -478,10 +560,22 @@ export function SystemDefPanel(): React.ReactElement {
     setNotice(null);
     try {
       const saved = await replaceSystemDefStylesheets({
-        handlers: ssHandlers.map((h) => ({
-          commandHandler: h.commandHandler,
-          href: h.href,
-        })),
+        handlers: ssHandlers.map((h) => {
+          const orig = findInitialHandler(ssInitial, h.commandHandler);
+          const row: SystemDefCommandHandlerStylesheet = {
+            commandHandler: h.commandHandler,
+            href: h.href,
+          };
+          const conditionalsChanged =
+            !orig || !conditionalsEqual(h.conditionals, orig.conditionals);
+          if (
+            conditionalsChanged &&
+            (h.conditionals.length > 0 || orig != null)
+          ) {
+            row.conditionals = toWireConditionals(h.conditionals);
+          }
+          return row;
+        }),
       });
       applyStylesheets(saved.handlers || []);
       setNotice(DEV_MSG.SYS_SS_SAVED);
@@ -497,6 +591,10 @@ export function SystemDefPanel(): React.ReactElement {
     setAfHandlers((prev) => prev.map((h, i) => (i === index ? { ...h, href } : h)));
   }
 
+  function setAfConditionals(index: number, rows: SystemDefConditionalDraft[]): void {
+    setAfHandlers((prev) => prev.map((h, i) => (i === index ? { ...h, conditionals: rows } : h)));
+  }
+
   function removeAfHandler(index: number): void {
     setAfHandlers((prev) => (prev.length <= 1 ? prev : prev.filter((_, i) => i !== index)));
   }
@@ -504,7 +602,10 @@ export function SystemDefPanel(): React.ReactElement {
   function addAfHandler(): void {
     if (!canAddAf) return;
     const commandHandler = afNewHandler.trim();
-    setAfHandlers((prev) => [...prev, { commandHandler, href: afNewHref.trim() }]);
+    setAfHandlers((prev) => [
+      ...prev,
+      { commandHandler, href: afNewHref.trim(), conditionals: [] },
+    ]);
     setAfNewHandler("");
   }
 
@@ -516,10 +617,22 @@ export function SystemDefPanel(): React.ReactElement {
     setNotice(null);
     try {
       const saved = await replaceSystemDefApplicationFlow({
-        handlers: afHandlers.map((h) => ({
-          commandHandler: h.commandHandler,
-          href: h.href,
-        })),
+        handlers: afHandlers.map((h) => {
+          const orig = findInitialHandler(afInitial, h.commandHandler);
+          const row: SystemDefCommandHandlerRedirect = {
+            commandHandler: h.commandHandler,
+            href: h.href,
+          };
+          const conditionalsChanged =
+            !orig || !conditionalsEqual(h.conditionals, orig.conditionals);
+          if (
+            conditionalsChanged &&
+            (h.conditionals.length > 0 || orig != null)
+          ) {
+            row.conditionals = toWireConditionals(h.conditionals);
+          }
+          return row;
+        }),
       });
       applyApplicationFlow(saved.handlers || []);
       setNotice(DEV_MSG.SYS_AF_SAVED);
@@ -1118,7 +1231,9 @@ export function SystemDefPanel(): React.ReactElement {
             ]}
             rows={ssHandlers.map((h, i) => {
               const name = h.commandHandler || "";
-              const condCount = h.conditionals?.length || 0;
+              const condCount = h.conditionals.length;
+              const key = handlerKey(h.commandHandler, i);
+              const expanded = Boolean(ssExpanded[key]);
               return {
                 key: name || `ss-${i}`,
                 dataAttrs: name ? { "data-sys-ss-handler": name } : undefined,
@@ -1136,9 +1251,27 @@ export function SystemDefPanel(): React.ReactElement {
                     disabled={busy}
                     onChange={(e) => setSsHref(i, e.target.value)}
                   />,
-                  <span key="c" data-testid={`developer-sys-ss-cond-${i}`}>
-                    {condCount}
-                  </span>,
+                  <button
+                    key="c"
+                    type="button"
+                    data-testid={`developer-sys-ss-cond-toggle-${i}`}
+                    aria-expanded={expanded}
+                    aria-label={`${DEV_MSG.SYS_COND_TOGGLE} ${name || i}`}
+                    onClick={() =>
+                      setSsExpanded((prev) => ({ ...prev, [key]: !prev[key] }))
+                    }
+                    style={{
+                      padding: "4px 10px",
+                      border: `1px solid ${catalogColors.softBorder}`,
+                      borderRadius: "4px",
+                      background: "#fff",
+                      color: catalogColors.accent,
+                      cursor: "pointer",
+                    }}
+                  >
+                    {DEV_MSG.SYS_COND_TOGGLE} (
+                    <span data-testid={`developer-sys-ss-cond-${i}`}>{condCount}</span>)
+                  </button>,
                   <button
                     key="rm"
                     type="button"
@@ -1163,6 +1296,25 @@ export function SystemDefPanel(): React.ReactElement {
             })}
           />
         ) : null}
+        {!ssLoading
+          ? ssHandlers.map((h, i) => {
+              const key = handlerKey(h.commandHandler, i);
+              if (!ssExpanded[key]) return null;
+              return (
+                <SystemDefConditionalEditor
+                  key={`ss-cond-${key}`}
+                  prefix="developer-sys-ss"
+                  handlerIndex={i}
+                  handlerName={h.commandHandler || ""}
+                  rows={h.conditionals}
+                  disabled={busy}
+                  defaultConditionalHref="file:../sys_resources/stylesheets/activeEdit.xsl"
+                  isHrefValid={isValidSystemDefStylesheetHref}
+                  onChange={(rows) => setSsConditionals(i, rows)}
+                />
+              );
+            })
+          : null}
         <div
           style={{
             marginTop: "12px",
@@ -1287,7 +1439,9 @@ export function SystemDefPanel(): React.ReactElement {
             ]}
             rows={afHandlers.map((h, i) => {
               const name = h.commandHandler || "";
-              const condCount = h.conditionals?.length || 0;
+              const condCount = h.conditionals.length;
+              const key = handlerKey(h.commandHandler, i);
+              const expanded = Boolean(afExpanded[key]);
               return {
                 key: name || `af-${i}`,
                 dataAttrs: name ? { "data-sys-af-handler": name } : undefined,
@@ -1305,9 +1459,27 @@ export function SystemDefPanel(): React.ReactElement {
                     disabled={busy}
                     onChange={(e) => setAfHref(i, e.target.value)}
                   />,
-                  <span key="c" data-testid={`developer-sys-af-cond-${i}`}>
-                    {condCount}
-                  </span>,
+                  <button
+                    key="c"
+                    type="button"
+                    data-testid={`developer-sys-af-cond-toggle-${i}`}
+                    aria-expanded={expanded}
+                    aria-label={`${DEV_MSG.SYS_COND_TOGGLE} ${name || i}`}
+                    onClick={() =>
+                      setAfExpanded((prev) => ({ ...prev, [key]: !prev[key] }))
+                    }
+                    style={{
+                      padding: "4px 10px",
+                      border: `1px solid ${catalogColors.softBorder}`,
+                      borderRadius: "4px",
+                      background: "#fff",
+                      color: catalogColors.accent,
+                      cursor: "pointer",
+                    }}
+                  >
+                    {DEV_MSG.SYS_COND_TOGGLE} (
+                    <span data-testid={`developer-sys-af-cond-${i}`}>{condCount}</span>)
+                  </button>,
                   <button
                     key="rm"
                     type="button"
@@ -1332,6 +1504,25 @@ export function SystemDefPanel(): React.ReactElement {
             })}
           />
         ) : null}
+        {!afLoading
+          ? afHandlers.map((h, i) => {
+              const key = handlerKey(h.commandHandler, i);
+              if (!afExpanded[key]) return null;
+              return (
+                <SystemDefConditionalEditor
+                  key={`af-cond-${key}`}
+                  prefix="developer-sys-af"
+                  handlerIndex={i}
+                  handlerName={h.commandHandler || ""}
+                  rows={h.conditionals}
+                  disabled={busy}
+                  defaultConditionalHref="../sys_cx/mainpage.html"
+                  isHrefValid={isValidSystemDefApplicationFlowHref}
+                  onChange={(rows) => setAfConditionals(i, rows)}
+                />
+              );
+            })
+          : null}
         <div
           style={{
             marginTop: "12px",

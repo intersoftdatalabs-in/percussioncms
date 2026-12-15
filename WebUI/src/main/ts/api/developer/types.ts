@@ -1037,9 +1037,18 @@ export interface SystemDefControlProperties {
   designGaps?: DesignGapWire[];
 }
 
-/** GET-only conditional stylesheet href on a command handler. */
+/** One clause in a conditional system-def stylesheet or redirect rule expression. */
+export interface SystemDefCondition {
+  variable?: string;
+  operator?: string;
+  value?: string;
+  booleanOperator?: string;
+}
+
+/** Conditional stylesheet entry (href + condition clauses). */
 export interface SystemDefConditionalStylesheet {
   href?: string;
+  conditions?: SystemDefCondition[];
 }
 
 /** Command-handler default stylesheet association (CD-16 SYS_STYLESHEET). */
@@ -1058,9 +1067,10 @@ export interface SystemDefStylesheets {
   designGaps?: DesignGapWire[];
 }
 
-/** GET-only conditional application-flow href on a command handler. */
+/** Conditional application-flow redirect entry (href + condition clauses). */
 export interface SystemDefConditionalRedirect {
   href?: string;
+  conditions?: SystemDefCondition[];
 }
 
 /** Command-handler default application-flow redirect (CD-16 SYS_APP_FLOW). */

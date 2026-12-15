@@ -172,6 +172,218 @@ describe("system def wire wrap", () => {
     expect(unwrapSystemDefStylesheets(null)).toEqual({ handlers: [] });
   });
 
+  it("unwraps stylesheet conditional entries with href and condition clauses", () => {
+    expect(
+      unwrapSystemDefStylesheets({
+        SystemDefStylesheets: {
+          handlers: [
+            {
+              commandHandler: "preview",
+              href: "file:../sys_resources/stylesheets/activeEdit.xsl",
+              conditionals: [
+                {
+                  href: "file:../sys_resources/stylesheets/revisionEdit.xsl",
+                  conditions: [
+                    {
+                      variable: "sys_view",
+                      operator: "=",
+                      value: "sys_All",
+                      booleanOperator: "OR",
+                    },
+                    {
+                      variable: "sys_view",
+                      operator: "=",
+                      value: "sys_Content",
+                      booleanOperator: "AND",
+                    },
+                  ],
+                },
+                {
+                  href: "file:../sys_resources/stylesheets/auditTrail.xsl",
+                  conditions: {
+                    SystemDefCondition: {
+                      variable: "sys_userview",
+                      operator: "=",
+                      value: "sys_Revisions",
+                    },
+                  },
+                },
+              ],
+            },
+          ],
+        },
+      }),
+    ).toEqual({
+      handlers: [
+        {
+          commandHandler: "preview",
+          href: "file:../sys_resources/stylesheets/activeEdit.xsl",
+          conditionals: [
+            {
+              href: "file:../sys_resources/stylesheets/revisionEdit.xsl",
+              conditions: [
+                {
+                  variable: "sys_view",
+                  operator: "=",
+                  value: "sys_All",
+                  booleanOperator: "OR",
+                },
+                {
+                  variable: "sys_view",
+                  operator: "=",
+                  value: "sys_Content",
+                  booleanOperator: "AND",
+                },
+              ],
+            },
+            {
+              href: "file:../sys_resources/stylesheets/auditTrail.xsl",
+              conditions: [
+                {
+                  variable: "sys_userview",
+                  operator: "=",
+                  value: "sys_Revisions",
+                  booleanOperator: undefined,
+                },
+              ],
+            },
+          ],
+        },
+      ],
+    });
+  });
+
+  it("unwraps application-flow conditional entries with href and condition clauses", () => {
+    expect(
+      unwrapSystemDefApplicationFlow({
+        SystemDefApplicationFlow: {
+          handlers: [
+            {
+              commandHandler: "relate",
+              href: "../sys_cx/mainpage.html",
+              conditionals: [
+                {
+                  href: "../sys_action/checkoutedit.xml",
+                  conditions: [
+                    {
+                      variable: "sys_relationshiptype",
+                      operator: "=",
+                      value: "NewCopy",
+                      booleanOperator: "OR",
+                    },
+                  ],
+                },
+              ],
+            },
+          ],
+        },
+      }),
+    ).toEqual({
+      handlers: [
+        {
+          commandHandler: "relate",
+          href: "../sys_cx/mainpage.html",
+          conditionals: [
+            {
+              href: "../sys_action/checkoutedit.xml",
+              conditions: [
+                {
+                  variable: "sys_relationshiptype",
+                  operator: "=",
+                  value: "NewCopy",
+                  booleanOperator: "OR",
+                },
+              ],
+            },
+          ],
+        },
+      ],
+    });
+  });
+
+  it("unwraps a single conditional entry returned as a bare object", () => {
+    expect(
+      unwrapSystemDefStylesheets({
+        SystemDefStylesheets: {
+          handlers: [
+            {
+              commandHandler: "preview",
+              href: "file:../sys_resources/stylesheets/activeEdit.xsl",
+              conditionals: {
+                href: "file:../sys_resources/stylesheets/contentEdit.xsl",
+                conditions: {
+                  variable: "sys_view",
+                  operator: "=",
+                  value: "sys_All",
+                },
+              },
+            },
+          ],
+        },
+      }),
+    ).toEqual({
+      handlers: [
+        {
+          commandHandler: "preview",
+          href: "file:../sys_resources/stylesheets/activeEdit.xsl",
+          conditionals: [
+            {
+              href: "file:../sys_resources/stylesheets/contentEdit.xsl",
+              conditions: [
+                {
+                  variable: "sys_view",
+                  operator: "=",
+                  value: "sys_All",
+                  booleanOperator: undefined,
+                },
+              ],
+            },
+          ],
+        },
+      ],
+    });
+    expect(
+      unwrapSystemDefApplicationFlow({
+        SystemDefApplicationFlow: {
+          handlers: [
+            {
+              commandHandler: "relate",
+              href: "../sys_cx/mainpage.html",
+              conditionals: {
+                href: "../sys_action/checkoutedit.xml",
+                conditions: {
+                  variable: "sys_relationshiptype",
+                  operator: "=",
+                  value: "NewCopy",
+                },
+              },
+            },
+          ],
+        },
+      }),
+    ).toEqual({
+      handlers: [
+        {
+          commandHandler: "relate",
+          href: "../sys_cx/mainpage.html",
+          conditionals: [
+            {
+              href: "../sys_action/checkoutedit.xml",
+              conditions: [
+                {
+                  variable: "sys_relationshiptype",
+                  operator: "=",
+                  value: "NewCopy",
+                  booleanOperator: undefined,
+                },
+              ],
+            },
+          ],
+        },
+      ],
+    });
+  });
+
   it("validates command handler names and stylesheet hrefs", () => {
     expect(isValidSystemDefCommandHandler("preview")).toBe(true);
     expect(isValidSystemDefCommandHandler("qa4452")).toBe(true);

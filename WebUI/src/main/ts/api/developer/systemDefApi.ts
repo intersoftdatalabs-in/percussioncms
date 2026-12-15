@@ -27,6 +27,7 @@ import type {
   SystemDefApplicationFlow,
   SystemDefCommandHandlerRedirect,
   SystemDefCommandHandlerStylesheet,
+  SystemDefCondition,
   SystemDefConditionalRedirect,
   SystemDefConditionalStylesheet,
   SystemDefControlProperties,
@@ -326,6 +327,9 @@ function asHandlerArray(value: unknown): SystemDefCommandHandlerStylesheet[] {
   if (raw != null && typeof raw === "object") {
     return [raw as SystemDefCommandHandlerStylesheet];
   }
+  if ("commandHandler" in obj || "CommandHandler" in obj) {
+    return [value as SystemDefCommandHandlerStylesheet];
+  }
   return [];
 }
 
@@ -345,7 +349,86 @@ function asConditionalArray(value: unknown): SystemDefConditionalStylesheet[] {
   if (raw != null && typeof raw === "object") {
     return [raw as SystemDefConditionalStylesheet];
   }
+  if (
+    "href" in obj ||
+    "Href" in obj ||
+    "conditions" in obj ||
+    "Conditions" in obj
+  ) {
+    return [value as SystemDefConditionalStylesheet];
+  }
   return [];
+}
+
+function collectConditionClauses(items: SystemDefCondition[], raw: unknown): void {
+  if (Array.isArray(raw)) {
+    for (const item of raw) {
+      if (item != null && typeof item === "object") {
+        items.push(item as SystemDefCondition);
+      }
+    }
+    return;
+  }
+  if (raw == null || typeof raw !== "object") {
+    return;
+  }
+  const rec = raw as Record<string, unknown>;
+  const nested = rec.SystemDefCondition ?? rec.systemDefCondition ?? rec.condition;
+  if (nested !== undefined && nested !== raw) {
+    collectConditionClauses(items, nested);
+  } else if ("variable" in rec || "operator" in rec) {
+    items.push(rec as SystemDefCondition);
+  }
+}
+
+function asConditionClauseArray(value: unknown): SystemDefCondition[] {
+  const items: SystemDefCondition[] = [];
+  collectConditionClauses(items, value);
+  return items;
+}
+
+function normalizeConditionClauses(value: unknown): SystemDefCondition[] {
+  const out: SystemDefCondition[] = [];
+  for (const rec of asConditionClauseArray(value)) {
+    const raw = rec as Record<string, unknown>;
+    out.push({
+      variable: typeof rec.variable === "string" ? rec.variable : undefined,
+      operator: typeof rec.operator === "string" ? rec.operator : undefined,
+      value:
+        typeof rec.value === "string"
+          ? rec.value
+          : typeof raw.Value === "string"
+            ? (raw.Value as string)
+            : undefined,
+      booleanOperator:
+        typeof rec.booleanOperator === "string"
+          ? rec.booleanOperator
+          : typeof raw.boolean === "string"
+            ? (raw.boolean as string)
+            : undefined,
+    });
+  }
+  return out;
+}
+
+function normalizeConditionalEntry<T extends { href?: string; conditions?: SystemDefCondition[] }>(
+  value: unknown,
+): T {
+  const rec = (value && typeof value === "object" ? value : {}) as Record<string, unknown>;
+  const href =
+    typeof rec.href === "string"
+      ? rec.href
+      : typeof rec.Href === "string"
+        ? (rec.Href as string)
+        : undefined;
+  const conditions = normalizeConditionClauses(
+    rec.conditions !== undefined ? rec.conditions : rec.Conditions,
+  );
+  const entry: { href?: string; conditions?: SystemDefCondition[] } = { href };
+  if (conditions.length > 0) {
+    entry.conditions = conditions;
+  }
+  return entry as T;
 }
 
 export function isValidSystemDefCommandHandler(
@@ -388,9 +471,9 @@ export function unwrapSystemDefStylesheets(payload: unknown): SystemDefStyleshee
     const row: SystemDefCommandHandlerStylesheet = { commandHandler, href };
     const conds = asConditionalArray(h.conditionals);
     if (conds.length > 0) {
-      row.conditionals = conds.map((c) => ({
-        href: typeof c.href === "string" ? c.href : undefined,
-      }));
+      row.conditionals = conds.map((c) =>
+        normalizeConditionalEntry<SystemDefConditionalStylesheet>(c),
+      );
     }
     return row;
   });
@@ -458,6 +541,9 @@ function asRedirectArray(value: unknown): SystemDefCommandHandlerRedirect[] {
   if (raw != null && typeof raw === "object") {
     return [raw as SystemDefCommandHandlerRedirect];
   }
+  if ("commandHandler" in obj || "CommandHandler" in obj) {
+    return [value as SystemDefCommandHandlerRedirect];
+  }
   return [];
 }
 
@@ -476,6 +562,14 @@ function asFlowConditionalArray(value: unknown): SystemDefConditionalRedirect[] 
   }
   if (raw != null && typeof raw === "object") {
     return [raw as SystemDefConditionalRedirect];
+  }
+  if (
+    "href" in obj ||
+    "Href" in obj ||
+    "conditions" in obj ||
+    "Conditions" in obj
+  ) {
+    return [value as SystemDefConditionalRedirect];
   }
   return [];
 }
@@ -515,9 +609,9 @@ export function unwrapSystemDefApplicationFlow(payload: unknown): SystemDefAppli
     const row: SystemDefCommandHandlerRedirect = { commandHandler, href };
     const conds = asFlowConditionalArray(h.conditionals);
     if (conds.length > 0) {
-      row.conditionals = conds.map((c) => ({
-        href: typeof c.href === "string" ? c.href : undefined,
-      }));
+      row.conditionals = conds.map((c) =>
+        normalizeConditionalEntry<SystemDefConditionalRedirect>(c),
+      );
     }
     return row;
   });

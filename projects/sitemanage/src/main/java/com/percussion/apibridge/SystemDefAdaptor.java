@@ -16,6 +16,7 @@
 
 package com.percussion.apibridge;
 
+import com.percussion.design.objectstore.IPSReplacementValue;
 import com.percussion.design.objectstore.PSApplicationFlow;
 import com.percussion.design.objectstore.PSBackEndColumn;
 import com.percussion.design.objectstore.PSBackEndTable;
@@ -23,6 +24,9 @@ import com.percussion.design.objectstore.PSCommandHandlerStylesheets;
 import com.percussion.design.objectstore.PSContainerLocator;
 import com.percussion.design.objectstore.PSContentEditorSystemDef;
 import com.percussion.design.objectstore.PSControlRef;
+import com.percussion.design.objectstore.PSConditional;
+import com.percussion.design.objectstore.PSConditionalRequest;
+import com.percussion.design.objectstore.PSConditionalStylesheet;
 import com.percussion.design.objectstore.PSExtensionCall;
 import com.percussion.design.objectstore.PSExtensionParamValue;
 import com.percussion.design.objectstore.PSDisplayMapper;
@@ -31,7 +35,9 @@ import com.percussion.design.objectstore.PSDisplayText;
 import com.percussion.design.objectstore.PSField;
 import com.percussion.design.objectstore.PSFieldSet;
 import com.percussion.design.objectstore.PSParam;
+import com.percussion.design.objectstore.PSRule;
 import com.percussion.design.objectstore.PSSearchProperties;
+import com.percussion.design.objectstore.PSSingleHtmlParameter;
 import com.percussion.design.objectstore.PSStylesheet;
 import com.percussion.design.objectstore.PSSystemValidationException;
 import com.percussion.design.objectstore.PSTextLiteral;
@@ -47,6 +53,7 @@ import com.percussion.rest.systemdef.ISystemDefAdaptor;
 import com.percussion.rest.systemdef.SystemDefApplicationFlow;
 import com.percussion.rest.systemdef.SystemDefCommandHandlerRedirect;
 import com.percussion.rest.systemdef.SystemDefCommandHandlerStylesheet;
+import com.percussion.rest.systemdef.SystemDefCondition;
 import com.percussion.rest.systemdef.SystemDefConditionalRedirect;
 import com.percussion.rest.systemdef.SystemDefConditionalStylesheet;
 import com.percussion.rest.systemdef.SystemDefControlProperties;
@@ -141,6 +148,18 @@ public class SystemDefAdaptor implements ISystemDefAdaptor {
   private static final int MAX_APP_FLOW_HREF_LENGTH = 200;
 
   private static final int MAX_FIELD_NAME_LENGTH = 50;
+
+  /**
+   * Condition variables that look like CMS/request parameter names (e.g. {@code sys_view}) are
+   * stored as {@link PSSingleHtmlParameter}, matching Workbench system-def XML. Numeric/other
+   * literals stay {@link PSTextLiteral}.
+   */
+  private static final Pattern CONDITION_PARAMETER_VARIABLE =
+      Pattern.compile("^[A-Za-z_][A-Za-z0-9_.-]{0,199}$");
+
+  private static final int MAX_CONDITION_CLAUSES = 50;
+
+  private static final int MAX_CONDITION_TEXT_LENGTH = 500;
 
   private static final String DEFAULT_TEXT_CONTROL = "sys_EditBox";
 
@@ -945,6 +964,12 @@ public class SystemDefAdaptor implements ISystemDefAdaptor {
       if (sheet != null && sheet.getRequest() != null) {
         cond.setHref(sheet.getRequest().getHref());
       }
+      if (sheet instanceof PSConditionalStylesheet conditionalSheet) {
+        List<SystemDefCondition> clauses = toConditionDtos(conditionalSheet.getConditions());
+        if (!clauses.isEmpty()) {
+          cond.setConditions(clauses);
+        }
+      }
       conditionals.add(cond);
     }
     if (!conditionals.isEmpty()) {
@@ -991,12 +1016,391 @@ public class SystemDefAdaptor implements ISystemDefAdaptor {
       SystemDefCommandHandlerStylesheet copy = new SystemDefCommandHandlerStylesheet();
       copy.setCommandHandler(name);
       copy.setHref(requireSafeStylesheetHref(row.getHref()));
+      if (row.getConditionals() != null) {
+        copy.setConditionals(validateConditionalStylesheets(row.getConditionals()));
+      }
       keep.add(copy);
     }
     if (keep.isEmpty()) {
       throw new IllegalArgumentException("At least one command handler stylesheet is required");
     }
     return keep;
+  }
+
+  static List<SystemDefConditionalStylesheet> validateConditionalStylesheets(
+      List<SystemDefConditionalStylesheet> conditionals) {
+    if (conditionals.size() > MAX_CONDITION_CLAUSES) {
+      throw new IllegalArgumentException("Too many conditional stylesheets");
+    }
+    List<SystemDefConditionalStylesheet> out = new ArrayList<>();
+    int i = 0;
+    for (SystemDefConditionalStylesheet row : conditionals) {
+      String path = "conditionals[" + i + "]";
+      if (row == null) {
+        throw new IllegalArgumentException(path + " is required");
+      }
+      SystemDefConditionalStylesheet copy = new SystemDefConditionalStylesheet();
+      copy.setHref(requireSafeStylesheetHref(row.getHref()));
+      copy.setConditions(validateConditionClauses(row.getConditions(), path));
+      out.add(copy);
+      i++;
+    }
+    return out;
+  }
+
+  static List<SystemDefConditionalRedirect> validateConditionalRedirects(
+      List<SystemDefConditionalRedirect> conditionals) {
+    if (conditionals.size() > MAX_CONDITION_CLAUSES) {
+      throw new IllegalArgumentException("Too many conditional redirects");
+    }
+    List<SystemDefConditionalRedirect> out = new ArrayList<>();
+    int i = 0;
+    for (SystemDefConditionalRedirect row : conditionals) {
+      String path = "conditionals[" + i + "]";
+      if (row == null) {
+        throw new IllegalArgumentException(path + " is required");
+      }
+      SystemDefConditionalRedirect copy = new SystemDefConditionalRedirect();
+      copy.setHref(requireSafeApplicationFlowHref(row.getHref()));
+      copy.setConditions(validateConditionClauses(row.getConditions(), path));
+      out.add(copy);
+      i++;
+    }
+    return out;
+  }
+
+  static List<SystemDefCondition> validateConditionClauses(
+      List<SystemDefCondition> conditions, String path) {
+    if (conditions == null || conditions.isEmpty()) {
+      throw new IllegalArgumentException(path + ".conditions is required");
+    }
+    if (conditions.size() > MAX_CONDITION_CLAUSES) {
+      throw new IllegalArgumentException(path + ".conditions exceeds clause limit");
+    }
+    List<SystemDefCondition> out = new ArrayList<>();
+    int i = 0;
+    for (SystemDefCondition item : conditions) {
+      String clausePath = path + ".conditions[" + i + "]";
+      if (item == null) {
+        throw new IllegalArgumentException(clausePath + " is required");
+      }
+      SystemDefCondition copy = validateConditionClause(item, clausePath);
+      toPsConditional(copy, clausePath);
+      out.add(copy);
+      i++;
+    }
+    return out;
+  }
+
+  static SystemDefCondition validateConditionClause(SystemDefCondition item, String path) {
+    String variable = StringUtils.trimToNull(item.getVariable());
+    if (variable == null) {
+      throw new IllegalArgumentException(path + ".variable is required");
+    }
+    requireSafeConditionText(variable, path + ".variable");
+    String operator = StringUtils.trimToNull(item.getOperator());
+    if (operator == null) {
+      throw new IllegalArgumentException(path + ".operator is required");
+    }
+    String normalizedOp = normalizeConditionOperator(operator);
+    boolean nullOp = isNullConditionOperator(normalizedOp);
+    String value = item.getValue();
+    if (value != null) {
+      requireSafeConditionText(value, path + ".value");
+    }
+    if (nullOp) {
+      value = null;
+    }
+    String bool = normalizeConditionBoolean(item.getBooleanOperator(), path);
+    SystemDefCondition copy = new SystemDefCondition();
+    copy.setVariable(variable);
+    copy.setOperator(normalizedOp);
+    copy.setValue(value);
+    copy.setBooleanOperator(bool);
+    return copy;
+  }
+
+  static void requireSafeConditionText(String text, String path) {
+    if (text.length() > MAX_CONDITION_TEXT_LENGTH) {
+      throw new IllegalArgumentException(path + " exceeds length limit");
+    }
+    for (int i = 0; i < text.length(); i++) {
+      if (text.charAt(i) < 0x20) {
+        throw new IllegalArgumentException(path + " contains control characters");
+      }
+    }
+  }
+
+  static String normalizeConditionOperator(String operator) {
+    String op = operator.trim();
+    if ("!=".equals(op)) {
+      return PSConditional.OPTYPE_NOTEQUALS;
+    }
+    if ("==".equals(op)) {
+      return PSConditional.OPTYPE_EQUALS;
+    }
+    return op.toUpperCase(Locale.ROOT);
+  }
+
+  static boolean isNullConditionOperator(String operator) {
+    return PSConditional.OPTYPE_ISNULL.equalsIgnoreCase(operator)
+        || PSConditional.OPTYPE_ISNOTNULL.equalsIgnoreCase(operator);
+  }
+
+  static String normalizeConditionBoolean(String bool, String path) {
+    String trimmed = StringUtils.trimToNull(bool);
+    if (trimmed == null) {
+      return null;
+    }
+    if (PSConditional.OPBOOL_AND.equalsIgnoreCase(trimmed)) {
+      return PSConditional.OPBOOL_AND;
+    }
+    if (PSConditional.OPBOOL_OR.equalsIgnoreCase(trimmed)) {
+      return PSConditional.OPBOOL_OR;
+    }
+    throw new IllegalArgumentException(path + ".booleanOperator must be AND or OR");
+  }
+
+  static PSConditional toPsConditional(SystemDefCondition item, String path) {
+    if (item == null) {
+      throw new IllegalArgumentException(path + " is required");
+    }
+    String variable = StringUtils.trimToNull(item.getVariable());
+    if (variable == null) {
+      throw new IllegalArgumentException(path + ".variable is required");
+    }
+    String operator = StringUtils.trimToNull(item.getOperator());
+    if (operator == null) {
+      throw new IllegalArgumentException(path + ".operator is required");
+    }
+    String normalizedOp = normalizeConditionOperator(operator);
+    boolean nullOp = isNullConditionOperator(normalizedOp);
+    String rawValue = item.getValue();
+    IPSReplacementValue value;
+    if (nullOp) {
+      value = null;
+    } else {
+      value = new PSTextLiteral(rawValue != null ? rawValue : "");
+    }
+    String bool = normalizeConditionBoolean(item.getBooleanOperator(), path);
+    try {
+      return new PSConditional(
+          variableReplacementValue(variable), normalizedOp, value, bool);
+    } catch (IllegalArgumentException e) {
+      throw new IllegalArgumentException(path + " invalid conditional: " + e.getMessage(), e);
+    }
+  }
+
+  static IPSReplacementValue variableReplacementValue(String variable) {
+    if (CONDITION_PARAMETER_VARIABLE.matcher(variable).matches()) {
+      return new PSSingleHtmlParameter(variable);
+    }
+    return new PSTextLiteral(variable);
+  }
+
+  static PSCollection<PSRule> toConditionRuleCollection(
+      List<SystemDefCondition> conditions, String path) {
+    PSCollection<PSConditional> conds = new PSCollection<>(PSConditional.class);
+    int i = 0;
+    for (SystemDefCondition item : conditions) {
+      conds.add(toPsConditional(item, path + ".conditions[" + i + "]"));
+      i++;
+    }
+    PSCollection<PSRule> rules = new PSCollection<>(PSRule.class);
+    rules.add(new PSRule(conds));
+    return rules;
+  }
+
+  static List<SystemDefCondition> toConditionDtos(Iterator<?> rules) {
+    List<SystemDefCondition> out = new ArrayList<>();
+    if (rules == null) {
+      return out;
+    }
+    while (rules.hasNext()) {
+      Object o = rules.next();
+      if (!(o instanceof PSRule rule) || rule.isExtensionSetRule()) {
+        continue;
+      }
+      for (Iterator<?> condIt = rule.getConditionalRules(); condIt.hasNext(); ) {
+        Object c = condIt.next();
+        if (c instanceof PSConditional conditional) {
+          SystemDefCondition dto = new SystemDefCondition();
+          dto.setVariable(replacementText(conditional.getVariable()));
+          dto.setOperator(conditional.getOperator());
+          dto.setValue(replacementText(conditional.getValue()));
+          dto.setBooleanOperator(conditional.getBoolean());
+          out.add(dto);
+        }
+      }
+    }
+    return out;
+  }
+
+  static String replacementText(IPSReplacementValue value) {
+    if (value == null) {
+      return null;
+    }
+    String text = value.getValueText();
+    if (StringUtils.isNotBlank(text)) {
+      return text;
+    }
+    String display = value.getValueDisplayText();
+    return StringUtils.isNotBlank(display) ? display : null;
+  }
+
+  static boolean conditionClausesMatch(Iterator<?> rules, List<SystemDefCondition> submitted) {
+    List<SystemDefCondition> stored = toConditionDtos(rules);
+    if (stored.size() != submitted.size()) {
+      return false;
+    }
+    for (int i = 0; i < stored.size(); i++) {
+      SystemDefCondition want = stored.get(i);
+      SystemDefCondition next = submitted.get(i);
+      if (next == null
+          || !StringUtils.equals(
+              StringUtils.trimToNull(want.getVariable()),
+              StringUtils.trimToNull(next.getVariable()))
+          || !StringUtils.equals(
+              StringUtils.trimToNull(want.getOperator()),
+              StringUtils.trimToNull(next.getOperator()))
+          || !StringUtils.equals(
+              StringUtils.trimToNull(want.getValue()), StringUtils.trimToNull(next.getValue()))
+          || !StringUtils.equals(
+              normalizeBool(want.getBooleanOperator()),
+              normalizeBool(next.getBooleanOperator()))) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  static String normalizeBool(String bool) {
+    String trimmed = StringUtils.trimToNull(bool);
+    return trimmed != null ? trimmed.toUpperCase(Locale.ROOT) : PSConditional.OPBOOL_AND;
+  }
+
+  static boolean hrefEquals(String stored, String wanted) {
+    return StringUtils.equals(
+        StringUtils.trimToEmpty(stored), StringUtils.trimToEmpty(wanted));
+  }
+
+  static List<PSStylesheet> conditionalStylesheetsOf(
+      PSCommandHandlerStylesheets set, String name) {
+    List<PSStylesheet> all = stylesheetList(set, name);
+    if (all.isEmpty()) {
+      return List.of();
+    }
+    return new ArrayList<>(all.subList(0, all.size() - 1));
+  }
+
+  static PSConditionalStylesheet findMatchingConditionalStylesheet(
+      List<PSStylesheet> existing, SystemDefConditionalStylesheet dto) {
+    for (PSStylesheet sheet : existing) {
+      if (sheet instanceof PSConditionalStylesheet conditionalSheet
+          && sheet.getRequest() != null
+          && hrefEquals(sheet.getRequest().getHref(), dto.getHref())
+          && conditionClausesMatch(conditionalSheet.getConditions(), dto.getConditions())) {
+        return conditionalSheet;
+      }
+    }
+    return null;
+  }
+
+  static PSCollection<PSConditionalStylesheet> toConditionalStylesheets(
+      List<SystemDefConditionalStylesheet> conditionals, List<PSStylesheet> existing) {
+    PSCollection<PSConditionalStylesheet> out =
+        new PSCollection<>(PSConditionalStylesheet.class);
+    List<PSStylesheet> available = new ArrayList<>(existing);
+    int i = 0;
+    for (SystemDefConditionalStylesheet dto : conditionals) {
+      String path = "conditionals[" + i + "]";
+      PSConditionalStylesheet matched = findMatchingConditionalStylesheet(available, dto);
+      if (matched != null) {
+        out.add(matched);
+        available.removeIf(sheet -> sheet == matched);
+        i++;
+        continue;
+      }
+      PSUrlRequest request =
+          new PSUrlRequest(null, dto.getHref(), new PSCollection<PSParam>(PSParam.class));
+      PSCollection<PSRule> rules = toConditionRuleCollection(dto.getConditions(), path);
+      out.add(new PSConditionalStylesheet(request, rules));
+      i++;
+    }
+    return out;
+  }
+
+  static List<PSUrlRequest> conditionalRedirectsOf(PSApplicationFlow flow, String name) {
+    List<PSUrlRequest> all = applicationFlowRedirectList(flow, name);
+    if (all.isEmpty()) {
+      return List.of();
+    }
+    return new ArrayList<>(all.subList(0, all.size() - 1));
+  }
+
+  static PSConditionalRequest findMatchingConditionalRequest(
+      List<PSUrlRequest> existing, SystemDefConditionalRedirect dto) {
+    for (PSUrlRequest request : existing) {
+      if (request instanceof PSConditionalRequest conditionalRequest
+          && hrefEquals(applicationFlowHref(request), dto.getHref())
+          && conditionClausesMatch(conditionalRequest.getConditions(), dto.getConditions())) {
+        return conditionalRequest;
+      }
+    }
+    return null;
+  }
+
+  static boolean canReuseApplicationFlowRequest(PSUrlRequest request) {
+    if (request == null) {
+      return false;
+    }
+    PSExtensionCall converter = request.getConverter();
+    if (converter == null) {
+      return true;
+    }
+    PSExtensionParamValue[] params = converter.getParamValues();
+    return params != null
+        && params.length > 0
+        && params[0] != null
+        && params[0].getValue() instanceof PSTextLiteral;
+  }
+
+  static PSUrlRequest findExistingRedirectByHref(
+      List<PSUrlRequest> existing, String href) {
+    for (PSUrlRequest request : existing) {
+      if (hrefEquals(applicationFlowHref(request), href)
+          && canReuseApplicationFlowRequest(request)) {
+        return request;
+      }
+    }
+    return null;
+  }
+
+  static PSCollection<PSConditionalRequest> toConditionalRequests(
+      List<SystemDefConditionalRedirect> conditionals, List<PSUrlRequest> existing) {
+    PSCollection<PSConditionalRequest> out = new PSCollection<>(PSConditionalRequest.class);
+    List<PSUrlRequest> available = new ArrayList<>(existing);
+    int i = 0;
+    for (SystemDefConditionalRedirect dto : conditionals) {
+      String path = "conditionals[" + i + "]";
+      PSConditionalRequest matched = findMatchingConditionalRequest(available, dto);
+      if (matched != null) {
+        out.add(matched);
+        available.removeIf(request -> request == matched);
+        i++;
+        continue;
+      }
+      PSUrlRequest hrefMatch = findExistingRedirectByHref(available, dto.getHref());
+      PSUrlRequest request =
+          hrefMatch != null
+              ? withApplicationFlowHref(hrefMatch, dto.getHref())
+              : new PSUrlRequest(
+                  null, dto.getHref() != null ? dto.getHref() : "", new PSCollection<PSParam>(PSParam.class));
+      PSCollection<PSRule> rules = toConditionRuleCollection(dto.getConditions(), path);
+      out.add(new PSConditionalRequest(request, rules));
+      i++;
+    }
+    return out;
   }
 
   static void applyValidatedStylesheetUpdates(
@@ -1019,9 +1423,15 @@ public class SystemDefAdaptor implements ISystemDefAdaptor {
     for (SystemDefCommandHandlerStylesheet row : keep) {
       String storedName = findExistingHandlerName(set, row.getCommandHandler());
       String name = storedName != null ? storedName : row.getCommandHandler();
+      List<PSStylesheet> existingConditionals =
+          storedName != null ? conditionalStylesheetsOf(set, storedName) : List.of();
       PSUrlRequest request =
           new PSUrlRequest(null, row.getHref(), new PSCollection<PSParam>(PSParam.class));
       set.setDefaultStylesheet(name, new PSStylesheet(request));
+      if (row.getConditionals() != null) {
+        set.addConditionalStylesheets(
+            name, toConditionalStylesheets(row.getConditionals(), existingConditionals));
+      }
     }
   }
 
@@ -1108,8 +1518,15 @@ public class SystemDefAdaptor implements ISystemDefAdaptor {
     List<SystemDefConditionalRedirect> conditionals = new ArrayList<>();
     List<PSUrlRequest> all = applicationFlowRedirectList(flow, name);
     for (int i = 0; i < all.size() - 1; i++) {
+      PSUrlRequest request = all.get(i);
       SystemDefConditionalRedirect cond = new SystemDefConditionalRedirect();
-      cond.setHref(applicationFlowHref(all.get(i)));
+      cond.setHref(applicationFlowHref(request));
+      if (request instanceof PSConditionalRequest conditionalRequest) {
+        List<SystemDefCondition> clauses = toConditionDtos(conditionalRequest.getConditions());
+        if (!clauses.isEmpty()) {
+          cond.setConditions(clauses);
+        }
+      }
       conditionals.add(cond);
     }
     if (!conditionals.isEmpty()) {
@@ -1142,6 +1559,9 @@ public class SystemDefAdaptor implements ISystemDefAdaptor {
       SystemDefCommandHandlerRedirect copy = new SystemDefCommandHandlerRedirect();
       copy.setCommandHandler(name);
       copy.setHref(requireSafeApplicationFlowHref(row.getHref()));
+      if (row.getConditionals() != null) {
+        copy.setConditionals(validateConditionalRedirects(row.getConditionals()));
+      }
       keep.add(copy);
     }
     if (keep.isEmpty()) {
@@ -1170,8 +1590,14 @@ public class SystemDefAdaptor implements ISystemDefAdaptor {
     for (SystemDefCommandHandlerRedirect row : keep) {
       String storedName = findExistingApplicationFlowHandlerName(flow, row.getCommandHandler());
       String name = storedName != null ? storedName : row.getCommandHandler();
-      PSUrlRequest existing = storedName != null ? flow.getDefaultRedirect(storedName) : null;
-      flow.setDefaultRedirect(name, withApplicationFlowHref(existing, row.getHref()));
+      List<PSUrlRequest> existingConditionals =
+          storedName != null ? conditionalRedirectsOf(flow, storedName) : List.of();
+      PSUrlRequest existingDefault = storedName != null ? flow.getDefaultRedirect(storedName) : null;
+      flow.setDefaultRedirect(name, withApplicationFlowHref(existingDefault, row.getHref()));
+      if (row.getConditionals() != null) {
+        flow.addConditionalRedirects(
+            name, toConditionalRequests(row.getConditionals(), existingConditionals));
+      }
     }
   }
 

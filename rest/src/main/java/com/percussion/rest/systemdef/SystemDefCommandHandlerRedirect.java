@@ -20,7 +20,6 @@ package com.percussion.rest.systemdef;
 import com.fasterxml.jackson.annotation.JsonInclude;
 import io.swagger.v3.oas.annotations.media.Schema;
 import jakarta.xml.bind.annotation.XmlRootElement;
-import java.util.ArrayList;
 import java.util.List;
 
 /**
@@ -29,7 +28,9 @@ import java.util.List;
  *
  * <p>{@code href} is the default redirect path (Href or {@code sys_MakeAbsLink} first text param).
  * Omitted handlers on PUT are removed. Empty {@code href} keeps the handler with an empty default
- * path (Workbench empty MakeAbsLink). {@code conditionals} are GET-only.
+ * path (Workbench empty MakeAbsLink). {@code conditionals} are returned on GET; on PUT, omitting
+ * {@code conditionals} preserves the handler's stored conditionals, while providing the list
+ * (including an empty list) replaces them in order.
  */
 @XmlRootElement(name = "SystemDefCommandHandlerRedirect")
 @JsonInclude(JsonInclude.Include.NON_NULL)
@@ -46,7 +47,10 @@ public class SystemDefCommandHandlerRedirect {
               + " handler.")
   private String href;
 
-  @Schema(description = "Conditional redirect hrefs (GET). PUT ignores and preserves.")
+  @Schema(
+      description =
+          "Conditional redirect entries (href + condition clauses). PUT: omit to preserve"
+              + " stored conditionals; provide a list (including []) to replace.")
   private List<SystemDefConditionalRedirect> conditionals;
 
   public SystemDefCommandHandlerRedirect() {}
@@ -72,6 +76,6 @@ public class SystemDefCommandHandlerRedirect {
   }
 
   public void setConditionals(List<SystemDefConditionalRedirect> conditionals) {
-    this.conditionals = conditionals != null ? conditionals : new ArrayList<>();
+    this.conditionals = conditionals;
   }
 }

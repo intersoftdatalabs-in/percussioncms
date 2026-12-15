@@ -120,7 +120,9 @@ public interface ISystemDefAdaptor {
    * Replace command-handler stylesheet associations. Admin only. Acquires the system-def design
    * lock for this request and releases it on save. Full replace of {@code handlers}: omitted
    * handlers are removed; a blank {@code href} removes that handler. At least one remaining
-   * handler with a valid href is required.
+   * handler with a valid href is required. For each handler, an omitted {@code conditionals} list
+   * preserves stored conditionals; a present list (including empty) replaces them in order. Each
+   * conditional requires a valid href and at least one condition clause.
    *
    * @return persisted envelope, never {@code null}
    * @throws IllegalArgumentException when handlers is missing, empty after clear, a name/href is
@@ -144,7 +146,9 @@ public interface ISystemDefAdaptor {
    * Replace command-handler application-flow default redirects. Admin only. Acquires the system-def
    * design lock for this request and releases it on save. Full replace of {@code handlers}: omitted
    * handlers are removed. Empty {@code href} keeps the handler with an empty default path. At least
-   * one remaining handler is required.
+   * one remaining handler is required. For each handler, an omitted {@code conditionals} list
+   * preserves stored conditionals; a present list (including empty) replaces them in order. Each
+   * conditional requires a valid href and at least one condition clause.
    *
    * @return persisted envelope, never {@code null}
    * @throws IllegalArgumentException when handlers is missing, empty after omit, a name/href is
