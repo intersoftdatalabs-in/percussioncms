@@ -21,6 +21,11 @@ import type { ActionMenu } from "../api/developer/types";
 import { ActionMenuDetailPanel } from "./ActionMenuDetailPanel";
 import { CatalogHint, CatalogStatus, SimpleCatalogTable } from "./CatalogTable";
 import { catalogColors, monoCell, mutedCell, openButtonStyle } from "./catalogStyles";
+import {
+  formatMissingTargetNotice,
+  matchTargetRow,
+  useDeveloperObjectTarget,
+} from "./developerObjectTarget";
 import { panelErrMsg } from "./errors";
 import { DEV_MSG } from "./messages";
 
@@ -95,6 +100,33 @@ export function ActionMenusPanel(): React.ReactElement {
     });
   };
 
+  /** Pending cross-panel deep-link hand-off (#8179): match by menu name. */
+  const objectTarget = useDeveloperObjectTarget("action-menus");
+  const [targetNotice, setTargetNotice] = useState<string | null>(null);
+  useEffect(() => {
+    if (!objectTarget || items == null) return;
+    const match = matchTargetRow(
+      items,
+      objectTarget.objectId,
+      (m) => m.name || (m.id != null ? String(m.id) : null),
+    );
+    const idOrName = match
+      ? match.name ||
+        (match.id != null ? String(match.id) : "") ||
+        resolveActionMenuObjectGuid(match) ||
+        ""
+      : "";
+    if (idOrName) {
+      setSelected({
+        idOrName,
+        catalogGuid: match ? resolveActionMenuObjectGuid(match) : undefined,
+      });
+    } else {
+      setTargetNotice(formatMissingTargetNotice(objectTarget.objectId));
+    }
+    objectTarget.consume();
+  }, [objectTarget, items]);
+
   if (selected?.idOrName === "new") {
     return (
       <ActionMenuDetailPanel
@@ -135,6 +167,11 @@ export function ActionMenusPanel(): React.ReactElement {
         <div data-testid="developer-am-list-notice" style={{ color: "#276749", marginBottom: "12px" }}>
           {listNotice}
         </div>
+      ) : null}
+      {targetNotice ? (
+        <CatalogStatus testId="developer-object-target-notice">
+          {targetNotice}
+        </CatalogStatus>
       ) : null}
       <div
         style={{

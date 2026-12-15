@@ -20,8 +20,10 @@
  * Admin opens Developer → Problems and sees the live server-side validation
  * list (templates, slots, content types, workflows, extensions, action menus,
  * pipelines). Severity + object-type filters narrow server-side; Re-scan
- * refreshes. Navigate-to-source opens the peer Developer tab when present.
- * Read-only — no save/write chrome. No synthetic FIXTURE rows.
+ * refreshes. Navigate-to-source opens the peer Developer tab when present;
+ * Open source on a row with a known object deep-links into the peer editor
+ * (detail opens) or surfaces a missing-object notice (#8179). Read-only — no
+ * save/write chrome. No synthetic FIXTURE rows.
  *
  * Surface-filtered QA:
  * <pre>
@@ -215,12 +217,30 @@ test.describe("Developer Problems panel (#8119 / #1690)", () => {
         if (await navigate.isVisible()) {
           const section = await navigate.getAttribute("data-prob-navigate");
           expect(section).toBeTruthy();
+          // #8179: Open source carries the offending object id when the
+          // server knows it. Clicking must deep-link into the peer editor
+          // (detail opens) or surface the missing-object notice — never a
+          // silent section-level dump when an object was named.
+          const navigatedObject = ((await navigate.getAttribute("data-prob-object")) || "").trim();
           await navigate.click();
           await expect(page.locator(`[data-testid="tab-developer-${section}"]`)).toHaveAttribute(
             "aria-selected",
             "true",
             { timeout: 15_000 },
           );
+          if (navigatedObject) {
+            const targetNotice = page.locator(
+              `[data-testid="${TEST_IDS.targetNotice}"]`,
+            );
+            // Scope to the peer tabpanel: the shell context rail renders a
+            // developer-detail-title heading that would otherwise match.
+            const detailTitle = page.locator(
+              `[data-testid="panel-developer-${section}"] [data-testid$="-detail-title"]`,
+            );
+            await expect(targetNotice.or(detailTitle).first()).toBeVisible({
+              timeout: 30_000,
+            });
+          }
         }
       }
 

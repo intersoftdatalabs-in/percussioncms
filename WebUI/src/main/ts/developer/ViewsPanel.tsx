@@ -26,6 +26,11 @@ import {
   type SimpleCatalogRow,
 } from "./CatalogTable";
 import { catalogColors, monoCell, mutedCell, openButtonStyle } from "./catalogStyles";
+import {
+  formatMissingTargetNotice,
+  matchTargetRow,
+  useDeveloperObjectTarget,
+} from "./developerObjectTarget";
 import { panelErrMsg } from "./errors";
 import { DEV_MSG } from "./messages";
 import { ViewDetailPanel } from "./ViewDetailPanel";
@@ -135,6 +140,24 @@ export function ViewsPanel(): React.ReactElement {
     });
   };
 
+  /** Pending cross-panel deep-link hand-off (#8179): match by view name. */
+  const objectTarget = useDeveloperObjectTarget("views");
+  const [targetNotice, setTargetNotice] = useState<string | null>(null);
+  useEffect(() => {
+    if (!objectTarget || items == null) return;
+    const match = matchTargetRow(items, objectTarget.objectId, viewOpenKey);
+    const idOrName = match ? viewOpenKey(match) : "";
+    if (idOrName) {
+      setSelected({
+        idOrName,
+        catalogGuid: match ? resolveViewObjectGuid(match) : undefined,
+      });
+    } else {
+      setTargetNotice(formatMissingTargetNotice(objectTarget.objectId));
+    }
+    objectTarget.consume();
+  }, [objectTarget, items]);
+
   if (selected) {
     return (
       <ViewDetailPanel
@@ -176,6 +199,11 @@ export function ViewsPanel(): React.ReactElement {
 
   return (
     <div data-testid="developer-vw-panel">
+      {targetNotice ? (
+        <CatalogStatus testId="developer-object-target-notice">
+          {targetNotice}
+        </CatalogStatus>
+      ) : null}
       <div
         style={{
           display: "flex",

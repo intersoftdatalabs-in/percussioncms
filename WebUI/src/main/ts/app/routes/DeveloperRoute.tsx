@@ -16,8 +16,9 @@
  */
 
 import React, { lazy } from "react";
-import { useParams } from "react-router";
+import { useParams, useSearchParams } from "react-router";
 import { loadComponent } from "../../registry";
+import { normalizeObjectToken } from "../deepLinks/allowlists";
 import { DEV_MSG } from "../../developer/messages";
 import { LazyRouteFrame } from "./RouteErrorBoundary";
 import { RequireRole } from "./RequireRole";
@@ -28,9 +29,13 @@ const DeveloperShellLazy = lazy(() =>
 
 /**
  * SPA Developer module — Admin or Designer.
+ *
+ * Path contract is `/developer/:section`; `?object=<catalog token>` deep-links
+ * into the peer catalog (auto-select + open, or a missing-object notice).
  */
 export function DeveloperRoute(): React.ReactElement {
   const { section } = useParams();
+  const [searchParams] = useSearchParams();
 
   return (
     <RequireRole gate="adminOrDesigner">
@@ -42,7 +47,11 @@ export function DeveloperRoute(): React.ReactElement {
           </div>
         }
       >
-        <DeveloperShellLazy embedded initialSection={section} />
+        <DeveloperShellLazy
+          embedded
+          initialSection={section}
+          initialObjectId={normalizeObjectToken(searchParams.get("object"))}
+        />
       </LazyRouteFrame>
     </RequireRole>
   );

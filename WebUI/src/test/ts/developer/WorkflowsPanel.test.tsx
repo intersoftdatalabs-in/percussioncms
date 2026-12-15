@@ -5,6 +5,7 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import React from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { DeveloperShellProvider } from "../../../main/ts/developer/DeveloperShellContext";
 import { SessionRedirectError } from "../../../main/ts/api/client";
 import * as workflowsApi from "../../../main/ts/api/developer/workflowsApi";
 import { DEV_MSG } from "../../../main/ts/developer/messages";
@@ -405,5 +406,46 @@ describe("WorkflowsPanel", () => {
     });
     expect(screen.getByTestId("developer-wf-table").textContent).toContain("Alpha Flow");
     expect(listWorkflows).toHaveBeenCalledTimes(1);
+  });
+
+  it("auto-opens the deep-link target workflow (#8179)", async () => {
+    listWorkflows.mockResolvedValue([
+      { workflowName: "Alpha Flow", defaultWorkflow: true, workflowSteps: [] },
+    ]);
+    getWorkflowDetail.mockResolvedValue({
+      workflowName: "Alpha Flow",
+      defaultWorkflow: true,
+      workflowSteps: [],
+    });
+    render(
+      <DeveloperShellProvider
+        initialObjectTarget={{ section: "workflows", objectId: "Alpha Flow" }}
+      >
+        <WorkflowsPanel />
+      </DeveloperShellProvider>,
+    );
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-wf-detail")).toBeTruthy();
+    });
+  });
+
+  it("surfaces a missing-object notice when the target is gone (#8179)", async () => {
+    listWorkflows.mockResolvedValue([
+      { workflowName: "Alpha Flow", defaultWorkflow: true, workflowSteps: [] },
+    ]);
+    render(
+      <DeveloperShellProvider
+        initialObjectTarget={{ section: "workflows", objectId: "Ghost Flow" }}
+      >
+        <WorkflowsPanel />
+      </DeveloperShellProvider>,
+    );
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-object-target-notice")).toBeTruthy();
+    });
+    expect(
+      screen.getByTestId("developer-object-target-notice").textContent,
+    ).toContain("Ghost Flow");
+    expect(screen.queryByTestId("developer-wf-detail")).toBeNull();
   });
 });

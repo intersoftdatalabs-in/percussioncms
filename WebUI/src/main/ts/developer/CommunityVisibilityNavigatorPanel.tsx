@@ -30,14 +30,20 @@ import {
   catalogColors,
   monoCell,
   mutedCell,
+  openButtonStyle,
 } from "./catalogStyles";
 import {
   groupVisibleObjectsByType,
   visibleObjectRowKey,
   type VisibilityTypeGroup,
 } from "./communityVisibilityGroups";
+import {
+  communityVisibilityObjectId,
+  communityVisibilitySectionForType,
+} from "./developerObjectTarget";
 import { panelErrMsg } from "./errors";
 import { DEV_MSG } from "./messages";
+import type { DeveloperSection } from "../app/deepLinks/allowlists";
 
 type CommunityLoadState =
   | { status: "idle" }
@@ -100,7 +106,7 @@ const typeHeaderStyle: React.CSSProperties = {
 
 const objectRowStyle: React.CSSProperties = {
   display: "grid",
-  gridTemplateColumns: "minmax(6rem, 10rem) minmax(8rem, 1fr) minmax(8rem, 1fr) minmax(8rem, 1.2fr)",
+  gridTemplateColumns: "minmax(6rem, 10rem) minmax(8rem, 1fr) minmax(8rem, 1.2fr) minmax(8rem, 1.2fr) auto",
   gap: "8px",
   padding: "6px 10px",
   borderBottom: `1px solid ${catalogColors.headerBorder}`,
@@ -112,7 +118,16 @@ const objectRowStyle: React.CSSProperties = {
  * SE-05 Community visibility navigator: design objects grouped by community,
  * then by object type. Uses existing getCommunityVisibility (lazy per community).
  */
-export function CommunityVisibilityNavigatorPanel(): React.ReactElement {
+export function CommunityVisibilityNavigatorPanel({
+  onNavigateToObject,
+}: {
+  /**
+   * Deep-link a visible object into its peer catalog (#8179): the shell
+   * switches to {@code section} and the peer panel auto-opens
+   * {@code objectId}. Rows whose type has no peer catalog render no button.
+   */
+  onNavigateToObject?: (section: DeveloperSection, objectId: string) => void;
+} = {}): React.ReactElement {
   const [communities, setCommunities] = useState<CommunitySummary[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [expandedCommunities, setExpandedCommunities] = useState<Set<string>>(
@@ -379,8 +394,20 @@ export function CommunityVisibilityNavigatorPanel(): React.ReactElement {
                                   <span>{DEV_MSG.COMM_COL_OBJ_NAME}</span>
                                   <span>{DEV_MSG.COMM_COL_OBJ_LABEL}</span>
                                   <span>{DEV_MSG.COMM_COL_OBJ_GUID}</span>
+                                  <span />
                                 </li>
-                                {g.objects.map((o, oi) => (
+                                {g.objects.map((o, oi) => {
+                                  const targetSection =
+                                    communityVisibilitySectionForType(o.type);
+                                  const targetId =
+                                    targetSection != null
+                                      ? communityVisibilityObjectId(o)
+                                      : null;
+                                  const deepLinkable =
+                                    onNavigateToObject != null &&
+                                    targetSection != null &&
+                                    targetId != null;
+                                  return (
                                   <li
                                     key={visibleObjectRowKey(o, oi)}
                                     role="treeitem"
@@ -394,8 +421,37 @@ export function CommunityVisibilityNavigatorPanel(): React.ReactElement {
                                       {o.guid?.stringValue ||
                                         (o.id != null ? String(o.id) : "—")}
                                     </span>
+                                    {deepLinkable ? (
+                                      <button
+                                        type="button"
+                                        data-testid="developer-cvn-open"
+                                        data-cvn-section={targetSection}
+                                        data-cvn-object={targetId}
+                                        aria-label={DEV_MSG.CVN_OPEN_OBJECT_LABEL.replace(
+                                          "{0}",
+                                          o.label || o.name || targetId,
+                                        )}
+                                        onClick={(ev) => {
+                                          ev.stopPropagation();
+                                          onNavigateToObject?.(
+                                            targetSection as DeveloperSection,
+                                            targetId as string,
+                                          );
+                                        }}
+                                        style={openButtonStyle}
+                                      >
+                                        {DEV_MSG.CVN_OPEN_OBJECT}
+                                      </button>
+                                    ) : (
+                                      <span
+                                        style={{ color: catalogColors.muted }}
+                                      >
+                                        —
+                                      </span>
+                                    )}
                                   </li>
-                                ))}
+                                  );
+                                })}
                               </ul>
                             ) : null}
                           </li>

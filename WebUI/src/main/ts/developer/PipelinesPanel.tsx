@@ -31,6 +31,11 @@ import {
 import type { ApplicationDetail, ApplicationSummary } from "../api/developer/types";
 import { CatalogHint, CatalogStatus, SimpleCatalogTable } from "./CatalogTable";
 import {
+  formatMissingTargetNotice,
+  matchTargetRow,
+  useDeveloperObjectTarget,
+} from "./developerObjectTarget";
+import {
   DeveloperCreateWizardShell,
   type DeveloperCreateWizardStep,
 } from "./DeveloperCreateWizardShell";
@@ -462,6 +467,24 @@ export function PipelinesPanel(): React.ReactElement {
     );
   }, [items]);
 
+  /** Pending cross-panel deep-link hand-off (#8179): match by app name. */
+  const objectTarget = useDeveloperObjectTarget("pipelines");
+  const [targetNotice, setTargetNotice] = useState<string | null>(null);
+  useEffect(() => {
+    if (!objectTarget || items == null) return;
+    const match = matchTargetRow(
+      items,
+      objectTarget.objectId,
+      (app) => app.name || (app.id != null ? String(app.id) : null),
+    );
+    if (match && (match.name || match.id != null)) {
+      setSelected(match.name || String(match.id));
+    } else {
+      setTargetNotice(formatMissingTargetNotice(objectTarget.objectId));
+    }
+    objectTarget.consume();
+  }, [objectTarget, items]);
+
   if (selected) {
     return (
       <PipelineDetailPanel
@@ -493,6 +516,11 @@ export function PipelinesPanel(): React.ReactElement {
       <div data-testid="developer-pipe-panel">
         {createSection}
         {importSection}
+        {targetNotice ? (
+          <CatalogStatus testId="developer-object-target-notice">
+            {targetNotice}
+          </CatalogStatus>
+        ) : null}
         <CatalogStatus testId="developer-pipe-empty">{DEV_MSG.PIPE_EMPTY}</CatalogStatus>
       </div>
     );
@@ -502,6 +530,11 @@ export function PipelinesPanel(): React.ReactElement {
       {createSection}
       {importSection}
       <CatalogHint>{DEV_MSG.PIPE_HINT}</CatalogHint>
+      {targetNotice ? (
+        <CatalogStatus testId="developer-object-target-notice">
+          {targetNotice}
+        </CatalogStatus>
+      ) : null}
       <SimpleCatalogTable
         tableTestId="developer-pipe-table"
         rowTestId="developer-pipe-row"

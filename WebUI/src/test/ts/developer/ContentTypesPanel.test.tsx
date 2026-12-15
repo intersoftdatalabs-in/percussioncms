@@ -5,6 +5,7 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import React from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { DeveloperShellProvider } from "../../../main/ts/developer/DeveloperShellContext";
 import { SessionRedirectError } from "../../../main/ts/api/client";
 import * as contentTypesApi from "../../../main/ts/api/developer/contentTypesApi";
 import { ContentTypesPanel } from "../../../main/ts/developer/ContentTypesPanel";
@@ -645,5 +646,41 @@ describe("ContentTypesPanel", () => {
     expect(screen.getByTestId("developer-ct-table").textContent).toContain("Event");
     expect(screen.getByTestId("developer-ct-table").textContent).not.toContain("Standard page");
     expect(listContentTypes).toHaveBeenCalledTimes(1);
+  });
+
+  it("auto-opens the deep-link target object (#8179)", async () => {
+    listContentTypes.mockResolvedValue([
+      { name: "percPage", label: "Page", description: "Standard page", id: 301 },
+    ]);
+    render(
+      <DeveloperShellProvider
+        initialObjectTarget={{ section: "content-types", objectId: "percPage" }}
+      >
+        <ContentTypesPanel />
+      </DeveloperShellProvider>,
+    );
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-ct-detail")).toBeTruthy();
+    });
+  });
+
+  it("surfaces a missing-object notice when the target is gone (#8179)", async () => {
+    listContentTypes.mockResolvedValue([
+      { name: "percPage", label: "Page", description: "Standard page", id: 301 },
+    ]);
+    render(
+      <DeveloperShellProvider
+        initialObjectTarget={{ section: "content-types", objectId: "percGone" }}
+      >
+        <ContentTypesPanel />
+      </DeveloperShellProvider>,
+    );
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-object-target-notice")).toBeTruthy();
+    });
+    expect(
+      screen.getByTestId("developer-object-target-notice").textContent,
+    ).toContain("percGone");
+    expect(screen.queryByTestId("developer-ct-detail")).toBeNull();
   });
 });

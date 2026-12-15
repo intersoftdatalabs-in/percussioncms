@@ -24,11 +24,17 @@ import { catalogColors } from "./catalogStyles";
 import { DisplayFormatCatalogTable } from "./DisplayFormatCatalogTable";
 import {
   type DisplayFormatSelection,
+  displayFormatOpenKey,
   displayFormatSelection,
   filterDisplayFormatCatalog,
   sortDisplayFormatCatalog,
 } from "./displayFormatCatalog";
 import { DisplayFormatDetailPanel } from "./DisplayFormatDetailPanel";
+import {
+  formatMissingTargetNotice,
+  matchTargetRow,
+  useDeveloperObjectTarget,
+} from "./developerObjectTarget";
 import { panelErrMsg } from "./errors";
 import { DEV_MSG } from "./messages";
 
@@ -83,6 +89,20 @@ export function DisplayFormatsPanel(): React.ReactElement {
     if (selection) setSelected(selection);
   }, []);
 
+  /** Pending cross-panel deep-link hand-off (#8179): match by format name. */
+  const objectTarget = useDeveloperObjectTarget("display-formats");
+  const [targetNotice, setTargetNotice] = useState<string | null>(null);
+  useEffect(() => {
+    if (!objectTarget || items == null) return;
+    const match = matchTargetRow(items, objectTarget.objectId, displayFormatOpenKey);
+    if (match) {
+      openSelected(match);
+    } else {
+      setTargetNotice(formatMissingTargetNotice(objectTarget.objectId));
+    }
+    objectTarget.consume();
+  }, [objectTarget, items, openSelected]);
+
   function handleDeleted(): void {
     setSelected(null);
     void reload();
@@ -126,6 +146,11 @@ export function DisplayFormatsPanel(): React.ReactElement {
 
   return (
     <div data-testid="developer-df-panel">
+      {targetNotice ? (
+        <CatalogStatus testId="developer-object-target-notice">
+          {targetNotice}
+        </CatalogStatus>
+      ) : null}
       <div
         style={{
           display: "flex",

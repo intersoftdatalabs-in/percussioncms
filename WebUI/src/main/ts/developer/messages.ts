@@ -1225,6 +1225,14 @@ export const DEV_MSG_KEYS = {
     "perc.ui.developer@Community GUID not available — cannot load visibility for this community.",
   CVN_COMMUNITY_EMPTY:
     "perc.ui.developer@No visible design objects returned for this community.",
+  CVN_OPEN_OBJECT: "perc.ui.developer@Open",
+  CVN_OPEN_OBJECT_LABEL: "perc.ui.developer@Open {0} in its catalog",
+  /**
+   * Cross-panel object deep-link hand-off (#8179). Arg {0} is the catalog
+   * token that matched nothing in the peer panel.
+   */
+  OBJ_TARGET_MISSING:
+    "perc.ui.developer@The linked object {0} was not found in this catalog. It may have been renamed or deleted.",
   PIPE_LOADING: "perc.ui.developer@Loading pipelines...",
   PIPE_EMPTY: "perc.ui.developer@No pipeline applications returned.",
   PIPE_ERROR: "perc.ui.developer@Could not load pipelines.",

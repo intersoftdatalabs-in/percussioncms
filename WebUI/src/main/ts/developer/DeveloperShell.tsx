@@ -59,6 +59,7 @@ import {
   DeveloperShellProvider,
   useDeveloperShellContext,
 } from "./DeveloperShellContext";
+import { normalizeObjectTargetId } from "./developerObjectTarget";
 
 export type { DeveloperSection };
 
@@ -103,6 +104,12 @@ export function normalizeDeveloperSection(
 
 export interface DeveloperShellProps {
   initialSection?: DeveloperSection | string;
+  /**
+   * Deep-link object hand-off (`?object=` from the Developer route): the peer
+   * panel for the initial section auto-selects and opens this catalog token
+   * once, or surfaces a missing-object notice.
+   */
+  initialObjectId?: string | null;
   /**
    * When true (SPA AppLayout), shell is under product chrome — tighter padding.
    */
@@ -179,6 +186,22 @@ function DeveloperShellInner({
 
   const railVisible = railOverride ?? !detailOpen;
 
+  /**
+   * Cross-panel object deep link (#8179): switch to the peer tab and hand it
+   * the targeted object id. The peer panel consumes the hand-off once
+   * (auto-select + open, or a missing-object notice).
+   */
+  const handleNavigateToObject = (section: DeveloperSection, objectId: string): void => {
+    shellCtx?.navigateToObject(section, objectId);
+    setActive(section);
+  };
+
+  /** Manual domain-tree navigation drops any pending object hand-off. */
+  const handleSelectSection = (section: DeveloperSection): void => {
+    shellCtx?.clearObjectTarget();
+    setActive(section);
+  };
+
   return (
     <div
       className="perc-developer-shell"
@@ -229,7 +252,7 @@ function DeveloperShellInner({
           <DeveloperDomainTree
             active={active}
             sectionLabels={SECTION_LABEL}
-            onSelect={setActive}
+            onSelect={handleSelectSection}
           />
         </nav>
 
@@ -361,12 +384,9 @@ function DeveloperShellInner({
           ) : active === "database-explorer" ? (
             <DatabaseExplorerPanel />
           ) : active === "problems" ? (
-            // Object-scoped selection is not supported by peer panels yet, so
-            // object navigation switches to the peer tab (section-level); the
-            // row still carries data-prob-object for future deep-linking.
             <ProblemsPanel
-              onNavigateToSource={setActive}
-              onNavigateToObject={(section) => setActive(section)}
+              onNavigateToSource={handleSelectSection}
+              onNavigateToObject={handleNavigateToObject}
             />
           ) : active === "object-sorter" ? (
             <ObjectSorterPanel />
@@ -381,7 +401,9 @@ function DeveloperShellInner({
           ) : active === "api-keys" ? (
             <ApiKeysPanel />
           ) : active === "community-visibility" ? (
-            <CommunityVisibilityNavigatorPanel />
+            <CommunityVisibilityNavigatorPanel
+              onNavigateToObject={handleNavigateToObject}
+            />
           ) : active === "pipelines" ? (
             <PipelinesPanel />
           ) : (
@@ -404,8 +426,18 @@ function DeveloperShellInner({
  * (Content/Assembly/UI/Security/System + Pipeline Apps), center catalog
  * (existing section panels; testids + deep links stable), collapsible right detail rail.
  */
-export const DeveloperShell: React.FC<DeveloperShellProps> = (props) => (
-  <DeveloperShellProvider>
-    <DeveloperShellInner {...props} />
-  </DeveloperShellProvider>
-);
+export const DeveloperShell: React.FC<DeveloperShellProps> = ({
+  initialSection,
+  initialObjectId,
+  embedded,
+}) => {
+  const section = normalizeDeveloperSection(initialSection ?? "content-types");
+  const targetObjectId = normalizeObjectTargetId(initialObjectId);
+  const initialObjectTarget =
+    targetObjectId != null ? { section, objectId: targetObjectId } : null;
+  return (
+    <DeveloperShellProvider initialObjectTarget={initialObjectTarget}>
+      <DeveloperShellInner initialSection={section} embedded={embedded} />
+    </DeveloperShellProvider>
+  );
+};

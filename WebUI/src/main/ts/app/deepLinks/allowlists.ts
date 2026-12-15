@@ -243,6 +243,15 @@ const DEVELOPER_SECTION_ALIASES: Record<string, DeveloperSection> = {
 const ID_RE = /^[A-Za-z0-9_-]{1,128}$/;
 
 /**
+ * Developer object deep-link tokens (#8179): catalog names and GUID strings.
+ * Dots are allowed (e.g. template {@code perc.page}); slashes, whitespace
+ * edges, and traversal segments are not. Spaces inside names (e.g.
+ * {@code "Default Workflow"}) are allowed — the query contract URL-encodes
+ * them and the shell trims the token before matching.
+ */
+const OBJECT_TOKEN_RE = /^[A-Za-z0-9_. -]{1,128}$/;
+
+/**
  * Explorer deep-link path charset for the **query contract** (server Location +
  * client parse). Intentionally ASCII-safe for JSP redirects / XSS hygiene.
  * Full CMS folder names may be richer in-app; only deep-link query paths are
@@ -331,6 +340,18 @@ export function normalizeId(raw: string | null | undefined): string | undefined 
   if (raw == null || !raw.trim()) return undefined;
   const t = raw.trim();
   return ID_RE.test(t) ? t : undefined;
+}
+
+/**
+ * Developer object deep-link token (`?object=`), or undefined when blank or
+ * outside the catalog-token charset. Never guesses: unsafe values are dropped.
+ * Single/double-dot segments are rejected even though the charset allows dots.
+ */
+export function normalizeObjectToken(raw: string | null | undefined): string | undefined {
+  if (raw == null || !raw.trim()) return undefined;
+  const t = raw.trim();
+  if (t === "." || t === "..") return undefined;
+  return OBJECT_TOKEN_RE.test(t) ? t : undefined;
 }
 
 /**

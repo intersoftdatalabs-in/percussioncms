@@ -151,6 +151,50 @@ test.describe("Developer SE-05 community visibility navigator (#2273)", () => {
     await expect(typeGroups).toBeHidden({ timeout: 5_000 });
     await expect(page.locator('[data-testid="developer-cvn-tree"]')).toBeVisible();
 
+    // #8179: rows whose type has a peer catalog expose an Open button that
+    // deep-links into the peer editor (detail opens) or surfaces the
+    // missing-object notice. Re-expand (tab switches remount panels, so the
+    // tree starts collapsed again) and drive one Open button if present.
+    await firstToggle.click();
+    await expect(typeGroups).toBeVisible({ timeout: 10_000 });
+    const reopenedTypeToggle = page
+      .locator(`[data-testid^="developer-cvn-type-toggle-${key}-"]`)
+      .first();
+    await reopenedTypeToggle.click();
+    const reopenedTestId = await reopenedTypeToggle.getAttribute("data-testid");
+    const reopenedTypeKey = (reopenedTestId || "").replace(
+      `developer-cvn-type-toggle-${key}-`,
+      "",
+    );
+    const reopenedObjects = page.locator(
+      `[data-testid="developer-cvn-objects-${key}-${reopenedTypeKey}"]`,
+    );
+    await expect(reopenedObjects).toBeVisible({ timeout: 10_000 });
+    const openButton = reopenedObjects
+      .locator('[data-testid="developer-cvn-open"]')
+      .first();
+    if (await openButton.isVisible()) {
+      const section = await openButton.getAttribute("data-cvn-section");
+      const object = await openButton.getAttribute("data-cvn-object");
+      expect(section).toBeTruthy();
+      expect(object).toBeTruthy();
+      await openButton.click();
+      await expect(
+        page.locator(`[data-testid="tab-developer-${section}"]`),
+      ).toHaveAttribute("aria-selected", "true", { timeout: 15_000 });
+      const targetNotice = page.locator(
+        '[data-testid="developer-object-target-notice"]',
+      );
+      // Scope to the peer tabpanel: the shell context rail renders a
+      // developer-detail-title heading that would otherwise match.
+      const detailTitle = page.locator(
+        `[data-testid="panel-developer-${section}"] [data-testid$="-detail-title"]`,
+      );
+      await expect(targetNotice.or(detailTitle).first()).toBeVisible({
+        timeout: 30_000,
+      });
+    }
+
     // Silence unused variable when filter path unused.
     void firstCommunityItem;
   });
