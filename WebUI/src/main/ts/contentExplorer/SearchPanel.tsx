@@ -1682,10 +1682,10 @@ function SavedSearchCatalogSection(props: {
         selectDisabled={editControlsBusy}
         manageDisabled={
           isManageDisabled(
-            manage.manageBusy,
+            editControlsBusy,
             selectedKey,
             selectedDef,
-          ) || edit.editBusy
+          )
         }
         onRename={() => manage.openManage("rename")}
         onDelete={() => manage.openManage("delete")}

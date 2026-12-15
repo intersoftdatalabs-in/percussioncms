@@ -2203,16 +2203,32 @@ describe("SearchPanel", () => {
             resolveRename = resolve;
           }),
       );
+      const getSearchDetail = vi.fn().mockResolvedValue({
+        name: "My Pages",
+        label: "My Pages",
+        type: "StandardSearch",
+        fields: [],
+      } as SearchDef);
       render(
         <SearchPanel
           listSavedSearches={readyEditable()}
-          getSearchDetail={vi.fn()}
+          getSearchDetail={getSearchDetail}
           updateSavedSearch={vi.fn()}
           renameSavedSearch={renameSavedSearch}
           deleteSavedSearch={vi.fn()}
         />,
       );
       await selectEditableRow();
+      // Load first so Save criteria is enabled before the rename starts:
+      // its false → true → false transition then proves the cross-lock.
+      fireEvent.click(screen.getByTestId("search-panel-saved-edit"));
+      await waitFor(() => {
+        expect(
+          screen.getByTestId("search-panel-saved-edit-notice"),
+        ).toHaveTextContent(/loaded/i);
+      },
+        { timeout: SEARCH_PANEL_ROUND_TRIP_TIMEOUT },
+      );
       const editButton = screen.getByTestId(
         "search-panel-saved-edit",
       ) as HTMLButtonElement;
@@ -2223,6 +2239,7 @@ describe("SearchPanel", () => {
         "search-panel-saved-select",
       ) as HTMLSelectElement;
       expect(editButton.disabled).toBe(false);
+      expect(saveButton.disabled).toBe(false);
       fireEvent.click(screen.getByTestId("search-panel-saved-rename"));
       fireEvent.change(
         screen.getByTestId("search-panel-saved-rename-input"),
@@ -2253,6 +2270,7 @@ describe("SearchPanel", () => {
         { timeout: SEARCH_PANEL_ROUND_TRIP_TIMEOUT },
       );
       expect(editButton.disabled).toBe(false);
+      expect(saveButton.disabled).toBe(false);
       expect(select.disabled).toBe(false);
     });
   });
