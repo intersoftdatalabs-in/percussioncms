@@ -684,8 +684,11 @@ export function AssemblyHost({
   }, [refreshCanvas]);
 
   useEffect(() => {
+    setWorkflowState(null);
+    setWorkflowNotice(null);
+    setWorkflowNoticeRole("status");
+    setWorkflowComment("");
     if (contentId == null) {
-      setWorkflowState(null);
       return;
     }
     let cancelled = false;
@@ -722,16 +725,22 @@ export function AssemblyHost({
       loadTransitions(id),
       loadFields(id),
     ]);
+    let refreshed = true;
     if (stateResult.status === "fulfilled") {
       setWorkflowState(stateResult.value);
     } else {
+      refreshed = false;
       setWorkflowNoticeRole("alert");
       setWorkflowNotice(message(ASSEMBLY_MSG.WORKFLOW_LOAD_FAILED));
     }
     if (fieldsResult.status === "fulfilled") {
       setFieldPayload(fieldsResult.value);
+    } else {
+      refreshed = false;
+      setWorkflowNoticeRole("alert");
+      setWorkflowNotice(message(ASSEMBLY_MSG.PAGE_STATE_REFRESH_FAILED));
     }
-    return stateResult.status === "fulfilled";
+    return refreshed;
   }, [contentId, loadTransitions, loadFields]);
 
   const effectiveCommentRequiredTriggers = resolveCommentRequiredTriggers(
@@ -1026,7 +1035,7 @@ export function AssemblyHost({
   }
 
   async function runRefreshPageState(): Promise<void> {
-    if (contentId == null) {
+    if (contentId == null || workflowRunning) {
       return;
     }
     setWorkflowLoading(true);
@@ -1447,7 +1456,7 @@ export function AssemblyHost({
           type="button"
           className={styles.slotBtn}
           data-testid="assembly-workflow-refresh"
-          disabled={contentId == null || workflowLoading}
+          disabled={contentId == null || workflowLoading || workflowRunning}
           onClick={() => void runRefreshPageState()}
         >
           {message(ASSEMBLY_MSG.WORKFLOW_REFRESH)}
@@ -1554,7 +1563,17 @@ export function AssemblyHost({
                   beginSlotItemDrag(event, item.relationshipId)
                 }
                 onDragOver={(event) => {
-                  if (!selectedSlot.items.some((row) => row.relationshipId === dragRelIdRef.current)) {
+                  const draggingId = dragRelIdRef.current;
+                  if (
+                    draggingId == null ||
+                    !selectedSlot.items.some(
+                      (row) => row.relationshipId === draggingId,
+                    )
+                  ) {
+                    return;
+                  }
+                  if (draggingId === item.relationshipId) {
+                    setDragOverRelId(null);
                     return;
                   }
                   event.preventDefault();

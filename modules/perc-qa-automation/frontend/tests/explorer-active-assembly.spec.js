@@ -1278,7 +1278,7 @@ test.describe("modern React Active Assembly — preview host", () => {
       await page.evaluate(() => {
         window.open = (url) => {
           window.__percAssemblyEditHref = String(url || "");
-          return null;
+          return {};
         };
       });
       await edit.click();

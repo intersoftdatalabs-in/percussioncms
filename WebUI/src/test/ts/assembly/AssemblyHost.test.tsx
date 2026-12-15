@@ -5835,6 +5835,35 @@ describe("AssemblyHost in-canvas authoring actions (#8172)", () => {
     ).toBe("alert");
   });
 
+  it("does not claim Check Out success when the owner refresh fails", async () => {
+    const loadFields = vi
+      .fn()
+      .mockResolvedValueOnce(authoringFields)
+      .mockRejectedValueOnce(new Error("fields down"))
+      .mockResolvedValue(authoringFields);
+    const checkOutPage = vi.fn().mockResolvedValue(undefined);
+    renderHost("?contentId=42&templateId=7", {
+      ...baseProps(),
+      loadCanvas: vi.fn().mockResolvedValue(authoringCanvas([])),
+      loadFields,
+      checkOutPage,
+    });
+    await waitFor(() => {
+      expect(screen.getByTestId("assembly-workflow-state").textContent).toContain(
+        "Draft",
+      );
+    });
+    fireEvent.click(screen.getByTestId("assembly-checkout"));
+    await waitFor(() => {
+      expect(screen.getByTestId("assembly-workflow-notice").textContent).toMatch(
+        /could not refresh the page check-out state/i,
+      );
+    });
+    expect(
+      screen.getByTestId("assembly-workflow-notice").getAttribute("role"),
+    ).toBe("alert");
+  });
+
   it("reports a failed workflow transition and keeps the current state", async () => {
     const loadTransitions = vi.fn().mockResolvedValue({
       stateName: "Draft",

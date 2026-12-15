@@ -63,6 +63,8 @@ export const ASSEMBLY_MSG = {
   WORKFLOW_BAR: "perc.ui.assembly@Page workflow and check-out",
   WORKFLOW_LOADING: "perc.ui.assembly@Loading workflow…",
   WORKFLOW_LOAD_FAILED: "perc.ui.assembly@Could not load the page workflow.",
+  PAGE_STATE_REFRESH_FAILED:
+    "perc.ui.assembly@Could not refresh the page check-out state.",
   WORKFLOW_STATE: "perc.ui.assembly@State",
   WORKFLOW_EMPTY: "perc.ui.assembly@No workflow transitions are available.",
   WORKFLOW_COMMENT: "perc.ui.assembly@Transition comment",
