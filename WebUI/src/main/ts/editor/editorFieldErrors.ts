@@ -399,6 +399,16 @@ export function editorFieldErrorId(fieldName: string): string {
 }
 
 /**
+ * Stable DOM id for a row's visible label text (#8170). Grouped choice rows
+ * (radio / checkbox) render in a {@code div} wrapper instead of the implicit
+ * row {@code label} (a label must not wrap several inputs), so the group
+ * names itself with {@code aria-labelledby} pointing here.
+ */
+export function editorFieldLabelId(fieldName: string): string {
+  return `editor-field-label-${fieldName}`;
+}
+
+/**
  * Per-field error anchor persistence across reload (#7842, parent #4532).
  *
  * <p>When a save is blocked with named field errors, the host writes the

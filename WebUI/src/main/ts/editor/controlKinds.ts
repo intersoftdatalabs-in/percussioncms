@@ -32,7 +32,12 @@ export type EditorWidgetKind =
   | "number"
   | "yesno"
   | "link"
-  | "table";
+  | "table"
+  | "singlechoice"
+  | "multichoice";
+
+/** Presentation for a choice-catalog widget, derived from the control name. */
+export type ChoiceControlVariant = "dropdown" | "radio" | "listbox" | "checkbox";
 
 export interface EditorFieldRow extends ItemEditorField {
   label: string;
@@ -43,6 +48,12 @@ export interface EditorFieldRow extends ItemEditorField {
   numericInteger?: boolean;
   numericMinimum?: string;
   numericMaximum?: string;
+  /**
+   * Choice presentation for {@code singlechoice} / {@code multichoice} rows
+   * (dropdown, radio, listbox, or checkbox), derived from the control name.
+   * Undefined for every other kind.
+   */
+  choiceVariant?: ChoiceControlVariant;
 }
 
 function norm(value: string | undefined | null): string {
@@ -81,6 +92,8 @@ export function classifyEditorControl(
   return (
     communityKind(signals) ??
     keywordKind(signals) ??
+    singleChoiceKind(signals) ??
+    multiChoiceKind(signals) ??
     imageKind(signals) ??
     fileKind(signals) ??
     dateTimeKind(signals) ??
@@ -127,6 +140,77 @@ function keywordKind({ control, name }: ControlSignals): EditorWidgetKind | null
     return "keyword";
   }
   return null;
+}
+
+/**
+ * Single-choice catalog controls (#8170): an explicit dropdown, radio group,
+ * or list box. Runs before the file/image/date families so the control name
+ * wins over a coincidental field-name token; community/keyword keep
+ * precedence above (pinned by {@code controlKinds.test.ts}).
+ */
+function singleChoiceKind({ control }: ControlSignals): EditorWidgetKind | null {
+  if (
+    control.includes("dropdownsingle") ||
+    control.includes("radiobutton") ||
+    (control.includes("listbox") && !control.includes("listboxmulti"))
+  ) {
+    return "singlechoice";
+  }
+  return null;
+}
+
+/**
+ * Multi-choice catalog controls (#8170): a multi dropdown, check-box group,
+ * or multi list box. {@code sys_CheckBoxGroup} is excluded from the yes-no
+ * widget by {@link isYesNoControl} and lands here instead.
+ */
+function multiChoiceKind({ control }: ControlSignals): EditorWidgetKind | null {
+  if (
+    control.includes("dropdownmultiple") ||
+    control.includes("checkboxgroup") ||
+    control.includes("listboxmulti")
+  ) {
+    return "multichoice";
+  }
+  return null;
+}
+
+/**
+ * Presentation for a choice row, derived from the raw control name. Single
+ * list boxes render as a sized select; the widget picks select vs
+ * select-multiple from the row kind.
+ */
+export function choiceVariantForControl(
+  control: string | undefined | null,
+): ChoiceControlVariant {
+  const normed = (control ?? "").trim().toLowerCase();
+  if (normed.includes("radiobutton")) {
+    return "radio";
+  }
+  if (normed.includes("checkboxgroup")) {
+    return "checkbox";
+  }
+  if (normed.includes("listbox")) {
+    return "listbox";
+  }
+  return "dropdown";
+}
+
+/**
+ * Radio and checkbox choice presentations render one input per option, so
+ * the row cannot use the implicit row {@code label} wrapper (a label must
+ * not wrap several labelable elements, and an enclosing label does not name
+ * a group role). Those rows render in a {@code div} with the visible label
+ * text as the group's {@code aria-labelledby} target.
+ */
+export function isGroupedChoiceRow(
+  kind: EditorWidgetKind,
+  variant: ChoiceControlVariant | undefined,
+): boolean {
+  return (
+    (kind === "singlechoice" && variant === "radio") ||
+    (kind === "multichoice" && variant === "checkbox")
+  );
 }
 
 function imageKind({ control, name, sibling }: ControlSignals): EditorWidgetKind | null {
@@ -300,6 +384,8 @@ export function isSchemaInjectedKind(kind: EditorWidgetKind): boolean {
     kind === "image" ||
     kind === "community" ||
     kind === "keyword" ||
+    kind === "singlechoice" ||
+    kind === "multichoice" ||
     kind === "html" ||
     kind === "date" ||
     kind === "datetime"
@@ -308,8 +394,9 @@ export function isSchemaInjectedKind(kind: EditorWidgetKind): boolean {
 
 /**
  * Merge itemmanagement scalar fields with content-type controls.
- * Schema-only file/image/community/keyword/html rows are injected so
- * binary and sys_* community controls still render when omitted from GET fields.
+ * Schema-only file/image/community/keyword/choice/html rows are injected so
+ * binary, sys_* community, and catalog-backed choice controls still render
+ * when omitted from GET fields.
  */
 export function mergeEditorRows(
   payload: ItemEditorFields,
@@ -330,6 +417,7 @@ export function mergeEditorRows(
       required: isEditorFieldRequired(schema),
       kind,
       ...numericRowFields(schema, kind),
+      ...choiceRowFields(schema, kind),
     });
   }
 
@@ -349,7 +437,22 @@ export function mergeEditorRows(
       readOnly: schema.readOnly === true,
       required: isEditorFieldRequired(schema),
       kind,
+      ...choiceRowFields(schema, kind),
     });
   }
   return rows;
+}
+
+/**
+ * Attach the choice presentation for single/multi-choice rows. Every other
+ * kind resolves to no extra fields so row shapes stay unchanged.
+ */
+function choiceRowFields(
+  schema: ContentTypeFieldSummary | undefined,
+  kind: EditorWidgetKind,
+): Pick<EditorFieldRow, "choiceVariant"> {
+  if (kind !== "singlechoice" && kind !== "multichoice") {
+    return {};
+  }
+  return { choiceVariant: choiceVariantForControl(schema?.control) };
 }

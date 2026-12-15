@@ -315,6 +315,17 @@ export const EDITOR_MSG = {
   KEYWORD_BAD_REQUEST: "perc.ui.editor@That keyword could not be saved.",
   KEYWORD_FORBIDDEN:
     "perc.ui.editor@You are not allowed to save that keyword.",
+  CHOICE_EMPTY: "perc.ui.editor@Select a choice",
+  CHOICE_CLEAR: "perc.ui.editor@Clear choice",
+  CHOICE_NUL:
+    "perc.ui.editor@That choice contains a character that cannot be saved.",
+  CHOICE_NOT_IN_CATALOG:
+    "perc.ui.editor@{0} is not one of the choice catalog.",
+  CHOICE_INVALID_SAVE:
+    "perc.ui.editor@Correct the choice fields before saving.",
+  CHOICE_BAD_REQUEST: "perc.ui.editor@That choice could not be saved.",
+  CHOICE_FORBIDDEN:
+    "perc.ui.editor@You are not allowed to save that choice.",
   COMMUNITY_EMPTY: "perc.ui.editor@Select a community",
   COMMUNITY_NUL:
     "perc.ui.editor@That community contains a character that cannot be saved.",
