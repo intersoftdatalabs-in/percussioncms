@@ -17,17 +17,21 @@
 /**
  * Playwright spec: US2 ContentBrowser host integration (SC-002 / FR-008a).
  *
- * <p>Asserts that the modern ContentBrowser mounts via the PercModernUI
- * bridge, presents a navigable tree + list + action bar, supports
- * selection filters, returns a valid SelectionResult on confirm, and
- * does NOT regress on the legacy miller-column Finder chrome in
- * dialog hosts. The dialog hosting is via a dedicated
- * `assetPickerModern.jsp` page that mirrors the legacy
- * `host-asset-picker` flow.</p>
+ * <p>Asserts the modern ContentBrowser mounts in its SPA picker home — the
+ * Assembly slot-add dialog ({@code spa.jsp?entry=assembly}) — presenting a
+ * navigable tree + list + action bar, supporting selection, returning a
+ * valid SelectionResult on confirm, and NOT regressing on legacy
+ * miller-column Finder chrome. The retired
+ * <code>assetPickerModern.jsp</code> pilot host (#8173, child of #4530)
+ * mounted the same component with item-only props; the Explorer shell
+ * itself never mounts ContentBrowser (folder browse carries no slot
+ * context), so the Assembly slot-add dialog is the live SPA picker home
+ * and pilot bookmarks 301 to {@code spa.jsp?entry=explorer}.</p>
  *
- * <p>Per-host Playwright specs for the other in-scope hosts
- * (page-picker, AA ContentBrowserDialog, folder-picker) follow the
- * same pattern. Host-by-host coverage in tasks.md T045*-pw.</p>
+ * <p>The assembly host is stubbed hermetically (fixture ids 42/7, canvas
+ * with one slot); the ContentBrowser tree itself reads the live CMS
+ * folder tree. Per-host specs for the other modes (page, folder) follow
+ * the same pattern.</p>
  *
  * <p>Run from {@code modules/perc-qa-automation/frontend}:</p>
  * <pre>
@@ -39,41 +43,184 @@ const { test, expect } = require("@playwright/test");
 const { loginAsAdmin, BASE_URL } = require("./helpers/auth");
 const { expectNoSeriousA11yViolations } = require("./helpers/a11y");
 
-const DIALOG_URL = `${BASE_URL}/Rhythmyx/cm/app/assetPickerModern.jsp?_=${Date.now()}`;
+function assemblySpaUrl(baseUrl, query = "") {
+  const root = String(baseUrl || "").replace(/\/$/, "");
+  const q = query.startsWith("?") ? query : query ? `?${query}` : "";
+  const params = new URLSearchParams(q.startsWith("?") ? q.slice(1) : q);
+  params.set("entry", "assembly");
+  return `${root}/Rhythmyx/cm/app/spa.jsp?${params.toString()}`;
+}
+
+/** Hermetic assembly host stubs (fixture ids 42/7; canvas with one slot). */
+async function stubAssemblyHost(page) {
+  await page.route(
+    "**/services/itemmanagement/workflow/getTransitions/**",
+    async (route) => {
+      await route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({
+          ItemStateTransition: {
+            itemId: "42",
+            stateName: "Draft",
+            transitionTriggers: ["Approve"],
+            commentRequiredTriggers: [],
+            assigneeRequiredTriggers: [],
+          },
+        }),
+      });
+    },
+  );
+  await page.route("**/services/actions/find/templates/**", async (route) => {
+    await route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({
+        ActionMenuList: [
+          {
+            name: "rffPgGeneric",
+            label: "Generic Page",
+            url: "../assembler/render?sys_template=7",
+            sortRank: 0,
+            type: "MENUITEM",
+          },
+        ],
+      }),
+    });
+  });
+  await page.route("**/rest/editor/items/**/checkout", async (route) => {
+    await route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: "{}",
+    });
+  });
+  await page.route("**/itemmanagement/item/fields/**", async (route) => {
+    await route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({
+        contentId: "42",
+        contentType: "percPage",
+        name: "Home",
+        checkoutUser: "Admin",
+        fields: [{ name: "sys_title", value: "Home" }],
+      }),
+    });
+  });
+  await page.route("**/services/contenttypes/**", async (route) => {
+    await route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({
+        name: "percPage",
+        fields: [{ name: "sys_title", label: "Title", control: "sys_EditBox" }],
+      }),
+    });
+  });
+  await page.route(
+    "**/services/assembly/preview-location**",
+    async (route) => {
+      await route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({
+          previewUrl: "/assembler/render?sys_contentid=42&sys_template=7",
+          contentId: 42,
+          templateId: 7,
+          revision: 1,
+        }),
+      });
+    },
+  );
+  await page.route(
+    "**/services/assembly/slot-relationships/canvas**",
+    async (route) => {
+      await route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({
+          ownerId: 42,
+          templateId: 7,
+          slots: [
+            {
+              slotId: 3,
+              name: "sidebar",
+              label: "Sidebar",
+              items: [],
+            },
+          ],
+        }),
+      });
+    },
+  );
+  await page.route("**/assembler/render**", async (route) => {
+    await route.fulfill({
+      status: 200,
+      contentType: "text/html",
+      body: "<html><body><p>stub render</p></body></html>",
+    });
+  });
+  await page.route(
+    "**/itemmanagement/workflow/checkOut/**",
+    async (route) => {
+      await route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: "{}",
+      });
+    },
+  );
+}
+
+/** Open the slot-add ContentBrowser picker in the Assembly SPA host. */
+async function openSlotAddBrowser(page) {
+  await page.goto(assemblySpaUrl(BASE_URL, "contentId=42&templateId=7"));
+  await page.waitForLoadState("networkidle");
+  await expect(page.locator('[data-testid="assembly-host"]')).toBeVisible({
+    timeout: 20_000,
+  });
+  await expect(page.locator('[data-testid="assembly-slot-bar"]')).toBeVisible();
+  await page.locator('[data-testid="assembly-slot-3"]').click();
+  const add = page.locator('[data-testid="assembly-slot-add"]');
+  await expect(add).toBeEnabled({ timeout: 15_000 });
+  await add.click();
+  const dialog = page.locator('[data-testid="content-browser"]');
+  await expect(dialog).toBeVisible({ timeout: 15_000 });
+  return dialog;
+}
 
 test.describe("US2 ContentBrowser host integration (SC-002)", () => {
   test.beforeEach(async ({ page }) => {
-    test.setTimeout(60_000);
+    test.setTimeout(90_000);
     await loginAsAdmin(page);
+    await stubAssemblyHost(page);
   });
 
-  test("ContentBrowser mounts via the PercModernUI bridge on the host page", async ({
+  test("ContentBrowser mounts in the Assembly slot-add SPA picker", async ({
     page,
   }) => {
-    await page.goto(DIALOG_URL, { waitUntil: "networkidle" });
-    // The host page renders a mount target; the bridge calls
-    // window.PercModernUI.mount(target, "ContentBrowser", props).
-    const dialog = page.locator('[data-testid="content-browser"]');
-    await expect(dialog).toBeVisible({ timeout: 15_000 });
+    await openSlotAddBrowser(page);
+    // The slot-add host renders the shared browser with an item-select
+    // contract (folders not selectable).
+    await expect(
+      page.locator('[data-testid="assembly-slot-add-dialog"]'),
+    ).toBeVisible({ timeout: 15_000 });
   });
 
-  test("legacy miller-column Finder chrome is NOT loaded on the host page", async ({
+  test("legacy miller-column Finder chrome is NOT loaded in the SPA picker", async ({
     page,
   }) => {
-    await page.goto(DIALOG_URL, { waitUntil: "networkidle" });
-    // The legacy ContentBrowserDialog (Dojo / jQuery) renders a
-    // `.perc-mcol` element. The modern ContentBrowser does not.
+    await openSlotAddBrowser(page);
     await expect(page.locator(".perc-mcol")).toHaveCount(0);
   });
 
   test("ContentBrowser dialog chrome is keyboard-completable (Cancel button reachable)", async ({
     page,
   }) => {
-    await page.goto(DIALOG_URL, { waitUntil: "networkidle" });
-    // Tab focus reaches the Cancel button without traps; Enter triggers it.
+    await openSlotAddBrowser(page);
     const cancelBtn = page.locator('[data-testid="content-browser-cancel"]');
     await expect(cancelBtn).toBeVisible({ timeout: 15_000 });
-    // The button is focusable.
     await cancelBtn.focus();
     const focusedTag = await page.evaluate(
       () => document.activeElement?.tagName,
@@ -84,7 +231,7 @@ test.describe("US2 ContentBrowser host integration (SC-002)", () => {
   test("ContentBrowser initial state: confirm disabled, selection summary shows empty", async ({
     page,
   }) => {
-    await page.goto(DIALOG_URL, { waitUntil: "networkidle" });
+    await openSlotAddBrowser(page);
     const confirm = page.locator('[data-testid="content-browser-confirm"]');
     const summary = page.locator(
       '[data-testid="content-browser-selection-summary"]',
@@ -97,12 +244,12 @@ test.describe("US2 ContentBrowser host integration (SC-002)", () => {
   test("axe-core a11y gate — ContentBrowser dialog (T082b)", async ({
     page,
   }) => {
-    await page.goto(DIALOG_URL, { waitUntil: "networkidle" });
+    await openSlotAddBrowser(page);
     await expect(
-      page.locator('[data-testid="perc-content-browser-root"]'),
+      page.locator('[data-testid="assembly-slot-add-dialog"]'),
     ).toBeVisible({ timeout: 15_000 });
     await expectNoSeriousA11yViolations(page, {
-      scope: '[data-testid="perc-content-browser-root"]',
+      scope: '[data-testid="assembly-slot-add-dialog"]',
     });
   });
 });

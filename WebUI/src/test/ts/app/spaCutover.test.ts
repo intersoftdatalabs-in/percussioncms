@@ -76,13 +76,16 @@ const DELETED_PRODUCT_HOSTS = [
   "cm/pages/app/editAsset.jsp",
 ] as const;
 
-/** Residual bridge dialog hosts (must remain). assetPicker is app-tree only. */
-const RESIDUAL_BRIDGE_HOSTS = [
+/** Bridge retired in #8173 (child of #4530): all six residual *Modern.jsp pilot
+ * hosts deleted; the Explorer SPA shell owns every mounted component
+ * (ContentBrowser, SearchPanel, ActionToolbar/ContextMenu, ClipboardPanel,
+ * wizards, DependencyViewer/RelationshipsView). assetPicker was app-tree only. */
+const RETIRED_EXPLORER_BRIDGE_HOSTS = [
+  "cm/app/actionMenuModern.jsp",
   "cm/app/assetPickerModern.jsp",
   "cm/app/pagePickerModern.jsp",
   "cm/app/folderPickerModern.jsp",
   "cm/app/searchModern.jsp",
-  "cm/app/actionMenuModern.jsp",
   "cm/app/us7AdvancedModern.jsp",
   "cm/pages/app/pagePickerModern.jsp",
   "cm/pages/app/folderPickerModern.jsp",
@@ -570,9 +573,59 @@ describe("PR-8 delete obsolete product host JSPs", () => {
     }
   });
 
-  it("residual bridge dialog/legacy hosts remain", () => {
-    for (const rel of RESIDUAL_BRIDGE_HOSTS) {
-      expect(existsSync(resolve(webappRoot, rel)), rel).toBe(true);
+  it("residual Explorer bridge hosts are retired; SPA shell owns every panel (#8173)", () => {
+    for (const rel of RETIRED_EXPLORER_BRIDGE_HOSTS) {
+      expect(existsSync(resolve(webappRoot, rel)), rel).toBe(false);
+    }
+    // No PercModernUI.mount bridge host remains in either tree.
+    for (const file of walkFiles(resolve(webappRoot, "cm"))) {
+      expect(file.endsWith("Modern.jsp"), file).toBe(false);
+    }
+    // Bookmarks 301 to the Explorer SPA entry via exact servlet mappings
+    // (belt-and-braces filter branch covers bypassed dispatch).
+    const webXml = read(resolve(webappRoot, "WEB-INF/web.xml"));
+    expect(webXml).toContain("PSRetiredExplorerBridgeRedirect");
+    for (const rel of RETIRED_EXPLORER_BRIDGE_HOSTS) {
+      expect(webXml).toContain(`/${rel}`);
+    }
+    expect(webXml).toContain("<param-value>explorer</param-value>");
+    const filter = read(
+      resolve(
+        __dirname,
+        "../../../main/java/com/percussion/webui/filter/PSWebUiSpaFallbackFilter.java",
+      ),
+    );
+    expect(filter).toContain("isRetiredExplorerBridgeJsp");
+    const redirect = read(
+      resolve(
+        __dirname,
+        "../../../main/java/com/percussion/webui/util/PSEditorHostRedirect.java",
+      ),
+    );
+    expect(redirect).toContain("isRetiredExplorerBridgeJsp");
+    expect(redirect).toContain("actionmenumodern.jsp");
+    expect(redirect).toContain("assetpickermodern.jsp");
+    expect(redirect).toContain("us7advancedmodern.jsp");
+    // No bridge-only registry entries to prune: every retired pilot mounted
+    // a shared component that stays registered for its live SPA mount
+    // (ContentBrowser in assembly/architecture pickers, the rest in the
+    // Explorer shell). The only pilot-only host (FolderSecurityHost) left
+    // with its JSP in #8075.
+    const registry = read(
+      resolve(__dirname, "../../../main/ts/registry.ts"),
+    );
+    for (const name of [
+      "ContentBrowser",
+      "SearchPanel",
+      "ActionToolbar",
+      "ContextMenu",
+      "ClipboardPanel",
+      "SiteCopyWizard",
+      "SubfolderCopyWizard",
+      "DependencyViewer",
+      "RelationshipsView",
+    ]) {
+      expect(registry).toContain(name);
     }
   });
 
@@ -594,15 +647,6 @@ describe("PR-8 delete obsolete product host JSPs", () => {
     );
     expect(registry).not.toContain("FolderSecurityHost");
     expect(registry).toContain("FolderSecurityPanel");
-  });
-
-  it("assetPickerModern.jsp loads a single perc-modern-ui.js module URL (#3438)", () => {
-    const text = read(resolve(webappRoot, "cm/app/assetPickerModern.jsp"));
-    expect(text).toContain('s.src = "/cm/modern/assets/perc-modern-ui.js"');
-    expect(text).not.toMatch(/perc-modern-ui\.js\?cb=/);
-    expect(text).not.toMatch(/Date\.now\s*\(/);
-    expect(text).toContain('initialPath: "//Sites"');
-    expect(text).toContain("enableSearch: true");
   });
 
   it("spa.jsp remains the authenticated SPA document (dual-tree aligned)", () => {
@@ -644,15 +688,19 @@ describe("PR-8 delete obsolete product host JSPs", () => {
     expect(text).not.toContain("rxlogin-classic.jsp");
   });
 
-  it("actionMenu residual host opens SPA explorer (not deleted explorerModern)", () => {
-    const appMenu = resolve(webappRoot, "cm/app/actionMenuModern.jsp");
-    const pagesMenu = resolve(webappRoot, "cm/pages/app/actionMenuModern.jsp");
-    for (const path of [appMenu, pagesMenu]) {
-      const text = read(path);
-      expect(text).toContain("/cm/app/spa.jsp?entry=explorer");
-      expect(text).not.toContain("explorerModern.jsp");
+  it("actionMenu pilot is retired: opener bookmarks land on the SPA explorer entry (#8173)", () => {
+    // The pilot host (which opened spa.jsp?entry=explorer instead of the deleted
+    // explorerModern.jsp) is itself deleted; the 301 mapping carries the bookmark.
+    for (const rel of [
+      "cm/app/actionMenuModern.jsp",
+      "cm/pages/app/actionMenuModern.jsp",
+    ]) {
+      expect(existsSync(resolve(webappRoot, rel)), rel).toBe(false);
     }
-    expect(read(appMenu)).toBe(read(pagesMenu));
+    const webXml = read(resolve(webappRoot, "WEB-INF/web.xml"));
+    expect(webXml).toContain("/cm/app/actionMenuModern.jsp");
+    expect(webXml).toContain("/cm/pages/app/actionMenuModern.jsp");
+    expect(webXml).toContain("<param-value>explorer</param-value>");
   });
 });
 

@@ -94,22 +94,22 @@ Modern React replacement for the legacy Miller-column Finder and the Desktop Con
 |            Surface             |                URL                |                                              Component(s)                                              |
 |--------------------------------|-----------------------------------|--------------------------------------------------------------------------------------------------------|
 | **SPA product explorer**       | `cm/app/spa.jsp?entry=explorer`   | `ContentExplorerShell` (primary product path)                                                          |
-| Residual ContentBrowser dialog | `cm/app/assetPickerModern.jsp`    | `ContentBrowser` (asset-only, single-select)                                                           |
-| Residual ContentBrowser dialog | `cm/app/pagePickerModern.jsp`     | `ContentBrowser` (page-only, single-select)                                                            |
-| Residual ContentBrowser dialog | `cm/app/folderPickerModern.jsp`   | `ContentBrowser` (folder-only, single-select)                                                          |
-| Residual action menu pilot     | `cm/app/actionMenuModern.jsp`     | `ContextMenu` + `ActionToolbar`                                                                        |
-| Residual search panel          | `cm/app/searchModern.jsp`         | `SearchPanel`                                                                                          |
-| Residual advanced CE pilot     | `cm/app/us7AdvancedModern.jsp`    | `ClipboardPanel` + `SiteCopyWizard` + `SubfolderCopyWizard` + `DependencyViewer` + `RelationshipsView` |
+| Retired ContentBrowser dialog (#8173) | `cm/app/assetPickerModern.jsp` → 301 `spa.jsp?entry=explorer` | `ContentBrowser` now via Assembly slot-add (`entry=assembly`) |
+| Retired ContentBrowser dialog (#8173) | `cm/app/pagePickerModern.jsp` → 301 `spa.jsp?entry=explorer` | `ContentBrowser` now via Assembly slot-add (`entry=assembly`) |
+| Retired ContentBrowser dialog (#8173) | `cm/app/folderPickerModern.jsp` → 301 `spa.jsp?entry=explorer` | `ContentBrowser` now via Architecture create-from-folder (`entry=architecture`) |
+| Retired action menu pilot (#8173) | `cm/app/actionMenuModern.jsp` → 301 `spa.jsp?entry=explorer` | `ContextMenu` + `ActionToolbar` in Explorer chrome |
+| Retired search panel (#8173)   | `cm/app/searchModern.jsp` → 301 `spa.jsp?entry=explorer` | `SearchPanel` via Explorer search toggle |
+| Retired advanced CE pilot (#8173) | `cm/app/us7AdvancedModern.jsp` → 301 `spa.jsp?entry=explorer` | `ClipboardPanel` + wizards + `DependencyViewer` + `RelationshipsView` via Explorer view toggles |
 
-Product shell hosts (`explorerModern.jsp`, `homeModern.jsp`, etc.) were **removed in PR-8**. Residual dialog pilots are mirrored under `cm/pages/app/` (except `assetPickerModern`, app-tree only). Legacy Finder chrome (`.perc-mcol`, `$.perc_finder()` widgets) is **not** loaded on residual modern pilot pages.
+Product shell hosts (`explorerModern.jsp`, `homeModern.jsp`, etc.) were **removed in PR-8**. Residual dialog pilots (`assetPickerModern.jsp`, `pagePickerModern.jsp`, `folderPickerModern.jsp`, `actionMenuModern.jsp`, `searchModern.jsp`, `us7AdvancedModern.jsp`, `folderSecurityModern.jsp`) were **removed in #8173** (plus #8075 slice 1); bookmarks 301 to `spa.jsp?entry=explorer` via `PSRetiredExplorerBridgeRedirect` + `PSWebUiSpaFallbackFilter`. Legacy Finder chrome (`.perc-mcol`, `$.perc_finder()` widgets) is **not** loaded on any modern surface.
 
 ### Finder / DCE retirement
 
 The legacy Miller-column Finder is hard-cut in 8.2:
 
-- JSP entry points in `cm/app/` no longer include `finder.jsp` / `finder_js.jsp` and no longer mount `$.Percussion.PercFinderView()`. `siteArchitecture.jsp` is not shipped; bookmarks 301 to SPA Navigation. `editAsset.jsp` is not shipped (#3473); bookmarks 301 to the React Content Editor (`spa.jsp?entry=editor`). `?view=editor` is the same SPA host, not `webmgt.jsp`. Primary mount bridges `admin.jsp`, `editTemplate.jsp`, `users.jsp`, `webmgt.jsp`, `publish.jsp`, `dashboard.jsp` are not shipped (#8074); bookmarks 301 to SPA Design / Publish / Home / Admin / Editor via `PSRetiredJspRedirectServlet` + `PSWebUiSpaFallbackFilter` (`?view=dashboard|users|webmgt|editTemplate` route to the same SPA entries).
+- JSP entry points in `cm/app/` no longer include `finder.jsp` / `finder_js.jsp` and no longer mount `$.Percussion.PercFinderView()`. `siteArchitecture.jsp` is not shipped; bookmarks 301 to SPA Navigation. `editAsset.jsp` is not shipped (#3473); bookmarks 301 to the React Content Editor (`spa.jsp?entry=editor`). `?view=editor` is the same SPA host, not `webmgt.jsp`. Primary mount bridges `admin.jsp`, `editTemplate.jsp`, `users.jsp`, `webmgt.jsp`, `publish.jsp`, `dashboard.jsp` are not shipped (#8074); bookmarks 301 to SPA Design / Publish / Home / Admin / Editor via `PSRetiredJspRedirectServlet` + `PSWebUiSpaFallbackFilter` (`?view=dashboard|users|webmgt|editTemplate` route to the same SPA entries). Residual Explorer bridge pilots (`actionMenuModern.jsp`, `assetPickerModern.jsp`, `folderPickerModern.jsp`, `pagePickerModern.jsp`, `searchModern.jsp`, `us7AdvancedModern.jsp`, `folderSecurityModern.jsp`) are not shipped (#8173 / #8075); bookmarks 301 to SPA Explorer (`?view=explorer` → `spa.jsp?entry=explorer`).
 - The Desktop Content Explorer (DCE) is **not required for core admin** in 8.2 (CE-not-required sign-off, SC-007).
-- Per-host migration: `host-asset-picker`, `host-page-picker`, `host-folder-picker` are migrated to the modern `ContentBrowser` (PRs #1391 + #1394). `host-aa-contentbrowser-dialog` is deferred to 8.3 (Dojo Track A blocker per the WebUI AGENTS.md Track A "no new Dojo code" rule). `host-home-library` is optional (gated on the 989 widget builder).
+- Per-host migration: `host-asset-picker`, `host-page-picker`, `host-folder-picker` are migrated to the modern `ContentBrowser` (PRs #1391 + #1394); the pilot JSPs are retired in #8173 and Playwright coverage is re-homed onto live SPA pickers (Assembly slot-add for asset/page, Architecture create-from-folder for folder). `host-aa-contentbrowser-dialog` is deferred to 8.3 (Dojo Track A blocker per the WebUI AGENTS.md Track A "no new Dojo code" rule). `host-home-library` is optional (gated on the 989 widget builder).
 - Pre-existing Java finder consumers still remain in the legacy view/plugin layer (e.g. `PercFolderPropertiesDialog`, `PercNavigationManager`, `perc_newsitedialog`, `PercContributorUiAdaptor`); these are the per-host follow-up migration tracked in `specs/992-react-content-explorer/checklists/cutover-inventory.md` §C. They are not on the 8.2 critical path; they remain functional through 8.2.x.
 
 ### Modern REACT CHROME — interactive map
@@ -123,12 +123,12 @@ The legacy Miller-column Finder is hard-cut in 8.2:
 | `ContextMenu`          | inside Shell               | Right-click menu driven by server `actions/...` REST                            |
 | `ActionToolbar`        | inside Shell               | Top toolbar driven by the same server action set                                |
 | `FolderSecurityPanel`  | Explorer shell + `FolderAclDialog` (sole hosts since #8075 pilot retirement) | ACL + folder properties (community/locale/DF/workflow); `aclLockout.ts` + bootstrap identities |
-| `SearchPanel`          | `searchModern.jsp`         | Extended search with retry / open / reveal                                      |
-| `ClipboardPanel`       | `us7AdvancedModern.jsp`    | Copy / cut / paste to a target folder                                           |
-| `SiteCopyWizard`       | same                       | 5-step site copy wizard                                                         |
-| `SubfolderCopyWizard`  | same                       | 3-step subfolder copy wizard                                                    |
-| `DependencyViewer`     | same                       | 6-dimension dependency summary (AA populated, 5 dimensions client-side preview) |
-| `RelationshipsView`    | same                       | 4 primary IA rows + AA / reverse details (same partial)                         |
+| `SearchPanel`          | Explorer shell search toggle (`entry=explorer`) | Extended search with retry / open / reveal              |
+| `ClipboardPanel`       | Explorer shell clipboard toggle (`entry=explorer`) | Copy / cut / paste to a target folder                 |
+| `SiteCopyWizard`       | Explorer shell site-copy toggle (`entry=explorer`) | 5-step site copy wizard                          |
+| `SubfolderCopyWizard`  | Explorer shell subfolder-copy toggle (`entry=explorer`) | 3-step subfolder copy wizard                 |
+| `DependencyViewer`     | Explorer shell dependencies toggle (`entry=explorer`) | 6-dimension dependency summary (AA populated, 5 dimensions client-side preview) |
+| `RelationshipsView`    | Explorer shell relationships toggle (`entry=explorer`) | 4 primary IA rows + AA / reverse details (same partial) |
 
 ### Spec / artifacts
 

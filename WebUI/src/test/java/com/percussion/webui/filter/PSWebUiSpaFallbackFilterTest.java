@@ -238,6 +238,65 @@ public class PSWebUiSpaFallbackFilterTest {
   }
 
   @Test
+  public void retiredExplorerBridgeJspsRedirectToExplorerView() {
+    // #8173 (child of #4530): every residual *Modern.jsp pilot host 301s to
+    // the Explorer SPA entry; query strings are preserved.
+    for (String jsp :
+        new String[] {
+          "actionMenuModern.jsp",
+          "assetPickerModern.jsp",
+          "folderPickerModern.jsp",
+          "folderSecurityModern.jsp",
+          "pagePickerModern.jsp",
+          "searchModern.jsp",
+          "us7AdvancedModern.jsp"
+        }) {
+      assertEquals(
+          "/cm/app/?view=explorer",
+          PSWebUiSpaFallbackFilter.buildRetiredJspRedirectLocation(
+              "/cm/app/" + jsp, null));
+      // The predicate takes an already lower-cased path (the builder lower-cases).
+      assertTrue(
+          PSWebUiSpaFallbackFilter.isRetiredExplorerBridgeJsp(
+              ("/cm/app/" + jsp).toLowerCase(java.util.Locale.ROOT)));
+    }
+    assertEquals(
+        "/cm/app/?view=explorer",
+        PSWebUiSpaFallbackFilter.buildRetiredJspRedirectLocation(
+            "/cm/pages/app/searchModern.jsp", ""));
+    assertEquals(
+        "/cm/app/?view=explorer",
+        PSWebUiSpaFallbackFilter.buildRetiredJspRedirectLocation(
+            "/cm/pages/app/actionMenuModern.jsp", null));
+    // assetPickerModern.jsp was app-tree only; the pages spelling never shipped,
+    // but the matcher (and the exact mapping below) covers it like every
+    // other retired host so the bookmark 301s instead of 404ing.
+    assertEquals(
+        "/cm/app/?view=explorer",
+        PSWebUiSpaFallbackFilter.buildRetiredJspRedirectLocation(
+            "/cm/pages/app/assetPickerModern.jsp", null));
+    assertEquals(
+        "/cm/app/?view=explorer&debug=true",
+        PSWebUiSpaFallbackFilter.buildRetiredJspRedirectLocation(
+            "/cm/app/searchModern.jsp", "debug=true"));
+    assertEquals(
+        "/cm/app/?view=explorer",
+        PSWebUiSpaFallbackFilter.buildRetiredJspRedirectLocation(
+            "/Rhythmyx/cm/app/us7AdvancedModern.jsp", null));
+    // Case-insensitive like every other retired-host matcher.
+    assertEquals(
+        "/cm/app/?view=explorer",
+        PSWebUiSpaFallbackFilter.buildRetiredJspRedirectLocation(
+            "/cm/app/SearchModern.jsp", null));
+    // Other retired hosts are not Explorer bridges.
+    assertFalse(
+        PSWebUiSpaFallbackFilter.isRetiredExplorerBridgeJsp("/cm/app/admin.jsp"));
+    assertFalse(
+        PSWebUiSpaFallbackFilter.isRetiredExplorerBridgeJsp(
+            "/cm/app/sitearchitecture.jsp"));
+  }
+
+  @Test
   public void retiredEditAssetJspRedirectsToEditorView() {
     assertEquals(
         "/cm/app/?view=editor",

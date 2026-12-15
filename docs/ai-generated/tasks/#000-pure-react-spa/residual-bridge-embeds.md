@@ -17,10 +17,31 @@ Prefer SPA routes/dialogs; when a surface is accepted in React, **delete** its r
 |-----------------------------------------------------------------------------|--------------------------------------------------|-------------------------------------------|
 | `adminWorkflow.jsp`                                                         | `ContentExplorerShell`                           | SPA workflow already; remove classic page |
 | `editAsset.jsp`                                                             | `ContentExplorerShell`                           | Editor SPA wave                           |
-| `assetPickerModern.jsp` / `pagePickerModern.jsp` / `folderPickerModern.jsp` | `ContentBrowser`                                 | SPA dialogs from openers                  |
-| `searchModern.jsp`                                                          | `SearchPanel`                                    | SPA search                                |
-| `actionMenuModern.jsp`                                                      | `ActionToolbar`, `ContextMenu`                   | SPA explorer chrome                       |
-| `us7AdvancedModern.jsp`                                                     | Clipboard / wizards / dependency / relationships | SPA advanced tools                        |
+
+## Retired (#8173, child of #4530 — no bridge, no host)
+
+The six residual `PercModernUI.mount` dialog pilots are deleted (app +
+`cm/pages/app` mirrors; `assetPickerModern.jsp` was app-tree only).
+Bookmark URLs 301 to the Explorer SPA shell via
+`PSRetiredJspRedirectServlet` (`PSRetiredExplorerBridgeRedirect`,
+`?view=explorer`) + `PSWebUiSpaFallbackFilter.isRetiredExplorerBridgeJsp`;
+the dispatcher maps `?view=explorer` to `spa.jsp?entry=explorer`.
+Playwright coverage re-homed onto live SPA surfaces (all green on H2):
+`us3-menus` → Explorer chrome, `us5-search` → Explorer search toggle,
+`us7-advanced` / `us8-dependency` → Explorer view toggles,
+`us2-content-browser` + `host-asset-picker` + `host-page-picker` →
+Assembly slot-add `ContentBrowser`, `host-folder-picker` → Architecture
+create-from-folder browser.
+
+|              Retired host               |        SPA picker home (bookmarks 301 to `entry=explorer`)         |
+|-----------------------------------------|--------------------------------------------|
+| `actionMenuModern.jsp`                  | SPA Explorer (`entry=explorer`) |
+| `assetPickerModern.jsp`                 | SPA Assembly slot-add (`entry=assembly`) |
+| `folderPickerModern.jsp`                | SPA Architecture create-from-folder (`entry=architecture`) |
+| `pagePickerModern.jsp`                  | SPA Assembly slot-add (`entry=assembly`) |
+| `searchModern.jsp`                      | SPA Explorer (`entry=explorer`) |
+| `us7AdvancedModern.jsp`                 | SPA Explorer (`entry=explorer`) |
+| `folderSecurityModern.jsp` (#8075)      | SPA Explorer (`entry=explorer`) |
 
 ## Retired (#8074 — no bridge, no host)
 
@@ -37,7 +58,7 @@ trees). Bookmark URLs 301 to native SPA routes via `PSRetiredJspRedirectServlet`
 | `users.jsp`                             | SPA Admin (`entry=admin`)    |
 | `webmgt.jsp`                            | SPA Editor (`entry=editor`)  |
 
-## Eliminated (#8075 slice 1)
+## Eliminated (#8075 slice 1, #8173 slice 2)
 
 - `folderSecurityModern.jsp` (app + `cm/pages/app` mirror) **retired**:
   `FolderSecurityPanel` ships in the Explorer SPA shell
@@ -45,8 +66,8 @@ trees). Bookmark URLs 301 to native SPA routes via `PSRetiredJspRedirectServlet`
   `explorer-security-panel` / `explorer-security-hint`), covered by
   `us4-acl.spec.js` SPA tests + `FolderSecurityPanel.test.tsx`.
   Residual pilot host `FolderSecurityHost.tsx`, its Vitest suite, and the
-  registry entry were removed with the JSPs. Remaining rows above keep
-  their bridges until their own SPA-home slices land.
+  registry entry were removed with the JSPs (#8092). #8173 added the
+  `?view=explorer` 301 for its dead bookmarks alongside the six pilots below.
 
 ## CSS contract
 
