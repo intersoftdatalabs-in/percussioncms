@@ -19,6 +19,7 @@ package com.percussion.apibridge;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNotSame;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -41,8 +42,10 @@ import com.percussion.design.objectstore.PSConditional;
 import com.percussion.design.objectstore.PSContentEditor;
 import com.percussion.design.objectstore.PSContentEditorMapper;
 import com.percussion.design.objectstore.PSContentEditorPipe;
+import com.percussion.design.objectstore.PSControlRef;
 import com.percussion.design.objectstore.PSDisplayMapper;
 import com.percussion.design.objectstore.PSDisplayMapping;
+import com.percussion.design.objectstore.PSDisplayText;
 import com.percussion.design.objectstore.PSField;
 import com.percussion.design.objectstore.PSFieldSet;
 import com.percussion.design.objectstore.PSFieldTranslation;
@@ -538,6 +541,74 @@ class ContentTypeAdaptorFieldRuleExpressionsTest {
     assertEquals(1, out.getReadOnlyRules().size());
     assertEquals(
         "sys_workflowid", out.getReadOnlyRules().get(0).getConditionals().get(0).getVariable());
+  }
+
+  @Test
+  void put_readOnlyRules_missingMapping_clonesRuntimeUiSet() throws Exception {
+    stubHeldLock();
+    PSItemDefinition lockedDef = stubDefinitionWithoutMapping();
+    // Running (cached) definition exposes a merged runtime UI set with control, label,
+    // and pre-existing read-only rules for the same field; the locked stored definition
+    // carries no mapping. PUT must clone the runtime UI set (not a sparse one) so the
+    // new mapping inherits the runtime control/label, then replace the rules.
+    PSUISet runtimeUi = new PSUISet();
+    runtimeUi.setControl(new PSControlRef("sys_EditBox"));
+    runtimeUi.setLabel(new PSDisplayText("Title:"));
+    runtimeUi.setReadOnlyRules(
+        singleRuleCollection(
+            new PSConditional(
+                new PSTextLiteral("sys_communityid"),
+                PSConditional.OPTYPE_EQUALS,
+                new PSTextLiteral("10"))));
+    PSDisplayMapper runtimeMapper = new PSDisplayMapper("percPage");
+    runtimeMapper.add(new PSDisplayMapping("sys_title", runtimeUi));
+    PSContentEditorMapper runtimeCeMapper = mock(PSContentEditorMapper.class);
+    when(runtimeCeMapper.getUIDefinition()).thenReturn(new PSUIDefinition(runtimeMapper));
+    PSContentEditorPipe runtimePipe = mock(PSContentEditorPipe.class);
+    when(runtimePipe.getMapper()).thenReturn(runtimeCeMapper);
+    PSContentEditor runtimeEditor = mock(PSContentEditor.class);
+    when(runtimeEditor.getPipe()).thenReturn(runtimePipe);
+    PSItemDefinition cachedDef = mock(PSItemDefinition.class);
+    when(cachedDef.getName()).thenReturn("percPage");
+    when(cachedDef.getTypeId()).thenReturn(311);
+    when(cachedDef.getFieldSet()).thenReturn(mock(PSFieldSet.class));
+    when(cachedDef.getComplexChildren()).thenReturn(List.of());
+    when(cachedDef.getContentEditor()).thenReturn(runtimeEditor);
+    // First item-def read (runtime mapping lookup) sees the merged runtime definition;
+    // the post-save reload falls back to the locked definition.
+    when(itemDefManager.getItemDef(eq(311L), eq(PSItemDefManager.COMMUNITY_ANY)))
+        .thenReturn(cachedDef, lockedDef);
+
+    ContentTypeFieldRuleExpressions body = emptyBody();
+    ContentTypeFieldRule rule = new ContentTypeFieldRule();
+    rule.setType(ContentTypeFieldRule.TYPE_CONDITIONAL);
+    rule.setConditionals(
+        List.of(new ContentTypeFieldConditional("sys_workflowid", "=", "5")));
+    body.setReadOnlyRules(List.of(rule));
+
+    ContentTypeFieldRuleExpressions out =
+        adaptor.replaceFieldRuleExpressions(null, "311", "sys_title", body);
+
+    PSDisplayMapping mapping =
+        ContentTypeAdaptor.findDisplayMapping(
+            ContentTypeAdaptor.displayMapperOfStatic(lockedDef), "sys_title");
+    assertNotNull(mapping);
+    PSUISet ui = mapping.getUISet();
+    assertNotNull(ui);
+    assertNotSame(runtimeUi, ui);
+    assertNotNull(ui.getControl());
+    assertEquals("sys_EditBox", ui.getControl().getName());
+    assertNotNull(ui.getLabel());
+    assertEquals("Title:", ui.getLabel().getText());
+    int count = 0;
+    for (var it = ui.getReadOnlyRules(); it.hasNext(); it.next()) {
+      count++;
+    }
+    assertEquals(1, count);
+    assertEquals(1, out.getReadOnlyRules().size());
+    assertEquals(
+        "sys_workflowid", out.getReadOnlyRules().get(0).getConditionals().get(0).getVariable());
+    verify(designWs).saveContentTypes(anyList(), eq(false), eq("test-session"), eq("Admin"));
   }
 
   @Test
