@@ -32,7 +32,7 @@
  * references are not.
  */
 
-import { readdirSync, readFileSync, statSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 
@@ -55,20 +55,26 @@ const CODEMIRROR_IMPORT_PATTERNS = [
 ];
 
 function walkFiles(dir: string, acc: string[] = []): string[] {
-  for (const name of readdirSync(dir)) {
-    const full = join(dir, name);
-    if (statSync(full).isDirectory()) {
-      if (name === "node_modules" || name === "dist" || name === ".git") {
+  // Dirent names cost one readdir per directory with no per-entry statSync
+  // syscall — that stat storm is what contends on Windows. Skip
+  // non-source trees (.git included) and collect only scanned extensions.
+  for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    if (entry.isDirectory()) {
+      if (
+        entry.name === "node_modules" ||
+        entry.name === "dist" ||
+        entry.name === ".git"
+      ) {
         continue;
       }
-      walkFiles(full, acc);
+      walkFiles(join(dir, entry.name), acc);
     } else {
-      // Collect only scanned source extensions: avoids reading hundreds of
-      // unrelated assets synchronously (flaky 20s timeout under full-build
-      // I/O load on Windows).
-      const dot = full.lastIndexOf(".");
-      if (dot >= 0 && SCAN_EXTENSIONS.has(full.slice(dot).toLowerCase())) {
-        acc.push(full);
+      const dot = entry.name.lastIndexOf(".");
+      if (
+        dot >= 0 &&
+        SCAN_EXTENSIONS.has(entry.name.slice(dot).toLowerCase())
+      ) {
+        acc.push(join(dir, entry.name));
       }
     }
   }
