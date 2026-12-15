@@ -51,7 +51,86 @@ class PSItemEditorFieldsMapperTest {
     assertEquals("7", PSItemEditorFieldsMapper.stringifyFieldValue(7));
     assertEquals("true", PSItemEditorFieldsMapper.stringifyFieldValue(true));
     assertNull(PSItemEditorFieldsMapper.stringifyFieldValue(new byte[] {1, 2}));
-    assertEquals("a", PSItemEditorFieldsMapper.stringifyFieldValue(List.of("a", "b")));
+    assertEquals("a", PSItemEditorFieldsMapper.stringifyFieldValue(List.of("a")));
+    assertEquals("", PSItemEditorFieldsMapper.stringifyFieldValue(List.of()));
+  }
+
+  @Test
+  void stringifiesMultiValueCollectionsWithoutTruncation() {
+    // #8170: every element survives, joined on MULTI_VALUE_SEPARATOR.
+    assertEquals(
+        "a\nb", PSItemEditorFieldsMapper.stringifyFieldValue(List.of("a", "b")));
+    assertEquals(
+        "a\nb\nc", PSItemEditorFieldsMapper.stringifyFieldValue(List.of("a", "b", "c")));
+    assertEquals(
+        "1\n2", PSItemEditorFieldsMapper.stringifyFieldValue(List.of(1, 2)));
+    // Binary and null elements are skipped, not stringified as text.
+    assertEquals(
+        "a\nb",
+        PSItemEditorFieldsMapper.stringifyFieldValue(
+            java.util.Arrays.asList("a", new byte[] {1, 2}, null, "b")));
+    // A collection holding only binary values stringifies to empty.
+    assertEquals(
+        "", PSItemEditorFieldsMapper.stringifyFieldValue(List.of(new byte[] {1, 2})));
+  }
+
+  @Test
+  void splitMultiValueInvertsStringify() {
+    assertTrue(PSItemEditorFieldsMapper.splitMultiValue(null).isEmpty());
+    assertTrue(PSItemEditorFieldsMapper.splitMultiValue("").isEmpty());
+    assertEquals(List.of("a"), PSItemEditorFieldsMapper.splitMultiValue("a"));
+    assertEquals(
+        List.of("a", "b"), PSItemEditorFieldsMapper.splitMultiValue("a\nb"));
+    assertEquals(
+        List.of("a", "", "b"), PSItemEditorFieldsMapper.splitMultiValue("a\n\nb"));
+  }
+
+  @Test
+  void multiValueRoundTripPreservesEveryElement() {
+    // Read: a stored Collection surfaces every value on the wire.
+    PSContentItem item = new PSContentItem();
+    Map<String, Object> fields = new HashMap<>();
+    fields.put("interests", new java.util.ArrayList<>(List.of("news", "events")));
+    fields.put("displaytitle", "A");
+    item.setFields(fields);
+
+    PSItemEditorFields out =
+        PSItemEditorFieldsMapper.fromContentItem(item, "admin");
+    String wire =
+        out.getFields().stream()
+            .filter(f -> "interests".equals(f.getName()))
+            .map(PSItemEditorField::getValue)
+            .findFirst()
+            .orElseThrow();
+    assertEquals("news\nevents", wire);
+
+    // Write: the same wire value lands back as a List, not first-only.
+    PSItemEditorFieldsMapper.applyUpdates(
+        item, List.of(new PSItemEditorField("interests", wire)));
+    assertEquals(List.of("news", "events"), item.getFields().get("interests"));
+
+    // Scalars keep the historical String store.
+    PSItemEditorFieldsMapper.applyUpdates(
+        item, List.of(new PSItemEditorField("displaytitle", "B")));
+    assertEquals("B", item.getFields().get("displaytitle"));
+
+    // Multi-line scalars (long text, HTML) are never split: only a stored
+    // Collection shape implies multi intent, so single-value fields cannot
+    // corrupt on save.
+    PSItemEditorFieldsMapper.applyUpdates(
+        item, List.of(new PSItemEditorField("displaytitle", "line one\nline two")));
+    assertEquals("line one\nline two", item.getFields().get("displaytitle"));
+
+    // A separator in a new value with no stored shape stays a String (the
+    // same value the next read surfaces); truncation never drops a segment.
+    PSItemEditorFieldsMapper.applyUpdates(
+        item, List.of(new PSItemEditorField("tags", "a\nb")));
+    assertEquals("a\nb", item.getFields().get("tags"));
+
+    // Clearing a multi field stores an empty List.
+    PSItemEditorFieldsMapper.applyUpdates(
+        item, List.of(new PSItemEditorField("interests", "")));
+    assertEquals(List.of(), item.getFields().get("interests"));
   }
 
   @Test

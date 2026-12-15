@@ -20,7 +20,7 @@
  * Rich controls persist through itemmanagement fields / binary APIs.
  */
 
-import React, { useEffect, useMemo, useRef, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router";
 import {
   getContentTypeDetail,
@@ -60,7 +60,11 @@ import { MoveDestinationPickerDialog } from "../contentExplorer/MoveDestinationP
 import { parsePositiveInt } from "../assembly/assemblyHostUrl";
 import { captureDialogOpener, useDialogEscape, useDialogFocusTrap } from "../architecture/useDialogEscape";
 import { message } from "../i18n/message";
-import { mergeEditorRows, type EditorFieldRow } from "./controlKinds";
+import {
+  mergeEditorRows,
+  isGroupedChoiceRow,
+  type EditorFieldRow,
+} from "./controlKinds";
 import {
   browserFieldErrorAnchorStorage,
   clearPersistedEditorFieldErrors,
@@ -69,6 +73,7 @@ import {
   collectRequiredFieldErrors,
   dropPersistedEditorFieldError,
   editorFieldErrorId,
+  editorFieldLabelId,
   firstInvalidEditorFieldName,
   focusInvalidEditorField,
   mapSaveApiErrorToFieldErrors,
@@ -397,6 +402,13 @@ import {
   collectCommunityNulFieldErrors,
   CommunityFieldWidget,
 } from "./widgets/CommunityFieldWidget";
+import {
+  choiceOutsideCatalogMessage,
+  collectChoiceNulFieldErrors,
+  collectChoiceOutsideCatalogErrors,
+  fetchFieldChoiceCatalog,
+  type ChoiceOption,
+} from "./choiceField";
 import { FileFieldWidget } from "./widgets/FileFieldWidget";
 import { HtmlFieldWidget } from "./widgets/HtmlFieldWidget";
 import {
@@ -410,7 +422,9 @@ import {
   keywordOutsideCatalogMessage,
   type KeywordOption,
 } from "./widgets/KeywordFieldWidget";
+import { MultiChoiceFieldWidget } from "./widgets/MultiChoiceFieldWidget";
 import { PromoteForm } from "./widgets/PromoteForm";
+import { SingleChoiceFieldWidget } from "./widgets/SingleChoiceFieldWidget";
 
 export { mergeEditorRows } from "./controlKinds";
 
@@ -650,6 +664,12 @@ const SAVE_FAILURE_KIND_RULES: readonly SaveFailureKindRule[] = [
     badRequestKey: EDITOR_MSG.KEYWORD_BAD_REQUEST,
   },
   {
+    kinds: ["singlechoice", "multichoice"],
+    statuses: ["forbidden", "badRequest"],
+    forbiddenKey: EDITOR_MSG.CHOICE_FORBIDDEN,
+    badRequestKey: EDITOR_MSG.CHOICE_BAD_REQUEST,
+  },
+  {
     kinds: ["date", "datetime"],
     statuses: ["forbidden", "badRequest"],
     forbiddenKey: EDITOR_MSG.DATE_FORBIDDEN,
@@ -731,6 +751,16 @@ export interface EditorHostProps {
   /** Test seam: DELETE stored binary ({@code binary/{id}/{field}}). */
   clearBinary?: (itemId: string, field: string) => Promise<unknown>;
   loadKeywords?: () => Promise<KeywordSummary[]>;
+  /**
+   * Choice-catalog loader (#8170): CD-07 controlProperties for one
+   * content-type field. Defaults to {@code fetchFieldChoiceCatalog}; tests
+   * inject a stub. The host binds it per field with a stable identity so
+   * choice widgets never refetch on re-render.
+   */
+  loadChoiceCatalog?: (
+    contentType: string,
+    fieldName: string,
+  ) => Promise<ChoiceOption[]>;
   loadCommunities?: () => Promise<CommunitySummary[]>;
   loadBinaryMeta?: (itemId: string, field: string) => Promise<ItemEditorBinaryMeta>;
   /** Test seam: stored binary GET ({@code binary/{id}/{field}/content}). */
@@ -916,6 +946,9 @@ function EditorFieldControl({
   onImageAlt,
   loadKeywords,
   onKeywordChoices,
+  loadChoicesFor,
+  onChoiceChoices,
+  labelledById,
   loadCommunities,
   loadBinaryMeta,
   downloadBinary,
@@ -946,6 +979,18 @@ function EditorFieldControl({
   onImageAlt?: (name: string, value: string) => void;
   loadKeywords?: () => Promise<KeywordSummary[]>;
   onKeywordChoices?: (name: string, options: KeywordOption[]) => void;
+  /**
+   * Stable per-field choice-catalog loader (#8170). Bound once per row so
+   * the widget effect never refetches on re-render (#7986 pattern).
+   */
+  loadChoicesFor?: (fieldName: string) => Promise<ChoiceOption[]>;
+  onChoiceChoices?: (name: string, options: ChoiceOption[]) => void;
+  /**
+   * DOM id of the row's visible label text. Set for grouped (radio /
+   * checkbox) choice rows so the group names itself with
+   * {@code aria-labelledby} instead of nesting labels.
+   */
+  labelledById?: string;
   loadCommunities?: () => Promise<CommunitySummary[]>;
   loadBinaryMeta?: (itemId: string, field: string) => Promise<ItemEditorBinaryMeta>;
   /** Test seam: stored binary GET ({@code binary/{id}/{field}/content}). */
@@ -956,6 +1001,15 @@ function EditorFieldControl({
   ) => Promise<{ filename: string; bytes: Uint8Array<ArrayBuffer> }>;
 }): React.ReactElement {
   const ariaRequired = row.required || forceAriaRequired === true;
+  /**
+   * Stable per-row choice loader (#8170, #7986 pattern). Identity changes
+   * only when the field or the host loader changes, so the choice widgets
+   * fetch once per mount instead of on every host re-render.
+   */
+  const loadRowChoices = useCallback(
+    () => loadChoicesFor?.(row.name) ?? Promise.resolve([]),
+    [loadChoicesFor, row.name],
+  );
   if (row.kind === "html") {
     const showClear = !locked && row.value.length > 0;
     return (
@@ -1043,6 +1097,56 @@ function EditorFieldControl({
         describedById={describedById}
         required={row.required}
         loadCommunities={loadCommunities}
+        onChange={(value) => onChange(row.name, value)}
+      />
+    );
+  }
+  if (row.kind === "singlechoice") {
+    return (
+      <SingleChoiceFieldWidget
+        name={row.name}
+        value={fieldValueAsString(row.value)}
+        readOnly={locked}
+        invalid={invalid}
+        describedById={describedById}
+        required={row.required}
+        variant={
+          row.choiceVariant === "radio" || row.choiceVariant === "listbox"
+            ? row.choiceVariant
+            : "dropdown"
+        }
+        labelledById={labelledById}
+        loadChoices={loadRowChoices}
+        onChoices={
+          onChoiceChoices
+            ? (options) => onChoiceChoices(row.name, options)
+            : undefined
+        }
+        onChange={(value) => onChange(row.name, value)}
+      />
+    );
+  }
+  if (row.kind === "multichoice") {
+    return (
+      <MultiChoiceFieldWidget
+        name={row.name}
+        value={fieldValueAsString(row.value)}
+        readOnly={locked}
+        invalid={invalid}
+        describedById={describedById}
+        required={row.required}
+        variant={
+          row.choiceVariant === "checkbox" || row.choiceVariant === "listbox"
+            ? row.choiceVariant
+            : "dropdown"
+        }
+        labelledById={labelledById}
+        loadChoices={loadRowChoices}
+        onChoices={
+          onChoiceChoices
+            ? (options) => onChoiceChoices(row.name, options)
+            : undefined
+        }
         onChange={(value) => onChange(row.name, value)}
       />
     );
@@ -1249,6 +1353,7 @@ export function EditorHost({
   uploadBinary = uploadItemEditorBinary,
   clearBinary = clearItemEditorBinary,
   loadKeywords = defaultLoadKeywords,
+  loadChoiceCatalog = fetchFieldChoiceCatalog,
   loadCommunities,
   loadBinaryMeta,
   downloadBinary = downloadItemEditorBinary,
@@ -1425,6 +1530,34 @@ export function EditorHost({
   const reportKeywordChoices = (name: string, options: KeywordOption[]): void => {
     keywordChoicesRef.current[name] = options;
   };
+  /**
+   * Choice catalogs by field (#8170), mirroring the keyword pattern. Only
+   * fields whose catalog loaded with options publish; catalog-less fields
+   * (free-text/textarea fallback) never trip the outside-catalog gate.
+   */
+  const choiceChoicesRef = useRef<Record<string, ChoiceOption[]>>({});
+  const reportChoiceChoices = (name: string, options: ChoiceOption[]): void => {
+    choiceChoicesRef.current[name] = options;
+  };
+  /**
+   * Stable per-field choice loader. The content type is read from the
+   * loaded payload so the callback identity survives draft edits and the
+   * choice widgets never refetch on re-render (#7986 pattern).
+   */
+  const choiceContentType = payload?.contentType ?? "";
+  const loadChoicesFor = useCallback(
+    (fieldName: string): Promise<ChoiceOption[]> =>
+      loadChoiceCatalog(choiceContentType, fieldName),
+    [choiceContentType, loadChoiceCatalog],
+  );
+  /**
+   * Drop published choice catalogs when the open item's type changes: a new
+   * type brings new catalogs, and widgets for removed fields never publish
+   * again to overwrite the stale entries.
+   */
+  useEffect(() => {
+    choiceChoicesRef.current = {};
+  }, [choiceContentType]);
   const focusInvalidRef = useRef<Record<string, string> | null>(null);
   /**
    * Async per-field server validation state (#7960, parent #4532). The
@@ -2429,6 +2562,13 @@ export function EditorHost({
         onImageAlt={setImageAlt}
         loadKeywords={loadKeywords}
         onKeywordChoices={reportKeywordChoices}
+        loadChoicesFor={loadChoicesFor}
+        onChoiceChoices={reportChoiceChoices}
+        labelledById={
+          isGroupedChoiceRow(row.kind, row.choiceVariant)
+            ? editorFieldLabelId(row.name)
+            : undefined
+        }
         loadCommunities={loadCommunities}
         loadBinaryMeta={loadBinaryMeta}
         downloadBinary={downloadBinary}
@@ -2466,33 +2606,58 @@ export function EditorHost({
   function renderFieldRow(row: EditorFieldRow): React.ReactElement {
     const showSummaryPreview = isSummaryPreviewRow(row);
     const isBinaryRow = row.kind === "file" || row.kind === "image";
+    const key = `${row.name}:${discardEpoch}:${
+      isBinaryRow ? binaryEpoch + (binaryRemountEpoch[row.name] ?? 0) : 0
+    }`;
+    const label = (
+      <span className={styles.label} id={editorFieldLabelId(row.name)}>
+        {row.label}
+        {row.required ? (
+          <span className={styles.requiredMark} aria-hidden="true">
+            {" "}
+            *
+          </span>
+        ) : null}
+      </span>
+    );
+    const control = showSummaryPreview ? (
+      <PageSummaryPreview html={pageSummaryValue} />
+    ) : (
+      renderRowControl(row)
+    );
+    const error = renderRowError(row);
+    // Grouped choice rows (radio / checkbox) render one input per option, so
+    // the row must not use the implicit label wrapper: a label must not wrap
+    // several labelable elements, and an enclosing label does not name a
+    // group role. The div names the group with aria-labelledby instead.
+    if (isGroupedChoiceRow(row.kind, row.choiceVariant)) {
+      return (
+        <div
+          key={key}
+          className={styles.field}
+          data-testid={`editor-field-row-${row.name}`}
+          data-required={row.required ? "true" : "false"}
+          data-editor-dirty={dirtyFieldNames.has(row.name) ? "true" : undefined}
+        >
+          {label}
+          {control}
+          {error}
+        </div>
+      );
+    }
+    // The plain-row implicit label names its single control; both branches
+    // share the same span id so grouped and plain rows use one scheme.
     return (
       <label
-        key={`${row.name}:${discardEpoch}:${
-          isBinaryRow
-            ? binaryEpoch + (binaryRemountEpoch[row.name] ?? 0)
-            : 0
-        }`}
+        key={key}
         className={styles.field}
         data-testid={`editor-field-row-${row.name}`}
         data-required={row.required ? "true" : "false"}
         data-editor-dirty={dirtyFieldNames.has(row.name) ? "true" : undefined}
       >
-        <span className={styles.label}>
-          {row.label}
-          {row.required ? (
-            <span className={styles.requiredMark} aria-hidden="true">
-              {" "}
-              *
-            </span>
-          ) : null}
-        </span>
-        {showSummaryPreview ? (
-          <PageSummaryPreview html={pageSummaryValue} />
-        ) : (
-          renderRowControl(row)
-        )}
-        {renderRowError(row)}
+        {label}
+        {control}
+        {error}
       </label>
     );
   }
@@ -3092,6 +3257,38 @@ export function EditorHost({
             keywordOutsideCatalogMessage
           ),
         saveKey: EDITOR_MSG.KEYWORD_INVALID_SAVE,
+        focusFirst: true,
+      },
+      {
+        collect: () =>
+          collectChoiceNulFieldErrors(
+            rows.map((row) => ({
+              name: row.name,
+              kind: row.kind,
+              value: row.value,
+            })),
+            message(EDITOR_MSG.CHOICE_NUL)
+          ),
+        saveKey: EDITOR_MSG.CHOICE_INVALID_SAVE,
+        focusFirst: true,
+      },
+      {
+        collect: () =>
+          collectChoiceOutsideCatalogErrors(
+            rows.map((row) => ({
+              name: row.name,
+              kind: row.kind,
+              label: row.label,
+              value: row.value,
+            })),
+            choiceChoicesRef.current,
+            (label) =>
+              choiceOutsideCatalogMessage(
+                (text) => message(EDITOR_MSG.CHOICE_NOT_IN_CATALOG, [text]),
+                label,
+              )
+          ),
+        saveKey: EDITOR_MSG.CHOICE_INVALID_SAVE,
         focusFirst: true,
       },
     ];

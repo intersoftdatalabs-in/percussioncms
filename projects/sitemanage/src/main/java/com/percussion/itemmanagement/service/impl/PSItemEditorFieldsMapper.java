@@ -38,6 +38,14 @@ public final class PSItemEditorFieldsMapper {
 
   public static final String COMMUNITY_FIELD = "sys_communityid";
 
+  /**
+   * Wire separator for multi-value fields. {@code PSItemEditorField.value} is a single string, so
+   * multi-value {@code Collection} fields join/split on newline: valid in both JSON and XML
+   * payloads, human-readable, and identical to the multi-choice textarea fallback the React
+   * editor shows when a field has no choice catalog.
+   */
+  public static final String MULTI_VALUE_SEPARATOR = "\n";
+
   public static boolean isEditableFieldName(String name) {
     if (StringUtils.isBlank(name)) {
       return false;
@@ -122,8 +130,20 @@ public final class PSItemEditorFieldsMapper {
       if (col.isEmpty()) {
         return "";
       }
-      Object first = col.iterator().next();
-      return stringifyFieldValue(first);
+      // Preserve every element (#8170). Single-element collections stringify
+      // to the bare element so scalar-shaped rows never gain a separator.
+      // Null elements are skipped; binary elements stringify to null below.
+      List<String> parts = new ArrayList<>();
+      for (Object element : col) {
+        if (element == null) {
+          continue;
+        }
+        String text = stringifyFieldValue(element);
+        if (text != null) {
+          parts.add(text);
+        }
+      }
+      return String.join(MULTI_VALUE_SEPARATOR, parts);
     }
     if (raw instanceof Date date) {
       return Instant.ofEpochMilli(date.getTime()).toString();
@@ -132,6 +152,20 @@ public final class PSItemEditorFieldsMapper {
       return String.valueOf(raw);
     }
     return null;
+  }
+
+  /**
+   * Split a wire value back into multi-value elements. The inverse of the collection branch of
+   * {@link #stringifyFieldValue}. A blank value is no selection; otherwise the value splits on
+   * {@link #MULTI_VALUE_SEPARATOR} keeping empty segments so element counts round-trip.
+   *
+   * @param value wire value from the editor PUT; may be {@code null}
+   */
+  public static List<String> splitMultiValue(String value) {
+    if (value == null || value.isEmpty()) {
+      return new ArrayList<>();
+    }
+    return new ArrayList<>(List.of(value.split(MULTI_VALUE_SEPARATOR, -1)));
   }
 
   public static PSItemEditorFields fromContentItem(PSContentItem item, String checkoutUser) {
@@ -244,7 +278,18 @@ public final class PSItemEditorFieldsMapper {
         String canonical = PSItemEditorYesNo.canonicalValue(stored);
         stored = canonical == null ? stored : canonical;
       }
-      fields.put(update.getName(), stored);
+      // Multi-value round-trip (#8170): mirror the stored shape. A field the
+      // item already holds as a Collection keeps a List<String> (split from
+      // the wire value). Every other shape — including multi-line scalars
+      // and HTML — keeps the historical String store untouched: inferring
+      // multi intent from a separator would corrupt single-value fields on
+      // save (PSItemField.addValue clears single-value slots per element).
+      Object current = fields.get(update.getName());
+      if (current instanceof Collection<?>) {
+        fields.put(update.getName(), splitMultiValue(stored));
+      } else {
+        fields.put(update.getName(), stored);
+      }
     }
     item.setFields(fields);
   }

@@ -17,8 +17,10 @@
 
 import { describe, expect, it } from "vitest";
 import {
+  choiceVariantForControl,
   classifyEditorControl,
   isEditorFieldRequired,
+  isSchemaInjectedKind,
   mergeEditorRows,
 } from "../../../main/ts/editor/controlKinds";
 import type { ItemEditorFields } from "../../../main/ts/editor/itemFieldsApi";
@@ -142,5 +144,84 @@ describe("mergeEditorRows", () => {
     const community = rows.find((r) => r.name === "sys_communityid");
     expect(community?.kind).toBe("community");
     expect(community?.required).toBe(true);
+  });
+});
+
+describe("choice catalog controls (#8170)", () => {
+  it("maps single-choice controls to singlechoice", () => {
+    expect(classifyEditorControl({ control: "sys_DropDownSingle" }, "color")).toBe(
+      "singlechoice",
+    );
+    expect(classifyEditorControl({ control: "sys_RadioButtons" }, "color")).toBe(
+      "singlechoice",
+    );
+    expect(classifyEditorControl({ control: "sys_ListBox" }, "color")).toBe(
+      "singlechoice",
+    );
+    // Case-insensitive control names from stored content types.
+    expect(classifyEditorControl({ control: "SYS_DROPDOWNSINGLE" }, "color")).toBe(
+      "singlechoice",
+    );
+  });
+
+  it("maps multi-choice controls to multichoice", () => {
+    expect(classifyEditorControl({ control: "sys_DropDownMultiple" }, "tags")).toBe(
+      "multichoice",
+    );
+    expect(classifyEditorControl({ control: "sys_CheckBoxGroup" }, "tags")).toBe(
+      "multichoice",
+    );
+    expect(classifyEditorControl({ control: "sys_ListBoxMulti" }, "tags")).toBe(
+      "multichoice",
+    );
+  });
+
+  it("keeps keyword and community precedence over choice controls", () => {
+    expect(classifyEditorControl({ control: "sys_DropDownSingle" }, "keywords")).toBe(
+      "keyword",
+    );
+    expect(
+      classifyEditorControl({ control: "sys_DropDownSingle" }, "sys_communityid"),
+    ).toBe("community");
+  });
+
+  it("derives the widget presentation from the control name", () => {
+    expect(choiceVariantForControl("sys_DropDownSingle")).toBe("dropdown");
+    expect(choiceVariantForControl("sys_DropDownMultiple")).toBe("dropdown");
+    expect(choiceVariantForControl("sys_RadioButtons")).toBe("radio");
+    expect(choiceVariantForControl("sys_CheckBoxGroup")).toBe("checkbox");
+    expect(choiceVariantForControl("sys_ListBox")).toBe("listbox");
+    expect(choiceVariantForControl("sys_ListBoxMulti")).toBe("listbox");
+    expect(choiceVariantForControl("sys_EditBox")).toBe("dropdown");
+    expect(choiceVariantForControl(undefined)).toBe("dropdown");
+  });
+
+  it("attaches variants and injects schema-only choice rows", () => {
+    expect(isSchemaInjectedKind("singlechoice")).toBe(true);
+    expect(isSchemaInjectedKind("multichoice")).toBe(true);
+    const payload: ItemEditorFields = {
+      contentId: "42",
+      contentType: "percChoice",
+      name: "Intro",
+      checkoutUser: "admin",
+      fields: [{ name: "color", value: "red" }],
+    };
+    const rows = mergeEditorRows(payload, [
+      { name: "color", label: "Color", control: "sys_DropDownSingle" },
+      { name: "tags", label: "Tags", control: "sys_CheckBoxGroup" },
+    ]);
+    const color = rows.find((r) => r.name === "color");
+    expect(color?.kind).toBe("singlechoice");
+    expect(color?.choiceVariant).toBe("dropdown");
+    // Schema-only choice rows inject so the widget renders on empty values.
+    const tags = rows.find((r) => r.name === "tags");
+    expect(tags?.kind).toBe("multichoice");
+    expect(tags?.choiceVariant).toBe("checkbox");
+    expect(tags?.value).toBe("");
+    // Non-choice rows carry no variant.
+    const title = mergeEditorRows(payload, [
+      { name: "color", label: "Color", control: "sys_EditBox" },
+    ]).find((r) => r.name === "color");
+    expect(title?.choiceVariant).toBeUndefined();
   });
 });
