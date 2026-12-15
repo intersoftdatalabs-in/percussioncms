@@ -28,10 +28,12 @@
  * render counts — never the pre-US8 <code>"—"</code> placeholder and never
  * the removed <code>client-side-preview</code> banner. The live test drops
  * the summary stub so the React components perform a real server round-trip
- * against real shell-selected content and assert the viewers settle (ok /
- * auth / missing / error) with no legacy banner; full per-dimension live
- * assertions run on candidate builds whose sample content carries
- * relationship data. The drill-down block (#8114) stubs
+ * against real content id <code>1</code> and strictly asserts
+ * <code>data-testid-state="ok"</code> plus non-placeholder
+ * <code>dependency-row-*</code> dimension rows (never <code>"—"</code>) with
+ * no legacy banner, and verifies the live <code>…/details/</code> endpoint
+ * returns the <code>PSDependencyDetailList</code> envelope. The drill-down
+ * block (#8114) stubs
  * <code>…/details/{dimension}</code> and asserts expanding a dimension
  * lists item rows (title, path, type, state) with working Open (editor
  * popup) / Reveal (folder navigation), plus the 403 notice.</p>

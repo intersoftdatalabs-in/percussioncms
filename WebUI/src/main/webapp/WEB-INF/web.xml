@@ -235,10 +235,12 @@
     </servlet-mapping>
     <!-- #8173: retired residual Explorer bridge dialogs 301 to SPA Explorer
          (child of #4530; includes the #8075 folderSecurity pilot). The six
-         *Modern.jsp pilot hosts are removed from the distribution; every
-         mounted component already lives in ContentExplorerShell
-         (spa.jsp?entry=explorer). Exact mappings win over the *.jsp mapping
-         so deleted-host bookmarks 301 instead of 404. -->
+         *Modern.jsp pilot hosts are removed from the distribution; the
+         Explorer feature components now live in ContentExplorerShell
+         (spa.jsp?entry=explorer), while ContentBrowser is mounted in the
+         Assembly/Architecture SPA pickers (entry=assembly / entry=architecture).
+         Exact mappings win over the *.jsp mapping so deleted-host bookmarks
+         301 instead of 404. -->
     <servlet>
         <servlet-name>PSRetiredExplorerBridgeRedirect</servlet-name>
         <servlet-class>com.percussion.webui.servlet.PSRetiredJspRedirectServlet</servlet-class>

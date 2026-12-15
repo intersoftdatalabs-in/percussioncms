@@ -203,12 +203,13 @@ public final class PSEditorHostRedirect {
 
   /**
    * True when {@code lowerPath} is a retired residual {@code PercModernUI.mount} bridge dialog JSP
-   * (#8173, child of #4530): the six {@code *Modern.jsp} pilot hosts whose components already mount
-   * inside the Explorer SPA shell ({@code spa.jsp?entry=explorer}) — {@code actionMenuModern.jsp},
+   * (#8173, child of #4530): the six {@code *Modern.jsp} pilot hosts — {@code actionMenuModern.jsp},
    * {@code assetPickerModern.jsp} (app tree only), {@code folderPickerModern.jsp}, {@code
    * pagePickerModern.jsp}, {@code searchModern.jsp}, {@code us7AdvancedModern.jsp} — plus the
-   * {@code folderSecurityModern.jsp} pilot retired in #8075 whose dead bookmarks likewise land on
-   * the Explorer SPA shell. Bookmarks 301 to {@code ?view=explorer}.
+   * {@code folderSecurityModern.jsp} pilot retired in #8075. The Explorer feature components live
+   * in {@code ContentExplorerShell} ({@code spa.jsp?entry=explorer}); the retired picker dialogs
+   * hosted {@code ContentBrowser}, which now mounts in the Assembly/Architecture SPA entries ({@code
+   * entry=assembly} / {@code entry=architecture}). Retired bookmarks 301 to {@code ?view=explorer}.
    *
    * @param lowerPath already lower-cased webapp path; may be null
    * @return true when the path is an app or pages retired Explorer bridge JSP
