@@ -68,8 +68,15 @@ informational notice only and does not change behavior.
 
 Run the script as root. With no flag, a host that has systemd gets a native unit
 (`TimeoutStartSec=1800`, so a long upgrade start is not failed early by the unit timeout)
-and the init.d file is kept only as the start/stop helper — it is **not** also enabled with
-chkconfig. `--initd` registers only the classic SysV path and does not write a unit file.
+and the `/etc/init.d/<unit>` file is kept as the `ExecStart`/`ExecStop` helper; the
+installer does not call `chkconfig` or `update-rc.d` on that path. On Debian/Ubuntu,
+`systemctl enable <unit>` detects that init.d helper and invokes
+`systemd-sysv-install enable <unit>` (printing "Synchronizing state of `<unit>.service`
+with SysV service script"), which creates classic SysV rc boot links (for example
+`/etc/rc2.d/S01PercussionCMS` and `/etc/rc5.d/S01PercussionCMS`) alongside
+`/etc/systemd/system/multi-user.target.wants/<unit>.service`. At boot the native unit
+wins and no double-start occurs; uninstall removes both the native links and the SysV rc
+links. `--initd` registers only the classic SysV path and does not write a unit file.
 Do not pass `--systemd` and `--initd` together.
 
 After a systemd install:
@@ -81,18 +88,19 @@ journalctl -u PercussionCMS -n 100 --no-pager
 ```
 
 Uninstall with the same script's `uninstall` action. That removes the unit, `/etc/default`
-entry, init.d helper, and SysV links for that service name. To move a host from init.d-only
-to systemd, uninstall first, then install again without `--initd`.
+entry, init.d helper, and SysV links for that service name (including links synced via
+`systemd-sysv-install` on Debian/Ubuntu). To move a host from init.d-only to systemd,
+uninstall first, then install again without `--initd`.
 
 The CMS script's on-host notes are `jetty/service/README-systemd.md`. A developer
 user-namespace check (not a substitute for the commands above on a real host) lives in
 the source tree as `scripts/linux-service-namespace-soak.sh`. The source tree's QA
 automation also provides a real `systemctl`/`journalctl` soak in a systemd-as-PID-1
 container (`python docker/scripts/perc-devctl.py qa-service-lifecycle --product cms`,
-or `--product dts`) that exercises layout, systemd lifecycle, `TimeoutStartSec=1800`
-plus a controlled slow start, `--initd` only, clean uninstall, and init.d → systemd
-migration. Bare-metal SELinux/AppArmor enforcement policy validation remains part of
-release validation.
+or `--product dts`) that exercises layout, systemd lifecycle, enable-time SysV rc link
+sync (`systemd-sysv-install`), `TimeoutStartSec=1800` plus a controlled slow start,
+`--initd` only, clean uninstall, and init.d → systemd migration. Bare-metal
+SELinux/AppArmor enforcement policy validation remains part of release validation.
 
 ### Docker / evaluation
 

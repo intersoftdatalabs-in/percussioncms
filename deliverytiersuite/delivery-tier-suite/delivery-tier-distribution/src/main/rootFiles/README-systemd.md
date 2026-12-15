@@ -24,8 +24,12 @@ DTS install root and is co-located under `Deployment/Server/` on Linux.
 SysV/init.d remains available as:
 
 1. **Start helper** — `ExecStart` / `ExecStop` invoke `/etc/init.d/<ServiceName>`
-   even when a native unit is registered (no dual chkconfig / update-rc.d on the
-   systemd path).
+   even when a native unit is registered. The installer does **not** call
+   chkconfig / update-rc.d on the systemd path, but because that helper exists,
+   `systemctl enable <ServiceName>` on Debian/Ubuntu invokes
+   `systemd-sysv-install enable <ServiceName>` and creates classic SysV rc boot
+   links alongside the native enablement link — see **SysV rc link sync on
+   Debian/Ubuntu** below.
 2. **Fallback** — when systemd is absent, or when forced with `--initd`.
 
 **init.d is not removed** by this feature. Do not delete SysV scripts or the
@@ -84,7 +88,7 @@ On systemd hosts the installer writes:
 |   Artifact   |                                              Path                                               |
 |--------------|-------------------------------------------------------------------------------------------------|
 | Environment  | `/etc/default/<ServiceName>`                                                                    |
-| Start helper | `/etc/init.d/<ServiceName>` (used by ExecStart; **not** enabled via chkconfig on systemd hosts) |
+| Start helper | `/etc/init.d/<ServiceName>` (used by ExecStart; installer does not call chkconfig/update-rc.d on systemd hosts, but Debian/Ubuntu `systemctl enable` syncs SysV rc links via `systemd-sysv-install`) |
 | Unit         | `/etc/systemd/system/<ServiceName>.service`                                                     |
 
 Then:
@@ -94,6 +98,24 @@ sudo systemctl start PercussionProductionDTS
 sudo systemctl status PercussionProductionDTS
 journalctl -u PercussionProductionDTS -n 100 --no-pager
 ```
+
+### SysV rc link sync on Debian/Ubuntu (systemd-sysv-install)
+
+The systemd path keeps `/etc/init.d/<ServiceName>` as the `ExecStart`/`ExecStop`
+helper and the installer itself does not call `chkconfig` or `update-rc.d`. The
+install script runs `systemctl enable <ServiceName>.service`; on Debian/Ubuntu
+systemd detects that `/etc/init.d/<ServiceName>` exists and invokes
+`/lib/systemd/systemd-sysv-install enable <ServiceName>` (systemd prints
+"Synchronizing state of <ServiceName>.service with SysV service script"). That
+helper creates classic SysV rc boot links such as
+`/etc/rc2.d/S01PercussionProductionDTS` and
+`/etc/rc5.d/S01PercussionProductionDTS` (for the default Production service
+name) alongside
+`/etc/systemd/system/multi-user.target.wants/<ServiceName>.service`.
+
+At boot the native systemd unit wins; no double-start occurs. `uninstall`
+removes the native unit, its enablement link, the init.d helper, and the SysV
+rc links for that service name.
 
 `TimeoutStartSec=1800` (30 minutes). Override with `systemctl edit <name>`.
 
@@ -127,8 +149,9 @@ the supported dry-run path (see checklist below).
 The QA automation systemd container soak (`perc-devctl qa-service-lifecycle --product dts`
 in the source tree) drives real in-container `systemctl enable/start/stop/restart/status`
 + `journalctl`, checks the shipped `Deployment/Server/` role script + `dts-tomcat.service.in`
-layout, verifies `TimeoutStartSec=1800` plus a controlled slow start, and exercises
-`--initd` only, uninstall + no-leftover checks, and init.d → systemd migration. Bare-metal
+layout, verifies `TimeoutStartSec=1800` plus a controlled slow start and the
+Debian/Ubuntu `systemctl enable` SysV rc link sync, and exercises `--initd` only,
+uninstall + no-leftover checks, and init.d → systemd migration. Bare-metal
 SELinux/AppArmor policy validation remains release validation.
 
 ## Dry-run install checklist (no live root)
@@ -143,8 +166,10 @@ SELinux/AppArmor policy validation remains release validation.
    - `WantedBy=multi-user.target`, `After=network.target`
    - Privilege model documented
 3. **Flags**: both installers document `--systemd` and `--initd`; both together fail.
-4. **Init.d retained**: systemd path keeps the init.d helper for ExecStart and skips
-   SysV boot registration; `--initd` still registers classic boot.
+4. **Init.d retained**: systemd path keeps the init.d helper for ExecStart and the
+   installer skips chkconfig/update-rc.d; on Debian/Ubuntu `systemctl enable` still syncs
+   SysV rc links via `systemd-sysv-install` (see above); `--initd` registers classic boot
+   directly via chkconfig/update-rc.d.
 5. **Run structural tests** (no root):
 
    ```bash
@@ -160,8 +185,9 @@ sudo ./DTSProductionService.sh [ServiceName] uninstall
 sudo ./DTSStagingService.sh [ServiceName] uninstall
 ```
 
-Disables and removes the systemd unit (when present), removes init.d/default files,
-and clears the run directory for that service name.
+Disables and removes the systemd unit (when present), removes the init.d helper and
+default files, clears SysV rc links for that service name (including links synced by
+`systemd-sysv-install` on Debian/Ubuntu), and clears the run directory.
 
 ## Migration from init.d-only
 

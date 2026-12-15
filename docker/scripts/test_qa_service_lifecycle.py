@@ -164,6 +164,7 @@ class ArgvTests(unittest.TestCase):
             qsl.server_log_tail_exec_argv(CELL),
             qsl.service_uninstall_exec_argv(CELL, product="cms", unit="PercussionCMS"),
             qsl.leftover_check_exec_argv(CELL, "PercussionCMS"),
+            qsl.systemd_sysv_sync_check_exec_argv(CELL, "PercussionCMS"),
             qsl.wait_systemd_exec_argv(CELL),
         ]
         for argv in argvs:
@@ -226,6 +227,29 @@ class ArgvTests(unittest.TestCase):
         self.assertNotIn("!", present)
         leftover = qsl.leftover_check_exec_argv(CELL, "PercussionCMS")[-1]
         self.assertIn("! compgen -G", leftover)
+
+    def test_systemd_sysv_sync_check_requires_native_and_rc_links(self):
+        """GH-8224: Debian/Ubuntu enable syncs SysV rc links for init.d helper."""
+        argv = qsl.systemd_sysv_sync_check_exec_argv(CELL, "PercussionCMS")
+        self.assertEqual(argv[:5], ["docker", "exec", CELL, "bash", "-lc"])
+        script = argv[-1]
+        self.assertIn(
+            "test -L /etc/systemd/system/multi-user.target.wants/"
+            "PercussionCMS.service",
+            script,
+        )
+        self.assertIn(
+            "compgen -G '/etc/rc*.d/[SK][0-9][0-9]PercussionCMS'", script)
+        self.assertIn("&& { ", script)
+        self.assertTrue(script.endswith("; }"), script)
+        self.assertNotIn("! compgen -G", script)
+        # Regression (GH-8224 review): without `{ ...; }` grouping, `A && B || C`
+        # passes when the native link is missing but the rc.d fallback glob
+        # matches. Assert the compound list groups the rc check.
+        self.assertIn(
+            "PercussionCMS.service && { compgen -G", script)
+        with self.assertRaises(qsl.LifecycleError):
+            qsl.systemd_sysv_sync_check_exec_argv("perc-matrix-cms-h2", "PercussionCMS")
 
     def test_parse_active_state(self):
         self.assertTrue(qsl.is_unit_active("active\n"))
@@ -346,6 +370,13 @@ class FakeRunner:
             state = "active\n" if self.unit_active else "inactive\n"
             return subprocess.CompletedProcess(argv, 3 if not self.unit_active else 0,
                                               stdout=state, stderr="")
+        if "test -L " in joined and "compgen -G '/etc/rc" in joined:
+            # Combined `native wants symlink && SysV rc link` sync check:
+            # each half can be failed independently via the script map.
+            rc, out = self.script.get("test -L", (0, ""))
+            if rc == 0:
+                rc, out = self.script.get("rc-link-sync", (0, ""))
+            return subprocess.CompletedProcess(argv, rc, stdout=out, stderr="")
         for fragment, (rc, out) in self.script.items():
             if fragment in joined:
                 return subprocess.CompletedProcess(argv, rc, stdout=out, stderr="")
@@ -376,6 +407,7 @@ def _green_script() -> Dict[str, tuple]:
         "uninstall": (0, "done\n"),
         "test -f": (0, ""),
         "test ! -e": (0, ""),
+        "test -L": (0, ""),
         "! compgen -G": (0, ""),
         "compgen -G": (0, "S01PercussionCMS\n"),
         "rm -f": (0, ""),
@@ -397,7 +429,8 @@ class LifecycleSequenceTests(unittest.TestCase):
         names = [step.name for step in result.steps]
         for expected in ("wait-systemd", "install", "assert-layout",
                          "install-unit", "assert-unit-file", "enable",
-                         "assert-enabled", "start", "assert-active-after-start",
+                         "assert-enabled", "assert-systemd-sysv-sync",
+                         "start", "assert-active-after-start",
                          "readiness-probe", "assert-timeout",
                          "slow-start-fixture-write", "slow-start-check",
                          "slow-start-assert-active", "slow-start-cleanup",
@@ -414,6 +447,7 @@ class LifecycleSequenceTests(unittest.TestCase):
                          "migration-systemd-install",
                          "migration-assert-unit-file",
                          "migration-assert-enabled",
+                         "migration-assert-systemd-sysv-sync",
                          "migration-uninstall",
                          "assert-no-leftovers-migration"):
             self.assertIn(expected, names)
@@ -437,7 +471,8 @@ class LifecycleSequenceTests(unittest.TestCase):
             [step.name for step in result.steps],
             ["wait-systemd", "install", "assert-layout",
              "install-unit", "assert-unit-file", "enable",
-             "assert-enabled", "start", "assert-active-after-start",
+             "assert-enabled", "assert-systemd-sysv-sync",
+             "start", "assert-active-after-start",
              "readiness-probe", "assert-timeout",
              "slow-start-fixture-write", "slow-start-check",
              "slow-start-assert-active", "slow-start-cleanup",
@@ -454,6 +489,7 @@ class LifecycleSequenceTests(unittest.TestCase):
              "migration-systemd-install",
              "migration-assert-unit-file",
              "migration-assert-enabled",
+             "migration-assert-systemd-sysv-sync",
              "migration-uninstall",
              "assert-no-leftovers-migration"],
         )
@@ -484,6 +520,26 @@ class LifecycleSequenceTests(unittest.TestCase):
         _fake, result = self._run_with(script)
         self.assertFalse(result.ok)
         self.assertIn("leftover", result.detail)
+
+    def test_missing_systemd_sysv_sync_links_fails_run(self):
+        """GH-8224: missing enable-time SysV rc sync must fail the cell run."""
+        script = _green_script()
+        script["rc-link-sync"] = (1, "")
+        _fake, result = self._run_with(script)
+        self.assertFalse(result.ok)
+        self.assertIn("systemd-sysv-install", result.detail)
+        names = [step.name for step in result.steps]
+        self.assertIn("assert-systemd-sysv-sync", names)
+
+    def test_missing_native_enable_link_fails_run(self):
+        """GH-8224: sync check also requires the native wants symlink."""
+        script = _green_script()
+        script["test -L"] = (1, "")
+        _fake, result = self._run_with(script)
+        self.assertFalse(result.ok)
+        self.assertIn("systemd-sysv-install", result.detail)
+        names = [step.name for step in result.steps]
+        self.assertIn("assert-systemd-sysv-sync", names)
 
     def test_leftover_check_rejects_dangling_symlinks(self):
         """Codex P2 (#7324): `! -L` catches links whose target is gone."""
