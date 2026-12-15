@@ -30,10 +30,6 @@ import { ItemFilterDetailPanel } from "./ItemFilterDetailPanel";
 import { coerceRules } from "./itemFilterRules";
 import { DEV_MSG } from "./messages";
 
-/**
- * AS-07 — item filter catalog with create / save / delete.
- */
-
 /** Catalog key for opening a filter row. */
 function itemFilterOpenKey(f: ItemFilter): string {
   return f.name || f.filterId?.stringValue || "";
@@ -91,6 +87,10 @@ function toItemFilterCatalogRow(
     ],
   };
 }
+
+/**
+ * AS-07 — item filter catalog with create / save / delete.
+ */
 export function ItemFiltersPanel(): React.ReactElement {
   const [items, setItems] = useState<ItemFilter[] | null>(null);
   const [error, setError] = useState<string | null>(null);
