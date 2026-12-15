@@ -807,6 +807,29 @@ export const EXPLORER_MSG = {
   SEARCH_SAVED_DELETE_ERROR:
     "perc.ui.explorer@Could not delete the saved search",
   SEARCH_SAVED_DELETED: "perc.ui.explorer@Saved search deleted",
+  // Saved-search criteria editing from the Search panel (#8171 / parent
+  // #4530). "Edit criteria" hydrates the query input + filter fieldset from
+  // GET /services/searches/{idOrName}; "Save criteria" persists the current
+  // drafts in place via PUT (the catalog name key is not renamed on PUT).
+  // 400/403/404/409 stay on the panel; read-only/system rows surface the
+  // server 403/409 message. Custom URL views cannot load or save criteria
+  // here (their buttons stay disabled).
+  SEARCH_SAVED_EDIT: "perc.ui.explorer@Edit criteria",
+  SEARCH_SAVED_EDIT_TITLE:
+    "perc.ui.explorer@Load this saved search into the filters",
+  SEARCH_SAVED_EDIT_SAVE: "perc.ui.explorer@Save criteria",
+  SEARCH_SAVED_EDIT_SAVE_TITLE:
+    "perc.ui.explorer@Save the current filters to this saved search",
+  SEARCH_SAVED_EDIT_LOADED: "perc.ui.explorer@Saved search {name} loaded",
+  SEARCH_SAVED_EDIT_LOAD_ERROR:
+    "perc.ui.explorer@Could not load the saved search criteria",
+  SEARCH_SAVED_EDIT_NO_CRITERIA:
+    "perc.ui.explorer@Edit the query or filters before saving criteria",
+  SEARCH_SAVED_EDIT_LOAD_FIRST:
+    "perc.ui.explorer@Load the saved search criteria before saving",
+  SEARCH_SAVED_EDIT_SAVE_ERROR:
+    "perc.ui.explorer@Could not save the saved search criteria",
+  SEARCH_SAVED_EDIT_SAVED: "perc.ui.explorer@Saved search {name} updated",
   // Search results pagination (#8112 / parent #4530). Peer of the
   // view-execute pager: Previous past the first page, Next while more rows
   // remain; the indicator names the visible page (and page count when the
