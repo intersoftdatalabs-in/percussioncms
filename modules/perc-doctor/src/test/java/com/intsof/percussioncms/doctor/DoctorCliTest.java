@@ -560,4 +560,21 @@ class DoctorCliTest {
     assertTrue(out.contains("check-config"));
     assertTrue(out.contains("fix-permissions"));
   }
+
+  @Test
+  void helpShowsBothUnixAndWindowsInstallRootExamples() {
+    ByteArrayOutputStream outBuf = new ByteArrayOutputStream();
+    ByteArrayOutputStream errBuf = new ByteArrayOutputStream();
+    int code =
+        DoctorCli.run(
+            new String[] {"--help"},
+            new PrintStream(outBuf, true, StandardCharsets.UTF_8),
+            new PrintStream(errBuf, true, StandardCharsets.UTF_8));
+    assertEquals(DoctorCli.EXIT_OK, code);
+    String out = outBuf.toString(StandardCharsets.UTF_8);
+    assertTrue(out.contains("/opt/Percussion"), "expected Unix install-root example: " + out);
+    // Intentional Windows example (adjudicated FP #8272): help documents both OS conventions.
+    // mkd-code-review[paths.hardcoded_sep]: adjudicated FP (issue #8272, same as #6924) — assertion pins the intentional Windows help-text example, not an OS path join.
+    assertTrue(out.contains("C:\\Percussion"), "expected Windows install-root example: " + out);
+  }
 }
