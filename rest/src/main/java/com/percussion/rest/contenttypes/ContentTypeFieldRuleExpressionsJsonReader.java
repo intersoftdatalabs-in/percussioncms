@@ -40,7 +40,7 @@ import tools.jackson.databind.json.JsonMapper;
  * and a flat object.
  *
  * <p>Live CXF JAXB/Jettison rejects a flat {@code fieldName} body ({@code unexpected element
- * fieldName}) and UNWRAP_ROOT_VALUE can leave the four lists null so PUT returns 400 required.
+ * fieldName}) and UNWRAP_ROOT_VALUE can leave the required lists null so PUT returns 400 required.
  * Developer Content Type chrome (#3896) sends either:
  *
  * <ul>

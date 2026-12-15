@@ -2232,9 +2232,10 @@ public class ContentTypesResource {
       summary = "Get field rule expressions",
       description =
           "CD-05–07 GET: field-level validation, visibility, input/output translation"
-              + " expressions, and field-validation apply-when for one field. No design lock is"
-              + " required. Empty lists mean none. Summary strings match ContentTypeDetail field"
-              + " rows. Jackson root wrap is ContentTypeFieldRuleExpressions.",
+              + " expressions, field-validation apply-when, and read-only (editability) rules for"
+              + " one field. No design lock is required. Empty lists mean none. Summary strings"
+              + " match ContentTypeDetail field rows. Jackson root wrap is"
+              + " ContentTypeFieldRuleExpressions.",
       responses = {
         @ApiResponse(
             responseCode = "200",
@@ -2270,10 +2271,12 @@ public class ContentTypesResource {
           "CD-05–07 PUT: full replace of field validation, visibility, and input/output"
               + " translation expressions via IPSContentDesignWs.saveContentTypes. Optional"
               + " applyWhen writes field-validation apply-when (empty list clears; omit preserves)."
-              + " Requires a held design-session lock (POST .../lock). Does not acquire or release"
-              + " the lock. Empty lists clear. Unknown type or field is 404. Conditional"
-              + " variable/value are stored as text literals. Invalid operators are 400. Jackson"
-              + " root wrap is ContentTypeFieldRuleExpressions.",
+              + " Optional readOnlyRules writes Workbench field editability rules on the field's"
+              + " PSUISet (empty list clears; omit preserves; type=reference is 400). Requires a"
+              + " held design-session lock (POST .../lock). Does not acquire or release the lock."
+              + " Empty lists clear. Unknown type or field is 404. Conditional variable/value are"
+              + " stored as text literals. Invalid operators are 400. Jackson root wrap is"
+              + " ContentTypeFieldRuleExpressions.",
       responses = {
         @ApiResponse(
             responseCode = "200",
@@ -2282,7 +2285,9 @@ public class ContentTypesResource {
                 @Content(schema = @Schema(implementation = ContentTypeFieldRuleExpressions.class))),
         @ApiResponse(
             responseCode = "400",
-            description = "Missing required lists, invalid rule, or invalid apply-when operator"),
+            description =
+                "Missing required lists, invalid rule, or invalid apply-when/readOnlyRules"
+                    + " operator"),
         @ApiResponse(responseCode = "403", description = "Admin role required"),
         @ApiResponse(responseCode = "404", description = "Content type or field not found"),
         @ApiResponse(

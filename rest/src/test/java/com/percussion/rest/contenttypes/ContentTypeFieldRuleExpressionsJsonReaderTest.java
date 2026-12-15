@@ -43,7 +43,9 @@ public class ContentTypeFieldRuleExpressionsJsonReaderTest {
           + "\"outputTranslation\":[],"
           + "\"applyWhen\":[{\"type\":\"conditional\",\"conditionals\":"
           + "[{\"variable\":\"sys_workflowid\",\"operator\":\"=\",\"value\":\"5\"}]}],"
-          + "\"applyWhenIfFieldEmpty\":true"
+          + "\"applyWhenIfFieldEmpty\":true,"
+          + "\"readOnlyRules\":[{\"type\":\"conditional\",\"conditionals\":"
+          + "[{\"variable\":\"sys_workflowid\",\"operator\":\"=\",\"value\":\"5\"}]}]"
           + "}";
 
   private final ContentTypeFieldRuleExpressionsJsonReader reader =
@@ -67,6 +69,19 @@ public class ContentTypeFieldRuleExpressionsJsonReaderTest {
     assertEquals(1, out.getApplyWhen().size());
     assertEquals("sys_workflowid", out.getApplyWhen().get(0).getConditionals().get(0).getVariable());
     assertEquals(Boolean.TRUE, out.getApplyWhenIfFieldEmpty());
+    assertNotNull(out.getReadOnlyRules());
+    assertEquals(1, out.getReadOnlyRules().size());
+    assertEquals(
+        "sys_workflowid", out.getReadOnlyRules().get(0).getConditionals().get(0).getVariable());
+  }
+
+  @Test
+  public void parseOmitsReadOnlyRulesWhenAbsent() {
+    ContentTypeFieldRuleExpressions out =
+        ContentTypeFieldRuleExpressionsJsonReader.parse(
+            "{\"fieldName\":\"sys_title\",\"validation\":[],\"visibility\":[],"
+                + "\"inputTranslation\":[],\"outputTranslation\":[]}");
+    org.junit.jupiter.api.Assertions.assertNull(out.getReadOnlyRules());
   }
 
   @Test

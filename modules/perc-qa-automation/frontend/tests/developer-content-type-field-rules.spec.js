@@ -156,6 +156,9 @@ async function openContentTypeDetail(page, namePattern) {
   await expect(page.locator('[data-testid="developer-ct-lock-toolbar"]')).toBeVisible({
     timeout: 30_000,
   });
+  const fieldConfigTab = page.locator('[data-testid="developer-ct-tab-field-config"]');
+  await expect(fieldConfigTab).toBeVisible({ timeout: 20_000 });
+  await fieldConfigTab.click();
   await expect(page.locator('[data-testid="developer-ct-field-rule-expressions"]')).toBeVisible({
     timeout: 30_000,
   });
@@ -353,6 +356,168 @@ test.describe("Developer content type field-rule expressions (CD-05-07 / #3896)"
     assertConsoleClean(pageErrors, consoleErrors);
   });
 
+  test("Admin lock, add/edit/reorder/remove read-only rules, GET round-trip (#8210)", async ({
+    page,
+  }) => {
+    test.setTimeout(180_000);
+    const { pageErrors, consoleErrors } = attachConsoleGuards(page);
+    const extFqn = "Java/global/percussion/generic/sys_ToUpperCase";
+
+    await loginAsAdmin(page);
+    await openContentTypeDetail(
+      page,
+      /percSimpleTextAsset|percFileAsset|percRawHtmlAsset|percPage/,
+    );
+
+    const typeName = (
+      await page.locator('[data-testid="developer-ct-detail-name"]').innerText()
+    ).trim();
+    expect(typeName.length, "detail name for GET").toBeGreaterThan(0);
+
+    const fieldSelect = page.locator('[data-testid="developer-ct-fr-field"]');
+    await expect(fieldSelect).toBeVisible({ timeout: 20_000 });
+    const fieldName = (await fieldSelect.inputValue()) || "sys_title";
+
+    const addBtn = page.locator('[data-testid="developer-ct-fr-readonly-add"]');
+    await expect(addBtn).toBeVisible();
+    await expect(page.locator('[data-testid="developer-ct-fr-loading"]')).toHaveCount(0, {
+      timeout: 20_000,
+    });
+
+    const lockBtn = page.locator('[data-testid="developer-ct-lock-edit"]');
+    const saveBtn = page.locator('[data-testid="developer-ct-lock-save"]');
+    const status = page.locator('[data-testid="developer-ct-lock-icon"]');
+    const notice = page.locator('[data-testid="developer-ct-detail-notice"]');
+    const saveError = page.locator('[data-testid="developer-ct-detail-error"]');
+    const frError = page.locator('[data-testid="developer-ct-fr-error"]');
+
+    async function rowInputs() {
+      return page.locator('[data-testid^="developer-ct-fr-readonly-input-"]');
+    }
+
+    async function clearRows() {
+      const inputs = await rowInputs();
+      while ((await inputs.count()) > 0) {
+        await page.locator('[data-testid="developer-ct-fr-readonly-remove-0"]').click();
+      }
+    }
+
+    async function saveFieldRules() {
+      const putRespPromise = page.waitForResponse(
+        (res) =>
+          res.request().method() === "PUT" && /\/ruleExpressions(?:\?|$)/.test(res.url()),
+        { timeout: 20_000 },
+      );
+      await saveBtn.click();
+      const putRes = await putRespPromise;
+      await expect(notice.or(saveError).or(frError).first()).toBeVisible({ timeout: 20_000 });
+      if (await saveError.isVisible()) {
+        throw new Error(
+          `Save failed: ${(await saveError.innerText()).trim()} PUT ${putRes.status()}`,
+        );
+      }
+      if (await frError.isVisible()) {
+        throw new Error(`Field-rule save failed: ${(await frError.innerText()).trim()}`);
+      }
+      expect(putRes.status(), `PUT ruleExpressions HTTP ${putRes.status()}`).toBe(200);
+      await expect(notice).toContainText(/saved/i);
+      await expect(status).toHaveAttribute("title", "Not locked");
+    }
+
+    function unwrapRules(raw) {
+      const rules = Array.isArray(raw)
+        ? raw
+        : raw && raw.ContentTypeFieldRule
+          ? [].concat(raw.ContentTypeFieldRule)
+          : raw
+            ? [raw]
+            : [];
+      return rules;
+    }
+
+    await expect(lockBtn).toBeEnabled({ timeout: 30_000 });
+    await lockBtn.click();
+    await expect(status).toHaveAttribute("title", /Locked by/i, { timeout: 20_000 });
+    await expect(addBtn).toBeEnabled();
+
+    const initialValues = [];
+    for (const input of await (await rowInputs()).all()) {
+      initialValues.push(await input.inputValue());
+    }
+
+    try {
+      await clearRows();
+      await addBtn.click();
+      await page.locator('[data-testid="developer-ct-fr-readonly-input-0"]').fill("sys_workflowid = 5");
+      await addBtn.click();
+      await page.locator('[data-testid="developer-ct-fr-readonly-input-1"]').fill("ref:badRule");
+      await expect(page.locator('[data-testid="developer-ct-fr-readonly-error-1"]')).toContainText(
+        /reference/i,
+      );
+      await page
+        .locator('[data-testid="developer-ct-fr-readonly-input-1"]')
+        .fill("sys_communityid = 10");
+      await expect(page.locator('[data-testid="developer-ct-fr-readonly-error-1"]')).toHaveCount(0);
+      await addBtn.click();
+      await page.locator('[data-testid="developer-ct-fr-readonly-input-2"]').fill(`ext:${extFqn}`);
+
+      // Reorder: extension row moves up twice, then remove the workflow row.
+      await page.locator('[data-testid="developer-ct-fr-readonly-up-2"]').click();
+      await page.locator('[data-testid="developer-ct-fr-readonly-up-1"]').click();
+      await expect(page.locator('[data-testid="developer-ct-fr-readonly-input-0"]')).toHaveValue(
+        `ext:${extFqn}`,
+      );
+      await expect(page.locator('[data-testid="developer-ct-fr-readonly-input-1"]')).toHaveValue(
+        "sys_workflowid = 5",
+      );
+      await page.locator('[data-testid="developer-ct-fr-readonly-remove-1"]').click();
+      await expect(page.locator('[data-testid="developer-ct-fr-readonly-input-0"]')).toHaveValue(
+        `ext:${extFqn}`,
+      );
+      await expect(page.locator('[data-testid="developer-ct-fr-readonly-input-1"]')).toHaveValue(
+        "sys_communityid = 10",
+      );
+
+      await saveFieldRules();
+
+      const after = await getRuleExpressions(page, typeName, fieldName);
+      const afterRules = unwrapRules(after.readOnlyRules ?? after.ReadOnlyRules);
+      expect(afterRules.length, `GET readOnlyRules ${JSON.stringify(afterRules)}`).toBe(2);
+      expect(afterRules[0].type).toBe("extension");
+      expect(String(afterRules[0].extension || "")).toContain("sys_ToUpperCase");
+      expect(afterRules[1].type).toBe("conditional");
+      const conds = Array.isArray(afterRules[1].conditionals)
+        ? afterRules[1].conditionals
+        : afterRules[1].conditionals
+          ? [afterRules[1].conditionals]
+          : [];
+      expect(String(conds[0]?.variable)).toBe("sys_communityid");
+      expect(String(conds[0]?.value)).toBe("10");
+
+      // Re-lock and restore the initial read-only rows so the suite leaves no residue.
+      await lockBtn.click();
+      await expect(status).toHaveAttribute("title", /Locked by/i, { timeout: 20_000 });
+      await clearRows();
+      for (let i = 0; i < initialValues.length; i++) {
+        await addBtn.click();
+        if (initialValues[i]) {
+          await page.locator(`[data-testid="developer-ct-fr-readonly-input-${i}"]`).fill(initialValues[i]);
+        }
+      }
+      await saveFieldRules();
+
+      const restored = await getRuleExpressions(page, typeName, fieldName);
+      const restoredRules = unwrapRules(restored.readOnlyRules ?? restored.ReadOnlyRules);
+      expect(restoredRules.length, "GET readOnlyRules restored length").toBe(initialValues.length);
+
+      await expect(addBtn).toBeDisabled();
+    } finally {
+      await releaseDesignLock(page);
+    }
+
+    assertConsoleClean(pageErrors, consoleErrors);
+  });
+
   test("Admin lock, set and clear apply-when, GET round-trip (#4446)", async ({ page }) => {
     test.setTimeout(180_000);
     const { pageErrors, consoleErrors } = attachConsoleGuards(page);
@@ -498,15 +663,26 @@ test.describe("Developer content type field-rule expressions (CD-05-07 / #3896)"
           : [];
       expect(clearedRules.length, "GET applyWhen after clear must be empty").toBe(0);
 
-      // Save releases the lock (#8000) — re-acquire before editing.
-      await lockBtn.click();
-      await expect(status).toHaveAttribute("title", /Locked by/i, { timeout: 20_000 });
-      await validation.fill(originalValidation);
-      await applyWhen.fill(originalApply);
+      // Restore only when the clear save changed something from the original state.
       if (originalValidation !== validationLine || originalApply) {
+        // Save releases the lock (#8000) — re-acquire before editing.
+        await lockBtn.click();
+        await expect(status).toHaveAttribute("title", /Locked by/i, { timeout: 20_000 });
+        await validation.fill(originalValidation);
+        await applyWhen.fill(originalApply);
         await expect(saveBtn).toBeEnabled();
         await saveBtn.click();
         await expect(notice.or(saveError).or(frError).first()).toBeVisible({ timeout: 20_000 });
+        if (await saveError.isVisible()) {
+          throw new Error(
+            `Restore apply-when save failed: ${(await saveError.innerText()).trim()}`,
+          );
+        }
+        if (await frError.isVisible()) {
+          throw new Error(
+            `Restore apply-when field-rule failed: ${(await frError.innerText()).trim()}`,
+          );
+        }
       }
 
       // Save already released the lock (#8000) — already unlocked.

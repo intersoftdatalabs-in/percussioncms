@@ -21,6 +21,7 @@ import {
   fieldRuleExpressionTextsEqual,
   fieldRuleExpressionsToTexts,
   getContentTypeFieldRuleExpressions,
+  parseFieldRuleLine,
   replaceContentTypeFieldRuleExpressions,
   textsToFieldRuleExpressions,
   type FieldRuleExpressionTexts,
@@ -107,6 +108,180 @@ function FieldRuleTextarea({
   );
 }
 
+function splitRuleRows(value: string): string[] {
+  if (!value) {
+    return [];
+  }
+  return value.split(/\r?\n/);
+}
+
+function readOnlyRowError(line: string): string | null {
+  if (!line.trim()) {
+    return null;
+  }
+  try {
+    parseFieldRuleLine(line, "readOnlyRules");
+    return null;
+  } catch (err: unknown) {
+    return err instanceof Error ? err.message : String(err);
+  }
+}
+
+function ReadOnlyRulesEditor({
+  value,
+  canEdit,
+  onChange,
+}: {
+  value: string;
+  canEdit: boolean;
+  onChange: (next: string) => void;
+}): React.ReactElement {
+  const [rows, setRows] = useState<string[]>(() => splitRuleRows(value));
+  const lastEmittedRef = useRef(value);
+
+  useEffect(() => {
+    if (value !== lastEmittedRef.current) {
+      lastEmittedRef.current = value;
+      setRows(splitRuleRows(value));
+    }
+  }, [value]);
+
+  useEffect(() => {
+    if (!canEdit) {
+      lastEmittedRef.current = value;
+      setRows(splitRuleRows(value));
+    }
+  }, [canEdit, value]);
+
+  function commit(next: string[]) {
+    setRows(next);
+    const joined = next.join("\n");
+    lastEmittedRef.current = joined;
+    onChange(joined);
+  }
+
+  function updateRow(index: number, text: string) {
+    if (!canEdit) {
+      return;
+    }
+    commit(rows.map((row, i) => (i === index ? text : row)));
+  }
+
+  function addRow() {
+    if (!canEdit) {
+      return;
+    }
+    commit([...rows, ""]);
+  }
+
+  function removeRow(index: number) {
+    if (!canEdit) {
+      return;
+    }
+    commit(rows.filter((_, i) => i !== index));
+  }
+
+  function moveRow(index: number, delta: -1 | 1) {
+    if (!canEdit) {
+      return;
+    }
+    const target = index + delta;
+    if (target < 0 || target >= rows.length) {
+      return;
+    }
+    const next = [...rows];
+    const tmp = next[index];
+    next[index] = next[target];
+    next[target] = tmp;
+    commit(next);
+  }
+
+  return (
+    <div style={{ marginTop: "12px" }} data-testid="developer-ct-fr-readonly">
+      <div style={{ fontWeight: 600, marginBottom: 4 }}>{DEV_MSG.CT_FR_READ_ONLY}</div>
+      <p style={{ color: catalogColors.muted, fontSize: "0.8rem", margin: "0 0 6px" }}>
+        {DEV_MSG.CT_FR_READ_ONLY_HINT}
+      </p>
+      {rows.length === 0 ? (
+        <p style={{ color: catalogColors.empty, margin: "0 0 6px" }} data-testid="developer-ct-fr-readonly-empty">
+          {DEV_MSG.CT_FR_READ_ONLY_EMPTY}
+        </p>
+      ) : (
+        <ul style={{ listStyle: "none", padding: 0, margin: 0 }}>
+          {rows.map((row, i) => {
+            const rowError = readOnlyRowError(row);
+            return (
+              <li
+                key={`ct-fr-ro-${i}`}
+                data-testid={`developer-ct-fr-readonly-row-${i}`}
+                style={{ marginBottom: "8px" }}
+              >
+                <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
+                  <input
+                    type="text"
+                    data-testid={`developer-ct-fr-readonly-input-${i}`}
+                    aria-label={`${DEV_MSG.CT_FR_READ_ONLY_RULE} ${i}`}
+                    style={inputStyle}
+                    value={row}
+                    disabled={!canEdit}
+                    readOnly={!canEdit}
+                    aria-invalid={rowError != null ? true : undefined}
+                    onChange={(e) => updateRow(i, e.target.value)}
+                  />
+                  <button
+                    type="button"
+                    data-testid={`developer-ct-fr-readonly-up-${i}`}
+                    aria-label={`${DEV_MSG.CT_FR_READ_ONLY_MOVE_UP} ${i}`}
+                    disabled={!canEdit || i === 0}
+                    onClick={() => moveRow(i, -1)}
+                  >
+                    ↑
+                  </button>
+                  <button
+                    type="button"
+                    data-testid={`developer-ct-fr-readonly-down-${i}`}
+                    aria-label={`${DEV_MSG.CT_FR_READ_ONLY_MOVE_DOWN} ${i}`}
+                    disabled={!canEdit || i === rows.length - 1}
+                    onClick={() => moveRow(i, 1)}
+                  >
+                    ↓
+                  </button>
+                  <button
+                    type="button"
+                    data-testid={`developer-ct-fr-readonly-remove-${i}`}
+                    aria-label={`${DEV_MSG.CT_FR_READ_ONLY_REMOVE} ${i}`}
+                    disabled={!canEdit}
+                    onClick={() => removeRow(i)}
+                  >
+                    ×
+                  </button>
+                </div>
+                {rowError != null ? (
+                  <div
+                    role="alert"
+                    data-testid={`developer-ct-fr-readonly-error-${i}`}
+                    style={{ color: catalogColors.error, fontSize: "0.8rem", marginTop: 4 }}
+                  >
+                    {rowError}
+                  </div>
+                ) : null}
+              </li>
+            );
+          })}
+        </ul>
+      )}
+      <button
+        type="button"
+        data-testid="developer-ct-fr-readonly-add"
+        disabled={!canEdit}
+        onClick={addRow}
+      >
+        {DEV_MSG.CT_FR_READ_ONLY_ADD}
+      </button>
+    </div>
+  );
+}
+
 export const ContentTypeFieldRulesSection = React.forwardRef<
   ContentTypeFieldRulesHandle,
   {
@@ -127,6 +302,7 @@ export const ContentTypeFieldRulesSection = React.forwardRef<
   const [loaded, setLoaded] = useState<Record<string, FieldRuleExpressionTexts>>({});
   const [busyField, setBusyField] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [ruleEditorRevision, setRuleEditorRevision] = useState(0);
   const onDirtyChangeRef = useRef(onDirtyChange);
   const onLockLostRef = useRef(onLockLost);
 
@@ -144,6 +320,7 @@ export const ContentTypeFieldRulesSection = React.forwardRef<
     setError(null);
     setBusyField(null);
     setSelected(names[0] || "");
+    setRuleEditorRevision((n) => n + 1);
   }, [idOrName, catalogKey]);
 
   useEffect(() => {
@@ -230,6 +407,7 @@ export const ContentTypeFieldRulesSection = React.forwardRef<
         const nextTexts = fieldRuleExpressionsToTexts(saved);
         setLoaded((prev) => ({ ...prev, [fieldName]: nextTexts }));
         setDrafts((prev) => ({ ...prev, [fieldName]: nextTexts }));
+        setRuleEditorRevision((n) => n + 1);
       } catch (err: unknown) {
         if (isApiError(err) && err.status === 409) {
           onLockLostRef.current?.();
@@ -243,6 +421,7 @@ export const ContentTypeFieldRulesSection = React.forwardRef<
   function reset(): void {
     setDrafts({ ...loaded });
     setError(null);
+    setRuleEditorRevision((n) => n + 1);
   }
 
   useImperativeHandle(
@@ -343,6 +522,12 @@ export const ContentTypeFieldRulesSection = React.forwardRef<
             value={current.visibility}
             canEdit={canEdit}
             onChange={(visibility) => patchDraft({ visibility })}
+          />
+          <ReadOnlyRulesEditor
+            key={`${idOrName}:${selected}:${ruleEditorRevision}`}
+            value={current.readOnlyRules}
+            canEdit={canEdit}
+            onChange={(readOnlyRules) => patchDraft({ readOnlyRules })}
           />
           <FieldRuleTextarea
             id="ct-fr-input"

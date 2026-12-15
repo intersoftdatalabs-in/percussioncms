@@ -237,6 +237,8 @@ public class TestContentTypeAdaptor implements IContentTypesAdaptor {
     out.setVisibility(List.of());
     out.setInputTranslation(List.of());
     out.setOutputTranslation(List.of());
+    out.setApplyWhen(List.of());
+    out.setReadOnlyRules(List.of());
     return out;
   }
 

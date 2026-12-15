@@ -98,9 +98,9 @@ types** chrome exposes the same pair: **Export XML** on the detail toolbar and
 This is **not** the full Workbench field-rule editor. The detail table still
 shows rule **flags** (validation / visibility / transforms present). After
 **Edit**, **Field rule expressions** lets you edit validation, visibility,
-input translation, output translation, and field-validation **apply-when**
-**text** (one expression per line)
-and save with the same **Save** control. Integrators can also
+input translation, output translation, field-validation **apply-when** text
+(one expression per line), and **read-only (editability)** rules (row
+add/edit/reorder/remove controls) and save with the same **Save** control. Integrators can also
 call REST
 `GET`/`PUT /services/contenttypes/{idOrName}/fields/{fieldName}/ruleExpressions`
 (held design lock for PUT). Item-level pre/post exits and validations (CD-09)
@@ -678,9 +678,9 @@ editors are a separate surface. Integrator notes:
 ### Field rule expressions (after Edit)
 
 The **Field rule expressions** section lists the type's fields. Choose a field
-to load its current validation, visibility, input translation, and output
-translation expressions. The text areas are **read-only** until you hold the
-lock.
+to load its current validation, visibility, input translation, output
+translation, and read-only (editability) expressions. The editors are
+**read-only** until you hold the lock.
 
 1. Click **Edit**. the lock icon shows the locked state.
 2. Select a field. Each list is one expression per line:
@@ -694,17 +694,23 @@ lock.
      visibility (`ref:` is not allowed). Empty text **clears** apply-when. The
      **Also apply when the field is empty** checkbox is the Workbench if-field-empty
      flag.
+   * **Read-only (editability)**: the fifth Workbench field rule list. Use
+     **Add read-only rule**, edit each row's expression, **↑**/**↓** to reorder,
+     and **×** to remove. Lines use the same conditional/extension syntax as
+     visibility (`ref:` is not allowed; an invalid row shows an inline error).
+     Empty rows clear the list.
    * Input / output translation: one extension FQN per line, optional
      `| parameter`.
-3. Click **Save**. The product replaces that field's four lists
-   and apply-when
+3. Click **Save**. The product replaces that field's lists, apply-when, and
+   read-only rules
    (`PUT /services/contenttypes/{idOrName}/fields/{fieldName}/ruleExpressions`).
-   Empty text clears that list. Save does **not** unlock. A following GET of
-   the same path reflects the new expressions and apply-when.
-4. Without a lock, the text areas, apply-when checkbox, and Save stay
-   **disabled**. The product does **not** steal another user's lock (lock
-   failure is **409**). Unlocked or another user's lock is **409**. Non-Admin
-   is **403**. Unknown type or field is **404**.
+   Empty text clears that list. Save persists and releases the design lock. A
+   following GET of the same path reflects the new expressions, apply-when, and
+   read-only order.
+4. Without a lock, the text areas, apply-when checkbox, read-only row controls,
+   and Save stay **disabled**. The product does **not** steal another user's lock
+   (lock failure is **409**). Unlocked or another user's lock is **409**.
+   Non-Admin is **403**. Unknown type or field is **404**.
 
 This is expression **text**, not the Workbench visual rule builder. Item-exit
 apply-when remains a separate surface.
@@ -842,8 +848,8 @@ The chrome calls:
 | Confirm item-level exits | `GET /services/contenttypes/{idOrName}/itemExits` |
 | Load field control properties | `GET /services/contenttypes/{idOrName}/fields/{fieldName}/controlProperties` (CD-07; no lock) |
 | Save field control properties | `PUT /services/contenttypes/{idOrName}/fields/{fieldName}/controlProperties` (held lock; full replace of values; omit `choices` to leave the catalog unchanged; `type: none` clears) |
-| Load field rule expressions | `GET /services/contenttypes/{idOrName}/fields/{fieldName}/ruleExpressions` |
-| Save field rule expressions | `PUT /services/contenttypes/{idOrName}/fields/{fieldName}/ruleExpressions` (held lock; full replace of validation, visibility, inputTranslation, outputTranslation; `applyWhen` empty clears, omit preserves) |
+| Load field rule expressions | `GET /services/contenttypes/{idOrName}/fields/{fieldName}/ruleExpressions` (includes `readOnlyRules`) |
+| Save field rule expressions | `PUT /services/contenttypes/{idOrName}/fields/{fieldName}/ruleExpressions` (held lock; full replace of validation, visibility, inputTranslation, outputTranslation; `applyWhen` and `readOnlyRules` empty clear, omit preserves) |
 | Include system or shared field | `POST /services/contenttypes/{idOrName}/fields/include` (CD-04; held lock; origin stays system/shared; duplicate 409; unknown catalog field 404; invalid `fieldType` 400) |
 | Detach one shared field | `DELETE /services/contenttypes/{idOrName}/fields/include/{fieldName}` (CD-04; held lock; **204**; group stays included; local/system **400**; unknown field **404**; lock lost **409**) |
 | Add local field | `POST /services/contenttypes/{idOrName}/fields` (CD-03; held lock; origin always `local`; duplicate name **409**) |

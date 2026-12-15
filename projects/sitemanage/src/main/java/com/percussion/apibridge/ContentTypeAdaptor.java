@@ -2001,9 +2001,17 @@ public class ContentTypeAdaptor implements IContentTypesAdaptor {
         return null;
       }
       PSField target = resolveRuleTargetField(def, trimmed, field);
-      applyFieldRuleExpressions(target, body);
+      applyFieldRuleExpressions(def, trimmed, field, target, body);
       saveRuleDefinition(def, idOrName, session, user);
-      return toFieldRuleExpressions(field, savedRuleField(target, trimmed, field));
+      PSField savedField = savedRuleField(target, trimmed, field);
+      PSItemDefinition responseDef = def;
+      if (ruleUiSet(def, field) == null) {
+        PSItemDefinition reloaded = reloadItemDef(trimmed);
+        if (reloaded != null) {
+          responseDef = reloaded;
+        }
+      }
+      return toFieldRuleExpressions(responseDef, field, savedField);
     } catch (ContentTypeDesignLockException
         | IllegalArgumentException
         | WebApplicationException e) {
@@ -6308,13 +6316,19 @@ public class ContentTypeAdaptor implements IContentTypesAdaptor {
   private ContentTypeFieldRuleExpressions loadFieldRuleExpressions(
       PSItemDefinition def, String fieldName, boolean missingFieldIs404) {
     PSField field = requireField(def, fieldName, !missingFieldIs404);
-    return toFieldRuleExpressions(fieldName, field);
+    return toFieldRuleExpressions(def, fieldName, field);
   }
 
   static ContentTypeFieldRuleExpressions toFieldRuleExpressions(String fieldName, PSField field) {
+    return toFieldRuleExpressions(null, fieldName, field);
+  }
+
+  static ContentTypeFieldRuleExpressions toFieldRuleExpressions(
+      PSItemDefinition def, String fieldName, PSField field) {
     ContentTypeFieldRuleExpressions out = new ContentTypeFieldRuleExpressions();
     out.setFieldName(fieldName);
     out.setDesignGaps(new ArrayList<>(fieldRuleDesignGaps()));
+    PSUISet uiSet = ruleUiSet(def, fieldName);
     if (field == null) {
       out.setValidation(List.of());
       out.setVisibility(List.of());
@@ -6322,6 +6336,8 @@ public class ContentTypeAdaptor implements IContentTypesAdaptor {
       out.setOutputTranslation(List.of());
       out.setApplyWhen(List.of());
       out.setApplyWhenIfFieldEmpty(false);
+      out.setReadOnlyRules(toReadOnlyFieldRules(uiSet));
+      out.setReadOnlyRulesExpression(summarizeReadOnlyRules(uiSet));
       return out;
     }
     PSFieldValidationRules validation = field.getValidationRules();
@@ -6333,6 +6349,8 @@ public class ContentTypeAdaptor implements IContentTypesAdaptor {
     out.setApplyWhen(toApplyWhenFieldRules(applyWhen));
     out.setApplyWhenIfFieldEmpty(applyWhen != null && applyWhen.ifFieldEmpty());
     out.setApplyWhenExpression(summarizeApplyWhen(applyWhen));
+    out.setReadOnlyRules(toReadOnlyFieldRules(uiSet));
+    out.setReadOnlyRulesExpression(summarizeReadOnlyRules(uiSet));
     out.setValidationExpression(summarizeValidationRules(validation));
     out.setVisibilityExpression(summarizeVisibilityRules(field.getVisibilityRules()));
     out.setInputTranslationExpression(summarizeTranslation(field.getInputTranslation()));
@@ -6401,6 +6419,51 @@ public class ContentTypeAdaptor implements IContentTypesAdaptor {
     return out;
   }
 
+  /** Package-visible for unit tests. Maps read-only rules stored on a field's PSUISet. */
+  static List<ContentTypeFieldRule> toReadOnlyFieldRules(PSUISet uiSet) {
+    List<ContentTypeFieldRule> out = new ArrayList<>();
+    if (uiSet == null) {
+      return out;
+    }
+    for (Iterator<?> it = uiSet.getReadOnlyRules(); it.hasNext(); ) {
+      Object o = it.next();
+      if (o instanceof PSRule rule) {
+        out.addAll(toFieldRules(rule));
+      }
+    }
+    return out;
+  }
+
+  /** Package-visible for unit tests. Summarizes read-only rules, or {@code null} when empty. */
+  static String summarizeReadOnlyRules(PSUISet uiSet) {
+    if (uiSet == null) {
+      return null;
+    }
+    List<String> parts = new ArrayList<>();
+    for (Iterator<?> it = uiSet.getReadOnlyRules(); it.hasNext(); ) {
+      Object o = it.next();
+      if (o instanceof PSRule rule) {
+        String s = summarizeRule(rule);
+        if (StringUtils.isNotBlank(s)) {
+          parts.add(s);
+        }
+      }
+    }
+    if (parts.isEmpty()) {
+      return null;
+    }
+    return String.join("; ", parts);
+  }
+
+  /**
+   * Resolve the display-mapping UI set that holds the field's read-only rules, or {@code null}
+   * when the field has no mapping on the definition.
+   */
+  static PSUISet ruleUiSet(PSItemDefinition def, String fieldName) {
+    PSDisplayMapping mapping = findDisplayMapping(displayMapperOfStatic(def), fieldName);
+    return mapping != null ? mapping.getUISet() : null;
+  }
+
   static List<ContentTypeFieldRule> toFieldRules(PSRule rule) {
     if (rule == null) {
       return List.of();
@@ -6460,7 +6523,12 @@ public class ContentTypeAdaptor implements IContentTypesAdaptor {
     return translation != null ? translation.getTranslations() : null;
   }
 
-  static void applyFieldRuleExpressions(PSField field, ContentTypeFieldRuleExpressions body) {
+  void applyFieldRuleExpressions(
+      PSItemDefinition def,
+      String idOrName,
+      String fieldName,
+      PSField field,
+      ContentTypeFieldRuleExpressions body) {
     PSApplyWhen previous =
         field.getValidationRules() != null ? field.getValidationRules().getApplyWhen() : null;
     field.setValidationRules(toFieldValidationRules(body, previous));
@@ -6469,6 +6537,97 @@ public class ContentTypeAdaptor implements IContentTypesAdaptor {
         toFieldTranslation(body.getInputTranslation(), "inputTranslation"));
     field.setOutputTranslation(
         toFieldTranslation(body.getOutputTranslation(), "outputTranslation"));
+    applyReadOnlyRules(def, idOrName, fieldName, body);
+  }
+
+  /**
+   * Apply optional read-only (editability) rules to the field's display-mapping UI set. Omitted
+   * ({@code null}) preserves the current rules; an empty list clears them. {@code type=reference}
+   * and invalid operators are rejected before the design save.
+   */
+  void applyReadOnlyRules(
+      PSItemDefinition def, String idOrName, String fieldName, ContentTypeFieldRuleExpressions body) {
+    if (body.getReadOnlyRules() == null) {
+      return;
+    }
+    PSCollection<PSRule> rules = toReadOnlyRuleCollection(body.getReadOnlyRules());
+    PSDisplayMapping mapping = findDisplayMapping(displayMapperOfStatic(def), fieldName);
+    if (mapping == null) {
+      if (rules.isEmpty()) {
+        return;
+      }
+      mapping = materializeReadOnlyDisplayMapping(def, idOrName, fieldName);
+      if (mapping == null) {
+        throw new IllegalArgumentException("Content type has no display mapper");
+      }
+    }
+    PSUISet ui = mapping.getUISet();
+    if (ui == null) {
+      ui = new PSUISet();
+      mapping.setUISet(ui);
+    }
+    ui.setReadOnlyRules(rules);
+  }
+
+  /**
+   * Create a display mapping able to hold read-only rules for a field whose locked definition has
+   * no mapping yet (commonly a merged system/shared field). Prefer copying the runtime mapping so
+   * control/label/errorLabel are preserved; otherwise add a sparse {@link PSUISet} whose null
+   * control/label/errorLabel inherit from SystemDef/shared merge instead of clobbering them.
+   */
+  private PSDisplayMapping materializeReadOnlyDisplayMapping(
+      PSItemDefinition def, String idOrName, String fieldName) {
+    PSDisplayMapper rootMapper = displayMapperOfStatic(def);
+    if (rootMapper == null) {
+      return null;
+    }
+    PSFieldSet owner = findContainingFieldSet(def, fieldName);
+    PSDisplayMapper targetMapper = mapperForFieldSet(def, rootMapper, owner);
+    if (targetMapper == null) {
+      targetMapper = rootMapper;
+    }
+    PSDisplayMapping runtime = runtimeFieldMapping(idOrName, fieldName);
+    PSUISet uiSet;
+    if (runtime != null && runtime.getUISet() != null) {
+      uiSet = (PSUISet) runtime.getUISet().clone();
+    } else {
+      uiSet = new PSUISet();
+    }
+    PSDisplayMapping mapping = new PSDisplayMapping(fieldName, uiSet);
+    targetMapper.add(mapping);
+    return mapping;
+  }
+
+  private PSDisplayMapping runtimeFieldMapping(String idOrName, String fieldName) {
+    try {
+      PSItemDefinition cached = resolveItemDef(idOrName);
+      if (cached == null) {
+        return null;
+      }
+      return findDisplayMapping(displayMapperOfStatic(cached), fieldName);
+    } catch (PSInvalidContentTypeException e) {
+      return null;
+    }
+  }
+
+  @SuppressWarnings("unchecked")
+  static PSCollection<PSRule> toReadOnlyRuleCollection(List<ContentTypeFieldRule> items) {
+    PSCollection<PSRule> out = new PSCollection<>(PSRule.class);
+    if (items == null) {
+      return out;
+    }
+    int i = 0;
+    for (ContentTypeFieldRule item : items) {
+      String path = "readOnlyRules[" + i + "]";
+      String type = ruleType(item, path);
+      if (ContentTypeFieldRule.TYPE_REFERENCE.equals(type)) {
+        throw new IllegalArgumentException(
+            path + " type=reference is not allowed on readOnlyRules");
+      }
+      out.add(toPsRule(item, path));
+      i++;
+    }
+    return out;
   }
 
   static PSFieldValidationRules toFieldValidationRules(ContentTypeFieldRuleExpressions body) {

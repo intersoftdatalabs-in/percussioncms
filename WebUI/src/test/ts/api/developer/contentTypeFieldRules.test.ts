@@ -66,6 +66,25 @@ describe("unwrapContentTypeFieldRuleExpressions", () => {
     expect(unwrapped.applyWhenExpression).toBe("sys_workflowid = 5");
   });
 
+  it("unwraps readOnlyRules and its summary expression", () => {
+    const unwrapped = unwrapContentTypeFieldRuleExpressions({
+      ContentTypeFieldRuleExpressions: {
+        fieldName: "sys_title",
+        validation: [],
+        visibility: [],
+        inputTranslation: [],
+        outputTranslation: [],
+        readOnlyRules: [
+          { type: "conditional", conditionals: [{ variable: "sys_workflowid", operator: "=", value: "5" }] },
+        ],
+        readOnlyRulesExpression: "sys_workflowid = 5",
+      },
+    });
+    expect(unwrapped.readOnlyRules).toHaveLength(1);
+    expect(unwrapped.readOnlyRules?.[0].conditionals?.[0].variable).toBe("sys_workflowid");
+    expect(unwrapped.readOnlyRulesExpression).toBe("sys_workflowid = 5");
+  });
+
   it("unwraps a lone validation rule object and empty-collection beans", () => {
     const unwrapped = unwrapContentTypeFieldRuleExpressions({
       fieldName: "page_title",
@@ -117,6 +136,20 @@ describe("field-rule expression text parse/format", () => {
       reference: "sharedRequired",
     });
     expect(() => parseFieldRuleLine("ref:sharedRequired", "visibility")).toThrow(/reference/i);
+    expect(() => parseFieldRuleLine("ref:sharedRequired", "readOnlyRules")).toThrow(/reference/i);
+  });
+
+  it("parses read-only editability rules as conditional or extension", () => {
+    expect(parseFieldRuleLine("sys_workflowid = 5", "readOnlyRules")).toEqual({
+      type: "conditional",
+      conditionals: [{ variable: "sys_workflowid", operator: "=", value: "5" }],
+    });
+    expect(
+      parseFieldRuleLine(
+        "ext:Java/global/percussion/generic/sys_ToUpperCase",
+        "readOnlyRules",
+      ).type,
+    ).toBe("extension");
   });
 
   it("skips blank lines when parsing lists", () => {
@@ -140,6 +173,7 @@ describe("field-rule expression text parse/format", () => {
       outputTranslation: "",
       applyWhen: "sys_workflowid = 5",
       applyWhenIfFieldEmpty: true,
+      readOnlyRules: "sys_communityid = 10\next:Java/global/percussion/generic/sys_ToUpperCase",
     });
     const texts = fieldRuleExpressionsToTexts(env);
     expect(texts.validation).toBe('sys_title <> ""');
@@ -150,6 +184,10 @@ describe("field-rule expression text parse/format", () => {
     expect(texts.outputTranslation).toBe("");
     expect(texts.applyWhen).toBe("sys_workflowid = 5");
     expect(texts.applyWhenIfFieldEmpty).toBe(true);
+    expect(texts.readOnlyRules).toBe(
+      "sys_communityid = 10\next:Java/global/percussion/generic/sys_ToUpperCase",
+    );
+    expect(env.readOnlyRules).toHaveLength(2);
     expect(formatFieldRuleLine(env.validation![0])).toContain("sys_title");
   });
 
@@ -168,6 +206,7 @@ describe("field-rule expression text parse/format", () => {
           outputTranslation: "",
           applyWhen: "",
           applyWhenIfFieldEmpty: false,
+          readOnlyRules: "",
         },
         {
           validation: "",
@@ -176,6 +215,7 @@ describe("field-rule expression text parse/format", () => {
           outputTranslation: "",
           applyWhen: "",
           applyWhenIfFieldEmpty: false,
+          readOnlyRules: "",
         },
       ),
     ).toBe(true);
@@ -198,12 +238,16 @@ describe("toFieldRuleExpressionsPutBody / wrap", () => {
         { type: "conditional", conditionals: [{ variable: "sys_workflowid", operator: "=", value: "5" }] },
       ],
       applyWhenIfFieldEmpty: true,
+      readOnlyRules: [
+        { type: "conditional", conditionals: [{ variable: "sys_communityid", operator: "=", value: "10" }] },
+      ],
     });
     expect(body.designGaps).toBeUndefined();
     expect(body.validationExpression).toBeUndefined();
     expect(body.validation?.[0].type).toBe("conditional");
     expect(body.applyWhen?.[0].conditionals?.[0].variable).toBe("sys_workflowid");
     expect(body.applyWhenIfFieldEmpty).toBe(true);
+    expect(body.readOnlyRules?.[0].conditionals?.[0].variable).toBe("sys_communityid");
     expect(wrapContentTypeFieldRuleExpressionsForWire(body)).toEqual({
       [CONTENT_TYPE_FIELD_RULE_EXPRESSIONS_ROOT]: body,
     });
@@ -270,6 +314,7 @@ describe("get/replace field rule expressions", () => {
           outputTranslation: [],
           applyWhen: [],
           applyWhenIfFieldEmpty: false,
+          readOnlyRules: [],
         },
       },
     );

@@ -517,7 +517,7 @@ export const DEV_MSG_KEYS = {
     "perc.ui.developer@When this exit runs. Conditional lines such as sys_communityid = 1001. Empty always runs.",
   CT_FIELD_RULES: "perc.ui.developer@Field rule expressions",
   CT_FIELD_RULES_HINT:
-    "perc.ui.developer@Lock to edit. One expression per line. Save writes GET/PUT .../fields/{field}/ruleExpressions while the lock is held and does not unlock. This is not the Workbench rule builder.",
+    "perc.ui.developer@Lock to edit. One expression per line for validation, visibility, apply-when, and translations; use the row controls to add, edit, reorder, or remove read-only (editability) rules. Save writes GET/PUT .../fields/{field}/ruleExpressions while the lock is held. This is not the Workbench visual rule builder.",
   CT_FR_FIELD: "perc.ui.developer@Field",
   CT_FR_VALIDATION: "perc.ui.developer@Validation",
   CT_FR_VISIBILITY: "perc.ui.developer@Visibility",
@@ -525,6 +525,15 @@ export const DEV_MSG_KEYS = {
   CT_FR_APPLY_WHEN_HINT:
     "perc.ui.developer@When field validation runs. Same conditional lines as visibility (no ref:). Empty clears. Save round-trips GET applyWhen.",
   CT_FR_APPLY_WHEN_IF_EMPTY: "perc.ui.developer@Also apply when the field is empty",
+  CT_FR_READ_ONLY: "perc.ui.developer@Read-only (editability)",
+  CT_FR_READ_ONLY_HINT:
+    "perc.ui.developer@When the field is read-only. Same conditional/extension lines as visibility (no ref:). Empty clears. Save round-trips GET readOnlyRules.",
+  CT_FR_READ_ONLY_ADD: "perc.ui.developer@Add read-only rule",
+  CT_FR_READ_ONLY_EMPTY: "perc.ui.developer@No read-only rules. Use Add read-only rule to create one.",
+  CT_FR_READ_ONLY_RULE: "perc.ui.developer@Read-only rule",
+  CT_FR_READ_ONLY_MOVE_UP: "perc.ui.developer@Move read-only rule up",
+  CT_FR_READ_ONLY_MOVE_DOWN: "perc.ui.developer@Move read-only rule down",
+  CT_FR_READ_ONLY_REMOVE: "perc.ui.developer@Remove read-only rule",
   CT_FR_INPUT: "perc.ui.developer@Input translation",
   CT_FR_OUTPUT: "perc.ui.developer@Output translation",
   CT_FR_VALIDATION_HINT:

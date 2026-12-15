@@ -270,6 +270,7 @@ describe("ContentTypeDetailPanel", () => {
       outputTranslation: body.outputTranslation ?? [],
       applyWhen: body.applyWhen ?? [],
       applyWhenIfFieldEmpty: Boolean(body.applyWhenIfFieldEmpty),
+      readOnlyRules: body.readOnlyRules ?? [],
     }));
   });
 
@@ -2159,6 +2160,9 @@ describe("ContentTypeDetailPanel", () => {
     expect(
       (screen.getByTestId("developer-ct-fr-apply-when-if-empty") as HTMLInputElement).disabled,
     ).toBe(true);
+    expect((screen.getByTestId("developer-ct-fr-readonly-add") as HTMLButtonElement).disabled).toBe(
+      true,
+    );
   });
 
   it("saves field-rule expressions via dedicated PUT after lock (#3896)", async () => {
@@ -2230,6 +2234,148 @@ describe("ContentTypeDetailPanel", () => {
     await waitFor(() => {
       expect(unlockContentType).toHaveBeenCalledWith("percPage");
     });
+  });
+
+  it("adds, edits, reorders, validates, removes, and saves read-only rules (#8210)", async () => {
+    getContentTypeDetail.mockResolvedValue(sampleWithField);
+    getContentTypeFieldRuleExpressions.mockResolvedValue({
+      fieldName: "sys_title",
+      validation: [],
+      visibility: [],
+      inputTranslation: [],
+      outputTranslation: [],
+      applyWhen: [],
+      applyWhenIfFieldEmpty: false,
+      readOnlyRules: [
+        {
+          type: "conditional",
+          conditionals: [{ variable: "sys_workflowid", operator: "=", value: "5" }],
+        },
+      ],
+      readOnlyRulesExpression: "sys_workflowid = 5",
+    });
+    render(<ContentTypeDetailPanel idOrName="percPage" onBack={() => undefined} />);
+    await waitFor(() => {
+      expect((screen.getByTestId("developer-ct-lock-edit") as HTMLButtonElement).disabled).toBe(false);
+    });
+    fireEvent.click(screen.getByTestId("developer-ct-lock-edit"));
+    await waitFor(() => {
+      expect(
+        (screen.getByTestId("developer-ct-fr-readonly-input-0") as HTMLInputElement).disabled,
+      ).toBe(false);
+    });
+    expect((screen.getByTestId("developer-ct-fr-readonly-input-0") as HTMLInputElement).value).toBe(
+      "sys_workflowid = 5",
+    );
+
+    fireEvent.click(screen.getByTestId("developer-ct-fr-readonly-add"));
+    fireEvent.change(screen.getByTestId("developer-ct-fr-readonly-input-1"), {
+      target: { value: "ref:sharedRequired" },
+    });
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-ct-fr-readonly-error-1").textContent).toMatch(
+        /reference/i,
+      );
+    });
+    fireEvent.change(screen.getByTestId("developer-ct-fr-readonly-input-1"), {
+      target: { value: "sys_communityid = 10" },
+    });
+    fireEvent.click(screen.getByTestId("developer-ct-fr-readonly-add"));
+    fireEvent.change(screen.getByTestId("developer-ct-fr-readonly-input-2"), {
+      target: { value: "ext:Java/global/percussion/generic/sys_ToUpperCase" },
+    });
+    // Move the extension row above the community row, then remove the first row.
+    fireEvent.click(screen.getByTestId("developer-ct-fr-readonly-up-2"));
+    expect((screen.getByTestId("developer-ct-fr-readonly-input-1") as HTMLInputElement).value).toBe(
+      "ext:Java/global/percussion/generic/sys_ToUpperCase",
+    );
+    expect((screen.getByTestId("developer-ct-fr-readonly-input-2") as HTMLInputElement).value).toBe(
+      "sys_communityid = 10",
+    );
+    fireEvent.click(screen.getByTestId("developer-ct-fr-readonly-remove-0"));
+    expect((screen.getByTestId("developer-ct-fr-readonly-input-0") as HTMLInputElement).value).toBe(
+      "ext:Java/global/percussion/generic/sys_ToUpperCase",
+    );
+    fireEvent.click(screen.getByTestId("developer-ct-lock-save"));
+    await waitFor(() => {
+      expect(replaceContentTypeFieldRuleExpressions).toHaveBeenCalled();
+    });
+    const call = replaceContentTypeFieldRuleExpressions.mock.calls.at(-1);
+    expect(call?.[2].readOnlyRules).toHaveLength(2);
+    expect(call?.[2].readOnlyRules?.[0].type).toBe("extension");
+    expect(call?.[2].readOnlyRules?.[1].conditionals?.[0].variable).toBe("sys_communityid");
+    await waitFor(() => {
+      expect(unlockContentType).toHaveBeenCalledWith("percPage");
+    });
+    // Reload persistence: the saved order stays in the row editors.
+    expect((screen.getByTestId("developer-ct-fr-readonly-input-0") as HTMLInputElement).value).toBe(
+      "ext:Java/global/percussion/generic/sys_ToUpperCase",
+    );
+    expect((screen.getByTestId("developer-ct-fr-readonly-input-1") as HTMLInputElement).value).toBe(
+      "sys_communityid = 10",
+    );
+  });
+
+  it("clears a blank read-only row after saving a cleared list and on Cancel (#8210)", async () => {
+    getContentTypeDetail.mockResolvedValue(sampleWithField);
+    getContentTypeFieldRuleExpressions.mockResolvedValue({
+      fieldName: "sys_title",
+      validation: [],
+      visibility: [],
+      inputTranslation: [],
+      outputTranslation: [],
+      applyWhen: [],
+      applyWhenIfFieldEmpty: false,
+      readOnlyRules: [
+        {
+          type: "conditional",
+          conditionals: [{ variable: "sys_workflowid", operator: "=", value: "5" }],
+        },
+      ],
+    });
+    render(<ContentTypeDetailPanel idOrName="percPage" onBack={() => undefined} />);
+    await waitFor(() => {
+      expect((screen.getByTestId("developer-ct-lock-edit") as HTMLButtonElement).disabled).toBe(false);
+    });
+    fireEvent.click(screen.getByTestId("developer-ct-lock-edit"));
+    await waitFor(() => {
+      expect(
+        (screen.getByTestId("developer-ct-fr-readonly-input-0") as HTMLInputElement).disabled,
+      ).toBe(false);
+    });
+    fireEvent.change(screen.getByTestId("developer-ct-fr-readonly-input-0"), {
+      target: { value: "" },
+    });
+    fireEvent.click(screen.getByTestId("developer-ct-lock-save"));
+    await waitFor(() => {
+      expect(replaceContentTypeFieldRuleExpressions).toHaveBeenCalled();
+    });
+    const call = replaceContentTypeFieldRuleExpressions.mock.calls.at(-1);
+    expect(call?.[2].readOnlyRules).toEqual([]);
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-ct-fr-readonly-empty")).toBeTruthy();
+    });
+    expect(screen.queryByTestId("developer-ct-fr-readonly-input-0")).toBeNull();
+
+    await waitFor(() => {
+      expect((screen.getByTestId("developer-ct-lock-edit") as HTMLButtonElement).disabled).toBe(false);
+    });
+    fireEvent.click(screen.getByTestId("developer-ct-lock-edit"));
+    await waitFor(() => {
+      expect((screen.getByTestId("developer-ct-fr-readonly-add") as HTMLButtonElement).disabled).toBe(
+        false,
+      );
+    });
+    fireEvent.click(screen.getByTestId("developer-ct-fr-readonly-add"));
+    expect(screen.getByTestId("developer-ct-fr-readonly-input-0")).toBeTruthy();
+    fireEvent.click(screen.getByTestId("developer-ct-lock-cancel"));
+    await waitFor(() => {
+      expect(unlockContentType).toHaveBeenCalledWith("percPage");
+    });
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-ct-fr-readonly-empty")).toBeTruthy();
+    });
+    expect(screen.queryByTestId("developer-ct-fr-readonly-input-0")).toBeNull();
   });
 
   it("clears the held lock when field-rule PUT returns 409 (#3896)", async () => {
