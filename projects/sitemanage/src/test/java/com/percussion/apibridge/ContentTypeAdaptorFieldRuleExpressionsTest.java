@@ -18,6 +18,7 @@
 package com.percussion.apibridge;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -506,6 +507,56 @@ class ContentTypeAdaptorFieldRuleExpressionsTest {
   }
 
   @Test
+  void put_readOnlyRules_missingMapping_addsSparseMappingWithoutClobberingInheritedUi()
+      throws Exception {
+    stubHeldLock();
+    PSItemDefinition def = stubDefinitionWithoutMapping();
+    ContentTypeFieldRuleExpressions body = emptyBody();
+    ContentTypeFieldRule rule = new ContentTypeFieldRule();
+    rule.setType(ContentTypeFieldRule.TYPE_CONDITIONAL);
+    rule.setConditionals(
+        List.of(new ContentTypeFieldConditional("sys_workflowid", "=", "5")));
+    body.setReadOnlyRules(List.of(rule));
+
+    ContentTypeFieldRuleExpressions out =
+        adaptor.replaceFieldRuleExpressions(null, "311", "sys_title", body);
+
+    PSDisplayMapping mapping =
+        ContentTypeAdaptor.findDisplayMapping(
+            ContentTypeAdaptor.displayMapperOfStatic(def), "sys_title");
+    assertNotNull(mapping);
+    PSUISet ui = mapping.getUISet();
+    assertNotNull(ui);
+    assertNull(ui.getControl());
+    assertNull(ui.getLabel());
+    assertNull(ui.getErrorLabel());
+    int count = 0;
+    for (var it = ui.getReadOnlyRules(); it.hasNext(); it.next()) {
+      count++;
+    }
+    assertEquals(1, count);
+    assertEquals(1, out.getReadOnlyRules().size());
+    assertEquals(
+        "sys_workflowid", out.getReadOnlyRules().get(0).getConditionals().get(0).getVariable());
+  }
+
+  @Test
+  void put_emptyReadOnlyRules_missingMapping_isNoOp() throws Exception {
+    stubHeldLock();
+    PSItemDefinition def = stubDefinitionWithoutMapping();
+    ContentTypeFieldRuleExpressions body = emptyBody();
+    body.setReadOnlyRules(List.of());
+
+    ContentTypeFieldRuleExpressions out =
+        adaptor.replaceFieldRuleExpressions(null, "311", "sys_title", body);
+
+    assertNull(
+        ContentTypeAdaptor.findDisplayMapping(
+            ContentTypeAdaptor.displayMapperOfStatic(def), "sys_title"));
+    assertTrue(out.getReadOnlyRules().isEmpty());
+  }
+
+  @Test
   void put_readOnlyRules_rejectsReferenceAndInvalidOperator() throws Exception {
     stubHeldLock();
     stubDefinition();
@@ -763,7 +814,7 @@ class ContentTypeAdaptorFieldRuleExpressionsTest {
   private PSItemDefinition stubDefinitionWithoutMapping() throws Exception {
     stubDefinition();
     uiSet = null;
-    // Re-stub the definition so no display mapping is present for the field.
+    // Re-stub the definition with an empty display mapper (no mapping for sys_title).
     field = mock(PSField.class);
     when(field.getSubmitName()).thenReturn("sys_title");
     when(field.getValidationRules()).thenReturn(null);
@@ -772,13 +823,25 @@ class ContentTypeAdaptorFieldRuleExpressionsTest {
     when(field.getOutputTranslation()).thenReturn(null);
     PSFieldSet fieldSet = mock(PSFieldSet.class);
     when(fieldSet.findFieldByName("sys_title", false)).thenReturn(field);
+    when(fieldSet.getAll()).thenAnswer(inv -> List.of(field).iterator());
+    PSDisplayMapper emptyMapper = new PSDisplayMapper("percPage");
+    PSContentEditorMapper ceMapper = mock(PSContentEditorMapper.class);
+    when(ceMapper.getUIDefinition()).thenReturn(new PSUIDefinition(emptyMapper));
+    PSContentEditorPipe pipe = mock(PSContentEditorPipe.class);
+    when(pipe.getMapper()).thenReturn(ceMapper);
+    PSContentEditor editor = mock(PSContentEditor.class);
+    when(editor.getPipe()).thenReturn(pipe);
     PSItemDefinition def = mock(PSItemDefinition.class);
     when(def.getName()).thenReturn("percPage");
     when(def.getTypeId()).thenReturn(311);
     when(def.getFieldSet()).thenReturn(fieldSet);
     when(def.getComplexChildren()).thenReturn(List.of());
-    when(def.getContentEditor()).thenReturn(null);
+    when(def.getContentEditor()).thenReturn(editor);
     when(itemDefManager.getItemDef(eq(311L), eq(PSItemDefManager.COMMUNITY_ANY))).thenReturn(def);
+    when(designWs.loadContentTypes(anyList(), eq(false), eq(false), any(), any()))
+        .thenReturn(List.of(def));
+    when(designWs.loadContentTypes(anyList(), eq(true), eq(false), eq("test-session"), eq("Admin")))
+        .thenReturn(List.of(def));
     return def;
   }
 
