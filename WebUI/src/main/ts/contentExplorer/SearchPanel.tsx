@@ -52,6 +52,7 @@ import {
   createSearch as createSearchApi,
   deleteSearch as deleteSearchApi,
   executeSearch as executeSearchApi,
+  getSearchDetail as getSearchDetailApi,
   isValidSearchName,
   listExplorerSavedSearches,
   saveSearch as saveSearchApi,
@@ -121,6 +122,20 @@ export interface SearchPanelProps {
    * so the new row is runnable from the list.
    */
   createSavedSearch?: (body: SearchWriteBody) => Promise<SearchDef>;
+  /**
+   * Override for the saved-search criteria load
+   * (default: {@link getSearchDetailApi}). Hydrates the filter controls
+   * from {@code GET /services/searches/{idOrName}} when the operator
+   * selects "Edit criteria" (#8171).
+   */
+  getSearchDetail?: (idOrName: string) => Promise<SearchDef>;
+  /**
+   * Override for the saved-search criteria save
+   * (default: {@link saveSearchApi}). Persists the current filter drafts
+   * in place via {@code PUT /services/searches/{idOrName}}; the catalog
+   * name key is not renamed on PUT (#8171).
+   */
+  updateSavedSearch?: (idOrName: string, body: SearchWriteBody) => Promise<SearchDef>;
   /** Triggered when the user clicks "Open" on a result. */
   onOpen?: (result: PSItemProperties) => void;
   /** Triggered when the user clicks "Reveal in folder" on a result. */
@@ -559,6 +574,222 @@ export function useSavedSearchManage(opts: {
     closeManage,
     handleRenameSave: () => void handleRenameSave(),
     handleDeleteConfirm: () => void handleDeleteConfirm(),
+  };
+}
+
+/**
+ * Free-text query encoded in stored field rows (#8171): the save-as flow
+ * stores the ad-hoc query as a {@code sys_title} {@code like} row (see
+ * {@link buildSavedSearchFields}), so loading criteria back recovers the
+ * query from the first such row. Unknown rows are ignored, never thrown.
+ */
+export function queryFromSearchFields(
+  fields: SearchFieldSummary[] | undefined | null,
+): string {
+  if (!Array.isArray(fields)) {
+    return "";
+  }
+  for (const row of fields) {
+    if (
+      row != null &&
+      (row.fieldName ?? "").trim() === SEARCH_FIELD_TITLE &&
+      (row.operator ?? "").trim().toLowerCase() ===
+        SEARCH_SAVE_LIKE_OPERATOR.toLowerCase()
+    ) {
+      return (row.fieldValue ?? "").trim();
+    }
+  }
+  return "";
+}
+
+/**
+ * Structured drafts encoded in stored field rows (#8171): the save-as flow
+ * stores each non-blank advanced draft as an {@code equal} row keyed by the
+ * server item-field name (see {@link buildSavedSearchFields}), so loading
+ * criteria back repopulates the filter fieldset. Folder scope is not stored
+ * server-side and stays blank. Unknown rows are ignored, never thrown.
+ */
+export function advancedFromSearchFields(
+  fields: SearchFieldSummary[] | undefined | null,
+): SearchAdvancedCriteria {
+  const next: SearchAdvancedCriteria = { ...EMPTY_ADVANCED_CRITERIA };
+  if (!Array.isArray(fields)) {
+    return next;
+  }
+  for (const row of fields) {
+    if (row == null) {
+      continue;
+    }
+    if (
+      (row.operator ?? "").trim().toLowerCase() !==
+      SEARCH_SAVE_EQUAL_OPERATOR.toLowerCase()
+    ) {
+      continue;
+    }
+    const value = (row.fieldValue ?? "").trim();
+    if (!value) {
+      continue;
+    }
+    switch ((row.fieldName ?? "").trim()) {
+      case SEARCH_FIELD_CONTENT_TYPE:
+        next.contentType = value;
+        break;
+      case SEARCH_FIELD_WORKFLOW_STATE:
+        next.workflowState = value;
+        break;
+      case SEARCH_FIELD_AUTHOR:
+        next.author = value;
+        break;
+      case SEARCH_FIELD_CREATED_DATE:
+        next.createdDate = value;
+        break;
+      default:
+        break;
+    }
+  }
+  return next;
+}
+
+/** Edit-criteria / save-criteria stay disabled without a runnable selection (#8171). */
+export function isEditCriteriaDisabled(
+  editBusy: boolean,
+  selectedKey: string,
+  selectedDef: SearchDef | null | undefined,
+): boolean {
+  return (
+    editBusy || !selectedKey || isCustomViewSavedSearch(selectedDef)
+  );
+}
+
+/** Transport + state contract for the saved-search edit-criteria flow (#8171). */
+export interface SavedSearchEditCriteriaApi {
+  editBusy: boolean;
+  editError: string | null;
+  editNotice: string | null;
+  clearEditNotice: () => void;
+  handleEditLoad: () => void;
+  handleEditSave: () => void;
+}
+
+/**
+ * Saved-search criteria edit state machine (#8171 / parent #4530).
+ *
+ * <p>"Edit criteria" hydrates the filter controls from
+ * {@code GET /services/searches/{idOrName}} (free-text query + structured
+ * drafts); "Save criteria" persists the current drafts in place via
+ * {@code PUT /services/searches/{idOrName}} with the field rows rebuilt by
+ * {@link buildSavedSearchFields} (the catalog name key is not renamed on
+ * PUT) and reloads the picker catalog. Errors stay on the panel; 400/403/
+ * 404/409 keep the drafts and every catalog row because nothing is merged
+ * until the transport resolves. Read-only / system rows surface the
+ * server 403/409 message instead of a silent no-op.</p>
+ */
+export function useSavedSearchEditCriteria(opts: {
+  selectedKey: string;
+  selectedLabel: string;
+  draft: string;
+  advanced: SearchAdvancedCriteria;
+  setDraft: (draft: string) => void;
+  setAdvanced: (advanced: SearchAdvancedCriteria) => void;
+  getSearchDetail: (idOrName: string) => Promise<SearchDef>;
+  updateSavedSearch: (
+    idOrName: string,
+    body: SearchWriteBody,
+  ) => Promise<SearchDef>;
+  onCatalogReload: () => void;
+}): SavedSearchEditCriteriaApi {
+  const {
+    getSearchDetail,
+    updateSavedSearch,
+    onCatalogReload,
+  } = opts;
+  const [editBusy, setEditBusy] = useState(false);
+  const [editError, setEditError] = useState<string | null>(null);
+  const [editNotice, setEditNotice] = useState<string | null>(null);
+
+  // Latest drafts/label at fire time: the handlers are invoked from button
+  // clicks after edits, so they read through a ref-free options capture via
+  // functional state setters instead of stale closures.
+  const latestRef = useRef(opts);
+  latestRef.current = opts;
+
+  function clearEditNotice(): void {
+    setEditNotice(null);
+  }
+
+  async function handleEditLoad(): Promise<void> {
+    const { selectedKey: key, setDraft, setAdvanced } = latestRef.current;
+    if (!key || editBusy) return;
+    setEditBusy(true);
+    setEditError(null);
+    setEditNotice(null);
+    try {
+      const detail = await getSearchDetail(key);
+      setDraft(queryFromSearchFields(detail.fields));
+      setAdvanced(advancedFromSearchFields(detail.fields));
+      const label = ((detail.label || key) ?? "").trim() || key;
+      setEditNotice(
+        message(EXPLORER_MSG.SEARCH_SAVED_EDIT_LOADED).replace(
+          "{name}",
+          () => label,
+        ),
+      );
+    } catch (err: unknown) {
+      setEditError(
+        formatApiError(err, message(EXPLORER_MSG.SEARCH_SAVED_EDIT_LOAD_ERROR)),
+      );
+    } finally {
+      setEditBusy(false);
+    }
+  }
+
+  async function handleEditSave(): Promise<void> {
+    const {
+      selectedKey: key,
+      selectedLabel,
+      draft,
+      advanced,
+    } = latestRef.current;
+    if (!key || editBusy) return;
+    // Clear the previous outcome first: a stale "loaded" notice must not
+    // linger under a fresh error or satisfy a post-save visibility gate.
+    setEditNotice(null);
+    const fields = buildSavedSearchFields(draft, advanced);
+    if (fields.length === 0) {
+      setEditError(message(EXPLORER_MSG.SEARCH_SAVED_EDIT_NO_CRITERIA));
+      return;
+    }
+    setEditBusy(true);
+    setEditError(null);
+    try {
+      // Minimal PUT: omitted label/type/displayFormatId leave the stored
+      // values unchanged (REST updateSearch); fields replaces criteria.
+      // The catalog name key is not renamed on PUT.
+      await updateSavedSearch(key, { name: key, fields });
+      const label = (selectedLabel || key).trim() || key;
+      setEditNotice(
+        message(EXPLORER_MSG.SEARCH_SAVED_EDIT_SAVED).replace(
+          "{name}",
+          () => label,
+        ),
+      );
+      onCatalogReload();
+    } catch (err: unknown) {
+      setEditError(
+        formatApiError(err, message(EXPLORER_MSG.SEARCH_SAVED_EDIT_SAVE_ERROR)),
+      );
+    } finally {
+      setEditBusy(false);
+    }
+  }
+
+  return {
+    editBusy,
+    editError,
+    editNotice,
+    clearEditNotice,
+    handleEditLoad: () => void handleEditLoad(),
+    handleEditSave: () => void handleEditSave(),
   };
 }
 
@@ -1211,6 +1442,7 @@ function SavedSearchCatalogSection(props: {
   selectedDef: SearchDef | undefined;
   statusKind: Status["kind"];
   manage: SavedSearchManageApi;
+  edit: SavedSearchEditCriteriaApi;
   onSelectKey: (key: string) => void;
   onRun: () => void;
   onRetryCatalog: () => void;
@@ -1222,6 +1454,7 @@ function SavedSearchCatalogSection(props: {
     selectedDef,
     statusKind,
     manage,
+    edit,
     onSelectKey,
     onRun,
     onRetryCatalog,
@@ -1244,6 +1477,13 @@ function SavedSearchCatalogSection(props: {
         )}
         onRename={() => manage.openManage("rename")}
         onDelete={() => manage.openManage("delete")}
+        editDisabled={isEditCriteriaDisabled(
+          edit.editBusy,
+          selectedKey,
+          selectedDef,
+        )}
+        onEdit={edit.handleEditLoad}
+        onEditSave={edit.handleEditSave}
       />
       {manage.manageNotice ? (
         <p
@@ -1252,6 +1492,24 @@ function SavedSearchCatalogSection(props: {
           style={{ marginTop: 8, color: "#276749" }}
         >
           {manage.manageNotice}
+        </p>
+      ) : null}
+      {edit.editNotice ? (
+        <p
+          role="status"
+          data-testid="search-panel-saved-edit-notice"
+          style={{ marginTop: 8, color: "#276749" }}
+        >
+          {edit.editNotice}
+        </p>
+      ) : null}
+      {edit.editError ? (
+        <p
+          role="alert"
+          data-testid="search-panel-saved-edit-error"
+          style={{ color: "#a00", margin: "8px 0 0 0" }}
+        >
+          {edit.editError}
         </p>
       ) : null}
       <ManageSavedSearchDialog
@@ -1279,6 +1537,8 @@ export function SearchPanel(props: SearchPanelProps): React.JSX.Element {
     renameSavedSearch = defaultRenameSavedSearch,
     deleteSavedSearch = deleteSearchApi,
     createSavedSearch = createSearchApi,
+    getSearchDetail = getSearchDetailApi,
+    updateSavedSearch = saveSearchApi,
     onOpen,
     onReveal,
     selectedItemId,
@@ -1347,6 +1607,19 @@ export function SearchPanel(props: SearchPanelProps): React.JSX.Element {
     onCatalogReload: catalogApi.reloadCatalog,
   });
 
+  /** Saved-search criteria edit state machine (#8171). */
+  const edit = useSavedSearchEditCriteria({
+    selectedKey: selectedSaved,
+    selectedLabel: selectedSearchLabel(selectedDef),
+    draft,
+    advanced,
+    setDraft,
+    setAdvanced,
+    getSearchDetail,
+    updateSavedSearch,
+    onCatalogReload: catalogApi.reloadCatalog,
+  });
+
   /** Free-text + saved-search execution transport (#8145). */
   const execution = useSearchExecution({
     search,
@@ -1374,6 +1647,7 @@ export function SearchPanel(props: SearchPanelProps): React.JSX.Element {
   function handleSubmit(e: React.FormEvent<HTMLFormElement>): void {
     e.preventDefault();
     save.clearSaveNotice();
+    edit.clearEditNotice();
     void execution.runSearch(draft);
   }
 
@@ -1387,6 +1661,7 @@ export function SearchPanel(props: SearchPanelProps): React.JSX.Element {
       return;
     }
     save.clearSaveNotice();
+    edit.clearEditNotice();
     void execution.runSearch(draft);
   }
 
@@ -1469,6 +1744,7 @@ export function SearchPanel(props: SearchPanelProps): React.JSX.Element {
         selectedDef={selectedDef}
         statusKind={status.kind}
         manage={manage}
+        edit={edit}
         onSelectKey={setSelectedSaved}
         onRun={handleRunSaved}
         onRetryCatalog={catalogApi.reloadCatalog}
@@ -1601,6 +1877,10 @@ function SavedSearchPicker(props: {
   manageDisabled: boolean;
   onRename: () => void;
   onDelete: () => void;
+  /** Edit-criteria / save-criteria stay disabled without a runnable selection (#8171). */
+  editDisabled: boolean;
+  onEdit: () => void;
+  onEditSave: () => void;
 }): React.JSX.Element {
   const {
     catalog,
@@ -1614,6 +1894,9 @@ function SavedSearchPicker(props: {
     manageDisabled,
     onRename,
     onDelete,
+    editDisabled,
+    onEdit,
+    onEditSave,
   } = props;
 
   if (catalog.kind === "loading") {
@@ -1743,6 +2026,32 @@ function SavedSearchPicker(props: {
         }
       >
         {message(EXPLORER_MSG.SEARCH_SAVED_DELETE)}
+      </button>
+      <button
+        type="button"
+        data-testid="search-panel-saved-edit"
+        disabled={editDisabled}
+        onClick={onEdit}
+        title={
+          selectedIsCustom
+            ? message(EXPLORER_MSG.SEARCH_SAVED_CUSTOM_UNSUPPORTED)
+            : message(EXPLORER_MSG.SEARCH_SAVED_EDIT_TITLE)
+        }
+      >
+        {message(EXPLORER_MSG.SEARCH_SAVED_EDIT)}
+      </button>
+      <button
+        type="button"
+        data-testid="search-panel-saved-edit-save"
+        disabled={editDisabled}
+        onClick={onEditSave}
+        title={
+          selectedIsCustom
+            ? message(EXPLORER_MSG.SEARCH_SAVED_CUSTOM_UNSUPPORTED)
+            : message(EXPLORER_MSG.SEARCH_SAVED_EDIT_SAVE_TITLE)
+        }
+      >
+        {message(EXPLORER_MSG.SEARCH_SAVED_EDIT_SAVE)}
       </button>
     </div>
   );

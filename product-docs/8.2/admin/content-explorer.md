@@ -1451,6 +1451,18 @@ When the panel is open you can:
    the dialog — they are not success and no row is lost or dropped. Custom URL
    **views** cannot be renamed or deleted from this list (their buttons stay
    disabled); manage them from the Views tree instead.
+   With a standard or user search selected, **Edit criteria** loads that
+   search's stored criteria back into the query input and the **Search
+   filters** fieldset (`GET /services/searches/{idOrName}`). Change the
+   query or the filters, then choose **Save criteria** to persist the edits
+   in place (`PUT /services/searches/{idOrName}` with the same name key —
+   renaming stays label-only via **Rename saved search**). Success names the
+   row and reloads the picker so the edited search runs from the list; HTTP
+   **400**, **403**, **404**, or **409** stays on the panel with the drafts
+   and every row intact. Read-only or system searches report the server's
+   refusal (for example 403/409) instead of silently doing nothing. Custom
+   URL **views** cannot load or save criteria here (their buttons stay
+   disabled).
 5. Narrow a free-text search with the **Search filters** fieldset (folder scope,
    content type, workflow state, author, created date). Drafts stay local until
    **Search**; a typed folder scope overrides the current folder, a blank scope

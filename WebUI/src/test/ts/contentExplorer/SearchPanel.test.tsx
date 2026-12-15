@@ -23,10 +23,13 @@ import type {
 import type { SearchDef } from "../../../main/ts/api/developer/types";
 import {
   SearchPanel,
+  advancedFromSearchFields,
   buildAdvancedSearchFields,
   buildSavedSearchFields,
   deleteCatalogRow,
   EMPTY_ADVANCED_CRITERIA,
+  isEditCriteriaDisabled,
+  queryFromSearchFields,
   renameCatalogRow,
   SEARCH_FIELD_AUTHOR,
   SEARCH_FIELD_CONTENT_TYPE,
@@ -1344,6 +1347,323 @@ describe("SearchPanel", () => {
       expect(
         screen.getByTestId("search-panel-saved-manage-dialog"),
       ).toBeTruthy();
+    });
+  });
+
+  describe("saved-search edit criteria (#8171)", () => {
+    const EDITABLE: SearchDef[] = [
+      { name: "My Pages", label: "My Pages", userSearch: true },
+      { name: "All Content", label: "All Content", standardSearch: true },
+    ];
+
+    function readyEditable() {
+      return vi.fn().mockResolvedValue(EDITABLE);
+    }
+
+    async function selectEditableRow(value = "My Pages") {
+      await waitFor(() => {
+        expect(screen.getByTestId("search-panel-saved-select")).toBeTruthy();
+      },
+        { timeout: SEARCH_PANEL_ROUND_TRIP_TIMEOUT },
+      );
+      fireEvent.change(screen.getByTestId("search-panel-saved-select"), {
+        target: { value },
+      });
+    }
+
+    it("field-row mappers round-trip the save-as encoding and ignore unknown rows", () => {
+      const fields = buildSavedSearchFields("Welcome", {
+        ...EMPTY_ADVANCED_CRITERIA,
+        contentType: "percPage",
+        workflowState: "Live",
+        author: "alice",
+      });
+      expect(queryFromSearchFields(fields)).toBe("Welcome");
+      expect(advancedFromSearchFields(fields)).toMatchObject({
+        folderScope: "",
+        contentType: "percPage",
+        workflowState: "Live",
+        author: "alice",
+        createdDate: "",
+      });
+      // Unknown field names and non-equal operators never hydrate drafts.
+      expect(
+        advancedFromSearchFields([
+          {
+            fieldName: "sys_somethingelse",
+            operator: "equal",
+            fieldValue: "x",
+          },
+          {
+            fieldName: "sys_title",
+            operator: "equal",
+            fieldValue: "not-a-query",
+          },
+          {
+            fieldName: SEARCH_FIELD_CONTENT_TYPE,
+            operator: "like",
+            fieldValue: "percPage",
+          },
+        ]),
+      ).toEqual(EMPTY_ADVANCED_CRITERIA);
+      expect(queryFromSearchFields(undefined)).toBe("");
+      expect(advancedFromSearchFields(null)).toEqual(EMPTY_ADVANCED_CRITERIA);
+    });
+
+    it("isEditCriteriaDisabled gates on busy, selection, and custom views", () => {
+      expect(isEditCriteriaDisabled(false, "My Pages", EDITABLE[0])).toBe(false);
+      expect(isEditCriteriaDisabled(true, "My Pages", EDITABLE[0])).toBe(true);
+      expect(isEditCriteriaDisabled(false, "", EDITABLE[0])).toBe(true);
+      expect(
+        isEditCriteriaDisabled(false, "Custom URL", {
+          name: "Custom URL",
+          customSearch: true,
+          type: "view",
+        }),
+      ).toBe(true);
+    });
+
+    it("Edit criteria hydrates the query input and filter fieldset from GET detail", { timeout: SEARCH_PANEL_TEST_TIMEOUT }, async () => {
+      const getSearchDetail = vi.fn().mockResolvedValue({
+        name: "My Pages",
+        label: "My Pages",
+        type: "StandardSearch",
+        fields: buildSavedSearchFields("Welcome", {
+          ...EMPTY_ADVANCED_CRITERIA,
+          contentType: "percPage",
+          workflowState: "Live",
+        }),
+      } as SearchDef);
+      render(
+        <SearchPanel
+          listSavedSearches={readyEditable()}
+          getSearchDetail={getSearchDetail}
+          updateSavedSearch={vi.fn()}
+        />,
+      );
+      await selectEditableRow();
+      fireEvent.click(screen.getByTestId("search-panel-saved-edit"));
+      await waitFor(() => {
+        expect(getSearchDetail).toHaveBeenCalledTimes(1);
+      },
+        { timeout: SEARCH_PANEL_ROUND_TRIP_TIMEOUT },
+      );
+      expect(getSearchDetail.mock.calls[0]?.[0]).toBe("My Pages");
+      await waitFor(() => {
+        expect(
+          screen.getByTestId("search-panel-saved-edit-notice"),
+        ).toHaveTextContent(/loaded/i);
+      },
+        { timeout: SEARCH_PANEL_ROUND_TRIP_TIMEOUT },
+      );
+      expect(
+        (screen.getByTestId("search-panel-input") as HTMLInputElement).value,
+      ).toBe("Welcome");
+      expect(
+        (screen.getByTestId("search-panel-filter-content-type") as HTMLInputElement).value,
+      ).toBe("percPage");
+      expect(
+        (screen.getByTestId("search-panel-filter-workflow-state") as HTMLInputElement).value,
+      ).toBe("Live");
+    });
+
+    it("Edit criteria surfaces a GET failure and leaves drafts untouched", { timeout: SEARCH_PANEL_TEST_TIMEOUT }, async () => {
+      const getSearchDetail = vi.fn().mockRejectedValue(new Error("boom 404"));
+      render(
+        <SearchPanel
+          listSavedSearches={readyEditable()}
+          getSearchDetail={getSearchDetail}
+          updateSavedSearch={vi.fn()}
+        />,
+      );
+      await selectEditableRow();
+      fireEvent.click(screen.getByTestId("search-panel-saved-edit"));
+      await waitFor(() => {
+        expect(
+          screen.getByTestId("search-panel-saved-edit-error"),
+        ).toBeTruthy();
+      },
+        { timeout: SEARCH_PANEL_ROUND_TRIP_TIMEOUT },
+      );
+      expect(
+        (screen.getByTestId("search-panel-input") as HTMLInputElement).value,
+      ).toBe("");
+      expect(
+        screen.queryByTestId("search-panel-saved-edit-notice"),
+      ).toBeNull();
+    });
+
+    it("Save criteria PUTs rebuilt fields and reloads the catalog", { timeout: SEARCH_PANEL_TEST_TIMEOUT }, async () => {
+      const getSearchDetail = vi.fn().mockResolvedValue({
+        name: "My Pages",
+        label: "My Pages",
+        type: "StandardSearch",
+        fields: buildSavedSearchFields("Welcome", EMPTY_ADVANCED_CRITERIA),
+      } as SearchDef);
+      const updateSavedSearch = vi.fn().mockResolvedValue({
+        name: "My Pages",
+        label: "My Pages",
+      } as SearchDef);
+      const listSavedSearches = readyEditable();
+      render(
+        <SearchPanel
+          listSavedSearches={listSavedSearches}
+          getSearchDetail={getSearchDetail}
+          updateSavedSearch={updateSavedSearch}
+        />,
+      );
+      await selectEditableRow();
+      // Load stored criteria, then narrow the content-type draft.
+      fireEvent.click(screen.getByTestId("search-panel-saved-edit"));
+      await waitFor(() => {
+        expect(
+          screen.getByTestId("search-panel-saved-edit-notice"),
+        ).toHaveTextContent(/loaded/i);
+      },
+        { timeout: SEARCH_PANEL_ROUND_TRIP_TIMEOUT },
+      );
+      fireEvent.change(screen.getByTestId("search-panel-filter-content-type"), {
+        target: { value: "percPage" },
+      });
+      fireEvent.click(screen.getByTestId("search-panel-saved-edit-save"));
+      await waitFor(() => {
+        expect(updateSavedSearch).toHaveBeenCalledTimes(1);
+      },
+        { timeout: SEARCH_PANEL_ROUND_TRIP_TIMEOUT },
+      );
+      // PUT targets the catalog key with the rebuilt field rows; the key
+      // itself is never renamed on PUT.
+      expect(updateSavedSearch.mock.calls[0]?.[0]).toBe("My Pages");
+      const body = updateSavedSearch.mock.calls[0]?.[1] as {
+        name: string;
+        fields: { fieldName?: string; fieldValue?: string }[];
+      };
+      expect(body.name).toBe("My Pages");
+      expect(body.fields.map((f) => f.fieldName)).toEqual([
+        SEARCH_FIELD_TITLE,
+        SEARCH_FIELD_CONTENT_TYPE,
+      ]);
+      expect(
+        body.fields.find((f) => f.fieldName === SEARCH_FIELD_TITLE)?.fieldValue,
+      ).toBe("Welcome");
+      await waitFor(() => {
+        expect(
+          screen.getByTestId("search-panel-saved-edit-notice"),
+        ).toHaveTextContent(/updated/i);
+      },
+        { timeout: SEARCH_PANEL_ROUND_TRIP_TIMEOUT },
+      );
+      // Catalog reloads so the picker reflects the stored row.
+      await waitFor(() => {
+        expect(listSavedSearches.mock.calls.length).toBeGreaterThan(1);
+      },
+        { timeout: SEARCH_PANEL_ROUND_TRIP_TIMEOUT },
+      );
+    });
+
+    it("Save criteria with blank drafts refuses before PUT", { timeout: SEARCH_PANEL_TEST_TIMEOUT }, async () => {
+      const updateSavedSearch = vi.fn();
+      render(
+        <SearchPanel
+          listSavedSearches={readyEditable()}
+          getSearchDetail={vi.fn()}
+          updateSavedSearch={updateSavedSearch}
+        />,
+      );
+      await selectEditableRow();
+      fireEvent.click(screen.getByTestId("search-panel-saved-edit-save"));
+      await waitFor(() => {
+        expect(
+          screen.getByTestId("search-panel-saved-edit-error"),
+        ).toHaveTextContent(/before saving/i);
+      },
+        { timeout: SEARCH_PANEL_ROUND_TRIP_TIMEOUT },
+      );
+      expect(updateSavedSearch).not.toHaveBeenCalled();
+    });
+
+    it("Save criteria surfaces a 409 conflict and keeps drafts + rows", { timeout: SEARCH_PANEL_TEST_TIMEOUT }, async () => {
+      const getSearchDetail = vi.fn().mockResolvedValue({
+        name: "My Pages",
+        label: "My Pages",
+        type: "StandardSearch",
+        fields: buildSavedSearchFields("Welcome", EMPTY_ADVANCED_CRITERIA),
+      } as SearchDef);
+      const conflict = Object.assign(new Error("Design lock conflict"), {
+        status: 409,
+      });
+      const updateSavedSearch = vi.fn().mockRejectedValue(conflict);
+      const listSavedSearches = readyEditable();
+      render(
+        <SearchPanel
+          listSavedSearches={listSavedSearches}
+          getSearchDetail={getSearchDetail}
+          updateSavedSearch={updateSavedSearch}
+        />,
+      );
+      await selectEditableRow();
+      fireEvent.click(screen.getByTestId("search-panel-saved-edit"));
+      await waitFor(() => {
+        expect(
+          screen.getByTestId("search-panel-saved-edit-notice"),
+        ).toHaveTextContent(/loaded/i);
+      },
+        { timeout: SEARCH_PANEL_ROUND_TRIP_TIMEOUT },
+      );
+      fireEvent.click(screen.getByTestId("search-panel-saved-edit-save"));
+      await waitFor(() => {
+        expect(
+          screen.getByTestId("search-panel-saved-edit-error"),
+        ).toBeTruthy();
+      },
+        { timeout: SEARCH_PANEL_ROUND_TRIP_TIMEOUT },
+      );
+      // The stale "loaded" notice clears when the save fails (#8171).
+      expect(
+        screen.queryByTestId("search-panel-saved-edit-notice"),
+      ).toBeNull();
+      // Drafts stay so nothing is lost; both catalog rows remain listed.
+      expect(
+        (screen.getByTestId("search-panel-input") as HTMLInputElement).value,
+      ).toBe("Welcome");
+      const select = screen.getByTestId(
+        "search-panel-saved-select",
+      ) as HTMLSelectElement;
+      expect(
+        Array.from(select.options).map((o) => o.value),
+      ).toEqual(expect.arrayContaining(["My Pages", "All Content"]));
+      expect(listSavedSearches.mock.calls.length).toBe(1);
+    });
+
+    it("edit buttons stay disabled for custom URL views", { timeout: SEARCH_PANEL_TEST_TIMEOUT }, async () => {
+      render(
+        <SearchPanel
+          listSavedSearches={vi.fn().mockResolvedValue([
+            {
+              name: "Custom URL",
+              label: "Custom URL",
+              customSearch: true,
+              type: "view",
+            },
+          ] as SearchDef[])}
+          getSearchDetail={vi.fn()}
+          updateSavedSearch={vi.fn()}
+        />,
+      );
+      await waitFor(() => {
+        expect(screen.getByTestId("search-panel-saved-select")).toBeTruthy();
+      },
+        { timeout: SEARCH_PANEL_ROUND_TRIP_TIMEOUT },
+      );
+      fireEvent.change(screen.getByTestId("search-panel-saved-select"), {
+        target: { value: "Custom URL" },
+      });
+      expect(
+        (screen.getByTestId("search-panel-saved-edit") as HTMLButtonElement).disabled,
+      ).toBe(true);
+      expect(
+        (screen.getByTestId("search-panel-saved-edit-save") as HTMLButtonElement).disabled,
+      ).toBe(true);
     });
   });
 
