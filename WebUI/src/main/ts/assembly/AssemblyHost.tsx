@@ -132,6 +132,7 @@ import {
   restoreOverlayValues,
   scalarOverlayFields,
   type OverlayField,
+  type OverlayFieldEdit,
 } from "./overlayFields";
 import type { AssemblySlotContext } from "./slotContext";
 import { SlotChangeDialog } from "./SlotChangeDialog";
@@ -295,6 +296,255 @@ export function snapshotFieldBaseline(
     }
   }
   return next;
+}
+
+/** Validation buckets gathered before an overlay field save. */
+export interface FieldValidationSnapshot {
+  blankRequiredText: string[];
+  blankRequiredLinks: string[];
+  blankRequiredHtml: string[];
+  blankRequiredNumbers: string[];
+  blankRequiredDates: string[];
+  blankRequiredDatetimes: string[];
+  blankRequiredKeywords: string[];
+  requiredBlank: boolean;
+  badNumbers: string[];
+  badDates: string[];
+  badDatetimes: string[];
+  badYesNo: string[];
+  nulText: string[];
+  nulLongText: string[];
+  nulHtml: string[];
+  nulLink: string[];
+  nulKeyword: string[];
+  hasErrors: boolean;
+}
+
+/** Overlay edits from the preview document and field bar that match a known field. */
+export function collectVisibleFieldEdits(
+  doc: ParentNode | null,
+  bar: ParentNode | null,
+  ownerId: string,
+  fields: readonly OverlayField[],
+): OverlayFieldEdit[] {
+  const iframeEdits = doc != null ? readOverlayEdits(doc, ownerId) : [];
+  const barEdits = bar != null ? readOverlayEdits(bar, ownerId) : [];
+  const allowed = new Set(fields.map((field) => field.name));
+  return [...iframeEdits, ...barEdits].filter((edit) => allowed.has(edit.name));
+}
+
+/** Run every overlay field gate against the visible edits and current baseline. */
+export function validateFieldEdits(
+  fields: readonly OverlayField[],
+  visibleEdits: readonly OverlayFieldEdit[],
+  baseline: ReadonlyMap<string, string>,
+): FieldValidationSnapshot {
+  const blankRequiredText = blankRequiredTextFieldNames(fields, visibleEdits);
+  const blankRequiredLinks = blankRequiredLinkFieldNames(fields, visibleEdits);
+  const blankRequiredHtml = blankRequiredHtmlFieldNames(fields, visibleEdits);
+  const blankRequiredNumbers = blankRequiredNumberFieldNames(fields, visibleEdits);
+  const blankRequiredDates = blankRequiredDateFieldNames(fields, visibleEdits);
+  const blankRequiredDatetimes = blankRequiredDatetimeFieldNames(
+    fields,
+    visibleEdits,
+  );
+  const blankRequiredKeywords = blankRequiredKeywordFieldNames(
+    fields,
+    visibleEdits,
+  );
+  const nulText = nulSingleLineTextFieldNames(fields, visibleEdits);
+  const nulLongText = nulLongTextFieldNames(fields, visibleEdits);
+  const nulHtml = nulHtmlFieldNames(fields, visibleEdits);
+  const nulLink = nulLinkFieldNames(fields, visibleEdits);
+  const nulKeyword = nulKeywordFieldNames(fields, visibleEdits);
+  const badNumbers = invalidChangedNumberFieldNames(
+    fields,
+    visibleEdits,
+    baseline,
+  );
+  const badDates = invalidChangedDateFieldNames(fields, visibleEdits, baseline);
+  const badDatetimes = invalidChangedDatetimeFieldNames(
+    fields,
+    visibleEdits,
+    baseline,
+  );
+  const badYesNo = invalidChangedYesNoFieldNames(fields, visibleEdits, baseline);
+  const requiredLists = [
+    blankRequiredText,
+    blankRequiredLinks,
+    blankRequiredHtml,
+    blankRequiredNumbers,
+    blankRequiredDates,
+    blankRequiredDatetimes,
+    blankRequiredKeywords,
+  ];
+  const requiredBlank = requiredLists.some((names) => names.length > 0);
+  const hasErrors = [
+    ...requiredLists,
+    nulText,
+    nulLongText,
+    nulHtml,
+    nulLink,
+    nulKeyword,
+    badNumbers,
+    badDates,
+    badDatetimes,
+    badYesNo,
+  ].some((names) => names.length > 0);
+  return {
+    blankRequiredText,
+    blankRequiredLinks,
+    blankRequiredHtml,
+    blankRequiredNumbers,
+    blankRequiredDates,
+    blankRequiredDatetimes,
+    blankRequiredKeywords,
+    requiredBlank,
+    badNumbers,
+    badDates,
+    badDatetimes,
+    badYesNo,
+    nulText,
+    nulLongText,
+    nulHtml,
+    nulLink,
+    nulKeyword,
+    hasErrors,
+  };
+}
+
+interface FieldErrorTexts {
+  required: string;
+  number: string;
+  decimal: string;
+  date: string;
+  datetime: string;
+  yesNo: string;
+  textNul: string;
+  longTextNul: string;
+  htmlNul: string;
+  linkNul: string;
+  keywordNul: string;
+}
+
+function fieldErrorTexts(): FieldErrorTexts {
+  return {
+    required: message(ASSEMBLY_MSG.FIELD_REQUIRED),
+    number: message(ASSEMBLY_MSG.FIELD_NUMBER),
+    decimal: message(ASSEMBLY_MSG.FIELD_DECIMAL),
+    date: message(ASSEMBLY_MSG.FIELD_DATE),
+    datetime: message(ASSEMBLY_MSG.FIELD_DATETIME),
+    yesNo: message(ASSEMBLY_MSG.FIELD_YESNO),
+    textNul: message(ASSEMBLY_MSG.FIELD_TEXT_NUL),
+    longTextNul: message(ASSEMBLY_MSG.FIELD_LONGTEXT_NUL),
+    htmlNul: message(ASSEMBLY_MSG.FIELD_HTML_NUL),
+    linkNul: message(ASSEMBLY_MSG.FIELD_LINK_NUL),
+    keywordNul: message(ASSEMBLY_MSG.FIELD_KEYWORD_NUL),
+  };
+}
+
+function assignFieldErrors(
+  errors: Record<string, string>,
+  names: readonly string[],
+  text: string,
+): void {
+  for (const name of names) {
+    errors[name] = text;
+  }
+}
+
+/** Per-field error copy for every gate that refused the save. */
+export function buildFieldSaveErrors(
+  fields: readonly OverlayField[],
+  validation: FieldValidationSnapshot,
+): Record<string, string> {
+  const texts = fieldErrorTexts();
+  const errors: Record<string, string> = {};
+  assignFieldErrors(errors, validation.blankRequiredText, texts.required);
+  assignFieldErrors(errors, validation.blankRequiredLinks, texts.required);
+  assignFieldErrors(errors, validation.blankRequiredHtml, texts.required);
+  assignFieldErrors(errors, validation.blankRequiredNumbers, texts.required);
+  assignFieldErrors(errors, validation.blankRequiredDates, texts.required);
+  assignFieldErrors(errors, validation.blankRequiredDatetimes, texts.required);
+  assignFieldErrors(errors, validation.blankRequiredKeywords, texts.required);
+  for (const name of validation.badNumbers) {
+    const row = fields.find((field) => field.name === name);
+    errors[name] = row?.numericFloat === true ? texts.decimal : texts.number;
+  }
+  assignFieldErrors(errors, validation.badDates, texts.date);
+  assignFieldErrors(errors, validation.badDatetimes, texts.datetime);
+  assignFieldErrors(errors, validation.badYesNo, texts.yesNo);
+  assignFieldErrors(errors, validation.nulText, texts.textNul);
+  assignFieldErrors(errors, validation.nulLongText, texts.longTextNul);
+  assignFieldErrors(errors, validation.nulHtml, texts.htmlNul);
+  assignFieldErrors(errors, validation.nulLink, texts.linkNul);
+  assignFieldErrors(errors, validation.nulKeyword, texts.keywordNul);
+  return errors;
+}
+
+/** The alert notice shown for the first failing gate in priority order. */
+export function pickFieldSaveNotice(
+  fields: readonly OverlayField[],
+  validation: FieldValidationSnapshot,
+): string {
+  const texts = fieldErrorTexts();
+  if (validation.requiredBlank) {
+    return texts.required;
+  }
+  if (validation.badNumbers.length > 0) {
+    const allFloat = validation.badNumbers.every(
+      (name) =>
+        fields.find((field) => field.name === name)?.numericFloat === true,
+    );
+    return allFloat ? texts.decimal : texts.number;
+  }
+  if (validation.badDates.length > 0) {
+    return texts.date;
+  }
+  if (validation.badDatetimes.length > 0) {
+    return texts.datetime;
+  }
+  if (validation.badYesNo.length > 0) {
+    return texts.yesNo;
+  }
+  if (validation.nulText.length > 0) {
+    return texts.textNul;
+  }
+  if (validation.nulLongText.length > 0) {
+    return texts.longTextNul;
+  }
+  if (validation.nulHtml.length > 0) {
+    return texts.htmlNul;
+  }
+  if (validation.nulLink.length > 0) {
+    return texts.linkNul;
+  }
+  return texts.keywordNul;
+}
+
+/** Put refused number/date/datetime/yes-no controls back to their saved values. */
+export function restoreRefusedFieldEdits(
+  doc: ParentNode | null,
+  bar: ParentNode | null,
+  fields: readonly OverlayField[],
+  validation: FieldValidationSnapshot,
+): void {
+  const refused = fields.filter(
+    (field) =>
+      validation.badNumbers.includes(field.name) ||
+      validation.badDates.includes(field.name) ||
+      validation.badDatetimes.includes(field.name) ||
+      validation.badYesNo.includes(field.name),
+  );
+  if (refused.length === 0) {
+    return;
+  }
+  if (doc != null) {
+    restoreOverlayValues(doc, refused);
+  }
+  if (bar != null) {
+    restoreOverlayValues(bar, refused);
+  }
 }
 
 export function AssemblyHost({
@@ -1097,188 +1347,25 @@ export function AssemblyHost({
     setFieldNoticeRole("status");
     const ownerId = String(contentId);
     const doc = getPreviewDocument(frameRef.current);
-    const iframeEdits = doc != null ? readOverlayEdits(doc, ownerId) : [];
     const bar = fieldBarNode();
-    const barEdits = bar != null ? readOverlayEdits(bar, ownerId) : [];
-    const allowed = new Set(overlayFields.map((field) => field.name));
-    const visibleEdits = [...iframeEdits, ...barEdits].filter((edit) =>
-      allowed.has(edit.name),
-    );
-    const blankRequired = blankRequiredTextFieldNames(overlayFields, visibleEdits);
-    const nulText = nulSingleLineTextFieldNames(overlayFields, visibleEdits);
-    const nulLongText = nulLongTextFieldNames(overlayFields, visibleEdits);
-    const nulHtml = nulHtmlFieldNames(overlayFields, visibleEdits);
-    const nulLink = nulLinkFieldNames(overlayFields, visibleEdits);
-    const nulKeyword = nulKeywordFieldNames(overlayFields, visibleEdits);
-    const blankRequiredLinks = blankRequiredLinkFieldNames(
+    const visibleEdits = collectVisibleFieldEdits(
+      doc,
+      bar,
+      ownerId,
       overlayFields,
-      visibleEdits,
     );
-    const blankRequiredHtml = blankRequiredHtmlFieldNames(
-      overlayFields,
-      visibleEdits,
-    );
-    const blankRequiredNumbers = blankRequiredNumberFieldNames(
-      overlayFields,
-      visibleEdits,
-    );
-    const blankRequiredDates = blankRequiredDateFieldNames(
-      overlayFields,
-      visibleEdits,
-    );
-    const blankRequiredDatetimes = blankRequiredDatetimeFieldNames(
-      overlayFields,
-      visibleEdits,
-    );
-    const blankRequiredKeywords = blankRequiredKeywordFieldNames(
-      overlayFields,
-      visibleEdits,
-    );
-    const badNumbers = invalidChangedNumberFieldNames(
+    const validation = validateFieldEdits(
       overlayFields,
       visibleEdits,
       fieldBaselineRef.current,
     );
-    const badDates = invalidChangedDateFieldNames(
-      overlayFields,
-      visibleEdits,
-      fieldBaselineRef.current,
-    );
-    const badDatetimes = invalidChangedDatetimeFieldNames(
-      overlayFields,
-      visibleEdits,
-      fieldBaselineRef.current,
-    );
-    const badYesNo = invalidChangedYesNoFieldNames(
-      overlayFields,
-      visibleEdits,
-      fieldBaselineRef.current,
-    );
-    const requiredBlank =
-      blankRequired.length > 0 ||
-      blankRequiredLinks.length > 0 ||
-      blankRequiredHtml.length > 0 ||
-      blankRequiredNumbers.length > 0 ||
-      blankRequiredDates.length > 0 ||
-      blankRequiredDatetimes.length > 0 ||
-      blankRequiredKeywords.length > 0;
-    if (
-      requiredBlank ||
-      badNumbers.length > 0 ||
-      badDates.length > 0 ||
-      badDatetimes.length > 0 ||
-      badYesNo.length > 0 ||
-      nulText.length > 0 ||
-      nulLongText.length > 0 ||
-      nulHtml.length > 0 ||
-      nulLink.length > 0 ||
-      nulKeyword.length > 0
-    ) {
-      const requiredText = message(ASSEMBLY_MSG.FIELD_REQUIRED);
-      const numberText = message(ASSEMBLY_MSG.FIELD_NUMBER);
-      const dateText = message(ASSEMBLY_MSG.FIELD_DATE);
-      const datetimeText = message(ASSEMBLY_MSG.FIELD_DATETIME);
-      const yesNoText = message(ASSEMBLY_MSG.FIELD_YESNO);
-      const textNul = message(ASSEMBLY_MSG.FIELD_TEXT_NUL);
-      const longTextNul = message(ASSEMBLY_MSG.FIELD_LONGTEXT_NUL);
-      const htmlNul = message(ASSEMBLY_MSG.FIELD_HTML_NUL);
-      const linkNul = message(ASSEMBLY_MSG.FIELD_LINK_NUL);
-      const keywordNul = message(ASSEMBLY_MSG.FIELD_KEYWORD_NUL);
-      const errors: Record<string, string> = {};
-      for (const name of blankRequired) {
-        errors[name] = requiredText;
-      }
-      for (const name of blankRequiredLinks) {
-        errors[name] = requiredText;
-      }
-      for (const name of blankRequiredHtml) {
-        errors[name] = requiredText;
-      }
-      for (const name of blankRequiredNumbers) {
-        errors[name] = requiredText;
-      }
-      for (const name of blankRequiredDates) {
-        errors[name] = requiredText;
-      }
-      for (const name of blankRequiredDatetimes) {
-        errors[name] = requiredText;
-      }
-      for (const name of blankRequiredKeywords) {
-        errors[name] = requiredText;
-      }
-      const decimalText = message(ASSEMBLY_MSG.FIELD_DECIMAL);
-      for (const name of badNumbers) {
-        const row = overlayFields.find((field) => field.name === name);
-        errors[name] = row?.numericFloat === true ? decimalText : numberText;
-      }
-      for (const name of badDates) {
-        errors[name] = dateText;
-      }
-      for (const name of badDatetimes) {
-        errors[name] = datetimeText;
-      }
-      for (const name of badYesNo) {
-        errors[name] = yesNoText;
-      }
-      for (const name of nulText) {
-        errors[name] = textNul;
-      }
-      for (const name of nulLongText) {
-        errors[name] = longTextNul;
-      }
-      for (const name of nulHtml) {
-        errors[name] = htmlNul;
-      }
-      for (const name of nulLink) {
-        errors[name] = linkNul;
-      }
-      for (const name of nulKeyword) {
-        errors[name] = keywordNul;
-      }
-      const refused = overlayFields.filter(
-        (field) =>
-          badNumbers.includes(field.name) ||
-          badDates.includes(field.name) ||
-          badDatetimes.includes(field.name) ||
-          badYesNo.includes(field.name),
-      );
-      if (refused.length > 0) {
-        if (doc != null) {
-          restoreOverlayValues(doc, refused);
-        }
-        if (bar != null) {
-          restoreOverlayValues(bar, refused);
-        }
-      }
+    if (validation.hasErrors) {
+      const errors = buildFieldSaveErrors(overlayFields, validation);
+      restoreRefusedFieldEdits(doc, bar, overlayFields, validation);
       setFieldErrors(errors);
       markAssemblyFieldErrors(doc, errors);
       markAssemblyFieldErrors(bar, errors);
-      setFieldNotice(
-        requiredBlank
-          ? requiredText
-          : badNumbers.length > 0
-            ? badNumbers.every(
-                (name) =>
-                  overlayFields.find((field) => field.name === name)?.numericFloat === true,
-              )
-              ? message(ASSEMBLY_MSG.FIELD_DECIMAL)
-              : numberText
-            : badDates.length > 0
-              ? dateText
-              : badDatetimes.length > 0
-                ? datetimeText
-                : badYesNo.length > 0
-                  ? yesNoText
-                : nulText.length > 0
-                  ? textNul
-                  : nulLongText.length > 0
-                    ? longTextNul
-                    : nulHtml.length > 0
-                      ? htmlNul
-                      : nulLink.length > 0
-                        ? linkNul
-                        : keywordNul,
-      );
+      setFieldNotice(pickFieldSaveNotice(overlayFields, validation));
       setFieldNoticeRole("alert");
       return;
     }
