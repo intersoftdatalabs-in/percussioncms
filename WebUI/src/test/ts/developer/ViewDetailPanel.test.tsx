@@ -688,10 +688,13 @@ describe("ViewDetailPanel", () => {
     fireEvent.change(screen.getByTestId("developer-vw-fulltext"), {
       target: { value: "foo bar" },
     });
+    // Click before setting the folder path: with a folder path set the box
+    // renders checked (runtime defaults recurse=true), so a later click would
+    // toggle it off instead of persisting an explicit true.
+    fireEvent.click(screen.getByTestId("developer-vw-include-subfolders"));
     fireEvent.change(screen.getByTestId("developer-vw-folder-path"), {
       target: { value: "//Sites/Default" },
     });
-    fireEvent.click(screen.getByTestId("developer-vw-include-subfolders"));
 
     fireEvent.click(screen.getByTestId("developer-vw-lock-save"));
     await waitFor(() => {

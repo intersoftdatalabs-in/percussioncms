@@ -415,10 +415,13 @@ describe("SearchDetailPanel", () => {
     fireEvent.change(screen.getByTestId("developer-sr-fulltext"), {
       target: { value: "foo bar" },
     });
+    // Click before setting the folder path: with a folder path set the box
+    // renders checked (runtime defaults recurse=true), so a later click would
+    // toggle it off instead of persisting an explicit true.
+    fireEvent.click(screen.getByTestId("developer-sr-include-subfolders"));
     fireEvent.change(screen.getByTestId("developer-sr-folder-path"), {
       target: { value: "//Sites/Default" },
     });
-    fireEvent.click(screen.getByTestId("developer-sr-include-subfolders"));
 
     fireEvent.click(screen.getByTestId("developer-sr-lock-save"));
     await waitFor(() => {
@@ -461,6 +464,23 @@ describe("SearchDetailPanel", () => {
       expect.objectContaining({ displayFormatId: "1" }),
     );
     expect(screen.queryByTestId("developer-sr-detail-error")).toBeNull();
+  });
+
+  it("shows include sub-folders checked for a legacy row with folderPath and no stored flag (#8346)", async () => {
+    // Runtime execution defaults an absent recurse flag to true when a folder
+    // scope is set; the checkbox must not claim otherwise.
+    getSearchDetail.mockResolvedValue({
+      ...sampleDetail,
+      folderPath: "//Sites/Default",
+      includeSubFolders: undefined,
+    });
+    render(<SearchDetailPanel idOrName="All Content" onBack={() => undefined} />);
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-sr-include-subfolders")).toBeTruthy();
+    });
+    expect(
+      (screen.getByTestId("developer-sr-include-subfolders") as HTMLInputElement).checked,
+    ).toBe(true);
   });
 
   it("deletes after confirm and omits delete chrome in create mode", async () => {

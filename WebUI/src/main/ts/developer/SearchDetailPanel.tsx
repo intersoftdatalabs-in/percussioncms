@@ -212,7 +212,7 @@ export function SearchDetailPanel({
         setDescription(d.description || "");
         setType(typeFromDetail(d, SEARCH_TYPE_STANDARD));
         setUrl(d.url || "");
-        setDisplayFormatId(d.displayFormatId || "");
+        setDisplayFormatId(d.displayFormatId == null ? "" : String(d.displayFormatId));
         setSearchEngineType(d.searchEngineType || "");
         setSearchMode(d.searchMode || "");
         setFullTextQuery(d.fullTextQuery || "");
@@ -242,7 +242,7 @@ export function SearchDetailPanel({
   const loadedDescription = detail?.description || "";
   const loadedType = typeFromDetail(detail, SEARCH_TYPE_STANDARD);
   const loadedUrl = detail?.url || "";
-  const loadedDf = detail?.displayFormatId || "";
+  const loadedDf = detail?.displayFormatId == null ? "" : String(detail.displayFormatId);
   const loadedEngine = detail?.searchEngineType || "";
   const loadedMode = detail?.searchMode || "";
   const loadedFullText = detail?.fullTextQuery || "";
@@ -418,7 +418,7 @@ export function SearchDetailPanel({
     setDescription(saved.description || "");
     setType(typeFromDetail(saved, SEARCH_TYPE_STANDARD));
     setUrl(saved.url || "");
-    setDisplayFormatId(saved.displayFormatId || "");
+    setDisplayFormatId(saved.displayFormatId == null ? "" : String(saved.displayFormatId));
     setSearchEngineType(saved.searchEngineType || "");
     setSearchMode(saved.searchMode || "");
     setFullTextQuery(saved.fullTextQuery || "");
@@ -712,7 +712,7 @@ export function SearchDetailPanel({
             id="sr-subfolders"
             data-testid="developer-sr-include-subfolders"
             type="checkbox"
-            checked={includeSubFolders ?? false}
+            checked={includeSubFolders ?? folderPath.trim() !== ""}
             disabled={fieldDisabled}
             onChange={(e) => setIncludeSubFolders(e.target.checked)}
           />
